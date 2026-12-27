@@ -30,7 +30,7 @@ fn edge(direction: Direction, lane: u16, side: u16) -> Option<Point> {
 
 impl Frontier {
     pub(super) fn gate(&self, coord: RegionCoord, direction: Direction) -> Option<Point> {
-        let other = coord.neighbor(direction)?;
+        let other = self.neighbor(coord, direction)?;
         if self.waterlogged(coord, direction) {
             return None;
         }

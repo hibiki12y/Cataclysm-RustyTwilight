@@ -7,6 +7,7 @@ use anyhow::{ensure, Context, Result};
 use crt_core::{Action, Direction, ItemInstance, Outcome, Point, SpellPracticeDuration, World};
 use serde::{Deserialize, Serialize};
 
+pub(super) mod blood;
 mod body;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -216,6 +217,10 @@ impl DeviceMenu {
     }
 }
 impl PowersReport {
+    pub(crate) fn blood_analysis(&self) -> bool {
+        self.action == PowersPage::Implants && self.units == blood::RESULT
+    }
+
     fn drawn_from(&self, list: &crt_core::Spell) -> bool {
         list.effect == Some(crt_core::SpellEffect::Wonder)
             && list.rules.as_ref().is_some_and(|rules| {
@@ -264,7 +269,10 @@ impl PowersReport {
                     self.healed == 0
                         && (self.hits > 0) == (self.units == 3)
                         && self.complete
-                        && self.units <= 4
+                        && (self.units <= 4
+                            || self.blood_analysis()
+                                && self.moves == 0
+                                && world.has_blood_analyzer())
                         && (self.moves == 0 || self.units >= 2)
                 }
                 Install | Remove if world.surgery_enabled() => {
@@ -618,6 +626,9 @@ impl PowersMenu {
                     let on = !next.bionic_active(&implant.id);
                     next.set_bionic(&implant.id, on)?;
                     report.units = u32::from(on);
+                } else if implant.id == "bio_blood_anal" {
+                    next.analyze_blood_implant()?;
+                    report.units = blood::RESULT;
                 } else if implant.id == "bio_water_extractor" {
                     // The first body; the list of its own chooses among more.
                     let player = next.player();
@@ -1062,6 +1073,9 @@ impl Session<'_> {
                 self.commands.truncate(self.committed);
                 self.commands.push_str(&command);
                 self.commit_commands();
+                if (blood::PANEL.available)(self) {
+                    self.open_panel(blood::PANEL.id)?;
+                }
             }
             _ => anyhow::bail!("choose an ability or device"),
         }

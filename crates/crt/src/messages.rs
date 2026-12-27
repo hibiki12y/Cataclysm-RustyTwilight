@@ -32,6 +32,9 @@ pub(crate) struct Message {
     tone: Tone,
     ko: String,
     en: String,
+    /// Retain the source of a zone report so ownership can be checked after loading.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    zone: Option<u64>,
 }
 
 /// Names from mods can hold anything and have any length.
@@ -53,7 +56,21 @@ impl Message {
             tone,
             ko: fitted(ko),
             en: fitted(en),
+            zone: None,
         }
+    }
+
+    pub(crate) fn for_zone(mut self, id: u64) -> Self {
+        self.zone = Some(id);
+        self
+    }
+
+    /// Reports about a deleted zone remain in the journal. A zone that
+    /// belongs to another faction must not reveal its name in the log.
+    pub(crate) fn visible(&self, world: &crt_core::World<'_>) -> bool {
+        self.zone
+            .and_then(|id| world.loot_zone(id))
+            .map_or(true, |zone| zone.yours())
     }
 
     pub fn valid(&self) -> bool {
@@ -207,6 +224,13 @@ impl History {
 }
 
 impl Session<'_> {
+    /// Keep row ids stable across both the full log and the browser sidebar.
+    pub(crate) fn visible_messages(&self) -> impl Iterator<Item = (u64, &Entry)> {
+        self.history
+            .rows()
+            .filter(|(_, entry)| entry.message.visible(&self.mission.world))
+    }
+
     /// Report the action that was just done. This is the one way to a notice
     /// that is saved with the game. The next recorded action removes it.
     pub(crate) fn tell(&mut self, message: Message) {

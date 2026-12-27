@@ -75,7 +75,8 @@ const HELP: &str =
                    must lie beside the BN JSON core and hold every mod, also bn.
   --include-obsolete  Include hidden mods in a query or new selection.
   --lua-mods ID,...  Explicitly run these active mods in a build with --features lua.
-                   Use --campaign or --survival. Repeat the same list on --load.
+                   Works with --web, --lobby, --campaign and --survival.
+                   Repeat the same list when resuming a saved game.
                    Saved games restore their data mods and verify both fingerprints.
                    With Skills Through Kills, use %] to open skills, J/K to select
                    and Enter, . or Y to confirm the displayed XP cost.
@@ -609,8 +610,8 @@ fn run() -> Result<()> {
         let selected = match arg.to_str() {
             Some("-h" | "--help") => {
                 println!("{NAME}\n\n{HELP}");
-                println!("  --web [HOST:PORT]  Serve the pure-Rust HTTP/WebSocket web client (default {}).", web::DEFAULT_ADDR);
-                println!("  --lobby [HOST:PORT] Serve the DCSS-style multi-user web lobby (default {}, up to {} users).", web::DEFAULT_ADDR, web::MAX_LOBBY_USERS);
+                println!("  --web [HOST:PORT]  Create a character in the browser (default {}). Add --load PATH to resume.", web::DEFAULT_ADDR);
+                println!("  --lobby [HOST:PORT] Create and resume characters by account (default {}, up to {} users).", web::DEFAULT_ADDR, web::MAX_LOBBY_USERS);
                 println!("  --lobby-dir PATH   Account, morgue, and per-user save directory for --lobby (default crt-lobby).");
                 println!("  --max-users N      Maximum concurrent WebSocket users for --lobby (1..={}, default {}).", web::MAX_LOBBY_USERS, web::DEFAULT_MAX_USERS);
                 println!(
@@ -1273,7 +1274,12 @@ fn run() -> Result<()> {
     ensure!(
         compatibility.lua.is_none()
             || (matches!(command, Command::Play | Command::Replay(_))
-                && (campaign || survival || encounter.is_some() || load_path.is_some())),
+                && (campaign
+                    || survival
+                    || web_addr.is_some()
+                    || lobby_addr.is_some()
+                    || encounter.is_some()
+                    || load_path.is_some())),
         "--lua-mods requires a survivor in play or --replay"
     );
     ensure!(
@@ -1581,20 +1587,19 @@ fn run() -> Result<()> {
     };
     let load_start_maps = || compat::start_maps(&data_dir, plan.as_ref());
     if let Some(lobby_bind) = lobby_bind {
-        let (data, maps) = load_start_maps()?;
+        let (mut data, maps) = load_start_maps()?;
+        data.enable_implant_rules();
         let data = ManuallyDrop::new(data);
         let maps = ManuallyDrop::new(maps);
         let lobby_config = web::LobbyConfig {
+            compatibility: compatibility.setup(&data, plan.as_ref(), None)?,
             roots: web::StaticRoots::from_data_dir(&data_dir),
             allowed_hosts: web::AllowedHosts::from_env(),
             languages: Languages::new(&data_dir, plan.as_ref()),
             locale,
             lobby_dir: lobby_dir.unwrap_or_else(|| PathBuf::from("crt-lobby")),
             max_users: max_users.unwrap_or(web::DEFAULT_MAX_USERS),
-            motd: lobby_motd.unwrap_or_else(|| {
-                "Cataclysm: Rusty Twilight — DCSS WebTiles 스타일 다중 접속 로비 (최대 32명)"
-                    .to_owned()
-            }),
+            motd: lobby_motd.unwrap_or_default(),
             secure_cookie: lobby_secure_cookie,
         };
         return web::serve_lobby(lobby_bind, &data, &maps, &data_dir, lobby_config);
@@ -2138,7 +2143,12 @@ fn run() -> Result<()> {
                 )?;
             }
             let approved = compatibility.lua.as_deref().unwrap_or_default();
-            let (data, maps) = if campaign
+            let create_in_browser = web_addr.is_some()
+                && !survival
+                && saved.is_none()
+                && compatibility.import.is_none();
+            let (data, maps) = if create_in_browser
+                || campaign
                 || sector.is_some()
                 || encounter.is_some()
                 || saved
@@ -2146,7 +2156,8 @@ fn run() -> Result<()> {
                     .is_some_and(|s| s.campaign || s.encounter.is_some() || s.sector.is_some())
             {
                 // Map extras of a campaign's regions draw with the start maps.
-                let (catalog, maps) = if campaign
+                let (catalog, maps) = if create_in_browser
+                    || campaign
                     || saved.as_ref().is_some_and(|s| s.campaign)
                     || site.is_some()
                     || quest_giver.is_some()
@@ -2171,6 +2182,9 @@ fn run() -> Result<()> {
             let maps = maps.map(ManuallyDrop::new);
             let maps = maps.as_deref();
             compatibility.add_artifacts(&mut data, saved.as_ref())?;
+            if create_in_browser {
+                data.enable_implant_rules();
+            }
             saved.as_ref().map_or(powers, |s| s.powers).load(
                 &mut data,
                 &data_dir,
@@ -2189,83 +2203,138 @@ fn run() -> Result<()> {
             mod_notice::print(&data, approved, language);
             let interactive =
                 graphics || web_addr.is_some() || (matches!(command, Command::Play) && at_terminal);
-            let mut session = match saved {
-                Some(saved) => checkpoint::restore_authorized(saved, &data, maps, approved)
-                    .with_context(|| {
-                        format!(
-                            "loading {}",
-                            load_path.as_ref().expect("save path").display()
-                        )
-                    })?,
-                None => {
-                    if let Some(hazard) = hazard {
-                        hazard::check(hazard, &data)?;
-                    }
-                    let imported = compatibility.read_import(&data)?;
-                    let is_import = imported.is_some();
-                    let mut game = if tutorial {
-                        Start::tutorial(&data).prepare(&data, maps)?
-                    } else {
-                        Start {
-                            bn_import: imported.as_ref(),
-                            ..start(&data)
-                        }
-                        .prepare(&data, maps)?
-                    };
-                    // BN reports the fault data that it cannot use.
-                    if let Some(recipes) = game.recipes() {
-                        for (id, why) in &recipes.fault_errors {
-                            eprintln!("fault {id}: {why}");
-                        }
-                    }
-                    if let Some(save) = &imported {
-                        for warning in save.warnings() {
-                            let source = language.text("BN 가져오기", "BN import");
-                            eprintln!("{source}: {}", compat::import_warning(warning, language));
-                        }
-                    }
-                    let setup = compatibility.setup(&data, plan.as_ref(), imported)?;
-                    compat::activate_with_maps(&mut game, &data, setup, approved, maps)?;
-                    game.activate_start()?;
-                    #[cfg(feature = "lua")]
-                    if let Some(maps) = maps {
-                        for line in maps.take_mapgen_notices() {
-                            game.world.add_lua_notice(line);
-                        }
-                    }
-                    if interactive
-                        && campaign
-                        && !tutorial
-                        && !manual
-                        && !dangerous
-                        && !is_import
-                        && game.world.in_wave(crt_core::gates::UI_PICKUP_RULES)
-                    {
-                        game.world.set_pickup_limit_capacity(true)?;
-                    }
-                    let mut session = Session::new(game);
-                    session.set_export_language(language);
-                    session.teach();
-                    session
-                }
-            };
-            #[cfg(feature = "lua")]
-            mod_notice::print_hooks(&session.mission.world.lua_waiting_hooks(), language);
+            let mut web_server = web_addr
+                .map(|addr| {
+                    web::Server::bind(
+                        addr,
+                        web::WebConfig {
+                            roots: web::StaticRoots::from_data_dir(&data_dir),
+                            allowed_hosts: web::AllowedHosts::from_env(),
+                            languages: Languages::new(&data_dir, plan.as_ref()),
+                            locale,
+                            save_on_exit: save_path.is_some(),
+                        },
+                    )
+                })
+                .transpose()?;
             let slot = checkpoint::Slot {
                 path: manual_path,
                 data_dir: &data_dir,
                 data: &data,
             };
-            let mut autosave = checkpoint::Autosave::new(
-                &slot,
-                autosave_path.as_deref(),
-                load_path.as_deref(),
-                &session,
-            )?;
-            if save_path.is_some() {
-                slot.check()
-                    .with_context(|| format!("checking save path {}", slot.path.display()))?;
-            }
+            let check_web_paths =
+                web_server.is_some() && (save_path.is_some() || create_in_browser);
+            let prepare = |session, load| -> Result<_> {
+                let mut autosave =
+                    checkpoint::Autosave::new(&slot, autosave_path.as_deref(), load, &session)?;
+                if save_path.is_some() {
+                    slot.check()
+                        .with_context(|| format!("checking save path {}", slot.path.display()))?;
+                }
+                if check_web_paths {
+                    web::check_web_saves(&client::slots::Storage {
+                        manual: &slot,
+                        autosave: &mut autosave,
+                        maps,
+                        load,
+                    })?;
+                }
+                // A server can be stopped before the first player connects.
+                // Save just the automatic checkpoint when both paths are set.
+                if create_in_browser && load.is_none() {
+                    if autosave_path.is_some() {
+                        // An identical draft and seed can reproduce the old
+                        // autosave byte for byte. It must still win over the
+                        // previous survivor's manual save after a restart.
+                        autosave.save_for_resume(&session, save_path.as_deref())?;
+                    } else if save_path.is_some() {
+                        autosave.save_slot(&slot, &session)?;
+                    }
+                }
+                Ok((session, autosave, load))
+            };
+            let restore = |saved, path| {
+                let game = checkpoint::restore_authorized(saved, &data, maps, approved)
+                    .with_context(|| format!("loading {}", Path::display(path)))?;
+                prepare(game, Some(path))
+            };
+            let (mut session, mut autosave, loaded_from) = match saved {
+                Some(saved) => restore(saved, load_path.as_deref().expect("save path"))?,
+                None => {
+                    if let Some(hazard) = hazard {
+                        hazard::check(hazard, &data)?;
+                    }
+                    let setup_game = |options: Start<'_>| -> Result<Session<'_>> {
+                        let imported = compatibility.read_import(&data)?;
+                        let is_import = imported.is_some();
+                        let mut game = Start {
+                            bn_import: imported.as_ref(),
+                            ..options
+                        }
+                        .prepare(&data, maps)?;
+                        // BN reports the fault data that it cannot use.
+                        if let Some(recipes) = game.recipes() {
+                            for (id, why) in &recipes.fault_errors {
+                                eprintln!("fault {id}: {why}");
+                            }
+                        }
+                        if let Some(save) = &imported {
+                            for warning in save.warnings() {
+                                let source = language.text("BN 가져오기", "BN import");
+                                eprintln!(
+                                    "{source}: {}",
+                                    compat::import_warning(warning, language)
+                                );
+                            }
+                        }
+                        let setup = compatibility.setup(&data, plan.as_ref(), imported)?;
+                        compat::activate_with_maps(&mut game, &data, setup, approved, maps)?;
+                        game.activate_start()?;
+                        #[cfg(feature = "lua")]
+                        if let Some(maps) = maps {
+                            for line in maps.take_mapgen_notices() {
+                                game.world.add_lua_notice(line);
+                            }
+                        }
+                        if interactive
+                            && options.campaign
+                            && !tutorial
+                            && !manual
+                            && !dangerous
+                            && !is_import
+                            && game.world.in_wave(crt_core::gates::UI_PICKUP_RULES)
+                        {
+                            game.world.set_pickup_limit_capacity(true)?;
+                        }
+                        let mut session = Session::new(game);
+                        session.set_export_language(language);
+                        session.teach();
+                        Ok(session)
+                    };
+                    if let Some(server) = web_server.as_mut().filter(|_| create_in_browser) {
+                        let resume =
+                            checkpoint::latest_save(autosave_path.as_deref(), save_path.as_deref())
+                                .map(|(path, _)| move || restore(checkpoint::load(path)?, path));
+                        let Some(ready) = server.create(
+                            &data,
+                            seed,
+                            |options| setup_game(Start { pickup, ..options }),
+                            |game| prepare(game, None),
+                            resume,
+                        )?
+                        else {
+                            return Ok(());
+                        };
+                        ready
+                    } else if tutorial {
+                        prepare(setup_game(Start::tutorial(&data))?, None)?
+                    } else {
+                        prepare(setup_game(start(&data))?, None)?
+                    }
+                }
+            };
+            #[cfg(feature = "lua")]
+            mod_notice::print_hooks(&session.mission.world.lua_waiting_hooks(), language);
             // A game that ends with an error of the terminal is saved first.
             let mut ended = Ok(());
             if interactive {
@@ -2273,7 +2342,7 @@ fn run() -> Result<()> {
                     manual: &slot,
                     autosave: &mut autosave,
                     maps,
-                    load: load_path.as_deref(),
+                    load: loaded_from,
                 };
                 session.set_export_dir(
                     save_path
@@ -2283,17 +2352,10 @@ fn run() -> Result<()> {
                         .and_then(|p| p.parent())
                         .filter(|p| !p.as_os_str().is_empty()),
                 );
-                if let Some(addr) = web_addr {
-                    let config = web::WebConfig {
-                        roots: web::StaticRoots::from_data_dir(&data_dir),
-                        allowed_hosts: web::AllowedHosts::from_env(),
-                        languages: Languages::new(&data_dir, plan.as_ref()),
-                        locale,
-                        save_on_exit: save_path.is_some(),
-                    };
+                if let Some(server) = web_server {
                     // The web loop owns the active slot and reports any final write error.
                     // The generic exit handler below would always write the primary path.
-                    return web::serve(addr, &mut session, config, &mut storage);
+                    return server.serve(&mut session, &mut storage);
                 } else if graphics {
                     #[cfg(feature = "graphics")]
                     graphics::play(
@@ -3025,7 +3087,7 @@ fn report(game: &Mission) -> serde_json::Value {
             result["training"] = json!({
                 "skills": training.skills, "practice": training.practice,
                 "experience": training.experience, "focus": training.focus,
-                "effective_focus":training.effective_focus(), "morale": training.effective_morale(),
+                "effective_focus":game.world.effective_focus(), "morale": training.effective_morale(),
             });
             if game.world.native_pet_play_enabled() {
                 result["training"]["pet_play_morale"] = json!(training.pet_play_morale());

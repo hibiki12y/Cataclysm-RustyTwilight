@@ -123,7 +123,11 @@ impl Slots {
                     data: storage.manual.data,
                     data_dir: storage.manual.data_dir,
                 };
-                storage.autosave.save_slot(&slot, game)?;
+                if index == 0 {
+                    storage.autosave.save_primary(&slot, game)?;
+                } else {
+                    storage.autosave.save_slot(&slot, game)?;
+                }
             }
             Action::Read => {
                 let saved = checkpoint::load(path)?;

@@ -216,6 +216,15 @@ impl World<'_> {
                 .storage_ml
                 .saturating_add(b.storage_ml.saturating_mul(u64::from(n)));
         }
+        // BN counts ammunition in the extended arm as part of the wielded
+        // weapon. Its shells take no pocket space until they are unloaded.
+        if let Some((ammo, rounds)) = self
+            .shotgun_shells()
+            .filter(|_| self.shotgun_arm().is_some())
+        {
+            let def = self.item_definition(ammo).expect("loaded shotgun shells");
+            load.weight_mg = load.weight_mg.saturating_add(def.weight_for(rounds));
+        }
         if self.has_artifact_effect(crate::catalog::ArtifactPassive::CarryMore) {
             load.capacity_mg = load.capacity_mg.saturating_add(22_500_000);
         }

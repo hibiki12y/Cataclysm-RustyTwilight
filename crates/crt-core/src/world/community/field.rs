@@ -25,6 +25,11 @@ impl World<'_> {
             return Some((super::hospital::JOB, self.player, 1));
         }
         let s = self.map.assignment.as_ref()?;
+        // An opening hunt completes on the marked death. Offering a field
+        // action here would replace the journal even after the kill.
+        if self.scenario_mission().is_some_and(|q| q.id == s.id) {
+            return None;
+        }
         Some((&s.id, s.at, s.targets.len()))
     }
 }
@@ -241,13 +246,19 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn record_field_kill(&mut self, slot: usize) {
-        let Some((id, t)) = self.active_field() else {
+        let Some(site) = self.map.assignment.as_deref() else {
             return;
         };
-        let site = self.map.assignment.as_ref().expect("field");
         if !site.targets.contains(&slot) {
             return;
         }
+        if self.scenario_mission().is_some_and(|q| q.id == site.id) {
+            self.complete_scenario_hunt(slot);
+            return;
+        }
+        let Some((id, t)) = self.active_field() else {
+            return;
+        };
         match &t.action {
             Objective::Hunt { .. } => {
                 let mut slain = match self.field_progress(id) {
@@ -557,6 +568,17 @@ impl World<'_> {
         Ok(())
     }
 
+    /// Marked actors stay on their own map. Check its regenerated slot even
+    /// after the player has left or the target has risen from its corpse.
+    pub(super) fn hunt_target_slain(&self, zone: &str, slot: usize) -> bool {
+        let actors = if zone == self.active_zone() {
+            self.monsters()
+        } else {
+            &self.zones.parked[zone].monsters
+        };
+        !actors.iter().any(|m| m.spawn_index == slot) || self.quest_revival(zone, slot)
+    }
+
     pub(super) fn validate_field(
         &self,
         giver: &Npc,
@@ -575,18 +597,11 @@ impl World<'_> {
         let done = quest.status == QuestStatus::Completed && !saved.claimed(giver.id, quest, true);
         let valid = match (&task.action, p) {
             (Objective::Hunt { .. }, FieldProgress::Hunt { slain }) => {
-                let actors = if zone == self.active_zone() {
-                    self.monsters()
-                } else {
-                    &self.zones.parked[zone].monsters
-                };
                 !slain.is_empty()
                     && slain.len() as u64 <= self.creature_deaths()
-                    && slain.iter().all(|s| {
-                        site.targets.contains(s)
-                            && (!actors.iter().any(|m| m.spawn_index == *s)
-                                || self.quest_revival(zone, *s))
-                    })
+                    && slain
+                        .iter()
+                        .all(|s| site.targets.contains(s) && self.hunt_target_slain(zone, *s))
             }
             (Objective::Rescue { .. }, FieldProgress::Rescue { slot }) => {
                 site.targets.contains(slot) && saved.rescued.get(zone) == Some(slot)

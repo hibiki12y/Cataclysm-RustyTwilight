@@ -36,7 +36,6 @@ const EHANDCUFFS_SHOCK_PENALTY: u32 = 50;
 const EHANDCUFFS_SIREN_VOLUME: u8 = 70;
 const EHANDCUFFS_DEAD_VOLUME: u8 = 40;
 const MINUTE_SECONDS: u64 = 60;
-const BIO_SHOCK_ID: &str = "bio_shock";
 
 /// Outcome of using a directional combat tool (`tazer`, `tazer2`, `extinguisher`).
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -575,20 +574,14 @@ impl<'a> World<'a> {
             return;
         }
         let mut rng = self.combat_tool_rng(id, 0x4355_4646_5300_0004 ^ to);
-        if carried && self.bionic_active(BIO_SHOCK_ID) && rng.below(5) == 0 {
-            if let Some(cost) = self
-                .map
-                .catalog()
-                .bionic(BIO_SHOCK_ID)
-                .map(|b| u64::from(b.activation_j))
-            {
-                if self.bionic_power_j() >= cost {
-                    self.change_implant_power(-i64::try_from(cost).unwrap_or(i64::MAX));
-                    self.clear_cuffs(id);
-                    self.push_dose_note(DoseNote::CuffsBionic);
-                    return;
-                }
-            }
+        if let Some(cost) = self
+            .electroshock_cost()
+            .filter(|_| carried && rng.below(5) == 0)
+        {
+            self.drain_bionic_power_j(cost);
+            self.clear_cuffs(id);
+            self.push_dose_note(DoseNote::CuffsBionic);
+            return;
         }
         if to / MINUTE_SECONDS > from / MINUTE_SECONDS {
             self.noise(at, EHANDCUFFS_SIREN_VOLUME, self.elapsed_moves);

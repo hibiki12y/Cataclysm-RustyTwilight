@@ -61,6 +61,12 @@ COPY --chmod=a+rX \
     crates/crt/web/panels.js \
     crates/crt/web/protocol.js \
     crates/crt/web/renderer.js \
+    crates/crt/web/create.html \
+    crates/crt/web/create.js \
+    crates/crt/web/creation.css \
+    crates/crt/web/creation.js \
+    crates/crt/web/creation-model.js \
+    crates/crt/web/horizon.js \
     crates/crt/web/lobby.html \
     crates/crt/web/lobby.css \
     crates/crt/web/lobby.js \
@@ -72,7 +78,7 @@ RUN mkdir -p /opt/crt/lang/mo /opt/crt/lang/po && chmod -R a+rX /opt/crt/lang
 ENV CRT_PORT=8080 \
     CRT_BIND=0.0.0.0 \
     CRT_LANG=ko \
-    CRT_MODE=campaign \
+    CRT_MODE=new \
     CRT_DATA_DIR=/opt/crt/data/json \
     CRT_SAVE_FILE=/var/lib/crt/campaign.json \
     CRT_AUTOSAVE_FILE=/var/lib/crt/autosave.json \

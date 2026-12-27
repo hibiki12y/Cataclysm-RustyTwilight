@@ -1224,6 +1224,7 @@ impl World<'_> {
         self.validate_workshop(saved.workshop.as_ref(), saved.last_id)?;
         self.items = Items {
             native_inventory: self.items.native_inventory,
+            profession_tool: self.items.profession_tool,
             exact_wrecks: self.items.exact_wrecks,
             native_tags: std::mem::take(&mut self.items.native_tags),
             analysis_files: self.items.analysis_files.take(),
@@ -1279,7 +1280,7 @@ impl World<'_> {
             if Some(id) == saved.weapon {
                 ensure!(
                     self.implant_weapon().is_none()
-                        && (self.weapon_stats(kind).is_some()
+                        && (self.can_wield_instance(id, kind)
                             || self.item_id(kind) == "e_handcuffs"),
                     "invalid wielded weapon"
                 );

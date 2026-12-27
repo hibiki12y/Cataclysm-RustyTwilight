@@ -157,8 +157,8 @@ impl World<'_> {
             } else {
                 u32::from(required.saturating_sub(int)) * 100
             };
-            return ((moves as f32 * rate) as u32)
-                .max(100)
+            return self
+                .reading_pace((moves as f32 * rate) as u32)
                 .saturating_add(extra);
         }
         let extra = if no_penalty {
@@ -166,6 +166,6 @@ impl World<'_> {
         } else {
             u32::from(required.saturating_sub(base).min(10)) * 600
         };
-        6000 + extra
+        self.reading_pace(6000) + extra
     }
 }

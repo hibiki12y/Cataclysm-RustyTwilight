@@ -1,5 +1,9 @@
 //! Use the scenario's BN site inside a non-landmark sector. The shelter,
 //! bridge crossings and exits remain available for the same campaign.
+mod boarded;
+mod conditions;
+mod profession;
+
 use super::World;
 use crate::{
     overmap::{Landscape, Overmap, REGION_SIZE, SECTOR_SIZE},
@@ -45,6 +49,58 @@ impl<'a> World<'a> {
                 region.seed(),
             )
         })
+    }
+
+    /// Rebuild the selected surface sector with its scenario extra before
+    /// choosing a safe player square. Wild fields and forests can be part of
+    /// the original landscape, without a standalone JSON mapgen record.
+    pub(crate) fn start_with_extra(
+        &mut self,
+        maps: &MapLibrary,
+        site: &mut StartSite,
+        id: &str,
+        seed: u64,
+    ) -> Result<bool> {
+        use crate::mapgen::{GeneratedMap, MapExtra, Surroundings};
+
+        let Some(wave) = self.wave() else {
+            return Ok(false);
+        };
+        let sector = Overmap::sector_of(site.position);
+        let origin = Point {
+            x: sector.x * SECTOR_SIZE,
+            y: sector.y * SECTOR_SIZE,
+        };
+        let data = self.map.catalog();
+        let base = if maps.has_start(data, &site.map) {
+            maps.build_start(data, &site.map, seed)?
+        } else {
+            let cells = sector_points()
+                .map(|p| self.map.at(translated(origin, p)))
+                .collect::<Option<Vec<_>>>()
+                .context("start outside the map")?;
+            GeneratedMap {
+                map: crate::Map::from_cells(data, SECTOR_SIZE, SECTOR_SIZE, cells),
+                spawns: vec![],
+            }
+        };
+        let extra = MapExtra {
+            id: id.to_owned(),
+            seed,
+        };
+        let Some(generated) =
+            maps.apply_extra(data, &base, &extra, Surroundings::default(), wave)?
+        else {
+            return Ok(false);
+        };
+        let sector = Self::from_sector(generated, seed)?;
+        let Ok(mut next) = self.with_site(&sector, origin, true) else {
+            return Ok(false);
+        };
+        next.settle_found_start()?;
+        site.position = next.player;
+        *self = next;
+        Ok(true)
     }
 
     /// Use the projected BN map index, including fixtures and multi-section sites.

@@ -370,7 +370,7 @@ fn zones_of_other_groups_stay_hidden() {
     let id = add(&mut table, &mut game, "LOOT_FOOD");
     table.done(act(id, 'e'), &mut game);
     enter(&mut table, &mut game, "Secret");
-    // The next report replaces the one with the name.
+    // A later report moves the name into the journal and the web sidebar.
     let own = add(&mut table, &mut game, "LOOT_GUNS");
     let mut file: Value = serde_json::from_slice(&encode(&game)).unwrap();
     let zone = file["game"]["state"]["world"]["loot_zones"]["zones"].get_mut(0);
@@ -388,6 +388,7 @@ fn zones_of_other_groups_stay_hidden() {
         ))
         .unwrap();
         assert!(!shown.contains("Secret"));
+        assert!(shown.contains(language.text("물품: 총기", "Loot: Guns")));
     }
     table.refused(act(id, 'x'), &mut game, Refused::Gone);
     table.done(act(own, 'x'), &mut game);

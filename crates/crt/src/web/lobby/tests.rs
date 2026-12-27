@@ -20,10 +20,7 @@ use serde_json::Value;
 
 use super::{
     auth::{hex_encode, pbkdf2_hmac_sha256, set_mode, sha256, validate_username, AuthStore},
-    room::create_or_load_session,
-    serve_lobby_on,
-    state::GameMode,
-    LobbyConfig, DEFAULT_MAX_USERS,
+    serve_lobby_on, LobbyConfig, DEFAULT_MAX_USERS,
 };
 use crate::{
     checkpoint,
@@ -38,7 +35,11 @@ fn data_dir() -> PathBuf {
 
 fn world_data() -> &'static (Catalog, MapLibrary) {
     static DATA: OnceLock<(Catalog, MapLibrary)> = OnceLock::new();
-    DATA.get_or_init(|| Catalog::load_with_start_maps(&data_dir()).expect("load start maps"))
+    DATA.get_or_init(|| {
+        let (mut data, maps) = Catalog::load_with_start_maps(&data_dir()).expect("load start maps");
+        data.enable_implant_rules();
+        (data, maps)
+    })
 }
 
 pub(super) fn temp_dir(label: &str) -> PathBuf {
@@ -72,11 +73,11 @@ fn http_req(
     req.push_str("\r\n");
     req.push_str(payload);
     s.write_all(req.as_bytes()).unwrap();
-    // Registration acknowledges the atomic account write, including fsync.
+    // Registration and launch acknowledge durable writes, including fsync.
     // Wait for that single response without resubmitting the POST. Keep all
     // other HTTP requests on the short budget, even with a partial response.
     let budget = match (method, path) {
-        ("POST", "/api/lobby/register") => Duration::from_secs(20),
+        ("POST", "/api/lobby/register" | "/api/lobby/play") => Duration::from_secs(20),
         _ => Duration::from_secs(5),
     };
     let start = Instant::now();
@@ -325,6 +326,396 @@ fn auth_store_register_login_logout_and_persistence() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+fn start_lobby(
+    dir: &Path,
+    motd: &'static str,
+    timeouts: ServerTimeouts,
+) -> (
+    std::net::SocketAddr,
+    Arc<AtomicBool>,
+    thread::JoinHandle<()>,
+) {
+    start_lobby_with_idle_limit(dir, motd, timeouts, Duration::from_secs(60))
+}
+
+fn start_lobby_with_idle_limit(
+    dir: &Path,
+    motd: &'static str,
+    timeouts: ServerTimeouts,
+    idle_limit: Duration,
+) -> (
+    std::net::SocketAddr,
+    Arc<AtomicBool>,
+    thread::JoinHandle<()>,
+) {
+    let (data, maps) = world_data();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let server_shutdown = Arc::clone(&shutdown);
+    let server_dir = dir.to_path_buf();
+
+    let server = thread::spawn(move || {
+        serve_lobby_on(
+            listener,
+            data,
+            maps,
+            &data_dir(),
+            LobbyConfig {
+                compatibility: None,
+                roots: StaticRoots::from_data_dir(&data_dir()),
+                allowed_hosts: AllowedHosts::default(),
+                languages: Languages::new(&data_dir(), None),
+                locale: None,
+                lobby_dir: server_dir,
+                max_users: DEFAULT_MAX_USERS,
+                motd: motd.to_owned(),
+                secure_cookie: false,
+            },
+            server_shutdown,
+            timeouts,
+            idle_limit,
+            500,
+        )
+        .unwrap();
+    });
+
+    (addr, shutdown, server)
+}
+
+/// Pause longer than the vacant-room limit, reload the player's tab, then
+/// leave. A spectator can still watch but cannot restart the idle timer.
+#[test]
+fn lobby_reconnect_window_starts_when_the_player_leaves() {
+    let dir = temp_dir("idle-reload");
+    let limit = Duration::from_secs(2);
+    let (addr, shutdown, server) =
+        start_lobby_with_idle_limit(&dir, "", ServerTimeouts::default(), limit);
+    let (status, headers, _) = http_req(
+        addr,
+        "POST",
+        "/api/lobby/register",
+        None,
+        Some(r#"{"username":"lee","password":"test-password"}"#),
+    );
+    assert_eq!(status, 200);
+    let cookie = cookie_pair(&headers);
+    let (status, _, body) = http_req(
+        addr,
+        "POST",
+        "/api/lobby/play",
+        Some(&cookie),
+        Some(r#"{"action":"new","draft":{"seed":"42","character":{"name":"Min"}}}"#),
+    );
+    assert_eq!(status, 200);
+    let launch: Value = serde_json::from_str(&body).unwrap();
+    let path = format!(
+        "/ws/room/lee?role=player&save_id={}",
+        launch["save_id"].as_str().unwrap()
+    );
+    let connect = || {
+        let mut player = WsClient::connect(addr, &path, Some(&cookie)).unwrap();
+        assert_eq!(player.recv_json()["role"], "player");
+        player
+    };
+    let room = || {
+        let (_, _, body) = http_req(addr, "GET", "/api/lobby/status", None, None);
+        let status: Value = serde_json::from_str(&body).unwrap();
+        status["rooms"][0].clone()
+    };
+    let disconnect = |player: WsClient| {
+        drop(player);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let state = room();
+            assert!(!state.is_null(), "room was reaped on disconnect");
+            if state["player_connected"] == false {
+                assert!(state["idle_secs"].as_u64().unwrap() < limit.as_secs());
+                break;
+            }
+            assert!(Instant::now() < deadline, "player did not disconnect");
+        }
+    };
+    let first = connect();
+    thread::sleep(limit);
+    disconnect(first);
+    disconnect(connect());
+    thread::sleep(Duration::from_secs(1));
+    let mut watch = WsClient::connect(addr, "/ws/room/lee?role=watch", None).unwrap();
+    assert_eq!(watch.recv_json()["role"], "watch");
+    assert!(room()["idle_secs"].as_u64().unwrap() >= 1);
+    assert_eq!(watch.wait_for_close_code(), 1001);
+    shutdown.store(true, Ordering::Release);
+    drop(watch);
+    server.join().unwrap();
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// Delay the second tab's connection until the first survivor has left.
+/// Reusing the account and even the same character name cannot transfer
+/// player control. The room's public watch link must still work.
+#[test]
+fn lobby_player_link_cannot_follow_a_different_save() {
+    let dir = temp_dir("delayed-player");
+    let (addr, shutdown, server) = start_lobby(&dir, "", ServerTimeouts::default());
+    let (code, headers, _) = http_req(
+        addr,
+        "POST",
+        "/api/lobby/register",
+        None,
+        Some(r#"{"username":"lee","password":"test-password"}"#),
+    );
+    assert_eq!(code, 200);
+    let cookie = cookie_pair(&headers);
+    let play = |body: &str| {
+        let (code, _, reply) = http_req(addr, "POST", "/api/lobby/play", Some(&cookie), Some(body));
+        assert_eq!(code, 200, "{reply}");
+        let launch: Value = serde_json::from_str(&reply).unwrap();
+        let id = launch["save_id"].as_str().unwrap();
+        assert_eq!(
+            launch["play_url"],
+            format!("/play?room=lee&role=player&save_id={id}")
+        );
+        id.to_owned()
+    };
+    let start = r#"{"action":"new","draft":{"seed":"42","character":{"name":"Min"}}}"#;
+    let first = play(start);
+    let connect =
+        |query: &str| WsClient::connect(addr, &format!("/ws/room/lee?{query}"), Some(&cookie));
+    let mut old = connect(&format!("role=player&save_id={first}")).unwrap();
+    assert_eq!(old.recv_json()["role"], "player");
+    let delayed = play(&serde_json::json!({"action":"resume", "save_id":first}).to_string());
+    assert_eq!(delayed, first);
+    old.send_text(r#"{"type":"command","command":{"cmd":"save_quit"}}"#);
+    assert_eq!(old.recv_json()["reply"], "quit");
+    drop(old);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while http_req(addr, "GET", "/api/rooms/lee/status", None, None).0 == 200 {
+        assert!(Instant::now() < deadline, "room did not close");
+    }
+    let second = play(start);
+    assert_ne!(first, second);
+    let current = format!("role=player&save_id={second}");
+    let stale = format!("role=player&save_id={delayed}");
+    for (query, code) in [
+        ("role=player", 400),
+        ("role=player&save_id=bad", 400),
+        (&format!("{current}&save_id={second}"), 400),
+        (&format!("role=watch&save_id={second}"), 400),
+        (&stale, 404),
+    ] {
+        assert_eq!(connect(query).err().unwrap(), code, "{query}");
+        let status = format!("/api/rooms/lee/status?{query}");
+        assert_eq!(http_req(addr, "GET", &status, Some(&cookie), None).0, code);
+    }
+    let (code, _, public) = http_req(addr, "GET", "/api/lobby/status", None, None);
+    assert_eq!(code, 200);
+    assert!(!public.contains(&second) && !public.contains(&first));
+    let mut watch = WsClient::connect(addr, "/ws/room/lee?role=watch", None).unwrap();
+    let welcome = watch.recv_json();
+    assert_eq!(welcome["role"], "watch");
+    assert!(welcome["snapshot"]["hud"]["seed"].is_null());
+    assert!(!welcome.to_string().contains(&second));
+    let mut player = connect(&current).unwrap();
+    assert_eq!(player.recv_json()["role"], "player");
+    shutdown.store(true, Ordering::Release);
+    drop(player);
+    drop(watch);
+    server.join().unwrap();
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// Race two tabs, then resume after playing a different manual slot. Check
+/// the real checkpoints and prior mode files, including failed room setup
+/// and a failed save that must let the player retry without disconnecting.
+#[test]
+fn lobby_start_is_durable_and_resuming_an_autosave_preserves_manual_slots() {
+    let dir = temp_dir("launch");
+    let old_save = dir.join("saves/lee/campaign/campaign.json");
+    let old_runs = dir.join("morgue.json");
+    fs::create_dir_all(old_save.parent().unwrap()).unwrap();
+    fs::write(&old_save, b"old campaign").unwrap();
+    fs::write(&old_runs, br#"[{"mode":"campaign"}]"#).unwrap();
+    let (addr, shutdown, server) = start_lobby(
+        &dir,
+        "New game",
+        ServerTimeouts {
+            min_save_interval: Duration::ZERO,
+            ..Default::default()
+        },
+    );
+    let (st, headers, _) = http_req(
+        addr,
+        "POST",
+        "/api/lobby/register",
+        None,
+        Some(r#"{"username":"lee","password":"password1"}"#),
+    );
+    assert_eq!(st, 200);
+    let cookie = cookie_pair(&headers);
+    let request = |body: &str| {
+        let (status, _, text) =
+            http_req(addr, "POST", "/api/lobby/play", Some(&cookie), Some(body));
+        (status, serde_json::from_str::<Value>(&text).unwrap())
+    };
+    for body in [
+        r#"{"action":"new","expected_user":"kim","draft":{"seed":"42","character":{"name":"민서"}}}"#,
+        r#"{"action":"resume","expected_user":"kim","save_id":"0000000000000000"}"#,
+    ] {
+        assert_eq!(
+            request(body),
+            (
+                409,
+                serde_json::json!({"ok":false,"error":"account_changed"})
+            )
+        );
+    }
+    let start = || {
+        request(
+            r#"{"action":"new","expected_user":"lee","draft":{"seed":"42","character":{"name":"민서"}}}"#,
+        )
+    };
+    let mut replies = thread::scope(|scope| {
+        let other = scope.spawn(start);
+        [start(), other.join().unwrap()]
+    });
+    replies.sort_by_key(|(status, _)| *status);
+    assert_eq!(replies[0].0, 200);
+    assert_eq!(
+        replies[1],
+        (409, serde_json::json!({"ok": false,"error": "room_active"}))
+    );
+    let id = &replies[0].1["save_id"];
+    let resume = serde_json::json!({"action": "resume", "save_id": id}).to_string();
+    let folder = dir.join("saves/lee").join(id.as_str().unwrap());
+    let primary = folder.join("character.json");
+    let second = folder.join("character.json.slot2");
+    let auto = folder.join("autosave.json");
+    let actions = |path: &Path| {
+        let json: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        json["game"]["actions"].as_str().unwrap().to_owned()
+    };
+    // A client may disconnect immediately after the 200, before its first WS.
+    assert_eq!(actions(&auto), "");
+    let player_path = format!("/ws/room/lee?role=player&save_id={}", id.as_str().unwrap());
+    let connect = || {
+        let mut ws = WsClient::connect(addr, &player_path, Some(&cookie)).unwrap();
+        assert_eq!(ws.recv_json()["role"], "player");
+        ws
+    };
+    let command = |ws: &mut WsClient, raw: &str| {
+        ws.send_text(&format!(r#"{{"type":"command","command":{raw}}}"#));
+        ws.recv_json()
+    };
+    let wait = r#"{"cmd":"key","key":"."}"#;
+    let quit = r#"{"cmd":"save_quit"}"#;
+    let save = r#"{"cmd":"save"}"#;
+    let mut ws = connect();
+    assert_eq!(command(&mut ws, save)["reply"], "done");
+    let original = fs::read(&primary).unwrap();
+    assert_eq!(command(&mut ws, wait)["reply"], "done");
+    assert_eq!(
+        command(&mut ws, r#"{"cmd":"slot","index":1}"#)["reply"],
+        "done"
+    );
+    assert_eq!(command(&mut ws, save)["reply"], "done");
+    assert_eq!(actions(&second), ".");
+    assert_eq!(command(&mut ws, wait)["reply"], "done");
+    assert_eq!(command(&mut ws, quit)["reply"], "quit");
+    drop(ws);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let (_, _, status) = http_req(addr, "GET", "/api/lobby/status", Some(&cookie), None);
+        let status: Value = serde_json::from_str(&status).unwrap();
+        if status["active_room"].is_null() {
+            assert_eq!(status["saves"].as_array().unwrap().len(), 1);
+            assert_eq!(status["saves"][0]["save_id"], *id);
+            break;
+        }
+        assert!(Instant::now() < deadline, "room did not close");
+    }
+    assert_eq!(actions(&second), "..");
+    assert_eq!(actions(&auto), "..");
+    assert!(fs::read(&primary).unwrap() == original);
+    let alternate = fs::read(&second).unwrap();
+
+    // A failed probe must neither acknowledge launch nor leave a ghost room.
+    let blocked = folder.join("character.json.bak");
+    fs::create_dir(&blocked).unwrap();
+    assert_eq!(
+        request(&resume),
+        (500, serde_json::json!({"ok":false,"error":"save_failed"}))
+    );
+    fs::remove_dir(&blocked).unwrap();
+    assert_eq!(request(&resume).0, 200);
+    let mut ws = connect();
+    assert_eq!(command(&mut ws, wait)["reply"], "done");
+    let backup = folder.join("autosave.json.bak");
+    let kept = folder.join("kept");
+    fs::rename(&backup, &kept).unwrap();
+    fs::create_dir(&backup).unwrap();
+    assert_eq!(command(&mut ws, quit)["code"], "slot");
+    fs::remove_dir(&backup).unwrap();
+    fs::rename(&kept, &backup).unwrap();
+    assert_eq!(command(&mut ws, quit)["reply"], "quit");
+    drop(ws);
+    shutdown.store(true, Ordering::Release);
+    server.join().unwrap();
+    assert_eq!(actions(&auto), "...");
+    assert!(fs::read(&primary).unwrap() == original);
+    assert!(fs::read(&second).unwrap() == alternate);
+    assert_eq!(fs::read(&old_save).unwrap(), b"old campaign");
+    assert_eq!(fs::read(&old_runs).unwrap(), br#"[{"mode":"campaign"}]"#);
+    let runs: Value = serde_json::from_slice(&fs::read(dir.join("runs.json")).unwrap()).unwrap();
+    assert_eq!(runs.as_array().unwrap().len(), 2);
+    assert_eq!(runs[0]["survivor"]["name"], "민서");
+    assert_eq!(runs[0]["turns"], 3);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// Sign out in another tab while the lobby is open. The old socket must
+/// reject chat, while another user's live socket keeps its own identity.
+#[test]
+fn lobby_chat_checks_the_upgrade_session_after_logout() {
+    let dir = temp_dir("chat-logout");
+    let (addr, shutdown, server) = start_lobby(&dir, "", ServerTimeouts::default());
+    let connect = |name: &str| {
+        let body = serde_json::json!({"username": name, "password": "test-password"}).to_string();
+        let (status, headers, _) = http_req(addr, "POST", "/api/lobby/register", None, Some(&body));
+        assert_eq!(status, 200);
+        let cookie = cookie_pair(&headers);
+        let mut socket = WsClient::connect(addr, "/ws/lobby", Some(&cookie)).unwrap();
+        assert_eq!(socket.recv_json()["type"], "welcome");
+        (cookie, socket)
+    };
+    let (cookie, mut first) = connect("Alice");
+    let (_, mut second) = connect("Bob");
+    assert_eq!(
+        http_req(addr, "POST", "/api/lobby/logout", Some(&cookie), None).0,
+        200
+    );
+    first.send_text(r#"{"type":"chat","text":"stale"}"#);
+    let next_message = |socket: &mut WsClient| loop {
+        let msg = socket.recv_json();
+        if msg["type"] != "update" {
+            break msg;
+        }
+    };
+    assert_eq!(next_message(&mut first)["type"], "error");
+    second.send_text(r#"{"type":"chat","text":"still here","expected_user":"bob"}"#);
+    let live = next_message(&mut second);
+    assert_eq!(live["message"]["text"], "still here");
+    assert_eq!(live["message"]["user"], "Bob");
+    // A reconnect can pick up a new cookie before the older tab sees
+    // the next status update. Never post under the unexpected identity.
+    second.send_text(r#"{"type":"chat","text":"wrong account","expected_user":"alice"}"#);
+    assert_eq!(next_message(&mut second)["type"], "error");
+    shutdown.store(true, Ordering::Release);
+    drop((first, second));
+    server.join().unwrap();
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// Checks: full 32-user DCSS-style lobby lifecycle — ownership enforcement,
 /// 32 simultaneous WS connections (players + spectators + lobby viewers),
 /// 33rd rejection with HTTP 503 and recovery after disconnect, spectator seed
@@ -334,35 +725,8 @@ fn auth_store_register_login_logout_and_persistence() {
 fn lobby_serves_32_concurrent_users_rejects_33rd_and_isolates_rooms() {
     let dir = temp_dir("32users");
     let (data, maps) = world_data();
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap();
-    let shutdown = Arc::new(AtomicBool::new(false));
-    let server_shutdown = Arc::clone(&shutdown);
-    let server_dir = dir.clone();
-
-    let server = thread::spawn(move || {
-        serve_lobby_on(
-            listener,
-            data,
-            maps,
-            &data_dir(),
-            LobbyConfig {
-                roots: StaticRoots::from_data_dir(&data_dir()),
-                allowed_hosts: AllowedHosts::default(),
-                languages: Languages::new(&data_dir(), None),
-                locale: None,
-                lobby_dir: server_dir,
-                max_users: DEFAULT_MAX_USERS,
-                motd: "Test 32-user lobby".to_owned(),
-                secure_cookie: false,
-            },
-            server_shutdown,
-            ServerTimeouts::default(),
-            Duration::from_secs(60),
-            500,
-        )
-        .unwrap();
-    });
+    let (addr, shutdown, server) =
+        start_lobby(&dir, "Test 32-user lobby", ServerTimeouts::default());
 
     // Serve lobby HTML and /play game HTML with strict CSP.
     let (st, hdrs, body) = http_req(addr, "GET", "/", None, None);
@@ -396,47 +760,175 @@ fn lobby_serves_32_concurrent_users_rejects_33rd_and_isolates_rooms() {
     assert_eq!(st, 200);
     let bob_cookie = cookie_pair(&hdrs);
 
+    // Preview and start use the same live BN catalog. The preview can show
+    // a negative balance, but a forged or unaffordable launch creates no save.
+    let (st, _, body) = http_req(addr, "GET", "/api/creation?lang=en", None, None);
+    assert_eq!(st, 200);
+    let catalog: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(catalog["scenarios"].as_array().unwrap().len(), 40);
+    assert_eq!(catalog["skills"].as_array().unwrap().len(), 27);
+    let scenes = catalog["scenarios"].as_array().unwrap();
+    let evacuee = scenes.iter().find(|s| s["id"] == "evacuee").unwrap();
+    assert_eq!(evacuee["name"], "Evacuee");
+    assert!(evacuee["description"]
+        .as_str()
+        .unwrap()
+        .contains("shelters"));
+    assert_eq!(evacuee["professions"].as_array().unwrap().len(), 199);
+    assert_eq!(evacuee["locations"], serde_json::json!(["sloc_shelter"]));
+    let (st, _, body) = http_req(addr, "GET", "/api/creation?lang=ko", None, None);
+    assert_eq!(st, 200);
+    let korean: Value = serde_json::from_str(&body).unwrap();
+    for group in [
+        "scenarios",
+        "professions",
+        "locations",
+        "traits",
+        "skills",
+        "bionics",
+    ] {
+        let en = catalog[group].as_array().unwrap();
+        let ko = korean[group].as_array().unwrap();
+        assert_eq!(en.len(), ko.len(), "{group}");
+        for (a, b) in en.iter().zip(ko) {
+            assert_eq!(a["id"], b["id"]);
+            assert!(
+                b["name"]
+                    .as_str()
+                    .unwrap()
+                    .chars()
+                    .any(|c| ('가'..='힣').contains(&c)),
+                "{group} {b}"
+            );
+        }
+    }
+    let (st, _, date) = http_req(
+        addr,
+        "POST",
+        "/api/creation/preview?lang=ko",
+        None,
+        Some(r#"{"seed":"42","character":{"scenario":"summer_advanced_start"}}"#),
+    );
+    assert_eq!(st, 200);
+    assert_eq!(
+        serde_json::from_str::<Value>(&date).unwrap()["start"],
+        "2년차 여름 1일 · 08:00"
+    );
+    let (st, _, body) = http_req(
+        addr,
+        "POST",
+        "/api/creation/preview?lang=en",
+        None,
+        Some(
+            r#"{"seed":"18446744073709551615","character":{"stats":{"strength":20},"traits":["MYOPIC"]}}"#,
+        ),
+    );
+    assert_eq!(st, 200, "{body}");
+    let preview: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(preview["valid"], false);
+    assert!(preview["points"]["stats"].as_i64().unwrap() < 0);
+    assert!(!preview["items"].as_array().unwrap().is_empty());
+    assert!(preview.get("seed").is_none());
+    for bad in [
+        r#"{"mode":"campaign"}"#,
+        r#"{"mode":"campaign_hordes"}"#,
+        r#"{"mode":"survival"}"#,
+        r#"{"mode":"tutorial"}"#,
+        r#"{"action":"new","draft":{"seed":"42","character":{}}}"#,
+        r#"{"action":"new","draft":{"seed":"18446744073709551616","character":{"name":"One"}}}"#,
+        r#"{"action":"new","draft":{"seed":"42","character":{"name":"One","profession":"medic_pilot"}}}"#,
+        r#"{"action":"new","draft":{"seed":"42","character":{"name":"One","stats":{"strength":20}}}}"#,
+        r#"{"action":"new","draft":{"seed":"42","character":{"name":"One","location":"sloc_field","freeform":true}}}"#,
+        r#"{"action":"new","draft":{"seed":"42","character":{"name":"One","traits":["FASTHEALER","SLOWHEALER"]}}}"#,
+        r#"{"action":"resume","save_id":"../bob"}"#,
+    ] {
+        let (st, _, err) = http_req(
+            addr,
+            "POST",
+            "/api/lobby/play",
+            Some(&alice_cookie),
+            Some(bad),
+        );
+        assert_eq!(st, 400, "{bad}: {err}");
+        assert!(!err.contains(dir.to_str().unwrap()));
+    }
+    assert!(!dir.join("saves/alice").exists());
+
     // Start two isolated rooms.
     let (st, _, body) = http_req(
         addr,
         "POST",
         "/api/lobby/play",
         Some(&alice_cookie),
-        Some(r#"{"mode":"campaign","seed":42,"fresh":false}"#),
+        Some(
+            r#"{"action":"new","draft":{"seed":"42","character":{"name":"서윤","female":true,"age":26,"traits":["MYOPIC"],"skills":{"survival":2},"stats":{"strength":10}}}}"#,
+        ),
     );
     assert_eq!(st, 200, "{body}");
+    let alice_id = serde_json::from_str::<Value>(&body).unwrap()["save_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let resume = serde_json::json!({"action": "resume", "save_id": alice_id}).to_string();
+    assert_eq!(
+        http_req(
+            addr,
+            "POST",
+            "/api/lobby/play",
+            Some(&bob_cookie),
+            Some(&resume)
+        )
+        .0,
+        404
+    );
+    assert_eq!(
+        http_req(
+            addr,
+            "POST",
+            "/api/lobby/play",
+            Some(&alice_cookie),
+            Some(&resume)
+        )
+        .0,
+        200
+    );
     let (st, _, body) = http_req(
         addr,
         "POST",
         "/api/lobby/play",
         Some(&bob_cookie),
-        Some(r#"{"mode":"tutorial","fresh":false}"#),
+        Some(
+            r#"{"action":"new","draft":{"seed":"77","character":{"name":"Pilot","scenario":"last_flight","profession":"medic_pilot","location":"sloc_field","freeform":true}}}"#,
+        ),
     );
     assert_eq!(st, 200, "{body}");
 
+    let bob_id = serde_json::from_str::<Value>(&body).unwrap()["save_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
     // Ownership checks: guest -> 401, wrong user -> 403.
+    let alice_path = format!("/ws/room/alice?role=player&save_id={alice_id}");
+    let bob_path = format!("/ws/room/bob?role=player&save_id={bob_id}");
     assert_eq!(
-        WsClient::connect(addr, "/ws/room/alice?role=player", None)
-            .err()
-            .unwrap(),
+        WsClient::connect(addr, &alice_path, None).err().unwrap(),
         401
     );
     assert_eq!(
-        WsClient::connect(addr, "/ws/room/alice?role=player", Some(&bob_cookie))
+        WsClient::connect(addr, &alice_path, Some(&bob_cookie))
             .err()
             .unwrap(),
         403
     );
 
     // Connect 32 concurrent WebSocket clients: 2 players + 15 spectators + 15 lobby viewers.
-    let mut alice_ws =
-        WsClient::connect(addr, "/ws/room/alice?role=player", Some(&alice_cookie)).unwrap();
+    let mut alice_ws = WsClient::connect(addr, &alice_path, Some(&alice_cookie)).unwrap();
     let alice_welcome = alice_ws.recv_json();
     assert_eq!(alice_welcome["role"], "player");
     assert!(alice_welcome["snapshot"]["hud"]["seed"].is_number());
 
-    let mut bob_ws =
-        WsClient::connect(addr, "/ws/room/bob?role=player", Some(&bob_cookie)).unwrap();
+    let mut bob_ws = WsClient::connect(addr, &bob_path, Some(&bob_cookie)).unwrap();
     let bob_welcome = bob_ws.recv_json();
     assert_eq!(bob_welcome["role"], "player");
 
@@ -465,6 +957,22 @@ fn lobby_serves_32_concurrent_users_rejects_33rd_and_isolates_rooms() {
     let lw = alice_lobby.recv_json();
     assert_eq!(lw["type"], "welcome");
     assert_eq!(lw["max_users"], 32);
+    let public = lw["rooms"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["room_id"] == "alice")
+        .unwrap();
+    assert_eq!(public["survivor"]["name"], "서윤");
+    assert_eq!(public["place"]["ko"], "대피소 Z+0");
+    assert_eq!(public["place"]["en"], "Shelter Z+0");
+    assert_eq!(public["clock"]["ko"], "08:00");
+    assert!(public["hp"].as_u64().unwrap() > 0);
+    assert!(public.get("save_id").is_none() && public.get("seed").is_none());
+    assert_eq!(
+        alice_welcome["snapshot"]["hud"]["survivor"],
+        "서윤 · 생존자"
+    );
     lobby_viewers.push(alice_lobby);
     for _ in 1..15 {
         let mut l = WsClient::connect(addr, "/ws/lobby", None).unwrap();
@@ -534,16 +1042,37 @@ fn lobby_serves_32_concurrent_users_rejects_33rd_and_isolates_rooms() {
     drop(lobby_viewers);
     server.join().unwrap();
 
-    assert!(dir.join("saves/alice/campaign/autosave.json").exists());
-    assert!(dir.join("saves/bob/tutorial/autosave.json").exists());
+    let alice_path = dir.join("saves/alice").join(alice_id).join("autosave.json");
+    let bob_path = dir.join("saves/bob").join(bob_id).join("autosave.json");
+    let alice = super::room::load_session(data, maps, &alice_path, Language::Ko, &[]).unwrap();
+    assert_eq!(alice.mission.survivor_name(), Some("서윤"));
+    let profile = alice.mission.character().unwrap();
+    assert!(profile.female && profile.traits.contains("MYOPIC"));
+    assert_eq!(profile.age, 26);
+    assert_eq!(profile.stats.strength, 10);
+    assert_eq!(profile.skills["survival"], 2);
+    let start = alice
+        .mission
+        .campaign
+        .as_ref()
+        .unwrap()
+        .start_site
+        .as_ref()
+        .unwrap();
+    assert!(!start.site.fallback, "{:?}", start.site);
+    assert!(start.site.map.starts_with("shelter"));
+    let bob = super::room::load_session(data, maps, &bob_path, Language::En, &[]).unwrap();
+    assert_eq!(bob.mission.survivor_name(), Some("Pilot"));
+    assert_eq!(bob.mission.character().unwrap().profession, "medic_pilot");
+    assert_eq!(bob.mission.character().unwrap().location, "sloc_field");
+    assert_eq!(
+        bob.mission.world.scenario_mission().unwrap().id,
+        "MISSION_HELICOPTER_REFUEL"
+    );
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = fs::metadata(dir.join("saves/alice/campaign/autosave.json"))
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777;
+        let mode = fs::metadata(&alice_path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
     }
     let _ = fs::remove_dir_all(&dir);
@@ -558,36 +1087,7 @@ fn lobby_coalesces_rapid_summary_and_watcher_bursts_without_losing_final_state()
     let store = AuthStore::open_with_iters(&dir, false, 500).unwrap();
     assert!(store.login("ghost_user", "password123").is_err());
 
-    let (data, maps) = world_data();
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap();
-    let shutdown = Arc::new(AtomicBool::new(false));
-    let server_shutdown = Arc::clone(&shutdown);
-    let server_dir = dir.clone();
-
-    let server = thread::spawn(move || {
-        serve_lobby_on(
-            listener,
-            data,
-            maps,
-            &data_dir(),
-            LobbyConfig {
-                roots: StaticRoots::from_data_dir(&data_dir()),
-                allowed_hosts: AllowedHosts::default(),
-                languages: Languages::new(&data_dir(), None),
-                locale: None,
-                lobby_dir: server_dir,
-                max_users: DEFAULT_MAX_USERS,
-                motd: "Coalesce test".to_owned(),
-                secure_cookie: false,
-            },
-            server_shutdown,
-            ServerTimeouts::default(),
-            Duration::from_secs(60),
-            500,
-        )
-        .unwrap();
-    });
+    let (addr, shutdown, server) = start_lobby(&dir, "Coalesce test", ServerTimeouts::default());
 
     let (st, hdrs, _) = http_req(
         addr,
@@ -598,19 +1098,23 @@ fn lobby_coalesces_rapid_summary_and_watcher_bursts_without_losing_final_state()
     );
     assert_eq!(st, 200);
     let cookie = cookie_pair(&hdrs);
-    let (st, _, _) = http_req(
+    let (st, _, body) = http_req(
         addr,
         "POST",
         "/api/lobby/play",
         Some(&cookie),
-        Some(r#"{"mode":"campaign","seed":77,"fresh":false}"#),
+        Some(r#"{"action":"new","draft":{"seed":"77","character":{"name":"Tester"}}}"#),
     );
     assert_eq!(st, 200);
 
     let mut lobby_ws = WsClient::connect(addr, "/ws/lobby", None).unwrap();
     assert_eq!(lobby_ws.recv_json()["type"], "welcome");
-    let mut player_ws =
-        WsClient::connect(addr, "/ws/room/burst?role=player", Some(&cookie)).unwrap();
+    let launch: Value = serde_json::from_str(&body).unwrap();
+    let path = format!(
+        "/ws/room/burst?role=player&save_id={}",
+        launch["save_id"].as_str().unwrap()
+    );
+    let mut player_ws = WsClient::connect(addr, &path, Some(&cookie)).unwrap();
     assert_eq!(player_ws.recv_json()["role"], "player");
     let mut watch_ws = WsClient::connect(addr, "/ws/room/burst?role=watch", None).unwrap();
     let watch_welcome = watch_ws.recv_json();
@@ -742,18 +1246,38 @@ fn seed_16_longplay_lobby_saves() {
 
     for i in 1..=16usize {
         let user = format!("worker{i}");
-        let mode = if (9..=12).contains(&i) || (15..=16).contains(&i) {
-            GameMode::CampaignHordes
-        } else {
-            GameMode::Campaign
-        };
+        let hordes = (9..=12).contains(&i) || (15..=16).contains(&i);
         let seed = 3000 + i as u64;
         let user_dir = saves_root.join(&user);
-        let save_dir = user_dir.join(mode.id());
-
-        let (mut session, manual_path, _, _) =
-            create_or_load_session(data, maps, mode, Some(seed), true, &save_dir, Language::Ko)
-                .expect("create session");
+        // This long-play fixture deliberately needs the original shelter basement.
+        let options = crt_core::character::CharacterOptions {
+            name: Some(user.clone()),
+            ..Default::default()
+        };
+        let survivor = crate::view::creation::survivor(
+            data,
+            &data.character_catalog().unwrap(),
+            &options,
+            Language::Ko,
+            Language::En,
+        );
+        let save_id = super::room::new_save(&user_dir, &survivor).unwrap();
+        let save_dir = user_dir.join(&save_id);
+        let manual_path = save_dir.join("character.json");
+        let mut mission = crate::mission::Start {
+            campaign: true,
+            seed: Some(seed),
+            wandering_hordes: hordes,
+            random_npcs: hordes,
+            survivor: Some(crt_core::Survivor::new(data)),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .expect("create session");
+        mission.world.set_pickup_limit_capacity(true).unwrap();
+        let mut session = crate::controls::Session::new(mission);
+        session.set_export_language(Language::Ko);
+        session.teach();
         let prev_manual_pickup = session.mission.world.manual_pickup();
         session.mission.world.set_manual_pickup(true);
         let surface_monsters = session.mission.world.monsters().len();
@@ -1008,8 +1532,7 @@ fn seed_16_longplay_lobby_saves() {
         }
 
         println!(
-            "seeded {user} mode={} seed={seed} surface_monsters={surface_monsters} z={} zones={} start={start_pos:?} pantry={pantry_pos:?} winter=({winter_carried} carried, {winter_pantry} pantry) clock={clock:?} -> {}",
-            mode.id(),
+            "seeded {user} save={save_id} seed={seed} surface_monsters={surface_monsters} z={} zones={} start={start_pos:?} pantry={pantry_pos:?} winter=({winter_carried} carried, {winter_pantry} pantry) clock={clock:?} -> {}",
             restored.mission.world.elevation(),
             restored.mission.world.visited_zones().count(),
             manual_path.display()

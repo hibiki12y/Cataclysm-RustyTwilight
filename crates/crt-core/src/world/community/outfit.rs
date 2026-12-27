@@ -6,10 +6,12 @@
 //!
 //! All spawning rolls use a dedicated RNG stream derived from `(seed, id)` so
 //! existing NPC strength, shop stock and restock streams never shift.
-use anyhow::Result;
+use anyhow::{ensure, Context, Result};
 
-use super::{super::gates, NpcGear, World};
-use crate::{catalog::ItemDefinition, random::Random, Item};
+use super::{super::gates, random::TEAM, Npc, NpcGear, World};
+use crate::{
+    catalog::ItemDefinition, character::StartingItem, mapgen::FoundPiece, random::Random, Item,
+};
 
 /// Dedicated tag mixed into the outfit RNG stream.
 const OUTFIT_TAG: u64 = 0x6f75_7466_6974_5f31;
@@ -94,6 +96,148 @@ fn pick_group(world: &World<'_>, class_id: &str, slot: &str) -> Option<String> {
 }
 
 impl World<'_> {
+    /// Keep a teammate's belt, sheath or tool and its contents together. The
+    /// normal loot path already handles charged stacks and bottled liquids.
+    /// Nest solids before shelving the outer item, so neither the survivor
+    /// nor the companion owns a second loose copy of the contents.
+    fn place_profession_supply(&mut self, mut piece: FoundPiece) -> Result<Vec<u64>> {
+        let data = self.map.catalog();
+        let Some(def) = data.item_definition(&piece.id) else {
+            return Ok(Vec::new());
+        };
+        // A mod can exclude the holder without excluding its contents.
+        // Skip the entire package before separating its children.
+        if def.liquid
+            || def.flags.contains("NO_DROP")
+            || !data.spawn_enabled(crate::SpawnKind::Item, &piece.id)
+        {
+            return Ok(Vec::new());
+        }
+        let solids = !def.count_by_charges
+            && !def.preserves
+            && piece
+                .inside
+                .iter()
+                .all(|child| data.item_definition(&child.id).map_or(true, |d| !d.liquid));
+        let children = if solids {
+            std::mem::take(&mut piece.inside)
+        } else {
+            Vec::new()
+        };
+        let ids: Vec<_> = self
+            .put_piece(self.player(), &piece)
+            .into_iter()
+            .flatten()
+            .collect();
+        if !children.is_empty() {
+            ensure!(ids.len() == 1, "missing profession equipment holder");
+            for child in children {
+                for id in self.place_profession_supply(child)? {
+                    self.nest(id, ids[0]);
+                }
+            }
+        }
+        Ok(ids)
+    }
+
+    /// Use the same draws and copy limits for every class. Only a newly
+    /// created profession team reads the extra packaging and charge rolls.
+    fn outfit_group(
+        &mut self,
+        group: &str,
+        rolls: &mut Random,
+        limit: u32,
+        team: bool,
+    ) -> Result<Vec<u64>> {
+        let data = self.map.catalog();
+        let mut ids = Vec::new();
+        if group == "EMPTY_GROUP" || !data.item_groups.contains(group) {
+            return Ok(ids);
+        }
+        let mut details = *rolls;
+        let rows = data.roll_death_drops(Some(group), &[], rolls)?;
+        if team {
+            let mut pieces = data.cargo_group(group, &mut details)?.into_iter();
+            for (_, count) in rows {
+                for copy in 0..count {
+                    let piece = pieces.next().context("missing profession equipment")?;
+                    if copy < limit {
+                        for id in self.place_profession_supply(piece)? {
+                            self.shelve(id);
+                            ids.push(id);
+                        }
+                    }
+                }
+            }
+        } else {
+            for (item, count) in rows {
+                if let Some(kind) = data.item_kind(&item) {
+                    for _ in 0..count.min(limit) {
+                        ids.extend(spawn_stored_item(self, kind)?);
+                    }
+                }
+            }
+        }
+        Ok(ids)
+    }
+
+    /// A profession's weapon group may put a loaded magazine inside its
+    /// rifle. Resolve the same draw with its packaging and use the normal
+    /// starting equipment checks for caliber, magazine fit and capacity.
+    fn profession_weapon(
+        &mut self,
+        group: &str,
+        kind: Item,
+        mut rolls: Random,
+    ) -> Result<Option<u64>> {
+        let data = self.map.catalog();
+        let magazine = data.magazine_stats(kind);
+        if !self.ranged_enabled() || (magazine.is_none() && data.gun_stats(kind).is_none()) {
+            return spawn_stored_item(self, kind);
+        }
+        let piece = data
+            .cargo_group(group, &mut rolls)?
+            .into_iter()
+            .next()
+            .context("missing profession weapon")?;
+        let Some(gun) = data.item_kind(&piece.id).and_then(|k| data.gun_stats(k)) else {
+            return spawn_stored_item(self, kind);
+        };
+        let holder = if magazine.is_some() {
+            piece
+                .inside
+                .iter()
+                .find(|p| p.id == data.item_id(kind))
+                .context("missing profession magazine")?
+        } else {
+            &piece
+        };
+        let mut weapon = StartingItem {
+            id: piece.id.clone(),
+            count: 1,
+            magazine: magazine.map(|_| holder.id.clone()),
+            ..Default::default()
+        };
+        if let Some(rule) = holder.guns.iter().rev().find(|r| r.ammo_item.is_some()) {
+            let capacity = magazine.map_or(gun.clip_size, |m| m.capacity);
+            let [lo, hi] = rule.charges;
+            let hi = if hi < 0 { i32::from(capacity) } else { hi };
+            let lo = if lo < 0 { hi } else { lo.min(hi) };
+            let rounds = lo as u32 + rolls.below(u64::from(hi.abs_diff(lo)) + 1) as u32;
+            if rounds > 0 {
+                weapon.ammo.clone_from(&rule.ammo_item);
+                weapon.charges = Some(rounds);
+            }
+        }
+        let ids = self.place_bn_stack(self.player(), &[weapon])?;
+        ensure!(
+            ids.len() == 1,
+            "unexpected loose profession weapon contents"
+        );
+        self.shelve(ids[0]);
+        Ok(Some(ids[0]))
+    }
+
     /// Roll a newly spawned resident's starting weapon, worn clothes and
     /// carried items under `gates::NPC_STARTING_GEAR`.
     ///
@@ -102,15 +246,16 @@ impl World<'_> {
     pub(super) fn roll_npc_outfit(
         &mut self,
         class_id: &str,
-        npc_id: u32,
+        npc: &Npc,
         seed: u64,
     ) -> Result<Option<NpcGear>> {
         if !self.in_wave(gates::NPC_STARTING_GEAR) {
             return Ok(None);
         }
-        let mut rolls = Random(seed ^ OUTFIT_TAG ^ u64::from(npc_id));
+        let mut rolls = Random(seed ^ OUTFIT_TAG ^ u64::from(npc.id));
         let overrides = self.map.catalog().npc_class_gear(class_id).cloned();
         let mut gear = NpcGear::default();
+        let team = npc.template.starts_with(TEAM);
 
         // 1. Weapon (`weapon_override` or BN fallback category group).
         let weapon_group = overrides
@@ -125,35 +270,28 @@ impl World<'_> {
             });
         if let Some(group) = weapon_group.filter(|g| g != "EMPTY_GROUP") {
             if self.map.catalog().item_groups.contains(&group) {
+                // Reading the weapon's modifiers must not advance the stream
+                // used for the rest of the outfit.
+                let weapon_rolls = rolls;
                 let dropped = self
                     .map
                     .catalog()
                     .roll_death_drops(Some(&group), &[], &mut rolls)?;
                 if let Some((item_id, _)) = dropped.into_iter().next() {
                     if let Some(kind) = self.map.catalog().item_kind(&item_id) {
-                        if let Some(id) = spawn_stored_item(self, kind)? {
-                            gear.weapon = Some(id);
-                        }
+                        gear.weapon = if team {
+                            self.profession_weapon(&group, kind, weapon_rolls)?
+                        } else {
+                            spawn_stored_item(self, kind)?
+                        };
                     }
                 }
             }
         }
 
         // 2. Worn clothing (`worn_override` or standard BN clothing slots).
-        let worn_group = overrides.as_ref().and_then(|o| o.worn_override.clone());
-        let mut worn_items: Vec<String> = Vec::new();
-        if let Some(group) = worn_group {
-            if group != "EMPTY_GROUP" && self.map.catalog().item_groups.contains(&group) {
-                for (item_id, count) in
-                    self.map
-                        .catalog()
-                        .roll_death_drops(Some(&group), &[], &mut rolls)?
-                {
-                    for _ in 0..count.min(4) {
-                        worn_items.push(item_id.clone());
-                    }
-                }
-            }
+        if let Some(group) = overrides.as_ref().and_then(|o| o.worn_override.as_deref()) {
+            gear.worn = self.outfit_group(group, &mut rolls, 4, team)?;
         } else {
             for slot in CLOTHING_SLOTS {
                 let Some(group) = pick_group(self, class_id, slot) else {
@@ -163,43 +301,20 @@ impl World<'_> {
                     .map
                     .catalog()
                     .roll_death_drops(Some(&group), &[], &mut rolls)?;
-                if let Some((item_id, _)) = rolled.into_iter().next() {
-                    worn_items.push(item_id);
-                }
-            }
-        }
-        for item_id in worn_items {
-            if let Some(kind) = self.map.catalog().item_kind(&item_id) {
-                if let Some(id) = spawn_stored_item(self, kind)? {
-                    gear.worn.push(id);
+                if let Some(kind) = rolled
+                    .first()
+                    .and_then(|(id, _)| self.map.catalog().item_kind(id))
+                {
+                    gear.worn.extend(spawn_stored_item(self, kind)?);
                 }
             }
         }
 
         // 3. Carried items (`carry_override` or default lighter).
-        let carry_group = overrides.as_ref().and_then(|o| o.carry_override.clone());
-        let mut carry_items: Vec<String> = Vec::new();
-        if let Some(group) = carry_group {
-            if group != "EMPTY_GROUP" && self.map.catalog().item_groups.contains(&group) {
-                for (item_id, count) in
-                    self.map
-                        .catalog()
-                        .roll_death_drops(Some(&group), &[], &mut rolls)?
-                {
-                    for _ in 0..count.min(8) {
-                        carry_items.push(item_id.clone());
-                    }
-                }
-            }
-        } else if self.map.catalog().item_kind("lighter").is_some() {
-            carry_items.push("lighter".to_owned());
-        }
-        for item_id in carry_items {
-            if let Some(kind) = self.map.catalog().item_kind(&item_id) {
-                if let Some(id) = spawn_stored_item(self, kind)? {
-                    gear.carried.push(id);
-                }
-            }
+        if let Some(group) = overrides.as_ref().and_then(|o| o.carry_override.as_deref()) {
+            gear.carried = self.outfit_group(group, &mut rolls, 8, team)?;
+        } else if let Some(kind) = self.map.catalog().item_kind("lighter") {
+            gear.carried.extend(spawn_stored_item(self, kind)?);
         }
 
         let has_any = gear.ids().next().is_some();
@@ -220,6 +335,181 @@ impl World<'_> {
 mod tests {
     use super::*;
     use crate::{catalog::checkout::data, Calendar, Cell, Map, Point, Survivor, Wave};
+
+    fn crew(classes: &[String]) -> World<'static> {
+        let data = data();
+        let floor = Cell {
+            terrain: data.terrain("t_floor").unwrap(),
+            furniture: None,
+        };
+        let mut w = World::new(
+            Map::from_cells(data, 5, 5, vec![floor; 25]),
+            Point { x: 2, y: 2 },
+        )
+        .unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_ranged().unwrap();
+        let cars = crate::vehicles::VehicleCatalog::from_json("[]").unwrap();
+        w.enable_vehicles(&cars, Calendar::default()).unwrap();
+        w.enable_community(data.community_catalog().unwrap())
+            .unwrap();
+        w.start_profession_followers(classes, 42, None, false)
+            .unwrap();
+        w
+    }
+
+    fn find_gear(w: &World<'_>, ids: &[u64], kind: &str) -> u64 {
+        ids.iter()
+            .copied()
+            .find(|&id| w.item_id(w.cargo_item(id).unwrap().kind) == kind)
+            .unwrap_or_else(|| panic!("missing companion item {kind}"))
+    }
+
+    fn only_child(w: &World<'_>, parent: u64, kind: &str) -> u64 {
+        let mut contents = w.nested(parent);
+        let child = contents.next().unwrap();
+        assert_eq!(child.parent, parent);
+        assert_eq!(w.item_id(child.kind), kind);
+        assert!(contents.next().is_none());
+        assert!(w.cargo_item(child.id).is_none() && w.instance(child.id).is_none());
+        child.id
+    }
+
+    /// The shooter must wield the outer rifle, with the actual 75-round drum
+    /// still installed after reloading. The thief keeps the usual crowbar.
+    #[test]
+    fn heist_crew_keeps_the_loaded_rifle_and_its_magazine() {
+        let jobs = data().character_catalog().unwrap().professions;
+        let classes = &jobs["heist_crew"].npcs;
+        let check = |w: &World<'_>| {
+            let shooter = w.npc(1).unwrap().gear.as_ref().unwrap();
+            let rifle = shooter.weapon.unwrap();
+            assert_eq!(w.item_id(w.cargo_item(rifle).unwrap().kind), "aksemi");
+            let load = w.mounted_load(rifle);
+            let (holder, magazine) = load.magazine.unwrap();
+            assert_ne!(holder, rifle);
+            assert_eq!(w.item_id(magazine), "akdrum75");
+            assert!(w.cargo_item(holder).is_none() && w.instance(holder).is_none());
+            assert_eq!(
+                load.rounds,
+                Some((data().item_kind("762_m43").unwrap(), 75))
+            );
+            assert_eq!((shooter.worn.len(), shooter.carried.len()), (10, 5));
+            // The source gives the shooter a separate pack of NATO rounds.
+            // Its count and caliber are independent of the installed drum.
+            let spare = find_gear(w, &shooter.carried, "762_51");
+            assert_eq!(w.cargo_loose_rounds(spare), Some(150));
+            let thief = w.npc(2).unwrap().gear.as_ref().unwrap();
+            assert_eq!(
+                w.item_id(w.cargo_item(thief.weapon.unwrap()).unwrap().kind),
+                "crowbar"
+            );
+            (rifle, holder, spare)
+        };
+        let mut original = crew(classes);
+        let ids = check(&original);
+        original.advance_time(100).unwrap();
+        let saved = original.snapshot().unwrap();
+        let mut restored = crew(classes);
+        restored
+            .restore_snapshot(&saved, |_| unreachable!())
+            .unwrap();
+        assert_eq!(check(&restored), ids);
+    }
+
+    /// The hunter's spare rounds and knife belong inside worn equipment.
+    /// Compare the physical ids before play and after a first-turn reload.
+    #[test]
+    fn hunter_keeps_ammunition_and_knife_inside_their_holders() {
+        let classes = ["NC_PROF_NEIGHBORHOOD_HUNTER".into()];
+        let check = |w: &World<'_>| {
+            let gear = w.npc(1).unwrap().gear.as_ref().unwrap();
+            let bandolier = find_gear(w, &gear.worn, "bandolier_rifle");
+            let ammo = only_child(w, bandolier, "3006");
+            assert_eq!(w.items.portion_of(ammo), Some(16));
+            let sheath = find_gear(w, &gear.worn, "sheath");
+            let knife = only_child(w, sheath, "knife_hunting");
+            (bandolier, ammo, sheath, knife)
+        };
+        let mut original = crew(&classes);
+        let ids = check(&original);
+        original.advance_time(100).unwrap();
+        let saved = original.snapshot().unwrap();
+        let mut restored = crew(&classes);
+        restored
+            .restore_snapshot(&saved, |_| unreachable!())
+            .unwrap();
+        assert_eq!(check(&restored), ids);
+    }
+
+    /// Both professions issue an arc welder with a charged cell inside.
+    /// Ask the tool's power lookup to find that exact cell after restoration.
+    #[test]
+    fn profession_welders_keep_a_usable_charged_cell() {
+        let check = |w: &World<'_>| {
+            let gear = w.npc(1).unwrap().gear.as_ref().unwrap();
+            let welder = find_gear(w, &gear.carried, "welder");
+            let cell = only_child(w, welder, "medium_battery_cell");
+            assert_eq!(w.inner_cells(welder).collect::<Vec<_>>(), [(cell, 500)]);
+            (welder, cell)
+        };
+        for class in ["NC_PROF_NEIGHBORHOOD_MECHANIC", "NC_PROF_GANG_SCRAPPER_2"] {
+            let classes = [class.into()];
+            let mut original = crew(&classes);
+            let ids = check(&original);
+            original.advance_time(100).unwrap();
+            let saved = original.snapshot().unwrap();
+            let mut restored = crew(&classes);
+            restored
+                .restore_snapshot(&saved, |_| unreachable!())
+                .unwrap();
+            assert_eq!(check(&restored), ids);
+        }
+    }
+
+    /// Roll the same mixed class group both ways. Extra draws for the
+    /// teammate's nested tools and drinks must not change ordinary residents
+    /// or the random sequence used to dress the rest of the character.
+    #[test]
+    fn mixed_profession_supplies_keep_the_ordinary_outfit_stream() {
+        let mut w = crew(&[]);
+        let group = "NC_PROF_NEIGHBORHOOD_MECHANIC_carry";
+        let mut ordinary = Random(42);
+        let mut team = ordinary;
+        let plain = w.outfit_group(group, &mut ordinary, 8, false).unwrap();
+        let packed = w.outfit_group(group, &mut team, 8, true).unwrap();
+        assert_eq!(ordinary, team);
+        let loose = find_gear(&w, &plain, "medium_battery_cell");
+        assert_eq!(w.cargo_charge(loose), Some(0));
+        let belt = find_gear(&w, &plain, "tool_belt");
+        assert!(w.nested(belt).next().is_none());
+        assert!(plain.iter().all(|&id| w.cargo_contents(id).is_none()));
+        let belt = find_gear(&w, &packed, "tool_belt");
+        let tools: Vec<_> = w.nested(belt).map(|i| w.item_id(i.kind)).collect();
+        assert_eq!(tools, ["wrench", "screwdriver"]);
+        assert!(packed
+            .iter()
+            .filter_map(|&id| w.cargo_contents(id))
+            .any(|liquid| w.item_id(liquid.kind) == "beer" && liquid.charges == 1));
+    }
+
+    /// A direct weapon entry puts its rounds into the rifle itself. Check
+    /// that the hunter's shoulder strap never becomes a detachable magazine.
+    #[test]
+    fn neighborhood_hunter_loads_the_integral_rifle() {
+        let w = crew(&["NC_PROF_NEIGHBORHOOD_HUNTER".into()]);
+        let rifle = w.npc(1).unwrap().gear.as_ref().unwrap().weapon.unwrap();
+        assert_eq!(
+            w.item_id(w.cargo_item(rifle).unwrap().kind),
+            "remington_700"
+        );
+        let load = w.mounted_load(rifle);
+        assert!(load.magazine.is_none());
+        assert_eq!(load.rounds, Some((data().item_kind("3006").unwrap(), 4)));
+    }
 
     /// `spawn_stored_item` must skip liquids/uncontainerized items cleanly
     /// instead of failing mid-game `spawn_npc`.

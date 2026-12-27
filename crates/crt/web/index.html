@@ -15,26 +15,26 @@
   <body>
     <div id="app" class="app-shell" data-sidebar-style="labels">
       <main id="main-grid" class="main-grid">
-        <section id="viewport-pane" class="viewport-pane" aria-label="Game viewport">
+        <section id="viewport-pane" class="viewport-pane">
           <canvas id="map-canvas"></canvas>
 
-          <div id="utility-strip" class="utility-strip" hidden>
+          <div id="utility-strip" class="utility-strip" role="group" hidden>
             <span id="hud-seed" class="strip-seed mono"></span>
-            <select id="tileset-select" class="control-select" title="Tileset (F6)"></select>
-            <select id="lang-select" class="control-select control-select-compact" title="Language (F2)"></select>
+            <select id="tileset-select" class="control-select"></select>
+            <select id="lang-select" class="control-select control-select-compact"></select>
             <div class="control-group">
-              <button id="zoom-out" class="control-btn icon-btn" type="button" title="Zoom out">−</button>
+              <button id="zoom-out" class="control-btn icon-btn" type="button">−</button>
               <span id="zoom-value" class="zoom-readout mono">48px</span>
-              <button id="zoom-in" class="control-btn icon-btn" type="button" title="Zoom in">+</button>
+              <button id="zoom-in" class="control-btn icon-btn" type="button">+</button>
             </div>
-            <button id="camera-toggle" class="control-btn" type="button" title="Camera mode (F5)">Follow</button>
-            <button id="camera-center" class="control-btn" type="button" title="Center camera (Home)">Center</button>
-            <label id="volume-control" class="volume-control" title="Volume">
+            <button id="camera-toggle" class="control-btn" type="button">추적 (F5)</button>
+            <button id="camera-center" class="control-btn" type="button">중앙</button>
+            <label id="volume-control" class="volume-control">
               <span id="volume-icon" aria-hidden="true">♪</span>
               <input id="volume-slider" type="range" min="0" max="100" step="5" value="50" />
             </label>
-            <button id="btn-strip-help" class="control-btn" type="button" title="Help (?)">?</button>
-            <button id="btn-strip-menu" class="control-btn" type="button" title="Menu (Esc)">Esc</button>
+            <button id="btn-strip-help" class="control-btn" type="button">?</button>
+            <button id="btn-strip-menu" class="control-btn" type="button">Esc</button>
           </div>
 
           <div id="cursor-banner" class="cursor-banner" hidden></div>
@@ -61,12 +61,12 @@
           <div id="status-banner" class="status-banner" hidden></div>
         </section>
 
-        <aside id="bn-sidebar" class="sidebar" aria-label="Status sidebar">
+        <aside id="bn-sidebar" class="sidebar">
           <div id="bn-hint-row" class="bn-hint-row">
             <div class="bn-hint-links">
-              <button id="hint-help" class="hint-btn" type="button" title="Help (?)">? 도움말</button>
-              <button id="hint-layout" class="hint-btn" type="button" title="Cycle sidebar (})">} 레이아웃</button>
-              <button id="hint-menu" class="hint-btn" type="button" title="Menu (Esc)">Esc 메뉴</button>
+              <button id="hint-help" class="hint-btn" type="button">? 도움말</button>
+              <button id="hint-layout" class="hint-btn" type="button">} 레이아웃</button>
+              <button id="hint-menu" class="hint-btn" type="button">Esc 메뉴</button>
             </div>
             <div class="bn-hint-meta">
               <button id="btn-lobby" class="hint-btn" type="button" hidden>로비</button>
@@ -78,11 +78,14 @@
                 type="button"
                 aria-expanded="false"
                 aria-controls="utility-strip"
-                title="도구 모음"
               >≡</button>
             </div>
           </div>
 
+          <div id="survivor-row" class="survivor-row" hidden>
+            <button id="btn-character" type="button" class="hint-btn"></button>
+            <button id="btn-actions" type="button" class="hint-btn"></button>
+          </div>
           <section id="bn-limbs" class="bn-block bn-limbs"></section>
           <section id="bn-char" class="bn-block bn-char"></section>
           <section id="bn-stats" class="bn-block bn-stats" hidden></section>
@@ -103,7 +106,7 @@
           <section id="bn-vehicle" class="bn-block bn-vehicle" hidden></section>
 
           <section id="bn-log-section" class="bn-block bn-log-section">
-            <button id="log-title" class="bn-log-head" type="button" title="전체 기록 (P)">기록 (P)</button>
+            <button id="log-title" class="bn-log-head" type="button">기록 (P)</button>
             <ul id="message-log" class="message-log"></ul>
           </section>
 

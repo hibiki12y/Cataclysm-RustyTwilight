@@ -147,6 +147,20 @@ impl OptionValue {
     fn same_type(&self, other: &Self) -> bool {
         std::mem::discriminant(self) == std::mem::discriminant(other)
     }
+
+    /// BN's string selectors leave the previous setting untouched when a
+    /// later mod supplies a choice outside the list.
+    fn recognized_choice(&self, name: &str) -> bool {
+        match (name, self) {
+            ("CHARACTER_POINT_POOLS", Self::Text(value)) => {
+                matches!(value.as_str(), "any" | "multi_pool" | "no_freeform")
+            }
+            ("STARTING_NPC", Self::Text(value)) => {
+                matches!(value.as_str(), "always" | "never" | "scenario")
+            }
+            _ => true,
+        }
+    }
 }
 
 /// The final value of one option and where it comes from.
@@ -166,6 +180,25 @@ impl GameOption {
     /// CRT can only switch training off, and only while the scripts of the
     /// mod that asks for it run.
     fn applied(&self, name: &str, scripts: &[String]) -> bool {
+        // The scenario chooser uses zero to disable city starts. Other
+        // city sizes still have no effect on CRT's region generator.
+        match name {
+            "CITY_SIZE" => return self.value == OptionValue::Int(0),
+            "BLACK_ROAD" | "STATIC_NPC" | "ENFORCE_PROFESSION_AGE_RANGE" => {
+                return matches!(self.value, OptionValue::Bool(_));
+            }
+            "CHARACTER_POINT_POOLS" | "STARTING_NPC" => {
+                return matches!(self.value, OptionValue::Text(_))
+                    && self.value.recognized_choice(name);
+            }
+            "INITIAL_STAT_POINTS"
+            | "INITIAL_TRAIT_POINTS"
+            | "INITIAL_SKILL_POINTS"
+            | "MAX_TRAIT_POINTS" => {
+                return matches!(self.value, OptionValue::Int(0..=1000));
+            }
+            _ => {}
+        }
         if name == "SKILL_TRAINING_SPEED" {
             return cfg!(feature = "lua")
                 && self.value == OptionValue::Float(0.0)
@@ -344,6 +377,9 @@ impl Loader {
         let value = OptionValue::read(&name, &row.record)
             .filter(|value| known.map_or(true, |known| known.same_type(value)));
         if let Some(value) = value {
+            if !value.recognized_choice(&name) {
+                return;
+            }
             let default = match self.mod_id {
                 None => Some(value.clone()),
                 Some(_) => default,

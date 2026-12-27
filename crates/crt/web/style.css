@@ -120,6 +120,7 @@ body {
 .app-shell {
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
   background: var(--bn-black);
 }
@@ -310,6 +311,10 @@ body {
   pointer-events: none;
 }
 
+.viewport-pane:has(.viewport-footer:not([hidden])) .look-overlay {
+  bottom: 40px;
+}
+
 .look-overlay-head {
   display: flex;
   justify-content: space-between;
@@ -411,7 +416,7 @@ body {
   background: var(--bn-black);
   border-left: 1px solid var(--bn-dgray);
   gap: 3px;
-  overflow: hidden;
+  overflow: hidden auto;
   font-size: 11.5px;
   line-height: 1.24;
 }
@@ -427,6 +432,34 @@ body {
   flex-shrink: 0;
   order: 0;
 }
+
+.survivor-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding-bottom: 2px;
+  border-bottom: 1px solid var(--bn-dgray);
+}
+
+.survivor-row .hint-btn {
+  font-size: 12px;
+  padding: 3px 2px;
+  color: var(--bn-lcyan);
+}
+
+#btn-character {
+  color: var(--bn-white);
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  margin-right: auto;
+  font-weight: bold;
+}
+
+#btn-character:enabled:hover { color: var(--bn-yellow); }
+.survivor-row .hint-btn:disabled { cursor: default; text-decoration: none; }
 
 .bn-hint-links,
 .bn-hint-meta {
@@ -1135,13 +1168,19 @@ body {
 
 .char-sheet-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 4px 10px;
   padding-bottom: 4px;
   border-bottom: 1px solid var(--bn-white);
   font-size: 12px;
   flex-shrink: 0;
+}
+
+.char-sheet-top > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .char-sheet-grid {
@@ -1191,7 +1230,7 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 /* === Floating curses overlays (Pause, Options, Help, Log, Action Menu, Slots, Lesson, Question) === */
@@ -1294,6 +1333,8 @@ body {
   display: flex;
   flex-direction: column;
   gap: 1px;
+  max-height: calc(100dvh - 72px);
+  overflow-y: auto;
 }
 
 .bn-pause-row {
@@ -1463,7 +1504,7 @@ body {
 /* Responsive cap on smaller viewports */
 @media (max-width: 1080px) {
   .main-grid {
-    grid-template-columns: minmax(0, 1fr) min(var(--sidebar-w), 30vw);
+    grid-template-columns: minmax(0, 1fr) clamp(268px, 32vw, var(--sidebar-w));
   }
   .bn-limbs,
   .bn-char,
@@ -1479,6 +1520,48 @@ body {
   .help-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* Scroll the sheet as one document when individual boxes would be too short. */
+@media (max-width: 1080px), (max-height: 520px) {
+  .char-sheet-grid {
+    grid-template-rows: none;
+    grid-auto-rows: max-content;
+    overflow-y: auto;
+  }
+  .char-sheet-grid .cs-box-body { flex: none; }
+}
+
+@media (max-width: 680px) {
+  .main-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) min(40dvh, 360px);
+  }
+  .sidebar {
+    border-left: 0;
+    border-top: 1px solid var(--bn-dgray);
+    padding: 0 9px 12px;
+    font-size: 13px;
+    gap: 5px;
+    overscroll-behavior: contain;
+  }
+  .bn-hint-row {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--bn-black);
+  }
+  .hint-btn,
+  .survivor-row .hint-btn {
+    min-height: 36px;
+    font-size: 12px;
+    padding: 4px;
+  }
+  .bn-hint-links, .bn-hint-meta { gap: 3px; }
+  .bn-limbs, .bn-char, .bn-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .char-sheet-grid { grid-template-columns: minmax(0, 1fr); }
+  .viewport-modal { position: fixed; }
+  .viewport-modal .modal-footer button { min-height: 38px; }
 }
 
 /* Static xterm-256 classes for CSP style-src 'self' (zero element.style.*) */

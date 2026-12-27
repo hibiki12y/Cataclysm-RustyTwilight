@@ -2,9 +2,10 @@
 //!
 //! Each room borrows the process-wide `&Catalog` and `&MapLibrary`, owns its
 //! own `Session`, `Slots`, `Autosave` (so `RefCell` never crosses threads), and
-//! save directory under `<lobby-dir>/saves/<canonical_user>/<mode>/`.
+//! save directory under `<lobby-dir>/saves/<canonical_user>/<save_id>/`.
 
 use std::{
+    cell::Cell,
     collections::BTreeMap,
     fs,
     net::TcpStream,
@@ -20,11 +21,11 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use crt_core::{Catalog, MapLibrary, Point, Survivor, MOVES_PER_TURN, PLAYER_MAX_HP};
+use crt_core::{Catalog, MapLibrary, Point};
 
 use super::{
-    auth::{set_mode, unix_now},
-    state::{GameMode, LobbyState, MorgueEntry, RoomSummary, UserSlotGuard},
+    auth::{fill_random, hex_encode, set_mode, unix_now, write_atomic_private},
+    state::{LobbyState, MorgueEntry, RoomSummary, UserSlotGuard},
 };
 use crate::{
     checkpoint,
@@ -35,9 +36,12 @@ use crate::{
         Desk, Refused, Reply,
     },
     controls::Session,
-    mission::{Phase, Start},
+    mission::Phase,
     translate::{Languages, Locale, LOCALES},
-    view::{Language, View},
+    view::{
+        creation::{RunInfo, Survivor},
+        Language, View,
+    },
     web::{
         check_web_saves, close_viewer, delta::SceneEncoder, elapsed_ms, encode_json_frame,
         flush_saves, read_ws_into, reject_status, send_json, write_ws_loop, ws, ClientMsg,
@@ -76,19 +80,20 @@ struct RoomWsGuard {
 }
 
 const SAVE_FILES: &[&str] = &[
-    "campaign.json",
-    "campaign.json.bak",
-    "campaign.json.slot2",
-    "campaign.json.slot2.bak",
-    "campaign.json.slot3",
-    "campaign.json.slot3.bak",
-    "campaign.json.slot4",
-    "campaign.json.slot4.bak",
+    "character.json",
+    "character.json.bak",
+    "character.json.slot2",
+    "character.json.slot2.bak",
+    "character.json.slot3",
+    "character.json.slot3.bak",
+    "character.json.slot4",
+    "character.json.slot4.bak",
     "autosave.json",
     "autosave.json.bak",
+    "survivor.json",
 ];
 
-/// Enforces `0700` on `<lobby-dir>/saves/<user>` and `<mode>` and `0600` on
+/// Enforces `0700` on `<lobby-dir>/saves/<user>` and `<save_id>` and `0600` on
 /// all save files regardless of host `umask`.
 fn tighten_save_modes(save_dir: &Path) {
     if let Some(user_dir) = save_dir.parent() {
@@ -103,174 +108,168 @@ fn tighten_save_modes(save_dir: &Path) {
     }
 }
 
-/// Removes existing manual/slot/auto save files when a player requests a fresh run.
-pub(super) fn clear_save_dir(save_dir: &Path) -> Result<()> {
-    if !save_dir.exists() {
-        return Ok(());
+/// Write a label only after the game has been built. Even identical survivor
+/// names and seeds get separate save slots. Never truncate an earlier game.
+pub(super) fn new_save(user_dir: &Path, survivor: &Survivor) -> Result<String> {
+    let mut bytes = [0; 8];
+    fill_random(&mut bytes)?;
+    let id = hex_encode(&bytes);
+    fs::create_dir_all(user_dir)?;
+    set_mode(user_dir, 0o700);
+    let dir = user_dir.join(&id);
+    fs::create_dir(&dir)?;
+    tighten_save_modes(&dir);
+    if let Err(error) =
+        write_atomic_private(&dir.join("survivor.json"), &serde_json::to_vec(survivor)?)
+    {
+        discard_new_save(&dir);
+        return Err(error);
     }
-    for name in SAVE_FILES {
-        let p = save_dir.join(name);
-        if p.exists() {
-            fs::remove_file(&p)?;
-        }
-    }
+    Ok(id)
+}
+
+/// Clean up only the new label if room admission failed. Do not remove
+/// any directory that contains a checkpoint.
+pub(super) fn discard_new_save(dir: &Path) {
+    let _ = fs::remove_file(dir.join("survivor.json"));
+    let _ = fs::remove_dir(dir);
+}
+
+pub(super) fn read_survivor(dir: &Path) -> Result<Survivor> {
+    Ok(serde_json::from_slice(&fs::read(
+        dir.join("survivor.json"),
+    )?)?)
+}
+
+/// Prefer the newer checkpoint, keeping the manual slot on equal timestamps.
+pub(super) fn latest_save(dir: &Path) -> Option<(PathBuf, SystemTime)> {
+    checkpoint::latest_save(
+        Some(dir.join("autosave.json")),
+        Some(dir.join("character.json")),
+    )
+}
+
+/// Reopen slot two and quit without taking a turn. A newer slot one must
+/// stay intact and the unchanged autosave must win on the next lobby visit.
+#[cfg(test)]
+#[test]
+fn resuming_an_unchanged_alternate_slot_preserves_both_backups() -> Result<()> {
+    use crate::{
+        client::{
+            slots::Action,
+            tests::{campaign, checkout},
+        },
+        mission::CampaignRules,
+    };
+
+    let dir = super::tests::temp_dir("alternate-resume");
+    let data_dir = dir.join("data");
+    fs::create_dir(&data_dir)?;
+    let primary = dir.join("character.json");
+    let auto = dir.join("autosave.json");
+    let (data, maps) = checkout();
+    let mut game = campaign(CampaignRules::default(), None);
+    let manual = checkpoint::Slot {
+        path: &primary,
+        data,
+        data_dir: &data_dir,
+    };
+    let mut autosave = checkpoint::Autosave::new(&manual, Some(&auto), None, &game)?;
+    manual.save(&game)?;
+    autosave.save(&game)?;
+    let initial = fs::read(&auto)?;
+    game.replay("5")?;
+    autosave.save(&game)?;
+    let alternate = fs::read(&auto)?;
+    let mut storage = Storage {
+        manual: &manual,
+        autosave: &mut autosave,
+        maps: Some(maps),
+        load: None,
+    };
+    let mut slots = Slots::new(&primary);
+    slots.select(Some(1));
+    assert!(slots.apply(Action::Write, &mut game, &mut storage)?);
+    game.replay("5")?;
+    slots.select(Some(0));
+    assert!(!slots.apply(Action::Write, &mut game, &mut storage)?);
+    assert!(slots.apply(Action::Write, &mut game, &mut storage)?);
+    let kept = fs::read(&primary)?;
+    assert!(kept != alternate);
+    slots.select(Some(1));
+    assert!(!slots.apply(Action::Read, &mut game, &mut storage)?);
+    assert!(slots.apply(Action::Read, &mut game, &mut storage)?);
+    assert!(checkpoint::encode(data, &game)? == alternate);
+    // Force the timestamps to tie, including on high-resolution filesystems.
+    let timestamp = primary.metadata()?.modified()?;
+    fs::File::options()
+        .write(true)
+        .open(&auto)?
+        .set_modified(timestamp)?;
+    assert_eq!(latest_save(&dir).unwrap().0, primary);
+    flush_saves(&game, &slots, &storage, true)?;
+    assert_eq!(latest_save(&dir).unwrap().0, auto);
+    assert!(fs::read(&auto)? == alternate);
+    assert!(fs::read(&slots.paths[1])? == alternate);
+    assert!(fs::read(&primary)? == kept);
+    assert!(fs::read(dir.join("character.json.bak"))? == initial);
+    assert!(fs::read(dir.join("autosave.json.bak"))? == initial);
+
+    // A successful P after loading slot one must also take priority immediately,
+    // even if the server stops before the next disconnect or automatic save.
+    slots.select(Some(0));
+    assert!(!slots.apply(Action::Read, &mut game, &mut storage)?);
+    assert!(slots.apply(Action::Read, &mut game, &mut storage)?);
+    assert!(checkpoint::encode(data, &game)? == kept);
+    assert!(slots.apply(Action::Write, &mut game, &mut storage)?);
+    assert_eq!(latest_save(&dir).unwrap().0, primary);
+    assert!(fs::read(&primary)? == kept);
+    assert!(fs::read(&auto)? == alternate);
+    assert!(fs::read(dir.join("character.json.bak"))? == initial);
+    assert!(fs::read(dir.join("autosave.json.bak"))? == initial);
+    fs::remove_dir_all(&dir)?;
     Ok(())
 }
 
-fn non_empty_mtime(path: &Path) -> Option<SystemTime> {
-    let meta = fs::metadata(path).ok()?;
-    if meta.is_file() && meta.len() > 0 {
-        meta.modified().ok()
-    } else {
-        None
-    }
-}
-
-/// Opens an existing save (preferring the newer of `campaign.json` and
-/// `autosave.json`, matching `docker/entrypoint.sh`) or starts a fresh session.
-pub(super) fn create_or_load_session<'a>(
+pub(super) fn load_session<'a>(
     data: &'a Catalog,
     maps: &'a MapLibrary,
-    mode: GameMode,
-    seed: Option<u64>,
-    fresh: bool,
-    save_dir: &Path,
+    path: &Path,
     default_lang: Language,
-) -> Result<(Session<'a>, PathBuf, PathBuf, Option<PathBuf>)> {
-    fs::create_dir_all(save_dir)?;
-    tighten_save_modes(save_dir);
-    if fresh {
-        clear_save_dir(save_dir)?;
-    }
-    let manual_path = save_dir.join("campaign.json");
-    let autosave_path = save_dir.join("autosave.json");
-    let load_path = match (
-        non_empty_mtime(&manual_path),
-        non_empty_mtime(&autosave_path),
-    ) {
-        (Some(m), Some(a)) => {
-            if a > m {
-                Some(autosave_path.clone())
-            } else {
-                Some(manual_path.clone())
-            }
-        }
-        (Some(_), None) => Some(manual_path.clone()),
-        (None, Some(_)) => Some(autosave_path.clone()),
-        (None, None) => None,
-    };
-
-    let session = match load_path.as_deref() {
-        Some(path) => {
-            let saved = checkpoint::load(path)
-                .with_context(|| format!("loading lobby save {}", path.display()))?;
-            let mut s = checkpoint::restore_authorized(saved, data, Some(maps), &[])
-                .with_context(|| format!("restoring lobby save {}", path.display()))?;
-            s.set_export_language(default_lang);
-            s
-        }
-        None => {
-            let mut game = match mode {
-                GameMode::Tutorial => Start::tutorial(data).prepare(data, Some(maps))?,
-                GameMode::Survival => Start {
-                    seed,
-                    survivor: Some(Survivor::new(data)),
-                    ..Start::default()
-                }
-                .prepare(data, Some(maps))?,
-                GameMode::Campaign => Start {
-                    campaign: true,
-                    seed,
-                    survivor: Some(Survivor::new(data)),
-                    ..Start::default()
-                }
-                .prepare(data, Some(maps))?,
-                GameMode::CampaignHordes => Start {
-                    campaign: true,
-                    wandering_hordes: true,
-                    random_npcs: true,
-                    seed,
-                    survivor: Some(Survivor::new(data)),
-                    ..Start::default()
-                }
-                .prepare(data, Some(maps))?,
-            };
-            game.activate_start()?;
-            if mode != GameMode::Tutorial && game.world.in_wave(crt_core::gates::UI_PICKUP_RULES) {
-                game.world.set_pickup_limit_capacity(true)?;
-            }
-            let mut s = Session::new(game);
-            s.set_export_language(default_lang);
-            s.teach();
-            s
-        }
-    };
-
-    Ok((session, manual_path, autosave_path, load_path))
+    approved: &[String],
+) -> Result<Session<'a>> {
+    let saved = checkpoint::load(path).context("loading lobby save")?;
+    let mut session = checkpoint::restore_authorized(saved, data, Some(maps), approved)
+        .context("restoring lobby save")?;
+    session.set_export_language(default_lang);
+    Ok(session)
 }
 
-fn phase_label(phase: Phase) -> &'static str {
-    match phase {
-        Phase::Exploring => "exploring",
-        Phase::FindBattery => "find_battery",
-        Phase::ReachRelay => "reach_relay",
-        Phase::Transmitted => "victory",
-        Phase::TimedOut => "timed_out",
-        Phase::Dead => "dead",
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn build_summary(
-    room_id: &str,
-    player: &str,
-    mode: GameMode,
-    game: &Session<'_>,
-    spectators: usize,
-    player_connected: bool,
-    started_epoch: u64,
-    idle_secs: u64,
-) -> RoomSummary {
-    let mission = &game.mission;
-    let world = &mission.world;
-    let exact = world.shows_exact_time();
-    let now = mission.clock();
-    let (day, clock) = if let Some(c) = now.filter(|_| exact) {
-        (c.day, format!("{:02}:{:02}", c.hour, c.minute))
-    } else if let Some(c) = now {
-        (
-            c.day,
-            crt_core::World::approx_time_label(c, false).to_owned(),
-        )
-    } else if (mission.in_sector() || mission.survival) && !mission.phase.finished() {
-        let sec = u32::try_from(mission.remaining() / u64::from(MOVES_PER_TURN)).unwrap_or(0);
-        (1, format!("{:02}:{:02}", sec / 60, sec % 60))
-    } else {
-        (1, "—".to_owned())
-    };
-    let place = format!("{} Z{}", world.active_zone(), world.elevation());
-    RoomSummary {
-        room_id: room_id.to_owned(),
-        player: player.to_owned(),
-        mode,
-        phase: phase_label(mission.phase).to_owned(),
-        hp: u32::from(world.hp()),
-        max_hp: u32::from(PLAYER_MAX_HP),
-        day,
-        clock,
-        turns: game.action_number(),
-        place,
-        spectators,
-        player_connected,
-        idle_secs,
-        started_epoch,
+impl RoomSummary {
+    pub(super) fn new(
+        room_id: &str,
+        player: &str,
+        survivor: &Survivor,
+        game: &Session<'_>,
+        started_epoch: u64,
+    ) -> Self {
+        Self {
+            room_id: room_id.to_owned(),
+            player: player.to_owned(),
+            survivor: survivor.clone(),
+            run: RunInfo::new(game, survivor),
+            spectators: 0,
+            player_connected: false,
+            idle_secs: 0,
+            started_epoch,
+        }
     }
 }
 
 pub(super) struct RoomParams<'a> {
     pub room_id: String,
     pub player: String,
-    pub mode: GameMode,
+    pub survivor: Survivor,
     pub session: Session<'a>,
     pub data: &'a Catalog,
     pub maps: &'a MapLibrary,
@@ -292,7 +291,7 @@ pub(super) struct RoomParams<'a> {
 struct RoomMeta {
     room_id: String,
     player: String,
-    mode: GameMode,
+    survivor: Survivor,
     languages: Arc<Mutex<Languages>>,
     default_lang: Language,
     timeouts: ServerTimeouts,
@@ -304,7 +303,7 @@ struct RoomMeta {
 }
 
 /// Runs a single player's isolated game room until quit, idle reap, or shutdown.
-pub(super) fn run_room(params: RoomParams<'_>) {
+pub(super) fn run_room(params: RoomParams<'_>, ready: impl FnOnce()) {
     let manual_path = params.manual_path;
     let autosave_path = params.autosave_path;
     let data_dir = params.data_dir;
@@ -313,7 +312,7 @@ pub(super) fn run_room(params: RoomParams<'_>) {
     let meta = RoomMeta {
         room_id: params.room_id,
         player: params.player,
-        mode: params.mode,
+        survivor: params.survivor,
         languages: params.languages,
         default_lang: params.default_lang,
         timeouts: params.timeouts,
@@ -333,6 +332,7 @@ pub(super) fn run_room(params: RoomParams<'_>) {
         load_path.as_deref(),
         &save_dir,
         meta,
+        ready,
     );
 }
 
@@ -347,14 +347,14 @@ fn run_room_with_paths<'a>(
     load_path: Option<&'a Path>,
     save_dir: &'a Path,
     p: RoomMeta,
+    ready: impl FnOnce(),
 ) {
     let _turn_threads = crt_core::parallel::scoped_turn_threads(1);
     let room_id = p.room_id.clone();
     let player_name = p.player.clone();
-    let mode = p.mode;
+    let survivor = p.survivor;
     let started_epoch = unix_now();
     let started = Instant::now();
-    let mut last_activity = started;
     let mut recorded_morgue = false;
 
     let slot = checkpoint::Slot {
@@ -367,7 +367,6 @@ fn run_room_with_paths<'a>(
             Ok(a) => a,
             Err(err) => {
                 eprintln!("crt --lobby room {room_id} autosave init failed: {err:#}");
-                p.lobby.remove_room(&room_id);
                 return;
             }
         };
@@ -377,12 +376,19 @@ fn run_room_with_paths<'a>(
         maps: Some(maps),
         load: load_path,
     };
-    if let Err(err) = check_web_saves(&storage) {
+    if let Err(err) = slot.check().and_then(|()| check_web_saves(&storage)) {
         eprintln!("crt --lobby room {room_id} save check failed: {err:#}");
-        p.lobby.remove_room(&room_id);
         return;
     }
     session.set_export_dir(Some(save_dir));
+    if load_path.is_none() {
+        if let Err(err) = storage.autosave.save(&session) {
+            eprintln!("crt --lobby room {room_id} first save failed: {err:#}");
+            return;
+        }
+        tighten_save_modes(save_dir);
+    }
+    ready();
 
     let locale_infos: Vec<LocaleInfo> = {
         let langs = p.languages.lock().unwrap_or_else(|e| e.into_inner());
@@ -410,18 +416,6 @@ fn run_room_with_paths<'a>(
     );
     let room_shutdown = Arc::new(AtomicBool::new(false));
     let mut quit_requested = false;
-
-    let initial_summary = build_summary(
-        &room_id,
-        &player_name,
-        mode,
-        &session,
-        0,
-        false,
-        started_epoch,
-        0,
-    );
-    p.lobby.update_room(initial_summary, true);
 
     let (tx_self, rx_self) = mpsc::sync_channel::<RoomEvent>(EVENT_CHANNEL_CAP);
     let external_rx = p.rx;
@@ -452,27 +446,25 @@ fn run_room_with_paths<'a>(
             }
         });
 
+        // Give the player a full reconnect window after leaving, even
+        // after a long pause. Spectators never reset this clock.
+        let vacant_since = Cell::new(Instant::now());
         let publish_summary = |viewers: &BTreeMap<u64, Viewer>,
                                player_id: Option<u64>,
                                game: &Session<'_>,
-                               last_activity: Instant,
                                urgent: bool| {
             let spectators = viewers.values().filter(|v| v.role == Role::Watch).count();
             let idle_secs = if player_id.is_some() {
                 0
             } else {
-                last_activity.elapsed().as_secs()
+                vacant_since.get().elapsed().as_secs()
             };
-            let summary = build_summary(
-                &room_id,
-                &player_name,
-                mode,
-                game,
+            let summary = RoomSummary {
                 spectators,
-                player_id.is_some(),
-                started_epoch,
+                player_connected: player_id.is_some(),
                 idle_secs,
-            );
+                ..RoomSummary::new(&room_id, &player_name, &survivor, game, started_epoch)
+            };
             p.lobby.update_room(summary, urgent);
         };
 
@@ -487,12 +479,12 @@ fn run_room_with_paths<'a>(
                              snapshot_cache: &mut SnapshotCache,
                              game: &Session<'_>,
                              slots: &Slots,
-                             storage: &mut Storage<'_, '_>,
-                             last_activity: Instant| {
+                             storage: &mut Storage<'_, '_>| {
             if let Some(mut viewer) = viewers.remove(&id) {
                 close_viewer(&mut viewer, close_code, graceful);
             }
             if *player_id == Some(id) {
+                vacant_since.set(Instant::now());
                 *player_id = None;
                 *player_session_token = None;
                 p.player_connected.store(false, Ordering::Release);
@@ -510,7 +502,7 @@ fn run_room_with_paths<'a>(
                 }
                 snapshot_cache.clear();
             }
-            publish_summary(viewers, *player_id, game, last_activity, true);
+            publish_summary(viewers, *player_id, game, true);
         };
 
         let broadcast = |viewers: &mut BTreeMap<u64, Viewer>,
@@ -623,7 +615,6 @@ fn run_room_with_paths<'a>(
                         &session,
                         &slots,
                         &mut storage,
-                        last_activity,
                     );
                 }
             }
@@ -663,17 +654,18 @@ fn run_room_with_paths<'a>(
                         &session,
                         &slots,
                         &mut storage,
-                        last_activity,
                     );
                 }
-                if player_id.is_none() && now.duration_since(last_activity) >= p.room_idle_reap {
+                if player_id.is_none()
+                    && now.saturating_duration_since(vacant_since.get()) >= p.room_idle_reap
+                {
                     break;
                 }
                 if player_id.is_none()
                     && now.duration_since(last_idle_push) >= std::time::Duration::from_secs(15)
                 {
                     last_idle_push = now;
-                    publish_summary(&viewers, player_id, &session, last_activity, true);
+                    publish_summary(&viewers, player_id, &session, true);
                 }
             }
 
@@ -698,7 +690,6 @@ fn run_room_with_paths<'a>(
                                 &session,
                                 &slots,
                                 &mut storage,
-                                last_activity,
                             );
                         }
                     }
@@ -758,7 +749,6 @@ fn run_room_with_paths<'a>(
                         player_id = Some(id);
                         player_session_token = session_token;
                         p.player_connected.store(true, Ordering::Release);
-                        last_activity = Instant::now();
                     }
                     let last_seen_ms = Arc::new(AtomicU64::new(elapsed_ms(started)));
                     let shared_guard = Arc::new(RoomWsGuard {
@@ -779,7 +769,7 @@ fn run_room_with_paths<'a>(
                             graceful_close: false,
                         },
                     );
-                    publish_summary(&viewers, player_id, &session, last_activity, true);
+                    publish_summary(&viewers, player_id, &session, true);
                     let write_deadline = p.timeouts.ws_write_deadline;
                     let writer_guard = Arc::clone(&shared_guard);
                     scope.spawn(move || {
@@ -831,7 +821,6 @@ fn run_room_with_paths<'a>(
                             &session,
                             &slots,
                             &mut storage,
-                            last_activity,
                         );
                     }
                 }
@@ -849,7 +838,6 @@ fn run_room_with_paths<'a>(
                         &session,
                         &slots,
                         &mut storage,
-                        last_activity,
                     );
                 }
                 RoomEvent::Frame(WsFrameEvent::Text {
@@ -875,7 +863,6 @@ fn run_room_with_paths<'a>(
                                 &session,
                                 &slots,
                                 &mut storage,
-                                last_activity,
                             );
                             continue;
                         }
@@ -905,7 +892,6 @@ fn run_room_with_paths<'a>(
                                     &session,
                                     &slots,
                                     &mut storage,
-                                    last_activity,
                                 );
                             }
                         }
@@ -936,7 +922,6 @@ fn run_room_with_paths<'a>(
                                     &session,
                                     &slots,
                                     &mut storage,
-                                    last_activity,
                                 );
                             }
                         }
@@ -970,7 +955,6 @@ fn run_room_with_paths<'a>(
                                             &session,
                                             &slots,
                                             &mut storage,
-                                            last_activity,
                                         );
                                     }
                                 }
@@ -1017,7 +1001,6 @@ fn run_room_with_paths<'a>(
                                     &session,
                                     &slots,
                                     &mut storage,
-                                    last_activity,
                                 );
                             }
                         }
@@ -1060,12 +1043,11 @@ fn run_room_with_paths<'a>(
                                         &session,
                                         &slots,
                                         &mut storage,
-                                        last_activity,
                                     );
                                 }
                                 continue;
                             }
-                            last_activity = Instant::now();
+                            let save_quit = matches!(command, client::Command::SaveQuit {});
                             let is_manual_save = matches!(command, client::Command::Save {});
                             let save_would_write = is_manual_save
                                 && (slots.selected.is_none()
@@ -1100,21 +1082,38 @@ fn run_room_with_paths<'a>(
                                             &session,
                                             &slots,
                                             &mut storage,
-                                            last_activity,
                                         );
                                     }
                                 }
                                 continue;
                             }
-                            let reply = client::apply(
-                                command,
-                                &mut session,
-                                Desk {
-                                    slots: &mut slots,
-                                    walk: &mut walk,
-                                    storage: &mut storage,
-                                },
-                            );
+                            // Save and quit obeys the same slot policy as a
+                            // disconnect. A resumed autosave has no manual
+                            // slot until the player explicitly chooses one.
+                            let command = if save_quit {
+                                flush_saves(&session, &slots, &storage, true).map(|()| {
+                                    tighten_save_modes(save_dir);
+                                    needs_flush = false;
+                                    client::Command::Quit {}
+                                })
+                            } else {
+                                Ok(command)
+                            };
+                            let reply = match command {
+                                Ok(command) => client::apply(
+                                    command,
+                                    &mut session,
+                                    Desk {
+                                        slots: &mut slots,
+                                        walk: &mut walk,
+                                        storage: &mut storage,
+                                    },
+                                ),
+                                Err(detail) => Reply::Refused(client::Refusal {
+                                    kind: Refused::Slot,
+                                    detail,
+                                }),
+                            };
                             match reply {
                                 Reply::Refused(refusal) => {
                                     let code = refusal.kind;
@@ -1182,7 +1181,6 @@ fn run_room_with_paths<'a>(
                                             &session,
                                             &slots,
                                             &mut storage,
-                                            last_activity,
                                         );
                                     }
                                 }
@@ -1216,7 +1214,6 @@ fn run_room_with_paths<'a>(
                                                 &session,
                                                 &slots,
                                                 &mut storage,
-                                                last_activity,
                                             );
                                         }
                                     }
@@ -1283,7 +1280,6 @@ fn run_room_with_paths<'a>(
                                             &session,
                                             &slots,
                                             &mut storage,
-                                            last_activity,
                                         );
                                     }
                                     if !recorded_morgue
@@ -1293,32 +1289,17 @@ fn run_room_with_paths<'a>(
                                         )
                                     {
                                         recorded_morgue = true;
-                                        let summary = build_summary(
-                                            &room_id,
-                                            &player_name,
-                                            mode,
-                                            &session,
-                                            0,
-                                            true,
-                                            started_epoch,
-                                            0,
-                                        );
+                                        let summary = RunInfo::new(&session, &survivor);
                                         p.lobby.record_morgue(MorgueEntry {
                                             player: player_name.clone(),
-                                            mode: mode.id().to_owned(),
-                                            outcome: summary.phase,
+                                            survivor: survivor.clone(),
+                                            outcome: summary.phase.to_owned(),
                                             turns: summary.turns,
                                             place: summary.place,
                                             ended_epoch: unix_now(),
                                         });
                                     }
-                                    publish_summary(
-                                        &viewers,
-                                        player_id,
-                                        &session,
-                                        last_activity,
-                                        urgent_phase,
-                                    );
+                                    publish_summary(&viewers, player_id, &session, urgent_phase);
                                     if code == ReplyCode::Quit {
                                         quit_requested = true;
                                         room_shutdown.store(true, Ordering::Release);
@@ -1346,19 +1327,10 @@ fn run_room_with_paths<'a>(
         }
     }
     if quit_requested && !recorded_morgue {
-        let summary = build_summary(
-            &room_id,
-            &player_name,
-            mode,
-            &session,
-            0,
-            false,
-            started_epoch,
-            0,
-        );
+        let summary = RunInfo::new(&session, &survivor);
         p.lobby.record_morgue(MorgueEntry {
             player: player_name,
-            mode: mode.id().to_owned(),
+            survivor: survivor.clone(),
             outcome: "saved_exit".to_owned(),
             turns: summary.turns,
             place: summary.place,
@@ -1366,5 +1338,4 @@ fn run_room_with_paths<'a>(
         });
     }
     p.player_connected.store(false, Ordering::Release);
-    p.lobby.remove_room(&room_id);
 }

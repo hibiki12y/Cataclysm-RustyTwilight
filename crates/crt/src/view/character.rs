@@ -158,7 +158,7 @@ impl Language {
 impl View {
     fn character_overview(
         &self,
-        data: &Catalog,
+        game: &Mission,
         profile: &CharacterProfile,
         controlled: Option<&crt_core::community::ControlledBody>,
         training: &Training,
@@ -167,6 +167,7 @@ impl View {
     ) -> Vec<String> {
         let tr = |ko, en| self.language.text(ko, en);
         let line = |s: &str| format!("  {}", fit_name(s, width));
+        let data = game.world.map().catalog();
         let stats = controlled.map_or(profile.stats, |body| body.stats);
         let sex = if profile.female {
             tr("여성", "Female")
@@ -176,7 +177,11 @@ impl View {
         let person = if controlled.is_some() {
             tr("동료 몸 조종 중", "Controlling companion").to_owned()
         } else {
-            format!("{sex}   {} {}", tr("나이", "Age"), profile.age)
+            let mut person = format!("{sex}   {} {}", tr("나이", "Age"), profile.age);
+            if let Some(height) = game.character_options().and_then(|o| o.height_cm) {
+                person.push_str(&format!("   {height} cm"));
+            }
+            person
         };
         let experience = format!("{} {}", tr("누적 경험치", "Total XP"), training.experience);
         // The causes need the empty rows and the one of the experience.
@@ -198,8 +203,7 @@ impl View {
         } else {
             let title_text = self
                 .language
-                .lookup_inline(&profile.title, None, None)
-                .unwrap_or(&profile.title);
+                .profession_title(&profile.title, profile.female);
             let prof_name =
                 self.language
                     .named(data, crt_core::Named::Profession, &profile.profession);
@@ -209,7 +213,9 @@ impl View {
             let loc_name =
                 self.language
                     .named(data, crt_core::Named::StartLocation, &profile.location);
-            let prof_line = if profile.title == profile.profession || title_text.is_empty() {
+            let prof_line = if game.survivor_name().is_some() {
+                format!("{}   {title_text}", tr("직업", "Profession"))
+            } else if profile.title == profile.profession || title_text.is_empty() {
                 format!("{}   {prof_name}", tr("직업", "Profession"))
             } else if prof_name != title_text && prof_name != profile.profession {
                 format!("{}   {title_text} ({prof_name})", tr("직업", "Profession"))
@@ -217,7 +223,13 @@ impl View {
                 format!("{}   {title_text}", tr("직업", "Profession"))
             };
             vec![
-                self.paint(AMBER, line(&prof_line)),
+                self.paint(
+                    AMBER,
+                    line(&match game.survivor_name() {
+                        Some(name) => format!("{name}   {prof_line}"),
+                        None => prof_line,
+                    }),
+                ),
                 line(&format!("{}   {scenario_name}", tr("시나리오", "Scenario"))),
                 line(&format!(
                     "{}   {loc_name}",
@@ -252,7 +264,7 @@ impl View {
                     tr("집중력", "Focus"),
                     training.focus,
                     tr("학습 시", "Effective"),
-                    training.effective_focus(),
+                    game.world.effective_focus(),
                 )),
             ),
         ]);
@@ -445,7 +457,7 @@ impl View {
             // other lines of the page.
             let causes = self.morale_causes(session, width, usize::from(rows).saturating_sub(16));
             lines.extend(self.character_overview(
-                data,
+                game,
                 profile,
                 controlled.as_ref(),
                 training,

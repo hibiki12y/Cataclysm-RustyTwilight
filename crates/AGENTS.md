@@ -30,6 +30,9 @@
   failed startup, then send an immediate HTTPS request without a retry.
 - A reconnecting player's welcome follows the disconnect flush. Synchronize
   web save tests on that event, then check the saved actions and file bytes.
+  Restart the lobby and resume a character with an unoptimized debug binary
+  as well. Its request worker decodes the whole checkpoint on its own stack.
+  Compare the HUD and the public place name for a roof start at (1,0).
   A fixed wait for a file can race a successful slow sync.
 - Revoke a gateway session while a browser write is blocked and while a delivered frame
   is returning from the TLS writer. Check the game disconnect and explicit close code.
@@ -55,6 +58,104 @@
 - Keep new lobby accounts private until the account file has been replaced.
   Check a failed write and a retry, and delay the first account sync during
   both lobby tests. Wait for the registration response without repeating it.
+- Use `http::serve_json_status` for successful POST replies. `serve_json` accepts
+  only GET and HEAD. Exercise character preview, launch and resume over HTTP.
+- Compare the New Game keys with `src/main_menu.cpp` and `src/newcharacter.cpp`.
+  R opens the rolled character for editing. D and O enter play directly when
+  the slot is empty. Cancel a delayed roll, check an existing save and repeat
+  as a guest in the lobby before confirming that only the intended game starts.
+  Previews omit the name. Check it in the overview and the first checkpoint.
+  Check the sixth row (Continue) at 320×568 and use the keyboard to reach
+  every choice in a landscape window only 300 pixels tall.
+- Compare the full decimal value of `u64::MAX` in the creation form, the
+  player's toolbar and the checkpoint. Keep it out of spectator frames.
+  Paste an overlong seed and a 33-character name with surrogate pairs.
+  Check that the form reports each error without trimming away digits.
+- Sign in from a private watch link as the world owner. Preserve the
+  read-only role across login and expiry without accepting a redirect URL.
+- After restoring a zone owned by a different faction, check earlier reports in
+  both the web sidebar and the message log. Keep the player's own reports visible.
+- Limit the bundled Korean survivor vocabulary to character creation and its games.
+  Check the original terminal names and search results as well as the browser.
+  After reconnecting, compare the world clock and saved commands. The WebSocket
+  action counter begins at zero for a new session.
+- Check starting mission names with multi-ID overmap terrains that inherit
+  from an abstract parent, including the mansion and military helipad.
+- Test pilot starts by reloading a real outfit. A flag on the charged
+  headset group applies to the outer earmuffs. Use the same sensory armor
+  rules when dressing a new survivor and when checking a snapshot.
+- Check seed 42 of the Sheltered rancher in the empty LMOE shelter. Keep
+  the surface stairs clear and verify all three cows on the actual starting
+  floor before play, after a turn and after reloading.
+- Check the Bionic Lab-tech in the Lab Patient scenario with seed 42.
+  The chemistry set's battery overflows the starting outfit and must reach the
+  underground floor without occupying the surface stairs.
+- When testing a hunt with a kill by another creature, enable a source of
+  non-player deaths before the first turn and restore the parked target map.
+  Open the journal at the hunt and again beyond it. Check both objectives
+  and their directions without requiring an extra field action. Spend a turn
+  before crossing regions in a test. Arrival at turn zero is world setup.
+- Compare the heist crew's actual rifle, inserted drum and rounds after
+  reloading. A magazine can be the first item in a nested weapon group.
+- Wield a gun as the Bionic Gangster before testing the Shotgun Arm's
+  empty-hand check. Account for all 20 shells across firing and resume.
+- Check both outfits for each profession with `all_scenario_outfits_match_bn_and_reload`.
+  The Survivor starts empty-handed. The shower victim holds the issued
+  soap, and a second bar cannot assume its identity in a save.
+- Count free locked traits against each 12-point limit. Check the Lab
+  Patient and Davy Jones before rolling additional traits at random.
+- Compare normal and surrounded starts in the same school. Check both
+  sides of the five-tile radius behind glass and the forty-tile open path.
+- Compare the available point modes, age range, starting resident and
+  city restrictions with the actual save and the startup notices about
+  unsupported options. Keep the last valid choice across mod overrides.
+  At zero points, roll a paid start that can refund stats. At 1,000
+  points per pool, check the English preview indicator at 320 pixels.
+- During gateway tests, wait for the initial preview to finish before
+  revoking a draft's access. Keep endpoint diagnostics free of credentials.
+  Hold a launch past the status interval and block the first checkpoint.
+  Stop the owner's poll during launch and resume it after a failed write.
+- Compare the profession preview and the live survivor sheet. Check a
+  timed addiction, a reading perk and an infected limb in both languages.
+  Leave a companion guarding a starting floor and inspect Orders from
+  another floor or region. Check the same name and elevation as the HUD.
+- Compare the final level in skill selection, the preview and the trained
+  character. The Blackbelt starts at nine in unarmed combat and the World's
+  Greatest Athlete starts at the swimming cap.
+- Change from Temporal Anomaly to Infected in the browser. Restore the
+  default profession and the bionics tab even if the old job is still allowed.
+  Select a location explicitly before asserting a particular starting map.
+  Check translations for scenario-only implants as well as ordinary starters.
+- Check the keyboard path after a search or list choice replaces the focused
+  element. Cycle between seven and eight steps, reroll and switch languages.
+  Include bundled bionic switches and both directions of a trait conflict.
+- Check a real folded drone, including turning after a reload and refusing a
+  link with broken rotors. Keep the test vehicle systems consistent with
+  remote vehicles that can move without wheels.
+- Use the Bionic Surgeon's battery to check the local charger hint on a
+  school start. Keep it independent of the fixed shelter charger.
+- Change accounts in another tab before sending chat or starting a game.
+  Measure the reconnect window from the player disconnect, even after a
+  long pause. Spectator connections must not extend it.
+  After changing characters, expect 404 on the previous player's status
+  and WebSocket links. Keep save keys out of spectator links.
+- Verify the first checkpoint before the first WebSocket connection. Retry
+  after a failed write and preserve the draft. Check that reselecting an
+  unchanged alternate slot keeps both backups and resumes that slot.
+  Restart a solo game without `--load`, cancel replacement, compare both
+  files, then press L. Test confirmed replacement and its backups as well.
+  Repeat with identical bytes, a tied timestamp and a clock rollback.
+  After loading slot one, pressing P must also select it for resume if
+  the server stops before the next automatic save.
+  Repeat the same 60 turns from slot one with one and two worker threads.
+  Stop after the periodic save and check the resume choice and backup
+  with both a normal clock and a manual file dated five minutes ahead.
+  Navigate between saved presets by keyboard and switch languages.
+  On a guest draft, change accounts from a second tab and wait through
+  a lobby refresh before signing back in as the original player.
+- When the lobby acknowledges play, verify a checkpoint already exists.
+  Resume an autosave from slot 2, fail Save and quit once, and compare
+  both manual files after retrying.
 - In the lobby, queue HTTP 101 and the welcome message before the first update. Check
   spectator refusal with a valid key command and account for other users joining.
   Keep the default `crt-lobby/` directory out of Git and Docker build contexts.
@@ -1174,6 +1275,7 @@
   and actual process exit. Exercise alternate slots with the real binary on
   Linux using `node crates/scripts/check-web-slots.mjs /absolute/path/to/crt`.
   Set `CRT_PLAYWRIGHT_DIR` to a local Playwright package with installed browsers.
+  Use the live Esc menu and F3 slot cards. A player's role badge is hidden.
   Verify that resuming an autosave preserves slot 1 until a manual save or load.
 - Display translation (`crates/crt/src/translate.rs`, `view/names.rs`,
   `view/effects.rs`) is strictly view-layer and offline-only (reads local repo

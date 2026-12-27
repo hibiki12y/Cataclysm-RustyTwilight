@@ -1,0 +1,1092 @@
+mod monitors;
+
+use super::*;
+use crate::checkpoint;
+use crt_core::{overmap::Overmap, FieldKind, Point};
+use std::path::Path;
+
+fn checkout() -> &'static (Catalog, MapLibrary) {
+    static DATA: OnceLock<(Catalog, MapLibrary)> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let (mut data, maps) = Catalog::load_with_start_maps(&root).unwrap();
+        data.enable_implant_rules();
+        (data, maps)
+    })
+}
+
+fn play(scenario: &str, profession: &str) -> Session<'static> {
+    let (data, maps) = checkout();
+    let options = CharacterOptions {
+        name: Some("이현".into()),
+        scenario: scenario.into(),
+        profession: profession.into(),
+        map_start: true,
+        freeform: true,
+        ..Default::default()
+    };
+    Session::new(start(data, 42, &options).build(data, Some(maps)).unwrap())
+}
+
+fn round_trip(game: &mut Session<'_>) {
+    let (data, maps) = checkout();
+    for advance in [false, true] {
+        if advance {
+            game.key('.').unwrap();
+        }
+        let bytes = checkpoint::encode(data, game).unwrap();
+        let loaded = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+        assert_eq!(loaded.commands(), game.commands());
+        assert!(checkpoint::encode(data, &loaded).unwrap() == bytes);
+    }
+}
+
+/// Enter a multi-storey resort with a profession team. The HUD, regional
+/// map and public lobby should agree with the name chosen in the editor.
+#[test]
+fn resort_start_uses_the_selected_name_on_every_map() {
+    use crate::{client::status::Status, view::snapshot::Snapshot};
+    let (data, _) = checkout();
+    let creator = Creator::new(data, &mut Languages::new(Path::new(""), None)).unwrap();
+    let mut game = play("presort", "frat");
+    let survivor = creator.survivor(game.mission.character_options().unwrap());
+    let run = creation::RunInfo::new(&game, &survivor);
+    assert_eq!(run.place.ko, "개인 리조트 Z+1");
+    assert_eq!(run.place.en, "Private resort Z+1");
+    assert_eq!(
+        game.mission
+            .world
+            .npcs()
+            .filter(|n| n.faction == "your_followers")
+            .count(),
+        2
+    );
+    game.key('M').unwrap();
+    for lang in [creator.ko, creator.en] {
+        let catalog: serde_json::Value = serde_json::from_str(creator.catalog(lang)).unwrap();
+        let scenarios = catalog["scenarios"].as_array().unwrap();
+        let scenario = |id: &str| scenarios.iter().find(|s| s["id"] == id).unwrap();
+        let locations = scenario("surrounded")["locations"].as_array().unwrap();
+        assert_eq!(locations.iter().filter(|s| *s == "sloc_school").count(), 1);
+        let condition = lang.text("추가 생존자 없음", "No extra survivor");
+        assert!(scenario("presort")["conditions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s == condition));
+        let snapshot = Snapshot::new(&game, Status::default(), lang);
+        let name = lang.text("개인 리조트", "Private resort");
+        assert_eq!(
+            snapshot.hud.place.unwrap().label,
+            format!("{name}  (1,0)  Z+1")
+        );
+        let map = snapshot.overmap_mini.unwrap();
+        let here = map.tiles.iter().find(|tile| tile.here).unwrap();
+        assert_eq!(here.label.as_deref(), Some(name));
+        assert!(map
+            .tiles
+            .iter()
+            .filter(|t| !t.here)
+            .all(|t| t.label.as_deref() != Some(name)));
+    }
+}
+
+/// Open the live sheet before taking a turn. The HUD supplies wounds,
+/// and the sheet supplies timed effects and the same localized profession
+/// benefits and addictions that the player saw when choosing a job.
+#[test]
+fn character_sheet_reports_scenario_wounds_and_profession_effects() {
+    use crate::{client::status::Status, view::snapshot::Snapshot};
+
+    let (data, _) = checkout();
+    let creator = Creator::new(data, &mut Languages::new(Path::new(""), None)).unwrap();
+    let mut starts = [
+        play("infected", "tweaker"),
+        play("infected", "game_master"),
+        play("bad_day", "clown"),
+        play("player_feral", "prof_feral_unemployed"),
+        play("heli_crash", "assassin"),
+    ];
+    for game in &mut starts {
+        game.key('%').unwrap();
+    }
+    for lang in [creator.ko, creator.en] {
+        let catalog: serde_json::Value = serde_json::from_str(creator.catalog(lang)).unwrap();
+        let jobs = catalog["professions"].as_array().unwrap();
+        let job = |id: &str| jobs.iter().find(|j| j["id"] == id).unwrap();
+        let screen = |game: &Session<'_>| Snapshot::new(game, Status::default(), lang);
+        let infected = screen(&starts[0]);
+        assert_eq!(infected.hud.limbs.iter().filter(|p| p.infected).count(), 1);
+        let sheet = infected.character_sheet.unwrap();
+        let drug = lang.text("암페타민", "amphetamine");
+        assert_eq!(job("tweaker")["addictions"][0], format!("{drug} 30"));
+        assert!(sheet.effects.iter().any(|e| e.name.contains(drug)
+            && e.intensity == 30
+            && e.duration.as_deref() == Some(lang.text("1시간 동안 금단 억제", "Sated for 1h"))));
+
+        let master = screen(&starts[1]).character_sheet.unwrap();
+        assert_eq!(job("game_master")["perks"][0], master.perks[0]);
+        assert!(master.perks[0].contains(lang.text("던전마스터", "Dungeon Master")));
+        assert!(master.perks[0].contains(lang.text("추가 시간", "no extra time")));
+        let bad_day = screen(&starts[2]);
+        let drunk = bad_day.hud.needs_status.unwrap().drunk_label.unwrap();
+        let sheet = bad_day.character_sheet.unwrap();
+        assert!(sheet.effects.iter().any(|e| e.name == drunk));
+        assert!(sheet.morale_causes.iter().any(|row| row.points < 0));
+        let feral = screen(&starts[3]).character_sheet.unwrap();
+        assert!(feral
+            .effects
+            .iter()
+            .any(|e| e.name == lang.text("맑은 정신", "Lucidity")
+                && e.duration.as_deref() == Some(lang.text("72시간", "72h"))));
+        assert!(screen(&starts[4]).hud.limbs.iter().any(|p| p.hp < p.max_hp));
+    }
+    for game in starts {
+        assert_eq!(game.mission.world.elapsed_moves(), 0);
+        assert!(game.commands().is_empty());
+    }
+}
+
+/// Use a purchased power bank and a faulty implant. The same rules
+/// price the preview and the saved inventory. No surgery kit is added.
+#[test]
+fn character_bionics_are_purchased_and_installed_once() {
+    let (data, maps) = checkout();
+    let c = data.character_catalog().unwrap();
+    let mut o = CharacterOptions {
+        name: Some("Dana".into()),
+        map_start: true,
+        height_cm: Some(165),
+        bionics: vec!["bio_power_storage".into(), "bio_ankles".into()],
+        ..Default::default()
+    };
+    let preview = c.preview(data, &o, 42).unwrap();
+    assert_eq!((preview.advantages, preview.disadvantages), (1, 1));
+    assert_eq!(preview.profile.points.skills, 8);
+    assert!(!c.available_bionics(data, &o).contains(&"bio_power_storage"));
+    let mut game = Session::new(start(data, 42, &o).build(data, Some(maps)).unwrap());
+    assert_eq!(game.mission.world.installed_bionics().count(), 2);
+    let shown = creation::preview(data, &c, Language::En, &o, &preview);
+    assert_eq!(shown["power_j"], 100_000);
+    assert_eq!(game.mission.world.bionic_power_j(), 100_000);
+    assert_eq!(
+        game.mission.world.bionic_capacity_j(),
+        u64::from(data.bionic("bio_power_storage").unwrap().capacity_j)
+    );
+    round_trip(&mut game);
+    o.bionics.push("bio_power_storage".into());
+    assert!(c.create(data, &o, 42).is_err());
+    o.bionics.clear();
+    for height in [144, 201] {
+        o.height_cm = Some(height);
+        assert!(c.create(data, &o, 42).is_err());
+    }
+    o.height_cm = Some(200);
+    o.scenario = "medieval".into();
+    o.profession = c.scenarios["medieval"]
+        .professions
+        .iter()
+        .find(|job| c.permits("medieval", job))
+        .unwrap()
+        .clone();
+    o.freeform = true;
+    assert!(c.create(data, &o, 42).is_ok());
+    assert!(c.available_bionics(data, &o).is_empty());
+    o.bionics.push("bio_power_storage".into());
+    assert!(c.create(data, &o, 42).is_err());
+    c.retain_compatible_bionics(data, &mut o);
+    assert!(o.bionics.is_empty());
+}
+
+/// Check bundled switches and both directions of a trait conflict.
+/// The editor can drop an invalid choice, but a direct launch cannot
+/// submit the conflicting purchase for extra points.
+#[test]
+fn granted_and_purchased_implants_have_their_switches_and_block_traits() {
+    let (data, maps) = checkout();
+    let c = data.character_catalog().unwrap();
+    let mut o = CharacterOptions {
+        name: Some("Robin".into()),
+        map_start: true,
+        freeform: true,
+        bionics: vec!["bio_ears".into(), "bio_sunglasses".into()],
+        ..Default::default()
+    };
+    let preview = c.preview(data, &o, 42).unwrap();
+    assert_eq!(preview.advantages, 2);
+    assert_eq!(
+        preview.implants,
+        [
+            "bio_ears",
+            "bio_earplugs",
+            "bio_sunglasses",
+            "bio_blindfold"
+        ]
+    );
+    assert!(!c.available_traits(data, &o).contains(&"BADHEARING"));
+    assert!(!c.available_bionics(data, &o).contains(&"bio_earplugs"));
+    let mut game = Session::new(start(data, 42, &o).build(data, Some(maps)).unwrap());
+    for id in &preview.implants {
+        assert!(game.mission.world.has_bionic(id), "{id}");
+    }
+    round_trip(&mut game);
+    o.traits.push("BADHEARING".into());
+    assert!(c.create(data, &o, 42).is_err());
+    c.retain_compatible_bionics(data, &mut o);
+    assert_eq!(o.bionics, ["bio_sunglasses"]);
+    assert!(!c.available_bionics(data, &o).contains(&"bio_ears"));
+    o.profession = "bionic_firefighter".into();
+    o.traits = vec!["ASTHMA".into()];
+    assert!(c.create(data, &o, 42).is_err());
+    c.retain_compatible_traits(data, &mut o);
+    assert!(o.traits.is_empty());
+    assert!(!c.available_traits(data, &o).contains(&"ASTHMA"));
+    let mut game = Session::new(start(data, 42, &o).build(data, Some(maps)).unwrap());
+    for id in ["bio_purifier", "bio_purifier_active"] {
+        assert!(game.mission.world.has_bionic(id), "{id}");
+    }
+    round_trip(&mut game);
+}
+
+/// The battery for the lab technician's chemistry set overflows the
+/// outfit. Keep it with the player downstairs, off the surface stairs.
+#[test]
+fn lab_technician_has_overflow_gear_on_the_starting_floor() {
+    let mut game = play("lab_chal", "bionic_labtech");
+    let world = &game.mission.world;
+    assert!(world.elevation() < 0);
+    let gear = world
+        .ground_instances_at(world.player())
+        .map(|i| world.item_id(i.kind))
+        .collect::<Vec<_>>();
+    assert!(gear.contains(&"medium_battery_cell"), "{gear:?}");
+    round_trip(&mut game);
+}
+
+/// The bordered challenge surrounds the whole starting overmap. It
+/// still allows travel out of the shelter and keeps the wall on reload.
+#[test]
+fn bordered_challenge_has_a_distant_rock_wall() {
+    use crt_core::overmap::RegionCoord;
+    let mut game = play("bordered", "unemployed");
+    let wall = RegionCoord::new(89, 0);
+    assert!(game.mission.is_rock_border(wall));
+    assert!(!game.mission.is_rock_border(RegionCoord::new(88, 0)));
+    assert!(game
+        .mission
+        .region_exit(crt_core::Direction::East)
+        .is_some());
+    assert!(!play("evacuee", "unemployed").mission.is_rock_border(wall));
+    round_trip(&mut game);
+}
+
+/// These missions are assigned at character creation without speaking
+/// to a resident. Verify the assigned target before and after a turn.
+#[test]
+fn scenario_hunts_are_offered_without_an_npc_and_survive_reload() {
+    let (data, maps) = checkout();
+    for (scenario, profession, location, id) in [
+        (
+            "hunted_start",
+            "unemployed",
+            "sloc_house",
+            "MISSION_KILL_NEMESIS",
+        ),
+        (
+            "hunted_start",
+            "unemployed",
+            "sloc_apartments_rooftop",
+            "MISSION_KILL_NEMESIS",
+        ),
+        (
+            "assassination",
+            "assassin",
+            "sloc_shelter",
+            "MISSION_ASSASSINATION",
+        ),
+        (
+            "irs_auditing",
+            "irs",
+            "sloc_office_tower",
+            "MISSION_ONE_LAST_AUDIT",
+        ),
+    ] {
+        let o = CharacterOptions {
+            name: Some("Lee".into()),
+            map_start: true,
+            freeform: true,
+            scenario: scenario.into(),
+            profession: profession.into(),
+            location: Some(location.into()),
+            ..Default::default()
+        };
+        let mut game = Session::new(
+            start(data, 42, &o)
+                .build(data, Some(maps))
+                .unwrap_or_else(|e| panic!("{scenario}/{location}: {e:#}")),
+        );
+        let campaign = game.mission.campaign.as_ref().unwrap();
+        assert!(campaign.quest_giver.is_none());
+        assert_eq!(game.mission.world.scenario_mission().unwrap().id, id);
+        let x = if campaign.building.is_some() { 2 } else { 1 };
+        assert!(campaign
+            .field_route
+            .contains_key(&crt_core::overmap::RegionCoord::new(x, 0)));
+        round_trip(&mut game);
+    }
+}
+
+/// Visit every distinct implant offered by the web catalog. Buy it,
+/// compare the preview with installed hardware, then take a turn and
+/// restore the resulting checkpoint under the same rules.
+#[test]
+#[ignore = "constructs a full world for each supported starting CBM"]
+fn each_offered_bionic_can_be_installed_and_reloaded() {
+    use std::collections::BTreeSet;
+    let (data, maps) = checkout();
+    let c = data.character_catalog().unwrap();
+    let mut seen = BTreeSet::new();
+    for scene in c.scenarios.values() {
+        for job in c
+            .professions
+            .values()
+            .filter(|p| c.permits(&scene.id, &p.id))
+        {
+            let mut o = CharacterOptions {
+                name: Some("Sam".into()),
+                map_start: true,
+                scenario: scene.id.clone(),
+                profession: job.id.clone(),
+                freeform: true,
+                ..Default::default()
+            };
+            for id in c.available_bionics(data, &o) {
+                if !seen.insert(id) {
+                    continue;
+                }
+                o.bionics = vec![id.to_owned()];
+                let preview = c.preview(data, &o, 42).unwrap();
+                let mut game = Session::new(
+                    start(data, 42, &o)
+                        .build(data, Some(maps))
+                        .unwrap_or_else(|e| panic!("{id} in {}/{}: {e:#}", scene.id, job.id)),
+                );
+                assert!(game.mission.world.has_bionic(id));
+                assert_eq!(
+                    preview.implants.len(),
+                    game.mission
+                        .world
+                        .installed_bionics()
+                        .map(|(_, count)| usize::from(count))
+                        .sum::<usize>()
+                );
+                round_trip(&mut game);
+            }
+        }
+    }
+    assert!(seen.contains("bio_power_storage") && seen.contains("bio_ground_sonar"));
+    eprintln!("{} distinct starting bionics", seen.len());
+}
+
+/// Build each dangerous house start through the real web path. Verify
+/// immediate conditions and restore them both before and after a turn.
+#[test]
+fn scenario_infection_fire_and_bad_day_are_part_of_the_save() {
+    for (scene, job) in [
+        ("infected", "unemployed"),
+        ("fire", "unemployed"),
+        ("bad_day", "clown"),
+    ] {
+        let mut game = play(scene, job);
+        let world = &game.mission.world;
+        let wounds = world
+            .injuries()
+            .unwrap()
+            .parts()
+            .filter(|(_, part)| part.infected)
+            .count();
+        assert_eq!(wounds, usize::from(scene != "fire"), "{scene}");
+        let p = world.player();
+        let mut burning = 0;
+        for y in p.y - 12..=p.y + 12 {
+            for x in p.x - 12..=p.x + 12 {
+                if world.field_at(Point { x, y }, FieldKind::Fire) == 3 {
+                    assert!(x.abs_diff(p.x).max(y.abs_diff(p.y)) > 3);
+                    burning += 1;
+                }
+            }
+        }
+        assert_eq!(burning, if scene == "infected" { 0 } else { 3 }, "{scene}");
+        assert_eq!(world.native_modifier_active("drunk"), scene == "bad_day");
+        if scene == "infected" {
+            assert_eq!(
+                world.scenario_mission().unwrap().id,
+                "MISSION_INFECTED_START_FIND_ANTIBIOTICS"
+            );
+        }
+        if scene == "bad_day" {
+            assert!(world
+                .training()
+                .unwrap()
+                .morale_sources()
+                .iter()
+                .any(|s| s.kind == "morale_feeling_bad" && s.points == -100));
+        }
+        round_trip(&mut game);
+    }
+}
+
+/// BN gives a feral survivor three days of lucidity. Reloading must
+/// preserve the countdown rather than granting it again on each load.
+#[test]
+fn feral_start_has_three_days_of_lucidity() {
+    let mut game = play("player_feral", "prof_feral_unemployed");
+    let time = |session: &Session<'_>| {
+        session
+            .mission
+            .world
+            .native_modifiers()
+            .find(|effect| effect.id == "feral_killed_recently")
+            .map(|effect| effect.remaining_moves)
+    };
+    let duration = 3 * 86_400 * u64::from(crt_core::MOVES_PER_TURN);
+    assert_eq!(time(&game), Some(duration));
+    round_trip(&mut game);
+    assert_eq!(
+        time(&game),
+        Some(duration - game.mission.world.elapsed_moves())
+    );
+    assert_eq!(time(&play("evacuee", "unemployed")), None);
+}
+
+/// A BN start uses its own loot and residents. Open the map with the
+/// normal key to check that the old relay mission has no UI or cache.
+#[test]
+fn scenario_survivors_use_their_own_map_and_supplies() {
+    use crt_core::overmap::Site;
+
+    let mut game = play("evacuee", "unemployed");
+    let valley = game.mission.valley.as_ref().unwrap();
+    let home = valley.region.landmark(Site::Shelter).unwrap();
+    let world = &game.mission.world;
+    assert_ne!(Overmap::sector_of(home), Overmap::sector_of(world.player()));
+    assert!(valley.cache.is_none() && valley.shelter_item.is_none());
+    assert!(world.items_at(game.mission.battery).is_empty());
+    assert!(world
+        .items_at(home.neighbor(crt_core::Direction::North).unwrap())
+        .is_empty());
+    assert!(world
+        .vehicle_at(valley.region.shelter_parking().unwrap())
+        .is_none());
+    assert!(world.instances().any(|i| i.position.is_none()));
+    game.key('m').unwrap();
+    for language in [Language::Ko, Language::En] {
+        let view = crate::view::View {
+            language,
+            color: false,
+        };
+        for (cols, rows) in [(56, 21), (80, 24)] {
+            let frame = view.frame(&game, cols, rows);
+            assert!(
+                frame.contains(language.text("지역 지도", "OVERMAP")),
+                "{frame}"
+            );
+            assert!(
+                !frame.contains(language.text("캠페인", "CAMPAIGN")),
+                "{frame}"
+            );
+            assert!(
+                !frame.contains(language.text("황혼 계곡", "Dusk Valley")),
+                "{frame}"
+            );
+        }
+    }
+    game.key('m').unwrap();
+    round_trip(&mut game);
+}
+
+/// Select the surgeon's rechargeable battery through the inventory. A
+/// scenario never gets the relay campaign's charging station for free.
+#[test]
+fn scenario_inventory_uses_local_power_instead_of_a_shelter_charger() {
+    let mut game = play("infected", "bio_medic");
+    assert!(!game.mission.world.near_charger());
+    game.key(';').unwrap();
+    game.key('j').unwrap();
+    for language in [Language::Ko, Language::En] {
+        let view = crate::view::View {
+            language,
+            color: false,
+        };
+        for (cols, rows) in [(56, 21), (80, 24)] {
+            let frame = view.frame(&game, cols, rows);
+            assert!(
+                frame.contains(language.text("전원이 연결된 충전기", "powered charger")),
+                "{frame}"
+            );
+            assert!(
+                !frame.contains(language.text("대피소", "shelter")),
+                "{frame}"
+            );
+        }
+    }
+}
+
+/// A school can have static zombies in the corridors. A regular start
+/// clears the approach to the survivor without counting kills. The same
+/// site under siege must retain its surrounding population.
+#[test]
+fn school_start_protects_the_survivor_unless_surrounded() {
+    let (data, maps) = checkout();
+    for scenario in ["infected", "surrounded"] {
+        let options = CharacterOptions {
+            scenario: scenario.into(),
+            location: Some("sloc_school".into()),
+            map_start: true,
+            freeform: true,
+            name: Some("Robin".into()),
+            ..Default::default()
+        };
+        let mut session = Session::new(start(data, 42, &options).build(data, Some(maps)).unwrap());
+        let w = &session.mission.world;
+        let here = w.player();
+        let near = w
+            .monsters()
+            .iter()
+            .filter(|m| {
+                let dx = f64::from(here.x.abs_diff(m.position.x));
+                let dy = f64::from(here.y.abs_diff(m.position.y));
+                let distance = dx.hypot(dy).round();
+                distance <= 5.0
+                    || distance <= 40.0
+                        && m.position
+                            .line_to(here)
+                            .take_while(|&p| p != here)
+                            .all(|p| {
+                                w.map()
+                                    .at(p)
+                                    .and_then(|c| c.move_cost())
+                                    .is_some_and(|c| (1..=100).contains(&c))
+                            })
+            })
+            .count();
+        assert_eq!(near > 0, scenario == "surrounded");
+        assert_eq!(w.kills(), 0);
+        assert_eq!(w.elapsed_moves(), 0);
+        assert!(w.weapon_instance().is_none());
+        round_trip(&mut session);
+    }
+}
+
+/// Check a 160 cm horse rider's actual weight, including the carried
+/// equipment, so entering a height also affects the loaded world.
+#[test]
+fn selected_height_determines_the_rider_weight() {
+    let (data, maps) = checkout();
+    let options = CharacterOptions {
+        name: Some("이현".into()),
+        profession: "gunslinger".into(),
+        map_start: true,
+        freeform: true,
+        height_cm: Some(160),
+        ..Default::default()
+    };
+    let session = Session::new(start(data, 42, &options).build(data, Some(maps)).unwrap());
+    let bytes = checkpoint::encode(data, &session).unwrap();
+    let loaded = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+    for game in [&session, &loaded] {
+        let world = &game.mission.world;
+        let horse = world
+            .monsters()
+            .iter()
+            .find(|m| m.is_animal_mount())
+            .unwrap();
+        let info = world.animal_care(horse).unwrap();
+        assert_eq!(info.weight_mg, 64_000_000 + world.load().weight_mg);
+    }
+}
+
+/// A crash wounds limbs, a lone start omits the shelter NPC, and a
+/// surrounded start adds enemies around the player's own sector.
+#[test]
+fn starting_neighbors_and_crash_injuries_follow_the_selected_scenario() {
+    let ordinary = play("evacuee", "unemployed");
+    let world = &ordinary.mission.world;
+    let p = world.player();
+    assert!(world
+        .npcs()
+        .any(|n| n.template == "NPC_evac_shelter_survivor"
+            && p.x.abs_diff(n.position.x).max(p.y.abs_diff(n.position.y)) == 1));
+    let mut crash = play("heli_crash", "assassin");
+    let world = &crash.mission.world;
+    let hurt: Vec<_> = world
+        .injuries()
+        .unwrap()
+        .parts()
+        .filter(|(_, h)| h.hp < h.max_hp)
+        .collect();
+    assert!(!hurt.is_empty());
+    assert!(hurt.iter().all(|(p, h)| !p.is_vital()
+        && h.max_hp - h.hp >= h.max_hp / 3
+        && h.max_hp - h.hp <= h.max_hp * 2 / 3));
+    assert!(!world
+        .npcs()
+        .any(|n| n.template == "NPC_evac_shelter_survivor"));
+    round_trip(&mut crash);
+    let mut surrounded = play("surrounded", "unemployed");
+    let world = &surrounded.mission.world;
+    let center = Overmap::sector_of(world.player());
+    let near = world
+        .monsters()
+        .iter()
+        .map(|m| Overmap::sector_of(m.position))
+        .filter(|p| p.x.abs_diff(center.x).max(p.y.abs_diff(center.y)) == 1)
+        .count();
+    assert!(near >= 8);
+    round_trip(&mut surrounded);
+}
+
+/// Check that the assignment is active in the playable world and the
+/// profession's vehicle or the scenario's vehicle survives a restart.
+#[test]
+fn starting_goals_and_vehicles_belong_to_the_chosen_character() {
+    for (scene, job, mission, vehicle) in [
+        (
+            "last_flight",
+            "medic_pilot",
+            "MISSION_HELICOPTER_REFUEL",
+            "Medevac2",
+        ),
+        (
+            "last_delivery",
+            "unemployed",
+            "MISSION_LAST_DELIVERY",
+            "food_truck_delivery_mission",
+        ),
+        (
+            "evacuee",
+            "exterminator",
+            "MISSION_ONE_BIG_NEST",
+            "cube_van_cheap",
+        ),
+        (
+            "tankmod_armored_warfare",
+            "tankmod_driver",
+            "MISSION_TANK_SUPPLY_RUN",
+            "tank_m1_abrams",
+        ),
+    ] {
+        let mut game = play(scene, job);
+        let world = &game.mission.world;
+        assert_eq!(
+            world.scenario_mission().map(|q| q.id.as_str()),
+            Some(mission),
+            "{scene}"
+        );
+        assert!(
+            world.vehicles().any(|v| v.prototype == vehicle),
+            "{vehicle}"
+        );
+        round_trip(&mut game);
+    }
+}
+
+/// The helicopter crash uses the selected surface terrain. Check the
+/// real mapgen wreck, then restore its state before and after a turn.
+#[test]
+fn helicopter_start_installs_the_wreck_on_each_terrain() {
+    let (data, maps) = checkout();
+    let vehicles = data.vehicle_catalog().unwrap();
+    let models = &vehicles.groups()["crashed_helicopters"];
+    for location in ["sloc_field", "sloc_forest", "sloc_swamp"] {
+        let options = CharacterOptions {
+            name: Some("이현".into()),
+            scenario: "heli_crash".into(),
+            profession: "assassin".into(),
+            location: Some(location.into()),
+            map_start: true,
+            freeform: true,
+            ..Default::default()
+        };
+        let mission = start(data, 42, &options).build(data, Some(maps)).unwrap();
+        let world = &mission.world;
+        assert!(
+            world
+                .vehicles()
+                .any(|vehicle| models.iter().any(|(id, _)| id == &vehicle.prototype)),
+            "{location}"
+        );
+        let mut game = Session::new(mission);
+        round_trip(&mut game);
+    }
+}
+
+/// A pet is an actor in the world, including after a reload. Use a
+/// pack, a mount and a robot so no profession-specific path is needed.
+#[test]
+fn professional_companions_are_friendly_at_start_and_after_moving() {
+    for (scene, job, species, count) in [
+        ("alone", "rancher", "mon_cow", 3),
+        ("evacuee", "dog_lover", "mon_dog", 2),
+        ("evacuee", "crazy_cat_lady", "mon_cat", 30),
+        ("evacuee", "gunslinger", "mon_horse", 1),
+        ("heli_crash", "lifter_mech_pilot", "mon_mech_lifter", 1),
+    ] {
+        let mut game = play(scene, job);
+        let check = |game: &Session<'_>| {
+            let world = &game.mission.world;
+            if scene == "alone" {
+                assert_eq!(world.elevation(), -1);
+            }
+            let pets = world
+                .monsters()
+                .iter()
+                .filter(|m| m.kind.id() == species && m.bn_pet_effect())
+                .collect::<Vec<_>>();
+            assert_eq!(pets.len(), count, "{job}");
+            assert!(pets.iter().all(|m| m.bn_friendly()
+                && m.position != world.player()
+                && m.attitude(world.player()) == crt_core::MonsterAttitude::Friend));
+            if species == "mon_horse" {
+                assert!(pets[0].is_animal_mount());
+            }
+        };
+        check(&game);
+        round_trip(&mut game);
+        let (data, maps) = checkout();
+        let saved = checkpoint::encode(data, &game).unwrap();
+        let restored = checkpoint::decode_with_maps(&saved, data, maps).unwrap();
+        check(&restored);
+    }
+}
+
+/// Leave the crew guarding the start, then cross the shelter boundary or
+/// climb out of a lab. Orders should show the same map and floor as the HUD.
+#[test]
+fn companion_orders_name_the_region_and_floor_after_leaving() {
+    use crate::{client::status::Status, view::snapshot::Snapshot};
+
+    for (scenario, job, route, count) in [
+        ("evacuee", "graffiti_crew", "G>d", 2),
+        ("lab_chal", "mutant_escape_team_lab", "]", 3),
+    ] {
+        let mut game = play(scenario, job);
+        let starts = [Language::Ko, Language::En].map(|language| {
+            let hud = Snapshot::new(&game, Status::default(), language).hud;
+            (language, hud.place.unwrap().label.replace("  ", " "))
+        });
+        game.open_panel("orders").unwrap();
+        game.pick("orders", 1, 'g').unwrap();
+        game.key('\u{1b}').unwrap();
+        for key in route.chars() {
+            game.key(key).unwrap();
+        }
+        game.open_panel("orders").unwrap();
+        for (language, start) in starts {
+            let list = Snapshot::new(&game, Status::default(), language)
+                .list
+                .unwrap();
+            assert_eq!(list.rows.len(), count + 1);
+            for row in &list.rows[1..] {
+                assert_eq!(row.cells[2], start, "{scenario}");
+            }
+        }
+    }
+}
+
+/// Repeated NPC classes are distinct teammates. Check all BN crews,
+/// including a lone underground start with both a dog and human allies.
+#[test]
+fn profession_teams_join_on_the_starting_floor_and_survive_a_reload() {
+    use crt_core::{community::Duty, overmap::Vertical};
+    use std::collections::BTreeSet;
+
+    let (data, maps) = checkout();
+    for (scene, job, count) in [
+        ("evacuee", "frat", 2),
+        ("prisonbreak", "convict_escape_team", 3),
+        ("lab_chal", "mutant_escape_team_lab", 3),
+        ("migo_prisoner", "escape_team_migo", 3),
+        ("evacuee", "graffiti_crew", 2),
+        ("evacuee", "heist_crew", 2),
+        ("alone", "neighborhood_watch", 4),
+        ("alone", "gang_scrapper", 4),
+    ] {
+        let mut game = play(scene, job);
+        let check = |game: &Session<'_>| {
+            let world = &game.mission.world;
+            let team = world
+                .npcs()
+                .filter(|n| n.faction == "your_followers")
+                .collect::<Vec<_>>();
+            assert_eq!(team.len(), count, "{job}");
+            assert_eq!(
+                team.iter().map(|n| &n.name).collect::<BTreeSet<_>>().len(),
+                count
+            );
+            assert!(world.companion_orders_active(), "{job}");
+            for n in team {
+                assert_eq!(n.zone, world.active_zone(), "{job}");
+                assert_eq!(n.duty, Duty::Follow);
+                assert!(!n.hostile && n.quest.is_none());
+                if world.elapsed_moves() == 0 {
+                    let p = world.player();
+                    assert!(p.x.abs_diff(n.position.x).max(p.y.abs_diff(n.position.y)) <= 10);
+                    assert_eq!(world.npc_at(n.position).unwrap().id, n.id);
+                    let cell = world.map().at(n.position).unwrap();
+                    assert!(!Vertical::Up.available(cell) && !Vertical::Down.available(cell));
+                }
+            }
+            if job == "neighborhood_watch" {
+                assert_eq!(world.elevation(), -1);
+                assert!(world
+                    .monsters()
+                    .iter()
+                    .any(|m| m.kind.id() == "mon_dog_bcollie" && m.bn_friendly()));
+                assert!(world.vehicles().any(|v| v.prototype == "pickup"));
+            }
+        };
+        check(&game);
+        round_trip(&mut game);
+        let save = checkpoint::encode(data, &game).unwrap();
+        check(&checkpoint::decode_with_maps(&save, data, maps).unwrap());
+    }
+}
+
+/// A charged headset is a battery inside earmuffs. The profession
+/// flags the whole group as carried, so it must not overlap the helmet
+/// when the game checks sensory equipment on reload.
+#[test]
+fn military_pilots_carry_their_charged_headsets_past_a_reload() {
+    for (scene, job) in [
+        ("aircraft_carrier_start", "fighter_pilot"),
+        ("aircraft_carrier_start", "mili_pilot"),
+        ("last_flight", "fighter_pilot_f35"),
+        ("last_flight", "mili_pilot_blackhawk"),
+    ] {
+        let mut game = play(scene, job);
+        let world = &game.mission.world;
+        let headset = world
+            .instances()
+            .find(|it| world.item_id(it.kind) == "army_powered_earmuffs")
+            .expect("charged headset");
+        assert!(!world.worn_armor_ids().any(|id| id == headset.id));
+        assert!(world
+            .worn_armor_ids()
+            .any(|id| { world.item_id(world.instance(id).unwrap().kind) == "helmet_army" }));
+        round_trip(&mut game);
+    }
+}
+
+/// A profession's destination and a scenario's item or hunt objective must
+/// both survive the first save. Include starting inside the target bank.
+#[test]
+fn overlapping_opening_missions_are_both_playable() {
+    let (data, maps) = checkout();
+    let catalog = data.character_catalog().unwrap();
+    let mut checked = 0;
+    for (scene, primary) in [
+        ("infected", "MISSION_INFECTED_START_FIND_ANTIBIOTICS"),
+        ("hunted_start", "MISSION_KILL_NEMESIS"),
+    ] {
+        for (job, visit, place) in [
+            ("dog_lover", "MISSION_DOG_LOVER", "s_petstore"),
+            ("heist_crew", "MISSION_HEIST_DRIVER", "bank"),
+            (
+                "neighborhood_watch",
+                "MISSION_HEIST_NEIGHBORHOOD_WATCH",
+                "home_improvement",
+            ),
+            ("exterminator", "MISSION_ONE_BIG_NEST", "anthill"),
+        ] {
+            if !catalog.permits(scene, job) {
+                continue;
+            }
+            let mut options = CharacterOptions {
+                name: Some("Sam".into()),
+                scenario: scene.into(),
+                profession: job.into(),
+                freeform: true,
+                map_start: true,
+                ..Default::default()
+            };
+            if job == "heist_crew"
+                && catalog.scenarios[scene]
+                    .allowed_locs
+                    .iter()
+                    .any(|v| v == "sloc_bank")
+            {
+                options.location = Some("sloc_bank".into());
+            }
+            let mut game = Session::new(
+                start(data, 42, &options)
+                    .build(data, Some(maps))
+                    .unwrap_or_else(|e| panic!("{scene}/{job}: {e:#}")),
+            );
+            let world = &game.mission.world;
+            assert_eq!(
+                world
+                    .opening_missions()
+                    .map(|q| q.id.as_str())
+                    .collect::<Vec<_>>(),
+                [primary, visit]
+            );
+            let route = &game.mission.campaign.as_ref().unwrap().field_route;
+            assert!(
+                route.values().any(|b| b.id == place),
+                "{scene}/{job}: {:?}",
+                route.values().map(|b| &b.id).collect::<Vec<_>>()
+            );
+            if scene == "hunted_start" {
+                assert!(route.values().any(|b| b.id == "field"));
+            }
+            round_trip(&mut game);
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 7);
+}
+
+/// Only a trait or a profession can grant a style. Check what the player
+/// learns and uses and reject a style smuggled in from a different trait.
+#[test]
+fn starting_styles_follow_their_grants_and_the_selected_school() {
+    let (data, maps) = checkout();
+    let c = data.character_catalog().unwrap();
+    let mut o = CharacterOptions {
+        name: Some("Kim".into()),
+        map_start: true,
+        traits: vec!["MARTIAL_ARTS".into()],
+        styles: [("MARTIAL_ARTS".into(), "style_judo".into())].into(),
+        ..Default::default()
+    };
+    let preview = c.preview(data, &o, 42).unwrap();
+    assert_eq!(preview.style_choices["MARTIAL_ARTS"].len(), 7);
+    let creator = Creator::new(data, &mut Languages::new(Path::new(""), None)).unwrap();
+    for lang in [creator.ko, creator.en] {
+        let draft = creation::preview(data, &c, lang, &o, &preview);
+        let style = &draft["styles"][0];
+        assert!(style["description"]
+            .as_str()
+            .unwrap()
+            .starts_with(lang.text("유도는", "Judo is")));
+        let techniques = style["techniques"].as_array().unwrap();
+        assert_eq!(techniques.len(), 5);
+        assert_eq!(techniques[0], lang.text("업어치기", "Back Throw"));
+    }
+    let mut game = Session::new(start(data, 42, &o).build(data, Some(maps)).unwrap());
+    assert_eq!(game.mission.world.martial_style().unwrap().id, "style_judo");
+    round_trip(&mut game);
+    o.styles
+        .insert("MARTIAL_ARTS".into(), "style_boxing".into());
+    assert!(c.create(data, &o, 42).is_err());
+    o.traits.clear();
+    assert!(c.create(data, &o, 42).is_err());
+    c.retain_compatible_traits(data, &mut o);
+    assert!(o.styles.is_empty());
+    o.profession = "boxer".into();
+    o.traits.push("MARTIAL_ARTS2".into());
+    o.freeform = true;
+    let preview = c.preview(data, &o, 42).unwrap();
+    assert_eq!(preview.styles["PROF_BOXER"], "style_boxing");
+    assert!(!preview.style_choices["MARTIAL_ARTS2"]
+        .iter()
+        .any(|s| s == "style_boxing"));
+    o.styles
+        .insert("MARTIAL_ARTS2".into(), "style_boxing".into());
+    assert!(c.create(data, &o, 42).is_err());
+    o.styles
+        .insert("MARTIAL_ARTS2".into(), "style_capoeira".into());
+    let mut game = Session::new(start(data, 42, &o).build(data, Some(maps)).unwrap());
+    for style in ["style_boxing", "style_capoeira"] {
+        assert!(game.mission.world.known_styles().any(|s| s.id == style));
+    }
+    round_trip(&mut game);
+}
+
+/// Every available scenario/profession pair must enter a world and resume
+/// after a turn. Exercise both outfits and every listed starting location.
+#[test]
+#[ignore = "generates several thousand complete worlds from the BN checkout"]
+fn every_web_start_and_profession_can_play_and_reload() {
+    use crt_core::parallel::{par_map_indexed, Options, PoolKind};
+    use std::collections::BTreeSet;
+
+    let (data, maps) = checkout();
+    let characters = data.character_catalog().unwrap();
+    let mut seen = BTreeSet::new();
+    let mut cases = BTreeSet::new();
+    let mut pairs = 0;
+    for scene in characters.scenarios_in_order() {
+        let allowed = characters
+            .professions_in_order()
+            .filter(|job| characters.permits(&scene.id, &job.id))
+            .collect::<Vec<_>>();
+        let default = allowed
+            .iter()
+            .min_by_key(|job| (job.id != "unemployed", job.points))
+            .unwrap();
+        for location in &scene.allowed_locs {
+            cases.insert((&scene.id, &default.id, location, false));
+        }
+        for job in allowed {
+            seen.insert(&job.id);
+            pairs += 1;
+            for female in [false, true] {
+                cases.insert((&scene.id, &job.id, &scene.allowed_locs[0], female));
+            }
+        }
+    }
+    let cases = cases.into_iter().collect::<Vec<_>>();
+    let results = par_map_indexed(
+        &cases,
+        Options::new(PoolKind::Batch),
+        |_, &(scenario, profession, location, female)| -> Result<()> {
+            let _turn = crt_core::parallel::scoped_turn_threads(1);
+            let options = CharacterOptions {
+                name: Some("Morgan".into()),
+                scenario: scenario.clone(),
+                profession: profession.clone(),
+                location: Some(location.clone()),
+                female,
+                freeform: true,
+                map_start: true,
+                ..Default::default()
+            };
+            let mission = start(data, 42, &options).build(data, Some(maps))?;
+            ensure!(
+                !mission
+                    .campaign
+                    .as_ref()
+                    .and_then(|c| c.start_site.as_ref())
+                    .is_some_and(|s| s.site.fallback),
+                "alternate projection"
+            );
+            let mut session = Session::new(mission);
+            session.key('.')?;
+            let checkpoint = checkpoint::encode(data, &session)?;
+            let reload = checkpoint::decode_with_maps(&checkpoint, data, maps)?;
+            ensure!(
+                reload.mission.character() == session.mission.character(),
+                "changed character"
+            );
+            Ok(())
+        },
+    );
+    let errors = cases
+        .iter()
+        .zip(results)
+        .filter_map(|((scene, job, location, female), result)| {
+            result
+                .err()
+                .map(|e| format!("{scene}/{job}/{location} female={female}: {e:#}"))
+        })
+        .collect::<Vec<_>>();
+    eprintln!(
+        "{} starts, {pairs} pairs, {} professions, {} failures",
+        cases.len(),
+        seen.len(),
+        errors.len()
+    );
+    assert!(errors.is_empty(), "{}", errors.join("\n"));
+}

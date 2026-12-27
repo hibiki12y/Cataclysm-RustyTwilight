@@ -21,6 +21,8 @@ use serde::{Deserialize, Serialize};
 use super::{Attributes, CharacterProfile, Points};
 use crate::{random::Random, Survivor};
 
+pub(super) const MAX_LEVEL: u8 = 10;
+
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Training {
@@ -247,7 +249,7 @@ impl Training {
             gains: Vec::new(),
         };
         for level in state.skills.values_mut() {
-            *level = (*level).min(10);
+            *level = (*level).min(MAX_LEVEL);
         }
         state.morale = state.baseline();
         state
@@ -333,10 +335,17 @@ impl Training {
     }
 
     pub fn effective_focus(&self) -> u16 {
+        self.focus_with_bonus(0)
+    }
+
+    pub(crate) fn focus_with_bonus(&self, bonus: i16) -> u16 {
         let learner =
             i32::from(self.has_trait("FASTLEARNER")) - i32::from(self.has_trait("SLOWLEARNER"));
-        (i32::from(self.focus) + 15 * learner + (i32::from(self.stats.intelligence) - 8) * 5).max(0)
-            as u16
+        (i32::from(self.focus)
+            + i32::from(bonus)
+            + 15 * learner
+            + (i32::from(self.stats.intelligence) - 8) * 5)
+            .max(0) as u16
     }
 
     /// Permanent effects have their own lifetime and do not distort the
@@ -392,8 +401,19 @@ impl Training {
         cap: u8,
         predator: Option<Predator>,
     ) -> u32 {
+        self.gain_with_focus(skill, amount, cap, predator, self.effective_focus())
+    }
+
+    pub(crate) fn gain_with_focus(
+        &mut self,
+        skill: &str,
+        amount: u32,
+        cap: u8,
+        predator: Option<Predator>,
+        focus: u16,
+    ) -> u32 {
         let level = self.level(skill);
-        if level >= 10
+        if level >= MAX_LEVEL
             || level > cap
             || amount == 0
             || skill.is_empty()
@@ -402,7 +422,7 @@ impl Training {
         {
             return 0;
         }
-        let scaled = u64::from(amount) * u64::from(self.effective_focus());
+        let scaled = u64::from(amount) * u64::from(focus);
         let mut earned = (scaled / 100 + u64::from(self.rolls.below(100) < scaled % 100))
             .min(u64::from(u32::MAX)) as u32;
         if self.has_trait("PACIFIST") && combat_skill(skill) && self.rolls.below(3) != 0 {
@@ -513,7 +533,7 @@ impl Training {
                 && self
                     .skills
                     .iter()
-                    .all(|(id, &level)| !id.is_empty() && id.len() <= 128 && level <= 10)
+                    .all(|(id, &level)| !id.is_empty() && id.len() <= 128 && level <= MAX_LEVEL)
                 && self
                     .practice
                     .iter()

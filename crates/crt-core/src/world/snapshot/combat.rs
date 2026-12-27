@@ -325,6 +325,26 @@ fn validate_natural(
 fn possible_pair(world: &World<'_>, attack: &AttackReport) -> bool {
     use crate::{AttackSource, HitResult};
     use Combatant::{Monster, Player, Resident, Vehicle};
+    if attack.retaliation && attack.attacker == Player && matches!(attack.defender, Resident(_)) {
+        return world.has_bionic("bio_shock")
+            && attack.part == Some(crate::BodyPart::Torso)
+            && attack.damage.len() == 1
+            && attack.damage[0].kind == crate::DamageType::Electric
+            && attack.damage[0].flared == crate::world::Flared::None
+            && (5..=10).contains(&attack.damage[0].raw)
+            && attack.result == HitResult::Hit
+            && attack.source == AttackSource::Melee
+            && attack.attack_roll == 0
+            && attack.dodge_roll == 0
+            && attack.trajectory.is_none()
+            && attack.aimed_mount.is_none()
+            && attack.mutation.is_none()
+            && attack.spell.is_none()
+            && attack.block.is_none()
+            && attack.technique.is_none()
+            && attack.weapon_attack.is_none()
+            && attack.effects.is_empty();
+    }
     let unadorned = attack.spell.is_none()
         && attack.block.is_none()
         && attack.technique.is_none()
@@ -850,7 +870,7 @@ pub(super) fn validate_ranged(
         if let Some(burst) = &report.burst {
             let gun = w.firing_gun(burst.weapon).context("missing burst weapon")?;
             let load = w.wielded_ranged().context("invalid burst load")?;
-            let shot = if burst.weapon == 0 {
+            let shot = if burst.weapon == 0 && w.mech_weapon().is_some() {
                 ensure!(
                     load.weapon == ammo && w.mech_weapon() == Some(report.projectile.as_str()),
                     "invalid laser projectile"

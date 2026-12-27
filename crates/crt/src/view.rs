@@ -13,6 +13,7 @@ pub(crate) mod community;
 pub(crate) mod console;
 pub(crate) mod containers;
 mod crafting;
+pub(crate) mod creation;
 pub(crate) mod diary;
 pub(crate) mod dormant;
 mod effects;
@@ -327,8 +328,12 @@ fn mapgen_area(game: &Mission) -> bool {
     game.encounter.is_some() || game.in_sector() || game.campaign.is_some()
 }
 
-/// The campaign keeps its original charging point in the valley.
+/// Legacy campaigns have a fixed charging point in the valley. In a
+/// scenario the player can supply a charger from the local grid.
 fn no_charger_on_map(game: &Mission) -> bool {
+    if game.scenario_region().is_some() {
+        return false;
+    }
     game.encounter.is_some()
         || game.in_sector()
         || (game.campaign.is_some() && game.region_kind() != crt_core::overmap::RegionKind::Valley)
@@ -1133,6 +1138,10 @@ impl View {
             Outcome::NotRechargeable => tr(
                 "충전할 수 없는 배터리입니다.",
                 "This battery is not rechargeable.",
+            ),
+            Outcome::NoCharger if game.scenario_region().is_some() => tr(
+                "전원이 연결된 충전기 옆에서 충전하세요.",
+                "Move next to a powered charger.",
             ),
             Outcome::NoCharger if no_charger_on_map(game) => {
                 tr("이곳에는 충전기가 없습니다.", "No charger on this map.")
@@ -1978,6 +1987,8 @@ impl View {
         let height = rows.saturating_sub(7).min(map.height());
         let player = game.world.player();
         let signs = panels::signs(session);
+        let electric: std::collections::HashSet<_> =
+            game.world.electrosense().into_iter().collect();
         let focus = sight
             .map(|s| s.target)
             .or(session.map_cursor().map(|cursor| cursor.at))
@@ -2072,6 +2083,8 @@ impl View {
                     });
                 if let Some((color, symbol)) = marker {
                     row.push_str(&self.paint(color, symbol));
+                } else if electric.contains(&pos) {
+                    row.push_str(&self.paint(DANGER, '?'));
                 } else if game.world.antennae_sense(pos) {
                     row.push_str(&self.paint(AMBER, '?'));
                 } else if hidden {

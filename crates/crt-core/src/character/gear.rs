@@ -5,7 +5,7 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{CharacterCatalog, Profession};
+use super::{CharacterCatalog, CharacterOptions, Profession};
 use crate::{catalog::optional, random::Random, Catalog};
 
 /// Counts describe physical copies. Explicit charges belong to each copy.
@@ -630,6 +630,9 @@ impl RobotItemState {
 /// BN keeps the old simple lists and newer inline groups in different
 /// fields. A child supplying a list can still inherit an inline group.
 pub(super) fn normalize(row: &mut Value) -> Result<()> {
+    if let Some(value) = row.get_mut("addictions").filter(|v| v.is_object()) {
+        *value = Value::Array(vec![value.take()]);
+    }
     if let Some(value) = row.get_mut("items") {
         let items = value.as_object_mut().context("invalid profession items")?;
         for key in ["both", "male", "female"] {
@@ -661,9 +664,36 @@ pub(super) fn inherit(parent: &Value, child: &mut Value) -> Result<()> {
         .context("invalid character template")?;
     object.remove("extend");
     object.remove("delete");
+    let inherit_addictions = child["type"] == "profession" && child.get("addictions").is_none();
     optional::fill_missing(&clean, child)?;
+    if inherit_addictions {
+        let add = child["extend"].get("addictions");
+        let remove = child["delete"].get("addictions");
+        if add.is_some() || remove.is_some() {
+            let mut entries = child["addictions"].as_array().cloned().unwrap_or_default();
+            if let Some(extra) = add {
+                entries.extend(
+                    extra
+                        .as_array()
+                        .map_or(std::slice::from_ref(extra), Vec::as_slice)
+                        .iter()
+                        .cloned(),
+                );
+            }
+            if let Some(deleted) = remove {
+                let exclude = crate::catalog::string_set(deleted)?;
+                entries.retain(|entry| {
+                    !entry["type"]
+                        .as_str()
+                        .is_some_and(|id| exclude.contains(id))
+                });
+            }
+            child["addictions"] = Value::Array(entries);
+        }
+    }
     for field in [
         "professions",
+        "perks",
         "traits",
         "allowed_locs",
         "flags",
@@ -782,6 +812,7 @@ struct Outfit<'a> {
     catalog: &'a CharacterCatalog,
     data: &'a Catalog,
     traits: &'a BTreeSet<String>,
+    group_flags: bool,
     rng: &'a mut Random,
     remaining: usize,
 }
@@ -803,7 +834,7 @@ impl Outfit<'_> {
         for (id, count, entry) in
             self.catalog
                 .groups
-                .outfit(source, self.rng, &mut self.remaining)?
+                .outfit(source, self.rng, &mut self.remaining, self.group_flags)?
         {
             let mut item = StartingItem {
                 id,
@@ -909,7 +940,7 @@ impl CharacterCatalog {
         &self,
         data: &Catalog,
         job: &Profession,
-        female: bool,
+        options: &CharacterOptions,
         traits: &BTreeSet<String>,
         rng: &mut Random,
     ) -> Result<Vec<StartingItem>> {
@@ -917,11 +948,12 @@ impl CharacterCatalog {
             catalog: self,
             data,
             traits,
+            group_flags: options.map_start,
             rng,
             remaining: usize::from(u16::MAX),
         };
         let mut result = Vec::new();
-        let sex = if female { "female" } else { "male" };
+        let sex = if options.female { "female" } else { "male" };
         for key in ["both", sex] {
             if let Some(list) = job.items.get(&format!("legacy_{key}")) {
                 for entry in list.as_array().context("expected legacy items")? {

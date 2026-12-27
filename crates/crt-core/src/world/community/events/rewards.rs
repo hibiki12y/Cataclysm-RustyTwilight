@@ -198,6 +198,19 @@ pub(super) struct Changes {
 }
 
 impl super::EventState {
+    /// A starting hunt has no NPC report in the event log. Reapply the
+    /// player's end effect from the validated kill when loading a save.
+    pub(in crate::world::community) fn finish_scenario_hunt(&mut self, def: &MissionDefinition) {
+        let Some(rewards) = &mut self.rewards else {
+            return;
+        };
+        for action in &def.events.rewards.end {
+            if let Action::Player(name, false) = action {
+                rewards.player_traits.insert(name.clone(), false);
+            }
+        }
+    }
+
     /// The trait belongs to the newly placed foreman, not to the merchant
     /// who issued the job. Derive the same grant when replaying a save.
     pub(in crate::world::community) fn place_foreman(

@@ -457,6 +457,7 @@ pub(crate) fn parse_request(
 
 /// Parses an HTTP/1.x request head under a total wall-clock `deadline`,
 /// rejecting any non-zero `Content-Length`.
+#[cfg(test)]
 pub(crate) fn parse_request_with_deadline(
     reader: &mut impl BufRead,
     deadline: Option<Instant>,

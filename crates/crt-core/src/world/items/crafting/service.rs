@@ -102,7 +102,7 @@ impl World<'_> {
         } else {
             book.intelligence.saturating_sub(student.stats.intelligence)
         };
-        if self.rpg_traits_enabled() {
+        if self.rpg_traits_enabled() || self.memory_coprocessor().is_some() {
             Ok(u32::try_from(
                 (u64::from(book.moves) * u64::from(self.reading_minute(book.intelligence)))
                     .div_ceil(6000),
@@ -129,11 +129,14 @@ impl World<'_> {
         if let Some(skill) = &book.skill {
             report.skill = Some(skill.clone());
             if book.max_level > 0 {
-                report.practice = self.practice(
-                    skill,
-                    (book.moves / (MOVES_PER_TURN * 15)).clamp(5, 200),
-                    book.max_level - 1,
-                );
+                let base = (book.moves / (MOVES_PER_TURN * 15)).clamp(5, 200);
+                // BN adds two points of chapter XP before adjusting for focus.
+                let extra = if self.memory_coprocessor().is_some() {
+                    2
+                } else {
+                    0
+                };
+                report.practice = self.practice(skill, base + extra, book.max_level - 1);
             }
         }
         for recipe in recipes.recipes.values().filter(|_| !learning) {

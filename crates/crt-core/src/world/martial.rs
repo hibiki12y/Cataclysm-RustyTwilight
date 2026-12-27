@@ -173,7 +173,7 @@ impl<'a> World<'a> {
             !self.studying_style(&style.id),
             "already studying this style with a teacher"
         );
-        let timed = self.rpg_traits_enabled();
+        let timed = self.rpg_traits_enabled() || self.memory_coprocessor().is_some();
         let moves = u32::from(def.study_minutes.unwrap_or(10))
             .checked_mul(self.reading_minute(0))
             .context("study time overflow")?;
@@ -649,7 +649,10 @@ impl<'a> World<'a> {
             if timed {
                 saved.study_moves.keys().eq(saved.manuals.iter())
             } else {
-                saved.study_moves.is_empty()
+                saved
+                    .study_moves
+                    .keys()
+                    .all(|id| saved.manuals.contains(id))
             },
             "changed manual reading rules"
         );
@@ -662,10 +665,14 @@ impl<'a> World<'a> {
                 .context("invalid manual")?;
             ensure!(known.insert(style.id.clone()), "duplicate martial style");
             let minutes = u64::from(def.study_minutes.unwrap_or(10));
-            let cost = if timed {
-                let n = u64::from(saved.study_moves[book]);
+            let cost = if let Some(&elapsed) = saved.study_moves.get(book) {
+                let n = u64::from(elapsed);
                 ensure!(
-                    minutes > 0 && n % minutes == 0 && n / minutes >= u64::from(MOVES_PER_TURN),
+                    minutes > 0
+                        && n % minutes == 0
+                        && n / minutes >= u64::from(MOVES_PER_TURN)
+                        && (timed
+                            || self.memory_reading_minute().map(u64::from) == Some(n / minutes)),
                     "invalid manual reading time"
                 );
                 n

@@ -125,6 +125,22 @@ impl View {
 
     fn battery_hint(&self, session: &Session, rechargeable: bool) -> &'static str {
         let tr = |ko, en| self.language.text(ko, en);
+        if rechargeable
+            && session.mode != Mode::Nearby
+            && session.mission.scenario_region().is_some()
+        {
+            return if session.mission.world.near_charger() {
+                tr(
+                    "C 충전   U 방전   충전기 사용 가능",
+                    "C charge   U discharge   Charger in reach",
+                )
+            } else {
+                tr(
+                    "C 충전   U 방전   전원이 연결된 충전기 필요",
+                    "C charge   U discharge   Need a powered charger",
+                )
+            };
+        }
         if super::no_charger_on_map(&session.mission) && rechargeable {
             return if session.mode == Mode::Nearby {
                 tr(

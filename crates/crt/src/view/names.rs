@@ -92,6 +92,26 @@ pub(crate) fn label(world: &World, id: u64) -> Option<String> {
 }
 
 impl Language {
+    pub(super) fn creation_fallback<'a>(self, group: &str, raw: &'a str, female: bool) -> &'a str {
+        if matches!(self, Self::Loaded(tongue) if tongue.survivor_names) {
+            return korean::creation(group, raw, female).unwrap_or(raw);
+        }
+        raw
+    }
+
+    /// Prefer gender-specific gettext entries, then uncategorized ones. The
+    /// resolved title includes inherited names and may differ by gender.
+    pub(super) fn profession_title(self, raw: &str, female: bool) -> &str {
+        let context = if female {
+            "profession_female"
+        } else {
+            "profession_male"
+        };
+        self.lookup_inline(raw, Some(context), None)
+            .or_else(|| self.lookup_inline(raw, None, None))
+            .unwrap_or_else(|| self.creation_fallback("profession", raw, female))
+    }
+
     /// The files of the language, then the built-in Korean names, then English.
     pub(super) fn item_name(self, def: &ItemDefinition) -> &str {
         self.item_name_count(def, 1)
@@ -123,12 +143,13 @@ impl Language {
         if let Some(&(_, name)) = built_in {
             return name;
         }
-        if count != 1 {
+        let name = self.creation_fallback("item", &def.name, false);
+        if count != 1 && name == def.name {
             if let Some(plural) = def.name_plural.as_deref() {
                 return plural;
             }
         }
-        &def.name
+        name
     }
 
     /// Resolve a BN item id into its localized display name.
@@ -178,7 +199,7 @@ impl Language {
                 return ko;
             }
         }
-        &def.name
+        self.creation_fallback("monster", &def.name, false)
     }
 
     /// Localized monster name from a BN monster id (for corpses, safe mode, etc.).
@@ -243,7 +264,7 @@ impl Language {
             }
         }
         if !obj.name.is_empty() {
-            &obj.name
+            self.creation_fallback("tile", &obj.name, false)
         } else {
             &obj.id
         }
@@ -260,14 +281,20 @@ impl Language {
             m.name.as_str()
         };
         self.lookup_inline(raw, m.name_context.as_deref(), None)
-            .unwrap_or(raw)
+            .unwrap_or_else(|| self.creation_fallback("trait", raw, false))
     }
 
     /// Localized mutation / trait description (for detail panes).
     pub(super) fn mutation_desc(self, data: &Catalog, id: &str) -> Option<String> {
         let m = data.mutation(id)?;
-        (!m.description.is_empty())
-            .then(|| self.translate_block(&m.description, m.description_context.as_deref()))
+        (!m.description.is_empty()).then(|| {
+            self.creation_description(
+                "trait",
+                &m.description,
+                m.description_context.as_deref(),
+                false,
+            )
+        })
     }
 
     /// Localized mutation category name.
@@ -290,7 +317,7 @@ impl Language {
             if !b.name.is_empty() {
                 return self
                     .lookup_inline(&b.name, b.name_context.as_deref(), None)
-                    .unwrap_or(b.name.as_str());
+                    .unwrap_or_else(|| self.creation_fallback("bionic", &b.name, false));
             }
         }
         self.item_name_by_id(data, id)
@@ -348,7 +375,17 @@ impl Language {
             }
         }
         if let Some((raw, context)) = data.display_name_entry(kind, id) {
-            return self.lookup_inline(raw, context, None).unwrap_or(raw);
+            if let Some(found) = self.lookup_inline(raw, context, None) {
+                return found;
+            }
+            return match kind {
+                Named::Profession => self.profession_title(raw, false),
+                Named::Scenario => self.scenario_title(raw, false),
+                Named::StartLocation => self.creation_fallback("location", raw, false),
+                Named::OvermapTerrain => self.creation_fallback("overmap", raw, false),
+                Named::NpcClass => self.creation_fallback("npc", raw, false),
+                _ => raw,
+            };
         }
         if kind == Named::StartLocation && id == "shelter" {
             if let Some((raw, context)) = data.display_name_entry(kind, "sloc_shelter") {
@@ -370,7 +407,7 @@ impl Language {
             style.name.as_str()
         };
         self.lookup_inline(raw, style.name_context.as_deref(), None)
-            .unwrap_or(raw)
+            .unwrap_or_else(|| self.creation_fallback("style", raw, false))
     }
 
     /// Localized martial art technique display name.
@@ -384,7 +421,7 @@ impl Language {
             tech.name.as_str()
         };
         self.lookup_inline(raw, tech.name_context.as_deref(), None)
-            .unwrap_or(raw)
+            .unwrap_or_else(|| self.creation_fallback("technique", raw, false))
     }
 
     /// Localized martial art buff display name.
@@ -392,7 +429,19 @@ impl Language {
         let Some((raw, context)) = data.martial_buff_name(id) else {
             return id;
         };
-        self.lookup_inline(raw, context, None).unwrap_or(raw)
+        self.lookup_inline(raw, context, None)
+            .unwrap_or_else(|| self.creation_fallback("buff", raw, false))
+    }
+
+    /// A starting resident can have a generic occupation as its name.
+    /// Leave personal names alone, even if an installed catalog contains them.
+    pub(crate) fn resident_name(self, raw: &str) -> &str {
+        let fallback = self.creation_fallback("npc", raw, false);
+        if fallback == raw {
+            raw
+        } else {
+            self.lookup_inline(raw, None, None).unwrap_or(fallback)
+        }
     }
 
     /// Localized vehicle prototype display name.
@@ -402,7 +451,8 @@ impl Language {
         prototype: &'a str,
     ) -> &'a str {
         let raw = world.vehicle_prototype_name(prototype).unwrap_or(prototype);
-        self.lookup_inline(raw, None, None).unwrap_or(raw)
+        self.lookup_inline(raw, None, None)
+            .unwrap_or_else(|| self.creation_fallback("vehicle", raw, false))
     }
 
     /// Localized vehicle part display name.
@@ -426,7 +476,7 @@ impl Language {
     /// Localized NPC dialogue / mission text (handles multi-line blocks and
     /// strips color markup or unsafe control characters).
     pub(super) fn dialogue_text(self, raw: &str) -> String {
-        self.translate_block(raw, None)
+        self.creation_description("dialogue", raw, None, false)
     }
 
     /// Localized BN description text with optional gettext context.

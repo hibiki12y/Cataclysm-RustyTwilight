@@ -1,10 +1,13 @@
 //! Internal tanks store BN fuel charges. Loading a tank and subsequently
-//! burning a charge are separate actions. A full bank never wastes a charge.
+//! burning a charge are separate actions. Only a reactor safety override
+//! burns fuel when the bank is full.
 use super::{Bionic, Bionics, Catalog, Outcome, World, MOVES_PER_TURN};
 use crate::catalog::{added_kind, Kind};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+
+const OVERRIDE: &str = "bio_reactoroverride";
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -22,9 +25,10 @@ impl Devices {
     pub(super) fn validate(&self, data: &Catalog, state: &Bionics) -> Result<()> {
         let switch = |id: &String| {
             state.installed.contains_key(id)
-                && data
-                    .bionic(id)
-                    .is_some_and(|b| data.added_bionic(b, state.wave) == Some(Kind::Switch))
+                && data.bionic(id).is_some_and(|b| {
+                    data.added_bionic(b, state.wave) == Some(Kind::Switch)
+                        || state.module_rules().scenario_switch(b) && b.time == 1
+                })
         };
         let generator = |id: &String| {
             state.installed.contains_key(id)
@@ -46,18 +50,37 @@ impl Devices {
         super::timers::validate(data, state, &self.timers)?;
         Bionics::validate_fuel(data, &state.installed, &self.fuel)
     }
-    pub(super) fn same_reserves(&self, initial: &Self) -> bool {
+    pub(super) fn same_reserves(
+        &self,
+        initial: &Self,
+        data: &Catalog,
+        rules: super::ModuleRules,
+    ) -> bool {
+        // A new survivor can start a charge timer without spending a turn.
+        // Only the timers brought in by an import are part of its reserves.
+        let imported = |id: &&String| {
+            !data
+                .bionic(id)
+                .is_some_and(|b| rules.scenario_switch(b) && b.time > 1)
+        };
         self.fuel == initial.fuel
             && self.heat == initial.heat
             && self.auto_start == initial.auto_start
-            && self.timers.keys().eq(initial.timers.keys())
+            && self
+                .timers
+                .keys()
+                .filter(imported)
+                .eq(initial.timers.keys().filter(imported))
     }
-    pub(super) fn switch(&mut self, b: &Bionic, on: bool) {
+    pub(super) fn switch(&mut self, b: &Bionic, on: bool, scenario_switch: bool) {
         // BN starts the charge time again.
         if let Some(left) = self.timers.get_mut(&b.id).filter(|_| on) {
             *left = b.time;
         }
-        if on && (b.generator() || added_kind(&b.id) == Some(Kind::Switch)) && b.time == 1 {
+        if on
+            && b.time == 1
+            && (b.generator() || scenario_switch || added_kind(&b.id) == Some(Kind::Switch))
+        {
             self.startup.insert(b.id.clone());
         } else {
             self.startup.remove(&b.id);
@@ -377,6 +400,31 @@ impl World<'_> {
         }
         state.power += amount.min(room);
     }
+    /// BN applies the dose after the ordinary generator and switch upkeep.
+    /// Even a partial final charge supplies the full boost. On the next
+    /// second an empty tank shuts the override off.
+    fn reactor_turn(&mut self, second: u64) {
+        if self.bionic_active("bio_reactor") {
+            self.expose_to_radiation(1);
+        }
+        let state = self.bionics.as_mut().expect("installed");
+        if !state.active.contains(OVERRIDE) {
+            return;
+        }
+        let fuel = &mut state.devices.as_mut().expect("generator").fuel;
+        let Some(stock) = fuel.get_mut("plut_cell") else {
+            state.active.remove(OVERRIDE);
+            self.show_sign(super::SignKind::PoweredDown, second);
+            return;
+        };
+        *stock = stock.saturating_sub(50);
+        if *stock == 0 {
+            fuel.remove("plut_cell");
+        }
+        self.add_bionic_power_j(40_000);
+        self.expose_to_radiation(2);
+    }
+
     /// Resolve the independent devices on every crossed second. The ratchet
     /// uses successful steps, including steps costing less than one second.
     pub(super) fn advance_devices(&mut self, result: Outcome, turns: u64) {
@@ -411,10 +459,15 @@ impl World<'_> {
             .collect();
         let faulty =
             ["bio_dis_acid", "bio_noise", "bio_leaky", "bio_sleepy"].map(|id| self.has_bionic(id));
+        // Only new characters can have the safety switch. Earlier saves
+        // retain their original, radiation-free generator rules.
+        let reactor = self.has_bionic(OVERRIDE);
         if generators.is_empty()
+            && !reactor
             && !faulty.contains(&true)
             && self.implant_heat() == 0
             && ![
+                super::stimulants::DOPAMINE,
                 "bio_nanobots",
                 "bio_gas_remover",
                 "bio_painkiller",
@@ -446,6 +499,9 @@ impl World<'_> {
             if second % 10 == 0 {
                 d.heat = d.heat.saturating_sub(1);
             }
+            if reactor {
+                self.reactor_turn(second);
+            }
             if faulty.contains(&true) {
                 self.implant_faults(faulty, second);
                 if self.hp == 0 {
@@ -454,6 +510,9 @@ impl World<'_> {
             }
             if self.bionic_active("bio_gas_remover") {
                 self.clear_implant_gases();
+            }
+            if self.dopamine_active() {
+                self.stimulate_dopamine();
             }
             if self.bionic_active("bio_painkiller")
                 && self.injuries().is_some_and(|h| h.pain() > 0)
@@ -537,3 +596,6 @@ impl World<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod reactor_tests;

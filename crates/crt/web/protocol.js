@@ -289,9 +289,14 @@ export function parseRoomId(search = '') {
   return /^[a-z0-9][a-z0-9_-]{1,23}$/.test(id) ? id : '';
 }
 
+/** The lobby issues an opaque, lowercase hexadecimal key for each survivor. */
+export function validSaveId(id) {
+  return typeof id === 'string' && /^[0-9a-f]{16}$/.test(id);
+}
+
 /**
- * Builds WebSocket, status, and watch URLs for either standalone `crt --web`
- * or lobby-hosted `/play?room=<id>&role=<role>`.
+ * A player follows one save through every reconnect. Public watch links
+ * follow the room and never include the private save key.
  * @param {string} search
  * @param {'player' | 'watch'} role
  * @returns {{ roomId: string | null, invalid: boolean, wsPath: string | null, statusPath: string | null, watchHref: string }}
@@ -308,7 +313,8 @@ export function buildRoomEndpoints(search, role) {
       watchHref: '?role=watch',
     };
   }
-  if (roomId === '') {
+  const ids = new URLSearchParams(search).getAll('save_id');
+  if (roomId === '' || (safeRole === 'player' ? ids.length !== 1 || !validSaveId(ids[0]) : ids.length !== 0)) {
     return {
       roomId: '',
       invalid: true,
@@ -318,11 +324,12 @@ export function buildRoomEndpoints(search, role) {
     };
   }
   const encRoom = encodeURIComponent(roomId);
+  const query = safeRole === 'player' ? `role=player&save_id=${ids[0]}` : 'role=watch';
   return {
     roomId,
     invalid: false,
-    wsPath: `/ws/room/${encRoom}?role=${encodeURIComponent(safeRole)}`,
-    statusPath: `/api/rooms/${encRoom}/status?role=${encodeURIComponent(safeRole)}`,
+    wsPath: `/ws/room/${encRoom}?${query}`,
+    statusPath: `/api/rooms/${encRoom}/status?${query}`,
     watchHref: `/play?room=${encRoom}&role=watch`,
   };
 }

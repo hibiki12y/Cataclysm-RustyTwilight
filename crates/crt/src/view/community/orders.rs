@@ -3,6 +3,7 @@
 use crt_core::community::{
     Aim, AllyRule, Duty, Engagement, Handover, KitRefusal, Npc, Order, RestView, Rules,
 };
+use crt_core::overmap::LevelCoord;
 
 use super::super::{
     marks::{Mark, Shape, Tone},
@@ -125,6 +126,14 @@ pub(crate) fn orders_list(game: &Session, menu: &PanelMenu, language: Language) 
                 format!("{d}")
             } else {
                 tr("시야 밖", "Out of sight").to_owned()
+            }
+        } else if game.mission.scenario_region().is_some() {
+            match LevelCoord::travel_zone(&npc.zone) {
+                Some(LevelCoord { region, z }) => {
+                    let name = language.region(&game.mission, region);
+                    format!("{name} ({},{}) Z{z:+}", region.x, region.y)
+                }
+                None => tr("다른 지역", "Elsewhere").to_owned(),
             }
         } else {
             npc.zone.clone()

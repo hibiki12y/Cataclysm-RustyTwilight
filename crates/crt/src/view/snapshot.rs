@@ -107,10 +107,25 @@ pub(crate) struct Snapshot {
     pub heard: Heard,
 }
 
+/// Preserve the numeric format for safe JavaScript integers. Larger seeds
+/// need decimal text so a browser can display and reuse the exact world.
+fn serialize_seed<S: serde::Serializer>(
+    seed: &Option<u64>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    match seed {
+        Some(value) if *value >= 1_u64 << 53 => serializer.collect_str(value),
+        _ => seed.serialize(serializer),
+    }
+}
+
 /// The survivor's own condition and the state of the game as numbers. It
 /// holds nothing that the text screens do not show.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct Hud {
+    /// The player-facing name and profession of a named survivor.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub survivor: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clock: Option<Clock>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -118,7 +133,10 @@ pub(crate) struct Hud {
     /// Remaining seconds in timed survival/relay mode when no calendar clock exists.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub countdown_seconds: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "serialize_seed"
+    )]
     pub seed: Option<u64>,
     pub health: Gauge,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -209,6 +227,8 @@ pub(crate) struct CharacterSheet {
     pub location: String,
     pub sex: String,
     pub age: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height_cm: Option<u8>,
     pub total_xp: u64,
     pub stats: StatBlock,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -216,6 +236,8 @@ pub(crate) struct CharacterSheet {
     pub speed: SpeedSheet,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub traits: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub perks: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bionics: Vec<BionicRow>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -260,7 +282,9 @@ pub(crate) struct EffectRow {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<String>,
-    pub intensity: u16,
+    pub intensity: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -694,7 +718,7 @@ impl Hud {
             .filter(|&p| p > 0);
         let safe_mode = world
             .in_wave(crt_core::gates::UI_SAFE_MODE)
-            .then(|| SafeModeHud {
+            .then_some(SafeModeHud {
                 enabled: game.safe_mode.enabled,
                 ignored: game.safe_mode.ignored.len(),
             });
@@ -740,6 +764,11 @@ impl Hud {
             max: world.max_mana(),
         });
         Self {
+            survivor: mission.survivor_name().and_then(|name| {
+                let profile = mission.character()?;
+                let job = language.profession_title(&profile.title, profile.female);
+                Some(format!("{name} · {job}"))
+            }),
             clock: now.filter(|_| exact).map(|now| Clock {
                 day: now.day,
                 hour: now.hour,
@@ -925,7 +954,9 @@ fn build_stats(game: &Session) -> Option<StatBlock> {
         intelligence_base: base
             .map(|b| b.intelligence)
             .filter(|&v| v != stats.intelligence),
-        perception_base: base.map(|b| b.perception).filter(|&v| v != stats.perception),
+        perception_base: base
+            .map(|b| b.perception)
+            .filter(|&v| v != stats.perception),
     })
 }
 
@@ -950,9 +981,7 @@ fn build_wielded(game: &Session, view: &View) -> Option<WieldedInfo> {
                     gun.ammo.is_none(),
                 ),
             };
-            let fire_mode = weapon_id
-                .and_then(|id| world.fire_mode(id))
-                .map(str::to_owned);
+            let fire_mode = world.wielded_fire_mode().map(str::to_owned);
             return Some(WieldedInfo {
                 name: view.name_of(&game.mission, part, kind).to_string(),
                 ranged: true,
@@ -1041,8 +1070,16 @@ fn build_needs_status(world: &crt_core::World<'_>, language: Language) -> Option
                     .copied()
                     .max_by_key(|p| (p.frostbite_timer, p.recovering))
                     .expect("body parts");
-                let coldest = parts.iter().copied().min_by_key(|p| p.centi_c).expect("parts");
-                let hottest = parts.iter().copied().max_by_key(|p| p.centi_c).expect("parts");
+                let coldest = parts
+                    .iter()
+                    .copied()
+                    .min_by_key(|p| p.centi_c)
+                    .expect("parts");
+                let hottest = parts
+                    .iter()
+                    .copied()
+                    .max_by_key(|p| p.centi_c)
+                    .expect("parts");
                 if risk.frostbite_timer > 0 || risk.recovering {
                     thermal_status(risk, language)
                         .map(|t| (t.label, t.tone))
@@ -1115,7 +1152,7 @@ fn moon_label(language: Language, phase: u8) -> &'static str {
     }
 }
 
-fn weather_label<'a>(language: Language, id: &'a str) -> &'a str {
+fn weather_label(language: Language, id: &str) -> &str {
     match id {
         "clear" => language.text("맑음", "Clear"),
         "sunny" => language.text("쾌청", "Sunny"),
@@ -1274,8 +1311,8 @@ fn build_overmap_mini(game: &Session, language: Language) -> Option<OvermapMini>
                     .terrain_on_map(at, world.map())
                     .or_else(|| world.drawn_terrain(at));
                 let chart_tile = world.atlas_tile(at);
-                let charted =
-                    raw_id.is_some_and(|id| world.charts().any(|chart| chart.shows(chart_tile, id)));
+                let charted = raw_id
+                    .is_some_and(|id| world.charts().any(|chart| chart.shows(chart_tile, id)));
                 let known = here
                     || charted
                     || save.terrain_on_map(at, world.map()).is_some()
@@ -1406,7 +1443,11 @@ fn build_overmap_mini(game: &Session, language: Language) -> Option<OvermapMini>
     });
     let neighbor_coords: Vec<RegionCoord> = SIDES
         .into_iter()
-        .filter_map(|dir| mission.region_exit(dir).and_then(|_| here_coord.neighbor(dir)))
+        .filter_map(|dir| {
+            mission
+                .region_exit(dir)
+                .and_then(|_| here_coord.neighbor(dir))
+        })
         .collect();
     let mut tiles = Vec::with_capacity(25);
     for dy in -2i32..=2i32 {
@@ -1456,13 +1497,7 @@ fn build_overmap_mini(game: &Session, language: Language) -> Option<OvermapMini>
                 .or_else(|| {
                     coord
                         .filter(|_| here || is_visited || charted)
-                        .map(|c| match mission.kind_of(c) {
-                            RegionKind::Valley => language.text("황혼 계곡", "Dusk Valley"),
-                            RegionKind::City => language.text("도시", "City"),
-                            RegionKind::Road => language.text("도로", "Road"),
-                            RegionKind::Wilderness => language.text("야생지", "Wilderness"),
-                            RegionKind::Special => language.text("특수 지역", "Special"),
-                        })
+                        .map(|c| language.region(mission, c))
                         .map(str::to_owned)
                 });
             tiles.push(OvermapTile {
@@ -1545,7 +1580,7 @@ fn build_nearby(game: &Session, view: &View) -> Vec<NearbyEntity> {
             .max(here.y.abs_diff(npc.position.y));
         list.push(NearbyEntity {
             kind: "npc",
-            name: npc.name.clone(),
+            name: view.language.resident_name(&npc.name).to_owned(),
             glyph: '@',
             tone,
             attitude,
@@ -1569,8 +1604,7 @@ fn build_nearby(game: &Session, view: &View) -> Vec<NearbyEntity> {
 
 fn build_messages(game: &Session, language: Language) -> Vec<LogEntry> {
     let mut entries: Vec<LogEntry> = game
-        .history
-        .rows()
+        .visible_messages()
         .take(MAX_SNAPSHOT_MESSAGES)
         .map(|(id, entry)| LogEntry {
             id,
@@ -1607,10 +1641,7 @@ fn build_aim_info(game: &Session, view: &View) -> Option<AimInfo> {
             .name_of(&game.mission, world.weapon_instance(), gun.weapon)
             .to_string();
         let ammo_text = view.ammo_text(world, &gun, false);
-        let mode = world
-            .weapon_instance()
-            .and_then(|id| world.fire_mode(id))
-            .map(str::to_owned);
+        let mode = world.wielded_fire_mode().map(str::to_owned);
         (Some(wname), Some(ammo_text), mode)
     } else {
         (None, None, None)
@@ -1625,7 +1656,10 @@ fn build_aim_info(game: &Session, view: &View) -> Option<AimInfo> {
         let (_, _, name) = view.live_monster(&game.mission, monster);
         (Some(name.to_owned()), Some(monster.hp))
     } else if let Some(npc) = world.npc_at(target).filter(|_| world.can_see(target)) {
-        (Some(npc.name.clone()), Some(npc.hp))
+        (
+            Some(view.language.resident_name(&npc.name).to_owned()),
+            Some(npc.hp),
+        )
     } else if target == here {
         (
             Some(view.language.text("생존자", "You").to_owned()),
@@ -1694,7 +1728,11 @@ fn build_guide_label(game: &Session, language: Language) -> Option<String> {
     None
 }
 
-fn build_character_sheet(game: &Session, view: &View, language: Language) -> Option<CharacterSheet> {
+fn build_character_sheet(
+    game: &Session,
+    view: &View,
+    language: Language,
+) -> Option<CharacterSheet> {
     if game.mode != Mode::Character {
         return None;
     }
@@ -1719,11 +1757,11 @@ fn build_character_sheet(game: &Session, view: &View, language: Language) -> Opt
                     .collect(),
             )
         } else {
-            let title_text = language
-                .lookup_inline(&profile.title, None, None)
-                .unwrap_or(&profile.title);
+            let title_text = language.profession_title(&profile.title, profile.female);
             let prof_name = language.named(data, crt_core::Named::Profession, &profile.profession);
-            let prof_label = if profile.title == profile.profession || title_text.is_empty() {
+            let prof_label = if mission.survivor_name().is_some() {
+                title_text.to_owned()
+            } else if profile.title == profile.profession || title_text.is_empty() {
                 prof_name.to_owned()
             } else if prof_name != title_text && prof_name != profile.profession {
                 format!("{title_text} ({prof_name})")
@@ -1736,7 +1774,7 @@ fn build_character_sheet(game: &Session, view: &View, language: Language) -> Opt
                 language.text("남성", "Male")
             };
             (
-                title_text.to_owned(),
+                mission.survivor_name().unwrap_or(title_text).to_owned(),
                 prof_label,
                 sex_label.to_owned(),
                 profile
@@ -1808,15 +1846,9 @@ fn build_character_sheet(game: &Session, view: &View, language: Language) -> Opt
         move_cost: world.movement_cost(MOVES_PER_TURN, false, world.is_running()),
         current_speed: world.speed(),
         pain: injuries.map_or(0, crt_core::Injuries::pain),
-        morale: i16::try_from(training.effective_morale()).unwrap_or_else(|_| {
-            if training.effective_morale() < 0 {
-                i16::MIN
-            } else {
-                i16::MAX
-            }
-        }),
+        morale: training.effective_morale(),
         focus: training.focus,
-        effective_focus: training.effective_focus(),
+        effective_focus: world.effective_focus(),
         speed_penalty,
     };
 
@@ -1829,15 +1861,47 @@ fn build_character_sheet(game: &Session, view: &View, language: Language) -> Opt
         })
         .collect();
 
-    let effects: Vec<EffectRow> = world
+    let perks = world
+        .perks()
+        .filter_map(|id| language.perk_summary(data, id))
+        .collect();
+    let mut effects: Vec<EffectRow> = world
         .native_modifiers()
         .map(|effect| EffectRow {
             name: super::effects::name(language, effect.id, effect.intensity).to_owned(),
             part: (effect.part != "num_bp")
                 .then(|| super::effects::part(language, effect.part).to_owned()),
-            intensity: effect.intensity,
+            intensity: effect.intensity.into(),
+            duration: u32::try_from(effect.remaining_moves.div_ceil(u64::from(MOVES_PER_TURN)))
+                .ok()
+                .filter(|&secs| secs > 0)
+                .map(|secs| super::needs::format_duration(language, secs)),
         })
         .collect();
+    if let Some(addictions) = world.addictions() {
+        for entry in addictions.values().filter(|e| world.has_addiction(&e.kind)) {
+            let Some(name) = language.addiction_name(data, &entry.kind) else {
+                continue;
+            };
+            effects.push(EffectRow {
+                name: format!("{name} {}", language.text("중독", "addiction")),
+                part: None,
+                intensity: entry.intensity,
+                // A dose delays withdrawal, but the addiction outlives the dose.
+                duration: u32::try_from(entry.sated_secs)
+                    .ok()
+                    .filter(|&secs| secs > 0)
+                    .map(|secs| {
+                        let time = super::needs::format_duration(language, secs);
+                        if language.korean() {
+                            format!("{time} 동안 금단 억제")
+                        } else {
+                            format!("Sated for {time}")
+                        }
+                    }),
+            });
+        }
+    }
 
     let skills: Vec<SkillRow> = training
         .skills
@@ -1880,11 +1944,16 @@ fn build_character_sheet(game: &Session, view: &View, language: Language) -> Opt
         location,
         sex,
         age: profile.age,
+        height_cm: mission
+            .character_options()
+            .filter(|_| controlled.is_none())
+            .and_then(|o| o.height_cm),
         total_xp: training.experience,
         stats,
         encumbrance,
         speed,
         traits: traits_iter,
+        perks,
         bionics,
         effects,
         skills,

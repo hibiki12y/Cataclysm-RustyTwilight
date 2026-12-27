@@ -55,6 +55,9 @@ impl Vehicle {
     /// Use wheel support and the center of the fitted parts after a puncture.
     /// The integer driving model allows one tile per turn on a limping axle.
     pub(super) fn rolling_limit(&self, data: &VehicleCatalog, catalog: &Catalog) -> i8 {
+        if self.is_remote() && self.has_drone_rotors(data) {
+            return 4;
+        }
         let mut total = 0;
         let mut live = 0;
         let mut stable = false;

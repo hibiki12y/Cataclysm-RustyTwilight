@@ -195,6 +195,7 @@ impl World<'_> {
         if teaches {
             self.practice_failed_dodge(Contact::Contest.struck(trained));
         }
+        self.shock_monster_attacker(slot);
         true
     }
 

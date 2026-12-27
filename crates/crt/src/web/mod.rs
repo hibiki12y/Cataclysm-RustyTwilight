@@ -3,9 +3,11 @@
 //! Interacts with the game exclusively through `client::apply`,
 //! `client::status::status`, `Snapshot::new`, and `View::inspect`.
 
+mod creation;
 mod delta;
 mod http;
 pub(crate) mod lobby;
+mod pregame;
 #[cfg(test)]
 mod tests;
 mod ws;
@@ -184,7 +186,7 @@ pub(in crate::web) enum ServerMsg<'a> {
     },
 }
 
-/// Server configuration passed into [`serve`] or [`serve_on`].
+/// Server configuration for both character creation and play.
 pub(crate) struct WebConfig {
     pub roots: StaticRoots,
     pub allowed_hosts: AllowedHosts,
@@ -484,6 +486,57 @@ struct ConnCtx<'a> {
     http_read_timeout: Duration,
 }
 
+/// Lobby and local creation requests accept a small JSON draft. A gameplay
+/// WebSocket upgrade uses the same validation with a zero body limit.
+const MAX_POST_BODY: usize = 4096;
+
+struct RequestParts {
+    req: http::Request,
+    body: Vec<u8>,
+    leftover: Vec<u8>,
+}
+
+fn read_request(
+    stream: &mut TcpStream,
+    local: SocketAddr,
+    allowed_hosts: &AllowedHosts,
+    timeout: Duration,
+    max_body: usize,
+) -> Option<RequestParts> {
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
+    let mut reader = BufReader::new(&*stream);
+    let parsed = http::parse_request_with_body_limit(
+        &mut reader,
+        Some(Instant::now() + timeout),
+        max_body,
+        |rem| {
+            let _ = stream.set_read_timeout(Some(rem));
+        },
+    );
+    let (req, body) = match parsed {
+        Ok(parsed) => parsed?,
+        Err((code, reason)) => {
+            let _ = http::write_error(stream, code, reason, "");
+            return None;
+        }
+    };
+    let Some(host) = req.header("host") else {
+        let _ = http::write_error(stream, 400, "Bad Request", "");
+        return None;
+    };
+    if !http::is_allowed_host_with_extra(host, local, allowed_hosts) {
+        let _ = http::write_error(stream, 403, "Forbidden", "");
+        return None;
+    }
+    Some(RequestParts {
+        req,
+        body,
+        leftover: reader.buffer().to_vec(),
+    })
+}
+
 fn handle_connection(
     mut stream: TcpStream,
     ctx: ConnCtx<'_>,
@@ -498,33 +551,11 @@ fn handle_connection(
         default_locale_id,
         http_read_timeout,
     } = ctx;
-    let _ = stream.set_nonblocking(false);
-    let _ = stream.set_read_timeout(Some(http_read_timeout));
-    let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
-    let deadline = Instant::now() + http_read_timeout;
-    let (req, leftover) = {
-        let stream_ref: &TcpStream = &stream;
-        let mut reader = BufReader::new(stream_ref);
-        let req = match http::parse_request_with_deadline(&mut reader, Some(deadline), |rem| {
-            let _ = stream_ref.set_read_timeout(Some(rem));
-        }) {
-            Ok(Some(req)) => req,
-            Ok(None) => return,
-            Err((code, reason)) => {
-                let _ = http::write_error(&mut stream, code, reason, "");
-                return;
-            }
-        };
-        (req, reader.buffer().to_vec())
-    };
-    let Some(host) = req.header("host") else {
-        let _ = http::write_error(&mut stream, 400, "Bad Request", "");
+    let Some(RequestParts { req, leftover, .. }) =
+        read_request(&mut stream, local_addr, allowed_hosts, http_read_timeout, 0)
+    else {
         return;
     };
-    if !http::is_allowed_host_with_extra(host, local_addr, allowed_hosts) {
-        let _ = http::write_error(&mut stream, 403, "Forbidden", "");
-        return;
-    }
     if req.path == "/api/status" {
         let connected = player_connected.load(Ordering::Acquire);
         let body = format!("{{\"player_connected\":{connected},\"lang\":\"{default_locale_id}\"}}");
@@ -752,9 +783,10 @@ pub(super) fn check_web_saves(storage: &Storage<'_, '_>) -> Result<()> {
 
 /// A resumed autosave has no record of the previous manual slot. Wait for a
 /// successful manual save or load before writing to a manual slot on exit.
-fn save_active(game: &Session<'_>, slots: &Slots, storage: &Storage<'_, '_>) -> Result<()> {
+/// Return whether the primary slot now holds the current game.
+fn save_active(game: &Session<'_>, slots: &Slots, storage: &Storage<'_, '_>) -> Result<bool> {
     if !slots.manual_chosen && storage.autosave.loaded_from_auto(storage.load)? {
-        return Ok(());
+        return Ok(false);
     }
     let path = slots.active_path();
     if path != storage.manual.path {
@@ -764,7 +796,8 @@ fn save_active(game: &Session<'_>, slots: &Slots, storage: &Storage<'_, '_>) -> 
         path,
         ..*storage.manual
     };
-    storage.autosave.save_slot(&target, game)
+    storage.autosave.save_slot(&target, game)?;
+    Ok(path == storage.manual.path)
 }
 
 /// Attempt both destinations even after an error. A failed disconnect stays
@@ -782,9 +815,11 @@ pub(super) fn flush_saves(
     let manual = if save_on_exit {
         save_active(game, slots, storage).context("saving active web slot")
     } else {
-        Ok(())
+        Ok(false)
     };
-    let automatic = storage.autosave.save(game);
+    let inactive_primary =
+        (save_on_exit && !matches!(manual, Ok(true))).then_some(storage.manual.path);
+    let automatic = storage.autosave.save_for_resume(game, inactive_primary);
     pending.and(manual).and(automatic)
 }
 
@@ -830,30 +865,43 @@ impl WebBind {
     }
 }
 
-/// Runs the HTTP/WebSocket server, printing the listening URL to `stderr` only.
-pub(crate) fn serve<'a>(
-    WebBind(addr): WebBind,
-    game: &mut Session<'a>,
+/// Keep one address throughout selection and play, including when a port
+/// was assigned by the OS. Closing a pre-game server never writes a save.
+pub(crate) struct Server {
+    listener: TcpListener,
+    shutdown: Arc<AtomicBool>,
     config: WebConfig,
-    storage: &mut Storage<'a, '_>,
-) -> Result<()> {
-    if config.save_on_exit {
-        check_web_saves(storage)?;
+}
+
+impl Server {
+    pub(crate) fn bind(WebBind(addr): WebBind, config: WebConfig) -> Result<Self> {
+        let listener =
+            TcpListener::bind(addr).with_context(|| format!("cannot bind --web on {addr}"))?;
+        let local = listener.local_addr()?;
+        let shutdown = Arc::new(AtomicBool::new(false));
+        #[cfg(unix)]
+        {
+            signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&shutdown))?;
+            signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&shutdown))?;
+        }
+        if let Some(warning) = non_loopback_warning(local) {
+            eprintln!("{warning}");
+        }
+        eprintln!("crt --web listening on http://{local}");
+        Ok(Self {
+            listener,
+            shutdown,
+            config,
+        })
     }
-    let listener =
-        TcpListener::bind(addr).with_context(|| format!("cannot bind --web on {addr}"))?;
-    let local = listener.local_addr()?;
-    if let Some(warning) = non_loopback_warning(local) {
-        eprintln!("{warning}");
+
+    pub(crate) fn serve<'a>(
+        self,
+        game: &mut Session<'a>,
+        storage: &mut Storage<'a, '_>,
+    ) -> Result<()> {
+        serve_on(self.listener, game, self.config, storage, self.shutdown)
     }
-    eprintln!("crt --web listening on http://{local}");
-    let shutdown = Arc::new(AtomicBool::new(false));
-    #[cfg(unix)]
-    {
-        signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&shutdown))?;
-        signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&shutdown))?;
-    }
-    serve_on(listener, game, config, storage, shutdown)
 }
 
 /// Runs the server on an already-bound listener until `Quit` or `shutdown`.
@@ -890,6 +938,13 @@ fn serve_on_with_timeouts<'a>(
     let initial_locale = config
         .locale
         .unwrap_or_else(|| Language::default().locale());
+    if game
+        .mission
+        .character_options()
+        .is_some_and(|o| o.map_start)
+    {
+        config.languages.enable_survivor_names();
+    }
     let (default_lang, notices) = config.languages.open(initial_locale);
     for notice in notices {
         eprintln!("{}", notice.text(default_lang));

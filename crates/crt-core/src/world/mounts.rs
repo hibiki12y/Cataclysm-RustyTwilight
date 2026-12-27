@@ -154,7 +154,13 @@ impl Monster<'_> {
         self.definition.filter(|def| def.animal_mount())?;
         let native = self.native.as_ref().and_then(|n| n.pet);
         let born = self.offspring.is_some_and(|origin| origin.pet());
-        if native.is_none() && self.mission_pet.is_none() && !self.tamed_by_feeding() && !born {
+        let companion = self.starting_pet && self.bn_friendly() && self.bn_pet_effect();
+        if native.is_none()
+            && self.mission_pet.is_none()
+            && !self.tamed_by_feeding()
+            && !born
+            && !companion
+        {
             return None;
         }
         let care = self.timers.care.unwrap_or_default();

@@ -4,6 +4,7 @@
 mod slot;
 mod state;
 
+pub(crate) use slot::latest_save;
 pub use slot::{protect_inputs, Autosave, Slot};
 
 use std::fs::{self, File};
@@ -1987,6 +1988,10 @@ pub fn restore_authorized<'a>(
     approved: &[String],
 ) -> Result<Session<'a>> {
     let revision = Revision::of(&saved.version)?;
+    // The candidate may replace the current map scripts long before its
+    // saved maps, rule fingerprint and UI state have passed validation.
+    #[cfg(feature = "lua")]
+    let mapgen = maps.map(MapLibrary::begin_mapgen_restore);
     let mut mission = Start {
         bn_import: saved
             .compatibility
@@ -2187,6 +2192,10 @@ pub fn restore_authorized<'a>(
     if let Some(menu) = list {
         session.restore_panel(menu)?;
     }
+    #[cfg(feature = "lua")]
+    if let Some(mapgen) = mapgen {
+        mapgen.commit();
+    }
     Ok(session)
 }
 
@@ -2338,6 +2347,65 @@ mod tests {
         let value = serde_json::json!({"world":["붕대", 131_070, {"x":null}]});
         let text = serde_json::to_vec(&value).unwrap();
         assert_eq!(checksum_of(&value).unwrap(), checksum(&text));
+    }
+
+    /// A late rejection must leave the current game's Lua maps usable.
+    /// Attach a real override for BN's slime pit, reject a changed rules
+    /// fingerprint, then load the valid unscripted checkpoint.
+    #[cfg(feature = "lua")]
+    #[test]
+    fn failed_slot_restore_preserves_lua_mapgen() {
+        let (data, maps) = crate::client::tests::checkout();
+        let _room = maps.isolated_scripts();
+        let session = crate::client::tests::campaign(CampaignRules::default(), None);
+        let bytes = encode(data, &session).unwrap();
+        assert!(!maps.has_map(data, "slimepit"));
+
+        let dir =
+            std::env::temp_dir().join(format!("crt-checkpoint-mapgen-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        fs::create_dir(dir.join("base")).unwrap();
+        fs::create_dir(dir.join("test")).unwrap();
+        fs::write(
+            dir.join("base/modinfo.json"),
+            r#"[
+                {"type":"MOD_INFO","id":"base","name":"base","core":true},
+                {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2}
+            ]"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("test/modinfo.json"),
+            r#"[{"type":"MOD_INFO","id":"test","name":"test","dependencies":["base"],"lua_api_version":2}]"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("test/main.lua"),
+            r#"game.mapgen_functions.slimepit = function(_, map) map:draw_fill_background("t_floor") end"#,
+        )
+        .unwrap();
+        let runtime = crt_core::mods::ModIndex::discover(&dir)
+            .unwrap()
+            .resolve(&["test"])
+            .unwrap()
+            .load_with_maps()
+            .unwrap()
+            .0
+            .start_lua(&["test"])
+            .unwrap();
+        fs::remove_dir_all(dir).unwrap();
+        maps.attach_mapgen(Some(&runtime), Some(Wave::CURRENT));
+        assert!(maps.has_map(data, "slimepit"));
+        let mut invalid = parse(&bytes).unwrap();
+        invalid.rules ^= 1;
+        let error = restore_authorized(invalid, data, Some(maps), &[])
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains("save data mismatch"));
+        let pit = maps.build(data, "slimepit", 7).unwrap();
+        assert_eq!(pit.at(Point { x: 1, y: 1 }).unwrap().terrain.id, "t_floor");
+        restore_authorized(parse(&bytes).unwrap(), data, Some(maps), &[]).unwrap();
+        assert!(!maps.has_map(data, "slimepit"));
     }
 
     /// The same release wrote valley-only saves before scenario buildings.

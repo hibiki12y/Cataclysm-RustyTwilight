@@ -54,6 +54,8 @@ pub(crate) const IDS: &[&str] = &[
     "command_buff",
 ];
 
+pub(crate) const FERAL_LUCIDITY: &str = "feral_killed_recently";
+
 /// Effects that only play can start, with the wave that added each one. The
 /// import never reads this list, so a BN save brings what it always brought.
 /// A row needs no other rule: its stat and symptom fields say all it does.
@@ -101,6 +103,7 @@ const PLAYED: &[(&str, u16)] = &[
     ("potion_strength", gates::SM_DRUGS),
     ("potion_speed", gates::SM_DRUGS),
     ("stung", gates::SM_FIELD_CONTACT),
+    (FERAL_LUCIDITY, gates::SM_TRAIT_SYMPTOMS),
 ];
 /// BN derives this effect from the painkiller of a character each turn. It is
 /// neither taken nor saved.
@@ -429,6 +432,13 @@ impl Catalog {
         self.status
             .get(id)
             .filter(|_| !matches!(id, RELIEF | DEBT | STIM | DEPRESSANTS | STIM_OVERDOSE))
+    }
+
+    /// Which dormant BN effects become active doses on import. Lucidity is
+    /// granted at character creation only. Existing imports keep their timer
+    /// and the warning that it has no behaviour.
+    pub(crate) fn imported_effect_rule(&self, id: &str) -> Option<&ModifierRule> {
+        self.effect_rule(id).filter(|_| id != FERAL_LUCIDITY)
     }
 
     /// The penalties of sleep debt.

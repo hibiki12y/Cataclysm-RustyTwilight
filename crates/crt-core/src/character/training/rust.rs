@@ -72,6 +72,17 @@ impl Training {
         }
     }
 
+    /// The next turn on which a coprocessor might need to spend power.
+    pub(crate) fn next_skill_rust(&self, from: u64, rust: &Rust) -> Option<u64> {
+        self.skills
+            .iter()
+            .filter_map(|(skill, &level)| {
+                let last = self.practiced.get(skill).copied().unwrap_or(0);
+                rust.next_turn(skill, level, last, from)
+            })
+            .min()
+    }
+
     /// BN `do_skill_rust` for the turns after `from` up to `to`. A skill
     /// rusts each time its interval since the last practice has passed.
     /// Returns how often the Memory Coprocessor spent power to keep one.
@@ -83,26 +94,19 @@ impl Training {
         }
         let keys: Vec<String> = self.skills.keys().cloned().collect();
         for skill in keys {
-            if rust.predator && combat_skill(&skill) {
-                continue;
-            }
             let last = self.practiced.get(&skill).copied().unwrap_or(0);
-            let mut turn = from.max(last);
+            let mut turn = from;
             loop {
                 let level = self.level(&skill);
-                if level == 0 {
+                let Some(next) = rust.next_turn(&skill, level, last, turn) else {
+                    break;
+                };
+                if next > to {
                     break;
                 }
-                let interval = (1u64 << (18 - level.min(7))) * u64::from(rust.rate) / 100;
-                if interval == 0 {
-                    break;
-                }
-                turn = last + ((turn - last) / interval + 1) * interval;
-                if turn > to {
-                    break;
-                }
+                turn = next;
                 // A charged coprocessor keeps the skill and, at times, pays.
-                if rust.coprocessor {
+                if u64::from(saves) < rust.coprocessor_saves {
                     saves += u32::from(self.rolls.below(5) == 0);
                     continue;
                 }
@@ -139,8 +143,20 @@ impl Training {
 pub(crate) struct Rust {
     /// BN `rust_rate()` with the mutations, in percent.
     pub rate: u32,
-    /// `bio_memory` is on and has power for its trigger cost.
-    pub coprocessor: bool,
+    /// How many triggered memory saves the current charge can fund.
+    pub coprocessor_saves: u64,
     /// `PRED2` to `PRED4` never forget a combat skill.
     pub predator: bool,
+}
+
+impl Rust {
+    fn next_turn(&self, skill: &str, level: u8, last: u64, from: u64) -> Option<u64> {
+        if level == 0 || self.predator && combat_skill(skill) {
+            return None;
+        }
+        let interval = (1u64 << (18 - level.min(7))) * u64::from(self.rate) / 100;
+        let after = from.max(last);
+        let partial = (after - last).checked_rem(interval)?;
+        after.checked_add(interval - partial)
+    }
 }

@@ -378,6 +378,9 @@ impl World<'_> {
             self.fleet = Some(fleet);
         }
         self.pass_vehicle_systems(start);
+        if self.has_bionic("bio_remote") {
+            self.settle_implant_remote();
+        }
         self.settle_vehicle_grab();
     }
 }

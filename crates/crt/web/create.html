@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Cataclysm: Rusty Twilight</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="lobby.css" />
+    <link rel="stylesheet" href="creation.css" />
+  </head>
+  <body>
+    <div class="lobby-shell">
+      <div class="bn-corner-util">
+        <button class="corner-link" id="lang-toggle" type="button">F2: EN</button>
+        <button class="corner-link" id="btn-logout" type="button" hidden></button>
+      </div>
+      <main class="bn-front-stage">
+        <section id="bn-title-hero" class="bn-title-hero" aria-label="Cataclysm: Rusty Twilight">
+          <pre class="bn-ascii-title"><span id="bn-title-top" class="bn-title-top"></span>
+<span id="bn-title-sub" class="bn-title-sub"></span></pre>
+          <div class="bn-version-line">Version: <span id="version-badge"></span> · BRIGHT NIGHTS WEBTILES</div>
+        </section>
+        <div class="bn-submenu-stage">
+          <section class="bn-popup bn-popup-menu">
+            <span class="bn-frame-title" id="play-title"></span>
+            <div class="popup-meta-row">
+              <span id="play-subhint" class="muted small-tag" role="status"></span>
+            </div>
+            <div id="creation-list" class="choice-list"></div>
+          </section>
+        </div>
+      </main>
+      <footer class="bn-footer">
+        <div class="bn-footer-notice" id="logout-error" role="alert" hidden></div>
+        <div class="bn-footer-tip is-choice-hint" id="hint"></div>
+      </footer>
+    </div>
+    <script type="module" src="create.js"></script>
+  </body>
+</html>

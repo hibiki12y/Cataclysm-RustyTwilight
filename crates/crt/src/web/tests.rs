@@ -1194,6 +1194,25 @@ fn web_autosave_resume_waits_for_manual_choice() {
     game.replay("5").unwrap();
     let mut autosave = Autosave::new(&manual, Some(&auto), Some(&load), &game).unwrap();
     autosave.save(&game).unwrap();
+    // Simulate a host whose clock was set back after the latest autosave.
+    // A subsequent turn must still resume ahead of the inactive manual slot.
+    let future = std::time::SystemTime::now() + Duration::from_secs(3600);
+    for (path, time) in [(&primary, future), (&auto, future + Duration::from_secs(5))] {
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(time)
+            .unwrap();
+    }
+    let latest = || {
+        crate::checkpoint::latest_save(Some(&auto), Some(&primary))
+            .unwrap()
+            .0
+    };
+    assert_eq!(latest(), &auto);
+    let resumed = fs::read(&auto).unwrap();
+    game.replay("5").unwrap();
     let mut storage = Storage {
         manual: &manual,
         autosave: &mut autosave,
@@ -1204,6 +1223,8 @@ fn web_autosave_resume_waits_for_manual_choice() {
     slots.select(Some(0));
     assert!(!slots.apply(Action::Write, &mut game, &mut storage).unwrap());
     super::flush_saves(&game, &slots, &storage, true).unwrap();
+    assert_eq!(latest(), &auto);
+    assert_eq!(fs::read(dir.path().join("auto.bak")).unwrap(), resumed);
     assert_eq!(fs::read(&primary).unwrap(), initial);
     assert_eq!(fs::read(&backup).unwrap(), previous);
     assert_eq!(
@@ -3031,7 +3052,10 @@ fn snapshot_exposes_additive_bn_hud_fields_and_respects_privacy() {
 
     if game.mission.world.injuries().is_some() {
         let limb_ids: Vec<&str> = en.hud.limbs.iter().map(|l| l.id).collect();
-        assert_eq!(limb_ids, ["torso", "head", "arm_l", "arm_r", "leg_l", "leg_r"]);
+        assert_eq!(
+            limb_ids,
+            ["torso", "head", "arm_l", "arm_r", "leg_l", "leg_r"]
+        );
         assert_eq!(ko.hud.limbs.len(), 6);
     }
     assert!(en.hud.stats.is_some());
@@ -3069,7 +3093,16 @@ fn snapshot_exposes_additive_bn_hud_fields_and_respects_privacy() {
         x: player_at.x.saturating_add(2),
         y: player_at.y,
     };
-    for offset in [(-1i32, -1i32), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)] {
+    for offset in [
+        (-1i32, -1i32),
+        (0, -1),
+        (1, -1),
+        (-1, 0),
+        (1, 0),
+        (-1, 1),
+        (0, 1),
+        (1, 1),
+    ] {
         let at = Point {
             x: (i32::from(player_at.x) + offset.0) as u16,
             y: (i32::from(player_at.y) + offset.1) as u16,
@@ -3097,6 +3130,34 @@ fn snapshot_exposes_additive_bn_hud_fields_and_respects_privacy() {
     );
     assert_eq!(muted.hud.sound, None);
     assert_eq!(muted.hud.deaf, Some(true));
+}
+
+/// Check both sides of JavaScript's safe integer limit in full and incremental
+/// frames. The player can copy every digit, while watchers get no world seed.
+#[test]
+fn web_seed_is_lossless_for_players_only() {
+    use crate::{
+        client::status::Status,
+        view::{snapshot::Snapshot, Language},
+    };
+
+    let (_, _, game) = new_campaign();
+    let mut snap = Snapshot::new(&game, Status::default(), Language::En);
+    let mut player = super::delta::SceneEncoder::new();
+    let mut watch = super::delta::SceneEncoder::new();
+    let safe = 9_007_199_254_740_991_u64;
+    for seed in [u64::MAX, safe, safe + 1, safe + 2] {
+        snap.hud.seed = Some(seed);
+        let frame = serde_json::to_value(player.encode_for_role(&snap, false)).unwrap();
+        if seed == safe {
+            assert_eq!(frame["hud"]["seed"], seed);
+        } else {
+            assert_eq!(frame["hud"]["seed"], seed.to_string());
+        }
+        let redacted = serde_json::to_value(watch.encode_for_role(&snap, true)).unwrap();
+        assert!(redacted["hud"].get("seed").is_none());
+        assert!(!redacted.to_string().contains(&seed.to_string()));
+    }
 }
 
 /// Checks that `SceneEncoder::encode_for_role(..., true)` scrubs seed tokens
@@ -3151,8 +3212,14 @@ fn wire_snapshot_redacts_seed_in_messages_and_overmap_mini() {
     let watch_json = serde_json::to_value(watch_enc.encode_for_role(&snap, true)).unwrap();
     assert!(watch_json["hud"].get("seed").is_none());
     let serialized = watch_json.to_string();
-    assert!(!serialized.contains(&en_tok), "leaked EN seed in {serialized}");
-    assert!(!serialized.contains(&ko_tok), "leaked KO seed in {serialized}");
+    assert!(
+        !serialized.contains(&en_tok),
+        "leaked EN seed in {serialized}"
+    );
+    assert!(
+        !serialized.contains(&ko_tok),
+        "leaked KO seed in {serialized}"
+    );
 }
 
 /// Checks that `Snapshot.messages` emits at most the latest 40 history entries

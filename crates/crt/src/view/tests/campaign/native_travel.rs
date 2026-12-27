@@ -89,8 +89,18 @@ fn bn_world_border_guide_and_signed_map_follow_the_active_area() {
         );
     });
     s.replay("dm").unwrap();
+    // The saved terrain id stays exact. Its label is inherited from the
+    // common house definition and is what the character sees.
+    let world = &s.mission.world;
+    assert_eq!(
+        s.mission
+            .bn_world()
+            .unwrap()
+            .terrain_on_map(world.player(), world.map()),
+        Some("house_01")
+    );
     screens(&s, |_, screen| {
-        assert!(screen.contains("house_01  (0,-7) Z+0"), "{screen}");
+        assert!(screen.contains("house  (0,-7) Z+0"), "{screen}");
         assert!(screen.contains("A ← (0,65)  →  BN (-1,-7) Z+0"), "{screen}");
     });
     s.replay("ma").unwrap();
@@ -153,7 +163,7 @@ fn native_transport_rider_keeps_the_mount_and_correct_return_hint() {
             screen.contains(lang.text("[A] ← BN 저장 구역", "[A] ← Saved BN area")),
             "{screen}"
         );
-        assert!(screen.contains("house_01  (0,-7) Z+0"), "{screen}");
+        assert!(screen.contains("house  (0,-7) Z+0"), "{screen}");
     });
     s.replay("a").unwrap();
     assert!(s.mission.world.is_riding());

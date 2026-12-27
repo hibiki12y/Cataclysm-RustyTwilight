@@ -81,13 +81,21 @@ pub(super) fn validate(
         timers.is_empty() || state.wave.is_some_and(|w| w.reaches(gates::SM_IMPORT_BODY)),
         "implant timers from a newer rule"
     );
+    let rules = state.module_rules();
+    ensure!(
+        state.active.iter().all(|id| timers.contains_key(id)
+            || !data
+                .bionic(id)
+                .is_some_and(|b| rules.scenario_switch(b) && b.time > 1)),
+        "missing implant charge timer"
+    );
     ensure!(
         timers
             .iter()
             .all(|(id, &left)| state.installed.contains_key(id)
-                && data
-                    .bionic(id)
-                    .is_some_and(|b: &Bionic| !b.generator() && left <= b.time)),
+                && data.bionic(id).is_some_and(|b: &Bionic| !b.generator()
+                    && left <= b.time
+                    && (!rules.scenario_module(b) || b.time > 1))),
         "invalid implant timer"
     );
     Ok(())

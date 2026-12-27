@@ -6,8 +6,10 @@
 //! an independent faction of their own. A restored game repeats that before
 //! it reads the residents.
 use super::data::Rules;
-use super::{Faction, Goal, MissionDefinition, NpcTemplate, Reputation, State, World, MAX_NPCS};
-use crate::{random::Random, Point, MOVES_PER_TURN};
+use super::{
+    Duty, Faction, Goal, MissionDefinition, NpcTemplate, Reputation, State, World, MAX_NPCS,
+};
+use crate::{fingerprint::Fingerprint, random::Random, Point, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, OnceLock};
@@ -20,6 +22,7 @@ const BIRTH_TAG: u64 = 0x6e70_635f_626f_726e;
 const PERSON_TAG: u64 = 0x6e70_635f_7768_6f6d;
 const PLACE_TAG: u64 = 0x6e70_635f_6c61_6e64;
 const TEMPLATE: &str = "random_npc_";
+pub(super) const TEAM: &str = "profession_follower_";
 
 /// The rules of the arrivals and the people who came so far.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
@@ -128,27 +131,30 @@ fn offers(job: &MissionDefinition) -> bool {
         && job.mission_item_site().is_none()
 }
 
-/// Add the person of this arrival to the definitions of the game.
-fn register(rules: &mut Rules, birth: &Birth) -> Result<()> {
-    let mut rolls = Random(birth.seed ^ PERSON_TAG);
+/// Keep the same BN name pool for profession teammates and later arrivals.
+fn resident_name(rules: &Rules, rolls: &mut Random) -> Result<(String, bool)> {
     let male = rolls.below(2) == 0;
     let names = Names::get();
-    let mut name = None;
     for _ in 0..64 {
         let next = format!(
             "{} {}",
-            pick(&mut rolls, &names.given[usize::from(male)]),
-            pick(&mut rolls, &names.family)
+            pick(rolls, &names.given[usize::from(male)]),
+            pick(rolls, &names.family)
         );
         // A name of its own also gives a faction of its own.
         if !rules.factions.contains_key(&format!("solo_{next}"))
             && rules.templates.values().all(|t| t.name != next)
         {
-            name = Some(next);
-            break;
+            return Ok((next, male));
         }
     }
-    let name = name.context("no free resident name")?;
+    anyhow::bail!("no free resident name")
+}
+
+/// Add the person of this arrival to the definitions of the game.
+fn register(rules: &mut Rules, birth: &Birth) -> Result<()> {
+    let mut rolls = Random(birth.seed ^ PERSON_TAG);
+    let (name, male) = resident_name(rules, &mut rolls)?;
     let jobs: Vec<_> = rules
         .missions
         .values()
@@ -203,6 +209,84 @@ fn chance(count: usize, density: f64) -> f64 {
 }
 
 impl World<'_> {
+    /// BN grants one teammate per profession entry even on a lone start.
+    /// Register them before the mission journal records the original allies.
+    pub fn start_profession_followers(
+        &mut self,
+        classes: &[String],
+        seed: u64,
+        landing: Option<Point>,
+        starts_away: bool,
+    ) -> Result<()> {
+        if classes.is_empty() {
+            return Ok(());
+        }
+        ensure!(self.elapsed_moves == 0, "profession already in play");
+        let mut rolls = Random(seed ^ PERSON_TAG);
+        let mut hash = Fingerprint::new();
+        let squares = self.team_squares(seed, landing);
+        let c = self.community.as_mut().context("missing community")?;
+        hash.record(&(c.state.rules, classes))?;
+        let rules = Arc::make_mut(&mut c.data.0);
+        for (slot, class) in classes.iter().enumerate() {
+            let id = format!("{TEAM}{slot}");
+            ensure!(
+                rules.classes.contains_key(class) && !rules.templates.contains_key(&id),
+                "invalid starting NPC class {class}"
+            );
+            let (name, male) = resident_name(rules, &mut rolls)?;
+            let npc = NpcTemplate {
+                id: id.clone(),
+                name,
+                class: class.clone(),
+                chat: "TALK_FRIEND".into(),
+                faction: "your_followers".into(),
+                mission: None,
+                hostile: false,
+                shopkeeper: false,
+                shop_class: false,
+            };
+            hash.record(&(&npc, male))?;
+            rules.topics.set_man(&id, male);
+            rules.templates.insert(id, npc);
+        }
+        c.state.rules = hash.finish();
+        for (slot, at) in squares.into_iter().take(classes.len()).enumerate() {
+            let id = self.spawn_npc_seeded(&format!("{TEAM}{slot}"), at, seed)?;
+            // Do not let ordinary stair travel split the team on an
+            // intermediate floor. They join on the actual starting map.
+            if !starts_away {
+                self.npc_mut(id).duty = Duty::Follow;
+            }
+        }
+        Ok(())
+    }
+
+    fn team_squares(&self, seed: u64, landing: Option<Point>) -> Vec<Point> {
+        self.companion_squares(seed ^ PLACE_TAG, landing, 10)
+            .into_iter()
+            .filter(|&p| self.npc_square_free(p))
+            .collect()
+    }
+
+    pub(in crate::world) fn bring_starting_followers(&mut self, seed: u64) {
+        let ids = self
+            .npcs()
+            .filter(|n| n.zone == "valley" && n.template.starts_with(TEAM))
+            .map(|n| n.id)
+            .collect::<Vec<_>>();
+        if ids.is_empty() {
+            return;
+        }
+        let zone = self.active_zone().to_owned();
+        for (id, at) in ids.into_iter().zip(self.team_squares(seed, None)) {
+            let n = self.npc_mut(id);
+            n.zone.clone_from(&zone);
+            n.position = at;
+            n.duty = Duty::Follow;
+        }
+    }
+
     /// Turn random residents on for a new game. `chosen` is the start option.
     /// The options of the data or of an imported world can ask for them too.
     pub fn start_random_npcs(&mut self, chosen: bool, seed: u64) -> Result<()> {

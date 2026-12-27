@@ -224,7 +224,7 @@ fn around(center: Point) -> impl Iterator<Item = Point> {
     })
 }
 
-fn flammable_site(cell: Cell<'_>) -> bool {
+pub(in crate::world) fn flammable_site(cell: Cell<'_>) -> bool {
     // `map_data_common_t`: the member `flammable` wins over the flags.
     [Some(cell.terrain), cell.furniture]
         .into_iter()

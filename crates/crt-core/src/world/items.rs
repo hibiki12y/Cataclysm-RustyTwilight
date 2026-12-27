@@ -25,7 +25,7 @@ mod durability;
 mod exchange;
 pub(in crate::world) use exchange::Outfit;
 mod fire;
-pub(in crate::world) use fire::jobs::{FINGER, LIGHT};
+pub(in crate::world) use fire::jobs::{flammable_site, FINGER, LIGHT};
 mod firing;
 pub(in crate::world) use firing::AUX_MODE_PREFIX;
 mod fish_traps;
@@ -404,6 +404,9 @@ pub(super) struct Items {
     /// Repeated mapgen placements can add thousands of batches of one kind.
     quantities: BTreeMap<Item, Quantities>,
     weapon: Option<u64>,
+    /// A profession can put a non-weapon in hand. Rebuilt from the original
+    /// outfit on load, so only this physical copy gets that permission.
+    profession_tool: Option<(u64, Item)>,
     attack: Option<String>,
     ammo: ammunition::Ammunition,
     found: Vec<found::Found>,
@@ -1475,7 +1478,7 @@ impl World<'_> {
             if !load.can_store(weight, volume, self.dangerous_pickups) {
                 let slot = if self.weapon().is_none()
                     && self.mech_weapon().is_none()
-                    && self.weapon_stats(kind).is_some()
+                    && self.can_wield_instance(id, kind)
                 {
                     Outcome::Wielded(kind)
                 } else if self
@@ -1699,10 +1702,11 @@ impl World<'_> {
             return Outcome::Blocked;
         };
         let kind = item.kind;
+        let wieldable = self.can_wield_instance(id, kind);
         // Cuffs on the wrists stay, and nothing else can be taken in hand.
         if self
             .cuffs_locked()
-            .is_some_and(|cuffs| cuffs == id || self.weapon_stats(kind).is_some())
+            .is_some_and(|cuffs| cuffs == id || wieldable)
         {
             return Outcome::HandsBusy;
         }
@@ -1717,7 +1721,7 @@ impl World<'_> {
             return Outcome::HandsBusy;
         }
         let next = (!item.equipped).then_some(id);
-        if self.weapon_stats(kind).is_some() {
+        if wieldable {
             if self.implant_weapon().is_some() || self.mech_weapon().is_some() {
                 return Outcome::HandsBusy;
             }
@@ -1892,6 +1896,21 @@ impl World<'_> {
         self.armor_instance().map(|id| self.items.batches[&id].kind)
     }
 
+    fn can_wield_instance(&self, id: u64, kind: Item) -> bool {
+        match self.items.profession_tool {
+            Some((issued, tool)) if tool == kind => id == issued,
+            _ => self.weapon_stats(kind).is_some(),
+        }
+    }
+
+    fn held_tool_stats(&self, item: Item) -> Option<WeaponStats> {
+        let def = self.item_definition(item)?;
+        if def.liquid || def.volume_ml <= 0 {
+            return None;
+        }
+        WeaponStats::melee(def, false).ok()
+    }
+
     pub fn weapon_stats(&self, item: Item) -> Option<WeaponStats> {
         if self.fist_gear {
             if let Some((stats, _)) = self.item_definition(item)?.fist_weapon {
@@ -1936,6 +1955,10 @@ impl World<'_> {
             self.map.catalog().weapon_stats(item)
         }
         .or_else(|| self.held_part(item).map(|part| part.0))
+        .or_else(|| {
+            let (_, tool) = self.items.profession_tool?;
+            (item == tool).then(|| self.held_tool_stats(item))?
+        })
     }
 
     pub(super) fn spend_tool_charges(&mut self, id: u64, charges: u32) {

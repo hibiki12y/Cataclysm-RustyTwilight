@@ -72,6 +72,7 @@ const NAMES: &[Names] = &[
         ],
     ),
     ("fearparalyze", &[("공포에 질림", "Feared")]),
+    ("feral_killed_recently", &[("맑은 정신", "Lucidity")]),
     ("fetid_goop", &[("악취 점액 범벅", "Covered in fetid goop")]),
     (
         "formication",

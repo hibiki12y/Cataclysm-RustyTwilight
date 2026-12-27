@@ -137,6 +137,9 @@ impl World<'_> {
         let Some(class) = class.and_then(|class| c.data.classes().get(class)) else {
             return 8;
         };
+        if npc.zapped(self.elapsed_moves) {
+            return 0;
+        }
         if let Some(own) = npc.stand_dexterity() {
             return own.into();
         }
@@ -164,6 +167,9 @@ impl World<'_> {
             .and_then(|t| c.data.classes().get(&t.class))
             .is_none()
         {
+            return 0.0;
+        }
+        if npc.zapped(now) {
             return 0.0;
         }
         let seed = c.teacher_seed.unwrap_or(0);
@@ -303,7 +309,7 @@ impl World<'_> {
         &mut self,
         id: u32,
         mut report: AttackReport,
-        swings: Vec<Swing>,
+        mut swings: Vec<Swing>,
         savage: bool,
         witnessed: bool,
         now: u64,
@@ -315,8 +321,16 @@ impl World<'_> {
             return 0;
         }
         let part = report.part.expect("struck part");
+        let shock = if report.attacker == Combatant::Player && report.mutation.is_none() {
+            self.shock_swing(&mut swings, report.retaliation)
+        } else {
+            None
+        };
         report.damage = self.resident_guard(id, part, swings);
         let lost = self.wound(id, &mut report, savage, now);
+        if let Some(cost) = shock {
+            self.finish_shock(cost, &report, None);
+        }
         self.release_dead_riders();
         if witnessed {
             self.record_blow(report);

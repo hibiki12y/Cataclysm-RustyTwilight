@@ -3,7 +3,7 @@
  *
  * Mirrors `src/main_menu.cpp`: large ASCII title, single floating curses submenu
  * popup above the centered horizontal menu bar, and white-ruled footer with
- * notice + tip of the day (or yellow selected mode hint).
+ * notice + tip of the day (or yellow creation hint).
  * Uses safe DOM construction exclusively (`createElement` + `textContent`).
  * Uses CSS classes and ASCII bars instead of inline CSS properties or raw HTML sinks.
  */
@@ -17,9 +17,9 @@ import {
   formatCapacityBar,
   formatClockTime,
   formatIdle,
-  formatModeLabel,
+  formatSurvivor,
   formatPhase,
-  GAME_MODES,
+  NEW_GAME_ITEMS,
   LOBBY_MENU_ITEMS,
   parseLobbyMessage,
   pickTipOfTheDay,
@@ -27,21 +27,31 @@ import {
   sortRooms,
   validateUsernameClient,
 } from './lobby-protocol.js';
+import { CharacterCreator, renderCreationMenu } from './creation.js';
+import { creationError } from './creation-model.js';
+import { horizon } from './horizon.js';
+import { getSafeStorage, loadPreferences, resolveInitialLanguage, savePreferences, validSaveId } from './protocol.js';
 
 const LANG_KEY = 'crt_lobby_lang';
 
-function readStoredLang() {
+function readStoredLang(server) {
+  const storage = getSafeStorage(window);
+  const prefs = loadPreferences(storage);
   try {
-    const val = window.localStorage.getItem(LANG_KEY);
-    return val === 'en' ? 'en' : 'ko';
+    const previous = storage?.getItem(LANG_KEY);
+    if (!prefs.language && ['en', 'ko'].includes(previous)) prefs.language = previous;
   } catch {
-    return 'ko';
+    // Storage can be unavailable in private browsing.
   }
+  return resolveInitialLanguage(prefs, server) === 'ko' ? 'ko' : 'en';
 }
 
 function storeLang(lang) {
+  languageReady = true;
   try {
     window.localStorage.setItem(LANG_KEY, lang);
+    const prefs = loadPreferences(window.localStorage);
+    savePreferences(window.localStorage, { ...prefs, language: lang });
   } catch {
     // Ignore storage restriction errors.
   }
@@ -87,35 +97,29 @@ const els = {
   inputPassword: /** @type {HTMLInputElement} */ (document.getElementById('input-password')),
   authError: document.getElementById('auth-error'),
   btnAuthSubmit: document.getElementById('btn-auth-submit'),
+  btnReturnDraft: document.getElementById('btn-return-draft'),
   authHint: document.getElementById('auth-hint'),
   resumeCard: document.getElementById('resume-card'),
   resumeTitle: document.getElementById('resume-title'),
   resumeActiveBox: document.getElementById('resume-active-box'),
   resumeInfo: document.getElementById('resume-info'),
   btnResumeRoom: document.getElementById('btn-resume-room'),
-  savedModesList: document.getElementById('saved-modes-list'),
+  savedCharacters: document.getElementById('saved-characters'),
+  loadError: document.getElementById('load-error'),
   resumeEmpty: document.getElementById('resume-empty'),
   playCard: document.getElementById('play-card'),
   playTitle: document.getElementById('play-title'),
   playSubhint: document.getElementById('play-subhint'),
   playUserHint: document.getElementById('play-user-hint'),
-  modeList: document.getElementById('mode-list'),
-  labelSeed: document.getElementById('label-seed'),
-  inputSeed: /** @type {HTMLInputElement} */ (document.getElementById('input-seed')),
-  chkFresh: /** @type {HTMLInputElement} */ (document.getElementById('chk-fresh')),
-  labelFresh: document.getElementById('label-fresh'),
+  creationList: document.getElementById('creation-list'),
   playError: document.getElementById('play-error'),
-  freshConfirm: document.getElementById('fresh-confirm'),
-  freshConfirmText: document.getElementById('fresh-confirm-text'),
-  btnFreshYes: document.getElementById('btn-fresh-yes'),
-  btnFreshNo: document.getElementById('btn-fresh-no'),
   gamesPanel: document.getElementById('games-panel'),
   gamesTitle: document.getElementById('games-title'),
   gamesCount: document.getElementById('games-count'),
   gamesSubhint: document.getElementById('games-subhint'),
   filterInput: /** @type {HTMLInputElement} */ (document.getElementById('filter-input')),
   thPlayer: document.getElementById('th-player'),
-  thMode: document.getElementById('th-mode'),
+  thSurvivor: document.getElementById('th-survivor'),
   thStatus: document.getElementById('th-status'),
   thProgress: document.getElementById('th-progress'),
   thPlace: document.getElementById('th-place'),
@@ -144,11 +148,12 @@ const menuButtons = /** @type {HTMLButtonElement[]} */ (
 );
 
 let lang = readStoredLang();
+let languageReady = false;
 /** @type {'login' | 'register'} */
 let authMode = 'login';
 /** @type {{ id: string, name: string } | null} */
 let currentUser = null;
-/** @type {{ room_id: string, mode: string } | null} */
+/** @type {{ room_id: string, survivor: object, save_id?: string } | null} */
 let activeRoom = null;
 let connectedUsers = 0;
 let maxUsers = DEFAULT_MAX_USERS;
@@ -167,16 +172,45 @@ let wsConnected = false;
 /** @type {number | null} */
 let reconnectTimer = null;
 let reconnectAttempts = 0;
-/** @type {string | null} */
-let pendingFreshMode = null;
+// Keep interrupted drafts in this tab. A different account can start its
+// own character, but only the original account may resume a private draft.
+const pendingDrafts = new Map();
+const accountKey = () => currentUser ? 'account.' + currentUser.id : 'guest';
+const hasDraft = () => pendingDrafts.has(accountKey());
+let loadingSave = false;
+let loadAfterLogin = false;
+let statusVersion = 0;
 
 // BN main-menu state: only one submenu popup visible above the menu bar; Esc reveals stark title.
-let activeMenu = 'account';
+let activeMenu = { '#load': 'load', '#runs': 'runs', '#watch': 'watch' }[window.location.hash] ?? 'play';
 let popupOpen = true;
-let selectedModeIdx = 0;
+let selectedChoice = 0;
 /** @type {number | null} */
-let hoveredModeIdx = null;
+let hoveredChoice = null;
 let tipIndex = new Date().getDate();
+const creator = new CharacterCreator({
+  onLanguage(value) {
+    lang = value;
+    storeLang(value);
+    renderAll();
+  },
+  onClose() {
+    els.creationList.querySelector('.is-selected')?.focus();
+  },
+  async onPlay(draft) {
+    if (!currentUser) return requireAccount(draft);
+    if (creator.account !== accountKey()) return requireAccount(draft, true);
+    // A guest can sign in to an account that already has a live survivor.
+    if (activeRoom) throw new Error('room_active');
+    try {
+      await requestGame({ action: 'new', draft });
+    } catch (error) {
+      if (error.message === 'auth' || error.message === 'account_changed') return requireAccount(draft, error.message === 'account_changed');
+      throw error;
+    }
+  },
+});
+document.getElementById('bn-title-hero').append(horizon());
 
 function tr(ko, en) {
   return lang === 'ko' ? ko : en;
@@ -200,8 +234,8 @@ function clearElement(node) {
 
 function defaultMotdText() {
   return tr(
-    '버그·제안은 공지(M)를 확인하세요 — Cataclysm: Rusty Twilight 다중 접속 로비 (최대 32명)',
-    'Bugs? Suggestions? Press M for MOTD — Cataclysm: Rusty Twilight WebTiles Lobby (up to 32 users)',
+    '새 게임에서 시나리오와 캐릭터를 선택하세요. 로그인하면 캐릭터마다 진행 상황이 따로 저장됩니다.',
+    'Choose your scenario and character in New Game. Sign in to keep a separate save for each survivor.',
   );
 }
 
@@ -228,24 +262,17 @@ function renderStaticText() {
   els.labelPassword.textContent = tr('비밀번호 (4자 이상)', 'Password (4+ chars)');
   els.btnAuthSubmit.textContent =
     authMode === 'login' ? tr('로그인', 'Sign in') : tr('계정 생성', 'Create account');
-  els.authHint.textContent = tr(
-    '게스트 상태에서도 실시간 관전과 채팅 열람이 가능합니다.',
-    'Guests can watch live games and read lobby chat without signing in.',
-  );
+  els.btnReturnDraft.textContent = tr('[Esc] 캐릭터로 돌아가기', '[Esc] Back to character');
   els.resumeTitle.textContent = tr('이어하기', 'LOAD / RESUME');
   els.btnResumeRoom.textContent = tr('» 게임으로 복귀', '» Resume active game');
   els.resumeEmpty.textContent = tr('저장된 게임이 없습니다.', 'No saved games found.');
   els.playTitle.textContent = tr('새 게임', 'NEW GAME');
-  els.playSubhint.textContent = tr('↑/↓ 선택 · 1-4 · Enter', '↑/↓ pick · 1-4 · Enter');
-  els.labelSeed.textContent = tr('시드', 'Seed');
-  els.labelFresh.textContent = tr('기존 저장 삭제 후 새 게임', 'Erase save & start fresh');
-  els.btnFreshYes.textContent = tr('확인', 'Confirm');
-  els.btnFreshNo.textContent = tr('취소', 'Cancel');
+  els.playSubhint.textContent = tr('↑/↓ 선택 · Enter 확인', '↑/↓ Choose · Enter Confirm');
   els.gamesTitle.textContent = tr('실시간 관전 · NOW PLAYING', 'NOW PLAYING');
   els.gamesSubhint.textContent = tr('실시간 관전', 'Live watch');
-  els.filterInput.placeholder = tr('플레이어 / 모드 / 위치 검색', 'Filter player / mode / place');
+  els.filterInput.placeholder = tr('플레이어 / 캐릭터 / 위치 검색', 'Filter by player, character or place');
   els.thPlayer.textContent = tr('플레이어', 'Player');
-  els.thMode.textContent = tr('모드', 'Mode');
+  els.thSurvivor.textContent = tr('캐릭터 · 직업 · 시나리오', 'Character · Profession · Scenario');
   els.thStatus.textContent = tr('HP / 상태', 'HP / Status');
   els.thProgress.textContent = tr('일차 · 턴', 'Day · Turns');
   els.thPlace.textContent = tr('위치', 'Place');
@@ -292,9 +319,24 @@ function renderHeader() {
     setBanner(els.fullWarning, '');
   }
 
+  // A status poll can discover a different cookie while the player is
+  // signing back in. Update the live identity and keep the login form usable.
+  const resumable = hasDraft();
+  const needsOwner = pendingDrafts.size > 0 && !resumable;
+  els.authGuestView.hidden = Boolean(currentUser) && !needsOwner;
+  els.authUserView.hidden = !els.authGuestView.hidden;
+  els.btnReturnDraft.hidden = !resumable;
+  els.authHint.textContent = needsOwner ? tr(
+    '만들던 캐릭터를 이어서 편집하려면 원래 계정으로 로그인하세요.',
+    'Sign in to the original account to continue editing your character.',
+  ) : resumable ? tr(
+    '로그인하거나 가입하면 만들던 캐릭터로 돌아갑니다.',
+    'Sign in or register to return to your character.',
+  ) : tr(
+    '로그인 없이도 캐릭터를 만들고 다른 사람의 게임을 관전할 수 있습니다.',
+    'Guests can create characters and watch live games without signing in.',
+  );
   if (currentUser) {
-    els.authGuestView.hidden = true;
-    els.authUserView.hidden = false;
     els.authUserSummary.textContent = tr(
       `로그인 계정: @${currentUser.name}`,
       `Signed in as @${currentUser.name}`,
@@ -308,11 +350,9 @@ function renderHeader() {
     els.chatInput.placeholder = tr('메시지를 입력하고 Enter…', 'Type a message and press Enter…');
     els.chatHint.textContent = currentUser.name;
   } else {
-    els.authGuestView.hidden = false;
-    els.authUserView.hidden = true;
     els.userPill.hidden = true;
     els.btnLogout.hidden = true;
-    els.playUserHint.textContent = tr('로그인 필요', 'Sign in first');
+    els.playUserHint.textContent = tr('게임 시작 시 로그인', 'Sign in to play');
     els.chatInput.disabled = true;
     els.btnChatSend.disabled = true;
     els.chatInput.placeholder = tr('로그인 후 채팅할 수 있습니다.', 'Sign in to chat.');
@@ -348,26 +388,27 @@ function renderMenuBar() {
     els.menuWatchCount.textContent = `(${rooms.length})`;
   }
   if (els.menuLoadFlag) {
-    els.menuLoadFlag.hidden = !activeRoom;
+    els.menuLoadFlag.hidden = !activeRoom && saves.length === 0;
   }
   renderPopupVisibility();
 }
 
 function renderFooter() {
-  els.motdText.textContent = motd || defaultMotdText();
-  const modeHintIdx =
-    hoveredModeIdx !== null
-      ? hoveredModeIdx
+  els.motdText.hidden = !motd;
+  els.motdText.textContent = motd;
+  const choiceHintIdx =
+    hoveredChoice !== null
+      ? hoveredChoice
       : popupOpen && activeMenu === 'play'
-        ? selectedModeIdx
+        ? selectedChoice
         : null;
-  if (modeHintIdx !== null && GAME_MODES[modeHintIdx]) {
-    const mode = GAME_MODES[modeHintIdx];
-    els.bnTipLine.textContent = `${mode.keyHint}) ${tr(mode.descKo, mode.descEn)}`;
-    els.bnTipLine.classList.add('is-mode-hint');
+  if (choiceHintIdx !== null && NEW_GAME_ITEMS[choiceHintIdx]) {
+    const choice = NEW_GAME_ITEMS[choiceHintIdx];
+    els.bnTipLine.textContent = tr(choice.hintKo, choice.hintEn);
+    els.bnTipLine.classList.add('is-choice-hint');
   } else {
     els.bnTipLine.textContent = `${tr('오늘의 팁', 'Tip of the day')}: ${pickTipOfTheDay(tipIndex, lang)}`;
-    els.bnTipLine.classList.remove('is-mode-hint');
+    els.bnTipLine.classList.remove('is-choice-hint');
   }
 }
 
@@ -384,13 +425,13 @@ function renderMotdContent() {
   const shortcuts = [
     ['← / →', tr('메뉴 이동', 'Move menu')],
     ['M', tr('공지 열기', 'Open MOTD')],
-    ['N', tr('새 게임 · 모드 선택', 'New Game / modes')],
+    ['N', tr('새 게임 · 캐릭터 생성', 'New Game / Character creation')],
     ['L', tr('이어하기 / 방 복귀', 'Load / resume room')],
     ['W', tr('실시간 관전 목록', 'Live games list')],
     ['C', tr('로비 채팅 입력', 'Lobby chat')],
-    ['R', tr('최근 기록', 'Recent runs')],
+    ['H', tr('최근 기록', 'Recent runs')],
     ['A', tr('계정 로그인 / 로그아웃', 'Account / sign out')],
-    ['↑/↓ 1-4', tr('게임 모드 선택', 'Select game mode')],
+    ['↑/↓ 1–' + NEW_GAME_ITEMS.length, tr('캐릭터 생성 방법 선택', 'Select creation method')],
     ['F2', tr('한국어 / English', 'Toggle KO / EN')],
     ['Esc', tr('팝업 닫기 (타이틀 화면)', 'Hide popup (title)')],
   ];
@@ -409,98 +450,68 @@ function renderMotdContent() {
 }
 
 function renderResumeCard() {
-  if (currentUser && activeRoom) {
-    els.resumeActiveBox.hidden = false;
-    els.resumeInfo.textContent = `${formatModeLabel(activeRoom.mode, lang)} · /play?room=${activeRoom.room_id}`;
-  } else {
-    els.resumeActiveBox.hidden = true;
-  }
-
-  clearElement(els.savedModesList);
-  const saved = saves.filter((s) => s.has_save || s.active);
-  for (const info of saved) {
-    const mode = GAME_MODES.find((m) => m.id === info.mode);
-    if (!mode) continue;
+  els.resumeActiveBox.hidden = !currentUser || !activeRoom;
+  els.btnResumeRoom.dataset.saveId = activeRoom?.save_id ?? '';
+  els.btnResumeRoom.disabled = !activeRoom?.save_id || loadingSave;
+  if (activeRoom) els.resumeInfo.textContent = formatSurvivor(activeRoom.survivor, lang);
+  // F2 rebuilds the list. Losing focus would make Enter load the newest
+  // character, even if a different save with the same name was selected.
+  const focused = els.savedCharacters.contains(document.activeElement) ? document.activeElement.dataset.saveId : null;
+  clearElement(els.savedCharacters);
+  for (const info of saves) {
+    if (info.save_id === activeRoom?.save_id) continue;
     const btn = document.createElement('button');
+    btn.className = 'choice-item';
     btn.type = 'button';
-    btn.className = 'mode-item';
-    btn.disabled = !currentUser;
-    const head = document.createElement('div');
-    head.className = 'mode-head';
+    btn.dataset.saveId = info.save_id;
+    btn.disabled = Boolean(activeRoom) || loadingSave;
     const title = document.createElement('span');
-    title.className = 'mode-title';
-    title.appendChild(document.createTextNode(`» ${tr(mode.labelKo, mode.labelEn)}`));
-    const badge = document.createElement('span');
-    badge.className = info.active ? 'badge badge-live' : 'badge badge-idle';
-    badge.textContent = info.active ? tr('실행 중', 'ACTIVE') : tr('저장됨', 'SAVED');
-    head.appendChild(title);
-    head.appendChild(badge);
-    btn.appendChild(head);
-    btn.addEventListener('click', () => launchMode(mode.id, false));
-    els.savedModesList.appendChild(btn);
+    title.className = 'choice-title';
+    title.textContent = formatSurvivor(info.survivor, lang);
+    const details = document.createElement('span');
+    details.className = 'save-detail';
+    const time = new Date(info.updated_epoch * 1000).toLocaleString(lang === 'ko' ? 'ko-KR' : 'en-US');
+    details.textContent = [info.survivor?.location?.[lang], time].filter(Boolean).join(' · ');
+    btn.append(title, details);
+    btn.addEventListener('click', () => resume(info.save_id));
+    els.savedCharacters.append(btn);
+    if (info.save_id === focused) btn.focus();
   }
-  els.resumeEmpty.hidden = Boolean(currentUser && activeRoom) || saved.length > 0;
+  els.resumeEmpty.hidden = Boolean(activeRoom) || saves.length > 0;
+  if (currentUser) els.resumeEmpty.textContent = tr('저장된 게임이 없습니다.', 'No saved games found.');
+  if (!currentUser) {
+    els.resumeEmpty.hidden = false;
+    const login = document.createElement('button');
+    login.type = 'button';
+    login.className = 'btn btn-accent';
+    login.textContent = tr('로그인하여 저장 불러오기', 'Sign in to load a character');
+    login.addEventListener('click', signInToLoad);
+    els.resumeEmpty.replaceChildren(login);
+  }
 }
 
-function renderModes() {
-  clearElement(els.modeList);
-  const saveMap = new Map(saves.map((s) => [s.mode, s]));
-  GAME_MODES.forEach((mode, idx) => {
-    const info = saveMap.get(mode.id);
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `mode-item${idx === selectedModeIdx ? ' is-selected' : ''}`;
-    btn.disabled = !currentUser;
-
-    const head = document.createElement('div');
-    head.className = 'mode-head';
-
-    const title = document.createElement('span');
-    title.className = 'mode-title';
-    const cursor = document.createElement('span');
-    cursor.className = 'mode-cursor';
-    cursor.textContent = idx === selectedModeIdx ? '»' : ' ';
-    title.appendChild(cursor);
-    const key = document.createElement('span');
-    key.className = 'mode-key';
-    key.textContent = `${mode.keyHint})`;
-    title.appendChild(key);
-    title.appendChild(document.createTextNode(tr(mode.labelKo, mode.labelEn)));
-
-    const badge = document.createElement('span');
-    if (info?.active) {
-      badge.className = 'badge badge-live';
-      badge.textContent = tr('실행 중', 'ACTIVE');
-    } else if (info?.has_save) {
-      badge.className = 'badge badge-idle';
-      badge.textContent = tr('이어하기', 'RESUME');
-    } else {
-      badge.className = 'badge badge-dim';
-      badge.textContent = tr('새 게임', 'NEW');
-    }
-
-    head.appendChild(title);
-    head.appendChild(badge);
-    btn.appendChild(head);
-    btn.addEventListener('mouseenter', () => {
-      hoveredModeIdx = idx;
-      renderFooter();
-    });
-    btn.addEventListener('mouseleave', () => {
-      hoveredModeIdx = null;
-      renderFooter();
-    });
-    btn.addEventListener('click', () => {
-      selectedModeIdx = idx;
-      activeMenu = 'play';
-      popupOpen = true;
-      onSelectMode(mode.id);
-      renderMenuBar();
-      renderModes();
-      renderFooter();
-    });
-    els.modeList.appendChild(btn);
+function renderChoices() {
+  renderCreationMenu(els.creationList, lang, selectedChoice, openCreation, (index) => {
+    hoveredChoice = index;
+    renderFooter();
   });
+}
+
+function openCreation(index) {
+  const choice = NEW_GAME_ITEMS[index];
+  if (!choice || creator.isOpen || els.btnAuthSubmit.disabled) return;
+  if (hasDraft()) return returnToDraft();
+  selectedChoice = index;
+  hoveredChoice = null;
+  setBanner(els.playError, '');
+  if (activeRoom) {
+    selectMenu('load');
+    setBanner(els.loadError, creationError('room_active', lang));
+    return;
+  }
+  renderChoices();
+  renderFooter();
+  creator.open({ lang, account: accountKey(), method: choice.id });
 }
 
 function renderRooms() {
@@ -528,9 +539,9 @@ function renderRooms() {
     tdPlayer.textContent = isSelf ? `${room.player} ★` : String(room.player ?? room.room_id);
     row.appendChild(tdPlayer);
 
-    const tdMode = document.createElement('td');
-    tdMode.textContent = formatModeLabel(room.mode, lang);
-    row.appendChild(tdMode);
+    const tdSurvivor = document.createElement('td');
+    tdSurvivor.textContent = formatSurvivor(room.survivor, lang);
+    row.appendChild(tdSurvivor);
 
     const tdStatus = document.createElement('td');
     const hpVal = Number(room.hp) || 0;
@@ -546,14 +557,14 @@ function renderRooms() {
     const tdProg = document.createElement('td');
     tdProg.className = 'mono';
     tdProg.textContent = tr(
-      `D${room.day ?? 1} ${room.clock ?? '—'} · ${room.turns ?? 0}턴`,
-      `D${room.day ?? 1} ${room.clock ?? '—'} · T${room.turns ?? 0}`,
+      `D${room.day ?? 1} ${room.clock?.[lang] ?? '—'} · ${room.turns ?? 0}턴`,
+      `D${room.day ?? 1} ${room.clock?.[lang] ?? '—'} · T${room.turns ?? 0}`,
     );
     row.appendChild(tdProg);
 
     const tdPlace = document.createElement('td');
     tdPlace.className = 'mono';
-    tdPlace.textContent = String(room.place ?? '—');
+    tdPlace.textContent = room.place?.[lang] ?? '—';
     row.appendChild(tdPlace);
 
     const tdWatch = document.createElement('td');
@@ -574,9 +585,9 @@ function renderRooms() {
       btnPlay.type = 'button';
       btnPlay.className = 'btn btn-accent btn-sm';
       btnPlay.textContent = tr('복귀', 'Play');
-      btnPlay.addEventListener('click', () => {
-        navigateTo(`/play?room=${encodeURIComponent(room.room_id)}&role=player`);
-      });
+      btnPlay.dataset.saveId = activeRoom?.save_id ?? '';
+      btnPlay.disabled = !activeRoom?.save_id;
+      btnPlay.addEventListener('click', resumeRoom);
       tdAction.appendChild(btnPlay);
     }
     const btnWatch = document.createElement('button');
@@ -624,7 +635,7 @@ function renderMorgue() {
 
     const left = document.createElement('span');
     left.className = 'mono';
-    left.textContent = `${entry.player} · ${formatModeLabel(entry.mode, lang)}`;
+    left.textContent = `${entry.player} · ${formatSurvivor(entry.survivor, lang)}`;
 
     const right = document.createElement('span');
     const outClass =
@@ -648,7 +659,7 @@ function renderAll() {
   renderHeader();
   renderResumeCard();
   renderMenuBar();
-  renderModes();
+  renderChoices();
   renderRooms();
   renderChat();
   renderMorgue();
@@ -666,31 +677,11 @@ function selectMenu(id, activate = false, toggleIfSame = false) {
   activeMenu = id;
   popupOpen = true;
   if (id === 'load' && activate) {
-    if (activeRoom) {
-      navigateTo(`/play?room=${encodeURIComponent(activeRoom.room_id)}&role=player`);
-      return;
-    }
-    const savedMode = GAME_MODES.find((m) => saves.some((s) => s.mode === m.id && s.has_save));
-    if (savedMode && currentUser) {
-      onSelectMode(savedMode.id);
-      return;
-    }
+    if (activeRoom) return resumeRoom();
+    if (currentUser && saves.length) return resume(saves[0].save_id);
+    if (!currentUser) return signInToLoad();
   }
-  if (id === 'play' && activate) {
-    const mode = GAME_MODES[selectedModeIdx];
-    if (currentUser && mode) {
-      onSelectMode(mode.id);
-      return;
-    }
-    if (!currentUser) {
-      setBanner(els.playError, tr('먼저 로그인하세요.', 'Sign in first.'));
-      activeMenu = 'account';
-      renderMenuBar();
-      renderFooter();
-      queueMicrotask(() => els.inputUsername.focus());
-      return;
-    }
-  }
+  if (id === 'play' && activate) return openCreation(selectedChoice);
   renderMenuBar();
   renderFooter();
   if (id === 'watch' && activate) {
@@ -698,8 +689,14 @@ function selectMenu(id, activate = false, toggleIfSame = false) {
   } else if (id === 'chat' && activate && !els.chatInput.disabled) {
     queueMicrotask(() => els.chatInput.focus());
   } else if (id === 'account' && activate) {
-    queueMicrotask(() => {
-      if (!currentUser) els.inputUsername.focus();
+    // WebKit can still treat the page as inert in the microtask after a
+    // modal closes. Wait for layout without taking focus back from the user.
+    const previous = document.activeElement;
+    requestAnimationFrame(() => {
+      if (els.authCard.hidden || creator.isOpen ||
+          (document.activeElement !== previous && document.activeElement !== document.body)) return;
+      if (!els.authGuestView.hidden) els.inputUsername.focus();
+      else if (hasDraft()) els.btnReturnDraft.focus();
       else els.btnAccountLogout.focus();
     });
   }
@@ -711,18 +708,22 @@ function stepMenu(delta) {
   const next = (base + delta + LOBBY_MENU_ITEMS.length) % LOBBY_MENU_ITEMS.length;
   activeMenu = LOBBY_MENU_ITEMS[next].id;
   popupOpen = true;
-  hoveredModeIdx = null;
+  hoveredChoice = null;
   renderMenuBar();
+  menuButtons.find((btn) => btn.dataset.menu === activeMenu)?.focus();
   renderFooter();
 }
 
-function stepMode(delta) {
-  selectedModeIdx = (selectedModeIdx + delta + GAME_MODES.length) % GAME_MODES.length;
-  renderModes();
+function selectChoice(index) {
+  selectedChoice = index;
+  hoveredChoice = null;
+  renderChoices();
+  els.creationList.children[index]?.focus();
   renderFooter();
 }
 
 async function fetchStatus() {
+  const version = ++statusVersion;
   try {
     const res = await fetch('/api/lobby/status', {
       cache: 'no-store',
@@ -731,23 +732,49 @@ async function fetchStatus() {
     });
     if (!res.ok) return;
     const data = await res.json();
+    if (version !== statusVersion) return;
+    if (!languageReady && !creator.isOpen) {
+      languageReady = true;
+      lang = readStoredLang(data.lang);
+      renderAll();
+    }
     if (typeof data.version === 'string') {
       els.versionBadge.textContent = `v${data.version}`;
     }
     connectedUsers = Number(data.connected_users) || 0;
     maxUsers = Number(data.max_users) || DEFAULT_MAX_USERS;
     motd = typeof data.motd === 'string' ? data.motd : '';
-    const wasSignedIn = currentUser !== null;
+    const previousUser = currentUser?.id;
     currentUser = data.user && typeof data.user.id === 'string' ? data.user : null;
-    if (currentUser && !wasSignedIn && activeMenu === 'account') {
-      activeMenu = 'play';
-    } else if (!currentUser && wasSignedIn) {
-      activeMenu = 'account';
+    // A login in another tab changes the shared cookie, not the identity
+    // bound to the existing lobby socket. Disable chat until it reconnects.
+    if (previousUser !== currentUser?.id && lobbyWs) {
+      els.chatInput.value = '';
+      setBanner(els.chatError, '');
+      connectLobbyWs();
     }
+    if (currentUser && !previousUser && activeMenu === 'account' && !pendingDrafts.size) {
+      activeMenu = loadAfterLogin ? 'load' : 'play';
+      loadAfterLogin = false;
+    } else if (!currentUser && previousUser) {
+      activeMenu = 'account';
+      setAuthMode('login');
+    }
+    const previousSave = activeRoom?.save_id;
     activeRoom = data.active_room && typeof data.active_room.room_id === 'string' ? data.active_room : null;
     rooms = Array.isArray(data.rooms) ? data.rooms : [];
     saves = Array.isArray(data.saves) ? data.saves : [];
-    renderAll();
+    if (creator.isOpen && !creator.busy && creator.account !== 'guest' && creator.account !== accountKey()) {
+      if (creator.tabs?.isConnected) requireAccount(creator.draft, true);
+      else creator.close();
+    }
+    renderHeader();
+    renderMenuBar();
+    renderRooms();
+    if (!els.resumeCard.contains(document.activeElement) || previousUser !== currentUser?.id ||
+        previousSave !== activeRoom?.save_id) renderResumeCard();
+    renderMotdContent();
+    renderFooter();
   } catch {
     // Ignore transient offline errors; WS retry will update.
   }
@@ -801,14 +828,18 @@ function connectLobbyWs() {
       }
       if (currentUser) {
         const own = rooms.find((r) => r.room_id === currentUser.id);
-        activeRoom = own ? { room_id: own.room_id, mode: own.mode } : null;
+        // Public updates have no private save key. On a room transition,
+        // fetch the owner's current save before enabling the Play button.
+        if (Boolean(own) !== Boolean(activeRoom)) {
+          activeRoom = own ? { room_id: own.room_id, survivor: own.survivor } : null;
+          fetchStatus();
+        }
       } else {
         activeRoom = null;
       }
       renderHeader();
-      renderResumeCard();
+      if (!els.resumeCard.contains(document.activeElement)) renderResumeCard();
       renderMenuBar();
-      renderModes();
       renderRooms();
       renderMorgue();
       renderMotdContent();
@@ -837,7 +868,37 @@ function connectLobbyWs() {
   });
 }
 
+function setAuthMode(mode) {
+  authMode = mode;
+  els.tabLogin.classList.toggle('active', mode === 'login');
+  els.tabRegister.classList.toggle('active', mode === 'register');
+  els.inputPassword.autocomplete = mode === 'login' ? 'current-password' : 'new-password';
+  els.inputPassword.value = '';
+  setBanner(els.authError, '');
+  renderStaticText();
+}
+
+function signInToLoad() {
+  loadAfterLogin = true;
+  setAuthMode('login');
+  selectMenu('account', true);
+}
+
+function returnToDraft() {
+  const owner = accountKey();
+  const draft = pendingDrafts.get(owner);
+  if (!draft) return;
+  pendingDrafts.delete(owner);
+  loadAfterLogin = false;
+  activeMenu = 'play';
+  popupOpen = true;
+  setAuthMode('login');
+  renderAll();
+  creator.open({ lang, account: owner, method: 'resume', draft });
+}
+
 async function submitAuth() {
+  if (els.btnAuthSubmit.disabled) return;
   setBanner(els.authError, '');
   const uCheck = validateUsernameClient(els.inputUsername.value);
   if (!uCheck.ok) {
@@ -849,7 +910,8 @@ async function submitAuth() {
     setBanner(els.authError, tr('비밀번호는 4자 이상 입력하세요.', 'Password must be at least 4 characters.'));
     return;
   }
-  els.btnAuthSubmit.disabled = true;
+  els.btnAuthSubmit.disabled = els.tabLogin.disabled = els.tabRegister.disabled = true;
+  els.btnReturnDraft.disabled = true;
   try {
     const endpoint = authMode === 'login' ? '/api/lobby/login' : '/api/lobby/register';
     const res = await fetch(endpoint, {
@@ -863,68 +925,98 @@ async function submitAuth() {
       setBanner(els.authError, data.error || tr('인증에 실패했습니다.', 'Authentication failed.'));
       return;
     }
-    els.inputPassword.value = '';
+    ++statusVersion;
+    closeLobbySocket();
     currentUser = data.user;
-    activeMenu = 'play';
+    // Only an explicit sign-in claims a guest's work. Pin it before the
+    // status request, which may already reflect a login in another tab.
+    if (currentUser && pendingDrafts.has('guest') && !hasDraft()) {
+      pendingDrafts.set(accountKey(), pendingDrafts.get('guest'));
+      pendingDrafts.delete('guest');
+    }
+    setAuthMode('login');
+    activeMenu = loadAfterLogin ? 'load' : 'play';
+    loadAfterLogin = false;
     popupOpen = true;
     saves = Array.isArray(data.saves) ? data.saves : [];
     activeRoom = data.active_room ?? null;
+    renderAll();
     await fetchStatus();
     connectLobbyWs();
+    if (hasDraft() && currentUser) {
+      returnToDraft();
+    } else if (activeRoom) selectMenu('load');
   } catch {
     setBanner(els.authError, tr('서버에 연결할 수 없습니다.', 'Cannot reach server.'));
   } finally {
-    els.btnAuthSubmit.disabled = false;
+    els.btnAuthSubmit.disabled = els.tabLogin.disabled = els.tabRegister.disabled = false;
+    els.btnReturnDraft.disabled = false;
   }
 }
 
-async function launchMode(modeId, fresh) {
-  setBanner(els.playError, '');
-  let seed = null;
-  const seedText = els.inputSeed.value.trim();
-  if (seedText.length > 0) {
-    if (!/^[0-9]+$/.test(seedText)) {
-      setBanner(els.playError, tr('시드는 음이 아닌 정수로 입력하세요.', 'Seed must be a non-negative integer.'));
-      return;
-    }
-    seed = Number(seedText);
+function requireAccount(draft, changed = false) {
+  ++statusVersion;
+  pendingDrafts.set(creator.account, draft);
+  loadAfterLogin = false;
+  if (creator.busy) creator.dialog.close();
+  else creator.close();
+  creator.dialog.replaceChildren();
+  // A rejected launch invalidates the old identity. A status poll that
+  // already found the replacement user has fresh permissions and saves.
+  if (currentUser && creator.account === accountKey()) {
+    currentUser = null;
+    activeRoom = null;
+    saves = [];
+    fetchStatus();
   }
+  setAuthMode('login');
+  renderHeader();
+  renderResumeCard();
+  selectMenu('account', true);
+  if (changed) setBanner(els.authError, creationError('account_changed', lang));
+}
+
+async function requestGame(payload) {
+  const expected = currentUser?.id;
+  if (!expected) throw new Error('auth');
+  const res = await fetch('/api/lobby/play', {
+    method: 'POST', credentials: 'same-origin', redirect: 'error',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...payload, expected_user: expected }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401) throw new Error('auth');
+  if (!res.ok || !data.ok || data.room_id !== expected || !validSaveId(data.save_id) ||
+      (payload.action === 'resume' && data.save_id !== payload.save_id)) throw new Error(data.error || 'offline');
+  navigateTo(`/play?room=${encodeURIComponent(data.room_id)}&role=player&save_id=${data.save_id}`);
+}
+
+function resumeRoom(event) {
+  const id = event ? event.currentTarget.dataset.saveId : activeRoom?.save_id;
+  if (validSaveId(id)) return resume(id);
+}
+
+async function resume(saveId) {
+  if (loadingSave) return;
+  loadingSave = true;
+  setBanner(els.loadError, '');
+  renderResumeCard();
   try {
-    const res = await fetch('/api/lobby/play', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'same-origin',
-      body: JSON.stringify({ mode: modeId, seed, fresh }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.ok) {
-      setBanner(els.playError, data.error || tr('방을 시작하지 못했습니다.', 'Failed to start room.'));
-      return;
+    await requestGame({ action: 'resume', save_id: saveId });
+  } catch (error) {
+    if (error.message === 'auth' || error.message === 'account_changed') {
+      await fetchStatus();
+      if (!currentUser) signInToLoad();
+      else setBanner(els.loadError, creationError('account_changed', lang));
     }
-    navigateTo(data.play_url);
-  } catch {
-    setBanner(els.playError, tr('서버에 연결할 수 없습니다.', 'Cannot reach server.'));
+    else {
+      if (error.message === 'room_active') await fetchStatus();
+      setBanner(els.loadError, creationError(error.message, lang));
+    }
+  } finally {
+    loadingSave = false;
+    renderResumeCard();
   }
-}
-
-function onSelectMode(modeId) {
-  if (!currentUser) {
-    setBanner(els.playError, tr('먼저 로그인하세요.', 'Sign in first.'));
-    return;
-  }
-  const info = saves.find((s) => s.mode === modeId);
-  if (els.chkFresh.checked && info?.has_save) {
-    pendingFreshMode = modeId;
-    els.freshConfirmText.textContent = tr(
-      `${formatModeLabel(modeId, lang)}의 기존 저장 파일을 삭제하고 새 게임을 시작할까요?`,
-      `Erase existing save for ${formatModeLabel(modeId, lang)} and start fresh?`,
-    );
-    els.freshConfirm.hidden = false;
-    return;
-  }
-  els.freshConfirm.hidden = true;
-  pendingFreshMode = null;
-  launchMode(modeId, Boolean(els.chkFresh.checked));
 }
 
 function sendChat() {
@@ -934,26 +1026,31 @@ function sendChat() {
   }
   const text = els.chatInput.value.trim();
   if (!text) return;
-  lobbyWs.send(JSON.stringify({ type: 'chat', text }));
+  lobbyWs.send(JSON.stringify({ type: 'chat', text, expected_user: currentUser.id }));
   els.chatInput.value = '';
 }
 
 async function doLogout() {
+  ++statusVersion;
   try {
-    await fetch('/api/lobby/logout', {
+    const res = await fetch('/api/lobby/logout', {
       method: 'POST',
       credentials: 'same-origin',
     });
+    if (!res.ok && res.status !== 401) throw new Error('offline');
   } catch {
-    // Proceed to clear local state cleanly.
+    selectMenu('account');
+    els.authUserSummary.textContent = tr('로그아웃하지 못했습니다. 다시 시도하세요.', 'Could not sign out. Try again.');
+    return;
   }
+  ++statusVersion;
   currentUser = null;
   activeRoom = null;
   activeMenu = 'account';
   popupOpen = true;
   saves = [];
-  els.freshConfirm.hidden = true;
-  pendingFreshMode = null;
+  loadAfterLogin = false;
+  setAuthMode('login');
   renderAll();
   connectLobbyWs();
 }
@@ -967,7 +1064,7 @@ for (const btn of menuButtons) {
 }
 
 els.bnTipLine.addEventListener('click', () => {
-  if (hoveredModeIdx !== null || (popupOpen && activeMenu === 'play')) return;
+  if (hoveredChoice !== null || (popupOpen && activeMenu === 'play')) return;
   tipIndex = (tipIndex + 1) % 1000;
   renderFooter();
 });
@@ -984,51 +1081,22 @@ els.langToggle.addEventListener('click', () => {
   renderAll();
 });
 
-els.tabLogin.addEventListener('click', () => {
-  authMode = 'login';
-  els.tabLogin.classList.add('active');
-  els.tabRegister.classList.remove('active');
-  els.inputPassword.autocomplete = 'current-password';
-  setBanner(els.authError, '');
-  renderStaticText();
-});
-
-els.tabRegister.addEventListener('click', () => {
-  authMode = 'register';
-  els.tabRegister.classList.add('active');
-  els.tabLogin.classList.remove('active');
-  els.inputPassword.autocomplete = 'new-password';
-  setBanner(els.authError, '');
-  renderStaticText();
-});
+els.tabLogin.addEventListener('click', () => setAuthMode('login'));
+els.tabRegister.addEventListener('click', () => setAuthMode('register'));
+els.btnReturnDraft.addEventListener('click', returnToDraft);
 
 els.btnAuthSubmit.addEventListener('click', submitAuth);
 els.inputUsername.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') submitAuth();
+  if (!e.isComposing && !e.repeat && e.key === 'Enter') submitAuth();
 });
 els.inputPassword.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') submitAuth();
+  if (!e.isComposing && !e.repeat && e.key === 'Enter') submitAuth();
 });
 
 els.btnLogout.addEventListener('click', doLogout);
 els.btnAccountLogout.addEventListener('click', doLogout);
 
-els.btnResumeRoom.addEventListener('click', () => {
-  if (!activeRoom) return;
-  navigateTo(`/play?room=${encodeURIComponent(activeRoom.room_id)}&role=player`);
-});
-
-els.btnFreshYes.addEventListener('click', () => {
-  const modeId = pendingFreshMode;
-  pendingFreshMode = null;
-  els.freshConfirm.hidden = true;
-  if (modeId) launchMode(modeId, true);
-});
-
-els.btnFreshNo.addEventListener('click', () => {
-  pendingFreshMode = null;
-  els.freshConfirm.hidden = true;
-});
+els.btnResumeRoom.addEventListener('click', resumeRoom);
 
 els.filterInput.addEventListener('input', renderRooms);
 els.btnChatSend.addEventListener('click', sendChat);
@@ -1037,6 +1105,7 @@ els.chatInput.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('keydown', (e) => {
+  if (creator.isOpen || e.defaultPrevented || e.isComposing) return;
   const target = /** @type {HTMLElement | null} */ (e.target);
   const tag = target?.tagName?.toUpperCase() ?? '';
   const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
@@ -1044,10 +1113,9 @@ window.addEventListener('keydown', (e) => {
     inInput,
     popupOpen,
     motdOpen: popupOpen && activeMenu === 'motd',
-    freshConfirmOpen: !els.freshConfirm.hidden,
     activeMenu,
   });
-  if (!action) return;
+  if (!action || (e.key === 'Enter' && target?.tagName === 'BUTTON' && !target.classList.contains('bn-menu-btn'))) return;
 
   e.preventDefault();
   switch (action.type) {
@@ -1061,8 +1129,13 @@ window.addEventListener('keydown', (e) => {
       break;
     case 'close_motd':
     case 'close_popup':
+      if (activeMenu === 'account' && hasDraft()) {
+        if (!els.btnAuthSubmit.disabled) returnToDraft();
+        break;
+      }
+      loadAfterLogin = false;
       popupOpen = false;
-      hoveredModeIdx = null;
+      hoveredChoice = null;
       renderMenuBar();
       renderFooter();
       break;
@@ -1071,21 +1144,18 @@ window.addEventListener('keydown', (e) => {
       renderMenuBar();
       renderFooter();
       break;
-    case 'cancel_fresh':
-      pendingFreshMode = null;
-      els.freshConfirm.hidden = true;
+    case 'open_creation':
+      if (!e.repeat) openCreation(action.index);
       break;
     case 'menu_step':
       stepMenu(action.delta);
       break;
-    case 'mode_step':
-      stepMode(action.delta);
+    case 'creation_step':
+      selectChoice((selectedChoice + action.delta + NEW_GAME_ITEMS.length) % NEW_GAME_ITEMS.length);
       break;
-    case 'pick_mode':
-      if (action.index >= 0 && action.index < GAME_MODES.length) {
-        selectedModeIdx = action.index;
-        renderModes();
-        renderFooter();
+    case 'pick_creation':
+      if (action.index >= 0 && action.index < NEW_GAME_ITEMS.length) {
+        selectChoice(action.index);
       }
       break;
     case 'select_menu':

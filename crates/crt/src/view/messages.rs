@@ -641,8 +641,7 @@ pub(crate) fn list(session: &Session, _: &PanelMenu, language: Language) -> List
     let game = &session.mission;
     let mut list = ListPanel::new("messages", tr("메시지 기록", "Message log"));
     list.rows = session
-        .history
-        .rows()
+        .visible_messages()
         .map(|(id, entry)| {
             let [time, date] = time(game, entry.at, language);
             let text = entry.message.text(language);

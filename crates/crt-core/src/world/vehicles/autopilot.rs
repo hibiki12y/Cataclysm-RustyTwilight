@@ -63,7 +63,7 @@ pub(super) struct Autopilot {
     /// Whether the survivor drives this vehicle remotely right now.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) remote: bool,
-    /// Carried `REMOTEVEH` item supplying the active remote link.
+    /// Carried `REMOTEVEH` item. A live link without one uses the implant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) remote_item: Option<u64>,
     /// Last clock second already processed (prevents double-ticks and keeps
@@ -145,6 +145,26 @@ impl Vehicle {
 
     pub(super) fn is_remote(&self) -> bool {
         self.systems.autopilot.as_ref().is_some_and(|a| a.remote)
+    }
+
+    pub(super) fn uses_implant_remote(&self) -> bool {
+        self.systems
+            .autopilot
+            .as_ref()
+            .is_some_and(|a| a.remote && a.remote_item.is_none())
+    }
+
+    /// Only the small remote drones have directional quad rotors. A
+    /// helicopter still needs its own take-off and flight rules.
+    pub(super) fn has_drone_rotors(&self, data: &VehicleCatalog) -> bool {
+        self.working(data)
+            .any(|(part, def)| part.part == "drone_rotors" && def.has_flag("ROTOR"))
+    }
+
+    fn remote_engine_ready(&self, data: &VehicleCatalog) -> bool {
+        self.source(data, 2).is_some()
+            && (!matches!(self.prototype.as_str(), "delivery_drone" | "combat_drone")
+                || self.has_drone_rotors(data))
     }
 
     pub(super) fn autopilot_mode(&self) -> AutopilotMode {
@@ -336,6 +356,13 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
                 case.world.is_carried_remote(item),
                 "missing remote controller item"
             );
+        } else {
+            ensure!(
+                case.world.bionic_active("bio_remote")
+                    && case.world.remote_in_range(case.vehicle, case.data)
+                    && case.vehicle.remote_engine_ready(case.data),
+                "missing link to remote control implant"
+            );
         }
     } else {
         ensure!(a.remote_item.is_none(), "remote item without remote mode");
@@ -429,10 +456,11 @@ fn tick_vehicle(world: &mut World<'_>, id: u32, second: u64) -> bool {
     if a.remote {
         let valid_link = world.hp > 0
             && world.remote_in_range(&v, &data)
-            && v.source(&data, 2).is_some()
-            && a.remote_item.map_or(true, |item| {
-                world.power(item).is_some_and(|(_, level)| level > 0)
-            });
+            && v.remote_engine_ready(&data)
+            && a.remote_item.map_or_else(
+                || world.bionic_active("bio_remote"),
+                |item| world.power(item).is_some_and(|(_, level)| level > 0),
+            );
         if !valid_link {
             a.stop_remote();
             if a.mode == AutopilotMode::Off {
@@ -583,10 +611,12 @@ fn tick_vehicle(world: &mut World<'_>, id: u32, second: u64) -> bool {
     if !active_operator || !v.engine_on || v.systems.coast.is_some() {
         return finish(world, v, a);
     }
-    let limit = if world.vehicle_hazards_enabled() {
-        v.rolling_limit(&data, world.map.catalog())
-    } else {
+    // The autopilot is detached during this pass, so check its remote
+    // flag here before applying the ground vehicle's wheel limit.
+    let limit = if !world.vehicle_hazards_enabled() || (a.remote && v.has_drone_rotors(&data)) {
         4
+    } else {
+        v.rolling_limit(&data, world.map.catalog())
     };
     if limit == 0 {
         v.speed = 0;
@@ -712,6 +742,39 @@ impl World<'_> {
         self.vehicles().find(|v| v.is_remote()).map(|v| v.id)
     }
 
+    pub(in crate::world) fn implant_remote_vehicle(&self) -> Option<u32> {
+        self.vehicles()
+            .find(|v| v.uses_implant_remote())
+            .map(|v| v.id)
+    }
+
+    pub(in crate::world) fn remote_link_operable(&self, id: u32) -> bool {
+        let Some(fleet) = &self.fleet else {
+            return false;
+        };
+        self.hp > 0
+            && self.boarded_vehicle().is_none()
+            && self.vehicle(id).is_some_and(|v| {
+                self.remote_in_range(v, &fleet.data) && v.remote_engine_ready(&fleet.data)
+            })
+    }
+
+    /// The implant menu offers the nearest operable vehicle. The vehicle
+    /// menu can also select a specific adjacent drone.
+    pub fn bionic_remote_target(&self) -> Option<u32> {
+        if !self.has_bionic("bio_remote")
+            || !self.cruise_enabled()
+            || self.boarded_vehicle().is_some()
+        {
+            return None;
+        }
+        let data = &self.fleet.as_ref()?.data;
+        self.vehicles()
+            .filter(|v| self.remote_in_range(v, data) && v.remote_engine_ready(data))
+            .min_by_key(|v| (chebyshev(v.origin, self.player), v.id))
+            .map(|v| v.id)
+    }
+
     pub(super) fn remote_in_range(&self, v: &Vehicle, data: &VehicleCatalog) -> bool {
         v.folded_item.is_none()
             && v.zone == self.active_zone()
@@ -828,17 +891,29 @@ impl World<'_> {
 
     /// Take remote control of vehicle `id` using carried item `item`.
     pub fn start_remote_control(&mut self, id: u32, item: u64) -> Result<()> {
+        self.connect_remote(id, Some(item))
+    }
+
+    /// Pay the remote controller's one charge on connection. The implant's
+    /// own timer pays upkeep instead of draining a physical battery.
+    pub fn start_bionic_remote(&mut self, id: u32) -> Result<()> {
+        self.connect_remote(id, None)
+    }
+
+    fn connect_remote(&mut self, id: u32, item: Option<u64>) -> Result<()> {
         ensure!(self.cruise_enabled(), "remote control disabled");
         ensure!(self.hp > 0, "dead");
         ensure!(
             self.boarded_vehicle().is_none(),
             "leave current vehicle first"
         );
-        ensure!(self.is_carried_remote(item), "missing remote controller");
-        ensure!(
-            self.power(item).is_some_and(|(_, level)| level > 0),
-            "remote controller battery is empty"
-        );
+        if let Some(item) = item {
+            ensure!(self.is_carried_remote(item), "missing remote controller");
+            ensure!(
+                self.power(item).is_some_and(|(_, level)| level > 0),
+                "remote controller battery is empty"
+            );
+        }
         let data = self.fleet.as_ref().expect("enabled").data.clone();
         let mut v = self.vehicle(id).context("unknown vehicle")?.clone();
         ensure!(
@@ -846,14 +921,25 @@ impl World<'_> {
             "vehicle has no remote controls"
         );
         ensure!(self.remote_in_range(&v, &data), "vehicle out of range");
-        ensure!(v.source(&data, 2).is_some(), "engine unavailable");
-        if let Some(other) = self.remote_vehicle().filter(|&other| other != id) {
+        ensure!(v.remote_engine_ready(&data), "engine unavailable");
+        if item.is_none() {
+            ensure!(
+                self.bionic_power_j() >= 1_000,
+                "remote controller needs power"
+            );
+            self.switch_implant("bio_remote", true)?;
+            self.drain_bionic_power_j(1_000);
+        }
+        if let Some(other) = self
+            .remote_vehicle()
+            .filter(|&other| other != id || v.uses_implant_remote())
+        {
             self.stop_remote_control(other)?;
         }
         let now_sec = self.elapsed_moves / u64::from(MOVES_PER_TURN);
         let a = v.systems.autopilot.get_or_insert_with(Default::default);
         a.remote = true;
-        a.remote_item = Some(item);
+        a.remote_item = item;
         a.last_second = now_sec;
         v.engine_on = true;
         *self.vehicle_mut(id) = v;
@@ -863,6 +949,9 @@ impl World<'_> {
     /// Release remote control of vehicle `id`.
     pub fn stop_remote_control(&mut self, id: u32) -> Result<()> {
         let mut v = self.vehicle(id).context("unknown vehicle")?.clone();
+        if v.uses_implant_remote() && self.bionic_active("bio_remote") {
+            self.switch_implant("bio_remote", false)?;
+        }
         let Some(a) = v.systems.autopilot.as_mut() else {
             return Ok(());
         };
@@ -1095,3 +1184,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod remote_tests;

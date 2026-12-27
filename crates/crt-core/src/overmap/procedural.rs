@@ -163,6 +163,7 @@ impl Frontier {
                 // own floors, and a bridge has no ground to dig.
                 if cell != RegionCoord::VALLEY
                     && cell != Building::REGION
+                    && self.allows_region(cell)
                     && self.bridge(cell).is_none()
                 {
                     open.push(cell);
@@ -252,9 +253,7 @@ impl Frontier {
                     return None;
                 }
                 let sides = SIDES.map(|d| {
-                    coord
-                        .region
-                        .neighbor(d)
+                    self.neighbor(coord.region, d)
                         .and_then(|next| self.cavern_depth(next))
                         .is_some_and(|other_depth| (-other_depth..=-1).contains(&coord.z))
                 });

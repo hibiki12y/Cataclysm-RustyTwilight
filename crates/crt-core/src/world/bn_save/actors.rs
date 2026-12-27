@@ -395,7 +395,8 @@ impl Actors {
                     {
                         // The mood ledger plays a drug's mood, while its
                         // symptom rules still need the effect row.
-                        if (!mood || data.effect_rule(id).is_some()) && !Dormant::derived(id) {
+                        let played = data.imported_effect_rule(id).is_some();
+                        if (!mood || played) && !Dormant::derived(id) {
                             let kind = data.effect_type(id);
                             result.dormant.push(Dormant {
                                 id: id.into(),
@@ -405,7 +406,7 @@ impl Actors {
                                 permanent: permanent || kind.is_some_and(|k| k.permanent),
                             });
                             // Play can start some of these, so CRT acts on them.
-                            if permanent || data.effect_rule(id).is_none() {
+                            if permanent || !played {
                                 warnings.insert(
                                     "Some effects are kept without their behaviour.".into(),
                                 );

@@ -186,7 +186,7 @@ impl World<'_> {
                 e.id
             );
             match data
-                .effect_rule(&e.id)
+                .imported_effect_rule(&e.id)
                 .filter(|r| wave.is_some_and(|w| w.reaches(r.wave)))
             {
                 Some(rule) if !e.permanent && modifier.is_none() => {
