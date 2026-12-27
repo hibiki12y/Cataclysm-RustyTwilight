@@ -305,6 +305,28 @@ impl SnapshotCache {
         self.entries.clear();
     }
 
+    /// A player and a spectator point at the same projected squares. Resolve
+    /// edge cells from the visible scene in each viewer's language.
+    fn inspect(
+        &mut self,
+        game: &Session<'_>,
+        slots: &Slots,
+        walk: Option<&Walk>,
+        last: Option<&Reply>,
+        language: Language,
+        at: Point,
+    ) -> String {
+        let view = View {
+            language,
+            color: false,
+        };
+        if !game.mission.scenario_world() {
+            return view.inspect(&game.mission, at);
+        }
+        let snapshot = self.get_or_build(game, slots, walk, last, language);
+        view.inspect_web(&game.mission, &snapshot.scene, at)
+    }
+
     pub(super) fn get_or_build(
         &mut self,
         game: &Session<'_>,
@@ -1349,22 +1371,14 @@ fn serve_on_with_timeouts<'a>(
                             let Some(viewer) = viewers.get(&id) else {
                                 continue;
                             };
-                            let view = View {
-                                language: viewer.language,
-                                color: false,
-                            };
-                            let text = if game.mission.scenario_world() {
-                                let snapshot = snapshot_cache.get_or_build(
-                                    game,
-                                    &slots,
-                                    walk.as_ref(),
-                                    last_reply.as_ref(),
-                                    viewer.language,
-                                );
-                                view.inspect_web(&game.mission, &snapshot.scene, Point { x, y })
-                            } else {
-                                view.inspect(&game.mission, Point { x, y })
-                            };
+                            let text = snapshot_cache.inspect(
+                                game,
+                                &slots,
+                                walk.as_ref(),
+                                last_reply.as_ref(),
+                                viewer.language,
+                                Point { x, y },
+                            );
                             let reply = ServerMsg::Inspect { x, y, text: &text };
                             if !send_json(viewer, &reply) {
                                 remove_viewer(
@@ -1538,8 +1552,8 @@ fn serve_on_with_timeouts<'a>(
                                 }
                                 continue;
                             }
-                            let reply = client::apply(
-                                window::local_command(command, game, slots.selected.is_some()),
+                            let reply = window::apply(
+                                command,
                                 game,
                                 Desk {
                                     slots: &mut slots,

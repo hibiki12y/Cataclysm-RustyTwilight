@@ -3,10 +3,17 @@
 use crt_core::{Direction, Point};
 
 use crate::{
-    client::{keys, Button, Command},
+    client::{self, keys, Button, Command, Desk, Reply},
     controls::{direction_for_key, step_key, Mode, Session},
     view::scene::MapWindow,
 };
+
+/// Both room servers receive positions in the displayed window. Resolve
+/// them once, before the shared client interprets the action or records it.
+pub(super) fn apply<'a>(command: Command, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Reply {
+    let command = local_command(command, game, desk.slots.selected.is_some());
+    client::apply(command, game, desk)
+}
 
 pub(super) fn local_command(command: Command, game: &Session, in_slots: bool) -> Command {
     let Some(window) = MapWindow::for_mission(&game.mission) else {

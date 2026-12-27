@@ -383,6 +383,87 @@ fn start_lobby_with_idle_limit(
     (addr, shutdown, server)
 }
 
+/// A hosted player and spectator inspect the same map tile. Send real room
+/// messages to ensure the server converts the padded coordinates for clicks
+/// and lets the look cursor step outside the active area without taking a turn.
+#[test]
+fn lobby_uses_displayed_map_coordinates() {
+    use serde_json::json;
+
+    let dir = temp_dir("map-window");
+    let (addr, shutdown, server) = start_lobby(&dir, "", ServerTimeouts::default());
+    let (code, headers, _) = http_req(
+        addr,
+        "POST",
+        "/api/lobby/register",
+        None,
+        Some(r#"{"username":"lee","password":"test-password"}"#),
+    );
+    assert_eq!(code, 200);
+    let cookie = cookie_pair(&headers);
+    let (code, _, body) = http_req(
+        addr,
+        "POST",
+        "/api/lobby/play",
+        Some(&cookie),
+        Some(
+            r#"{"action":"new","draft":{"seed":"42","character":{"name":"Min","location":"sloc_shelter"}}}"#,
+        ),
+    );
+    assert_eq!(code, 200, "{body}");
+    let launch: Value = serde_json::from_str(&body).unwrap();
+    let path = format!(
+        "/ws/room/lee?role=player&save_id={}",
+        launch["save_id"].as_str().unwrap()
+    );
+    let mut player = WsClient::connect(addr, &path, Some(&cookie)).unwrap();
+    let welcome = player.recv_json();
+    let initial = &welcome["snapshot"];
+    let scene = &initial["scene"];
+    let at = &scene["player"]["at"];
+    let x = at["x"].as_u64().unwrap();
+    let y = at["y"].as_u64().unwrap();
+    let pad = scene["window"]["padding"].as_u64().unwrap();
+    assert!(pad > 0 && x > pad);
+    let mut watcher = WsClient::connect(addr, "/ws/room/lee?role=watch", None).unwrap();
+    assert_eq!(watcher.recv_json()["role"], "watch");
+    let inspect = |ws: &mut WsClient, x, y| {
+        ws.send_text(&json!({"type":"inspect","x":x,"y":y}).to_string());
+        let reply = ws.recv_json();
+        assert_eq!(reply["type"], "inspect");
+        assert_eq!(reply["x"], x);
+        assert_eq!(reply["y"], y);
+        reply["text"].as_str().unwrap().to_owned()
+    };
+    let ground = inspect(&mut player, x, y);
+    assert!(!ground.is_empty());
+    assert_eq!(inspect(&mut watcher, x, y), ground);
+    assert_ne!(inspect(&mut player, 0, 0), ground);
+    drop(watcher);
+    let mut send = |command: Value| {
+        player.send_text(&json!({"type":"command","command":command}).to_string());
+        let reply = player.recv_json();
+        assert_eq!(reply["reply"], "done");
+        assert_eq!(reply["snapshot"]["action"], initial["action"]);
+        assert_eq!(reply["snapshot"]["scene"]["player"]["at"], *at);
+        reply["snapshot"]["scene"]["focus"].clone()
+    };
+    assert_eq!(send(json!({"cmd":"panel","id":"look"})), *at);
+    let click = |x| json!({"cmd":"click","button":"primary","x":x,"y":y});
+    assert_eq!(send(click(x - 1)), json!({"x":x-1,"y":y}));
+    assert_eq!(send(click(pad)), json!({"x":pad,"y":y}));
+    assert_eq!(
+        send(json!({"cmd":"press","key":"left"})),
+        json!({"x":pad-1,"y":y})
+    );
+    assert_eq!(send(click(x)), *at);
+
+    shutdown.store(true, Ordering::Release);
+    drop(player);
+    server.join().unwrap();
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// Pause longer than the vacant-room limit, reload the player's tab, then
 /// leave. A spectator can still watch but cannot restart the idle timer.
 #[test]
