@@ -3180,3 +3180,41 @@ fn snapshot_messages_are_oldest_first_and_capped_at_40() {
     assert_eq!(snap.messages.last().unwrap().text, "msg-45");
     assert!(snap.messages.windows(2).all(|w| w[0].id < w[1].id));
 }
+
+/// Checks that `hud.carry` mirrors `world.load()` and `character_sheet` is
+/// omitted on map turns but populated with stats, encumbrance, speed, skills,
+/// and traits when `Mode::Character` is open.
+#[test]
+fn snapshot_exposes_carry_load_and_on_demand_character_sheet() {
+    use crate::{
+        client::status::Status,
+        controls::Mode,
+        view::{snapshot::Snapshot, Language},
+    };
+    let (_, _, mut game) = new_campaign();
+    let map_snap = Snapshot::new(&game, Status::default(), Language::Ko);
+    let carry = map_snap.hud.carry.expect("hud.carry present");
+    let expected = game.mission.world.load();
+    assert_eq!(carry.weight_mg, expected.weight_mg);
+    assert_eq!(carry.capacity_mg, expected.capacity_mg);
+    assert_eq!(carry.volume_ml, expected.volume_ml);
+    assert_eq!(carry.storage_ml, expected.storage_ml);
+    assert!(
+        map_snap.character_sheet.is_none(),
+        "character_sheet must stay None on map turns"
+    );
+
+    game.mode = Mode::Character;
+    let char_snap = Snapshot::new(&game, Status::default(), Language::Ko);
+    let sheet = char_snap
+        .character_sheet
+        .as_ref()
+        .expect("character_sheet present in Mode::Character");
+    assert!(!sheet.profession.is_empty());
+    assert!(!sheet.encumbrance.is_empty());
+    assert!(sheet.speed.current_speed > 0);
+    assert_eq!(sheet.stats.strength, char_snap.hud.stats.unwrap().strength);
+    let json = serde_json::to_value(&char_snap).unwrap();
+    assert!(json["character_sheet"]["stats"]["strength"].is_number());
+    assert!(json["hud"]["carry"]["capacity_mg"].is_number());
+}

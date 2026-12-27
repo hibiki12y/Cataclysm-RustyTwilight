@@ -4,7 +4,7 @@
 use crt_core::{
     overmap::{Landscape, Overmap, RegionCoord, RegionKind, Site, REGION_SIZE},
     vehicles::AutopilotMode,
-    BodyPart, Direction, Season, ThermalPart, MOVES_PER_TURN, PLAYER_MAX_HP,
+    BodyPart, Direction, Season, Side, ThermalPart, MOVES_PER_TURN, PLAYER_MAX_HP,
 };
 use serde::Serialize;
 
@@ -99,6 +99,9 @@ pub(crate) struct Snapshot {
     /// Recent colored message log entries, oldest-first, capped at `MAX_SNAPSHOT_MESSAGES`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub messages: Vec<LogEntry>,
+    /// Full BN 6-box character sheet, populated only when `mode == Mode::Character`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub character_sheet: Option<CharacterSheet>,
     /// Sound cues heard during `action`. A front end plays them only when
     /// `action` is strictly greater than the last action it played.
     pub heard: Heard,
@@ -185,7 +188,93 @@ pub(crate) struct Hud {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<PlaceInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carry: Option<CarryHud>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vehicle_hud: Option<VehicleHud>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct CarryHud {
+    pub weight_mg: u64,
+    pub capacity_mg: u64,
+    pub volume_ml: u64,
+    pub storage_ml: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct CharacterSheet {
+    pub name: String,
+    pub profession: String,
+    pub scenario: String,
+    pub location: String,
+    pub sex: String,
+    pub age: u8,
+    pub total_xp: u64,
+    pub stats: StatBlock,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub encumbrance: Vec<EncumbPart>,
+    pub speed: SpeedSheet,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub traits: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bionics: Vec<BionicRow>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<EffectRow>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<SkillRow>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub morale_causes: Vec<MoraleCauseRow>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct EncumbPart {
+    pub label: String,
+    pub encumb: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warmth_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warmth_tone: Option<Tone>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct SpeedSheet {
+    pub move_cost: u32,
+    pub current_speed: u32,
+    pub pain: u16,
+    pub morale: i16,
+    pub focus: u16,
+    pub effective_focus: u16,
+    pub speed_penalty: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct BionicRow {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub active: bool,
+    pub count: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct EffectRow {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<String>,
+    pub intensity: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct SkillRow {
+    pub name: String,
+    pub level: u8,
+    pub practice: u32,
+    pub required: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct MoraleCauseRow {
+    pub label: String,
+    pub points: i32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -634,6 +723,13 @@ impl Hud {
         let needs_status = build_needs_status(world, language);
         let env = build_env_info(game, now, exact, language);
         let place = Some(build_place_info(game, view, language));
+        let load = world.load();
+        let carry = Some(CarryHud {
+            weight_mg: load.weight_mg,
+            capacity_mg: load.capacity_mg,
+            volume_ml: load.volume_ml,
+            storage_ml: load.storage_ml,
+        });
         let vehicle_hud = build_vehicle_hud(world, language);
         let power = (world.bionic_capacity_j() > 0).then(|| Gauge {
             value: u32::try_from(world.bionic_power_j()).unwrap_or(u32::MAX),
@@ -700,6 +796,7 @@ impl Hud {
             needs_status,
             env,
             place,
+            carry,
             vehicle_hud,
         }
     }
@@ -1324,7 +1421,7 @@ fn build_overmap_mini(game: &Session, language: Language) -> Option<OvermapMini>
             let is_visited = coord.is_some_and(|c| visited.contains(&c));
             let charted = coord.is_some_and(|c| mission.map_shows(c));
             let is_neighbor = coord.is_some_and(|c| neighbor_coords.contains(&c));
-            let mapped = here || is_visited || charted;
+            let mapped = here || is_visited || charted || is_neighbor;
             let note = coord.and_then(|c| game.map_notes.get(c));
             let sighting = coord.and_then(|c| sightings.iter().find(|s| s.region == c));
             let (glyph, tone) = if here {
@@ -1358,7 +1455,7 @@ fn build_overmap_mini(game: &Session, language: Language) -> Option<OvermapMini>
                 .filter(|t| !t.is_empty())
                 .or_else(|| {
                     coord
-                        .filter(|_| mapped)
+                        .filter(|_| here || is_visited || charted)
                         .map(|c| match mission.kind_of(c) {
                             RegionKind::Valley => language.text("황혼 계곡", "Dusk Valley"),
                             RegionKind::City => language.text("도시", "City"),
@@ -1597,6 +1694,204 @@ fn build_guide_label(game: &Session, language: Language) -> Option<String> {
     None
 }
 
+fn build_character_sheet(game: &Session, view: &View, language: Language) -> Option<CharacterSheet> {
+    if game.mode != Mode::Character {
+        return None;
+    }
+    let mission = &game.mission;
+    let world = &mission.world;
+    let profile = mission.character()?;
+    let training = mission.training()?;
+    let controlled = world.controlled_companion();
+    let data = world.map().catalog();
+
+    let (name, profession, sex, traits_iter): (String, String, String, Vec<String>) =
+        if let Some(body) = &controlled {
+            (
+                body.name.clone(),
+                language.text("동료", "Companion").to_owned(),
+                language
+                    .text("동료 몸 조종 중", "Controlling companion")
+                    .to_owned(),
+                body.traits
+                    .iter()
+                    .map(|id| language.mutation_name(data, id).to_owned())
+                    .collect(),
+            )
+        } else {
+            let title_text = language
+                .lookup_inline(&profile.title, None, None)
+                .unwrap_or(&profile.title);
+            let prof_name = language.named(data, crt_core::Named::Profession, &profile.profession);
+            let prof_label = if profile.title == profile.profession || title_text.is_empty() {
+                prof_name.to_owned()
+            } else if prof_name != title_text && prof_name != profile.profession {
+                format!("{title_text} ({prof_name})")
+            } else {
+                title_text.to_owned()
+            };
+            let sex_label = if profile.female {
+                language.text("여성", "Female")
+            } else {
+                language.text("남성", "Male")
+            };
+            (
+                title_text.to_owned(),
+                prof_label,
+                sex_label.to_owned(),
+                profile
+                    .traits
+                    .iter()
+                    .map(|id| language.mutation_name(data, id).to_owned())
+                    .collect(),
+            )
+        };
+    let scenario = language
+        .named(data, crt_core::Named::Scenario, &profile.scenario)
+        .to_owned();
+    let location = language
+        .named(data, crt_core::Named::StartLocation, &profile.location)
+        .to_owned();
+    let stats = build_stats(game)?;
+
+    let thermal_parts = world.exposure().and_then(|e| e.parts.as_ref());
+    let part_thermal = |part: BodyPart| -> Option<(String, Tone)> {
+        let parts = thermal_parts?;
+        let idx = thermal_part_for(part) as usize;
+        let entry = parts.get(idx).copied()?;
+        thermal_status(entry, language).map(|t| (t.label, t.tone))
+    };
+    let mut encumbrance = Vec::with_capacity(9);
+    for (label, bp) in [
+        (language.body_part(BodyPart::Head), BodyPart::Head),
+        (language.body_part(BodyPart::Eyes), BodyPart::Eyes),
+        (language.body_part(BodyPart::Torso), BodyPart::Torso),
+        (language.body_part(BodyPart::ArmL), BodyPart::ArmL),
+        (language.body_part(BodyPart::ArmR), BodyPart::ArmR),
+    ] {
+        let thermal = part_thermal(bp);
+        encumbrance.push(EncumbPart {
+            label: label.to_owned(),
+            encumb: world.clothing_encumbrance(bp),
+            warmth_label: thermal.as_ref().map(|t| t.0.clone()),
+            warmth_tone: thermal.map(|t| t.1),
+        });
+    }
+    for (ko, en, side) in [
+        ("왼손", "L hand", Side::Left),
+        ("오른손", "R hand", Side::Right),
+    ] {
+        encumbrance.push(EncumbPart {
+            label: language.text(ko, en).to_owned(),
+            encumb: world.hand_encumbrance(side),
+            warmth_label: None,
+            warmth_tone: None,
+        });
+    }
+    for bp in [BodyPart::LegL, BodyPart::LegR] {
+        let thermal = part_thermal(bp);
+        encumbrance.push(EncumbPart {
+            label: language.body_part(bp).to_owned(),
+            encumb: world.clothing_encumbrance(bp),
+            warmth_label: thermal.as_ref().map(|t| t.0.clone()),
+            warmth_tone: thermal.map(|t| t.1),
+        });
+    }
+
+    let injuries = world.injuries();
+    let needs_opt = world.needs();
+    let exposure_opt = world.exposure();
+    let speed_penalty = injuries.map_or(0, crt_core::Injuries::speed_penalty)
+        + needs_opt.map_or(0, crt_core::Needs::speed_penalty)
+        + exposure_opt.map_or(0, crt_core::Exposure::speed_penalty);
+    let speed = SpeedSheet {
+        move_cost: world.movement_cost(MOVES_PER_TURN, false, world.is_running()),
+        current_speed: world.speed(),
+        pain: injuries.map_or(0, crt_core::Injuries::pain),
+        morale: i16::try_from(training.effective_morale()).unwrap_or_else(|_| {
+            if training.effective_morale() < 0 {
+                i16::MIN
+            } else {
+                i16::MAX
+            }
+        }),
+        focus: training.focus,
+        effective_focus: training.effective_focus(),
+        speed_penalty,
+    };
+
+    let bionics: Vec<BionicRow> = world
+        .installed_bionics()
+        .map(|(b, count)| BionicRow {
+            name: language.bionic_name(data, &b.id).to_owned(),
+            active: world.bionic_active(&b.id),
+            count,
+        })
+        .collect();
+
+    let effects: Vec<EffectRow> = world
+        .native_modifiers()
+        .map(|effect| EffectRow {
+            name: super::effects::name(language, effect.id, effect.intensity).to_owned(),
+            part: (effect.part != "num_bp")
+                .then(|| super::effects::part(language, effect.part).to_owned()),
+            intensity: effect.intensity,
+        })
+        .collect();
+
+    let skills: Vec<SkillRow> = training
+        .skills
+        .iter()
+        .map(|(id, level)| SkillRow {
+            name: language.skill(id).to_owned(),
+            level: *level,
+            practice: training.practice.get(id).copied().unwrap_or(0),
+            required: training.required(id),
+        })
+        .collect();
+
+    let morale_causes: Vec<MoraleCauseRow> = game
+        .mood_causes()
+        .into_iter()
+        .map(|source| {
+            let template = language.morale(&source.kind, data);
+            let label = if template.contains('%') {
+                let item_name = match &source.subject {
+                    crt_core::character::MoraleSubject::Item(id) => data
+                        .item_kind(id)
+                        .map_or(id.as_str(), |kind| view.item(mission, kind).1),
+                    _ => language.text("무언가", "something"),
+                };
+                crate::translate::format_printf(template, &[item_name])
+            } else {
+                template.to_owned()
+            };
+            MoraleCauseRow {
+                label,
+                points: source.points,
+            }
+        })
+        .collect();
+
+    Some(CharacterSheet {
+        name,
+        profession,
+        scenario,
+        location,
+        sex,
+        age: profile.age,
+        total_xp: training.experience,
+        stats,
+        encumbrance,
+        speed,
+        traits: traits_iter,
+        bionics,
+        effects,
+        skills,
+        morale_causes,
+    })
+}
+
 impl Snapshot {
     pub fn new(game: &Session, status: Status, language: Language) -> Self {
         let prepared = panels::PreparedPanel::new(game, language);
@@ -1632,6 +1927,7 @@ impl Snapshot {
         let overmap_mini = build_overmap_mini(game, language);
         let nearby = build_nearby(game, &view);
         let messages = build_messages(game, language);
+        let character_sheet = build_character_sheet(game, &view, language);
         Self {
             language,
             mode: game.mode,
@@ -1663,6 +1959,7 @@ impl Snapshot {
             overmap_mini,
             nearby,
             messages,
+            character_sheet,
             heard: heard_for(game),
         }
     }

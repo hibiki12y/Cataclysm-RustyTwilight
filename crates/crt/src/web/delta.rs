@@ -425,6 +425,8 @@ pub(super) struct WireSnapshot<'a> {
     nearby: &'a Vec<crate::view::snapshot::NearbyEntity>,
     #[serde(skip_serializing_if = "messages_is_empty")]
     messages: WireMessages<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    character_sheet: &'a Option<crate::view::snapshot::CharacterSheet>,
     heard: &'a Heard,
 }
 
@@ -473,6 +475,7 @@ impl<'a> WireSnapshot<'a> {
             overmap_mini,
             nearby,
             messages,
+            character_sheet,
             heard,
         } = snapshot;
         let (wire_hud, wire_screen, wire_overmap, wire_messages) = if redact_seed {
@@ -531,6 +534,7 @@ impl<'a> WireSnapshot<'a> {
             overmap_mini: wire_overmap,
             nearby,
             messages: wire_messages,
+            character_sheet,
             heard,
         }
     }
