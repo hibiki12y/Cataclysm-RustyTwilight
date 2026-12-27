@@ -6,7 +6,11 @@ pub use defense::ShieldNote;
 mod fuel;
 mod generators;
 use generators::Devices;
+mod monitor;
+mod neurology;
 mod senses;
+mod shotgun;
+mod stimulants;
 mod surgery;
 mod survival;
 mod timers;
@@ -25,6 +29,68 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use surgery::Operations;
 pub use surgery::{SurgeryPreview, SurgeryReport};
+
+/// A new character follows BN's slot option. Existing games and imports
+/// keep the per-part limit they used when validating their implants.
+#[derive(Clone, Copy, Eq, PartialEq)]
+struct ModuleRules {
+    surgical: bool,
+    scenario_start: bool,
+    unlimited_slots: bool,
+}
+
+impl ModuleRules {
+    fn starting(data: &Catalog) -> Self {
+        Self {
+            surgical: data.implant_rules(),
+            scenario_start: data.implant_rules(),
+            unlimited_slots: data.implant_rules()
+                && data.options().bool("CBM_SLOTS_ENABLED") != Some(true),
+        }
+    }
+
+    /// Keep the new character devices outside the released implant tables.
+    /// Those tables are part of the fingerprint of existing saves.
+    fn scenario_switch(self, b: &Bionic) -> bool {
+        neurology::scenario_switch(b, self.scenario_start)
+            || self.scenario_start
+                && b.flags.contains("BIONIC_TOGGLED")
+                && match b.id.as_str() {
+                    "bio_alarm" | "bio_electrosense" | "bio_reactoroverride" => b.time == 1,
+                    "bio_remote" => b.time == 24,
+                    "bio_shock" => b.trigger_j > 0,
+                    shotgun::ID => b.flags.contains("BIONIC_WEAPON") && b.fake_item.is_some(),
+                    stimulants::DOPAMINE => b.time > 1,
+                    _ => false,
+                }
+    }
+
+    fn weapon(self, b: &Bionic) -> bool {
+        b.implant_weapon() || b.id == shotgun::ID && self.scenario_switch(b)
+    }
+
+    fn scenario_module(self, b: &Bionic) -> bool {
+        self.scenario_switch(b)
+            || self.scenario_start
+                && matches!(
+                    b.id.as_str(),
+                    "bio_blood_anal"
+                        | "bio_carbon"
+                        | "bio_electrosense_voltmeter"
+                        | stimulants::PUMP
+                )
+    }
+
+    /// Switching a starting device on does not reserve its trigger cost.
+    /// Alarms, memory protection and shocks bill each event separately.
+    fn activation_required(self, b: &Bionic) -> u64 {
+        u64::from(if self.scenario_switch(b) {
+            b.activation_j
+        } else {
+            b.activation_j.max(b.trigger_j)
+        })
+    }
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -62,9 +128,40 @@ pub(super) struct Bionics {
     /// Optional `bio_ads` / `bio_time_freeze` combat implant state.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     defense: Option<defense::DefenseState>,
+    #[serde(default, skip_serializing_if = "shotgun::Shotgun::empty")]
+    shotgun: shotgun::Shotgun,
+}
+
+impl Catalog {
+    /// Check the same hardware, prerequisites and body slots as a new game.
+    /// Previewing a character must not install anything or advance the clock.
+    pub(crate) fn accepts_starting_implants(&self, ids: &[String]) -> bool {
+        let mut installed = BTreeMap::new();
+        for id in ids {
+            *installed.entry(id.clone()).or_insert(0u16) += 1;
+        }
+        Bionics::check_modules(
+            self,
+            &installed,
+            &BTreeSet::new(),
+            0,
+            ModuleRules::starting(self),
+            Some(Wave::CURRENT),
+            Bionic::passive_dialogue,
+        )
+        .is_ok()
+    }
 }
 
 impl Bionics {
+    fn module_rules(&self) -> ModuleRules {
+        ModuleRules {
+            surgical: self.surgery.is_some(),
+            scenario_start: self.surgery.as_ref().is_some_and(|ops| ops.scenario_start),
+            unlimited_slots: self.surgery.as_ref().is_some_and(|ops| ops.unlimited_slots),
+        }
+    }
+
     pub(super) fn filtered(&self) -> bool {
         self.filtered
     }
@@ -78,6 +175,7 @@ impl Bionics {
         next.filtered = false;
         next.sign = None;
         next.defense = None;
+        next.shotgun = Default::default();
         if let Some(devices) = &mut next.devices {
             *devices = Default::default();
         }
@@ -108,7 +206,7 @@ impl Bionics {
             self.rules == game.rules
                 && self.support == game.support
                 && self.devices.is_some() == game.devices.is_some()
-                && self.surgery.is_some() == game.surgery.is_some(),
+                && self.module_rules() == game.module_rules(),
             "changed implant rules in control state"
         );
         let mut copy = self.clone();
@@ -119,14 +217,20 @@ impl Bionics {
                 ensure!(
                     game.devices
                         .as_ref()
-                        .is_some_and(|start| devices.same_reserves(start)),
+                        .is_some_and(|start| devices.same_reserves(
+                            start,
+                            data,
+                            game.module_rules()
+                        )),
                     "unearned implant fuel in control state"
                 );
             }
         }
         if check_start {
             ensure!(
-                copy.installed == game.installed && copy.power <= game.power,
+                copy.installed == game.installed
+                    && copy.power <= game.power
+                    && copy.shotgun.load == game.shotgun.load,
                 "unearned implant or energy in control state"
             );
         }
@@ -148,12 +252,13 @@ impl Bionics {
         if let Some(def) = self.defense {
             def.validate(self.wave)?;
         }
+        self.shotgun.validate(data, self)?;
         (self.capacity, self.slots) = Self::check_modules(
             data,
             &self.installed,
             &self.active,
             self.power,
-            self.surgery.is_some(),
+            self.module_rules(),
             self.wave,
             |b| self.test_module(b) || self.social.contains(&b.id),
         )?;
@@ -167,7 +272,12 @@ impl Bionics {
         power: u64,
         wave: Option<Wave>,
     ) -> Result<u64> {
-        Ok(Self::check_modules(data, installed, active, power, true, wave, |_| false)?.0)
+        let rules = ModuleRules {
+            surgical: true,
+            scenario_start: false,
+            unlimited_slots: false,
+        };
+        Ok(Self::check_modules(data, installed, active, power, rules, wave, |_| false)?.0)
     }
 
     fn check_modules(
@@ -175,7 +285,7 @@ impl Bionics {
         installed: &BTreeMap<String, u16>,
         active: &BTreeSet<String>,
         power: u64,
-        surgical: bool,
+        rules: ModuleRules,
         wave: Option<Wave>,
         test_module: impl Fn(&Bionic) -> bool,
     ) -> Result<(u64, BTreeMap<String, u16>)> {
@@ -183,9 +293,22 @@ impl Bionics {
         let mut capacity = 0u64;
         for (id, &n) in installed {
             let b = data.bionic(id).context("unknown bionic")?;
+            if id == shotgun::ID {
+                ensure!(
+                    rules.scenario_switch(b) && shotgun::definition(data, b).is_some(),
+                    "unsupported shotgun arm"
+                );
+            }
             ensure!(
                 (test_module(b)
+                    || rules.scenario_module(b)
                     || senses::supported_in_wave(&b.id, wave)
+                    || (id == "bio_eye_optic"
+                        && wave.is_some_and(|w| w.reaches(gates::SM_SENSES)))
+                    || (id == "bio_lockpick" && wave.is_some_and(|w| w.reaches(gates::W_LOCKS)))
+                    || (id == "bio_sunglasses"
+                        && !b.flash.is_empty()
+                        && wave.is_some_and(|w| w.reaches(gates::COMBAT_FLASH_AND_GAS)))
                     || (id == "bio_ups"
                         && wave.is_some_and(|w| w.reaches(crate::world::gates::ITEMS_UPS)))
                     || weapons::supported_in_wave(&b.id, wave)
@@ -196,7 +319,7 @@ impl Bionics {
                         && wave.is_some_and(|w| w.reaches(gates::ROBOT_SOCIAL)))
                     || (id == "bio_fingerhack"
                         && wave.is_some_and(|w| w.reaches(crate::world::gates::W_HACKING)))
-                    || if surgical {
+                    || if rules.surgical {
                         // The parasite and fungal rules add capabilities
                         // without changing the old surgical catalog hash.
                         data.bionic_support(b, wave) || b.food_parasite_immune || b.taste_blocker()
@@ -221,7 +344,7 @@ impl Bionics {
                     .and_then(|t| used.checked_add(t))
                     .context("bionic slot overflow")?;
                 ensure!(
-                    *used <= data.bionic_slots(part),
+                    rules.unlimited_slots || *used <= data.bionic_slots(part),
                     "not enough bionic slots in {part}"
                 );
             }
@@ -231,7 +354,7 @@ impl Bionics {
             active
                 .iter()
                 .filter_map(|id| data.bionic(id))
-                .filter(|b| b.implant_weapon())
+                .filter(|b| rules.weapon(b))
                 .count()
                 <= 1,
             "multiple extended implant weapons"
@@ -240,6 +363,7 @@ impl Bionics {
             active.iter().all(|id| installed.contains_key(id)
                 && data.bionic(id).is_some_and(|b| (test_module(b)
                     && b.flags.contains("BIONIC_TOGGLED"))
+                    || rules.scenario_switch(b)
                     || senses::switch_in_wave(&b.id, wave)
                     || (id == "bio_ups"
                         && wave.is_some_and(|w| w.reaches(crate::world::gates::ITEMS_UPS)))
@@ -250,7 +374,7 @@ impl Bionics {
                     || (b.drone_cam_active
                         && b.flags.contains("BIONIC_TOGGLED")
                         && wave.is_some_and(|w| w.reaches(gates::ROBOT_SOCIAL)))
-                    || if surgical {
+                    || if rules.surgical {
                         data.surgical_switch(b)
                             || b.taste_blocker()
                             || data.added_bionic(b, wave) == Some(Kind::Switch)
@@ -272,7 +396,7 @@ impl Bionics {
         false
     }
     fn switchable(&self, b: &Bionic) -> bool {
-        if self.test_module(b) {
+        if self.test_module(b) || self.module_rules().scenario_switch(b) {
             return true;
         }
         if self.surgery.is_some() {
@@ -341,10 +465,6 @@ impl<'a> World<'a> {
         power_j: u64,
         intelligence: u8,
     ) -> Result<()> {
-        ensure!(
-            self.injuries.is_some() && self.stat_range().contains(&intelligence),
-            "surgery requires injuries and intelligence"
-        );
         self.init_bionics(
             installed,
             power_j,
@@ -382,6 +502,7 @@ impl<'a> World<'a> {
             sign: None,
             filtered: false,
             defense: None,
+            shotgun: Default::default(),
             installed: BTreeMap::new(),
             active: BTreeSet::new(),
             power: power_j,
@@ -466,6 +587,10 @@ impl<'a> World<'a> {
     pub fn bionic_capacity_j(&self) -> u64 {
         self.bionics.as_ref().map_or(0, |s| s.capacity)
     }
+    /// Whether an implant must fit the per-part slot limit in this game.
+    pub fn bionic_slots_limited(&self) -> bool {
+        !self.operations().is_some_and(|ops| ops.unlimited_slots)
+    }
     pub fn bionic_slots_used(&self, part: &str) -> u16 {
         self.bionics
             .as_ref()
@@ -498,7 +623,7 @@ impl<'a> World<'a> {
             .active
             .iter()
             .filter_map(|id| data.bionic(id))
-            .find(|b| b.implant_weapon())
+            .find(|b| state.module_rules().weapon(b))
             .and_then(|b| data.item_kind(b.fake_item.as_deref()?))
     }
     pub fn bionic_switchable(&self, b: &Bionic) -> bool {
@@ -540,12 +665,35 @@ impl<'a> World<'a> {
     }
 
     pub fn set_bionic(&mut self, id: &str, on: bool) -> Result<()> {
+        if id == "bio_remote" {
+            if on {
+                let vehicle = self.bionic_remote_target().context("no vehicle in range")?;
+                return self.start_bionic_remote(vehicle);
+            }
+            if let Some(vehicle) = self.implant_remote_vehicle() {
+                return self.stop_remote_control(vehicle);
+            }
+        }
+        self.switch_implant(id, on)
+    }
+
+    pub(in crate::world) fn switch_implant(&mut self, id: &str, on: bool) -> Result<()> {
         let b = self.map.catalog().bionic(id).context("unknown bionic")?;
         ensure!(
             self.hp > 0 && self.bionic_switchable(b) && self.has_bionic(id),
             "cannot switch this bionic"
         );
-        if on && b.implant_weapon() {
+        let weapon = self
+            .bionics
+            .as_ref()
+            .is_some_and(|s| s.module_rules().weapon(b));
+        if on && id == shotgun::ID {
+            ensure!(
+                self.ranged_enabled() && self.mech_weapon().is_none(),
+                "shotgun arm requires ranged combat and free hands"
+            );
+        }
+        if on && weapon {
             ensure!(
                 self.weapon().is_none()
                     && self.combat_enabled()
@@ -570,7 +718,7 @@ impl<'a> World<'a> {
         if on {
             ensure!(
                 !state.active.contains(id)
-                    && state.power >= u64::from(b.activation_j.max(b.trigger_j)),
+                    && state.power >= state.module_rules().activation_required(b),
                 "already active or insufficient power"
             );
             #[cfg(feature = "lua")]
@@ -578,8 +726,9 @@ impl<'a> World<'a> {
             let state = self.bionics.as_mut().expect("installed");
             state.power -= u64::from(b.activation_j);
             state.active.insert(id.into());
+            let scenario_switch = state.module_rules().scenario_switch(b);
             if let Some(d) = &mut state.devices {
-                d.switch(b, true);
+                d.switch(b, true, scenario_switch);
                 // BN runs the charge time before the first payment.
                 if state.wave.is_some_and(|w| w.reaches(gates::SM_IMPORT_BODY)) {
                     d.wait_charge_time(b);
@@ -593,7 +742,7 @@ impl<'a> World<'a> {
             let state = self.bionics.as_mut().expect("installed");
             state.active.remove(id);
             if let Some(d) = &mut state.devices {
-                d.switch(b, false);
+                d.switch(b, false, false);
             }
         }
         if !on && id == defense::SHIELD {
@@ -602,12 +751,32 @@ impl<'a> World<'a> {
         if !on && id == "bio_cqb" {
             self.drop_cqb_style();
         }
-        if b.implant_weapon() {
+        if !on && id == shotgun::ID {
+            self.retract_shotgun();
+        }
+        if weapon {
             self.clear_weapon_attack();
         }
         self.invalidate_visibility();
         self.observe();
         Ok(())
+    }
+
+    /// A vehicle can lose power, go out of range or disappear during the
+    /// same turn on which the controller runs out of stored energy.
+    pub(in crate::world) fn settle_implant_remote(&mut self) {
+        let link = self.implant_remote_vehicle();
+        if self.bionic_active("bio_remote") && link.is_some_and(|id| self.remote_link_operable(id))
+        {
+            return;
+        }
+        if let Some(state) = &mut self.bionics {
+            state.active.remove("bio_remote");
+        }
+        if let Some(id) = link {
+            self.stop_remote_control(id)
+                .expect("existing remote vehicle");
+        }
     }
 
     /// Consume a matching carried CBM only after an uninterrupted procedure.
@@ -831,6 +1000,8 @@ impl<'a> World<'a> {
         if let Some(sign) = saved.sign {
             ensure!(
                 saved.support.is_some()
+                    && (sign.kind != SignKind::MotionAlarm
+                        || initial.module_rules().scenario_start)
                     && sign.second > 0
                     && sign.second <= self.elapsed_moves / u64::from(MOVES_PER_TURN),
                 "invalid implant sign"
@@ -839,6 +1010,11 @@ impl<'a> World<'a> {
         ensure!(
             initial.devices.is_some() == saved.devices.is_some(),
             "changed implant capabilities"
+        );
+        ensure!(
+            (self.ranged_enabled() || !saved.active.contains(shotgun::ID) && saved.shotgun.empty())
+                && (self.burst_fire_enabled() || saved.shotgun.mode.is_none()),
+            "shotgun arm exceeds enabled ranged rules"
         );
         if let Some(d) = &saved.devices {
             // The wave is not saved. It comes from the game.
@@ -850,7 +1026,11 @@ impl<'a> World<'a> {
                     initial
                         .devices
                         .as_ref()
-                        .is_some_and(|start| d.same_reserves(start)),
+                        .is_some_and(|start| d.same_reserves(
+                            start,
+                            self.map.catalog(),
+                            initial.module_rules()
+                        )),
                     "unearned implant fuel"
                 );
             }
@@ -870,7 +1050,9 @@ impl<'a> World<'a> {
         }
         if self.elapsed_moves == 0 {
             ensure!(
-                saved.installed == initial.installed && saved.power <= initial.power,
+                saved.installed == initial.installed
+                    && saved.power <= initial.power
+                    && saved.shotgun.load == initial.shotgun.load,
                 "unearned initial implant or energy"
             );
         }

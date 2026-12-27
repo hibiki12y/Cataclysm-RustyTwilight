@@ -13,9 +13,13 @@ newer. Install SDL2, SDL2_image, SDL2_ttf and SDL2_mixer development packages fo
 ```sh
 cargo build --locked --release --bin crt
 cargo run --locked --release -- --campaign --lang en --save twilight.json
-cargo run --locked --release -- --web --campaign --lang en
+cargo run --locked --release -- --web --lang en --save crt-save.json
 cargo run --locked --release --features graphics -- --graphics --lang en
 ```
+
+Run `just web --lang en --save crt-save.json` to open the character creator. Press **U** to select a
+scenario and profession. Use the same command and press **L** to resume. Explicit start options
+such as `--campaign` and `--load` skip the creator.
 
 The web client defaults to `127.0.0.1:8080`. Keep the service on loopback. See
 [the gateway guide](../docker/gateway/README.md) for isolated TLS tests. For anonymous
@@ -56,6 +60,7 @@ export CRT_PLAYWRIGHT_DIR="$PWD/crates/scripts/ci/node_modules/playwright"
 export CRT_CHROME_BIN="$(command -v google-chrome)"
 playwright install firefox webkit
 cargo build --release --locked --bin crt
+node crates/scripts/check-web-creation.mjs "${CARGO_TARGET_DIR:-target}/release/crt"
 node crates/scripts/check-web-guests.mjs "${CARGO_TARGET_DIR:-target}/release/crt"
 ```
 

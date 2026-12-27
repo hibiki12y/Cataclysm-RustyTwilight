@@ -43,7 +43,8 @@ impl LevelCoord {
         }
         Self::travel_zone(id)
     }
-    pub(crate) fn travel_zone(id: &str) -> Option<Self> {
+    /// Resolve a travel destination, including separate scenario cellars and lab floors.
+    pub fn travel_zone(id: &str) -> Option<Self> {
         if let Some(depth) = SiteStairs::lab_depth(id) {
             Some(Self {
                 region: RegionCoord::VALLEY,
@@ -360,6 +361,10 @@ impl Frontier {
         ensure!(
             coord.z != 0 && (-10..=10).contains(&coord.z),
             "expected a non-surface floor"
+        );
+        ensure!(
+            self.allows_region(coord.region),
+            "outside the starting overmap"
         );
         if let Some(tunnel) = self.tunnel(coord) {
             let (world, seed) = self.tunnel_map(data, coord, tunnel)?;

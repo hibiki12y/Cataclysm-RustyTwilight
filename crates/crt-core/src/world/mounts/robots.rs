@@ -82,6 +82,13 @@ pub struct RobotCard {
 
 impl Monster<'_> {
     fn native_allegiance(&self) -> Allegiance {
+        if self.starting_pet {
+            return Allegiance {
+                friendly: true,
+                pet: Some(1),
+                paid_until: None,
+            };
+        }
         if let Some(origin) = self.offspring {
             return Allegiance {
                 friendly: origin.friendly(),

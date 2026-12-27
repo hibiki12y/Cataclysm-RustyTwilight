@@ -61,6 +61,9 @@ impl Frontier {
         coord: RegionCoord,
         targets: &[TerrainTarget],
     ) -> bool {
+        if !self.allows_region(coord) {
+            return self.is_rock_border(coord) && any_target(targets, super::ROCK_BORDER);
+        }
         let kind = self.kind(coord);
         if kind == RegionKind::Valley {
             return false;
@@ -145,6 +148,43 @@ mod tests {
             Catalog::load_with_start_maps(&root).unwrap()
         });
         (catalog, maps)
+    }
+
+    /// Use the installed rock map to check that the wall can be charted
+    /// but has no road, entry tile, map extra or wildlife placement.
+    #[test]
+    fn bordered_map_shows_solid_rock_instead_of_a_road() {
+        let (catalog, maps) = data();
+        let legacy = Frontier::new(42)
+            .with_wave(Some(crate::Wave::CURRENT))
+            .with_frontier_spawns(true);
+        let plan = legacy.with_bordered(true);
+        let wall = RegionCoord::new(89, 0);
+        let rock = [target("rock_border", OterMatch::Exact)];
+        let road = [target("road", OterMatch::Exact)];
+        assert!(legacy.shows(catalog, maps, wall, &road));
+        assert!(plan.shows(catalog, maps, wall, &rock));
+        assert!(!plan.shows(catalog, maps, wall, &road));
+        assert!(!plan.shows(catalog, maps, RegionCoord::new(90, 0), &rock));
+        let last = RegionCoord::new(88, 0);
+        let approach = plan.generate(catalog, maps, last).unwrap();
+        let street = &approach.generated.map;
+        assert!(plan.exit(last, street, crate::Direction::West).is_some());
+        assert!(plan.exit(last, street, crate::Direction::East).is_none());
+        let region = plan.generate(catalog, maps, wall).unwrap();
+        assert_eq!(region.map_id, "rock_border");
+        assert!(region.extra.is_none());
+        assert!(region.generated.spawns.is_empty());
+        let map = &region.generated.map;
+        assert_eq!((map.width(), map.height()), (24, 24));
+        for y in 0..24 {
+            for x in 0..24 {
+                assert_eq!(map.at(crate::Point { x, y }).unwrap().terrain.id, "t_rock");
+            }
+        }
+        for dir in SIDES {
+            assert!(plan.entry(wall, map, dir).is_none());
+        }
     }
 
     /// What: parallel `shows_batch_with_options` returns the exact same ordered

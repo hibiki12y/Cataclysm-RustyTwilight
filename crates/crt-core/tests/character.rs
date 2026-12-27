@@ -75,6 +75,36 @@ fn real_character_catalog_and_scenario_filters() {
     );
 }
 
+/// BN's stable cost sort keeps the first declared job when costs tie. Check
+/// the default for restricted starts and the generic job's special priority.
+#[test]
+fn scenario_defaults_follow_bn_profession_order() {
+    let (_, catalog) = checkout();
+    assert_eq!(
+        catalog.scenarios_in_order().count(),
+        catalog.scenarios.len()
+    );
+    assert_eq!(
+        catalog.professions_in_order().count(),
+        catalog.professions.len()
+    );
+    for (scenario, expected) in [
+        ("Mine_bottom", "security"),
+        ("lab_cargo_staff_1", "security"),
+        ("lab_staff", "security"),
+        ("lakesurface", "lagoon_creature"),
+        ("last_flight", "heli_pilot_scenario"),
+        ("evacuee", "unemployed"),
+    ] {
+        let default = catalog
+            .professions_in_order()
+            .filter(|job| catalog.permits(scenario, &job.id))
+            .min_by_key(|job| (job.id != "unemployed", job.points))
+            .unwrap();
+        assert_eq!(default.id, expected, "{scenario}");
+    }
+}
+
 /// Pick a female survivor with two traits, then replay the same seed. Ensure
 /// the original gendered list, explicit charges and bonus items all survive.
 #[test]
@@ -222,6 +252,143 @@ fn points_and_purchased_skills_use_separate_pools() {
     assert!(start(over.clone()).is_err());
     over.freeform = true;
     assert_eq!(start(over).unwrap().points.stats, -2);
+}
+
+/// Profession bonuses count toward the trained maximum. Buy the last
+/// possible rank, then reject further spending, including a forged first
+/// purchase on an athlete's already maxed swimming skill.
+#[test]
+fn scenario_skills_match_training_and_refuse_wasted_points() {
+    let mut build = options("evacuee", "blackbelt");
+    build.freeform = true;
+    build.map_start = true;
+    let initial = start(build.clone()).unwrap();
+    assert_eq!(initial.skills["unarmed"], 9);
+    build.skills.insert("unarmed".into(), 2);
+    let ready = start(build.clone()).unwrap();
+    assert_eq!(initial.points.skills - ready.points.skills, 1);
+    assert_eq!(ready.skills["unarmed"], 10);
+    assert_eq!(
+        crt_core::character::Training::new(&ready, 42).skills,
+        ready.skills
+    );
+    build.skills.insert("unarmed".into(), 3);
+    assert!(start(build.clone()).is_err());
+    build.map_start = false;
+    assert_eq!(start(build.clone()).unwrap().skills["unarmed"], 12);
+    build.map_start = true;
+    build.profession = "worlds_greatest".into();
+    build.skills.clear();
+    assert_eq!(start(build.clone()).unwrap().skills["swimming"], 10);
+    build.skills.insert("swimming".into(), 2);
+    assert!(start(build).is_err());
+}
+
+/// A draft may temporarily overspend. The final character must use the
+/// selected pool rule and receive the same seeded outfit as the preview.
+#[test]
+fn drafts_balance_before_launch_and_single_pool_can_buy_extra_stats() {
+    let (data, catalog) = checkout();
+    let mut build = CharacterOptions {
+        name: Some("서윤".into()),
+        stats: Attributes {
+            strength: 14,
+            dexterity: 10,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let preview = catalog.preview(data, &build, 42).unwrap();
+    assert_eq!(
+        preview.profile.points,
+        Points {
+            stats: -2,
+            traits: -2,
+            skills: 0
+        }
+    );
+    assert!(preview.check_budget(false).is_err());
+    assert!(start(build.clone())
+        .unwrap_err()
+        .to_string()
+        .contains("insufficient character points"));
+    build.single_pool = true;
+    let ready = start(build.clone()).unwrap();
+    assert_eq!(
+        ready.points,
+        Points {
+            stats: 0,
+            traits: 0,
+            skills: 0
+        }
+    );
+    assert_eq!(ready.items, preview.profile.items);
+    assert_eq!(ready.traits, preview.profile.traits);
+    build.freeform = true;
+    assert!(start(build)
+        .unwrap_err()
+        .to_string()
+        .contains("one point pool"));
+}
+
+/// Changing jobs should only drop incompatible choices. Keep the first
+/// conflicting selection and prove a forged launch cannot bypass validation.
+#[test]
+fn preview_traits_follow_scenario_and_job_without_mutating_the_catalog() {
+    let (data, catalog) = checkout();
+    let mut build = options("evacuee", "unemployed");
+    let initial = catalog.available_traits(data, &build);
+    assert!(initial.contains(&"CARRY_PERMIT"));
+    assert!(initial.contains(&"HYPEROPIC"));
+    assert!(!initial.contains(&"NIGHTVISION2"));
+    build.traits.push("MYOPIC".into());
+    assert!(!catalog
+        .available_traits(data, &build)
+        .contains(&"HYPEROPIC"));
+    build.profession = "student".into();
+    build
+        .traits
+        .extend(["HYPEROPIC".into(), "CARRY_PERMIT".into(), "MYOPIC".into()]);
+    assert!(start(build.clone()).is_err());
+    catalog.retain_compatible_traits(data, &mut build);
+    assert_eq!(build.traits, ["MYOPIC"]);
+    assert!(start(build)
+        .unwrap()
+        .items
+        .iter()
+        .any(|i| i.id == "glasses_eye"));
+    assert!(catalog
+        .available_traits(data, &options("lab_chal", "unemployed"))
+        .contains(&"NIGHTVISION2"));
+}
+
+/// Old saves omit browser-only choices. Round-trip the old shape unchanged
+/// and check that the new fields survive when explicitly supplied.
+#[test]
+fn named_survivors_leave_old_creation_records_unchanged() {
+    let legacy = json!({
+        "scenario":"evacuee", "profession":"unemployed", "female":false,
+        "age":null, "location":null, "traits":[], "skills":{}, "freeform":false,
+        "stats":{"strength":8, "intelligence":8, "perception":8, "dexterity":8}
+    });
+    let mut build: CharacterOptions = serde_json::from_value(legacy.clone()).unwrap();
+    assert_eq!(build, CharacterOptions::default());
+    assert_eq!(serde_json::to_value(&build).unwrap(), legacy);
+    build.name = Some("하늘".repeat(16));
+    build.map_start = true;
+    build.single_pool = true;
+    assert!(start(build.clone()).is_ok());
+    assert_eq!(
+        build,
+        serde_json::from_value(serde_json::to_value(&build).unwrap()).unwrap()
+    );
+    for invalid in ["", "  ", " Kim", "Kim\nLee", &"박".repeat(33)] {
+        build.name = Some(invalid.into());
+        assert!(start(build.clone())
+            .unwrap_err()
+            .to_string()
+            .contains("invalid survivor name"));
+    }
 }
 
 /// Prove forward references and blacklists with a tiny data set. Reject
@@ -590,4 +757,206 @@ fn all_scenario_locations_leave_a_route_out_of_the_valley() {
         }
         eprintln!("seed {seed}, {} alternate starts", fallback.len());
     }
+}
+
+/// BN only wields marked gear. Check an ordinary survivor and an armed
+/// profession with both outfits, including the physical ids after loading.
+#[test]
+fn scenario_outfits_keep_unmarked_weapons_in_inventory() {
+    for female in [false, true] {
+        for (job, held) in [("unemployed", None), ("lumberjack", Some("ax"))] {
+            let profile = start(CharacterOptions {
+                map_start: true,
+                female,
+                ..options("evacuee", job)
+            })
+            .unwrap();
+            let mut w = fresh();
+            let kit = w.equip_scenario_profile(&profile).unwrap();
+            assert_eq!(kit.wielded, held.map(|id| gear_id(&w, id)));
+            assert_eq!(w.weapon_instance(), kit.wielded);
+            if job == "unemployed" {
+                assert!(kit.carried.contains(&gear_id(&w, "pockknife")));
+                let underwear = if female { "panties" } else { "boxer_shorts" };
+                assert!(kit.worn.contains(&gear_id(&w, underwear)));
+            }
+            let mut restored = w.clone();
+            restored
+                .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+                .unwrap();
+            assert_eq!(bytes(&restored), bytes(&w));
+        }
+    }
+}
+
+/// When several objects are marked, no_auto_equip wins and the first
+/// eligible object stays in hand even if a stronger weapon follows it.
+#[test]
+fn scenario_wielding_honors_the_first_allowed_item() {
+    let mut profile = start(CharacterOptions {
+        map_start: true,
+        ..Default::default()
+    })
+    .unwrap();
+    profile.items = ["bat", "pockknife", "ax"]
+        .into_iter()
+        .map(|id| crt_core::character::StartingItem {
+            id: id.into(),
+            count: 1,
+            flags: ["auto_wield".to_owned()].into(),
+            ..Default::default()
+        })
+        .collect();
+    profile.items[0].flags.insert("no_auto_equip".into());
+    let mut w = fresh();
+    let kit = w.equip_scenario_profile(&profile).unwrap();
+    assert_eq!(kit.wielded, Some(gear_id(&w, "pockknife")));
+    assert_eq!(kit.ground, [gear_id(&w, "bat"), gear_id(&w, "ax")]);
+}
+
+/// A loaded but unmarked rifle cannot fit without a pack. Take it to the
+/// starting floor, drop it at the survivor's feet and reload its magazine.
+#[test]
+fn scenario_overflow_keeps_the_loaded_rifle_on_the_starting_floor() {
+    let mut profile = start(CharacterOptions {
+        map_start: true,
+        ..options("evacuee", "soldier")
+    })
+    .unwrap();
+    profile.items.retain(|item| item.id == "m4a1");
+    let mut w = fresh();
+    let overflow = w.equip_for_starting_floor(&profile).unwrap();
+    let rifle = gear_id(&w, "m4a1");
+    assert!(overflow.contains(&rifle));
+    assert_eq!(w.weapon_instance(), None);
+    assert_eq!(w.instance(rifle).unwrap().position, None);
+    w.unpack_starting_gear(&overflow).unwrap();
+    assert_eq!(w.instance(rifle).unwrap().position, Some(w.player()));
+    assert_eq!(w.ranged_weapon(rifle).unwrap().rounds, 30);
+    let mut restored = w.clone();
+    restored
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(bytes(&restored), bytes(&w));
+}
+
+/// The shower survivor starts with soap in hand. Give them a bag and a
+/// second bar to test stowing, wielding and rejection of a swapped save id.
+#[test]
+fn scenario_held_tool_permission_belongs_to_the_issued_copy() {
+    let mut profile = start(CharacterOptions {
+        map_start: true,
+        ..options("evacuee", "svictim")
+    })
+    .unwrap();
+    for id in ["mbag", "soap"] {
+        profile.items.push(crt_core::character::StartingItem {
+            id: id.into(),
+            count: 1,
+            ..Default::default()
+        });
+    }
+    let mut w = fresh();
+    let kit = w.equip_scenario_profile(&profile).unwrap();
+    let issued = kit.wielded.unwrap();
+    let soap = w.instance(issued).unwrap().kind;
+    assert_eq!(w.item_id(soap), "soap");
+    let spare = w
+        .instances()
+        .find(|it| it.id != issued && it.kind == soap)
+        .unwrap()
+        .id;
+    assert!(kit.carried.contains(&spare));
+    assert_eq!(w.gear_change(spare), Outcome::Blocked);
+    assert_eq!(
+        w.apply(Action::ToggleInstance(issued)),
+        Outcome::Stowed(soap)
+    );
+    assert_eq!(
+        w.apply(Action::ToggleInstance(issued)),
+        Outcome::Wielded(soap)
+    );
+    let mut restored = fresh();
+    restored.equip_scenario_profile(&profile).unwrap();
+    let mut forged = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    forged["inventory"]["weapon"] = json!(spare);
+    let error = restored
+        .restore_snapshot(&serde_json::from_value(forged).unwrap(), |_| unreachable!())
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("invalid wielded weapon"));
+    restored
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(bytes(&restored), bytes(&w));
+}
+
+/// Exercise both outfits of every selectable profession with the web
+/// combat rules. Check BN's outer item, all overflow and the saved loadout.
+#[test]
+#[ignore = "extended BN scenario equipment sweep"]
+fn all_scenario_outfits_match_bn_and_reload() {
+    let (data, catalog) = checkout();
+    let mut cases = 0;
+    for job in catalog.professions_in_order() {
+        let Some(scene) = catalog
+            .scenarios_in_order()
+            .find(|s| catalog.permits(&s.id, &job.id))
+        else {
+            continue;
+        };
+        for female in [false, true] {
+            let profile = start(CharacterOptions {
+                map_start: true,
+                freeform: true,
+                female,
+                ..options(&scene.id, &job.id)
+            })
+            .unwrap();
+            let mut w = fresh();
+            w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+            w.set_survivor(profile.survivor(data)).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_ranged().unwrap();
+            w.enable_monster_tactics().unwrap();
+            w.enable_advanced_tactics().unwrap();
+            w.enable_combat_effects().unwrap();
+            w.enable_weapon_attacks().unwrap();
+            w.enable_environment(profile.calendar(), 42).unwrap();
+            w.enable_thermoregulation().unwrap();
+            w.enable_senses(profile.calendar()).unwrap();
+            let kit = w.equip_scenario_profile(&profile).unwrap();
+            let expected = profile
+                .items
+                .iter()
+                .find(|i| i.flags.contains("auto_wield") && !i.flags.contains("no_auto_equip"))
+                .map(|i| i.container.as_deref().unwrap_or(&i.id));
+            assert_eq!(
+                w.weapon().map(|i| w.item_id(i)),
+                expected,
+                "{} {female}",
+                job.id
+            );
+            assert_eq!(w.weapon_instance(), kit.wielded);
+            assert_eq!(
+                w.instances().count(),
+                kit.worn.len()
+                    + kit.carried.len()
+                    + kit.ground.len()
+                    + usize::from(kit.wielded.is_some())
+            );
+            assert!(kit
+                .ground
+                .iter()
+                .all(|&id| w.instance(id).unwrap().position == Some(w.player())));
+            assert!(w.load().volume_ml <= w.load().storage_ml);
+            let mut restored = w.clone();
+            restored
+                .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+                .unwrap_or_else(|e| panic!("{} {female}: {e:#}", job.id));
+            assert_eq!(bytes(&restored), bytes(&w));
+            cases += 1;
+        }
+    }
+    assert_eq!(cases, 544);
 }

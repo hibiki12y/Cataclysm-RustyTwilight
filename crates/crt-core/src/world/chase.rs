@@ -48,13 +48,14 @@ impl World<'_> {
         let gunners = self.monster_guns_enabled()
             && self.zombies.iter().any(|m| !self.firearms(m).is_empty());
         let timed_deaths = self.death_spawns_enabled();
+        let alarm = self.bionic_active("bio_alarm");
         let mut expiry = self.next_friendship_expiry();
         while remaining != 0 {
             let start = end - u64::from(remaining);
             // A wall-clock deadline must not overtake a bleed or field
             // tick. Otherwise keep the usual movement decision interval.
             let deadline = expiry.is_some() || !self.active_explosives().is_empty();
-            let period = if gunners || timed_deaths && deadline {
+            let period = if gunners || alarm || timed_deaths && deadline {
                 MOVES_PER_TURN - (start % SCALE) as u32
             } else {
                 MOVES_PER_TURN
@@ -155,6 +156,9 @@ impl World<'_> {
             while index < self.zombies.len() {
                 let slot = self.zombies[index].spawn_index;
                 if self.ridden_slot() == Some(slot) {
+                    if alarm && new_turn {
+                        self.check_motion_alarm(slot, now / SCALE);
+                    }
                     // The rider spends the action. The mount still bleeds and takes field damage above.
                     index += 1;
                     continue;
@@ -182,6 +186,9 @@ impl World<'_> {
                 }
                 if speed == 0 && !self.zombies[index].spell_effects.is_empty() {
                     self.zombies[index].credit = 0;
+                    if alarm && new_turn {
+                        self.check_motion_alarm(slot, now / SCALE);
+                    }
                     index += 1;
                     continue;
                 }
@@ -233,6 +240,9 @@ impl World<'_> {
                             self.zombies[i].credit = 0;
                         }
                     }
+                }
+                if alarm && new_turn {
+                    self.check_motion_alarm(slot, now / SCALE);
                 }
                 if self
                     .zombies

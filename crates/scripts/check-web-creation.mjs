@@ -1,0 +1,877 @@
+// Exercise both HTTP entry points in a real browser. No user data or fixed
+// port is needed. Records from the first process must work in a second one.
+import assert from 'node:assert/strict';
+import {
+  cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmdirSync, rmSync, statSync, symlinkSync,
+  utimesSync, writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { waitFor, withBrowsers, withServer } from './web-browser.mjs';
+
+const manual = 'character.json';
+const automatic = 'autosave.json';
+const load = path => JSON.parse(readFileSync(path, 'utf8')).game;
+const noPresets = /캠페인[\s·]*표준|호드\s*[&+·/]?\s*NPC|황혼 계곡|Dusk Valley|Campaign.*Hordes/i;
+
+async function visit(context, url) {
+  const page = await context.newPage();
+  const errors = [];
+  const messages = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('websocket', socket => socket.on('framereceived', ({ payload }) => {
+    if (typeof payload !== 'string') return;
+    const message = JSON.parse(payload);
+    if (message.snapshot) messages.push(message);
+  }));
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  const ready = async (name, role = 'player') => {
+    await waitFor(() => messages.some(m => m.type === 'welcome' && m.role === role), 'welcome for ' + name);
+    // Playwright's Firefox WebSocket trace exposes raw UTF-8 bytes as
+    // Latin-1. Check the actual rendered name in every browser.
+    await page.locator('#btn-character').filter({ hasText: name }).waitFor();
+    await page.waitForFunction(() => document.querySelector('#status-banner')?.hidden &&
+      document.querySelector('#map-canvas')?.width > 0);
+    assert.doesNotMatch(await page.locator('body').innerText(), noPresets);
+    assert.deepEqual(errors, []);
+    return messages.at(-1).snapshot;
+  };
+  const turn = async () => {
+    const before = messages.at(-1).snapshot.action;
+    await page.keyboard.press('.');
+    await waitFor(() => messages.at(-1).snapshot.action > before, 'a committed turn');
+  };
+  const quit = async () => {
+    await page.locator('#hint-menu').click();
+    await page.locator('#menu-modal .bn-pause-key').filter({ hasText: /^q$/ }).click();
+    assert.deepEqual(errors, []);
+  };
+  return { page, ready, turn, quit, messages, errors };
+}
+
+async function opening(page, language) {
+  await page.locator('html[lang=' + language + '] [data-creation=custom]').waitFor();
+  assert.deepEqual(await page.locator('[data-creation]').evaluateAll(nodes => nodes.map(n => n.dataset.creation)),
+    ['custom', 'preset', 'random', 'default', 'instant']);
+  assert.doesNotMatch(await page.locator('body').innerText(), noPresets);
+}
+
+// A highlighted choice and the element that reacts to Enter must agree,
+// even if the last focused button was the language toggle.
+async function checkMenuFocus(page, lang) {
+  await page.locator('#lang-toggle').focus();
+  await page.keyboard.press('ArrowDown');
+  await page.locator('[data-creation=preset].is-selected:focus').waitFor();
+  await page.keyboard.press('Enter');
+  await page.locator('#character-creator[data-step=preset][open]').waitFor();
+  assert.equal(await page.locator('html').getAttribute('lang'), lang);
+  await page.keyboard.press('Escape');
+  await page.locator('[data-creation=preset]:focus').waitFor();
+  await page.keyboard.press('ArrowUp');
+  await page.locator('[data-creation=custom].is-selected:focus').waitFor();
+}
+
+async function translateFocused(page, selector, lang) {
+  await page.locator(selector + ':enabled').focus();
+  await page.keyboard.press('F2');
+  await page.locator('html[lang=' + lang + '] ' + selector + ':focus').waitFor();
+}
+
+// Check what will really be submitted after changing languages. A partially
+// typed number must neither become an automatic value nor start a new game.
+async function checkDraftFocus(page) {
+  await page.keyboard.press('u');
+  await page.locator('#cg-tab-scenario').click();
+  await page.locator('#cg-filter').fill('infected');
+  await page.keyboard.press('Enter');
+  await page.locator('[data-id=infected].is-picked .cg-pick:focus').waitFor();
+  await page.locator('#cg-tab-stats').click();
+  const plus = '[data-id=dexterity] [data-action=plus]';
+  await page.locator(plus).focus();
+  await page.keyboard.press('F2');
+  await page.locator('html[lang=ko] ' + plus + ':focus').waitFor();
+  await page.keyboard.press('+');
+  assert.equal(await page.locator('[data-id=dexterity] .cg-value').innerText(), '9');
+  assert.equal(await page.locator('[data-id=strength] .cg-value').innerText(), '8');
+  await page.locator('#cg-tab-overview').click();
+  await page.locator('#cg-age').fill('2e');
+  await page.keyboard.press('F2');
+  await page.locator('html[lang=en] #cg-age:focus').waitFor();
+  assert.equal(await page.inputValue('#cg-age'), '2e');
+  assert(await page.isDisabled('#cg-next'));
+  assert(await page.isDisabled('#cg-save-preset'));
+  // Changing gender discards the previous preview. The trait catalog must
+  // still work, and the preview's defaults must never overwrite raw edits.
+  await page.locator('#cg-name').fill('');
+  await page.locator('#cg-height').fill('14');
+  await page.locator('#cg-seed').fill('7x');
+  await page.locator('#cg-female').click();
+  await page.locator('#cg-tab-traits').click();
+  await page.locator('#cg-filter').fill('MYOPIC');
+  await page.locator('[data-id=MYOPIC] .cg-pick').click();
+  await page.locator('#cg-tab-overview').click();
+  await page.locator('.cg-page').filter({ hasText: /\d+ \/ \d+/ }).waitFor();
+  await page.keyboard.press('Enter');
+  for (const [id, expected] of [['name', ''], ['age', '2e'], ['height', '14'], ['seed', '7x']]) {
+    assert.equal(await page.inputValue('#cg-' + id), expected);
+  }
+  assert(await page.isDisabled('#cg-next'));
+  assert(await page.isDisabled('#cg-save-preset'));
+  await page.locator('#cg-name').fill('Robin');
+  await page.locator('#cg-seed').fill('42');
+  await page.locator('#cg-height').fill('175');
+  await page.locator('#cg-age').fill('');
+  await page.locator('#cg-next:enabled').waitFor();
+  // Paste through the browser. A native maxlength can silently turn these
+  // into a different survivor or a different, playable world.
+  for (const [field, invalid, valid] of [
+    ['#cg-name', '🌱'.repeat(33), 'Robin'],
+    ['#cg-seed', '100000000000000000000', ' 18446744073709551615 '],
+  ]) {
+    const input = page.locator(field);
+    await input.selectText();
+    await page.keyboard.insertText(invalid);
+    assert.equal(await input.inputValue(), invalid);
+    assert.equal(await input.getAttribute('aria-invalid'), 'true');
+    assert(await page.isDisabled('#cg-next'));
+    assert(await page.isDisabled('#cg-save-preset'));
+    await input.selectText();
+    await page.keyboard.insertText(valid);
+    await page.locator('#cg-next:enabled').waitFor();
+    assert.equal(await input.getAttribute('aria-invalid'), 'false');
+  }
+  // F2 must keep Enter on the pending control instead of the launch tab.
+  await translateFocused(page, '#cg-roll-name', 'ko');
+  assert.equal(await page.inputValue('#cg-seed'), '18446744073709551615');
+  await translateFocused(page, '#cg-roll-seed', 'en');
+  await translateFocused(page, '#cg-save-preset', 'ko');
+  await page.keyboard.press('Enter');
+  await page.locator('.cg-feedback').filter({ hasText: /프리셋을 저장/ }).waitFor();
+  await translateFocused(page, '#cg-next', 'en');
+  await page.locator('#cg-close').click();
+}
+
+async function signIn(page, register) {
+  if (register) await page.locator('#tab-register').click();
+  else if (!await page.locator('#input-username').isVisible()) await page.locator('[data-menu=account]').click();
+  await page.locator('#input-username').fill('playertest');
+  await page.locator('#input-password').fill('only-for-the-test');
+  if (!register) return page.locator('#btn-auth-submit').click();
+  // Send a second Enter while the registration request is still in flight.
+  // A held key must not submit the credentials twice.
+  const requests = [];
+  const count = request => {
+    if (request.url().endsWith('/api/lobby/register')) requests.push(request);
+  };
+  page.on('request', count);
+  await page.locator('#input-password').evaluate(field => {
+    for (let i = 0; i < 2; ++i) field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  });
+  await page.locator('#cg-next:enabled').waitFor();
+  page.off('request', count);
+  assert.equal(requests.length, 1);
+}
+
+async function sheet(page, text) {
+  await page.locator('#btn-character').click();
+  const current = page.locator('.char-sheet');
+  await current.waitFor();
+  for (const label of text) assert.match(await current.innerText(), label);
+  await page.keyboard.press('Escape');
+  await page.locator('#screen-modal').waitFor({ state: 'hidden' });
+}
+
+async function submitWithPoints(page) {
+  await page.locator('#cg-next:enabled').click();
+  await page.locator('.cg-feedback').filter({ hasText: /사용하지 않은 포인트/ }).waitFor();
+  await page.locator('#cg-next').click();
+}
+
+// A restored trait alone is insufficient. Its chosen school must survive the
+// new preview instead of falling back to the first martial art in the list.
+async function checkJudo(page) {
+  await page.locator('#cg-next:enabled').waitFor();
+  assert.equal(await page.inputValue('#cg-style-0'), 'style_judo');
+}
+
+function checkSavedTraining(character) {
+  assert.deepEqual([...character.traits].sort(), ['MARTIAL_ARTS', 'MYOPIC']);
+  assert.deepEqual(character.styles, { MARTIAL_ARTS: 'style_judo' });
+}
+
+async function lobby(browser, dir) {
+  const args = ['--lobby', '127.0.0.1:0', '--lobby-dir', dir, '--lang', 'ko'];
+  const saves = join(dir, 'saves', 'playertest');
+  const files = () => readdirSync(saves).filter(id => /^[0-9a-f]{16}$/.test(id));
+  let first;
+  await withServer(browser, dir, args, async ({ context, origin, stop }) => {
+    const { page, ready, turn, quit, messages } = await visit(context, origin);
+    await opening(page, 'ko');
+    await checkMenuFocus(page, 'ko');
+    await page.keyboard.press('u');
+    await page.locator('#cg-tab-points[aria-current]').waitFor();
+    assert.equal(await page.locator('.cg-tab').count(), 8);
+    for (const key of ['2', 'ArrowDown', 'Enter', 'ArrowRight', '4', '+']) await page.keyboard.press(key);
+    assert.equal(await page.locator('[data-id=strength] .cg-value').innerText(), '9');
+    await page.keyboard.press('1');
+    await page.locator('#cg-tab-points[aria-current]').waitFor();
+    await page.keyboard.press('2');
+    await page.keyboard.press('/');
+    await page.fill('#cg-filter', '검색어');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.inputValue('#cg-filter'), '');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('3');
+    await page.locator('#cg-tab-profession[aria-current]').waitFor();
+    await page.keyboard.press('2');
+    await page.keyboard.press('s');
+    assert.match(await page.locator('#cg-sort').innerText(), /이름순/);
+    await page.locator('#cg-sort').click();
+    assert.match(await page.locator('#cg-sort').innerText(), /포인트순/);
+    await page.locator('[data-id=medieval] .cg-pick').click();
+    assert.equal(await page.locator('#cg-tab-bionics').count(), 0);
+    assert.equal(await page.locator('.cg-tab').count(), 7);
+    await page.locator('[data-id=infected] .cg-pick').click();
+    assert.match(await page.locator('.cg-right').innerText(), /감염/);
+    assert.equal(await page.locator('#cg-tab-bionics').count(), 1);
+    const before = await page.inputValue('#cg-location');
+    await page.locator('#cg-roll-location').click();
+    assert.notEqual(await page.inputValue('#cg-location'), before);
+    await page.selectOption('#cg-location', 'sloc_school');
+    await page.keyboard.press('F2');
+    await page.locator('html[lang=en] #cg-tab-scenario[aria-current]').waitFor();
+    assert.equal(await page.inputValue('#cg-location'), 'sloc_school');
+    await page.keyboard.press('F2');
+    await page.locator('html[lang=ko] #cg-tab-scenario[aria-current]').waitFor();
+    await page.locator('[data-id=evacuee] .cg-pick').click();
+    assert.equal(await page.inputValue('#cg-location'), 'sloc_shelter');
+    await page.locator('#cg-tab-stats').click();
+    const strength = page.locator('[data-id=strength]');
+    for (let i = 0; i < 7; i++) await strength.locator('[data-action=plus]').click();
+    await page.locator('.cg-feedback.cg-bad').waitFor();
+    await page.locator('#cg-tab-overview').click();
+    assert(await page.isDisabled('#cg-next'));
+    assert(await page.isDisabled('#cg-save-preset'));
+    await page.locator('#cg-tab-stats').click();
+    for (let i = 0; i < 5; i++) await strength.locator('[data-action=minus]').click();
+    await page.locator('#cg-tab-traits').click();
+    await page.locator('#cg-filter').fill('근시');
+    await page.locator('[data-id=MYOPIC] .cg-pick').click();
+    await page.locator('#cg-filter').fill('무술 수련');
+    await page.locator('[data-id=MARTIAL_ARTS] .cg-pick').click();
+    assert.notEqual(await page.inputValue('#cg-style-0'), 'style_judo');
+    await page.selectOption('#cg-style-0', 'style_judo');
+    await page.locator('#cg-details .cg-copy').filter({ hasText: /유도는 잡기와 던지기/ }).waitFor();
+    const techniques = page.locator('#cg-details .cg-detail').filter({ hasText: '무술 기술' });
+    assert.deepEqual((await techniques.locator('span').last().innerText()).split(' · ').sort(),
+      ['업어치기', '받아던지기', '무장 해제 던지기', '잡기 풀기', '던지기'].sort());
+    await page.locator('#cg-tab-bionics').click();
+    await page.locator('[data-id=bio_power_storage] .cg-pick').click();
+    await page.locator('#cg-details .cg-detail').filter({ hasText: '100 kJ / 100 kJ' }).waitFor();
+    await page.locator('#cg-tab-skills').click();
+    await page.locator('[data-id=survival] [data-action=plus]').click();
+    await page.locator('#cg-tab-overview').click();
+    await page.locator('#cg-seed').fill('42');
+    await page.locator('#cg-name').fill('서윤');
+    await page.locator('#cg-female').click();
+    await page.locator('#cg-age').fill('26');
+    await page.locator('#cg-height').fill('');
+    await page.keyboard.press('F2');
+    await page.locator('html[lang=en] #cg-height').waitFor();
+    assert.equal(await page.inputValue('#cg-height'), '');
+    assert(await page.isDisabled('#cg-next'));
+    await page.keyboard.press('F2');
+    await page.locator('html[lang=ko] #cg-height').waitFor();
+    await page.locator('#cg-height').fill('201');
+    assert(await page.isDisabled('#cg-next'));
+    await page.locator('#cg-height').fill('168');
+    await page.locator('#cg-save-preset:enabled').click();
+    await page.locator('#cg-name').fill('예비');
+    await page.locator('#cg-save-preset:enabled').click();
+    await page.locator('#cg-close').click();
+    await page.locator('[data-creation=preset]').click();
+    const presets = '#character-creator[data-step=preset] .cg-row';
+    const remove = presets + ':first-child .cg-link';
+    await translateFocused(page, remove, 'en');
+    await translateFocused(page, remove, 'ko');
+    // Moving to another preset cancels deletion. Enter must load the
+    // highlighted survivor even after translating and wrapping the list.
+    await page.keyboard.press('Enter');
+    assert.match(await page.locator(remove).innerText(), /삭제 확인/);
+    await page.keyboard.press('ArrowDown');
+    const second = presets + ':last-child .cg-pick';
+    await page.locator(second + ':focus').filter({ hasText: '서윤' }).waitFor();
+    assert.equal(await page.locator(remove).innerText(), '삭제');
+    await page.keyboard.press('j');
+    await page.locator(presets + ':first-child .cg-pick:focus').filter({ hasText: '예비' }).waitFor();
+    await page.keyboard.press('k');
+    await page.locator(second + ':focus').waitFor();
+    await translateFocused(page, second, 'en');
+    await translateFocused(page, second, 'ko');
+    await page.keyboard.press('Enter');
+    await page.locator('#cg-name').waitFor();
+    assert.equal(await page.inputValue('#cg-name'), '서윤');
+    await checkJudo(page);
+    await page.locator('#cg-seed').fill('42');
+    await submitWithPoints(page);
+    await page.locator('#input-username:focus').waitFor();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await checkJudo(page);
+    assert.equal(await page.inputValue('#cg-name'), '서윤');
+    assert.equal(await page.inputValue('#cg-seed'), '42');
+    await submitWithPoints(page);
+    await signIn(page, true);
+    await checkJudo(page);
+    assert.equal(await page.inputValue('#cg-name'), '서윤');
+    assert.equal(await page.inputValue('#cg-age'), '26');
+    assert.equal(await page.inputValue('#cg-height'), '168');
+    assert.equal(await page.inputValue('#cg-seed'), '42');
+    // The cookie belongs to another account after a sign-in in a second tab.
+    // Neither player should get a checkpoint until this draft is confirmed.
+    const other = await context.request.post(origin + '/api/lobby/register', {
+      headers: { Origin: origin }, data: { username: 'othertest', password: 'second-test-account' },
+    });
+    assert.equal(other.status(), 200);
+    await submitWithPoints(page);
+    await page.locator('#auth-error').filter({ hasText: /계정이 바뀌었습니다/ }).waitFor();
+    // Let a real status refresh observe the second account. Its owner
+    // must neither see the first player's draft nor lose the sign-in form.
+    await page.locator('#user-pill').filter({ hasText: '@othertest' }).waitFor();
+    await page.waitForResponse(response => response.url() === origin + '/api/lobby/status' && response.ok());
+    await page.locator('#input-username').waitFor();
+    assert(await page.isHidden('#btn-return-draft'));
+    assert.equal(await page.locator('#cg-name').count(), 0);
+    assert.equal(await page.locator('#character-creator[open]').count(), 0);
+    assert(!existsSync(saves) || files().length === 0);
+    const otherSaves = join(dir, 'saves', 'othertest');
+    assert(!existsSync(otherSaves) || readdirSync(otherSaves).length === 0);
+    await signIn(page, false);
+    await checkJudo(page);
+    assert.equal(await page.inputValue('#cg-name'), '서윤');
+    assert.equal(await page.inputValue('#cg-seed'), '42');
+    await submitWithPoints(page);
+    const initial = await ready('서윤');
+    const firstPlay = page.url();
+    assert.equal(initial.hud.seed, 42);
+    assert.match(await page.locator('body').innerText(), /대피소/);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await sheet(page, [/서윤/, /근시/, /무술 수련/, /생존/, /168 cm/, /전력 저장소/]);
+    await turn();
+    await quit();
+    await page.waitForURL(origin + '/#load');
+    await page.locator('#saved-characters button:enabled').waitFor();
+    assert.equal(files().length, 1);
+    first = files()[0];
+    assert.equal(firstPlay, origin + '/play?room=playertest&role=player&save_id=' + first);
+    const path = join(saves, first, manual);
+    const bytes = readFileSync(path);
+    const saved = load(path);
+    assert.equal(saved.actions, '.');
+    assert.equal(saved.character.stats.strength, 10);
+    assert.equal(saved.character.skills.survival, 2);
+    checkSavedTraining(saved.character);
+    assert.equal(saved.character.female, true);
+    assert.equal(saved.character.height_cm, 168);
+    assert.deepEqual(saved.character.bionics, ['bio_power_storage']);
+    messages.length = 0;
+    await page.locator('[data-menu=play]').click();
+    await page.locator('[data-creation=preset]').click();
+    await page.locator('.cg-pick').filter({ hasText: '서윤' }).click();
+    await checkJudo(page);
+    await page.locator('#cg-close').click();
+    await page.locator('[data-creation=random]').click();
+    await page.locator('#cg-next:enabled').waitFor();
+    assert.equal(await page.inputValue('#cg-name') === '', false);
+    await page.locator('#cg-close').click();
+    await page.locator('[data-creation=custom]').click();
+    await page.locator('#cg-tab-overview').click();
+    await page.locator('#cg-name').fill('서윤');
+    await page.locator('#cg-seed').fill('43');
+    await submitWithPoints(page);
+    await ready('서윤');
+    // Reopening the first survivor's private link must not attach a tab to
+    // the namesake's room, even when the account cookie is unchanged.
+    const delayed = await visit(context, firstPlay);
+    await delayed.page.locator('.session-ended [role=alert]').waitFor();
+    assert.deepEqual(delayed.messages, []);
+    assert.deepEqual(delayed.errors, []);
+    await delayed.page.close();
+    assert.equal(new URL(page.url()).searchParams.get('save_id'), files().find(id => id !== first));
+    await quit();
+    await page.waitForURL(origin + '/#load');
+    await page.locator('#saved-characters button:enabled').nth(1).waitFor();
+    await stop();
+    assert.equal(files().length, 2);
+    assert(bytes.equals(readFileSync(path)), 'creating a namesake modified the first save');
+    assert.equal(load(join(saves, files().find(f => f !== first), automatic)).seed, 43);
+  });
+  await withServer(browser, dir, args, async ({ context, origin, stop }) => {
+    const { page, ready, turn, quit } = await visit(context, origin);
+    await opening(page, 'ko');
+    await signIn(page, false);
+    // Login renders the saved rows before the account refresh has finished.
+    // Wait for that refresh, then open Load without toggling an open menu shut.
+    await page.waitForFunction(() => !document.querySelector('#btn-auth-submit').disabled &&
+      document.querySelectorAll('#saved-characters button').length === 2);
+    await page.keyboard.press('l');
+    await page.locator('#resume-card').waitFor();
+    const ids = await page.evaluate(async () => (await (await fetch('/api/lobby/status')).json()).saves.map(s => s.save_id));
+    assert(ids.includes(first));
+    // A namesake must retain keyboard focus across F2, even off the first row.
+    const saved = id => '#saved-characters button[data-save-id="' + id + '"]';
+    await translateFocused(page, saved(ids[1]), 'en');
+    await translateFocused(page, saved(first), 'ko');
+    await page.keyboard.press('Enter');
+    const snapshot = await ready('서윤');
+    assert.equal(new URL(page.url()).searchParams.get('save_id'), first);
+    // The action sequence belongs to a connection. World time and the
+    // replay commands must carry across the process restart.
+    assert.equal(snapshot.hud.clock.second, 1);
+    assert.equal(snapshot.hud.seed, 42);
+    await sheet(page, [/서윤/, /근시/, /무술 수련/, /생존/, /168 cm/, /전력 저장소/]);
+    await turn();
+    await quit();
+    await page.waitForURL(origin + '/#load');
+    await stop();
+    const resumed = load(join(saves, first, automatic));
+    assert.equal(resumed.actions, '..');
+    checkSavedTraining(resumed.character);
+  });
+}
+
+// A profession can leave only one level of room for the usual two-level
+// purchase, or start at the cap without buying any training.
+async function checkProfessionSkillCaps(page) {
+  await page.keyboard.press('u');
+  await page.locator('[data-id=free] .cg-pick').click();
+  await page.locator('#cg-tab-profession').click();
+  await page.locator('[data-id=blackbelt] .cg-pick').click();
+  await page.locator('#cg-tab-skills').click();
+  const unarmed = page.locator('[data-id=unarmed]');
+  await unarmed.locator('.cg-pick').click();
+  assert.equal(await unarmed.locator('.cg-value').innerText(), '9');
+  assert.match(await page.locator('#cg-details').innerText(), /\+1 level · 1 pt/);
+  await unarmed.locator('[data-action=plus]').click();
+  assert.equal(await unarmed.locator('.cg-value').innerText(), '10');
+  assert(await unarmed.locator('[data-action=plus]').isDisabled());
+  await page.locator('#cg-tab-overview').click();
+  await page.locator('#cg-next:enabled').waitFor();
+  assert.match(await page.locator('#cg-details').innerText(), /Unarmed Combat 10\b/);
+
+  await page.locator('#cg-tab-profession').click();
+  await page.locator('[data-id=worlds_greatest] .cg-pick').click();
+  await page.locator('#cg-tab-skills').click();
+  const swimming = page.locator('[data-id=swimming]');
+  await swimming.locator('.cg-pick').click();
+  assert.equal(await swimming.locator('.cg-value').innerText(), '10');
+  assert(await swimming.locator('[data-action=plus]').isDisabled());
+  assert(await swimming.locator('[data-action=minus]').isDisabled());
+  await page.locator('#cg-tab-overview').click();
+  await page.locator('#cg-next:enabled').waitFor();
+  assert.match(await page.locator('#cg-details').innerText(), /Athletics 10\b/);
+  await page.locator('#cg-close').click();
+}
+
+async function confirmRoll(page) {
+  await page.locator('#cg-next:enabled').click();
+  const confirm = page.locator('#cg-next').filter({ hasText: 'Start anyway' });
+  if (await confirm.isVisible()) await confirm.click();
+}
+
+// A guest's roll survives registration. Only the player's confirmation in
+// the overview may create a save under the newly signed-in account.
+async function guestRoll(browser, dir) {
+  const args = ['--lobby', '127.0.0.1:0', '--lobby-dir', dir, '--lang', 'en'];
+  await withServer(browser, dir, args, async ({ context, origin }) => {
+    const { page, ready, quit } = await visit(context, origin);
+    await opening(page, 'en');
+    await page.evaluate(() => { Math.random = () => 0.42; });
+    const starts = [];
+    let preview;
+    page.on('request', request => {
+      if (request.url().startsWith(origin + '/api/creation/preview?')) preview = request.postDataJSON();
+      if (request.url() === origin + '/api/lobby/play') starts.push(request.postDataJSON());
+    });
+    await page.keyboard.press('o');
+    await page.locator('#input-username:focus').waitFor();
+    const roll = preview;
+    assert.equal(roll.character.scenario, 'alone');
+    assert.equal(roll.character.name, null);
+    await signIn(page, true);
+    assert.equal(await page.inputValue('#cg-seed'), roll.seed);
+    assert((await page.inputValue('#cg-name')).trim());
+    assert.equal(preview.character.profession, roll.character.profession);
+    assert.deepEqual(starts, []);
+    await page.fill('#cg-name', 'Morgan');
+    await confirmRoll(page);
+    await ready('Morgan');
+    assert.equal(starts.length, 1);
+    assert.equal(starts[0].expected_user, 'playertest');
+    assert.equal(starts[0].draft.character.scenario, roll.character.scenario);
+    assert.equal(starts[0].draft.seed, roll.seed);
+    const id = new URL(page.url()).searchParams.get('save_id');
+    assert.equal(load(join(dir, 'saves', 'playertest', id, automatic)).character.name, 'Morgan');
+    await quit();
+    await page.waitForURL(origin + '/#load');
+  });
+}
+
+// The same random draw opens an editable survivor with R, keeps the default
+// scenario with D, and goes straight to the rolled scenario with O.
+async function playNow(browser, dir) {
+  for (const [key, scenario] of [['d', 'evacuee'], ['o', 'alone']]) {
+    const save = join(dir, key + '.json');
+    const args = ['--web', '127.0.0.1:0', '--lang', 'en', '--seed', '42', '--save', save];
+    const auto = join(dir, automatic);
+    if (key === 'o') args.push('--autosave', auto);
+    await withServer(browser, dir, args, async ({ context, origin, stop }) => {
+      const { page, ready, quit } = await visit(context, origin);
+      await opening(page, 'en');
+      await page.evaluate(() => { Math.random = () => 0.42; });
+      const starts = [];
+      page.on('request', request => {
+        if (request.url() === origin + '/api/creation/start') starts.push(request.postDataJSON());
+      });
+      // Escape during a slow roll must cancel any later automatic launch.
+      let pending;
+      await page.route('**/api/creation/preview?*', route => { pending = route; }, { times: 1 });
+      await page.keyboard.press(key);
+      await waitFor(() => pending, 'delayed random preview');
+      await page.keyboard.press('Escape');
+      await page.locator('#character-creator').waitFor({ state: 'hidden' });
+      await pending.continue();
+      await page.keyboard.press('r');
+      await page.locator('#cg-next:enabled').waitFor();
+      assert(await page.locator('#cg-name').isEditable());
+      await page.locator('#cg-close').click();
+      assert.deepEqual(starts, []);
+      assert(!existsSync(save));
+
+      // Block the first automatic checkpoint with a real filesystem error.
+      // Retrying must submit exactly the survivor the player saw on failure.
+      if (key === 'o') mkdirSync(auto);
+      await page.keyboard.press(key);
+      await waitFor(() => starts.length > 0, 'Play Now launch');
+      const { character, seed } = starts[0];
+      assert.equal(character.scenario, scenario);
+      if (key === 'd') assert.equal(character.location, 'sloc_shelter');
+      assert.equal(seed, '42');
+      if (key === 'o') {
+        await page.locator('.cg-feedback.cg-bad').filter({ hasText: 'Could not save' }).waitFor();
+        assert(!existsSync(save));
+        assert.equal(await page.inputValue('#cg-name'), character.name);
+        assert.equal(await page.inputValue('#cg-seed'), seed);
+        rmdirSync(auto);
+        await confirmRoll(page);
+      }
+      await ready(character.name);
+      assert.equal(starts.length, key === 'o' ? 2 : 1);
+      assert.deepEqual(starts.at(-1), starts[0]);
+      const saved = load(key === 'o' ? auto : save);
+      assert.equal(saved.character.scenario, scenario);
+      assert.equal(saved.character.name, character.name);
+      await quit();
+      await stop(false);
+    });
+  }
+}
+
+async function solo(browser, dir) {
+  const save = join(dir, manual);
+  const auto = join(dir, automatic);
+  const args = ['--web', '127.0.0.1:0', '--save', save, '--autosave', auto, '--lang', 'en'];
+  // Leaving the pre-game screen must not silently create a default character.
+  await withServer(browser, dir, args, async ({ context, origin, stop }) => {
+    const { page } = await visit(context, origin);
+    await opening(page, 'en');
+    await checkMenuFocus(page, 'en');
+    await checkDraftFocus(page);
+    await checkProfessionSkillCaps(page);
+    await page.keyboard.press('r');
+    await page.locator('#cg-next:enabled').waitFor();
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.locator('#cg-reroll').focus();
+    await page.keyboard.press('Tab');
+    await page.locator('#cg-details:focus').waitFor();
+    await page.keyboard.press('End');
+    await page.waitForFunction(() => {
+      const pane = document.querySelector('.cg-body');
+      return pane.scrollTop > 0 && pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 1;
+    });
+    await page.keyboard.press('Home');
+    assert.equal(await page.locator('.cg-body').evaluate(el => el.scrollTop), 0);
+    await stop();
+  });
+  assert(!existsSync(save) && !existsSync(auto));
+  await withServer(browser, dir, [...args, '--seed', '42'], async ({ context, origin, stop }) => {
+    const watch = await visit(context, origin + '/?role=watch');
+    await watch.page.locator('#play-subhint').filter({ hasText: 'creating a character' }).waitFor();
+    assert.equal(await watch.page.locator('[data-creation]').count(), 0);
+    const { page, ready, turn, quit } = await visit(context, origin);
+    await opening(page, 'en');
+    for (const [from, seed, status] of [['https://example.invalid', '42', 403], [origin, '41', 400]]) {
+      const response = await context.request.post(origin + '/api/creation/start', {
+        headers: { Origin: from }, data: { seed, character: { name: 'Unexpected' } },
+      });
+      assert.equal(response.status(), status);
+    }
+    await page.keyboard.press('u');
+    await page.locator('#cg-tab-scenario').click();
+    await page.fill('#cg-filter', 'Last Flight');
+    await page.locator('[data-id=last_flight] .cg-pick').click();
+    await page.selectOption('#cg-location', 'sloc_field');
+    await page.locator('#cg-tab-profession').click();
+    assert.equal(await page.locator('[data-id=unemployed]').count(), 0);
+    await page.locator('[data-id=medic_pilot] .cg-pick').click();
+    await page.locator('#cg-tab-points').click();
+    await page.locator('[data-id=free] .cg-pick').click();
+    await page.locator('#cg-tab-overview').click();
+    await page.fill('#cg-name', 'Madison');
+    assert.equal(await page.inputValue('#cg-location'), 'sloc_field');
+    assert.equal(await page.inputValue('#cg-seed'), '42');
+    assert(!await page.isEditable('#cg-seed'));
+    await page.locator('#cg-next:enabled').waitFor();
+    assert.match(await page.locator('.cg-right').innerText(), /private airport/);
+    await page.locator('#cg-next').click();
+    const game = await ready('Madison');
+    assert.match(game.hud.place.label, /Field/);
+    assert.match(game.hud.survivor, /Medevac Pilot/);
+    const spectating = await watch.ready('Madison', 'watch');
+    assert.equal(spectating.hud.seed ?? null, null);
+    assert(await watch.page.locator('#btn-character').isDisabled());
+    await page.bringToFront();
+    await sheet(page, [/Madison/, /Driving/, /First Aid/i]);
+    await turn();
+    await quit();
+    await stop(false);
+  });
+  assert.equal(load(save).character.profession, 'medic_pilot');
+  assert.equal(load(save).character.location, 'sloc_field');
+  assert.equal(load(auto).character.name, 'Madison');
+  assert.equal(load(save).actions, '.');
+  await withServer(browser, dir, [...args, '--load', save], async ({ context, origin, stop }) => {
+    const { page, ready, turn, quit } = await visit(context, origin);
+    const loaded = await ready('Madison');
+    assert.equal(loaded.hud.seed, 42);
+    assert.equal(await page.locator('#creation-list').count(), 0);
+    await turn();
+    await quit();
+    await stop(false);
+    assert.equal(load(save).actions, '..');
+  });
+  // Without --load, cancelling a new game must leave both checkpoints
+  // untouched. Only the player can resume the previous world from the menu.
+  const checkpoints = [save, auto].map(path => [path, readFileSync(path)]);
+  await withServer(browser, dir, args, async ({ context, origin, stop }) => {
+    const watch = await visit(context, origin + '/?role=watch');
+    await watch.page.locator('#play-subhint').filter({ hasText: 'creating a character' }).waitFor();
+    assert.equal(await watch.page.locator('[data-creation=resume]').count(), 0);
+    const { page, ready, turn, quit } = await visit(context, origin);
+    const resume = page.locator('html[lang=en] [data-creation=resume]');
+    await resume.filter({ hasText: '[L]' }).waitFor();
+    // Continue is the sixth row. It must fit inside the frame on a small
+    // phone and stay visible when the player wraps to it in landscape.
+    await page.setViewportSize({ width: 320, height: 568 });
+    assert(await resume.evaluate(button => button.getBoundingClientRect().bottom <=
+      button.closest('.bn-popup').getBoundingClientRect().bottom));
+    await page.setViewportSize({ width: 568, height: 300 });
+    await page.keyboard.press('1');
+    await page.keyboard.press('ArrowUp');
+    await page.waitForFunction(() => {
+      const button = document.querySelector('[data-creation=resume]:focus');
+      const rect = button?.getBoundingClientRect();
+      return rect && rect.top >= 0 && rect.bottom <= innerHeight &&
+        button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+    });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    // Old clients cannot overwrite an existing save by posting a fresh
+    // draft. The menu never accepts a path from a browser, even on resume.
+    for (const data of [
+      { seed: '42', character: { name: 'Unexpected' } },
+      { action: 'resume', path: 'unrelated.json' },
+    ]) {
+      const response = await context.request.post(origin + '/api/creation/start', {
+        headers: { Origin: origin }, data,
+      });
+      assert.equal(response.status(), 409);
+      assert.equal((await response.json()).error, 'save_exists');
+    }
+    const starts = [];
+    page.on('request', request => {
+      if (request.method() === 'POST' && request.url() === origin + '/api/creation/start') {
+        starts.push(request.postDataJSON());
+      }
+    });
+    // Neither Play Now shortcut can replace an existing checkpoint.
+    for (const key of ['d', 'o']) {
+      await page.keyboard.press(key);
+      await page.locator('#cg-next:enabled').click();
+      await page.locator('.cg-feedback').filter({ hasText: /replace/i }).waitFor();
+      await page.locator('#cg-close').click();
+    }
+    await page.keyboard.press('u');
+    await page.locator('[data-id=free] .cg-pick').click();
+    await page.locator('#cg-tab-overview').click();
+    await page.fill('#cg-name', 'Taylor');
+    await page.locator('#cg-next:enabled').click();
+    const warning = page.locator('.cg-feedback').filter({ hasText: /replace/i });
+    await warning.waitFor();
+    await page.locator('#cg-back').filter({ hasText: 'Cancel' }).click();
+    await warning.waitFor({ state: 'hidden' });
+    await page.locator('#cg-tab-overview[aria-current]').waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('#character-creator').waitFor({ state: 'hidden' });
+    await resume.waitFor();
+    assert.deepEqual(starts, []);
+    for (const [path, bytes] of checkpoints) {
+      assert(bytes.equals(readFileSync(path)), 'cancelled replacement modified ' + path);
+    }
+    await page.keyboard.press('l');
+    const resumed = await ready('Madison');
+    assert.deepEqual(starts, [{ action: 'resume' }]);
+    assert.equal(resumed.hud.seed, 42);
+    assert.equal(resumed.hud.clock.second, 2);
+    assert.match(resumed.hud.survivor, /Medevac Pilot/);
+    assert.equal((await watch.ready('Madison', 'watch')).hud.seed ?? null, null);
+    await page.bringToFront();
+    await turn();
+    await quit();
+    await stop(false);
+    // Resuming from the newer autosave leaves manual slots alone on exit.
+    assert.equal(load(auto).actions, '...');
+  });
+  // Confirm replacement in the menu. The first checkpoint backs up the
+  // previous survivor before the first turn or a player disconnect.
+  const priorAuto = readFileSync(auto);
+  const priorManual = readFileSync(save);
+  let replacement;
+  await withServer(browser, dir, args, async ({ context, origin, stop }) => {
+    const { page, ready, quit } = await visit(context, origin);
+    await page.locator('[data-creation=resume]').waitFor();
+    await page.keyboard.press('u');
+    await page.locator('[data-id=free] .cg-pick').click();
+    await page.locator('#cg-tab-overview').click();
+    await page.fill('#cg-name', 'Taylor');
+    await page.fill('#cg-seed', '42');
+    await page.locator('#cg-next:enabled').click();
+    const request = page.waitForRequest(origin + '/api/creation/start');
+    await page.locator('#cg-next').filter({ hasText: 'Replace save' }).click();
+    replacement = (await request).postDataJSON();
+    await ready('Taylor');
+    assert.equal(load(auto).character.name, 'Taylor');
+    assert.equal(load(auto).actions, '');
+    assert(priorAuto.equals(readFileSync(auto + '.bak')));
+    assert(priorManual.equals(readFileSync(save)));
+    await quit();
+    await stop(false);
+    assert.equal(load(save).character.name, 'Taylor');
+    assert(priorManual.equals(readFileSync(save + '.bak')));
+  });
+  // Recreate the files left by an interruption before the first manual
+  // save. A second identical replacement must win the next resume even
+  // when manual saves win ties. Check the files before shutdown saves again.
+  const initial = readFileSync(auto);
+  writeFileSync(save, priorManual);
+  const tie = new Date('2025-01-01T00:00:00Z');
+  for (const path of [save, auto]) utimesSync(path, tie, tie);
+  const modified = path => statSync(path, { bigint: true }).mtimeNs;
+  assert.equal(modified(auto), modified(save));
+  await withServer(browser, dir, args, async ({ context, origin }) => {
+    const response = await context.request.post(origin + '/api/creation/start', {
+      headers: { Origin: origin }, data: replacement,
+    });
+    assert.equal(response.status(), 200);
+    assert(initial.equals(readFileSync(auto)));
+    assert(priorManual.equals(readFileSync(save)));
+    assert(priorAuto.equals(readFileSync(auto + '.bak')));
+    assert(modified(auto) > modified(save), 'identical replacement would resume the old survivor');
+  });
+}
+
+// Keep BN's core and the test mod together so the browser and the game
+// read the same options without changing the checkout's installed mods.
+async function modSettings(browser, dir) {
+  const data = join(dir, 'data', 'json');
+  const mods = join(dir, 'data', 'mods');
+  const pack = join(mods, 'creation_settings');
+  cpSync(new URL('../../data/json', import.meta.url), data, { recursive: true });
+  cpSync(new URL('../../data/mods/bn', import.meta.url), join(mods, 'bn'), { recursive: true });
+  mkdirSync(pack);
+  writeFileSync(join(pack, 'modinfo.json'), JSON.stringify([
+    { type: 'MOD_INFO', id: 'creation_settings', name: 'Creation settings', dependencies: ['bn'] },
+    { type: 'EXTERNAL_OPTION', name: 'CHARACTER_POINT_POOLS', stype: 'string', value: 'no_freeform' },
+    { type: 'EXTERNAL_OPTION', name: 'INITIAL_STAT_POINTS', stype: 'int', value: 3 },
+    { type: 'EXTERNAL_OPTION', name: 'INITIAL_TRAIT_POINTS', stype: 'int', value: 2 },
+    { type: 'EXTERNAL_OPTION', name: 'INITIAL_SKILL_POINTS', stype: 'int', value: 1 },
+    { type: 'EXTERNAL_OPTION', name: 'MAX_TRAIT_POINTS', stype: 'int', value: 4 },
+    { type: 'EXTERNAL_OPTION', name: 'CITY_SIZE', stype: 'int', value: 0 },
+    { type: 'EXTERNAL_OPTION', name: 'ENFORCE_PROFESSION_AGE_RANGE', stype: 'bool', value: false },
+  ]));
+  // The HTTP server locates web and tileset assets relative to data/json.
+  mkdirSync(join(dir, 'crates', 'crt'), { recursive: true });
+  symlinkSync(new URL('../crt/web', import.meta.url), join(dir, 'crates', 'crt', 'web'), 'junction');
+  symlinkSync(new URL('../../gfx', import.meta.url), join(dir, 'gfx'), 'junction');
+
+  const save = join(dir, manual);
+  // The largest supported seed must stay exact from the draft to the game.
+  const seed = '18446744073709551615';
+  const args = ['--web', '127.0.0.1:0', '--lang', 'ko', '--seed', seed, '--data-dir', data,
+    '--mods-dir', mods, '--mods', 'creation_settings', '--save', save, '--autosave', join(dir, automatic)];
+  await withServer(browser, dir, args, async ({ context, origin, stop }) => {
+    const { page, ready, turn, quit } = await visit(context, origin);
+    await opening(page, 'ko');
+    await page.keyboard.press('u');
+    await page.locator('#cg-tab-points[aria-current]').waitFor();
+    await page.locator('.cg-page').filter({ hasText: /\d+ \/ \d+/ }).waitFor();
+    const rows = page.locator('.cg-list .cg-row');
+    assert.deepEqual(await rows.evaluateAll(list => list.map(row => row.dataset.id)), ['multiple', 'single']);
+    // With no cities, Pond Scum and its cheapest profession cost two points.
+    const balances = page.locator('.cg-balance span:last-child');
+    assert.deepEqual(await balances.allTextContents(), ['3', '4', '4']);
+
+    await page.locator('#cg-tab-scenario').click();
+    assert.equal(await rows.count(), 15);
+    assert.equal(await page.locator('[data-id=evacuee]').count(), 0);
+    assert.equal(await page.locator('.cg-list .is-picked').getAttribute('data-id'), 'lakesurface');
+    await page.locator('[data-id=wilderness] .cg-pick').click();
+    await page.selectOption('#cg-location', 'sloc_field');
+    await page.locator('.cg-page').filter({ hasText: /2 \/ \d+/ }).waitFor();
+    assert.deepEqual(await balances.allTextContents(), ['3', '5', '6']);
+    await page.locator('#cg-tab-profession').click();
+    await page.locator('[data-id=student] .cg-pick').click();
+    for (const tab of ['traits', 'bionics']) {
+      await page.locator('#cg-tab-' + tab).click();
+      await page.locator('#cg-details').filter({ hasText: /0\s*\/\s*4\s*·\s*0\s*\/\s*4/ }).waitFor();
+    }
+    // A student normally has to be 14–18. The mod permits an adult.
+    await page.locator('#cg-tab-overview').click();
+    assert.equal(await page.inputValue('#cg-seed'), seed);
+    await page.fill('#cg-name', '박서호');
+    await page.fill('#cg-age', '30');
+    await submitWithPoints(page);
+    const started = await ready('박서호');
+    assert.equal(started.hud.seed, seed);
+    assert.equal(await page.locator('#hud-seed').textContent(), '시드 ' + seed);
+    await turn();
+    await quit();
+    await stop(false);
+    const saved = load(save);
+    assert.equal(saved.actions, '.');
+    assert.equal(saved.character.scenario, 'wilderness');
+    assert.equal(saved.character.profession, 'student');
+    assert.equal(saved.character.age, 30);
+  });
+}
+
+await withBrowsers(async (browser, name) => {
+  for (const test of [lobby, solo, playNow, guestRoll, modSettings]) {
+    const dir = mkdtempSync(join(tmpdir(), 'crt-creation-'));
+    try {
+      await test(browser, dir);
+      console.log('PASS', name, test.name, 'character creation, play and reload');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});

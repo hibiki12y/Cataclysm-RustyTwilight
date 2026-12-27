@@ -265,7 +265,7 @@ fn toggled(game: &Session, set: &[String], choice: String) -> Vec<String> {
 fn message(game: &Session, zone: &LootZone, ko: &str, en: &str) -> Message {
     let text = |language: Language, what| format!("{what}: {}", language.zone_title(game, zone));
     let (ko, en) = (text(Language::Ko, ko), text(Language::En, en));
-    Message::new(Tone::Good, &ko, &en)
+    Message::new(Tone::Good, &ko, &en).for_zone(zone.id())
 }
 
 fn report(game: &mut Session, id: u64, ko: &str, en: &str) -> Step {

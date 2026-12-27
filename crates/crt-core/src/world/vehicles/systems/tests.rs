@@ -63,7 +63,10 @@ pub(in crate::world::vehicles) const DRILL: System = System {
         let wheels = v
             .working(ride.data)
             .filter(|(_, d)| d.flags.contains("WHEEL"));
-        ensure!(wheels.count() > 0, "a drive without wheels");
+        ensure!(
+            wheels.count() > 0 || (v.is_remote() && v.has_drone_rotors(ride.data)),
+            "a drive without wheels or working drone rotors"
+        );
         note(v, |drill| drill.departures += 1);
         Ok(())
     },

@@ -31,7 +31,7 @@ import {
   TILESETS,
   utf8ByteLength,
   ZOOMS,
-} from './protocol.js?v=cbn3';
+} from './protocol.js?v=cg1';
 
 export const MAX_MODAL_DOM_ROWS = 512;
 export const MAX_LOG_DOM_ROWS = 200;
@@ -47,6 +47,13 @@ const BN_LIMB_ORDER = Object.freeze(['head', 'torso', 'arm_l', 'arm_r', 'leg_l',
  */
 function tr(lang, ko, en) {
   return isKorean(lang) ? ko : en;
+}
+
+// A tooltip alone leaves a symbol button's accessible name as "+", "?" or "≡".
+function labelControl(control, label) {
+  if (!control) return;
+  control.title = label;
+  control.setAttribute('aria-label', label);
 }
 
 /**
@@ -252,6 +259,20 @@ function sortLimbsHeadFirst(limbs) {
   });
 }
 
+// Wounds belong to body parts, independently of timed effects. Infection
+// can affect a limb that still has all its HP, even on the first turn.
+function limbConditions(limb, lang) {
+  const labels = [];
+  if (limb.bleeding) labels.push(tr(lang, '출혈', 'Bleeding') + ' ' + limb.bleeding);
+  if (limb.fractured) labels.push(tr(lang, '골절', 'Fractured'));
+  if (limb.bitten) labels.push(tr(lang, '물림', 'Bitten'));
+  if (limb.infected) labels.push(tr(lang, '감염', 'Infected'));
+  if (limb.hp < limb.max_hp && !labels.length) labels.push(tr(lang, '부상', 'Injured'));
+  if (limb.bandaged) labels.push(tr(lang, '붕대', 'Bandaged'));
+  if (limb.disinfected) labels.push(tr(lang, '소독', 'Disinfected'));
+  return labels;
+}
+
 function formatCarryPair(carry) {
   if (!carry) return null;
   const wCur = (Number(carry.weight_mg) || 0) / 1_000_000;
@@ -420,17 +441,43 @@ export function renderUtilityBar(els, state, handlers = {}) {
     els.appShell.dataset.sidebarStyle = sidebarStyle;
   }
 
+  els.viewportPane?.setAttribute('aria-label', tr(lang, '게임 화면', 'Game viewport'));
+  els.bnSidebar?.setAttribute('aria-label', tr(lang, '상태 사이드바', 'Status sidebar'));
+  const helpKey = canMutate && prefs?.keymap === 'crt' ? 'F1' : '?';
+  const helpLabel = tr(lang, '도움말', 'Help');
+  const help = helpLabel + ' (' + helpKey + ')';
+  const menu = tr(lang, '메뉴 (Esc)', 'Menu (Esc)');
   if (els.hintHelp) {
-    els.hintHelp.textContent = tr(lang, '? 도움말', '? Help');
+    els.hintHelp.textContent = helpKey + ' ' + helpLabel;
+    els.hintHelp.title = help;
     if (handlers.onOpenHelp) els.hintHelp.onclick = handlers.onOpenHelp;
   }
   if (els.hintLayout) {
     els.hintLayout.textContent = tr(lang, '} 레이아웃', '} Layout');
+    els.hintLayout.title = tr(lang, '사이드바 레이아웃 변경 (})', 'Cycle sidebar layout (})');
     if (handlers.onCycleSidebarStyle) els.hintLayout.onclick = handlers.onCycleSidebarStyle;
   }
   if (els.hintMenu) {
     els.hintMenu.textContent = tr(lang, 'Esc 메뉴', 'Esc Menu');
+    els.hintMenu.title = menu;
     if (handlers.onOpenMenu) els.hintMenu.onclick = handlers.onOpenMenu;
+  }
+
+  if (els.survivorRow) {
+    const survivor = snapshot?.hud?.survivor;
+    els.survivorRow.hidden = !survivor;
+    if (survivor) {
+      const blocked = !canMutate || snapshot.question || snapshot.lesson || snapshot.status?.slots?.selected != null;
+      els.btnCharacter.textContent = '@\u00a0' + survivor;
+      const shortcut = prefs?.keymap === 'crt' ? '%' : '@';
+      els.btnCharacter.title = tr(lang, '캐릭터 정보', 'Character sheet') + ' (' + shortcut + ')';
+      els.btnCharacter.disabled = Boolean(blocked || !['move', 'character'].includes(snapshot.mode));
+      els.btnCharacter.onclick = handlers.onCharacter;
+      els.btnActions.textContent = tr(lang, '행동', 'Actions');
+      els.btnActions.hidden = !canMutate;
+      els.btnActions.disabled = Boolean(blocked || snapshot.mode !== 'move');
+      els.btnActions.onclick = handlers.onActions;
+    }
   }
 
   if (els.roleBadge) {
@@ -466,32 +513,48 @@ export function renderUtilityBar(els, state, handlers = {}) {
 
   if (els.utilityToggle) {
     els.utilityToggle.setAttribute('aria-expanded', showStrip ? 'true' : 'false');
-    els.utilityToggle.title = tr(lang, '도구 모음 열기/닫기', 'Toggle toolbar');
+    labelControl(els.utilityToggle, tr(lang, '도구 모음 열기/닫기', 'Toggle toolbar'));
     if (handlers.onToggleUtilityBar) els.utilityToggle.onclick = handlers.onToggleUtilityBar;
   }
 
-  if (els.utilityStrip) els.utilityStrip.hidden = !showStrip;
+  if (els.utilityStrip) {
+    els.utilityStrip.hidden = !showStrip;
+    els.utilityStrip.setAttribute('aria-label', tr(lang, '도구 모음', 'Toolbar'));
+  }
   if (els.tilesetSelect) {
+    labelControl(els.tilesetSelect, tr(lang, '타일셋 (F6)', 'Tileset (F6)'));
     syncTilesetOptions(/** @type {HTMLSelectElement} */ (els.tilesetSelect), tilesets, prefs?.tileset);
   }
   if (els.langSelect) {
+    labelControl(els.langSelect, tr(lang, '언어 (F2)', 'Language (F2)'));
     syncLocaleOptions(/** @type {HTMLSelectElement} */ (els.langSelect), locales, lang);
   }
+  labelControl(els.zoomOut, tr(lang, '축소', 'Zoom out'));
+  labelControl(els.zoomIn, tr(lang, '확대', 'Zoom in'));
   if (els.zoomValue) els.zoomValue.textContent = `${ZOOMS[prefs?.zoom] ?? 48}px`;
   if (els.cameraToggle) {
+    els.cameraToggle.title = tr(lang, '카메라 추적 / 고정 (F5)', 'Toggle follow camera (F5)');
     els.cameraToggle.textContent = prefs?.fixed_camera
       ? tr(lang, '고정 (F5)', 'Fixed (F5)')
       : tr(lang, '추적 (F5)', 'Follow (F5)');
   }
-  if (els.cameraCenter) els.cameraCenter.textContent = tr(lang, '중앙', 'Center');
+  if (els.cameraCenter) {
+    els.cameraCenter.textContent = tr(lang, '중앙', 'Center');
+    els.cameraCenter.title = tr(lang, '카메라 중앙 정렬 (Home)', 'Center camera (Home)');
+  }
+  const volume = tr(lang, '효과음 음량', 'Sound volume');
+  if (els.volumeControl) els.volumeControl.title = volume;
+  els.volumeSlider?.setAttribute('aria-label', volume);
   if (els.volumeIcon) els.volumeIcon.textContent = (prefs?.volume ?? 0) > 0 ? '♪' : '✕';
   if (els.volumeSlider && /** @type {HTMLInputElement} */ (els.volumeSlider).value !== String(prefs?.volume ?? 50)) {
     /** @type {HTMLInputElement} */ (els.volumeSlider).value = String(prefs?.volume ?? 50);
   }
+  labelControl(els.btnStripHelp, help);
+  labelControl(els.btnStripMenu, menu);
   if (els.btnStripHelp && handlers.onOpenHelp) els.btnStripHelp.onclick = handlers.onOpenHelp;
   if (els.btnStripMenu && handlers.onOpenMenu) els.btnStripMenu.onclick = handlers.onOpenMenu;
   if (els.hudSeed) {
-    const seed = snapshot?.hud?.seed;
+    const seed = canMutate ? snapshot?.hud?.seed : null;
     els.hudSeed.textContent = seed != null ? `${tr(lang, '시드', 'SEED')} ${seed}` : '';
   }
 
@@ -515,6 +578,10 @@ export function renderUtilityBar(els, state, handlers = {}) {
     statusText = tr(lang, '타일셋 로딩 중…', 'Loading tileset…');
   } else if (refusedCode) {
     statusText = refusalText(refusedCode, lang);
+  } else if (snapshot.map && hud?.survivor && isDead(snapshot)) {
+    // On a phone the sidebar's objective is below the fold.
+    statusText = snapshot.screen?.objective?.find(span => span.text?.trim())?.text.trim()
+      || tr(lang, '사망했습니다.', 'You died.');
   } else if (snapshot.editing) {
     statusText = tr(lang, '입력 중 · Enter 완료 · Esc 취소', 'Editing · Enter submit · Esc cancel');
   } else if (noticeLine && hud?.reported) {
@@ -528,7 +595,7 @@ export function renderUtilityBar(els, state, handlers = {}) {
 
   if (els.noticeText) {
     els.noticeText.textContent = statusText;
-    els.noticeText.className = `notice-text${refusedCode || state.tilesetError ? ' is-refused' : ''}`;
+    els.noticeText.className = `notice-text${refusedCode || state.tilesetError || isDead(snapshot) ? ' is-refused' : ''}`;
   }
   if (els.routeBar) {
     if (hasRoute) {
@@ -621,19 +688,12 @@ export function renderSidebar(els, state, handlers = {}) {
                     : 'limb-label bn-fg-gray';
         row.appendChild(el('span', labelCls, `${shortLimbLabel(limb.id, limb.label, lang)}:`));
         row.appendChild(renderBnBar(hp, maxHp, 5, Boolean(limb.fractured)).node);
-        const tipParts = [`${limb.label ?? limb.id}: ${hp}/${maxHp}`];
-        if (limb.bleeding) tipParts.push(tr(lang, '출혈', 'Bleed'));
-        if (limb.fractured) tipParts.push(tr(lang, '골절', 'Fractured'));
-        if (limb.bitten) tipParts.push(tr(lang, '물림', 'Bitten'));
-        if (limb.infected) tipParts.push(tr(lang, '감염', 'Infected'));
-        if (limb.bandaged) tipParts.push(tr(lang, '붕대', 'Bandaged'));
-        if (limb.disinfected) tipParts.push(tr(lang, '소독', 'Disinfected'));
-        row.title = tipParts.join(' · ');
+        row.title = [`${limb.label ?? limb.id}: ${hp}/${maxHp}`, ...limbConditions(limb, lang)].join(' · ');
         els.bnLimbs.appendChild(row);
       }
     } else if (hud?.health) {
       const row = el('div', 'limb-row limb-fallback');
-      row.appendChild(el('span', 'limb-label bn-fg-gray', hud.vitals_only ? tr(lang, '급소:', 'HP:') : 'HP:'));
+      row.appendChild(el('span', 'limb-label bn-fg-gray', hud.vitals_only ? tr(lang, '생명력:', 'HP:') : 'HP:'));
       row.appendChild(renderBnBar(hud.health.value, hud.health.max, 5, false).node);
       row.appendChild(el('span', 'bn-fg-gray', `${hud.health.value}/${hud.health.max}`));
       els.bnLimbs.appendChild(row);
@@ -685,7 +745,7 @@ export function renderSidebar(els, state, handlers = {}) {
       els.bnStats.appendChild(
         kvCell(
           tr(lang, '안전:', 'Safe :'),
-          hud?.safe_mode ? (safeOn ? 'On' : 'Off') : '—',
+          hud?.safe_mode ? (safeOn ? tr(lang, '켬', 'On') : tr(lang, '끔', 'Off')) : '—',
           hud?.safe_mode ? (safeOn ? 'bn-fg-lgreen' : 'bn-fg-red') : 'bn-fg-gray',
         ),
       );
@@ -929,7 +989,9 @@ export function renderSidebar(els, state, handlers = {}) {
 
   // 11) Clean borderless Message Log (`draw_messages`)
   if (els.logTitle) {
-    els.logTitle.textContent = tr(lang, '기록 (P)', 'Log (P)');
+    const key = canSendCommand(state.role) && prefs?.keymap === 'crt' ? '' : ' (P)';
+    els.logTitle.textContent = tr(lang, '기록', 'Log') + key;
+    els.logTitle.title = tr(lang, '전체 기록', 'Message log') + key;
     els.logTitle.onclick = handlers.onOpenLog ?? null;
   }
   if (els.messageLog) {
@@ -1247,7 +1309,8 @@ function renderCharacterSheet(screenModal, snapshot, role, lang, handlers) {
   const shell = el('div', 'char-sheet');
   const top = el('div', 'char-sheet-top');
   top.appendChild(el('span', 'bn-fg-white', `${cs.name} (${cs.profession})`));
-  top.appendChild(el('span', 'bn-fg-gray', `${cs.sex} · ${tr(lang, '나이', 'Age')} ${cs.age} · ${cs.scenario} / ${cs.location}`));
+  const height = cs.height_cm ? ' · ' + cs.height_cm + ' cm' : '';
+  top.appendChild(el('span', 'bn-fg-gray', `${cs.sex} · ${tr(lang, '나이', 'Age')} ${cs.age}${height} · ${cs.scenario} / ${cs.location}`));
   top.appendChild(el('span', 'bn-fg-lcyan', `XP ${cs.total_xp}`));
   shell.appendChild(top);
 
@@ -1313,10 +1376,14 @@ function renderCharacterSheet(screenModal, snapshot, role, lang, handlers) {
   grid.appendChild(bSpd.box);
 
   // 4) TRAITS & BIONICS
-  const bTraits = mkBox(tr(lang, '특성 및 생체공학 · TRAITS & BIONICS', 'TRAITS & BIONICS'));
-  if ((cs.traits?.length ?? 0) === 0 && (cs.bionics?.length ?? 0) === 0) {
+  const bTraits = mkBox(tr(lang, '특성 · 특전 · 바이오닉', 'TRAITS, PERKS & BIONICS'));
+  if (!cs.traits?.length && !cs.bionics?.length && !cs.perks?.length && !snapshot.hud?.martial_style) {
     bTraits.body.appendChild(el('div', 'muted', tr(lang, '없음', 'None')));
   } else {
+    if (snapshot.hud?.martial_style) {
+      bTraits.body.appendChild(el('div', 'bn-fg-lcyan', tr(lang, '사용 중인 무술', 'Active style') + ' · ' + snapshot.hud.martial_style));
+    }
+    for (const perk of cs.perks ?? []) bTraits.body.appendChild(el('div', 'bn-fg-lgreen', '◆ ' + perk));
     for (const t of cs.traits ?? []) bTraits.body.appendChild(el('div', 'bn-fg-white', `• ${t}`));
     for (const b of cs.bionics ?? []) {
       const text = `${b.name}${b.count > 1 ? ` ×${b.count}` : ''}${b.active ? ' [ON]' : ''}`;
@@ -1342,12 +1409,20 @@ function renderCharacterSheet(screenModal, snapshot, role, lang, handlers) {
 
   // 6) EFFECTS & MORALE CAUSES
   const bEff = mkBox(tr(lang, '효과 및 기분 · EFFECTS & MORALE', 'EFFECTS & MORALE'));
-  if ((cs.effects?.length ?? 0) === 0 && (cs.morale_causes?.length ?? 0) === 0) {
+  for (const limb of sortLimbsHeadFirst(snapshot.hud?.limbs ?? [])) {
+    const labels = limbConditions(limb, lang);
+    if (!labels.length) continue;
+    const color = limb.bleeding || limb.fractured || limb.infected ? 'bn-fg-lred' : 'bn-fg-yellow';
+    const hp = `${limb.label} ${limb.hp}/${limb.max_hp}`;
+    bEff.body.appendChild(el('div', color, [hp, ...labels].join(' · ')));
+  }
+  if (!bEff.body.childElementCount && !cs.effects?.length && !cs.morale_causes?.length) {
     bEff.body.appendChild(el('div', 'muted', tr(lang, '특이 사항 없음', 'None')));
   } else {
     for (const ef of cs.effects ?? []) {
       const label = ef.part ? `${ef.name} (${ef.part})` : ef.name;
-      bEff.body.appendChild(el('div', 'bn-fg-yellow', `${label} [${ef.intensity}]`));
+      const duration = ef.duration ? ' · ' + ef.duration : '';
+      bEff.body.appendChild(el('div', 'bn-fg-yellow', `${label} [${ef.intensity}]${duration}`));
     }
     for (const mc of cs.morale_causes ?? []) {
       const row = el('div', 'cs-row');
@@ -1435,10 +1510,22 @@ export function renderScreenModal(screenModal, snapshot, role, lang, handlers) {
       side.appendChild(el('div', 'bn-fg-white', place.label || place.zone));
       side.appendChild(el('div', 'bn-fg-gray', `X:${place.x} Y:${place.y} Z:${place.z}`));
     }
-    if (snapshot.hud?.env?.weather) {
+    if (place?.z < 0) {
+      side.appendChild(el('div', 'bn-fg-gray', tr(lang, '지하', 'Underground')));
+    } else if (snapshot.hud?.env?.weather) {
       side.appendChild(el('div', 'bn-fg-lcyan', snapshot.hud.env.weather));
     }
-    side.appendChild(el('div', 'om-legend-sep muted', tr(lang, '방향키: 커서 이동\nEnter/G: 경로 안내\nEsc: 닫기', 'Arrows: move cursor\nEnter/G: route\nEsc: close')));
+    // The overmap is a readout. On the surface, choose a gate after
+    // returning to the play screen. Lowercase g is pickup in BN mode.
+    if (canMutate) {
+      const keys = [tr(lang, 'M / Esc  지도 닫기', 'M / Esc  Close map')];
+      if (snapshot.hud?.survivor && !snapshot.hud.finished && place?.z === 0 && !snapshot.hud.vehicle_hud) {
+        keys.push(tr(lang, '지도를 닫은 뒤', 'After closing the map'),
+          tr(lang, 'G  출구 선택', 'G  Cycle exits'),
+          tr(lang, '>  선택한 출구로 이동', '>  Walk to selected exit'));
+      }
+      side.appendChild(el('div', 'om-legend-sep muted', keys.join('\n')));
+    }
     bodyWrap.appendChild(side);
   }
   screenModal.appendChild(bodyWrap);
@@ -1465,6 +1552,10 @@ export function renderScreenModal(screenModal, snapshot, role, lang, handlers) {
   backBtn.addEventListener('click', handlers.onBack);
   footer.appendChild(backBtn);
   screenModal.appendChild(footer);
+}
+
+function isDead(snapshot) {
+  return Boolean(snapshot?.hud?.finished && snapshot.hud.health?.value === 0);
 }
 
 export function renderSlotModal(slotModal, snapshot, role, lang, handlers) {
@@ -1507,7 +1598,7 @@ export function renderSlotModal(slotModal, snapshot, role, lang, handlers) {
   const actions = el('div', 'dialog-actions');
   const saveBtn = el('button', 'control-btn dialog-btn btn-accent', tr(lang, 'P 저장', 'Save'));
   saveBtn.type = 'button';
-  saveBtn.disabled = !canMutate;
+  saveBtn.disabled = !canMutate || isDead(snapshot);
   saveBtn.addEventListener('click', () => handlers.onCommand({ cmd: 'save' }));
   const loadBtn = el('button', 'control-btn dialog-btn', tr(lang, 'L 불러오기', 'Load'));
   loadBtn.type = 'button';
@@ -1759,16 +1850,12 @@ export function renderActionMenuModal(actionMenuModal, open, snapshot, role, lan
   }
   card.appendChild(listWrap);
 
-  const selectedEl = listWrap.querySelector('.action-menu-row.selected');
-  if (selectedEl && typeof selectedEl.scrollIntoView === 'function') {
-    selectedEl.scrollIntoView({ block: 'nearest' });
-  }
-
   const closeBtn = el('button', 'control-btn dialog-btn', tr(lang, 'Esc 닫기', 'Esc Close'));
   closeBtn.type = 'button';
   closeBtn.addEventListener('click', () => handlers?.onClose?.());
   card.appendChild(closeBtn);
   actionMenuModal.appendChild(card);
+  listWrap.querySelector('.action-menu-row.selected')?.scrollIntoView?.({ block: 'nearest' });
 }
 
 function syncOptionsValues(menuModal, state) {
@@ -1856,7 +1943,7 @@ export function buildPauseMenuItems(state, handlers) {
     : Array.isArray(state.usedSlots)
       ? state.usedSlots
       : null;
-  const canLoadActive = used ? Boolean(used[activeSlot]) : hasSnapshot;
+  const canLoad = used ? used.some(Boolean) : hasSnapshot;
   const showLobby =
     state.showLobby !== undefined ? Boolean(state.showLobby) : state.roomId != null && !state.gateway;
   const showLogout = state.showLogout !== undefined ? Boolean(state.showLogout) : Boolean(state.gateway);
@@ -1867,13 +1954,15 @@ export function buildPauseMenuItems(state, handlers) {
     { key: '?', label: tr(lang, '단축키 / 도움말', 'Help / Keybindings'), disabled: false, cls: '', run: handlers.onHelp },
     { key: 'P', label: tr(lang, '메시지 기록', 'Message Log'), disabled: false, cls: '', run: handlers.onLog },
     { key: 'F3', label: tr(lang, '저장 슬롯', 'Save Slots'), disabled: !canMutate || !hasSnapshot, cls: '', run: handlers.onSlots },
-    { key: 's', label: tr(lang, `저장 (#${activeSlot + 1})`, `Save (#${activeSlot + 1})`), disabled: !canMutate || !hasSnapshot, cls: '', run: handlers.onSave },
-    { key: 'l', label: tr(lang, '불러오기', 'Load'), disabled: !canMutate || !hasSnapshot || !canLoadActive, cls: '', run: handlers.onLoad },
+    { key: 's', label: tr(lang, `저장 (#${activeSlot + 1})`, `Save (#${activeSlot + 1})`), disabled: !canMutate || !hasSnapshot || isDead(state.snapshot), cls: '', run: handlers.onSave },
+    { key: 'l', label: tr(lang, '불러오기', 'Load'), disabled: !canMutate || !hasSnapshot || !canLoad, cls: '', run: handlers.onLoad },
   ];
   if (showLobby) items.push({ key: 'b', label: tr(lang, '로비로 돌아가기', 'Return to Lobby'), disabled: false, cls: '', run: handlers.onLobby });
   if (showLogout) items.push({ key: 'x', label: tr(lang, '로그아웃', 'Logout'), disabled: false, cls: '', run: handlers.onLogout });
   items.push({ key: 'r', label: tr(lang, '다시 시작', 'Restart'), disabled: !canMutate || !hasSnapshot, cls: 'bn-fg-yellow', run: handlers.onRestart });
-  items.push({ key: 'q', label: tr(lang, '종료', 'Quit'), disabled: !canMutate || !hasSnapshot, cls: 'bn-fg-red', run: handlers.onQuit });
+  const quitLabel = showLobby && !state.snapshot?.hud?.finished
+    ? tr(lang, '저장 후 종료', 'Save and quit') : tr(lang, '종료', 'Quit');
+  items.push({ key: 'q', label: quitLabel, disabled: !canMutate || !hasSnapshot, cls: 'bn-fg-red', run: handlers.onQuit });
   return items;
 }
 
@@ -1918,6 +2007,7 @@ export function renderMenuModal(menuModal, state, handlers = {}) {
     });
     card.appendChild(list);
     menuModal.appendChild(card);
+    list.querySelector('.bn-pause-row.selected')?.scrollIntoView?.({ block: 'nearest' });
     return;
   }
 
@@ -1952,7 +2042,9 @@ export function renderMenuModal(menuModal, state, handlers = {}) {
   const body = el('div', 'bn-opt-body');
   const addField = (label, control) => {
     const row = el('div', 'menu-field');
-    row.appendChild(el('span', 'menu-field-label', label));
+    const caption = el(control.id ? 'label' : 'span', 'menu-field-label', label);
+    if (control.id) caption.htmlFor = control.id;
+    row.appendChild(caption);
     row.appendChild(control);
     body.appendChild(row);
   };
@@ -1986,12 +2078,14 @@ export function renderMenuModal(menuModal, state, handlers = {}) {
 
     const zoomGroup = el('div', 'control-group');
     const zOut = el('button', 'control-btn icon-btn', '−');
+    labelControl(zOut, tr(lang, '축소', 'Zoom out'));
     zOut.id = 'menu-zoom-out';
     zOut.type = 'button';
     zOut.addEventListener('click', () => handlers.onZoomOut?.());
     const zVal = el('span', 'zoom-readout mono', `${ZOOMS[state.prefs?.zoom] ?? 48}px`);
     zVal.id = 'menu-zoom-value';
     const zIn = el('button', 'control-btn icon-btn', '+');
+    labelControl(zIn, tr(lang, '확대', 'Zoom in'));
     zIn.id = 'menu-zoom-in';
     zIn.type = 'button';
     zIn.addEventListener('click', () => handlers.onZoomIn?.());
@@ -2037,7 +2131,9 @@ export function renderMenuModal(menuModal, state, handlers = {}) {
     });
     volWrap.appendChild(volIcon);
     volWrap.appendChild(volSlider);
-    addField(tr(lang, '효과음 음량', 'Sound Volume'), volWrap);
+    const volume = tr(lang, '효과음 음량', 'Sound volume');
+    volSlider.setAttribute('aria-label', volume);
+    addField(volume, volWrap);
 
     if (packCount > 0) {
       const spSel = document.createElement('select');

@@ -3,6 +3,7 @@
 use anyhow::{bail, ensure, Context, Result};
 
 use super::super::{gates, World};
+use super::stimulants::PUMP;
 use crate::{Direction, Point};
 
 /// What an implant asks for before it acts.
@@ -22,6 +23,13 @@ impl World<'_> {
         let combat = self.in_wave(gates::SM_BIONIC_COMBAT);
         let senses = self.in_wave(gates::SM_BIONIC_SENSES);
         let aim = match id {
+            PUMP if self
+                .bionics
+                .as_ref()
+                .is_some_and(|s| s.module_rules().scenario_start) =>
+            {
+                BionicAim::None
+            }
             "bio_time_freeze" | "bio_flashbang" | "bio_shockwave" if combat => BionicAim::None,
             "bio_laser" | "bio_chain_lightning" if combat => BionicAim::Square,
             "bio_teleport" | "bio_magnet" if senses => BionicAim::None,
@@ -40,6 +48,7 @@ impl World<'_> {
             "this implant needs another kind of target"
         );
         match (id, aim) {
+            (PUMP, None) => self.pump_adrenaline()?,
             ("bio_time_freeze", _) => drop(self.activate_time_freeze()?),
             ("bio_flashbang", _) => self.bionic_flashbang()?,
             ("bio_shockwave", _) => drop(self.bionic_shockwave()?),

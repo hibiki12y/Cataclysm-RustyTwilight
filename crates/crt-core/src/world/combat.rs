@@ -7,6 +7,7 @@ mod contact;
 mod cover;
 pub(in crate::world) use cover::{line_beyond, Passed, Reach};
 pub use cover::{CoverEffect, CoverHit, CoverKind};
+mod electroshock;
 mod fling;
 mod ignition;
 mod knockback;

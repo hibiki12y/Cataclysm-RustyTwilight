@@ -1004,7 +1004,7 @@ impl World<'_> {
             .and_then(|id| self.firing_gun(id))
             .map(|g| g.reliability.effects.grading());
         // A mech gun has no round.
-        self.load_of(gun, ammo, weapon == Some(0))
+        self.load_of(gun, ammo, self.mech_weapon().is_some())
     }
 
     pub(super) fn load_of(
@@ -1343,7 +1343,7 @@ impl World<'_> {
             if self.hp == 0 || self.firing_weapon_id() != Some(event.weapon) {
                 break;
             }
-            if event.weapon == 0 {
+            if event.weapon == 0 && self.mech_weapon().is_some() {
                 let (cost, _) = self.mech_gun().expect("integrated gun");
                 if self.mech_charge().unwrap_or(0) < cost {
                     break;
@@ -1456,7 +1456,9 @@ impl World<'_> {
         self.mark_grazed(strikes);
         self.set_down_angry(aimed);
         let gun_id = if event.weapon == 0 {
-            "integrated_gun".to_owned()
+            self.shotgun_arm()
+                .map_or("integrated_gun", |item| self.item_id(item))
+                .to_owned()
         } else {
             self.instance(event.weapon)
                 .map(|g| self.item_id(g.kind).to_owned())

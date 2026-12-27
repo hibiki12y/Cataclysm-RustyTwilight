@@ -1,4 +1,33 @@
-//! Korean names of item types that a translation file does not give.
+//! Korean display text when no installed catalog has an entry.
+
+use std::{collections::HashMap, sync::OnceLock};
+
+type Translations = HashMap<(&'static str, &'static str), (&'static str, Option<&'static str>)>;
+
+/// Keep the data's English source in the key. A mod can change a description
+/// without inheriting the old translation merely because it reuses an id.
+pub(super) fn creation(group: &str, source: &str, female: bool) -> Option<&'static str> {
+    static ENTRIES: OnceLock<Translations> = OnceLock::new();
+    let entries = ENTRIES.get_or_init(|| {
+        include_str!("creation_ko.tsv")
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .filter_map(|line| {
+                let mut fields = line.split('\t');
+                Some((
+                    (fields.next()?, fields.next()?),
+                    (fields.next()?, fields.next()),
+                ))
+            })
+            .collect()
+    });
+    let &(common, variant) = entries.get(&(group, source))?;
+    Some(if female {
+        variant.unwrap_or(common)
+    } else {
+        common
+    })
+}
 
 /// The id of a type and its name.
 pub(super) const ITEMS: &[(&str, &str)] = &[
@@ -140,6 +169,60 @@ mod tests {
         let data = Catalog::from_json(&records).unwrap();
         let id = data.item_ids().next().unwrap();
         language.item_name(data.item_definition(id).unwrap()).into()
+    }
+
+    /// Check every fallback key, including gender variants. A translated
+    /// mod name must take priority and an edited source must stay distinct.
+    #[test]
+    fn creation_labels_use_unique_source_text_and_respect_installed_translations() {
+        let mut seen = std::collections::BTreeSet::new();
+        for line in include_str!("creation_ko.tsv")
+            .lines()
+            .filter(|s| !s.starts_with('#'))
+        {
+            let fields = line.split('\t').collect::<Vec<_>>();
+            assert!((3..=4).contains(&fields.len()), "{line}");
+            assert!(fields.iter().all(|text| !text.trim().is_empty()), "{line}");
+            assert!(seen.insert((fields[0], fields[1])), "{line}");
+            assert_eq!(
+                super::creation(fields[0], fields[1], false),
+                Some(fields[2])
+            );
+            assert_eq!(
+                super::creation(fields[0], fields[1], true),
+                fields.last().copied()
+            );
+        }
+        let mut languages = crate::translate::Languages::new(Path::new(""), None);
+        let (original, _) = languages.open(Language::Ko.locale());
+        assert_eq!(original.scenario_title("Evacuee", false), "Evacuee");
+        languages.enable_survivor_names();
+        let (web, _) = languages.open(Language::Ko.locale());
+        assert_eq!(web.scenario_title("Evacuee", false), "피난민");
+        assert_eq!(web.scenario_title("Evacuee [mod]", false), "Evacuee [mod]");
+        assert_eq!(Language::En.profession_title("Butler", false), "Butler");
+        assert_eq!(web.profession_title("Butler", false), "집사");
+        let data = &checkout().0;
+        let roof = data.terrain("t_flat_roof").unwrap();
+        assert_eq!(original.terrain_or_furniture_name(roof), "flat roof");
+        assert_eq!(web.terrain_or_furniture_name(roof), "평평한 지붕");
+        assert_eq!(Language::En.terrain_or_furniture_name(roof), "flat roof");
+        let installed = loaded("ko_KR", "msgid \"flat roof\"\nmsgstr \"평지붕\"\n");
+        assert_eq!(installed.terrain_or_furniture_name(roof), "평지붕");
+        assert_eq!(original.resident_name("scavenger"), "scavenger");
+        assert_eq!(web.resident_name("scavenger"), "수색꾼");
+        assert_eq!(web.resident_name("Sam"), "Sam");
+        assert_eq!(original.dialogue_text("Hello there."), "Hello there.");
+        assert_eq!(web.dialogue_text("Hello there."), "안녕.");
+        assert_eq!(original.buff_name(data, "buff_judo_static"), "Judo Stance");
+        assert_eq!(web.buff_name(data, "buff_judo_static"), "유도 자세");
+        assert_eq!(web.technique_name(data, "tec_judo_backthrow"), "업어치기");
+        let ko = loaded(
+            "ko_KR",
+            "msgctxt \"profession_male\"\nmsgid \"Butler\"\nmsgstr \"관리인\"\n",
+        );
+        assert_eq!(ko.profession_title("Butler", false), "관리인");
+        assert_eq!(ko.profession_title("Butler", true), "Butler");
     }
 
     /// The moved table has the 73 types that View::item named before, each of

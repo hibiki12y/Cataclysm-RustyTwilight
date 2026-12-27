@@ -1,27 +1,20 @@
-/* Cataclysm: Bright Nights authentic main menu front page & WebTiles lobby */
-
+/* BN's ASCII title and keyboard menu, with the palette of the character sheet. */
 :root {
-  --bn-black: #000000;
-  --bn-red: #ff0000;
-  --bn-green: #006e00;
-  --bn-brown: #61381c;
-  --bn-blue: #0a0adc;
-  --bn-magenta: #8b3a62;
-  --bn-cyan: #0096b4;
-  --bn-gray: #969696;
-  --bn-dgray: #636363;
-  --bn-lred: #ff9696;
-  --bn-lgreen: #00ff00;
-  --bn-yellow: #ffff00;
-  --bn-lblue: #6464ff;
-  --bn-lmagenta: #fe00fe;
-  --bn-lcyan: #00f0ff;
-  --bn-white: #ffffff;
-  --surface-hi: #141414;
-  --text: #e6e6e6;
-  --muted: var(--bn-gray);
-  --mono: "JetBrains Mono", "Noto Sans Mono CJK KR", "D2Coding", "Unifont",
-    ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color-scheme: dark;
+  --bn-black: #080f19;
+  --bn-red: #ff807a;
+  --bn-gray: #aec0cc;
+  --bn-dgray: #3a5062;
+  --bn-lred: #ff9c8f;
+  --bn-lgreen: #8ad9a9;
+  --bn-yellow: #ffcf75;
+  --bn-lcyan: #6ddfe0;
+  --bn-white: #f3f6f7;
+  --surface-hi: #132636;
+  --text: #e5eceb;
+  --muted: #99afbf;
+  --mono: "JetBrains Mono", "DejaVu Sans Mono", ui-monospace, SFMono-Regular,
+    Menlo, Consolas, "D2Coding", "Noto Sans Mono CJK KR", monospace;
 }
 
 *,
@@ -63,8 +56,8 @@ body {
   background: var(--bn-black);
   color: var(--text);
   font-family: var(--mono);
-  font-size: 13px;
-  line-height: 1.35;
+  font-size: 14px;
+  line-height: 1.45;
   font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
 }
@@ -84,33 +77,40 @@ body {
 
 .small-note {
   margin: 2px 0 0;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.35;
 }
 
 .small-tag {
-  font-size: 11px;
+  font-size: 12px;
 }
 
-/* Full-screen stark black BN title shell */
 .lobby-shell {
   width: 100%;
-  height: 100vh;
-  padding: 8px 18px 10px;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: 10px clamp(12px, 3vw, 48px) 14px;
   display: flex;
   flex-direction: column;
-  background: var(--bn-black);
-  overflow: hidden;
-  position: relative;
+  background: linear-gradient(#050b13 0%, #080f19 40%, #080f19 70%, #050b13 100%);
 }
 
-/* Whisper-thin top-right utility corner (no boxy full-width header) */
+button:focus-visible {
+  outline: 2px solid var(--bn-lcyan);
+  outline-offset: 2px;
+}
+
+button {
+  touch-action: manipulation;
+}
+
 .bn-corner-util {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
-  font-size: 11.5px;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
   color: var(--bn-gray);
   flex-shrink: 0;
   min-height: 20px;
@@ -165,8 +165,8 @@ body {
   background: transparent;
   color: var(--bn-gray);
   font-family: var(--mono);
-  font-size: 11.5px;
-  padding: 0 4px;
+  font-size: 12.5px;
+  padding: 5px;
   cursor: pointer;
   white-space: nowrap;
 }
@@ -176,34 +176,30 @@ body {
   text-decoration: underline;
 }
 
-/* Main front-page vertical stage (mirrors src/main_menu.cpp) */
 .bn-front-stage {
-  flex: 1 1 0;
-  min-height: 0;
+  flex: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: space-between;
-  padding: 18px 0 22px;
-  position: relative;
+  justify-content: center;
+  padding-block: clamp(10px, 2vh, 24px);
+  gap: clamp(18px, 3vh, 38px);
 }
 
-/* Centered large BN ASCII art logo */
+/* Size both the 80-column title and the drawing to the shorter axis. */
 .bn-title-hero {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-  margin-top: 8px;
+  width: min(100%, 780px, 88vh);
+  gap: 7px;
 }
 
 .bn-ascii-title {
   margin: 0;
-  font-family: var(--mono);
-  font-size: clamp(9.5px, 1.12vw, 14px);
-  line-height: 1.06;
-  letter-spacing: 0;
+  font-family: "DejaVu Sans Mono", Consolas, monospace;
+  font-size: min(1.88vw, 1.72vh, 15px);
+  line-height: 1;
   white-space: pre;
   text-align: left;
   user-select: none;
@@ -214,43 +210,41 @@ body {
 }
 
 .bn-title-sub {
-  color: var(--bn-lblue);
+  color: #f2ac75;
+}
+
+.bn-title-hero .crt-horizon {
+  display: block;
+  width: 100%;
+  image-rendering: pixelated;
 }
 
 .bn-version-line {
-  font-size: 13px;
-  color: var(--bn-lblue);
-  letter-spacing: 0.04em;
+  font-size: 12px;
+  color: var(--muted);
+  letter-spacing: 0.045em;
+  text-align: center;
 }
 
 .bn-version-line #version-badge {
   color: var(--bn-lcyan);
-  font-weight: 700;
 }
 
-#brand-sub {
-  color: var(--bn-dgray);
-}
-
-/* Single floating BN submenu stage directly above horizontal menu bar */
 .bn-submenu-stage {
-  flex: 1 1 0;
-  min-height: 0;
   width: 100%;
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: center;
-  padding: 18px 0 12px;
-  position: relative;
+  min-height: 215px;
 }
 
 .bn-popup {
   position: relative;
   overflow: visible;
   background: var(--bn-black);
-  border: 1px solid var(--bn-gray);
-  padding: 12px 12px 10px;
-  max-height: 100%;
+  border: 1px solid #496174;
+  padding: 18px 16px 14px;
+  max-height: max(310px, 44vh);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -258,10 +252,16 @@ body {
 
 .bn-popup-auth {
   width: min(390px, 92vw);
+  max-height: none;
 }
 
 .bn-popup-menu {
-  width: min(470px, 92vw);
+  width: min(490px, 100%);
+}
+
+/* Leave enough room for Continue or for the temporary save notice. */
+.bn-popup-menu:has(> #creation-list, > #guest-notice:not([hidden])) {
+  max-height: none;
 }
 
 .bn-popup-mid {
@@ -274,19 +274,19 @@ body {
 
 .bn-popup-table {
   width: min(1020px, 94vw);
-  height: min(360px, 100%);
+  height: 320px;
 }
 
 .bn-frame-title {
   position: absolute;
-  top: -9px;
+  top: -11px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 1;
   background: var(--bn-black);
-  padding: 0 8px;
+  padding: 0 12px;
   color: var(--bn-yellow);
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 700;
   letter-spacing: 0.04em;
   white-space: nowrap;
@@ -334,8 +334,8 @@ body {
   align-items: center;
   justify-content: center;
   flex-wrap: wrap;
-  gap: 6px 26px;
-  padding: 6px 12px;
+  gap: 5px clamp(5px, 1.4vw, 22px);
+  padding: 0;
   flex-shrink: 0;
   width: 100%;
   max-width: 1180px;
@@ -348,7 +348,7 @@ body {
   font-family: var(--mono);
   font-size: 14px;
   font-weight: 700;
-  padding: 2px 8px;
+  padding: 7px 10px;
   cursor: pointer;
   white-space: nowrap;
   display: inline-flex;
@@ -376,12 +376,12 @@ body {
 }
 
 .bn-menu-btn.is-active {
-  background: var(--bn-white);
+  background: var(--bn-yellow);
   color: var(--bn-black);
 }
 
 .bn-menu-btn.is-active .bn-hotkey {
-  color: var(--bn-blue);
+  color: var(--bn-black);
 }
 
 .bn-menu-btn.is-active .bn-menu-count {
@@ -424,20 +424,20 @@ body {
   background: var(--bn-black);
   color: var(--bn-gray);
   font-family: var(--mono);
-  padding: 1px 10px;
-  font-size: 11.5px;
+  padding: 5px 14px;
+  font-size: 12.5px;
   cursor: pointer;
 }
 
 .tab-btn.active {
-  background: var(--bn-white);
-  border-color: var(--bn-white);
+  background: var(--bn-lcyan);
+  border-color: var(--bn-lcyan);
   color: var(--bn-black);
   font-weight: 700;
 }
 
 .field-label {
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--bn-gray);
 }
 
@@ -446,7 +446,7 @@ body {
   background: var(--bn-black);
   color: var(--bn-white);
   border: 1px solid var(--bn-dgray);
-  padding: 5px 8px;
+  padding: 8px 10px;
   font-family: var(--mono);
   font-size: 12.5px;
   outline: none;
@@ -464,13 +464,13 @@ body {
 .text-input-compact {
   max-width: 240px;
   padding: 3px 7px;
-  font-size: 11.5px;
+  font-size: 12.5px;
 }
 
 .text-input-inline {
   max-width: 180px;
   padding: 3px 7px;
-  font-size: 11.5px;
+  font-size: 12.5px;
 }
 
 .btn {
@@ -478,8 +478,8 @@ body {
   background: var(--bn-black);
   color: var(--bn-white);
   font-family: var(--mono);
-  padding: 4px 10px;
-  font-size: 12px;
+  padding: 8px 12px;
+  font-size: 14px;
   font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
@@ -527,131 +527,76 @@ body {
 
 .btn-sm {
   padding: 2px 7px;
-  font-size: 11.5px;
+  font-size: 12.5px;
 }
 
 /* BN vertical » submenu rows inside New Game / Load */
-.mode-list,
-.saved-modes-list {
+.choice-list,
+.saved-characters {
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
-.mode-item {
+.choice-item {
+  scroll-margin-block: 5px;
   width: 100%;
   text-align: left;
   border: none;
   background: transparent;
   color: var(--bn-gray);
   font-family: var(--mono);
-  padding: 4px 6px;
+  padding: 9px 12px;
+  border-left: 3px solid transparent;
   cursor: pointer;
   display: flex;
   flex-direction: column;
   gap: 1px;
 }
 
-.mode-item:hover:not(:disabled),
-.mode-item.is-selected {
-  background: var(--bn-white);
-  color: var(--bn-black);
+.choice-item:hover:not(:disabled) {
+  background: var(--surface-hi);
+  color: var(--bn-white);
 }
 
-.mode-item:hover:not(:disabled) .mode-title,
-.mode-item.is-selected .mode-title,
-.mode-item:hover:not(:disabled) .mode-key,
-.mode-item.is-selected .mode-key,
-.mode-item:hover:not(:disabled) .mode-cursor,
-.mode-item.is-selected .mode-cursor {
-  color: var(--bn-black);
+.choice-item.is-selected {
+  background: #163644;
+  border-left-color: var(--bn-yellow);
+  color: var(--bn-yellow);
 }
 
-.mode-item:hover:not(:disabled) .badge,
-.mode-item.is-selected .badge {
-  border-color: var(--bn-black);
-  background: var(--bn-black);
-}
-
-.mode-item:disabled {
+.choice-item:disabled {
   opacity: 0.6;
   cursor: not-allowed;
 }
 
-.mode-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.mode-title {
+.choice-title {
   font-weight: 700;
-  color: var(--bn-yellow);
-  font-size: 13px;
+  font-size: 15px;
+  overflow-wrap: anywhere;
 }
 
-.mode-cursor {
+.choice-cursor {
   color: var(--bn-yellow);
   display: inline-block;
-  width: 1.6ch;
+  width: 1.8ch;
 }
 
-.mode-key {
+.choice-key {
   color: var(--bn-yellow);
-  margin-right: 4px;
+  margin-right: 10px;
 }
 
-.mode-desc {
-  display: none;
-}
-
-.launch-options {
-  border-top: 1px dashed var(--bn-dgray);
-  padding-top: 7px;
-  margin-top: 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.launch-seed-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.check-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
-  color: var(--bn-gray);
-  cursor: pointer;
+.save-detail {
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .inline-error {
   padding: 4px 8px;
   border: 1px solid var(--bn-red);
   color: var(--bn-lred);
-  font-size: 11.5px;
-}
-
-.confirm-strip {
-  padding: 6px 8px;
-  border: 1px solid var(--bn-yellow);
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  font-size: 11.5px;
-  color: var(--bn-yellow);
-}
-
-.confirm-actions {
-  display: flex;
-  gap: 6px;
-  justify-content: flex-end;
+  font-size: 12.5px;
 }
 
 .resume-active-box {
@@ -703,7 +648,7 @@ body {
   z-index: 1;
   background: var(--surface-hi);
   color: var(--bn-yellow);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   text-align: left;
   padding: 5px 8px;
@@ -770,8 +715,8 @@ body {
 }
 
 .chat-time {
-  color: var(--bn-dgray);
-  font-size: 11px;
+  color: var(--muted);
+  font-size: 12px;
   flex-shrink: 0;
 }
 
@@ -840,7 +785,7 @@ body {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 4px 12px;
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--bn-gray);
 }
 
@@ -856,8 +801,8 @@ body {
 }
 
 .guest-notice {
-  margin: 0 0 8px;
-  padding: 4px 8px;
+  margin: 0;
+  padding: 2px 8px;
   border-left: 2px solid var(--bn-lcyan);
   color: var(--text);
   font-size: 12px;
@@ -879,21 +824,18 @@ body {
   color: var(--bn-yellow);
 }
 
-/* Classic BN bottom footer (LINE_OXOX white rule, red notice, cyan tip / yellow hint) */
 .bn-footer {
-  border-top: 1px solid var(--bn-white);
-  padding: 8px 12px 2px;
+  border-top: 1px solid var(--bn-dgray);
+  padding: 12px 8px 2px;
   text-align: center;
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  font-size: 12px;
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
 }
 
 .bn-footer-notice {
-  color: var(--bn-red);
-  white-space: nowrap;
+  color: var(--bn-lred);
+  white-space: pre-wrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -901,32 +843,61 @@ body {
 .bn-footer-tip {
   color: var(--bn-lcyan);
   cursor: pointer;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
 }
 
-.bn-footer-tip.is-mode-hint {
+.bn-footer-tip.is-choice-hint {
   color: var(--bn-yellow);
 }
 
-@media (max-width: 900px), (max-height: 680px) {
-  .lobby-shell {
-    height: auto;
-    min-height: 100vh;
-    overflow-y: auto;
-  }
+@media (max-height: 740px) and (min-width: 650px) {
+  .bn-title-hero { width: min(80vw, 72vh); }
+  .bn-ascii-title { font-size: min(1.6vw, 1.48vh); }
+  .bn-front-stage { gap: 16px; padding-block: 8px 14px; }
+  .bn-submenu-stage { min-height: 183px; }
+  .choice-item { padding-block: 6px; }
+}
 
-  .bn-ascii-title {
-    font-size: clamp(6px, 1.3vw, 10px);
-  }
+/* Leave space below the menu for the public spectator notice on laptops. */
+@media (min-width: 650px) and (max-height: 900px) {
+  #lobby-app .bn-title-hero { width: min(80vw, 66vh); }
+  #lobby-app .bn-ascii-title { font-size: min(1.6vw, 1.34vh); }
+  #lobby-app .bn-front-stage { gap: 16px; padding-block: 8px 12px; }
+  #lobby-app .choice-item { padding-block: 6px; }
+}
 
-  .bn-menu-bar {
-    gap: 6px 12px;
-  }
+@media (max-width: 990px) {
+  .bn-menu-bar { gap: 5px; }
+  .bn-menu-btn { font-size: 13px; padding: 8px 6px; }
+}
 
-  .bn-footer-notice,
-  .bn-footer-tip {
-    white-space: normal;
-  }
+@media (max-width: 650px) {
+  .bn-front-stage { gap: clamp(24px, 4.5vh, 40px); padding-block: 18px; }
+  #lobby-app .bn-front-stage { gap: clamp(18px, 3vh, 32px); }
+  .bn-menu-bar { gap: 5px 10px; }
+  .bn-menu-btn { padding: 9px 5px; }
+  .bn-version-line { font-size: 11px; }
+  .bn-corner-util { gap: 5px; }
+  .capacity-bar, .bn-corner-util .bn-sep { display: none; }
+  .user-pill { max-width: 25vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bn-popup { padding-inline: 12px; max-width: 100%; }
+  .popup-meta-row { flex-wrap: wrap; gap: 3px; }
+  .small-tag { font-size: 11px; }
+  .choice-item { padding: 12px 8px; }
+  .choice-title { font-size: 14px; }
+  .motd-keys-grid { grid-template-columns: 1fr; }
+  .bn-footer { min-height: 52px; font-size: 12px; }
+  .text-input { font-size: 16px; }
+}
+
+@media (max-width: 360px) {
+  #creation-list .choice-item { padding: 11px 5px; }
+  #creation-list .choice-title { font-size: 13px; }
+  #creation-list .choice-key { margin-right: 6px; }
+}
+
+@media (max-height: 520px) {
+  .bn-title-hero .crt-horizon, .bn-ascii-title { display: none; }
+  .bn-front-stage { gap: 15px; padding-block: 0 10px; }
+  .bn-version-line { margin-bottom: 7px; }
 }

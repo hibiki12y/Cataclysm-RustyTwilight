@@ -1112,13 +1112,10 @@ impl World<'_> {
             let data = self.map.catalog();
             data.ammo_stats(data.item_kind(&r.projectile)?)
         });
-        let volume = if let Some((_, gun)) = self.mech_gun() {
-            gun.volume(ammo)
-        } else {
-            self.weapon_instance()
-                .and_then(|id| self.fitted_gun_stats(id))
-                .map_or(130, |gun| gun.volume(ammo))
-        };
+        let volume = self
+            .firing_weapon_id()
+            .and_then(|id| self.firing_gun(id))
+            .map_or(130, |gun| gun.volume(ammo));
         (volume, fired.max(1))
     }
 

@@ -53,6 +53,7 @@ impl<'a> Monster<'a> {
             summon: None,
             hallucination: None,
             mission_pet: None,
+            starting_pet: false,
             hub_turret: false,
             rescue_dog: false,
             position,

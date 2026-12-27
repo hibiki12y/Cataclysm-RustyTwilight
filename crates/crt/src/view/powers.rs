@@ -189,6 +189,7 @@ impl View {
             }
             Implants if r.units == 4 => tr("모듈 발동", "Implant used").into(),
             Implants if r.units == 5 => tr("내장 총 조준", "Built-in gun aimed").into(),
+            Implants if r.blood_analysis() => tr("혈액 분석 완료", "Blood analyzed").into(),
             Implants if r.units > 0 => tr("모듈 활성화", "Implant active").into(),
             Implants => tr("모듈 비활성화", "Implant off").into(),
             Install | Remove if game.world.surgery_enabled() => {
@@ -975,13 +976,36 @@ impl View {
                         self.language.bionic_name(data, &b.id)
                     ));
                     if i == menu.index {
-                        details.push(format!(
-                            "{} {} J  {} {} J",
-                            tr("활성화", "Activation"),
-                            b.activation_j,
-                            tr("유지", "Upkeep"),
-                            b.upkeep_j
-                        ));
+                        if b.id == "bio_remote" {
+                            let target = if w.bionic_active(&b.id) {
+                                w.remote_vehicle()
+                            } else {
+                                w.bionic_remote_target()
+                            };
+                            details.push(
+                                tr("연결 1 kJ · 24초마다 1 kJ", "Link 1 kJ · 1 kJ every 24 s")
+                                    .into(),
+                            );
+                            details.push(target.and_then(|id| w.vehicle(id)).map_or_else(
+                                || tr("연결 가능한 차량 없음", "No vehicle in range").to_owned(),
+                                |v| self.language.vehicle_name(w, v).to_owned(),
+                            ));
+                        } else {
+                            details.push(format!(
+                                "{} {} J  {} {} J",
+                                tr("활성화", "Activation"),
+                                b.activation_j,
+                                tr("유지", "Upkeep"),
+                                b.upkeep_j
+                            ));
+                        }
+                        if b.id == "bio_alarm" {
+                            details.push(format!(
+                                "{} {} J",
+                                tr("5칸 안에서 감지할 때마다", "Per detection within 5 tiles"),
+                                b.trigger_j
+                            ));
+                        }
                         if menu.bionic_aim(w).is_some() {
                             details.push(match menu.bionic_target(w) {
                                 Some(p) => format!("{} {},{}", tr("목표", "Target"), p.x, p.y),
@@ -1014,7 +1038,7 @@ impl View {
                             })
                             .collect::<Vec<_>>()
                             .join("  ");
-                        if !slots.is_empty() {
+                        if w.bionic_slots_limited() && !slots.is_empty() {
                             details.push(slots);
                         }
                         if let Some(desc) = self.language.bionic_desc(data, &b.id) {
@@ -1022,10 +1046,34 @@ impl View {
                         }
                     }
                 }
-                tr(
-                    ". 활성화 전환 · 상시 효과는 자동 적용",
-                    ". toggle an active device · passive CBMs stay on",
-                )
+                if w.installed_bionics()
+                    .nth(menu.index)
+                    .is_some_and(|(b, _)| b.id == "bio_shotgun")
+                {
+                    if w.bionic_active("bio_shotgun") {
+                        tr(
+                            ". 접기   : 장전   - 탄 빼기   * 조준",
+                            ". retract   : reload   - unload   * aim",
+                        )
+                    } else if w.weapon_instance().is_some() {
+                        tr(
+                            "Esc 후 = 무기 넣기 또는 ; 소지품에서 놓기",
+                            "Esc then = stow weapon or ; drop from inventory",
+                        )
+                    } else if w.implant_weapon().is_some() || w.mech_weapon().is_some() {
+                        tr(
+                            "사용 중인 내장 무기를 먼저 해제하세요.",
+                            "Put away the other built-in weapon first.",
+                        )
+                    } else {
+                        tr(". 펼치기   : 장전   * 조준", ". extend   : reload   * aim")
+                    }
+                } else {
+                    tr(
+                        ". 활성화 전환 · 상시 효과는 자동 적용",
+                        ". toggle an active device · passive CBMs stay on",
+                    )
+                }
             }
             Install | Remove if w.surgery_enabled() => {
                 let removal = menu.page == Remove;
@@ -1085,7 +1133,12 @@ impl View {
                         details.push(format!("{} #{id}", tr("수술 보조자", "Surgical assistant")));
                     }
                     details.push(
-                        if !p.compatible {
+                        if !p.compatible && !w.bionic_slots_limited() {
+                            tr(
+                                "장치와 선행 모듈을 확인하세요.",
+                                "Check the device and its prerequisites.",
+                            )
+                        } else if !p.compatible {
                             tr(
                                 "슬롯과 선행 모듈을 확인하세요.",
                                 "Check slots and dependent implants.",

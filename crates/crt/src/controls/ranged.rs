@@ -126,7 +126,7 @@ impl Session<'_> {
                 let mode_label = self
                     .mission
                     .world
-                    .weapon_instance()
+                    .firing_weapon_id()
                     .and_then(|id| self.mission.world.fire_mode(id))
                     .unwrap_or("default");
                 self.notice = Some(super::Notice::Kept(crate::messages::Message::new(

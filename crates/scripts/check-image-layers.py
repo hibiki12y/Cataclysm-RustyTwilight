@@ -71,6 +71,12 @@ def inspect_image(tag, role):
     for p in Path("data/json").rglob("*"):
         if p.is_file() and p.suffix in (".json", ".jsonc"):
             require(seen.get("opt/crt/" + str(p)) == digest(p.read_bytes()), "Catalog mismatch")
+    # Both clients must ship the complete creator, gameplay and lobby module
+    # graphs. A missing import leaves the browser blank despite a healthy HTTP root.
+    web = {f"opt/crt/{p}": digest(p.read_bytes()) for p in Path("crates/crt/web").iterdir()
+           if p.is_file() and p.suffix in (".js", ".html", ".css")}
+    require(web and {k: v for k, v in seen.items() if k.startswith("opt/crt/crates/crt/web/")} == web,
+            f"Browser assets differ from the source in the {role} image")
     files = [k for k in seen if k.startswith("opt/crt/")]
     png = [k for k in files if k.lower().endswith(".png")]
     sound = [k for k in files if k.lower().endswith(".ogg")]
@@ -89,7 +95,7 @@ def inspect_image(tag, role):
                 "Local media differs from the source")
         require(sum(path.endswith("/tileset.txt") for path in files) == 9,
                 "Local tileset count changed")
-    return dict(result, checked_catalog_files=len(records), png=len(png), ogg=len(sound))
+    return dict(result, checked_catalog_files=len(records), web=len(web), png=len(png), ogg=len(sound))
 
 
 def main():

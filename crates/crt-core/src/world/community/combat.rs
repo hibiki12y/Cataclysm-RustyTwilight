@@ -1358,7 +1358,12 @@ impl World<'_> {
         let at = npc.position;
         let item = npc.gear.as_ref().and_then(|g| g.weapon);
         let held = self.held_by_resident(item);
-        let accuracy = self.accuracy(&fighter, held, held.is_none());
+        let accuracy = self.accuracy(&fighter, held, held.is_none())
+            - if npc.zapped(self.elapsed_moves) {
+                100.
+            } else {
+                0.
+            };
         let mut cost = self.attack_moves(&fighter, held);
         let stumble = item.and_then(|item| self.cargo_dimensions(item)).map_or(
             0,
@@ -1545,6 +1550,7 @@ impl World<'_> {
         if teaches {
             self.practice_failed_dodge(contact.struck(melee));
         }
+        self.shock_resident_attacker(id);
         false
     }
 }

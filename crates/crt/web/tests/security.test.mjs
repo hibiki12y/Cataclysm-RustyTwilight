@@ -163,6 +163,24 @@ test('WEB-CLIENT-02: frame-busting detects iframes, index.html satisfies strict 
   assert.doesNotMatch(panelsSrc, /createElement\s*\(\s*['"]form['"]\s*\)/);
 });
 
+test('the lobby, character creator and game use one revision for all linked scripts and styles', () => {
+  const read = name => fs.readFileSync(path.join(WEB_DIR, name), 'utf8');
+  const revision = read('index.html').match(/src="app\.js(\?v=[A-Za-z0-9._-]+)"/)?.[1];
+  assert(revision);
+  const check = (owner, asset) => {
+    assert(asset.endsWith(revision), owner + ' references a stale asset ' + asset);
+    assert(fs.existsSync(path.join(WEB_DIR, asset.slice(0, -revision.length))), asset);
+  };
+  for (const page of ['index.html', 'lobby.html', 'create.html']) {
+    const assets = [...read(page).matchAll(/(?:href|src)="([^"]+\.(?:css|js)(?:\?[^"]*)?)"/g)];
+    assert(assets.length >= 2);
+    for (const [, asset] of assets) check(page, asset);
+  }
+  for (const file of fs.readdirSync(WEB_DIR).filter(name => name.endsWith('.js'))) {
+    for (const [, asset] of read(file).matchAll(/\bfrom\s+['"](\.\/[^'"]+)['"]/g)) check(file, asset);
+  }
+});
+
 test('WEB-CLIENT-03: Viewport.visible, atlas limits, iterative parseArt, AbortController, memorySprites, and WS size cap', async () => {
   // Huge map dimensions and huge margin stay strictly bounded.
   const view = new Viewport({

@@ -228,14 +228,21 @@ impl MissionState {
                 return initial.tutorial_floor(data, id);
             }
             if let Some(campaign) = &mut game.campaign {
-                if let Some(res) = prepared_campaign
+                let mut region = if let Some(res) = prepared_campaign
                     .as_mut()
                     .and_then(|m| m.get_mut(id))
                     .and_then(std::collections::VecDeque::pop_front)
                 {
-                    return campaign.commit_restore_region(res?);
+                    campaign.commit_restore_region(res?)?
+                } else {
+                    campaign.restore_region(data, id)?
+                };
+                // Only the original landing was cleared, even if the
+                // survivor has since moved to another floor.
+                if campaign.protect_start && id == initial.world.active_zone() {
+                    region.clear_starting_monsters(initial.world.player())?;
                 }
-                return campaign.restore_region(data, id);
+                return Ok(region);
             }
             ensure!(initial.sector_id() == Some(id), "unknown saved zone {id}");
             Ok(sector.context("missing linked sector")?.world.clone())
@@ -686,7 +693,10 @@ impl MissionState {
             );
         }
         session.legacy_pickup = saved.legacy_pickup;
-        session.report = self.message.clone();
+        session.report = self
+            .message
+            .clone()
+            .filter(|message| message.visible(&session.mission.world));
         session.resume_clock(self.began);
         session.announced = self.notice.clone();
         session.notice = self.notice.clone().map(Notice::Kept);

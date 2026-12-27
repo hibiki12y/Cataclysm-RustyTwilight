@@ -3,13 +3,16 @@
 [한국어](README.ko.md) · [日本語](README.ja.md) · [Development](docs/README.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.210.0**, play in your [web browser](#play-in-a-web-browser), create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.210.0**, create a survivor in your [web browser](#play-in-a-web-browser) or the [tile window](#play-in-a-tile-window), or start a campaign in your terminal.
 All three clients [open the same save](#save-and-resume-a-mission) and share the exact same deterministic rules.
 
+Install Rust 1.75 or newer and Cargo. Run this command from the repository root and open the printed address in your browser.
+
 ```sh
-cargo run --release --locked -- --campaign --lang en --save twilight.json
-cargo run --release --locked -- --web --campaign --lang en --save twilight.json
+cargo run --release --locked -- --web --lang en --save twilight.json
 ```
+
+Press **U** to choose a scenario and profession. For example, choose **Infected** and set the starting location to **School** to begin at a school with an infected wound. Run the same command again and press **L** to continue.
 
 - [Play in a web browser](#play-in-a-web-browser), [play in a tile window](#play-in-a-tile-window) or start the [tutorial and optional build features](#tutorial-campaign-options-and-optional-features).
 
@@ -43,13 +46,7 @@ cargo run --release --locked -- --web --campaign --lang en --save twilight.json
 - [Check a mission chain](#check-a-mission-chain-and-deliver-a-trade-agreement) or [cross a saved border](#cross-a-saved-border-on-horseback-or-by-e-bike).
 - [Bring a BN survivor and load mods](#bring-a-bn-survivor-and-load-mods) or [try the shorter survival mission](#play-survival-mode).
 
-In **Dusk Valley survival mode**, guide the survivor `@` to the battery `*` at the depot,
-then cross the river to send a rescue signal from the radio tower `>`. Five regular zombies `Z`
-guard the shelter, depot and cabins, two decayed zombies `z` guard the bridges and one tough zombie `B`
-guards the tower. Time advances only when you act.
-
-Run from the repository root with Rust 1.75+ and Cargo in a UTF-8 terminal of at least 56 columns
-and 21 rows. The terminal client uses the BN data in this checkout and needs no SDL libraries.
+For terminal play, use a UTF-8 terminal of at least 56 columns and 21 rows. The terminal client uses the BN data in this checkout and needs no SDL libraries.
 
 ## Play in a tile window
 
@@ -88,20 +85,54 @@ On the map, **Esc** opens the main menu, where you can save, or save and quit. N
 
 ## Play in a web browser
 
+![Selecting a scenario and starting location in the web character creator](crates/docs/web-creation.en.png)
+
 Start the built-in pure-Rust HTTP/1.1 + WebSocket client with `--web [HOST:PORT]` (default `127.0.0.1:8080`, or `127.0.0.1:0` for an ephemeral port). It needs no SDL libraries, no Node runtime, and no third-party web framework.
 
 ```sh
-cargo run --release --locked -- --web --campaign --lang en --save twilight.json
-cargo run --release --locked -- --web --tutorial --lang en
+cargo run --release --locked -- --web --lang en --save twilight.json
+cargo run --release --locked -- --web --load twilight.json --save twilight.json --lang en
 ```
 
-Open the printed URL (for example `http://127.0.0.1:8080/`) in a browser to play, or open `/?role=watch` for a read-only spectator view (which blocks all commands and redacts the campaign seed from the HUD and screen text).
+Open the printed address, normally `http://127.0.0.1:8080/`. **U** opens the Bright Nights character creator. Choose the point system, scenario, profession, stats, traits, bionics and skills. Scenarios and professions that prohibit implants skip the bionics step. Changing scenarios resets your occupation, age and point allocation. If a scenario has several starting locations, pick one or use **Roll**.
+
+Start the server again with the same `--save` or `--autosave` path and press **L** to continue your latest save. The manual save wins a timestamp tie. The overview asks for confirmation before replacing an existing game.
+
+To use **L** with data mods, pass the same `--mods` list. `--load` skips the menu and reads that list from the save. Both methods require the same `--lua-mods` approvals.
+
+Your profession and traits can grant a martial art. Select a school to read its description and techniques. Your gear, companions, addictions and perks carry into play. If both your scenario and profession give you a mission, you can pursue both at once.
+
+In **Overview**, check your gear and starting conditions, name your survivor, set age, sex, height (145–200 cm), location and world seed, then select **Start game**. Passing `--seed` to the single-player server locks that field. Use **1–8** (**1–7** without bionics) to change steps, **/** to search, **S** to sort scenarios and professions by name or cost, and **F2** to switch between English and Korean.
+
+Select **Overview → Save preset** to keep your character settings in this browser. In **New Game**, press **P**, choose a preset with **↑↓** or **j/k**, then press **Enter**. Loading a preset rolls a new world seed unless the server has fixed it.
+
+- **R** rolls a random character and scenario. You can review and edit both before starting.
+- **D** starts a random survivor in the default Evacuee scenario. If Evacuee is unavailable, **D** uses the first available scenario.
+- **O** starts a random survivor in a random scenario.
+
+In the public guest lobby, **D** and **O** start immediately without a login. In single-player, confirm before replacing an existing save. In an account lobby, both shortcuts start immediately if you're signed in. Otherwise, sign in or register, then select **Start game** in **Overview**.
+
+Mods can restrict point pools and trait points. Setting `CITY_SIZE=0` removes scenarios that require a city, including Evacuee.
+
+Open `/?role=watch` to wait for the player and spectate without controls or the world seed.
+
+For separate characters and accounts, start the lobby in place of the single-player server.
+
+```sh
+cargo run --release --locked -- --lobby 127.0.0.1:8080 --lobby-dir crt-lobby --lang en
+```
+
+You can create a character before signing in. Sign in or register when prompted to return to the draft. If you switch accounts in another tab, sign back in to the original account in the tab where you started the draft. Keep that tab open without reloading it. Drafts live only in that tab's memory.
+
+Each new character gets a separate save, even if two characters have the same name. **Esc → Save and quit** returns to the **Load** menu. The lobby keeps old mode saves on disk and lists only the new character saves. Keep the lobby private. It has accounts and public spectator views, and needs a separate TLS endpoint for remote use.
+
+Set data mods with `--mods` when starting the lobby. Build with `--features lua` to run trusted scripts and approve them with `--lua-mods`. On restart, use the same mods and repeat the script approvals. The lobby leaves incompatible saves untouched.
 
 - **Graphics & tilesets**: Renders in Canvas2D using the same visibility-checked `Scene` data as SDL, with incremental WebSocket scene deltas, open-air lower-floor depth (`scene.below`), dimmed out-of-FOV memory sprites, and **`MSX++UnDeadPeopleEdition`** as the default web tileset. All 9 shipped tilesets (including `HitButton_iso` and `ASCIITileset`) are selectable in the toolbar or via **F6**.
 - **Languages**: Includes a 13-locale selector matching the repo/mod `lang/` catalogs, live **F2** KO/EN toggle, and Korean word-preserving wrapping (`word-break: keep-all`).
-- **Web saves** use the active slot on disconnect and exit with `--save`. Give `--autosave` a separate path outside the four slots and their backups. After resuming the automatic file, exit updates only that file until you save or load a manual slot. This keeps slot 1 intact when the automatic file came from another slot. On restart, the Docker entrypoint selects the newer nonempty file and uses the manual save if timestamps match.
-- **Local play** uses loopback by default. Binding to any other IP, including a wildcard, requires `--web-allow-remote` and still prints a warning. The single-game `--web` listener provides no authentication or TLS. Anyone who can reach the listener may be able to play, change saves or quit. A spectator link only selects a view. Keep the listener private. Remote access needs an authenticated HTTPS/WSS gateway that enforces access per world and role.
-- **Public guest play** uses the [separate guest lobby](docker/guests/README.md) behind HTTPS/WSS. Visitors select a game mode without signing up. Anyone can watch. Temporary saves belong to a browser session and expire 30 minutes after the player disconnects or when the service restarts.
+- **Web saves** begin when you finish creating your character. The first checkpoint goes to `--autosave` if set, or to the manual slot if only `--save` is set. With neither option, starting a game creates no file. If the first write fails, fix the path and retry from the same overview. With `--save`, disconnect and exit write to the active slot. Give `--autosave` a separate path outside the four slots and their backups. After resuming the automatic file, exit updates only that file until you save or load a manual slot. This keeps slot 1 intact when the automatic file came from another slot. On restart, the Docker entrypoint selects the newer nonempty file and uses the manual save if timestamps match.
+- **Local play** uses loopback by default. Binding to any other IP, including a wildcard, requires `--web-allow-remote` and still prints a warning. The single-player server provides no authentication or TLS. Anyone who can reach the listener may be able to play, change saves or quit. A spectator link only selects a view. Keep the listener private. Remote access needs an authenticated HTTPS/WSS gateway that enforces access per world and role.
+- **Public guest play** at [crt.dream-journey.io](https://crt.dream-journey.io/) uses a [separate guest lobby](docker/guests/README.md). Create a character without signing up. Anyone can watch. Each browser session holds up to four temporary characters. Press **L** in the same browser to continue. Temporary saves expire 30 minutes after the player disconnects or when the service restarts. **Delete temporary saves** removes every temporary character in this session. On a shared device, also delete any presets you saved in the browser.
 - **Optional authenticated play** uses the [per-world TLS gateway](docker/gateway/README.md) and a separate Compose project. It requires a registered client certificate and a login. Only its HTTPS port is published on loopback. The game stays on a private loopback interface and the browser uses built-in text rendering. Keep this setup private until you have reviewed the deployment and content rights.
 - **Browser protection** includes HTTP `Host` validation and matching `Origin` on WebSocket upgrades. CSP limits connections to `'self'` and blocks framing and form submissions. Responses set `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and same-origin resource and opener policies. Camera, microphone and geolocation access are disabled. The server blocks test and hidden files and limits connections, queues and wait times.
 
@@ -113,15 +144,17 @@ The entrypoint cannot verify Docker port mappings or restrict other containers. 
 
 The default Docker builder uses Rust 1.100.1. Refresh the pinned builder and runtime image digests when you review security updates. The default-feature Cargo minimum stays at Rust 1.75.
 
-Build and start the hardened headless web server with Docker Compose:
+Use Docker Compose to start a single-player server. With an empty save volume, the default `CRT_MODE=new` opens character creation.
 
 ```sh
 docker compose up -d --build
 ```
 
-The container runs as non-root user `crt` on a read-only root filesystem, persists saves under `/var/lib/crt/campaign.json` in the `crt-saves` volume, flushes saves cleanly on `SIGTERM` (`docker compose down`), and automatically resumes with `--load` on restart.
+For the account lobby, use `docker compose -f docker-compose.lobby.yml up -d --build` instead. The lobby stores accounts and characters in the `crt-lobby-data` volume.
 
-- **Key environment variables**: `CRT_LANG` (`ko`/`en`/locale ID, default `ko`), `CRT_MODE` (`campaign`/`survival`/`tutorial`, default `campaign`), `CRT_SEED`, `CRT_HOST_PORT` (default `8080`), `CRT_PUBLISH_ADDR` (default `127.0.0.1`), `CRT_WANDERING_HORDES=1`, `CRT_RANDOM_NPCS=1`, `CRT_MODS`, `CRT_LUA_MODS`, `CRT_THREADS`, `CRT_KERNEL_BACKEND`, and build arg `CRT_FEATURES` (default `lua,bn-sqlite,asm-kernels`).
+The single-player container runs as non-root user `crt` on a read-only root filesystem. The `crt-saves` volume holds the manual save at `/var/lib/crt/campaign.json` and the automatic checkpoint at `/var/lib/crt/autosave.json`. The server flushes saves on `SIGTERM` (`docker compose down`) and resumes the latest save on restart.
+
+- **Key environment variables**: `CRT_LANG` (`ko`/`en`/locale ID, default `ko`), `CRT_MODE` (`new` by default, with `campaign`, `survival` and `tutorial` for explicit command-line starts), `CRT_SEED`, `CRT_HOST_PORT` (default `8080`), `CRT_PUBLISH_ADDR` (default `127.0.0.1`), `CRT_WANDERING_HORDES=1` and `CRT_RANDOM_NPCS=1` (both apply only to fresh `CRT_MODE=campaign` games), `CRT_MODS`, `CRT_LUA_MODS`, `CRT_THREADS`, `CRT_KERNEL_BACKEND`, and build arg `CRT_FEATURES` (default `lua,bn-sqlite,asm-kernels`).
 - **Reverse proxy & remapped ports**: Set `CRT_WEB_ALLOWED_HOSTS` to a comma-separated list of exact `host[:port]` entries (for example `CRT_WEB_ALLOWED_HOSTS=crt.example.com` or `localhost:18080`). Leave it unset to keep strict loopback/bound-address `Host` checks. The list adds accepted authorities without granting access by user or role. For remote access, require an authenticated HTTPS/WSS gateway with world and role checks. Preserve the browser’s `Host` and `Origin` and forward the WebSocket upgrade for `/ws`.
 
 ## Tutorial, campaign options and optional features
@@ -138,6 +171,10 @@ The container runs as non-root user `crt` on a read-only root filesystem, persis
 - **Deterministic parallelism**: Set `CRT_THREADS=N` (`1..=64`) to override thread count for parallel loading, mapgen, parked-zone updates, and per-turn simulation (production defaults cap batch work at `16` and per-turn loops at `8`; tests default to `1`). Simulation results, saves, and replays remain bit-identical across all thread counts.
 
 ## Explore beyond the valley
+
+```sh
+cargo run --release --locked -- --campaign --lang en --save crt-save.json
+```
 
 Start with `--campaign` to explore Dusk Valley and its neighbors without a relay deadline.
 The default seed is 42. Injuries, detailed combat and ranged weapons are enabled.
@@ -2681,6 +2718,11 @@ With `--manual-pickup`, press `,` to choose what to take. You start with no stor
 Adding `--dangerous-pickups` raises the weight limit but leaves the storage limit in place.
 
 ## Play survival mode
+
+In **Dusk Valley survival mode**, guide the survivor `@` to the battery `*` at the depot,
+then cross the river to send a rescue signal from the radio tower `>`. Five regular zombies `Z`
+guard the shelter, depot and cabins, two decayed zombies `z` guard the bridges and one tough zombie `B`
+guards the tower. Time advances only when you act.
 
 ```sh
 cargo run --locked -- --survival --lang en

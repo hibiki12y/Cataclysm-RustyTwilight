@@ -22,6 +22,10 @@ pub struct MartialStyle {
     pub name: String,
     #[serde(skip)]
     pub name_context: Option<String>,
+    #[serde(skip)]
+    pub description: String,
+    #[serde(skip)]
+    pub description_context: Option<String>,
     pub id: String,
     pub techniques: Vec<String>,
     #[serde(skip_serializing)]
@@ -308,6 +312,14 @@ impl MartialArts {
                 .unwrap_or(&style.id)
                 .to_owned();
             style.name_context = row["name"]["ctxt"].as_str().map(str::to_owned);
+            let description = &row["description"];
+            style.description = description
+                .as_str()
+                .or_else(|| description["str"].as_str())
+                .or_else(|| description["str_sp"].as_str())
+                .unwrap_or_default()
+                .to_owned();
+            style.description_context = description["ctxt"].as_str().map(str::to_owned);
             style.read_buffs(&row)?;
             ensure!(!style.id.is_empty(), "missing martial art id");
             if let Some([requirement]) = row["autolearn"].as_array().map(Vec::as_slice) {

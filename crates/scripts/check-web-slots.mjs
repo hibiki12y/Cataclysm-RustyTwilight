@@ -1,64 +1,73 @@
 // Linux, Node 20+ and a local Playwright installation. Drive the actual CRT
 // executable so the caller's exit handler runs after the web loop returns.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
-import { accessSync, constants, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, rmdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
+import { waitFor, withBrowsers, withServer } from './web-browser.mjs';
 
-const [binary, ...engines] = process.argv.slice(2);
-const library = process.env.CRT_PLAYWRIGHT_DIR;
-assert(binary && library && isAbsolute(library), 'Set CRT_PLAYWRIGHT_DIR and pass a CRT binary');
-const { chromium, firefox, webkit } = createRequire(import.meta.url)(library);
-const browsers = new Map([['chromium', chromium], ['firefox', firefox], ['webkit', webkit]]);
-const data = fileURLToPath(new URL('../../data/json', import.meta.url));
-accessSync(resolve(binary), constants.X_OK);
-process.umask(0o077);
-
-async function waitFor(ready, description) {
-  const deadline = Date.now() + 30000;
-  while (!ready()) {
-    assert(Date.now() < deadline, description);
-    await sleep(40);
+// A successful character launch promises a recoverable game, even before
+// the first WebSocket connects. A failed write must leave the editor usable.
+async function firstCheckpoint(browser) {
+  const dir = mkdtempSync(join(tmpdir(), 'crt-new-slot-'));
+  try {
+    const manual = join(dir, 'new.json');
+    const automatic = join(dir, 'auto.json');
+    const args = ['--web', '127.0.0.1:0', '--save', manual];
+    const launch = ({ context, origin }) => context.request.post(origin + '/api/creation/start', {
+      headers: { Origin: origin }, data: { seed: '42', character: { name: 'Keeper' } },
+    });
+    const rejected = async server => {
+      const response = await launch(server);
+      assert.equal(response.status(), 422);
+      assert.deepEqual(await response.json(), { ok: false, error: 'save_failed' });
+      const status = await server.context.request.get(server.origin + '/api/status');
+      assert.equal((await status.json()).creating, true);
+      assert(!existsSync(manual));
+    };
+    await withServer(browser, dir, [...args, '--autosave', manual + '.slot2'], async server => {
+      await rejected(server);
+      assert(!existsSync(manual + '.slot2'));
+      await server.stop();
+    });
+    await withServer(browser, dir, [...args, '--autosave', automatic], async server => {
+      mkdirSync(automatic);
+      await rejected(server);
+      rmdirSync(automatic);
+      assert.equal((await launch(server)).status(), 200);
+      assert.equal(JSON.parse(readFileSync(automatic, 'utf8')).game.character.name, 'Keeper');
+      assert(!existsSync(manual), 'the first autosave wrote the primary manual slot');
+      await server.stop();
+    });
+    const single = join(dir, 'single.json');
+    await withServer(browser, dir, ['--web', '127.0.0.1:0', '--save', single], async server => {
+      assert.equal((await launch(server)).status(), 200);
+      assert.equal(JSON.parse(readFileSync(single, 'utf8')).game.character.name, 'Keeper');
+      await server.stop();
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 }
 
 async function visit(browser, dir, resume, exercise) {
   const manual = join(dir, 'manual.json');
   const auto = join(dir, 'auto.json');
-  const child = spawn(resolve(binary), [
+  await withServer(browser, dir, [
     '--web', '127.0.0.1:0', ...(resume ? ['--load', auto] : ['--campaign']),
-    '--lang', 'ko', '--data-dir', data,
-    '--save', manual, '--autosave', auto,
-  ], { cwd: dir, stdio: ['ignore', 'ignore', 'pipe'] });
-  const stopped = once(child, 'close');
-  let log = '';
-  child.stderr.on('data', chunk => { log = (log + chunk).slice(-4096); });
-  let context;
-  try {
-    const address = /listening on (http:\/\/127\.0\.0\.1:\d+)/;
-    await waitFor(() => address.test(log) || child.exitCode !== null, 'CRT startup');
-    const origin = log.match(address)?.[1];
-    assert(origin, 'Expected a local web listener');
-    context = await browser.newContext({
-      viewport: { width: 1536, height: 960 },
-      locale: 'ko-KR',
-      serviceWorkers: 'block',
-    });
-    await context.route('**/*', route => new URL(route.request().url()).origin === origin
-      ? route.continue() : route.abort());
+    '--lang', 'ko', '--save', manual, '--autosave', auto,
+  ], async ({ context, origin, stop: stopServer }) => {
     const page = await context.newPage();
     let action;
+    let active;
     let frames = 0;
     page.on('websocket', socket => socket.on('framereceived', ({ payload }) => {
       if (typeof payload === 'string') {
         const snapshot = JSON.parse(payload).snapshot;
         if (snapshot) {
           action = snapshot.action;
+          active = snapshot.status?.slots?.active;
           frames++;
         }
       }
@@ -69,44 +78,46 @@ async function visit(browser, dir, resume, exercise) {
     // A welcome frame can arrive before the tileset overlay has closed.
     await page.waitForFunction(() => document.querySelector('#status-banner')?.hidden &&
       document.querySelector('#role-badge')?.classList.contains('badge-player') &&
-      document.querySelector('#btn-save')?.disabled === false &&
+      document.querySelector('#hint-menu')?.disabled === false &&
       document.querySelector('#map-canvas')?.width > 0);
+    const pause = async key => {
+      await page.locator('#hint-menu').click();
+      await page.locator('#menu-modal .bn-pause-key').filter({ hasText: new RegExp('^' + key + '$') }).click();
+    };
     const save = async () => {
       const before = frames;
-      await page.locator('#btn-save').click();
+      await pause('s');
       await waitFor(() => frames > before, 'manual save reply');
       await waitFor(() => existsSync(manual), 'manual save file');
     };
     const waitTurn = async () => {
       const previous = action;
-      await page.keyboard.press('5');
+      // BN's wait key (including 5) is recorded as a period.
+      await page.keyboard.press('.');
       await waitFor(() => action > previous, 'next turn');
     };
     const stop = async (exit, disconnected) => {
       if (exit === 'quit') {
-        await page.locator('#btn-quit').click();
+        await pause('q');
       } else {
         if (exit === 'disconnect') {
-          await context.close();
-          context = undefined;
-          await waitFor(() => existsSync(auto), 'disconnect flush');
+          await page.close();
+          // Only another player's welcome guarantees that disconnect saving
+          // is finished. The autosave could already exist before this turn.
+          const reconnect = await context.newPage();
+          let welcomed = false;
+          reconnect.on('websocket', socket => socket.on('framereceived', ({ payload }) => {
+            if (typeof payload === 'string' && JSON.parse(payload).type === 'welcome') welcomed = true;
+          }));
+          await reconnect.goto(origin, { waitUntil: 'domcontentloaded' });
+          await waitFor(() => welcomed, 'player reconnect after disconnect flush');
           disconnected();
         }
-        assert(child.kill('SIGTERM'));
       }
-      await waitFor(() => child.exitCode !== null || child.signalCode !== null, 'server exit');
-      assert.deepEqual(await stopped, [0, null]);
+      await stopServer(exit !== 'quit');
     };
-    await exercise({ page, waitTurn, save, stop });
-  } finally {
-    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
-    const timer = setTimeout(() => child.kill('SIGKILL'), 12000);
-    try { await stopped; }
-    finally {
-      clearTimeout(timer);
-      if (context) await context.close();
-    }
-  }
+    await exercise({ page, waitTurn, save, stop, activeSlot: () => active });
+  });
 }
 
 // Give every case a private set of paths. The backup case starts four
@@ -120,8 +131,10 @@ async function check(browser, slot, exit) {
   const load = file => JSON.parse(readFileSync(file, 'utf8')).game;
   const keep = (file, bytes) => assert(bytes.equals(readFileSync(file)), 'inactive generation changed');
   const select = async (page, index) => {
-    await page.locator('#slots-row .slot-btn').nth(index - 1).click();
-    await page.locator('#slot-modal').waitFor();
+    await page.keyboard.press('F3');
+    const card = page.locator('#slot-modal .slot-card').nth(index - 1);
+    await card.click();
+    await page.waitForFunction(i => document.querySelectorAll('#slot-modal .slot-card')[i]?.classList.contains('selected'), index - 1);
   };
   const write = page => page.locator('#slot-modal .btn-accent').click();
   const done = page => page.locator('#slot-modal').waitFor({ state: 'hidden' });
@@ -129,7 +142,7 @@ async function check(browser, slot, exit) {
   let initial;
   let previous;
   try {
-    await visit(browser, dir, false, async ({ page, waitTurn, save, stop }) => {
+    await visit(browser, dir, false, async ({ page, waitTurn, save, stop, activeSlot }) => {
       await save();
       initial = readFileSync(manual);
       await waitTurn();
@@ -146,17 +159,17 @@ async function check(browser, slot, exit) {
       await select(page, slot);
       await write(page);
       await done(page);
-      assert((await page.locator('#slots-active').textContent()).includes('#' + slot));
-      assert.equal(load(selected).actions, prior ? '55' : '5');
+      assert.equal(activeSlot(), slot - 1);
+      assert.equal(load(selected).actions, prior ? '..' : '.');
       keep(manual, initial);
       await waitTurn();
       await stop(exit, () => {
         keep(manual, initial);
-        assert.equal(load(selected).actions, '55');
+        assert.equal(load(selected).actions, '..');
       });
     });
     keep(manual, initial);
-    assert.equal(load(selected).actions, prior ? '555' : '55');
+    assert.equal(load(selected).actions, prior ? '...' : '..');
     assert.deepEqual(load(selected), load(auto));
     if (!prior) {
       assert(!existsSync(backup), 'unexpected primary backup rotation');
@@ -176,7 +189,7 @@ async function check(browser, slot, exit) {
     keep(manual, initial);
     keep(backup, previous);
     keep(selected, inactive);
-    assert.equal(load(auto).actions, '5555');
+    assert.equal(load(auto).actions, '....');
     await visit(browser, dir, true, async ({ page, waitTurn, stop }) => {
       await select(page, slot);
       const read = page.locator('#slot-modal .dialog-actions button').nth(1);
@@ -189,7 +202,7 @@ async function check(browser, slot, exit) {
     });
     keep(manual, initial);
     keep(backup, previous);
-    assert.equal(load(selected).actions, '5555');
+    assert.equal(load(selected).actions, '....');
     assert.deepEqual(load(selected), load(auto));
     // The same action confirmed twice should finally replace slot one.
     await visit(browser, dir, true, async ({ page, stop }) => {
@@ -205,29 +218,19 @@ async function check(browser, slot, exit) {
     });
     keep(backup, initial);
     assert.deepEqual(load(manual), load(auto));
-    assert.equal(load(manual).actions, '5555');
+    assert.equal(load(manual).actions, '....');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
-for (const name of engines.length ? engines : browsers.keys()) {
-  assert(browsers.has(name), 'Choose chromium, firefox or webkit');
-  const options = { headless: true };
-  if (name === 'chromium') {
-    options.chromiumSandbox = true;
-    options.args = ['--disable-background-networking'];
-    if (process.env.CRT_CHROME_BIN) options.executablePath = process.env.CRT_CHROME_BIN;
-  }
-  const browser = await browsers.get(name).launch(options);
-  try {
-    for (const slot of [2, 3, 4]) {
-      for (const exit of ['disconnect', 'quit', 'signal', 'backup']) {
-        await check(browser, slot, exit);
-        console.log('PASS', name, 'slot', slot, exit);
-      }
+await withBrowsers(async (browser, name) => {
+  await firstCheckpoint(browser);
+  console.log('PASS', name, 'creation checkpoint, path conflicts and retry');
+  for (const slot of [2, 3, 4]) {
+    for (const exit of ['disconnect', 'quit', 'signal', 'backup']) {
+      await check(browser, slot, exit);
+      console.log('PASS', name, 'slot', slot, exit);
     }
-  } finally {
-    await browser.close();
   }
-}
+});

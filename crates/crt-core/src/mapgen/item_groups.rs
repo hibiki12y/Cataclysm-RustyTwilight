@@ -211,8 +211,10 @@ impl Entry {
                 );
             }
         }
-        let details = (outfit && matches!(target, Target::Item(_)) && value.is_object())
-            .then(|| Box::new(value.clone()));
+        let details = (outfit
+            && value.is_object()
+            && (matches!(target, Target::Item(_)) || value.get("custom-flags").is_some()))
+        .then(|| Box::new(value.clone()));
         let firearm = super::GunModifier::read(value).map(Box::new);
         Ok(Some(Self {
             target,
@@ -440,10 +442,12 @@ impl ItemGroups {
         source: &Value,
         rng: &mut Random,
         remaining: &mut usize,
+        group_flags: bool,
     ) -> Result<Vec<(String, u32, Value)>> {
         let mut draw = Draw::new(self, rng, remaining);
         let mut selected = Vec::new();
         draw.outfit = Some(&mut selected);
+        draw.group_flags = group_flags;
         if let Some(name) = source.as_str() {
             draw.named(name, 0)?;
         } else {
@@ -801,6 +805,7 @@ struct Draw<'a> {
     /// The modifiers of each item, inside out.
     states: Option<Vec<(Vec<super::GunModifier>, Vec<Layer>)>>,
     outfit: Option<&'a mut Vec<(String, u32, Value)>>,
+    group_flags: bool,
 }
 
 impl<'a> Draw<'a> {
@@ -812,6 +817,7 @@ impl<'a> Draw<'a> {
             items: Vec::new(),
             states: None,
             outfit: None,
+            group_flags: false,
         }
     }
 
@@ -866,6 +872,7 @@ impl<'a> Draw<'a> {
             }
             let count = entry.count(self.rng);
             let start = self.items.len();
+            let first = self.outfit.as_ref().map_or(0, |items| items.len());
             match &entry.target {
                 Target::Item(name) if count > 0 && name != "null" => {
                     if let Some(outfit) = self.outfit.as_mut() {
@@ -889,6 +896,23 @@ impl<'a> Draw<'a> {
                     }
                 }
                 Target::Inline(inner) => self.group(inner, depth + 1)?,
+            }
+            // A modifier on a group belongs to each item that draw returned,
+            // including an already packaged item such as a charged headset.
+            if self.group_flags && matches!(entry.target, Target::Group(_)) {
+                if let Some(flags) = entry.outfit.as_deref().and_then(|v| v.get("custom-flags")) {
+                    let flags = flags.as_array().context("expected outfit flags")?;
+                    let outfit = self.outfit.as_mut().context("missing outfit")?;
+                    for (_, _, item) in &mut outfit[first..] {
+                        if item["custom-flags"].is_null() {
+                            item["custom-flags"] = Value::Array(Vec::new());
+                        }
+                        item["custom-flags"]
+                            .as_array_mut()
+                            .context("expected item flags")?
+                            .extend_from_slice(flags);
+                    }
+                }
             }
             if let Some(rows) = &mut self.states {
                 rows.resize_with(self.items.len(), Default::default);

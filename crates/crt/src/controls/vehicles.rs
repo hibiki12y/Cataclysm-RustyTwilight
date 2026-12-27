@@ -1340,7 +1340,17 @@ pub(super) const REMOTE: Device = Device {
     },
     row: |game, v, _, lang| {
         let on = game.world.vehicle_remote_controlled(v.id);
-        let ready = on || game.world.remote_controller_item().is_some();
+        let controller = game.world.remote_controller_item();
+        let implant = if on {
+            game.world.bionic_active("bio_remote")
+        } else {
+            controller.is_none() && game.world.has_bionic("bio_remote")
+        };
+        let ready = on
+            || controller.is_some()
+            || implant
+                && game.world.bionic_power_j() >= 1_000
+                && !game.world.bionic_active("bio_remote");
         DeviceRow {
             name: lang.text("원격 조작", "Remote control").into(),
             state: if on {
@@ -1348,12 +1358,19 @@ pub(super) const REMOTE: Device = Device {
             } else {
                 lang.text("끔", "off").into()
             },
-            detail: lang
-                .text(
+            detail: if implant {
+                lang.text(
+                    "내장 조종기로 연결합니다. 연결에 1 kJ.",
+                    "Built-in controller. Link costs 1 kJ.",
+                )
+                .into()
+            } else {
+                lang.text(
                     "원격 조종기로 밖에서 운전합니다.",
                     "Drives remotely with a controller.",
                 )
-                .into(),
+                .into()
+            },
             enabled: ready,
         }
     },
@@ -1361,12 +1378,10 @@ pub(super) const REMOTE: Device = Device {
         ensure!(*deed == Deed::Act('.'), "no such action");
         if game.world.vehicle_remote_controlled(id) {
             game.world.stop_remote_control(id)?;
-        } else {
-            let item = game
-                .world
-                .remote_controller_item()
-                .context("no powered remote controller")?;
+        } else if let Some(item) = game.world.remote_controller_item() {
             game.world.start_remote_control(id, item)?;
+        } else {
+            game.world.start_bionic_remote(id)?;
         }
         Ok(Step::Changed)
     },

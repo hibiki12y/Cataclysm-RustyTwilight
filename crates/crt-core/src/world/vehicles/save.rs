@@ -47,6 +47,11 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn restore_vehicles(&mut self, saved: Option<&State>) -> Result<()> {
+        ensure!(
+            self.bionic_active("bio_remote")
+                == saved.is_some_and(|s| s.vehicles.iter().any(|v| v.uses_implant_remote())),
+            "remote control implant and vehicle link disagree"
+        );
         let mut cargo = BTreeSet::new();
         self.validate_animal_care(&mut cargo)?;
         self.validate_pet_leashes(&mut cargo)?;

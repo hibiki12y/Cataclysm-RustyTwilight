@@ -356,6 +356,8 @@ pub struct Monster<'a> {
     summon: Option<magic::Summon>,
     hallucination: Option<hallucinations::Hallucination>,
     mission_pet: Option<Box<community::events::Pet>>,
+    /// Regenerated with the profession before restoring actor positions and timers.
+    starting_pet: bool,
     // Derived from the generated, clearance-only Hub floor on each reload.
     hub_turret: bool,
     // Derived from mission placement and retained when a visitor changes slots.

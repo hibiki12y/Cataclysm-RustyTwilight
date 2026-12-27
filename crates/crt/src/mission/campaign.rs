@@ -292,6 +292,10 @@ pub struct Campaign<'a> {
     pub(crate) work_report: Option<crt_core::crafting::WorkReport>,
     pub(crate) craft_report: Option<crt_core::crafting::CraftReport>,
     pub(crate) start_site: Option<SiteStart<'a>>,
+    /// Regenerate a safe landing on the selected floor before adding companions.
+    pub(crate) protect_start: bool,
+    /// Excess profession equipment travels only as far as the starting floor.
+    pub(super) starting_gear: Vec<u64>,
     pub(crate) building: Option<std::sync::Arc<Building<'a>>>,
     pub(crate) character: Option<std::sync::Arc<crt_core::character::CharacterProfile>>,
     pub(crate) options: Option<crt_core::character::CharacterOptions>,
@@ -308,17 +312,14 @@ pub struct Campaign<'a> {
 
 impl<'a> Campaign<'a> {
     pub(super) fn new(
-        seed: u64,
+        plan: Frontier,
         maps: &'a MapLibrary,
         valley: &Map,
         clock_start: super::ClockStart,
         rules: CampaignRules,
         imported: bool,
-        frontier_spawns: bool,
     ) -> Result<Self> {
-        let plan = Frontier::new(seed)
-            .with_wave(rules.wave())
-            .with_frontier_spawns(frontier_spawns);
+        let plan = plan.with_wave(rules.wave());
         let mut gates = [Point { x: 0, y: 0 }; 4];
         if !imported {
             for (gate, dir) in gates.iter_mut().zip(SIDES) {
@@ -349,6 +350,8 @@ impl<'a> Campaign<'a> {
             work_report: None,
             craft_report: None,
             start_site: None,
+            protect_start: false,
+            starting_gear: Vec::new(),
             building: None,
             options: None,
             ranged_kit: None,
@@ -356,7 +359,7 @@ impl<'a> Campaign<'a> {
             clock_start,
             maps,
             plan,
-            frontier_spawns,
+            frontier_spawns: plan.frontier_spawns(),
             gates,
             names: BTreeMap::from([(
                 RegionCoord::VALLEY,
@@ -411,7 +414,7 @@ impl<'a> Campaign<'a> {
             return None;
         }
         let i = SIDES.iter().position(|&d| d == dir)?;
-        let next = coord.neighbor(dir)?;
+        let next = self.plan.neighbor(coord, dir)?;
         if let Some(building) = self.building_at(coord) {
             building.gate(dir)?;
         }
@@ -532,6 +535,10 @@ impl<'a> Campaign<'a> {
                     .map(|w| (w, None));
             }
             let level = LevelCoord::from_zone_id(id).context("invalid campaign zone")?;
+            ensure!(
+                self.plan.allows_region(level.region),
+                "outside the starting overmap"
+            );
             if level.z != 0 {
                 if let Some(building) = self.building_at(level.region) {
                     return building.fresh(level.z).map(|w| (w, None));
@@ -543,6 +550,10 @@ impl<'a> Campaign<'a> {
             }
         }
         let coord = RegionCoord::from_zone_id(id).context("noncanonical region id")?;
+        ensure!(
+            self.plan.allows_region(coord),
+            "outside the starting overmap"
+        );
         let (world, name) = self.generate_for_restore(data, coord)?;
         Ok((world, Some((coord, name))))
     }
@@ -720,7 +731,17 @@ impl Mission<'_> {
             return Ok(());
         }
         let hazard = c.hazard;
+        let named_start = c.options.as_ref().is_some_and(|o| o.map_start);
+        if c.protect_start {
+            self.world.clear_starting_monsters(self.world.player())?;
+        }
+        self.world.unpack_starting_gear(&c.starting_gear)?;
+        c.starting_gear.clear();
         self.populate_residents()?;
+        if named_start {
+            self.world
+                .bring_starting_companions(self.seed().context("missing world seed")?)?;
+        }
         if let Some((kind, level)) = hazard {
             self.world.add_field(self.world.player(), kind, level)?;
         }
@@ -971,6 +992,14 @@ impl Mission<'_> {
         self.campaign.as_ref()?.character.as_deref()
     }
 
+    pub(crate) fn character_options(&self) -> Option<&crt_core::character::CharacterOptions> {
+        self.campaign.as_ref()?.options.as_ref()
+    }
+
+    pub(crate) fn survivor_name(&self) -> Option<&str> {
+        self.character_options()?.name.as_deref()
+    }
+
     pub fn training(&self) -> Option<&crt_core::character::Training> {
         self.world.training()
     }
@@ -979,6 +1008,18 @@ impl Mission<'_> {
         self.world
             .level_coord()
             .map_or(RegionCoord::VALLEY, |c| c.region)
+    }
+
+    /// A multi-storey starting building occupies the region east of the
+    /// central map. Its name stays with that region when the player leaves.
+    pub(crate) fn scenario_region(&self) -> Option<RegionCoord> {
+        let campaign = self.campaign.as_ref()?;
+        campaign.options.as_ref().filter(|o| o.map_start)?;
+        Some(if campaign.building.is_some() {
+            Building::REGION
+        } else {
+            RegionCoord::VALLEY
+        })
     }
 
     pub(crate) fn bn_world(&self) -> Option<&crt_core::BnSave> {
@@ -1039,6 +1080,12 @@ impl Mission<'_> {
             .map_or(RegionKind::Valley, |c| c.plan.kind(coord))
     }
 
+    pub(crate) fn is_rock_border(&self, coord: RegionCoord) -> bool {
+        self.campaign
+            .as_ref()
+            .is_some_and(|c| c.plan.is_rock_border(coord))
+    }
+
     /// Whether a map that was read shows the region at `coord`.
     pub(crate) fn map_shows(&self, coord: RegionCoord) -> bool {
         let campaign = self.campaign.as_ref().filter(|c| !c.imported);
@@ -1052,13 +1099,8 @@ impl Mission<'_> {
     }
 
     pub fn neighbor_kind(&self, dir: Direction) -> Option<RegionKind> {
-        Some(
-            self.campaign
-                .as_ref()
-                .filter(|c| !c.imported)?
-                .plan
-                .kind(self.region_coord().neighbor(dir)?),
-        )
+        let plan = self.campaign.as_ref().filter(|c| !c.imported)?.plan;
+        Some(plan.kind(plan.neighbor(self.region_coord(), dir)?))
     }
 
     pub fn road(&self, dir: Direction) -> bool {

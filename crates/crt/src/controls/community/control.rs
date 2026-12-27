@@ -23,7 +23,7 @@ pub(crate) fn shown_name(
     if world.left_body() == Some(id) {
         lang.text("원래 몸", "Your old body").to_owned()
     } else {
-        name.to_owned()
+        lang.resident_name(name).to_owned()
     }
 }
 

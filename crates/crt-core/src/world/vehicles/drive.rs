@@ -496,6 +496,7 @@ impl World<'_> {
         let hazards = self.vehicle_hazards_enabled();
         let watercraft =
             self.in_wave(crate::world::gates::VEH_WATERCRAFT) && self.is_watercraft_ready(v, data);
+        let drone = unattended && v.is_remote() && v.has_drone_rotors(data);
         let limit = if watercraft || !hazards {
             4
         } else {
@@ -524,13 +525,17 @@ impl World<'_> {
         }
         ensure!(
             (hazards
+                || drone
                 || watercraft
                 || v.working(data).filter(|(_, d)| d.has_flag("WHEEL")).count() >= 2)
                 && (unattended || self.berth(v, data) == Some(self.player)),
             "vehicle cannot roll"
         );
         ensure!(
-            steer == 0 || watercraft || v.working(data).any(|(_, d)| d.has_flag("STEERABLE")),
+            steer == 0
+                || drone
+                || watercraft
+                || v.working(data).any(|(_, d)| d.has_flag("STEERABLE")),
             "steering unavailable"
         );
         if !unattended {

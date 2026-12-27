@@ -12,9 +12,9 @@ build *args:
 run *args:
     cargo run --locked --release --bin crt -- "$@"
 
-# Start the browser client on loopback with the usual CRT arguments.
+# Open the web character creator on loopback. Pass --campaign for a fixed start.
 web *args:
-    cargo run --locked --release --bin crt -- --web --campaign "$@"
+    cargo run --locked --release --bin crt -- --web "$@"
 
 # Start the SDL2 tile window.
 tiles *args:

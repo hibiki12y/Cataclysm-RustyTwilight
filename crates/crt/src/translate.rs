@@ -85,6 +85,8 @@ impl Locale {
 pub(crate) struct Tongue {
     pub locale: &'static Locale,
     library: Library,
+    /// Only new web survivors use the bundled character-creation vocabulary.
+    pub survivor_names: bool,
 }
 
 impl Tongue {
@@ -101,18 +103,30 @@ impl Tongue {
     #[cfg(test)]
     pub fn from_po(id: &str, po: &str) -> Language {
         let catalog = catalog::Catalog::from_po(po).expect("PO text");
-        Self::leak(Locale::named(id).expect("id"), Library::new(vec![catalog]))
+        Self::leak(
+            Locale::named(id).expect("id"),
+            Library::new(vec![catalog]),
+            false,
+        )
     }
 
     /// A loaded language from the bytes of one MO file.
     #[cfg(test)]
     pub fn from_mo(id: &str, bytes: &[u8]) -> Language {
         let catalog = catalog::Catalog::from_mo(bytes).expect("MO bytes");
-        Self::leak(Locale::named(id).expect("id"), Library::new(vec![catalog]))
+        Self::leak(
+            Locale::named(id).expect("id"),
+            Library::new(vec![catalog]),
+            false,
+        )
     }
 
-    fn leak(locale: &'static Locale, library: Library) -> Language {
-        Language::Loaded(Box::leak(Box::new(Self { locale, library })))
+    fn leak(locale: &'static Locale, library: Library, survivor_names: bool) -> Language {
+        Language::Loaded(Box::leak(Box::new(Self {
+            locale,
+            library,
+            survivor_names,
+        })))
     }
 }
 
@@ -136,6 +150,7 @@ pub(crate) struct Languages {
     root: Option<PathBuf>,
     mods: Vec<PathBuf>,
     open: [Option<Language>; 13],
+    survivor_names: bool,
     #[cfg(test)]
     pub reads: usize,
 }
@@ -167,6 +182,7 @@ impl Languages {
             root,
             mods,
             open: [None; 13],
+            survivor_names: false,
             #[cfg(test)]
             reads: 0,
         }
@@ -191,6 +207,19 @@ impl Languages {
         &self.mods
     }
 
+    /// Call before opening the first locale for a character creator or a
+    /// resumed survivor. Old games retain their original display and search text.
+    pub fn enable_survivor_names(&mut self) {
+        if !self.survivor_names {
+            self.survivor_names = true;
+            for cached in &mut self.open {
+                if cached.is_some_and(Language::korean) {
+                    *cached = None;
+                }
+            }
+        }
+    }
+
     /// The language, and one notice for each file that cannot be read.
     pub fn open(&mut self, locale: &'static Locale) -> (Language, Vec<Notice>) {
         let index = LOCALES.iter().position(|l| l.id == locale.id);
@@ -205,11 +234,13 @@ impl Languages {
         let mut notices = Vec::new();
         let catalogs = self.read(locale, &mut notices);
         let library = Library::new(catalogs);
-        let language = if matches!(locale.id, "ko_KR" | "en_US") && library.is_empty() {
-            locale.screen()
-        } else {
-            Tongue::leak(locale, library)
-        };
+        let survivor_names = self.survivor_names && locale.korean();
+        let language =
+            if !survivor_names && matches!(locale.id, "ko_KR" | "en_US") && library.is_empty() {
+                locale.screen()
+            } else {
+                Tongue::leak(locale, library, survivor_names)
+            };
         self.open[index] = Some(language);
         (language, notices)
     }

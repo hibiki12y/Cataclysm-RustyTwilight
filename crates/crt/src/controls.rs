@@ -1479,6 +1479,10 @@ impl<'a> Session<'a> {
             // The list that asks about sleep opens by itself. A recorded
             // command after it was chosen without it.
             self.leave_sleep_question();
+            // Closing the test results costs no moves and is absent from the replay.
+            if self.mode == Mode::Panel && self.panel.id == powers::blood::PANEL.id {
+                self.cancel();
+            }
             if key == 'z'
                 && self.mode == Mode::Mobility
                 && !self.mobility.submenu()

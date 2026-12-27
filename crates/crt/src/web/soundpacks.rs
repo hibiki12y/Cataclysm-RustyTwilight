@@ -184,11 +184,7 @@ pub(crate) fn discover_soundpacks(roots: &StaticRoots) -> (String, Vec<Soundpack
             let view = p.view.to_ascii_lowercase();
             id.contains("ats") || name.contains("@'s") || view.contains("@'s")
         })
-        .or_else(|| {
-            found
-                .iter()
-                .find(|p| !p.id.eq_ignore_ascii_case("basic"))
-        })
+        .or_else(|| found.iter().find(|p| !p.id.eq_ignore_ascii_case("basic")))
         .or_else(|| found.first())
         .map(|p| p.id.clone())
         .unwrap_or_default();
@@ -223,7 +219,7 @@ fn collect_json_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
             && path
                 .extension()
                 .and_then(|e| e.to_str())
-                .map_or(false, |e| e.eq_ignore_ascii_case("json"))
+                .is_some_and(|e| e.eq_ignore_ascii_case("json"))
         {
             out.push(path);
         }
@@ -279,8 +275,7 @@ fn strip_json_comments(input: &str) -> String {
 fn encode_segment(seg: &str) -> String {
     let mut out = String::with_capacity(seg.len());
     for byte in seg.bytes() {
-        let unreserved = byte.is_ascii_alphanumeric()
-            || matches!(byte, b'-' | b'_' | b'.' | b'~');
+        let unreserved = byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~');
         if unreserved {
             out.push(byte as char);
         } else {
@@ -372,12 +367,12 @@ fn build_manifest(pack_id: &str, pack_dir: &Path) -> SoundpackManifest {
                         for item in arr {
                             let raw = match item {
                                 serde_json::Value::String(s) => Some(s),
-                                serde_json::Value::Object(mut obj) => obj
-                                    .remove("file")
-                                    .and_then(|v| match v {
+                                serde_json::Value::Object(mut obj) => {
+                                    obj.remove("file").and_then(|v| match v {
                                         serde_json::Value::String(s) => Some(s),
                                         _ => None,
-                                    }),
+                                    })
+                                }
                                 _ => None,
                             };
                             if let Some(raw_path) = raw {

@@ -369,6 +369,64 @@ fn a_mod_that_repeats_a_built_in_default_is_not_reported() {
     assert_eq!(names(&other, &[]), changed);
 }
 
+/// Start-only settings take effect at character creation. Verify both
+/// the installed options and the remaining unsupported city-size changes.
+#[test]
+fn creation_rules_are_only_reported_if_they_do_not_apply() {
+    let pack = Pack::new(&[
+        ("core", json!([])),
+        (
+            "starting",
+            json!([
+                row("BLACK_ROAD", "bool", json!(true)),
+                row("STATIC_NPC", "bool", json!(false)),
+                row("STARTING_NPC", "string", json!("never")),
+                row("CITY_SIZE", "int", json!(0)),
+                row("CHARACTER_POINT_POOLS", "string", json!("multi_pool")),
+                row("ENFORCE_PROFESSION_AGE_RANGE", "bool", json!(false)),
+                row("INITIAL_STAT_POINTS", "int", json!(4)),
+                row("INITIAL_TRAIT_POINTS", "int", json!(2)),
+                row("INITIAL_SKILL_POINTS", "int", json!(3)),
+                row("MAX_TRAIT_POINTS", "int", json!(5)),
+            ]),
+        ),
+        (
+            "changed",
+            json!([
+                row("CITY_SIZE", "int", json!(3)),
+                row("MAX_TRAIT_POINTS", "int", json!(-1)),
+                row("STARTING_NPC", "string", json!("sometimes")),
+                row("CHARACTER_POINT_POOLS", "string", json!("unknown")),
+            ]),
+        ),
+    ]);
+    let data = pack.load(&["starting"]).unwrap();
+    assert!(names(&data, &[]).is_empty());
+    let rules = crate::character::CreationRules::from_catalog(&data);
+    assert!(!rules.enforce_profession_age && !rules.single_pool && !rules.freeform);
+    assert_eq!(
+        [
+            rules.initial.stats,
+            rules.initial.traits,
+            rules.initial.skills,
+            rules.trait_limit
+        ],
+        [4, 2, 3, 5]
+    );
+    let changed = pack.load(&["starting", "changed"]).unwrap();
+    assert_eq!(names(&changed, &[]), ["CITY_SIZE", "MAX_TRAIT_POINTS"]);
+    assert_eq!(
+        crate::character::CreationRules::from_catalog(&changed).trait_limit,
+        12
+    );
+    assert_eq!(changed.options().text("STARTING_NPC"), Some("never"));
+    assert_eq!(
+        changed.options().text("CHARACTER_POINT_POOLS"),
+        Some("multi_pool")
+    );
+    assert!(changed.options().ignored().next().is_none());
+}
+
 /// The notice lists a changed option once, although two mods set it. It
 /// leaves out core rows, unchanged values, options with a rule in CRT and
 /// options that BN never reads.

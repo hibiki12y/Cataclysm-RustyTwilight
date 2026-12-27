@@ -9,10 +9,11 @@ use anyhow::{ensure, Context, Result};
 
 impl<'a> World<'a> {
     /// Physical ids begin at one. Zero identifies an integrated gun only
-    /// for the current pilot, without adding a disposable item to inventory.
+    /// on a mech or an extended arm, without inventing an inventory item.
     pub fn firing_weapon_id(&self) -> Option<u64> {
         self.mech_weapon()
             .map(|_| 0)
+            .or_else(|| self.shotgun_arm().map(|_| 0))
             .or_else(|| self.weapon_instance())
     }
 
@@ -21,7 +22,11 @@ impl<'a> World<'a> {
         id: u64,
     ) -> Option<std::borrow::Cow<'a, crate::GunStats>> {
         if id == 0 {
-            return Some(std::borrow::Cow::Borrowed(self.mech_gun()?.1));
+            let gun = self
+                .mech_gun()
+                .map(|(_, gun)| gun)
+                .or_else(|| self.map.catalog().gun_stats(self.shotgun_arm()?))?;
+            return Some(std::borrow::Cow::Borrowed(gun));
         }
         self.fitted_gun_stats(id)
     }
@@ -54,6 +59,14 @@ impl<'a> World<'a> {
                     .is_some_and(|g| g.modes.len() > 1))
     }
 
+    /// A mech displays its own fire mode together with its power reserve.
+    pub fn wielded_fire_mode(&self) -> Option<&str> {
+        if self.mech_weapon().is_some() {
+            return None;
+        }
+        self.fire_mode(self.firing_weapon_id()?)
+    }
+
     pub fn fire_mode(&self, id: u64) -> Option<&str> {
         if self.auxiliary_guns_enabled() {
             if let Some(mode) = self.items.ammo.modes.get(&id) {
@@ -67,8 +80,12 @@ impl<'a> World<'a> {
         if !self.burst_fire_enabled() {
             return None;
         }
-        if id == 0 && self.mech_weapon().is_some() {
-            return Some(self.mech_fire_mode());
+        if id == 0 {
+            return if self.mech_weapon().is_some() {
+                Some(self.mech_fire_mode())
+            } else {
+                self.shotgun_mode()
+            };
         }
         let kind = self.items.batch(id)?.1.kind;
         let catalog = self.map.catalog();
@@ -119,7 +136,12 @@ impl<'a> World<'a> {
             .context("invalid firing mode")?;
         let next = &modes[(index + 1) % modes.len()];
         if id == 0 {
-            self.set_mech_mode((next != "DEFAULT").then(|| next.clone()));
+            let mode = (next != "DEFAULT").then(|| next.clone());
+            if self.mech_weapon().is_some() {
+                self.set_mech_mode(mode);
+            } else {
+                self.set_shotgun_mode(mode);
+            }
         } else if let Some(mod_id) = parse_aux_mode(next) {
             self.select_auxiliary(id, Some(mod_id))?;
         } else if next == "DEFAULT" {

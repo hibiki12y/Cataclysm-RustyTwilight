@@ -50,6 +50,7 @@ CLOUDFLARE_TOKEN=ci-connector-placeholder docker compose --env-file /dev/null \
     -f docker-compose.guest.yml config --format json |
     python3 -c '
 import json, sys
+from pathlib import Path
 raw = sys.stdin.read()
 assert "ci-connector-placeholder" not in raw
 stack = json.loads(raw)
@@ -68,7 +69,14 @@ env = guest["environment"]
 assert env["CRT_MODE"] == "guest" and env["CRT_LOBBY_SECURE_COOKIE"] == "1"
 assert env["CRT_WEB_ALLOWED_HOSTS"] == "crt.dream-journey.io"
 assert guest["build"]["target"] == "private-world" and guest["read_only"]
-assert not guest.get("volumes") and any(p.startswith("/var/lib/crt:") for p in guest["tmpfs"])
+# The media are read-only host mounts. Player files must remain on tmpfs.
+mounts = guest["volumes"]
+assert len(mounts) == 2 and all(m["type"] == "bind" and m["read_only"] for m in mounts)
+assert {m["target"]: Path(m["source"]) for m in mounts} == {
+    "/opt/crt/gfx": Path.cwd() / "gfx", "/opt/crt/sound": Path.cwd() / "sound",
+}
+assert env["CRT_LOBBY_DIR"] == "/var/lib/crt/guests"
+assert any(p.startswith("/var/lib/crt:") for p in guest["tmpfs"])
 port, = guest["ports"]
 assert port["host_ip"] == "127.0.0.1" and str(port["published"]) == "8080" and port["target"] == 8080
 '
@@ -90,17 +98,23 @@ python3 crates/scripts/check-image-layers.py --runtime-image "$tag-runtime" \
 check_service() {
     local image=$1 mode=$2 id
     local -a options=()
+    # Exercise the actual image default on an empty volume.
+    if [[ "$mode" != new ]]; then options+=(--env "CRT_MODE=$mode"); fi
     if [[ "$mode" == guest ]]; then
-        options+=(--env CRT_WEB_ALLOWED_HOSTS=crt.dream-journey.io --env CRT_LOBBY_SECURE_COOKIE=1
+        options+=(--env CRT_WEB_ALLOWED_HOSTS=guest.invalid --env CRT_LOBBY_SECURE_COOKIE=1
+            --env CRT_LOBBY_DIR=/var/lib/crt/guests
             --tmpfs /var/lib/crt:noexec,nosuid,nodev,size=512m,uid=10001,gid=10001,mode=0700)
     fi
     id=$(docker run --detach --network none --read-only --cap-drop ALL \
         --security-opt no-new-privileges --tmpfs /tmp:noexec,nosuid,nodev,size=64m \
-        --env CRT_BIND=127.0.0.1 --env "CRT_MODE=$mode" "${options[@]}" "$image")
+        --env CRT_BIND=127.0.0.1 "${options[@]}" "$image")
     containers+=("$id")
     for ((attempt=0; attempt<90; ++attempt)); do
         if docker exec "$id" /usr/local/bin/crt-healthcheck.sh 2>/dev/null; then
             echo "$image $mode passed its loopback health check"
+            if [[ "$mode" != campaign ]]; then
+                python3 crates/scripts/check-image-creation.py "$id" "$mode"
+            fi
             docker stop --time 30 "$id" >/dev/null
             test "$(docker inspect --format '{{.State.ExitCode}}' "$id")" = 0
             return
@@ -111,7 +125,9 @@ check_service() {
     echo "$image $mode did not become healthy" >&2
     return 1
 }
+check_service "$tag-runtime" new
 check_service "$tag-runtime" campaign
 check_service "$tag-runtime" lobby
+check_service "$tag-private" new
 check_service "$tag-private" campaign
 check_service "$tag-private" guest

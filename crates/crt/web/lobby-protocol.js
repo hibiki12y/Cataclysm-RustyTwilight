@@ -33,7 +33,7 @@ export const LOBBY_MENU_ITEMS = Object.freeze([
   Object.freeze({ id: 'load', key: 'l', labelKo: '이어하기', labelEn: 'Load', hotIdxEn: 0 }),
   Object.freeze({ id: 'watch', key: 'w', labelKo: '실시간 관전', labelEn: 'Watch', hotIdxEn: 0 }),
   Object.freeze({ id: 'chat', key: 'c', labelKo: '로비 채팅', labelEn: 'Chat', hotIdxEn: 0 }),
-  Object.freeze({ id: 'runs', key: 'r', labelKo: '최근 기록', labelEn: 'Runs', hotIdxEn: 0 }),
+  Object.freeze({ id: 'runs', key: 'h', labelKo: '최근 기록', labelEn: 'History', hotIdxEn: 0 }),
   Object.freeze({ id: 'account', key: 'a', labelKo: '계정', labelEn: 'Account', hotIdxEn: 0 }),
 ]);
 
@@ -89,42 +89,25 @@ export const LOBBY_TIPS = Object.freeze([
   }),
 ]);
 
-export const GAME_MODES = Object.freeze([
-  Object.freeze({
-    id: 'campaign',
-    keyHint: 'a',
-    labelKo: '캠페인 · 표준',
-    labelEn: 'Campaign · Standard',
-    descKo: '황혼 계곡과 다층 구조물에서 시작하는 표준 캠페인 (개인 저장 유지)',
-    descEn: 'Standard multi-floor Dusk Valley campaign with persistent personal saves',
-  }),
-  Object.freeze({
-    id: 'campaign_hordes',
-    keyHint: 'b',
-    labelKo: '캠페인 · 호드 & NPC',
-    labelEn: 'Campaign · Hordes & NPCs',
-    descKo: '배회하는 좀비 무리와 랜덤 생존자 NPC가 활성화됩니다',
-    descEn: 'Wandering zombie hordes and random survivor NPCs enabled',
-  }),
-  Object.freeze({
-    id: 'survival',
-    keyHint: 'c',
-    labelKo: '황혼 계곡 · 생존',
-    labelEn: 'Dusk Valley · Survival',
-    descKo: '배터리 확보 후 제한 시간 내 중계탑에 도달하는 빠른 세션',
-    descEn: 'Timed survival run: recover a battery and reach the relay tower',
-  }),
-  Object.freeze({
-    id: 'tutorial',
-    keyHint: 'd',
-    labelKo: '튜토리얼 · 입문',
-    labelEn: 'Tutorial · Training',
-    descKo: '이동·문·계단·전투·해체 조작을 단계별로 익히는 학습 모드',
-    descEn: 'Guided lesson house covering movement, doors, stairs, combat, and crafting',
-  }),
-]);
+/** Ways to build a survivor. All enter the same BN scenario resolver. */
+export const NEW_GAME_ITEMS = Object.freeze([
+  { id: 'custom', key: 'u', ko: '직접 만들기', en: 'Custom character',
+    hintKo: '시나리오와 직업을 고르고 능력치, 특성, 바이오닉, 기술을 설정합니다.',
+    hintEn: 'Choose a scenario and profession, then set stats, traits, bionics and skills.' },
+  { id: 'preset', key: 'p', ko: '프리셋 불러오기', en: 'Preset character',
+    hintKo: '이 브라우저에 저장한 캐릭터로 새 세계에서 시작합니다.',
+    hintEn: 'Use a character saved in this browser to start in a new world.' },
+  { id: 'random', key: 'r', ko: '무작위 캐릭터', en: 'Random character',
+    hintKo: '시나리오와 캐릭터를 무작위로 뽑은 뒤 수정할 수 있습니다.',
+    hintEn: 'Roll a scenario and survivor, then review or edit the result.' },
+  { id: 'default', key: 'd', ko: '바로 시작 · 기본 시나리오', en: 'Play now · Default scenario',
+    hintKo: '이 세계의 기본 시나리오에서 무작위 생존자로 바로 시작합니다.',
+    hintEn: 'Start immediately with a random survivor in this world’s default scenario.' },
+  { id: 'instant', key: 'o', ko: '바로 시작 · 무작위 시나리오', en: 'Play now · Random scenario',
+    hintKo: '시나리오와 생존자를 모두 무작위로 뽑아 바로 시작합니다.',
+    hintEn: 'Start immediately with a random scenario and survivor.' },
+].map(Object.freeze));
 
-const MODE_MAP = new Map(GAME_MODES.map((m) => [m.id, m]));
 const MENU_HOTKEY_MAP = new Map(LOBBY_MENU_ITEMS.map((item) => [item.key, item.id]));
 const USERNAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{1,23}$/;
 
@@ -166,7 +149,7 @@ export function formatCapacityBar(connected, max, width = 20) {
 /**
  * Pure keyboard dispatcher for the BN-style lobby front page.
  * @param {{ key?: string, ctrlKey?: boolean, metaKey?: boolean, altKey?: boolean }} event
- * @param {{ inInput?: boolean, popupOpen?: boolean, motdOpen?: boolean, freshConfirmOpen?: boolean, activeMenu?: string }} state
+ * @param {{ inInput?: boolean, popupOpen?: boolean, motdOpen?: boolean, activeMenu?: string, guestMode?: boolean }} state
  * @returns {Record<string, any> | null}
  */
 export function resolveLobbyKeyAction(event, state = {}) {
@@ -186,7 +169,6 @@ export function resolveLobbyKeyAction(event, state = {}) {
   }
 
   if (key === 'Escape') {
-    if (state.freshConfirmOpen) return { type: 'cancel_fresh' };
     if (state.motdOpen) return { type: 'close_motd' };
     if (state.popupOpen) return { type: 'close_popup' };
     return null;
@@ -206,11 +188,12 @@ export function resolveLobbyKeyAction(event, state = {}) {
 
   const inPlay = state.activeMenu === 'play' && state.popupOpen !== false;
   if (inPlay) {
-    if (key === 'ArrowUp' || lower === 'k') return { type: 'mode_step', delta: -1 };
-    if (key === 'ArrowDown' || lower === 'j') return { type: 'mode_step', delta: 1 };
-    if (key >= '1' && key <= '4') return { type: 'pick_mode', index: Number(key) - 1 };
-    if (lower === 'b' || lower === 'd' || (state.guestMode && (lower === 'a' || lower === 'c'))) {
-      return { type: 'pick_mode', index: 'abcd'.indexOf(lower) };
+    if (key === 'ArrowUp' || lower === 'k') return { type: 'creation_step', delta: -1 };
+    if (key === 'ArrowDown' || lower === 'j') return { type: 'creation_step', delta: 1 };
+    const index = NEW_GAME_ITEMS.findIndex((entry) => entry.key === lower);
+    if (index >= 0) return { type: 'open_creation', index };
+    if (/^[1-9]$/.test(key) && Number(key) <= NEW_GAME_ITEMS.length) {
+      return { type: 'pick_creation', index: Number(key) - 1 };
     }
   }
 
@@ -219,6 +202,7 @@ export function resolveLobbyKeyAction(event, state = {}) {
   }
 
   const menuId = MENU_HOTKEY_MAP.get(lower);
+  if (state.guestMode && (menuId === 'account' || menuId === 'chat')) return null;
   if (menuId) {
     return { type: 'select_menu', id: menuId };
   }
@@ -290,18 +274,10 @@ export function formatIdle(idleSecs, playerConnected, lang = 'ko') {
   return lang === 'ko' ? `대기 ${m}분 ${rem}초` : `idle ${m}m ${rem}s`;
 }
 
-/**
- * Formats a room mode identifier into a display label.
- * @param {unknown} modeId
- * @param {string} lang
- * @returns {string}
- */
-export function formatModeLabel(modeId, lang = 'ko') {
-  const found = typeof modeId === 'string' ? MODE_MAP.get(modeId) : null;
-  if (!found) {
-    return typeof modeId === 'string' && modeId ? modeId : '—';
-  }
-  return lang === 'ko' ? found.labelKo : found.labelEn;
+/** Show the character, not the account or a server-side save key. */
+export function formatSurvivor(survivor, lang = 'ko') {
+  return [survivor?.name, survivor?.profession?.[lang], survivor?.scenario?.[lang]]
+    .filter((text) => typeof text === 'string' && text.length).join(' · ') || '—';
 }
 
 /**
@@ -314,14 +290,6 @@ export function formatPhase(phase, lang = 'ko') {
   switch (phase) {
     case 'exploring':
       return lang === 'ko' ? '탐험' : 'Exploring';
-    case 'find_battery':
-      return lang === 'ko' ? '배터리 수색' : 'Find battery';
-    case 'reach_relay':
-      return lang === 'ko' ? '중계탑 이동' : 'Reach relay';
-    case 'victory':
-      return lang === 'ko' ? '생존 성공' : 'Victory';
-    case 'timed_out':
-      return lang === 'ko' ? '시간 초과' : 'Timed out';
     case 'dead':
       return lang === 'ko' ? '사망' : 'Dead';
     case 'saved_exit':
@@ -394,7 +362,7 @@ export function sortRooms(rooms, currentUserId = null) {
 }
 
 /**
- * Filters rooms by player name, mode label, or location substring.
+ * Filters rooms by account, survivor, scenario, profession, or location substring.
  * @param {Array<Record<string, any>>} rooms
  * @param {string} query
  * @param {string} lang
@@ -412,9 +380,9 @@ export function filterRooms(rooms, query, lang = 'ko') {
     const hay = [
       String(r.player ?? ''),
       String(r.room_id ?? ''),
-      String(r.mode ?? ''),
-      formatModeLabel(r.mode, lang),
-      String(r.place ?? ''),
+      formatSurvivor(r.survivor, lang),
+      r.survivor?.location?.[lang] ?? '',
+      r.place?.[lang] ?? '',
       formatPhase(r.phase, lang),
     ]
       .join(' ')

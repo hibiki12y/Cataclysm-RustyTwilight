@@ -375,7 +375,7 @@ impl World<'_> {
             .and_then(|id| self.instance(id))
             .map_or_else(
                 || {
-                    if self.mech_weapon().is_some() {
+                    if self.mech_weapon().is_some() || self.shotgun_arm().is_some() {
                         def.volume_for(1)
                     } else {
                         0
@@ -538,7 +538,7 @@ impl World<'_> {
         } else {
             (0, 0)
         };
-        let stats = if weapon_id == 0 || self.fires_power(weapon_id, gun) {
+        let stats = if self.mech_weapon().is_some() || self.fires_power(weapon_id, gun) {
             gun.powered_shot()
         } else {
             catalog

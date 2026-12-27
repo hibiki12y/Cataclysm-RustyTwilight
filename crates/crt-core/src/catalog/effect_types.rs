@@ -11,6 +11,9 @@ pub(crate) struct EffectType {
     pub(crate) permanent: bool,
     /// The English name of each level. BN leaves hidden effects without one.
     pub(crate) names: Vec<String>,
+    /// Text and color of a blood test. Some detectable effects have no visible name.
+    pub(crate) blood_analysis: String,
+    pub(crate) good: bool,
     pub(crate) max_intensity: u16,
     pub(crate) max_duration: u32,
     pub(crate) intensity_period: u32,
@@ -24,6 +27,8 @@ impl Default for EffectType {
         Self {
             permanent: false,
             names: Vec::new(),
+            blood_analysis: String::new(),
+            good: false,
             max_intensity: 1,
             max_duration: 0,
             intensity_period: 0,
@@ -46,6 +51,12 @@ pub(super) fn load(table: &mut BTreeMap<String, EffectType>, row: &Value) {
         .unwrap_or_default();
     if let Some(permanent) = row["permanent"].as_bool() {
         kind.permanent = permanent;
+    }
+    if let Some(description) = row["blood_analysis_description"].as_str() {
+        kind.blood_analysis = description.into();
+    }
+    if let Some(rating) = row["rating"].as_str() {
+        kind.good = rating == "good";
     }
     if let Some(names) = row["name"].as_array() {
         kind.names = names

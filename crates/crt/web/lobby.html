@@ -10,7 +10,8 @@
     />
     <title>Cataclysm: Rusty Twilight</title>
     <link rel="icon" href="data:," />
-    <link rel="stylesheet" href="lobby.css?v=cbn3" />
+    <link rel="stylesheet" href="lobby.css?v=cg1" />
+    <link rel="stylesheet" href="creation.css?v=cg1" />
   </head>
   <body>
     <div id="lobby-app" class="lobby-shell">
@@ -54,15 +55,15 @@
           <section id="motd-panel" class="bn-popup bn-popup-wide" hidden>
             <span id="motd-modal-title" class="bn-frame-title">공지 · MOTD</span>
             <div class="popup-scroll">
+              <div class="motd-section">
+                <div id="motd-modal-server-label" class="motd-section-head">서버 공지</div>
+                <div id="motd-modal-text" class="motd-server-text"></div>
+              </div>
               <div id="guest-guide" class="motd-section guest-details" hidden>
                 <div id="guest-title" class="motd-section-head"></div>
                 <p id="guest-resume"></p>
                 <p id="guest-clear"></p>
                 <p id="guest-shared"></p>
-              </div>
-              <div class="motd-section">
-                <div id="motd-modal-server-label" class="motd-section-head">서버 공지</div>
-                <div id="motd-modal-text" class="motd-server-text"></div>
               </div>
               <div class="motd-section">
                 <div id="motd-modal-cap-label" class="motd-section-head">접속 현황</div>
@@ -81,38 +82,13 @@
           <section id="play-card" class="bn-popup bn-popup-menu" hidden>
             <span id="play-title" class="bn-frame-title">새 게임</span>
             <div class="popup-meta-row">
-              <span id="play-subhint" class="muted small-tag">↑/↓ 선택 · 1-4 · Enter</span>
+              <span id="play-subhint" class="muted small-tag">↑/↓ 선택 · Enter 확인</span>
               <span id="play-user-hint" class="muted small-tag mono"></span>
             </div>
+            <p id="guest-notice" class="guest-notice" hidden></p>
             <div class="popup-scroll">
-              <p id="guest-notice" class="guest-notice" hidden></p>
-              <div id="mode-list" class="mode-list"></div>
-              <div class="launch-options">
-                <div class="launch-seed-row">
-                  <label class="field-label" for="input-seed" id="label-seed">시드</label>
-                  <input
-                    id="input-seed"
-                    class="text-input text-input-inline mono"
-                    type="text"
-                    inputmode="numeric"
-                    maxlength="20"
-                    placeholder="random"
-                    spellcheck="false"
-                  />
-                </div>
-                <label class="check-row">
-                  <input id="chk-fresh" type="checkbox" />
-                  <span id="label-fresh">기존 저장 삭제 후 새 게임</span>
-                </label>
-              </div>
-              <div id="play-error" class="inline-error" hidden></div>
-              <div id="fresh-confirm" class="confirm-strip" hidden>
-                <span id="fresh-confirm-text"></span>
-                <div class="confirm-actions">
-                  <button id="btn-fresh-yes" class="btn btn-danger btn-sm" type="button">확인</button>
-                  <button id="btn-fresh-no" class="btn btn-ghost btn-sm" type="button">취소</button>
-                </div>
-              </div>
+              <div id="creation-list" class="choice-list"></div>
+              <div id="play-error" class="inline-error" role="alert" hidden></div>
             </div>
           </section>
 
@@ -126,7 +102,8 @@
                 </div>
                 <button id="btn-resume-room" class="btn btn-accent btn-block" type="button">» 게임으로 복귀</button>
               </div>
-              <div id="saved-modes-list" class="saved-modes-list"></div>
+              <div id="saved-characters" class="saved-characters"></div>
+              <div id="load-error" class="inline-error" role="alert" hidden></div>
               <div id="resume-empty" class="empty-state empty-compact" hidden>저장된 게임이 없습니다.</div>
             </div>
           </section>
@@ -142,7 +119,7 @@
                 id="filter-input"
                 class="text-input text-input-compact mono"
                 type="text"
-                placeholder="플레이어 / 모드 / 위치 검색"
+                placeholder="플레이어 / 캐릭터 / 위치 검색"
                 spellcheck="false"
               />
             </div>
@@ -151,7 +128,7 @@
                 <thead>
                   <tr>
                     <th id="th-player">플레이어</th>
-                    <th id="th-mode">모드</th>
+                    <th id="th-survivor">캐릭터</th>
                     <th id="th-status">HP / 상태</th>
                     <th id="th-progress">일차 · 턴</th>
                     <th id="th-place">위치</th>
@@ -222,7 +199,7 @@
                   maxlength="128"
                   autocomplete="current-password"
                 />
-                <div id="auth-error" class="inline-error" hidden></div>
+                <div id="auth-error" class="inline-error" role="alert" hidden></div>
                 <button id="btn-auth-submit" class="btn btn-accent btn-block" type="button">로그인</button>
                 <p id="auth-hint" class="muted small-note">
                   게스트 상태에서도 실시간 관전과 채팅 열람이 가능합니다.
@@ -233,6 +210,7 @@
               <div id="auth-user-summary" class="mono auth-user-summary"></div>
               <button id="btn-account-logout" class="btn btn-danger btn-block" type="button">로그아웃</button>
             </div>
+            <button id="btn-return-draft" class="btn btn-ghost btn-block" type="button" hidden></button>
           </section>
         </div>
 
@@ -251,13 +229,13 @@
             <span class="bn-hotkey">[W]</span> <span class="bn-menu-label">실시간 관전</span>
             <span id="menu-watch-count" class="bn-menu-count">(0)</span>
           </button>
-          <button class="bn-menu-btn" type="button" data-menu="chat">
+          <button class="bn-menu-btn" type="button" data-menu="chat" hidden>
             <span class="bn-hotkey">[C]</span> <span class="bn-menu-label">로비 채팅</span>
           </button>
           <button class="bn-menu-btn" type="button" data-menu="runs">
-            <span class="bn-hotkey">[R]</span> <span class="bn-menu-label">최근 기록</span>
+            <span class="bn-hotkey">[H]</span> <span class="bn-menu-label">최근 기록</span>
           </button>
-          <button class="bn-menu-btn" type="button" data-menu="account">
+          <button class="bn-menu-btn" type="button" data-menu="account" hidden>
             <span class="bn-hotkey">[A]</span> <span class="bn-menu-label">계정</span>
           </button>
         </nav>
@@ -269,6 +247,6 @@
       </footer>
     </div>
 
-    <script type="module" src="lobby.js?v=cbn3"></script>
+    <script type="module" src="lobby.js?v=cg1"></script>
   </body>
 </html>

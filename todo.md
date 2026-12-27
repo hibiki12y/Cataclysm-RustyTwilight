@@ -2450,7 +2450,8 @@ Rust 1.75.0에서 기본 시험 2,855건을 통과했다. `graphics`와 `lua` �
   - 그 밖: 요리 기술에 따른 음식 맛 보정, 대걸레를 들고 걸을 때의 자동 청소, 큰 폭발로 생기는 핵 균열, `bio_minirose`, 마를로스 전도사, `slimepit` 지형.
 - [x] **L05** 모드가 바꾸는 [게임 옵션](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/options.cpp)을 적용한다. `data/mods`에는 `EXTERNAL_OPTION`이 34개 있다.
   - CRT: 옵션을 모드 순서대로 이름별로 모으고 효과가 없는 옵션의 이름을 알린다. 지구력, 욕구, 회복, 마나, 총기 분산 등 일부 옵션만 효과가 있다.
-  - 남은 옵션: CBM_SLOTS_ENABLED, MANUAL_BIONIC_INSTALLATION, VEHICLE_LOCKS, NO_NPC_FOOD, BALANCED_MUTATIONS, DISABLE_ROBOT_RESPONSE, 균류 확산과 PATHFINDING_* 등.
+  - 새 웹 캐릭터는 생성 시 포인트 방식과 배분, 장단점 한도, 직업별 나이 제한, 시작 생존자, `CBM_SLOTS_ENABLED`와 `BLACK_ROAD`를 반영한다. `CITY_SIZE=0`은 도시 전용 시작을 제외한다. 지역 생성기의 도시 크기는 그대로다. 기존 저장과 BN 가져오기는 이전 슬롯 규칙을 유지한다.
+  - 남은 옵션: MANUAL_BIONIC_INSTALLATION, VEHICLE_LOCKS, NO_NPC_FOOD, BALANCED_MUTATIONS, DISABLE_ROBOT_RESPONSE, 균류 확산과 PATHFINDING_* 등.
 
 ### 기타
 
@@ -2464,7 +2465,12 @@ Rust 1.75.0에서 기본 시험 2,855건을 통과했다. `graphics`와 `lua` �
 
 ### 의도적으로 다르게 두는 규칙
 
-아래 차이는 미구현이 아니다. 근거는 [이식 현황](crates/README.md)에 있다.
+아래 차이의 근거는 [이식 현황](crates/README.md)에 있다.
+
+- 새 웹 캐릭터의 기술은 직업 보너스를 합해 CRT 훈련 상한인 10레벨까지만 구입한다. 바이오닉은 실제로 설치하고 효과를 적용할 수 있는 장치만 제공한다.
+- `bio_wings`에는 공중 체류와 착지 처리, `bio_electrosense_bscanner`에는 해부 전에 확정된 시체별 이식물 정보가 필요하다. 두 장치는 새 캐릭터에서 제외한다. `bio_remote`는 차량과 같은 층의 드론을 조작한다. 층간 비행과 장난감 등 물건의 무선 제어는 미지원이다.
+- 웹에서 선택한 BN 시작 지도를 CRT 구역에 배치한다. `BORDERED`는 출발점을 BN (90, 90)에 대응시키고 180×180 경계의 암벽을 통과할 수 없게 한다. 이 암벽은 채굴할 수 없다.
+- 추적자 처치와 암살은 동쪽에 생성된 CRT 임무 구역에서 지정된 표적을 처치하면 완료한다. 이동하는 추격 무리와 국세청 건물 5층 경로는 사용하지 않는다.
 
 - 다층 시나리오 시작 위치 아홉 곳은 BN의 시작 구역과 지상까지 필요한 구역을 실제 높이에서 조립한다. 불규칙한 대형 건물의 빈칸을 임의로 채우지 않는다. 리조트는 남문을 계곡 쪽으로 돌리고 석유 플랫폼은 갑판 서쪽 승선 지점에 연결한다. 식당과 연구소는 잠긴 채로 시작한다. 이전 저장은 원래 계곡 배치를 유지한다.
 
@@ -2554,7 +2560,7 @@ Rust 1.75.0에서 기본 시험 2,855건을 통과했다. `graphics`와 `lua` �
 - 대피소 충전기의 충전 비용은 CRT의 간소화된 규칙이다.
 - 새 규칙은 새로 시작한 캠페인과 새로 가져온 월드에만 적용한다. 진행 중인 게임은 새 버전에서 이어 해도 시작할 때의 규칙을 유지한다.
 - BN의 [방어 모드](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/gamemode_defense.cpp)는 버려진 기능이므로 이식하지 않는다.
-- 한 월드에서 여럿이 함께 플레이하는 기능은 만들지 않는다. 단일 세션 순수 Rust 웹 서버(`crt --web`)와 관전자 모드(`?role=watch`)는 v0.210.0에 구현되었으며, 다중 로비·계정·인증·TLS 종단은 포트 범위 밖으로 둔다.
+- 한 월드에는 조작하는 플레이어 한 명과 읽기 전용 관전자가 입장할 수 있다. `--lobby`는 계정마다 독립된 캐릭터와 저장을 관리한다. [공개 게스트 로비](docker/guests/README.md)는 가입 없이 세션마다 캐릭터 4명을 임시 저장한다. 사설 월드의 HTTPS/WSS 인증은 별도 게이트웨이에서 처리한다.
 
 ## 여러 단계에 걸친 작업
 

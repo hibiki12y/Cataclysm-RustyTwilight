@@ -307,6 +307,20 @@ impl CommunityCatalog {
         Self(Arc::new(rules))
     }
 
+    /// Keep the selected field and its marked actors without changing any
+    /// resident's offers. The ordinary assignment route still has an issuer.
+    pub fn with_scenario_hunt(&self, id: &str) -> Result<Self> {
+        let def = self.missions().get(id).context("unknown scenario hunt")?;
+        ensure!(def.scenario_hunt(), "invalid scenario hunt");
+        let mut catalog = self.standard_chains()?;
+        let rules = Arc::make_mut(&mut catalog.0);
+        rules.missions.get_mut(id).expect("known hunt").goal = def.goal.clone();
+        let mut hash = Fingerprint::new();
+        hash.record(&(&*rules, id, &def.site))?;
+        rules.hash = hash.finish();
+        Ok(catalog)
+    }
+
     /// Direct starts are limited to the actual chain owner, or an opener
     /// explicitly permitted by the BN origins. Keep prior rewards unearned.
     pub fn with_mission(&self, id: &str, giver: Option<&str>) -> Result<(Self, String)> {

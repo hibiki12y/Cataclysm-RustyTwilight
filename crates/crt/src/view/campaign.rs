@@ -33,7 +33,6 @@ pub(super) struct Exit {
     pub position: Point,
     key: char,
     destination: RegionCoord,
-    kind: RegionKind,
 }
 
 /// The letter of a region that only a map item has shown, by its kind.
@@ -61,19 +60,29 @@ pub(super) fn exits(game: &Mission) -> Vec<Exit> {
                 key,
                 position: game.region_exit(direction)?,
                 destination: game.region_coord().neighbor(direction)?,
-                kind: if game.bn_world().is_some() {
-                    RegionKind::Special
-                } else {
-                    game.neighbor_kind(direction)?
-                },
             })
         })
         .collect()
 }
 
 impl Language {
-    fn region(self, kind: RegionKind) -> &'static str {
-        match kind {
+    pub(super) fn region<'a>(self, game: &'a Mission, at: RegionCoord) -> &'a str {
+        if game.scenario_region() == Some(at) {
+            if let Some(profile) = game.character() {
+                return self.named(
+                    game.world.map().catalog(),
+                    crt_core::Named::StartLocation,
+                    &profile.location,
+                );
+            }
+        }
+        if game.bn_world().is_some() {
+            return self.text("특수 지역", "Special");
+        }
+        match game.kind_of(at) {
+            RegionKind::Valley if game.scenario_region().is_some() => {
+                self.text("주변 지역", "Outskirts")
+            }
             RegionKind::Valley => self.text("황혼 계곡", "Dusk Valley"),
             RegionKind::City => self.text("도시", "City"),
             RegionKind::Road => self.text("도로", "Road"),
@@ -125,16 +134,12 @@ impl View {
                 return format!("BN  {terrain}  ({x},{y}) Z{z:+}");
             }
         }
-        let kind = game.region_kind();
-        let mut title = format!(
-            "{}  {}",
-            self.language.region(kind),
-            address(game.region_coord())
-        );
+        let here = game.region_coord();
+        let mut title = format!("{}  {}", self.language.region(game, here), address(here));
         if game.levels_enabled() || game.tutorial().is_some() {
             title.push_str(&format!("  Z{:+}", game.world.elevation()));
         }
-        if kind != RegionKind::Valley {
+        if game.region_kind() != RegionKind::Valley && game.scenario_region() != Some(here) {
             title.push_str("  ");
             title.push_str(self.language.named(
                 game.world.map().catalog(),
@@ -240,7 +245,7 @@ impl View {
             let kind = if game.bn_world().is_some() {
                 tr("BN 저장 구역", "Saved BN area")
             } else {
-                self.language.region(at.kind)
+                self.language.region(game, at.destination)
             };
             let marker = arrow(at.direction);
             lines.push(if game.world.active_explosives().is_empty() {
@@ -578,7 +583,11 @@ impl View {
             RUST,
             format!(
                 "  {}   {} {count}",
-                tr("캠페인 지도", "CAMPAIGN MAP"),
+                if game.character_options().is_some_and(|o| o.map_start) {
+                    tr("지역 지도", "OVERMAP")
+                } else {
+                    tr("캠페인 지도", "CAMPAIGN MAP")
+                },
                 tr("방문 지역", "Visited")
             ),
         )];
@@ -615,6 +624,7 @@ impl View {
                     .map(|(x, y)| RegionCoord::new(x, y));
                 let (color, glyph) = match (coord, coord.and_then(marker)) {
                     (Some(p), _) if p == here => (AMBER, '@'),
+                    (Some(p), _) if game.is_rock_border(p) => (PALE, '#'),
                     (_, Some(glyph)) => (RUST, glyph),
                     (Some(p), _) if visited.contains(&p) => (MINT, '●'),
                     (Some(p), _) => match atlas(game, p) {
@@ -712,7 +722,10 @@ impl View {
                 " {marker} {}{}{}{}{} {seen}",
                 padded(&label, 10),
                 padded(&tile, 10),
-                padded(self.language.region(exit.kind), 12),
+                padded(
+                    &fit_name(self.language.region(game, exit.destination), 11),
+                    12
+                ),
                 padded(via, 6),
                 address(exit.destination)
             );

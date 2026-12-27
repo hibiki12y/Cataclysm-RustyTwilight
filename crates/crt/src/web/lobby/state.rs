@@ -10,7 +10,7 @@ use std::{
         mpsc::{SyncSender, TrySendError},
         Arc, Mutex,
     },
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 
 use serde::Serialize;
@@ -19,7 +19,10 @@ use super::{
     auth::{set_mode, unix_now, write_atomic_private},
     room::RoomEvent,
 };
-use crate::web::Outbound;
+use crate::{
+    view::creation::{Label, RunInfo, Survivor},
+    web::Outbound,
+};
 
 /// Default concurrent WebSocket user capacity for `crt --lobby` (DCSS-style).
 pub(crate) const DEFAULT_MAX_USERS: usize = 32;
@@ -30,7 +33,7 @@ pub(crate) const MAX_LOBBY_USERS: usize = 32;
 pub(super) const MAX_HTTP_CONNS: usize = 192;
 /// Chat messages retained in memory for newly opened lobby tabs.
 pub(super) const MAX_CHAT_HISTORY: usize = 100;
-/// Recent ended/saved runs retained in `morgue.json`.
+/// Recent ended/saved runs retained in `runs.json`.
 pub(super) const MAX_MORGUE_HISTORY: usize = 50;
 /// Maximum chat message length in Unicode scalar values.
 pub(super) const MAX_CHAT_CHARS: usize = 300;
@@ -41,42 +44,20 @@ pub(super) const ROOM_IDLE_REAP: Duration = Duration::from_secs(300);
 /// Minimum interval between coalesced non-urgent `/ws/lobby` summary broadcasts.
 pub(super) const LOBBY_BROADCAST_INTERVAL: Duration = Duration::from_millis(250);
 
-/// Selectable game modes exposed on the DCSS-style lobby launcher.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum GameMode {
-    Campaign,
-    CampaignHordes,
-    Survival,
-    Tutorial,
+/// A server-issued, path-safe save key. A character's display name is never
+/// used for a path, and selecting another user's key cannot cross accounts.
+pub(super) fn valid_save_id(id: &str) -> bool {
+    id.len() == 16
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-impl GameMode {
-    pub(super) const ALL: [Self; 4] = [
-        Self::Campaign,
-        Self::CampaignHordes,
-        Self::Survival,
-        Self::Tutorial,
-    ];
-
-    pub(super) fn id(self) -> &'static str {
-        match self {
-            Self::Campaign => "campaign",
-            Self::CampaignHordes => "campaign_hordes",
-            Self::Survival => "survival",
-            Self::Tutorial => "tutorial",
-        }
-    }
-
-    pub(super) fn parse(raw: &str) -> Option<Self> {
-        match raw.trim() {
-            "campaign" => Some(Self::Campaign),
-            "campaign_hordes" => Some(Self::CampaignHordes),
-            "survival" => Some(Self::Survival),
-            "tutorial" => Some(Self::Tutorial),
-            _ => None,
-        }
-    }
+#[derive(Serialize)]
+pub(super) struct ActiveRoom {
+    pub room_id: String,
+    pub save_id: String,
+    pub survivor: Survivor,
 }
 
 /// Public summary of a running room (never exposes RNG seeds or disk paths).
@@ -84,14 +65,9 @@ impl GameMode {
 pub(super) struct RoomSummary {
     pub room_id: String,
     pub player: String,
-    pub mode: GameMode,
-    pub phase: String,
-    pub hp: u32,
-    pub max_hp: u32,
-    pub day: u8,
-    pub clock: String,
-    pub turns: u64,
-    pub place: String,
+    pub survivor: Survivor,
+    #[serde(flatten)]
+    pub run: RunInfo,
     pub spectators: usize,
     pub player_connected: bool,
     pub idle_secs: u64,
@@ -101,10 +77,9 @@ pub(super) struct RoomSummary {
 /// Per-user save metadata returned for lobby launch buttons.
 #[derive(Clone, Debug, Serialize)]
 pub(super) struct UserSaveInfo {
-    pub mode: GameMode,
-    pub has_save: bool,
-    pub updated_epoch: Option<u64>,
-    pub active: bool,
+    pub save_id: String,
+    pub survivor: Survivor,
+    pub updated_epoch: u64,
 }
 
 /// Lobby chat line rendered via `textContent` on browsers.
@@ -120,10 +95,10 @@ pub(super) struct ChatMessage {
 #[derive(Clone, Debug, Serialize, serde::Deserialize)]
 pub(super) struct MorgueEntry {
     pub player: String,
-    pub mode: String,
+    pub survivor: Survivor,
     pub outcome: String,
     pub turns: u64,
-    pub place: String,
+    pub place: Label,
     pub ended_epoch: u64,
 }
 
@@ -168,57 +143,49 @@ pub(super) struct LobbySubscriber {
 
 pub(super) struct RoomHandle {
     pub room_id: String,
-    pub mode: GameMode,
+    pub save_id: String,
     pub summary: RoomSummary,
     pub tx: SyncSender<RoomEvent>,
     pub player_connected: Arc<AtomicBool>,
     pub default_locale_id: &'static str,
 }
 
-/// Reserve capacity and one writer per user before loading or clearing
-/// files. A failed or panicking startup also releases its reservation.
-pub(super) struct RoomStart<'a> {
-    lobby: &'a Arc<LobbyState>,
-    id: &'a str,
-}
-
-/// A writer owns its registration until its thread has finished, including
-/// early errors, unwinding and failure to spawn the thread.
-pub(super) struct RegisteredRoom {
+/// Reserve the account and its room capacity before building a world. A
+/// second tab must not load a stale checkpoint while the first is starting.
+/// The room becomes visible only after its save storage is ready.
+pub(super) struct RoomLease {
     lobby: Arc<LobbyState>,
-    id: String,
+    user: String,
 }
 
-impl Drop for RegisteredRoom {
-    fn drop(&mut self) {
-        self.lobby.remove_room(&self.id);
-    }
-}
-
-impl RoomStart<'_> {
-    pub(super) fn publish(self, handle: RoomHandle) -> Result<RegisteredRoom, &'static str> {
+impl RoomLease {
+    pub(super) fn publish(&self, handle: RoomHandle) {
         let update = {
-            let mut inner = self.lobby.inner.lock().map_err(|_| "Lobby lock error.")?;
-            debug_assert_eq!(handle.room_id, self.id);
-            inner.starting.remove(self.id);
-            inner.rooms.insert(handle.room_id.clone(), handle);
+            let mut inner = self.lobby.inner.lock().expect("lobby lock");
+            assert_eq!(self.user, handle.room_id);
+            assert!(inner.starting.remove(&self.user));
+            inner.rooms.insert(self.user.clone(), handle);
             LobbyState::take_update_snapshot_locked(&mut inner)
-        };
-        let registration = RegisteredRoom {
-            lobby: Arc::clone(self.lobby),
-            id: self.id.to_owned(),
         };
         let frame = self.lobby.encode_update_snapshot(update);
         self.lobby.broadcast_frame(&frame);
-        Ok(registration)
     }
 }
 
-impl Drop for RoomStart<'_> {
+impl Drop for RoomLease {
     fn drop(&mut self) {
-        if let Ok(mut inner) = self.lobby.inner.lock() {
-            inner.starting.remove(self.id);
-        }
+        let update = {
+            let Ok(mut inner) = self.lobby.inner.lock() else {
+                return;
+            };
+            if inner.starting.remove(&self.user) {
+                return;
+            }
+            inner.rooms.remove(&self.user);
+            LobbyState::take_update_snapshot_locked(&mut inner)
+        };
+        let frame = self.lobby.encode_update_snapshot(update);
+        self.lobby.broadcast_frame(&frame);
     }
 }
 
@@ -230,8 +197,8 @@ struct UpdateSnapshot {
 
 struct Inner {
     connected_users: usize,
-    rooms: BTreeMap<String, RoomHandle>,
     starting: BTreeSet<String>,
+    rooms: BTreeMap<String, RoomHandle>,
     subscribers: BTreeMap<u64, LobbySubscriber>,
     next_sub_id: u64,
     chat: VecDeque<ChatMessage>,
@@ -242,6 +209,16 @@ struct Inner {
     dirty_broadcast: bool,
 }
 
+impl Inner {
+    /// Resolve a player's save and its room under the same lock. A delayed
+    /// browser tab must never be redirected to the account's next survivor.
+    fn room(&self, id: &str, save_id: Option<&str>) -> Option<&RoomHandle> {
+        self.rooms
+            .get(id)
+            .filter(|room| save_id.map_or(true, |save| room.save_id == save))
+    }
+}
+
 /// Central synchronized state shared across all HTTP threads, lobby WS
 /// subscribers, and game room threads.
 pub(super) struct LobbyState {
@@ -249,6 +226,7 @@ pub(super) struct LobbyState {
     pub lobby_dir: PathBuf,
     pub motd: String,
     morgue_path: PathBuf,
+    morgue_writer: Mutex<()>,
     inner: Mutex<Inner>,
 }
 
@@ -259,7 +237,7 @@ impl LobbyState {
         let saves_root = lobby_dir.join("saves");
         let _ = fs::create_dir_all(&saves_root);
         set_mode(&saves_root, 0o700);
-        let morgue_path = lobby_dir.join("morgue.json");
+        let morgue_path = lobby_dir.join("runs.json");
         let morgue: VecDeque<MorgueEntry> = fs::read(&morgue_path)
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -269,10 +247,11 @@ impl LobbyState {
             lobby_dir,
             motd,
             morgue_path,
+            morgue_writer: Mutex::new(()),
             inner: Mutex::new(Inner {
                 connected_users: 0,
-                rooms: BTreeMap::new(),
                 starting: BTreeSet::new(),
+                rooms: BTreeMap::new(),
                 subscribers: BTreeMap::new(),
                 next_sub_id: 1,
                 chat: VecDeque::new(),
@@ -285,11 +264,8 @@ impl LobbyState {
         }
     }
 
-    pub(super) fn save_dir(&self, canonical_user: &str, mode: GameMode) -> PathBuf {
-        self.lobby_dir
-            .join("saves")
-            .join(canonical_user)
-            .join(mode.id())
+    pub(super) fn user_saves(&self, canonical_user: &str) -> PathBuf {
+        self.lobby_dir.join("saves").join(canonical_user)
     }
 
     /// Acquires one of the `max_users` concurrent WebSocket slots.
@@ -392,17 +368,22 @@ impl LobbyState {
         (inner.connected_users, rooms.len(), specs, rooms)
     }
 
-    pub(super) fn room_sender(&self, room_id: &str) -> Option<(SyncSender<RoomEvent>, String)> {
+    pub(super) fn room_sender(
+        &self,
+        room_id: &str,
+        save_id: Option<&str>,
+    ) -> Option<SyncSender<RoomEvent>> {
         let inner = self.inner.lock().ok()?;
-        inner
-            .rooms
-            .get(room_id)
-            .map(|r| (r.tx.clone(), r.room_id.clone()))
+        Some(inner.room(room_id, save_id)?.tx.clone())
     }
 
-    pub(super) fn room_status(&self, room_id: &str) -> Option<serde_json::Value> {
+    pub(super) fn room_status(
+        &self,
+        room_id: &str,
+        save_id: Option<&str>,
+    ) -> Option<serde_json::Value> {
         let inner = self.inner.lock().ok()?;
-        let r = inner.rooms.get(room_id)?;
+        let r = inner.room(room_id, save_id)?;
         Some(serde_json::json!({
             "room_id": r.room_id,
             "player_connected": r.player_connected.load(Ordering::Acquire),
@@ -414,27 +395,28 @@ impl LobbyState {
         }))
     }
 
-    pub(super) fn active_room_for(&self, canonical_user: &str) -> Option<(String, GameMode)> {
+    pub(super) fn active_room_for(&self, canonical_user: &str) -> Option<ActiveRoom> {
         let inner = self.inner.lock().ok()?;
-        inner
-            .rooms
-            .get(canonical_user)
-            .map(|r| (r.room_id.clone(), r.mode))
+        inner.rooms.get(canonical_user).map(|r| ActiveRoom {
+            room_id: r.room_id.clone(),
+            save_id: r.save_id.clone(),
+            survivor: r.summary.survivor.clone(),
+        })
     }
 
-    pub(super) fn reserve_room<'a>(
-        self: &'a Arc<Self>,
-        id: &'a str,
-    ) -> Result<RoomStart<'a>, &'static str> {
-        let mut inner = self.inner.lock().map_err(|_| "Lobby lock error.")?;
-        if inner.rooms.contains_key(id) || inner.starting.contains(id) {
-            return Err("Room already exists or is starting.");
+    pub(super) fn reserve_room(self: &Arc<Self>, user: &str) -> Result<RoomLease, &'static str> {
+        let mut inner = self.inner.lock().map_err(|_| "offline")?;
+        if inner.rooms.contains_key(user) || inner.starting.contains(user) {
+            return Err("room_active");
         }
         if inner.rooms.len() + inner.starting.len() >= self.max_users {
-            return Err("Lobby server is full.");
+            return Err("lobby_full");
         }
-        inner.starting.insert(id.to_owned());
-        Ok(RoomStart { lobby: self, id })
+        inner.starting.insert(user.to_owned());
+        Ok(RoomLease {
+            lobby: Arc::clone(self),
+            user: user.to_owned(),
+        })
     }
 
     /// Updates a room's summary immediately for HTTP/welcome reads and either
@@ -488,18 +470,6 @@ impl LobbyState {
         }
     }
 
-    fn remove_room(&self, room_id: &str) {
-        let update = {
-            let Ok(mut inner) = self.inner.lock() else {
-                return;
-            };
-            inner.rooms.remove(room_id);
-            Self::take_update_snapshot_locked(&mut inner)
-        };
-        let frame = self.encode_update_snapshot(update);
-        self.broadcast_frame(&frame);
-    }
-
     pub(super) fn push_chat(
         &self,
         user: &str,
@@ -547,6 +517,9 @@ impl LobbyState {
     }
 
     pub(super) fn record_morgue(&self, entry: MorgueEntry) {
+        // Order concurrent exits through the rename, without holding the
+        // main lobby lock during disk I/O. An older snapshot must not win.
+        let _writer = self.morgue_writer.lock().unwrap_or_else(|e| e.into_inner());
         let (bytes, update) = {
             let Ok(mut inner) = self.inner.lock() else {
                 return;
@@ -560,42 +533,43 @@ impl LobbyState {
             (bytes, update)
         };
         if let Some(bytes) = bytes {
-            let _ = write_atomic_private(&self.morgue_path, &bytes);
+            if let Err(err) = write_atomic_private(&self.morgue_path, &bytes) {
+                eprintln!("crt --lobby could not save recent runs: {err:#}");
+            }
         }
         let frame = self.encode_update_snapshot(update);
         self.broadcast_frame(&frame);
     }
 
     pub(super) fn scan_user_saves(&self, canonical_user: &str) -> Vec<UserSaveInfo> {
-        let active_mode = self.active_room_for(canonical_user).map(|(_, m)| m);
-        let mut out = Vec::with_capacity(GameMode::ALL.len());
-        for mode in GameMode::ALL {
-            let dir = self.save_dir(canonical_user, mode);
-            let mut latest: Option<SystemTime> = None;
-            for name in ["campaign.json", "autosave.json"] {
-                if let Ok(meta) = fs::metadata(dir.join(name)) {
-                    if meta.is_file() && meta.len() > 0 {
-                        if let Ok(mt) = meta.modified() {
-                            latest = match latest {
-                                Some(cur) if cur >= mt => Some(cur),
-                                _ => Some(mt),
-                            };
-                        } else if latest.is_none() {
-                            latest = Some(UNIX_EPOCH);
-                        }
-                    }
+        let Ok(entries) = fs::read_dir(self.user_saves(canonical_user)) else {
+            return Vec::new();
+        };
+        let mut saves = entries
+            .flatten()
+            .filter_map(|entry| {
+                let save_id = entry.file_name().into_string().ok()?;
+                if !valid_save_id(&save_id) || !entry.file_type().ok()?.is_dir() {
+                    return None;
                 }
-            }
-            let updated_epoch =
-                latest.map(|t| t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()));
-            out.push(UserSaveInfo {
-                mode,
-                has_save: latest.is_some(),
-                updated_epoch,
-                active: active_mode == Some(mode),
-            });
-        }
-        out
+                let dir = entry.path();
+                let (_, modified) = super::room::latest_save(&dir)?;
+                let survivor = super::room::read_survivor(&dir).ok()?;
+                let updated_epoch = modified
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs());
+                Some((
+                    modified,
+                    UserSaveInfo {
+                        save_id,
+                        survivor,
+                        updated_epoch,
+                    },
+                ))
+            })
+            .collect::<Vec<_>>();
+        saves.sort_by(|(ta, a), (tb, b)| tb.cmp(ta).then_with(|| a.save_id.cmp(&b.save_id)));
+        saves.into_iter().map(|(_, save)| save).collect()
     }
 
     fn take_update_snapshot_locked(inner: &mut Inner) -> UpdateSnapshot {

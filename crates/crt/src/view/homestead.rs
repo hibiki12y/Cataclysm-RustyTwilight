@@ -585,7 +585,18 @@ impl View {
                         plan.units
                     )));
                 }
-                if !plan.meter {
+                if let Some(cost) = plan.bionic_cost_j {
+                    let meter = tr("내장 전압계", "Built-in voltmeter");
+                    let low = if plan.meter {
+                        ""
+                    } else {
+                        tr("  전력 부족", "  Low power")
+                    };
+                    lines.push(self.paint(
+                        if plan.meter { WATER } else { DANGER },
+                        line(&format!("{meter}  {cost} J{low}")),
+                    ));
+                } else if !plan.meter {
                     lines.push(self.paint(
                         DANGER,
                         line(tr("전압계를 소지하세요.", "Carry a voltmeter.")),
@@ -817,7 +828,7 @@ impl View {
                 });
             }
         } else {
-            if world.has_native_networks() {
+            if Wire.available(game) {
                 lines.push(line(tr(
                     "W 전력망 배선   J/K 방향 선택",
                     "W grid wiring   J/K choose direction",

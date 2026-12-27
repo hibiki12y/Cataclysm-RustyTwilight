@@ -480,6 +480,7 @@ pub(crate) fn parse_request(
 
 /// Parses an HTTP/1.x request head under a total wall-clock `deadline`,
 /// rejecting any non-zero `Content-Length`.
+#[cfg(test)]
 pub(crate) fn parse_request_with_deadline(
     reader: &mut impl BufRead,
     deadline: Option<Instant>,
@@ -720,7 +721,11 @@ pub(crate) fn resolve(roots: &StaticRoots, raw_path: &str) -> Asset {
         let Some(web_root) = roots.web.as_deref() else {
             return Asset::Error(404, "Not Found");
         };
-        return canonical_contained_file(web_root, &["index.html"], "no-store, no-cache, must-revalidate");
+        return canonical_contained_file(
+            web_root,
+            &["index.html"],
+            "no-store, no-cache, must-revalidate",
+        );
     }
     let segments: Vec<&str> = rest.split('/').collect();
     if segments
@@ -904,7 +909,11 @@ pub(crate) fn serve_web_file(
     let Some(web_root) = roots.web.as_deref() else {
         return write_error(writer, 404, "Not Found", "");
     };
-    let (path, mime, cache) = match canonical_contained_file(web_root, &[filename], "no-store, no-cache, must-revalidate") {
+    let (path, mime, cache) = match canonical_contained_file(
+        web_root,
+        &[filename],
+        "no-store, no-cache, must-revalidate",
+    ) {
         Asset::File { path, mime, cache } => (path, mime, cache),
         Asset::Error(status, reason) => return write_error(writer, status, reason, ""),
     };

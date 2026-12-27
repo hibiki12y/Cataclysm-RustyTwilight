@@ -1,8 +1,8 @@
 # Client boundary
 
-Decision: the web server runs one game process per player, each with its own world, and others may watch (`?role=watch`).
-Several players in one world is excluded.
-The packages `f-client-input`, `f-client-output`, `f-client-panel` and `f-client-status` build the boundary, and v0.210.0 implements the single-session pure-Rust HTTP/1.1 + RFC 6455 WebSocket front end (`crates/crt/src/web/` + `crates/crt/web/`, invoked via `crt --web`) and the offline translation layer (`crates/crt/src/translate.rs`, `U03:apply`) strictly on top of it. Multi-room lobby, user accounts/authentication, and TLS termination remain outside the port. Every package follows the rules below.
+Each world has one player and may have read-only spectators (`?role=watch`). The standalone server (`crt --web`) hosts one world. The lobby (`crt --lobby`) hosts separate rooms in one process and binds each player connection to its account and character save.
+
+The packages `f-client-input`, `f-client-output`, `f-client-panel` and `f-client-status` build the boundary. The pure-Rust HTTP/1.1 and RFC 6455 WebSocket front end (`crates/crt/src/web/` and `crates/crt/web/`) and the offline translation layer (`crates/crt/src/translate.rs`) use it. Before play, the server validates character choices against the active BN data. A preview cannot open a room or write a checkpoint.
 
 ## Rules for every package that touches the client
 
@@ -317,16 +317,19 @@ pub(crate) struct Heard { pub action: u64, pub sounds: Vec<Sound> }
 Implemented in v0.210.0:
 - Single-session pure-Rust HTTP/1.1 + RFC 6455 WebSocket server and browser Canvas2D client (`crt --web`, `crates/crt/src/web/{mod.rs,http.rs,ws.rs,delta.rs}`, `crates/crt/web/`), with Player (`/ws?role=player`) and read-only Watcher (`/ws?role=watch`, `hud.seed` and screen seed redacted) roles, `MSX++UnDeadPeopleEdition` default tileset, strict `Host`/`Origin`/CSP/queue/timeout hardening, and explicit `--web-allow-remote` consent plus a warning for non-loopback binds.
 - Incremental scene deltas between consecutive snapshots (`crates/crt/src/web/delta.rs::SceneEncoder` + browser `SceneReconstructor`).
+- Both web modes use the same character creator. A lobby player must use the save ID in the URL returned by the lobby. A spectator cannot control a character or see its save ID.
+- Creation requests carry the world seed as decimal text. The player's `hud.seed` is a JSON number up to `Number.MAX_SAFE_INTEGER` and a decimal string above it. Spectator snapshots omit this field.
+- The optional private-world HTTPS/WSS gateway in `docker/gateway/` authenticates users, checks access on upgrade and closes expired or revoked sessions. The role query alone grants no access. Keep the backend on loopback.
 - SDL title resume now runs `load_teachers` consistently with `main.rs`, and non-TTY play no longer overwrites `--save` with a fresh game.
 - Graceful signal handling and save flushing (`SIGHUP` in `terminal.rs`; `SIGINT`/`SIGTERM` + `ScopeShutdown` drop guard in `web/mod.rs`).
 
 Still left for later:
-- Multi-room lobby, user accounts and TLS termination remain outside the port. Keep CRT on loopback. A remote deployment needs an authenticated HTTPS/WSS gateway that authorizes each world and role before upgrade, revokes sessions on expiry, and preserves strict host and origin checks. The role query only selects a view. Several players in one world stays excluded.
+- The multi-room lobby needs its own HTTPS/WSS endpoint for remote use. The private-world gateway serves a single standalone game.
 - One shared path to open or resume a game for the command line, the SDL title and the web server (main.rs, graphics/title/mod.rs).
 - Machine-readable exit reasons and a file lock against two processes sharing one save.
 - Turning the present text screens into lists. They stay coloured rows with clickable lines.
 - The terminal map from Scene data. It stays text so that frames remain equal.
-- A slot screen in the terminal, and character creation outside SDL. The Slot command exists, but the terminal does not show it.
+- Slot selection and interactive character creation in the terminal. The Slot command exists, but the terminal does not show it.
 - Lists with two columns or tabs. Trade and moving items use one list with a column for the side or place.
 - Decisions about hidden facts that both clients already show as text: attacker names in old reports, Pursuers, Unplaced, warnings about unseen charges, the enemy on the other floor in the stair prompt, and the guide time over unseen ground.
 - Automatic walking stops before unseen radiation and so reveals it. An existing test requires this (graphics/travel.rs, auto_walk_stops_before_lingering_radiation).

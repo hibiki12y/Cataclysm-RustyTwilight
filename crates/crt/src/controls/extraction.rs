@@ -115,6 +115,7 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
 pub(crate) fn sign_words(kind: SignKind, language: Language) -> &'static str {
     let tr = |ko, en| language.text(ko, en);
     match kind {
+        SignKind::MotionAlarm => tr("동작 감지 경보가 울립니다!", "Your motion alarm goes off!"),
         SignKind::Scrubbed => tr("방사능 정화 주기 완료", "Scrubbing cycle complete"),
         SignKind::Pixelated => tr("시야가 깨져 보입니다", "Your vision pixelates"),
         SignKind::Spasm => tr("경련으로 쓰러졌습니다", "You spasm and fall"),

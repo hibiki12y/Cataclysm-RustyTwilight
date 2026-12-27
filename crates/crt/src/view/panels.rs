@@ -71,6 +71,9 @@ pub(crate) struct PanelRow {
     pub detail: String,
     pub enabled: bool,
     pub selected: bool,
+    /// An informational result may be coloured without requiring confirmation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tone: Option<Tone>,
     /// Needs a second thought: Enter does not choose it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub danger: bool,
@@ -132,6 +135,7 @@ impl PanelRow {
             detail: String::new(),
             enabled: true,
             selected: false,
+            tone: None,
             danger: false,
             command: Command::Stop {},
             terms: Vec::new(),
@@ -929,8 +933,7 @@ pub(crate) fn rows(list: &ListPanel, cols: u16, rows: u16) -> Vec<Row> {
         text.truncate(text.trim_end().len());
         let color = match (row.enabled, row.selected) {
             (false, _) => Some(DIM),
-            (true, true) => Some(PALE),
-            (true, false) => None,
+            (true, selected) => row.tone.map(Tone::ink).or(selected.then_some(PALE)),
         };
         Row {
             line: line(text, color),

@@ -78,7 +78,11 @@ impl HomesteadInput {
                     _ => false,
                 }
             }),
-            Self::Wire => game.world.has_native_networks(),
+            Self::Wire => {
+                game.world.has_native_networks()
+                    || game.world.local_wiring_enabled()
+                        && game.world.has_bionic("bio_electrosense_voltmeter")
+            }
             Self::Light | Self::Douse => game.world.weather().is_some(),
             Self::Disarm => game.world.traps_enabled(),
             Self::Deploy => game.world.trap_deployment_enabled(),

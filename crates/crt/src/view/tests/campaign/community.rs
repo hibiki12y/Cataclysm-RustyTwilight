@@ -643,6 +643,61 @@ fn mission_sites_show_scenario_separately_from_the_nearest_resident() {
     }
 }
 
+/// Open the journal first on the marked hunt map, then in the pet shop
+/// beyond it. Neither a field action nor a stale direction may hide a job.
+#[test]
+fn opening_hunt_and_visit_show_both_destinations_after_travel() {
+    use crt_core::overmap::{Building, RegionCoord};
+    let (data, maps) = populated_catalog();
+    let hunt = "MISSION_KILL_NEMESIS";
+    let visit = "MISSION_DOG_LOVER";
+    let rules = community().with_scenario_hunt(hunt).unwrap();
+    let mut game = neighbors_of(&rules, &[]);
+    let world = &mut game.mission.world;
+    world.start_scenario_mission(hunt).unwrap();
+    world.start_profession_mission(visit).unwrap();
+    world.enable_mission_events(None).unwrap();
+    world.enable_mission_rewards().unwrap();
+    let campaign = game.mission.campaign.as_mut().unwrap();
+    for (x, id) in [(1, hunt), (2, visit)] {
+        let mut route = Building::mission_route(data, maps, &rules, id, 42).unwrap();
+        campaign
+            .field_route
+            .insert(RegionCoord::new(x, 0), route.remove(0).into());
+    }
+    // Entering a destination on turn zero is part of setup. Real travel
+    // has already spent time when the player reaches the first exit.
+    game.key('.').unwrap();
+    assert!(game.mission.world.elapsed_moves() > 0);
+    for (x, directions) in [
+        (1, [("현재 구역", "Here"), ("동쪽", "East")]),
+        (2, [("서쪽", "West"), ("완료", "Complete")]),
+    ] {
+        let pos = RegionCoord::new(x, 0);
+        let building = &game.mission.campaign.as_ref().unwrap().field_route[&pos];
+        let world = &mut game.mission.world;
+        world
+            .enter_zone_at(
+                &pos.zone_id(),
+                Some(building.fresh(0).unwrap()),
+                building.gate(Direction::West).unwrap(),
+            )
+            .unwrap();
+        world.populate_residents(building.sections(0), 42).unwrap();
+        game.key('"').unwrap();
+        screens(&game, |lang, screen| {
+            let title = lang.text("시작 임무", "Starting mission");
+            let goals: Vec<_> = screen.lines().filter(|line| line.contains(title)).collect();
+            assert_eq!(goals.len(), 2, "{screen}");
+            for (line, (ko, en)) in goals.into_iter().zip(directions) {
+                assert!(line.contains(lang.text(ko, en)), "{screen}");
+            }
+            assert!(!screen.contains(hunt), "{screen}");
+        });
+        game.key('"').unwrap();
+    }
+}
+
 /// The cabin uses a special name instead of its section ID. Inspect it in
 /// both languages and check that accepting the offer opens the eastern exit.
 #[test]

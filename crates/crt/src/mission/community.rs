@@ -16,10 +16,12 @@ impl<'a> Mission<'a> {
         data: &'a Catalog,
         quest_giver: Option<&str>,
         quest_id: Option<&str>,
+        profession_visit: Option<&str>,
     ) -> Result<()> {
         let rules = data.community_catalog()?;
         let initial_seed = self.seed().context("missing campaign seed")?;
         let campaign = self.campaign.as_mut().context("missing campaign")?;
+        let map_start = campaign.options.as_ref().is_some_and(|o| o.map_start);
         let reward_rules = campaign.rules >= super::CampaignRules::MissionRewards;
         let site_rules = campaign.rules >= super::CampaignRules::MissionSites;
         let giver_routes =
@@ -104,12 +106,21 @@ impl<'a> Mission<'a> {
         let (rules, owner) = if campaign.rules < super::CampaignRules::Missions {
             (rules.legacy(), None)
         } else if let Some(id) = selected {
+            let opening_job = rules
+                .missions()
+                .get(id)
+                .filter(|_| map_start && quest_giver.is_none());
+            let hunt = opening_job.is_some_and(|q| q.scenario_hunt());
             ensure!(
-                campaign.building.is_none(),
+                campaign.building.is_none()
+                    || hunt
+                    || opening_job.is_some_and(|q| q.scenario_goal()),
                 "field assignment needs its own site"
             );
             campaign.quest_id = Some(id.into());
-            if giver_routes && opening == Some(id) {
+            if hunt {
+                (rules.with_scenario_hunt(id)?, None)
+            } else if giver_routes && opening == Some(id) {
                 // More than one resident can offer the same opening job.
                 // Prepare the route by ID, but keep the chosen resident.
                 let (prepared, _) =
@@ -168,23 +179,33 @@ impl<'a> Mission<'a> {
         self.world.enable_community(&rules)?;
         let route = selected
             .and_then(|id| rules.missions().get(id))
-            .filter(|q| site_rules && (q.scenario_goal() || q.uses_mission_route()));
+            .filter(|q| {
+                site_rules
+                    && (q.scenario_goal()
+                        || map_start && q.scenario_hunt()
+                        || q.uses_mission_route())
+            });
         if let Some(q) = route {
-            if q.scenario_goal() {
+            if q.scenario_goal() || map_start && q.scenario_hunt() {
                 self.world.start_scenario_mission(&q.id)?;
             }
-            let seed = self.seed().context("missing campaign seed")?;
-            let campaign = self.campaign.as_mut().context("missing campaign")?;
-            for (i, area) in Building::mission_route(data, campaign.maps, &rules, &q.id, seed)?
-                .into_iter()
-                .enumerate()
-            {
-                let region = crt_core::overmap::RegionCoord::new(i32::try_from(i + 1)?, 0);
-                let section = std::sync::Arc::new(area);
-                if i == 0 {
-                    campaign.quest_site = Some(section.clone());
+            if let Some(visit) = profession_visit {
+                self.world.start_profession_mission(visit)?;
+            }
+            // The starting building, if any, already occupies the first
+            // region east of the surface. Append each mission in BN order.
+            let mut x = if campaign.building.is_some() { 2 } else { 1 };
+            for id in std::iter::once(q.id.as_str()).chain(profession_visit) {
+                for area in Building::mission_route(data, campaign.maps, &rules, id, initial_seed)?
+                {
+                    let region = crt_core::overmap::RegionCoord::new(x, 0);
+                    let section = std::sync::Arc::new(area);
+                    if region == Building::REGION {
+                        campaign.quest_site = Some(section.clone());
+                    }
+                    campaign.field_route.insert(region, section);
+                    x += 1;
                 }
-                campaign.field_route.insert(region, section);
             }
         }
         let home = self
@@ -315,7 +336,11 @@ impl<'a> Mission<'a> {
                 }
             }
         }
-        if rules.templates().contains_key(resident) {
+        // BN starts put the opening resident near the actual character.
+        // A selected quest giver still needs the original mission placement.
+        if rules.templates().contains_key(resident)
+            && (quest_giver.is_some() || !self.character_options().is_some_and(|o| o.map_start))
+        {
             let world = &mut self.world;
             let square = [
                 // Leave the southwest work area and southeast bench free.
@@ -364,7 +389,9 @@ impl<'a> Mission<'a> {
             }
         }
         self.populate_residents()?;
-        if self.world.vehicles_enabled() {
+        // A character starting on a BN map gets that map's vehicles and
+        // the one granted by the selected scenario or profession.
+        if self.world.vehicles_enabled() && !self.character_options().is_some_and(|o| o.map_start) {
             let region = &self.valley.as_ref().context("missing valley")?.region;
             let bike = region
                 .shelter_parking()

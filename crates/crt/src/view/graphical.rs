@@ -28,6 +28,13 @@ impl View {
         let world = &mission.world;
         let gaze = world.gaze();
         let visible = gaze.sees(pos);
+        if world.electrosense().contains(&pos) {
+            return tr(
+                "전기를 띤 생물의 기척이 느껴집니다.",
+                "You sense an electric critter.",
+            )
+            .into();
+        }
         if world.antennae_sense(pos) {
             return tr("생물의 기척", "You sense a critter.").into();
         }

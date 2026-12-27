@@ -170,11 +170,11 @@ fn autosave_stamp_cache_still_rejects_external_tampering() {
     assert_eq!(second, encode(data, &game).unwrap());
     assert_eq!(
         auto.verified.lock().unwrap().get(&path).copied(),
-        Some(Stamp::of(&second, Some(false)))
+        Some(Stamp::of(&second, false))
     );
     assert_eq!(
         auto.verified.lock().unwrap().get(&backup).copied(),
-        Some(Stamp::of(&first, Some(false)))
+        Some(Stamp::of(&first, false))
     );
 
     // Same-length corruption of backup must miss the stamp cache and fail.
@@ -192,6 +192,73 @@ fn autosave_stamp_cache_still_rejects_external_tampering() {
     fs::write(&path, &bad_primary).unwrap();
     assert!(auto.save(&game).is_err());
     assert_eq!(fs::read(&path).unwrap(), bad_primary);
+}
+
+/// A completed interval save must win on the next launch even if the clock
+/// moved back or the player repeated an identical minute from slot one.
+/// Exercise both writers and verify that a repeated save keeps its backup.
+#[test]
+fn periodic_autosave_resumes_after_clock_rollback_and_identical_turns() {
+    let data = crate::tests::catalog();
+    let start = || {
+        Session::new(
+            Start {
+                seed: Some(42),
+                survivor: Some(Survivor::new(data)),
+                ..Default::default()
+            }
+            .build(data, None)
+            .unwrap(),
+        )
+    };
+    for background in [false, true] {
+        let tmp = Sandbox::new();
+        let path = tmp.0.join("auto");
+        let backup = tmp.0.join("auto.bak");
+        let manual = Slot {
+            path: &tmp.0.join("manual"),
+            data_dir: &tmp.0,
+            data,
+        };
+        let mut game = start();
+        let mut auto = Autosave::new(&manual, Some(&path), None, &game).unwrap();
+        auto.save(&game).unwrap();
+        let original = fs::read(&path).unwrap();
+        let next = || {
+            latest_save(Some(path.as_path()), Some(manual.path))
+                .unwrap()
+                .0
+        };
+        for repeat in [false, true] {
+            if repeat {
+                game = start();
+                auto.reset_interval(&game);
+            }
+            auto.save_primary(&manual, &game).unwrap();
+            if !repeat {
+                OpenOptions::new()
+                    .write(true)
+                    .open(manual.path)
+                    .unwrap()
+                    .set_modified(SystemTime::now() + Duration::from_secs(300))
+                    .unwrap();
+            }
+            assert_eq!(next(), manual.path);
+            press(&mut game, &mut auto, &"5".repeat(59)).unwrap();
+            assert_eq!(next(), manual.path);
+            game.key('5').unwrap();
+            if background {
+                auto.save_background(&game).unwrap();
+                auto.flush().unwrap();
+            } else {
+                auto.after_input(&game).unwrap();
+            }
+            assert_eq!(next(), path, "background={background}, repeat={repeat}");
+            assert_eq!(fs::read(&path).unwrap(), encode(data, &game).unwrap());
+            assert_eq!(fs::read(&backup).unwrap(), original);
+            assert_eq!(fs::read(manual.path).unwrap(), original);
+        }
+    }
 }
 
 /// What: background autosave writes off the calling thread, rotates `.bak`,
@@ -376,11 +443,11 @@ fn autosave_save_slot_shares_verified_stamp_cache_and_detects_tampering() {
     assert_eq!(fs::read(&manual_bak).unwrap(), first);
     assert_eq!(
         auto.verified.lock().unwrap().get(&manual_path).copied(),
-        Some(Stamp::of(&second, Some(false)))
+        Some(Stamp::of(&second, false))
     );
     assert_eq!(
         auto.verified.lock().unwrap().get(&manual_bak).copied(),
-        Some(Stamp::of(&first, Some(false)))
+        Some(Stamp::of(&first, false))
     );
 
     let mut bad = second.clone();

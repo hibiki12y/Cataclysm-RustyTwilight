@@ -8,6 +8,7 @@
 
 use std::cell::{Cell as Flag, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
@@ -38,6 +39,76 @@ pub(super) struct Scripts {
     /// Function name and the mod that wrote it last, as BN's one state has it.
     functions: BTreeMap<String, usize>,
     notices: Mutex<BTreeSet<String>>,
+}
+
+/// A lobby room stays on one thread. Only the map records are shared with
+/// other rooms. The library address is an identity key, never dereferenced.
+struct RoomScripts {
+    library: *const MapLibrary,
+    scripts: RefCell<Option<Arc<Scripts>>>,
+}
+
+thread_local! {
+    static ROOMS: RefCell<Vec<Rc<RoomScripts>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Rc keeps the guard on the thread that installed the scope.
+struct ScriptGuard(Rc<RoomScripts>);
+
+impl Drop for ScriptGuard {
+    fn drop(&mut self) {
+        ROOMS.with(|rooms| rooms.borrow_mut().retain(|room| !Rc::ptr_eq(room, &self.0)));
+    }
+}
+
+/// Keep the exact target of a restore even if a nested operation opens
+/// another scope on the same library.
+enum ScriptSlot<'a> {
+    Shared(&'a Mutex<Option<Arc<Scripts>>>),
+    Room(Rc<RoomScripts>),
+}
+
+impl ScriptSlot<'_> {
+    fn get(&self) -> Option<Arc<Scripts>> {
+        match self {
+            Self::Shared(slot) => slot.lock().ok().and_then(|s| s.clone()),
+            Self::Room(room) => room.scripts.borrow().clone(),
+        }
+    }
+
+    fn replace(&self, scripts: Option<Arc<Scripts>>) -> Option<Arc<Scripts>> {
+        match self {
+            Self::Shared(slot) => slot
+                .lock()
+                .ok()
+                .and_then(|mut s| std::mem::replace(&mut *s, scripts)),
+            Self::Room(room) => room.scripts.replace(scripts),
+        }
+    }
+}
+
+/// A failed checkpoint must leave the current map functions and unread
+/// notices intact, even if the candidate save installed its own functions.
+#[must_use = "commit only after validating the entire checkpoint"]
+pub struct MapgenRestore<'a> {
+    slot: ScriptSlot<'a>,
+    previous: Option<Arc<Scripts>>,
+    committed: bool,
+}
+
+impl MapgenRestore<'_> {
+    /// Keep the restored session's bindings.
+    pub fn commit(mut self) {
+        self.committed = true;
+    }
+}
+
+impl Drop for MapgenRestore<'_> {
+    fn drop(&mut self) {
+        if !self.committed {
+            self.slot.replace(self.previous.take());
+        }
+    }
 }
 
 struct Canvas {
@@ -771,6 +842,42 @@ impl<'a> Call<'_, 'a> {
 }
 
 impl MapLibrary {
+    /// Start with no mapgen scripts on this thread for this library. Keep
+    /// the guard through setup, play and restore. Dropping it restores any
+    /// previous scope, including when leaving a room after a panic.
+    #[must_use = "keep the guard until the room closes"]
+    pub fn isolated_scripts(&self) -> impl Drop + '_ {
+        let room = Rc::new(RoomScripts {
+            library: self,
+            scripts: RefCell::new(None),
+        });
+        ROOMS.with(|rooms| rooms.borrow_mut().push(Rc::clone(&room)));
+        ScriptGuard(room)
+    }
+
+    fn script_slot(&self) -> ScriptSlot<'_> {
+        ROOMS.with(|rooms| {
+            rooms
+                .borrow()
+                .iter()
+                .rfind(|room| std::ptr::eq(room.library, self))
+                .cloned()
+                .map_or(ScriptSlot::Shared(&self.scripts), ScriptSlot::Room)
+        })
+    }
+
+    /// Start the candidate checkpoint without the current game's scripts.
+    /// Dropping the guard before committing reinstates the old bindings.
+    pub fn begin_mapgen_restore(&self) -> MapgenRestore<'_> {
+        let slot = self.script_slot();
+        let previous = slot.replace(None);
+        MapgenRestore {
+            slot,
+            previous,
+            committed: false,
+        }
+    }
+
     /// Let the `mapgen_functions` of the approved mods draw their records.
     /// An older campaign keeps the maps that it had.
     pub fn attach_mapgen(&self, runtime: Option<&LuaRuntime>, wave: Option<Wave>) {
@@ -799,22 +906,20 @@ impl MapLibrary {
                 }
                 Arc::new(scripts)
             });
-        if let Ok(mut slot) = self.scripts.lock() {
-            *slot = scripts;
-        }
+        self.script_slot().replace(scripts);
     }
 
     /// Failures of mapgen functions that the player has not read yet.
     pub fn take_mapgen_notices(&self) -> Vec<String> {
-        let scripts = self.scripts.lock().ok().and_then(|s| s.clone());
-        scripts
+        self.script_slot()
+            .get()
             .and_then(|s| s.notices.lock().ok().map(|mut n| std::mem::take(&mut *n)))
             .map_or_else(Vec::new, |n| n.into_iter().collect())
     }
 
     /// The records of `id` whose function an approved mod wrote.
     fn script_variants(&self, id: &str) -> Vec<(String, u32)> {
-        let Some(scripts) = self.scripts.lock().ok().and_then(|s| s.clone()) else {
+        let Some(scripts) = self.script_slot().get() else {
             return Vec::new();
         };
         let records = self.lua_records.get(id).into_iter().flatten();
@@ -876,7 +981,7 @@ impl MapLibrary {
             pick = pick.saturating_sub(u64::from(weight));
             here.then_some(name)
         })?;
-        let scripts = self.scripts.lock().ok().and_then(|s| s.clone())?;
+        let scripts = self.script_slot().get()?;
         let program = &scripts.programs[*scripts.functions.get(&name)?];
         match self.draw(program, &name, data, id, seed, around, z, depth) {
             Ok(drawn) => Some(Ok(drawn)),
@@ -986,17 +1091,11 @@ fn line(module: &str, function: &str, error: &anyhow::Error) -> String {
 mod tests {
     use super::*;
     use crate::mods::ModIndex;
+    use crate::parallel::{par_map_indexed, scoped_batch_threads, Options, PoolKind};
     use std::fs;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    /// What: underground Lua mapgen receives its real `z` level and `above`
-    /// terrain, and a scripted `slimepit_down` keeps its entry gates clear.
-    /// Why: BN's `slimepit.lua` branches on `data:zlevel()` and `data:above()`,
-    /// and frontier regions require open ground at gate squares.
-    /// How: attach a mod overriding `slimepit` and call `build_level` at
-    /// `z = -1` and `slime_pit_entrance` at `z = 0`.
-    #[test]
-    fn level_z_above_and_slimepit_entrances_reach_lua_mapgen() {
+    fn slimepit_maps() -> (Catalog, MapLibrary, LuaRuntime) {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!(
             "crt-scripted-zlevel-{}-{}",
@@ -1060,6 +1159,110 @@ mod tests {
             .load_with_maps()
             .unwrap();
         let runtime = data.start_lua(&["test"]).unwrap();
+        fs::remove_dir_all(dir).unwrap();
+        (data, maps, runtime)
+    }
+
+    /// One room triggers a Lua map error. Another room using the same maps
+    /// must neither consume its notice nor disable its approved functions.
+    #[test]
+    fn isolated_scripts_keep_rooms_and_notices_separate() {
+        let (data, maps, runtime) = slimepit_maps();
+        let room = maps.isolated_scripts();
+        let _batch = scoped_batch_threads(1);
+        maps.attach_mapgen(Some(&runtime), Some(Wave::CURRENT));
+        let around = Neighbors::default().with("above", "slimepit_down");
+        let levels = par_map_indexed(&[-1, -2], Options::new(PoolKind::Batch), |_, &z| {
+            maps.scripted(&data, "slimepit", 7, &around, z, 0, 0)
+                .map(|result| result.is_ok())
+        });
+        assert_eq!(levels, [Some(true), Some(false)]);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                assert!(!maps.has_script_map("slimepit"));
+                assert!(maps.take_mapgen_notices().is_empty());
+                let _other = maps.isolated_scripts();
+                maps.attach_mapgen(Some(&runtime), Some(Wave::CURRENT));
+                assert!(maps.has_script_map("slimepit"));
+                assert!(maps.take_mapgen_notices().is_empty());
+                maps.attach_mapgen(None, None);
+                assert!(!maps.has_script_map("slimepit"));
+            });
+        });
+        assert!(maps.has_script_map("slimepit"));
+        let notices = maps.take_mapgen_notices();
+        assert_eq!(notices.len(), 1);
+        assert!(notices[0].contains("unexpected z=-2"));
+        drop(room);
+        assert!(!maps.has_script_map("slimepit"));
+    }
+
+    /// A nested restore can fail. Unwinding must restore the outer room,
+    /// and closing that room must leave ordinary map generation intact.
+    #[test]
+    fn isolated_scripts_restore_the_previous_scope_on_unwind() {
+        let (_, maps, runtime) = slimepit_maps();
+        maps.attach_mapgen(Some(&runtime), Some(Wave::CURRENT));
+        let outer = maps.isolated_scripts();
+        assert!(!maps.has_script_map("slimepit"));
+        let mut other = MapLibrary::default();
+        other.add_script_record(&json!({"om_terrain":"slimepit","luamethod":"slimepit"}));
+        other.attach_mapgen(Some(&runtime), Some(Wave::CURRENT));
+        assert!(other.has_script_map("slimepit"));
+        assert!(!maps.has_script_map("slimepit"));
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _inner = maps.isolated_scripts();
+            maps.attach_mapgen(Some(&runtime), Some(Wave::CURRENT));
+            panic!("room closed");
+        }));
+        assert!(result.is_err());
+        assert!(!maps.has_script_map("slimepit"));
+        drop(outer);
+        assert!(maps.has_script_map("slimepit"));
+    }
+
+    /// Reject a candidate after it replaces both functions and notices.
+    /// Check rollback and commit for single-player and isolated room maps.
+    #[test]
+    fn mapgen_restore_keeps_only_the_accepted_games_notices() {
+        let (data, maps, runtime) = slimepit_maps();
+        let fail = |z| {
+            let result = maps.scripted(&data, "slimepit", 7, &Neighbors::default(), z, 0, 0);
+            assert!(matches!(result, Some(Err(_))));
+        };
+        for isolated in [false, true] {
+            let _room = isolated.then(|| maps.isolated_scripts());
+            maps.attach_mapgen(Some(&runtime), Some(Wave::CURRENT));
+            fail(-2);
+            {
+                let _candidate = maps.begin_mapgen_restore();
+                assert!(!maps.has_script_map("slimepit"));
+                maps.attach_mapgen(Some(&runtime), Some(Wave::CURRENT));
+                fail(-3);
+            }
+            assert!(maps.has_script_map("slimepit"));
+            let notices = maps.take_mapgen_notices();
+            assert_eq!(notices.len(), 1);
+            assert!(notices[0].contains("unexpected z=-2"));
+            maps.begin_mapgen_restore().commit();
+            assert!(!maps.has_script_map("slimepit"));
+            {
+                let _candidate = maps.begin_mapgen_restore();
+                maps.attach_mapgen(Some(&runtime), Some(Wave::CURRENT));
+            }
+            assert!(!maps.has_script_map("slimepit"));
+        }
+    }
+
+    /// What: underground Lua mapgen receives its real `z` level and `above`
+    /// terrain, and a scripted `slimepit_down` keeps its entry gates clear.
+    /// Why: BN's `slimepit.lua` branches on `data:zlevel()` and `data:above()`,
+    /// and frontier regions require open ground at gate squares.
+    /// How: attach a mod overriding `slimepit` and call `build_level` at
+    /// `z = -1` and `slime_pit_entrance` at `z = 0`.
+    #[test]
+    fn level_z_above_and_slimepit_entrances_reach_lua_mapgen() {
+        let (data, maps, runtime) = slimepit_maps();
         maps.attach_mapgen(Some(&runtime), Some(Wave::CURRENT));
 
         let gate = Point { x: 0, y: 12 };
@@ -1088,6 +1291,5 @@ mod tests {
             "t_slope_up"
         );
         assert!(maps.take_mapgen_notices().is_empty());
-        let _ = fs::remove_dir_all(&dir);
     }
 }

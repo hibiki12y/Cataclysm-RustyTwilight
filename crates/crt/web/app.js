@@ -6,8 +6,8 @@
  * auto-walk Stride timer, SoundCursor dedup, and localStorage preferences.
  */
 
-import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cbn3';
-import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cbn3';
+import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cg1';
+import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cg1';
 import {
   buildPauseMenuItems,
   renderActionMenuModal,
@@ -21,7 +21,7 @@ import {
   renderSidebar,
   renderSlotModal,
   renderUtilityBar,
-} from './panels.js?v=cbn3';
+} from './panels.js?v=cg1';
 import {
   accessEndedMessage,
   buildClientMessage,
@@ -60,8 +60,8 @@ import {
   STRIDE_INTERVAL_MS,
   translateDomKey,
   ZOOMS,
-} from './protocol.js?v=cbn3';
-import { MapRenderer } from './renderer.js?v=cbn3';
+} from './protocol.js?v=cg1';
+import { MapRenderer } from './renderer.js?v=cg1';
 
 const els = {
   appShell: document.getElementById('app'),
@@ -100,6 +100,9 @@ const els = {
   hintHelp: document.getElementById('hint-help'),
   hintLayout: document.getElementById('hint-layout'),
   hintMenu: document.getElementById('hint-menu'),
+  survivorRow: document.getElementById('survivor-row'),
+  btnCharacter: document.getElementById('btn-character'),
+  btnActions: document.getElementById('btn-actions'),
   bnChar: document.getElementById('bn-char'),
   bnLocBlock: document.getElementById('bn-loc-block'),
   bnLocLines: document.getElementById('bn-loc-lines'),
@@ -188,7 +191,7 @@ let lastRefused = null;
 /** @type {{ x: number, y: number, text: string } | null} */
 let inspectState = null;
 let lastInspectKey = '';
-/** @type {Array<{ kind: 'event' | 'msg' | 'refused', baseText: string, count: number, text: string }>} */
+/** @type {Array<{ kind: 'event' | 'msg' | 'refused', count: number, text: string }>} */
 const logs = [];
 let lastLogKey = '';
 let tilesetLoading = false;
@@ -451,7 +454,9 @@ function recordSnapshotLogs(snap) {
   const rawMsg = typeof snap.hud?.message === 'string' ? snap.hud.message.trim() : '';
   const event = isTuiKeybindLine(rawEvent) ? '' : rawEvent;
   const msg = isTuiKeybindLine(rawMsg) ? '' : rawMsg;
-  const key = `${event}|${msg}`;
+  // A text screen temporarily clears both lines without a new game action.
+  if (!event && !msg) return;
+  const key = `${snap.action}|${event}|${msg}`;
   if (key === lastLogKey) return;
   lastLogKey = key;
   if (event) pushLog('event', event);
@@ -465,12 +470,11 @@ function recordSnapshotLogs(snap) {
 function pushLog(kind, text) {
   if (!text) return;
   const last = logs[logs.length - 1];
-  if (last && last.kind === kind && last.baseText === text) {
+  if (last && last.kind === kind && last.text === text) {
     last.count += 1;
-    last.text = `${text} ×${last.count}`;
     return;
   }
-  logs.push({ kind, baseText: text, count: 1, text });
+  logs.push({ kind, count: 1, text });
   if (logs.length > MAX_LOG_ENTRIES) {
     logs.splice(0, logs.length - MAX_LOG_ENTRIES);
   }
@@ -583,6 +587,8 @@ function updateUI() {
       onStop: () => sendCommand({ cmd: 'stop' }),
       onToggleUtilityBar: () => toggleUtilityBar(),
       onOpenMenu: () => toggleMenu(),
+      onCharacter: () => sendCommand(snapshot?.mode === 'character' ? { cmd: 'back' } : { cmd: 'key', key: '%' }),
+      onActions: () => toggleActionMenu(),
       onOpenHelp: () => toggleHelp(),
       onCycleSidebarStyle: () => cycleSidebarStyleLocal(),
       onLobby: () => performLobbyNav(),
@@ -592,18 +598,21 @@ function updateUI() {
 
   renderSidebar(els, sidebarState(), sidebarHandlers);
 
-  renderListModal(els.listModal, els.cursorBanner, snapshot, role, activeLang, {
+  // The server translates the entries. Switch the surrounding labels in
+  // the same frame so a slow F2 reply never leaves a two-language sheet.
+  const snapshotLang = normalizeLocale(snapshot?.language) ?? activeLang;
+  renderListModal(els.listModal, els.cursorBanner, snapshot, role, snapshotLang, {
     onCommand: sendCommand,
     onEditSubmit: submitEditText,
     onBack: () => sendCommand({ cmd: 'back' }),
   });
 
-  renderScreenModal(els.screenModal, snapshot, role, activeLang, {
+  renderScreenModal(els.screenModal, snapshot, role, snapshotLang, {
     onCommand: sendCommand,
     onBack: () => sendCommand({ cmd: 'back' }),
   });
 
-  renderSlotModal(els.slotModal, snapshot, role, activeLang, {
+  renderSlotModal(els.slotModal, snapshot, role, snapshotLang, {
     onCommand: sendCommand,
   });
 
@@ -703,7 +712,8 @@ function updateUI() {
     onLoad: () => {
       menuOpen = false;
       menuView = 'pause';
-      sendCommand({ cmd: 'load' });
+      // Loading requires a selected slot and a second, explicit confirmation.
+      sendCommand({ cmd: 'slot', index: snapshot?.status?.slots?.active ?? 0 });
       updateUI();
     },
     onHelp: () => {
@@ -727,7 +737,7 @@ function updateUI() {
     onQuit: () => {
       menuOpen = false;
       menuView = 'pause';
-      sendCommand({ cmd: 'quit' });
+      sendCommand({ cmd: showLobby ? 'save_quit' : 'quit' });
       updateUI();
     },
     onLobby: () => performLobbyNav(),
@@ -1188,6 +1198,11 @@ function handleServerMessage(msg) {
         break;
       }
       if (msg.reply === 'quit') {
+        if (roomEndpoints.roomId !== null && !gateway) {
+          const target = role === 'watch' || msg.snapshot?.hud?.finished ? '/#runs' : '/#load';
+          performLobbyNav(target);
+          return;
+        }
         quitReceived = true;
         menuOpen = false;
         helpOpen = false;
@@ -1281,7 +1296,7 @@ function endAccess(message) {
   document.body.replaceChildren(panel);
 }
 
-function performLobbyNav() {
+function performLobbyNav(target = role === 'watch' ? '/#watch' : '/#load') {
   quitReceived = true;
   if (reconnectTimer !== null) {
     window.clearTimeout(reconnectTimer);
@@ -1294,7 +1309,7 @@ function performLobbyNav() {
       prev.close();
     }
   }
-  window.location.assign('/');
+  window.location.replace(target);
 }
 
 async function performLogout() {

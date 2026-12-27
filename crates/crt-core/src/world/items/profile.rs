@@ -19,6 +19,12 @@ struct Candidate {
     shield_side: Option<crate::Side>,
 }
 
+#[derive(Clone, Copy)]
+enum WeaponChoice {
+    Legacy,
+    Profession,
+}
+
 struct Outfit {
     origin: Point,
     candidates: Vec<Candidate>,
@@ -42,24 +48,81 @@ impl World<'_> {
     /// impossible quantity or late nested error cannot partly dress a survivor.
     /// Existing floor loot and all simulation clocks are preserved.
     pub fn equip_profile(&mut self, profile: &CharacterProfile) -> Result<StartingEquipment> {
-        self.equip_indexed_profile(profile, |_| {})
+        self.equip_indexed_profile_with_carriers(profile, Default::default(), |_| {})
+    }
+
+    /// A new BN scenario starts empty-handed unless the profession marks
+    /// an item for wielding. Keep the historical choice for saves and imports.
+    pub fn equip_scenario_profile(
+        &mut self,
+        profile: &CharacterProfile,
+    ) -> Result<StartingEquipment> {
+        self.issue_profile(
+            profile,
+            Default::default(),
+            |_| {},
+            WeaponChoice::Profession,
+        )
+    }
+
+    /// A multi-floor start is provisionally dressed on the surface. Carry
+    /// excess gear through the initial transfer so it cannot block the stairs
+    /// or be left on the wrong floor. No time or pickup action is charged.
+    pub fn equip_for_starting_floor(&mut self, profile: &CharacterProfile) -> Result<Vec<u64>> {
+        let ground = self.equip_scenario_profile(profile)?.ground;
+        for &id in &ground {
+            self.collect(self.instance(id).context("missing starting equipment")?);
+        }
+        Ok(ground)
+    }
+
+    /// Put only the overflow from character creation at the survivor's feet.
+    /// Keep physical ids, loaded batteries and contents across the transfer.
+    pub fn unpack_starting_gear(&mut self, ids: &[u64]) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        ensure!(self.elapsed_moves == 0, "already started");
+        let dest = self.starting_gear_square()?;
+        for &id in ids {
+            let item = self.instance(id).context("missing starting equipment")?;
+            ensure!(
+                item.position.is_none() && !item.equipped,
+                "invalid starting equipment"
+            );
+            self.place_carried(id, item.count, dest);
+        }
+        Ok(())
+    }
+
+    fn starting_gear_square(&self) -> Result<Point> {
+        std::iter::once(self.player)
+            .chain(
+                Direction::ALL
+                    .into_iter()
+                    .filter_map(|d| self.player.neighbor(d)),
+            )
+            .find(|&pos| self.can_drop_at(pos))
+            .context("no accessible square for starting equipment")
     }
 
     /// Record each outer object's physical id before sorting armor, choosing
     /// a weapon or spilling excess inventory to the ground.
-    pub(in crate::world) fn equip_indexed_profile(
-        &mut self,
-        profile: &CharacterProfile,
-        outer: impl FnMut(u64),
-    ) -> Result<StartingEquipment> {
-        self.equip_indexed_profile_with_carriers(profile, std::collections::BTreeMap::new(), outer)
-    }
-
     pub(in crate::world) fn equip_indexed_profile_with_carriers(
         &mut self,
         profile: &CharacterProfile,
         carrier_targets: std::collections::BTreeMap<Vec<usize>, usize>,
+        outer: impl FnMut(u64),
+    ) -> Result<StartingEquipment> {
+        self.issue_profile(profile, carrier_targets, outer, WeaponChoice::Legacy)
+    }
+
+    fn issue_profile(
+        &mut self,
+        profile: &CharacterProfile,
+        carrier_targets: std::collections::BTreeMap<Vec<usize>, usize>,
         mut outer: impl FnMut(u64),
+        weapon_choice: WeaponChoice,
     ) -> Result<StartingEquipment> {
         ensure!(
             self.elapsed_moves == 0 && self.hp > 0 && self.inventory().next().is_none(),
@@ -90,14 +153,7 @@ impl World<'_> {
         if !self.ranged_enabled() {
             next.enable_ranged()?;
         }
-        let origin = std::iter::once(self.player)
-            .chain(
-                Direction::ALL
-                    .into_iter()
-                    .filter_map(|d| self.player.neighbor(d)),
-            )
-            .find(|&pos| self.can_drop_at(pos))
-            .context("no accessible square for starting equipment")?;
+        let origin = self.starting_gear_square()?;
         let mut outfit = Outfit {
             origin,
             candidates: Vec::new(),
@@ -136,7 +192,7 @@ impl World<'_> {
                     .instance = Some(row.item.id);
             }
         }
-        let issued = outfit.equip(&mut next);
+        let issued = outfit.equip(&mut next, weapon_choice);
         *self = next;
         Ok(issued)
     }
@@ -1079,7 +1135,7 @@ impl Outfit {
         Ok(())
     }
 
-    fn equip(mut self, world: &mut World<'_>) -> StartingEquipment {
+    fn equip(mut self, world: &mut World<'_>, weapon_choice: WeaponChoice) -> StartingEquipment {
         // BN can save two overlapping outer garments. When masks are
         // available during import, keep the protective suit on the survivor.
         // Earlier campaigns selected the garment with the most storage.
@@ -1140,18 +1196,22 @@ impl Outfit {
         }
         self.issued.worn = world.worn_armor_ids().collect();
         load = world.load();
-        let weapon = self
+        let mut weapons = self
             .candidates
             .iter()
-            .filter(|c| c.wield)
+            .filter(|c| c.wield && (c.prefer || matches!(weapon_choice, WeaponChoice::Legacy)))
             .filter(|c| {
                 !world.items.equipped(c.item.id)
-                    && world.weapon_stats(c.item.kind).is_some()
+                    && (world.weapon_stats(c.item.kind).is_some()
+                        || matches!(weapon_choice, WeaponChoice::Profession)
+                            && world.held_tool_stats(c.item.kind).is_some())
                     && !world.needs_container(c.item.kind)
                     && !world.incompatible_gear(c.item)
                     && load.can_lift(world.dimensions(c.item).0, false)
-            })
-            .min_by_key(|c| {
+            });
+        let weapon = match weapon_choice {
+            WeaponChoice::Profession => weapons.next(),
+            WeaponChoice::Legacy => weapons.min_by_key(|c| {
                 (
                     !c.prefer,
                     !world
@@ -1163,8 +1223,12 @@ impl Outfit {
                             .map_or(0, |d| i64::from(d.bashing) + i64::from(d.cutting)),
                     ),
                 )
-            });
+            }),
+        };
         if let Some(c) = weapon {
+            if world.weapon_stats(c.item.kind).is_none() {
+                world.items.profession_tool = Some((c.item.id, c.item.kind));
+            }
             world.collect(c.item);
             world.items.equip_weapon(Some(c.item.id));
             self.issued.wielded = Some(c.item.id);

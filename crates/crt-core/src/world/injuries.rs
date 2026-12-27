@@ -644,11 +644,11 @@ impl World<'_> {
         Ok(self.damage_taken)
     }
 
-    pub(super) fn surgery_infection(&mut self, part: BodyPart) {
+    pub(super) fn infect_wound(&mut self, part: BodyPart) {
         let wound = &mut self
             .injuries
             .as_mut()
-            .expect("surgery requires injuries")
+            .expect("a wound requires injuries")
             .parts[part.main_index()];
         wound.bitten = false;
         wound.infected = true;
@@ -1190,8 +1190,10 @@ impl World<'_> {
                 p.x.abs_diff(self.player.x).max(p.y.abs_diff(self.player.y)) <= 5 && self.can_see(p)
             };
             let symptoms = self.symptom_cost_since(start);
+            let alarm = self.motion_alarm_since(start);
             let interrupted = working.is_some_and(|available| {
-                !available(self)
+                alarm
+                    || !available(self)
                     || !fallen && self.last_mount_fall().is_some()
                     || symptoms > 0
                     || self.damage_taken > damage
@@ -1210,7 +1212,8 @@ impl World<'_> {
                 return Ok(false);
             }
             if matches!(until, Until::News)
-                && (self.damage_taken > 0
+                && (alarm
+                    || self.damage_taken > 0
                     || self.rising.is_some()
                     || self.survivor_fought()
                     || self.collapse.is_some()

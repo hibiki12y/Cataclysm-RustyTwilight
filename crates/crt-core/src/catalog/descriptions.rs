@@ -183,6 +183,7 @@ impl Descriptions {
         let mut names: [BTreeMap<String, EntryText>; 10] = Default::default();
         let mut construction_groups: BTreeMap<String, EntryText> = BTreeMap::new();
         let mut constructions: Vec<(String, String)> = Vec::new();
+        let mut overmap = Vec::new();
         for row in rows {
             match row["type"].as_str() {
                 Some("tool_quality") => {
@@ -233,14 +234,14 @@ impl Descriptions {
                     continue;
                 }
                 Some("overmap_terrain") => {
-                    if let Some(entry) = row.get("name").and_then(text_entry) {
-                        if let Some(id) = row["id"].as_str() {
-                            names[Named::OvermapTerrain as usize].insert(id.to_owned(), entry);
-                        } else if let Some(ids) = row["id"].as_array() {
-                            for id in ids.iter().filter_map(Value::as_str) {
-                                names[Named::OvermapTerrain as usize]
-                                    .insert(id.to_owned(), entry.clone());
-                            }
+                    let template = row.get("id").is_none();
+                    let parent = row["copy-from"].as_str().map(str::to_owned);
+                    let ids = row.get("id").unwrap_or(&row["abstract"]);
+                    if let Some(id) = ids.as_str() {
+                        overmap.push((id.to_owned(), template, parent, row));
+                    } else if let Some(ids) = ids.as_array() {
+                        for id in ids.iter().filter_map(Value::as_str) {
+                            overmap.push((id.to_owned(), template, parent.clone(), row));
                         }
                     }
                     continue;
@@ -291,6 +292,11 @@ impl Descriptions {
             let parent = row["copy-from"].as_str().map(str::to_owned);
             groups[group].push((id.to_owned(), template, parent, row));
         }
+        names[Named::OvermapTerrain as usize] = resolve(overmap, |row, base| {
+            row.get("name")
+                .and_then(text_entry)
+                .or_else(|| base.cloned())
+        });
         for (id, group_id) in constructions {
             if let Some(entry) = construction_groups.get(&group_id) {
                 names[Named::Construction as usize].insert(id, entry.clone());
@@ -381,6 +387,22 @@ impl Catalog {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Starting missions point at individual sections. Resolve a shared
+    /// name and its translation context through both IDs of a child record.
+    #[test]
+    fn starting_mission_sections_inherit_the_terrain_name() {
+        let all = Descriptions::read(&[
+            json!({"type": "overmap_terrain", "id": ["pad_ne", "pad_se"], "copy-from": "pad"}),
+            json!({"type": "overmap_terrain", "abstract": "pad", "name": {"str": "helipad", "ctxt": "place"}}),
+            json!({"type": "overmap_terrain", "id": "pad_nw", "copy-from": "pad", "name": "tower"}),
+        ]);
+        let sections = &all.names[Named::OvermapTerrain as usize];
+        assert_eq!(sections["pad_ne"].text, "helipad");
+        assert_eq!(sections["pad_se"].context.as_deref(), Some("place"));
+        assert_eq!(sections["pad_nw"].text, "tower");
+        assert!(!sections.contains_key("pad"));
+    }
 
     /// A child takes the text of its parent as it is when the child is loaded,
     /// and a bad chain does not spoil a good record. Small records, no files.

@@ -503,8 +503,8 @@ impl<'s, 'a> Seen<'s, 'a> {
             .collect()
     }
 
-    /// Every other sign in drawing order. The player chose the aiming cursor,
-    /// so it is the only one that may lie on a hidden square.
+    /// Every other sign in drawing order. Nonvisual senses and the player's
+    /// cursor can mark a square without revealing its terrain.
     pub fn marks(&self) -> Vec<Mark> {
         let mission = &self.game.mission;
         let world = self.world();
@@ -559,16 +559,22 @@ impl<'s, 'a> Seen<'s, 'a> {
                 glyph: None,
             })
             .chain(walls);
+        let mut contacts = world.warmth();
+        let electric = world.electrosense();
+        if !electric.is_empty() {
+            contacts.extend(electric);
+            contacts.sort_unstable_by_key(|at| (at.y, at.x));
+            contacts.dedup();
+        }
         exits
             .chain(stair)
             .chain(goals)
             .chain(charges)
             .chain(path)
             .filter(|mark| self.known(mark.at))
-            // Warmth shows through the dark, on squares that are not in view.
+            // Warmth shows through darkness and electric signals through walls.
             .chain(
-                world
-                    .warmth()
+                contacts
                     .into_iter()
                     .map(|at| frame(at, Tone::Danger, Some('?'))),
             )

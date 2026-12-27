@@ -420,6 +420,9 @@ pub(super) struct State {
     events: Option<events::EventState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     scenario: Option<ScenarioMission>,
+    /// A profession can add a destination while the scenario has its own goal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    profession: Option<ScenarioMission>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     refuge: Option<Refuge>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -794,7 +797,7 @@ impl World<'_> {
             features: Features::default(),
         };
         if !template.starts_with("bn_resident_") {
-            npc.gear = self.roll_npc_outfit(&class_id, id, seed)?;
+            npc.gear = self.roll_npc_outfit(&class_id, &npc, seed)?;
         }
         #[cfg(feature = "lua")]
         self.lua_actor_event(crate::mods::Event::Npc(&npc.name, false))?;

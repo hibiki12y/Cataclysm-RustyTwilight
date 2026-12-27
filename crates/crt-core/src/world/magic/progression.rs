@@ -169,7 +169,7 @@ impl World<'_> {
         if spell.rules.is_none() {
             return 0;
         }
-        let focus = self.training().map_or(100, |t| t.effective_focus());
+        let focus = self.effective_focus();
         (75. * self.learning_bonus(spell) * f64::from(focus) / 100.).round() as u32
     }
 

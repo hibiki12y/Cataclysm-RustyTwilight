@@ -105,15 +105,16 @@ pub(crate) fn text(game: &Session, language: Language) -> String {
     };
 
     out.push(tr("Rusty Twilight 추모 기록", "Rusty Twilight memorial file").to_owned());
+    if let Some(name) = mission.survivor_name() {
+        out.push(name.to_owned());
+    }
     if let Some(profile) = mission.character() {
         let sex = if profile.female {
             tr("여성", "female")
         } else {
             tr("남성", "male")
         };
-        let title = language
-            .lookup_inline(&profile.title, None, None)
-            .unwrap_or(&profile.title);
+        let title = language.profession_title(&profile.title, profile.female);
         out.push(format!(
             "{}: {title} ({sex}, {} {})",
             tr("직업", "Profession"),

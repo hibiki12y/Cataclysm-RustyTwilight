@@ -345,11 +345,7 @@ fn redact_messages<'a>(
     WireMessages::Redacted(redacted)
 }
 
-fn redact_screen<'a>(
-    screen: &'a Screen,
-    padded: &[String],
-    bare: &[String],
-) -> WireScreen<'a> {
+fn redact_screen<'a>(screen: &'a Screen, padded: &[String], bare: &[String]) -> WireScreen<'a> {
     let has_any = line_has_seed(&screen.title, bare)
         || screen
             .objective

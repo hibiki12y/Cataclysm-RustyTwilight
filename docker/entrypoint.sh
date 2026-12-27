@@ -25,7 +25,7 @@ fi
 CRT_PORT="${CRT_PORT:-8080}"
 CRT_BIND="${CRT_BIND:-0.0.0.0}"
 CRT_LANG="${CRT_LANG:-ko}"
-CRT_MODE="${CRT_MODE:-campaign}"
+CRT_MODE="${CRT_MODE:-new}"
 CRT_DATA_DIR="${CRT_DATA_DIR:-/opt/crt/data/json}"
 CRT_MODS_DIR="${CRT_MODS_DIR:-}"
 CRT_SAVE_FILE="${CRT_SAVE_FILE:-/var/lib/crt/campaign.json}"
@@ -101,8 +101,8 @@ else
     tutorial)
       args+=(--tutorial)
       ;;
-    survival)
-      args+=(--survival)
+    new|survival)
+      [[ "${CRT_MODE}" == "survival" ]] && args+=(--survival)
       [[ -n "${CRT_MODS_DIR}" ]] && args+=(--mods-dir "${CRT_MODS_DIR}")
       [[ -n "${CRT_SEED:-}" ]] && args+=(--seed "${CRT_SEED}")
       [[ -n "${CRT_MODS:-}" ]] && args+=(--mods "${CRT_MODS}")
@@ -118,7 +118,7 @@ else
       [[ -n "${CRT_LUA_MODS:-}" ]] && args+=(--lua-mods "${CRT_LUA_MODS}")
       ;;
     *)
-      printf 'unknown CRT_MODE=%s (expected campaign, survival, or tutorial)\n' "${CRT_MODE}" >&2
+      printf 'unknown CRT_MODE=%s (expected new, lobby, guest, campaign, survival, or tutorial)\n' "${CRT_MODE}" >&2
       exit 2
       ;;
   esac

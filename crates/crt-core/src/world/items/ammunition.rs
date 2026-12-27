@@ -317,20 +317,42 @@ impl World<'_> {
         })
     }
 
+    /// Id zero belongs to an integrated weapon, never an inventory batch.
+    /// Keep the shotgun's internal load on the body even when it is stowed.
+    fn gun_load_at(&self, holder: u64) -> Option<Load> {
+        if holder == 0 {
+            let (ammo, rounds) = self.shotgun_shells()?;
+            return Some(Load { ammo, rounds });
+        }
+        self.items.ammo.loads.get(&holder).copied()
+    }
+
+    fn clear_gun_load(&mut self, holder: u64, load: Load) {
+        if holder == 0 {
+            self.set_shotgun_shells(load.ammo, 0);
+        } else {
+            self.items.ammo.loads.remove(&holder);
+        }
+    }
+
     pub fn ranged_weapon(&self, id: u64) -> Option<RangedWeaponState> {
         if !self.ranged_enabled() {
             return None;
         }
-        let weapon = self.items.batch(id)?.1.kind;
+        let weapon = if id == 0 {
+            self.shotgun_arm()?
+        } else {
+            self.items.batch(id)?.1.kind
+        };
         let catalog = self.map.catalog();
-        let gun = &*self.fitted_gun_stats(id)?;
+        let gun = &*self.firing_gun(id)?;
         if let Some(state) = self.ups_ranged(id, gun) {
             return Some(state);
         }
         let installed = self.items.ammo.installed.get(&id);
         let magazine = installed.map(|m| m.batch.kind);
         let magazine_id = installed.map(|m| m.id);
-        let load = self.items.ammo.loads.get(&magazine_id.unwrap_or(id));
+        let load = self.gun_load_at(magazine_id.unwrap_or(id));
         let capacity = if let Some(mag) = magazine {
             catalog.magazine_stats(mag)?.capacity
         } else if gun.reload_and_shoot {
@@ -364,7 +386,7 @@ impl World<'_> {
         if self.ranged_enabled() && self.mech_weapon().is_some() {
             return self.mech_ranged();
         }
-        self.ranged_weapon(self.weapon_instance()?)
+        self.ranged_weapon(self.firing_weapon_id()?)
     }
 
     /// BN prices obtaining the selected quantity separately from inserting it.
@@ -416,14 +438,14 @@ impl World<'_> {
         if !self.ranged_enabled() || self.hp == 0 {
             return Err(Outcome::Blocked);
         }
-        self.plan_reload_of(self.weapon_instance().ok_or(Outcome::NoGun)?)
+        self.plan_reload_of(self.firing_weapon_id().ok_or(Outcome::NoGun)?)
     }
 
     /// The reload of one carried gun, wielded or borrowed from a turret.
     fn plan_reload_of(&self, weapon: u64) -> Result<Reload, Outcome> {
         let current = self.ranged_weapon(weapon).ok_or(Outcome::NoGun)?;
         let catalog = self.map.catalog();
-        let gun = &*self.fitted_gun_stats(weapon).ok_or(Outcome::NoGun)?;
+        let gun = &*self.firing_gun(weapon).ok_or(Outcome::NoGun)?;
         let strength = self.survivor.map_or(8, |s| s.strength);
         let mut insert = None;
         let mut magazine = current.magazine;
@@ -467,7 +489,7 @@ impl World<'_> {
             }
         }
         let holder = insert.or(current.magazine_id).unwrap_or(weapon);
-        let existing = self.items.ammo.loads.get(&holder).copied();
+        let existing = self.gun_load_at(holder);
         let mut cost = 0_u32;
         let (source, load) = if let (Some(_), Some(load)) = (insert, existing) {
             (None, load)
@@ -521,13 +543,15 @@ impl World<'_> {
             added =
                 added.saturating_add(self.item_definition(mag).expect("magazine").weight_for(1));
         }
-        let item = self.instance(weapon).expect("weapon");
-        // Nobody holds a turret gun while it takes rounds.
-        if self.hands_restricted()
+        // Turrets and the integral arm have no carried weapon to support.
+        if weapon != 0
+            && self.hands_restricted()
             && !self.items.mounted.is_some_and(|m| m.0 == weapon)
-            && self.needs_two_hands(item, self.dimensions(item).0.saturating_add(added))
         {
-            return Err(Outcome::HandsBusy);
+            let item = self.instance(weapon).expect("weapon");
+            if self.needs_two_hands(item, self.dimensions(item).0.saturating_add(added)) {
+                return Err(Outcome::HandsBusy);
+            }
         }
         if self.fouled_reload(weapon) {
             cost = cost.saturating_add(2500);
@@ -600,6 +624,11 @@ impl World<'_> {
         }
         if let Some(id) = source {
             self.spend_loose(id, load.rounds);
+            if weapon == 0 {
+                let old = self.shotgun_shells().map_or(0, |(_, n)| n);
+                self.set_shotgun_shells(load.ammo, old + load.rounds);
+                return cost;
+            }
             let holder = self
                 .items
                 .ammo
@@ -653,10 +682,10 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn unload(&mut self) -> Result<u32, Outcome> {
-        let weapon = self.weapon_instance().ok_or(Outcome::NoGun)?;
+        let weapon = self.firing_weapon_id().ok_or(Outcome::NoGun)?;
         let current = self.ranged_weapon(weapon).ok_or(Outcome::NoGun)?;
         let catalog = self.map.catalog();
-        let gun = &*self.fitted_gun_stats(weapon).ok_or(Outcome::NoGun)?;
+        let gun = &*self.firing_gun(weapon).ok_or(Outcome::NoGun)?;
         let strength = self.survivor.map_or(8, |s| s.strength);
         if let Some(mut mag) = self.items.ammo.installed.get(&weapon).copied() {
             let kind = mag.batch.kind;
@@ -695,13 +724,7 @@ impl World<'_> {
                 })
                 .ok_or(Outcome::NoAmmo)?
         };
-        let load = self
-            .items
-            .ammo
-            .loads
-            .get(&holder)
-            .copied()
-            .ok_or(Outcome::NoAmmo)?;
+        let load = self.gun_load_at(holder).ok_or(Outcome::NoAmmo)?;
         let def = self.item_definition(load.ammo).expect("round");
         let h = self.round_handling(load.ammo, load.rounds);
         let cost = if let Some(kind) = magazine {
@@ -728,7 +751,7 @@ impl World<'_> {
             {
                 self.items.isolate(id);
                 self.items.portions.insert(id, new);
-                self.items.ammo.loads.remove(&holder);
+                self.clear_gun_load(holder, load);
                 return Ok((cost / 2).clamp(1, 200));
             }
         }
@@ -737,7 +760,7 @@ impl World<'_> {
             .insert_items(load.ammo, 1, position)
             .map_err(|_| Outcome::Blocked)?;
         self.items.portions.insert(id, load.rounds);
-        self.items.ammo.loads.remove(&holder);
+        self.clear_gun_load(holder, load);
         Ok((cost / 2).clamp(1, 200))
     }
 
@@ -840,6 +863,12 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn consume_round(&mut self) -> Option<Item> {
+        if let Some(arm) = self.shotgun_arm() {
+            let required = self.map.catalog().gun_stats(arm)?.ammo_to_fire;
+            let (ammo, rounds) = self.shotgun_shells()?;
+            self.set_shotgun_shells(ammo, rounds.checked_sub(required)?);
+            return Some(ammo);
+        }
         let weapon = self.weapon_instance()?;
         let gun = self.fitted_gun_stats(weapon)?;
         let drain = self.ups_drain(weapon);

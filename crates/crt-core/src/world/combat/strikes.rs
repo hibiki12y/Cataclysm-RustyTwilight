@@ -126,7 +126,11 @@ impl Weapon<'_> {
         technique: Option<&crate::Technique>,
         buffs: &Bonuses,
     ) -> Vec<DamageReport> {
-        self.swings(survivor, crit, rolls, technique, buffs)
+        Self::resolve_swings(self.swings(survivor, crit, rolls, technique, buffs), target)
+    }
+
+    fn resolve_swings(swings: Vec<Swing>, target: Option<&MonsterCombat>) -> Vec<DamageReport> {
+        swings
             .into_iter()
             .map(|swing| {
                 let raw = swing.value();
@@ -1014,7 +1018,9 @@ impl<'a> World<'a> {
                 report.technique = active.map(|t| t.id.clone());
             }
             used = self.technique_weapon(weapon, active);
-            report.damage = used.roll(survivor, crit, Some(&mut rolls), stats, active, &buffs);
+            let mut swings = used.swings(survivor, crit, Some(&mut rolls), active, &buffs);
+            let shock = self.shock_swing(&mut swings, false);
+            report.damage = Weapon::resolve_swings(swings, stats);
             if def.is_some_and(|d| d.flags.contains("PLASTIC")) {
                 let bash = &mut report.damage[0];
                 bash.dealt /= 2 + rolls.below(3) as u16;
@@ -1027,7 +1033,7 @@ impl<'a> World<'a> {
             } else {
                 crate::world::death::KillCredit::Survivor
             };
-            self.land_blow(index, crate::world::mood::Culprit::Character, |world| {
+            let outcome = self.land_blow(index, crate::world::mood::Culprit::Character, |world| {
                 if let Some(t) = active.filter(|t| world.throws(index, t)) {
                     thrown = true;
                     world.throwing_blow(
@@ -1053,7 +1059,14 @@ impl<'a> World<'a> {
                     }
                     world.damage_with_combo(index, &mut report, &combo, credit, &mut blasts)
                 }
-            })
+            });
+            // A lethal throw cancels the follow-up blow and clears its rows.
+            if let Some(cost) =
+                shock.filter(|_| outcome != Outcome::Blocked && !report.damage.is_empty())
+            {
+                self.finish_shock(cost, &report, Some(target_slot));
+            }
+            outcome
         } else {
             if self.martial_selection_enabled() && primary && !reach {
                 technique = None;
@@ -1734,6 +1747,10 @@ impl<'a> World<'a> {
             .map(|m| (Some(m.spawn_index), m.kind.id().to_owned()))
             .unwrap_or_default();
         self.lua_melee_attacked(source_slot, &source, "avatar", true);
+        // A grab has its own follow-up blow. A taser deals damage directly.
+        if !projectile && special != Some(Tazer) && !units.is_empty() {
+            self.shock_monster_attacker(slot);
+        }
         true
     }
 

@@ -1008,6 +1008,15 @@ impl View {
                         }
                     }
                 }
+            } else if let Some(mode) = world.wielded_fire_mode() {
+                if let Some(count) = world
+                    .map()
+                    .catalog()
+                    .gun_stats(gun.weapon)
+                    .and_then(|g| g.modes.get(mode))
+                {
+                    ammo.push_str(&format!("  {mode} ×{count}"));
+                }
             }
             rows.push(label(&ammo));
             let mut recoil = format!("{} {}", tr("반동", "Recoil"), world.target_recoil(target));
