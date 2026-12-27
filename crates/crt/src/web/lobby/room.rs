@@ -44,7 +44,7 @@ use crate::{
         flush_saves, read_ws_into, reject_status, send_json, write_ws_loop, ws, ClientMsg,
         ConnGuard, LocaleInfo, Outbound, ReadLoopCtx, ReplyCode, Role, ScopeShutdown, ServerMsg,
         ServerTimeouts, SnapshotCache, Viewer, WsFrameEvent, DEFAULT_TILESET, EVENT_CHANNEL_CAP,
-        LOOP_TICK, MAX_WATCHER_REFUSED, OUTBOUND_QUEUE_CAP, TILESETS,
+        LOOP_TICK, MAX_WATCHER_REFUSED, OUTBOUND_QUEUE_CAP,
     },
 };
 
@@ -280,7 +280,9 @@ fn build_summary(
 pub(super) struct RoomParams<'a> {
     pub room_id: String,
     pub guest: Option<Arc<Guest>>,
-    pub has_tiles: bool,
+    pub tilesets: Vec<&'static str>,
+    pub default_soundpack: String,
+    pub soundpacks: Vec<super::super::soundpacks::SoundpackSummary>,
     pub player: String,
     pub mode: GameMode,
     pub session: Session<'a>,
@@ -304,7 +306,9 @@ pub(super) struct RoomParams<'a> {
 struct RoomMeta {
     room_id: String,
     guest: Option<Arc<Guest>>,
-    has_tiles: bool,
+    tilesets: Vec<&'static str>,
+    default_soundpack: String,
+    soundpacks: Vec<super::super::soundpacks::SoundpackSummary>,
     player: String,
     mode: GameMode,
     languages: Arc<Mutex<Languages>>,
@@ -327,7 +331,9 @@ pub(super) fn run_room(params: RoomParams<'_>) {
     let meta = RoomMeta {
         room_id: params.room_id,
         guest: params.guest,
-        has_tiles: params.has_tiles,
+        tilesets: params.tilesets,
+        default_soundpack: params.default_soundpack,
+        soundpacks: params.soundpacks,
         player: params.player,
         mode: params.mode,
         languages: params.languages,
@@ -760,10 +766,17 @@ fn run_room_with_paths<'a>(
                         last_reply.as_ref(),
                         p.default_lang,
                     );
+                    let default_tileset = if p.tilesets.contains(&DEFAULT_TILESET) {
+                        DEFAULT_TILESET
+                    } else {
+                        p.tilesets.first().copied().unwrap_or("")
+                    };
                     let welcome = ServerMsg::Welcome {
                         role,
-                        default_tileset: if p.has_tiles { DEFAULT_TILESET } else { "" },
-                        tilesets: if p.has_tiles { &TILESETS } else { &[] },
+                        default_tileset,
+                        tilesets: &p.tilesets,
+                        default_soundpack: &p.default_soundpack,
+                        soundpacks: &p.soundpacks,
                         locales: &locale_infos,
                         snapshot: encoder.encode_for_role(snap, role == Role::Watch),
                     };

@@ -3218,3 +3218,109 @@ fn snapshot_exposes_carry_load_and_on_demand_character_sheet() {
     assert!(json["character_sheet"]["stats"]["strength"].is_number());
     assert!(json["hud"]["carry"]["capacity_mg"].is_number());
 }
+
+/// Checks that `soundpacks` parses inline `#` comments in `soundpack.txt`,
+/// URL-encodes spaces in playlist tracks, discovers `@'s soundpack` as default,
+/// and rejects path traversal.
+#[test]
+fn soundpack_discovery_and_manifest_handle_ats_format_and_traversal() {
+    use super::soundpacks;
+    let dir = TempDir::new("soundpacks");
+    let user_sound = dir.path().join("sound");
+    let pack = user_sound.join("ats-soundpack");
+    fs::create_dir_all(pack.join("menu")).unwrap();
+    fs::create_dir_all(pack.join("music")).unwrap();
+    fs::create_dir_all(pack.join("Mods/ignored")).unwrap();
+    fs::write(
+        pack.join("soundpack.txt"),
+        "NAME: @'s soundpack#Viewing name of the soundpack\nVIEW: @'s soundpack",
+    )
+    .unwrap();
+    fs::write(pack.join("menu/menu_move.wav"), b"RIFF").unwrap();
+    fs::write(
+        pack.join("menu/menu.json"),
+        r#"[{"type":"sound_effect","id":"menu_move","volume":80,"files":["menu/menu_move.wav","../escape.wav"]}]"#,
+    )
+    .unwrap();
+    fs::write(
+        pack.join("music/Dreaming Test (Radio).mp3"),
+        b"ID3DATA0123456789",
+    )
+    .unwrap();
+    fs::write(
+        pack.join("music/musicset.json"),
+        r#"[{"type":"playlist","playlists":[{"id":"title","shuffle":true,"files":[{"file":"music/Dreaming Test (Radio).mp3","volume":20}]}]}]"#,
+    )
+    .unwrap();
+    fs::write(
+        pack.join("Mods/ignored/override.json"),
+        r#"[{"type":"sound_effect","id":"mod_only","files":["menu/menu_move.wav"]}]"#,
+    )
+    .unwrap();
+
+    let roots = StaticRoots::new(None, None, None).with_user_sound(Some(&user_sound));
+    let (default_id, packs) = soundpacks::discover_soundpacks(&roots);
+    assert_eq!(default_id, "ats-soundpack");
+    assert_eq!(packs.len(), 1);
+    assert_eq!(packs[0].name, "@'s soundpack");
+    assert_eq!(packs[0].view, "@'s soundpack");
+
+    let raw = soundpacks::manifest_json(&roots, "ats-soundpack").expect("manifest json");
+    let json: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(
+        json["effects"]["menu_move"]["default"]["files"],
+        serde_json::json!(["menu/menu_move.wav"])
+    );
+    assert!(json["effects"].get("mod_only").is_none());
+    assert_eq!(
+        json["playlists"][0]["files"][0]["file"],
+        "music/Dreaming%20Test%20%28Radio%29.mp3"
+    );
+    assert!(soundpacks::manifest_json(&roots, "../etc").is_none());
+}
+
+/// Checks that `serve_static_with_range` returns `206 Partial Content` with
+/// exact `Content-Range` and `audio/mpeg` MIME for byte ranges and `416` past EOF.
+#[test]
+fn serve_static_with_range_streams_mp3_bytes_and_rejects_past_eof() {
+    let dir = TempDir::new("range");
+    let user_sound = dir.path().join("sound");
+    let pack = user_sound.join("ats-soundpack/music");
+    fs::create_dir_all(&pack).unwrap();
+    fs::write(pack.join("track one.mp3"), b"0123456789ABCDEF").unwrap();
+    let roots = StaticRoots::new(None, None, None).with_user_sound(Some(&user_sound));
+
+    let mut out = Vec::new();
+    http::serve_static_with_range(
+        &mut out,
+        "GET",
+        "/sound/ats-soundpack/music/track%20one.mp3",
+        Some("bytes=4-9"),
+        &roots,
+    )
+    .unwrap();
+    let head_end = out.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let head = String::from_utf8(out[..head_end].to_vec()).unwrap();
+    let body = &out[head_end + 4..];
+    assert!(head.starts_with("HTTP/1.1 206 Partial Content\r\n"), "{head}");
+    assert!(head.contains("Content-Type: audio/mpeg\r\n"), "{head}");
+    assert!(head.contains("Content-Range: bytes 4-9/16\r\n"), "{head}");
+    assert!(head.contains("Accept-Ranges: bytes\r\n"), "{head}");
+    assert_eq!(body, b"456789");
+
+    let mut bad = Vec::new();
+    http::serve_static_with_range(
+        &mut bad,
+        "GET",
+        "/sound/ats-soundpack/music/track%20one.mp3",
+        Some("bytes=99-120"),
+        &roots,
+    )
+    .unwrap();
+    let bad_head = String::from_utf8_lossy(&bad);
+    assert!(
+        bad_head.starts_with("HTTP/1.1 416 Range Not Satisfiable\r\n"),
+        "{bad_head}"
+    );
+    assert!(bad_head.contains("Content-Range: bytes */16\r\n"), "{bad_head}");
+}

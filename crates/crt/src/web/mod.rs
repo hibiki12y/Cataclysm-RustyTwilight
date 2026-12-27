@@ -6,6 +6,7 @@
 mod delta;
 mod http;
 pub(crate) mod lobby;
+mod soundpacks;
 #[cfg(test)]
 mod tests;
 mod ws;
@@ -47,7 +48,7 @@ use crate::{
 use delta::{SceneEncoder, WireSnapshot};
 
 pub(crate) const DEFAULT_ADDR: &str = "127.0.0.1:8080";
-pub(crate) use http::{AllowedHosts, StaticRoots, DEFAULT_TILESET, TILESETS};
+pub(crate) use http::{AllowedHosts, StaticRoots, DEFAULT_TILESET};
 pub(crate) use lobby::{serve_lobby, LobbyConfig, DEFAULT_MAX_USERS, MAX_LOBBY_USERS};
 
 pub(super) const MAX_CONNS: usize = 64;
@@ -165,7 +166,11 @@ pub(in crate::web) enum ServerMsg<'a> {
     Welcome {
         role: Role,
         default_tileset: &'static str,
-        tilesets: &'static [&'static str],
+        tilesets: &'a [&'static str],
+        #[serde(skip_serializing_if = "str::is_empty")]
+        default_soundpack: &'a str,
+        #[serde(skip_serializing_if = "<[_]>::is_empty")]
+        soundpacks: &'a [soundpacks::SoundpackSummary],
         locales: &'a [LocaleInfo],
         snapshot: WireSnapshot<'a>,
     },
@@ -559,7 +564,28 @@ fn handle_connection(
         }
         return;
     }
-    let _ = http::serve_static(&mut stream, &req.method, &req.path, roots);
+    if let Some(raw_pack) = req.path.strip_prefix("/api/soundpack/") {
+        let Some(pack_id) = http::percent_decode(raw_pack) else {
+            let _ = http::write_error(&mut stream, 400, "Bad Request", "");
+            return;
+        };
+        match soundpacks::manifest_json(roots, &pack_id) {
+            Some(body) => {
+                let _ = http::serve_json(&mut stream, &req.method, &body);
+            }
+            None => {
+                let _ = http::write_error(&mut stream, 404, "Not Found", "");
+            }
+        }
+        return;
+    }
+    let _ = http::serve_static_with_range(
+        &mut stream,
+        &req.method,
+        &req.path,
+        req.header("range"),
+        roots,
+    );
 }
 
 /// Inbound WebSocket frame events emitted by [`read_ws_into`].
@@ -1131,10 +1157,20 @@ fn serve_on_with_timeouts<'a>(
                         last_reply.as_ref(),
                         default_lang,
                     );
+                    let available_tilesets = http::installed_tilesets(config.roots.gfx.as_deref());
+                    let default_tileset = if available_tilesets.contains(&DEFAULT_TILESET) {
+                        DEFAULT_TILESET
+                    } else {
+                        available_tilesets.first().copied().unwrap_or("")
+                    };
+                    let (default_soundpack, available_soundpacks) =
+                        soundpacks::discover_soundpacks(&config.roots);
                     let welcome = ServerMsg::Welcome {
                         role,
-                        default_tileset: DEFAULT_TILESET,
-                        tilesets: &TILESETS,
+                        default_tileset,
+                        tilesets: &available_tilesets,
+                        default_soundpack: &default_soundpack,
+                        soundpacks: &available_soundpacks,
                         locales: &locale_infos,
                         snapshot: encoder.encode_for_role(snap, role == Role::Watch),
                     };

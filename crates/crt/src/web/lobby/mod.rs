@@ -712,15 +712,15 @@ fn handle_request<'scope, 'env: 'scope>(
                     return;
                 }
             };
+            let tilesets = http::installed_tilesets(ctx.roots.gfx.as_deref());
+            let (default_soundpack, soundpacks) = super::soundpacks::discover_soundpacks(ctx.roots);
             let room_params = RoomParams {
                 room_id: room_id.clone(),
                 player: user.display,
                 guest: user.guest,
-                has_tiles: ctx
-                    .roots
-                    .gfx
-                    .as_ref()
-                    .is_some_and(|root| root.join(super::DEFAULT_TILESET).is_dir()),
+                tilesets,
+                default_soundpack,
+                soundpacks,
                 mode,
                 session,
                 data,
@@ -887,8 +887,29 @@ fn handle_request<'scope, 'env: 'scope>(
                 Err(_) => unreachable!(),
             }
         }
+        path if path.starts_with("/api/soundpack/") => {
+            let raw_pack = &path["/api/soundpack/".len()..];
+            let Some(pack_id) = http::percent_decode(raw_pack) else {
+                let _ = http::write_error(&mut stream, 400, "Bad Request", "");
+                return;
+            };
+            match super::soundpacks::manifest_json(ctx.roots, &pack_id) {
+                Some(body) => {
+                    let _ = http::serve_json(&mut stream, &req.method, &body);
+                }
+                None => {
+                    let _ = http::write_error(&mut stream, 404, "Not Found", "");
+                }
+            }
+        }
         _ => {
-            let _ = http::serve_static(&mut stream, &req.method, &req.path, ctx.roots);
+            let _ = http::serve_static_with_range(
+                &mut stream,
+                &req.method,
+                &req.path,
+                req.header("range"),
+                ctx.roots,
+            );
         }
     }
 }

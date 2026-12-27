@@ -45,7 +45,7 @@ RUN set -eu; \
     groupadd --gid 10001 crt; \
     useradd --uid 10001 --gid 10001 --home-dir /var/lib/crt --shell /usr/sbin/nologin --no-create-home crt; \
     install -d -o crt -g crt -m 0750 /var/lib/crt; \
-    mkdir -p /opt/crt/lang/mo /opt/crt/lang/po /opt/crt/crates/crt/web /opt/crt/gfx /usr/share/doc/crt
+    mkdir -p /opt/crt/lang/mo /opt/crt/lang/po /opt/crt/crates/crt/web /opt/crt/gfx /opt/crt/sound /usr/share/doc/crt
 
 COPY --from=builder --chmod=0755 /out/crt /usr/local/bin/crt
 COPY --chmod=0755 docker/entrypoint.sh /usr/local/bin/crt-entrypoint.sh
@@ -58,6 +58,7 @@ COPY --chmod=a+rX \
     crates/crt/web/style.css \
     crates/crt/web/app.js \
     crates/crt/web/atlas.js \
+    crates/crt/web/audio.js \
     crates/crt/web/panels.js \
     crates/crt/web/protocol.js \
     crates/crt/web/renderer.js \

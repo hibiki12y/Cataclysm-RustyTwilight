@@ -24,6 +24,9 @@ services:
       CRT_LOBBY_DIR: /var/lib/crt/guests
       CRT_MAX_USERS: "${CRT_GUEST_MAX_USERS:-32}"
     read_only: true
+    volumes:
+      - ./gfx:/opt/crt/gfx:ro
+      - ./sound:/opt/crt/sound:ro
     tmpfs:
       - /tmp:noexec,nosuid,nodev,size=64m
       - /var/lib/crt:noexec,nosuid,nodev,size=512m,uid=10001,gid=10001,mode=0700

@@ -31,7 +31,7 @@ import {
   TILESETS,
   utf8ByteLength,
   ZOOMS,
-} from './protocol.js?v=cbn2';
+} from './protocol.js?v=cbn3';
 
 export const MAX_MODAL_DOM_ROWS = 512;
 export const MAX_LOG_DOM_ROWS = 200;
@@ -1797,6 +1797,23 @@ function syncOptionsValues(menuModal, state) {
     volSlider.value = String(prefs?.volume ?? 50);
   }
 
+  const spSel = /** @type {HTMLSelectElement | null} */ (menuModal.querySelector('#menu-soundpack-select'));
+  if (spSel) {
+    const packs = Array.isArray(state.soundpacks) ? state.soundpacks : [];
+    const options = [
+      ...packs.map((p) => ({ value: p.id, label: p.view || p.name || p.id })),
+      { value: 'synth', label: tr(lang, '내장 신스 (Synth)', 'Built-in Synth') },
+    ];
+    const activePack = state.activeSoundpack || state.defaultSoundpack || 'synth';
+    syncChoiceOptions(spSel, options, activePack);
+  }
+
+  const musicBtn = menuModal.querySelector('#menu-music-toggle');
+  if (musicBtn) {
+    const musicOn = prefs?.music !== false;
+    musicBtn.textContent = musicOn ? tr(lang, '켜짐', 'On') : tr(lang, '꺼짐', 'Off');
+  }
+
   const sideSel = /** @type {HTMLSelectElement | null} */ (menuModal.querySelector('#menu-sidebar-style'));
   if (sideSel) {
     syncChoiceOptions(
@@ -1905,7 +1922,8 @@ export function renderMenuModal(menuModal, state, handlers = {}) {
   }
 
   // Tabbed BN Options screen
-  const structKey = `options|${lang}|${tab}|${state.textOnly ? 1 : 0}`;
+  const packCount = Array.isArray(state.soundpacks) ? state.soundpacks.length : 0;
+  const structKey = `options|${lang}|${tab}|${state.textOnly ? 1 : 0}|${packCount}`;
   if (menuModal.dataset.structKey === structKey && menuModal.firstChild) {
     syncOptionsValues(menuModal, state);
     return;
@@ -2020,6 +2038,21 @@ export function renderMenuModal(menuModal, state, handlers = {}) {
     volWrap.appendChild(volIcon);
     volWrap.appendChild(volSlider);
     addField(tr(lang, '효과음 음량', 'Sound Volume'), volWrap);
+
+    if (packCount > 0) {
+      const spSel = document.createElement('select');
+      spSel.id = 'menu-soundpack-select';
+      spSel.className = 'control-select menu-select';
+      spSel.addEventListener('change', () => handlers.onSoundpack?.(spSel.value));
+      addField(tr(lang, '사운드팩', 'Soundpack'), spSel);
+
+      const musicBtn = document.createElement('button');
+      musicBtn.id = 'menu-music-toggle';
+      musicBtn.type = 'button';
+      musicBtn.className = 'control-btn';
+      musicBtn.addEventListener('click', () => handlers.onToggleMusic?.());
+      addField(tr(lang, '배경 음악', 'Background Music'), musicBtn);
+    }
   }
 
   card.appendChild(body);

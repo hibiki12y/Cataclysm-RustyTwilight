@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { isSafeSoundpackId, resolveSoundEffect } from '../audio.js';
+
 import {
   BN_COLORS,
   buildClientMessage,
@@ -253,6 +255,8 @@ test('localStorage preferences default to MSX++UnDeadPeopleEdition and sanitize 
   assert.equal(defaults.fixed_camera, false);
   assert.equal(defaults.language, null);
   assert.equal(defaults.volume, 50);
+  assert.equal(defaults.soundpack, null);
+  assert.equal(defaults.music, true);
   assert.equal(defaults.sidebar_style, DEFAULT_SIDEBAR_STYLE);
   assert.equal(defaults.keymap, DEFAULT_KEYMAP_MODE);
   assert.equal(defaults.show_utility_bar, false);
@@ -266,6 +270,8 @@ test('localStorage preferences default to MSX++UnDeadPeopleEdition and sanitize 
     fixed_camera: true,
     language: 'en',
     volume: 80,
+    soundpack: null,
+    music: true,
     sidebar_style: 'compact',
     keymap: 'crt',
     show_utility_bar: true,
@@ -276,6 +282,8 @@ test('localStorage preferences default to MSX++UnDeadPeopleEdition and sanitize 
     fixed_camera: true,
     language: 'en',
     volume: 80,
+    soundpack: null,
+    music: true,
     sidebar_style: 'compact',
     keymap: 'crt',
     show_utility_bar: true,
@@ -288,6 +296,8 @@ test('localStorage preferences default to MSX++UnDeadPeopleEdition and sanitize 
     fixed_camera: 'yes',
     language: 'xx',
     volume: 250,
+    soundpack: '../evil',
+    music: 'yes',
     sidebar_style: 'bogus',
     keymap: 'vim',
     show_utility_bar: 'yes',
@@ -298,6 +308,8 @@ test('localStorage preferences default to MSX++UnDeadPeopleEdition and sanitize 
     fixed_camera: false,
     language: null,
     volume: 100,
+    soundpack: null,
+    music: true,
     sidebar_style: DEFAULT_SIDEBAR_STYLE,
     keymap: DEFAULT_KEYMAP_MODE,
     show_utility_bar: false,
@@ -1295,4 +1307,56 @@ test('MapRenderer renders pure black void, floor-reset camera, focus reticle, ai
       globalThis.window = origWindow;
     }
   }
+});
+
+test('audio.js resolves @\'s soundpack aliases and protocol.js sanitizes soundpack/music prefs', () => {
+  const manifest = {
+    effects: {
+      plmove: {
+        walk_tarmac: { volume: 35, files: ['env/walk/tarmac.ogg'] },
+      },
+      deal_damage: {
+        hurt_m: { volume: 85, files: ['player/hurt_m.ogg'] },
+      },
+      environment: {
+        WEATHER_RAINY: { volume: 60, files: ['env/rain.ogg'] },
+        thunder_near: { volume: 95, files: ['env/thunder.ogg'] },
+      },
+      fire_gun: {
+        brass_eject: { volume: 40, files: ['guns/brass.ogg'] },
+        weapon_fire_suppressed: { volume: 50, files: ['guns/suppressed.ogg'] },
+      },
+    },
+  };
+  assert.deepEqual(resolveSoundEffect(manifest, 'pl_footstep', 'default'), {
+    volume: 35,
+    files: ['env/walk/tarmac.ogg'],
+  });
+  assert.deepEqual(resolveSoundEffect(manifest, 'deal_damage', 'hurt_s'), {
+    volume: 85,
+    files: ['player/hurt_m.ogg'],
+  });
+  assert.deepEqual(resolveSoundEffect(manifest, 'environment', 'rain'), {
+    volume: 60,
+    files: ['env/rain.ogg'],
+  });
+  assert.deepEqual(resolveSoundEffect(manifest, 'environment', 'thunder_near'), {
+    volume: 95,
+    files: ['env/thunder.ogg'],
+  });
+  assert.deepEqual(resolveSoundEffect(manifest, 'fire_gun', 'default'), {
+    volume: 50,
+    files: ['guns/suppressed.ogg'],
+  });
+  assert.equal(resolveSoundEffect(manifest, 'unknown_event', 'default'), null);
+
+  assert.equal(isSafeSoundpackId('ats-soundpack'), true);
+  assert.equal(isSafeSoundpackId("@'s soundpack"), true);
+  assert.equal(isSafeSoundpackId('../evil'), false);
+  assert.equal(isSafeSoundpackId('a/b'), false);
+
+  assert.equal(sanitizePreferences({ soundpack: 'ats-soundpack', music: false }).soundpack, 'ats-soundpack');
+  assert.equal(sanitizePreferences({ soundpack: 'ats-soundpack', music: false }).music, false);
+  assert.equal(sanitizePreferences({ soundpack: '../bad', music: 'nope' }).soundpack, null);
+  assert.equal(sanitizePreferences({ soundpack: '../bad', music: 'nope' }).music, true);
 });

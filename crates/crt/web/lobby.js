@@ -26,7 +26,7 @@ import {
   resolveLobbyKeyAction,
   sortRooms,
   validateUsernameClient,
-} from './lobby-protocol.js?v=cbn2';
+} from './lobby-protocol.js?v=cbn3';
 
 const LANG_KEY = 'crt_lobby_lang';
 

@@ -6,7 +6,8 @@
  * auto-walk Stride timer, SoundCursor dedup, and localStorage preferences.
  */
 
-import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cbn2';
+import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cbn3';
+import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cbn3';
 import {
   buildPauseMenuItems,
   renderActionMenuModal,
@@ -20,7 +21,7 @@ import {
   renderSidebar,
   renderSlotModal,
   renderUtilityBar,
-} from './panels.js?v=cbn2';
+} from './panels.js?v=cbn3';
 import {
   accessEndedMessage,
   buildClientMessage,
@@ -59,8 +60,8 @@ import {
   STRIDE_INTERVAL_MS,
   translateDomKey,
   ZOOMS,
-} from './protocol.js?v=cbn2';
-import { MapRenderer } from './renderer.js?v=cbn2';
+} from './protocol.js?v=cbn3';
+import { MapRenderer } from './renderer.js?v=cbn3';
 
 const els = {
   appShell: document.getElementById('app'),
@@ -146,6 +147,10 @@ const soundCursor = new SoundCursor();
 const keyRepeatGuard = new KeyRepeatGuard();
 
 let serverTilesets = [...TILESETS];
+let serverSoundpacks = [];
+let defaultSoundpack = '';
+let audioUnlocked = false;
+const soundPlayer = new SoundPackPlayer();
 let serverLocales = normalizeServerLocales(LOCALES);
 /** @type {any} */
 let snapshot = null;
@@ -263,30 +268,85 @@ function sendCommand(command) {
   return sendMessage({ type: 'command', command });
 }
 
+function activeSoundpackId() {
+  if (prefs.soundpack === 'synth') return 'synth';
+  if (prefs.soundpack && serverSoundpacks.some((p) => p.id === prefs.soundpack)) {
+    return prefs.soundpack;
+  }
+  return defaultSoundpack || 'synth';
+}
+
+function syncMusicState() {
+  soundPlayer.syncMusic({
+    masterVol: prefs.volume,
+    musicEnabled: prefs.music !== false,
+    unlocked: audioUnlocked,
+  });
+}
+
+function ensureAudioCtx() {
+  const Ctx = window.AudioContext || /** @type {any} */ (window).webkitAudioContext;
+  if (!Ctx) return null;
+  if (!audioCtx) {
+    try {
+      audioCtx = new Ctx();
+    } catch {
+      return null;
+    }
+  }
+  return audioCtx;
+}
+
+function unlockAudio() {
+  const ctx = ensureAudioCtx();
+  if (ctx && ctx.state === 'suspended') {
+    ctx.resume().catch(() => {});
+  }
+  audioUnlocked = true;
+  syncMusicState();
+}
+
+function playUiSound(id) {
+  if (prefs.volume <= 0 || activeSoundpackId() === 'synth') return;
+  const ctx = ensureAudioCtx();
+  if (!ctx || ctx.state !== 'running') return;
+  soundPlayer.playCue(ctx, id, 'default', 70, prefs.volume);
+}
+
 /**
- * Lightweight Web Audio synthesizer for deduplicated heard sound cues.
+ * Plays deduplicated heard sound cues via the active BN soundpack, falling
+ * back to the lightweight Web Audio synthesizer for unmatched cues.
  * @param {Array<{ id: string, variant: string, volume: number }>} cues
  */
 function playSoundCues(cues) {
-  const playable = selectPlayableSoundCues(cues, prefs.volume);
+  if (!Array.isArray(cues) || cues.length === 0 || !(prefs.volume > 0)) {
+    return;
+  }
+  const ctx = ensureAudioCtx();
+  if (!ctx || ctx.state === 'suspended') {
+    return;
+  }
+  const activePack = activeSoundpackId();
+  /** @type {Array<{ id: string, variant: string, volume: number }>} */
+  const fallbackCues = [];
+  for (const cue of cues.slice(0, 6)) {
+    if (!cue || typeof cue.id !== 'string') continue;
+    const handled =
+      activePack !== 'synth' &&
+      soundPlayer.playCue(ctx, cue.id, cue.variant, cue.volume, prefs.volume);
+    if (!handled) {
+      fallbackCues.push(cue);
+    }
+  }
+  const playable = selectPlayableSoundCues(fallbackCues, prefs.volume);
   if (!playable.length) {
     return;
   }
-  const Ctx = window.AudioContext || /** @type {any} */ (window).webkitAudioContext;
-  if (!Ctx) {
-    return;
-  }
   try {
-    if (!audioCtx) {
-      audioCtx = new Ctx();
-    }
-    if (audioCtx.state === 'suspended') {
-      return;
-    }
     for (const { id, gainLevel } of playable) {
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      const now = audioCtx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const now = ctx.currentTime;
       const freq =
         id === 'fire_gun'
           ? 140
@@ -303,7 +363,7 @@ function playSoundCues(cues) {
       gain.gain.setValueAtTime(gainLevel, now);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.08);
       osc.connect(gain);
-      gain.connect(audioCtx.destination);
+      gain.connect(ctx.destination);
       osc.onended = () => {
         osc.disconnect();
         gain.disconnect();
@@ -594,6 +654,9 @@ function updateUI() {
     prefs: { ...prefs, language: activeLang },
     tilesets: serverTilesets,
     textOnly,
+    soundpacks: serverSoundpacks,
+    defaultSoundpack,
+    activeSoundpack: activeSoundpackId(),
     locales: serverLocales,
     sidebarStyle: prefs.sidebar_style,
     keymapMode: prefs.keymap,
@@ -676,6 +739,8 @@ function updateUI() {
     onCameraToggle: () => toggleCamera(),
     onCameraCenter: () => centerCamera(),
     onVolume: (nextVol) => setVolume(nextVol),
+    onSoundpack: (nextPack) => setSoundpack(nextPack),
+    onToggleMusic: () => toggleMusic(),
     onSidebarStyle: (next) =>
       typeof next === 'string' ? setSidebarStyle(next) : cycleSidebarStyleLocal(),
     onKeymapMode: (next) =>
@@ -873,6 +938,26 @@ function toggleUtilityBar() {
   scheduleRender();
 }
 
+function setSoundpack(nextPack) {
+  if (nextPack === 'synth') {
+    prefs.soundpack = 'synth';
+  } else if (typeof nextPack === 'string' && isSafeSoundpackId(nextPack)) {
+    prefs.soundpack = nextPack;
+  } else {
+    prefs.soundpack = null;
+  }
+  savePreferences(getSafeStorage(window), prefs);
+  soundPlayer.load(activeSoundpackId()).then(() => syncMusicState());
+  updateUI();
+}
+
+function toggleMusic() {
+  prefs.music = prefs.music === false;
+  savePreferences(getSafeStorage(window), prefs);
+  syncMusicState();
+  updateUI();
+}
+
 function setVolume(raw) {
   prefs.volume = Math.max(0, Math.min(100, Number(raw) || 0));
   savePreferences(getSafeStorage(window), prefs);
@@ -882,6 +967,7 @@ function setVolume(raw) {
   if (els.volumeSlider && els.volumeSlider.value !== String(prefs.volume)) {
     els.volumeSlider.value = String(prefs.volume);
   }
+  syncMusicState();
 }
 
 function showPlayerConflictBanner() {
@@ -1004,6 +1090,7 @@ function applySnapshot(nextSnapshot, refusedCode = null) {
   renderer.rememberShownCells(snapshot?.scene, snapshot?.action);
   if (refusedCode) {
     pushLog('refused', refusalText(refusedCode, activeLang));
+    playUiSound('menu_error');
   }
   recordSnapshotLogs(snapshot);
   const cues = soundCursor.take(snapshot?.heard);
@@ -1049,6 +1136,14 @@ function handleServerMessage(msg) {
         const allowed = msg.tilesets.filter((t) => typeof t === 'string' && TILESETS.includes(t));
         serverTilesets = allowed.length > 0 ? allowed : [...TILESETS];
       }
+      serverSoundpacks = Array.isArray(msg.soundpacks)
+        ? msg.soundpacks.filter((p) => p && typeof p.id === 'string' && isSafeSoundpackId(p.id))
+        : [];
+      defaultSoundpack =
+        typeof msg.default_soundpack === 'string' && isSafeSoundpackId(msg.default_soundpack)
+          ? msg.default_soundpack
+          : '';
+      soundPlayer.load(activeSoundpackId()).then(() => syncMusicState());
       if (Array.isArray(msg.locales)) {
         serverLocales = normalizeServerLocales(msg.locales);
       }
@@ -1150,6 +1245,7 @@ function endAccess(message) {
   accessEnded = true;
   if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
   atlasAbortController?.abort();
+  soundPlayer.stop();
   connected = false;
   const socket = ws;
   ws = null;
@@ -1405,16 +1501,10 @@ function connect() {
   });
 }
 
-// Unlock Web Audio on first user interaction.
-window.addEventListener(
-  'pointerdown',
-  () => {
-    if (audioCtx && audioCtx.state === 'suspended') {
-      audioCtx.resume().catch(() => {});
-    }
-  },
-  { passive: true },
-);
+// Unlock Web Audio and start optional BGM stream on first user interaction.
+window.addEventListener('pointerdown', unlockAudio, { passive: true });
+window.addEventListener('keydown', unlockAudio, { passive: true });
+window.addEventListener('pagehide', () => soundPlayer.stop());
 
 // Utility strip controls (toggle/menu/help/lobby/logout wired via renderUtilityBar .onclick)
 els.tilesetSelect?.addEventListener('change', () => {
@@ -1610,12 +1700,14 @@ function handleMenuKey(ev) {
   if (ev.key === 'ArrowUp' || ev.key === 'k') {
     ev.preventDefault();
     menuIndex = (menuIndex - 1 + items.length) % items.length;
+    playUiSound('menu_move');
     updateUI();
     return;
   }
   if (ev.key === 'ArrowDown' || ev.key === 'j') {
     ev.preventDefault();
     menuIndex = (menuIndex + 1) % items.length;
+    playUiSound('menu_move');
     updateUI();
     return;
   }
@@ -1650,6 +1742,7 @@ function handleActionMenuKey(ev) {
     ev.preventDefault();
     if (actions.length > 0) {
       actionMenuIndex = (actionMenuIndex - 1 + actions.length) % actions.length;
+      playUiSound('menu_move');
       updateUI();
     }
     return;
@@ -1658,6 +1751,7 @@ function handleActionMenuKey(ev) {
     ev.preventDefault();
     if (actions.length > 0) {
       actionMenuIndex = (actionMenuIndex + 1) % actions.length;
+      playUiSound('menu_move');
       updateUI();
     }
     return;

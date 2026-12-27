@@ -5,7 +5,7 @@
  * Kept DOM-free so Node tests exercise the exact production logic.
  */
 
-import { DEFAULT_TILESET, TILESETS } from './atlas.js?v=cbn2';
+import { DEFAULT_TILESET, TILESETS } from './atlas.js?v=cbn3';
 
 export { DEFAULT_TILESET, TILESETS };
 
@@ -979,6 +979,8 @@ export class SoundCursor {
  *   fixed_camera: boolean,
  *   language: string | null,
  *   volume: number,
+ *   soundpack: string | null,
+ *   music: boolean,
  *   sidebar_style: 'labels' | 'compact' | 'classic' | 'narrow',
  *   keymap: 'bn' | 'crt',
  *   show_utility_bar: boolean,
@@ -997,6 +999,8 @@ export function defaultPreferences() {
     fixed_camera: false,
     language: null,
     volume: 50,
+    soundpack: null,
+    music: true,
     sidebar_style: DEFAULT_SIDEBAR_STYLE,
     keymap: DEFAULT_KEYMAP_MODE,
     show_utility_bar: false,
@@ -1047,11 +1051,33 @@ export function sanitizePreferences(raw) {
     typeof raw.volume === 'number' && Number.isFinite(raw.volume)
       ? Math.max(0, Math.min(100, Math.round(raw.volume)))
       : base.volume;
+  const soundpack =
+    typeof raw.soundpack === 'string' &&
+    raw.soundpack.length > 0 &&
+    raw.soundpack.length <= 96 &&
+    !raw.soundpack.includes('/') &&
+    !raw.soundpack.includes('\\') &&
+    !raw.soundpack.includes('..') &&
+    /^(?!\.)[A-Za-z0-9._ @'()+-]+$/.test(raw.soundpack)
+      ? raw.soundpack
+      : null;
+  const music = typeof raw.music === 'boolean' ? raw.music : base.music;
   const sidebar_style = normalizeSidebarStyle(raw.sidebar_style);
   const keymap = normalizeKeymapMode(raw.keymap);
   const show_utility_bar =
     typeof raw.show_utility_bar === 'boolean' ? raw.show_utility_bar : base.show_utility_bar;
-  return { tileset, zoom, fixed_camera, language, volume, sidebar_style, keymap, show_utility_bar };
+  return {
+    tileset,
+    zoom,
+    fixed_camera,
+    language,
+    volume,
+    soundpack,
+    music,
+    sidebar_style,
+    keymap,
+    show_utility_bar,
+  };
 }
 
 /**

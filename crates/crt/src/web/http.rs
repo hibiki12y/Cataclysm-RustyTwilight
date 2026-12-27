@@ -4,7 +4,7 @@
 use std::{
     collections::BTreeMap,
     fs::{self, File},
-    io::{self, BufRead, Read, Write},
+    io::{self, BufRead, Read, Seek, SeekFrom, Write},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -75,6 +75,7 @@ pub(crate) struct StaticRoots {
     pub web: Option<PathBuf>,
     pub gfx: Option<PathBuf>,
     pub sound: Option<PathBuf>,
+    pub user_sound: Option<PathBuf>,
 }
 
 impl StaticRoots {
@@ -88,11 +89,20 @@ impl StaticRoots {
             web: canon(web),
             gfx: canon(gfx),
             sound: canon(sound),
+            user_sound: None,
         }
     }
 
-    /// Derives `crates/crt/web`, `gfx`, and `data/sound` relative to the repo
-    /// root discovered within a bounded ancestor walk above `data_dir`.
+    /// Attaches an optional user soundpack root (`<repo>/sound`).
+    pub fn with_user_sound(mut self, dir: Option<&Path>) -> Self {
+        self.user_sound = dir
+            .filter(|p| p.is_dir())
+            .and_then(|p| fs::canonicalize(p).ok());
+        self
+    }
+
+    /// Derives `crates/crt/web`, `gfx`, `data/sound`, and `sound` relative to
+    /// the repo root discovered within a bounded ancestor walk above `data_dir`.
     pub fn from_data_dir(data_dir: &Path) -> Self {
         let is_repo_root = |a: &Path| {
             a.join("gfx").is_dir()
@@ -120,8 +130,21 @@ impl StaticRoots {
         let web = root.join("crates/crt/web");
         let gfx = root.join("gfx");
         let sound = root.join("data/sound");
-        Self::new(Some(&web), Some(&gfx), Some(&sound))
+        let user_sound = root.join("sound");
+        Self::new(Some(&web), Some(&gfx), Some(&sound)).with_user_sound(Some(&user_sound))
     }
+}
+
+/// Returns the allowlisted tilesets that actually have `tile_config.json` on disk.
+pub(crate) fn installed_tilesets(gfx_root: Option<&Path>) -> Vec<&'static str> {
+    let Some(root) = gfx_root else {
+        return Vec::new();
+    };
+    TILESETS
+        .iter()
+        .copied()
+        .filter(|name| root.join(name).join("tile_config.json").is_file())
+        .collect()
 }
 
 /// Result of resolving a static asset path.
@@ -649,7 +672,7 @@ pub(crate) fn percent_decode(raw: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-fn safe_pack_name(name: &str) -> bool {
+pub(crate) fn safe_pack_name(name: &str) -> bool {
     !name.is_empty()
         && !name.starts_with('.')
         && !name.contains('/')
@@ -737,16 +760,23 @@ pub(crate) fn resolve(roots: &StaticRoots, raw_path: &str) -> Asset {
             if !safe_pack_name(pack) {
                 return Asset::Error(403, "Forbidden");
             }
-            let Some(sound_root) = roots.sound.as_deref() else {
-                return Asset::Error(404, "Not Found");
-            };
-            let pack_root = match fs::canonicalize(sound_root.join(pack)) {
-                Ok(path) if path.starts_with(sound_root) && path.is_dir() => path,
-                Ok(_) => return Asset::Error(403, "Forbidden"),
-                Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                    return Asset::Error(404, "Not Found")
+            let mut found_dir = None;
+            for maybe_root in [roots.user_sound.as_deref(), roots.sound.as_deref()] {
+                let Some(sound_root) = maybe_root else {
+                    continue;
+                };
+                match fs::canonicalize(sound_root.join(pack)) {
+                    Ok(path) if path.starts_with(sound_root) && path.is_dir() => {
+                        found_dir = Some(path);
+                        break;
+                    }
+                    Ok(_) => return Asset::Error(403, "Forbidden"),
+                    Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+                    Err(_) => return Asset::Error(403, "Forbidden"),
                 }
-                Err(_) => return Asset::Error(403, "Forbidden"),
+            }
+            let Some(pack_root) = found_dir else {
+                return Asset::Error(404, "Not Found");
             };
             canonical_contained_file(&pack_root, &segments[2..], "public, max-age=300")
         }
@@ -780,6 +810,8 @@ pub(crate) fn mime_type(path: &Path) -> &'static str {
         Some("txt") => "text/plain; charset=utf-8",
         Some("ogg") => "audio/ogg",
         Some("wav") => "audio/wav",
+        Some("mp3") => "audio/mpeg",
+        Some("flac") => "audio/flac",
         _ => "application/octet-stream",
     }
 }
@@ -900,11 +932,46 @@ pub(crate) fn serve_web_file(
     writer.flush()
 }
 
-/// Serves a GET or HEAD request for a static asset.
-pub(crate) fn serve_static(
+/// Maximum chunk size returned for open-ended `Range: bytes=start-` requests
+/// so large `.mp3` music tracks stream smoothly through Cloudflare timeouts.
+const MAX_OPEN_RANGE_BYTES: u64 = 2 * 1024 * 1024;
+
+/// Parses a single HTTP `bytes=start-end` header against `total_len`.
+fn parse_byte_range(spec: &str, total_len: u64) -> Option<(u64, u64)> {
+    let raw = spec.trim().strip_prefix("bytes=")?;
+    if raw.contains(',') {
+        return None;
+    }
+    let (start_str, end_str) = raw.split_once('-')?;
+    if start_str.is_empty() {
+        let suffix = end_str.parse::<u64>().ok()?;
+        if suffix == 0 || total_len == 0 {
+            return None;
+        }
+        let take = suffix.min(total_len).min(MAX_OPEN_RANGE_BYTES);
+        return Some((total_len - take, total_len - 1));
+    }
+    let start = start_str.parse::<u64>().ok()?;
+    if start >= total_len {
+        return None;
+    }
+    let end = if end_str.is_empty() {
+        (start.saturating_add(MAX_OPEN_RANGE_BYTES - 1)).min(total_len - 1)
+    } else {
+        end_str.parse::<u64>().ok()?.min(total_len - 1)
+    };
+    if end < start {
+        return None;
+    }
+    Some((start, end))
+}
+
+/// Serves a GET or HEAD request for a static asset, honoring single byte ranges.
+pub(crate) fn serve_static_with_range(
     writer: &mut impl Write,
     method: &str,
     raw_path: &str,
+    range: Option<&str>,
     roots: &StaticRoots,
 ) -> io::Result<()> {
     if !matches!(method, "GET" | "HEAD") {
@@ -914,7 +981,7 @@ pub(crate) fn serve_static(
         Asset::File { path, mime, cache } => (path, mime, cache),
         Asset::Error(status, reason) => return write_error(writer, status, reason, ""),
     };
-    let file = match File::open(path) {
+    let mut file = match File::open(path) {
         Ok(file) => file,
         Err(_) => return write_error(writer, 404, "Not Found", ""),
     };
@@ -922,11 +989,40 @@ pub(crate) fn serve_static(
         Ok(meta) if meta.is_file() => meta.len(),
         _ => return write_error(writer, 404, "Not Found", ""),
     };
+    if let Some(spec) = range {
+        let Some((start, end)) = parse_byte_range(spec, len) else {
+            return write_error(
+                writer,
+                416,
+                "Range Not Satisfiable",
+                &format!("Content-Range: bytes */{len}\r\nAccept-Ranges: bytes\r\n"),
+            );
+        };
+        let chunk_len = end - start + 1;
+        write!(
+            writer,
+            "HTTP/1.1 206 Partial Content\r\n\
+             Content-Type: {mime}\r\n\
+             Content-Length: {chunk_len}\r\n\
+             Content-Range: bytes {start}-{end}/{len}\r\n\
+             Accept-Ranges: bytes\r\n\
+             Cache-Control: {cache}\r\n\
+             {SECURITY_HEADERS}\
+             Connection: close\r\n\r\n"
+        )?;
+        if method == "GET" {
+            file.seek(SeekFrom::Start(start))?;
+            let mut bounded = file.take(chunk_len);
+            io::copy(&mut bounded, writer)?;
+        }
+        return writer.flush();
+    }
     write!(
         writer,
         "HTTP/1.1 200 OK\r\n\
          Content-Type: {mime}\r\n\
          Content-Length: {len}\r\n\
+         Accept-Ranges: bytes\r\n\
          Cache-Control: {cache}\r\n\
          {SECURITY_HEADERS}\
          Connection: close\r\n\r\n"
@@ -936,4 +1032,14 @@ pub(crate) fn serve_static(
         io::copy(&mut bounded, writer)?;
     }
     writer.flush()
+}
+
+/// Serves a GET or HEAD request for a static asset.
+pub(crate) fn serve_static(
+    writer: &mut impl Write,
+    method: &str,
+    raw_path: &str,
+    roots: &StaticRoots,
+) -> io::Result<()> {
+    serve_static_with_range(writer, method, raw_path, None, roots)
 }
