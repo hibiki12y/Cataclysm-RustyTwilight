@@ -1,11 +1,17 @@
 //! Everything a client needs to draw the game for its player. It is a pure
 //! function of its arguments, owns its data and holds no file path. Build it
 //! once per change of the session or the desk, not once per picture.
-use crt_core::{Direction, PLAYER_MAX_HP};
+use crt_core::{
+    overmap::{Landscape, Overmap, RegionCoord, RegionKind, Site, REGION_SIZE},
+    vehicles::AutopilotMode,
+    BodyPart, Direction, Season, Side, ThermalPart, MOVES_PER_TURN, PLAYER_MAX_HP,
+};
 use serde::Serialize;
 
 pub(crate) use super::actions::ActionItem;
 use super::{
+    flames::on_fire,
+    marks::Tone,
     panels::{self, ListPanel},
     question::{self, Prompt},
     scene::Scene,
@@ -19,7 +25,14 @@ use crate::{
         status::Status,
     },
     controls::{Mode, Session},
+    mission::{Phase, SIDES},
 };
+
+/// Maximum number of recent colored log entries embedded in `Snapshot`.
+/// Full history (255 entries) remains accessible through the `\` messages panel.
+const MAX_SNAPSHOT_MESSAGES: usize = 40;
+/// Maximum number of visible nearby creatures embedded in `Snapshot.nearby`.
+const MAX_SNAPSHOT_NEARBY: usize = 12;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct Snapshot {
@@ -77,6 +90,18 @@ pub(crate) struct Snapshot {
     /// BN `visuals` screen distortion is active.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub visuals: bool,
+    /// Compact mini-overmap grid centered on the player (mapped/known tiles only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overmap_mini: Option<OvermapMini>,
+    /// Strictly visible nearby monsters and NPCs, sorted by distance.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nearby: Vec<NearbyEntity>,
+    /// Recent colored message log entries, oldest-first, capped at `MAX_SNAPSHOT_MESSAGES`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub messages: Vec<LogEntry>,
+    /// Full BN 6-box character sheet, populated only when `mode == Mode::Character`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub character_sheet: Option<CharacterSheet>,
     /// Sound cues heard during `action`. A front end plays them only when
     /// `action` is strictly greater than the last action it played.
     pub heard: Heard,
@@ -120,6 +145,136 @@ pub(crate) struct Hud {
     pub event: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// All six `BodyPart::MAIN` health pools and wound/thermal flags when injuries are enabled.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub limbs: Vec<LimbDetail>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stats: Option<StatBlock>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub morale: Option<i16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_focus: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pain: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed_penalty: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub safe_mode: Option<SafeModeHud>,
+    /// Current tile sound level (`None` when deaf).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deaf: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub light: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scent: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub move_cost: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wielded: Option<WieldedInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub martial_style: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub martial_technique: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub martial_buffs: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs_status: Option<NeedsStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<EnvInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<PlaceInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carry: Option<CarryHud>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vehicle_hud: Option<VehicleHud>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct CarryHud {
+    pub weight_mg: u64,
+    pub capacity_mg: u64,
+    pub volume_ml: u64,
+    pub storage_ml: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct CharacterSheet {
+    pub name: String,
+    pub profession: String,
+    pub scenario: String,
+    pub location: String,
+    pub sex: String,
+    pub age: u8,
+    pub total_xp: u64,
+    pub stats: StatBlock,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub encumbrance: Vec<EncumbPart>,
+    pub speed: SpeedSheet,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub traits: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bionics: Vec<BionicRow>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<EffectRow>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<SkillRow>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub morale_causes: Vec<MoraleCauseRow>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct EncumbPart {
+    pub label: String,
+    pub encumb: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warmth_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warmth_tone: Option<Tone>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct SpeedSheet {
+    pub move_cost: u32,
+    pub current_speed: u32,
+    pub pain: u16,
+    pub morale: i16,
+    pub focus: u16,
+    pub effective_focus: u16,
+    pub speed_penalty: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct BionicRow {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub active: bool,
+    pub count: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct EffectRow {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<String>,
+    pub intensity: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct SkillRow {
+    pub name: String,
+    pub level: u8,
+    pub practice: u32,
+    pub required: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct MoraleCauseRow {
+    pub label: String,
+    pub points: i32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -127,6 +282,251 @@ pub(crate) struct LimbGauge {
     pub label: String,
     pub value: u32,
     pub max: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct LimbThermal {
+    pub label: String,
+    pub level: u8,
+    pub tone: Tone,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct LimbDetail {
+    pub id: &'static str,
+    pub label: String,
+    pub hp: u16,
+    pub max_hp: u16,
+    #[serde(default, skip_serializing_if = "is_zero_u16")]
+    pub bleeding: u16,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fractured: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bitten: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub infected: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bandaged: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub disinfected: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thermal: Option<LimbThermal>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct StatBlock {
+    pub strength: u8,
+    pub dexterity: u8,
+    pub intelligence: u8,
+    pub perception: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strength_base: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dexterity_base: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intelligence_base: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub perception_base: Option<u8>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct SafeModeHud {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub ignored: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct WieldedInfo {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ranged: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ammo: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dry: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fire_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition_damage: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition_max: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct NeedsStatus {
+    pub hunger_label: String,
+    pub hunger_tone: Tone,
+    pub thirst_label: String,
+    pub thirst_tone: Tone,
+    pub fatigue_label: String,
+    pub fatigue_tone: Tone,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ill_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drunk_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_temp_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_temp_tone: Option<Tone>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wetness: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wetness_label: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub(crate) struct EnvInfo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub year: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub season: Option<Season>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub day: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_of_day: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weather: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weather_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temp_c: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub humidity: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wind_kmh: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wind_degrees: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub precipitation: Option<u8>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub acidic: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sheltered: bool,
+    pub elevation: i8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub light_level: Option<f32>,
+    #[serde(default, skip_serializing_if = "is_true")]
+    pub has_watch: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct PlaceInfo {
+    pub label: String,
+    pub zone: String,
+    pub x: u16,
+    pub y: u16,
+    pub z: i8,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct VehicleHud {
+    pub name: String,
+    pub facing: Direction,
+    pub speed: i8,
+    pub engine_on: bool,
+    pub lights_on: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub alarm: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub passenger: bool,
+    pub charge: u64,
+    pub capacity: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed_limit: Option<i8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cruise: Option<i8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub autopilot: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub remote: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub solar_w: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wind_w: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub water_w: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reactor_w: Option<i32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OvermapTile {
+    pub x: u8,
+    pub y: u8,
+    pub glyph: char,
+    pub tone: Tone,
+    pub label: Option<String>,
+    pub here: bool,
+    pub target: bool,
+    pub mapped: bool,
+}
+
+impl Serialize for OvermapTile {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut st = serializer.serialize_struct("OvermapTile", 8)?;
+        st.serialize_field("x", &self.x)?;
+        st.serialize_field("y", &self.y)?;
+        if !is_space(&self.glyph) {
+            st.serialize_field("glyph", &self.glyph)?;
+        }
+        if self.mapped || self.here || self.target || self.tone != Tone::Muted {
+            st.serialize_field("tone", &self.tone)?;
+        }
+        if let Some(label) = &self.label {
+            st.serialize_field("label", label)?;
+        }
+        if self.here {
+            st.serialize_field("here", &self.here)?;
+        }
+        if self.target {
+            st.serialize_field("target", &self.target)?;
+        }
+        if !self.mapped {
+            st.serialize_field("mapped", &self.mapped)?;
+        }
+        st.end()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct OvermapMini {
+    pub kind: &'static str,
+    pub width: u8,
+    pub height: u8,
+    pub tiles: Vec<OvermapTile>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct NearbyEntity {
+    pub kind: &'static str,
+    pub name: String,
+    pub glyph: char,
+    pub tone: Tone,
+    pub attitude: &'static str,
+    pub dx: i32,
+    pub dy: i32,
+    pub dist: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hp: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_hp: Option<u16>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub burning: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct LogEntry {
+    pub id: u64,
+    pub count: u32,
+    pub tone: Tone,
+    pub text: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -206,10 +606,27 @@ fn is_still(speed: &i8) -> bool {
     *speed == 0
 }
 
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
+fn is_zero_u16(value: &u16) -> bool {
+    *value == 0
+}
+
+fn is_zero_usize(value: &usize) -> bool {
+    *value == 0
+}
+
+fn is_space(value: &char) -> bool {
+    *value == ' '
+}
+
 impl Hud {
-    fn new(game: &Session, screen: &Screen, language: Language) -> Self {
+    fn new(game: &Session, screen: &Screen, view: &View, language: Language) -> Self {
         let mission = &game.mission;
         let world = &mission.world;
+        let here = world.player();
         let pace = if world.passenger_only() {
             Pace::Passenger {
                 walks: world.rider(),
@@ -248,7 +665,8 @@ impl Hud {
         } else {
             None
         };
-        let worst_limb = world.injuries().and_then(|inj| {
+        let injuries = world.injuries();
+        let worst_limb = injuries.and_then(|inj| {
             inj.parts()
                 .filter(|(_, st)| st.hp < st.max_hp && st.max_hp > 0)
                 .min_by_key(|(_, st)| (u64::from(st.hp) * 100 / u64::from(st.max_hp.max(1)), st.hp))
@@ -258,6 +676,61 @@ impl Hud {
                     max: st.max_hp.into(),
                 })
         });
+        let limbs = build_limbs(world, language);
+        let stats = build_stats(game);
+        let training = mission.training();
+        let morale = training.map(crt_core::character::Training::effective_morale);
+        let focus = training.map(|t| t.focus);
+        let effective_focus = training.map(crt_core::character::Training::effective_focus);
+        let pain = injuries.map(crt_core::Injuries::pain);
+        let needs_opt = world.needs();
+        let exposure_opt = world.exposure();
+        let speed_penalty = (injuries.is_some() || needs_opt.is_some() || exposure_opt.is_some())
+            .then(|| {
+                injuries.map_or(0, crt_core::Injuries::speed_penalty)
+                    + needs_opt.map_or(0, crt_core::Needs::speed_penalty)
+                    + exposure_opt.map_or(0, crt_core::Exposure::speed_penalty)
+            })
+            .filter(|&p| p > 0);
+        let safe_mode = world
+            .in_wave(crt_core::gates::UI_SAFE_MODE)
+            .then(|| SafeModeHud {
+                enabled: game.safe_mode.enabled,
+                ignored: game.safe_mode.ignored.len(),
+            });
+        let (sound, deaf, light, scent) = if world.senses_enabled() {
+            let is_deaf = world.is_deaf();
+            (
+                (!is_deaf).then(|| world.sound_at(here)),
+                is_deaf.then_some(true),
+                Some(world.light_at(here)),
+                Some(world.scent_at(here)),
+            )
+        } else {
+            (None, None, None, None)
+        };
+        let move_cost = Some(world.movement_cost(MOVES_PER_TURN, false, world.is_running()));
+        let wielded = build_wielded(game, view);
+        let catalog = world.map().catalog();
+        let martial_style = world
+            .martial_style()
+            .map(|s| language.style_name(catalog, &s.id).to_owned());
+        let martial_technique = world
+            .active_technique()
+            .map(|t| language.technique_name(catalog, &t.id).to_owned());
+        let buff_count = world.martial_buffs().len();
+        let martial_buffs = (buff_count > 0).then_some(buff_count);
+        let needs_status = build_needs_status(world, language);
+        let env = build_env_info(game, now, exact, language);
+        let place = Some(build_place_info(game, view, language));
+        let load = world.load();
+        let carry = Some(CarryHud {
+            weight_mg: load.weight_mg,
+            capacity_mg: load.capacity_mg,
+            volume_ml: load.volume_ml,
+            storage_ml: load.storage_ml,
+        });
+        let vehicle_hud = build_vehicle_hud(world, language);
         let power = (world.bionic_capacity_j() > 0).then(|| Gauge {
             value: u32::try_from(world.bionic_power_j()).unwrap_or(u32::MAX),
             max: u32::try_from(world.bionic_capacity_j()).unwrap_or(u32::MAX),
@@ -283,7 +756,7 @@ impl Hud {
                 value: world.hp().into(),
                 max: PLAYER_MAX_HP.into(),
             },
-            vitals_only: world.injuries().is_some(),
+            vitals_only: injuries.is_some(),
             worst_limb,
             stamina: world.survivor().map(|survivor| Gauge {
                 value: survivor.stamina,
@@ -292,7 +765,7 @@ impl Hud {
             power,
             mana,
             pace,
-            needs: world.needs().map(|n| Needs {
+            needs: needs_opt.map(|n| Needs {
                 hunger: n.hunger,
                 thirst: n.thirst,
                 fatigue: n.fatigue,
@@ -303,8 +776,811 @@ impl Hud {
             reported: game.notice.is_some(),
             event: line(0),
             message: line(1),
+            limbs,
+            stats,
+            morale,
+            focus,
+            effective_focus,
+            pain,
+            speed_penalty,
+            safe_mode,
+            sound,
+            deaf,
+            light,
+            scent,
+            move_cost,
+            wielded,
+            martial_style,
+            martial_technique,
+            martial_buffs,
+            needs_status,
+            env,
+            place,
+            carry,
+            vehicle_hud,
         }
     }
+}
+
+fn limb_id(part: BodyPart) -> &'static str {
+    match part {
+        BodyPart::Head => "head",
+        BodyPart::Torso => "torso",
+        BodyPart::ArmL => "arm_l",
+        BodyPart::ArmR => "arm_r",
+        BodyPart::LegL => "leg_l",
+        BodyPart::LegR => "leg_r",
+        _ => "torso",
+    }
+}
+
+fn thermal_part_for(part: BodyPart) -> ThermalPart {
+    match part {
+        BodyPart::Head => ThermalPart::Head,
+        BodyPart::ArmL => ThermalPart::ArmL,
+        BodyPart::ArmR => ThermalPart::ArmR,
+        BodyPart::LegL => ThermalPart::LegL,
+        BodyPart::LegR => ThermalPart::LegR,
+        _ => ThermalPart::Torso,
+    }
+}
+
+fn thermal_status(t: crt_core::BodyTemperature, language: Language) -> Option<LimbThermal> {
+    if t.recovering {
+        return Some(LimbThermal {
+            label: language.text("동상 회복", "Rewarming").to_owned(),
+            level: 1,
+            tone: Tone::Warn,
+        });
+    }
+    match t.frostbite() {
+        2 => {
+            return Some(LimbThermal {
+                label: language.text("동상", "Frostbite").to_owned(),
+                level: 3,
+                tone: Tone::Danger,
+            });
+        }
+        1 => {
+            return Some(LimbThermal {
+                label: language.text("경도 동상", "Frostnip").to_owned(),
+                level: 2,
+                tone: Tone::Warn,
+            });
+        }
+        _ => {}
+    }
+    let cold = t.cold();
+    let hot = t.hot();
+    if cold > 0 && cold >= hot {
+        let (ko, en, tone) = match cold {
+            3 => ("극한 추위", "Freezing", Tone::Danger),
+            2 => ("매우 추움", "Very cold", Tone::Danger),
+            _ => ("추움", "Chilly", Tone::Warn),
+        };
+        return Some(LimbThermal {
+            label: language.text(ko, en).to_owned(),
+            level: cold,
+            tone,
+        });
+    }
+    if hot > 0 {
+        let (ko, en, tone) = match hot {
+            3 => ("극심한 더위", "Scorching", Tone::Danger),
+            2 => ("매우 더움", "Very hot", Tone::Danger),
+            _ => ("더움", "Hot", Tone::Warn),
+        };
+        return Some(LimbThermal {
+            label: language.text(ko, en).to_owned(),
+            level: hot,
+            tone,
+        });
+    }
+    None
+}
+
+fn build_limbs(world: &crt_core::World<'_>, language: Language) -> Vec<LimbDetail> {
+    let Some(inj) = world.injuries() else {
+        return Vec::new();
+    };
+    let thermal_parts = world.exposure().and_then(|e| e.parts.as_ref());
+    inj.parts()
+        .map(|(part, st)| {
+            let thermal = thermal_parts.and_then(|parts| {
+                let idx = thermal_part_for(part) as usize;
+                parts
+                    .get(idx)
+                    .copied()
+                    .and_then(|entry| thermal_status(entry, language))
+            });
+            LimbDetail {
+                id: limb_id(part),
+                label: language.body_part(part).to_owned(),
+                hp: st.hp,
+                max_hp: st.max_hp,
+                bleeding: st.bleeding,
+                fractured: st.fractured,
+                bitten: st.bitten,
+                infected: st.infected,
+                bandaged: st.bandaged,
+                disinfected: st.disinfected_seconds > 0,
+                thermal,
+            }
+        })
+        .collect()
+}
+
+fn build_stats(game: &Session) -> Option<StatBlock> {
+    let profile = game.mission.character()?;
+    let controlled = game.mission.world.controlled_companion();
+    let stats = controlled.as_ref().map_or(profile.stats, |b| b.stats);
+    let base = controlled.is_none().then_some(profile.stats);
+    Some(StatBlock {
+        strength: stats.strength,
+        dexterity: stats.dexterity,
+        intelligence: stats.intelligence,
+        perception: stats.perception,
+        strength_base: base.map(|b| b.strength).filter(|&v| v != stats.strength),
+        dexterity_base: base.map(|b| b.dexterity).filter(|&v| v != stats.dexterity),
+        intelligence_base: base
+            .map(|b| b.intelligence)
+            .filter(|&v| v != stats.intelligence),
+        perception_base: base.map(|b| b.perception).filter(|&v| v != stats.perception),
+    })
+}
+
+fn build_wielded(game: &Session, view: &View) -> Option<WieldedInfo> {
+    let world = &game.mission.world;
+    let weapon_id = world.weapon_instance();
+    let cond = weapon_id.and_then(|id| world.weapon_condition(id));
+    if world.ranged_enabled() {
+        if let Some(gun) = world.wielded_ranged() {
+            let selected = weapon_id.and_then(|id| world.selected_auxiliary(id));
+            let (part, kind, ammo, dry) = match selected {
+                Some(aux) => (
+                    Some(aux.mod_id),
+                    aux.kind,
+                    format!("{}/{}", aux.rounds, aux.capacity),
+                    aux.rounds == 0,
+                ),
+                None => (
+                    weapon_id,
+                    gun.weapon,
+                    view.ammo_text(world, &gun, true),
+                    gun.ammo.is_none(),
+                ),
+            };
+            let fire_mode = weapon_id
+                .and_then(|id| world.fire_mode(id))
+                .map(str::to_owned);
+            return Some(WieldedInfo {
+                name: view.name_of(&game.mission, part, kind).to_string(),
+                ranged: true,
+                ammo: Some(ammo),
+                dry,
+                fire_mode,
+                condition_damage: cond.map(|c| c.damage),
+                condition_max: cond.map(|c| c.max_damage),
+            });
+        }
+    }
+    let kind = world.weapon()?;
+    Some(WieldedInfo {
+        name: view.name_of(&game.mission, weapon_id, kind).to_string(),
+        ranged: false,
+        ammo: None,
+        dry: false,
+        fire_mode: None,
+        condition_damage: cond.map(|c| c.damage),
+        condition_max: cond.map(|c| c.max_damage),
+    })
+}
+
+fn build_needs_status(world: &crt_core::World<'_>, language: Language) -> Option<NeedsStatus> {
+    let n = world.needs()?;
+    let (hunger_label, hunger_tone) = if n.bloated_seconds > 0 {
+        (language.text("포만", "Full"), Tone::Good)
+    } else if n.healthy_kcal > 0 && i64::from(n.stored_kcal) * 2 < i64::from(n.healthy_kcal) {
+        (language.text("기아", "Starving"), Tone::Danger)
+    } else if n.healthy_kcal > 0 && i64::from(n.stored_kcal) * 10 < i64::from(n.healthy_kcal) * 7 {
+        (language.text("허기", "Hungry"), Tone::Warn)
+    } else if n.healthy_kcal > 0 && i64::from(n.stored_kcal) * 10 < i64::from(n.healthy_kcal) * 9 {
+        (language.text("출출함", "Peckish"), Tone::Plain)
+    } else {
+        (language.text("보통", "Satisfied"), Tone::Good)
+    };
+    let (thirst_label, thirst_tone) = if n.thirst >= 520 {
+        (language.text("심한 탈수", "Parched"), Tone::Danger)
+    } else if n.thirst > 240 {
+        (language.text("탈수", "Dehydrated"), Tone::Danger)
+    } else if n.thirst >= 200 {
+        (language.text("목마름", "Very thirsty"), Tone::Warn)
+    } else if n.thirst >= 40 {
+        (language.text("갈증", "Thirsty"), Tone::Warn)
+    } else if n.thirst >= 0 {
+        (language.text("적정", "Quenched"), Tone::Good)
+    } else {
+        (language.text("충분", "Slaked"), Tone::Good)
+    };
+    let (fatigue_label, fatigue_tone) = if n.fatigue >= 1000 {
+        (language.text("탈진", "Exhausted"), Tone::Danger)
+    } else if n.fatigue >= 575 {
+        (language.text("녹초", "Dead tired"), Tone::Danger)
+    } else if n.fatigue >= 383 {
+        (language.text("매우 피곤", "Very tired"), Tone::Warn)
+    } else if n.fatigue >= 191 {
+        (language.text("피곤", "Tired"), Tone::Warn)
+    } else {
+        (language.text("양호", "Rested"), Tone::Good)
+    };
+    let ill_label = match (n.sickness_seconds > 0, n.parasites) {
+        (true, true) => Some(language.text("식중독·기생충", "Sick + parasites")),
+        (true, false) => Some(language.text("식중독", "Food poisoning")),
+        (false, true) => Some(language.text("기생충", "Parasites")),
+        (false, false) if n.infestation.is_some_and(|p| p.nausea_seconds > 0) => {
+            Some(language.text("메스꺼움", "Nausea"))
+        }
+        (false, false) if n.infestation.is_some_and(|p| p.blind_seconds > 0) => {
+            Some(language.text("일시적 실명", "Temporarily blind"))
+        }
+        (false, false) if n.disease.is_some_and(|d| d.recover_seconds > 0) => {
+            Some(language.text("회복 중", "Recovering"))
+        }
+        (false, false) => None,
+    }
+    .map(str::to_owned);
+    let drunk_label = world
+        .native_modifiers()
+        .find(|m| m.id == "drunk" && m.intensity > 0)
+        .map(|m| super::effects::name(language, m.id, m.intensity).to_owned());
+    let (body_temp_label, body_temp_tone, wetness, wetness_label) = match world.exposure() {
+        Some(exp) => {
+            let (temp_lbl, temp_tone) = if let Some(parts) = &exp.parts {
+                let risk = parts
+                    .iter()
+                    .copied()
+                    .max_by_key(|p| (p.frostbite_timer, p.recovering))
+                    .expect("body parts");
+                let coldest = parts.iter().copied().min_by_key(|p| p.centi_c).expect("parts");
+                let hottest = parts.iter().copied().max_by_key(|p| p.centi_c).expect("parts");
+                if risk.frostbite_timer > 0 || risk.recovering {
+                    thermal_status(risk, language)
+                        .map(|t| (t.label, t.tone))
+                        .unwrap_or_else(|| (language.text("정상", "Normal").to_owned(), Tone::Good))
+                } else if hottest.hot() > coldest.cold() {
+                    thermal_status(hottest, language)
+                        .map(|t| (t.label, t.tone))
+                        .unwrap_or_else(|| (language.text("정상", "Normal").to_owned(), Tone::Good))
+                } else if coldest.cold() > 0 {
+                    thermal_status(coldest, language)
+                        .map(|t| (t.label, t.tone))
+                        .unwrap_or_else(|| (language.text("정상", "Normal").to_owned(), Tone::Good))
+                } else {
+                    (language.text("쾌적", "Comfortable").to_owned(), Tone::Good)
+                }
+            } else if exp.body_temp_centi_c <= 3100 {
+                (language.text("저체온", "Freezing").to_owned(), Tone::Danger)
+            } else if exp.body_temp_centi_c <= 3400 {
+                (language.text("추움", "Chilly").to_owned(), Tone::Warn)
+            } else if exp.body_temp_centi_c >= 4300 {
+                (language.text("과열", "Scorching").to_owned(), Tone::Danger)
+            } else if exp.body_temp_centi_c >= 4000 {
+                (language.text("더움", "Hot").to_owned(), Tone::Warn)
+            } else {
+                (language.text("쾌적", "Comfortable").to_owned(), Tone::Good)
+            };
+            let wet_lbl = match exp.wetness {
+                0 => language.text("보송", "Dry"),
+                1..=24 => language.text("축축", "Damp"),
+                25..=59 => language.text("젖음", "Wet"),
+                60..=89 => language.text("흠뻑", "Soaked"),
+                _ => language.text("물기 가득", "Drenched"),
+            };
+            (
+                Some(temp_lbl),
+                Some(temp_tone),
+                (exp.wetness > 0).then_some(exp.wetness),
+                Some(wet_lbl.to_owned()),
+            )
+        }
+        None => (None, None, None, None),
+    };
+    Some(NeedsStatus {
+        hunger_label: hunger_label.to_owned(),
+        hunger_tone,
+        thirst_label: thirst_label.to_owned(),
+        thirst_tone,
+        fatigue_label: fatigue_label.to_owned(),
+        fatigue_tone,
+        ill_label,
+        drunk_label,
+        body_temp_label,
+        body_temp_tone,
+        wetness,
+        wetness_label,
+    })
+}
+
+fn moon_label(language: Language, phase: u8) -> &'static str {
+    match phase {
+        0 => language.text("삭", "New moon"),
+        1 => language.text("초승달", "Waxing crescent"),
+        2 => language.text("상현달", "First quarter"),
+        3 => language.text("차오르는 달", "Waxing gibbous"),
+        4 => language.text("보름달", "Full moon"),
+        5 => language.text("기우는 달", "Waning gibbous"),
+        6 => language.text("하현달", "Last quarter"),
+        7 => language.text("그믐달", "Waning crescent"),
+        _ => language.text("달", "Moon"),
+    }
+}
+
+fn weather_label<'a>(language: Language, id: &'a str) -> &'a str {
+    match id {
+        "clear" => language.text("맑음", "Clear"),
+        "sunny" => language.text("쾌청", "Sunny"),
+        "cloudy" => language.text("흐림", "Cloudy"),
+        "light_drizzle" => language.text("이슬비", "Light drizzle"),
+        "drizzle" => language.text("가랑비", "Drizzle"),
+        "rain" => language.text("비", "Rain"),
+        "heavy_rain" => language.text("폭우", "Heavy rain"),
+        "thunder" => language.text("천둥", "Thunder"),
+        "lightning" => language.text("뇌우", "Lightning"),
+        "acid_drizzle" => language.text("약한 산성비", "Acid drizzle"),
+        "acid_rain" => language.text("산성비", "Acid rain"),
+        "light_flurries" => language.text("약한 눈발", "Light flurries"),
+        "flurries" => language.text("눈발", "Flurries"),
+        "snowing" => language.text("눈", "Snow"),
+        "snowstorm" => language.text("눈보라", "Snowstorm"),
+        _ => id,
+    }
+}
+
+fn build_env_info(
+    game: &Session,
+    now: Option<crt_core::ClockReading>,
+    exact: bool,
+    language: Language,
+) -> Option<EnvInfo> {
+    let world = &game.mission.world;
+    let w = world.weather();
+    if now.is_none() && w.is_none() {
+        return None;
+    }
+    let temp_c = w
+        .filter(|_| world.shows_temperature())
+        .map(|weather| world.local_temperature_c().unwrap_or(weather.temperature_c))
+        .filter(|v| v.is_finite())
+        .map(|v| (v * 10.0).round() / 10.0);
+    Some(EnvInfo {
+        year: now.map(|c| c.year),
+        season: now.map(|c| c.season),
+        day: now.map(|c| c.day),
+        time_of_day: now.map(|c| language.daylight(c).to_owned()),
+        moon: now.map(|c| moon_label(language, c.moon_phase).to_owned()),
+        weather: w.map(|weather| weather_label(language, &weather.id).to_owned()),
+        weather_id: w.map(|weather| weather.id.clone()),
+        temp_c,
+        humidity: w.map(|weather| weather.humidity),
+        wind_kmh: w.map(|weather| weather.wind_kmh),
+        wind_degrees: w.map(|weather| weather.wind_degrees),
+        precipitation: w.map(|weather| weather.precipitation),
+        acidic: w.is_some_and(|weather| weather.acidic),
+        sheltered: world.sheltered(world.player()),
+        elevation: world.elevation(),
+        light_level: now
+            .map(|c| c.light)
+            .filter(|v| v.is_finite())
+            .map(|v| (v * 100.0).round() / 100.0),
+        has_watch: exact,
+    })
+}
+
+fn valley_landscape_label(landscape: Landscape, language: Language) -> &'static str {
+    match landscape {
+        Landscape::Woods => language.text("숲", "Woods"),
+        Landscape::Meadow => language.text("초지", "Meadow"),
+        Landscape::River => language.text("강변", "River"),
+        Landscape::Bridge => language.text("다리", "Bridge"),
+        Landscape::Building(Site::Shelter) => language.text("대피소", "Shelter"),
+        Landscape::Building(Site::Depot) => language.text("창고", "Depot"),
+        Landscape::Building(Site::Tower) => language.text("중계탑", "Radio tower"),
+        Landscape::Building(Site::Cabin) => language.text("오두막", "Cabin"),
+    }
+}
+
+fn build_place_info(game: &Session, view: &View, language: Language) -> PlaceInfo {
+    let mission = &game.mission;
+    let world = &mission.world;
+    let here = world.player();
+    let zone = world.active_zone().to_owned();
+    let label = if mission.campaign.is_some() {
+        view.region_title(mission)
+    } else if let Some(valley) = &mission.valley {
+        let sector = Overmap::sector_of(here);
+        let name = valley
+            .region
+            .sector(sector)
+            .map_or("?", |s| valley_landscape_label(s.landscape, language));
+        let addr = format!("{}{}", char::from(b'A' + sector.x as u8), sector.y + 1);
+        format!("{addr} {name}")
+    } else {
+        zone.clone()
+    };
+    PlaceInfo {
+        label,
+        zone,
+        x: here.x,
+        y: here.y,
+        z: world.elevation(),
+    }
+}
+
+fn build_vehicle_hud(world: &crt_core::World<'_>, language: Language) -> Option<VehicleHud> {
+    let v = world.boarded_vehicle()?;
+    let sources = world.vehicle_power_sources(v.id);
+    let to_i32 = |val: Option<u64>| val.map(|w| i32::try_from(w).unwrap_or(i32::MAX));
+    let autopilot = if world.cruise_enabled() {
+        match world.vehicle_autopilot_mode(v.id) {
+            AutopilotMode::Follow => Some("follow".to_owned()),
+            AutopilotMode::Patrol => Some("patrol".to_owned()),
+            AutopilotMode::Off => None,
+        }
+    } else {
+        None
+    };
+    Some(VehicleHud {
+        name: language.vehicle_name(world, v).to_owned(),
+        facing: v.facing,
+        speed: v.speed,
+        engine_on: v.engine_on,
+        lights_on: v.shines(),
+        locked: v.locked(),
+        alarm: v.alarm(),
+        passenger: world.passenger_only(),
+        charge: v.charge(),
+        capacity: world.vehicle_capacity(v.id).unwrap_or_default(),
+        speed_limit: world
+            .vehicle_hazards_enabled()
+            .then(|| world.vehicle_speed_limit(v.id))
+            .flatten(),
+        cruise: world
+            .cruise_enabled()
+            .then(|| world.vehicle_cruise(v.id))
+            .flatten(),
+        autopilot,
+        remote: world.cruise_enabled() && world.vehicle_remote_controlled(v.id),
+        solar_w: to_i32(sources.and_then(|s| s.solar)),
+        wind_w: to_i32(sources.and_then(|s| s.wind)),
+        water_w: to_i32(sources.and_then(|s| s.water_wheel)),
+        reactor_w: to_i32(sources.and_then(|s| s.reactor)),
+    })
+}
+
+fn build_overmap_mini(game: &Session, language: Language) -> Option<OvermapMini> {
+    let mission = &game.mission;
+    let world = &mission.world;
+    let player = world.player();
+    if let Some(save) = mission.bn_world() {
+        let mut tiles = Vec::with_capacity(25);
+        for y in 0..5u8 {
+            for x in 0..5u8 {
+                let here = (u16::from(x), u16::from(y)) == (player.x / 24, player.y / 24);
+                let at = crt_core::Point {
+                    x: u16::from(x) * 24,
+                    y: u16::from(y) * 24,
+                };
+                let raw_id = save
+                    .terrain_on_map(at, world.map())
+                    .or_else(|| world.drawn_terrain(at));
+                let chart_tile = world.atlas_tile(at);
+                let charted =
+                    raw_id.is_some_and(|id| world.charts().any(|chart| chart.shows(chart_tile, id)));
+                let known = here
+                    || charted
+                    || save.terrain_on_map(at, world.map()).is_some()
+                    || world.remembered(at).is_some()
+                    || world.can_see(at);
+                let label = raw_id.filter(|_| known).map(|id| {
+                    language
+                        .named(world.map().catalog(), crt_core::Named::OvermapTerrain, id)
+                        .to_owned()
+                });
+                let glyph = if here {
+                    '@'
+                } else if charted {
+                    '+'
+                } else if let Some(text) = &label {
+                    text.chars()
+                        .find(|ch| !ch.is_whitespace() && !ch.is_control())
+                        .unwrap_or('·')
+                } else {
+                    '?'
+                };
+                let tone = if here {
+                    Tone::Warn
+                } else if charted {
+                    Tone::Good
+                } else if known {
+                    Tone::Plain
+                } else {
+                    Tone::Muted
+                };
+                tiles.push(OvermapTile {
+                    x,
+                    y,
+                    glyph,
+                    tone,
+                    label,
+                    here,
+                    target: false,
+                    mapped: known,
+                });
+            }
+        }
+        return Some(OvermapMini {
+            kind: "bn",
+            width: 5,
+            height: 5,
+            tiles,
+        });
+    }
+    if mission.campaign.is_none() {
+        let valley = mission.valley.as_ref()?;
+        let region = &valley.region;
+        let here_pos = if mission.in_sector() {
+            region.landmark(Site::Shelter).unwrap_or(player)
+        } else {
+            player
+        };
+        let here_sector = Overmap::sector_of(here_pos);
+        let depot = region.landmark(Site::Depot).unwrap_or(mission.battery);
+        let marker = if mission.sector_battery.is_some() {
+            region.landmark(Site::Shelter).unwrap_or(mission.battery)
+        } else if mission.phase == Phase::FindBattery {
+            mission.battery
+        } else {
+            depot
+        };
+        let target_sector = Overmap::sector_of(marker);
+        let size = REGION_SIZE as u8;
+        let mut tiles = Vec::with_capacity(usize::from(size) * usize::from(size));
+        for y in 0..size {
+            for x in 0..size {
+                let p = crt_core::Point {
+                    x: u16::from(x),
+                    y: u16::from(y),
+                };
+                let Some(sector) = region.sector(p) else {
+                    continue;
+                };
+                let here = p == here_sector;
+                let target = p == target_sector;
+                let (glyph, tone) = if here {
+                    ('@', Tone::Warn)
+                } else if mission.phase == Phase::FindBattery && target {
+                    ('*', Tone::Warn)
+                } else if mission.phase == Phase::FindBattery
+                    && sector.landscape == Landscape::Building(Site::Depot)
+                {
+                    ('D', Tone::Muted)
+                } else {
+                    match sector.landscape {
+                        Landscape::Building(Site::Shelter) => ('H', Tone::Plain),
+                        Landscape::Building(Site::Cabin) => ('C', Tone::Muted),
+                        Landscape::Building(Site::Depot) => ('*', Tone::Warn),
+                        Landscape::Building(Site::Tower) => ('>', Tone::Good),
+                        Landscape::Woods => ('♣', Tone::Good),
+                        Landscape::Meadow => ('·', Tone::Muted),
+                        Landscape::Bridge if sector.road(Direction::East) => ('╪', Tone::Warn),
+                        Landscape::Bridge => ('╫', Tone::Warn),
+                        Landscape::River => ('≈', Tone::Good),
+                    }
+                };
+                tiles.push(OvermapTile {
+                    x,
+                    y,
+                    glyph,
+                    tone,
+                    label: Some(valley_landscape_label(sector.landscape, language).to_owned()),
+                    here,
+                    target,
+                    mapped: true,
+                });
+            }
+        }
+        return Some(OvermapMini {
+            kind: "valley",
+            width: size,
+            height: size,
+            tiles,
+        });
+    }
+    let here_coord = mission.region_coord();
+    let visited: std::collections::BTreeSet<RegionCoord> = mission.visited_regions().collect();
+    let sightings = world.horde_sightings();
+    let target_coord = SIDES.into_iter().find_map(|dir| {
+        (Some(dir) == game.guide_exit && mission.region_exit(dir).is_some())
+            .then(|| here_coord.neighbor(dir))
+            .flatten()
+    });
+    let neighbor_coords: Vec<RegionCoord> = SIDES
+        .into_iter()
+        .filter_map(|dir| mission.region_exit(dir).and_then(|_| here_coord.neighbor(dir)))
+        .collect();
+    let mut tiles = Vec::with_capacity(25);
+    for dy in -2i32..=2i32 {
+        for dx in -2i32..=2i32 {
+            let coord = here_coord
+                .x
+                .checked_add(dx)
+                .zip(here_coord.y.checked_add(dy))
+                .map(|(x, y)| RegionCoord::new(x, y));
+            let here = coord == Some(here_coord);
+            let target = coord.is_some() && coord == target_coord;
+            let is_visited = coord.is_some_and(|c| visited.contains(&c));
+            let charted = coord.is_some_and(|c| mission.map_shows(c));
+            let is_neighbor = coord.is_some_and(|c| neighbor_coords.contains(&c));
+            let mapped = here || is_visited || charted || is_neighbor;
+            let note = coord.and_then(|c| game.map_notes.get(c));
+            let sighting = coord.and_then(|c| sightings.iter().find(|s| s.region == c));
+            let (glyph, tone) = if here {
+                ('@', Tone::Warn)
+            } else if let Some(note) = note {
+                (note.symbol, Tone::Warn)
+            } else if let Some(s) = sighting {
+                let g = match s.large {
+                    Some(true) => 'Z',
+                    Some(false) => 'z',
+                    None => '?',
+                };
+                (g, Tone::Danger)
+            } else if is_visited {
+                ('●', Tone::Good)
+            } else if charted {
+                let g = match coord.map(|c| mission.kind_of(c)) {
+                    Some(RegionKind::City) => 'C',
+                    Some(RegionKind::Road) => 'R',
+                    Some(RegionKind::Wilderness) => 'W',
+                    _ => 'S',
+                };
+                (g, Tone::Plain)
+            } else if is_neighbor {
+                ('+', Tone::Good)
+            } else {
+                (' ', Tone::Muted)
+            };
+            let label = note
+                .map(|n| n.text.clone())
+                .filter(|t| !t.is_empty())
+                .or_else(|| {
+                    coord
+                        .filter(|_| here || is_visited || charted)
+                        .map(|c| match mission.kind_of(c) {
+                            RegionKind::Valley => language.text("황혼 계곡", "Dusk Valley"),
+                            RegionKind::City => language.text("도시", "City"),
+                            RegionKind::Road => language.text("도로", "Road"),
+                            RegionKind::Wilderness => language.text("야생지", "Wilderness"),
+                            RegionKind::Special => language.text("특수 지역", "Special"),
+                        })
+                        .map(str::to_owned)
+                });
+            tiles.push(OvermapTile {
+                x: (dx + 2) as u8,
+                y: (dy + 2) as u8,
+                glyph,
+                tone,
+                label,
+                here,
+                target,
+                mapped,
+            });
+        }
+    }
+    Some(OvermapMini {
+        kind: "campaign",
+        width: 5,
+        height: 5,
+        tiles,
+    })
+}
+
+fn build_nearby(game: &Session, view: &View) -> Vec<NearbyEntity> {
+    let world = &game.mission.world;
+    let here = world.player();
+    let zone = world.active_zone();
+    let catalog = world.map().catalog();
+    let mut list = Vec::new();
+    for monster in world.monsters() {
+        if monster.hp == 0 || !world.can_see_monster(monster) {
+            continue;
+        }
+        let (glyph, _, name) = view.live_monster(&game.mission, monster);
+        let att = monster.attitude(here);
+        let (attitude, tone) = match att {
+            crt_core::MonsterAttitude::Attack => ("hostile", Tone::Danger),
+            crt_core::MonsterAttitude::Friend => ("friendly", Tone::Good),
+            _ => ("neutral", Tone::Plain),
+        };
+        let dx = i32::from(monster.position.x) - i32::from(here.x);
+        let dy = i32::from(monster.position.y) - i32::from(here.y);
+        let dist = here
+            .x
+            .abs_diff(monster.position.x)
+            .max(here.y.abs_diff(monster.position.y));
+        let base_max = monster
+            .definition
+            .map(|d| d.hp)
+            .or_else(|| world.monster_definition(monster.kind).map(|d| d.hp))
+            .or_else(|| catalog.zombie_stats(monster.kind).map(|s| s.hp));
+        let max_hp = base_max.map(|m| m.max(monster.hp));
+        list.push(NearbyEntity {
+            kind: "monster",
+            name: name.to_owned(),
+            glyph,
+            tone,
+            attitude,
+            dx,
+            dy,
+            dist,
+            hp: Some(monster.hp),
+            max_hp,
+            burning: on_fire(world, monster),
+        });
+    }
+    for npc in world.npcs() {
+        if npc.zone != zone || !npc.alive() || !world.can_see(npc.position) {
+            continue;
+        }
+        let (attitude, tone) = if npc.hostile {
+            ("hostile", Tone::Danger)
+        } else {
+            ("friendly", Tone::Good)
+        };
+        let dx = i32::from(npc.position.x) - i32::from(here.x);
+        let dy = i32::from(npc.position.y) - i32::from(here.y);
+        let dist = here
+            .x
+            .abs_diff(npc.position.x)
+            .max(here.y.abs_diff(npc.position.y));
+        list.push(NearbyEntity {
+            kind: "npc",
+            name: npc.name.clone(),
+            glyph: '@',
+            tone,
+            attitude,
+            dx,
+            dy,
+            dist,
+            hp: Some(npc.hp),
+            max_hp: Some(npc.max_hp().max(npc.hp)),
+            burning: false,
+        });
+    }
+    list.sort_by(|a, b| {
+        a.dist
+            .cmp(&b.dist)
+            .then_with(|| a.kind.cmp(b.kind))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    list.truncate(MAX_SNAPSHOT_NEARBY);
+    list
+}
+
+fn build_messages(game: &Session, language: Language) -> Vec<LogEntry> {
+    let mut entries: Vec<LogEntry> = game
+        .history
+        .rows()
+        .take(MAX_SNAPSHOT_MESSAGES)
+        .map(|(id, entry)| LogEntry {
+            id,
+            count: entry.count,
+            tone: entry.message.tone(),
+            text: entry.message.text(language).to_owned(),
+        })
+        .collect();
+    entries.reverse();
+    entries
 }
 
 fn build_aim_info(game: &Session, view: &View) -> Option<AimInfo> {
@@ -418,6 +1694,204 @@ fn build_guide_label(game: &Session, language: Language) -> Option<String> {
     None
 }
 
+fn build_character_sheet(game: &Session, view: &View, language: Language) -> Option<CharacterSheet> {
+    if game.mode != Mode::Character {
+        return None;
+    }
+    let mission = &game.mission;
+    let world = &mission.world;
+    let profile = mission.character()?;
+    let training = mission.training()?;
+    let controlled = world.controlled_companion();
+    let data = world.map().catalog();
+
+    let (name, profession, sex, traits_iter): (String, String, String, Vec<String>) =
+        if let Some(body) = &controlled {
+            (
+                body.name.clone(),
+                language.text("동료", "Companion").to_owned(),
+                language
+                    .text("동료 몸 조종 중", "Controlling companion")
+                    .to_owned(),
+                body.traits
+                    .iter()
+                    .map(|id| language.mutation_name(data, id).to_owned())
+                    .collect(),
+            )
+        } else {
+            let title_text = language
+                .lookup_inline(&profile.title, None, None)
+                .unwrap_or(&profile.title);
+            let prof_name = language.named(data, crt_core::Named::Profession, &profile.profession);
+            let prof_label = if profile.title == profile.profession || title_text.is_empty() {
+                prof_name.to_owned()
+            } else if prof_name != title_text && prof_name != profile.profession {
+                format!("{title_text} ({prof_name})")
+            } else {
+                title_text.to_owned()
+            };
+            let sex_label = if profile.female {
+                language.text("여성", "Female")
+            } else {
+                language.text("남성", "Male")
+            };
+            (
+                title_text.to_owned(),
+                prof_label,
+                sex_label.to_owned(),
+                profile
+                    .traits
+                    .iter()
+                    .map(|id| language.mutation_name(data, id).to_owned())
+                    .collect(),
+            )
+        };
+    let scenario = language
+        .named(data, crt_core::Named::Scenario, &profile.scenario)
+        .to_owned();
+    let location = language
+        .named(data, crt_core::Named::StartLocation, &profile.location)
+        .to_owned();
+    let stats = build_stats(game)?;
+
+    let thermal_parts = world.exposure().and_then(|e| e.parts.as_ref());
+    let part_thermal = |part: BodyPart| -> Option<(String, Tone)> {
+        let parts = thermal_parts?;
+        let idx = thermal_part_for(part) as usize;
+        let entry = parts.get(idx).copied()?;
+        thermal_status(entry, language).map(|t| (t.label, t.tone))
+    };
+    let mut encumbrance = Vec::with_capacity(9);
+    for (label, bp) in [
+        (language.body_part(BodyPart::Head), BodyPart::Head),
+        (language.body_part(BodyPart::Eyes), BodyPart::Eyes),
+        (language.body_part(BodyPart::Torso), BodyPart::Torso),
+        (language.body_part(BodyPart::ArmL), BodyPart::ArmL),
+        (language.body_part(BodyPart::ArmR), BodyPart::ArmR),
+    ] {
+        let thermal = part_thermal(bp);
+        encumbrance.push(EncumbPart {
+            label: label.to_owned(),
+            encumb: world.clothing_encumbrance(bp),
+            warmth_label: thermal.as_ref().map(|t| t.0.clone()),
+            warmth_tone: thermal.map(|t| t.1),
+        });
+    }
+    for (ko, en, side) in [
+        ("왼손", "L hand", Side::Left),
+        ("오른손", "R hand", Side::Right),
+    ] {
+        encumbrance.push(EncumbPart {
+            label: language.text(ko, en).to_owned(),
+            encumb: world.hand_encumbrance(side),
+            warmth_label: None,
+            warmth_tone: None,
+        });
+    }
+    for bp in [BodyPart::LegL, BodyPart::LegR] {
+        let thermal = part_thermal(bp);
+        encumbrance.push(EncumbPart {
+            label: language.body_part(bp).to_owned(),
+            encumb: world.clothing_encumbrance(bp),
+            warmth_label: thermal.as_ref().map(|t| t.0.clone()),
+            warmth_tone: thermal.map(|t| t.1),
+        });
+    }
+
+    let injuries = world.injuries();
+    let needs_opt = world.needs();
+    let exposure_opt = world.exposure();
+    let speed_penalty = injuries.map_or(0, crt_core::Injuries::speed_penalty)
+        + needs_opt.map_or(0, crt_core::Needs::speed_penalty)
+        + exposure_opt.map_or(0, crt_core::Exposure::speed_penalty);
+    let speed = SpeedSheet {
+        move_cost: world.movement_cost(MOVES_PER_TURN, false, world.is_running()),
+        current_speed: world.speed(),
+        pain: injuries.map_or(0, crt_core::Injuries::pain),
+        morale: i16::try_from(training.effective_morale()).unwrap_or_else(|_| {
+            if training.effective_morale() < 0 {
+                i16::MIN
+            } else {
+                i16::MAX
+            }
+        }),
+        focus: training.focus,
+        effective_focus: training.effective_focus(),
+        speed_penalty,
+    };
+
+    let bionics: Vec<BionicRow> = world
+        .installed_bionics()
+        .map(|(b, count)| BionicRow {
+            name: language.bionic_name(data, &b.id).to_owned(),
+            active: world.bionic_active(&b.id),
+            count,
+        })
+        .collect();
+
+    let effects: Vec<EffectRow> = world
+        .native_modifiers()
+        .map(|effect| EffectRow {
+            name: super::effects::name(language, effect.id, effect.intensity).to_owned(),
+            part: (effect.part != "num_bp")
+                .then(|| super::effects::part(language, effect.part).to_owned()),
+            intensity: effect.intensity,
+        })
+        .collect();
+
+    let skills: Vec<SkillRow> = training
+        .skills
+        .iter()
+        .map(|(id, level)| SkillRow {
+            name: language.skill(id).to_owned(),
+            level: *level,
+            practice: training.practice.get(id).copied().unwrap_or(0),
+            required: training.required(id),
+        })
+        .collect();
+
+    let morale_causes: Vec<MoraleCauseRow> = game
+        .mood_causes()
+        .into_iter()
+        .map(|source| {
+            let template = language.morale(&source.kind, data);
+            let label = if template.contains('%') {
+                let item_name = match &source.subject {
+                    crt_core::character::MoraleSubject::Item(id) => data
+                        .item_kind(id)
+                        .map_or(id.as_str(), |kind| view.item(mission, kind).1),
+                    _ => language.text("무언가", "something"),
+                };
+                crate::translate::format_printf(template, &[item_name])
+            } else {
+                template.to_owned()
+            };
+            MoraleCauseRow {
+                label,
+                points: source.points,
+            }
+        })
+        .collect();
+
+    Some(CharacterSheet {
+        name,
+        profession,
+        scenario,
+        location,
+        sex,
+        age: profile.age,
+        total_xp: training.experience,
+        stats,
+        encumbrance,
+        speed,
+        traits: traits_iter,
+        bionics,
+        effects,
+        skills,
+        morale_causes,
+    })
+}
+
 impl Snapshot {
     pub fn new(game: &Session, status: Status, language: Language) -> Self {
         let prepared = panels::PreparedPanel::new(game, language);
@@ -449,6 +1923,11 @@ impl Snapshot {
         });
         let aim = build_aim_info(game, &view);
         let guide = build_guide_label(game, language);
+        let hud = Hud::new(game, &screen, &view, language);
+        let overmap_mini = build_overmap_mini(game, language);
+        let nearby = build_nearby(game, &view);
+        let messages = build_messages(game, language);
+        let character_sheet = build_character_sheet(game, &view, language);
         Self {
             language,
             mode: game.mode,
@@ -460,7 +1939,7 @@ impl Snapshot {
             editing: game.editing(),
             scrollable,
             scene,
-            hud: Hud::new(game, &screen, language),
+            hud,
             screen,
             actions,
             navigation: language.navigation(game),
@@ -477,6 +1956,10 @@ impl Snapshot {
             aim,
             guide,
             visuals: game.mission.world.visuals_active(),
+            overmap_mini,
+            nearby,
+            messages,
+            character_sheet,
             heard: heard_for(game),
         }
     }

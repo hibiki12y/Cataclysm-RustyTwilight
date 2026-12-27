@@ -75,6 +75,63 @@ export const ZOOMS = Object.freeze([20, 24, 32, 40, 48, 56, 64]);
 export const DEFAULT_ZOOM_INDEX = 4; // 48px
 export const STRIDE_INTERVAL_MS = 165;
 export const PREFS_STORAGE_KEY = 'crt.web.prefs.v1';
+export const MAX_LOG_ENTRIES = 256;
+export const SIDEBAR_STYLES = Object.freeze(['labels', 'compact', 'classic', 'narrow']);
+export const DEFAULT_SIDEBAR_STYLE = 'labels';
+export const KEYMAP_MODES = Object.freeze(['bn', 'crt']);
+export const DEFAULT_KEYMAP_MODE = 'bn';
+
+/** Exact Cataclysm: Bright Nights 16-color curses palette (`data/raw/colors.json`). */
+export const BN_COLORS = Object.freeze({
+  BLACK: '#000000',
+  RED: '#ff0000',
+  GREEN: '#006e00',
+  BROWN: '#61381c',
+  BLUE: '#0a0adc',
+  MAGENTA: '#8b3a62',
+  CYAN: '#0096b4',
+  GRAY: '#969696',
+  DGRAY: '#636363',
+  LRED: '#ff9696',
+  LGREEN: '#00ff00',
+  YELLOW: '#ffff00',
+  LBLUE: '#6464ff',
+  LMAGENTA: '#fe00fe',
+  LCYAN: '#00f0ff',
+  WHITE: '#ffffff',
+});
+
+/**
+ * Normalizes a sidebar style name to one of SIDEBAR_STYLES.
+ * @param {unknown} raw
+ * @returns {'labels' | 'compact' | 'classic' | 'narrow'}
+ */
+export function normalizeSidebarStyle(raw) {
+  return typeof raw === 'string' && SIDEBAR_STYLES.includes(raw)
+    ? /** @type {'labels' | 'compact' | 'classic' | 'narrow'} */ (raw)
+    : DEFAULT_SIDEBAR_STYLE;
+}
+
+/**
+ * Advances to the next sidebar layout style (`}` key).
+ * @param {unknown} current
+ * @returns {'labels' | 'compact' | 'classic' | 'narrow'}
+ */
+export function cycleSidebarStyle(current) {
+  const idx = SIDEBAR_STYLES.indexOf(normalizeSidebarStyle(current));
+  return SIDEBAR_STYLES[(idx + 1) % SIDEBAR_STYLES.length];
+}
+
+/**
+ * Normalizes a keymap mode to `'bn'` or `'crt'`.
+ * @param {unknown} raw
+ * @returns {'bn' | 'crt'}
+ */
+export function normalizeKeymapMode(raw) {
+  return typeof raw === 'string' && KEYMAP_MODES.includes(raw)
+    ? /** @type {'bn' | 'crt'} */ (raw)
+    : DEFAULT_KEYMAP_MODE;
+}
 export const MAX_WS_MESSAGE_CHARS = 4 * 1024 * 1024;
 export const MAX_SCENE_IDS = 8192;
 export const MAX_SCENE_CELLS = 65536;
@@ -314,10 +371,11 @@ export function computeReconnectDelayMs(attempt, random = Math.random) {
 
 /**
  * Resolves local-only keyboard shortcuts permitted in read-only watch mode.
- * Returns null for all other keys so watcher tabs never hijack modals or browser shortcuts.
- * @param {{ key?: string, ctrlKey?: boolean, altKey?: boolean, metaKey?: boolean, repeat?: boolean, isComposing?: boolean }} event
- * @param {{ map?: boolean, mode?: string, editing?: boolean } | null} snapshot
- * @returns {'toggle_help' | 'toggle_language' | 'toggle_camera' | 'cycle_tileset' | 'center_camera' | null}
+ * Returns null for all other keys so watcher tabs never hijack player modals
+ * (`question`/`lesson`) or browser shortcuts.
+ * @param {{ key?: string, code?: string, location?: number, ctrlKey?: boolean, altKey?: boolean, metaKey?: boolean, repeat?: boolean, isComposing?: boolean }} event
+ * @param {{ map?: boolean, mode?: string, editing?: boolean, question?: any, lesson?: any } | null} snapshot
+ * @returns {'toggle_help' | 'toggle_log' | 'toggle_language' | 'toggle_camera' | 'cycle_tileset' | 'cycle_sidebar_style' | 'center_camera' | 'escape' | null}
  */
 export function resolveWatcherKeyAction(event, snapshot) {
   if (!event || typeof event.key !== 'string' || event.isComposing || event.repeat) {
@@ -330,8 +388,27 @@ export function resolveWatcherKeyAction(event, snapshot) {
   if (event.key === 'F2') return 'toggle_language';
   if (event.key === 'F5') return 'toggle_camera';
   if (event.key === 'F6') return 'cycle_tileset';
-  if (event.key === 'Home' && snapshot?.map && snapshot.mode !== 'panel' && !snapshot.editing) {
+  if (
+    event.key === 'Home' &&
+    event.code !== 'Numpad7' &&
+    event.location !== 3 &&
+    snapshot?.map &&
+    snapshot.mode !== 'panel' &&
+    !snapshot.editing
+  ) {
     return 'center_camera';
+  }
+  if (event.key === '}' && !snapshot?.editing && !snapshot?.question && !snapshot?.lesson) {
+    return 'cycle_sidebar_style';
+  }
+  if (event.key === '?' && !snapshot?.editing && !snapshot?.question && !snapshot?.lesson) {
+    return 'toggle_help';
+  }
+  if (event.key === 'P' && !snapshot?.editing && !snapshot?.question && !snapshot?.lesson) {
+    return 'toggle_log';
+  }
+  if (event.key === 'Escape' && !snapshot?.question && !snapshot?.lesson) {
+    return 'escape';
   }
   return null;
 }
@@ -383,10 +460,163 @@ const REPEATABLE_KEYS = new Set([
   'Backspace',
 ]);
 
+const REPEATABLE_MOVE_CHARS = new Set([
+  'h', 'j', 'k', 'l', 'y', 'u', 'b', 'n',
+  '1', '2', '3', '4', '6', '7', '8', '9',
+]);
+
+const REPEATABLE_NUMPAD_CODES = new Set([
+  'Numpad1', 'Numpad2', 'Numpad3', 'Numpad4',
+  'Numpad6', 'Numpad7', 'Numpad8', 'Numpad9',
+]);
+
+const CODE_TO_PUNCT = Object.freeze({
+  Backquote: ['`', '~'],
+  Digit0: ['0', ')'],
+  Digit1: ['1', '!'],
+  Digit2: ['2', '@'],
+  Digit3: ['3', '#'],
+  Digit4: ['4', '$'],
+  Digit5: ['5', '%'],
+  Digit6: ['6', '^'],
+  Digit7: ['7', '&'],
+  Digit8: ['8', '*'],
+  Digit9: ['9', '('],
+  Minus: ['-', '_'],
+  Equal: ['=', '+'],
+  BracketLeft: ['[', '{'],
+  BracketRight: [']', '}'],
+  Backslash: ['\\', '|'],
+  Semicolon: [';', ':'],
+  Quote: ["'", '"'],
+  Comma: [',', '<'],
+  Period: ['.', '>'],
+  Slash: ['/', '?'],
+  Space: [' ', ' '],
+});
+
+const CODE_TO_NUMPAD = Object.freeze({
+  Numpad0: '0',
+  Numpad1: '1',
+  Numpad2: '2',
+  Numpad3: '3',
+  Numpad4: '4',
+  Numpad5: '5',
+  Numpad6: '6',
+  Numpad7: '7',
+  Numpad8: '8',
+  Numpad9: '9',
+  NumpadDecimal: '.',
+  NumpadAdd: '+',
+  NumpadSubtract: '-',
+  NumpadMultiply: '*',
+  NumpadDivide: '/',
+  NumpadEnter: 'Enter',
+});
+
+const CODE_TO_NAMED = Object.freeze({
+  ArrowUp: 'ArrowUp',
+  ArrowDown: 'ArrowDown',
+  ArrowLeft: 'ArrowLeft',
+  ArrowRight: 'ArrowRight',
+  Enter: 'Enter',
+  Escape: 'Escape',
+  Backspace: 'Backspace',
+  PageUp: 'PageUp',
+  PageDown: 'PageDown',
+  Home: 'Home',
+  End: 'End',
+  Tab: 'Tab',
+  F1: 'F1',
+  F2: 'F2',
+  F3: 'F3',
+  F4: 'F4',
+  F5: 'F5',
+  F6: 'F6',
+  F7: 'F7',
+  F8: 'F8',
+  F9: 'F9',
+  F10: 'F10',
+  F11: 'F11',
+  F12: 'F12',
+});
+
+/**
+ * Resolves a physical keyboard event (`event.code` + `shiftKey`) into a US key
+ * string so Korean IME (`isComposing` / `'Process'`) and NumLock-off numpad
+ * keys remain usable during gameplay outside text inputs.
+ * @param {{ key?: string, code?: string, shiftKey?: boolean }} event
+ * @returns {string | null}
+ */
+export function resolvePhysicalKey(event) {
+  const code = event?.code;
+  if (typeof code !== 'string' || !code) {
+    return null;
+  }
+  if (Object.hasOwn(CODE_TO_NUMPAD, code)) {
+    return CODE_TO_NUMPAD[code];
+  }
+  if (Object.hasOwn(CODE_TO_NAMED, code)) {
+    return CODE_TO_NAMED[code];
+  }
+  if (/^Key[A-Z]$/.test(code)) {
+    const letter = code.slice(3);
+    return event.shiftKey ? letter : letter.toLowerCase();
+  }
+  if (Object.hasOwn(CODE_TO_PUNCT, code)) {
+    const pair = CODE_TO_PUNCT[code];
+    return event.shiftKey ? pair[1] : pair[0];
+  }
+  return null;
+}
+
+/**
+ * Detects whether the player's current square contains stairs/ladders/hatches
+ * matching the requested direction so BN `>`/`<` sends `[`/`]` on stairs and
+ * preserves exit/sector travel elsewhere.
+ * @param {any} scene
+ * @param {'down' | 'up'} direction
+ * @returns {boolean}
+ */
+export function detectStairUnderPlayer(scene, direction) {
+  const at = scene?.player?.at;
+  if (!at || typeof at.x !== 'number' || typeof at.y !== 'number') {
+    return false;
+  }
+  const key = packTileKey(at.x, at.y);
+  if (key === null) {
+    return false;
+  }
+  const cell =
+    scene.cellMap instanceof Map
+      ? scene.cellMap.get(key)
+      : Array.isArray(scene.cells)
+        ? scene.cells.find((c) => c?.at?.x === at.x && c?.at?.y === at.y)
+        : null;
+  if (!cell || cell.seen !== 'shown') {
+    return false;
+  }
+  const targetGlyph = direction === 'down' ? '>' : '<';
+  const ids = Array.isArray(scene.ids) ? scene.ids : [];
+  for (const sprite of [cell.terrain, cell.furniture]) {
+    if (!sprite) continue;
+    if (sprite.glyph === targetGlyph) return true;
+    const rawId = Number.isInteger(sprite.id) && sprite.id >= 0 && sprite.id < ids.length ? ids[sprite.id] : '';
+    const name = typeof rawId === 'string' ? rawId : '';
+    if (direction === 'down' && (name.includes('stairs_down') || name.includes('ladder_d'))) {
+      return true;
+    }
+    if (direction === 'up' && (name.includes('stairs_up') || name.includes('ladder_u'))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Tracks a held key that answered Snapshot.question and suppresses its repeats
  * even after the question closes (matching graphics/mod.rs key_down()).
- * Outside questions, only movement arrows and Backspace repeat while held.
+ * Outside questions, movement arrows, Backspace, and (on map) vi-keys/numpad repeat.
  */
 export class KeyRepeatGuard {
   constructor() {
@@ -396,17 +626,32 @@ export class KeyRepeatGuard {
 
   /**
    * @param {{ key: string, code?: string, repeat?: boolean, isComposing?: boolean }} event
-   * @param {{ question?: any } | null} snapshot
+   * @param {{ question?: any, lesson?: any, map?: boolean, mode?: string, editing?: boolean } | null} snapshot
+   * @param {{ allowImePhysical?: boolean }} [opts={}]
    * @returns {boolean} true if this keydown must be dropped without sending a command
    */
-  shouldIgnore(event, snapshot) {
-    if (!event || typeof event.key !== 'string' || event.isComposing) {
+  shouldIgnore(event, snapshot, opts = {}) {
+    if (!event || typeof event.key !== 'string') {
+      return true;
+    }
+    const asked = Boolean(snapshot?.question || snapshot?.lesson);
+    const imeFallback =
+      Boolean(opts?.allowImePhysical) &&
+      !asked &&
+      !snapshot?.editing &&
+      resolvePhysicalKey(event) !== null;
+    if (event.isComposing && !imeFallback) {
       return true;
     }
     const id = event.code || event.key;
-    const asked = Boolean(snapshot?.question || snapshot?.lesson);
     const repeat = Boolean(event.repeat);
-    if (repeat && (asked || this.answered === id || !REPEATABLE_KEYS.has(event.key))) {
+    const onLiveMap = Boolean(snapshot?.map && snapshot.mode === 'move' && !snapshot?.editing && !asked);
+    const repeatable =
+      REPEATABLE_KEYS.has(event.key) ||
+      (onLiveMap &&
+        (REPEATABLE_MOVE_CHARS.has(event.key) ||
+          REPEATABLE_NUMPAD_CODES.has(event.code ?? '')));
+    if (repeat && (asked || this.answered === id || !repeatable)) {
       return true;
     }
     if (!repeat) {
@@ -437,9 +682,14 @@ export class KeyRepeatGuard {
 
 /**
  * Converts a DOM KeyboardEvent-like object into a client/keys.rs Input value.
+ * Handles numpad digits regardless of NumLock state via `event.code`.
  * @param {{ key: string, code?: string }} event
  */
 export function domKeyToInput(event) {
+  if (typeof event.code === 'string' && Object.hasOwn(CODE_TO_NUMPAD, event.code)) {
+    const numKey = CODE_TO_NUMPAD[event.code];
+    return numKey === 'Enter' ? 'enter' : { char: numKey };
+  }
   switch (event.key) {
     case 'ArrowUp':
       return 'up';
@@ -474,6 +724,9 @@ export function domKeyToInput(event) {
 /**
  * Maps a DOM KeyboardEvent-like object to a game Command or local UI action.
  *
+ * Defaults `opts.keymap` to `'crt'` when omitted so existing callers keep
+ * legacy behavior; `app.js` passes `{ keymap: prefs.keymap }` (default `'bn'`).
+ *
  * Per outputs/crt-port/client-boundary.md:
  * - While `snapshot.question` is set, repeats of a held key MUST be ignored
  *   and send nothing.
@@ -484,6 +737,7 @@ export function domKeyToInput(event) {
  * @param {{
  *   key: string,
  *   code?: string,
+ *   location?: number,
  *   ctrlKey?: boolean,
  *   altKey?: boolean,
  *   metaKey?: boolean,
@@ -491,17 +745,48 @@ export function domKeyToInput(event) {
  *   repeat?: boolean,
  *   isComposing?: boolean,
  * }} event
- * @param {{ question?: any, map?: boolean, mode?: string, editing?: boolean } | null} snapshot
+ * @param {{ question?: any, lesson?: any, map?: boolean, mode?: string, editing?: boolean, list?: any, hud?: any, status?: any } | null} snapshot
+ * @param {{ keymap?: 'bn' | 'crt', onStairsDown?: boolean, onStairsUp?: boolean }} [opts={}]
  * @returns {{ kind: 'command', command: Record<string, any> } | { kind: 'local', action: string } | null}
  */
-export function translateDomKey(event, snapshot) {
+export function translateDomKey(event, snapshot, opts = {}) {
   if (!event || typeof event.key !== 'string') {
     return null;
   }
-  if (event.isComposing) {
-    return null;
-  }
+  const keymap = normalizeKeymapMode(opts?.keymap ?? 'crt');
   const hasModifier = Boolean(event.ctrlKey || event.altKey || event.metaKey);
+
+  // Use physical `event.code` fallback during Korean IME composition outside
+  // text inputs so gameplay keys keep working with IME toggled on.
+  let effectiveKey = event.key;
+  const isNumpad =
+    (typeof event.code === 'string' && Object.hasOwn(CODE_TO_NUMPAD, event.code)) ||
+    event.location === 3;
+  if (event.isComposing || effectiveKey === 'Process') {
+    if (keymap !== 'bn' || snapshot?.editing || snapshot?.question || snapshot?.lesson) {
+      return null;
+    }
+    const physical = resolvePhysicalKey(event);
+    if (!physical) {
+      return null;
+    }
+    effectiveKey = physical;
+  } else if (isNumpad && typeof event.code === 'string' && Object.hasOwn(CODE_TO_NUMPAD, event.code)) {
+    effectiveKey = CODE_TO_NUMPAD[event.code];
+  } else if (
+    keymap === 'bn' &&
+    !snapshot?.editing &&
+    !snapshot?.question &&
+    !snapshot?.lesson &&
+    typeof event.code === 'string' &&
+    effectiveKey.length === 1 &&
+    effectiveKey.charCodeAt(0) > 0x7f
+  ) {
+    const physical = resolvePhysicalKey(event);
+    if (physical) {
+      effectiveKey = physical;
+    }
+  }
 
   // Top-priority confirmation modal: suppress key repeats unconditionally.
   if (snapshot?.question) {
@@ -511,7 +796,7 @@ export function translateDomKey(event, snapshot) {
     if (BARE_MODIFIERS.has(event.key)) {
       return null;
     }
-    const yes = !hasModifier && (event.key === 'y' || event.key === 'Y');
+    const yes = !hasModifier && (effectiveKey === 'y' || effectiveKey === 'Y');
     return { kind: 'command', command: { cmd: 'answer', yes } };
   }
 
@@ -520,7 +805,7 @@ export function translateDomKey(event, snapshot) {
     if (event.repeat || BARE_MODIFIERS.has(event.key) || hasModifier) {
       return null;
     }
-    if (event.key === 'Enter' || event.key === ' ' || event.key === 'Escape') {
+    if (effectiveKey === 'Enter' || effectiveKey === ' ' || effectiveKey === 'Escape') {
       return { kind: 'command', command: { cmd: 'back' } };
     }
     return null;
@@ -528,23 +813,40 @@ export function translateDomKey(event, snapshot) {
 
   // Client-only function shortcuts outside modal questions.
   if (!hasModifier) {
-    if (event.key === 'F1') {
+    if (effectiveKey === 'F1') {
       return { kind: 'local', action: 'toggle_help' };
     }
-    if (event.key === 'F2') {
+    if (effectiveKey === 'F2') {
       return { kind: 'local', action: 'toggle_language' };
     }
-    if (event.key === 'F3') {
+    if (effectiveKey === 'F3') {
       return { kind: 'local', action: 'toggle_slots' };
     }
-    if (event.key === 'F5') {
+    if (effectiveKey === 'F5') {
       return { kind: 'local', action: 'toggle_camera' };
     }
-    if (event.key === 'F6') {
+    if (effectiveKey === 'F6') {
       return { kind: 'local', action: 'cycle_tileset' };
     }
-    if (event.key === 'Home' && snapshot?.map && snapshot.mode !== 'panel' && !snapshot.editing) {
+    if (
+      effectiveKey === 'Home' &&
+      !isNumpad &&
+      snapshot?.map &&
+      snapshot.mode !== 'panel' &&
+      !snapshot.editing
+    ) {
       return { kind: 'local', action: 'center_camera' };
+    }
+    if (effectiveKey === '}' && !snapshot?.editing) {
+      return { kind: 'local', action: 'cycle_sidebar_style' };
+    }
+    if (keymap === 'bn' && !snapshot?.editing) {
+      if (effectiveKey === '?') {
+        return { kind: 'local', action: 'toggle_help' };
+      }
+      if (effectiveKey === 'P') {
+        return { kind: 'local', action: 'toggle_log' };
+      }
     }
   }
 
@@ -552,12 +854,86 @@ export function translateDomKey(event, snapshot) {
     return null;
   }
 
-  const input = domKeyToInput(event);
+  // BN Classic keymap remapping on the idle live map only (modals keep native keys).
+  const onIdleMap = Boolean(
+    keymap === 'bn' &&
+      snapshot?.map &&
+      snapshot.mode === 'move' &&
+      !snapshot?.list &&
+      !snapshot?.editing &&
+      snapshot?.status?.slots?.selected == null,
+  );
+  if (onIdleMap) {
+    if (effectiveKey === 'Tab') {
+      return { kind: 'local', action: 'noop' };
+    }
+    if (effectiveKey === 'Enter') {
+      return { kind: 'local', action: 'toggle_action_menu' };
+    }
+    if (effectiveKey === 'Escape') {
+      return { kind: 'local', action: 'open_menu' };
+    }
+    if (effectiveKey === 'S') {
+      return { kind: 'local', action: 'toggle_slots' };
+    }
+    if (effectiveKey === '.' || effectiveKey === '5') {
+      const driving = snapshot?.hud?.pace?.by === 'driving';
+      return { kind: 'command', command: { cmd: 'press', key: { char: driving ? '5' : '.' } } };
+    }
+    if (effectiveKey === '>') {
+      return {
+        kind: 'command',
+        command: { cmd: 'press', key: { char: opts.onStairsDown ? '[' : '>' } },
+      };
+    }
+    if (effectiveKey === '<') {
+      return {
+        kind: 'command',
+        command: { cmd: 'press', key: { char: opts.onStairsUp ? ']' : '<' } },
+      };
+    }
+    if (effectiveKey === 'x' || effectiveKey === ';' || effectiveKey === 'e') {
+      return { kind: 'command', command: { cmd: 'panel', id: 'look' } };
+    }
+    const bnMap = Object.hasOwn(BN_IDLE_KEY_MAP, effectiveKey)
+      ? BN_IDLE_KEY_MAP[effectiveKey]
+      : null;
+    if (bnMap !== null) {
+      return { kind: 'command', command: { cmd: 'press', key: { char: bnMap } } };
+    }
+  }
+
+  const input = domKeyToInput({ key: effectiveKey, code: event.code });
   if (input === null) {
     return null;
   }
   return { kind: 'command', command: { cmd: 'press', key: input } };
 }
+
+const BN_IDLE_KEY_MAP = Object.freeze(
+  Object.assign(Object.create(null), {
+    i: ';',
+    g: ',',
+    '@': '%',
+    '&': '+',
+    '*': '|',
+    s: '|',
+    f: '*',
+    t: '*',
+    B: '@',
+    '|': '~',
+    $: '~',
+    '^': '$',
+    '"': '!',
+    a: ';',
+    E: ';',
+    w: ';',
+    W: ';',
+    T: ';',
+    d: ';',
+    r: ';',
+  }),
+);
 
 /**
  * Deduplicates sound cues by monotonically increasing `heard.action`.
@@ -603,6 +979,9 @@ export class SoundCursor {
  *   fixed_camera: boolean,
  *   language: string | null,
  *   volume: number,
+ *   sidebar_style: 'labels' | 'compact' | 'classic' | 'narrow',
+ *   keymap: 'bn' | 'crt',
+ *   show_utility_bar: boolean,
  * }} ClientPrefs
  */
 
@@ -618,6 +997,9 @@ export function defaultPreferences() {
     fixed_camera: false,
     language: null,
     volume: 50,
+    sidebar_style: DEFAULT_SIDEBAR_STYLE,
+    keymap: DEFAULT_KEYMAP_MODE,
+    show_utility_bar: false,
   };
 }
 
@@ -665,7 +1047,11 @@ export function sanitizePreferences(raw) {
     typeof raw.volume === 'number' && Number.isFinite(raw.volume)
       ? Math.max(0, Math.min(100, Math.round(raw.volume)))
       : base.volume;
-  return { tileset, zoom, fixed_camera, language, volume };
+  const sidebar_style = normalizeSidebarStyle(raw.sidebar_style);
+  const keymap = normalizeKeymapMode(raw.keymap);
+  const show_utility_bar =
+    typeof raw.show_utility_bar === 'boolean' ? raw.show_utility_bar : base.show_utility_bar;
+  return { tileset, zoom, fixed_camera, language, volume, sidebar_style, keymap, show_utility_bar };
 }
 
 /**
@@ -697,22 +1083,22 @@ export function savePreferences(storage, prefs) {
 }
 
 const ANSI_16 = Object.freeze([
-  '#000000',
-  '#800000',
-  '#008000',
-  '#808000',
-  '#000080',
-  '#800080',
-  '#008080',
-  '#c0c0c0',
-  '#808080',
-  '#ff0000',
-  '#00ff00',
-  '#ffff00',
-  '#5c5cff',
-  '#ff00ff',
-  '#00ffff',
-  '#ffffff',
+  BN_COLORS.BLACK,
+  BN_COLORS.RED,
+  BN_COLORS.GREEN,
+  BN_COLORS.BROWN,
+  BN_COLORS.BLUE,
+  BN_COLORS.MAGENTA,
+  BN_COLORS.CYAN,
+  BN_COLORS.GRAY,
+  BN_COLORS.DGRAY,
+  BN_COLORS.LRED,
+  BN_COLORS.LGREEN,
+  BN_COLORS.YELLOW,
+  BN_COLORS.LBLUE,
+  BN_COLORS.LMAGENTA,
+  BN_COLORS.LCYAN,
+  BN_COLORS.WHITE,
 ]);
 
 const CUBE_LEVELS = Object.freeze([0, 95, 135, 175, 215, 255]);

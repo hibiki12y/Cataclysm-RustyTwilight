@@ -2,13 +2,18 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  BN_COLORS,
   buildClientMessage,
   canSendCommand,
   classifyNeed,
   cleanObjectiveLine,
+  cycleSidebarStyle,
   DEFAULT_HEALTHY_KCAL,
+  DEFAULT_KEYMAP_MODE,
+  DEFAULT_SIDEBAR_STYLE,
   DEFAULT_TILESET,
   DEFAULT_ZOOM_INDEX,
+  detectStairUnderPlayer,
   formatHudNeed,
   formatShortcut,
   htmlLangTag,
@@ -16,12 +21,15 @@ import {
   isRedundantVitalsNotice,
   isTuiKeybindLine,
   isTuiModalFooterLine,
+  KEYMAP_MODES,
   KeyRepeatGuard,
   loadPreferences,
   LOCALES,
   localizeInspectText,
+  normalizeKeymapMode,
   normalizeLocale,
   normalizeServerLocales,
+  normalizeSidebarStyle,
   parseRole,
   plainLine,
   prepareScreenModal,
@@ -29,9 +37,12 @@ import {
   redactApproxClockText,
   refusalText,
   resolveInitialLanguage,
+  resolvePhysicalKey,
+  resolveWatcherKeyAction,
   sanitizePreferences,
   savePreferences,
   SceneReconstructor,
+  SIDEBAR_STYLES,
   SoundCursor,
   translateDomKey,
   utf8ByteLength,
@@ -41,6 +52,7 @@ import {
 import {
   asciiColorForTerrain,
   belowShadeAlpha,
+  bresenhamLine,
   buildRenderLayers,
   directionArrow,
   ITEM_LOOKS_LIKE,
@@ -241,6 +253,9 @@ test('localStorage preferences default to MSX++UnDeadPeopleEdition and sanitize 
   assert.equal(defaults.fixed_camera, false);
   assert.equal(defaults.language, null);
   assert.equal(defaults.volume, 50);
+  assert.equal(defaults.sidebar_style, DEFAULT_SIDEBAR_STYLE);
+  assert.equal(defaults.keymap, DEFAULT_KEYMAP_MODE);
+  assert.equal(defaults.show_utility_bar, false);
   assert.equal(resolveInitialLanguage(defaults, 'en'), 'en');
   assert.equal(resolveInitialLanguage(defaults, 'ko'), 'ko');
   assert.equal(resolveInitialLanguage(defaults, undefined), 'ko');
@@ -251,6 +266,9 @@ test('localStorage preferences default to MSX++UnDeadPeopleEdition and sanitize 
     fixed_camera: true,
     language: 'en',
     volume: 80,
+    sidebar_style: 'compact',
+    keymap: 'crt',
+    show_utility_bar: true,
   });
   assert.deepEqual(loadPreferences(storage), {
     tileset: 'HitButton_iso',
@@ -258,6 +276,9 @@ test('localStorage preferences default to MSX++UnDeadPeopleEdition and sanitize 
     fixed_camera: true,
     language: 'en',
     volume: 80,
+    sidebar_style: 'compact',
+    keymap: 'crt',
+    show_utility_bar: true,
   });
   assert.equal(resolveInitialLanguage(loadPreferences(storage), 'ko'), 'en');
 
@@ -267,6 +288,9 @@ test('localStorage preferences default to MSX++UnDeadPeopleEdition and sanitize 
     fixed_camera: 'yes',
     language: 'xx',
     volume: 250,
+    sidebar_style: 'bogus',
+    keymap: 'vim',
+    show_utility_bar: 'yes',
   });
   assert.deepEqual(clean, {
     tileset: DEFAULT_TILESET,
@@ -274,6 +298,9 @@ test('localStorage preferences default to MSX++UnDeadPeopleEdition and sanitize 
     fixed_camera: false,
     language: null,
     volume: 100,
+    sidebar_style: DEFAULT_SIDEBAR_STYLE,
+    keymap: DEFAULT_KEYMAP_MODE,
+    show_utility_bar: false,
   });
 });
 
@@ -534,7 +561,7 @@ test('BUG-07 memorySprites preserves dimmed tileset sprites for out-of-FOV cells
     { id: 't_floor', mask: 5 },
     { id: 'f_chair', mask: 0 },
   ]);
-  assert.equal(fills[fills.length - 1].style, 'rgba(12, 18, 22, 0.58)');
+  assert.equal(fills[fills.length - 1].style, 'rgba(0, 0, 0, 0.58)');
   assert.equal(texts.length, 0);
 
   // Action reset clears memory cache (e.g. restart / older save load).
@@ -706,7 +733,7 @@ test('LPB-15 memory glyph fallback renders dimmed sprites without ASCII boxes fo
     { id: 'f_rack', mask: 0 },
     { id: 't_tree_young', mask: 0 },
   ]);
-  assert.equal(fills[fills.length - 1], 'rgba(12, 18, 22, 0.58)');
+  assert.equal(fills[fills.length - 1], 'rgba(0, 0, 0, 0.58)');
   assert.equal(texts.length, 0);
 });
 
@@ -1040,4 +1067,232 @@ test('Phase 4 helpers cover F1/F3, Walk strip, read_only, formatHudNeed, locales
   assert.match(panelsSrc, /el\('div',\s*'screen-line'/);
   assert.match(panelsSrc, /el\('div',\s*`screen-line\$\{/);
   assert.match(panelsSrc, /btn\.className\s*=\s*`screen-row\$\{/);
+});
+
+test('BN Classic keymap, Korean IME physical fallback, numpad, sidebar cycling, and watcher guards', () => {
+  assert.deepEqual(SIDEBAR_STYLES, ['labels', 'compact', 'classic', 'narrow']);
+  assert.equal(normalizeSidebarStyle('compact'), 'compact');
+  assert.equal(normalizeSidebarStyle('bad'), 'labels');
+  assert.equal(cycleSidebarStyle('labels'), 'compact');
+  assert.equal(cycleSidebarStyle('compact'), 'classic');
+  assert.equal(cycleSidebarStyle('classic'), 'narrow');
+  assert.equal(cycleSidebarStyle('narrow'), 'labels');
+
+  assert.deepEqual(KEYMAP_MODES, ['bn', 'crt']);
+  assert.equal(normalizeKeymapMode('crt'), 'crt');
+  assert.equal(normalizeKeymapMode('other'), 'bn');
+
+  assert.equal(BN_COLORS.BLACK, '#000000');
+  assert.equal(BN_COLORS.DGRAY, '#636363');
+  assert.equal(xtermColor(0), BN_COLORS.BLACK);
+  assert.equal(xtermColor(12), BN_COLORS.LBLUE);
+  assert.equal(xtermColor(14), BN_COLORS.LCYAN);
+  assert.equal(xtermColor(15), BN_COLORS.WHITE);
+
+  const idleMap = { map: true, mode: 'move', editing: false, question: null, lesson: null, hud: { pace: { by: 'walking' } } };
+  const drivingMap = { ...idleMap, hud: { pace: { by: 'driving', speed: 2 } } };
+  const bn = { keymap: 'bn' };
+
+  // Local actions & BN bindings on idle map.
+  assert.deepEqual(translateDomKey({ key: '}' }, idleMap, bn), { kind: 'local', action: 'cycle_sidebar_style' });
+  assert.deepEqual(translateDomKey({ key: '?' }, idleMap, bn), { kind: 'local', action: 'toggle_help' });
+  assert.deepEqual(translateDomKey({ key: 'P' }, idleMap, bn), { kind: 'local', action: 'toggle_log' });
+  assert.deepEqual(translateDomKey({ key: 'S' }, idleMap, bn), { kind: 'local', action: 'toggle_slots' });
+  assert.deepEqual(translateDomKey({ key: 'Enter' }, idleMap, bn), { kind: 'local', action: 'toggle_action_menu' });
+  assert.deepEqual(translateDomKey({ key: 'Tab' }, idleMap, bn), { kind: 'local', action: 'noop' });
+  assert.deepEqual(translateDomKey({ key: 'Escape' }, idleMap, bn), { kind: 'local', action: 'open_menu' });
+
+  // Wait / brake / stairs vs exit.
+  assert.deepEqual(translateDomKey({ key: '.' }, idleMap, bn), { kind: 'command', command: { cmd: 'press', key: { char: '.' } } });
+  assert.deepEqual(translateDomKey({ key: '5' }, idleMap, bn), { kind: 'command', command: { cmd: 'press', key: { char: '.' } } });
+  assert.deepEqual(translateDomKey({ key: 'Clear', code: 'Numpad5', location: 3 }, idleMap, bn), {
+    kind: 'command',
+    command: { cmd: 'press', key: { char: '.' } },
+  });
+  assert.deepEqual(translateDomKey({ key: '5' }, drivingMap, bn), { kind: 'command', command: { cmd: 'press', key: { char: '5' } } });
+  assert.deepEqual(translateDomKey({ key: '>' }, idleMap, { keymap: 'bn', onStairsDown: true }), {
+    kind: 'command',
+    command: { cmd: 'press', key: { char: '[' } },
+  });
+  assert.deepEqual(translateDomKey({ key: '>' }, idleMap, { keymap: 'bn', onStairsDown: false }), {
+    kind: 'command',
+    command: { cmd: 'press', key: { char: '>' } },
+  });
+  assert.deepEqual(translateDomKey({ key: '<' }, idleMap, { keymap: 'bn', onStairsUp: true }), {
+    kind: 'command',
+    command: { cmd: 'press', key: { char: ']' } },
+  });
+
+  // NumLock-off Numpad7 must NOT trigger Home / center_camera.
+  assert.deepEqual(translateDomKey({ key: 'Home', code: 'Numpad7', location: 3 }, idleMap, bn), {
+    kind: 'command',
+    command: { cmd: 'press', key: { char: '7' } },
+  });
+
+  // BN -> CRT remaps on idle map.
+  for (const [bnKey, expected] of [
+    ['i', { cmd: 'press', key: { char: ';' } }],
+    ['g', { cmd: 'press', key: { char: ',' } }],
+    ['x', { cmd: 'panel', id: 'look' }],
+    [';', { cmd: 'panel', id: 'look' }],
+    ['e', { cmd: 'panel', id: 'look' }],
+    ['@', { cmd: 'press', key: { char: '%' } }],
+    ['&', { cmd: 'press', key: { char: '+' } }],
+    ['*', { cmd: 'press', key: { char: '|' } }],
+    ['s', { cmd: 'press', key: { char: '|' } }],
+    ['f', { cmd: 'press', key: { char: '*' } }],
+    ['t', { cmd: 'press', key: { char: '*' } }],
+    ['B', { cmd: 'press', key: { char: '@' } }],
+    ['|', { cmd: 'press', key: { char: '~' } }],
+    ['$', { cmd: 'press', key: { char: '~' } }],
+    ['^', { cmd: 'press', key: { char: '$' } }],
+    ['"', { cmd: 'press', key: { char: '!' } }],
+    ['a', { cmd: 'press', key: { char: ';' } }],
+    ['r', { cmd: 'press', key: { char: ';' } }],
+    ['m', { cmd: 'press', key: { char: 'm' } }],
+    ['o', { cmd: 'press', key: { char: 'o' } }],
+    ['c', { cmd: 'press', key: { char: 'c' } }],
+    ['h', { cmd: 'press', key: { char: 'h' } }],
+  ]) {
+    assert.deepEqual(translateDomKey({ key: bnKey }, idleMap, bn), { kind: 'command', command: expected }, bnKey);
+  }
+
+  // Modals keep native keys (no BN idle-map remapping).
+  const invSnap = { map: false, mode: 'inventory', editing: false, question: null, lesson: null };
+  assert.deepEqual(translateDomKey({ key: 'r' }, invSnap, bn), { kind: 'command', command: { cmd: 'press', key: { char: 'r' } } });
+  assert.deepEqual(translateDomKey({ key: 'Escape' }, invSnap, bn), { kind: 'command', command: { cmd: 'press', key: 'esc' } });
+
+  // Korean IME physical code fallback works outside inputs/editing and stays blocked when editing.
+  assert.equal(resolvePhysicalKey({ code: 'KeyH', shiftKey: false }), 'h');
+  assert.equal(resolvePhysicalKey({ code: 'BracketRight', shiftKey: true }), '}');
+  assert.equal(resolvePhysicalKey({ code: 'Slash', shiftKey: true }), '?');
+  assert.deepEqual(
+    translateDomKey({ key: 'Process', code: 'KeyH', isComposing: true }, idleMap, bn),
+    { kind: 'command', command: { cmd: 'press', key: { char: 'h' } } },
+  );
+  assert.deepEqual(
+    translateDomKey({ key: 'Process', code: 'BracketRight', shiftKey: true, isComposing: true }, idleMap, bn),
+    { kind: 'local', action: 'cycle_sidebar_style' },
+  );
+  assert.equal(
+    translateDomKey({ key: 'Process', code: 'KeyH', isComposing: true }, { ...idleMap, editing: true }, bn),
+    null,
+  );
+
+  // Stair detection helper.
+  assert.equal(
+    detectStairUnderPlayer(
+      { player: { at: { x: 2, y: 3 } }, ids: ['t_stairs_down'], cells: [{ seen: 'shown', at: { x: 2, y: 3 }, terrain: { id: 0, glyph: '>' } }] },
+      'down',
+    ),
+    true,
+  );
+  assert.equal(
+    detectStairUnderPlayer(
+      { player: { at: { x: 2, y: 3 } }, ids: ['t_floor'], cells: [{ seen: 'shown', at: { x: 2, y: 3 }, terrain: { id: 0, glyph: '.' } }] },
+      'down',
+    ),
+    false,
+  );
+
+  // Vi-keys & numpad repeat on live map only.
+  const guard = new KeyRepeatGuard();
+  assert.equal(guard.shouldIgnore({ key: 'h', code: 'KeyH', repeat: true }, idleMap), false);
+  assert.equal(guard.shouldIgnore({ key: 'ArrowUp', code: 'Numpad8', repeat: true }, idleMap), false);
+  assert.equal(guard.shouldIgnore({ key: 'h', code: 'KeyH', repeat: true }, invSnap), true);
+
+  // Watcher local read-only shortcuts work on idle map while respecting player modals.
+  assert.equal(resolveWatcherKeyAction({ key: '}' }, idleMap), 'cycle_sidebar_style');
+  assert.equal(resolveWatcherKeyAction({ key: '?' }, idleMap), 'toggle_help');
+  assert.equal(resolveWatcherKeyAction({ key: 'P' }, idleMap), 'toggle_log');
+  assert.equal(resolveWatcherKeyAction({ key: 'Escape' }, idleMap), 'escape');
+  assert.equal(resolveWatcherKeyAction({ key: 'Escape' }, { ...idleMap, question: { title: 'Quit?' } }), null);
+});
+
+test('MapRenderer renders pure black void, floor-reset camera, focus reticle, aim sightline, and real HP bar', () => {
+  const fills = [];
+  const fakeCtx = {
+    setTransform() {},
+    fillRect(x, y, w, h) {
+      fills.push({ style: this.fillStyle, x, y, w, h });
+    },
+    strokeRect() {},
+    beginPath() {},
+    moveTo() {},
+    lineTo() {},
+    closePath() {},
+    fill() {
+      fills.push({ style: this.fillStyle });
+    },
+    stroke() {},
+    fillText() {},
+    imageSmoothingEnabled: true,
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    font: '',
+    textAlign: '',
+    textBaseline: '',
+  };
+  const fakeCanvas = {
+    width: 400,
+    height: 300,
+    getContext: () => fakeCtx,
+    getBoundingClientRect: () => ({ width: 400, height: 300, left: 0, top: 0 }),
+  };
+  const renderer = new MapRenderer(/** @type {any} */ (fakeCanvas));
+  const origWindow = globalThis.window;
+  globalThis.window = /** @type {any} */ ({ devicePixelRatio: 1 });
+  try {
+    assert.deepEqual(bresenhamLine({ x: 0, y: 0 }, { x: 3, y: 0 }), [
+      { x: 0, y: 0 },
+      { x: 1, y: 0 },
+      { x: 2, y: 0 },
+      { x: 3, y: 0 },
+    ]);
+
+    const snap = {
+      action: 1,
+      map: true,
+      mode: 'aim',
+      aim: { blocked: true },
+      nearby: [{ kind: 'monster', attitude: 'friendly', dx: 2, dy: 0, hp: 5, max_hp: 10 }],
+      scene: {
+        zone: 'shelter',
+        floor: 0,
+        width: 10,
+        height: 10,
+        ids: ['t_floor', 'mon_dog'],
+        cells: [{ seen: 'shown', at: { x: 5, y: 5 }, terrain: { id: 0, glyph: '.' } }],
+        bodies: [],
+        npcs: [],
+        monsters: [{ at: { x: 7, y: 5 }, id: 1, glyph: 'd', burning: false }],
+        player: { at: { x: 5, y: 5 }, female: false, worn: [], wielded: null },
+        focus: { x: 8, y: 5 },
+        marks: [],
+        guided: 0,
+      },
+    };
+    renderer.pan = [24, -12];
+    renderer.render(snap, { zoomIndex: 4, fixedCamera: false, nowMs: 100 });
+    assert.equal(fills[0].style, '#000000');
+    assert.equal(fills.some((f) => f.style === '#0f161a'), false, 'checkerboard void must be gone');
+    assert.equal(fills.some((f) => f.style === BN_COLORS.RED), true, 'blocked aim sightline uses red');
+    assert.equal(fills.some((f) => f.style === BN_COLORS.YELLOW), true, 'half-HP bar uses yellow');
+
+    // Floor change resets camera pan cleanly.
+    renderer.pan = [32, 16];
+    renderer.render(
+      { ...snap, scene: { ...snap.scene, floor: -1 } },
+      { zoomIndex: 4, fixedCamera: false, nowMs: 200 },
+    );
+    assert.deepEqual(renderer.pan, [0, 0]);
+    assert.equal(renderer.floor, -1);
+  } finally {
+    if (origWindow === undefined) {
+      delete globalThis.window;
+    } else {
+      globalThis.window = origWindow;
+    }
+  }
 });

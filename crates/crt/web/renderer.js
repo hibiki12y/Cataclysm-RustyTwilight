@@ -11,26 +11,28 @@
  */
 
 import { variant, vehicleRotation } from './atlas.js';
-import { packTileKey, ZOOMS } from './protocol.js';
+import { BN_COLORS, packTileKey, ZOOMS } from './protocol.js';
 
 export const MAX_VISIBLE_SPAN = 256;
 export const MAX_MEMORY_ZONES = 24;
 export const MAX_ZONE_MEMORY_CELLS = 32768;
 
 const PALETTE = Object.freeze({
-  bg: '#0c1216',
-  unseenOdd: '#0f161a',
+  bg: BN_COLORS.BLACK,
   openAirBg: '#0d1926',
-  openAirEdge: 'rgba(111, 218, 201, 0.12)',
-  memoryFill: '#202a30',
-  memoryFog: 'rgba(12, 18, 22, 0.58)',
-  memoryGlyph: '#70858f',
-  fallbackGround: '#394343',
-  white: '#e7ede8',
-  amber: '#ffb969',
-  aqua: '#6fdac9',
-  red: '#fc7665',
-  muted: '#99aeb7',
+  openAirEdge: 'rgba(0, 240, 255, 0.14)',
+  memoryFill: '#0e0e0e',
+  memoryFog: 'rgba(0, 0, 0, 0.58)',
+  memoryGlyph: BN_COLORS.DGRAY,
+  fallbackGround: '#242424',
+  white: BN_COLORS.WHITE,
+  amber: BN_COLORS.YELLOW,
+  aqua: BN_COLORS.LCYAN,
+  red: BN_COLORS.RED,
+  green: BN_COLORS.LGREEN,
+  blue: BN_COLORS.LBLUE,
+  magenta: BN_COLORS.LMAGENTA,
+  muted: BN_COLORS.GRAY,
 });
 
 /**
@@ -111,15 +113,60 @@ export function asciiColorForTerrain(id, glyph) {
 }
 
 /**
+ * Integer Bresenham line between tile coordinates (inclusive), bounded to
+ * avoid pathological inputs. Used for ranged aim sightlines.
+ * @param {{ x: number, y: number }} from
+ * @param {{ x: number, y: number }} to
+ * @param {number} [maxSteps=256]
+ * @returns {Array<{ x: number, y: number }>}
+ */
+export function bresenhamLine(from, to, maxSteps = 256) {
+  if (
+    !from ||
+    !to ||
+    !Number.isFinite(from.x) ||
+    !Number.isFinite(from.y) ||
+    !Number.isFinite(to.x) ||
+    !Number.isFinite(to.y)
+  ) {
+    return [];
+  }
+  let x0 = Math.trunc(from.x);
+  let y0 = Math.trunc(from.y);
+  const x1 = Math.trunc(to.x);
+  const y1 = Math.trunc(to.y);
+  const dx = Math.abs(x1 - x0);
+  const dy = -Math.abs(y1 - y0);
+  const sx = x0 < x1 ? 1 : -1;
+  const sy = y0 < y1 ? 1 : -1;
+  let err = dx + dy;
+  const pts = [];
+  for (let i = 0; i < maxSteps; i += 1) {
+    pts.push({ x: x0, y: y0 });
+    if (x0 === x1 && y0 === y1) break;
+    const e2 = 2 * err;
+    if (e2 >= dy) {
+      err += dy;
+      x0 += sx;
+    }
+    if (e2 <= dx) {
+      err += dx;
+      y0 += sy;
+    }
+  }
+  return pts;
+}
+
+/**
  * @param {string} color
  * @returns {string}
  */
 function asciiCssColor(color) {
   switch (color) {
     case 'GREEN':
-      return '#5fd787';
+      return PALETTE.green;
     case 'BLUE':
-      return '#5fa8ff';
+      return PALETTE.blue;
     case 'YELLOW':
       return PALETTE.amber;
     case 'CYAN':
@@ -127,7 +174,7 @@ function asciiCssColor(color) {
     case 'RED':
       return PALETTE.red;
     case 'MAGENTA':
-      return '#d787ff';
+      return PALETTE.magenta;
     default:
       return PALETTE.white;
   }
@@ -671,6 +718,7 @@ export class MapRenderer {
 
     // Camera state owned by the front end.
     this.zone = '';
+    this.floor = 0;
     /** @type {{ x: number, y: number } | null} */
     this.anchor = null;
     /** @type {[number, number]} */
@@ -832,8 +880,10 @@ export class MapRenderer {
     if (!target || typeof target.x !== 'number' || typeof target.y !== 'number') {
       return;
     }
-    if (this.zone !== scene.zone) {
+    const nextFloor = Number.isInteger(scene.floor) ? scene.floor : 0;
+    if (this.zone !== scene.zone || this.floor !== nextFloor) {
       this.zone = scene.zone;
+      this.floor = nextFloor;
       this.pan = [0, 0];
       this.anchor = { ...target };
       this.lastFocus = { ...target };
@@ -995,16 +1045,17 @@ export class MapRenderer {
    * Corner brackets matching graphics/terrain.rs brackets().
    * @param {{ x: number, y: number, w: number, h: number }} r
    * @param {string} color
+   * @param {number} [thickness]
    */
-  drawBrackets(r, color) {
+  drawBrackets(r, color, thickness) {
+    const t = thickness ?? (r.w <= 24 ? 1 : 2);
     if (this.atlas?.projection === 'isometric') {
-      this.strokeOutline(r, color, 2);
+      this.strokeOutline(r, color, t);
       return;
     }
     const ctx = this.ctx;
     ctx.fillStyle = color;
-    const len = Math.max(5, Math.floor(r.w / 4));
-    const t = 2;
+    const len = Math.max(4, Math.floor(r.w / 4));
     // Top-left
     ctx.fillRect(r.x, r.y, len, t);
     ctx.fillRect(r.x, r.y, t, len);
@@ -1182,9 +1233,6 @@ export class MapRenderer {
    */
   drawGround(scene, cell, pos, dst, memEntry = null, hasBelow = false, cellMap = null) {
     if (!cell) {
-      if (((pos.x ^ pos.y) & 1) === 1) {
-        this.fillGround(dst, PALETTE.unseenOdd);
-      }
       return;
     }
     if (cell.seen === 'memory') {
@@ -1319,8 +1367,10 @@ export class MapRenderer {
     }
     this.ctx.fillStyle = color;
     const level = Math.min(3, Math.max(0, field.level ?? 0));
+    const pip = Math.max(2, Math.floor(dst.w / 14));
+    const step = pip + Math.max(1, Math.floor(pip / 2));
     for (let i = 0; i < level; i += 1) {
-      this.ctx.fillRect(dst.x + 2 + i * 5, dst.y + 2, 3, 3);
+      this.ctx.fillRect(dst.x + 2 + i * step, dst.y + 2, pip, pip);
     }
   }
 
@@ -1343,17 +1393,21 @@ export class MapRenderer {
         this.drawCenteredText(dst, '*', PALETTE.aqua, 0.65);
       }
       const ctx = this.ctx;
-      const barW = contents.more_items ? 9 : 5;
+      const barH = dst.w <= 24 ? 2 : 3;
+      const barW = contents.more_items ? Math.max(6, Math.round(dst.w * 0.2)) : Math.max(3, Math.round(dst.w * 0.11));
       ctx.fillStyle = PALETTE.aqua;
-      ctx.fillRect(dst.x + dst.w - 11, dst.y + dst.h - 6, barW, 3);
+      ctx.fillRect(dst.x + dst.w - barW - 2, dst.y + dst.h - barH - 2, barW, barH);
       if (contents.more_items) {
-        const bx = dst.x + dst.w - 10;
-        const by = dst.y + 2;
-        ctx.fillStyle = 'rgba(12, 18, 22, 0.85)';
-        ctx.fillRect(bx - 1, by - 1, 10, 10);
+        const size = Math.max(6, Math.min(10, Math.round(dst.w * 0.22)));
+        const bx = dst.x + dst.w - size - 1;
+        const by = dst.y + 1;
+        const arm = Math.max(1, Math.floor(size / 4));
+        const pad = Math.max(1, Math.floor((size - arm) / 2));
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.85)';
+        ctx.fillRect(bx, by, size, size);
         ctx.fillStyle = PALETTE.aqua;
-        ctx.fillRect(bx + 3, by + 1, 2, 6);
-        ctx.fillRect(bx + 1, by + 3, 6, 2);
+        ctx.fillRect(bx + pad, by + 1, arm, size - 2);
+        ctx.fillRect(bx + 1, by + pad, size - 2, arm);
       }
     }
     if (contents.trap) {
@@ -1481,7 +1535,7 @@ export class MapRenderer {
   drawBody(scene, body, dst) {
     const id = `corpse_${this.idName(scene, body.id)}`;
     if (this.atlas?.name === 'ASCIITileset') {
-      this.drawSymbol('%', dst, '#d787ff', 'MAGENTA', true);
+      this.drawSymbol('%', dst, PALETTE.magenta, 'MAGENTA', true);
     } else if (
       !this.atlas ||
       (!this.atlas.draw(this.ctx, id, dst, 0, 0) &&
@@ -1500,16 +1554,16 @@ export class MapRenderer {
    * @param {{ x: number, y: number, w: number, h: number }} dst
    */
   drawNpc(npc, dst) {
-    const color = npc.hostile ? PALETTE.red : PALETTE.aqua;
+    const color = npc.hostile ? PALETTE.red : PALETTE.green;
     if (this.atlas?.name === 'ASCIITileset') {
-      this.drawSymbol('@', dst, color, npc.hostile ? 'RED' : 'CYAN', true);
+      this.drawSymbol('@', dst, color, npc.hostile ? 'RED' : 'GREEN', true);
     } else if (!this.atlas || !this.atlas.draw(this.ctx, 'npc_male', dst, npc.seed, 0)) {
       this.drawCenteredText(dst, '@', color, 0.65);
     } else {
       this.drawUnderlayers('male', dst, npc.seed);
     }
     if (npc.hostile) {
-      this.fillGround(dst, 'rgba(252, 118, 101, 0.2)');
+      this.fillGround(dst, 'rgba(255, 0, 0, 0.2)');
     }
     this.drawBrackets(dst, color);
   }
@@ -1519,20 +1573,47 @@ export class MapRenderer {
    * @param {{ x: number, y: number }} pos
    * @param {any} monster
    * @param {{ x: number, y: number, w: number, h: number }} dst
+   * @param {{ attitude?: string, hp?: number, max_hp?: number } | null} [nearbyInfo=null]
    */
-  drawMonster(scene, pos, monster, dst) {
+  drawMonster(scene, pos, monster, dst, nearbyInfo = null) {
     const id = this.idName(scene, monster.id);
+    const attitude = nearbyInfo?.attitude ?? 'hostile';
+    const attColor =
+      attitude === 'friendly'
+        ? PALETTE.green
+        : attitude === 'neutral'
+          ? PALETTE.amber
+          : PALETTE.red;
+    const asciiAtt =
+      attitude === 'friendly' ? 'GREEN' : attitude === 'neutral' ? 'YELLOW' : 'RED';
     if (this.atlas?.name === 'ASCIITileset') {
-      this.drawSymbol(monster.glyph || 'Z', dst, PALETTE.red, 'RED', true);
-    } else if (!this.atlas || !this.atlas.draw(this.ctx, id, dst, 0, 0)) {
-      this.drawCenteredText(dst, monster.glyph || 'Z', PALETTE.red, 0.65);
+      this.drawSymbol(monster.glyph || 'Z', dst, attColor, asciiAtt, true);
+    } else if (!this.atlas || !this.atlas.draw(this.ctx, id, dst, variant(pos), 0)) {
+      this.drawCenteredText(dst, monster.glyph || 'Z', attColor, 0.65);
     }
-    const barX = Math.round(dst.x + dst.w / 2 - 7);
-    const barY = dst.y + dst.h - 4;
-    this.ctx.fillStyle = 'rgba(12, 18, 22, 0.85)';
-    this.ctx.fillRect(barX, barY, 14, 4);
-    this.ctx.fillStyle = PALETTE.red;
-    this.ctx.fillRect(barX + 1, barY + 1, 12, 2);
+    const barW = Math.max(8, Math.min(dst.w - 4, Math.round(dst.w * 0.58)));
+    const barH = dst.w <= 24 ? 3 : 4;
+    const innerW = Math.max(2, barW - 2);
+    const barX = Math.round(dst.x + (dst.w - barW) / 2);
+    const barY = dst.y + dst.h - barH - 1;
+    const hasHp =
+      nearbyInfo &&
+      Number.isFinite(nearbyInfo.hp) &&
+      Number.isFinite(nearbyInfo.max_hp) &&
+      nearbyInfo.max_hp > 0;
+    const ratio = hasHp ? Math.max(0, Math.min(1, nearbyInfo.hp / nearbyInfo.max_hp)) : 1;
+    const fillW = Math.max(1, Math.round(innerW * ratio));
+    const hpColor = hasHp
+      ? ratio > 0.6
+        ? PALETTE.green
+        : ratio > 0.3
+          ? PALETTE.amber
+          : PALETTE.red
+      : attColor;
+    this.ctx.fillStyle = 'rgba(0, 0, 0, 0.88)';
+    this.ctx.fillRect(barX, barY, barW, barH);
+    this.ctx.fillStyle = hpColor;
+    this.ctx.fillRect(barX + 1, barY + 1, fillW, Math.max(1, barH - 2));
     if (monster.burning) {
       this.drawFlame(pos, dst);
     }
@@ -1547,9 +1628,13 @@ export class MapRenderer {
    */
   drawBelow(scene, below, dst) {
     const pos = below.at;
-    for (const sprite of [below.terrain, below.furniture]) {
+    for (const [idx, sprite] of [below.terrain, below.furniture].entries()) {
       if (!sprite) continue;
-      if (!this.drawSpriteObj(scene, sprite, dst, pos)) {
+      if (this.atlas?.name === 'ASCIITileset') {
+        const name = this.idName(scene, sprite.id);
+        const col = idx === 1 ? 'YELLOW' : asciiColorForTerrain(name, sprite.glyph);
+        this.drawSymbol(sprite.glyph, dst, asciiCssColor(col), col, idx === 1);
+      } else if (!this.drawSpriteObj(scene, sprite, dst, pos, idx === 0 ? TERRAIN_LOOKS_LIKE : null)) {
         this.drawSymbol(sprite.glyph, dst, PALETTE.white);
       }
     }
@@ -1671,6 +1756,22 @@ export class MapRenderer {
       belowMap,
     );
 
+    // Index visible nearby metadata (HP fraction & attitude) by tile coordinate.
+    /** @type {Map<number, any> | null} */
+    let nearbyMap = null;
+    if (Array.isArray(snapshot.nearby) && snapshot.nearby.length > 0) {
+      nearbyMap = new Map();
+      for (const entry of snapshot.nearby) {
+        if (!entry || entry.kind !== 'monster' || !Number.isFinite(entry.dx) || !Number.isFinite(entry.dy)) {
+          continue;
+        }
+        const key = packTileKey(scene.player.at.x + Math.trunc(entry.dx), scene.player.at.y + Math.trunc(entry.dy));
+        if (key !== null && !nearbyMap.has(key)) {
+          nearbyMap.set(key, entry);
+        }
+      }
+    }
+
     for (const item of layers) {
       const { pos, dst, kind, data } = item;
       switch (kind) {
@@ -1708,16 +1809,45 @@ export class MapRenderer {
         case 'npc':
           this.drawNpc(data, dst);
           break;
-        case 'monster':
-          this.drawMonster(scene, pos, data, dst);
+        case 'monster': {
+          const key = packTileKey(pos.x, pos.y);
+          this.drawMonster(scene, pos, data, dst, key !== null && nearbyMap ? (nearbyMap.get(key) ?? null) : null);
           break;
+        }
         case 'player':
           this.drawAvatar(scene, data, dst);
           break;
       }
     }
 
-    this.drawBrackets(playerDst, PALETTE.amber);
+    const hasDistinctFocus = Boolean(
+      scene.focus &&
+        typeof scene.focus.x === 'number' &&
+        typeof scene.focus.y === 'number' &&
+        (scene.focus.x !== scene.player.at.x || scene.focus.y !== scene.player.at.y),
+    );
+    this.drawBrackets(playerDst, hasDistinctFocus ? PALETTE.muted : PALETTE.amber);
+
+    // Draw Bresenham aim sightline from player to target focus when aiming.
+    if (hasDistinctFocus && (snapshot.mode === 'aim' || snapshot.aim)) {
+      const blocked = snapshot.aim?.blocked === true;
+      const lineColor = blocked ? PALETTE.red : PALETTE.amber;
+      const line = bresenhamLine(scene.player.at, scene.focus);
+      const dotSize = zoom <= 24 ? 3 : 4;
+      const halfDot = Math.floor(dotSize / 2);
+      ctx.fillStyle = lineColor;
+      for (let i = 1; i < line.length - 1; i += 1) {
+        const pr = view.square(line[i]);
+        if (pr.x < rect.w && pr.x + pr.w > 0 && pr.y < rect.h && pr.y + pr.h > 0) {
+          ctx.fillRect(
+            Math.round(pr.x + pr.w / 2 - halfDot),
+            Math.round(pr.y + pr.h / 2 - halfDot),
+            dotSize,
+            dotSize,
+          );
+        }
+      }
+    }
 
     // Status.route preview hides the first `guided` suggested-route marks.
     const route = snapshot.status?.route;
@@ -1736,7 +1866,7 @@ export class MapRenderer {
           ctx.lineTo(cx, cy + 6);
           ctx.lineTo(cx - 6, cy);
           ctx.closePath();
-          ctx.fillStyle = 'rgba(12, 18, 22, 0.72)';
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
           ctx.fill();
           ctx.strokeStyle = PALETTE.aqua;
           ctx.lineWidth = 2;
@@ -1749,6 +1879,16 @@ export class MapRenderer {
     }
 
     this.drawMarks(view, marks);
+
+    if (hasDistinctFocus) {
+      const focusRect = view.square(scene.focus);
+      const reticleColor = snapshot.aim?.blocked
+        ? PALETTE.red
+        : snapshot.mode === 'aim'
+          ? PALETTE.amber
+          : PALETTE.aqua;
+      this.drawBrackets(focusRect, reticleColor);
+    }
 
     if (
       this.hovered &&
