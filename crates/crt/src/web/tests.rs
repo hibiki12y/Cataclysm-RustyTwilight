@@ -3012,3 +3012,171 @@ fn disconnect_flush_on_slot2_preserves_slot1() {
         assert_eq!(fs::read(&auto_path).unwrap(), slot2_after);
     });
 }
+
+/// Checks that additive BN HUD fields (`limbs`, `stats`, `morale`, `focus`,
+/// `pain`, `needs_status`, `env`, `place`, `overmap_mini`, `nearby`, `messages`)
+/// populate cleanly in both KO and EN while honoring `shows_exact_time`,
+/// `shows_temperature`, `is_deaf`, and visibility (`can_see_monster`) gating.
+#[test]
+fn snapshot_exposes_additive_bn_hud_fields_and_respects_privacy() {
+    use crate::{
+        client::status::Status,
+        view::{snapshot::Snapshot, Language},
+    };
+    let (_, _, mut game) = new_campaign();
+    let en = Snapshot::new(&game, Status::default(), Language::En);
+    let ko = Snapshot::new(&game, Status::default(), Language::Ko);
+    let en_json = serde_json::to_value(&en).unwrap();
+    let ko_json = serde_json::to_value(&ko).unwrap();
+
+    if game.mission.world.injuries().is_some() {
+        let limb_ids: Vec<&str> = en.hud.limbs.iter().map(|l| l.id).collect();
+        assert_eq!(limb_ids, ["torso", "head", "arm_l", "arm_r", "leg_l", "leg_r"]);
+        assert_eq!(ko.hud.limbs.len(), 6);
+    }
+    assert!(en.hud.stats.is_some());
+    assert!(en.hud.morale.is_some());
+    assert!(en.hud.focus.is_some());
+    assert!(en.hud.effective_focus.is_some());
+    assert!(en.hud.pain.is_some());
+    assert!(en.hud.move_cost.is_some());
+    assert!(en.hud.place.is_some());
+
+    let en_needs = en.hud.needs_status.as_ref().expect("needs_status present");
+    let ko_needs = ko.hud.needs_status.as_ref().expect("needs_status present");
+    assert!(!en_needs.hunger_label.is_empty());
+    assert_ne!(en_needs.hunger_label, ko_needs.hunger_label);
+
+    let env = en.hud.env.as_ref().expect("env present");
+    assert_eq!(env.has_watch, en.hud.clock.is_some());
+    if !game.mission.world.shows_temperature() {
+        assert_eq!(env.temp_c, None);
+    }
+    assert!(en_json["hud"]["env"].get("hour").is_none());
+    assert!(en_json["hud"]["env"].get("minute").is_none());
+    assert!(en_json["hud"]["env"].get("second").is_none());
+    assert!(ko_json["hud"]["place"]["label"].is_string());
+
+    let mini = en.overmap_mini.as_ref().expect("overmap_mini present");
+    assert_eq!(mini.width, 5);
+    assert_eq!(mini.height, 5);
+    assert_eq!(mini.tiles.len(), 25);
+    assert_eq!(mini.tiles.iter().filter(|t| t.here).count(), 1);
+
+    // Spawn one unseen monster behind smoke and ensure it stays out of `nearby`.
+    let player_at = game.mission.world.player();
+    let hidden_at = Point {
+        x: player_at.x.saturating_add(2),
+        y: player_at.y,
+    };
+    for offset in [(-1i32, -1i32), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)] {
+        let at = Point {
+            x: (i32::from(player_at.x) + offset.0) as u16,
+            y: (i32::from(player_at.y) + offset.1) as u16,
+        };
+        if game.mission.world.map().at(at).is_some() {
+            let _ = game
+                .mission
+                .world
+                .add_field(at, crt_core::FieldKind::Smoke, 3);
+        }
+    }
+    game.mission
+        .world
+        .spawn_monster(hidden_at, "mon_zombie")
+        .unwrap();
+    assert!(!game.mission.world.can_see(hidden_at));
+
+    // Deafening suppresses `hud.sound` and sets `hud.deaf = Some(true)`.
+    game.mission.world.deafen(600).unwrap();
+    let muted = Snapshot::new(&game, Status::default(), Language::En);
+    assert!(
+        !muted.nearby.iter().any(|e| e.dx == 2 && e.dy == 0),
+        "hidden monster leaked into nearby: {:?}",
+        muted.nearby
+    );
+    assert_eq!(muted.hud.sound, None);
+    assert_eq!(muted.hud.deaf, Some(true));
+}
+
+/// Checks that `SceneEncoder::encode_for_role(..., true)` scrubs seed tokens
+/// from `hud.seed`, `messages[].text`, and `overmap_mini.tiles[].label` while
+/// leaving the player's own encoding intact.
+#[test]
+fn wire_snapshot_redacts_seed_in_messages_and_overmap_mini() {
+    use crate::{
+        client::status::Status,
+        view::{
+            marks::Tone,
+            snapshot::{LogEntry, OvermapMini, OvermapTile, Snapshot},
+            Language,
+        },
+    };
+    let (_, _, game) = new_campaign();
+    let mut snap = Snapshot::new(&game, Status::default(), Language::En);
+    let seed = snap.hud.seed.expect("campaign has seed");
+    let en_tok = format!("Seed {seed}");
+    let ko_tok = format!("시드 {seed}");
+    snap.messages.push(LogEntry {
+        id: 1,
+        count: 1,
+        tone: Tone::Warn,
+        text: format!("Note {en_tok} and {ko_tok}"),
+    });
+    snap.overmap_mini = Some(OvermapMini {
+        kind: "campaign",
+        width: 1,
+        height: 1,
+        tiles: vec![OvermapTile {
+            x: 0,
+            y: 0,
+            glyph: '@',
+            tone: Tone::Warn,
+            label: Some(format!("Camp {en_tok}")),
+            here: true,
+            target: false,
+            mapped: true,
+        }],
+    });
+
+    let mut player_enc = super::delta::SceneEncoder::new();
+    let player_json = serde_json::to_value(player_enc.encode_for_role(&snap, false)).unwrap();
+    assert_eq!(player_json["hud"]["seed"], seed);
+    assert!(player_json["messages"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains(&en_tok));
+
+    let mut watch_enc = super::delta::SceneEncoder::new();
+    let watch_json = serde_json::to_value(watch_enc.encode_for_role(&snap, true)).unwrap();
+    assert!(watch_json["hud"].get("seed").is_none());
+    let serialized = watch_json.to_string();
+    assert!(!serialized.contains(&en_tok), "leaked EN seed in {serialized}");
+    assert!(!serialized.contains(&ko_tok), "leaked KO seed in {serialized}");
+}
+
+/// Checks that `Snapshot.messages` emits at most the latest 40 history entries
+/// in oldest-first order (ascending `id`), keeping incremental WS frames bounded.
+#[test]
+fn snapshot_messages_are_oldest_first_and_capped_at_40() {
+    use crate::{
+        client::status::Status,
+        messages::{Message, Told},
+        view::{marks::Tone, snapshot::Snapshot, Language},
+    };
+    let (_, _, mut game) = new_campaign();
+    for i in 1..=45u32 {
+        game.history.expect(Told::Result);
+        game.tell(Message::new(
+            Tone::Plain,
+            &format!("메시지 {i}"),
+            &format!("msg-{i}"),
+        ));
+        game.remember();
+    }
+    let snap = Snapshot::new(&game, Status::default(), Language::En);
+    assert_eq!(snap.messages.len(), 40);
+    assert_eq!(snap.messages.first().unwrap().text, "msg-6");
+    assert_eq!(snap.messages.last().unwrap().text, "msg-45");
+    assert!(snap.messages.windows(2).all(|w| w[0].id < w[1].id));
+}

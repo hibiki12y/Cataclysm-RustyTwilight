@@ -22,7 +22,7 @@ use crate::{
             Sprite, Trap, VehicleTile,
         },
         screen::Screen,
-        snapshot::{ActionItem, Hud, Snapshot},
+        snapshot::{ActionItem, Hud, LogEntry, OvermapMini, Snapshot},
         tutorial, Language,
     },
 };
@@ -241,58 +241,138 @@ fn line_has_seed(line: &[crate::view::screen::Span], tokens: &[String]) -> bool 
         .any(|span| tokens.iter().any(|tok| span.text.contains(tok.as_str())))
 }
 
-fn scrub_line(line: &mut [crate::view::screen::Span], padded: &[String], bare: &[String]) {
-    for span in line {
-        for pat in padded {
-            if span.text.contains(pat.as_str()) {
-                span.text = span.text.replace(pat.as_str(), "");
-            }
+fn scrub_str(text: &mut String, padded: &[String], bare: &[String]) {
+    for pat in padded {
+        if text.contains(pat.as_str()) {
+            *text = text.replace(pat.as_str(), "");
         }
-        for pat in bare {
-            if span.text.contains(pat.as_str()) {
-                span.text = span.text.replace(pat.as_str(), "");
-            }
+    }
+    for pat in bare {
+        if text.contains(pat.as_str()) {
+            *text = text.replace(pat.as_str(), "");
         }
     }
 }
 
-fn redact_screen(screen: &Screen, seed: u64, language: Language) -> WireScreen<'_> {
+fn scrub_line(line: &mut [crate::view::screen::Span], padded: &[String], bare: &[String]) {
+    for span in line {
+        scrub_str(&mut span.text, padded, bare);
+    }
+}
+
+fn seed_patterns(seed: u64, language: Language) -> (Vec<String>, Vec<String>) {
     let localized = language.text("시드", "Seed");
     let labels = [localized, "Seed", "시드"];
     let bare: Vec<String> = labels
         .iter()
         .map(|label| format!("{label} {seed}"))
         .collect();
-    let has_any = line_has_seed(&screen.title, &bare)
-        || screen
-            .objective
-            .as_deref()
-            .is_some_and(|l| line_has_seed(l, &bare))
-        || screen
-            .notice
-            .as_deref()
-            .is_some_and(|l| line_has_seed(l, &bare))
-        || screen
-            .body
-            .iter()
-            .any(|row| line_has_seed(&row.line, &bare));
-    if !has_any {
-        return WireScreen::Borrowed(screen);
-    }
     let padded: Vec<String> = labels
         .iter()
         .map(|label| format!("   {label} {seed}"))
         .collect();
+    (padded, bare)
+}
+
+fn text_has_seed(text: &str, bare: &[String]) -> bool {
+    bare.iter().any(|tok| text.contains(tok.as_str()))
+}
+
+enum WireOvermap<'a> {
+    Borrowed(&'a Option<OvermapMini>),
+    Redacted(Option<OvermapMini>),
+}
+
+impl Serialize for WireOvermap<'_> {
+    fn serialize<S: ser::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Borrowed(mini) => mini.serialize(serializer),
+            Self::Redacted(mini) => mini.serialize(serializer),
+        }
+    }
+}
+
+enum WireMessages<'a> {
+    Borrowed(&'a [LogEntry]),
+    Redacted(Vec<LogEntry>),
+}
+
+impl Serialize for WireMessages<'_> {
+    fn serialize<S: ser::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Borrowed(msgs) => msgs.serialize(serializer),
+            Self::Redacted(msgs) => msgs.serialize(serializer),
+        }
+    }
+}
+
+fn redact_overmap<'a>(
+    mini: &'a Option<OvermapMini>,
+    padded: &[String],
+    bare: &[String],
+) -> WireOvermap<'a> {
+    let has_any = mini.as_ref().is_some_and(|m| {
+        m.tiles
+            .iter()
+            .any(|t| t.label.as_deref().is_some_and(|l| text_has_seed(l, bare)))
+    });
+    if !has_any {
+        return WireOvermap::Borrowed(mini);
+    }
+    let mut redacted = mini.clone();
+    if let Some(m) = &mut redacted {
+        for tile in &mut m.tiles {
+            if let Some(label) = &mut tile.label {
+                scrub_str(label, padded, bare);
+            }
+        }
+    }
+    WireOvermap::Redacted(redacted)
+}
+
+fn redact_messages<'a>(
+    messages: &'a [LogEntry],
+    padded: &[String],
+    bare: &[String],
+) -> WireMessages<'a> {
+    if !messages.iter().any(|m| text_has_seed(&m.text, bare)) {
+        return WireMessages::Borrowed(messages);
+    }
+    let mut redacted = messages.to_vec();
+    for entry in &mut redacted {
+        scrub_str(&mut entry.text, padded, bare);
+    }
+    WireMessages::Redacted(redacted)
+}
+
+fn redact_screen<'a>(
+    screen: &'a Screen,
+    padded: &[String],
+    bare: &[String],
+) -> WireScreen<'a> {
+    let has_any = line_has_seed(&screen.title, bare)
+        || screen
+            .objective
+            .as_deref()
+            .is_some_and(|l| line_has_seed(l, bare))
+        || screen
+            .notice
+            .as_deref()
+            .is_some_and(|l| line_has_seed(l, bare))
+        || screen.body.iter().any(|row| line_has_seed(&row.line, bare));
+    if !has_any {
+        return WireScreen::Borrowed(screen);
+    }
     let mut redacted = screen.clone();
-    scrub_line(&mut redacted.title, &padded, &bare);
+    scrub_line(&mut redacted.title, padded, bare);
     if let Some(obj) = &mut redacted.objective {
-        scrub_line(obj, &padded, &bare);
+        scrub_line(obj, padded, bare);
     }
     if let Some(notice) = &mut redacted.notice {
-        scrub_line(notice, &padded, &bare);
+        scrub_line(notice, padded, bare);
     }
     for row in &mut redacted.body {
-        scrub_line(&mut row.line, &padded, &bare);
+        scrub_line(&mut row.line, padded, bare);
     }
     WireScreen::Redacted(Box::new(redacted))
 }
@@ -339,7 +419,27 @@ pub(super) struct WireSnapshot<'a> {
     guide: &'a Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     visuals: bool,
+    #[serde(skip_serializing_if = "overmap_is_none")]
+    overmap_mini: WireOvermap<'a>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    nearby: &'a Vec<crate::view::snapshot::NearbyEntity>,
+    #[serde(skip_serializing_if = "messages_is_empty")]
+    messages: WireMessages<'a>,
     heard: &'a Heard,
+}
+
+fn overmap_is_none(mini: &WireOvermap<'_>) -> bool {
+    match mini {
+        WireOvermap::Borrowed(opt) => opt.is_none(),
+        WireOvermap::Redacted(opt) => opt.is_none(),
+    }
+}
+
+fn messages_is_empty(msgs: &WireMessages<'_>) -> bool {
+    match msgs {
+        WireMessages::Borrowed(slice) => slice.is_empty(),
+        WireMessages::Redacted(vec) => vec.is_empty(),
+    }
 }
 
 impl<'a> WireSnapshot<'a> {
@@ -370,21 +470,37 @@ impl<'a> WireSnapshot<'a> {
             aim,
             guide,
             visuals,
+            overmap_mini,
+            nearby,
+            messages,
             heard,
         } = snapshot;
-        let (wire_hud, wire_screen) = if redact_seed {
+        let (wire_hud, wire_screen, wire_overmap, wire_messages) = if redact_seed {
             if let Some(seed) = hud.seed {
                 let mut clean_hud = hud.clone();
                 clean_hud.seed = None;
+                let (padded, bare) = seed_patterns(seed, *language);
                 (
                     WireHud::Redacted(Box::new(clean_hud)),
-                    redact_screen(screen, seed, *language),
+                    redact_screen(screen, &padded, &bare),
+                    redact_overmap(overmap_mini, &padded, &bare),
+                    redact_messages(messages, &padded, &bare),
                 )
             } else {
-                (WireHud::Borrowed(hud), WireScreen::Borrowed(screen))
+                (
+                    WireHud::Borrowed(hud),
+                    WireScreen::Borrowed(screen),
+                    WireOvermap::Borrowed(overmap_mini),
+                    WireMessages::Borrowed(messages),
+                )
             }
         } else {
-            (WireHud::Borrowed(hud), WireScreen::Borrowed(screen))
+            (
+                WireHud::Borrowed(hud),
+                WireScreen::Borrowed(screen),
+                WireOvermap::Borrowed(overmap_mini),
+                WireMessages::Borrowed(messages),
+            )
         };
         Self {
             language: *language,
@@ -412,6 +528,9 @@ impl<'a> WireSnapshot<'a> {
             aim,
             guide,
             visuals: *visuals,
+            overmap_mini: wire_overmap,
+            nearby,
+            messages: wire_messages,
             heard,
         }
     }
