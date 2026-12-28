@@ -2,7 +2,7 @@
 //! on the current map, including when the valley connects to a smaller site.
 
 use std::cell::OnceCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crt_core::overmap::{RegionCoord, RegionKind, Vertical, SECTOR_SIZE};
 use crt_core::{Direction, Point};
@@ -40,6 +40,7 @@ pub(super) struct ScenarioAtlas<'g, 'a> {
     here: [i32; 3],
     radius: u32,
     circular: bool,
+    show_missions: bool,
 }
 
 impl<'g, 'a> ScenarioAtlas<'g, 'a> {
@@ -53,7 +54,15 @@ impl<'g, 'a> ScenarioAtlas<'g, 'a> {
             here: [x, y, i32::from(world.elevation())],
             radius: options.initial_visibility(),
             circular: options.bool("CIRCLEDIST").unwrap_or(true),
+            show_missions: true,
         }
+    }
+
+    /// A custom waypoint takes priority in the sidebar. It does not change
+    /// which tiles a mission has revealed.
+    pub(super) fn with_mission_markers(mut self, show: bool) -> Self {
+        self.show_missions = show;
+        self
     }
 
     fn seen(&self, at: [i32; 3]) -> bool {
@@ -73,19 +82,20 @@ impl<'g, 'a> ScenarioAtlas<'g, 'a> {
         self.tile_at(lang, self.here, dx, dy)
     }
 
-    /// Both displays consult this same visibility check before naming a tile.
-    fn tile_at(
+    /// Search can reject a terrain type before consulting the survivor's
+    /// memory. A matching tile must still pass the chart's visibility check.
+    fn known_terrain(
         &self,
-        lang: Language,
-        [cx, cy, z]: [i32; 3],
-        dx: i32,
-        dy: i32,
-    ) -> Option<AtlasTile<'g>> {
-        let at = [cx.checked_add(dx)?, cy.checked_add(dy)?, z];
+        at: [i32; 3],
+        accepts: impl FnOnce(&'g str) -> bool,
+    ) -> Option<(&'g str, bool)> {
         let world = &self.game.world;
         let id = world.scenario_terrain(at)?;
+        if !accepts(id) {
+            return None;
+        }
         let objective = world.scenario_mission_at(at);
-        let charted = z == 0 && world.charts().any(|chart| chart.shows([at[0], at[1]], id));
+        let charted = at[2] == 0 && world.charts().any(|chart| chart.shows([at[0], at[1]], id));
         if at != self.here
             && !initially_known(world.scenario_origin(), at, self.radius, self.circular)
             && !charted
@@ -95,7 +105,19 @@ impl<'g, 'a> ScenarioAtlas<'g, 'a> {
         {
             return None;
         }
-        let data = world.map().catalog();
+        Some((id, objective))
+    }
+
+    pub(super) fn tile_at(
+        &self,
+        lang: Language,
+        [cx, cy, z]: [i32; 3],
+        dx: i32,
+        dy: i32,
+    ) -> Option<AtlasTile<'g>> {
+        let at = [cx.checked_add(dx)?, cy.checked_add(dy)?, z];
+        let (id, objective) = self.known_terrain(at, |_| true)?;
+        let data = self.game.world.map().catalog();
         let mut tile = match data.overmap_display(id) {
             Some((key, glyph, color)) => {
                 let name = lang.named(data, crt_core::Named::OvermapTerrain, key);
@@ -117,7 +139,7 @@ impl<'g, 'a> ScenarioAtlas<'g, 'a> {
         };
         if at == self.here {
             tile = AtlasTile::marker(tile.name, '@', AMBER);
-        } else if objective {
+        } else if objective && self.show_missions {
             tile = AtlasTile::marker(tile.name, '*', 1);
             tile.target = true;
         }
@@ -255,6 +277,47 @@ pub(super) fn exits(game: &Mission) -> Vec<Exit> {
 }
 
 impl Language {
+    /// Search displayed names alone, including the bundled Korean and English
+    /// names. Resolve aliases once per terrain type, across all its rotations.
+    pub(crate) fn find_overmap_terrain(
+        self,
+        game: &Mission,
+        [x, y, z]: [i32; 3],
+        radius: i32,
+        mut matches: impl FnMut(&str) -> bool,
+    ) -> Vec<[i32; 3]> {
+        let atlas = ScenarioAtlas::new(game);
+        let data = game.world.map().catalog();
+        let languages = [self, Self::En, crate::translate::Tongue::bundled_korean()];
+        // Most cells share a raw terrain id. Several ids can in turn share
+        // a display key, such as the different connections of one road.
+        let mut by_id = HashMap::new();
+        let mut by_key = HashMap::new();
+        let mut matches_id = |id: &str| {
+            let Some((key, _, _)) = data.overmap_display(id) else {
+                return false;
+            };
+            *by_key.entry(key).or_insert_with(|| {
+                let kind = crt_core::Named::OvermapTerrain;
+                // Language::named falls back to the raw id for a missing name.
+                data.display_name_entry(kind, key).is_some()
+                    && matches(&languages.map(|lang| lang.named(data, kind, key)).join("\n"))
+            })
+        };
+        let mut hits = Vec::new();
+        for ty in y.saturating_sub(radius)..=y.saturating_add(radius) {
+            for tx in x.saturating_sub(radius)..=x.saturating_add(radius) {
+                let at = [tx, ty, z];
+                let known = atlas
+                    .known_terrain(at, |id| *by_id.entry(id).or_insert_with(|| matches_id(id)));
+                if known.is_some() {
+                    hits.push(at);
+                }
+            }
+        }
+        hits
+    }
+
     /// Use the BN terrain record even when the atlas has added a rotation
     /// or a road connection suffix. Named sections take precedence.
     pub(super) fn scenario_name<'a>(self, game: &'a Mission, at: [i32; 3]) -> &'a str {
@@ -334,11 +397,17 @@ fn padded(text: &str, width: usize) -> String {
 impl View {
     /// Fit an odd number of columns and rows around the inspection cursor.
     /// Panning never changes the survivor's position or the revealed area.
-    fn scenario_chart(&self, session: &Session, cols: u16, rows: u16) -> Vec<String> {
+    pub(super) fn scenario_chart(
+        &self,
+        session: &Session,
+        cols: u16,
+        rows: u16,
+        center: [i32; 3],
+    ) -> Vec<String> {
         let game = &session.mission;
         let lang = self.language;
         let atlas = ScenarioAtlas::new(game);
-        let center @ [x, y, z] = session.overmap_center();
+        let [x, y, z] = center;
         let unseen = AtlasTile::marker(lang.text("미탐색", "Unexplored"), '#', 8);
         let focus = atlas.tile_at(lang, center, 0, 0).unwrap_or(unseen);
         let step = if session.overmap_fast {
@@ -760,7 +829,7 @@ impl View {
         let tr = |ko, en| self.language.text(ko, en);
         let game = &session.mission;
         if game.scenario_world() {
-            return self.scenario_chart(session, cols, rows);
+            return self.scenario_chart(session, cols, rows, session.overmap_center());
         }
         let here = game.region_coord();
         let player = game.world.player();

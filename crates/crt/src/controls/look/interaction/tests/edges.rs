@@ -320,3 +320,194 @@ fn edge_examine_distinguishes_vehicle_cargo_from_the_ground() {
         ground
     );
 }
+
+/// Cross a real shelter boundary, then use V to follow a rag and the cart
+/// above it. A save in LOOK must preserve the selected tab, filter and row.
+#[test]
+fn edge_nearby_restores_the_filtered_item_and_vehicle_after_look() {
+    use crate::view::{panels::current, snapshot::Snapshot};
+    let (mut game, _, at, _) = border("rock");
+    let world = &mut game.mission.world;
+    world
+        .spawn_vehicle("shopping_cart", at, Direction::East, 0)
+        .unwrap();
+    world.place_single_by_id(at, "rag").unwrap();
+    cross(&mut game);
+    let before = (
+        game.mission.world.elapsed_moves(),
+        game.commands().to_owned(),
+    );
+    let relative = [-1, at.y as i16];
+    let projected = MapWindow::for_mission(&game.mission)
+        .unwrap()
+        .margin(relative, &game.mission)
+        .unwrap();
+    let mut table = Table::new(&game);
+    table.done(
+        Command::Action {
+            id: LIST_ITEMS.id.into(),
+        },
+        &mut game,
+    );
+    let shown = |game: &Session| {
+        let list = Snapshot::for_web(game, Default::default(), Language::En)
+            .list
+            .unwrap();
+        assert_eq!(list, current(game, Language::En).unwrap());
+        list
+    };
+    for (key, title, term) in [
+        (Key::EdgeItem(relative), "Nearby items", "rag"),
+        (
+            Key::EdgeVehicle(relative),
+            "Nearby vehicles",
+            "shopping_cart",
+        ),
+    ] {
+        if matches!(key, Key::EdgeVehicle(_)) {
+            table.press(Input::Char('b'), &mut game);
+        }
+        assert_eq!(shown(&game).title, title);
+        table.press(Input::Char('/'), &mut game);
+        table.type_keys(term, &mut game);
+        table.press(Input::Enter, &mut game);
+        let choose = |action| Command::Choose {
+            panel: LIST_ITEMS.id.into(),
+            row: key.id(),
+            action,
+        };
+        table.done(choose(' '), &mut game);
+        let selected = shown(&game);
+        let mut matches = selected.rows.iter().filter(|row| row.id == key.id());
+        let row = matches.next().unwrap();
+        assert!(matches.next().is_none() && row.selected);
+        assert_eq!(key, Key::read(row.id).unwrap());
+        assert!(crate::controls::look::place(&game.mission.world, key).is_none());
+        assert_eq!(selected.nearby.as_ref().unwrap().at, Some(projected));
+        assert!(selected.actions.iter().any(|a| a.key == Some('m')));
+        for action in ['e', 'l', 'c', 'n'] {
+            assert!(!selected.actions.iter().any(|a| a.key == Some(action)));
+            assert!(game.pick(LIST_ITEMS.id, key.id(), action).is_err());
+        }
+        table.done(choose('m'), &mut game);
+        assert_eq!(game.look_cursor().unwrap().edge, Some(relative));
+        game = reload(&game);
+        table.press(Input::Esc, &mut game);
+        assert_eq!(shown(&game), selected);
+        table.press(Input::Enter, &mut game);
+        let detail = shown(&game);
+        assert_eq!(detail.title, row.cells[1]);
+        assert!(detail.rows.iter().any(|r| r.cells[0] == row.cells[3]));
+        assert_eq!(shown(&reload(&game)), detail);
+        table.press(Input::Esc, &mut game);
+    }
+    assert_eq!(game.mission.world.elapsed_moves(), before.0);
+    assert_eq!(game.commands(), before.1);
+}
+
+/// A previously valid click must stop working as soon as either a filter
+/// or a blindfold hides the rag. Also refresh an already open detail page.
+#[test]
+fn edge_nearby_rechecks_filtered_and_remembered_items() {
+    use crate::view::{panels::current, snapshot::Snapshot};
+    let (mut game, _, at, _) = border("rock");
+    game.mission.world.place_single_by_id(at, "rag").unwrap();
+    cross(&mut game);
+    let id = Key::EdgeItem([-1, at.y as i16]).id();
+    let mut table = Table::new(&game);
+    table.done(
+        Command::Action {
+            id: LIST_ITEMS.id.into(),
+        },
+        &mut game,
+    );
+    let shown = |game: &Session| current(game, Language::En).unwrap();
+    assert!(shown(&game).rows.iter().any(|row| row.id == id));
+    let check_hidden = |game: &mut Session| {
+        assert!(!shown(game).rows.iter().any(|row| row.id == id));
+        for action in [' ', '.', 'm'] {
+            assert!(game.pick(LIST_ITEMS.id, id, action).is_err());
+        }
+    };
+    table.press(Input::Char('/'), &mut game);
+    table.type_keys("no_such_rag", &mut game);
+    table.press(Input::Enter, &mut game);
+    check_hidden(&mut game);
+    table.press(Input::Char('/'), &mut game);
+    table.press(Input::Esc, &mut game);
+    table.done(
+        Command::Choose {
+            panel: LIST_ITEMS.id.into(),
+            row: id,
+            action: '.',
+        },
+        &mut game,
+    );
+    assert!(!shown(&game).rows.is_empty());
+    game.mission
+        .world
+        .set_bionic("bio_blindfold", true)
+        .unwrap();
+    let hidden = Snapshot::for_web(&game, Default::default(), Language::En)
+        .list
+        .unwrap();
+    assert_eq!(hidden, shown(&game));
+    assert_eq!(hidden.title, "It is gone.");
+    assert!(hidden.rows.is_empty());
+    table.press(Input::Esc, &mut game);
+    check_hidden(&mut game);
+}
+
+/// A filled bottle sorts by its contents in the local inventory. Across the
+/// boundary only its container is visible, even to V's multilingual filter.
+#[test]
+fn edge_nearby_groups_a_visible_bottle_without_disclosing_its_contents() {
+    use crate::view::{panels::current, snapshot::Snapshot};
+    let (mut game, _, at, _) = border("rock");
+    let world = &mut game.mission.world;
+    let bottle = world.place_single_by_id(at, "bottle_plastic").unwrap();
+    let kind = world.instance(bottle).unwrap().kind;
+    let water = world.map().catalog().item_kind("water_clean").unwrap();
+    assert_eq!(
+        world.inventory_group(bottle),
+        world.inventory_group_for_kind(kind)
+    );
+    world.place_liquid(bottle, water, 1).unwrap();
+    assert_eq!(
+        world.inventory_group(bottle),
+        world.inventory_group_for_kind(water)
+    );
+    assert_ne!(
+        world.inventory_group(bottle),
+        world.inventory_group_for_kind(kind)
+    );
+    cross(&mut game);
+    let id = Key::EdgeItem([-1, at.y as i16]).id();
+    let mut table = Table::new(&game);
+    table.done(
+        Command::Action {
+            id: LIST_ITEMS.id.into(),
+        },
+        &mut game,
+    );
+    table.press(Input::Char('o'), &mut game);
+    let mut order = Vec::new();
+    for language in [Language::En, Language::Ko] {
+        let list = Snapshot::for_web(&game, Default::default(), language)
+            .list
+            .unwrap();
+        assert_eq!(list, current(&game, language).unwrap());
+        assert!(list.nearby.as_ref().unwrap().categories);
+        let row = list.rows.iter().find(|r| r.id == id).unwrap();
+        assert_eq!(row.cells[0], language.text("저장용기", "CONTAINERS"));
+        assert_eq!(row.terms, ["bottle_plastic"]);
+        order.push(list.rows.iter().map(|r| r.id).collect::<Vec<_>>());
+    }
+    assert_eq!(order[0], order[1]);
+    table.press(Input::Char('/'), &mut game);
+    table.type_keys("water_clean", &mut game);
+    table.press(Input::Enter, &mut game);
+    let list = current(&game, Language::En).unwrap();
+    assert!(!list.rows.iter().any(|r| r.id == id));
+    assert!(game.pick(LIST_ITEMS.id, id, '.').is_err());
+}

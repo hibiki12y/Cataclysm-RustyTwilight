@@ -1,8 +1,10 @@
+mod treatment;
+
 use super::*;
 use crate::{
     client::{
         tests::{assert_same, shelter, Table},
-        Command, Input,
+        Command, Input, Reply,
     },
     controls::{
         panels::{
@@ -97,7 +99,19 @@ fn shelter_menu_and_wounds_are_free_and_survive_resume() {
     let mut tapped = reload(&game);
     assert_same(&game, &tapped, "resident menu");
     let mut desk = Table::new(&game);
-    desk.press(Input::Char('r'), &mut tapped);
+    for ch in ['s', 'p', 'r', 'q', 'Q', ' '] {
+        let press = Command::Press {
+            key: Input::Char(ch),
+        };
+        assert!(
+            matches!(desk.send(press, &mut tapped), Reply::Ignored),
+            "{ch:?}"
+        );
+        assert!(current(&tapped, Language::En).unwrap().rows[0].selected);
+    }
+    let armor = en.rows.iter().find(|r| r.shortcut == Some('r')).unwrap();
+    assert!(!armor.enabled);
+    desk.done(armor.command.clone(), &mut tapped);
     assert_eq!(tapped.panel.row, Some(row(id, u64::from('r'))));
     assert!(tapped.commands().is_empty());
     let wound_row = en.rows.iter().find(|r| r.shortcut == Some('w')).unwrap();
@@ -111,7 +125,15 @@ fn shelter_menu_and_wounds_are_free_and_survive_resume() {
         .unwrap()
         .title
         .ends_with("의 부상 상태"));
-    assert!(!wounds.rows.is_empty());
+    assert_eq!(
+        wounds
+            .rows
+            .iter()
+            .take(6)
+            .map(|r| r.cells[0].as_str())
+            .collect::<Vec<_>>(),
+        ["Head", "Torso", "L arm", "R arm", "L leg", "R leg"]
+    );
     assert_eq!(health(24, 80, true), "24/80");
     assert_eq!(health(24, 80, false), "||...");
     frames(&game);
@@ -149,10 +171,13 @@ fn shelter_examine_arrows_skip_disabled_choices_and_wrap() {
     assert_eq!(game.panel.row, Some(row(id, TALK)));
     table.press(Input::Down, &mut game);
     assert_eq!(game.panel.row, Some(row(id, HEALTH)));
-    table.press(Input::Char('r'), &mut game);
+    let armor = list.rows.iter().find(|r| r.id == row(id, ARMOR)).unwrap();
+    table.done(armor.command.clone(), &mut game);
     table.press(Input::Down, &mut game);
     assert_eq!(game.panel.row, Some(row(id, ATTACK)));
-    table.press(Input::Char('r'), &mut game);
+    table.done(armor.command.clone(), &mut game);
+    table.press(Input::Up, &mut game);
+    assert_eq!(game.panel.row, Some(row(id, ITEM)));
     table.press(Input::Up, &mut game);
     assert_eq!(game.panel.row, Some(row(id, HEALTH)));
     table.press(Input::Up, &mut game);
@@ -169,8 +194,35 @@ fn shelter_examine_arrows_skip_disabled_choices_and_wrap() {
     assert_eq!(game.mission.world.elapsed_moves(), before);
 }
 
-/// A filtered menu may begin on a disabled row. Resume it after a tap
-/// and check that either arrow reaches only the visible, enabled choice.
+/// Quoted entry names are case-sensitive even with a Korean display.
+/// A disabled Swap key must leave Talk selected and spend no time.
+#[test]
+fn shelter_examine_quoted_filter_matches_the_whole_entry() {
+    for (query, keys) in [
+        (r#""Talk""#, "t"),
+        (r#""talk""#, ""),
+        (r#""Tal""#, ""),
+        ("tAlK", "t"),
+        (r#""대화""#, "t"),
+    ] {
+        let mut game = shelter();
+        let id = resident(&game);
+        let before = game.mission.world.elapsed_moves();
+        examine(&mut game, id);
+        game.key('s').unwrap();
+        assert!(current(&game, Language::En).unwrap().rows[0].selected);
+        game.key('/').unwrap();
+        game.type_text(query).unwrap();
+        game.key('\n').unwrap();
+        assert_eq!(shortcuts(&game), keys, "{query}");
+        assert_eq!(shortcuts(&reload(&game)), keys, "{query}");
+        assert!(game.commands().is_empty());
+        assert_eq!(game.mission.world.elapsed_moves(), before);
+    }
+}
+
+/// Filter past a disabled first row, then tap it to read the reason.
+/// Enter and both arrows must reach the visible, enabled choice on resume.
 #[test]
 fn shelter_examine_arrows_stay_inside_the_saved_filter() {
     let mut game = shelter();
@@ -185,6 +237,19 @@ fn shelter_examine_arrows_stay_inside_the_saved_filter() {
     let swap = list.rows.iter().find(|r| r.id == row(id, SWAP)).unwrap();
     assert!(!swap.enabled);
     assert!(list.rows.iter().all(|r| r.id != row(id, TALK)));
+    assert_eq!(game.panel.row, Some(row(id, HEALTH)));
+    assert!(list
+        .rows
+        .iter()
+        .any(|r| r.id == row(id, HEALTH) && r.selected));
+    let mut selected = reload(&game);
+    table.press(Input::Enter, &mut selected);
+    assert!(current(&selected, Language::En)
+        .unwrap()
+        .title
+        .starts_with("Limbs of: "));
+    assert!(selected.commands().is_empty());
+    assert_eq!(selected.mission.world.elapsed_moves(), before);
     assert_eq!(
         list.rows
             .iter()
@@ -244,6 +309,53 @@ fn talk_uses_the_examined_resident_only() {
     assert!(game.commands().ends_with(&format!("{{talk:{id}:.}}")));
 }
 
+/// A dangerous choice starts on No. Vertical movement, a filter and a
+/// lowercase answer must not expose or select Yes, even after a reload.
+#[test]
+fn npc_warning_uses_horizontal_selection_and_uppercase_answers() {
+    let mut game = shelter();
+    let id = resident(&game);
+    let before = game.mission.world.elapsed_moves();
+    examine(&mut game, id);
+    game.key('a').unwrap();
+    let mut table = Table::new(&game);
+    assert!(current(&game, Language::Ko).unwrap().npc_confirmation);
+    for key in [
+        Input::Up,
+        Input::Down,
+        Input::Char('y'),
+        Input::Char('n'),
+        Input::Char('/'),
+    ] {
+        table.press(key, &mut game);
+        assert_eq!(game.panel.row, Some(row(id, ATTACK | NO)));
+        assert!(game.panel.edit.is_none());
+    }
+    for key in [Input::Left, Input::Right] {
+        table.press(key, &mut game);
+        assert_eq!(game.panel.row, Some(row(id, ATTACK | YES)));
+        let mut restored = reload(&game);
+        table.press(Input::Enter, &mut restored);
+        assert!(restored.mission.world.npc(id).unwrap().hostile);
+        assert_same(
+            &restored,
+            &replayed(&restored),
+            "attack by horizontal selection",
+        );
+        // A legacy filtered menu can hide No. Restore both answers safely.
+        let mut filtered = game.panel.clone();
+        filtered.filter = "yes".into();
+        game.restore_panel(filtered).unwrap();
+        assert!(game.panel.filter.is_empty());
+        assert_eq!(game.panel.row, Some(row(id, ATTACK | NO)));
+    }
+    table.press(Input::Enter, &mut game);
+    assert_eq!(game.mode, Mode::Move);
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    assert!(!game.mission.world.npc(id).unwrap().hostile);
+    assert!(game.commands().is_empty());
+}
+
 /// The first blow needs confirmation and can be declined for free. An
 /// enemy still has a menu and rejects conversation instead of exposing the floor.
 #[test]
@@ -254,7 +366,7 @@ fn aggression_checks_the_target_and_records_only_a_confirmed_attack() {
     examine(&mut game, id);
     assert!(game.pick(EXAMINE.id, row(id, ATTACK | YES), '.').is_err());
     game.key('a').unwrap();
-    assert_eq!(shortcuts(&game), "yn");
+    assert_eq!(shortcuts(&game), "YN");
     assert_eq!(game.panel.row, Some(row(id, ATTACK | NO)));
     Table::new(&game).press(Input::Down, &mut game);
     assert_eq!(game.panel.row, Some(row(id, ATTACK | NO)));
@@ -270,13 +382,13 @@ fn aggression_checks_the_target_and_records_only_a_confirmed_attack() {
     assert_same(&game, &copy, "attack question");
     let mut escaped = reload(&game);
     Table::new(&escaped).press(Input::Esc, &mut escaped);
-    game.key('n').unwrap();
+    game.key('N').unwrap();
     assert_eq!(game.mode, Mode::Move);
     assert_eq!(escaped.mode, Mode::Move);
     assert_same(
         &game,
         &escaped,
-        "Esc and n both decline and return to the map",
+        "Esc and N both decline and return to the map",
     );
     assert!(game.commands().is_empty());
     assert_eq!(game.mission.world.elapsed_moves(), before);
@@ -419,8 +531,8 @@ fn steal_keeps_the_resident_and_item_through_the_warning() {
     let mut game = Session::new(game.mission);
     examine(&mut game, id);
     game.key('S').unwrap();
-    assert_eq!(shortcuts(&game), "yn");
-    game.key('y').unwrap();
+    assert_eq!(shortcuts(&game), "YN");
+    game.key('Y').unwrap();
     let list = current(&game, Language::En).unwrap();
     assert_eq!(list.title, "Steal which item?");
     assert_eq!(list.rows.len(), choices.len());
@@ -436,9 +548,11 @@ fn steal_keeps_the_resident_and_item_through_the_warning() {
     assert!(game.commands().is_empty());
     examine(&mut game, id);
     game.key('S').unwrap();
-    game.key('y').unwrap();
+    game.key('Y').unwrap();
     game.pick(EXAMINE.id, selection, '.').unwrap();
     assert_eq!(game.mode, Mode::Move);
     assert_eq!(game.mission.world.elapsed_moves() - before, cost);
     assert_same(&game, &replayed(&game), "steal the chosen item");
 }
+
+mod armor;

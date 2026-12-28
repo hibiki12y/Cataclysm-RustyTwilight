@@ -158,7 +158,8 @@ impl PanelMenu {
 impl Session<'_> {
     /// BN examine shortcuts are case-sensitive. Resolve them against the same
     /// filtered rows as a click, before list navigation can consume w or s.
-    pub(crate) fn examine_shortcut(&self, key: char) -> Option<(u64, char)> {
+    /// A disabled row still owns its letter, but only a click can inspect it.
+    pub(crate) fn examine_shortcut(&self, key: char) -> Option<PanelRow> {
         let menu = self.panel()?;
         if menu.id != EXAMINE.id
             || menu.cursor.is_some()
@@ -179,15 +180,7 @@ impl Session<'_> {
         } else {
             key
         };
-        let row = list.rows.iter().find(|row| row.shortcut == Some(key))?;
-        Some((
-            row.id,
-            if row.enabled {
-                '.'
-            } else {
-                crate::controls::panels::SELECT
-            },
-        ))
+        list.rows.into_iter().find(|row| row.shortcut == Some(key))
     }
 
     pub(in crate::controls) fn begin_interaction(&mut self, id: &str) -> Result<()> {
@@ -488,11 +481,11 @@ pub(crate) enum NearbyTab {
 impl NearbyTab {
     fn of(row: &PanelRow) -> Option<Self> {
         match Key::read(row.id)? {
-            Key::Item(_) | Key::Body(_) => Some(Self::Items),
+            Key::Item(_) | Key::Body(_) | Key::EdgeItem(_) | Key::EdgeBody(_) => Some(Self::Items),
             Key::Monster(_) | Key::Npc(_) | Key::EdgeMonster(_) | Key::EdgeNpc(_) => {
                 Some(Self::Creatures)
             }
-            Key::Vehicle(..) => Some(Self::Vehicles),
+            Key::Vehicle(..) | Key::EdgeVehicle(_) => Some(Self::Vehicles),
             _ => None,
         }
     }
@@ -539,7 +532,7 @@ pub(crate) fn nearby_with_edges(
     game: &Session,
     menu: &PanelMenu,
     language: Language,
-    edges: &[crt_core::EdgeCreature],
+    edges: look::VisibleEdges,
 ) -> ListPanel {
     nearby_tabs(
         look::list_with_edges(game, menu, language, edges),
@@ -555,7 +548,7 @@ fn nearby_tabs(mut list: ListPanel, menu: &PanelMenu, language: Language) -> Lis
     list.actions.retain(|item| item.key != Some('e'));
     if menu.pages.is_empty() {
         if menu.row.is_some_and(|id| {
-            matches!(Key::read(id), Some(Key::EdgeMonster(_) | Key::EdgeNpc(_)))
+            Key::read(id).and_then(Key::nearby_edge).is_some()
                 && list.rows.iter().any(|r| r.id == id && r.enabled)
         }) {
             list.action('m', language.text("지도에서 보기", "Show on map"));

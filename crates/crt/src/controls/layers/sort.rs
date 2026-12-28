@@ -15,7 +15,7 @@ use crate::{
     },
 };
 
-use super::ID;
+use super::{companion, ID};
 
 /// A body part (1..=12), moving a garment, then at most one question.
 /// Ordinary list pages already save the exact row to restore on cancel.
@@ -44,11 +44,21 @@ impl PanelMenu {
     }
 
     pub(in crate::controls) fn valid_layers(&self, game: &Session) -> bool {
+        let draft = self.companion_armor.as_deref();
         if self.id != ID || !game.mission.scenario_world() {
-            return true;
+            return draft.is_none();
         }
         let world = &game.mission.world;
+        if draft.is_some_and(|d| !d.valid(world)) {
+            return false;
+        }
         let covers = |id| {
+            if let Some(draft) = draft {
+                return draft.order.contains(&id)
+                    && self.layer_site().map_or(true, |site| {
+                        world.companion_armor_cover(draft.npc, id, site).is_some()
+                    });
+            }
             world.worn_armor_ids().any(|item| item == id)
                 && self
                     .layer_site()
@@ -70,6 +80,21 @@ impl PanelMenu {
             {
                 return false;
             }
+            if let Some(draft) = draft {
+                if !matches!(
+                    kind,
+                    Dialog::Help | Dialog::Remove | Dialog::Wear | Dialog::WearHere
+                ) || self.row.is_some_and(|row| {
+                    !view::dialog(world, ID, kind, target, Some(draft.npc), Language::En)
+                        .rows
+                        .iter()
+                        .any(|entry| entry.id == row)
+                }) {
+                    return false;
+                }
+            }
+        } else if draft.is_some() && self.row.is_some_and(|id| !covers(id)) {
+            return false;
         }
         self.cursor.is_none()
             && self.edit.as_ref().map_or(true, |edit| edit.is_filter())
@@ -79,14 +104,27 @@ impl PanelMenu {
 
 pub(super) fn list(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
     let world = &game.mission.world;
+    let draft = menu.companion_armor.as_deref();
+    if draft.is_some_and(|d| !d.valid(world)) {
+        let mut list = ListPanel::new(ID, lang.text("방어구 정리", "Sort Armor"));
+        list.empty = Some(
+            lang.text(
+                "동료의 방어구를 정리할 수 없습니다.",
+                "You cannot sort this ally's armor now.",
+            )
+            .into(),
+        );
+        return list;
+    }
     match menu.layer_dialog() {
-        Some((dialog, id)) => view::dialog(world, ID, dialog, id, lang),
+        Some((dialog, id)) => view::dialog(world, ID, dialog, id, draft.map(|d| d.npc), lang),
         None => view::garments(
             world,
             ID,
             menu.layer_site(),
             menu.moving_layer().filter(|id| menu.row == Some(*id)),
             menu.row,
+            draft.map(|d| (d.npc, d.order.as_slice())),
             lang,
         ),
     }
@@ -103,12 +141,36 @@ impl Session<'_> {
         self.panel.filter.clear();
     }
 
+    fn preceding_layer(&self, parent: u64) -> Result<Option<u64>> {
+        let world = &self.mission.world;
+        let draft = self.panel.companion_armor.as_deref();
+        let player;
+        let order = if let Some(draft) = draft {
+            &draft.order
+        } else {
+            player = world.armor_order();
+            &player
+        };
+        let index = order
+            .iter()
+            .position(|&id| id == parent)
+            .context("missing armor")?;
+        Ok(order[..index].iter().rev().copied().find(|&id| {
+            self.panel.layer_site().map_or(true, |site| match draft {
+                Some(draft) => world.companion_armor_cover(draft.npc, id, site).is_some(),
+                None => world.site_cover(id, site).is_some(),
+            })
+        }))
+    }
+
     /// Moving up from the first row wraps to the last. While carrying a
     /// piece, swap those two rows, leaving unrelated layers in place.
     pub(in crate::controls) fn layer_key(&mut self, key: char) -> Result<()> {
         if key == '\u{1b}' {
             if self.panel.layer_dialog().is_some() {
                 self.close_layer_dialog();
+            } else if self.panel.companion_armor.is_some() {
+                return self.close_companion_armor();
             } else {
                 self.cancel();
             }
@@ -134,41 +196,69 @@ impl Session<'_> {
     }
 
     pub(in crate::controls) fn layer_action(&mut self, row: u64, action: char) -> Result<()> {
+        if let Some(draft) = &self.panel.companion_armor {
+            ensure!(
+                draft.valid(&self.mission.world),
+                "this ally's equipment changed"
+            );
+            ensure!(
+                if row == NO_ROW {
+                    matches!(action, 'b' | 't' | 'z' | 'g' | 'e' | 'f' | 'n')
+                } else {
+                    panels::selected(self) == Some(row)
+                },
+                "select a visible garment first"
+            );
+            ensure!(
+                matches!(
+                    action,
+                    '.' | 'i' | 'o' | 'b' | 't' | 'z' | 'g' | 'u' | 'e' | 'f' | 'y' | 'n'
+                ),
+                "unknown companion armor action"
+            );
+        }
         if let Some((dialog, parent)) = self.panel.layer_dialog() {
             if action == 'n' {
                 self.close_layer_dialog();
                 return Ok(());
             }
-            let deed = match dialog {
-                Dialog::Wear if action == '.' => Deed::Act('e'),
-                Dialog::WearHere if action == '.' => with_target("wear_here", parent),
-                Dialog::Remove | Dialog::Side | Dialog::Letters
-                    if action == 'y' && row == parent =>
-                {
-                    Deed::Act(match dialog {
-                        Dialog::Remove => 'x',
-                        Dialog::Side => 'c',
-                        _ => 'a',
-                    })
+            let deed = if let Some(draft) = &self.panel.companion_armor {
+                let field = match (dialog, action) {
+                    (Dialog::Remove, 'y') if row == parent => companion::REMOVE,
+                    (Dialog::Wear | Dialog::WearHere, '.') => companion::WEAR,
+                    _ => bail!("choose a companion armor action"),
+                };
+                Deed::Text {
+                    field: field.into(),
+                    text: draft.npc.to_string(),
                 }
-                _ => bail!("choose an armor action"),
+            } else {
+                match dialog {
+                    Dialog::Wear if action == '.' => Deed::Act('e'),
+                    Dialog::WearHere if action == '.' => with_target("wear_here", parent),
+                    Dialog::Remove | Dialog::Side | Dialog::Letters
+                        if action == 'y' && row == parent =>
+                    {
+                        Deed::Act(match dialog {
+                            Dialog::Remove => 'x',
+                            Dialog::Side => 'c',
+                            _ => 'a',
+                        })
+                    }
+                    _ => bail!("choose an armor action"),
+                }
             };
             let previous = if matches!(dialog, Dialog::Wear | Dialog::WearHere) {
                 Some(row)
             } else {
-                let order = self.mission.world.armor_order();
-                let index = order
-                    .iter()
-                    .position(|&id| id == parent)
-                    .context("missing armor")?;
-                order[..index].iter().rev().copied().find(|&id| {
-                    self.panel.layer_site().map_or(true, |site| {
-                        self.mission.world.site_cover(id, site).is_some()
-                    })
-                })
+                self.preceding_layer(parent)?
             };
             self.perform(&super::PANEL, row, deed)?;
             if self.panel().is_some() {
+                if let Some(draft) = &mut self.panel.companion_armor {
+                    let anchor = (dialog == Dialog::WearHere && parent != NO_ROW).then_some(parent);
+                    draft.refresh(&self.mission.world, row, anchor);
+                }
                 self.close_layer_dialog();
                 self.panel.stop_moving_layer();
                 if dialog != Dialog::Letters && dialog != Dialog::Side {
@@ -214,11 +304,19 @@ impl Session<'_> {
                 );
                 let target = neighbor(&panels::visible(self), row, action == 'o')?;
                 if row != target {
-                    self.choose(ID, row, with_target("swap", target))?;
+                    if let Some(draft) = &mut self.panel.companion_armor {
+                        draft.swap(row, target)?;
+                    } else {
+                        self.choose(ID, row, with_target("swap", target))?;
+                    }
                 }
             }
             'z' | 'v' => {
-                self.choose(ID, row, Deed::Act(action))?;
+                if let Some(draft) = &mut self.panel.companion_armor {
+                    draft.sort(&self.mission.world);
+                } else {
+                    self.choose(ID, row, Deed::Act(action))?;
+                }
             }
             _ => {
                 let dialog = match action {

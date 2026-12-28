@@ -7,11 +7,28 @@ use anyhow::{ensure, Context, Result};
 use crt_core::{Action, Direction, Outcome};
 
 use super::{direction_for_key, step_key, Notice, Session};
+use crate::map_notes::MapSearch;
 
 impl Session<'_> {
     /// Inspection uses absolute overmap coordinates, independent of local movement.
     pub(crate) fn overmap_center(&self) -> [i32; 3] {
-        self.overmap_cursor.unwrap_or_else(|| self.overmap_player())
+        self.overmap_search
+            .as_deref()
+            .and_then(MapSearch::current)
+            .or(self.overmap_cursor)
+            .unwrap_or_else(|| self.overmap_player())
+    }
+
+    /// Browsing a private result leaves the public chart where it was.
+    pub(crate) fn spectator_overmap_center(&self) -> [i32; 3] {
+        self.public_overmap_center
+            .or(self.overmap_cursor)
+            .unwrap_or_else(|| self.overmap_player())
+    }
+
+    fn select_private_square(&mut self, at: [i32; 3]) {
+        self.public_overmap_center = Some(self.spectator_overmap_center());
+        self.overmap_cursor = Some(at);
     }
 
     /// One odd, cursor-centered grid per BN zoom level. The browser can clip
@@ -56,7 +73,10 @@ impl Session<'_> {
         use Direction::*;
         let [x, y, z] = self.overmap_center();
         match key {
-            '0' => self.overmap_cursor = None,
+            '0' => {
+                self.overmap_cursor = None;
+                self.public_overmap_center = None;
+            }
             '.' => {
                 self.overmap_surface = !self.overmap_surface;
                 let floor = if self.overmap_surface {
@@ -111,10 +131,15 @@ impl Session<'_> {
                     .in_wave(crt_core::gates::UI_OVERMAP_TRAVEL),
             "open the overmap first"
         );
+        let center = self.overmap_center();
+        if action.is_search() {
+            ensure!(at == center, "overmap cursor moved");
+        } else {
+            ensure!(self.overmap_search.is_none(), "finish the map search first");
+        }
         let old = self.map_notes.at(at);
         let unchanged = |previous: &str, radius: Option<u8>| {
-            at == self.overmap_center()
-                && old.is_some_and(|n| n.text == previous && n.danger_radius == radius)
+            at == center && old.is_some_and(|n| n.text == previous && n.danger_radius == radius)
         };
         match action {
             NoteAction::Inspect { center, size } => {
@@ -130,7 +155,49 @@ impl Session<'_> {
             }
             NoteAction::Locate {} => {
                 ensure!(old.is_some(), "no note at this position");
-                self.overmap_cursor = Some(at);
+                self.select_private_square(at);
+            }
+            NoteAction::Search { term } => {
+                ensure!(
+                    self.overmap_search
+                        .as_deref()
+                        .and_then(MapSearch::current)
+                        .is_none(),
+                    "finish the map search first"
+                );
+                self.overmap_search = Some(MapSearch::new(self, &term)?);
+            }
+            NoteAction::SearchNext { ref term, index }
+            | NoteAction::SearchPrev { ref term, index }
+            | NoteAction::SearchConfirm { ref term, index }
+            | NoteAction::SearchCancel { ref term, index } => {
+                let search = self
+                    .overmap_search
+                    .as_deref_mut()
+                    .context("no map search open")?;
+                search.check(term, index)?;
+                match action {
+                    NoteAction::SearchConfirm { .. } => {
+                        let selected = search.current().context("no map search results")?;
+                        self.select_private_square(selected);
+                        self.overmap_search = None;
+                    }
+                    NoteAction::SearchCancel { .. } => self.overmap_search = None,
+                    _ => search.advance(matches!(action, NoteAction::SearchPrev { .. }))?,
+                }
+            }
+            NoteAction::ToggleExplored {} => {
+                ensure!(at == self.overmap_center(), "overmap cursor changed");
+                self.map_notes.toggle_explored(at);
+            }
+            NoteAction::TogglePath {} => {
+                ensure!(at == self.overmap_center(), "overmap cursor changed");
+                self.map_notes.toggle_path(at);
+            }
+            NoteAction::ToggleWaypoint {} => {
+                ensure!(at == self.overmap_center(), "overmap cursor changed");
+                // A second press clears the current target from any cursor.
+                self.overmap_waypoint = self.overmap_waypoint.is_none().then_some(at);
             }
             NoteAction::Set { previous, text } => {
                 ensure!(

@@ -116,8 +116,8 @@ pub(crate) struct Snapshot {
     /// A private overlay kept out of the shared screen and sidebar.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub map_notes: Option<Box<crate::map_notes::NoteSheet>>,
-    /// Legacy campaigns bake note markers into both maps. Keep an unmarked
-    /// copy for spectators only when a saved campaign actually has notes.
+    /// Spectators see neither the marked sidebar nor the private cursor
+    /// used to browse notes and search results.
     #[serde(skip)]
     pub public_chart: Option<Box<PublicChart>>,
     /// Strictly visible nearby monsters and NPCs, sorted by distance.
@@ -1373,28 +1373,58 @@ pub(crate) struct PublicChart {
     pub mini: Option<OvermapMini>,
 }
 
+/// Project an off-screen target onto the edge without looking up any terrain.
+/// The offset between two valid overmap coordinates may exceed i32.
+fn mini_waypoint([x, y, z]: [i32; 3], [tx, ty, tz]: [i32; 3], center: u8) -> (u8, u8, char) {
+    let dx = i64::from(tx) - i64::from(x);
+    let dy = i64::from(ty) - i64::from(y);
+    let radius = i64::from(center);
+    let distance = dx.abs().max(dy.abs()).max(radius);
+    let project = |offset: i64| {
+        let rounded = (offset.abs() * radius + distance / 2) / distance;
+        (radius + offset.signum() * rounded) as u8
+    };
+    let glyph = match tz.cmp(&z) {
+        std::cmp::Ordering::Equal => '*',
+        std::cmp::Ordering::Greater => '^',
+        std::cmp::Ordering::Less => 'v',
+    };
+    (project(dx), project(dy), glyph)
+}
+
 fn build_overmap_mini(
     game: &Session,
     language: Language,
     notes: &crate::map_notes::MapNotes,
+    waypoint: Option<[i32; 3]>,
 ) -> Option<OvermapMini> {
     let mission = &game.mission;
     let world = &mission.world;
     let player = world.player();
     if mission.scenario_world() {
-        let atlas = super::campaign::ScenarioAtlas::new(mission);
+        let atlas =
+            super::campaign::ScenarioAtlas::new(mission).with_mission_markers(waypoint.is_none());
         const SIDE: u8 = 9;
         const CENTER: u8 = SIDE / 2;
+        let origin @ [px, py, pz] = game.overmap_player();
+        // Only the exact player tile is redundant. On another floor the
+        // center cell still needs to tell the player to go up or down.
+        let waypoint = waypoint
+            .filter(|&at| at != origin)
+            .map(|at| mini_waypoint(origin, at, CENTER));
         let mut tiles = Vec::with_capacity(usize::from(SIDE).pow(2));
         for y in 0..SIDE {
             for x in 0..SIDE {
                 let here = x == CENTER && y == CENTER;
-                let tile = atlas.tile(
-                    language,
-                    i32::from(x) - i32::from(CENTER),
-                    i32::from(y) - i32::from(CENTER),
-                );
-                let target = tile.is_some_and(|t| t.target);
+                let dx = i32::from(x) - i32::from(CENTER);
+                let dy = i32::from(y) - i32::from(CENTER);
+                let tile = atlas.tile(language, dx, dy);
+                let marker = waypoint
+                    .filter(|&(tx, ty, _)| (tx, ty) == (x, y))
+                    .map(|(_, _, glyph)| glyph);
+                let target = marker.is_some() || tile.is_some_and(|t| t.target);
+                let explored =
+                    !here && !target && tile.is_some() && notes.is_explored([px + dx, py + dy, pz]);
                 let tone = if here {
                     Tone::Warn
                 } else if target {
@@ -1407,10 +1437,21 @@ fn build_overmap_mini(
                 tiles.push(OvermapTile {
                     x,
                     y,
-                    glyph: tile.map_or(if here { '@' } else { '#' }, |t| t.glyph),
+                    glyph: marker
+                        .unwrap_or_else(|| tile.map_or(if here { '@' } else { '#' }, |t| t.glyph)),
                     tone,
-                    fg: tile.map(|t| t.fg),
-                    bg: tile.and_then(|t| t.bg),
+                    fg: if target {
+                        Some(1)
+                    } else if explored {
+                        Some(8)
+                    } else {
+                        tile.map(|t| t.fg)
+                    },
+                    bg: if target || explored {
+                        None
+                    } else {
+                        tile.and_then(|t| t.bg)
+                    },
                     label: tile.map(|t| t.name.to_owned()),
                     here,
                     target,
@@ -2209,7 +2250,14 @@ impl Snapshot {
         } else {
             seen.world().creatures_on_edges(&edges)
         };
-        let prepared = panels::PreparedPanel::with_edges(game, language, web.then_some(&creatures));
+        let prepared = panels::PreparedPanel::with_edges(
+            game,
+            language,
+            web.then_some(super::look::VisibleEdges {
+                creatures: &creatures,
+                squares: &edges,
+            }),
+        );
         // An even frame leaves 20 columns for the legend, one for centering,
         // and five rows for the headings and controls.
         let size = if web && game.mode == Mode::Overmap && game.mission.scenario_world() {
@@ -2309,28 +2357,54 @@ impl Snapshot {
         let aim = build_aim_info(game, &view);
         let guide = build_guide_label(game, language);
         let hud = Hud::new(game, &screen, &view, language);
-        let overmap_mini = build_overmap_mini(game, language, &game.map_notes);
-        let public_chart = (!game.map_notes.is_empty()
-            && overmap_mini
-                .as_ref()
-                .is_some_and(|map| map.kind == "campaign"))
-        .then(|| {
-            let notes = crate::map_notes::MapNotes::default();
-            let chart = (game.mode == Mode::Overmap && !game.start_menu_visible()).then(|| {
-                let view = View {
-                    language,
-                    color: true,
-                };
-                screen.with_chart(
-                    game,
-                    view.campaign_map_with_notes(game, size.0, size.1, &notes),
-                )
-            });
-            Box::new(PublicChart {
-                screen: chart,
-                mini: build_overmap_mini(game, language, &notes),
+        let overmap_mini =
+            build_overmap_mini(game, language, &game.map_notes, game.overmap_waypoint);
+        // These are independent. A note search can be active while the
+        // sidebar is already displaying a private waypoint or explored tile.
+        let viewing_chart = game.mode == Mode::Overmap && !game.start_menu_visible();
+        let private_center = web
+            && viewing_chart
+            && game.mission.scenario_world()
+            && game.spectator_overmap_center() != game.overmap_center();
+        let public_chart = overmap_mini
+            .as_ref()
+            .filter(|map| match map.kind {
+                "campaign" => !game.map_notes.is_empty(),
+                "scenario" => {
+                    private_center
+                        || game.overmap_waypoint.is_some()
+                        || game.map_notes.has_explored_in(
+                            game.overmap_player(),
+                            [u16::from(map.width), u16::from(map.height)],
+                        )
+                }
+                _ => false,
             })
-        });
+            .map(|map| {
+                let notes = crate::map_notes::MapNotes::default();
+                let chart =
+                    (viewing_chart && (map.kind == "campaign" || private_center)).then(|| {
+                        let view = View {
+                            language,
+                            color: true,
+                        };
+                        let lines = if private_center {
+                            view.scenario_chart(
+                                game,
+                                size.0,
+                                size.1,
+                                game.spectator_overmap_center(),
+                            )
+                        } else {
+                            view.campaign_map_with_notes(game, size.0, size.1, &notes)
+                        };
+                        screen.with_chart(game, lines)
+                    });
+                Box::new(PublicChart {
+                    screen: chart,
+                    mini: build_overmap_mini(game, language, &notes, None),
+                })
+            });
         let messages = build_messages(game, language);
         let character_sheet = build_character_sheet(game, &view, language);
         Self {
@@ -2385,8 +2459,19 @@ impl Snapshot {
                     .world
                     .in_wave(crt_core::gates::UI_OVERMAP_TRAVEL))
             .then(|| {
+                let grid = game.web_overmap_grid();
+                let atlas = super::campaign::ScenarioAtlas::new(&game.mission);
                 game.map_notes
-                    .sheet(game.overmap_center(), game.overmap_player())
+                    .sheet(
+                        game.overmap_center(),
+                        game.overmap_player(),
+                        grid,
+                        game.overmap_waypoint,
+                    )
+                    .with_mark_cells(grid, |at| {
+                        atlas.tile_at(language, at, 0, 0).map(|tile| tile.target)
+                    })
+                    .with_search(game.overmap_search.as_deref())
             }),
             nearby,
             messages,

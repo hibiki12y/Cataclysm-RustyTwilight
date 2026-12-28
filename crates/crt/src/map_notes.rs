@@ -9,6 +9,9 @@ use unicode_width::UnicodeWidthChar;
 
 use crate::controls::panels::TEXT_LIMIT;
 
+mod search;
+pub(crate) use search::MapSearch;
+
 fn on_surface(z: &i32) -> bool {
     *z == 0
 }
@@ -25,6 +28,28 @@ pub(crate) enum NoteAction {
         size: [u16; 2],
     },
     Locate {},
+    Search {
+        term: String,
+    },
+    SearchNext {
+        term: String,
+        index: usize,
+    },
+    SearchPrev {
+        term: String,
+        index: usize,
+    },
+    SearchConfirm {
+        term: String,
+        index: usize,
+    },
+    SearchCancel {
+        term: String,
+        index: usize,
+    },
+    ToggleExplored {},
+    TogglePath {},
+    ToggleWaypoint {},
     Set {
         previous: Option<String>,
         text: String,
@@ -44,16 +69,46 @@ pub(crate) enum NoteAction {
     },
 }
 
+impl NoteAction {
+    pub(crate) fn is_search(&self) -> bool {
+        matches!(
+            self,
+            Self::Search { .. }
+                | Self::SearchNext { .. }
+                | Self::SearchPrev { .. }
+                | Self::SearchConfirm { .. }
+                | Self::SearchCancel { .. }
+        )
+    }
+}
+
 /// Private web data for the notes manager. Only the note at the cursor needs
 /// its entire text. Keep the other titles short even at the 512-note limit.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct NoteSheet {
     center: [i32; 3],
     player: [i32; 3],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    search: Option<search::SearchStatus>,
     dangerous: bool,
     limit: usize,
     full: bool,
     entries: Vec<NoteEntry>,
+    explored: Vec<[i32; 3]>,
+    path: Vec<[i32; 3]>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    mark_cells: Vec<MarkCell>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    waypoint: Option<[i32; 3]>,
+}
+
+/// Terrain glyphs are not unique. Only the marked squares in this view need
+/// extra visibility and mission information for the owner's overlays.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+struct MarkCell {
+    at: [i32; 3],
+    known: bool,
+    target: bool,
 }
 
 /// Keep the input verbatim for editing. The presentation is derived from it,
@@ -69,6 +124,48 @@ struct NoteEntry {
     #[serde(skip_serializing_if = "Option::is_none")]
     label: Option<String>,
     dangerous: bool,
+}
+
+impl NoteSheet {
+    /// A missing tile means fog. A known tile can be a mission target.
+    pub(crate) fn with_mark_cells(
+        mut self: Box<Self>,
+        [width, height]: [u16; 2],
+        mut target: impl FnMut([i32; 3]) -> Option<bool>,
+    ) -> Box<Self> {
+        let [x, y, z] = self.center;
+        let mut marked = self.explored.clone();
+        marked.extend_from_slice(&self.path);
+        marked.extend(
+            self.entries
+                .iter()
+                .map(|entry| entry.note.position())
+                .filter(|&[nx, ny, nz]| {
+                    nz == z
+                        && nx.abs_diff(x) <= u32::from(width / 2)
+                        && ny.abs_diff(y) <= u32::from(height / 2)
+                }),
+        );
+        marked.sort_unstable_by_key(mark_key);
+        marked.dedup();
+        self.mark_cells = marked
+            .into_iter()
+            .map(|at| {
+                let status = target(at);
+                MarkCell {
+                    at,
+                    known: status.is_some(),
+                    target: status == Some(true),
+                }
+            })
+            .collect();
+        self
+    }
+
+    pub(crate) fn with_search(mut self: Box<Self>, search: Option<&MapSearch>) -> Box<Self> {
+        self.search = search.map(MapSearch::status);
+        self
+    }
 }
 
 /// Maximum number of saved overmap notes in one campaign.
@@ -203,11 +300,66 @@ impl MapNote {
 pub(crate) struct MapNotes {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     entries: Vec<MapNote>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    explored: Vec<[i32; 3]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    path: Vec<[i32; 3]>,
+}
+
+// Match the checkpoint's note order. A viewport only needs a contiguous
+// run of rows on a single floor, even when the survivor has many marks.
+fn mark_key(&[x, y, z]: &[i32; 3]) -> (i32, i32, i32) {
+    (z, y, x)
+}
+
+fn toggle_mark(marks: &mut Vec<[i32; 3]>, at: [i32; 3]) {
+    match marks.binary_search_by_key(&mark_key(&at), mark_key) {
+        Ok(index) => {
+            marks.remove(index);
+        }
+        Err(index) => marks.insert(index, at),
+    }
+}
+
+fn visible_marks(
+    marks: &[[i32; 3]],
+    [x, y, z]: [i32; 3],
+    [width, height]: [u16; 2],
+) -> impl Iterator<Item = [i32; 3]> + '_ {
+    let half = i32::from(height / 2);
+    let start = marks.partition_point(|&[_, my, mz]| (mz, my) < (z, y.saturating_sub(half)));
+    marks[start..]
+        .iter()
+        .copied()
+        .take_while(move |&[_, my, mz]| mz == z && my <= y.saturating_add(half))
+        .filter(move |&[mx, _, _]| mx.abs_diff(x) <= u32::from(width / 2))
 }
 
 impl MapNotes {
     pub(crate) fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.entries.is_empty() && !self.has_marks()
+    }
+
+    pub(crate) fn has_marks(&self) -> bool {
+        !self.explored.is_empty() || !self.path.is_empty()
+    }
+
+    pub(crate) fn toggle_explored(&mut self, at: [i32; 3]) {
+        toggle_mark(&mut self.explored, at);
+    }
+
+    pub(crate) fn toggle_path(&mut self, at: [i32; 3]) {
+        toggle_mark(&mut self.path, at);
+    }
+
+    pub(crate) fn has_explored_in(&self, center: [i32; 3], size: [u16; 2]) -> bool {
+        visible_marks(&self.explored, center, size).next().is_some()
+    }
+
+    pub(crate) fn is_explored(&self, at: [i32; 3]) -> bool {
+        self.explored
+            .binary_search_by_key(&mark_key(&at), mark_key)
+            .is_ok()
     }
 
     pub(crate) fn get(&self, coord: RegionCoord) -> Option<&MapNote> {
@@ -244,7 +396,13 @@ impl MapNotes {
         Ok(())
     }
 
-    pub(crate) fn sheet(&self, center: [i32; 3], player: [i32; 3]) -> Box<NoteSheet> {
+    pub(crate) fn sheet(
+        &self,
+        center: [i32; 3],
+        player: [i32; 3],
+        size: [u16; 2],
+        waypoint: Option<[i32; 3]>,
+    ) -> Box<NoteSheet> {
         let entries = self
             .iter()
             .map(|n| {
@@ -277,10 +435,15 @@ impl MapNotes {
         Box::new(NoteSheet {
             center,
             player,
+            search: None,
             dangerous: self.is_dangerous(center),
             limit: TEXT_LIMIT,
             full: self.entries.len() >= MAX_NOTES,
             entries,
+            explored: visible_marks(&self.explored, center, size).collect(),
+            path: visible_marks(&self.path, center, size).collect(),
+            mark_cells: Vec::new(),
+            waypoint,
         })
     }
 
@@ -356,6 +519,15 @@ impl MapNotes {
     /// Validate restored notes for uniqueness, order, and bounds.
     pub(crate) fn validate(&self) -> Result<()> {
         ensure!(self.entries.len() <= MAX_NOTES, "too many map notes");
+        for marks in [&self.explored, &self.path] {
+            ensure!(
+                marks.iter().all(|at| (-10..=10).contains(&at[2]))
+                    && marks
+                        .windows(2)
+                        .all(|pair| mark_key(&pair[0]) < mark_key(&pair[1])),
+                "invalid, duplicate or unordered overmap marks"
+            );
+        }
         let mut last = None;
         for note in &self.entries {
             ensure!(note.valid(), "invalid map note");
@@ -441,7 +613,7 @@ mod tests {
         let notes: MapNotes = serde_json::from_value(original.clone()).unwrap();
         notes.validate().unwrap();
         assert_eq!(serde_json::to_value(&notes).unwrap(), original);
-        let nearby = notes.sheet([0; 3], [0; 3]);
+        let nearby = notes.sheet([0; 3], [0; 3], [63, 29], None);
         assert_eq!(nearby.entries[0].note.symbol, '!');
         assert_eq!(nearby.entries[0].note.text.chars().count(), 81);
         assert_eq!(
@@ -449,7 +621,7 @@ mod tests {
             81
         );
         assert_eq!(nearby.entries[1].note.symbol, 'N');
-        let selected = notes.sheet([-1, 0, 0], [0; 3]);
+        let selected = notes.sheet([-1, 0, 0], [0; 3], [63, 29], None);
         assert_eq!(selected.entries[0].note.text, raw);
         assert_eq!(selected.entries[0].label.as_ref().unwrap(), &label);
     }
@@ -473,7 +645,7 @@ mod tests {
         assert!(notes.is_dangerous(corner));
         assert!(!notes.is_dangerous([corner[0] - 1, corner[1], -2]));
         assert!(!notes.is_dangerous([corner[0], corner[1], -1]));
-        let sheet = notes.sheet(corner, at);
+        let sheet = notes.sheet(corner, at, [63, 29], None);
         assert!(sheet.dangerous);
         assert!(sheet.entries[1].dangerous);
         assert_eq!(sheet.entries[1].note.danger_radius, None);
@@ -483,6 +655,44 @@ mod tests {
         assert!(!notes.is_dangerous(at));
         assert!(notes.remove_at(corner));
         assert!(!notes.is_dangerous(corner));
+    }
+
+    /// Marks use strict floor/row/column order so duplicate cells and invalid
+    /// floors cannot change which saved flag the next toggle removes.
+    #[test]
+    fn overmap_marks_reject_bad_checkpoints_and_clip_at_coordinate_limits() {
+        for field in ["explored", "path"] {
+            for bad in [
+                json!([[0, 0, -11]]),
+                json!([[0, 0, 11]]),
+                json!([[0, 0, 0], [0, 0, 0]]),
+                json!([[0, 0, 0], [1, 0, -1]]),
+                json!([[0, 1, 0], [1, 0, 0]]),
+                json!([[1, 0, 0], [0, 0, 0]]),
+            ] {
+                let notes: MapNotes = serde_json::from_value(json!({(field): bad})).unwrap();
+                assert!(notes.validate().is_err());
+            }
+        }
+        let mut notes = MapNotes::default();
+        let center = [i32::MAX, i32::MIN, -10];
+        let edge = [i32::MAX - 7, i32::MIN + 3, -10];
+        for at in [
+            edge,
+            [i32::MIN, i32::MAX, -10],
+            [i32::MAX, i32::MIN, 10],
+            center,
+        ] {
+            notes.toggle_explored(at);
+            notes.toggle_path(at);
+        }
+        notes.validate().unwrap();
+        let sheet = notes.sheet(center, center, [15, 7], None);
+        assert_eq!(sheet.explored, [center, edge]);
+        assert_eq!(sheet.path, [center, edge]);
+        for op in ["toggle_explored", "toggle_path", "toggle_waypoint"] {
+            assert!(serde_json::from_value::<NoteAction>(json!({"op":op,"radius":0})).is_err());
+        }
     }
 
     /// A truncated or malformed danger command must never clear a valid mark.

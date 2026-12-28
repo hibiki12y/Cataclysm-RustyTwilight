@@ -73,7 +73,7 @@ pub(crate) fn map_mode(game: &Session) -> bool {
 /// letters are text or actions.
 /// Variant of [`scrollable`] that reuses a precomputed panel row presence flag.
 pub(crate) fn scrollable_with(game: &Session, panel_has_rows: bool) -> bool {
-    if game.editing() {
+    if game.editing() || game.confirming_npc_action() {
         return false;
     }
     if game.mode.item_list() {

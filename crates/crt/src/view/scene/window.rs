@@ -316,24 +316,49 @@ impl View {
                     .and_then(|f| data.furniture(scene.id(f.id)))
                     .or_else(|| data.terrain(scene.id(terrain.id)))
                     .map_or("", |def| self.ground_name(def));
-                let trap = contents
-                    .as_ref()
-                    .and_then(|c| c.trap)
-                    .and_then(|t| data.trap(scene.id(t.id)));
-                let ground = trap.map_or_else(
-                    || ground.to_owned(),
-                    |t| format!("{} / {ground}", self.language.trap_name(t)),
-                );
-                if let Some(field) = contents.as_ref().and_then(|c| c.field) {
+                let Some(contents) = contents else {
+                    return ground.into();
+                };
+                // Only the displayed pile and parts are known here. A local
+                // lookup could reveal an unrelated item on the player's floor.
+                let tr = |ko, en| self.language.text(ko, en);
+                let thing = if let Some(body) = scene.bodies.iter().find(|b| b.at == point) {
+                    let name = self.language.monster_name_by_id(data, scene.id(body.id));
+                    format!("{}  {name}", tr("시체", "Corpse"))
+                } else if let Some(vehicle) = &contents.vehicle {
+                    let label = tr("차량", "Vehicle");
+                    vehicle.parts.last().map_or_else(
+                        || label.to_owned(),
+                        |part| {
+                            let name = self
+                                .language
+                                .vehicle_part_name(&mission.world, scene.id(part.id));
+                            format!("{label}  {name}")
+                        },
+                    )
+                } else if let Some(trap) = contents.trap.and_then(|t| data.trap(scene.id(t.id))) {
+                    format!("{} / {ground}", self.language.trap_name(trap))
+                } else if let Some(item) = contents.item {
+                    let name = self.language.item_name_by_id(data, scene.id(item));
+                    let more = if contents.more_items {
+                        tr(" 외 다른 물품", " and more")
+                    } else {
+                        ""
+                    };
+                    format!("{ground} / {name}{more}")
+                } else {
+                    ground.to_owned()
+                };
+                if let Some(field) = contents.field {
                     if let Some(kind) = FieldKind::from_id(scene.id(field.id)) {
                         return format!(
-                            "{} {} / {ground}",
+                            "{} {} / {thing}",
                             self.language.field_name(kind),
                             field.level
                         );
                     }
                 }
-                ground
+                thing
             }
             None => self
                 .language
