@@ -31,6 +31,9 @@
   cancellations must leave the active access file and permissions unchanged.
 - Announce gateway readiness only after binding. Hold a port open to check
   failed startup, then send an immediate HTTPS request without a retry.
+- When changing the guest asset query, check the private gateway's
+  `browserAssetQuery` as well. Request the creation and play pages through
+  the gateway and load the modules they reference with a real browser.
 - For gateway browser tests, wait for a visible canvas with distinct pixels.
   The welcome message can hide the banner before the first frame. Check that
   a delayed frame passes in WebKit and a permanently blank frame times out.

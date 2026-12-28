@@ -37,6 +37,9 @@ func (g *gateway) reject(w http.ResponseWriter, status int) {
 	http.Error(w, http.StatusText(status), status)
 }
 
+// Match the cache key used by the private creation and play pages.
+const browserAssetQuery = "v=cg4"
+
 // Only reviewed browser modules and styles may use the cache version.
 // The audio module is application code. Media files stay private.
 func browserAsset(path string) bool {
@@ -91,7 +94,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// Only this fixed choice can be carried through sign-in.
 		role = "watch"
 	} else if browserAsset(path) {
-		if r.URL.RawQuery != "" && r.URL.RawQuery != "v=cg3" {
+		if r.URL.RawQuery != "" && r.URL.RawQuery != browserAssetQuery {
 			g.reject(w, http.StatusBadRequest)
 			return
 		}

@@ -159,14 +159,15 @@ func TestLiveCreation(t *testing.T) {
 	owner.http(t, "POST", "/auth/login", 303)
 	viewer.http(t, "POST", "/auth/login", 303)
 	viewer.http(t, "GET", "/", 303)
-	if !strings.Contains(viewer.http(t, "GET", "/?role=watch", 200), "create.js") {
-		t.Fatal("expected waiting page")
+	// An outdated allowlist can serve the page but reject its own modules.
+	if !strings.Contains(viewer.http(t, "GET", "/?role=watch", 200), `src="create.js?`+browserAssetQuery+`"`) {
+		t.Fatal("the waiting page and gateway disagree on the creation script URL")
 	}
 	for _, asset := range []string{"/create.js", "/creation.js", "/creation-model.js", "/creation.css",
 		"/horizon.js", "/lobby-protocol.js", "/lobby.css", "/protocol.js", "/atlas.js",
 		"/app.js", "/style.css", "/audio.js", "/panels.js", "/renderer.js"} {
 		viewer.http(t, "GET", asset, 200)
-		viewer.http(t, "GET", asset+"?v=cg3", 200)
+		viewer.http(t, "GET", asset+"?"+browserAssetQuery, 200)
 	}
 	status := viewer.http(t, "GET", "/api/status", 200)
 	if !strings.Contains(status, `"creating":true`) || strings.Contains(status, "seed") {
@@ -196,6 +197,9 @@ func TestLiveCreation(t *testing.T) {
 	}
 	if strings.Contains(viewer.http(t, "GET", "/api/status", 200), `"creating":true`) {
 		t.Fatal("spectator still waiting")
+	}
+	if !strings.Contains(owner.http(t, "GET", "/", 200), `src="app.js?`+browserAssetQuery+`"`) {
+		t.Fatal("the play page and gateway disagree on the game script URL")
 	}
 	viewer.ws(t, "player", 403)
 	player := owner.ws(t, "player", 101)
