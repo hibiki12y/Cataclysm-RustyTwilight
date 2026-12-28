@@ -6,14 +6,16 @@
  * auto-walk Stride timer, SoundCursor dedup, and localStorage preferences.
  */
 
-import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cg5';
-import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cg5';
+import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cg6';
+import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cg6';
 import {
   buildActionMenuItems,
   buildPauseMenuItems,
   captureBindingKey,
   moveCharacterFocus,
+  moveVehicleView,
   openMapNote,
+  overmapScrollTarget,
   renderActionMenuModal,
   renderHelpModal,
   renderLessonModal,
@@ -25,7 +27,8 @@ import {
   renderSidebar,
   renderSlotModal,
   renderUtilityBar,
-} from './panels.js?v=cg5';
+  resetTravelDialog,
+} from './panels.js?v=cg6';
 import {
   accessEndedMessage,
   buildClientMessage,
@@ -34,6 +37,8 @@ import {
   computeReconnectDelayMs,
   cycleSidebarStyle,
   detectStairUnderPlayer,
+  edgeDirection,
+  EDGE_SCROLL_RATES,
   getSafeStorage,
   htmlLangTag,
   inspectTarget,
@@ -52,6 +57,7 @@ import {
   normalizeLocale,
   normalizeServerLocales,
   normalizeSidebarStyle,
+  overmapOffset,
   parseRole,
   parseServerMessage,
   planEditSubmission,
@@ -73,8 +79,9 @@ import {
   MAX_ZOOM_STEPS,
   nextZoom,
   zoomPixels,
-} from './protocol.js?v=cg5';
-import { MapRenderer, reprojectPan } from './renderer.js?v=cg5';
+  zoomScale,
+} from './protocol.js?v=cg6';
+import { MapRenderer, reprojectPan } from './renderer.js?v=cg6';
 
 const els = {
   appShell: document.getElementById('app'),
@@ -198,6 +205,13 @@ let cachedSlotsUsed = null;
 /** @type {number | null} */
 let prevSnapshotAction = null;
 let pendingStopSuppress = false;
+/** @type {number | null} */
+let pendingTravelSerial = null;
+let edgeScroll = null;
+let pendingChartStep = null;
+// Ignore new edge gestures while a key, click or language change can
+// still replace the chart. Each of these receives a snapshot.
+let chartRepliesDue = 0;
 let lastMode = null;
 let hadModalOpen = false;
 let reconnectAttempt = 0;
@@ -274,14 +288,22 @@ function sendMessage(message) {
   }
   ws.send(JSON.stringify(guarded));
   // Language changes also receive a snapshot. Inspections have their own reply.
-  if (message.type === 'command' || message.type === 'language') renderer.queueLookInput(message.command);
+  if (message.type === 'command' || message.type === 'language') {
+    if (snapshot?.mode === 'overmap') chartRepliesDue++;
+    renderer.queueLookInput(message.command);
+  }
   return true;
 }
 
 /**
  * @param {Record<string, any>} command
+ * @param {boolean} [scrolling]
  */
-function sendCommand(command) {
+function sendCommand(command, scrolling = false) {
+  if (!scrolling) stopEdgeScroll();
+  // A chart command made for the old center cannot safely be replayed
+  // at the next one. Keyboard navigation and closing remain available.
+  if (pendingChartStep && command?.cmd === 'map_note') return false;
   if (command?.cmd === 'panel' && command.id === 'look' && prefs.keymap === 'bn' &&
       canSendCommand(role) && snapshot?.map && snapshot.mode === 'move' && snapshot.scene?.window) {
     const { scene, action } = snapshot;
@@ -324,7 +346,18 @@ function sendCommand(command) {
     }
     pendingStopSuppress = true;
   }
-  return sendMessage({ type: 'command', command });
+  // Touch and keyboard share one W request. A copy of the old chart
+  // can arrive before its reply, including during a language change.
+  const travel = command?.cmd === 'map_note' && command.action?.op === 'travel';
+  if (travel && pendingTravelSerial !== null) return false;
+  const sent = sendMessage({ type: 'command', command });
+  if (sent) keyRepeatGuard.onCommand(command);
+  if (sent && travel) {
+    pendingTravelSerial = command.action.serial;
+    const button = els.screenModal.querySelector('.om-travel');
+    if (button) button.disabled = true;
+  }
+  return sent;
 }
 
 function activeSoundpackId() {
@@ -437,6 +470,11 @@ function playSoundCues(cues) {
 
 function hasLocalOverlay() {
   return helpOpen || logOpen || menuOpen || actionMenuOpen || Boolean(localQuestion);
+}
+
+function canUseMapPointer() {
+  return snapshot?.map && !hasLocalOverlay() && !snapshot.question && !snapshot.lesson &&
+    snapshot.status?.slots?.selected == null;
 }
 
 // Reading a menu must not silently spend turns on an outstanding route.
@@ -602,6 +640,8 @@ function scheduleRender() {
  */
 function updateUI() {
   if (accessEnded) return;
+  // A captured touch can outlive a dialog, even without a move while it is open.
+  if (pointers.size && !canUseMapPointer()) resetPointers();
   syncStrideTimer();
   if (els.appShell) {
     els.appShell.dataset.sidebarStyle = prefs.sidebar_style;
@@ -668,12 +708,17 @@ function updateUI() {
 
   renderScreenModal(els.screenModal, snapshot, role, snapshotLang, {
     keymap: prefs.keymap,
+    keyRepeatGuard,
+    deferTravel: hasLocalOverlay(),
+    travelPending: () => pendingTravelSerial !== null || pendingChartStep !== null,
     projection,
     onCommand: sendCommand,
     onSkillOffer: askSkillPurchase,
     onEditSubmit,
     onBack: () => sendCommand({ cmd: 'back' }),
   });
+
+  if (edgeScroll) scheduleEdgeScroll();
 
   renderSlotModal(els.slotModal, snapshot, role, snapshotLang, {
     onCommand: sendCommand,
@@ -823,6 +868,12 @@ function updateUI() {
       if (Number.isInteger(steps) && steps >= 1 && steps <= MAX_ZOOM_STEPS) {
         setZoom(Math.round(prefs.zoom * steps / prefs.zoom_steps), steps);
       }
+    },
+    onEdgeScroll: rate => {
+      if (!EDGE_SCROLL_RATES.includes(rate)) return;
+      prefs.edge_scroll = rate;
+      storePreferences();
+      updateUI();
     },
     onAutoSelectTarget: () => {
       prefs.auto_select_target = !prefs.auto_select_target;
@@ -1140,15 +1191,6 @@ function centerCamera() {
   scheduleRender();
 }
 
-// BN's default MOVE_VIEW_OFFSET is one square. On an isometric map, two
-// diagonally adjacent squares span one tile width or half a tile height.
-function panCamera(dx, dy) {
-  const width = currentZoomWidth();
-  const height = renderer.atlas?.projection === 'isometric' ? width / 2 : width;
-  renderer.pan = [renderer.pan[0] - dx * width, renderer.pan[1] - dy * height];
-  scheduleRender();
-}
-
 function cycleTileset() {
   if (textOnly) return;
   const idx = serverTilesets.indexOf(prefs.tileset);
@@ -1171,6 +1213,7 @@ function zoomBy(delta, wrap = true) {
 }
 
 function setZoom(index, steps) {
+  stopEdgeScroll();
   if (index === prefs.zoom && steps === prefs.zoom_steps) return;
   const projection = renderer.atlas?.projection ?? 'square';
   const width = currentZoomWidth();
@@ -1196,13 +1239,11 @@ function syncCursorCamera(rejected = false) {
   const aiming = player && prefs.keymap === 'bn' && snapshot?.mode === 'aim' &&
     snapshot.overmap_mini?.kind === 'scenario';
   const nearby = player && snapshot?.mode === 'panel' && snapshot.list?.id === 'listitems';
-  const entering = !renderer.lookView;
-  renderer.setLookCursor(prefs.keymap === 'bn' && (looking || nearby) && !!snapshot.scene?.window,
-    lookCursorFocus(snapshot, role), rejected);
-  renderer.setLooking(looking || aiming || !!renderer.lookView, currentZoomWidth());
-  // Save the old pan first. The new server cursor includes that offset.
-  if (entering && renderer.lookView) renderer.centerLook(renderer.lookView.center);
-  renderer.setAiming(aiming ? snapshot.scene : null, prefs.fixed_camera);
+  renderer.syncCursorCamera({
+    looking, trackLook: prefs.keymap === 'bn' && (looking || nearby) && !!snapshot.scene?.window,
+    focus: lookCursorFocus(snapshot, role), rejected, width: currentZoomWidth(),
+    aimScene: aiming ? snapshot.scene : null, fixedCamera: prefs.fixed_camera,
+  });
 }
 
 /**
@@ -1212,6 +1253,23 @@ function syncCursorCamera(rejected = false) {
  * @param {boolean} [ignored=false]
  */
 function applySnapshot(nextSnapshot, refusedCode = null, ignored = false) {
+  keyRepeatGuard.onSnapshot(nextSnapshot);
+  chartRepliesDue = nextSnapshot?.mode === 'overmap' ? Math.max(0, chartRepliesDue - 1) : 0;
+  if (pendingChartStep) {
+    const sheet = nextSnapshot?.mode === 'overmap' && nextSnapshot.map_notes;
+    const center = !sheet?.travel?.confirm && !sheet?.search && sheet?.center;
+    const same = at => at.every((n, i) => center?.[i] === n);
+    // A language refresh can repeat the old chart before the pan reply.
+    if (refusedCode || ignored || !same(pendingChartStep.action.center)) {
+      if (refusedCode || ignored || !same(pendingChartStep.at)) stopEdgeScroll();
+      pendingChartStep = null;
+    }
+  }
+  // A refused answer can leave the same revision open for another try.
+  if (refusedCode || ignored) resetTravelDialog(els.screenModal);
+  if (refusedCode || ignored || nextSnapshot?.map_notes?.travel?.serial !== pendingTravelSerial) {
+    pendingTravelSerial = null;
+  }
   if (localQuestion?.skill || nextSnapshot?.question || nextSnapshot?.lesson || nextSnapshot?.hud?.finished) {
     localQuestion = null;
   }
@@ -1223,6 +1281,7 @@ function applySnapshot(nextSnapshot, refusedCode = null, ignored = false) {
       Boolean(lookCursorFocus(snapshot, role)) !== Boolean(lookCursorFocus(nextSnapshot, role)) ||
       snapshot?.mode !== nextSnapshot?.mode || snapshot?.action !== nextSnapshot?.action) {
     // A held click belongs to the map where the press began.
+    stopEdgeScroll();
     resetPointers();
     renderer.hovered = null;
     inspectState = null;
@@ -1290,7 +1349,10 @@ function handleServerMessage(msg) {
     case 'welcome': {
       reconnectAttempt = 0;
       connected = true;
+      resetEdgeInput();
       resetPointers();
+      resetTravelDialog(els.screenModal);
+      pendingTravelSerial = null;
       // A fresh socket may resume the same turn, zone and cursor position.
       inspectState = null;
       lastInspectKey = '';
@@ -1443,6 +1505,7 @@ function handleServerMessage(msg) {
 function endAccess(message) {
   if (accessEnded) return;
   accessEnded = true;
+  stopEdgeScroll();
   if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
   atlasAbortController?.abort();
   soundPlayer.stop();
@@ -1520,6 +1583,7 @@ async function performLogout() {
 // History navigation detaches the socket before its close handler can run.
 // Keep the editor and its draft, but retire input tied to this connection.
 function pauseInput() {
+  resetEdgeInput();
   connected = false;
   welcomed = false;
   resetPointers();
@@ -1530,6 +1594,7 @@ function pauseInput() {
 
 // A history restore must authenticate again before drawing private state.
 window.addEventListener('pagehide', (event) => {
+  stopEdgeScroll();
   if (event.persisted && gateway) {
     endAccess(accessEndedMessage(401, activeLang));
     return;
@@ -1728,6 +1793,88 @@ els.volumeSlider?.addEventListener('input', () => {
   setVolume(els.volumeSlider.value);
 });
 
+// Only a mouse hovering over free LOOK or the interactive chart can arm
+// edge scrolling. A keyboard action or a different gesture ends it.
+function stopEdgeScroll() {
+  if (edgeScroll?.timer != null) window.clearTimeout(edgeScroll.timer);
+  edgeScroll = null;
+}
+
+function resetEdgeInput() {
+  stopEdgeScroll();
+  pendingChartStep = null;
+  chartRepliesDue = 0;
+}
+
+function edgeTarget(chart) {
+  if (prefs.keymap !== 'bn' || prefs.edge_scroll < 0 || !connected || !welcomed || quitReceived ||
+      document.hidden || document.hasFocus?.() === false || pointers.size || hasLocalOverlay() ||
+      !canSendCommand(role) || snapshot?.overmap_mini?.kind !== 'scenario' || snapshot.hud?.finished || snapshot.editing) return null;
+  if (chart) {
+    if (snapshot.mode !== 'overmap' || pendingTravelSerial !== null ||
+        chartRepliesDue > (pendingChartStep ? 1 : 0)) return null;
+    return overmapScrollTarget(els.screenModal);
+  }
+  if (!lookCursorFocus(snapshot, role) || !renderer.lookView || renderer.lookView.pending.length) return null;
+  return { viewport: els.mapCanvas };
+}
+
+function scheduleEdgeScroll() {
+  const state = edgeScroll;
+  if (!edgeTarget(state.chart)) return stopEdgeScroll();
+  if (state.timer != null || pendingChartStep) return;
+  state.timer = window.setTimeout(() => {
+    if (state !== edgeScroll) return;
+    state.timer = null;
+    const target = edgeTarget(state.chart);
+    const direction = target && edgeDirection(target.viewport.getBoundingClientRect(), state.x, state.y);
+    if (!direction) return stopEdgeScroll();
+    const speed = state.chart ? 2 : Math.max(1, Math.trunc(1 / zoomScale(prefs.zoom, prefs.zoom_steps)));
+    const step = speed * (state.moved ? 2 : 1);
+    state.moved = false;
+    const dx = direction.dx * step;
+    const dy = direction.dy * step;
+    if (state.chart) {
+      // Wait for the new chart before starting another interval. A slow
+      // connection must never accumulate a queue of cursor commands.
+      const command = overmapOffset(target.center, target.size, dx, dy);
+      if (!command || !sendCommand(command, true)) return stopEdgeScroll();
+      pendingChartStep = command;
+      const travel = els.screenModal.querySelector('.om-travel');
+      if (travel) travel.disabled = true;
+      return;
+    }
+    if (!renderer.scrollLook(snapshot.scene, prefs.fixed_camera, currentZoomWidth(), dx, dy)) return stopEdgeScroll();
+    scheduleRender();
+    scheduleEdgeScroll();
+  }, prefs.edge_scroll);
+}
+
+function moveAtEdge(ev, chart) {
+  const target = ev.pointerType === 'mouse' && !ev.buttons && edgeTarget(chart);
+  const { clientX: x, clientY: y } = ev;
+  if (!target || (chart && !target.viewport.contains(ev.target)) ||
+      !edgeDirection(target.viewport.getBoundingClientRect(), x, y)) {
+    stopEdgeScroll();
+    return false;
+  }
+  if (edgeScroll?.chart !== chart) {
+    stopEdgeScroll();
+    edgeScroll = { chart, moved: true };
+  }
+  if (edgeScroll.x !== x || edgeScroll.y !== y) edgeScroll.moved = true;
+  edgeScroll.x = x;
+  edgeScroll.y = y;
+  scheduleEdgeScroll();
+  return true;
+}
+
+document.addEventListener('visibilitychange', stopEdgeScroll);
+els.screenModal.addEventListener('pointermove', ev => moveAtEdge(ev, true));
+for (const event of ['pointerleave', 'pointercancel', 'pointerdown', 'lostpointercapture', 'wheel']) {
+  els.screenModal.addEventListener(event, stopEdgeScroll, { passive: true });
+}
+
 // Canvas pointer interactions (hover inspect, drag-pan, click, wheel-zoom)
 els.mapCanvas.addEventListener('contextmenu', (ev) => ev.preventDefault());
 
@@ -1743,9 +1890,8 @@ function fingerDistance() {
 }
 
 els.mapCanvas.addEventListener('pointerdown', (ev) => {
-  if (!snapshot?.map || hasLocalOverlay() || snapshot.question || snapshot.lesson || snapshot.status?.slots?.selected != null) {
-    return;
-  }
+  stopEdgeScroll();
+  if (!canUseMapPointer()) return;
   if (ev.button === 0 || ev.button === 1 || ev.button === 2) {
     pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
     els.mapCanvas.setPointerCapture(ev.pointerId);
@@ -1760,6 +1906,7 @@ els.mapCanvas.addEventListener('pointerdown', (ev) => {
 });
 
 els.mapCanvas.addEventListener('pointermove', (ev) => {
+  if (!canUseMapPointer() || (renderer.lookView && moveAtEdge(ev, false))) return;
   const previous = pointers.get(ev.pointerId);
   if (previous) {
     pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
@@ -1788,7 +1935,7 @@ els.mapCanvas.addEventListener('pointermove', (ev) => {
   }
   // A mouse may preview a square without dragging the camera. Touch
   // contacts and captured buttons commit only through pointerup.
-  if (previous || ev.pointerType === 'touch' || hasLocalOverlay()) return;
+  if (previous || ev.pointerType === 'touch') return;
   const picked = renderer.pickClient(ev.clientX, ev.clientY, snapshot?.scene);
   const changed =
     picked?.x !== renderer.hovered?.x || picked?.y !== renderer.hovered?.y;
@@ -1802,6 +1949,7 @@ els.mapCanvas.addEventListener('pointermove', (ev) => {
 });
 
 function releasePointer(ev) {
+  stopEdgeScroll();
   if (!pointers.delete(ev.pointerId)) return false;
   if (pointers.size) {
     pointerDragged = true;
@@ -1815,10 +1963,7 @@ function releasePointer(ev) {
 els.mapCanvas.addEventListener('pointercancel', releasePointer);
 els.mapCanvas.addEventListener('lostpointercapture', releasePointer);
 els.mapCanvas.addEventListener('pointerup', (ev) => {
-  if (!releasePointer(ev)) return;
-  if (!snapshot?.map || hasLocalOverlay() || snapshot.question || snapshot.lesson || snapshot.status?.slots?.selected != null) {
-    return;
-  }
+  if (!releasePointer(ev) || !canUseMapPointer()) return;
   if (ev.button !== 0 && ev.button !== 2) return;
   const picked = renderer.pickClient(ev.clientX, ev.clientY, snapshot.scene);
   if (!picked) return;
@@ -1833,6 +1978,7 @@ els.mapCanvas.addEventListener('pointerup', (ev) => {
 });
 
 els.mapCanvas.addEventListener('pointerleave', () => {
+  stopEdgeScroll();
   // Keep the last LOOK square available to the action buttons beside the map.
   if (lookCursorFocus(snapshot, role)) return;
   if (renderer.hovered) {
@@ -1845,7 +1991,8 @@ els.mapCanvas.addEventListener('pointerleave', () => {
 els.mapCanvas.addEventListener(
   'wheel',
   (ev) => {
-    if (!snapshot?.map || hasLocalOverlay() || snapshot.question || snapshot.lesson || snapshot.status?.slots?.selected != null) return;
+    stopEdgeScroll();
+    if (!canUseMapPointer()) return;
     ev.preventDefault();
     const target = targetWheelCommand(ev, snapshot, { role, keymap: prefs.keymap });
     if (target) sendCommand(target);
@@ -1888,6 +2035,7 @@ window.addEventListener('keyup', (ev) => {
 });
 
 window.addEventListener('blur', () => {
+  stopEdgeScroll();
   resetPointers();
 });
 
@@ -2104,6 +2252,10 @@ function answerLocalQuestion(command) {
 }
 
 function dispatchLocalAction(action) {
+  if (action.startsWith('vehicle_')) {
+    moveVehicleView(els.listModal, action);
+    return;
+  }
   if (action.startsWith('aim_')) {
     if (!canSendCommand(role) || !renderer.aimView) return;
     renderer.moveAimView(action, snapshot.scene);
@@ -2176,16 +2328,11 @@ function dispatchLocalAction(action) {
       zoomBy(-1);
       break;
     case 'pan_left':
-      panCamera(-1, 0);
-      break;
     case 'pan_right':
-      panCamera(1, 0);
-      break;
     case 'pan_up':
-      panCamera(0, -1);
-      break;
     case 'pan_down':
-      panCamera(0, 1);
+      renderer.panCamera(action, currentZoomWidth());
+      scheduleRender();
       break;
     case 'center_camera':
       centerCamera();
@@ -2268,6 +2415,7 @@ function handleOverlayKey(ev) {
 
 // Keyboard handling with strict Snapshot.question repeat suppression.
 window.addEventListener('keydown', (ev) => {
+  stopEdgeScroll();
   if (framed || accessEnded || ev.defaultPrevented) return;
 
   const player = canSendCommand(role);
@@ -2362,11 +2510,12 @@ window.addEventListener('keydown', (ev) => {
 });
 
 window.addEventListener('resize', () => {
+  stopEdgeScroll();
   scheduleRender();
   // Switching to taller touch rows can push the current choice below the list.
   const menu = actionMenuOpen ? els.actionMenuModal : menuOpen && menuView === 'pause' ? els.menuModal : null;
   const selected = menu?.querySelector('button[aria-current="true"]') ??
-    els.listModal?.querySelector(':scope[data-nearby="true"] .list-row.selected');
+    els.listModal?.querySelector(':scope[data-nearby="true"] .list-row.selected, .vehicle-mount.selected');
   selected?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 });
 

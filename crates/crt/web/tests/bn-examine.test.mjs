@@ -111,6 +111,20 @@ test('curtain removal requires a visible enabled t with the exact case', () => {
   assert.deepEqual(input(legacy, 'p'), choose(0, 'p'));
 });
 
+/// A portable table offers both t and T. The physical key during IME
+/// composition must preserve Shift, and filtering must not redirect it.
+test('tourist table flip and take-down use distinct examine shortcuts', () => {
+  const table = menu([row('g', 11), row('t', 12), row('T', 13), row('c', 14)], ['g', 't', 'T', 'c']);
+  const shifted = { shiftKey: true, code: 'KeyT' };
+  assert.deepEqual(input(table, 't'), choose(0, 't'));
+  assert.deepEqual(input(table, 'T', shifted), choose(0, 'T'));
+  assert.deepEqual(input(table, 'Process', { ...shifted, isComposing: true }), choose(0, 'T'));
+  assert.equal(input(table, 'T', { ...shifted, repeat: true }), null);
+  table.list.rows.splice(2, 1);
+  assert.equal(input(table, 'T', shifted), null);
+  assert.deepEqual(input(table, 't'), choose(0, 't'));
+});
+
 /// NPC actions keep distinct letter cases. Only a two-answer yes/no
 /// prompt accepts uppercase aliases, and unrelated navigation still works.
 test('examine shortcuts preserve NPC choices, confirmation aliases and navigation', () => {

@@ -16,6 +16,8 @@ import {
   DEFAULT_TILESET,
   DEFAULT_ZOOM_INDEX,
   detectStairUnderPlayer,
+  edgeDirection,
+  overmapOffset,
   formatHudNeed,
   formatShortcut,
   htmlLangTag,
@@ -269,6 +271,7 @@ test('localStorage preferences default to MSX++UnDeadPeopleEdition and sanitize 
     tileset: 'HitButton_iso',
     zoom: 6,
     zoom_steps: 2,
+    edge_scroll: 100,
     auto_select_target: false,
     fixed_camera: true,
     language: 'en',
@@ -283,6 +286,7 @@ test('localStorage preferences default to MSX++UnDeadPeopleEdition and sanitize 
     tileset: 'HitButton_iso',
     zoom: 6,
     zoom_steps: 2,
+    edge_scroll: 100,
     auto_select_target: false,
     fixed_camera: true,
     language: 'en',
@@ -311,6 +315,7 @@ test('localStorage preferences default to MSX++UnDeadPeopleEdition and sanitize 
     tileset: DEFAULT_TILESET,
     zoom: DEFAULT_ZOOM_INDEX,
     zoom_steps: 1,
+    edge_scroll: 30,
     auto_select_target: true,
     fixed_camera: false,
     language: null,
@@ -321,6 +326,31 @@ test('localStorage preferences default to MSX++UnDeadPeopleEdition and sanitize 
     keymap: DEFAULT_KEYMAP_MODE,
     show_utility_bar: false,
   });
+});
+
+/// The active rectangle is the CSS viewport. A clipped chart or monitor
+/// scale must not turn a point outside it into an edge command.
+test('the outer one percent scrolls in screen coordinates and clamps short chart rows', () => {
+  const bounds = { left: 11, top: 23, width: 800, height: 300 };
+  const at = (x, y) => edgeDirection(bounds, 11 + x, 23 + y);
+  assert.deepEqual(at(8, 3), { dx: -1, dy: -1 });
+  assert.deepEqual(at(792, 297), { dx: 1, dy: 1 });
+  assert.deepEqual(at(793, 70), { dx: 1, dy: 0 });
+  for (const [x, y] of [[9, 4], [791, 296], [800, 0], [-1, 299], [0, 300], [0, -1]]) assert.equal(at(x, y), null);
+  assert.deepEqual(overmapOffset([-9, 6, -2], [15, 7], -4, 4).at, [-13, 9, -2]);
+  assert.equal(overmapOffset([2147483647, 6, -2], [31, 15], 2, 0), null);
+  assert.equal(overmapOffset([0, 0, -2], [30, 15], 2, 0), null);
+});
+
+/// Old profiles and malformed values use the normal 30 ms interval. Check
+/// the disabled choice and both ends of the speed selector separately.
+test('edge scrolling accepts only intervals from BN options', () => {
+  for (const edge_scroll of [-1, 100, 30, 10]) {
+    assert.equal(sanitizePreferences({ edge_scroll }).edge_scroll, edge_scroll);
+  }
+  for (const edge_scroll of [undefined, null, 0, -2, 1, 20, 1000, '10']) {
+    assert.equal(sanitizePreferences({ edge_scroll }).edge_scroll, 30);
+  }
 });
 
 test('BN zoom wraps by keyboard, clamps on the wheel and migrates old saved defaults', () => {

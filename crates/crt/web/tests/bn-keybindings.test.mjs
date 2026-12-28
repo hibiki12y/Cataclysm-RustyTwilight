@@ -270,7 +270,40 @@ test('the overmap and missions have their own directional and tab controls', () 
   assert.deepEqual(input({ key: 'Tab', shiftKey: true }, mission), char('['));
   assert.deepEqual(input('ArrowRight', mission), press('right'));
   assert.deepEqual(input('ArrowUp', mission), press('up'));
-  assert.deepEqual(input('Tab', { map: false, mode: 'panel', list: { id: 'listitems' } }), char('t'));
+  assert.equal(input('Tab', { map: false, mode: 'panel', list: { id: 'listitems' } }), null);
+});
+
+/// Both presses of BN's destination shortcut request the inspected square.
+/// No held key, legacy client or background shortcut can accept a trip.
+test('OVERMAP W uses a server preview and yields all keys to its travel question', () => {
+  const center = [-20, 507, -2];
+  const sheet = { center, player: [700, 2, 0], explored: [], path: [], entries: [] };
+  const map = { map: false, mode: 'overmap', map_notes: sheet };
+  assert.deepEqual(keyboardBindings('CHOOSE_DESTINATION', 'OVERMAP'), ['W']);
+  assert.equal(input('W', map), null);
+  for (const [serial, path] of [[0, []], [0xffffffff, [center]]]) {
+    sheet.travel = { serial, path, confirm: false };
+    const expected = { kind: 'command', command: { cmd: 'map_note', at: center, action: { op: 'travel', serial } } };
+    assert.deepEqual(input('W', map), expected);
+    assert.deepEqual(input({ key: 'Process', code: 'KeyW', shiftKey: true, isComposing: true }, map), expected);
+    assert.equal(input('w', map), null);
+    for (const field of ['repeat', 'ctrlKey', 'altKey', 'metaKey']) assert.equal(input({ key: 'W', [field]: true }, map), null);
+    assert.equal(translateDomKey({ key: 'W' }, { ...scenario, ...map }, { keymap: 'crt' }), null);
+    assert.equal(input('W', { ...map, overmap_mini: { kind: 'valley' } }), null);
+    assert.equal(input('W', { ...map, map_notes: { ...sheet, search: { count: 1 } } }), null);
+    assert.deepEqual(input('/', map), local('note_/'));
+    assert.deepEqual(input('N', map), local('note_N'));
+  }
+  for (const serial of [-1, 1.2, 0x100000000, null, '3']) {
+    assert.equal(input('W', { ...map, map_notes: { ...sheet, travel: { ...sheet.travel, serial } } }), null);
+  }
+  for (const at of [[1, 2], [1, 2, 11], [1, 0x80000000, 0]]) {
+    assert.equal(input('W', { ...map, map_notes: { ...sheet, center: at } }), null);
+  }
+  sheet.travel = { serial: 7, path: [center], confirm: true };
+  for (const key of [...'WNLDEPGc/mMZz?0<>qQ ', 'Tab', 'ArrowUp', 'ArrowRight', 'Enter', 'Escape', 'F3']) {
+    assert.equal(input(key, map), null, key);
+  }
 });
 
 /// Marking a tile must use the overmap cursor, even while another floor
@@ -310,14 +343,210 @@ test('nearby item shortcuts choose details, comparison and sorting without payin
   const choose = action => ({ cmd: 'choose', panel: 'listitems', row: action === 'o' ? 0 : 179, action });
   const actions = [...'ec.om'].map(key => ({ key, pick: choose(key) }));
   const menu = { map: false, mode: 'panel', list: { id: 'listitems', actions } };
-  for (const [id, action] of [['EXAMINE', '.'], ['COMPARE', 'c'], ['SORT', 'o'], ['look', 'm']]) {
-    const keys = keyboardBindings(id, id === 'look' ? 'LIST_MONSTERS' : 'LIST_ITEMS');
+  for (const [id, action] of [['EXAMINE', '.'], ['COMPARE', 'c'], ['SORT', 'o']]) {
+    const keys = keyboardBindings(id, 'LIST_ITEMS');
     assert.ok(keys.length);
     for (const key of keys) {
       assert.deepEqual(input(key, menu), { kind: 'command', command: choose(action) });
       assert.equal(input({ key, repeat: true }, menu), null);
       assert.equal(input(key, { ...menu, list: { ...menu.list, actions: actions.slice(0, 1) } }), null);
     }
+  }
+  assert.equal(input('x', menu), null, 'the item map button does not bind creature look');
+});
+
+/// A search with no hits still offers an item-wide sort and reset. Neither
+/// key may fall through to creature aim, a raw restart or an old detail page.
+test('V distinguishes item filtering and reset from creature aim and restart', () => {
+  const pick = (key, row = 0) => ({ key, pick: { cmd: 'choose', panel: 'listitems', row, action: key } });
+  const menu = (actions, filter = '없는 물품') => ({
+    map: false, mode: 'panel', list: { id: 'listitems', rows: [], filter, actions },
+  });
+  const empty = menu([pick('o'), pick('r')]);
+  for (const key of keyboardBindings('FILTER', 'LIST_ITEMS')) {
+    assert.deepEqual(input(key, empty), char('/'));
+    assert.deepEqual(input(key, menu([pick('o')], '')), char('/'));
+    assert.equal(input({ key, repeat: true }, empty), null);
+    assert.deepEqual(input(key, { ...empty, editing: true }), char(key));
+  }
+  for (const key of keyboardBindings('RESET_FILTER', 'LIST_ITEMS')) {
+    assert.deepEqual(input(key, empty), { kind: 'command', command: pick('r').pick });
+    assert.equal(input({ key, repeat: true }, empty), null);
+    assert.deepEqual(input(key, { ...empty, editing: true }), char(key));
+    for (const stale of [menu([]), menu([pick('o')]), menu([pick('r')]),
+      menu([pick('o'), pick('r', 42)]), menu([pick('o'), pick('r')], '')]) {
+      assert.equal(input(key, stale), null);
+    }
+  }
+  for (const key of 'fF') assert.equal(input(key, menu([])), null);
+  for (const [code, wanted] of [['KeyR', { kind: 'command', command: pick('r').pick }], ['KeyF', char('/')]]) {
+    for (const shiftKey of [false, true]) {
+      const event = { key: 'Process', isComposing: true, keyCode: 229, code, shiftKey };
+      assert.deepEqual(input(event, empty), wanted);
+      assert.equal(input(event, { ...empty, editing: true }), null);
+    }
+  }
+});
+
+/// Use the game's LIST_MONSTERS keys with a filtered creature and a large
+/// edge row id. Only an offered lower-case action may change its rule.
+test('V creature safemode actions cannot reset a filter or act on a stale row', () => {
+  const choice = (key, row) => ({ key, pick: { cmd: 'choose', panel: 'listitems', row, action: key } });
+  const menu = (rows, actions, extra = {}) => ({
+    ...scenario, map: false, mode: 'panel', list: { id: 'listitems', rows, actions, ...extra },
+  });
+  for (const [binding, key, id, hangul] of [
+    ['SAFEMODE_BLACKLIST_ADD', 'a', 52, 'ㅁ'],
+    ['SAFEMODE_BLACKLIST_REMOVE', 'r', '18446744073709551590', 'ㄱ'],
+  ]) {
+    assert.deepEqual(keyboardBindings(binding, 'LIST_MONSTERS'), [key]);
+    const row = { id, enabled: true, selected: true };
+    const offer = choice(key, id);
+    const expected = { kind: 'command', command: offer.pick };
+    const code = 'Key' + key.toUpperCase();
+    for (const state of [menu([row], [offer]), menu([row], [offer], { filter: '좀비', tabs: { active: 1 } })]) {
+      const ime = { key: 'Process', code, isComposing: true, keyCode: 229 };
+      assert.deepEqual(input(key, state), expected);
+      assert.deepEqual(input({ key: hangul, code }, state), expected);
+      assert.deepEqual(input(ime, state), expected);
+      assert.equal(input({ ...ime, shiftKey: true }, state), null);
+      assert.equal(input(ime, { ...state, editing: true }), null);
+      assert.deepEqual(input(key, { ...state, editing: true }), char(key));
+      for (const mod of ['repeat', 'ctrlKey', 'altKey', 'metaKey']) assert.equal(input({ key, [mod]: true }, state), null);
+      for (const other of 'aArR') if (other !== key) assert.equal(input(other, state), null);
+    }
+    for (const rows of [undefined, [], [{ ...row, id: 42 }], [{ ...row, enabled: false }],
+      [{ ...row, danger: true }], [{ ...row, selected: false }]]) {
+      assert.equal(input(key, menu(rows, [offer])), null);
+    }
+    assert.equal(input(key, menu([row], [offer], { edit: {} })), null);
+    for (const actions of [[], [choice(key, 0)], [choice(key, 42)], [offer, choice('o', 0)],
+      [{ key, pick: { ...offer.pick, panel: 'look' } }], [{ key, pick: { cmd: 'key', key } }]]) {
+      assert.equal(input(key, menu([row], actions, { filter: '좀비' })), null);
+    }
+  }
+});
+
+/// BN edits a rule for the whole list, including an empty search. Check
+/// keyboard, IME and keypad inputs without letting a stale row open it.
+test('V opens the offered high and low item priority editors exactly once', () => {
+  const action = (key, row = 0) => ({ key, pick: { cmd: 'choose', panel: 'listitems', row, action: key } });
+  const menu = (actions, props = {}) => ({
+    ...scenario, mode: 'panel', map: false, list: { id: 'listitems', actions, rows: [], ...props },
+  });
+  const sort = action('o');
+  for (const [name, key, code, numpad] of [
+    ['PRIORITY_INCREASE', '+', 'Equal', 'NumpadAdd'], ['PRIORITY_DECREASE', '-', 'Minus', 'NumpadSubtract'],
+  ]) {
+    assert.deepEqual(keyboardBindings(name, 'LIST_ITEMS'), [key]);
+    const choice = action(key);
+    const actions = [sort, choice];
+    const items = menu(actions, { tabs: { active: 0 }, rows: [{ id: 42, selected: true, enabled: true }] });
+    const empty = menu(actions, { filter: '없는 물품' });
+    for (const event of [{ key }, { key: 'Unidentified', code: numpad, location: 3 },
+      { key: 'Process', code, isComposing: true, shiftKey: key === '+' }]) {
+      for (const state of [items, empty]) {
+        assert.deepEqual(input(event, state), { kind: 'command', command: choice.pick });
+        for (const mod of ['repeat', 'ctrlKey', 'altKey', 'metaKey']) {
+          assert.equal(input({ ...event, [mod]: true }, state), null);
+        }
+      }
+    }
+    for (const state of [menu([choice]), menu([sort]), menu([sort, action(key, 42)]),
+      menu([sort, action(key, '0')]), menu(actions, { edit: {} }),
+      menu(actions, { tabs: { active: 1 } }), menu(actions, { tabs: { active: 2 } })]) {
+      assert.equal(input(key, state), null);
+    }
+    assert.deepEqual(input(key, { ...items, editing: true }), char(key));
+    const guard = new KeyRepeatGuard();
+    const opts = { allowImePhysical: true };
+    const down = { key: 'ArrowDown' };
+    assert(!guard.shouldIgnore(down, items, opts));
+    assert(!guard.shouldIgnore({ ...down, repeat: true }, items, opts));
+    guard.onCommand(choice.pick);
+    assert(guard.shouldIgnore({ ...down, repeat: true }, items, opts));
+    guard.onKeyUp(down);
+    assert(!guard.shouldIgnore(down, items, opts));
+  }
+});
+
+/// Follow the shipped item and creature bindings against explicit server
+/// choices. A hidden action, old tab or held shortcut must send nothing.
+test('V separates item positions, travel, creature actions and tab keys', () => {
+  const id = '18446744073709551590';
+  const choose = action => ({ cmd: 'choose', panel: 'listitems', row: 'bto'.includes(action) ? 0 : id, action });
+  const menu = keys => ({
+    mode: 'panel', map: false, scrollable: true,
+    list: { id: 'listitems', rows: [{ id: 13, enabled: true }, { id, enabled: true, selected: true }],
+      actions: [...keys].map(key => ({ key, pick: choose(key) })) },
+  });
+  const items = menu('.<>Tmbto');
+  const creatures = menu('.xfbt');
+  const vehicles = menu('.mbt');
+  for (const [state, context, bindings] of [
+    [items, 'LIST_ITEMS', [['TRAVEL_TO', 'T'], ['LEFT', '<'], ['RIGHT', '>']]],
+    [creatures, 'LIST_MONSTERS', [['look', 'x'], ['fire', 'f']]],
+    [vehicles, 'LIST_ITEMS', []],
+  ]) {
+    for (const [name, code] of [...bindings, ['NEXT_TAB', 't'], ['PREV_TAB', 'b']]) {
+      const keys = keyboardBindings(name, context);
+      assert(keys.length, name);
+      for (const key of keys) {
+        const event = domEvent(key);
+        const choice = { kind: 'command', command: choose(code) };
+        assert.deepEqual(input(event, state), choice, key);
+        assert.deepEqual(translateDomKey(event, { ...scenario, ...state }, { ...bn, projection: 'isometric' }), choice);
+        assert.equal(input({ ...event, repeat: true }, state), null);
+        assert.equal(input({ ...event, ctrlKey: true }, state), null);
+        assert.equal(input(event, menu('')), null);
+      }
+    }
+    for (const key of 'tBbXmM<>[].oOLH') assert.equal(input(key, state), null, key);
+    for (const key of ['ArrowUp', 'k', '8']) assert.deepEqual(input(key, state), press('up'));
+    for (const key of ['ArrowDown', 'j', '2']) assert.deepEqual(input(key, state), press('down'));
+    assert.deepEqual(input('PageDown', state), press('page_down'));
+    assert.deepEqual(input('/', state), char('/'));
+    assert.deepEqual(input('Escape', state), press('esc'));
+  }
+  for (const state of [creatures, vehicles]) {
+    for (const key of ['T', 'ArrowLeft', 'ArrowRight', 'h', 'l', '4', '6']) assert.equal(input(key, state), null);
+  }
+  assert.equal(input('x', items), null);
+  assert.equal(input('F', creatures), null);
+  for (const key of ['f', 'F']) assert.deepEqual(input(key, items), char('/'));
+  for (const key of ['x', 'f', 'F']) assert.equal(input(key, vehicles), null);
+  for (const [state, code, shiftKey, action] of [
+    [items, 'KeyT', true, 'T'], [creatures, 'KeyX', false, 'x'], [creatures, 'KeyF', false, 'f'],
+  ]) {
+    const event = { key: 'Process', code, isComposing: true, keyCode: 229, shiftKey };
+    assert.deepEqual(input(event, state), { kind: 'command', command: choose(action) });
+    assert.equal(input({ ...event, shiftKey: !shiftKey }, state), null);
+    assert.equal(input(event, { ...state, editing: true }), null);
+    assert.equal(input(event, { ...state, list: { ...state.list, edit: {} } }), null);
+    const guard = new KeyRepeatGuard();
+    const opts = { allowImePhysical: true };
+    assert.equal(guard.shouldIgnore(event, { ...scenario, ...state }, opts), false);
+    assert(guard.shouldIgnore({ ...event, repeat: true }, { ...scenario, ...state }, opts));
+    assert(guard.shouldIgnore({ ...event, repeat: true }, { ...scenario, mode: 'aim' }, opts));
+  }
+});
+
+/// A delayed or malformed choice must never select another physical row,
+/// including large identifiers whose decimal representation must survive.
+test('V rejects stale, disabled, mismatched and imprecise row choices', () => {
+  const choose = { cmd: 'choose', panel: 'listitems', row: 179, action: 'T' };
+  const current = { id: 179, selected: true, enabled: true };
+  const travel = (pick, row = current) => input('T', {
+    mode: 'panel', map: false, list: { id: 'listitems', rows: [row], actions: [{ key: 'T', pick }] },
+  });
+  assert.deepEqual(travel(choose), { kind: 'command', command: choose });
+  for (const pick of [undefined, { cmd: 'key', key: 'T' }, { ...choose, panel: 'look' },
+    { ...choose, action: 't' }, { ...choose, row: 195 }, { ...choose, row: 0 }]) assert.equal(travel(pick), null);
+  for (const bad of [{ selected: false }, { enabled: false }, { danger: true }]) {
+    assert.equal(travel(choose, { ...current, ...bad }), null);
+  }
+  for (const id of [0, -1, null, 1.5, 2 ** 53, '179', '018446744073709551590', '18446744073709551616']) {
+    assert.equal(travel({ ...choose, row: id }, { ...current, id }), null);
   }
 });
 

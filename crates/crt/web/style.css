@@ -1435,7 +1435,8 @@ body {
 }
 .om-note-tools .om-mark[aria-pressed="true"]::before { content: "✓ "; }
 .om-waypoint { order: 1; line-height: 1.4; }
-.om-note-current, .om-note-warning, .om-waypoint {
+.om-travel-status { order: 2; line-height: 1.4; }
+.om-note-current, .om-note-warning, .om-waypoint, .om-travel-status {
   grid-column: 1 / -1;
   overflow-wrap: anywhere;
 }
@@ -1478,6 +1479,21 @@ body {
 }
 .om-note-dialog :focus-visible {
   outline: 2px solid var(--bn-yellow);
+  outline-offset: -2px;
+}
+.om-travel-dialog {
+  width: min(26rem, 95vw);
+  overflow-wrap: anywhere;
+}
+.om-travel-dialog .control-btn {
+  flex: 1;
+  min-height: 44px;
+  margin-bottom: 8px;
+}
+.om-travel-dialog .control-btn:focus {
+  color: var(--bn-yellow);
+  background: var(--bn-hilite);
+  outline: 2px solid currentColor;
   outline-offset: -2px;
 }
 .om-note-fields {
@@ -2030,6 +2046,7 @@ button.cs-box-title {
 }
 
 .help-card {
+  width: min(800px, 94vw);
   max-height: calc(100dvh - 32px);
 }
 
@@ -2103,7 +2120,8 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
 .help-card .action-key {
   font-family: inherit;
   white-space: normal;
-  flex: 0 0 10ch;
+  /* A fallback font can draw each of the four arrows a full em wide. */
+  flex: 0 0 max(10ch, 6em);
 }
 
 .help-row {
@@ -2167,6 +2185,7 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
 
 @media (max-width: 680px) {
   .main-grid {
+    --toolbar-height: calc(40px + env(safe-area-inset-bottom, 0px));
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) min(40dvh, 360px);
   }
@@ -2191,6 +2210,31 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
     padding: 4px;
   }
   .bn-hint-links, .bn-hint-meta { gap: 3px; }
+  /* Reserve the toolbar's space in the scrollable HUD. Opening it must
+     not move the camera or cover the tiles north of the survivor. */
+  .viewport-pane:has(> .cursor-banner[hidden]) .utility-strip {
+    position: fixed;
+    inset: auto 0 0;
+    height: var(--toolbar-height);
+    padding-block: 0 env(safe-area-inset-bottom, 0px);
+    border-top: 1px solid var(--bn-gray);
+    border-bottom: 0;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+  }
+  .viewport-pane:has(> .cursor-banner[hidden]):has(> .utility-strip:not([hidden])) + .sidebar {
+    height: calc(100% - var(--toolbar-height));
+    gap: 4px;
+  }
+  /* Keep zoom visible before the first swipe, in keyboard focus order. */
+  .utility-strip .strip-seed { order: 1; }
+  .utility-strip .control-select { width: 30vw; min-width: 0; }
+  .utility-strip .control-select-compact { width: 22vw; }
+  .viewport-pane:has(> .cursor-banner[hidden]) .utility-strip :is(button, select, input) {
+    min-height: 32px;
+    min-width: 32px;
+  }
   .viewport-pane:has(.cursor-banner:not([hidden])) .utility-strip { padding-block: 1px; }
   /* Keep the reticle and the row above it tappable even with the
      toolbar expanded. The action strip can be swiped on a narrow map. */
@@ -2225,6 +2269,166 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   }
 }
 
+/* A pinned hint row would leave less than one tap target below it. */
+@media (max-width: 680px) and (max-height: 299px) {
+  .viewport-pane:has(> .cursor-banner[hidden]):has(> .utility-strip:not([hidden])) + .sidebar .bn-hint-row {
+    position: static;
+  }
+}
+
+/* VEH_INTERACT keeps the front of the vehicle up at every map projection.
+   Both the diagram and the selected part list can outgrow the viewport. */
+.viewport-modal:has(> .vehicle-workspace) {
+  container-type: inline-size;
+  font-size: 12px;
+}
+.vehicle-header .modal-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vehicle-header .control-btn { flex: none; }
+.vehicle-actions, .vehicle-tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 0;
+}
+.vehicle-actions {
+  flex-wrap: wrap;
+  max-height: clamp(46px, 18dvh, 98px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-bottom: 1px solid var(--bn-dgray);
+}
+.vehicle-action {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.vehicle-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+}
+.vehicle-drawing {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding-right: 9px;
+  border-right: 1px solid var(--bn-dgray);
+}
+.vehicle-tools > :first-child { flex: 1; }
+.vehicle-tools .control-btn { min-width: 42px; }
+.vehicle-scale { min-width: 5ch; text-align: center; color: var(--bn-white); }
+.vehicle-viewport {
+  display: flex;
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+  padding: 8px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background-color: var(--surface);
+  border: 1px solid var(--bn-dgray);
+}
+.vehicle-grid {
+  --plan-size: 32px;
+  --plan-cell: var(--plan-size);
+  flex: none;
+  margin: auto;
+  width: max-content;
+  table-layout: fixed;
+  border-spacing: 0;
+  border-collapse: separate;
+  color: var(--bn-gray);
+}
+.vehicle-grid[data-zoom="50"] { --plan-cell: calc(var(--plan-size) * .5); }
+.vehicle-grid[data-zoom="200"] { --plan-cell: calc(var(--plan-size) * 2); }
+.vehicle-grid[data-zoom="400"] { --plan-cell: calc(var(--plan-size) * 4); }
+.vehicle-grid col { width: var(--plan-cell); }
+.vehicle-grid td { height: var(--plan-cell); padding: 0; }
+.vehicle-guide { background: #14242a; }
+.vehicle-mount {
+  display: block;
+  width: var(--plan-cell);
+  height: var(--plan-cell);
+  padding: 0;
+  overflow: hidden;
+  font: 700 calc(var(--plan-cell) * .62)/1 var(--font-mono);
+  text-align: center;
+  background: var(--surface-hi);
+  border: 1px solid #383838;
+  cursor: pointer;
+  touch-action: manipulation;
+  scroll-margin: 5px;
+}
+.vehicle-mount.broken { background: #3b1313; }
+.vehicle-mount:disabled { cursor: default; }
+.vehicle-mount:hover:enabled, .vehicle-mount:focus-visible {
+  border-color: var(--bn-lcyan);
+  outline: 1px solid var(--bn-lcyan);
+  outline-offset: -2px;
+}
+.vehicle-mount.selected {
+  background: var(--bn-blue);
+  border: 2px solid var(--bn-yellow);
+  color: var(--bn-white);
+}
+.vehicle-hint { text-align: center; padding-top: 5px; font-size: 11px; }
+.vehicle-info {
+  display: grid;
+  grid-template-rows: minmax(0, 3fr) minmax(0, 2fr);
+  min-height: 0;
+  padding-left: 9px;
+}
+.vehicle-parts, .vehicle-summary {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  scrollbar-gutter: stable;
+}
+.vehicle-section-title, .vehicle-part-name {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.vehicle-section-title {
+  position: sticky;
+  top: 0;
+  font-weight: 700;
+  background: var(--bn-black);
+  padding: 7px 0 5px;
+  border-bottom: 1px solid var(--bn-dgray);
+}
+.vehicle-part { padding: 6px 0; }
+.vehicle-part + .vehicle-part { border-top: 1px dotted var(--bn-dgray); }
+.vehicle-hp { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.vehicle-part .list-detail { margin-top: 3px; color: var(--bn-gray); }
+.vehicle-summary .list-detail { margin-top: 4px; }
+@container (max-width: 530px) {
+  .vehicle-workspace {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .vehicle-drawing { padding-right: 0; border-right: none; }
+  .vehicle-info { padding-left: 0; }
+  .vehicle-hint { display: none; }
+  .vehicle-actions { flex-wrap: nowrap; overflow-x: auto; }
+  .vehicle-action { flex-shrink: 0; }
+}
+@media (pointer: coarse), (max-width: 680px) {
+  .vehicle-grid { --plan-size: 40px; }
+  .vehicle-tools .control-btn, .vehicle-header .control-btn, .vehicle-action { min-height: 40px; }
+}
+
 /* V leaves the selected tile in view. Resize the canvas itself so the
    center of its visible area is the same point used by the renderer. */
 .viewport-pane:has(> [data-nearby="true"]:not([hidden])) {
@@ -2256,6 +2460,17 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
 [data-nearby="true"] .list-row { flex: none; align-items: center; }
 [data-nearby="true"] .list-cell-first { white-space: normal; overflow-wrap: anywhere; }
 [data-nearby="true"] .list-cell-rest:last-child { min-width: 6ch; text-align: right; }
+[data-nearby="true"] .edit-form { flex-wrap: wrap; gap: 4px 8px; }
+.nearby-edit-header {
+  display: flex;
+  flex: 0 0 100%;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px;
+}
+.nearby-edit-header .edit-label { white-space: normal; overflow-wrap: anywhere; }
+[data-nearby="true"] .edit-input[aria-invalid="true"] { border-color: var(--bn-lred); }
+[data-nearby="true"] .edit-input[aria-invalid="true"] + .edit-count { color: var(--bn-lred); }
 .nearby-category {
   flex: none;
   text-align: center;
@@ -2263,7 +2478,20 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   border-bottom: 1px solid var(--bn-dgray);
 }
 @media (pointer: coarse), (max-width: 680px) {
-  [data-nearby="true"] .list-row, [data-nearby="true"] .bn-opt-tab { min-height: 38px; }
+  [data-nearby="true"] :is(.list-row, .bn-opt-tab, .edit-form button, .edit-input) { min-height: 38px; }
+  [data-nearby="true"] .edit-input { font-size: 16px; }
+}
+/* In landscape, disabled tabs can otherwise fill the space for the rules. */
+@media (max-height: 400px) {
+  [data-nearby="true"]:has(.nearby-edit-header) .bn-opt-tab:not(.active),
+  [data-nearby="true"]:has(.nearby-edit-header) .modal-header-right .legend-btn { display: none; }
+  [data-nearby="true"]:has(.nearby-edit-header) .list-split-body {
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+  }
+  [data-nearby="true"]:has(.nearby-edit-header) .modal-title-wrap .modal-meta {
+    max-height: 2.8em;
+    overflow-y: auto;
+  }
 }
 @media (max-width: 680px) {
   .viewport-pane:has(> [data-nearby="true"]:not([hidden])) {

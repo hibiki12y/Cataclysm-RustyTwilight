@@ -10,8 +10,8 @@
  *   -> hover/focus reticle.
  */
 
-import { variant, vehicleRotation } from './atlas.js?v=cg5';
-import { BN_COLORS, packTileKey, zoomPixels, zoomScale } from './protocol.js?v=cg5';
+import { variant, vehicleRotation } from './atlas.js?v=cg6';
+import { BN_COLORS, packTileKey, zoomPixels, zoomScale } from './protocol.js?v=cg6';
 
 export const MAX_VISIBLE_SPAN = 256;
 export const MAX_MEMORY_ZONES = 24;
@@ -46,6 +46,28 @@ const PALETTE = Object.freeze({
   magenta: BN_COLORS.LMAGENTA,
   muted: BN_COLORS.GRAY,
 });
+
+// At low zoom the normal badges can be larger than the whole tile.
+// For diamonds use the inscribed rectangle, rounded to whole pixels.
+function compactMarkerBox(r) {
+  if (r.h >= 12) return null;
+  if (r.w === r.h) return r;
+  const w = Math.max(1, Math.floor(r.w / 2));
+  const h = Math.max(1, Math.floor(r.h / 2));
+  return { x: r.x + Math.round((r.w - w) / 2), y: r.y + Math.round((r.h - h) / 2), w, h };
+}
+
+function drawMapDot(ctx, r, size) {
+  const box = compactMarkerBox(r);
+  if (box) {
+    const side = Math.max(1, Math.min(size, Math.floor(box.h / 3)));
+    ctx.fillRect(box.x + Math.floor((box.w - side) / 2), box.y + Math.floor((box.h - side) / 2), side, side);
+    return;
+  }
+  const side = Math.min(size, r.h - 2);
+  const half = Math.trunc(side / 2);
+  ctx.fillRect(Math.round(r.x + r.w / 2 - half), Math.round(r.y + r.h / 2 - half), side, side);
+}
 
 /**
  * Open-air terrain ids whose MSX++ sprites are opaque black (rgba 0,0,0,253).
@@ -358,11 +380,14 @@ function divEuclid(a, b) {
  * @param {number} width
  * @param {number} x
  * @param {number} y
+ * @param {boolean} [alignPixels] Set to false to keep fractional camera offsets.
  * @returns {[number, number]}
  */
-export function projectionOffset(projection, width, x, y) {
+export function projectionOffset(projection, width, x, y, alignPixels = true) {
   if (projection === 'isometric') {
-    return [Math.trunc(((x + y) * width) / 2), Math.trunc(((y - x) * width) / 4)];
+    const dx = ((x + y) * width) / 2;
+    const dy = ((y - x) * width) / 4;
+    return alignPixels ? [Math.trunc(dx), Math.trunc(dy)] : [dx, dy];
   }
   return [x * width, y * width];
 }
@@ -390,10 +415,11 @@ export function unproject(projection, x, y) {
  * @returns {[number, number]}
  */
 export function reprojectPan(from, pan, width, to, nextWidth) {
-  const [ux, uy] = unproject(from, pan[0], pan[1]);
-  const [nx, ny] = projectionOffset(to, nextWidth, ux, uy);
-  const round = (n) => Math.max(-65536, Math.min(65536, divEuclid(n + Math.trunc(width / 2), width)));
-  return [round(nx), round(ny)];
+  // A vertical step in an odd-width isometric tile spans half a pixel
+  // beyond the integer grid. Keep it through every zoom and tileset change.
+  const [x, y] = from === to ? pan : projectionOffset(to, 1, ...unproject(from, pan[0], pan[1]), false);
+  const resize = value => Math.max(-65536, Math.min(65536, value * nextWidth / width));
+  return [resize(x), resize(y)];
 }
 
 /**
@@ -426,8 +452,9 @@ export class Viewport {
     const [fx, fy] = projectionOffset(opts.projection, this.width, opts.focus.x, opts.focus.y);
     const pan = opts.pan ?? [0, 0];
     const drift = opts.fixed ? [0, 0] : this.motion;
-    this.originX = cx - fx + pan[0] + drift[0];
-    this.originY = cy - fy + pan[1] + drift[1];
+    // Painting and pointer selection share the same pixel-aligned origin.
+    this.originX = cx - fx + Math.round(pan[0]) + drift[0];
+    this.originY = cy - fy + Math.round(pan[1]) + drift[1];
   }
 
   /**
@@ -915,21 +942,65 @@ export class MapRenderer {
     }
   }
 
+  // BN's default MOVE_VIEW_OFFSET is one square. In an isometric view
+  // the corresponding diagonal spans one tile width or half its height.
+  panCamera(action, width) {
+    const height = this.atlas?.projection === 'isometric' ? width / 2 : width;
+    const [x, y] = this.pan;
+    switch (action) {
+      case 'pan_left': this.pan = [x + width, y]; break;
+      case 'pan_right': this.pan = [x - width, y]; break;
+      case 'pan_up': this.pan = [x, y + height]; break;
+      case 'pan_down': this.pan = [x, y - height]; break;
+    }
+  }
+
   // A pan key and LOOK can arrive before the next animation frame. Use
   // the current view transform instead of the last painted viewport.
   lookStart(scene, fixedCamera, width) {
     if (!scene?.window || !scene.player?.at || !(scene.width > 0 && scene.height > 0)) return null;
     this.trackCamera(scene, fixedCamera, 0);
-    const focus = (fixedCamera && this.anchor) || scene.focus || scene.player.at;
-    const viewport = new Viewport({
-      projection: this.atlas?.projection ?? 'square', focus, pan: this.pan, width,
-      rect: { x: 0, y: 0, w: 2, h: 2 },
-    });
-    const [x, y] = viewport.local(1, 1);
+    const [x, y] = this.cameraTile(scene, fixedCamera, width);
     return {
       x: Math.max(0, Math.min(scene.width - 1, x)),
       y: Math.max(0, Math.min(scene.height - 1, y)),
     };
+  }
+
+  cameraTile(scene, fixedCamera, width) {
+    const focus = (fixedCamera && this.anchor) || this.lookView?.center || scene.focus || scene.player.at;
+    const viewport = new Viewport({
+      projection: this.atlas?.projection ?? 'square', focus, pan: this.pan, width,
+      rect: { x: 0, y: 0, w: 2, h: 2 },
+    });
+    return viewport.local(1, 1);
+  }
+
+  // Edge scrolling changes the camera alone. Preserve any fractional
+  // drag, stop at the loaded window and leave the LOOK reticle in place.
+  scrollLook(scene, fixedCamera, width, dx, dy) {
+    if (!this.lookView) return false;
+    const projection = this.atlas?.projection ?? 'square';
+    if (projection === 'isometric') [dx, dy] = [dx - dy, dx + dy];
+    const [x, y] = this.cameraTile(scene, fixedCamera, width);
+    const step = (n, delta, size) => delta < 0
+      ? Math.min(0, Math.max(-n, delta)) : Math.max(0, Math.min(size - 1 - n, delta));
+    const [px, py] = projectionOffset(projection, width, step(x, dx, scene.width), step(y, dy, scene.height), false);
+    if (!px && !py) return false;
+    this.pan = [this.pan[0] - px, this.pan[1] - py];
+    return true;
+  }
+
+  // A V list can temporarily cover LOOK. When V opens TARGET instead,
+  // restore the map offset before TARGET saves its own starting camera.
+  syncCursorCamera({ looking, trackLook, focus, rejected, width, aimScene, fixedCamera }) {
+    const entering = !this.lookView;
+    if (aimScene && this.lookView) this.setLooking(false, width);
+    this.setLookCursor(trackLook, focus, rejected);
+    this.setLooking(looking || aimScene || this.lookView, width);
+    // Save the old pan first. The new server cursor includes that offset.
+    if (entering && this.lookView) this.centerLook(this.lookView.center);
+    this.setAiming(aimScene, fixedCamera);
   }
 
   // BN restores the original view offset on leaving LOOK or TARGET, at the newly
@@ -1100,7 +1171,9 @@ export class MapRenderer {
         if (!this.anchor) {
           this.anchor = { ...this.lastFocus };
         }
-      } else if (!this.lookView) {
+      } else if (!this.lookView && !to) {
+        // BN keeps its view offset relative to the walking survivor.
+        // Only legacy maps recenter on every step.
         this.pan = [0, 0];
       }
       // In a BN world the tile under a click must match the new center
@@ -1248,8 +1321,20 @@ export class MapRenderer {
    */
   strokeOutline(r, color, lineWidth = 1) {
     const ctx = this.ctx;
+    const box = compactMarkerBox(r);
+    if (box && r.w !== r.h) {
+      // A stroked diamond has mitered corners that spill into the next tile.
+      ctx.fillStyle = color;
+      const x = box.x + Math.floor(box.w / 2);
+      const y = box.y + Math.floor(box.h / 2);
+      ctx.fillRect(x, box.y, 1, 1);
+      ctx.fillRect(x, box.y + box.h - 1, 1, 1);
+      ctx.fillRect(box.x, y, 1, 1);
+      ctx.fillRect(box.x + box.w - 1, y, 1, 1);
+      return;
+    }
     ctx.strokeStyle = color;
-    ctx.lineWidth = lineWidth;
+    ctx.lineWidth = box ? 1 : lineWidth;
     if (!this.atlas || this.atlas.projection === 'square') {
       ctx.strokeRect(r.x + 0.5, r.y + 0.5, Math.max(0, r.w - 1), Math.max(0, r.h - 1));
       return;
@@ -1305,12 +1390,20 @@ export class MapRenderer {
       return;
     }
     const ctx = this.ctx;
-    const px = Math.min(r.w, Math.max(10, Math.round(Math.min(r.w, Math.max(r.h, r.w * 0.65)) * scale)));
     ctx.fillStyle = color;
+    const box = compactMarkerBox(r);
+    if (box && box.h < 4) {
+      if (text !== ' ') drawMapDot(ctx, r, 1);
+      return;
+    }
+    const px = box
+      ? Math.floor(box.h * 0.85)
+      : Math.min(r.w, Math.max(10, Math.round(Math.min(r.w, Math.max(r.h, r.w * 0.65)) * scale)));
     ctx.font = `700 ${px}px "JetBrains Mono", "Noto Sans Mono CJK KR", "Unifont", monospace`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(text, Math.round(r.x + r.w / 2), Math.round(r.y + r.h / 2 + 1));
+    if (box) ctx.fillText(text, box.x + box.w / 2, box.y + box.h / 2, box.w);
+    else ctx.fillText(text, Math.round(r.x + r.w / 2), Math.round(r.y + r.h / 2 + 1));
   }
 
   /**
@@ -1414,7 +1507,7 @@ export class MapRenderer {
    */
   drawOpenAir(dst, hasBelow) {
     this.fillGround(dst, PALETTE.openAirBg);
-    if (hasBelow) {
+    if (hasBelow || dst.h < 4) {
       return;
     }
     const ctx = this.ctx;
@@ -1422,8 +1515,9 @@ export class MapRenderer {
       ctx.strokeStyle = PALETTE.openAirEdge;
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(dst.x + 4, dst.y + dst.h - 4);
-      ctx.lineTo(dst.x + dst.w - 4, dst.y + 4);
+      const inset = Math.min(4, Math.floor(dst.w / 3));
+      ctx.moveTo(dst.x + inset, dst.y + dst.h - inset);
+      ctx.lineTo(dst.x + dst.w - inset, dst.y + inset);
       ctx.stroke();
     } else {
       this.strokeOutline(dst, PALETTE.openAirEdge, 1);
@@ -1591,10 +1685,51 @@ export class MapRenderer {
     }
     this.ctx.fillStyle = color;
     const level = Math.min(3, Math.max(0, field.level ?? 0));
+    const box = compactMarkerBox(dst);
+    if (box) {
+      const step = box.w >= 5 ? 2 : 1;
+      const columns = Math.ceil(box.w / step);
+      for (let i = 0; i < Math.min(level, columns * box.h); i += 1) {
+        this.ctx.fillRect(box.x + (i % columns) * step, box.y + Math.floor(i / columns), 1, 1);
+      }
+      return;
+    }
     const pip = Math.max(2, Math.floor(dst.w / 14));
     const step = pip + Math.max(1, Math.floor(pip / 2));
     for (let i = 0; i < level; i += 1) {
       this.ctx.fillRect(dst.x + 2 + i * step, dst.y + 2, pip, pip);
+    }
+  }
+
+  drawItemMarker(dst, multiple) {
+    const ctx = this.ctx;
+    const box = compactMarkerBox(dst);
+    ctx.fillStyle = PALETTE.aqua;
+    if (box) {
+      if (multiple && box.w >= 6 && box.h >= 5) {
+        ctx.fillRect(box.x + box.w - 3, box.y + 1, 3, 1);
+        ctx.fillRect(box.x + box.w - 2, box.y, 1, 3);
+      } else {
+        const width = multiple ? Math.min(2, box.w) : 1;
+        if (multiple && box.w === 1) ctx.fillStyle = PALETTE.white;
+        ctx.fillRect(box.x + box.w - width, box.y + box.h - 1, width, 1);
+      }
+      return;
+    }
+    const barH = dst.w <= 24 ? 2 : 3;
+    const barW = multiple ? Math.max(6, Math.round(dst.w * 0.2)) : Math.max(3, Math.round(dst.w * 0.11));
+    ctx.fillRect(dst.x + dst.w - barW - 2, dst.y + dst.h - barH - 2, barW, barH);
+    if (multiple) {
+      const size = Math.max(6, Math.min(10, Math.round(dst.w * 0.22)));
+      const bx = dst.x + dst.w - size - 1;
+      const by = dst.y + 1;
+      const arm = Math.max(1, Math.floor(size / 4));
+      const pad = Math.max(1, Math.floor((size - arm) / 2));
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.85)';
+      ctx.fillRect(bx, by, size, size);
+      ctx.fillStyle = PALETTE.aqua;
+      ctx.fillRect(bx + pad, by + 1, arm, size - 2);
+      ctx.fillRect(bx + 1, by + pad, size - 2, arm);
     }
   }
 
@@ -1616,23 +1751,7 @@ export class MapRenderer {
       } else if (!this.drawWithAliases(id, dst, seed, 0, ITEM_LOOKS_LIKE)) {
         this.drawCenteredText(dst, '*', PALETTE.aqua, 0.65);
       }
-      const ctx = this.ctx;
-      const barH = dst.w <= 24 ? 2 : 3;
-      const barW = contents.more_items ? Math.max(6, Math.round(dst.w * 0.2)) : Math.max(3, Math.round(dst.w * 0.11));
-      ctx.fillStyle = PALETTE.aqua;
-      ctx.fillRect(dst.x + dst.w - barW - 2, dst.y + dst.h - barH - 2, barW, barH);
-      if (contents.more_items) {
-        const size = Math.max(6, Math.min(10, Math.round(dst.w * 0.22)));
-        const bx = dst.x + dst.w - size - 1;
-        const by = dst.y + 1;
-        const arm = Math.max(1, Math.floor(size / 4));
-        const pad = Math.max(1, Math.floor((size - arm) / 2));
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.85)';
-        ctx.fillRect(bx, by, size, size);
-        ctx.fillStyle = PALETTE.aqua;
-        ctx.fillRect(bx + pad, by + 1, arm, size - 2);
-        ctx.fillRect(bx + 1, by + pad, size - 2, arm);
-      }
+      this.drawItemMarker(dst, contents.more_items);
     }
     if (contents.trap) {
       const trap = contents.trap;
@@ -1655,6 +1774,15 @@ export class MapRenderer {
    * @param {{ x: number, y: number, w: number, h: number }} dst
    */
   drawFlame(pos, dst) {
+    const box = compactMarkerBox(dst);
+    if (box) {
+      // Reserve the last row for the HP indicator.
+      if (box.h > 1) {
+        this.ctx.fillStyle = PALETTE.amber;
+        this.ctx.fillRect(box.x + box.w - 1, box.y, 1, 1);
+      }
+      return;
+    }
     const seed = this.tileVariant(pos);
     const half = Math.max(8, Math.floor(dst.w / 2));
     const corner = { x: dst.x + dst.w - half, y: dst.y, w: half, h: half };
@@ -1726,14 +1854,8 @@ export class MapRenderer {
       if (shape && typeof shape === 'object') {
         if ('dot' in shape) {
           const size = Math.max(2, shape.dot?.size ?? 6);
-          const half = Math.trunc(size / 2);
           ctx.fillStyle = color;
-          ctx.fillRect(
-            Math.round(r.x + r.w / 2 - half),
-            Math.round(r.y + r.h / 2 - half),
-            size,
-            size,
-          );
+          drawMapDot(ctx, r, size);
         } else if ('arrow' in shape && shape.arrow && typeof shape.arrow === 'object') {
           this.fillGround(r, 'rgba(10, 36, 42, 0.63)');
           if (!glyph) {
@@ -1770,7 +1892,9 @@ export class MapRenderer {
     }
     if (body.rises) {
       this.ctx.fillStyle = PALETTE.amber;
-      this.ctx.fillRect(dst.x + 2, dst.y + dst.h - 4, 8, 3);
+      const box = compactMarkerBox(dst);
+      if (box) this.ctx.fillRect(box.x, box.y + box.h - 1, Math.min(box.w, 2), 1);
+      else this.ctx.fillRect(dst.x + 2, dst.y + dst.h - 4, 8, 3);
     }
   }
 
@@ -1816,11 +1940,16 @@ export class MapRenderer {
     } else if (!this.atlas || !this.atlas.draw(this.ctx, id, dst, this.tileVariant(pos), 0)) {
       this.drawCenteredText(dst, monster.glyph || 'Z', attColor, 0.65);
     }
-    const barW = Math.max(8, Math.min(dst.w - 4, Math.round(dst.w * 0.58)));
-    const barH = dst.w <= 24 ? 3 : 4;
-    const innerW = Math.max(2, barW - 2);
-    const barX = Math.round(dst.x + (dst.w - barW) / 2);
-    const barY = dst.y + dst.h - barH - 1;
+    const box = compactMarkerBox(dst);
+    const area = box ?? dst;
+    const barW = box
+      ? Math.min(box.w, Math.max(2, Math.round(box.w * 0.58)))
+      : Math.max(8, Math.min(dst.w - 4, Math.round(dst.w * 0.58)));
+    const barH = box ? 1 : dst.w <= 24 ? 3 : 4;
+    const border = box ? 0 : 1;
+    const innerW = barW - 2 * border;
+    const barX = Math.round(area.x + (area.w - barW) / 2);
+    const barY = area.y + area.h - barH - border;
     const hasHp =
       nearbyInfo &&
       Number.isFinite(nearbyInfo.hp) &&
@@ -1838,7 +1967,7 @@ export class MapRenderer {
     this.ctx.fillStyle = 'rgba(0, 0, 0, 0.88)';
     this.ctx.fillRect(barX, barY, barW, barH);
     this.ctx.fillStyle = hpColor;
-    this.ctx.fillRect(barX + 1, barY + 1, fillW, Math.max(1, barH - 2));
+    this.ctx.fillRect(barX + border, barY + border, fillW, barH - 2 * border);
     if (monster.burning) {
       this.drawFlame(pos, dst);
     }
@@ -2067,17 +2196,11 @@ export class MapRenderer {
       const lineColor = nearby ? PALETTE.aqua : blocked ? PALETTE.red : PALETTE.amber;
       const line = bresenhamLine(scene.player.at, cursor);
       const dotSize = zoom <= 24 ? 3 : 4;
-      const halfDot = Math.floor(dotSize / 2);
       ctx.fillStyle = lineColor;
       for (let i = 1; i < line.length - 1; i += 1) {
         const pr = view.square(line[i]);
         if (pr.x < rect.w && pr.x + pr.w > 0 && pr.y < rect.h && pr.y + pr.h > 0) {
-          ctx.fillRect(
-            Math.round(pr.x + pr.w / 2 - halfDot),
-            Math.round(pr.y + pr.h / 2 - halfDot),
-            dotSize,
-            dotSize,
-          );
+          drawMapDot(ctx, pr, dotSize);
         }
       }
     }
@@ -2096,19 +2219,24 @@ export class MapRenderer {
       for (const step of route.steps) {
         const sr = view.square(step);
         if (sr.x < rect.w && sr.x + sr.w > 0 && sr.y < rect.h && sr.y + sr.h > 0) {
-          const cx = Math.round(sr.x + sr.w / 2);
-          const cy = Math.round(sr.y + sr.h / 2);
-          ctx.beginPath();
-          ctx.moveTo(cx, cy - 6);
-          ctx.lineTo(cx + 6, cy);
-          ctx.lineTo(cx, cy + 6);
-          ctx.lineTo(cx - 6, cy);
-          ctx.closePath();
-          ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
-          ctx.fill();
-          ctx.strokeStyle = PALETTE.aqua;
-          ctx.lineWidth = 2;
-          ctx.stroke();
+          if (sr.h < 16) {
+            ctx.fillStyle = PALETTE.aqua;
+            drawMapDot(ctx, sr, 4);
+          } else {
+            const cx = Math.round(sr.x + sr.w / 2);
+            const cy = Math.round(sr.y + sr.h / 2);
+            ctx.beginPath();
+            ctx.moveTo(cx, cy - 6);
+            ctx.lineTo(cx + 6, cy);
+            ctx.lineTo(cx, cy + 6);
+            ctx.lineTo(cx - 6, cy);
+            ctx.closePath();
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+            ctx.fill();
+            ctx.strokeStyle = PALETTE.aqua;
+            ctx.lineWidth = 2;
+            ctx.stroke();
+          }
           if (route.target && step.x === route.target.x && step.y === route.target.y) {
             this.drawBrackets(sr, PALETTE.amber);
           }
