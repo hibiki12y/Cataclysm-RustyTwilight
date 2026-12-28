@@ -142,6 +142,71 @@ impl Case<'_, '_> {
         self.start.is_none() && self.world.in_wave(gates::NPC_STARTING_GEAR)
     }
 
+    /// Earlier outfit rolls saved a sheath's contents in the worn slot.
+    /// Require the actual class declaration and a single original copy.
+    /// Traded items must pass the same clothing check as the dressing menu.
+    fn original_accessory(&self, id: u64, kind: Item) -> bool {
+        if !self.late_gear()
+            || self.world.scenario_outfits()
+            || self.npc.exchanged()
+            || self.npc.template.starts_with(super::random::TEAM)
+            || self.npc.template.starts_with("bn_resident_")
+            || self.world.holds_solids(id)
+            || self.world.cargo_contents(id).is_some()
+            || self
+                .world
+                .item_definition(kind)
+                .is_some_and(|d| d.liquid || d.flags.contains("NO_DROP"))
+            || !self
+                .world
+                .cargo_item(id)
+                .is_some_and(|item| item.count == 1)
+        {
+            return false;
+        }
+        let Some(community) = self.world.community.as_ref() else {
+            return false;
+        };
+        let Some(template) = community.data.templates().get(&self.npc.template) else {
+            return false;
+        };
+        let data = self.world.map.catalog();
+        let Some(group) = data
+            .npc_class_gear(&template.class)
+            .and_then(|g| g.worn_override.as_deref())
+        else {
+            return false;
+        };
+        let Some(holder) = self.world.outfit_holder(group, kind) else {
+            return false;
+        };
+        // Pickups and handovers have their own provenance. They neither
+        // justify wearing a loose knife nor duplicate an original one.
+        let mut added = NpcGear::default();
+        (super::survival::SURVIVAL.gear)(self.npc, &mut added);
+        (super::fetched::FETCHED.gear)(self.npc, &mut added);
+        let acquired = |item| {
+            added.carried.contains(&item)
+                || self
+                    .npc
+                    .features
+                    .kit
+                    .as_ref()
+                    .is_some_and(|kit| kit.got.contains(&item))
+        };
+        let duplicate = |k| k == kind || k == holder;
+        !acquired(id)
+            && self.npc.equipment_ids().all(|other| {
+                other == id
+                    || acquired(other)
+                    || !self
+                        .world
+                        .cargo_item(other)
+                        .is_some_and(|it| duplicate(it.kind))
+                        && !self.world.nested(other).any(|it| duplicate(it.kind))
+            })
+    }
+
     /// Arrivals have no starting inventory to replay. A spent or ruined
     /// copy must have existed, be gone everywhere and have exactly one
     /// loss record, including across residents and across the two causes.
@@ -185,7 +250,8 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
             npc.worn_ids().iter().all(|&id| case
                 .world
                 .cargo_item(id)
-                .is_some_and(|it| case.world.resident_clothing(it.kind))),
+                .is_some_and(|it| case.world.resident_clothing(it.kind)
+                    || case.original_accessory(id, it.kind))),
             "non-armor worn by arriving companion"
         );
     }
@@ -252,7 +318,8 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
             ensure!(
                 case.start
                     .is_some_and(|initial| initial.worn_ids().contains(&id))
-                    || case.world.resident_clothing(item.kind),
+                    || case.world.resident_clothing(item.kind)
+                    || case.original_accessory(id, item.kind),
                 "non-armor worn by companion"
             );
             ensure!(
