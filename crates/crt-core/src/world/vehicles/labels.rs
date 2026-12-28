@@ -7,7 +7,7 @@ use super::{
     Vehicle, VehiclePart, World,
 };
 use crate::{mapgen::annotations::without_colors, world::gates, Point};
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use std::collections::BTreeSet;
 
 /// At most this many characters are kept of a text from BN, which has no
@@ -18,6 +18,13 @@ pub(super) const LABEL: System = System {
     name: "label",
     wave: gates::B_VEHICLE_PARTS,
     check: Some(check),
+    ..System::NONE
+};
+
+pub(super) const CUSTOM_NAME: System = System {
+    name: "custom_name",
+    wave: gates::B_VEHICLE_PARTS,
+    check: Some(check_name),
     ..System::NONE
 };
 
@@ -33,6 +40,19 @@ pub(in crate::world) fn readable(text: &str) -> Option<String> {
     (!cut.is_empty()).then(|| cut.to_owned())
 }
 
+/// Removing a color tag can join two fragments into a second tag.
+/// Player edits must already match the text accepted on the next load.
+fn edited(text: &str) -> Option<String> {
+    let mut value = readable(text)?;
+    loop {
+        let next = readable(&value)?;
+        if value == next {
+            return Some(value);
+        }
+        value = next;
+    }
+}
+
 /// A part is leaving `v`. Its text stays with another part of the mount.
 pub(super) fn keep(v: &mut Vehicle, leaving: &VehiclePart) {
     let Some(text) = &leaving.systems.label else {
@@ -43,7 +63,74 @@ pub(super) fn keep(v: &mut Vehicle, leaving: &VehiclePart) {
     }
 }
 
+impl Vehicle {
+    /// The survivor's chosen name takes precedence over the imported name.
+    pub fn custom_name(&self) -> Option<&str> {
+        self.systems.custom_name.as_deref()
+    }
+}
+
 impl World<'_> {
+    /// Reading a vehicle does not authorize a change of someone else's labels.
+    /// A remote control link does not put the survivor beside the vehicle.
+    pub fn can_label_vehicle(&self, id: u32) -> bool {
+        self.in_wave(gates::B_VEHICLE_PARTS)
+            && self.scenario_origin().is_some()
+            && self.hp > 0
+            && self.vehicle_claimant(id).is_none()
+            && self.vehicle(id).is_some_and(|v| {
+                v.zone == self.active_zone()
+                    && v.folded_item.is_none()
+                    && v.systems.racked.is_none()
+                    && v.parts
+                        .iter()
+                        .filter_map(|p| v.position(p.offset))
+                        .any(|at| {
+                            self.player.x.abs_diff(at.x) <= 1
+                                && self.player.y.abs_diff(at.y) <= 1
+                                && self.can_see(at)
+                                && !self.vehicle_wall(self.player, at)
+                        })
+            })
+    }
+
+    /// An empty vehicle name cancels the rename. Leave the imported identity
+    /// intact so snapshot validation can still detect a changed source name.
+    pub fn rename_vehicle(&mut self, id: u32, text: &str) -> Result<bool> {
+        ensure!(self.can_label_vehicle(id), "cannot rename this vehicle");
+        let Some(name) = edited(text) else {
+            return Ok(false);
+        };
+        let vehicle = self.vehicle_mut(id);
+        if vehicle.custom_name() == Some(&name) {
+            return Ok(false);
+        }
+        vehicle.systems.custom_name = Some(name);
+        Ok(true)
+    }
+
+    /// A label belongs to an entire mount. Clearing it removes any text
+    /// held by a different part on the same frame, including imported text.
+    pub fn relabel_vehicle_mount(&mut self, id: u32, part: usize, text: &str) -> Result<bool> {
+        ensure!(self.can_label_vehicle(id), "cannot label this vehicle");
+        let vehicle = self.vehicle_mut(id);
+        let offset = vehicle.parts.get(part).context("missing mount")?.offset;
+        let label = edited(text);
+        let current = vehicle
+            .parts
+            .iter()
+            .filter(|p| p.offset == offset)
+            .find_map(|p| p.systems.label());
+        if current == label.as_deref() {
+            return Ok(false);
+        }
+        for p in vehicle.parts.iter_mut().filter(|p| p.offset == offset) {
+            p.systems.label = None;
+        }
+        vehicle.parts[part].systems.label = label;
+        Ok(true)
+    }
+
     /// The label of the vehicle mount at `at`.
     pub fn vehicle_label(&self, at: Point) -> Option<&str> {
         let v = self.vehicle_at(at)?;
@@ -52,6 +139,17 @@ impl World<'_> {
             .filter(|p| v.position(p.offset) == Some(at))
             .find_map(|p| p.systems.label.as_deref())
     }
+}
+
+/// Player names are separate from the immutable name of an imported vehicle.
+fn check_name(case: &Case<'_, '_>) -> Result<()> {
+    if let Some(name) = case.vehicle.custom_name() {
+        ensure!(
+            case.world.scenario_origin().is_some() && readable(name).as_deref() == Some(name),
+            "invalid vehicle name"
+        );
+    }
+    Ok(())
 }
 
 /// Only texts that the import could have kept, and one for each mount.
@@ -82,6 +180,7 @@ mod tests {
         assert_eq!(readable(" \n\t "), None);
         assert_eq!(readable("<color_red>gas</color>").as_deref(), Some("gas"));
         assert_eq!(readable(" a\nb ").as_deref(), Some("a b"));
+        assert_eq!(edited("a<co</color>lor_red>b").as_deref(), Some("ab"));
         let long = "가".repeat(101);
         assert_eq!(readable(&long), Some("가".repeat(100)));
         let spaced = format!("{} b", "a".repeat(99));

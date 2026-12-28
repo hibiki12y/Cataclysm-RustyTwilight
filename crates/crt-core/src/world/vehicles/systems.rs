@@ -39,6 +39,7 @@ const SYSTEMS: &[System] = &[
     super::comfort::COMFORT,
     super::stains::BLOOD,
     super::labels::LABEL,
+    super::labels::CUSTOM_NAME,
     super::loot::ROW,
     super::rack::ROW,
     super::links::SUMMONED,
@@ -101,6 +102,13 @@ fn check_doors(case: &Case<'_, '_>) -> Result<()> {
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct VehicleSystems {
+    /// A player rename. The original BN identity remains part of the import.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::present"
+    )]
+    pub(super) custom_name: Option<String>,
     /// Mapgen joined several vehicles into this one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) wreck: bool,
