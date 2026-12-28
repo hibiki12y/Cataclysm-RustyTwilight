@@ -80,6 +80,8 @@
   the setting, check the original carry limits and test an older automatic save.
   Interrupt a pickup from the next map after the first item. The remaining
   items must stay on that map and the debt of moves on the survivor's map.
+  Reproduce free examination messages separately when comparing a
+  replay with a checkpoint. They are saved but do not record a key.
   Repeat with two items underfoot and a split stack before a neighboring
   pickup. Replay only the items taken before the interruption.
   Check zero, one and multiple adjacent targets with automatic selection on
@@ -88,8 +90,18 @@
   Cycle z and Z on the map, in look mode and while aiming. Repeat keydown
   before keyup to check held zoom. Hold a prompt key through dismissal, then
   check the position and action count on the next reply. Test wheel and
-  pinch limits and cancel a touch before a one-finger pan. At a map edge,
-  check that population changes neither the clock nor a pending mission.
+  pinch limits and cancel a touch before a one-finger pan. Open and close
+  the menu during a pinch, both with and without moving a finger. Check
+  that the zoom and center stay fixed until a new touch starts. Verify
+  small badges against the projected tile, including isometric diamonds.
+  At a map edge, check that population changes neither the clock nor a
+  pending mission. Place an operable door as the only visible crossing,
+  open it, walk through and reload. Check a solid wall separately.
+  Keep bn_save assertions about English game messages in tests.rs or a
+  tests directory. The import translation check reads other files as warnings.
+  Use a fresh scenario for each mapgen fixture. Clones share previews
+  by origin. Test a lone boarded peephole and a covered window separately.
+  Pay for the view, reload and verify the blocked step remains blocked.
   Inspecting the map or adding a spectator must never populate an area.
   Delay the LOOK hover reply until a click has left the preview. The reply
   can precede the cursor snapshot for the same tile and turn. Check the
@@ -102,13 +114,40 @@
   creature with x and restore the chosen row and original camera on Esc.
   In a curtain menu, try both uppercase T and a filtered-out lowercase t
   before testing removal. Confirm that neither can remove the curtain.
+  Try End followed by Enter on Peek. Stand in a double door and try both
+  halves. Opening a fitting underfoot must refresh visibility as well.
   Select Tear down, filter for "closed", and press Enter twice. Only Peek
   should run. Compare the live preview with the submitted rows and try a
   disabled shortcut before tapping the row to read the reason.
   Pan before LOOK, change zoom and return to the original view. Search V
   across a boundary and check the results again after losing sight.
+  Open details and comparison on a filtered V result and verify the row
+  and filter on return. Read localized labels from the DOM in Firefox.
+  Reopen the item filter with f, change it and cancel. Check the original
+  location. After T, deliver a delayed reset or tab command from the old
+  list and verify the route survives. With two adjacent terminals, restore
+  a search in both languages and compare the editor identity and text.
+  Check its translated label separately.
+  After Esc in the V search editor, verify the original filter even when
+  it hid every row. Use r or R before searching for a different name.
+  Set both V priorities and cancel an edit on the second item location.
+  Check the original order after clearing both rules, including on mobile.
+  In V, try r on a filtered item and on a creature with a custom rule.
+  Replay the rule edit and check an older selection cannot change it.
+  At a fireplace, keep one empty and one charged lighter. Replay the
+  ignition and check which copy was used. Test missing fuel separately.
+  Compare e then t and C then t across a map edge. Cut sight without a
+  turn, reload and make sure the old answer cannot reopen the exchange.
+  Test a free look at a boarded door menu separately from the paid peek.
+  For a portable table, test t, T and a filtered-out T on both sides.
+  Reload with an item on the tile and check its physical id after folding.
   While the owner searches the overmap with a private waypoint, compare
   the spectator's chart and mini map against their original positions.
+  Reopen the map from a door prompt and check those positions again.
+  Preview a W route, cancel the question and send a stale answer. Start a
+  walk across a boundary, stop it and send a delayed stride. Reload and
+  compare the position, clock and recorded steps with manual movement.
+  Watchers must not receive the preview or the upcoming steps.
   Tap E, P and c on a 320×568 display with an active danger note.
   Wrap past both ends with the arrows and skip disabled rows. A literal
   period must not confirm a highlighted item. Compare a right click on
@@ -134,6 +173,9 @@
   order and verify that exiting pays once and preserves the player's order.
   Remove and re-equip a damaged garment, then reload after auto pickup.
   Check the physical copy, its damage, and the order of same-layer items.
+  When changing outfit containers, reload the mercenary's worn sheath
+  and its single knife. Replay older equipment with the original item ids.
+  Exercise both the dialogue mission and the trade chain through restore.
   For a test survivor without pockets, collect a pack before equipping it.
   A successful supply grant may leave that pack on the ground.
   Close a peek and verify that an item behind the curtain disappears
@@ -172,6 +214,11 @@
   Inspect both full and incremental watcher frames for unsent speech.
   Restart a solo container with both slots present and verify it offers
   Continue before loading either one.
+- Edit test terrain with `World::place_test_terrain` so the saved map and
+  its fingerprint change together. Check a boundary door before opening,
+  between the opening and the step, and after reloading on the far side.
+  Register each saved vehicle-system field with its own validation row.
+  Save a renamed cart during a mount label edit and replay both changes.
 - At a scenario boundary, check both sides before and after a crossing,
   reload and compare the visible terrain with memory on each floor.
   Exercise the browser keys and action menu against the same BN bindings.
