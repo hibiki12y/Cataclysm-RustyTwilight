@@ -427,8 +427,11 @@ test('adjacent action prompts never offer to jump or peek in place', t => {
     renderHelpModal(modal, true, 'en', 'bn', { snapshot, keybindings: true });
     const keys = new Map(bindings(modal));
     if (id === 'look') {
-      assert.match(banner.textContent, /Enter confirm/);
-      assert(keys.has('Enter / 5 / .'));
+      assert.match(banner.textContent, /Enter .*left click.*finish/i);
+      assert(keys.has('Enter / Esc'));
+      assert.equal(keys.get('5 / .'), 'Tile information');
+      assert(!keys.has('Enter / 5 / .'));
+      assert.match(find(banner, 'btn-accent').textContent, /Tile information/);
       for (const key of ['0', 'f', 'T', 'V', 'N', 'z / Z', 'e']) assert(keys.has(key), key);
       const actions = find(banner, 'look-actions').children;
       for (const key of ['e', 'f', '0', 'V', 'T']) {

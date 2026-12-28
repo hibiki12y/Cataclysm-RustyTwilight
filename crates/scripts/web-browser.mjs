@@ -25,7 +25,7 @@ export async function waitFor(ready, description) {
 }
 
 /** One disposable CRT process. Block browser traffic to any other origin. */
-export async function withServer(browser, dir, args, exercise) {
+export async function withServer(browser, dir, args, exercise, { hasTouch = false } = {}) {
   const child = spawn(resolve(binary), [
     ...args, ...(args.includes('--data-dir') ? [] : ['--data-dir', data]),
   ], { cwd: dir, stdio: ['ignore', 'ignore', 'pipe'] });
@@ -40,6 +40,7 @@ export async function withServer(browser, dir, args, exercise) {
     assert(origin, 'Expected a local web listener. ' + log);
     context = await browser.newContext({
       viewport: { width: 1536, height: 960 },
+      hasTouch,
       locale: 'ko-KR',
       serviceWorkers: 'block',
     });

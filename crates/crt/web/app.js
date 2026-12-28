@@ -1110,8 +1110,12 @@ function applySnapshot(nextSnapshot, refusedCode = null) {
   if (localQuestion?.skill || nextSnapshot?.question || nextSnapshot?.lesson || nextSnapshot?.hud?.finished) {
     localQuestion = null;
   }
+  const previousOrigin = snapshot?.scene?.window?.origin;
+  const nextOrigin = nextSnapshot?.scene?.window?.origin;
   if (snapshot?.scene?.zone !== nextSnapshot?.scene?.zone ||
       snapshot?.scene?.floor !== nextSnapshot?.scene?.floor ||
+      previousOrigin?.[0] !== nextOrigin?.[0] || previousOrigin?.[1] !== nextOrigin?.[1] ||
+      Boolean(lookCursorFocus(snapshot, role)) !== Boolean(lookCursorFocus(nextSnapshot, role)) ||
       snapshot?.mode !== nextSnapshot?.mode) {
     // A held click belongs to the map where the press began.
     resetPointers();
@@ -1148,7 +1152,9 @@ function applySnapshot(nextSnapshot, refusedCode = null) {
   }
   lastMode = snapshot?.mode ?? null;
   hadModalOpen = modalOpen;
-  if (!snapshot?.map || snapshot?.question || snapshot?.lesson || lookCursorFocus(snapshot, role)) {
+  // sendCommand already consumed the previous LOOK preview. A language
+  // refresh or a delayed reply must keep any newer pointer on this map.
+  if (!snapshot?.map || snapshot?.question || snapshot?.lesson || snapshot.status?.slots?.selected != null) {
     renderer.hovered = null;
   }
   if (snapshot?.status?.route?.moving === true) {
@@ -1701,6 +1707,12 @@ els.mapCanvas.addEventListener('pointerup', (ev) => {
   if (ev.button !== 0 && ev.button !== 2) return;
   const picked = renderer.pickClient(ev.clientX, ev.clientY, snapshot.scene);
   if (!picked) return;
+  // A mouse previews the square on hover, so SELECT finishes free LOOK.
+  // Touch still needs a tap to put the cursor on a square before using e.
+  if (ev.pointerType === 'mouse' && ev.button === 0 && prefs.keymap === 'bn' && lookCursorFocus(snapshot, role)) {
+    sendCommand({ cmd: 'press', key: 'esc' });
+    return;
+  }
   sendCommand({
     cmd: 'click',
     x: picked.x,

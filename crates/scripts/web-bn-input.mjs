@@ -275,7 +275,7 @@ async function checkTouchZoom(page) {
 }
 
 // Move LOOK away from a fixed camera and drag it farther off center.
-// A zoom must bring the inspected square back under a center click.
+// A zoom must bring the inspected square back under the mouse at center.
 async function checkLookZoom(page, messages) {
   assert.match(await page.locator('#camera-toggle').textContent(), /Fixed/);
   const { x, y } = messages.at(-1).snapshot.scene.player.at;
@@ -314,9 +314,10 @@ async function checkLookZoom(page, messages) {
     assert.equal(await coords.innerText(), `${x + 1},${y}`);
   }
   assert.notEqual(await centerPixels(page), dragged, 'LOOK zoom cleared the drag offset');
-  await page.mouse.click(cx, cy);
+  await page.mouse.move(cx, cy);
+  await page.keyboard.press('.');
   await page.locator('#list-modal').filter({ hasText: '1 square E' }).waitFor();
-  assert.equal(messages.length, before + 1, 'only the click should reach the game');
+  assert.equal(messages.length, before + 1, 'only the tile information request should reach the game');
 }
 
 // Hovering moves the reticle, while the avatar and the center stay put.
@@ -382,6 +383,16 @@ async function checkLookPointer(page, messages) {
   };
   const east = await point(1);
   assert.equal(east, 1);
+  // F2 refreshes the server's description without moving its cursor.
+  // Keep the preview on the same tile until e commits that exact square.
+  const description = page.locator('#inspect-text');
+  const english = await description.innerText();
+  await page.keyboard.press('F2');
+  await description.filter({ hasText: /[가-힣]/ }).waitFor();
+  assert.equal(await coords.innerText(), `${x + east},${y}`);
+  await page.keyboard.press('F2');
+  await description.filter({ hasText: english }).waitFor();
+  assert(focus()(current()));
   await step('e', snap => !snap.map && snap.list?.id === 'look');
   assert.notEqual(current().list.rows.find(row => row.selected).shortcut, 'c');
   await step('Escape', focus(east));
@@ -424,11 +435,16 @@ async function checkLookPointer(page, messages) {
   await page.mouse.down();
   const press = messages.length;
   await page.mouse.up();
-  await waitFor(() => messages.length > press, 'click below the player floor');
-  assert(focus(1, -1)(current()));
-  await step('0', focus());
+  await waitFor(() => messages.length > press, 'confirm LOOK below the player floor');
+  assert.equal(current().mode, 'move');
+  assert.equal(current().scene.floor, first.scene.floor);
   assert.equal(current().scene.window.look_dz, undefined);
-  await step('Escape', snap => snap.mode === 'move');
+  assert.equal(current().action, first.action);
+  await step(';', focus());
+  await point(-1);
+  await step('Enter', snap => snap.mode === 'move');
+  assert.equal(current().action, first.action);
+  assert.deepEqual(current().scene.player.at, first.scene.player.at);
 }
 
 // Select the last entry before switching to touch rows. A second resize

@@ -1309,6 +1309,9 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
   if (mode === 'aim') return targetKey(key, event, snapshot, projection, shiftAimView);
   if (mode === 'open' || mode === 'close' || mode === 'reach') return directionKey(key, projection);
   if (mode === 'panel' && map) {
+    // BN's free LOOK discards the returned position. Confirm closes the
+    // cursor, including when it belongs to a peek or the nearby list.
+    if (key === 'Enter' && snapshot.list?.id === 'look') return event.repeat ? local('noop') : press('esc');
     if (key === 'Enter' || key === '5' || key === '.') return character('.');
     if (snapshot.list?.id === 'look') {
       if (event.repeat && ['e', 'f', 'V', 'T', 'N'].includes(key)) return local('noop');

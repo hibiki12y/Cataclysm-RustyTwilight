@@ -267,6 +267,21 @@ test('pickup quantity uses the number row while the keypad moves and letters can
   assert.deepEqual(input('p', { ...pickup, editing: true }), char('p'));
 });
 
+/// In a free LOOK, selecting a position returns to the caller. Only an
+/// adjacent action needs Enter to act on the current square.
+test('LOOK confirmation exits without opening details or examining the player tile', () => {
+  const look = { mode: 'panel', list: { id: 'look' } };
+  for (const id of ['CONFIRM', 'QUIT']) {
+    const keys = keyboardBindings(id, 'LOOK');
+    assert(keys.length > 0, id);
+    for (const key of keys) assert.deepEqual(input(domEvent(key), look), press('esc'), key);
+  }
+  assert.deepEqual(input({ key: 'Enter', repeat: true }, look), local('noop'));
+  assert.deepEqual(input('Enter', { ...look, list: { id: 'examine' } }), char('.'));
+  assert.deepEqual(input('Enter', { ...look, list: { id: 'zones' } }), char('.'));
+  for (const key of ['.', '5']) assert.deepEqual(input(key, look), char('.'));
+});
+
 /// Check LOOK's actual BN bindings, keeping text and adjacent prompts independent.
 test('LOOK owns fast scrolling, recentering, nearby lists and travel', () => {
   const look = { mode: 'panel', list: { id: 'look' } };

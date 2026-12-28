@@ -90,6 +90,9 @@
   Delay the LOOK hover reply until a click has left the preview. The reply
   can precede the cursor snapshot for the same tile and turn. Check the
   displayed description after that snapshot and before opening details.
+  Switch languages over a preview and check e on that square. In free
+  LOOK, Enter and a left mouse click should exit. A touch must still
+  position the cursor, including after resuming across the map edge.
   When inspecting a different floor, pick against the rendered floor
   and cancel a button held through the change. In V, follow a filtered
   creature with x and restore the chosen row and original camera on Esc.
