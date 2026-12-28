@@ -616,12 +616,15 @@ impl Environment {
         &'w self,
         id: &str,
         map: &'w Map<'w>,
-    ) -> impl Iterator<Item = (Point, (FieldKind, u8))> + 'w {
+    ) -> impl Iterator<Item = (Point, (FieldKind, u8), i64)> + 'w {
         self.parked
             .get(id)
             .into_iter()
             .flat_map(|f| &f.cells)
-            .filter_map(move |(&i, cell)| Some((point(map, i), visible_field(map, cell)?)))
+            .filter_map(move |(&i, cell)| {
+                let field = visible_field(map, cell)?;
+                Some((point(map, i), field, cell.get(&field.0)?.age))
+            })
     }
 
     /// The weather of a whole minute of play is the one at its start, however

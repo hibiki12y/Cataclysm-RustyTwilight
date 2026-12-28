@@ -11,16 +11,30 @@ use crate::{
     gates,
     random::Random,
     world::{
+        items::{has_flag, ItemDrop},
+        vehicles,
         work::{
             Activity, Finish, Flow, Interruption, Job, Order, Plan, Resumed, Target, Tool, Words,
             Work, Worker,
         },
         World,
     },
-    Bash, Cell, Direction, Point, SiteRules,
+    Bash, Cell, Direction, Item, Point, SiteRules, MOVES_PER_TURN,
 };
 
 const FINGERPICK_BIONIC: &str = "bio_lockpick";
+/// Largest volume that BN's doors::close_door can move aside, in ml.
+const MAX_NUDGE: u64 = 25_000;
+
+/// Loose items encountered while closing a map door. A single item can be
+/// named even after it moved to another square or merged into a stack.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DoorNudge {
+    TooBig(Item),
+    TooMuch,
+    NoSpace,
+    Pushed(Option<Item>),
+}
 
 /// Moves of picking with a lock pick of this quality.
 pub(in crate::world) fn pick_moves(quality: i16, dexterity: u8, mechanics: u8) -> u32 {
@@ -118,19 +132,17 @@ impl World<'_> {
         !self.in_wave(gates::W_LOCKS) || self.map.latch_yields(door, from)
     }
 
-    /// Probe a door without actuating it. Use the same transitions and
-    /// inside-only latches as the real action, including vehicle parts.
+    /// Probe a door without actuating it. BN includes the door underfoot
+    /// in the prompt and checks for the player only after choosing Close.
     pub fn can_operate_door(&self, at: Point, open: bool) -> bool {
-        if at == self.player
-            || self.player.x.abs_diff(at.x) > 1
+        if self.player.x.abs_diff(at.x) > 1
             || self.player.y.abs_diff(at.y) > 1
             || self.vehicle_wall(self.player, at)
         {
             return false;
         }
-        if self.vehicle_at(at).is_some() {
-            return self.vehicle_door(at) == Some(!open)
-                && self.door_refusal(self.player, at, open).is_none();
+        if let Some(target) = self.vehicle_door_target(at, open) {
+            return target;
         }
         self.map.at(at).is_some_and(|cell| {
             self.may_open(at, self.player) && self.map.door_transition(cell, open).is_some()
@@ -150,7 +162,7 @@ impl World<'_> {
             || self.npc_in_zone(&id, at).is_some()
             || floor.monsters.iter().any(|monster| monster.position == at)
             || self.in_wave(gates::W_LOCKS)
-                && crate::world::items::has_flag(cell, "OPENCLOSE_INSIDE")
+                && has_flag(cell, "OPENCLOSE_INSIDE")
                 && !self.map.inside(self.player)
         {
             return None;
@@ -163,6 +175,80 @@ impl World<'_> {
         self.neighbor_door(dir, open).is_some()
     }
 
+    /// The last action's door feedback, including a refusal across a map edge.
+    pub fn last_door_nudge(&self) -> Option<DoorNudge> {
+        self.last_door_nudge
+    }
+
+    /// BN's doors::close_door allows at most 25 L in the way. A safe keeps
+    /// its contents, and only a closed NOITEM square displaces loose items.
+    pub(in crate::world) fn close_map_door(&mut self, at: Point) -> Option<u32> {
+        if !self.in_wave(gates::W_LOCKS) || self.scenario_origin().is_none() {
+            return self.map.change_door(at, false).then_some(MOVES_PER_TURN);
+        }
+        let cell = self.map.at(at)?;
+        let closed = self.map.door_transition(cell, false)?;
+        let (volume, count) = match cell.furniture.map(|f| f.id.as_str()) {
+            Some("f_crate_o") => return None,
+            Some("f_safe_o") => (0, 0),
+            _ => self.square_load(at, &[]),
+        };
+        if volume > MAX_NUDGE {
+            let large = self
+                .ground_instances_at(at)
+                .find(|&it| self.dimensions(it).1 > MAX_NUDGE);
+            self.last_door_nudge =
+                Some(large.map_or(DoorNudge::TooMuch, |it| DoorNudge::TooBig(it.kind)));
+            return None;
+        }
+        let single = (count == 1).then(|| self.ground_instances_at(at).next().unwrap().kind);
+        if count > 0 && has_flag(closed, "NOITEM") {
+            // Normal overflow may discard an item when every destination is
+            // full. Commit the door and all its displaced items together.
+            let mut next = self.clone();
+            next.map.change_door(at, false).then_some(())?;
+            let moved = self.ground_instances_at(at).all(|item| {
+                matches!(
+                    next.settle_overflowing(at, &[item.id], false),
+                    ItemDrop::Placed { .. } | ItemDrop::Merged { .. }
+                )
+            });
+            if !moved {
+                self.last_door_nudge = Some(DoorNudge::NoSpace);
+                return None;
+            }
+            *self = next;
+        } else {
+            self.map.change_door(at, false).then_some(())?;
+        }
+        self.last_door_nudge = (count > 0).then_some(DoorNudge::Pushed(single));
+        Some(vehicles::CLOSE_MOVES + (volume / 500) as u32)
+    }
+
+    /// A door or an open window may have been the last square occupied
+    /// before crossing. A parked floor must retain a legal return square.
+    pub(super) fn neighbor_return_square(
+        &self,
+        id: &str,
+        at: Point,
+        changed: crate::Cell<'_>,
+    ) -> Option<Point> {
+        let floor = self.zones.parked.get(id)?;
+        let map = &floor.map;
+        if at != floor.player || (map.supported(changed) && changed.move_cost().is_some()) {
+            return Some(floor.player);
+        }
+        (0..map.height())
+            .flat_map(|y| (0..map.width()).map(move |x| Point { x, y }))
+            .find(|&p| {
+                p != at
+                    && map.standing_cost(p).is_some()
+                    && self.npc_in_zone(id, p).is_none()
+                    && self.vehicle_in_zone(id, p).is_none()
+                    && !floor.monsters.iter().any(|m| m.position == p)
+            })
+    }
+
     /// Opening on a bump has the same exceptions as a local step. Reassign
     /// the floor's saved return square when closing the door we walked out of.
     pub(in crate::world) fn operate_neighbor_door(
@@ -170,41 +256,28 @@ impl World<'_> {
         dir: Direction,
         open: bool,
         bump: bool,
-    ) -> bool {
-        let Some((id, at)) = self.neighbor_door(dir, open) else {
-            return false;
-        };
+    ) -> Option<u32> {
+        let (id, at) = self.neighbor_door(dir, open)?;
         let floor = &self.zones.parked[&id];
-        if bump
-            && (floor.map.standing_cost(at).is_some()
-                || !floor.map.at(at).is_some_and(Cell::can_bump_open))
-        {
-            return false;
+        let cell = floor.map.at(at)?;
+        if bump && (floor.map.standing_cost(at).is_some() || !cell.can_bump_open()) {
+            return None;
         }
-        let mut map = floor.map.clone();
-        if !map.change_door(at, open) {
-            return false;
-        }
-        let mut reserved = floor.player;
-        if at == reserved && map.standing_cost(at).is_none() {
-            let Some(free) = (0..map.height())
-                .flat_map(|y| (0..map.width()).map(move |x| Point { x, y }))
-                .find(|&p| {
-                    map.standing_cost(p).is_some()
-                        && self.npc_in_zone(&id, p).is_none()
-                        && self.vehicle_in_zone(&id, p).is_none()
-                        && !floor.monsters.iter().any(|m| m.position == p)
-                })
-            else {
-                return false;
-            };
-            reserved = free;
-        }
+        let changed = floor.map.door_transition(cell, open)?;
+        let reserved = self.neighbor_return_square(&id, at, changed)?;
+        // Move the items on the door's own floor. Return to the survivor's
+        // map before charging time or updating their line of sight.
+        let cost = self.with_parked_area(&id, |w| {
+            if open {
+                w.map.change_door(at, true).then_some(MOVES_PER_TURN)
+            } else {
+                w.close_map_door(at)
+            }
+        })??;
         let zone = std::sync::Arc::make_mut(self.zones.parked.get_mut(&id).expect("adjacent map"));
         zone.player = reserved;
-        zone.map = map;
         self.invalidate_visibility();
-        true
+        Some(cost)
     }
 
     /// Why the survivor cannot open or close the square next to them by hand,

@@ -349,3 +349,4 @@ pub use super::traps::WheelHit;
 pub use super::vitamins::VitaminNote;
 pub use super::wear::WeaponWear;
 pub use super::wear::WeaponWearEvent;
+pub use super::worksite::locks::DoorNudge;

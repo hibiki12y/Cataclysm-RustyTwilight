@@ -47,8 +47,20 @@ impl Scene<'_, '_> {
 }
 
 impl World<'_> {
+    /// Positions in another area use that area's origin. Even an adjacent
+    /// speaker there can only exchange words, never a local trade or order.
+    fn speaker_in_range(&self, npc: &Npc) -> bool {
+        const RANGE: u16 = 24;
+        if npc.zone != self.active_zone() {
+            return self.sees_parked_resident(npc, RANGE);
+        }
+        (npc.distant_chat() || !self.npc_in_reach(npc))
+            && self.distance_to(self.player, npc.position) <= RANGE
+            && self.can_see(npc.position)
+    }
+
     /// BN's chat targets are visible on the same floor within two submaps.
-    /// Keep adjacent, scripted and mission contacts on their original paths.
+    /// Keep local exchanges, scripted and mission contacts on their original paths.
     /// An approaching speaker does not change the rules of the open talk.
     pub fn can_chat_at_distance(&self, id: u32) -> bool {
         #[cfg(feature = "lua")]
@@ -64,14 +76,12 @@ impl World<'_> {
             && self.hp > 0
             && npc.alive()
             && !npc.hostile
-            && npc.zone == self.active_zone()
             && !self.is_left_body(id)
             && !self.is_hallu_npc(id)
             && !self.companion_is_asleep(id)
             && !self.boarded_vehicle().is_some_and(|v| v.speed != 0)
-            && (npc.distant_chat() || !self.npc_in_reach(npc) && !self.conversing(id))
-            && self.distance_to(self.player, npc.position) <= 24
-            && self.can_see(npc.position)
+            && (npc.distant_chat() || !self.conversing(id))
+            && self.speaker_in_range(npc)
             && npc.template != super::super::dave::DAVE
             && !self.quest_contact(id)
             && self.goods_wanted_by() != Some(id)
@@ -84,6 +94,15 @@ impl World<'_> {
                         )
                     })
                 }))
+    }
+
+    /// A free action can hide a speaker without advancing the turn clock.
+    /// End only the interrupted exchange, keeping their history and effects.
+    pub(in crate::world) fn settle_distant_chat(&mut self) {
+        let active = self.npcs().find(|n| n.distant_chat()).map(|n| n.id);
+        if let Some(id) = active.filter(|&id| !self.can_chat_at_distance(id)) {
+            self.drop_mission_talk(id);
+        }
     }
 
     /// Run this after restoring sight, vehicles and residents. The earlier

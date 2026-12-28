@@ -50,7 +50,7 @@ pub(super) fn edge(side: usize, n: u16) -> Point {
         _ => unreachable!(),
     }
 }
-pub(super) fn connections(map: &Map) -> [u128; 6] {
+pub(super) fn connections(map: &Map, scenario: bool) -> [u128; 6] {
     let mut result = [0; 6];
     for y in 0..SIDE {
         for x in 0..SIDE {
@@ -64,7 +64,19 @@ pub(super) fn connections(map: &Map) -> [u128; 6] {
     }
     for (side, mask) in result.iter_mut().enumerate().skip(2) {
         for n in 0..SIDE {
-            if map.standing_cost(edge(side, n)).is_some() {
+            let at = edge(side, n);
+            // A closed doorway or a view through a fixture can link two
+            // scenario maps. Movement still requires a passable square.
+            // Imports keep BN's saved, passable edges only.
+            if map.standing_cost(at).is_some()
+                || scenario
+                    && map.resident(at).is_some_and(|cell| {
+                        (map.supported(cell) && cell.has_peek_opening())
+                            || map.door_transition(cell, true).is_some_and(|opened| {
+                                map.supported(opened) && opened.move_cost().is_some()
+                            })
+                    })
+            {
                 *mask |= 1 << n;
             }
         }

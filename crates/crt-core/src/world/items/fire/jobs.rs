@@ -12,8 +12,8 @@ use crate::{
         items::has_flag,
         loot_zones::ZoneSearch,
         work::{
-            Choice, Finish, Flow, Interruption, Job, Order, Pace, Plan, Target, Tool, Words, Work,
-            WorkEnd, Worker,
+            Choice, Finish, Flow, Interruption, Job, Offer, Order, Pace, Plan, Target, Tool, Words,
+            Work, WorkEnd, Worker,
         },
         World,
     },
@@ -425,6 +425,46 @@ impl<'a> World<'a> {
     pub fn fire_tool_ready(&self, id: u64) -> bool {
         self.firestarter(id)
             .is_some_and(|(def, rule)| self.check_firestarter(id, def, rule).is_ok())
+    }
+
+    /// BN's fireplace menu checks each carried actor before asking whether
+    /// the selected square has fuel. A failed plan still belongs on the menu.
+    pub fn fireplace_ignition(&self, at: Point) -> Option<Offer> {
+        if !self.lights_by_job()
+            || self.player.x.abs_diff(at.x) > 1
+            || self.player.y.abs_diff(at.y) > 1
+            || self.examine_action(at) != Some("fireplace")
+            || self.field_at(at, FieldKind::Fire) > 0
+            || self.is_riding()
+            || self.vehicle_wall(self.player, at)
+        {
+            return None;
+        }
+        let (_, tool) = self
+            .accessible_instances(false)
+            .filter_map(|item| {
+                let (def, rule) = self.firestarter(item.id)?;
+                if !def.flags.contains("FIRESTARTER") && !def.flags.contains("FIRE") {
+                    return None;
+                }
+                self.check_firestarter(item.id, def, rule).ok()?;
+                Some((rule.moves, item.id))
+            })
+            .min()?;
+        let order = Order {
+            worker: Worker::Survivor,
+            target: Target::Square(at),
+            tool: Some(tool),
+            pick: String::new(),
+            answer: Default::default(),
+        };
+        Some(Offer {
+            job: &LIGHT,
+            plan: (LIGHT.plan)(self, &order),
+            order,
+            label: None,
+            ask: Default::default(),
+        })
     }
 
     fn ignition(&self, order: &Order) -> Result<Ignition, Words> {

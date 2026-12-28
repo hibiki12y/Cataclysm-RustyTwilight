@@ -265,6 +265,7 @@ pub use crate::world::DeployedRobot;
 pub use crate::world::DisablingAmmoHit;
 pub use crate::world::Disarm;
 pub use crate::world::Disease;
+pub use crate::world::DoorNudge;
 pub use crate::world::DormantEffect;
 pub use crate::world::Dose;
 pub use crate::world::DoseDenial;

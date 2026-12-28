@@ -234,6 +234,7 @@ fn rig(w: &mut World<'static>, mounts: &[(i16, i16, &[&str])]) {
         part("f", "structure", &["MOUNTABLE", "INITIAL_PART"]),
         part("seat", "center", &["SEAT", "BOARDABLE"]),
         part("door", "center", &["OBSTACLE", "OPENABLE", "BOARDABLE"]),
+        part("curtain", "on_roof", &["OPENABLE", "CURTAIN"]),
         part("drum", "", &["OBSTACLE"]),
         part("board", "center", &["OBSTACLE"]),
         part("roof", "roof", &["ROOF"]),
@@ -243,6 +244,93 @@ fn rig(w: &mut World<'static>, mounts: &[(i16, i16, &[&str])]) {
     let data = VehicleCatalog::from_json(&rows.to_string()).unwrap();
     w.enable_vehicles(&data, Calendar::default()).unwrap();
     w.spawn_vehicle("rig", SEAT, East, 0).unwrap();
+}
+
+/// A curtain can still move when the displayed door already matches the
+/// requested state. Exercise both directions on the same working mount.
+#[test]
+fn vehicle_door_prompt_checks_every_part_of_the_mount() {
+    let mut w = world(None);
+    rig(
+        &mut w,
+        &[(0, 0, &["f", "seat"]), (0, 1, &["f", "door", "curtain"])],
+    );
+    let part = |name: &str| {
+        w.vehicle(1)
+            .unwrap()
+            .parts
+            .iter()
+            .position(|p| p.part == name)
+            .unwrap()
+    };
+    let (door, curtain) = (part("door"), part("curtain"));
+    assert_eq!(w.apply(Action::Open(North)), Outcome::Opened);
+    assert_eq!(w.apply(Action::Close(North)), Outcome::Closed);
+    assert_eq!(w.vehicle_door(DOOR), Some(false));
+    assert!(w.vehicle(1).unwrap().parts[curtain].systems.is_open());
+    assert!(w.can_operate_door(DOOR, false));
+    assert_eq!(w.apply(Action::Close(North)), Outcome::Closed);
+    assert!(!w.vehicle(1).unwrap().parts[curtain].systems.is_open());
+    assert!(!w.can_operate_door(DOOR, false));
+
+    w.vehicle_mut(1).parts[door].systems.set_open(true);
+    w.refresh_vehicle_sight();
+    assert_eq!(w.vehicle_door(DOOR), Some(true));
+    assert!(w.can_operate_door(DOOR, true));
+    assert_eq!(w.apply(Action::Open(North)), Outcome::Opened);
+    assert!(w.vehicle(1).unwrap().parts[curtain].systems.is_open());
+    assert!(!w.can_operate_door(DOOR, true));
+}
+
+/// A vehicle curtain can require an opening step on a passable tile. Plan
+/// the same two actions with an overmap leg and with a local walking route.
+#[test]
+fn overmap_walk_opens_a_vehicle_curtain_before_stepping_onto_the_mount() {
+    let (data, maps) = crate::catalog::checkout::checkout();
+    let (mut w, _) = World::new_scenario(
+        data,
+        maps,
+        crate::overmap::ScenarioStart {
+            seed: 42,
+            location: data
+                .character_catalog()
+                .unwrap()
+                .start_location("sloc_shelter")
+                .unwrap(),
+            bordered: false,
+            map_extra: None,
+            survivor: Survivor::new(data),
+            wave: Wave::CURRENT,
+        },
+    )
+    .unwrap();
+    let floor = Cell {
+        terrain: data.terrain("t_floor_olight").unwrap(),
+        furniture: None,
+    };
+    for at in [START, DOOR, SEAT] {
+        w.map.rebuild_tile(at, floor);
+    }
+    w.player = START;
+    rig(&mut w, &[(0, 0, &["f", "seat"]), (0, 1, &["f", "curtain"])]);
+    w.enable_senses(Calendar::default()).unwrap();
+    let at = [DOOR.x as i16, DOOR.y as i16];
+    assert!(w.can_see(DOOR));
+    assert!(w.foothold(DOOR).is_some());
+    assert!(w.can_open_on_step(DOOR));
+    assert!(!w.can_enter_on_step(DOOR));
+    assert_eq!(w.walking_route(DOOR).unwrap().squares, [START, DOOR]);
+    assert_eq!(
+        w.scenario_approach(maps, at).unwrap(),
+        [(North, at), (North, at)]
+    );
+    assert_eq!(w.apply(Action::Step(North)), Outcome::Opened);
+    assert_eq!(w.player(), START);
+    assert!(!w.can_open_on_step(DOOR));
+    assert!(w.can_enter_on_step(DOOR));
+    assert_eq!(w.scenario_approach(maps, at).unwrap(), [(North, at)]);
+    assert_eq!(w.apply(Action::Step(North)), Outcome::Moved);
+    assert_eq!(w.player(), DOOR);
 }
 
 /// The doors of a rolling vehicle open and close. Why: BN's door keys ask for

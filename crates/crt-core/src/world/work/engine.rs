@@ -96,6 +96,11 @@ fn restarts(work: &Work) -> bool {
     Job::named(&work.job).is_some_and(|job| job.interruption == Interruption::Restart)
 }
 
+/// Only jobs that resolve the target on its own floor can cross an area edge.
+fn neighbor_job(job: &Job) -> bool {
+    matches!(job.id, "curtain_peek" | "curtain_tear" | "door_peephole")
+}
+
 /// The job that an open game may run.
 fn open_job(world: &World<'_>, id: &str) -> Result<&'static Job> {
     let job = Job::named(id).with_context(|| format!("unknown job {id}"))?;
@@ -398,6 +403,9 @@ impl World<'_> {
         };
         match *target {
             Target::Square(p) => distance(at, p) <= 1 && self.map.at(p).is_some(),
+            Target::Neighbor(dir) => {
+                worker == Worker::Survivor && self.neighbor_interior(dir).is_some()
+            }
             Target::Item(id) => self.held_item(worker, id).is_some(),
             Target::Corpse(slot) => match worker {
                 Worker::Survivor => self.reachable_body(slot).is_ok(),
@@ -430,6 +438,9 @@ impl World<'_> {
         }
         let mut offers = Vec::new();
         for job in all().filter(|job| self.in_wave(job.wave)) {
+            if matches!(target, Target::Neighbor(_)) && !neighbor_job(job) {
+                continue;
+            }
             for choice in (job.choices)(self, worker, target) {
                 let Choice { pick, label, ask } = choice;
                 let order = Order {
@@ -503,6 +514,11 @@ impl World<'_> {
             .chain(items)
             .chain(bodies.into_iter().map(Target::Corpse))
             .chain([Target::Here])
+            .chain(
+                Direction::ALL
+                    .into_iter()
+                    .filter_map(|dir| self.neighbor_interior(dir).map(|_| Target::Neighbor(dir))),
+            )
             .flat_map(|target| self.offers(Worker::Survivor, &target))
             .collect()
     }
@@ -651,6 +667,10 @@ impl World<'_> {
         self.may_command(budget)?;
         let job = open_job(self, job)?;
         ensure!(
+            !matches!(order.target, Target::Neighbor(_)) || neighbor_job(job),
+            "invalid work on a neighboring square"
+        );
+        ensure!(
             order.worker == Worker::Survivor,
             "a resident works through carry_on"
         );
@@ -760,6 +780,10 @@ impl World<'_> {
         );
         match order.target {
             Target::Square(p) => ensure!(map.at(p).is_some(), "work outside the map"),
+            Target::Neighbor(_) => ensure!(
+                self.scenario_origin().is_some() && neighbor_job(job),
+                "invalid work on a neighboring square"
+            ),
             Target::Item(id) => ensure!(known(id), "work on an unknown item"),
             Target::Corpse(_) | Target::Here => {}
         }

@@ -321,7 +321,7 @@ impl World<'_> {
     }
 
     /// Volume and item count already on a square, leaving out `moving`.
-    pub(super) fn square_load(&self, at: Point, moving: &[u64]) -> (u64, usize) {
+    pub(in crate::world) fn square_load(&self, at: Point, moving: &[u64]) -> (u64, usize) {
         self.ground_instances_at(at)
             .filter(|it| !moving.contains(&it.id))
             .fold((0, 0), |(volume, count), it| {

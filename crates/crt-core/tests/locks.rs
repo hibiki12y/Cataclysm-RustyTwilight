@@ -794,6 +794,30 @@ fn a_resident_stays_outside_a_latched_door() {
     }
 }
 
+/// A passable hatch can be opened from above. Check that opening it once
+/// costs 100 moves, leaves the survivor in place and makes a retry free.
+#[test]
+fn open_a_hatch_underfoot_only_once() {
+    let records = json!([
+        {"type":"terrain", "id":"shut", "name":"hatch", "symbol":"+", "move_cost":2, "open":"open"},
+        {"type":"terrain", "id":"open", "name":"open hatch", "symbol":".", "move_cost":2, "close":"shut"}
+    ]);
+    let catalog = Catalog::from_json(&records.to_string()).unwrap();
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows": ["...","...","..."], "fill_ter":"shut"
+    }))
+    .unwrap();
+    let here = Point { x: 1, y: 1 };
+    let mut world = World::new(spec.build(&catalog).unwrap(), here).unwrap();
+    assert!(world.can_operate_door(here, true));
+    assert_eq!(world.apply(Action::OpenHere), Outcome::Opened);
+    assert_eq!(world.player(), here);
+    assert_eq!(world.map().at(here).unwrap().terrain.id, "open");
+    assert!(world.can_operate_door(here, false));
+    assert_eq!(world.apply(Action::OpenHere), Outcome::Blocked);
+    assert_eq!(world.elapsed_moves(), 100);
+}
+
 /// A window that is open cannot be closed from outside either.
 #[test]
 fn a_window_latches_from_inside_too() {

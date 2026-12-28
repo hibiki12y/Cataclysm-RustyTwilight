@@ -487,10 +487,20 @@ impl<'a> World<'a> {
         self.peeked
     }
 
+    /// The same eye position on the signed axes of the extended scenario map.
+    pub fn peeked_edge(&self) -> Option<[i16; 2]> {
+        let step = Point { x: 1, y: 1 }.neighbor(self.peeked_edge?)?;
+        Some([
+            self.player.x as i16 + step.x as i16 - 1,
+            self.player.y as i16 + step.y as i16 - 1,
+        ])
+    }
+
     /// Return the eyes to the survivor without forgetting the terrain seen
     /// from the corner or clearing the other results of the paid action.
     pub fn end_peek(&mut self) {
         self.peeked = None;
+        self.peeked_edge = None;
     }
 
     /// Where the monster with this spawn index stands.
@@ -508,9 +518,12 @@ impl<'a> World<'a> {
 
     /// Build this once for a picture or a question, never once per square.
     pub fn gaze(&self) -> Gaze<'_, 'a> {
-        let pass = self
+        let mut pass = self
             .peeked
             .map_or_else(|| self.sight_pass(), |at| self.sight_pass_at(at));
+        if let Some(eyes) = self.peeked_edge() {
+            pass.neighbor_view = self.neighbor_peek_sight(&pass, eyes).map(Box::new);
+        }
         Gaze { real: self, pass }
     }
 
@@ -813,9 +826,25 @@ impl<'a> World<'a> {
         Ok(())
     }
 
+    /// Record the local side of a view from a neighboring window or door. The
+    /// normal scenario observation records the other side after the job.
+    pub(super) fn observe_neighbor_peek(&mut self, dir: Direction) {
+        self.peeked = None;
+        self.peeked_edge = Some(dir);
+        let shown = self.gaze().pass.neighbor_view;
+        if let Some(shown) = shown {
+            for p in super::senses::square(&self.map, self.player, super::senses::VIEW + 1) {
+                if shown.get(p.x, p.y) {
+                    self.remember_tile(p);
+                }
+            }
+        }
+    }
+
     /// Record the view after the peek's moves have been paid, either by the
     /// normal peek action or by work at a curtain or peephole.
     pub(super) fn observe_peek(&mut self, to: Point) {
+        self.peeked_edge = None;
         self.peeked = Some(to);
         // `observe` does not know the blindfold.
         if !self.bionic_active("bio_blindfold") {

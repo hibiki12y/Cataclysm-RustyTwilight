@@ -423,6 +423,31 @@ impl World<'_> {
             })
     }
 
+    fn riding_blocks_vehicle_doors(&self) -> bool {
+        self.ridden_animal()
+            .is_some_and(|m| !m.has_monster_flag("MOUNTABLE_DOORS"))
+    }
+
+    /// A vehicle hides the terrain beneath it, even when it has no doors.
+    /// BN picks a part before asking about ownership, locks or obstructions.
+    pub(in crate::world) fn vehicle_door_target(&self, at: Point, open: bool) -> Option<bool> {
+        let vehicle = self.vehicle_at(at)?;
+        if !self.doors() || self.riding_blocks_vehicle_doors() {
+            return Some(false);
+        }
+        let offset = vehicle.mount_at(at).expect("occupied square");
+        Some(
+            vehicle
+                .next_door(
+                    self.parts_data(),
+                    offset,
+                    open,
+                    vehicle.occupies(self.player),
+                )
+                .is_some(),
+        )
+    }
+
     /// Why the survivor at `from` cannot open or close the door at `at`.
     /// `None` also if there is no vehicle or the game has no vehicle doors.
     pub fn door_refusal(&self, from: Point, at: Point, open: bool) -> Option<DoorRefusal> {
@@ -433,11 +458,7 @@ impl World<'_> {
         use DoorRefusal::*;
         // BN also works the doors of a vehicle that rolls.
         let v = self.vehicle_at(at).filter(|_| self.doors())?;
-        if actor == Walker::Player
-            && self
-                .ridden_animal()
-                .is_some_and(|m| !m.has_monster_flag("MOUNTABLE_DOORS"))
-        {
+        if actor == Walker::Player && self.riding_blocks_vehicle_doors() {
             return Some(Riding);
         }
         let occupied = |p: Point| {

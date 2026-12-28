@@ -231,10 +231,12 @@ impl World<'_> {
 
     /// The claimed vehicle whose door `action` works.
     fn theft_door(&self, action: Action) -> Option<u32> {
-        let (Action::Open(dir) | Action::Close(dir)) = action else {
-            return None;
+        let at = match action {
+            Action::Open(dir) | Action::Close(dir) => self.player.neighbor(dir)?,
+            Action::OpenHere => self.player,
+            _ => return None,
         };
-        let id = self.vehicle_at(self.player.neighbor(dir)?)?.id;
+        let id = self.vehicle_at(at)?.id;
         self.vehicle_theft_question(id)?;
         Some(id)
     }

@@ -24,7 +24,11 @@ impl<'a> World<'a> {
 
     /// The furniture takes precedence over the ground even if it has no action.
     pub fn examine_action(&self, at: Point) -> Option<&'a str> {
-        let cell = self.map.at(at)?;
+        self.surface_action(self.map.at(at)?)
+    }
+
+    /// Resolve a visible surface without treating a neighboring square as local.
+    pub fn surface_action(&self, cell: crate::Cell<'a>) -> Option<&'a str> {
         match cell.furniture {
             Some(f) => self.furniture_action(f),
             None => cell
@@ -176,7 +180,10 @@ impl<'a> World<'a> {
                     "door_peephole" => id == "door_peephole",
                     "sign" => id == "write_sign",
                     "toggle_lights" => id == "light_switch",
-                    "fireplace" => matches!(id, "start_fire" | "finger_fire" | "fold_furniture"),
+                    "fireplace" => matches!(
+                        id,
+                        "start_fire" | "finger_fire" | "fold_furniture" | "extinguish_fireplace"
+                    ),
                     "transform" => matches!(id, "transform_furniture" | "fold_furniture"),
                     "safe" => matches!(id, "crack_safe" | "try_dial"),
                     "gunsafe_el" => id == "hack_lock",

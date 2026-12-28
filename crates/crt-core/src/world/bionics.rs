@@ -759,6 +759,7 @@ impl<'a> World<'a> {
         }
         self.invalidate_visibility();
         self.observe();
+        self.settle_distant_chat();
         Ok(())
     }
 

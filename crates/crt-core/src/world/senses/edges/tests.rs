@@ -348,7 +348,7 @@ fn parked_objects_and_lighting_follow_the_actual_curtain() -> Result<()> {
     let origin = [-120, 0, 0];
     let render = |game: &World<'static>| {
         let pass = game.sight_pass();
-        let mut window = Window::new(game, &pass);
+        let mut window = Window::new(game, &pass, None);
         let patch = Patch::new([-60, 0], [120, 120]).unwrap();
         let map = game.zone_map(&old).unwrap();
         let light = cache.parked_lights(origin, map);
@@ -400,7 +400,7 @@ fn an_unbroken_ray_and_enough_light_are_required_across_a_border() -> Result<()>
     let mut w = World::new(map, Point { x: 119, y: 60 })?;
     w.enable_senses(Calendar::new(15, 12, 30).unwrap())?;
     let mut pass = w.sight_pass();
-    let mut window = Window::new(&w, &pass);
+    let mut window = Window::new(&w, &pass, None);
     let area = Patch::new([61, 0], [120, 120]).unwrap();
     let lights = &w.senses.as_ref().unwrap().lights;
     let target = [65, 60];
@@ -416,6 +416,6 @@ fn an_unbroken_ray_and_enough_light_are_required_across_a_border() -> Result<()>
     window.lamp = LAMP;
     assert!(window.visible(target, ground));
     pass.blindfold = true;
-    assert!(!Window::new(&w, &pass).visible([61, 60], ground));
+    assert!(!Window::new(&w, &pass, None).visible([61, 60], ground));
     Ok(())
 }
