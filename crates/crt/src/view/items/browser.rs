@@ -121,14 +121,9 @@ impl View {
         let data = world.map().catalog();
         let lang = self.language;
         let id = world.item_id(it.kind);
-        let description = data
-            .description_entry(Described::Item, id)
-            .map(|(text, context)| {
-                lang.description_text(text, context)
-                    .chars()
-                    .take(4096)
-                    .collect()
-            })
+        let description = lang
+            .catalog_description(data, Described::Item, id)
+            .map(|text| text.chars().take(4096).collect())
             .unwrap_or_default();
         let mut lines = Vec::new();
         if let Some(def) = world.item_definition(it.kind) {

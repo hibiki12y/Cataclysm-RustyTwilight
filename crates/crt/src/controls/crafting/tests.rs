@@ -82,6 +82,40 @@ fn scenario_crafting_tabs_search_and_quantity_survive_reload() {
     assert_eq!(game.mission.world.elapsed_moves(), 0);
 }
 
+/// Search the names shown on the Korean recipe sheet, including result
+/// overrides and components. Reopen a filtered list and keep English queries.
+#[test]
+fn scenario_crafting_searches_bundled_korean_results_and_components() {
+    let mut game = shelter();
+    let mut desk = Table::new(&game);
+    open(&mut desk, &mut game);
+    for (query, id) in [
+        ("간이 칼", "makeshift_knife"),
+        ("뾰족한 막대기", "pointy_stick"),
+        ("makeshift knife", "makeshift_knife"),
+        ("c:못", "nailboard"),
+    ] {
+        search(&mut desk, &mut game, query);
+        let rows = game.crafting.display_rows(&game);
+        assert!(rows.iter().any(|r| r.id == id), "{query}: {id}");
+    }
+    let mut restored = reload(&game);
+    assert_same(&game, &restored, "Korean recipe component search");
+    assert!(restored
+        .crafting
+        .display_rows(&restored)
+        .iter()
+        .any(|r| r.id == "nailboard"));
+    search(&mut desk, &mut restored, "nailboard,-c:못");
+    assert!(!restored
+        .crafting
+        .display_rows(&restored)
+        .iter()
+        .any(|r| r.id == "nailboard"));
+    assert!(restored.commands().is_empty());
+    assert_eq!(restored.mission.world.elapsed_moves(), 0);
+}
+
 /// Hiding a favorite removes it from normal searches until the player
 /// reveals it through the hidden subtab. Reload both views and reject
 /// invalid recipe ids and out-of-range quantities.

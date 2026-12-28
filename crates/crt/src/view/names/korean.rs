@@ -4,14 +4,31 @@ use std::{collections::HashMap, sync::OnceLock};
 
 type Translations = HashMap<(&'static str, &'static str), (&'static str, Option<&'static str>)>;
 
+fn rows() -> impl Iterator<Item = &'static str> {
+    include_str!("creation_ko.tsv")
+        .lines()
+        .chain(include_str!("catalog_ko.tsv").lines())
+        .filter(|line| !line.starts_with('#'))
+}
+
+/// BN distinguishes a pike used as a weapon from a pike in the water.
+/// Never borrow a context-free translation for a mod's new meaning.
+pub(super) fn name_group<'a>(kind: &'a str, context: Option<&str>) -> Option<&'a str> {
+    match (kind, context) {
+        (_, None) => Some(kind),
+        ("item", Some("weapon")) => Some("item:weapon"),
+        ("monster", Some("fish")) => Some("monster:fish"),
+        ("material", Some("material")) => Some("material:material"),
+        _ => None,
+    }
+}
+
 /// Keep the data's English source in the key. A mod can change a description
 /// without inheriting the old translation merely because it reuses an id.
 pub(super) fn creation(group: &str, source: &str, female: bool) -> Option<&'static str> {
     static ENTRIES: OnceLock<Translations> = OnceLock::new();
     let entries = ENTRIES.get_or_init(|| {
-        include_str!("creation_ko.tsv")
-            .lines()
-            .filter(|line| !line.starts_with('#'))
+        rows()
             .filter_map(|line| {
                 let mut fields = line.split('\t');
                 Some((
@@ -117,7 +134,7 @@ pub(super) const ITEMS: &[(&str, &str)] = &[
 mod tests {
     use std::path::Path;
 
-    use crt_core::{Catalog, Described, Item, Point, Survivor};
+    use crt_core::{Catalog, Described, Item, Named, Point, Survivor};
     use unicode_width::UnicodeWidthStr;
 
     use super::ITEMS;
@@ -176,10 +193,7 @@ mod tests {
     #[test]
     fn creation_labels_use_unique_source_text_and_respect_installed_translations() {
         let mut seen = std::collections::BTreeSet::new();
-        for line in include_str!("creation_ko.tsv")
-            .lines()
-            .filter(|s| !s.starts_with('#'))
-        {
+        for line in super::rows() {
             let fields = line.split('\t').collect::<Vec<_>>();
             assert!((3..=4).contains(&fields.len()), "{line}");
             assert!(fields.iter().all(|text| !text.trim().is_empty()), "{line}");
@@ -227,6 +241,112 @@ mod tests {
         );
         assert_eq!(ko.profession_title("Butler", false), "관리인");
         assert_eq!(ko.profession_title("Butler", true), "Butler");
+    }
+
+    /// Follow the ordinary survivor's gear and the four drops from the
+    /// shelter window through the same lookup as inventory and LOOK.
+    #[test]
+    fn shelter_gear_and_materials_have_korean_details_without_catalogs() {
+        let mut languages = Languages::new(Path::new(""), None);
+        languages.enable_survivor_names();
+        let (ko, _) = languages.open(Language::Ko.locale());
+        let data = &checkout().0;
+        let hangul = |s: &str| s.chars().any(|c| ('가'..='힣').contains(&c));
+        for id in [
+            "jeans",
+            "longshirt",
+            "socks",
+            "sneakers",
+            "mbag",
+            "pockknife",
+            "water_clean",
+            "smart_phone",
+            "wristwatch",
+            "lighter",
+            "boxer_shorts",
+            "bra",
+            "panties",
+            "bottle_plastic",
+            "light_battery_cell",
+            "nail",
+            "sheet",
+            "stick",
+            "string_36",
+        ] {
+            assert!(hangul(ko.item_name_by_id(data, id)), "{id}");
+            let original = data.description(Described::Item, id).unwrap();
+            let detail = ko.catalog_description(data, Described::Item, id).unwrap();
+            assert!(hangul(&detail), "{id}: {detail}");
+            for language in [Language::En, Language::Ko] {
+                assert_eq!(
+                    language
+                        .catalog_description(data, Described::Item, id)
+                        .as_deref(),
+                    Some(original),
+                    "{id}"
+                );
+            }
+        }
+        for material in data.item_definitions().flat_map(|item| &item.materials) {
+            let Some((raw, _)) = data.display_name_entry(Named::Material, material) else {
+                continue;
+            };
+            assert!(
+                hangul(ko.named(data, Named::Material, material)),
+                "{material}: {raw}"
+            );
+            assert_eq!(Language::En.named(data, Named::Material, material), raw);
+        }
+        assert_eq!(ko.named(data, Named::Material, "iron"), "철");
+        assert_eq!(ko.named(data, Named::Material, "aluminum"), "알루미늄");
+        assert_eq!(ko.named(data, Named::Material, "plastic"), "플라스틱");
+        assert_eq!(ko.item_name_by_id(data, "pike"), "파이크");
+        assert_eq!(ko.monster_name_by_id(data, "mon_fish_pike"), "강꼬치고기");
+        assert!(hangul(
+            &ko.catalog_description(data, Described::Monster, "mon_zombie")
+                .unwrap()
+        ));
+    }
+
+    /// A mod can reuse a stock source string in a new context or replace
+    /// the description on an existing id. Neither should match stock text.
+    #[test]
+    fn catalog_fallback_requires_the_original_text_and_context() {
+        let mut languages = Languages::new(Path::new(""), None);
+        languages.enable_survivor_names();
+        let (ko, _) = languages.open(Language::Ko.locale());
+        let original = checkout()
+            .0
+            .description(Described::Item, "lighter")
+            .unwrap();
+        let records = serde_json::json!([
+            {"type":"material", "id":"alloy", "name":{"str":"Aluminum","ctxt":"mod"},
+             "chip_resist":1,"bash_resist":1,"cut_resist":1},
+            {"type":"GENERIC","id":"mod_sheet", "name":{"str":"sheet", "ctxt":"mod"},
+             "description":{"str":original,"ctxt":"mod"}},
+            {"type":"GENERIC","id":"lighter","name":"lighter","description":"New mod description."}
+        ]);
+        // Material names and inherited descriptions are read lazily from disk.
+        let dir = std::env::temp_dir().join(format!("crt-gear-context-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("gear.json"), records.to_string()).unwrap();
+        let data = Catalog::load(&dir).unwrap();
+        assert_eq!(ko.item_name_by_id(&data, "mod_sheet"), "sheet");
+        assert_eq!(ko.named(&data, Named::Material, "alloy"), "Aluminum");
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(
+            ko.catalog_description(&data, Described::Item, "mod_sheet")
+                .as_deref(),
+            Some(original)
+        );
+        assert_eq!(
+            ko.catalog_description(&data, Described::Item, "lighter")
+                .as_deref(),
+            Some("New mod description.")
+        );
+        assert!(ko
+            .catalog_description(&data, Described::Monster, "missing")
+            .is_none());
     }
 
     /// Exercise the same lookup as the dialogue panel for both shelter
@@ -298,17 +418,19 @@ mod tests {
             let name = ko.terrain_or_furniture_name(tile);
             assert!(hangul(name), "{}: {name}", tile.id);
             assert_eq!(name, Language::scenario_korean_tile_name(tile));
-            let detail = ko.tile_description(data, kind, &tile.id);
+            let detail = ko.catalog_description(data, kind, &tile.id);
             if data.description(kind, &tile.id).is_some() {
+                let detail = detail.unwrap();
                 assert!(hangul(&detail), "{}: {detail}", tile.id);
             } else {
-                assert!(detail.is_empty(), "{}", tile.id);
+                assert!(detail.is_none(), "{}", tile.id);
             }
         }
         let dead = data.terrain("t_grass_dead").unwrap();
         assert_eq!(ko.terrain_or_furniture_name(dead), "마른 풀");
         assert!(ko
-            .tile_description(data, Described::Terrain, &dead.id)
+            .catalog_description(data, Described::Terrain, &dead.id)
+            .unwrap()
             .contains("잔디"));
         assert_eq!(
             ko.terrain_or_furniture_name(data.furniture("f_locker").unwrap()),
@@ -319,7 +441,9 @@ mod tests {
         for language in [Language::Ko, Language::En, ja] {
             assert_eq!(language.terrain_or_furniture_name(dead), "dead grass");
             assert_eq!(
-                language.tile_description(data, Described::Terrain, &dead.id),
+                language
+                    .catalog_description(data, Described::Terrain, &dead.id)
+                    .unwrap(),
                 original
             );
         }
@@ -449,10 +573,10 @@ mod tests {
         );
     }
 
-    /// The moved table has the 73 types that View::item named before, each of
+    /// The moved table has the types that View::item named before, each of
     /// which exists in the data.
     #[test]
-    fn the_korean_table_names_73_types_of_the_data() {
+    fn the_korean_table_names_existing_types_of_the_data() {
         let mut ids: Vec<_> = ITEMS.iter().map(|(id, _)| *id).collect();
         ids.sort_unstable();
         ids.dedup();

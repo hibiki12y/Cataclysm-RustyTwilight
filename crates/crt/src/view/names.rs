@@ -97,10 +97,20 @@ pub(crate) fn label(world: &World, id: u64) -> Option<String> {
 /// a filtered inventory without the original player's language files.
 pub(crate) fn korean_item_alias<'a>(world: &'a World, kind: Item) -> &'a str {
     let name = Language::Ko.item_name_of(world, kind);
-    korean::creation("item", name, false).unwrap_or(name)
+    let context = world
+        .item_definition(kind)
+        .and_then(|def| def.name_context.as_deref());
+    korean::name_group("item", context)
+        .and_then(|group| korean::creation(group, name, false))
+        .unwrap_or(name)
 }
 
 impl Language {
+    fn catalog_name_fallback<'a>(self, kind: &str, raw: &'a str, context: Option<&str>) -> &'a str {
+        korean::name_group(kind, context)
+            .map_or(raw, |group| self.creation_fallback(group, raw, false))
+    }
+
     pub(super) fn creation_fallback<'a>(self, group: &str, raw: &'a str, female: bool) -> &'a str {
         if matches!(self, Self::Loaded(tongue) if tongue.survivor_names) {
             return korean::creation(group, raw, female).unwrap_or(raw);
@@ -145,14 +155,13 @@ impl Language {
         {
             return name;
         }
-        let built_in = self
-            .korean()
+        let built_in = (self.korean() && text.context.is_none())
             .then(|| korean::ITEMS.iter().find(|(id, _)| *id == def.id))
             .flatten();
         if let Some(&(_, name)) = built_in {
             return name;
         }
-        let name = self.creation_fallback("item", &def.name, false);
+        let name = self.catalog_name_fallback("item", &def.name, text.context);
         if count != 1 && name == def.name {
             if let Some(plural) = def.name_plural.as_deref() {
                 return plural;
@@ -188,7 +197,7 @@ impl Language {
         if let Some(found) = self.lookup_inline(&def.name, def.name_context.as_deref(), Some(1)) {
             return found;
         }
-        if self.korean() {
+        if self.korean() && def.name_context.is_none() {
             let ko = match def.id.as_str() {
                 "mon_zombie_prisoner" => Some("죄수 좀비"),
                 "mon_broken_cyborg" => Some("고장 난 사이보그"),
@@ -208,7 +217,7 @@ impl Language {
                 return ko;
             }
         }
-        self.creation_fallback("monster", &def.name, false)
+        self.catalog_name_fallback("monster", &def.name, def.name_context.as_deref())
     }
 
     /// Localized monster name from a BN monster id (for corpses, safe mode, etc.).
@@ -271,14 +280,25 @@ impl Language {
         }
     }
 
-    /// A mod can give a tile a description with its own gettext context.
-    /// The bundled BN tile descriptions have no context.
-    pub(crate) fn tile_description(self, data: &Catalog, kind: Described, id: &str) -> String {
-        match data.description_entry(kind, id) {
-            Some((text, None)) => self.creation_description("tile_description", text, None, false),
-            Some((text, context)) => self.translate_block(text, context),
-            None => String::new(),
+    /// LOOK, inventory and crafting use the same source text. The stock
+    /// descriptions have no context, so a mod with its own context can
+    /// only match a corresponding entry in an installed catalog.
+    pub(crate) fn catalog_description(
+        self,
+        data: &Catalog,
+        kind: Described,
+        id: &str,
+    ) -> Option<String> {
+        let (text, context) = data.description_entry(kind, id)?;
+        if context.is_some() {
+            return Some(self.translate_block(text, context));
         }
+        let group = match kind {
+            Described::Terrain | Described::Furniture => "tile_description",
+            Described::Item => "item_description",
+            Described::Monster => "monster_description",
+        };
+        Some(self.creation_description(group, text, None, false))
     }
 
     /// Installed catalogs take priority over the scenario vocabulary and
@@ -413,7 +433,7 @@ impl Language {
 
     /// Localized lazy BN display name for qualities, materials, skills, sites,
     /// professions, scenarios, constructions, overmap terrains, and factions.
-    pub(super) fn named<'a>(self, data: &'a Catalog, kind: Named, id: &'a str) -> &'a str {
+    pub(crate) fn named<'a>(self, data: &'a Catalog, kind: Named, id: &'a str) -> &'a str {
         if kind == Named::Faction {
             if id == "no_faction" {
                 return self
@@ -450,6 +470,7 @@ impl Language {
                 Named::StartLocation => self.creation_fallback("location", raw, false),
                 Named::OvermapTerrain => self.creation_fallback("overmap", raw, false),
                 Named::NpcClass => self.creation_fallback("npc", raw, false),
+                Named::Material => self.catalog_name_fallback("material", raw, context),
                 _ => raw,
             };
         }
@@ -543,11 +564,6 @@ impl Language {
     /// strips color markup or unsafe control characters).
     pub(super) fn dialogue_text(self, raw: &str) -> String {
         self.creation_description("dialogue", raw, None, false)
-    }
-
-    /// Localized BN description text with optional gettext context.
-    pub(super) fn description_text(self, raw: &str, context: Option<&str>) -> String {
-        self.translate_block(raw, context)
     }
 }
 

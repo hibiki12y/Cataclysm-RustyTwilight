@@ -7,6 +7,7 @@ use std::{
     borrow::Cow,
     fmt, fs,
     path::{Path, PathBuf},
+    sync::OnceLock,
 };
 
 use anyhow::{ensure, Context, Result};
@@ -90,6 +91,17 @@ pub(crate) struct Tongue {
 }
 
 impl Tongue {
+    /// Scenario filters must recognize the bundled names even after a reload
+    /// on a host with different language files or a different player locale.
+    pub(crate) fn bundled_korean() -> Language {
+        static KOREAN: OnceLock<Tongue> = OnceLock::new();
+        Language::Loaded(KOREAN.get_or_init(|| Self {
+            locale: Language::Ko.locale(),
+            library: Library::new(Vec::new()),
+            survivor_names: true,
+        }))
+    }
+
     #[cfg(any(test, feature = "graphics"))]
     pub fn is_empty(&self) -> bool {
         self.library.is_empty()

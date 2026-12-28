@@ -127,8 +127,7 @@ impl View {
                 def.volume_ml,
             )));
         }
-        if let Some((text, context)) = data.description_entry(Described::Item, &recipe.result) {
-            let body = lang.description_text(text, context);
+        if let Some(body) = lang.catalog_description(data, Described::Item, &recipe.result) {
             let available = usize::from(rows).saturating_sub(lines.len() + 6);
             lines.extend(wrap(&body, width).iter().take(available).map(|s| line(s)));
         }
@@ -319,9 +318,7 @@ impl View {
                 problem,
                 requirements,
                 detail: menu.detail - start,
-                description: data
-                    .description_entry(Described::Item, &recipe.result)
-                    .map(|(text, context)| lang.description_text(text, context)),
+                description: lang.catalog_description(data, Described::Item, &recipe.result),
                 size: data.item_definition(&recipe.result).map(|def| {
                     format!(
                         "{} {} g  ·  {} {} ml",
