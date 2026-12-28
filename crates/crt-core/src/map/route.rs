@@ -332,9 +332,42 @@ impl<'a> Map<'a> {
         avoid: impl IntoIterator<Item = Point>,
         latches: bool,
         adjust: impl Fn(u32, bool) -> u32,
+        decks_and_wall: (&BTreeMap<Point, Deck>, &dyn Fn(Point, Point) -> bool),
+        max_expansions: Option<usize>,
+        leave_obstacle: bool,
+    ) -> Option<Route> {
+        self.route_search(
+            from,
+            to,
+            distance,
+            open_cost,
+            avoid,
+            &|door, from| !latches || self.latch_yields(door, from),
+            adjust,
+            decks_and_wall,
+            max_expansions,
+            leave_obstacle,
+            None,
+        )
+    }
+
+    /// An overmap walk may stop at a visible approach when the goal cannot
+    /// be reached in this view. The caller checks a latch from the actual
+    /// approach square, even on a view assembled from several floors.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn route_search(
+        &self,
+        from: Point,
+        to: Point,
+        distance: Distance,
+        open_cost: u32,
+        avoid: impl IntoIterator<Item = Point>,
+        latch_yields: &dyn Fn(Point, Point) -> bool,
+        adjust: impl Fn(u32, bool) -> u32,
         (decks, wall): (&BTreeMap<Point, Deck>, &dyn Fn(Point, Point) -> bool),
         max_expansions: Option<usize>,
         leave_obstacle: bool,
+        approach: Option<&dyn Fn(Point) -> bool>,
     ) -> Option<Route> {
         let origin = self.index(from)?;
         let target = self.index(to)?;
@@ -395,7 +428,9 @@ impl<'a> Map<'a> {
                     base[i]
                 }
             };
-            passable_at(target)?;
+            if approach.is_none() {
+                passable_at(target)?;
+            }
             // Even the unobstructed route must pay the cheapest tile cost on every step.
             let min = self
                 .passages
@@ -414,50 +449,17 @@ impl<'a> Map<'a> {
             opened[origin] = false;
             queue.push(Reverse((estimate(from), 0, origin)));
             let mut expanded = 0usize;
-            while let Some(Reverse((_, spent, current))) = queue.pop() {
+            let mut nearest = None;
+            let arrival = loop {
+                let Some(Reverse((_, spent, current))) = queue.pop() else {
+                    let (_, _, _, at) = nearest?;
+                    break at;
+                };
                 if seen[current] != epoch || spent != costs[current] {
                     continue;
                 }
                 if current == target {
-                    let mut path = Vec::new();
-                    let mut at = target;
-                    while at != origin {
-                        let (parent, dir) = previous[at]?;
-                        path.push((at, dir));
-                        at = parent;
-                    }
-                    let (mut steps, mut squares) = (Vec::new(), Vec::new());
-                    let mut open: BTreeSet<u32> = BTreeSet::new();
-                    let (mut before, mut moves) = (from, 0);
-                    for (at, dir) in path.into_iter().rev() {
-                        let next = before.neighbor(dir)?;
-                        let next_index = self.index(next)?;
-                        let start = passable_at(self.index(before)?)?;
-                        let end = passable_at(at)?;
-                        let diagonal = next.x != before.x && next.y != before.y;
-                        moves += u64::from(step_cost(start.cost, end.cost, diagonal));
-                        let deck = if has_decks { decks.get(&next) } else { None };
-                        // An earlier step can have opened this door as well.
-                        let opens = end.opens || opened[at] && !open.contains(&(next_index as u32));
-                        if opens {
-                            moves += u64::from(open_cost);
-                            steps.push(dir);
-                            squares.push(before);
-                            for &leaf in deck.into_iter().flat_map(|d| &d.leaves) {
-                                if let Some(li) = self.index(leaf) {
-                                    open.insert(li as u32);
-                                }
-                            }
-                        }
-                        steps.push(dir);
-                        squares.push(next);
-                        before = next;
-                    }
-                    return Some(Route {
-                        steps,
-                        squares,
-                        moves,
-                    });
+                    break current;
                 }
                 if let Some(limit) = max_expansions {
                     if expanded >= limit {
@@ -469,6 +471,15 @@ impl<'a> Map<'a> {
                     x: (current % width) as u16,
                     y: (current / width) as u16,
                 };
+                if let Some(allowed) = approach {
+                    let dx = pos.x.abs_diff(to.x);
+                    let dy = pos.y.abs_diff(to.y);
+                    let rank = (dx.max(dy), u32::from(dx) + u32::from(dy), spent, current);
+                    if current != origin && nearest.map_or(true, |best| rank < best) && allowed(pos)
+                    {
+                        nearest = Some(rank);
+                    }
+                }
                 let start = passable_at(current)?;
                 for dir in Direction::ALL {
                     let Some(next) = pos.neighbor(dir) else {
@@ -480,7 +491,7 @@ impl<'a> Map<'a> {
                     let Some(end) = passable_at(index) else {
                         continue;
                     };
-                    if latches && end.opens && !self.latch_yields(next, pos) {
+                    if end.opens && !latch_yields(next, pos) {
                         continue;
                     }
                     let diagonal = next.x != pos.x && next.y != pos.y;
@@ -518,8 +529,46 @@ impl<'a> Map<'a> {
                         queue.push(Reverse((new_cost + estimate(next), new_cost, index)));
                     }
                 }
+            };
+            let mut path = Vec::new();
+            let mut at = arrival;
+            while at != origin {
+                let (parent, dir) = previous[at]?;
+                path.push((at, dir));
+                at = parent;
             }
-            None
+            let (mut steps, mut squares) = (Vec::new(), Vec::new());
+            let mut open: BTreeSet<u32> = BTreeSet::new();
+            let (mut before, mut moves) = (from, 0);
+            for (at, dir) in path.into_iter().rev() {
+                let next = before.neighbor(dir)?;
+                let next_index = self.index(next)?;
+                let start = passable_at(self.index(before)?)?;
+                let end = passable_at(at)?;
+                let diagonal = next.x != before.x && next.y != before.y;
+                moves += u64::from(step_cost(start.cost, end.cost, diagonal));
+                let deck = if has_decks { decks.get(&next) } else { None };
+                // An earlier step can have opened this door as well.
+                let opens = end.opens || opened[at] && !open.contains(&(next_index as u32));
+                if opens {
+                    moves += u64::from(open_cost);
+                    steps.push(dir);
+                    squares.push(before);
+                    for &leaf in deck.into_iter().flat_map(|d| &d.leaves) {
+                        if let Some(li) = self.index(leaf) {
+                            open.insert(li as u32);
+                        }
+                    }
+                }
+                steps.push(dir);
+                squares.push(next);
+                before = next;
+            }
+            Some(Route {
+                steps,
+                squares,
+                moves,
+            })
         })
     }
 }

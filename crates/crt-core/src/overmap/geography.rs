@@ -15,6 +15,8 @@ mod sites;
 mod specials;
 mod underground;
 mod unique;
+mod walking;
+pub use walking::walking_path;
 
 use std::{
     collections::{BTreeMap, VecDeque},
