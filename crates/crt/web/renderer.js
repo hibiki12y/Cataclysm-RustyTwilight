@@ -1032,7 +1032,17 @@ export class MapRenderer {
     const pointed = command?.cmd === 'look_at' || (command?.cmd === 'map_click' && command.button === 'primary');
     const at = pointed ? command.at : null;
     const reset = command?.cmd === 'key' ? command.key === '0' : command?.key?.char === '0';
-    view.pending.push({ point: at ? { x: at[0], y: at[1] } : null, reset });
+    view.pending.push({ point: at ? { x: at[0], y: at[1] } : null, reset, origin: pointed ? command.origin : null });
+  }
+
+  // A zoom is painted before the server confirms the cursor. Match the
+  // reticle and description to it only on the map that supplied the pick.
+  visiblePointer(scene) {
+    const zoom = this.lookView?.zoomInput;
+    if (this.hovered || !zoom?.origin || !scene?.window?.origin) return this.hovered;
+    const [x, y, floor] = zoom.origin;
+    return scene.floor === floor && scene.window.origin[0] === x && scene.window.origin[1] === y
+      ? zoom.point : null;
   }
 
   // A mouse move changes the cursor only. A direction then moves both the
@@ -1044,21 +1054,24 @@ export class MapRenderer {
     }
     const view = this.lookView;
     if (!view) {
-      if (focus) this.lookView = { center: focus, cursor: focus, pending: [] };
+      if (focus) this.lookView = { center: focus, cursor: focus, pending: [], zoomInput: null };
       return;
     }
     const input = view.pending.shift();
+    if (input === view.zoomInput) view.zoomInput = null;
     if (rejected) {
       // A stale floor pick did not move the cursor. An optimistic zoom may
       // already have painted the pointed square before the reply arrived.
       if (focus) view.cursor = focus;
-      if (focus && input?.reset && input.point) this.centerLook(focus);
+      if (focus && !view.zoomInput && input?.reset && input.point) this.centerLook(focus);
       return;
     }
     const from = input?.point ?? view.cursor;
     view.cursor = focus ?? from;
     // e and V cover the map until Esc restores its original cursor.
-    if (!focus) return;
+    // Earlier replies still advance the server cursor. Only the latest
+    // pointed zoom may replace the center already shown to the player.
+    if (!focus || view.zoomInput) return;
     if (input?.reset) {
       this.centerLook(focus);
     } else {
@@ -1071,7 +1084,8 @@ export class MapRenderer {
   zoomLook(focus) {
     const input = this.lookView?.pending.at(-1);
     if (input) input.reset = true;
-    this.centerLook(input?.point ?? focus);
+    if (input?.point) this.lookView.zoomInput = input;
+    this.centerLook(this.lookView?.zoomInput?.point ?? focus);
   }
 
   centerLook(focus) {

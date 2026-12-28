@@ -694,6 +694,42 @@ async function checkLookPointer(page, messages) {
   await page.keyboard.press('Z');
   await step('0', focus());
 
+  // Hold both zoom commands until the cursor has returned to the first
+  // square. Releasing the earlier one must not undo the later camera move.
+  const delayed = await page.evaluateHandle(() => {
+    const send = WebSocket.prototype.send;
+    const held = [];
+    WebSocket.prototype.send = function (data) {
+      if (JSON.parse(data).type !== 'command') return send.call(this, data);
+      held.push(() => send.call(this, data));
+    };
+    return { release() { held.shift()(); }, restore() { WebSocket.prototype.send = send; } };
+  });
+  try {
+    const before = messages.length;
+    await point(3);
+    await page.keyboard.press('z');
+    await point(-3, 3);
+    await page.keyboard.press('Z');
+    await page.keyboard.press('e');
+    assert.equal(messages.length, before);
+    await delayed.evaluate(queue => queue.release());
+    await waitFor(() => messages.length > before && focus(3)(current()), 'first delayed zoom');
+    await centerPixels(page);
+    await coords.waitFor({ state: 'visible' });
+    assert.equal(await coords.innerText(), `${x},${y}`);
+    await point(1);
+    await point(0);
+    await delayed.evaluate(queue => queue.release());
+    await waitFor(() => messages.length > before + 1 && focus()(current()), 'reverse zoom');
+    await delayed.evaluate(queue => queue.release());
+    await waitFor(() => !current().map && current().list?.id === 'look', 'details after reverse zoom');
+  } finally {
+    await delayed.evaluate(queue => queue.restore());
+    await delayed.dispose();
+  }
+  await step('Escape', focus());
+
   // A floor that the avatar has never visited is dark, even directly
   // above the player. T has no authority here and 0 returns to the ground.
   await step('PageUp', focus(0, 1));

@@ -295,6 +295,12 @@ function sendMessage(message) {
   return true;
 }
 
+// Only a fresh pointer can change the starting square of a command.
+// An unacknowledged zoom is a preview, not another mouse movement.
+function lookCommand(command) {
+  return pointedLookCommand(snapshot, role, renderer.hovered, command, Boolean(renderer.lookView?.pending.length));
+}
+
 /**
  * @param {Record<string, any>} command
  * @param {boolean} [scrolling]
@@ -314,7 +320,7 @@ function sendCommand(command, scrolling = false) {
     }
   }
   if (renderer.hovered && lookCursorFocus(snapshot, role)) {
-    command = pointedLookCommand(snapshot, role, renderer.hovered, command);
+    command = lookCommand(command);
     // Do not reapply the mouse position to a repeated direction while the
     // first command is in flight. A fresh pointer movement can override it.
     renderer.hovered = null;
@@ -507,7 +513,7 @@ function syncStrideTimer() {
  */
 function requestInspect(force = false) {
   if (!snapshot || !connected) return;
-  const target = inspectTarget(snapshot, role, renderer.hovered);
+  const target = inspectTarget(snapshot, role, renderer.visiblePointer(snapshot?.scene));
   if (!target) return;
   const key = `${snapshot.action}:${activeLang}:${snapshot.scene.floor}:${target.x},${target.y}`;
   if (!force && key === lastInspectKey) return;
@@ -599,7 +605,7 @@ function sidebarState() {
     prefs: { ...prefs, language: activeLang },
     logs: effectiveLogs(),
     inspectState,
-    hovered: renderer.hovered,
+    hovered: renderer.visiblePointer(snapshot?.scene),
     tilesetLoading,
     tilesetError,
   };
@@ -625,7 +631,7 @@ function scheduleRender() {
       zoomIndex: prefs.zoom,
       zoomSteps: prefs.zoom_steps,
       fixedCamera: prefs.fixed_camera,
-      lookPointer: lookCursorFocus(snapshot, role, renderer.hovered),
+      lookPointer: lookCursorFocus(snapshot, role, renderer.visiblePointer(snapshot?.scene)),
       nowMs,
     });
     if (animating) {
@@ -1219,9 +1225,9 @@ function setZoom(index, steps) {
   const width = currentZoomWidth();
   prefs.zoom = index;
   prefs.zoom_steps = steps;
-  const focus = lookCursorFocus(snapshot, role, renderer.hovered);
+  const focus = lookCursorFocus(snapshot, role, renderer.visiblePointer(snapshot?.scene));
   if (focus) {
-    const pick = pointedLookCommand(snapshot, role, renderer.hovered, { cmd: 'key', key: ' ' });
+    const pick = lookCommand({ cmd: 'key', key: ' ' });
     if (pick.cmd === 'look_at') sendCommand(pick);
     renderer.zoomLook(focus);
   } else {
@@ -1488,7 +1494,7 @@ function handleServerMessage(msg) {
     }
     case 'inspect': {
       // Never replace a newer cursor description with a delayed hover reply.
-      const focus = inspectTarget(snapshot, role, renderer.hovered);
+      const focus = inspectTarget(snapshot, role, renderer.visiblePointer(snapshot?.scene));
       if (!focus || focus.x !== msg.x || focus.y !== msg.y) break;
       inspectState = {
         x: msg.x,
