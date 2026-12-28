@@ -916,3 +916,55 @@ fn border_stranding_sets_guard_post_and_survives_sleep_restore() {
         .restore_snapshot(&old_snap, |_| Ok(make_floor()))
         .unwrap();
 }
+
+/// Followers in earshot hear BN chat commands. A posted guard and a distant
+/// follower keep their rules. The original group command still reaches the guard.
+#[test]
+fn chat_distinguishes_the_travelling_party_from_the_whole_team() {
+    let row = "........................................";
+    let mut world = world_with(&[row, row, row], at(0, 1), Wave::CURRENT);
+    let [near, guard, far] = [at(1, 0), at(1, 2), at(36, 1)].map(|point| {
+        let id = world.spawn_npc("guard", point).unwrap();
+        let npc = world.npc_mut(id);
+        npc.strength = 8;
+        npc.hp = npc.max_hp();
+        npc.duty = Duty::Follow;
+        id
+    });
+    world.npc_mut(guard).duty = Duty::Guard;
+    world.set_order_place(guard, Some(at(1, 2)));
+    assert!(world.obeys_player(guard));
+    assert_eq!(world.followers_in_earshot(), [near]);
+    let no_guns = RuleEdit::Force(AllyRule::UseGuns, false);
+    world.edit_companion_rules(Who::Followers, no_guns).unwrap();
+    assert!(!world.npc(near).unwrap().rules().allows(AllyRule::UseGuns));
+    for id in [guard, far] {
+        assert!(world.npc(id).unwrap().rules().forced.is_empty());
+    }
+    world
+        .edit_companion_rules(Who::Followers, RuleEdit::ClearOverrides)
+        .unwrap();
+    assert!(world.npc(near).unwrap().rules().forced.is_empty());
+    assert_eq!(world.elapsed_moves(), 0);
+    for order in [Order::Awake, Order::Danger, Order::AsYouWere] {
+        let before = world.elapsed_moves();
+        let cost = world.elapsed_cost(MOVES_PER_TURN);
+        assert_eq!(world.command(Who::Followers, order).unwrap().heard, [near]);
+        assert_eq!(world.elapsed_moves() - before, u64::from(cost));
+        for id in [guard, far] {
+            assert!(world.npc(id).unwrap().rules().forced.is_empty());
+        }
+    }
+    let report = world.command(Who::Everyone, Order::Danger).unwrap();
+    assert!(report.heard.contains(&guard));
+    assert!(!report.heard.contains(&far));
+    assert_eq!(
+        world
+            .npc(guard)
+            .unwrap()
+            .rules()
+            .forced
+            .get(&AllyRule::AvoidDoors),
+        Some(&true)
+    );
+}

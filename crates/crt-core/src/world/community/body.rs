@@ -321,9 +321,7 @@ impl Rules {
         use AllyRule::*;
         matches!(
             rule,
-            UseGuns
-                | UseGrenades
-                | UseSilent
+            UseGrenades
                 | AvoidFriendlyFire
                 | AllowBash
                 | AllowPulp
