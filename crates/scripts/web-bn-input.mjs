@@ -64,10 +64,14 @@ export async function checkBnTarget(page, messages) {
   // Even an ignored game command would produce its own snapshot.
   const aimed = messages.length;
   const sight = current().aim;
+  // The starting M9 has no second firing mode.
+  assert(!current().actions.some(item => item.key === 'm'));
   await key('r');
   await key('U');
+  await key('s');
+  await key('F');
   const second = await input('Tab');
-  assert.equal(messages.length, aimed + 1, 'r or U sent a game command while aiming');
+  assert.equal(messages.length, aimed + 1, 'an unavailable gun action sent a game command while aiming');
   assert.equal(current().mode, 'aim');
   assert.equal(current().action, start.action);
   assert.deepEqual(current().hud.clock, start.hud.clock);
@@ -291,6 +295,9 @@ async function checkTouchZoom(page) {
 async function checkLookZoom(page, messages) {
   assert.match(await page.locator('#camera-toggle').textContent(), /Fixed/);
   const { x, y } = messages.at(-1).snapshot.scene.player.at;
+  assert.deepEqual(messages.at(-1).snapshot.scene.focus, { x: x - 1, y });
+  await page.keyboard.press('ArrowRight');
+  await waitFor(() => messages.at(-1).snapshot.scene?.focus?.x === x, 'LOOK returns to the player');
   await page.keyboard.press('ArrowRight');
   await waitFor(() => messages.at(-1).snapshot.scene?.focus?.x === x + 1, 'LOOK one square east');
   assert.deepEqual(messages.at(-1).snapshot.scene.focus, { x: x + 1, y });
@@ -381,18 +388,24 @@ async function checkLookPointer(page, messages) {
   await above('ArrowUp', 0);
   const canvas = page.locator('#map-canvas');
   const coords = page.locator('#inspect-coords');
-  const point = async dx => {
+  const point = async (dx, center = 0) => {
     await centerPixels(page);
     const box = await canvas.boundingBox();
     const size = Number.parseInt(await page.locator('#zoom-value').textContent(), 10);
     const before = messages.length;
     await page.mouse.move(box.x + box.width / 2 + size * dx, box.y + box.height / 2);
-    const expected = current().scene.focus.x + dx;
+    const expected = x + center + dx;
     const suffix = current().scene.window?.look_dz ? ',' + current().scene.floor : '';
     await coords.filter({ hasText: new RegExp('^' + expected + ',' + y + suffix + '$') }).waitFor();
     assert.equal(messages.length, before, 'moving the mouse must only request inspection');
     return expected - x;
   };
+  // A pointing device moves the reticle independently of the camera.
+  // Changing scroll speed must not snap the center under that reticle.
+  await point(3);
+  await step('f', focus(3));
+  await point(0);
+  await step('f', focus());
   const east = await point(1);
   assert.equal(east, 1);
   // F2 refreshes the server's description without moving its cursor.
@@ -408,12 +421,15 @@ async function checkLookPointer(page, messages) {
   await step('e', snap => !snap.map && snap.list?.id === 'look');
   assert.notEqual(current().list.rows.find(row => row.selected).shortcut, 'c');
   await step('Escape', focus(east));
-  const west = await point(-2);
+  // Esc restores the pointer one tile east and leaves the camera at home.
+  const west = await point(-1);
   assert.equal(west, -1);
   await step('ArrowRight', focus());
-  const zoomTarget = await point(2);
+  // Only the eastward key moved the camera. Zoom recenters on the pointer.
+  const zoomTarget = await point(2, 1);
   await step('z', focus(zoomTarget));
   assert.equal(await page.locator('#zoom-value').textContent(), '64px');
+  await point(0, zoomTarget);
   await page.keyboard.press('Z');
   await step('0', focus());
 
@@ -638,8 +654,9 @@ export async function checkBnInput(page, messages) {
   await press('Z');
   await open(';', 'look');
   const player = messages.at(-1).snapshot.scene.player.at;
+  assert.deepEqual(messages.at(-1).snapshot.scene.focus, { x: player.x - 1, y: player.y });
   await press('ArrowRight');
-  await page.locator('#inspect-coords').filter({ hasText: `${player.x + 1},${player.y}` }).waitFor();
+  await page.locator('#inspect-coords').filter({ hasText: `${player.x},${player.y}` }).waitFor();
   await press('z');
   await close('Escape');
   assert.equal(await centerPixels(page), enlargedPan, 'leaving LOOK keeps zoom and restores the follow offset');
@@ -719,19 +736,67 @@ export async function checkBnInput(page, messages) {
   await checkConstructionBrowser(page, messages);
 }
 
+// A note and its danger radius push the last row below a phone's fold.
+// Scroll once, then hit the controls at their visible coordinates without
+// Playwright scrolling them back into view after each server redraw.
+async function checkOvermapTouch(page, step) {
+  const context = page.context();
+  const session = context.browser().browserType().name() === 'chromium' ? await context.newCDPSession(page) : null;
+  const mark = key => '.om-mark[aria-keyshortcuts="' + (key === 'c' ? key : 'Shift+' + key) + '"]';
+  const position = locator => locator.evaluate(node => {
+    const legend = node.closest('.overmap-legend');
+    const bounds = legend.getBoundingClientRect();
+    const rect = node.getBoundingClientRect();
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    const visible = rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1 &&
+      node.contains(document.elementFromPoint(x, y));
+    return { x, y, visible, scroll: legend.scrollTop };
+  });
+  try {
+    await session?.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+    await page.locator('dialog.om-note-dialog[open]').waitFor({ state: 'hidden' });
+    await page.locator('.om-note-tools .om-note-warning').filter({ hasText: 'radius 1' }).waitFor();
+    const last = page.locator(mark('c'));
+    await last.evaluate(node => node.scrollIntoView({ block: 'end' }));
+    const start = await position(last);
+    assert(start.scroll > 0 && start.visible, 'phone legend did not scroll to the waypoint control');
+    for (const key of ['E', 'P', 'c']) {
+      const before = await position(page.locator(mark(key)));
+      assert(before.visible, 'overmap button is clipped before tapping ' + key);
+      await step(key, 'overmap', async () => {
+        const { x, y } = before;
+        if (!session) return page.mouse.click(x, y);
+        await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+        await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      });
+      const pressed = page.locator(mark(key) + '[aria-pressed="true"]');
+      await pressed.waitFor();
+      const after = await position(pressed);
+      assert(after.visible, 'lost the pressed overmap button ' + key);
+      if (key !== 'c') assert(Math.abs(after.y - before.y) < 2, 'overmap button moved after tapping ' + key);
+    }
+    const waypoint = page.locator('.om-waypoint').filter({ hasText: '1 tile →' });
+    assert((await position(waypoint)).visible, 'the new waypoint is below the phone legend');
+  } finally {
+    await session?.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+    await session?.detach();
+  }
+}
+
 // Pan away from the player before zooming so an implicit recenter is visible.
 // Finding, hiding and deleting a note must leave the survivor in place.
 async function checkOvermapKeys(page, messages) {
   const initial = messages.at(-1).snapshot;
   const notes = () => messages.at(-1).snapshot.map_notes;
   const press = key => page.keyboard.press(key);
-  const step = async key => {
+  const step = async (key, mode = 'overmap', activate = press) => {
     const before = messages.length;
-    await press(key);
+    await activate(key);
     await waitFor(() => messages.length > before, 'overmap key ' + key);
     const { snapshot, reply } = messages.at(-1);
     assert.notEqual(reply, 'refused', key);
-    assert.equal(snapshot.mode, key === 'Escape' ? 'move' : 'overmap');
+    assert.equal(snapshot.mode, mode, key);
     assert.equal(snapshot.action, initial.action);
     assert.deepEqual(snapshot.hud.place, initial.hud.place);
   };
@@ -740,13 +805,17 @@ async function checkOvermapKeys(page, messages) {
   const [x, y, z] = notes().center;
   await step('ArrowRight');
   const lines = page.locator('.scenario-chart .screen-pre .screen-line');
-  const checkChart = async (width, height) => {
+  const checkChart = async (width = 63, height = 29) => {
     assert.deepEqual(notes().center, [x + 1, y, z]);
-    await page.waitForFunction(n => document.querySelectorAll('.scenario-chart .screen-pre .screen-line').length === n, height);
-    const middle = lines.nth(Math.floor(height / 2));
+    const column = Math.floor(width / 2);
+    const index = Math.floor(height / 2);
+    await page.waitForFunction(({ height, index, column }) => {
+      const rows = document.querySelectorAll('.scenario-chart .screen-pre .screen-line');
+      return rows.length === height && Array.from(rows[index].textContent)[column - 1] === '@';
+    }, { height, index, column });
+    const middle = lines.nth(index);
     const row = Array.from(await middle.textContent());
     assert.equal(row.length, width);
-    assert.equal(row.indexOf('@'), Math.floor(width / 2) - 1);
     // A narrow viewport clips the chart around its cursor, while the
     // actual characters retain a readable minimum size at every scale.
     const bounds = await middle.evaluate(line => {
@@ -756,15 +825,16 @@ async function checkOvermapKeys(page, messages) {
       const legend = viewport.parentElement.querySelector('.overmap-legend').getBoundingClientRect();
       const visible = box.width > 0 && box.height > 0 &&
         (box.right <= legend.left + 1 || box.bottom <= legend.top + 1);
-      const centered = Array.from(line.querySelectorAll('.xt-bg-4')).some(marker => {
-        const cell = marker.getBoundingClientRect();
-        return Math.abs(cell.left + cell.right - box.left - box.right) < 6 &&
-          Math.abs(cell.top + cell.bottom - box.top - box.bottom) < 6;
-      });
-      return { visible, centered, font: parseFloat(getComputedStyle(line).fontSize) };
+      // A police station or pond can have the cursor's blue background.
+      // Inspect the span actually under the reticle, even in a run of cells.
+      const cell = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      const centered = line.contains(cell) && cell.matches('.xt-bg-4');
+      const fg = Number(cell?.className.match(/\bxt-fg-(\d+)\b/)?.[1]);
+      return { visible, centered, fg, font: parseFloat(getComputedStyle(line).fontSize) };
     });
     assert(bounds.visible && bounds.centered && bounds.font >= 10,
       `overmap ${width}×${height} keeps the cursor clear of the legend: ${JSON.stringify(bounds)}`);
+    return { glyph: row[column], fg: bounds.fg };
   };
   const clickRelative = async (dx, dy, expected) => {
     const point = await page.locator('.scenario-chart .screen-pre').evaluate((grid, [dx, dy]) => {
@@ -801,21 +871,82 @@ async function checkOvermapKeys(page, messages) {
   await page.setViewportSize(original);
   await press('N');
   const note = page.locator('input.om-note-text');
-  await note.fill('Shelter entrance');
+  await note.fill('Shelter entrance 89Q');
   await page.locator('input.om-note-symbol').fill('!');
   await page.locator('select.om-note-color').selectOption('r');
-  assert.equal(await note.inputValue(), 'r;!:Shelter entrance');
+  assert.equal(await note.inputValue(), 'r;!:Shelter entrance 89Q');
   await note.focus();
   await step('Enter');
   const current = page.locator('.om-note-tools .om-note-current');
   await current.filter({ hasText: 'Shelter entrance' }).waitFor();
-  assert.equal(await lines.nth(14).locator('.xt-bg-4.xt-fg-9').innerText(), '!');
+  assert.deepEqual(await checkChart(), { glyph: '!', fg: 9 });
   await press('G');
   await current.waitFor({ state: 'hidden' });
   await press('G');
   await current.waitFor();
   await step('0');
   assert.deepEqual(notes().center, [x, y, z]);
+  // Use two unique private notes so nearby terrain cannot change the
+  // result count. Escape restores the origin and Enter keeps the match.
+  await press('N');
+  await note.fill('Supply annex 89Q');
+  await step('Enter');
+  await page.setViewportSize({ width: 320, height: 568 });
+  const query = page.locator('input.om-search-input');
+  const missing = '89q,-annex,-entrance';
+  const searchMissing = async () => {
+    await page.locator('.om-search-open').click();
+    await query.fill(missing);
+    await step('Enter');
+    await page.locator('.om-search-empty').waitFor();
+    assert.equal(notes().search.count, 0);
+  };
+  // Dismissing a failed search must preserve the inspected square even
+  // away from the survivor. Only slash should reopen the previous query.
+  await step('ArrowRight');
+  for (const key of ['Enter', 'Escape']) {
+    await searchMissing();
+    await step(key);
+    await page.locator('.om-search-open').waitFor();
+    assert.equal(notes().search, undefined);
+    assert.deepEqual(notes().center, [x + 1, y, z]);
+    assert.equal(await query.count(), 0);
+  }
+  await step('0');
+  await searchMissing();
+  await press('/');
+  assert.equal(await query.inputValue(), missing);
+  await press('Escape');
+  await query.waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: 'Search again' }).click();
+  assert.equal(await query.inputValue(), missing);
+  const term = 'annex 89q,shelter entrance 89q,-road';
+  await query.fill(term);
+  await step('Enter');
+  const results = page.locator('.om-search-results');
+  await results.filter({ hasText: '1/2' }).waitFor();
+  assert.deepEqual(notes().search.origin, [x, y, z]);
+  assert.equal(notes().search.term, term);
+  assert.equal(await page.locator('.scenario-chart .om-interactive').count(), 0);
+  await step('Shift+Tab');
+  assert.deepEqual(notes().center, [x + 1, y, z]);
+  assert.equal(notes().search.index, 1);
+  await step('Escape');
+  assert.deepEqual(notes().center, [x, y, z]);
+  await results.waitFor({ state: 'hidden' });
+  await press('/');
+  await query.fill(term);
+  await step('Enter');
+  await results.filter({ hasText: '1/2' }).waitFor();
+  await step('Tab');
+  await results.filter({ hasText: '2/2' }).waitFor();
+  await step('Enter');
+  await results.waitFor({ state: 'hidden' });
+  assert.deepEqual(notes().center, [x + 1, y, z]);
+  await step('0');
+  await press('D');
+  await step('Y');
+  assert.equal(notes().entries.length, 1);
   await press('L');
   await page.locator('input.om-note-search').fill('entrance');
   assert.equal(await page.locator('.om-note-list button').count(), 1);
@@ -840,6 +971,13 @@ async function checkOvermapKeys(page, messages) {
   await press('L');
   await step('Enter');
   assert.deepEqual(notes().center, [x + 1, y, z]);
+  await checkOvermapTouch(page, step);
+  assert.deepEqual(notes().explored, [[x + 1, y, z]]);
+  assert.deepEqual(notes().path, [[x + 1, y, z]]);
+  assert.deepEqual(notes().waypoint, [x + 1, y, z]);
+  // The note still covers the path. Clear all three marks with the keys.
+  assert.deepEqual(await checkChart(), { glyph: '!', fg: 9 });
+  for (const key of ['c', 'P', 'E']) await step(key);
   await page.setViewportSize(original);
   await press('D');
   await dialog.waitFor();
@@ -850,7 +988,60 @@ async function checkOvermapKeys(page, messages) {
   await dialog.waitFor();
   await step('Y');
   assert.deepEqual(notes().entries, []);
-  await step('Escape');
+  await current.waitFor({ state: 'hidden' });
+  // The cursor is still one tile east of the shelter. A mark must not
+  // spend a turn, move the survivor, or replace the underlying terrain.
+  const at = [x + 1, y, z];
+  assert.deepEqual(notes().center, at);
+  const terrain = await checkChart();
+  await step('E');
+  assert.deepEqual(notes().explored, [at]);
+  await page.locator('.om-mark[aria-keyshortcuts="Shift+E"][aria-pressed="true"]').waitFor();
+  assert.deepEqual(await checkChart(), { glyph: terrain.glyph, fg: 8 });
+  await step('P');
+  assert.deepEqual(notes().path, [at]);
+  await page.locator('.om-mark[aria-keyshortcuts="Shift+P"][aria-pressed="true"]').waitFor();
+  assert.deepEqual(await checkChart(), { glyph: '!', fg: 12 });
+  await step('c');
+  assert.deepEqual(notes().waypoint, at);
+  await page.locator('.om-waypoint').filter({ hasText: '1 tile →' }).waitFor();
+  await step('0');
+  assert.deepEqual(notes().center, [x, y, z]);
+  await page.locator('.om-mark[aria-keyshortcuts="Shift+E"][aria-pressed="false"]').waitFor();
+  await page.locator('.om-mark[aria-keyshortcuts="c"][aria-pressed="true"]').waitFor();
+  // BN clears an existing waypoint even when the cursor has moved.
+  await step('c');
+  assert.equal(notes().waypoint, undefined);
+  await step('ArrowRight');
+  await step('P');
+  assert.deepEqual(notes().path, []);
+  await step('E');
+  assert.deepEqual(notes().explored, []);
+  await page.locator('.om-mark[aria-keyshortcuts="Shift+E"][aria-pressed="false"]').waitFor();
+  assert.deepEqual(await checkChart(), terrain);
+  await step('Escape', 'move');
+  // A waypoint on these stairs must remain visible after the chart closes,
+  // including when its horizontal coordinates are the same as the player's.
+  for (const [level, glyph] of [['<', '^'], ['>', 'v']]) {
+    await step('m');
+    await step('0');
+    await step(level);
+    await step('c');
+    assert.deepEqual(notes().waypoint, [x, y, z + (level === '<' ? 1 : -1)]);
+    await step('Escape', 'move');
+    await page.waitForFunction(want =>
+      document.querySelector('.bn-overmap .om-here.om-target')?.textContent === want, glyph);
+    await step('m');
+    await step('c');
+    await step('Escape', 'move');
+    await page.waitForFunction(() => document.querySelector('.bn-overmap .om-here')?.textContent === '@');
+  }
+  // Ordinary map shortcuts all close the map without travelling.
+  for (const key of ['Enter', 'm', 'q', 'Q', 'Space']) {
+    await step('m');
+    await step('ArrowRight');
+    await step(key, 'move');
+  }
 }
 
 // Remap a pair of occupied gameplay keys, then use the new inventory

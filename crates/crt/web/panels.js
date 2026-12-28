@@ -15,6 +15,7 @@
 import {
   bnAction,
   editableBinding,
+  examineUilist,
   rebindGameplay,
   resolveGameplayKey,
   resolveWatcherKeyAction,
@@ -45,6 +46,8 @@ import {
   translateDomKey,
   utf8ByteLength,
   MAX_ZOOM_STEPS,
+  overmapSearchCommand,
+  overmapMarkCommand,
   overmapSelection,
 } from './protocol.js';
 
@@ -900,15 +903,19 @@ export function renderSidebar(els, state, handlers = {}) {
       els.bnOvermap.textContent = '';
       for (const tile of om.tiles) {
         const cls = ['om-cell'];
-        if (tile.here) cls.push('om-here');
-        else if (tile.target) cls.push('om-target');
+        if (tile.here) {
+          cls.push('om-here');
+          if (om.kind === 'scenario' && tile.target) cls.push('om-target');
+        } else if (tile.target) cls.push('om-target');
         else if (tile.mapped === false) cls.push('om-unmapped');
         else {
           const colors = xtermClasses(tile);
           if (colors.length) cls.push(...colors);
           else cls.push(toneFgClass(tile.tone));
         }
-        const ch = tile.mapped === false && !tile.here
+        // A private waypoint can point into fog without identifying terrain.
+        const waypoint = om.kind === 'scenario' && tile.target && ['*', '^', 'v'].includes(tile.glyph);
+        const ch = tile.mapped === false && !tile.here && !waypoint
           ? (om.kind === 'scenario' ? '#' : '·') : (tile.glyph ?? ' ');
         const cell = el('span', cls.join(' '), ch);
         if (tile.label && (tile.mapped !== false || tile.here)) {
@@ -1411,10 +1418,20 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
   const speech = list.id === 'chat' && list.edit?.char_limit != null;
   const promptRow = speech && list.rows?.find(row => row.selected);
   if (['examine', 'chat'].includes(list.id) && handlers.keymap === 'bn' &&
-      snapshot.overmap_mini?.kind === 'scenario' && (speech || !list.edit && list.rows?.length && !list.filter)) {
-    const box = el('div', 'examine-dialog');
+      snapshot.overmap_mini?.kind === 'scenario' &&
+      (list.id === 'examine' || speech || !list.edit && list.rows?.length && !list.filter)) {
+    const box = el('div', list.npc_confirmation ? 'examine-dialog npc-confirmation' : 'examine-dialog');
     const heading = el('div', 'modal-header');
-    heading.appendChild(el('span', 'modal-title', promptRow?.cells?.[0] ?? list.title));
+    heading.appendChild(speech ? el('span', 'modal-title', promptRow?.cells?.[0] ?? list.title)
+      : listHeading(list, canMutate, handlers));
+    const filter = !list.edit && examineUilist(list) && snapshot.navigation?.find(item => item.key === '/');
+    if (filter?.pick) {
+      const button = el('button', 'control-btn examine-filter', '/ ' + filter.label);
+      button.type = 'button';
+      button.disabled = !canMutate;
+      if (canMutate) button.addEventListener('click', () => handlers.onCommand(filter.pick));
+      heading.appendChild(button);
+    }
     heading.appendChild(cancelBannerButton(lang, canMutate, handlers.onBack));
     box.appendChild(heading);
     listModal.appendChild(box);
@@ -1423,8 +1440,14 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
         '독백은 소리를 내지 않습니다. 문장 앞에 좋음, 나쁨, 혼합, 경고, 정보, 중립 중 하나와 쌍점을 붙이면 말투를 지정합니다.',
         'A monologue makes no sound. To set the tone, start with good, bad, mixed, warning, info or neutral followed by a colon.')));
     }
-    if (speech) appendListEditor(box, snapshot, canMutate, lang, handlers, keepValue);
-    else renderExamineChoices(box, list, canMutate, handlers);
+    const preview = canMutate && list.edit && list.id === 'examine' && list.filter_choices?.length
+      ? examineFilterPreview(box, list.filter_choices, lang) : null;
+    if (!speech && !preview) renderExamineChoices(box, list, canMutate && !list.edit, handlers);
+    if (list.edit) appendListEditor(box, snapshot, canMutate, lang, handlers, keepValue, preview);
+    if (list.npc_confirmation && canMutate) {
+      box.appendChild(el('div', 'list-detail', tr(lang,
+        '← → 선택 · Enter 확인 · 대문자 Y/N', '← → Select · Enter Confirm · Uppercase Y/N')));
+    }
     return;
   }
 
@@ -1543,7 +1566,7 @@ function composingDraft(input, snapshot) {
   return input?.dataset?.composing && input === document.activeElement && !snapshot.question && !snapshot.lesson;
 }
 
-function bindEditor(input, apply, snapshot, edit, handlers, counter) {
+function bindEditor(input, apply, snapshot, edit, handlers, counter, preview) {
   const construction = edit === snapshot.construction;
   const charLimit = edit.char_limit ?? (construction ? 100 : null);
   const byteLimit = edit.limit ?? (construction ? 400 : 64);
@@ -1557,6 +1580,7 @@ function bindEditor(input, apply, snapshot, edit, handlers, counter) {
       (charLimit != null && chars > charLimit);
     input.setAttribute('aria-invalid', String(invalid));
     apply.disabled = Boolean(input.disabled || invalid || input.dataset?.composing || submittedEdits.get(snapshot) === edit);
+    preview?.(input.value);
   };
   const submit = () => {
     validate();
@@ -1592,7 +1616,7 @@ function bindEditor(input, apply, snapshot, edit, handlers, counter) {
   validate();
 }
 
-function appendListEditor(listModal, snapshot, canMutate, lang, handlers, keepValue) {
+function appendListEditor(listModal, snapshot, canMutate, lang, handlers, keepValue, preview) {
   const { list } = snapshot;
   if (list.edit) {
     if (list.id === 'wait' && snapshot.status?.refused) {
@@ -1616,7 +1640,7 @@ function appendListEditor(listModal, snapshot, canMutate, lang, handlers, keepVa
     const counter = el('span', 'edit-count mono');
     const submitBtn = el('button', 'control-btn btn-accent', tr(lang, '확인', 'OK'));
     submitBtn.type = 'button';
-    bindEditor(input, submitBtn, snapshot, list.edit, handlers, counter);
+    bindEditor(input, submitBtn, snapshot, list.edit, handlers, counter, preview);
     form.appendChild(input);
     form.appendChild(counter);
     form.appendChild(submitBtn);
@@ -1893,15 +1917,48 @@ function renderDialogue(modal, list, canMutate, lang, handlers) {
   selected?.scrollIntoView?.({ block: selected.offsetHeight > options.clientHeight ? 'start' : 'nearest' });
 }
 
+// Match the same translated action labels and starting row as the server.
+// Never use these temporary rows to send a command. The first Enter applies
+// the filter and only a subsequent choice can execute a confirmed row.
+function examineFilterPreview(box, choices, lang) {
+  const results = el('div', 'examine-results');
+  results.setAttribute('aria-live', 'polite');
+  box.appendChild(results);
+  const start = Math.max(0, choices.findIndex(row => row.selected));
+  let last;
+  return draft => {
+    const query = draft.trim();
+    if (query === last) return;
+    last = query;
+    const exact = query.startsWith('"') && query.endsWith('"');
+    const text = exact ? query.replaceAll('"', '') : query.toLowerCase();
+    const matches = label => exact ? label === text : label.toLowerCase().includes(text);
+    let selected;
+    const shown = choices.filter((row, index) => {
+      if (query && !row.labels.some(matches)) return false;
+      if (!selected && index >= start && row.enabled) selected = row;
+      return true;
+    });
+    selected ??= shown[0];
+    results.textContent = '';
+    renderExamineChoices(results, {
+      rows: shown.map(row => ({ ...row, selected: row === selected })),
+      empty: tr(lang, '찾은 항목이 없습니다.', 'Nothing found.'),
+    }, false);
+  };
+}
+
 // The direction and the selected object are distinct prompts. Keep the map
 // visible behind BN's short object menu and use the server's exact choices.
 function renderExamineChoices(box, list, canMutate, handlers) {
   for (const text of list.passage?.paragraphs ?? []) box.appendChild(el('div', 'passage-box', text));
   const rows = el('div', 'list-scroll-wrap');
+  if (!list.rows.length && list.empty) rows.appendChild(el('div', 'muted list-empty', list.empty));
   for (const row of windowedSlice(list.rows, list.rows.findIndex(r => r.selected), MAX_MODAL_DOM_ROWS)) {
     const btn = el('button', 'list-row' + (row.selected ? ' selected' : '') + (row.enabled ? '' : ' disabled-row'));
     btn.type = 'button';
     btn.dataset.rowId = String(row.id);
+    if (list.npc_confirmation) btn.setAttribute('aria-current', String(row.selected));
     const pick = row.enabled && row.shortcut && !row.danger &&
       list.actions?.find(item => item.key === row.shortcut)?.pick;
     const command = pick || row.command;
@@ -2301,6 +2358,8 @@ function scenarioChart(rows) {
   return { grid, legend, width };
 }
 
+const BN_OVERMAP_CLOSE = 'Enter / m / Esc / q / Q / Space';
+
 // The server supplies only the owner's notes. Apply their symbols after
 // splitting the chart so no player text or marker reaches a spectator.
 const mapNotes = new WeakMap();
@@ -2345,24 +2404,45 @@ function noteSummary(parent, note, t) {
   }
 }
 
-function markNotes(chart, sheet) {
+function markChart(chart, sheet, showNotes) {
   const [x, y, z] = sheet.center;
   const marks = new Map();
-  for (const note of sheet.entries) {
-    const [nx, ny, nz] = noteAt(note);
+  // Known terrain can have the same glyph and color as fog or a mission.
+  // The cursor also repaints these colors, so use the atlas's own verdict.
+  const cells = new Map((sheet.mark_cells ?? []).map(cell => [cell.at.join(','), cell]));
+  const mark = (at, paint) => {
+    const [nx, ny, nz] = at;
     const row = ny - y + Math.floor(chart.grid.length / 2);
     const col = nx - x + Math.floor(chart.width / 2);
-    if (nz !== z || !chart.grid[row] || col < 0 || col >= chart.width) continue;
+    if (nz !== z || !chart.grid[row] || col < 0 || col >= chart.width) return;
+    const cell = cells.get(at.join(','));
+    if (cell?.target || at.every((v, i) => v === sheet.player?.[i])) return;
+    if (!paint.note && !cell?.known) return;
     if (!marks.has(row)) marks.set(row, new Map());
-    marks.get(row).set(col, note);
+    marks.get(row).set(col, paint);
+  };
+  // BN overlays the manual path on explored terrain. Only player notes
+  // can cover fog. The survivor and mission target take priority.
+  for (const at of sheet.explored ?? []) mark(at, { fg: 8 });
+  for (const at of sheet.path ?? []) mark(at, { fg: 12, text: '!' });
+  if (showNotes) {
+    for (const note of sheet.entries) mark(noteAt(note), { fg: noteInk(note), text: note.symbol, note: true });
   }
   for (const [row, columns] of marks) {
     let i = 0;
-    chart.grid[row].line = chart.grid[row].line.flatMap(span => Array.from(span.text, text => {
-      const note = columns.get(i++);
-      if (!note || text === '@') return { ...span, text };
-      return { ...span, text: note.symbol, fg: noteInk(note) };
-    }));
+    // Keep runs of one color compact even at the 255-column zoom level.
+    const line = [];
+    for (const span of chart.grid[row].line) {
+      for (const glyph of span.text) {
+        const paint = columns.get(i++);
+        const text = paint?.text ?? glyph;
+        const fg = paint?.fg ?? span.fg;
+        const last = line.at(-1);
+        if (last && last.fg === fg && last.bg === span.bg) last.text += text;
+        else line.push({ ...span, fg, text });
+      }
+    }
+    chart.grid[row].line = line;
   }
 }
 
@@ -2608,6 +2688,91 @@ function noteList({ dialog, commands, button, t, current, sheet, manager, choose
   };
 }
 
+// The server searches the discovered terrain and the full notes on this
+// floor. The browser only has a clipped chart and abbreviated note titles.
+function overmapSearchEditor({ dialog, commands, button, t, sheet, commit }) {
+  const input = el('input', 'edit-input om-search-input');
+  input.type = 'search';
+  input.enterKeyHint = 'search';
+  input.autocomplete = 'off';
+  input.value = sheet.search?.term ?? '';
+  input.placeholder = t('대피소,병원,-폐허', 'shelter,hospital,-ruins');
+  input.setAttribute('aria-label', t('지도 검색어', 'Map search term'));
+  dialog.appendChild(input);
+  dialog.appendChild(el('div', 'om-search-hint', t(
+    '이 층에서 발견한 지형과 메모를 검색합니다. 검색어는 쉼표로 구분하고 제외할 단어 앞에는 -를 붙이세요.',
+    'Search known terrain and notes on this floor. Separate terms with commas. Put - before a term to exclude it.')));
+  const count = el('div', 'edit-count');
+  dialog.appendChild(count);
+  const submit = () => {
+    if (!apply.disabled) commit({ op: 'search', term: input.value.trim() });
+  };
+  const apply = button(commands, t('Enter 검색', 'Enter Search'), submit);
+  apply.className += ' btn-accent';
+  const validate = () => {
+    const term = input.value.trim();
+    const length = Array.from(term).length;
+    const empty = !term.split(',').some(s => s.trim().replace(/^-/, '').trim());
+    const invalid = length > 80 || UNPRINTABLE.test(term) || (term && empty);
+    count.textContent = length + '/80';
+    count.className = invalid ? 'edit-count bn-fg-lred' : 'edit-count';
+    input.setAttribute('aria-invalid', String(Boolean(invalid)));
+    apply.disabled = Boolean(input.dataset?.composing || invalid || empty);
+  };
+  input.addEventListener('compositionstart', () => { input.dataset.composing = '1'; validate(); });
+  input.addEventListener('compositionend', () => { delete input.dataset.composing; validate(); });
+  input.addEventListener('input', validate);
+  input.addEventListener('focus', () => input.select());
+  validate();
+  return {
+    focus: input,
+    handle(event, key) {
+      if (key !== 'Enter' || event.target !== input) return false;
+      submit();
+      return true;
+    },
+  };
+}
+
+function overmapResults({ sheet, button, t, show, handlers }) {
+  const { term, count, index, origin } = sheet.search;
+  const results = el('section', 'om-search-results');
+  results.setAttribute('aria-label', t('지도 검색 결과', 'Map search results'));
+  const status = el('div', 'om-search-status');
+  status.setAttribute('role', 'status');
+  status.appendChild(el('div', 'om-search-term bn-fg-yellow', term));
+  if (count) {
+    // BN measures from the survivor, even on a different inspection floor.
+    const [px, py] = sheet.player ?? origin;
+    const dx = sheet.center[0] - px;
+    const dy = sheet.center[1] - py;
+    const distance = Math.trunc(Math.hypot(dx, dy));
+    status.appendChild(el('div', 'om-search-count',
+      `${index + 1}/${count} · ${distance}${t('칸', ' sq')} ${compassArrow(dx, dy, true)}`));
+  } else {
+    status.appendChild(el('div', 'om-search-empty', t('검색 결과가 없습니다.', 'No results found.')));
+  }
+  results.appendChild(status);
+  const control = (op, hint, label) => {
+    const b = button(results, hint, () => handlers.onCommand(overmapSearchCommand(sheet, op)));
+    labelControl(b, label);
+  };
+  if (count > 1) {
+    control('search_prev', '⇧Tab ←', t('이전 결과', 'Previous result'));
+    control('search_next', 'Tab →', t('다음 결과', 'Next result'));
+  }
+  if (count) {
+    control('search_confirm', t('Enter 선택', 'Enter Select'), t('이 위치 선택', 'Select location'));
+    control('search_cancel', t('Esc 취소', 'Esc Cancel'), t('검색 취소', 'Cancel search'));
+  } else {
+    const retry = t('다시 검색', 'Search again');
+    labelControl(button(results, '/ ' + retry, () => show('/')), retry);
+    const back = t('지도로 돌아가기', 'Back to map');
+    control('search_cancel', 'Enter / Esc ' + back, back);
+  }
+  return results;
+}
+
 /** Keyboard and touch activate the same note commands. */
 export function openMapNote(modal, key) {
   mapNotes.get(modal)?.open(key);
@@ -2631,8 +2796,8 @@ function noteTools(modal, snapshot, role, lang, handlers, chart) {
     parent.appendChild(b);
     return b;
   };
+  markChart(chart, sheet, !state.hidden);
   if (!state.hidden) {
-    markNotes(chart, sheet);
     if (current) noteSummary(tools, current, t);
     else if (sheet.dangerous) tools.appendChild(el('div', 'om-note-warning bn-fg-lred', t('위험 구역', 'Dangerous area')));
   }
@@ -2649,6 +2814,7 @@ function noteTools(modal, snapshot, role, lang, handlers, chart) {
   };
   const show = (key, manager) => {
     if (!active() || (['D', 'M', 'E'].includes(key) && !current)) return;
+    if (sheet.search && (sheet.search.count || key !== '/')) return;
     state.pending = null;
     if (key === 'G') {
       state.hidden = !state.hidden;
@@ -2657,7 +2823,8 @@ function noteTools(modal, snapshot, role, lang, handlers, chart) {
     }
     close();
     const dialog = el('dialog', 'om-note-dialog');
-    const title = key === 'L' ? t('지도 메모 목록', 'Map notes')
+    const title = key === '/' ? t('지도 검색', 'Search map')
+      : key === 'L' ? t('지도 메모 목록', 'Map notes')
       : key === 'D' ? t('메모를 삭제할까요?', 'Delete note?')
       : key === 'M' ? t('위험 구역 표시', 'Mark danger area') : t('지도 메모', 'Map note');
     dialog.setAttribute('aria-label', title);
@@ -2669,7 +2836,9 @@ function noteTools(modal, snapshot, role, lang, handlers, chart) {
     const ui = { dialog, commands, button, t, current, sheet, commit };
     let focus = cancel;
     let handle;
-    if (key === 'L') {
+    if (key === '/') {
+      ({ focus, handle } = overmapSearchEditor(ui));
+    } else if (key === 'L') {
       // Away from the cursor the server only sends a short title. Wait for
       // the selected floor and its full note before any edit or deletion.
       const choose = (action, note, list) => {
@@ -2704,7 +2873,8 @@ function noteTools(modal, snapshot, role, lang, handlers, chart) {
       if (!active() || state.dialog !== dialog) return;
       if (event.altKey || event.metaKey || event.ctrlKey) return;
       const shortcut = key === 'L' && event.target?.tagName !== 'INPUT';
-      if (!shortcut && (event.isComposing || event.key === 'Process')) return;
+      if (!shortcut && (event.isComposing || event.key === 'Process' || event.keyCode === 229 ||
+          event.target?.dataset?.composing)) return;
       const pressed = shortcut ? resolveGameplayKey(event) : event.key;
       if (event.repeat && !['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'].includes(pressed)) {
         if (pressed === 'Enter') event.preventDefault();
@@ -2723,10 +2893,42 @@ function noteTools(modal, snapshot, role, lang, handlers, chart) {
     dialog.querySelector?.('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
   };
   state.open = show;
+  if (sheet.search) {
+    tools.appendChild(overmapResults({ sheet, button, t, show, handlers }));
+    return tools;
+  }
   for (const [key, label] of [
     ['N', t('메모', 'Note')], ['L', t('목록', 'List')],
     ['D', t('삭제', 'Delete')], ['G', state.hidden ? t('표시', 'Show') : t('숨김', 'Hide')],
   ]) button(tools, key + ' ' + label, () => show(key), key === 'D' && !current);
+  button(tools, t('/ 검색', '/ Search'), () => show('/')).className += ' om-search-open';
+  if (overmapMarkCommand(sheet, 'E')) {
+    const here = at => at.every((v, i) => v === center[i]);
+    for (const [key, label, pressed] of [
+      ['E', t('탐색 완료', 'Explored'), sheet.explored.some(here)],
+      ['P', t('경로', 'Path'), sheet.path.some(here)],
+      ['c', t('경유지', 'Waypoint'), Boolean(sheet.waypoint)],
+    ]) {
+      const control = button(tools, key + ' ' + label, () => {
+        if (!state.dialog && !state.pending) handlers.onCommand(overmapMarkCommand(sheet, key));
+      });
+      control.className += ' om-mark';
+      control.setAttribute('aria-keyshortcuts', key === 'c' ? key : 'Shift+' + key);
+      control.setAttribute('aria-pressed', String(pressed));
+    }
+    if (sheet.waypoint) {
+      const [x, y, z] = sheet.waypoint;
+      const [px, py, pz] = sheet.player ?? center;
+      const distance = Math.max(Math.abs(x - px), Math.abs(y - py), Math.abs(z - pz));
+      const arrow = compassArrow(x - px, y - py, true);
+      const position = `(${x}, ${y}) Z${z > 0 ? '+' : ''}${z}`;
+      const distanceLabel = t(`${distance}칸`, distance === 1 ? '1 tile' : `${distance} tiles`);
+      const waypoint = el('div', 'om-waypoint bn-fg-lred',
+        `${t('경유지', 'Waypoint')} ${position} · ${distanceLabel} ${arrow}`);
+      waypoint.setAttribute('role', 'status');
+      tools.appendChild(waypoint);
+    }
+  }
   return tools;
 }
 
@@ -2758,7 +2960,7 @@ function overmapControls(lang, handlers) {
 function overmapViewport(modal, grid, chart, sheet, lang, handlers) {
   const viewport = el('div', 'om-viewport');
   viewport.appendChild(grid);
-  if (sheet) {
+  if (sheet && !sheet.search) {
     const state = mapNotes.get(modal);
     const size = [chart.width, chart.grid.length];
     viewport.className += ' om-interactive';
@@ -3406,6 +3608,11 @@ export function renderScreenModal(screenModal, snapshot, role, lang, handlers) {
   const scenario = isOvermap && snapshot.overmap_mini?.kind === 'scenario';
   const chart = scenario ? scenarioChart(prepared.rows) : null;
   const noteButtons = chart && showNotes ? noteTools(screenModal, snapshot, role, lang, handlers, chart) : null;
+  const searching = noteButtons && snapshot.map_notes.search;
+  // The phone legend scrolls independently. Keep the controls under the
+  // player's finger across redraws, but open a new result list at its top.
+  const keepLegend = noteButtons && notes && !searching && !notes.sheet.search;
+  const legendTop = keepLegend ? screenModal.querySelector('.overmap-legend')?.scrollTop : 0;
   if (!chart) mapNotes.delete(screenModal);
   const tradeEdit = canMutate && snapshot.mode === 'community' && snapshot.editing &&
     !snapshot.question && !snapshot.lesson && snapshot.trade_edit;
@@ -3477,7 +3684,9 @@ export function renderScreenModal(screenModal, snapshot, role, lang, handlers) {
         notice.appendChild(renderSpans(prepared.noticeSpans, approxActive));
         location.appendChild(notice);
       }
-      if (canMutate) {
+      if (searching) {
+        side.appendChild(noteButtons);
+      } else if (canMutate) {
         side.appendChild(overmapControls(lang, handlers));
         if (noteButtons) side.appendChild(noteButtons);
         const select = noteButtons ? tr(lang, '지도를 눌러 위치 확인\n', 'Select a tile to inspect it\n') : '';
@@ -3494,9 +3703,9 @@ export function renderScreenModal(screenModal, snapshot, role, lang, handlers) {
       }
       side.appendChild(key);
     }
-    if (canMutate) {
-      const keys = [scenario ? tr(lang, 'm / Esc  지도 닫기', 'm / Esc  Close map')
-        : tr(lang, 'M / Esc  지도 닫기', 'M / Esc  Close map')];
+    if (canMutate && !searching) {
+      const exit = !scenario ? 'M / Esc' : handlers.keymap === 'crt' ? 'm / Esc' : BN_OVERMAP_CLOSE;
+      const keys = [exit + '  ' + tr(lang, '지도 닫기', 'Close map')];
       if (!scenario && snapshot.hud?.survivor && !snapshot.hud.finished && place?.z === 0 && !snapshot.hud.vehicle_hud) {
         keys.push(tr(lang, '지도를 닫은 뒤', 'After closing the map'),
           tr(lang, 'G  출구 선택', 'G  Cycle exits'),
@@ -3508,7 +3717,11 @@ export function renderScreenModal(screenModal, snapshot, role, lang, handlers) {
   }
   screenModal.appendChild(bodyWrap);
 
-  screenModal.appendChild(menuLegend(snapshot, canMutate, lang, handlers));
+  if (!searching) screenModal.appendChild(menuLegend(snapshot, canMutate, lang, handlers));
+  if (legendTop) screenModal.querySelector('.overmap-legend').scrollTop = legendTop;
+  if (keepLegend && !notes.sheet.waypoint && snapshot.map_notes.waypoint) {
+    noteButtons.querySelector('.om-waypoint')?.scrollIntoView({ block: 'nearest' });
+  }
   const pending = notes?.pending;
   if (noteButtons && pending && !snapshot.status?.refused &&
       pending.at.every((v, i) => v === snapshot.map_notes.center[i])) {
@@ -3938,6 +4151,21 @@ function screenBindings(lang, snapshot, projection) {
     return rows;
   }
   if (snapshot.mode === 'overmap') {
+    const search = snapshot.map_notes?.search;
+    if (search) {
+      if (!search.count) return [
+        ['/', tr(lang, '다시 검색', 'Search again')],
+        ['Enter / Esc / q / Q / Space', tr(lang, '지도로 돌아가기', 'Back to map')],
+      ];
+      return [
+        ...(search.count > 1 ? [
+          ['Tab', tr(lang, '다음 결과', 'Next result')],
+          ['Shift+Tab', tr(lang, '이전 결과', 'Previous result')],
+        ] : []),
+        ['Enter', tr(lang, '이 위치 선택', 'Select location')],
+        ['Esc / q / Q / Space', tr(lang, '검색 취소', 'Cancel search')],
+      ];
+    }
     return [
       ['← ↑ ↓ →', tr(lang, '지도 이동', 'Pan map')],
       ['f', tr(lang, '고속 이동 전환', 'Toggle fast scroll')],
@@ -3945,14 +4173,20 @@ function screenBindings(lang, snapshot, projection) {
       ['< / >', tr(lang, '위층 / 아래층', 'Floor above / below')],
       ['.', tr(lang, '지상과 현재 층 전환', 'Toggle ground level and current floor')],
       ['z / Z', tr(lang, '지도 확대 / 축소', 'Zoom map in / out')],
+      ...(overmapMarkCommand(snapshot.map_notes, 'E') ? [
+        ['E', tr(lang, '탐색 완료 표시 전환', 'Toggle explored terrain')],
+        ['P', tr(lang, '경로 표시 전환', 'Mark or unmark travel path')],
+        ['c', tr(lang, '개인 경유지 지정 또는 해제', 'Set or clear custom waypoint')],
+      ] : []),
       ...(snapshot.map_notes ? [
+        ['/', tr(lang, '발견한 지형과 메모 검색', 'Search known terrain and notes')],
         ['N', tr(lang, '지도 메모 작성 또는 수정', 'Create or edit a map note')],
         ['D', tr(lang, '지도 메모 삭제', 'Delete a map note')],
         ['L', tr(lang, '메모 목록 · E 수정 · M 위험 구역 · D 삭제', 'Map notes · E edit · M danger · D delete')],
         ['G', tr(lang, '지도 메모 표시 전환', 'Toggle map notes')],
       ] : []),
       ['M', tr(lang, '임무', 'Missions')],
-      ['m / Esc', tr(lang, '지도 닫기', 'Close map')],
+      [BN_OVERMAP_CLOSE, tr(lang, '지도 닫기', 'Close map')],
     ];
   }
   const rows = new Map();
@@ -3994,6 +4228,12 @@ function screenBindings(lang, snapshot, projection) {
   } else if (['examine', 'chat'].includes(snapshot.list?.id)) {
     for (const row of snapshot.list.rows ?? []) {
       if (row.enabled && row.shortcut && row.cells?.[0]) rows.set(row.shortcut, row.cells[0]);
+    }
+    if (snapshot.list.npc_confirmation) {
+      rows.set('← / →', tr(lang, '답 선택', 'Select answer'));
+      rows.set('Enter', tr(lang, '선택한 답 확인', 'Confirm selected answer'));
+      rows.set('Esc', tr(lang, '취소', 'Cancel'));
+      return [...rows];
     }
   }
   if (snapshot.scrollable) rows.set('↑ / ↓', tr(lang, '항목 선택', 'Select entry'));

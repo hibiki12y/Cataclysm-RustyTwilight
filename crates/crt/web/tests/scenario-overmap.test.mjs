@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { openMapNote, renderScreenModal, renderSidebar } from '../panels.js';
-import { overmapSelection, translateDomKey } from '../protocol.js';
+import { overmapSelection, resolveWatcherKeyAction, translateDomKey } from '../protocol.js';
 
 function documentFor(t) {
   const create = (tag = '') => ({
-    children: [], attributes: {}, handlers: {}, content: '', tagName: tag.toUpperCase(), value: '',
+    children: [], attributes: {}, dataset: {}, handlers: {}, content: '', tagName: tag.toUpperCase(), value: '',
     get textContent() { return this.content; },
     set textContent(value) { this.content = value; this.children = []; },
     focus() { globalThis.document.activeElement = this; },
@@ -17,7 +17,11 @@ function documentFor(t) {
     appendChild(child) { this.children.push(child); child.parent = this; },
     setAttribute(key, value) { this.attributes[key] = value; },
     addEventListener(type, fn) { this.handlers[type] = fn; },
-    querySelector() { return null; },
+    scrollTop: 0,
+    scrollIntoView(options) { this.scrolled = options; },
+    querySelector(selector) {
+      return ['.overmap-legend', '.om-waypoint'].includes(selector) ? find(this, selector.slice(1)) ?? null : null;
+    },
   });
   const old = globalThis.document;
   globalThis.document = { createElement: create, createDocumentFragment: create };
@@ -75,6 +79,30 @@ test('BN overmap keys pan, change floors or close without triggering gameplay', 
   assert.deepEqual(input('Insert', 'Numpad0'), press({ char: '0' }));
   for (const key of ['Escape', 'q', 'Q', ' ']) assert.deepEqual(input(key), press('esc'));
   for (const key of ['g', 'G', 'r', 'p', '5', 'H', 'J', 'K', 'L']) assert.equal(input(key), null);
+});
+
+/// A raw press on the scenario map would run the terminal's mark shortcut.
+/// CRT hides these controls and still uses P to save the current game.
+test('CRT overmap keys save without changing private BN marks', () => {
+  const map = pannedMap();
+  const sheet = { center: [-16, -4, -1], explored: [], path: [], entries: [] };
+  const input = (key, state = {}, event = {}) => translateDomKey(
+    { key, ...event }, { ...map, map_notes: sheet, ...state }, { keymap: 'crt' },
+  );
+  const press = char => ({ kind: 'command', command: { cmd: 'press', key: { char } } });
+  for (const map_notes of [sheet, null]) {
+    assert.deepEqual(input('P', { map_notes }), { kind: 'command', command: { cmd: 'save' } });
+    for (const key of 'Ec') assert.equal(input(key, { map_notes }), null);
+  }
+  for (const key of 'EPc') {
+    assert.deepEqual(input(key, { editing: true }), press(key));
+    assert.deepEqual(input(key, { status: { slots: { selected: 0 } } }), press(key));
+    assert.deepEqual(input(key, { mode: 'move', map: true }), press(key));
+    assert.deepEqual(input(key, { overmap_mini: { kind: 'valley' } }), press(key));
+    assert.equal(input(key, {}, { ctrlKey: true }), null);
+    assert.equal(resolveWatcherKeyAction({ key }, map, 'crt'), key === 'P' ? 'toggle_log' : null);
+  }
+  for (const key of 'p6mzZ') assert.deepEqual(input(key), press(key));
 });
 
 test('the web overmap keeps the cursor, notice, legend and survivor position separate', t => {
@@ -188,6 +216,9 @@ test('the nine by nine minimap retains the survivor, mission and fog without hid
   const bnOvermap = el();
   const tiles = Array.from({ length: 81 }, () => ({ mapped: true, glyph: 'F', fg: 2, label: 'forest' }));
   tiles[0] = { mapped: false, glyph: 'H', label: 'hidden house' };
+  for (const [index, glyph] of [...'*^vH'].entries()) {
+    tiles[index + 1] = { mapped: false, target: true, glyph, label: 'hidden house' };
+  }
   tiles[19] = { mapped: true, target: true, glyph: '*', label: 'mission' };
   tiles[40] = { mapped: true, here: true, glyph: '@', label: 'shelter' };
   const snapshot = { hud: {}, overmap_mini: { kind: 'scenario', width: 9, height: 9, tiles } };
@@ -196,10 +227,168 @@ test('the nine by nine minimap retains the survivor, mission and fog without hid
   assert.equal(bnOvermap.children.length, 81);
   assert.equal(bnOvermap.children[0].textContent, '#');
   assert.equal(bnOvermap.children[0].title, undefined);
+  assert.equal(bnOvermap.children.slice(1, 5).map(node => node.textContent).join(''), '*^v#');
+  for (const tile of bnOvermap.children.slice(1, 5)) assert.equal(tile.title, undefined);
   assert.match(bnOvermap.children[19].className, /om-target/);
   assert.match(bnOvermap.children[40].className, /om-here/);
   assert.equal(bnOvermap.children[40].title, 'shelter');
   assert.equal(bnOvermap.children[80].title, 'forest');
+  for (const glyph of ['^', 'v']) {
+    tiles[40] = { here: true, target: true, glyph, label: 'shelter' };
+    renderSidebar({ bnOvermap }, { snapshot, prefs: { language: 'ko' } });
+    const center = bnOvermap.children[40];
+    assert.equal(center.textContent, glyph);
+    assert.match(center.className, /om-here/);
+    assert.match(center.className, /om-target/);
+    assert.equal(center.title, 'shelter');
+  }
+});
+
+/// Overlay marks on a real chart row without changing its width or the
+/// server's original colors. G only hides notes, and spectators see none.
+test('explored terrain, paths and notes respect fog, actors, missions and floors', t => {
+  const modal = documentFor(t)();
+  const snapshot = pannedMap();
+  const at = (dx, z = -1) => [-16 + dx, -4, z];
+  snapshot.screen.body[15].line = [
+    { text: '#'.repeat(27), fg: 8 }, { text: '@', fg: 221 }, { text: '*', fg: 1 },
+    { text: '#', fg: 8 }, { text: 'F', fg: 2 }, { text: 'H', fg: 15, bg: 4 },
+    { text: 'F', fg: 2 }, { text: '#'.repeat(30), fg: 8 },
+  ];
+  const sheet = snapshot.map_notes = {
+    center: at(0), player: at(-4), explored: [at(-1), at(0)], path: [at(-4), at(-3), at(-2), at(0), at(1, 0), at(99)],
+    mark_cells: [-4, -3, -2, -1, 0].map(dx => ({ at: at(dx), known: dx !== -2, target: dx === -3 })),
+    entries: [-4, -3, 0].map(dx => ({ coord: { x: at(dx)[0], y: -4 }, z: -1, text: 'N:private', symbol: 'N' })),
+    waypoint: at(3, 1),
+  };
+  const render = role => renderScreenModal(modal, snapshot, role, 'en', { keymap: 'bn' });
+  const row = () => find(modal, 'om-wide').children[14];
+  const center = () => find(row(), 'xt-bg-4');
+  render('player');
+  assert.equal(text(row()).length, 63);
+  assert.equal(text(row()).slice(27, 34), '@*#FNF#');
+  assert.equal(text(center()), 'N');
+  assert.match(text(find(modal, 'om-waypoint')), /\(-13, -4\) Z\+1 · 7 tiles →/);
+  openMapNote(modal, 'G');
+  assert.equal(text(row()).slice(27, 34), '@*#F!F#');
+  assert.match(center().className, /xt-fg-12/);
+  assert(find(modal, 'om-waypoint'));
+  sheet.path = [];
+  render('player');
+  assert.equal(text(center()), 'H');
+  assert.match(center().className, /xt-fg-8\b/);
+  render('watch');
+  assert.equal(text(row()).slice(27, 34), '@*#FHF#');
+  assert.match(center().className, /xt-fg-15/);
+  assert.equal(find(modal, 'om-mark'), undefined);
+  assert.doesNotMatch(text(modal), /private|Waypoint/);
+});
+
+/// The same glyph and palette can describe ordinary terrain, a protected
+/// target or fog. Move the cursor across them and trust only marked cells.
+test('overmap overlays use server visibility even when terrain looks like a special marker', t => {
+  const modal = documentFor(t)();
+  const snapshot = pannedMap();
+  const at = dx => [-16 + dx, -4, -1];
+  const line = snapshot.screen.body[15].line = [
+    { text: '#'.repeat(28), fg: 8 }, { text: '@@', fg: 221 }, { text: '#', fg: 8 },
+    { text: '#', fg: 15, bg: 4 }, { text: '**', fg: 1 }, { text: '#'.repeat(29), fg: 8 },
+  ];
+  const sheet = snapshot.map_notes = {
+    center: at(0), player: at(-3), explored: [], path: [-3, -2, -1, 0, 1, 2, 3].map(at),
+    mark_cells: [-3, -2, -1, 0, 1, 2, 3].map(dx => ({
+      at: at(dx), known: dx !== -1 && dx !== 3, target: dx === 2,
+    })),
+    entries: [2, 3].map(dx => ({ coord: { x: at(dx)[0], y: -4 }, z: -1, text: 'N:private', symbol: 'N' })),
+  };
+  const render = role => renderScreenModal(modal, snapshot, role, 'en', { keymap: 'bn' });
+  const row = () => find(modal, 'om-wide').children[14];
+  render('player');
+  assert.equal(text(row()).slice(28, 35), '@!#!!*N');
+  assert.equal(text(find(row(), 'xt-bg-4')), '!');
+  line[3].text = '*';
+  render('player');
+  assert.equal(text(find(row(), 'xt-bg-4')), '!');
+  sheet.mark_cells[3].target = true;
+  render('player');
+  assert.equal(text(find(row(), 'xt-bg-4')), '*');
+  sheet.mark_cells[3] = { at: at(0), known: false, target: false };
+  line[3].text = '#';
+  render('player');
+  assert.equal(text(find(row(), 'xt-bg-4')), '#');
+  render('watch');
+  assert.equal(text(row()).slice(28, 35), '@@##**#');
+});
+
+/// Click the controls the player sees. The server owns their pressed
+/// states and an old control cannot change a different cursor or role.
+test('private overmap toggles follow the latest cursor and leave note editing alone', t => {
+  const modal = documentFor(t)();
+  const snapshot = pannedMap();
+  const center = [-16, -4, -1];
+  const sheet = snapshot.map_notes = {
+    center, explored: [center], path: [], waypoint: [6, 9, 0], player: [4, 1, 0],
+    entries: [{ coord: { x: -16, y: -4 }, z: -1, text: '약국', symbol: 'N' }],
+  };
+  const sent = [];
+  const render = (role = 'player', keymap = 'bn') => renderScreenModal(modal, snapshot, role, 'ko', {
+    keymap, onCommand: cmd => sent.push(cmd),
+  });
+  const toggles = () => find(modal, 'om-note-tools').children.filter(n => n.attributes['aria-keyshortcuts']);
+  render();
+  const old = toggles();
+  assert.deepEqual(old.map(text), ['E 탐색 완료', 'P 경로', 'c 경유지']);
+  assert.deepEqual(old.map(b => b.attributes['aria-keyshortcuts']), ['Shift+E', 'Shift+P', 'c']);
+  assert.deepEqual(old.map(b => b.attributes['aria-pressed']), ['true', 'false', 'true']);
+  for (const button of old) button.handlers.click();
+  assert.deepEqual(sent.splice(0), ['toggle_explored', 'toggle_path', 'toggle_waypoint'].map(op =>
+    ({ cmd: 'map_note', at: center, action: { op } })));
+  openMapNote(modal, 'L');
+  find(modal, 'om-note-dialog').handlers.keydown({ key: 'E', preventDefault() {}, stopPropagation() {} });
+  assert.equal(find(modal, 'om-note-text').value, '약국');
+  old[0].handlers.click();
+  const next = [1, 2, -1];
+  snapshot.map_notes = { ...sheet, center: next, path: [next], waypoint: undefined };
+  render();
+  assert.deepEqual(toggles().map(b => b.attributes['aria-pressed']), ['false', 'true', 'false']);
+  assert.equal(find(modal, 'om-waypoint'), undefined);
+  old[1].handlers.click();
+  const current = toggles();
+  render('watch');
+  current[2].handlers.click();
+  assert.equal(find(modal, 'om-mark'), undefined);
+  render('player', 'crt');
+  assert.equal(find(modal, 'om-mark'), undefined);
+  assert.deepEqual(sent, []);
+});
+
+/// A narrow legend must keep the player's scroll while marking terrain,
+/// reveal a new waypoint once, and start a different view at the top.
+test('overmap redraws preserve the scrolled controls until search or a role change', t => {
+  const modal = documentFor(t)();
+  const snapshot = pannedMap();
+  const center = [-16, -4, -1];
+  const render = (changes = {}, role = 'player') => {
+    snapshot.map_notes = { center, entries: [], explored: [], path: [], ...changes };
+    renderScreenModal(modal, snapshot, role, 'en', { keymap: 'bn' });
+    return find(modal, 'overmap-legend');
+  };
+  render().scrollTop = 83;
+  assert.equal(render({ explored: [center] }).scrollTop, 83);
+  assert.equal(render({ path: [center] }).scrollTop, 83);
+  const marked = render({ waypoint: center });
+  assert.equal(marked.scrollTop, 83);
+  assert.deepEqual(find(marked, 'om-waypoint').scrolled, { block: 'nearest' });
+  marked.scrollTop = 142;
+  const again = render({ waypoint: center });
+  assert.equal(again.scrollTop, 142);
+  assert.equal(find(again, 'om-waypoint').scrolled, undefined);
+  const results = render({ search: { term: 'bridge', origin: center, index: 0, count: 1 } });
+  assert.equal(results.scrollTop, 0);
+  results.scrollTop = 32;
+  assert.equal(render().scrollTop, 0);
+  render().scrollTop = 42;
+  assert.equal(render({}, 'watch').scrollTop, 0);
 });
 
 // Use the real chart rendering path. A map note belongs to exactly one
@@ -309,6 +498,111 @@ function noteSession(t, entries, lang = 'en') {
   render();
   return { sheet, sent, render, redraw, get, key, click, open: key => openMapNote(modal, key) };
 }
+
+// Composition, a HUD redraw and an overlong paste must all preserve the
+// original draft. Only a valid complete query reaches the game.
+test('map search accepts 80 Unicode characters and guards Korean IME submission', t => {
+  const { key, click, get, sent, redraw, sheet, render } = noteSession(t, [], 'ko');
+  get('om-search-open').handlers.click();
+  const input = get('om-search-input');
+  assert.equal(input, document.activeElement);
+  assert.match(text(get('om-search-hint')), /쉼표/);
+  for (const invalid of ['   ', ' , - , ', '가\t나', '🗺'.repeat(81)]) {
+    input.value = invalid;
+    input.handlers.input();
+    key('Enter', input);
+    click('Enter 검색');
+  }
+  assert.deepEqual(sent, []);
+  assert.equal(text(get('edit-count')), '81/80');
+  const term = '병원,약국,-폐허';
+  input.handlers.compositionstart();
+  input.value = '  ' + term + '  ';
+  input.handlers.input();
+  redraw();
+  assert.equal(get('om-search-input'), input);
+  key('Enter', input);
+  click('Enter 검색');
+  input.handlers.compositionend();
+  key('Enter', input, { keyCode: 229 });
+  key('Enter', input, { isComposing: true });
+  assert.deepEqual(sent, []);
+  key('Enter', input);
+  assert.deepEqual(sent.pop(), { cmd: 'map_note', at: sheet.center, action: { op: 'search', term } });
+  assert.equal(get('om-note-dialog'), undefined);
+  sheet.search = { term, count: 0, index: 0, origin: sheet.center };
+  render();
+  assert.equal(text(get('om-search-empty')), '검색 결과가 없습니다.');
+  assert.equal(get('om-controls'), undefined);
+  get('om-search-results').children.find(b => text(b) === '/ 다시 검색').handlers.click();
+  const retry = get('om-search-input');
+  assert.equal(retry.value, term);
+  retry.value = '-' + '🗺'.repeat(79);
+  retry.handlers.input();
+  click('Enter 검색');
+  assert.deepEqual(sent.pop(), { cmd: 'map_note', at: sheet.center, action: { op: 'search', term: retry.value } });
+});
+
+for (const [lang, retry, back] of [
+  ['ko', '다시 검색', '지도로 돌아가기'],
+  ['en', 'Search again', 'Back to map'],
+]) {
+  /// An empty search has no selectable result. Dismiss it by touch at a
+  /// panned cursor and check that the ordinary controls return on refresh.
+  test('dismissing an empty search returns to the inspected map square in ' + lang, t => {
+    const { sheet, get, render, sent } = noteSession(t, [], lang);
+    const term = 'Missing';
+    sheet.search = { term, count: 0, index: 0, origin: sheet.center };
+    render();
+    const buttons = get('om-search-results').children.filter(b => b.tagName === 'BUTTON');
+    assert.deepEqual(buttons.map(text), ['/ ' + retry, 'Enter / Esc ' + back]);
+    assert.deepEqual(buttons.map(b => b.attributes['aria-label']), [retry, back]);
+    buttons[1].handlers.click();
+    assert.deepEqual(sent, [{ cmd: 'map_note', at: sheet.center, action: { op: 'search_cancel', term, index: 0 } }]);
+    assert.equal(get('om-note-dialog'), undefined);
+    delete sheet.search;
+    render();
+    assert.equal(get('om-search-results'), undefined);
+    assert.ok(get('om-controls'));
+    assert.ok(get('om-search-open'));
+  });
+}
+
+// A private result disables normal map interaction. Reusing the same
+// viewport as a watcher must also invalidate every old touch control.
+test('map search buttons preserve the displayed cursor, index and private term', t => {
+  const { get, sent, open, render, sheet, key } = noteSession(t, []);
+  const term = 'Private <camp>';
+  sheet.search = { term, index: 1, count: 3, origin: [-14, -6, -1] };
+  render();
+  assert.match(text(get('om-search-count')), /2\/3 · 5 sq ←/);
+  assert.equal(text(get('om-search-term')), term);
+  assert.equal(get('om-viewport').handlers.click, undefined);
+  for (const cls of ['om-controls', 'om-search-open', 'om-legend-sep', 'modal-footer']) assert.equal(get(cls), undefined);
+  for (const shortcut of ['N', 'L', '/', 'G']) open(shortcut);
+  assert.equal(get('om-note-dialog'), undefined);
+  const buttons = get('om-search-results').children.filter(b => b.tagName === 'BUTTON');
+  assert.deepEqual(buttons.map(b => b.attributes['aria-label']),
+    ['Previous result', 'Next result', 'Select location', 'Cancel search']);
+  for (const b of buttons) b.handlers.click();
+  assert.deepEqual(sent.splice(0), ['search_prev', 'search_next', 'search_confirm', 'search_cancel'].map(op => ({
+    cmd: 'map_note', at: sheet.center, action: { op, term, index: 1 },
+  })));
+  render('watch');
+  assert.equal(get('om-search-results'), undefined);
+  assert.doesNotMatch(text(get('overmap-legend')), /Private|camp|results/);
+  for (const b of buttons) b.handlers.click();
+  open('/');
+  assert.deepEqual(sent, []);
+  assert.equal(get('om-search-input'), undefined);
+  delete sheet.search;
+  render();
+  assert.ok(get('om-viewport').handlers.click);
+  open('/');
+  key('Escape', get('om-search-input'));
+  assert.equal(get('om-note-dialog'), undefined);
+  assert.deepEqual(sent, []);
+});
 
 // Edit a real raw BN note from both controls and the text field. Its custom
 // label and sprite must survive, while the chart keeps its one-cell cursor.

@@ -4,7 +4,7 @@ import test from 'node:test';
 
 import {
   defaultPreferences, KeyRepeatGuard, loadPreferences, nextZoom, PREFS_STORAGE_KEY, rebindGameplay,
-  resolveEffectiveRole, savePreferences,
+  resolveEffectiveRole, resolveWatcherKeyAction, savePreferences,
   targetWheelCommand, translateDomKey, zoomPixels,
 } from '../protocol.js';
 import { MapRenderer } from '../renderer.js';
@@ -43,6 +43,38 @@ test('held BN zoom respects local contexts, Korean key events and remapped actio
     { ...map, mode: 'panel', map: false, list: { id: 'examine' } },
     { ...map, mode: 'panel', list: { id: 'pickup' } }, { ...map, editing: true }, { ...map, question: {} },
   ]) assert.equal(held(state, { key: 'z' }), null);
+});
+
+// A spectator can keep zooming with a Korean keyboard without repeating
+// menus or claiming a browser shortcut, a prompt or a text editor.
+test('BN spectators accept held and Korean zoom keys only on an available map', () => {
+  const map = { map: true, mode: 'move', overmap_mini: { kind: 'scenario' } };
+  for (const [key, shiftKey, action] of [['z', false, 'zoom_in'], ['Z', true, 'zoom_out']]) {
+    const press = { key, code: 'KeyZ', shiftKey };
+    const ime = { ...press, key: 'Process', isComposing: true };
+    assert.equal(resolveWatcherKeyAction(press, { map: true }), action);
+    assert.equal(resolveWatcherKeyAction(press, map, 'crt'), action);
+    assert.equal(resolveWatcherKeyAction({ ...press, repeat: true }, map, 'crt'), null);
+    assert.equal(resolveWatcherKeyAction(ime, map, 'crt'), null);
+    for (const event of [press, { ...press, repeat: true }, ime, { ...ime, repeat: true },
+      { ...press, key: 'ㅋ' }, { ...press, key: 'Process' }]) {
+      for (const state of [map, { ...map, mode: 'aim' }, { ...map, mode: 'panel', list: { id: 'look' } }]) {
+        assert.equal(resolveWatcherKeyAction(event, state, 'bn'), action);
+      }
+      for (const change of [
+        { map: false }, { editing: true }, { question: {} }, { lesson: {} },
+        { status: { slots: { selected: 0 } } }, { mode: 'panel', list: { id: 'pickup' } },
+        { actions: [{ key: 'y', pick: { cmd: 'key', key: 'y' } }] },
+      ]) assert.equal(resolveWatcherKeyAction(event, { ...map, ...change }, 'bn'), null);
+      for (const modifier of ['altKey', 'ctrlKey', 'metaKey']) {
+        assert.equal(resolveWatcherKeyAction({ ...event, [modifier]: true }, map, 'bn'), null);
+      }
+    }
+  }
+  for (const key of ['F1', 'F2', 'F5', 'F6', 'Home', '?', 'P', '}', 'Escape']) {
+    assert.equal(resolveWatcherKeyAction({ key, repeat: true }, map, 'bn'), null);
+  }
+  assert.equal(resolveWatcherKeyAction({ key: 'Process', code: 'KeyP', isComposing: true, shiftKey: true }, map, 'bn'), null);
 });
 
 // Match both halves of each shipped TARGET binding. The watcher and

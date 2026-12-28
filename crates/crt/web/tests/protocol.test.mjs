@@ -1269,6 +1269,9 @@ test('scenario keys keep missions distinct from the map and use stairs without a
   const overmap = { ...scenario, mode: 'overmap', map: false };
   assert.deepEqual(translateDomKey({ key: 'M' }, overmap, bn), char('M'));
   assert.deepEqual(translateDomKey({ key: 'Escape' }, overmap, bn), press('esc'));
+  assert.deepEqual(translateDomKey({ key: 'Enter' }, { ...overmap, map_notes: {} }, bn), press('esc'));
+  assert.deepEqual(translateDomKey({ key: 'Enter' }, { ...overmap, editing: true }, bn), press('enter'));
+  assert.deepEqual(translateDomKey({ key: 'Enter' }, overmap, { keymap: 'crt' }), press('enter'));
   assert.deepEqual(
     translateDomKey({ key: 'Process', code: 'KeyM', shiftKey: true, isComposing: true }, overmap, bn),
     char('M'),

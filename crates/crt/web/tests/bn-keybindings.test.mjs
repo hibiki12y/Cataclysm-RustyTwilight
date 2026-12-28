@@ -209,14 +209,61 @@ test('trading keeps the BN filter and paging controls local to a draft', () => {
   for (const key of 'qpr./') assert.deepEqual(input(key, { ...trade, editing: true }), char(key));
 });
 
+// Search has a separate BN key context. In particular, Return and Escape
+// leave the map open and operate on the result the player actually saw.
+test('OVERMAP_SEARCH uses the BN search, cycling, confirm and quit bindings', () => {
+  const center = [-2, 3, -1];
+  const map = { map: false, mode: 'overmap', map_notes: { center } };
+  for (const key of keyboardBindings('SEARCH', 'OVERMAP')) {
+    assert.deepEqual(input(domEvent(key), map), local('note_/'));
+  }
+  assert.deepEqual(input({ key: 'Process', isComposing: true, code: 'Slash' }, map), local('note_/'));
+  const term = '병원,약국,-폐허';
+  map.map_notes.search = { term, index: 2, count: 3, origin: [4, 2, -1] };
+  for (const [id, op] of [
+    ['NEXT_TAB', 'search_next'], ['PREV_TAB', 'search_prev'],
+    ['CONFIRM', 'search_confirm'], ['QUIT', 'search_cancel'],
+  ]) {
+    const keys = keyboardBindings(id, 'OVERMAP_SEARCH');
+    assert.ok(keys.length, id);
+    for (const key of keys) {
+      assert.deepEqual(input(domEvent(key), map), {
+        kind: 'command', command: { cmd: 'map_note', at: center, action: { op, term, index: 2 } },
+      }, key);
+    }
+  }
+  for (const key of ['ArrowLeft', 'm', 'M', 'z', 'N', 'G', '.', 'PageUp']) assert.equal(input(key, map), null);
+  assert.deepEqual(input('/', map), local('noop'));
+  assert.deepEqual(input({ key: 'Enter', repeat: true }, map), local('noop'));
+  assert.deepEqual(input('?', map), local('toggle_keybindings'));
+  map.map_notes.search = { term, index: 0, count: 0, origin: center };
+  assert.deepEqual(input('/', map), local('note_/'));
+  assert.deepEqual(input('Tab', map), local('noop'));
+  assert.deepEqual(input({ key: 'Tab', shiftKey: true }, map), local('noop'));
+  for (const id of ['CONFIRM', 'QUIT']) {
+    for (const key of keyboardBindings(id, 'OVERMAP_SEARCH')) {
+      assert.deepEqual(input(domEvent(key), map), {
+        kind: 'command', command: { cmd: 'map_note', at: center, action: { op: 'search_cancel', term, index: 0 } },
+      }, key);
+    }
+  }
+  for (const key of ['/', 'Enter', 'Escape']) assert.deepEqual(input({ key, repeat: true }, map), local('noop'));
+  for (const key of ['m', 'M', 'N', 'ArrowLeft']) assert.equal(input(key, map), null);
+});
+
 test('the overmap and missions have their own directional and tab controls', () => {
   const map = { map: false, mode: 'overmap' };
-  for (const key of 'hjklbyun123467890fmM<>.') assert.deepEqual(input(key, map), char(key));
+  for (const key of 'hjklbyun123467890fM<>.') assert.deepEqual(input(key, map), char(key));
   // Uppercase keys belong to OVERMAP commands, never to the movement aliases.
   for (const key of 'HJKL') assert.equal(input(key, map), null);
   for (const key of ['PageUp', 'PageDown']) assert.deepEqual(input(key, map), char(key === 'PageUp' ? '<' : '>'));
   for (const key of ['P', 's', 'w', 'D', 'R', 'i', 'B', 'N']) assert.equal(input(key, map), null, key);
-  for (const key of ['Escape', 'q', 'Q', ' ']) assert.deepEqual(input(key, map), press('esc'));
+  for (const id of ['CONFIRM', 'QUIT']) {
+    const keys = keyboardBindings(id, 'OVERMAP');
+    assert.ok(keys.length, id);
+    for (const key of keys) assert.deepEqual(input(domEvent(key), map), press('esc'), key);
+  }
+  assert.deepEqual(input('m', map), char('m'));
   assert.deepEqual(input({ key: 'Insert', code: 'Numpad0' }, map), char('0'));
   const mission = { map: false, mode: 'community', navigation: [{ key: '[' }, { key: ']' }] };
   assert.deepEqual(input('Tab', mission), char(']'));
@@ -224,6 +271,37 @@ test('the overmap and missions have their own directional and tab controls', () 
   assert.deepEqual(input('ArrowRight', mission), press('right'));
   assert.deepEqual(input('ArrowUp', mission), press('up'));
   assert.deepEqual(input('Tab', { map: false, mode: 'panel', list: { id: 'listitems' } }), char('t'));
+});
+
+/// Marking a tile must use the overmap cursor, even while another floor
+/// is open. Only the current owner's mark sheet enables these BN keys.
+test('OVERMAP marks use the inspected coordinate and leave gameplay keys alone', () => {
+  const center = [-20, 507, -2];
+  const sheet = { center, player: [700, 2, 0], explored: [], path: [], entries: [] };
+  const map = { map: false, mode: 'overmap', map_notes: sheet };
+  for (const [id, op] of [
+    ['TOGGLE_EXPLORED', 'toggle_explored'], ['TOGGLE_MARK_PATH', 'toggle_path'],
+    ['SET_CUSTOM_WAYPOINT', 'toggle_waypoint'],
+  ]) {
+    const keys = keyboardBindings(id, 'OVERMAP');
+    assert.ok(keys.length, id);
+    for (const key of keys) {
+      const expected = { kind: 'command', command: { cmd: 'map_note', at: center, action: { op } } };
+      assert.deepEqual(input(domEvent(key), map), expected);
+      assert.deepEqual(input({ key: 'Process', code: 'Key' + key.toUpperCase(), isComposing: true,
+        shiftKey: key !== 'c' }, map), expected);
+      assert.equal(input({ key, repeat: true }, map), null);
+      assert.equal(input({ key, ctrlKey: true }, map), null);
+      assert.deepEqual(input(key, { ...map, editing: true }), char(key));
+      for (const map_notes of [null, { center }, { ...sheet, center: [1, 2] }, { ...sheet, center: [0, 0, 11] }]) {
+        assert.equal(input(key, { ...map, map_notes }), null, key);
+      }
+    }
+  }
+  for (const key of 'epC') assert.equal(input(key, map), null, key);
+  assert.deepEqual(input('E'), action('eat'));
+  assert.deepEqual(input('P'), local('toggle_log'));
+  assert.deepEqual(input('c'), action('close'));
 });
 
 /// A nearby item can be peeked past. Reading it must still be free and
@@ -328,7 +406,7 @@ test('LOOK and TARGET zoom locally while the overmap, text and adjacent prompts 
 });
 
 test('aim and square prompts keep their keys local and cannot trigger global save, quit or restart', () => {
-  const aim = { mode: 'aim' };
+  const aim = { mode: 'aim', actions: ['+', 'm'].map(key => ({ key, pick: { cmd: 'key', key } })) };
   for (const [id, key] of [
     ['NEXT_TARGET', ']'], ['PREV_TARGET', '['], ['FIRE', '.'], ['AIM', '+'], ['SWITCH_MODE', 'm'], ['CENTER', '0'],
   ]) {
@@ -345,6 +423,28 @@ test('aim and square prompts keep their keys local and cannot trigger global sav
     assert.deepEqual(input('Escape', select), press('esc'));
     for (const key of ['P', 'p', 'R', 'r', 'i', 'C', 's', 'V']) assert.equal(input(key, select), null, key);
   }
+});
+
+/// Throws and single-mode guns share TARGET's cursor but expose different
+/// actions. Check both BN aliases without sending unsupported server keys.
+test('TARGET only aims or switches mode when the current weapon offers it', () => {
+  const target = keys => ({ mode: 'aim', actions: [...keys].map(key => ({ key, pick: { cmd: 'key', key } })) });
+  const thrown = target('[]0.');
+  const pistol = target('[]0+.');
+  for (const id of ['AIM', 'SWITCH_MODE']) {
+    const keys = keyboardBindings(id, 'TARGET');
+    assert.ok(keys.length, id);
+    for (const key of keys) {
+      const event = domEvent(key);
+      assert.equal(input(event, thrown), null, key);
+      assert.equal(input(event, { mode: 'aim' }), null, key);
+      assert.deepEqual(input(event, pistol), id === 'AIM' ? char('+') : null, key);
+    }
+  }
+  for (const key of keyboardBindings('FIRE', 'TARGET')) assert.deepEqual(input(domEvent(key), thrown), char('.'));
+  const stale = target('+m');
+  for (const row of stale.actions) row.pick.key = '.';
+  for (const key of '.5sF') assert.equal(input(key, stale), null);
 });
 
 // TARGET uses the same eight directions to move either the cursor or

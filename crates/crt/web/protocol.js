@@ -405,25 +405,31 @@ export function computeReconnectDelayMs(attempt, random = Math.random) {
  * Resolves local-only keyboard shortcuts permitted in read-only watch mode.
  * Returns null for all other keys so watcher tabs never hijack player modals
  * (`question`/`lesson`) or browser shortcuts.
- * @param {{ key?: string, code?: string, location?: number, ctrlKey?: boolean, altKey?: boolean, metaKey?: boolean, repeat?: boolean, isComposing?: boolean }} event
- * @param {{ map?: boolean, mode?: string, editing?: boolean, question?: any, lesson?: any } | null} snapshot
+ * @param {{ key?: string, code?: string, location?: number, shiftKey?: boolean, ctrlKey?: boolean, altKey?: boolean, metaKey?: boolean, repeat?: boolean, isComposing?: boolean }} event
+ * @param {{ map?: boolean, mode?: string, editing?: boolean, question?: any, lesson?: any, list?: any, status?: any } | null} snapshot
+ * @param {'bn' | 'crt'} [keymap]
  * @returns {'toggle_help' | 'toggle_log' | 'toggle_language' | 'toggle_camera' | 'cycle_tileset' | 'cycle_sidebar_style' | 'center_camera' | 'zoom_in' | 'zoom_out' | 'escape' | null}
  */
-export function resolveWatcherKeyAction(event, snapshot) {
-  if (!event || typeof event.key !== 'string' || event.isComposing || event.repeat) {
+export function resolveWatcherKeyAction(event, snapshot, keymap = DEFAULT_KEYMAP_MODE) {
+  if (!event || typeof event.key !== 'string' || event.ctrlKey || event.altKey || event.metaKey) {
     return null;
   }
-  if (event.ctrlKey || event.altKey || event.metaKey) {
-    return null;
+  // Only BN zoom accepts repeats or a physical key from the IME. Keep
+  // all other spectator controls on their original single key press.
+  const single = !event.isComposing && !event.repeat;
+  const zoomKey = keymap === 'bn' ? resolveGameplayKey(event) : single ? event.key : null;
+  const mode = snapshot?.mode ?? 'move';
+  if ((zoomKey === 'z' || zoomKey === 'Z') && snapshot?.map && !snapshot.editing &&
+      !snapshot.question && !snapshot.lesson && snapshot.status?.slots?.selected == null &&
+      ((mode === 'move' && !snapshot.list && !scenarioMoveChoices(snapshot)) ||
+       mode === 'aim' || (mode === 'panel' && snapshot.list?.id === 'look'))) {
+    return zoomKey === 'z' ? 'zoom_in' : 'zoom_out';
   }
+  if (!single) return null;
   if (event.key === 'F1') return 'toggle_help';
   if (event.key === 'F2') return 'toggle_language';
   if (event.key === 'F5') return 'toggle_camera';
   if (event.key === 'F6') return 'cycle_tileset';
-  if (snapshot?.map && !snapshot.editing && !snapshot.question && !snapshot.lesson) {
-    if (event.key === 'z') return 'zoom_in';
-    if (event.key === 'Z') return 'zoom_out';
-  }
   if (
     event.key === 'Home' &&
     event.code !== 'Numpad7' &&
@@ -676,6 +682,7 @@ function answersScenarioPrompt(snapshot, key, code) {
   if (mode === 'open' || mode === 'close' || mode === 'reach') return true;
   if (mode !== 'panel') return false;
   if (map) return ['examine', 'pickup', 'peek', 'jump', 'smash'].includes(list?.id);
+  if (list?.id === 'examine' && list.npc_confirmation) return true;
   if (list?.id === 'jump') return list.actions?.some(item => item.key === key);
   if (list?.id !== 'examine' && list?.id !== 'chat' && !dialogueReplies(list)) return false;
   // Resolve a fresh press so repeated shortcuts cannot become navigation.
@@ -1116,9 +1123,14 @@ function targetKey(key, event, snapshot, projection, shiftView = false) {
     case 'Enter':
     case 'f': return character('.');
     case '.':
-    case '5': return character('+');
+    case '5':
     case 's':
-    case 'F': return character('m');
+    case 'F': {
+      // Throws have no AIM, and a single-mode gun cannot switch modes.
+      const action = key === '.' || key === '5' ? '+' : 'm';
+      const pick = snapshot.actions?.find(row => row.key === action)?.pick;
+      return pick?.cmd === 'key' && pick.key === action ? character(action) : null;
+    }
     case 'a':
     case 'c':
     case 'p':
@@ -1142,6 +1154,43 @@ export function targetWheelCommand(event, snapshot, { role, keymap }) {
   return targetKey(event.deltaY < 0 ? 'PageUp' : 'PageDown', event, snapshot).command;
 }
 
+// The same examine panel also carries read-only wound reports and YESNO
+// questions. Only ordinary BN choice lists use UILIST's filter and Esc.
+export function examineUilist(list) {
+  if (list?.id !== 'examine' || list.npc_confirmation || list.passage) return false;
+  const rows = list.rows;
+  if (!rows?.length) return Boolean(list.filter || list.edit);
+  if (rows.length === 2 && rows[0].shortcut === 'y' && rows[1].shortcut === 'n') return false;
+  return rows.some(row => row.shortcut);
+}
+
+// BN UILIST moves three physical rows per wheel event. Clamp at the
+// boundary before skipping disabled entries. Never execute a row here.
+export function menuWheelCommand(event, snapshot, { role, keymap }) {
+  const list = snapshot?.list;
+  const rows = list?.rows;
+  if (!Number.isFinite(event.deltaY) || !event.deltaY || event.ctrlKey || event.metaKey ||
+      !canSendCommand(role) || keymap !== 'bn' || snapshot?.overmap_mini?.kind !== 'scenario' ||
+      snapshot.mode !== 'panel' || snapshot.map || snapshot.editing || snapshot.question || snapshot.lesson ||
+      !['examine', 'chat'].includes(list?.id) || list.npc_confirmation || list.edit || list.passage ||
+      !Array.isArray(rows) || !rows.some(row => row?.shortcut) ||
+      (rows.length === 2 && rows[0]?.shortcut === 'y' && rows[1]?.shortcut === 'n')) return null;
+  const start = rows.findIndex(row => row?.selected);
+  if (start < 0) return null;
+  const dir = Math.sign(event.deltaY);
+  let index = Math.max(0, Math.min(rows.length - 1, start + dir * 3));
+  for (let n = 0; n < rows.length; n++) {
+    const row = rows[index];
+    if (row?.enabled) {
+      const pick = row.command;
+      if (index === start || pick?.cmd !== 'choose' || pick.panel !== list.id || pick.row !== row.id) return null;
+      return { cmd: 'choose', panel: list.id, row: row.id, action: ' ' };
+    }
+    index = (index + dir + rows.length) % rows.length;
+  }
+  return null;
+}
+
 // The overmap is centered on the inspected tile, not on the survivor.
 // Its outer rows may be clipped on a small display. Use the complete
 // rendered grid, in CSS pixels, so a resize needs no cached scale.
@@ -1158,6 +1207,21 @@ export function overmapSelection(center, size, bounds, x, y) {
   const at = [center[0] + col - (cols >> 1), center[1] + row - (rows >> 1), center[2]];
   if (!at.every(signed) || at.every((v, i) => v === center[i])) return null;
   return { cmd: 'map_note', at, action: { op: 'inspect', center, size } };
+}
+
+// The NPC warning is a BN YESNO popup. Resolve a direct answer against
+// the displayed resident and action, so a late key cannot answer another.
+function npcConfirmationKey(key, event, list) {
+  if (event.repeat) return null;
+  if (key === 'Escape') return press('esc');
+  if (key === 'Enter') return press('enter');
+  if (key === 'ArrowLeft' || key === 'h' || key === '4') return press('left');
+  if (key === 'ArrowRight' || key === 'l' || key === '6') return press('right');
+  if (key !== 'Y' && key !== 'N') return key === '/' ? local('noop') : null;
+  const row = list.rows?.find(entry => entry.shortcut === key);
+  const pick = row?.command;
+  return row?.enabled && pick?.cmd === 'choose' && pick.panel === 'examine' &&
+    pick.row === row.id && pick.action === '.' ? command(pick) : null;
 }
 
 // Chat, companion orders and the emote picker have independent letters.
@@ -1202,8 +1266,45 @@ function dialogueKey(key, event, list) {
   return key === 'Enter' ? null : choose(row.command, row.id, ' ');
 }
 
-function overmapKey(key, snapshot) {
-  if (snapshot.map_notes && ['N', 'L', 'D', 'G'].includes(key)) return local('note_' + key);
+// A result belongs to the private search that supplied this cursor. Send
+// the same term and index back on keyboard and pointer actions.
+export function overmapSearchCommand(sheet, op) {
+  const { term, index } = sheet.search;
+  return { cmd: 'map_note', at: sheet.center, action: { op, term, index } };
+}
+
+function overmapSearchKey(key, event, sheet) {
+  const { count } = sheet.search;
+  if (event.repeat) return local('noop');
+  if (['Escape', 'q', 'Q', ' '].includes(key)) return command(overmapSearchCommand(sheet, 'search_cancel'));
+  if (!count && key === '/') return local('note_/');
+  // With no match, Enter dismisses the message and keeps the original map cursor.
+  if (key === 'Enter') return command(overmapSearchCommand(sheet, count ? 'search_confirm' : 'search_cancel'));
+  if (key === 'Tab' && count > 1) {
+    return command(overmapSearchCommand(sheet, event.shiftKey ? 'search_prev' : 'search_next'));
+  }
+  // Keep Tab on this result and prevent Firefox Quick Find.
+  return key === 'Tab' || key === '/' ? local('noop') : null;
+}
+
+// The owner's visible marks are also the capability signal. Older servers
+// only send notes. Never forward these keys as ordinary gameplay actions.
+const OVERMAP_MARKS = Object.freeze({ E: 'toggle_explored', P: 'toggle_path', c: 'toggle_waypoint' });
+export function overmapMarkCommand(sheet, key) {
+  if (!Object.hasOwn(OVERMAP_MARKS, key) || sheet?.search ||
+      !Array.isArray(sheet?.explored) || !Array.isArray(sheet.path)) return null;
+  const at = sheet.center;
+  if (!Array.isArray(at) || at.length !== 3 || !at.every(n => Number.isInteger(n) && n >= -2147483648 && n <= 2147483647) ||
+      Math.abs(at[2]) > 10) return null;
+  return { cmd: 'map_note', at, action: { op: OVERMAP_MARKS[key] } };
+}
+
+function overmapKey(key, snapshot, event) {
+  // BN discards the confirmed position when viewing the ordinary map.
+  if (key === 'Enter') return press('esc');
+  const mark = overmapMarkCommand(snapshot.map_notes, key);
+  if (mark) return event.repeat ? null : command(mark);
+  if (snapshot.map_notes && ['N', 'L', 'D', 'G', '/'].includes(key)) return local('note_' + key);
   if (key === 'PageUp') return character('<');
   if (key === 'PageDown') return character('>');
   if (['0', '.', '<', '>', 'f', 'm', 'M', 'z', 'Z'].includes(key)) return character(key);
@@ -1242,6 +1343,7 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
   if (snapshot.editing) return pressDomKey(key);
   if (scenarioSmashPrompt(snapshot) && (event.repeat || key === 'Enter')) return null;
   if (key === '?') return local('toggle_keybindings');
+  if (mode === 'overmap' && snapshot.map_notes?.search) return overmapSearchKey(key, event, snapshot.map_notes);
 
   if (mode === 'crafting') {
     // A restored CRT menu still accepts its own numeric batch entry. Only
@@ -1304,6 +1406,9 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
     return directionKey(key, projection, hud?.pace?.by === 'driving');
   }
 
+  if (!map && mode === 'panel' && snapshot.list?.id === 'examine' && snapshot.list.npc_confirmation) {
+    return npcConfirmationKey(key, event, snapshot.list);
+  }
   if (!map && mode === 'panel' && snapshot.list?.id === 'chat') {
     return chatKey(key, event, snapshot.list);
   }
@@ -1313,7 +1418,12 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
 
   // A modal's BN QUIT is not the server's Quit command. The server also
   // reserves p and r for saving and restarting outside an editor.
-  if (['Escape', 'q', 'Q', ' '].includes(key)) return press('esc');
+  if (key === 'Escape') return press('esc');
+  if (['q', 'Q', ' '].includes(key)) {
+    if (map || mode !== 'panel' || !examineUilist(snapshot.list)) return press('esc');
+    // A treatment menu can offer a real q row when no limb would benefit.
+    if (!snapshot.list.rows?.some(row => row.shortcut === key)) return null;
+  }
   if (transfer) return transferKey(key, snapshot.list);
   if (mode === 'panel' && !map && snapshot.list?.id === 'armor-layers') {
     return armorKey(key, event, snapshot.list);
@@ -1354,7 +1464,7 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
       return Object.hasOwn(construction, key) ? character(construction[key]) : null;
     }
   }
-  if (mode === 'overmap') return overmapKey(key, snapshot);
+  if (mode === 'overmap') return overmapKey(key, snapshot, event);
   // Only the new trade browser offers a filter in the community menu.
   // BN's NPC_TRADE assigns keypad 6 to Page Up, not to selecting all.
   if (mode === 'community' && snapshot.navigation?.some(row => row.key === '/')) {
@@ -1483,7 +1593,7 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
       // Only a visible, enabled shortcut can run a whole-menu action. A
       // stale t or an unbound T must never tear down a curtain.
       const row = rows?.find(entry => entry.shortcut === key);
-      if (row && !row.enabled && !row.detail) return null;
+      if (row && !row.enabled) return null;
       const shortcut = /^[a-z0-9]$/i.test(key);
       if (!rows || !shortcut || row?.enabled) {
         const pick = snapshot.list.actions?.find(action => action.key === key)?.pick;
@@ -1491,10 +1601,10 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
           return event.repeat ? null : command(pick);
         }
       }
-      if (row) {
-        return event.repeat ? null : command({ cmd: 'choose', panel: id, row: row.id, action: row.enabled ? '.' : ' ' });
-      }
-      if (shortcut && !'jkws'.includes(key)) return null;
+      if (row) return event.repeat ? null : command({ cmd: 'choose', panel: id, row: row.id, action: '.' });
+      // Unbound letters must not become CRT list navigation. On a closed
+      // curtain even one step from Peek selects Tear down.
+      if (shortcut) return null;
     }
     if (id === 'zones') {
       const actions = snapshot.list.actions ?? [];
@@ -1640,6 +1750,12 @@ export function translateDomKey(event, snapshot, opts = {}) {
       return { kind: 'local', action: 'cycle_tileset' };
     }
     if (scenario) return scenarioKey(effectiveKey, event, snapshot, opts);
+    // Raw presses on a scenario overmap invoke the terminal's BN marks.
+    // CRT has no mark controls and keeps P for saving.
+    if (keymap === 'crt' && snapshot?.mode === 'overmap' && snapshot.overmap_mini?.kind === 'scenario' &&
+        !snapshot.editing && snapshot.status?.slots?.selected == null && Object.hasOwn(OVERMAP_MARKS, effectiveKey)) {
+      return effectiveKey === 'P' ? command({ cmd: 'save' }) : null;
+    }
     if (keymap === 'bn' && snapshot?.map && !snapshot.editing && snapshot.status?.slots?.selected == null &&
         ((snapshot.mode === 'move' && !snapshot.list) || snapshot.mode === 'aim' ||
          (snapshot.mode === 'panel' && snapshot.list?.id === 'look'))) {

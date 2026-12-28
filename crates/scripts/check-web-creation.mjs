@@ -691,7 +691,7 @@ async function checkShelterInteractions(page, messages) {
   // Uppercase T has no binding. Filtering to the peek row must also
   // remove the destructive lowercase t from both the legend and input.
   const curtainStart = messages.length;
-  await page.keyboard.press('T');
+  for (const key of ['T', 'w', 's', 'j', 'k']) await page.keyboard.press(key);
   await step('/', 'panel');
   assert.equal(messages.length, curtainStart + 1);
   const filter = page.locator('#list-modal .edit-input');
@@ -719,6 +719,11 @@ async function checkShelterInteractions(page, messages) {
   assert.equal(current().list?.id, 'look');
   assert.equal(current().hud.clock.second, beforePeek + 2);
   assert.deepEqual(current().scene.focus, { x: x + 1, y });
+  await step('ArrowLeft', 'panel');
+  assert.deepEqual(current().scene.focus, { x, y });
+  await step('0', 'panel');
+  assert.deepEqual(current().scene.focus, { x: x + 1, y });
+  assert.deepEqual(current().scene.player.at, { x, y });
   await step('Escape', 'move');
   await curtains(false);
   await step('p', 'panel', true);
@@ -821,6 +826,19 @@ async function checkShelterInteractions(page, messages) {
   assert.equal(selected().id, resident);
   await step('Shift+Tab', 'panel');
   assert.equal(current().list.title, 'Nearby items');
+  // The web dictionary and filter must agree even without an installed
+  // catalog. A language change should keep the same physical stack.
+  const string = current().list.rows.find(row => row.cells.includes('long string'));
+  assert(string);
+  await step('F2', 'panel');
+  await panel.locator('.list-row').filter({ hasText: '긴 끈' }).first().waitFor();
+  await step('/', 'panel');
+  await filter.fill('긴 끈');
+  await step('Enter', 'panel');
+  assert.equal(selected().id, string.id);
+  await step('F2', 'panel');
+  assert.equal(selected().id, string.id);
+  assert.equal(selected().cells[1], 'long string');
   await step('Escape', 'move');
   assert.deepEqual(current().hud.clock, clock);
 
@@ -1380,6 +1398,96 @@ async function dialogue(browser, dir) {
   });
 }
 
+// Recruit the actual shelter resident and change their outfit. Reopen the
+// same save in a fresh server and compare physical ids, including their order.
+async function companionArmor(browser, dir) {
+  const save = join(dir, manual);
+  const args = ['--web', '127.0.0.1:0', '--lang', 'en', '--save', save];
+  const controls = ({ page, messages }) => {
+    const current = () => messages.at(-1).snapshot;
+    const ids = () => current().list.rows.map(row => row.id);
+    const press = async key => {
+      const count = messages.length;
+      await page.keyboard.press(key);
+      await waitFor(() => messages.length > count, 'companion armor ' + key);
+      assert.equal(messages.at(-1).reply, 'done', key);
+      return current();
+    };
+    const examine = async () => {
+      await press('e');
+      const npc = await press('7');
+      assert(npc.list.rows.some(row => row.shortcut === 'r' && row.enabled));
+      const layers = await press('r');
+      assert.equal(layers.list.id, 'armor-layers');
+      return layers;
+    };
+    return { current, ids, press, examine };
+  };
+  let savedOrder;
+  await withServer(browser, dir, [...args, '--seed', '42'], async ({ context, origin, stop }) => {
+    const player = await visit(context, origin);
+    const { page, ready, quit } = player;
+    await opening(page, 'en');
+    await page.keyboard.press('u');
+    await page.locator('[data-id=free] .cg-pick').click();
+    await page.locator('#cg-tab-scenario').click();
+    await page.selectOption('#cg-location', 'sloc_shelter');
+    await page.locator('#cg-tab-overview').click();
+    await page.fill('#cg-name', 'Sky');
+    await page.locator('#cg-next:enabled').click();
+    await ready('Sky');
+    const { current, ids, press, examine } = controls(player);
+    for (const key of ['C', 't', 'd', 'a', 'Escape']) await press(key);
+    const initial = await examine();
+    const original = ids();
+    assert(original.length > 1);
+    assert.match(initial.list.rows[0].cells[0], /bandana/i);
+    const garment = original[0];
+    const viewport = page.viewportSize();
+    await page.setViewportSize({ width: 320, height: 568 });
+    assert.match((await press('u')).list.title, /Remove selected armor\?$/);
+    // Firefox may transcribe a UTF-8 separator as Latin-1 in a socket
+    // trace. Check the actual title including the wearer in the page.
+    await page.locator('#list-modal .modal-title').filter({ hasText: /.+ · +Remove selected armor\?$/ }).waitFor();
+    await press('n');
+    assert.deepEqual(ids(), original);
+    assert.equal(current().action, initial.action);
+    await press('u');
+    await press('y');
+    assert.deepEqual(ids(), original.slice(1));
+    await press('E');
+    assert(ids().includes(garment));
+    for (let i = 0; i < ids().length && !current().list.rows.find(r => r.selected && r.id === garment); i++) {
+      await press('ArrowDown');
+    }
+    assert.equal(current().list.rows.find(r => r.selected).id, garment);
+    await press('Enter');
+    assert.deepEqual(ids(), original);
+    await press('s');
+    await press('ArrowUp');
+    savedOrder = ids();
+    assert.equal(savedOrder.at(-1), garment);
+    assert.deepEqual(current().hud.clock, initial.hud.clock);
+    const exit = await press('Escape');
+    assert.equal(exit.mode, 'move');
+    assert.equal(exit.hud.clock.second, initial.hud.clock.second + 1);
+    await page.setViewportSize(viewport);
+    await quit();
+    await stop(false);
+    assert.match(load(save).actions, /\{armor-layers:/);
+  });
+  await withServer(browser, dir, [...args, '--load', save], async ({ context, origin, stop }) => {
+    const player = await visit(context, origin);
+    await player.ready('Sky');
+    const { ids, press, examine } = controls(player);
+    await examine();
+    assert.deepEqual(ids(), savedOrder);
+    await press('Escape');
+    await player.quit();
+    await stop(false);
+  });
+}
+
 // Pick an armed profession and a location with multiple visible targets
 // through the normal character editor. No inventory fixtures are needed.
 async function targeting(browser, dir) {
@@ -1406,8 +1514,62 @@ async function targeting(browser, dir) {
   });
 }
 
+// A medical resident has actual BN bandages. Open the healthy shelter
+// survivor's body window through a physical item and cancel it without
+// consuming a single dose or recording a treatment.
+async function examinePatient(browser, dir) {
+  const save = join(dir, manual);
+  const args = ['--web', '127.0.0.1:0', '--lang', 'en', '--seed', '42', '--save', save];
+  await withServer(browser, dir, args, async ({ context, origin, stop }) => {
+    const { page, ready, messages, quit } = await visit(context, origin);
+    await opening(page, 'en');
+    await page.keyboard.press('u');
+    await page.locator('[data-id=free] .cg-pick').click();
+    await page.locator('#cg-tab-scenario').click();
+    await page.selectOption('#cg-location', 'sloc_shelter');
+    await page.locator('#cg-tab-profession').click();
+    await page.locator('[data-id=medic] .cg-pick').click();
+    await page.locator('#cg-tab-overview').click();
+    await page.fill('#cg-name', 'Sky');
+    await page.locator('#cg-next:enabled').click();
+    const initial = await ready('Sky');
+    const step = async input => {
+      const count = messages.length;
+      if (typeof input === 'string') await page.keyboard.press(input);
+      else await input();
+      await waitFor(() => messages.length > count, 'patient menu ' + input);
+      const { snapshot, reply } = messages.at(-1);
+      assert.notEqual(reply, 'refused');
+      assert.equal(snapshot.action, initial.action);
+      assert.deepEqual(snapshot.hud.clock, initial.hud.clock);
+      return snapshot;
+    };
+    for (const method of ['click', 'shortcut']) {
+      await step('e');
+      await step('7');
+      const items = await step('i');
+      assert.equal(items.list.title, 'Use which item?');
+      const bandage = items.list.rows.find(row => /bandage/i.test(row.cells[0]));
+      assert(bandage?.shortcut);
+      assert.equal(typeof bandage.id, 'string');
+      const button = page.locator('#list-modal .list-row[data-row-id="' + bandage.id + '"]');
+      const body = await step(method === 'click' ? () => button.click() : bandage.shortcut);
+      assert.equal(body.list.title, 'No limb would benefit from it.');
+      assert.deepEqual(body.list.rows.slice(0, 6).map(row => row.cells[0]),
+        ['Head', 'Torso', 'L arm', 'R arm', 'L leg', 'R leg']);
+      assert.deepEqual(body.list.rows.filter(row => row.enabled).map(row => row.shortcut), ['q']);
+      assert.equal((await step(method === 'click' ? 'q' : 'Escape')).mode, 'move');
+    }
+    await quit();
+    await stop(false);
+    const game = load(save);
+    assert.equal(game.character.profession, 'medic');
+    assert.doesNotMatch(game.actions, /\{examine:/);
+  });
+}
+
 await withBrowsers(async (browser, name) => {
-  for (const test of [lobby, solo, playNow, guestRoll, crossMapBoundary, modSettings, targeting, dialogue]) {
+  for (const test of [lobby, solo, playNow, guestRoll, crossMapBoundary, modSettings, targeting, dialogue, examinePatient, companionArmor]) {
     const dir = mkdtempSync(join(tmpdir(), 'crt-creation-'));
     try {
       await test(browser, dir);

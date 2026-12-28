@@ -102,6 +102,14 @@
   creature with x and restore the chosen row and original camera on Esc.
   In a curtain menu, try both uppercase T and a filtered-out lowercase t
   before testing removal. Confirm that neither can remove the curtain.
+  Select Tear down, filter for "closed", and press Enter twice. Only Peek
+  should run. Compare the live preview with the submitted rows and try a
+  disabled shortcut before tapping the row to read the reason.
+  Pan before LOOK, change zoom and return to the original view. Search V
+  across a boundary and check the results again after losing sight.
+  While the owner searches the overmap with a private waypoint, compare
+  the spectator's chart and mini map against their original positions.
+  Tap E, P and c on a 320×568 display with an active danger note.
   Wrap past both ends with the arrows and skip disabled rows. A literal
   period must not confirm a highlighted item. Compare a right click on
   the same tile with e and a direction. Recompute its position when the
@@ -112,6 +120,22 @@
   Verify both sides of an inventory transfer before submitting a quantity.
   Reopen the same stack with another destination, then deliver the old
   form. Recheck the active filter, trade partner and pickup source too.
+  When changing an editor, check its complete JSON in the list snapshot,
+  including the panel, physical row and field used for stale submissions.
+  Confirm that CENTER during a peek uses the window and leaves the body
+  in place. Recheck the camera after moving the pointer and changing floors.
+  In Korean, open the lighter and inspect both its text and materials,
+  then search V for the nails from a dismantled curtain and switch to English.
+  Press Page Down twice in the curtain menu, then compare the wheel's
+  clamped movement. Do not let a filter select a disabled first hit when
+  a later enabled row is available. Hold a direction through reconnect.
+  Resume an NPC treatment with two copies of the same remedy. Check the
+  chosen copy and limb after replay. Restore a companion's pending armor
+  order and verify that exiting pays once and preserves the player's order.
+  Remove and re-equip a damaged garment, then reload after auto pickup.
+  Check the physical copy, its damage, and the order of same-layer items.
+  For a test survivor without pockets, collect a pack before equipping it.
+  A successful supply grant may leave that pack on the ground.
   Close a peek and verify that an item behind the curtain disappears
   from both the live map and V. Reopen a save made during the peek too.
   In TARGET, compare wheel input and Page Up/Down with multiple targets.
@@ -161,6 +185,8 @@
   then move the look cursor across an active boundary in a hosted room.
   Pan and zoom with a note on another floor. Check the cursor and clock,
   resume the note and ensure the spectator receives neither text nor position.
+  Try E, P and c on the same scenario overmap with both web keymaps.
+  In CRT, P saves and all three keys must leave the BN marks unchanged.
   Select inventory rows after a category switch using the new order. Compare
   Korean and English category filters, including excluded terms, on the same ids.
   Check both replay and checkpoint validation after changing training.

@@ -111,3 +111,39 @@ test('armor legend buttons show the BN key and use its exact command', t => {
   }
   assert.match(show(armor('.'))[0].textContent, /^\[Enter\]/);
 });
+
+// Use only the actions offered for this ally's outfit. A garment can
+// move, come off or be put back on without changing the player's bindings.
+test('companion armor uses only the offered BN layer controls', () => {
+  const list = armor('.ubtzefg');
+  for (const key of ['s', 'Enter']) assert.deepEqual(input(list, key), pick('.'));
+  assert.deepEqual(input(list, 'S'), pick('z'));
+  assert.deepEqual(input(list, 'F1'), pick('g'));
+  assert.deepEqual(input(list, 'Escape'), { cmd: 'press', key: 'esc' });
+  for (const [key, action] of [['u', 'u'], ['e', 'e'], ['E', 'f']]) {
+    assert.deepEqual(input(list, key), pick(action));
+    assert.equal(input(list, key, { repeat: true }), undefined);
+    assert.equal(input(armor('.btzg'), key), undefined);
+  }
+  for (const key of ['c', 'r', 'H']) assert.equal(input(list, key), undefined, key);
+  const moving = armor('.iobtzuefg');
+  assert.deepEqual(input(moving, 'ArrowDown'), pick('o'));
+  assert.deepEqual(input(moving, 'ArrowUp'), pick('i'));
+});
+
+// In the adjacent NPC menu r selects the physical resident. Once inside
+// the companion list it must neither assign letters nor restart the game.
+test('examine r opens the visible ally armor row only once', () => {
+  const row = 2 ** 52 + 23 * 2 ** 20 + 'r'.charCodeAt(0);
+  const sort = { cmd: 'choose', panel: 'examine', row, action: '.' };
+  const menu = {
+    ...armor(''),
+    list: { id: 'examine', actions: [], rows: [{ id: row, shortcut: 'r', enabled: true, command: sort }] },
+  };
+  assert.deepEqual(input(menu, 'r'), sort);
+  assert.deepEqual(input(menu, 'ㄱ', { code: 'KeyR' }), sort);
+  assert.equal(input(menu, 'r', { repeat: true }), undefined);
+  assert.equal(input(menu, 'R'), undefined);
+  menu.list.rows = [];
+  assert.equal(input(menu, 'r'), undefined);
+});

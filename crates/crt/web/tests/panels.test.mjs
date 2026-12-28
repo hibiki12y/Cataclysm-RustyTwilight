@@ -94,8 +94,8 @@ test('the overmap only suggests exit travel to players on the surface after clos
 test('a generated overmap shows signed coordinates and no legacy exit controls', (t) => {
   const { element, text } = withDocument(t);
   for (const [lang, label, close] of [
-    ['ko', '숲', 'm / Esc  지도 닫기'],
-    ['en', 'forest', 'm / Esc  Close map'],
+    ['ko', '숲', 'Enter / m / Esc / q / Q / Space  지도 닫기'],
+    ['en', 'forest', 'Enter / m / Esc / q / Q / Space  Close map'],
   ]) {
     const screen = element();
     const snapshot = {
@@ -106,6 +106,10 @@ test('a generated overmap shows signed coordinates and no legacy exit controls',
     const content = text(screen);
     assert(content.includes(label) && content.includes('X:-31 Y:2 Z:0') && content.includes(close));
     assert.doesNotMatch(content, /valley|출구|exit|M \/ Esc/);
+    const classic = element();
+    renderScreenModal(classic, snapshot, 'player', lang, { keymap: 'crt' });
+    assert.match(text(classic), /m \/ Esc  /);
+    assert.doesNotMatch(text(classic), /Enter|Space/);
   }
 });
 
