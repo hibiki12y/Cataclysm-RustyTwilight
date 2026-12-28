@@ -4,7 +4,9 @@
 mod tests;
 
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{Action, Direction, Point, ShotAim, World};
+use crt_core::{
+    gates::COMBAT_LINE_OF_FIRE, Action, Direction, Monster, MonsterAttitude, Point, ShotAim, World,
+};
 
 use super::{direction_for_key, step_key, Mode, Session};
 
@@ -16,32 +18,100 @@ pub struct AimCursor {
     pub thrown: Option<u64>,
 }
 
-/// Target order must not depend on a terminal's viewport. Restrict automatic
-/// selection to visible monsters and break distance ties in map order.
-fn targets(world: &World) -> Vec<Point> {
+fn attitude(monster: &Monster<'_>, here: Point) -> MonsterAttitude {
+    if monster.bn_friendly() {
+        MonsterAttitude::Friend
+    } else {
+        monster.attitude(here)
+    }
+}
+
+/// The cursor itself can point at any square. Remember who was there across
+/// a paid aim so a new occupant or a change of sides needs a fresh selection.
+#[derive(PartialEq)]
+enum Subject {
+    Monster { id: u64, friendly: bool },
+    Resident { id: u32, hostile: bool },
+}
+
+fn subject(world: &World, at: Point) -> Option<Subject> {
+    world.scenario_origin()?;
+    if let Some(m) = world
+        .monsters()
+        .iter()
+        .find(|m| m.position == at && m.hp > 0 && world.can_see_monster(m))
+    {
+        return Some(Subject::Monster {
+            id: world.monster_row_id(m),
+            friendly: attitude(m, world.player()) == MonsterAttitude::Friend,
+        });
+    }
+    let npc = world.npc_at(at).filter(|_| world.can_see(at))?;
+    Some(Subject::Resident {
+        id: npc.id,
+        hostile: npc.hostile,
+    })
+}
+
+/// BN prefers hostiles over neutral wildlife. Keep the original distance
+/// order outside scenarios because replay directions use this starting point.
+fn targets(world: &World, thrown: Option<u64>) -> Vec<Point> {
     let here = world.player();
+    let scenario = world.scenario_origin().is_some();
+    let skip_mount = scenario || world.native_companions_enabled();
     let mut targets: Vec<_> = world
         .monsters()
         .iter()
-        .filter(|monster| {
-            world.can_see_monster(monster)
-                && (!world.native_companions_enabled() || monster.position != here)
+        .filter(|m| !skip_mount || m.position != here)
+        .filter(|m| world.can_see_monster(m))
+        .filter_map(|m| {
+            if !scenario {
+                return Some((m.position, false));
+            }
+            let stance = attitude(m, here);
+            (m.hp > 0 && stance != MonsterAttitude::Friend)
+                .then_some((m.position, stance == MonsterAttitude::Attack))
         })
-        .map(|monster| monster.position)
         .collect();
-    targets.sort_unstable_by_key(|point| {
+    // Residents can only take projectile hits with line-of-fire rules. Use
+    // the same live resident as the HUD, never one parked on another map.
+    if scenario && world.in_wave(COMBAT_LINE_OF_FIRE) {
+        for npc in world
+            .npcs()
+            .filter(|n| n.hostile && n.alive() && n.zone == world.active_zone())
+        {
+            let at = npc.position;
+            if at != here
+                && !world.is_hallu_npc(npc.id)
+                && world.npc_at(at).is_some_and(|n| n.id == npc.id)
+                && world.can_see(at)
+                && !world.monsters().iter().any(|m| m.position == at)
+                && match thrown {
+                    Some(id) => world.throw_preview(id, at).is_ok(),
+                    None => world.shot_preview(at).is_ok(),
+                }
+                && world.shot_path(at).last() == Some(&at)
+            {
+                targets.push((at, true));
+            }
+        }
+    }
+    targets.sort_unstable_by_key(|&(point, hostile)| {
         let dx = u64::from(point.x.abs_diff(here.x));
         let dy = u64::from(point.y.abs_diff(here.y));
-        (dx * dx + dy * dy, point.y, point.x)
+        (!hostile, dx * dx + dy * dy, point.y, point.x)
     });
-    targets
+    targets.into_iter().map(|(at, _)| at).collect()
 }
 
 impl AimCursor {
     fn initial(world: &World, thrown: Option<u64>) -> Self {
-        let previous = world.aim_target().filter(|_| thrown.is_none());
+        let visible = targets(world, thrown);
+        let previous = world.aim_target().filter(|at| {
+            thrown.is_none() && (world.scenario_origin().is_none() || visible.contains(at))
+        });
         let target = previous
-            .or_else(|| targets(world).first().copied())
+            .or_else(|| visible.first().copied())
             .unwrap_or_else(|| world.player());
         Self { target, thrown }
     }
@@ -55,7 +125,7 @@ impl AimCursor {
     }
 
     fn cycle(&mut self, world: &World, previous: bool) {
-        let visible = targets(world);
+        let visible = targets(world, self.thrown);
         if visible.is_empty() {
             return;
         }
@@ -175,9 +245,13 @@ impl Session<'_> {
                 return Ok(());
             }
             '+' if cursor.thrown.is_none() => {
+                let before = subject(world, cursor.target);
                 self.act('+', Action::Aim(cursor.target));
                 if self.mission.phase.finished() {
                     return Ok(());
+                }
+                if before != subject(&self.mission.world, cursor.target) {
+                    cursor.target = self.mission.world.player();
                 }
                 self.mode = Mode::Aim;
             }
