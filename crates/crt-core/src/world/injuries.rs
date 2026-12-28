@@ -1101,6 +1101,29 @@ impl World<'_> {
         moves.min(step)
     }
 
+    fn nearby_work_threat(&self) -> bool {
+        let nearby = |p: crate::Point| {
+            p.x.abs_diff(self.player.x).max(p.y.abs_diff(self.player.y)) <= 5 && self.can_see(p)
+        };
+        self.npcs()
+            .any(|n| n.alive() && n.hostile && n.zone == self.active_zone() && nearby(n.position))
+            || self.zombies.iter().any(|m| {
+                m.attitude(self.player) == crate::MonsterAttitude::Attack && nearby(m.position)
+            })
+    }
+
+    /// A manual pickup pays one item at a time. Check the last action's
+    /// feedback before picking up another item or equipping the first one.
+    pub fn pickup_interrupted(&self, start: u64) -> bool {
+        self.damage_taken > 0
+            || self.blocked_damage > 0
+            || self.trap_alert()
+            || self.last_mount_fall().is_some()
+            || self.motion_alarm_since(start)
+            || self.symptom_cost_since(start) > 0
+            || self.nearby_work_threat()
+    }
+
     /// Let `moves` pass in slices. Only wounds, traps and falls that happen
     /// here interrupt: the caller clears or keeps the feedback of before.
     fn spend(
@@ -1187,9 +1210,6 @@ impl World<'_> {
                 self.rooted(start);
             }
             moves -= slice;
-            let nearby = |p: crate::Point| {
-                p.x.abs_diff(self.player.x).max(p.y.abs_diff(self.player.y)) <= 5 && self.can_see(p)
-            };
             let symptoms = self.symptom_cost_since(start);
             let alarm = self.motion_alarm_since(start);
             let interrupted = working.is_some_and(|available| {
@@ -1200,13 +1220,7 @@ impl World<'_> {
                     || self.damage_taken > damage
                     || !trapped && self.trap_alert()
                     || self.blocked_damage > blocked
-                    || self.npcs().any(|n| {
-                        n.alive() && n.hostile && n.zone == self.active_zone() && nearby(n.position)
-                    })
-                    || self.zombies.iter().any(|m| {
-                        m.attitude(self.player) == crate::MonsterAttitude::Attack
-                            && nearby(m.position)
-                    })
+                    || self.nearby_work_threat()
             });
             if self.woke_up() || interrupted || self.vomit_woke_sleeper(start) || self.passed_out()
             {

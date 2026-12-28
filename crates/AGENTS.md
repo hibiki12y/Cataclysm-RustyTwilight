@@ -78,6 +78,8 @@
   the setting, check the original carry limits and test an older automatic save.
   Interrupt a pickup from the next map after the first item. The remaining
   items must stay on that map and the debt of moves on the survivor's map.
+  Repeat with two items underfoot and a split stack before a neighboring
+  pickup. Replay only the items taken before the interruption.
   Check zero, one and multiple adjacent targets with automatic selection on
   and off. Compare clicks and keys across an area boundary and inspect the
   exact stack, action time and original square after crossing back.

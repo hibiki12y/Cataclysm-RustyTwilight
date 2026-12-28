@@ -753,8 +753,11 @@ impl Session<'_> {
         }
         let here = world.player();
         let zone = world.active_zone().to_owned();
+        let start = world.elapsed_moves();
         self.cancel();
-        for row in rows {
+        let count = rows.len();
+        for (index, row) in rows.into_iter().enumerate() {
+            let follow_up = index + 1 < count || gear.is_some();
             let mut remaining = row.marked;
             for (place, ids) in row.parts {
                 let world = &self.mission.world;
@@ -825,6 +828,10 @@ impl Session<'_> {
                         return Err(err);
                     }
                     remaining -= amount;
+                    if (follow_up || remaining > 0) && self.mission.world.pickup_interrupted(start)
+                    {
+                        return Ok(());
+                    }
                     if let Some(key) = gear {
                         return self.equip_picked(id, key);
                     }
@@ -861,6 +868,11 @@ impl Session<'_> {
                             return Ok(());
                         }
                         remaining -= units;
+                        if (follow_up || remaining > 0)
+                            && self.mission.world.pickup_interrupted(start)
+                        {
+                            return Ok(());
+                        }
                         if let Some(key) = gear {
                             return self.equip_picked(id, key);
                         }
