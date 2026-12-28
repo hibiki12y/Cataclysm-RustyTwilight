@@ -124,6 +124,21 @@ fn opening_a_door_admits_light_and_scent() {
     assert_eq!(w.remembered(p(6)), Some('#'));
 }
 
+/// BN draws a square without colors when its light is too low. A room behind a
+/// closed door stays dim even by day, and so does the inner face of its wall,
+/// but a lamp or an open door brings the colors back.
+#[test]
+fn too_little_light_hides_colors() {
+    let dim = |w: &World<'_>| (0..3).map(|x| w.gaze().dim(p(x))).collect::<Vec<_>>();
+    let mut room = at(data(), "ii+....", 12);
+    assert_eq!(dim(&room), [true; 3]);
+    assert_eq!(room.apply(ToggleLight), Outcome::LightOn);
+    assert_eq!(dim(&room), [false; 3]);
+    assert_eq!(dim(&at(data(), ".......", 12)), [false; 3]);
+    assert_eq!(dim(&at(data(), ".......", 0)), [true; 3]);
+    assert_eq!(dim(&bare(data(), &["ii+...."])), [false; 3]);
+}
+
 /// Daytime vision uses the inherited maximum. At midnight a monster
 /// cannot see the same survivor until the portable lamp is turned on.
 #[test]

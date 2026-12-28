@@ -961,7 +961,7 @@ test('the HUD and utility strip follow assigned and cleared gameplay keys', t =>
   prefs.bindings = { center: '', toggle_panel_adm: '', messages: '' };
   paint(frame);
   assert.equal(els.cameraCenter.title, 'Center camera');
-  assert.equal(els.hintLayout.textContent, 'Layout');
+  assert.equal(els.hintLayout.children.at(-1).textContent, 'Sidebar options');
   assert.equal(els.logTitle.title, 'Message log');
   prefs.bindings = {};
   paint(frame);

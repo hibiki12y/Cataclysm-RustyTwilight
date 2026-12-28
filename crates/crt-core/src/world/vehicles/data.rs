@@ -150,6 +150,14 @@ pub struct PartDefinition {
     pub item: String,
     pub location: String,
     pub symbol: char,
+    #[serde(skip)]
+    pub(super) broken_symbol: char,
+    /// A BN color name.
+    #[serde(skip)]
+    pub(super) color: String,
+    /// The tiles that stand in for `vp_<id>`, from BN `looks_like`.
+    #[serde(skip)]
+    pub(super) looks: Vec<String>,
     pub durability: u16,
     // Independently fingerprinted in campaigns with wheel hazards.
     #[serde(skip)]
@@ -319,8 +327,45 @@ fn inherit(parent: &Value, child: &mut Value) -> Result<()> {
             }
         }
     }
+    // BN: a copy looks like its parent, unless that is abstract and names
+    // another look itself.
+    if child.get("looks_like").is_none()
+        && (parent.get("abstract").is_none() || parent.get("looks_like").is_none())
+    {
+        child["looks_like"] = child["copy-from"].clone();
+    }
     optional::fill_missing(&base, child)?;
     apply_edits(child)
+}
+
+/// Where BN's search for a missing tile stops.
+const LOOK_JUMPS: usize = 10;
+
+/// Follow `looks_like` from part to part, as BN `find_tile_looks_like` does.
+/// The last name may be furniture or terrain.
+fn resolve_looks(parts: &mut BTreeMap<String, PartDefinition>) {
+    let next: BTreeMap<_, _> = parts
+        .iter()
+        .map(|(id, def)| (id.clone(), def.looks.first().cloned()))
+        .collect();
+    for (id, def) in parts {
+        def.looks.clear();
+        let mut look = next[id].as_ref();
+        while let Some(name) = look.filter(|_| def.looks.len() < LOOK_JUMPS) {
+            let tile = format!("vp_{name}");
+            if name == id || def.looks.contains(&tile) {
+                break;
+            }
+            def.looks.push(tile);
+            look = match next.get(name) {
+                Some(further) => further.as_ref(),
+                None => {
+                    def.looks.push(name.clone());
+                    None
+                }
+            };
+        }
+    }
 }
 
 fn read_part(row: &Value) -> Result<PartDefinition> {
@@ -374,6 +419,13 @@ fn read_part(row: &Value) -> Result<PartDefinition> {
         item: row["item"].as_str().context("missing part item")?.into(),
         location: text(&row["location"]).into(),
         symbol: text(&row["symbol"]).chars().next().unwrap_or('#'),
+        broken_symbol: text(&row["broken_symbol"]).chars().next().unwrap_or('#'),
+        color: text(&row["color"]).into(),
+        looks: Some(text(&row["looks_like"]))
+            .filter(|look| !look.is_empty())
+            .map(str::to_owned)
+            .into_iter()
+            .collect(),
         flag_bits: catalog::flags::PartFlags::from_names(&flags),
         flags,
         size_ml,
@@ -598,10 +650,16 @@ impl VehicleCatalog {
                     .chars()
                     .next()
                     .context("invalid shape")?;
-                let name = format!(
-                    "{id}_{}",
-                    shape["direction"].as_str().context("invalid direction")?
-                );
+                let direction = shape["direction"].as_str().context("invalid direction")?;
+                let name = format!("{id}_{direction}");
+                variant.looks = match shape["looks_like"].as_str() {
+                    Some(own) => vec![own.to_owned()],
+                    None => def
+                        .looks
+                        .iter()
+                        .map(|look| format!("{look}_{direction}"))
+                        .collect(),
+                };
                 ensure!(
                     rules.parts.insert(name, variant).is_none(),
                     "duplicate vehicle shape"
@@ -614,6 +672,7 @@ impl VehicleCatalog {
                 );
             }
         }
+        resolve_looks(&mut rules.parts);
         for (id, row, overlay) in prototypes {
             let p = match row {
                 Ok(vehicle) => vehicle.check(&rules).map(|()| vehicle),

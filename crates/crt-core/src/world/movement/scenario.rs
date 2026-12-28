@@ -198,7 +198,10 @@ impl World<'_> {
             }
         }
         for square in edges {
-            if let EdgeSquare::Shown { at, cell, objects } = square {
+            if let EdgeSquare::Shown {
+                at, cell, objects, ..
+            } = square
+            {
                 let Some(point) = project(at).filter(|&p| selected(p)) else {
                     continue;
                 };

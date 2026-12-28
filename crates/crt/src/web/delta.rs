@@ -18,8 +18,8 @@ use crate::{
         panels::ListPanel,
         question::Prompt,
         scene::{
-            Avatar, Below, Body, Cell, Contents, Creature, Field, Id, MapWindow, Part, Resident,
-            Scene, Sprite, Trap, VehicleTile,
+            Avatar, Below, Body, Cell, Contents, Creature, Field, Id, MapWindow, Resident, Scene,
+            Sprite, TileStyle, Trap, VehicleTile,
         },
         screen::Screen,
         snapshot::{ActionItem, Hud, LogEntry, OvermapMini, Snapshot},
@@ -645,6 +645,13 @@ impl<'a> WireSnapshot<'a> {
     }
 }
 
+fn tile_styles<'a>(scene: &'a Scene, ids: &[String]) -> BTreeMap<&'a str, &'a TileStyle> {
+    ids.iter()
+        .filter_map(|id| scene.looks.get_key_value(id))
+        .map(|(id, style)| (id.as_str(), style))
+        .collect()
+}
+
 #[derive(Serialize)]
 struct WireScene<'a> {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -659,6 +666,9 @@ struct WireScene<'a> {
     ids: Option<&'a [String]>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     ids_append: Vec<String>,
+    /// Only for the ids that this frame names for the first time.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    looks: BTreeMap<&'a str, &'a TileStyle>,
     cells: Vec<WireCell>,
     /// Compact `[x, y, glyph]` entries for remembered squares.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -692,6 +702,8 @@ enum WireCell {
         furniture: Option<WireSprite>,
         #[serde(skip_serializing_if = "Option::is_none")]
         contents: Option<Box<WireContents>>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        dim: bool,
     },
 }
 
@@ -720,14 +732,16 @@ struct WireContents {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 struct WireVehicleTile {
     facing: Direction,
-    parts: Vec<WirePart>,
+    part: u16,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    looks: Vec<u16>,
+    glyph: char,
+    color: u8,
+    seed: u32,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    origin: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-struct WirePart {
-    id: u16,
+    laden: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    moving: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     broken: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -751,6 +765,8 @@ struct WireField {
     level: u8,
     #[serde(skip_serializing_if = "unlinked")]
     links: u8,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    covers: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -806,19 +822,18 @@ fn map_sprite(s: &Sprite, remap: &[u16]) -> WireSprite {
     }
 }
 
-fn map_part(p: &Part, remap: &[u16]) -> WirePart {
-    WirePart {
-        id: remap_id(p.id, remap),
-        broken: p.broken,
-        open: p.open,
-    }
-}
-
 fn map_vehicle(v: &VehicleTile, remap: &[u16]) -> WireVehicleTile {
     WireVehicleTile {
         facing: v.facing,
-        parts: v.parts.iter().map(|p| map_part(p, remap)).collect(),
-        origin: v.origin,
+        part: remap_id(v.part, remap),
+        looks: v.looks.iter().map(|&id| remap_id(id, remap)).collect(),
+        glyph: v.glyph,
+        color: v.color,
+        seed: v.seed,
+        laden: v.laden,
+        moving: v.moving,
+        broken: v.broken,
+        open: v.open,
     }
 }
 
@@ -838,6 +853,7 @@ fn map_field(f: &Field, remap: &[u16]) -> WireField {
         tone: f.tone,
         level: f.level,
         links: f.links,
+        covers: f.covers,
     }
 }
 
@@ -862,8 +878,10 @@ fn map_cell(cell: &Cell, remap: &[u16]) -> WireCell {
             terrain,
             furniture,
             contents,
+            dim,
         } => WireCell::Shown {
             at: *at,
+            dim: *dim,
             terrain: map_sprite(terrain, remap),
             furniture: furniture.as_ref().map(|f| map_sprite(f, remap)),
             contents: contents.as_ref().map(|c| Box::new(map_contents(c, remap))),
@@ -924,15 +942,16 @@ fn opt_sprite_matches(prev: Option<&WireSprite>, next: Option<&Sprite>, remap: &
     }
 }
 
+/// The part decides its looks, letter and color, but a letter also turns.
 fn vehicle_matches(prev: &WireVehicleTile, next: &VehicleTile, remap: &[u16]) -> bool {
-    prev.facing == next.facing
-        && prev.origin == next.origin
-        && prev.parts.len() == next.parts.len()
-        && prev
-            .parts
-            .iter()
-            .zip(&next.parts)
-            .all(|(a, b)| a.id == remap_id(b.id, remap) && a.broken == b.broken && a.open == b.open)
+    prev.part == remap_id(next.part, remap)
+        && prev.facing == next.facing
+        && prev.glyph == next.glyph
+        && prev.seed == next.seed
+        && prev.laden == next.laden
+        && prev.moving == next.moving
+        && prev.broken == next.broken
+        && prev.open == next.open
 }
 
 fn contents_matches(prev: &WireContents, next: &Contents, remap: &[u16]) -> bool {
@@ -954,6 +973,7 @@ fn contents_matches(prev: &WireContents, next: &Contents, remap: &[u16]) -> bool
                     && a.tone == b.tone
                     && a.level == b.level
                     && a.links == b.links
+                    && a.covers == b.covers
             }
             _ => false,
         }
@@ -984,15 +1004,18 @@ fn cell_matches(prev: &WireCell, next: &Cell, remap: &[u16]) -> bool {
                 terrain: t_prev,
                 furniture: f_prev,
                 contents: c_prev,
+                dim: d_prev,
             },
             Cell::Shown {
                 at: b,
                 terrain: t_next,
                 furniture: f_next,
                 contents: c_next,
+                dim: d_next,
             },
         ) => {
             a == b
+                && d_prev == d_next
                 && sprite_matches(t_prev, t_next, remap)
                 && opt_sprite_matches(f_prev.as_ref(), f_next.as_ref(), remap)
                 && match (c_prev.as_deref(), c_next.as_ref()) {
@@ -1168,6 +1191,7 @@ impl SceneEncoder {
             height: scene.height,
             window: scene.window,
             ids: None,
+            looks: tile_styles(scene, &ids_append),
             ids_append,
             cells: changed_shown,
             mem: changed_mem,
@@ -1251,6 +1275,7 @@ impl SceneEncoder {
             height: scene.height,
             window: scene.window,
             ids: Some(&scene.ids),
+            looks: tile_styles(scene, &scene.ids),
             ids_append: Vec::new(),
             cells,
             mem,

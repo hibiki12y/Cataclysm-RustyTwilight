@@ -97,7 +97,8 @@ export function connection(mask) {
 }
 
 /**
- * BN vehicle sprite lists are ordered north, west, south, east.
+ * BN vehicle sprite lists are ordered north, west, south, east. A diagonal
+ * vehicle leans to the north or the south, as in BN tileray::dir4.
  * Matches graphics/terrain.rs vehicle().
  * @param {string} facing
  * @returns {number}
@@ -105,13 +106,12 @@ export function connection(mask) {
 export function vehicleRotation(facing) {
   switch (facing) {
     case 'west':
-    case 'north_west':
       return 1;
     case 'south':
+    case 'south_east':
     case 'south_west':
       return 2;
     case 'east':
-    case 'south_east':
       return 3;
     default:
       return 0;

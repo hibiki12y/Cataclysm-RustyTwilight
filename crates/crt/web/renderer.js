@@ -4,18 +4,20 @@
  * Projection, viewport picking, painter's order, overlays, and layer order
  * match crates/crt/src/graphics/projection.rs and terrain.rs:
  *   below (dimmed, if present) -> memory -> shown ground terrain -> furniture
- *   -> VehicleTile -> floor items (+ badge on more_items) -> traps -> fields
- *   -> Body (rises indicator) -> Resident (hostile tint) -> Creature (burning)
- *   -> Avatar (player_male/female + worn + wielded) -> Status.route -> Mark
+ *   -> traps -> fields -> floor items (highlighted pile) -> Body
+ *   -> VehicleTile (its one displayed part) -> Resident -> Creature (burning)
+ *   -> Avatar (player_male/female + worn + wielded) -> revival indicators
+ *   -> Status.route -> Mark
  *   -> hover/focus reticle.
  */
 
-import { variant, vehicleRotation } from './atlas.js?v=cg6';
-import { BN_COLORS, packTileKey, zoomPixels, zoomScale } from './protocol.js?v=cg6';
+import { variant, vehicleRotation } from './atlas.js?v=cg7';
+import { BN_COLORS, packTileKey, xtermColor, zoomPixels, zoomScale } from './protocol.js?v=cg7';
 
 export const MAX_VISIBLE_SPAN = 256;
 export const MAX_MEMORY_ZONES = 24;
 export const MAX_ZONE_MEMORY_CELLS = 32768;
+const MAX_LOOKS = 16384;
 
 // Only new scenario scenes use absolute map-square origins. Do not assume
 // that an arbitrary zone/floor transition is a walk to a neighboring area.
@@ -46,6 +48,9 @@ const PALETTE = Object.freeze({
   magenta: BN_COLORS.LMAGENTA,
   muted: BN_COLORS.GRAY,
 });
+
+// The color blocks of a tileset's fallback.png, in the order of the palette.
+const ASCII_COLORS = ['BLACK', 'RED', 'GREEN', 'YELLOW', 'BLUE', 'MAGENTA', 'CYAN', 'WHITE'];
 
 // At low zoom the normal badges can be larger than the whole tile.
 // For diamonds use the inscribed rectangle, rounded to whole pixels.
@@ -681,6 +686,13 @@ export function buildRenderLayers(scene, visiblePositions, view, motion, inBound
       layers.push({ sortY: dst.y + dst.h, sortX: dst.x, order: seq++, pos: body.at, dst, kind: 'body', data: body });
     }
   }
+  // BN draws the displayed vehicle part over the items, corpses included.
+  for (const { pos, dst, data } of objects) {
+    const vehicle = data.contents?.vehicle;
+    if (vehicle) {
+      layers.push({ sortY: dst.y + dst.h, sortX: dst.x, order: seq++, pos, dst, kind: 'vehicle', data: vehicle });
+    }
+  }
   for (const npc of scene.npcs ?? []) {
     if (!npc?.at || typeof npc.at.x !== 'number' || typeof npc.at.y !== 'number') continue;
     const dst = view.square(npc.at);
@@ -696,6 +708,7 @@ export function buildRenderLayers(scene, visiblePositions, view, motion, inBound
     }
   }
 
+  const revivals = layers.filter((layer) => layer.kind === 'body' && layer.data.rises);
   const playerDst = view.square(scene.player.at);
   playerDst.x -= motion[0];
   playerDst.y -= motion[1];
@@ -708,6 +721,10 @@ export function buildRenderLayers(scene, visiblePositions, view, motion, inBound
     kind: 'player',
     data: scene.player,
   });
+
+  for (const body of revivals) {
+    layers.push({ ...body, order: seq++, kind: 'revival' });
+  }
 
   if (view.projection === 'isometric') {
     layers.sort((a, b) => {
@@ -789,6 +806,8 @@ export class MapRenderer {
      * @type {Map<string, Map<number, { terrain: { name: string, links: number, glyph: string }, furniture: { name: string, links: number, glyph: string } | null }>>}
      */
     this.memorySprites = new Map();
+    /** @type {Map<string, { tiles: string[], glyph: string, color: number }>} */
+    this.looks = new Map();
     /** @type {number | null} */
     this.lastAction = null;
     /** @type {any} */
@@ -919,6 +938,10 @@ export class MapRenderer {
           glyph: cell.terrain.glyph ?? '',
         },
         furniture: furn,
+        // A vehicle under way leaves no picture, as in BN.
+        vehicle: cell.contents?.vehicle && !cell.contents.vehicle.moving
+          ? this.vehicleLook(scene, cell.contents.vehicle)
+          : null,
       });
     }
   }
@@ -1433,18 +1456,44 @@ export class MapRenderer {
     if (!this.atlas || !id) {
       return false;
     }
-    if (this.atlas.draw(this.ctx, id, dst, seed, links)) {
+    if (this.atlas.draw(this.ctx, id, dst, seed, this.atlas.connected(id) ? links : 0)) {
       return true;
     }
-    if (aliasTable && Object.hasOwn(aliasTable, id)) {
-      for (const alt of aliasTable[id]) {
-        const altLinks = this.atlas.connected(alt) ? links : 0;
-        if (this.atlas.draw(this.ctx, alt, dst, seed, altLinks)) {
-          return true;
-        }
+    const alternatives = [...(this.looks.get(id)?.tiles ?? []),
+      ...(aliasTable && Object.hasOwn(aliasTable, id) ? aliasTable[id] : [])];
+    for (const alt of alternatives) {
+      const altLinks = this.atlas.connected(alt) ? links : 0;
+      if (this.atlas.draw(this.ctx, alt, dst, seed, altLinks)) {
+        return true;
       }
     }
     return false;
+  }
+
+  /**
+   * Keep BN's stand-ins for missing tiles. The server names each id once,
+   * and remembered squares outlive the scene that showed them.
+   * @param {any} looks
+   */
+  learnLooks(looks) {
+    if (!looks || typeof looks !== 'object') return;
+    if (this.looks.size > MAX_LOOKS) this.looks.clear();
+    for (const [id, look] of Object.entries(looks)) {
+      if (!look || typeof look !== 'object') continue;
+      this.looks.set(id, {
+        tiles: Array.isArray(look.tiles) ? look.tiles.filter((name) => typeof name === 'string') : [],
+        glyph: typeof look.glyph === 'string' ? look.glyph : '',
+        color: look.color,
+      });
+    }
+  }
+
+  /** The letter of a tile that no tileset entry covers, in its BN color. */
+  drawLetter(id, glyph, dst) {
+    const look = this.looks.get(id);
+    const color = look?.color ?? 7;
+    this.drawSymbol(glyph || look?.glyph || '?', dst, xtermColor(color) ?? PALETTE.white,
+      ASCII_COLORS[color % 8], color >= 8);
   }
 
   /**
@@ -1460,7 +1509,7 @@ export class MapRenderer {
       return false;
     }
     const id = this.idName(scene, sprite.id);
-    const links = this.atlas.connected(id) ? (sprite.links ?? 0) : 0;
+    const links = sprite.links ?? 0;
     return this.drawWithAliases(id, dst, this.tileVariant(pos), links, aliasTable);
   }
 
@@ -1539,6 +1588,41 @@ export class MapRenderer {
   }
 
   /**
+   * Covers unknown squares with the tileset's `lighting_hidden`, as
+   * `cata_tiles::apply_vision_effects` does. Squares outside the map count too.
+   */
+  drawUnseen(cellMap, scene, view) {
+    if (this.atlas?.projection !== 'square') return;
+    const { rect } = view;
+    const [minX, minY] = view.local(rect.x, rect.y);
+    const [maxX, maxY] = view.local(rect.x + rect.w, rect.y + rect.h);
+    for (let y = minY; y <= maxY; y += 1) {
+      for (let x = minX; x <= maxX; x += 1) {
+        const inside = x >= 0 && y >= 0 && x < scene.width && y < scene.height;
+        if (inside && cellMap.has(packTileKey(x, y))) continue;
+        if (!this.atlas.draw(this.ctx, 'lighting_hidden', view.square({ x, y }))) return;
+      }
+    }
+  }
+
+  /**
+   * `color_pixel_grayscale`: BN draws a square at `lit_level::LOW`, and
+   * everything on it, without colors and at five eighths of the brightness.
+   */
+  shadeDim(layers) {
+    const ctx = this.ctx;
+    const dim = layers.filter(({ kind, data }) => kind === 'ground' && data?.dim);
+    if (!dim.length) return;
+    ctx.save();
+    for (const [mode, color] of [['saturation', '#808080'], ['multiply', '#9f9f9f']]) {
+      ctx.globalCompositeOperation = mode;
+      ctx.fillStyle = color;
+      for (const { dst } of dim) ctx.fillRect(dst.x, dst.y, dst.w, dst.h);
+    }
+    ctx.restore();
+  }
+
+  /**
    * @param {string} name
    * @param {number} links
    * @param {string} glyph
@@ -1550,8 +1634,7 @@ export class MapRenderer {
     if (!this.atlas || !name) {
       return false;
     }
-    const mask = this.atlas.connected(name) ? links : 0;
-    return this.drawWithAliases(name, dst, this.tileVariant(pos), mask, TERRAIN_LOOKS_LIKE);
+    return this.drawWithAliases(name, dst, this.tileVariant(pos), links, TERRAIN_LOOKS_LIKE);
   }
 
   /**
@@ -1600,6 +1683,7 @@ export class MapRenderer {
             this.drawSymbol(resolved.furniture.glyph, dst, PALETTE.muted);
           }
         }
+        if (resolved.vehicle) this.drawVehiclePart(resolved.vehicle, dst);
         this.fillGround(dst, PALETTE.memoryFog);
         return;
       }
@@ -1620,54 +1704,57 @@ export class MapRenderer {
     }
     if (!this.drawSpriteObj(scene, cell.terrain, dst, pos, TERRAIN_LOOKS_LIKE)) {
       this.fillGround(dst, PALETTE.fallbackGround);
-      this.drawSymbol(cell.terrain.glyph, dst, PALETTE.white);
+      this.drawLetter(terrainName, cell.terrain.glyph, dst);
     }
   }
 
   /**
+   * The names that draw one displayed part, for this frame or the map memory.
    * @param {any} scene
-   * @param {{ x: number, y: number }} pos
+   * @param {any} vehicle
+   */
+  vehicleLook(scene, vehicle) {
+    return {
+      tiles: [`vp_${this.idName(scene, vehicle.part)}`,
+        ...(vehicle.looks ?? []).map((id) => this.idName(scene, id))],
+      facing: vehicle.facing,
+      state: vehicle.open ? 'open' : vehicle.broken ? 'broken' : '',
+      seed: vehicle.seed ?? 0,
+      glyph: vehicle.glyph ?? '',
+      color: vehicle.color ?? 7,
+    };
+  }
+
+  /**
+   * BN cata_tiles::draw_vpart: the server names the one part that shows on
+   * the square. A tileset without its tile gets a similar one, then a letter.
+   * @param {ReturnType<MapRenderer['vehicleLook']>} look
+   * @param {{ x: number, y: number, w: number, h: number }} dst
+   */
+  drawVehiclePart(look, dst) {
+    const rotation = vehicleRotation(look.facing);
+    const usable = (idx) => idx !== null && !this.atlas.isUnknownSprite(idx);
+    for (const tile of this.atlas ? look.tiles : []) {
+      const art = this.atlas.resolveOriented(tile, look.seed, look.state, rotation);
+      if (!art) continue;
+      let drew = false;
+      for (const idx of [art.bg, art.fg]) {
+        if (usable(idx)) drew = this.atlas.drawSprite(this.ctx, idx, dst) || drew;
+      }
+      if (drew) return;
+    }
+    this.drawSymbol(look.glyph, dst, xtermColor(look.color) ?? PALETTE.white,
+      ASCII_COLORS[look.color % 8], look.color >= 8);
+  }
+
+  /**
+   * @param {any} scene
    * @param {any} vehicle
    * @param {{ x: number, y: number, w: number, h: number }} dst
    */
-  drawVehicle(scene, pos, vehicle, dst) {
-    const rotation = vehicleRotation(vehicle.facing);
-    const seed = this.tileVariant(pos);
-    let drew = false;
-    if (this.atlas && Array.isArray(vehicle.parts)) {
-      for (const part of vehicle.parts) {
-        const id = `vp_${this.idName(scene, part.id)}`;
-        const state = part.open ? 'open' : part.broken ? 'broken' : '';
-        if (typeof this.atlas.resolveOriented === 'function') {
-          const resolved = this.atlas.resolveOriented(id, seed, state, rotation);
-          if (!resolved) {
-            continue;
-          }
-          const isUnknown = (idx) =>
-            idx === null ||
-            (typeof this.atlas.isUnknownSprite === 'function' && this.atlas.isUnknownSprite(idx));
-          const bgUnknown = isUnknown(resolved.bg);
-          const fgUnknown = isUnknown(resolved.fg);
-          if (bgUnknown && fgUnknown) {
-            continue;
-          }
-          if (!bgUnknown) {
-            drew = this.atlas.drawSprite(this.ctx, resolved.bg, dst) || drew;
-          }
-          if (!fgUnknown) {
-            drew = this.atlas.drawSprite(this.ctx, resolved.fg, dst) || drew;
-          }
-        } else {
-          drew = this.atlas.drawOriented(this.ctx, id, dst, seed, state, rotation) || drew;
-        }
-      }
-    }
-    if (!drew) {
-      this.drawCenteredText(dst, 'V', PALETTE.aqua, 0.6);
-    }
-    if (vehicle.origin) {
-      this.drawBrackets(dst, PALETTE.aqua);
-    }
+  drawVehicle(scene, vehicle, dst) {
+    this.drawVehiclePart(this.vehicleLook(scene, vehicle), dst);
+    if (vehicle.laden) this.drawItemHighlight(dst);
   }
 
   /**
@@ -1697,57 +1784,22 @@ export class MapRenderer {
     if (!drawn) {
       this.drawCenteredText(dst, field.glyph, color, 0.65);
     }
-    this.ctx.fillStyle = color;
-    const level = Math.min(3, Math.max(0, field.level ?? 0));
-    const box = compactMarkerBox(dst);
-    if (box) {
-      const step = box.w >= 5 ? 2 : 1;
-      const columns = Math.ceil(box.w / step);
-      for (let i = 0; i < Math.min(level, columns * box.h); i += 1) {
-        this.ctx.fillRect(box.x + (i % columns) * step, box.y + Math.floor(i / columns), 1, 1);
-      }
-      return;
-    }
-    const pip = Math.max(2, Math.floor(dst.w / 14));
-    const step = pip + Math.max(1, Math.floor(pip / 2));
-    for (let i = 0; i < level; i += 1) {
-      this.ctx.fillRect(dst.x + 2 + i * step, dst.y + 2, pip, pip);
-    }
   }
 
-  drawItemMarker(dst, multiple) {
-    const ctx = this.ctx;
-    const box = compactMarkerBox(dst);
-    ctx.fillStyle = PALETTE.aqua;
-    if (box) {
-      if (multiple && box.w >= 6 && box.h >= 5) {
-        ctx.fillRect(box.x + box.w - 3, box.y + 1, 3, 1);
-        ctx.fillRect(box.x + box.w - 2, box.y, 1, 3);
-      } else {
-        const width = multiple ? Math.min(2, box.w) : 1;
-        if (multiple && box.w === 1) ctx.fillStyle = PALETTE.white;
-        ctx.fillRect(box.x + box.w - width, box.y + box.h - 1, width, 1);
-      }
-      return;
-    }
-    const barH = dst.w <= 24 ? 2 : 3;
-    const barW = multiple ? Math.max(6, Math.round(dst.w * 0.2)) : Math.max(3, Math.round(dst.w * 0.11));
-    ctx.fillRect(dst.x + dst.w - barW - 2, dst.y + dst.h - barH - 2, barW, barH);
-    if (multiple) {
-      const size = Math.max(6, Math.min(10, Math.round(dst.w * 0.22)));
-      const bx = dst.x + dst.w - size - 1;
-      const by = dst.y + 1;
-      const arm = Math.max(1, Math.floor(size / 4));
-      const pad = Math.max(1, Math.floor((size - arm) / 2));
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.85)';
-      ctx.fillRect(bx, by, size, size);
-      ctx.fillStyle = PALETTE.aqua;
-      ctx.fillRect(bx + pad, by + 1, arm, size - 2);
-      ctx.fillRect(bx + 1, by + pad, size - 2, arm);
+  /**
+   * BN cata_tiles::draw_item_highlight: a pile, or a vehicle part with cargo.
+   * A tileset without the tile gets BN's default, a blue veil.
+   * @param {{ x: number, y: number, w: number, h: number }} dst
+   */
+  drawItemHighlight(dst) {
+    if (!this.atlas || !this.atlas.draw(this.ctx, 'highlight_item', dst, 0, 0)) {
+      this.fillGround(dst, 'rgba(0, 0, 127, 0.5)');
     }
   }
 
   /**
+   * The trap, the field and the items of a square from the bottom to the top.
+   * A vehicle lies above them and above corpses, see buildRenderLayers.
    * @param {any} scene
    * @param {{ x: number, y: number }} pos
    * @param {any} contents
@@ -1755,31 +1807,23 @@ export class MapRenderer {
    */
   drawContents(scene, pos, contents, dst) {
     const seed = this.tileVariant(pos);
-    if (contents.vehicle) {
-      this.drawVehicle(scene, pos, contents.vehicle, dst);
-    }
-    if (contents.item !== undefined && contents.item !== null) {
-      const id = this.idName(scene, contents.item);
-      if (this.atlas?.name === 'ASCIITileset') {
-        this.drawSymbol('*', dst, PALETTE.aqua, 'CYAN', true);
-      } else if (!this.drawWithAliases(id, dst, seed, 0, ITEM_LOOKS_LIKE)) {
-        this.drawCenteredText(dst, '*', PALETTE.aqua, 0.65);
-      }
-      this.drawItemMarker(dst, contents.more_items);
-    }
     if (contents.trap) {
       const trap = contents.trap;
-      const color = trap.dangerous ? PALETTE.red : PALETTE.amber;
       const id = this.idName(scene, trap.id);
-      if (!this.atlas || !this.atlas.draw(this.ctx, id, dst, seed, 0)) {
-        this.drawCenteredText(dst, trap.glyph, color, 0.65);
-      }
-      if (trap.dangerous) {
-        this.drawBrackets(dst, PALETTE.red);
+      if (!this.drawWithAliases(id, dst, seed)) {
+        this.drawCenteredText(dst, trap.glyph, trap.dangerous ? PALETTE.red : PALETTE.amber, 0.65);
       }
     }
     if (contents.field) {
       this.drawField(scene, pos, contents.field, dst);
+    }
+    if (contents.item !== undefined && contents.item !== null && !contents.field?.covers) {
+      const id = this.idName(scene, contents.item);
+      if (this.atlas?.name === 'ASCIITileset' ||
+          !this.drawWithAliases(id, dst, seed, 0, ITEM_LOOKS_LIKE)) {
+        this.drawLetter(id, this.looks.get(id)?.glyph || '*', dst);
+      }
+      if (contents.more_items) this.drawItemHighlight(dst);
     }
   }
 
@@ -1904,11 +1948,21 @@ export class MapRenderer {
     ) {
       this.drawCenteredText(dst, '%', PALETTE.amber, 0.58);
     }
-    if (body.rises) {
-      this.ctx.fillStyle = PALETTE.amber;
-      const box = compactMarkerBox(dst);
-      if (box) this.ctx.fillRect(box.x, box.y + box.h - 1, Math.min(box.w, 2), 1);
-      else this.ctx.fillRect(dst.x + 2, dst.y + dst.h - 4, 8, 3);
+  }
+
+  /** BN draw_zombie_revival_indicators. Few tilesets have the mark. */
+  drawRevival(body, dst) {
+    if (body.rises) this.atlas?.draw(this.ctx, 'zombie_revival_indicator', dst, 0, 0);
+  }
+
+  /**
+   * BN marks a creature that sees the survivor with the color of its attitude.
+   * @param {{ watches?: string } | null} nearbyInfo
+   * @param {{ x: number, y: number, w: number, h: number }} dst
+   */
+  drawWatching(nearbyInfo, dst) {
+    if (nearbyInfo?.watches) {
+      this.atlas?.draw(this.ctx, `overlay_${nearbyInfo.watches}_sees_player`, dst, 0, 0);
     }
   }
 
@@ -1916,7 +1970,7 @@ export class MapRenderer {
    * @param {any} npc
    * @param {{ x: number, y: number, w: number, h: number }} dst
    */
-  drawNpc(npc, dst) {
+  drawNpc(npc, dst, nearbyInfo = null) {
     const color = npc.hostile ? PALETTE.red : PALETTE.green;
     if (this.atlas?.name === 'ASCIITileset') {
       this.drawSymbol('@', dst, color, npc.hostile ? 'RED' : 'GREEN', true);
@@ -1925,10 +1979,7 @@ export class MapRenderer {
     } else {
       this.drawUnderlayers('male', dst, npc.seed);
     }
-    if (npc.hostile) {
-      this.fillGround(dst, 'rgba(255, 0, 0, 0.2)');
-    }
-    this.drawBrackets(dst, color);
+    this.drawWatching(nearbyInfo, dst);
   }
 
   /**
@@ -1936,7 +1987,7 @@ export class MapRenderer {
    * @param {{ x: number, y: number }} pos
    * @param {any} monster
    * @param {{ x: number, y: number, w: number, h: number }} dst
-   * @param {{ attitude?: string, hp?: number, max_hp?: number } | null} [nearbyInfo=null]
+   * @param {{ attitude?: string, watches?: string } | null} [nearbyInfo=null]
    */
   drawMonster(scene, pos, monster, dst, nearbyInfo = null) {
     const id = this.idName(scene, monster.id);
@@ -1951,37 +2002,10 @@ export class MapRenderer {
       attitude === 'friendly' ? 'GREEN' : attitude === 'neutral' ? 'YELLOW' : 'RED';
     if (this.atlas?.name === 'ASCIITileset') {
       this.drawSymbol(monster.glyph || 'Z', dst, attColor, asciiAtt, true);
-    } else if (!this.atlas || !this.atlas.draw(this.ctx, id, dst, this.tileVariant(pos), 0)) {
+    } else if (!this.drawWithAliases(id, dst, this.tileVariant(pos))) {
       this.drawCenteredText(dst, monster.glyph || 'Z', attColor, 0.65);
     }
-    const box = compactMarkerBox(dst);
-    const area = box ?? dst;
-    const barW = box
-      ? Math.min(box.w, Math.max(2, Math.round(box.w * 0.58)))
-      : Math.max(8, Math.min(dst.w - 4, Math.round(dst.w * 0.58)));
-    const barH = box ? 1 : dst.w <= 24 ? 3 : 4;
-    const border = box ? 0 : 1;
-    const innerW = barW - 2 * border;
-    const barX = Math.round(area.x + (area.w - barW) / 2);
-    const barY = area.y + area.h - barH - border;
-    const hasHp =
-      nearbyInfo &&
-      Number.isFinite(nearbyInfo.hp) &&
-      Number.isFinite(nearbyInfo.max_hp) &&
-      nearbyInfo.max_hp > 0;
-    const ratio = hasHp ? Math.max(0, Math.min(1, nearbyInfo.hp / nearbyInfo.max_hp)) : 1;
-    const fillW = Math.max(1, Math.round(innerW * ratio));
-    const hpColor = hasHp
-      ? ratio > 0.6
-        ? PALETTE.green
-        : ratio > 0.3
-          ? PALETTE.amber
-          : PALETTE.red
-      : attColor;
-    this.ctx.fillStyle = 'rgba(0, 0, 0, 0.88)';
-    this.ctx.fillRect(barX, barY, barW, barH);
-    this.ctx.fillStyle = hpColor;
-    this.ctx.fillRect(barX + border, barY + border, fillW, barH - 2 * border);
+    this.drawWatching(nearbyInfo, dst);
     if (monster.burning) {
       this.drawFlame(pos, dst);
     }
@@ -2003,15 +2027,14 @@ export class MapRenderer {
         const col = idx === 1 ? 'YELLOW' : asciiColorForTerrain(name, sprite.glyph);
         this.drawSymbol(sprite.glyph, dst, asciiCssColor(col), col, idx === 1);
       } else if (!this.drawSpriteObj(scene, sprite, dst, pos, idx === 0 ? TERRAIN_LOOKS_LIKE : null)) {
-        this.drawSymbol(sprite.glyph, dst, PALETTE.white);
+        this.drawLetter(this.idName(scene, sprite.id), sprite.glyph, dst);
       }
     }
-    if (below.vehicle || below.item != null) {
+    if (below.item != null) {
       this.drawContents(
         scene,
         pos,
         {
-          vehicle: below.vehicle,
           item: below.item,
           more_items: Boolean(below.more_items),
         },
@@ -2021,6 +2044,10 @@ export class MapRenderer {
     if (below.body) {
       this.drawBody(scene, below.body, dst);
     }
+    if (below.vehicle) {
+      this.drawVehicle(scene, below.vehicle, dst);
+    }
+    if (below.body) this.drawRevival(below.body, dst);
     if (below.npc) {
       this.drawNpc(below.npc, dst);
     }
@@ -2104,6 +2131,7 @@ export class MapRenderer {
       }
       cellMap = this.cellCache.map;
     }
+    this.learnLooks(scene.looks);
     this.rememberShownCells(scene, snapshot.action);
     const zoneMem = this.zoneMemory(scene.zone ?? '', scene.floor ?? 0);
 
@@ -2133,14 +2161,14 @@ export class MapRenderer {
       belowMap,
     );
 
-    // Index visible nearby metadata (HP fraction & attitude) by tile coordinate.
+    // Index visible nearby metadata (attitude, who sees the survivor) by tile coordinate.
     /** @type {Map<number, any> | null} */
     let nearbyMap = null;
     const otherFloor = Boolean(scene.window?.look_dz);
     if (!otherFloor && Array.isArray(snapshot.nearby) && snapshot.nearby.length > 0) {
       nearbyMap = new Map();
       for (const entry of snapshot.nearby) {
-        if (!entry || entry.kind !== 'monster' || !Number.isFinite(entry.dx) || !Number.isFinite(entry.dy)) {
+        if (!entry || !Number.isFinite(entry.dx) || !Number.isFinite(entry.dy)) {
           continue;
         }
         const key = packTileKey(scene.player.at.x + Math.trunc(entry.dx), scene.player.at.y + Math.trunc(entry.dy));
@@ -2149,6 +2177,10 @@ export class MapRenderer {
         }
       }
     }
+
+    const nearbyAt = (at) => nearbyMap?.get(packTileKey(at.x, at.y)) ?? null;
+
+    this.drawUnseen(cellMap, scene, view);
 
     for (const item of layers) {
       const { pos, dst, kind, data } = item;
@@ -2174,7 +2206,7 @@ export class MapRenderer {
             if (this.atlas?.name === 'ASCIITileset') {
               this.drawSymbol(data.furniture.glyph, dst, PALETTE.amber, 'YELLOW', true);
             } else if (!this.drawSpriteObj(scene, data.furniture, dst, pos)) {
-              this.drawSymbol(data.furniture.glyph, dst, PALETTE.white);
+              this.drawLetter(this.idName(scene, data.furniture.id), data.furniture.glyph, dst);
             }
           }
           if (data.contents) {
@@ -2184,25 +2216,34 @@ export class MapRenderer {
         case 'body':
           this.drawBody(scene, data, dst);
           break;
+        case 'vehicle':
+          this.drawVehicle(scene, data, dst);
+          break;
         case 'npc':
-          this.drawNpc(data, dst);
+          this.drawNpc(data, dst, nearbyAt(pos));
           break;
-        case 'monster': {
-          const key = packTileKey(pos.x, pos.y);
-          this.drawMonster(scene, pos, data, dst, key !== null && nearbyMap ? (nearbyMap.get(key) ?? null) : null);
+        case 'monster':
+          this.drawMonster(scene, pos, data, dst, nearbyAt(pos));
           break;
-        }
+        case 'revival':
+          this.drawRevival(data, dst);
+          break;
         case 'player':
           this.drawAvatar(scene, data, dst);
           break;
       }
     }
 
+    this.shadeDim(layers);
+
     // BN's mouse cursor moves independently of the center of the view.
     const cursor = nearby ?? opts.lookPointer ?? scene.focus;
     const hasDistinctFocus = Boolean(cursor &&
       (otherFloor || cursor.x !== scene.player.at.x || cursor.y !== scene.player.at.y));
-    if (!otherFloor) this.drawBrackets(playerDst, hasDistinctFocus ? PALETTE.muted : PALETTE.amber);
+    // A sprite needs no frame, as in BN. Letters do.
+    if (!otherFloor && (!this.atlas || hasDistinctFocus)) {
+      this.drawBrackets(playerDst, hasDistinctFocus ? PALETTE.muted : PALETTE.amber);
+    }
 
     // Draw a trail to the selected nearby object or the aimed square.
     if (hasDistinctFocus && (nearby || snapshot.mode === 'aim' || snapshot.aim)) {

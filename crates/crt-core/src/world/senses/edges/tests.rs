@@ -419,3 +419,38 @@ fn an_unbroken_ray_and_enough_light_are_required_across_a_border() -> Result<()>
     assert!(!Window::new(&w, &pass, None).visible([61, 60], ground));
     Ok(())
 }
+
+/// The colors must not change at an invisible map border. Compare the squares
+/// past the edge with the light that the same lamp gives at their distance,
+/// then turn the lamp off: the nearest squares stay visible, without colors.
+#[test]
+fn low_light_hides_colors_across_a_border() -> Result<()> {
+    let west = Point { x: 119, y: 60 };
+    for lamp in [Some(Point { x: 117, y: 60 }), None] {
+        let (mut world, next, maps) = rooms(west, lamp)?;
+        let power = lamp.map_or(0, |at| world.map.at(at).unwrap().terrain.light_emitted);
+        world.enable_senses(Calendar::new(15, 0, 91)?)?;
+        let entry = Point { x: 0, y: 60 };
+        world.enter_zone_at("east", Some(World::new(next, entry)?), entry)?;
+        let home = world.initial_zone_id().to_string();
+        world.enter_zone_at(&home, None, west)?;
+        let row: Vec<_> = world
+            .gaze()
+            .scenario_edges(maps)
+            .into_iter()
+            .filter_map(|square| match square {
+                EdgeSquare::Shown {
+                    at: [x, 60], dim, ..
+                } if x >= 120 => Some((x, dim)),
+                _ => None,
+            })
+            .collect();
+        assert!(row.len() >= 2, "{row:?}");
+        for &(x, dim) in &row {
+            let light = field::falloff(power, x as u16 - 117);
+            assert_eq!(dim, light <= 10, "x {x}, light {light}");
+        }
+        assert_eq!(row[0], (120, lamp.is_none()));
+    }
+    Ok(())
+}

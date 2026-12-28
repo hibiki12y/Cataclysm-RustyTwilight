@@ -450,6 +450,9 @@ impl Senses {
     }
 }
 
+/// BN shows colors above this light.
+const LIGHT_AMBIENT_LIT: u8 = 10;
+
 pub(super) struct Sight {
     passive: passive::Sources,
     pub(super) blinded: bool,
@@ -739,6 +742,30 @@ impl World<'_> {
                 self.fleet.as_ref().map(|f| &f.sight),
                 pass,
             )
+        })
+    }
+
+    /// Whether BN draws a visible square at `lit_level::LOW`. Light has to
+    /// exceed `LIGHT_AMBIENT_LIT` to show colors, and only the face of a wall
+    /// that the survivor sees can reflect it.
+    pub(in crate::world) fn dim_with(&self, pass: &SightPass, p: Point) -> bool {
+        let Some(s) = &self.senses else {
+            return false;
+        };
+        let lit = |q| self.light_at_with(pass, q) > LIGHT_AMBIENT_LIT;
+        let open = |q| s.lights[index(&self.map, q) as usize].transparent;
+        if self.map.at(p).is_none() {
+            return false;
+        }
+        if open(p) {
+            return !lit(p);
+        }
+        let dx = i32::from(pass.player.x) - i32::from(p.x);
+        let dy = i32::from(pass.player.y) - i32::from(p.y);
+        !square(&self.map, p, 1).any(|q| {
+            let facing =
+                (i32::from(q.x) - i32::from(p.x)) * dx + (i32::from(q.y) - i32::from(p.y)) * dy;
+            facing >= 0 && open(q) && lit(q)
         })
     }
 

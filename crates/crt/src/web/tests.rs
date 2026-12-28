@@ -1535,9 +1535,11 @@ fn scenario_full_window_compacts_memories_and_keeps_the_delta_baseline() {
                             tone: Tone::Danger,
                             level: 2,
                             links: 15,
+                            covers: false,
                         }),
                         ..Contents::default()
                     }),
+                    dim: true,
                 }
             } else {
                 Cell::Memory { at, glyph: '#' }
@@ -1610,6 +1612,12 @@ fn scene_delta_encoder_matches_full_snapshot_and_handles_reordering_and_transiti
 
     let mut client = TestSceneState::new();
     client.apply(&full_json["scene"]);
+    // Stand-ins for missing tiles come with the ids that need them, once.
+    let floor = full_json["scene"]["looks"].as_object().unwrap();
+    assert!(!floor.is_empty());
+    assert!(floor
+        .keys()
+        .all(|id| base.scene.ids.iter().any(|name| name == id)));
 
     // 2. Identical next turn produces a minimal delta with 0 cells.
     let mut same = base.clone();
@@ -1621,6 +1629,7 @@ fn scene_delta_encoder_matches_full_snapshot_and_handles_reordering_and_transiti
     assert!(same_val["scene"]["cells"].as_array().unwrap().is_empty());
     assert!(same_val["scene"].get("ids").is_none());
     assert!(same_val["scene"].get("ids_append").is_none());
+    assert!(same_val["scene"].get("looks").is_none());
     assert!(
         same_wire.len() * 4 < full_wire.len(),
         "expected >=4x smaller delta on unchanged turn: delta={} full={}",
@@ -3161,8 +3170,8 @@ fn snapshot_exposes_additive_bn_hud_fields_and_respects_privacy() {
 
     let en_needs = en.hud.needs_status.as_ref().expect("needs_status present");
     let ko_needs = ko.hud.needs_status.as_ref().expect("needs_status present");
-    assert!(!en_needs.hunger_label.is_empty());
-    assert_ne!(en_needs.hunger_label, ko_needs.hunger_label);
+    assert!(!en_needs.hunger.text.is_empty());
+    assert_ne!(en_needs.hunger.text, ko_needs.hunger.text);
 
     let env = en.hud.env.as_ref().expect("env present");
     assert_eq!(env.has_watch, en.hud.clock.is_some());

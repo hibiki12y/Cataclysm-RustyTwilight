@@ -437,22 +437,24 @@ pub(crate) struct WieldedInfo {
     pub condition_max: Option<u32>,
 }
 
+/// One word of BN's needs panel. An empty text means that BN prints nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct NeedLabel {
+    pub text: &'static str,
+    pub color: &'static str,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct NeedsStatus {
-    pub hunger_label: String,
-    pub hunger_tone: Tone,
-    pub thirst_label: String,
-    pub thirst_tone: Tone,
-    pub fatigue_label: String,
-    pub fatigue_tone: Tone,
+    pub hunger: NeedLabel,
+    pub thirst: NeedLabel,
+    pub fatigue: NeedLabel,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ill_label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drunk_label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub body_temp_label: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub body_temp_tone: Option<Tone>,
+    pub heat: Option<NeedLabel>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wetness: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -610,6 +612,15 @@ pub(crate) struct NearbyEntity {
     pub max_hp: Option<u16>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub burning: bool,
+    /// Color of the name in BN's compass: how dangerous the kind is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub danger: Option<&'static str>,
+    /// It sees the survivor: BN's mark for `hostile`, `neutral` or `friendly`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watches: Option<&'static str>,
+    /// This resident follows the survivor.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub follower: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -1066,43 +1077,105 @@ fn build_wielded(game: &Session, view: &View) -> Option<WieldedInfo> {
     })
 }
 
+/// A healthy survivor's body holds food for a week.
+const RESERVE_DAYS: f32 = 7.;
+
+/// Character::get_hunger_description compares days of food left with the
+/// days that a full reserve lasts.
+fn hunger_status(n: &crt_core::Needs, language: Language) -> NeedLabel {
+    let daily = n.healthy_kcal as f32 / RESERVE_DAYS;
+    let left = if daily > 0. {
+        (n.stored_kcal as f32 + n.stomach_kcal as f32) / daily
+    } else {
+        RESERVE_DAYS
+    };
+    let missing = RESERVE_DAYS - left;
+    let (ko, en, color) = if missing <= 0. {
+        ("과식", "Engorged", "pink")
+    } else if missing < 0.5 {
+        ("배부름", "Sated", "green")
+    } else if missing < 1. {
+        ("배고픔", "Hungry", "yellow")
+    } else if left * 2. > RESERVE_DAYS {
+        ("매우 배고픔", "Very Hungry", "yellow")
+    } else if left > 1. {
+        ("굶주림", "Famished", "light_red")
+    } else {
+        ("아사 직전", "Starving", "red")
+    };
+    NeedLabel {
+        text: language.text(ko, en),
+        color,
+    }
+}
+
+/// Character::get_thirst_description.
+fn thirst_status(thirst: i32, language: Language) -> NeedLabel {
+    let (ko, en, color) = match thirst {
+        601.. => ("심한 탈수", "Parched", "light_red"),
+        481..=600 => ("탈수", "Dehydrated", "light_red"),
+        241..=480 => ("매우 목마름", "Very Thirsty", "yellow"),
+        121..=240 => ("목마름", "Thirsty", "yellow"),
+        61..=120 => ("", "", "white"),
+        1..=60 => ("수분 충분", "Hydrated", "green"),
+        _ => ("수분 가득", "Turgid", "green"),
+    };
+    NeedLabel {
+        text: language.text(ko, en),
+        color,
+    }
+}
+
+/// Character::get_fatigue_description.
+fn fatigue_status(fatigue: i32, language: Language) -> NeedLabel {
+    let (ko, en, color) = match fatigue {
+        576.. => ("탈진", "Exhausted", "red"),
+        384..=575 => ("녹초", "Dead Tired", "light_red"),
+        192..=383 => ("피곤", "Tired", "yellow"),
+        _ => ("", "", "white"),
+    };
+    NeedLabel {
+        text: language.text(ko, en),
+        color,
+    }
+}
+
+/// temp_stat in src/panels.cpp names the body part that is furthest from a
+/// comfortable temperature.
+fn heat_status(exp: &crt_core::Exposure, language: Language) -> NeedLabel {
+    let (hot, cold) = match &exp.parts {
+        Some(parts) => (
+            parts.iter().map(|p| p.hot()).max().unwrap_or_default(),
+            parts.iter().map(|p| p.cold()).max().unwrap_or_default(),
+        ),
+        None => match exp.body_temp_centi_c {
+            4300.. => (3, 0),
+            4000..=4299 => (1, 0),
+            3101..=3400 => (0, 1),
+            ..=3100 => (0, 3),
+            _ => (0, 0),
+        },
+    };
+    let (ko, en, color) = match (hot, cold) {
+        (3.., _) => ("타는 듯함!", "Scorching!", "red"),
+        (2, 0..=2) => ("매우 더움!", "Very hot!", "light_red"),
+        (1, 0..=1) => ("따뜻함", "Warm", "yellow"),
+        (0, 0) => ("쾌적", "Comfortable", "green"),
+        (_, 1) => ("쌀쌀함", "Chilly", "light_blue"),
+        (_, 2) => ("매우 추움!", "Very cold!", "cyan"),
+        _ => ("얼어붙음!", "Freezing!", "blue"),
+    };
+    NeedLabel {
+        text: language.text(ko, en),
+        color,
+    }
+}
+
 fn build_needs_status(world: &crt_core::World<'_>, language: Language) -> Option<NeedsStatus> {
     let n = world.needs()?;
-    let (hunger_label, hunger_tone) = if n.bloated_seconds > 0 {
-        (language.text("포만", "Full"), Tone::Good)
-    } else if n.healthy_kcal > 0 && i64::from(n.stored_kcal) * 2 < i64::from(n.healthy_kcal) {
-        (language.text("기아", "Starving"), Tone::Danger)
-    } else if n.healthy_kcal > 0 && i64::from(n.stored_kcal) * 10 < i64::from(n.healthy_kcal) * 7 {
-        (language.text("허기", "Hungry"), Tone::Warn)
-    } else if n.healthy_kcal > 0 && i64::from(n.stored_kcal) * 10 < i64::from(n.healthy_kcal) * 9 {
-        (language.text("출출함", "Peckish"), Tone::Plain)
-    } else {
-        (language.text("보통", "Satisfied"), Tone::Good)
-    };
-    let (thirst_label, thirst_tone) = if n.thirst >= 520 {
-        (language.text("심한 탈수", "Parched"), Tone::Danger)
-    } else if n.thirst > 240 {
-        (language.text("탈수", "Dehydrated"), Tone::Danger)
-    } else if n.thirst >= 200 {
-        (language.text("목마름", "Very thirsty"), Tone::Warn)
-    } else if n.thirst >= 40 {
-        (language.text("갈증", "Thirsty"), Tone::Warn)
-    } else if n.thirst >= 0 {
-        (language.text("적정", "Quenched"), Tone::Good)
-    } else {
-        (language.text("충분", "Slaked"), Tone::Good)
-    };
-    let (fatigue_label, fatigue_tone) = if n.fatigue >= 1000 {
-        (language.text("탈진", "Exhausted"), Tone::Danger)
-    } else if n.fatigue >= 575 {
-        (language.text("녹초", "Dead tired"), Tone::Danger)
-    } else if n.fatigue >= 383 {
-        (language.text("매우 피곤", "Very tired"), Tone::Warn)
-    } else if n.fatigue >= 191 {
-        (language.text("피곤", "Tired"), Tone::Warn)
-    } else {
-        (language.text("양호", "Rested"), Tone::Good)
-    };
+    let hunger = hunger_status(n, language);
+    let thirst = thirst_status(n.thirst, language);
+    let fatigue = fatigue_status(n.fatigue, language);
     let ill_label = match (n.sickness_seconds > 0, n.parasites) {
         (true, true) => Some(language.text("식중독·기생충", "Sick + parasites")),
         (true, false) => Some(language.text("식중독", "Food poisoning")),
@@ -1123,50 +1196,9 @@ fn build_needs_status(world: &crt_core::World<'_>, language: Language) -> Option
         .native_modifiers()
         .find(|m| m.id == "drunk" && m.intensity > 0)
         .map(|m| super::effects::name(language, m.id, m.intensity).to_owned());
-    let (body_temp_label, body_temp_tone, wetness, wetness_label) = match world.exposure() {
+    let (heat, wetness, wetness_label) = match world.exposure() {
         Some(exp) => {
-            let (temp_lbl, temp_tone) = if let Some(parts) = &exp.parts {
-                let risk = parts
-                    .iter()
-                    .copied()
-                    .max_by_key(|p| (p.frostbite_timer, p.recovering))
-                    .expect("body parts");
-                let coldest = parts
-                    .iter()
-                    .copied()
-                    .min_by_key(|p| p.centi_c)
-                    .expect("parts");
-                let hottest = parts
-                    .iter()
-                    .copied()
-                    .max_by_key(|p| p.centi_c)
-                    .expect("parts");
-                if risk.frostbite_timer > 0 || risk.recovering {
-                    thermal_status(risk, language)
-                        .map(|t| (t.label, t.tone))
-                        .unwrap_or_else(|| (language.text("정상", "Normal").to_owned(), Tone::Good))
-                } else if hottest.hot() > coldest.cold() {
-                    thermal_status(hottest, language)
-                        .map(|t| (t.label, t.tone))
-                        .unwrap_or_else(|| (language.text("정상", "Normal").to_owned(), Tone::Good))
-                } else if coldest.cold() > 0 {
-                    thermal_status(coldest, language)
-                        .map(|t| (t.label, t.tone))
-                        .unwrap_or_else(|| (language.text("정상", "Normal").to_owned(), Tone::Good))
-                } else {
-                    (language.text("쾌적", "Comfortable").to_owned(), Tone::Good)
-                }
-            } else if exp.body_temp_centi_c <= 3100 {
-                (language.text("저체온", "Freezing").to_owned(), Tone::Danger)
-            } else if exp.body_temp_centi_c <= 3400 {
-                (language.text("추움", "Chilly").to_owned(), Tone::Warn)
-            } else if exp.body_temp_centi_c >= 4300 {
-                (language.text("과열", "Scorching").to_owned(), Tone::Danger)
-            } else if exp.body_temp_centi_c >= 4000 {
-                (language.text("더움", "Hot").to_owned(), Tone::Warn)
-            } else {
-                (language.text("쾌적", "Comfortable").to_owned(), Tone::Good)
-            };
+            let heat = heat_status(exp, language);
             let wet_lbl = match exp.wetness {
                 0 => language.text("보송", "Dry"),
                 1..=24 => language.text("축축", "Damp"),
@@ -1175,25 +1207,20 @@ fn build_needs_status(world: &crt_core::World<'_>, language: Language) -> Option
                 _ => language.text("물기 가득", "Drenched"),
             };
             (
-                Some(temp_lbl),
-                Some(temp_tone),
+                Some(heat),
                 (exp.wetness > 0).then_some(exp.wetness),
                 Some(wet_lbl.to_owned()),
             )
         }
-        None => (None, None, None, None),
+        None => (None, None, None),
     };
     Some(NeedsStatus {
-        hunger_label: hunger_label.to_owned(),
-        hunger_tone,
-        thirst_label: thirst_label.to_owned(),
-        thirst_tone,
-        fatigue_label: fatigue_label.to_owned(),
-        fatigue_tone,
+        hunger,
+        thirst,
+        fatigue,
         ill_label,
         drunk_label,
-        body_temp_label,
-        body_temp_tone,
+        heat,
         wetness,
         wetness_label,
     })
@@ -1215,20 +1242,20 @@ fn moon_label(language: Language, phase: u8) -> &'static str {
 
 fn weather_label(language: Language, id: &str) -> &str {
     match id {
-        "clear" => language.text("맑음", "Clear"),
+        "clear" => language.text("맑음", "Fair"),
         "sunny" => language.text("쾌청", "Sunny"),
         "cloudy" => language.text("흐림", "Cloudy"),
-        "light_drizzle" => language.text("이슬비", "Light drizzle"),
+        "light_drizzle" => language.text("이슬비", "Light Drizzle"),
         "drizzle" => language.text("가랑비", "Drizzle"),
         "rain" => language.text("비", "Rain"),
-        "heavy_rain" => language.text("폭우", "Heavy rain"),
-        "thunder" => language.text("천둥", "Thunder"),
-        "lightning" => language.text("뇌우", "Lightning"),
-        "acid_drizzle" => language.text("약한 산성비", "Acid drizzle"),
-        "acid_rain" => language.text("산성비", "Acid rain"),
-        "light_flurries" => language.text("약한 눈발", "Light flurries"),
+        "heavy_rain" => language.text("폭우", "Heavy Rain"),
+        "thunder" => language.text("천둥", "Thunder Storm"),
+        "lightning" => language.text("뇌우", "Lightning Storm"),
+        "acid_drizzle" => language.text("약한 산성비", "Acidic Drizzle"),
+        "acid_rain" => language.text("산성비", "Acid Rain"),
+        "light_flurries" => language.text("약한 눈발", "Light Snowfall"),
         "flurries" => language.text("눈발", "Flurries"),
-        "snowing" => language.text("눈", "Snow"),
+        "snowing" => language.text("눈", "Snowing"),
         "snowstorm" => language.text("눈보라", "Snowstorm"),
         _ => id,
     }
@@ -1437,8 +1464,12 @@ fn build_overmap_mini(
                 tiles.push(OvermapTile {
                     x,
                     y,
-                    glyph: marker
-                        .unwrap_or_else(|| tile.map_or(if here { '@' } else { '#' }, |t| t.glyph)),
+                    glyph: marker.unwrap_or_else(|| {
+                        let standing = here.then(|| atlas.standing_symbol()).flatten();
+                        standing.unwrap_or_else(|| {
+                            tile.map_or(if here { '@' } else { '#' }, |t| t.glyph)
+                        })
+                    }),
                     tone,
                     fg: if target {
                         Some(1)
@@ -1694,6 +1725,26 @@ fn build_overmap_mini(
     })
 }
 
+/// The middle of BN's `overlay_<attitude>_sees_player`.
+fn watching_mark(rank: crt_core::Rank) -> &'static str {
+    match rank {
+        crt_core::Rank::Hostile => "hostile",
+        crt_core::Rank::Neutral => "neutral",
+        crt_core::Rank::Friendly => "friendly",
+    }
+}
+
+/// game::mon_info colors a name by the difficulty of the kind.
+fn danger_color(kind: &crt_core::MonsterDefinition) -> &'static str {
+    match kind.difficulty {
+        30.. => "red",
+        16..=29 => "light_red",
+        8..=15 => "white",
+        _ if kind.aggression > 0 => "light_gray",
+        _ => "dark_gray",
+    }
+}
+
 fn build_nearby(seen: &Seen, view: &View, edges: &[EdgeCreature]) -> Vec<NearbyEntity> {
     let mission = seen.mission();
     let world = seen.world();
@@ -1735,6 +1786,12 @@ fn build_nearby(seen: &Seen, view: &View, edges: &[EdgeCreature]) -> Vec<NearbyE
             hp: Some(monster.hp),
             max_hp,
             burning: on_fire(world, monster),
+            danger: monster
+                .definition
+                .or_else(|| world.monster_definition(monster.kind))
+                .map(danger_color),
+            watches: None,
+            follower: false,
         }
     };
     let resident_entry = |npc: &crt_core::community::Npc, (dx, dy, dist)| {
@@ -1755,21 +1812,29 @@ fn build_nearby(seen: &Seen, view: &View, edges: &[EdgeCreature]) -> Vec<NearbyE
             hp: Some(npc.hp),
             max_hp: Some(npc.max_hp().max(npc.hp)),
             burning: false,
+            danger: None,
+            watches: None,
+            follower: !npc.hostile && npc.duty == crt_core::community::Duty::Follow,
         }
     };
     let mut list = Vec::new();
     for monster in world.monsters() {
         if monster.hp > 0 && seen.gaze().sees_creature(monster) {
-            list.push(monster_entry(
-                monster,
-                monster.attitude(here),
-                local(monster.position),
-            ));
+            let entry = monster_entry(monster, monster.attitude(here), local(monster.position));
+            list.push(NearbyEntity {
+                watches: world
+                    .watching_monster(seen.gaze(), monster)
+                    .map(watching_mark),
+                ..entry
+            });
         }
     }
     for npc in world.npcs() {
         if npc.zone == zone && npc.alive() && seen.gaze().sees(npc.position) {
-            list.push(resident_entry(npc, local(npc.position)));
+            list.push(NearbyEntity {
+                watches: world.watching_resident(npc).map(watching_mark),
+                ..resident_entry(npc, local(npc.position))
+            });
         }
     }
     for edge in edges {

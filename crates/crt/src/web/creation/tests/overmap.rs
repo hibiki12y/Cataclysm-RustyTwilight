@@ -477,13 +477,16 @@ fn scenario_overmap_vertical_waypoint_occupies_the_private_center_only() {
     let before = frame(&game).overmap_mini.unwrap();
     let original = before.tiles.iter().find(|t| t.here).unwrap();
     let mut watch = SceneEncoder::new();
-    for (keys, glyph) in [("mc", '@'), ("c<c", '^'), ("c>>c", 'v'), ("m", 'v')] {
+    // Without a waypoint the center shows its own terrain, as in BN.
+    let terrain = original.glyph;
+    assert!(!['@', '^', 'v'].contains(&terrain));
+    for (keys, glyph) in [("mc", terrain), ("c<c", '^'), ("c>>c", 'v'), ("m", 'v')] {
         table.type_keys(keys, &mut game);
         let snap = frame(&game);
         let mini = snap.overmap_mini.as_ref().unwrap();
         let center = mini.tiles.iter().find(|t| t.here).unwrap();
         assert_eq!((center.x, center.y, center.glyph), (4, 4, glyph));
-        assert_eq!(center.target, glyph != '@');
+        assert_eq!(center.target, glyph != terrain);
         assert_eq!(center.label, original.label);
         let public = serde_json::to_value(watch.encode_for_role(&snap, true)).unwrap();
         assert_eq!(public["overmap_mini"], json!(before));

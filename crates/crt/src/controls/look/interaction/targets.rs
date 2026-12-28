@@ -19,7 +19,10 @@ pub(super) fn edge_direction(here: Point, at: [i16; 2]) -> Option<Direction> {
 
 impl<'a> Session<'a> {
     fn edge_target(&self, edge: EdgeSquare<'a>, pickup: bool) -> Option<[i16; 2]> {
-        let EdgeSquare::Shown { at, cell, objects } = edge else {
+        let EdgeSquare::Shown {
+            at, cell, objects, ..
+        } = edge
+        else {
             return None;
         };
         let world = &self.mission.world;

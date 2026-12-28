@@ -36,7 +36,7 @@ mod creature_size;
 pub use creature_size::CreatureSize;
 pub(crate) mod cutting;
 mod descriptions;
-pub use descriptions::{Described, Named};
+pub use descriptions::{Described, Named, TileLook};
 mod dreams;
 pub use dreams::Dream;
 mod earth;

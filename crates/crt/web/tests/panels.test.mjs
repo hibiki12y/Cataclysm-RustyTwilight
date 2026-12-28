@@ -79,16 +79,19 @@ test('a role change clears the exact world seed but keeps the survivor visible',
 
 test('the scenario compass uses the same directional sectors as nearby creatures', (t) => {
   const { element } = withDocument(t);
-  const arrows = (kind) => {
+  const headings = kind => {
     const bnCompass = element();
     const nearby = [[-8, 3], [-8, 4], [1, -6], [4, -6], [7, 1], [0, 0]]
-      .map(([dx, dy]) => ({ dx, dy, glyph: 'Z', name: 'zombie', dist: Math.round(Math.hypot(dx, dy)) }));
-    const snapshot = { hud: {}, overmap_mini: { kind }, nearby };
-    renderSidebar({ bnCompass }, { snapshot, prefs: { language: 'en' } });
-    return bnCompass.children.map(row => row.children[0].textContent);
+      .map(([dx, dy], i) => ({ dx, dy, glyph: 'abcdef'[i], name: `zombie ${i}` }));
+    renderSidebar({ bnCompass }, { snapshot: { hud: {}, overmap_mini: { kind }, nearby }, prefs: { language: 'en' } });
+    const [rose, names] = bnCompass.children;
+    assert.equal(names.children.length, 6);
+    return rose.children.map(cell => cell.children.map(node => node.textContent).join(''));
   };
-  assert.deepEqual(arrows('scenario'), ['←', '↙', '↑', '↗', '→', '·']);
-  assert.deepEqual(arrows('campaign'), ['↙', '↙', '↗', '↗', '↘', '·']);
+  // game::mon_info uses the same sectors in every kind of game.
+  for (const kind of ['scenario', 'campaign']) {
+    assert.deepEqual(headings(kind), ['North:c', 'NE:d', 'East:e', 'SE:', 'South:', 'SW:b', 'West:a', 'NW:']);
+  }
 });
 
 test('the overmap only suggests exit travel to players on the surface after closing the map', (t) => {
@@ -157,7 +160,7 @@ test('the minimap uses terrain colors without hiding the player, objectives or f
   assert.equal(player.className, 'om-cell om-here');
   assert.equal(target.className, 'om-cell om-target');
   assert.equal(unseen.className, 'om-cell om-unmapped');
-  assert.equal(unseen.textContent, '#');
+  assert.equal(unseen.textContent, ' ');
   assert.doesNotMatch(invalid.className, /xt-|om-target/);
 });
 

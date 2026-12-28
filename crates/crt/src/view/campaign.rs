@@ -109,6 +109,15 @@ impl<'g, 'a> ScenarioAtlas<'g, 'a> {
         self.tile_at(lang, self.here, dx, dy)
     }
 
+    /// The sidebar highlights the terrain symbol where the survivor stands
+    /// instead of replacing it with an at sign.
+    pub(super) fn standing_symbol(&self) -> Option<char> {
+        let world = &self.game.world;
+        let id = world.scenario_terrain(self.here)?;
+        let (_, glyph, _) = world.map().catalog().overmap_display(id)?;
+        (glyph.width() == Some(1) && !super::screen::unprintable(glyph)).then_some(glyph)
+    }
+
     /// Search can reject a terrain type before consulting the survivor's
     /// memory. A matching tile must still pass the chart's visibility check.
     fn known_terrain(
@@ -205,7 +214,7 @@ impl<'a> AtlasTile<'a> {
 
 /// BN's normal, inverted and highlighted color names use the first 16
 /// entries of the browser's xterm palette. A highlight has a blue backdrop.
-fn map_colors(name: &str) -> (u8, Option<u8>) {
+pub(super) fn map_colors(name: &str) -> (u8, Option<u8>) {
     fn index(name: &str) -> Option<u8> {
         Some(match name {
             "black" => 0,
@@ -1444,7 +1453,10 @@ mod atlas_tests {
                 );
             }
             let tile = &mini.tiles[40];
-            assert!(tile.here && tile.glyph == '@');
+            // BN highlights the terrain where the survivor stands.
+            let id = game.mission.world.scenario_terrain([x, y, 0]).unwrap();
+            let (_, glyph, _) = data.overmap_display(id).unwrap();
+            assert!(tile.here && tile.glyph == glyph && glyph != '@');
             assert_eq!(tile.label.as_deref(), Some(place.label.as_str()));
         }
         game.key('m').unwrap();

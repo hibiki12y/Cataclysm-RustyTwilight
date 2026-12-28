@@ -641,7 +641,9 @@ async function checkShelterInteractions(page, messages) {
     await page.locator('#cursor-banner').waitFor();
   };
   const toggle = async enabled => {
-    await page.keyboard.press('}');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('o');
+    await page.locator('#menu-modal').getByRole('button', { name: 'Interface' }).click();
     const setting = page.locator('#menu-auto-select-target');
     assert.equal(await setting.getAttribute('aria-pressed'), String(!enabled));
     await setting.click();

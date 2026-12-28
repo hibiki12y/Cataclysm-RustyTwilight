@@ -6,8 +6,8 @@
  * auto-walk Stride timer, SoundCursor dedup, and localStorage preferences.
  */
 
-import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cg6';
-import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cg6';
+import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cg7';
+import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cg7';
 import {
   buildActionMenuItems,
   buildPauseMenuItems,
@@ -28,7 +28,7 @@ import {
   renderSlotModal,
   renderUtilityBar,
   resetTravelDialog,
-} from './panels.js?v=cg6';
+} from './panels.js?v=cg7';
 import {
   accessEndedMessage,
   buildClientMessage,
@@ -36,6 +36,8 @@ import {
   canSendCommand,
   computeReconnectDelayMs,
   cycleSidebarStyle,
+  toggleSidebarPanel,
+  SIDEBAR_STYLES,
   detectStairUnderPlayer,
   edgeDirection,
   EDGE_SCROLL_RATES,
@@ -80,8 +82,9 @@ import {
   nextZoom,
   zoomPixels,
   zoomScale,
-} from './protocol.js?v=cg6';
-import { MapRenderer, reprojectPan } from './renderer.js?v=cg6';
+} from './protocol.js?v=cg7';
+import { MapRenderer, reprojectPan } from './renderer.js?v=cg7';
+import { drawPixelMinimap, moveSidebarCursor, SIDEBAR_PANELS } from './sidebar.js?v=cg7';
 
 const els = {
   appShell: document.getElementById('app'),
@@ -141,6 +144,10 @@ const els = {
   inspectCoords: document.getElementById('inspect-coords'),
   inspectText: document.getElementById('inspect-text'),
   bnCompass: document.getElementById('bn-compass'),
+  bnMana: document.getElementById('bn-mana'),
+  bnSound: document.getElementById('bn-sound'),
+  bnMap: /** @type {HTMLCanvasElement | null} */ (document.getElementById('bn-map')),
+  bnLogSection: document.getElementById('bn-log-section'),
   bnVehicle: document.getElementById('bn-vehicle'),
   logTitle: document.getElementById('log-title'),
   messageLog: document.getElementById('message-log'),
@@ -197,6 +204,7 @@ let actionMenuCategory = '';
 let menuOpen = false;
 /** @type {'pause' | 'options'} */
 let menuView = 'pause';
+let sidebarCursor = { column: 0, row: 0 };
 let menuIndex = 0;
 /** @type {'ui' | 'gfx' | 'audio'} */
 let optionsTab = 'ui';
@@ -697,6 +705,7 @@ function updateUI() {
   );
 
   renderSidebar(els, sidebarState(), sidebarHandlers);
+  if (els.bnMap?.clientHeight) drawPixelMinimap(els.bnMap, snapshot?.scene, renderer.atlas);
 
   // The server translates the entries. Switch the surrounding labels in
   // the same frame so a slow F2 reply never leaves a two-language sheet.
@@ -772,6 +781,7 @@ function updateUI() {
   const menuState = {
     open: menuOpen && !snapshot?.question && !snapshot?.lesson,
     menuView,
+    sidebarCursor,
     menuIndex,
     optionsTab,
     role,
@@ -795,6 +805,7 @@ function updateUI() {
     snapshot,
   };
   const menuHandlers = {
+    onTogglePanel: togglePanel,
     onResume: () => {
       menuOpen = false;
       menuView = 'pause';
@@ -1086,6 +1097,13 @@ function setSidebarStyle(next) {
   if (els.appShell) {
     els.appShell.dataset.sidebarStyle = prefs.sidebar_style;
   }
+  storePreferences();
+  updateUI();
+  scheduleRender();
+}
+
+function togglePanel(id) {
+  prefs.hidden_panels = toggleSidebarPanel(prefs, id);
   storePreferences();
   updateUI();
   scheduleRender();
@@ -2103,6 +2121,17 @@ function handleMenuKey(ev, key = ev.key) {
     closeTopLocalOverlay();
     return;
   }
+  if (menuView === 'sidebar') {
+    if (key === 'F1' || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+    ev.preventDefault();
+    const moved = moveSidebarCursor(sidebarCursor, key);
+    if (moved) sidebarCursor = moved;
+    else if (['q', 'Q', ' '].includes(key)) return void closeTopLocalOverlay();
+    else if (key === 'Tab' && sidebarCursor.column === 0) return togglePanel(SIDEBAR_PANELS[sidebarCursor.row][0]);
+    else if (key === 'Enter' && sidebarCursor.column === 1) return setSidebarStyle(SIDEBAR_STYLES[sidebarCursor.row]);
+    updateUI();
+    return;
+  }
   if (menuView === 'options') {
     const order = ['ui', 'gfx', 'audio'];
     if (key === 'Tab' || key === 'ArrowRight' || key === 'ArrowLeft') {
@@ -2318,10 +2347,9 @@ function dispatchLocalAction(action) {
       break;
     case 'sidebar_options':
       menuOpen = true;
-      menuView = 'options';
-      optionsTab = 'ui';
+      menuView = 'sidebar';
+      sidebarCursor = { column: 0, row: 0 };
       updateUI();
-      document.getElementById('menu-sidebar-style')?.focus();
       break;
     case 'toggle_minimap':
       showMinimap = !showMinimap;

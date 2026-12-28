@@ -62,6 +62,7 @@ COPY --chmod=a+rX \
     crates/crt/web/panels.js \
     crates/crt/web/protocol.js \
     crates/crt/web/renderer.js \
+    crates/crt/web/sidebar.js \
     crates/crt/web/create.html \
     crates/crt/web/create.js \
     crates/crt/web/creation.css \
@@ -73,6 +74,7 @@ COPY --chmod=a+rX \
     crates/crt/web/lobby.js \
     crates/crt/web/lobby-protocol.js \
     /opt/crt/crates/crt/web/
+COPY --chmod=a+rX crates/crt/web/fonts /opt/crt/crates/crt/web/fonts
 
 RUN mkdir -p /opt/crt/lang/mo /opt/crt/lang/po && chmod -R a+rX /opt/crt/lang
 

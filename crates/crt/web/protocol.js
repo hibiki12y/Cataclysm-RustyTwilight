@@ -5,7 +5,7 @@
  * Kept DOM-free so Node tests exercise the exact production logic.
  */
 
-import { DEFAULT_TILESET, TILESETS } from './atlas.js?v=cg6';
+import { DEFAULT_TILESET, TILESETS } from './atlas.js?v=cg7';
 
 export { DEFAULT_TILESET, TILESETS };
 
@@ -2158,6 +2158,7 @@ export class SoundCursor {
  *   soundpack: string | null,
  *   music: boolean,
  *   sidebar_style: 'labels' | 'compact' | 'classic' | 'narrow',
+ *   hidden_panels?: Record<string, string[]>,
  *   keymap: 'bn' | 'crt',
  *   show_utility_bar: boolean,
  *   bindings?: Record<string, string>,
@@ -2204,6 +2205,24 @@ export function resolveInitialLanguage(prefs, serverLang) {
     return srvLang;
   }
   return 'ko';
+}
+
+/** Panels that the player turned off, separately for each sidebar layout. */
+function cleanHiddenPanels(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const entries = SIDEBAR_STYLES.flatMap(style => {
+    const ids = Array.isArray(raw[style]) ? raw[style].filter(id => typeof id === 'string' && /^[a-z]{1,16}$/.test(id)) : [];
+    return ids.length ? [[style, [...new Set(ids)].slice(0, 32)]] : [];
+  });
+  return entries.length ? Object.fromEntries(entries) : null;
+}
+
+/** Turns one panel of the current layout on or off. */
+export function toggleSidebarPanel(prefs, id) {
+  const hidden = { ...prefs.hidden_panels };
+  const ids = hidden[prefs.sidebar_style] ?? [];
+  hidden[prefs.sidebar_style] = ids.includes(id) ? ids.filter(other => other !== id) : [...ids, id];
+  return cleanHiddenPanels(hidden) ?? undefined;
 }
 
 /**
@@ -2261,6 +2280,8 @@ export function sanitizePreferences(raw) {
   };
   const bindings = cleanBindings(raw.bindings);
   if (Object.keys(bindings).length) prefs.bindings = bindings;
+  const hidden = cleanHiddenPanels(raw.hidden_panels);
+  if (hidden) prefs.hidden_panels = hidden;
   return prefs;
 }
 

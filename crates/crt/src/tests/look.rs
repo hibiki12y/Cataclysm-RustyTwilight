@@ -877,17 +877,11 @@ fn seen_bounds_sight_to_max_range_and_keeps_vehicle_tiles_exact() {
                 let shown = cell["contents"]["vehicle"].is_object();
                 assert_eq!(shown, expected.is_some(), "vehicle mismatch at {p:?}");
                 if let Some(v) = expected {
-                    let parts = v
-                        .parts
-                        .iter()
-                        .filter(|part| v.position(part.offset) == Some(p))
-                        .count();
+                    let part = cell["contents"]["vehicle"]["part"].as_u64().unwrap();
                     assert_eq!(
-                        cell["contents"]["vehicle"]["parts"]
-                            .as_array()
-                            .map_or(0, Vec::len),
-                        parts,
-                        "part count mismatch at {p:?}"
+                        scene["ids"][part as usize],
+                        world.displayed_part(v, p, false).unwrap().part,
+                        "displayed part at {p:?}"
                     );
                 }
             } else {

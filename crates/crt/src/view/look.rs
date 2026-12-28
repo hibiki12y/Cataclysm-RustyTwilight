@@ -1837,6 +1837,7 @@ mod tests {
                 furniture: Some(data.furniture("f_table").unwrap()),
             },
             objects,
+            dim: false,
         };
         let mut ids = Vec::new();
         for language in [Language::En, Language::Ko] {
@@ -1901,6 +1902,7 @@ mod tests {
                 furniture,
             },
             objects,
+            dim: false,
         };
         for language in [Language::En, Language::Ko] {
             let look = Look {

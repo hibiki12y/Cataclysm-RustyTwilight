@@ -152,7 +152,12 @@ impl Scene {
                     at: position(at),
                     glyph,
                 },
-                EdgeSquare::Shown { at, cell, objects } => {
+                EdgeSquare::Shown {
+                    at,
+                    cell,
+                    objects,
+                    dim,
+                } => {
                     let at = position(at);
                     let world = seen.world();
                     if let Some(kind) = objects.monster {
@@ -174,7 +179,8 @@ impl Scene {
                         });
                     }
                     let vehicle = objects.vehicle.and_then(|(id, p)| {
-                        world.vehicle(id).map(|v| seen.vehicle_tile(v, p, &mut ids))
+                        let v = world.vehicle(id)?;
+                        seen.vehicle_tile(v, p, false, &mut ids)
                     });
                     let item = objects.item.map(|it| ids.id(world.item_id(it)));
                     let trap = objects.trap.map(|trap| Trap {
@@ -191,6 +197,7 @@ impl Scene {
                             tone: look.tone,
                             level,
                             links: 0,
+                            covers: look.covers,
                         }
                     });
                     let mut sprite = |obj: &crt_core::Definition| Sprite {
@@ -200,6 +207,7 @@ impl Scene {
                     };
                     Cell::Shown {
                         at,
+                        dim,
                         terrain: sprite(cell.terrain),
                         furniture: cell.furniture.map(sprite),
                         contents: Some(Contents {
@@ -214,6 +222,7 @@ impl Scene {
             };
             self.cells.push(cell);
         }
+        self.looks = seen.tile_styles(&ids.list);
         self.ids = ids.list;
         self.cells
             .sort_unstable_by_key(|cell| (cell.at().y, cell.at().x));
@@ -232,6 +241,7 @@ impl Scene {
                 terrain,
                 furniture,
                 contents,
+                ..
             } = cell
             {
                 let field = contents.as_ref().and_then(|c| c.field).map(|f| f.id);
@@ -244,6 +254,7 @@ impl Scene {
                 terrain,
                 furniture,
                 contents,
+                ..
             } = cell
             else {
                 continue;
@@ -326,16 +337,9 @@ impl View {
                     let name = self.language.monster_name_by_id(data, scene.id(body.id));
                     format!("{}  {name}", tr("시체", "Corpse"))
                 } else if let Some(vehicle) = &contents.vehicle {
-                    let label = tr("차량", "Vehicle");
-                    vehicle.parts.last().map_or_else(
-                        || label.to_owned(),
-                        |part| {
-                            let name = self
-                                .language
-                                .vehicle_part_name(&mission.world, scene.id(part.id));
-                            format!("{label}  {name}")
-                        },
-                    )
+                    let part = scene.id(vehicle.part);
+                    let name = self.language.vehicle_part_name(&mission.world, part);
+                    format!("{}  {name}", tr("차량", "Vehicle"))
                 } else if let Some(trap) = contents.trap.and_then(|t| data.trap(scene.id(t.id))) {
                     format!("{} / {ground}", self.language.trap_name(trap))
                 } else if let Some(item) = contents.item {

@@ -57,7 +57,11 @@ import {
   overmapTravel,
   overmapTravelCommand,
   overmapSelection,
-} from './protocol.js?v=cg6';
+} from './protocol.js?v=cg7';
+import {
+  barNode, bnColorClass, clockText, focusClass, hpBar, limbLabelClass, mendingBar, moodFace, nearbyOvermap,
+  painLabel, panelShown, renderCompass, renderSidebarOptions, reserveClass, roundUp, weatherClass,
+} from './sidebar.js?v=cg7';
 
 export const MAX_MODAL_DOM_ROWS = 512;
 export const MAX_LOG_DOM_ROWS = 200;
@@ -168,69 +172,6 @@ function toneFgClass(tone) {
 }
 
 /**
- * Builds an exact BN 5-char limb/stamina bar (`|||||` + white `.` trailing dots).
- * @param {number} value
- * @param {number} max
- * @param {number} [width=5]
- * @param {boolean} [fractured=false]
- */
-function renderBnBar(value, max, width = 5, fractured = false) {
-  const safeMax = Math.max(1, Number.isFinite(max) && max > 0 ? max : 1);
-  const safeVal = Math.max(0, Math.min(safeMax, Number.isFinite(value) ? value : 0));
-  const pct = Math.round((safeVal / safeMax) * 100);
-  const wrap = el('span', 'bn-bar');
-
-  if (fractured) {
-    const filled = Math.max(0, Math.min(width, Math.floor((safeVal / safeMax) * width)));
-    wrap.appendChild(el('span', 'bn-fg-dgray', '#'.repeat(filled) + '='.repeat(width - filled)));
-    return { node: wrap, pct };
-  }
-
-  if (safeVal === 0) {
-    wrap.appendChild(el('span', 'bn-fg-dgray', '-'.repeat(width)));
-    return { node: wrap, pct: 0 };
-  }
-
-  const filled = Math.max(1, Math.min(width, Math.round((safeVal / safeMax) * width)));
-  const fillChar = pct >= 60 ? '|' : pct >= 25 ? ':' : '.';
-  const cls =
-    pct >= 80
-      ? 'bn-fg-lgreen'
-      : pct >= 60
-        ? 'bn-fg-green'
-        : pct >= 35
-          ? 'bn-fg-yellow'
-          : 'bn-fg-red';
-  wrap.appendChild(el('span', cls, fillChar.repeat(filled)));
-  if (filled < width) {
-    wrap.appendChild(el('span', 'bn-fg-white', '.'.repeat(width - filled)));
-  }
-  return { node: wrap, pct };
-}
-
-/**
- * Formats stamina bar matching `src/output.cpp` cyan -> yellow -> red ramp.
- */
-function renderStaminaBar(value, max, width = 5) {
-  const safeMax = Math.max(1, Number.isFinite(max) && max > 0 ? max : 1);
-  const safeVal = Math.max(0, Math.min(safeMax, Number.isFinite(value) ? value : 0));
-  const pct = Math.round((safeVal / safeMax) * 100);
-  const filled = safeVal === 0 ? 0 : Math.max(1, Math.min(width, Math.round((safeVal / safeMax) * width)));
-  const cls =
-    pct >= 75
-      ? 'bn-fg-lcyan'
-      : pct >= 50
-        ? 'bn-fg-cyan'
-        : pct >= 30
-          ? 'bn-fg-yellow'
-          : 'bn-fg-red';
-  const wrap = el('span', 'bn-bar');
-  if (filled > 0) wrap.appendChild(el('span', cls, '|'.repeat(filled)));
-  if (filled < width) wrap.appendChild(el('span', 'bn-fg-white', '.'.repeat(width - filled)));
-  return { node: wrap, pct };
-}
-
-/**
  * @param {any} pace
  * @returns {{ code: string, speed: number, cls: string }}
  */
@@ -247,14 +188,6 @@ function paceMoveBadge(pace) {
     default:
       return { code: 'W', speed: spd, cls: 'bn-fg-gray' };
   }
-}
-
-function moraleSmiley(morale) {
-  if (morale >= 40) return { face: ':D', cls: 'bn-fg-lgreen' };
-  if (morale >= 10) return { face: ':)', cls: 'bn-fg-green' };
-  if (morale > -10) return { face: ':|', cls: 'bn-fg-gray' };
-  if (morale > -40) return { face: ':(', cls: 'bn-fg-yellow' };
-  return { face: 'D:', cls: 'bn-fg-red' };
 }
 
 function compassArrow(dx, dy, scenario) {
@@ -279,10 +212,10 @@ function shortLimbLabel(id, fallback, lang) {
     switch (id) {
       case 'head': return '머리';
       case 'torso': return '몸통';
-      case 'arm_l': return '왼팔';
-      case 'arm_r': return '오른팔';
-      case 'leg_l': return '왼다리';
-      case 'leg_r': return '오른다리';
+      case 'arm_l': return '좌팔';
+      case 'arm_r': return '우팔';
+      case 'leg_l': return '좌다리';
+      case 'leg_r': return '우다리';
       default: return fallback || id;
     }
   }
@@ -338,9 +271,9 @@ function formatCarryPair(carry) {
   const wCls = wCur > wMax ? 'bn-fg-red' : wCur > wMax * 0.75 ? 'bn-fg-yellow' : 'bn-fg-gray';
   const vCls = vCur > vMax * 0.85 ? 'bn-fg-red' : vCur > vMax * 0.65 ? 'bn-fg-yellow' : 'bn-fg-gray';
   return {
-    wText: `${wCur.toFixed(1)}/${wMax.toFixed(1)}`,
+    wText: `${roundUp(wCur, 1)}/${roundUp(wMax, 1)}`,
     wCls,
-    vText: `${vCur.toFixed(2)}/${vMax.toFixed(2)}`,
+    vText: `${roundUp(vCur, 2)}/${roundUp(vMax, 2)}`,
     vCls,
   };
 }
@@ -349,17 +282,15 @@ function lightLabel(light, lang) {
   if (typeof light !== 'number') return null;
   if (light >= 40) return { text: tr(lang, '밝음', 'bright'), cls: 'bn-fg-yellow' };
   if (light >= 15) return { text: tr(lang, '흐림', 'cloudy'), cls: 'bn-fg-white' };
-  if (light >= 5) return { text: tr(lang, '어두컴컴', 'shady'), cls: 'bn-fg-gray' };
+  if (light >= 5) return { text: tr(lang, '그늘', 'shady'), cls: 'bn-fg-gray' };
   if (light >= 1) return { text: tr(lang, '어두움', 'dark'), cls: 'bn-fg-dgray' };
-  return { text: tr(lang, '칠흑', 'very dark'), cls: 'bn-fg-dgray' };
+  return { text: tr(lang, '칠흑', 'very dark'), cls: 'bn-inverse' };
 }
 
 function formatPowerShort(power) {
   if (!power || !(power.max > 0)) return { text: '--', cls: 'bn-fg-gray' };
-  const pct = (power.value / power.max) * 100;
-  const cls = pct >= 50 ? 'bn-fg-lblue' : pct >= 33 ? 'bn-fg-yellow' : 'bn-fg-red';
-  const text = power.value >= 1000 ? `${Math.round(power.value / 1000)}kJ` : `${power.value}J`;
-  return { text, cls };
+  const text = power.value >= 1000 ? `${Math.trunc(power.value / 1000)}kJ` : `${power.value}J`;
+  return { text, cls: reserveClass(power) };
 }
 
 function kvCell(label, value, valueCls = 'bn-fg-white', nodeValue = null) {
@@ -521,20 +452,26 @@ export function renderUtilityBar(els, state, handlers = {}) {
   const menuLabel = tr(lang, '메뉴', 'Menu');
   const menu = menuLabel + (menuShortcut ? ' (Esc)' : '');
   if (els.hintHelp) {
-    els.hintHelp.textContent = (helpKey ? helpKey + ' ' : '') + helpLabel;
+    els.hintHelp.textContent = helpKey || '?';
+    els.hintHelp.setAttribute('aria-label', help);
     els.hintHelp.title = help;
     els.hintHelp.onclick = (keys ? handlers.onOpenKeybindings : handlers.onOpenHelp) ?? null;
   }
   if (els.hintLayout) {
     const layoutKey = scenario ? gameplayKey('toggle_panel_adm') : '}';
-    els.hintLayout.textContent = (layoutKey ? layoutKey + ' ' : '') + tr(lang, '레이아웃', 'Layout');
+    // draw_hint: the key is light green, the rest is white.
+    els.hintLayout.textContent = '';
+    if (layoutKey) els.hintLayout.appendChild(el('span', 'bn-fg-lgreen', tr(lang, `${layoutKey} 키: `, `Press ${layoutKey} `)));
+    els.hintLayout.appendChild(el('span', 'bn-fg-white', layoutKey
+      ? tr(lang, '사이드바 설정 열기', 'to open sidebar options') : tr(lang, '사이드바 설정', 'Sidebar options')));
     els.hintLayout.title = scenario
       ? tr(lang, '사이드바 설정', 'Sidebar options') + keyHint(layoutKey)
       : tr(lang, '사이드바 레이아웃 변경 (})', 'Cycle sidebar layout (})');
     els.hintLayout.onclick = (scenario ? handlers.onSidebarOptions : handlers.onCycleSidebarStyle) ?? null;
   }
   if (els.hintMenu) {
-    els.hintMenu.textContent = (menuShortcut ? 'Esc ' : '') + menuLabel;
+    els.hintMenu.textContent = 'Esc';
+    els.hintMenu.setAttribute('aria-label', menu);
     els.hintMenu.title = menu;
     if (handlers.onOpenMenu) els.hintMenu.onclick = handlers.onOpenMenu;
   }
@@ -721,8 +658,8 @@ function isRedundantObjectiveLine(line, placeLabel, zoneLabel) {
   rest = rest
     .replace(/\(\s*-?\d+\s*,\s*-?\d+\s*\)/g, ' ')
     .replace(/\bZ[+-]?\d+\b/gi, ' ')
-    .replace(/\b(?:walking|running|walk|run|passenger|driving|drive)\b(?:\s+[+-]?\d+)?/gi, ' ')
-    .replace(/(?:걷기|달리기|동승 중|동승|운전)(?:\s+[+-]?\d+)?/g, ' ')
+    .replace(/\b(?:SAFE|walking|running|walk|run|passenger|driving|drive)\b(?:\s+[+-]?\d+)?/gi, ' ')
+    .replace(/(?:안전|걷기|달리기|동승 중|동승|운전)(?:\s+[+-]?\d+)?/g, ' ')
     .replace(/[\s·\-:|/]+/g, '');
   return rest.length === 0;
 }
@@ -756,29 +693,15 @@ export function renderSidebar(els, state, handlers = {}) {
         const row = el('div', 'limb-row');
         const hp = Number.isFinite(limb.hp) ? limb.hp : 0;
         const maxHp = Math.max(1, Number.isFinite(limb.max_hp) ? limb.max_hp : 1);
-        const pct = Math.round((hp / maxHp) * 100);
-        const labelCls = limb.bleeding
-          ? 'limb-label bn-fg-red'
-          : limb.infected
-            ? 'limb-label bn-fg-lmagenta'
-            : limb.bitten
-              ? 'limb-label bn-fg-lblue'
-              : limb.bandaged
-                ? 'limb-label bn-fg-lgreen'
-                : pct <= 25
-                  ? 'limb-label bn-fg-red'
-                  : pct < 75
-                    ? 'limb-label bn-fg-yellow'
-                    : 'limb-label bn-fg-gray';
-        row.appendChild(el('span', labelCls, `${shortLimbLabel(limb.id, limb.label, lang)}:`));
-        row.appendChild(renderBnBar(hp, maxHp, 5, Boolean(limb.fractured)).node);
+        row.appendChild(el('span', `limb-label ${limbLabelClass(limb)}`, `${shortLimbLabel(limb.id, limb.label, lang).padEnd(isKorean(lang) ? 0 : 5)}:`));
+        row.appendChild(barNode(limb.fractured ? mendingBar(hp, maxHp) : hpBar(hp, maxHp)));
         row.title = [`${limb.label ?? limb.id}: ${hp}/${maxHp}`, ...limbConditions(limb, lang)].join(' · ');
         els.bnLimbs.appendChild(row);
       }
     } else if (hud?.health) {
       const row = el('div', 'limb-row limb-fallback');
       row.appendChild(el('span', 'limb-label bn-fg-gray', hud.vitals_only ? tr(lang, '생명력:', 'HP:') : 'HP:'));
-      row.appendChild(renderBnBar(hud.health.value, hud.health.max, 5, false).node);
+      row.appendChild(barNode(hpBar(hud.health.value, hud.health.max)));
       row.appendChild(el('span', 'bn-fg-gray', `${hud.health.value}/${hud.health.max}`));
       els.bnLimbs.appendChild(row);
     }
@@ -788,27 +711,36 @@ export function renderSidebar(els, state, handlers = {}) {
   if (els.bnChar) {
     els.bnChar.textContent = '';
     const sndNode = hud?.deaf
-      ? el('span', 'bn-val bn-fg-red', tr(lang, '상실', 'DEAF'))
-      : el('span', `bn-val ${(hud?.sound ?? 0) > 0 ? 'bn-fg-yellow' : 'bn-fg-gray'}`, `${hud?.sound ?? 0}`);
+      ? el('span', 'bn-val bn-fg-red', tr(lang, '귀먹음', 'Deaf!'))
+      : el('span', 'bn-val bn-fg-gray', `${hud?.sound ?? 0}`);
     const moraleVal = typeof hud?.morale === 'number' ? hud.morale : 0;
-    const mInfo = moraleSmiley(moraleVal);
+    const mInfo = moodFace(moraleVal);
     const moodNode = el('span', `bn-val ${mInfo.cls}`, mInfo.face);
     moodNode.title = tr(lang, `기분: ${moraleVal}`, `Morale: ${moraleVal}`);
-    const effFocus = typeof hud?.effective_focus === 'number' ? hud.effective_focus : hud?.focus ?? 100;
-    const focusCls = effFocus < 25 ? 'bn-fg-red' : effFocus < 50 ? 'bn-fg-lred' : effFocus < 75 ? 'bn-fg-yellow' : effFocus < 100 ? 'bn-fg-gray' : effFocus < 125 ? 'bn-fg-white' : 'bn-fg-lgreen';
+    const focus = hud?.focus ?? hud?.effective_focus ?? 100;
     const stamNode = hud?.stamina
-      ? renderStaminaBar(hud.stamina.value, hud.stamina.max, 5).node
+      ? barNode(hpBar(hud.stamina.value, hud.stamina.max))
       : el('span', 'bn-val bn-fg-gray', '-----');
     const pace = paceMoveBadge(hud?.pace);
-    const speedCls = pace.speed >= 75 ? 'bn-fg-lgreen' : pace.speed >= 50 ? 'bn-fg-yellow' : pace.speed >= 25 ? 'bn-fg-red' : 'bn-fg-lmagenta';
     const moveCost = typeof hud?.move_cost === 'number' ? hud.move_cost : 100;
 
     els.bnChar.appendChild(kvCell(tr(lang, '소리:', 'Sound:'), '', '', sndNode));
     els.bnChar.appendChild(kvCell(tr(lang, '기분:', 'Mood :'), '', '', moodNode));
-    els.bnChar.appendChild(kvCell(tr(lang, '집중:', 'Focus:'), `${effFocus}`, focusCls));
+    els.bnChar.appendChild(kvCell(tr(lang, '집중:', 'Focus:'), `${focus}`, focusClass(focus)));
     els.bnChar.appendChild(kvCell(tr(lang, '지구:', 'Stam :'), '', '', stamNode));
-    els.bnChar.appendChild(kvCell(tr(lang, '속도:', 'Speed:'), `${pace.speed}`, speedCls));
+    els.bnChar.appendChild(kvCell(tr(lang, '속도:', 'Speed:'), `${pace.speed}`, focusClass(pace.speed)));
     els.bnChar.appendChild(kvCell(tr(lang, '이동:', 'Move :'), `${moveCost}(${pace.code})`, pace.cls));
+  }
+
+  // Mana is a row of its own once the survivor has a reserve.
+  if (els.bnMana) {
+    els.bnMana.textContent = '';
+    const mana = panelShown(prefs, 'mana') && hud?.mana;
+    els.bnMana.hidden = !mana;
+    if (mana) {
+      els.bnMana.appendChild(kvCell(tr(lang, '마나:', 'Mana :'), `${mana.value}`, reserveClass(mana)));
+      els.bnMana.appendChild(kvCell(tr(lang, '최대 마나:', 'Max Mana :'), `${mana.max}`, 'bn-fg-lblue'));
+    }
   }
 
   // 3) Stats block (`draw_stat_wide`: Str/Dex/Power and Int/Per/Safe)
@@ -818,7 +750,7 @@ export function renderSidebar(els, state, handlers = {}) {
     if (st) {
       els.bnStats.hidden = false;
       const statCls = (cur, base) =>
-        typeof base === 'number' ? (cur > base ? 'bn-fg-lgreen' : cur < base ? 'bn-fg-red' : 'bn-fg-white') : 'bn-fg-white';
+        typeof base === 'number' ? (cur > base ? 'bn-fg-green' : cur < base ? 'bn-fg-red' : 'bn-fg-white') : 'bn-fg-white';
       const pwr = formatPowerShort(hud?.power);
       const safeOn = Boolean(hud?.safe_mode?.enabled);
       els.bnStats.appendChild(kvCell(tr(lang, '근  :', 'Str  :'), `${st.strength}`, statCls(st.strength, st.strength_base)));
@@ -830,7 +762,7 @@ export function renderSidebar(els, state, handlers = {}) {
         kvCell(
           tr(lang, '안전:', 'Safe :'),
           hud?.safe_mode ? (safeOn ? tr(lang, '켬', 'On') : tr(lang, '끔', 'Off')) : '—',
-          hud?.safe_mode ? (safeOn ? 'bn-fg-lgreen' : 'bn-fg-red') : 'bn-fg-gray',
+          hud?.safe_mode ? (safeOn ? 'bn-fg-green' : 'bn-fg-red') : 'bn-fg-gray',
         ),
       );
     } else {
@@ -863,7 +795,7 @@ export function renderSidebar(els, state, handlers = {}) {
     skyRow.appendChild(
       el(
         'span',
-        isUnder ? 'bn-fg-gray' : env?.acidic ? 'bn-fg-lmagenta' : 'bn-fg-white',
+        isUnder ? 'bn-fg-gray' : weatherClass(env?.weather_id),
         isUnder ? tr(lang, '지하', 'Underground') : env?.weather ?? '—',
       ),
     );
@@ -880,7 +812,7 @@ export function renderSidebar(els, state, handlers = {}) {
     dateRow.appendChild(el('span', 'bn-lbl', tr(lang, '날짜:', 'Date : ')));
     const dayNum = env?.day ?? hud?.clock?.day ?? hud?.approx_clock?.day ?? 1;
     const dateText = env?.season
-      ? `${seasonLabel(env.season, lang)}, ${dayNum}${tr(lang, '일', '')}`
+      ? `${seasonLabel(env.season, lang)}, ${tr(lang, `${dayNum}일`, `day ${dayNum}`)}`
       : tr(lang, `${dayNum}일차`, `day ${dayNum}`);
     dateRow.appendChild(el('span', 'bn-fg-gray', dateText));
     els.bnEnv.appendChild(dateRow);
@@ -889,7 +821,7 @@ export function renderSidebar(els, state, handlers = {}) {
     timeRow.appendChild(el('span', 'bn-lbl', tr(lang, '시간:', 'Time : ')));
     let timeText = '???';
     if (hud?.clock && (!env || env.has_watch !== false)) {
-      timeText = `${pad(hud.clock.hour)}:${pad(hud.clock.minute)}:${pad(hud.clock.second)}`;
+      timeText = clockText(hud.clock, lang);
     } else if (hud?.approx_clock) {
       timeText = isUnder ? '???' : hud.approx_clock.label;
     } else if (env?.time_of_day) {
@@ -898,18 +830,19 @@ export function renderSidebar(els, state, handlers = {}) {
       const sec = Math.max(0, Math.trunc(hud.countdown_seconds));
       timeText = `${pad(Math.floor(sec / 60))}:${pad(sec % 60)}`;
     }
-    timeRow.appendChild(el('span', 'bn-fg-white', timeText));
+    timeRow.appendChild(el('span', 'bn-fg-gray', timeText));
     els.bnEnv.appendChild(timeRow);
   }
 
   if (els.bnOvermap) {
     const om = state.showMinimap === false ? null : snapshot?.overmap_mini;
     if (om && Array.isArray(om.tiles) && om.tiles.length > 0) {
-      const cols = [3, 5, 7, 9].includes(om.width) ? om.width : 5;
+      const tiles = nearbyOvermap(om);
+      const cols = [3, 5, 7, 9].find(side => side * side === tiles.length) ?? 5;
       els.bnOvermap.hidden = false;
       els.bnOvermap.className = `bn-overmap om-cols-${cols}`;
       els.bnOvermap.textContent = '';
-      for (const tile of om.tiles) {
+      for (const tile of tiles) {
         const cls = ['om-cell'];
         if (tile.here) {
           cls.push('om-here');
@@ -924,7 +857,7 @@ export function renderSidebar(els, state, handlers = {}) {
         // A private waypoint can point into fog without identifying terrain.
         const waypoint = om.kind === 'scenario' && tile.target && ['*', '^', 'v'].includes(tile.glyph);
         const ch = tile.mapped === false && !tile.here && !waypoint
-          ? (om.kind === 'scenario' ? '#' : '·') : (tile.glyph ?? ' ');
+          ? ' ' : (tile.glyph ?? ' ');
         const cell = el('span', cls.join(' '), ch);
         if (tile.label && (tile.mapped !== false || tile.here)) {
           cell.title = redactApproxClockText(String(tile.label), approxActive);
@@ -944,14 +877,12 @@ export function renderSidebar(els, state, handlers = {}) {
     const wRow = el('div', 'bn-loc-row');
     wRow.appendChild(el('span', 'bn-lbl', tr(lang, '무기:', 'Wield: ')));
     if (w?.name) {
-      const text = w.ammo
-        ? `${w.name} (${w.ammo})`
-        : w.ranged && w.dry
-          ? `${w.name} (${tr(lang, '없음', 'EMPTY')})`
-          : w.name;
-      wRow.appendChild(el('span', w.dry ? 'bn-fg-gray bn-trunc' : 'bn-fg-white bn-trunc', text));
+      // print_gun_mode: rounds first, then a mode other than the default.
+      const mode = w.fire_mode && !/^(semi|semi-auto|default)$/i.test(w.fire_mode) ? `[${w.fire_mode}] ` : '';
+      const text = w.ranged ? `(${w.ammo ?? 0}) ${mode}${w.name}` : w.name;
+      wRow.appendChild(el('span', 'bn-fg-gray bn-trunc', text));
     } else {
-      wRow.appendChild(el('span', 'bn-fg-gray', tr(lang, '맨손', 'None')));
+      wRow.appendChild(el('span', 'bn-fg-gray', tr(lang, '맨손', 'fists')));
     }
     els.bnWield.appendChild(wRow);
 
@@ -960,8 +891,8 @@ export function renderSidebar(els, state, handlers = {}) {
     sRow.appendChild(
       el(
         'span',
-        hud?.martial_style ? 'bn-fg-gray bn-trunc' : 'bn-fg-dgray',
-        hud?.martial_style ?? tr(lang, '없음', 'None'),
+        'bn-fg-gray bn-trunc',
+        hud?.martial_style ?? tr(lang, '무술 없음', 'No style'),
       ),
     );
     els.bnWield.appendChild(sRow);
@@ -974,7 +905,7 @@ export function renderSidebar(els, state, handlers = {}) {
     if (pair) {
       els.bnCarry.hidden = false;
       els.bnCarry.appendChild(kvCell(tr(lang, '무게:', 'Wgt  :'), pair.wText, pair.wCls));
-      els.bnCarry.appendChild(kvCell(tr(lang, '부피:', 'Vol  :'), pair.vText, pair.vCls));
+      els.bnCarry.appendChild(kvCell(tr(lang, '부피:', 'Volume:'), pair.vText, pair.vCls));
     } else {
       els.bnCarry.hidden = true;
     }
@@ -984,22 +915,18 @@ export function renderSidebar(els, state, handlers = {}) {
   if (els.bnNeeds) {
     els.bnNeeds.textContent = '';
     const ns = hud?.needs_status;
-    const toneCls = (t) => (t === 'danger' ? 'bn-fg-red' : t === 'warn' ? 'bn-fg-yellow' : 'bn-fg-gray');
-    const painVal = typeof hud?.pain === 'number' ? hud.pain : 0;
-    const painText =
-      painVal >= 60 ? tr(lang, '극심함', 'Agony')
-        : painVal >= 40 ? tr(lang, '매우 아픔', 'Very painful')
-          : painVal > 0 ? `${tr(lang, '통증', 'Pain')} ${painVal}`
-            : '';
-    const painCls = painVal >= 60 ? 'bn-fg-red' : painVal >= 40 ? 'bn-fg-lred' : painVal > 0 ? 'bn-fg-yellow' : 'bn-fg-gray';
+    const { text: painText, cls: painCls } = painLabel(typeof hud?.pain === 'number' ? hud.pain : 0, lang);
+    const need = (label, value) => kvCell(label, value?.text ?? '', bnColorClass(value?.color));
 
     if (ns) {
       els.bnNeeds.appendChild(kvCell(tr(lang, '통증:', 'Pain :'), painText, painCls));
-      els.bnNeeds.appendChild(kvCell(tr(lang, '갈증:', 'Thirst:'), ns.thirst_label ?? '', toneCls(ns.thirst_tone)));
-      els.bnNeeds.appendChild(kvCell(tr(lang, '피로:', 'Rest :'), ns.fatigue_label ?? '', toneCls(ns.fatigue_tone)));
-      els.bnNeeds.appendChild(kvCell(tr(lang, '허기:', 'Hunger:'), ns.hunger_label ?? '', toneCls(ns.hunger_tone)));
-      els.bnNeeds.appendChild(kvCell(tr(lang, '체온:', 'Heat :'), ns.body_temp_label ?? tr(lang, '쾌적', 'Comfy'), toneCls(ns.body_temp_tone)));
-      if (ns.wetness_label) {
+      els.bnNeeds.appendChild(need(tr(lang, '갈증:', 'Thirst:'), ns.thirst));
+      els.bnNeeds.appendChild(need(tr(lang, '피로:', 'Rest :'), ns.fatigue));
+      els.bnNeeds.appendChild(need(tr(lang, '허기:', 'Hunger:'), ns.hunger));
+      els.bnNeeds.appendChild(need(tr(lang, '체온:', 'Heat :'), ns.heat));
+      // BN names wetness and sickness only among the effects. Show them
+      // here while they matter, and keep the panel as short as BN's otherwise.
+      if (ns.wetness > 0) {
         els.bnNeeds.appendChild(kvCell(tr(lang, '습기:', 'Wet  :'), ns.wetness_label, ns.wetness >= 60 ? 'bn-fg-lblue' : 'bn-fg-cyan'));
       }
       if (ns.ill_label) {
@@ -1014,6 +941,14 @@ export function renderSidebar(els, state, handlers = {}) {
       els.bnNeeds.appendChild(kvCell(tr(lang, '피로:', 'Rest :'), f.text, f.cls));
       els.bnNeeds.appendChild(kvCell(tr(lang, '허기:', 'Hunger:'), h.text, h.cls));
     }
+  }
+
+  // draw_sound_labels
+  if (els.bnSound) {
+    els.bnSound.textContent = '';
+    els.bnSound.hidden = !hud || !panelShown(prefs, 'sound');
+    els.bnSound.appendChild(kvCell(tr(lang, '소리:', 'Sound:'),
+      hud?.deaf ? tr(lang, '귀먹음!', 'Deaf!') : `${hud?.sound ?? 0}`, hud?.deaf ? 'bn-fg-red' : 'bn-fg-yellow'));
   }
 
   // 8) Real warnings/alerts only (suppress pure place+pace duplicate)
@@ -1049,7 +984,11 @@ export function renderSidebar(els, state, handlers = {}) {
   if (els.lookOverlay) {
     const focus = lookCursorFocus(snapshot, state.role, state.hovered);
     const atCursor = focus && inspect?.x === focus.x && inspect?.y === focus.y;
-    if (inspect?.text && snapshot?.map && (!snapshot.list || atCursor)) {
+    // BN describes a square only when the player looks at it. The square
+    // under the survivor is what the client asks for in between.
+    const here = snapshot?.scene?.player?.at;
+    const idle = !focus && !state.hovered && !snapshot?.list && here && inspect?.x === here.x && inspect?.y === here.y;
+    if (inspect?.text && snapshot?.map && !idle && (!snapshot.list || atCursor)) {
       els.lookOverlay.hidden = false;
       if (els.inspectTitle) els.inspectTitle.textContent = tr(lang, '살펴보기', 'LOOK');
       if (els.inspectCoords) {
@@ -1126,31 +1065,19 @@ export function renderSidebar(els, state, handlers = {}) {
     els.messageLog.scrollTop = els.messageLog.scrollHeight;
   }
 
-  // 12) Bottom Compass (`draw_compass_padding`, hidden when empty)
+  // 12) Compass (`draw_compass_padding`): headings, symbols and names
   if (els.bnCompass) {
-    els.bnCompass.textContent = '';
-    const nearby = Array.isArray(snapshot?.nearby) ? snapshot.nearby : [];
-    if (nearby.length > 0) {
-      els.bnCompass.hidden = false;
-      const scenario = snapshot.overmap_mini?.kind === 'scenario';
-      for (const ent of nearby.slice(0, 8)) {
-        const row = el('div', 'compass-row');
-        const attCls =
-          ent.attitude === 'hostile'
-            ? 'bn-fg-lred'
-            : ent.attitude === 'friendly'
-              ? 'bn-fg-lgreen'
-              : 'bn-fg-yellow';
-        row.appendChild(el('span', 'bn-fg-gray', compassArrow(ent.dx ?? 0, ent.dy ?? 0, scenario)));
-        row.appendChild(el('span', attCls, ent.glyph ?? 'M'));
-        row.appendChild(el('span', `compass-name ${attCls}`, ent.name ?? ''));
-        if (ent.burning) row.appendChild(el('span', 'bn-fg-red', '*'));
-        row.appendChild(el('span', 'bn-fg-gray', `${ent.dist ?? 0}`));
-        els.bnCompass.appendChild(row);
-      }
-    } else {
-      els.bnCompass.hidden = true;
-    }
+    els.bnCompass.hidden = !hud || !panelShown(prefs, 'compass');
+    renderCompass(els.bnCompass, Array.isArray(snapshot?.nearby) ? snapshot.nearby : [], lang,
+      ['compact', 'narrow'].includes(prefs?.sidebar_style) ? 32 : 44);
+  }
+
+  for (const [panel, node] of [
+    ['hint', els.hintLayout], ['limbs', els.bnLimbs], ['movement', els.bnChar], ['stats', els.bnStats],
+    ['vehicle', els.bnVehicle], ['location', els.bnLocBlock], ['weapon', els.bnWield], ['wgtvol', els.bnCarry],
+    ['needs', els.bnNeeds], ['log', els.bnLogSection], ['map', els.bnMap],
+  ]) {
+    if (node?.dataset) node.dataset.panelOff = String(!panelShown(prefs, panel));
   }
 }
 
@@ -5508,29 +5435,29 @@ export function buildPauseMenuItems(state, handlers) {
   // server's account and save-slot controls together below the game menu.
   const separateBindings = (state.keymapMode ?? state.prefs?.keymap) !== 'crt' && bnAction('HELP_KEYBINDINGS', game);
   const items = separateBindings ? [
-    { key: '0', label: tr(lang, '도움말', 'Help'), submenu: true, run: handlers.onHelp },
-    { key: '?', label: tr(lang, '단축키', 'Keybindings'), submenu: true, run: handlers.onKeybindings },
+    { key: '0', label: tr(lang, '도움말', 'View Help'), submenu: true, run: handlers.onHelp },
+    { key: '?', label: tr(lang, '단축키', 'Display keybindings menu'), submenu: true, run: handlers.onKeybindings },
   ] : [
     { key: '?', label: tr(lang, '도움말과 단축키', 'Help and keybindings'), submenu: true, run: handlers.onHelp },
   ];
-  items.push({ key: 'o', label: tr(lang, '설정…', 'Options…'), submenu: true, run: handlers.onOpenOptions });
+  items.push({ key: 'o', label: tr(lang, '설정', 'Options'), submenu: true, run: handlers.onOpenOptions });
   for (const [id, key, ko, en] of [
-    ['pickup-rules', '1', '자동 줍기 관리', 'Auto pickup manager'],
-    ['safe_mode', '2', '안전 모드 관리', 'Safe mode manager'],
+    ['pickup-rules', '1', '자동 줍기 관리', 'Autopickup manager'],
+    ['safe_mode', '2', '안전 모드 관리', 'Safe Mode manager'],
   ]) {
     if (interactive && available(id)) {
       items.push({ key, label: tr(lang, ko, en), submenu: true, run: () => handlers.onPanel?.(id) });
     }
   }
   if (interactive && game.map && game.mode === 'move') {
-    items.push({ key: 'a', label: tr(lang, '행동 메뉴…', 'Actions…'), submenu: true, run: handlers.onActions });
+    items.push({ key: 'a', label: tr(lang, '행동 메뉴', 'Action Menu'), submenu: true, run: handlers.onActions });
   }
   items.push(
     { key: 's', label: tr(lang, `빠른 저장 (#${activeSlot + 1})`, `Quicksave (#${activeSlot + 1})`),
       disabled: !canMutate || !hasSnapshot || isDead(game), run: handlers.onSave },
   );
   if (interactive && !game.hud?.finished && !showLobby) {
-    items.push({ key: 'S', label: tr(lang, '저장 후 종료', 'Save and quit'), run: handlers.onSaveQuit });
+    items.push({ key: 'S', label: tr(lang, '저장 후 종료', 'Save and Quit'), run: handlers.onSaveQuit });
   }
   items.push(
     { key: 'P', label: tr(lang, '메시지 기록', 'Message log'), section: true, run: handlers.onLog },
@@ -5560,6 +5487,12 @@ export function renderMenuModal(menuModal, state, handlers = {}) {
   }
 
   const lang = state.prefs?.language ?? 'ko';
+  if (state.menuView === 'sidebar') {
+    menuModal.hidden = false;
+    menuModal.dataset.structKey = '';
+    renderSidebarOptions(menuModal, { prefs: { ...state.prefs, language: lang }, cursor: state.sidebarCursor }, handlers);
+    return;
+  }
   const view = state.menuView === 'options' ? 'options' : 'pause';
   const tab = ['ui', 'gfx', 'audio'].includes(state.optionsTab) ? state.optionsTab : 'ui';
   const menuIndex = Number.isInteger(state.menuIndex) ? state.menuIndex : 0;

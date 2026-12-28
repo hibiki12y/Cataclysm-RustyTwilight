@@ -3,7 +3,7 @@
 mod floor;
 mod window;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 pub(crate) use window::MapWindow;
 
 use crt_core::{Direction, Point};
@@ -25,6 +25,9 @@ pub(crate) struct Scene {
     pub window: Option<MapWindow>,
     /// Each BN id once. `Id` is an index into this list.
     pub ids: Vec<String>,
+    /// How a tileset without one of these ids draws it, as far as BN says so.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub looks: BTreeMap<String, TileStyle>,
     /// Row by row. A square that was never seen is absent.
     pub cells: Vec<Cell>,
     pub bodies: Vec<Body>,
@@ -80,6 +83,9 @@ pub(crate) enum Cell {
         /// Missing if the terrain is known but the square is out of sight.
         #[serde(skip_serializing_if = "Option::is_none")]
         contents: Option<Contents>,
+        /// Visible, but too dark for colors. Never set out of sight.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        dim: bool,
     },
 }
 
@@ -89,6 +95,17 @@ impl Cell {
             Self::Memory { at, .. } | Self::Shown { at, .. } => at,
         }
     }
+}
+
+/// BN `looks_like`, and the letter and color of the text map.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct TileStyle {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tiles: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub glyph: Option<char>,
+    /// In the xterm palette.
+    pub color: u8,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -124,16 +141,23 @@ pub(crate) struct Sprite {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct VehicleTile {
     pub facing: Direction,
-    /// Parts on this square from the bottom to the top.
-    pub parts: Vec<Part>,
-    /// The square from which the vehicle is steered and counted.
+    /// The one part that BN draws on this square.
+    pub part: Id,
+    /// The tiles for a tileset without the part, the best one first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub looks: Vec<Id>,
+    /// The letter for a tileset without any of these tiles.
+    pub glyph: char,
+    /// The color of the letter in the xterm palette.
+    pub color: u8,
+    /// Picks one of several equal tiles.
+    pub seed: u32,
+    /// A cargo part of this square holds something.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub origin: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct Part {
-    pub id: Id,
+    pub laden: bool,
+    /// A vehicle under way leaves no picture in the memory.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub moving: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub broken: bool,
     /// A door or curtain that stands open.
@@ -160,6 +184,9 @@ pub(crate) struct Field {
     pub level: u8,
     #[serde(skip_serializing_if = "unlinked")]
     pub links: u8,
+    /// The items of the square do not show through it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub covers: bool,
 }
 
 /// A square of a lower floor, drawn at the place of the air above it.
@@ -243,6 +270,7 @@ impl Scene {
         let guided = marks.len();
         marks.extend(seen.marks());
         Self {
+            looks: seen.tile_styles(&ids.list),
             zone: seen.zone().into(),
             floor: seen.floor(),
             width,

@@ -38,6 +38,7 @@ impl Scene {
                         more_items: tile.more_items,
                         ..Default::default()
                     }),
+                    dim: false,
                 },
             );
             bodies.extend(tile.body);
@@ -58,6 +59,7 @@ impl Scene {
             height: self.height,
             window: Some(window),
             ids: self.ids.clone(),
+            looks: self.looks.clone(),
             cells: cells.into_values().collect(),
             bodies,
             npcs,

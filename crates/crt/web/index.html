@@ -10,7 +10,7 @@
     />
     <title>Cataclysm: Rusty Twilight</title>
     <link rel="icon" href="data:," />
-    <link rel="stylesheet" href="style.css?v=cg6" />
+    <link rel="stylesheet" href="style.css?v=cg7" />
   </head>
   <body>
     <div id="app" class="app-shell" data-sidebar-style="labels">
@@ -64,11 +64,11 @@
         <aside id="bn-sidebar" class="sidebar">
           <div id="bn-hint-row" class="bn-hint-row">
             <div class="bn-hint-links">
-              <button id="hint-help" class="hint-btn" type="button">? 도움말</button>
-              <button id="hint-layout" class="hint-btn" type="button">} 레이아웃</button>
-              <button id="hint-menu" class="hint-btn" type="button">Esc 메뉴</button>
+              <button id="hint-layout" class="hint-btn" type="button">} 키: 사이드바 설정 열기</button>
             </div>
             <div class="bn-hint-meta">
+              <button id="hint-help" class="hint-btn" type="button">?</button>
+              <button id="hint-menu" class="hint-btn" type="button">Esc</button>
               <button id="btn-lobby" class="hint-btn" type="button" hidden>로비</button>
               <button id="btn-logout" class="hint-btn" type="button" hidden>로그아웃</button>
               <span id="role-badge" class="badge badge-player" hidden>PLAYER</span>
@@ -88,6 +88,7 @@
           </div>
           <section id="bn-limbs" class="bn-block bn-limbs"></section>
           <section id="bn-char" class="bn-block bn-char"></section>
+          <section id="bn-mana" class="bn-block bn-mana" hidden></section>
           <section id="bn-stats" class="bn-block bn-stats" hidden></section>
 
           <section id="bn-loc-block" class="bn-block bn-loc-block">
@@ -102,6 +103,7 @@
           <section id="bn-wield" class="bn-block bn-wield"></section>
           <section id="bn-carry" class="bn-block bn-carry" hidden></section>
           <section id="bn-needs" class="bn-block bn-needs"></section>
+          <section id="bn-sound" class="bn-block bn-sound" hidden></section>
           <section id="bn-alerts" class="bn-block bn-alerts" hidden></section>
           <section id="bn-vehicle" class="bn-block bn-vehicle" hidden></section>
 
@@ -111,6 +113,7 @@
           </section>
 
           <section id="bn-compass" class="bn-block bn-compass" hidden></section>
+          <canvas id="bn-map" class="bn-map" width="336" height="336" aria-hidden="true"></canvas>
         </aside>
       </main>
     </div>
@@ -123,6 +126,6 @@
     <div id="lesson-modal" class="overlay-backdrop overlay-lesson" hidden></div>
     <div id="question-modal" class="overlay-backdrop overlay-top" hidden></div>
 
-    <script type="module" src="app.js?v=cg6"></script>
+    <script type="module" src="app.js?v=cg7"></script>
   </body>
 </html>

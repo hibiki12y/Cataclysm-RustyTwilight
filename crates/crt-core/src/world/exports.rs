@@ -346,6 +346,7 @@ pub use super::traps::TrapEffect;
 pub use super::traps::TrapEvent;
 pub use super::traps::TrapOutcome;
 pub use super::traps::WheelHit;
+pub use super::vehicles::DisplayedPart;
 pub use super::vitamins::VitaminNote;
 pub use super::wear::WeaponWear;
 pub use super::wear::WeaponWearEvent;

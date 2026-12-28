@@ -337,6 +337,11 @@ impl<'w, 'a> Gaze<'w, 'a> {
         self.real.can_see_with(&self.pass, p)
     }
 
+    /// There is too little light on this square to make out its colors.
+    pub fn dim(&self, p: Point) -> bool {
+        self.real.dim_with(&self.pass, p)
+    }
+
     /// Bile, another cause of blindness or an active blindfold.
     pub fn blind(&self) -> bool {
         self.pass.sight.blinded || self.pass.blindfold
@@ -539,6 +544,19 @@ impl<'a> World<'a> {
     /// BN `trait_ILLITERATE`: a sign is only marks.
     pub fn illiterate(&self) -> bool {
         self.has_trait("ILLITERATE")
+    }
+
+    /// How a creature that watches the survivor stands to them, for the mark
+    /// that BN draws over it. None with INATTENTIVE.
+    pub fn watching_monster(&self, gaze: &Gaze<'_, '_>, m: &crate::Monster<'_>) -> Option<Rank> {
+        let sees = || self.sees_survivor_at(m, gaze.from(), &gaze.pass, self.elapsed_moves);
+        (!self.inattentive() && sees()).then(|| Rank::monster(m.attitude(gaze.from())))
+    }
+
+    /// The same for a resident.
+    pub fn watching_resident(&self, npc: &Npc) -> Option<Rank> {
+        (!self.inattentive() && self.resident_sees(npc.id, self.player))
+            .then(|| self.resident_rank(npc))
     }
 
     pub(super) fn resident_rank(&self, npc: &Npc) -> Rank {

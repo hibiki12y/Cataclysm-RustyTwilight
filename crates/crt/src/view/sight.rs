@@ -9,15 +9,15 @@ use std::collections::BTreeMap;
 use crt_core::{
     parallel::{par_map_range, Options, PoolKind},
     vehicles::Vehicle,
-    Direction, Gaze, Item, Point, World,
+    Direction, DisplayedPart, Gaze, Item, Point, World,
 };
 
 use super::{
-    campaign,
+    campaign::{self, map_colors},
     flames::on_fire,
     marks::{Mark, Shape, Tone},
     scene::{
-        Avatar, Body, Cell, Contents, Creature, Field, Ids, Part, Resident, Sprite, Trap,
+        Avatar, Body, Cell, Contents, Creature, Field, Ids, Resident, Sprite, TileStyle, Trap,
         VehicleTile,
     },
     weather::field_look,
@@ -46,6 +46,7 @@ pub(super) enum RawCell<'a> {
         terrain: RawSprite<'a>,
         furniture: Option<RawSprite<'a>>,
         contents: Option<RawContents<'a>>,
+        dim: bool,
     },
 }
 
@@ -56,7 +57,7 @@ pub(super) struct RawSprite<'a> {
 }
 
 pub(super) struct RawContents<'a> {
-    vehicle: Option<RawVehicleTile<'a>>,
+    vehicle: Option<Box<RawVehicleTile<'a>>>,
     item: Option<&'a str>,
     more_items: bool,
     trap: Option<RawTrap<'a>>,
@@ -65,8 +66,25 @@ pub(super) struct RawContents<'a> {
 
 struct RawVehicleTile<'a> {
     facing: Direction,
-    parts: Vec<(&'a str, bool, bool)>,
-    origin: bool,
+    moving: bool,
+    shown: DisplayedPart<'a>,
+}
+
+impl RawVehicleTile<'_> {
+    fn intern(self, ids: &mut Ids) -> VehicleTile {
+        VehicleTile {
+            facing: self.facing,
+            part: ids.id(self.shown.part),
+            looks: self.shown.looks.iter().map(|id| ids.id(id)).collect(),
+            glyph: self.shown.glyph,
+            color: map_colors(self.shown.color).0,
+            seed: self.shown.seed,
+            laden: self.shown.laden,
+            moving: self.moving,
+            broken: self.shown.broken,
+            open: self.shown.open,
+        }
+    }
 }
 
 struct RawTrap<'a> {
@@ -82,6 +100,7 @@ struct RawField<'a> {
     tone: Tone,
     level: u8,
     links: u8,
+    covers: bool,
 }
 
 impl RawCell<'_> {
@@ -94,8 +113,10 @@ impl RawCell<'_> {
                 terrain,
                 furniture,
                 contents,
+                dim,
             } => Cell::Shown {
                 at,
+                dim,
                 terrain: Sprite {
                     id: ids.id(terrain.id),
                     glyph: terrain.glyph,
@@ -107,20 +128,8 @@ impl RawCell<'_> {
                     links: f.links,
                 }),
                 contents: contents.map(|c| {
-                    // Preserve original interning order: vehicle parts before item/trap/field.
-                    let vehicle = c.vehicle.map(|v| VehicleTile {
-                        facing: v.facing,
-                        parts: v
-                            .parts
-                            .into_iter()
-                            .map(|(id, broken, open)| Part {
-                                id: ids.id(id),
-                                broken,
-                                open,
-                            })
-                            .collect(),
-                        origin: v.origin,
-                    });
+                    // Intern the vehicle before the item, the trap and the field.
+                    let vehicle = c.vehicle.map(|v| v.intern(ids));
                     Contents {
                         item: c.item.map(|id| ids.id(id)),
                         more_items: c.more_items,
@@ -136,6 +145,7 @@ impl RawCell<'_> {
                             tone: f.tone,
                             level: f.level,
                             links: f.links,
+                            covers: f.covers,
                         }),
                         vehicle,
                     }
@@ -151,7 +161,7 @@ pub(super) struct Seen<'s, 'a> {
     /// each square several times, and one answer can cost a line of sight.
     sight: Vec<bool>,
     /// Active-zone vehicle tile index built once per frame (first vehicle wins).
-    vehicles: BTreeMap<(u16, u16), (&'s Vehicle, Vec<usize>)>,
+    vehicles: BTreeMap<(u16, u16), &'s Vehicle>,
     /// The eyes, at the corner after a peek.
     gaze: Gaze<'s, 'a>,
 }
@@ -216,18 +226,10 @@ impl<'s, 'a> Seen<'s, 'a> {
                 .collect()
         };
         let zone = world.active_zone();
-        let mut vehicles: BTreeMap<(u16, u16), (&'s Vehicle, Vec<usize>)> = BTreeMap::new();
+        let mut vehicles: BTreeMap<(u16, u16), &'s Vehicle> = BTreeMap::new();
         for v in world.vehicles().filter(|v| v.zone == zone) {
-            for (idx, part) in v.parts.iter().enumerate() {
-                let Some(at) = v.position(part.offset) else {
-                    continue;
-                };
-                let entry = vehicles
-                    .entry((at.y, at.x))
-                    .or_insert_with(|| (v, Vec::new()));
-                if std::ptr::eq(entry.0, v) {
-                    entry.1.push(idx);
-                }
+            for at in v.parts.iter().filter_map(|part| v.position(part.offset)) {
+                vehicles.entry((at.y, at.x)).or_insert(v);
             }
         }
         Self {
@@ -248,6 +250,23 @@ impl<'s, 'a> Seen<'s, 'a> {
 
     pub(super) fn world(&self) -> &'s World<'a> {
         &self.game.mission.world
+    }
+
+    /// How to draw the ids of a scene with a tileset that lacks them. This
+    /// is BN's data on the ids alone, nothing about the map.
+    pub fn tile_styles(&self, ids: &[String]) -> BTreeMap<String, TileStyle> {
+        let catalog = self.world().map().catalog();
+        ids.iter()
+            .filter_map(|id| {
+                let look = catalog.tile_look(id)?;
+                let style = TileStyle {
+                    tiles: look.tiles.clone(),
+                    glyph: look.symbol,
+                    color: map_colors(&look.color).0,
+                };
+                Some((id.clone(), style))
+            })
+            .collect()
     }
 
     fn sees(&self, at: Point) -> bool {
@@ -342,24 +361,32 @@ impl<'s, 'a> Seen<'s, 'a> {
             terrain,
             furniture,
             contents: self.sees(at).then(|| self.raw_contents(at)),
+            dim: self.sees(at) && self.gaze.dim(at),
         })
     }
 
-    pub(super) fn vehicle_tile(&self, v: &Vehicle, at: Point, ids: &mut Ids) -> VehicleTile {
-        VehicleTile {
+    /// `above` is for a square that shows through the air of a higher floor.
+    pub(super) fn vehicle_tile(
+        &self,
+        v: &Vehicle,
+        at: Point,
+        above: bool,
+        ids: &mut Ids,
+    ) -> Option<VehicleTile> {
+        self.raw_vehicle(v, at, above).map(|tile| tile.intern(ids))
+    }
+
+    fn raw_vehicle<'v>(
+        &'v self,
+        v: &'v Vehicle,
+        at: Point,
+        above: bool,
+    ) -> Option<RawVehicleTile<'v>> {
+        Some(RawVehicleTile {
             facing: v.facing,
-            parts: v
-                .parts
-                .iter()
-                .filter(|part| v.position(part.offset) == Some(at))
-                .map(|part| Part {
-                    id: ids.id(&part.part),
-                    broken: part.hp == 0,
-                    open: part.systems.is_open(),
-                })
-                .collect(),
-            origin: at == v.origin,
-        }
+            moving: v.speed != 0,
+            shown: self.world().displayed_part(v, at, above)?,
+        })
     }
 
     fn raw_contents(&self, at: Point) -> RawContents<'_> {
@@ -367,17 +394,8 @@ impl<'s, 'a> Seen<'s, 'a> {
         let vehicle = self
             .vehicles
             .get(&(at.y, at.x))
-            .map(|(v, indices)| RawVehicleTile {
-                facing: v.facing,
-                parts: indices
-                    .iter()
-                    .map(|&idx| {
-                        let part = &v.parts[idx];
-                        (part.part.as_str(), part.hp == 0, part.systems.is_open())
-                    })
-                    .collect(),
-                origin: at == v.origin,
-            });
+            .and_then(|v| self.raw_vehicle(v, at, false))
+            .map(Box::new);
         // The battery that the mission asks for shows also in a container.
         let objective = matches!(world.items_at(at), [(Item::Battery, _), ..])
             && (!super::mapgen_area(&self.game.mission)
@@ -416,6 +434,7 @@ impl<'s, 'a> Seen<'s, 'a> {
             glyph: look.glyph,
             tone: look.tone,
             level,
+            covers: look.covers,
             links: self.links(at, |_, next| {
                 self.sees(next)
                     && self

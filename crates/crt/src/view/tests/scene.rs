@@ -287,7 +287,7 @@ fn hidden_things_are_absent_from_the_scene() {
         },
     );
     vanishes(
-        "foot_pedals",
+        "saddle_pedal",
         5,
         |scene, at| contents(scene, at, |c| c.vehicle.clone()).is_some(),
         |game, at| {

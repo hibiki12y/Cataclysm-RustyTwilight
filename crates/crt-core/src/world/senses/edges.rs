@@ -53,6 +53,8 @@ pub enum EdgeSquare<'a> {
         at: [i16; 2],
         cell: Cell<'a>,
         objects: EdgeObjects<'a>,
+        /// Too dark for colors, see `World::dim_with`.
+        dim: bool,
     },
     Memory {
         at: [i16; 2],
@@ -468,7 +470,7 @@ impl<'a> Window<'a> {
         f32::from(distance) * self.weather <= f32::from(reach)
     }
 
-    fn visible(&self, at @ [x, y]: [u16; 2], cell: Cell<'_>) -> bool {
+    fn visible(&self, at: [u16; 2], cell: Cell<'_>) -> bool {
         let d = range(at);
         if d > self.range || !self.clear(at) {
             return false;
@@ -482,7 +484,21 @@ impl<'a> Window<'a> {
         {
             return self.lit(at, d);
         }
-        // A wall reflects light only on the face toward the eyes.
+        self.faces(at, |q| self.lit(q, d) && self.clear(q))
+    }
+
+    /// The same limit as on the active map: BN's `lit_level::LOW`.
+    fn dim(&self, at: [u16; 2], cell: Cell<'_>) -> bool {
+        let lit = |q| self.light_for(q) > super::LIGHT_AMBIENT_LIT;
+        if cell.transparent() {
+            !lit(at)
+        } else {
+            !self.faces(at, lit)
+        }
+    }
+
+    /// A wall reflects light only on the face toward the eyes.
+    fn faces(&self, [x, y]: [u16; 2], reflects: impl Fn([u16; 2]) -> bool) -> bool {
         let dx = i32::from(VIEW) - i32::from(x);
         let dy = i32::from(VIEW) - i32::from(y);
         (y.saturating_sub(1)..=(y + 1).min(WIDTH - 1)).any(|qy| {
@@ -490,8 +506,7 @@ impl<'a> Window<'a> {
                 let q = [qx, qy];
                 (i32::from(qx) - i32::from(x)) * dx + (i32::from(qy) - i32::from(y)) * dy >= 0
                     && self.squares[slot(q)].cell.is_some_and(Cell::transparent)
-                    && self.lit(q, d)
-                    && self.clear(q)
+                    && reflects(q)
             })
         })
     }
@@ -514,7 +529,12 @@ impl<'a> Window<'a> {
                 let square = self.squares[slot(p)];
                 if let Some(cell) = square.cell.filter(|&cell| self.visible(p, cell)) {
                     let objects = self.objects.get(&slot(p)).copied().unwrap_or_default();
-                    result.push(EdgeSquare::Shown { at, cell, objects });
+                    result.push(EdgeSquare::Shown {
+                        at,
+                        cell,
+                        objects,
+                        dim: self.dim(p, cell),
+                    });
                 }
             }
         }

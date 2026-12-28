@@ -42,7 +42,7 @@ async function inspect(context, origin) {
 
   const current = () => messages.at(-1).snapshot;
   const start = current().scene;
-  const wheel = start.cells.find(c => c.contents?.vehicle?.parts.some(p => start.ids[p.id] === 'wheel_motorbike'));
+  const wheel = start.cells.find(c => start.ids[c.contents?.vehicle?.part] === 'wheel_motorbike');
   assert.ok(wheel, 'the new biker must see the front wheel');
   const press = key => page.keyboard.press(key);
   let parked;

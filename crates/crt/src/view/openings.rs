@@ -114,7 +114,11 @@ impl Seen<'_, '_> {
                     vehicle: o
                         .vehicle
                         .and_then(|id| self.world().vehicle(id))
-                        .map(|v| self.vehicle_tile(v, o.at, ids)),
+                        .and_then(|v| {
+                            // BN shows who sits below, else the roof.
+                            let above = o.resident.is_none() && o.monster.is_none();
+                            self.vehicle_tile(v, o.at, above, ids)
+                        }),
                     item: o
                         .items
                         .first()

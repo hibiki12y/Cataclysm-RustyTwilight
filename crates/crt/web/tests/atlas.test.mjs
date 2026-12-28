@@ -223,10 +223,11 @@ test('weighted sprites, rotates arrays, and deterministic variant(pos) match Rus
     assert.equal(variant(pos), rustVariant(pos.x, pos.y));
   }
 
-  assert.equal(vehicleRotation('north'), 0);
-  assert.equal(vehicleRotation('west'), 1);
-  assert.equal(vehicleRotation('south'), 2);
-  assert.equal(vehicleRotation('east'), 3);
+  // BN tileray::dir4: a diagonal vehicle leans to the north or the south.
+  for (const [facing, rotation] of [
+    ['north', 0], ['north_east', 0], ['north_west', 0], ['west', 1],
+    ['south', 2], ['south_east', 2], ['south_west', 2], ['east', 3],
+  ]) assert.equal(vehicleRotation(facing), rotation, facing);
 });
 
 test('fallback.png ASCII glyph lookup resolves printable characters', () => {

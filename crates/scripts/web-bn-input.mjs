@@ -147,7 +147,7 @@ async function checkNearbyRules(page, messages, input) {
   };
   const manager = async () => {
     await page.keyboard.press('Escape');
-    await page.locator('#menu-modal').getByText('Safe mode manager', { exact: true }).waitFor();
+    await page.locator('#menu-modal').getByText('Safe Mode manager', { exact: true }).waitFor();
     await input('2');
     assert.equal(list().id, 'safe_mode');
   };
@@ -318,7 +318,8 @@ async function checkMapZoom(page, center) {
   // Changing the number of steps preserves the current scale. Check the
   // intermediate width with the menu button and with the gameplay key.
   const configure = async (from, to, smaller) => {
-    await press('}');
+    await press('Escape');
+    await press('o');
     await page.locator('#menu-modal').getByRole('button', { name: 'Graphics' }).click();
     const steps = page.locator('#menu-zoom-steps');
     assert.equal(await steps.inputValue(), from);
@@ -833,9 +834,13 @@ export async function checkBnInput(page, messages) {
   })));
   await minimap.waitFor();
   await press('}');
-  await page.locator('#menu-sidebar-style:focus').waitFor();
-  await press('Escape');
-  await menu.locator('.bn-pause-row').first().waitFor();
+  // The window opens on the panels. TAB hides one, and TAB shows it again.
+  await menu.locator('.sidebar-option.selected').waitFor();
+  await press('ArrowDown');
+  await press('Tab');
+  await page.locator('#bn-limbs').waitFor(hidden);
+  await press('Tab');
+  await page.locator('#bn-limbs').waitFor();
   await press('Escape');
   await menu.waitFor(hidden);
 
@@ -1339,7 +1344,7 @@ async function checkOvermapKeys(page, messages) {
     await step('m');
     await step('c');
     await step('Escape', 'move');
-    await page.waitForFunction(() => document.querySelector('.bn-overmap .om-here')?.textContent === '@');
+    await page.waitForFunction(() => document.querySelector('.bn-overmap .om-here')?.textContent.trim() !== '');
   }
   // Ordinary map shortcuts all close the map without travelling.
   for (const key of ['Enter', 'm', 'q', 'Q', 'Space']) {

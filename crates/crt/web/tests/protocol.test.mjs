@@ -482,7 +482,7 @@ test('scene.below renders after ground with furniture, contents, actors, and dep
     depth: 2,
     terrain: { id: 0, glyph: '.' },
     furniture: { id: 1, glyph: 'h' },
-    vehicle: { facing: 'north', parts: [{ id: 2, broken: false, open: false }], origin: true },
+    vehicle: { facing: 'north', part: 2, glyph: 'V', color: 7, seed: 0 },
     item: 3,
     more_items: true,
     body: { at: pos, id: 4, rises: true },
@@ -1106,7 +1106,7 @@ test('Phase 4 helpers cover F1/F3, Walk strip, read_only, formatHudNeed, locales
   assert.equal(asciiColorForTerrain('t_water_sh', '~'), 'BLUE');
   assert.equal(asciiColorForTerrain('t_dirt', '.'), 'YELLOW');
 
-  // Vehicle skips parts whose fg resolves to unknownIndex (HitButton_iso ??? fix).
+  // A part whose tile is the unknown sprite (HitButton_iso ???) gets the next stand-in.
   const drawnSprites = [];
   const fakeCtx = {
     fillStyle: '',
@@ -1131,9 +1131,8 @@ test('Phase 4 helpers cover F1/F3, Walk strip, read_only, formatHudNeed, locales
     },
   };
   r.drawVehicle(
-    { ids: ['missing', 'wheel'] },
-    { x: 1, y: 1 },
-    { facing: 'north', origin: false, parts: [{ id: 0 }, { id: 1 }] },
+    { ids: ['missing', 'vp_wheel'] },
+    { facing: 'north', part: 0, looks: [1], glyph: 'o', color: 8, seed: 0 },
     { x: 0, y: 0, w: 48, h: 24 },
   );
   assert.deepEqual(drawnSprites, [42]);
@@ -1363,7 +1362,7 @@ test('only a live scenario on the BN map uses named actions, case-sensitive bind
   }
 });
 
-test('MapRenderer renders pure black void, floor-reset camera, focus reticle, aim sightline, and real HP bar', () => {
+test('MapRenderer renders pure black void, floor-reset camera, focus reticle, and aim sightline', () => {
   const fills = [];
   const fakeCtx = {
     setTransform() {},
@@ -1432,7 +1431,7 @@ test('MapRenderer renders pure black void, floor-reset camera, focus reticle, ai
     assert.equal(fills[0].style, '#000000');
     assert.equal(fills.some((f) => f.style === '#0f161a'), false, 'checkerboard void must be gone');
     assert.equal(fills.some((f) => f.style === BN_COLORS.RED), true, 'blocked aim sightline uses red');
-    assert.equal(fills.some((f) => f.style === BN_COLORS.YELLOW), true, 'half-HP bar uses yellow');
+    assert.equal(fills.some((f) => f.style === BN_COLORS.YELLOW), false, 'BN draws no HP bar on the map');
 
     // Floor change resets camera pan cleanly.
     renderer.pan = [32, 16];

@@ -49,52 +49,73 @@ function inside(tile, rect) {
   }
 }
 
-// Use the actual monster and contents painters. Even a one-pixel indicator
-// must distinguish low HP from full HP and a stack from a single item.
-test('small map badges remain legible and fit their square or diamond', () => {
-  const scene = { ids: ['rock', 'fd_smoke', 'mon_zombie'] };
+// BN marks a pile, a loaded trunk and a watching creature with tiles of the
+// tileset, which cover the square at any zoom. Record the tiles instead of
+// pixels: HP bars, badges and field pips of older versions must not return.
+test('marks on the map are the tiles of BN at every zoom', () => {
+  const scene = { ids: ['rock', 'fd_smoke', 'mon_zombie', 'trunk'] };
   for (const projection of ['square', 'isometric']) {
-    for (const width of [2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) {
+    for (const width of [2, 5, 11, 32]) {
       const { renderer, fills, tile } = drawing(width, projection);
-      const capture = paint => {
-        fills.length = 0;
-        paint();
-        assert.ok(fills.length);
-        for (const rect of fills) inside(tile, rect);
-        return [...fills];
-      };
-      const monster = hp => capture(() => renderer.drawMonster(scene, at,
-        { id: 2, burning: true }, tile, { hp, max_hp: 10 }));
-      const full = monster(10).find(r => r.color === BN_COLORS.LGREEN);
-      const low = monster(1).find(r => r.color === BN_COLORS.RED);
-      assert.ok(full && low);
-      assert.ok(full.w > low.w || (tile.w < 4 && projection === 'isometric'));
-      const item = more_items => capture(() => renderer.drawContents(scene, at, { item: 0, more_items }, tile));
-      assert.notDeepEqual(item(false), item(true));
-      const pips = capture(() => renderer.drawContents(scene, at,
-        { field: { id: 1, level: 3, tone: 'danger' } }, tile));
-      if (projection === 'square' || width >= 6) assert.equal(pips.length, 3);
-      capture(() => renderer.drawBody(scene, { id: 2, rises: true }, tile));
+      const tiles = [];
+      renderer.atlas.draw = (_ctx, id) => { tiles.push(id); return true; };
+      renderer.atlas.resolveOriented = id => { tiles.push(id); return { bg: null, fg: 1 }; };
+      renderer.atlas.isUnknownSprite = () => false;
+      renderer.atlas.drawSprite = () => true;
+      const drawn = paint => { tiles.length = 0; paint(); return [...tiles]; };
+      const contents = has => drawn(() => renderer.drawContents(scene, at, has, tile));
+      const monster = near => drawn(() => renderer.drawMonster(scene, at, { id: 2 }, tile, near));
+      const vehicle = laden => drawn(() => renderer.drawVehicle(scene,
+        { facing: 'east', part: 3, glyph: 'H', color: 1, seed: 0, laden }, tile));
+
+      assert.deepEqual(contents({ item: 0 }), ['rock']);
+      assert.deepEqual(contents({ item: 0, more_items: true }), ['rock', 'highlight_item']);
+      const field = { id: 1, level: 3, tone: 'danger' };
+      assert.deepEqual(contents({ item: 0, field }), ['fd_smoke', 'rock']);
+      assert.deepEqual(contents({ item: 0, more_items: true, field: { ...field, covers: true } }), ['fd_smoke']);
+      assert.deepEqual(monster({ hp: 1, max_hp: 10 }), ['mon_zombie']);
+      assert.deepEqual(monster({ watches: 'hostile' }), ['mon_zombie', 'overlay_hostile_sees_player']);
+      assert.deepEqual(vehicle(false), ['vp_trunk']);
+      assert.deepEqual(vehicle(true), ['vp_trunk', 'highlight_item']);
+      assert.deepEqual(drawn(() => renderer.drawRevival({ id: 2, rises: false }, tile)), []);
+      assert.deepEqual(drawn(() => renderer.drawRevival({ id: 2, rises: true }, tile)),
+        ['zombie_revival_indicator']);
+      assert.deepEqual(fills, []);
+
+      // Without the tile BN lays a blue veil over the whole square.
+      renderer.atlas.draw = (_ctx, id) => id !== 'highlight_item';
+      renderer.drawContents(scene, at, { item: 0, more_items: true }, tile);
+      if (projection === 'square') {
+        assert.deepEqual(fills, [{ ...tile, color: 'rgba(0, 0, 127, 0.5)' }]);
+      }
     }
   }
 });
 
-// Regular zoom keeps the outlined HP meter, all three field pips and the
-// black-backed plus badge for a stack on both projections.
-test('normal zoom retains the original badge sizes and positions', () => {
-  const scene = { ids: ['rock', 'fd_smoke', 'mon_zombie'] };
-  for (const projection of ['square', 'isometric']) {
-    const { renderer, fills, tile } = drawing(32, projection);
-    renderer.drawMonster(scene, at, { id: 2 }, tile, { hp: 10, max_hp: 10 });
-    renderer.drawContents(scene, at, {
-      item: 0, more_items: true, field: { id: 1, level: 3, tone: 'danger' },
-    }, tile);
-    assert.deepEqual(fills.map(r => [r.x - tile.x, r.y - tile.y, r.w, r.h]), [
-      [7, tile.h - 5, 19, 4], [8, tile.h - 4, 17, 2],
-      [24, tile.h - 5, 6, 3], [24, 1, 7, 7], [27, 2, 1, 5], [25, 4, 5, 1],
-      [2, 2, 2, 2], [5, 2, 2, 2], [8, 2, 2, 2],
-    ]);
-  }
+// A tileset without a tile draws the one that BN's data names in its place,
+// also on a remembered square after the scene has stopped naming the id.
+test('missing tiles use the looks that the server names', () => {
+  const { renderer, tile } = drawing(32, 'square');
+  const tiles = [];
+  renderer.atlas.draw = (_ctx, id) => { tiles.push(id); return id === 't_floor'; };
+  renderer.learnLooks({ t_garage_floor: { tiles: ['t_missing', 't_floor'], glyph: '.', color: 7 } });
+  renderer.learnLooks(undefined);
+  assert.equal(renderer.drawNamedSprite('t_garage_floor', 0, '.', tile, at), true);
+  assert.deepEqual(tiles, ['t_garage_floor', 't_missing', 't_floor']);
+  assert.equal(renderer.drawNamedSprite('t_other', 0, '.', tile, at), false);
+});
+
+// BN remembers a parked vehicle and forgets one under way.
+test('the map memory keeps parked vehicles only', () => {
+  const { renderer } = drawing(32, 'square');
+  const cell = (x, moving) => ({ seen: 'shown', at: { x, y: 8 }, terrain: { id: 0, glyph: '.' },
+    contents: { vehicle: { facing: 'west', part: 1, looks: [2], glyph: 'o', color: 8, seed: 3, moving } } });
+  const cells = [cell(1, false), cell(2, true)];
+  renderer.rememberShownCells({ zone: 'z', floor: 0, width: 9, height: 9, ids: ['t_dirt', 'wheel', 'vp_disc'],
+    cells, changedCells: cells, cellMap: new Map(), isFull: true }, 1);
+  const kept = [...renderer.memorySprites.values()].flatMap(mem => [...mem.values()]).map(m => m.vehicle);
+  assert.deepEqual(kept, [{ tiles: ['vp_wheel', 'vp_disc'], facing: 'west', state: '', seed: 3,
+    glyph: 'o', color: 8 }, null]);
 });
 
 // Paint a full frame so the real viewport, sight line, target brackets,
