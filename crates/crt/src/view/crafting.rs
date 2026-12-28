@@ -25,7 +25,7 @@ impl Language {
     }
 
     /// The name of what a recipe makes.
-    pub(super) fn result_name<'a>(self, world: &'a World, recipe: &'a Recipe) -> &'a str {
+    pub(crate) fn result_name<'a>(self, world: &'a World, recipe: &'a Recipe) -> &'a str {
         let data = world.map().catalog();
         if let Some(def) = data.item_definition(&recipe.result) {
             let translated = self.item_name(def);

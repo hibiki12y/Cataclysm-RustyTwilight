@@ -35,11 +35,24 @@ pub(in crate::controls) fn matches_filter(world: &World, it: ItemInstance, filte
     let category = world
         .inventory_group(it.id)
         .and_then(|(id, name)| crate::view::zones::korean_inventory_category(id, name));
-    world.filter_with_aliases(
+    let mut materials = Vec::new();
+    if !filter.is_ascii() && filter.contains(':') {
+        let lang = crate::translate::Tongue::bundled_korean();
+        for id in world
+            .item_definition(it.kind)
+            .into_iter()
+            .flat_map(|d| &d.materials)
+        {
+            let label = lang.named(world.map().catalog(), crt_core::Named::Material, id);
+            materials.push((id.as_str(), label));
+        }
+    }
+    world.filter_with_inventory_names(
         filter,
         item,
         &aliases,
         category.as_ref().map_or(&[], |names| names.as_slice()),
+        &materials,
     )
 }
 

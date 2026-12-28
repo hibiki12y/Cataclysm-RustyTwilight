@@ -90,18 +90,12 @@ pub(super) fn list(
             list.title = name_on(&view, &game.mission, world, it.id);
             let (mg, ml) = world.transfer_dimensions(it.id, world.item_units(it.id));
             let mut paragraphs = vec![format!("{} g · {ml} ml", mg / 1000)];
-            if let Some((text, context)) = world
-                .map()
-                .catalog()
-                .description_entry(Described::Item, world.item_id(it.kind))
-            {
-                paragraphs.push(
-                    language
-                        .description_text(text, context)
-                        .chars()
-                        .take(4096)
-                        .collect(),
-                );
+            if let Some(text) = language.catalog_description(
+                world.map().catalog(),
+                Described::Item,
+                world.item_id(it.kind),
+            ) {
+                paragraphs.push(text.chars().take(4096).collect());
             }
             list.passage = Some(Passage {
                 paragraphs,

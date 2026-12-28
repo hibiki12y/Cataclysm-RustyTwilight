@@ -6,7 +6,7 @@ use crt_core::crafting::{Recipe, RecipeCatalog, RecipeCategory};
 use serde::{Deserialize, Serialize};
 
 use super::{CraftMenu, Entry, Mission, Mode, Session};
-use crate::view::{screen::unprintable, Language};
+use crate::{translate::Tongue, view::screen::unprintable};
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -74,11 +74,10 @@ fn matches_query(mission: &Mission, recipe: &Recipe, query: &str) -> bool {
                 .map_or((false, part), |s| (true, s.trim()));
             let (prefix, value) = term.split_once(':').unwrap_or(("", term));
             let text = |s: &str| s.to_lowercase().contains(value);
-            let item = |id: &str| {
-                text(id)
-                    || data.item_definition(id).is_some_and(|def| text(&def.name))
-                    || (!value.is_ascii() && text(Language::Ko.item_name_by_id(data, id)))
-            };
+            let source =
+                |id: &str| text(id) || data.item_definition(id).is_some_and(|def| text(&def.name));
+            let item =
+                |id: &str| source(id) || text(Tongue::bundled_korean().item_name_by_id(data, id));
             let found = match prefix {
                 "t" => recipe
                     .requirements
@@ -106,7 +105,11 @@ fn matches_query(mission: &Mission, recipe: &Recipe, query: &str) -> bool {
                 "m" => {
                     mission.knows_recipe(&recipe.id) == matches!(value, "y" | "yes" | "true" | "1")
                 }
-                _ => text(&recipe.id) || item(&recipe.result),
+                _ => {
+                    text(&recipe.id)
+                        || source(&recipe.result)
+                        || text(Tongue::bundled_korean().result_name(&mission.world, recipe))
+                }
             };
             found != reject
         })

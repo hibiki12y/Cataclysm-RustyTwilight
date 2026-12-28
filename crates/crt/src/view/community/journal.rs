@@ -120,7 +120,7 @@ impl Language {
                 }
             }
         }
-        let mut summary = self.description_text(&def.description, None);
+        let mut summary = self.translate_block(&def.description, None);
         for gift in &def.rewards {
             summary = summary.replace(
                 &format!("<reward_count:{}>", gift.item),

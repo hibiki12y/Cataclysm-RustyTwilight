@@ -687,6 +687,32 @@ fn scenario_inventory_filter_accepts_bn_terms_and_korean_text() {
     assert!(copy.commands().is_empty());
 }
 
+/// A lighter has two materials, a bottle only one. Test any, all, nested
+/// and negative filters against the same labels as the Korean detail pane.
+#[test]
+fn scenario_inventory_matches_each_translated_material_separately() {
+    let mut run = shelter();
+    let lighter = give(&mut run, "lighter");
+    let bottle = give(&mut run, "bottle_plastic");
+    let world = &run.mission.world;
+    let matches = |id, query| matches_filter(world, world.instance(id).unwrap(), query);
+    for query in [
+        "m:플라스틱",
+        "m:Plastic",
+        "m:알루미늄",
+        "b:m:알루미늄;m:플라스틱",
+    ] {
+        assert!(matches(lighter, query), "{query}");
+    }
+    assert!(!matches(lighter, "M:플라스틱"));
+    assert!(!matches(lighter, "m:플라스틱,-m:알루미늄"));
+    assert!(matches(bottle, "M:플라스틱"));
+    assert!(matches(bottle, "m:플라스틱,-m:알루미늄"));
+    assert!(!matches(bottle, "m:알루미늄"));
+    assert!(!matches(bottle, "c:플라스틱"));
+    assert!(!world.filter_matches("m:플라스틱", &world.loot_item(bottle).unwrap()));
+}
+
 /// Filter the same phone and ear plugs by their displayed BN categories.
 /// Combinations, exclusions and a reload must keep the same physical ids
 /// when the browser switches between Korean and English.

@@ -99,12 +99,47 @@ fn scenario_tiles_prefer_installed_names_and_descriptions() {
     assert!(notices.is_empty());
     assert_eq!(ko.terrain_or_furniture_name(dead), "시든 잔디");
     assert_eq!(
-        ko.tile_description(data, Described::Terrain, &dead.id),
+        ko.catalog_description(data, Described::Terrain, &dead.id)
+            .unwrap(),
         "번역된 설명"
     );
     assert_eq!(
         ko.terrain_or_furniture_name(data.furniture("f_locker").unwrap()),
         "사물함"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// Install a mod beside the offline scenario dictionary. Its translated
+/// description wins and its markup is stripped before the result is shown.
+#[test]
+fn scenario_inventory_honors_installed_names_and_descriptions() {
+    use crate::{
+        client::{status::Status, tests::shelter},
+        view::snapshot::Snapshot,
+    };
+    use crt_core::Described;
+    let data = &crate::client::tests::checkout().0;
+    let detail = data.description(Described::Item, "lighter").unwrap();
+    let catalog = po("Aluminum", "알루미늄 합금")
+        + &format!("\nmsgid \"{detail}\"\nmsgstr \"<color_green>번역한 라이터</color>\"\n");
+    let root = folder("scenario-gear", &[("mod/lang/ko.po", catalog.as_bytes())]);
+    let mut all = languages(&root, &[&root.join("mod")]);
+    all.enable_survivor_names();
+    let (ko, notices) = all.open(named("ko_KR"));
+    assert!(notices.is_empty());
+    let mut game = shelter();
+    game.scenario_action("inventory").unwrap();
+    let snapshot = Snapshot::for_web(&game, Status::default(), ko);
+    let inventory = serde_json::to_value(snapshot.inventory.unwrap()).unwrap();
+    let details = &inventory["details"];
+    assert_eq!(details["description"], "번역한 라이터");
+    assert!(
+        details["lines"].as_array().unwrap().iter().any(|line| {
+            line.as_str()
+                .is_some_and(|s| s.contains("알루미늄 합금, 플라스틱"))
+        }),
+        "{details}"
     );
     fs::remove_dir_all(root).unwrap();
 }

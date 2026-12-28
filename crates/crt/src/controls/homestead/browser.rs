@@ -136,6 +136,11 @@ impl<'a> BuildRow<'a> {
                             .is_some_and(|def| contains(&def.name))
                         || !needle.is_ascii()
                             && contains(Language::Ko.item_name_by_id(data, &item.id))
+                        || game.scenario_world()
+                            && contains(
+                                crate::translate::Tongue::bundled_korean()
+                                    .item_name_by_id(data, &item.id),
+                            )
                 })
             }
             "" => {
@@ -728,6 +733,25 @@ mod tests {
         table.press(Input::Enter, &mut game);
         assert!(!game.homestead.projects(&game).is_empty());
         assert_same(&game, &reload(&game), "filtered requirements");
+        let matches = |game: &Session| {
+            game.homestead
+                .projects(game)
+                .iter()
+                .map(|p| p.group().to_owned())
+                .collect::<BTreeSet<_>>()
+        };
+        let nails = matches(&game);
+        table.press(Input::Char('!'), &mut game);
+        table.press(Input::Char('/'), &mut game);
+        table.done(
+            Command::Text {
+                text: "c:못,q:hammer".into(),
+            },
+            &mut game,
+        );
+        table.press(Input::Enter, &mut game);
+        assert!(!nails.is_disjoint(&matches(&game)));
+        assert_same(&game, &reload(&game), "Korean construction component");
         let mut invalid = game.homestead.clone();
         invalid.index = usize::MAX;
         assert!(!invalid.valid_for(&game, game.mode));

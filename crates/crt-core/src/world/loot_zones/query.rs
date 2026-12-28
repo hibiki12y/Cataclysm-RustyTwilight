@@ -8,6 +8,14 @@ use std::collections::BTreeSet;
 /// zone_manager::MAX_DISTANCE.
 const RANGE: u32 = 10;
 
+/// Display aliases affect inventory searches only. Material aliases stay
+/// paired with their ids so M: still has to match every physical material.
+#[derive(Clone, Copy, Default)]
+struct FilterNames<'a> {
+    categories: &'a [&'a str],
+    materials: &'a [(&'a str, &'a str)],
+}
+
 /// What the zones and their filters look at in one item.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LootItem {
@@ -280,12 +288,18 @@ impl World<'_> {
     /// Resolve the category id and untranslated name together, including
     /// the category of a filled container's first item.
     pub fn inventory_group(&self, id: u64) -> Option<(&str, &str)> {
-        let data = self.map().catalog().loot_catalog().ok()?;
         let front = self
             .contents(id)
             .or_else(|| self.items.cargo.get(&id)?.contents)
             .map_or(self.stored_item(id)?.kind, |stack| stack.kind);
-        let (key, category) = self.loot_category(data, front);
+        self.inventory_group_for_kind(front)
+    }
+
+    /// The inventory category of an observed item type. A distant bottle
+    /// identifies the vessel without revealing the drink inside it.
+    pub fn inventory_group_for_kind(&self, kind: Item) -> Option<(&str, &str)> {
+        let data = self.map().catalog().loot_catalog().ok()?;
+        let (key, category) = self.loot_category(data, kind);
         Some((key, category.map_or(key, |cat| cat.name.as_str())))
     }
 
@@ -399,15 +413,34 @@ impl World<'_> {
     pub fn filter_with_aliases(
         &self,
         filter: &str,
+        item: LootItem,
+        translated: &str,
+        categories: &[&str],
+    ) -> bool {
+        self.filter_with_inventory_names(filter, item, translated, categories, &[])
+    }
+
+    /// Include the translated label for each material in m: and M: terms.
+    pub fn filter_with_inventory_names(
+        &self,
+        filter: &str,
         mut item: LootItem,
         translated: &str,
         categories: &[&str],
+        materials: &[(&str, &str)],
     ) -> bool {
         if translated != item.name {
             item.name.push('\n');
             item.name.push_str(translated);
         }
-        self.filter_with_category(filter, &item, categories)
+        self.filter_with_names(
+            filter,
+            &item,
+            FilterNames {
+                categories,
+                materials,
+            },
+        )
     }
 
     /// item_filter_from_string: terms between commas of which one must
@@ -416,18 +449,18 @@ impl World<'_> {
     /// all of them, q quality, b two terms, d parts, n note, k skill. The
     /// lists of CRT show BN ids, so a name also matches by its id.
     pub fn filter_matches(&self, filter: &str, item: &LootItem) -> bool {
-        self.filter_with_category(filter, item, &[])
+        self.filter_with_names(filter, item, FilterNames::default())
     }
 
-    fn filter_with_category(&self, filter: &str, item: &LootItem, categories: &[&str]) -> bool {
+    fn filter_with_names(&self, filter: &str, item: &LootItem, names: FilterNames) -> bool {
         let filter: String = filter.chars().filter(|ch| !"{}".contains(*ch)).collect();
         if filter.is_empty() {
             return true;
         }
         if !filter.contains(',') {
             return match filter.strip_prefix('-') {
-                Some(rest) => !self.filter_with_category(rest, item, categories),
-                None => self.term_matches(&filter, item, categories),
+                Some(rest) => !self.filter_with_names(rest, item, names),
+                None => self.term_matches(&filter, item, names),
             };
         }
         let terms = filter
@@ -435,7 +468,7 @@ impl World<'_> {
             .map(str::trim)
             .filter(|term| !term.is_empty());
         let (without, with): (Vec<_>, Vec<_>) = terms.partition(|term| term.starts_with('-'));
-        let takes = |term: &&str| self.filter_with_category(term, item, categories);
+        let takes = |term: &&str| self.filter_with_names(term, item, names);
         // Without any term BN finds nothing, as neither list is used then.
         if with.is_empty() {
             return !without.is_empty() && without.iter().all(takes);
@@ -478,7 +511,7 @@ impl World<'_> {
         })
     }
 
-    fn term_matches(&self, term: &str, item: &LootItem, categories: &[&str]) -> bool {
+    fn term_matches(&self, term: &str, item: &LootItem, names: FilterNames) -> bool {
         let catalog: &Catalog = self.map().catalog();
         let id = self.item_id(item.item);
         let def = self.item_definition(item.item);
@@ -496,18 +529,22 @@ impl World<'_> {
             ids.map(|id| {
                 let name = data.and_then(|data| data.materials.get(id));
                 contains(name.unwrap_or(id), wanted)
+                    || names
+                        .materials
+                        .iter()
+                        .any(|&(key, alias)| key == id && contains(alias, wanted))
             })
         };
         match letter {
             'c' => {
-                categories.iter().any(|alias| contains(alias, wanted))
+                names.categories.iter().any(|alias| contains(alias, wanted))
                     || data.is_some_and(|data| {
                         let (id, category) = self.loot_category(data, item.front);
                         contains(category.map_or(id, |category| &category.name), wanted)
                     })
             }
             'm' => materials().any(|fits| fits),
-            'M' => materials().next().is_some() && materials().all(|fits| fits),
+            'M' => def.is_some_and(|def| !def.materials.is_empty()) && materials().all(|fits| fits),
             'q' => data
                 .zip(catalog.recipe_catalog().ok())
                 .is_some_and(|(data, recipes)| {
@@ -518,10 +555,10 @@ impl World<'_> {
                 }),
             'b' => {
                 let Some((first, second)) = wanted.split_once(';') else {
-                    return self.filter_with_category(wanted, item, categories);
+                    return self.filter_with_names(wanted, item, names);
                 };
-                self.filter_with_category(first, item, categories)
-                    && self.filter_with_category(second, item, categories)
+                self.filter_with_names(first, item, names)
+                    && self.filter_with_names(second, item, names)
             }
             'd' => {
                 let recipes = catalog.recipe_catalog().ok();
