@@ -1296,12 +1296,13 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
     const look = list.id === 'look' && snapshot.overmap_mini?.kind === 'scenario' && handlers.keymap === 'bn';
     const hint = adjacent
       ? tr(lang, '방향키나 옆 칸을 눌러 바로 실행', 'Press a direction or tap a tile to act immediately.')
-      : look ? tr(lang, 'Enter 확인 · Esc 취소', 'Enter confirm · Esc cancel')
+      : look ? tr(lang, 'Enter 또는 왼쪽 클릭으로 종료', 'Enter or left click to finish')
       : tr(lang, '지도에서 칸 선택 (Enter 확인 · Esc 취소)', 'Select square on map (Enter confirm · Esc cancel)');
     cursorBanner.appendChild(el('span', adjacent ? 'bn-fg-yellow adjacent-prompt' : 'bn-fg-yellow', list.title + ' — ' + hint));
     const btnRow = el('div', 'modal-btn-row');
     if (!adjacent || allowsHere(list.id)) {
-      const choose = adjacent ? tr(lang, '현재 칸 (5)', 'Here (5)') : tr(lang, '선택', 'Choose');
+      const choose = adjacent ? tr(lang, '현재 칸 (5)', 'Here (5)')
+        : look ? tr(lang, '칸 정보 (.)', 'Tile information (.)') : tr(lang, '선택', 'Choose');
       const confirmBtn = el('button', 'control-btn btn-accent', choose);
       confirmBtn.type = 'button';
       confirmBtn.disabled = !canMutate;
@@ -3842,9 +3843,9 @@ function screenBindings(lang, snapshot, projection) {
   if (snapshot.mode === 'panel' && snapshot.map) {
     rows.set('← ↑ ↓ →', tr(lang, '칸 선택', 'Select a square'));
     for (const [key, label] of directionBindings(lang, projection)) rows.set(key, label);
-    rows.set('Enter / 5 / .', tr(lang, '확인', 'Confirm'));
     if (snapshot.list?.id === 'look') {
       rows.set('e', tr(lang, '칸 상세 정보', 'Extended description'));
+      rows.set('5 / .', tr(lang, '칸 정보', 'Tile information'));
       rows.set('f', tr(lang, '고속 이동 전환', 'Toggle fast scroll'));
       rows.set('0', tr(lang, '현재 위치로', 'Recenter on player'));
       rows.set('V', tr(lang, '주변 물품과 생물, 차량', 'List items, creatures and vehicles'));
@@ -3857,9 +3858,10 @@ function screenBindings(lang, snapshot, projection) {
       rows.set('N', tr(lang, '미니맵 전환', 'Toggle minimap'));
       // The underlying list can offer a paid peek on e. The active LOOK
       // cursor opens its own extended description at no action cost.
-      rows.set('Esc', tr(lang, '뒤로', 'Back'));
+      rows.set('Enter / Esc', tr(lang, '둘러보기 종료', 'Finish looking'));
       return [...rows];
     }
+    rows.set('Enter / 5 / .', tr(lang, '확인', 'Confirm'));
   } else if (['open', 'close', 'reach', 'aim'].includes(snapshot.mode)) {
     rows.set('← ↑ ↓ →', tr(lang, '방향 선택', 'Choose a direction'));
     for (const [key, label] of directionBindings(lang, projection)) rows.set(key, label);

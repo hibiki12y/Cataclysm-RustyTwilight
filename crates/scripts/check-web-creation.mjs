@@ -756,7 +756,7 @@ async function checkShelterInteractions(page, messages) {
   assert.deepEqual(current().scene.focus, target);
   await step('0', 'panel');
   assert.deepEqual(current().scene.focus, { x, y });
-  await step('Escape', 'panel');
+  await step('Enter', 'panel');
   assert.equal(current().list.title, 'Nearby creatures');
   assert.equal(selected().id, resident);
   await step('Shift+Tab', 'panel');
@@ -1142,12 +1142,12 @@ async function crossMapBoundary(browser, dir) {
       const click = () => act(() => page.mouse.click(
         box.x + box.width / 2 + dx * zoom, box.y + box.height / 2), 'cross-boundary click');
       // Look through the boundary in both directions. The visible cursor
-      // and Enter must refer to that neighboring tile, never to our feet.
+      // and tile information must refer to the same neighboring tile.
       const action = messages.at(-1).snapshot.action;
       await key(saved ? ';' : 'x');
       await page.locator('#cursor-banner').waitFor();
       if (saved) {
-        // Deliver the hover inspection only once the click has cleared
+        // Deliver the hover inspection only once the tap has cleared
         // that preview. Its reply precedes the cursor snapshot on the same
         // socket. Dropping the stale reply must not hide the new description.
         await page.evaluate(() => {
@@ -1168,7 +1168,8 @@ async function crossMapBoundary(browser, dir) {
           };
         });
         await page.mouse.move(box.x + box.width / 2 + dx * zoom, box.y + box.height / 2);
-        await click();
+        await act(() => page.touchscreen.tap(
+          box.x + box.width / 2 + dx * zoom, box.y + box.height / 2), 'pin LOOK across the boundary');
         assert.deepEqual(await page.evaluate(() => window.boundaryHover), { type: 'inspect', ...scene.focus });
       } else for (let i = 0; i < dx; ++i) await key('ArrowRight');
       assert.equal(messages.at(-1).snapshot.list.id, 'look');
@@ -1176,7 +1177,7 @@ async function crossMapBoundary(browser, dir) {
       assert(!route());
       const coords = scene.focus.x + ',' + scene.focus.y;
       await page.locator('#inspect-coords').filter({ hasText: coords }).waitFor();
-      await key('Enter');
+      await key('.');
       await page.locator('#list-modal').waitFor();
       const detail = messages.at(-1).snapshot.list;
       assert(detail.title.includes(String(Math.abs(dx))));
@@ -1211,7 +1212,7 @@ async function crossMapBoundary(browser, dir) {
       assert.equal(messages.at(-1).reply, 'quit');
       await stop(false);
       assert.deepEqual(errors, []);
-    });
+    }, { hasTouch: true });
   }
 }
 
