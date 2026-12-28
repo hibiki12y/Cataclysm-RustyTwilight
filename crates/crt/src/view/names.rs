@@ -5,7 +5,9 @@ mod korean;
 use crt_core::ToolStop;
 use std::fmt;
 
-use crt_core::{Catalog, Item, ItemDefinition, ItemInstance, MonsterDefinition, Named, World};
+use crt_core::{
+    Catalog, Described, Item, ItemDefinition, ItemInstance, MonsterDefinition, Named, World,
+};
 use unicode_width::UnicodeWidthStr;
 
 use super::{
@@ -226,10 +228,67 @@ impl Language {
             .map_or(m.kind.id(), |def| self.monster_name(def))
     }
 
-    /// Localized terrain or furniture name: PO/MO catalog -> Korean table -> EN.
-    pub(super) fn terrain_or_furniture_name(self, obj: &crt_core::Definition) -> &str {
+    /// Scenario messages store both languages even before a player opens a
+    /// locale. Match the source text so a mod can rename a stock tile.
+    pub(crate) fn scenario_korean_tile_name(obj: &crt_core::Definition) -> &str {
+        korean::creation("tile", &obj.name, false).unwrap_or(&obj.name)
+    }
+
+    /// Free observations store both languages before a locale is opened.
+    /// Only an unchanged role from the NPC template may be translated.
+    pub(crate) fn scenario_resident_name<'a>(
+        self,
+        data: &Catalog,
+        npc: &'a crt_core::community::Npc,
+    ) -> &'a str {
+        if self.korean()
+            && data
+                .community_catalog()
+                .ok()
+                .and_then(|c| c.templates().get(&npc.template))
+                .is_some_and(|template| template.name == npc.name)
+        {
+            return korean::creation("npc", &npc.name, false).unwrap_or(&npc.name);
+        }
+        &npc.name
+    }
+
+    /// A player's vehicle name overrides the localized prototype name,
+    /// even when it happens to be the name of a different model.
+    pub(crate) fn scenario_vehicle_name<'a>(
+        self,
+        world: &'a World,
+        vehicle: &'a crt_core::vehicles::Vehicle,
+    ) -> &'a str {
+        if let Some(name) = vehicle.identity.as_ref().and_then(|id| id.name.as_deref()) {
+            return name;
+        }
+        let name = self.vehicle_name(world, vehicle);
+        if self.korean() {
+            korean::creation("vehicle", name, false).unwrap_or(name)
+        } else {
+            name
+        }
+    }
+
+    /// A mod can give a tile a description with its own gettext context.
+    /// The bundled BN tile descriptions have no context.
+    pub(crate) fn tile_description(self, data: &Catalog, kind: Described, id: &str) -> String {
+        match data.description_entry(kind, id) {
+            Some((text, None)) => self.creation_description("tile_description", text, None, false),
+            Some((text, context)) => self.translate_block(text, context),
+            None => String::new(),
+        }
+    }
+
+    /// Installed catalogs take priority over the scenario vocabulary and
+    /// the older built-in names of the terminal client.
+    pub(crate) fn terrain_or_furniture_name(self, obj: &crt_core::Definition) -> &str {
         if let Some(found) = self.lookup_inline(&obj.name, None, None) {
             return found;
+        }
+        if matches!(self, Self::Loaded(tongue) if tongue.survivor_names) && !obj.name.is_empty() {
+            return Self::scenario_korean_tile_name(obj);
         }
         if let Some((ko, en)) = match obj.id.as_str() {
             "t_stairs_up" | "t_stairs_down" | "t_stairs_down_no_roof" => Some(("계단", "Stairs")),
@@ -271,7 +330,7 @@ impl Language {
             }
         }
         if !obj.name.is_empty() {
-            self.creation_fallback("tile", &obj.name, false)
+            &obj.name
         } else {
             &obj.id
         }
@@ -463,7 +522,7 @@ impl Language {
     }
 
     /// Localized vehicle part display name.
-    pub(super) fn vehicle_part_name<'a>(self, world: &'a World, part_id: &'a str) -> &'a str {
+    pub(crate) fn vehicle_part_name<'a>(self, world: &'a World, part_id: &'a str) -> &'a str {
         let Some((raw, context)) = world.vehicle_part_name(part_id) else {
             return part_id;
         };

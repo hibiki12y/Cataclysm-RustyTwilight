@@ -3,6 +3,7 @@
 mod campaign;
 mod collapse;
 mod combat;
+mod harvest;
 mod monster_gait;
 mod ranged;
 mod scene;

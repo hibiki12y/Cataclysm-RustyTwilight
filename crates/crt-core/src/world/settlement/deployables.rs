@@ -43,7 +43,13 @@ fn deployed_item(world: &World<'_>, at: Point, examine: &str) -> Option<String> 
         return None;
     }
     let furn = world.map().at(at)?.furniture?;
-    (furn.site.examine.as_deref() == Some(examine))
+    let also_folds = world.scenario_origin().is_some()
+        && examine == FOLD_FURN_ACTION
+        && matches!(
+            world.examine_action(at),
+            Some("deployed_furniture" | "transform" | "fireplace")
+        );
+    (also_folds || furn.site.examine.as_deref() == Some(examine))
         .then(|| furn.site.deployed_item.clone())
         .flatten()
 }

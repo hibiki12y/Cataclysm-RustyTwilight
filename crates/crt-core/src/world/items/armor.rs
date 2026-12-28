@@ -386,7 +386,7 @@ impl World<'_> {
 
     /// The burden of one worn copy on one of the twelve parts, or `None` if
     /// the copy does not cover it.
-    fn site_cover(&self, id: u64, site: BodySite) -> Option<u32> {
+    pub fn site_cover(&self, id: u64, site: BodySite) -> Option<u32> {
         use BodySite as Site;
         let kind = self.instance(id)?.kind;
         let base = self.armor_stats(kind)?;

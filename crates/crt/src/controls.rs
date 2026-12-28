@@ -69,6 +69,7 @@ pub use vehicles::{VehicleFeedback, VehicleInput, VehicleMenu};
 mod zones;
 
 pub(crate) use combat::CombatPage;
+pub(crate) use items::PICKUP_PAGE;
 pub use items::{ItemMenu, PowerMode, Sort};
 pub use ranged::AimCursor;
 
@@ -395,8 +396,8 @@ pub struct Session<'a> {
     pub(crate) overmap_fast: bool,
     /// Session preference for the overmap’s default inspection floor.
     overmap_surface: bool,
-    /// The web overmap has its own zoom, independent of the gameplay camera.
-    pub(crate) overmap_zoom: i8,
+    /// BN's overmap scale (4, 8, 16, 32 or 64), independent of the gameplay camera.
+    pub(crate) overmap_zoom: u8,
     /// Active multi-region overmap auto-travel route.
     pub(crate) overmap_route: Option<campaign::route::OvermapRoute>,
 }
@@ -456,7 +457,7 @@ impl<'a> Session<'a> {
             overmap_cursor: None,
             overmap_fast: false,
             overmap_surface: false,
-            overmap_zoom: 0,
+            overmap_zoom: 16,
             overmap_route: None,
         };
         session.observe_scenario_edges();
@@ -559,7 +560,7 @@ impl<'a> Session<'a> {
 
     fn observe_scenario_edges(&mut self) {
         if let Some(maps) = self.mission.scenario_maps() {
-            self.mission.world.observe_scenario_edges(maps);
+            self.mission.world.update_scenario_neighborhood(maps);
         }
     }
 
@@ -1089,8 +1090,23 @@ impl<'a> Session<'a> {
             return self.theft_key(key.to_ascii_lowercase());
         }
         // BN tells `a` from `A`, so an item letter is read before the case goes.
+        if self.menu.pickup.is_some() && self.mode == Mode::Nearby && self.theft.is_none() {
+            return self.item_key(key);
+        }
         if self.menu.letter.is_some() && self.mode.item_list() {
             return self.letter_key(key);
+        }
+        if let Some((row, action)) = self.examine_shortcut(key) {
+            return self.pick(look::EXAMINE.id, row, action);
+        }
+        // Preserve exact examine bindings even when a raw key bypasses the
+        // browser. An unbound T must not fall through to the tear action.
+        if key.is_ascii_uppercase()
+            && self
+                .panel()
+                .is_some_and(|menu| menu.id == look::EXAMINE.id && menu.cursor.is_none())
+        {
+            bail!("no such action in this list");
         }
         let original = key;
         let key = key.to_ascii_lowercase();
@@ -1185,10 +1201,7 @@ impl<'a> Session<'a> {
             }
             // The BN web keymap sends X for smash so direct WASD movement
             // and replayed southward steps keep their original meaning.
-            (true, Mode::Move, 'X') => {
-                self.begin_homestead()?;
-                return self.homestead_key('x');
-            }
+            (true, Mode::Move, 'X') => return self.open_panel(look::SMASH.id),
             (true, Mode::Move, 'G') => {
                 return self
                     .open_panel(vehicles::handling::PANEL.id)

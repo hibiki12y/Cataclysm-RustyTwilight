@@ -5,8 +5,9 @@ use serde::Serialize;
 
 use crate::{
     client::Command,
-    controls::{Mode, Session, Sort},
-    view::{actions::ActionItem, View},
+    controls::{Mode, Session, Sort, PICKUP_PAGE},
+    mission::Mission,
+    view::{actions::ActionItem, snapshot::CarryHud, View},
 };
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -21,6 +22,17 @@ pub(crate) struct InventorySheet {
     rows: Vec<InventoryRow>,
     shortcuts: Vec<ActionItem>,
     details: Option<InventoryDetails>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pickup: Option<PickupState>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+struct PickupState {
+    cargo: Option<bool>,
+    marked: u32,
+    quantity: u32,
+    prefix: Option<String>,
+    load: CarryHud,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -35,6 +47,15 @@ struct InventoryRow {
     favorite: bool,
     letter: Option<char>,
     pick: Option<Command>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    selection: Option<PickupSelection>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+struct PickupSelection {
+    hotkey: String,
+    marked: u32,
+    units: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -46,8 +67,7 @@ struct InventoryDetails {
 }
 
 impl View {
-    fn inventory_row(&self, session: &Session, it: ItemInstance) -> InventoryRow {
-        let game = &session.mission;
+    fn inventory_row(&self, session: &Session, game: &Mission, it: ItemInstance) -> InventoryRow {
         let world = &game.world;
         let (weight_mg, volume_ml) = world.dimensions(it);
         let (source, category) = if let Some(at) = it.position {
@@ -82,14 +102,19 @@ impl View {
             volume_ml,
             favorite: world.item_favorite(it.id),
             letter: world.item_letter(it.id),
+            selection: None,
             pick: session.item_action().map(|action| Command::Action {
                 id: format!("inventory/{action}/{}", it.id),
             }),
         }
     }
 
-    fn inventory_details(&self, session: &Session, it: ItemInstance) -> InventoryDetails {
-        let game = &session.mission;
+    fn inventory_details(
+        &self,
+        session: &Session,
+        game: &Mission,
+        it: ItemInstance,
+    ) -> InventoryDetails {
         let world = &game.world;
         let data = world.map().catalog();
         let lang = self.language;
@@ -162,8 +187,88 @@ impl View {
         }
     }
 
+    /// One row per stack, with the item letter and quantity from the
+    /// complete filtered list. A click names the physical first item.
+    fn pickup_sheet(&self, session: &Session) -> Option<Box<InventorySheet>> {
+        let menu = &session.menu;
+        let pickup = menu.pickup.as_ref()?;
+        let world = &session.mission.world;
+        let (items, marked, load) = menu.pickup_sheet_rows(world);
+        let selected = items
+            .iter()
+            .position(|row| menu.id.map_or(true, |id| row.item.id == id));
+        let offset = selected.unwrap_or_default() / PICKUP_PAGE * PICKUP_PAGE;
+        let rows = items
+            .iter()
+            .enumerate()
+            .skip(offset)
+            .take(PICKUP_PAGE)
+            .map(|(i, stack)| {
+                let item = stack.item;
+                let source = stack.source(world);
+                let plain = self.item(&session.mission, item.kind).1;
+                let category = source
+                    .inventory_group(item.id)
+                    .map(|(id, name)| self.language.inventory_category_label(id, name))
+                    .unwrap_or(self.language.text("기타", "Other"));
+                let (weight_mg, volume_ml) = stack.dimensions(world, stack.units);
+                InventoryRow {
+                    id: item.id.to_string(),
+                    name: self.own_name(source, item.id, plain).to_string(),
+                    source: if item.position.is_some() {
+                        "ground"
+                    } else {
+                        "cargo"
+                    },
+                    category: category.to_owned(),
+                    quantity: format!("×{}", stack.units),
+                    weight_mg,
+                    volume_ml,
+                    favorite: source.item_favorite(item.id),
+                    letter: None,
+                    selection: Some(PickupSelection {
+                        hotkey: stack.hotkey(i),
+                        marked: stack.marked,
+                        units: stack.units,
+                    }),
+                    pick: Some(Command::Action {
+                        id: format!("pickup/toggle/{}", item.id),
+                    }),
+                }
+            })
+            .collect();
+        Some(Box::new(InventorySheet {
+            title: self.language.text("물품 줍기", "Pick up items"),
+            order: menu.sort,
+            by_category: true,
+            filter: menu.filter.clone(),
+            total: items.len(),
+            selected,
+            offset,
+            rows,
+            shortcuts: Vec::new(),
+            details: selected.map(|index| {
+                self.inventory_details(
+                    session,
+                    &items[index].mission(&session.mission),
+                    items[index].item,
+                )
+            }),
+            pickup: Some(PickupState {
+                cargo: pickup.choose_cargo(),
+                marked,
+                quantity: pickup.quantity,
+                prefix: pickup.extended.clone(),
+                load: load.into(),
+            }),
+        }))
+    }
+
     pub(crate) fn inventory_sheet(&self, session: &Session) -> Option<Box<InventorySheet>> {
         let menu = &session.menu;
+        if session.mode == Mode::Nearby && session.mission.scenario_world() {
+            return self.pickup_sheet(session);
+        }
         if !session.mission.scenario_world()
             || session.mode != Mode::Carried
             || (session.item_action().is_none() && !menu.editing)
@@ -179,7 +284,7 @@ impl View {
             .iter()
             .skip(offset)
             .take(page)
-            .map(|&it| self.inventory_row(session, it))
+            .map(|&it| self.inventory_row(session, &session.mission, it))
             .collect();
         let shortcuts = selected
             .into_iter()
@@ -207,6 +312,7 @@ impl View {
             .collect();
         Some(Box::new(InventorySheet {
             title,
+            pickup: None,
             order: menu.sort,
             by_category: menu.by_category,
             filter: menu.filter.clone(),
@@ -215,7 +321,8 @@ impl View {
             offset,
             rows,
             shortcuts,
-            details: selected.map(|index| self.inventory_details(session, items[index])),
+            details: selected
+                .map(|index| self.inventory_details(session, &session.mission, items[index])),
         }))
     }
 }

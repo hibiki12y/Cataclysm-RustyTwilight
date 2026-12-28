@@ -1113,8 +1113,9 @@ impl<'a> World<'a> {
                 damage,
             });
         };
-        let buried = active && spot.at == self.player && !self.inside_vehicle();
-        if active && spot.at == self.player {
+        let occupied = active && self.zones.edge.is_none() && spot.at == self.player;
+        let buried = occupied && !self.inside_vehicle();
+        if occupied {
             if buried {
                 hurt(Victim::Survivor, rolls.below(41) as u16);
             }

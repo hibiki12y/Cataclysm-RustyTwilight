@@ -1,5 +1,6 @@
 //! The map as data. It holds what the survivor sees or remembers and
 //! nothing else: every value comes from `Seen`, which filters it.
+mod floor;
 mod window;
 
 use std::collections::HashMap;

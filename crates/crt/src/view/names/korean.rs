@@ -117,16 +117,16 @@ pub(super) const ITEMS: &[(&str, &str)] = &[
 mod tests {
     use std::path::Path;
 
-    use crt_core::{Catalog, Item, Point, Survivor};
+    use crt_core::{Catalog, Described, Item, Point, Survivor};
     use unicode_width::UnicodeWidthStr;
 
     use super::ITEMS;
     use crate::{
-        client::tests::{campaign, checkout, encode},
+        client::tests::{campaign, checkout, encode, shelter},
         compat,
         controls::Session,
         mission::{CampaignRules, Mission},
-        translate::{Locale, Tongue},
+        translate::{Languages, Locale, Tongue},
         view::{snapshot::Snapshot, Language, View},
     };
 
@@ -227,6 +227,137 @@ mod tests {
         );
         assert_eq!(ko.profession_title("Butler", false), "관리인");
         assert_eq!(ko.profession_title("Butler", true), "Butler");
+    }
+
+    /// A guest has no translation files. Check every inherited BN tile and
+    /// its detail text, including dead grass and furniture at a shelter.
+    #[test]
+    fn scenario_tiles_have_korean_names_and_descriptions_without_catalogs() {
+        let mut languages = Languages::new(Path::new(""), None);
+        languages.enable_survivor_names();
+        let (ko, _) = languages.open(Locale::named("ko").unwrap());
+        assert!(!ko.has_files());
+        let data = &checkout().0;
+        let hangul = |s: &str| s.chars().any(|c| ('가'..='힣').contains(&c));
+        let tiles = data.terrains().map(|t| (Described::Terrain, t));
+        let furniture = data.furnishings().map(|f| (Described::Furniture, f));
+        for (kind, tile) in tiles.chain(furniture) {
+            let name = ko.terrain_or_furniture_name(tile);
+            assert!(hangul(name), "{}: {name}", tile.id);
+            assert_eq!(name, Language::scenario_korean_tile_name(tile));
+            let detail = ko.tile_description(data, kind, &tile.id);
+            if data.description(kind, &tile.id).is_some() {
+                assert!(hangul(&detail), "{}: {detail}", tile.id);
+            } else {
+                assert!(detail.is_empty(), "{}", tile.id);
+            }
+        }
+        let dead = data.terrain("t_grass_dead").unwrap();
+        assert_eq!(ko.terrain_or_furniture_name(dead), "마른 풀");
+        assert!(ko
+            .tile_description(data, Described::Terrain, &dead.id)
+            .contains("잔디"));
+        assert_eq!(
+            ko.terrain_or_furniture_name(data.furniture("f_locker").unwrap()),
+            "사물함"
+        );
+        let original = data.description(Described::Terrain, &dead.id).unwrap();
+        let (ja, _) = languages.open(Locale::named("ja_JP").unwrap());
+        for language in [Language::Ko, Language::En, ja] {
+            assert_eq!(language.terrain_or_furniture_name(dead), "dead grass");
+            assert_eq!(
+                language.tile_description(data, Described::Terrain, &dead.id),
+                original
+            );
+        }
+        let renamed = Catalog::from_json(
+            r#"[{"type":"terrain","id":"t_grass","name":"custom turf","symbol":".","move_cost":2}]"#,
+        ).unwrap();
+        assert_eq!(
+            ko.terrain_or_furniture_name(renamed.terrain("t_grass").unwrap()),
+            "custom turf"
+        );
+    }
+
+    /// Hover and open a visible piece of furniture in a real scenario.
+    /// The look page must keep both translated layers and identical row ids.
+    #[test]
+    fn scenario_tiles_match_the_shelter_tooltip_and_look_page() {
+        let mut game = shelter();
+        let mut languages = Languages::new(Path::new(""), None);
+        languages.enable_survivor_names();
+        let (ko, _) = languages.open(Locale::named("ko_KR").unwrap());
+        let view = View {
+            language: ko,
+            color: false,
+        };
+        let world = &game.mission.world;
+        let map = world.map();
+        let gaze = world.gaze();
+        let at = (0..map.height())
+            .flat_map(|y| (0..map.width()).map(move |x| Point { x, y }))
+            .find(|&at| {
+                gaze.sees(at)
+                    && map.at(at).unwrap().furniture.is_some()
+                    && world.npc_at(at).is_none()
+                    && world.vehicle_at(at).is_none()
+            })
+            .expect("visible shelter furniture");
+        let tooltip = view.inspect(&game.mission, at);
+        game.key('`').unwrap();
+        game.move_cursor(at).unwrap();
+        game.key('.').unwrap();
+        let page = |language| crate::view::panels::current(&game, language).unwrap();
+        let korean = page(ko);
+        let english = page(Language::En);
+        assert_eq!(korean.rows[0].cells[0], "지형");
+        assert_eq!(korean.rows[1].cells[0], "가구");
+        assert!(tooltip.contains(&korean.rows[1].cells[1]), "{tooltip}");
+        for (row, original) in korean.rows.iter().zip(&english.rows).take(2) {
+            assert_eq!(row.id, original.id);
+            assert_ne!(row.cells[1], original.cells[1]);
+            assert!(!row.detail.is_empty());
+            assert_ne!(row.detail, original.detail);
+        }
+        for language in [ko, Language::En] {
+            frame(&game, language, 56, 21);
+            frame(&game, language, 80, 24);
+        }
+    }
+
+    /// Empty dead grass takes the free examine path. Its bilingual message
+    /// and tooltip should agree without changing the survivor's commands.
+    #[test]
+    fn scenario_tiles_show_dead_grass_when_examined() {
+        use crate::controls::Notice;
+        use crt_core::{MapSpec, World};
+
+        let data = &checkout().0;
+        let mut game = shelter();
+        let spec: MapSpec = serde_json::from_str(
+            r#"{"rows":["...", "..g", "..."],"fill_ter":"t_floor","terrain":{"g":"t_grass_dead"}}"#,
+        )
+        .unwrap();
+        let here = Point { x: 1, y: 1 };
+        game.mission.world = World::new(spec.build(data).unwrap(), here).unwrap();
+        let mut languages = Languages::new(Path::new(""), None);
+        languages.enable_survivor_names();
+        let (ko, _) = languages.open(Locale::named("ko").unwrap());
+        let view = View {
+            language: ko,
+            color: false,
+        };
+        let at = Point { x: 2, y: 1 };
+        assert_eq!(view.inspect(&game.mission, at), "마른 풀");
+        game.scenario_action("examine_manual").unwrap();
+        game.key('6').unwrap();
+        let Some(Notice::Kept(message)) = &game.notice else {
+            panic!("missing examination result");
+        };
+        assert_eq!(message.text(ko), "마른 풀입니다.");
+        assert!(message.text(Language::En).contains("dead grass"));
+        assert!(game.commands().is_empty());
+        assert_eq!(game.mission.world.elapsed_moves(), 0);
     }
 
     /// Look up every stock category from BN. The installed catalog wins,

@@ -1,6 +1,8 @@
 //! The transfer list: items of the bag, the squares and the cargo holds in
 //! reach, moved to another of these places, and the switch for hauling. The
 //! rules are `world::items::transfer` and `world::items::haul` of the core.
+pub(crate) mod advanced;
+
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{Point, TransferPlace as Place, TransferReport, TransferWhat as What, World};
 
@@ -38,6 +40,7 @@ pub(crate) const PANEL: PanelDef = PanelDef {
 
 /// The field for a count and a place.
 const MOVE: &str = "move";
+pub(super) const EDGE_PICKUP: &str = "edge_pickup";
 
 /// What a row stands for. Place rows are odd and item rows even, so that both
 /// stay the same when other rows come or go.
@@ -178,6 +181,9 @@ fn parse(world: &World, text: &str) -> Result<(Option<u32>, Place)> {
 }
 
 fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
+    if let Some(result) = advanced::perform(game, row, deed) {
+        return result;
+    }
     let world = &mut game.mission.world;
     if *deed == Deed::Act('h') {
         if !world.hauling() {
@@ -187,6 +193,31 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         let message = hauled(world, on);
         game.tell(message);
         return Ok(Step::Changed);
+    }
+    if let Deed::Text { field, text } = deed {
+        if field == EDGE_PICKUP {
+            ensure!(
+                game.mission.scenario_world() && row % 2 == 0,
+                "invalid pickup"
+            );
+            let (key, count) = text.split_once(' ').context("invalid pickup")?;
+            let dir = super::direction_for_key(key.parse()?).context("invalid pickup direction")?;
+            let report = game
+                .mission
+                .world
+                .pickup_from_neighbor(dir, row / 2, count.parse()?)?;
+            if report.moved == 0 {
+                return Err(said(stayed(report)));
+            }
+            game.tell(moved(&game.mission.world, Place::Bag, report));
+            return Ok(
+                if report.left > 0 || report.reason == Some(crt_core::TransferStays::Interrupted) {
+                    Step::Then(super::panels::After::Map)
+                } else {
+                    Step::Changed
+                },
+            );
+        }
     }
     let (from, group) = source(world, row)?;
     let (count, to) = match deed {

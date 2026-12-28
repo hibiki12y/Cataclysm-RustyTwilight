@@ -305,17 +305,18 @@ impl SnapshotCache {
         self.entries.clear();
     }
 
-    /// A player and a spectator point at the same projected squares. Resolve
-    /// edge cells from the visible scene in each viewer's language.
+    /// Inspect only the projected squares sent to the requesting viewer.
+    /// A free LOOK cursor on another floor does not move a spectator.
     fn inspect(
         &mut self,
         game: &Session<'_>,
         slots: &Slots,
         walk: Option<&Walk>,
         last: Option<&Reply>,
-        language: Language,
+        viewer: &Viewer,
         at: Point,
     ) -> String {
+        let language = viewer.language;
         let view = View {
             language,
             color: false,
@@ -324,7 +325,11 @@ impl SnapshotCache {
             return view.inspect(&game.mission, at);
         }
         let snapshot = self.get_or_build(game, slots, walk, last, language);
-        view.inspect_web(&game.mission, &snapshot.scene, at)
+        view.inspect_web(
+            &game.mission,
+            snapshot.web_scene(viewer.role == Role::Watch),
+            at,
+        )
     }
 
     pub(super) fn get_or_build(
@@ -1376,7 +1381,7 @@ fn serve_on_with_timeouts<'a>(
                                 &slots,
                                 walk.as_ref(),
                                 last_reply.as_ref(),
-                                viewer.language,
+                                viewer,
                                 Point { x, y },
                             );
                             let reply = ServerMsg::Inspect { x, y, text: &text };

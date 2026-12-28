@@ -196,6 +196,11 @@ impl MissionState {
             );
         }
         let game = &mut session.mission;
+        // Session startup may have populated visible neighbors. A save
+        // supplies its own exact set, including saves made before preloading.
+        if initial.scenario_world() {
+            game.world = initial.world.clone();
+        }
         game.restore_refuge(&self.world)?;
         game.redraw_native_areas(&self.world)?;
         let tutorial = initial.tutorial().is_some();

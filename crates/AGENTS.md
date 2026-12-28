@@ -70,6 +70,53 @@
   shelter still restores its scavenger. At seed 27, check bridge shapes after
   placing special driveways. At seed 42, check the dark side of an evac
   shelter wall, open and close the east curtain and remove it only once.
+  Count the four nail charges, take two and verify the two left after saving.
+  After `merge_rounds` combines physical stacks, count `loose_rounds` on
+  the surviving ids. Check both ammunition and stones, including a reload.
+  Walk over a stack before picking it up. New web starts leave it in place
+  unless the player enables auto pickup and adds an include rule. Reload
+  the setting, check the original carry limits and test an older automatic save.
+  Interrupt a pickup from the next map after the first item. The remaining
+  items must stay on that map and the debt of moves on the survivor's map.
+  Check zero, one and multiple adjacent targets with automatic selection on
+  and off. Compare clicks and keys across an area boundary and inspect the
+  exact stack, action time and original square after crossing back.
+  Cycle z and Z on the map, in look mode and while aiming. Test wheel and
+  pinch limits and cancel a touch before a one-finger pan. At a map edge,
+  check that population changes neither the clock nor a pending mission.
+  Inspecting the map or adding a spectator must never populate an area.
+  Delay the LOOK hover reply until a click has left the preview. The reply
+  can precede the cursor snapshot for the same tile and turn. Check the
+  displayed description after that snapshot and before opening details.
+  When inspecting a different floor, pick against the rendered floor
+  and cancel a button held through the change. In V, follow a filtered
+  creature with x and restore the chosen row and original camera on Esc.
+  In a curtain menu, try both uppercase T and a filtered-out lowercase t
+  before testing removal. Confirm that neither can remove the curtain.
+  Close a peek and verify that an item behind the curtain disappears
+  from both the live map and V. Reopen a save made during the peek too.
+  In TARGET, compare wheel input and Page Up/Down with multiple targets.
+  Pick the center while following a target and while moving the view.
+  Two left clicks must spend no ammo. A right click fires one shot.
+  With the toolbar open, check that a direction prompt and all adjacent
+  squares remain clickable. Resize V with the last item selected and
+  select it again after the footer has wrapped.
+  Compare isometric movement with the screen direction and leave list
+  navigation and overmap directions unchanged.
+  Check all nine touch targets in the direction prompt at 568×300 and
+  320×568 in Korean and English. Compare the first tap on a survivor's
+  wound entry with w and read a disabled row's reason without acting.
+  With a damaged bicycle, check both the saddle and the pedals. A working
+  part on the selected mount can still provide controls.
+  Blindfold tests need the web catalog's implant rules before creation.
+  Use the catalog and maps from the same `Catalog::load_with_start_maps`
+  call when enabling implants in a scenario test. To put a second copy
+  under the survivor, drop a carried item. `place_single_by_id` excludes
+  the survivor's own square.
+  Register new modules after adding their dependencies. Rebuild the final
+  sources together when a shared core API changed during a running build.
+  In WebKit open M on a different floor from the notes list, then reconnect
+  and check the danger radius. The previous sheet can redraw before Locate.
   Verify the titles and tabs of M and C in the browser. The mission journal
   and survivor dialogue share a mode and require different contents.
   Restart a solo container with both slots present and verify it offers

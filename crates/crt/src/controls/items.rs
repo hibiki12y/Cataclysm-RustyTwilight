@@ -9,7 +9,10 @@ use serde::{Deserialize, Serialize};
 use super::{direction_for_key, step_key, Mode, Session};
 use crate::view::names::label;
 
+mod pickup;
+pub(crate) use pickup::PAGE as PICKUP_PAGE;
 mod selector;
+pub(super) use selector::matches_filter;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -55,6 +58,10 @@ pub struct ItemMenu {
     /// BN pickup from a particular square, independent of the text filter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pickup_at: Option<crt_core::Point>,
+    /// Explicit scenario pickup. Numeric ids in older replays still use
+    /// the ordinary nearby list, which never has a pending selection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) pickup: Option<pickup::PickupMenu>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub maintenance: Option<MaintenanceMenu>,
     /// The list is now restricted to actual parts on the wielded gun.
@@ -101,11 +108,11 @@ fn asks_before_eating(world: &World, id: u64) -> bool {
 
 impl ItemMenu {
     pub(crate) fn editing_selector(&self) -> bool {
-        self.selector.is_some() && self.editing
+        (self.selector.is_some() || self.pickup.is_some()) && self.editing
     }
 
     fn filter_char(&self, ch: char) -> bool {
-        if self.selector.is_some() {
+        if self.selector.is_some() || self.pickup.is_some() {
             !crate::view::screen::unprintable(ch)
         } else {
             ch == ' ' || ch.is_ascii_graphic()
@@ -131,6 +138,10 @@ impl ItemMenu {
             && self.selector.map_or(true, |s| s.valid(self, mode))
             && (!self.by_category || self.selector.is_some())
             && (self.pickup_at.is_none() || mode == Mode::Nearby)
+            && self
+                .pickup
+                .as_ref()
+                .map_or(true, |pick| pick.valid(self, mode))
             && (!prompts.contains(&true)
                 || (!self.gun_mods
                     && self.id.is_some()
@@ -186,6 +197,9 @@ impl ItemMenu {
     pub fn valid_source(&self, world: &World, mode: Mode) -> bool {
         if self.selector.is_some_and(|s| !s.valid_source(self, world)) {
             return false;
+        }
+        if let Some(pick) = &self.pickup {
+            return pick.valid(self, mode) && pick.valid_source(self, world);
         }
         if self.pickup_at.is_some_and(|at| {
             mode != Mode::Nearby
@@ -281,6 +295,13 @@ impl ItemMenu {
     }
 
     pub fn rows(&self, world: &World, mode: Mode) -> Vec<ItemInstance> {
+        if mode == Mode::Nearby && self.pickup.is_some() {
+            return self
+                .pickup_rows(world)
+                .into_iter()
+                .map(|row| row.item)
+                .collect();
+        }
         if self.gun_mods {
             return world
                 .weapon_instance()
@@ -402,6 +423,12 @@ impl Session<'_> {
     }
 
     pub fn cancel(&mut self) {
+        self.reset_controls();
+        self.finish_inactive_peek();
+    }
+
+    /// A switch between LOOK and its nearby list keeps the same viewpoint.
+    pub(super) fn reset_controls(&mut self) {
         self.stair_push = None;
         self.theft = None;
         self.mode = Mode::Move;
@@ -547,6 +574,9 @@ impl Session<'_> {
     }
 
     pub(super) fn item_key(&mut self, key: char) -> Result<()> {
+        if self.menu.pickup.is_some() {
+            return self.pickup_key(key);
+        }
         if let Some(selector) = self.menu.selector {
             return self.selector_key(selector, key);
         }

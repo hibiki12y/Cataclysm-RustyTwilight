@@ -4,9 +4,10 @@
 use anyhow::Result;
 use serde::Serialize;
 use serde_json::Value;
+use std::ops::RangeInclusive;
 
-use super::Catalog;
-use crate::fingerprint::Fingerprint;
+use super::{Catalog, Definition};
+use crate::{fingerprint::Fingerprint, Season};
 
 /// Numbers of items are held in thousandths, which holds every value of BN.
 const UNIT: f64 = 1000.;
@@ -64,14 +65,27 @@ impl Yield {
         })
     }
 
+    fn bounds(&self, skill: u8) -> [f64; 2] {
+        [0, 1].map(|i| {
+            f64::from(self.base[i]) / UNIT + f64::from(skill) * f64::from(self.scale[i]) / UNIT
+        })
+    }
+
+    fn count(&self, amount: f64) -> u32 {
+        amount.round().clamp(0., f64::from(self.max)) as u32
+    }
+
     /// The number of items for a survival level and a die from 0 to below 1:
     /// BN `min(max, round(rng_float(lo, hi)))`.
     pub(crate) fn amount(&self, skill: u8, die: f64) -> u32 {
-        let [low, high] = [0, 1].map(|i| {
-            f64::from(self.base[i]) / UNIT + f64::from(skill) * f64::from(self.scale[i]) / UNIT
-        });
-        let n = (low + die * (high - low)).round();
-        n.clamp(0., f64::from(self.max)) as u32
+        let [low, high] = self.bounds(skill);
+        self.count(low + die * (high - low))
+    }
+
+    /// The extended description uses the endpoints without drawing a die.
+    fn range(&self, skill: u8) -> Option<RangeInclusive<u32>> {
+        let [low, high] = self.bounds(skill).map(|n| self.count(n));
+        (high != 0).then_some(low..=high)
     }
 }
 
@@ -99,6 +113,45 @@ impl Seasons {
 
     pub(crate) fn is_empty(&self) -> bool {
         self.0.iter().all(Vec::is_empty)
+    }
+}
+
+/// Seasons with one harvest list and the item counts possible at this skill.
+#[derive(Debug, Eq, PartialEq)]
+pub struct SeasonalHarvest<'a> {
+    pub seasons: Vec<Season>,
+    pub drops: Vec<(&'a str, RangeInclusive<u32>)>,
+}
+
+impl Definition {
+    /// Group matching terrain or furniture harvests in calendar order as in
+    /// BN's extended description. Omit drops the survivor cannot obtain.
+    pub fn seasonal_harvest(&self, survival: u8) -> impl Iterator<Item = SeasonalHarvest<'_>> {
+        let year = [
+            Season::Spring,
+            Season::Summer,
+            Season::Autumn,
+            Season::Winter,
+        ];
+        let lists = &self.site.harvest.0;
+        lists.iter().enumerate().filter_map(move |(i, list)| {
+            if list.is_empty() || lists[..i].contains(list) {
+                return None;
+            }
+            let drops: Vec<_> = list
+                .iter()
+                .filter_map(|entry| Some((entry.drop.as_str(), entry.range(survival)?)))
+                .collect();
+            if drops.is_empty() {
+                return None;
+            }
+            let seasons = year
+                .into_iter()
+                .zip(lists)
+                .filter_map(|(season, other)| (list == other).then_some(season))
+                .collect();
+            Some(SeasonalHarvest { seasons, drops })
+        })
     }
 }
 
@@ -160,6 +213,44 @@ mod tests {
             entry(json!({"drop":"x","base_num":[5,2]})),
             entry(json!({"drop":"x","base_num":[2,5]}))
         );
+    }
+
+    /// Compare a real walnut tree across skill levels and check the limits
+    /// that keep impossible drops and over-cap amounts out of the preview.
+    #[test]
+    fn seasonal_harvest_groups_matching_lists_and_scales_with_survival() {
+        use Season::*;
+        let data = crate::catalog::checkout::data();
+        let tree = data.terrain("t_tree_walnut").unwrap();
+        for (skill, most) in [(0, 12), (1, 13), (10, 17)] {
+            assert_eq!(
+                tree.seasonal_harvest(skill).collect::<Vec<_>>(),
+                [
+                    SeasonalHarvest {
+                        seasons: vec![Spring, Summer, Winter],
+                        drops: vec![("stick_long", 1..=2)],
+                    },
+                    SeasonalHarvest {
+                        seasons: vec![Autumn],
+                        drops: vec![("walnut", 5..=most), ("stick_long", 1..=2)],
+                    },
+                ]
+            );
+        }
+        let rare = entry(json!({"drop":"r","base_num":[-2,0],"scale_num":[0,0.5],"max":2}));
+        assert_eq!(rare.range(0), None);
+        assert_eq!(rare.range(1), Some(0..=1));
+        assert_eq!(rare.range(10), Some(0..=2));
+        assert_eq!(
+            entry(json!({"drop":"c","base_num":[5,12],"max":3})).range(0),
+            Some(3..=3)
+        );
+        assert!(data
+            .terrain("t_tree_walnut_harvested")
+            .unwrap()
+            .seasonal_harvest(10)
+            .next()
+            .is_none());
     }
 
     /// What: a child changes only the seasons that it names. Why: BN assigns

@@ -1,7 +1,9 @@
 // Exercise the browser's actual key listeners, menu stack, camera and server
 // dispatch on the English evacuee start in check-web-creation.mjs.
 import assert from 'node:assert/strict';
+import { PREFS_STORAGE_KEY } from '../crt/web/protocol.js';
 import { waitFor } from './web-browser.mjs';
+import { checkBnTransfer } from './web-bn-transfer.mjs';
 
 // Sample the player and surrounding ground after the scheduled canvas draw.
 // The camera must move independently of the player and return to its origin.
@@ -13,6 +15,420 @@ async function centerPixels(page) {
     const pixels = canvas.getContext('2d').getImageData(x, y, 96, 96).data;
     return new Uint32Array(pixels.buffer).reduce((sum, pixel) => (Math.imul(sum, 31) + pixel) | 0, 0);
   });
+}
+
+// A loaded survivor in the cemetery has several visible targets. Pick
+// the exact center after each camera change to check both the map and
+// the pointer projection. Only an explicit fire command can spend ammo.
+export async function checkBnTarget(page, messages) {
+  const current = () => messages.at(-1).snapshot;
+  const start = current();
+  const player = start.scene.player.at;
+  const key = value => page.keyboard.press(value);
+  const input = async (label, send = () => key(label)) => {
+    const count = messages.length;
+    await send();
+    await waitFor(() => messages.length > count, 'TARGET ' + label);
+    assert.equal(messages.at(-1).reply, 'done', label);
+    return current().scene.focus;
+  };
+  const canvas = page.locator('#map-canvas');
+  const clickCenter = async (button = 'left') => {
+    await centerPixels(page);
+    const rect = await canvas.boundingBox();
+    return input(button, () => page.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2, { button }));
+  };
+  const zoom = () => page.locator('#zoom-value').textContent();
+  const original = await centerPixels(page);
+  assert.equal(start.hud.wielded.ammo, '15/15');
+  const first = await input('f');
+  assert.equal(current().mode, 'aim');
+  assert(current().aim.target_hp > 0 && !current().aim.blocked);
+  assert.notDeepEqual(first, player);
+  const viewport = page.viewportSize();
+  await page.locator('#utility-toggle').click();
+  await page.locator('#utility-strip').waitFor();
+  for (const [width, height] of [[320, 568], [568, 300]]) {
+    await page.setViewportSize({ width, height });
+    await centerPixels(page);
+    assert(await canvas.evaluate(c => {
+      const rect = c.getBoundingClientRect();
+      const x = rect.left + rect.width / 2;
+      const y = rect.top + rect.height / 2;
+      return document.elementFromPoint(x, y) === c && document.elementFromPoint(x, y - 32) === c;
+    }), 'the aim controls cover the center at ' + width);
+  }
+  await page.locator('#utility-toggle').click();
+  await page.setViewportSize(viewport);
+  const second = await input('Tab');
+  assert.notDeepEqual(second, first);
+  assert.deepEqual(await input('PageUp'), first);
+  const rect = await canvas.boundingBox();
+  await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
+  assert.deepEqual(await input('wheel down', () => page.mouse.wheel(0, 100)), second);
+  assert.deepEqual(await input('wheel up', () => page.mouse.wheel(0, -100)), first);
+  assert.equal(await zoom(), '32px');
+  // The reticle starts away from the survivor but the camera stays put.
+  assert.deepEqual(await clickCenter(), player);
+  assert.deepEqual(await input('Tab'), first);
+  const snap = page.getByRole('button', { name: '[*] Snap to target' });
+  const shift = page.getByRole('button', { name: '[v] Move view' });
+  await key('*');
+  assert.equal(await snap.getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(await input('Tab'), second);
+  await key('v');
+  assert.equal(await snap.getAttribute('aria-pressed'), 'false');
+  assert.equal(await shift.getAttribute('aria-pressed'), 'true');
+  const count = messages.length;
+  await key('ArrowRight');
+  await key('z');
+  assert.equal(await zoom(), '64px');
+  const adjacent = { ...second, x: second.x + 1 };
+  assert.deepEqual(await clickCenter(), adjacent);
+  assert.equal(messages.length, count + 1, 'moving the view sent a cursor command');
+  assert.deepEqual(await clickCenter(), adjacent, 'a repeated left click fired the weapon');
+  await key('0');
+  assert.deepEqual(await clickCenter(), player);
+  await shift.click();
+  assert.equal(await shift.getAttribute('aria-pressed'), 'false');
+  assert.deepEqual(await input('Tab'), first);
+  await key('Z');
+  await input('Escape');
+  assert.equal(current().mode, 'move');
+  await page.mouse.move(0, 0);
+  assert.equal(await zoom(), '32px');
+  assert.equal(await centerPixels(page), original, 'TARGET left a camera offset on the map');
+  for (const { snapshot } of messages) {
+    assert.equal(snapshot.action, start.action);
+    assert.equal(snapshot.hud.wielded.ammo, '15/15');
+    assert.deepEqual(snapshot.hud.clock, start.hud.clock);
+    assert.deepEqual(snapshot.scene.player.at, player);
+  }
+  assert.deepEqual(await input('f'), first);
+  await snap.click();
+  await clickCenter('right');
+  assert.equal(current().mode, 'move');
+  assert(current().action > start.action);
+  assert.equal(current().hud.wielded.ammo, '14/15');
+}
+
+// BN cycles the MSX tile widths with z/Z. Wheel gestures must stop at
+// either end, and a one-square pan must still be one square after zooming.
+async function checkMapZoom(page, center) {
+  const press = key => page.keyboard.press(key);
+  const width = () => page.locator('#zoom-value').textContent();
+  const step = async (key, pixels) => {
+    await press(key);
+    assert.equal(await width(), pixels + 'px', 'map zoom ' + key);
+  };
+  const wheel = async (delta, pixels) => {
+    // Dispatch synchronously so an unchanged readout really tests the limit.
+    const allowDefault = await page.locator('#map-canvas').evaluate((canvas, deltaY) =>
+      canvas.dispatchEvent(new WheelEvent('wheel', { deltaY, cancelable: true })), delta);
+    assert.equal(allowDefault, false, 'the map must consume wheel input');
+    assert.equal(await width(), pixels + 'px', 'map wheel ' + delta);
+  };
+  assert.equal(await page.inputValue('#tileset-select'), 'MSX++UnDeadPeopleEdition');
+  assert.equal(await width(), '32px');
+  await step('z', 64);
+  const enlarged = await centerPixels(page);
+  assert.notEqual(enlarged, center);
+  await step('Z', 32);
+  await press('L');
+  await step('z', 64);
+  await press('H');
+  assert.equal(await centerPixels(page), enlarged, 'one pan left undoes the pre-zoom pan right');
+  // Keep the button held across a wheel tick. The first 32px drag is
+  // now one 64px square, so continuing 64px back must center the player.
+  await step('Z', 32);
+  const box = await page.locator('#map-canvas').boundingBox();
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx + 32, cy);
+  await wheel(-100, 64);
+  await page.mouse.move(cx - 32, cy);
+  await page.mouse.up();
+  assert.equal(await centerPixels(page), enlarged, 'zoom during a drag keeps its updated scale');
+  await step('z', 128);
+  await wheel(-100, 128);
+  await step('z', 8);
+  await wheel(100, 8);
+  await wheel(-100, 16);
+  await step('Z', 8);
+  await step('Z', 128);
+  await wheel(100, 64);
+
+  // Changing the number of steps preserves the current scale. Check the
+  // intermediate width with the menu button and with the gameplay key.
+  const configure = async (from, to, smaller) => {
+    await press('}');
+    await page.locator('#menu-modal').getByRole('button', { name: 'Graphics' }).click();
+    const steps = page.locator('#menu-zoom-steps');
+    assert.equal(await steps.inputValue(), from);
+    await steps.selectOption(to);
+    assert.equal(await page.locator('#menu-zoom-value').textContent(), '64px');
+    await page.locator('#menu-zoom-out').click();
+    assert.equal(await page.locator('#menu-zoom-value').textContent(), smaller);
+    await press('Escape');
+    await press('Escape');
+  };
+  await configure('1', '2', '45px');
+  await step('Z', 32);
+  await step('z', 45);
+  await step('z', 64);
+  await configure('2', '1', '32px');
+  assert.equal(await width(), '32px');
+}
+
+// Open a spectator tab on the same origin and reload it after zooming.
+// Neither joining nor saving the spectator view may change the player's record.
+async function checkWatchZoom(page) {
+  const stored = () => page.evaluate(key => localStorage.getItem(key), PREFS_STORAGE_KEY);
+  await page.keyboard.press('z');
+  const player = await stored();
+  assert.equal(JSON.parse(player).zoom, 3);
+  const watch = await page.context().newPage();
+  const ready = async () => {
+    await watch.locator('#role-badge').waitFor();
+    await watch.locator('#status-banner').waitFor({ state: 'hidden' });
+    return watch.locator('#zoom-value').textContent();
+  };
+  try {
+    await watch.goto(new URL('/?role=watch', page.url()).href);
+    assert.equal(await ready(), '32px');
+    await watch.keyboard.press('Z');
+    assert.equal(await watch.locator('#zoom-value').textContent(), '16px');
+    await watch.reload();
+    assert.equal(await ready(), '16px');
+    assert.equal(await stored(), player);
+  } finally {
+    await watch.close();
+  }
+  await page.keyboard.press('Z');
+}
+
+// Playwright's touchscreen only taps. Chromium can send two real contacts
+// through pointer capture, including a partial lift and a cancelled pinch.
+async function checkTouchZoom(page) {
+  const context = page.context();
+  if (context.browser().browserType().name() !== 'chromium') return;
+  const original = page.viewportSize();
+  const session = await context.newCDPSession(page);
+  try {
+    await page.setViewportSize({ width: 360, height: 640 });
+    await session.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 2 });
+    const box = await page.locator('#map-canvas').boundingBox();
+    const finger = (id, dx) => ({ id, x: box.x + box.width / 2 + dx, y: box.y + box.height / 2 });
+    const touch = (type, ...touchPoints) => session.send('Input.dispatchTouchEvent', { type, touchPoints });
+    const pinch = (type, radius) => touch(type, finger(1, -radius), finger(2, radius));
+
+    // Compare the centered player at every scale against keyboard zoom on
+    // the same screen. Small finger jitter and both limits keep their scale.
+    const centered = new Map();
+    for (const width of [32, 64, 128, 8, 16]) {
+      centered.set(width, await centerPixels(page));
+      await page.keyboard.press('z');
+    }
+    const move = async (radius, width) => {
+      await pinch('touchMove', radius);
+      assert.equal(await centerPixels(page), centered.get(width), `pinch to ${radius * 2}px apart`);
+      assert.equal(await page.locator('#zoom-value').textContent(), width + 'px');
+    };
+    await pinch('touchStart', 32);
+    await move(35, 32);
+    await move(44, 64);
+    await move(60, 128);
+    await move(84, 128);
+    await touch('touchEnd');
+    await pinch('touchStart', 84);
+    await move(58, 64);
+    await move(40, 32);
+    await move(26, 16);
+    await move(18, 8);
+    await move(10, 8);
+    await move(18, 16);
+    await move(28, 32);
+
+    // Lift the right finger, then drag the remaining one from -28 to +4.
+    // The pan starts at its last position. Neither release counts as a tap.
+    await touch('touchEnd', finger(2, 28));
+    await touch('touchMove', finger(1, 4));
+    await touch('touchEnd');
+    const dragged = await centerPixels(page);
+    assert.notEqual(dragged, centered.get(32));
+    await page.keyboard.press('L');
+    assert.equal(await centerPixels(page), centered.get(32), 'one tile undoes the drag after a pinch');
+    await pinch('touchStart', 32);
+    await touch('touchCancel');
+    await touch('touchStart', finger(1, 0));
+    await touch('touchMove', finger(1, 32));
+    await touch('touchEnd');
+    assert.equal(await centerPixels(page), dragged, 'a cancelled pinch leaves the next drag usable');
+    await page.keyboard.press(':');
+  } finally {
+    await session.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+    await session.detach();
+    await page.setViewportSize(original);
+  }
+}
+
+// Move LOOK away from a fixed camera and drag it farther off center.
+// A zoom must bring the inspected square back under a center click.
+async function checkLookZoom(page, messages) {
+  assert.match(await page.locator('#camera-toggle').textContent(), /Fixed/);
+  const { x, y } = messages.at(-1).snapshot.scene.player.at;
+  await page.keyboard.press('ArrowRight');
+  await waitFor(() => messages.at(-1).snapshot.scene?.focus?.x === x + 1, 'LOOK one square east');
+  assert.deepEqual(messages.at(-1).snapshot.scene.focus, { x: x + 1, y });
+  const coords = page.locator('#inspect-coords');
+  await coords.filter({ hasText: `${x + 1},${y}` }).waitFor();
+  // Extended description is a temporary LOOK screen. Its own f must
+  // select furniture and Esc must restore the same off-center square.
+  const action = messages.at(-1).snapshot.action;
+  await page.keyboard.press('e');
+  const subjects = page.locator('#list-modal .bn-opt-tab');
+  await subjects.first().waitFor();
+  assert.deepEqual(await subjects.allTextContents(), ['[c] Creature', '[f] Furniture', '[t] Terrain']);
+  await page.keyboard.press('f');
+  await subjects.nth(1).and(page.locator('[aria-pressed=true]')).waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('#cursor-banner .look-actions').waitFor();
+  assert.deepEqual(messages.at(-1).snapshot.scene.focus, { x: x + 1, y });
+  assert.equal(messages.at(-1).snapshot.action, action);
+  const before = messages.length;
+  const box = await page.locator('#map-canvas').boundingBox();
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  const fixed = await centerPixels(page);
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx + 96, cy);
+  await page.mouse.up();
+  const dragged = await centerPixels(page);
+  assert.notEqual(dragged, fixed, 'dragging moved the LOOK camera');
+  for (const [key, width] of [['z', '64px'], ['Z', '32px']]) {
+    await page.keyboard.press(key);
+    assert.equal(await page.locator('#zoom-value').textContent(), width);
+    assert.equal(await coords.innerText(), `${x + 1},${y}`);
+  }
+  assert.notEqual(await centerPixels(page), dragged, 'LOOK zoom cleared the drag offset');
+  await page.mouse.click(cx, cy);
+  await page.locator('#list-modal').filter({ hasText: '1 square E' }).waitFor();
+  assert.equal(messages.length, before + 1, 'only the click should reach the game');
+}
+
+// Hovering moves the reticle, while the avatar and the center stay put.
+// Exercise the same pointer with e, an arrow and z on the actual canvas.
+async function checkLookPointer(page, messages) {
+  const current = () => messages.at(-1).snapshot;
+  const first = current();
+  const { x, y } = first.scene.player.at;
+  const step = async (key, check) => {
+    const before = messages.length;
+    await page.keyboard.press(key);
+    await waitFor(() => messages.length > before && check(current()), 'LOOK pointer ' + key);
+    assert.notEqual(messages.at(-1).reply, 'refused', key);
+    assert.equal(current().action, first.action);
+    assert.deepEqual(current().hud.place, first.hud.place);
+  };
+  const focus = (dx = 0, floor = 0) => snap => snap.map &&
+    snap.scene?.focus?.x === x + dx && snap.scene.focus.y === y && snap.scene.floor === floor;
+  await step('x', focus());
+  // Switch the live atlas with LOOK open. The screen's up key should
+  // reach world northeast in HitButton and north again on the square map.
+  const tiles = page.locator('#tileset-select');
+  const original = await tiles.inputValue();
+  const hidden = await tiles.isHidden();
+  const toggle = page.locator('#utility-toggle');
+  if (hidden) await toggle.click();
+  const select = async name => {
+    await tiles.selectOption(name);
+    await page.waitForFunction(name => document.querySelector('#tileset-select').value === name &&
+      document.querySelector('#status-banner').hidden, name);
+  };
+  const above = async (key, dx) => {
+    await step(key, snap => snap.scene?.focus?.y === y - 1);
+    assert.deepEqual(current().scene.focus, { x: x + dx, y: y - 1 });
+    assert.deepEqual(current().scene.player.at, first.scene.player.at);
+    await step('0', focus());
+  };
+  await select('HitButton_iso');
+  await page.keyboard.press('?');
+  const binding = key => page.locator('#help-modal .help-row')
+    .filter({ has: page.getByText(key, { exact: true }) }).locator('span').innerText();
+  assert.equal(await binding('k / 8 / ↑'), 'Northeast');
+  assert.equal(await binding('e'), 'Extended description');
+  await page.keyboard.press('Escape');
+  await above('ArrowUp', 1);
+  await above('7', 0);
+  await select(original);
+  if (hidden) await toggle.click();
+  await above('ArrowUp', 0);
+  const canvas = page.locator('#map-canvas');
+  const coords = page.locator('#inspect-coords');
+  const point = async dx => {
+    await centerPixels(page);
+    const box = await canvas.boundingBox();
+    const size = Number.parseInt(await page.locator('#zoom-value').textContent(), 10);
+    const before = messages.length;
+    await page.mouse.move(box.x + box.width / 2 + size * dx, box.y + box.height / 2);
+    const expected = current().scene.focus.x + dx;
+    const suffix = current().scene.window?.look_dz ? ',' + current().scene.floor : '';
+    await coords.filter({ hasText: new RegExp('^' + expected + ',' + y + suffix + '$') }).waitFor();
+    assert.equal(messages.length, before, 'moving the mouse must only request inspection');
+    return expected - x;
+  };
+  const east = await point(1);
+  assert.equal(east, 1);
+  await step('e', snap => !snap.map && snap.list?.id === 'look');
+  assert.notEqual(current().list.rows.find(row => row.selected).shortcut, 'c');
+  await step('Escape', focus(east));
+  const west = await point(-2);
+  assert.equal(west, -1);
+  await step('ArrowRight', focus());
+  const zoomTarget = await point(2);
+  await step('z', focus(zoomTarget));
+  assert.equal(await page.locator('#zoom-value').textContent(), '64px');
+  await page.keyboard.press('Z');
+  await step('0', focus());
+
+  // A floor that the avatar has never visited is dark, even directly
+  // above the player. T has no authority here and 0 returns to the ground.
+  await step('PageUp', focus(0, 1));
+  assert.equal(current().scene.window.look_dz, 1);
+  assert.equal(current().scene.cells.length, 0);
+  await coords.filter({ hasText: x + ',' + y + ',1' }).waitFor();
+  assert.match(await page.locator('#inspect-text').innerText(), /out of sight/i);
+  assert(await page.locator('#cursor-banner').getByRole('button', { name: /\[T\]/ }).isDisabled());
+  assert.equal(await point(-1), -1);
+  const before = messages.length;
+  await page.keyboard.press('T');
+  await step('e', snap => !snap.map && snap.list?.id === 'look');
+  assert.equal(messages.length, before + 1);
+  assert.match(current().list.rows.find(row => row.selected).detail, /can't see the terrain/);
+  await step('Escape', focus(-1, 1));
+  // Do not reinterpret a press from the roof as a ground-floor click
+  // when the new scene has finished drawing before the button goes up.
+  await centerPixels(page);
+  await page.mouse.down();
+  await step('PageDown', focus(-1));
+  await centerPixels(page);
+  const down = messages.length;
+  await page.mouse.up();
+  await step('0', focus());
+  assert.equal(messages.length, down + 1);
+  await step('>', focus(0, -1));
+  assert.equal(await point(1), 1);
+  await page.mouse.down();
+  const press = messages.length;
+  await page.mouse.up();
+  await waitFor(() => messages.length > press, 'click below the player floor');
+  assert(focus(1, -1)(current()));
+  await step('0', focus());
+  assert.equal(current().scene.window.look_dz, undefined);
+  await step('Escape', snap => snap.mode === 'move');
 }
 
 // Select the last entry before switching to touch rows. A second resize
@@ -61,12 +477,10 @@ export async function checkBnInput(page, messages) {
   await press('L');
   await press(':');
   assert.equal(await centerPixels(page), center);
-  const zoom = () => page.locator('#zoom-value').textContent().then(text => Number.parseInt(text, 10));
-  const width = await zoom();
-  await press('z');
-  assert(await zoom() > width);
-  await press('Z');
-  assert.equal(await zoom(), width);
+  await checkMapZoom(page, center);
+  await checkTouchZoom(page);
+  assert.equal(messages.length, before, 'pan and zoom gestures must not generate a map click');
+  await checkWatchZoom(page);
 
   const minimap = page.locator('#bn-overmap');
   await minimap.waitFor();
@@ -144,6 +558,10 @@ export async function checkBnInput(page, messages) {
 
   await press('Enter');
   await modal.locator('.action-menu-row').filter({ hasText: 'Inventory' }).waitFor();
+  const rows = modal.locator('.action-menu-row');
+  assert.deepEqual((await rows.locator('.action-key').allTextContents()).slice(0, 4), ['e', 'o', '1', '2']);
+  assert.match(await rows.first().innerText(), /Examine nearby terrain/);
+  assert.match(await rows.nth(1).innerText(), /Open door/);
   await press('3');
   await modal.locator('.action-menu-row').filter({ hasText: 'Open inventory' }).waitFor();
   await checkMenuResize(page, modal);
@@ -171,6 +589,35 @@ export async function checkBnInput(page, messages) {
     assert.equal(messages.at(-1).snapshot.mode, 'move');
     assert.equal(messages.at(-1).snapshot.action, initial.action);
   };
+  // Run the suggestion through the same server prompt as a direct e.
+  await press('Enter');
+  await modal.waitFor();
+  await open('e', 'examine');
+  await modal.waitFor(hidden);
+  assert.equal(messages.at(-1).snapshot.suggested_actions, undefined);
+  await close('Escape');
+  await press('H');
+  const panned = await centerPixels(page);
+  await press('F5');
+  await open('x', 'look');
+  await checkLookZoom(page, messages);
+  await close('Escape');
+  assert.equal(await centerPixels(page), panned, 'leaving LOOK restores the fixed camera');
+  await press('F5');
+  // Follow mode must return to the same panned square at the new scale.
+  await press('z');
+  const enlargedPan = await centerPixels(page);
+  await press('Z');
+  await open(';', 'look');
+  const player = messages.at(-1).snapshot.scene.player.at;
+  await press('ArrowRight');
+  await page.locator('#inspect-coords').filter({ hasText: `${player.x + 1},${player.y}` }).waitFor();
+  await press('z');
+  await close('Escape');
+  assert.equal(await centerPixels(page), enlargedPan, 'leaving LOOK keeps zoom and restores the follow offset');
+  await press('Z');
+  await press(':');
+  await checkLookPointer(page, messages);
   // All six BN categories are reachable. Check both DOM focus and the
   // authoritative skill cursor without spending XP or advancing a turn.
   const sheet = page.locator('#screen-modal .char-sheet');
@@ -208,6 +655,31 @@ export async function checkBnInput(page, messages) {
   await waitFor(() => messages.at(-1).snapshot.list?.tabs?.active === 1, 'score tab');
   await close('Escape');
   await checkInventoryKeys(page, messages);
+  await checkBnTransfer(page, messages);
+  // Apply lists physical items. The action menu names each usable action
+  // first and omits refused uses, while retaining unavailable BN bindings.
+  await open('a', 'use-item');
+  const uses = messages.at(-1).snapshot.list.rows;
+  await close('Escape');
+  await open('Shift+Digit5', 'item-actions');
+  const actions = messages.at(-1).snapshot.list;
+  const phone = uses.find(row => row.enabled && row.cells[1] === 'Toggle UPS charging');
+  assert(phone);
+  const action = actions.rows.find(row => row.id === phone.id);
+  assert.deepEqual(action.cells.slice(0, 2), [phone.cells[1], phone.cells[0]]);
+  assert(!actions.rows.some(row => uses.some(use => !use.enabled && use.id === row.id)));
+  const fire = actions.rows.find(row => row.shortcut === 'f');
+  assert(fire);
+  await press('f');
+  const current = () => messages.at(-1).snapshot;
+  if (fire.enabled) {
+    await waitFor(() => current().map && current().mode === 'panel', 'firestarter target');
+    await press('Escape');
+  }
+  await waitFor(() => !current().map && current().list?.rows.some(row =>
+    row.id === fire.id && row.selected), 'selected firestarter action');
+  assert.deepEqual(current().hud.clock, initial.hud.clock);
+  await close('Escape');
   await open('"', 'movement-mode');
   assert.match(await page.locator('#list-modal').innerText(), /Crouch/);
   await close('w'); // Keep walking. Do not consume a turn to reselect the active mode.
@@ -240,19 +712,76 @@ async function checkOvermapKeys(page, messages) {
   const [x, y, z] = notes().center;
   await step('ArrowRight');
   const lines = page.locator('.scenario-chart .screen-pre .screen-line');
-  for (const [key, width, height] of [['Z', 95, 45], ['z', 63, 29], ['z', 31, 15], ['Z', 63, 29]]) {
-    await step(key);
+  const checkChart = async (width, height) => {
     assert.deepEqual(notes().center, [x + 1, y, z]);
     await page.waitForFunction(n => document.querySelectorAll('.scenario-chart .screen-pre .screen-line').length === n, height);
-    const middle = await lines.nth(Math.floor(height / 2)).textContent();
-    assert.equal(Array.from(middle).length, width);
-    assert.equal(middle.indexOf('@'), Math.floor(width / 2) - 1);
+    const middle = lines.nth(Math.floor(height / 2));
+    const row = Array.from(await middle.textContent());
+    assert.equal(row.length, width);
+    assert.equal(row.indexOf('@'), Math.floor(width / 2) - 1);
+    // A narrow viewport clips the chart around its cursor, while the
+    // actual characters retain a readable minimum size at every scale.
+    const bounds = await middle.evaluate(line => {
+      const grid = line.parentElement;
+      const viewport = grid.closest('.om-viewport');
+      const box = viewport.getBoundingClientRect();
+      const legend = viewport.parentElement.querySelector('.overmap-legend').getBoundingClientRect();
+      const visible = box.width > 0 && box.height > 0 &&
+        (box.right <= legend.left + 1 || box.bottom <= legend.top + 1);
+      const centered = Array.from(line.querySelectorAll('.xt-bg-4')).some(marker => {
+        const cell = marker.getBoundingClientRect();
+        return Math.abs(cell.left + cell.right - box.left - box.right) < 6 &&
+          Math.abs(cell.top + cell.bottom - box.top - box.bottom) < 6;
+      });
+      return { visible, centered, font: parseFloat(getComputedStyle(line).fontSize) };
+    });
+    assert(bounds.visible && bounds.centered && bounds.font >= 10,
+      `overmap ${width}×${height} keeps the cursor clear of the legend: ${JSON.stringify(bounds)}`);
+  };
+  const clickRelative = async (dx, dy, expected) => {
+    const point = await page.locator('.scenario-chart .screen-pre').evaluate((grid, [dx, dy]) => {
+      const box = grid.getBoundingClientRect();
+      const rows = grid.querySelectorAll('.screen-line');
+      const width = Array.from(rows[0].textContent).length;
+      return [box.x + box.width * (0.5 + dx / width), box.y + box.height * (0.5 + dy / rows.length)];
+    }, [dx, dy]);
+    const before = messages.length;
+    await page.mouse.click(...point);
+    await waitFor(() => messages.length > before, 'select overmap tile');
+    assert.deepEqual(notes().center, expected);
+    assert.equal(messages.at(-1).snapshot.action, initial.action);
+    assert.deepEqual(messages.at(-1).snapshot.hud.place, initial.hud.place);
+  };
+  const original = page.viewportSize();
+  await checkChart(63, 29);
+  // Go all the way around the scale in each direction. Both wrap points
+  // must keep the cursor visible on short and narrow displays.
+  for (const [key, viewport, sizes] of [
+    ['Z', { width: 320, height: 568 }, [[127, 59], [255, 119], [15, 7], [31, 15], [63, 29]]],
+    ['z', { width: 568, height: 300 }, [[31, 15], [15, 7], [255, 119], [127, 59], [63, 29]]],
+  ]) {
+    await page.setViewportSize(viewport);
+    for (const [width, height] of sizes) {
+      await step(key);
+      await checkChart(width, height);
+      if (width === 255 || width === 15) {
+        await clickRelative(1, -1, [x + 2, y - 1, z]);
+        await clickRelative(-1, 1, [x + 1, y, z]);
+      }
+    }
   }
+  await page.setViewportSize(original);
   await press('N');
-  await page.locator('input.om-note-text').fill('Shelter entrance');
+  const note = page.locator('input.om-note-text');
+  await note.fill('Shelter entrance');
+  await page.locator('input.om-note-symbol').fill('!');
+  await page.locator('select.om-note-color').selectOption('r');
+  assert.equal(await note.inputValue(), 'r;!:Shelter entrance');
+  await note.focus();
   await step('Enter');
   const current = page.locator('.om-note-tools .om-note-current');
   await current.filter({ hasText: 'Shelter entrance' }).waitFor();
+  assert.equal(await lines.nth(14).locator('.xt-bg-4.xt-fg-9').innerText(), '!');
   await press('G');
   await current.waitFor({ state: 'hidden' });
   await press('G');
@@ -262,9 +791,28 @@ async function checkOvermapKeys(page, messages) {
   await press('L');
   await page.locator('input.om-note-search').fill('entrance');
   assert.equal(await page.locator('.om-note-list button').count(), 1);
+  // The manager locates a remote note before asking for its danger radius.
+  await page.setViewportSize({ width: 320, height: 568 });
+  const dialog = page.locator('dialog.om-note-dialog[open]');
+  await dialog.getByRole('button', { name: 'M Danger' }).click();
+  const radius = dialog.locator('input.om-note-radius');
+  await radius.waitFor();
+  assert.deepEqual(notes().center, [x + 1, y, z]);
+  await radius.fill('21');
+  assert(await dialog.getByRole('button', { name: 'Enter Mark' }).isDisabled());
+  await radius.fill('1');
+  await step('Enter');
+  assert.equal(notes().entries[0].danger_radius, 1);
+  await dialog.locator('.om-note-list .om-note-warning').filter({ hasText: 'radius 1' }).waitFor();
+  assert.equal(await dialog.locator('input.om-note-search').inputValue(), 'entrance');
+  await step('Enter');
+  await step('0');
+  assert.equal(notes().dangerous, true);
+  await page.locator('.om-note-tools .om-note-warning').filter({ hasText: 'Dangerous area' }).waitFor();
+  await press('L');
   await step('Enter');
   assert.deepEqual(notes().center, [x + 1, y, z]);
-  const dialog = page.locator('dialog.om-note-dialog[open]');
+  await page.setViewportSize(original);
   await press('D');
   await dialog.waitFor();
   await press('n');

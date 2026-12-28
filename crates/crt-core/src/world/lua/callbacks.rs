@@ -143,7 +143,11 @@ impl World<'_> {
             damage: (0, 0),
         })
     }
-    fn item_check(&self, action: Action) -> Option<(Callback<'_>, Option<u64>)> {
+    fn item_check(
+        &self,
+        action: Action,
+        adjacent_drop: bool,
+    ) -> Option<(Callback<'_>, Option<u64>)> {
         if !self.has_active_item_callbacks() {
             return None;
         }
@@ -160,7 +164,9 @@ impl World<'_> {
                 id,
                 count,
                 position,
-            } if self.drop_cost(id, count).is_ok() && self.can_drop_at(position) => {
+            } if self.drop_cost(id, count).is_ok()
+                && (adjacent_drop || self.can_drop_at(position)) =>
+            {
                 let it = self.instance(id)?;
                 let item_id = self.item_id(it.kind);
                 let wielded = self.weapon_instance() == Some(id);
@@ -201,7 +207,7 @@ impl World<'_> {
     /// The second value states which answer permits the command. The BN
     /// item-state drop hook returns a veto, unlike a can_wear predicate.
     pub fn lua_item_question(&self, action: Action) -> Result<Option<(String, bool)>> {
-        let Some((c, _)) = self.item_check(action) else {
+        let Some((c, _)) = self.item_check(action, false) else {
             return Ok(None);
         };
         let all_mods = self.all_item_callbacks();
@@ -210,9 +216,36 @@ impl World<'_> {
         Ok(q.map(|text| (text, yes)))
     }
     pub(in crate::world) fn allow_lua_item(&mut self, action: Action) -> bool {
-        let Some((c, subject_id)) = self.item_check(action) else {
+        self.allow_lua_item_at(action, None)
+    }
+
+    /// Advanced inventory has checked the real neighboring square. Run the
+    /// veto on the survivor's floor, with signed coordinates relative to it.
+    pub(in crate::world) fn allow_lua_neighbor_drop(
+        &mut self,
+        id: u64,
+        count: u16,
+        dir: Direction,
+    ) -> bool {
+        self.allow_lua_item_at(
+            Action::Drop {
+                id,
+                count,
+                position: self.player,
+            },
+            Some(dir),
+        )
+    }
+
+    fn allow_lua_item_at(&mut self, action: Action, edge: Option<Direction>) -> bool {
+        let Some((mut c, subject_id)) = self.item_check(action, edge.is_some()) else {
             return true;
         };
+        if let Some(dir) = edge {
+            let step = Point { x: 1, y: 1 }.neighbor(dir).expect("adjacent square");
+            c.pos.0 += i32::from(step.x) - 1;
+            c.pos.1 += i32::from(step.y) - 1;
+        }
         let answer = c.hook != "on_drop";
         let (item_id, name, hook, pos, damage) =
             (c.id.to_owned(), c.name.to_owned(), c.hook, c.pos, c.damage);

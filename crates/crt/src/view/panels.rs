@@ -31,6 +31,12 @@ pub(crate) struct ListPanel {
     /// A tab strip that the browser can navigate with the list's actions.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tabs: Option<ListTabs>,
+    /// A selected V row can be shown on the map beside the list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nearby: Option<super::look::NearbyPreview>,
+    /// The inactive pane is a preview. Only active physical rows have commands.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transfer: Option<super::transfer::TransferView>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub filter: String,
     pub rows: Vec<PanelRow>,
@@ -78,6 +84,9 @@ pub(crate) struct PanelRow {
     #[serde(serialize_with = "crate::client::row_id::serialize")]
     pub id: u64,
     pub cells: Vec<String>,
+    /// A direct choice in the examine dialog, independent of row order.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shortcut: Option<char>,
     pub detail: String,
     pub enabled: bool,
     pub selected: bool,
@@ -108,6 +117,8 @@ impl ListPanel {
             id,
             title: title.into(),
             tabs: None,
+            nearby: None,
+            transfer: None,
             filter: String::new(),
             rows: Vec::new(),
             actions: Vec::new(),
@@ -159,7 +170,11 @@ impl ListPanel {
     /// Offer an action with one of the letters of `action_letter`. Enter
     /// sends '.', which is also what a click on the chosen row does.
     pub fn action(&mut self, key: char, label: impl Into<String>) {
-        debug_assert!(action_letter(key), "{key:?} cannot name an action");
+        debug_assert!(
+            action_letter(key)
+                || matches!(key, 'p' | 'w') && self.id == crate::controls::look::EXAMINE.id,
+            "{key:?} cannot name an action"
+        );
         self.actions.push(ActionItem {
             key: Some(key),
             label: label.into(),
@@ -174,6 +189,7 @@ impl PanelRow {
         Self {
             id,
             cells: cells.into_iter().map(Into::into).collect(),
+            shortcut: None,
             detail: String::new(),
             enabled: true,
             selected: false,
@@ -203,7 +219,7 @@ impl PreparedPanel {
         language: Language,
         edges: Option<&[EdgeCreature]>,
     ) -> Self {
-        let cursor_marks = game.map_cursor().map(cursor_marks).unwrap_or_default();
+        let cursor_marks = selection_marks(game);
         let (Some(menu), Some(def)) = (game.panel(), game.open_list()) else {
             return Self {
                 list: None,
@@ -308,7 +324,12 @@ fn build_panel_with_edges(
     if menu.edit.as_ref().is_some_and(|edit| !edit.is_filter()) {
         return (content(menu, language), None, None, None);
     }
-    let wanted = menu.filter.trim().to_lowercase();
+    // The two transfer panes apply the same BN expression matcher as inventory.
+    let wanted = if menu.transfer.is_some() {
+        String::new()
+    } else {
+        menu.filter.trim().to_lowercase()
+    };
     if wanted.is_empty() {
         let mut list = content(menu, language);
         let row = kept_row_id(menu, &list.rows);
@@ -412,6 +433,10 @@ fn finalize_list(
 ) {
     let selected = chosen(menu.row, list.rows.iter().map(|row| row.id));
     let id = list.id;
+    if id == crate::controls::look::LIST_ITEMS.id && menu.pages.is_empty() && menu.cursor.is_none()
+    {
+        list.nearby = super::look::nearby_preview(game, menu, selected);
+    }
     let choose = |row, action| Command::Choose {
         panel: id.into(),
         row,
@@ -436,6 +461,17 @@ fn finalize_list(
         tidy(&mut both[1]);
         both
     });
+    // Examine letters are aliases for rows. If a filter hides a row, hide
+    // its shortcut button and the command that goes with it as well.
+    if id == crate::controls::look::EXAMINE.id && found.is_some() {
+        list.actions.retain(|item| {
+            !item.key.is_some_and(|key| list.whole.contains(&key))
+                || list
+                    .rows
+                    .iter()
+                    .any(|row| row.enabled && row.shortcut == item.key)
+        });
+    }
     // Enter confirms the chosen row. Without one it would do nothing.
     if selected.is_none() {
         list.actions.retain(|item| item.key != Some('.'));
@@ -444,7 +480,13 @@ fn finalize_list(
     tidy(list);
     for row in &mut list.rows {
         row.selected = Some(row.id) == selected;
-        let confirm = row.selected && row.enabled && confirms && !row.danger;
+        // A wait answer or an examine shortcut is a direct choice. A
+        // touch must address the displayed row just like its accelerator.
+        let confirm = list.transfer.is_none()
+            && (row.selected || id == "wait" || id == "examine" && row.shortcut.is_some())
+            && row.enabled
+            && confirms
+            && !row.danger;
         row.command = choose(row.id, if confirm { '.' } else { SELECT });
     }
     if let Some(both) = &passage_both {
@@ -847,10 +889,37 @@ pub(crate) fn signs(game: &Session) -> Vec<Mark> {
     if let Some(mark) = autodrive_mark(game) {
         marks.push(mark);
     }
-    if let Some(cursor) = game.map_cursor() {
-        marks.extend(cursor_marks(cursor));
-    }
+    marks.extend(selection_marks(game));
     marks
+}
+
+pub(super) fn target_mark(at: Point) -> Mark {
+    Mark {
+        at,
+        shape: Shape::Fill,
+        tone: Tone::Good,
+        glyph: None,
+    }
+}
+
+/// Keep highlighted squares and automatic selection in agreement. The
+/// player's square should not look selected unless it too is a candidate.
+fn selection_marks(game: &Session) -> Vec<Mark> {
+    if game.choosing_adjacent() {
+        return game
+            .adjacent_targets()
+            .into_iter()
+            .map(target_mark)
+            .collect();
+    }
+    if matches!(game.mode, Mode::Open | Mode::Close) && game.mission.scenario_world() {
+        return game
+            .door_targets(game.mode == Mode::Open)
+            .into_iter()
+            .map(target_mark)
+            .collect();
+    }
+    game.map_cursor().map(cursor_marks).unwrap_or_default()
 }
 
 /// The outline of the area and the cursor itself, which comes last. They say

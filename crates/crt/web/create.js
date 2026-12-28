@@ -3,11 +3,12 @@ import { CharacterCreator, renderCreationMenu } from './creation.js';
 import { creationError } from './creation-model.js';
 import { horizon } from './horizon.js';
 import { BN_TITLE_ART_TOP, BN_TITLE_ART_SUB, NEW_GAME_ITEMS, resolveLobbyKeyAction } from './lobby-protocol.js';
-import { accessEndedMessage, getSafeStorage, loadPreferences, resolveInitialLanguage, savePreferences } from './protocol.js';
+import { accessEndedMessage, getSafeStorage, loadPreferences, parseRole, resolveInitialLanguage, savePreferences } from './protocol.js';
 
 const storage = getSafeStorage(window);
-const prefs = loadPreferences(storage);
-const watching = new URLSearchParams(location.search).get('role') === 'watch';
+const role = parseRole(location.search);
+const prefs = loadPreferences(storage, role);
+const watching = role === 'watch';
 const list = document.getElementById('creation-list');
 const toggle = document.getElementById('lang-toggle');
 const logout = document.getElementById('btn-logout');
@@ -80,7 +81,7 @@ async function submitStart(request) {
 function setLanguage(next) {
   lang = next;
   prefs.language = next;
-  savePreferences(storage, prefs);
+  savePreferences(storage, prefs, role);
   render();
 }
 

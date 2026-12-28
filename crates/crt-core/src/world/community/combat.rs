@@ -257,7 +257,7 @@ impl World<'_> {
     }
 
     /// Pay the moves of an action; what is missing is paid later.
-    fn spend_moves(&mut self, id: u32, cost: u32) {
+    pub(super) fn spend_moves(&mut self, id: u32, cost: u32) {
         let npc = self.npc_mut(id);
         if cost <= npc.moves {
             npc.moves -= cost;

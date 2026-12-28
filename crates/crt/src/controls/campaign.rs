@@ -11,11 +11,25 @@ use super::{direction_for_key, step_key, Notice, Session};
 impl Session<'_> {
     /// Inspection uses absolute overmap coordinates, independent of local movement.
     pub(crate) fn overmap_center(&self) -> [i32; 3] {
-        self.overmap_cursor.unwrap_or_else(|| {
-            let world = &self.mission.world;
-            let [x, y] = world.atlas_position();
-            [x, y, i32::from(world.elevation())]
-        })
+        self.overmap_cursor.unwrap_or_else(|| self.overmap_player())
+    }
+
+    /// One odd, cursor-centered grid per BN zoom level. The browser can clip
+    /// the edges, but pointer input must refer to the same chart it received.
+    pub(crate) fn web_overmap_grid(&self) -> [u16; 2] {
+        match self.overmap_zoom {
+            4 => [255, 119],
+            8 => [127, 59],
+            32 => [31, 15],
+            64 => [15, 7],
+            _ => [63, 29],
+        }
+    }
+
+    pub(crate) fn overmap_player(&self) -> [i32; 3] {
+        let world = &self.mission.world;
+        let [x, y] = world.atlas_position();
+        [x, y, i32::from(world.elevation())]
     }
 
     /// BN's fast scroll applies to horizontal movement, never to floor changes.
@@ -23,6 +37,11 @@ impl Session<'_> {
         if !self.overmap_fast {
             return 1;
         }
+        self.fast_scroll_offset()
+    }
+
+    /// LOOK and OVERMAP share the same BN option.
+    pub(crate) fn fast_scroll_offset(&self) -> i32 {
         self.mission
             .world
             .map()
@@ -47,8 +66,10 @@ impl Session<'_> {
                 };
                 self.overmap_cursor = Some([x, y, floor]);
             }
-            'z' => self.overmap_zoom = (self.overmap_zoom + 1).min(1),
-            'Z' => self.overmap_zoom = (self.overmap_zoom - 1).max(-1),
+            'z' if self.overmap_zoom == 64 => self.overmap_zoom = 4,
+            'z' => self.overmap_zoom *= 2,
+            'Z' if self.overmap_zoom == 4 => self.overmap_zoom = 64,
+            'Z' => self.overmap_zoom /= 2,
             'f' => self.overmap_fast = !self.overmap_fast,
             '<' => self.overmap_cursor = Some([x, y, (z + 1).min(10)]),
             '>' => self.overmap_cursor = Some([x, y, (z - 1).max(-10)]),
@@ -90,32 +111,49 @@ impl Session<'_> {
                     .in_wave(crt_core::gates::UI_OVERMAP_TRAVEL),
             "open the overmap first"
         );
-        let old = self.map_notes.at(at).map(|n| n.text.as_str());
+        let old = self.map_notes.at(at);
+        let unchanged = |previous: &str, radius: Option<u8>| {
+            at == self.overmap_center()
+                && old.is_some_and(|n| n.text == previous && n.danger_radius == radius)
+        };
         match action {
+            NoteAction::Inspect { center, size } => {
+                ensure!(
+                    center == self.overmap_center()
+                        && size == self.web_overmap_grid()
+                        && at[2] == center[2]
+                        && at[0].abs_diff(center[0]) <= u32::from(size[0] / 2)
+                        && at[1].abs_diff(center[1]) <= u32::from(size[1] / 2),
+                    "overmap selection outside the current view"
+                );
+                self.overmap_cursor = Some(at);
+            }
             NoteAction::Locate {} => {
                 ensure!(old.is_some(), "no note at this position");
                 self.overmap_cursor = Some(at);
             }
             NoteAction::Set { previous, text } => {
                 ensure!(
-                    at == self.overmap_center() && previous.as_deref() == old,
+                    at == self.overmap_center()
+                        && previous.as_deref() == old.map(|n| n.text.as_str()),
                     "note changed"
                 );
-                // BN's short form is "!: dangerous crossroads". Restrict the
-                // glyph to one display cell and keep every typed character.
-                let symbol = text
-                    .strip_prefix(|c: char| c.is_ascii_graphic())
-                    .filter(|tail| tail.starts_with(':'))
-                    .and_then(|_| text.chars().next())
-                    .unwrap_or('N');
-                self.map_notes.set_at(at, symbol, text)?;
+                self.map_notes.write(at, text)?;
             }
-            NoteAction::Remove { previous } => {
-                ensure!(
-                    at == self.overmap_center() && Some(previous.as_str()) == old,
-                    "note changed"
-                );
+            NoteAction::Remove {
+                previous,
+                previous_radius,
+            } => {
+                ensure!(unchanged(&previous, previous_radius), "note changed");
                 self.map_notes.remove_at(at);
+            }
+            NoteAction::Danger {
+                previous,
+                previous_radius,
+                radius,
+            } => {
+                ensure!(unchanged(&previous, previous_radius), "note changed");
+                self.map_notes.mark_danger(at, radius)?;
             }
         }
         Ok(())
@@ -230,7 +268,7 @@ mod tests {
             tests::{assert_same, checkout, Table},
             Command, Input, Refused,
         },
-        controls::{vehicles::handling, HomesteadInput, Mode},
+        controls::{vehicles::handling, Mode},
         mission::{InjuryStart, Start},
     };
     use crt_core::{character::CharacterOptions, Survivor};
@@ -297,8 +335,8 @@ mod tests {
         assert_eq!(game.mode, Mode::Nearby);
         game.cancel();
         game.key('X').unwrap();
-        assert_eq!(game.mode, Mode::Homestead);
-        assert_eq!(game.homestead.input, HomesteadInput::Bash);
+        assert!(game.choosing_adjacent());
+        assert_eq!(game.panel().unwrap().id, "smash");
         game.cancel();
         let can_grab = (handling::PANEL.available)(&game);
         assert_eq!(game.key('G').is_ok(), can_grab);

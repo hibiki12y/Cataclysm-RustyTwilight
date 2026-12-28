@@ -1,8 +1,8 @@
 //! Wildcard auto-pickup rules (`src/auto_pickup.cpp`).
 //!
 //! Stored in the `features` world table under `gates::UI_PICKUP_RULES` and
-//! omitted when empty. When no enabled rules exist, walking collects every
-//! accessible item as before; `--manual-pickup` always stays in control.
+//! omitted when empty. A new manual start requires both the option and an
+//! include rule. Legacy automatic starts retain their unfiltered fallback.
 
 use super::{super::World, Item};
 use crate::world::{features::subsystem::Subsystem, gates};
@@ -34,9 +34,17 @@ pub struct Rules {
     /// When set, automatic pickup on movement checks carry weight and volume.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub limit_capacity: bool,
+    /// Only store an override of the immutable starting option. Changing this
+    /// never changes the capacity or dangerous-pickup rules of the survivor.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub toggle_auto_pickup: bool,
 }
 
 impl Rules {
+    fn is_empty(&self) -> bool {
+        self.rules.is_empty() && !self.limit_capacity && !self.toggle_auto_pickup
+    }
+
     fn validate_entries(&self) -> Result<()> {
         ensure!(self.rules.len() <= MAX_RULES, "too many pickup rules");
         for rule in &self.rules {
@@ -57,10 +65,7 @@ impl Subsystem for Rules {
     }
 
     fn validate(&self, _world: &World<'_>, _initial: &World<'_>) -> Result<()> {
-        ensure!(
-            !self.rules.is_empty() || self.limit_capacity,
-            "empty pickup rules"
-        );
+        ensure!(!self.is_empty(), "empty pickup rules");
         self.validate_entries()
     }
 }
@@ -138,41 +143,48 @@ impl World<'_> {
                 .is_some_and(|r| r.limit_capacity)
     }
 
+    /// The option is separate from the initial pickup and carry policy. This
+    /// keeps existing saves and replays identical until the player toggles it.
+    pub fn auto_pickup_enabled(&self) -> bool {
+        let toggled = self.in_wave(gates::UI_PICKUP_RULES)
+            && self
+                .features
+                .pickup_rules
+                .as_deref()
+                .is_some_and(|r| r.toggle_auto_pickup);
+        self.manual_pickup == toggled
+    }
+
+    /// Change the walking option without touching the active rule list.
+    pub fn set_auto_pickup_enabled(&mut self, enabled: bool) -> Result<()> {
+        let toggled = enabled == self.manual_pickup;
+        self.update_pickup_rules(|settings| settings.toggle_auto_pickup = toggled)
+    }
+
     /// Enable or disable weight/volume checks during automatic pickup on movement.
     pub fn set_pickup_limit_capacity(&mut self, limit_capacity: bool) -> Result<()> {
-        ensure!(
-            self.in_wave(gates::UI_PICKUP_RULES),
-            "pickup rules require the rules of the current wave"
-        );
-        let rules = self.pickup_rules().to_vec();
-        self.features.pickup_rules = if rules.is_empty() && !limit_capacity {
-            None
-        } else {
-            Some(Box::new(Rules {
-                rules,
-                limit_capacity,
-            }))
-        };
-        Ok(())
+        self.update_pickup_rules(|settings| settings.limit_capacity = limit_capacity)
     }
 
     /// Replace the auto-pickup rule list (omitted from the save when empty).
     pub fn set_pickup_rules(&mut self, rules: Vec<PickupRule>) -> Result<()> {
+        self.update_pickup_rules(|settings| settings.rules = rules)
+    }
+
+    fn update_pickup_rules(&mut self, update: impl FnOnce(&mut Rules)) -> Result<()> {
         ensure!(
             self.in_wave(gates::UI_PICKUP_RULES),
             "pickup rules require the rules of the current wave"
         );
-        let limit_capacity = self.pickup_limit_capacity();
-        let next = Rules {
-            rules,
-            limit_capacity,
-        };
+        let mut next = self
+            .features
+            .pickup_rules
+            .as_deref()
+            .cloned()
+            .unwrap_or_default();
+        update(&mut next);
         next.validate_entries()?;
-        self.features.pickup_rules = if next.rules.is_empty() && !next.limit_capacity {
-            None
-        } else {
-            Some(Box::new(next))
-        };
+        self.features.pickup_rules = (!next.is_empty()).then(|| Box::new(next));
         Ok(())
     }
 
@@ -201,12 +213,20 @@ impl World<'_> {
         self.set_pickup_rules(rules)
     }
 
-    /// Whether walking may auto-pickup `kind`. Returns `true` when no enabled
-    /// rules exist or before `gates::UI_PICKUP_RULES`.
+    /// Preview a pattern in the rule manager with the same id and name as
+    /// automatic collection. The display language does not affect matching.
+    pub fn pickup_rule_matches(&self, pattern: &str, kind: Item) -> bool {
+        let id = self.item_id(kind);
+        let name = self.item_definition(kind).map_or(id, |d| d.name.as_str());
+        matches_pattern(pattern, id) || matches_pattern(pattern, name)
+    }
+
+    /// A newly enabled manual start needs an explicit match. Only legacy
+    /// automatic starts take everything when the list has no enabled rules.
     pub(in crate::world) fn auto_pickup_allows(&self, kind: Item) -> bool {
         let rules = self.pickup_rules();
         if !rules.iter().any(|r| r.enabled) {
-            return true;
+            return !self.manual_pickup;
         }
         let id = self.item_id(kind);
         let name = self.item_definition(kind).map_or(id, |d| d.name.as_str());
@@ -385,6 +405,70 @@ mod tests {
             .unwrap();
         assert_eq!(manual.apply(Action::Step(Direction::East)), Outcome::Moved);
         assert_eq!(manual.count(rag), 0);
+    }
+
+    /// A manual start takes nothing until explicitly enabled with a rule.
+    /// Save each option change and check that the original carry policy and
+    /// options survive both a reload and deleting the last pattern.
+    #[test]
+    fn walking_option_is_independent_of_start_and_capacity() {
+        let mut w = yard(Some(Wave::CURRENT));
+        w.set_manual_pickup(true);
+        w.set_pickup_limit_capacity(true).unwrap();
+        let rag = data().item_kind("rag").unwrap();
+        let at = Point { x: 1, y: 0 };
+        w.place_item(at, rag, 1).unwrap();
+        assert!(!w.auto_pickup_enabled());
+        w.set_auto_pickup_enabled(true).unwrap();
+        assert_eq!(w.apply(Action::Step(Direction::East)), Outcome::Moved);
+        assert_eq!(w.count(rag), 0);
+        w.add_pickup_rule(PickupRule {
+            pattern: "RA?".into(),
+            enabled: true,
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(w.pickup_rule_matches("RA?", rag));
+        let saved = w.snapshot().unwrap();
+        let mut back = yard(Some(Wave::CURRENT));
+        back.set_manual_pickup(true);
+        back.set_pickup_limit_capacity(true).unwrap();
+        back.restore_snapshot(&saved, |_| unreachable!()).unwrap();
+        assert!(back.manual_pickup());
+        assert!(back.auto_pickup_enabled());
+        assert!(back.pickup_limit_capacity());
+        assert_eq!(back.apply(Action::Step(Direction::West)), Outcome::Moved);
+        assert_eq!(back.apply(Action::Step(Direction::East)), Outcome::Moved);
+        assert_eq!(back.count(rag), 1);
+        back.remove_pickup_rule(0).unwrap();
+        assert!(back.auto_pickup_enabled());
+        back.set_auto_pickup_enabled(false).unwrap();
+        assert!(!back.auto_pickup_enabled());
+        assert!(back.pickup_limit_capacity());
+        assert_eq!(
+            serde_json::to_value(back.snapshot().unwrap()).unwrap()["features"]["pickup_rules"],
+            json!({"limit_capacity": true})
+        );
+    }
+
+    /// Older automatic starts still take unfiltered items. Turning pickup off
+    /// and back on returns to the old serialized form without extra settings.
+    #[test]
+    fn legacy_automatic_starts_keep_their_unfiltered_default() {
+        let mut w = yard(Some(Wave::CURRENT));
+        let rag = data().item_kind("rag").unwrap();
+        w.place_item(Point { x: 1, y: 0 }, rag, 1).unwrap();
+        assert!(w.auto_pickup_enabled());
+        w.set_auto_pickup_enabled(false).unwrap();
+        assert_eq!(w.apply(Action::Step(Direction::East)), Outcome::Moved);
+        assert_eq!(w.count(rag), 0);
+        w.set_auto_pickup_enabled(true).unwrap();
+        assert_eq!(w.apply(Action::Step(Direction::West)), Outcome::Moved);
+        assert_eq!(w.apply(Action::Step(Direction::East)), Outcome::Moved);
+        assert_eq!(w.count(rag), 1);
+        let save = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        assert!(save["features"].get("pickup_rules").is_none());
+        assert!(yard(None).set_auto_pickup_enabled(false).is_err());
     }
 
     /// What: pickup rules persist across snapshots, omit when empty, and reject earlier waves.

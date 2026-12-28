@@ -3,6 +3,7 @@
 //! existing controls still record each actual change in the replay history.
 mod ammo;
 mod attack;
+mod doors;
 mod preferences;
 mod social;
 #[cfg(test)]
@@ -14,7 +15,7 @@ pub(crate) use preferences::ScenarioControls;
 pub(super) use social::{FACTIONS, PERKS};
 
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{Action, Direction, MonsterAttitude, Outcome, Posture};
+use crt_core::{Action, Direction, EdgeSubject, MonsterAttitude, Outcome, Posture};
 
 use super::{
     panels::{After, Deed, Step},
@@ -32,6 +33,9 @@ use crate::{
 
 impl Session<'_> {
     pub(crate) fn scenario_action(&mut self, id: &str) -> Result<()> {
+        if let Some(pick) = id.strip_prefix("pickup/") {
+            return self.pickup_choice(pick);
+        }
         if let Some(pick) = id.strip_prefix("inventory/") {
             return self.inventory_pick(pick);
         }
@@ -57,15 +61,18 @@ impl Session<'_> {
         );
         ensure!(
             !world.boarded_vehicle().is_some_and(|v| v.speed != 0)
-                || matches!(id, "morale" | "safemode"),
+                || matches!(id, "morale" | "safemode")
+                || matches!(id, "examine" | "examine_manual") && !world.passenger_only(),
             "brake first"
         );
         match id {
             "inventory" | "wear" | "take_off" | "eat" | "read" | "wield" | "drop" | "drop_adj"
             | "throw" | "disassemble" | "organize" => self.begin_item_action(id),
-            "examine" | "peek" | "pickup" | "listitems" | "compare" | "jump" => {
-                self.begin_interaction(id)
-            }
+            "pickup_all" => self.begin_pickup_list(None),
+            "open" | "open_manual" => self.scenario_door(true, id == "open"),
+            "close" | "close_manual" => self.scenario_door(false, id == "close"),
+            "examine" | "examine_manual" | "peek" | "pickup" | "pickup_manual" | "listitems"
+            | "compare" | "jump" | "jump_manual" => self.begin_interaction(id),
             "bionics" | "mutations" | "cast_spell" => {
                 let page = match id {
                     "bionics" => PowersPage::Implants,
@@ -138,7 +145,30 @@ impl Session<'_> {
             "cannot attack"
         );
         let mut reach_target = None;
+        let mut edge_creatures = None;
         for dir in Direction::ALL {
+            // A bump can hit an unseen or friendly occupant. Check the same
+            // sight pass as the HUD once, only if a bump is possible.
+            if world.scenario_melee_target(dir) {
+                let seen = edge_creatures.get_or_insert_with(|| {
+                    self.mission
+                        .scenario_maps()
+                        .map_or_else(Vec::new, |maps| world.visible_edge_creatures(maps))
+                });
+                if seen.iter().any(|actor| {
+                    actor.distance == 1
+                        && actor.bearing == Some(dir)
+                        && match actor.subject {
+                            EdgeSubject::Monster { attitude, .. } => {
+                                attitude == MonsterAttitude::Attack
+                            }
+                            EdgeSubject::Resident(npc) => npc.hostile,
+                        }
+                }) {
+                    return self.key(step_key(dir));
+                }
+                continue;
+            }
             let mut at = world.player();
             for range in 1..=world.reach().max(1) {
                 let Some(next) = at.neighbor(dir) else { break };

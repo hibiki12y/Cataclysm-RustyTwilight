@@ -238,7 +238,7 @@ impl Language {
         one.to_owned()
     }
 
-    fn body_part(self, part: BodyPart) -> &'static str {
+    pub(crate) fn body_part(self, part: BodyPart) -> &'static str {
         match part {
             BodyPart::Torso => self.text("몸통", "Torso"),
             BodyPart::Head => self.text("머리", "Head"),

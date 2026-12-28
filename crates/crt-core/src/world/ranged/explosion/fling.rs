@@ -14,7 +14,10 @@ use crate::world::combat::{Course, Target, Throw};
 use crate::world::death::KillCredit;
 use crate::world::items::has_flag;
 use crate::world::{gates, World};
-use crate::{BodyPart, Combatant, DamageType, DamageUnit, Direction, InjuryKind, Outcome, Point};
+use crate::{
+    AttackSource, BodyPart, Combatant, DamageType, DamageUnit, Direction, InjuryKind, Outcome,
+    Point,
+};
 
 const EXPLOSION_CALIBRATION_POWER: f64 = 100.0;
 const MOB_FLING_FACTOR: f64 = 40_750.0;
@@ -71,12 +74,10 @@ pub(super) fn item_velocity(
 
 /// Direction away from `center`. On the center tile itself, pick a random
 /// direction from the eight compass steps.
-fn fling_course(center: Point, from: Point, rng: &mut Random) -> Course {
-    if from != center {
-        Course::toward(
-            i32::from(from.x) - i32::from(center.x),
-            i32::from(from.y) - i32::from(center.y),
-        )
+fn fling_course(center: [i32; 2], from: Point, rng: &mut Random) -> Course {
+    let (dx, dy) = (i32::from(from.x) - center[0], i32::from(from.y) - center[1]);
+    if dx != 0 || dy != 0 {
+        Course::toward(dx, dy)
     } else {
         let dir = Direction::ALL[rng.below(Direction::ALL.len() as u64) as usize];
         let next = from.neighbor(dir).unwrap_or(from);
@@ -99,7 +100,7 @@ fn source_thrower(source: &Source) -> (Combatant, KillCredit) {
 /// Epicenter and strength of the pressure wave driving blast flinging.
 #[derive(Clone, Copy)]
 pub(super) struct BlastWave {
-    pub center: Point,
+    pub center: [i32; 2],
     pub radius: u16,
     pub power: u16,
 }
@@ -149,6 +150,7 @@ impl World<'_> {
             }
             let twice_velocity = (velocity * 20.0).round().clamp(20.0, 1000.0) as u32;
             let course = fling_course(wave.center, from, rng);
+            let unseen = self.zones.edge.is_some() && !self.can_see(from);
             let backup = self.clone();
             let throw = Throw {
                 course,
@@ -160,6 +162,25 @@ impl World<'_> {
             let flung = self.hurl(target, throw, queue);
             if flung.outcome == Outcome::Blocked {
                 *self = backup;
+            } else if unseen {
+                // A hidden flight and its collisions are melee reports from
+                // hurl. Keep the damage, earlier attacks and any secondary
+                // blast or trap that the survivor can actually perceive.
+                let prior = backup.combat_report();
+                let log = &mut self.combat_state().report;
+                if let Some(report) = log {
+                    let first = prior.map_or(0, |r| r.attacks.len());
+                    let flight = report.attacks.split_off(first);
+                    report.attacks.extend(flight.into_iter().filter(|hit| {
+                        hit.source != AttackSource::Melee || hit.defender == Combatant::Player
+                    }));
+                    if prior.is_none()
+                        && report.attacks.is_empty()
+                        && report.armor_damage.is_empty()
+                    {
+                        *log = None;
+                    }
+                }
             }
         }
     }

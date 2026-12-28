@@ -3,7 +3,7 @@ use super::{fit_name, Language, Mission, Place, View, AMBER, DANGER, MINT};
 use crt_core::{Trap, TrapOutcome};
 
 impl Language {
-    pub(super) fn trap_name(self, trap: &Trap) -> &str {
+    pub(crate) fn trap_name(self, trap: &Trap) -> &str {
         let name = if trap.name.is_empty() {
             trap.id.as_str()
         } else {

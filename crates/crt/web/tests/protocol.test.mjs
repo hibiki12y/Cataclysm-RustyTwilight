@@ -47,7 +47,8 @@ import {
   translateDomKey,
   utf8ByteLength,
   xtermColor,
-  ZOOMS,
+  nextZoom,
+  zoomPixels,
 } from '../protocol.js';
 import {
   asciiColorForTerrain,
@@ -263,6 +264,8 @@ test('localStorage preferences default to MSX++UnDeadPeopleEdition and sanitize 
   savePreferences(storage, {
     tileset: 'HitButton_iso',
     zoom: 6,
+    zoom_steps: 2,
+    auto_select_target: false,
     fixed_camera: true,
     language: 'en',
     volume: 80,
@@ -273,6 +276,8 @@ test('localStorage preferences default to MSX++UnDeadPeopleEdition and sanitize 
   assert.deepEqual(loadPreferences(storage), {
     tileset: 'HitButton_iso',
     zoom: 6,
+    zoom_steps: 2,
+    auto_select_target: false,
     fixed_camera: true,
     language: 'en',
     volume: 80,
@@ -295,6 +300,8 @@ test('localStorage preferences default to MSX++UnDeadPeopleEdition and sanitize 
   assert.deepEqual(clean, {
     tileset: DEFAULT_TILESET,
     zoom: DEFAULT_ZOOM_INDEX,
+    zoom_steps: 1,
+    auto_select_target: true,
     fixed_camera: false,
     language: null,
     volume: 100,
@@ -304,11 +311,37 @@ test('localStorage preferences default to MSX++UnDeadPeopleEdition and sanitize 
   });
 });
 
+test('BN zoom wraps by keyboard, clamps on the wheel and migrates old saved defaults', () => {
+  const saved = zoom => loadPreferences({ getItem: () => JSON.stringify({ zoom, language: 'en' }) });
+  assert.equal(saved(4).zoom, 2);
+  assert.equal(saved(6).zoom, 3);
+  assert.equal(saved(0).zoom, 1);
+  assert.equal(saved(4).language, 'en');
+  assert.deepEqual([0, 1, 2, 3, 4].map(i => zoomPixels(null, i)), [8, 16, 32, 64, 128]);
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 7, 8].map(i => zoomPixels(null, i, 2)),
+    [8, 11, 16, 22, 32, 45, 64, 90, 128]);
+  for (let count = 1; count <= 7; count++) {
+    let index = 0;
+    const last = 4 * count;
+    for (let i = 0; i <= last; i++) {
+      assert.equal(index, i);
+      index = nextZoom(index, count, 1);
+      assert.equal(nextZoom(index, count, -1), i);
+    }
+    assert.equal(index, 0);
+    assert.equal(nextZoom(last, count, 1, false), last);
+    assert.equal(nextZoom(0, count, -1, false), 0);
+  }
+  for (const zoom_steps of [-1, 0, null, 2.5, 8, 999, '2']) {
+    assert.equal(sanitizePreferences({ zoom_steps }).zoom_steps, 1);
+  }
+});
+
 test('Viewport square and isometric projection round-trip picking matches projection.rs', () => {
   const rect = { x: 0, y: 0, w: 924, h: 600 };
   const focus = { x: 16, y: 35 };
 
-  for (const zoom of ZOOMS) {
+  for (const zoom of [8, 11, 16, 22, 32, 45, 64, 90, 128]) {
     for (const projection of ['square', 'isometric']) {
       const view = new Viewport({
         projection,
@@ -1227,7 +1260,7 @@ test('scenario keys keep missions distinct from the map and use stairs without a
   const press = (key) => ({ kind: 'command', command: { cmd: 'press', key } });
   const char = (key) => press({ char: key });
   for (const [key, action] of [
-    ['m', 'm'], ['M', 'M'], [',', ','], ['G', 'G'],
+    ['m', 'm'], ['M', 'M'], ['G', 'G'],
     ['>', '['], ['<', ']'], ['PageDown', '['], ['PageUp', ']'],
     ['h', 'h'], ['j', 'j'], ['k', 'k'], ['l', 'l'],
   ]) {
@@ -1271,7 +1304,7 @@ test('only a live scenario on the BN map uses named actions, case-sensitive bind
     assert.deepEqual(input(key, scenario, 'crt'), press(key));
     assert.deepEqual(input(key, { ...scenario, editing: true }), press(key));
   }
-  assert.deepEqual(input('c'), press('c'));
+  assert.deepEqual(input('c'), action('close'));
   assert.deepEqual(input('P'), { kind: 'local', action: 'toggle_log' });
   assert.deepEqual(input('>'), press('['));
   assert.deepEqual(input('"'), action('open_movement'));

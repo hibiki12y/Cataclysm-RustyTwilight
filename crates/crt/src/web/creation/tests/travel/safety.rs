@@ -46,8 +46,8 @@ fn creatures(table: &mut Table, game: &mut Session<'static>) -> ListPanel {
 }
 
 /// A zombie west of the active area is the same visible actor on the map,
-/// HUD and V list. Its details survive a save, but its signed position can
-/// never be used to peek or select a square on the current map.
+/// HUD and V list. LOOK must use its signed position across a reload and
+/// never treat it as a local square for a paid peek or an interaction.
 #[test]
 fn scenario_edge_safety_uses_the_same_creature_for_hud_and_list() {
     let mut game = border();
@@ -101,10 +101,23 @@ fn scenario_edge_safety_uses_the_same_creature_for_hud_and_list() {
     table.done(choose(' '), &mut game);
     let selected = web_list(&game);
     assert!(selected.rows.iter().any(|r| r.selected && r.id == key.id()));
-    for key in ['m', 'e', 'l'] {
+    assert_eq!(selected.nearby.as_ref().unwrap().at, Some(projected));
+    for key in ['e', 'l'] {
         assert!(!selected.actions.iter().any(|a| a.key == Some(key)));
         table.refused(choose(key), &mut game, Refused::NotNow);
     }
+    assert!(selected.actions.iter().any(|a| a.key == Some('m')));
+    table.done(choose('m'), &mut game);
+    assert_eq!(game.look_cursor().unwrap().edge, Some(at));
+    game = reload(&game);
+    let focus = Snapshot::for_web(&game, Default::default(), Language::En);
+    assert_eq!(focus.scene.focus, Some(projected));
+    table.press(Input::Char('e'), &mut game);
+    assert_eq!(web_list(&game).id, "look");
+    table.press(Input::Esc, &mut game);
+    assert_eq!(game.look_cursor().unwrap().edge, Some(at));
+    table.press(Input::Esc, &mut game);
+    assert_eq!(web_list(&game), selected);
     assert!(game.map_cursor().is_none());
     table.press(Input::Enter, &mut game);
     let detail = web_list(&game);

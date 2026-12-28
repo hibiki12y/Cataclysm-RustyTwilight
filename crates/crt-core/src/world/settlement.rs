@@ -814,7 +814,12 @@ impl<'a> World<'a> {
 
     /// Resolve liquid sources in the same order as BN map::water_from.
     pub fn source_liquid(&self, p: Point) -> Option<crate::Item> {
-        let cell = self.work_square(p).ok()?;
+        // A survivor can examine shallow water while standing in it.
+        let cell = if p == self.player && self.hp > 0 && self.settlement_enabled() {
+            self.map.at(p)?
+        } else {
+            self.work_square(p).ok()?
+        };
         let terrain = cell.terrain;
         let furn = cell.furniture.and_then(|f| f.site.liquid_source.as_deref());
         let id = if has_flag(cell, "SALT_WATER") {

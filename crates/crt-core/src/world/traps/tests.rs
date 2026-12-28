@@ -470,6 +470,17 @@ fn a_pursuer_can_die_on_a_stair_landing_and_stay_dead_on_restore() {
     w.enter_zone_at("level/0/0/-1", Some(lower()), EAST)
         .unwrap();
     assert_eq!(w.approaching_monsters(), 1);
+    // A direct interaction with that parked floor supersedes the stair
+    // chase even partway through a turn. The new clock must still reload.
+    let mut contacted = w.clone();
+    contacted.advance_time(1).unwrap();
+    contacted.touch_parked_area("valley");
+    assert_eq!(contacted.approaching_monsters(), 0);
+    let mut restored = fresh.clone();
+    restored
+        .restore_snapshot(&contacted.snapshot().unwrap(), |_| Ok(lower()))
+        .unwrap();
+    assert_eq!(saved(&restored), saved(&contacted));
     w.advance_travel(100).unwrap();
     assert_eq!(w.apply(Action::Step(East)), Outcome::Moved);
     w.advance_time(800).unwrap();

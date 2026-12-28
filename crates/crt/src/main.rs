@@ -2319,7 +2319,15 @@ fn run() -> Result<()> {
                         let Some(ready) = server.create(
                             &data,
                             seed,
-                            |options| setup_game(Start { pickup, ..options }),
+                            // The browser starts with BN's manual pickup default.
+                            // Preserve an explicit command-line carry policy.
+                            |options| {
+                                setup_game(if manual {
+                                    Start { pickup, ..options }
+                                } else {
+                                    options
+                                })
+                            },
                             |game| prepare(game, None),
                             resume,
                         )?

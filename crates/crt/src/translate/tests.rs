@@ -82,6 +82,33 @@ fn missing_files_are_silent() {
     fs::remove_dir_all(root).unwrap();
 }
 
+/// A scenario uses an installed mod's tile labels and sanitized details,
+/// then the bundled Korean text for other squares in the same game.
+#[test]
+fn scenario_tiles_prefer_installed_names_and_descriptions() {
+    use crt_core::Described;
+    let data = &crate::client::tests::checkout().0;
+    let dead = data.terrain("t_grass_dead").unwrap();
+    let detail = data.description(Described::Terrain, &dead.id).unwrap();
+    let catalog = po("dead grass", "시든 잔디")
+        + &format!("\nmsgid \"{detail}\"\nmsgstr \"<color_green>번역된 설명</color>\"\n");
+    let root = folder("scenario-tiles", &[("mod/lang/ko.po", catalog.as_bytes())]);
+    let mut all = languages(&root, &[&root.join("mod")]);
+    all.enable_survivor_names();
+    let (ko, notices) = all.open(named("ko_KR"));
+    assert!(notices.is_empty());
+    assert_eq!(ko.terrain_or_furniture_name(dead), "시든 잔디");
+    assert_eq!(
+        ko.tile_description(data, Described::Terrain, &dead.id),
+        "번역된 설명"
+    );
+    assert_eq!(
+        ko.terrain_or_furniture_name(data.furniture("f_locker").unwrap()),
+        "사물함"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
 /// A broken MO gives one notice, hides the PO of the same name (BN takes the
 /// first file that exists) and leaves the files of the mods alone.
 #[test]

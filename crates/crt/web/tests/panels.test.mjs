@@ -147,7 +147,9 @@ test('the web overmap separates the colored terrain key and shows the close hint
   };
   const navigation = [{ key: 'M', label: 'Missions', pick: { cmd: 'key', key: 'M' } }];
   renderScreenModal(modal, { mode: 'overmap', screen, navigation, overmap_mini: { kind: 'scenario' } }, 'player', 'en', {});
-  const [grid, legend] = modal.children[1].children;
+  const [viewport, legend] = modal.children[1].children;
+  const [grid] = viewport.children;
+  assert.equal(viewport.className, 'om-viewport');
   assert.equal(grid.children.length, 2);
   assert(text(grid).includes('─┴─') && !text(grid).includes('forest'));
   assert(text(legend).includes('forest'));

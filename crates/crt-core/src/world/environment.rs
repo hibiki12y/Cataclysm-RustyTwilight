@@ -367,6 +367,9 @@ impl World<'_> {
         let fuel = self.burns_fuel();
         let managed = self.in_wave(gates::SM_PARKED_FIELDS);
         if let Some(e) = &mut self.environment {
+            if let Some(radiation) = &mut e.radiation {
+                radiation.visit(id, map);
+            }
             e.parked
                 .entry(id.to_owned())
                 .or_insert_with(|| Arc::new(Fields::new(map, fuel)));

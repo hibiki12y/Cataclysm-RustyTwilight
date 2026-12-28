@@ -32,6 +32,7 @@ mod defense;
 pub(in crate::world) use defense::{bleeds, Swing};
 mod dialogue;
 pub use dialogue::MissionTopic;
+mod displacement;
 mod distant;
 pub use distant::DistantResident;
 pub(in crate::world) mod events;
@@ -822,7 +823,15 @@ impl World<'_> {
         seed: u64,
     ) -> Result<Vec<u32>> {
         let section = self.map.section.clone();
-        self.populate_sections(building.unwrap_or(section.as_slice()), seed)
+        self.populate_sections(building.unwrap_or(section.as_slice()), seed, true)
+    }
+
+    /// Populate a scenario area before arrival. A distant NPC should be
+    /// visible, but no mission has been visited by the survivor yet.
+    pub(in crate::world) fn populate_neighbor_residents(&mut self, seed: u64) -> Result<()> {
+        let sections = self.map.floor_sections.clone();
+        self.populate_sections(&sections, seed, false)?;
+        Ok(())
     }
 
     /// A single unrotated sector with a named mapgen definition.
@@ -834,15 +843,24 @@ impl World<'_> {
                 turns: 0,
             }],
             seed,
+            true,
         )
     }
 
     /// Register all residents of one floor together, including rotated
     /// sibling sections. Re-entering never replaces a casualty or recruit.
-    fn populate_sections(&mut self, sections: &[SiteSection], seed: u64) -> Result<Vec<u32>> {
+    fn populate_sections(
+        &mut self,
+        sections: &[SiteSection],
+        seed: u64,
+        entered: bool,
+    ) -> Result<Vec<u32>> {
         let c = self.community.as_ref().context("community disabled")?;
         let zone = self.active_zone().to_owned();
         if c.state.populated.contains(&zone) {
+            if !entered {
+                return Ok(vec![]);
+            }
             if self.map.floor_sections.iter().any(|s| {
                 matches!(
                     s.map.as_str(),
@@ -984,8 +1002,10 @@ impl World<'_> {
         next.populate_ranch(&mut ids)?;
         next.populate_ranch_arrivals(&mut ids)?;
         next.populate_drop(&mut ids)?;
-        next.see_new_works();
-        next.update_objectives()?;
+        if entered {
+            next.see_new_works();
+            next.update_objectives()?;
+        }
         *self = next;
         Ok(ids)
     }

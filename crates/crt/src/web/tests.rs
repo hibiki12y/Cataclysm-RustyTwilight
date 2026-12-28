@@ -1516,6 +1516,7 @@ fn scenario_full_window_compacts_memories_and_keeps_the_delta_baseline() {
     scene.window = Some(MapWindow {
         origin: [-60, -60],
         padding: 60,
+        look_dz: 0,
     });
     scene.cells.clear();
     for y in 0..scene.height {
@@ -3250,6 +3251,98 @@ fn web_seed_is_lossless_for_players_only() {
         assert!(redacted["hud"].get("seed").is_none());
         assert!(!redacted.to_string().contains(&seed.to_string()));
     }
+}
+
+/// Opening the shelter curtains changes the Enter menu on the next frame.
+/// Neither browsing directions nor receiving a spectator delta may expose
+/// another actionable menu or spend a turn.
+#[test]
+fn scenario_action_suggestions_follow_curtains_and_stay_private() {
+    use crate::{
+        client::{
+            status::Status,
+            tests::{shelter, Table},
+            Command, Input,
+        },
+        view::{snapshot::Snapshot, Language},
+        web::delta::SceneEncoder,
+    };
+    let mut game = shelter();
+    let mut table = Table::new(&game);
+    let mut player = SceneEncoder::new();
+    let mut watch = SceneEncoder::new();
+    let mut check = |game: &Session, lang, expected: &[&str]| {
+        let snap = Snapshot::for_web(game, Status::default(), lang);
+        let playing = serde_json::to_value(player.encode(&snap)).unwrap();
+        let watching = serde_json::to_value(watch.encode_for_role(&snap, true)).unwrap();
+        assert!(watching.get("suggested_actions").is_none());
+        if expected.is_empty() {
+            assert!(playing.get("suggested_actions").is_none());
+        } else {
+            assert_eq!(playing["suggested_actions"], json!(expected));
+        }
+    };
+    let action = |id: &str| Command::Action { id: id.into() };
+    let start = ["examine", "open"];
+    check(&game, Language::En, &start);
+    check(&game, Language::Ko, &start);
+    assert!(Snapshot::new(&game, Status::default(), Language::En)
+        .suggested_actions
+        .is_empty());
+    table.done(action("examine"), &mut game);
+    assert!(game.choosing_adjacent());
+    check(&game, Language::En, &[]);
+    table.press(Input::Esc, &mut game);
+    table.done(Command::Restart {}, &mut game);
+    check(&game, Language::En, &[]);
+    table.done(Command::Answer { yes: false }, &mut game);
+    assert!(game.commands().is_empty());
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    table.done(action("open"), &mut game);
+    check(&game, Language::Ko, &["examine", "close", "open"]);
+    table.done(action("close"), &mut game);
+    check(&game, Language::En, &start);
+    assert_eq!(game.commands(), "o6c6");
+}
+
+/// Older campaigns print private notes directly on both maps. A spectator
+/// must see exactly the terrain and labels from before the note was added.
+#[test]
+fn legacy_overmap_notes_are_private_after_reload() {
+    use crate::{
+        checkpoint,
+        client::status::Status,
+        controls::Mode,
+        view::{snapshot::Snapshot, Language},
+        web::delta::SceneEncoder,
+    };
+    use crt_core::Direction;
+    let (catalog, maps, mut game) = new_campaign();
+    let east = game
+        .mission
+        .region_coord()
+        .neighbor(Direction::East)
+        .unwrap();
+    let wire = |game: &Session, watch| {
+        let snapshot = Snapshot::for_web(game, Status::default(), Language::En);
+        serde_json::to_value(SceneEncoder::new().encode_for_role(&snapshot, watch)).unwrap()
+    };
+    game.mode = Mode::Overmap;
+    let before = wire(&game, true);
+    game.set_map_note(east, '$', "private-cache".into())
+        .unwrap();
+    let bytes = checkpoint::encode(catalog, &game).unwrap();
+    let mut loaded = checkpoint::decode_with_maps(&bytes, catalog, maps).unwrap();
+    loaded.mode = Mode::Overmap;
+    let owner = wire(&loaded, false);
+    let watch = wire(&loaded, true);
+    for key in ["screen", "overmap_mini"] {
+        assert!(owner[key].to_string().contains("private-cache"));
+        assert_eq!(watch[key], before[key], "{key}");
+    }
+    assert!(!watch.to_string().contains("private-cache"));
+    loaded.mode = Mode::Move;
+    assert_eq!(wire(&loaded, true)["overmap_mini"], before["overmap_mini"]);
 }
 
 /// Checks that `SceneEncoder::encode_for_role(..., true)` scrubs seed tokens

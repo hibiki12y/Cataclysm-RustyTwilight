@@ -11,7 +11,7 @@ use crate::view::{Language, View};
 
 /// Search the same BN terms as trade and loot zones. Include the two
 /// display names and any contents so saves keep matching in either language.
-pub(super) fn matches_filter(world: &World, it: ItemInstance, filter: &str) -> bool {
+pub(in crate::controls) fn matches_filter(world: &World, it: ItemInstance, filter: &str) -> bool {
     let names = |kind| {
         format!(
             "{}\n{}\n{}",
@@ -325,6 +325,9 @@ impl ItemMenu {
     }
 
     pub(crate) fn selector_back(&self) -> Option<char> {
+        if self.pickup.is_some() {
+            return Some('\u{1b}');
+        }
         self.selector?;
         Some(if self.letter.is_some() {
             '\n'

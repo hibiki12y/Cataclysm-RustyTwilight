@@ -7,7 +7,7 @@ pub(super) mod pets;
 pub(super) mod robots;
 
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{Direction, Monster, World};
+use crt_core::{Direction, Monster, Point, World};
 
 use super::companions::ACTIONS;
 use crate::{
@@ -35,7 +35,9 @@ pub(crate) const PANEL: PanelDef = PanelDef {
         !game.mission.phase.finished()
             && world.mobility_enabled()
             && world.boarded_vehicle().is_none()
-            && rows(&game.mission, Language::default()).next().is_some()
+            && rows(&game.mission, Language::default(), active_slot(game))
+                .next()
+                .is_some()
     },
     open: |_| Step::Free,
     content,
@@ -144,11 +146,78 @@ struct Choice {
     entry: Entry,
 }
 
-/// Examining an adjacent pet or robot starts on that creature's own rows.
-pub(in crate::controls) fn first_row(game: &Mission, dir: Direction) -> Option<u64> {
-    rows(game, Language::default())
-        .find(|choice| choice.target.dir == dir)
-        .map(|choice| choice.row)
+/// A replay has no open panel. Its row already identifies the physical creature.
+fn active_slot(game: &Session) -> Option<usize> {
+    game.panel().and_then(|menu| menu.animal_slot)
+}
+
+impl PanelMenu {
+    pub(in crate::controls) fn valid_animal(&self, game: &Session) -> bool {
+        let Some(slot) = self.animal_slot else {
+            return true;
+        };
+        self.id == PANEL.id
+            && self.cursor.is_none()
+            && self.pages.is_empty()
+            && rows(&game.mission, Language::default(), Some(slot))
+                .any(|choice| self.row.map_or(true, |row| row == 0 || row == choice.row))
+    }
+}
+
+/// BN names the creature even if it has no menu and examination continues on the tile.
+pub(in crate::controls) fn description(world: &World, creature: &Monster) -> Message {
+    let [ko, en] = [Language::Ko, Language::En].map(|lang| {
+        let species = lang.creature_name(world, creature);
+        match world.pet_display_name(creature) {
+            Some(name) => format!("{species}: {name}"),
+            None => species.to_owned(),
+        }
+    });
+    let charge = world
+        .mech_status(creature)
+        .and_then(|mech| (100 * u64::from(mech.charges?)).checked_div(u64::from(mech.capacity)));
+    match charge {
+        Some(percent) => Message::new(
+            Tone::Plain,
+            &format!("{ko}이(가) 있습니다.  배터리 잔량은 {percent}%입니다."),
+            &format!("There is a {en}.  Battery level: {percent}%"),
+        ),
+        None => Message::new(
+            Tone::Plain,
+            &format!("{ko}이(가) 있습니다."),
+            &format!("There is a {en}."),
+        ),
+    }
+}
+
+impl Session<'_> {
+    /// Only a menu consumes the examine request. Opening it clears old notices.
+    pub(in crate::controls) fn examine_monster(&mut self, at: Point) -> Result<bool> {
+        let world = &self.mission.world;
+        let Some(creature) = world
+            .monsters()
+            .iter()
+            .find(|m| m.hp > 0 && m.position == at && world.can_see_monster(m))
+        else {
+            return Ok(false);
+        };
+        let message = description(world, creature);
+        let slot = creature.slot();
+        let first = if world.mobility_enabled() && world.boarded_vehicle().is_none() {
+            rows(&self.mission, Language::default(), Some(slot))
+                .next()
+                .map(|choice| choice.row)
+        } else {
+            None
+        };
+        if let Some(row) = first {
+            self.open_panel(PANEL.id)?;
+            self.panel.animal_slot = Some(slot);
+            self.panel.row = Some(row);
+        }
+        self.observe_message(message);
+        Ok(first.is_some())
+    }
 }
 
 /// A list never shows a creature that the survivor does not see.
@@ -159,7 +228,10 @@ fn sites<'g, 'a>(
     let world = &game.world;
     Direction::ALL.into_iter().filter_map(move |dir| {
         let at = world.player().neighbor(dir)?;
-        let creature = world.monsters().iter().find(|m| m.position == at)?;
+        let creature = world
+            .monsters()
+            .iter()
+            .find(|m| m.hp > 0 && m.position == at)?;
         world.can_see_monster(creature).then_some(Site {
             game,
             creature,
@@ -169,8 +241,14 @@ fn sites<'g, 'a>(
     })
 }
 
-fn rows<'g>(game: &'g Mission, language: Language) -> impl Iterator<Item = Choice> + 'g {
-    sites(game, language).flat_map(|site| {
+fn rows<'g>(
+    game: &'g Mission,
+    language: Language,
+    slot: Option<usize>,
+) -> impl Iterator<Item = Choice> + 'g {
+    let sites =
+        sites(game, language).filter(move |site| slot.map_or(true, |s| site.creature.slot() == s));
+    sites.flat_map(|site| {
         let creature = site
             .language
             .creature_label(site.game, site.creature, site.dir);
@@ -223,10 +301,10 @@ fn digest(bytes: impl IntoIterator<Item = u8>) -> u64 {
     })
 }
 
-fn content(game: &Session, _: &PanelMenu, language: Language) -> ListPanel {
+fn content(game: &Session, menu: &PanelMenu, language: Language) -> ListPanel {
     let (ko, en) = PANEL.label;
     let mut list = ListPanel::new(PANEL.id, language.text(ko, en));
-    list.rows = rows(&game.mission, language)
+    list.rows = rows(&game.mission, language, menu.animal_slot)
         .map(|choice| {
             let mut row = PanelRow::new(choice.row, [choice.creature, choice.entry.label]);
             row.detail = choice.entry.detail;
@@ -240,7 +318,7 @@ fn content(game: &Session, _: &PanelMenu, language: Language) -> ListPanel {
 }
 
 fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
-    let choice = rows(&game.mission, Language::default())
+    let choice = rows(&game.mission, Language::default(), active_slot(game))
         .find(|choice| choice.row == row)
         .context("the creature or the action is gone")?;
     ensure!(choice.entry.enabled, "this action is not possible now");
@@ -346,5 +424,10 @@ mod tests {
         mission.world.set_bionic("bio_blindfold", true).unwrap();
         assert!(!mission.world.can_see(at));
         assert!(sites(&mission, Language::En).next().is_none());
+        let mut game = Session::new(mission);
+        let before = game.visible_messages().count();
+        assert!(!game.examine_monster(at).unwrap());
+        assert_eq!(game.visible_messages().count(), before);
+        assert!(game.panel().is_none());
     }
 }

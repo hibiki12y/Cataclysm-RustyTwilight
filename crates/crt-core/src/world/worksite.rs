@@ -4,6 +4,7 @@
 //! lines.
 
 pub(in crate::world) mod dig;
+mod examine;
 mod forage;
 mod hacking;
 pub(in crate::world) mod interior;
@@ -57,6 +58,8 @@ pub(super) const JOBS: &[&Job] = &[
     &interior::CURTAIN_TEAR,
     &interior::LIGHT_SWITCH,
     &interior::SIGN,
+    &interior::OPEN_SAFE,
+    &interior::TRANSFORM,
     &payment::ATM,
     &payment::VENDING,
     &payment::SLOT,
@@ -83,6 +86,9 @@ pub(super) const JOBS: &[&Job] = &[
     &super::settlement::fluid::fixtures::FILL,
     &super::settlement::fluid::fixtures::ASSIGN,
     &super::settlement::fluid::fixtures::UNASSIGN,
+    &super::settlement::fluid::sources::DRINK,
+    &super::settlement::fluid::sources::FILL,
+    &super::settlement::fluid::sources::POUR,
     &super::settlement::fluid::plumbing::ASSIGN,
     &super::settlement::fluid::plumbing::UNASSIGN,
     &machines::NANOFAB,

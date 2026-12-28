@@ -2,6 +2,7 @@
 //! [`Command`] and shows what [`apply`] left behind. No terminal or SDL types.
 
 pub(crate) mod keys;
+mod look;
 pub(crate) mod pointer;
 #[cfg(test)]
 mod restart_tests;
@@ -94,6 +95,12 @@ pub(crate) enum Command {
         x: u16,
         y: u16,
         button: Button,
+    },
+    /// The free LOOK pointer and its key belong to the same displayed window.
+    LookAt {
+        origin: [i32; 3],
+        at: [u16; 2],
+        key: char,
     },
     /// Resolved locally from a web click outside the active map. Never
     /// accepted from the wire or exposed as a replay command.
@@ -320,6 +327,23 @@ fn answering(cmd: Command) -> Command {
 
 /// The only function through which a front end changes a session.
 pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Reply {
+    let cmd = match cmd {
+        Command::LookAt {
+            origin,
+            at: [x, y],
+            key,
+        } => {
+            if desk.slots.selected.is_some() || game.question.is_some() || !game.lessons.is_empty()
+            {
+                return Reply::Ignored;
+            }
+            let Some(command) = look::resolve(game, origin, Point { x, y }, key) else {
+                return Reply::Ignored;
+            };
+            command
+        }
+        other => other,
+    };
     if !game.lessons.is_empty() {
         // A lesson ends a route and covers the game until it is closed.
         *desk.walk = None;
@@ -525,7 +549,9 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
     let editing = game.editing();
     let mut saved = true;
     match cmd {
-        Command::Press { .. } | Command::Click { .. } => unreachable!("resolved by apply"),
+        Command::Press { .. } | Command::Click { .. } | Command::LookAt { .. } => {
+            unreachable!("resolved by apply")
+        }
         Command::WindowClick { at } => game.move_look_cursor(at).map_err(Refused::session)?,
         Command::Text { text } => {
             if !editing {
@@ -552,6 +578,14 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
         Command::Open { key: 'r' | 'R' } => {
             return Err(Refused::NotNow.because("restart has its own command"));
         }
+        Command::Key { key: 'T' } if game.look_cursor().is_some() && slots.selected.is_none() => {
+            let mut route = Walk::from_look(game).ok_or_else(|| {
+                Refused::Unreachable.because("no known route next to this square")
+            })?;
+            game.cancel();
+            route.due = Some(Instant::now());
+            *walk = Some(route);
+        }
         Command::Key { key } => {
             if let Some(key) = game.scenario_step(key).map_err(Refused::session)? {
                 saved = press_key(key, game, storage)?;
@@ -570,8 +604,10 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
         }
         Command::Panel { id } => game.open_panel(&id).map_err(Refused::session)?,
         Command::Choose { panel, row, action } => {
-            game.pick(&panel, row, action).map_err(Refused::session)?;
+            // As with a keyboard action, clear the previous notice before
+            // dispatch so the selected object's reply survives the click.
             game.notice = None;
+            game.pick(&panel, row, action).map_err(Refused::session)?;
             saved = autosaved(game, storage);
         }
         Command::Scroll { rows } => {
@@ -1547,6 +1583,11 @@ pub(crate) mod tests {
             Command::Load {},
             Command::Quit {},
             Command::Action { id: "read".into() },
+            Command::LookAt {
+                origin: [-2, 3, -1],
+                at: [82, 123],
+                key: 'e',
+            },
             Command::MapNote {
                 at: [-2, 3, -1],
                 action: crate::map_notes::NoteAction::Set {
@@ -1593,6 +1634,7 @@ pub(crate) mod tests {
             Command::SaveQuit {} => 18,
             Command::Action { .. } => 19,
             Command::MapNote { .. } => 20,
+            Command::LookAt { .. } => 21,
         };
         let internal = Command::WindowClick {
             at: Point { x: 1, y: 2 },
@@ -1621,7 +1663,7 @@ pub(crate) mod tests {
         }
         assert_eq!(
             seen.into_iter().collect::<Vec<_>>(),
-            (0..21).collect::<Vec<_>>()
+            (0..22).collect::<Vec<_>>()
         );
         assert_eq!(
             serde_json::to_string(&Command::Save {}).unwrap(),

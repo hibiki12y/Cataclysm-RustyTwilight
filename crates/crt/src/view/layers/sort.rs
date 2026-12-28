@@ -1,0 +1,285 @@
+//! BN's Sort Armor list starts next to the skin. Only the visible part
+//! changes when paging. Protection and encumbrance use the actual garment.
+use crt_core::{BodySite, DamageType, Outcome, World};
+
+use super::{layer_name, Language, ListPanel, PanelRow};
+
+pub(crate) const HIDDEN: &str = "hide_armor_sprite";
+
+pub(crate) fn hidden(world: &World, item: u64) -> bool {
+    world
+        .item_state(item)
+        .is_some_and(|state| state.vars.contains_key(HIDDEN))
+}
+
+pub(crate) fn wearable(world: &World, id: u64) -> bool {
+    world.instance(id).is_some_and(|it| {
+        it.position.is_none()
+            && !it.equipped
+            && world.armor_profile(it.kind).is_some()
+            && matches!(world.gear_change(id), Outcome::Worn(_))
+    })
+}
+
+/// Saved subpages above the body part and move selection.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u64)]
+pub(crate) enum Dialog {
+    Remove = 14,
+    Side,
+    Letters,
+    Wear,
+    WearHere,
+    Help,
+}
+
+impl Dialog {
+    pub(crate) fn read(key: u64) -> Option<Self> {
+        use Dialog::*;
+        [Remove, Side, Letters, Wear, WearHere, Help]
+            .into_iter()
+            .find(|&kind| kind as u64 == key)
+    }
+
+    pub(crate) fn question(self) -> bool {
+        matches!(self, Self::Remove | Self::Side | Self::Letters)
+    }
+}
+
+fn name(lang: Language, site: BodySite) -> &'static str {
+    use BodySite::*;
+    match site {
+        Torso => lang.text("몸통", "Torso"),
+        Head => lang.text("머리", "Head"),
+        Eyes => lang.text("눈", "Eyes"),
+        Mouth => lang.text("입", "Mouth"),
+        ArmL => lang.text("왼팔", "Left arm"),
+        ArmR => lang.text("오른팔", "Right arm"),
+        HandL => lang.text("왼손", "Left hand"),
+        HandR => lang.text("오른손", "Right hand"),
+        LegL => lang.text("왼다리", "Left leg"),
+        LegR => lang.text("오른다리", "Right leg"),
+        FootL => lang.text("왼발", "Left foot"),
+        FootR => lang.text("오른발", "Right foot"),
+    }
+}
+
+fn garment(world: &World, item: u64, lang: Language) -> Option<PanelRow> {
+    let kind = world.instance(item)?.kind;
+    let profile = world.armor_profile(kind)?;
+    let tr = |ko, en| lang.text(ko, en);
+    let name = lang.item_name_of(world, kind);
+    let letter = world
+        .item_letter(item)
+        .map_or_else(String::new, |key| format!("[{key}] "));
+    let mut row = PanelRow::new(
+        item,
+        [
+            format!("{letter}{name}"),
+            layer_name(lang, profile.layer).into(),
+        ],
+    );
+    row.terms.push(world.item_id(kind).to_owned());
+    let damage = world.armor_damage(item).unwrap_or(0);
+    row.detail = format!(
+        "{} {}  ·  {} {}  ·  {} {}",
+        tr("타격", "Bash"),
+        profile.resistance(DamageType::Bash, damage),
+        tr("절단", "Cut"),
+        profile.resistance(DamageType::Cut, damage),
+        tr("총탄", "Bullet"),
+        profile.resistance(DamageType::Bullet, damage),
+    );
+    if let Some(stats) = world.armor_stats(kind) {
+        row.detail.push_str(&format!(
+            "  ·  {} {}%",
+            tr("보호 범위", "Coverage"),
+            stats.coverage
+        ));
+    }
+    Some(row)
+}
+
+pub(crate) fn garments(
+    world: &World,
+    id: &'static str,
+    site: Option<BodySite>,
+    moving: Option<u64>,
+    selected: Option<u64>,
+    lang: Language,
+) -> ListPanel {
+    let tr = |ko, en| lang.text(ko, en);
+    let part = site.map_or(tr("전체", "All"), |part| name(lang, part));
+    let title = format!(
+        "{}  « {part} »  ·  {}",
+        tr("방어구 정리", "Sort Armor"),
+        tr("안쪽부터", "Innermost first")
+    );
+    let mut list = ListPanel::new(id, title);
+    for item in world.armor_order() {
+        if site.is_some_and(|part| world.site_cover(item, part).is_none()) {
+            continue;
+        }
+        let Some(mut row) = garment(world, item, lang) else {
+            continue;
+        };
+        if moving == Some(item) {
+            row.cells.insert(0, tr("↕ 이동 중", "↕ Moving").into());
+        }
+        if hidden(world, item) {
+            row.cells.push(tr("외형 숨김", "Hidden on sprite").into());
+        }
+        let parts = BodySite::ALL
+            .into_iter()
+            .filter_map(|part| {
+                let enc = world.site_cover(item, part)?;
+                let total = world.site_encumbrance(part);
+                Some(format!("{} {enc}/{total}", name(lang, part)))
+            })
+            .collect::<Vec<_>>();
+        if !parts.is_empty() {
+            row.detail.push_str(&format!(
+                "  ·  {}  —  {}",
+                tr("부담도 (이 옷/전체)", "Encumbrance (item/total)"),
+                parts.join("  ·  ")
+            ));
+        }
+        list.rows.push(row);
+    }
+    list.empty = Some(tr("이 부위에 착용한 것이 없습니다.", "Nothing worn here.").into());
+    let current = selected
+        .filter(|&id| list.rows.iter().any(|row| row.id == id))
+        .or_else(|| list.rows.first().map(|r| r.id));
+    if let Some(item) = current {
+        if moving == Some(item) {
+            list.action('.', tr("이동 마치기", "Stop moving"));
+            list.action('i', tr("위로 이동", "Move up"));
+            list.action('o', tr("아래로 이동", "Move down"));
+        } else {
+            list.action('.', tr("이동할 옷 선택", "Select to move"));
+        }
+        list.action('u', tr("벗기", "Remove"));
+        if world.shield_instance() == Some(item) {
+            list.action('c', tr("반대쪽에 착용", "Change side"));
+        }
+        list.action(
+            'v',
+            if hidden(world, item) {
+                tr("외형 표시", "Show on sprite")
+            } else {
+                tr("외형 숨기기", "Hide on sprite")
+            },
+        );
+        if world.item_letters_enabled() {
+            list.action('a', tr("단축키 재배정", "Reassign letters"));
+        }
+    }
+    list.whole_action('b', tr("이전 부위", "Previous part"));
+    list.whole_action('t', tr("다음 부위", "Next part"));
+    list.whole_action('z', tr("기본 순서로 정렬", "Sort by layer"));
+    list.whole_action('e', tr("착용", "Equip"));
+    list.whole_action('f', tr("여기에 착용", "Equip here"));
+    list.whole_action('g', tr("사용법", "Help"));
+    list
+}
+
+pub(crate) fn dialog(
+    world: &World,
+    id: &'static str,
+    dialog: Dialog,
+    target: u64,
+    lang: Language,
+) -> ListPanel {
+    let tr = |ko, en| lang.text(ko, en);
+    let title = match dialog {
+        Dialog::Remove => tr("선택한 방어구를 벗을까요?", "Remove selected armor?"),
+        Dialog::Side => tr("착용하는 쪽을 바꿀까요?", "Swap side for this item?"),
+        Dialog::Letters => tr(
+            "착용한 방어구의 단축키를 다시 배정할까요?",
+            "Reassign invlets for armor?",
+        ),
+        Dialog::Wear => tr("착용할 방어구", "Equip armor"),
+        Dialog::WearHere => tr("이 위치에 착용할 방어구", "Equip armor here"),
+        Dialog::Help => tr("방어구 정리 사용법", "Sort Armor help"),
+    };
+    let mut list = ListPanel::new(id, title);
+    if dialog == Dialog::Help {
+        for (key, text) in [
+            ("↑ ↓", tr("옷 선택 또는 순서 변경", "Select or move armor")),
+            ("← →", tr("신체 부위 전환", "Switch body part")),
+            (
+                "s / Enter",
+                tr("이동 시작 또는 마치기", "Start or stop moving"),
+            ),
+            (
+                "S",
+                tr(
+                    "안쪽에서 바깥쪽 순서로 정렬",
+                    "Sort from innermost to outermost",
+                ),
+            ),
+            ("u", tr("선택한 옷 벗기", "Remove selected armor")),
+            ("e / E", tr("착용 / 현재 위치에 착용", "Equip / equip here")),
+            ("c", tr("방패를 반대쪽에 착용", "Change shield side")),
+            (
+                "H",
+                tr(
+                    "장비 외형만 숨기기 또는 표시",
+                    "Hide or show the sprite only",
+                ),
+            ),
+            (
+                "r",
+                tr(
+                    "착용한 방어구의 단축키 재배정",
+                    "Reassign worn item letters",
+                ),
+            ),
+        ] {
+            let mut row = PanelRow::new(list.rows.len() as u64 + 1, [key, text]);
+            row.detail = tr(
+                "옷을 순서대로 정리하면 바깥쪽 옷이 먼저 공격을 받습니다. 부담도는 각 부위에 대해 이 옷의 수치와 전체 수치를 표시합니다.",
+                "The outermost garment takes a hit first. Each covered part shows this item's encumbrance and the total for that part.",
+            ).into();
+            list.rows.push(row);
+        }
+    } else if dialog.question() {
+        if let Some(mut row) = garment(world, target, lang) {
+            if dialog == Dialog::Letters {
+                row.detail = tr(
+                    "착용한 옷 전체에 적용합니다.",
+                    "This affects all worn armor.",
+                )
+                .into();
+            }
+            let allowed = dialog != Dialog::Remove
+                || matches!(world.gear_change(target), Outcome::Removed(_));
+            if allowed {
+                list.action('y', tr("예", "Yes"));
+            } else {
+                row.detail = match world.wear_denial(target) {
+                    Some(why) => {
+                        let (ko, en) = super::wear_denial_words(why);
+                        tr(ko, en)
+                    }
+                    None => tr(
+                        "지금은 벗을 수 없습니다.",
+                        "You cannot remove this item now.",
+                    ),
+                }
+                .into();
+            }
+            list.rows.push(row);
+        }
+        list.action('n', tr("아니요", "No"));
+    } else {
+        list.rows = world
+            .instances()
+            .filter(|it| it.position.is_none() && wearable(world, it.id))
+            .filter_map(|it| garment(world, it.id, lang))
+            .collect();
+        list.empty = Some(tr("착용할 수 있는 옷이 없습니다.", "You have nothing to wear.").into());
+        list.action('.', tr("착용", "Equip"));
+    }
+    list
+}

@@ -216,3 +216,123 @@ test('BN inventory offers W, w and * only for the selected physical copy', t => 
     assert.deepEqual(input('inventory', key, { ...state, editing: true }), press({ char: key }));
   }
 });
+
+function pickupRow(id, hotkey, name, units, marked, source = 'ground') {
+  return {
+    ...book, id, name, source, category: '의료품', quantity: '×' + units, favorite: false, letter: null,
+    selection: { hotkey, units, marked }, pick: { cmd: 'action', id: 'pickup/toggle/' + id },
+  };
+}
+
+const pickup = {
+  ...list, mode: 'nearby',
+  hud: { carry: { weight_mg: 1000000, capacity_mg: 30000000, volume_ml: 500, storage_ml: 2000 } },
+  inventory: {
+    ...inventory, title: '물품 줍기', selected: 1, offset: 0, total: 3,
+    rows: [
+      pickupRow(id, 'a', '붕대', 5, 2),
+      pickupRow('13', 'b', '소독약', 1, 1, 'cargo'),
+      pickupRow('14', 'c', '거즈', 3, 0),
+    ],
+    pickup: {
+      cargo: null, quantity: 2, prefix: null, marked: 3,
+      load: { weight_mg: 3500000, capacity_mg: 30000000, volume_ml: 2200, storage_ml: 2000 },
+    },
+  },
+};
+const pickupKey = key => ({ cmd: 'action', id: 'pickup/key/' + key });
+
+// BN shows partial (#), whole (+) and untouched (-) stacks separately.
+// The server also counts marks outside the current filter and predicts load.
+test('pickup renders multiple marks, quantities and the projected load in Korean', t => {
+  const { modal, sent, show } = inventoryPanel(t);
+  show(pickup, 'ko');
+  const rows = modal.all('inventory-row');
+  assert.equal(rows.length, 3);
+  assert.deepEqual(rows.map(row => row.attributes['aria-pressed']), ['true', 'true', 'false']);
+  assert.deepEqual(rows.map(row => row.attributes['aria-current']), ['false', 'true', 'false']);
+  assert.match(rows[0].textContent, /^a# 붕대2\/5/);
+  assert.match(rows[1].textContent, /^b\+ 소독약1\/1/);
+  assert.match(rows[2].textContent, /^c- 거즈×3/);
+  assert.match(modal.all('inventory-source')[0].textContent, /짐칸.*의료품/);
+  assert.equal(modal.all('pickup-quantity')[0].textContent, '입력 2_');
+  const carry = modal.all('inventory-capacity')[0];
+  assert.equal(carry.textContent, '무게 3.5/30.0 kg부피 2.20/2.00 L');
+  assert.equal(carry.all('bn-fg-red')[0].textContent, '부피 2.20/2.00 L');
+  assert.equal(modal.all('inventory-primary')[0].textContent, '[Enter]줍기 (3)');
+  assert(!modal.textContent.includes(id));
+  for (const row of rows) row.handlers.click();
+  assert.deepEqual(sent, pickup.inventory.rows.map(row => row.pick));
+  const sheet = pickup.inventory;
+  show({ ...pickup, inventory: {
+    ...sheet, filter: '붕대', rows: [sheet.rows[0]], total: 1, selected: 0,
+    pickup: { ...sheet.pickup, quantity: 0, prefix: 'a' },
+  } });
+  assert.equal(modal.all('pickup-quantity')[0].textContent, 'Input `a_');
+  assert.equal(modal.all('inventory-primary')[0].textContent, '[Enter]Pick up (3)');
+  modal.all('inventory-primary')[0].handlers.click();
+  assert.deepEqual(sent.at(-1), pickupKey('.'));
+});
+
+// Buttons and physical keys use the same picker commands, including the
+// separate casing for wearing and wielding. Page keys scroll details locally.
+test('pickup sends BN mark, filter, gear and page choices by keyboard and click', t => {
+  const { modal, sent, show } = inventoryPanel(t);
+  const state = { ...pickup, inventory: { ...pickup.inventory, total: 19, offset: 16, selected: 17 } };
+  show(state, 'ko');
+  const buttons = modal.all('inventory-tool');
+  for (const [binding, key, label, value] of [
+    ['SELECT_ALL', ',', '[,]전체 선택·해제', ','],
+    ['LEFT', 'ArrowLeft', '[←]해제', 'h'], ['RIGHT', 'ArrowRight', '[→]선택', 'l'],
+    ['UP', 'ArrowUp', '[↑]이전', 'k'], ['DOWN', 'ArrowDown', '[↓]다음', 'j'],
+    ['WEAR', 'W', '[W]착용', 'W'], ['WIELD', 'w', '[w]손에 들기', 'w'],
+    [null, '/', '[/]검색', '/'], [null, 'Tab', '[Tab]다음 쪽', ']'],
+    [null, { key: 'Tab', shiftKey: true }, '[Shift+Tab]이전 쪽', '['],
+  ]) {
+    if (binding) {
+      const def = bindings.find(row => row.category === 'PICKUP' && row.id === binding);
+      assert(def.bindings.some(entry => entry.input_method === 'keyboard' && entry.key === value));
+    }
+    const button = buttons.find(item => item.textContent === label);
+    assert(button, label);
+    button.handlers.click();
+    assert.deepEqual(sent.at(-1), pickupKey(value));
+    assert.deepEqual(input(null, key, state), { kind: 'command', command: sent.at(-1) });
+  }
+  for (const key of ['2', 'e', 'z', 'Z', '`', ':', ';']) {
+    assert.deepEqual(input(null, key, state), { kind: 'command', command: pickupKey(key) });
+  }
+  for (const key of [',', 'W', 'a', 'ArrowRight', 'Tab']) {
+    assert.deepEqual(input(null, { key, repeat: true }, state), { kind: 'local', action: 'noop' });
+  }
+  for (const [key, action] of [['PageUp', 'pickup_up'], ['PageDown', 'pickup_down']]) {
+    assert.deepEqual(input(null, key, state), { kind: 'local', action });
+  }
+});
+
+// Two sources on one square require an explicit choice before a stack can
+// be marked. Spectators never receive an actionable pickup menu.
+test('pickup chooses between cargo and ground before listing any rows', t => {
+  const { modal, sent, show } = inventoryPanel(t);
+  for (const cargo of [true, false]) {
+    const state = { ...pickup, inventory: {
+      ...pickup.inventory, rows: [], total: 0, selected: null, details: null,
+      pickup: { ...pickup.inventory.pickup, cargo, marked: 0, quantity: 0 },
+    } };
+    show(state, 'ko');
+    assert.match(modal.textContent, /어디에서 주우시겠습니까\?/);
+    assert.equal(modal.all('inventory-row').length, 0);
+    assert.equal(modal.all('inventory-primary').length, 0);
+    const choices = modal.all('inventory-action');
+    assert.deepEqual(choices.map(row => row.textContent), ['[1]짐칸', '[2]바닥']);
+    assert.deepEqual(choices.map(row => row.attributes['aria-current']), [String(cargo), String(!cargo)]);
+    const choice = cargo ? '1' : '2';
+    choices[cargo ? 0 : 1].handlers.click();
+    assert.deepEqual(sent.at(-1), pickupKey(choice));
+    assert.deepEqual(input(null, choice, state), { kind: 'command', command: sent.at(-1) });
+    assert.equal(buildClientMessage('watch', { type: 'command', command: sent.at(-1) }), null);
+  }
+  show({ ...pickup, screen: { title: [{ text: 'Items' }], body: [] } }, 'ko', 'watch');
+  assert.equal(modal.all('inventory-sheet').length, 0);
+  assert.doesNotMatch(modal.textContent, /붕대|소독약/);
+});

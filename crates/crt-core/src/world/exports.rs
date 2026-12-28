@@ -128,6 +128,7 @@ pub use super::items::HaulReport;
 pub use super::items::Item;
 pub use super::items::ItemInstance;
 pub use super::items::LiquidStack;
+pub use super::items::NearbyPlace;
 pub use super::items::PickupRule;
 pub use super::items::RadioReport;
 pub use super::items::RangedWeaponState;

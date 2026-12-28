@@ -237,6 +237,14 @@ fn spans(raw: &str) -> (Vec<Line>, Vec<String>) {
 }
 
 impl Screen {
+    /// A public campaign chart keeps the original title, objective and notice.
+    pub(super) fn with_chart(&self, game: &Session, chart: Vec<String>) -> Self {
+        Self {
+            body: body(spans(&chart.join("\n")).0, game),
+            ..self.clone()
+        }
+    }
+
     pub(super) fn parse(raw: &str, game: &Session, (cols, rows): (u16, u16)) -> Self {
         let (lines, dropped) = spans(raw);
         // A released client drops the code. Any test that draws such a

@@ -34,6 +34,24 @@ pub(super) fn local_command(command: Command, game: &Session, in_slots: bool) ->
     let world = &game.mission.world;
     if button == Button::Primary
         && !in_slots
+        && game.question.is_none()
+        && (matches!(game.mode, Mode::Open | Mode::Close)
+            || game.choosing_adjacent()
+                && game
+                    .panel()
+                    .is_some_and(|m| matches!(m.id.as_str(), "examine" | "pickup" | "smash")))
+    {
+        let mut here = world.player();
+        window.translate(&mut here);
+        if let Some(dir) = Direction::ALL
+            .into_iter()
+            .find(|&dir| here.neighbor(dir) == Some(at))
+        {
+            return Command::Key { key: step_key(dir) };
+        }
+    }
+    if button == Button::Primary
+        && !in_slots
         && !game.start_menu_visible()
         && game.mode == Mode::Move
         && !game.mission.phase.finished()
@@ -45,8 +63,7 @@ pub(super) fn local_command(command: Command, game: &Session, in_slots: bool) ->
         && world.boarded_vehicle().is_none()
     {
         let mut here = world.player();
-        here.x += window.padding;
-        here.y += window.padding;
+        window.translate(&mut here);
         if let Some(dir) = Direction::ALL
             .into_iter()
             .find(|&dir| here.neighbor(dir) == Some(at))
@@ -70,13 +87,7 @@ pub(super) fn local_command(command: Command, game: &Session, in_slots: bool) ->
 /// it. A second click at exactly the same projected coordinate opens details.
 fn look_command(command: &Command, game: &Session, window: MapWindow) -> Option<Command> {
     let cursor = game.look_cursor()?;
-    let focus = match cursor.edge {
-        Some(relative) => window.margin(relative, &game.mission)?,
-        None => Point {
-            x: cursor.at.x + window.padding,
-            y: cursor.at.y + window.padding,
-        },
-    };
+    let focus = window.project(cursor.relative())?;
     let key = match *command {
         Command::Click {
             x,
@@ -100,9 +111,8 @@ fn look_command(command: &Command, game: &Session, window: MapWindow) -> Option<
         },
         _ => return None,
     };
-    let at = focus
-        .neighbor(direction_for_key(key)?)
-        .filter(|&p| window.contains(p, &game.mission))
-        .unwrap_or(focus);
+    let at = cursor.scroll(game, focus, direction_for_key(key)?, |p| {
+        window.contains(p, &game.mission)
+    });
     Some(Command::WindowClick { at })
 }

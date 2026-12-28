@@ -8,7 +8,7 @@ use crt_core::MOVES_PER_TURN;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    controls::{Mode, Session},
+    controls::{Mode, Notice, Session},
     view::{
         marks::Tone,
         messages::news,
@@ -142,6 +142,10 @@ pub(crate) struct History {
     gone: u64,
     #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
     entries: VecDeque<Entry>,
+    /// Free observations can separate two pace keys in the same command run.
+    /// Never discard the observed square when replacing a repeated pace message.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    observation: bool,
     /// An action was recorded and its messages are not written down yet.
     #[serde(skip)]
     due: Option<Told>,
@@ -200,6 +204,7 @@ impl History {
     pub fn clear(&mut self) {
         self.gone += self.entries.len() as u64;
         self.entries.clear();
+        self.observation = false;
     }
 
     /// Continue a saved history at the time of the restored world.
@@ -207,6 +212,7 @@ impl History {
         let times = || self.entries.iter().map(|entry| entry.at);
         ensure!(
             self.entries.len() <= HISTORY
+                && (!self.observation || !self.entries.is_empty())
                 && self.gone < LAST_ROW
                 && times().zip(times().skip(1)).all(|(a, b)| a <= b)
                 && times().all(|at| at <= now)
@@ -229,6 +235,17 @@ impl Session<'_> {
         self.history
             .rows()
             .filter(|(_, entry)| entry.message.visible(&self.mission.world))
+    }
+
+    /// A description belongs in the message log and at the foot of the
+    /// map, without changing the last action, consuming time or recording a key.
+    pub(crate) fn observe_message(&mut self, message: Message) {
+        if message.valid() {
+            self.history
+                .add(self.mission.world.elapsed_moves(), message.clone());
+            self.history.observation = true;
+            self.notice = Some(Notice::Kept(message));
+        }
     }
 
     /// Report the action that was just done. This is the one way to a notice
@@ -254,9 +271,10 @@ impl Session<'_> {
         self.mode = mode;
         news.extend(self.world_news());
         self.history.seen = now;
-        if told == (Told::Pace { again: true }) {
+        if told == (Told::Pace { again: true }) && !self.history.observation {
             self.history.entries.pop_back();
         }
+        self.history.observation = false;
         for message in news {
             if matches!(told, Told::Pace { .. }) {
                 // Never counted, so that the next change can replace it.

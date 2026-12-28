@@ -365,17 +365,20 @@ impl World<'_> {
     /// Never substitute a nearby open lane for the requested square.
     pub(super) fn scenario_diagonal(&self, dir: Direction) -> Option<(Abs, Point)> {
         use Direction::*;
-        let (dx, dy) = match dir {
-            NorthWest => (-1, -1),
-            NorthEast => (1, -1),
-            SouthWest => (-1, 1),
-            SouthEast => (1, 1),
-            _ => return None,
-        };
+        match dir {
+            NorthWest | NorthEast | SouthWest | SouthEast => self.scenario_step_across(dir),
+            _ => None,
+        }
+    }
+
+    /// The exact adjacent square, irrespective of whether the survivor
+    /// could stand there. The guide may suggest a different, open lane.
+    fn scenario_step_across(&self, dir: Direction) -> Option<(Abs, Point)> {
         self.scenario_origin()?;
         let [x, y, z] = self.map.native.as_ref()?.origin;
-        let i = i32::from(self.player.x) + dx;
-        let j = i32::from(self.player.y) + dy;
+        let step = Point { x: 1, y: 1 }.neighbor(dir)?;
+        let i = i32::from(self.player.x) + i32::from(step.x) - 1;
+        let j = i32::from(self.player.y) + i32::from(step.y) - 1;
         let a = i.div_euclid(WIDTH);
         let b = j.div_euclid(WIDTH);
         (a != 0 || b != 0).then_some((
@@ -385,6 +388,19 @@ impl World<'_> {
                 y: j.rem_euclid(WIDTH) as u16,
             },
         ))
+    }
+
+    /// Only an already drawn neighbor can hold a real actor or item.
+    pub(in crate::world) fn scenario_neighbor(&self, dir: Direction) -> Option<(String, Point)> {
+        let (origin, at) = self.scenario_step_across(dir)?;
+        let start = self
+            .zone_map(self.initial_zone_id())?
+            .native
+            .as_ref()?
+            .origin;
+        let id = self.native_zone_name(origin, start);
+        let zone = self.zones.parked.get(&id)?;
+        (zone.map.native.as_ref()?.origin == origin).then_some((id, at))
     }
 
     fn native_landing_free(&self, id: &str, at: Point) -> bool {

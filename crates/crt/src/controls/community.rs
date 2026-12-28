@@ -4,6 +4,7 @@
 mod accost;
 pub(crate) mod control;
 mod dialogue;
+pub(in crate::controls) mod examine;
 mod journal;
 pub(crate) use journal::{MissionEntry, MissionTab};
 mod markers;
@@ -858,6 +859,12 @@ impl Mission<'_> {
 
 impl Session<'_> {
     pub(super) fn begin_community(&mut self) -> Result<()> {
+        self.begin_community_at(0)
+    }
+
+    /// Enter directly at the chosen speaker. Opening unrelated conversations
+    /// on the way to this one would run Lua hooks on the wrong residents.
+    fn begin_community_at(&mut self, index: usize) -> Result<()> {
         ensure!(
             self.mission.campaign.is_some()
                 && self.mission.world.community_enabled()
@@ -866,6 +873,7 @@ impl Session<'_> {
         );
         self.cancel();
         self.mode = Mode::Community;
+        self.community.npc = index;
         #[cfg(feature = "lua")]
         self.open_lua_dialogue(None)?;
         Ok(())

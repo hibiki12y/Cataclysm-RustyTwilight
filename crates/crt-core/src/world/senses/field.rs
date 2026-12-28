@@ -37,6 +37,17 @@ impl Field {
     }
 }
 
+/// Loss of a sound entering a square, including a step across a map edge.
+pub(super) fn sound_obstacle(cell: crate::Cell<'_>) -> u8 {
+    if cell.move_cost().is_some() {
+        0
+    } else if cell.terrain.open.is_some() || cell.transparent() {
+        10
+    } else {
+        24
+    }
+}
+
 impl Signal {
     fn min_loss(self) -> u16 {
         match self {
@@ -174,15 +185,7 @@ impl Signal {
                 };
                 match self {
                     Self::Sound => {
-                        let obstacle = if cell.move_cost().is_none() {
-                            if cell.terrain.open.is_some() || cell.transparent() {
-                                10
-                            } else {
-                                24
-                            }
-                        } else {
-                            0
-                        };
+                        let obstacle = sound_obstacle(cell);
                         costs.card_loss[idx] = obstacle + 3;
                         costs.diag_loss[idx] = obstacle + 4;
                         costs.pass[idx] = 0xFF;

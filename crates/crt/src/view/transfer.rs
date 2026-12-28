@@ -1,6 +1,11 @@
 //! The transfer list as data, and what the game says after a transfer and
 //! after hauling.
-use crt_core::{HaulBlock, TransferPlace as Place, TransferReport, TransferStays, World};
+mod advanced;
+pub(crate) use advanced::TransferView;
+
+use crt_core::{
+    HaulBlock, NearbyPlace, Point, TransferPlace as Place, TransferReport, TransferStays, World,
+};
 
 use super::{marks::Tone, panels::ListPanel, panels::PanelRow, Language, View};
 use crate::{
@@ -43,7 +48,21 @@ fn place_name(world: &World, place: Place, language: Language) -> String {
     }
 }
 
-pub(crate) fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPanel {
+/// A parked floor uses its own coordinates. Its label is the offset from
+/// the survivor, including diagonal directions at a corner of the map.
+fn nearby_place_name(world: &World, place: NearbyPlace, language: Language) -> String {
+    if let (Some(dir), Place::Ground(_)) = (place.edge, place.place) {
+        let at = Point { x: 1, y: 1 }.neighbor(dir).expect("adjacent square");
+        let (ko, en) = SQUARES[usize::from(3 * at.y + at.x)];
+        return language.text(ko, en).to_owned();
+    }
+    place_name(world, place.place, language)
+}
+
+pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> ListPanel {
+    if let Some(panes) = &menu.transfer {
+        return advanced::list(game, menu, panes, language);
+    }
     let tr = |ko, en| language.text(ko, en);
     let mission = &game.mission;
     let world = &mission.world;
@@ -106,10 +125,15 @@ pub(crate) fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPan
 }
 
 fn name(view: &View, game: &Mission, id: u64) -> String {
-    let world = &game.world;
+    name_on(view, game, &game.world, id)
+}
+
+fn name_on(view: &View, game: &Mission, world: &World, id: u64) -> String {
     match world.instance(id).or_else(|| world.cargo_item(id)) {
         Some(item) => {
-            let name = view.instance_name(game, item).to_string();
+            let name = view
+                .own_name(world, id, view.item(game, item.kind).1)
+                .to_string();
             // Magazines of one type differ by their rounds.
             let magazine = world.map().catalog().magazine_stats(item.kind).is_some();
             match world.magazine_load(id) {
@@ -214,13 +238,24 @@ pub(crate) fn no_haul(block: HaulBlock) -> Message {
 }
 
 pub(crate) fn moved(world: &World, to: Place, report: TransferReport) -> Message {
+    moved_nearby(
+        world,
+        NearbyPlace {
+            edge: None,
+            place: to,
+        },
+        report,
+    )
+}
+
+pub(crate) fn moved_nearby(world: &World, to: NearbyPlace, report: TransferReport) -> Message {
     let TransferReport {
         moved,
         left,
         reason: why,
     } = report;
-    let ko = place_name(world, to, Language::Ko);
-    let en = place_name(world, to, Language::En);
+    let ko = nearby_place_name(world, to, Language::Ko);
+    let en = nearby_place_name(world, to, Language::En);
     if left == 0 {
         return Message::new(
             Tone::Good,

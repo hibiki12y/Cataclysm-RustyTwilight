@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { inspectTarget, lookCursorFocus, packTileKey, SceneReconstructor } from '../protocol.js';
+import { inspectTarget, lookCursorFocus, packTileKey, pointedLookCommand, SceneReconstructor, translateDomKey } from '../protocol.js';
 import { renderSidebar } from '../panels.js';
 import { buildRenderLayers, MapRenderer, Viewport } from '../renderer.js';
 
@@ -105,10 +105,10 @@ test('full window memory survives a reconnect and later removal without overridi
   assert.equal(next.cellMap.has(packTileKey(239, 239)), false);
 });
 
-// Walk the look cursor through both edges without moving the mouse. Only
-// the reply for its current square may appear, even at the same action id.
-test('scenario look follows the server cursor instead of the last mouse or touch position', () => {
-  const old = { x: 178, y: 119 };
+// The browser clears a pointer when changing screens or moving the cursor.
+// The previous response must stay hidden even at the same action id.
+test('scenario look follows the cursor through both margins and ignores late inspection replies', () => {
+  const old = { x: -1, y: 119 };
   const scene = edge('bn/start', 179, 120, [3948, 6300]);
   const snapshot = { action: 66, map: true, mode: 'panel', list: { id: 'look' }, scene };
   const state = { snapshot, role: 'player' };
@@ -157,4 +157,57 @@ test('look inspection leaves viewers, other cursors and legacy scenes alone', ()
     renderSidebar(els, { role: 'player', snapshot, inspectState: { ...hovered, text: 'grass' } });
     assert.equal(els.lookOverlay.hidden, false);
   }
+});
+
+/// A mouse preview can change the selected target across a seam. Commit it
+/// with the following key, while the camera and the original data stay put.
+test('a LOOK pointer supplies the square for details, travel, directions and zoom only in its own window', () => {
+  const scene = edge('bn/start', 179, 119, [-180, 300], -1);
+  const focus = { x: 179, y: 119 };
+  const hover = { x: 182, y: 118 };
+  const snapshot = { mode: 'panel', map: true, list: { id: 'look' }, scene: { ...scene, focus } };
+  const pointed = (key, role = 'player', target = hover) =>
+    pointedLookCommand(snapshot, role, target, { cmd: 'press', key });
+  assert.deepEqual(inspectTarget(snapshot, 'player', hover), hover);
+  for (const [key, expected] of [['right', '6'], ['enter', '.'], ...[...'efvT. <>'].map(char => [{ char }, char])]) {
+    assert.deepEqual(pointed(key), { cmd: 'look_at', origin: [-180, 300, -1], at: [182, 118], key: expected });
+    assert.deepEqual(pointed(key, 'watch'), { cmd: 'press', key });
+    assert.deepEqual(pointed(key, 'player', focus), { cmd: 'press', key });
+  }
+  for (const target of [null, { x: 1.1, y: 4 }, { x: 240, y: 1 }, { x: 6, y: -1 }]) {
+    assert.deepEqual(pointed({ char: 'e' }, 'player', target), { cmd: 'press', key: { char: 'e' } });
+  }
+  for (const key of ['esc', { char: '0' }, { char: 'Q' }]) assert.deepEqual(pointed(key), { cmd: 'press', key });
+  const els = { lookOverlay: {}, inspectCoords: {}, inspectText: {} };
+  const draw = at => renderSidebar(els, {
+    snapshot, role: 'player', hovered: hover, inspectState: { ...at, text: 'stone' },
+  });
+  draw(focus);
+  assert.equal(els.lookOverlay.hidden, true);
+  draw(hover);
+  assert.equal(els.lookOverlay.hidden, false);
+  assert.equal(els.inspectCoords.textContent, '182,118');
+  assert.deepEqual(snapshot.scene.focus, focus);
+});
+
+/// The floor keys only move the camera. Keep the player at their real level
+/// and prevent a remembered tile on another floor from starting a walk.
+test('LOOK floor keys work independently of travel and never paint a duplicate avatar', () => {
+  const scene = edge('bn/start', 100, 99, [120, 240], -1);
+  scene.window.look_dz = -1;
+  scene.focus = { ...scene.player.at };
+  const snapshot = { mode: 'panel', map: true, list: { id: 'look' }, scene, overmap_mini: { kind: 'scenario' } };
+  const key = k => translateDomKey({ key: k }, snapshot, { keymap: 'bn' });
+  for (const [name, char] of [['PageUp', '<'], ['PageDown', '>'], ['<', '<'], ['>', '>']]) {
+    assert.deepEqual(key(name).command, { cmd: 'press', key: { char } });
+  }
+  assert.equal(key('T')?.command, undefined);
+  const els = { lookOverlay: {}, inspectCoords: {} };
+  renderSidebar(els, { snapshot, role: 'player', inspectState: { ...scene.focus, text: 'Out of sight' } });
+  assert.equal(els.inspectCoords.textContent, '100,99,-1');
+  const view = new Viewport({ projection: 'square', width: 32, focus: scene.focus, rect: { x: 0, y: 0, w: 400, h: 240 } });
+  const layers = () => buildRenderLayers(scene, [], view, [0, 0], () => true, new Map(), null).layers;
+  assert.equal(layers().length, 0);
+  delete scene.window.look_dz;
+  assert.deepEqual(layers().map(l => l.kind), ['player']);
 });

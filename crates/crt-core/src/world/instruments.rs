@@ -116,17 +116,27 @@ impl World<'_> {
     /// Schedule an alarm to ring `in_hours` (1..=24) from now.
     pub fn set_alarm(&mut self, in_hours: u8) -> Result<u64> {
         ensure!(
+            (1..=MAX_ALARM_HOURS).contains(&in_hours),
+            "alarm hours must be between 1 and {MAX_ALARM_HOURS}"
+        );
+        self.set_alarm_in(u64::from(in_hours) * HOUR_MOVES)
+    }
+
+    /// The BN wait menu also offers half an hour and the next daylight,
+    /// noon, night and midnight. All of them are at most one day away.
+    pub fn set_alarm_in(&mut self, moves: u64) -> Result<u64> {
+        ensure!(
             self.in_wave(gates::UI_CLOCK_ALARM),
             "alarm clock rules are not active in this world"
         );
         ensure!(self.has_alarm_clock(), "no alarm clock carried");
         ensure!(
-            (1..=MAX_ALARM_HOURS).contains(&in_hours),
-            "alarm hours must be between 1 and {MAX_ALARM_HOURS}"
+            (1..=u64::from(MAX_ALARM_HOURS) * HOUR_MOVES).contains(&moves),
+            "alarm must be within the next day"
         );
         let at = self
             .elapsed_moves
-            .checked_add(u64::from(in_hours) * HOUR_MOVES)
+            .checked_add(moves)
             .context("alarm time overflow")?;
         let needs = self.needs.as_mut().context("alarm requires needs")?;
         needs.alarm_at = Some(at);

@@ -13,7 +13,7 @@ use crate::{
 const LIST_RADIUS: u16 = 60;
 
 /// The moves that a look around a corner costs, `game::peek`.
-const PEEK_MOVES: u32 = 200;
+pub(super) const PEEK_MOVES: u32 = 200;
 
 /// BN `rl_dist` with circular distances.
 pub fn distance(from: Point, to: Point) -> u16 {
@@ -487,6 +487,12 @@ impl<'a> World<'a> {
         self.peeked
     }
 
+    /// Return the eyes to the survivor without forgetting the terrain seen
+    /// from the corner or clearing the other results of the paid action.
+    pub fn end_peek(&mut self) {
+        self.peeked = None;
+    }
+
     /// Where the monster with this spawn index stands.
     pub fn monster_position(&self, id: u64) -> Option<Point> {
         self.monsters()
@@ -801,20 +807,26 @@ impl<'a> World<'a> {
             && !next.passed_out()
             && !asleep;
         if done {
-            next.peeked = Some(to);
-            // What is seen from there enters the memory. `observe` does not
-            // know the blindfold.
-            if !next.bionic_active("bio_blindfold") {
-                next.player = to;
-                next.invalidate_visibility();
-                next.observe();
-                next.player = here;
-                next.invalidate_visibility();
-                next.observe();
-            }
+            next.observe_peek(to);
         }
         *self = next;
         Ok(())
+    }
+
+    /// Record the view after the peek's moves have been paid, either by the
+    /// normal peek action or by work at a curtain or peephole.
+    pub(super) fn observe_peek(&mut self, to: Point) {
+        self.peeked = Some(to);
+        // `observe` does not know the blindfold.
+        if !self.bionic_active("bio_blindfold") {
+            let here = self.player;
+            self.player = to;
+            self.invalidate_visibility();
+            self.observe();
+            self.player = here;
+            self.invalidate_visibility();
+            self.observe();
+        }
     }
 
     /// Items that a comparison offers: the carried ones by id, then those on

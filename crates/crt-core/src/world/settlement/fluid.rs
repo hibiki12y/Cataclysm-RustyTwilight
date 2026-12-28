@@ -5,6 +5,7 @@ pub(in crate::world) mod dispense;
 pub(in crate::world) mod fixtures;
 mod network;
 pub(in crate::world) mod plumbing;
+pub(in crate::world) mod sources;
 pub(super) use network::FluidNetworks;
 pub(in crate::world) use network::NativeFluids;
 pub use network::{FluidOmt, FluidStats};

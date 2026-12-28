@@ -53,6 +53,7 @@ import {
   parseRole,
   parseServerMessage,
   planEditSubmission,
+  pointedLookCommand,
   redactApproxClockText,
   refusalText,
   resolveEffectiveRole,
@@ -64,8 +65,11 @@ import {
   selectPlayableSoundCues,
   SoundCursor,
   STRIDE_INTERVAL_MS,
+  targetWheelCommand,
   translateDomKey,
-  ZOOMS,
+  MAX_ZOOM_STEPS,
+  nextZoom,
+  zoomPixels,
 } from './protocol.js';
 import { MapRenderer, reprojectPan } from './renderer.js';
 
@@ -143,7 +147,7 @@ const framed = isFramedWindow(window);
 const requestedRole = parseRole(window.location.search);
 const roomEndpoints = buildRoomEndpoints(window.location.search, requestedRole);
 let role = requestedRole;
-const prefs = loadPreferences(getSafeStorage(window));
+let prefs = loadPreferences(getSafeStorage(window), role);
 /** @type {string} */
 let activeLang = prefs.language ?? 'ko';
 document.documentElement.lang = htmlLangTag(activeLang);
@@ -214,11 +218,17 @@ let renderDirty = true;
 /** @type {AudioContext | null} */
 let audioCtx = null;
 
-// Drag-pan pointer tracking.
-let pointerDown = false;
+// A pinch owns both touches until they are lifted, including a cancelled one.
+const pointers = new Map();
+let pinchDistance = 0;
 let pointerDragged = false;
 let pointerStart = { x: 0, y: 0 };
-let panStart = [0, 0];
+
+// A server may downgrade a player request to read-only access. Only the
+// effective role can select the preference record to write.
+function storePreferences() {
+  if (welcomed) savePreferences(getSafeStorage(window), prefs, role);
+}
 
 /**
  * Shows a centered status overlay when connecting, loading tilesets, or closed.
@@ -260,6 +270,26 @@ function sendMessage(message) {
  * @param {Record<string, any>} command
  */
 function sendCommand(command) {
+  if (renderer.hovered && lookCursorFocus(snapshot, role)) {
+    command = pointedLookCommand(snapshot, role, renderer.hovered, command);
+    // Do not reapply the mouse position to a repeated direction while the
+    // first command is in flight. A fresh pointer movement can override it.
+    renderer.hovered = null;
+    // A hover reply can arrive before the click moves the server cursor.
+    // It will be discarded against the old focus. Ask again when the new
+    // snapshot arrives, even if it has exactly the same x, y and turn.
+    lastInspectKey = '';
+  }
+  if (((command?.cmd === 'press' && command.key?.char === '0') ||
+       (command?.cmd === 'key' && command.key === '0')) && lookCursorFocus(snapshot, role)) {
+    // LOOK resets both the server cursor and a manually panned or fixed camera.
+    renderer.pan = [0, 0];
+    renderer.anchor = { ...snapshot.scene.player.at };
+    scheduleRender();
+  }
+  if (command?.cmd === 'action' && ['examine', 'pickup', 'jump', 'open', 'close'].includes(command.id) && !prefs.auto_select_target) {
+    command = { ...command, id: command.id + '_manual' };
+  }
   if (
     command &&
     snapshot?.status?.route?.moving === true &&
@@ -365,7 +395,7 @@ function requestInspect(force = false) {
   if (!snapshot || !connected) return;
   const target = inspectTarget(snapshot, role, renderer.hovered);
   if (!target) return;
-  const key = `${snapshot.action}:${activeLang}:${target.x},${target.y}`;
+  const key = `${snapshot.action}:${activeLang}:${snapshot.scene.floor}:${target.x},${target.y}`;
   if (!force && key === lastInspectKey) return;
   lastInspectKey = key;
   sendMessage({ type: 'inspect', x: target.x, y: target.y });
@@ -455,6 +485,7 @@ function sidebarState() {
     prefs: { ...prefs, language: activeLang },
     logs: effectiveLogs(),
     inspectState,
+    hovered: renderer.hovered,
     tilesetLoading,
     tilesetError,
   };
@@ -478,7 +509,9 @@ function scheduleRender() {
     renderDirty = false;
     const animating = renderer.render(snapshot, {
       zoomIndex: prefs.zoom,
+      zoomSteps: prefs.zoom_steps,
       fixedCamera: prefs.fixed_camera,
+      lookPointer: lookCursorFocus(snapshot, role, renderer.hovered),
       nowMs,
     });
     if (animating) {
@@ -511,6 +544,7 @@ function updateUI() {
       snapshot,
       role,
       prefs: { ...prefs, language: activeLang },
+      zoomWidth: currentZoomWidth(),
       tilesets: serverTilesets,
       locales: serverLocales,
       lastRefused,
@@ -544,8 +578,11 @@ function updateUI() {
   // The server translates the entries. Switch the surrounding labels in
   // the same frame so a slow F2 reply never leaves a two-language sheet.
   const snapshotLang = normalizeLocale(snapshot?.language) ?? activeLang;
+  const projection = renderer.atlas?.projection ?? 'square';
   renderListModal(els.listModal, els.cursorBanner, snapshot, role, snapshotLang, {
     keymap: prefs.keymap,
+    aimView: renderer.aimView?.mode,
+    onAimView: dispatchLocalAction,
     onCommand: sendCommand,
     onEditSubmit: submitEditText,
     onBack: () => sendCommand({ cmd: 'back' }),
@@ -553,6 +590,7 @@ function updateUI() {
 
   renderScreenModal(els.screenModal, snapshot, role, snapshotLang, {
     keymap: prefs.keymap,
+    projection,
     onCommand: sendCommand,
     onSkillOffer: askSkillPurchase,
     onEditSubmit: submitEditText,
@@ -567,6 +605,7 @@ function updateUI() {
     snapshot,
     role,
     keybindings: helpKeybindings,
+    projection,
     bindings: prefs.bindings,
     onBindings: changeGameplayKeys,
     scenario: snapshot?.overmap_mini?.kind === 'scenario',
@@ -608,6 +647,7 @@ function updateUI() {
     optionsTab,
     role,
     prefs: { ...prefs, language: activeLang },
+    zoomWidth: currentZoomWidth(),
     tilesets: serverTilesets,
     locales: serverLocales,
     sidebarStyle: prefs.sidebar_style,
@@ -697,6 +737,16 @@ function updateUI() {
     onLanguage: (nextLang) => setLanguage(nextLang),
     onZoomIn: () => zoomBy(1),
     onZoomOut: () => zoomBy(-1),
+    onZoomSteps: steps => {
+      if (Number.isInteger(steps) && steps >= 1 && steps <= MAX_ZOOM_STEPS) {
+        setZoom(Math.round(prefs.zoom * steps / prefs.zoom_steps), steps);
+      }
+    },
+    onAutoSelectTarget: () => {
+      prefs.auto_select_target = !prefs.auto_select_target;
+      storePreferences();
+      updateUI();
+    },
     onCameraToggle: () => toggleCamera(),
     onCameraCenter: () => centerCamera(),
     onVolume: (nextVol) => setVolume(nextVol),
@@ -780,9 +830,10 @@ async function loadTileset(name) {
     });
     if (seq !== atlasLoadSeq || controller.signal.aborted) return;
     atlasAbortController = null;
-    renderer.setAtlas(atlas, prefs.zoom);
+    renderer.setAtlas(atlas, prefs.zoom, prefs.zoom_steps);
+    clearHover();
     prefs.tileset = chosen;
-    savePreferences(getSafeStorage(window), prefs);
+    storePreferences();
     tilesetLoading = false;
     loadingTilesetName = '';
     if (connected) {
@@ -812,7 +863,7 @@ function setLanguage(nextLang) {
   activeLang = normalized;
   prefs.language = activeLang;
   document.documentElement.lang = htmlLangTag(activeLang);
-  savePreferences(getSafeStorage(window), prefs);
+  storePreferences();
   sendMessage({ type: 'language', language: activeLang });
   requestInspect(true);
   updateUI();
@@ -823,7 +874,7 @@ function changeGameplayKeys(bindings, id) {
   const query = els.helpModal.querySelector('#help-filter')?.value;
   const scroll = els.helpModal.querySelector('.help-grid')?.scrollTop;
   prefs.bindings = bindings;
-  savePreferences(getSafeStorage(window), prefs);
+  storePreferences();
   updateUI();
   const filter = els.helpModal.querySelector('#help-filter');
   if (filter && query) {
@@ -901,7 +952,7 @@ function setSidebarStyle(next) {
   if (els.appShell) {
     els.appShell.dataset.sidebarStyle = prefs.sidebar_style;
   }
-  savePreferences(getSafeStorage(window), prefs);
+  storePreferences();
   updateUI();
   scheduleRender();
 }
@@ -912,20 +963,21 @@ function cycleSidebarStyleLocal() {
 
 function setKeymapMode(next) {
   prefs.keymap = normalizeKeymapMode(next);
-  savePreferences(getSafeStorage(window), prefs);
+  syncCursorCamera();
+  storePreferences();
   updateUI();
 }
 
 function toggleUtilityBar() {
   prefs.show_utility_bar = !prefs.show_utility_bar;
-  savePreferences(getSafeStorage(window), prefs);
+  storePreferences();
   updateUI();
   scheduleRender();
 }
 
 function setVolume(raw) {
   prefs.volume = Math.max(0, Math.min(100, Number(raw) || 0));
-  savePreferences(getSafeStorage(window), prefs);
+  storePreferences();
   if (els.volumeIcon) {
     els.volumeIcon.textContent = prefs.volume > 0 ? '♪' : '✕';
   }
@@ -981,7 +1033,7 @@ function toggleCamera() {
   if (prefs.fixed_camera && snapshot?.scene?.player?.at) {
     renderer.anchor = { ...(snapshot.scene.focus ?? snapshot.scene.player.at) };
   }
-  savePreferences(getSafeStorage(window), prefs);
+  storePreferences();
   updateUI();
 }
 
@@ -993,7 +1045,7 @@ function centerCamera() {
 // BN's default MOVE_VIEW_OFFSET is one square. On an isometric map, two
 // diagonally adjacent squares span one tile width or half a tile height.
 function panCamera(dx, dy) {
-  const width = ZOOMS[prefs.zoom];
+  const width = currentZoomWidth();
   const height = renderer.atlas?.projection === 'isometric' ? width / 2 : width;
   renderer.pan = [renderer.pan[0] - dx * width, renderer.pan[1] - dy * height];
   scheduleRender();
@@ -1005,17 +1057,48 @@ function cycleTileset() {
   loadTileset(next);
 }
 
-/**
- * @param {number} delta
- */
-function zoomBy(delta) {
-  const next = Math.max(0, Math.min(ZOOMS.length - 1, prefs.zoom + Math.sign(delta)));
-  if (next === prefs.zoom) return;
+function currentZoomWidth() {
+  return zoomPixels(renderer.atlas, prefs.zoom, prefs.zoom_steps);
+}
+
+function clearHover() {
+  if (!renderer.hovered) return;
+  renderer.hovered = null;
+  requestInspect();
+}
+
+function zoomBy(delta, wrap = true) {
+  setZoom(nextZoom(prefs.zoom, prefs.zoom_steps, delta, wrap), prefs.zoom_steps);
+}
+
+function setZoom(index, steps) {
+  if (index === prefs.zoom && steps === prefs.zoom_steps) return;
   const projection = renderer.atlas?.projection ?? 'square';
-  renderer.pan = reprojectPan(projection, renderer.pan, ZOOMS[prefs.zoom], projection, ZOOMS[next]);
-  prefs.zoom = next;
-  savePreferences(getSafeStorage(window), prefs);
+  const width = currentZoomWidth();
+  prefs.zoom = index;
+  prefs.zoom_steps = steps;
+  const focus = lookCursorFocus(snapshot, role, renderer.hovered);
+  if (focus) {
+    const pick = pointedLookCommand(snapshot, role, renderer.hovered, { cmd: 'key', key: ' ' });
+    if (pick.cmd === 'look_at') sendCommand(pick);
+    renderer.pan = [0, 0];
+    if (prefs.fixed_camera) renderer.anchor = { ...focus };
+  } else {
+    renderer.pan = reprojectPan(projection, renderer.pan, width, projection, currentZoomWidth());
+  }
+  clearHover();
+  storePreferences();
   updateUI();
+}
+
+function syncCursorCamera() {
+  const player = canSendCommand(role);
+  // An extended description temporarily covers the map but belongs to LOOK.
+  const looking = player && snapshot?.mode === 'panel' && snapshot.list?.id === 'look';
+  const aiming = player && prefs.keymap === 'bn' && snapshot?.mode === 'aim' &&
+    snapshot.overmap_mini?.kind === 'scenario';
+  renderer.setLooking(looking || aiming, currentZoomWidth());
+  renderer.setAiming(aiming ? snapshot.scene : null, prefs.fixed_camera);
 }
 
 /**
@@ -1028,14 +1111,19 @@ function applySnapshot(nextSnapshot, refusedCode = null) {
     localQuestion = null;
   }
   if (snapshot?.scene?.zone !== nextSnapshot?.scene?.zone ||
-      snapshot?.scene?.floor !== nextSnapshot?.scene?.floor) {
+      snapshot?.scene?.floor !== nextSnapshot?.scene?.floor ||
+      snapshot?.mode !== nextSnapshot?.mode) {
+    // A held click belongs to the map where the press began.
+    resetPointers();
     renderer.hovered = null;
+    inspectState = null;
     lastInspectKey = '';
   }
   snapshot =
     nextSnapshot && typeof nextSnapshot === 'object' && nextSnapshot.scene
       ? { ...nextSnapshot, scene: sceneReconstructor.apply(nextSnapshot.scene) }
       : nextSnapshot;
+  syncCursorCamera();
   if (Array.isArray(snapshot?.status?.slots?.used)) {
     cachedSlotsUsed = snapshot.status.slots.used.slice(0, 4);
   }
@@ -1104,7 +1192,11 @@ function handleServerMessage(msg) {
       cachedSlotsUsed = null;
       logs.length = 0;
       lastLogKey = '';
-      role = resolveEffectiveRole(requestedRole, msg.role);
+      const effective = resolveEffectiveRole(requestedRole, msg.role);
+      if (role !== effective) {
+        role = effective;
+        prefs = loadPreferences(getSafeStorage(window), role);
+      }
       welcomed = true;
       gateway = msg.gateway === true;
       if (gateway) {
@@ -1133,7 +1225,7 @@ function handleServerMessage(msg) {
         : fallbackTileset;
       if (!gateway && preferredTileset !== prefs.tileset) {
         prefs.tileset = preferredTileset;
-        savePreferences(getSafeStorage(window), prefs);
+        storePreferences();
       }
       soundCursor.reset();
       sceneReconstructor.reset();
@@ -1211,8 +1303,8 @@ function handleServerMessage(msg) {
     }
     case 'inspect': {
       // Never replace a newer cursor description with a delayed hover reply.
-      const focus = lookCursorFocus(snapshot, role);
-      if (focus && (focus.x !== msg.x || focus.y !== msg.y)) break;
+      const focus = inspectTarget(snapshot, role, renderer.hovered);
+      if (!focus || focus.x !== msg.x || focus.y !== msg.y) break;
       inspectState = {
         x: msg.x,
         y: msg.y,
@@ -1384,8 +1476,7 @@ function connect() {
     connected = false;
     welcomed = false;
     localQuestion = null;
-    pointerDown = false;
-    pointerDragged = false;
+    resetPointers();
     syncStrideTimer();
     sceneReconstructor.reset();
     renderer.resetMemory();
@@ -1519,57 +1610,92 @@ els.volumeSlider?.addEventListener('input', () => {
 // Canvas pointer interactions (hover inspect, drag-pan, click, wheel-zoom)
 els.mapCanvas.addEventListener('contextmenu', (ev) => ev.preventDefault());
 
+function resetPointers() {
+  pointers.clear();
+  pinchDistance = 0;
+  pointerDragged = false;
+}
+
+function fingerDistance() {
+  const [a, b] = pointers.values();
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
 els.mapCanvas.addEventListener('pointerdown', (ev) => {
-  if (!snapshot?.map || snapshot.question || snapshot.lesson || snapshot.status?.slots?.selected != null) {
+  if (!snapshot?.map || hasLocalOverlay() || snapshot.question || snapshot.lesson || snapshot.status?.slots?.selected != null) {
     return;
   }
-  if (ev.button === 0 || ev.button === 1) {
-    pointerDown = true;
+  if (ev.button === 0 || ev.button === 1 || ev.button === 2) {
+    pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    els.mapCanvas.setPointerCapture(ev.pointerId);
+    if (pointers.size > 1) {
+      pointerDragged = true;
+      pinchDistance = fingerDistance();
+      return;
+    }
     pointerDragged = false;
     pointerStart = { x: ev.clientX, y: ev.clientY };
-    panStart = [...renderer.pan];
-    els.mapCanvas.setPointerCapture(ev.pointerId);
   }
 });
 
 els.mapCanvas.addEventListener('pointermove', (ev) => {
-  if (pointerDown) {
-    const dx = ev.clientX - pointerStart.x;
-    const dy = ev.clientY - pointerStart.y;
-    if (Math.hypot(dx, dy) > 5) {
-      pointerDragged = true;
+  const previous = pointers.get(ev.pointerId);
+  if (previous) {
+    pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    if (pointers.size >= 2) {
+      const distance = fingerDistance();
+      // Cross a perceptible distance before changing a discrete zoom step.
+      if (Math.abs(distance - pinchDistance) >= Math.max(12, pinchDistance * 0.25)) {
+        zoomBy(distance - pinchDistance, false);
+        pinchDistance = distance;
+      }
+      return;
     }
-    if (pointerDragged) {
-      renderer.pan = [Math.round(panStart[0] + dx), Math.round(panStart[1] + dy)];
+    // Once dragging, apply only the latest pointer delta to the current
+    // pan. A wheel event or zoom key may have changed its scale mid-drag.
+    const start = pointerDragged ? previous : pointerStart;
+    if (pointerDragged || Math.hypot(ev.clientX - start.x, ev.clientY - start.y) > 5) {
+      pointerDragged = true;
+      clearHover();
+      renderer.pan = [
+        renderer.pan[0] + Math.round(ev.clientX) - Math.round(start.x),
+        renderer.pan[1] + Math.round(ev.clientY) - Math.round(start.y),
+      ];
       scheduleRender();
       return;
     }
   }
-  // Dragging still pans and pointerup still picks a square for clicks and taps.
-  if (lookCursorFocus(snapshot, role)) return;
+  // A mouse may preview a square without dragging the camera. Touch
+  // contacts and captured buttons commit only through pointerup.
+  if (previous || ev.pointerType === 'touch' || hasLocalOverlay()) return;
   const picked = renderer.pickClient(ev.clientX, ev.clientY, snapshot?.scene);
   const changed =
     picked?.x !== renderer.hovered?.x || picked?.y !== renderer.hovered?.y;
   if (changed) {
     renderer.hovered = picked;
+    const target = lookCursorFocus(snapshot, role, picked);
+    if (target && (target.x !== inspectState?.x || target.y !== inspectState?.y)) els.lookOverlay.hidden = true;
     requestInspect(false);
     scheduleRender();
   }
 });
 
-els.mapCanvas.addEventListener('pointerup', (ev) => {
-  const wasDrag = pointerDragged;
-  if (pointerDown) {
-    pointerDown = false;
-    pointerDragged = false;
-    try {
-      els.mapCanvas.releasePointerCapture(ev.pointerId);
-    } catch {
-      // Ignore if capture was already released.
-    }
+function releasePointer(ev) {
+  if (!pointers.delete(ev.pointerId)) return false;
+  if (pointers.size) {
+    pointerDragged = true;
+    if (pointers.size >= 2) pinchDistance = fingerDistance();
+    return false;
   }
-  if (wasDrag) return;
-  if (!snapshot?.map || snapshot.question || snapshot.lesson || snapshot.status?.slots?.selected != null) {
+  const clicked = !pointerDragged;
+  resetPointers();
+  return clicked;
+}
+els.mapCanvas.addEventListener('pointercancel', releasePointer);
+els.mapCanvas.addEventListener('lostpointercapture', releasePointer);
+els.mapCanvas.addEventListener('pointerup', (ev) => {
+  if (!releasePointer(ev)) return;
+  if (!snapshot?.map || hasLocalOverlay() || snapshot.question || snapshot.lesson || snapshot.status?.slots?.selected != null) {
     return;
   }
   if (ev.button !== 0 && ev.button !== 2) return;
@@ -1584,6 +1710,8 @@ els.mapCanvas.addEventListener('pointerup', (ev) => {
 });
 
 els.mapCanvas.addEventListener('pointerleave', () => {
+  // Keep the last LOOK square available to the action buttons beside the map.
+  if (lookCursorFocus(snapshot, role)) return;
   if (renderer.hovered) {
     renderer.hovered = null;
     requestInspect(false);
@@ -1594,9 +1722,11 @@ els.mapCanvas.addEventListener('pointerleave', () => {
 els.mapCanvas.addEventListener(
   'wheel',
   (ev) => {
+    if (!snapshot?.map || hasLocalOverlay() || snapshot.question || snapshot.lesson || snapshot.status?.slots?.selected != null) return;
     ev.preventDefault();
-    if (ev.deltaY < 0) zoomBy(1);
-    else if (ev.deltaY > 0) zoomBy(-1);
+    const target = targetWheelCommand(ev, snapshot, { role, keymap: prefs.keymap });
+    if (target) sendCommand(target);
+    else if (ev.deltaY) zoomBy(-ev.deltaY, false);
   },
   { passive: false },
 );
@@ -1627,6 +1757,7 @@ window.addEventListener('keyup', (ev) => {
 
 window.addEventListener('blur', () => {
   keyRepeatGuard.reset();
+  resetPointers();
 });
 
 function closeTopLocalOverlay() {
@@ -1840,6 +1971,18 @@ function answerLocalQuestion(command) {
 }
 
 function dispatchLocalAction(action) {
+  if (action.startsWith('aim_')) {
+    if (!canSendCommand(role) || !renderer.aimView) return;
+    renderer.moveAimView(action, snapshot.scene);
+    clearHover();
+    updateUI();
+    return;
+  }
+  if (action === 'pickup_up' || action === 'pickup_down') {
+    const detail = els.screenModal.querySelector('.pickup-detail');
+    if (detail) detail.scrollTop += detail.clientHeight * (action === 'pickup_up' ? -1 : 1);
+    return;
+  }
   if (action.startsWith('note_')) {
     if (canSendCommand(role)) openMapNote(els.screenModal, action.slice(5));
     return;
@@ -2067,6 +2210,8 @@ window.addEventListener('keydown', (ev) => {
   const mapped = translateDomKey(ev, snapshot, {
     keymap: prefs.keymap,
     bindings: prefs.bindings,
+    shiftAimView: renderer.aimView?.mode === 'shift',
+    projection: renderer.atlas?.projection ?? 'square',
     onStairsDown: detectStairUnderPlayer(snapshot?.scene, 'down'),
     onStairsUp: detectStairUnderPlayer(snapshot?.scene, 'up'),
   });
@@ -2082,7 +2227,9 @@ window.addEventListener('resize', () => {
   scheduleRender();
   // Switching to taller touch rows can push the current choice below the list.
   const menu = actionMenuOpen ? els.actionMenuModal : menuOpen && menuView === 'pause' ? els.menuModal : null;
-  menu?.querySelector('button[aria-current="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  const selected = menu?.querySelector('button[aria-current="true"]') ??
+    els.listModal?.querySelector(':scope[data-nearby="true"] .list-row.selected');
+  selected?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 });
 
 if (typeof ResizeObserver === 'function') {

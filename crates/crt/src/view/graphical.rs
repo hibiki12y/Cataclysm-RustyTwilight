@@ -23,6 +23,15 @@ impl View {
         self.language.terrain_or_furniture_name(obj)
     }
 
+    /// Older shelter survivors can have an occupation in place of a name.
+    pub(super) fn inspected_resident<'a>(&self, mission: &Mission, name: &'a str) -> &'a str {
+        if mission.scenario_world() {
+            self.language.resident_name(name)
+        } else {
+            name
+        }
+    }
+
     pub(crate) fn inspect(&self, mission: &Mission, pos: Point) -> String {
         let tr = |ko, en| self.language.text(ko, en);
         let world = &mission.world;
@@ -78,7 +87,7 @@ impl View {
             if let Some(npc) = world.npc_at(pos) {
                 return format!(
                     "{}  {} HP  {}",
-                    npc.name,
+                    self.inspected_resident(mission, &npc.name),
                     npc.hp,
                     if npc.hostile {
                         tr("적대", "Hostile")

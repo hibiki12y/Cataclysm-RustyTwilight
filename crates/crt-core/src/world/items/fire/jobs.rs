@@ -422,7 +422,7 @@ impl<'a> World<'a> {
 
     /// Whether a carried or reachable firestarter works without a fire square,
     /// as BN's `Character::has_fire` asks.
-    pub(in crate::world) fn fire_tool_ready(&self, id: u64) -> bool {
+    pub fn fire_tool_ready(&self, id: u64) -> bool {
         self.firestarter(id)
             .is_some_and(|(def, rule)| self.check_firestarter(id, def, rule).is_ok())
     }

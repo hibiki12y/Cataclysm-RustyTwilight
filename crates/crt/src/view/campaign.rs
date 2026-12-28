@@ -9,7 +9,9 @@ use crt_core::{Direction, Point};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::{
-    fit_name, seconds,
+    fit_name,
+    screen::{Line, Span},
+    seconds,
     valley::{arrow, offset},
     Guide, Language, View, AMBER, DIM, MINT, PALE, RUST, SIDEBAR_COLS, WATER,
 };
@@ -143,16 +145,12 @@ impl<'a> AtlasTile<'a> {
         }
     }
 
-    fn paint(self, view: &View) -> String {
-        if !view.color {
-            return self.glyph.to_string();
-        }
-        super::screen::Span {
+    fn span(self) -> Span {
+        Span {
             text: self.glyph.to_string(),
             fg: Some(self.fg),
             bg: self.bg,
         }
-        .escaped()
     }
 }
 
@@ -356,7 +354,7 @@ impl View {
         let mut lines = vec![self.paint(AMBER, fit_name(&header, usize::from(cols)))];
         // Reserve twenty columns for the legend, three rows for the frame
         // header, one for the cursor and one for the controls.
-        let radius_x = i32::from(cols.saturating_sub(21) / 2).min(90);
+        let radius_x = i32::from(cols.saturating_sub(21) / 2).min(127);
         let radius_y = i32::from(rows.saturating_sub(6) / 2).min(90);
         let mut legend = vec![
             AtlasTile::marker(lang.text("현재 위치", "You"), '@', AMBER),
@@ -364,7 +362,7 @@ impl View {
         ];
         let mut grid = Vec::new();
         for dy in -radius_y..=radius_y {
-            let mut row = String::new();
+            let mut row = Line::new();
             for dx in -radius_x..=radius_x {
                 let mut tile = atlas.tile_at(lang, center, dx, dy).unwrap_or(unseen);
                 if tile.target {
@@ -384,17 +382,25 @@ impl View {
                     tile.bg = Some(4);
                     tile.fg = if tile.glyph == '@' { AMBER } else { 15 };
                 }
-                row.push_str(&tile.paint(self));
+                // At the widest scale a single row can contain 255 unseen
+                // tiles. Encode each run of one color only once.
+                match row.last_mut() {
+                    Some(span) if span.fg == Some(tile.fg) && span.bg == tile.bg => {
+                        span.text.push(tile.glyph);
+                    }
+                    _ => row.push(tile.span()),
+                }
             }
-            grid.push(row);
+            grid.push(self.painted(&row));
         }
         let space = usize::from(cols).saturating_sub((radius_x * 2 + 1) as usize + 5);
         for (row, tile) in grid.iter_mut().zip(legend) {
-            row.push_str(&format!(
-                "   {} {}",
-                tile.paint(self),
-                fit_name(tile.name, space)
-            ));
+            let marker = if self.color {
+                tile.span().escaped()
+            } else {
+                tile.glyph.to_string()
+            };
+            row.push_str(&format!("   {marker} {}", fit_name(tile.name, space)));
         }
         lines.extend(grid);
         let mut keys = lang
@@ -741,6 +747,16 @@ impl View {
     /// Center a small chart on the current region. A selected destination
     /// retains its visited marker even with terminal colors turned off.
     pub(crate) fn campaign_map(&self, session: &Session, cols: u16, rows: u16) -> Vec<String> {
+        self.campaign_map_with_notes(session, cols, rows, &session.map_notes)
+    }
+
+    pub(super) fn campaign_map_with_notes(
+        &self,
+        session: &Session,
+        cols: u16,
+        rows: u16,
+        notes: &crate::map_notes::MapNotes,
+    ) -> Vec<String> {
         let tr = |ko, en| self.language.text(ko, en);
         let game = &session.mission;
         if game.scenario_world() {
@@ -885,7 +901,7 @@ impl View {
         }
         let sightings = game.world.horde_sightings();
         let marker = |region| {
-            session.map_notes.get(region).map(|n| n.symbol).or_else(|| {
+            notes.get(region).map(|n| n.symbol).or_else(|| {
                 sightings
                     .iter()
                     .find(|s| s.region == region)
@@ -1085,8 +1101,8 @@ impl View {
                 .into(),
             );
         }
-        if !session.map_notes.is_empty() {
-            for note in session.map_notes.iter().take(3) {
+        if !notes.is_empty() {
+            for note in notes.iter().take(3) {
                 let text = format!(
                     " {} ({},{}) {}",
                     note.symbol, note.coord.x, note.coord.y, note.text

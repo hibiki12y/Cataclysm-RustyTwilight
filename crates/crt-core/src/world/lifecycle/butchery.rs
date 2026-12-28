@@ -176,7 +176,7 @@ impl World<'_> {
 
     /// Any level of BUTCHER or CUT_FINE that the survivor carries, has as an
     /// implant or has grown.
-    pub(super) fn has_cutting_tool(&self) -> bool {
+    pub fn has_cutting_tool(&self) -> bool {
         if self.mutation_modifiers().butchering_quality > 0 {
             return true;
         }

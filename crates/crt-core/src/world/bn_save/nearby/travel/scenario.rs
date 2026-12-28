@@ -1,4 +1,7 @@
 //! Exercise the actual 5×5 area generation and the saved-area graph together.
+mod melee;
+mod neighbors;
+
 use super::{Direction::*, World, LAST};
 use crate::{
     catalog::checkout::checkout, overmap::ScenarioStart, vehicles::VehicleAction, Action, Calendar,

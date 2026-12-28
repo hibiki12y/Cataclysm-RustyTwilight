@@ -26,6 +26,19 @@ impl World<'_> {
     /// Record only the terrain or furniture in sight at the end of an action.
     /// A view request must never change a checkpoint or draw a population.
     pub fn observe_scenario_edges(&mut self, maps: &MapLibrary) {
+        self.observe_edges(maps, false);
+    }
+
+    /// Called only by the session after a world change. The camera, zoom and
+    /// spectator count never decide which spawns or item identities exist.
+    pub fn update_scenario_neighborhood(&mut self, maps: &MapLibrary) {
+        self.observe_edges(
+            maps,
+            self.in_wave(crate::world::gates::B_SCENARIO_NEIGHBORS),
+        );
+    }
+
+    fn observe_edges(&mut self, maps: &MapLibrary, populate: bool) {
         if self.senses.is_none()
             || self.scenario_origin().is_none()
             || self.needs.as_ref().is_some_and(|n| n.sleeping)
@@ -40,6 +53,7 @@ impl World<'_> {
         let height = i32::from(self.map.height());
         let pass = self.sight_pass_at(self.peeked.unwrap_or(self.player));
         let mut updates = BTreeMap::<Origin, Vec<(u32, char)>>::new();
+        let mut candidates = BTreeSet::new();
         for square in self.visible_scenario_edges_at(&pass, maps) {
             let EdgeSquare::Shown {
                 at: [x, y], cell, ..
@@ -50,6 +64,9 @@ impl World<'_> {
             let [x, y] = [i32::from(x), i32::from(y)];
             let [column, row] = [x.rem_euclid(width), y.rem_euclid(height)];
             let origin = [sx + x - column, sy + y - row, z];
+            if populate && self.map.supported(cell) && cell.move_cost().is_some() {
+                candidates.insert(origin);
+            }
             let glyph = cell.furniture.map_or(cell.terrain.symbol, |f| f.symbol);
             updates
                 .entry(origin)
@@ -57,6 +74,16 @@ impl World<'_> {
                 .push(((row * width + column) as u32, glyph));
         }
 
+        let mut changed = false;
+        for origin in candidates {
+            changed |= self.populate_scenario_neighbor(maps, origin);
+        }
+        if changed {
+            // A generated vehicle or wall can block a ray from the preview.
+            // Record only the corrected field of view.
+            self.observe_scenario_edges(maps);
+            return;
+        }
         let Some(senses) = &mut self.senses else {
             return;
         };

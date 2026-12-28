@@ -70,11 +70,36 @@ export function htmlLangTag(lang) {
   return norm.split('_')[0];
 }
 
-/** Matches crates/crt/src/graphics/settings.rs ZOOMS. */
-export const ZOOMS = Object.freeze([20, 24, 32, 40, 48, 56, 64]);
-export const DEFAULT_ZOOM_INDEX = 4; // 48px
+// BN starts at scale 16, two doublings from 4 in either direction.
+// Keep the step index, not a rounded pixel width, across tileset changes.
+export const DEFAULT_ZOOM_INDEX = 2;
+export const MAX_ZOOM_STEPS = 7;
+
+function zoomSteps(value) {
+  return Number.isInteger(value) && value >= 1 && value <= MAX_ZOOM_STEPS ? value : 1;
+}
+
+export function zoomScale(index, steps = 1) {
+  const count = zoomSteps(steps);
+  if (!Number.isInteger(index) || index < 0 || index > 4 * count) return 1;
+  return 2 ** (index / count - 2);
+}
+
+export function zoomPixels(atlas, index, steps = 1) {
+  const normal = (atlas?.baseWidth ?? 32) * (atlas?.pixelScale ?? 1);
+  return Math.max(1, Math.min(256, Math.trunc(normal * zoomScale(index, steps))));
+}
+
+/** Keyboard and menu actions wrap. A continuous wheel or pinch stops at the limit. */
+export function nextZoom(index, steps, direction, wrap = true) {
+  const last = 4 * zoomSteps(steps);
+  const next = index + Math.sign(direction);
+  if (wrap) return (next + last + 1) % (last + 1);
+  return Math.max(0, Math.min(last, next));
+}
 export const STRIDE_INTERVAL_MS = 165;
 export const PREFS_STORAGE_KEY = 'crt.web.prefs.v1';
+const WATCH_PREFS_STORAGE_KEY = 'crt.web.watch.prefs.v1';
 export const MAX_LOG_ENTRIES = 256;
 export const SIDEBAR_STYLES = Object.freeze(['labels', 'compact', 'classic', 'narrow']);
 export const DEFAULT_SIDEBAR_STYLE = 'labels';
@@ -382,7 +407,7 @@ export function computeReconnectDelayMs(attempt, random = Math.random) {
  * (`question`/`lesson`) or browser shortcuts.
  * @param {{ key?: string, code?: string, location?: number, ctrlKey?: boolean, altKey?: boolean, metaKey?: boolean, repeat?: boolean, isComposing?: boolean }} event
  * @param {{ map?: boolean, mode?: string, editing?: boolean, question?: any, lesson?: any } | null} snapshot
- * @returns {'toggle_help' | 'toggle_log' | 'toggle_language' | 'toggle_camera' | 'cycle_tileset' | 'cycle_sidebar_style' | 'center_camera' | 'escape' | null}
+ * @returns {'toggle_help' | 'toggle_log' | 'toggle_language' | 'toggle_camera' | 'cycle_tileset' | 'cycle_sidebar_style' | 'center_camera' | 'zoom_in' | 'zoom_out' | 'escape' | null}
  */
 export function resolveWatcherKeyAction(event, snapshot) {
   if (!event || typeof event.key !== 'string' || event.isComposing || event.repeat) {
@@ -395,6 +420,10 @@ export function resolveWatcherKeyAction(event, snapshot) {
   if (event.key === 'F2') return 'toggle_language';
   if (event.key === 'F5') return 'toggle_camera';
   if (event.key === 'F6') return 'cycle_tileset';
+  if (snapshot?.map && !snapshot.editing && !snapshot.question && !snapshot.lesson) {
+    if (event.key === 'z') return 'zoom_in';
+    if (event.key === 'Z') return 'zoom_out';
+  }
   if (
     event.key === 'Home' &&
     event.code !== 'Numpad7' &&
@@ -651,7 +680,7 @@ export class KeyRepeatGuard {
 
   /**
    * @param {{ key: string, code?: string, repeat?: boolean, isComposing?: boolean }} event
-   * @param {{ question?: any, lesson?: any, map?: boolean, mode?: string, editing?: boolean, overmap_mini?: { kind?: string } | null } | null} snapshot
+   * @param {{ question?: any, lesson?: any, map?: boolean, mode?: string, editing?: boolean, list?: any, overmap_mini?: { kind?: string } | null } | null} snapshot
    * @param {{ allowImePhysical?: boolean }} [opts={}]
    * @returns {boolean} true if this keydown must be dropped without sending a command
    */
@@ -660,7 +689,8 @@ export class KeyRepeatGuard {
       return true;
     }
     const covered = Boolean(snapshot?.question || snapshot?.lesson);
-    const asked = covered || Boolean(opts.allowImePhysical && scenarioMoveChoices(snapshot));
+    const asked = covered || Boolean(opts.allowImePhysical &&
+      (scenarioMoveChoices(snapshot) || scenarioSmashPrompt(snapshot)));
     const imeFallback =
       Boolean(opts?.allowImePhysical) &&
       !covered &&
@@ -677,6 +707,8 @@ export class KeyRepeatGuard {
     const key = imeFallback ? resolveGameplayKey(event) : event.key;
     const repeatable =
       REPEATABLE_KEYS.has(key) ||
+      (bn && !snapshot.editing && !snapshot.map && snapshot.mode === 'panel' &&
+        snapshot.list?.id === 'transfer' && TRANSFER_SCROLL.has(key)) ||
       (!snapshot?.editing && !asked && (onLiveMap || cursor) &&
         (REPEATABLE_MOVE_CHARS.has(key) ||
           (bn && /^[HJKL]$/.test(key)) ||
@@ -770,15 +802,15 @@ const BN_ACTIONS = new Map([
   ['shift_s', 'J', local('pan_down')],
   ['shift_w', 'H', local('pan_left')],
   ['open_movement', '"'],
-  ['open', 'o', character('o')],
-  ['close', 'c', character('c')],
+  ['open', 'o'],
+  ['close', 'c'],
   ['smash', 's', character('X')],
   ['loot', 'O', panel('zone-activities')],
   ['examine', 'e'],
   ['jump', 'Space'],
   ['advinv', '/', panel('transfer')],
   ['pickup', 'g'],
-  ['pickup_all', ',', character(',')],
+  ['pickup_all', ','],
   ['grab', 'G', character('G')],
   ['haul', '\\'],
   ['butcher', 'B', panel('butchery')],
@@ -811,7 +843,7 @@ const BN_ACTIONS = new Map([
   ['mutations', '['],
   ['perks', 'Ctrl+P', panel('perks')],
   ['sort_armor', '+', panel('armor-layers')],
-  ['wait', '|', character('~')],
+  ['wait', '|', panel('wait')],
   ['craft', '&'],
   ['recraft', '-'],
   ['construct', '*'],
@@ -841,7 +873,7 @@ const BN_ACTIONS = new Map([
   ['diary', 'Home', panel('diary')],
   ['action_menu', 'Enter', local('toggle_action_menu')],
   ['main_menu', 'Escape', local('open_menu')],
-  ['item_action_menu', '%', panel('use-item')],
+  ['item_action_menu', '%', panel('item-actions')],
 ].map(([id, key, mapping]) => [id, { key, ...(mapping ?? command({ cmd: 'action', id })) }]));
 
 const BN_KEYS = new Map(Array.from(BN_ACTIONS, ([id, { key }]) => [key, id]));
@@ -925,10 +957,124 @@ const ARROWS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
 export const ZONE_KEYS = Object.freeze({
   a: 'A', x: 'R', e: 'E', d: 'D', u: '+', n: '-', f: 'S', o: 'O', g: 'G', m: 'M',
 });
+// These aliases keep old replay commands separate from BN's manager keys.
+// Only dispatch an action advertised by the current page of the list.
+export const PICKUP_RULE_KEYS = Object.freeze({
+  o: 's', a: 'a', x: 'r', c: 'c', e: 'e', d: 'd', u: '+', n: '-', v: 't', m: 'm', h: 'h', i: 'i',
+});
+// SORT_ARMOR keeps its own bindings, including the distinction between
+// selecting a garment (s) and sorting everything into natural order (S).
+export const ARMOR_KEYS = Object.freeze({
+  '.': 's', u: 'u', i: '↑', o: '↓', b: '←', t: '→', z: 'S', c: 'c',
+  v: 'H', a: 'r', e: 'e', f: 'E', g: 'F1', y: 'y', n: 'n',
+});
+
+function armorKey(key, event, list) {
+  const actions = list.actions ?? [];
+  const main = actions.some(item => item.key === 'z');
+  const direction = {
+    ArrowUp: 'i', k: 'i', 8: 'i', ArrowDown: 'o', j: 'o', 2: 'o',
+    ArrowLeft: 'b', h: 'b', 4: 'b', ArrowRight: 't', l: 't', 6: 't',
+  };
+  const step = Object.hasOwn(direction, key) ? direction[key] : null;
+  if (event.repeat && !step) return null;
+  if (key === '/' && !actions.some(a => a.key === 'n')) return character('/');
+  if (step && !actions.some(a => a.key === step)) {
+    if (step === 'i' || step === 'o') return press(step === 'i' ? 'up' : 'down');
+    return null;
+  }
+  const action = actions.find(item => {
+    if (!Object.hasOwn(ARMOR_KEYS, item.key)) return false;
+    if (step) return item.key === step;
+    if (key === 'Enter') return item.key === '.';
+    if (item.key === 'y' || item.key === 'n') return key.toLowerCase() === item.key;
+    return main && ARMOR_KEYS[item.key] === key;
+  });
+  const pick = action?.pick;
+  if (pick?.cmd !== 'choose' || pick.panel !== list.id || pick.action !== action.key) return null;
+  if (['b', 't', 'z', 'e', 'f', 'g'].includes(action.key)) {
+    if (pick.row !== 0) return null;
+  } else {
+    const row = list.rows?.find(item => item.selected);
+    if (!row?.enabled || row.danger || row.id !== pick.row) return null;
+  }
+  return command(pick);
+}
 const SLOT_KEYS = new Set(['ArrowUp', 'ArrowDown', 'Enter', 'Escape', '1', '2', '3', '4', 'p', 'P', 'l', 'L']);
 const LIST_DIRECTIONS = new Map([['8', 'up'], ['2', 'down'], ['4', 'left'], ['6', 'right']]);
 
-function directionKey(key, driving = false) {
+const TRANSFER_SCROLL = new Set(['ArrowUp', 'ArrowDown', 'j', 'k', 'PageUp', 'PageDown']);
+const TRANSFER_ACTIONS = Object.freeze({
+  h: 'h', ArrowLeft: 'h', l: 'l', ArrowRight: 'l', v: 'v', V: 'v',
+  i: 'i', I: 'i', 0: 'i', a: 'a', A: 'a', r: 'x', R: 'x', s: 'o', S: 'o',
+  Enter: '.', m: 'm', M: 'g', ',': 'z', e: 'e', E: 'e', '*': 'u', p: 'n',
+});
+const TRANSFER_CHOICES = new Set([...Object.values(TRANSFER_ACTIONS), ...'123456789']);
+
+// The server uses odd ids for whole places and even ids for items. Keep
+// the exact decimal spelling of ids beyond JavaScript's safe integer range.
+function transferItemId(id) {
+  if (Number.isSafeInteger(id)) return id > 0 && id % 2 === 0;
+  if (typeof id !== 'string' || !/^[1-9]\d{0,19}$/.test(id)) return false;
+  const value = BigInt(id);
+  return value > Number.MAX_SAFE_INTEGER && value < 2n ** 64n && value % 2n === 0n;
+}
+
+/** Both clicks and keys require an offered choice for the current pane. */
+export function transferChoice(list, action) {
+  if (list?.id !== 'transfer' || list.edit || ![0, 1].includes(list.transfer?.active) ||
+      !TRANSFER_CHOICES.has(action) || !Array.isArray(list.actions)) return null;
+  const pick = list.actions.find(item => item?.key === action)?.pick;
+  if (pick?.cmd !== 'choose' || pick.panel !== 'transfer' || pick.action !== action) return null;
+  if (['.', 'm', 'g', 'z', 'e', 'u', 'n'].includes(action)) {
+    const row = Array.isArray(list.rows) && list.rows.find(item => item?.selected);
+    if (!row?.enabled || row.danger || !transferItemId(row.id)) return null;
+    // Move all prompts for confirmation on the pane, but requires a
+    // visible selection just like a move of the current stack.
+    if (pick.row !== (action === 'z' ? 0 : row.id)) return null;
+  } else if (pick.row !== 0) return null;
+  return pick;
+}
+
+// ADVANCED_INVENTORY assigns the keypad to locations, including NumLock
+// off. A legacy transfer panel instead uses f, h and v to move or haul.
+// Never fall through to those commands when a pane or choice is missing.
+function transferKey(key, list) {
+  if (TRANSFER_SCROLL.has(key)) return pressDomKey(key);
+  if (list.passage && !list.transfer) return key === 'Enter' ? press('esc') : null;
+  if (['f', 'F', '/'].includes(key)) return character('/');
+  const action = key === 'Tab' ? (list.transfer?.active === 0 ? 'l' : 'h')
+    : /^[1-9]$/.test(key) ? key
+      : Object.hasOwn(TRANSFER_ACTIONS, key) ? TRANSFER_ACTIONS[key] : null;
+  const pick = transferChoice(list, action);
+  return pick ? command(pick) : null;
+}
+
+// BN rotates the eight local map directions clockwise by one step in
+// isometric tiles. The server and the replay both use world directions.
+const MAP_DIGITS = Object.freeze({
+  ArrowUp: '8', k: '8', 8: '8', u: '9', 9: '9',
+  ArrowRight: '6', l: '6', 6: '6', n: '3', 3: '3',
+  ArrowDown: '2', j: '2', 2: '2', b: '1', 1: '1',
+  ArrowLeft: '4', h: '4', 4: '4', y: '7', 7: '7',
+});
+const ISO_STEPS = Object.freeze({ 8: '9', 9: '6', 6: '3', 3: '2', 2: '1', 1: '4', 4: '7', 7: '8' });
+
+function worldDigit(key, projection) {
+  if (!Object.hasOwn(MAP_DIGITS, key)) return null;
+  const digit = MAP_DIGITS[key];
+  return projection === 'isometric' ? ISO_STEPS[digit] : digit;
+}
+
+// Direction labels and buttons arrive in world coordinates. Display the
+// matching physical keypad key without changing the button's command.
+const ISO_DIGITS = new Map([...'12346789'].map(key => [ISO_STEPS[key], key]));
+export function screenDirection(world, projection) {
+  return projection === 'isometric' ? ISO_DIGITS.get(world) ?? world : world;
+}
+
+function directionKey(key, projection = 'square', driving = false) {
+  if (!driving && projection === 'isometric' && Object.hasOwn(MAP_DIGITS, key)) return character(worldDigit(key, projection));
   if (ARROWS.has(key)) return pressDomKey(key);
   if (!REPEATABLE_MOVE_CHARS.has(key)) return null;
   if (!driving) return character(key);
@@ -937,8 +1083,15 @@ function directionKey(key, driving = false) {
   return direction ? press(direction) : null;
 }
 
-function targetKey(key, event, snapshot) {
+function targetKey(key, event, snapshot, projection, shiftView = false) {
+  if (shiftView) {
+    if (key === '0') return local('aim_center');
+    const digit = worldDigit(key, projection);
+    if (digit) return local('aim_pan_' + digit);
+  }
   switch (key) {
+    case '*': return local(event.repeat ? 'noop' : 'aim_snap');
+    case 'v': return local(event.repeat ? 'noop' : 'aim_shift');
     case 'Tab': return character(event.shiftKey ? '[' : ']');
     case 'PageUp': return character('[');
     case 'PageDown': return character(']');
@@ -962,8 +1115,34 @@ function targetKey(key, event, snapshot) {
     }
     case 'r': return character(':');
     case 'U': return character('-');
-    default: return directionKey(key);
+    default: return directionKey(key, projection);
   }
+}
+
+// TARGET binds the vertical wheel to the same actions as PageUp/PageDown.
+// Browsers report a trackpad pinch as Ctrl+wheel, which still zooms the map.
+export function targetWheelCommand(event, snapshot, { role, keymap }) {
+  if (!event.deltaY || event.ctrlKey || !canSendCommand(role) || keymap !== 'bn' ||
+      snapshot?.overmap_mini?.kind !== 'scenario' || snapshot.mode !== 'aim') return null;
+  return targetKey(event.deltaY < 0 ? 'PageUp' : 'PageDown', event, snapshot).command;
+}
+
+// The overmap is centered on the inspected tile, not on the survivor.
+// Its outer rows may be clipped on a small display. Use the complete
+// rendered grid, in CSS pixels, so a resize needs no cached scale.
+export function overmapSelection(center, size, bounds, x, y) {
+  const signed = n => Number.isInteger(n) && n >= -2147483648 && n <= 2147483647;
+  if (!Array.isArray(center) || center.length !== 3 || !center.every(signed) ||
+      !Array.isArray(size) || size.length !== 2 ||
+      !size.every(n => Number.isInteger(n) && n > 0 && n <= 255 && n % 2 === 1) ||
+      !bounds || !(bounds.width > 0 && bounds.height > 0)) return null;
+  const [cols, rows] = size;
+  const col = Math.floor((x - bounds.left) * cols / bounds.width);
+  const row = Math.floor((y - bounds.top) * rows / bounds.height);
+  if (!(col >= 0 && row >= 0 && col < cols && row < rows)) return null;
+  const at = [center[0] + col - (cols >> 1), center[1] + row - (rows >> 1), center[2]];
+  if (!at.every(signed) || at.every((v, i) => v === center[i])) return null;
+  return { cmd: 'map_note', at, action: { op: 'inspect', center, size } };
 }
 
 function overmapKey(key, snapshot) {
@@ -987,13 +1166,24 @@ export function scenarioMoveChoices(snapshot) {
     row.key.length === 1 && row.key !== '$' && row.key === row.pick.key) ? rows : null;
 }
 
+// A held answer must not become a movement command when the prompt closes.
+function scenarioSmashPrompt(snapshot) {
+  return snapshot?.overmap_mini?.kind === 'scenario' && snapshot.mode === 'panel' &&
+    snapshot.map && snapshot.list?.id === 'smash';
+}
+
 /** Translate a BN key in its current input context, without touching text. */
-function scenarioKey(key, event, snapshot, overrides) {
+function scenarioKey(key, event, snapshot, { bindings: overrides, projection, shiftAimView }) {
   const { mode, map, hud, status } = snapshot;
   if (status?.slots?.selected != null) return SLOT_KEYS.has(key) ? pressDomKey(key) : null;
+  const transfer = mode === 'panel' && !map && snapshot.list?.id === 'transfer';
+  if (transfer && event.repeat && !(snapshot.editing ? key === 'Backspace' : TRANSFER_SCROLL.has(key))) {
+    return local('noop');
+  }
   // Holding Enter to finish a recipe filter must not start the first match.
   if (mode === 'crafting' && key === 'Enter' && event.repeat) return local('noop');
   if (snapshot.editing) return pressDomKey(key);
+  if (scenarioSmashPrompt(snapshot) && (event.repeat || key === 'Enter')) return null;
   if (key === '?') return local('toggle_keybindings');
 
   if (mode === 'crafting') {
@@ -1054,15 +1244,39 @@ function scenarioKey(key, event, snapshot, overrides) {
     if (event.repeat && id && overrides?.[id] === key && !id.startsWith('shift_')) return local('noop');
     const binding = bnAction(id, snapshot, overrides);
     if (binding) return binding.kind === 'local' ? local(binding.action) : command(binding.command);
-    return directionKey(key, hud?.pace?.by === 'driving');
+    return directionKey(key, projection, hud?.pace?.by === 'driving');
   }
 
   // A modal's BN QUIT is not the server's Quit command. The server also
   // reserves p and r for saving and restarting outside an editor.
   if (['Escape', 'q', 'Q', ' '].includes(key)) return press('esc');
+  if (transfer) return transferKey(key, snapshot.list);
+  if (mode === 'panel' && !map && snapshot.list?.id === 'armor-layers') {
+    return armorKey(key, event, snapshot.list);
+  }
+  // Dropping next to the player and deploying an item ask for all eight
+  // directions in the item menu. Quantity entry also offers 0 and 5.
+  if ((mode === 'carried' || mode === 'nearby') && !snapshot.scrollable && !snapshot.item_action &&
+      Object.hasOwn(MAP_DIGITS, key) &&
+      snapshot.actions?.length === 8 && snapshot.actions.every(row => /^[1-46-9]$/.test(row.key))) {
+    return directionKey(key, projection);
+  }
+  if (mode === 'nearby' && snapshot.inventory?.pickup) {
+    const nav = {
+      Enter: '.', ArrowUp: 'k', ArrowDown: 'j', ArrowLeft: 'h', ArrowRight: 'l',
+      Tab: event.shiftKey ? '[' : ']', Backspace: '\b', Home: '{', End: '}',
+    };
+    if (key === 'PageUp' || key === 'PageDown') return local(key === 'PageUp' ? 'pickup_up' : 'pickup_down');
+    const keypad = event.code?.startsWith('Numpad') && { 8: 'k', 2: 'j', 4: 'h', 6: 'l' }[key];
+    const step = keypad || (Object.hasOwn(nav, key) ? nav[key] : /^[a-zA-Z0-9:,;/.\x60]$/.test(key) ? key : null);
+    if (event.repeat && !['k', 'j'].includes(step)) return local('noop');
+    return step ? command({ cmd: 'action', id: 'pickup/key/' + step }) : null;
+  }
   if (mode === 'homestead') {
     const offers = shortcut => snapshot.actions?.some(row => row.key === shortcut);
-    if (snapshot.construction?.placing || snapshot.actions?.some(row => /^[1-46-9]$/.test(row.key))) return event.repeat ? null : directionKey(key);
+    if (snapshot.construction?.placing || snapshot.actions?.some(row => /^[1-46-9]$/.test(row.key))) {
+      return event.repeat ? null : directionKey(key, projection);
+    }
     if (offers('*')) {
       if (key === 'Enter') return event.repeat ? null : press('enter');
       if (key === 'Tab') return character(event.shiftKey ? '[' : ']');
@@ -1086,14 +1300,34 @@ function scenarioKey(key, event, snapshot, overrides) {
     if (key === '>') return press('page_down');
     if (event.repeat && (key === 'Enter' || key === '.')) return null;
   }
-  if (mode === 'aim') return targetKey(key, event, snapshot);
-  if (mode === 'open' || mode === 'close' || mode === 'reach') return directionKey(key);
+  // LOOK and TARGET register zoom independently of the main gameplay keymap.
+  // In particular the physical 'a' must still send the aimed-shot command.
+  if (mode === 'aim' || (map && mode === 'panel' && snapshot.list?.id === 'look')) {
+    if (key === 'z') return local('zoom_in');
+    if (key === 'Z') return local('zoom_out');
+  }
+  if (mode === 'aim') return targetKey(key, event, snapshot, projection, shiftAimView);
+  if (mode === 'open' || mode === 'close' || mode === 'reach') return directionKey(key, projection);
   if (mode === 'panel' && map) {
-    if (key === 'Enter' || key === '5' || key === '.' || key === 'e') return character('.');
-    if (key === 'V' && snapshot.list?.id === 'look') return character('v');
-    return directionKey(key);
+    if (key === 'Enter' || key === '5' || key === '.') return character('.');
+    if (snapshot.list?.id === 'look') {
+      if (event.repeat && ['e', 'f', 'V', 'T', 'N'].includes(key)) return local('noop');
+      if (key === 'V') return character('v');
+      if (key === 'N') return local('toggle_minimap');
+      if (snapshot.scene?.window) {
+        if (key === '<' || key === 'PageUp') return character('<');
+        if (key === '>' || key === 'PageDown') return character('>');
+        if (key === 'T' && snapshot.scene.window.look_dz) return local('noop');
+      }
+      if (key === '0' || key === 'f' || key === 'T' || key === 'e') return character(key);
+    }
+    return directionKey(key, projection);
   }
 
+  if (mode === 'panel' && snapshot.list?.id === 'look' && snapshot.list.rows?.some(row => row.shortcut === 't')) {
+    if (key === 'Enter') return press('esc');
+    return snapshot.list.rows.some(row => row.shortcut === key) ? character(key) : null;
+  }
   if (mode === 'panel' && snapshot.list?.id === 'scoreboard') {
     if (key === 'Enter') return press('esc');
     if (key === 'h' || key === '4') key = 'ArrowLeft';
@@ -1102,6 +1336,17 @@ function scenarioKey(key, event, snapshot, overrides) {
   }
   if (mode === 'panel' && ['factions', 'perks', 'listitems', 'scoreboard'].includes(snapshot.list?.id)) {
     const keys = snapshot.list?.actions?.map(a => a.key);
+    if (snapshot.list.id === 'listitems') {
+      // Inspecting an item must never invoke the paid corner peek on e.
+      // Choose the exact row the server displayed, even after a filter.
+      const aliases = { e: '.', E: '.', I: 'c', c: 'c', C: 'c', x: 'm', s: 'o', S: 'o' };
+      if (Object.hasOwn(aliases, key)) {
+        const action = aliases[key];
+        const pick = snapshot.list.actions?.find(item => item.key === action)?.pick;
+        return !event.repeat && pick?.cmd === 'choose' && pick.panel === 'listitems' && pick.action === action
+          ? command(pick) : null;
+      }
+    }
     if (key === 'Tab' || ['[', ']', 'ArrowLeft', 'ArrowRight'].includes(key)) {
       const previous = key === '[' || key === 'ArrowLeft' || (key === 'Tab' && event.shiftKey);
       const tab = previous ? 'b' : 't';
@@ -1146,6 +1391,37 @@ function scenarioKey(key, event, snapshot, overrides) {
   }
   if (mode === 'panel') {
     const id = snapshot.list?.id;
+    if (id === 'item-actions') {
+      if (event.repeat && (key === 'Enter' || key === '.')) return null;
+      // The ITEM_ACTIONS bindings override CRT's w/s navigation. Match by
+      // the physical row in this frame, including a disabled bound action.
+      if (['s', 'w', 'f', 'h'].includes(key)) {
+        const row = snapshot.list.rows?.find(entry => entry.shortcut === key);
+        if (!row || event.repeat) return null;
+        return command({ cmd: 'choose', panel: id, row: row.id, action: row.enabled ? '.' : ' ' });
+      }
+    }
+    if (id === 'examine') {
+      const rows = snapshot.list.rows;
+      if ((key === 'Y' || key === 'N') && rows?.length === 2 &&
+          rows.every(row => ['y', 'n'].includes(row.shortcut))) {
+        key = key.toLowerCase();
+      }
+      // Only a visible, enabled shortcut can run a whole-menu action. A
+      // stale t or an unbound T must never tear down a curtain.
+      const row = rows?.find(entry => entry.shortcut === key);
+      const shortcut = /^[a-z0-9]$/i.test(key);
+      if (!rows || !shortcut || row?.enabled) {
+        const pick = snapshot.list.actions?.find(action => action.key === key)?.pick;
+        if (pick?.cmd === 'choose' && pick.panel === id && pick.action === key) {
+          return event.repeat ? null : command(pick);
+        }
+      }
+      if (row) {
+        return event.repeat ? null : command({ cmd: 'choose', panel: id, row: row.id, action: row.enabled ? '.' : ' ' });
+      }
+      if (shortcut && !'jkws'.includes(key)) return null;
+    }
     if (id === 'zones') {
       const actions = snapshot.list.actions ?? [];
       const manager = actions.some(item => item.key === 'a');
@@ -1159,19 +1435,36 @@ function scenarioKey(key, event, snapshot, overrides) {
         if (row) return command({ cmd: 'choose', panel: id, row: row.id, action: row.enabled ? '.' : ' ' });
       }
     }
-    if (id === 'movement-mode' || id === 'zone-activities') {
+    if (id === 'movement-mode' || id === 'zone-activities' || id === 'wait') {
       // Match case-sensitive BN menu accelerators against the actual rows.
       // Dispatch by id, bypassing CRT's save keys and ignoring disabled jobs.
       const row = snapshot.list.rows?.find(entry => entry.cells?.[0] === key);
+      if (id === 'wait') {
+        if (event.repeat && (row || key === 'Enter' || key === '.')) return null;
+        // No fallthrough to CRT movement keys or old numeric waits when
+        // this page doesn't offer the shortcut (w, W and k in particular).
+        if (!row && /^[0-9a-z]$/i.test(key) && key !== 'j') return null;
+      }
       if (row && Number.isSafeInteger(row.id)) {
         // Select an unavailable job without running it to show why it is disabled.
         if (!row.enabled && id !== 'zone-activities') return null;
         return command({ cmd: 'choose', panel: id, row: row.id, action: row.enabled ? '.' : ' ' });
       }
     }
-    if (id === 'safe_mode' || id === 'pickup-rules') {
-      if (key === 's' || key === 'S') return character('t');
-      if (key === 'r' || key === 'R') return character('x');
+    if (id === 'pickup-rules' && snapshot.list.actions?.some(item => item.key === 'o')) {
+      const action = snapshot.list.actions.find(item => PICKUP_RULE_KEYS[item.key] === key.toLowerCase());
+      if (action) {
+        if (event.repeat) return local('noop');
+        const pick = action.pick;
+        return pick?.cmd === 'choose' && pick.panel === id && pick.action === action.key
+          ? command(pick) : character(action.key);
+      }
+      // Do not let a hidden action (or its transport key) move or delete a rule.
+      if (/^[a-z+-]$/i.test(key) && key !== 'j' && key !== 'k') return null;
+    } else if (id === 'safe_mode' || id === 'pickup-rules') {
+      const offered = action => id === 'safe_mode' || snapshot.list.actions?.some(item => item.key === action);
+      if (key === 's' || key === 'S') return offered('t') ? character('t') : null;
+      if (key === 'r' || key === 'R') return offered('x') ? character('x') : null;
     }
   }
   if (['p', 'P', 'r', 'R'].includes(key)) return null;
@@ -1203,7 +1496,7 @@ function scenarioKey(key, event, snapshot, overrides) {
  *   isComposing?: boolean,
  * }} event
  * @param {{ question?: any, lesson?: any, map?: boolean, mode?: string, editing?: boolean, list?: any, hud?: any, status?: any, overmap_mini?: { kind?: string } | null } | null} snapshot
- * @param {{ keymap?: 'bn' | 'crt', onStairsDown?: boolean, onStairsUp?: boolean, bindings?: Record<string, string> }} [opts={}]
+ * @param {{ keymap?: 'bn' | 'crt', projection?: 'square' | 'isometric', shiftAimView?: boolean, onStairsDown?: boolean, onStairsUp?: boolean, bindings?: Record<string, string> }} [opts={}]
  * @returns {{ kind: 'command', command: Record<string, any> } | { kind: 'local', action: string } | null}
  */
 export function translateDomKey(event, snapshot, opts = {}) {
@@ -1249,12 +1542,15 @@ export function translateDomKey(event, snapshot, opts = {}) {
       snapshot?.map && snapshot.mode === 'move' && !snapshot.list && !snapshot.editing &&
       !snapshot.hud?.finished && snapshot.status?.slots?.selected == null &&
       /^[pm]$/i.test(effectiveKey)) {
-    return scenarioKey('Ctrl+' + effectiveKey.toUpperCase(), event, snapshot, opts.bindings);
+    return scenarioKey('Ctrl+' + effectiveKey.toUpperCase(), event, snapshot, opts);
   }
 
   // Client-only function shortcuts outside modal questions.
   if (!hasModifier) {
     if (effectiveKey === 'F1') {
+      if (scenario && snapshot.mode === 'panel' && snapshot.list?.id === 'armor-layers' && !snapshot.editing) {
+        return armorKey(effectiveKey, event, snapshot.list);
+      }
       return { kind: 'local', action: 'toggle_help' };
     }
     if (effectiveKey === 'F2') {
@@ -1269,7 +1565,13 @@ export function translateDomKey(event, snapshot, opts = {}) {
     if (effectiveKey === 'F6') {
       return { kind: 'local', action: 'cycle_tileset' };
     }
-    if (scenario) return scenarioKey(effectiveKey, event, snapshot, opts.bindings);
+    if (scenario) return scenarioKey(effectiveKey, event, snapshot, opts);
+    if (keymap === 'bn' && snapshot?.map && !snapshot.editing && snapshot.status?.slots?.selected == null &&
+        ((snapshot.mode === 'move' && !snapshot.list) || snapshot.mode === 'aim' ||
+         (snapshot.mode === 'panel' && snapshot.list?.id === 'look'))) {
+      if (effectiveKey === 'z') return local('zoom_in');
+      if (effectiveKey === 'Z') return local('zoom_out');
+    }
     if (
       effectiveKey === 'Home' &&
       !isNumpad &&
@@ -1403,6 +1705,8 @@ export class SoundCursor {
  * @typedef {{
  *   tileset: string,
  *   zoom: number,
+ *   zoom_steps: number,
+ *   auto_select_target: boolean,
  *   fixed_camera: boolean,
  *   language: string | null,
  *   volume: number,
@@ -1422,6 +1726,8 @@ export function defaultPreferences() {
   return {
     tileset: DEFAULT_TILESET,
     zoom: DEFAULT_ZOOM_INDEX,
+    zoom_steps: 1,
+    auto_select_target: true,
     fixed_camera: false,
     language: null,
     volume: 50,
@@ -1462,13 +1768,10 @@ export function sanitizePreferences(raw) {
   }
   const tileset =
     typeof raw.tileset === 'string' && TILESETS.includes(raw.tileset) ? raw.tileset : base.tileset;
-  const zoom =
-    typeof raw.zoom === 'number' &&
-    Number.isInteger(raw.zoom) &&
-    raw.zoom >= 0 &&
-    raw.zoom < ZOOMS.length
-      ? raw.zoom
-      : base.zoom;
+  const zoom_steps = zoomSteps(raw.zoom_steps);
+  const zoom = Number.isInteger(raw.zoom) && raw.zoom >= 0 && raw.zoom <= 4 * zoom_steps
+    ? raw.zoom : DEFAULT_ZOOM_INDEX * zoom_steps;
+  const auto_select_target = raw.auto_select_target !== false;
   const fixed_camera = typeof raw.fixed_camera === 'boolean' ? raw.fixed_camera : base.fixed_camera;
   const language = normalizeLocale(raw.language);
   const volume =
@@ -1479,23 +1782,44 @@ export function sanitizePreferences(raw) {
   const keymap = normalizeKeymapMode(raw.keymap);
   const show_utility_bar =
     typeof raw.show_utility_bar === 'boolean' ? raw.show_utility_bar : base.show_utility_bar;
-  const prefs = { tileset, zoom, fixed_camera, language, volume, sidebar_style, keymap, show_utility_bar };
+  const prefs = { tileset, zoom, zoom_steps, auto_select_target, fixed_camera, language, volume, sidebar_style, keymap, show_utility_bar };
   const bindings = cleanBindings(raw.bindings);
   if (Object.keys(bindings).length) prefs.bindings = bindings;
   return prefs;
 }
 
+// The old client stored an index into a fixed pixel list regardless of
+// tileset. Use the bundled tile widths at migration, including pixelscale.
+function migrateZoom(tileset, index) {
+  const pixels = [20, 24, 32, 40, 48, 56, 64][index];
+  if (!pixels || pixels === 48) return DEFAULT_ZOOM_INDEX; // Implicit default.
+  const normal = tileset === 'ASCIITileset' ? 10
+    : ['HoderTileset', 'ChestHole16Tileset'].includes(tileset) ? 16
+    : ['RetroDaysTileset', 'RetroDays+Tileset', 'BrownLikeBears'].includes(tileset) ? 20 : 32;
+  let nearest = DEFAULT_ZOOM_INDEX;
+  const distance = i => Math.abs(pixels - normal * zoomScale(i));
+  for (let i = 0; i <= 4; i++) {
+    if (distance(i) < distance(nearest)) nearest = i;
+  }
+  return nearest;
+}
+
 /**
  * @param {{ getItem: (k: string) => string | null } | null | undefined} storage
+ * @param {'player' | 'watch'} role
  * @returns {ClientPrefs}
  */
-export function loadPreferences(storage) {
+export function loadPreferences(storage, role = 'player') {
   try {
-    const raw = storage?.getItem(PREFS_STORAGE_KEY);
+    const raw = storage?.getItem(canSendCommand(role) ? PREFS_STORAGE_KEY : WATCH_PREFS_STORAGE_KEY);
     if (!raw) {
       return defaultPreferences();
     }
-    return sanitizePreferences(JSON.parse(raw));
+    const saved = JSON.parse(raw);
+    if (saved && !Object.hasOwn(saved, 'zoom_steps') && Number.isInteger(saved.zoom)) {
+      saved.zoom = migrateZoom(saved.tileset, saved.zoom);
+    }
+    return sanitizePreferences(saved);
   } catch {
     return defaultPreferences();
   }
@@ -1504,10 +1828,12 @@ export function loadPreferences(storage) {
 /**
  * @param {{ setItem: (k: string, v: string) => void } | null | undefined} storage
  * @param {ClientPrefs} prefs
+ * @param {'player' | 'watch'} role
  */
-export function savePreferences(storage, prefs) {
+export function savePreferences(storage, prefs, role = 'player') {
   try {
-    storage?.setItem(PREFS_STORAGE_KEY, JSON.stringify(sanitizePreferences(prefs)));
+    const key = canSendCommand(role) ? PREFS_STORAGE_KEY : WATCH_PREFS_STORAGE_KEY;
+    storage?.setItem(key, JSON.stringify(sanitizePreferences(prefs)));
   } catch {
     // Ignore quota/privacy storage errors.
   }
@@ -1878,11 +2204,30 @@ export function redactApproxClockSpans(line, approxActive) {
 
 // Only the player can move a scenario's free look cursor. Other map
 // prompts and spectators keep their own pointer inspection behavior.
-export function lookCursorFocus(snapshot, role) {
+export function lookCursorFocus(snapshot, role, hovered = null) {
   if (!canSendCommand(role) || !snapshot?.map || snapshot.mode !== 'panel' ||
-      snapshot.list?.id !== 'look' || !snapshot.scene?.window ||
+      snapshot.list?.id !== 'look' || !snapshot.scene?.window || !snapshot.scene.focus ||
       snapshot.question || snapshot.lesson || snapshot.status?.slots?.selected != null) return null;
-  return snapshot.scene.focus ?? null;
+  const scene = snapshot.scene;
+  return hovered && Number.isInteger(hovered.x) && Number.isInteger(hovered.y) &&
+    hovered.x >= 0 && hovered.x < scene.width && hovered.y >= 0 && hovered.y < scene.height
+    ? hovered : scene.focus;
+}
+
+// Pointer motion leaves the camera and the game alone. Include the selected
+// tile in the next LOOK command so no click, extra turn or round trip is needed.
+export function pointedLookCommand(snapshot, role, hovered, command) {
+  const at = lookCursorFocus(snapshot, role, hovered);
+  if (!at || at !== hovered) return command;
+  const { focus, floor, window } = snapshot.scene;
+  if (at.x === focus.x && at.y === focus.y) return command;
+  const directions = { up: '8', right: '6', down: '2', left: '4', enter: '.' };
+  const key = command?.cmd === 'key' ? command.key :
+    command?.cmd === 'press' ? command.key?.char ?? directions[command.key] : null;
+  if (!REPEATABLE_MOVE_CHARS.has(key) && !['.', 'e', 'v', 'T', 'f', '<', '>', ' '].includes(key)) return command;
+  if (!Array.isArray(window.origin) || window.origin.length !== 2 ||
+      !window.origin.every(Number.isSafeInteger) || !Number.isInteger(floor)) return command;
+  return { cmd: 'look_at', origin: [...window.origin, floor], at: [at.x, at.y], key };
 }
 
 // Use scene coordinates throughout. The server already added the window
@@ -1890,7 +2235,7 @@ export function lookCursorFocus(snapshot, role) {
 export function inspectTarget(snapshot, role, hovered) {
   const scene = snapshot?.scene;
   if (!scene) return null;
-  return lookCursorFocus(snapshot, role) ||
+  return lookCursorFocus(snapshot, role, hovered) ||
     (snapshot.map && !snapshot.question && !snapshot.lesson && hovered) ||
     scene.focus || scene.player?.at || null;
 }

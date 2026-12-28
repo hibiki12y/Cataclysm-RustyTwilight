@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { zoomPixels } from '../protocol.js';
 
 import {
   connection,
@@ -241,10 +242,18 @@ test('fallback.png ASCII glyph lookup resolves printable characters', () => {
 
 test('all 9 shipped tilesets parse cleanly including HitButton_iso and ASCIITileset', () => {
   const isoPacks = [];
+  const widths = {
+    HitButton_iso: 32, UltimateCataclysm: 32, [DEFAULT_TILESET]: 32,
+    'RetroDays+Tileset': 20, RetroDaysTileset: 20, BrownLikeBears: 20,
+    ChestHole16Tileset: 16, HoderTileset: 16, ASCIITileset: 10,
+  };
   for (const name of TILESETS) {
     const atlas = loadRealAtlas(name);
     assert.ok(atlas.index.size > 0, name);
     assert.ok(atlas.totalSprites > 0, name);
+    assert.equal(zoomPixels(atlas, 2), widths[name], name);
+    assert.equal(zoomPixels(atlas, 0), Math.trunc(widths[name] / 4), name);
+    assert.equal(zoomPixels(atlas, 4), widths[name] * 4, name);
     if (atlas.projection === 'isometric') {
       isoPacks.push(name);
     }

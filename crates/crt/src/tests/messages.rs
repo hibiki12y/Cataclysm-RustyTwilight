@@ -768,6 +768,36 @@ fn a_walk_to_an_exit_tells_of_every_step() {
     assert!(early > 0);
 }
 
+/// A free inspection separates two pace changes in the log even though
+/// the action recorder can still compress their keys after a reload.
+#[test]
+fn a_free_observation_between_pace_changes_stays_in_the_log() {
+    let mut game = armed(42);
+    game.key('!').unwrap();
+    let now = game.mission.world.elapsed_moves();
+    game.observe_message(note("That is a wooden floor."));
+    assert_eq!(game.commands(), "!");
+    let mut copy = reload(&game);
+    for session in [&mut game, &mut copy] {
+        session.key('!').unwrap();
+        session.key('!').unwrap();
+        assert_eq!(session.mission.world.elapsed_moves(), now);
+        assert_eq!(
+            texts(session, Language::En),
+            [
+                ("Started running.".into(), 1),
+                ("That is a wooden floor.".into(), 1),
+                ("Started running.".into(), 1),
+            ]
+        );
+    }
+    let bad = History {
+        observation: true,
+        ..History::default()
+    };
+    assert!(bad.restore(now).is_err());
+}
+
 /// Change the pace several times in a row. The record keeps one key for three
 /// changes, so the log keeps only the last change of such a row. Eating also
 /// ends with the key `!` and must not be mistaken for a change of pace.

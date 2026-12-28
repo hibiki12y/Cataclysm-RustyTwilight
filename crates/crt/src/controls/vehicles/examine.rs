@@ -1,0 +1,300 @@
+//! Only the parts at the examined mount contribute actions. Keep the vehicle
+//! id and map square across redraws and saves, never an index into nearby cars.
+use super::*;
+use crate::controls::{
+    look::{self, Key, EXAMINE},
+    panels::{action_letter, Page},
+};
+use crt_core::Point;
+
+#[cfg(test)]
+mod tests;
+
+impl PanelMenu {
+    pub(in crate::controls) fn examined_vehicle(&self) -> Option<(u32, Point)> {
+        if self.id != EXAMINE.id {
+            return None;
+        }
+        self.vehicle_page()
+    }
+
+    fn vehicle_page(&self) -> Option<(u32, Point)> {
+        let [Page { key, row: 0 }] = self.pages.as_slice() else {
+            return None;
+        };
+        match Key::read(*key)? {
+            Key::Vehicle(id, at) => Some((id, at)),
+            _ => None,
+        }
+    }
+
+    /// Only E carries a mount into the device panel. A stale mount must
+    /// not silently turn that panel back into the list of all nearby cars.
+    pub(super) fn device_vehicles<'g>(&self, game: &'g Session) -> Vec<&'g Vehicle> {
+        let world = &game.mission.world;
+        if self.id != DEVICE_LIST.id || self.pages.is_empty() {
+            return VehicleMenu::nearby(world);
+        }
+        let Some((id, at)) = self.vehicle_page() else {
+            return Vec::new();
+        };
+        if !game.mission.scenario_world() || world.boarded_vehicle().is_some_and(|v| v.id != id) {
+            return Vec::new();
+        }
+        game.vehicle_examine_target(id, at)
+            .filter(|v| working_at(world, v, at, "CTRL_ELECTRONIC"))
+            .into_iter()
+            .collect()
+    }
+
+    pub(in crate::controls) fn valid_device_scope(&self, game: &Session) -> bool {
+        self.id != DEVICE_LIST.id
+            || self.pages.is_empty()
+            || self.device_vehicles(game).into_iter().any(|v| {
+                devices(&game.mission, v).any(|(device, part)| {
+                    self.row
+                        .map_or(true, |row| row == 0 || row == device_id(v, device, part))
+                })
+            })
+    }
+}
+
+fn working_at(world: &World, v: &Vehicle, at: Point, flag: &str) -> bool {
+    let Ok(data) = world.map().catalog().vehicle_catalog() else {
+        return false;
+    };
+    v.parts.iter().any(|part| {
+        part.hp > 0
+            && v.position(part.offset) == Some(at)
+            && data
+                .parts()
+                .get(&part.part)
+                .is_some_and(|def| def.flags.contains(flag))
+    })
+}
+
+fn fitting_at(game: &Mission, v: &Vehicle, at: Point, device: &Device) -> Option<u64> {
+    (device.mounts)(game, v)
+        .into_iter()
+        .flatten()
+        .find_map(|part| {
+            let p = v.parts.get(part)?;
+            (p.hp > 0 && v.position(p.offset) == Some(at)).then(|| device_id(v, device, Some(part)))
+        })
+}
+
+impl Session<'_> {
+    pub(in crate::controls) fn vehicle_examine_target(
+        &self,
+        id: u32,
+        at: Point,
+    ) -> Option<&Vehicle> {
+        let world = &self.mission.world;
+        let here = world.player();
+        if here.x.abs_diff(at.x) > 1
+            || here.y.abs_diff(at.y) > 1
+            || world.map().at(at).is_none()
+            || !world.can_see(at)
+            || world.vehicle_wall(here, at)
+            || world
+                .boarded_vehicle()
+                .is_some_and(|v| v.speed != 0 && here != at)
+            || world.mutation_powered("SHELL2")
+            || world.is_riding() && !world.ridden_animal().is_some_and(|mount| mount.is_mech())
+        {
+            return None;
+        }
+        world.vehicle_at(at).filter(|v| v.id == id)
+    }
+
+    pub(in crate::controls) fn vehicle_examination(
+        &self,
+        id: u32,
+        at: Point,
+        language: Language,
+    ) -> ListPanel {
+        let tr = |ko, en| language.text(ko, en);
+        let mut list = ListPanel::new(EXAMINE.id, tr("행동을 선택하세요", "Select an action"));
+        let world = &self.mission.world;
+        let Some(v) = self.vehicle_examine_target(id, at) else {
+            return list;
+        };
+        let title = v
+            .identity
+            .as_ref()
+            .and_then(|i| i.name.as_deref())
+            .map(|name| language.lookup_inline(name, None, None).unwrap_or(name))
+            .unwrap_or_else(|| language.vehicle_name(world, v));
+        list.title = format!("{} · {title}", list.title);
+        let details = v
+            .parts
+            .iter()
+            .filter(|p| v.position(p.offset) == Some(at))
+            .map(|p| {
+                let name = language.vehicle_part_name(world, &p.part);
+                if p.hp == 0 {
+                    format!("{name} ({})", tr("고장", "broken"))
+                } else {
+                    name.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let working = |flag: &str| working_at(world, v, at, flag);
+        let mut option = |key: char, label: &str| {
+            list.rows.push(PanelRow {
+                shortcut: Some(key),
+                ..PanelRow::new(key as u64, [label])
+            });
+            if action_letter(key) {
+                list.whole_action(key, label);
+            }
+        };
+        option('e', tr("차량 조사", "Examine vehicle"));
+        let accessible = world
+            .boarded_vehicle()
+            .map_or(true, |aboard| aboard.id == id);
+        if accessible && working("CONTROLS") {
+            if v.speed != 0 && world.boarded_vehicle().is_some() && !world.passenger_only() {
+                option('h', tr("주차 브레이크 당기기", "Pull handbrake"));
+            }
+            option('v', tr("차량 조작", "Control vehicle"));
+        }
+        if accessible && working("CTRL_ELECTRONIC") && devices(&self.mission, v).next().is_some() {
+            option(
+                'E',
+                tr("여러 전자 장치 조작", "Control multiple electronics"),
+            );
+        }
+        let (cargo, ground) = if v.speed == 0 {
+            self.vehicle_pickup_sources(at)
+        } else {
+            (false, false)
+        };
+        if cargo {
+            option('g', tr("물품 가져오기", "Get items"));
+        }
+        if ground && world.gaze().sees_items(at) {
+            option(
+                'i',
+                tr("바닥에 있는 물품 가져오기", "Get items on the ground"),
+            );
+        }
+        if world.vehicle_assembly_enabled()
+            && world.boarded_vehicle().is_none()
+            && !world.vehicle_remote_controlled(id)
+            && (v.converts_to.is_some()
+                || world.map().catalog().vehicle_catalog().is_ok_and(|data| {
+                    v.parts.iter().all(|p| {
+                        data.parts()
+                            .get(&p.part)
+                            .is_some_and(|def| def.flags.contains("FOLDABLE"))
+                    })
+                }))
+        {
+            option('f', tr("차량 접기", "Fold vehicle"));
+        }
+        if accessible && v.speed == 0 {
+            for (key, device, label) in [
+                (
+                    'G',
+                    &fittings::CARRIER,
+                    tr("생물 포획 또는 풀어주기", "Capture or release a creature"),
+                ),
+                (
+                    'R',
+                    &fittings::BIKE_RACK,
+                    tr("차량 싣기 또는 내리기", "Load or unload a vehicle"),
+                ),
+                (
+                    'H',
+                    &fittings::HARNESS,
+                    tr("동물에 마구 채우기", "Harness an animal"),
+                ),
+            ] {
+                if fitting_at(&self.mission, v, at, device).is_some() {
+                    option(key, label);
+                }
+            }
+        }
+        list.rows[0].detail = details;
+        list.action('.', tr("선택", "Select"));
+        list
+    }
+
+    pub(in crate::controls) fn vehicle_examine_choice(
+        &mut self,
+        id: u32,
+        at: Point,
+        row: u64,
+        action: char,
+    ) -> Result<()> {
+        // pick() already checked the live list. Enter names a physical row,
+        // whereas a letter addresses the corresponding whole-list action.
+        let key = if action == '.' {
+            char::try_from(u32::try_from(row)?)?
+        } else {
+            action
+        };
+        let v = self
+            .vehicle_examine_target(id, at)
+            .context("that vehicle is out of reach")?;
+        match key {
+            'e' => {
+                // There was no nearby-vehicle list to return to. Esc goes
+                // straight back to the map, just as it does for a square.
+                self.open_panel(look::PANEL.id)?;
+                self.panel.cursor = None;
+                self.panel.pages.push(Page {
+                    key: Key::Vehicle(id, at).id(),
+                    row: 0,
+                });
+                Ok(())
+            }
+            'g' | 'i' => {
+                self.begin_pickup_list(Some(at))?;
+                if self
+                    .menu
+                    .pickup
+                    .as_ref()
+                    .is_some_and(|p| p.choose_cargo().is_some())
+                {
+                    self.pickup_choice(if key == 'g' { "key/1" } else { "key/2" })?;
+                }
+                Ok(())
+            }
+            'v' | 'h' | 'f' => {
+                let index = VehicleMenu::nearby(&self.mission.world)
+                    .iter()
+                    .position(|v| v.id == id)
+                    .context("no such vehicle nearby")?;
+                self.begin_vehicle()?;
+                self.vehicle.vehicle = index;
+                match key {
+                    'h' => self.vehicle_key('5'),
+                    'f' => self.vehicle_key(VehicleInput::Fold.key()),
+                    _ => Ok(()),
+                }
+            }
+            'E' => {
+                self.open_panel(DEVICE_LIST.id)?;
+                self.panel.pages.push(Page {
+                    key: Key::Vehicle(id, at).id(),
+                    row: 0,
+                });
+                Ok(())
+            }
+            'G' | 'R' | 'H' => {
+                let device = match key {
+                    'G' => &fittings::CARRIER,
+                    'R' => &fittings::BIKE_RACK,
+                    _ => &fittings::HARNESS,
+                };
+                let row =
+                    fitting_at(&self.mission, v, at, device).context("no such fitting here")?;
+                self.begin(DEVICE_LIST.id, row, Deed::Act('.'))
+            }
+            _ => bail!("choose a vehicle action"),
+        }
+    }
+}

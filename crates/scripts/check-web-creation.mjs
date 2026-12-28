@@ -9,7 +9,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SceneReconstructor } from '../crt/web/protocol.js';
 import { waitFor, withBrowsers, withServer } from './web-browser.mjs';
-import { checkBnInput } from './web-bn-input.mjs';
+import { checkBnInput, checkBnTarget } from './web-bn-input.mjs';
+import { checkShelterExamine } from './web-bn-shelter.mjs';
+import { checkBnWait } from './web-bn-wait.mjs';
+import { checkBnPickupRules } from './web-bn-pickup-rules.mjs';
 
 const manual = 'character.json';
 const automatic = 'autosave.json';
@@ -544,15 +547,12 @@ async function checkShelter(page, messages, initial) {
     assert.doesNotMatch(await page.locator('body').innerText(), noPresets);
   };
   for (const [key, mode] of [
-    ['m', 'overmap'], ['M', 'community'], ['C', 'community'], ['g', 'panel'], [',', 'nearby'],
-    ['p', 'powers'], ['[', 'powers'], ['R', 'carried'], ['s', 'homestead'],
+    ['m', 'overmap'], ['M', 'community'], ['C', 'community'],
+    ['p', 'powers'], ['[', 'powers'], ['R', 'carried'], ['s', 'panel'],
   ]) {
     await press(key, mode);
     const modal = page.locator('#screen-modal');
-    if (key === 'g') {
-      assert.equal(messages.at(-1).snapshot.list?.id, 'pickup');
-      await page.locator('#cursor-banner').waitFor();
-    } else if (key === 'M') {
+    if (key === 'M') {
       await modal.filter({ hasText: 'MISSIONS' }).waitFor();
       assert.match(await modal.innerText(), /You have no active missions!/);
       await press('ArrowRight', 'community');
@@ -562,9 +562,234 @@ async function checkShelter(page, messages, initial) {
     } else if (key === 'C') {
       await modal.filter({ hasText: 'SURVIVORS' }).waitFor();
       assert.doesNotMatch(await modal.innerText(), /You have no active missions!/);
+    } else if (key === 's') {
+      const { snapshot } = messages.at(-1);
+      assert.equal(snapshot.list?.id, 'smash');
+      assert(snapshot.map);
+      await page.locator('#cursor-banner').filter({ hasText: 'Smash where?' }).waitFor();
     }
     await press('Escape', 'move');
   }
+  await checkShelterInteractions(page, messages);
+  await checkBnWait(page, messages);
+  await checkBnPickupRules(page, messages);
+}
+
+// The east window at this shelter has closed curtains. The bench and
+// resident give e more than one candidate. The floor initially has no loot.
+async function checkShelterInteractions(page, messages) {
+  const current = () => messages.at(-1).snapshot;
+  const start = current();
+  const { x, y } = start.scene.player.at;
+  const step = async (key, mode, paid = false) => {
+    const before = messages.length;
+    const action = current().action;
+    if (typeof key === 'function') await key();
+    else await page.keyboard.press(key);
+    await waitFor(() => messages.length > before, 'shelter interaction ' + key);
+    assert.notEqual(messages.at(-1).reply, 'refused', String(key));
+    assert.equal(current().mode, mode, String(key));
+    if (paid) assert(current().action > action, String(key));
+    else assert.equal(current().action, action, String(key));
+    assert.deepEqual(current().scene.player.at, { x, y });
+  };
+  const directions = async (key, id) => {
+    await step(key, 'panel');
+    assert.equal(current().list?.id, id);
+    assert(current().map);
+    await page.locator('#cursor-banner').waitFor();
+  };
+  const toggle = async enabled => {
+    await page.keyboard.press('}');
+    const setting = page.locator('#menu-auto-select-target');
+    assert.equal(await setting.getAttribute('aria-pressed'), String(!enabled));
+    await setting.click();
+    assert.equal(await setting.getAttribute('aria-pressed'), String(enabled));
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await page.locator('#menu-modal').waitFor({ state: 'hidden' });
+  };
+  const seen = text => page.locator('#message-log').filter({ hasText: text }).waitFor();
+  await directions('e', 'examine');
+  const targets = current().scene.marks.filter(mark => mark.tone === 'good' && mark.shape === 'fill');
+  assert(targets.length >= 2);
+  assert(targets.some(mark => mark.at.x === x + 1 && mark.at.y === y));
+  assert(!targets.some(mark => mark.at.x === x && mark.at.y === y));
+  await step('5', 'move');
+  await seen('wooden floor');
+  await page.keyboard.press('P');
+  await page.locator('#log-modal').filter({ hasText: 'wooden floor' }).waitFor();
+  await page.keyboard.press('Escape');
+  for (const key of ['g', ',']) {
+    await step(key, 'move');
+    assert.match(current().messages.at(-1).text, /nothing to pick up/i);
+  }
+  await toggle(false);
+  await directions('g', 'pickup');
+  await step('Escape', 'move');
+  await step('o', 'open');
+  await step('Escape', 'move');
+  await toggle(true);
+
+  const curtains = async click => {
+    await directions('e', 'examine');
+    if (click) {
+      const rect = await page.locator('#map-canvas').boundingBox();
+      const width = Number.parseInt(await page.locator('#zoom-value').textContent(), 10);
+      await step(() => page.mouse.click(rect.x + rect.width / 2 + width, rect.y + rect.height / 2), 'panel');
+    } else {
+      await step('ArrowRight', 'panel');
+    }
+    assert.equal(current().list?.id, 'examine');
+    assert(!current().map);
+    await page.locator('#list-modal').filter({ hasText: 'Tear down the curtains' }).waitFor();
+  };
+  await curtains(false);
+  assert(current().list.actions.some(item => item.key === 'p'));
+  const choices = page.locator('#list-modal .examine-dialog .list-row');
+  assert.deepEqual(await choices.locator('.list-cursor').allTextContents(), ['p', 't']);
+  const dialog = await page.locator('#list-modal .examine-dialog').boundingBox();
+  assert(dialog.height < page.viewportSize().height / 2);
+  // Uppercase T has no binding. Filtering to the peek row must also
+  // remove the destructive lowercase t from both the legend and input.
+  const curtainStart = messages.length;
+  await page.keyboard.press('T');
+  await step('/', 'panel');
+  assert.equal(messages.length, curtainStart + 1);
+  const filter = page.locator('#list-modal .edit-input');
+  await filter.fill('peek');
+  await filter.press('Enter');
+  await waitFor(() => !current().editing && current().list?.filter === 'peek', 'curtain filter');
+  assert.deepEqual(current().list.rows.map(row => row.shortcut), ['p']);
+  assert(!current().list.actions.some(action => action.key === 't'));
+  const filtered = messages.length;
+  await page.keyboard.press('t');
+  await step('Escape', 'move');
+  assert.equal(messages.length, filtered + 1);
+  await curtains(false);
+  await step('p', 'panel', true);
+  assert.equal(current().list?.id, 'look');
+  assert.deepEqual(current().scene.focus, { x: x + 1, y });
+  await step('Escape', 'move');
+  await step('o', 'move', true);
+  await curtains(true);
+  assert(!current().list.actions.some(item => item.key === 'p'));
+  assert(await choices.first().isDisabled());
+  await step('Escape', 'move');
+  await step('c', 'move', true);
+  await curtains(false);
+  await step('t', 'move', true);
+
+  // The loose materials and the resident are both in sight. Looking at
+  // either from V must never invoke the two-second corner peek.
+  const clock = current().hud.clock;
+  const selected = () => current().list.rows.find(row => row.selected);
+  await step('V', 'panel');
+  assert.equal(current().list.title, 'Nearby items');
+  assert(current().list.rows.some(row => row.cells.includes('nail')));
+  assert.deepEqual(current().list.nearby.at, { x, y });
+  const originalSize = page.viewportSize();
+  const panel = page.locator('#list-modal[data-nearby=true]');
+  await panel.waitFor();
+  // Keep the last item visible through rotation and after a fresh selection
+  // in landscape, where the command legend takes space from the list.
+  await step('End', 'panel');
+  const last = current().list.rows.at(-1).id;
+  const checkLast = async () => {
+    assert.equal(selected().id, last);
+    const row = panel.locator(`.list-row.selected[data-row-id="${last}"]`);
+    assert(await row.evaluate(async button => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const rect = button.getBoundingClientRect();
+      const bounds = button.parentElement.getBoundingClientRect();
+      return rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1 &&
+        button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+    }), 'selected V row outside the list at ' + page.viewportSize().width);
+  };
+  for (const size of [{ width: 320, height: 568 }, { width: 568, height: 300 }, originalSize]) {
+    await page.setViewportSize(size);
+    const canvas = await page.locator('#map-canvas').boundingBox();
+    const list = await panel.boundingBox();
+    assert(canvas.width >= 120 && canvas.height >= 120, 'visible map at ' + size.width);
+    assert(canvas.x + canvas.width <= list.x + 1 || canvas.y + canvas.height <= list.y + 1);
+    assert(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await checkLast();
+    if (size.width === 568) {
+      await step('Home', 'panel');
+      await step('End', 'panel');
+      await checkLast();
+    }
+  }
+  await step('Home', 'panel');
+  await step('s', 'panel');
+  const material = selected();
+  assert.notEqual(material.cells[0], 'Item');
+  await panel.locator('.nearby-category').filter({ hasText: material.cells[0] }).first().waitFor();
+  for (const key of ['e', 'E', 'I', 'c', 'C']) {
+    await step(key, 'panel');
+    const title = current().list.title;
+    assert(title.includes(material.cells[1]), title);
+    assert.equal(title.startsWith('Compare'), !['e', 'E'].includes(key));
+    await step('Escape', 'panel');
+    assert.equal(selected().id, material.id);
+  }
+  await step('Tab', 'panel');
+  assert.equal(current().list.title, 'Nearby creatures');
+  const resident = selected().id;
+  const gear = selected().detail;
+  assert.match(gear, /Wielding: .*Wearing: /);
+  const preview = current().list.nearby.at;
+  await step('x', 'panel');
+  assert.equal(current().list.id, 'look');
+  assert(current().map);
+  const target = current().scene.focus;
+  assert.deepEqual(target, preview);
+  assert.notDeepEqual(target, { x, y });
+  for (const [key, width] of [['z', '64px'], ['Z', '32px']]) {
+    await page.keyboard.press(key);
+    assert.equal(await page.locator('#zoom-value').textContent(), width);
+  }
+  await step('e', 'panel');
+  assert.equal(selected().shortcut, 'c');
+  assert.equal(selected().detail, gear);
+  await step('Escape', 'panel');
+  assert.deepEqual(current().scene.focus, target);
+  await step('0', 'panel');
+  assert.deepEqual(current().scene.focus, { x, y });
+  await step('Escape', 'panel');
+  assert.equal(current().list.title, 'Nearby creatures');
+  assert.equal(selected().id, resident);
+  await step('Shift+Tab', 'panel');
+  assert.equal(current().list.title, 'Nearby items');
+  await step('Escape', 'move');
+  assert.deepEqual(current().hud.clock, clock);
+
+  // The materials dropped at our feet form a single pickup target. g
+  // chooses that square but still requires a selection and confirmation.
+  await step('g', 'nearby');
+  const sheet = page.locator('#screen-modal .is-pickup');
+  await sheet.waitFor();
+  assert.equal(current().inventory.pickup.marked, 0);
+  assert(current().inventory.total >= 4);
+  await step('ArrowRight', 'nearby');
+  assert(current().inventory.pickup.marked > 0);
+  await step('ArrowLeft', 'nearby');
+  assert.equal(current().inventory.pickup.marked, 0);
+  await step('Escape', 'move');
+  await step(',', 'nearby');
+  await step('/', 'nearby');
+  const search = sheet.locator('input.inventory-search');
+  await search.fill('nail');
+  await search.press('Enter');
+  await waitFor(() => !current().editing && current().inventory?.total === 1, 'filter to nails');
+  await step('2', 'nearby');
+  await step(() => sheet.locator('.inventory-row').click(), 'nearby');
+  assert.equal(current().inventory.pickup.marked, 2);
+  await step('Enter', 'move', true);
+  await step('g', 'nearby');
+  const nails = current().inventory.rows.find(row => /nail/i.test(row.name));
+  assert.equal(nails.selection.units, 2);
+  await step('Escape', 'move');
 }
 
 // The same random draw opens an editable survivor with R, keeps the default
@@ -620,10 +845,16 @@ async function playNow(browser, dir) {
       assert.equal(starts.length, key === 'o' ? 2 : 1);
       assert.deepEqual(starts.at(-1), starts[0]);
       const saved = load(key === 'o' ? auto : save);
+      assert.equal(saved.pickup, 'manual');
       assert.equal(saved.character.scenario, scenario);
       assert.equal(saved.character.name, character.name);
       await quit();
       await stop(false);
+      if (key === 'd') {
+        const restored = load(save);
+        assert.equal(restored.pickup, 'manual');
+        assert.equal(restored.actions.match(/pickup-rules/g)?.length, 11);
+      }
     });
   }
 }
@@ -875,6 +1106,7 @@ async function crossMapBoundary(browser, dir) {
         await page.keyboard.press('l');
       }
       await ready('Lee');
+      if (!saved) await checkShelterExamine(page, messages, waitFor);
       const stream = new SceneReconstructor();
       let scene;
       let consumed = 0;
@@ -914,8 +1146,31 @@ async function crossMapBoundary(browser, dir) {
       const action = messages.at(-1).snapshot.action;
       await key(saved ? ';' : 'x');
       await page.locator('#cursor-banner').waitFor();
-      if (saved) await click();
-      else for (let i = 0; i < dx; ++i) await key('ArrowRight');
+      if (saved) {
+        // Deliver the hover inspection only once the click has cleared
+        // that preview. Its reply precedes the cursor snapshot on the same
+        // socket. Dropping the stale reply must not hide the new description.
+        await page.evaluate(() => {
+          const send = WebSocket.prototype.send;
+          let hover;
+          WebSocket.prototype.send = function (data) {
+            const request = JSON.parse(data);
+            if (request.type === 'inspect') {
+              hover = data;
+              return;
+            }
+            if (request.command?.cmd === 'click') {
+              WebSocket.prototype.send = send;
+              window.boundaryHover = hover && JSON.parse(hover);
+              if (hover) send.call(this, hover);
+            }
+            send.call(this, data);
+          };
+        });
+        await page.mouse.move(box.x + box.width / 2 + dx * zoom, box.y + box.height / 2);
+        await click();
+        assert.deepEqual(await page.evaluate(() => window.boundaryHover), { type: 'inspect', ...scene.focus });
+      } else for (let i = 0; i < dx; ++i) await key('ArrowRight');
       assert.equal(messages.at(-1).snapshot.list.id, 'look');
       assert.deepEqual(position(scene.focus), goal);
       assert(!route());
@@ -1035,8 +1290,34 @@ async function modSettings(browser, dir) {
   });
 }
 
+// Pick an armed profession and a location with multiple visible targets
+// through the normal character editor. No inventory fixtures are needed.
+async function targeting(browser, dir) {
+  const save = join(dir, manual);
+  const args = ['--web', '127.0.0.1:0', '--lang', 'en', '--seed', '42', '--save', save];
+  await withServer(browser, dir, args, async ({ context, origin, stop }) => {
+    const { page, ready, messages, quit } = await visit(context, origin);
+    await opening(page, 'en');
+    await page.keyboard.press('u');
+    await page.locator('[data-id=free] .cg-pick').click();
+    await page.locator('#cg-tab-scenario').click();
+    await page.locator('[data-id=surrounded] .cg-pick').click();
+    await page.selectOption('#cg-location', 'sloc_cemetery');
+    await page.locator('#cg-tab-profession').click();
+    await page.locator('[data-id=marsoc] .cg-pick').click();
+    await page.locator('#cg-tab-overview').click();
+    await page.fill('#cg-name', 'Sky');
+    await page.locator('#cg-next:enabled').click();
+    await ready('Sky');
+    await checkBnTarget(page, messages);
+    await quit();
+    await stop(false);
+    assert.equal(load(save).character.profession, 'marsoc');
+  });
+}
+
 await withBrowsers(async (browser, name) => {
-  for (const test of [lobby, solo, playNow, guestRoll, crossMapBoundary, modSettings]) {
+  for (const test of [lobby, solo, playNow, guestRoll, crossMapBoundary, modSettings, targeting]) {
     const dir = mkdtempSync(join(tmpdir(), 'crt-creation-'));
     try {
       await test(browser, dir);

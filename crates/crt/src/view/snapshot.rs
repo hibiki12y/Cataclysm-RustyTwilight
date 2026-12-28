@@ -71,8 +71,15 @@ pub(crate) struct Snapshot {
     /// The text of 84 columns and 34 rows, without the map.
     pub screen: Screen,
     pub scene: Scene,
+    /// While a player browses another floor, spectators keep the physical map.
+    #[serde(skip)]
+    pub spectator_scene: Option<Box<Scene>>,
     pub hud: Hud,
     pub actions: Vec<ActionItem>,
+    /// BN action IDs for the player's Enter menu. The browser supplies the
+    /// current bindings and localized labels from the corresponding submenu.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub suggested_actions: Vec<&'static str>,
     /// Paging, cursor, filter and confirmation of the open screen.
     pub navigation: Vec<ActionItem>,
     /// The open list as data. The rows of the screen are made from it.
@@ -109,6 +116,10 @@ pub(crate) struct Snapshot {
     /// A private overlay kept out of the shared screen and sidebar.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub map_notes: Option<Box<crate::map_notes::NoteSheet>>,
+    /// Legacy campaigns bake note markers into both maps. Keep an unmarked
+    /// copy for spectators only when a saved campaign actually has notes.
+    #[serde(skip)]
+    pub public_chart: Option<Box<PublicChart>>,
     /// Strictly visible nearby monsters and NPCs, sorted by distance.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub nearby: Vec<NearbyEntity>,
@@ -242,6 +253,17 @@ pub(crate) struct CarryHud {
     pub capacity_mg: u64,
     pub volume_ml: u64,
     pub storage_ml: u64,
+}
+
+impl From<crt_core::Load> for CarryHud {
+    fn from(load: crt_core::Load) -> Self {
+        Self {
+            weight_mg: load.weight_mg,
+            capacity_mg: load.capacity_mg,
+            volume_ml: load.volume_ml,
+            storage_ml: load.storage_ml,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -792,13 +814,7 @@ impl Hud {
         let needs_status = build_needs_status(world, language);
         let env = build_env_info(game, now, exact, language);
         let place = Some(build_place_info(game, view, language));
-        let load = world.load();
-        let carry = Some(CarryHud {
-            weight_mg: load.weight_mg,
-            capacity_mg: load.capacity_mg,
-            volume_ml: load.volume_ml,
-            storage_ml: load.storage_ml,
-        });
+        let carry = Some(world.load().into());
         let vehicle_hud = build_vehicle_hud(world, language);
         let power = (world.bionic_capacity_j() > 0).then(|| Gauge {
             value: u32::try_from(world.bionic_power_j()).unwrap_or(u32::MAX),
@@ -1351,7 +1367,17 @@ fn build_vehicle_hud(world: &crt_core::World<'_>, language: Language) -> Option<
     })
 }
 
-fn build_overmap_mini(game: &Session, language: Language) -> Option<OvermapMini> {
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PublicChart {
+    pub screen: Option<Screen>,
+    pub mini: Option<OvermapMini>,
+}
+
+fn build_overmap_mini(
+    game: &Session,
+    language: Language,
+    notes: &crate::map_notes::MapNotes,
+) -> Option<OvermapMini> {
     let mission = &game.mission;
     let world = &mission.world;
     let player = world.player();
@@ -1568,7 +1594,7 @@ fn build_overmap_mini(game: &Session, language: Language) -> Option<OvermapMini>
             let charted = coord.is_some_and(|c| mission.map_shows(c));
             let is_neighbor = coord.is_some_and(|c| neighbor_coords.contains(&c));
             let mapped = here || is_visited || charted || is_neighbor;
-            let note = coord.and_then(|c| game.map_notes.get(c));
+            let note = coord.and_then(|c| notes.get(c));
             let sighting = coord.and_then(|c| sightings.iter().find(|s| s.region == c));
             let (glyph, tone) = if here {
                 ('@', Tone::Warn)
@@ -1724,8 +1750,41 @@ fn build_nearby(seen: &Seen, view: &View, edges: &[EdgeCreature]) -> Vec<NearbyE
             .then_with(|| a.kind.cmp(b.kind))
             .then_with(|| a.name.cmp(&b.name))
     });
-    list.truncate(MAX_SNAPSHOT_NEARBY);
     list
+}
+
+/// handle_action_menu in src/action.cpp walks its action IDs in reverse.
+/// Stairs already have contextual labels in the regular action list.
+fn suggested_actions(
+    game: &Session,
+    edges: &[crt_core::EdgeSquare<'_>],
+    nearby: &[NearbyEntity],
+) -> Vec<&'static str> {
+    let world = &game.mission.world;
+    let here = world.player();
+    let mut ids = Vec::new();
+    if world.vehicles_enabled() && world.vehicle_at(here).is_some() {
+        ids.push("control_vehicle");
+    }
+    if nearby.iter().any(|actor| actor.attitude == "hostile") && world.wielded_ranged().is_some() {
+        ids.push("fire");
+    }
+    if world.butchery_methods_enabled()
+        && world.corpses().any(|body| body.position == here)
+        && world.has_cutting_tool()
+    {
+        ids.push("butcher");
+    }
+    if !world.mutation_powered("SHELL2") && game.has_adjacent_examine_target(edges) {
+        ids.push("examine");
+    }
+    if !game.door_directions(false).is_empty() {
+        ids.push("close");
+    }
+    if !game.door_directions(true).is_empty() {
+        ids.push("open");
+    }
+    ids
 }
 
 fn build_messages(game: &Session, language: Language) -> Vec<LogEntry> {
@@ -2125,6 +2184,15 @@ impl Snapshot {
         Self::build(game, status, language, false)
     }
 
+    /// Inspect and encode the same set of squares for each viewer.
+    pub(crate) fn web_scene(&self, spectator: bool) -> &Scene {
+        if spectator {
+            self.spectator_scene.as_deref().unwrap_or(&self.scene)
+        } else {
+            &self.scene
+        }
+    }
+
     pub fn for_web(game: &Session, status: Status, language: Language) -> Self {
         Self::build(game, status, language, true)
     }
@@ -2142,14 +2210,11 @@ impl Snapshot {
             seen.world().creatures_on_edges(&edges)
         };
         let prepared = panels::PreparedPanel::with_edges(game, language, web.then_some(&creatures));
-        // Reserve the same border and legend at all zoom levels. Drawing
-        // a wider chart still uses the ordinary terrain visibility checks.
+        // An even frame leaves 20 columns for the legend, one for centering,
+        // and five rows for the headings and controls.
         let size = if web && game.mode == Mode::Overmap && game.mission.scenario_world() {
-            match game.overmap_zoom {
-                1 => (52, 21),
-                -1 => (116, 50),
-                _ => (84, SCREEN_ROWS),
-            }
+            let [cols, rows] = game.web_overmap_grid();
+            (cols + 21, rows + 5)
         } else {
             (84, SCREEN_ROWS)
         };
@@ -2165,8 +2230,35 @@ impl Snapshot {
         let mut scene = Scene::new(&seen);
         scene.marks.extend(prepared.marks);
         scene.focus = scene.focus.or(game.map_cursor().map(|cursor| cursor.at));
+        let actions = language.choices_with(game, prepared.list.as_ref());
+        let mut nearby = build_nearby(&seen, &view, &creatures);
+        let suggested_actions = if web
+            && game.mode == Mode::Move
+            && game.mission.scenario_world()
+            && !game.mission.phase.finished()
+            && game.question.is_none()
+            && status.slots.selected.is_none()
+            && status.route.is_none()
+            && actions
+                .iter()
+                .any(|row| matches!(row.pick, crate::client::Command::Open { .. }))
+        {
+            suggested_actions(game, &edges, &nearby)
+        } else {
+            Vec::new()
+        };
+        nearby.truncate(MAX_SNAPSHOT_NEARBY);
         if web {
+            let highlights = game.edge_targets(&edges);
             scene.extend_for_web(&seen, &mut status, edges);
+            if let Some(window) = scene.window {
+                scene.marks.extend(
+                    highlights
+                        .into_iter()
+                        .filter_map(|at| window.project(at))
+                        .map(panels::target_mark),
+                );
+            }
             if let Some(at) = game
                 .look_cursor()
                 .and_then(|cursor| cursor.edge)
@@ -2180,7 +2272,21 @@ impl Snapshot {
                 scene.focus = Some(at);
             }
         }
-        let actions = language.choices_with(game, prepared.list.as_ref());
+        let spectator_scene = game
+            .panel()
+            .filter(|menu| web && menu.id == crate::controls::look::PANEL.id)
+            .and_then(|menu| menu.cursor.or(menu.return_look))
+            .filter(|cursor| cursor.dz != 0)
+            .and_then(|cursor| scene.look_floor(&seen, cursor.dz))
+            .map(|projected| {
+                let mut active = std::mem::replace(&mut scene, projected);
+                if let Some(focus) = active.focus.take() {
+                    if active.marks.last().is_some_and(|mark| mark.at == focus) {
+                        active.marks.pop();
+                    }
+                }
+                Box::new(active)
+            });
         let scrollable = scrollable_with(game, prepared.has_rows);
         let grabbed = game.mission.world.grabbed().then(|| {
             if game.mission.scenario_world() {
@@ -2203,8 +2309,28 @@ impl Snapshot {
         let aim = build_aim_info(game, &view);
         let guide = build_guide_label(game, language);
         let hud = Hud::new(game, &screen, &view, language);
-        let overmap_mini = build_overmap_mini(game, language);
-        let nearby = build_nearby(&seen, &view, &creatures);
+        let overmap_mini = build_overmap_mini(game, language, &game.map_notes);
+        let public_chart = (!game.map_notes.is_empty()
+            && overmap_mini
+                .as_ref()
+                .is_some_and(|map| map.kind == "campaign"))
+        .then(|| {
+            let notes = crate::map_notes::MapNotes::default();
+            let chart = (game.mode == Mode::Overmap && !game.start_menu_visible()).then(|| {
+                let view = View {
+                    language,
+                    color: true,
+                };
+                screen.with_chart(
+                    game,
+                    view.campaign_map_with_notes(game, size.0, size.1, &notes),
+                )
+            });
+            Box::new(PublicChart {
+                screen: chart,
+                mini: build_overmap_mini(game, language, &notes),
+            })
+        });
         let messages = build_messages(game, language);
         let character_sheet = build_character_sheet(game, &view, language);
         Self {
@@ -2224,9 +2350,11 @@ impl Snapshot {
             }),
             scrollable,
             scene,
+            spectator_scene,
             hud,
             screen,
             actions,
+            suggested_actions,
             navigation: language.navigation(game),
             list: prepared.list,
             flames: view.flame_line(&game.mission, 95),
@@ -2242,6 +2370,7 @@ impl Snapshot {
             guide,
             visuals: game.mission.world.visuals_active(),
             overmap_mini,
+            public_chart,
             map_notes: (web
                 && game.mode == Mode::Overmap
                 && game.mission.scenario_world()
@@ -2250,7 +2379,10 @@ impl Snapshot {
                     .mission
                     .world
                     .in_wave(crt_core::gates::UI_OVERMAP_TRAVEL))
-            .then(|| game.map_notes.sheet(game.overmap_center())),
+            .then(|| {
+                game.map_notes
+                    .sheet(game.overmap_center(), game.overmap_player())
+            }),
             nearby,
             messages,
             character_sheet,

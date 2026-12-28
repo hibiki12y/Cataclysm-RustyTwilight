@@ -21,6 +21,84 @@ use crt_core::{
 };
 use unicode_width::UnicodeWidthStr;
 
+/// Only close examination by a skilled survivor gives exact limb health.
+pub(crate) fn health(hp: u16, max: u16, precise: bool) -> String {
+    if precise {
+        return format!("{hp}/{max}");
+    }
+    let bars = (u32::from(hp) * 5).div_ceil(u32::from(max.max(1))).min(5) as usize;
+    format!("{}{}", "|".repeat(bars), ".".repeat(5 - bars))
+}
+
+/// Visible equipment and attitude for V and the creature tab in LOOK.
+/// A distant observation never lists pocket contents, stock or injuries
+/// that need a medical examination.
+pub(super) fn describe_resident(world: &World, npc: &Npc, lang: Language) -> String {
+    let tr = |ko, en| lang.text(ko, en);
+    let mut lines = Vec::new();
+    if !world.inattentive() {
+        if let Some(parts) = npc.profile().and_then(|p| p.parts.as_ref()) {
+            for (part, state) in parts.iter() {
+                lines.push(format!(
+                    "{} {}",
+                    lang.body_part(part),
+                    health(state.hp, state.max, false)
+                ));
+            }
+        } else {
+            lines.push(format!(
+                "{} {}",
+                tr("체력", "Health"),
+                health(npc.hp, npc.max_hp(), false)
+            ));
+        }
+    }
+    let item_name = |&id| {
+        world
+            .cargo_item(id)
+            .map(|it| lang.item_name_of(world, it.kind))
+    };
+    let none = tr("없음", "Nothing");
+    let weapon = npc
+        .gear
+        .as_ref()
+        .and_then(|g| g.weapon.as_ref())
+        .and_then(item_name);
+    let worn = npc
+        .gear
+        .iter()
+        .flat_map(|g| &g.worn)
+        .filter_map(item_name)
+        .collect::<Vec<_>>()
+        .join(", ");
+    lines.push(format!(
+        "{} {}",
+        tr("손에 든 물품", "Wielding:"),
+        weapon.unwrap_or(none)
+    ));
+    lines.push(format!(
+        "{} {}",
+        tr("착용 장비", "Wearing:"),
+        if worn.is_empty() { none } else { &worn }
+    ));
+    let attitude = if world.inattentive() {
+        tr("사람입니다.", "It is a person.")
+    } else if matches!(world.resident_mood(npc.id), Some(ResidentMood::Fleeing(_))) {
+        tr(
+            "당신에게서 도망치고 있습니다.",
+            "Is trying to flee from you.",
+        )
+    } else if npc.hostile {
+        tr("당신을 죽이려 합니다.", "Is trying to kill you.")
+    } else if world.is_player_ally(npc.id) {
+        tr("당신의 동료입니다.", "Is your friend.")
+    } else {
+        tr("중립적입니다.", "Is neutral.")
+    };
+    lines.push(attitude.to_owned());
+    lines.join(" · ")
+}
+
 impl Language {
     pub(super) fn dave_reply(self, choice: crt_core::community::DaveReply) -> &'static str {
         use crt_core::community::DaveReply::*;

@@ -283,7 +283,8 @@ impl World<'_> {
         let data = self.map().catalog().loot_catalog().ok()?;
         let front = self
             .contents(id)
-            .map_or(self.instance(id)?.kind, |stack| stack.kind);
+            .or_else(|| self.items.cargo.get(&id)?.contents)
+            .map_or(self.stored_item(id)?.kind, |stack| stack.kind);
         let (key, category) = self.loot_category(data, front);
         Some((key, category.map_or(key, |cat| cat.name.as_str())))
     }
