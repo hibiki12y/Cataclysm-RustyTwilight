@@ -29,6 +29,8 @@ use crate::{
 
 #[cfg(test)]
 mod chat;
+#[cfg(test)]
+mod nearby;
 
 /// Upper bound on a connection's append-only id table before resetting with a
 /// full snapshot so `u16` indices can never overflow in marathon sessions.
@@ -392,7 +394,7 @@ pub(super) struct WireSnapshot<'a> {
     question: &'a Option<Prompt>,
     #[serde(skip_serializing_if = "Option::is_none")]
     lesson: &'a Option<tutorial::Card>,
-    status: &'a Status,
+    status: std::borrow::Cow<'a, Status>,
     map: bool,
     editing: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -505,18 +507,31 @@ impl<'a> WireSnapshot<'a> {
             recipes,
             heard,
         } = snapshot;
-        // Both the list editor and the text screen echo a pending speech.
-        // Only the two speech fields have a character limit in the chat
-        // menu. Browsing and filtering its rows remain public.
-        let private_speech = redact_seed
+        // Both list data and the text screen can echo a draft. A V search
+        // or priority also changes which items are shown or highlighted.
+        // The selected creature's a/r buttons disclose personal rules.
+        let private_query = redact_seed
             && list.as_ref().is_some_and(|panel| {
                 panel.id == "chat"
                     && panel
                         .edit
                         .as_ref()
                         .is_some_and(|edit| edit.char_limit.is_some())
+                    || panel.id == crate::safe_mode::PANEL.id
+                    || panel.id == crate::controls::look::LIST_ITEMS.id
+                        && (panel.edit.is_some()
+                            || !panel.filter.is_empty()
+                            || panel.actions.iter().any(|action| {
+                                action.key.is_some_and(|key| {
+                                    matches!(key, 'a' | 'r') && !panel.whole.contains(&key)
+                                })
+                            })
+                            || panel
+                                .nearby
+                                .as_ref()
+                                .is_some_and(|v| v.high_priority || v.low_priority))
             });
-        let private_panel = private_speech || redact_seed && spectator_scene.is_some();
+        let private_panel = private_query || redact_seed && spectator_scene.is_some();
         let (screen, overmap_mini) = match public_chart {
             Some(chart) if redact_seed => (chart.screen.as_ref().unwrap_or(screen), &chart.mini),
             _ => (screen, overmap_mini),
@@ -554,9 +569,16 @@ impl<'a> WireSnapshot<'a> {
             action: *action,
             question,
             lesson,
-            status,
+            status: if redact_seed && status.private_route {
+                std::borrow::Cow::Owned(Status {
+                    route: None,
+                    ..status.clone()
+                })
+            } else {
+                std::borrow::Cow::Borrowed(status)
+            },
             map: private_panel || *map,
-            editing: !private_speech && *editing,
+            editing: !private_panel && *editing,
             item_action: *item_action,
             trade_edit: if redact_seed {
                 None

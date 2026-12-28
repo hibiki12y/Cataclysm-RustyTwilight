@@ -4,6 +4,7 @@ mod examine;
 mod liquid;
 mod smash;
 mod targets;
+mod trap;
 
 #[cfg(test)]
 mod tests;
@@ -55,7 +56,7 @@ const ADJACENT: PanelDef = PanelDef {
 };
 
 pub(crate) const EXAMINE: PanelDef = PanelDef {
-    choose: community::examine::apply,
+    choose: trap::apply,
     // The driver examines the controls on their own tile, even in motion.
     available: |game| {
         (ADJACENT.available)(game)
@@ -123,6 +124,29 @@ impl PanelMenu {
         }
     }
 
+    /// A neighboring window or door is saved by its signed location.
+    /// Recheck the floor, the survivor's side and whether a menu is needed.
+    fn examined_neighbor(&self, game: &Session) -> Option<Direction> {
+        let [page] = self.pages.as_slice() else {
+            return None;
+        };
+        if self.id != EXAMINE.id || page.row != 0 {
+            return None;
+        }
+        let Key::EdgeSquare(at) = Key::read(page.key)? else {
+            return None;
+        };
+        let world = &game.mission.world;
+        let dir = targets::edge_direction(world.player(), at)?;
+        let cell = world.neighbor_interior(dir)?;
+        if world.surface_action(cell) == Some("door_peephole")
+            && world.can_operate_neighbor_door(dir, true)
+        {
+            return None;
+        }
+        Some(dir)
+    }
+
     pub(in crate::controls) fn valid_interaction(&self, game: &Session) -> bool {
         if !self.adjacent_prompt() {
             return true;
@@ -141,12 +165,22 @@ impl PanelMenu {
         if let Some((id, at)) = self.examined_vehicle() {
             return game.vehicle_examine_target(id, at).is_some();
         }
+        if self.edge_vehicle_page().is_some() {
+            return self.valid_edge_vehicle_menu(game);
+        }
+        if trap::examined(game, self).is_some() {
+            return true;
+        }
+        if self.examined_neighbor(game).is_some() {
+            return (work::PANEL.available)(game);
+        }
         self.examined_square().is_some_and(|at| {
             adjacent(world.player(), at)
                 && world.map().at(at).is_some()
                 && (self.id == EXAMINE.id
                     && (liquid::valid_path(game, self, at)
                         || examine::valid_climb(game, self, at)
+                        || examine::valid_fire_fold(game, self, at)
                         || examine::valid_hack_tools(game, self, at))
                     || self.id == JUMP.id
                         && leap(game, at)
@@ -411,9 +445,28 @@ impl Session<'_> {
             if visible {
                 let row = crate::view::console::first_row(index, &terminal);
                 self.open_panel(console::PANEL.id)?;
+                self.panel.pages.push(Page {
+                    key: Key::Square(at).id(),
+                    row: 0,
+                });
                 self.panel.row = Some(row);
                 return Ok(());
             }
+            self.examine_message("그 칸은 보이지 않습니다.", "This square is out of sight.");
+            return Ok(());
+        }
+        // A CONSOLE without a map record is still a screen. Do not fall
+        // through to the ordinary floor description or an automatic pickup.
+        if self
+            .mission
+            .world
+            .map()
+            .at(at)
+            .is_some_and(|cell| examine::flag(cell, "CONSOLE"))
+        {
+            let (ko, en) = crate::view::console::refusal(crt_core::TerminalDenial::Blank);
+            self.decline_interaction(ko, en);
+            return Ok(());
         }
         self.examine_surface(at)
     }
@@ -439,6 +492,15 @@ fn adjacent_list(game: &Session, menu: &PanelMenu, language: Language) -> ListPa
     }
     if let Some((id, at)) = menu.examined_vehicle() {
         return game.vehicle_examination(id, at, language);
+    }
+    if menu.edge_vehicle_page().is_some() {
+        return menu.edge_vehicle_menu(game, language);
+    }
+    if let Some((key, trap)) = trap::examined(game, menu) {
+        return trap::prompt(key, trap, language);
+    }
+    if let Some(dir) = menu.examined_neighbor(game) {
+        return examine::neighbor_prompt(game, dir, language);
     }
     let Some(at) = menu.examined_square() else {
         let (id, title) = match menu.id.as_str() {
@@ -525,7 +587,7 @@ impl Session<'_> {
 }
 
 fn nearby_list(game: &Session, menu: &PanelMenu, language: Language) -> ListPanel {
-    nearby_tabs(look::list(game, menu, language), menu, language)
+    nearby_tabs(game, look::list(game, menu, language), menu, language)
 }
 
 pub(crate) fn nearby_with_edges(
@@ -535,24 +597,24 @@ pub(crate) fn nearby_with_edges(
     edges: look::VisibleEdges,
 ) -> ListPanel {
     nearby_tabs(
+        game,
         look::list_with_edges(game, menu, language, edges),
         menu,
         language,
     )
 }
 
-fn nearby_tabs(mut list: ListPanel, menu: &PanelMenu, language: Language) -> ListPanel {
+fn nearby_tabs(
+    game: &Session,
+    mut list: ListPanel,
+    menu: &PanelMenu,
+    language: Language,
+) -> ListPanel {
     list.id = LIST_ITEMS.id;
     // V is a free browser. Its e opens a description. The dedicated
     // adjacent peek prompt remains available from the map with X.
     list.actions.retain(|item| item.key != Some('e'));
     if menu.pages.is_empty() {
-        if menu.row.is_some_and(|id| {
-            Key::read(id).and_then(Key::nearby_edge).is_some()
-                && list.rows.iter().any(|r| r.id == id && r.enabled)
-        }) {
-            list.action('m', language.text("지도에서 보기", "Show on map"));
-        }
         let tabs = NearbyTab::available(&list);
         if let Some(tab) = menu
             .nearby_tab
@@ -561,13 +623,53 @@ fn nearby_tabs(mut list: ListPanel, menu: &PanelMenu, language: Language) -> Lis
         {
             list.title = tab.title(language).to_owned();
             list.rows.retain(|row| NearbyTab::of(row) == Some(tab));
+            let selected = menu
+                .row
+                .filter(|&id| list.rows.iter().any(|r| r.id == id && r.enabled));
+            if tab == NearbyTab::Creatures {
+                // BN does not enter a second LOOK or targeting from LOOK → V.
+                list.actions.retain(|item| item.key != Some('m'));
+                if let Some(rule) = selected
+                    .filter(|_| menu.edit.is_none())
+                    .and_then(|id| list.rows.iter().find(|row| row.id == id))
+                    .and_then(|row| game.nearby_rule(row))
+                {
+                    list.action(rule.key(), rule.label(language));
+                }
+                if let Some(row) = selected.filter(|_| menu.return_look.is_none()) {
+                    list.action('x', language.text("둘러보기", "Look around"));
+                    if game.nearby_aim_target(row).is_some() {
+                        list.action('f', language.text("조준", "Aim"));
+                    }
+                }
+            } else if selected
+                .and_then(Key::read)
+                .and_then(Key::nearby_edge)
+                .is_some()
+            {
+                list.action('m', language.text("지도에서 보기", "Show on map"));
+            }
             if tab == NearbyTab::Items {
+                super::priority::order_items(game, &mut list.rows);
+                if menu.edit.is_none() {
+                    if list.nearby_locations[0].is_some() {
+                        list.action('<', language.text("이전 위치", "Previous location"));
+                    }
+                    if list.nearby_locations[1].is_some() {
+                        list.action('>', language.text("다음 위치", "Next location"));
+                    }
+                    list.whole_action('+', language.text("높은 우선순위", "High priority"));
+                    list.whole_action('-', language.text("낮은 우선순위", "Low priority"));
+                }
                 let label = if menu.nearby_categories {
                     language.text("거리순 정렬", "Sort by distance")
                 } else {
                     language.text("분류순 정렬", "Sort by category")
                 };
                 list.whole_action('o', label);
+                if menu.edit.is_none() && !menu.filter.is_empty() {
+                    list.whole_action('r', language.text("검색 초기화", "Reset filter"));
+                }
             }
             if tabs.len() > 1 {
                 list.tabs = Some(ListTabs {

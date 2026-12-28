@@ -4,7 +4,7 @@ mod edges;
 mod harvest;
 pub(crate) use edges::VisibleEdges;
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use crt_core::{
     look_verdict, Beside, Condition, Described, EdgeCreature, EdgeSquare, EdgeSubject, FieldKind,
@@ -19,7 +19,7 @@ use super::{
 };
 use crate::{
     controls::{
-        look::{place, Key, PANEL},
+        look::{place, Key, LIST_ITEMS, PANEL},
         MapCursor, PanelMenu, Session,
     },
     mission::Mission,
@@ -37,12 +37,17 @@ type SquareLine = (u8, Vec<String>, String);
 pub(crate) struct NearbyPreview {
     pub at: Option<Point>,
     pub categories: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub high_priority: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub low_priority: bool,
 }
 
 pub(super) fn nearby_preview(
     game: &Session,
     menu: &PanelMenu,
     selected: Option<u64>,
+    item_tab: bool,
 ) -> Option<NearbyPreview> {
     let window = MapWindow::for_mission(&game.mission)?;
     let at = selected
@@ -57,10 +62,9 @@ pub(super) fn nearby_preview(
         });
     Some(NearbyPreview {
         at,
-        categories: menu.nearby_categories
-            && menu
-                .nearby_tab
-                .map_or(true, |t| t == crate::controls::look::NearbyTab::Items),
+        categories: item_tab && menu.nearby_categories,
+        high_priority: item_tab && !game.scenario_controls.nearby_high.is_empty(),
+        low_priority: item_tab && !game.scenario_controls.nearby_low.is_empty(),
     })
 }
 
@@ -169,6 +173,29 @@ fn approx(language: Language, seconds: i64) -> String {
     }
 }
 
+/// Only a visible fire in a container can be evaluated. A neighboring
+/// square carries its own signed age, never a position on the current map.
+pub(crate) fn contained_fire(
+    language: Language,
+    cell: crt_core::Cell<'_>,
+    field: Option<(FieldKind, u8)>,
+    age: Option<i64>,
+    survival: u8,
+) -> Option<String> {
+    let (FieldKind::Fire, level) = field? else {
+        return None;
+    };
+    if level == 0
+        || !(cell.terrain.flags.contains("FIRE_CONTAINER")
+            || cell
+                .furniture
+                .is_some_and(|f| f.flags.contains("FIRE_CONTAINER")))
+    {
+        return None;
+    }
+    Some(fire_text(language, level, age?, survival))
+}
+
 /// BN `get_fire_fuel_string`, for a fire in a `FIRE_CONTAINER`.
 pub(crate) fn fire_text(language: Language, intensity: u8, age: i64, survival: u8) -> String {
     let tr = |ko: &str, en: &str| language.text(ko, en).to_owned();
@@ -248,6 +275,15 @@ struct Group {
     order: usize,
 }
 
+/// One physical representative per visible square. Several items stacked
+/// together count toward the quantity, but share one left/right stop.
+struct ItemPlace {
+    item: ItemInstance,
+    distance: u16,
+    bearing: Option<crt_core::Direction>,
+    count: u32,
+}
+
 struct Look<'w, 'a> {
     view: View,
     mission: &'w Mission<'a>,
@@ -325,6 +361,27 @@ impl<'w, 'a> Look<'w, 'a> {
             }
         }
         groups
+    }
+
+    /// Preserve the survey's nearest-first order, including its tie breaks.
+    /// Both the V row and the Places page must point to the same copies.
+    fn group_places(&self, group: &Group) -> Vec<ItemPlace> {
+        let mut places = Vec::new();
+        let mut indices = BTreeMap::new();
+        for &(item, distance, bearing) in &group.members {
+            let Some(at) = item.position else { continue };
+            let index = *indices.entry(at).or_insert_with(|| {
+                places.push(ItemPlace {
+                    item,
+                    distance,
+                    bearing,
+                    count: 0,
+                });
+                places.len() - 1
+            });
+            places[index].count += self.count(item);
+        }
+        places
     }
 
     fn whereabouts(&self, distance: u16, bearing: Option<crt_core::Direction>) -> String {
@@ -433,8 +490,9 @@ impl<'w, 'a> Look<'w, 'a> {
     }
 
     /// The list of everything in view.
-    fn everything(&self, edges: VisibleEdges, by_category: bool) -> Vec<PanelRow> {
+    fn everything(&self, edges: VisibleEdges, menu: &PanelMenu, list: &mut ListPanel) {
         let world = self.world();
+        let by_category = menu.nearby_categories;
         let mut creatures = Vec::new();
         for s in world.creatures_in_view(&self.gaze) {
             let place = self.whereabouts(s.distance, s.bearing);
@@ -520,42 +578,69 @@ impl<'w, 'a> Look<'w, 'a> {
             }
         }
         for group in self.groups() {
-            let (first, distance, bearing) = group.members[0];
-            let total: u32 = group.members.iter().map(|m| self.count(m.0)).sum();
-            let squares: BTreeSet<_> = group
-                .members
-                .iter()
-                .filter_map(|m| m.0.position.map(|p| (p.x, p.y)))
-                .collect();
+            let places = self.group_places(&group);
+            let first = places[0].item;
+            let total: u32 = places.iter().map(|place| place.count).sum();
+            let page = if menu.id == LIST_ITEMS.id {
+                places
+                    .iter()
+                    .position(|place| menu.row == Some(Key::Item(place.item.id).id()))
+            } else {
+                None
+            };
+            let index = page.unwrap_or_default();
+            let active = &places[index];
             let mut count = if total > 1 {
                 format!("×{total}")
             } else {
                 String::new()
             };
-            if squares.len() > 1 {
-                let n = squares.len();
+            let n = places.len();
+            if n > 1 {
                 count.push_str(self.tr(&format!(" ({n}칸)"), &format!(" ({n} squares)")));
             }
             let (category, label) =
-                self.item_group_label(by_category, || world.inventory_group(first.id));
+                self.item_group_label(by_category, || world.inventory_group_for_kind(first.kind));
             let cells = vec![
                 label.to_owned(),
-                self.name(first) + &self.wear(group.key.2),
+                self.name(active.item) + &self.wear(group.key.2),
                 count,
-                self.whereabouts(distance, bearing),
+                self.whereabouts(active.distance, active.bearing),
             ];
+            let mut row = self.item_row(active.item, cells);
+            if n > 1 && menu.id == LIST_ITEMS.id {
+                // A location change must not hide the group when the user
+                // filtered on the previous bearing, count or an item name.
+                row.terms.push(std::mem::take(&mut row.cells[2]));
+                for (i, place) in places.iter().enumerate() {
+                    let amount = format!("[{}/{n}] ×{}/{total}", i + 1, place.count);
+                    if index == i {
+                        row.cells[2] = amount;
+                    } else {
+                        row.terms.push(amount);
+                    }
+                    row.terms
+                        .push(self.whereabouts(place.distance, place.bearing));
+                    row.terms.push(self.name(place.item));
+                }
+                if page.is_some() {
+                    let id = |p: &ItemPlace| Key::Item(p.item.id).id();
+                    list.nearby_locations = [
+                        index.checked_sub(1).map(|i| id(&places[i])),
+                        places.get(index + 1).map(id),
+                    ];
+                }
+            }
+            // Keep the sort anchored at the nearest location while the
+            // selected physical id and map reticle follow the active one.
             let at = first.position.expect("item in view");
-            things.push((
-                category,
-                self.local_order(at, group.order),
-                self.item_row(first, cells),
-            ));
+            things.push((category, self.local_order(at, group.order), row));
         }
         // Keep the original distance order within each category. Never
         // sort by translated names, as that would change the selected id.
         things.sort_by_key(|&(category, order, _)| (by_category.then_some(category), order));
         rows.extend(things.into_iter().map(|(_, _, row)| row));
-        rows
+        list.rows = rows;
     }
 
     fn body_row(&self, slot: usize, monster: &str, cells: Vec<String>) -> PanelRow {
@@ -574,18 +659,12 @@ impl<'w, 'a> Look<'w, 'a> {
             return Vec::new();
         };
         let mut rows = Vec::new();
-        let mut done = BTreeSet::new();
-        for &(it, distance, bearing) in &group.members {
-            let Some(at) = it.position else { continue };
-            if !done.insert((at.x, at.y)) {
-                continue;
-            }
-            let here = group.members.iter().filter(|m| m.0.position == Some(at));
-            let total: u32 = here.map(|m| self.count(m.0)).sum();
+        for place in self.group_places(&group) {
+            let it = place.item;
             let cells = vec![
                 self.name(it) + &self.wear(group.key.2),
-                format!("×{total}"),
-                self.whereabouts(distance, bearing),
+                format!("×{}", place.count),
+                self.whereabouts(place.distance, place.bearing),
             ];
             rows.push(self.item_row(it, cells));
         }
@@ -677,7 +756,10 @@ impl<'w, 'a> Look<'w, 'a> {
                 .is_some_and(|f| f.flags.contains("FIRE_CONTAINER"));
         fields.retain(|&(kind, _)| kind != FieldKind::Fire || !bare_pit);
         for (kind, level) in fields {
-            lines.push(self.field_line(Some(at), kind, level));
+            let age = (kind == FieldKind::Fire)
+                .then(|| world.signed_field_age_at(at, kind))
+                .flatten();
+            lines.push(self.field_line(cell, kind, level, age));
         }
         if let Some(trap) = self.gaze.known_trap(at) {
             lines.push(self.trap_line(trap));
@@ -728,8 +810,13 @@ impl<'w, 'a> Look<'w, 'a> {
         )
     }
 
-    /// Only a local field has an inspectable fire container and fuel age.
-    fn field_line(&self, local: Option<Point>, kind: FieldKind, level: u8) -> SquareLine {
+    fn field_line(
+        &self,
+        cell: crt_core::Cell<'_>,
+        kind: FieldKind,
+        level: u8,
+        age: Option<i64>,
+    ) -> SquareLine {
         let world = self.world();
         let catalog = world.map().catalog();
         let tr = |ko: &str, en: &str| self.view.language.text(ko, en).to_owned();
@@ -744,20 +831,14 @@ impl<'w, 'a> Look<'w, 'a> {
             let korean = format!("{} {level}단계", Language::Ko.field_name(kind));
             tr(&korean, &format!("{kind:?} {level}"))
         };
-        let container = local.filter(|&at| {
-            kind == FieldKind::Fire
-                && world.map().at(at).is_some_and(|c| {
-                    c.terrain.flags.contains("FIRE_CONTAINER")
-                        || c.furniture
-                            .is_some_and(|f| f.flags.contains("FIRE_CONTAINER"))
-                })
-        });
-        let detail = if let Some(at) = container {
-            let age = world.signed_field_age_at(at, kind).unwrap_or(0);
-            fire_text(self.view.language, level, age, world.skill("survival"))
-        } else {
-            name.clone()
-        };
+        let detail = contained_fire(
+            self.view.language,
+            cell,
+            Some((kind, level)),
+            age,
+            world.skill("survival"),
+        )
+        .unwrap_or_else(|| name.clone());
         let place = FieldKind::ALL.iter().position(|&k| k == kind).unwrap_or(0);
         let line = u8::try_from(16 + place).unwrap_or(u8::MAX);
         (line, vec![tr("지대", "Field"), name], detail)
@@ -803,7 +884,7 @@ impl<'w, 'a> Look<'w, 'a> {
         };
         let mut lines = self.surface(cell, cost);
         if let Some((kind, level)) = objects.field {
-            lines.push(self.field_line(None, kind, level));
+            lines.push(self.field_line(cell, kind, level, objects.fire_age));
         }
         if let Some(trap) = objects.trap {
             lines.push(self.trap_line(trap));
@@ -1568,7 +1649,7 @@ pub(crate) fn list_with_edges(
     if pages.len() != menu.pages.len() {
         return gone(language);
     }
-    let corner = if world.peeked().is_some() {
+    let corner = if world.peeked().is_some() || world.peeked_edge().is_some() {
         tr(" (엿보는 칸에서)", " (from the corner)")
     } else {
         ""
@@ -1586,7 +1667,7 @@ pub(crate) fn list_with_edges(
                     .push_str(&format!(" · Z {:+}", world.elevation() + cursor.dz));
                 return list;
             }
-            list.rows = look.everything(edges, menu.nearby_categories);
+            look.everything(edges, menu, &mut list);
             list.empty = list.rows.is_empty().then(|| {
                 tr(
                     "보이는 물품, 생물, 차량이 없습니다.",
@@ -1731,6 +1812,7 @@ fn offer(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
 
     /// Inspect the same edge through both languages. Fading to a memory
     /// must discard the visible objects and their descriptions, and none
@@ -1798,6 +1880,47 @@ mod tests {
             assert!(page.rows.iter().all(|r| !r.enabled));
         }
         assert_eq!(ids[0], ids[1]);
+    }
+
+    /// The edge inspector must preserve negative fire age for a visible
+    /// brazier, and never infer a fuel estimate for an open ground fire.
+    #[test]
+    fn edge_fireplace_details_use_only_the_observed_fuel() {
+        let game = crate::client::tests::shelter();
+        let mission = &game.mission;
+        let world = &mission.world;
+        let data = world.map().catalog();
+        let at = [-1, 1];
+        let mut objects = crt_core::EdgeObjects::default();
+        objects.field = Some((FieldKind::Fire, 1));
+        objects.fire_age = Some(-7200);
+        let square = |furniture| EdgeSquare::Shown {
+            at,
+            cell: crt_core::Cell {
+                terrain: data.terrain("t_dirt").unwrap(),
+                furniture,
+            },
+            objects,
+        };
+        for language in [Language::En, Language::Ko] {
+            let look = Look {
+                view: View {
+                    language,
+                    color: false,
+                },
+                mission,
+                gaze: world.gaze(),
+            };
+            let expected = fire_text(language, 1, -7200, world.skill("survival"));
+            let visible = look.edge_square_rows(Some(square(data.furniture("f_brazier"))));
+            assert!(visible
+                .iter()
+                .any(|row| row.detail == expected && !row.enabled));
+            for other in [square(None), EdgeSquare::Memory { at, glyph: '#' }] {
+                let rows = look.edge_square_rows(Some(other));
+                assert!(rows.iter().all(|row| row.detail != expected));
+            }
+        }
     }
 
     /// BN's fire sentence at the limits that BN uses: a skilled survivor

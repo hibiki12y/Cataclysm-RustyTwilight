@@ -12,7 +12,7 @@ use crate::view::names::label;
 mod pickup;
 pub(crate) use pickup::PAGE as PICKUP_PAGE;
 mod selector;
-pub(super) use selector::matches_filter;
+pub(super) use selector::{matches_filter, matches_visible_type};
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -429,6 +429,7 @@ impl Session<'_> {
 
     /// A switch between LOOK and its nearby list keeps the same viewpoint.
     pub(super) fn reset_controls(&mut self) {
+        self.map_travel.clear();
         self.overmap_search = None;
         self.public_overmap_center = None;
         self.stair_push = None;

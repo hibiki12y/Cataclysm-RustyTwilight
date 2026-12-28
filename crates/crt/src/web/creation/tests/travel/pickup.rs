@@ -114,6 +114,7 @@ fn scenario_pickup_keeps_the_original_floor_and_charges_across_a_boundary() {
             .unwrap()
             .clone()
     };
+    let walked = game.commands().len();
     let mut selected = None;
     for input in ["pickup_all", "pickup_manual", "secondary", "examine_manual"] {
         if input != "secondary" {
@@ -159,6 +160,12 @@ fn scenario_pickup_keeps_the_original_floor_and_charges_across_a_boundary() {
             desk.press(Input::Esc, &mut game);
         }
     }
+    // Right-click and e describe the ground before offering the nails.
+    // These two free observations share a log entry and record no action.
+    assert_eq!(game.commands().len(), walked);
+    let (_, ground) = game.visible_messages().next().unwrap();
+    assert!(ground.message.text(Language::En).starts_with("That is a "));
+    assert_eq!(ground.count, 2);
     desk.done(action("pickup/key/2"), &mut game);
     let click = serde_json::from_value(selected.unwrap()["pick"].clone()).unwrap();
     desk.done(click, &mut game);
@@ -170,7 +177,17 @@ fn scenario_pickup_keeps_the_original_floor_and_charges_across_a_boundary() {
     assert!(copy.mission.world.elapsed_moves() > before);
     assert!(copy.commands().contains("edge_pickup"));
     let (mut replay, ..) = supplies();
-    replay.replay(copy.commands()).unwrap();
+    let (walk, pickup) = copy.commands().split_at(walked);
+    replay.replay(walk).unwrap();
+    // Recreate both unrecorded observations by key. The quantity and
+    // physical item must still come entirely from the recorded transfer.
+    for _ in 0..2 {
+        replay.scenario_action("examine_manual").unwrap();
+        replay.key('4').unwrap();
+        assert_eq!(replay.mode, Mode::Nearby);
+        replay.cancel();
+    }
+    replay.replay(pickup).unwrap();
     assert_same(&copy, &replay, "replay pickup on a neighboring map");
     let mut back = reload(&copy);
     back.key('4').unwrap();

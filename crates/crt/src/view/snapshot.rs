@@ -2468,6 +2468,7 @@ impl Snapshot {
                         grid,
                         game.overmap_waypoint,
                     )
+                    .with_travel(&game.map_travel)
                     .with_mark_cells(grid, |at| {
                         atlas.tile_at(language, at, 0, 0).map(|tile| tile.target)
                     })

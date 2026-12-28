@@ -2,7 +2,7 @@
 //! id and map square across redraws and saves, never an index into nearby cars.
 use super::*;
 use crate::controls::{
-    look::{self, Key, EXAMINE},
+    look::{Key, EXAMINE},
     panels::{action_letter, Page},
 };
 use crt_core::Point;
@@ -18,7 +18,7 @@ impl PanelMenu {
         self.vehicle_page()
     }
 
-    fn vehicle_page(&self) -> Option<(u32, Point)> {
+    pub(super) fn vehicle_page(&self) -> Option<(u32, Point)> {
         let [Page { key, row: 0 }] = self.pages.as_slice() else {
             return None;
         };
@@ -28,10 +28,22 @@ impl PanelMenu {
         }
     }
 
-    /// Only E carries a mount into the device panel. A stale mount must
+    /// A mend screen can only come from a plan anchored at a vehicle.
+    pub(in crate::controls) fn valid_mending(&self) -> bool {
+        !self.vehicle_mending
+            || self.id == DEVICE_LIST.id
+                && self.vehicle_page().is_some()
+                && self.cursor.is_none()
+                && self.edit.as_ref().map_or(true, |edit| edit.is_filter())
+    }
+
+    /// E and the plan's m carry a mount into the device panel. A stale mount must
     /// not silently turn that panel back into the list of all nearby cars.
     pub(super) fn device_vehicles<'g>(&self, game: &'g Session) -> Vec<&'g Vehicle> {
         let world = &game.mission.world;
+        if !self.valid_mending() {
+            return Vec::new();
+        }
         if self.id != DEVICE_LIST.id || self.pages.is_empty() {
             return VehicleMenu::nearby(world);
         }
@@ -42,16 +54,25 @@ impl PanelMenu {
             return Vec::new();
         }
         game.vehicle_examine_target(id, at)
-            .filter(|v| working_at(world, v, at, "CTRL_ELECTRONIC"))
+            .filter(|v| {
+                if self.vehicle_mending {
+                    v.speed == 0
+                } else {
+                    working_at(world, v, at, "CTRL_ELECTRONIC")
+                }
+            })
             .into_iter()
             .collect()
     }
 
     pub(in crate::controls) fn valid_device_scope(&self, game: &Session) -> bool {
+        if !self.valid_mending() {
+            return false;
+        }
         self.id != DEVICE_LIST.id
             || self.pages.is_empty()
             || self.device_vehicles(game).into_iter().any(|v| {
-                devices(&game.mission, v).any(|(device, part)| {
+                device_rows(&game.mission, v, self.vehicle_mending).any(|(device, part)| {
                     self.row
                         .map_or(true, |row| row == 0 || row == device_id(v, device, part))
                 })
@@ -119,27 +140,9 @@ impl Session<'_> {
         let Some(v) = self.vehicle_examine_target(id, at) else {
             return list;
         };
-        let title = v
-            .identity
-            .as_ref()
-            .and_then(|i| i.name.as_deref())
-            .map(|name| language.lookup_inline(name, None, None).unwrap_or(name))
-            .unwrap_or_else(|| language.vehicle_name(world, v));
+        let title = language.scenario_vehicle_name(world, v);
         list.title = format!("{} · {title}", list.title);
-        let details = v
-            .parts
-            .iter()
-            .filter(|p| v.position(p.offset) == Some(at))
-            .map(|p| {
-                let name = language.vehicle_part_name(world, &p.part);
-                if p.hp == 0 {
-                    format!("{name} ({})", tr("고장", "broken"))
-                } else {
-                    name.to_owned()
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
+        let details = self.examined_mount_parts(v, at, language);
         let working = |flag: &str| working_at(world, v, at, flag);
         let mut option = |key: char, label: &str| {
             list.rows.push(PanelRow {
@@ -167,7 +170,7 @@ impl Session<'_> {
             );
         }
         let (cargo, ground) = if v.speed == 0 {
-            self.vehicle_pickup_sources(at)
+            Self::vehicle_pickup_sources(world, at)
         } else {
             (false, false)
         };
@@ -222,6 +225,27 @@ impl Session<'_> {
         list
     }
 
+    pub(in crate::controls) fn examined_mount_parts(
+        &self,
+        v: &Vehicle,
+        at: Point,
+        language: Language,
+    ) -> String {
+        v.parts
+            .iter()
+            .filter(|p| v.position(p.offset) == Some(at))
+            .map(|p| {
+                let name = language.vehicle_part_name(&self.mission.world, &p.part);
+                if p.hp == 0 {
+                    format!("{name} ({})", language.text("고장", "broken"))
+                } else {
+                    name.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
     pub(in crate::controls) fn vehicle_examine_choice(
         &mut self,
         id: u32,
@@ -240,29 +264,8 @@ impl Session<'_> {
             .vehicle_examine_target(id, at)
             .context("that vehicle is out of reach")?;
         match key {
-            'e' => {
-                // There was no nearby-vehicle list to return to. Esc goes
-                // straight back to the map, just as it does for a square.
-                self.open_panel(look::PANEL.id)?;
-                self.panel.cursor = None;
-                self.panel.pages.push(Page {
-                    key: Key::Vehicle(id, at).id(),
-                    row: 0,
-                });
-                Ok(())
-            }
-            'g' | 'i' => {
-                self.begin_pickup_list(Some(at))?;
-                if self
-                    .menu
-                    .pickup
-                    .as_ref()
-                    .is_some_and(|p| p.choose_cargo().is_some())
-                {
-                    self.pickup_choice(if key == 'g' { "key/1" } else { "key/2" })?;
-                }
-                Ok(())
-            }
+            'e' => self.inspect_vehicle(),
+            'g' | 'i' => self.begin_vehicle_pickup(Some(at), None, key == 'g'),
             'v' | 'h' | 'f' => {
                 let index = VehicleMenu::nearby(&self.mission.world)
                     .iter()

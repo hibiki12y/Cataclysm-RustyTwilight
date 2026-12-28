@@ -139,3 +139,139 @@ fn examine_shelter_computer_explains_why_the_screen_cannot_be_read() {
         assert_eq!(game.commands(), commands);
     }
 }
+
+/// A shelter console with a second blank screen beside it must retain
+/// only the examined screen across a saved filter, F3 and delayed commands.
+#[test]
+fn examine_shelter_computer_limits_commands_and_search_to_its_square() {
+    use crate::client::Refused;
+    use crate::controls::panels::SELECT;
+
+    let (data, maps) = checkout();
+    let (mut game, at, dir) = at_computer(data, maps, vec![]);
+    let world = &mut game.mission.world;
+    let here = world.player();
+    let zone = world.active_zone().to_owned();
+    let (other_index, other) = Direction::ALL
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, d)| Some((index, here.neighbor(d)?)))
+        .find(|&(_, p)| {
+            p != at
+                && world.map().standing_cost(p).is_some()
+                && world.can_see(p)
+                && world.terminal(p).is_none()
+                && world.npc_at(p).is_none()
+                && world.vehicle_at(p).is_none()
+        })
+        .expect("open square beside the shelter computer");
+    world.place_test_terrain(&zone, other, "t_console").unwrap();
+    assert_eq!(
+        world.terminal(other).unwrap().denial,
+        Some(TerminalDenial::Blank)
+    );
+    let other_header = terminal::row(other_index, terminal::HEADER);
+    let panel = terminal::PANEL.id;
+    game.open_panel(panel).unwrap();
+    let all = current(&game, Language::En).unwrap();
+    assert!(all.rows.iter().any(|row| row.id == other_header));
+    game.key('\u{1b}').unwrap();
+
+    let before = game.mission.world.elapsed_moves();
+    let commands = game.commands().to_owned();
+    examine(&mut game, step_key(dir));
+    let list = current(&game, Language::En).unwrap();
+    assert!(list.rows.iter().all(|row| row.id != other_header));
+    assert_eq!(game.panel.examined_terminal(), Some(at));
+    assert!(game.pick(panel, other_header, SELECT).is_err());
+    let mut altered = game.panel.clone();
+    altered.row = Some(other_header);
+    assert!(game.restore_panel(altered).is_err());
+    let mut altered = game.panel.clone();
+    altered.pages[0].key = Key::Square(other).id();
+    assert!(game.restore_panel(altered).is_err());
+
+    let emergency = list.rows.iter().find(|r| r.selected).unwrap().id;
+    let contact = list
+        .rows
+        .iter()
+        .find(|r| r.cells[0] == "Contact Us")
+        .unwrap()
+        .id;
+    let mut table = Table::new(&game);
+    let run = Command::Choose {
+        panel: panel.into(),
+        row: emergency,
+        action: '.',
+    };
+    table.done(Command::Slot { index: Some(0) }, &mut game);
+    assert!(matches!(table.send(run.clone(), &mut game), Reply::Ignored));
+    table.press(Input::Esc, &mut game);
+    game.pick(panel, contact, SELECT).unwrap();
+    assert!(game.pick(panel, emergency, '.').is_err());
+    game.pick(panel, emergency, SELECT).unwrap();
+    game.key('/').unwrap();
+    game.type_text("Emergency").unwrap();
+    let editor = current(&game, Language::En).unwrap().edit.unwrap();
+    assert!(editor
+        .editor
+        .starts_with(&format!("terminal:{emergency}:/:")));
+    let mut altered = game.panel.clone();
+    altered.edit.as_mut().unwrap().field = "note".into();
+    assert!(game.restore_panel(altered).is_err());
+    let mut copy = reload(&game);
+    assert_eq!(
+        current(&copy, Language::En).unwrap().edit,
+        Some(editor.clone())
+    );
+    let korean = current(&copy, Language::Ko).unwrap().edit.unwrap();
+    assert_eq!(korean.label, "검색");
+    assert_eq!(korean.editor, editor.editor);
+    assert_eq!(korean.text, editor.text);
+    let mut table = Table::new(&copy);
+    table.press(Input::Enter, &mut copy);
+    assert!(copy.pick(panel, contact, '.').is_err());
+    table.press(Input::Esc, &mut copy);
+    assert_eq!(copy.mode, Mode::Move);
+    assert!(matches!(table.send(run, &mut copy), Reply::Ignored));
+
+    // A direct menu can select exactly the same row with the same query.
+    // A delayed HTML form from e must not overwrite that separate filter.
+    copy.open_panel(panel).unwrap();
+    copy.pick(panel, emergency, SELECT).unwrap();
+    copy.key('/').unwrap();
+    copy.type_text("Emergency").unwrap();
+    table.refused(
+        Command::SubmitEdit {
+            editor: editor.editor,
+            previous: editor.text,
+            text: "Contact".into(),
+        },
+        &mut copy,
+        Refused::Text,
+    );
+    assert_eq!(copy.panel.filter, "Emergency");
+    assert_eq!(copy.mission.world.elapsed_moves(), before);
+    assert_eq!(copy.commands(), commands);
+}
+
+/// A screen without an accessible terminal record still has BN's blank
+/// screen refusal. In particular, examining the tile must not start pickup.
+#[test]
+fn examine_blank_console_underfoot_stays_out_of_pickup() {
+    let mut game = shelter();
+    let world = &mut game.mission.world;
+    let here = world.player();
+    let zone = world.active_zone().to_owned();
+    world.place_test_terrain(&zone, here, "t_console").unwrap();
+    assert!(world.terminal(here).is_none());
+    let before = world.elapsed_moves();
+    examine(&mut game, '5');
+    assert_eq!(game.mode, Mode::Move);
+    for lang in [Language::En, Language::Ko] {
+        let (ko, en) = crate::view::console::refusal(TerminalDenial::Blank);
+        assert_eq!(message(&game, lang), lang.text(ko, en));
+    }
+    assert!(game.commands().is_empty());
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+}

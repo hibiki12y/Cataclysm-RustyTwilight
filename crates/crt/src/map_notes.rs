@@ -50,6 +50,13 @@ pub(crate) enum NoteAction {
     ToggleExplored {},
     TogglePath {},
     ToggleWaypoint {},
+    Travel {
+        serial: u32,
+    },
+    TravelAnswer {
+        serial: u32,
+        yes: bool,
+    },
     Set {
         previous: Option<String>,
         text: String,
@@ -70,6 +77,10 @@ pub(crate) enum NoteAction {
 }
 
 impl NoteAction {
+    pub(crate) fn is_travel(&self) -> bool {
+        matches!(self, Self::Travel { .. } | Self::TravelAnswer { .. })
+    }
+
     pub(crate) fn is_search(&self) -> bool {
         matches!(
             self,
@@ -82,12 +93,49 @@ impl NoteAction {
     }
 }
 
+/// The owner's temporary W preview. A confirmation names this precise
+/// preview, so a delayed answer cannot start a different journey.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub(crate) struct MapTravel {
+    pub path: Vec<[i32; 3]>,
+    pub confirm: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub overburdened: bool,
+    pub serial: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<TravelError>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum TravelError {
+    Unreachable,
+    Blocked,
+}
+
+impl MapTravel {
+    pub(crate) fn dismiss(&mut self) {
+        self.confirm = false;
+        self.overburdened = false;
+        self.serial = self.serial.wrapping_add(1);
+    }
+
+    pub(crate) fn clear(&mut self) {
+        if !self.path.is_empty() || self.confirm || self.error.is_some() {
+            self.dismiss();
+            self.path.clear();
+            self.error = None;
+        }
+    }
+}
+
 /// Private web data for the notes manager. Only the note at the cursor needs
 /// its entire text. Keep the other titles short even at the 512-note limit.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct NoteSheet {
     center: [i32; 3],
     player: [i32; 3],
+    travel: MapTravel,
     #[serde(skip_serializing_if = "Option::is_none")]
     search: Option<search::SearchStatus>,
     dangerous: bool,
@@ -127,6 +175,11 @@ struct NoteEntry {
 }
 
 impl NoteSheet {
+    pub(crate) fn with_travel(mut self: Box<Self>, travel: &MapTravel) -> Box<Self> {
+        self.travel = travel.clone();
+        self
+    }
+
     /// A missing tile means fog. A known tile can be a mission target.
     pub(crate) fn with_mark_cells(
         mut self: Box<Self>,
@@ -136,6 +189,12 @@ impl NoteSheet {
         let [x, y, z] = self.center;
         let mut marked = self.explored.clone();
         marked.extend_from_slice(&self.path);
+        // BN draws an up/down arrow on other floors, but only where the
+        // survivor knows the terrain on the floor currently in view.
+        marked.extend(self.travel.path.iter().filter_map(|&[px, py, _]| {
+            (px.abs_diff(x) <= u32::from(width / 2) && py.abs_diff(y) <= u32::from(height / 2))
+                .then_some([px, py, z])
+        }));
         marked.extend(
             self.entries
                 .iter()
@@ -352,6 +411,12 @@ impl MapNotes {
         toggle_mark(&mut self.path, at);
     }
 
+    pub(crate) fn is_path(&self, at: [i32; 3]) -> bool {
+        self.path
+            .binary_search_by_key(&mark_key(&at), mark_key)
+            .is_ok()
+    }
+
     pub(crate) fn has_explored_in(&self, center: [i32; 3], size: [u16; 2]) -> bool {
         visible_marks(&self.explored, center, size).next().is_some()
     }
@@ -435,6 +500,7 @@ impl MapNotes {
         Box::new(NoteSheet {
             center,
             player,
+            travel: MapTravel::default(),
             search: None,
             dangerous: self.is_dangerous(center),
             limit: TEXT_LIMIT,
@@ -556,6 +622,29 @@ impl MapNotes {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// A route drawn upstairs must not reveal a patch of fog downstairs.
+    /// Query only projected cells in the viewport and keep the original path.
+    #[test]
+    fn travel_arrows_use_the_displayed_floors_visibility() {
+        let travel = MapTravel {
+            path: vec![[1, 0, 1], [2, 0, 1], [3, 0, 1]],
+            ..Default::default()
+        };
+        let grid = [5, 5];
+        let sheet = MapNotes::default()
+            .sheet([0, 0, -1], [0, 0, 1], grid, None)
+            .with_travel(&travel)
+            .with_mark_cells(grid, |[x, y, z]| {
+                assert_eq!([y, z], [0, -1]);
+                (x == 2).then_some(false)
+            });
+        assert_eq!(sheet.travel, travel);
+        assert_eq!(sheet.mark_cells.len(), 2);
+        assert!(!sheet.mark_cells[0].known);
+        assert!(sheet.mark_cells[1].known);
+        assert_eq!(sheet.mark_cells[1].at, [2, 0, -1]);
+    }
 
     /// Read the same color codes in either prefix order, preserving the UTF-8
     /// body and treating a label or a full-width character as ordinary text.

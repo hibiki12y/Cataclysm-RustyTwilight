@@ -1,3 +1,5 @@
+mod priority;
+
 use super::Key;
 use crate::{
     checkpoint,
@@ -249,6 +251,159 @@ fn nearby_tabs_and_compare_are_free() {
     assert_eq!(copy.mode, Mode::Move);
     assert_eq!(copy.mission.world.elapsed_moves(), before);
     assert!(copy.commands().is_empty());
+}
+
+/// V compares an M70 with a rock on the same square. Each page has a
+/// different search. Save on the result, then visit LOOK from Places to
+/// check both return paths restore the exact filtered rows and actions.
+#[test]
+fn nearby_filters_survive_comparison_and_look_from_places() {
+    let mut game = shelter();
+    let world = &mut game.mission.world;
+    let ground = Direction::ALL
+        .into_iter()
+        .filter_map(|dir| world.player().neighbor(dir))
+        .find(|&at| world.gaze().sees_items(at) && world.can_drop_at(at))
+        .unwrap();
+    let gun = world.place_single_by_id(ground, "win70").unwrap();
+    let rock = world.place_single_by_id(ground, "rock").unwrap();
+    let before = world.elapsed_moves();
+    let mut table = Table::new(&game);
+    let shown = |game: &Session| current(game, Language::En).unwrap();
+    let pick = |game: &Session, key| {
+        shown(game)
+            .actions
+            .into_iter()
+            .find(|a| a.key == Some(key))
+            .unwrap()
+            .pick
+    };
+    table.done(action("listitems"), &mut game);
+    table.done(pick(&game, 'o'), &mut game);
+    table.type_keys("/M70", &mut game);
+    table.press(Input::Enter, &mut game);
+    let items = shown(&game);
+    assert_eq!(items.filter, "M70");
+    assert!(items
+        .rows
+        .iter()
+        .any(|r| r.id == Key::Item(gun).id() && r.selected));
+    // Web I chooses the comparison offered for this specific row.
+    table.done(pick(&game, 'c'), &mut game);
+    assert!(shown(&game).filter.is_empty());
+    table.type_keys("/rock", &mut game);
+    table.press(Input::Enter, &mut game);
+    let candidates = shown(&game);
+    assert!(candidates
+        .rows
+        .iter()
+        .any(|r| r.id == Key::Compare(rock).id()));
+    table.press(Input::Enter, &mut game);
+    assert!(shown(&game).title.starts_with("A: "));
+    game = reload(&game);
+    table.press(Input::Esc, &mut game);
+    assert_eq!(shown(&game), candidates);
+    table.press(Input::Esc, &mut game);
+    assert_eq!(shown(&game), items);
+    table.done(pick(&game, 'n'), &mut game);
+    table.type_keys("/win70", &mut game);
+    table.press(Input::Enter, &mut game);
+    let places = shown(&game);
+    assert_eq!(places.filter, "win70");
+    table.done(pick(&game, 'm'), &mut game);
+    assert_eq!(game.look_cursor().unwrap().at, ground);
+    game = reload(&game);
+    table.press(Input::Esc, &mut game);
+    assert_eq!(shown(&game), places);
+    table.press(Input::Esc, &mut game);
+    assert_eq!(shown(&game), items);
+    assert!(game.commands().is_empty());
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+}
+
+/// Search V for two different hammers. Both list ends wrap, cancel after
+/// reloading a draft restores the selection, and reset works even on no hits.
+#[test]
+fn nearby_item_search_cancels_after_reload_and_resets_an_empty_filter() {
+    use crate::client::keys::translate;
+
+    let mut game = shelter();
+    let world = &mut game.mission.world;
+    let ground = Direction::ALL
+        .into_iter()
+        .filter_map(|dir| world.player().neighbor(dir))
+        .find(|&at| world.gaze().sees_items(at) && world.can_drop_at(at))
+        .unwrap();
+    for item in ["hammer", "hammer_sledge", "rock"] {
+        world.place_single_by_id(ground, item).unwrap();
+    }
+    let before = world.elapsed_moves();
+    let shown = |game: &Session| current(game, Language::En).unwrap();
+    let mut table = Table::new(&game);
+    table.done(action("listitems"), &mut game);
+    let all = shown(&game);
+    assert!(all.rows.len() >= 3);
+    assert_eq!(translate(Input::Char('r'), &game), None);
+    table.type_keys("Fhammer", &mut game);
+    table.press(Input::Enter, &mut game);
+    let matches = shown(&game);
+    assert_eq!(matches.filter, "hammer");
+    assert_eq!(matches.rows.len(), 2);
+    assert!(matches.rows[0].selected);
+    table.press(Input::Up, &mut game);
+    let last = shown(&game);
+    assert!(last.rows[1].selected);
+    table.type_keys("frR", &mut game);
+    assert_eq!(shown(&game).filter, "hammerrR");
+    game = reload(&game);
+    table.press(Input::Esc, &mut game);
+    assert_eq!(shown(&game), last);
+    table.press(Input::Down, &mut game);
+    assert_eq!(shown(&game), matches);
+
+    table.type_keys("/no_hits", &mut game);
+    table.press(Input::Enter, &mut game);
+    let empty = shown(&game);
+    assert!(empty.rows.is_empty());
+    let reset = Command::Choose {
+        panel: "listitems".into(),
+        row: 0,
+        action: 'r',
+    };
+    assert!(empty.actions.iter().any(|a| a.pick == reset));
+    for key in ['r', 'R'] {
+        assert_eq!(translate(Input::Char(key), &game), Some(reset.clone()));
+    }
+    table.press(Input::Char('R'), &mut game);
+    assert_eq!(shown(&game), all);
+    table.press(Input::Char('t'), &mut game);
+    assert_eq!(shown(&game).title, "Nearby creatures");
+    for key in ['r', 'R', 'F'] {
+        assert_eq!(translate(Input::Char(key), &game), None);
+    }
+    assert!(game.pick("listitems", 0, 'r').is_err());
+    assert!(game.commands().is_empty());
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+}
+
+/// A V page from an older save has no search stack. A new stack must fit
+/// those pages, pass the live editor's bounds and never affect another list.
+#[test]
+fn nearby_filters_accept_legacy_pages_and_validate_saved_searches() {
+    let mut menu: crate::controls::PanelMenu =
+        serde_json::from_str(r#"{"id":"listitems","pages":[{"key":9,"row":19}]}"#).unwrap();
+    assert!(menu.valid() && menu.nearby_filters.is_empty());
+    menu.nearby_filters.push("못".into());
+    assert!(menu.valid());
+    menu.id = "look".into();
+    assert!(!menu.valid());
+    menu.id = "listitems".into();
+    menu.nearby_filters.push(String::new());
+    assert!(!menu.valid());
+    menu.nearby_filters = vec!["x".repeat(crate::controls::panels::FILTER_LIMIT + 1)];
+    assert!(!menu.valid());
+    menu.nearby_filters = vec!["bad\ntext".into()];
+    assert!(!menu.valid());
 }
 
 /// A window, a curtain and a low sandbag exercise the same direction prompt.

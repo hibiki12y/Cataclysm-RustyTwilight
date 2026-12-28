@@ -250,6 +250,11 @@ pub(super) const CARRIER: Device = fitting::<85>(false);
 /// The job of `crt_core` that mends an engine fault.
 const MEND: &str = "mend_vehicle_fault";
 
+/// Device ids 90 through 98 are the nine engine faults, not reactor fuel.
+pub(super) fn is_fault(device: u8) -> bool {
+    (90..90 + ENGINE_FAULTS.len() as u8).contains(&device)
+}
+
 fn faulty<const N: usize>(game: &Mission, v: &Vehicle) -> Vec<Option<usize>> {
     let fault = ENGINE_FAULTS[N].id;
     (0..v.parts.len())
@@ -337,7 +342,7 @@ fn mend<const N: usize>(
 /// The words for a mend that a disturbance stopped.
 pub(super) fn paused_mend(game: &Mission, device: u8) -> Option<Message> {
     let paused = game.world.current_work().is_some_and(|w| w.job == MEND);
-    (device >= 90 && paused).then(|| {
+    (is_fault(device) && paused).then(|| {
         Message::new(
             Tone::Warn,
             "수리가 중단되었습니다. 다시 고르면 이어 합니다.",

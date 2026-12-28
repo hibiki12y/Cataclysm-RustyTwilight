@@ -22,7 +22,7 @@ use crate::{
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{
     community::{ResidentEffect, ResidentPart},
-    BodyPart, World,
+    BodyPart, EdgeSubject, World,
 };
 
 // Keep the NPC id and the exact action together in the transmitted row.
@@ -76,11 +76,45 @@ fn ally(world: &World, npc: &Npc) -> bool {
 
 impl PanelMenu {
     pub(in crate::controls) fn examined_npc(&self) -> Option<u32> {
+        if self.id != EXAMINE.id {
+            return None;
+        }
         let first = self.pages.first()?;
         match Key::read(first.key)? {
-            Key::Npc(id) if self.id == EXAMINE.id && first.row == 0 => Some(id),
+            Key::Npc(id) if first.row == 0 => Some(id),
+            Key::EdgeNpc(_) => u32::try_from(first.row).ok(),
             _ => None,
         }
+    }
+
+    /// A border inspection remembers both the visible square and its occupant.
+    /// Never substitute a different resident after a reload or use a parked
+    /// position for an action on the active map.
+    fn inspected_resident<'s>(&self, game: &'s Session) -> Option<&'s Npc> {
+        let id = self.examined_npc()?;
+        let world = &game.mission.world;
+        let Key::EdgeNpc(at) = Key::read(self.pages.first()?.key)? else {
+            return target(world, id);
+        };
+        if world.is_riding()
+            || world.boarded_vehicle().is_some_and(|v| v.speed != 0)
+            || world.mutation_powered("SHELL2")
+            || world.peeked().is_some()
+            || world.peeked_edge().is_some()
+        {
+            return None;
+        }
+        world
+            .visible_edge_creatures(game.mission.scenario_maps()?)
+            .into_iter()
+            .find_map(|seen| match seen.subject {
+                EdgeSubject::Resident(npc)
+                    if seen.distance == 1 && seen.at == at && npc.id == id =>
+                {
+                    Some(npc)
+                }
+                _ => None,
+            })
     }
 
     /// Only the warning directly beneath these NPC actions is a YESNO popup.
@@ -161,7 +195,17 @@ fn actions(list: &mut ListPanel, world: &World, npc: &Npc, lang: Language) {
             &format!("What to do with {name}?"),
         )
         .to_owned();
-    let mut add = |key, ko, en, reason| option(list, id, key, tr(ko, en), reason);
+    let mut add = |key, ko, en, reason| {
+        let reason = if npc.zone != world.active_zone()
+            && !matches!(key, 'w' | 'T')
+            && !(key == 't' && world.can_chat_at_distance(id))
+        {
+            Some(tr("더 가까이 다가가세요.", "Move closer to interact."))
+        } else {
+            reason
+        };
+        option(list, id, key, tr(ko, en), reason);
+    };
     add(
         't',
         "대화",
@@ -331,12 +375,20 @@ fn wounds(list: &mut ListPanel, world: &World, npc: &Npc, lang: Language) {
 pub(in crate::controls) fn list(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
     let world = &game.mission.world;
     let mut list = ListPanel::new(EXAMINE.id, lang.text("조사", "Examine"));
-    let Some(npc) = menu.examined_npc().and_then(|id| target(world, id)) else {
+    let Some(npc) = menu.inspected_resident(game) else {
         return list;
     };
     let id = npc.id;
     let tr = |ko, en| lang.text(ko, en);
     let page = |p: &Page| p.key & ACTION;
+    if npc.zone != world.active_zone()
+        && menu
+            .pages
+            .get(1)
+            .is_some_and(|p| !matches!(page(p), HEALTH | GUIDE))
+    {
+        return list;
+    }
     let mut confirm = tr("선택", "Select");
     match &menu.pages[1..] {
         [] => actions(&mut list, world, npc, lang),
@@ -446,6 +498,23 @@ impl Session<'_> {
         Ok(())
     }
 
+    /// The caller resolved this resident from the current sight pass.
+    pub(in crate::controls) fn examine_edge_npc(&mut self, at: [i16; 2], id: u32) {
+        self.panel.cursor = None;
+        self.panel.pages.push(Page {
+            key: Key::EdgeNpc(at).id(),
+            row: u64::from(id),
+        });
+        self.panel.row = Some(row(
+            id,
+            if self.mission.world.can_chat_at_distance(id) {
+                TALK
+            } else {
+                HEALTH
+            },
+        ));
+    }
+
     fn npc_page(&mut self, row: u64, selected: Option<u64>) {
         self.panel.pages.push(Page { key: row, row });
         self.panel.filter.clear();
@@ -479,7 +548,21 @@ impl Session<'_> {
     pub(in crate::controls) fn npc_choice(&mut self, selected: u64, action: char) -> Result<()> {
         ensure!(action == '.', "choose an NPC action");
         let id = self.panel.examined_npc().context("choose an NPC first")?;
-        let npc = target(&self.mission.world, id).context("that resident is gone")?;
+        let npc = self
+            .panel
+            .inspected_resident(self)
+            .context("that resident is gone")?;
+        if npc.zone != self.mission.world.active_zone() {
+            if self.panel.pages.len() == 1 && selected == row(id, TALK) {
+                return self.start_distant_talk(id);
+            }
+            let section = self.panel.pages.get(1).map_or(selected, |page| page.key);
+            ensure!(
+                section == row(id, HEALTH)
+                    || section == row(id, GUIDE) && ally(&self.mission.world, npc),
+                "move closer to interact"
+            );
+        }
         if self
             .panel
             .pages

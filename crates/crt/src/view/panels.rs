@@ -15,6 +15,7 @@ use super::{
 use crate::{
     client::Command,
     controls::{
+        look::Priority,
         panels::{action_letter, NO_ROW, SELECT},
         MapCursor, Mode, PanelDef, PanelMenu, Session,
     },
@@ -38,6 +39,13 @@ pub(crate) struct ListPanel {
     /// A selected V row can be shown on the map beside the list.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nearby: Option<super::look::NearbyPreview>,
+    /// Live previous and next representatives of the selected V item.
+    /// Clients send only the current row and direction, never a destination.
+    #[serde(skip)]
+    pub nearby_locations: [Option<u64>; 2],
+    /// The blueprint belongs only to the vehicle opened through Examine.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vehicle_plan: Option<crate::controls::VehiclePlan>,
     /// The inactive pane is a preview. Only active physical rows have commands.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transfer: Option<super::transfer::TransferView>,
@@ -108,6 +116,10 @@ pub(crate) struct PanelRow {
     /// An informational result may be coloured without requiring confirmation.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tone: Option<Tone>,
+    /// Only the rank is public to the item list. The matching query stays
+    /// in the survivor's preferences until its own editor is opened.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub priority: Option<Priority>,
     /// Needs a second thought: Enter does not choose it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub danger: bool,
@@ -152,6 +164,8 @@ impl ListPanel {
             npc_confirmation: false,
             tabs: None,
             nearby: None,
+            nearby_locations: [None; 2],
+            vehicle_plan: None,
             transfer: None,
             filter: String::new(),
             filter_choices: Vec::new(),
@@ -207,7 +221,10 @@ impl ListPanel {
     pub fn action(&mut self, key: char, label: impl Into<String>) {
         debug_assert!(
             action_letter(key)
-                || matches!(key, 'p' | 'w') && self.id == crate::controls::look::EXAMINE.id,
+                || matches!(key, '<' | '>' | 'T' | 'r' | '+' | '-')
+                    && self.id == crate::controls::look::LIST_ITEMS.id
+                || matches!(key, 'r' | 's') && self.id == "vehicle-inspection"
+                || matches!(key, 'p' | 'w' | 'T') && self.id == crate::controls::look::EXAMINE.id,
             "{key:?} cannot name an action"
         );
         self.actions.push(ActionItem {
@@ -229,6 +246,7 @@ impl PanelRow {
             enabled: true,
             selected: false,
             tone: None,
+            priority: None,
             danger: false,
             command: Command::Stop {},
             terms: Vec::new(),
@@ -419,7 +437,9 @@ fn build_panel_with_edges(
         (def.content)(game, menu, language)
     };
     // The rows below a text field help to type. The filter must not hide them.
-    if menu.edit.as_ref().is_some_and(|edit| !edit.is_filter()) {
+    if menu.edit.as_ref().is_some_and(|edit| !edit.is_filter())
+        && def.id != crate::controls::look::LIST_ITEMS.id
+    {
         return (content(menu, language), None, None, None);
     }
     // The two transfer panes apply the same BN expression matcher as inventory.
@@ -446,7 +466,9 @@ fn build_panel_with_edges(
     // names from the bundled table, including custom labels and item states
     // resolved by the same row builder that the player sees.
     // A Korean name may also contain an ASCII model number, such as M70.
-    let found = if game.mission.scenario_world() {
+    let found = if let Some(ids) = crate::controls::look::item_expression(game, &en, wanted) {
+        ids
+    } else if game.mission.scenario_world() {
         let bundled = content(menu, Tongue::bundled_korean());
         matched_ids([&ko, &en, &bundled], wanted)
     } else {
@@ -542,7 +564,28 @@ fn finalize_list(
     let id = list.id;
     if id == crate::controls::look::LIST_ITEMS.id && menu.pages.is_empty() && menu.cursor.is_none()
     {
-        list.nearby = super::look::nearby_preview(game, menu, selected);
+        use crate::controls::look::Key;
+        list.nearby = super::look::nearby_preview(game, menu, selected, list.whole.contains(&'o'));
+        // Travel belongs to the selected physical item after filtering. The
+        // signed edge location and the local stack share the preview's reticle.
+        if menu.edit.is_none()
+            && !menu.return_look.is_some_and(|cursor| cursor.dz != 0)
+            && list
+                .nearby
+                .as_ref()
+                .and_then(|preview| preview.at)
+                .is_some()
+            && matches!(
+                selected.and_then(Key::read),
+                Some(Key::Item(_) | Key::Body(_) | Key::EdgeItem(_) | Key::EdgeBody(_))
+            )
+            && list
+                .rows
+                .iter()
+                .any(|row| row.enabled && Some(row.id) == selected)
+        {
+            list.action('T', language.text("물품 옆으로 이동", "Travel to item"));
+        }
     }
     let choose = |row, action| Command::Choose {
         panel: id.into(),
@@ -587,6 +630,19 @@ fn finalize_list(
     tidy(list);
     for row in &mut list.rows {
         row.selected = Some(row.id) == selected;
+        if let Some(priority) = row.priority {
+            let (tone, label) = match priority {
+                Priority::High => (Tone::Warn, language.text("높은 우선순위", "HIGH PRIORITY")),
+                Priority::Low => (Tone::Danger, language.text("낮은 우선순위", "LOW PRIORITY")),
+            };
+            if !row.selected {
+                row.tone = Some(tone);
+            }
+            // Replace the heading only after filtering on the real category.
+            if menu.nearby_categories {
+                label.clone_into(&mut row.cells[0]);
+            }
+        }
         // A wait answer, examine, chat or dialogue shortcut is a direct choice. A
         // touch must address the displayed row just like its accelerator.
         let confirm = list.transfer.is_none()
@@ -644,6 +700,9 @@ fn finalize_list(
 
 fn tidy(list: &mut ListPanel) {
     clean(&mut list.title);
+    if let Some(plan) = &mut list.vehicle_plan {
+        plan.tidy();
+    }
     for row in &mut list.rows {
         row.cells.iter_mut().for_each(clean);
         clean(&mut row.detail);
@@ -850,6 +909,8 @@ fn hints(list: &ListPanel, refused: bool, width: usize) -> Vec<String> {
     let offered = offered.filter(|item| !(refused && item.key == Some('.')));
     let hints = offered.map(|item| match item.key {
         Some('.') => format!("Enter {}", item.label),
+        Some('<') if list.id == crate::controls::look::LIST_ITEMS.id => format!("← {}", item.label),
+        Some('>') if list.id == crate::controls::look::LIST_ITEMS.id => format!("→ {}", item.label),
         Some(key) => format!("{} {}", key.to_ascii_uppercase(), item.label),
         None => item.label.clone(),
     });
@@ -876,7 +937,15 @@ fn below(list: &ListPanel, width: usize) -> Vec<Row> {
     let lines: Vec<Line> = if let Some(edit) = &list.edit {
         // The end of a long text is where the player types.
         let text = wrap(&format!("{}_", edit.text), width);
-        let used = format!("{}/{}", edit.text.len(), edit.limit);
+        let used = if list.id == crate::controls::look::LIST_ITEMS.id {
+            if let Some(limit) = edit.char_limit {
+                format!("{}/{limit}", edit.text.chars().count())
+            } else {
+                format!("{}/{}", edit.text.len(), edit.limit)
+            }
+        } else {
+            format!("{}/{}", edit.text.len(), edit.limit)
+        };
         let label = fit_name(&edit.label, width.saturating_sub(used.width() + 3));
         std::iter::once(format!("{label}   {used}"))
             .chain(text.iter().skip(text.len().saturating_sub(3)).cloned())

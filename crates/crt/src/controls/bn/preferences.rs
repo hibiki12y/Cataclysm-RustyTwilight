@@ -15,6 +15,12 @@ use crate::{
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct ScenarioControls {
+    /// V priorities are private display preferences, independent of a live
+    /// item's id and of the category or distance sort currently on screen.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) nearby_high: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) nearby_low: String,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) auto_travel: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -51,6 +57,12 @@ impl ScenarioControls {
         ensure!(
             !self.manual_combat || mission.world.martial_selection_enabled(),
             "manual techniques unavailable"
+        );
+        ensure!(
+            [&self.nearby_high, &self.nearby_low]
+                .into_iter()
+                .all(|query| crate::controls::look::Priority::valid_query(query)),
+            "invalid nearby priority"
         );
         ensure!(
             self.recent_recipes.len() <= 20

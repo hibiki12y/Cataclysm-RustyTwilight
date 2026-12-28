@@ -99,11 +99,11 @@ struct Around {
     homestead: bool,
 }
 
-pub(crate) fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPanel {
+pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> ListPanel {
     let tr = |ko, en| language.text(ko, en);
     let world = &game.mission.world;
     let mut list = ListPanel::new(PANEL.id, tr("단말기", "Terminal"));
-    for view in world.terminals() {
+    for view in menu.terminal_views(game) {
         let direction = Direction::ALL
             .into_iter()
             .position(|d| world.player().neighbor(d) == Some(view.at));

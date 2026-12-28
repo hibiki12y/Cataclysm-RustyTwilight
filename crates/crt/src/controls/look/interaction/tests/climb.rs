@@ -110,10 +110,7 @@ fn examine_climb_distinguishes_a_refusal_from_a_slip() {
     assert_eq!(state(&game), state(&replayed(&game)));
 }
 
-/// Flip a deployed table in the shelter. Its own transform action must stay
-/// available beside c. Reload the confirmation and vault without folding it.
-#[test]
-fn examine_climb_restores_the_flipped_table_question() {
+fn portable_table() -> (Session<'static>, char, Point, Point) {
     let mut game = shelter();
     let table = give(&mut game, "tourist_table");
     let world = &mut game.mission.world;
@@ -128,16 +125,136 @@ fn examine_climb_restores_the_flipped_table_question() {
         })
         .expect("space for a table and a landing");
     world.deploy_furniture(table, at).unwrap();
-    let key = step_key(dir);
+    (game, step_key(dir), at, landing)
+}
+
+/// Select T on either side of a tourist table. Check filtering and cancel
+/// before comparing the saved shortcut, the touch row and the work replay.
+#[test]
+fn examine_shift_t_returns_one_table_without_flipping_or_taking_loot() {
+    for flipped in [false, true] {
+        let (mut game, key, at, _) = portable_table();
+        let rock = game.mission.world.place_single_by_id(at, "rock").unwrap();
+        let mut replay = Session::new(game.mission.clone());
+        if flipped {
+            examine(&mut game, key);
+            game.key('t').unwrap();
+        }
+        let initial = state(&game);
+        let history = game.commands().to_owned();
+        let before = game.mission.world.elapsed_moves();
+        examine(&mut game, key);
+        let list = current(&game, Language::En).unwrap();
+        let shortcuts: String = list.rows.iter().filter_map(|r| r.shortcut).collect();
+        assert_eq!(shortcuts, if flipped { "gtTc" } else { "gtT" });
+        let fold = &list.rows[2];
+        let name = if flipped {
+            "flipped tourist table"
+        } else {
+            "tourist table"
+        };
+        assert_eq!(fold.cells[0], format!("Take down the {name}"));
+        assert_eq!(
+            current(&game, Language::Ko).unwrap().rows[2].cells[0],
+            if flipped {
+                "뒤집어진 여행 테이블 접기"
+            } else {
+                "여행 테이블 접기"
+            }
+        );
+        game.key('/').unwrap();
+        game.type_text(if flipped {
+            "Set tourist"
+        } else {
+            "Flip tourist"
+        })
+        .unwrap();
+        game.key('\n').unwrap();
+        assert!(game.key('T').is_err());
+        assert!(game.pick(EXAMINE.id, 0, 'T').is_err());
+        assert!(game.pick(EXAMINE.id, fold.id, '.').is_err());
+        game.key('\u{1b}').unwrap();
+        assert_eq!(game.mode, Mode::Move);
+        assert_eq!(game.commands(), history);
+        assert_eq!(state(&game), initial);
+
+        examine(&mut game, key);
+        let mut copy = reload(&game);
+        let mut touch = reload(&game);
+        let action = list.actions.iter().find(|a| a.key == Some('T')).unwrap();
+        Table::new(&game).press(Input::Char('T'), &mut game);
+        Table::new(&copy).done(action.pick.clone(), &mut copy);
+        Table::new(&touch).done(fold.command.clone(), &mut touch);
+        assert_same(&game, &copy, "Shift+T and restored menu action");
+        assert_same(&game, &touch, "Shift+T and touch");
+        assert_eq!(game.mode, Mode::Move);
+        let world = &game.mission.world;
+        assert!(world.map().at(at).unwrap().furniture.is_none());
+        assert_eq!(world.elapsed_moves(), before);
+        assert_eq!(world.instance(rock).unwrap().position, Some(at));
+        assert_eq!(
+            world
+                .ground_instances_at(at)
+                .filter(|it| world.item_id(it.kind) == "tourist_table")
+                .count(),
+            1
+        );
+        assert!(game.visible_messages().any(|(_, entry)| entry
+            .message
+            .text(Language::En)
+            .starts_with(&format!("You take down the {name}."))));
+        assert!(game.pick(EXAMINE.id, fold.id, '.').is_err());
+        assert_same(&game, &reload(&game), "folded table and untouched loot");
+        replay.replay(game.commands()).unwrap();
+        assert_eq!(state(&game), state(&replay));
+    }
+}
+
+/// Flip a deployed table in the shelter. Its own transform action must stay
+/// available beside c. Reload the confirmation and vault without folding it.
+#[test]
+fn examine_climb_restores_the_flipped_table_question() {
+    let (mut game, key, at, landing) = portable_table();
+    let initial = state(&game);
+    let initial_moves = game.mission.world.elapsed_moves();
+    let flip_cost = u64::from(game.mission.world.elapsed_cost(200));
+    examine(&mut game, key);
+    for (language, label) in [
+        (Language::En, "Flip tourist table"),
+        (Language::Ko, "여행 테이블 뒤집기"),
+    ] {
+        let list = current(&game, language).unwrap();
+        assert!(list
+            .rows
+            .iter()
+            .any(|r| r.shortcut == Some('t') && r.cells[0] == label));
+    }
+    game.key('\u{1b}').unwrap();
+    assert_eq!(state(&game), initial);
+    assert!(game.commands().is_empty());
     examine(&mut game, key);
     assert!(game.pick(EXAMINE.id, 0, 'c').is_err());
     game.key('t').unwrap();
     let before = game.mission.world.elapsed_moves();
+    assert_eq!(before - initial_moves, flip_cost);
+    assert!(game.visible_messages().any(|(_, entry)| {
+        entry
+            .message
+            .text(Language::En)
+            .starts_with("You knock the tourist table onto its side.")
+            && entry
+                .message
+                .text(Language::Ko)
+                .starts_with("여행 테이블을 옆으로 넘어뜨렸습니다.")
+    }));
     let cost = u64::from(game.mission.world.elapsed_cost(300));
     let history = game.commands().to_owned();
     examine(&mut game, key);
     let list = current(&game, Language::En).unwrap();
-    assert!(list.rows.iter().any(|r| r.shortcut == Some('t')));
+    assert!(list
+        .rows
+        .iter()
+        .any(|r| r.shortcut == Some('t') && r.cells[0] == "Set tourist table upright"));
     assert!(list.rows.iter().any(|r| r.shortcut == Some('c')));
     game.key('c').unwrap();
     let mut loaded = reload(&game);

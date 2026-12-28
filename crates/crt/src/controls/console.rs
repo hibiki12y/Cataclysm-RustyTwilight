@@ -1,11 +1,12 @@
 //! The terminal list: the screens of the consoles next to the survivor. The
 //! rules are in `world::console` of the core, the rows in `view::console`.
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::Direction;
+use crt_core::{Direction, Point, TerminalView};
 
 use super::{
-    panels::{Deed, PanelDef, Step},
-    Session,
+    look::Key,
+    panels::{Deed, Page, PanelDef, Step, FILTER_LIMIT},
+    PanelMenu, Session,
 };
 use crate::view::console::{done, hacked, list, needs_confirmation};
 
@@ -39,6 +40,90 @@ pub(crate) const PAGE: u64 = 600;
 /// The id of the row at `slot` of the terminal in this direction.
 pub(crate) fn row(direction: usize, slot: u64) -> u64 {
     1 + direction as u64 * BLOCK + slot
+}
+
+impl PanelMenu {
+    /// A terminal opened by e belongs to one adjacent map square. A direct
+    /// Terminal command and old checkpoints have no page and list them all.
+    pub(super) fn examined_terminal(&self) -> Option<Point> {
+        if self.id != PANEL.id {
+            return None;
+        }
+        let [Page { key, row: 0 }] = self.pages.as_slice() else {
+            return None;
+        };
+        let Key::Square(at) = Key::read(*key)? else {
+            return None;
+        };
+        Some(at)
+    }
+
+    fn terminal_in_reach<'g>(&self, game: &'g Session) -> Option<TerminalView<'g>> {
+        let world = &game.mission.world;
+        let at = self.examined_terminal()?;
+        let view = world.terminal(at)?;
+        if view.denial.is_some()
+            || !game.mission.scenario_world()
+            || world.mutation_powered("SHELL2")
+            || world.vehicle_wall(world.player(), at)
+            || !world.can_see(at)
+        {
+            return None;
+        }
+        Some(view)
+    }
+
+    pub(crate) fn terminal_views<'g>(&self, game: &'g Session) -> Vec<TerminalView<'g>> {
+        if self.pages.is_empty() {
+            game.mission.world.terminals()
+        } else {
+            self.terminal_in_reach(game).into_iter().collect()
+        }
+    }
+
+    /// A failed hack can destroy this computer while another one remains.
+    /// Close the menu instead of redirecting the next key to its neighbor.
+    pub(super) fn terminal_still_present(&self, game: &Session) -> bool {
+        self.id != PANEL.id || self.pages.is_empty() || self.terminal_in_reach(game).is_some()
+    }
+
+    pub(super) fn valid_terminal_scope(&self, game: &Session) -> bool {
+        if self.id != PANEL.id || self.pages.is_empty() {
+            return true;
+        }
+        let Some(view) = self.terminal_in_reach(game) else {
+            return false;
+        };
+        self.cursor.is_none()
+            && self
+                .edit
+                .as_ref()
+                .map_or(true, |e| e.is_filter() && e.limit == FILTER_LIMIT)
+            && self.row.map_or(true, |id| {
+                if id == 0 {
+                    return true;
+                }
+                // The last command's screen is transient. Its text rows are
+                // allowed to disappear on load, never to change direction.
+                let slot = (id - 1) % BLOCK;
+                Direction::ALL.into_iter().enumerate().any(|(index, d)| {
+                    game.mission.world.player().neighbor(d) == Some(view.at)
+                        && id == row(index, slot)
+                }) && match slot {
+                    HEADER => true,
+                    LOGIN => view.login.is_some(),
+                    PAGE.. => true,
+                    WARNING.. => view.security > 0,
+                    _ => {
+                        slot < COMMANDS
+                            && view
+                                .commands
+                                .iter()
+                                .any(|cmd| u64::from(cmd.option) == slot)
+                    }
+                }
+            })
+    }
 }
 
 fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {

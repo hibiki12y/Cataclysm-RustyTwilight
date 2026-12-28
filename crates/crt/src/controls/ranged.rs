@@ -163,6 +163,27 @@ impl AimCursor {
 }
 
 impl Session<'_> {
+    /// V may aim at the named creature, including a manually chosen friend.
+    /// Recheck the live occupant and the weapon, without borrowing a parked
+    /// creature's local coordinates or cycling to a different target.
+    pub(super) fn nearby_aim_target(&self, row: u64) -> Option<Point> {
+        use super::look::{place, Key};
+
+        let world = &self.mission.world;
+        let key = Key::read(row)?;
+        let at = place(world, key)?;
+        match (key, subject(world, at)?) {
+            (Key::Monster(expected), Subject::Monster { id, .. }) if id == expected => {}
+            (Key::Npc(expected), Subject::Resident { id, .. })
+                if id == expected
+                    && world.in_wave(COMBAT_LINE_OF_FIRE)
+                    && !world.is_hallu_npc(id) => {}
+            _ => return None,
+        }
+        world.shot_preview(at).ok()?;
+        Some(at)
+    }
+
     pub(super) fn begin_aim(&mut self, thrown: Option<u64>) -> Result<()> {
         ensure!(
             self.mission.world.ranged_enabled(),

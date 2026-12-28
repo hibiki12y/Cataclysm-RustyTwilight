@@ -45,7 +45,9 @@ impl Language {
     }
 
     pub(crate) fn vehicle_name<'a>(self, world: &'a World, v: &'a Vehicle) -> &'a str {
-        if v.is_wreck() {
+        if let Some(name) = v.custom_name() {
+            name
+        } else if v.is_wreck() {
             self.text("잔해", "Wreckage")
         } else if v.prototype == "none" {
             self.text("조립 차량", "Custom vehicle")
@@ -504,11 +506,7 @@ impl View {
                 .as_deref()
                 .map(|id| lang.faction_name(world, id));
             let owner = owner.unwrap_or_else(|| tr("없음", "None").to_owned());
-            let name = identity
-                .name
-                .as_deref()
-                .map(|n| lang.lookup_inline(n, None, None).unwrap_or(n))
-                .unwrap_or_else(|| lang.vehicle_name(world, v));
+            let name = lang.scenario_vehicle_name(world, v);
             lines.push(line(&format!("{} {owner}   {name}", tr("소유", "Owner"))));
         }
         if menu.input == Drive {
@@ -794,12 +792,7 @@ impl View {
                             None => tr("전력망 없음", "No grid").into(),
                         }));
                     } else if let Some(other) = world.vehicle(choice.other) {
-                        let name = other
-                            .identity
-                            .as_ref()
-                            .and_then(|v| v.name.as_deref())
-                            .map(|n| lang.lookup_inline(n, None, None).unwrap_or(n))
-                            .unwrap_or_else(|| lang.vehicle_name(world, other));
+                        let name = lang.scenario_vehicle_name(world, other);
                         lines.push(line(&format!(
                             "{} #{}   {} kJ   {name}",
                             tr("물품", "Item"),

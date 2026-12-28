@@ -89,8 +89,18 @@ impl View {
             Misfire => (DANGER, tr("해체 중 발동", "Triggered while disarming")),
         };
         let p = event.position;
+        let [x, y] = if let Some(zone) = event.zone.as_deref() {
+            let [x, y, _] = game.world.zone_map(zone)?.absolute_position(p)?;
+            let [ox, oy, _] = game
+                .world
+                .map()
+                .absolute_position(crt_core::Point { x: 0, y: 0 })?;
+            [x - ox, y - oy]
+        } else {
+            [i32::from(p.x), i32::from(p.y)]
+        };
         let name = self.language.trap_name(trap);
-        let mut text = format!("{what}  {name}  {},{}", p.x, p.y);
+        let mut text = format!("{what}  {name}  {x},{y}");
         if let Some(effect) = event.effect {
             use crt_core::TrapEffect::*;
             let detail = match effect {
@@ -119,7 +129,7 @@ impl View {
                     color = AMBER;
                     detail.to_owned()
                 }
-                _ => format!("{detail}  {name}  {},{}", p.x, p.y),
+                _ => format!("{detail}  {name}  {x},{y}"),
             };
             match effect {
                 Shock => text.push_str("  -100 kJ"),
@@ -132,7 +142,7 @@ impl View {
                 tr("회수", "Recovered"),
                 event.recovered
             ));
-        } else if game.world.can_disarm_trap(p) {
+        } else if event.zone.is_none() && game.world.can_disarm_trap(p) {
             text.push_str(place.keys(tr("   | 방향 Y 해체", "   | dir Y disarm")));
         }
         Some(self.paint(color, fit_name(&text, width)))

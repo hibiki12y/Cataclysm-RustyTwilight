@@ -1,0 +1,158 @@
+//! W stages a route on the owner's map. After a second W and an explicit
+//! answer, the ordinary stride timer carries it out one visible leg at a time.
+use std::{collections::VecDeque, time::Instant};
+
+use anyhow::{ensure, Result};
+use crt_core::{Direction, Outcome, Point};
+
+use super::{
+    cannot_walk, danger,
+    overmap::{destination, distance},
+    Mode, Session, Walk,
+};
+use crate::{
+    map_notes::{NoteAction, TravelError},
+    view::scenario_route,
+};
+
+pub(super) struct Itinerary {
+    remaining: VecDeque<[i32; 3]>,
+    /// Replanning must get strictly closer. A wall or the end of the
+    /// visible approach cannot send the survivor back and forth forever.
+    distance: u16,
+}
+
+impl Itinerary {
+    fn leg(&mut self, game: &Session) -> Option<Walk> {
+        let world = &game.mission.world;
+        if world.knocked_down() || world.peeked_edge().is_some() {
+            return None;
+        }
+        let next = *self.remaining.front()?;
+        let last = self.remaining.len() == 1;
+        let (window, goal) = destination(game, next, last)?;
+        let mut here = game.mission.world.player();
+        window.translate(&mut here);
+        let gap = distance(here, goal);
+        if gap >= self.distance {
+            return None;
+        }
+        self.distance = gap;
+        Walk::overmap_leg(game, next, last)
+    }
+}
+
+impl Walk {
+    pub(in crate::client) fn is_chart_walk(&self) -> bool {
+        self.trip.is_some()
+    }
+
+    /// The cursor, route revision and current map must still agree at each
+    /// stage. Neither the preview nor answering the question costs a turn.
+    pub(crate) fn request_travel(
+        game: &mut Session,
+        at: [i32; 3],
+        action: NoteAction,
+    ) -> Result<Option<Self>> {
+        let (serial, answer) = match action {
+            NoteAction::Travel { serial } => (serial, None),
+            NoteAction::TravelAnswer { serial, yes } => (serial, Some(yes)),
+            _ => anyhow::bail!("expected map travel"),
+        };
+        let travel = &game.map_travel;
+        ensure!(
+            serial == travel.serial && travel.confirm == answer.is_some(),
+            "travel question changed"
+        );
+        if answer.is_some() {
+            ensure!(travel.path.last() == Some(&at), "destination changed");
+        }
+        if answer == Some(false) {
+            game.map_travel.dismiss();
+            return Ok(None);
+        }
+        let path = scenario_route(game, at).unwrap_or_default();
+        let load = game.mission.world.load();
+        let overburdened = load.weight_mg > load.capacity_mg;
+        let travel = &mut game.map_travel;
+        let same = !path.is_empty() && path == travel.path && travel.error.is_none();
+        let weight_changed = travel.confirm && overburdened != travel.overburdened;
+        travel.dismiss();
+        travel.error = path.is_empty().then_some(TravelError::Unreachable);
+        if !same {
+            // An invalidated preview must be inspected again, even if the
+            // alternative path ends on the same tile as the old one.
+            travel.path = path;
+            return Ok(None);
+        }
+        if answer.is_none() || weight_changed {
+            travel.confirm = true;
+            travel.overburdened = overburdened;
+            return Ok(None);
+        }
+        let mut trip = Box::new(Itinerary {
+            remaining: path.into(),
+            distance: u16::MAX,
+        });
+        // A refused leg must return to the same cursor, with the map open.
+        game.mode = Mode::Move;
+        let Some(mut walk) = trip.leg(game) else {
+            game.mode = Mode::Overmap;
+            game.map_travel.error = Some(TravelError::Blocked);
+            return Ok(None);
+        };
+        game.cancel();
+        game.start_walking()?;
+        walk.trip = Some(trip);
+        walk.due = Some(Instant::now());
+        Ok(Some(walk))
+    }
+
+    /// The normal walk has already checked the outcome, damage and window
+    /// translation. Also verify a local stride, including opening a door
+    /// without entering it. Leave the trip attached on an unexpected stop
+    /// so the client can explain that the destination was not reached.
+    pub(super) fn advance_chart(&mut self, game: &Session, dir: Direction, step: Point) -> bool {
+        let world = &game.mission.world;
+        if self.window.is_none() {
+            let expected = if matches!(game.mission.last, Some((Outcome::Opened, _))) {
+                world.player().neighbor(dir)
+            } else {
+                Some(world.player())
+            };
+            if expected != Some(step) {
+                return false;
+            }
+        }
+        if cannot_walk(game).is_some()
+            || danger(&game.mission, world.player()).is_some()
+            || game.safe_mode.threat(&game.mission).is_some()
+        {
+            return false;
+        }
+        if !self.steps.is_empty() {
+            return !self.targets_local(world.player());
+        }
+        if !self.targets_local(world.player()) {
+            return false;
+        }
+        let trip = self.trip.as_mut().expect("chart walk");
+        let next = trip.remaining[0];
+        if trip.remaining.len() == 1 {
+            if Self::overmap_arrived(game, next) {
+                self.trip = None;
+                return false;
+            }
+        } else if game.overmap_player() == next {
+            trip.remaining.pop_front();
+            trip.distance = u16::MAX;
+        }
+        let Some(mut leg) = trip.leg(game) else {
+            return false;
+        };
+        leg.due = self.due;
+        leg.trip = self.trip.take();
+        *self = leg;
+        true
+    }
+}

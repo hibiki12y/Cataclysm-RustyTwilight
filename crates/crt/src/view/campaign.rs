@@ -18,6 +18,33 @@ use super::{
 use crate::controls::{NativeMissionHint, Session};
 use crate::mission::{Mission, SIDES};
 
+/// Plot a walk through the same terrain the survivor can inspect on the atlas.
+/// A private path mark can lower a known tile's cost, never reveal a new tile.
+pub(crate) fn scenario_route(game: &Session, target: [i32; 3]) -> Option<Vec<[i32; 3]>> {
+    let mission = &game.mission;
+    let world = &mission.world;
+    if !mission.scenario_world()
+        || mission.phase.finished()
+        || world.boarded_vehicle().is_some()
+        || world.is_riding()
+    {
+        return None;
+    }
+    let atlas = ScenarioAtlas::new(mission);
+    let data = world.map().catalog();
+    let mut types = HashMap::new();
+    crt_core::overmap::walking_path(atlas.here, target, |at| {
+        let (id, _) = atlas.known_terrain(at, |_| true)?;
+        if at != atlas.here && game.map_notes.is_dangerous(at) {
+            return None;
+        }
+        let kind = *types
+            .entry(id)
+            .or_insert_with(|| data.overmap_display(id).map(|t| t.0));
+        Some((kind?, game.map_notes.is_path(at)))
+    })
+}
+
 fn initially_known(
     origin: Option<[i32; 3]>,
     [x, y, z]: [i32; 3],
@@ -1272,6 +1299,36 @@ mod atlas_tests {
             ..Default::default()
         };
         Session::new(start.build(data, Some(maps)).unwrap())
+    }
+
+    /// A path mark neither reveals hidden terrain nor overrides a danger
+    /// note. Use the shelter's real map and check that planning costs no turn.
+    #[test]
+    fn scenario_route_uses_the_survivors_chart_and_private_danger_marks() {
+        use crate::view::scenario_route;
+
+        let mut game = shelter();
+        let here @ [x, y, z] = game.overmap_player();
+        let now = game.mission.world.elapsed_moves();
+        let near = [x + 1, y, z];
+        assert_eq!(scenario_route(&game, here), None);
+        assert_eq!(scenario_route(&game, [x + 1, y, z + 1]), None);
+        assert_eq!(scenario_route(&game, near), Some(vec![near]));
+        game.map_notes.toggle_path(near);
+        game.map_notes.write(near, "Keep out".into()).unwrap();
+        game.map_notes.mark_danger(near, Some(0)).unwrap();
+        assert_eq!(scenario_route(&game, near), None);
+        game.map_notes.mark_danger(near, None).unwrap();
+        assert_eq!(scenario_route(&game, near), Some(vec![near]));
+
+        let hidden = [x + 16, y, z];
+        game.map_notes.toggle_path(hidden);
+        assert!(game.map_notes.is_path(hidden));
+        assert_eq!(scenario_route(&game, hidden), None);
+        assert_eq!(game.mission.world.elapsed_moves(), now);
+        assert_eq!(game.overmap_player(), here);
+        assert!(game.commands().is_empty());
+        assert_eq!(scenario_route(&session(), near), None);
     }
 
     /// Inspect a distant floor, then reopen the map. Only the large view

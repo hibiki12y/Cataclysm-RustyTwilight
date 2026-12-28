@@ -18,6 +18,9 @@ pub(crate) struct Status {
     /// A route to a neighboring area already uses the web scene's coordinates.
     #[serde(skip)]
     pub window_route: bool,
+    /// An overmap walk may have been selected from a private map search.
+    #[serde(skip)]
+    pub private_route: bool,
     pub slots: SlotState,
     /// Why the last command did nothing. The next accepted one removes it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -56,6 +59,7 @@ pub(crate) struct SlotState {
 pub(crate) fn status(slots: &Slots, walk: Option<&Walk>, last: Option<&Reply>) -> Status {
     Status {
         window_route: walk.is_some_and(|walk| walk.window.is_some()),
+        private_route: walk.is_some_and(Walk::is_chart_walk),
         route: walk.map(|walk| Route {
             target: walk.target,
             steps: walk.steps.iter().map(|&(_, at)| at).collect(),

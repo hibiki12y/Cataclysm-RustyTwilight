@@ -260,11 +260,13 @@ fn scenario_look_nearby_list_keeps_its_caller_across_filters_and_saves() {
     assert!(game.commands().is_empty());
 }
 
-/// x in V is a full look cursor. Inspect the resident from a filtered
-/// list, save on another floor, then back out to the exact list and the
-/// original LOOK cursor without a turn or a growing stack of menus.
+/// LOOK → V cannot start another LOOK or target the resident. Direct V
+/// can inspect that same filtered resident on the map. Save on another
+/// floor and return to the identical list without spending a turn.
 #[test]
 fn scenario_nearby_look_restores_the_filtered_list_and_its_original_cursor() {
+    use crate::client::Refused;
+
     let mut game = shelter(42);
     let mut table = Table::new(&game);
     open(&mut table, &mut game);
@@ -284,11 +286,40 @@ fn scenario_nearby_look_restores_the_filtered_list_and_its_original_cursor() {
     }
     let row = selected.id;
     let at = crate::controls::look::place(&game.mission.world, Key::read(row).unwrap()).unwrap();
-    let show = Command::Choose {
+    let choose = |action| Command::Choose {
         panel: "listitems".into(),
         row,
-        action: 'm',
+        action,
     };
+    for key in ['x', 'm', 'f'] {
+        assert!(!shown.actions.iter().any(|a| a.key == Some(key)));
+        table.refused(choose(key), &mut game, Refused::NotNow);
+    }
+    game = reload(&game);
+    table.press(Input::Esc, &mut game);
+    assert_eq!(game.look_cursor(), Some(initial));
+    table.press(Input::Esc, &mut game);
+    table.done(
+        Command::Action {
+            id: "listitems".into(),
+        },
+        &mut game,
+    );
+    if frame(&game).list.unwrap().title == "Nearby items" {
+        table.press(Input::Char('t'), &mut game);
+    }
+    table.type_keys("/neighbor", &mut game);
+    table.press(Input::Enter, &mut game);
+    let shown = frame(&game).list.unwrap();
+    let show = shown
+        .actions
+        .iter()
+        .find(|a| a.key == Some('x'))
+        .unwrap()
+        .pick
+        .clone();
+    assert_eq!(show, choose('x'));
+    assert!(!shown.actions.iter().any(|a| a.key == Some('f')));
     table.done(show.clone(), &mut game);
     assert_eq!(game.look_cursor().unwrap().at, at);
     press(&mut table, &mut game, Input::Char('e'));
@@ -310,8 +341,6 @@ fn scenario_nearby_look_restores_the_filtered_list_and_its_original_cursor() {
     table.done(show, &mut game);
     press(&mut table, &mut game, Input::Char('v'));
     assert_eq!(frame(&game).list.unwrap(), shown);
-    table.press(Input::Esc, &mut game);
-    assert_eq!(game.look_cursor(), Some(initial));
     table.press(Input::Esc, &mut game);
     assert_eq!(game.mode, Mode::Move);
     assert!(game.commands().is_empty());

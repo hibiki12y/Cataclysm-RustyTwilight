@@ -13,7 +13,7 @@ use anyhow::{bail, ensure, Context, Result};
 use crt_core::Point;
 use serde::{Deserialize, Serialize};
 
-use super::{direction_for_key, Mode, Notice, Session, PANELS};
+use super::{direction_for_key, look::Priority, Mode, Notice, Session, PANELS};
 use crate::{
     messages::Message,
     view::{
@@ -160,6 +160,8 @@ pub(crate) struct NearbyReturn {
     categories: bool,
     row: u64,
     filter: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    filters: Vec<String>,
     pages: Vec<Page>,
     origin: Option<MapCursor>,
 }
@@ -172,6 +174,7 @@ impl NearbyReturn {
             nearby_categories: self.categories,
             row: Some(self.row),
             filter: self.filter.clone(),
+            nearby_filters: self.filters.clone(),
             pages: self.pages.clone(),
             return_look: self.origin,
             ..Default::default()
@@ -190,9 +193,22 @@ pub struct PanelMenu {
     /// Retain the category order while reading a nearby item's details.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) nearby_categories: bool,
+    /// Searches to restore when leaving V detail or comparison pages.
+    /// The stack starts at the first filtered page, so older saves and
+    /// unfiltered lists need no entries.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) nearby_filters: Vec<String>,
+    /// The live filter changes on each key. Esc restores the search in
+    /// effect before editing, including after reloading an unfinished draft.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) nearby_before_filter: Option<String>,
     /// Examine follows one creature by its spawn slot. The general animal list has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) animal_slot: Option<usize>,
+    /// The vehicle plan's mend command lists faults of the examined vehicle.
+    /// Older device menus keep their original scope when this is absent.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) vehicle_mending: bool,
     /// LOOK can open the nearby list or an extended description temporarily.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) return_look: Option<MapCursor>,
@@ -359,6 +375,14 @@ impl Edit {
     /// the same panel, physical row and field the player saw.
     pub(crate) fn editor(&self, menu: &PanelMenu, game: &Session) -> String {
         let id = format!("{}:{}:{}", menu.id, menu.row.unwrap_or(0), self.field);
+        if let Some(at) = menu.examined_terminal() {
+            return format!(
+                "{id}:{}:{}:{}",
+                game.mission.world.active_zone(),
+                at.x,
+                at.y
+            );
+        }
         let Some(panes) = &menu.transfer else {
             return id;
         };
@@ -375,10 +399,13 @@ impl Edit {
         )
     }
 
-    /// Speech has a character limit in addition to the byte limit of the record.
+    /// These editors count characters in addition to the byte limit of the record.
     pub(crate) fn char_limit(&self) -> Option<usize> {
-        matches!(self.field.as_str(), "chat-yell" | "chat-monologue")
-            .then_some(super::bn::SPEECH_LENGTH)
+        match self.field.as_str() {
+            "chat-yell" | "chat-monologue" => Some(super::bn::SPEECH_LENGTH),
+            "vehicle-name" | "vehicle-label" => Some(super::vehicles::TEXT_CHARS),
+            _ => Priority::field(&self.field).map(|_| Priority::MAX_CHARS),
+        }
     }
 
     fn valid(&self) -> bool {
@@ -450,7 +477,20 @@ impl PanelMenu {
         registered(&self.id).is_some()
             && (self.nearby_tab.is_none() && !self.nearby_categories
                 || self.id == super::look::LIST_ITEMS.id)
+            && (self.nearby_filters.is_empty()
+                || self.id == super::look::LIST_ITEMS.id
+                    && self.nearby_filters.len() <= self.pages.len()
+                    && self
+                        .nearby_filters
+                        .iter()
+                        .all(|text| plain_text(text, FILTER_LIMIT)))
+            && self.nearby_before_filter.as_ref().map_or(true, |text| {
+                self.id == super::look::LIST_ITEMS.id
+                    && self.edit.as_ref().is_some_and(Edit::is_filter)
+                    && plain_text(text, FILTER_LIMIT)
+            })
             && (self.animal_slot.is_none() || self.id == super::mobility::actions::PANEL.id)
+            && self.valid_mending()
             && self.valid_return_look()
             && self.return_nearby.as_ref().map_or(true, |saved| {
                 self.id == super::look::PANEL.id && saved.row != NO_ROW && saved.menu().valid()
@@ -462,6 +502,10 @@ impl PanelMenu {
                 self.cursor.is_none()
                     && edit.valid()
                     && (!edit.is_filter() || edit.text == self.filter)
+                    && match Priority::field(&edit.field) {
+                        Some(priority) => priority.valid_editor(self, edit),
+                        None => self.id != super::look::LIST_ITEMS.id || edit.is_filter(),
+                    }
             })
             && self.cursor.map_or(true, |c| c.area || c.anchor.is_none())
             && self.cursor.map_or(true, |c| {
@@ -519,6 +563,8 @@ impl PanelMenu {
             && self.valid_interaction(game)
             && self.valid_animal(game)
             && self.valid_device_scope(game)
+            && self.valid_terminal_scope(game)
+            && self.valid_inspection(game)
             && self.valid_tab(game)
             && self.valid_zone_view(game)
             && self.valid_transfer(game)
@@ -555,7 +601,7 @@ impl Session<'_> {
     /// In BN a peek lasts through LOOK and the pages opened from it. Earlier
     /// campaigns keep the corner until the next action, as in their replays.
     pub(crate) fn finish_inactive_peek(&mut self) {
-        if self.mission.world.peeked().is_some()
+        if (self.mission.world.peeked().is_some() || self.mission.world.peeked_edge().is_some())
             && self.mission.scenario_world()
             && !self.panel().is_some_and(|menu| {
                 menu.id == super::look::PANEL.id
@@ -604,7 +650,7 @@ impl Session<'_> {
         PANELS
             .iter()
             .copied()
-            .filter(|def| self.listed(def.id).is_ok())
+            .filter(|def| def.id != super::vehicles::INSPECTION.id && self.listed(def.id).is_ok())
     }
 
     fn listed(&self, id: &str) -> Result<&'static PanelDef> {
@@ -623,10 +669,18 @@ impl Session<'_> {
 
     /// Show a list. This takes no time and is not recorded.
     pub(crate) fn open_panel(&mut self, id: &str) -> Result<()> {
+        ensure!(
+            id != super::vehicles::INSPECTION.id,
+            "examine a vehicle first"
+        );
         self.open_panel_with_return(id, None)
     }
 
-    fn open_panel_with_return(&mut self, id: &str, return_look: Option<MapCursor>) -> Result<()> {
+    pub(super) fn open_panel_with_return(
+        &mut self,
+        id: &str,
+        return_look: Option<MapCursor>,
+    ) -> Result<()> {
         let def = self.listed(id)?;
         let step = (def.open)(self);
         ensure!(
@@ -716,10 +770,19 @@ impl Session<'_> {
                 // A page chosen on the map is the only one above the list.
                 let row = self.panel.row.take().unwrap_or(NO_ROW);
                 self.panel.pages.push(Page { key, row });
-                self.panel.filter.clear();
+                if self.panel.id == super::look::LIST_ITEMS.id
+                    && (!self.panel.filter.is_empty() || !self.panel.nearby_filters.is_empty())
+                {
+                    self.panel
+                        .nearby_filters
+                        .push(std::mem::take(&mut self.panel.filter));
+                } else {
+                    self.panel.filter.clear();
+                }
             }
             Step::ChangedSquare { from } | Step::ResetSquare { from } => {
                 self.panel.pages.clear();
+                self.panel.nearby_filters.clear();
                 self.panel.row = None;
                 self.panel.filter.clear();
                 self.panel.cursor = Some(cursor(from, false));
@@ -730,6 +793,9 @@ impl Session<'_> {
     /// Act on a row of the open list, or only move the cursor there with
     /// [`SELECT`]. A client may send this late, so everything is checked.
     pub(crate) fn pick(&mut self, panel: &str, row: u64, action: char) -> Result<()> {
+        if panel == super::look::LIST_ITEMS.id && matches!(action, '+' | '-') && row != NO_ROW {
+            bail!(Gone("priorities apply to the entire item list"));
+        }
         let (def, initial_enabled, built) = self.shown_list(panel, row)?;
         let menu = &self.panel;
         ensure!(
@@ -751,6 +817,9 @@ impl Session<'_> {
                 action != 'y' || data::selected(self) == Some(row),
                 "select this reply first"
             );
+        }
+        if menu.examined_terminal().is_some() && data::selected(self) != Some(row) {
+            bail!(Gone("the selected terminal command has changed"));
         }
         // A delayed click or a whole-list shortcut may name a choice the
         // filter has since hidden. Resolve it against the live visible rows.
@@ -782,6 +851,15 @@ impl Session<'_> {
                 (def.content)(self, &named, Language::default())
             }
         };
+        // In V only the item filter uses a whole-list r. Never turn a
+        // delayed request to remove a creature rule into a filter reset.
+        if panel == super::look::LIST_ITEMS.id
+            && action == 'r'
+            && list.whole.contains(&'r')
+            && row != NO_ROW
+        {
+            bail!(Gone("reset requires the entire item list"));
+        }
         // An action for the whole list does not depend on the chosen row.
         let row = if list.whole.contains(&action) { 0 } else { row };
         let danger = list.rows.iter().any(|r| r.id == row && r.danger);
@@ -803,7 +881,65 @@ impl Session<'_> {
         if enabled && panel == super::look::JUMP.id {
             return self.jump_choice(row, action);
         }
+        if enabled && panel == super::vehicles::INSPECTION.id {
+            ensure!(
+                data::selected(self) == Some(row),
+                "the selected mount has changed"
+            );
+            return self.vehicle_inspection_choice(row, action);
+        }
         if panel == super::look::LIST_ITEMS.id {
+            if matches!(action, 'a' | 'r') && !list.whole.contains(&action) {
+                if row == NO_ROW
+                    || !enabled
+                    || !menu.pages.is_empty()
+                    || data::selected(self) != Some(row)
+                {
+                    bail!(Gone("the selected creature has changed"));
+                }
+                let change = list
+                    .rows
+                    .iter()
+                    .find(|r| r.id == row)
+                    .and_then(|r| self.nearby_rule(r))
+                    .filter(|rule| rule.key() == action)
+                    .ok_or(Gone("the safe mode rule has changed"))?;
+                let (index, deed) = change.record();
+                self.perform(&crate::safe_mode::PANEL, index, deed)?;
+                return Ok(());
+            }
+            // A delayed creature shortcut belongs to the selected row of
+            // the direct V list. Never retarget it after a filter or a move.
+            if matches!(action, 'x' | 'f') {
+                ensure!(
+                    enabled
+                        && menu.pages.is_empty()
+                        && menu.return_look.is_none()
+                        && data::selected(self) == Some(row),
+                    "the selected creature has changed"
+                );
+                if action == 'x' {
+                    return self.look_from_nearby(row);
+                }
+                let at = self
+                    .nearby_aim_target(row)
+                    .context("cannot aim at this creature")?;
+                self.begin_aim(None)?;
+                self.aim.as_mut().context("missing aiming cursor")?.target = at;
+                return Ok(());
+            }
+            if enabled && matches!(action, '<' | '>') {
+                // A stale arrow must not move a different selection, even
+                // if the previous row remains visible after filtering.
+                if data::selected(self) != Some(row) {
+                    bail!(Gone("the selected item has changed"));
+                }
+                let at = list.nearby_locations[usize::from(action == '>')]
+                    .ok_or(Gone("this item has no further location"))?;
+                self.panel.row = Some(at);
+                self.panel.read = 0;
+                return Ok(());
+            }
             if row != NO_ROW
                 && !menu.filter.trim().is_empty()
                 && !data::visible(self).contains(&row)
@@ -812,6 +948,18 @@ impl Session<'_> {
             }
             if enabled && action == 'm' {
                 return self.look_from_nearby(row);
+            }
+            if let Some(priority) = Priority::action(action) {
+                self.panel.edit = Some(priority.edit(&self.scenario_controls));
+                return Ok(());
+            }
+            if action == 'r' {
+                // Only the items tab offers a whole-list reset. A search
+                // with no matches still has this action, with row zero.
+                self.panel.filter.clear();
+                self.panel.row = None;
+                self.panel.read = 0;
+                return Ok(());
             }
             if action == 'o' {
                 self.panel.nearby_categories = !self.panel.nearby_categories;
@@ -863,6 +1011,7 @@ impl Session<'_> {
             categories: self.panel.nearby_categories,
             row,
             filter: self.panel.filter.clone(),
+            filters: self.panel.nearby_filters.clone(),
             pages: self.panel.pages.clone(),
             origin: self.panel.return_look,
         };
@@ -957,6 +1106,7 @@ impl Session<'_> {
         if matches!(step, Step::Page(_)) {
             if from_map {
                 self.panel.pages.clear();
+                self.panel.nearby_filters.clear();
                 self.panel.row = None;
             } else {
                 ensure!(self.panel.pages.len() < PAGE_LIMIT, "too many pages");
@@ -1002,19 +1152,27 @@ impl Session<'_> {
             }
             return;
         }
-        if finished || step.changed() && self.listed(panel).is_err() {
+        if finished
+            || step.changed()
+                && (self.listed(panel).is_err() || !self.panel.terminal_still_present(self))
+        {
             self.cancel();
             return;
         }
         // A curtain or peephole can also be used from the work list. Only
         // a completed peek sets the viewpoint, never an interrupted job.
         if step == Step::Changed && self.mission.scenario_world() {
-            if let Some(from) = self.mission.world.peeked() {
+            let world = &self.mission.world;
+            let edge = world.peeked_edge();
+            if let Some(from) = world.peeked().or_else(|| edge.map(|_| world.player())) {
                 self.panel = PanelMenu {
                     id: super::look::PANEL.id.into(),
                     ..Default::default()
                 };
                 self.follow(Step::ChangedSquare { from });
+                if let Some(cursor) = &mut self.panel.cursor {
+                    cursor.edge = edge;
+                }
                 return;
             }
         }
@@ -1172,11 +1330,19 @@ impl Session<'_> {
                 return self.finish_temporary_orders()
             }
             '\u{1b}' if self.panel.escape_closes_npc_menu() => self.cancel(),
+            '\u{1b}' if self.panel.edge_vehicle_page().is_some() => self.cancel(),
+            '\u{1b}' if self.cancel_interior_menu() => return Ok(()),
+            '\u{1b}' if self.cancel_fireplace_menu() => return Ok(()),
             '\u{1b}' => match self.panel.pages.pop() {
                 Some(page)
                     if matches!(
                         self.panel.id.as_str(),
-                        "look" | "examine" | "jump" | "vehicle-devices"
+                        "look"
+                            | "examine"
+                            | "jump"
+                            | "terminal"
+                            | "vehicle-devices"
+                            | "vehicle-inspection"
                     ) && page.row == NO_ROW
                         && self.panel.pages.is_empty() =>
                 {
@@ -1184,7 +1350,9 @@ impl Session<'_> {
                 }
                 Some(page) => {
                     self.panel.row = Some(page.row).filter(|&row| row != NO_ROW);
-                    if self.panel.transfer.is_none() {
+                    if self.panel.id == super::look::LIST_ITEMS.id {
+                        self.panel.filter = self.panel.nearby_filters.pop().unwrap_or_default();
+                    } else if self.panel.transfer.is_none() {
                         self.panel.filter.clear();
                     }
                     self.panel.read = 0;
@@ -1200,6 +1368,10 @@ impl Session<'_> {
                 if let Some(panes) = &mut self.panel.transfer {
                     ensure!(self.panel.pages.is_empty(), "close item details first");
                     panes.before_filter = Some(self.panel.filter.clone());
+                } else if self.panel.id == super::look::LIST_ITEMS.id
+                    && !self.panel.filter.is_empty()
+                {
+                    self.panel.nearby_before_filter = Some(self.panel.filter.clone());
                 }
                 self.panel.edit = Some(Edit {
                     field: FILTER.into(),
@@ -1210,6 +1382,9 @@ impl Session<'_> {
             }
             'w' if self.examine_fixture_available() => {
                 return self.pick(super::look::EXAMINE.id, NO_ROW, key);
+            }
+            '+' | '-' if self.panel.id == super::look::LIST_ITEMS.id => {
+                return self.pick(super::look::LIST_ITEMS.id, NO_ROW, key);
             }
             'k' | 'w' | 'j' | 's' => {
                 let down = matches!(key, 'j' | 's');
@@ -1224,11 +1399,13 @@ impl Session<'_> {
                 let dialogue = self.panel.id == super::community::TALK.id
                     && self.mission.scenario_world()
                     && self.paged_list();
+                let wrap = dialogue
+                    || self.panel.id == super::look::LIST_ITEMS.id && self.panel.pages.is_empty();
                 // Without a chosen row, the first move chooses the first one.
                 let next = index.map_or(0, |index| {
-                    if dialogue && down && index + 1 == ids.len() {
+                    if wrap && down && index + 1 == ids.len() {
                         0
-                    } else if dialogue && !down && index == 0 {
+                    } else if wrap && !down && index == 0 {
                         ids.len() - 1
                     } else if down {
                         (index + 1).min(ids.len().saturating_sub(1))
@@ -1242,6 +1419,16 @@ impl Session<'_> {
             '[' | ']' => {
                 let row = data::page_row(self, key == ']').context("this list has no pages")?;
                 self.panel.row = Some(row);
+            }
+            '<' | '>'
+                if self.panel.id == super::look::LIST_ITEMS.id && self.panel.pages.is_empty() =>
+            {
+                if let Some(list) = data::current(self, Language::default()) {
+                    if let Some(row) = list.nearby_locations[usize::from(key == '>')] {
+                        self.panel.row = Some(row);
+                        self.panel.read = 0;
+                    }
+                }
             }
             '<' | '>' => {
                 let last = data::last_read(self).context("this list has no text")?;
@@ -1295,11 +1482,14 @@ impl Session<'_> {
                         .transfer
                         .as_mut()
                         .and_then(|p| p.before_filter.take())
+                        .or_else(|| menu.nearby_before_filter.take())
                         .unwrap_or_default();
                 }
                 return Ok(());
             }
+            '\u{15}' if menu.id == super::look::LIST_ITEMS.id => edit.text.clear(),
             '\n' if filter => {
+                menu.nearby_before_filter = None;
                 if let Some(panes) = &mut menu.transfer {
                     panes.before_filter = None;
                 }
@@ -1307,6 +1497,13 @@ impl Session<'_> {
                 if menu.id == super::look::EXAMINE.id || menu.id == super::bn::CHAT.id {
                     self.finish_uilist_filter();
                 }
+                return Ok(());
+            }
+            '\n' if menu.id == super::look::LIST_ITEMS.id => {
+                let priority = Priority::field(&edit.field).context("unknown priority field")?;
+                priority.commit(&mut self.scenario_controls, &edit.text);
+                menu.edit = None;
+                menu.read = 0;
                 return Ok(());
             }
             '\n' => {
@@ -1372,7 +1569,7 @@ impl Session<'_> {
                     let world = &self.mission.world;
                     self.panel.cursor = Some(MapCursor {
                         at: world.peeked().unwrap_or_else(|| world.player()),
-                        edge: None,
+                        edge: world.peeked_edge(),
                         dz: 0,
                         ..cursor
                     });

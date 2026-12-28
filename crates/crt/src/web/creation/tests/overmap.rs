@@ -194,6 +194,64 @@ fn scenario_overmap_search_preserves_the_cursor_and_private_marks() {
     assert_eq!(game.mission.world.elapsed_moves(), 0);
 }
 
+/// Leave a private result and reopen the map while choosing a door. Both
+/// viewers should return to the survivor's column on the preferred floor,
+/// even when only the owner has a waypoint in the sidebar.
+#[test]
+fn scenario_overmap_search_selection_stays_private_across_door_prompts() {
+    use crate::{controls::Mode, web::delta::SceneEncoder};
+    let mut game = play("lab_chal", "bionic_labtech");
+    let mut table = Table::new(&game);
+    let (data, _) = checkout();
+    let player @ [x, y, z] = game.overmap_player();
+    assert_ne!(z, 0);
+    let origin = [x, y, 0];
+    let private = [x + 13, y - 5, 0];
+    let term = "private89Q";
+    game.map_notes.write(private, format!("!: {term}")).unwrap();
+    let before = checkpoint::encode(data, &game).unwrap();
+    let mut watch = SceneEncoder::new();
+    let mut spectator = |game: &Session| {
+        let frame = Snapshot::for_web(game, Status::default(), Language::En);
+        let wire = serde_json::to_value(watch.encode_for_role(&frame, true)).unwrap();
+        assert!(wire.get("map_notes").is_none());
+        assert!(!wire.to_string().contains(term));
+        wire
+    };
+    table.type_keys("m.", &mut game);
+    assert_eq!(game.overmap_center(), origin);
+    let public = spectator(&game);
+    for (key, mode) in [('o', Mode::Open), ('c', Mode::Close)] {
+        if mode == Mode::Open {
+            table.done(search(origin, term), &mut game);
+            assert_eq!(spectator(&game)["screen"], public["screen"]);
+            table.done(result(private, term, 0, "search_confirm"), &mut game);
+        } else {
+            table.done(mark(private, "locate"), &mut game);
+        }
+        assert_eq!(game.overmap_center(), private);
+        table.done(mark(private, "toggle_waypoint"), &mut game);
+        let waypoint = (mode == Mode::Open).then_some(private);
+        assert_eq!(game.overmap_waypoint, waypoint);
+        assert_eq!(spectator(&game)["screen"], public["screen"]);
+        table.press(Input::Esc, &mut game);
+        table.press(Input::Char(key), &mut game);
+        assert_eq!(game.mode, mode);
+        table.press(Input::Char('m'), &mut game);
+        assert_eq!(game.mode, Mode::Overmap);
+        let reopened = spectator(&game);
+        assert_eq!(reopened["screen"]["body"][0], public["screen"]["body"][0]);
+        assert_eq!(reopened["overmap_mini"], public["overmap_mini"]);
+        assert_eq!(game.overmap_center(), origin);
+        assert_eq!(game.overmap_waypoint, waypoint);
+        assert!(game.overmap_search.is_none());
+    }
+    table.press(Input::Esc, &mut game);
+    assert_eq!(game.overmap_player(), player);
+    assert!(game.commands().is_empty());
+    assert!(checkpoint::encode(data, &game).unwrap() == before);
+}
+
 /// Find the starting terrain in both languages, then search for the actual
 /// generated terrain of an unseen floor. A name match must not reveal it.
 #[test]

@@ -1,6 +1,8 @@
+mod chart;
 mod levels;
 mod look;
 mod melee;
+mod nearby;
 mod pickup;
 mod safety;
 
@@ -24,12 +26,7 @@ fn shelter(seed: u64) -> Session<'static> {
     Session::new(start(data, seed, &options).build(data, Some(maps)).unwrap())
 }
 
-/// In BN TARGET the left button can only point, even on the reticle.
-/// Compare two clicks and a right-button shot to the ordinary fire key.
-#[test]
-fn scenario_target_clicks_select_and_only_the_right_button_fires() {
-    use crate::client::{tests::Table, Button, Command};
-    use crate::web::window::local_command;
+fn cemetery() -> Session<'static> {
     let (data, maps) = checkout();
     let options = CharacterOptions {
         name: Some("Sky".into()),
@@ -40,7 +37,17 @@ fn scenario_target_clicks_select_and_only_the_right_button_fires() {
         map_start: true,
         ..Default::default()
     };
-    let mut game = Session::new(start(data, 42, &options).build(data, Some(maps)).unwrap());
+    Session::new(start(data, 42, &options).build(data, Some(maps)).unwrap())
+}
+
+/// In BN TARGET the left button can only point, even on the reticle.
+/// Compare two clicks and a right-button shot to the ordinary fire key.
+#[test]
+fn scenario_target_clicks_select_and_only_the_right_button_fires() {
+    use crate::client::{tests::Table, Button, Command};
+    use crate::web::window::local_command;
+    let (data, _) = checkout();
+    let mut game = cemetery();
     let mut table = Table::new(&game);
     game.key('*').unwrap();
     let target = game.aim.unwrap().target;

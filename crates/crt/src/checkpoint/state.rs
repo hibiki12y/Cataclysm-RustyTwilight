@@ -574,7 +574,8 @@ impl MissionState {
                     } else if report.input == HomesteadInput::Disarm {
                         use crt_core::TrapOutcome::{Disarmed, Failed, Misfire};
                         game.world.trap_event().is_some_and(|e| {
-                            e.position == report.target
+                            e.zone.is_none()
+                                && e.position == report.target
                                 && matches!(e.outcome, Disarmed | Failed | Misfire)
                                 && report.completed == (e.outcome == Disarmed)
                         })
