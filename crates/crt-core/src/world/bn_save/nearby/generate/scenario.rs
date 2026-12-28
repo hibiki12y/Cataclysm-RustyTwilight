@@ -56,6 +56,17 @@ impl<'a> World<'a> {
         maps: &MapLibrary,
         start: ScenarioStart<'_>,
     ) -> Result<(Self, StartSite)> {
+        Self::new_scenario_with_outfits(data, maps, start, true)
+    }
+
+    /// Earlier web games issued a loose item for a wearable holder. Choose
+    /// that rule before spawning the first resident and keep it on every map.
+    pub fn new_scenario_with_outfits(
+        data: &'a Catalog,
+        maps: &MapLibrary,
+        start: ScenarioStart<'_>,
+        scenario_outfits: bool,
+    ) -> Result<(Self, StartSite)> {
         let seed = start.seed;
         let mut plan = ScenarioMap::find(data, seed, start.location, start.bordered)?;
         plan.extra = start.map_extra.map(|id| (id.to_owned(), start.wave));
@@ -88,6 +99,7 @@ impl<'a> World<'a> {
         let mut world = Self::new(map, at)?;
         world.unsaved = Some(Box::new(Unsaved {
             atlas,
+            scenario_outfits,
             previews: Default::default(),
             seed,
             areas: Default::default(),
@@ -152,6 +164,11 @@ impl<'a> World<'a> {
         } else {
             "valley"
         }
+    }
+
+    /// Whether scenario residents wear their declared equipment holders.
+    pub fn scenario_outfits(&self) -> bool {
+        self.unsaved.as_ref().is_some_and(|u| u.scenario_outfits)
     }
 
     /// Absolute overmap terrain coordinates of the original starting tile.

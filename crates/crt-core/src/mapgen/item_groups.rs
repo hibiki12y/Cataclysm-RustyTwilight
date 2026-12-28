@@ -531,6 +531,21 @@ impl ItemGroups {
         name == EMPTY || self.0.contains_key(name)
     }
 
+    /// A fixed item in a class outfit can be supplied in a wearable holder.
+    /// Only an unambiguous, single-copy declaration proves that association.
+    pub(crate) fn outfit_container(&self, group: &str, item: &str) -> Option<&str> {
+        let group = self.0.get(group).filter(|group| group.collection)?;
+        let mut entries = group
+            .entries
+            .iter()
+            .filter(|entry| matches!(&entry.target, Target::Item(id) if id == item));
+        let entry = entries.next()?;
+        if entries.next().is_some() || entry.count != [1, 1] || entry.probability < 100 {
+            return None;
+        }
+        entry.state.as_deref()?.fixed_container()
+    }
+
     pub(crate) fn validate(&self, catalog: &Catalog) -> Result<()> {
         // The groups name each item several times.
         let items: BTreeSet<_> = catalog.item_ids().collect();

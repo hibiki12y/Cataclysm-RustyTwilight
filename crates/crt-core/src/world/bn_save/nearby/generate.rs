@@ -145,6 +145,8 @@ impl Atlas {
 #[derive(Debug, Clone)]
 pub(in crate::world) struct Unsaved {
     atlas: Arc<Atlas>,
+    /// A start rule, reconstructed before residents receive physical item ids.
+    scenario_outfits: bool,
     /// Read-only terrain drawings never register a visit, spawn or item.
     pub(in crate::world) previews: Arc<crate::world::senses::EdgeCache>,
     seed: u64,
@@ -416,6 +418,7 @@ impl BnSave {
         let mut next = world.clone();
         next.unsaved = Some(Box::new(Unsaved {
             atlas: atlas.clone(),
+            scenario_outfits: false,
             previews: Default::default(),
             seed,
             areas: BTreeSet::new(),

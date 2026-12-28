@@ -38,6 +38,12 @@ const CLOTHING_SLOTS: &[&str] = &[
     "extra",
 ];
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OutfitSlot {
+    Worn,
+    Carried,
+}
+
 /// BN fallback weapon categories when a class has no `weapon_override`.
 const WEAPON_FALLBACK_GROUPS: &[&str] = &[
     "npc_melee",
@@ -96,6 +102,26 @@ fn pick_group(world: &World<'_>, class_id: &str, slot: &str) -> Option<String> {
 }
 
 impl World<'_> {
+    /// Suppressing either part of a packaged outfit must not leave the
+    /// contents loose in the survivor's inventory or in a worn slot.
+    fn outfit_item_enabled(&self, id: &str) -> bool {
+        let data = self.map.catalog();
+        data.item_definition(id)
+            .is_some_and(|def| !def.liquid && !def.flags.contains("NO_DROP"))
+            && data.spawn_enabled(crate::SpawnKind::Item, id)
+    }
+
+    /// An item listed under worn_override may name the contents of a
+    /// holster. The wearable part is the declared outer item.
+    pub(super) fn outfit_holder(&self, group: &str, kind: Item) -> Option<Item> {
+        let data = self.map.catalog();
+        let name = data
+            .item_groups
+            .outfit_container(group, data.item_id(kind))?;
+        data.item_kind(name)
+            .filter(|&holder| self.resident_clothing(holder))
+    }
+
     /// Keep a teammate's belt, sheath or tool and its contents together. The
     /// normal loot path already handles charged stacks and bottled liquids.
     /// Nest solids before shelving the outer item, so neither the survivor
@@ -107,10 +133,7 @@ impl World<'_> {
         };
         // A mod can exclude the holder without excluding its contents.
         // Skip the entire package before separating its children.
-        if def.liquid
-            || def.flags.contains("NO_DROP")
-            || !data.spawn_enabled(crate::SpawnKind::Item, &piece.id)
-        {
+        if !self.outfit_item_enabled(&piece.id) {
             return Ok(Vec::new());
         }
         let solids = !def.count_by_charges
@@ -146,7 +169,7 @@ impl World<'_> {
         &mut self,
         group: &str,
         rolls: &mut Random,
-        limit: u32,
+        slot: OutfitSlot,
         team: bool,
     ) -> Result<Vec<u64>> {
         let data = self.map.catalog();
@@ -154,6 +177,10 @@ impl World<'_> {
         if group == "EMPTY_GROUP" || !data.item_groups.contains(group) {
             return Ok(ids);
         }
+        let limit = match slot {
+            OutfitSlot::Worn => 4,
+            OutfitSlot::Carried => 8,
+        };
         let mut details = *rolls;
         let rows = data.roll_death_drops(Some(group), &[], rolls)?;
         if team {
@@ -172,8 +199,33 @@ impl World<'_> {
         } else {
             for (item, count) in rows {
                 if let Some(kind) = data.item_kind(&item) {
+                    // A mercenary wears the sheath, with its knife inside.
+                    // The old campaign path keeps its original item numbers.
+                    let holder = (slot == OutfitSlot::Worn
+                        && self.scenario_outfits()
+                        && !self.resident_clothing(kind))
+                    .then(|| self.outfit_holder(group, kind))
+                    .flatten();
+                    if holder.is_some_and(|outer| {
+                        !self.outfit_item_enabled(&item)
+                            || !self.outfit_item_enabled(data.item_id(outer))
+                    }) {
+                        continue;
+                    }
                     for _ in 0..count.min(limit) {
-                        ids.extend(spawn_stored_item(self, kind)?);
+                        if let Some(outer) = holder {
+                            // A quantity limit on the contents must not
+                            // leave an empty holder in the player's pack.
+                            let mut next = self.clone();
+                            let id = next.insert_items(outer, 1, None)?;
+                            let child = next.insert_items(kind, 1, None)?;
+                            next.nest(child, id);
+                            next.shelve(id);
+                            *self = next;
+                            ids.push(id);
+                        } else {
+                            ids.extend(spawn_stored_item(self, kind)?);
+                        }
                     }
                 }
             }
@@ -291,7 +343,7 @@ impl World<'_> {
 
         // 2. Worn clothing (`worn_override` or standard BN clothing slots).
         if let Some(group) = overrides.as_ref().and_then(|o| o.worn_override.as_deref()) {
-            gear.worn = self.outfit_group(group, &mut rolls, 4, team)?;
+            gear.worn = self.outfit_group(group, &mut rolls, OutfitSlot::Worn, team)?;
         } else {
             for slot in CLOTHING_SLOTS {
                 let Some(group) = pick_group(self, class_id, slot) else {
@@ -312,7 +364,7 @@ impl World<'_> {
 
         // 3. Carried items (`carry_override` or default lighter).
         if let Some(group) = overrides.as_ref().and_then(|o| o.carry_override.as_deref()) {
-            gear.carried = self.outfit_group(group, &mut rolls, 8, team)?;
+            gear.carried = self.outfit_group(group, &mut rolls, OutfitSlot::Carried, team)?;
         } else if let Some(kind) = self.map.catalog().item_kind("lighter") {
             gear.carried.extend(spawn_stored_item(self, kind)?);
         }
@@ -479,8 +531,12 @@ mod tests {
         let group = "NC_PROF_NEIGHBORHOOD_MECHANIC_carry";
         let mut ordinary = Random(42);
         let mut team = ordinary;
-        let plain = w.outfit_group(group, &mut ordinary, 8, false).unwrap();
-        let packed = w.outfit_group(group, &mut team, 8, true).unwrap();
+        let plain = w
+            .outfit_group(group, &mut ordinary, OutfitSlot::Carried, false)
+            .unwrap();
+        let packed = w
+            .outfit_group(group, &mut team, OutfitSlot::Carried, true)
+            .unwrap();
         assert_eq!(ordinary, team);
         let loose = find_gear(&w, &plain, "medium_battery_cell");
         assert_eq!(w.cargo_charge(loose), Some(0));

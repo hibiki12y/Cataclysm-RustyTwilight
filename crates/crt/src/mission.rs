@@ -148,6 +148,15 @@ pub struct InjuryStart {
     pub wound: Option<Wound>,
 }
 
+/// Changes to web starts within the same campaign wave. A restored game
+/// must issue its original item ids before the first resident is registered.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StartVersion {
+    Current,
+    LegacyValley,
+    LooseNpcOutfits,
+}
+
 /// A saved run and a new run must initialize and price the same world.
 /// Resolve the catalog-dependent fields before entering this shared path.
 #[derive(Clone, Copy, Default)]
@@ -218,7 +227,7 @@ impl Start<'_> {
         data: &'a Catalog,
         maps: Option<&'a MapLibrary>,
     ) -> Result<Mission<'a>> {
-        self.prepare_scenario(data, maps, false)
+        self.prepare_scenario(data, maps, StartVersion::Current)
     }
 
     /// Old checkpoints must regenerate the original valley even if their
@@ -227,8 +236,9 @@ impl Start<'_> {
         mut self,
         data: &'a Catalog,
         maps: Option<&'a MapLibrary>,
-        legacy_start: bool,
+        version: StartVersion,
     ) -> Result<Mission<'a>> {
+        let legacy_start = version == StartVersion::LegacyValley;
         ensure!(
             !self.scenario_world
                 || self.campaign
@@ -609,7 +619,7 @@ impl Start<'_> {
             };
             let (mut game, generated) = if let Some(location) = location {
                 let scene = &origin.as_ref().context("missing scenario")?.0;
-                let (mut world, site) = World::new_scenario(
+                let (mut world, site) = World::new_scenario_with_outfits(
                     data,
                     maps.context("missing scenario maps")?,
                     crt_core::overmap::ScenarioStart {
@@ -623,6 +633,7 @@ impl Start<'_> {
                             .wave()
                             .context("missing scenario rules")?,
                     },
+                    version != StartVersion::LooseNpcOutfits,
                 )?;
                 world.set_weapon_wear(self.weapon_wear);
                 self.pickup.configure(&mut world);

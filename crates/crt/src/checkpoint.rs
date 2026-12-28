@@ -20,7 +20,9 @@ use serde::{Deserialize, Serialize};
 use crate::controls::{
     gear_for_key, panels::record::without_records, AimCursor, ItemMenu, Mode, Session,
 };
-use crate::mission::{CampaignRules, InjuryStart, Mission, PickupMode, ShelterKit, Start};
+use crate::mission::{
+    CampaignRules, InjuryStart, Mission, PickupMode, ShelterKit, Start, StartVersion,
+};
 
 const LEGACY_FORMAT: &str = "crt-save-v1";
 const FORMAT: &str = "crt-save-v2";
@@ -717,6 +719,9 @@ pub(crate) struct Checkpoint {
     /// The first web saves also used map_start, with a valley beneath the site.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     scenario_world: bool,
+    /// Omitted by the first native web scenarios, which gave out loose knives.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    scenario_outfits: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hazard: Option<(crt_core::FieldKind, u8)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -828,6 +833,8 @@ struct CheckpointRef<'a> {
     frontier_spawns: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     scenario_world: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    scenario_outfits: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     hazard: Option<(crt_core::FieldKind, u8)>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1381,7 +1388,11 @@ fn rules(data: &Catalog, initial: &Mission, revision: Revision) -> Result<u64> {
         serde_json::to_writer(
             &mut bytes,
             &(
-                "scenario_world_v1",
+                if initial.world.scenario_outfits() {
+                    "scenario_world_v2"
+                } else {
+                    "scenario_world_v1"
+                },
                 seed,
                 atlas,
                 initial.world.active_zone(),
@@ -1520,6 +1531,10 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
     ensure!(
         game.character.is_none() || has_character,
         "invalid character setup"
+    );
+    ensure!(
+        !game.scenario_outfits || game.scenario_world,
+        "invalid scenario outfit setting"
     );
     // Native scenarios use their own spawn tables. An imported survivor
     // cannot have character options, even when it shares native travel.
@@ -2081,7 +2096,13 @@ pub fn restore_authorized<'a>(
     .prepare_scenario(
         data,
         maps,
-        !saved.scenario_world && saved.starting_floor.is_none(),
+        if saved.scenario_world && !saved.scenario_outfits {
+            StartVersion::LooseNpcOutfits
+        } else if !saved.scenario_world && saved.starting_floor.is_none() {
+            StartVersion::LegacyValley
+        } else {
+            StartVersion::Current
+        },
     )?;
     ensure!(
         StartingFloor::of(&mission) == saved.starting_floor,
@@ -2279,6 +2300,7 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
             .as_ref()
             .is_some_and(|c| c.frontier_spawns),
         scenario_world: session.initial.scenario_world(),
+        scenario_outfits: session.initial.world.scenario_outfits(),
         sleeping: session.sleeping,
         alarm_menu: session.alarm_menu,
         treat_disinfect: session.treat_disinfect,
@@ -2483,7 +2505,9 @@ mod tests {
             injury_start: Some(crate::mission::InjuryStart::default()),
             ..Default::default()
         };
-        let mut old = start.prepare_scenario(data, Some(maps), true).unwrap();
+        let mut old = start
+            .prepare_scenario(data, Some(maps), StartVersion::LegacyValley)
+            .unwrap();
         old.activate_start().unwrap();
         let bytes = encode(data, &Session::new(old)).unwrap();
         let saved = parse(&bytes).unwrap();
@@ -2537,6 +2561,10 @@ mod tests {
             assert_eq!(raw["game"]["character"]["map_start"], true);
             assert_eq!(raw["game"].get("scenario_world").is_some(), scenario_world);
             assert_eq!(
+                raw["game"].get("scenario_outfits").is_some(),
+                scenario_world
+            );
+            assert_eq!(
                 raw["game"].get("frontier_spawns").is_some(),
                 !scenario_world
             );
@@ -2548,10 +2576,9 @@ mod tests {
 
             let mut switched = raw.clone();
             if scenario_world {
-                switched["game"]
-                    .as_object_mut()
-                    .unwrap()
-                    .remove("scenario_world");
+                let fields = switched["game"].as_object_mut().unwrap();
+                fields.remove("scenario_world");
+                fields.remove("scenario_outfits");
             } else {
                 switched["game"]["scenario_world"] = true.into();
             }
@@ -2565,6 +2592,10 @@ mod tests {
                 "{error:#}"
             );
             if !scenario_world {
+                let mut invalid = raw;
+                invalid["game"]["scenario_outfits"] = true.into();
+                let error = parse(&signed(invalid).unwrap()).err().unwrap();
+                assert_eq!(error.to_string(), "invalid scenario outfit setting");
                 continue;
             }
             for field in [
@@ -2592,6 +2623,54 @@ mod tests {
                 "{error:#}"
             );
         }
+    }
+
+    /// Both generations of native web saves use the same release number.
+    /// Keep each outfit rule across a reload and reject changing only its flag.
+    #[test]
+    fn scenario_outfits_round_trip_without_upgrading_old_saves() -> Result<()> {
+        let (data, maps) = crate::client::tests::checkout();
+        let character = crt_core::character::CharacterOptions {
+            location: Some("sloc_shelter".into()),
+            map_start: true,
+            freeform: true,
+            ..Default::default()
+        };
+        let start = Start {
+            campaign: true,
+            scenario_world: true,
+            seed: Some(42),
+            character: Some(&character),
+            survivor: Some(Survivor::new(data)),
+            combat: true,
+            ranged: true,
+            injury_start: Some(crate::mission::InjuryStart::default()),
+            ..Default::default()
+        };
+        for (version, packed) in [
+            (StartVersion::LooseNpcOutfits, false),
+            (StartVersion::Current, true),
+        ] {
+            let mut mission = start.prepare_scenario(data, Some(maps), version)?;
+            mission.activate_start()?;
+            let bytes = encode(data, &Session::new(mission))?;
+            let raw: serde_json::Value = serde_json::from_slice(&bytes)?;
+            assert_eq!(raw["game"].get("scenario_outfits").is_some(), packed);
+            let loaded = decode_with_maps(&bytes, data, maps)?;
+            assert_eq!(loaded.initial.world.scenario_outfits(), packed);
+            assert_eq!(loaded.mission.world.scenario_outfits(), packed);
+            assert!(bytes == encode(data, &loaded)?);
+            let mut swapped = parse(&bytes)?;
+            swapped.scenario_outfits = !packed;
+            let error = restore(swapped, data, Some(maps))
+                .err()
+                .context("changed outfit rule accepted")?;
+            assert!(
+                error.to_string().contains("save data mismatch"),
+                "{error:#}"
+            );
+        }
+        Ok(())
     }
 
     /// A new game butchers a person as a job, which tells its result itself.

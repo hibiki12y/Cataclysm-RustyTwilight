@@ -108,6 +108,14 @@ fn capacity(data: &Catalog, vessel: &str) -> u64 {
 }
 
 impl ItemModifier {
+    /// A fixed outer item, distinct from any cargo inserted into it.
+    pub(super) fn fixed_container(&self) -> Option<&str> {
+        match self.container.as_ref()? {
+            Source::Item(id) => Some(id),
+            Source::Group(_) => None,
+        }
+    }
+
     /// `rule` is what the same entry means for a gun.
     pub(super) fn read(value: &Value, rule: &GunModifier) -> Self {
         let names = |item: &str, group: &str| {
