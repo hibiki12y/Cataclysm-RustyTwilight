@@ -608,7 +608,13 @@ fn a_list_is_data_and_text_comes_from_it() {
     table.done(act(row, 'n'), &mut game);
     table.type_keys("qr", &mut game);
     let edit = &snapshot(&game)["list"]["edit"];
-    assert_eq!(edit, &json!({"label": "메모", "text": "qr", "limit": 60}));
+    assert_eq!(
+        edit,
+        &json!({
+            "editor": format!("{ID}:{row}:note"),
+            "label": "메모", "text": "qr", "limit": 60
+        })
+    );
     for editing in [true, false] {
         for language in [Language::Ko, Language::En] {
             let view = View {
