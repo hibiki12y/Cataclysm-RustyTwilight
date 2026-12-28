@@ -69,7 +69,7 @@ fn roll(rolls: &mut Random, value: f64) -> u16 {
 }
 
 /// A draw with a chance in millionths. A certain one draws nothing.
-fn chance(rolls: &mut Random, ppm: u32) -> bool {
+pub(in crate::world) fn chance(rolls: &mut Random, ppm: u32) -> bool {
     match ppm {
         0 => false,
         1_000_000.. => true,
@@ -278,6 +278,48 @@ impl Injuries {
     }
 }
 
+/// The body window uses the same treatment priority for either patient.
+pub(in crate::world) struct DressingNeed {
+    pub missing: u16,
+    pub bleeding: bool,
+    pub bitten: bool,
+    pub bandage: Option<u32>,
+    pub disinfect: Option<u32>,
+}
+
+impl DressingNeed {
+    pub(in crate::world) fn priority(&self, heal: &Heal, level: u8, rules: &DressingRules) -> i32 {
+        let better = |power: i32, second: bool, left: Option<u32>| {
+            let Some(left) = left else {
+                return 500 + i32::from(self.missing);
+            };
+            let now = rules.intensity(second, left) as i32;
+            if power > now {
+                100 + power - now
+            } else {
+                0
+            }
+        };
+        let (bandage, disinfect) = (heal.bandage.at(level), heal.disinfect.at(level));
+        let mut best = 0;
+        if bandage > 0 {
+            best = if self.bleeding {
+                2000
+            } else {
+                better(bandage, false, self.bandage)
+            };
+        }
+        if disinfect > 0 && !self.bleeding {
+            best = best.max(if self.bitten {
+                1000
+            } else {
+                better(disinfect, true, self.disinfect)
+            });
+        }
+        best
+    }
+}
+
 /// What one remedy did.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CareReport {
@@ -298,7 +340,26 @@ pub struct CareReport {
 }
 
 impl CareReport {
-    fn new(part: BodyPart) -> Self {
+    /// Only wounds present at the time of treatment contribute to first aid
+    /// practice. A failed cure gives the same practice as a successful one.
+    pub(in crate::world) fn practice(self, rule: &Heal, level: u8) -> u32 {
+        let mut practice = i64::from(rule.limb_practice);
+        for (result, chance) in [
+            (self.bleed, rule.bleed),
+            (self.bite, rule.bite),
+            (self.infection, rule.infect),
+        ] {
+            if result.is_some() {
+                practice += i64::from(chance.practice);
+            }
+        }
+        for strength in [rule.bandage, rule.disinfect] {
+            practice += 3000 * i64::from(strength.at(level).max(0));
+        }
+        (practice / 1000).max(9) as u32
+    }
+
+    pub(in crate::world) fn new(part: BodyPart) -> Self {
         Self {
             part,
             gained: 0,
@@ -414,38 +475,16 @@ impl<'a> World<'a> {
         };
         let rules = self.map.catalog().dressing_rules();
         let level = self.skill("firstaid");
-        let (bandage, disinfect) = (heal.bandage.at(level), heal.disinfect.at(level));
         let score = |part: BodyPart| {
             let p = health.part(part);
-            let missing = i32::from(p.max_hp - p.hp);
-            let better = |level: i32, on: bool, second: bool, left: u32| {
-                if !on {
-                    return 500 + missing;
-                }
-                let now = rules.intensity(second, left) as i32;
-                if level > now {
-                    100 + level - now
-                } else {
-                    0
-                }
-            };
-            let mut best = 0;
-            if bandage > 0 {
-                best = if p.bleeding > 0 {
-                    2000
-                } else {
-                    better(bandage, p.bandaged, false, p.bandage_seconds)
-                };
+            DressingNeed {
+                missing: p.max_hp - p.hp,
+                bleeding: p.bleeding > 0,
+                bitten: p.bitten,
+                bandage: p.bandaged.then_some(p.bandage_seconds),
+                disinfect: (p.disinfected_seconds > 0).then_some(p.disinfected_seconds),
             }
-            if disinfect > 0 && p.bleeding == 0 {
-                let on = p.disinfected_seconds > 0;
-                best = best.max(if p.bitten {
-                    1000
-                } else {
-                    better(disinfect, on, true, p.disinfected_seconds)
-                });
-            }
-            best
+            .priority(heal, level, rules)
         };
         // The first of the highest values wins.
         parts
@@ -488,7 +527,6 @@ impl<'a> World<'a> {
             report.gained = state.heal(value.min(i32::from(u16::MAX)) as u16);
         }
         let rolls = &mut self.injury_rolls;
-        let mut practice = i64::from(rule.limb_practice);
         if state.bleeding > 0 {
             let stopped = chance(rolls, rule.bleed.ppm);
             if stopped {
@@ -496,7 +534,6 @@ impl<'a> World<'a> {
                 state.bleed_seconds = 0;
             }
             report.bleed = Some(stopped);
-            practice += i64::from(rule.bleed.practice);
         }
         if state.bitten {
             let cleaned = chance(rolls, rule.bite.ppm);
@@ -504,7 +541,6 @@ impl<'a> World<'a> {
                 state.clear_wound();
             }
             report.bite = Some(cleaned);
-            practice += i64::from(rule.bite.practice);
         }
         let mut recover = 0;
         if state.infected {
@@ -514,7 +550,6 @@ impl<'a> World<'a> {
                 state.clear_wound();
             }
             report.infection = Some(cured);
-            practice += i64::from(rule.infect.practice);
         }
         let missing = state.max_hp - state.hp;
         for disinfect in [false, true] {
@@ -539,7 +574,6 @@ impl<'a> World<'a> {
                 state.damage_bandaged = missing;
                 report.bandage = shown;
             }
-            practice += 3000 * i64::from(power);
         }
         if recover > 0 {
             if let Some(timers) = self.needs.as_mut().and_then(|n| n.disease.as_mut()) {
@@ -572,7 +606,7 @@ impl<'a> World<'a> {
             }
         }
         if practise {
-            self.practice("firstaid", (practice / 1000).max(9) as u32, 10);
+            self.practice("firstaid", report.practice(rule, level), 10);
         }
         report
     }
@@ -851,6 +885,14 @@ impl<'a> World<'a> {
         if !self.allows_remedy_bandages() || self.food(id).is_some() {
             return None;
         }
+        self.carried_heal_use(id)
+    }
+
+    /// NPC treatment checks the heal actor even on edible items.
+    pub(in crate::world) fn carried_heal_use(
+        &self,
+        id: u64,
+    ) -> Option<(usize, Item, &'a UseAction)> {
         let it = self.instance(id)?;
         if it.position.is_some() {
             return None;

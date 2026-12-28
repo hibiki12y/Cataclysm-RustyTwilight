@@ -1,5 +1,7 @@
 //! A made-up camp with a medic and a cook, so that no edit of the BN data
 //! changes a result.
+mod treatment;
+
 use super::super::body::{Profile, Rules};
 use super::super::features::tests::{bytes, load, refusal};
 use super::super::*;
@@ -18,6 +20,20 @@ fn data() -> &'static (Catalog, CommunityCatalog) {
             {"type":"COMESTIBLE","comestible_type":"FOOD","id":"ration","name":"ration","volume":"250 ml","weight":"100 g","calories":300,"quench":20,"price":100},
             {"type":"COMESTIBLE","comestible_type":"MED","id":"bandages","name":"bandage","volume":"250 ml","weight":"70 g","charges":3,"stack_size":9,
                 "price":200,"use_action":{"type":"heal","bandages_power":4,"bleed":0.9,"move_cost":300}},
+            {"type":"GENERIC","id":"rag","name":"rag","stackable":true,"volume":"1 ml","weight":"1 g",
+                "use_action":{"type":"heal","move_cost":200,"bleed":1,"used_up_item":"rag_bloody"}},
+            {"type":"GENERIC","id":"rag_bloody","name":"used rag","volume":"1 ml","weight":"1 g"},
+            {"type":"TOOL","id":"medtool","name":"healing tool","volume":"1 ml","weight":"1 g","max_charges":2,"initial_charges":2,"charges_per_use":2,
+                "use_action":{"type":"heal","move_cost":150,"limb_power":5,"head_power":0,"torso_power":8}},
+            {"type":"GENERIC","id":"harmful","name":"harmful","volume":"1 ml","weight":"1 g",
+                "use_action":{"type":"heal","move_cost":1,"limb_power":1,"head_power":-0.25}},
+            {"type":"CONTAINER","id":"jar","name":"jar","weight":"10 g","volume":"500 ml","contains":"500 ml","seals":true,"watertight":true},
+            {"type":"COMESTIBLE","comestible_type":"MED","id":"cleaner","name":"antiseptic","phase":"liquid","volume":"5 ml","weight":"1 g","charges":2,
+                "use_action":{"type":"heal","move_cost":100,"bite":1,"infect":1,"disinfectant_power":4,"effects":[{"id":"pkill1","duration":120}]}},
+            {"type":"effect_type","id":"bite","name":["Bite"]},
+            {"type":"effect_type","id":"infected","name":["Infection"]},
+            {"type":"effect_type","id":"recover","name":["Recovering"]},
+            {"type":"mutation","id":"SPECIAL","name":"Special","points":1,"description":"Special treatment","can_only_heal_with":["cleaner"],"can_heal_with":["medtool"]},
             {"type":"COMESTIBLE","comestible_type":"MED","id":"aspirin","name":"aspirin","volume":"250 ml","weight":"1 g","charges":20,"stack_size":200,
                 "price":500,"healthy":-1,"use_action":{"type":"consume_drug","activation_message":"ok","effects":[{"id":"pkill1","duration":720}]}},
             {"type":"ARMOR","id":"pack","name":"pack","volume":"2 L","weight":"600 g","covers":["torso"],"coverage":15,"storage":"2 L","price":500},
@@ -36,6 +52,7 @@ fn data() -> &'static (Catalog, CommunityCatalog) {
             {"type":"npc_class","id":"medic","name":"medic","job_description":"medic",
                 "skills":[{"skill":"firstaid","level":{"constant":2}}]},
             {"type":"npc","id":"cook","name_suffix":"cook","class":"helper","faction":"camp"},
+            {"type":"npc","id":"bn_resident_7","name_suffix":"Pat","class":"helper","faction":"camp"},
             {"type":"npc","id":"doc","name_suffix":"doc","class":"medic","faction":"camp"}
         ]);
         (
@@ -499,4 +516,59 @@ fn a_vehicle_wall_blocks_adjacent_can_walk_and_way_to() {
     assert!(!w.can_walk(near, far));
     assert_ne!(w.way_to(near, far), Some(far));
     assert_ne!(w.way_to(near, far), Some(near));
+}
+
+/// A resident who arrived in play has no starting inventory in the receiving
+/// world. Check a real meal and refuse losses of live or unissued items.
+#[test]
+fn late_resident_can_spend_its_own_meal_and_reload() {
+    let start = || camp(Some(Wave::CURRENT));
+    let mut w = start();
+    pass(&mut w, 1);
+    let id = add(&mut w, "cook", at(5, 1), Duty::Follow, &["ration", "coin"]);
+    let gear = npc(&w, id).gear.as_ref().unwrap();
+    let (ration, coin) = (gear.carried[0], gear.carried[1]);
+    w.npc_mut(id).needs.thirst = 200;
+    w.npc_mut(id).needs.stored_kcal = 14_000;
+    pass(&mut w, 300);
+    assert_eq!(state(&w, id)["spent"], json!([ration]));
+    assert_eq!(bytes(&load(start(), &bytes(&w)).unwrap()), bytes(&w));
+    for bad in [0, coin, w.last_item_id() + 1] {
+        assert_eq!(
+            refusal(start(), &w, "/features/survival/spent", json!([bad])),
+            "invalid resident survival state"
+        );
+    }
+}
+
+/// A bandage given to a late companion belongs to the handover record.
+/// Spending the final charge must erase that entry without a second loss.
+#[test]
+fn late_resident_spends_handed_over_medicine_once() {
+    let start = || {
+        let mut w = camp(Some(Wave::CURRENT));
+        let pack = w.insert_items(crate::Item::Bandage, 1, None).unwrap();
+        (w, pack)
+    };
+    let (mut w, pack) = start();
+    pass(&mut w, 1);
+    let id = add(&mut w, "cook", at(1, 1), Duty::Follow, &["pack"]);
+    let gear = w.npc_mut(id).gear.as_mut().unwrap();
+    gear.worn = std::mem::take(&mut gear.carried);
+    w.give_companion(id, pack, Handover::Carry).unwrap();
+    assert!(npc(&w, id)
+        .features
+        .kit
+        .as_ref()
+        .unwrap()
+        .got
+        .contains(&pack));
+    let mut w = load(start().0, &bytes(&w)).unwrap();
+    w.npc_mut(id).hp = 40;
+    wait(&mut w, 40);
+    assert!(w.cargo_item(pack).is_none());
+    assert!(npc(&w, id).features.kit.is_none());
+    assert!(state(&w, id)["spent"].is_null());
+    assert_eq!(state(&w, id)["dressings"]["0"]["bandage_wounds"], 44);
+    assert_eq!(bytes(&load(start().0, &bytes(&w)).unwrap()), bytes(&w));
 }

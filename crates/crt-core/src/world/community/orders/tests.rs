@@ -1,6 +1,8 @@
 //! Tests for companion rules, orders, walking, sleep, gear handover and
 //! snapshot validation (N09).
 
+mod layers;
+
 use super::*;
 use crate::{
     community::{CommunityCatalog, Handover, KitRefusal, NpcGear},
@@ -48,6 +50,8 @@ fn data() -> &'static (Catalog, CommunityCatalog) {
             weapon("lead_base", 0, 0, 100, 44000, &[]),
             coat("coat_a", 1000, 1000, 500, 10, &[]),
             coat("coat_b", 1000, 1000, 500, 10, &[]),
+            coat("coat_inner", 1000, 1000, 500, 4, &["SKINTIGHT"]),
+            coat("coat_outer", 1000, 1000, 500, 17, &["OUTER"]),
             coat("locked_coat", 500, 500, 500, 10, &["NO_TAKEOFF"]),
             coat("pack", 20000, 100, 100, 0, &[]),
             coat("suit_frame", 0, 500, 500, 10, &["POWERARMOR_EXO"]),
@@ -131,14 +135,21 @@ fn give_stored(w: &mut World<'_>, npc_id: u32, name: &str, slot: &str) -> u64 {
     item
 }
 
+/// Collect the empty pack before wearing it. A survivor with no pockets
+/// would leave a normal supply on the ground, outside the saved inventory.
+fn wear_pack(w: &mut World<'_>) {
+    let kind = w.map.catalog().item_kind("pack").unwrap();
+    w.place_ground_stack(w.player, kind, 1).unwrap();
+    let pack = w.items.last_id;
+    w.collect(w.instance(pack).unwrap());
+    w.items.worn = w.wearing(pack, w.armor_stats(kind).unwrap());
+    let item = w.instance(pack).unwrap();
+    assert!(item.equipped && item.position.is_none());
+}
+
 fn carry_item(w: &mut World<'_>, name: &str) -> u64 {
     if !w.worn_armor_ids().any(|_| true) {
-        let pack_kind = w.map.catalog().item_kind("pack").unwrap();
-        w.place_ground_stack(at(1, 0), pack_kind, 1).unwrap();
-        let pack = w.items.last_id;
-        w.receive_native_supply(pack).unwrap();
-        let stats = w.armor_stats(pack_kind).unwrap();
-        w.items.worn = w.wearing(pack, stats);
+        wear_pack(w);
     }
     let kind = w.map.catalog().item_kind(name).unwrap();
     w.place_ground_stack(at(1, 0), kind, 1).unwrap();
@@ -505,12 +516,7 @@ fn returning_starting_weapon_to_carry_clears_kit_and_keeps_fists() {
     npc.strength = 8;
     npc.hp = npc.max_hp();
     npc.duty = Duty::Follow;
-    let pack_kind = restored.map.catalog().item_kind("pack").unwrap();
-    restored.place_ground_stack(at(1, 0), pack_kind, 1).unwrap();
-    let pack = restored.items.last_id;
-    restored.receive_native_supply(pack).unwrap();
-    let stats = restored.armor_stats(pack_kind).unwrap();
-    restored.items.worn = restored.wearing(pack, stats);
+    wear_pack(&mut restored);
     let bat = give_stored(&mut restored, id, "bat", "weapon");
     give_stored(&mut restored, id, "pack", "worn");
     let _ = json;
@@ -526,18 +532,26 @@ fn returning_starting_weapon_to_carry_clears_kit_and_keeps_fists() {
     assert!(npc.gear.as_ref().unwrap().carried.contains(&bat));
 }
 
-/// Checks NO_UNWIELD and worn take refusals.
+/// A forced replacement must not bypass NO_TAKEOFF. Try the same coat
+/// through both operations and verify that refusing either changes nothing.
 #[test]
-fn worn_and_no_unwield_cannot_be_taken() {
+fn locked_clothing_and_no_unwield_cannot_be_taken() {
     let (mut w, id) = camp(Wave::CURRENT);
     w.npc_mut(id).position = at(1, 1);
     let glued = give_stored(&mut w, id, "glued", "weapon");
     let coat = give_stored(&mut w, id, "locked_coat", "worn");
+    let replacement = carry_item(&mut w, "coat_b");
+    let before = snap_json(&w);
     assert_eq!(w.take_from_companion(id, glued), Err(KitRefusal::HeldFast));
     assert_eq!(
         w.take_from_companion(id, coat),
         Err(KitRefusal::CannotLetGo)
     );
+    assert_eq!(
+        w.give_companion(id, replacement, Handover::Wear),
+        Err(KitRefusal::CannotLetGo)
+    );
+    assert_eq!(snap_json(&w), before);
 }
 
 /// Checks Engagement::Hit respects `struck_until` and expires after 60,000 moves.

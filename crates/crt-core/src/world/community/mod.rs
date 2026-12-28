@@ -57,6 +57,7 @@ pub use hospital::HospitalProgress;
 pub(in crate::world) use hospital::DATA as ANALYSIS_FILE;
 mod import;
 mod kit;
+mod layers;
 pub use kit::{Handover, KitRefusal};
 mod lift;
 pub use lift::LiftBlocked;
@@ -145,6 +146,7 @@ const FEATURES: &[features::Feature] = &[
     #[cfg(test)]
     features::tests::DRILL,
     kit::KIT,
+    layers::LAYERS,
     combat::COMBAT,
     turns::BRAWL,
     survival::SURVIVAL,
@@ -253,6 +255,8 @@ struct Features {
     orders: Option<orders::Orders>,
     #[serde(skip_serializing_if = "Option::is_none")]
     kit: Option<kit::Kit>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    armor_order: Option<Vec<u64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     bile: Option<bile::Bile>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -485,6 +489,9 @@ pub(super) struct Community {
     errands: BTreeSet<u32>,
     /// Where a refugee center can be placed, until the next command.
     offered_refuge: Option<i32>,
+    /// Bleeding on arrival, before combat advances each effect's clock.
+    /// Distant residents already keep their complete imported profiles.
+    starting_bleeds: BTreeMap<u32, Vec<body::Affliction>>,
     /// Unplaced distant BN residents as imported, for restore validation.
     distant_start: BTreeMap<i32, distant::Distant>,
     /// Pre-imported parked-zone absent followers waiting for first entry.
@@ -546,6 +553,7 @@ impl World<'_> {
             deeds: Vec::new(),
             errands: BTreeSet::new(),
             offered_refuge: None,
+            starting_bleeds: BTreeMap::new(),
             distant_start: BTreeMap::new(),
             waiting_start: BTreeSet::new(),
             state: State {

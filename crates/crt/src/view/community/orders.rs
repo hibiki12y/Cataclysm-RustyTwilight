@@ -387,43 +387,30 @@ pub(crate) fn gear_list(game: &Session, menu: &PanelMenu, language: Language) ->
             continue;
         }
         if let Some(gear) = npc.gear.as_ref() {
-            if let Some(id) = gear.weapon.filter(|&i| i < GEAR_SHIFT) {
+            let mut add_item = |id, slot: &str| {
+                if id >= GEAR_SHIFT {
+                    return;
+                }
                 let name = world
                     .cargo_item(id)
                     .map(|c| item_label(c.kind))
                     .unwrap_or_default();
-                let mut row = PanelRow::new(
-                    header_id + id,
-                    [name, tr("무기", "held").to_owned(), String::new()],
-                );
+                let mut row = PanelRow::new(header_id + id, [name, slot.to_owned(), String::new()]);
                 if let Err(r) = world.companion_can_take(npc.id, id) {
                     let (ko, en) = gear_refusal(r);
                     row.enabled = false;
                     row.detail = language.text(&ko, &en).to_owned();
                 }
                 list.rows.push(row);
+            };
+            if let Some(id) = gear.weapon {
+                add_item(id, tr("무기", "held"));
             }
-            for &id in gear.worn.iter().filter(|&&i| i < GEAR_SHIFT) {
-                let name = world
-                    .cargo_item(id)
-                    .map(|c| item_label(c.kind))
-                    .unwrap_or_default();
-                let mut row = PanelRow::new(
-                    header_id + id,
-                    [name, tr("착용 중", "worn").to_owned(), String::new()],
-                );
-                row.enabled = false;
-                list.rows.push(row);
+            for &id in &gear.worn {
+                add_item(id, tr("착용 중", "worn"));
             }
-            for &id in gear.carried.iter().filter(|&&i| i < GEAR_SHIFT) {
-                let name = world
-                    .cargo_item(id)
-                    .map(|c| item_label(c.kind))
-                    .unwrap_or_default();
-                list.rows.push(PanelRow::new(
-                    header_id + id,
-                    [name, tr("가방", "carried").to_owned(), String::new()],
-                ));
+            for &id in &gear.carried {
+                add_item(id, tr("가방", "carried"));
             }
         }
         for it in world
