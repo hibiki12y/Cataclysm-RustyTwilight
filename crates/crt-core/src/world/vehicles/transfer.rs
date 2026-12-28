@@ -98,7 +98,9 @@ impl World<'_> {
             for (part, p) in v.parts.iter().enumerate() {
                 let def = &fleet.data.parts()[&p.part];
                 if p.room(data, def, liquid) > 0 {
-                    let vehicle = v.identity.as_ref().and_then(|i| i.name.as_deref());
+                    let vehicle = v
+                        .custom_name()
+                        .or_else(|| v.identity.as_ref().and_then(|i| i.name.as_deref()));
                     let vehicle = vehicle.unwrap_or(&v.prototype);
                     let tank = data
                         .item_kind(&def.item)
