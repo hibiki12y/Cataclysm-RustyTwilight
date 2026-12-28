@@ -455,9 +455,14 @@ test('LOOK moves the camera only by the accepted scroll after a mouse preview', 
       renderer.queueLookInput(pointedLookCommand(snapshot, 'player', pointer, { cmd: 'key', key: ' ' }));
       renderer.zoomLook(pointer);
       assert.deepEqual(paint(), pointer);
+      assert.deepEqual(renderer.visiblePointer(snapshot.scene), pointer);
+      assert.equal(renderer.visiblePointer(floorView(1)), null, 'zoom preview belongs to the original floor');
+      const adjacent = { ...scene, window: { ...scene.window, origin: [-60, 300] } };
+      assert.equal(renderer.visiblePointer(adjacent), null, 'the same local tile in a new area is a different square');
       renderer.zoomLook(edge);
       assert.deepEqual(paint(), pointer, 'held zoom before the pointer reply');
       assert.deepEqual(reply(pointer), pointer);
+      assert.equal(renderer.visiblePointer(snapshot.scene), null, 'the acknowledged cursor owns the tile again');
       renderer.pan = [64, -32];
       const peek = { x: home.x, y: home.y + 1 };
       send('0');

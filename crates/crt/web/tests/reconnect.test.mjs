@@ -292,6 +292,63 @@ test('zoomed-out LOOK stops at the loaded edge and recenters on the reticle when
   assert.deepEqual(socket.sent.at(-1), { type: 'inspect', x: 111, y: 100 });
 });
 
+/// Return the pointer to the last acknowledged square while the first
+/// zoom is in flight. Details and travel must use the new selection.
+test('a fresh LOOK pointer overrides an unacknowledged zoom even on the old focus', async t => {
+  for (const key of ['e', 'T', 'Z']) {
+    await t.test('after z then ' + key, async t => {
+      const app = await client(t);
+      const socket = app.open();
+      const frame = lookFrame();
+      socket.receive(frame);
+      const canvas = app.elements.get('map-canvas');
+      const move = x => canvas.emit('pointermove', mouse(x, 160));
+      const commands = () => socket.sent.filter(msg => msg.type === 'command').map(msg => msg.command);
+      const pick = (x, key) => ({ cmd: 'look_at', at: [x, 100], origin: [-42, 60, 0], key });
+      app.paint();
+      move(240 + 3 * 32);
+      app.key('z');
+      app.paint();
+      assert.deepEqual(commands(), [pick(103, ' ')]);
+      move(240 - 3 * 64);
+      app.key(key);
+      assert.deepEqual(commands(), [pick(103, ' '), pick(100, key === 'Z' ? ' ' : key)]);
+      if (key !== 'Z') return;
+      const reply = x => {
+        const scene = { ...frame.snapshot.scene, focus: { x, y: 100 } };
+        socket.receive({ type: 'snapshot', snapshot: { ...frame.snapshot, scene } });
+        app.paint();
+      };
+      reply(103);
+      move(240 + 32);
+      assert.deepEqual(socket.sent.at(-1), { type: 'inspect', x: 101, y: 100 });
+      reply(100);
+      move(240);
+      assert.deepEqual(socket.sent.at(-1), { type: 'inspect', x: 100, y: 100 });
+      app.key('T');
+      assert.deepEqual(commands().at(-1), { cmd: 'press', key: { char: 'T' } });
+    });
+  }
+});
+
+/// A pending direction also moves the cursor. A held zoom with no
+/// new pointer input must leave that move in the server's hands.
+test('LOOK distinguishes a fresh pointer from a held zoom after a direction', async t => {
+  const app = await client(t);
+  const socket = app.open();
+  socket.receive(lookFrame());
+  app.paint();
+  app.key('ArrowRight');
+  app.key('z');
+  app.key('z', { repeat: true });
+  app.paint();
+  const commands = () => socket.sent.filter(msg => msg.type === 'command').map(msg => msg.command);
+  assert.equal(commands().length, 1);
+  app.elements.get('map-canvas').emit('pointermove', mouse(240, 160));
+  app.key('e');
+  assert.deepEqual(commands()[1], { cmd: 'look_at', at: [100, 100], origin: [-42, 60, 0], key: 'e' });
+});
+
 /// A stationary mouse cannot reclaim the view after keyboard, touch,
 /// cancellation, blur, hiding the page, opening a menu or reconnecting.
 test('LOOK edge scrolling ends with the active gesture and respects the speed option', async t => {

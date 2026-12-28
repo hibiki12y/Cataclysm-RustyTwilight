@@ -106,6 +106,9 @@
   Delay the LOOK hover reply until a click has left the preview. The reply
   can precede the cursor snapshot for the same tile and turn. Check the
   displayed description after that snapshot and before opening details.
+  Zoom over a new LOOK square, then point back at the original square
+  before its reply. Test e, T and a reverse zoom separately. Deliver the
+  older reply first and check the reticle and camera after each frame.
   Switch languages over a preview and check e on that square. In free
   LOOK, Enter and a left mouse click should exit. A touch must still
   position the cursor, including after resuming across the map edge.

@@ -2679,11 +2679,13 @@ export function lookCursorFocus(snapshot, role, hovered = null) {
 
 // Pointer motion leaves the camera and the game alone. Include the selected
 // tile in the next LOOK command so no click, extra turn or round trip is needed.
-export function pointedLookCommand(snapshot, role, hovered, command) {
+export function pointedLookCommand(snapshot, role, hovered, command, pending = false) {
   const at = lookCursorFocus(snapshot, role, hovered);
   if (!at || at !== hovered) return command;
   const { focus, floor, window } = snapshot.scene;
-  if (at.x === focus.x && at.y === focus.y) return command;
+  // The server may already be moving away from the last received focus.
+  // Keep the pointer's origin and floor so it cannot act on another level.
+  if (!pending && at.x === focus.x && at.y === focus.y) return command;
   const directions = { up: '8', right: '6', down: '2', left: '4', enter: '.' };
   const key = command?.cmd === 'key' ? command.key :
     command?.cmd === 'press' ? command.key?.char ?? directions[command.key] : null;
