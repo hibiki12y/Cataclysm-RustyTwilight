@@ -229,6 +229,59 @@ mod tests {
         assert_eq!(ko.profession_title("Butler", true), "Butler");
     }
 
+    /// Exercise the same lookup as the dialogue panel for both shelter
+    /// greetings, every plan and response, and every randomly selected hint.
+    #[test]
+    fn shelter_dialogue_uses_korean_without_an_installed_catalog() {
+        let mut languages = Languages::new(Path::new(""), None);
+        languages.enable_survivor_names();
+        let (ko, _) = languages.open(Language::Ko.locale());
+        let check = |source: &str| {
+            let text = ko.dialogue_text(source);
+            assert!(text.chars().any(|c| ('가'..='힣').contains(&c)), "{source}");
+            assert_eq!(Language::En.dialogue_text(source), source);
+        };
+        let topics: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+            "../../../../../data/json/npcs/TALK_COMMON_OTHER.json"
+        ))
+        .unwrap();
+        for id in ["TALK_SHELTER", "TALK_SHELTER_PLANS", "TALK_SHELTER_ADVICE"] {
+            let topic = topics.iter().find(|row| row["id"] == id).unwrap();
+            if let Some(lines) = topic["dynamic_line"].as_array() {
+                for line in lines {
+                    check(line.as_str().unwrap());
+                }
+            }
+            for reply in topic["responses"].as_array().unwrap() {
+                check(reply["text"].as_str().unwrap());
+            }
+        }
+        let hints: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../../../../../data/json/npcs/hints.json")).unwrap();
+        for group in hints {
+            for line in group["text"].as_array().unwrap() {
+                check(line.as_str().unwrap());
+            }
+        }
+        for source in [
+            "About that job…",
+            "I have a job for you.  Want to hear about it?",
+            "Tell me about it.",
+            "This infection is bad, extremely bad…",
+            "Why should I travel with you?",
+            "I can keep you safe.",
+            "Why should I share my equipment with you?",
+        ] {
+            check(source);
+        }
+        let installed = loaded(
+            "ko_KR",
+            "msgid \"Any tips?\"\nmsgstr \"도움말이 있나요?\"\n",
+        );
+        assert_eq!(installed.dialogue_text("Any tips?"), "도움말이 있나요?");
+        assert_eq!(ko.dialogue_text("Any tips? [mod]"), "Any tips? [mod]");
+    }
+
     /// A guest has no translation files. Check every inherited BN tile and
     /// its detail text, including dead grass and furniture at a shelter.
     #[test]
