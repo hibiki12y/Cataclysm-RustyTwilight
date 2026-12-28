@@ -5,7 +5,7 @@ use crate::{
         tests::{assert_same, Table},
         Button, Command, Input,
     },
-    controls::Mode,
+    controls::{gear_testing::give, transfer, Mode},
     view::{snapshot::Snapshot, Language},
     web::window::local_command,
 };
@@ -22,6 +22,16 @@ fn supplies() -> (Session<'static>, u64, Point) {
 
 fn action(id: &str) -> Command {
     Command::Action { id: id.into() }
+}
+
+fn add_visible_attacker(game: &mut Session<'_>) {
+    let w = &mut game.mission.world;
+    let at = Direction::ALL
+        .into_iter()
+        .filter_map(|dir| w.player().neighbor(dir))
+        .find(|&p| w.map().standing_cost(p).is_some() && w.can_see(p))
+        .unwrap();
+    w.spawn_tutorial_zombie(at).unwrap();
 }
 
 /// Put a pack on the last square of the shelter map. From the first
@@ -134,13 +144,7 @@ fn a_neighbor_stack_stops_after_the_first_interrupted_pickup() {
     ];
     walk_to(&mut game, edge);
     game.key('6').unwrap();
-    let w = &mut game.mission.world;
-    let at = Direction::ALL
-        .into_iter()
-        .filter_map(|dir| w.player().neighbor(dir))
-        .find(|&p| w.map().standing_cost(p).is_some() && w.can_see(p))
-        .unwrap();
-    w.spawn_tutorial_zombie(at).unwrap();
+    add_visible_attacker(&mut game);
     let mut replay = reload(&game);
     let before = game.mission.world.elapsed_moves();
     let start = game.commands().len();
@@ -158,6 +162,77 @@ fn a_neighbor_stack_stops_after_the_first_interrupted_pickup() {
     assert_eq!(west.instance(ids[1]).unwrap().position, Some(edge));
     replay.replay(&game.commands()[start..]).unwrap();
     assert_same(&game, &replay, "interrupted stack after reload");
+    reload(&game);
+}
+
+/// Picking up a local stack must stop after the first item in danger, just
+/// like picking it up from across a border. Replay only the paid pickup.
+#[test]
+fn a_local_stack_stops_after_the_first_interrupted_pickup() {
+    let mut game = shelter(42);
+    let w = &mut game.mission.world;
+    let (edge, _) = w.native_exit(Direction::East).unwrap();
+    let first = w.place_single_by_id(edge, "rag").unwrap();
+    let second = w.place_single_by_id(edge, "rag").unwrap();
+    walk_to(&mut game, edge);
+    add_visible_attacker(&mut game);
+    let mut replay = reload(&game);
+    let start = game.commands().len();
+    let mut table = Table::new(&game);
+    table.done(action("pickup_manual"), &mut game);
+    table.done(Command::Key { key: '5' }, &mut game);
+    table.done(action(&format!("pickup/toggle/{first}")), &mut game);
+    table.press(Input::Enter, &mut game);
+    let w = &game.mission.world;
+    assert_eq!(game.mode, Mode::Move);
+    assert_eq!(w.instance(first).unwrap().position, None);
+    assert_eq!(w.instance(second).unwrap().position, Some(edge));
+    replay.replay(&game.commands()[start..]).unwrap();
+    assert_same(&game, &replay, "interrupted local stack");
+    reload(&game);
+}
+
+/// Interrupt a partial pickup underfoot before the second selected stack
+/// on the previous map. Both original packs must survive a save and replay.
+#[test]
+fn an_interrupted_split_leaves_the_next_pickup_across_the_edge() {
+    let mut game = shelter(42);
+    // The lower id puts this pack first in either language.
+    let local = give(&mut game, "nail");
+    let w = &mut game.mission.world;
+    let (edge, _) = w.native_exit(Direction::East).unwrap();
+    let far = w.place_single_by_id(edge, "nail").unwrap();
+    let units = w.item_units(local);
+    assert!(units > 2);
+    walk_to(&mut game, edge);
+    game.key('6').unwrap();
+    game.replay(&format!(
+        "{{transfer:{}:f}}",
+        transfer::item_row(local).unwrap()
+    ))
+    .unwrap();
+    add_visible_attacker(&mut game);
+    let mut replay = reload(&game);
+    let start = game.commands().len();
+    let mut table = Table::new(&game);
+    table.done(action("pickup_all"), &mut game);
+    table.done(action("pickup/key/2"), &mut game);
+    table.done(action(&format!("pickup/toggle/{local}")), &mut game);
+    table.done(action(&format!("pickup/toggle/{far}")), &mut game);
+    table.press(Input::Enter, &mut game);
+    let w = &game.mission.world;
+    assert_eq!(game.mode, Mode::Move);
+    assert_eq!(w.instance(local).unwrap().position, Some(w.player()));
+    assert_eq!(w.item_units(local), units - 2);
+    let (west, _) = w.neighbor_pickup_view(Direction::West).unwrap();
+    assert_eq!(west.instance(far).unwrap().position, Some(edge));
+    assert_eq!(west.item_units(far), units);
+    replay.replay(&game.commands()[start..]).unwrap();
+    assert_same(
+        &game,
+        &replay,
+        "interrupted split before a neighboring stack",
+    );
     reload(&game);
 }
 
