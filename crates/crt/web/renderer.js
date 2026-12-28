@@ -10,8 +10,8 @@
  *   -> hover/focus reticle.
  */
 
-import { variant, vehicleRotation } from './atlas.js?v=cg4';
-import { BN_COLORS, packTileKey, zoomPixels, zoomScale } from './protocol.js?v=cg4';
+import { variant, vehicleRotation } from './atlas.js?v=cg5';
+import { BN_COLORS, packTileKey, zoomPixels, zoomScale } from './protocol.js?v=cg5';
 
 export const MAX_VISIBLE_SPAN = 256;
 export const MAX_MEMORY_ZONES = 24;
@@ -743,6 +743,7 @@ export class MapRenderer {
     /** @type {[number, number]} */
     this.pan = [0, 0];
     this.beforeLook = null;
+    this.lookView = null;
     this.aimView = null;
     /** @type {{ start: number, dx: number, dy: number } | null} */
     this.motion = null;
@@ -779,6 +780,7 @@ export class MapRenderer {
     this.lastFocus = null;
     this.anchor = null;
     this.beforeLook = null;
+    this.lookView = null;
     this.aimView = null;
     this.pan = [0, 0];
     this.motion = null;
@@ -913,6 +915,23 @@ export class MapRenderer {
     }
   }
 
+  // A pan key and LOOK can arrive before the next animation frame. Use
+  // the current view transform instead of the last painted viewport.
+  lookStart(scene, fixedCamera, width) {
+    if (!scene?.window || !scene.player?.at || !(scene.width > 0 && scene.height > 0)) return null;
+    this.trackCamera(scene, fixedCamera, 0);
+    const focus = (fixedCamera && this.anchor) || scene.focus || scene.player.at;
+    const viewport = new Viewport({
+      projection: this.atlas?.projection ?? 'square', focus, pan: this.pan, width,
+      rect: { x: 0, y: 0, w: 2, h: 2 },
+    });
+    const [x, y] = viewport.local(1, 1);
+    return {
+      x: Math.max(0, Math.min(scene.width - 1, x)),
+      y: Math.max(0, Math.min(scene.height - 1, y)),
+    };
+  }
+
   // BN restores the original view offset on leaving LOOK or TARGET, at the newly
   // selected scale. Preserve the fixed anchor and the follow camera's
   // previous focus so the first frame back won't reset a restored pan.
@@ -932,6 +951,62 @@ export class MapRenderer {
       this.pan = reprojectPan(saved.projection, saved.pan, saved.width, projection, width);
       this.motion = null;
     }
+  }
+
+  // The server moves the cursor from the pointed tile, not from the previous
+  // focus. Match each reply to that starting tile, even during key repeat.
+  queueLookInput(command) {
+    const view = this.lookView;
+    if (!view) return;
+    const pointed = command?.cmd === 'look_at' || (command?.cmd === 'map_click' && command.button === 'primary');
+    const at = pointed ? command.at : null;
+    const reset = command?.cmd === 'key' ? command.key === '0' : command?.key?.char === '0';
+    view.pending.push({ point: at ? { x: at[0], y: at[1] } : null, reset });
+  }
+
+  // A mouse move changes the cursor only. A direction then moves both the
+  // cursor and the center by the actual distance, including at map edges.
+  setLookCursor(active, focus, rejected = false) {
+    if (!active) {
+      this.lookView = null;
+      return;
+    }
+    const view = this.lookView;
+    if (!view) {
+      if (focus) this.lookView = { center: focus, cursor: focus, pending: [] };
+      return;
+    }
+    const input = view.pending.shift();
+    if (rejected) {
+      // A stale floor pick did not move the cursor. An optimistic zoom may
+      // already have painted the pointed square before the reply arrived.
+      if (focus) view.cursor = focus;
+      if (focus && input?.reset && input.point) this.centerLook(focus);
+      return;
+    }
+    const from = input?.point ?? view.cursor;
+    view.cursor = focus ?? from;
+    // e and V cover the map until Esc restores its original cursor.
+    if (!focus) return;
+    if (input?.reset) {
+      this.centerLook(focus);
+    } else {
+      view.center = { x: view.center.x + focus.x - from.x, y: view.center.y + focus.y - from.y };
+    }
+  }
+
+  // A second zoom can arrive before the server acknowledges the first
+  // pointed tile. Keep the same center until the final cursor is known.
+  zoomLook(focus) {
+    const input = this.lookView?.pending.at(-1);
+    if (input) input.reset = true;
+    this.centerLook(input?.point ?? focus);
+  }
+
+  centerLook(focus) {
+    if (this.lookView) this.lookView.center = focus;
+    this.anchor = { ...focus };
+    this.pan = [0, 0];
   }
 
   // By default the reticle moves over a stationary map. Only * follows
@@ -982,7 +1057,7 @@ export class MapRenderer {
     if (!scene) {
       return;
     }
-    const target = this.aimView ? scene.player?.at : scene.focus ?? scene.player?.at;
+    const target = this.aimView ? scene.player?.at : this.lookView?.center ?? scene.focus ?? scene.player?.at;
     if (!target || typeof target.x !== 'number' || typeof target.y !== 'number') {
       return;
     }
@@ -1025,7 +1100,7 @@ export class MapRenderer {
         if (!this.anchor) {
           this.anchor = { ...this.lastFocus };
         }
-      } else {
+      } else if (!this.lookView) {
         this.pan = [0, 0];
       }
       // In a BN world the tile under a click must match the new center
@@ -1853,7 +1928,7 @@ export class MapRenderer {
         point.x >= 0 && point.y >= 0 && point.x < scene.width && point.y < scene.height ? point : null;
     const focus = nearby ?? this.aimView?.center ?? (opts.fixedCamera
       ? (this.anchor ?? scene.player.at)
-      : (scene.focus ?? scene.player.at));
+      : (this.lookView?.center ?? scene.focus ?? scene.player.at));
 
     const rect = { x: 0, y: 0, w: this.logicalWidth, h: this.logicalHeight };
     const view = new Viewport({

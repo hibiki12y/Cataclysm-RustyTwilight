@@ -26,11 +26,11 @@ import {
   resolveLobbyKeyAction,
   sortRooms,
   validateUsernameClient,
-} from './lobby-protocol.js?v=cg4';
-import { CharacterCreator, renderCreationMenu } from './creation.js?v=cg4';
-import { creationError } from './creation-model.js?v=cg4';
-import { horizon } from './horizon.js?v=cg4';
-import { getSafeStorage, loadPreferences, resolveInitialLanguage, savePreferences, validSaveId } from './protocol.js?v=cg4';
+} from './lobby-protocol.js?v=cg5';
+import { CharacterCreator, renderCreationMenu } from './creation.js?v=cg5';
+import { creationError } from './creation-model.js?v=cg5';
+import { horizon } from './horizon.js?v=cg5';
+import { getSafeStorage, loadPreferences, resolveInitialLanguage, savePreferences, validSaveId } from './protocol.js?v=cg5';
 
 const LANG_KEY = 'crt_lobby_lang';
 

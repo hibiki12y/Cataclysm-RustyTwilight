@@ -400,6 +400,23 @@ test('the active screen controls the table, legends and command sent by a click'
   assert.equal(map.get('0'), 'Recenter on player');
   assert.equal(map.get('f'), 'Toggle fast scroll');
   assert(!map.has('i') && !map.has('S'));
+  const atlas = show({ mode: 'overmap', map_notes: {} });
+  assert.equal(atlas.get('/'), 'Search known terrain and notes');
+  const results = show({ mode: 'overmap', map_notes: { search: { count: 3 } } });
+  assert.equal(results.get('Shift+Tab'), 'Previous result');
+  assert.equal(results.get('Tab'), 'Next result');
+  assert.equal(results.get('Enter'), 'Select location');
+  assert.equal(results.get('Esc / q / Q / Space'), 'Cancel search');
+  assert(!results.has('0') && !results.has('N'));
+  const empty = show({ mode: 'overmap', map_notes: { search: { count: 0 } } });
+  assert.equal(empty.get('/'), 'Search again');
+  assert.equal(empty.get('Enter / Esc / q / Q / Space'), 'Back to map');
+  for (const key of ['Tab', 'Shift+Tab', 'Enter', 'Enter, /', '0', 'N']) assert(!empty.has(key));
+  for (const key of 'EPc') assert(!map.has(key));
+  const marked = show({ mode: 'overmap', map_notes: { center: [3, -4, 2], explored: [], path: [] } });
+  assert.equal(marked.get('E'), 'Toggle explored terrain');
+  assert.equal(marked.get('P'), 'Mark or unmark travel path');
+  assert.equal(marked.get('c'), 'Set or clear custom waypoint');
   const keyItem = (key, label) => ({ key, label, pick: { cmd: 'key', key } });
   const journal = {
     ...scenario, map: false, mode: 'community', screen: { body: [] },
@@ -424,6 +441,10 @@ test('the active screen controls the table, legends and command sent by a click'
   ] };
   const shortcuts = show(aim);
   assert.equal(shortcuts.get('. / 5'), 'Aim');
+  assert(!shortcuts.has('s / F'));
+  const thrown = show({ ...aim, actions: [keyItem('.', 'Throw')] });
+  assert.equal(thrown.get('f / Enter'), 'Throw');
+  assert(!thrown.has('. / 5') && !thrown.has('s / F'));
   for (const item of aim.actions.slice(2)) assert.equal(shortcuts.get(item.key), item.label);
   renderListModal(el(), banner, aim, 'player', 'en', handlers);
   assert.match(banner.textContent, /Fire \(f \/ Enter\)/);
@@ -642,6 +663,105 @@ test('examine rows show shortcuts even without a whole-menu action', t => {
   }
 });
 
+/// Narrow and widen the same draft without sending keystrokes. Disabled
+/// matches cannot displace an enabled choice after the original selection.
+test('examine previews translated action names and submits only the final filter', async t => {
+  const create = documentFor(t);
+  const modal = create();
+  const edits = [];
+  const handlers = {
+    keymap: 'bn', onBack: () => assert.fail('unexpected back'),
+    onCommand: () => assert.fail('a preview has no command'),
+    onEditSubmit: (previous, text) => edits.push([previous, text]),
+  };
+  const choices = ['Talk', 'Swap positions', 'Examine wounds', 'Steal'].map((label, id) => {
+    const ko = ['대화', '자리 바꾸기', '부상 상태', '훔치기'][id];
+    return { id, cells: [ko, 'shared location'], enabled: id !== 1, selected: id === 2,
+      labels: [label, ko], shortcut: ['t', 's', 'w', 'S'][id], detail: 'shared hint' };
+  });
+  const list = {
+    id: 'examine', title: 'Lee', rows: [], filter: 'missing', empty: 'Nothing found.',
+    filter_choices: choices, edit: { editor: 'examine:1', label: '검색', limit: 64, text: 'missing' },
+  };
+  const show = role => renderListModal(modal, create(),
+    { ...scenario, mode: 'panel', map: false, editing: true, list }, role, 'ko', handlers);
+  show('player');
+  await Promise.resolve();
+  const input = find(modal, 'edit-input');
+  const selected = () => find(find(modal, 'selected'), 'list-cursor').textContent;
+  const search = text => {
+    input.value = text;
+    input.handlers.input();
+    const rows = find(modal, 'list-scroll-wrap').children;
+    assert(rows.every(row => row.disabled || row.className.includes('list-empty')));
+    assert.equal(input, document.activeElement);
+  };
+  assert(find(modal, 'list-empty'));
+  search('');
+  assert.equal(selected(), 'w');
+  search('shared');
+  assert(find(modal, 'list-empty'));
+  search('"talk"');
+  assert(find(modal, 'list-empty'));
+  search('"Talk"');
+  assert.equal(selected(), 't');
+  search('w');
+  assert.equal(selected(), 'w');
+  search('swap');
+  assert.equal(selected(), 's');
+  input.handlers.compositionstart();
+  search('훔');
+  show('player');
+  assert.equal(find(modal, 'edit-input'), input);
+  assert.equal(selected(), 'S');
+  input.handlers.compositionend();
+  assert.deepEqual(edits, []);
+  find(modal, 'btn-accent').handlers.click();
+  assert.deepEqual(edits, [['missing', '훔']]);
+  show('watch');
+  assert(!find(modal, 'examine-results'));
+  assert(find(modal, 'edit-input').disabled);
+});
+
+/// The two NPC buttons show the same capital letters as the shortcuts.
+/// A spectator sees the selection without access to either command.
+test('NPC warning shows the selected answer and omits filter and vertical navigation', t => {
+  const el = documentFor(t);
+  const modal = el();
+  const sent = [];
+  const rows = ['Y', 'N'].map((shortcut, i) => {
+    const id = 2 ** 52 + 257 + i * 256;
+    return { id, shortcut, selected: i === 1, enabled: true, cells: [i ? '아니요' : '예'],
+      command: { cmd: 'choose', panel: 'examine', row: id, action: '.' } };
+  });
+  const snapshot = { ...scenario, map: false, mode: 'panel', list: {
+    id: 'examine', title: '계속하시겠습니까?', rows, npc_confirmation: true,
+  } };
+  const handlers = { keymap: 'bn', onCommand: cmd => sent.push(cmd), onBack() {} };
+  for (const role of ['player', 'watch']) {
+    renderListModal(modal, el(), snapshot, role, 'ko', handlers);
+    const dialog = find(modal, 'npc-confirmation');
+    const buttons = find(dialog, 'list-scroll-wrap').children;
+    assert.deepEqual(buttons.map(b => b.attributes['aria-current']), ['false', 'true']);
+    assert.deepEqual(buttons.map(b => find(b, 'list-cursor').textContent), ['Y', 'N']);
+    if (role === 'player') {
+      assert.match(dialog.textContent, /← → 선택.*Enter 확인.*대문자 Y\/N/);
+      for (const button of buttons) button.handlers.click();
+      assert.deepEqual(sent, rows.map(row => row.command));
+    } else {
+      assert(buttons.every(b => b.disabled && !b.handlers.click));
+      assert.equal(find(dialog, 'list-detail'), undefined);
+    }
+  }
+  renderHelpModal(modal, true, 'en', 'bn', { snapshot, role: 'player', keybindings: true });
+  const keys = new Map(bindings(modal));
+  assert.equal(keys.get('← / →'), 'Select answer');
+  assert.equal(keys.get('Enter'), 'Confirm selected answer');
+  assert.equal(keys.get('Y'), '예');
+  assert.equal(keys.get('N'), '아니요');
+  assert(!keys.has('/') && !keys.has('↑ / ↓'));
+});
+
 /// The compact chat prompt counts Unicode characters. A full-width
 /// Korean sentence survives a refresh and commits only after composition.
 test('chat preserves composition and submits at most 128 printable characters once', async t => {
@@ -765,7 +885,12 @@ test('zoom and Enter hints follow the current view in Korean and English', t => 
     assert.equal(show(aim).get('o'), 'ammo');
     assert.equal(show({}, 'watch').get('z / Z'), zoom);
     assert(!show({ map: false }, 'watch').has('z / Z'));
-    assert.equal(show({ map: false, mode: 'overmap' }).get('z / Z'), mapZoom);
+    const overmap = show({ map: false, mode: 'overmap' });
+    assert.equal(overmap.get('z / Z'), mapZoom);
+    assert.equal(overmap.get('Enter / m / Esc / q / Q / Space'), lang === 'ko' ? '지도 닫기' : 'Close map');
+    const empty = show({ map: false, mode: 'overmap', map_notes: { search: { count: 0 } } });
+    assert.equal(empty.get('/'), lang === 'ko' ? '다시 검색' : 'Search again');
+    assert.equal(empty.get('Enter / Esc / q / Q / Space'), lang === 'ko' ? '지도로 돌아가기' : 'Back to map');
     const look = { mode: 'panel', list: { id: 'look' } };
     assert.equal(show(look).get('z / Z'), zoom);
     assert.equal(show(look).get('e'), detail);

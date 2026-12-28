@@ -57,7 +57,7 @@ test('local prompts rotate once and follow tileset changes while open', () => {
     { cmd: 'look_at', origin: [120, 240, 0], at: [8, 9], key: '9' });
   assert.deepEqual(input('PageUp', look), char('<'));
   assert.deepEqual(input('5', look), char('.'));
-  assert.deepEqual(input('5', { mode: 'aim' }), char('+'));
+  assert.deepEqual(input('5', { mode: 'aim', actions: [{ key: '+', pick: { cmd: 'key', key: '+' } }] }), char('+'));
   assert.deepEqual(input('PageUp', { mode: 'aim' }), char('['));
 });
 

@@ -973,14 +973,40 @@ body {
   border: 1px solid var(--bn-gray);
   overflow-y: auto;
 }
+.examine-dialog .modal-title-wrap {
+  flex: 1;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.examine-dialog .modal-header .control-btn { flex-shrink: 0; }
+.examine-dialog .modal-header { flex-wrap: wrap; gap: 5px 8px; }
+.examine-dialog .modal-title-wrap:has(+ .examine-filter) { flex-basis: 12em; }
+.examine-dialog .examine-filter { margin-left: auto; }
+.examine-dialog .modal-meta { overflow-wrap: anywhere; }
 .examine-dialog .list-scroll-wrap { border: 0; padding: 5px 0; }
 .examine-dialog .list-cell-first,
 .examine-dialog .list-cell-rest { white-space: normal; overflow-wrap: anywhere; }
 .examine-dialog .list-cell-rest { flex-shrink: 1; max-width: 46%; text-align: right; }
 .examine-dialog .list-detail { border-top: 1px solid var(--bn-dgray); padding: 5px 6px 0; }
 .examine-dialog .list-row { min-height: 28px; align-items: center; }
-@media (pointer: coarse) {
-  .examine-dialog .list-row { min-height: 44px; }
+.examine-dialog:has(> .examine-results) { display: flex; flex-direction: column; }
+.examine-results { min-height: 0; overflow-y: auto; }
+.examine-results .list-row { cursor: default; }
+.examine-results .list-row:not(.disabled-row) { opacity: 1; }
+.npc-confirmation .modal-title { color: var(--bn-lred); white-space: normal; }
+.npc-confirmation .list-scroll-wrap {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.npc-confirmation .list-row { min-height: 44px; justify-content: center; gap: 1ch; }
+.npc-confirmation .list-cell-first { flex: 0 1 auto; }
+.npc-confirmation .list-detail { text-align: center; }
+@media (pointer: coarse), (max-width: 480px) {
+  .examine-dialog .list-row,
+  .examine-dialog .control-btn,
+  .examine-dialog .edit-input { min-height: 44px; }
+  .examine-dialog .edit-input { font-size: 16px; }
 }
 
 /* BN 2-column split list + detail inspector */
@@ -1118,10 +1144,6 @@ body {
 .viewport-modal[data-panel="wait"] .edit-label { flex-basis: 100%; white-space: normal; }
 .examine-dialog .edit-input[aria-invalid="true"] { border-color: var(--bn-lred); }
 .examine-dialog .edit-input[aria-invalid="true"] + .edit-count { color: var(--bn-lred); }
-@media (pointer: coarse) {
-  .examine-dialog .edit-input { min-height: 44px; font-size: 16px; }
-}
-
 /* Text edit row */
 .edit-form {
   display: flex;
@@ -1404,8 +1426,16 @@ body {
   padding: 2px;
   font: inherit;
   white-space: normal;
+  touch-action: manipulation;
 }
-.om-note-current, .om-note-warning {
+.om-note-tools .om-mark[aria-pressed="true"] {
+  border-color: currentColor;
+  color: var(--bn-lmagenta);
+  background: var(--bn-hilite);
+}
+.om-note-tools .om-mark[aria-pressed="true"]::before { content: "✓ "; }
+.om-waypoint { order: 1; line-height: 1.4; }
+.om-note-current, .om-note-warning, .om-waypoint {
   grid-column: 1 / -1;
   overflow-wrap: anywhere;
 }
@@ -1508,6 +1538,31 @@ body {
 }
 .om-note-actions .control-btn { flex: auto; }
 
+.om-search-hint {
+  margin-top: 6px;
+  font-size: 13px;
+}
+.om-search-open:last-of-type:nth-of-type(odd), .om-search-results {
+  grid-column: 1 / -1;
+  order: -1;
+}
+.om-search-results {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+.om-search-status {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+}
+.om-search-term {
+  max-height: 2.6em;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.om-search-count { color: var(--bn-lcyan); }
+.om-search-results .control-btn { min-height: 32px; }
+
 .om-terrain-key {
   display: grid;
   gap: 4px 8px;
@@ -1566,7 +1621,12 @@ body {
     align-self: start;
   }
   .scenario-chart .overmap-legend:not(:has(.om-controls)) .om-location { grid-column: 1 / -1; }
+  .scenario-chart .overmap-legend:has(.om-search-results) .om-location { grid-column: 1; }
+  .scenario-chart .om-note-tools:has(.om-search-results) { grid-area: 1 / 2; }
   .scenario-chart .om-note-tools .control-btn { min-height: 30px; }
+  /* Reserve the check mark so tapping a narrow button cannot wrap its
+     text onto another line and move the next row under the finger. */
+  .scenario-chart .om-mark[aria-pressed="false"]::before { content: "✓ "; visibility: hidden; }
   .scenario-chart .om-control-hint, .scenario-chart .om-terrain-key, .scenario-chart .om-legend-sep {
     grid-column: 1 / -1;
   }

@@ -6,8 +6,8 @@
  * auto-walk Stride timer, SoundCursor dedup, and localStorage preferences.
  */
 
-import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cg4';
-import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cg4';
+import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cg5';
+import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cg5';
 import {
   buildActionMenuItems,
   buildPauseMenuItems,
@@ -25,7 +25,7 @@ import {
   renderSidebar,
   renderSlotModal,
   renderUtilityBar,
-} from './panels.js?v=cg4';
+} from './panels.js?v=cg5';
 import {
   accessEndedMessage,
   buildClientMessage,
@@ -67,13 +67,14 @@ import {
   selectPlayableSoundCues,
   SoundCursor,
   STRIDE_INTERVAL_MS,
+  menuWheelCommand,
   targetWheelCommand,
   translateDomKey,
   MAX_ZOOM_STEPS,
   nextZoom,
   zoomPixels,
-} from './protocol.js?v=cg4';
-import { MapRenderer, reprojectPan } from './renderer.js?v=cg4';
+} from './protocol.js?v=cg5';
+import { MapRenderer, reprojectPan } from './renderer.js?v=cg5';
 
 const els = {
   appShell: document.getElementById('app'),
@@ -262,7 +263,9 @@ function setStatusBanner(text, isError = false) {
  * @returns {boolean}
  */
 function sendMessage(message) {
-  if (framed) {
+  // An open socket can still be waiting for its own role and map. Never
+  // submit input from the previous view or queue it for the new one.
+  if (framed || !welcomed) {
     return false;
   }
   const guarded = buildClientMessage(role, message);
@@ -270,6 +273,8 @@ function sendMessage(message) {
     return false;
   }
   ws.send(JSON.stringify(guarded));
+  // Language changes also receive a snapshot. Inspections have their own reply.
+  if (message.type === 'command' || message.type === 'language') renderer.queueLookInput(message.command);
   return true;
 }
 
@@ -277,6 +282,15 @@ function sendMessage(message) {
  * @param {Record<string, any>} command
  */
 function sendCommand(command) {
+  if (command?.cmd === 'panel' && command.id === 'look' && prefs.keymap === 'bn' &&
+      canSendCommand(role) && snapshot?.map && snapshot.mode === 'move' && snapshot.scene?.window) {
+    const { scene, action } = snapshot;
+    const center = renderer.lookStart(scene, prefs.fixed_camera, currentZoomWidth());
+    if (center && (center.x !== scene.player.at.x || center.y !== scene.player.at.y)) {
+      command = { cmd: 'start_look', origin: [...scene.window.origin, scene.floor],
+        at: [center.x, center.y], action };
+    }
+  }
   if (renderer.hovered && lookCursorFocus(snapshot, role)) {
     command = pointedLookCommand(snapshot, role, renderer.hovered, command);
     // Do not reapply the mouse position to a repeated direction while the
@@ -288,7 +302,7 @@ function sendCommand(command) {
     lastInspectKey = '';
   }
   if (((command?.cmd === 'press' && command.key?.char === '0') ||
-       (command?.cmd === 'key' && command.key === '0')) && lookCursorFocus(snapshot, role)) {
+       (command?.cmd === 'key' && command.key === '0')) && !renderer.lookView && lookCursorFocus(snapshot, role)) {
     // LOOK resets both the server cursor and a manually panned or fixed camera.
     renderer.pan = [0, 0];
     renderer.anchor = { ...snapshot.scene.player.at };
@@ -1115,7 +1129,7 @@ function toggleLanguage() {
 function toggleCamera() {
   prefs.fixed_camera = !prefs.fixed_camera;
   if (prefs.fixed_camera && snapshot?.scene?.player?.at) {
-    renderer.anchor = { ...(snapshot.scene.focus ?? snapshot.scene.player.at) };
+    renderer.anchor = { ...(renderer.lookView?.center ?? snapshot.scene.focus ?? snapshot.scene.player.at) };
   }
   storePreferences();
   updateUI();
@@ -1166,8 +1180,7 @@ function setZoom(index, steps) {
   if (focus) {
     const pick = pointedLookCommand(snapshot, role, renderer.hovered, { cmd: 'key', key: ' ' });
     if (pick.cmd === 'look_at') sendCommand(pick);
-    renderer.pan = [0, 0];
-    if (prefs.fixed_camera) renderer.anchor = { ...focus };
+    renderer.zoomLook(focus);
   } else {
     renderer.pan = reprojectPan(projection, renderer.pan, width, projection, currentZoomWidth());
   }
@@ -1176,13 +1189,19 @@ function setZoom(index, steps) {
   updateUI();
 }
 
-function syncCursorCamera() {
+function syncCursorCamera(rejected = false) {
   const player = canSendCommand(role);
   // An extended description temporarily covers the map but belongs to LOOK.
   const looking = player && snapshot?.mode === 'panel' && snapshot.list?.id === 'look';
   const aiming = player && prefs.keymap === 'bn' && snapshot?.mode === 'aim' &&
     snapshot.overmap_mini?.kind === 'scenario';
-  renderer.setLooking(looking || aiming, currentZoomWidth());
+  const nearby = player && snapshot?.mode === 'panel' && snapshot.list?.id === 'listitems';
+  const entering = !renderer.lookView;
+  renderer.setLookCursor(prefs.keymap === 'bn' && (looking || nearby) && !!snapshot.scene?.window,
+    lookCursorFocus(snapshot, role), rejected);
+  renderer.setLooking(looking || aiming || !!renderer.lookView, currentZoomWidth());
+  // Save the old pan first. The new server cursor includes that offset.
+  if (entering && renderer.lookView) renderer.centerLook(renderer.lookView.center);
   renderer.setAiming(aiming ? snapshot.scene : null, prefs.fixed_camera);
 }
 
@@ -1190,8 +1209,9 @@ function syncCursorCamera() {
  * Applies a newly received Snapshot and runs sound dedup, logs, inspect, and stride timer.
  * @param {any} nextSnapshot
  * @param {string | null} [refusedCode=null]
+ * @param {boolean} [ignored=false]
  */
-function applySnapshot(nextSnapshot, refusedCode = null) {
+function applySnapshot(nextSnapshot, refusedCode = null, ignored = false) {
   if (localQuestion?.skill || nextSnapshot?.question || nextSnapshot?.lesson || nextSnapshot?.hud?.finished) {
     localQuestion = null;
   }
@@ -1212,7 +1232,7 @@ function applySnapshot(nextSnapshot, refusedCode = null) {
     nextSnapshot && typeof nextSnapshot === 'object' && nextSnapshot.scene
       ? { ...nextSnapshot, scene: sceneReconstructor.apply(nextSnapshot.scene) }
       : nextSnapshot;
-  syncCursorCamera();
+  syncCursorCamera(ignored || !!refusedCode);
   if (Array.isArray(snapshot?.status?.slots?.used)) {
     cachedSlotsUsed = snapshot.status.slots.used.slice(0, 4);
   }
@@ -1269,6 +1289,8 @@ function handleServerMessage(msg) {
   switch (msg.type) {
     case 'welcome': {
       reconnectAttempt = 0;
+      connected = true;
+      resetPointers();
       // A fresh socket may resume the same turn, zone and cursor position.
       inspectState = null;
       lastInspectKey = '';
@@ -1379,7 +1401,7 @@ function handleServerMessage(msg) {
           isKorean(activeLang) ? '게임이 종료되었습니다.' : 'Session ended.',
         );
       }
-      applySnapshot(msg.snapshot, null);
+      applySnapshot(msg.snapshot, null, msg.reply === 'ignored');
       break;
     }
     case 'refused': {
@@ -1495,6 +1517,17 @@ async function performLogout() {
     : 'Could not confirm sign-out. Try again.', true);
 }
 
+// History navigation detaches the socket before its close handler can run.
+// Keep the editor and its draft, but retire input tied to this connection.
+function pauseInput() {
+  connected = false;
+  welcomed = false;
+  resetPointers();
+  syncStrideTimer();
+  // A held prompt answer is still the same physical key after reconnect.
+  // Its keyup or a fresh non-repeating keydown releases the guard.
+}
+
 // A history restore must authenticate again before drawing private state.
 window.addEventListener('pagehide', (event) => {
   if (event.persisted && gateway) {
@@ -1502,6 +1535,7 @@ window.addEventListener('pagehide', (event) => {
     return;
   }
   if (!gateway && roomEndpoints.roomId !== null) {
+    pauseInput();
     if (reconnectTimer !== null) {
       window.clearTimeout(reconnectTimer);
       reconnectTimer = null;
@@ -1555,13 +1589,6 @@ function connect() {
   socket.addEventListener('open', () => {
     if (ws !== socket) return;
     opened = true;
-    connected = true;
-    quitReceived = false;
-    playerConflict = false;
-    if (!tilesetLoading && !tilesetError) {
-      setStatusBanner(null);
-    }
-    updateUI();
   });
 
   socket.addEventListener('message', (ev) => {
@@ -1575,14 +1602,10 @@ function connect() {
   socket.addEventListener('close', async (event) => {
     if (ws !== socket) return;
     ws = null;
-    connected = false;
-    welcomed = false;
+    pauseInput();
     localQuestion = null;
-    resetPointers();
-    syncStrideTimer();
     sceneReconstructor.reset();
     renderer.resetMemory();
-    keyRepeatGuard.reset();
     const ended = event.code === 4401 && roomEndpoints.roomId !== null && !gateway
       ? (isKorean(activeLang) ? '플레이 세션이 종료되었습니다. 로비로 돌아가세요.' : 'This session ended. Return to the lobby.')
       : accessEndedMessage(event.code, activeLang);
@@ -1831,6 +1854,15 @@ els.mapCanvas.addEventListener(
   { passive: false },
 );
 
+els.listModal.addEventListener('wheel', (ev) => {
+  if (hasLocalOverlay() || ev.target?.closest?.('.list-detail, .passage-box, .edit-input')) return;
+  const selection = menuWheelCommand(ev, snapshot, { role, keymap: prefs.keymap });
+  if (selection) {
+    ev.preventDefault();
+    sendCommand(selection);
+  }
+}, { passive: false });
+
 // Blur mouse-clicked utility/sidebar/footer buttons so Enter/Space stay on the game.
 document.addEventListener('click', (ev) => {
   if (ev.detail > 0 && ev.target instanceof Element) {
@@ -1856,7 +1888,6 @@ window.addEventListener('keyup', (ev) => {
 });
 
 window.addEventListener('blur', () => {
-  keyRepeatGuard.reset();
   resetPointers();
 });
 
@@ -2278,7 +2309,7 @@ window.addEventListener('keydown', (ev) => {
 
   // Watchers use local shortcuts only. Preserve normal browser shortcuts.
   if (!player) {
-    const action = resolveWatcherKeyAction(ev, snapshot);
+    const action = resolveWatcherKeyAction(ev, snapshot, prefs.keymap);
     if (!action) return;
     ev.preventDefault();
     if (action === 'escape') {
@@ -2292,7 +2323,12 @@ window.addEventListener('keydown', (ev) => {
     return;
   }
 
-  if (target instanceof HTMLButtonElement && (ev.key === 'Enter' || ev.key === ' ')) return;
+  if (target instanceof HTMLButtonElement && (ev.key === 'Enter' || ev.key === ' ')) {
+    if (!snapshot?.list?.npc_confirmation || !els.listModal.contains(target)) return;
+    // Tab focus must not let the browser click Yes while No is selected.
+    ev.preventDefault();
+    if (ev.key === ' ') return;
+  }
   if (keyRepeatGuard.shouldIgnore(ev, snapshot, { allowImePhysical: prefs.keymap === 'bn', bindings: prefs.bindings })) return;
 
   // Cancel a slot selection or an active walk before opening a menu.
