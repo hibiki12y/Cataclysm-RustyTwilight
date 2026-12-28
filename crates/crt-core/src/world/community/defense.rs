@@ -49,6 +49,7 @@ pub(super) const DEFENSE: Feature = Feature {
     gear: |npc, gear| {
         if let Some(defense) = &npc.features.defense {
             gear.worn.retain(|id| !defense.ruined.contains(id));
+            gear.carried.retain(|id| !defense.ruined.contains(id));
         }
     },
     pass: |w, id, _| w.recover(id),
@@ -64,7 +65,16 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
     let started = case.start.and_then(|npc| npc.gear.as_ref());
     let ruined = state.ruined.iter().enumerate().all(|(i, &id)| {
         !state.ruined[..i].contains(&id)
-            && started.is_some_and(|gear| gear.worn.contains(&id))
+            && (started.is_some_and(|gear| {
+                gear.worn.contains(&id)
+                    || gear.carried.contains(&id)
+                        && case
+                            .npc
+                            .features
+                            .kit
+                            .as_ref()
+                            .is_some_and(|kit| kit.worn.is_some())
+            }) || case.late_gear_loss(id))
             && case.world.cargo_item(id).is_none()
             && case.world.instance(id).is_none()
     });
@@ -388,11 +398,14 @@ impl World<'_> {
                 npc.gear = None;
             }
         }
-        npc.features
-            .defense
-            .get_or_insert_with(Default::default)
-            .ruined
-            .push(worn);
+        if !npc.forget_ruined_garment(worn) && !npc.exchanged() {
+            npc.features
+                .defense
+                .get_or_insert_with(Default::default)
+                .ruined
+                .push(worn);
+        }
+        self.refresh_companion_layers(id);
         self.destroy_cargo_item(worn, at);
     }
 

@@ -556,6 +556,7 @@ impl World<'_> {
         npc.webbed = 0;
         npc.features.orders = None;
         npc.features.kit = None;
+        npc.features.armor_order = None;
         npc.features.bile = None;
         npc.features.combat = None;
         npc.features.fetched = None;

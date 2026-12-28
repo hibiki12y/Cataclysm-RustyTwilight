@@ -219,6 +219,15 @@ impl Npc {
     pub(super) fn exchanged(&self) -> bool {
         self.features.stand.is_some()
     }
+
+    /// A previously controlled body carries an outfit cache. A later
+    /// manual reset must not resurrect the cached order on the next swap.
+    pub(super) fn remember_armor_order(&mut self, order: Option<Vec<u64>>) {
+        if let Some(body) = self.features.stand.as_mut().and_then(|s| s.body.as_mut()) {
+            body.outfit.layer_order.clear();
+        }
+        self.features.armor_order = order;
+    }
 }
 
 pub(super) const STAND: Feature = Feature {
@@ -263,7 +272,9 @@ impl Subsystem for Control {
         ensure!(
             world.npc(self.slot).is_some_and(Npc::exchanged)
                 && self.original.id == self.slot
-                && self.placed.id == self.slot,
+                && self.placed.id == self.slot
+                && self.original.valid_armor_order()
+                && self.placed.valid_armor_order(),
             "no record of the left body"
         );
         ensure!(
@@ -327,6 +338,15 @@ impl World<'_> {
 
     pub(super) fn is_left_body(&self, id: u32) -> bool {
         self.left_body() == Some(id)
+    }
+
+    /// Projecting a controlled body resets its handover history. Future
+    /// trades are relative to this outfit, even for a newly acquired item.
+    pub(super) fn exchanged_outfit<'a>(&'a self, npc: &'a Npc) -> Option<&'a Outfit> {
+        if let Some(control) = self.features.control.as_ref().filter(|c| c.slot == npc.id) {
+            return Some(&control.own.outfit);
+        }
+        Some(&npc.features.stand.as_ref()?.body.as_ref()?.outfit)
     }
 
     /// The skills of the old body while the player is away from it.
@@ -703,12 +723,18 @@ impl World<'_> {
             }
         }
         let gear = gear_of(npc);
-        if placed.map_or(true, |p| gear_of(p) != gear) {
+        if placed.map_or(true, |p| {
+            gear_of(p) != gear || p.chosen_armor_order() != npc.chosen_armor_order()
+        }) {
             let mut outfit = std::mem::take(&mut body.outfit);
             let held = |id: &u64| gear.carried.contains(id);
             outfit.splints.retain(|(id, _)| held(id));
             let splinted: Vec<u64> = outfit.splints.iter().map(|s| s.0).collect();
-            outfit.layer_order.retain(|id| gear.worn.contains(id));
+            if let Some(order) = npc.chosen_armor_order() {
+                outfit.layer_order = order.to_vec();
+            } else {
+                outfit.layer_order.retain(|id| gear.worn.contains(id));
+            }
             if outfit.weapon != gear.weapon {
                 outfit.attack = None;
             }
@@ -820,10 +846,20 @@ impl World<'_> {
             worn: body.outfit.worn.clone(),
             carried,
         };
+        npc.features.armor_order = self.layer_override(&gear.worn, &body.outfit.layer_order);
         let any = gear.ids().next().is_some();
         npc.gear = any.then_some(gear);
         // The gear above is all there is, whatever was handed over before.
         npc.features.kit = None;
+        npc.features.fetched = None;
+        // The old body's ruined garments cannot explain the new outfit.
+        // Keep any remaining dodge count for the current turn.
+        if let Some(defense) = &mut npc.features.defense {
+            defense.ruined.clear();
+            if defense.dodges.is_none() {
+                npc.features.defense = None;
+            }
+        }
     }
 
     fn stand_of(&self, body: &Body, keep: bool) -> Box<Stand> {
@@ -887,7 +923,6 @@ impl World<'_> {
         placed.features.combat = None;
         placed.features.ails = None;
         placed.features.bile = None;
-        placed.features.fetched = None;
         placed.features.restock = None;
         placed.features.talk = None;
         self.player = original.position;

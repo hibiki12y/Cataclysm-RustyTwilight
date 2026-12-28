@@ -15,17 +15,23 @@ impl World<'_> {
     }
 
     fn layer_of(&self, id: u64) -> Option<ArmorLayer> {
-        let kind = self.instance(id)?.kind;
+        let kind = self.stored_item(id)?.kind;
         Some(self.armor_profile(kind)?.layer)
     }
 
     /// The worn armor, inner first. A blow meets the last one first.
     pub fn armor_order(&self) -> Vec<u64> {
-        let chosen = self.items.worn.order();
-        let mut rest: Vec<_> = self
-            .worn_armor_ids()
-            .filter(|id| !chosen.contains(id))
-            .collect();
+        self.order_garments(self.worn_armor_ids(), self.items.worn.order())
+    }
+
+    /// New garments fit around an existing order in the same way for
+    /// a survivor and a companion, including during a change of control.
+    pub(in crate::world) fn order_garments(
+        &self,
+        worn: impl Iterator<Item = u64>,
+        chosen: &[u64],
+    ) -> Vec<u64> {
+        let mut rest: Vec<_> = worn.filter(|id| !chosen.contains(id)).collect();
         rest.sort_by_key(|&id| self.layer_of(id));
         if chosen.is_empty() {
             return rest;

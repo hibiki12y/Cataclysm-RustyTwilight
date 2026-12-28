@@ -88,17 +88,20 @@ fn absorb(unit: &mut DamageUnit, resistance: u32, armor_percent: u16) {
 
 impl World<'_> {
     /// The garments of a resident over this part, in the order in which they
-    /// are worn, sorted by layer: id, coverage of the part and profile.
+    /// are worn, inner first: id, coverage of the part and profile.
     pub(in crate::world) fn garments_over(
         &self,
         id: u32,
         part: BodyPart,
     ) -> Vec<(u64, u8, ArmorProfile)> {
         let split = self.residents_defend();
-        let gear = self.npc(id).and_then(|n| n.gear.as_ref());
-        let mut layers: Vec<_> = gear
-            .into_iter()
-            .flat_map(|gear| &gear.worn)
+        let Some(npc) = self.npc(id) else {
+            return Vec::new();
+        };
+        let chosen = npc.chosen_armor_order();
+        let mut layers: Vec<_> = chosen
+            .unwrap_or_else(|| npc.worn_ids())
+            .iter()
             .filter_map(|&worn| {
                 let item = self.cargo_item(worn)?.kind;
                 let armor = self.armor_stats(item)?;
@@ -111,7 +114,9 @@ impl World<'_> {
                 Some((worn, coverage, self.armor_profile(item)?))
             })
             .collect();
-        layers.sort_by_key(|(_, _, profile)| profile.layer);
+        if chosen.is_none() {
+            layers.sort_by_key(|(_, _, profile)| profile.layer);
+        }
         layers
     }
 

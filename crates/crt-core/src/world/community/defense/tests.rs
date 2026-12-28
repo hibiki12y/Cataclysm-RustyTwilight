@@ -629,3 +629,144 @@ fn sewn_padding_protects_a_resident_too() {
         })
         .is_err());
 }
+
+/// Two unseen NPCs arrive on consecutive hours. Their three real garments
+/// come from the normal class slot rolls, after the initial snapshot.
+fn arrivals() -> (World<'static>, World<'static>, u64, [u64; 3]) {
+    use crate::community::NpcAction;
+
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    let catalog = DATA.get_or_init(|| {
+        let coat = |id: &str, flags: &[&str]| json!({
+            "type":"ARMOR","id":id,"name":id,"symbol":"[","weight":"100 g","volume":"100 ml",
+            "storage":"1 L","material":["cotton"],"material_thickness":1,"coverage":100,
+            "encumbrance":4,"covers":["torso"],"flags":flags
+        });
+        let group = |id: &str, item: &str| json!({
+            "type":"item_group","id":id,"subtype":"collection","entries":[{"item":item,"prob":100}]
+        });
+        let rows = json!([
+            {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT","FLAT"]},
+            {"type":"terrain","id":"t_wall","name":"wall","symbol":"#","move_cost":0},
+            {"type":"EXTERNAL_OPTION","name":"NPC_DENSITY","stype":"float","value":24.0},
+            {"type":"material","id":"cotton","name":"cotton","bash_resist":1,"cut_resist":1,
+                "stab_resist":1,"bullet_resist":1,"acid_resist":0,"fire_resist":0,"chip_resist":1,"density":1},
+            coat("inner", &["SKINTIGHT"]), coat("shirt", &[]), coat("coat", &["OUTER"]), coat("gift", &[]),
+            group("npc_pants","inner"), group("npc_shirt","shirt"), group("npc_coat","coat"),
+        ]);
+        Catalog::from_json(&rows.to_string()).unwrap()
+    });
+    let people = CommunityCatalog::from_json(
+        &json!([
+            {"type":"faction","id":"no_faction","name":"none","likes_u":0,"respects_u":0},
+            {"type":"npc_class","id":"NC_NONE","name":"nobody","job_description":"nobody"}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows":["......#......","......#......","............."],"fill_ter":"t_floor",
+        "terrain":{"#":"t_wall"}
+    }))
+    .unwrap();
+    let mut w = World::new(spec.build(catalog).unwrap(), at(0, 0)).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.set_survivor(Survivor::new(catalog)).unwrap();
+    w.seed_combat(42);
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_needs().unwrap();
+    let cars = VehicleCatalog::from_json("[]").unwrap();
+    w.enable_vehicles(&cars, Calendar::default()).unwrap();
+    w.enable_community(&people).unwrap();
+    w.enable_mission_events(None).unwrap();
+    w.enable_mission_standing(7).unwrap();
+    w.start_random_npcs(true, 7).unwrap();
+    let gift = w.place_single_by_id(at(0, 1), "gift").unwrap();
+    let start = w.clone();
+    assert_eq!(start.npcs().count(), 0);
+    w.advance_time(7200 * MOVES_PER_TURN).unwrap();
+    assert_eq!(w.npcs().count(), 2);
+    w.npc_mut(1).position = at(1, 0);
+    w.interact_npc(1, NpcAction::Follow).unwrap();
+    let worn = w.companion_armor_order(1).try_into().unwrap();
+    (start, w, gift, worn)
+}
+
+/// Exchange one garment on a later arrival. Reload the retained layers and
+/// reject a forged trade or a worn list pointing into somebody else's gear.
+#[test]
+fn companion_armor_arrival_trades_preserve_the_remaining_outfit() {
+    let (start, mut w, gift, [inner, shirt, coat]) = arrivals();
+    w.set_companion_armor_order(1, &[coat, inner, shirt])
+        .unwrap();
+    w.collect(w.instance(gift).unwrap());
+    w.give_companion(1, gift, crate::community::Handover::Wear)
+        .unwrap();
+    assert_eq!(w.companion_armor_order(1), [gift, coat, inner]);
+    let saved = save(&w);
+    let mut w = load(start.clone(), saved.clone()).unwrap();
+    assert_eq!(save(&w), saved);
+    let foreign = w.companion_armor_order(2)[0];
+    for (key, value) in [
+        ("worn", json!([inner, coat, foreign])),
+        ("worn", json!([inner, inner, gift])),
+        ("worn", json!([gift])),
+        ("got", json!([foreign])),
+        ("gone", json!([coat])),
+        ("gone", json!([u64::MAX])),
+    ] {
+        let mut bad = saved.clone();
+        bad["community"]["npcs"][0]["features"]["kit"][key] = value;
+        assert!(load(start.clone(), bad).is_err(), "{key}");
+    }
+    w.take_from_companion(1, coat).unwrap();
+    let saved = save(&w);
+    assert_eq!(save(&load(start, saved.clone()).unwrap()), saved);
+}
+
+/// Break an original garment on a later arrival and reload. Refuse live,
+/// unissued, repeated and double-counted ids as evidence of the loss.
+#[test]
+fn companion_armor_arrival_loses_only_one_real_copy() {
+    let (start, mut w, gift, [inner, shirt, coat]) = arrivals();
+    w.set_companion_armor_order(1, &[coat, inner, shirt])
+        .unwrap();
+    let profile = w.armor_profile(w.cargo_item(inner).unwrap().kind).unwrap();
+    w.set_cargo_damage(inner, profile.max_damage);
+    for _ in 0..100 {
+        w.wear_resident(
+            1,
+            inner,
+            profile,
+            DamageUnit {
+                kind: DamageType::Bash,
+                amount: 1000,
+                penetration: 0,
+            },
+        );
+        if w.cargo_item(inner).is_none() {
+            break;
+        }
+    }
+    assert_eq!(w.companion_armor_order(1), [coat, shirt]);
+    let saved = save(&w);
+    assert_eq!(save(&load(start.clone(), saved.clone()).unwrap()), saved);
+    for ids in [
+        vec![0],
+        vec![gift],
+        vec![coat],
+        vec![inner, inner],
+        vec![u64::MAX],
+    ] {
+        let mut bad = saved.clone();
+        bad["community"]["npcs"][0]["features"]["defense"]["ruined"] = json!(ids);
+        assert!(load(start.clone(), bad).is_err(), "{ids:?}");
+    }
+    let mut twice = saved.clone();
+    twice["community"]["npcs"][1]["features"]["defense"] = json!({"ruined":[inner]});
+    assert!(load(start.clone(), twice).is_err());
+    let mut spent = saved;
+    spent["community"]["npcs"][0]["features"]["survival"]["spent"] = json!([inner]);
+    assert!(load(start, spent).is_err());
+}

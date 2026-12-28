@@ -387,14 +387,35 @@ impl World<'_> {
     /// The burden of one worn copy on one of the twelve parts, or `None` if
     /// the copy does not cover it.
     pub fn site_cover(&self, id: u64, site: BodySite) -> Option<u32> {
-        use BodySite as Site;
         let kind = self.instance(id)?.kind;
         let base = self.armor_stats(kind)?;
         let side = self.shield_side();
         if !self.covers_site(&base, kind, side, site) {
             return None;
         }
-        let armor = self.armor_instance_stats(id)?;
+        self.garment_cover(kind, self.armor_instance_stats(id)?, side, site)
+    }
+
+    /// A resident's garment is in cargo and has no player shield side.
+    pub(in crate::world) fn stored_site_cover(
+        &self,
+        id: u64,
+        site: BodySite,
+        tiny: bool,
+    ) -> Option<u32> {
+        let kind = self.cargo_item(id)?.kind;
+        let armor = self.fitted_armor_stats(id, kind, tiny)?;
+        self.garment_cover(kind, armor, None, site)
+    }
+
+    fn garment_cover(
+        &self,
+        kind: Item,
+        armor: ArmorStats,
+        side: Option<Side>,
+        site: BodySite,
+    ) -> Option<u32> {
+        use BodySite as Site;
         let whole = u32::from(armor.encumbrance);
         let main = |part| {
             armor
