@@ -465,8 +465,8 @@ fn lobby_uses_displayed_map_coordinates() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-/// Pause longer than the vacant-room limit, reload the player's tab, then
-/// leave. A spectator can still watch but cannot restart the idle timer.
+/// Follow the lobby's connection updates through a player reload. An idle
+/// room must admit a spectator without restarting its countdown to closure.
 #[test]
 fn lobby_reconnect_window_starts_when_the_player_leaves() {
     let dir = temp_dir("idle-reload");
@@ -500,35 +500,44 @@ fn lobby_reconnect_window_starts_when_the_player_leaves() {
         assert_eq!(player.recv_json()["role"], "player");
         player
     };
-    let room = || {
-        let (_, _, body) = http_req(addr, "GET", "/api/lobby/status", None, None);
-        let status: Value = serde_json::from_str(&body).unwrap();
-        status["rooms"][0].clone()
-    };
-    let disconnect = |player: WsClient| {
-        drop(player);
+    let first = connect();
+    let mut lobby = WsClient::connect(addr, "/ws/lobby", None).unwrap();
+    let mut wait_for_room = |connected: bool, spectators: u64| {
         let deadline = Instant::now() + Duration::from_secs(5);
+        // The socket can release its slot before or after the room reports
+        // a disconnect. Wait until the lobby reflects both changes.
+        let users = 1 + u64::from(connected) + spectators;
         loop {
-            let state = room();
-            assert!(!state.is_null(), "room was reaped on disconnect");
-            if state["player_connected"] == false {
-                assert!(state["idle_secs"].as_u64().unwrap() < limit.as_secs());
-                break;
+            let message = lobby.recv_json();
+            let room = &message["rooms"][0];
+            assert_eq!(room["room_id"], "lee", "room was reaped too early");
+            if room["player_connected"] == connected
+                && room["spectators"] == spectators
+                && message["connected_users"] == users
+            {
+                break room["idle_secs"].as_u64().unwrap();
             }
-            assert!(Instant::now() < deadline, "player did not disconnect");
+            assert!(
+                Instant::now() < deadline,
+                "unexpected lobby state: {message}"
+            );
         }
     };
-    let first = connect();
+    assert_eq!(wait_for_room(true, 0), 0);
     thread::sleep(limit);
-    disconnect(first);
-    disconnect(connect());
+    drop(first);
+    assert!(wait_for_room(false, 0) < limit.as_secs());
+    let second = connect();
+    assert_eq!(wait_for_room(true, 0), 0);
+    drop(second);
+    assert!(wait_for_room(false, 0) < limit.as_secs());
     thread::sleep(Duration::from_secs(1));
     let mut watch = WsClient::connect(addr, "/ws/room/lee?role=watch", None).unwrap();
     assert_eq!(watch.recv_json()["role"], "watch");
-    assert!(room()["idle_secs"].as_u64().unwrap() >= 1);
+    assert!(wait_for_room(false, 1) >= 1);
     assert_eq!(watch.wait_for_close_code(), 1001);
     shutdown.store(true, Ordering::Release);
-    drop(watch);
+    drop((watch, lobby));
     server.join().unwrap();
     fs::remove_dir_all(dir).unwrap();
 }
