@@ -1,6 +1,8 @@
 //! The look screen as list data. It shows what `World::gaze` shows and names
 //! it. Which rows exist never depends on the language.
+mod edges;
 mod harvest;
+pub(crate) use edges::VisibleEdges;
 
 use std::collections::BTreeSet;
 
@@ -43,14 +45,16 @@ pub(super) fn nearby_preview(
     selected: Option<u64>,
 ) -> Option<NearbyPreview> {
     let window = MapWindow::for_mission(&game.mission)?;
-    let at = selected.and_then(Key::read).and_then(|key| match key {
-        Key::EdgeMonster(pos) | Key::EdgeNpc(pos) => window.margin(pos, &game.mission),
-        _ => {
-            let mut at = place(&game.mission.world, key)?;
-            window.translate(&mut at);
-            Some(at)
-        }
-    });
+    let at = selected
+        .and_then(Key::read)
+        .and_then(|key| match key.nearby_edge() {
+            Some(pos) => window.margin(pos, &game.mission),
+            None => {
+                let mut at = place(&game.mission.world, key)?;
+                window.translate(&mut at);
+                Some(at)
+            }
+        });
     Some(NearbyPreview {
         at,
         categories: menu.nearby_categories
@@ -413,8 +417,23 @@ impl<'w, 'a> Look<'w, 'a> {
         }
     }
 
+    /// Resolve the same category label for local inventory records and
+    /// distant item types. Distance sorting never needs the loot catalog.
+    fn item_group_label(
+        &self,
+        by_category: bool,
+        group: impl FnOnce() -> Option<(&'w str, &'w str)>,
+    ) -> (&'w str, &'w str) {
+        if !by_category {
+            return ("", self.tr("물품", "Item"));
+        }
+        group()
+            .map(|(id, source)| (id, self.view.language.inventory_category_label(id, source)))
+            .unwrap_or(("other", self.tr("기타", "Other")))
+    }
+
     /// The list of everything in view.
-    fn everything(&self, edges: &[EdgeCreature], by_category: bool) -> Vec<PanelRow> {
+    fn everything(&self, edges: VisibleEdges, by_category: bool) -> Vec<PanelRow> {
         let world = self.world();
         let mut creatures = Vec::new();
         for s in world.creatures_in_view(&self.gaze) {
@@ -442,7 +461,7 @@ impl<'w, 'a> Look<'w, 'a> {
                 row,
             ));
         }
-        for s in edges {
+        for s in edges.creatures {
             let row = self.edge_row(s);
             creatures.push((
                 (
@@ -455,10 +474,14 @@ impl<'w, 'a> Look<'w, 'a> {
                 row,
             ));
         }
-        if !edges.is_empty() {
+        if !edges.creatures.is_empty() {
             creatures.sort_by_key(|(order, _)| *order);
         }
         let mut rows: Vec<_> = creatures.into_iter().map(|(_, row)| row).collect();
+        let edges::ObjectRows {
+            mut vehicles,
+            mut things,
+        } = self.edge_objects(edges.squares, by_category);
         for s in world.vehicles_in_view(&self.gaze) {
             let Subject::Vehicle(v) = s.what else {
                 continue;
@@ -469,10 +492,14 @@ impl<'w, 'a> Look<'w, 'a> {
                 String::new(),
                 self.whereabouts(s.distance, s.bearing),
             ];
-            rows.push(PanelRow::new(Key::Vehicle(v.id, s.at).id(), cells));
+            vehicles.push((
+                (s.distance, v.prototype.as_str(), v.id),
+                PanelRow::new(Key::Vehicle(v.id, s.at).id(), cells),
+            ));
         }
+        vehicles.sort_by_key(|&(order, _)| order);
+        rows.extend(vehicles.into_iter().map(|(_, row)| row));
         // Corpses are items in BN, so they stand among them.
-        let mut things = Vec::new();
         let catalog = world.map().catalog();
         for (order, s) in world.items_in_view(&self.gaze).into_iter().enumerate() {
             if let Subject::Body(body) = s.what {
@@ -487,7 +514,7 @@ impl<'w, 'a> Look<'w, 'a> {
                 ];
                 things.push((
                     "corpses",
-                    order,
+                    self.local_order(s.at, order),
                     self.body_row(body.slot, &body.monster, cells),
                 ));
             }
@@ -509,23 +536,20 @@ impl<'w, 'a> Look<'w, 'a> {
                 let n = squares.len();
                 count.push_str(self.tr(&format!(" ({n}칸)"), &format!(" ({n} squares)")));
             }
-            let (category, label) = if by_category {
-                world
-                    .inventory_group(first.id)
-                    .map(|(id, source)| {
-                        (id, self.view.language.inventory_category_label(id, source))
-                    })
-                    .unwrap_or(("other", self.tr("기타", "Other")))
-            } else {
-                ("", self.tr("물품", "Item"))
-            };
+            let (category, label) =
+                self.item_group_label(by_category, || world.inventory_group(first.id));
             let cells = vec![
                 label.to_owned(),
                 self.name(first) + &self.wear(group.key.2),
                 count,
                 self.whereabouts(distance, bearing),
             ];
-            things.push((category, group.order, self.item_row(first, cells)));
+            let at = first.position.expect("item in view");
+            things.push((
+                category,
+                self.local_order(at, group.order),
+                self.item_row(first, cells),
+            ));
         }
         // Keep the original distance order within each category. Never
         // sort by translated names, as that would change the selected id.
@@ -1161,7 +1185,7 @@ impl<'w, 'a> Look<'w, 'a> {
     }
 
     /// The text page of one thing. None when it cannot be seen any more.
-    fn detail(&self, key: Key, edges: &[EdgeCreature]) -> Option<(String, Vec<PanelRow>)> {
+    fn detail(&self, key: Key, edges: VisibleEdges) -> Option<(String, Vec<PanelRow>)> {
         let world = self.world();
         let catalog = world.map().catalog();
         match key {
@@ -1176,8 +1200,11 @@ impl<'w, 'a> Look<'w, 'a> {
                 let title = self.name(it) + &self.wear(self.damage(it));
                 Some((title, self.text_rows(&[text])))
             }
+            Key::EdgeItem(_) | Key::EdgeBody(_) | Key::EdgeVehicle(_) => {
+                self.edge_object_detail(key, edges.squares)
+            }
             Key::EdgeMonster(at) | Key::EdgeNpc(at) => {
-                let sighting = edges.iter().find(|s| {
+                let sighting = edges.creatures.iter().find(|s| {
                     s.at == at
                         && matches!(
                             (s.subject, key),
@@ -1495,26 +1522,33 @@ fn gone(language: Language) -> ListPanel {
 }
 
 pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> ListPanel {
-    let needs_edges = menu.pages.is_empty()
-        || matches!(
-            menu.pages.last().and_then(|page| Key::read(page.key)),
-            Some(Key::EdgeMonster(_) | Key::EdgeNpc(_))
-        );
-    let edges = game
+    let page = menu.pages.last().and_then(|page| Key::read(page.key));
+    let world = &game.mission.world;
+    let Some(maps) = game
         .mission
         .scenario_maps()
-        .filter(|_| needs_edges)
-        .map_or_else(Vec::new, |maps| {
-            game.mission.world.visible_edge_creatures(maps)
-        });
-    list_with_edges(game, menu, language, &edges)
+        .filter(|_| menu.pages.is_empty() || page.and_then(Key::nearby_edge).is_some())
+    else {
+        return list_with_edges(game, menu, language, VisibleEdges::default());
+    };
+    let squares = world.gaze().scenario_edges(maps);
+    let creatures = world.creatures_on_edges(&squares);
+    list_with_edges(
+        game,
+        menu,
+        language,
+        VisibleEdges {
+            creatures: &creatures,
+            squares: &squares,
+        },
+    )
 }
 
 pub(crate) fn list_with_edges(
     game: &Session,
     menu: &PanelMenu,
     language: Language,
-    edges: &[EdgeCreature],
+    edges: VisibleEdges,
 ) -> ListPanel {
     let mission = &game.mission;
     let world = &mission.world;
@@ -1759,7 +1793,7 @@ mod tests {
                 }],
                 ..Default::default()
             };
-            let page = list_with_edges(&game, &menu, language, &[]);
+            let page = list_with_edges(&game, &menu, language, VisibleEdges::default());
             assert!(!page.rows.is_empty() && page.actions.is_empty());
             assert!(page.rows.iter().all(|r| !r.enabled));
         }

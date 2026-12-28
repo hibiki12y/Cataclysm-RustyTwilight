@@ -26,9 +26,9 @@ pub(crate) fn prompt_exit(game: &Session) -> Option<char> {
         || game.theft.is_some()
         || game.text_field().is_some()
         || game.map_cursor().is_some()
-        || game
-            .panel()
-            .is_some_and(|menu| !menu.pages.is_empty() || menu.return_look.is_some())
+        || game.panel().is_some_and(|menu| {
+            !menu.pages.is_empty() || menu.return_look.is_some() || menu.companion_armor.is_some()
+        })
         || game.autodriving().is_some()
         || (game.mode == Mode::Vehicle && game.vehicle.input != VehicleInput::Drive)
     {
@@ -61,6 +61,18 @@ pub(crate) fn translate(key: Input, game: &Session) -> Option<Command> {
     if game.question.is_some() {
         return Some(answer(Some(key)));
     }
+    // The warning is not a scrollable list. A typed period, Home or a
+    // page jump must never select or confirm the first button.
+    if game.confirming_npc_action() {
+        match key {
+            Input::Left => return Some(Command::Key { key: 'h' }),
+            Input::Right => return Some(Command::Key { key: 'l' }),
+            Input::Char('.') | Input::Home | Input::End | Input::PageUp | Input::PageDown => {
+                return None
+            }
+            _ => {}
+        }
+    }
     let key = match key {
         Input::Esc => return Some(Command::Back {}),
         Input::Char(key) if game.editing() => key,
@@ -75,21 +87,36 @@ pub(crate) fn translate(key: Input, game: &Session) -> Option<Command> {
         Input::Char('r') if game.menu.detail_cursor().is_some() => ':',
         // In BN's curtain menu only lowercase p peeks. P can still save.
         Input::Char('p') if game.examine_peek_available() => 'p',
-        // Send the physical row so r never reaches the global restart guard.
-        Input::Char(key @ ('p' | 'r')) => {
-            return Some(match game.examine_shortcut(key) {
-                Some((row, action)) => Command::Choose {
-                    panel: crate::controls::look::EXAMINE.id.into(),
-                    row,
-                    action,
+        // A disabled or filtered shortcut must not start a save, restart or
+        // quit. The NPC body window can still offer q as an explicit choice.
+        Input::Char(key @ ('p' | 'r' | 'q' | 'Q' | 's' | ' '))
+            if game.panel().is_some_and(|menu| {
+                menu.id == crate::controls::look::EXAMINE.id && menu.cursor.is_none()
+            }) =>
+        {
+            let row = game.examine_shortcut(key)?;
+            return row.enabled.then(|| Command::Choose {
+                panel: crate::controls::look::EXAMINE.id.into(),
+                row: row.id,
+                action: '.',
+            });
+        }
+        Input::Char(mark @ ('E' | 'P' | 'c'))
+            if game.mode == Mode::Overmap && game.mission.scenario_world() =>
+        {
+            use crate::map_notes::NoteAction;
+            return Some(Command::MapNote {
+                at: game.overmap_center(),
+                action: match mark {
+                    'E' => NoteAction::ToggleExplored {},
+                    'P' => NoteAction::TogglePath {},
+                    _ => NoteAction::ToggleWaypoint {},
                 },
-                None if key == 'p' => Command::Save {},
-                None => Command::Restart {},
             });
         }
         Input::Char('q' | 'Q') => return Some(Command::Quit {}),
-        Input::Char('P') => return Some(Command::Save {}),
-        Input::Char('R') => return Some(Command::Restart {}),
+        Input::Char('p' | 'P') => return Some(Command::Save {}),
+        Input::Char('r' | 'R') => return Some(Command::Restart {}),
         Input::Char(key) => key,
         // '.' is a letter in the text of a list, so Enter has its own key.
         Input::Enter
@@ -142,6 +169,47 @@ fn jump(key: Input, game: &Session) -> Option<Command> {
     if game.paged_list() && matches!(key, Input::PageUp | Input::PageDown) {
         let key = if key == Input::PageUp { '[' } else { ']' };
         return Some(Command::Key { key });
+    }
+    if game.mission.scenario_world()
+        && matches!(menu.id.as_str(), "examine" | "chat")
+        && matches!(key, Input::PageUp | Input::PageDown)
+    {
+        // BN pages overlap by one row. In a two-choice menu that leaves a
+        // single step, which wraps just like an arrow. A longer jump stops
+        // at the edge and then skips disabled actions in the same direction.
+        let list = panels::current(game, crate::view::Language::default())?;
+        let rows = &list.rows;
+        if matches!(rows.as_slice(), [yes, no] if yes.shortcut == Some('y') && no.shortcut == Some('n'))
+        {
+            return None;
+        }
+        let count = rows.len();
+        let last = count.checked_sub(1)?;
+        let step = last.min(PAGE);
+        let start = rows.iter().position(|r| r.selected).unwrap_or(0);
+        let down = key == Input::PageDown;
+        let target = match (down, step) {
+            (true, 1) => (start + 1) % count,
+            (false, 1) => (start + last) % count,
+            (true, _) => (start + step).min(last),
+            (false, _) => start.saturating_sub(step),
+        };
+        let row = if down {
+            rows[target..]
+                .iter()
+                .chain(&rows[..target])
+                .find(|r| r.enabled)
+        } else {
+            rows[target + 1..]
+                .iter()
+                .chain(&rows[..=target])
+                .rfind(|r| r.enabled)
+        }?;
+        return Some(Command::Choose {
+            panel: menu.id.clone(),
+            row: row.id,
+            action: SELECT,
+        });
     }
     let ids = panels::visible(game);
     let last = ids.len().checked_sub(1)?;

@@ -429,6 +429,8 @@ impl Session<'_> {
 
     /// A switch between LOOK and its nearby list keeps the same viewpoint.
     pub(super) fn reset_controls(&mut self) {
+        self.overmap_search = None;
+        self.public_overmap_center = None;
         self.stair_push = None;
         self.theft = None;
         self.mode = Mode::Move;

@@ -122,7 +122,7 @@ fn filled(text: &str, name: &str) -> String {
 }
 
 /// BN names the strength of a dressing in words.
-fn strength(language: Language, level: i32) -> &'static str {
+pub(crate) fn strength(language: Language, level: i32) -> &'static str {
     let (ko, en) = match level {
         ..=2 => ("매우 나쁨", "very poor"),
         3..=4 => ("나쁨", "poor"),

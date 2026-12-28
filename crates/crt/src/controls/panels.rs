@@ -205,6 +205,9 @@ pub struct PanelMenu {
     pub(crate) zone_view: super::zones::ZoneView,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) transfer: Option<Box<super::transfer::advanced::TransferMenu>>,
+    /// The companion's proposed order stays local until Sort Armor closes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) companion_armor: Option<Box<super::layers::companion::CompanionArmor>>,
     /// The chosen row. The first one is chosen when it is missing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub row: Option<u64>,
@@ -501,10 +504,11 @@ impl PanelMenu {
             .cursor
             .and_then(|cursor| cursor.edge)
             .map_or(true, |at| self.id == PANEL.id && valid(at))
-            && (self.id != PANEL.id
+            && (self.id != PANEL.id && self.id != super::look::LIST_ITEMS.id
                 || self.pages.iter().all(|page| match Key::read(page.key) {
                     Some(Key::EdgeSquare(at)) => valid(at),
-                    _ => true,
+                    Some(key) => key.nearby_edge().map_or(true, valid),
+                    None => true,
                 }))
     }
 
@@ -538,6 +542,7 @@ impl Session<'_> {
     pub(crate) fn restore_panel(&mut self, mut menu: PanelMenu) -> Result<()> {
         menu.open_transfer(self);
         ensure!(menu.fits(self), "invalid list selection");
+        menu.restore_npc_confirmation();
         self.panel = menu;
         Ok(())
     }
@@ -799,6 +804,12 @@ impl Session<'_> {
             return self.jump_choice(row, action);
         }
         if panel == super::look::LIST_ITEMS.id {
+            if row != NO_ROW
+                && !menu.filter.trim().is_empty()
+                && !data::visible(self).contains(&row)
+            {
+                bail!(Gone("the filter hides this nearby row"));
+            }
             if enabled && action == 'm' {
                 return self.look_from_nearby(row);
             }
@@ -840,13 +851,9 @@ impl Session<'_> {
     fn look_from_nearby(&mut self, row: u64) -> Result<()> {
         use super::look::{place, Key, PANEL};
         let key = Key::read(row).context("missing nearby row")?;
-        ensure!(
-            self.panel.filter.is_empty() || data::visible(self).contains(&row),
-            "hidden nearby row"
-        );
-        let (at, edge) = match key {
-            Key::EdgeMonster(pos) | Key::EdgeNpc(pos) => (self.mission.world.player(), Some(pos)),
-            _ => (
+        let (at, edge) = match key.nearby_edge() {
+            Some(pos) => (self.mission.world.player(), Some(pos)),
+            None => (
                 place(&self.mission.world, key).context("it has no square")?,
                 None,
             ),
@@ -1254,6 +1261,28 @@ impl Session<'_> {
         Ok(())
     }
 
+    /// BN uilist::filterlist keeps the enabled selection or looks forward
+    /// from its old position, then falls back to the first remaining row.
+    /// Do this on submit only. A later tap can still show a disabled reason.
+    fn finish_uilist_filter(&mut self) {
+        let Some(def) = self.open_list() else {
+            return;
+        };
+        let visible = data::visible(self);
+        let shown: std::collections::BTreeSet<_> = visible.iter().copied().collect();
+        let list = (def.content)(self, &self.panel, Language::default());
+        let start = list
+            .rows
+            .iter()
+            .position(|r| Some(r.id) == self.panel.row)
+            .unwrap_or(0);
+        self.panel.row = list.rows[start..]
+            .iter()
+            .find(|r| r.enabled && shown.contains(&r.id))
+            .map(|r| r.id)
+            .or_else(|| visible.first().copied());
+    }
+
     fn edit_key(&mut self, key: char) -> Result<()> {
         let menu = &mut self.panel;
         let edit = menu.edit.as_mut().context("no text field is open")?;
@@ -1275,6 +1304,9 @@ impl Session<'_> {
                     panes.before_filter = None;
                 }
                 menu.edit = None;
+                if menu.id == super::look::EXAMINE.id || menu.id == super::bn::CHAT.id {
+                    self.finish_uilist_filter();
+                }
                 return Ok(());
             }
             '\n' => {
@@ -1337,8 +1369,9 @@ impl Session<'_> {
         if self.look_cursor().is_some() {
             match key {
                 '0' => {
+                    let world = &self.mission.world;
                     self.panel.cursor = Some(MapCursor {
-                        at: self.mission.world.player(),
+                        at: world.peeked().unwrap_or_else(|| world.player()),
                         edge: None,
                         dz: 0,
                         ..cursor

@@ -393,6 +393,12 @@ pub struct Session<'a> {
     pub(crate) map_notes: crate::map_notes::MapNotes,
     /// Inspection starts at the survivor each time the overmap is opened.
     overmap_cursor: Option<[i32; 3]>,
+    /// Transient browsing state, never a part of a checkpoint or replay.
+    pub(crate) overmap_search: Option<Box<crate::map_notes::MapSearch>>,
+    /// Private inspection must not move a spectator onto a search result or note.
+    public_overmap_center: Option<[i32; 3]>,
+    /// BN's custom waypoint survives closing the map, but is never saved.
+    pub(crate) overmap_waypoint: Option<[i32; 3]>,
     pub(crate) overmap_fast: bool,
     /// Session preference for the overmap’s default inspection floor.
     overmap_surface: bool,
@@ -455,6 +461,9 @@ impl<'a> Session<'a> {
             export_language: crate::view::Language::Ko,
             map_notes: Default::default(),
             overmap_cursor: None,
+            overmap_search: None,
+            public_overmap_center: None,
+            overmap_waypoint: None,
             overmap_fast: false,
             overmap_surface: false,
             overmap_zoom: 16,
@@ -1096,8 +1105,14 @@ impl<'a> Session<'a> {
         if self.menu.letter.is_some() && self.mode.item_list() {
             return self.letter_key(key);
         }
-        if let Some((row, action)) = self.examine_shortcut(key) {
-            return self.pick(look::EXAMINE.id, row, action);
+        if let Some(action) = self.panel().and_then(PanelMenu::npc_confirmation) {
+            return self.npc_confirmation_key(action, key);
+        }
+        if let Some(row) = self.examine_shortcut(key) {
+            if !row.enabled {
+                return Ok(());
+            }
+            return self.pick(look::EXAMINE.id, row.id, '.');
         }
         // Preserve exact examine bindings even when a raw key bypasses the
         // browser. An unbound T must not fall through to the tear action.
@@ -1187,8 +1202,13 @@ impl<'a> Session<'a> {
         // Keep these bindings out of prompts, item letters and older games.
         let scenario = self.mission.scenario_world();
         let key = match (scenario, self.mode, original) {
+            (true, Mode::Overmap, _) if self.overmap_search.is_some() => {
+                anyhow::bail!("finish the map search first");
+            }
             (true, Mode::Move | Mode::Overmap, 'M') => return self.begin_journal(),
             (true, Mode::Move, 'm') => {
+                self.overmap_search = None;
+                self.public_overmap_center = None;
                 self.overmap_cursor = self.overmap_surface.then(|| {
                     let [x, y] = self.mission.world.atlas_position();
                     [x, y, 0]

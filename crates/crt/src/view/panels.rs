@@ -19,8 +19,9 @@ use crate::{
         MapCursor, Mode, PanelDef, PanelMenu, Session,
     },
     mission::Mission,
+    translate::Tongue,
 };
-use crt_core::{EdgeCreature, Point};
+use crt_core::Point;
 
 /// A list gives its title, rows, actions and marks. [`current`] adds the
 /// selection, the commands, the filter and the text field.
@@ -28,6 +29,9 @@ use crt_core::{EdgeCreature, Point};
 pub(crate) struct ListPanel {
     pub id: &'static str,
     pub title: String,
+    /// A resident's YESNO warning has two horizontal buttons and no filter.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub npc_confirmation: bool,
     /// A tab strip that the browser can navigate with the list's actions.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tabs: Option<ListTabs>,
@@ -39,6 +43,9 @@ pub(crate) struct ListPanel {
     pub transfer: Option<super::transfer::TransferView>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub filter: String,
+    /// Read-only choices while a web player edits an examination filter.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    filter_choices: Vec<FilterChoice>,
     pub rows: Vec<PanelRow>,
     pub actions: Vec<ActionItem>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -123,15 +130,31 @@ pub(crate) struct EditView {
     pub char_limit: Option<usize>,
 }
 
+/// The browser may narrow or widen a query locally, including after an
+/// empty result. It cannot choose an action until the server accepts it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+struct FilterChoice {
+    #[serde(serialize_with = "crate::client::row_id::serialize")]
+    id: u64,
+    cells: Vec<String>,
+    shortcut: Option<char>,
+    detail: String,
+    enabled: bool,
+    selected: bool,
+    labels: BTreeSet<String>,
+}
+
 impl ListPanel {
     pub fn new(id: &'static str, title: impl Into<String>) -> Self {
         Self {
             id,
             title: title.into(),
+            npc_confirmation: false,
             tabs: None,
             nearby: None,
             transfer: None,
             filter: String::new(),
+            filter_choices: Vec::new(),
             rows: Vec::new(),
             actions: Vec::new(),
             edit: None,
@@ -229,7 +252,7 @@ impl PreparedPanel {
     pub(super) fn with_edges(
         game: &Session,
         language: Language,
-        edges: Option<&[EdgeCreature]>,
+        edges: Option<super::look::VisibleEdges>,
     ) -> Self {
         let cursor_marks = selection_marks(game);
         let (Some(menu), Some(def)) = (game.panel(), game.open_list()) else {
@@ -255,6 +278,16 @@ impl PreparedPanel {
             found.as_ref(),
             prebuilt_both,
         );
+        if edges.is_some()
+            && def.id == crate::controls::look::EXAMINE.id
+            && menu.edit.as_ref().is_some_and(|edit| edit.is_filter())
+            && menu.cursor.is_none()
+            && game.mission.scenario_world()
+            && !list.npc_confirmation
+            && list.passage.is_none()
+        {
+            list.filter_choices = examine_choices(def, game, menu, language);
+        }
         Self {
             list: Some(list),
             marks,
@@ -263,17 +296,70 @@ impl PreparedPanel {
     }
 }
 
-fn row_matches(row: &PanelRow, wanted: &str) -> bool {
-    let shown = row.cells.iter().chain([&row.detail]);
-    let mut texts = shown.chain(&row.terms);
-    texts.any(|text| text.to_lowercase().contains(wanted))
+/// Use the same unfiltered order and translations as matched_ids and
+/// finish_uilist_filter. Do not offer the location or detail as search text.
+fn examine_choices(
+    def: &PanelDef,
+    game: &Session,
+    menu: &PanelMenu,
+    language: Language,
+) -> Vec<FilterChoice> {
+    let mut display = (def.content)(game, menu, language);
+    if !display.rows.iter().any(|r| r.shortcut.is_some())
+        || matches!(display.rows.as_slice(), [yes, no] if yes.shortcut == Some('y') && no.shortcut == Some('n'))
+    {
+        return Vec::new();
+    }
+    tidy(&mut display);
+    let translations = [Language::Ko, Language::En, Tongue::bundled_korean()]
+        .map(|lang| (def.content)(game, menu, lang));
+    display
+        .rows
+        .into_iter()
+        .map(|row| {
+            let labels = translations
+                .iter()
+                .filter_map(|list| list.rows.iter().find(|r| r.id == row.id)?.cells.first())
+                .cloned()
+                .collect();
+            FilterChoice {
+                id: row.id,
+                cells: row.cells,
+                shortcut: row.shortcut,
+                detail: row.detail,
+                enabled: row.enabled,
+                selected: menu.row == Some(row.id),
+                labels,
+            }
+        })
+        .collect()
 }
 
-/// The filter looks at both languages. Which rows the cursor can reach must
-/// not depend on the language of the screen, because the game does not know it.
-fn matched_ids(both: [&ListPanel; 2], wanted: &str) -> BTreeSet<u64> {
-    both.into_iter()
-        .flat_map(|list| list.rows.iter().filter(|row| row_matches(row, wanted)))
+/// The cursor and any observers must agree on the reachable rows regardless
+/// of the displayed language.
+fn matched_ids<const N: usize>(lists: [&ListPanel; N], wanted: &str) -> BTreeSet<u64> {
+    let examine = lists.first().is_some_and(|list| list.id == "examine");
+    let exact = (examine && wanted.starts_with('"') && wanted.ends_with('"'))
+        .then(|| wanted.replace('"', ""));
+    let wanted = wanted.to_lowercase();
+    let matches = |row: &&PanelRow| {
+        // BN uilist searches the entry text. A shared location such as
+        // "window with closed curtains" must never match both actions.
+        if examine {
+            return row.cells.first().is_some_and(|label| match &exact {
+                Some(text) => label == text,
+                None => label.to_lowercase().contains(&wanted),
+            });
+        }
+        row.cells
+            .iter()
+            .chain([&row.detail])
+            .chain(&row.terms)
+            .any(|text| text.to_lowercase().contains(&wanted))
+    };
+    lists
+        .into_iter()
+        .flat_map(|list| list.rows.iter().filter(matches))
         .map(|row| row.id)
         .collect()
 }
@@ -319,7 +405,7 @@ fn build_panel_with_edges(
     game: &Session,
     menu: &PanelMenu,
     language: Language,
-    edges: Option<&[EdgeCreature]>,
+    edges: Option<super::look::VisibleEdges>,
 ) -> PanelBuild {
     let content = |menu: &PanelMenu, language| {
         if let Some(edges) = edges {
@@ -338,9 +424,9 @@ fn build_panel_with_edges(
     }
     // The two transfer panes apply the same BN expression matcher as inventory.
     let wanted = if menu.transfer.is_some() {
-        String::new()
+        ""
     } else {
-        menu.filter.trim().to_lowercase()
+        menu.filter.trim()
     };
     if wanted.is_empty() {
         let mut list = content(menu, language);
@@ -356,7 +442,16 @@ fn build_panel_with_edges(
     }
     let mut ko = content(menu, Language::Ko);
     let mut en = content(menu, Language::En);
-    let found = matched_ids([&ko, &en], &wanted);
+    // Keep both original vocabularies. A scenario can also show Korean
+    // names from the bundled table, including custom labels and item states
+    // resolved by the same row builder that the player sees.
+    // A Korean name may also contain an ASCII model number, such as M70.
+    let found = if game.mission.scenario_world() {
+        let bundled = content(menu, Tongue::bundled_korean());
+        matched_ids([&ko, &en, &bundled], wanted)
+    } else {
+        matched_ids([&ko, &en], wanted)
+    };
     let filtered = |menu, language| {
         let mut list = content(menu, language);
         list.rows.retain(|row| found.contains(&row.id));
@@ -1184,7 +1279,12 @@ impl View {
 
     pub(super) fn list_keys(&self, game: &Session) -> String {
         let tr = |ko, en| self.language.text(ko, en);
-        if game.text_field().is_some() {
+        if game.confirming_npc_action() {
+            tr(
+                " ←→ 선택   Enter 확인   대문자 Y/N   Esc 취소",
+                " ←→ select   Enter confirm   Y/N uppercase   Esc cancel",
+            )
+        } else if game.text_field().is_some() {
             tr(
                 " Enter 완료   Backspace 한 글자 삭제   Esc 취소",
                 " Enter done   Backspace erase   Esc cancel",

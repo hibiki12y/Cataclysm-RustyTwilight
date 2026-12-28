@@ -26,6 +26,64 @@ fn pointed(game: &Session, at: Point, key: char) -> Command {
     }
 }
 
+/// Open LOOK from a panned camera. Stale coordinates and duplicate opens
+/// cannot replace another prompt. Viewing an outer tile never visits it.
+#[test]
+fn a_panned_camera_opens_look_at_its_center_once() {
+    let mut game = shelter(42);
+    let mut table = Table::new(&game);
+    let here = frame(&game).scene.player.at;
+    let east = here.neighbor(Direction::East).unwrap();
+    let [x, y] = frame(&game).scene.window.unwrap().origin;
+    let request = |at: Point| Command::StartLook {
+        origin: [x, y, 0],
+        at: [at.x, at.y],
+        action: 0,
+    };
+    let previous = game.mission.world.player();
+    for case in 0..4 {
+        let mut bad = request(east);
+        let Command::StartLook { origin, at, action } = &mut bad else {
+            unreachable!()
+        };
+        match case {
+            0 => origin[0] -= 120,
+            1 => origin[2] += 1,
+            2 => *action += 1,
+            _ => at[0] = frame(&game).scene.width,
+        }
+        assert!(matches!(table.send(bad, &mut game), Reply::Ignored));
+        assert_eq!(game.mode, Mode::Move);
+    }
+    table.done(request(east), &mut game);
+    assert_eq!(frame(&game).scene.focus, Some(east));
+    assert!(matches!(
+        table.send(request(here), &mut game),
+        Reply::Ignored
+    ));
+    table.press(Input::Char('e'), &mut game);
+    assert_eq!(
+        game.panel().unwrap().return_look.unwrap().at,
+        previous.neighbor(Direction::East).unwrap()
+    );
+    assert!(matches!(
+        table.send(request(here), &mut game),
+        Reply::Ignored
+    ));
+    table.press(Input::Esc, &mut game);
+    assert_eq!(frame(&game).scene.focus, Some(east));
+    table.press(Input::Esc, &mut game);
+    let edge = Point { x: 0, y: here.y };
+    table.done(request(edge), &mut game);
+    let mut resumed = reload(&game);
+    assert_eq!(frame(&resumed).scene.focus, Some(edge));
+    table.press(Input::Char('0'), &mut resumed);
+    assert_eq!(frame(&resumed).scene.focus, Some(here));
+    assert_eq!(resumed.mission.world.player(), previous);
+    assert!(resumed.commands().is_empty());
+    assert_eq!(resumed.mission.world.elapsed_moves(), 0);
+}
+
 /// The preview and the next key must identify the same square on both sides
 /// of a seam. Bad coordinates, unsupported keys and late events do nothing.
 #[test]

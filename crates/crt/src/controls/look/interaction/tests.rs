@@ -113,6 +113,33 @@ fn shelter_window_peek_is_paid_once_and_reloads() {
     assert_same(&game, &replayed(&game), "recorded curtain peek");
 }
 
+/// CENTER returns to the square the survivor is looking from. Move the
+/// cursor and change floors during a saved peek without moving the body.
+#[test]
+fn center_returns_to_the_curtain_while_peeking() {
+    let mut game = shelter();
+    let here = game.mission.world.player();
+    let window = here.neighbor(Direction::East).unwrap();
+    examine(&mut game, '6');
+    let mut table = Table::new(&game);
+    table.press(Input::Char('p'), &mut game);
+    let paid = game.mission.world.elapsed_moves();
+    table.press(Input::Right, &mut game);
+    table.press(Input::Char('<'), &mut game);
+    let mut game = reload(&game);
+    assert_ne!(game.look_cursor().unwrap().at, window);
+    assert_eq!(game.look_cursor().unwrap().dz, 1);
+    table.press(Input::Char('0'), &mut game);
+    let cursor = game.look_cursor().unwrap();
+    assert_eq!(cursor.at, window);
+    assert_eq!(cursor.dz, 0);
+    assert_eq!(game.mission.world.gaze().from(), window);
+    assert_eq!(game.mission.world.player(), here);
+    assert_eq!(game.mission.world.elapsed_moves(), paid);
+    table.press(Input::Esc, &mut game);
+    assert_eq!(game.mission.world.gaze().from(), here);
+}
+
 /// A closed curtain must hide live objects again as soon as LOOK ends.
 /// Follow a visible item through V, its saved cursor and a fresh V and x.
 #[test]
@@ -268,6 +295,81 @@ fn examine_curtain_filter_rejects_hidden_shortcuts_and_stale_clicks() {
     assert_eq!(game.mission.world.elapsed_moves() - before, cost);
 }
 
+/// An empty filter result can be widened without a round trip. A fresh
+/// editor supplies both action names, without any executable preview.
+#[test]
+fn examine_web_filter_can_preview_every_action_after_an_empty_result() {
+    let mut game = shelter();
+    examine(&mut game, '6');
+    let shown = |game: &Session| {
+        let list = Snapshot::for_web(game, Status::default(), Language::Ko)
+            .list
+            .unwrap();
+        serde_json::to_value(list).unwrap()
+    };
+    assert!(shown(&game).get("filter_choices").is_none());
+    game.key('/').unwrap();
+    game.type_text("missing choice").unwrap();
+    game.key('\n').unwrap();
+    let empty = shown(&game);
+    assert_eq!(empty["rows"], json!([]));
+    assert!(empty.get("filter_choices").is_none());
+    game.key('/').unwrap();
+    let editing = shown(&reload(&game));
+    let choices = editing["filter_choices"].as_array().unwrap();
+    assert_eq!(choices.len(), 2);
+    assert!(choices.iter().all(|row| row.get("command").is_none()));
+    assert_eq!(choices[0]["shortcut"], "p");
+    assert_eq!(choices[1]["shortcut"], "t");
+    let labels = choices[0]["labels"].as_array().unwrap();
+    assert!(labels.contains(&json!("Peek through the closed curtains.")));
+    assert!(labels.contains(&json!("닫힌 커튼 너머 엿보기")));
+    assert!(choices[1]["labels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|label| !label.as_str().unwrap().contains("closed")));
+    assert!(game.commands().is_empty());
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+}
+
+/// The location column on both rows mentions closed curtains. Filtering
+/// after moving to Tear down must select only the action whose name matches.
+#[test]
+fn shelter_filter_searches_the_action_and_keeps_the_curtain() {
+    let mut game = shelter();
+    let here = game.mission.world.player();
+    let east = here.neighbor(Direction::East).unwrap();
+    let before = game.mission.world.elapsed_moves();
+    let cost = u64::from(game.mission.world.elapsed_cost(200));
+    let mut table = Table::new(&game);
+    examine(&mut game, '6');
+    table.press(Input::Down, &mut game);
+    let menu = current(&game, Language::En).unwrap();
+    let tear = menu.rows.iter().find(|r| r.selected).unwrap();
+    assert_eq!(tear.shortcut, Some('t'));
+    table.press(Input::Char('/'), &mut game);
+    table.type_keys("closed", &mut game);
+    table.press(Input::Enter, &mut game);
+    let mut game = reload(&game);
+    for lang in [Language::Ko, Language::En] {
+        let result = current(&game, lang).unwrap();
+        assert_eq!(result.rows.len(), 1);
+        assert_eq!(result.rows[0].shortcut, Some('p'));
+        assert!(result.rows[0].selected);
+    }
+    assert!(game.pick(EXAMINE.id, tear.id, '.').is_err());
+    assert!(game.commands().is_empty());
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    table.press(Input::Enter, &mut game);
+    assert_eq!(game.mission.world.peeked(), Some(east));
+    assert_eq!(game.mission.world.elapsed_moves() - before, cost);
+    assert_eq!(
+        game.mission.world.map().at(east).unwrap().terrain.id,
+        "t_curtains"
+    );
+}
+
 /// Two downward steps on a closed curtain must wrap back to the free
 /// menu's first choice. Confirming it peeks, without tearing down the window.
 #[test]
@@ -286,6 +388,10 @@ fn shelter_examine_wraps_back_to_peek_before_enter() {
         (Input::Down, 'p'),
         (Input::Down, 't'),
         (Input::Down, 'p'),
+        (Input::PageUp, 't'),
+        (Input::PageUp, 'p'),
+        (Input::PageDown, 't'),
+        (Input::PageDown, 'p'),
     ] {
         table.press(key, &mut game);
         let list = current(&game, Language::Ko).unwrap();
@@ -352,6 +458,104 @@ fn shelter_window_removal_is_permanent_and_has_no_second_reward() {
     assert!(copy.pick("examine", 0, 't').is_err());
     for ((id, gain), start) in materials.into_iter().zip(initial) {
         assert_eq!(count(&copy, id), start + gain, "{id}");
+    }
+}
+
+/// A web survivor can search V by the name shown for a salvaged nail.
+/// Both spellings must still select that same item after a language change
+/// and a save, without recording a command or spending any more moves.
+#[test]
+fn shelter_nearby_filter_finds_bundled_korean_names_after_reload() {
+    let mut languages = crate::translate::Languages::new(std::path::Path::new(""), None);
+    languages.enable_survivor_names();
+    let (ko, _) = languages.open(Language::Ko.locale());
+    let mut game = shelter();
+    examine(&mut game, '6');
+    game.pick(EXAMINE.id, 0, 't').unwrap();
+    let paid = game.mission.world.elapsed_moves();
+    let commands = game.commands().to_owned();
+    game.scenario_action("listitems").unwrap();
+    let nearby = current(&game, Language::En).unwrap();
+    let nail = nearby
+        .rows
+        .iter()
+        .find(|row| row.cells[1] == "nail")
+        .unwrap()
+        .id;
+    let shown = current(&game, ko).unwrap();
+    let name = &shown.rows.iter().find(|row| row.id == nail).unwrap().cells[1];
+    assert_eq!(name, "못");
+    for filter in [name.as_str(), "NaIL"] {
+        game.key('/').unwrap();
+        game.type_text(filter).unwrap();
+        game.key('\n').unwrap();
+        let mut copy = reload(&game);
+        for language in [ko, Language::En, Language::Ko] {
+            let list = current(&copy, language).unwrap();
+            assert_eq!(list.filter, filter);
+            assert!(list.rows.iter().any(|row| row.id == nail && row.selected));
+        }
+        copy.key('.').unwrap();
+        assert_eq!(current(&copy, ko).unwrap().title, *name);
+        assert_eq!(current(&copy, Language::En).unwrap().title, "nail");
+        assert_eq!(copy.mission.world.elapsed_moves(), paid);
+        assert_eq!(copy.commands(), commands);
+        game.key('/').unwrap();
+        game.key('\u{1b}').unwrap();
+    }
+}
+
+/// M70 is an ASCII model number present only in the translated name.
+/// Search for it in Korean, then switch to the English name on the same row.
+#[test]
+fn shelter_nearby_filter_finds_model_numbers_in_korean_names() {
+    let mut game = shelter();
+    let world = &mut game.mission.world;
+    let at = Direction::ALL
+        .into_iter()
+        .filter_map(|dir| world.player().neighbor(dir))
+        .find(|&at| world.gaze().sees_items(at) && world.can_drop_at(at))
+        .unwrap();
+    let id = world.place_single_by_id(at, "win70").unwrap();
+    game.scenario_action("listitems").unwrap();
+    game.key('/').unwrap();
+    game.type_text("M70").unwrap();
+    game.key('\n').unwrap();
+    for (language, name) in [
+        (crate::translate::Tongue::bundled_korean(), "윈체스터 M70"),
+        (Language::En, "Winchester Model 70"),
+    ] {
+        let list = current(&game, language).unwrap();
+        assert!(list
+            .rows
+            .iter()
+            .any(|r| r.id == Key::Item(id).id() && r.cells[1] == name));
+    }
+    assert!(game.commands().is_empty());
+}
+
+/// The original campaign uses its original bilingual look list. Search
+/// for the same jeans by their English name and by the web-only alias.
+#[test]
+fn campaign_look_filters_keep_the_original_vocabulary() {
+    let mut game = crate::client::tests::campaign(Default::default(), None);
+    let world = &mut game.mission.world;
+    let at = Direction::ALL
+        .into_iter()
+        .filter_map(|dir| world.player().neighbor(dir))
+        .find(|&at| world.gaze().sees_items(at) && world.can_drop_at(at))
+        .unwrap();
+    let jeans = Key::Item(world.place_single_by_id(at, "jeans").unwrap()).id();
+    game.open_panel(PANEL.id).unwrap();
+    game.key('v').unwrap();
+    for (filter, found) in [("jeans", true), ("청바지", false)] {
+        game.key('/').unwrap();
+        game.type_text(filter).unwrap();
+        game.key('\n').unwrap();
+        let list = current(&game, Language::Ko).unwrap();
+        assert_eq!(list.rows.iter().any(|row| row.id == jeans), found);
+        game.key('/').unwrap();
+        game.key('\u{1b}').unwrap();
     }
 }
 

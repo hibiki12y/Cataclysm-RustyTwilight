@@ -738,6 +738,10 @@ impl MissionState {
             "overmap travel requires its rule wave"
         );
         self.map_notes.validate()?;
+        ensure!(
+            !self.map_notes.has_marks() || session.mission.scenario_world(),
+            "overmap marks require a scenario world"
+        );
         if let Some(route) = &self.overmap_route {
             route.validate(&session.mission)?;
         }

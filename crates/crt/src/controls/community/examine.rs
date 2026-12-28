@@ -2,6 +2,7 @@
 //! the conversation picker, which intentionally excludes enemies.
 #[cfg(test)]
 mod tests;
+mod treatment;
 mod tutorial;
 
 use super::{accost, control, CommunityMenu, Npc, Session};
@@ -19,7 +20,10 @@ use crate::{
     },
 };
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{BodyPart, World};
+use crt_core::{
+    community::{ResidentEffect, ResidentPart},
+    BodyPart, World,
+};
 
 // Keep the NPC id and the exact action together in the transmitted row.
 // Work offers and surface prompts use the lower half of JSON's safe integers.
@@ -32,7 +36,9 @@ const STEAL: u64 = b'S' as u64;
 const TALK: u64 = b't' as u64;
 const SWAP: u64 = b's' as u64;
 const PUSH: u64 = b'p' as u64;
+const ARMOR: u64 = b'r' as u64;
 const HEALTH: u64 = b'w' as u64;
+const ITEM: u64 = b'i' as u64;
 const CONTROL: u64 = b'c' as u64;
 const GUIDE: u64 = b'T' as u64;
 const YES: u64 = 0x100;
@@ -74,6 +80,30 @@ impl PanelMenu {
         match Key::read(first.key)? {
             Key::Npc(id) if self.id == EXAMINE.id && first.row == 0 => Some(id),
             _ => None,
+        }
+    }
+
+    /// Only the warning directly beneath these NPC actions is a YESNO popup.
+    /// The next page of Steal is a normal item list again.
+    pub(in crate::controls) fn npc_confirmation(&self) -> Option<u64> {
+        self.examined_npc()?;
+        match self.pages.as_slice() {
+            [_, page] if matches!(page.key & ACTION, ATTACK | DISARM | STEAL | SWAP) => {
+                Some(page.key)
+            }
+            _ => None,
+        }
+    }
+
+    /// Older saves could filter the warning down to Yes. Recover both
+    /// buttons and default to No unless an unfiltered selection was saved.
+    pub(in crate::controls) fn restore_npc_confirmation(&mut self) {
+        if let Some(action) = self.npc_confirmation() {
+            if self.row.is_none() || self.edit.is_some() || !self.filter.is_empty() {
+                self.edit = None;
+                self.filter.clear();
+                self.row = Some(action | NO);
+            }
         }
     }
 
@@ -168,27 +198,12 @@ fn actions(list: &mut ListPanel, world: &World, npc: &Npc, lang: Language) {
         (!world.can_push_resident(id)).then_some(unavailable),
     );
     add('w', "상처 살피기", "Examine wounds", None);
-    add(
-        'i',
-        "물품 사용하기",
-        "Use item on",
-        Some(tr(
-            "다른 사람에게 사용할 수 있는 치료 도구가 없습니다.",
-            "No available treatment can be applied to another person.",
-        )),
-    );
+    add('i', "물품 사용하기", "Use item on", None);
     add(
         'r',
         "방어구 정렬",
         "Sort armor",
-        Some(if follows {
-            tr(
-                "동료의 방어구 순서를 직접 바꿀 수 없습니다.",
-                "You cannot rearrange this companion's armor.",
-            )
-        } else {
-            companion
-        }),
+        (!world.can_sort_companion_armor(id)).then_some(companion),
     );
     add(
         'a',
@@ -243,39 +258,72 @@ fn actions(list: &mut ListPanel, world: &World, npc: &Npc, lang: Language) {
     }
 }
 
+/// Match the six pools that World::give_parts materializes on the first
+/// localized injury. Simply looking must leave the resident's profile alone.
+fn body_rows(world: &World, npc: &Npc, lang: Language) -> [(BodyPart, Vec<String>); 6] {
+    let precise = u16::from(world.skill("firstaid")) * 4 + u16::from(world.perception()) >= 20;
+    let max = npc.max_hp();
+    let mut pools = [ResidentPart {
+        hp: max,
+        max,
+        broken: false,
+    }; 6];
+    pools[BodyPart::Torso.main_index()].hp = npc.hp;
+    if let Some(parts) = npc.profile().and_then(|p| p.parts.as_ref()) {
+        for (part, state) in parts.iter() {
+            pools[part.main_index()] = state;
+        }
+    }
+    let mut order = BodyPart::MAIN;
+    order.swap(BodyPart::Head.main_index(), BodyPart::Torso.main_index());
+    order.map(|part| {
+        let state = pools[part.main_index()];
+        let mut status = health(state.hp, state.max, precise);
+        if state.broken {
+            status.push_str(lang.text(" 골절", " broken"));
+        }
+        (part, vec![lang.body_part(part).to_owned(), status])
+    })
+}
+
+fn effect_label(effect: &ResidentEffect, lang: Language) -> Option<String> {
+    let raw = effect.name?;
+    let fallback = match effect.id {
+        "bleed" => lang.text("출혈", raw),
+        "bite" => lang.text("물린 상처", raw),
+        "infected" => lang.text("감염", raw),
+        "bandaged" => lang.text("붕대 감음", raw),
+        "disinfected" => lang.text("소독됨", raw),
+        _ => raw,
+    };
+    let name = lang.lookup_inline(raw, None, None).unwrap_or(fallback);
+    Some(if effect.single_name && effect.level > 1 {
+        format!("{name} [{}]", effect.level)
+    } else {
+        name.to_owned()
+    })
+}
+
 fn wounds(list: &mut ListPanel, world: &World, npc: &Npc, lang: Language) {
     let name = control::shown_name(world, npc.id, &npc.name, lang);
     list.title = lang
         .text(&format!("{name}의 부상 상태"), &format!("Limbs of: {name}"))
         .to_owned();
-    let precise = u16::from(world.skill("firstaid")) * 4 + u16::from(world.perception()) >= 20;
-    if let Some(parts) = npc.profile().and_then(|p| p.parts.as_ref()) {
-        for (part, state) in parts.iter() {
-            let mut status = health(state.hp, state.max, precise);
-            if state.broken {
-                status.push_str(lang.text(" 골절", " broken"));
-            }
-            list.rows.push(PanelRow::new(
-                row(npc.id, PART + list.rows.len() as u64),
-                [lang.body_part(part).to_owned(), status],
-            ));
-        }
-    } else {
+    for (_, cells) in body_rows(world, npc, lang) {
         list.rows.push(PanelRow::new(
-            row(npc.id, PART),
-            [
-                lang.text("체력", "Health").to_owned(),
-                health(npc.hp, npc.max_hp(), precise),
-            ],
+            row(npc.id, PART + list.rows.len() as u64),
+            cells,
         ));
     }
     for effect in world.resident_effects(npc.id) {
-        let Some(name) = effect.name else { continue };
+        let Some(name) = effect_label(&effect, lang) else {
+            continue;
+        };
         let part = BodyPart::from_id(effect.part)
             .map_or(lang.text("전신", "Body"), |bp| lang.body_part(bp));
         list.rows.push(PanelRow::new(
             row(npc.id, PART + list.rows.len() as u64),
-            [part, name],
+            [part.to_owned(), name],
         ));
     }
 }
@@ -292,6 +340,10 @@ pub(in crate::controls) fn list(game: &Session, menu: &PanelMenu, lang: Language
     let mut confirm = tr("선택", "Select");
     match &menu.pages[1..] {
         [] => actions(&mut list, world, npc, lang),
+        [p] if p.key == row(id, ITEM) => treatment::items(&mut list, world, npc, lang),
+        [p, q] if p.key == row(id, ITEM) => {
+            treatment::parts(&mut list, world, npc, q.key, lang);
+        }
         [p] if page(p) == HEALTH => {
             wounds(&mut list, world, npc, lang);
             confirm = tr("닫기", "Close");
@@ -299,6 +351,7 @@ pub(in crate::controls) fn list(game: &Session, menu: &PanelMenu, lang: Language
         [p] if (matches!(page(p), ATTACK | DISARM | STEAL) && !npc.hostile)
             || (page(p) == SWAP && world.resident_swap_danger(id)) =>
         {
+            list.npc_confirmation = true;
             list.title = if page(p) == SWAP {
                 tr(
                     "위험한 곳입니다. 그래도 자리를 바꾸시겠습니까?",
@@ -311,7 +364,7 @@ pub(in crate::controls) fn list(game: &Session, menu: &PanelMenu, lang: Language
                 )
             }
             .into();
-            for (key, answer, label) in [('y', YES, tr("예", "Yes")), ('n', NO, tr("아니요", "No"))]
+            for (key, answer, label) in [('Y', YES, tr("예", "Yes")), ('N', NO, tr("아니요", "No"))]
             {
                 list.rows.push(PanelRow {
                     shortcut: Some(key),
@@ -353,6 +406,35 @@ pub(in crate::controls) fn list(game: &Session, menu: &PanelMenu, lang: Language
 }
 
 impl Session<'_> {
+    pub(crate) fn confirming_npc_action(&self) -> bool {
+        self.panel().and_then(PanelMenu::npc_confirmation).is_some()
+    }
+
+    /// BN's query_yn uses left/right and accepts only capital answers by
+    /// default. The transport key for Enter is '.', never a typed period.
+    pub(in crate::controls) fn npc_confirmation_key(
+        &mut self,
+        action: u64,
+        key: char,
+    ) -> Result<()> {
+        let selected = self.panel.row.unwrap_or(action | NO);
+        match key {
+            'h' | 'l' | '4' | '6' => {
+                self.panel.row = Some(if selected == action | YES {
+                    action | NO
+                } else {
+                    action | YES
+                });
+            }
+            'Y' => return self.pick(EXAMINE.id, action | YES, '.'),
+            'N' => return self.pick(EXAMINE.id, action | NO, '.'),
+            '.' => return self.pick(EXAMINE.id, selected, '.'),
+            '\u{1b}' => self.cancel(),
+            _ => {}
+        }
+        Ok(())
+    }
+
     pub(in crate::controls) fn examine_npc(&mut self, id: u32) -> Result<()> {
         target(&self.mission.world, id).context("that resident is out of reach")?;
         self.panel.cursor = None;
@@ -398,12 +480,22 @@ impl Session<'_> {
         ensure!(action == '.', "choose an NPC action");
         let id = self.panel.examined_npc().context("choose an NPC first")?;
         let npc = target(&self.mission.world, id).context("that resident is gone")?;
+        if self
+            .panel
+            .pages
+            .get(1)
+            .is_some_and(|p| p.key == row(id, ITEM))
+        {
+            return treatment::choose(self, id, selected);
+        }
         let choice = selected & ACTION;
         ensure!(row(id, choice) == selected, "that resident has changed");
         // Session::pick already matched the row and its enabled flag on this page.
         match self.panel.pages.len() {
             1 => match choice {
                 TALK => return self.talk_to_examined(id),
+                ITEM => treatment::open(self, id),
+                ARMOR => return self.open_companion_armor(id),
                 HEALTH | GUIDE => self.npc_page(selected, None),
                 SWAP if self.mission.world.resident_swap_danger(id) => {
                     self.npc_page(selected, Some(row(id, choice | NO)));
@@ -437,6 +529,11 @@ impl Session<'_> {
 /// A replay has no open panel. Recheck reach, allegiance, held weapon and
 /// inventory from the world before applying the exact confirmed choice.
 pub(in crate::controls) fn apply(game: &mut Session, selected: u64, deed: &Deed) -> Result<Step> {
+    if let Deed::Text { field, text } = deed {
+        if field == "treat" {
+            return treatment::apply(game, selected, text);
+        }
+    }
     ensure!(*deed == Deed::Act('n'), "choose an adjacent square");
     let id = u32::try_from((selected & !NPC) >> SHIFT)?;
     let action = selected & ACTION;

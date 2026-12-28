@@ -114,6 +114,12 @@ pub(crate) enum Command {
         button: Button,
         travel: bool,
     },
+    /// Open LOOK on the square at the center of the displayed camera.
+    StartLook {
+        origin: [i32; 3],
+        at: [u16; 2],
+        action: u64,
+    },
     /// The free LOOK pointer and its key belong to the same displayed window.
     LookAt {
         origin: [i32; 3],
@@ -354,10 +360,28 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
     let cmd = match cmd {
         // Only the web window can resolve a scoped map coordinate.
         Command::MapClick { .. } => return Reply::Ignored,
+        // A delayed menu shortcut must not discard a companion's pending
+        // order or bypass the cost that is paid on leaving the armor menu.
+        Command::Open { .. } | Command::Panel { .. }
+            if game
+                .panel()
+                .is_some_and(|menu| menu.companion_armor.is_some()) =>
+        {
+            return Reply::Ignored;
+        }
         Command::SubmitEdit { .. }
             if desk.slots.selected.is_some()
                 || game.question.is_some()
                 || !game.lessons.is_empty() =>
+        {
+            return Reply::Ignored;
+        }
+        Command::StartLook {
+            origin,
+            at: [x, y],
+            action,
+        } if desk.slots.selected.is_some()
+            || !look::can_start(game, origin, Point { x, y }, action) =>
         {
             return Reply::Ignored;
         }
@@ -633,6 +657,11 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
         | Command::WindowAdjacent { .. } => {
             unreachable!("resolved by apply")
         }
+        Command::StartLook { at: [x, y], .. } => {
+            game.open_panel("look").map_err(Refused::session)?;
+            game.move_look_cursor(Point { x, y })
+                .map_err(Refused::session)?;
+        }
         Command::WindowClick { at } => game.move_look_cursor(at).map_err(Refused::session)?,
         Command::Text { text } => {
             if !editing {
@@ -659,8 +688,11 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
             if slots.selected.is_some() {
                 return Err(Refused::NotNow.because("close the save slots first"));
             }
+            let search = action.is_search();
             game.map_note_action(at, action).map_err(Refused::session)?;
-            saved = autosaved(game, storage);
+            if !search {
+                saved = autosaved(game, storage);
+            }
         }
         // 'r' passes every menu and reaches the restart. Open always
         // closes a text field first, so there it is never a letter.
@@ -741,6 +773,9 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
         }
         Command::Stop {} => {}
         Command::Back {} if slots.selected.is_some() => slots.select(None),
+        Command::Back {} if game.mode == Mode::Overmap && game.overmap_search.is_some() => {
+            game.overmap_search = None;
+        }
         Command::Back {} => match keys::prompt_exit(game) {
             Some(key) => saved = press_key(key, game, storage)?,
             None if game.mode == Mode::Move => return Ok(Reply::Menu),
@@ -1688,6 +1723,11 @@ pub(crate) mod tests {
             Command::Load {},
             Command::Quit {},
             Command::Action { id: "read".into() },
+            Command::StartLook {
+                origin: [-2, 3, -1],
+                at: [82, 123],
+                action: 19,
+            },
             Command::LookAt {
                 origin: [-2, 3, -1],
                 at: [82, 123],
@@ -1744,6 +1784,7 @@ pub(crate) mod tests {
             Command::LookAt { .. } => 21,
             Command::SubmitEdit { .. } => 22,
             Command::MapClick { .. } => 23,
+            Command::StartLook { .. } => 24,
         };
         let internal = Command::WindowClick {
             at: Point { x: 1, y: 2 },
@@ -1780,7 +1821,7 @@ pub(crate) mod tests {
         }
         assert_eq!(
             seen.into_iter().collect::<Vec<_>>(),
-            (0..24).collect::<Vec<_>>()
+            (0..25).collect::<Vec<_>>()
         );
         assert_eq!(
             serde_json::to_string(&Command::Save {}).unwrap(),

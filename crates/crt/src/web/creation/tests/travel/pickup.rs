@@ -34,6 +34,48 @@ fn add_visible_attacker(game: &mut Session<'_>) {
     w.spawn_tutorial_zombie(at).unwrap();
 }
 
+/// Hover the nails on the previous map. Only the visible stack name
+/// crosses the seam, and a remembered cell loses its contents completely.
+#[test]
+fn a_hover_across_the_boundary_uses_only_the_visible_stack() {
+    use crate::view::{scene::Cell, View};
+    let (mut game, _, edge) = supplies();
+    walk_to(&mut game, edge);
+    game.key('6').unwrap();
+    let before = checkpoint::encode(&checkout().0, &game).unwrap();
+    for language in [Language::En, Language::Ko] {
+        let view = View {
+            language,
+            color: false,
+        };
+        let mut scene = Snapshot::for_web(&game, Default::default(), language).scene;
+        let point = scene.player.at.neighbor(Direction::West).unwrap();
+        assert!(scene.window.unwrap().local(point, &game.mission).is_none());
+        let name = language.item_name_by_id(game.mission.world.map().catalog(), "nail");
+        let hover = view.inspect_web(&game.mission, &scene, point);
+        assert!(hover.contains(name), "{hover} lacks {name}");
+        let index = scene
+            .cells
+            .iter()
+            .position(|cell| cell.at() == point)
+            .unwrap();
+        scene.cells[index] = Cell::Memory {
+            at: point,
+            glyph: '.',
+        };
+        assert_eq!(
+            view.inspect_web(&game.mission, &scene, point),
+            format!("{}  .", language.text("기억 속 지형", "Remembered terrain"))
+        );
+        scene.cells.remove(index);
+        assert_eq!(
+            view.inspect_web(&game.mission, &scene, point),
+            language.text("보이지 않습니다.", "Out of sight")
+        );
+    }
+    assert!(before == checkpoint::encode(&checkout().0, &game).unwrap());
+}
+
 /// Put a pack on the last square of the shelter map. From the first
 /// square east of it, compare examine, directional and nearby pickup,
 /// then resume a partial selection and account for all charges after replay.

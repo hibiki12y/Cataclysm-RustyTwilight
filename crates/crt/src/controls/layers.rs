@@ -2,6 +2,7 @@
 //! the order in which the pieces take a blow. A move takes no game time, as in
 //! BN's screen.
 
+pub(in crate::controls) mod companion;
 #[cfg(test)]
 mod scenario_tests;
 mod sort;
@@ -41,6 +42,14 @@ pub(crate) const PANEL: PanelDef = PanelDef {
 };
 
 fn choose(session: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
+    if let Deed::Text { field, text } = deed {
+        if matches!(
+            field.as_str(),
+            companion::FIELD | companion::REMOVE | companion::WEAR
+        ) {
+            return companion::apply(session, row, field, text);
+        }
+    }
     // Keep old histories which recorded direct outward and inward moves.
     if session.mission.scenario_world() && !matches!(deed, Deed::Act('u' | 'd')) {
         return sort::choose(session, row, deed);

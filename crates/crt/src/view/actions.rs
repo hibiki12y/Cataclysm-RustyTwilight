@@ -1273,7 +1273,11 @@ impl Language {
         use super::screen::{map_mode, scrollable};
         use crate::controls::{CommunityInput, VehicleInput};
         let tr = |ko, en| self.text(ko, en);
-        if map_mode(game) || game.homestead.placing() || game.community.trade_query().is_some() {
+        if map_mode(game)
+            || game.homestead.placing()
+            || game.community.trade_query().is_some()
+            || game.confirming_npc_action()
+        {
             return Vec::new();
         }
         let mut commands = Vec::new();
