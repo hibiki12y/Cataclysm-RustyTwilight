@@ -10,6 +10,75 @@ const task = { ...map, actions: [choice('_', 'Pet transfer'), choice('m', 'Map')
 const input = (snapshot, key, event) => translateDomKey({ key, ...event }, snapshot, bn);
 const direct = key => ({ kind: 'command', command: { cmd: 'key', key } });
 
+/// BN accepts the player's own square for doors. Reach still requires
+/// a direction and holding the center key must never wait after dismissal.
+test('door prompts send a single center key for period, 5 and keypad 5', () => {
+  const opts = { allowImePhysical: true };
+  const guard = new KeyRepeatGuard();
+  const center = { kind: 'command', command: { cmd: 'press', key: { char: '.' } } };
+  for (const mode of ['open', 'close']) {
+    const prompt = { ...map, mode };
+    for (const event of [{ key: '.', code: 'Period' }, { key: '5', code: 'Digit5' },
+      { key: 'Clear', code: 'Numpad5' }]) {
+      assert.equal(guard.shouldIgnore(event, prompt, opts), false);
+      assert.deepEqual(input(prompt, event.key, event), center);
+      const held = { ...event, repeat: true };
+      assert.equal(input(prompt, event.key, held), null);
+      assert.equal(guard.shouldIgnore(held, map, opts), true);
+      guard.onKeyUp(event);
+      assert.equal(input({ ...map, mode: 'reach' }, event.key, event), null);
+    }
+  }
+});
+
+// Opening or closing a claimed vehicle can ask about theft before the
+// direction prompt goes away. A held answer must not also walk or act.
+test('door ownership answers take priority over directions, including IME and isometric keys', () => {
+  const guard = new KeyRepeatGuard();
+  const actions = Array.from('ynav', key => choice(key));
+  for (const mode of ['open', 'close']) {
+    const prompt = { ...map, mode, map: false, actions };
+    const direction = { ...map, mode };
+    assert.equal(scenarioMoveChoices(prompt), actions);
+    for (const projection of ['square', 'isometric']) {
+      const send = event => translateDomKey(event, prompt, { ...bn, projection });
+      for (const key of 'ynav') {
+        const code = 'Key' + key.toUpperCase();
+        for (const event of [{ key, code }, { key: key.toUpperCase(), code, shiftKey: true },
+          { key: 'Process', code, isComposing: true }]) {
+          const opts = { allowImePhysical: true };
+          assert.equal(guard.shouldIgnore(event, prompt, opts), false);
+          assert.deepEqual(send(event), direct(key));
+          const held = { key, code, repeat: true };
+          assert.equal(send(held), null);
+          assert.equal(guard.shouldIgnore(held, direction, opts), true);
+          assert.equal(guard.shouldIgnore(held, map, opts), true);
+          guard.onKeyUp(event);
+          if (key === 'y' || key === 'n') assert.equal(guard.shouldIgnore(held, map, opts), false);
+        }
+        assert.equal(send({ key, ctrlKey: true }), null);
+      }
+      for (const key of ['5', '.', 'h', 'ArrowRight', 'Enter', 'Home', 'End']) assert.equal(send({ key }), null);
+      for (const key of ['Escape', 'q', 'Q', ' ']) assert.deepEqual(send({ key }).command, { cmd: 'press', key: 'esc' });
+    }
+    // The direction controls, save slots and legacy input remain separate.
+    assert.deepEqual(translateDomKey({ key: 'y' }, direction, { ...bn, projection: 'isometric' }).command,
+      { cmd: 'press', key: { char: '8' } });
+    assert.equal(input({ ...prompt, status: { slots: { selected: 0 } } }, 'a'), null);
+    assert.equal(input({ ...prompt, editing: true }, 'Process', { isComposing: true, code: 'KeyY' }), null);
+    const raw = { cmd: 'press', key: { char: 'a' } };
+    assert.deepEqual(translateDomKey({ key: 'a' }, prompt, { keymap: 'crt' }).command, raw);
+    assert.deepEqual(input({ ...prompt, overmap_mini: { kind: 'campaign' } }, 'a').command, raw);
+    for (const rows of [[], actions.slice(1), [...actions.slice(1), choice('a')],
+      [...actions.slice(1), { key: 'y', pick: { cmd: 'key', key: 'v' } }]]) {
+      const stale = { ...prompt, actions: rows };
+      assert.equal(scenarioMoveChoices(stale), null);
+      assert.equal(input(stale, 'y'), null);
+      assert.equal(input(stale, '5'), null);
+    }
+  }
+});
+
 // A direction acts immediately in an adjacent prompt. It must not turn
 // into another step when the answer closes the prompt on a slow link.
 test('one direction cannot both answer a prompt and walk on the next map', () => {

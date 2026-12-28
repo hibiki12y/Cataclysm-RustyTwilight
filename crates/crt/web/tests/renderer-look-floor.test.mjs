@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { inspectTarget, pointedLookCommand, translateDomKey } from '../protocol.js';
-import { MapRenderer } from '../renderer.js';
+import { inspectTarget, nextZoom, pointedLookCommand, translateDomKey, zoomPixels } from '../protocol.js';
+import { MapRenderer, reprojectPan } from '../renderer.js';
 
 const bounds = { left: 11, top: 23, width: 480, height: 320 };
 const target = { x: 180, y: 119 };
@@ -33,6 +33,190 @@ function floorView(dz, playerFloor = 1) {
   };
 }
 
+/// Pan with the bound keys, enlarge the map and walk east. Follow the
+/// selected square across a seam, a chart visit and a moving aim target.
+test('BN walking keeps the zoomed view offset until recentering or changing floors', t => {
+  const previous = globalThis.window;
+  globalThis.window = { devicePixelRatio: 2 };
+  t.after(() => {
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  });
+  for (const projection of ['square', 'isometric']) {
+    const renderer = rendererFor(projection);
+    const state = { map: true, mode: 'move', overmap_mini: { kind: 'scenario' } };
+    let zoomIndex = 2;
+    const width = () => zoomPixels(renderer.atlas, zoomIndex);
+    const key = (key, snapshot = state) => translateDomKey({ key }, snapshot, { keymap: 'bn', projection });
+    const paint = (scene, mode = 'move') => {
+      renderer.render({ ...state, scene, mode }, { fixedCamera: false, zoomIndex, nowMs: 0 });
+      return renderer.viewport.pick(bounds.width / 2, bounds.height / 2);
+    };
+    const here = floorView(0);
+    const east = {
+      ...here, zone: 'bn/east', window: { padding: 60, origin: [-60, 300] },
+      player: { at: { x: 60, y: 120 } }, focus: null,
+    };
+    const moved = { ...here, player: { at: { x: 178, y: 120 } }, focus: null };
+    const offset = scene => ({
+      x: scene.player.at.x + 1, y: scene.player.at.y + (projection === 'isometric' ? 1 : 0),
+    });
+    assert.deepEqual(paint(moved), moved.player.at);
+    renderer.panCamera(key('L').action, width());
+    assert.deepEqual(paint(moved), offset(moved));
+    const oldWidth = width();
+    assert.equal(key('z').action, 'zoom_in');
+    zoomIndex = nextZoom(zoomIndex, 1, 1);
+    renderer.pan = reprojectPan(projection, renderer.pan, oldWidth, projection, width());
+    assert.deepEqual(paint(here), offset(here), 'one step on the active map');
+    assert.deepEqual(paint(east), offset(east), 'entering the neighboring map');
+    assert.deepEqual(paint(here), offset(here), 'returning to the previous map');
+
+    const chart = { ...state, mode: 'overmap', map: false };
+    assert.deepEqual(key('z', chart).command, { cmd: 'press', key: { char: 'z' } });
+    renderer.render(chart, { fixedCamera: false, zoomIndex, nowMs: 0 });
+    assert.deepEqual(paint(here), offset(here));
+    renderer.setLooking(true, width());
+    const aim = { ...here, focus: target };
+    renderer.setAiming(aim, false);
+    renderer.moveAimView('aim_snap', aim);
+    assert.deepEqual(paint(aim, 'aim'), target);
+    const tracked = { ...aim, focus: { x: 181, y: 118 } };
+    renderer.setAiming(tracked, false);
+    assert.deepEqual(paint(tracked, 'aim'), tracked.focus);
+    renderer.setLooking(false, width());
+    renderer.setAiming(null, false);
+    assert.deepEqual(paint(here), offset(here), 'tracking must not change the walking view');
+    assert.equal(key(':').action, 'center_camera');
+    renderer.centerCamera();
+    assert.deepEqual(paint(here), here.player.at);
+    renderer.panCamera(key('K').action, width());
+    assert.notDeepEqual(paint(here), here.player.at);
+    assert.deepEqual(paint(floorView(0, 2)), here.player.at, 'taking stairs resets the offset');
+  }
+});
+
+/// Pan LOOK from a fractional drag on both projections, including
+/// diagonal edge motion. Each move must be reversible at an odd width.
+test('LOOK edge scrolling keeps the picked tile aligned on fixed and follow cameras', t => {
+  const previous = globalThis.window;
+  globalThis.window = { devicePixelRatio: 1.5 };
+  t.after(() => {
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  });
+  for (const projection of ['square', 'isometric']) {
+    for (const fixedCamera of [false, true]) {
+      const renderer = rendererFor(projection);
+      const scene = floorView(0);
+      const home = scene.focus;
+      const snapshot = { mode: 'panel', map: true, scene, list: { id: 'look' } };
+      const paint = () => {
+        renderer.render(snapshot, { zoomIndex: 5, zoomSteps: 2, fixedCamera, nowMs: 0 });
+        return renderer.pickClient(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2, scene);
+      };
+      paint();
+      renderer.syncCursorCamera({ looking: true, trackLook: true, focus: home, width: 45, fixedCamera });
+      renderer.pan = [2.5, -1.5];
+      const at = paint();
+      for (const [dx, dy] of [[2, 0], [0, -1], [1, -1], [-2, -2]]) {
+        assert(renderer.scrollLook(scene, fixedCamera, 45, dx, dy));
+        assert.deepEqual(paint(), {
+          x: at.x + (projection === 'isometric' ? dx - dy : dx),
+          y: at.y + (projection === 'isometric' ? dx + dy : dy),
+        });
+        assert.deepEqual(renderer.lookView.cursor, home);
+        assert(renderer.scrollLook(scene, fixedCamera, 45, -dx, -dy));
+        assert.deepEqual(paint(), at);
+        assert.deepEqual(renderer.pan, [2.5, -1.5]);
+      }
+      renderer.syncCursorCamera({ looking: false, trackLook: false, focus: null, width: 45, fixedCamera });
+      assert.deepEqual(paint(), home);
+    }
+  }
+});
+
+/// Interpolate through odd widths, then undo a one-square view shift at
+/// a different zoom. Only the painted grid should use whole pixels.
+test('isometric K and J cancel after repeated fine zooms in either direction', t => {
+  const previous = globalThis.window;
+  globalThis.window = { devicePixelRatio: 1.5 };
+  t.after(() => {
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  });
+  const scene = floorView(0);
+  const renderer = rendererFor('isometric');
+  for (const steps of [2, 3, 4, 5, 6, 7]) {
+    let zoomIndex = 2 * steps;
+    const width = () => zoomPixels(renderer.atlas, zoomIndex, steps);
+    const paint = () => {
+      renderer.render({ scene, map: true, mode: 'move' },
+        { fixedCamera: false, zoomIndex, zoomSteps: steps, nowMs: 0 });
+      const tile = renderer.viewport.square(scene.player.at);
+      assert(Number.isInteger(tile.x) && Number.isInteger(tile.y));
+      assert.deepEqual(renderer.viewport.pick(tile.x + tile.w / 2, tile.y + tile.h / 2), scene.player.at);
+      return tile;
+    };
+    const home = paint();
+    for (const sign of [1, -1]) {
+      const shift = sign > 0 ? 'pan_up' : 'pan_down';
+      const undo = sign > 0 ? 'pan_down' : 'pan_up';
+      const zoom = direction => {
+        const before = width();
+        zoomIndex = nextZoom(zoomIndex, steps, direction);
+        renderer.pan = reprojectPan('isometric', renderer.pan, before, 'isometric', width());
+      };
+      renderer.panCamera(shift, width());
+      for (let i = 0; i < steps; i++) {
+        zoom(sign);
+        paint();
+      }
+      renderer.panCamera(undo, width());
+      assert.deepEqual(renderer.pan, [0, 0], 'opposite shift after ' + steps + ' steps');
+      renderer.panCamera(shift, width());
+      for (const direction of [sign, -sign]) {
+        for (let i = 0; i < 4 * steps + 1; i++) {
+          zoom(direction);
+          assert.equal(renderer.pan[1], sign * width() / 2, 'held zoom through wraparound');
+        }
+      }
+      for (let i = 0; i < steps; i++) zoom(-sign);
+      renderer.panCamera(undo, width());
+      assert.deepEqual(paint(), home);
+    }
+  }
+});
+
+/// A touch drag can end between tiles. Switch projections at a fractional
+/// scale and return to the original view without discarding that precision.
+test('changing tileset preserves the unrounded drag offset', () => {
+  const renderer = rendererFor('square');
+  const square = renderer.atlas;
+  const iso = { ...square, projection: 'isometric' };
+  renderer.pan = [17, -13];
+  for (let i = 0; i < 4; i++) {
+    renderer.setAtlas(iso, 5, 2);
+    assert.deepEqual(renderer.pan, [2, -7.5]);
+    renderer.setAtlas(square, 5, 2);
+    assert.deepEqual(renderer.pan, [17, -13]);
+  }
+});
+
+/// Without an absolute scenario window the original follow camera still
+/// recenters after each step. Its fixed mode keeps its independent anchor.
+test('legacy movement keeps its original follow and fixed camera behavior', () => {
+  for (const fixed of [false, true]) {
+    const renderer = rendererFor('square');
+    const scene = { ...floorView(0), window: null, focus: null };
+    renderer.trackCamera(scene, fixed, 0);
+    renderer.panCamera('pan_down', 32);
+    renderer.trackCamera({ ...scene, player: { at: target } }, fixed, 1);
+    assert.deepEqual(renderer.pan, fixed ? [0, -32] : [0, 0]);
+    assert.deepEqual(renderer.anchor, scene.player.at);
+  }
+});
+
 // V can point at a creature beyond the boundary without moving the avatar
 // or losing the current pan. Check both projections and both camera modes.
 test('V previews the selected square and leaves the original camera intact', t => {
@@ -62,6 +246,55 @@ test('V previews the selected square and leaves the original camera intact', t =
       assert.deepEqual(paint(), prior);
       assert.deepEqual(renderer.pan, [64, -16]);
       assert.deepEqual(renderer.lastFocus, scene.player.at);
+    }
+  }
+});
+
+/// A V creature can lead to LOOK and then directly to TARGET. Zoom in
+/// LOOK, return to V and compare the center picked in TARGET with the
+/// panned map before opening the list. Neither * nor Esc may lose it.
+test('V restores the original map camera between creature LOOK and TARGET', t => {
+  const previous = globalThis.window;
+  globalThis.window = { devicePixelRatio: 2 };
+  t.after(() => {
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  });
+  for (const projection of ['square', 'isometric']) {
+    for (const fixedCamera of [false, true]) {
+      const renderer = rendererFor(projection);
+      const home = floorView(0);
+      const other = { x: target.x + 4, y: target.y - 3 };
+      let zoomIndex = 2;
+      const width = () => zoomPixels(renderer.atlas, zoomIndex);
+      const draw = (id, at = null) => {
+        const looking = id === 'look';
+        const nearby = id === 'listitems';
+        const aiming = id === 'aim';
+        const scene = { ...home, focus: nearby ? null : at };
+        const list = nearby ? { id, nearby: { at } } : looking ? { id } : null;
+        renderer.syncCursorCamera({
+          looking, trackLook: looking || nearby, focus: looking ? at : null, width: width(),
+          aimScene: aiming ? scene : null, fixedCamera,
+        });
+        renderer.render({ mode: list ? 'panel' : id, list, map: !nearby, scene },
+          { fixedCamera, zoomIndex, nowMs: 0 });
+        return renderer.viewport.pick(bounds.width / 2, bounds.height / 2);
+      };
+      draw('move');
+      renderer.panCamera('pan_right', width());
+      renderer.panCamera('pan_right', width());
+      const original = draw('move');
+      assert.notDeepEqual(original, home.player.at);
+      assert.deepEqual(draw('listitems', target), target);
+      assert.deepEqual(draw('look', target), target);
+      zoomIndex = nextZoom(zoomIndex, 1, 1);
+      renderer.zoomLook(other);
+      assert.deepEqual(draw('listitems', target), target);
+      assert.deepEqual(draw('aim', target), original);
+      renderer.moveAimView('aim_snap', { ...home, focus: target });
+      assert.deepEqual(draw('aim', target), target);
+      assert.deepEqual(draw('move'), original);
     }
   }
 });

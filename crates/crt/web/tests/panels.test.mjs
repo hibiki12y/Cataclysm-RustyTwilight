@@ -1,18 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { translateDomKey } from '../protocol.js';
-import { buildActionMenuItems, buildPauseMenuItems, moveCharacterFocus, renderActionMenuModal, renderHelpModal, renderScreenModal, renderSidebar, renderUtilityBar } from '../panels.js';
+import { buildActionMenuItems, buildPauseMenuItems, moveCharacterFocus, renderActionMenuModal, renderHelpModal, renderMenuModal, renderScreenModal, renderSidebar, renderUtilityBar } from '../panels.js';
 
 function withDocument(t) {
   const element = () => ({
-    children: [], textContent: '', attributes: {},
+    children: [], textContent: '', attributes: {}, dataset: {},
     get childElementCount() { return this.children.length; },
     appendChild(child) { this.children.push(child); },
     setAttribute(key, value) { this.attributes[key] = value; },
     addEventListener(event, handler) {
       if (event === 'click') this.click = handler;
     },
-    querySelector() { return null; },
+    scrollIntoView(options) { this.scrolled = options; },
+    querySelector(selector) {
+      if (!['.action-menu-row.selected', '.bn-pause-row.selected'].includes(selector)) return null;
+      return this.children.find(row => row.className?.startsWith(selector.slice(1).replace('.', ' ')));
+    },
   });
   const previous = globalThis.document;
   globalThis.document = { createElement: element, createDocumentFragment: element };
@@ -366,6 +370,31 @@ function actionSnapshot() {
     ],
   };
 }
+
+/// Short displays can clip the last row of either menu. Render each end
+/// of the list and verify that only the selected row requests scrolling.
+test('pause and action menus keep their selected row in view after wrapping', t => {
+  const { element } = withDocument(t);
+  const snapshot = actionSnapshot();
+  for (const language of ['ko', 'en']) {
+    const state = { open: true, role: 'player', snapshot, prefs: { language, keymap: 'bn' } };
+    const check = (count, render) => {
+      for (const index of [count - 1, 0]) {
+        const modal = element();
+        render(modal, index);
+        const rows = modal.children[0].children[1].children;
+        assert.equal(rows.length, count);
+        assert.equal(rows[index].attributes['aria-current'], 'true');
+        assert.deepEqual(rows[index].scrolled, { block: 'nearest' });
+        assert.equal(rows.filter(row => row.scrolled).length, 1);
+      }
+    };
+    check(buildPauseMenuItems(state, {}).length, (modal, menuIndex) =>
+      renderMenuModal(modal, { ...state, menuIndex }));
+    check(buildActionMenuItems(snapshot, language).length, (modal, index) =>
+      renderActionMenuModal(modal, true, snapshot, 'player', language, index, { keymap: 'bn' }));
+  }
+});
 
 test('the seven BN action groups keep their order, case and direct keyboard commands', () => {
   const snapshot = actionSnapshot();

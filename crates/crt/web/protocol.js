@@ -74,6 +74,21 @@ export function htmlLangTag(lang) {
 // Keep the step index, not a rounded pixel width, across tileset changes.
 export const DEFAULT_ZOOM_INDEX = 2;
 export const MAX_ZOOM_STEPS = 7;
+export const EDGE_SCROLL_RATES = Object.freeze([-1, 100, 30, 10]);
+export const DEFAULT_EDGE_SCROLL = 30;
+
+// BN uses the outer one percent of each axis. Work in CSS pixels so
+// canvas backing scale and the overmap's clipped grid do not affect it.
+export function edgeDirection(bounds, clientX, clientY) {
+  const { left, top, width, height } = bounds;
+  const x = clientX - left;
+  const y = clientY - top;
+  if (!(x >= 0 && x < width && y >= 0 && y < height)) return null;
+  const axis = (n, size) => n <= Math.floor(size / 100) ? -1 : n >= size - Math.floor(size / 100) ? 1 : 0;
+  const dx = axis(x, width);
+  const dy = axis(y, height);
+  return dx || dy ? { dx, dy } : null;
+}
 
 function zoomSteps(value) {
   return Number.isInteger(value) && value >= 1 && value <= MAX_ZOOM_STEPS ? value : 1;
@@ -658,7 +673,7 @@ export function detectStairUnderPlayer(scene, direction) {
 /**
  * The BN client reads physical keys when the OS reports a Korean IME event
  * or a keypad direction with NumLock off. Only use this outside text entry
- * and yes/no questions, where the typed character itself is significant.
+ * and check case and composition separately for yes/no questions.
  * @param {{key: string, code?: string, shiftKey?: boolean, isComposing?: boolean}} event
  * @returns {string | null}
  */
@@ -678,10 +693,12 @@ export function resolveGameplayKey(event) {
 function answersScenarioPrompt(snapshot, key, code) {
   const { map, mode, list } = snapshot;
   if (snapshot.editing || snapshot.status?.slots?.selected != null) return false;
+  if (mode === 'overmap') return travelQuestion(snapshot.map_notes);
   if (mode === 'move') return Boolean(scenarioMoveChoices(snapshot));
   if (mode === 'open' || mode === 'close' || mode === 'reach') return true;
   if (mode !== 'panel') return false;
   if (map) return ['examine', 'pickup', 'peek', 'jump', 'smash'].includes(list?.id);
+  if (list?.id === 'listitems') return !NEARBY_SCROLL.has(key);
   if (list?.id === 'examine' && list.npc_confirmation) return true;
   if (list?.id === 'jump') return list.actions?.some(item => item.key === key);
   if (list?.id !== 'examine' && list?.id !== 'chat' && !dialogueReplies(list)) return false;
@@ -704,6 +721,33 @@ export class KeyRepeatGuard {
   constructor() {
     /** @type {Set<string>} */
     this.answered = new Set();
+    this.navigationHeld = new Set();
+    this.navigation = null;
+  }
+
+  // A pan, zoom or list selection may repeat only in the view where it
+  // started. This also covers a touch response between physical keydowns.
+  consumeNavigation() {
+    for (const id of this.navigationHeld) this.answered.add(id);
+    this.navigationHeld.clear();
+  }
+
+  onSnapshot(snapshot) {
+    const next = snapshot?.mode === 'overmap' ? 'overmap'
+      : snapshot?.mode === 'panel' && !snapshot.map && snapshot.list?.id === 'listitems' ? 'listitems' : null;
+    if (this.navigation !== next) this.consumeNavigation();
+    this.navigation = next;
+  }
+
+  // A repeated direction sent after Esc could already be a walk on the
+  // server even while the browser is still displaying the previous view.
+  onCommand(command) {
+    if (!this.navigationHeld.size) return;
+    const key = command.cmd === 'key' ? command.key : command.cmd === 'press' ? command.key?.char : null;
+    if (command.cmd === 'back' || (command.cmd === 'press' && command.key === 'esc') ||
+        (this.navigation === 'overmap' && (key === 'm' || key === 'M')) ||
+        (command.cmd === 'choose' && command.panel === 'listitems' &&
+          ['T', 'x', 'f', 'm', '.', 'c', '+', '-'].includes(command.action))) this.consumeNavigation();
   }
 
   /**
@@ -728,10 +772,22 @@ export class KeyRepeatGuard {
     const id = event.code || event.key;
     const repeat = Boolean(event.repeat);
     const bn = opts.allowImePhysical && snapshot?.overmap_mini?.kind === 'scenario';
+    if (bn) this.onSnapshot(snapshot);
     const onLiveMap = snapshot?.map && snapshot.mode === 'move';
     const cursor = bn && (snapshot.mode === 'overmap' || (snapshot.map && ['aim', 'panel'].includes(snapshot.mode)));
     const key = imeFallback ? resolveGameplayKey(event) : event.key;
+    // Diagram navigation and zoom repeat only in this panel. In particular,
+    // holding z while closing it must never resize the gameplay map.
+    if (bn && !covered && !snapshot.editing && snapshot.status?.slots?.selected == null &&
+        snapshot.mode === 'panel' && !snapshot.map && inspectingVehicle(snapshot.list)) {
+      if (!BARE_MODIFIERS.has(event.key)) this.answered.add(id);
+      return repeat && !Object.hasOwn(MAP_DIGITS, key) && !Object.hasOwn(VEHICLE_VIEW_KEYS, key);
+    }
     const asked = covered || (bn && answersScenarioPrompt(snapshot, key, event.code));
+    if (bn && this.navigation && !BARE_MODIFIERS.has(event.key)) {
+      this.navigationHeld.add(id);
+      if (asked) this.answered.add(id);
+    } else if (!repeat) this.navigationHeld.delete(id);
     if (!repeat) {
       if (asked && !BARE_MODIFIERS.has(event.key)) this.answered.add(id);
       else this.answered.delete(id);
@@ -742,6 +798,7 @@ export class KeyRepeatGuard {
       REPEATABLE_KEYS.has(key) ||
       (bn && !snapshot.editing && !snapshot.map && snapshot.mode === 'panel' &&
         ((snapshot.list?.id === 'transfer' && TRANSFER_SCROLL.has(key)) ||
+          (snapshot.list?.id === 'listitems' && NEARBY_SCROLL.has(key)) ||
           (dialogueReplies(snapshot.list) && DIALOGUE_SCROLL.has(key)) ||
           (['chat', 'examine'].includes(snapshot.list?.id) && (key === 'j' || key === 'k')))) ||
       (!snapshot?.editing && (onLiveMap || cursor) &&
@@ -759,10 +816,13 @@ export class KeyRepeatGuard {
     if (!event) return;
     const id = event.code || event.key;
     this.answered.delete(id);
+    this.navigationHeld.delete(id);
   }
 
   reset() {
     this.answered.clear();
+    this.navigationHeld.clear();
+    this.navigation = null;
   }
 }
 
@@ -1035,13 +1095,18 @@ const TRANSFER_ACTIONS = Object.freeze({
 });
 const TRANSFER_CHOICES = new Set([...Object.values(TRANSFER_ACTIONS), ...'123456789']);
 
-// The server uses odd ids for whole places and even ids for items. Keep
-// the exact decimal spelling of ids beyond JavaScript's safe integer range.
-function transferItemId(id) {
-  if (Number.isSafeInteger(id)) return id > 0 && id % 2 === 0;
+// Keep the exact decimal spelling of ids beyond JavaScript's safe integer
+// range, including vehicles in the nearby list.
+function panelRowId(id) {
+  if (Number.isSafeInteger(id)) return id > 0;
   if (typeof id !== 'string' || !/^[1-9]\d{0,19}$/.test(id)) return false;
   const value = BigInt(id);
-  return value > Number.MAX_SAFE_INTEGER && value < 2n ** 64n && value % 2n === 0n;
+  return value > Number.MAX_SAFE_INTEGER && value < 2n ** 64n;
+}
+
+// The server uses odd ids for whole places and even ids for items.
+function transferItemId(id) {
+  return panelRowId(id) && BigInt(id) % 2n === 0n;
 }
 
 /** Both clicks and keys require an offered choice for the current pane. */
@@ -1074,6 +1139,55 @@ function transferKey(key, list) {
   return pick ? command(pick) : null;
 }
 
+const NEARBY_SCROLL = new Set(['ArrowUp', 'ArrowDown', 'k', 'j', '8', '2', 'PageUp', 'PageDown', 'Home', 'End']);
+const NEARBY_ACTIONS = Object.freeze({
+  Enter: '.', e: '.', E: '.', I: 'c', c: 'c', C: 'c', s: 'o', S: 'o', r: 'r', R: 'r',
+  ArrowLeft: '<', h: '<', 4: '<', ArrowRight: '>', l: '>', 6: '>',
+  T: 'T', x: 'x', f: 'f', a: 'a', i: 'i', n: 'n', '+': '+', '-': '-',
+});
+const NEARBY_CHOICES = new Set([...Object.values(NEARBY_ACTIONS), 'b', 't', 'm', 'l']);
+
+// V uses the selected physical row for both keyboard and touch. A filtered
+// row number, a paid peek on e or an old map button on m cannot replace it.
+export function nearbyChoice(list, action) {
+  if (list?.id !== 'listitems' || list.edit || !NEARBY_CHOICES.has(action) || !Array.isArray(list.actions)) return null;
+  const pick = list.actions.find(item => item?.key === action)?.pick;
+  if (pick?.cmd !== 'choose' || pick.panel !== list.id || pick.action !== action) return null;
+  if (['b', 't', 'o'].includes(action)) return pick.row === 0 ? pick : null;
+  // Priority rules apply to all nearby items, even with no search hits.
+  // A single tab has no strip. Only the item tab offers a sort command.
+  if (action === '+' || action === '-') {
+    return pick.row === 0 && (!list.tabs || list.tabs.active === 0) && nearbyChoice(list, 'o') ? pick : null;
+  }
+  // A whole-list r resets the item filter. A creature's a/r changes only
+  // the selected row's safemode rule, even when V has just one tab.
+  if (action === 'r' && pick.row === 0) return list.filter && nearbyChoice(list, 'o') ? pick : null;
+  if ((action === 'a' || action === 'r') && (!Array.isArray(list.rows) || nearbyChoice(list, 'o'))) return null;
+  if (action === 'i' && pick.row === 0) return pick;
+  if (!panelRowId(pick.row)) return null;
+  const row = Array.isArray(list.rows) && list.rows.find(entry => entry?.selected);
+  if (list.rows !== undefined && (!row?.enabled || row.danger || row.id !== pick.row)) return null;
+  return pick;
+}
+
+function nearbyKey(key, event, list) {
+  if (list.edit) return null;
+  if (NEARBY_SCROLL.has(key)) {
+    if (['k', '8'].includes(key)) return press('up');
+    if (['j', '2'].includes(key)) return press('down');
+    return pressDomKey(key);
+  }
+  if (event.repeat) return null;
+  // Only LIST_ITEMS offers a whole-list sort, including on an empty
+  // search. LIST_MONSTERS reserves lowercase f for the live aim choice.
+  if (key === '/' || ((key === 'f' || key === 'F') && nearbyChoice(list, 'o'))) return character('/');
+  const action = key === 'Tab' ? (event.shiftKey ? 'b' : 't')
+    : Object.hasOwn(NEARBY_ACTIONS, key) ? NEARBY_ACTIONS[key] : null;
+  const pick = nearbyChoice(list, action);
+  // Only RESET_FILTER also accepts uppercase R.
+  return pick && (key !== 'R' || pick.row === 0) ? command(pick) : null;
+}
+
 // BN rotates the eight local map directions clockwise by one step in
 // isometric tiles. The server and the replay both use world directions.
 const MAP_DIGITS = Object.freeze({
@@ -1083,6 +1197,90 @@ const MAP_DIGITS = Object.freeze({
   ArrowLeft: '4', h: '4', 4: '4', y: '7', 7: '7',
 });
 const ISO_STEPS = Object.freeze({ 8: '9', 9: '6', 6: '3', 3: '2', 2: '1', 1: '4', 4: '7', 7: '8' });
+
+const VEHICLE_VIEW_KEYS = Object.freeze({
+  z: 'vehicle_zoom_in', Z: 'vehicle_zoom_out',
+  '-': 'vehicle_parts_up', '=': 'vehicle_parts_down', '<': 'vehicle_parts_up', '>': 'vehicle_parts_down',
+  '[': 'vehicle_summary_up', ']': 'vehicle_summary_down', '{': 'vehicle_summary_up', '}': 'vehicle_summary_down',
+});
+const VEHICLE_WORK_KEYS = new Set('eairomfdspwc');
+
+export function inspectingVehicle(list) {
+  return list?.id === 'vehicle-inspection' && Boolean(list.vehicle_plan) && !list.edit;
+}
+
+// Match each spot on the front-up diagram to the server's physical row.
+// Never derive a command from the order of the mounts or from the glyph.
+export function vehiclePlan(list) {
+  if (!inspectingVehicle(list) || !Array.isArray(list.rows) || list.rows.length > 512) return null;
+  const plan = list.vehicle_plan;
+  if (!Array.isArray(plan.mounts) || !plan.mounts.length || plan.mounts.length > 512) return null;
+  const rows = new Map(list.rows.map(row => [row?.id, row]));
+  if (rows.size !== list.rows.length) return null;
+  const mounts = [];
+  const seen = new Set();
+  let selected = null;
+  for (const spot of plan.mounts) {
+    const row = rows.get(spot?.row);
+    if (!spot || !row || !Number.isSafeInteger(spot.x) || !Number.isSafeInteger(spot.y) ||
+        !Number.isFinite(spot.condition) || spot.condition < 0 || spot.condition > 100 ||
+        !Array.isArray(spot.parts) || typeof spot.symbol !== 'string') return null;
+    const at = spot.x + ',' + spot.y;
+    if (seen.has(at)) return null;
+    seen.add(at);
+    rows.delete(spot.row);
+    const id = spot.row;
+    const pick = row.command;
+    const enabled = panelRowId(id) && row.enabled !== false && !row.danger && pick?.cmd === 'choose' &&
+      pick.panel === list.id && pick.action === ' ' && pick.row === id;
+    const mount = { ...spot, pick: enabled ? pick : null };
+    mounts.push(mount);
+    if (row.selected) {
+      if (selected) return null;
+      selected = mount;
+    }
+  }
+  if (!selected) return null;
+  const actions = [];
+  if (selected.pick && Array.isArray(list.actions)) {
+    for (const item of list.actions.slice(0, 512)) {
+      const pick = item?.pick;
+      if (VEHICLE_WORK_KEYS.has(item?.key) && pick?.cmd === 'choose' && pick.panel === list.id &&
+          pick.action === item.key && pick.row === selected.row && !actions.some(a => a.key === item.key)) {
+        actions.push(item);
+      }
+    }
+  }
+  return { name: plan.name, summary: plan.summary, mounts, selected, actions };
+}
+
+function vehicleKey(key, event, list) {
+  if (['Escape', 'q', 'Q', ' '].includes(key)) return event.repeat ? null : press('esc');
+  const plan = vehiclePlan(list);
+  if (!plan) return null;
+  if (Object.hasOwn(VEHICLE_VIEW_KEYS, key)) return local(VEHICLE_VIEW_KEYS[key]);
+  if (Object.hasOwn(MAP_DIGITS, key)) {
+    // The plan axes are independent of the world's isometric projection.
+    const index = Number(MAP_DIGITS[key]) - 1;
+    const dx = index % 3 - 1;
+    const dy = 1 - Math.floor(index / 3);
+    let nearest;
+    let distance = Infinity;
+    for (const mount of plan.mounts) {
+      const x = mount.x - plan.selected.x;
+      const y = mount.y - plan.selected.y;
+      if (!mount.pick || Math.sign(x) !== dx || Math.sign(y) !== dy) continue;
+      const gap = x * x + y * y;
+      if (gap < distance) {
+        nearest = mount;
+        distance = gap;
+      }
+    }
+    return nearest ? command(nearest.pick) : null;
+  }
+  const item = plan.actions.find(action => action.key === key);
+  return item && !event.repeat ? command(item.pick) : null;
+}
 
 function worldDigit(key, projection) {
   if (!Object.hasOwn(MAP_DIGITS, key)) return null;
@@ -1191,20 +1389,31 @@ export function menuWheelCommand(event, snapshot, { role, keymap }) {
   return null;
 }
 
+function validChartSize(size) {
+  return Array.isArray(size) && size.length === 2 &&
+    size.every(n => Number.isInteger(n) && n > 0 && n <= 255 && n % 2 === 1);
+}
+
 // The overmap is centered on the inspected tile, not on the survivor.
 // Its outer rows may be clipped on a small display. Use the complete
 // rendered grid, in CSS pixels, so a resize needs no cached scale.
 export function overmapSelection(center, size, bounds, x, y) {
-  const signed = n => Number.isInteger(n) && n >= -2147483648 && n <= 2147483647;
-  if (!Array.isArray(center) || center.length !== 3 || !center.every(signed) ||
-      !Array.isArray(size) || size.length !== 2 ||
-      !size.every(n => Number.isInteger(n) && n > 0 && n <= 255 && n % 2 === 1) ||
-      !bounds || !(bounds.width > 0 && bounds.height > 0)) return null;
+  if (!validChartSize(size) || !bounds || !(bounds.width > 0 && bounds.height > 0)) return null;
   const [cols, rows] = size;
   const col = Math.floor((x - bounds.left) * cols / bounds.width);
   const row = Math.floor((y - bounds.top) * rows / bounds.height);
   if (!(col >= 0 && row >= 0 && col < cols && row < rows)) return null;
-  const at = [center[0] + col - (cols >> 1), center[1] + row - (rows >> 1), center[2]];
+  return overmapOffset(center, size, col - (cols >> 1), row - (rows >> 1));
+}
+
+// Pointer clicks and edge scrolling share the server's chart revision
+// check. The highest zoom has only three rows above and below the cursor.
+export function overmapOffset(center, size, dx, dy) {
+  const signed = n => Number.isInteger(n) && n >= -2147483648 && n <= 2147483647;
+  if (!Array.isArray(center) || center.length !== 3 || !center.every(signed) ||
+      !validChartSize(size) || !signed(dx) || !signed(dy)) return null;
+  const limit = (delta, extent) => Math.sign(delta) * Math.min(Math.abs(delta), extent >> 1);
+  const at = [center[0] + limit(dx, size[0]), center[1] + limit(dy, size[1]), center[2]];
   if (!at.every(signed) || at.every((v, i) => v === center[i])) return null;
   return { cmd: 'map_note', at, action: { op: 'inspect', center, size } };
 }
@@ -1287,21 +1496,59 @@ function overmapSearchKey(key, event, sheet) {
   return key === 'Tab' || key === '/' ? local('noop') : null;
 }
 
+function overmapPoint(at) {
+  return Array.isArray(at) && at.length === 3 &&
+    at.every(n => Number.isInteger(n) && n >= -2147483648 && n <= 2147483647) && Math.abs(at[2]) <= 10;
+}
+
+export function overmapTravel(sheet) {
+  const travel = sheet?.travel;
+  if (!travel || typeof travel.confirm !== 'boolean' || !overmapPoint(sheet.center) ||
+      !Number.isInteger(travel.serial) || travel.serial < 0 || travel.serial > 0xffffffff ||
+      !Array.isArray(travel.path) || !travel.path.every(overmapPoint)) return null;
+  return travel;
+}
+
+// Skip validating a long preview on every pan key when no question is open.
+function travelQuestion(sheet) {
+  return Boolean(sheet?.travel?.confirm && overmapTravel(sheet));
+}
+
+export function atTravelDestination(sheet) {
+  return !sheet.travel.error && sheet.travel.path.at(-1)?.every((v, i) => v === sheet.center[i]);
+}
+
+// A preview and its answer both belong to the displayed cursor and
+// revision. Only the server can advance a second W to the question.
+export function overmapTravelCommand(sheet, yes) {
+  const travel = overmapTravel(sheet);
+  if (!travel) return null;
+  const { serial, confirm } = travel;
+  if (yes === undefined && !confirm && !sheet.search) {
+    return { cmd: 'map_note', at: sheet.center, action: { op: 'travel', serial } };
+  }
+  if (!confirm || typeof yes !== 'boolean' || (yes && !atTravelDestination(sheet))) return null;
+  return { cmd: 'map_note', at: sheet.center, action: { op: 'travel_answer', serial, yes } };
+}
+
 // The owner's visible marks are also the capability signal. Older servers
 // only send notes. Never forward these keys as ordinary gameplay actions.
 const OVERMAP_MARKS = Object.freeze({ E: 'toggle_explored', P: 'toggle_path', c: 'toggle_waypoint' });
 export function overmapMarkCommand(sheet, key) {
-  if (!Object.hasOwn(OVERMAP_MARKS, key) || sheet?.search ||
+  if (!Object.hasOwn(OVERMAP_MARKS, key) || sheet?.search || travelQuestion(sheet) ||
       !Array.isArray(sheet?.explored) || !Array.isArray(sheet.path)) return null;
   const at = sheet.center;
-  if (!Array.isArray(at) || at.length !== 3 || !at.every(n => Number.isInteger(n) && n >= -2147483648 && n <= 2147483647) ||
-      Math.abs(at[2]) > 10) return null;
+  if (!overmapPoint(at)) return null;
   return { cmd: 'map_note', at, action: { op: OVERMAP_MARKS[key] } };
 }
 
 function overmapKey(key, snapshot, event) {
   // BN discards the confirmed position when viewing the ordinary map.
   if (key === 'Enter') return press('esc');
+  if (key === 'W') {
+    const travel = !event.repeat && !snapshot.map && !snapshot.list && overmapTravelCommand(snapshot.map_notes);
+    return travel ? command(travel) : null;
+  }
   const mark = overmapMarkCommand(snapshot.map_notes, key);
   if (mark) return event.repeat ? null : command(mark);
   if (snapshot.map_notes && ['N', 'L', 'D', 'G', '/'].includes(key)) return local('note_' + key);
@@ -1317,9 +1564,14 @@ function overmapKey(key, snapshot, event) {
 // Vehicle controls also use direct keys, but always include the $ menu.
 export function scenarioMoveChoices(snapshot) {
   const rows = snapshot?.actions;
-  if (snapshot?.overmap_mini?.kind !== 'scenario' || snapshot.mode !== 'move' ||
+  if (snapshot?.overmap_mini?.kind !== 'scenario' ||
       snapshot.list || snapshot.editing || snapshot.hud?.finished || snapshot.question ||
       snapshot.lesson || snapshot.status?.slots?.selected != null || !Array.isArray(rows) || !rows.length) return null;
+  // Claiming a vehicle door keeps its original direction mode while the
+  // theft question covers the map. Its y and n are answers in every projection.
+  if (snapshot.mode !== 'move' && !(snapshot.map === false &&
+      (snapshot.mode === 'open' || snapshot.mode === 'close') && rows.length === 4 &&
+      ['y', 'n', 'a', 'v'].every(key => rows.some(row => row?.key === key)))) return null;
   return rows.every(row => row?.pick?.cmd === 'key' && typeof row.key === 'string' &&
     row.key.length === 1 && row.key !== '$' && row.key === row.pick.key) ? rows : null;
 }
@@ -1343,6 +1595,7 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
   if (snapshot.editing) return pressDomKey(key);
   if (scenarioSmashPrompt(snapshot) && (event.repeat || key === 'Enter')) return null;
   if (key === '?') return local('toggle_keybindings');
+  if (!map && mode === 'panel' && inspectingVehicle(snapshot.list)) return vehicleKey(key, event, snapshot.list);
   if (mode === 'overmap' && snapshot.map_notes?.search) return overmapSearchKey(key, event, snapshot.map_notes);
 
   if (mode === 'crafting') {
@@ -1481,6 +1734,11 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
     if (key === 'Z') return local('zoom_out');
   }
   if (mode === 'aim') return targetKey(key, event, snapshot, projection, shiftAimView);
+  if (mode === 'open' || mode === 'close') {
+    // Incomplete or stale prompt rows must not turn into directions.
+    if (map === false) return null;
+    if (key === '.' || key === '5') return event.repeat ? null : character('.');
+  }
   if (mode === 'open' || mode === 'close' || mode === 'reach') return directionKey(key, projection);
   if (mode === 'panel' && map) {
     // BN's free LOOK discards the returned position. Confirm closes the
@@ -1511,19 +1769,9 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
     if (key === 'l' || key === '6') key = 'ArrowRight';
     if (key === '8' || key === '2') return press(LIST_DIRECTIONS.get(key));
   }
-  if (mode === 'panel' && ['factions', 'perks', 'listitems', 'scoreboard'].includes(snapshot.list?.id)) {
+  if (mode === 'panel' && snapshot.list?.id === 'listitems') return nearbyKey(key, event, snapshot.list);
+  if (mode === 'panel' && ['factions', 'perks', 'scoreboard'].includes(snapshot.list?.id)) {
     const keys = snapshot.list?.actions?.map(a => a.key);
-    if (snapshot.list.id === 'listitems') {
-      // Inspecting an item must never invoke the paid corner peek on e.
-      // Choose the exact row the server displayed, even after a filter.
-      const aliases = { e: '.', E: '.', I: 'c', c: 'c', C: 'c', x: 'm', s: 'o', S: 'o' };
-      if (Object.hasOwn(aliases, key)) {
-        const action = aliases[key];
-        const pick = snapshot.list.actions?.find(item => item.key === action)?.pick;
-        return !event.repeat && pick?.cmd === 'choose' && pick.panel === 'listitems' && pick.action === action
-          ? command(pick) : null;
-      }
-    }
     if (key === 'Tab' || ['[', ']', 'ArrowLeft', 'ArrowRight'].includes(key)) {
       const previous = key === '[' || key === 'ArrowLeft' || (key === 'Tab' && event.shiftKey);
       const tab = previous ? 'b' : 't';
@@ -1721,6 +1969,10 @@ export function translateDomKey(event, snapshot, opts = {}) {
     return null;
   }
 
+  // The native travel dialog owns input until the server accepts an answer.
+  if (scenario && snapshot.mode === 'overmap' && travelQuestion(snapshot.map_notes) &&
+      snapshot.status?.slots?.selected == null) return null;
+
   // BN's two Ctrl shortcuts apply on an unobstructed play map only.
   if (scenario && event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey &&
       snapshot?.map && snapshot.mode === 'move' && !snapshot.list && !snapshot.editing &&
@@ -1750,6 +2002,8 @@ export function translateDomKey(event, snapshot, opts = {}) {
       return { kind: 'local', action: 'cycle_tileset' };
     }
     if (scenario) return scenarioKey(effectiveKey, event, snapshot, opts);
+    if (snapshot?.mode === 'overmap' && effectiveKey === 'W' && !snapshot.editing &&
+        snapshot.status?.slots?.selected == null) return null;
     // Raw presses on a scenario overmap invoke the terminal's BN marks.
     // CRT has no mark controls and keeps P for saving.
     if (keymap === 'crt' && snapshot?.mode === 'overmap' && snapshot.overmap_mini?.kind === 'scenario' &&
@@ -1896,6 +2150,7 @@ export class SoundCursor {
  *   tileset: string,
  *   zoom: number,
  *   zoom_steps: number,
+ *   edge_scroll: number,
  *   auto_select_target: boolean,
  *   fixed_camera: boolean,
  *   language: string | null,
@@ -1917,6 +2172,7 @@ export function defaultPreferences() {
     tileset: DEFAULT_TILESET,
     zoom: DEFAULT_ZOOM_INDEX,
     zoom_steps: 1,
+    edge_scroll: DEFAULT_EDGE_SCROLL,
     auto_select_target: true,
     fixed_camera: false,
     language: null,
@@ -1961,6 +2217,7 @@ export function sanitizePreferences(raw) {
   const zoom_steps = zoomSteps(raw.zoom_steps);
   const zoom = Number.isInteger(raw.zoom) && raw.zoom >= 0 && raw.zoom <= 4 * zoom_steps
     ? raw.zoom : DEFAULT_ZOOM_INDEX * zoom_steps;
+  const edge_scroll = EDGE_SCROLL_RATES.includes(raw.edge_scroll) ? raw.edge_scroll : DEFAULT_EDGE_SCROLL;
   const auto_select_target = raw.auto_select_target !== false;
   const fixed_camera = typeof raw.fixed_camera === 'boolean' ? raw.fixed_camera : base.fixed_camera;
   const language = normalizeLocale(raw.language);
@@ -1972,7 +2229,7 @@ export function sanitizePreferences(raw) {
   const keymap = normalizeKeymapMode(raw.keymap);
   const show_utility_bar =
     typeof raw.show_utility_bar === 'boolean' ? raw.show_utility_bar : base.show_utility_bar;
-  const prefs = { tileset, zoom, zoom_steps, auto_select_target, fixed_camera, language, volume, sidebar_style, keymap, show_utility_bar };
+  const prefs = { tileset, zoom, zoom_steps, edge_scroll, auto_select_target, fixed_camera, language, volume, sidebar_style, keymap, show_utility_bar };
   const bindings = cleanBindings(raw.bindings);
   if (Object.keys(bindings).length) prefs.bindings = bindings;
   return prefs;

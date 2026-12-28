@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { openMapNote, renderScreenModal, renderSidebar } from '../panels.js';
-import { overmapSelection, resolveWatcherKeyAction, translateDomKey } from '../protocol.js';
+import { KeyRepeatGuard, overmapSelection, resolveWatcherKeyAction, translateDomKey } from '../protocol.js';
 
 function documentFor(t) {
   const create = (tag = '') => ({
@@ -20,7 +20,8 @@ function documentFor(t) {
     scrollTop: 0,
     scrollIntoView(options) { this.scrolled = options; },
     querySelector(selector) {
-      return ['.overmap-legend', '.om-waypoint'].includes(selector) ? find(this, selector.slice(1)) ?? null : null;
+      return ['.overmap-legend', '.om-waypoint', '.om-travel-status'].includes(selector)
+        ? find(this, selector.slice(1)) ?? null : null;
     },
   });
   const old = globalThis.document;
@@ -389,6 +390,290 @@ test('overmap redraws preserve the scrolled controls until search or a role chan
   assert.equal(render().scrollTop, 0);
   render().scrollTop = 42;
   assert.equal(render({}, 'watch').scrollTop, 0);
+});
+
+/// A preview should not cover the player, mission, fog or a visible note.
+/// Compare the same atlas row across search, floor, keymap and role changes.
+test('travel paints a private blue path on the viewed floor and respects map overlays', t => {
+  const modal = documentFor(t)();
+  const snapshot = pannedMap();
+  const at = (dx, z = -1) => [-16 + dx, -4, z];
+  const line = snapshot.screen.body[15].line = [
+    { text: '#'.repeat(25), fg: 8 }, { text: '@', fg: 221 }, { text: '*', fg: 1 },
+    { text: '#', fg: 8 }, { text: 'FFF', fg: 2 }, { text: 'H', fg: 15, bg: 4 },
+    { text: 'F', fg: 2 }, { text: '#'.repeat(30), fg: 8 },
+  ];
+  const path = [-6, -5, -4, -3, -2, 0].map(dx => at(dx));
+  const sheet = snapshot.map_notes = {
+    center: at(0), player: at(-6), explored: [at(-2)], path: [at(-2), at(1)],
+    travel: { path, serial: 2, confirm: false },
+    entries: [{ coord: { x: -19, y: -4 }, z: -1, text: 'N:Camp', symbol: 'N' }],
+  };
+  const render = (z, role = 'player', keymap = 'bn') => {
+    sheet.center = at(0, z);
+    sheet.mark_cells = [-6, -5, -4, -3, -2, 0, 1].map(dx => ({
+      at: at(dx, z), known: dx !== -4, target: dx === -5,
+    }));
+    renderScreenModal(modal, snapshot, role, 'en', { keymap });
+    return find(modal, 'om-wide').children[14];
+  };
+  const row = render(-1);
+  assert.equal(text(row).length, 63);
+  assert.equal(text(row).slice(25, 33), '@*#N!F!!');
+  assert.equal(text(find(row, 'xt-fg-4')), '!');
+  assert.equal(text(find(row, 'xt-fg-12')), '!');
+  assert.match(find(row, 'xt-bg-4').className, /xt-fg-4\b/);
+  assert.equal(line[5].text, 'H');
+  sheet.search = { term: 'house', count: 1, index: 0, origin: at(-2) };
+  assert.equal(text(find(render(-1), 'xt-bg-4')), 'H');
+  assert.ok(find(modal, 'om-search-results'));
+  assert.equal(find(modal, 'om-travel'), undefined);
+  delete sheet.search;
+  assert.equal(text(find(render(0), 'xt-bg-4')), 'v');
+  assert.equal(text(find(render(-2), 'xt-bg-4')), '^');
+  assert.equal(text(find(render(-1), 'xt-bg-4')), '!');
+  for (const [role, keymap] of [['watch', 'bn'], ['player', 'crt']]) {
+    assert.equal(text(render(-1, role, keymap)).slice(25, 33), '@*#FFFHF');
+    assert.equal(find(modal, 'om-travel'), undefined);
+    assert.equal(find(modal, 'om-travel-status'), undefined);
+  }
+});
+
+/// The W button belongs in the footer so the phone's pan and mark rows do
+/// not move. Only a fresh server preview should scroll the legend to it.
+test('overmap travel reuses the shown serial and leaves the phone legend in place', t => {
+  const modal = documentFor(t)();
+  const snapshot = pannedMap();
+  const center = [-16, -4, -1];
+  const sheet = { center, entries: [], explored: [], path: [], player: [-14, -4, -1] };
+  const sent = [];
+  const get = cls => find(modal, cls);
+  const render = (travel, changes = {}, lang = 'en') => {
+    snapshot.map_notes = { ...sheet, travel, ...changes };
+    renderScreenModal(modal, snapshot, 'player', lang, { keymap: 'bn', onCommand: cmd => sent.push(cmd) });
+    return get('om-travel');
+  };
+  const layout = () => ['om-controls', 'om-note-tools'].map(cls => get(cls).children.map(text));
+  assert.equal(render(), undefined);
+  const original = layout();
+  get('overmap-legend').scrollTop = 112;
+  const empty = { serial: 0, path: [], confirm: false };
+  const first = render(empty);
+  assert.equal(text(first), '[W] Route');
+  assert.equal(first.attributes['aria-label'], '[W] Preview route');
+  assert.equal(first.attributes['aria-keyshortcuts'], 'Shift+W');
+  assert.equal(first.parent, get('scenario-controls'));
+  assert.deepEqual(layout(), original);
+  assert.equal(get('om-travel-status'), undefined);
+  assert.equal(get('overmap-legend').scrollTop, 112);
+  first.handlers.click();
+  first.handlers.click();
+  assert.equal(sent.length, 1);
+  assert.deepEqual(sent.pop(), { cmd: 'map_note', at: center, action: { op: 'travel', serial: 0 } });
+  const route = { serial: 11, path: [[-15, -4, -1], center], confirm: false };
+  const again = render(route);
+  assert.equal(text(again), '[W] Travel');
+  assert.equal(again.attributes['aria-label'], '[W] Confirm travel');
+  assert.match(text(get('om-travel-status')), /Destination \(-16, -4\) Z-1 · 2 tiles.*Press W again/);
+  assert.deepEqual(get('om-travel-status').scrolled, { block: 'nearest' });
+  first.handlers.click();
+  again.handlers.click();
+  assert.deepEqual(sent.splice(0), [{ cmd: 'map_note', at: center, action: { op: 'travel', serial: 11 } }]);
+  get('overmap-legend').scrollTop = 166;
+  const moved = render(route, { center: [-16, -4, 0] });
+  assert.equal(text(moved), '[W] Route');
+  assert.equal(get('overmap-legend').scrollTop, 166);
+  assert.equal(get('om-travel-status').scrolled, undefined);
+  assert.doesNotMatch(text(get('om-travel-status')), /Press W again/);
+  openMapNote(modal, 'N');
+  moved.handlers.click();
+  assert.deepEqual(sent, []);
+  for (const [error, ko, en] of [
+    ['blocked', '지금은 이동할 수 없습니다.', 'You cannot travel right now.'],
+    ['unreachable', '목적지까지 가는 경로가 없습니다.', 'No route to that destination.'],
+  ]) {
+    for (const [lang, message] of [['ko', ko], ['en', en]]) {
+      render({ ...empty, serial: 12, error }, {}, lang);
+      assert.equal(text(get('om-travel-status')), message);
+      assert.equal(get('om-travel-dialog'), undefined);
+    }
+  }
+});
+
+/// The server alone opens the question. Verify the default answer and
+/// both ways of choosing, then reuse a stale button after the next reply.
+test('the travel dialog defaults to No and sends a single answer for the current preview', t => {
+  const modal = documentFor(t)();
+  const snapshot = pannedMap();
+  const center = [-16, -4, -1];
+  const sheet = { center, entries: [], explored: [], path: [], player: [-14, -4, -1] };
+  const sent = [];
+  const keyRepeatGuard = new KeyRepeatGuard();
+  const get = cls => find(modal, cls);
+  const draw = (lang = 'en', role = 'player') => renderScreenModal(modal, snapshot, role, lang, {
+    keymap: 'bn', keyRepeatGuard, onCommand: cmd => sent.push(cmd), onBack: () => sent.push('back'),
+  });
+  const render = (serial, confirm, lang) => {
+    const travel = { serial, confirm, path: [[-15, -4, -1], center] };
+    snapshot.map_notes = { ...sheet, travel };
+    draw(lang);
+    return get('om-travel-dialog');
+  };
+  const press = (key, extra = {}) => {
+    let stopped = false;
+    get('om-travel-dialog').handlers.keydown({
+      key, ...extra, stopPropagation() { stopped = true; }, preventDefault() {},
+    });
+    assert(stopped, key);
+  };
+  const answer = (serial, yes) => {
+    assert.deepEqual(sent.splice(0), [{ cmd: 'map_note', at: center, action: { op: 'travel_answer', serial, yes } }]);
+  };
+  assert.equal(render(15, false), undefined);
+  const previous = [get('om-travel'), get('om-search-open'), get('om-controls').children[0],
+    get('modal-footer').children.at(-1), get('om-mark')];
+  const dialog = render(16, true, 'ko');
+  assert.equal(dialog.open, true);
+  assert.equal(dialog.attributes['aria-label'], '목적지까지 이동하시겠습니까?');
+  const [yes, no] = get('om-note-actions').children;
+  assert.deepEqual([text(yes), text(no)], ['Y 예', 'N 아니요']);
+  assert.deepEqual([yes, no].map(b => b.attributes['aria-keyshortcuts']), ['Shift+Y', 'Shift+N Escape']);
+  assert.match(text(dialog), /대문자 Y\/N/);
+  assert.equal(get('om-travel-warning'), undefined);
+  assert.equal(document.activeElement, no);
+  assert.equal(get('om-viewport').handlers.click, undefined);
+  assert.equal(get('om-travel'), undefined);
+  for (const button of [...previous, get('om-controls').children[1], get('om-search-open'),
+    get('modal-footer').children.at(-1)]) button.handlers.click();
+  for (const key of ['N', '/', 'L', 'G']) openMapNote(modal, key);
+  for (const key of ['W', '/', 'm', 'q', 'G', 'L', 'P', 'E', '0', 'ArrowUp', ' ', 'y', 'n']) press(key);
+  for (const key of ['Enter', 'ArrowLeft', 'Y', 'N', 'Escape']) press(key, { repeat: true });
+  for (const extra of [{ ctrlKey: true }, { isComposing: true }, { keyCode: 229 }]) press('Y', extra);
+  for (const code of ['KeyY', 'KeyN', 'Enter', 'NumpadEnter']) {
+    press('Process', { isComposing: true, keyCode: 229, code });
+  }
+  press('Enter', { isComposing: true, code: 'Enter' });
+  press('Enter', { keyCode: 229, code: 'Enter' });
+  assert.deepEqual(sent, []);
+  assert.equal(get('om-travel-dialog'), dialog);
+  assert.equal(document.activeElement, no);
+  press('Enter');
+  yes.handlers.click();
+  press('Y');
+  dialog.handlers.cancel({ preventDefault() {} });
+  answer(16, false);
+  assert(yes.disabled && no.disabled);
+  render(16, true, 'ko');
+  snapshot.map_notes = { ...snapshot.map_notes, full: false };
+  draw('en');
+  assert.equal(get('om-travel-dialog'), dialog);
+  press('Y');
+  assert.deepEqual(sent, []);
+
+  const next = render(17, true);
+  assert.equal(dialog.open, false);
+  assert.equal(next.attributes['aria-label'], 'Travel to this destination?');
+  assert.match(text(next), /Uppercase Y\/N/);
+  const [accept, decline] = get('om-note-actions').children;
+  assert.deepEqual([text(accept), text(decline)], ['Y Yes', 'N No']);
+  press('ArrowLeft');
+  assert.equal(document.activeElement, accept);
+  draw();
+  assert.equal(document.activeElement, accept);
+  press('ArrowRight');
+  assert.equal(document.activeElement, decline);
+  for (const [key, code] of [['h'], ['l'], ['4'], ['6'], ['ArrowLeft', 'Numpad4']]) {
+    const before = document.activeElement;
+    press(key, { code });
+    assert.equal(document.activeElement, before === accept ? decline : accept);
+  }
+  press('Enter', { code: 'NumpadEnter' });
+  answer(17, true);
+  let serial = 18;
+  for (const [key, expected] of [['Y', true], ['N', false], ['Escape', false]]) {
+    render(serial, true);
+    press(key);
+    answer(serial++, expected);
+    assert(keyRepeatGuard.shouldIgnore({ key, repeat: true }, { ...snapshot, map_notes: sheet }, { allowImePhysical: true }));
+  }
+  for (const code of ['KeyY', 'KeyN']) {
+    render(serial, true);
+    press('Process', { code, shiftKey: true, isComposing: true, keyCode: 229 });
+    answer(serial++, code === 'KeyY');
+    assert(keyRepeatGuard.shouldIgnore({ key: code.at(-1).toLowerCase(), code, repeat: true },
+      { ...snapshot, map_notes: sheet }, { allowImePhysical: true }));
+  }
+  for (const yes of [false, true]) {
+    render(serial, true);
+    get('om-note-actions').children[yes ? 0 : 1].handlers.click();
+    answer(serial++, yes);
+  }
+  render(serial, true).handlers.cancel({ preventDefault() {} });
+  answer(serial++, false);
+  render(serial++, true);
+  const old = get('om-note-actions').children[0];
+  render(serial, true);
+  old.handlers.click();
+  const latest = get('om-note-actions').children[0];
+  draw('en', 'watch');
+  latest.handlers.click();
+  assert.deepEqual(sent, []);
+  assert.equal(get('om-travel-dialog'), undefined);
+  assert.equal(resolveWatcherKeyAction({ key: 'W' }, snapshot, 'bn'), null);
+});
+
+/// Only the server can mark a travel question as overburdened. Check both
+/// translations and the screen reader description on the actual dialog.
+test('travel warns about pain in both languages only when overburdened', t => {
+  const modal = documentFor(t)();
+  const snapshot = pannedMap();
+  const center = [-16, -4, -1];
+  const travel = { serial: 9, confirm: true, path: [center], overburdened: true };
+  const draw = (lang, overburdened) => {
+    snapshot.map_notes = { center, entries: [], travel: { ...travel, overburdened } };
+    renderScreenModal(modal, snapshot, 'player', lang, { keymap: 'bn' });
+    return find(modal, 'om-travel-dialog');
+  };
+  for (const [lang, warning] of [['ko', /짐이 너무 무겁습니다.*통증/], ['en', /overburdened.*painful/]]) {
+    const dialog = draw(lang, true);
+    const line = find(dialog, 'om-travel-warning');
+    assert.match(text(line), warning);
+    assert.equal(dialog.attributes['aria-describedby'], line.id);
+    assert.equal(document.activeElement, find(dialog, 'om-note-actions').children[1]);
+    for (const value of [false, undefined, 'false']) {
+      const normal = draw(lang, value);
+      assert.equal(find(normal, 'om-travel-warning'), undefined);
+      assert.equal(normal.attributes['aria-describedby'], undefined);
+    }
+  }
+});
+
+/// A changed terminal layout must still let the player cancel. Never
+/// accept a route whose endpoint has drifted away from the shown cursor.
+test('travel refuses mismatched endpoints and permits cancellation on the raw overmap', t => {
+  const modal = documentFor(t)();
+  const snapshot = pannedMap();
+  const center = [-16, -4, -1];
+  const sent = [];
+  const render = travel => {
+    snapshot.map_notes = { center, entries: [], travel };
+    renderScreenModal(modal, snapshot, 'player', 'en', { keymap: 'bn', onCommand: cmd => sent.push(cmd) });
+  };
+  for (const path of [null, [null], [[1, 2]], [[1, 2, 12]]]) {
+    render({ serial: 0, confirm: false, path });
+    assert.equal(find(modal, 'om-travel'), undefined);
+    assert.equal(find(modal, 'om-travel-status'), undefined);
+  }
+  snapshot.screen.body[2].pick = { cmd: 'key', key: 'm' };
+  render({ serial: 1, confirm: true, path: [[-16, -4, 0]] });
+  assert.equal(find(modal, 'om-viewport'), undefined);
+  assert.equal(find(modal, 'om-travel-dialog').open, true);
+  const [yes, no] = find(modal, 'om-note-actions').children;
+  assert(yes.disabled && !no.disabled);
+  find(modal, 'screen-row').handlers.click();
+  yes.handlers.click();
+  no.handlers.click();
+  assert.deepEqual(sent, [{ cmd: 'map_note', at: center, action: { op: 'travel_answer', serial: 1, yes: false } }]);
 });
 
 // Use the real chart rendering path. A map note belongs to exactly one

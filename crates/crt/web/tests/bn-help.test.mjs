@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { buildActionMenuItems, renderHelpModal, renderListModal, renderScreenModal, renderSidebar, renderUtilityBar } from '../panels.js';
-import { bnAction, translateDomKey } from '../protocol.js';
+import { buildActionMenuItems, captureBindingKey, renderHelpModal, renderListModal, renderScreenModal, renderSidebar, renderUtilityBar } from '../panels.js';
+import { bnAction, rebindGameplay, translateDomKey } from '../protocol.js';
 
 const scenario = { map: true, mode: 'move', overmap_mini: { kind: 'scenario' } };
 
@@ -14,6 +14,7 @@ function documentFor(t) {
     get childElementCount() { return this.children.length; },
     appendChild(child) { this.children.push(child); },
     setAttribute(name, value) { this.attributes[name] = value; },
+    removeAttribute(name) { delete this.attributes[name]; },
     addEventListener(name, fn) { this.handlers[name] = fn; },
     focus() { globalThis.document.activeElement = this; },
     querySelector(selector) {
@@ -355,6 +356,289 @@ test('LOOK and nearby keybindings keep the visible detail action ahead of a back
   }
 });
 
+/// The same V legend drives touch and help in both languages. Redraw it
+/// with a new tab to make sure a stale touch cannot act on the previous row.
+test('nearby touch buttons and help use only the current tab and its offered choices', t => {
+  const el = documentFor(t);
+  const modal = el();
+  const help = el();
+  const sent = [];
+  const handlers = { keymap: 'bn', onCommand: cmd => sent.push(cmd), onBack: () => sent.push('back') };
+  for (const lang of ['ko', 'en']) {
+    const labels = lang === 'ko' ? ['주변 물품', '주변 생물', '주변 차량'] : ['Nearby items', 'Nearby creatures', 'Nearby vehicles'];
+    const names = lang === 'ko'
+      ? { T: '물품 옆까지 이동', '<': '이전 위치', '>': '다음 위치', x: '둘러보기', f: '조준', m: '지도에서 보기', t: '다음 탭', b: '이전 탭' }
+      : { T: 'Travel next to item', '<': 'Previous location', '>': 'Next location', x: 'Look around', f: 'Aim', m: 'Show on map', t: 'Next tab', b: 'Previous tab' };
+    Object.assign(names, lang === 'ko' ? { r: '검색 초기화', '/': '검색', o: '분류순 정렬' }
+      : { r: 'Reset filter', '/': 'Filter', o: 'Sort by category' });
+    const rules = lang === 'ko' ? { a: '안전 모드 차단 목록에 추가', r: '안전 모드 차단 목록에서 제거' }
+      : { a: 'Add to safemode blacklist', r: 'Remove from safemode blacklist' };
+    const render = (active, keys, role = 'player') => {
+      const id = [179, 52, '18446744073709551590'][active];
+      const labelsByKey = active === 1 ? { ...names, ...rules } : names;
+      const whole = active === 0 ? 'btor' : 'bto';
+      const choice = key => ({ key, label: labelsByKey[key],
+        pick: { cmd: 'choose', panel: 'listitems', row: whole.includes(key) ? 0 : id, action: key } });
+      const actions = [...keys, 'b', 't'].map(choice);
+      // An old row and a command from another panel are not nearby actions.
+      actions.push({ key: 'e', label: 'Peek', pick: { ...choice('x').pick, action: 'e' } },
+        { key: 'i', label: 'Stale', pick: { ...choice('i').pick, row: 176 } },
+        { key: 'n', label: 'Unrelated', pick: { ...choice('n').pick, panel: 'look' } });
+      const list = { id: 'listitems', title: labels[active], tabs: { active, labels }, nearby: {}, actions,
+        filter: keys.includes('r') ? ['nail', '좀비'][active] : '',
+        rows: [{ id, selected: true, enabled: true, cells: ['row'] }] };
+      const snapshot = { ...scenario, mode: 'panel', map: false, list,
+        navigation: [{ key: 'T', label: 'Raw key', pick: { cmd: 'key', key: 'T' } },
+          { key: '/', label: names['/'], pick: { cmd: 'key', key: '/' } }] };
+      renderListModal(modal, el(), snapshot, role, lang, handlers);
+      renderHelpModal(help, true, lang, 'bn', { snapshot, role, keybindings: true });
+      const rows = new Map(bindings(help));
+      renderHelpModal(help, true, lang, 'bn', { snapshot, role, keybindings: false });
+      assert.deepEqual(new Map(bindings(help)), rows);
+      const controls = find(modal, 'scenario-controls') ?? find(modal, 'modal-footer');
+      assert.doesNotMatch(controls.textContent + help.textContent, /Peek|Stale|Unrelated|Raw key/);
+      assert.doesNotMatch(controls.textContent, /\[[<>tbm]\]/);
+      const button = key => controls.children.find(node => node.textContent.endsWith(labelsByKey[key]));
+      return { rows, button, choice };
+    };
+    const items = render(0, '<>Tmor');
+    assert.equal(items.rows.get('f F /'), names['/']);
+    assert.equal(items.rows.get('r / R'), names.r);
+    assert.equal(items.button('r').attributes['aria-keyshortcuts'], 'R Shift+R');
+    items.button('r').handlers.click();
+    assert.deepEqual(sent.pop(), items.choice('r').pick);
+    for (const [key, hint, helpKey] of [['T', 'T', 'T'], ['<', '←', '← / h / 4'], ['>', '→', '→ / l / 6'],
+      ['b', 'Shift+Tab', 'Shift+Tab'], ['t', 'Tab', 'Tab']]) {
+      assert.equal(items.rows.get(helpKey), names[key]);
+      const btn = items.button(key);
+      assert.equal(btn.textContent, '[' + hint + '] ' + names[key]);
+      btn.handlers.click();
+      assert.deepEqual(sent.pop(), items.choice(key).pick);
+    }
+    assert(!items.rows.has('x') && !items.rows.has('f'));
+    assert.equal(items.button('m').textContent.trim(), names.m);
+    items.button('m').handlers.click();
+    assert.deepEqual(sent.pop(), items.choice('m').pick);
+    const tabs = find(modal, 'modal-title-wrap').children;
+    tabs[1].handlers.click();
+    tabs[2].handlers.click();
+    assert.deepEqual(sent.splice(0), [items.choice('t').pick, items.choice('b').pick]);
+    const creatures = render(1, 'xf');
+    assert(!creatures.rows.has('r / R') && !creatures.rows.has('f F /'));
+    items.button('T').handlers.click();
+    tabs[1].handlers.click();
+    assert.deepEqual(sent, []);
+    assert(!creatures.rows.has('T') && !creatures.rows.has('← / h / 4'));
+    for (const key of ['x', 'f']) {
+      assert.equal(creatures.rows.get(key), names[key]);
+      creatures.button(key).handlers.click();
+      creatures.button(key).handlers.click();
+      assert.deepEqual(sent.pop(), creatures.choice(key).pick);
+      assert.deepEqual(sent, []);
+    }
+    const noRule = render(1, '');
+    for (const key of 'xfar') assert(!noRule.rows.has(key) && !noRule.button(key));
+    // Entering V from LOOK disables targeting but can offer a safety rule.
+    // A late click must expire when the server sends the opposite choice.
+    for (const key of 'ar') {
+      const fromLook = render(1, key);
+      assert(!fromLook.rows.has('x') && !fromLook.rows.has('f') && !fromLook.rows.has('r / R'));
+      assert.equal(fromLook.rows.get(key), rules[key]);
+      assert(!fromLook.rows.has(key === 'a' ? 'r' : 'a'));
+      const control = fromLook.button(key);
+      assert.equal(control.textContent, '[' + key + '] ' + rules[key]);
+      assert.equal(control.attributes['aria-keyshortcuts'], key.toUpperCase());
+      control.handlers.click();
+      control.handlers.click();
+      assert.deepEqual(sent.splice(0), [fromLook.choice(key).pick]);
+      const stale = render(1, key).button(key);
+      render(1, key === 'a' ? 'r' : 'a');
+      stale.handlers.click();
+      const watch = render(1, key, 'watch');
+      assert(!watch.rows.has(key) && watch.button(key).disabled);
+      watch.button(key).handlers.click();
+      assert.deepEqual(sent, []);
+    }
+    const vehicles = render(2, 'm');
+    assert(!vehicles.rows.has('x') && !vehicles.rows.has('T'));
+    vehicles.button('m').handlers.click();
+    assert.deepEqual(sent.pop(), vehicles.choice('m').pick);
+    const watcher = render(1, 'xf', 'watch');
+    for (const key of ['x', 'f']) {
+      assert(!watcher.rows.has(key));
+      assert(watcher.button(key).disabled);
+      watcher.button(key).handlers.click?.();
+    }
+    assert.deepEqual(sent, []);
+  }
+});
+
+/// Priority changes the item name color, while the selected row and all
+/// locations retain their usual contrast. Exercise the same buttons as touch.
+test('V marks priority groups, active rules and only the current editor choices', t => {
+  const el = documentFor(t);
+  const modal = el();
+  const help = el();
+  const sent = [];
+  const handlers = { keymap: 'bn', onCommand: cmd => sent.push(cmd), onBack() {} };
+  for (const lang of ['ko', 'en']) {
+    const high = lang === 'ko' ? '높은 우선순위' : 'HIGH PRIORITY';
+    const low = lang === 'ko' ? '낮은 우선순위' : 'LOW PRIORITY';
+    const actions = [['o', 'Sort'], ['+', high], ['-', low]].map(([key, label]) =>
+      ({ key, label, pick: { cmd: 'choose', panel: 'listitems', row: 0, action: key } }));
+    const rows = ['high', 'high', undefined, 'low'].map((priority, index) => ({
+      id: index + 1, enabled: true, selected: index === 0, priority,
+      cells: [priority === 'high' ? high : priority === 'low' ? low : 'Tools', 'Item ' + index, '2', '1 N'],
+    }));
+    const render = (active, nearby, role = 'player') => {
+      const list = { id: 'listitems', title: 'V', tabs: { active }, actions, rows, nearby };
+      const snapshot = { ...scenario, mode: 'panel', map: false, list };
+      renderListModal(modal, el(), snapshot, role, lang, handlers);
+      renderHelpModal(help, true, lang, 'bn', { snapshot, role, keybindings: true });
+      const controls = find(modal, 'scenario-controls') ?? find(modal, 'modal-footer');
+      return key => controls.children.find(node => node.textContent.startsWith('[' + key + ']'));
+    };
+    const items = render(0, { categories: true, high_priority: true });
+    const content = find(modal, 'list-scroll-wrap').children;
+    assert.deepEqual(content.filter(row => row.className.includes('nearby-category bn-fg-magenta'))
+      .map(row => row.textContent), [high, 'Tools', low]);
+    const buttons = content.filter(row => row.dataset.rowId);
+    assert.deepEqual(buttons.map(row => row.dataset.priority), rows.map(row => row.priority));
+    assert.equal(buttons[0].attributes['aria-description'].toUpperCase(), high);
+    assert.equal(buttons.at(-1).attributes['aria-description'].toUpperCase(), low);
+    assert.deepEqual(buttons.map(row => find(row, 'list-cell-first').className),
+      ['list-cell-first', 'list-cell-first bn-fg-yellow', 'list-cell-first', 'list-cell-first bn-fg-red']);
+    for (const row of buttons) assert.equal(row.children.at(-1).className, 'list-cell-rest');
+    assert(items('+').textContent.endsWith('✓'));
+    assert(items('+').attributes['aria-label'].includes(high));
+    assert(!items('-').textContent.endsWith('✓'));
+    for (const { key, label, pick } of actions.slice(1)) {
+      assert.equal(new Map(bindings(help)).get(key), label);
+      items(key).handlers.click();
+      items(key).handlers.click();
+      assert.deepEqual(sent.splice(0), [pick]);
+    }
+    const previous = render(0, { low_priority: true });
+    assert(previous('-').textContent.endsWith('✓'));
+    assert(!find(modal, 'nearby-category'));
+    for (const active of [1, 2]) {
+      const other = render(active, {});
+      assert(!find(modal, 'list-scroll-wrap').children.some(row => row.dataset.priority));
+      for (const key of '+-') {
+        assert(!other(key) && !new Map(bindings(help)).has(key));
+        previous(key).handlers.click();
+      }
+    }
+    assert.deepEqual(sent, []);
+    const watcher = render(0, {}, 'watch');
+    assert(watcher('+').disabled && watcher('-').disabled);
+  }
+});
+
+/// Ctrl+U and the clear button edit only the local V draft. Preserve the
+/// original rule for submission, including an IME redraw or canceled edit.
+test('V clears a search or priority draft without sending or losing the previous rule', async t => {
+  const el = documentFor(t);
+  const modal = el();
+  const help = el();
+  const sent = [];
+  const handlers = { keymap: 'bn', onBack: () => sent.push('back'),
+    onEditSubmit: (previous, text) => sent.push([previous, text]) };
+  const draw = async (field, props = {}) => {
+    const edit = { editor: 'listitems:179:' + field, text: '못', label: '우선순위', limit: 1024, char_limit: 256 };
+    const list = { id: 'listitems', title: '주변 물품', nearby: {}, edit, rows: [], ...props };
+    const snapshot = { ...scenario, mode: 'panel', map: false, editing: true, list };
+    renderListModal(modal, el(), snapshot, 'player', 'ko', handlers);
+    renderHelpModal(help, true, 'ko', 'bn', { snapshot, keybindings: true });
+    await Promise.resolve();
+    return find(modal, 'edit-input');
+  };
+  const press = (input, key, extra = {}) => {
+    let handled = 0;
+    input.handlers.keydown({ key, preventDefault() { handled++; }, stopPropagation() { handled++; }, ...extra });
+    return handled;
+  };
+  for (const field of ['nearby-high', 'nearby-low', '/']) {
+    const input = await draw(field);
+    const clear = find(modal, 'nearby-clear');
+    assert.equal(clear.attributes['aria-keyshortcuts'], 'Control+U');
+    assert.equal(new Map(bindings(help)).get('Ctrl+U'), '입력 지우기');
+    assert.equal(document.activeElement, input);
+    for (const extra of [{ ctrlKey: false }, { metaKey: true }, { altKey: true }, { shiftKey: true },
+      { isComposing: true }, { keyCode: 229 }]) {
+      assert.equal(press(input, 'u', { ctrlKey: true, ...extra }), 0);
+    }
+    input.handlers.compositionstart();
+    assert.equal(press(input, 'u', { ctrlKey: true }), 0);
+    clear.handlers.click();
+    input.handlers.compositionend();
+    assert.equal(input.value, '못');
+    input.value = '끈'.repeat(257);
+    input.handlers.input();
+    assert.equal(input.attributes['aria-invalid'], 'true');
+    assert.equal(press(input, 'ㅕ', { ctrlKey: true, code: 'KeyU' }), 2);
+    assert.equal(input.value, '');
+    assert.equal(find(modal, 'edit-count').textContent, '0/256');
+    assert.equal(input.attributes['aria-invalid'], 'false');
+    assert(clear.disabled);
+    assert.deepEqual(sent, []);
+    assert.equal(press(input, 'Escape'), 2);
+    assert.deepEqual(sent.splice(0), ['back']);
+    renderListModal(modal, el(), { ...scenario, mode: 'panel', map: false,
+      list: { id: 'listitems', title: '주변 물품', nearby: {}, rows: [] } }, 'player', 'ko', handlers);
+    const again = await draw(field);
+    assert.equal(again.value, '못');
+    press(input, 'Enter');
+    assert.deepEqual(sent, []);
+    find(modal, 'nearby-clear').handlers.click();
+    assert.equal(again.value, '');
+    assert.equal(document.activeElement, again);
+    press(again, 'Enter');
+    press(again, 'Enter');
+    assert.deepEqual(sent.splice(0), [['못', '']]);
+  }
+  renderListModal(modal, el(), scenario, 'player', 'ko', handlers);
+  for (const props of [{ id: 'inventory' }, { nearby: undefined }]) {
+    const other = await draw('/', props);
+    assert(!find(modal, 'nearby-clear'));
+    assert.equal(press(other, 'u', { ctrlKey: true }), 0);
+    assert.equal(other.value, '못');
+  }
+});
+
+/// Keep a Korean V search on its real input through a HUD redraw. Neither
+/// command letters nor the Enter ending composition may act on a list row.
+test('a V filter keeps IME text separate from travel, look, aim and safemode', async t => {
+  const el = documentFor(t);
+  const modal = el();
+  const sent = [];
+  const list = {
+    id: 'listitems', title: '주변 물품', nearby: {}, rows: [{ id: 179, selected: true, enabled: true }],
+    edit: { editor: 'listitems/filter', text: '', label: '검색', limit: 64 },
+    actions: [...'Txfar'].map(key => ({ key, label: key, pick: { cmd: 'choose', panel: 'listitems', row: 179, action: key } })),
+  };
+  const draw = () => renderListModal(modal, el(), { ...scenario, mode: 'panel', map: false, editing: true, list },
+    'player', 'ko', { keymap: 'bn', onCommand: cmd => sent.push(cmd), onEditSubmit: (old, text) => sent.push([old, text]),
+      onBack: () => sent.push('back') });
+  draw();
+  await Promise.resolve();
+  const field = find(modal, 'edit-input');
+  assert.equal(document.activeElement, field);
+  assert.equal(find(modal, 'scenario-controls').children.length, 0);
+  field.handlers.compositionstart();
+  field.value = 'TxfarR 한글';
+  draw();
+  assert.equal(find(modal, 'edit-input'), field);
+  const key = (key, more) => field.handlers.keydown({ key, preventDefault() {}, stopPropagation() {}, ...more });
+  for (const char of 'TxfarR') key(char);
+  key('Enter', { isComposing: true, keyCode: 229 });
+  field.handlers.compositionend();
+  key('Enter', { repeat: true });
+  assert.deepEqual(sent, []);
+  key('Enter');
+  assert.deepEqual(sent, [['', 'TxfarR 한글']]);
+});
+
 test('help is separate from keybindings, preserves Korean input on updates and filters a single physical key', t => {
   const modal = documentFor(t)();
   const props = { snapshot: scenario, role: 'player', keybindings: true };
@@ -389,6 +673,115 @@ test('help is separate from keybindings, preserves Korean input on updates and f
   assert(modal.hidden && !modal.children.length);
 });
 
+/// A Korean IME reports Process even for shortcut keys. Start from the
+/// rendered action button and verify that only the active editor consumes it.
+test('binding and confirming physical keys works under IME without intercepting the filter', t => {
+  const modal = documentFor(t)();
+  const changes = [];
+  renderHelpModal(modal, true, 'ko', 'bn', {
+    snapshot: scenario, role: 'player', keybindings: true,
+    onBindings: (keys, id) => changes.push([keys, id]),
+  });
+  const filter = find(modal, 'help-filter');
+  const examine = find(modal, 'help-grid').children.find(row => row.attributes['data-binding'] === 'examine');
+  const key = (code, fields = {}) => captureBindingKey(modal, { key: 'Process', code, isComposing: true, ...fields });
+  assert(!key('KeyE', { target: filter }));
+  assert(!key('Enter', { key: 'Enter', target: filter }));
+  assert(!filter.disabled);
+  for (const [code, fields, shortcut] of [
+    ['KeyZ', {}, 'z'], ['KeyZ', { shiftKey: true }, 'Z'], ['KeyV', { shiftKey: true, key: 'ㅍ' }, 'V'],
+    ['KeyP', { shiftKey: true }, 'P'], ['KeyP', { ctrlKey: true }, 'Ctrl+P'],
+  ]) {
+    examine.handlers.click();
+    assert(key(code, fields));
+    assert.match(find(modal, 'binding-hint').textContent, /두 키를 바꿀까요/);
+    assert(key('KeyY', { repeat: true }));
+    assert(key('KeyY', { ctrlKey: true }));
+    assert(key('KeyN', { isComposing: false }));
+    assert(!filter.disabled);
+    assert.deepEqual(changes, []);
+    examine.handlers.click();
+    assert(key(code, fields));
+    assert(key('KeyY', { shiftKey: true }));
+    assert.deepEqual(changes.splice(0), [[rebindGameplay({}, 'examine', shortcut).bindings, 'examine']]);
+    assert(!filter.disabled);
+  }
+  examine.handlers.click();
+  assert(key('KeyH'));
+  assert.match(find(modal, 'binding-hint').textContent, /사용할 수 없습니다/);
+  assert(key('Escape'));
+  assert(!filter.disabled);
+  assert.deepEqual(changes, []);
+});
+
+/// Map bindings are local to gameplay. Open quick help in each context
+/// after swapping zoom with examine and nearby, then compare it to ?.
+test('F1 shows the current zoom, examine and nearby keys in both languages', t => {
+  const modal = documentFor(t)();
+  const changed = rebindGameplay(rebindGameplay({}, 'zoom_in', 'e').bindings, 'zoom_out', 'V').bindings;
+  for (const lang of ['en', 'ko']) {
+    const zoom = lang === 'ko' ? '확대 / 축소' : 'Zoom in / out';
+    const show = (snapshot, overrides, keybindings = false) => {
+      renderHelpModal(modal, true, lang, 'bn', { snapshot, bindings: overrides, keybindings, projection: 'isometric' });
+      return new Map(bindings(modal));
+    };
+    assert.equal(show(scenario).get('z / Z'), zoom);
+    const map = show(scenario, changed);
+    assert.equal(map.get('e / V'), zoom);
+    assert.equal(map.get('z'), lang === 'ko' ? '주변 조사' : 'Examine nearby terrain');
+    assert(!map.has('z / Z'));
+    for (const context of [
+      { mode: 'panel', list: { id: 'look' } },
+      { mode: 'aim' },
+      { mode: 'overmap', map: false },
+      { mode: 'panel', list: { id: 'examine' } },
+    ]) {
+      const snapshot = { ...scenario, ...context };
+      const quick = show(snapshot, changed);
+      assert.deepEqual(quick, show(snapshot, changed, true));
+      assert(!quick.has('e / V') && !quick.has('S'));
+      if (snapshot.mode === 'overmap') {
+        assert.equal(quick.get('z / Z'), lang === 'ko' ? '지도 확대 / 축소' : 'Zoom map in / out');
+      } else {
+        assert.equal(quick.get('k / 8 / ↑'), lang === 'ko' ? '북동쪽' : 'Northeast');
+        if (snapshot.list?.id === 'examine') {
+          assert(!quick.has('z / Z') && !quick.has('e') && !quick.has('V'));
+          assert.equal(quick.get('Enter / 5 / .'), lang === 'ko' ? '현재 칸' : 'Current tile');
+        } else assert.equal(quick.get('z / Z'), zoom);
+        if (snapshot.list?.id === 'look') {
+          assert.equal(quick.get('e'), lang === 'ko' ? '칸 상세 정보' : 'Extended description');
+          assert.equal(quick.get('V'), lang === 'ko' ? '주변 물품과 생물, 차량' : 'List items, creatures and vehicles');
+        }
+      }
+    }
+  }
+});
+
+/// F3 covers the map. Loading requires an occupied slot and Enter only
+/// confirms an existing request, so neither should be offered unconditionally.
+test('save slot help follows selection and confirmation over a live or finished game', t => {
+  const modal = documentFor(t)();
+  for (const lang of ['en', 'ko']) {
+    const show = (selected, pending, dead = false) => {
+      const status = { slots: { selected, pending, used: [false, true, false, false] } };
+      const snapshot = { ...scenario, status, hud: { finished: dead, health: { value: dead ? 0 : 50 } } };
+      renderHelpModal(modal, true, lang, 'bn', { snapshot });
+      const keys = new Map(bindings(modal));
+      assert(!keys.has('e') && !keys.has('z / Z'));
+      assert(keys.has('↑ / ↓') && keys.has('1 – 4') && keys.has('Esc'));
+      return keys;
+    };
+    const empty = show(0, null);
+    assert(empty.has('P / p') && !empty.has('L / l') && !empty.has('Enter'));
+    const write = show(1, 'write');
+    assert(write.has('P / p') && write.has('L / l'));
+    assert.equal(write.get('Enter'), lang === 'ko' ? '덮어쓰기 확인' : 'Confirm overwrite');
+    const read = show(1, 'read', true);
+    assert(read.has('L / l') && !read.has('P / p'));
+    assert.equal(read.get('Enter'), lang === 'ko' ? '불러오기 확인' : 'Confirm load');
+  }
+});
+
 test('the active screen controls the table, legends and command sent by a click', t => {
   const el = documentFor(t);
   const modal = el();
@@ -402,6 +795,15 @@ test('the active screen controls the table, legends and command sent by a click'
   assert(!map.has('i') && !map.has('S'));
   const atlas = show({ mode: 'overmap', map_notes: {} });
   assert.equal(atlas.get('/'), 'Search known terrain and notes');
+  assert(!atlas.has('W'));
+  const travel = { path: [[3, 4, 0]], serial: 9, confirm: false };
+  const route = { mode: 'overmap', map_notes: { center: [3, 4, 0], travel } };
+  assert.equal(show(route).get('W'), 'Preview route · Press again to confirm travel');
+  assert(!show({ ...route, map_notes: { ...route.map_notes, search: { count: 1 } } }).has('W'));
+  const question = show({ ...route, map_notes: { ...route.map_notes, travel: { ...travel, confirm: true } } });
+  assert.equal(question.get('Y'), 'Yes');
+  assert.equal(question.get('N / Esc'), 'No');
+  assert(!question.has('W') && !question.has('/') && !question.has('z / Z'));
   const results = show({ mode: 'overmap', map_notes: { search: { count: 3 } } });
   assert.equal(results.get('Shift+Tab'), 'Previous result');
   assert.equal(results.get('Tab'), 'Next result');
