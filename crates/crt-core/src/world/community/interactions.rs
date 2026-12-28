@@ -150,7 +150,12 @@ impl World<'_> {
 
     pub(crate) fn npc_topic(&self, id: u32) -> Result<&str> {
         self.check_npc_range(id, true)?;
-        let n = self.npc(id).expect("nearby");
+        self.speaker_topic(id)
+    }
+
+    /// The caller has checked the range for its own kind of conversation.
+    pub(super) fn speaker_topic(&self, id: u32) -> Result<&str> {
+        let n = self.npc(id).context("unknown NPC")?;
         let topic = &self.community.as_ref().expect("enabled").data.templates()[&n.template].chat;
         if n.template == "refugee_beggar2"
             && n.completed.contains(super::roof_permission::JOB)

@@ -11,7 +11,7 @@ use crate::{
     messages::Message,
     view::{
         marks::Tone,
-        panels::{ListPanel, PanelRow, Passage},
+        panels::{DialogueLine, ListPanel, PanelRow, Passage},
         Language,
     },
 };
@@ -69,6 +69,10 @@ pub(crate) fn reply_text(language: Language, reply: &TalkReply) -> String {
 pub(crate) fn lock_reason(world: &World, language: Language, lock: &TalkLock) -> String {
     let tr = |ko: String, en: String| if language.korean() { ko } else { en };
     match lock {
+        TalkLock::OutOfReach => tr(
+            "가까이 다가가야 합니다.".into(),
+            "You need to move closer.".into(),
+        ),
         TalkLock::Unsupported(name) => tr(
             format!("CRT에 아직 없는 기능: {name}"),
             format!("Not in CRT yet: {name}"),
@@ -135,7 +139,7 @@ pub(crate) fn reply_row(world: &World, language: Language, reply: &TalkReply, id
     row
 }
 
-pub(crate) fn content(game: &Session, _: &PanelMenu, language: Language) -> ListPanel {
+pub(crate) fn content(game: &Session, menu: &PanelMenu, language: Language) -> ListPanel {
     let tr = |ko, en| language.text(ko, en);
     let world = &game.mission.world;
     let talk = world
@@ -156,6 +160,14 @@ pub(crate) fn content(game: &Session, _: &PanelMenu, language: Language) -> List
     let paragraphs = translated_line.split('\n').filter(|p| !p.trim().is_empty());
     list.passage = Some(Passage {
         paragraphs: paragraphs.map(str::to_owned).collect(),
+        history: menu
+            .exchanges
+            .iter()
+            .map(|turn| DialogueLine {
+                speech: language.dialogue_text(&turn.line),
+                reply: reply_text(language, &turn.reply),
+            })
+            .collect(),
         read: game.panel().map_or(0, |menu| menu.read),
         words: [tr("대사", "Line").into(), tr("쪽", "Page").into()],
         ..Passage::default()
@@ -167,6 +179,12 @@ pub(crate) fn content(game: &Session, _: &PanelMenu, language: Language) -> List
         .zip(ids)
         .map(|(reply, row_id)| reply_row(world, language, reply, row_id))
         .collect();
+    if game.mission.scenario_world() {
+        // Assign before filtering. A filtered response keeps its letter.
+        for (row, key) in list.rows.iter_mut().zip('a'..='z') {
+            row.shortcut = Some(key);
+        }
+    }
     list.action('.', tr("말하기", "Say it"));
     list.whole_action('x', tr("대화 끝내기", "End the talk"));
     list

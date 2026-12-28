@@ -2343,11 +2343,16 @@ impl Snapshot {
             map: map_mode(game),
             editing: game.editing(),
             item_action: game.item_action(),
-            trade_edit: game.community.trade_query().map(|text| panels::EditView {
-                label: language.text("거래 물품 검색", "Filter trade items").into(),
-                text: text.into(),
-                limit: crate::controls::CommunityMenu::TRADE_FILTER_LIMIT,
-            }),
+            trade_edit: game
+                .community
+                .trade_editor(&game.mission.world)
+                .map(|(editor, text)| panels::EditView {
+                    editor,
+                    label: language.text("거래 물품 검색", "Filter trade items").into(),
+                    text: text.into(),
+                    limit: crate::controls::CommunityMenu::TRADE_FILTER_LIMIT,
+                    char_limit: None,
+                }),
             scrollable,
             scene,
             spectator_scene,

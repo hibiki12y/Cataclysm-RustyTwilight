@@ -5,8 +5,11 @@ use crt_core::{Direction, Point};
 use crate::{
     client::{self, keys, Button, Command, Desk, Reply},
     controls::{direction_for_key, step_key, Mode, Session},
-    view::scene::MapWindow,
+    view::{scene::MapWindow, screen::map_mode},
 };
+
+#[cfg(test)]
+mod tests;
 
 /// Both room servers receive positions in the displayed window. Resolve
 /// them once, before the shared client interprets the action or records it.
@@ -18,6 +21,55 @@ pub(super) fn apply<'a>(command: Command, game: &mut Session<'a>, desk: Desk<'_,
 pub(super) fn local_command(command: Command, game: &Session, in_slots: bool) -> Command {
     let Some(window) = MapWindow::for_mission(&game.mission) else {
         return command;
+    };
+    let world = &game.mission.world;
+    let command = if let Command::MapClick {
+        origin,
+        at: [x, y],
+        action,
+        mode,
+        button,
+        travel,
+    } = command
+    {
+        let floor =
+            i32::from(world.elevation()) + i32::from(game.look_cursor().map_or(0, |c| c.dz));
+        let at = Point { x, y };
+        if in_slots
+            || game.question.is_some()
+            || !game.lessons.is_empty()
+            || !map_mode(game)
+            || mode != game.mode
+            || action != game.action_number()
+            || origin != [window.origin[0], window.origin[1], floor]
+            || !window.contains(at, &game.mission)
+        {
+            // Unresolved web clicks are ignored before modal handling.
+            return command;
+        }
+        if travel
+            && button == Button::Primary
+            && mode == Mode::Move
+            && world.boarded_vehicle().is_none()
+        {
+            if game.mission.phase.finished()
+                || world.arrest_question().is_some()
+                || world.animal_work().is_some()
+                || world.pet_stash_activity().is_some()
+            {
+                return command;
+            }
+            // BN previews even a one-square route. A click on the player's
+            // own square cancels it without waiting a turn or picking up items.
+            return if window.local(at, &game.mission) == Some(world.player()) {
+                Command::Stop {}
+            } else {
+                Command::WindowClick { at }
+            };
+        }
+        Command::Click { x, y, button }
+    } else {
+        command
     };
     if !in_slots && !game.start_menu_visible() && game.question.is_none() {
         if let Some(look) = look_command(&command, game, window) {
@@ -31,7 +83,6 @@ pub(super) fn local_command(command: Command, game: &Session, in_slots: bool) ->
     if let Some(Point { x, y }) = window.local(at, &game.mission) {
         return Command::Click { x, y, button };
     }
-    let world = &game.mission.world;
     if button == Button::Primary
         && !in_slots
         && game.question.is_none()
@@ -50,9 +101,9 @@ pub(super) fn local_command(command: Command, game: &Session, in_slots: bool) ->
             return Command::Key { key: step_key(dir) };
         }
     }
-    if button == Button::Primary
-        && !in_slots
+    if !in_slots
         && !game.start_menu_visible()
+        && game.question.is_none()
         && game.mode == Mode::Move
         && !game.mission.phase.finished()
         && game.stair_push.is_none()
@@ -68,9 +119,12 @@ pub(super) fn local_command(command: Command, game: &Session, in_slots: bool) ->
             .into_iter()
             .find(|&dir| here.neighbor(dir) == Some(at))
         {
-            return Command::Key { key: step_key(dir) };
+            return match button {
+                Button::Primary => Command::Key { key: step_key(dir) },
+                Button::Secondary => Command::WindowAdjacent { direction: dir },
+            };
         }
-        if window.contains(at, &game.mission) {
+        if button == Button::Primary && window.contains(at, &game.mission) {
             return Command::WindowClick { at };
         }
     }

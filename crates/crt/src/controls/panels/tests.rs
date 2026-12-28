@@ -718,9 +718,11 @@ fn wide_signs_fit_in_every_row_of_a_list() {
         list.action('b', "동작");
         for edit in [false, true] {
             list.edit = edit.then(|| EditView {
+                editor: "wide".into(),
                 label: long.clone(),
                 text: long.clone(),
                 limit: 2048,
+                char_limit: None,
             });
             for (cols, height) in [(56, 17), (80, 20)] {
                 for row in rows(&list, cols, height) {

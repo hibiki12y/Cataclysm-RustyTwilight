@@ -10,7 +10,9 @@ use crate::controls::{
 use crate::mission::CampaignRules;
 use crate::view::community::topics::{self, Outcome};
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::community::{MissionDefinition, MissionTopic, NpcAction, QuestStatus, TalkMenu};
+use crt_core::community::{
+    MissionDefinition, MissionTopic, NpcAction, NpcReport, QuestStatus, TalkMenu,
+};
 use crt_core::gates;
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +25,14 @@ pub(crate) const TALK: PanelDef = PanelDef {
     content: topics::content,
     choose,
 };
+
+/// A line and the accepted answer in this open window. Keep the source
+/// text so changing the language also translates earlier exchanges.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Exchange {
+    pub line: String,
+    pub reply: crt_core::community::TalkReply,
+}
 
 /// The rules and the situation that allow a talk of the topics of BN.
 fn may_talk(game: &Mission) -> bool {
@@ -45,6 +55,16 @@ fn available(game: &Session) -> bool {
         && (world.talking_to().is_some() || topics::partners(world).next().is_some())
 }
 
+/// Respond using the reach checks of the current conversation. Starting a
+/// distant conversation is a chat action and never uses the adjacent opener.
+fn respond(world: &mut crt_core::World, id: u32, action: NpcAction) -> Result<NpcReport> {
+    if world.can_chat_at_distance(id) {
+        world.chat_at_distance(id, action)
+    } else {
+        world.interact_npc(id, action)
+    }
+}
+
 fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     let &Deed::Act(key) = deed else {
         bail!("no such action");
@@ -53,7 +73,7 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         ensure!(key == 'x', "no such action");
         let world = &mut game.mission.world;
         let id = world.talking_to().context("nobody is talking")?;
-        world.interact_npc(id, NpcAction::Leave)?;
+        respond(world, id, NpcAction::Leave)?;
         return Ok(Step::Then(After::Map));
     }
     if let Ok(id) = u32::try_from(row) {
@@ -79,10 +99,7 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     let name = world.npc(id).map_or(String::new(), |npc| npc.name.clone());
     let topic = view.topic.clone();
 
-    let report = game
-        .mission
-        .world
-        .interact_npc(id, NpcAction::Reply(index))?;
+    let report = respond(&mut game.mission.world, id, NpcAction::Reply(index))?;
     let step = report.talk.clone().unwrap_or_default();
     let world = &game.mission.world;
     let hostile = world.npc(id).is_some_and(|npc| npc.hostile);
@@ -125,6 +142,22 @@ fn after(game: &Session, id: u32, open: bool) -> Step {
 }
 
 impl Session<'_> {
+    pub(in crate::controls) fn pending_exchange(&self, row: u64) -> Option<Exchange> {
+        if row == 0 || !self.mission.scenario_world() {
+            return None;
+        }
+        let world = &self.mission.world;
+        let id = world.talking_to()?;
+        let view = world.conversation(id)?;
+        let index = topics::reply_ids(id, &view)
+            .into_iter()
+            .position(|r| r == row)?;
+        Some(Exchange {
+            line: view.line,
+            reply: view.replies.into_iter().nth(index)?,
+        })
+    }
+
     /// Whether the open list has pages and a text to read on. It is asked for
     /// every key, so it does not build the list.
     pub(crate) fn paged_list(&self) -> bool {

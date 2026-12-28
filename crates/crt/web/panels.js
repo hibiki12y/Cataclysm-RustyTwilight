@@ -30,6 +30,7 @@ import {
   isTuiKeybindLine,
   LOCALES,
   lookCursorFocus,
+  MAX_EDIT_BYTES,
   MAX_EDIT_CHARS,
   normalizeLocale,
   plainLine,
@@ -52,6 +53,8 @@ export const MAX_LOG_DOM_ROWS = 200;
 
 const SIDEBAR_STYLE_IDS = Object.freeze(['labels', 'compact', 'classic', 'narrow']);
 const BN_LIMB_ORDER = Object.freeze(['head', 'torso', 'arm_l', 'arm_r', 'leg_l', 'leg_r']);
+// Same control, line break and direction characters as view::screen::unprintable.
+const UNPRINTABLE = /[\p{Cc}\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/u;
 
 /**
  * @param {string} lang
@@ -1336,18 +1339,24 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
   cursorBanner.textContent = '';
   listModal.hidden = false;
 
-  const editKey = list.edit ? `${list.id}:${list.edit.label}` : '';
-  const prevInput = listModal.dataset.editKey === editKey ? listModal.querySelector('input.edit-input') : null;
+  const editKey = list.edit ? list.edit.editor ?? `${list.id}:${list.edit.label}` : '';
+  const prevInput = listModal.dataset.editKey === editKey
+    ? matchingEditor(listModal.querySelector('input.edit-input'), list.edit) : null;
   const keepValue = canMutate && prevInput && document.activeElement === prevInput ? prevInput.value : null;
   // Replacing a live input here would commit the unfinished Korean syllable.
-  if (list.transfer && keepValue !== null && prevInput.dataset.composing &&
-      !snapshot.question && !snapshot.lesson) return;
+  if (canMutate && composingDraft(prevInput, snapshot)) return;
 
   listModal.textContent = '';
   listModal.dataset.editKey = editKey;
   listModal.dataset.panel = list.id;
   const nearby = list.id === 'listitems' && list.nearby;
   listModal.dataset.nearby = nearby ? 'true' : 'false';
+
+  if (list.id === 'talk' && list.passage && !list.edit && !snapshot.editing &&
+      handlers.keymap === 'bn' && snapshot.overmap_mini?.kind === 'scenario') {
+    renderDialogue(listModal, list, canMutate, lang, handlers);
+    return;
+  }
 
   if (list.id === 'transfer' && list.transfer) {
     renderTransfer(listModal, snapshot, canMutate, lang, handlers);
@@ -1399,9 +1408,23 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
     return;
   }
 
-  if (list.id === 'examine' && !list.edit && list.rows?.length && !list.filter &&
-      handlers.keymap === 'bn' && snapshot.overmap_mini?.kind === 'scenario') {
-    renderExamineChoices(listModal, list, canMutate, lang, handlers);
+  const speech = list.id === 'chat' && list.edit?.char_limit != null;
+  const promptRow = speech && list.rows?.find(row => row.selected);
+  if (['examine', 'chat'].includes(list.id) && handlers.keymap === 'bn' &&
+      snapshot.overmap_mini?.kind === 'scenario' && (speech || !list.edit && list.rows?.length && !list.filter)) {
+    const box = el('div', 'examine-dialog');
+    const heading = el('div', 'modal-header');
+    heading.appendChild(el('span', 'modal-title', promptRow?.cells?.[0] ?? list.title));
+    heading.appendChild(cancelBannerButton(lang, canMutate, handlers.onBack));
+    box.appendChild(heading);
+    listModal.appendChild(box);
+    if (promptRow?.shortcut === 'O') {
+      box.appendChild(el('div', 'passage-box', tr(lang,
+        '독백은 소리를 내지 않습니다. 문장 앞에 좋음, 나쁨, 혼합, 경고, 정보, 중립 중 하나와 쌍점을 붙이면 말투를 지정합니다.',
+        'A monologue makes no sound. To set the tone, start with good, bad, mixed, warning, info or neutral followed by a colon.')));
+    }
+    if (speech) appendListEditor(box, snapshot, canMutate, lang, handlers, keepValue);
+    else renderExamineChoices(box, list, canMutate, handlers);
     return;
   }
 
@@ -1503,6 +1526,72 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
   }
 }
 
+// A local redraw can reuse the server snapshot while a submission is in
+// flight. A fresh snapshot, including a refusal, opens the editor again.
+const submittedEdits = new WeakMap();
+const editorSources = new WeakMap();
+
+// A language change can relabel a field. A different stack, side of a
+// trade or pickup square can have the same label as the previous field.
+function matchingEditor(input, edit) {
+  const source = input && editorSources.get(input);
+  return source && edit && source.editor === edit.editor && source.previous === (edit.text ?? edit.filter)
+    ? input : null;
+}
+
+function composingDraft(input, snapshot) {
+  return input?.dataset?.composing && input === document.activeElement && !snapshot.question && !snapshot.lesson;
+}
+
+function bindEditor(input, apply, snapshot, edit, handlers, counter) {
+  const construction = edit === snapshot.construction;
+  const charLimit = edit.char_limit ?? (construction ? 100 : null);
+  const byteLimit = edit.limit ?? (construction ? 400 : 64);
+  const previous = edit.text ?? edit.filter;
+  editorSources.set(input, { editor: edit.editor, previous });
+  const validate = () => {
+    const bytes = utf8ByteLength(input.value);
+    const chars = charLimit == null ? null : Array.from(input.value).length;
+    if (counter) counter.textContent = charLimit == null ? bytes + '/' + byteLimit : chars + '/' + charLimit;
+    const invalid = bytes > Math.min(byteLimit, MAX_EDIT_BYTES) || UNPRINTABLE.test(input.value) ||
+      (charLimit != null && chars > charLimit);
+    input.setAttribute('aria-invalid', String(invalid));
+    apply.disabled = Boolean(input.disabled || invalid || input.dataset?.composing || submittedEdits.get(snapshot) === edit);
+  };
+  const submit = () => {
+    validate();
+    if (apply.disabled) return;
+    submittedEdits.set(snapshot, edit);
+    // Disabling a focused button would send the next Enter to the map.
+    if (document.activeElement === apply) input.focus();
+    apply.disabled = true;
+    if (handlers.onEditSubmit(previous, input.value) === false) {
+      submittedEdits.delete(snapshot);
+      validate();
+    }
+  };
+  input.addEventListener('compositionstart', () => {
+    input.dataset.composing = '1';
+    apply.disabled = true;
+  });
+  input.addEventListener('compositionend', () => {
+    delete input.dataset.composing;
+    validate();
+  });
+  input.addEventListener('input', validate);
+  input.addEventListener('keydown', ev => {
+    if (input.disabled || input.dataset?.composing || ev.isComposing || ev.keyCode === 229 ||
+        !['Escape', 'Enter'].includes(ev.key)) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (ev.repeat) return;
+    if (ev.key === 'Escape') handlers.onBack();
+    else submit();
+  });
+  apply.addEventListener('click', submit);
+  validate();
+}
+
 function appendListEditor(listModal, snapshot, canMutate, lang, handlers, keepValue) {
   const { list } = snapshot;
   if (list.edit) {
@@ -1523,42 +1612,11 @@ function appendListEditor(listModal, snapshot, canMutate, lang, handlers, keepVa
     input.setAttribute('aria-label', list.edit.label);
     const prompt = list.transfer?.prompt;
     if (prompt === 'amount') input.inputMode = 'numeric';
-    if (prompt) {
-      input.placeholder = { all: 'Y', destination: '5', destination_amount: '2 5', destination_all: 'Y 5' }[prompt] ?? '';
-      input.addEventListener('compositionstart', () => { input.dataset.composing = '1'; });
-      input.addEventListener('compositionend', () => { delete input.dataset.composing; });
-    }
+    if (prompt) input.placeholder = { all: 'Y', destination: '5', destination_amount: '2 5', destination_all: 'Y 5' }[prompt] ?? '';
     const counter = el('span', 'edit-count mono');
     const submitBtn = el('button', 'control-btn btn-accent', tr(lang, '확인', 'OK'));
     submitBtn.type = 'button';
-    const validate = () => {
-      const size = utf8ByteLength(input.value);
-      counter.textContent = `${size}/${list.edit.limit}`;
-      // A truncated destination or quantity could move a different amount.
-      const invalid = Boolean(list.transfer) && size > list.edit.limit;
-      input.setAttribute('aria-invalid', String(invalid));
-      submitBtn.disabled = !canMutate || invalid;
-    };
-    validate();
-    const submitEdit = () => {
-      if (submitBtn.disabled || input.dataset?.composing) return;
-      if (list.transfer) submitBtn.disabled = true;
-      handlers.onEditSubmit(list.edit.text, input.value);
-    };
-    input.addEventListener('input', validate);
-    input.addEventListener('keydown', (ev) => {
-      if (!canMutate || ev.isComposing || ev.keyCode === 229) return;
-      if (ev.key === 'Escape') {
-        ev.preventDefault();
-        ev.stopPropagation();
-        if (!ev.repeat) handlers.onBack();
-      } else if (ev.key === 'Enter') {
-        ev.preventDefault();
-        ev.stopPropagation();
-        if (!ev.repeat) submitEdit();
-      }
-    });
-    submitBtn.addEventListener('click', submitEdit);
+    bindEditor(input, submitBtn, snapshot, list.edit, handlers, counter);
     form.appendChild(input);
     form.appendChild(counter);
     form.appendChild(submitBtn);
@@ -1724,14 +1782,120 @@ function renderTransfer(modal, snapshot, canMutate, lang, handlers) {
   }
 }
 
+// Reply letters can have gaps after filtering. A pointer targets the row's
+// stable id, never its position or the action bound to its letter.
+function dialogueChoices(list) {
+  const valid = (pick, id, action) => pick?.cmd === 'choose' && pick.panel === 'talk' &&
+    pick.row === id && pick.action === action;
+  const control = (key, id) => list.actions?.find(item => item.key === key && valid(item.pick, id, key));
+  const rows = list.rows ?? [];
+  const replies = windowedSlice(rows, rows.findIndex(row => row.selected)).map(row => {
+    // Beyond a–z the first tap moves the cursor, as in the server's list.
+    const key = /^[a-z]$/.test(row.shortcut) ? row.shortcut : '';
+    const action = row.enabled && !row.danger && (key || row.selected) ? '.' : ' ';
+    const pick = Number.isSafeInteger(row.id) && row.id > 0 && valid(row.command, row.id, action)
+      ? row.command : null;
+    return { row, pick, key };
+  });
+  const current = replies.find(entry => entry.row.selected);
+  const confirm = current?.pick && current.row.enabled && current.row.danger && control('y', current.row.id);
+  return { replies, current, confirm, leave: control('x', 0) };
+}
+
+// BN keeps the conversation and the possible replies in separate panes.
+// Scrolling the dialogue must never displace the selected response.
+function renderDialogue(modal, list, canMutate, lang, handlers) {
+  const t = (ko, en) => tr(lang, ko, en);
+  const { replies, current, confirm, leave } = dialogueChoices(list);
+  const button = (cls, pick) => {
+    const btn = el('button', cls);
+    btn.type = 'button';
+    btn.disabled = !canMutate || !pick;
+    if (!btn.disabled) {
+      btn.addEventListener('keydown', ev => {
+        // A focused confirmation button must not turn Enter into a physical Y.
+        if ((ev.repeat || pick.action === 'y') && ['Enter', ' '].includes(ev.key)) ev.preventDefault();
+      });
+      btn.addEventListener('click', () => {
+        if (btn.disabled) return;
+        btn.disabled = true;
+        handlers.onCommand(pick);
+      });
+    }
+    return btn;
+  };
+  const dialogue = el('div', 'dialogue');
+  const header = el('div', 'modal-header');
+  const title = el('h2', 'dialogue-title', t('대화: ', 'Dialogue: '));
+  title.appendChild(el('span', 'bn-fg-lgreen', list.title));
+  header.appendChild(title);
+  if (leave && canMutate) {
+    const exit = button('control-btn dialogue-exit', leave.pick);
+    exit.textContent = '[Esc] ' + leave.label;
+    header.appendChild(exit);
+  }
+  dialogue.appendChild(header);
+
+  const body = el('div', 'dialogue-body');
+  const history = el('section', 'dialogue-history');
+  history.setAttribute('aria-label', t('대화 내역', 'Dialogue history'));
+  history.tabIndex = 0;
+  const previous = list.passage.history ?? [];
+  if (previous.length) {
+    const you = t('나', 'You');
+    history.appendChild(el('div', 'dialogue-past', previous.map(turn =>
+      list.title + ': ' + turn.speech + '\n' + you + ': ' + turn.reply).join('\n\n')));
+  }
+  const speech = el('div', 'dialogue-speech', list.passage.paragraphs.join('\n\n'));
+  history.appendChild(speech);
+  body.appendChild(history);
+
+  const answers = el('section', 'dialogue-answers');
+  const heading = el('h3', 'dialogue-title', t('답변:', 'Your response:'));
+  if (list.filter) heading.appendChild(el('span', 'bn-fg-yellow', ' / ' + list.filter));
+  answers.appendChild(heading);
+  const options = el('div', 'dialogue-options');
+  let selected;
+  for (const { row, key, pick } of replies) {
+    const btn = button('list-row' + (row.selected ? ' selected' : '') +
+      (!row.enabled ? ' locked' : row.danger ? ' danger' : ''), pick);
+    btn.dataset.rowId = String(row.id);
+    if (row.selected) {
+      btn.setAttribute('aria-current', 'true');
+      selected = btn;
+    }
+    btn.appendChild(el('span', 'dialogue-key', key || (row.selected ? '»' : '')));
+    const text = el('span', 'dialogue-reply', row.cells.join('  '));
+    if (row.detail) text.appendChild(el('span', 'dialogue-detail', row.detail));
+    btn.appendChild(text);
+    options.appendChild(btn);
+  }
+  if (!replies.length) options.appendChild(el('div', 'muted list-empty', list.empty ?? t('답변 없음', 'No responses')));
+  answers.appendChild(options);
+  body.appendChild(answers);
+  dialogue.appendChild(body);
+
+  if (canMutate) {
+    const footer = el('div', 'dialogue-controls');
+    footer.appendChild(el('span', '', t('↑ ↓ 선택 · PgUp/PgDn 쪽 이동 · / 검색', '↑ ↓ Select · PgUp/PgDn Page · / Filter')));
+    if (confirm) {
+      const warning = button('control-btn btn-danger dialogue-confirm', confirm.pick);
+      warning.textContent = '[Y] ' + confirm.label;
+      footer.appendChild(warning);
+    } else if (current?.pick?.action === '.') {
+      footer.appendChild(el('span', 'bn-fg-white', t('Enter 답변', 'Enter Reply')));
+    }
+    dialogue.appendChild(footer);
+  }
+  modal.appendChild(dialogue);
+  // Start at the first line of a long current speech or a multi-line reply.
+  if (previous.length) history.scrollTop = speech.offsetTop;
+  selected?.scrollIntoView?.({ block: selected.offsetHeight > options.clientHeight ? 'start' : 'nearest' });
+}
+
 // The direction and the selected object are distinct prompts. Keep the map
 // visible behind BN's short object menu and use the server's exact choices.
-function renderExamineChoices(modal, list, canMutate, lang, handlers) {
-  const box = el('div', 'examine-dialog');
-  const heading = el('div', 'modal-header');
-  heading.appendChild(el('span', 'modal-title', list.title));
-  heading.appendChild(cancelBannerButton(lang, canMutate, handlers.onBack));
-  box.appendChild(heading);
+function renderExamineChoices(box, list, canMutate, handlers) {
   for (const text of list.passage?.paragraphs ?? []) box.appendChild(el('div', 'passage-box', text));
   const rows = el('div', 'list-scroll-wrap');
   for (const row of windowedSlice(list.rows, list.rows.findIndex(r => r.selected), MAX_MODAL_DOM_ROWS)) {
@@ -1756,7 +1920,6 @@ function renderExamineChoices(modal, list, canMutate, lang, handlers) {
   box.appendChild(rows);
   const detail = list.rows.find(row => row.selected)?.detail;
   if (detail) box.appendChild(el('div', 'list-detail', detail));
-  modal.appendChild(box);
   rows.querySelector('.selected')?.scrollIntoView?.({ block: 'nearest' });
 }
 
@@ -2627,7 +2790,8 @@ function renderRecipeSheet(modal, snapshot, role, lang, handlers) {
     });
     return button;
   };
-  const oldInput = modal.querySelector('.recipe-search');
+  const oldInput = matchingEditor(modal.querySelector('.recipe-search'), sheet);
+  if (canMutate && snapshot.editing && composingDraft(oldInput, snapshot)) return;
   const retainDraft = oldInput && document.activeElement === oldInput;
   modal.hidden = false;
   modal.textContent = '';
@@ -2679,28 +2843,7 @@ function renderRecipeSheet(modal, snapshot, role, lang, handlers) {
     const counter = el('span', 'edit-count mono');
     const apply = el('button', 'control-btn btn-accent', title('적용', 'Apply'));
     apply.type = 'button';
-    const validate = () => {
-      const size = utf8ByteLength(input.value);
-      counter.textContent = size + '/64';
-      apply.disabled = !canMutate || size > 64;
-      input.setAttribute('aria-invalid', String(size > 64));
-    };
-    const submit = () => {
-      if (apply.disabled) return;
-      apply.disabled = true;
-      handlers.onEditSubmit(sheet.filter, input.value);
-    };
-    input.addEventListener('input', validate);
-    input.addEventListener('keydown', event => {
-      if (event.isComposing || !['Enter', 'Escape'].includes(event.key)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (event.repeat || !canMutate) return;
-      if (event.key === 'Escape') handlers.onBack();
-      else submit();
-    });
-    apply.addEventListener('click', submit);
-    validate();
+    bindEditor(input, apply, snapshot, sheet, handlers, counter);
     row.appendChild(el('span', 'edit-label', title('검색', 'Filter')));
     row.appendChild(input);
     row.appendChild(counter);
@@ -2810,7 +2953,8 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
   const pickupKey = key => ({ cmd: 'action', id: 'pickup/key/' + key });
   const detail = snapshot.item_action === 'inventory_item';
   const editing = snapshot.editing;
-  const oldInput = modal.querySelector('.inventory-search');
+  const oldInput = matchingEditor(modal.querySelector('.inventory-search'), sheet);
+  if (editing && composingDraft(oldInput, snapshot)) return;
   const keepDraft = oldInput && oldInput === document.activeElement;
   const t = (ko, en) => tr(lang, ko, en);
   const actions = snapshot.actions ?? [];
@@ -2897,27 +3041,7 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
     labelControl(input, t('물품 검색', 'Filter items'));
     const apply = el('button', 'inventory-tool', t('적용', 'Apply'));
     apply.type = 'button';
-    const validate = () => {
-      apply.disabled = utf8ByteLength(input.value) > 64 ||
-        /[\p{Cc}\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/u.test(input.value);
-      input.setAttribute('aria-invalid', String(apply.disabled));
-    };
-    const submit = () => {
-      if (apply.disabled) return;
-      apply.disabled = true;
-      handlers.onEditSubmit(sheet.filter, input.value);
-    };
-    input.addEventListener('input', validate);
-    input.addEventListener('keydown', event => {
-      if (event.isComposing || !['Escape', 'Enter'].includes(event.key)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (event.repeat) return;
-      if (event.key === 'Escape') handlers.onBack();
-      else submit();
-    });
-    apply.addEventListener('click', submit);
-    validate();
+    bindEditor(input, apply, snapshot, sheet, handlers);
     bar.appendChild(el('span', 'bn-fg-yellow', t('검색', 'Filter')));
     bar.appendChild(input);
     bar.appendChild(apply);
@@ -3075,7 +3199,8 @@ function renderConstructionSheet(modal, snapshot, role, lang, handlers) {
   const info = sheet.details;
   const canMutate = canSendCommand(role);
   const choosing = !snapshot.editing && !sheet.placing;
-  const oldInput = modal.querySelector('.construction-search');
+  const oldInput = matchingEditor(modal.querySelector('.construction-search'), sheet);
+  if (canMutate && snapshot.editing && composingDraft(oldInput, snapshot)) return;
   const editingHere = oldInput && document.activeElement === oldInput;
   const title = (ko, en) => tr(lang, ko, en);
   const pick = (className, label, command, enabled = true) => {
@@ -3118,28 +3243,21 @@ function renderConstructionSheet(modal, snapshot, role, lang, handlers) {
     const row = el('div', 'edit-form');
     const input = el('input', 'edit-input construction-search');
     input.type = 'text';
-    input.maxLength = 100;
+    // HTML maxlength counts UTF-16 units. Validate the 100 Unicode scalars
+    // separately so an astral character uses just one place in this filter.
+    input.maxLength = MAX_EDIT_CHARS;
     input.spellcheck = false;
     input.autocomplete = 'off';
     input.value = editingHere ? oldInput.value : sheet.filter;
     input.disabled = !canMutate;
     labelControl(input, title('건설 검색', 'Filter constructions'));
-    const submit = () => {
-      if (canMutate) handlers.onEditSubmit(sheet.filter, input.value);
-    };
-    input.addEventListener('keydown', event => {
-      if (event.isComposing || !['Escape', 'Enter'].includes(event.key)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (event.key === 'Escape') handlers.onBack();
-      else submit();
-    });
+    const counter = el('span', 'edit-count mono');
     const apply = el('button', 'control-btn btn-accent', title('적용', 'Apply'));
     apply.type = 'button';
-    apply.disabled = !canMutate;
-    apply.addEventListener('click', submit);
+    bindEditor(input, apply, snapshot, sheet, handlers, counter);
     row.appendChild(el('span', 'edit-label', title('검색', 'Filter')));
     row.appendChild(input);
+    row.appendChild(counter);
     row.appendChild(apply);
     modal.appendChild(row);
     modal.appendChild(el('div', 'construction-hint bn-fg-gray', title(
@@ -3220,7 +3338,8 @@ function renderConstructionSheet(modal, snapshot, role, lang, handlers) {
 
 // Use a real input for IME and paste. Only an explicit submit syncs its
 // final value with the open server editor. Escape keeps the old search.
-function tradeFilter(edit, keepValue, lang, handlers) {
+function tradeFilter(snapshot, keepValue, lang, handlers) {
+  const edit = snapshot.trade_edit;
   const row = el('div', 'edit-form');
   const input = el('input', 'edit-input trade-search');
   input.type = 'text';
@@ -3232,26 +3351,7 @@ function tradeFilter(edit, keepValue, lang, handlers) {
   const counter = el('span', 'edit-count mono');
   const apply = el('button', 'control-btn btn-accent', tr(lang, '검색', 'Filter'));
   apply.type = 'button';
-  const validate = () => {
-    const bytes = utf8ByteLength(input.value);
-    counter.textContent = `${bytes}/${edit.limit}`;
-    apply.disabled = bytes > edit.limit;
-    input.setAttribute('aria-invalid', String(apply.disabled));
-  };
-  const submit = () => {
-    if (!apply.disabled) handlers.onEditSubmit(edit.text, input.value);
-  };
-  input.addEventListener('input', validate);
-  input.addEventListener('keydown', ev => {
-    if (ev.isComposing || !['Escape', 'Enter'].includes(ev.key)) return;
-    ev.preventDefault();
-    ev.stopPropagation();
-    if (ev.repeat) return;
-    if (ev.key === 'Escape') handlers.onBack();
-    else submit();
-  });
-  apply.addEventListener('click', submit);
-  validate();
+  bindEditor(input, apply, snapshot, edit, handlers, counter);
   row.appendChild(input);
   row.appendChild(counter);
   row.appendChild(apply);
@@ -3309,7 +3409,8 @@ export function renderScreenModal(screenModal, snapshot, role, lang, handlers) {
   if (!chart) mapNotes.delete(screenModal);
   const tradeEdit = canMutate && snapshot.mode === 'community' && snapshot.editing &&
     !snapshot.question && !snapshot.lesson && snapshot.trade_edit;
-  const oldSearch = tradeEdit && screenModal.querySelector('.trade-search');
+  const oldSearch = tradeEdit && matchingEditor(screenModal.querySelector('.trade-search'), tradeEdit);
+  if (composingDraft(oldSearch, snapshot)) return;
   const typed = oldSearch && oldSearch === document.activeElement ? oldSearch.value : null;
   screenModal.hidden = false;
   screenModal.textContent = '';
@@ -3319,7 +3420,7 @@ export function renderScreenModal(screenModal, snapshot, role, lang, handlers) {
   titleEl.appendChild(renderSpans(prepared.titleSpans, approxActive));
   header.appendChild(titleEl);
   screenModal.appendChild(header);
-  if (tradeEdit) screenModal.appendChild(tradeFilter(tradeEdit, typed, lang, handlers));
+  if (tradeEdit) screenModal.appendChild(tradeFilter(snapshot, typed, lang, handlers));
 
   const bodyWrap = el('div', isOvermap ? 'overmap-split' : 'screen-body-wrap');
   if (chart) bodyWrap.className += ' scenario-chart';
@@ -3567,7 +3668,7 @@ function scenarioGuide(lang, snapshot, bindings) {
       [keys('look') + ' / x', tr(lang, '둘러보기', 'Look around')],
       [keys('examine'), tr(lang, '주변 조사', 'Examine nearby terrain')],
       [keys('map'), tr(lang, '지역 지도', 'Map')],
-      [keys('chat'), tr(lang, '주변 생존자와 대화', 'Talk to a nearby survivor')],
+      [keys('chat'), tr(lang, '대화, 외치기, 동료 지시', 'Chat, yell or give orders')],
       [keys('missions'), tr(lang, '임무', 'Missions')],
     ]],
     [tr(lang, '물품과 생존', 'Items and survival'), [
@@ -3692,7 +3793,7 @@ function contextKey(key, snapshot, projection) {
   }
   if (snapshot.mode === 'aim') {
     if (['0', 'a', 'c', 'p', 'o'].includes(key)) return key;
-    return { '[': 'Shift+Tab', ']': 'Tab', '.': 'f / Enter', '+': '. / 5', m: 's / F', ':': 'r', '-': 'U' }[key] ?? '';
+    return { '[': 'Shift+Tab', ']': 'Tab', '.': 'f / Enter', '+': '. / 5', m: 's / F' }[key] ?? '';
   }
   if (key === '\b') return 'Backspace';
   if (key === '\n') return 'Enter';
@@ -3781,6 +3882,21 @@ function pickupBindings(lang, sheet) {
 }
 
 function screenBindings(lang, snapshot, projection) {
+  if (snapshot.list?.id === 'talk' && snapshot.list.passage && !snapshot.list.edit && !snapshot.editing) {
+    const { replies, current, confirm, leave } = dialogueChoices(snapshot.list);
+    const rows = [
+      ['↑ / ↓', tr(lang, '답변 선택', 'Select a response')],
+      ['PgUp / PgDn', tr(lang, '이전 / 다음 쪽', 'Previous / next page')],
+      ['/', tr(lang, '답변 검색', 'Filter responses')],
+    ];
+    if (current?.pick?.action === '.') rows.push(['Enter', tr(lang, '선택한 답변 말하기', 'Say the selected response')]);
+    if (confirm) rows.push(['Y', confirm.label]);
+    if (leave) rows.push(['Esc', leave.label]);
+    for (const { row, key, pick } of replies) {
+      if (pick && key) rows.push([key, row.cells.join('  ') + (row.detail ? ' · ' + row.detail : '')]);
+    }
+    return rows;
+  }
   if (snapshot.list?.id === 'transfer' && snapshot.list.passage) {
     return [['PgUp / PgDn', tr(lang, '설명 스크롤', 'Scroll description')],
       ['Enter / Esc', tr(lang, '고급 소지품으로', 'Back to advanced inventory')]];
@@ -3875,7 +3991,7 @@ function screenBindings(lang, snapshot, projection) {
     for (const row of snapshot.list.rows ?? []) {
       if (row.enabled && row.cells?.length >= 2) rows.set(row.cells[0], row.cells[1]);
     }
-  } else if (snapshot.list?.id === 'examine') {
+  } else if (['examine', 'chat'].includes(snapshot.list?.id)) {
     for (const row of snapshot.list.rows ?? []) {
       if (row.enabled && row.shortcut && row.cells?.[0]) rows.set(row.shortcut, row.cells[0]);
     }
@@ -4291,7 +4407,7 @@ const ACTION_GROUPS = [
     ['LEVEL_UP', '위층으로', 'Ascend stairs'],
     ['open', '문 열기', 'Open door'],
     ['close', '문 닫기', 'Close door'],
-    ['chat', '대화', 'Chat with NPC'],
+    ['chat', '대화 또는 외치기', 'Chat or yell'],
     ['pickup', '한 칸에서 줍기', 'Pick up from one tile'],
     ['pickup_all', '주변 모든 칸에서 줍기', 'Pick up from nearby tiles'],
     ['grab', '붙잡기', 'Grab'],
@@ -4387,6 +4503,11 @@ function boundAction(snapshot, lang, [id, ko, en], bindings) {
 /** The active level of the menu, shared by pointer and keyboard navigation. */
 export function buildActionMenuItems(snapshot, lang, category = '', keymap = 'bn', bindings) {
   const actions = Array.isArray(snapshot?.actions) ? snapshot.actions : [];
+  // The shared snapshot also carries CRT's reload and unload commands.
+  // Only offer actions with a binding in the active BN TARGET context.
+  if (keymap === 'bn' && snapshot?.mode === 'aim' && snapshot.overmap_mini?.kind === 'scenario') {
+    return actions.filter(item => contextKey(item.key, snapshot));
+  }
   // Keep prompts (including theft, blocked stairs and driving) contextual.
   if (keymap !== 'bn' || !snapshot?.map || snapshot.mode !== 'move' || !bnAction('action_menu', snapshot)
     || !actions.length || actions.some(row => row.pick?.cmd === 'key')) return actions;

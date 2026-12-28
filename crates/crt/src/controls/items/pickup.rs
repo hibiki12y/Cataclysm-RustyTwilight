@@ -184,6 +184,22 @@ fn local_source(world: &World, target: Option<Point>) -> Option<Source> {
 }
 
 impl PickupMenu {
+    /// Searching all nearby stacks, the cargo and the ground at the
+    /// same square are distinct edits. An edge has no local target.
+    pub(super) fn filter_source(&self, target: Option<Point>) -> Option<String> {
+        let source = match self.source {
+            Source::Nearby => return Some("all".into()),
+            Source::Cargo => "cargo",
+            Source::Ground => "ground",
+            Source::ChooseCargo | Source::ChooseGround => return None,
+        };
+        match (target, self.edge) {
+            (Some(at), None) => Some(format!("{source}:{},{}", at.x, at.y)),
+            (None, Some(dir)) => Some(format!("{source}:edge:{}", crate::controls::step_key(dir))),
+            _ => None,
+        }
+    }
+
     pub(crate) fn choose_cargo(&self) -> Option<bool> {
         match self.source {
             Source::ChooseCargo => Some(true),

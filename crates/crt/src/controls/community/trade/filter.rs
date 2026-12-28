@@ -37,6 +37,17 @@ impl CommunityMenu {
         self.trade_filters.pending.as_deref()
     }
 
+    /// Each trading partner has separate buying and selling lists. Use
+    /// the resident's persistent id, not their index among the neighbors.
+    pub(crate) fn trade_editor(&self, world: &World) -> Option<(String, &str)> {
+        let text = self.trade_query()?;
+        if !self.drafting(world) {
+            return None;
+        }
+        let id = self.selected(world)?.id;
+        Some((format!("trade:{id}:{}", self.input.key()), text))
+    }
+
     pub(in crate::controls::community) fn valid_trade_filters(&self, game: &Mission) -> bool {
         let filters = &self.trade_filters;
         let valid = |s: &str| s.len() <= Self::TRADE_FILTER_LIMIT && !s.chars().any(unprintable);
@@ -63,6 +74,24 @@ impl CommunityMenu {
             "invalid trade filter"
         );
         input.push_str(text);
+        Ok(())
+    }
+
+    pub(crate) fn replace_trade_query(
+        &mut self,
+        world: &World,
+        editor: &str,
+        previous: &str,
+        text: &str,
+    ) -> Result<()> {
+        ensure!(
+            self.trade_editor(world)
+                .is_some_and(|(id, draft)| id == editor && draft == previous)
+                && text.len() <= Self::TRADE_FILTER_LIMIT
+                && !text.contains(unprintable),
+            "invalid trade filter"
+        );
+        self.trade_filters.pending = Some(text.into());
         Ok(())
     }
 

@@ -232,6 +232,60 @@ const NAMES: &[Names] = &[
     ("visuals", &[("환각", "Hallucinating")]),
     ("weed_high", &[("대마 도취", "High")]),
     ("zapped", &[("감전", "Zapped")]),
+    ("dazed_emote", &[("멍함 (감정 표현)", "Dazed (emote)")]),
+    ("high_emote", &[("도취 (감정 표현)", "High (emote)")]),
+    ("drunk_emote", &[("취함 (감정 표현)", "Drunk (emote)")]),
+    (
+        "evil_emote",
+        &[("사악한 기운 (감정 표현)", "Evil Aura (emote)")],
+    ),
+    (
+        "heart_emote",
+        &[("사랑에 빠짐 (감정 표현)", "In Love (emote)")],
+    ),
+    (
+        "nausea_emote",
+        &[("메스꺼움 (감정 표현)", "Nausea (emote)")],
+    ),
+    (
+        "shrieking_emote",
+        &[("비명 (감정 표현)", "Shrieking (emote)")],
+    ),
+    ("winded_emote", &[("숨참 (감정 표현)", "Winded (emote)")]),
+    ("tired_emote", &[("피곤함 (감정 표현)", "Tired (emote)")]),
+    ("bleed_emote", &[("출혈 (감정 표현)", "Bleeding (emote)")]),
+    (
+        "downed_emote",
+        &[("누워 있음 (감정 표현)", "Laying Down (emote)")],
+    ),
+    ("poison_emote", &[("중독 (감정 표현)", "Poison (emote)")]),
+    (
+        "bouldering_emote",
+        &[("바위 오르기 (감정 표현)", "Bouldering (emote)")],
+    ),
+    ("hot_emote", &[("더움 (감정 표현)", "Hot (emote)")]),
+    ("cold_emote", &[("추움 (감정 표현)", "Cold (emote)")]),
+    (
+        "glowing_emote",
+        &[("빛나는 기운 (감정 표현)", "Glowing Aura (emote)")],
+    ),
+    (
+        "blue_aura_emote",
+        &[("푸른 기운 (감정 표현)", "Blue Aura (emote)")],
+    ),
+    ("glare_emote", &[("아름다움 (감정 표현)", "Beauty (emote)")]),
+    (
+        "teargas_emote",
+        &[("최루가스 (감정 표현)", "Teargas (emote)")],
+    ),
+    (
+        "playing_instrument_emote",
+        &[("악기 연주 (감정 표현)", "Musical (emote)")],
+    ),
+    (
+        "visuals_emote",
+        &[("안절부절못함 (감정 표현)", "Tweaking (emote)")],
+    ),
 ];
 
 /// The name of an effect at this level. Checks loaded translation files first,
@@ -249,6 +303,17 @@ pub(super) fn name(language: Language, id: &str, level: u16) -> &str {
         }
     }
     language.text(ko, en)
+}
+
+impl Language {
+    /// The chat menu omits the suffix shown on the active status effect.
+    pub(crate) fn emote_name(self, id: &str) -> &str {
+        let label = name(self, id, 1);
+        label
+            .strip_suffix(" (emote)")
+            .or_else(|| label.strip_suffix(" (감정 표현)"))
+            .unwrap_or(label)
+    }
 }
 
 /// The name of one of BN's body parts.

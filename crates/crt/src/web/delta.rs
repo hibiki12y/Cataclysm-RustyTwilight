@@ -27,6 +27,9 @@ use crate::{
     },
 };
 
+#[cfg(test)]
+mod chat;
+
 /// Upper bound on a connection's append-only id table before resetting with a
 /// full snapshot so `u16` indices can never overflow in marathon sessions.
 const MAX_STABLE_IDS: usize = 4096;
@@ -502,7 +505,18 @@ impl<'a> WireSnapshot<'a> {
             recipes,
             heard,
         } = snapshot;
-        let private_look = redact_seed && spectator_scene.is_some();
+        // Both the list editor and the text screen echo a pending speech.
+        // Only the two speech fields have a character limit in the chat
+        // menu. Browsing and filtering its rows remain public.
+        let private_speech = redact_seed
+            && list.as_ref().is_some_and(|panel| {
+                panel.id == "chat"
+                    && panel
+                        .edit
+                        .as_ref()
+                        .is_some_and(|edit| edit.char_limit.is_some())
+            });
+        let private_panel = private_speech || redact_seed && spectator_scene.is_some();
         let (screen, overmap_mini) = match public_chart {
             Some(chart) if redact_seed => (chart.screen.as_ref().unwrap_or(screen), &chart.mini),
             _ => (screen, overmap_mini),
@@ -536,21 +550,21 @@ impl<'a> WireSnapshot<'a> {
         };
         Self {
             language: *language,
-            mode: if private_look { Mode::Move } else { *mode },
+            mode: if private_panel { Mode::Move } else { *mode },
             action: *action,
             question,
             lesson,
             status,
-            map: private_look || *map,
-            editing: *editing,
+            map: private_panel || *map,
+            editing: !private_speech && *editing,
             item_action: *item_action,
             trade_edit: if redact_seed {
                 None
             } else {
                 trade_edit.as_ref()
             },
-            scrollable: !private_look && *scrollable,
-            screen: if private_look {
+            scrollable: !private_panel && *scrollable,
+            screen: if private_panel {
                 WireScreen::Redacted(Box::new(Screen {
                     cols: screen.cols,
                     rows: screen.rows,
@@ -564,11 +578,11 @@ impl<'a> WireSnapshot<'a> {
             },
             scene,
             hud: wire_hud,
-            actions: if private_look { &[] } else { actions },
+            actions: if private_panel { &[] } else { actions },
             suggested_actions: (!redact_seed && !suggested_actions.is_empty())
                 .then_some(suggested_actions),
-            navigation: if private_look { &[] } else { navigation },
-            list: if private_look { &None } else { list },
+            navigation: if private_panel { &[] } else { navigation },
+            list: if private_panel { &None } else { list },
             flames,
             healing,
             blast_toll,

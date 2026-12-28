@@ -25,7 +25,7 @@ use crt_core::{
     Direction, Freshness, World,
 };
 use dialogue::Reading;
-pub(crate) use dialogue::TALK;
+pub(crate) use dialogue::{Exchange, TALK};
 use serde::{Deserialize, Serialize};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
@@ -864,7 +864,7 @@ impl Session<'_> {
 
     /// Enter directly at the chosen speaker. Opening unrelated conversations
     /// on the way to this one would run Lua hooks on the wrong residents.
-    fn begin_community_at(&mut self, index: usize) -> Result<()> {
+    pub(super) fn begin_community_at(&mut self, index: usize) -> Result<()> {
         ensure!(
             self.mission.campaign.is_some()
                 && self.mission.world.community_enabled()

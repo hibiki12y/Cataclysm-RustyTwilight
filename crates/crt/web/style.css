@@ -1112,8 +1112,15 @@ body {
 .viewport-modal[data-panel="wait"] .list-cell-first { flex: 0 0 2ch; }
 .viewport-modal[data-panel="wait"] .list-row:not(.selected) .list-cell-first { color: var(--bn-yellow); }
 .viewport-modal[data-panel="wait"] .list-cell-rest { flex: 1; white-space: normal; font-size: inherit; }
+.examine-dialog .edit-form,
 .viewport-modal[data-panel="wait"] .edit-form { flex-wrap: wrap; }
+.examine-dialog .edit-label,
 .viewport-modal[data-panel="wait"] .edit-label { flex-basis: 100%; white-space: normal; }
+.examine-dialog .edit-input[aria-invalid="true"] { border-color: var(--bn-lred); }
+.examine-dialog .edit-input[aria-invalid="true"] + .edit-count { color: var(--bn-lred); }
+@media (pointer: coarse) {
+  .examine-dialog .edit-input { min-height: 44px; font-size: 16px; }
+}
 
 /* Text edit row */
 .edit-form {
@@ -3290,4 +3297,92 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   .transfer-locations > div { width: auto; }
   .transfer-action { padding: 2px; }
   .transfer-tip { display: none; }
+}
+
+/* BN dialogue uses three fifths of the window for the conversation. */
+.dialogue {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  container: dialogue / inline-size;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.dialogue-title {
+  margin: 0;
+  min-width: 0;
+  font: inherit;
+  font-weight: 700;
+  color: var(--bn-white);
+  overflow-wrap: anywhere;
+}
+.dialogue-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.dialogue-history, .dialogue-options {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.dialogue-history {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 1em;
+  padding: 8px 12px 8px 0;
+  color: var(--bn-white);
+}
+.dialogue-history > div, .dialogue-reply {
+  flex: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dialogue-history > :first-child { margin-top: auto; }
+.dialogue-past, .dialogue-controls { color: var(--bn-gray); }
+.dialogue-answers {
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--bn-gray);
+  padding: 6px 0 0 8px;
+}
+.dialogue-answers .dialogue-title { padding: 0 5px 6px; }
+.dialogue-options .list-row {
+  display: grid;
+  grid-template-columns: 1.5ch minmax(0, 1fr);
+  align-items: baseline;
+  padding: 5px;
+  font: inherit;
+}
+.dialogue-key { color: var(--bn-lgreen); }
+.dialogue-options .selected .dialogue-key { color: var(--bn-blue); }
+.dialogue-detail { display: block; margin-top: 2px; }
+.dialogue-options .locked:not(.selected) .dialogue-detail { color: var(--bn-yellow); }
+.dialogue-options .danger.selected .dialogue-detail { color: var(--bn-red); background: var(--bn-black); }
+.dialogue-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-top: 1px solid var(--bn-gray);
+  padding-top: 5px;
+  font-size: 11.5px;
+}
+.dialogue-controls > :last-child { flex-shrink: 0; }
+.dialogue :focus-visible { outline: 1px solid var(--bn-lcyan); outline-offset: -1px; }
+@container dialogue (max-width: 680px) {
+  .dialogue-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 2fr) minmax(0, 3fr);
+  }
+  .dialogue-history { padding: 4px 0; }
+  .dialogue-answers { border-left: 0; border-top: 1px solid var(--bn-gray); padding: 3px 0; }
+  .dialogue-answers .dialogue-title { padding-bottom: 2px; }
+}
+@media (pointer: coarse), (max-width: 680px) {
+  .dialogue .control-btn, .dialogue-options .list-row { min-height: 38px; }
 }

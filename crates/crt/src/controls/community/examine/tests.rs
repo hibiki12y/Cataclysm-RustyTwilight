@@ -129,6 +129,99 @@ fn shelter_menu_and_wounds_are_free_and_survive_resume() {
     assert!(copy.commands().is_empty());
 }
 
+/// BN skips orders a neutral resident cannot take. Walk both ends of the
+/// menu, then use Down and Enter from Talk to open the wound report.
+#[test]
+fn shelter_examine_arrows_skip_disabled_choices_and_wrap() {
+    let mut game = shelter();
+    let id = resident(&game);
+    let before = game.mission.world.elapsed_moves();
+    examine(&mut game, id);
+    let mut table = Table::new(&game);
+    let list = current(&game, Language::En).unwrap();
+    assert!(list.rows[0].selected);
+    assert!(!list.rows[1].enabled && !list.rows[2].enabled);
+    let last = list.rows.iter().rfind(|r| r.enabled).unwrap().id;
+    assert_ne!(last, row(id, TALK));
+    table.press(Input::Up, &mut game);
+    assert_eq!(game.panel.row, Some(last));
+    table.press(Input::Down, &mut game);
+    assert_eq!(game.panel.row, Some(row(id, TALK)));
+    table.press(Input::Down, &mut game);
+    assert_eq!(game.panel.row, Some(row(id, HEALTH)));
+    table.press(Input::Char('r'), &mut game);
+    table.press(Input::Down, &mut game);
+    assert_eq!(game.panel.row, Some(row(id, ATTACK)));
+    table.press(Input::Char('r'), &mut game);
+    table.press(Input::Up, &mut game);
+    assert_eq!(game.panel.row, Some(row(id, HEALTH)));
+    table.press(Input::Up, &mut game);
+    assert_eq!(game.panel.row, Some(row(id, TALK)));
+    table.press(Input::Down, &mut game);
+    table.press(Input::Enter, &mut game);
+    let wounds = current(&game, Language::En).unwrap();
+    assert!(wounds.title.starts_with("Limbs of: "));
+    table.press(Input::Up, &mut game);
+    assert_eq!(game.panel.row, Some(wounds.rows[0].id));
+    table.press(Input::Esc, &mut game);
+    assert_eq!(game.mode, Mode::Move);
+    assert!(game.commands().is_empty());
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+}
+
+/// A filtered menu may begin on a disabled row. Resume it after a tap
+/// and check that either arrow reaches only the visible, enabled choice.
+#[test]
+fn shelter_examine_arrows_stay_inside_the_saved_filter() {
+    let mut game = shelter();
+    let id = resident(&game);
+    let before = game.mission.world.elapsed_moves();
+    examine(&mut game, id);
+    let mut table = Table::new(&game);
+    table.press(Input::Char('/'), &mut game);
+    table.type_keys("w", &mut game);
+    table.press(Input::Enter, &mut game);
+    let list = current(&game, Language::En).unwrap();
+    let swap = list.rows.iter().find(|r| r.id == row(id, SWAP)).unwrap();
+    assert!(!swap.enabled);
+    assert!(list.rows.iter().all(|r| r.id != row(id, TALK)));
+    assert_eq!(
+        list.rows
+            .iter()
+            .filter(|r| r.enabled)
+            .map(|r| r.id)
+            .collect::<Vec<_>>(),
+        [row(id, HEALTH)]
+    );
+    table.done(swap.command.clone(), &mut game);
+    assert_eq!(game.panel.row, Some(swap.id));
+    for first in [Input::Up, Input::Down] {
+        let mut copy = reload(&game);
+        for key in [first, Input::Up, Input::Down] {
+            table.press(key, &mut copy);
+            assert_eq!(copy.panel.row, Some(row(id, HEALTH)));
+        }
+        table.press(Input::Enter, &mut copy);
+        assert!(current(&copy, Language::En)
+            .unwrap()
+            .title
+            .starts_with("Limbs of: "));
+        assert!(copy.commands().is_empty());
+        assert_eq!(copy.mission.world.elapsed_moves(), before);
+    }
+    // Narrow "w" to "wap". With only Swap visible there is no valid move.
+    table.press(Input::Char('/'), &mut game);
+    table.type_keys("ap", &mut game);
+    table.press(Input::Enter, &mut game);
+    assert_eq!(shortcuts(&game), "s");
+    for key in [Input::Up, Input::Down] {
+        table.press(key, &mut game);
+        assert_eq!(game.panel.row, Some(swap.id));
+    }
+    assert!(game.commands().is_empty());
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+}
+
 /// The chosen resident may be the second person in speaking range. Opening
 /// the menu must leave both alone until t starts the requested conversation.
 #[test]
@@ -162,6 +255,8 @@ fn aggression_checks_the_target_and_records_only_a_confirmed_attack() {
     assert!(game.pick(EXAMINE.id, row(id, ATTACK | YES), '.').is_err());
     game.key('a').unwrap();
     assert_eq!(shortcuts(&game), "yn");
+    assert_eq!(game.panel.row, Some(row(id, ATTACK | NO)));
+    Table::new(&game).press(Input::Down, &mut game);
     assert_eq!(game.panel.row, Some(row(id, ATTACK | NO)));
     assert_eq!(
         current(&game, Language::En).unwrap().title,

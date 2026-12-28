@@ -25,7 +25,7 @@ test('curtain removal requires a visible enabled t with the exact case', () => {
   assert.deepEqual(input(filtered, 'p'), choose(0, 'p'));
   for (const key of ['t', 'T', 'P']) assert.equal(input(filtered, key), null, key);
   assert.equal(input(menu([], ['t']), 't'), null);
-  assert.deepEqual(input(menu([row('t', 29, false)], ['t']), 't'), choose(29, ' '));
+  assert.deepEqual(input(menu([{ ...row('t', 29, false), detail: 'Unavailable' }], ['t']), 't'), choose(29, ' '));
   assert.deepEqual(input({ ...filtered, editing: true }, 'T'), press({ char: 'T' }));
   const legacy = menu(undefined, ['p', 't']);
   assert.equal(input(legacy, 'T'), null);
@@ -35,7 +35,7 @@ test('curtain removal requires a visible enabled t with the exact case', () => {
 /// NPC actions keep distinct letter cases. Only a two-answer yes/no
 /// prompt accepts uppercase aliases, and unrelated navigation still works.
 test('examine shortcuts preserve NPC choices, confirmation aliases and navigation', () => {
-  const npc = menu([row('s', 10), row('S', 12), row('w', 15), row('i', 20, false)]);
+  const npc = menu([row('s', 10), row('S', 12), row('w', 15), { ...row('i', 20, false), detail: 'Unavailable' }]);
   assert.deepEqual(input(npc, 's'), choose(10, '.'));
   assert.deepEqual(input(npc, 'S'), choose(12, '.'));
   assert.deepEqual(input(npc, 'w'), choose(15, '.'));
@@ -51,4 +51,15 @@ test('examine shortcuts preserve NPC choices, confirmation aliases and navigatio
     assert.deepEqual(input(confirm, key), press(name));
   }
   assert.deepEqual(input({ ...confirm, map: true }, 'y'), press({ char: 'y' }));
+});
+
+/// BN's confirm key is Enter. Neither a literal full stop nor a disabled
+/// peek may select or commit the tear-down command on an open window.
+test('unbound keys in the curtain menu cannot choose the current action', () => {
+  const opened = menu([row('p', 11, false), { ...row('t', 29), selected: true }], ['.', 't']);
+  assert.deepEqual(input(opened, 'Enter'), press('enter'));
+  for (const key of ['.', 'p', 'P', 'T']) assert.equal(input(opened, key), null, key);
+  assert.equal(input(opened, 'Enter', { repeat: true }), null);
+  assert.deepEqual(input({ ...opened, editing: true }, '.'), press({ char: '.' }));
+  assert.deepEqual(input({ ...opened, map: true }, '.'), press({ char: '.' }));
 });

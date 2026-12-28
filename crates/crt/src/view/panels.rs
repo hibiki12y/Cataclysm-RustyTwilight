@@ -66,6 +66,8 @@ pub(crate) struct ListTabs {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub(crate) struct Passage {
     pub paragraphs: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub history: Vec<DialogueLine>,
     /// How often the player read on.
     pub read: u16,
     /// What "line of the text" and "page" are called: 대사 and 쪽.
@@ -77,6 +79,12 @@ pub(crate) struct Passage {
     pub height: usize,
     /// The largest useful value of `read`.
     pub last: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub(crate) struct DialogueLine {
+    pub speech: String,
+    pub reply: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -105,10 +113,14 @@ pub(crate) struct PanelRow {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct EditView {
+    pub editor: String,
     pub label: String,
     pub text: String,
-    /// Bytes.
+    /// Maximum encoded UTF-8 length.
     pub limit: usize,
+    /// Maximum Unicode scalar count, when the editor limits characters too.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub char_limit: Option<usize>,
 }
 
 impl ListPanel {
@@ -480,10 +492,12 @@ fn finalize_list(
     tidy(list);
     for row in &mut list.rows {
         row.selected = Some(row.id) == selected;
-        // A wait answer or an examine shortcut is a direct choice. A
+        // A wait answer, examine, chat or dialogue shortcut is a direct choice. A
         // touch must address the displayed row just like its accelerator.
         let confirm = list.transfer.is_none()
-            && (row.selected || id == "wait" || id == "examine" && row.shortcut.is_some())
+            && (row.selected
+                || id == "wait"
+                || matches!(id, "examine" | "chat" | "talk") && row.shortcut.is_some())
             && row.enabled
             && confirms
             && !row.danger;
@@ -524,9 +538,11 @@ fn finalize_list(
         let mut text = edit.text.clone();
         clean(&mut text);
         EditView {
+            editor: edit.editor(menu, game),
             label: language.text(&edit.label[0], &edit.label[1]).to_owned(),
             text,
             limit: edit.limit,
+            char_limit: edit.char_limit(),
         }
     });
 }
@@ -540,8 +556,13 @@ fn tidy(list: &mut ListPanel) {
     for item in &mut list.actions {
         clean(&mut item.label);
     }
-    let passage = list.passage.iter_mut();
-    passage.for_each(|p| p.paragraphs.iter_mut().for_each(clean));
+    if let Some(passage) = &mut list.passage {
+        passage.paragraphs.iter_mut().for_each(clean);
+        for line in &mut passage.history {
+            clean(&mut line.speech);
+            clean(&mut line.reply);
+        }
+    }
 }
 
 /// The screen 56x21 gives a list this many rows.

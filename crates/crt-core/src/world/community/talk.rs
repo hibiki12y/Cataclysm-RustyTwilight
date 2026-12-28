@@ -23,6 +23,7 @@ use std::{
 };
 
 mod conditions;
+mod distant;
 mod effects;
 mod given;
 mod papers;
@@ -57,6 +58,9 @@ pub(super) struct Talk {
     /// The topics of the open conversation. The last one is on screen.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     open: Vec<Open>,
+    /// An exchange started out of reach stays speech-only until it ends.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    distant: bool,
     /// The next conversation starts here instead of at the template's topic.
     #[serde(skip_serializing_if = "Option::is_none")]
     first: Option<String>,
@@ -199,6 +203,7 @@ pub enum TalkLock {
     Distrust,
     NothingToGive,
     MissionUnavailable,
+    OutOfReach,
 }
 
 impl fmt::Display for TalkLock {
@@ -213,6 +218,7 @@ impl fmt::Display for TalkLock {
             Self::Distrust => write!(f, "their faction distrusts you"),
             Self::NothingToGive => write!(f, "they have nothing to give"),
             Self::MissionUnavailable => write!(f, "this mission is not available"),
+            Self::OutOfReach => write!(f, "move closer to do that"),
         }
     }
 }
@@ -309,6 +315,7 @@ impl Case<'_, '_> {
             && talk.first.as_deref().map_or(true, known)
             && talk.quest.map_or(true, |i| i < npc.quests().count())
             && (talk.open.is_empty() || talk.met && npc.alive() && !npc.hostile)
+            && (!talk.distant || !talk.open.is_empty() && talk.before == Before::default())
             && sound_effects(&talk.effects, Who::Resident, topics, w.elapsed_moves)
             && talk.traits.iter().all(|id| topics.teaches(id))
             && self.sound_past(talk)
@@ -985,6 +992,9 @@ impl<'w, 'd> Scene<'w, 'd> {
     }
 
     fn lock(&self, reply: &Reply) -> Option<TalkLock> {
+        if self.npc.distant_chat() {
+            return self.distant_lock(reply);
+        }
         let id = self.npc.id;
         if reply.boasts() {
             let chance = self
@@ -1273,15 +1283,26 @@ impl<'d> World<'d> {
 
     /// The open conversation with a resident, if there is one.
     pub fn conversation(&self, id: u32) -> Option<TalkView> {
-        let open = self.npc(id)?.features.talk.as_ref()?.open.last()?;
+        let talk = self.npc(id)?.features.talk.as_ref()?;
+        let open = talk.open.last()?;
+        if talk.distant && !self.can_chat_at_distance(id) {
+            return None;
+        }
         Some(self.spoken_scene(id)?.view(open))
     }
 
     /// The resident with whom the player is talking and can go on talking.
     pub fn talking_to(&self) -> Option<u32> {
         self.npcs()
+            .find(|n| {
+                self.conversing(n.id)
+                    && if n.distant_chat() {
+                        self.can_chat_at_distance(n.id)
+                    } else {
+                        self.can_talk(n.id).is_ok()
+                    }
+            })
             .map(|n| n.id)
-            .find(|&id| self.conversing(id) && self.can_talk(id).is_ok())
     }
 
     /// The mission that the open conversation is about.
@@ -1324,13 +1345,19 @@ impl<'d> World<'d> {
             self.in_wave(WAVE),
             "conversations need the rules of wave {WAVE}"
         );
+        ensure!(
+            !self.npc(id).is_some_and(Npc::distant_chat),
+            "finish the distant conversation first"
+        );
         let open = |w: &Self| w.conversing(id);
         let busy = match action {
             NpcAction::Open => {
                 if open(self) {
                     return Ok(false);
                 }
-                self.open_talk(id, report)?;
+                let base = self.npc_topic(id)?.to_owned();
+                self.open_topics(id, &base)?;
+                self.run_openers(id, report)?;
                 true
             }
             NpcAction::Leave => {
@@ -1371,7 +1398,7 @@ impl<'d> World<'d> {
             .is_some_and(|talk| !talk.open.is_empty())
     }
 
-    fn open_talk(&mut self, id: u32, report: &mut NpcReport) -> Result<()> {
+    fn open_topics(&mut self, id: u32, base: &str) -> Result<()> {
         // Nobody holds two conversations at once.
         let others: Vec<u32> = self
             .npcs()
@@ -1382,7 +1409,6 @@ impl<'d> World<'d> {
             self.talk_mut(other).open.clear();
             self.trim_talk(other);
         }
-        let base = self.npc_topic(id)?.to_owned();
         let data = self
             .community
             .as_ref()
@@ -1390,7 +1416,7 @@ impl<'d> World<'d> {
             .data
             .clone();
         let scene = self.scene(id).context("no resident to talk to")?;
-        let (mut stack, quest) = scene.openings(&base);
+        let (mut stack, quest) = scene.openings(base);
         // BN `NPCATT_RECOVER_GOODS` talks about the goods first.
         if self.goods_wanted_by() == Some(id) {
             stack.push("TALK_STOLE_ITEM".to_owned());
@@ -1405,7 +1431,6 @@ impl<'d> World<'d> {
         for topic in stack.into_iter().filter(|topic| topic != DONE) {
             self.push_topic(id, topic, None);
         }
-        self.run_openers(id, report)?;
         Ok(())
     }
 
@@ -1639,8 +1664,11 @@ impl<'d> World<'d> {
         let Some(npc) = self.npc(id).filter(|n| n.features.talk.is_some()) else {
             return;
         };
-        let near =
-            npc.alive() && !npc.hostile && npc.zone == self.active_zone() && self.npc_in_reach(npc);
+        let near = if npc.distant_chat() {
+            self.can_chat_at_distance(id)
+        } else {
+            npc.alive() && !npc.hostile && npc.zone == self.active_zone() && self.npc_in_reach(npc)
+        };
         let talk = self.talk_mut(id);
         talk.effects
             .retain(|_, until| until.map_or(true, |until| until > now));
@@ -1654,6 +1682,7 @@ impl<'d> World<'d> {
     fn trim_talk(&mut self, id: u32) {
         let talk = &mut self.npc_mut(id).features.talk;
         if let Some(talk) = talk.as_mut().filter(|talk| talk.open.is_empty()) {
+            talk.distant = false;
             talk.quest = None;
             talk.before = Before::default();
         }

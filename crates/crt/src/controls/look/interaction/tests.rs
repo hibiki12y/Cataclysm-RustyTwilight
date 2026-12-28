@@ -268,6 +268,42 @@ fn examine_curtain_filter_rejects_hidden_shortcuts_and_stale_clicks() {
     assert_eq!(game.mission.world.elapsed_moves() - before, cost);
 }
 
+/// Two downward steps on a closed curtain must wrap back to the free
+/// menu's first choice. Confirming it peeks, without tearing down the window.
+#[test]
+fn shelter_examine_wraps_back_to_peek_before_enter() {
+    let mut game = shelter();
+    let east = game
+        .mission
+        .world
+        .player()
+        .neighbor(Direction::East)
+        .unwrap();
+    let mut table = Table::new(&game);
+    examine(&mut game, '6');
+    for (key, choice) in [
+        (Input::Up, 't'),
+        (Input::Down, 'p'),
+        (Input::Down, 't'),
+        (Input::Down, 'p'),
+    ] {
+        table.press(key, &mut game);
+        let list = current(&game, Language::Ko).unwrap();
+        assert_eq!(
+            list.rows.iter().find(|r| r.selected).unwrap().shortcut,
+            Some(choice)
+        );
+        assert!(game.commands().is_empty());
+    }
+    let mut restored = reload(&game);
+    table.press(Input::Enter, &mut restored);
+    assert_eq!(restored.mission.world.peeked(), Some(east));
+    assert_eq!(
+        restored.mission.world.map().at(east).unwrap().terrain.id,
+        "t_curtains"
+    );
+}
+
 /// Opening the curtain disables peeking, and taking it down leaves the
 /// domestic window and exactly one set of materials at the survivor’s feet.
 #[test]
@@ -282,7 +318,13 @@ fn shelter_window_removal_is_permanent_and_has_no_second_reward() {
     assert_eq!(list.rows.len(), 2);
     assert!(!list.rows[0].enabled);
     assert!(list.rows[1].selected);
+    assert_eq!(list.rows[0].shortcut, Some('p'));
     assert!(!list.actions.iter().any(|a| a.key == Some('p')));
+    let mut table = Table::new(&game);
+    for direction in [Input::Down, Input::Up] {
+        table.press(direction, &mut game);
+        assert!(current(&game, Language::En).unwrap().rows[1].selected);
+    }
     assert!(!game.examine_peek_available());
     assert!(game.pick("examine", 0, 'p').is_err());
     let before = game.mission.world.elapsed_moves();

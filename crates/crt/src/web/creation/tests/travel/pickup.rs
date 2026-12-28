@@ -73,8 +73,10 @@ fn scenario_pickup_keeps_the_original_floor_and_charges_across_a_boundary() {
             .clone()
     };
     let mut selected = None;
-    for input in ["pickup_all", "pickup_manual", "examine_manual"] {
-        desk.done(action(input), &mut game);
+    for input in ["pickup_all", "pickup_manual", "secondary", "examine_manual"] {
+        if input != "secondary" {
+            desk.done(action(input), &mut game);
+        }
         if input != "pickup_all" {
             let snap = Snapshot::for_web(&game, Default::default(), Language::En);
             let at = snap.scene.player.at.neighbor(Direction::West).unwrap();
@@ -82,12 +84,25 @@ fn scenario_pickup_keeps_the_original_floor_and_charges_across_a_boundary() {
                 Command::Click {
                     x: at.x,
                     y: at.y,
-                    button: Button::Primary,
+                    button: if input == "secondary" {
+                        Button::Secondary
+                    } else {
+                        Button::Primary
+                    },
                 },
                 &game,
                 false,
             );
-            assert_eq!(click, Command::Key { key: '4' });
+            if input == "secondary" {
+                assert_eq!(
+                    click,
+                    Command::WindowAdjacent {
+                        direction: Direction::West
+                    }
+                );
+            } else {
+                assert_eq!(click, Command::Key { key: '4' });
+            }
             desk.done(click, &mut game);
         }
         assert_eq!(game.mode, Mode::Nearby, "{input}");

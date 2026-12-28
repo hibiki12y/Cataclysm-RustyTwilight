@@ -60,9 +60,21 @@ export async function checkBnTarget(page, messages) {
   }
   await page.locator('#utility-toggle').click();
   await page.setViewportSize(viewport);
+  // The next target reply is a barrier for the preceding key presses.
+  // Even an ignored game command would produce its own snapshot.
+  const aimed = messages.length;
+  const sight = current().aim;
+  await key('r');
+  await key('U');
   const second = await input('Tab');
+  assert.equal(messages.length, aimed + 1, 'r or U sent a game command while aiming');
+  assert.equal(current().mode, 'aim');
+  assert.equal(current().action, start.action);
+  assert.deepEqual(current().hud.clock, start.hud.clock);
+  assert.equal(current().hud.wielded.ammo, '15/15');
   assert.notDeepEqual(second, first);
   assert.deepEqual(await input('PageUp'), first);
+  assert.deepEqual(current().aim, sight);
   const rect = await canvas.boundingBox();
   await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
   assert.deepEqual(await input('wheel down', () => page.mouse.wheel(0, 100)), second);
@@ -877,11 +889,26 @@ async function checkInventoryKeys(page, messages) {
   await sheet.locator('.inventory-detail .inventory-name').filter({ hasText: second.name }).waitFor();
   assert.equal(state().inventory.selected, 1);
   await press('Enter');
-  await sheet.locator('.inventory-action').first().waitFor();
+  const choices = sheet.locator('.inventory-action');
+  await choices.first().waitFor();
   assert.equal(state().item_action, 'inventory_item');
+  // Replay uses b, : and . for read, reload and confirm. Physical keys
+  // must leave the action list alone. Esc is the only expected reply.
+  const detail = messages.length;
+  const actions = await choices.allTextContents();
+  for (const key of ['b', ':', '.']) {
+    await press(key);
+    assert.deepEqual(await choices.allTextContents(), actions, key);
+    assert.equal(messages.length, detail, key);
+  }
   await press('Escape');
   await sheet.locator('.inventory-tools').waitFor();
+  assert.equal(messages.length, detail + 1, 'a replay shortcut reached the server');
+  assert.equal(state().item_action, 'inventory');
+  assert.equal(state().action, start.action);
+  assert.deepEqual(state().hud.clock, start.hud.clock);
   assert.equal(state().inventory.selected, 1);
+  assert.equal(state().inventory.rows[1].id, second.id);
   await press('Escape');
   await sheet.waitFor({ state: 'hidden' });
   assert.equal(state().mode, 'move');

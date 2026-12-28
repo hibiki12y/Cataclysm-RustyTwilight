@@ -12,13 +12,16 @@ use crate::{
     view::{
         marks::Tone,
         messages::news,
-        screen::{Line, Span},
+        screen::{unprintable, Line, Span},
         Language,
     },
 };
 
-/// Bytes of one language. A notice is one line on the screen.
+/// Bytes of an ordinary message in one language.
 const LIMIT: usize = 512;
+/// BN counts Unicode characters before the game adds quotation marks.
+pub(crate) const SPEECH_LENGTH: usize = 128;
+const YELL_PREFIX: &str = "You yell \"";
 /// Messages that a game keeps, as many as BN does by default.
 pub(crate) const HISTORY: usize = 255;
 /// A message that comes again within three turns only raises the count.
@@ -49,6 +52,13 @@ fn fitted(text: &str) -> String {
     clean
 }
 
+/// Use the same bound for the editor, recorded actions and saved messages.
+pub(crate) fn valid_speech(text: &str) -> bool {
+    text.len() <= 4 * SPEECH_LENGTH
+        && text.chars().count() <= SPEECH_LENGTH
+        && !text.contains(unprintable)
+}
+
 impl Message {
     /// Never put a file path or a raw error into a message.
     pub fn new(tone: Tone, ko: &str, en: &str) -> Self {
@@ -56,6 +66,17 @@ impl Message {
             tone,
             ko: fitted(ko),
             en: fitted(en),
+            zone: None,
+        }
+    }
+
+    /// A full sentence can use all 512 bytes before its localized framing.
+    pub(crate) fn yell(text: &str) -> Self {
+        debug_assert!(valid_speech(text));
+        Self {
+            tone: Tone::Plain,
+            ko: format!("“{text}” 하고 외칩니다."),
+            en: format!("{YELL_PREFIX}{text}\""),
             zone: None,
         }
     }
@@ -74,6 +95,15 @@ impl Message {
     }
 
     pub fn valid(&self) -> bool {
+        // Keep the existing save format. Only an exact rendering of the
+        // same valid sentence in both languages may exceed the normal limit.
+        if self.ko.len() > LIMIT || self.en.len() > LIMIT {
+            return self
+                .en
+                .strip_prefix(YELL_PREFIX)
+                .and_then(|line| line.strip_suffix('"'))
+                .is_some_and(|text| valid_speech(text) && Self::yell(text) == *self);
+        }
         [&self.ko, &self.en]
             .into_iter()
             .all(|text| !text.is_empty() && *text == fitted(text))

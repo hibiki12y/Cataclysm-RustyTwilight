@@ -1,6 +1,7 @@
 //! Everything a front end may ask of a running game. A front end sends a
 //! [`Command`] and shows what [`apply`] left behind. No terminal or SDL types.
 
+mod edit;
 pub(crate) mod keys;
 mod look;
 pub(crate) mod pointer;
@@ -72,6 +73,13 @@ pub(crate) enum Command {
     Text {
         text: String,
     },
+    /// Submit an HTML editor once. Check the displayed field and its old
+    /// value before replacing the draft or applying its Enter action.
+    SubmitEdit {
+        editor: String,
+        previous: String,
+        text: String,
+    },
     /// Exact session key. Key 'p' is Persuade as in older replays,
     /// Press 'p' is Save. Outside text input 'r' is refused.
     Key {
@@ -96,17 +104,33 @@ pub(crate) enum Command {
         y: u16,
         button: Button,
     },
+    /// A scenario click belongs to the map and input mode that were on
+    /// screen. Two delayed right clicks must not turn targeting into fire.
+    MapClick {
+        origin: [i32; 3],
+        at: [u16; 2],
+        action: u64,
+        mode: Mode,
+        button: Button,
+        travel: bool,
+    },
     /// The free LOOK pointer and its key belong to the same displayed window.
     LookAt {
         origin: [i32; 3],
         at: [u16; 2],
         key: char,
     },
-    /// Resolved locally from a web click outside the active map. Never
-    /// accepted from the wire or exposed as a replay command.
+    /// A route or cursor in the displayed web window. Never accepted
+    /// directly from the wire or exposed as a replay command.
     #[serde(skip)]
     WindowClick {
         at: Point,
+    },
+    /// A right click one step across the current web map boundary.
+    /// The server derives the direction from the displayed square.
+    #[serde(skip)]
+    WindowAdjacent {
+        direction: crt_core::Direction,
     },
     /// Start or stop the previewed route.
     Walk {},
@@ -328,6 +352,15 @@ fn answering(cmd: Command) -> Command {
 /// The only function through which a front end changes a session.
 pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Reply {
     let cmd = match cmd {
+        // Only the web window can resolve a scoped map coordinate.
+        Command::MapClick { .. } => return Reply::Ignored,
+        Command::SubmitEdit { .. }
+            if desk.slots.selected.is_some()
+                || game.question.is_some()
+                || !game.lessons.is_empty() =>
+        {
+            return Reply::Ignored;
+        }
         Command::LookAt {
             origin,
             at: [x, y],
@@ -379,21 +412,33 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
         }
         .map(Act::Command),
         // The slot screen covers the map.
-        Command::Click { .. } | Command::WindowClick { .. } if desk.slots.selected.is_some() => {
+        Command::Click { .. } | Command::WindowClick { .. } | Command::WindowAdjacent { .. }
+            if desk.slots.selected.is_some() =>
+        {
             None
         }
+        Command::WindowAdjacent { direction } => {
+            pointer::secondary_edge(game, desk.walk.as_ref(), direction)
+        }
         Command::WindowClick { .. } if game.look_cursor().is_some() => Some(Act::Command(cmd)),
-        Command::WindowClick { at } => Some(
-            if desk
-                .walk
-                .as_ref()
-                .is_some_and(|walk| walk.window.is_some() && walk.target == at)
-            {
+        Command::WindowClick { at } => {
+            let local = crate::view::scene::MapWindow::for_mission(&game.mission)
+                .and_then(|window| window.local(at, &game.mission));
+            let confirm = desk.walk.as_ref().is_some_and(|walk| {
+                local.map_or_else(
+                    || walk.window.is_some() && walk.target == at,
+                    |p| walk.targets_local(p),
+                )
+            });
+            Some(if confirm {
                 Act::Command(Command::Walk {})
             } else {
-                Act::Preview { at, window: true }
-            },
-        ),
+                Act::Preview {
+                    at: local.unwrap_or(at),
+                    window: local.is_none(),
+                }
+            })
+        }
         Command::Click { x, y, button } => {
             pointer::click(game, desk.walk.as_ref(), Point { x, y }, button)
         }
@@ -405,7 +450,10 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
     // A failed save writes its notice anew each time.
     let save = matches!(act, Act::Command(Command::Save {} | Command::SaveQuit {}));
     // A panel keeps the words about a rejected entry on a repeated submit.
-    let submit = matches!(act, Act::Command(Command::Key { key: '\n' })) && game.editing();
+    let submit = matches!(
+        act,
+        Act::Command(Command::Key { key: '\n' } | Command::SubmitEdit { .. })
+    ) && game.editing();
     let before = game.notice.clone().filter(|_| !save);
     let unanswered = game.refused.take();
     // Only a refusal from this command may leave a reason under a menu.
@@ -541,15 +589,48 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
             pointer::aim(game, target).map_err(|e| Refused::NotNow.with(e))?;
             return Ok(Reply::Done);
         }
+        Act::NoRangedWeapon => {
+            game.observe_message(crate::messages::Message::new(
+                crate::view::marks::Tone::Plain,
+                "원거리 무기를 들고 있지 않습니다.",
+                "You are not wielding a ranged weapon.",
+            ));
+            return Ok(Reply::Done);
+        }
+        Act::OutOfRange => {
+            game.observe_message(crate::messages::Message::new(
+                crate::view::marks::Tone::Plain,
+                "사거리 안의 다른 칸을 고르세요.",
+                "Choose another square in range.",
+            ));
+            return Ok(Reply::Done);
+        }
         Act::Inspect(key, id) => {
             pointer::inspect(game, key, id).map_err(|e| Refused::NotNow.with(e))?;
             return Ok(Reply::Done);
+        }
+        Act::Adjacent { action, key } => {
+            game.scenario_action(action).map_err(Refused::session)?;
+            // A refusal such as a retracted shell leaves the player in
+            // movement mode. Never interpret the direction as a step.
+            if !game.choosing_adjacent() && game.mode != Mode::Close {
+                return Ok(Reply::Done);
+            }
+            let saved = press_key(key, game, storage);
+            if saved.is_err() {
+                game.cancel();
+            }
+            return Ok(if saved? { Reply::Done } else { Reply::Unsaved });
         }
     };
     let editing = game.editing();
     let mut saved = true;
     match cmd {
-        Command::Press { .. } | Command::Click { .. } | Command::LookAt { .. } => {
+        Command::Press { .. }
+        | Command::Click { .. }
+        | Command::MapClick { .. }
+        | Command::LookAt { .. }
+        | Command::WindowAdjacent { .. } => {
             unreachable!("resolved by apply")
         }
         Command::WindowClick { at } => game.move_look_cursor(at).map_err(Refused::session)?,
@@ -562,6 +643,17 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
             }
             game.type_text(&text).map_err(|e| Refused::Text.with(e))?;
             saved = autosaved(game, storage);
+        }
+        Command::SubmitEdit {
+            editor,
+            previous,
+            text,
+        } => {
+            if !editing {
+                return Err(Refused::NotNow.because("no active text field"));
+            }
+            edit::replace(game, &editor, &previous, &text).map_err(|e| Refused::Text.with(e))?;
+            saved = press_key('\n', game, storage)?;
         }
         Command::MapNote { at, action } => {
             if slots.selected.is_some() {
@@ -1557,6 +1649,11 @@ pub(crate) mod tests {
             Command::Text {
                 text: "온별 \"q\"".into(),
             },
+            Command::SubmitEdit {
+                editor: "trade".into(),
+                previous: "이전".into(),
+                text: "new".into(),
+            },
             Command::Key { key: 'p' },
             Command::Open { key: '\u{8}' },
             Command::Scroll { rows: -3 },
@@ -1569,6 +1666,14 @@ pub(crate) mod tests {
                 x: 0,
                 y: 0,
                 button: Button::Secondary,
+            },
+            Command::MapClick {
+                origin: [-24, 9, -2],
+                at: [25, 3],
+                action: 7,
+                mode: Mode::Move,
+                button: Button::Primary,
+                travel: true,
             },
             Command::Walk {},
             Command::Stride {},
@@ -1618,7 +1723,9 @@ pub(crate) mod tests {
             Command::Open { .. } => 3,
             Command::Scroll { .. } => 4,
             Command::Click { .. } => 5,
-            Command::WindowClick { .. } => unreachable!("internal web command"),
+            Command::WindowClick { .. } | Command::WindowAdjacent { .. } => {
+                unreachable!("internal web command")
+            }
             Command::Walk {} => 6,
             Command::Stride {} => 7,
             Command::Stop {} => 8,
@@ -1635,11 +1742,21 @@ pub(crate) mod tests {
             Command::Action { .. } => 19,
             Command::MapNote { .. } => 20,
             Command::LookAt { .. } => 21,
+            Command::SubmitEdit { .. } => 22,
+            Command::MapClick { .. } => 23,
         };
         let internal = Command::WindowClick {
             at: Point { x: 1, y: 2 },
         };
         assert!(serde_json::to_value(internal).is_err());
+        assert!(serde_json::to_value(Command::WindowAdjacent {
+            direction: crt_core::Direction::West,
+        })
+        .is_err());
+        assert!(
+            serde_json::from_str::<Command>(r#"{"cmd":"window_adjacent","direction":"west"}"#)
+                .is_err()
+        );
         assert!(
             serde_json::from_str::<Command>(r#"{"cmd":"window_click","at":{"x":1,"y":2}}"#)
                 .is_err()
@@ -1663,7 +1780,7 @@ pub(crate) mod tests {
         }
         assert_eq!(
             seen.into_iter().collect::<Vec<_>>(),
-            (0..22).collect::<Vec<_>>()
+            (0..24).collect::<Vec<_>>()
         );
         assert_eq!(
             serde_json::to_string(&Command::Save {}).unwrap(),

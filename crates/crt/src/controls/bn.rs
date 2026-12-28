@@ -3,6 +3,7 @@
 //! existing controls still record each actual change in the replay history.
 mod ammo;
 mod attack;
+mod chat;
 mod doors;
 mod preferences;
 mod social;
@@ -11,6 +12,7 @@ mod tests;
 
 pub(super) use ammo::{AMMO, RELOAD, UNLOAD};
 pub(super) use attack::ATTACK;
+pub(super) use chat::{CHAT, SPEECH_LENGTH};
 pub(crate) use preferences::ScenarioControls;
 pub(super) use social::{FACTIONS, PERKS};
 

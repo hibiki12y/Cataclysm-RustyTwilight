@@ -43,6 +43,8 @@
   as well. Its request worker decodes the whole checkpoint on its own stack.
   Compare the HUD and the public place name for a roof start at (1,0).
   A fixed wait for a file can race a successful slow sync.
+  On reconnect, synchronize with lobby WebSocket notifications. Repeated
+  HTTP status requests can block the same worker that accepts a connection.
 - Revoke a gateway session while a browser write is blocked and while a delivered frame
   is returning from the TLS writer. Check the game disconnect and explicit close code.
   A static retry must recheck access without restarting the overall request deadline.
@@ -102,7 +104,9 @@
   Check zero, one and multiple adjacent targets with automatic selection on
   and off. Compare clicks and keys across an area boundary and inspect the
   exact stack, action time and original square after crossing back.
-  Cycle z and Z on the map, in look mode and while aiming. Test wheel and
+  Cycle z and Z on the map, in look mode and while aiming. Repeat keydown
+  before keyup to check held zoom. Hold a prompt key through dismissal, then
+  check the position and action count on the next reply. Test wheel and
   pinch limits and cancel a touch before a one-finger pan. At a map edge,
   check that population changes neither the clock nor a pending mission.
   Inspecting the map or adding a spectator must never populate an area.
@@ -117,11 +121,24 @@
   creature with x and restore the chosen row and original camera on Esc.
   In a curtain menu, try both uppercase T and a filtered-out lowercase t
   before testing removal. Confirm that neither can remove the curtain.
+  Wrap past both ends with the arrows and skip disabled rows. A literal
+  period must not confirm a highlighted item. Compare a right click on
+  the same tile with e and a direction. Recompute its position when the
+  mobile HUD returns and changes the height of the map. Test a click
+  between resizing the canvas and painting the next frame. A delayed
+  direction must not move the player after examining the floor. Send a
+  second map click before TARGET opens and verify it cannot fire.
+  Verify both sides of an inventory transfer before submitting a quantity.
+  Reopen the same stack with another destination, then deliver the old
+  form. Recheck the active filter, trade partner and pickup source too.
   Close a peek and verify that an item behind the curtain disappears
   from both the live map and V. Reopen a save made during the peek too.
   In TARGET, compare wheel input and Page Up/Down with multiple targets.
   Pick the center while following a target and while moving the view.
   Two left clicks must spend no ammo. A right click fires one shot.
+  Keep a moving test target away from other adjacent actors it could hit.
+  Check that the same monster moves during paid aim and that the cursor
+  leaves the vacated square. Check hostile NPCs, neutral residents and pets.
   With the toolbar open, check that a direction prompt and all adjacent
   squares remain clickable. Resize V with the last item selected and
   select it again after the footer has wrapped.
@@ -143,8 +160,13 @@
   sources together when a shared core API changed during a running build.
   In WebKit open M on a different floor from the notes list, then reconnect
   and check the danger radius. The previous sheet can redraw before Locate.
-  Verify the titles and tabs of M and C in the browser. The mission journal
-  and survivor dialogue share a mode and require different contents.
+  Check M for missions and C for chat. Compare C then t with e on the
+  same resident. Check response letters before and after filtering, the
+  visible history after F2, and the separate Y confirmation for danger.
+  Walk out of reach and verify both a safe reply and a locked trade.
+  Check C then o with two followers and a posted guard. Reopen a full
+  128-character draft, replace it in one command and reject stale edits.
+  Inspect both full and incremental watcher frames for unsent speech.
   Restart a solo container with both slots present and verify it offers
   Continue before loading either one.
 - At a scenario boundary, check both sides before and after a crossing,

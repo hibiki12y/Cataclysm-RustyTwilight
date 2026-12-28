@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { renderHelpModal, renderListModal, renderScreenModal, renderSidebar, renderUtilityBar } from '../panels.js';
+import { buildActionMenuItems, renderHelpModal, renderListModal, renderScreenModal, renderSidebar, renderUtilityBar } from '../panels.js';
 import { bnAction, translateDomKey } from '../protocol.js';
 
 const scenario = { map: true, mode: 'move', overmap_mini: { kind: 'scenario' } };
@@ -16,7 +16,10 @@ function documentFor(t) {
     setAttribute(name, value) { this.attributes[name] = value; },
     addEventListener(name, fn) { this.handlers[name] = fn; },
     focus() { globalThis.document.activeElement = this; },
-    querySelector() { return null; },
+    querySelector(selector) {
+      if (selector === 'input.edit-input') return find(this, 'edit-input');
+      return selector.endsWith('-search') ? find(this, selector.slice(1)) : null;
+    },
   });
   const previous = globalThis.document;
   globalThis.document = { createElement: create, createDocumentFragment: create };
@@ -107,6 +110,126 @@ test('the trade filter handles Korean composition and never submits for spectato
   assert.deepEqual(sent, [['칼', '칼/q.pr'], 'back']);
   renderScreenModal(screen, state, 'watch', 'ko', handlers);
   assert.equal(find(screen, 'trade-search'), undefined);
+});
+
+/// Every web editor shares the same submit path. A local redraw reuses the
+/// snapshot, while a server refusal must let the player edit and try again.
+test('editor IME, retries and double submits follow the server snapshot', async t => {
+  const create = documentFor(t);
+  const sheet = { rows: [], tabs: [], total: 0, filter: '철' };
+  const edit = { label: '검색', text: '철', limit: 64 };
+  for (const fields of [
+    { mode: 'homestead', construction: sheet },
+    { mode: 'crafting', recipes: { ...sheet, subcategories: [] } },
+    { mode: 'carried', inventory: { ...sheet, title: 'Inventory' } },
+    { mode: 'community', trade_edit: edit, screen: { body: [] } },
+    { mode: 'panel', list: { id: 'zones', title: 'Zones', rows: [], edit } },
+  ]) {
+    const state = { ...scenario, ...fields, map: false, editing: true };
+    const modal = create();
+    const sent = [];
+    const handlers = {
+      keymap: 'bn', onBack: () => assert.fail('IME Escape left the editor'),
+      onEditSubmit(before, after) {
+        sent.push([before, after]);
+        return sent.length > 1;
+      },
+    };
+    const show = snapshot => {
+      if (snapshot.list) renderListModal(modal, create(), snapshot, 'player', 'ko', handlers);
+      else renderScreenModal(modal, snapshot, 'player', 'ko', handlers);
+      const bar = find(modal, snapshot.inventory ? 'inventory-tools' : 'edit-form');
+      const input = find(bar, 'edit-input');
+      const apply = find(bar, snapshot.inventory ? 'inventory-tool' : 'btn-accent');
+      const press = (key, extra) => input.handlers.keydown({ key, ...extra, preventDefault() {}, stopPropagation() {} });
+      return { input, apply, press };
+    };
+    const { input, apply, press } = show(state);
+    await Promise.resolve();
+    input.focus();
+    input.handlers.compositionstart();
+    input.value = '철ㅅ';
+    assert.equal(show(state).input, input, state.mode);
+    press('Enter');
+    press('Escape');
+    apply.handlers.click();
+    input.value = '철사';
+    input.handlers.compositionend();
+    for (const event of [{ repeat: true }, { isComposing: true }, { keyCode: 229 }]) press('Enter', event);
+    assert.deepEqual(sent, [], state.mode);
+    press('Enter'); // First transport attempt failed.
+    assert(!apply.disabled);
+    apply.focus();
+    apply.handlers.click();
+    assert.equal(document.activeElement, input);
+    input.handlers.input();
+    press('Enter');
+    apply.handlers.click();
+    const redraw = show(state);
+    assert(redraw.apply.disabled);
+    redraw.press('Enter');
+    redraw.apply.handlers.click();
+    assert.deepEqual(sent, [['철', '철사'], ['철', '철사']], state.mode);
+    const retry = show({ ...state, status: { refused: 'not_now' } });
+    assert(!retry.apply.disabled);
+    retry.input.value = '철판';
+    retry.input.handlers.input();
+    retry.press('Enter');
+    retry.apply.handlers.click();
+    assert.deepEqual(sent.slice(2), [['철', '철판']], state.mode);
+  }
+});
+
+/// A translated label can change while the player is typing. Only keep
+/// the draft if the server still identifies the same field and old value.
+test('a draft survives translation but never moves to another editor or draft', async t => {
+  const create = documentFor(t);
+  const modal = create();
+  const render = async (editor, text, label) => {
+    renderListModal(modal, create(), {
+      ...scenario, mode: 'panel', map: false, editing: true,
+      list: { id: 'zones', title: 'Zones', rows: [], edit: { editor, text, label, limit: 64 } },
+    }, 'player', 'ko', { keymap: 'bn', onEditSubmit: () => assert.fail('unexpected submit') });
+    await Promise.resolve();
+    return find(modal, 'edit-input');
+  };
+  const first = await render('zones:1:name', '집', '이름');
+  first.value = '우리 집';
+  const translated = await render('zones:1:name', '집', 'Name');
+  assert.equal(translated.value, '우리 집');
+  translated.handlers.compositionstart();
+  const second = await render('zones:2:name', '집', 'Name');
+  assert.equal(second.value, '집');
+  second.value = '대피소';
+  assert.equal((await render('zones:2:name', '창고', 'Name')).value, '창고');
+});
+
+/// A construction filter accepts 100 Unicode scalars even if the browser
+/// needs two UTF-16 units per character. The next character must be rejected.
+test('construction counts Unicode characters and refuses an oversize paste', t => {
+  const create = documentFor(t);
+  const modal = create();
+  const sent = [];
+  renderScreenModal(modal, {
+    ...scenario, map: false, editing: true, mode: 'homestead',
+    construction: { filter: '', tabs: [], rows: [], total: 0 },
+  }, 'player', 'ko', { keymap: 'bn', onEditSubmit: (before, after) => sent.push([before, after]) });
+  const input = find(modal, 'construction-search');
+  const apply = find(find(modal, 'edit-form'), 'btn-accent');
+  const full = '🧱'.repeat(100);
+  assert(input.maxLength >= full.length);
+  input.value = full + '벽';
+  input.handlers.input();
+  assert.equal(find(modal, 'edit-count').textContent, '101/100');
+  assert.equal(input.attributes['aria-invalid'], 'true');
+  apply.handlers.click();
+  assert.deepEqual(sent, []);
+  input.value = full;
+  input.handlers.input();
+  assert.equal(find(modal, 'edit-count').textContent, '100/100');
+  assert.equal(input.attributes['aria-invalid'], 'false');
+  apply.handlers.click();
+  assert.deepEqual(sent, [['', full]]);
 });
 
 // Check the actual visible rows against BN's data and invoke the same
@@ -320,6 +443,39 @@ test('the active screen controls the table, legends and command sent by a click'
   assert.equal(buttons().length, 0);
 });
 
+/// TARGET accepts a change of ammunition or firing mode. Reload and unload
+/// belong to the map even when the shared CRT snapshot offers both actions.
+test('BN aiming hides legacy reload and unload controls without hiding switch ammo', t => {
+  const el = documentFor(t);
+  for (const [lang, reload, unload, ammo, mode] of [
+    ['en', 'Reload', 'Unload', 'Switch ammo', 'Fire mode'],
+    ['ko', '장전', '탄약 빼기', '탄약 전환', '사격 모드'],
+  ]) {
+    const actions = [[':', reload], ['-', unload], ['o', ammo], ['m', mode]].map(([key, label]) =>
+      ({ key, label, pick: { cmd: 'key', key } }));
+    const aim = { ...scenario, mode: 'aim', aim: { distance: 2 }, actions };
+    const shortcuts = snapshot => {
+      const modal = el();
+      renderHelpModal(modal, true, lang, 'bn', { snapshot, keybindings: true });
+      return new Map(bindings(modal));
+    };
+    const keys = shortcuts(aim);
+    for (const key of ['r', 'U', ':', '-']) assert(!keys.has(key), key);
+    assert.equal(keys.get('o'), ammo);
+    assert.equal(keys.get('s / F'), mode);
+    const map = shortcuts(scenario);
+    assert.equal(map.get('r'), reload);
+    assert(map.has('U'));
+    const banner = el();
+    renderListModal(el(), banner, aim, 'player', lang, { keymap: 'bn', onBack() {} });
+    assert(!banner.textContent.includes(reload) && !banner.textContent.includes(unload));
+    assert(banner.textContent.includes('[o] ' + ammo));
+    assert.deepEqual(buildActionMenuItems(aim, lang), actions.slice(2));
+    assert.deepEqual(buildActionMenuItems(aim, lang, '', 'crt'), actions);
+    assert.deepEqual(buildActionMenuItems({ ...aim, overmap_mini: null }, lang), actions);
+  }
+});
+
 test('toolbar distinguishes keybindings, help, camera and sidebar options from legacy or watch controls', t => {
   const el = documentFor(t);
   const els = Object.fromEntries(['hintHelp', 'hintLayout', 'btnStripHelp', 'cameraCenter', 'zoomIn', 'zoomOut'].map(name => [name, el()]));
@@ -482,6 +638,108 @@ test('examine rows show shortcuts even without a whole-menu action', t => {
       button.handlers.click();
       assert.deepEqual(sent.pop(), command);
       assert.deepEqual(translateDomKey({ key: shortcut }, snapshot, { keymap: 'bn' }).command, command);
+    }
+  }
+});
+
+/// The compact chat prompt counts Unicode characters. A full-width
+/// Korean sentence survives a refresh and commits only after composition.
+test('chat preserves composition and submits at most 128 printable characters once', async t => {
+  const el = documentFor(t);
+  const modal = el();
+  const sent = [];
+  const handlers = {
+    keymap: 'bn', onBack: () => sent.push('back'), onCommand: () => assert.fail('unexpected command'),
+    onEditSubmit: (old, value) => sent.push([old, value]),
+  };
+  const edit = { text: '초안', label: '외칠 문장을 입력하세요', limit: 512, char_limit: 128 };
+  const list = { id: 'chat', title: '무엇을 하시겠습니까?', edit,
+    rows: [{ shortcut: 'b', selected: true, cells: ['문장 외치기'] }] };
+  const state = { ...scenario, map: false, mode: 'panel', editing: true, list };
+  const show = role => renderListModal(modal, el(), state, role, 'ko', handlers);
+  show('player');
+  await Promise.resolve();
+  const prompt = find(modal, 'examine-dialog');
+  assert.equal(find(prompt, 'modal-title').textContent, '문장 외치기');
+  assert.equal(find(prompt, 'passage-box'), undefined);
+  const input = find(prompt, 'edit-input');
+  const submit = find(prompt, 'btn-accent');
+  const counter = find(prompt, 'edit-count');
+  const press = (key, extra = {}) =>
+    input.handlers.keydown({ key, ...extra, preventDefault() {}, stopPropagation() {} });
+  assert.equal(input, document.activeElement);
+  assert.equal(input.value, '초안');
+  assert.equal(input.attributes['aria-label'], edit.label);
+  assert.equal(counter.textContent, '2/128');
+  input.handlers.compositionstart();
+  input.value = '대피ㅅ';
+  show('player');
+  assert.equal(find(modal, 'edit-input'), input);
+  press('Enter');
+  press('Escape', { isComposing: true });
+  submit.handlers.click();
+  input.handlers.compositionend();
+  const sentence = '한'.repeat(127) + '😀';
+  for (const text of [sentence + '글', '숨김\u202e글', '\u061c', '\u2068', '\u2028', '앞\t뒤']) {
+    input.value = text;
+    input.handlers.input();
+    assert.equal(input.attributes['aria-invalid'], 'true', text);
+    assert(submit.disabled);
+    press('Enter');
+    submit.handlers.click();
+  }
+  input.value = sentence;
+  input.handlers.input();
+  assert.equal(counter.textContent, '128/128');
+  assert(!submit.disabled);
+  press('Enter', { repeat: true });
+  press('Enter', { keyCode: 229 });
+  assert.deepEqual(sent, []);
+  press('Enter');
+  press('Enter');
+  submit.handlers.click();
+  assert.deepEqual(sent.splice(0), [['초안', sentence]]);
+  list.rows = [{ shortcut: 'O', selected: true, cells: ['독백'] }];
+  list.edit = { ...edit, text: '', label: '독백' };
+  show('player');
+  assert.equal(find(modal, 'modal-title').textContent, '독백');
+  assert.match(find(modal, 'passage-box').textContent, /혼합.*경고/);
+  assert.equal(find(modal, 'edit-input').value, '');
+  show('watch');
+  const observer = find(modal, 'edit-input');
+  assert(observer.disabled);
+  observer.handlers.keydown({ key: 'Enter' });
+  find(modal, 'btn-accent').handlers.click();
+  assert.deepEqual(sent, []);
+});
+
+/// A tap addresses the printed row even if the current selection uses
+/// another accelerator. A disabled curtain shortcut stays read only.
+test('chat and examination show the same actions for touch and keyboard', t => {
+  const el = documentFor(t);
+  const modal = el();
+  const sent = [];
+  const handlers = { keymap: 'bn', onCommand: cmd => sent.push(cmd), onBack() {} };
+  for (const id of ['chat', 'examine']) {
+    const rows = (id === 'chat' ? ['q', 'r', 'p'] : ['p', 't']).map((shortcut, i) => ({
+      id: i + 1, shortcut, enabled: id === 'chat' || i > 0, selected: i === 1, cells: [shortcut],
+      command: { cmd: 'choose', panel: id, row: i + 1, action: '.' },
+    }));
+    const state = { ...scenario, map: false, mode: 'panel', list: { id, title: id, rows } };
+    for (const role of ['watch', 'player']) {
+      renderListModal(modal, el(), state, role, 'ko', handlers);
+      const buttons = find(modal, 'list-scroll-wrap').children;
+      for (const [i, button] of buttons.entries()) {
+        const row = rows[i];
+        assert.equal(find(button, 'list-cursor').textContent, row.shortcut);
+        if (!row.enabled || role === 'watch') {
+          assert(button.disabled);
+          assert.equal(button.handlers.click, undefined);
+        } else {
+          button.handlers.click();
+          assert.deepEqual(sent.pop(), translateDomKey({ key: row.shortcut }, state, { keymap: 'bn' }).command);
+        }
+      }
     }
   }
 });

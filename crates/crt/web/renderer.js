@@ -1104,8 +1104,15 @@ export class MapRenderer {
       return null;
     }
     const rect = this.canvas.getBoundingClientRect();
-    const px = Math.floor(clientX - rect.left);
-    const py = Math.floor(clientY - rect.top);
+    // Until the next paint the browser stretches the old canvas into the
+    // new HUD rectangle. Pick the tile on that image, including on mobile
+    // when opening or closing a direction prompt changes the map height.
+    const { w, h } = this.viewport.rect;
+    const width = rect.width ?? w;
+    const height = rect.height ?? h;
+    if (width <= 0 || height <= 0) return null;
+    const px = Math.floor((clientX - rect.left) * w / width);
+    const py = Math.floor((clientY - rect.top) * h / height);
     const picked = this.viewport.pick(px, py);
     if (!picked || picked.x >= this.mapSize.width || picked.y >= this.mapSize.height) {
       return null;

@@ -338,6 +338,8 @@ pub(super) fn list(game: &Session, at: Point, language: Language) -> ListPanel {
                         "Peek through the closed curtains.",
                     )],
                 );
+                // BN shows the muted letter, but registers no peek action.
+                row.shortcut = Some('p');
                 row.enabled = false;
                 list.rows.push(row);
             }

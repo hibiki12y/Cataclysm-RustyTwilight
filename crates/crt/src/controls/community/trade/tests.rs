@@ -134,6 +134,63 @@ fn scenario_trade_tabs_keep_both_sides_and_typed_count() {
     assert_same(&restored, &replay, "confirmed trade");
 }
 
+/// Keep three empty drafts with different owners. A search from the
+/// first buyer must not apply to the selling pane or another partner.
+#[test]
+fn a_trade_filter_stays_with_its_partner_and_side() {
+    use crate::{
+        client::status::status,
+        view::{snapshot::Snapshot, Language},
+    };
+    let (mut game, trader, _) = at_trader();
+    let world = &mut game.mission.world;
+    let here = world.player();
+    let other = Direction::ALL
+        .into_iter()
+        .filter_map(|d| here.neighbor(d))
+        .find_map(|p| world.spawn_npc("NPC_homeless_group_survivor", p).ok())
+        .unwrap();
+    let open = |id| {
+        let index = CommunityMenu::neighbors(world)
+            .position(|n| n.id == id)
+            .unwrap();
+        format!("\"{}b/", "]".repeat(index))
+    };
+    let (first, second) = (open(trader), open(other));
+    let before = world.elapsed_moves();
+    let mut table = Table::new(&game);
+    let submit = |game: &Session, table: &Table| {
+        let view = Snapshot::for_web(game, status(&table.slots, None, None), Language::Ko);
+        let field = view.trade_edit.unwrap();
+        Command::SubmitEdit {
+            editor: field.editor,
+            previous: field.text,
+            text: "jerky".into(),
+        }
+    };
+    table.type_keys(&first, &mut game);
+    let stale = submit(&game, &table);
+    table.press(Input::Esc, &mut game);
+    table.type_keys("]/", &mut game);
+    assert_eq!(game.community.input, CommunityInput::Sell);
+    table.refused(stale.clone(), &mut game, Refused::Text);
+    assert_eq!(game.community.trade_query(), Some(""));
+    table.press(Input::Esc, &mut game);
+    table.press(Input::Esc, &mut game);
+    table.type_keys(&second, &mut game);
+    assert_eq!(game.community.input, CommunityInput::Buy);
+    assert_eq!(
+        game.community.selected(&game.mission.world).unwrap().id,
+        other
+    );
+    table.refused(stale, &mut game, Refused::Text);
+    assert_eq!(game.community.trade_query(), Some(""));
+    table.done(submit(&game, &table), &mut game);
+    assert_eq!(game.community.trade_filter(), "jerky");
+    assert!(game.commands().is_empty());
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+}
+
 /// Open the real search with slash. Try a paste containing shortcut
 /// letters and trade punctuation, then browse and reset each list alone.
 #[test]
@@ -166,7 +223,19 @@ fn scenario_trade_search_is_text_and_pages_keep_each_side() {
     assert_eq!(game.community.trade_query(), Some(query));
     let snapshot = Snapshot::for_web(&game, status(&table.slots, None, None), Language::Ko);
     assert!(snapshot.editing && !snapshot.scrollable && snapshot.navigation.is_empty());
-    assert_eq!(snapshot.trade_edit.unwrap().text, query);
+    let field = snapshot.trade_edit.unwrap();
+    assert_eq!(field.text, query);
+    let mut replaced = reload(&game);
+    let submit = |previous: &str| Command::SubmitEdit {
+        editor: field.editor.clone(),
+        previous: previous.into(),
+        text: "katana".into(),
+    };
+    table.refused(submit("old"), &mut replaced, Refused::Text);
+    assert_eq!(replaced.community.trade_query(), Some(query));
+    table.done(submit(query), &mut replaced);
+    assert_eq!(replaced.community.trade_filter(), "katana");
+    assert_eq!(replaced.mission.world.elapsed_moves(), before);
     let mut game = reload(&game);
     table.press(Input::Backspace, &mut game);
     assert_eq!(game.community.trade_query(), query.strip_suffix('-'));
