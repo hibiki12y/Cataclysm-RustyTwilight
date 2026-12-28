@@ -152,6 +152,8 @@ pub enum Action {
     InstallWithKit(u64, GunModKit),
     RemoveGunMod(u64),
     Open(Direction),
+    /// Open a hatch, fitting or vehicle door on the survivor's own square.
+    OpenHere,
     Close(Direction),
     Wait,
     Bandage,
@@ -470,6 +472,8 @@ pub struct World<'a> {
     stopped_running: bool,
     /// The square of the last look around a corner, until the next action.
     peeked: Option<Point>,
+    /// A curtain or peephole immediately across the scenario area's boundary.
+    peeked_edge: Option<Direction>,
     pub distance: Distance,
     zombies: Vec<Monster<'a>>,
     /// The slot of a thrown creature in the middle of its flight.
@@ -492,6 +496,8 @@ pub struct World<'a> {
     /// Item and denial for the most recent `Outcome::DoseRefused`. Always
     /// cleared on the next action, so no save holds it.
     last_dose_refusal: Option<(Item, consumption::DoseDenial)>,
+    /// Transient while the client creates the action's localized message.
+    last_door_nudge: Option<DoorNudge>,
     injuries: Option<Injuries>,
     last_treated: Option<BodyPart>,
     kills: u32,
@@ -620,6 +626,7 @@ impl<'a> World<'a> {
             running: false,
             stopped_running: false,
             peeked: None,
+            peeked_edge: None,
             distance: Distance::default(),
             zombies: Vec::new(),
             airborne: None,
@@ -640,6 +647,7 @@ impl<'a> World<'a> {
             dose_notes: Vec::new(),
             shield_note: None,
             last_dose_refusal: None,
+            last_door_nudge: None,
             last_target: None,
             manual_pickup: false,
             dangerous_pickups: false,
@@ -899,6 +907,7 @@ impl<'a> World<'a> {
             running: self.running,
             stopped_running: self.stopped_running,
             peeked: self.peeked,
+            peeked_edge: self.peeked_edge,
             distance: self.distance,
             zombies,
             airborne: self.airborne,
@@ -911,6 +920,7 @@ impl<'a> World<'a> {
             dose_notes: self.dose_notes.clone(),
             shield_note: self.shield_note,
             last_dose_refusal: self.last_dose_refusal,
+            last_door_nudge: self.last_door_nudge,
             injuries: self.injuries.clone(),
             last_treated: self.last_treated,
             kills: self.kills,
@@ -1069,7 +1079,9 @@ impl<'a> World<'a> {
         self.dose_notes.clear();
         self.shield_note = None;
         self.last_dose_refusal = None;
+        self.last_door_nudge = None;
         self.peeked = None;
+        self.peeked_edge = None;
     }
 
     /// Resolve the player action before advancing living monsters. Failed actions cost nothing.
@@ -1116,6 +1128,7 @@ impl<'a> World<'a> {
                     | Action::Reach(_)
                     | Action::Hurl { .. }
                     | Action::Open(_)
+                    | Action::OpenHere
                     | Action::Close(_)
                     | Action::Shoot(_)
                     | Action::Aim(_)
@@ -1296,6 +1309,22 @@ impl<'a> World<'a> {
                 cost = self.attack_cost();
                 self.strike_across_edge(direction, &mut cost)
             }
+            Action::OpenHere => {
+                let here = self.player;
+                if !self.can_operate_door(here, true) {
+                    return Outcome::Blocked;
+                }
+                if self.vehicle_at(here).is_some() {
+                    if !self.use_vehicle_door(here, here, true) {
+                        return Outcome::Blocked;
+                    }
+                    silent = true;
+                    cost = vehicles::OPEN_MOVES;
+                } else if !self.map.change_door(here, true) {
+                    return Outcome::Blocked;
+                }
+                Outcome::Opened
+            }
             Action::Step(direction) | Action::Open(direction) | Action::Close(direction)
                 if self.scenario_origin().is_some()
                     && self
@@ -1305,9 +1334,12 @@ impl<'a> World<'a> {
                         .is_none() =>
             {
                 let open = !matches!(action, Action::Close(_));
-                if !self.operate_neighbor_door(direction, open, matches!(action, Action::Step(_))) {
+                let Some(moves) =
+                    self.operate_neighbor_door(direction, open, matches!(action, Action::Step(_)))
+                else {
                     return Outcome::Blocked;
-                }
+                };
+                cost = moves;
                 if open {
                     Outcome::Opened
                 } else {
@@ -1453,10 +1485,11 @@ impl<'a> World<'a> {
                             Outcome::Moved
                         }
                         _ if car => return Outcome::Blocked,
-                        (Action::Close(_), _)
-                            if self.may_open(target, self.player)
-                                && self.map.change_door(target, false) =>
-                        {
+                        (Action::Close(_), _) if self.may_open(target, self.player) => {
+                            let Some(moves) = self.close_map_door(target) else {
+                                return Outcome::Blocked;
+                            };
+                            cost = moves;
                             Outcome::Closed
                         }
                         (Action::Step(_) | Action::Open(_), _)

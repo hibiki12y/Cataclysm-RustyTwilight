@@ -66,6 +66,18 @@ impl Cell<'_> {
         !self.furniture.is_some_and(|f| f.id == "f_safe_c")
     }
 
+    /// An opaque fixture can give a view of the next area without a walkable exit.
+    pub(crate) fn has_peek_opening(self) -> bool {
+        matches!(
+            self.furniture
+                .unwrap_or(self.terrain)
+                .site
+                .examine
+                .as_deref(),
+            Some("door_peephole" | "curtains")
+        )
+    }
+
     pub fn transparent(self) -> bool {
         use crate::catalog::flags::TileFlags;
         self.terrain.flag_bits.has(TileFlags::TRANSPARENT)
@@ -330,7 +342,7 @@ impl<'a> Map<'a> {
     }
 
     /// BN `!is_outside`: no open sky over the square or over one next to it.
-    pub(crate) fn inside(&self, p: Point) -> bool {
+    pub fn inside(&self, p: Point) -> bool {
         let near = Direction::ALL.into_iter().filter_map(|d| p.neighbor(d));
         !std::iter::once(p)
             .chain(near)

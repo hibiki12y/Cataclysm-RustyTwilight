@@ -635,6 +635,27 @@ impl<'a> World<'a> {
         }
     }
 
+    /// Place a test fixture through the same persistent edits as construction.
+    /// Client tests can then exercise both sides of an actual area boundary
+    /// without forging the regenerated map or its saved fingerprint.
+    #[cfg(feature = "test-fixtures")]
+    #[doc(hidden)]
+    pub fn place_test_terrain(&mut self, zone: &str, at: Point, terrain: &str) -> Result<()> {
+        let map = self.zone_map(zone).context("missing fixture map")?;
+        ensure!(map.at(at).is_some(), "fixture outside map");
+        let cell = Cell {
+            terrain: map
+                .catalog()
+                .terrain(terrain)
+                .context("missing fixture terrain")?,
+            furniture: None,
+        };
+        self.edit_floor(zone, at, cell)?;
+        self.invalidate_visibility();
+        self.refresh_senses();
+        Ok(())
+    }
+
     /// Change a tile of any visited floor. Crops of a tile that turns into
     /// something else are up to the caller.
     pub(in crate::world) fn edit_floor(

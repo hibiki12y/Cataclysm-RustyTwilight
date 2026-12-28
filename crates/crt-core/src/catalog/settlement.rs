@@ -248,6 +248,8 @@ pub(super) struct Source {
     active: Option<Value>,
     bash: Option<Value>,
     transforms_into: Option<String>,
+    prompt: Option<Value>,
+    message: Option<Value>,
     hacksaw: Option<Value>,
     boltcut: Option<Value>,
     oxytorch: Option<Value>,
@@ -279,6 +281,11 @@ pub struct SiteRules {
     pub device: Option<Device>,
     pub bash: Option<Bash>,
     pub transforms_into: Option<String>,
+    /// Display text belongs to the original tile, outside the site rules hash.
+    #[serde(skip)]
+    pub(crate) prompt: Option<String>,
+    #[serde(skip)]
+    pub(crate) message: Option<String>,
     /// The `bash` block as BN inherits it, member by member.
     #[serde(skip)]
     bash_members: serde_json::Map<String, Value>,
@@ -533,6 +540,19 @@ impl SiteRules {
         }
         if let Some(next) = &s.transforms_into {
             self.transforms_into = Some(next.clone());
+        }
+        for (source, text) in [
+            (&s.prompt, &mut self.prompt),
+            (&s.message, &mut self.message),
+        ] {
+            if let Some(value) = source {
+                *text = value
+                    .as_str()
+                    .or_else(|| value["str"].as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+            }
         }
         if let Some(plant) = &s.plant_data {
             self.plant = Some(Plant::read(plant));

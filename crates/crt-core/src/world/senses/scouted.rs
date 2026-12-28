@@ -36,6 +36,7 @@ impl World<'_> {
             maps,
             self.in_wave(crate::world::gates::B_SCENARIO_NEIGHBORS),
         );
+        self.settle_distant_chat();
     }
 
     fn observe_edges(&mut self, maps: &MapLibrary, populate: bool) {
@@ -64,7 +65,15 @@ impl World<'_> {
             let [x, y] = [i32::from(x), i32::from(y)];
             let [column, row] = [x.rem_euclid(width), y.rem_euclid(height)];
             let origin = [sx + x - column, sy + y - row, z];
-            if populate && self.map.supported(cell) && cell.move_cost().is_some() {
+            // A closed door or a covered window can be the only visible
+            // part of a neighbor. Peeking needs the real floor behind it.
+            if populate
+                && self.map.supported(cell)
+                && (cell.move_cost().is_some()
+                    || cell.has_peek_opening()
+                    || self.map.door_transition(cell, true).is_some()
+                    || self.map.door_transition(cell, false).is_some())
+            {
                 candidates.insert(origin);
             }
             let glyph = cell.furniture.map_or(cell.terrain.symbol, |f| f.symbol);

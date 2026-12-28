@@ -74,6 +74,8 @@ impl<'a> World<'a> {
         };
         // `trap_note` hides always invisible traps, but the toggle is heard.
         self.traps.as_mut().expect("enabled").last = Some(TrapEvent {
+            zone: None,
+            attempted_from: None,
             position: p,
             id: t.id.clone(),
             outcome: TrapOutcome::Triggered,

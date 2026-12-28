@@ -661,7 +661,7 @@ impl<'a> Session<'a> {
         self.announced = None;
         self.commands.truncate(self.committed);
         match action {
-            Action::Open(_) => self.commands.push('o'),
+            Action::Open(_) | Action::OpenHere => self.commands.push('o'),
             Action::Close(_) => self.commands.push('c'),
             Action::Reach(_) => self.commands.push('/'),
             Action::Treat(_) => self.commands.push('f'),
@@ -795,6 +795,10 @@ impl<'a> Session<'a> {
                 Action::Open(d) => {
                     keys.push('o');
                     step_key(d)
+                }
+                Action::OpenHere => {
+                    keys.push('o');
+                    '.'
                 }
                 Action::Close(d) => {
                     keys.push('c');
@@ -1741,13 +1745,14 @@ fn seat_warning(world: &World<'_>, action: Action) -> Option<Message> {
 /// Why a vehicle door did not move. Games without vehicle doors never get a
 /// reason, so their checkpoints do not change.
 fn door_warning(world: &World<'_>, action: Action) -> Option<Message> {
-    let (direction, open) = match action {
-        Action::Open(direction) => (direction, true),
-        Action::Close(direction) => (direction, false),
+    let here = world.player();
+    let (at, open) = match action {
+        Action::Open(direction) => (here.neighbor(direction)?, true),
+        Action::OpenHere => (here, true),
+        Action::Close(direction) => (here.neighbor(direction)?, false),
         _ => return None,
     };
-    let at = world.player().neighbor(direction)?;
-    let (ko, en) = match world.door_refusal(world.player(), at, open)? {
+    let (ko, en) = match world.door_refusal(here, at, open)? {
         DoorRefusal::Occupied(_) => ("누가 서 있어 닫을 수 없습니다.", "Someone is in the way."),
         DoorRefusal::InsideOnly if open => (
             "차 안에서만 열 수 있습니다.",

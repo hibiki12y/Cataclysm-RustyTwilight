@@ -235,6 +235,70 @@ fn distant_chat_rechecks_visibility_on_every_turn_and_on_restore() -> Result<()>
     Ok(())
 }
 
+/// Put the camper on the west map's last column. The player can see the
+/// camper from 25 squares away, but can speak from only 24. Closing a
+/// curtain or changing floors must also invalidate the previously open talk.
+#[test]
+fn parked_chat_uses_absolute_range_and_current_sight() -> Result<()> {
+    use std::sync::Arc;
+
+    let mut world = camper()?;
+    let data = world.map.catalog();
+    let dirt = Cell {
+        terrain: data.terrain("t_dirt").unwrap(),
+        furniture: None,
+    };
+    let speaker = Point { x: 119, y: 60 };
+    world.map.rebuild_tile(speaker, dirt);
+    Arc::make_mut(world.map.native.as_mut().unwrap())
+        .sky
+        .clear();
+    world.npc_mut(1).position = speaker;
+    let mut east = crate::Map::from_cells(data, 120, 120, vec![dirt; 120 * 120]);
+    east.native = world.map.native.clone();
+    Arc::make_mut(east.native.as_mut().unwrap()).origin[0] += 120;
+    let landing = Point { x: 23, y: 60 };
+    world.enter_zone_at("east", Some(World::new(east, landing)?), landing)?;
+    let (_, maps) = checkout();
+    let visible = |w: &World| {
+        w.visible_edge_creatures(maps).into_iter().any(|s| {
+            s.at == [-1, 60]
+                && matches!(s.subject, crate::EdgeSubject::Resident(npc) if npc.id == 1)
+        })
+    };
+    assert!(visible(&world));
+    assert!(world.can_chat_at_distance(1));
+    world.chat_at_distance(1, NpcAction::Open)?;
+    assert_eq!(world.talking_to(), Some(1));
+    world.validate_distant_chat()?;
+    let mut far = world.clone();
+    far.player.x += 1;
+    assert!(visible(&far));
+    let mut above = world.clone();
+    Arc::make_mut(above.map.native.as_mut().unwrap()).origin[2] += 1;
+    world.map.rebuild_tile(
+        Point { x: 5, y: 60 },
+        Cell {
+            terrain: data.terrain("t_curtains").unwrap(),
+            furniture: None,
+        },
+    );
+    world.refresh_senses();
+    assert!(!visible(&world));
+    for blocked in [&mut world, &mut above, &mut far] {
+        assert!(!blocked.can_chat_at_distance(1));
+        assert_eq!(blocked.talking_to(), None);
+        assert!(blocked.conversation(1).is_none());
+        assert!(blocked.validate_distant_chat().is_err());
+        let before = blocked.elapsed_moves();
+        assert!(blocked.chat_at_distance(1, NpcAction::Reply(0)).is_err());
+        assert_eq!(blocked.elapsed_moves(), before);
+    }
+    world.advance_time(MOVES_PER_TURN)?;
+    assert!(!world.npc(1).unwrap().distant_chat());
+    Ok(())
+}
+
 /// A visible NPC alone must not opt a legacy game, a special contact,
 /// an enemy or a corpse into scenario chat. Test the command as well as
 /// the picker so a replay cannot bypass the target check.

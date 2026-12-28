@@ -227,6 +227,9 @@ pub enum Worker {
 pub enum Target {
     /// The square of the worker or one next to it, with a vehicle part there.
     Square(Point),
+    /// An adjacent square across a scenario boundary. It belongs to the
+    /// parked map, so its coordinates must never index the active floor.
+    Neighbor(crate::Direction),
     /// A physical item that is carried or in reach.
     Item(u64),
     /// The slot of a body in reach.

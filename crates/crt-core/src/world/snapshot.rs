@@ -51,6 +51,8 @@ struct Feedback {
     stopped_running: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     peeked: Option<Point>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    peeked_edge: Option<crate::Direction>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -461,6 +463,7 @@ impl<'a> World<'a> {
                 treated: self.last_treated,
                 stopped_running: self.stopped_running,
                 peeked: self.peeked,
+                peeked_edge: self.peeked_edge,
             },
         };
         s.check_zones(self.initial_zone_id())?;
@@ -1047,6 +1050,18 @@ impl<'a> World<'a> {
             "invalid peeked square"
         );
         self.peeked = f.peeked;
+        ensure!(
+            f.peeked_edge.map_or(true, |dir| {
+                f.peeked.is_none()
+                    && self.in_wave(super::gates::UI_LOOK)
+                    && self.in_wave(super::gates::W_INTERIOR)
+                    && self.hp > 0
+                    && self.elapsed_moves > 0
+                    && self.can_peek_neighbor(dir)
+            }),
+            "invalid neighboring peek"
+        );
+        self.peeked_edge = f.peeked_edge;
         self.damage_dealt = f.damage_dealt;
         self.damage_taken = f.damage_taken;
         ensure!(

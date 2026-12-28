@@ -34,6 +34,9 @@ pub struct EdgeObjects<'a> {
     pub item: Option<Item>,
     pub more_items: bool,
     pub field: Option<(FieldKind, u8)>,
+    /// Only the displayed fire can supply a fuel estimate. A negative age
+    /// represents remaining fuel and must survive a map boundary.
+    pub fire_age: Option<i64>,
     /// Only detected or obvious traps on a visible, unoccupied square.
     pub trap: Option<&'a Trap>,
     /// Monster ID and whether this corpse can rise.
@@ -246,12 +249,10 @@ impl Patch {
 }
 
 impl<'a> Window<'a> {
-    fn new(world: &World<'a>, pass: &SightPass) -> Self {
+    fn new(world: &World<'a>, pass: &SightPass, eyes: Option<[i16; 2]>) -> Self {
+        let eyes = eyes.unwrap_or([pass.player.x as i16, pass.player.y as i16]);
         Self {
-            origin: [
-                pass.player.x as i16 - VIEW as i16,
-                pass.player.y as i16 - VIEW as i16,
-            ],
+            origin: [eyes[0] - VIEW as i16, eyes[1] - VIEW as i16],
             range: pass.max_range().min(VIEW),
             lamp: if world.light_on() {
                 pass.sight.own.max(LAMP)
@@ -394,9 +395,11 @@ impl<'a> Window<'a> {
             }
         }
         if let Some(env) = &world.environment {
-            for (p, field) in env.parked_shown_fields(id, &area.map) {
+            for (p, field, age) in env.parked_shown_fields(id, &area.map) {
                 if let Some(at) = patch.project(p) {
-                    self.objects.entry(slot(at)).or_default().field = Some(field);
+                    let entry = self.objects.entry(slot(at)).or_default();
+                    entry.field = Some(field);
+                    entry.fire_age = (field.0 == FieldKind::Fire).then_some(age);
                 }
             }
         }
@@ -498,6 +501,12 @@ impl<'a> Window<'a> {
         for y in 0..WIDTH {
             for x in 0..WIDTH {
                 let at = [self.origin[0] + x as i16, self.origin[1] + y as i16];
+                // Looking from a curtain can move the outermost ray one
+                // square beyond the fixed scene and terrain-memory margin.
+                let pad = VIEW as i16;
+                if !(-pad..width + pad).contains(&at[0]) || !(-pad..height + pad).contains(&at[1]) {
+                    continue;
+                }
                 if (0..width).contains(&at[0]) && (0..height).contains(&at[1]) {
                     continue;
                 }
@@ -584,7 +593,7 @@ impl<'a> World<'a> {
         pass: &SightPass,
         maps: &MapLibrary,
     ) -> Vec<EdgeSquare<'a>> {
-        self.edge_window(pass, Some(maps))
+        self.edge_window(pass, Some(maps), self.peeked_edge())
             .map_or_else(Vec::new, |window| {
                 window.edges([self.map.width() as i16, self.map.height() as i16])
             })
@@ -594,8 +603,23 @@ impl<'a> World<'a> {
     /// A blast can reveal damage on this floor, but never generates a map
     /// or records the terrain around its reserved return square.
     pub(in crate::world) fn combat_edge_sight(&self, id: &str) -> Option<Arc<BitGrid256>> {
-        let window = self.edge_window(&self.sight_pass(), None)?;
+        let window = self.edge_window(&self.sight_pass(), None, None)?;
         let target = &self.zones.parked.get(id)?.map;
+        self.window_sight(&window, target).map(Arc::new)
+    }
+
+    /// Use the same cross-border rays on both sides of the window, without
+    /// moving the survivor into a wall or changing the active map.
+    pub(in crate::world) fn neighbor_peek_sight(
+        &self,
+        pass: &SightPass,
+        eyes: [i16; 2],
+    ) -> Option<BitGrid256> {
+        let window = self.edge_window(pass, None, Some(eyes))?;
+        self.window_sight(&window, &self.map)
+    }
+
+    fn window_sight(&self, window: &Window<'a>, target: &Map<'a>) -> Option<BitGrid256> {
         let [sx, sy, _] = self.map.native.as_ref()?.origin;
         let [x, y, _] = target.native.as_ref()?.origin;
         let offset = [
@@ -612,10 +636,15 @@ impl<'a> World<'a> {
                 shown.set(p.x, p.y, true);
             }
         }
-        Some(Arc::new(shown))
+        Some(shown)
     }
 
-    fn edge_window(&self, pass: &SightPass, maps: Option<&MapLibrary>) -> Option<Window<'a>> {
+    fn edge_window(
+        &self,
+        pass: &SightPass,
+        maps: Option<&MapLibrary>,
+        eyes: Option<[i16; 2]>,
+    ) -> Option<Window<'a>> {
         let (Some(senses), Some(floor), Some(source), Some(_)) = (
             &self.senses,
             &self.map.native,
@@ -633,7 +662,7 @@ impl<'a> World<'a> {
         {
             return None;
         }
-        let mut window = Window::new(self, pass);
+        let mut window = Window::new(self, pass, eyes);
         let [x, y] = window.origin;
         let active = Patch::new([-x, -y], dims).expect("eyes in active area");
         window.fill(

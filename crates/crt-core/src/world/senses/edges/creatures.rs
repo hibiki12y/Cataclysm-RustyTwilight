@@ -1,7 +1,7 @@
 //! The visible creature behind a neighbor's sprite, with the stable identity
 //! needed by safe mode across a visit and the subsequent return.
 
-use super::{BTreeMap, EdgeSquare, MapLibrary, Point, World, VIEW};
+use super::{slot, BTreeMap, EdgeSquare, MapLibrary, Point, World, VIEW};
 use crate::{
     community::Npc,
     world::survey::{offset_bearing, offset_distance},
@@ -31,6 +31,50 @@ pub enum EdgeSubject<'w, 'a> {
 }
 
 impl<'a> World<'a> {
+    /// Check a parked speaker from the body, including during restore when
+    /// there is no map library. Only populated floors can carry a resident.
+    /// Test the signed displacement before projecting onto the sight window.
+    pub(in crate::world) fn sees_parked_resident(&self, npc: &Npc, limit: u16) -> bool {
+        let Some([x, y, z]) = self.map.absolute_position(self.player) else {
+            return false;
+        };
+        let Some([sx, sy, sz]) = self
+            .zones
+            .parked
+            .get(&npc.zone)
+            .and_then(|area| area.map.absolute_position(npc.position))
+        else {
+            return false;
+        };
+        if z != sz || x.abs_diff(sx).max(y.abs_diff(sy)) > u32::from(limit.min(VIEW)) {
+            return false;
+        }
+        let eyes = Point { x: VIEW, y: VIEW };
+        let at = Point {
+            x: (i32::from(VIEW) + (sx - x)) as u16,
+            y: (i32::from(VIEW) + (sy - y)) as u16,
+        };
+        if self.distance_to(eyes, at) > limit
+            || self
+                .vehicle_in_zone(&npc.zone, npc.position)
+                .is_some_and(|v| self.roofed_at(v, npc.position))
+        {
+            return false;
+        }
+        // A blinded observer can feel adjacent terrain, but cannot identify
+        // its occupants. Match Window::parked_objects and the live scene.
+        let pass = self.sight_pass();
+        if pass.blindfold || pass.sight.blinded {
+            return false;
+        }
+        let p = [at.x, at.y];
+        self.edge_window(&pass, None, None).is_some_and(|window| {
+            window.squares[slot(p)]
+                .cell
+                .is_some_and(|cell| window.visible(p, cell))
+        })
+    }
+
     /// Run the same visibility checks as the web view, including camouflage,
     /// vehicle roofs, curtains and corners. Avoid building a view when no
     /// parked creature could be in range. The lookup never creates a visit.

@@ -214,11 +214,42 @@ impl World<'_> {
         if let Some(e) = &saved.last {
             let data = self.map.catalog();
             let trap = data.trap(&e.id).context("unknown trap in feedback")?;
-            let area = saved
-                .areas
-                .get(self.active_zone())
-                .context("missing trap floor")?;
-            let key = index(&self.map, e.position);
+            let zone = e.zone.as_deref().unwrap_or(self.active_zone());
+            let map = self.zone_map(zone).context("missing trap map")?;
+            let cell = map.at(e.position).context("invalid trap position")?;
+            let area = saved.areas.get(zone).context("missing trap floor")?;
+            let key = index(map, e.position);
+            ensure!(
+                e.zone.is_some() == e.attempted_from.is_some(),
+                "incomplete neighboring trap feedback"
+            );
+            if let Some(from) = e.attempted_from {
+                let [x, y, z] = self
+                    .map
+                    .absolute_position(from)
+                    .context("invalid disarm origin")?;
+                let [tx, ty, tz] = map
+                    .absolute_position(e.position)
+                    .context("invalid disarm target")?;
+                ensure!(
+                    self.scenario_origin().is_some()
+                        && zone != self.active_zone()
+                        && tz == z
+                        && tx.abs_diff(x).max(ty.abs_diff(y)) == 1
+                        && e.monster.is_none()
+                        && e.effect.is_none()
+                        && matches!(
+                            e.outcome,
+                            TrapOutcome::Disarmed | TrapOutcome::Failed | TrapOutcome::Misfire
+                        )
+                        && self.edge_disarm_supported(trap)
+                        && cell.terrain.trap.is_none()
+                        && area.removed.binary_search(&key).is_ok()
+                            == (e.outcome == TrapOutcome::Disarmed
+                                || e.outcome == TrapOutcome::Misfire && trap.remove_on_trigger),
+                    "invalid neighboring trap feedback"
+                );
+            }
             use super::TrapEffect::*;
             let fired = matches!(e.outcome, TrapOutcome::Triggered | TrapOutcome::Misfire);
             let valid = match e.effect {
@@ -258,16 +289,11 @@ impl World<'_> {
             );
             // Taking down a construction tries any trap under it, also one
             // that cannot be disarmed otherwise.
-            let taken_down = self.build_site_gone(e.position);
+            let taken_down = e.zone.is_none() && self.build_site_gone(e.position);
             let count: u32 = trap.drops.iter().map(|d| u32::from(d.quantity)).sum();
             ensure!(
-                self.map.at(e.position).is_some()
-                    && (area.placed.get(&key) == Some(&e.id)
-                        || self
-                            .map
-                            .at(e.position)
-                            .and_then(|cell| cell.terrain.trap.as_deref())
-                            == Some(&e.id))
+                (area.placed.get(&key) == Some(&e.id)
+                    || cell.terrain.trap.as_deref() == Some(&e.id))
                     && (!trap.always_invisible || e.effect == Some(RockShift))
                     && (if e.outcome == TrapOutcome::Disarmed {
                         (self.trap_removable(trap) || taken_down)

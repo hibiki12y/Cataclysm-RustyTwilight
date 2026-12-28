@@ -326,7 +326,7 @@ impl Nearby {
         if let Some(floor) = &mut map.native {
             Arc::make_mut(floor).saved |= present;
         }
-        let updated = super::travel::connections(map);
+        let updated = super::travel::connections(map, atlas.scenario.is_some());
         if let Some(floor) = &mut map.native {
             Arc::make_mut(floor).connections = updated;
         }

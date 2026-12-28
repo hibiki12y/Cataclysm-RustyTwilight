@@ -640,7 +640,7 @@ impl Nearby {
                     .chunks
                     .iter()
                     .fold(0, |mask, c| mask | 1 << (c.at.y / SUB * 10 + c.at.x / SUB)),
-                connections: travel::connections(&map),
+                connections: travel::connections(&map, false),
                 sky: self
                     .chunks
                     .iter()

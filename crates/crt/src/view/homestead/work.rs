@@ -238,6 +238,20 @@ impl Language {
         let tr = |ko, en| self.text(ko, en);
         let world = &game.mission.world;
         match *target {
+            Target::Neighbor(dir) => {
+                let side = self
+                    .direction_commands()
+                    .into_iter()
+                    .find_map(|(d, name)| (dir == d).then_some(name))
+                    .expect("compass direction");
+                let name = world
+                    .neighbor_interior(dir)
+                    .map(|cell| {
+                        self.terrain_or_furniture_name(cell.furniture.unwrap_or(cell.terrain))
+                    })
+                    .unwrap_or_else(|| tr("보이지 않음", "Out of sight"));
+                format!("{side}  {name}")
+            }
             Target::Square(p) => {
                 let player = world.player();
                 let toward = |d: &Direction| player.neighbor(*d) == Some(p);

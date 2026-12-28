@@ -102,4 +102,5 @@ pub(super) const JOBS: &[&Job] = &[
     &hacking::SWIPE,
     &hacking::PRESS_MASK,
     &hacking::LOCK_DOORS,
+    &interior::EXTINGUISH,
 ];

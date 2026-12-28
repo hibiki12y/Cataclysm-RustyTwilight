@@ -470,6 +470,8 @@ pub(super) struct Sight {
 /// per-tile light-source scans and peek-time `World::clone()`.
 pub(in crate::world) struct SightPass {
     pub(super) player: Point,
+    /// The visible part of the active map when the eyes are just outside it.
+    pub(super) neighbor_view: Option<Box<crt_kernel::BitGrid256>>,
     pub(super) sky: u8,
     pub(super) blindfold: bool,
     pub(super) shell: bool,
@@ -502,7 +504,7 @@ impl World<'_> {
             || self.dazzled()
     }
 
-    fn blinded(&self) -> bool {
+    pub(super) fn blinded(&self) -> bool {
         self.bile_blinded() || self.eyes_fail()
     }
 
@@ -558,6 +560,7 @@ impl World<'_> {
             .map_or_else(Vec::new, |e| e.glowing_fields(&self.map, sight.glow));
         SightPass {
             player,
+            neighbor_view: None,
             sky: self.ambient_light(),
             blindfold: self.bionic_active("bio_blindfold"),
             shell: sight.shell,
@@ -745,6 +748,9 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn can_see_with(&self, pass: &SightPass, p: Point) -> bool {
+        if let Some(view) = &pass.neighbor_view {
+            return self.map.at(p).is_some() && view.get(p.x, p.y);
+        }
         if let Some(edge) = &self.zones.edge {
             let (dx, dy) = self.melee_delta(p);
             let distance = dx.abs().max(dy.abs());
@@ -1148,10 +1154,8 @@ impl World<'_> {
             Outcome::Opened | Outcome::Closed => {
                 let mut changed = Vec::new();
                 let mut emitter_changed = false;
-                for dir in Direction::ALL {
-                    let Some(p) = self.player.neighbor(dir) else {
-                        continue;
-                    };
+                // A passable curtain can also open under the survivor.
+                for p in square(&self.map, self.player, 1) {
                     let Some(cell) = self.map.at(p) else { continue };
                     if s.emitter_changed(&self.map, p) {
                         emitter_changed = true;
@@ -1420,6 +1424,7 @@ impl World<'_> {
             .map_or_else(Vec::new, |e| e.glowing_fields(&self.map, sight.glow));
         let pass = SightPass {
             player: self.player,
+            neighbor_view: None,
             sky,
             blindfold: false,
             shell: sight.shell,
@@ -1942,6 +1947,41 @@ mod tests {
         let old_baseline = old.scent_at(target);
         old.seed_scent(target, 120);
         assert_eq!(old.scent_at(target), old_baseline);
+    }
+
+    /// Open a real curtain underfoot. Light and a sight line crossing that
+    /// square must update immediately, just as they would on a fresh map.
+    #[test]
+    fn opening_a_curtain_underfoot_refreshes_light_and_sight() -> Result<()> {
+        let data = crate::catalog::checkout::data();
+        let floor = Cell {
+            terrain: data.terrain("t_floor").unwrap(),
+            furniture: None,
+        };
+        let source = Point { x: 1, y: 0 };
+        let here = Point { x: 2, y: 0 };
+        let beyond = Point { x: 3, y: 0 };
+        let mut cells = vec![floor; 5];
+        cells[usize::from(here.x)].furniture = Some(data.furniture("f_beaded_door").unwrap());
+        let mut map = Map::from_cells(data, 5, 1, cells);
+        map.open_sky(source, true);
+        let mut world = World::new(map, here)?;
+        world.enable_wave(Wave::CURRENT)?;
+        world.enable_senses(Calendar::new(0, 12, 30).unwrap())?;
+        assert_eq!(world.light_at(beyond), 0);
+        assert!(!world.can_see_with(&world.sight_pass_at(source), beyond));
+        assert_eq!(world.remembered(here), Some('+'));
+
+        assert_eq!(world.apply(Action::OpenHere), Outcome::Opened);
+        assert_eq!(world.player(), here);
+        assert!(world.light_at(beyond) > 0);
+        assert!(world.can_see_with(&world.sight_pass_at(source), beyond));
+        assert_eq!(world.remembered(here), Some('.'));
+        let (lights, emitters) = field::lighting(&world.map);
+        let senses = world.senses.as_ref().unwrap();
+        assert_eq!(*senses.lights, lights);
+        assert_eq!(*senses.light_emitters, emitters);
+        Ok(())
     }
 
     /// What: opening and closing a transparent glass door updates `remembered`

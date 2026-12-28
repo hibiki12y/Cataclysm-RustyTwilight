@@ -166,17 +166,26 @@ fn collisions_are_free_and_do_not_wrap() {
 }
 
 /// Wood and cardboard doors both open. Only the open wood door has TRANSPARENT.
+/// Even with current rules, a map outside a scenario keeps its full-turn close.
 #[test]
 fn door_transitions_affect_los_and_movement() {
     use Direction::*;
-    for (row, visible, step_cost) in [(".+.", true, 100), (".D.", false, 125)] {
+    for (row, visible, step_cost, wave) in [
+        (".+.", true, 100, None),
+        (".D.", false, 125, None),
+        (".+.", true, 100, Some(crt_core::Wave::CURRENT)),
+    ] {
         let mut world = World::new(map(&[row]), p(0, 0)).unwrap();
+        if let Some(wave) = wave {
+            world.enable_wave(wave).unwrap();
+        }
         assert!(world.map().sees(p(0, 0), p(1, 0)));
         assert!(!world.map().sees(p(0, 0), p(2, 0)));
         assert_eq!(world.apply(Action::Step(East)), Outcome::Opened);
         assert_eq!(world.map().sees(p(0, 0), p(2, 0)), visible);
         assert_eq!(world.player(), p(0, 0));
         assert_eq!(world.apply(Action::Close(East)), Outcome::Closed);
+        assert_eq!(world.elapsed_moves(), 200);
         assert!(!world.map().sees(p(0, 0), p(2, 0)));
         assert_eq!(world.apply(Action::Close(East)), Outcome::Blocked);
         assert_eq!(world.apply(Action::Open(East)), Outcome::Opened);

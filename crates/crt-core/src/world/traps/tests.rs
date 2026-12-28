@@ -282,6 +282,21 @@ fn altered_trap_saves_are_rejected_atomically() {
     let original = saved(&w);
     let mut target = trapped("tr_nailboard", 8);
     let before = saved(&target);
+    // A local event still uses the old save shape. An explicit origin
+    // must name an adjacent foreign map, never this map or an unknown one.
+    assert!(original["traps"]["last"].get("zone").is_none());
+    let old: WorldSnapshot = serde_json::from_value(original.clone()).unwrap();
+    let mut loaded = target.clone();
+    loaded.restore_snapshot(&old, |_| unreachable!()).unwrap();
+    assert!(loaded.trap_event().unwrap().zone.is_none());
+    assert_eq!(saved(&loaded), original);
+    for zone in [w.active_zone(), "missing"] {
+        let mut altered = original.clone();
+        altered["traps"]["last"]["zone"] = json!(zone);
+        let snap: WorldSnapshot = serde_json::from_value(altered).unwrap();
+        assert!(target.restore_snapshot(&snap, |_| unreachable!()).is_err());
+        assert_eq!(saved(&target), before);
+    }
     for (pointer, value) in [
         ("/traps/areas/valley/known", json!([[9, "tr_nailboard"]])),
         ("/traps/areas/valley/removed", json!([9, 9])),

@@ -374,6 +374,22 @@ impl World<'_> {
         format!("{} corpse", def.map_or(monster, |def| &def.name))
     }
 
+    /// Search a visible item type or a stock entry without looking up any
+    /// physical copy. Its contents, freshness and private notes are unknown.
+    pub fn loot_item_type(&self, kind: Item) -> LootItem {
+        let data = self.map().catalog();
+        let id = self.item_id(kind);
+        LootItem {
+            item: kind,
+            front: kind,
+            name: data.item_definition(id).map_or(id, |def| &def.name).into(),
+            note: None,
+            corpse: false,
+            drink: false,
+            perishable: false,
+        }
+    }
+
     /// Reuse the item search for both lists of an NPC trade. An individual
     /// item may have a note, contents or a custom label. A counted stock
     /// entry identifies only a type, so it has none of those instance fields.
@@ -394,15 +410,7 @@ impl World<'_> {
             let Some(kind) = data.item_kind(id) else {
                 return false;
             };
-            LootItem {
-                item: kind,
-                front: kind,
-                name: data.item_definition(id).map_or(id, |def| &def.name).into(),
-                note: None,
-                corpse: false,
-                drink: false,
-                perishable: false,
-            }
+            self.loot_item_type(kind)
         };
         self.filter_with_aliases(filter, item, translated, &[])
     }
