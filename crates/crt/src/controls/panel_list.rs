@@ -14,6 +14,7 @@ pub(crate) const PANELS: &[&PanelDef] = &[
     &bn::ATTACK,
     &bn::FACTIONS,
     &bn::PERKS,
+    &bn::CHAT,
     &community::TALK,
     &community::orders::ORDERS,
     &community::orders::GEAR,

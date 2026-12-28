@@ -1295,7 +1295,7 @@ test('only a live scenario on the BN map uses named actions, case-sensitive bind
   const press = char => ({ kind: 'command', command: { cmd: 'press', key: { char } } });
   const action = id => ({ kind: 'command', command: { cmd: 'action', id } });
   for (const [key, code, shiftKey, expected] of [
-    ['C', 'KeyC', true, press('"')], ['p', 'KeyP', false, action('bionics')],
+    ['C', 'KeyC', true, { kind: 'command', command: { cmd: 'panel', id: 'chat' } }], ['p', 'KeyP', false, action('bionics')],
     ['[', 'BracketLeft', false, action('mutations')], ['R', 'KeyR', true, action('read')],
     ['s', 'KeyS', false, press('X')], ['g', 'KeyG', false, action('pickup')],
   ]) {

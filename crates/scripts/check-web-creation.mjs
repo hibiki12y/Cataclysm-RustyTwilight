@@ -13,6 +13,7 @@ import { checkBnInput, checkBnTarget } from './web-bn-input.mjs';
 import { checkShelterExamine } from './web-bn-shelter.mjs';
 import { checkBnWait } from './web-bn-wait.mjs';
 import { checkBnPickupRules } from './web-bn-pickup-rules.mjs';
+import { checkBnDialogue } from './web-bn-dialogue.mjs';
 
 const manual = 'character.json';
 const automatic = 'autosave.json';
@@ -365,6 +366,7 @@ async function lobby(browser, dir) {
     const firstPlay = page.url();
     assert.equal(initial.hud.seed, 42);
     assert.match(await page.locator('body').innerText(), /대피소/);
+    await checkShelterExamine(page, messages, waitFor);
     await page.setViewportSize({ width: 390, height: 844 });
     await sheet(page, [/서윤/, /근시/, /무술 수련/, /생존/, /168 cm/, /전력 저장소/]);
     await turn();
@@ -547,7 +549,7 @@ async function checkShelter(page, messages, initial) {
     assert.doesNotMatch(await page.locator('body').innerText(), noPresets);
   };
   for (const [key, mode] of [
-    ['m', 'overmap'], ['M', 'community'], ['C', 'community'],
+    ['m', 'overmap'], ['M', 'community'], ['C', 'panel'],
     ['p', 'powers'], ['[', 'powers'], ['R', 'carried'], ['s', 'panel'],
   ]) {
     await press(key, mode);
@@ -560,8 +562,44 @@ async function checkShelter(page, messages, initial) {
       await press('ArrowLeft', 'community');
       await modal.filter({ hasText: 'You have no active missions!' }).waitFor();
     } else if (key === 'C') {
-      await modal.filter({ hasText: 'SURVIVORS' }).waitFor();
-      assert.doesNotMatch(await modal.innerText(), /You have no active missions!/);
+      const list = () => messages.at(-1).snapshot.list;
+      assert.equal(list().id, 'chat');
+      const dialog = page.locator('#list-modal .examine-dialog');
+      await dialog.filter({ hasText: 'Yell a sentence' }).waitFor();
+      const labels = await dialog.locator('.list-cell-first').allTextContents();
+      for (const label of ['Yell', 'Yell a sentence', 'Monologue', 'Emote']) assert(labels.includes(label));
+      assert(!(await modal.isVisible()));
+      await press('E', 'panel');
+      assert.equal(list().id, 'chat');
+      assert.equal(list().rows.length, 22);
+      assert.equal(list().rows[0].cells[0], 'Clear');
+      await press('Escape', 'panel');
+      assert.equal(list().rows.find(row => row.selected)?.shortcut, 'E');
+      await press('b', 'panel');
+      assert.equal(list().edit.char_limit, 128);
+      const input = dialog.locator('input.edit-input');
+      await input.waitFor();
+      const originalSize = page.viewportSize();
+      await page.setViewportSize({ width: 320, height: 568 });
+      assert(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+      assert((await input.boundingBox()).width >= 80);
+      const blank = messages.length;
+      const text = '한'.repeat(127) + '😀';
+      await input.fill(text);
+      assert.equal(await dialog.locator('.edit-count').textContent(), '128/128');
+      assert.equal(await input.getAttribute('aria-invalid'), 'false');
+      await input.dispatchEvent('compositionstart');
+      await input.press('Enter');
+      await input.dispatchEvent('compositionend');
+      await input.fill(text + '글');
+      assert.equal(await input.getAttribute('aria-invalid'), 'true');
+      assert(await dialog.locator('.btn-accent').isDisabled());
+      await input.press('Enter');
+      await press('Escape', 'panel');
+      assert.equal(messages.length, blank + 1);
+      assert.equal(list().id, 'chat');
+      assert(!list().edit);
+      await page.setViewportSize(originalSize);
     } else if (key === 's') {
       const { snapshot } = messages.at(-1);
       assert.equal(snapshot.list?.id, 'smash');
@@ -667,14 +705,36 @@ async function checkShelterInteractions(page, messages) {
   await step('Escape', 'move');
   assert.equal(messages.length, filtered + 1);
   await curtains(false);
+  const beforePeek = current().hud.clock.second;
+  const selectedKey = () => current().list.rows.find(row => row.selected)?.shortcut;
+  assert.equal(selectedKey(), 'p');
+  await step('ArrowDown', 'panel');
+  assert.equal(selectedKey(), 't');
+  const beforePeriod = messages.length;
+  await page.keyboard.press('.');
+  await step('ArrowDown', 'panel');
+  assert.equal(messages.length, beforePeriod + 1);
+  assert.equal(selectedKey(), 'p');
+  await step('Enter', 'panel', true);
+  assert.equal(current().list?.id, 'look');
+  assert.equal(current().hud.clock.second, beforePeek + 2);
+  assert.deepEqual(current().scene.focus, { x: x + 1, y });
+  await step('Escape', 'move');
+  await curtains(false);
   await step('p', 'panel', true);
   assert.equal(current().list?.id, 'look');
-  assert.deepEqual(current().scene.focus, { x: x + 1, y });
+  assert.equal(current().hud.clock.second, beforePeek + 4);
   await step('Escape', 'move');
   await step('o', 'move', true);
   await curtains(true);
   assert(!current().list.actions.some(item => item.key === 'p'));
+  assert.deepEqual(await choices.locator('.list-cursor').allTextContents(), ['p', 't']);
   assert(await choices.first().isDisabled());
+  const beforeDisabled = messages.length;
+  await page.keyboard.press('p');
+  await step('ArrowDown', 'panel');
+  assert.equal(messages.length, beforeDisabled + 1);
+  assert.equal(selectedKey(), 't');
   await step('Escape', 'move');
   await step('c', 'move', true);
   await curtains(false);
@@ -1159,7 +1219,7 @@ async function crossMapBoundary(browser, dir) {
               hover = data;
               return;
             }
-            if (request.command?.cmd === 'click') {
+            if (request.command?.cmd === 'map_click') {
               WebSocket.prototype.send = send;
               window.boundaryHover = hover && JSON.parse(hover);
               if (hover) send.call(this, hover);
@@ -1291,6 +1351,35 @@ async function modSettings(browser, dir) {
   });
 }
 
+// Use an ordinary shelter and a second independent browser page. The
+// spectator should receive speech, and never an unsent draft or its editor.
+async function dialogue(browser, dir) {
+  const save = join(dir, manual);
+  const args = ['--web', '127.0.0.1:0', '--lang', 'en', '--seed', '42', '--save', save];
+  await withServer(browser, dir, args, async ({ context, origin, stop }) => {
+    const { page, ready, messages, errors, quit } = await visit(context, origin);
+    await opening(page, 'en');
+    await page.keyboard.press('u');
+    await page.locator('[data-id=free] .cg-pick').click();
+    await page.locator('#cg-tab-scenario').click();
+    await page.selectOption('#cg-location', 'sloc_shelter');
+    await page.locator('#cg-tab-overview').click();
+    await page.fill('#cg-name', 'Sky');
+    await page.locator('#cg-next:enabled').click();
+    await ready('Sky');
+    const watch = await visit(context, origin + '/?role=watch');
+    await watch.ready('Sky', 'watch');
+    await checkBnDialogue(page, messages, watch);
+    assert.deepEqual(watch.errors, []);
+    assert.deepEqual(errors, []);
+    await quit();
+    await stop(false);
+    const game = load(save);
+    assert.equal(game.character.profession, 'unemployed');
+    assert.match(game.actions, /\{chat:\d+:\.\}/);
+  });
+}
+
 // Pick an armed profession and a location with multiple visible targets
 // through the normal character editor. No inventory fixtures are needed.
 async function targeting(browser, dir) {
@@ -1318,7 +1407,7 @@ async function targeting(browser, dir) {
 }
 
 await withBrowsers(async (browser, name) => {
-  for (const test of [lobby, solo, playNow, guestRoll, crossMapBoundary, modSettings, targeting]) {
+  for (const test of [lobby, solo, playNow, guestRoll, crossMapBoundary, modSettings, targeting, dialogue]) {
     const dir = mkdtempSync(join(tmpdir(), 'crt-creation-'));
     try {
       await test(browser, dir);

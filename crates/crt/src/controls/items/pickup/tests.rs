@@ -255,6 +255,84 @@ fn choose_between_cargo_and_ground_at_one_target() {
     assert_same(&recovered, &replay, "cargo pickup replay");
 }
 
+/// Both targets have rocks and an empty initial query. Replaying one
+/// square's search against the other must leave the second list intact.
+#[test]
+fn a_pickup_filter_stays_on_the_selected_square() {
+    let (mut game, a, b, _) = stacks();
+    let mut desk = Table::new(&game);
+    let open = |game: &mut Session<'static>, desk: &mut Table, at| {
+        let here = game.mission.world.player();
+        let dir = Direction::ALL
+            .into_iter()
+            .find(|&d| here.neighbor(d) == Some(at))
+            .unwrap();
+        desk.done(action("pickup"), game);
+        desk.done(
+            Command::Key {
+                key: crate::controls::step_key(dir),
+            },
+            game,
+        );
+        assert_eq!(game.menu.pickup_at, Some(at));
+        desk.done(key('/'), game);
+    };
+    open(&mut game, &mut desk, a);
+    let first = sheet(&game, &desk, Language::En);
+    let stale = Command::SubmitEdit {
+        editor: first["editor"].as_str().unwrap().into(),
+        previous: String::new(),
+        text: "rock".into(),
+    };
+    desk.press(Input::Esc, &mut game);
+    desk.press(Input::Esc, &mut game);
+    open(&mut game, &mut desk, b);
+    desk.refused(stale, &mut game, Refused::Text);
+    assert!(game.menu.filter.is_empty() && game.editing());
+    assert_eq!(game.menu.pickup_rows(&game.mission.world).len(), 2);
+    assert!(game.commands().is_empty());
+}
+
+/// Open the same square twice, once for the cart and once for the floor.
+/// Only the current search can filter the stacks, including after reload.
+#[test]
+fn a_cargo_filter_cannot_replace_a_ground_search() {
+    let (mut game, _, cargo, ground) = cart();
+    let history = game.commands().to_owned();
+    let mut desk = Table::new(&game);
+    desk.done(action("pickup"), &mut game);
+    desk.done(key('1'), &mut game);
+    assert!(sheet(&game, &desk, Language::En).get("editor").is_none());
+    desk.done(key('/'), &mut game);
+    let submit = |game: &Session<'static>, desk: &Table| {
+        let view = sheet(game, desk, Language::En);
+        Command::SubmitEdit {
+            editor: view["editor"].as_str().unwrap().into(),
+            previous: view["filter"].as_str().unwrap().into(),
+            text: "rag".into(),
+        }
+    };
+    let stale = submit(&game, &desk);
+    desk.press(Input::Esc, &mut game);
+    desk.press(Input::Esc, &mut game);
+    desk.done(action("pickup"), &mut game);
+    desk.done(key('2'), &mut game);
+    desk.done(key('/'), &mut game);
+    let valid = submit(&game, &desk);
+    let mut game = reload(&game);
+    desk.refused(stale, &mut game, Refused::Text);
+    assert!(game.menu.filter.is_empty() && game.editing());
+    desk.done(valid, &mut game);
+    assert!(!game.editing());
+    assert_eq!(game.menu.filter, "rag");
+    assert_eq!(
+        game.menu.pickup_rows(&game.mission.world)[0].item.id,
+        ground
+    );
+    assert!(game.mission.world.cargo_item(cargo).is_some());
+    assert_eq!(game.commands(), history);
+}
+
 /// A no-match draft stays open and Esc restores the marked rows. Reopening
 /// and canceling the list must never commit a search or consume time.
 #[test]

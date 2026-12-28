@@ -114,7 +114,7 @@ test('BN item selectors, directions, powers, interaction and camera shortcuts ar
   };
   for (const [key, id] of Object.entries(actions)) assert.deepEqual(input(key), action(id), key);
   const panels = {
-    r: 'reload-item', U: 'unload-item', '|': 'wait',
+    r: 'reload-item', U: 'unload-item', '|': 'wait', C: 'chat',
     a: 'use-item', '%': 'item-actions', B: 'butchery', '/': 'transfer', '+': 'armor-layers',
     '#': 'factions', '{': 'default-ammo', Y: 'zones', Home: 'diary', ')': 'scoreboard', ';': 'look', x: 'look',
   };
@@ -123,7 +123,7 @@ test('BN item selectors, directions, powers, interaction and camera shortcuts ar
   assert.deepEqual(input({ key: 'm', ctrlKey: true }), action('auto_travel_mode'));
   assert.deepEqual(input({ key: 'Tab', shiftKey: true }), action('toggle_manual_combat_mode'));
   const native = {
-    f: '*', s: 'X', C: '"', '^': '$',
+    f: '*', s: 'X', '^': '$',
     '@': '%', M: 'M', m: 'm', '<': ']', '>': '[', '.': '.', 5: '.',
   };
   for (const [key, value] of Object.entries(native)) assert.deepEqual(input(key), char(value), key);
@@ -516,4 +516,50 @@ test('auto pickup manager dispatches advertised BN actions only once', () => {
   }
   assert.deepEqual(input('s', { ...state, editing: true }), char('s'));
   assert.deepEqual(input('s', { ...state, list: { id: 'safe_mode' } }), char('t'));
+});
+
+/// TARGET has no ordinary reload or unload shortcut. Internal aliases for
+/// reloading, reading and confirming must not escape an item action menu.
+test('BN target and inventory prompts cannot invoke internal action letters', () => {
+  const aim = { mode: 'aim', actions: [{ key: ':' }, { key: '-' }] };
+  const item = { mode: 'carried', map: false, item_action: 'inventory_item' };
+  for (const key of ['r', 'U', ':', '-']) assert.equal(input(key, aim), null, key);
+  for (const key of ['b', ':', '.']) {
+    assert.equal(input(key, item), null, key);
+    assert.deepEqual(input(key, { ...item, editing: true }), char(key));
+  }
+  for (const action of ['RELOAD', 'READ', 'UNLOAD']) {
+    for (const key of keyboardBindings(action, 'INVENTORY_ITEM')) {
+      assert.deepEqual(input(key, item), char(key));
+    }
+  }
+  assert.deepEqual(input('Enter', item), press('enter'));
+  assert.deepEqual(input('ArrowLeft', item), press('esc'));
+  assert.deepEqual(input('r'), panel('reload-item'));
+  assert.deepEqual(input('U'), panel('unload-item'));
+});
+
+/// Chat and emotes use their own letters, including q to select an emote.
+/// Only a currently offered row may run, never a legacy save or restart key.
+test('C opens the chat menu with case-sensitive actions and no map shortcuts', () => {
+  assert.deepEqual(input('C'), panel('chat'));
+  const row = (shortcut, id, enabled = true) => ({
+    shortcut, id, enabled,
+    command: { cmd: 'choose', panel: 'chat', row: id, action: '.' },
+  });
+  const rows = [...'tabOEwGDrqjkp'].map((key, i) => row(key, i + 1));
+  const chat = { mode: 'panel', map: false, list: { id: 'chat', rows } };
+  for (const entry of rows) {
+    assert.deepEqual(input(entry.shortcut, chat), { kind: 'command', command: entry.command });
+    assert.equal(input({ key: entry.shortcut, repeat: true }, chat), null);
+  }
+  for (const key of ['.', 'R', 'P', 'g', 'e']) assert.equal(input(key, chat), null);
+  assert.deepEqual(input('ArrowDown', chat), press('down'));
+  assert.deepEqual(input('Escape', chat), press('esc'));
+  assert.deepEqual(input('Enter', chat), press('enter'));
+  assert.deepEqual(input('q', { ...chat, editing: true }), char('q'));
+  const other = row('a', 3);
+  other.command.row = 5;
+  const stale = { ...chat, list: { id: 'chat', rows: [other, row('b', 4, false)] } };
+  for (const key of ['a', 'b', 't', 'p', 'r']) assert.equal(input(key, stale), null);
 });

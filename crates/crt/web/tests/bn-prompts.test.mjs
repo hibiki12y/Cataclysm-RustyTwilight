@@ -10,6 +10,85 @@ const task = { ...map, actions: [choice('_', 'Pet transfer'), choice('m', 'Map')
 const input = (snapshot, key, event) => translateDomKey({ key, ...event }, snapshot, bn);
 const direct = key => ({ kind: 'command', command: { cmd: 'key', key } });
 
+// A direction acts immediately in an adjacent prompt. It must not turn
+// into another step when the answer closes the prompt on a slow link.
+test('one direction cannot both answer a prompt and walk on the next map', () => {
+  const opts = { allowImePhysical: true };
+  const guard = new KeyRepeatGuard();
+  const prompts = [
+    ...['open', 'close', 'reach'].map(mode => ({ ...map, mode })),
+    ...['examine', 'pickup', 'peek', 'jump', 'smash'].map(id => ({ ...map, mode: 'panel', list: { id } })),
+  ];
+  for (const prompt of prompts) {
+    for (const event of [
+      { key: 'ArrowUp' }, { key: 'l', code: 'KeyL' },
+      { key: 'Home', code: 'Numpad7' }, { key: 'Process', code: 'KeyJ', isComposing: true },
+    ]) {
+      const held = { ...event, repeat: true };
+      assert.equal(guard.shouldIgnore(event, prompt, opts), false);
+      assert.equal(input(prompt, event.key, event)?.kind, 'command');
+      assert.equal(guard.shouldIgnore(held, prompt, opts), true);
+      assert.equal(guard.shouldIgnore(held, map, opts), true);
+      guard.onKeyUp(event);
+      assert.equal(guard.shouldIgnore(held, map, opts), false);
+    }
+  }
+});
+
+// A held n after declining an attack or a held chat shortcut must not
+// walk the survivor. The same keys can still navigate unbound lists.
+test('examine and chat shortcuts stay consumed until physical key release', () => {
+  const guard = new KeyRepeatGuard();
+  const opts = { allowImePhysical: true };
+  const menu = (id, keys) => ({ ...map, mode: 'panel', map: false, list: {
+    id, rows: [...keys].map((shortcut, i) => ({
+      shortcut, enabled: true, id: i + 1,
+      command: { cmd: 'choose', panel: id, row: i + 1, action: '.' },
+    })),
+  } });
+  for (const [prompt, key] of [
+    [menu('examine', 'yn'), 'n'], [menu('examine', 'yn'), 'Y'],
+    [menu('examine', 'Jj'), 'j'], [menu('chat', 'jb'), 'b'], [menu('chat', 'jk'), 'k'],
+  ]) {
+    const event = { key, code: 'Key' + key.toUpperCase() };
+    assert.equal(input(prompt, key, event)?.command.cmd, 'choose');
+    assert.equal(guard.shouldIgnore(event, prompt, opts), false);
+    guard.shouldIgnore({ key: 'Shift', code: 'ShiftLeft' }, map, opts);
+    const held = { ...event, key: key.toLowerCase(), repeat: true };
+    assert.equal(guard.shouldIgnore(held, map, opts), true);
+    guard.onKeyUp(event);
+    assert.equal(guard.shouldIgnore(held, map, opts), false);
+  }
+  for (const id of ['examine', 'chat']) {
+    const prompt = menu(id, 'yn');
+    for (const key of ['ArrowDown', 'ArrowUp', 'j', 'k']) {
+      assert.equal(guard.shouldIgnore({ key }, prompt, opts), false);
+      assert.equal(guard.shouldIgnore({ key, repeat: true }, prompt, opts), false);
+    }
+  }
+  const look = { ...map, mode: 'panel', list: { id: 'look' } };
+  for (const key of ['j', 'k', 'ArrowDown', 'n', '8']) {
+    assert.equal(guard.shouldIgnore({ key, repeat: true }, look, opts), false);
+  }
+});
+
+// Pressing another key during a server round trip must not release the
+// earlier answer. Track the physical key across IME and Shift changes.
+test('two overlapping answers are released independently', () => {
+  const guard = new KeyRepeatGuard();
+  const opts = { allowImePhysical: true };
+  const prompt = { ...map, mode: 'panel', list: { id: 'examine' } };
+  const east = { key: 'Process', code: 'KeyL', isComposing: true };
+  const north = { key: 'ArrowUp', code: 'ArrowUp' };
+  assert.equal(guard.shouldIgnore(east, prompt, opts), false);
+  assert.equal(guard.shouldIgnore(north, prompt, opts), false);
+  guard.onKeyUp(north);
+  assert.equal(guard.shouldIgnore({ ...north, repeat: true }, map, opts), false);
+  assert.equal(guard.shouldIgnore({ key: 'l', code: 'KeyL', repeat: true }, map, opts), true);
+  guard.reset();
+  assert.equal(guard.shouldIgnore({ key: 'l', code: 'KeyL', repeat: true }, map, opts), false);
+});
+
 // The server accepts only the work menu and the map until this task ends.
 // The usual martial arts binding would leave the player unable to continue.
 test('pending work takes priority over ordinary movement and action bindings', () => {

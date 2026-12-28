@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { inspectTarget, lookCursorFocus, packTileKey, pointedLookCommand, SceneReconstructor, translateDomKey } from '../protocol.js';
+import { inspectTarget, lookCursorFocus, mapClickCommand, packTileKey, pointedLookCommand, SceneReconstructor, translateDomKey } from '../protocol.js';
 import { renderSidebar } from '../panels.js';
 import { buildRenderLayers, MapRenderer, Viewport } from '../renderer.js';
 
@@ -12,6 +12,48 @@ function edge(zone, x, y, origin, floor = 0) {
 
 const shown = (x, y) => ({ seen: 'shown', at: { x, y }, terrain: { id: 0, glyph: '.' },
   furniture: { id: 1, glyph: 'b' }, contents: {} });
+
+/// A direction prompt changes the mobile HUD height. Until the next
+/// frame, clicking the stretched image must still pick the visible tile.
+test('a canvas resize before repaint preserves the displayed hit targets', () => {
+  for (const projection of ['square', 'isometric']) {
+    const rect = { left: 3, top: 8, width: 568, height: 180 };
+    const canvas = { getContext: () => ({}), getBoundingClientRect: () => rect };
+    const renderer = new MapRenderer(canvas);
+    renderer.viewport = new Viewport({ projection, width: 32, focus: { x: 90, y: 74 },
+      rect: { x: 0, y: 0, w: 568, h: 262 } });
+    renderer.mapSize = { width: 240, height: 240 };
+    for (const at of [{ x: 91, y: 74 }, { x: 89, y: 73 }, { x: 90, y: 74 }]) {
+      const tile = renderer.viewport.square(at);
+      const pick = renderer.pickClient(rect.left + tile.x + tile.w / 2,
+        rect.top + (tile.y + tile.h / 2) * rect.height / 262);
+      assert.deepEqual(pick, at);
+    }
+    rect.width = 0;
+    assert.equal(renderer.pickClient(0, 0), null);
+  }
+});
+
+/// Bind the two mouse buttons to the displayed scene and preserve touch
+/// movement. Old campaigns do not have a window or a scenario mouse mode.
+test('scenario clicks identify their map, turn, mode and route intent', () => {
+  const scene = edge('bn/start', 120, 120, [-60, 30], -1);
+  const state = { map: true, mode: 'move', action: 34, scene };
+  const at = { x: 121, y: 120 };
+  const mouse = { button: 0, pointerType: 'mouse' };
+  const expected = { cmd: 'map_click', origin: [-60, 30, -1], at: [121, 120], action: 34,
+    mode: 'move', button: 'primary', travel: true };
+  assert.deepEqual(mapClickCommand(state, at, mouse, 'bn'), expected);
+  assert.deepEqual(mapClickCommand(state, at, { ...mouse, button: 2 }, 'bn'),
+    { ...expected, button: 'secondary', travel: false });
+  for (const mode of ['aim', 'panel', 'open', 'close']) {
+    assert.deepEqual(mapClickCommand({ ...state, mode }, at, mouse, 'bn'), { ...expected, mode, travel: false });
+  }
+  assert.equal(mapClickCommand(state, at, { ...mouse, pointerType: 'touch' }, 'bn').travel, false);
+  assert.equal(mapClickCommand(state, at, mouse, 'crt').travel, false);
+  assert.equal(mapClickCommand({ ...state, question: {} }, at, mouse, 'bn'), null);
+  assert.deepEqual(mapClickCommand({ ...state, scene: {} }, at, mouse, 'bn'), { cmd: 'click', ...at, button: 'primary' });
+});
 
 // Travel east across an area seam and return diagonally across a corner.
 // Both projections must paint the destination before the current zone changes.

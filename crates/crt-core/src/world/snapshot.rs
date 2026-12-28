@@ -826,6 +826,7 @@ impl<'a> World<'a> {
         );
         next.validate_mana()?;
         next.validate_features(self)?;
+        next.validate_distant_chat()?;
         next.pool_sprinkler_tanks();
         *self = next;
         Ok(())

@@ -37,7 +37,7 @@ fn aim_label(lang: Language, a: Aim) -> &'static str {
     }
 }
 
-fn rule_label(lang: Language, rule: AllyRule) -> &'static str {
+pub(crate) fn rule_label(lang: Language, rule: AllyRule) -> &'static str {
     use AllyRule::*;
     match rule {
         UseGuns => lang.text("총기 사용", "Use guns"),
@@ -258,7 +258,7 @@ fn push_rule_rows(list: &mut ListPanel, npc: &Npc, lang: Language) {
         [
             lang.text("조준", "Aim").to_owned(),
             aim_label(lang, rules.aim).to_owned(),
-            idle_mark.to_owned(),
+            String::new(),
         ],
     ));
     list.rows.push(PanelRow::new(

@@ -168,7 +168,8 @@ test('the map, mission journal and survivor conversation have separate shortcuts
       renderHelpModal(help, true, lang, mode, { scenario: true });
       const hints = help.children[0].children[1].children.map(row => text(row).trim());
       assert(hints.includes('M ' + missions));
-      assert(hints.includes(chatKey + ' ' + talk));
+      const chat = lang === 'ko' ? '대화, 외치기, 동료 지시' : 'Chat, yell or give orders';
+      assert(hints.includes(chatKey + ' ' + (mode === 'bn' ? chat : talk)));
       if (mode === 'bn') assert(text(help).includes('> / <'));
     }
     const legacy = element();
@@ -207,8 +208,8 @@ test('the mission journal and conversations keep their own titles in the shared 
 test('scenario help describes direct BN selectors instead of legacy inventory actions', (t) => {
   const { element, text } = withDocument(t);
   for (const [lang, hints] of [
-    ['ko', ['C 주변 생존자와 대화', 'p / [ 바이오닉 / 변이', 'R 읽을 책 선택', 's 강타']],
-    ['en', ['C Talk to a nearby survivor', 'p / [ Bionics / mutations', 'R Choose a book to read', 's Smash']],
+    ['ko', ['C 대화, 외치기, 동료 지시', 'p / [ 바이오닉 / 변이', 'R 읽을 책 선택', 's 강타']],
+    ['en', ['C Chat, yell or give orders', 'p / [ Bionics / mutations', 'R Choose a book to read', 's Smash']],
   ]) {
     for (const [mode, scenario] of [['bn', true], ['bn', false], ['crt', true]]) {
       const help = element();
@@ -355,7 +356,7 @@ function actionSnapshot() {
     actions: [
       { key: 'm', label: 'Overmap', pick: { cmd: 'open', key: 'm' } },
       { key: 'M', label: 'Missions', pick: { cmd: 'open', key: 'M' } },
-      { key: 'C', label: 'Talk', pick: { cmd: 'open', key: '"' } },
+      { key: 'C', label: 'Chat', pick: { cmd: 'panel', id: 'chat' } },
       { key: 'r', label: 'Restart', pick: { cmd: 'restart' } },
       ...panels.map(id => ({ label: id, pick: { cmd: 'panel', id } })),
     ],

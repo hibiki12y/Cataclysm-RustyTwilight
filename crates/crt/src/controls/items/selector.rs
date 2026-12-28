@@ -369,6 +369,41 @@ impl ItemMenu {
 }
 
 impl Session<'_> {
+    /// Numbered inventory areas are relative to the survivor. The same
+    /// number after a step or a change of floor refers to a different tile.
+    pub(in crate::controls) fn inventory_origin(&self) -> String {
+        let world = &self.mission.world;
+        let at = world.player();
+        match world.map().absolute_position(at) {
+            Some([x, y, z]) => format!("{x},{y},{z}"),
+            None => format!("{}:{},{}", world.active_zone(), at.x, at.y),
+        }
+    }
+
+    /// A filter can be submitted only to the same selector or pickup
+    /// source. The ordinary action shortcuts stay hidden during editing.
+    pub(crate) fn item_filter_editor(&self) -> Option<String> {
+        if !self.menu.editing {
+            return None;
+        }
+        match self.mode {
+            Mode::Carried => Some(format!(
+                "carried:{}:{}",
+                self.menu.selector?.id(),
+                self.inventory_origin()
+            )),
+            Mode::Nearby => {
+                let source = self
+                    .menu
+                    .pickup
+                    .as_ref()?
+                    .filter_source(self.menu.pickup_at)?;
+                Some(format!("nearby:{}:{source}", self.inventory_origin()))
+            }
+            _ => None,
+        }
+    }
+
     /// A robot or whistle uses the inventory's own controls. Show the item
     /// before deployment or noise, even when A targeted the wielded copy.
     pub(crate) fn inspect_special_use(&mut self, id: u64) -> Result<()> {

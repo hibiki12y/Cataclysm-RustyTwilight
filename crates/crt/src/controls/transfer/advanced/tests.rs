@@ -6,7 +6,7 @@ use super::*;
 use crate::{
     client::{
         tests::{assert_same, shelter, Table},
-        Command, Input,
+        Command, Input, Refused,
     },
     controls::{
         gear_testing::{give, reload},
@@ -67,6 +67,88 @@ fn bag() -> (Session<'static>, [u64; 4]) {
 fn filter(game: &mut Session<'static>, table: &mut Table, text: &str) {
     table.press(Input::Char('/'), game);
     enter_text(game, table, text);
+}
+
+fn submit(game: &Session, text: &str) -> Command {
+    let field = screen(game).edit.unwrap();
+    Command::SubmitEdit {
+        editor: field.editor,
+        previous: field.text,
+        text: text.into(),
+    }
+}
+
+/// Neither pane has an explicit row yet. Switching panes invalidates a
+/// delayed filter, but changing the live draft must keep its identity.
+#[test]
+fn filters_stay_with_the_pane_that_opened_them() {
+    let (mut game, _) = bag();
+    let mut table = open(&mut game);
+    table.press(Input::Char('/'), &mut game);
+    let stale = submit(&game, "rock");
+    table.press(Input::Esc, &mut game);
+    press(&mut game, &mut table, 'l');
+    table.press(Input::Char('/'), &mut game);
+    table.refused(stale, &mut game, Refused::Text);
+    let editor = screen(&game).edit.unwrap().editor;
+    assert!(screen(&game).filter.is_empty());
+    table.type_keys("ro", &mut game);
+    assert_eq!(screen(&game).edit.unwrap().editor, editor);
+    let mut game = reload(&game);
+    table.done(
+        Command::SubmitEdit {
+            editor,
+            previous: "ro".into(),
+            text: "rock".into(),
+        },
+        &mut game,
+    );
+    assert_eq!(screen(&game).filter, "rock");
+    assert_eq!(screen(&game).rows.len(), 1);
+    assert!(game.commands().is_empty());
+}
+
+/// Keep the same physical stack selected while changing the destination
+/// and then widening the set of visible items. Neither old answer can move it.
+#[test]
+fn transfers_reject_a_changed_destination_or_bulk_filter() {
+    let (mut game, ids) = bag();
+    let before = game.mission.world.elapsed_moves();
+    let mut table = open(&mut game);
+    press(&mut game, &mut table, 'l');
+    filter(&mut game, &mut table, "rock");
+    press(&mut game, &mut table, 'm');
+    let amount = submit(&game, "1");
+    let row = game.panel().unwrap().row;
+    assert_eq!(row, Some(ids[0] * 2));
+    table.press(Input::Esc, &mut game);
+    press(&mut game, &mut table, 'h');
+    let adjacent = screen(&game)
+        .actions
+        .into_iter()
+        .filter_map(|action| action.key)
+        .find(|&key| matches!(key, '1'..='4' | '6'..='9'))
+        .unwrap();
+    press(&mut game, &mut table, adjacent);
+    press(&mut game, &mut table, 'l');
+    press(&mut game, &mut table, 'm');
+    assert_eq!(game.panel().unwrap().row, row);
+    table.refused(amount, &mut game, Refused::Text);
+    assert_eq!(screen(&game).edit.unwrap().text, "");
+    table.press(Input::Esc, &mut game);
+    press(&mut game, &mut table, 'z');
+    let all = submit(&game, "Y");
+    table.press(Input::Esc, &mut game);
+    press(&mut game, &mut table, 'x');
+    press(&mut game, &mut table, 'z');
+    assert_eq!(game.panel().unwrap().row, row);
+    table.refused(all, &mut game, Refused::Text);
+    assert_eq!(screen(&game).edit.unwrap().text, "");
+    for id in ids {
+        assert!(game.mission.world.instance(id).unwrap().position.is_none());
+    }
+    assert!(game.commands().is_empty());
+    assert_eq!(game.mission.world.elapsed_moves(), before);
 }
 
 /// Choosing locations, rows and independent filters must never drop the bag

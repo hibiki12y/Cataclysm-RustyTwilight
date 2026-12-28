@@ -667,21 +667,42 @@ export function resolveGameplayKey(event) {
   return event.key;
 }
 
-/**
- * Tracks a held key that answered Snapshot.question and suppresses its repeats
- * even after the question closes (matching graphics/mod.rs key_down()).
- * Outside questions, movement arrows, Backspace, and (on map) vi-keys/numpad repeat.
- */
+// Adjacent actions accept a single direction. In a list, the same physical
+// key can either choose a row or scroll, depending on its current shortcuts.
+function answersScenarioPrompt(snapshot, key, code) {
+  const { map, mode, list } = snapshot;
+  if (snapshot.editing || snapshot.status?.slots?.selected != null) return false;
+  if (mode === 'move') return Boolean(scenarioMoveChoices(snapshot));
+  if (mode === 'open' || mode === 'close' || mode === 'reach') return true;
+  if (mode !== 'panel') return false;
+  if (map) return ['examine', 'pickup', 'peek', 'jump', 'smash'].includes(list?.id);
+  if (list?.id === 'jump') return list.actions?.some(item => item.key === key);
+  if (list?.id !== 'examine' && list?.id !== 'chat' && !dialogueReplies(list)) return false;
+  // Resolve a fresh press so repeated shortcuts cannot become navigation.
+  return scenarioKey(key, { code }, snapshot, {})?.command?.cmd === 'choose';
+}
+
+const isZoom = action => action === 'zoom_in' || action === 'zoom_out';
+
+// Respect the current binding, including Ctrl chords, without treating a
+// literal z in an editor or a submenu as a map zoom.
+function repeatsZoom(event, snapshot, bindings) {
+  const mapped = translateDomKey(event, snapshot, { keymap: 'bn', bindings });
+  return isZoom(mapped?.action) ||
+    (snapshot.mode === 'overmap' && ['z', 'Z'].includes(mapped?.command?.key?.char));
+}
+
+/** Keep each physical answer consumed until release, even after the map returns. */
 export class KeyRepeatGuard {
   constructor() {
-    /** @type {string | null} */
-    this.answered = null;
+    /** @type {Set<string>} */
+    this.answered = new Set();
   }
 
   /**
    * @param {{ key: string, code?: string, repeat?: boolean, isComposing?: boolean }} event
    * @param {{ question?: any, lesson?: any, map?: boolean, mode?: string, editing?: boolean, list?: any, overmap_mini?: { kind?: string } | null } | null} snapshot
-   * @param {{ allowImePhysical?: boolean }} [opts={}]
+   * @param {{ allowImePhysical?: boolean, bindings?: Record<string, string> }} [opts={}]
    * @returns {boolean} true if this keydown must be dropped without sending a command
    */
   shouldIgnore(event, snapshot, opts = {}) {
@@ -689,8 +710,6 @@ export class KeyRepeatGuard {
       return true;
     }
     const covered = Boolean(snapshot?.question || snapshot?.lesson);
-    const asked = covered || Boolean(opts.allowImePhysical &&
-      (scenarioMoveChoices(snapshot) || scenarioSmashPrompt(snapshot)));
     const imeFallback =
       Boolean(opts?.allowImePhysical) &&
       !covered &&
@@ -705,25 +724,25 @@ export class KeyRepeatGuard {
     const onLiveMap = snapshot?.map && snapshot.mode === 'move';
     const cursor = bn && (snapshot.mode === 'overmap' || (snapshot.map && ['aim', 'panel'].includes(snapshot.mode)));
     const key = imeFallback ? resolveGameplayKey(event) : event.key;
+    const asked = covered || (bn && answersScenarioPrompt(snapshot, key, event.code));
+    if (!repeat) {
+      if (asked && !BARE_MODIFIERS.has(event.key)) this.answered.add(id);
+      else this.answered.delete(id);
+      return false;
+    }
+    if (asked || this.answered.has(id)) return true;
     const repeatable =
       REPEATABLE_KEYS.has(key) ||
       (bn && !snapshot.editing && !snapshot.map && snapshot.mode === 'panel' &&
-        snapshot.list?.id === 'transfer' && TRANSFER_SCROLL.has(key)) ||
-      (!snapshot?.editing && !asked && (onLiveMap || cursor) &&
+        ((snapshot.list?.id === 'transfer' && TRANSFER_SCROLL.has(key)) ||
+          (dialogueReplies(snapshot.list) && DIALOGUE_SCROLL.has(key)) ||
+          (['chat', 'examine'].includes(snapshot.list?.id) && (key === 'j' || key === 'k')))) ||
+      (!snapshot?.editing && (onLiveMap || cursor) &&
         (REPEATABLE_MOVE_CHARS.has(key) ||
           (bn && /^[HJKL]$/.test(key)) ||
-          REPEATABLE_NUMPAD_CODES.has(event.code ?? '')));
-    if (repeat && (asked || this.answered === id || !repeatable)) {
-      return true;
-    }
-    if (!repeat) {
-      if (asked && !BARE_MODIFIERS.has(event.key)) {
-        this.answered = id;
-      } else if (!asked) {
-        this.answered = null;
-      }
-    }
-    return false;
+          REPEATABLE_NUMPAD_CODES.has(event.code ?? ''))) ||
+      (bn && !snapshot.editing && repeatsZoom(event, snapshot, opts.bindings));
+    return !repeatable;
   }
 
   /**
@@ -732,13 +751,11 @@ export class KeyRepeatGuard {
   onKeyUp(event) {
     if (!event) return;
     const id = event.code || event.key;
-    if (this.answered === id) {
-      this.answered = null;
-    }
+    this.answered.delete(id);
   }
 
   reset() {
-    this.answered = null;
+    this.answered.clear();
   }
 }
 
@@ -814,7 +831,7 @@ const BN_ACTIONS = new Map([
   ['grab', 'G', character('G')],
   ['haul', '\\'],
   ['butcher', 'B', panel('butchery')],
-  ['chat', 'C', character('"')],
+  ['chat', 'C', panel('chat')],
   ['look', ';', panel('look')],
   ['peek', 'X'],
   ['listitems', 'V'],
@@ -1113,8 +1130,6 @@ function targetKey(key, event, snapshot, projection, shiftView = false) {
       return pick?.cmd === 'key' && pick.key === (key === 'a' ? 'z' : key)
         ? command(pick) : null;
     }
-    case 'r': return character(':');
-    case 'U': return character('-');
     default: return directionKey(key, projection);
   }
 }
@@ -1143,6 +1158,48 @@ export function overmapSelection(center, size, bounds, x, y) {
   const at = [center[0] + col - (cols >> 1), center[1] + row - (rows >> 1), center[2]];
   if (!at.every(signed) || at.every((v, i) => v === center[i])) return null;
   return { cmd: 'map_note', at, action: { op: 'inspect', center, size } };
+}
+
+// Chat, companion orders and the emote picker have independent letters.
+// An emote can even have q, p, r or a vi direction as its shortcut.
+function chatKey(key, event, list) {
+  const row = list.rows?.find(entry => entry.shortcut === key);
+  if (row) {
+    const pick = row.command;
+    return !event.repeat && row.enabled && !row.danger && pick?.cmd === 'choose' &&
+      pick.panel === 'chat' && pick.row === row.id && pick.action === '.' ? command(pick) : null;
+  }
+  if (['Escape', 'q', 'Q', ' '].includes(key)) return press('esc');
+  if (key === 'ArrowUp' || key === 'k' || event.code === 'Numpad8') return press('up');
+  if (key === 'ArrowDown' || key === 'j' || event.code === 'Numpad2') return press('down');
+  if (key === 'PageUp' || key === 'PageDown') return pressDomKey(key);
+  if (!event.repeat && (key === 'Enter' || key === '/')) return pressDomKey(key);
+  return null;
+}
+
+// The partner picker also uses "talk", but only an ongoing exchange has
+// a passage and reply letters. A filter can leave gaps in those letters.
+const dialogueReplies = list => list?.id === 'talk' && Boolean(list.passage);
+const DIALOGUE_SCROLL = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown']);
+
+function dialogueKey(key, event, list) {
+  if (DIALOGUE_SCROLL.has(key)) return pressDomKey(key);
+  if (event.repeat) return null;
+  if (key === '/') return pressDomKey(key);
+
+  const choose = (pick, id, action) => pick?.cmd === 'choose' && pick.panel === 'talk' &&
+    pick.row === id && pick.action === action ? command(pick) : null;
+  const action = (letter, id) => choose(list.actions?.find(item => item.key === letter)?.pick, id, letter);
+  const row = key === 'Enter' || key === 'Y' ? list.rows?.find(item => item.selected)
+    : /^[a-z]$/.test(key) && list.rows?.find(item => item.shortcut === key);
+  if (key === 'Escape' || (key === 'x' && !row)) return action('x', 0);
+  if (!row || !Number.isSafeInteger(row.id) || row.id <= 0) return null;
+
+  // A direct shortcut can highlight a locked or dangerous reply. Only
+  // uppercase Y may confirm the currently selected, enabled warning.
+  if (key === 'Y') return row.enabled && row.danger ? action('y', row.id) : null;
+  if (row.enabled && !row.danger) return choose(row.command, row.id, '.');
+  return key === 'Enter' ? null : choose(row.command, row.id, ' ');
 }
 
 function overmapKey(key, snapshot) {
@@ -1241,10 +1298,17 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
     if (key === 'Tab' && event.shiftKey) key = 'Shift+Tab';
     const id = mappedAction(key, overrides);
     // Holding a rebound camera key cannot repeat a newly assigned action.
-    if (event.repeat && id && overrides?.[id] === key && !id.startsWith('shift_')) return local('noop');
+    if (event.repeat && id && overrides?.[id] === key && !id.startsWith('shift_') && !isZoom(id)) return local('noop');
     const binding = bnAction(id, snapshot, overrides);
     if (binding) return binding.kind === 'local' ? local(binding.action) : command(binding.command);
     return directionKey(key, projection, hud?.pace?.by === 'driving');
+  }
+
+  if (!map && mode === 'panel' && snapshot.list?.id === 'chat') {
+    return chatKey(key, event, snapshot.list);
+  }
+  if (!map && mode === 'panel' && dialogueReplies(snapshot.list)) {
+    return dialogueKey(key, event, snapshot.list);
   }
 
   // A modal's BN QUIT is not the server's Quit command. The server also
@@ -1369,7 +1433,10 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
     // INVENTORY has two navigation modes. Forward and reverse both toggle
     // them, without invoking the map's autoattack or manual combat bindings.
     if (!detail && key === 'Tab') return event.repeat ? local('noop') : character('\t');
-    if (detail && (key === 'r' || key === 'R')) return character(key);
+    // b, : and . are internal replay codes for Read, Reload and Confirm.
+    // Only the actual INVENTORY_ITEM bindings may request these actions.
+    if (detail && ['b', ':', '.'].includes(key)) return null;
+    if (detail && (key === 'r' || key === 'R')) return event.repeat ? null : character(key);
     if (key === 'ArrowRight' && snapshot.item_action === 'inventory') return press('enter');
     if (key === 'ArrowLeft' && detail) return press('esc');
   }
@@ -1405,6 +1472,9 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
       }
     }
     if (id === 'examine') {
+      // UILIST confirms with Enter. A literal period must never send the
+      // server's internal confirm action for the currently selected row.
+      if (key === '.' || (key === 'Enter' && event.repeat)) return null;
       const rows = snapshot.list.rows;
       if ((key === 'Y' || key === 'N') && rows?.length === 2 &&
           rows.every(row => ['y', 'n'].includes(row.shortcut))) {
@@ -1413,6 +1483,7 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
       // Only a visible, enabled shortcut can run a whole-menu action. A
       // stale t or an unbound T must never tear down a curtain.
       const row = rows?.find(entry => entry.shortcut === key);
+      if (row && !row.enabled && !row.detail) return null;
       const shortcut = /^[a-z0-9]$/i.test(key);
       if (!rows || !shortcut || row?.enabled) {
         const pick = snapshot.list.actions?.find(action => action.key === key)?.pick;
@@ -2033,33 +2104,29 @@ export function truncateToUtf8Bytes(text, maxBytes) {
 }
 
 /**
- * Computes bounded backspace count and appended text for Step::Text submission
- * so oversized pastes or edits cannot flood the WebSocket connection.
- * @param {unknown} prevText
- * @param {unknown} nextText
- * @param {unknown} [byteLimit]
- * @returns {{ eraseCount: number, added: string }}
+ * One complete edit, including the previous value. A reconnect can restore
+ * hundreds of characters. Sending one Backspace per character would overflow
+ * the connection's input queue and leave a partially erased value.
+ * @param {Record<string, any>} snapshot
+ * @param {string} previous
+ * @param {string} text
+ * @returns {Record<string, any> | null}
  */
-export function planEditSubmission(prevText, nextText, byteLimit) {
-  const limit =
-    typeof byteLimit === 'number' && Number.isInteger(byteLimit) && byteLimit > 0
-      ? Math.min(MAX_EDIT_BYTES, byteLimit)
-      : MAX_EDIT_BYTES;
-  const prevChars = Array.from(typeof prevText === 'string' ? prevText : '');
-  const rawNextChars = Array.from(typeof nextText === 'string' ? nextText : '').slice(0, MAX_EDIT_CHARS);
-  const boundedNext = truncateToUtf8Bytes(rawNextChars.join(''), limit);
-  const nextChars = Array.from(boundedNext);
-  let common = 0;
-  while (
-    common < prevChars.length &&
-    common < nextChars.length &&
-    prevChars[common] === nextChars[common]
-  ) {
-    common += 1;
-  }
-  const eraseCount = Math.min(MAX_EDIT_CHARS, prevChars.length - common);
-  const added = nextChars.slice(common).join('');
-  return { eraseCount, added };
+export function planEditSubmission(snapshot, previous, text) {
+  if (!snapshot?.editing || typeof previous !== 'string' || typeof text !== 'string') return null;
+  const field = snapshot.list?.edit ?? snapshot.trade_edit;
+  const mode = snapshot.mode;
+  const inventory = mode === 'carried' || mode === 'nearby';
+  const editor = field?.editor ?? (inventory ? snapshot.inventory?.editor : mode);
+  if (!editor || (inventory && snapshot.inventory?.filter !== previous)) return null;
+  if (field ? field.text !== previous || !field.editor :
+      !['carried', 'nearby', 'crafting', 'homestead'].includes(mode)) return null;
+  const limit = field?.limit ?? (mode === 'homestead' ? 400 : 64);
+  const chars = field?.char_limit ?? (mode === 'homestead' ? 100 : MAX_EDIT_CHARS);
+  if (previous.length > 2048 || text.length > MAX_EDIT_CHARS * 2 ||
+      !Number.isInteger(limit) || limit <= 0 || utf8ByteLength(text) > Math.min(limit, MAX_EDIT_BYTES) ||
+      Array.from(text).length > chars) return null;
+  return { cmd: 'submit_edit', editor, previous, text };
 }
 
 /**
@@ -2203,6 +2270,26 @@ export function redactApproxClockSpans(line, approxActive) {
     cursor = end;
   }
   return out;
+}
+
+// A delayed click can arrive after a direction prompt has closed, a
+// weapon has entered TARGET, or the player has crossed an area boundary.
+// Include the scene the player actually clicked so the server can tell.
+export function mapClickCommand(snapshot, at, event, keymap) {
+  if (!snapshot?.map || snapshot.question || snapshot.lesson ||
+      snapshot.status?.slots?.selected != null || ![0, 2].includes(event.button)) return null;
+  const button = event.button === 2 ? 'secondary' : 'primary';
+  const { window, floor } = snapshot.scene ?? {};
+  if (!window) return { cmd: 'click', x: at.x, y: at.y, button };
+  if (!Array.isArray(window.origin) || window.origin.length !== 2 ||
+      !window.origin.every(Number.isSafeInteger) || !Number.isInteger(floor) ||
+      !Number.isSafeInteger(snapshot.action)) return null;
+  const travel = keymap === 'bn' && event.pointerType === 'mouse' &&
+    button === 'primary' && snapshot.mode === 'move';
+  return {
+    cmd: 'map_click', origin: [...window.origin, floor], at: [at.x, at.y],
+    mode: snapshot.mode, action: snapshot.action, button, travel,
+  };
 }
 
 // Only the player can move a scenario's free look cursor. Other map

@@ -44,6 +44,7 @@ import {
   LOCALES,
   localizeInspectText,
   lookCursorFocus,
+  mapClickCommand,
   MAX_LOG_ENTRIES,
   MAX_RECONNECT_ATTEMPTS,
   normalizeKeymapMode,
@@ -579,12 +580,13 @@ function updateUI() {
   // the same frame so a slow F2 reply never leaves a two-language sheet.
   const snapshotLang = normalizeLocale(snapshot?.language) ?? activeLang;
   const projection = renderer.atlas?.projection ?? 'square';
+  const onEditSubmit = submitEditText.bind(null, snapshot);
   renderListModal(els.listModal, els.cursorBanner, snapshot, role, snapshotLang, {
     keymap: prefs.keymap,
     aimView: renderer.aimView?.mode,
     onAimView: dispatchLocalAction,
     onCommand: sendCommand,
-    onEditSubmit: submitEditText,
+    onEditSubmit,
     onBack: () => sendCommand({ cmd: 'back' }),
   });
 
@@ -593,7 +595,7 @@ function updateUI() {
     projection,
     onCommand: sendCommand,
     onSkillOffer: askSkillPurchase,
-    onEditSubmit: submitEditText,
+    onEditSubmit,
     onBack: () => sendCommand({ cmd: 'back' }),
   });
 
@@ -774,21 +776,14 @@ function updateUI() {
 }
 
 /**
- * Syncs a Step::Text edit field's final value with the server and submits '\n'.
+ * @param {any} rendered
  * @param {string} prevText
  * @param {string} nextText
  */
-function submitEditText(prevText, nextText) {
-  if (!canSendCommand(role)) return;
-  const limit = snapshot?.list?.edit?.limit ?? snapshot?.trade_edit?.limit;
-  const { eraseCount, added } = planEditSubmission(prevText, nextText, limit);
-  for (let i = 0; i < eraseCount; i += 1) {
-    sendCommand({ cmd: 'key', key: '\u0008' });
-  }
-  if (added.length > 0) {
-    sendCommand({ cmd: 'text', text: added });
-  }
-  sendCommand({ cmd: 'key', key: '\n' });
+function submitEditText(rendered, prevText, nextText) {
+  if (!canSendCommand(role)) return false;
+  const command = planEditSubmission(rendered, prevText, nextText);
+  return !!command && sendCommand(command);
 }
 
 /**
@@ -1116,7 +1111,7 @@ function applySnapshot(nextSnapshot, refusedCode = null) {
       snapshot?.scene?.floor !== nextSnapshot?.scene?.floor ||
       previousOrigin?.[0] !== nextOrigin?.[0] || previousOrigin?.[1] !== nextOrigin?.[1] ||
       Boolean(lookCursorFocus(snapshot, role)) !== Boolean(lookCursorFocus(nextSnapshot, role)) ||
-      snapshot?.mode !== nextSnapshot?.mode) {
+      snapshot?.mode !== nextSnapshot?.mode || snapshot?.action !== nextSnapshot?.action) {
     // A held click belongs to the map where the press began.
     resetPointers();
     renderer.hovered = null;
@@ -1713,12 +1708,8 @@ els.mapCanvas.addEventListener('pointerup', (ev) => {
     sendCommand({ cmd: 'press', key: 'esc' });
     return;
   }
-  sendCommand({
-    cmd: 'click',
-    x: picked.x,
-    y: picked.y,
-    button: ev.button === 2 ? 'secondary' : 'primary',
-  });
+  const command = mapClickCommand(snapshot, picked, ev, prefs.keymap);
+  if (command) sendCommand(command);
 });
 
 els.mapCanvas.addEventListener('pointerleave', () => {
@@ -2203,7 +2194,7 @@ window.addEventListener('keydown', (ev) => {
   }
 
   if (target instanceof HTMLButtonElement && (ev.key === 'Enter' || ev.key === ' ')) return;
-  if (keyRepeatGuard.shouldIgnore(ev, snapshot, { allowImePhysical: prefs.keymap === 'bn' })) return;
+  if (keyRepeatGuard.shouldIgnore(ev, snapshot, { allowImePhysical: prefs.keymap === 'bn', bindings: prefs.bindings })) return;
 
   // Cancel a slot selection or an active walk before opening a menu.
   if (ev.key === 'Escape' && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {

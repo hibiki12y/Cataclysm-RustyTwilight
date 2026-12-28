@@ -297,10 +297,15 @@ impl ModifierRule {
         let Some(id) = raw["id"].as_str() else {
             return Ok(());
         };
+        // An emote only displays a status. Never copy the symptoms of the
+        // condition it depicts. BN's 999999-day maximum exceeds u32 seconds.
+        let emote = id.ends_with("_emote") && Catalog::EMOTES.contains(&id);
+        let raw = if emote { &Value::Null } else { raw };
         let played = PLAYED.iter().find(|row| row.0 == id).map(|row| row.1);
         let pseudo = matches!(id, RELIEF | DEBT | STIM | DEPRESSANTS | STIM_OVERDOSE);
         let known = id == RELIEF || IDS.contains(&id);
         let played = played
+            .or_else(|| emote.then_some(gates::NPC_DIALOGUE_UI))
             .or_else(|| (id == DEBT).then_some(gates::SM_SLEEP))
             .or_else(|| {
                 matches!(id, STIM | DEPRESSANTS | STIM_OVERDOSE).then_some(gates::SM_DRUGS)
@@ -416,6 +421,36 @@ impl ModifierRule {
 }
 
 impl Catalog {
+    /// In data/json/effects.json order. Positions are also the stable row
+    /// numbers saved for the chat menu. Missing definitions stay unavailable.
+    pub const EMOTES: &'static [&'static str] = &[
+        "dazed_emote",
+        "high_emote",
+        "drunk_emote",
+        "evil_emote",
+        "heart_emote",
+        "nausea_emote",
+        "shrieking_emote",
+        "winded_emote",
+        "tired_emote",
+        "bleed_emote",
+        "downed_emote",
+        "poison_emote",
+        "bouldering_emote",
+        "hot_emote",
+        "cold_emote",
+        "glowing_emote",
+        "blue_aura_emote",
+        "glare_emote",
+        "teargas_emote",
+        "playing_instrument_emote",
+        "visuals_emote",
+    ];
+
+    pub fn has_emote(&self, id: &str) -> bool {
+        id.ends_with("_emote") && self.effect_rule(id).is_some()
+    }
+
     /// The rule of an effect that a BN save can bring.
     pub fn modifier_rule(&self, id: &str) -> Option<&ModifierRule> {
         self.status.get(id).filter(|_| IDS.contains(&id))
@@ -438,7 +473,8 @@ impl Catalog {
     /// granted at character creation only. Existing imports keep their timer
     /// and the warning that it has no behaviour.
     pub(crate) fn imported_effect_rule(&self, id: &str) -> Option<&ModifierRule> {
-        self.effect_rule(id).filter(|_| id != FERAL_LUCIDITY)
+        self.effect_rule(id)
+            .filter(|_| id != FERAL_LUCIDITY && !id.ends_with("_emote"))
     }
 
     /// The penalties of sleep debt.

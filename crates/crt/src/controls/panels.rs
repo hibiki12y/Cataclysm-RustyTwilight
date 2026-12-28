@@ -222,6 +222,10 @@ pub struct PanelMenu {
     /// Pages opened above the first one, the last one is shown.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pages: Vec<Page>,
+    /// Presentation only, like a terminal's scrollback. The active topic
+    /// and actual choices are saved separately by the simulation.
+    #[serde(skip)]
+    pub(crate) exchanges: Vec<super::community::Exchange>,
 }
 
 fn is_zero(read: &u16) -> bool {
@@ -348,6 +352,32 @@ pub(super) fn bound_to(key: char) -> Option<&'static PanelDef> {
 }
 
 impl Edit {
+    /// A translated label is not a stable identifier. Bind submissions to
+    /// the same panel, physical row and field the player saw.
+    pub(crate) fn editor(&self, menu: &PanelMenu, game: &Session) -> String {
+        let id = format!("{}:{}:{}", menu.id, menu.row.unwrap_or(0), self.field);
+        let Some(panes) = &menu.transfer else {
+            return id;
+        };
+        // A quantity or a bulk confirmation belongs to the displayed
+        // route and set of items. Typing a search updates the live filter,
+        // so use the filter from before this edit for its identity.
+        let filter = panes.before_filter.as_deref().unwrap_or(&menu.filter);
+        format!(
+            "{id}:{}:{}:{}:{}:{filter}",
+            game.inventory_origin(),
+            panes.right,
+            panes.active.key(),
+            panes.other.key(),
+        )
+    }
+
+    /// Speech has a character limit in addition to the byte limit of the record.
+    pub(crate) fn char_limit(&self) -> Option<usize> {
+        matches!(self.field.as_str(), "chat-yell" | "chat-monologue")
+            .then_some(super::bn::SPEECH_LENGTH)
+    }
+
     fn valid(&self) -> bool {
         (self.field == FILTER || plain_name(&self.field))
             && self
@@ -356,6 +386,9 @@ impl Edit {
                 .all(|label| plain_text(label, LABEL_LIMIT))
             && self.limit <= TEXT_LIMIT
             && plain_text(&self.text, self.limit)
+            && self
+                .char_limit()
+                .map_or(true, |limit| self.text.chars().count() <= limit)
     }
 
     pub(crate) fn is_filter(&self) -> bool {
@@ -488,6 +521,7 @@ impl PanelMenu {
             && self.valid_ammo_view(game)
             && self.valid_pickup_rules(game)
             && self.valid_layers(game)
+            && self.valid_chat(game)
             && self.valid_look_window(game)
             && self.return_nearby.as_ref().map_or(true, |saved| {
                 game.mission.scenario_world() && saved.menu().valid_look_window(game)
@@ -530,6 +564,24 @@ impl Session<'_> {
     /// The text field of the open list.
     pub(crate) fn text_field(&self) -> Option<&Edit> {
         self.panel()?.edit.as_ref()
+    }
+
+    /// Replace an entire field without exposing or recording a half-erased
+    /// value. A search uses the same live filter as individual key presses.
+    pub(crate) fn replace_panel_text(&mut self, text: &str) -> Result<()> {
+        let edit = self.panel.edit.as_mut().context("no open editor")?;
+        ensure!(
+            text.len() <= edit.limit
+                && edit
+                    .char_limit()
+                    .map_or(true, |limit| text.chars().count() <= limit),
+            "this text is full"
+        );
+        text.clone_into(&mut edit.text);
+        if edit.is_filter() {
+            text.clone_into(&mut self.panel.filter);
+        }
+        Ok(())
     }
 
     /// The square that the player is choosing for the open list.
@@ -686,6 +738,15 @@ impl Session<'_> {
             self.panel.row = Some(row);
             return Ok(());
         }
+        if panel == super::community::TALK.id && self.mission.scenario_world() && row != NO_ROW {
+            if !menu.filter.is_empty() && !data::visible(self).contains(&row) {
+                bail!(Gone("the filter hides this reply"));
+            }
+            ensure!(
+                action != 'y' || data::selected(self) == Some(row),
+                "select this reply first"
+            );
+        }
         // A delayed click or a whole-list shortcut may name a choice the
         // filter has since hidden. Resolve it against the live visible rows.
         if panel == super::look::EXAMINE.id && !menu.filter.trim().is_empty() {
@@ -753,6 +814,9 @@ impl Session<'_> {
         }
         if menu.tabbed_panel() && matches!(action, 't' | 'b') {
             return self.change_tab(action == 't');
+        }
+        if enabled && panel == super::bn::CHAT.id && action == '.' {
+            return self.chat_choice(row);
         }
         if enabled && panel == super::bn::FACTIONS.id && action == '.' {
             return self.talk_to_follower(row);
@@ -864,7 +928,20 @@ impl Session<'_> {
         } else {
             row
         };
+        let exchange = (panel == super::community::TALK.id)
+            .then(|| self.pending_exchange(row))
+            .flatten();
         let step = self.perform(def, row, deed)?;
+        if step == Step::Changed {
+            if let Some(exchange) = exchange {
+                // A reply filter belongs to the previous topic only.
+                self.panel.filter.clear();
+                if self.panel.exchanges.len() == 16 {
+                    self.panel.exchanges.remove(0);
+                }
+                self.panel.exchanges.push(exchange);
+            }
+        }
         if adding && step.changed() {
             self.panel.pages.clear();
             self.panel.filter.clear();
@@ -1032,6 +1109,34 @@ impl Session<'_> {
         Ok(())
     }
 
+    /// BN uilist::scrollby wraps one step at either end and skips disabled
+    /// entries. Start at the displayed row, even after a filter or a click
+    /// on a disabled action to read its explanation.
+    fn cycle_uilist_choice(&mut self, down: bool) -> bool {
+        let Some(list) = data::current(self, Language::default()) else {
+            return false;
+        };
+        let rows = &list.rows;
+        // A wound report or tutorial article is read-only. The separate
+        // yes/no prompt must also keep its default No at the lower edge.
+        let report = self.panel.examined_npc().is_some()
+            && (list.passage.is_some()
+                || self.panel.pages.len() == 2 && rows.iter().all(|r| r.shortcut.is_none()));
+        let confirmation = matches!(rows.as_slice(), [yes, no] if yes.shortcut == Some('y') && no.shortcut == Some('n'));
+        if report || confirmation {
+            return false;
+        }
+        let next = match rows.iter().position(|row| row.selected) {
+            Some(i) if down => rows[i + 1..].iter().chain(&rows[..=i]).find(|r| r.enabled),
+            Some(i) => rows[i..].iter().chain(&rows[..i]).rfind(|r| r.enabled),
+            None => rows.iter().find(|r| r.enabled),
+        };
+        if let Some(row) = next {
+            self.panel.row = Some(row.id);
+        }
+        true
+    }
+
     pub(super) fn panel_key(&mut self, key: char) -> Result<()> {
         if self.panel.edit.is_some() {
             return self.edit_key(key);
@@ -1056,6 +1161,9 @@ impl Session<'_> {
             return Ok(());
         }
         match key {
+            '\u{1b}' if self.panel.issuing_temporary_orders() => {
+                return self.finish_temporary_orders()
+            }
             '\u{1b}' if self.panel.escape_closes_npc_menu() => self.cancel(),
             '\u{1b}' => match self.panel.pages.pop() {
                 Some(page)
@@ -1097,12 +1205,25 @@ impl Session<'_> {
                 return self.pick(super::look::EXAMINE.id, NO_ROW, key);
             }
             'k' | 'w' | 'j' | 's' => {
+                let down = matches!(key, 'j' | 's');
+                if (self.panel.id == super::look::EXAMINE.id || self.panel.id == super::bn::CHAT.id)
+                    && self.cycle_uilist_choice(down)
+                {
+                    return Ok(());
+                }
                 let ids = data::visible(self);
                 let row = data::chosen_id(self.panel().and_then(|m| m.row), &ids);
                 let index = ids.iter().position(|&id| Some(id) == row);
+                let dialogue = self.panel.id == super::community::TALK.id
+                    && self.mission.scenario_world()
+                    && self.paged_list();
                 // Without a chosen row, the first move chooses the first one.
                 let next = index.map_or(0, |index| {
-                    if matches!(key, 'j' | 's') {
+                    if dialogue && down && index + 1 == ids.len() {
+                        0
+                    } else if dialogue && !down && index == 0 {
+                        ids.len() - 1
+                    } else if down {
                         (index + 1).min(ids.len().saturating_sub(1))
                     } else {
                         index.saturating_sub(1)
@@ -1187,7 +1308,10 @@ impl Session<'_> {
                     "control characters are not text"
                 );
                 ensure!(
-                    edit.text.len() + key.len_utf8() <= edit.limit,
+                    edit.text.len() + key.len_utf8() <= edit.limit
+                        && edit
+                            .char_limit()
+                            .map_or(true, |limit| edit.text.chars().count() < limit),
                     "this text is full"
                 );
                 edit.text.push(key);

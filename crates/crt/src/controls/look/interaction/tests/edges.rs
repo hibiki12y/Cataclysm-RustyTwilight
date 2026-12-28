@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     client::{
         tests::{assert_same, encode, Table},
-        Command, Input,
+        Command, Input, Reply,
     },
     controls::{gear_testing::give, step_key, transfer, Mode},
     mission::{InjuryStart, PickupMode, PowerOptions, Start},
@@ -29,6 +29,13 @@ fn reload(game: &Session) -> Session<'static> {
 /// Start with a switchable blindfold so the same square can be examined
 /// in sight and from memory. Leave a free diagonal beside the crossing.
 fn border(item: &str) -> (Session<'static>, u64, Point, Direction) {
+    border_with_kit(item, None)
+}
+
+fn border_with_kit(
+    item: &str,
+    ranged_kit: Option<&str>,
+) -> (Session<'static>, u64, Point, Direction) {
     let (data, maps) = data();
     let options = CharacterOptions {
         name: Some("Lee".into()),
@@ -52,6 +59,7 @@ fn border(item: &str) -> (Session<'static>, u64, Point, Direction) {
         survivor: Some(Survivor::new(data)),
         combat: true,
         ranged: true,
+        ranged_kit,
         injury_start: Some(InjuryStart::default()),
         ..Default::default()
     };
@@ -226,6 +234,55 @@ fn edge_examine_observes_a_monster_before_pickup_but_not_from_memory() {
     assert_eq!(message(&game, Language::En), "There is a zombie.");
     assert!(message(&game, Language::Ko).contains("좀비"));
     assert_eq!(game.menu.pickup_rows(&game.mission.world)[0].item.id, id);
+}
+
+/// Right-click a zombie standing on a rag just across the border. Neither
+/// weapon state may select the rag or aim locally. Blindfolding the survivor
+/// must leave the same click unanswered, even though the rag is still there.
+#[test]
+fn secondary_on_an_edge_monster_never_targets_the_floor_or_a_local_square() {
+    for kit in [None, Some("glock_19")] {
+        let (mut game, _, at, dir) = border_with_kit("rock", kit);
+        let world = &mut game.mission.world;
+        world.place_single_by_id(at, "rag").unwrap();
+        world.spawn_tutorial_zombie(at).unwrap();
+        cross(&mut game);
+        let world = &game.mission.world;
+        assert_eq!(world.wielded_ranged().is_some(), kit.is_some());
+        let before = (
+            world.player(),
+            world.elapsed_moves(),
+            game.commands().to_owned(),
+        );
+        let mut table = Table::new(&game);
+        let click = Command::WindowAdjacent { direction: dir };
+        table.done(click.clone(), &mut game);
+        let (ko, en) = if kit.is_some() {
+            (
+                "사거리 안의 다른 칸을 고르세요.",
+                "Choose another square in range.",
+            )
+        } else {
+            (
+                "원거리 무기를 들고 있지 않습니다.",
+                "You are not wielding a ranged weapon.",
+            )
+        };
+        assert_eq!(message(&game, Language::Ko), ko);
+        assert_eq!(message(&game, Language::En), en);
+        assert_eq!(game.mode, Mode::Move);
+        assert!(game.aim.is_none());
+        game.mission
+            .world
+            .set_bionic("bio_blindfold", true)
+            .unwrap();
+        assert!(game.has_neighbor_pickup(dir));
+        assert!(matches!(table.send(click, &mut game), Reply::Ignored));
+        assert_eq!(game.mode, Mode::Move);
+        assert_eq!(game.mission.world.player(), before.0);
+        assert_eq!(game.mission.world.elapsed_moves(), before.1);
+        assert_eq!(game.commands(), before.2);
+    }
 }
 
 /// A shopping cart parks above a ground item. Examination reports the

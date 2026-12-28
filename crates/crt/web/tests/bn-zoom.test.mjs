@@ -3,10 +3,47 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import {
-  defaultPreferences, loadPreferences, PREFS_STORAGE_KEY, resolveEffectiveRole, savePreferences,
+  defaultPreferences, KeyRepeatGuard, loadPreferences, nextZoom, PREFS_STORAGE_KEY, rebindGameplay,
+  resolveEffectiveRole, savePreferences,
   targetWheelCommand, translateDomKey, zoomPixels,
 } from '../protocol.js';
 import { MapRenderer } from '../renderer.js';
+
+// Each repeated keydown advances exactly one step. Gameplay remapping
+// applies on the map only and must not make an unrelated action repeat.
+test('held BN zoom respects local contexts, Korean key events and remapped actions', () => {
+  const map = { map: true, mode: 'move', overmap_mini: { kind: 'scenario' } };
+  const guard = new KeyRepeatGuard();
+  const bindings = rebindGameplay({}, 'zoom_in', 'e').bindings;
+  const held = (snapshot, event, keys) => {
+    const input = { ...event, repeat: true };
+    if (guard.shouldIgnore(input, snapshot, { allowImePhysical: true, bindings: keys })) return null;
+    return translateDomKey(input, snapshot, { keymap: 'bn', bindings: keys });
+  };
+  const ime = { key: 'Process', code: 'KeyZ', isComposing: true };
+  for (const state of [map, { ...map, mode: 'aim' }, { ...map, mode: 'panel', list: { id: 'look' } }]) {
+    let index = 2;
+    for (const width of [64, 128, 8, 16, 32]) {
+      const action = held(state, ime);
+      assert.deepEqual(action, { kind: 'local', action: 'zoom_in' });
+      index = nextZoom(index, 1, 1);
+      assert.equal(zoomPixels(null, index), width);
+    }
+    assert.equal(held(state, { ...ime, shiftKey: true }).action, 'zoom_out');
+  }
+  assert.equal(held(map, { key: 'e' }, bindings).action, 'zoom_in');
+  assert.equal(held(map, { key: 'z' }, bindings), null);
+  const chord = rebindGameplay({}, 'zoom_out', 'Ctrl+P').bindings;
+  assert.equal(held(map, { key: 'p', ctrlKey: true }, chord).action, 'zoom_out');
+  assert.equal(held(map, { key: 'p' }, chord), null);
+  assert.equal(held(map, { key: 'Z' }, chord), null);
+  assert.equal(held({ ...map, mode: 'aim' }, { key: 'z' }, bindings).action, 'zoom_in');
+  assert.equal(held({ ...map, mode: 'overmap', map: false }, { key: 'Z' }).command.key.char, 'Z');
+  for (const state of [
+    { ...map, mode: 'panel', map: false, list: { id: 'examine' } },
+    { ...map, mode: 'panel', list: { id: 'pickup' } }, { ...map, editing: true }, { ...map, question: {} },
+  ]) assert.equal(held(state, { key: 'z' }), null);
+});
 
 // Match both halves of each shipped TARGET binding. The watcher and
 // trackpad paths must keep zoom local without moving the player's sights.

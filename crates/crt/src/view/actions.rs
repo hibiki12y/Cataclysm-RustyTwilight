@@ -115,7 +115,6 @@ impl Language {
             let key = match key {
                 'z' if current && game.mode == Mode::Aim => 'a',
                 '!' if current && game.homestead.browsing() => 'r',
-                '"' if !current && game.mission.scenario_world() => 'C',
                 '[' if !current && game.mission.scenario_world() => '>',
                 ']' if !current && game.mission.scenario_world() => '<',
                 _ => key,
@@ -125,7 +124,8 @@ impl Language {
         let lists = game.lists().filter(|_| !current || seated).map(|def| {
             let (ko, en) = def.label;
             let id = def.id.into();
-            item(def.key, self.text(ko, en), Command::Panel { id })
+            let key = if def.id == "chat" { Some('C') } else { def.key };
+            item(key, self.text(ko, en), Command::Panel { id })
         });
         // The key means this in every screen. The button is on the main list.
         let restart = (!current).then(|| {
@@ -235,7 +235,6 @@ impl Language {
             items.push(('m', tr("지역 지도", "Overmap")));
             if scenario && world.community_enabled() {
                 items.push(('M', tr("임무", "Missions")));
-                items.push(('"', tr("대화", "Talk")));
             }
         }
         if world.combat_enabled() {

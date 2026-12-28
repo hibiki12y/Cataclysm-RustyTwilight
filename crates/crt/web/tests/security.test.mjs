@@ -492,17 +492,39 @@ test('WEB-CLIENT-07: linear approx-clock redaction, bounded edit submit, bounded
   assert.equal(outNoMatch, noMatch);
   assert.ok(elapsedMs < 50, `expected <50ms linear redaction, took ${elapsedMs.toFixed(1)}ms`);
 
-  // Bounded Step::Text edit submission caps both erase bursts and UTF-8 bytes without splitting code points.
+  // A 512-byte replacement must be a single guarded command. Invalid
+  // submissions never lose a suffix or leave partial Backspaces behind.
   assert.equal(truncateToUtf8Bytes('한글abc', 5), '한');
-  const hugePrev = 'a'.repeat(5000);
-  const hugeNext = '한'.repeat(2000);
-  const plan = planEditSubmission(hugePrev, hugeNext, 64);
-  assert.ok(plan.eraseCount <= MAX_EDIT_CHARS);
-  assert.ok(utf8ByteLength(plan.added) <= 64);
-
-  const defaultLimitPlan = planEditSubmission('', 'x'.repeat(5000), undefined);
-  assert.ok(defaultLimitPlan.added.length <= MAX_EDIT_CHARS);
-  assert.ok(utf8ByteLength(defaultLimitPlan.added) <= MAX_EDIT_BYTES);
+  const previous = '🌕'.repeat(128);
+  const text = '한'.repeat(127) + '🦊';
+  const editor = 'chat:98:chat-yell';
+  const field = { editor, text: previous, limit: 512, char_limit: 128 };
+  const draft = { mode: 'panel', list: { edit: field }, editing: true };
+  const command = planEditSubmission(draft, previous, text);
+  assert.deepEqual(command, { cmd: 'submit_edit', editor, previous, text });
+  assert.equal(buildClientMessage('watch', { type: 'command', command }), null);
+  assert.equal(planEditSubmission(draft, '', text), null);
+  assert.equal(planEditSubmission(draft, previous, text + '!'), null);
+  assert.equal(planEditSubmission(draft, previous, '한'.repeat(2000)), null);
+  assert.equal(planEditSubmission({ ...draft, editing: false }, previous, ''), null);
+  const search = { mode: 'crafting', editing: true };
+  assert.equal(planEditSubmission(search, 'old', 'a'.repeat(65)), null);
+  assert.deepEqual(planEditSubmission(search, 'old', ''), {
+    cmd: 'submit_edit', editor: 'crafting', previous: 'old', text: '',
+  });
+  for (const mode of ['carried', 'nearby']) {
+    const editor = mode + ':source:1';
+    const inventory = { editor, filter: '바닥' };
+    const state = { mode, editing: true, inventory };
+    assert.deepEqual(planEditSubmission(state, '바닥', '못'), {
+      cmd: 'submit_edit', editor, previous: '바닥', text: '못',
+    });
+    assert.equal(planEditSubmission(state, '', '못'), null);
+    assert.equal(planEditSubmission({ ...state, inventory: { filter: '바닥' } }, '바닥', '못'), null);
+  }
+  const large = { editing: true, list: { edit: { editor, text: '', limit: 2048 } } };
+  assert.equal(planEditSubmission(large, '', 'x'.repeat(MAX_EDIT_CHARS + 1)), null);
+  assert.equal(planEditSubmission(large, '', '🌘'.repeat(MAX_EDIT_BYTES / 4 + 1)), null);
 
   // Sound cues are deduplicated by id, finite-checked, and capped per tick.
   const floodCues = Array.from({ length: 50 }, (_, i) => ({
