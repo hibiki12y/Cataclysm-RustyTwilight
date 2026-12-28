@@ -1269,7 +1269,7 @@ impl World<'_> {
             return false;
         }
         let guns = self.resident_guns();
-        let ally = Self::is_resident_ally(npc);
+        let ally = self.is_resident_ally_of(npc);
         let rules = npc.rules().into_owned();
         let fighter = self.fighter(id);
         let old_danger = npc

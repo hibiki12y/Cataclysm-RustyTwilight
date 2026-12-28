@@ -3,7 +3,9 @@
 
 use super::{endangers, Gunner};
 use crate::{
-    community::{CommunityCatalog, Engagement, NpcGear},
+    community::{
+        AllyRule, CommunityCatalog, Duty, Engagement, NpcGear, Order, Profile, RuleEdit, Rules, Who,
+    },
     Action, AttackSource, BodyPart, Catalog, Combatant, MapSpec, Point, Survivor, Wave, World,
 };
 use serde_json::json;
@@ -351,6 +353,106 @@ fn friendly_fire_cone_stops_allies_not_neutrals() {
     nm_w.apply(Action::Wait);
     assert_eq!(shot_reports(&nm_w), 0);
     assert_eq!(nm_w.npc(nm).unwrap().position, Point { x: 4, y: 10 });
+}
+
+/// Give a follower a loaded gun and a clear shot. Posting them as a guard
+/// must keep the temporary restriction until the player clears it.
+#[test]
+fn posted_companion_keeps_the_no_guns_order_until_cleared() {
+    let mut w = world(16, 5, Point { x: 3, y: 2 }, Some(Wave::CURRENT));
+    let id = w.spawn_npc("ally", Point { x: 4, y: 2 }).unwrap();
+    w.npc_mut(id).duty = Duty::Follow;
+    let (wid, _) = give_cargo_gun(&mut w, id, "glock_19", Some("glockmag"), "9mm", 15);
+    w.set_resident_recoil(id, 44.0);
+    w.spawn_monster(Point { x: 9, y: 2 }, "log").unwrap();
+    w.edit_companion_rules(Who::One(id), RuleEdit::Engagement(Engagement::NoMove))
+        .unwrap();
+    w.edit_companion_rules(Who::Followers, RuleEdit::Force(AllyRule::UseGuns, false))
+        .unwrap();
+    w.apply(Action::Wait);
+    assert_eq!(shot_reports(&w), 0);
+    w.command(Who::One(id), Order::Guard).unwrap();
+    assert_eq!(w.npc(id).unwrap().duty, Duty::Guard);
+    assert!(w.obeys_player(id));
+    assert!(w.followers_in_earshot().is_empty());
+    w.apply(Action::Wait);
+    assert_eq!(shot_reports(&w), 0);
+    assert_eq!(w.cargo_gun(wid).unwrap().0.rounds, 15);
+    w.edit_companion_rules(Who::One(id), RuleEdit::ClearOverrides)
+        .unwrap();
+    w.apply(Action::Wait);
+    assert!(shot_reports(&w) > 0);
+    assert!(w.cargo_gun(wid).unwrap().0.rounds < 15);
+    assert!(!Rules::idle(AllyRule::UseGuns));
+    assert!(!Rules::idle(AllyRule::UseSilent));
+}
+
+/// The same stored rules on an independent guard do not come from the
+/// player. Only a posted companion must keep a forbidden pistol holstered.
+#[test]
+fn posted_companion_checks_gun_rules_before_drawing_a_weapon() {
+    for (name, posted, forbid, draw) in [
+        ("ally", true, true, false),
+        ("ally", true, false, true),
+        ("bystander", false, true, true),
+    ] {
+        let mut w = world(16, 5, Point { x: 3, y: 2 }, Some(Wave::CURRENT));
+        let id = w.spawn_npc(name, Point { x: 4, y: 2 }).unwrap();
+        let (wid, _) = give_cargo_gun(&mut w, id, "glock_19", Some("glockmag"), "9mm", 15);
+        let gear = w.npc_mut(id).gear.as_mut().unwrap();
+        gear.weapon = None;
+        gear.carried.push(wid);
+        if forbid {
+            let mut rules = Rules::default();
+            rules.force_toggle(AllyRule::UseGuns, false);
+            w.install_profile(
+                id,
+                Profile {
+                    rules: Some(rules),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        }
+        if posted {
+            w.npc_mut(id).duty = Duty::Follow;
+            w.command(Who::One(id), Order::Guard).unwrap();
+        }
+        assert_eq!(w.npc(id).unwrap().duty, Duty::Guard);
+        assert_eq!(w.obeys_player(id), posted);
+        w.spawn_monster(Point { x: 9, y: 2 }, "log").unwrap();
+        w.apply(Action::Wait);
+        let weapon = w.npc(id).unwrap().gear.as_ref().unwrap().weapon;
+        assert_eq!(weapon, draw.then_some(wid), "{name}, forbid={forbid}");
+    }
+}
+
+/// A gun ban does not prevent reloading. Once the ban is lifted, a posted
+/// ally still holds fire when the player stands between them and a target.
+#[test]
+fn posted_companion_can_reload_and_still_protects_the_player() {
+    let mut w = world(16, 5, Point { x: 7, y: 2 }, Some(Wave::CURRENT));
+    let at = Point { x: 4, y: 2 };
+    let id = w.spawn_npc("ally", at).unwrap();
+    w.npc_mut(id).duty = Duty::Follow;
+    let (wid, _) = give_cargo_gun(&mut w, id, "glock_19", Some("glockmag"), "9mm", 0);
+    give_cargo_mag(&mut w, id, "glockmag", "9mm", 15);
+    w.spawn_monster(Point { x: 10, y: 2 }, "log").unwrap();
+    w.edit_companion_rules(Who::One(id), RuleEdit::Engagement(Engagement::NoMove))
+        .unwrap();
+    w.edit_companion_rules(Who::Followers, RuleEdit::Force(AllyRule::UseGuns, false))
+        .unwrap();
+    w.command(Who::One(id), Order::Guard).unwrap();
+    assert_eq!(w.cargo_gun(wid).unwrap().0.rounds, 15);
+    w.edit_companion_rules(Who::One(id), RuleEdit::ClearOverrides)
+        .unwrap();
+    w.set_resident_recoil(id, 44.0);
+    for _ in 0..5 {
+        w.apply(Action::Wait);
+        assert_eq!(shot_reports(&w), 0);
+        assert_eq!(w.npc(id).unwrap().position, at);
+    }
+    assert_eq!(w.cargo_gun(wid).unwrap().0.rounds, 15);
 }
 
 /// Checks m16a4 burst fire at distance 3 (first burst in second 2, consumes

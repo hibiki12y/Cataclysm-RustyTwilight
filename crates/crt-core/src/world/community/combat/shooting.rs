@@ -747,12 +747,13 @@ impl World<'_> {
     pub(super) fn gun_friends_of(&self, id: u32) -> Vec<Point> {
         let mut friends: Vec<Point> = self.friends_of(id).into_iter().map(|(_, p)| p).collect();
         let npc = self.npc(id).expect("registered NPC");
-        if Self::is_resident_ally(npc) && self.hp > 0 && self.resident_sees(id, self.player) {
+        let ally = self.is_resident_ally_of(npc);
+        if ally && self.hp > 0 && self.resident_sees(id, self.player) {
             friends.push(self.player);
             friends.push(self.player);
         }
         let at = npc.position;
-        if Self::is_resident_ally(npc) {
+        if ally {
             for m in &self.zombies {
                 if m.attitude(self.player) == crate::MonsterAttitude::Friend
                     && self.distance_to(at, m.position) <= super::AWARENESS
@@ -893,7 +894,7 @@ impl World<'_> {
         let wid = npc.gear.as_ref().and_then(|g| g.weapon)?;
         let (held, gun) = self.cargo_gun(wid)?;
         let gun = gun.into_owned();
-        let ally = Self::is_resident_ally(npc);
+        let ally = self.is_resident_ally_of(npc);
         let rules = npc.rules().into_owned();
         let engagement = if ally {
             rules.engagement
