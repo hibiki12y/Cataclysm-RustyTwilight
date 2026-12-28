@@ -17,7 +17,10 @@ import {
   editableBinding,
   rebindGameplay,
   resolveGameplayKey,
+  resolveWatcherKeyAction,
   ZONE_KEYS,
+  PICKUP_RULE_KEYS,
+  ARMOR_KEYS,
   canSendCommand,
   classifyNeed,
   cleanObjectiveLine,
@@ -35,11 +38,14 @@ import {
   redactApproxClockText,
   refusalText,
   scenarioMoveChoices,
+  screenDirection,
   TILESETS,
+  transferChoice,
   translateDomKey,
   utf8ByteLength,
-  ZOOMS,
-} from './protocol.js?v=cg3';
+  MAX_ZOOM_STEPS,
+  overmapSelection,
+} from './protocol.js?v=cg4';
 
 export const MAX_MODAL_DOM_ROWS = 512;
 export const MAX_LOG_DOM_ROWS = 200;
@@ -588,9 +594,11 @@ export function renderUtilityBar(els, state, handlers = {}) {
     labelControl(els.langSelect, tr(lang, '언어 (F2)', 'Language (F2)'));
     syncLocaleOptions(/** @type {HTMLSelectElement} */ (els.langSelect), locales, lang);
   }
-  labelControl(els.zoomOut, tr(lang, '축소', 'Zoom out') + keyHint(gameplayKey('zoom_out')));
-  labelControl(els.zoomIn, tr(lang, '확대', 'Zoom in') + keyHint(gameplayKey('zoom_in')));
-  if (els.zoomValue) els.zoomValue.textContent = `${ZOOMS[prefs?.zoom] ?? 48}px`;
+  const cursorZoom = scenario && snapshot.map && !prompt && !blockedKeys &&
+    (snapshot.mode === 'aim' || snapshot.list?.id === 'look' && snapshot.mode === 'panel');
+  labelControl(els.zoomOut, tr(lang, '축소', 'Zoom out') + keyHint(cursorZoom ? 'Z' : gameplayKey('zoom_out')));
+  labelControl(els.zoomIn, tr(lang, '확대', 'Zoom in') + keyHint(cursorZoom ? 'z' : gameplayKey('zoom_in')));
+  if (els.zoomValue) els.zoomValue.textContent = `${state.zoomWidth ?? 32}px`;
   if (els.cameraToggle) {
     els.cameraToggle.title = tr(lang, '카메라 추적 / 고정 (F5)', 'Toggle follow camera (F5)');
     els.cameraToggle.textContent = prefs?.fixed_camera
@@ -1021,12 +1029,15 @@ export function renderSidebar(els, state, handlers = {}) {
 
   // 9) Floating Look overlay inside viewport (never consumes sidebar height)
   if (els.lookOverlay) {
-    const focus = lookCursorFocus(snapshot, state.role);
+    const focus = lookCursorFocus(snapshot, state.role, state.hovered);
     const atCursor = focus && inspect?.x === focus.x && inspect?.y === focus.y;
     if (inspect?.text && snapshot?.map && (!snapshot.list || atCursor)) {
       els.lookOverlay.hidden = false;
       if (els.inspectTitle) els.inspectTitle.textContent = tr(lang, '살펴보기', 'LOOK');
-      if (els.inspectCoords) els.inspectCoords.textContent = `${inspect.x},${inspect.y}`;
+      if (els.inspectCoords) {
+        const floor = snapshot.scene?.window?.look_dz ? `,${snapshot.scene.floor}` : '';
+        els.inspectCoords.textContent = `${inspect.x},${inspect.y}${floor}`;
+      }
       if (els.inspectText) els.inspectText.textContent = inspect.text;
     } else {
       els.lookOverlay.hidden = true;
@@ -1128,11 +1139,11 @@ export function renderSidebar(els, state, handlers = {}) {
 // Adjacent interactions execute on a direction. The free look cursor and
 // area selection still move first and use a separate confirmation.
 function directionPrompt(id) {
-  return ['pickup', 'examine', 'peek', 'jump'].includes(id);
+  return ['pickup', 'examine', 'peek', 'jump', 'smash'].includes(id);
 }
 
 function allowsHere(id) {
-  return id === 'pickup' || id === 'examine';
+  return id === 'pickup' || id === 'examine' || id === 'smash';
 }
 
 function directionQuestion(mode, lang) {
@@ -1211,7 +1222,7 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
     if (question) {
       cursorBanner.hidden = false;
       cursorBanner.textContent = '';
-      cursorBanner.appendChild(el('span', 'bn-fg-yellow', question + ' ' +
+      cursorBanner.appendChild(el('span', 'bn-fg-yellow adjacent-prompt', question + ' ' +
         tr(lang, '방향키 또는 인접한 칸 선택', 'Use a direction key or tap a nearby tile.')));
       cursorBanner.appendChild(cancelBannerButton(lang, canMutate, handlers.onBack));
       return;
@@ -1253,6 +1264,18 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
           if (!button.disabled) button.addEventListener('click', () => handlers.onCommand(item.pick));
           btnRow.appendChild(button);
         }
+        if (canMutate && handlers.aimView) {
+          for (const [mode, key, label] of [
+            ['snap', '*', tr(lang, '표적 추적', 'Snap to target')],
+            ['shift', 'v', tr(lang, '시점 이동', 'Move view')],
+          ]) {
+            const button = el('button', 'control-btn', `[${key}] ${label}`);
+            button.type = 'button';
+            button.setAttribute('aria-pressed', String(handlers.aimView === mode));
+            button.addEventListener('click', () => handlers.onAimView('aim_' + mode));
+            btnRow.appendChild(button);
+          }
+        }
       }
       btnRow.appendChild(cancelBannerButton(lang, canMutate, handlers.onBack));
       cursorBanner.appendChild(btnRow);
@@ -1270,11 +1293,12 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
     cursorBanner.hidden = false;
     cursorBanner.textContent = '';
     const adjacent = directionPrompt(list.id);
+    const look = list.id === 'look' && snapshot.overmap_mini?.kind === 'scenario' && handlers.keymap === 'bn';
     const hint = adjacent
-      ? tr(lang, '방향을 누르거나 옆 칸을 누르면 바로 실행합니다. Esc 취소',
-        'Press a direction or click an adjacent tile to act immediately. Esc cancels.')
+      ? tr(lang, '방향키나 옆 칸을 눌러 바로 실행', 'Press a direction or tap a tile to act immediately.')
+      : look ? tr(lang, 'Enter 확인 · Esc 취소', 'Enter confirm · Esc cancel')
       : tr(lang, '지도에서 칸 선택 (Enter 확인 · Esc 취소)', 'Select square on map (Enter confirm · Esc cancel)');
-    cursorBanner.appendChild(el('span', 'bn-fg-yellow', list.title + ' — ' + hint));
+    cursorBanner.appendChild(el('span', adjacent ? 'bn-fg-yellow adjacent-prompt' : 'bn-fg-yellow', list.title + ' — ' + hint));
     const btnRow = el('div', 'modal-btn-row');
     if (!adjacent || allowsHere(list.id)) {
       const choose = adjacent ? tr(lang, '현재 칸 (5)', 'Here (5)') : tr(lang, '선택', 'Choose');
@@ -1283,6 +1307,20 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
       confirmBtn.disabled = !canMutate;
       confirmBtn.addEventListener('click', () => handlers.onCommand({ cmd: 'key', key: '.' }));
       btnRow.appendChild(confirmBtn);
+    }
+    if (look) {
+      btnRow.className += ' look-actions';
+      for (const [key, label] of [
+        ['e', tr(lang, '상세', 'Details')], ['f', tr(lang, '고속', 'Fast')],
+        ['0', tr(lang, '복귀', 'Center')], ['V', tr(lang, '목록', 'List')], ['T', tr(lang, '이동', 'Travel')],
+        ['<', tr(lang, '위층', 'Up')], ['>', tr(lang, '아래층', 'Down')],
+      ]) {
+        const button = el('button', 'control-btn', '[' + key + '] ' + label);
+        button.type = 'button';
+        button.disabled = !canMutate || Boolean(key === 'T' && snapshot.scene?.window?.look_dz);
+        if (!button.disabled) button.addEventListener('click', () => handlers.onCommand({ cmd: 'press', key: { char: key === 'V' ? 'v' : key } }));
+        btnRow.appendChild(button);
+      }
     }
     const cancelBtn = el('button', 'control-btn', tr(lang, '취소', 'Cancel'));
     cancelBtn.type = 'button';
@@ -1299,10 +1337,72 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
 
   const editKey = list.edit ? `${list.id}:${list.edit.label}` : '';
   const prevInput = listModal.dataset.editKey === editKey ? listModal.querySelector('input.edit-input') : null;
-  const keepValue = prevInput && document.activeElement === prevInput ? prevInput.value : null;
+  const keepValue = canMutate && prevInput && document.activeElement === prevInput ? prevInput.value : null;
+  // Replacing a live input here would commit the unfinished Korean syllable.
+  if (list.transfer && keepValue !== null && prevInput.dataset.composing &&
+      !snapshot.question && !snapshot.lesson) return;
 
   listModal.textContent = '';
   listModal.dataset.editKey = editKey;
+  listModal.dataset.panel = list.id;
+  const nearby = list.id === 'listitems' && list.nearby;
+  listModal.dataset.nearby = nearby ? 'true' : 'false';
+
+  if (list.id === 'transfer' && list.transfer) {
+    renderTransfer(listModal, snapshot, canMutate, lang, handlers);
+    appendListEditor(listModal, snapshot, canMutate, lang, handlers, keepValue);
+    listModal.querySelector('.list-row.selected')?.scrollIntoView?.({ block: 'nearest' });
+    return;
+  }
+  if (list.id === 'transfer' && list.passage) {
+    const header = el('div', 'modal-header');
+    header.appendChild(el('span', 'modal-title', list.title));
+    const close = el('button', 'control-btn', tr(lang, 'Esc 돌아가기', 'Esc Back'));
+    close.type = 'button';
+    close.disabled = !canMutate;
+    if (canMutate) close.addEventListener('click', handlers.onBack);
+    header.appendChild(close);
+    listModal.appendChild(header);
+    const description = el('div', 'list-detail-pane');
+    description.tabIndex = 0;
+    for (const paragraph of list.passage.paragraphs) description.appendChild(el('p', 'list-detail', paragraph));
+    // The description is one scrolling document, with no item rows to move.
+    description.addEventListener('keydown', ev => {
+      if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(ev.key)) ev.stopPropagation();
+    });
+    listModal.appendChild(description);
+    if (canMutate && !snapshot.question && !snapshot.lesson &&
+        (!document.activeElement || document.activeElement === document.body)) description.focus();
+    return;
+  }
+
+  if (list.id === 'look' && list.rows?.some(row => row.shortcut === 't')) {
+    const header = el('div', 'modal-title-wrap');
+    for (const key of ['c', 'f', 't']) {
+      const row = list.rows.find(entry => entry.shortcut === key);
+      if (!row) continue;
+      const button = el('button', 'bn-opt-tab' + (row.selected ? ' active' : ''), '[' + key + '] ' + row.cells[0]);
+      button.type = 'button';
+      button.disabled = row.selected || !canMutate;
+      button.setAttribute('aria-pressed', String(Boolean(row.selected)));
+      if (!button.disabled) button.addEventListener('click', () => handlers.onCommand(row.command));
+      header.appendChild(button);
+    }
+    header.appendChild(cancelBannerButton(lang, canMutate, handlers.onBack));
+    listModal.appendChild(header);
+    const active = list.rows.find(row => row.selected) ?? list.rows[0];
+    const description = el('div', 'list-scroll-wrap');
+    description.appendChild(el('h3', 'modal-title', active.cells.slice(1).join(' · ') || active.cells[0]));
+    description.appendChild(el('div', 'list-detail', active.detail));
+    listModal.appendChild(description);
+    return;
+  }
+
+  if (list.id === 'examine' && !list.edit && list.rows?.length && !list.filter &&
+      handlers.keymap === 'bn' && snapshot.overmap_mini?.kind === 'scenario') {
+    renderExamineChoices(listModal, list, canMutate, lang, handlers);
+    return;
+  }
 
   // Header (`LINE_OXOX` rule below + right-aligned BN Weight/Volume stats)
   const header = el('div', 'modal-header');
@@ -1310,7 +1410,7 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
 
   const rightHeader = el('div', 'modal-header-right');
   const showCarry = ['carried', 'inventory', 'nearby', 'items'].includes(snapshot.mode) || /소지품|휴대|주변|Inventory|Carried|Nearby/i.test(list.title ?? '');
-  const carryPair = showCarry ? formatCarryPair(snapshot.hud?.carry) : null;
+  const carryPair = showCarry && !nearby ? formatCarryPair(snapshot.hud?.carry) : null;
   if (carryPair) {
     const stat = el('span', 'modal-carry-stats');
     stat.appendChild(el('span', 'bn-fg-gray', tr(lang, '무게(kg): ', 'Weight(kg): ')));
@@ -1348,6 +1448,7 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
   if (rows.length === 0) {
     rowsWrap.appendChild(el('div', 'muted list-empty', list.empty ?? tr(lang, '항목이 없습니다.', 'No entries.')));
   } else {
+    let category;
     for (const row of visibleRows) {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -1360,7 +1461,14 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
       btn.disabled = !canMutate || Boolean(list.edit);
       btn.appendChild(el('span', 'list-cursor', row.selected ? '»' : ' '));
       const cells = Array.isArray(row.cells) ? row.cells : [];
-      cells.forEach((cellText, idx) => {
+      // In V, give the name the wide column. The location stays visible
+      // on the right and each sorted category gets a single heading.
+      if (nearby?.categories && cells[0] && cells[0] !== category) {
+        category = cells[0];
+        rowsWrap.appendChild(el('div', 'nearby-category bn-fg-lcyan', category));
+      }
+      const values = nearby && cells.length === 4 ? cells.slice(1) : cells;
+      values.forEach((cellText, idx) => {
         btn.appendChild(el('span', idx === 0 ? 'list-cell-first' : 'list-cell-rest', cellText));
       });
       btn.addEventListener('click', () => {
@@ -1385,12 +1493,24 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
   split.appendChild(detailPane);
   listModal.appendChild(split);
 
+  // The editor and legend reduce the space available for the selected row.
+  appendListEditor(listModal, snapshot, canMutate, lang, handlers, keepValue);
+  listModal.appendChild(menuLegend(snapshot, canMutate, lang, handlers));
   const selectedRowEl = rowsWrap.querySelector('.list-row.selected');
   if (selectedRowEl && typeof selectedRowEl.scrollIntoView === 'function') {
     selectedRowEl.scrollIntoView({ block: 'nearest' });
   }
+}
 
+function appendListEditor(listModal, snapshot, canMutate, lang, handlers, keepValue) {
+  const { list } = snapshot;
   if (list.edit) {
+    if (list.id === 'wait' && snapshot.status?.refused) {
+      const notice = el('div', 'bn-fg-lred', plainLine(snapshot.screen?.notice).trim() ||
+        refusalText(snapshot.status.refused, lang));
+      notice.setAttribute('role', 'alert');
+      listModal.appendChild(notice);
+    }
     const form = el('div', 'edit-form');
     form.appendChild(el('label', 'edit-label', list.edit.label));
     const input = document.createElement('input');
@@ -1399,28 +1519,44 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
     input.maxLength = MAX_EDIT_CHARS;
     input.value = keepValue !== null ? keepValue : list.edit.text;
     input.disabled = !canMutate;
-    const counter = el('span', 'edit-count mono', `${utf8ByteLength(input.value)}/${list.edit.limit}`);
+    input.setAttribute('aria-label', list.edit.label);
+    const prompt = list.transfer?.prompt;
+    if (prompt === 'amount') input.inputMode = 'numeric';
+    if (prompt) {
+      input.placeholder = { all: 'Y', destination: '5', destination_amount: '2 5', destination_all: 'Y 5' }[prompt] ?? '';
+      input.addEventListener('compositionstart', () => { input.dataset.composing = '1'; });
+      input.addEventListener('compositionend', () => { delete input.dataset.composing; });
+    }
+    const counter = el('span', 'edit-count mono');
+    const submitBtn = el('button', 'control-btn btn-accent', tr(lang, '확인', 'OK'));
+    submitBtn.type = 'button';
+    const validate = () => {
+      const size = utf8ByteLength(input.value);
+      counter.textContent = `${size}/${list.edit.limit}`;
+      // A truncated destination or quantity could move a different amount.
+      const invalid = Boolean(list.transfer) && size > list.edit.limit;
+      input.setAttribute('aria-invalid', String(invalid));
+      submitBtn.disabled = !canMutate || invalid;
+    };
+    validate();
     const submitEdit = () => {
-      if (!canMutate) return;
+      if (submitBtn.disabled || input.dataset?.composing) return;
+      if (list.transfer) submitBtn.disabled = true;
       handlers.onEditSubmit(list.edit.text, input.value);
     };
-    input.addEventListener('input', () => {
-      counter.textContent = `${utf8ByteLength(input.value)}/${list.edit.limit}`;
-    });
+    input.addEventListener('input', validate);
     input.addEventListener('keydown', (ev) => {
+      if (!canMutate || ev.isComposing || ev.keyCode === 229) return;
       if (ev.key === 'Escape') {
         ev.preventDefault();
         ev.stopPropagation();
-        handlers.onBack();
-      } else if (ev.key === 'Enter' && !ev.isComposing) {
+        if (!ev.repeat) handlers.onBack();
+      } else if (ev.key === 'Enter') {
         ev.preventDefault();
         ev.stopPropagation();
-        submitEdit();
+        if (!ev.repeat) submitEdit();
       }
     });
-    const submitBtn = el('button', 'control-btn btn-accent', tr(lang, '확인', 'OK'));
-    submitBtn.type = 'button';
-    submitBtn.disabled = !canMutate;
     submitBtn.addEventListener('click', submitEdit);
     form.appendChild(input);
     form.appendChild(counter);
@@ -1430,8 +1566,197 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
       queueMicrotask(() => input.focus());
     }
   }
+}
 
-  listModal.appendChild(menuLegend(snapshot, canMutate, lang, handlers));
+// BN uses the two panes as source and destination. Only a move button can
+// transfer anything. Choosing a location or an item never doubles as Enter.
+const TRANSFER_KEYS = { '.': 'Enter', g: 'M', z: ',', o: 's', u: '*', n: 'p', x: 'r', '/': 'f' };
+
+function transferChoices(list) {
+  const choices = new Map();
+  for (const item of list.actions ?? []) {
+    if (transferChoice(list, item.key) === item.pick && item.pick) choices.set(item.key, item);
+  }
+  return choices;
+}
+
+function renderTransfer(modal, snapshot, canMutate, lang, handlers) {
+  const { list } = snapshot;
+  const { active, labels, locations, other = [], other_filter: otherFilter } = list.transfer;
+  const t = (ko, en) => tr(lang, ko, en);
+  const bn = handlers.keymap === 'bn';
+  const choices = transferChoices(list);
+  const button = (cls, key, text, pick) => {
+    const btn = el('button', cls);
+    btn.type = 'button';
+    btn.disabled = !canMutate || Boolean(list.edit) || !pick;
+    if (key) {
+      const shortcut = bn ? TRANSFER_KEYS[key] ?? key : key;
+      btn.appendChild(el('span', 'bn-fg-yellow', '[' + shortcut + ']'));
+      btn.dataset.action = key;
+    }
+    if (text) btn.appendChild(el('span', '', text));
+    if (!btn.disabled) {
+      btn.addEventListener('keydown', ev => {
+        if (ev.repeat && ['Enter', ' '].includes(ev.key)) ev.preventDefault();
+      });
+      btn.addEventListener('click', () => {
+        if (btn.disabled) return;
+        btn.blur?.();
+        if (key && '.mgz'.includes(key)) btn.disabled = true;
+        handlers.onCommand(pick);
+      });
+    }
+    return btn;
+  };
+  const header = el('div', 'modal-header transfer-header');
+  header.appendChild(el('span', 'modal-title', list.title));
+  const carry = formatCarryPair(snapshot.hud?.carry);
+  if (carry) {
+    const load = el('span', 'modal-carry-stats');
+    load.appendChild(el('span', carry.wCls, carry.wText + ' kg'));
+    load.appendChild(el('span', carry.vCls, ' · ' + carry.vText + ' L'));
+    header.appendChild(load);
+  }
+  const close = el('button', 'control-btn', list.edit ? t('Esc 취소', 'Esc Cancel') : t('Esc 닫기', 'Esc Close'));
+  close.type = 'button';
+  close.disabled = !canMutate;
+  if (canMutate) close.addEventListener('click', handlers.onBack);
+  header.appendChild(close);
+  modal.appendChild(header);
+
+  const body = el('div', 'transfer-panes');
+  const index = list.rows.findIndex(row => row.selected);
+  const preview = other.slice(0, MAX_MODAL_DOM_ROWS / 2);
+  const rows = windowedSlice(list.rows, index, MAX_MODAL_DOM_ROWS - preview.length);
+  for (const side of [0, 1]) {
+    const current = side === active;
+    const key = side === 0 ? 'h' : 'l';
+    const pane = el('div', 'transfer-pane' + (current ? ' active' : ''));
+    const heading = button('transfer-heading', key, labels[side], !current && choices.get(key)?.pick);
+    heading.setAttribute('aria-pressed', String(current));
+    const role = current ? t('출발', 'From') : t('도착', 'To');
+    heading.appendChild(el('span', 'transfer-role', role));
+    const count = current ? (index + 1) + '/' + list.rows.length : other.length;
+    heading.appendChild(el('span', 'modal-meta', String(count)));
+    pane.appendChild(heading);
+    const filter = current ? list.filter : otherFilter;
+    if (filter) pane.appendChild(el('div', 'transfer-filter bn-fg-yellow', '/ ' + filter));
+    const items = el('div', 'list-scroll-wrap');
+    const entries = current ? rows : preview;
+    if (!entries.length) {
+      const empty = current ? list.empty : null;
+      items.appendChild(el('div', 'muted list-empty', empty ??
+        (filter ? t('검색 결과 없음', 'No matches') : t('비어 있음', 'Empty'))));
+    }
+    for (const row of entries) {
+      const cells = current ? row.cells : row;
+      const pick = row.command;
+      const select = pick?.cmd === 'choose' && pick.panel === list.id && pick.row === row.id && pick.action === ' ';
+      const item = current ? button('list-row' + (row.selected ? ' selected' : ''), '', '', select && pick)
+        : el('div', 'transfer-preview');
+      if (current) {
+        item.dataset.rowId = String(row.id);
+        item.setAttribute('aria-pressed', String(row.selected));
+        item.appendChild(el('span', 'list-cursor', row.selected ? '»' : ' '));
+      }
+      item.appendChild(el('span', 'list-cell-first', cells[0]));
+      item.appendChild(el('span', 'list-cell-rest', cells[1]));
+      if (locations[side] === 'a') item.appendChild(el('span', 'transfer-origin', cells[2]));
+      items.appendChild(item);
+    }
+    pane.appendChild(items);
+    body.appendChild(pane);
+  }
+  modal.appendChild(body);
+
+  const refused = snapshot.status?.refused;
+  const rawNotice = plainLine(prepareScreenModal(snapshot, lang).noticeSpans).trim();
+  const notice = isTerminalLegend(rawNotice) ? ''
+    : redactApproxClockText(rawNotice, snapshot.hud?.approx_clock && !snapshot.hud?.clock);
+  if (refused || notice) {
+    const message = el('div', 'transfer-notice ' + (refused ? 'bn-fg-lred' : 'bn-fg-gray'),
+      notice || refusalText(refused, lang));
+    message.setAttribute('role', refused ? 'alert' : 'status');
+    modal.appendChild(message);
+  }
+  if (!list.edit && canMutate) {
+    const tools = el('div', 'transfer-tools');
+    const group = (label, cls) => {
+      const section = el('div', cls);
+      section.setAttribute('role', 'group');
+      section.setAttribute('aria-label', label);
+      tools.appendChild(section);
+      return section;
+    };
+    const action = (key, cls = 'transfer-action') => {
+      const entry = choices.get(key);
+      return button(cls, key, entry?.label, entry?.pick);
+    };
+    const where = group(t('위치 선택', 'Choose location'), 'transfer-locations');
+    where.appendChild(el('div', 'bn-fg-lcyan', t('위치 선택', 'Location')));
+    const location = locations[active];
+    for (const key of 'iav') {
+      if (!choices.has(key)) continue;
+      const btn = action(key);
+      btn.setAttribute('aria-pressed', String(location.startsWith(key)));
+      where.appendChild(btn);
+    }
+    const keypad = group(t('주변 칸 선택', 'Choose a nearby square'), 'transfer-keypad');
+    for (const digit of '789456123') {
+      const entry = choices.get(digit);
+      const btn = button('transfer-action', digit, '', entry?.pick);
+      if (entry) labelControl(btn, digit + ' ' + entry.label);
+      btn.setAttribute('aria-pressed', String(location.endsWith(digit)));
+      keypad.appendChild(btn);
+    }
+    const view = group(t('목록 조작', 'List controls'), 'transfer-options');
+    view.appendChild(button('transfer-action', '/', t('검색', 'Filter'), { cmd: 'press', key: { char: '/' } }));
+    for (const key of 'xoeun') if (choices.has(key)) view.appendChild(action(key));
+    modal.appendChild(tools);
+
+    const moves = el('div', 'transfer-moves');
+    moves.appendChild(el('span', 'transfer-path bn-fg-lcyan', labels[active] + ' → ' + labels[1 - active]));
+    for (const key of '.mgz') if (choices.has(key)) moves.appendChild(action(key, 'transfer-action control-btn'));
+    if (bn) moves.appendChild(el('span', 'transfer-tip muted', t('Tab 창 전환', 'Tab switch panes')));
+    modal.appendChild(moves);
+  }
+}
+
+// The direction and the selected object are distinct prompts. Keep the map
+// visible behind BN's short object menu and use the server's exact choices.
+function renderExamineChoices(modal, list, canMutate, lang, handlers) {
+  const box = el('div', 'examine-dialog');
+  const heading = el('div', 'modal-header');
+  heading.appendChild(el('span', 'modal-title', list.title));
+  heading.appendChild(cancelBannerButton(lang, canMutate, handlers.onBack));
+  box.appendChild(heading);
+  for (const text of list.passage?.paragraphs ?? []) box.appendChild(el('div', 'passage-box', text));
+  const rows = el('div', 'list-scroll-wrap');
+  for (const row of windowedSlice(list.rows, list.rows.findIndex(r => r.selected), MAX_MODAL_DOM_ROWS)) {
+    const btn = el('button', 'list-row' + (row.selected ? ' selected' : '') + (row.enabled ? '' : ' disabled-row'));
+    btn.type = 'button';
+    btn.dataset.rowId = String(row.id);
+    const pick = row.enabled && row.shortcut && !row.danger &&
+      list.actions?.find(item => item.key === row.shortcut)?.pick;
+    const command = pick || row.command;
+    // A disabled choice can explain why it is unavailable. Allow a touch
+    // to select that row, never to attempt the action or another row.
+    const explain = row.detail && command?.cmd === 'choose' && command.panel === list.id &&
+      command.row === row.id && command.action === ' ';
+    btn.disabled = !canMutate || !command || (!row.enabled && !explain);
+    if (!row.enabled && row.detail) btn.title = row.detail;
+    btn.appendChild(el('span', 'list-cursor', row.shortcut || (row.selected ? '»' : ' ')));
+    btn.appendChild(el('span', 'list-cell-first', row.cells[0]));
+    if (row.cells.length > 1) btn.appendChild(el('span', 'list-cell-rest', row.cells.slice(1).join('  ')));
+    if (!btn.disabled) btn.addEventListener('click', () => handlers.onCommand(command));
+    rows.appendChild(btn);
+  }
+  box.appendChild(rows);
+  const detail = list.rows.find(row => row.selected)?.detail;
+  if (detail) box.appendChild(el('div', 'list-detail', detail));
+  modal.appendChild(box);
+  rows.querySelector('.selected')?.scrollIntoView?.({ block: 'nearest' });
 }
 
 // Screen snapshots may also carry the main menu's open/panel/restart
@@ -1459,12 +1784,14 @@ function menuLegend(snapshot, canMutate, lang, handlers) {
   }
   const shown = new Set();
   for (const item of entries.slice(0, MAX_MODAL_DOM_ROWS)) {
+    if (bn && snapshot.list?.id === 'armor-layers' && item.pick?.cmd === 'key' &&
+        (shown.has('n') || shown.has('i') && (item.key === 'k' || item.key === 'j'))) continue;
     if (bn && item.key && shown.has(item.key)) continue;
     shown.add(item.key);
     const btn = el('button', 'legend-btn');
     btn.type = 'button';
     btn.disabled = !canMutate;
-    appendLegendKey(btn, item, snapshot, handlers.keymap);
+    appendLegendKey(btn, item, snapshot, handlers);
     btn.appendChild(el('span', '', ` ${item.label}`));
     btn.addEventListener('click', () => {
       if (item.pick) handlers.onCommand(item.pick);
@@ -1482,10 +1809,10 @@ function menuLegend(snapshot, canMutate, lang, handlers) {
   return footer;
 }
 
-function appendLegendKey(button, item, snapshot, keymap) {
+function appendLegendKey(button, item, snapshot, { keymap, projection }) {
   if (!item.key) return;
   const k = keymap === 'bn' && snapshot.overmap_mini?.kind === 'scenario'
-    ? contextKey(item.key, snapshot) : formatShortcut(item.key);
+    ? contextKey(item.key, snapshot, projection) : formatShortcut(item.key);
   if (!k) return;
   const badge = k === '[' || k === ']' ? `'${k}'` : `[${k}]`;
   button.appendChild(el('span', 'bn-fg-yellow', badge));
@@ -1818,6 +2145,42 @@ function noteAt(note) {
   return [note.coord.x, note.coord.y, note.z ?? 0];
 }
 
+// src/color.cpp's case-sensitive note codes, indexed by the chart's xterm palette.
+const noteColors = [
+  null, ['R', 'red', '빨강'], ['G', 'green', '초록'], ['br', 'brown', '갈색'],
+  ['B', 'blue', '파랑'], ['m', 'magenta', '자홍'], ['C', 'cyan', '청록'],
+  ['lg', 'light_gray', '밝은 회색'], ['dg', 'dark_gray', '어두운 회색'],
+  ['r', 'light_red', '밝은 빨강'], ['g', 'light_green', '밝은 초록'], ['Y', 'yellow', '노랑'],
+  ['b', 'light_blue', '밝은 파랑'], ['P', 'pink', '분홍'], ['c', 'light_cyan', '밝은 청록'],
+  ['W', 'white', '흰색'],
+];
+
+function noteInk(note) {
+  const index = noteColors.findIndex(color => color && color[1] === note.color);
+  return index < 0 ? 11 : index;
+}
+
+function noteCaption(note) {
+  const body = note.display ?? note.text;
+  if (!note.label) return body;
+  const content = body.replace(/(^|[ :;])LABEL:[^;]*;?/g, ' ').trim();
+  return [note.label, content].filter(Boolean).join(' · ');
+}
+
+function noteSummary(parent, note, t) {
+  const line = el('div', 'om-note-current');
+  if (note.display != null) line.appendChild(el('span', 'xt-fg-' + noteInk(note), '[' + note.symbol + '] '));
+  line.appendChild(el('span', '', noteCaption(note)));
+  parent.appendChild(line);
+  if (note.danger_radius != null) {
+    const r = note.danger_radius;
+    parent.appendChild(el('div', 'om-note-warning bn-fg-lred',
+      t(`위험 구역 · 반경 ${r}칸`, `Danger · radius ${r}`)));
+  } else if (note.dangerous) {
+    parent.appendChild(el('div', 'om-note-warning bn-fg-yellow', t('위험 구역 안', 'Inside danger area')));
+  }
+}
+
 function markNotes(chart, sheet) {
   const [x, y, z] = sheet.center;
   const marks = new Map();
@@ -1827,15 +2190,258 @@ function markNotes(chart, sheet) {
     const col = nx - x + Math.floor(chart.width / 2);
     if (nz !== z || !chart.grid[row] || col < 0 || col >= chart.width) continue;
     if (!marks.has(row)) marks.set(row, new Map());
-    marks.get(row).set(col, /^[!-~]$/.test(note.symbol) ? note.symbol : 'N');
+    marks.get(row).set(col, note);
   }
   for (const [row, columns] of marks) {
     let i = 0;
     chart.grid[row].line = chart.grid[row].line.flatMap(span => Array.from(span.text, text => {
-      const symbol = columns.get(i++);
-      return symbol && text !== '@' ? { ...span, text: symbol, fg: 11 } : { ...span, text };
+      const note = columns.get(i++);
+      if (!note || text === '@') return { ...span, text };
+      return { ...span, text: note.symbol, fg: noteInk(note) };
     }));
   }
+}
+
+// Keep the raw note as the only editable value. The controls replace just
+// their own prefix, preserving spacing, sprite ids and the rest of the text.
+function notePrefixes(raw) {
+  const parts = {};
+  let end = 0;
+  for (let i = 0; i < 3; i++) {
+    const token = /^[ :;]*([^ :;]+)([:;])/.exec(raw.slice(end));
+    if (!token) break;
+    const [, key, delimiter] = token;
+    const next = end + token[0].length;
+    if (!parts.sprite && key === 'SPRITE' && delimiter === ':') {
+      const sprite = /^([^ :;]+)[ :;]*/.exec(raw.slice(next));
+      if (!sprite) break;
+      parts.sprite = sprite[1];
+      end = next + sprite[0].length;
+      continue;
+    }
+    const field = delimiter === ';' ? 'color' : 'symbol';
+    if (parts[field] || (field === 'symbol' && !noteGlyph(key))) break;
+    parts[field] = { key, start: next - key.length - 1, end: next };
+    end = next;
+  }
+  const body = raw.slice(end).trimStart();
+  const label = /(?:^|[ :;])LABEL:([^;]+)/.exec(body)?.[1].trim();
+  return { ...parts, body: noteCaption({ display: body, label }) };
+}
+
+// The server checks terminal cell width. Exclude wide and combining glyphs
+// in the preview too, especially when Korean prose starts with a colon.
+function noteGlyph(key) {
+  return /^[^:;\s\p{C}\p{M}\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Emoji_Presentation}\uFF01-\uFF60]$/u.test(key);
+}
+
+function noteField(parent, name, input) {
+  const label = el('label', 'om-note-field', name);
+  label.appendChild(input);
+  parent.appendChild(label);
+  return input;
+}
+
+function noteEditor({ dialog, commands, button, t, current, sheet, commit, remove }) {
+  const input = el('input', 'edit-input om-note-text');
+  input.type = 'text';
+  input.value = current?.text ?? '';
+  input.placeholder = t('R;!: 위험한 교차로', 'R;!: Dangerous crossing');
+  input.setAttribute('aria-label', t('지도 메모', 'Map note'));
+  dialog.appendChild(input);
+  const fields = el('div', 'om-note-fields');
+  const symbol = noteField(fields, t('기호', 'Symbol'), el('input', 'edit-input om-note-symbol'));
+  symbol.placeholder = 'N';
+  symbol.addEventListener('focus', () => symbol.select());
+  const color = noteField(fields, t('색상', 'Color'), el('select', 'edit-input om-note-color'));
+  for (const [code, name, ko] of noteColors.slice(1)) {
+    const option = el('option', '', code + ' · ' + t(ko, name.replace('_', ' ')));
+    option.value = code;
+    color.appendChild(option);
+  }
+  dialog.appendChild(fields);
+  const preview = el('div', 'om-note-preview');
+  dialog.appendChild(preview);
+  const count = el('div', 'edit-count');
+  dialog.appendChild(count);
+  const save = () => {
+    if (apply.disabled) return;
+    if (!input.value && current) remove();
+    else commit({ op: 'set', previous: current?.text ?? null, text: input.value });
+  };
+  const apply = button(commands, '', save);
+  apply.className += ' btn-accent';
+  const refresh = () => {
+    const parts = notePrefixes(input.value);
+    symbol.value = parts.symbol?.key ?? '';
+    const ink = noteColors.findIndex(c => c && c[0] === parts.color?.key);
+    color.value = noteColors[ink < 0 ? 11 : ink][0];
+    preview.textContent = '';
+    preview.appendChild(el('span', 'xt-fg-' + (ink < 0 ? 11 : ink), '[' + (symbol.value || 'N') + '] '));
+    preview.appendChild(el('span', '', parts.body));
+    const bytes = utf8ByteLength(input.value);
+    const deleting = current && !input.value;
+    count.textContent = bytes + '/' + sheet.limit + t(' 바이트', ' bytes');
+    apply.textContent = deleting ? t('Enter 삭제 확인', 'Enter Review deletion') : t('Enter 저장', 'Enter Save');
+    apply.disabled = (!deleting && !input.value.trim()) || bytes > sheet.limit || /\p{Cc}/u.test(input.value);
+    count.className = bytes > sheet.limit ? 'edit-count bn-fg-lred' : 'edit-count';
+  };
+  const replace = (key, value) => {
+    const part = notePrefixes(input.value)[key];
+    const tag = value ? value + (key === 'color' ? ';' : ':') : '';
+    input.value = input.value.slice(0, part?.start ?? 0) + tag + input.value.slice(part?.end ?? 0);
+    refresh();
+  };
+  symbol.addEventListener('input', () => {
+    if (symbol.value && !noteGlyph(symbol.value)) {
+      apply.disabled = true;
+      count.textContent = t('한 칸 너비의 기호 한 자를 입력하세요. 예시 !, $, *',
+        'Use a single map symbol such as !, $ or *');
+      return;
+    }
+    replace('symbol', symbol.value);
+  });
+  color.addEventListener('change', () => replace('color', color.value === 'Y' ? '' : color.value));
+  input.addEventListener('input', refresh);
+  refresh();
+  return {
+    focus: input,
+    handle(event, key) {
+      if (key !== 'Enter' || (event.target !== input && event.target !== symbol)) return false;
+      save();
+      return true;
+    },
+  };
+}
+
+function noteDanger({ dialog, commands, button, t, current, commit }) {
+  noteSummary(dialog, current, t);
+  const previous = current.danger_radius ?? null;
+  const input = noteField(dialog, t('위험 반경 (0–20칸)', 'Danger radius (0–20 squares)'),
+    el('input', 'edit-input om-note-radius'));
+  input.type = 'text';
+  input.inputMode = 'numeric';
+  input.value = String(previous ?? 0);
+  input.addEventListener('focus', () => input.select());
+  const description = t('0은 이 칸만 표시합니다. 같은 층에만 적용됩니다.',
+    '0 marks only this square. Only this floor is affected.');
+  const hint = el('div', 'muted', description);
+  hint.setAttribute('aria-live', 'polite');
+  dialog.appendChild(hint);
+  const change = radius => commit({ op: 'danger', previous: current.text, previous_radius: previous, radius });
+  const save = () => { if (!apply.disabled) change(Number(input.value)); };
+  const apply = button(commands, t('Enter 표시', 'Enter Mark'), save);
+  apply.className += ' btn-accent';
+  if (previous != null) button(commands, t('위험 표시 해제', 'Clear mark'), () => change(null));
+  input.addEventListener('input', () => {
+    apply.disabled = !/^\d{1,2}$/.test(input.value) || Number(input.value) > 20;
+    input.setAttribute('aria-invalid', String(apply.disabled));
+    hint.className = apply.disabled ? 'bn-fg-lred' : 'muted';
+    hint.textContent = apply.disabled ? t('0부터 20까지 정수를 입력하세요.', 'Enter a whole number from 0 to 20.') : description;
+  });
+  return {
+    focus: input,
+    handle(event, key) {
+      if (key !== 'Enter' || event.target !== input) return false;
+      save();
+      return true;
+    },
+  };
+}
+
+function noteList({ dialog, commands, button, t, current, sheet, manager, choose }) {
+  const input = el('input', 'edit-input om-note-search');
+  input.type = 'search';
+  input.placeholder = t('/ 검색', '/ Filter');
+  input.value = manager?.filter ?? '';
+  input.setAttribute('aria-label', t('메모 검색', 'Filter notes'));
+  dialog.appendChild(input);
+  const list = el('div', 'om-note-list');
+  dialog.appendChild(list);
+  const player = sheet.player ?? sheet.center;
+  const rows = sheet.entries.slice(0, MAX_MODAL_DOM_ROWS).map(note => {
+    const [x, y, z] = noteAt(note);
+    const dx = x - player[0];
+    const dy = y - player[1];
+    const distance = Math.max(Math.abs(dx), Math.abs(dy), Math.abs(z - player[2]));
+    const arrow = dx || dy ? '→↘↓↙←↖↑↗'[(Math.round(4 * Math.atan2(dy, dx) / Math.PI) + 8) % 8] : '';
+    const coordinates = `(${x}, ${y}) Z${z > 0 ? '+' : ''}${z}`;
+    const name = noteCaption(note);
+    return { note, x, y, z, distance, name, location: `${coordinates} · ${distance} ${arrow}` };
+  });
+  const byDistance = (a, b) => a.distance - b.distance || a.x - b.x || a.y - b.y || a.z - b.z;
+  const byName = (a, b) => a.name.localeCompare(b.name) || byDistance(a, b);
+  const bySymbol = (a, b) => a.note.symbol.codePointAt(0) - b.note.symbol.codePointAt(0) || byName(a, b);
+  const modes = [
+    [t('이름순', 'Name'), byName], [t('거리순', 'Distance'), byDistance], [t('기호순', 'Symbol'), bySymbol],
+  ];
+  let sort = manager?.sort ?? 0;
+  let selected = manager?.selected ?? 0;
+  let visible = [];
+  const select = index => {
+    list.children[selected]?.setAttribute('aria-current', 'false');
+    selected = Math.max(0, Math.min(index, visible.length - 1));
+    const row = list.children[selected];
+    if (visible.length) {
+      row.setAttribute('aria-current', 'true');
+      row.scrollIntoView?.({ block: 'nearest' });
+    }
+  };
+  const run = key => {
+    const item = visible[selected];
+    if (item) choose(key, item.note, { sort, selected, filter: input.value });
+  };
+  const actions = [
+    ['Enter', t('위치 보기', 'Center')], ['E', t('수정', 'Edit')],
+    ['M', t('위험 구역', 'Danger')], ['D', t('삭제', 'Delete')],
+  ].map(([key, name]) => button(commands, key + ' ' + name, () => run(key)));
+  const order = () => {
+    sort = (sort + 1) % modes.length;
+    draw(visible[selected]?.note);
+  };
+  const sortButton = button(commands, '', order);
+  const reset = () => { input.value = ''; draw(); };
+  button(commands, t('R 검색 해제', 'R Clear filter'), reset);
+  const draw = keep => {
+    const q = input.value.trim().toLowerCase();
+    visible = rows.filter(r => (r.note.symbol + ' ' + r.name).toLowerCase().includes(q)).sort(modes[sort][1]);
+    sortButton.textContent = 'S ' + modes[sort][0];
+    list.textContent = '';
+    for (const action of actions) action.disabled = !visible.length;
+    if (!visible.length) list.appendChild(el('div', 'muted', t('메모가 없습니다.', 'No notes.')));
+    for (const [i, item] of visible.entries()) {
+      const row = button(list, '', () => select(i));
+      row.addEventListener('focus', () => select(i));
+      row.addEventListener('dblclick', () => run('Enter'));
+      noteSummary(row, item.note, t);
+      row.appendChild(el('div', 'om-note-position', item.location));
+      row.setAttribute('aria-current', 'false');
+    }
+    const kept = visible.findIndex(item => item.note === keep);
+    select(kept >= 0 ? kept : selected);
+  };
+  input.addEventListener('input', () => { selected = 0; draw(); });
+  draw(current);
+  return {
+    focus: dialog,
+    handle(event, key) {
+      if (key === 'Enter' && (event.target?.tagName !== 'BUTTON' || event.target.parentElement === list)) {
+        run('Enter');
+      } else if (key === 'ArrowUp' || key === 'ArrowDown') {
+        select(selected + (key === 'ArrowUp' ? -1 : 1));
+        if (event.target !== input) dialog.focus();
+      } else if (event.target === input) return false;
+      else if (key === '/') input.focus();
+      else if (key === 'S') order();
+      else if (key === 'R') reset();
+      else if (['E', 'M', 'D'].includes(key)) run(key);
+      else if (['j', 'k', 'PageUp', 'PageDown'].includes(key)) {
+        select(selected + ({ j: 1, k: -1, PageUp: -10, PageDown: 10 })[key]);
+        dialog.focus();
+      } else return false;
+      return true;
+    },
+  };
 }
 
 /** Keyboard and touch activate the same note commands. */
@@ -1863,7 +2469,8 @@ function noteTools(modal, snapshot, role, lang, handlers, chart) {
   };
   if (!state.hidden) {
     markNotes(chart, sheet);
-    if (current) tools.appendChild(el('div', 'om-note-current', current.text));
+    if (current) noteSummary(tools, current, t);
+    else if (sheet.dangerous) tools.appendChild(el('div', 'om-note-warning bn-fg-lred', t('위험 구역', 'Dangerous area')));
   }
   const close = () => {
     if (!state.dialog) return;
@@ -1871,137 +2478,85 @@ function noteTools(modal, snapshot, role, lang, handlers, chart) {
     state.dialog.remove();
     state.dialog = null;
   };
-  const send = (at, action) => {
-    if (active() && handlers.onCommand({ cmd: 'map_note', at, action }) !== false) close();
+  const send = (at, action, next) => {
+    if (!active() || !state.dialog || handlers.onCommand({ cmd: 'map_note', at, action }) === false) return;
+    state.pending = next && { ...next, at };
+    close();
   };
-  const show = key => {
-    if (!active()) return;
+  const show = (key, manager) => {
+    if (!active() || (['D', 'M', 'E'].includes(key) && !current)) return;
+    state.pending = null;
     if (key === 'G') {
       state.hidden = !state.hidden;
       renderScreenModal(modal, snapshot, role, lang, handlers);
       return;
     }
-    if (key === 'D' && !current) return;
     close();
     const dialog = el('dialog', 'om-note-dialog');
     const title = key === 'L' ? t('지도 메모 목록', 'Map notes')
-      : key === 'D' ? t('메모를 삭제할까요?', 'Delete note?') : t('지도 메모', 'Map note');
+      : key === 'D' ? t('메모를 삭제할까요?', 'Delete note?')
+      : key === 'M' ? t('위험 구역 표시', 'Mark danger area') : t('지도 메모', 'Map note');
     dialog.setAttribute('aria-label', title);
     dialog.appendChild(el('h2', 'dialog-title', title));
     const commands = el('div', 'om-note-actions');
-    const cancel = button(commands, t('Esc 닫기', 'Esc Close'), close);
+    const back = () => key !== 'L' && manager ? show('L', manager) : close();
+    const cancel = button(commands, key !== 'L' && manager ? t('Esc 목록', 'Esc List') : t('Esc 닫기', 'Esc Close'), back);
+    const commit = action => send(center, action, manager && { key: 'L', manager });
+    const ui = { dialog, commands, button, t, current, sheet, commit };
     let focus = cancel;
     let handle;
     if (key === 'L') {
-      const input = el('input', 'edit-input om-note-search');
-      input.type = 'search';
-      input.placeholder = t('/ 검색', '/ Filter');
-      input.setAttribute('aria-label', t('메모 검색', 'Filter notes'));
-      dialog.appendChild(input);
-      const list = el('div', 'om-note-list');
-      dialog.appendChild(list);
-      const rows = sheet.entries.slice(0, MAX_MODAL_DOM_ROWS);
-      let selected = 0;
-      let visible = [];
-      let sort = false;
-      const locate = note => send(noteAt(note), { op: 'locate' });
-      const draw = () => {
-        const q = input.value.trim().toLowerCase();
-        visible = rows.filter(n => n.text.toLowerCase().includes(q));
-        if (!sort) visible.sort((a, b) => a.text.localeCompare(b.text));
-        selected = Math.max(0, Math.min(selected, visible.length - 1));
-        list.textContent = '';
-        if (!visible.length) list.appendChild(el('div', 'muted', t('메모가 없습니다.', 'No notes.')));
-        for (const [i, note] of visible.entries()) {
-          const [x, y, z] = noteAt(note);
-          const row = button(list, `(${x}, ${y}) Z${z > 0 ? '+' : ''}${z}  ${note.text}`, () => locate(note));
-          row.setAttribute('aria-current', String(i === selected));
-          if (i === selected) row.scrollIntoView?.({ block: 'nearest' });
-        }
+      // Away from the cursor the server only sends a short title. Wait for
+      // the selected floor and its full note before any edit or deletion.
+      const choose = (action, note, list) => {
+        if (action === 'Enter') send(noteAt(note), { op: 'locate' });
+        else if (note === current) show(action, list);
+        else send(noteAt(note), { op: 'locate' }, { key: action, manager: list });
       };
-      const order = () => { sort = !sort; selected = 0; draw(); };
-      button(commands, t('S 정렬', 'S Sort'), order);
-      const reset = () => { input.value = ''; selected = 0; draw(); };
-      button(commands, t('R 초기화', 'R Clear filter'), reset);
-      input.addEventListener('input', () => { selected = 0; draw(); });
-      draw();
-      handle = (event, k) => {
-        if (k === 'Enter' && event.target?.tagName !== 'BUTTON') {
-          if (visible[selected]) locate(visible[selected]);
-        } else if (k === 'ArrowUp' || k === 'ArrowDown') {
-          selected += k === 'ArrowUp' ? -1 : 1;
-          draw();
-          if (event.target !== input) dialog.focus();
-        } else if (event.target === input) return false;
-        else if (k === '/') input.focus();
-        else if (k === 'S') order();
-        else if (k === 'R') reset();
-        else if (k === 'j' || k === 'k' || k === 'PageUp' || k === 'PageDown') {
-          selected += ({ j: 1, k: -1, PageUp: -10, PageDown: 10 })[k];
-          draw();
-          dialog.focus();
-        } else return false;
-        return true;
-      };
-      focus = dialog;
+      ({ focus, handle } = noteList({ ...ui, manager, choose }));
+    } else if (key === 'M') {
+      ({ focus, handle } = noteDanger(ui));
     } else if (key === 'D') {
-      dialog.appendChild(el('div', 'om-note-current', current.text));
-      const remove = () => send(center, { op: 'remove', previous: current.text });
-      button(commands, t('Y 삭제', 'Y Delete'), remove);
+      noteSummary(dialog, current, t);
+      const remove = () => commit({
+        op: 'remove', previous: current.text,
+        ...(current.danger_radius != null ? { previous_radius: current.danger_radius } : {}),
+      });
+      button(commands, t('Y 삭제', 'Y Delete'), remove).className += ' btn-danger';
       handle = (_, k) => {
         if (k === 'y' || k === 'Y') remove();
-        else if (k === 'n' || k === 'N') close();
+        else if (k === 'n' || k === 'N') back();
         else return false;
         return true;
       };
     } else if (sheet.full && !current) {
       dialog.appendChild(el('div', 'muted', t('새 메모를 추가하려면 기존 메모를 삭제하세요.', 'Delete a note before adding another.')));
     } else {
-      const input = el('input', 'edit-input om-note-text');
-      input.type = 'text';
-      input.maxLength = sheet.limit;
-      input.value = current?.text ?? '';
-      input.setAttribute('aria-label', title);
-      input.placeholder = t('!: 위험한 교차로', '!: Dangerous crossing');
-      dialog.appendChild(input);
-      const count = el('span', 'edit-count');
-      dialog.appendChild(count);
-      const save = () => {
-        if (!apply.disabled) send(center, { op: 'set', previous: current?.text ?? null, text: input.value });
-      };
-      const apply = button(commands, t('Enter 저장', 'Enter Save'), save);
-      const validate = () => {
-        const bytes = utf8ByteLength(input.value);
-        count.textContent = bytes + '/' + sheet.limit;
-        apply.disabled = !input.value.trim() || bytes > sheet.limit || /\p{Cc}/u.test(input.value);
-      };
-      input.addEventListener('input', validate);
-      validate();
-      handle = (event, k) => {
-        if (k !== 'Enter' || event.target !== input) return false;
-        save();
-        return true;
-      };
-      focus = input;
+      ({ focus, handle } = noteEditor({ ...ui, remove: () => show('D', manager) }));
     }
     dialog.appendChild(commands);
     dialog.addEventListener('keydown', event => {
       event.stopPropagation();
-      if (event.isComposing || event.key === 'Process' || event.altKey || event.metaKey || event.ctrlKey) return;
-      if (event.repeat && !['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'].includes(event.key)) {
-        if (event.key === 'Enter') event.preventDefault();
+      if (!active() || state.dialog !== dialog) return;
+      if (event.altKey || event.metaKey || event.ctrlKey) return;
+      const shortcut = key === 'L' && event.target?.tagName !== 'INPUT';
+      if (!shortcut && (event.isComposing || event.key === 'Process')) return;
+      const pressed = shortcut ? resolveGameplayKey(event) : event.key;
+      if (event.repeat && !['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'].includes(pressed)) {
+        if (pressed === 'Enter') event.preventDefault();
         return;
       }
-      if (event.key === 'Escape') {
+      if (pressed === 'Escape') {
         event.preventDefault();
-        close();
-      } else if (handle?.(event, event.key)) event.preventDefault();
+        back();
+      } else if (handle?.(event, pressed)) event.preventDefault();
     });
-    dialog.addEventListener('cancel', event => { event.preventDefault(); close(); });
+    dialog.addEventListener('cancel', event => { event.preventDefault(); back(); });
     state.dialog = dialog;
     modal.appendChild(dialog);
     dialog.showModal();
     focus.focus();
+    dialog.querySelector?.('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
   };
   state.open = show;
   for (const [key, label] of [
@@ -2032,6 +2587,25 @@ function overmapControls(lang, handlers) {
     pad.appendChild(button);
   }
   return pad;
+}
+
+// Keep the chart at its own scale inside a clipped viewport. A pointer
+// selects an exact tile even while fast keyboard scrolling is enabled.
+function overmapViewport(modal, grid, chart, sheet, lang, handlers) {
+  const viewport = el('div', 'om-viewport');
+  viewport.appendChild(grid);
+  if (sheet) {
+    const state = mapNotes.get(modal);
+    const size = [chart.width, chart.grid.length];
+    viewport.className += ' om-interactive';
+    viewport.setAttribute('aria-label', tr(lang, '지도를 눌러 위치 확인', 'Select a map tile to inspect it'));
+    viewport.addEventListener('click', event => {
+      if (state !== mapNotes.get(modal) || state.dialog || state.pending || event.button !== 0) return;
+      const select = overmapSelection(sheet.center, size, grid.getBoundingClientRect(), event.clientX, event.clientY);
+      if (select) handlers.onCommand(select);
+    });
+  }
+  return viewport;
 }
 
 // Category, recipe and batch picks only move the server cursor. Crafting
@@ -2231,6 +2805,8 @@ function renderRecipeSheet(modal, snapshot, role, lang, handlers) {
 function renderInventorySheet(modal, snapshot, lang, handlers) {
   const sheet = snapshot.inventory;
   const info = sheet.details;
+  const pickup = sheet.pickup;
+  const pickupKey = key => ({ cmd: 'action', id: 'pickup/key/' + key });
   const detail = snapshot.item_action === 'inventory_item';
   const editing = snapshot.editing;
   const oldInput = modal.querySelector('.inventory-search');
@@ -2255,7 +2831,8 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
     return button;
   };
   const location = source => ({
-    bag: t('소지품', 'Carried'), ground: t('근처', 'Nearby'),
+    bag: t('소지품', 'Carried'), ground: pickup ? t('바닥', 'Ground') : t('근처', 'Nearby'),
+    cargo: t('짐칸', 'Cargo'),
     wielded: t('손에 든 물품', 'Wielded'), worn: t('착용 장비', 'Worn equipment'),
   })[source] ?? t('기타', 'Other');
   const weight = row => {
@@ -2266,13 +2843,15 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
 
   modal.hidden = false;
   modal.textContent = '';
-  const root = el('div', 'inventory-sheet' + (detail ? ' is-details' : ''));
+  const root = el('div', 'inventory-sheet' + (detail ? ' is-details' : pickup ? ' is-pickup' : ''));
   const header = el('div', 'inventory-header');
   const title = el('div', 'inventory-title', sheet.title);
-  title.appendChild(el('span', 'inventory-position',
-    ' ' + (sheet.selected == null ? 0 : sheet.selected + 1) + '/' + sheet.total));
+  if (pickup?.cargo == null) {
+    title.appendChild(el('span', 'inventory-position',
+      ' ' + (sheet.selected == null ? 0 : sheet.selected + 1) + '/' + sheet.total));
+  }
   header.appendChild(title);
-  const carry = formatCarryPair(snapshot.hud?.carry);
+  const carry = formatCarryPair(pickup?.load ?? snapshot.hud?.carry);
   if (carry) {
     const load = el('div', 'inventory-capacity');
     load.appendChild(el('span', carry.wCls, t('무게 ', 'Weight ') + carry.wText + ' kg'));
@@ -2290,6 +2869,19 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
     if (refused) message.textContent = refusalText(refused, lang);
     else message.appendChild(renderSpans(notice, snapshot.hud?.approx_clock && !snapshot.hud?.clock));
     root.appendChild(message);
+  }
+
+  if (pickup?.cargo != null) {
+    const choices = el('div', 'pickup-sources');
+    choices.appendChild(el('div', 'bn-fg-yellow', t('어디에서 주우시겠습니까?', 'Pick up from where?')));
+    for (const [key, label] of [['1', location('cargo')], ['2', location('ground')]]) {
+      const option = shortcut(key, label, pickupKey(key), 'inventory-action');
+      option.setAttribute('aria-current', String(pickup.cargo === (key === '1')));
+      choices.appendChild(option);
+    }
+    root.appendChild(choices);
+    modal.appendChild(root);
+    return;
   }
 
   if (editing) {
@@ -2330,6 +2922,19 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
     bar.appendChild(apply);
     root.appendChild(bar);
     if (!snapshot.question && !snapshot.lesson) queueMicrotask(() => input.focus());
+  } else if (pickup) {
+    const bar = el('div', 'inventory-tools');
+    bar.appendChild(shortcut('/', t('검색', 'Filter'), pickupKey('/')));
+    bar.appendChild(shortcut(',', t('전체 선택·해제', 'All / none'), pickupKey(',')));
+    bar.appendChild(shortcut('←', t('해제', 'Deselect'), pickupKey('h')));
+    bar.appendChild(shortcut('→', t('선택', 'Select'), pickupKey('l')));
+    if (sheet.filter) bar.appendChild(el('div', 'inventory-filter', sheet.filter));
+    const pending = pickup.prefix != null ? '`' + pickup.prefix : pickup.quantity || '';
+    const amount = el('div', 'pickup-quantity',
+      pending ? t('입력 ', 'Input ') + pending + '_' : t('숫자로 수량 지정', 'Type a quantity'));
+    amount.setAttribute('aria-live', 'polite');
+    bar.appendChild(amount);
+    root.appendChild(bar);
   } else if (!detail) {
     const bar = el('div', 'inventory-tools');
     const sort = { id: 'ID', name: t('이름', 'Name'), weight: t('무게', 'Weight'), volume: t('부피', 'Volume') };
@@ -2346,7 +2951,7 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
   const area = el('div', 'inventory-workspace');
   const list = el('div', 'inventory-list');
   const labels = el('div', 'inventory-columns inventory-labels');
-  for (const label of ['ID', t('물품', 'Item'), t('수량', 'Qty'), t('무게', 'Weight'), t('부피', 'Volume')]) {
+  for (const label of [pickup ? t('단축키', 'Key') : 'ID', t('물품', 'Item'), t('수량', 'Qty'), t('무게', 'Weight'), t('부피', 'Volume')]) {
     labels.appendChild(el('span', '', label));
   }
   list.appendChild(labels);
@@ -2357,7 +2962,7 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
   // arrow keys, page boundaries and click targets disagree.
   for (const [i, row] of sheet.rows.slice(0, 34).entries()) {
     const active = i + sheet.offset === sheet.selected;
-    const section = location(row.source) + ((sheet.by_category && row.source === 'bag') || row.source === 'ground'
+    const section = pickup ? row.category : location(row.source) + ((sheet.by_category && row.source === 'bag') || row.source === 'ground'
       ? '  ·  ' + row.category : '');
     if (group !== section) {
       group = section;
@@ -2367,7 +2972,13 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
       editing ? null : row.pick);
     button.setAttribute('aria-current', String(active));
     const name = (row.favorite ? '★ ' : '') + (row.letter ? '[' + row.letter + '] ' : '') + row.name;
-    const values = ['#' + row.id, name, row.quantity, weight(row), volume(row)];
+    const choice = row.selection;
+    const mark = !choice?.marked ? '-' : choice.marked === choice.units ? '+' : '#';
+    if (choice) button.setAttribute('aria-pressed', String(choice.marked > 0));
+    const values = choice
+      ? [choice.hotkey, mark + ' ' + name,
+        choice.marked ? choice.marked + '/' + choice.units : row.quantity, weight(row), volume(row)]
+      : ['#' + row.id, name, row.quantity, weight(row), volume(row)];
     for (const value of values) button.appendChild(el('span', '', value));
     labelControl(button, section + ' · ' + values.join('  '));
     list.appendChild(button);
@@ -2381,11 +2992,11 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
   }
   area.appendChild(list);
 
-  const inspector = el('div', 'inventory-detail');
+  const inspector = el('div', pickup ? 'inventory-detail pickup-detail' : 'inventory-detail');
   let activeAction;
   if (selected && info) {
     inspector.appendChild(el('div', 'inventory-source', location(selected.source) + '  /  ' +
-      selected.category + '  /  #' + selected.id));
+      selected.category + (pickup ? '' : '  /  #' + selected.id)));
     inspector.appendChild(el('div', 'inventory-name', selected.name));
     const count = info.count == null ? selected.quantity : '×' + info.count;
     inspector.appendChild(el('div', 'inventory-measures', [count, weight(selected), volume(selected)].join('   ·   ')));
@@ -2399,6 +3010,9 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
         choices.appendChild(button);
       }
       inspector.appendChild(choices);
+    } else if (pickup && !editing) {
+      inspector.appendChild(shortcut('w', t('손에 들기', 'Wield'), pickupKey('w')));
+      inspector.appendChild(shortcut('W', t('착용', 'Wear'), pickupKey('W')));
     } else if (!editing) {
       const confirm = actions.find(item => item.key === '.');
       if (confirm) inspector.appendChild(shortcut('Enter', confirm.label, confirm.pick, 'inventory-primary'));
@@ -2422,12 +3036,22 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
 
   if (!editing) {
     const nav = el('div', 'inventory-nav');
-    nav.appendChild(shortcut('↑', t('이전', 'Up'), press('up')));
-    nav.appendChild(shortcut('↓', t('다음', 'Down'), press('down')));
+    if (pickup) {
+      nav.appendChild(shortcut('Enter', t('줍기', 'Pick up') + ' (' + pickup.marked + ')', pickupKey('.'), 'inventory-primary'));
+      nav.appendChild(shortcut('↑', t('이전', 'Up'), pickupKey('k')));
+      nav.appendChild(shortcut('↓', t('다음', 'Down'), pickupKey('j')));
+      if (sheet.total > sheet.rows.length) {
+        nav.appendChild(shortcut('Shift+Tab', t('이전 쪽', 'Page up'), pickupKey('[')));
+        nav.appendChild(shortcut('Tab', t('다음 쪽', 'Page down'), pickupKey(']')));
+      }
+    } else {
+      nav.appendChild(shortcut('↑', t('이전', 'Up'), press('up')));
+      nav.appendChild(shortcut('↓', t('다음', 'Down'), press('down')));
+    }
     if (detail) {
       const selectedAction = actions[info?.cursor];
       if (selectedAction) nav.appendChild(shortcut('Enter', selectedAction.label, selectedAction.pick));
-    } else {
+    } else if (!pickup) {
       if (sheet.total > sheet.rows.length) {
         nav.appendChild(shortcut('PgUp', t('이전 쪽', 'Page up'), press('page_up')));
         nav.appendChild(shortcut('PgDn', t('다음 쪽', 'Page down'), press('page_down')));
@@ -2553,15 +3177,21 @@ function renderConstructionSheet(modal, snapshot, role, lang, handlers) {
     detail.appendChild(el('div', 'bn-fg-lcyan', stage + '  ·  ' + info.duration));
     if (info.result) detail.appendChild(el('div', 'bn-fg-white', title('결과', 'Result') + ' · ' + info.result));
     if (info.problem) detail.appendChild(el('div', 'bn-fg-lred', info.problem));
+    const projection = snapshot.overmap_mini?.kind === 'scenario' ? handlers.projection : 'square';
+    const sites = info.directions.slice(0, 8).map(dir => {
+      const digit = screenDirection(dir.key, projection);
+      const arrow = digit === dir.key ? dir.arrow : { 1: '↙', 2: '↓', 3: '↘', 4: '←', 6: '→', 7: '↖', 8: '↑', 9: '↗' }[digit];
+      return { dir, digit, arrow };
+    });
     if (sheet.placing) {
       detail.appendChild(el('div', 'bn-fg-yellow', title('어디에 건설하시겠습니까?', 'Where to build?')));
-      for (const dir of info.directions.slice(0, 8)) {
+      for (const { dir, digit, arrow } of sites) {
         const choice = snapshot.actions.find(row => row.key === dir.key);
-        const label = [dir.key, dir.arrow, dir.label, '·', dir.target].join(' ');
+        const label = [digit, arrow, dir.label, '·', dir.target].join(' ');
         detail.appendChild(pick('construction-site', label, choice?.pick));
       }
-    } else if (info.directions.length) {
-      const arrows = info.directions.slice(0, 8).map(dir => dir.arrow).join(' ');
+    } else if (sites.length) {
+      const arrows = sites.map(site => site.arrow).join(' ');
       detail.appendChild(pick('construction-site', '[Enter] ' + title('건설', 'Build') + '  ' + arrows,
         key('.'), choosing));
     }
@@ -2637,6 +3267,9 @@ export function renderScreenModal(screenModal, snapshot, role, lang, handlers) {
     snapshot.map_notes && handlers.keymap !== 'crt' && canSendCommand(role) && !snapshot.map && !snapshot.list &&
     !snapshot.question && !snapshot.lesson && snapshot.status?.slots?.selected == null;
   const notes = mapNotes.get(screenModal);
+  // An atlas load can redraw the previous snapshot before Locate returns.
+  // Only consume a pending dialog when a fresh note sheet arrives.
+  if (showNotes && notes?.pending && notes.sheet === snapshot.map_notes) return;
   // Keep a live IME composition and an unsubmitted draft through HUD updates.
   if (showNotes && notes?.dialog && JSON.stringify(notes.sheet) === JSON.stringify(snapshot.map_notes)) return;
   if (!showNotes) mapNotes.delete(screenModal);
@@ -2650,7 +3283,8 @@ export function renderScreenModal(screenModal, snapshot, role, lang, handlers) {
     renderRecipeSheet(screenModal, snapshot, role, lang, handlers);
     return;
   }
-  if (snapshot.mode === 'carried' && snapshot.inventory && handlers.keymap === 'bn' &&
+  if ((snapshot.mode === 'carried' || snapshot.mode === 'nearby' && snapshot.inventory?.pickup) &&
+      snapshot.inventory && handlers.keymap === 'bn' &&
       snapshot.overmap_mini?.kind === 'scenario' && canSendCommand(role)) {
     renderInventorySheet(screenModal, snapshot, lang, handlers);
     return;
@@ -2689,8 +3323,10 @@ export function renderScreenModal(screenModal, snapshot, role, lang, handlers) {
   const bodyWrap = el('div', isOvermap ? 'overmap-split' : 'screen-body-wrap');
   if (chart) bodyWrap.className += ' scenario-chart';
   const pre = el('div', 'screen-pre');
+  if (chart && chart.width <= 15) pre.className += ' om-near';
   if (chart && chart.width > 31) pre.className += ' om-wide';
   if (chart && chart.width > 63) pre.className += ' om-distant';
+  if (chart && chart.width > 127) pre.className += ' om-overview';
   if (prepared.noticeSpans && !chart) {
     const noticeRow = el('div', 'screen-line');
     noticeRow.appendChild(renderSpans(prepared.noticeSpans, approxActive));
@@ -2713,37 +3349,42 @@ export function renderScreenModal(screenModal, snapshot, role, lang, handlers) {
       pre.appendChild(div);
     }
   }
-  bodyWrap.appendChild(pre);
+  bodyWrap.appendChild(chart ? overmapViewport(screenModal, pre, chart,
+    noteButtons && snapshot.map_notes, lang, handlers) : pre);
 
   if (isOvermap) {
     const side = el('aside', 'overmap-legend');
-    side.appendChild(el('div', 'detail-pane-title bn-fg-yellow',
-      chart ? tr(lang, '지도 범례', 'LEGEND') : tr(lang, '오버맵 정보', 'OVERMAP')));
+    const location = chart ? el('div', 'om-location') : side;
+    if (chart) side.appendChild(location);
+    location.appendChild(el('div', 'detail-pane-title bn-fg-yellow',
+      chart ? tr(lang, '현재 위치', 'YOUR POSITION') : tr(lang, '오버맵 정보', 'OVERMAP')));
     const place = snapshot.hud?.place;
     if (place) {
       const name = place.label || (scenario ? tr(lang, '미확인', 'Unknown') : place.zone);
-      side.appendChild(el('div', 'bn-fg-white', chart ? `@ ${name}` : name));
-      side.appendChild(el('div', 'bn-fg-gray', `X:${place.x} Y:${place.y} Z:${place.z}`));
+      location.appendChild(el('div', 'bn-fg-white', chart ? `@ ${name}` : name));
+      location.appendChild(el('div', 'bn-fg-gray', `X:${place.x} Y:${place.y} Z:${place.z}`));
     }
     if (place?.z < 0) {
-      side.appendChild(el('div', 'bn-fg-gray', tr(lang, '지하', 'Underground')));
+      location.appendChild(el('div', 'bn-fg-gray', tr(lang, '지하', 'Underground')));
     } else if (snapshot.hud?.env?.weather) {
-      side.appendChild(el('div', 'bn-fg-lcyan', snapshot.hud.env.weather));
+      location.appendChild(el('div', 'bn-fg-lcyan', snapshot.hud.env.weather));
     }
     if (chart) {
       if (prepared.noticeSpans) {
         const notice = el('div', 'om-notice');
         notice.appendChild(renderSpans(prepared.noticeSpans, approxActive));
-        side.appendChild(notice);
+        location.appendChild(notice);
       }
       if (canMutate) {
         side.appendChild(overmapControls(lang, handlers));
         if (noteButtons) side.appendChild(noteButtons);
-        side.appendChild(el('div', 'om-control-hint bn-fg-gray',
+        const select = noteButtons ? tr(lang, '지도를 눌러 위치 확인\n', 'Select a tile to inspect it\n') : '';
+        side.appendChild(el('div', 'om-control-hint bn-fg-gray', select +
           tr(lang, '방향키 이동 · 0 현재 위치\nf 고속 이동 · < > 층 전환\nz 확대 · Z 축소',
             'Arrows pan · 0 recenter\nf fast scroll · < > floor\nz zoom in · Z zoom out')));
       }
       const key = el('div', 'om-terrain-key');
+      key.appendChild(el('div', 'detail-pane-title bn-fg-yellow', tr(lang, '지도 범례', 'LEGEND')));
       for (const line of chart.legend) {
         const entry = el('div', 'om-terrain-label');
         entry.appendChild(renderSpans(line, approxActive));
@@ -2766,6 +3407,11 @@ export function renderScreenModal(screenModal, snapshot, role, lang, handlers) {
   screenModal.appendChild(bodyWrap);
 
   screenModal.appendChild(menuLegend(snapshot, canMutate, lang, handlers));
+  const pending = notes?.pending;
+  if (noteButtons && pending && !snapshot.status?.refused &&
+      pending.at.every((v, i) => v === snapshot.map_notes.center[i])) {
+    mapNotes.get(screenModal).open(pending.key, pending.manager);
+  }
 }
 
 function isDead(snapshot) {
@@ -2912,7 +3558,7 @@ function scenarioGuide(lang, snapshot, bindings) {
     [tr(lang, '이동과 탐색', 'Moving and exploring'), [
       ['← ↑ ↓ →', tr(lang, '이동 · 적을 향해 이동하면 근접 공격', 'Move into a hostile creature to attack')],
       ['h j k l', tr(lang, '왼쪽 / 아래 / 위 / 오른쪽', 'Left / down / up / right')],
-      ['y u b n', tr(lang, '왼쪽 위 / 오른쪽 위 / 왼쪽 아래 / 오른쪽 아래', 'Northwest / northeast / southwest / southeast')],
+      ['y u b n', tr(lang, '왼쪽 위 / 오른쪽 위 / 왼쪽 아래 / 오른쪽 아래', 'Up-left / up-right / down-left / down-right')],
       [keys('pause') + ' / 5', tr(lang, '한 턴 대기', 'Wait one turn')],
       [keys('open_movement'), tr(lang, '이동 방식 선택', 'Choose a movement mode')],
       [keys('LEVEL_DOWN', 'LEVEL_UP'), tr(lang, '계단 내려가기 / 올라가기', 'Stairs down / up')],
@@ -2950,18 +3596,21 @@ function scenarioGuide(lang, snapshot, bindings) {
   ];
 }
 
-function directionBindings(lang, driving = false) {
-  const directions = [
-    ['k / 8 / ↑', '북쪽', 'North'], ['u / 9', '북동쪽', 'Northeast'],
-    ['l / 6 / →', '동쪽', 'East'], ['n / 3', '남동쪽', 'Southeast'],
-    ['j / 2 / ↓', '남쪽', 'South'], ['b / 1', '남서쪽', 'Southwest'],
-    ['h / 4 / ←', '서쪽', 'West'], ['y / 7', '북서쪽', 'Northwest'],
-  ];
-  return directions.flatMap(([key, ko, en], index) =>
-    driving && index % 2 ? [] : [[key, tr(lang, ko, en)]]);
+function directionBindings(lang, projection, driving = false) {
+  const directions = {
+    8: ['k / 8 / ↑', '북쪽', 'North'], 9: ['u / 9', '북동쪽', 'Northeast'],
+    6: ['l / 6 / →', '동쪽', 'East'], 3: ['n / 3', '남동쪽', 'Southeast'],
+    2: ['j / 2 / ↓', '남쪽', 'South'], 1: ['b / 1', '남서쪽', 'Southwest'],
+    4: ['h / 4 / ←', '서쪽', 'West'], 7: ['y / 7', '북서쪽', 'Northwest'],
+  };
+  return [...(driving ? '8624' : '89632147')].map(world => {
+    const key = driving ? world : screenDirection(world, projection);
+    const [, ko, en] = directions[world];
+    return [directions[key][0], tr(lang, ko, en)];
+  });
 }
 
-function gameplayBindings(lang, snapshot, bindings) {
+function gameplayBindings(lang, snapshot, { bindings, projection }) {
   const rows = entries => entries.flatMap(([id, ko, en]) => {
     if (id === 'jump' && snapshot.status?.route) return [];
     const binding = bnAction(id, snapshot, bindings);
@@ -2979,13 +3628,13 @@ function gameplayBindings(lang, snapshot, bindings) {
   ];
   const driving = snapshot.hud?.pace?.by === 'driving';
   const movement = [
-    ...directionBindings(lang, driving),
+    ...directionBindings(lang, projection, driving),
     ...rows([
       driving ? ['pause', '제동', 'Brake'] : ['pause', '한 턴 대기', 'Wait one turn'],
-      ['shift_w', '화면을 서쪽으로', 'Pan view west'],
-      ['shift_s', '화면을 남쪽으로', 'Pan view south'],
-      ['shift_n', '화면을 북쪽으로', 'Pan view north'],
-      ['shift_e', '화면을 동쪽으로', 'Pan view east'],
+      ['shift_w', '화면을 왼쪽으로', 'Pan view left'],
+      ['shift_s', '화면을 아래로', 'Pan view down'],
+      ['shift_n', '화면을 위로', 'Pan view up'],
+      ['shift_e', '화면을 오른쪽으로', 'Pan view right'],
       ['center', '화면 중앙 정렬', 'Center view'],
     ]),
   ];
@@ -3012,8 +3661,15 @@ function gameplayBindings(lang, snapshot, bindings) {
 
 // Only name a physical key that still reaches this command. In particular
 // r/R and p/P are not generic shortcuts in list dialogs, and case matters.
-function contextKey(key, snapshot) {
+function contextKey(key, snapshot, projection) {
   if (!key) return '';
+  if (projection === 'isometric' && /^[1-46-9]$/.test(key)) {
+    // Numeric menus and amount prompts never rotate. Check the same
+    // dispatcher the player will use before printing a rotated shortcut.
+    const digit = screenDirection(key, projection);
+    const pressed = translateDomKey({ key: digit }, snapshot, { keymap: 'bn', projection });
+    if (pressed?.command?.key?.char === key) return digit;
+  }
   if (snapshot.mode === 'community' && snapshot.navigation?.some(row => row.key === '/')) {
     return {
       '[': 'Shift+Tab', ']': 'Tab', '<': 'PgUp / <', '>': 'PgDn / >',
@@ -3043,28 +3699,124 @@ function contextKey(key, snapshot) {
     if (key === 't') return 'Tab';
     if (key === 'b') return 'Shift+Tab';
     if (key === 'o' && snapshot.list.id === 'factions') return 's';
+    if (snapshot.list.id === 'listitems') {
+      if (key === '.') return 'e / E / Enter';
+      if (key === 'c') return 'I / c / C';
+      if (key === 'o') return 's / S';
+      if (key === 'm') return 'x';
+      if (key === 'e') return '';
+    }
   }
   if (snapshot.list?.id === 'zones' && snapshot.list.actions?.some(item => item.key === 'a') &&
       Object.hasOwn(ZONE_KEYS, key)) return ZONE_KEYS[key];
-  if (['safe_mode', 'pickup-rules'].includes(snapshot.list?.id)) {
+  if (snapshot.list?.id === 'armor-layers') {
+    if (key === 'k' || key === 'j') return key === 'k' ? '↑' : '↓';
+    if (key === '.') return snapshot.list.actions?.some(item => item.key === 'z') ? 's / Enter' : 'Enter';
+    if (Object.hasOwn(ARMOR_KEYS, key)) return ARMOR_KEYS[key];
+  }
+  if (snapshot.list?.id === 'pickup-rules' && snapshot.list.actions?.some(item => item.key === 'o')) {
+    if (Object.hasOwn(PICKUP_RULE_KEYS, key)) return PICKUP_RULE_KEYS[key];
+  } else if (['safe_mode', 'pickup-rules'].includes(snapshot.list?.id)) {
     if (key === 't') return 's';
     if (key === 'x') return 'r';
   }
   if (snapshot.mode === 'rest' && (key === '9' || key === '#')) return key === '9' ? 'w' : 'W';
+  if (snapshot.list?.id === 'wait' && (key === 'k' || key === 'j')) return key === 'k' ? '↑' : '↓';
   if (key === '.' && ['panel', 'community', 'carried', 'nearby', 'crafting', 'powers', 'tactics', 'vehicle', 'homestead'].includes(snapshot.mode)) return 'Enter';
   if (['[', ']'].includes(key) && snapshot.navigation?.some(row => row.key === key)) {
     return key === '[' ? 'Shift+Tab' : 'Tab';
   }
-  const pressed = translateDomKey({ key }, snapshot, { keymap: 'bn' });
+  const pressed = translateDomKey({ key }, snapshot, { keymap: 'bn', projection });
   if (pressed?.command?.cmd === 'key' && pressed.command.key === key) return key;
+  if (pressed?.command?.cmd === 'choose' && pressed.command.action === key) return key;
   return pressed?.command?.key?.char === key ? key : '';
 }
 
-function screenBindings(lang, snapshot) {
+// Pickup sends pickup/key/... commands instead of ordinary inventory keys.
+// The source chooser and the two-letter prompt each own their input.
+function pickupBindings(lang, sheet) {
+  const t = (ko, en) => tr(lang, ko, en);
+  const { cargo, prefix } = sheet.pickup;
+  if (cargo != null) {
+    return [
+      ['1 / a', t('짐칸', 'Cargo')],
+      ['2 / b', t('바닥', 'Ground')],
+      ['← ↑ ↓ →', t('위치 변경', 'Switch source')],
+      ['Enter / .', t('선택한 위치에서 줍기', 'Choose pickup source')],
+      ['Esc', t('취소', 'Cancel')],
+    ];
+  }
+  if (prefix != null) {
+    return [
+      [t('글자', 'Letter'), prefix ? t('두 번째 글자 입력', 'Enter the second letter') : t('첫 번째 글자 입력', 'Enter the first letter')],
+      ['Backspace', t('첫 번째 글자 지우기', 'Clear the first letter')],
+      ['Esc / Enter / .', t('두 글자 입력 취소', 'Cancel two-letter input')],
+    ];
+  }
+  const rows = [
+    ['↑ / k', t('이전 물품', 'Previous item')],
+    ['↓ / j', t('다음 물품', 'Next item')],
+    ['← / h', t('선택 해제', 'Deselect')],
+    ['→ / l', t('선택', 'Select')],
+    [',', t('전체 선택·해제', 'Select all / none')],
+    ['0–9', t('숫자 줄로 수량 지정', 'Set quantity with the number row')],
+    ['Backspace', t('수량 한 자리 지우기', 'Remove the last quantity digit')],
+    ['`', t('두 글자 단축키 입력', 'Start a two-letter shortcut')],
+    ['f F /', t('검색', 'Filter')],
+    ['w', t('손에 들기', 'Wield')],
+    ['W', t('착용', 'Wear')],
+    ['Home / End', t('처음 / 마지막 물품', 'First / last item')],
+    ['Shift+Tab / Tab', t('이전 / 다음 쪽', 'Previous / next page')],
+    ['PgUp / PgDn', t('상세 정보 스크롤', 'Scroll item details')],
+    ['Enter / .', t('선택한 물품 줍기', 'Pick up marked items')],
+    ['Esc', t('취소', 'Cancel')],
+  ];
+  for (const item of sheet.rows ?? []) {
+    if (rows.length >= MAX_MODAL_DOM_ROWS - 10) break;
+    const key = item.selection?.hotkey;
+    if (key && item.name) rows.push([key, t('선택·해제 ', 'Toggle ') + item.name]);
+  }
+  return rows;
+}
+
+function screenBindings(lang, snapshot, projection) {
+  if (snapshot.list?.id === 'transfer' && snapshot.list.passage) {
+    return [['PgUp / PgDn', tr(lang, '설명 스크롤', 'Scroll description')],
+      ['Enter / Esc', tr(lang, '고급 소지품으로', 'Back to advanced inventory')]];
+  }
+  if (snapshot.list?.id === 'transfer' && snapshot.list.transfer) {
+    const t = (ko, en) => tr(lang, ko, en);
+    const choices = transferChoices(snapshot.list);
+    const aliases = {
+      h: '← / h', l: '→ / l', i: 'i / I / 0', a: 'a / A', v: 'v / V',
+      o: 's / S', e: 'e / E', x: 'r / R',
+    };
+    const rows = [
+      ['↑ / k · ↓ / j', t('물품 선택', 'Select an item')],
+      ['PgUp / PgDn', t('쪽 이동', 'Scroll a page')],
+      ['Tab / Shift+Tab', t('출발 창 전환', 'Switch source pane')],
+      ['f F /', t('현재 창 검색', 'Filter the active pane')],
+    ];
+    for (const [key, item] of choices) {
+      rows.push([aliases[key] ?? TRANSFER_KEYS[key] ?? key, item.label]);
+    }
+    rows.push(['Esc / q / Q / Space', t('닫기', 'Close')]);
+    return rows;
+  }
+  if (snapshot.mode === 'nearby' && snapshot.inventory?.pickup) {
+    return pickupBindings(lang, snapshot.inventory);
+  }
+  if (snapshot.list?.id === 'look' && snapshot.list.rows?.some(row => row.shortcut === 't')) {
+    return [...snapshot.list.rows.map(row => [row.shortcut, row.cells[0]]),
+      ['Enter / Esc', tr(lang, '둘러보기로 돌아가기', 'Back to look around')]];
+  }
   if (snapshot.map && directionPrompt(snapshot.list?.id)) {
     const rows = [['← ↑ ↓ →', tr(lang, '방향을 고르면 즉시 실행', 'Act immediately in a direction')]];
-    rows.push(...directionBindings(lang));
-    if (allowsHere(snapshot.list.id)) rows.push(['5 / .', tr(lang, '현재 칸', 'Current tile')]);
+    rows.push(...directionBindings(lang, projection));
+    if (allowsHere(snapshot.list.id)) {
+      const keys = snapshot.list.id === 'smash' ? '5 / .' : 'Enter / 5 / .';
+      rows.push([keys, tr(lang, '현재 칸', 'Current tile')]);
+    }
     rows.push(['Esc', tr(lang, '취소', 'Cancel')]);
     return rows;
   }
@@ -3079,7 +3831,7 @@ function screenBindings(lang, snapshot) {
       ...(snapshot.map_notes ? [
         ['N', tr(lang, '지도 메모 작성 또는 수정', 'Create or edit a map note')],
         ['D', tr(lang, '지도 메모 삭제', 'Delete a map note')],
-        ['L', tr(lang, '지도 메모 목록', 'List map notes')],
+        ['L', tr(lang, '메모 목록 · E 수정 · M 위험 구역 · D 삭제', 'Map notes · E edit · M danger · D delete')],
         ['G', tr(lang, '지도 메모 표시 전환', 'Toggle map notes')],
       ] : []),
       ['M', tr(lang, '임무', 'Missions')],
@@ -3089,16 +3841,45 @@ function screenBindings(lang, snapshot) {
   const rows = new Map();
   if (snapshot.mode === 'panel' && snapshot.map) {
     rows.set('← ↑ ↓ →', tr(lang, '칸 선택', 'Select a square'));
-    rows.set('Enter / 5', tr(lang, '확인', 'Confirm'));
-    if (snapshot.list?.id === 'look') rows.set('V', tr(lang, '주변 물품과 생물', 'List items and creatures'));
+    for (const [key, label] of directionBindings(lang, projection)) rows.set(key, label);
+    rows.set('Enter / 5 / .', tr(lang, '확인', 'Confirm'));
+    if (snapshot.list?.id === 'look') {
+      rows.set('e', tr(lang, '칸 상세 정보', 'Extended description'));
+      rows.set('f', tr(lang, '고속 이동 전환', 'Toggle fast scroll'));
+      rows.set('0', tr(lang, '현재 위치로', 'Recenter on player'));
+      rows.set('V', tr(lang, '주변 물품과 생물, 차량', 'List items, creatures and vehicles'));
+      if (!snapshot.scene?.window?.look_dz) rows.set('T', tr(lang, '선택한 칸 옆까지 이동', 'Travel next to the selected square'));
+      if (snapshot.scene?.window) {
+        rows.set('< / PgUp', tr(lang, '위층 살펴보기', 'Look one level up'));
+        rows.set('> / PgDn', tr(lang, '아래층 살펴보기', 'Look one level down'));
+      }
+      rows.set('z / Z', tr(lang, '확대 / 축소', 'Zoom in / out'));
+      rows.set('N', tr(lang, '미니맵 전환', 'Toggle minimap'));
+      // The underlying list can offer a paid peek on e. The active LOOK
+      // cursor opens its own extended description at no action cost.
+      rows.set('Esc', tr(lang, '뒤로', 'Back'));
+      return [...rows];
+    }
   } else if (['open', 'close', 'reach', 'aim'].includes(snapshot.mode)) {
     rows.set('← ↑ ↓ →', tr(lang, '방향 선택', 'Choose a direction'));
-  } else if (['movement-mode', 'zone-activities'].includes(snapshot.list?.id)) {
+    for (const [key, label] of directionBindings(lang, projection)) rows.set(key, label);
+    if (snapshot.mode === 'aim') {
+      rows.set('z / Z', tr(lang, '확대 / 축소', 'Zoom in / out'));
+      rows.set('*', tr(lang, '표적 추적 전환', 'Toggle snap to target'));
+      rows.set('v', tr(lang, '시점 이동과 조준점 이동 전환', 'Toggle moving view or cursor'));
+      rows.set(tr(lang, '휠 위 / 아래', 'Wheel up / down'), tr(lang, '이전 / 다음 표적', 'Previous / next target'));
+    }
+  } else if (['movement-mode', 'zone-activities', 'wait'].includes(snapshot.list?.id)) {
     for (const row of snapshot.list.rows ?? []) {
       if (row.enabled && row.cells?.length >= 2) rows.set(row.cells[0], row.cells[1]);
     }
+  } else if (snapshot.list?.id === 'examine') {
+    for (const row of snapshot.list.rows ?? []) {
+      if (row.enabled && row.shortcut && row.cells?.[0]) rows.set(row.shortcut, row.cells[0]);
+    }
   }
   if (snapshot.scrollable) rows.set('↑ / ↓', tr(lang, '항목 선택', 'Select entry'));
+  if (snapshot.list?.id === 'wait') rows.set('Enter', tr(lang, '선택', 'Select'));
   if (snapshot.list?.id === 'scoreboard') {
     rows.set('← / →', tr(lang, '탭 전환', 'Switch tab'));
     rows.set('PgUp / PgDn', tr(lang, '쪽 이동', 'Scroll a page'));
@@ -3109,7 +3890,9 @@ function screenBindings(lang, snapshot) {
   const actions = snapshot.list?.actions ?? snapshot.actions ?? [];
   for (const item of [...(snapshot.navigation ?? []), ...actions]) {
     if (item.pick && !isContextAction(item)) continue;
-    const key = contextKey(item.key, snapshot);
+    if (snapshot.map && ['open', 'close', 'reach'].includes(snapshot.mode) && /^[1-46-9]$/.test(item.key)) continue;
+    if (snapshot.mode === 'aim' && snapshot.aim?.blocked && ['a', 'c', 'p'].includes(item.key)) continue;
+    const key = contextKey(item.key, snapshot, projection);
     if (key && item.label) rows.set(key, item.label);
     if (rows.size >= MAX_MODAL_DOM_ROWS - 10) break;
   }
@@ -3142,7 +3925,7 @@ function addHelpFilter(card, grid, lang, sections) {
       let visible = false;
       for (const [row, key, label] of rows) {
         const matches = /^[!-~]$/.test(query)
-          ? key.split(' / ').some(part => part.split(' ').includes(query))
+          ? (key === '0–9' && /^\d$/.test(query)) || key.split(' / ').some(part => part.split(' ').includes(query))
           : label.toLowerCase().includes(query.toLowerCase()) || key.toLowerCase().includes(query.toLowerCase());
         row.hidden = !matches;
         if (matches) visible = true;
@@ -3277,9 +4060,10 @@ function renderScenarioHelp(modal, lang, cb) {
       ['?', tr(lang, '도움말', 'Help')],
       ['P', tr(lang, '메시지 기록', 'Message log')],
       ['Home', tr(lang, '화면 중앙 정렬', 'Center view')],
+      ['z / Z', tr(lang, '확대 / 축소', 'Zoom in / out')],
       ['}', tr(lang, '사이드바 스타일 전환', 'Cycle sidebar style')],
       ['Esc', tr(lang, '메뉴', 'Menu')],
-    ]]];
+    ].filter(([key]) => resolveWatcherKeyAction({ key: key === 'Esc' ? 'Escape' : key.split(' / ')[0] }, snapshot))]];
   } else if (snapshot.hud?.finished) {
     groups = [[tr(lang, '게임 종료', 'Game over'), [
       ['r / R', tr(lang, '다시 시작', 'Restart')],
@@ -3290,9 +4074,9 @@ function renderScenarioHelp(modal, lang, cb) {
   } else if (!keys) {
     groups = scenarioGuide(lang, snapshot, cb.bindings);
   } else if (snapshot.mode === 'move' && snapshot.map && !snapshot.list) {
-    groups = gameplayBindings(lang, snapshot, cb.bindings);
+    groups = gameplayBindings(lang, snapshot, cb);
   } else {
-    groups = [[snapshot.list?.title || tr(lang, '현재 화면', 'Current screen'), screenBindings(lang, snapshot)]];
+    groups = [[snapshot.list?.title || tr(lang, '현재 화면', 'Current screen'), screenBindings(lang, snapshot, cb.projection)]];
   }
   groups.push([tr(lang, '웹 조작', 'Browser controls'), webShortcuts(lang, watch).filter(([key]) => !cb.textOnly || key !== 'F6')]);
   const edit = keys && !watch && cb.onBindings && groups.some(([, entries]) => entries.some(([, , id]) => editableBinding(id)));
@@ -3574,6 +4358,10 @@ const ACTION_GROUPS = [
   ]],
 ];
 
+// Suggestions share their labels, binding overrides and commands with the
+// corresponding submenu. Only known BN actions can become shortcuts.
+const ACTION_BY_ID = new Map(ACTION_GROUPS.flatMap(group => group[3].map(entry => [entry[0], entry])));
+
 // Some server menus are only offered in specific situations. Keep them
 // reachable without advertising a replay letter as a BN keyboard shortcut.
 const EXTRA_PANELS = {
@@ -3600,19 +4388,23 @@ export function buildActionMenuItems(snapshot, lang, category = '', keymap = 'bn
   // Keep prompts (including theft, blocked stairs and driving) contextual.
   if (keymap !== 'bn' || !snapshot?.map || snapshot.mode !== 'move' || !bnAction('action_menu', snapshot)
     || !actions.length || actions.some(row => row.pick?.cmd === 'key')) return actions;
+  if (snapshot.question || snapshot.lesson || snapshot.editing || snapshot.status?.slots?.selected != null
+    || snapshot.status?.route) return [];
 
   const bind = entry => boundAction(snapshot, lang, entry, bindings);
   const group = ACTION_GROUPS.find(([id]) => id === category);
   if (!group) {
     const items = [];
-    // BN suggests the current vehicle and usable stairs before the groups.
-    // Only suggest actions that the server actually offers on this square.
-    if (snapshot.hud?.vehicle_hud) items.push(bind(['control_vehicle', '차량 조작', 'Control vehicle']));
-    for (const row of actions) {
-      if (row.pick?.cmd !== 'open') continue;
-      if (row.pick.key === '[' || row.pick.key === ']') {
-        items.push(bind([row.pick.key === '[' ? 'LEVEL_DOWN' : 'LEVEL_UP', row.label, row.label]));
-      }
+    const suggested = new Set(Array.isArray(snapshot.suggested_actions) ? snapshot.suggested_actions : []);
+    if (snapshot.hud?.vehicle_hud) suggested.add('control_vehicle');
+    for (const id of suggested) {
+      const entry = ACTION_BY_ID.get(id);
+      if (entry) items.push(bind(entry));
+    }
+    // Keep warnings and companion information from the server's stair rows.
+    for (const [id, key] of [['LEVEL_UP', ']'], ['LEVEL_DOWN', '[']]) {
+      const row = actions.find(action => action.pick?.cmd === 'open' && action.pick.key === key);
+      if (row && !suggested.has(id)) items.push(bind([id, row.label, row.label]));
     }
     // uilist assigns free numbers to the unnamed category shortcuts.
     ACTION_GROUPS.forEach(([id, ko, en], i) => {
@@ -3702,7 +4494,15 @@ function syncOptionsValues(menuModal, state) {
   if (langSel) syncLocaleOptions(langSel, locales, lang);
 
   const zoomVal = menuModal.querySelector('#menu-zoom-value');
-  if (zoomVal) zoomVal.textContent = `${ZOOMS[prefs?.zoom] ?? 48}px`;
+  if (zoomVal) zoomVal.textContent = `${state.zoomWidth ?? 32}px`;
+  const steps = menuModal.querySelector('#menu-zoom-steps');
+  if (steps) steps.value = String(prefs?.zoom_steps ?? 1);
+  const autoSelect = menuModal.querySelector('#menu-auto-select-target');
+  if (autoSelect) {
+    const enabled = prefs?.auto_select_target !== false;
+    autoSelect.textContent = enabled ? tr(lang, '켜짐', 'On') : tr(lang, '꺼짐', 'Off');
+    autoSelect.setAttribute('aria-pressed', String(enabled));
+  }
 
   const camBtn = menuModal.querySelector('#menu-camera-toggle');
   if (camBtn) {
@@ -3936,6 +4736,14 @@ export function renderMenuModal(menuModal, state, handlers = {}) {
     stripBtn.type = 'button';
     stripBtn.addEventListener('click', () => handlers.onToggleUtilityBar?.());
     addField(tr(lang, '상단 도구줄', 'Utility Bar'), stripBtn);
+
+    if (canSendCommand(state.role) && state.snapshot?.overmap_mini?.kind === 'scenario') {
+      const autoSelect = el('button', 'control-btn', '');
+      autoSelect.id = 'menu-auto-select-target';
+      autoSelect.type = 'button';
+      autoSelect.addEventListener('click', () => handlers.onAutoSelectTarget?.());
+      addField(tr(lang, '가능한 대상이 하나면 자동 선택', 'Auto-select a single valid target'), autoSelect);
+    }
   } else if (tab === 'gfx') {
     if (!state.textOnly) {
       const tilesetSel = document.createElement('select');
@@ -3951,7 +4759,7 @@ export function renderMenuModal(menuModal, state, handlers = {}) {
     zOut.id = 'menu-zoom-out';
     zOut.type = 'button';
     zOut.addEventListener('click', () => handlers.onZoomOut?.());
-    const zVal = el('span', 'zoom-readout mono', `${ZOOMS[state.prefs?.zoom] ?? 48}px`);
+    const zVal = el('span', 'zoom-readout mono', '');
     zVal.id = 'menu-zoom-value';
     const zIn = el('button', 'control-btn icon-btn', '+');
     labelControl(zIn, tr(lang, '확대', 'Zoom in'));
@@ -3962,6 +4770,17 @@ export function renderMenuModal(menuModal, state, handlers = {}) {
     zoomGroup.appendChild(zVal);
     zoomGroup.appendChild(zIn);
     addField(tr(lang, '확대 / 축소', 'Zoom'), zoomGroup);
+
+    const steps = document.createElement('select');
+    steps.id = 'menu-zoom-steps';
+    steps.className = 'control-select menu-select';
+    for (let value = 1; value <= MAX_ZOOM_STEPS; value++) {
+      const option = el('option', '', String(value));
+      option.value = String(value);
+      steps.appendChild(option);
+    }
+    steps.addEventListener('change', () => handlers.onZoomSteps?.(Number(steps.value)));
+    addField(tr(lang, '두 배 확대까지의 단계 수', 'Zoom steps per doubling'), steps);
 
     const camRow = el('div', 'modal-btn-row');
     const camToggle = el('button', 'control-btn', '');

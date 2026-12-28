@@ -926,8 +926,10 @@ impl<'a> World<'a> {
         aimed: Option<u16>,
     ) -> Outcome {
         let p = self.zombies[index].position;
-        let distance =
-            aimed.unwrap_or_else(|| self.player.x.abs_diff(p.x).max(self.player.y.abs_diff(p.y)));
+        let distance = aimed.unwrap_or_else(|| {
+            let (x, y) = self.melee_delta(p);
+            x.abs().max(y.abs()) as u16
+        });
         let survivor = self.spell_survivor().expect("combat survivor");
         let buffs = self.martial_bonuses(self.weapon(), now);
         let swung = if reach {
@@ -1472,8 +1474,8 @@ impl<'a> World<'a> {
         let disarmed = actor.disarmed();
         use crate::SpecialAttack::*;
         let projectile = matches!(special, Some(Acid | Boomer));
-        let beside = actor.position.x.abs_diff(self.player.x) <= 1
-            && actor.position.y.abs_diff(self.player.y) <= 1;
+        let (dx, dy) = self.melee_delta(actor.position);
+        let beside = dx.abs().max(dy.abs()) <= 1;
         let remote = projectile || !beside;
         let def = self.monster_definition(kind);
         let teaches = self.combat_practice_enabled();

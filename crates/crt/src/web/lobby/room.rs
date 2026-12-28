@@ -964,7 +964,7 @@ fn run_room_with_paths<'a>(
                                 &slots,
                                 walk.as_ref(),
                                 last_reply.as_ref(),
-                                viewer.language,
+                                viewer,
                                 Point { x, y },
                             );
                             let reply = ServerMsg::Inspect { x, y, text: &text };

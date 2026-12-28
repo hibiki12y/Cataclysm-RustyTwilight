@@ -61,9 +61,25 @@ fn confirmation(action: &str) -> Option<(&'static str, &'static str)> {
     found.map(|&(_, ko, en)| (ko, en))
 }
 
+fn command_enabled(command: &CommandView) -> bool {
+    command.denial.is_none() || command.hack.is_some_and(|hack| hack.block.is_none())
+}
+
 pub(crate) fn needs_confirmation(command: &CommandView) -> bool {
-    let open = command.hack.is_some_and(|hack| hack.block.is_none());
-    (command.denial.is_none() || open) && confirmation(command.action).is_some()
+    command_enabled(command) && confirmation(command.action).is_some()
+}
+
+/// Keep examine on this terminal, even when only its header can be read.
+pub(crate) fn first_row(direction: usize, view: &TerminalView) -> u64 {
+    if view.login.is_some_and(|login| login.block.is_none()) {
+        return row(direction, LOGIN);
+    }
+    let slot = view
+        .commands
+        .iter()
+        .find(|c| u64::from(c.option) < COMMANDS && command_enabled(c))
+        .map_or(HEADER, |c| u64::from(c.option));
+    row(direction, slot)
 }
 
 fn label(language: Language, english: &str) -> String {
@@ -163,10 +179,10 @@ fn block(
 fn header(language: Language, view: &TerminalView, id: u64) -> PanelRow {
     let tr = |ko, en| language.text(ko, en);
     let (cell, detail) = match view.denial {
-        Some(denial) => (
-            tr("단말기", "Terminal").to_owned(),
-            refusal(language, denial),
-        ),
+        Some(denial) => {
+            let (ko, en) = refusal(denial);
+            (tr("단말기", "Terminal").to_owned(), tr(ko, en).to_owned())
+        }
         None => {
             let bracket = if view.security > 0 {
                 format!("  [{} {}]", tr("보안", "security"), view.security)
@@ -281,7 +297,7 @@ fn command_row(language: Language, command: &CommandView, id: u64, detail: Strin
     let cell = fit_name(&name, ROW - suffix.width());
     let cut = cell != name;
     let mut entry = PanelRow::new(id, [cell + &suffix]);
-    entry.enabled = command.denial.is_none() || open.is_some();
+    entry.enabled = command_enabled(command);
     entry.danger = needs_confirmation(command);
     entry.detail = if cut {
         format!("{name}: {detail}")
@@ -384,8 +400,8 @@ fn detail(
     }
 }
 
-fn refusal(language: Language, denial: TerminalDenial) -> String {
-    let (ko, en) = match denial {
+pub(crate) fn refusal(denial: TerminalDenial) -> (&'static str, &'static str) {
+    match denial {
         TerminalDenial::Riding => (
             "탈것에서 내려야 단말기를 쓸 수 있습니다.",
             "You cannot use a console while mounted.",
@@ -406,8 +422,7 @@ fn refusal(language: Language, denial: TerminalDenial) -> String {
             "화면에 알아볼 수 있는 내용이 없습니다.",
             "The console doesn't display anything coherent.",
         ),
-    };
-    language.text(ko, en).to_owned()
+    }
 }
 
 /// Split at the line breaks of the text first: the painter drops them.
@@ -795,6 +810,30 @@ mod tests {
             block,
             idle,
         }
+    }
+
+    /// Focus the selected terminal's login or first usable command. Spent,
+    /// blocked and undisplayed options must never shift focus to another row.
+    #[test]
+    fn examine_focus_follows_the_terminal_rows() {
+        let mut view = terminal(4, None);
+        view.login = Some(attempt(4, None, 0));
+        assert_eq!(first_row(3, &view), row(3, LOGIN));
+        view.login = Some(attempt(4, Some(HackBlock::Failure), 0));
+        assert_eq!(first_row(3, &view), row(3, HEADER));
+
+        view.login = None;
+        view.security = 0;
+        view.commands[0].denial = Some(CommandDenial::Password);
+        view.commands[0].hack = Some(attempt(2, Some(HackBlock::Job), 0));
+        view.commands.push(CommandView {
+            option: 7,
+            hack: Some(attempt(2, None, 0)),
+            ..view.commands[0]
+        });
+        assert_eq!(first_row(3, &view), row(3, 7));
+        view.commands[1].option = COMMANDS as u16;
+        assert_eq!(first_row(3, &view), row(3, HEADER));
     }
 
     /// The login row has the price; with the cursor on it the detail has BN's

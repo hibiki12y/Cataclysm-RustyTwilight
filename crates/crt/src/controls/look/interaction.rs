@@ -1,5 +1,14 @@
 //! Direction prompts are free. After a choice use the original operation so a
 //! door, a pickup, a peek and a job all have their usual history and costs.
+mod examine;
+mod liquid;
+mod smash;
+mod targets;
+
+#[cfg(test)]
+mod tests;
+
+use crate::controls::Notice;
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{
     work::{Offer, Target, Worker},
@@ -10,22 +19,21 @@ use serde::{Deserialize, Serialize};
 use super::{choose, Key, PANEL};
 use crate::{
     controls::{
-        console, direction_for_key,
+        community, console, direction_for_key,
         homestead::work,
-        mobility::actions as animals,
         panels::{Deed, Page, PanelDef, Step},
-        step_key, CommunityMenu, Mode, Notice, PanelMenu, Session, VehicleMenu,
+        PanelMenu, Session,
     },
     messages::Message,
     view::{
         look,
         marks::Tone,
-        panels::{ListPanel, PanelRow},
+        panels::{ListPanel, ListTabs, PanelRow},
         Language,
     },
 };
 
-pub(crate) const EXAMINE: PanelDef = PanelDef {
+const ADJACENT: PanelDef = PanelDef {
     id: "examine",
     key: None,
     label: ("조사", "Examine"),
@@ -46,22 +54,41 @@ pub(crate) const EXAMINE: PanelDef = PanelDef {
     choose: |_, _, _| bail!("choose an adjacent square"),
 };
 
+pub(crate) const EXAMINE: PanelDef = PanelDef {
+    choose: community::examine::apply,
+    // The driver examines the controls on their own tile, even in motion.
+    available: |game| {
+        (ADJACENT.available)(game)
+            || game.mission.scenario_world()
+                && !game.mission.phase.finished()
+                && game.mission.world.boarded_vehicle().is_some()
+                && !game.mission.world.passenger_only()
+    },
+    ..ADJACENT
+};
+
 pub(crate) const PEEK: PanelDef = PanelDef {
     id: "peek",
     label: ("엿보기", "Peek"),
-    ..EXAMINE
+    ..ADJACENT
 };
 
 pub(crate) const JUMP: PanelDef = PanelDef {
     id: "jump",
     label: ("뛰어넘기", "Jump"),
-    ..EXAMINE
+    ..ADJACENT
+};
+
+pub(crate) const SMASH: PanelDef = PanelDef {
+    id: "smash",
+    label: ("강타", "Smash"),
+    ..ADJACENT
 };
 
 pub(crate) const PICKUP: PanelDef = PanelDef {
     id: "pickup",
     label: ("지정한 칸에서 줍기", "Pick up from a square"),
-    ..EXAMINE
+    ..ADJACENT
 };
 
 pub(crate) const LIST_ITEMS: PanelDef = PanelDef {
@@ -70,7 +97,7 @@ pub(crate) const LIST_ITEMS: PanelDef = PanelDef {
     open: |_| Step::Free,
     content: nearby_list,
     choose,
-    ..EXAMINE
+    ..ADJACENT
 };
 
 fn adjacent(here: Point, at: Point) -> bool {
@@ -78,10 +105,18 @@ fn adjacent(here: Point, at: Point) -> bool {
 }
 
 impl PanelMenu {
+    fn adjacent_prompt(&self) -> bool {
+        matches!(
+            self.id.as_str(),
+            "examine" | "peek" | "pickup" | "jump" | "smash"
+        )
+    }
+
     fn examined_square(&self) -> Option<Point> {
-        let [page] = self.pages.as_slice() else {
+        let page = self.pages.first()?;
+        if self.pages.len() > 1 && self.id != EXAMINE.id {
             return None;
-        };
+        }
         match Key::read(page.key)? {
             Key::Square(at) if page.row == 0 => Some(at),
             _ => None,
@@ -89,7 +124,7 @@ impl PanelMenu {
     }
 
     pub(in crate::controls) fn valid_interaction(&self, game: &Session) -> bool {
-        if !matches!(self.id.as_str(), "examine" | "peek" | "pickup" | "jump") {
+        if !self.adjacent_prompt() {
             return true;
         }
         let world = &game.mission.world;
@@ -100,10 +135,19 @@ impl PanelMenu {
                 && self.row.is_none()
                 && self.filter.is_empty();
         }
+        if self.examined_npc().is_some() {
+            return self.valid_npc_menu(game);
+        }
+        if let Some((id, at)) = self.examined_vehicle() {
+            return game.vehicle_examine_target(id, at).is_some();
+        }
         self.examined_square().is_some_and(|at| {
             adjacent(world.player(), at)
                 && world.map().at(at).is_some()
                 && (self.id == EXAMINE.id
+                    && (liquid::valid_path(game, self, at)
+                        || examine::valid_climb(game, self, at)
+                        || examine::valid_hack_tools(game, self, at))
                     || self.id == JUMP.id
                         && leap(game, at)
                             .is_some_and(|offer| offer.plan.is_ok_and(|p| p.note.is_some())))
@@ -112,31 +156,100 @@ impl PanelMenu {
 }
 
 impl Session<'_> {
+    /// BN examine shortcuts are case-sensitive. Resolve them against the same
+    /// filtered rows as a click, before list navigation can consume w or s.
+    pub(crate) fn examine_shortcut(&self, key: char) -> Option<(u64, char)> {
+        let menu = self.panel()?;
+        if menu.id != EXAMINE.id
+            || menu.cursor.is_some()
+            || menu.edit.is_some()
+            || !key.is_ascii_alphanumeric()
+        {
+            return None;
+        }
+        let list = crate::view::panels::current(self, Language::default())?;
+        let key = if matches!(key, 'Y' | 'N')
+            && list.rows.len() == 2
+            && list
+                .rows
+                .iter()
+                .all(|row| matches!(row.shortcut, Some('y' | 'n')))
+        {
+            key.to_ascii_lowercase()
+        } else {
+            key
+        };
+        let row = list.rows.iter().find(|row| row.shortcut == Some(key))?;
+        Some((
+            row.id,
+            if row.enabled {
+                '.'
+            } else {
+                crate::controls::panels::SELECT
+            },
+        ))
+    }
+
     pub(in crate::controls) fn begin_interaction(&mut self, id: &str) -> Result<()> {
-        match id {
+        let manual = id.strip_suffix("_manual");
+        match manual.unwrap_or(id) {
             "compare" => self.begin(PANEL.id, 0, Deed::Act('i')),
-            "examine" | "peek" | "pickup" | "jump" | "listitems" => self.open_panel(id),
+            id @ ("examine" | "pickup" | "jump") => self.begin_adjacent(id, manual.is_none()),
+            "peek" | "listitems" => self.open_panel(id),
             _ => bail!("unknown interaction"),
         }
     }
 
+    /// Free examination leaves the previous action and its cost intact.
+    fn examine_message(&mut self, ko: &str, en: &str) {
+        self.cancel();
+        self.observe_message(Message::new(Tone::Plain, ko, en));
+    }
+
+    fn describe_square(&mut self, at: Point) {
+        let cell = self.mission.world.map().at(at).expect("examined square");
+        self.describe_cell(cell);
+    }
+
+    fn describe_cell(&mut self, cell: crt_core::Cell<'_>) {
+        let def = cell.furniture.unwrap_or(cell.terrain);
+        let ko = Language::scenario_korean_tile_name(def);
+        let en = Language::En.terrain_or_furniture_name(def);
+        self.examine_message(&format!("{ko}입니다."), &format!("That is a {en}."));
+    }
+
     pub(crate) fn choosing_adjacent(&self) -> bool {
-        self.panel().is_some_and(|m| {
-            m.cursor.is_some() && matches!(m.id.as_str(), "examine" | "peek" | "pickup" | "jump")
-        })
+        self.panel()
+            .is_some_and(|m| m.cursor.is_some() && m.adjacent_prompt())
     }
 
     pub(in crate::controls) fn adjacent_key(&mut self, key: char) -> Result<()> {
         let here = self.mission.world.player();
         let at = match key {
+            '\u{1b}' if self.panel.id == EXAMINE.id || self.panel.id == SMASH.id => {
+                self.cancel();
+                self.notice = Some(Notice::Kept(Message::new(
+                    Tone::Plain,
+                    "그만둡니다.",
+                    "Never mind.",
+                )));
+                return Ok(());
+            }
             '\u{1b}' => {
                 self.cancel();
                 return Ok(());
             }
             '.' | '5' => here,
-            _ => here
-                .neighbor(direction_for_key(key).context("choose a direction")?)
-                .context("outside the map")?,
+            _ => {
+                let dir = direction_for_key(key).context("choose a direction")?;
+                let Some(at) = here
+                    .neighbor(dir)
+                    .filter(|&at| self.mission.world.map().at(at).is_some())
+                else {
+                    return self.adjacent_edge(dir);
+                };
+                at
+            }
         };
         self.interact_at(at)
     }
@@ -146,11 +259,20 @@ impl Session<'_> {
         ensure!(
             self.choosing_adjacent()
                 && adjacent(world.player(), at)
+                && (at == world.player() || !world.boarded_vehicle().is_some_and(|v| v.speed != 0))
                 && world.map().at(at).is_some(),
             "choose an adjacent square"
         );
+        if world.vehicle_wall(world.player(), at) {
+            self.decline_interaction(
+                "차량 벽 너머로는 손이 닿지 않습니다.",
+                "You can't reach through that vehicle's wall.",
+            );
+            return Ok(());
+        }
         match self.panel.id.as_str() {
             "jump" => self.jump_at(at, None),
+            "smash" => self.smash_at(at),
             "pickup" => self.pickup_at(at),
             "peek" => {
                 if let Some(block) = world.peek_block(at) {
@@ -180,7 +302,7 @@ impl Session<'_> {
 
     fn decline_interaction(&mut self, ko: &str, en: &str) {
         self.cancel();
-        self.notice = Some(Notice::Kept(Message::new(Tone::Warn, ko, en)));
+        self.observe_message(Message::new(Tone::Warn, ko, en));
     }
 
     fn jump_at(&mut self, at: Point, confirmed: Option<u64>) -> Result<()> {
@@ -226,20 +348,16 @@ impl Session<'_> {
 
     fn pickup_at(&mut self, at: Point) -> Result<()> {
         let world = &self.mission.world;
-        if world.is_riding() || world.mutation_powered("SHELL2") || !world.can_pick_up_at(at) {
+        if world.is_riding()
+            || world.mutation_powered("SHELL2")
+            || world.vehicle_wall(world.player(), at)
+        {
             self.decline_interaction(
                 "그곳에는 손이 닿지 않습니다.",
                 "You cannot reach the items there.",
             );
-        } else if world.ground_instances_at(at).next().is_none() {
-            self.decline_interaction(
-                "그곳에는 주울 물품이 없습니다.",
-                "There is nothing to pick up there.",
-            );
         } else {
-            self.cancel();
-            self.mode = Mode::Nearby;
-            self.menu.pickup_at = Some(at);
+            self.begin_pickup_list(Some(at))?;
         }
         Ok(())
     }
@@ -256,111 +374,56 @@ impl Session<'_> {
         let here = world.player();
         let direction = Direction::ALL
             .into_iter()
-            .enumerate()
-            .find(|(_, d)| here.neighbor(*d) == Some(at));
-        if world.can_see(at) {
-            if let Some((_, dir)) = direction.filter(|_| {
-                world.mobility_enabled()
-                    && world.boarded_vehicle().is_none()
-                    && world
-                        .monsters()
-                        .iter()
-                        .any(|m| m.hp > 0 && m.position == at)
-            }) {
-                if let Some(row) = animals::first_row(&self.mission, dir) {
-                    self.open_panel(animals::PANEL.id)?;
-                    self.panel.row = Some(row);
+            .position(|d| here.neighbor(d) == Some(at));
+        let visible = world.can_see(at);
+        if visible {
+            if self.examine_monster(at)? {
+                return Ok(());
+            }
+            let world = &self.mission.world;
+            if let Some(npc) = world.npc_at(at) {
+                if world.is_riding() {
+                    self.decline_interaction(
+                        "탄 채로는 할 수 없습니다.",
+                        "You cannot do that while mounted.",
+                    );
                     return Ok(());
                 }
+                return self.examine_npc(npc.id);
             }
-            let npc = CommunityMenu::neighbors(world).position(|npc| npc.position == at);
-            if let Some(npc) = npc.filter(|_| world.community_enabled() && !world.is_riding()) {
-                self.begin_community()?;
-                // Selecting the next speaker also updates modded dialogue.
-                for _ in 0..npc {
-                    self.community_key(']')?;
+            if let Some(vehicle) = world.vehicle_at(at) {
+                if world.is_riding() && !world.ridden_animal().is_some_and(|mount| mount.is_mech())
+                {
+                    self.decline_interaction(
+                        "동물에 탄 채로는 차량을 조작할 수 없습니다.",
+                        "You cannot interact with a vehicle while mounted.",
+                    );
+                    return Ok(());
                 }
+                self.panel.cursor = None;
+                self.panel.pages.push(Page {
+                    key: Key::Vehicle(vehicle.id, at).id(),
+                    row: 0,
+                });
                 return Ok(());
             }
-            let vehicle = VehicleMenu::nearby(world)
-                .into_iter()
-                .position(|v| v.occupies(at));
-            if let Some(vehicle) = vehicle {
-                self.begin_vehicle()?;
-                self.vehicle.vehicle = vehicle;
+        }
+        // A blind survivor still gets BN's reason for refusing the screen.
+        if let (Some(index), Some(terminal)) = (direction, self.mission.world.terminal(at)) {
+            if let Some(denial) = terminal.denial {
+                let (ko, en) = crate::view::console::refusal(denial);
+                self.decline_interaction(ko, en);
                 return Ok(());
             }
-            if let Some((index, _)) =
-                direction.filter(|_| world.terminal(at).is_some() && !world.is_riding())
-            {
+            if visible {
+                let row = crate::view::console::first_row(index, &terminal);
                 self.open_panel(console::PANEL.id)?;
-                self.panel.row = Some(console::row(index, console::HEADER));
+                self.panel.row = Some(row);
                 return Ok(());
             }
         }
-        let can_take = has_items(world, at);
-        let has_job = (work::PANEL.available)(self) && !square_jobs(world, at).is_empty();
-        if has_job || door(world, at).is_some() {
-            self.panel.cursor = None;
-            self.panel.pages.push(Page {
-                key: Key::Square(at).id(),
-                row: 0,
-            });
-            return Ok(());
-        }
-        if can_take {
-            return self.pickup_at(at);
-        }
-        let special = world.map().at(at).is_some_and(|cell| {
-            let def = cell.furniture.unwrap_or(cell.terrain);
-            def.site
-                .examine
-                .as_deref()
-                .is_some_and(|name| name != "none")
-        });
-        self.begin(PANEL.id, 0, Deed::Square(at))?;
-        if special {
-            self.notice = Some(Notice::Kept(Message::new(
-                Tone::Plain,
-                "이 칸의 특수 행동은 아직 지원하지 않아 정보만 표시합니다.",
-                "This special interaction is unavailable. Showing the square's details.",
-            )));
-        }
-        Ok(())
+        self.examine_surface(at)
     }
-
-    pub(in crate::controls) fn examine_choice(&mut self, row: u64, action: char) -> Result<()> {
-        let at = self
-            .panel
-            .examined_square()
-            .context("choose a square first")?;
-        let here = self.mission.world.player();
-        ensure!(adjacent(here, at), "that square is out of reach");
-        ensure!(action == '.' && row != 0, "choose an interaction");
-        match row {
-            TAKE => self.pickup_at(at),
-            DETAILS => self.begin(PANEL.id, 0, Deed::Square(at)),
-            DOOR => {
-                let key = door(&self.mission.world, at).context("no door here")?;
-                let dir = Direction::ALL
-                    .into_iter()
-                    .find(|d| here.neighbor(*d) == Some(at))
-                    .context("not a neighboring square")?;
-                self.cancel();
-                self.key(key)?;
-                self.key(step_key(dir))
-            }
-            _ if leap(self, at).is_some_and(|o| o.row() == row) => {
-                self.open_panel(JUMP.id)?;
-                self.jump_at(at, None)
-            }
-            _ => self.begin(work::PANEL.id, row, Deed::Act('.')),
-        }
-    }
-}
-
-fn has_items(world: &World, at: Point) -> bool {
-    !world.is_riding() && world.can_pick_up_at(at) && world.ground_instances_at(at).next().is_some()
 }
 
 fn square_jobs(world: &World, at: Point) -> Vec<Offer> {
@@ -376,30 +439,14 @@ fn leap(game: &Session, at: Point) -> Option<Offer> {
         .find(|o| o.job.id == "leap")
 }
 
-fn door(world: &World, at: Point) -> Option<char> {
-    if at == world.player() {
-        return None;
-    }
-    let cell = world.map().at(at)?;
-    [cell.furniture, Some(cell.terrain)]
-        .into_iter()
-        .flatten()
-        .find_map(|def| {
-            if def.open.is_some() {
-                Some('o')
-            } else {
-                def.close.as_ref().map(|_| 'c')
-            }
-        })
-}
-
-// Work rows fit in 51 bits, including the bit for paused work elsewhere.
-const DOOR: u64 = 1 << 51;
-const TAKE: u64 = DOOR + 1;
-const DETAILS: u64 = DOOR + 2;
-
 fn adjacent_list(game: &Session, menu: &PanelMenu, language: Language) -> ListPanel {
     let tr = |ko, en| language.text(ko, en);
+    if menu.examined_npc().is_some() {
+        return community::examine::list(game, menu, language);
+    }
+    if let Some((id, at)) = menu.examined_vehicle() {
+        return game.vehicle_examination(id, at, language);
+    }
     let Some(at) = menu.examined_square() else {
         let (id, title) = match menu.id.as_str() {
             "jump" => (
@@ -407,6 +454,7 @@ fn adjacent_list(game: &Session, menu: &PanelMenu, language: Language) -> ListPa
                 tr("어디를 뛰어넘으시겠습니까?", "Jump across where?"),
             ),
             "peek" => (PEEK.id, tr("어디를 엿보시겠습니까?", "Peek where?")),
+            "smash" => (SMASH.id, tr("어디를 강타하시겠습니까?", "Smash where?")),
             "pickup" => (PICKUP.id, tr("어디에서 주우시겠습니까?", "Pickup where?")),
             _ => (EXAMINE.id, tr("어디를 조사하시겠습니까?", "Examine where?")),
         };
@@ -424,32 +472,7 @@ fn adjacent_list(game: &Session, menu: &PanelMenu, language: Language) -> ListPa
         }
         return list;
     }
-    let world = &game.mission.world;
-    let mut list = ListPanel::new(EXAMINE.id, tr("조사", "Examine"));
-    if let Some(key) = door(world, at) {
-        let label = if key == 'o' {
-            tr("열기", "Open")
-        } else {
-            tr("닫기", "Close")
-        };
-        list.rows.push(PanelRow::new(DOOR, [label]));
-    }
-    if (work::PANEL.available)(game) {
-        let offers = square_jobs(world, at);
-        let current = world
-            .current_work()
-            .filter(|w| w.zone == world.active_zone() && w.order.target == Target::Square(at));
-        let work = language.work_rows(game, offers, current);
-        list.rows.extend(work.rows);
-        list.marks = work.marks;
-    }
-    if has_items(world, at) {
-        list.rows.push(PanelRow::new(TAKE, [tr("줍기", "Pick up")]));
-    }
-    list.rows
-        .push(PanelRow::new(DETAILS, [tr("자세히 보기", "Look closely")]));
-    list.action('.', tr("선택", "Select"));
-    list
+    examine::list(game, at, language)
 }
 
 /// BN's V menu skips empty categories in both directions. Stored tab ids and
@@ -527,7 +550,16 @@ pub(crate) fn nearby_with_edges(
 
 fn nearby_tabs(mut list: ListPanel, menu: &PanelMenu, language: Language) -> ListPanel {
     list.id = LIST_ITEMS.id;
+    // V is a free browser. Its e opens a description. The dedicated
+    // adjacent peek prompt remains available from the map with X.
+    list.actions.retain(|item| item.key != Some('e'));
     if menu.pages.is_empty() {
+        if menu.row.is_some_and(|id| {
+            matches!(Key::read(id), Some(Key::EdgeMonster(_) | Key::EdgeNpc(_)))
+                && list.rows.iter().any(|r| r.id == id && r.enabled)
+        }) {
+            list.action('m', language.text("지도에서 보기", "Show on map"));
+        }
         let tabs = NearbyTab::available(&list);
         if let Some(tab) = menu
             .nearby_tab
@@ -536,12 +568,23 @@ fn nearby_tabs(mut list: ListPanel, menu: &PanelMenu, language: Language) -> Lis
         {
             list.title = tab.title(language).to_owned();
             list.rows.retain(|row| NearbyTab::of(row) == Some(tab));
+            if tab == NearbyTab::Items {
+                let label = if menu.nearby_categories {
+                    language.text("거리순 정렬", "Sort by distance")
+                } else {
+                    language.text("분류순 정렬", "Sort by category")
+                };
+                list.whole_action('o', label);
+            }
+            if tabs.len() > 1 {
+                list.tabs = Some(ListTabs {
+                    labels: tabs.iter().map(|t| t.title(language)).collect(),
+                    active: tabs.iter().position(|&t| t == tab).unwrap_or_default(),
+                });
+                list.tab_actions(language);
+            }
         } else {
             list.title = language.text("주변 목록", "Nearby").to_owned();
-        }
-        if tabs.len() > 1 {
-            list.whole_action('t', language.text("다음 탭", "Next tab"));
-            list.whole_action('b', language.text("이전 탭", "Previous tab"));
         }
     }
     list

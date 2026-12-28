@@ -147,6 +147,7 @@ pub use super::items::LiquidStack;
 pub use super::items::Marks;
 pub use super::items::ModOutcome;
 pub use super::items::ModReport;
+pub use super::items::NearbyPlace;
 pub use super::items::NestDenial;
 pub use super::items::NestReport;
 pub use super::items::NestedItem;

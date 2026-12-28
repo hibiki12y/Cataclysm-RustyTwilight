@@ -1,0 +1,221 @@
+use super::*;
+use crate::{
+    client::{
+        tests::{assert_same, campaign, shelter, Table},
+        Command, Input,
+    },
+    controls::{
+        panels::tests::{frames, reload, replayed},
+        Mode,
+    },
+    view::panels::current,
+};
+
+fn open(table: &mut Table, game: &mut Session<'static>) {
+    table.done(Command::Panel { id: WAIT.id.into() }, game);
+}
+
+fn keys(game: &Session) -> String {
+    current(game, Language::En)
+        .unwrap()
+        .rows
+        .iter()
+        .map(|row| row.cells[0].chars().next().unwrap())
+        .collect()
+}
+
+fn pick(table: &mut Table, game: &mut Session<'static>, key: char) {
+    let row = current(game, Language::En)
+        .unwrap()
+        .rows
+        .into_iter()
+        .find(|row| row.cells[0] == key.to_string())
+        .unwrap_or_else(|| panic!("missing {key} in {}", keys(game)));
+    table.done(
+        Command::Choose {
+            panel: WAIT.id.into(),
+            row: row.id,
+            action: '.',
+        },
+        game,
+    );
+}
+
+fn wait(table: &mut Table, game: &mut Session<'static>) {
+    open(table, game);
+    if keys(game) == "wa" {
+        pick(table, game, 'w');
+    }
+}
+
+/// Verify all six BN durations in a fresh evac shelter, then compare a
+/// five-minute choice with the old one-minute recording and replay both.
+#[test]
+fn scenario_wait_durations_do_not_reinterpret_raw_rest_history() {
+    let mut game = shelter();
+    let mut table = Table::new(&game);
+    wait(&mut table, &mut game);
+    assert_eq!(keys(&game), "123456cdnkmW");
+    let now = game.mission.clock().unwrap();
+    let from_midnight = u32::from(now.hour) * HOUR + u32::from(now.minute) * MINUTE;
+    let waits: Vec<_> = entries(&game, WAIT_TIMES, Language::En)
+        .into_iter()
+        .filter_map(|entry| {
+            if let Choice::Wait(key, moves) = entry.choice {
+                (key != WEATHER).then_some((key, moves))
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(
+        waits,
+        [
+            ('1', 5 * MINUTE),
+            ('2', 30 * MINUTE),
+            ('3', HOUR),
+            ('4', 2 * HOUR),
+            ('5', 3 * HOUR),
+            ('6', 6 * HOUR),
+            (
+                'd',
+                DAY + (u32::from(now.sunrise_minutes) + 15) * MINUTE - from_midnight
+            ),
+            ('n', 12 * HOUR - from_midnight),
+            (
+                'k',
+                (u32::from(now.sunset_minutes) + 60) * MINUTE - from_midnight
+            ),
+            ('m', DAY - from_midnight),
+        ]
+    );
+    assert_eq!(frames(&game).len(), 4);
+    assert!(game.commands().is_empty());
+    let mut game = reload(&game);
+    pick(&mut table, &mut game, '1');
+    assert_eq!(game.mode, Mode::Move);
+    assert_eq!(game.mission.world.elapsed_moves(), u64::from(5 * MINUTE));
+    assert_same(&game, &replayed(&game), "five minutes");
+    game.replay("~1").unwrap();
+    assert_eq!(game.mission.world.elapsed_moves(), u64::from(6 * MINUTE));
+    assert_same(&game, &replayed(&game), "mixed history");
+    let mut old = campaign(Default::default(), None);
+    assert!(old.open_panel(WAIT.id).is_err());
+    old.replay("~1").unwrap();
+    assert_eq!(old.commands(), "~1");
+    assert_eq!(old.mission.world.elapsed_moves(), u64::from(MINUTE));
+}
+
+/// A typed duration remains editable across a save. An invalid suffix or
+/// empty confirmation cannot spend a turn or become a replay command.
+#[test]
+fn custom_wait_is_saved_replayed_and_rejects_bad_text() {
+    let mut game = shelter();
+    let mut table = Table::new(&game);
+    wait(&mut table, &mut game);
+    pick(&mut table, &mut game, 'c');
+    table.done(
+        Command::Text {
+            text: " 10 S ".into(),
+        },
+        &mut game,
+    );
+    let mut copy = reload(&game);
+    assert_same(&game, &copy, "editable duration");
+    table.press(Input::Enter, &mut copy);
+    assert_eq!(copy.mode, Mode::Move);
+    assert_eq!(
+        copy.mission.world.elapsed_moves(),
+        u64::from(10 * MOVES_PER_TURN)
+    );
+    assert_same(&copy, &replayed(&copy), "ten seconds");
+    wait(&mut table, &mut copy);
+    pick(&mut table, &mut copy, 'c');
+    let commands = copy.commands().to_owned();
+    table.done(
+        Command::Text {
+            text: "1hour".into(),
+        },
+        &mut copy,
+    );
+    assert!(copy.key('\n').is_err());
+    assert_eq!(copy.commands(), commands);
+    assert_eq!(
+        copy.mission.world.elapsed_moves(),
+        u64::from(10 * MOVES_PER_TURN)
+    );
+    assert!(copy.editing());
+    table.press(Input::Esc, &mut copy);
+    pick(&mut table, &mut copy, 'c');
+    table.press(Input::Enter, &mut copy);
+    assert_eq!(copy.mode, Mode::Move);
+    assert_eq!(copy.commands(), commands);
+}
+
+/// The same number means hours for the alarm and minutes for a wait.
+/// A half-hour alarm stops an hour's wait and can also be cancelled for free.
+#[test]
+fn clock_offers_wait_set_change_and_cancel_before_choosing_a_duration() {
+    let mut game = shelter();
+    let mut table = Table::new(&game);
+    open(&mut table, &mut game);
+    assert_eq!(keys(&game), "wa");
+    pick(&mut table, &mut game, 'a');
+    assert_eq!(keys(&game), "0123456789dnkm");
+    pick(&mut table, &mut game, '1');
+    assert_eq!(game.mission.world.until_alarm(), Some(u64::from(HOUR)));
+    open(&mut table, &mut game);
+    pick(&mut table, &mut game, 'a');
+    assert_eq!(keys(&game), "0123456789dnkmx");
+    pick(&mut table, &mut game, 'x');
+    assert_eq!(game.mission.world.alarm_at(), None);
+    open(&mut table, &mut game);
+    pick(&mut table, &mut game, 'a');
+    pick(&mut table, &mut game, '0');
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    assert_eq!(
+        game.mission.world.until_alarm(),
+        Some(u64::from(30 * MINUTE))
+    );
+    let mut copy = reload(&game);
+    wait(&mut table, &mut copy);
+    pick(&mut table, &mut copy, '3');
+    assert_eq!(copy.mission.world.elapsed_moves(), u64::from(30 * MINUTE));
+    assert_eq!(copy.mission.world.alarm_at(), None);
+    assert_same(&copy, &replayed(&copy), "alarm and wait");
+}
+
+/// The BN parser treats a bare count as minutes. Mixed units, embedded
+/// commands, negatives and overflow are rejected instead of being truncated.
+#[test]
+fn custom_duration_matches_bn_units_and_clock_rollover() {
+    for (text, expected) in [
+        ("15", 15 * MINUTE),
+        (" 10s ", 10 * MOVES_PER_TURN),
+        ("2 M", 2 * MINUTE),
+        ("1H", HOUR),
+        (" 2 d ", 2 * DAY),
+        ("0000", 0),
+    ] {
+        assert_eq!(custom_moves(text), Some(expected), "{text}");
+    }
+    for text in [
+        "",
+        " ",
+        "+2",
+        "-2",
+        "h",
+        "1m30s",
+        "1.5h",
+        "2m~1",
+        "99999999999999d",
+        "42949673s",
+        "7분",
+    ] {
+        assert_eq!(custom_moves(text), None, "{text}");
+    }
+    let noon = crt_core::Calendar::new(0, 12, 30).unwrap().at(0);
+    assert_eq!(diurnal(noon, 0, 720), DAY);
+    assert_eq!(diurnal(noon, 1, 720), DAY - 1);
+    assert_eq!(diurnal(noon, 10, 0), 12 * HOUR - 10);
+}

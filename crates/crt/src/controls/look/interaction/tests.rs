@@ -1,0 +1,458 @@
+mod forage;
+mod liquid;
+
+use super::*;
+use crate::{
+    client::{
+        status::Status,
+        tests::{assert_same, checkout, shelter, Table},
+        Command, Input,
+    },
+    controls::{
+        panels::tests::{frames, reload, replayed},
+        Mode,
+    },
+    tests::traps::imported,
+    view::{panels::current, scene::Cell, snapshot::Snapshot},
+};
+use crt_core::{Calendar, MapSpec, Survivor, Wave};
+use serde_json::json;
+
+fn examine(game: &mut Session, key: char) {
+    game.scenario_action("examine_manual").unwrap();
+    game.key(key).unwrap();
+}
+
+fn message<'a>(game: &'a Session, language: Language) -> &'a str {
+    let Some(Notice::Kept(message)) = &game.notice else {
+        panic!("no examine message");
+    };
+    message.text(language)
+}
+
+/// A hostile monster has no pet menu. BN announces it before the floor and
+/// still lets the player pick up an item on its square without paying to look.
+#[test]
+fn examine_monster_announces_the_zombie_before_the_floor_and_pickup() {
+    let mut game = shelter();
+    game.mission.world = crate::tests::traps::with_tools("", 42, "t_floor", &[])
+        .mission
+        .world;
+    let world = &mut game.mission.world;
+    let at = world.player().neighbor(Direction::East).unwrap();
+    world.spawn_monster(at, "mon_zombie").unwrap();
+    game.scenario_action("examine").unwrap();
+    assert_eq!(game.mode, Mode::Move);
+    {
+        let mut log = game.visible_messages();
+        let (_, floor) = log.next().unwrap();
+        let (_, zombie) = log.next().unwrap();
+        assert!(floor.message.text(Language::En).starts_with("That is a "));
+        assert_eq!(zombie.message.text(Language::En), "There is a zombie.");
+        assert!(zombie.message.text(Language::Ko).contains("좀비"));
+    }
+    game.mission.world.place_single_by_id(at, "rock").unwrap();
+    examine(&mut game, '6');
+    assert_eq!(game.mode, Mode::Nearby);
+    assert_eq!(game.menu.pickup_at, Some(at));
+    assert!(game.commands().is_empty());
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+}
+
+/// BN charges 200 moves for looking through curtains. Reload both the prompt
+/// and the view at the real starting window, then compare Enter with p.
+#[test]
+fn shelter_window_peek_is_paid_once_and_reloads() {
+    let mut game = shelter();
+    let here = game.mission.world.player();
+    let east = here.neighbor(Direction::East).unwrap();
+    assert_eq!(
+        game.mission.world.map().at(east).unwrap().terrain.id,
+        "t_curtains"
+    );
+    let before = game.mission.world.elapsed_moves();
+    let cost = u64::from(game.mission.world.elapsed_cost(200));
+    let mut table = Table::new(&game);
+    table.done(
+        Command::Action {
+            id: "examine_manual".into(),
+        },
+        &mut game,
+    );
+    table.press(Input::Right, &mut game);
+    let mut other = reload(&game);
+    assert_same(&game, &other, "curtain menu");
+    assert!(game.commands().is_empty());
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    for language in [Language::En, Language::Ko] {
+        let list = current(&game, language).unwrap();
+        assert_eq!(list.rows.len(), 2);
+        assert!(list.rows[0].selected && list.rows[0].enabled);
+        assert!(list.actions.iter().any(|a| a.key == Some('p')));
+        assert!(list.actions.iter().any(|a| a.key == Some('t')));
+    }
+    frames(&game);
+    table.press(Input::Char('p'), &mut game);
+    table.press(Input::Enter, &mut other);
+    assert_same(&game, &other, "p and Enter");
+    assert_eq!(game.map_cursor().unwrap().at, east);
+    assert_eq!(game.mission.world.peeked(), Some(east));
+    assert_eq!(game.mission.world.player(), here);
+    assert_eq!(game.mission.world.elapsed_moves() - before, cost);
+    assert_eq!(
+        game.mission.world.map().at(east).unwrap().terrain.id,
+        "t_curtains"
+    );
+    assert!(game.commands().starts_with("{work:"));
+    assert_same(&game, &reload(&game), "view through the curtain");
+    table.press(Input::Esc, &mut game);
+    assert_eq!(game.mode, Mode::Move);
+    assert_eq!(game.mission.world.peeked(), None);
+    assert_eq!(game.mission.world.gaze().from(), here);
+    assert_same(&game, &reload(&game), "closed curtain peek");
+    assert_same(&game, &replayed(&game), "recorded curtain peek");
+}
+
+/// A closed curtain must hide live objects again as soon as LOOK ends.
+/// Follow a visible item through V, its saved cursor and a fresh V and x.
+#[test]
+fn shelter_peek_ends_with_look_even_after_browsing_nearby() {
+    let mut game = shelter();
+    let here = game.mission.world.player();
+    let window = here.neighbor(Direction::East).unwrap();
+    let outside = window.neighbor(Direction::East).unwrap();
+    let id = game
+        .mission
+        .world
+        .place_single_by_id(outside, "hammer")
+        .unwrap();
+    let item_shown = |game: &Session| {
+        current(game, Language::En)
+            .unwrap()
+            .rows
+            .iter()
+            .any(|row| row.id == Key::Item(id).id())
+    };
+    let live_square = |game: &Session| {
+        let scene = Snapshot::for_web(game, Status::default(), Language::En).scene;
+        let mut at = outside;
+        scene.window.unwrap().translate(&mut at);
+        matches!(
+            scene.cell(at),
+            Some(Cell::Shown {
+                contents: Some(_),
+                ..
+            })
+        )
+    };
+    assert!(!live_square(&game));
+    examine(&mut game, '6');
+    let mut table = Table::new(&game);
+    table.press(Input::Char('p'), &mut game);
+    let paid = game.mission.world.elapsed_moves();
+    assert!(live_square(&game));
+    table.press(Input::Char('v'), &mut game);
+    assert!(item_shown(&game));
+    let mut game = reload(&game);
+    assert!(item_shown(&game));
+    table.press(Input::Esc, &mut game);
+    assert_eq!(game.look_cursor().unwrap().at, window);
+    table.press(Input::Char('e'), &mut game);
+    table.press(Input::Esc, &mut game);
+    assert_eq!(game.mission.world.gaze().from(), window);
+    table.press(Input::Esc, &mut game);
+    assert_eq!(game.mode, Mode::Move);
+    assert!(!live_square(&game));
+    game.scenario_action("listitems").unwrap();
+    assert!(!item_shown(&game));
+    table.press(Input::Esc, &mut game);
+    game.open_panel(PANEL.id).unwrap();
+    assert_eq!(game.mission.world.gaze().from(), here);
+    assert!(!item_shown(&game));
+    assert_eq!(game.mission.world.elapsed_moves(), paid);
+}
+
+/// An older scenario save can have a paid peek left on the map. Restore
+/// that state without a LOOK panel and check that x cannot revive the view.
+#[test]
+fn shelter_restore_discards_a_closed_peek() {
+    let mut game = shelter();
+    examine(&mut game, '6');
+    game.key('p').unwrap();
+    assert!(game.mission.world.peeked().is_some());
+    game.mode = Mode::Move;
+    let mut copy = reload(&game);
+    assert_eq!(copy.mission.world.peeked(), None);
+    assert_same(&copy, &replayed(&copy), "old closed peek");
+    copy.open_panel(PANEL.id).unwrap();
+    assert_eq!(
+        copy.mission.world.gaze().from(),
+        copy.mission.world.player()
+    );
+}
+
+/// Shift+T must never tear down a curtain. Check the raw key before case
+/// folding, then navigate to the same row and cancel without spending moves.
+#[test]
+fn examine_curtain_rejects_unbound_uppercase_before_navigation() {
+    let mut game = shelter();
+    let east = game
+        .mission
+        .world
+        .player()
+        .neighbor(Direction::East)
+        .unwrap();
+    let before = game.mission.world.elapsed_moves();
+    examine(&mut game, '6');
+    assert!(game.key('T').is_err());
+    game.key('j').unwrap();
+    let list = current(&game, Language::En).unwrap();
+    assert!(list
+        .rows
+        .iter()
+        .any(|r| r.selected && r.shortcut == Some('t')));
+    assert!(game.key('T').is_err());
+    game.key('\u{1b}').unwrap();
+    assert_eq!(game.mode, Mode::Move);
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    assert_eq!(
+        game.mission.world.map().at(east).unwrap().terrain.id,
+        "t_curtains"
+    );
+    assert!(game.commands().is_empty());
+}
+
+/// Filter out curtain removal, restore the prompt and try both a delayed
+/// click and its letter. Only the visible peek may spend time or change history.
+#[test]
+fn examine_curtain_filter_rejects_hidden_shortcuts_and_stale_clicks() {
+    let mut game = shelter();
+    let east = game
+        .mission
+        .world
+        .player()
+        .neighbor(Direction::East)
+        .unwrap();
+    let before = game.mission.world.elapsed_moves();
+    examine(&mut game, '6');
+    let list = current(&game, Language::En).unwrap();
+    let tear = list
+        .rows
+        .iter()
+        .find(|r| r.shortcut == Some('t'))
+        .unwrap()
+        .id;
+    game.key('/').unwrap();
+    game.type_text("PeEk").unwrap();
+    game.key('\n').unwrap();
+    let mut game = reload(&game);
+    for language in [Language::En, Language::Ko] {
+        let list = current(&game, language).unwrap();
+        assert_eq!(list.rows.len(), 1);
+        assert_eq!(list.rows[0].shortcut, Some('p'));
+        assert!(list.actions.iter().any(|a| a.key == Some('p')));
+        assert!(!list.actions.iter().any(|a| a.key == Some('t')));
+    }
+    assert!(game.key('t').is_err());
+    assert!(game.pick(EXAMINE.id, 0, 't').is_err());
+    assert!(game.pick(EXAMINE.id, tear, '.').is_err());
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    assert_eq!(
+        game.mission.world.map().at(east).unwrap().terrain.id,
+        "t_curtains"
+    );
+    assert!(game.commands().is_empty());
+    let cost = u64::from(game.mission.world.elapsed_cost(200));
+    game.pick(EXAMINE.id, 0, 'p').unwrap();
+    assert_eq!(game.mission.world.peeked(), Some(east));
+    assert_eq!(game.mission.world.elapsed_moves() - before, cost);
+}
+
+/// Opening the curtain disables peeking, and taking it down leaves the
+/// domestic window and exactly one set of materials at the survivor’s feet.
+#[test]
+fn shelter_window_removal_is_permanent_and_has_no_second_reward() {
+    let mut game = shelter();
+    let here = game.mission.world.player();
+    let east = here.neighbor(Direction::East).unwrap();
+    game.key('o').unwrap();
+    game.key('6').unwrap();
+    examine(&mut game, '6');
+    let list = current(&game, Language::En).unwrap();
+    assert_eq!(list.rows.len(), 2);
+    assert!(!list.rows[0].enabled);
+    assert!(list.rows[1].selected);
+    assert!(!list.actions.iter().any(|a| a.key == Some('p')));
+    assert!(!game.examine_peek_available());
+    assert!(game.pick("examine", 0, 'p').is_err());
+    let before = game.mission.world.elapsed_moves();
+    let cost = u64::from(game.mission.world.elapsed_cost(1000));
+    let count = |game: &Session, item: &str| {
+        let w = &game.mission.world;
+        w.ground_instances_at(here)
+            .filter(|it| w.item_id(it.kind) == item)
+            .map(|it| w.item_units(it.id))
+            .sum::<u32>()
+    };
+    let materials = [("nail", 4), ("sheet", 2), ("stick", 1), ("string_36", 1)];
+    let initial = materials.map(|(id, _)| count(&game, id));
+    game.pick("examine", 0, 't').unwrap();
+    assert_eq!(game.mode, Mode::Move);
+    assert_eq!(game.mission.world.elapsed_moves() - before, cost);
+    assert_eq!(
+        game.mission.world.map().at(east).unwrap().terrain.id,
+        "t_window_no_curtains"
+    );
+    let mut copy = reload(&game);
+    assert_same(&game, &copy, "removed curtain");
+    assert_same(&game, &replayed(&game), "recorded removal");
+    examine(&mut copy, '6');
+    assert!(copy.pick("examine", 0, 't').is_err());
+    for ((id, gain), start) in materials.into_iter().zip(initial) {
+        assert_eq!(count(&copy, id), start + gain, "{id}");
+    }
+}
+
+const HOME: Point = Point { x: 2, y: 2 };
+
+fn room() -> Session<'static> {
+    let mut game = shelter();
+    let (data, _) = checkout();
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows": [".....", ".abc.", ".d.e.", ".fgh.", "....."],
+        "fill_ter": "t_floor",
+        "terrain": {"a": "t_window", "b": "t_door_c", "c": "t_gas_tank"},
+        "furniture": {"d": "f_sign", "e": "f_locker", "f": "f_counter", "g": "f_light_switch", "h": "f_oven"}
+    })).unwrap();
+    let mut world = World::new(spec.build(data).unwrap(), HOME).unwrap();
+    world.enable_wave(Wave::CURRENT).unwrap();
+    world.set_survivor(Survivor::new(data)).unwrap();
+    world.enable_injuries().unwrap();
+    world
+        .enable_settlement(Calendar::new(0, 12, 14).unwrap())
+        .unwrap();
+    game.mission.world = world;
+    game
+}
+
+/// Empty, sealed, and ordinary squares report their own BN outcomes. A
+/// reachable counter with an item opens only that square's pickup list.
+#[test]
+fn ordinary_squares_and_storage_do_not_offer_unrelated_jobs() {
+    let mut game = room();
+    for (key, expected) in [
+        ('5', "That is a "),
+        ('7', "That is a "),
+        ('8', "That is a "),
+        ('9', "firmly sealed"),
+        ('6', "It is empty."),
+        ('1', "That is a "),
+    ] {
+        examine(&mut game, key);
+        assert_eq!(game.mode, Mode::Move, "{key}");
+        assert!(
+            message(&game, Language::En).contains(expected),
+            "{key}: {}",
+            message(&game, Language::En)
+        );
+        assert!(!message(&game, Language::Ko).is_empty());
+    }
+    let at = HOME.neighbor(Direction::SouthWest).unwrap();
+    assert!(!game.mission.world.can_examine_at(at));
+    game.mission.world.place_single_by_id(at, "rock").unwrap();
+    assert!(game.mission.world.can_examine_at(at));
+    examine(&mut game, '1');
+    assert_eq!(game.mode, Mode::Nearby);
+    assert_eq!(game.menu.pickup_at, Some(at));
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    assert!(game.commands().is_empty());
+}
+
+/// Reading the sign and flipping the switch are free. Typing on the sign
+/// uses the real marker and charges 20 BN moves per encoded byte.
+#[test]
+fn sign_text_and_light_switch_use_the_actual_furniture() {
+    let mut game = room();
+    let sign = HOME.neighbor(Direction::West).unwrap();
+    let switch = HOME.neighbor(Direction::South).unwrap();
+    examine(&mut game, '2');
+    assert_eq!(game.mode, Mode::Move);
+    assert_eq!(
+        game.mission
+            .world
+            .map()
+            .at(switch)
+            .unwrap()
+            .furniture
+            .unwrap()
+            .id,
+        "f_light_switch_on"
+    );
+    examine(&mut game, '4');
+    let list = current(&game, Language::En).unwrap();
+    assert_eq!(
+        list.passage.unwrap().paragraphs,
+        ["Nothing legible on the sign."]
+    );
+    assert!(!list.actions.iter().any(|a| a.key == Some('y')));
+    game.key('n').unwrap();
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    let marker = checkout().0.item_kind("permanent_marker").unwrap();
+    game.mission.world.give_starting_item(marker).unwrap();
+    examine(&mut game, '4');
+    game.key('y').unwrap();
+    game.type_text("OK").unwrap();
+    game.key('\n').unwrap();
+    game.cancel();
+    assert_eq!(game.mission.world.written_sign(sign), Some("OK"));
+    assert_eq!(game.mission.world.elapsed_moves(), 40);
+    examine(&mut game, '4');
+    assert_eq!(
+        current(&game, Language::En)
+            .unwrap()
+            .passage
+            .unwrap()
+            .paragraphs,
+        ["OK"]
+    );
+    assert_eq!(game.mission.world.elapsed_moves(), 40);
+}
+
+/// A known trap must ask first. Compare its effect and command with the
+/// original homestead command on the same native spiked board.
+#[test]
+fn examine_asks_before_disarming_a_known_trap() {
+    let mut game = shelter();
+    game.mission.world = imported("tr_nailboard", 8).mission.world;
+    let at = game
+        .mission
+        .world
+        .player()
+        .neighbor(Direction::East)
+        .unwrap();
+    assert!(game.mission.world.can_disarm_trap(at));
+    examine(&mut game, '6');
+    let list = current(&game, Language::En).unwrap();
+    assert!(list.title.contains("spiked board"));
+    game.key('n').unwrap();
+    assert!(game.mission.world.can_disarm_trap(at));
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    examine(&mut game, '6');
+    game.key('y').unwrap();
+    assert_eq!(game.commands(), "|6y.");
+    let mut direct = imported("tr_nailboard", 8);
+    direct.replay("|6y.").unwrap();
+    assert_eq!(
+        game.mission.world.elapsed_moves(),
+        direct.mission.world.elapsed_moves()
+    );
+    assert_eq!(
+        game.mission.world.items_at(at),
+        direct.mission.world.items_at(at)
+    );
+    assert!(!game.mission.world.can_disarm_trap(at));
+}
+
+mod climb;
+mod console;
+mod locks;

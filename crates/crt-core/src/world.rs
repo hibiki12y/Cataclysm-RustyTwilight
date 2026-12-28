@@ -1292,6 +1292,28 @@ impl<'a> World<'a> {
                 cost = self.attack_cost();
                 self.strike(index, &mut cost, true)
             }
+            Action::Step(direction) if self.scenario_melee_target(direction) => {
+                cost = self.attack_cost();
+                self.strike_across_edge(direction, &mut cost)
+            }
+            Action::Step(direction) | Action::Open(direction) | Action::Close(direction)
+                if self.scenario_origin().is_some()
+                    && self
+                        .player
+                        .neighbor(direction)
+                        .and_then(|p| self.map.at(p))
+                        .is_none() =>
+            {
+                let open = !matches!(action, Action::Close(_));
+                if !self.operate_neighbor_door(direction, open, matches!(action, Action::Step(_))) {
+                    return Outcome::Blocked;
+                }
+                if open {
+                    Outcome::Opened
+                } else {
+                    Outcome::Closed
+                }
+            }
             Action::Step(direction) | Action::Open(direction) | Action::Close(direction) => {
                 let Some(target) = self.player.neighbor(direction) else {
                     return Outcome::Blocked;
@@ -1558,7 +1580,8 @@ impl<'a> World<'a> {
             && (!self.zombies.is_empty()
                 || self.injuries.is_some()
                 || self.has_active_npcs()
-                || self.has_parked_lead())
+                || self.has_parked_lead()
+                || self.has_edge_attackers())
         {
             self.advance_zombies(elapsed);
         }

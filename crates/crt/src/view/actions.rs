@@ -76,7 +76,7 @@ impl Language {
                 .collect();
             if game
                 .panel()
-                .is_some_and(|m| matches!(m.id.as_str(), "examine" | "pickup"))
+                .is_some_and(|m| matches!(m.id.as_str(), "examine" | "pickup" | "smash"))
             {
                 choices.insert(
                     4,
@@ -437,6 +437,29 @@ impl Language {
                 ('t', tr("정렬", "Sort")),
                 ('/', tr("검색", "Search")),
             ],
+            Mode::Nearby if game.menu.pickup.is_some() => {
+                if game.editing() {
+                    vec![('\n', tr("검색", "Filter"))]
+                } else if game
+                    .menu
+                    .pickup
+                    .as_ref()
+                    .and_then(|p| p.choose_cargo())
+                    .is_some()
+                {
+                    vec![('1', tr("짐칸", "Cargo")), ('2', tr("바닥", "Ground"))]
+                } else {
+                    vec![
+                        ('l', tr("선택", "Select")),
+                        ('h', tr("해제", "Deselect")),
+                        (',', tr("전체 선택·해제", "Select all / none")),
+                        ('.', tr("줍기", "Pick up")),
+                        ('/', tr("검색", "Filter")),
+                        ('w', tr("손에 들기", "Wield")),
+                        ('W', tr("착용", "Wear")),
+                    ]
+                }
+            }
             Mode::Carried | Mode::Nearby => {
                 let carried = game.mode == Mode::Carried;
                 let rows = game.menu.rows(world, game.mode);

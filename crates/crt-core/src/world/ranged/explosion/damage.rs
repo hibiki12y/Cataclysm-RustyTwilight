@@ -166,6 +166,14 @@ fn sets_off(force: u16, threshold: u16) -> bool {
     threshold != 0 && force >= threshold
 }
 
+/// A wave that started beyond the edge of this map. Keep both versions of
+/// its cover: a breach can admit pressure but cannot let earlier fragments in.
+struct Across {
+    center: [i32; 2],
+    fragments: BTreeSet<[i32; 2]>,
+    pressure: BTreeSet<[i32; 2]>,
+}
+
 /// One square within reach.
 #[derive(Clone, Copy, Debug)]
 struct Square {
@@ -205,21 +213,66 @@ impl World<'_> {
 
     /// BN `ExplosionProcess::is_occluded`. The center counts and the target
     /// does not, so a wall is hit and shields what is behind it.
-    fn blast_exposed(&self, center: Point, target: Point, contact: Option<Contact>) -> bool {
-        std::iter::once(center)
-            .chain(center.line_to(target))
-            .filter(|&p| p != target)
-            .all(|p| self.blast_passable(p, contact))
+    fn blast_exposed(
+        &self,
+        [x, y]: [i32; 2],
+        target: Point,
+        contact: Option<Contact>,
+        outside: Option<&BTreeSet<[i32; 2]>>,
+    ) -> bool {
+        let Some(open) = outside else {
+            let center = Point {
+                x: x as u16,
+                y: y as u16,
+            };
+            return std::iter::once(center)
+                .chain(center.line_to(target))
+                .filter(|&p| p != target)
+                .all(|p| self.blast_passable(p, contact));
+        };
+        // Trace the ordinary BN ray in its positive quadrant, then reflect
+        // each step. The epicenter may be west or north of local zero.
+        let (dx, dy) = (i32::from(target.x) - x, i32::from(target.y) - y);
+        let origin = Point { x: 0, y: 0 };
+        let end = Point {
+            x: dx.unsigned_abs() as u16,
+            y: dy.unsigned_abs() as u16,
+        };
+        std::iter::once(origin)
+            .chain(origin.line_to(end))
+            .take_while(|&p| p != end)
+            .all(|p| {
+                let x = x + i32::from(p.x) * dx.signum();
+                let y = y + i32::from(p.y) * dy.signum();
+                if (0..i32::from(self.map.width())).contains(&x)
+                    && (0..i32::from(self.map.height())).contains(&y)
+                {
+                    self.blast_passable(
+                        Point {
+                            x: x as u16,
+                            y: y as u16,
+                        },
+                        contact,
+                    )
+                } else {
+                    open.contains(&[x, y])
+                }
+            })
     }
 
-    /// The squares within `limit`, the nearest first.
-    fn blast_reach(&self, center: Point, limit: u16) -> Vec<Square> {
+    /// The squares within `limit`, the nearest first. Clip only the search
+    /// box: power and direction still use the real center across the seam.
+    fn blast_reach(&self, [x, y]: [i32; 2], limit: u16) -> Vec<Square> {
         let circular = self.distance == Distance::Circular;
+        let nearest = Point {
+            x: x.clamp(0, i32::from(self.map.width() - 1)) as u16,
+            y: y.clamp(0, i32::from(self.map.height() - 1)) as u16,
+        };
         let mut all: Vec<_> = self
-            .nearby_squares(center, limit.saturating_add(1))
+            .nearby_squares(nearest, limit.saturating_add(1))
             .filter_map(|at| {
-                let dx = u64::from(at.x.abs_diff(center.x));
-                let dy = u64::from(at.y.abs_diff(center.y));
+                let dx = u64::from(i32::from(at.x).abs_diff(x));
+                let dy = u64::from(i32::from(at.y).abs_diff(y));
                 let order = if circular {
                     dx * dx + dy * dy
                 } else {
@@ -258,6 +311,37 @@ impl World<'_> {
         Random(hash.finish())
     }
 
+    /// Passable squares on the emitting map, in the other map's coordinates.
+    fn blast_openings(&self, center: Point, radius: u16) -> BTreeSet<[i32; 2]> {
+        let edge = self.zones.edge.as_ref().expect("adjacent blast");
+        self.nearby_squares(center, radius)
+            .filter(|&p| self.blast_passable(p, None))
+            .map(|p| edge.project(p))
+            .collect()
+    }
+
+    /// Worlds without settlement still run the simple creature-only blast.
+    /// It uses rounded distance, including diagonals, like World::exposed.
+    pub(super) fn edge_blast_distance(&mut self, center: Point, range: u16) -> Option<u16> {
+        let origin = self.zones.edge.as_ref()?.project(center);
+        let open = self.blast_openings(center, range);
+        self.with_survivor_area(|world| {
+            let (dx, dy) = (
+                origin[0].abs_diff(i32::from(world.player.x)),
+                origin[1].abs_diff(i32::from(world.player.y)),
+            );
+            let distance = world.distance_to(
+                Point { x: 0, y: 0 },
+                Point {
+                    x: dx as u16,
+                    y: dy as u16,
+                },
+            );
+            (distance <= range && world.blast_exposed(origin, world.player, None, Some(&open)))
+                .then_some(distance)
+        })
+    }
+
     pub(super) fn blast_surroundings(
         &mut self,
         blast: Blast,
@@ -265,22 +349,56 @@ impl World<'_> {
         frame: Frame,
         queue: &mut BlastQueue,
     ) {
-        let mut rng = self.blast_rolls(&blast, now, queue.started);
+        let across = self.zones.edge.as_ref().map(|edge| Across {
+            center: edge.project(blast.center),
+            fragments: self.blast_openings(blast.center, blast.stats.fragment_range),
+            pressure: BTreeSet::new(),
+        });
+        self.blast_area(&blast, now, frame, queue, None);
+        if let Some(mut across) = across {
+            across.pressure = self.blast_openings(blast.center, blast.stats.radius);
+            self.with_survivor_area(|world| {
+                // A mine or another death on this side uses local coordinates.
+                // Keep its queue separate but share the limit on chain length.
+                let mut local = BlastQueue {
+                    started: queue.started,
+                    ..BlastQueue::default()
+                };
+                let frame = Frame::at(world.player);
+                world.blast_area(&blast, now, frame, &mut local, Some(&across));
+                local.drain(world, frame, now);
+                local.place_after(world, 0);
+                queue.started = local.started;
+            });
+        }
+    }
+
+    fn blast_area(
+        &mut self,
+        blast: &Blast,
+        now: u64,
+        frame: Frame,
+        queue: &mut BlastQueue,
+        across: Option<&Across>,
+    ) {
+        let mut rng = self.blast_rolls(blast, now, queue.started);
         let mut fling_rng = Random(rng.0 ^ 0x666c_696e_675f_626c);
-        let Blast {
-            center,
-            stats,
-            source,
-            fiery,
-            volume: _,
-        } = blast;
+        let center = across.map_or(
+            [i32::from(blast.center.x), i32::from(blast.center.y)],
+            |other| other.center,
+        );
+        let source = &blast.source;
+        let stats = blast.stats;
+        let fiery = blast.fiery;
+        let fragments_open = across.map(|other| &other.fragments);
+        let pressure_open = across.map(|other| &other.pressure);
         let contact = frame.contact;
         let fragments: Vec<_> = if stats.fragment_damage == 0 || stats.fragment_range == 0 {
             Vec::new()
         } else {
             self.blast_reach(center, stats.fragment_range)
                 .into_iter()
-                .filter(|s| self.blast_exposed(center, s.at, contact))
+                .filter(|s| self.blast_exposed(center, s.at, contact, fragments_open))
                 .collect()
         };
         let pressure = if stats.radius == 0 {
@@ -293,12 +411,12 @@ impl World<'_> {
         for square in fragments {
             let p = square.at;
             // A creature that died may have opened or closed the line.
-            if !self.blast_exposed(center, p, contact) {
+            if !self.blast_exposed(center, p, contact, fragments_open) {
                 continue;
             }
             for creature in self.blast_creatures(p, contact) {
                 let mark = queue.after.len();
-                self.blast_creature(creature, p, &source, queue, &mut victims, |armor| {
+                self.blast_creature(creature, p, source, queue, &mut victims, |armor| {
                     let dealt = armor.map_or(stats.fragment_damage, |(a, immune)| {
                         if immune {
                             0
@@ -313,7 +431,7 @@ impl World<'_> {
             if frame.rider == Some(p) && self.hp > 0 && self.combat_enabled() {
                 for part in BodyPart::MAIN {
                     self.blast_part(
-                        &source,
+                        source,
                         part,
                         stats.fragment_type,
                         stats.fragment_damage,
@@ -339,7 +457,7 @@ impl World<'_> {
         let mut fire = Vec::new();
         for square in pressure {
             let (p, d) = (square.at, square.d);
-            if !self.blast_exposed(center, p, contact) {
+            if !self.blast_exposed(center, p, contact, pressure_open) {
                 continue;
             }
             let force = item_power(stats.damage, stats.radius, d);
@@ -355,7 +473,7 @@ impl World<'_> {
                 let size = self.blast_size(creature);
                 let raw = wave(stats, d, size);
                 let mark = queue.after.len();
-                self.blast_creature(creature, p, &source, queue, &mut victims, |armor| {
+                self.blast_creature(creature, p, source, queue, &mut victims, |armor| {
                     let dealt = armor.map_or(raw, |(a, immune)| {
                         let stopped = if full_armor {
                             u64::from(a)
@@ -383,7 +501,7 @@ impl World<'_> {
                 }
             }
             if frame.rider == Some(p) && self.hp > 0 {
-                self.blast_survivor(&source, wave(stats, d, 0), &mut rng);
+                self.blast_survivor(source, wave(stats, d, 0), &mut rng);
                 if fling && self.hp > 0 {
                     fling_candidates.push((crate::world::combat::Target::Player, p, d));
                 }
@@ -432,14 +550,14 @@ impl World<'_> {
                     radius: stats.radius,
                     power: stats.damage,
                 },
-                &source,
+                source,
                 fling_candidates,
                 now,
                 &mut fling_rng,
                 queue,
             );
         }
-        let burnt = fire.iter().any(|&(p, _)| p == self.player);
+        let burnt = self.zones.edge.is_none() && fire.iter().any(|&(p, _)| p == self.player);
         self.place_field_area(FieldKind::Smoke, smoke);
         self.place_field_area(FieldKind::Fire, fire);
         if burnt && self.hp > 0 {

@@ -476,6 +476,7 @@ impl<'s, 'a> Seen<'s, 'a> {
                 .is_some_and(|profile| profile.female),
             worn: world
                 .worn_armor_ids()
+                .filter(|&id| !super::layers::sort::hidden(world, id))
                 .filter_map(|id| world.instance(id))
                 .map(|it| ids.id(world.item_id(it.kind)))
                 .collect(),

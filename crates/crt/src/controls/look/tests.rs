@@ -53,7 +53,12 @@ fn directional_prompts_cancel_and_peek_once() {
     })
     .expect("free neighbor at shelter start");
     for id in ["examine", "pickup", "peek", "jump"] {
-        desk.done(action(id), &mut game);
+        let request = if id == "peek" {
+            action(id)
+        } else {
+            action(&format!("{id}_manual"))
+        };
+        desk.done(request, &mut game);
         assert!(game.choosing_adjacent());
         assert_eq!(game.panel().unwrap().id, id);
         assert!(game
@@ -96,6 +101,13 @@ fn directional_prompts_cancel_and_peek_once() {
         .ends_with(&format!("{{look:{}:e}}", Key::Square(at).id())));
     desk.press(Input::Esc, &mut game);
     assert_eq!(game.mode, Mode::Move);
+    assert_eq!(game.mission.world.peeked(), None);
+    assert_eq!(game.mission.world.gaze().from(), here);
+    assert_same(
+        &game,
+        &super::super::panels::tests::replayed(&game),
+        "closed corner peek",
+    );
 }
 
 /// Put the same object at the avatar and next door. Filtering and reloading
@@ -147,11 +159,12 @@ fn pickup_keeps_the_square_across_search_and_reload() {
     let rows = copy.menu.rows(&copy.mission.world, copy.mode);
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].id, id);
+    desk.press(Input::Right, &mut copy);
     desk.press(Input::Enter, &mut copy);
     assert_eq!(copy.mission.world.instance(id).unwrap().position, None);
     assert!(copy.mission.world.items_at(at).is_empty());
     assert!(!copy.mission.world.items_at(here).is_empty());
-    desk.press(Input::Char(','), &mut copy);
+    desk.done(action("pickup_all"), &mut copy);
     assert!(copy.menu.pickup_at.is_none());
     assert!(copy
         .menu
@@ -189,14 +202,41 @@ fn nearby_tabs_and_compare_are_free() {
     desk.done(action("listitems"), &mut game);
     let shown = |game: &Session| current(game, Language::En).unwrap();
     assert_eq!(shown(&game).title, "Nearby items");
+    let items = shown(&game);
+    assert_eq!(items.tabs.as_ref().unwrap().active, 0);
+    assert!(!items.actions.iter().any(|a| a.key == Some('e')));
+    let detail = items.actions.iter().find(|a| a.key == Some('.')).unwrap();
+    desk.done(detail.pick.clone(), &mut game);
+    assert_ne!(shown(&game).title, "Nearby items");
+    desk.press(Input::Esc, &mut game);
+    let sort = items.actions.iter().find(|a| a.key == Some('o')).unwrap();
+    assert_eq!(sort.label, "Sort by category");
+    desk.done(sort.pick.clone(), &mut game);
+    let grouped = shown(&game);
+    let ko = current(&game, Language::Ko).unwrap();
+    assert!(grouped.rows.iter().all(|r| r.cells[0] != "Item"));
+    assert!(grouped
+        .rows
+        .iter()
+        .map(|r| r.id)
+        .eq(ko.rows.iter().map(|r| r.id)));
+    assert!(grouped
+        .actions
+        .iter()
+        .any(|a| a.label == "Sort by distance"));
     desk.press(Input::Char('t'), &mut game);
     assert_eq!(shown(&game).title, "Nearby creatures");
+    assert_eq!(shown(&game).tabs.unwrap().active, 1);
+    assert!(!shown(&game).actions.iter().any(|a| a.key == Some('o')));
     assert!(shown(&game).rows.iter().any(|row| row.id == creature));
     let mut copy = reload(&game);
     assert_eq!(shown(&copy).title, "Nearby creatures");
     assert!(shown(&copy).rows.iter().any(|row| row.id == creature));
     desk.press(Input::Char('b'), &mut copy);
     assert_eq!(shown(&copy).title, "Nearby items");
+    assert_eq!(shown(&copy), grouped);
+    desk.done(sort.pick.clone(), &mut copy);
+    assert_eq!(shown(&copy), items);
     desk.press(Input::Esc, &mut copy);
     desk.done(action("compare"), &mut copy);
     assert_eq!(shown(&copy).title, "Choose an item to compare");
@@ -215,7 +255,7 @@ fn nearby_tabs_and_compare_are_free() {
 /// An unanswered crash warning is free; the door and the leap use their
 /// ordinary recorded commands rather than a second cost for the shortcut.
 #[test]
-fn examine_opens_curtains_and_jump_uses_the_actual_obstacle() {
+fn examining_curtains_is_distinct_from_opening_or_jumping() {
     use crt_core::{Calendar, MapSpec, Wave, World};
     use serde_json::json;
 
@@ -243,7 +283,7 @@ fn examine_opens_curtains_and_jump_uses_the_actual_obstacle() {
         .unwrap();
     game.mission.world = world;
 
-    game.scenario_action("jump").unwrap();
+    game.scenario_action("jump_manual").unwrap();
     game.key('8').unwrap();
     let warning = current(&game, Language::En).unwrap();
     assert!(warning
@@ -255,11 +295,18 @@ fn examine_opens_curtains_and_jump_uses_the_actual_obstacle() {
     assert_eq!(game.mode, Mode::Move);
     assert_eq!(game.mission.world.elapsed_moves(), 0);
 
-    game.scenario_action("examine").unwrap();
+    game.scenario_action("examine_manual").unwrap();
     game.key('4').unwrap();
     let list = current(&game, Language::En).unwrap();
-    assert_eq!(list.rows[0].cells[0], "Open");
-    game.key('.').unwrap();
+    assert_eq!(list.title, "Do what with the curtains?");
+    assert_eq!(list.rows.len(), 2);
+    assert_eq!(list.rows[0].cells[0], "Peek through the closed curtains.");
+    assert!(list.actions.iter().any(|a| a.key == Some('p')));
+    assert!(list.actions.iter().any(|a| a.key == Some('t')));
+    game.key('\u{1b}').unwrap();
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    game.key('o').unwrap();
+    game.key('4').unwrap();
     assert_eq!(game.commands(), "o4");
     let west = here.neighbor(Direction::West).unwrap();
     assert_eq!(
@@ -268,7 +315,7 @@ fn examine_opens_curtains_and_jump_uses_the_actual_obstacle() {
     );
 
     let before = game.mission.world.elapsed_moves();
-    game.scenario_action("jump").unwrap();
+    game.scenario_action("jump_manual").unwrap();
     game.key('6').unwrap();
     assert_eq!(game.mission.world.player(), Point { x: 4, y: 2 });
     assert!(game.mission.world.elapsed_moves() > before);

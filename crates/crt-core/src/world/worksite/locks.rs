@@ -17,7 +17,7 @@ use crate::{
         },
         World,
     },
-    Bash, Cell, Point, SiteRules,
+    Bash, Cell, Direction, Point, SiteRules,
 };
 
 const FINGERPICK_BIONIC: &str = "bio_lockpick";
@@ -116,6 +116,95 @@ impl World<'_> {
     /// latch is concerned. Earlier rules have no latch.
     pub(in crate::world) fn may_open(&self, door: Point, from: Point) -> bool {
         !self.in_wave(gates::W_LOCKS) || self.map.latch_yields(door, from)
+    }
+
+    /// Probe a door without actuating it. Use the same transitions and
+    /// inside-only latches as the real action, including vehicle parts.
+    pub fn can_operate_door(&self, at: Point, open: bool) -> bool {
+        if at == self.player
+            || self.player.x.abs_diff(at.x) > 1
+            || self.player.y.abs_diff(at.y) > 1
+            || self.vehicle_wall(self.player, at)
+        {
+            return false;
+        }
+        if self.vehicle_at(at).is_some() {
+            return self.vehicle_door(at) == Some(!open)
+                && self.door_refusal(self.player, at, open).is_none();
+        }
+        self.map.at(at).is_some_and(|cell| {
+            self.may_open(at, self.player) && self.map.door_transition(cell, open).is_some()
+        })
+    }
+
+    /// A saved area boundary is not a wall. Test the latch on the door's
+    /// own map, using the survivor's actual side of the wall.
+    fn neighbor_door(&self, dir: Direction, open: bool) -> Option<(String, Point)> {
+        if !self.in_wave(gates::B_SCENARIO_NEIGHBORS) || self.boarded_vehicle().is_some() {
+            return None;
+        }
+        let (id, at) = self.scenario_neighbor(dir)?;
+        let floor = self.zones.parked.get(&id)?;
+        let cell = floor.map.at(at)?;
+        if self.vehicle_in_zone(&id, at).is_some()
+            || self.npc_in_zone(&id, at).is_some()
+            || floor.monsters.iter().any(|monster| monster.position == at)
+            || self.in_wave(gates::W_LOCKS)
+                && crate::world::items::has_flag(cell, "OPENCLOSE_INSIDE")
+                && !self.map.inside(self.player)
+        {
+            return None;
+        }
+        floor.map.door_transition(cell, open)?;
+        Some((id, at))
+    }
+
+    pub fn can_operate_neighbor_door(&self, dir: Direction, open: bool) -> bool {
+        self.neighbor_door(dir, open).is_some()
+    }
+
+    /// Opening on a bump has the same exceptions as a local step. Reassign
+    /// the floor's saved return square when closing the door we walked out of.
+    pub(in crate::world) fn operate_neighbor_door(
+        &mut self,
+        dir: Direction,
+        open: bool,
+        bump: bool,
+    ) -> bool {
+        let Some((id, at)) = self.neighbor_door(dir, open) else {
+            return false;
+        };
+        let floor = &self.zones.parked[&id];
+        if bump
+            && (floor.map.standing_cost(at).is_some()
+                || !floor.map.at(at).is_some_and(Cell::can_bump_open))
+        {
+            return false;
+        }
+        let mut map = floor.map.clone();
+        if !map.change_door(at, open) {
+            return false;
+        }
+        let mut reserved = floor.player;
+        if at == reserved && map.standing_cost(at).is_none() {
+            let Some(free) = (0..map.height())
+                .flat_map(|y| (0..map.width()).map(move |x| Point { x, y }))
+                .find(|&p| {
+                    map.standing_cost(p).is_some()
+                        && self.npc_in_zone(&id, p).is_none()
+                        && self.vehicle_in_zone(&id, p).is_none()
+                        && !floor.monsters.iter().any(|m| m.position == p)
+                })
+            else {
+                return false;
+            };
+            reserved = free;
+        }
+        let zone = std::sync::Arc::make_mut(self.zones.parked.get_mut(&id).expect("adjacent map"));
+        zone.player = reserved;
+        zone.map = map;
+        self.invalidate_visibility();
+        true
     }
 
     /// Why the survivor cannot open or close the square next to them by hand,

@@ -137,6 +137,101 @@ test('the keybindings table includes every supported BN gameplay action', t => {
   }
 });
 
+/// Match each visible shortcut to its world direction. The camera can
+/// switch projections while the same player and cursor stay on screen.
+test('isometric key legends follow the active map and keep button commands in world coordinates', t => {
+  const el = documentFor(t);
+  const modal = el();
+  const names = {
+    en: ['North', 'Northeast', 'East', 'Southeast', 'South', 'Southwest', 'West', 'Northwest'],
+    ko: ['북쪽', '북동쪽', '동쪽', '남동쪽', '남쪽', '남서쪽', '서쪽', '북서쪽'],
+  };
+  for (const lang of ['ko', 'en']) {
+    const show = (state, projection = 'isometric') => {
+      renderHelpModal(modal, true, lang, 'bn', { snapshot: { ...scenario, ...state }, projection, keybindings: true });
+      return new Map(bindings(modal));
+    };
+    const digits = '89632147';
+    const actions = [...digits].map((key, i) => ({ key, label: names[lang][i], pick: { cmd: 'key', key } }));
+    for (const state of [
+      {}, { mode: 'aim' }, { mode: 'open', actions },
+      { mode: 'panel', list: { id: 'look' } }, { mode: 'panel', list: { id: 'examine' } },
+    ]) {
+      const rows = show(state);
+      assert.deepEqual([...rows.values()].filter(label => names[lang].includes(label)), names[lang]);
+      for (const [key, label] of rows) {
+        const world = digits[names[lang].indexOf(label)];
+        if (!world) continue;
+        for (const alias of key.split(' / ')) {
+          const event = { key: { '↑': 'ArrowUp', '→': 'ArrowRight', '↓': 'ArrowDown', '←': 'ArrowLeft' }[alias] ?? alias };
+          const result = translateDomKey(event, { ...scenario, ...state }, { keymap: 'bn', projection: 'isometric' });
+          assert.equal(result.command.key.char, world, key);
+        }
+      }
+      assert.equal(rows.get('k / 8 / ↑'), names[lang][1]);
+      assert.equal(show(state, 'square').get('k / 8 / ↑'), names[lang][0]);
+    }
+    const drive = show({ hud: { pace: { by: 'driving' } } });
+    assert.equal(drive.get('k / 8 / ↑'), names[lang][0]);
+    assert(!drive.has('u / 9'));
+    assert.equal(show({}).get('K'), lang === 'ko' ? '화면을 위로' : 'Pan view up');
+    renderHelpModal(modal, true, lang, 'bn', { snapshot: scenario, projection: 'isometric' });
+    assert.equal(new Map(bindings(modal)).get('y u b n'), lang === 'ko'
+      ? '왼쪽 위 / 오른쪽 위 / 왼쪽 아래 / 오른쪽 아래' : 'Up-left / up-right / down-left / down-right');
+    const drop = { ...scenario, map: false, mode: 'carried', scrollable: false, actions, screen: { body: [] } };
+    assert.equal(show(drop).get('8'), names[lang][1]);
+    const screen = el();
+    const sent = [];
+    const handlers = { keymap: 'bn', projection: 'isometric', onCommand: cmd => sent.push(cmd), onBack() {} };
+    renderScreenModal(screen, drop, 'player', lang, handlers);
+    const button = find(screen, 'scenario-controls').children.find(btn => btn.textContent.startsWith('[8]'));
+    assert.equal(button.textContent, '[8] ' + names[lang][1]);
+    button.handlers.click();
+    assert.deepEqual(sent.pop(), { cmd: 'key', key: '9' });
+    const site = { key: '9', arrow: '↗', label: names[lang][1], target: 'floor' };
+    const plan = {
+      ...scenario, map: false, mode: 'homestead', actions: [actions[1]],
+      construction: {
+        placing: true, tabs: [], rows: [], selected: 0, total: 1,
+        details: { name: 'Wall', stage: 1, stages: 1, duration: '1 h', directions: [site], requirements: [] },
+      },
+    };
+    assert.equal(show(plan).get('8'), site.label);
+    renderScreenModal(screen, plan, 'player', lang, handlers);
+    const target = find(screen, 'construction-site');
+    assert.equal(target.textContent, '8 ↑ ' + site.label + ' · floor');
+    target.handlers.click();
+    assert.deepEqual(sent.pop(), actions[1].pick);
+  }
+});
+
+/// A free LOOK cursor owns e. A nearby item or creature uses both e and
+/// E for details. Neither is the time-consuming peek on a legacy list.
+test('LOOK and nearby keybindings keep the visible detail action ahead of a background peek', t => {
+  const modal = documentFor(t)();
+  for (const lang of ['ko', 'en']) {
+    const details = lang === 'ko' ? '자세히' : 'Details';
+    const peek = lang === 'ko' ? '엿보기 (2초)' : 'Peek (2 s)';
+    for (const id of ['look', 'listitems']) {
+      const actions = [['.', details], ['e', peek]].map(([key, label]) => ({
+        key, label, pick: { cmd: 'choose', panel: id, row: 21, action: key },
+      }));
+      const snapshot = { ...scenario, map: id === 'look', mode: 'panel', list: { id, actions } };
+      renderHelpModal(modal, true, lang, 'bn', { snapshot, keybindings: true });
+      const rows = new Map(bindings(modal));
+      assert(![...rows.values()].includes(peek));
+      if (id === 'look') {
+        assert.equal(rows.get('e'), lang === 'ko' ? '칸 상세 정보' : 'Extended description');
+      } else {
+        assert.equal(rows.get('e / E / Enter'), details);
+        for (const key of ['e', 'E']) {
+          assert.deepEqual(translateDomKey({ key }, snapshot, { keymap: 'bn' }).command, actions[0].pick);
+        }
+      }
+    }
+  }
+});
+
 test('help is separate from keybindings, preserves Korean input on updates and filters a single physical key', t => {
   const modal = documentFor(t)();
   const props = { snapshot: scenario, role: 'player', keybindings: true };
@@ -317,28 +412,35 @@ test('safe-mode notices and logs name the current keys in both languages', t => 
   }
 });
 
-// Adjacent actions fire on the first direction. Only examine and pickup
-// accept the player's tile. Free look still moves a cursor before confirming.
+// Adjacent actions fire on the first direction. Smash can target a corpse
+// underfoot. Free look still moves a cursor before confirming.
 test('adjacent action prompts never offer to jump or peek in place', t => {
   const el = documentFor(t);
   const banner = el();
   const modal = el();
   const sent = [];
   const handlers = { keymap: 'bn', onCommand: command => sent.push(command), onBack() {} };
-  for (const id of ['examine', 'pickup', 'peek', 'jump', 'look']) {
+  for (const id of ['examine', 'pickup', 'peek', 'jump', 'smash', 'look']) {
     const snapshot = { ...scenario, mode: 'panel', list: { id, title: id } };
-    const here = ['examine', 'pickup'].includes(id);
+    const here = ['examine', 'pickup', 'smash'].includes(id);
     renderListModal(el(), banner, snapshot, 'player', 'en', handlers);
     renderHelpModal(modal, true, 'en', 'bn', { snapshot, keybindings: true });
     const keys = new Map(bindings(modal));
     if (id === 'look') {
       assert.match(banner.textContent, /Enter confirm/);
-      assert(keys.has('Enter / 5'));
+      assert(keys.has('Enter / 5 / .'));
+      for (const key of ['0', 'f', 'T', 'V', 'N', 'z / Z', 'e']) assert(keys.has(key), key);
+      const actions = find(banner, 'look-actions').children;
+      for (const key of ['e', 'f', '0', 'V', 'T']) {
+        actions.find(button => button.textContent.startsWith('[' + key + ']')).handlers.click();
+        assert.deepEqual(sent.pop(), translateDomKey({ key }, snapshot, { keymap: 'bn' }).command);
+      }
       continue;
     }
     assert.match(banner.textContent, /immediately/);
     assert.doesNotMatch(banner.textContent, /Enter/);
-    assert.equal(keys.has('5 / .'), here);
+    assert.equal(keys.has('Enter / 5 / .'), here && id !== 'smash');
+    assert.equal(keys.has('5 / .'), id === 'smash');
     const button = find(banner, 'btn-accent');
     assert.equal(Boolean(button), here);
     if (here) {
@@ -346,5 +448,170 @@ test('adjacent action prompts never offer to jump or peek in place', t => {
       button.handlers.click();
       assert.deepEqual(sent.pop(), { cmd: 'key', key: '.' });
     }
+  }
+});
+
+/// NPC and vehicle menus can carry shortcuts on individual rows only.
+/// Show their exact case and send the same choice for touch and keyboard.
+test('examine rows show shortcuts even without a whole-menu action', t => {
+  const el = documentFor(t);
+  const modal = el();
+  const sent = [];
+  const handlers = { keymap: 'bn', onCommand: command => sent.push(command), onBack() {} };
+  const rows = ['s', 'S', 'w', 'i'].map((shortcut, index) => {
+    const id = 2 ** 52 + 1048576 + shortcut.charCodeAt(0);
+    const enabled = index < 3;
+    const command = { cmd: 'choose', panel: 'examine', row: id, action: enabled ? '.' : ' ' };
+    return { shortcut, id, enabled, cells: [['Swap', 'Steal', 'Examine wounds', 'Use item'][index]], command };
+  });
+  const snapshot = { ...scenario, map: false, mode: 'panel', list: { id: 'examine', title: 'Lee', rows } };
+  for (const role of ['player', 'watch']) {
+    renderListModal(modal, el(), snapshot, role, 'en', handlers);
+    const buttons = find(modal, 'list-scroll-wrap').children;
+    assert.deepEqual(buttons.map(b => find(b, 'list-cursor').textContent), ['s', 'S', 'w', 'i']);
+    for (const [i, button] of buttons.entries()) {
+      const { shortcut, enabled, command } = rows[i];
+      assert.equal(button.disabled, role === 'watch' || !enabled);
+      if (button.disabled) {
+        assert.equal(button.handlers.click, undefined);
+        continue;
+      }
+      button.handlers.click();
+      assert.deepEqual(sent.pop(), command);
+      assert.deepEqual(translateDomKey({ key: shortcut }, snapshot, { keymap: 'bn' }).command, command);
+    }
+  }
+});
+
+// Aiming, looking and watching all zoom locally. The overmap zooms its
+// own chart, and the extended description accepts only its tabs and exit.
+test('zoom and Enter hints follow the current view in Korean and English', t => {
+  const modal = documentFor(t)();
+  for (const [lang, zoom, mapZoom, here, detail, back] of [
+    ['ko', '확대 / 축소', '지도 확대 / 축소', '현재 칸', '칸 상세 정보', '둘러보기로 돌아가기'],
+    ['en', 'Zoom in / out', 'Zoom map in / out', 'Current tile', 'Extended description', 'Back to look around'],
+  ]) {
+    const show = (state, role = 'player') => {
+      renderHelpModal(modal, true, lang, 'bn', { snapshot: { ...scenario, ...state }, role, keybindings: true });
+      return new Map(bindings(modal));
+    };
+    const aim = { mode: 'aim', aim: { blocked: true }, actions: [
+      { key: 'a', label: 'aim', pick: { cmd: 'key', key: 'z' } },
+      { key: 'o', label: 'ammo', pick: { cmd: 'key', key: 'o' } },
+    ] };
+    assert.equal(show(aim).get('z / Z'), zoom);
+    assert(!show(aim).has('a'));
+    assert.equal(show(aim).get('o'), 'ammo');
+    assert.equal(show({}, 'watch').get('z / Z'), zoom);
+    assert(!show({ map: false }, 'watch').has('z / Z'));
+    assert.equal(show({ map: false, mode: 'overmap' }).get('z / Z'), mapZoom);
+    const look = { mode: 'panel', list: { id: 'look' } };
+    assert.equal(show(look).get('z / Z'), zoom);
+    assert.equal(show(look).get('e'), detail);
+    assert(!show(look, 'watch').has('Home'));
+    const tabs = [...'cft'].map(shortcut => ({ shortcut, cells: [shortcut] }));
+    const extended = show({ ...look, map: false, list: { id: 'look', rows: tabs } });
+    assert.equal(extended.get('Enter / Esc'), back);
+    for (const key of ['z / Z', 'e', 'T', 'V']) assert(!extended.has(key));
+    for (const id of ['examine', 'pickup', 'jump', 'peek', 'smash']) {
+      const state = { ...scenario, mode: 'panel', list: { id } };
+      const keys = show(state);
+      assert.equal(keys.get('Enter / 5 / .'), ['examine', 'pickup'].includes(id) ? here : undefined);
+      assert.equal(keys.get('5 / .'), id === 'smash' ? here : undefined);
+      for (const key of ['e', 'g', 'z / Z']) assert(!keys.has(key));
+    }
+  }
+});
+
+// The picker owns letters that normally perform gameplay actions. The
+// source and extended-shortcut prompts replace all stack commands.
+test('pickup help follows marking, source selection and two-letter input', t => {
+  const modal = documentFor(t)();
+  for (const [lang, pick, wield, wear, cargo, ground, filter, scroll] of [
+    ['ko', '선택한 물품 줍기', '손에 들기', '착용', '짐칸', '바닥', '검색', '상세 정보 스크롤'],
+    ['en', 'Pick up marked items', 'Wield', 'Wear', 'Cargo', 'Ground', 'Filter', 'Scroll item details'],
+  ]) {
+    const show = pickup => {
+      const rows = ['e', 'g', 'z', 'Z', '`aa'].map(hotkey => ({ name: 'Item ' + hotkey, selection: { hotkey } }));
+      const snapshot = { ...scenario, mode: 'nearby', map: false, inventory: { pickup, rows },
+        navigation: [{ key: '.', label: 'legacy' }] };
+      renderHelpModal(modal, true, lang, 'bn', { snapshot, keybindings: true });
+      return new Map(bindings(modal));
+    };
+    const keys = show({});
+    assert.equal(keys.get('Enter / .'), pick);
+    assert.equal(keys.get('w'), wield);
+    assert.equal(keys.get('W'), wear);
+    assert.equal(keys.get('f F /'), filter);
+    assert.equal(keys.get('PgUp / PgDn'), scroll);
+    for (const key of ['e', 'g', 'z', 'Z', '`aa']) assert(keys.get(key).endsWith('Item ' + key));
+    for (const key of [',', '← / h', '→ / l', 'Shift+Tab / Tab', 'Backspace', '0–9']) assert(keys.has(key));
+    const search = find(modal, 'help-filter');
+    search.value = '2';
+    search.handlers.input();
+    assert.deepEqual(bindings(modal).map(([key]) => key), ['0–9']);
+    for (const chooseCargo of [true, false]) {
+      const source = show({ cargo: chooseCargo });
+      assert.equal(source.get('1 / a'), cargo);
+      assert.equal(source.get('2 / b'), ground);
+      assert(!source.has('w') && !source.has('0–9') && !source.has('z'));
+    }
+    for (const prefix of ['', 'a']) {
+      const extended = show({ prefix });
+      assert(extended.has('Esc / Enter / .'));
+      assert(extended.has('Backspace'));
+      assert(!extended.has('Enter / .') && !extended.has('W') && !extended.has(','));
+    }
+  }
+});
+
+// The same wait shortcut can mean different things on consecutive pages.
+// Only the live panel's enabled choices can be offered for immediate use.
+test('the wait key table changes with the current question and keeps Enter', t => {
+  const modal = documentFor(t)();
+  for (const [lang, select, clock, stamina, weather] of [
+    ['ko', '선택', '잠시 기다리기', '지구력 회복', '날씨 변화'],
+    ['en', 'Select', 'Wait a while', 'Recover stamina', 'Weather change'],
+  ]) {
+    const show = answers => {
+      const rows = answers.map(([key, label, enabled = true], id) => ({ id, cells: [key, label], enabled }));
+      const snapshot = { ...scenario, map: false, mode: 'panel', scrollable: true, list: { id: 'wait', rows } };
+      renderHelpModal(modal, true, lang, 'bn', { snapshot, keybindings: true });
+      return new Map(bindings(modal));
+    };
+    const choose = show([['w', clock], ['W', weather, false]]);
+    assert.equal(choose.get('w'), clock);
+    assert(!choose.has('W'));
+    const times = show([['w', stamina], ['W', weather]]);
+    assert.equal(times.get('w'), stamina);
+    assert.equal(times.get('W'), weather);
+    assert.equal(times.get('Enter'), select);
+    for (const key of ['|', '#', '9', 'z / Z']) assert(!times.has(key));
+  }
+});
+
+/// Render description tabs in BN order regardless of the initial subject,
+/// then verify that only a player may send the server-supplied selections.
+test('LOOK extended descriptions switch subjects and remain read-only for spectators', t => {
+  const el = documentFor(t);
+  const modal = el();
+  const sent = [];
+  const handlers = { keymap: 'bn', onCommand: command => sent.push(command), onBack() {} };
+  const rows = ['t', 'c', 'f'].map((shortcut, index) => ({
+    shortcut, cells: [shortcut, 'title'], detail: 'text ' + shortcut, selected: index === 0,
+    command: { cmd: 'choose', panel: 'look', row: index + 1, action: ' ' },
+  }));
+  const snapshot = { ...scenario, map: false, mode: 'panel', list: { id: 'look', rows } };
+  renderListModal(modal, el(), snapshot, 'player', 'en', handlers);
+  const [creature, furniture, terrain] = find(modal, 'modal-title-wrap').children;
+  assert(terrain.disabled);
+  assert.equal(find(modal, 'list-detail').textContent, 'text t');
+  creature.handlers.click();
+  furniture.handlers.click();
+  assert.deepEqual(sent, [rows[1].command, rows[2].command]);
+  renderListModal(modal, el(), snapshot, 'watch', 'en', handlers);
+  for (const button of find(modal, 'modal-title-wrap').children.slice(0, 3)) {
+    assert(button.disabled);
+    assert.equal(button.handlers.click, undefined);
   }
 });

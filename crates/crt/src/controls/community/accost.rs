@@ -155,7 +155,7 @@ impl Session<'_> {
     }
 }
 
-fn disarm_message(result: Disarm, name: &str) -> Message {
+pub(super) fn disarm_message(result: Disarm, name: &str) -> Message {
     let (tone, ko, en) = match result {
         Disarm::Missed => (
             Tone::Warn,
@@ -181,7 +181,7 @@ fn disarm_message(result: Disarm, name: &str) -> Message {
     Message::new(tone, &ko, &en)
 }
 
-fn steal_message(result: Steal, name: &str) -> Message {
+pub(super) fn steal_message(result: Steal, name: &str) -> Message {
     let (tone, ko, en) = match result {
         Steal::Taken => (
             Tone::Good,

@@ -98,7 +98,7 @@ pub use nesting::{NestDenial, NestReport, NestedItem};
 pub use radio::{RadioReport, RcCarReport};
 pub use temperature::{FoodStorage, FoodTemperature};
 pub use toolmods::{ToolModDenial, ToolModJob, ToolModOffer, ToolModReport};
-pub use transfer::{TransferPlace, TransferReport, TransferStays, TransferWhat};
+pub use transfer::{NearbyPlace, TransferPlace, TransferReport, TransferStays, TransferWhat};
 pub(in crate::world) use uses::SurfaceMarks;
 pub use uses::CAMERA_WIPE_SLOT;
 pub use uses::{BloodDraw, Inscription, ItemUse, TileMark, TowelOutcome, UseDenial, UseReport};

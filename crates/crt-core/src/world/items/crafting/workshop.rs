@@ -459,6 +459,29 @@ impl World<'_> {
         Ok(m.chance)
     }
 
+    /// The actual carried tool that the workshop would use on this item.
+    /// A fixture, an implant or a plan drawing from multiple kits cannot
+    /// represent the single tool selected in BN's item action menu.
+    pub fn carried_repair_tool(&self, recipes: &RecipeCatalog, id: u64) -> Option<u64> {
+        let workshop = self.items.workshop.as_ref()?;
+        if self.oxygen().is_some()
+            || self.is_riding()
+            || self.fine_vision() > 4.
+            || self.holds_animal(id)
+            || (self.gun_upkeep() && self.firearm(id))
+        {
+            return None;
+        }
+        let plan = self.repair_plan(recipes, id, &workshop.known).ok()?;
+        let kind = plan.tool()?;
+        let mut tools = plan.use_items.reusable.iter().filter_map(|&tool| {
+            let it = self.instance(tool)?;
+            (self.item_id(it.kind) == kind).then_some(it)
+        });
+        let tool = tools.next()?;
+        (tool.position.is_none() && tools.next().is_none()).then_some(tool.id)
+    }
+
     pub(in crate::world::items) fn repair_difficulty(
         &self,
         recipes: &RecipeCatalog,

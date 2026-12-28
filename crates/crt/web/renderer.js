@@ -10,8 +10,8 @@
  *   -> hover/focus reticle.
  */
 
-import { variant, vehicleRotation } from './atlas.js?v=cg3';
-import { BN_COLORS, packTileKey, ZOOMS } from './protocol.js?v=cg3';
+import { variant, vehicleRotation } from './atlas.js?v=cg4';
+import { BN_COLORS, packTileKey, zoomPixels, zoomScale } from './protocol.js?v=cg4';
 
 export const MAX_VISIBLE_SPAN = 256;
 export const MAX_MEMORY_ZONES = 24;
@@ -22,6 +22,11 @@ export const MAX_ZONE_MEMORY_CELLS = 32768;
 function windowOrigin(scene) {
   const pair = scene?.window?.origin;
   return Array.isArray(pair) && pair.length === 2 && pair.every(Number.isSafeInteger) ? pair : null;
+}
+
+// LOOK moves the view between floors without moving the survivor.
+function playerFloor(scene) {
+  return Number.isInteger(scene.floor) ? scene.floor - (scene.window?.look_dz ?? 0) : 0;
 }
 
 const PALETTE = Object.freeze({
@@ -400,6 +405,7 @@ export class Viewport {
    *   projection: 'square' | 'isometric',
    *   focus: { x: number, y: number },
    *   width: number,
+   *   spriteHeight?: number,
    *   rect: { x: number, y: number, w: number, h: number },
    *   pan?: [number, number],
    *   motion?: [number, number],
@@ -411,7 +417,8 @@ export class Viewport {
     this.width =
       typeof opts.width === 'number' && Number.isFinite(opts.width) && opts.width > 0
         ? Math.min(256, Math.trunc(opts.width))
-        : 48;
+        : 32;
+    this.spriteHeight = opts.spriteHeight;
     this.rect = opts.rect;
     this.motion = opts.motion ?? [0, 0];
     const cx = opts.rect.x + Math.trunc(opts.rect.w / 2);
@@ -430,12 +437,14 @@ export class Viewport {
   square(pos) {
     const [ox, oy] = projectionOffset(this.projection, this.width, pos.x, pos.y);
     const h = this.projection === 'isometric' ? Math.trunc(this.width / 2) : this.width;
-    return {
+    const rect = {
       x: this.originX + ox - Math.trunc(this.width / 2),
       y: this.originY + oy - Math.trunc(h / 2),
       w: this.width,
       h,
     };
+    if (this.spriteHeight) rect.spriteHeight = this.spriteHeight;
+    return rect;
   }
 
   /**
@@ -663,7 +672,7 @@ export function buildRenderLayers(scene, visiblePositions, view, motion, inBound
   const playerDst = view.square(scene.player.at);
   playerDst.x -= motion[0];
   playerDst.y -= motion[1];
-  layers.push({
+  if (!scene.window?.look_dz) layers.push({
     sortY: playerDst.y + playerDst.h,
     sortX: playerDst.x,
     order: seq++,
@@ -726,12 +735,15 @@ export class MapRenderer {
     // Camera state owned by the front end.
     this.zone = '';
     this.floor = 0;
+    this.renderedFloor = 0;
     /** @type {number[] | null} */
     this.worldOrigin = null;
     /** @type {{ x: number, y: number } | null} */
     this.anchor = null;
     /** @type {[number, number]} */
     this.pan = [0, 0];
+    this.beforeLook = null;
+    this.aimView = null;
     /** @type {{ start: number, dx: number, dy: number } | null} */
     this.motion = null;
     /** @type {{ x: number, y: number } | null} */
@@ -762,9 +774,13 @@ export class MapRenderer {
     this.memorySprites.clear();
     this.lastAction = null;
     this.lastRememberedScene = null;
+    this.viewport = null;
     this.worldOrigin = null;
     this.lastFocus = null;
     this.anchor = null;
+    this.beforeLook = null;
+    this.aimView = null;
+    this.pan = [0, 0];
     this.motion = null;
     this.hovered = null;
   }
@@ -881,18 +897,79 @@ export class MapRenderer {
   /**
    * @param {import('./atlas.js').TileAtlas} nextAtlas
    * @param {number} zoomIndex
+   * @param {number} [steps]
    */
-  setAtlas(nextAtlas, zoomIndex) {
-    const zoom = ZOOMS[zoomIndex] ?? ZOOMS[4];
-    if (this.atlas && this.atlas.projection !== nextAtlas.projection) {
-      this.pan = reprojectPan(this.atlas.projection, this.pan, zoom, nextAtlas.projection, zoom);
-    }
+  setAtlas(nextAtlas, zoomIndex, steps = 1) {
+    this.pan = reprojectPan(this.atlas?.projection ?? 'square', this.pan,
+      zoomPixels(this.atlas, zoomIndex, steps), nextAtlas.projection, zoomPixels(nextAtlas, zoomIndex, steps));
     this.atlas = nextAtlas;
   }
 
   centerCamera() {
     this.pan = [0, 0];
     this.anchor = this.lastFocus ? { ...this.lastFocus } : null;
+    if (this.aimView && this.anchor && this.aimView.mode !== 'snap') {
+      this.aimView.center = this.anchor;
+    }
+  }
+
+  // BN restores the original view offset on leaving LOOK or TARGET, at the newly
+  // selected scale. Preserve the fixed anchor and the follow camera's
+  // previous focus so the first frame back won't reset a restored pan.
+  setLooking(active, width) {
+    const projection = this.atlas?.projection ?? 'square';
+    if (active) {
+      this.beforeLook ??= {
+        anchor: this.anchor, focus: this.lastFocus, pan: this.pan,
+        zone: this.zone, floor: this.floor, projection, width,
+      };
+    } else if (this.beforeLook) {
+      const saved = this.beforeLook;
+      this.beforeLook = null;
+      if (saved.zone !== this.zone || saved.floor !== this.floor) return;
+      this.anchor = saved.anchor;
+      this.lastFocus = saved.focus;
+      this.pan = reprojectPan(saved.projection, saved.pan, saved.width, projection, width);
+      this.motion = null;
+    }
+  }
+
+  // By default the reticle moves over a stationary map. Only * follows
+  // a target. Switching back keeps the square at the center of the view.
+  setAiming(scene, fixedCamera) {
+    if (!scene?.player?.at) {
+      this.aimView = null;
+      return;
+    }
+    this.aimView ??= { mode: 'cursor', center: fixedCamera && this.anchor || scene.player.at };
+    if (this.aimView.mode === 'snap' && scene.focus) {
+      const { center } = this.aimView;
+      if (center.x !== scene.focus.x || center.y !== scene.focus.y) this.pan = [0, 0];
+      this.aimView.center = scene.focus;
+    }
+  }
+
+  moveAimView(action, scene) {
+    const view = this.aimView;
+    if (!view || !scene?.player?.at) return;
+    if (action === 'aim_snap') {
+      view.mode = view.mode === 'snap' ? 'cursor' : 'snap';
+      if (view.mode === 'snap') {
+        view.center = scene.focus ?? scene.player.at;
+        this.pan = [0, 0];
+      }
+    } else if (action === 'aim_shift') {
+      view.mode = view.mode === 'shift' ? 'cursor' : 'shift';
+    } else if (view.mode === 'shift' && action === 'aim_center') {
+      view.center = scene.player.at;
+      this.pan = [0, 0];
+    } else if (view.mode === 'shift' && /^aim_pan_[1-46-9]$/.test(action)) {
+      const step = Number(action.at(-1)) - 1;
+      view.center = {
+        x: Math.max(0, Math.min(scene.width - 1, view.center.x + step % 3 - 1)),
+        y: Math.max(0, Math.min(scene.height - 1, view.center.y + 1 - Math.floor(step / 3))),
+      };
+    }
   }
 
   /**
@@ -905,11 +982,13 @@ export class MapRenderer {
     if (!scene) {
       return;
     }
-    const target = scene.focus ?? scene.player?.at;
+    const target = this.aimView ? scene.player?.at : scene.focus ?? scene.player?.at;
     if (!target || typeof target.x !== 'number' || typeof target.y !== 'number') {
       return;
     }
-    const nextFloor = Number.isInteger(scene.floor) ? scene.floor : 0;
+    // A LOOK floor is still the same camera. Only using real stairs
+    // changes the player's floor or invalidates the saved view offset.
+    const nextFloor = playerFloor(scene);
     const from = this.worldOrigin;
     const to = windowOrigin(scene);
     this.worldOrigin = to;
@@ -1035,7 +1114,9 @@ export class MapRenderer {
     // pointerup. Preserve the world square the player actually clicked.
     if (scene && this.worldOrigin) {
       const origin = windowOrigin(scene);
-      if (!origin || (scene.floor ?? 0) !== this.floor) return null;
+      // A LOOK change can leave the camera on the same physical floor,
+      // while stairs can put the survivor on the previously previewed floor.
+      if (!origin || (scene.floor ?? 0) !== this.renderedFloor || playerFloor(scene) !== this.floor) return null;
       const x = picked.x + this.worldOrigin[0] - origin[0];
       const y = picked.y + this.worldOrigin[1] - origin[1];
       return x >= 0 && x < scene.width && y >= 0 && y < scene.height ? { x, y } : null;
@@ -1116,7 +1197,7 @@ export class MapRenderer {
     }
     const ctx = this.ctx;
     ctx.fillStyle = color;
-    const len = Math.max(4, Math.floor(r.w / 4));
+    const len = Math.min(Math.ceil(r.w / 2), Math.max(4, Math.floor(r.w / 4)));
     // Top-left
     ctx.fillRect(r.x, r.y, len, t);
     ctx.fillRect(r.x, r.y, t, len);
@@ -1142,7 +1223,7 @@ export class MapRenderer {
       return;
     }
     const ctx = this.ctx;
-    const px = Math.max(10, Math.round(Math.min(r.w, Math.max(r.h, r.w * 0.65)) * scale));
+    const px = Math.min(r.w, Math.max(10, Math.round(Math.min(r.w, Math.max(r.h, r.w * 0.65)) * scale)));
     ctx.fillStyle = color;
     ctx.font = `700 ${px}px "JetBrains Mono", "Noto Sans Mono CJK KR", "Unifont", monospace`;
     ctx.textAlign = 'center';
@@ -1541,7 +1622,7 @@ export class MapRenderer {
    * @param {Viewport} view
    * @param {Array<any>} marks
    */
-  drawMarks(view, marks) {
+  drawMarks(view, marks, targeting = false) {
     const ctx = this.ctx;
     const panel = view.rect;
     for (const mark of marks) {
@@ -1581,6 +1662,7 @@ export class MapRenderer {
         this.drawBrackets(r, color);
       } else if (shape === 'fill') {
         this.fillGround(r, hexRgba(color, 0.27));
+        if (targeting && mark.tone === 'good') this.strokeOutline(r, color, r.w < 24 ? 1 : 2);
       }
       if (glyph) {
         this.drawCenteredText(r, glyph, color, 0.62);
@@ -1727,7 +1809,7 @@ export class MapRenderer {
   /**
    * Renders one complete frame. Returns true if camera easing needs another frame.
    * @param {any} snapshot
-   * @param {{ zoomIndex: number, fixedCamera: boolean, nowMs?: number }} opts
+   * @param {{ zoomIndex: number, zoomSteps?: number, fixedCamera: boolean, lookPointer?: {x: number, y: number} | null, nowMs?: number }} opts
    * @returns {boolean}
    */
   render(snapshot, opts) {
@@ -1754,24 +1836,33 @@ export class MapRenderer {
     }
 
     const projection = this.atlas?.projection ?? 'square';
-    const zoom = ZOOMS[opts.zoomIndex] ?? ZOOMS[4];
+    const zoom = zoomPixels(this.atlas, opts.zoomIndex, opts.zoomSteps);
     this.trackCamera(scene, opts.fixedCamera, nowMs);
     const { offset: motion, active: animating } = this.motionOffset(projection, zoom, nowMs);
-    const focus = opts.fixedCamera
+    // V overlays a read-only marker. Keep the player's camera, including
+    // any fixed anchor and drag offset, intact when the list closes.
+    const point = snapshot.list?.id === 'listitems' && snapshot.list.nearby?.at;
+    const nearby = point && Number.isInteger(point.x) && Number.isInteger(point.y) &&
+        point.x >= 0 && point.y >= 0 && point.x < scene.width && point.y < scene.height ? point : null;
+    const focus = nearby ?? this.aimView?.center ?? (opts.fixedCamera
       ? (this.anchor ?? scene.player.at)
-      : (scene.focus ?? scene.player.at);
+      : (scene.focus ?? scene.player.at));
 
     const rect = { x: 0, y: 0, w: this.logicalWidth, h: this.logicalHeight };
     const view = new Viewport({
       projection,
       focus,
       width: zoom,
+      spriteHeight: projection === 'isometric'
+        ? Math.trunc(this.atlas.baseHeight * this.atlas.pixelScale * zoomScale(opts.zoomIndex, opts.zoomSteps))
+        : undefined,
       rect,
-      pan: this.pan,
-      motion,
+      pan: nearby ? [0, 0] : this.pan,
+      motion: nearby ? [0, 0] : motion,
       fixed: opts.fixedCamera,
     });
     this.viewport = view;
+    this.renderedFloor = scene.floor ?? 0;
     this.mapSize = { width: scene.width, height: scene.height };
 
     let cellMap;
@@ -1820,7 +1911,8 @@ export class MapRenderer {
     // Index visible nearby metadata (HP fraction & attitude) by tile coordinate.
     /** @type {Map<number, any> | null} */
     let nearbyMap = null;
-    if (Array.isArray(snapshot.nearby) && snapshot.nearby.length > 0) {
+    const otherFloor = Boolean(scene.window?.look_dz);
+    if (!otherFloor && Array.isArray(snapshot.nearby) && snapshot.nearby.length > 0) {
       nearbyMap = new Map();
       for (const entry of snapshot.nearby) {
         if (!entry || entry.kind !== 'monster' || !Number.isFinite(entry.dx) || !Number.isFinite(entry.dy)) {
@@ -1881,19 +1973,17 @@ export class MapRenderer {
       }
     }
 
-    const hasDistinctFocus = Boolean(
-      scene.focus &&
-        typeof scene.focus.x === 'number' &&
-        typeof scene.focus.y === 'number' &&
-        (scene.focus.x !== scene.player.at.x || scene.focus.y !== scene.player.at.y),
-    );
-    this.drawBrackets(playerDst, hasDistinctFocus ? PALETTE.muted : PALETTE.amber);
+    // BN's mouse cursor moves independently of the center of the view.
+    const cursor = nearby ?? opts.lookPointer ?? scene.focus;
+    const hasDistinctFocus = Boolean(cursor &&
+      (otherFloor || cursor.x !== scene.player.at.x || cursor.y !== scene.player.at.y));
+    if (!otherFloor) this.drawBrackets(playerDst, hasDistinctFocus ? PALETTE.muted : PALETTE.amber);
 
-    // Draw Bresenham aim sightline from player to target focus when aiming.
-    if (hasDistinctFocus && (snapshot.mode === 'aim' || snapshot.aim)) {
+    // Draw a trail to the selected nearby object or the aimed square.
+    if (hasDistinctFocus && (nearby || snapshot.mode === 'aim' || snapshot.aim)) {
       const blocked = snapshot.aim?.blocked === true;
-      const lineColor = blocked ? PALETTE.red : PALETTE.amber;
-      const line = bresenhamLine(scene.player.at, scene.focus);
+      const lineColor = nearby ? PALETTE.aqua : blocked ? PALETTE.red : PALETTE.amber;
+      const line = bresenhamLine(scene.player.at, cursor);
       const dotSize = zoom <= 24 ? 3 : 4;
       const halfDot = Math.floor(dotSize / 2);
       ctx.fillStyle = lineColor;
@@ -1911,8 +2001,13 @@ export class MapRenderer {
     }
 
     // Status.route preview hides the first `guided` suggested-route marks.
-    const route = snapshot.status?.route;
+    const route = otherFloor ? null : snapshot.status?.route;
     let marks = Array.isArray(scene.marks) ? scene.marks : [];
+    const last = marks.at(-1);
+    if (opts.lookPointer && cursor !== scene.focus && last?.shape === 'frame' &&
+        last.at.x === scene.focus?.x && last.at.y === scene.focus?.y) {
+      marks = [...marks.slice(0, -1), { ...last, at: cursor }];
+    }
     if (route && Array.isArray(route.steps)) {
       const guided = typeof scene.guided === 'number' ? scene.guided : 0;
       marks = marks.slice(guided);
@@ -1939,10 +2034,12 @@ export class MapRenderer {
       }
     }
 
-    this.drawMarks(view, marks);
+    const targeting = ['open', 'close'].includes(snapshot.mode) ||
+      (snapshot.map && ['examine', 'pickup', 'jump'].includes(snapshot.list?.id));
+    this.drawMarks(view, marks, targeting);
 
     if (hasDistinctFocus) {
-      const focusRect = view.square(scene.focus);
+      const focusRect = view.square(cursor);
       const reticleColor = snapshot.aim?.blocked
         ? PALETTE.red
         : snapshot.mode === 'aim'
@@ -1953,6 +2050,7 @@ export class MapRenderer {
 
     if (
       this.hovered &&
+      !opts.lookPointer &&
       snapshot.map &&
       !snapshot.question &&
       !snapshot.lesson &&

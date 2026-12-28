@@ -521,11 +521,9 @@ impl<'a> World<'a> {
         pass: &SightPass,
         maps: &MapLibrary,
     ) -> Vec<EdgeSquare<'a>> {
-        let (Some(senses), Some(floor), Some(_)) =
-            (&self.senses, &self.map.native, self.scenario_origin())
-        else {
+        if self.senses.is_none() || self.map.native.is_none() || self.scenario_origin().is_none() {
             return Vec::new();
-        };
+        }
         let mut edges = self.visible_scenario_edges_at(pass, maps);
         let (width, height) = (self.map.width(), self.map.height());
         let mut present = BitGrid256::new(width + 2 * VIEW, height + 2 * VIEW);
@@ -552,20 +550,32 @@ impl<'a> World<'a> {
                 edges.push(EdgeSquare::Memory { at, glyph });
             }
         };
+        self.remembered_plane(self.elevation(), &mut remember);
+        edges
+    }
+
+    /// Only an already observed glyph can appear on a different floor of a
+    /// scenario. Clip the parked traces and unvisited margins in absolute map
+    /// coordinates, just as on the active floor. This never generates a map.
+    pub fn remembered_plane(&self, z: i8, mut remember: impl FnMut([i16; 2], char)) {
+        let (Some(senses), Some(floor), Some(_)) =
+            (&self.senses, &self.map.native, self.scenario_origin())
+        else {
+            return;
+        };
+        let [x, y, _] = floor.origin;
+        let origin = [x, y, i32::from(z)];
+        let size = [self.map.width(), self.map.height()];
         for (id, zone) in &self.zones.parked {
             if let (Some(trace), Some(neighbor)) = (senses.parked.get(id), &zone.map.native) {
-                trace.edge_memories(
-                    floor.origin,
-                    neighbor.origin,
-                    [width, height],
-                    &mut remember,
-                );
+                if size == [zone.map.width(), zone.map.height()] {
+                    trace.edge_memories(origin, neighbor.origin, size, &mut remember);
+                }
             }
         }
-        for (&origin, trace) in &senses.scouted {
-            trace.edge_memories(floor.origin, origin, [width, height], &mut remember);
+        for (&at, trace) in &senses.scouted {
+            trace.edge_memories(origin, at, size, &mut remember);
         }
-        edges
     }
 
     /// Current observations only, for both the displayed view and memory updates.
@@ -574,13 +584,45 @@ impl<'a> World<'a> {
         pass: &SightPass,
         maps: &MapLibrary,
     ) -> Vec<EdgeSquare<'a>> {
+        self.edge_window(pass, Some(maps))
+            .map_or_else(Vec::new, |window| {
+                window.edges([self.map.width() as i16, self.map.height() as i16])
+            })
+    }
+
+    /// The same rays and light as the view, limited to populated maps.
+    /// A blast can reveal damage on this floor, but never generates a map
+    /// or records the terrain around its reserved return square.
+    pub(in crate::world) fn combat_edge_sight(&self, id: &str) -> Option<Arc<BitGrid256>> {
+        let window = self.edge_window(&self.sight_pass(), None)?;
+        let target = &self.zones.parked.get(id)?.map;
+        let [sx, sy, _] = self.map.native.as_ref()?.origin;
+        let [x, y, _] = target.native.as_ref()?.origin;
+        let offset = [
+            (x - sx) as i16 - window.origin[0],
+            (y - sy) as i16 - window.origin[1],
+        ];
+        let patch = Patch::new(offset, [target.width() as i16, target.height() as i16])?;
+        let mut shown = BitGrid256::new(target.width(), target.height());
+        for (at, p) in patch.positions() {
+            if window.squares[slot(at)]
+                .cell
+                .is_some_and(|cell| window.visible(at, cell))
+            {
+                shown.set(p.x, p.y, true);
+            }
+        }
+        Some(Arc::new(shown))
+    }
+
+    fn edge_window(&self, pass: &SightPass, maps: Option<&MapLibrary>) -> Option<Window<'a>> {
         let (Some(senses), Some(floor), Some(source), Some(_)) = (
             &self.senses,
             &self.map.native,
             &self.unsaved,
             self.scenario_origin(),
         ) else {
-            return Vec::new();
+            return None;
         };
         let dims @ [width, height] = [self.map.width() as i16, self.map.height() as i16];
         let reach = pass.max_range().min(VIEW);
@@ -589,7 +631,7 @@ impl<'a> World<'a> {
             && pass.player.x + reach < self.map.width()
             && pass.player.y + reach < self.map.height()
         {
-            return Vec::new();
+            return None;
         }
         let mut window = Window::new(self, pass);
         let [x, y] = window.origin;
@@ -623,7 +665,9 @@ impl<'a> World<'a> {
                     let lights = source.previews.parked_lights(origin, &area.map);
                     window.fill(self, pass, &patch, &area.map, &lights, Some(id));
                     neighbors.push((id, patch));
-                } else if let Some(preview) = self.scenario_preview(maps, origin) {
+                } else if let Some(preview) =
+                    maps.and_then(|maps| self.scenario_preview(maps, origin))
+                {
                     window.preview(pass, &patch, self.map.catalog(), &preview);
                 } else {
                     window.blocked(&patch);
@@ -631,12 +675,12 @@ impl<'a> World<'a> {
             }
         }
         window.cast_sources();
-        if !pass.sight.blinded && !pass.blindfold {
+        if maps.is_some() && !pass.sight.blinded && !pass.blindfold {
             for (id, patch) in neighbors {
                 window.parked_objects(self, &patch, id);
             }
         }
-        window.edges(dims)
+        Some(window)
     }
 }
 

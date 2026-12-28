@@ -1,0 +1,955 @@
+//! Resolve a chosen examine square. Menus are free and reconstructed from
+//! the live square. A choice goes through the same command as its usual UI.
+use anyhow::{bail, ensure, Context, Result};
+use crt_core::{work::Offer, Cell, Direction, FieldKind, Point, TransferPlace, World};
+
+use super::{
+    adjacent, liquid, work, Deed, Key, Language, ListPanel, Page, PanelRow, Session, EXAMINE, JUMP,
+};
+use crate::{
+    controls::{step_key, translocator, HomesteadInput},
+    view::{look, panels::Passage},
+};
+
+// Work orders have stable ids below this range. Keep these ids exact in JSON.
+const TAKE: u64 = 1 << 51;
+const LEAVE: u64 = TAKE + 1;
+const DISARM: u64 = TAKE + 2;
+const DOUSE: u64 = TAKE + 3;
+const GATE: u64 = TAKE + 5;
+const FENCE: u64 = TAKE + 6;
+const FILL: u64 = TAKE + 7;
+const SOW: u64 = TAKE + 8;
+const HARVEST: u64 = TAKE + 9;
+const CONTINUE: u64 = TAKE + 10;
+const REMOVE: u64 = TAKE + 11;
+const NO_PEEK: u64 = TAKE + 12;
+const NO_FLAME: u64 = TAKE + 13;
+const CONFIRM_SAFE: u64 = TAKE + 14;
+const CONFIRM_CLIMB: u64 = TAKE + 15;
+
+fn flag(cell: Cell<'_>, name: &str) -> bool {
+    cell.terrain.flags.contains(name) || cell.furniture.is_some_and(|f| f.flags.contains(name))
+}
+
+/// BN checks CLIMB_SIMPLE first, including on barricades with both flags.
+/// The movement command checks the survivor, the obstacle and the landing.
+fn climb_key(world: &World, at: Point) -> Option<char> {
+    if !world.mobility_enabled()
+        || world.boarded_vehicle().is_some()
+        || world.is_riding()
+        || at == world.player()
+        || world.vehicle_wall(world.player(), at)
+        || !matches!(world.examine_action(at), Some("chainfence" | "transform"))
+    {
+        return None;
+    }
+    let cell = world.map().at(at)?;
+    if flag(cell, "CLIMB_SIMPLE") {
+        Some('v')
+    } else if flag(cell, "CLIMBABLE") {
+        Some('g')
+    } else {
+        None
+    }
+}
+
+/// A bare fence asks immediately. Furniture and shared squares first let
+/// the survivor choose between climbing and the other actions on the tile.
+fn direct_climb(world: &World, at: Point) -> bool {
+    world.examine_action(at) == Some("chainfence")
+        && world.known_trap(at).is_none()
+        && world.build_site(at).is_none()
+        && !has_items(world, at)
+}
+
+pub(super) fn valid_climb(game: &Session, menu: &super::PanelMenu, at: Point) -> bool {
+    let world = &game.mission.world;
+    matches!(
+        menu.pages.as_slice(),
+        [
+            _,
+            Page {
+                key: FENCE,
+                row: FENCE
+            }
+        ]
+    ) && climb_key(world, at).is_some()
+        && !direct_climb(world, at)
+}
+
+fn climb_question(game: &Session, at: Point) -> bool {
+    let world = &game.mission.world;
+    valid_climb(game, &game.panel, at) || direct_climb(world, at) && climb_key(world, at).is_some()
+}
+
+pub(super) fn has_items(world: &World, at: Point) -> bool {
+    !world.is_riding()
+        && world.can_pick_up_at(at)
+        && !world.place_items(TransferPlace::Ground(at)).is_empty()
+}
+
+pub(super) fn offers(game: &Session, at: Point) -> Vec<Offer> {
+    if (work::PANEL.available)(game) {
+        game.mission.world.examine_offers(at)
+    } else {
+        Vec::new()
+    }
+}
+
+/// Keep the normal list for a tree with several uses or a visible trap
+/// with its own yes/no question. A hidden trap must not identify itself.
+fn forage_question<'a>(world: &World, at: Point, jobs: &'a [Offer]) -> Option<&'a Offer> {
+    let [offer] = jobs else {
+        return None;
+    };
+    (matches!(offer.job.id, "forage_search" | "forage_pick")
+        && offer.plan.is_ok()
+        && world.known_trap(at).is_none()
+        && world.build_site(at).is_none())
+    .then_some(offer)
+}
+
+/// Leave disarming and unfinished construction on the ordinary action list.
+fn lock_only(world: &World, at: Point) -> bool {
+    world.known_trap(at).is_none() && world.build_site(at).is_none()
+}
+
+/// The second page exists only after agreeing to hack a safe with two
+/// usable tools. Recheck both orders when restoring a saved prompt.
+pub(super) fn valid_hack_tools(game: &Session, menu: &super::PanelMenu, at: Point) -> bool {
+    let world = &game.mission.world;
+    matches!(
+        menu.pages.as_slice(),
+        [
+            _,
+            Page {
+                key: CONFIRM_SAFE,
+                row: CONFIRM_SAFE
+            }
+        ]
+    ) && world.examine_action(at) == Some("gunsafe_el")
+        && lock_only(world, at)
+        && offers(game, at)
+            .iter()
+            .filter(|o| o.job.id == "hack_lock" && o.plan.is_ok())
+            .count()
+            == 2
+}
+
+fn safe_menu(game: &Session, at: Point, jobs: &[Offer], language: Language) -> Option<ListPanel> {
+    let world = &game.mission.world;
+    let question = match (world.examine_action(at)?, jobs.first()?.job.id) {
+        ("safe", "crack_safe") => {
+            language.text("금고를 따시겠습니까?", "Attempt to crack the safe?")
+        }
+        ("gunsafe_el", "hack_lock") => {
+            language.text("이 금고를 해킹하시겠습니까?", "Attempt to hack this safe?")
+        }
+        _ => return None,
+    };
+    if !lock_only(world, at) {
+        return None;
+    }
+    let mut list = ListPanel::new(EXAMINE.id, question);
+    if game.panel.pages.len() > 1 {
+        list.title = language
+            .text("어떤 해킹 도구를 쓰시겠습니까?", "Use which hacking tool?")
+            .into();
+        for (key, offer) in ['a', 'b']
+            .into_iter()
+            .zip(jobs.iter().filter(|o| o.plan.is_ok()))
+        {
+            let label = offer.label.as_ref()?;
+            option(
+                &mut list,
+                offer.row(),
+                key,
+                language.text(&label.ko, &label.en),
+            );
+        }
+    } else {
+        if jobs[0].job.id == "crack_safe" {
+            passage(
+                &mut list,
+                language,
+                language
+                    .text(
+                        "청진기, 강화된 청력 또는 기계공학 기술 5 이상이 필요합니다.",
+                        "Uses a stethoscope, augmented hearing, or mechanics skill of 5 or higher.",
+                    )
+                    .into(),
+            );
+        }
+        option(&mut list, CONFIRM_SAFE, 'y', language.text("예", "Yes"));
+        option(&mut list, LEAVE, 'n', language.text("아니요", "No"));
+    }
+    list.action('.', language.text("선택", "Select"));
+    Some(list)
+}
+
+fn sign(world: &World, at: Point) -> Option<String> {
+    world
+        .written_sign(at)
+        .map(str::to_owned)
+        .or_else(|| Some(world.annotated_map()?.sign_at(at)?.read(None)))
+        .filter(|s| !s.trim().is_empty())
+}
+
+fn fire(world: &World, at: Point, language: Language) -> Option<String> {
+    let level = world.field_at(at, FieldKind::Fire);
+    if level == 0 || !flag(world.map().at(at)?, "FIRE_CONTAINER") {
+        return None;
+    }
+    let age = world.signed_field_age_at(at, FieldKind::Fire).unwrap_or(0);
+    Some(look::fire_text(
+        language,
+        level,
+        age,
+        world.skill("survival"),
+    ))
+}
+
+fn passage(list: &mut ListPanel, language: Language, text: String) {
+    list.passage = Some(Passage {
+        paragraphs: vec![text],
+        words: [
+            language.text("줄", "line").to_owned(),
+            language.text("쪽", "page").to_owned(),
+        ],
+        ..Passage::default()
+    });
+}
+
+pub(super) fn option(list: &mut ListPanel, row: u64, key: char, label: &str) {
+    list.rows.push(PanelRow {
+        shortcut: Some(key),
+        ..PanelRow::new(row, [label])
+    });
+    list.whole_action(key, label);
+}
+
+/// Buttons with a letter have the same effect as choosing their row with Enter.
+fn shortcut(job: &str) -> Option<char> {
+    match job {
+        "curtain_peek" => Some('p'),
+        "curtain_tear" | "transform_furniture" => Some('t'),
+        "start_fire" => Some('f'),
+        "finger_fire" => Some('b'),
+        "write_sign" => Some('y'),
+        _ => None,
+    }
+}
+
+fn extra(key: char) -> Option<u64> {
+    match key {
+        'g' => Some(TAKE),
+        'n' => Some(LEAVE),
+        'y' => Some(DISARM),
+        'e' => Some(DOUSE),
+        'u' => Some(GATE),
+        'c' => Some(FENCE),
+        'f' => Some(FILL),
+        'a' => Some(SOW),
+        'h' => Some(HARVEST),
+        'o' => Some(CONTINUE),
+        'd' => Some(REMOVE),
+        _ => None,
+    }
+}
+
+fn ready_for_site(game: &Session) -> bool {
+    game.mission.world.settlement_enabled()
+        && game.mission.recipes().is_some()
+        && game.mission.training().is_some()
+}
+
+pub(super) fn list(game: &Session, at: Point, language: Language) -> ListPanel {
+    let world = &game.mission.world;
+    let tr = |ko, en| language.text(ko, en);
+    let mut list = ListPanel::new(EXAMINE.id, tr("행동을 선택하세요", "Select an action"));
+    let Some(cell) = world.map().at(at) else {
+        return list;
+    };
+    if world.is_riding() || world.vehicle_wall(world.player(), at) {
+        return list;
+    }
+    let action = world.examine_action(at).unwrap_or_default();
+    let near = at != world.player() && ready_for_site(game);
+    if climb_question(game, at) {
+        list.title = tr("장애물을 넘으시겠습니까?", "Climb obstacle?").into();
+        option(&mut list, CONFIRM_CLIMB, 'y', tr("예", "Yes"));
+        option(&mut list, LEAVE, 'n', tr("아니요", "No"));
+        list.action('.', tr("선택", "Select"));
+        return list;
+    }
+    let mut jobs = offers(game, at);
+    if let Some(menu) = liquid::list(game, at, &jobs, language) {
+        return menu;
+    }
+    if let Some(menu) = safe_menu(game, at, &jobs, language) {
+        return menu;
+    }
+    let can_take = has_items(world, at);
+    if let Some(offer) = forage_question(world, at, &jobs) {
+        let def = cell.furniture.unwrap_or(cell.terrain);
+        let name = match language {
+            Language::Ko => Language::scenario_korean_tile_name(def),
+            _ => language.terrain_or_furniture_name(def),
+        };
+        list.title = if !world.can_see(at) {
+            tr("이곳에서 채집하시겠습니까?", "Forage here?").into()
+        } else if offer.job.id == "forage_search" {
+            language
+                .text(
+                    &format!("{name} 속을 뒤지시겠습니까?"),
+                    &format!("Forage through {name}?"),
+                )
+                .to_owned()
+        } else {
+            language
+                .text(
+                    &format!("{name} 채집을 시작하시겠습니까?"),
+                    &format!("Pick {name}?"),
+                )
+                .to_owned()
+        };
+        option(&mut list, offer.row(), 'y', tr("예", "Yes"));
+        option(&mut list, LEAVE, 'n', tr("아니요", "No"));
+        if can_take {
+            option(&mut list, TAKE, 'g', tr("물품 줍기", "Get items"));
+        }
+        list.action('.', tr("선택", "Select"));
+        return list;
+    }
+    // BN reports an empty seasonal harvest immediately. Other interactions,
+    // such as digging up a hickory root, are still available.
+    jobs.retain(|o| o.job.id != "forage_pick" || o.plan.is_ok());
+    let lit = world.field_at(at, FieldKind::Fire) > 0;
+    let mut take_first = false;
+    match action {
+        "curtains" if jobs.iter().any(|o| o.job.id == "curtain_tear") => {
+            list.title = tr("커튼을 어떻게 하시겠습니까?", "Do what with the curtains?").into();
+            if !jobs.iter().any(|o| o.job.id == "curtain_peek") {
+                let mut row = PanelRow::new(
+                    NO_PEEK,
+                    [tr(
+                        "닫힌 커튼 너머 엿보기",
+                        "Peek through the closed curtains.",
+                    )],
+                );
+                row.enabled = false;
+                list.rows.push(row);
+            }
+        }
+        "sign" => {
+            list.title = tr("표지판", "Sign").into();
+            let text = if world.illiterate() {
+                tr(
+                    "문맹이라 표지판의 글을 읽을 수 없습니다.",
+                    "You're illiterate, and can't read the message on the sign.",
+                )
+                .into()
+            } else {
+                sign(world, at).unwrap_or_else(|| {
+                    tr(
+                        "표지판에 읽을 만한 글이 없습니다.",
+                        "Nothing legible on the sign.",
+                    )
+                    .to_owned()
+                })
+            };
+            passage(&mut list, language, text);
+            jobs.retain(|o| o.plan.is_ok());
+        }
+        "fireplace" => {
+            option(&mut list, TAKE, 'g', tr("물품 줍기", "Get items"));
+            take_first = true;
+            if lit {
+                jobs.retain(|o| !matches!(o.job.id, "start_fire" | "finger_fire"));
+                if near && HomesteadInput::Douse.available(&game.mission) {
+                    option(&mut list, DOUSE, 'e', tr("불 끄기", "Extinguish fire"));
+                }
+                if let Some(text) = fire(world, at, language) {
+                    passage(&mut list, language, text);
+                }
+            } else if !jobs.iter().any(|o| o.job.id == "start_fire") {
+                let mut row = PanelRow::new(
+                    NO_FLAME,
+                    [tr(
+                        "불을 피울 도구가 필요합니다.",
+                        "Start a fire… you'll need a fire source.",
+                    )],
+                );
+                row.enabled = false;
+                list.rows.push(row);
+            }
+        }
+        "transform" if can_take => {
+            option(&mut list, TAKE, 'g', tr("물품 줍기", "Get items"));
+            take_first = true;
+        }
+        "controls_gate" if near => option(
+            &mut list,
+            GATE,
+            'u',
+            tr("문 조작 장치 사용", "Use the gate controls"),
+        ),
+        "chainfence" if climb_key(world, at).is_some() => jobs.clear(),
+        "chainfence" if near && cell.terrain.id == "t_chainfence" && cell.furniture.is_none() => {
+            jobs.clear();
+            option(
+                &mut list,
+                FENCE,
+                'c',
+                tr("장애물 오르기", "Climb obstacle?"),
+            );
+        }
+        "dirtmound" if near => option(&mut list, SOW, 'a', tr("씨앗 심기", "Plant seeds")),
+        "aggie_plant" if near && flag(cell, "GROWTH_HARVEST") => {
+            option(&mut list, HARVEST, 'h', tr("수확하기", "Harvest"));
+        }
+        _ => {}
+    }
+    if near
+        && world.source_liquid(at).is_some()
+        && !matches!(action, "fireplace" | "fluid_grid_fixture")
+    {
+        option(&mut list, FILL, 'f', tr("용기에 담기", "Fill a container"));
+    }
+
+    let mut hotkeys = Vec::new();
+    for offer in &jobs {
+        if let Some(key) = shortcut(offer.job.id).filter(|_| offer.plan.is_ok()) {
+            if !hotkeys.iter().any(|&(_, found)| found == key) {
+                hotkeys.push((offer.row(), key));
+            }
+        }
+    }
+    let mut work = language.work_rows(game, jobs, None);
+    for (id, key) in hotkeys {
+        if let Some(row) = work.rows.iter_mut().find(|r| r.id == id) {
+            let label = match key {
+                'p' => tr("닫힌 커튼 너머 엿보기", "Peek through the closed curtains."),
+                't' if action == "curtains" => tr("커튼 떼어내기", "Tear down the curtains."),
+                'y' if sign(world, at).is_some() => tr(
+                    "기존 글을 덮어쓰시겠습니까?",
+                    "Overwrite the existing message on the sign?",
+                ),
+                'y' => tr("표지판에 글을 쓰시겠습니까?", "Add a message to the sign?"),
+                _ => &row.cells[0],
+            }
+            .to_owned();
+            row.cells[0].clone_from(&label);
+            row.shortcut = Some(key);
+            list.whole_action(key, label);
+        }
+    }
+    list.rows.extend(work.rows);
+    list.marks = work.marks;
+    if climb_key(world, at).is_some() {
+        let def = cell.furniture.unwrap_or(cell.terrain);
+        let ko = Language::scenario_korean_tile_name(def);
+        let en = Language::En.terrain_or_furniture_name(def);
+        option(
+            &mut list,
+            FENCE,
+            'c',
+            language.text(&format!("{ko} 넘기"), &format!("Climb {en}")),
+        );
+    }
+    if action == "sign" {
+        option(&mut list, LEAVE, 'n', tr("닫기", "Close"));
+    }
+    if let Some(site) = world.build_site(at).filter(|_| near && world.can_see(at)) {
+        let progress = site.percent;
+        list.title = format!(
+            "{} ({progress}%)",
+            tr("미완성 건설", "Unfinished construction")
+        );
+        if site.left.is_some() {
+            option(
+                &mut list,
+                CONTINUE,
+                'o',
+                tr("건설 계속하기", "Continue construction"),
+            );
+        }
+        option(
+            &mut list,
+            REMOVE,
+            'd',
+            tr("건설 취소하기", "Cancel construction"),
+        );
+    } else if let Some(trap) = world
+        .known_trap(at)
+        .filter(|t| t.difficulty < 99 && world.can_disarm_trap(at) && ready_for_site(game))
+    {
+        let name = language.trap_name(trap);
+        let question = if trap.difficulty == 0 && trap.avoidance == 0 {
+            tr("회수하시겠습니까?", "Take down?")
+        } else {
+            tr("해체하시겠습니까?", "Disarm?")
+        };
+        list.title = format!(
+            "{} {question}",
+            language.text(
+                &format!("{name}이(가) 있습니다."),
+                &format!("There is a {name} there.")
+            )
+        );
+        option(&mut list, DISARM, 'y', tr("예", "Yes"));
+        option(&mut list, LEAVE, 'n', tr("아니요", "No"));
+    }
+    if !take_first && can_take && !list.rows.is_empty() && action != "curtains" {
+        option(&mut list, TAKE, 'g', tr("물품 줍기", "Get items"));
+    }
+    if !list.rows.is_empty() {
+        list.action('.', tr("선택", "Select"));
+    }
+    list
+}
+
+impl Session<'_> {
+    /// Use the movement menu's commit boundary so a slip is recorded once
+    /// and an obstructed landing leaves no partial movement command.
+    fn examine_climb(&mut self, at: Point) -> Result<()> {
+        let world = &self.mission.world;
+        let key = climb_key(world, at).context("no climbable obstacle")?;
+        let dir = Direction::ALL
+            .into_iter()
+            .find(|&d| world.player().neighbor(d) == Some(at))
+            .context("no adjacent obstacle")?;
+        self.begin_mobility()?;
+        self.mobility_key(step_key(dir))?;
+        if let Err(reason) = self.mobility_key(key) {
+            let (ko, en) = match reason.to_string().as_str() {
+                "blocked crossing"
+                | "blocked landing"
+                | "no landing"
+                | "no landing past the fence" => (
+                    "장애물 너머에 착지할 공간이 없습니다.",
+                    "There is no clear landing beyond the obstacle.",
+                ),
+                "climb straight across the fence" => (
+                    "철망 울타리는 정면에서만 넘을 수 있습니다.",
+                    "You must climb straight across the fence.",
+                ),
+                "too tired or injured to climb" => (
+                    "너무 지치거나 다쳐서 장애물을 넘을 수 없습니다.",
+                    "You are too tired or injured to climb.",
+                ),
+                _ => (
+                    "현재 상태로는 이 장애물을 넘을 수 없습니다.",
+                    "You cannot climb this obstacle in your current state.",
+                ),
+            };
+            self.decline_interaction(ko, en);
+        } else {
+            // A click can reach this choice without passing through Session::key.
+            self.settle()?;
+        }
+        Ok(())
+    }
+
+    /// The global save shortcut yields only to an enabled curtain peek.
+    pub(crate) fn examine_peek_available(&self) -> bool {
+        self.panel()
+            .filter(|menu| menu.id == EXAMINE.id && menu.edit.is_none())
+            .and_then(|menu| menu.examined_square())
+            .is_some_and(|at| {
+                offers(self, at)
+                    .iter()
+                    .any(|o| o.job.id == "curtain_peek" && o.plan.is_ok())
+            })
+    }
+
+    pub(super) fn examine_work(&mut self, at: Point, offer: &Offer) -> Result<()> {
+        let job = offer.job.id;
+        if job == "leap" {
+            self.open_panel(JUMP.id)?;
+            return self.jump_at(at, None);
+        }
+        self.begin(work::PANEL.id, offer.row(), Deed::Act('.'))?;
+        if self
+            .panel()
+            .is_some_and(|m| m.id == work::PANEL.id && m.edit.is_none() && m.pages.is_empty())
+        {
+            self.cancel();
+            if matches!(job, "open_safe" | "forage_pick" | "forage_search")
+                && has_items(&self.mission.world, at)
+            {
+                self.pickup_at(at)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Apply the same site command as the homestead menu, preserving the
+    /// selected direction and its normal history. Filling and sowing still
+    /// ask for the actual vessel or seed.
+    fn examine_site(&mut self, at: Point, input: HomesteadInput) -> Result<()> {
+        let world = &self.mission.world;
+        let here = world.player();
+        ensure!(input.available(&self.mission), "unavailable site action");
+        let dir = Direction::ALL
+            .into_iter()
+            .find(|d| here.neighbor(*d) == Some(at));
+        self.begin_homestead()?;
+        self.homestead.input = input;
+        if let Some(dir) = dir {
+            self.homestead.target = dir;
+        } else {
+            self.homestead.underfoot = true;
+        }
+        if !matches!(input, HomesteadInput::Fill | HomesteadInput::Sow) {
+            self.key('.')?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn examine_surface(&mut self, at: Point) -> Result<()> {
+        let world = &self.mission.world;
+        let cell = world.map().at(at).context("outside the map")?;
+        let action = world.examine_action(at).unwrap_or_default();
+        if world.is_riding()
+            && (cell.furniture.is_some() || !action.is_empty() || world.known_trap(at).is_some())
+        {
+            self.decline_interaction(
+                "탄 채로는 할 수 없습니다.",
+                "You cannot do that while mounted.",
+            );
+            return Ok(());
+        }
+        if world.has_translocator_at(at) && (translocator::PANEL.available)(self) {
+            let row = translocator::beside(world)
+                .into_iter()
+                .find(|&(_, p)| p == at)
+                .context("no translocator here")?
+                .0;
+            self.open_panel(translocator::ID)?;
+            self.panel.row = Some(row);
+            return Ok(());
+        }
+        #[cfg(feature = "lua")]
+        if world.lua_examinable(at) && ready_for_site(self) {
+            return self.examine_site(at, HomesteadInput::Examine);
+        }
+        if world.can_forage_immediately(at) {
+            if let Some(offer) = offers(self, at)
+                .into_iter()
+                .find(|o| o.job.id == "forage_search" && o.plan.is_ok())
+            {
+                return self.examine_work(at, &offer);
+            }
+        }
+        if action == "transform"
+            && !has_items(world, at)
+            && !flag(cell, "CLIMBABLE")
+            && !flag(cell, "CLIMB_SIMPLE")
+        {
+            if let [offer] = offers(self, at).as_slice() {
+                if offer.job.id == "transform_furniture" && offer.plan.is_ok() {
+                    return self.examine_work(at, offer);
+                }
+            }
+        }
+        if matches!(
+            action,
+            "locked_object" | "door_peephole" | "curtains" | "safe" | "gunsafe_el"
+        ) && lock_only(world, at)
+        {
+            if let [offer] = offers(self, at).as_slice() {
+                match (offer.job.id, &offer.plan) {
+                    ("pry" | "pick_lock" | "pick_lock_bionic" | "try_dial", Ok(_)) => {
+                        return self.examine_work(at, offer);
+                    }
+                    ("crack_safe", Err(reason)) => {
+                        self.examine_message(&reason.ko, &reason.en);
+                        return Ok(());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if matches!(action, "toggle_lights" | "open_safe" | "door_peephole") {
+            if let Some(offer) = offers(self, at).into_iter().find(|o| {
+                o.plan.is_ok() && matches!(o.job.id, "light_switch" | "open_safe" | "door_peephole")
+            }) {
+                return self.examine_work(at, &offer);
+            }
+        }
+        let menu = list(self, at, Language::En);
+        if !menu.rows.is_empty() {
+            self.panel.cursor = None;
+            self.panel.pages.push(Page {
+                key: Key::Square(at).id(),
+                row: 0,
+            });
+            self.panel.row = menu.rows.iter().find(|r| r.enabled).map(|r| r.id);
+            return Ok(());
+        }
+        self.examine_feedback(at)?;
+        self.pickup_after_examine(at)
+    }
+
+    pub(super) fn pickup_after_examine(&mut self, at: Point) -> Result<()> {
+        if has_items(&self.mission.world, at) {
+            let notice = self.notice.take();
+            self.pickup_at(at)?;
+            if self.notice.is_none() {
+                self.notice = notice;
+            }
+        }
+        Ok(())
+    }
+
+    /// An ordinary surface gives the same message on either side of an
+    /// area boundary. At a boundary the caller supplies a visible cell.
+    pub(super) fn describe_inert_surface(&mut self, cell: Cell<'_>, empty: bool) {
+        if flag(cell, "SEALED") {
+            let def = cell.furniture.unwrap_or(cell.terrain);
+            let ko = Language::scenario_korean_tile_name(def);
+            let en = Language::En.terrain_or_furniture_name(def);
+            if flag(cell, "UNSTABLE") {
+                self.examine_message(
+                    &format!("{ko}은(는) 너무 불안정해서 아무것도 꺼낼 수 없습니다."),
+                    &format!("The {en} is too unstable to remove anything."),
+                );
+            } else {
+                self.examine_message(
+                    &format!("{ko}은(는) 단단히 밀봉되어 있습니다."),
+                    &format!("The {en} is firmly sealed."),
+                );
+            }
+        } else if empty && flag(cell, "CONTAINER") {
+            self.examine_message("비어 있습니다.", "It is empty.");
+        } else {
+            self.describe_cell(cell);
+        }
+    }
+
+    /// Free messages must not enter the recorded command history.
+    fn examine_feedback(&mut self, at: Point) -> Result<()> {
+        let world = &self.mission.world;
+        let cell = world.map().at(at).context("outside the map")?;
+        let def = cell.furniture.unwrap_or(cell.terrain);
+        let ko = Language::scenario_korean_tile_name(def);
+        let en = Language::En.terrain_or_furniture_name(def);
+        let action = world.examine_action(at);
+        if let Some(trap) = world.known_trap(at).filter(|t| t.difficulty >= 99) {
+            let name = Language::En.trap_name(trap);
+            let korean = Language::Ko.trap_name(trap);
+            self.examine_message(
+                &format!("{korean}은(는) 건드리기 너무 위험합니다. 그대로 두는 게 좋겠습니다."),
+                &format!("That {name} looks too dangerous to mess with.  Best leave it alone."),
+            );
+        } else if let Some(text) = fire(world, at, Language::En) {
+            let korean = fire(world, at, Language::Ko).unwrap_or_default();
+            self.examine_message(&korean, &text);
+        } else if action.is_none() {
+            let empty = world.known_trap(at).is_none()
+                && world.item_at(at).is_none()
+                && !world.corpses().any(|b| b.position == at);
+            self.describe_inert_surface(cell, empty);
+        } else if matches!(
+            action,
+            Some(
+                "toilet"
+                    | "fluid_grid_fixture"
+                    | "water_source"
+                    | "clean_water_source"
+                    | "liquid_source"
+            )
+        ) {
+            self.liquid_feedback(at, &offers(self, at));
+        } else if matches!(
+            action,
+            Some(
+                "harvested_plant"
+                    | "harvest_ter"
+                    | "harvest_ter_nectar"
+                    | "harvest_furn"
+                    | "harvest_furn_nectar"
+            )
+        ) {
+            // BN's manual examine follows the empty harvest with iexamine::none.
+            let visible = world.can_see(at);
+            self.examine_message(
+                "지금은 수확할 수 없습니다.",
+                "Nothing can be harvested from this currently.",
+            );
+            if visible {
+                self.describe_square(at);
+            }
+        } else if action == Some("door_peephole") && !flag(cell, "OPENCLOSE_INSIDE") {
+            self.examine_message(
+                "밖에서는 문구멍으로 볼 수 없습니다.",
+                "You cannot look through the peephole from the outside.",
+            );
+        } else if matches!(action, Some("locked_object" | "curtains" | "door_peephole")) {
+            let jobs = super::square_jobs(world, at);
+            let pickable = jobs.iter().any(|o| o.job.id == "pick_lock");
+            let weak = jobs.iter().any(|o| {
+                o.job.id == "pry"
+                    && o.order
+                        .tool
+                        .and_then(|id| world.instance(id))
+                        .is_some_and(|i| i.position.is_none())
+            });
+            if let Some(reason) = jobs
+                .iter()
+                .find(|o| o.job.id == "pick_lock_bionic")
+                .and_then(|o| o.plan.as_ref().err())
+            {
+                self.examine_message(&reason.ko, &reason.en);
+            }
+            match (pickable, weak) {
+                (true, true) => self.examine_message(
+                    &format!("{ko}은(는) 잠겨 있습니다. 자물쇠를 따거나 더 강한 도구로 비집어 열어야 합니다."),
+                    &format!("The {en} is locked.  If only you had something to pick its lock, or a stronger prying tool…"),
+                ),
+                (true, false) => self.examine_message(
+                    &format!("{ko}은(는) 잠겨 있습니다. 비집어 열거나 자물쇠를 딸 도구가 필요합니다."),
+                    &format!("The {en} is locked.  If only you had something to pry it or pick its lock…"),
+                ),
+                (false, true) => self.examine_message(
+                    &format!("{ko}은(는) 잠겨 있고, 가진 도구로는 비집어 열 수 없습니다."),
+                    &format!("The {en} is locked, and your tools aren't strong enough to pry it open…"),
+                ),
+                (false, false) => self.examine_message(
+                    &format!("{ko}은(는) 잠겨 있습니다. 비집어 열 도구가 필요합니다."),
+                    &format!("The {en} is locked.  If only you had something to pry it…"),
+                ),
+            }
+        } else if action == Some("check_power") {
+            let grid = world.grid_at(at).unwrap_or_default();
+            let (local, capacity) = (grid.stored_kj, grid.capacity_kj);
+            let other = grid.available_kj().saturating_sub(local);
+            self.examine_message(&format!("전력망에 {local}/{capacity} kJ가 저장되어 있고 {other} kJ에 연결되어 있습니다."),
+                &format!("This electric grid locally stores {local} out of {capacity} kJ, and has connections to {other} kJ of electric power."));
+        } else {
+            self.describe_square(at);
+        }
+        Ok(())
+    }
+
+    pub(in crate::controls) fn examine_choice(&mut self, row: u64, action: char) -> Result<()> {
+        if self.panel.examined_npc().is_some() {
+            return self.npc_choice(row, action);
+        }
+        if let Some((id, at)) = self.panel.examined_vehicle() {
+            return self.vehicle_examine_choice(id, at, row, action);
+        }
+        let at = self
+            .panel
+            .examined_square()
+            .context("choose a square first")?;
+        let world = &self.mission.world;
+        let here = world.player();
+        ensure!(
+            adjacent(here, at) && !world.vehicle_wall(here, at),
+            "that square is out of reach"
+        );
+        let jobs = offers(self, at);
+        if let Some(menu) = liquid::list(self, at, &jobs, Language::En) {
+            return self.liquid_choice(at, &jobs, &menu, row, action);
+        }
+        if let Some(menu) = safe_menu(self, at, &jobs, Language::En) {
+            let row = menu
+                .rows
+                .iter()
+                .find(|r| {
+                    if action == '.' {
+                        r.id == row
+                    } else {
+                        r.shortcut == Some(action)
+                    }
+                })
+                .context("no such safe action")?
+                .id;
+            if row == LEAVE {
+                self.cancel();
+                return Ok(());
+            }
+            let mut enabled = jobs.iter().filter(|o| o.plan.is_ok());
+            if row != CONFIRM_SAFE {
+                let offer = enabled
+                    .find(|o| o.row() == row)
+                    .context("unavailable hacking tool")?;
+                return self.examine_work(at, offer);
+            }
+            let Some(offer) = enabled.next() else {
+                let reason = jobs[0].plan.as_ref().unwrap_err();
+                self.examine_message(&reason.ko, &reason.en);
+                return Ok(());
+            };
+            if enabled.next().is_none() {
+                return self.examine_work(at, offer);
+            }
+            self.panel.pages.push(Page { key: row, row });
+            self.panel.read = 0;
+            self.panel.filter.clear();
+            self.panel.row = Some(offer.row());
+            return Ok(());
+        }
+        let forage = forage_question(world, at, &jobs);
+        let row = if action == '.' {
+            row
+        } else if action == 'y' && climb_question(self, at) {
+            CONFIRM_CLIMB
+        } else {
+            jobs.iter()
+                .find(|o| shortcut(o.job.id) == Some(action) && o.plan.is_ok())
+                .or_else(|| forage.filter(|_| action == 'y'))
+                .map(Offer::row)
+                .or_else(|| extra(action))
+                .context("choose an interaction")?
+        };
+        // `pick` already checked the action, including availability of hotkeys.
+        if let Some(offer) = jobs.iter().find(|o| o.row() == row && o.plan.is_ok()) {
+            return self.examine_work(at, offer);
+        }
+        use HomesteadInput::*;
+        match row {
+            TAKE => self.pickup_at(at),
+            LEAVE if forage.is_some() || climb_question(self, at) => {
+                if world.can_see(at) {
+                    self.describe_square(at);
+                } else {
+                    self.cancel();
+                }
+                self.pickup_after_examine(at)
+            }
+            LEAVE => {
+                self.cancel();
+                Ok(())
+            }
+            CONTINUE | REMOVE => {
+                let dir = Direction::ALL
+                    .into_iter()
+                    .find(|d| here.neighbor(*d) == Some(at))
+                    .context("no adjacent construction")?;
+                self.begin_homestead()?;
+                self.homestead_key(step_key(dir))?;
+                self.key(if row == CONTINUE { '>' } else { '-' })
+            }
+            DISARM => self.examine_site(at, Disarm),
+            DOUSE => self.examine_site(at, Douse),
+            GATE => self.examine_site(at, Gate),
+            FENCE if climb_key(world, at).is_some() => {
+                self.panel.pages.push(Page { key: row, row });
+                self.panel.read = 0;
+                self.panel.filter.clear();
+                self.panel.row = Some(CONFIRM_CLIMB);
+                Ok(())
+            }
+            CONFIRM_CLIMB => self.examine_climb(at),
+            FENCE => self.examine_site(at, Fence),
+            FILL => self.examine_site(at, Fill),
+            SOW => self.examine_site(at, Sow),
+            HARVEST => self.examine_site(at, Harvest),
+            _ => bail!("no such interaction"),
+        }
+    }
+}

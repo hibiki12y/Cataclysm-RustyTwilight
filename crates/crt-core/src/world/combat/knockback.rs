@@ -318,10 +318,7 @@ impl World<'_> {
                 let end = origin.neighbor(dir)?;
                 Some((i32::from(end.x) - 1, i32::from(end.y) - 1))
             });
-        let away = (
-            i32::from(at.x) - i32::from(self.player.x),
-            i32::from(at.y) - i32::from(self.player.y),
-        );
+        let away = self.melee_delta(at);
         let throw = Throw::technique(t, away, aim, now, credit, rolls);
         self.combat_state().rolls = *rolls;
         let flung = self.hurl(Target::Monster(slot), throw, blasts);
@@ -352,7 +349,12 @@ impl World<'_> {
                 self.martial_effects(i, effects, now, rolls);
             }
         }
-        if primary && t.push.follow && moved && self.may_follow(flung.origin) {
+        if primary
+            && t.push.follow
+            && moved
+            && self.zones.edge.is_none()
+            && self.may_follow(flung.origin)
+        {
             self.arrive(flung.origin);
             self.refresh_senses();
         }
@@ -382,20 +384,26 @@ impl World<'_> {
     /// Whether the survivor steps after a thrown target, BN
     /// game::get_dangerous_tile and the tests of perform_technique.
     fn may_follow(&self, p: Point) -> bool {
+        self.hp > 0
+            && !self.is_riding()
+            && self.boarded_vehicle().is_none()
+            && self.free_square(p)
+            && !self.deep(p)
+            && !self.dangerous_walk(p)
+    }
+
+    /// Both a follow-up after a knockback and the NPC menu ask whether a
+    /// normal step would expose the survivor to a new, known hazard.
+    pub(in crate::world) fn dangerous_walk(&self, p: Point) -> bool {
         // A field of the kind that the survivor already stands in is no news.
         let field = self.harmful_field(p)
             && (!self.harmful_field(self.player)
                 || self
                     .fields_at(p)
                     .any(|(kind, _)| self.field_at(self.player, kind) == 0));
-        self.hp > 0
-            && !self.is_riding()
-            && self.boarded_vehicle().is_none()
-            && self.free_square(p)
-            && !self.deep(p)
-            && !field
-            && !self.dangerous_trap(p)
-            && !self.hurts_to_step(p)
+        field
+            || self.trap_on_the_way(p)
+            || (!self.vehicle_mount_flag(p, "BOARDABLE") && self.hurts_to_step(p))
     }
 
     /// ROUGH ground against thin footwear, or SHARP ground against a body

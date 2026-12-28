@@ -4,6 +4,7 @@
 mod autodrive;
 mod device_list;
 mod doors;
+mod examine;
 mod fittings;
 mod generators;
 pub(super) mod grab;
@@ -99,7 +100,9 @@ pub(crate) const DEVICE_LIST: PanelDef = PanelDef {
         let game = &session.mission;
         !game.phase.finished()
             && game.campaign.is_some()
-            && VehicleMenu::nearby(&game.world)
+            && session
+                .panel
+                .device_vehicles(session)
                 .into_iter()
                 .any(|v| devices(game, v).next().is_some())
     },
@@ -108,10 +111,17 @@ pub(crate) const DEVICE_LIST: PanelDef = PanelDef {
     choose: use_device,
 };
 
-fn device_list(session: &Session, _: &PanelMenu, lang: Language) -> ListPanel {
+fn device_list(session: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
     let game = &session.mission;
     let mut list = ListPanel::new(DEVICE_LIST.id, lang.text("차량 장치", "Vehicle devices"));
-    for v in VehicleMenu::nearby(&game.world) {
+    for v in menu.device_vehicles(session) {
+        if !menu.pages.is_empty() {
+            list.title = format!(
+                "{} · {}",
+                lang.text("전자 장치 조작", "Electronics controls"),
+                lang.vehicle_name(&game.world, v)
+            );
+        }
         for (device, part) in devices(game, v) {
             let row = (device.row)(game, v, part, lang);
             let place = part.map_or(format!("#{}", v.id), |part| {
@@ -130,12 +140,16 @@ fn device_list(session: &Session, _: &PanelMenu, lang: Language) -> ListPanel {
 }
 
 fn use_device(session: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
-    let game = &mut session.mission;
-    let found = VehicleMenu::nearby(&game.world).into_iter().find_map(|v| {
-        devices(game, v)
-            .find(|&(device, part)| device_id(v, device, part) == row)
-            .map(|(device, part)| (v, device, part))
-    });
+    let game = &session.mission;
+    let found = session
+        .panel
+        .device_vehicles(session)
+        .into_iter()
+        .find_map(|v| {
+            devices(game, v)
+                .find(|&(device, part)| device_id(v, device, part) == row)
+                .map(|(device, part)| (v, device, part))
+        });
     let (v, device, part) = found.context("no such device in reach")?;
     ensure!(device.moving || v.speed == 0, "brake first");
     let describe = |game: &Mission, v: &Vehicle| {
@@ -150,6 +164,7 @@ fn use_device(session: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     );
     let id = v.id;
     let was = before[0].state.clone();
+    let game = &mut session.mission;
     let step = (device.act)(game, id, part, deed)?;
     if step == Step::Changed {
         game.world.meddle_with_vehicle(id);

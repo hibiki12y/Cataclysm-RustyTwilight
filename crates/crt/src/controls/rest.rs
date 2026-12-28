@@ -7,6 +7,9 @@
 //! until the stamina is full or until the weather changes. As in BN, a new
 //! enemy in sight ends these two waits, and so does one that comes close.
 
+mod wait;
+pub(super) use wait::WAIT;
+
 use std::collections::BTreeMap;
 
 use anyhow::{ensure, Context, Result};
@@ -316,6 +319,20 @@ impl Session<'_> {
             return Ok(());
         }
         self.cancel();
+        let report = self.advance_rest(key, moves)?;
+        self.legacy_pickup = None;
+        self.commands.truncate(self.committed);
+        self.commands.extend(['~', key]);
+        self.commit_commands();
+        if let Some(message) = report {
+            self.tell(message);
+        }
+        Ok(())
+    }
+
+    /// The web list records its own choice. Both histories run the same
+    /// simulation and stop at the same injury, threat, weather change or alarm.
+    fn advance_rest(&mut self, key: char, moves: u32) -> Result<Option<Message>> {
         let game = &mut self.mission;
         game.clear_work_reports();
         let world = &mut game.world;
@@ -401,10 +418,6 @@ impl Session<'_> {
         }
         let waited = world.elapsed_moves() - then;
         game.last = Some((Outcome::Waited, waited));
-        self.legacy_pickup = None;
-        self.commands.truncate(self.committed);
-        self.commands.extend(['~', key]);
-        self.commit_commands();
         // The screen reports a blast, a fight and an open wound anyway, but
         // not that the cold or an illness ended one of the older waits.
         // Earlier campaigns must keep the report of their last action.
@@ -413,10 +426,9 @@ impl Session<'_> {
                 || timed_halt
                 || matches!(halt, Halt::Hurt(Some(_))) && self.mission.world.in_wave(1)
         };
-        if let Some(halt) = halt.filter(|h| told(h) && !self.mission.phase.finished()) {
-            self.tell(halt.message(waited));
-        }
-        Ok(())
+        Ok(halt
+            .filter(|h| told(h) && !self.mission.phase.finished())
+            .map(|h| h.message(waited)))
     }
 
     pub(super) fn begin_rest(&mut self) {

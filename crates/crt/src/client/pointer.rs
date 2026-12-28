@@ -38,6 +38,14 @@ pub(crate) fn click(game: &Session, walk: Option<&Walk>, at: Point, button: Butt
     let on_map = !game.start_menu_visible() && world.map().at(at).is_some() && !occupied(world);
     match button {
         Button::Secondary if walk.is_some() => Some(Act::Command(Command::Stop {})),
+        // BN TARGET uses SELECT for the reticle and FIRE for the right
+        // button. A second tap on an already selected tile must stay free.
+        _ if game.mode == Mode::Aim && game.mission.scenario_world() => {
+            on_map.then(|| match button {
+                Button::Primary => Act::Aim(at),
+                Button::Secondary => Act::key('.'),
+            })
+        }
         Button::Secondary
             if game.mode != Mode::Move || game.stair_push.is_some() || game.theft.is_some() =>
         {
@@ -152,7 +160,7 @@ pub(super) fn interaction(world: &World, pos: Point, items: bool) -> Option<Act>
 
 /// Move the free cursor of a list or of a weapon. The aiming cursor goes
 /// through the normal input path. Confirming a target still requires a
-/// separate click or the ordinary fire key.
+/// separate fire command.
 pub(super) fn aim(game: &mut Session, target: Point) -> anyhow::Result<()> {
     use anyhow::{ensure, Context};
     if game.map_cursor().is_some() {

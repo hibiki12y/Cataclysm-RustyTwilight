@@ -1134,6 +1134,7 @@ impl World<'_> {
                 && self.zombies.is_empty()
                 && !self.has_pursuits()
                 && !self.has_active_npcs()
+                && !self.has_edge_attackers()
                 && self.active_explosives().is_empty()
                 && !self
                     .injuries

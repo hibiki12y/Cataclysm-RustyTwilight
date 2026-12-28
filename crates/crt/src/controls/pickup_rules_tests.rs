@@ -1,13 +1,17 @@
 use super::*;
 use crate::{
-    client::tests::{assert_same, Table},
+    client::{
+        tests::{assert_same, checkout, shelter, Table},
+        Input,
+    },
     controls::{
         gear_testing::{check_frames, game, reload, send},
         panels::SELECT,
     },
-    mission::CampaignRules,
+    mission::{CampaignRules, PickupMode, Start},
+    view::panels::{current, selected},
 };
-use crt_core::{Item, Point, Wave};
+use crt_core::{character::CharacterOptions, Item, Point, Survivor, Wave};
 use serde_json::{json, Value};
 
 fn choose(row: u64, action: char) -> Value {
@@ -168,4 +172,226 @@ fn a_rule_from_an_item_and_a_favorite_from_the_inventory() {
     let (mut again, _) = start();
     again.replay(game.commands()).unwrap();
     assert!(again.mission.world.item_favorite(rock));
+}
+
+fn manual_shelter() -> Session<'static> {
+    let (data, maps) = checkout();
+    let options = CharacterOptions {
+        name: Some("Kim".into()),
+        scenario: "evacuee".into(),
+        profession: "unemployed".into(),
+        map_start: true,
+        freeform: true,
+        ..Default::default()
+    };
+    let start = Start {
+        campaign: true,
+        scenario_world: true,
+        frontier_spawns: Some(false),
+        seed: Some(42),
+        character: Some(&options),
+        survivor: Some(Survivor::new(data)),
+        combat: true,
+        ranged: true,
+        pickup: PickupMode::Manual,
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    game.mission.world.set_pickup_limit_capacity(true).unwrap();
+    game
+}
+
+fn open_manager(table: &mut Table, game: &mut Session<'static>) {
+    send(table, json!({"cmd": "panel", "id": PANEL.id}), game);
+}
+
+/// Use the actual command sent to the browser, including the selected row.
+fn click(table: &mut Table, game: &mut Session<'static>, key: char) {
+    let list = current(game, Language::Ko).unwrap();
+    let action = list
+        .actions
+        .into_iter()
+        .find(|a| a.key == Some(key))
+        .unwrap();
+    table.done(action.pick, game);
+}
+
+fn add(table: &mut Table, game: &mut Session<'static>, pattern: &str) {
+    click(table, game, ADD);
+    for command in write(pattern) {
+        send(table, command, game);
+    }
+}
+
+/// The option can turn on without picking everything up. Walk over a rag
+/// with and without a matching rule, then compare whole saves and replays.
+#[test]
+fn scenario_option_needs_an_include_and_preserves_the_carry_policy() {
+    let start = || {
+        let mut game = manual_shelter();
+        let (key, at) = open_step(&game);
+        let rag = game.mission.world.place_single_by_id(at, "rag").unwrap();
+        (game, key, at, rag)
+    };
+    for include in [false, true] {
+        let (mut game, key, at, rag) = start();
+        let mut table = Table::new(&game);
+        let before = game.mission.world.elapsed_moves();
+        open_manager(&mut table, &mut game);
+        assert!(!game.mission.world.auto_pickup_enabled());
+        check_frames(&game, |lang| {
+            vec![lang.text("자동 줍기 꺼짐", "Auto pickup OFF").into()]
+        });
+        click(&mut table, &mut game, OPTION);
+        assert!(game.mission.world.auto_pickup_enabled());
+        check_frames(&game, |lang| {
+            vec![lang.text("포함 규칙 없음", "no include rules").into()]
+        });
+        if include {
+            add(&mut table, &mut game, "rag");
+        }
+        let mut copy = reload(&game);
+        assert_same(&game, &copy, "manager open");
+        assert!(copy.mission.world.manual_pickup());
+        assert!(copy.mission.world.auto_pickup_enabled());
+        assert!(copy.mission.world.pickup_limit_capacity());
+        assert_eq!(copy.mission.world.elapsed_moves(), before);
+        table.press(Input::Esc, &mut copy);
+        table.press(Input::Char(key), &mut copy);
+        assert_eq!(copy.mission.world.player(), at);
+        assert_eq!(
+            copy.mission.world.instance(rag).unwrap().position,
+            (!include).then_some(at)
+        );
+        let (mut replay, ..) = start();
+        replay.replay(copy.commands()).unwrap();
+        assert_same(&copy, &replay, "option, rule and walking");
+    }
+}
+
+/// Copy an inactive exclusion, edit its pattern after a reload and reorder
+/// it twice. BN's + moves toward the end of the last-match-wins list.
+#[test]
+fn scenario_edits_follow_the_rule_and_replay_the_original_rows() {
+    let mut game = manual_shelter();
+    let mut table = Table::new(&game);
+    open_manager(&mut table, &mut game);
+    add(&mut table, &mut game, "rock");
+    add(&mut table, &mut game, "rag");
+    assert_eq!(selected(&game), Some(2));
+    click(&mut table, &mut game, MODE);
+    click(&mut table, &mut game, DISABLE);
+    let disabled = game.commands().to_owned();
+    click(&mut table, &mut game, DISABLE);
+    assert_eq!(game.commands(), disabled);
+    click(&mut table, &mut game, COPY);
+    assert_eq!(selected(&game), Some(3));
+    let rules = game.mission.world.pickup_rules();
+    assert_eq!(rules[1], rules[2]);
+    assert!(rules[2].exclude && !rules[2].enabled);
+    for lang in [Language::En, Language::Ko] {
+        let list = current(&game, lang).unwrap();
+        let cells = &list.rows[2].cells;
+        assert_eq!(cells[2], lang.text("제외", "Exclude"));
+        assert_eq!(cells[3], lang.text("비활성", "Disabled"));
+    }
+    table.press(Input::Enter, &mut game);
+    assert_eq!(game.text_field().unwrap().text, "rag");
+    let mut copy = reload(&game);
+    for command in write("*") {
+        send(&mut table, command, &mut copy);
+    }
+    click(&mut table, &mut copy, ENABLE);
+    let enabled = copy.commands().to_owned();
+    click(&mut table, &mut copy, ENABLE);
+    click(&mut table, &mut copy, HIGHER);
+    assert_eq!(copy.commands(), enabled);
+    click(&mut table, &mut copy, LOWER);
+    assert_eq!(selected(&copy), Some(2));
+    let moved = &copy.mission.world.pickup_rules()[1];
+    assert_eq!(moved.pattern, "rag*");
+    assert!(moved.enabled && moved.exclude);
+    click(&mut table, &mut copy, HIGHER);
+    assert_eq!(selected(&copy), Some(3));
+    assert_eq!(copy.mission.world.pickup_rules()[2].pattern, "rag*");
+    click(&mut table, &mut copy, DELETE);
+    assert_eq!(selected(&copy), Some(2));
+    assert_eq!(copy.mission.world.pickup_rules().len(), 2);
+    assert!(!copy.mission.world.auto_pickup_enabled());
+    table.press(Input::Esc, &mut copy);
+    let mut replay = manual_shelter();
+    replay.replay(copy.commands()).unwrap();
+    assert_same(&copy, &replay, "copy, edit, move and remove");
+}
+
+/// The test page previews the selected pattern against every catalog type,
+/// even while disabled, and cannot execute actions belonging to the manager.
+#[test]
+fn scenario_rule_test_is_read_only_localized_and_restorable() {
+    let mut game = manual_shelter();
+    let mut table = Table::new(&game);
+    open_manager(&mut table, &mut game);
+    add(&mut table, &mut game, "no_such_pickup_item");
+    click(&mut table, &mut game, TEST);
+    assert!(current(&game, Language::En).unwrap().rows.is_empty());
+    assert!(current(&game, Language::Ko).unwrap().empty.is_some());
+    table.press(Input::Esc, &mut game);
+    add(&mut table, &mut game, "AP?LE");
+    click(&mut table, &mut game, DISABLE);
+    let before = game.commands().to_owned();
+    click(&mut table, &mut game, TEST);
+    let world = &game.mission.world;
+    for lang in [Language::Ko, Language::En] {
+        let list = current(&game, lang).unwrap();
+        assert!(list.actions.is_empty());
+        assert_eq!(list.rows.len(), 1);
+        assert_eq!(list.rows[0].cells[1], lang.text("사과", "apple"));
+        assert!(list
+            .title
+            .contains(lang.text("일치하는 물품", "Matching items")));
+    }
+    let mut invalid = game.panel().unwrap().clone();
+    invalid.pages[0].row = 3;
+    assert!(!invalid.valid_pickup_rules(&game));
+    let mut restored = reload(&game);
+    assert_same(&game, &restored, "test matches");
+    table.press(Input::Esc, &mut restored);
+    assert_eq!(selected(&restored), Some(2));
+    assert_eq!(restored.commands(), before);
+    assert!(!restored.mission.world.pickup_rules()[1].enabled);
+
+    // A broad test must keep the complete catalog navigable in the browser.
+    add(&mut table, &mut restored, "*");
+    click(&mut table, &mut restored, TEST);
+    let matches = current(&restored, Language::En).unwrap();
+    assert_eq!(matches.rows.len(), world.map().catalog().item_count());
+    assert!(serde_json::to_vec(&matches).unwrap().len() < 4 * 1024 * 1024);
+    table.press(Input::End, &mut restored);
+    assert_eq!(selected(&restored), matches.rows.last().map(|row| row.id));
+}
+
+/// Earlier scenario saves defaulted to taking everything. Their recorded
+/// t command must still toggle a rule, and the player can now switch off
+/// auto pickup altogether without changing the original starting mode.
+#[test]
+fn earlier_scenario_can_disable_pickup_and_replay_its_old_toggle() {
+    let mut game = shelter();
+    game.replay("{pickup-rules:0:pattern=726167}{pickup-rules:1:t}")
+        .unwrap();
+    assert!(!game.mission.world.pickup_rules()[0].enabled);
+    let mut table = Table::new(&game);
+    open_manager(&mut table, &mut game);
+    assert!(game.mission.world.auto_pickup_enabled());
+    assert!(current(&game, Language::En)
+        .unwrap()
+        .title
+        .contains("all items"));
+    click(&mut table, &mut game, OPTION);
+    assert!(!game.mission.world.auto_pickup_enabled());
+    assert!(!game.mission.world.manual_pickup());
+    table.press(Input::Esc, &mut game);
+    let mut replay = shelter();
+    replay.replay(game.commands()).unwrap();
+    assert_same(&game, &replay, "legacy toggle preserved");
+    assert_same(&game, &reload(&game), "legacy option preserved");
 }

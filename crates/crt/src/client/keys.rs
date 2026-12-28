@@ -26,7 +26,9 @@ pub(crate) fn prompt_exit(game: &Session) -> Option<char> {
         || game.theft.is_some()
         || game.text_field().is_some()
         || game.map_cursor().is_some()
-        || game.panel().is_some_and(|menu| !menu.pages.is_empty())
+        || game
+            .panel()
+            .is_some_and(|menu| !menu.pages.is_empty() || menu.return_look.is_some())
         || game.autodriving().is_some()
         || (game.mode == Mode::Vehicle && game.vehicle.input != VehicleInput::Drive)
     {
@@ -71,9 +73,23 @@ pub(crate) fn translate(key: Input, game: &Session) -> Option<Command> {
         // The BN item submenu distinguishes Read from Reload. Neither is a restart.
         Input::Char('R') if game.menu.detail_cursor().is_some() => 'b',
         Input::Char('r') if game.menu.detail_cursor().is_some() => ':',
+        // In BN's curtain menu only lowercase p peeks. P can still save.
+        Input::Char('p') if game.examine_peek_available() => 'p',
+        // Send the physical row so r never reaches the global restart guard.
+        Input::Char(key @ ('p' | 'r')) => {
+            return Some(match game.examine_shortcut(key) {
+                Some((row, action)) => Command::Choose {
+                    panel: crate::controls::look::EXAMINE.id.into(),
+                    row,
+                    action,
+                },
+                None if key == 'p' => Command::Save {},
+                None => Command::Restart {},
+            });
+        }
         Input::Char('q' | 'Q') => return Some(Command::Quit {}),
-        Input::Char('p' | 'P') => return Some(Command::Save {}),
-        Input::Char('r' | 'R') => return Some(Command::Restart {}),
+        Input::Char('P') => return Some(Command::Save {}),
+        Input::Char('R') => return Some(Command::Restart {}),
         Input::Char(key) => key,
         // '.' is a letter in the text of a list, so Enter has its own key.
         Input::Enter
@@ -96,7 +112,11 @@ pub(crate) fn translate(key: Input, game: &Session) -> Option<Command> {
 /// Move the cursor of a list far. Like a click on a row, this only selects it.
 /// Without a chosen row it starts at the first one.
 fn jump(key: Input, game: &Session) -> Option<Command> {
-    if game.item_action().is_some_and(|id| id != "inventory_item") {
+    if game.look_cursor().is_some() && matches!(key, Input::PageUp | Input::PageDown) {
+        let key = if key == Input::PageUp { '<' } else { '>' };
+        return Some(Command::Key { key });
+    }
+    if game.menu.pickup.is_some() || game.item_action().is_some_and(|id| id != "inventory_item") {
         let key = match key {
             Input::PageUp => '[',
             Input::PageDown => ']',
@@ -181,6 +201,15 @@ fn arrow(key: Input, game: &Session) -> Option<char> {
     if game.editing() {
         return None;
     }
+    if game.menu.pickup.is_some() {
+        return match key {
+            Input::Up => Some('k'),
+            Input::Down => Some('j'),
+            Input::Left => Some('h'),
+            Input::Right => Some('l'),
+            _ => None,
+        };
+    }
     if let Some(action) = game.item_action() {
         return match key {
             Input::Up => Some('k'),
@@ -201,6 +230,7 @@ fn arrow(key: Input, game: &Session) -> Option<char> {
         }
         Mode::Mobility if game.mobility.arrows_cycle_rows() => ('[', '[', ']', ']'),
         Mode::Homestead | Mode::Mobility => ('8', '4', '2', '6'),
+        Mode::Open | Mode::Close if game.mission.scenario_world() => ('8', '4', '2', '6'),
         // Left and right would leave the resident and drop the draft.
         Mode::Community if game.community.drafting(&game.mission.world) => ('k', 'h', 'j', 'l'),
         // The arrows drive, as on the map. K would switch every freezer.

@@ -1,0 +1,349 @@
+use super::*;
+use crate::{
+    client::{
+        tests::{assert_same, shelter, Table},
+        Command, Input,
+    },
+    controls::{
+        panels::{
+            tests::{frames, reload, replayed},
+            SELECT,
+        },
+        step_key, Mode, Notice,
+    },
+    view::panels::current,
+};
+use crt_core::{community::NpcAction, Direction};
+
+fn resident(game: &Session) -> u32 {
+    game.mission
+        .world
+        .npcs()
+        .find(|npc| npc.template == "scenario_starting_npc")
+        .unwrap()
+        .id
+}
+
+fn examine(game: &mut Session, id: u32) {
+    let world = &game.mission.world;
+    let at = world.npc(id).unwrap().position;
+    let dir = Direction::ALL
+        .into_iter()
+        .find(|&d| world.player().neighbor(d) == Some(at))
+        .unwrap();
+    game.scenario_action("examine_manual").unwrap();
+    assert!(game.adjacent_targets().contains(&at));
+    game.key(step_key(dir)).unwrap();
+    assert_eq!(game.panel().unwrap().examined_npc(), Some(id));
+}
+
+fn shortcuts(game: &Session) -> String {
+    current(game, Language::En)
+        .unwrap()
+        .rows
+        .iter()
+        .filter_map(|r| r.shortcut)
+        .collect()
+}
+
+fn companion() -> (Session<'static>, u32) {
+    let mut game = shelter();
+    let id = resident(&game);
+    game.mission
+        .world
+        .interact_npc(id, NpcAction::Follow)
+        .unwrap();
+    assert!(game.mission.world.is_player_ally(id));
+    (Session::new(game.mission), id)
+}
+
+/// A new shelter's actual resident has a free BN menu and wound viewer.
+/// Compare both languages and check that Esc and Enter close the body window
+/// directly to the map, including after a checkpoint.
+#[test]
+fn shelter_menu_and_wounds_are_free_and_survive_resume() {
+    let mut game = shelter();
+    let id = resident(&game);
+    let before = game.mission.world.elapsed_moves();
+    examine(&mut game, id);
+    assert_eq!(shortcuts(&game), "tspwiradS");
+    let en = current(&game, Language::En).unwrap();
+    assert!(en.title.starts_with("What to do with "));
+    assert!(en.rows[0].selected);
+    assert_eq!(en.rows[0].cells, ["Talk"]);
+    assert!(en
+        .rows
+        .iter()
+        .filter(|r| !r.enabled)
+        .all(|r| !r.detail.is_empty()));
+    for entry in &en.rows {
+        assert_eq!(
+            entry.command,
+            Command::Choose {
+                panel: EXAMINE.id.into(),
+                row: entry.id,
+                action: if entry.enabled { '.' } else { SELECT },
+            }
+        );
+    }
+    let ko = current(&game, Language::Ko).unwrap();
+    assert_eq!(ko.rows[0].cells, ["대화"]);
+    assert!(en
+        .rows
+        .iter()
+        .zip(ko.rows)
+        .all(|(a, b)| a.id == b.id && a.shortcut == b.shortcut));
+    frames(&game);
+    let mut tapped = reload(&game);
+    assert_same(&game, &tapped, "resident menu");
+    let mut desk = Table::new(&game);
+    desk.press(Input::Char('r'), &mut tapped);
+    assert_eq!(tapped.panel.row, Some(row(id, u64::from('r'))));
+    assert!(tapped.commands().is_empty());
+    let wound_row = en.rows.iter().find(|r| r.shortcut == Some('w')).unwrap();
+    assert!(!wound_row.selected);
+    desk.done(wound_row.command.clone(), &mut tapped);
+    desk.press(Input::Char('w'), &mut game);
+    assert_same(&game, &tapped, "one tap and w open the same wound viewer");
+    let wounds = current(&game, Language::En).unwrap();
+    assert!(wounds.title.starts_with("Limbs of: "));
+    assert!(current(&game, Language::Ko)
+        .unwrap()
+        .title
+        .ends_with("의 부상 상태"));
+    assert!(!wounds.rows.is_empty());
+    assert_eq!(health(24, 80, true), "24/80");
+    assert_eq!(health(24, 80, false), "||...");
+    frames(&game);
+    let mut copy = reload(&game);
+    assert_same(&game, &copy, "wound viewer");
+    let mut invalid = copy.panel.clone();
+    invalid.pages[1].row = row(id + 1, HEALTH);
+    assert!(copy.restore_panel(invalid).is_err());
+    desk.press(Input::Esc, &mut copy);
+    assert_eq!(copy.mode, Mode::Move);
+    assert!(copy.panel().is_none());
+    desk.press(Input::Enter, &mut game);
+    assert_same(&game, &copy, "one key closes the wound viewer to the map");
+    assert_eq!(copy.mission.world.elapsed_moves(), before);
+    assert!(copy.commands().is_empty());
+}
+
+/// The chosen resident may be the second person in speaking range. Opening
+/// the menu must leave both alone until t starts the requested conversation.
+#[test]
+fn talk_uses_the_examined_resident_only() {
+    let mut game = shelter();
+    let world = &mut game.mission.world;
+    let here = world.player();
+    let id = Direction::ALL
+        .into_iter()
+        .filter_map(|d| here.neighbor(d))
+        .filter(|&at| here != at)
+        .find_map(|at| world.spawn_npc("survivor_camper", at).ok())
+        .unwrap();
+    let first = resident(&game);
+    assert_ne!(id, first);
+    examine(&mut game, id);
+    assert!(game.mission.world.talking_to().is_none());
+    assert!(game.pick(EXAMINE.id, row(first, TALK), '.').is_err());
+    game.key('t').unwrap();
+    assert!(game.commands().ends_with(&format!("{{talk:{id}:.}}")));
+}
+
+/// The first blow needs confirmation and can be declined for free. An
+/// enemy still has a menu and rejects conversation instead of exposing the floor.
+#[test]
+fn aggression_checks_the_target_and_records_only_a_confirmed_attack() {
+    let mut game = shelter();
+    let id = resident(&game);
+    let before = game.mission.world.elapsed_moves();
+    examine(&mut game, id);
+    assert!(game.pick(EXAMINE.id, row(id, ATTACK | YES), '.').is_err());
+    game.key('a').unwrap();
+    assert_eq!(shortcuts(&game), "yn");
+    assert_eq!(game.panel.row, Some(row(id, ATTACK | NO)));
+    assert_eq!(
+        current(&game, Language::En).unwrap().title,
+        "You may be attacked!  Proceed?"
+    );
+    assert_eq!(
+        current(&game, Language::Ko).unwrap().title,
+        "공격당할 수 있습니다! 계속하시겠습니까?"
+    );
+    let mut copy = reload(&game);
+    assert_same(&game, &copy, "attack question");
+    let mut escaped = reload(&game);
+    Table::new(&escaped).press(Input::Esc, &mut escaped);
+    game.key('n').unwrap();
+    assert_eq!(game.mode, Mode::Move);
+    assert_eq!(escaped.mode, Mode::Move);
+    assert_same(
+        &game,
+        &escaped,
+        "Esc and n both decline and return to the map",
+    );
+    assert!(game.commands().is_empty());
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    assert!(!game.mission.world.npc(id).unwrap().hostile);
+    assert!(game
+        .replay(&format!("{{examine:{}:n}}", row(id, ATTACK)))
+        .is_err());
+    copy.key('Y').unwrap();
+    assert_eq!(copy.mode, Mode::Move);
+    assert!(copy.mission.world.elapsed_moves() > before);
+    assert!(copy.mission.world.npc(id).unwrap().hostile);
+    assert_eq!(
+        copy.commands(),
+        format!("{{examine:{}:n}}", row(id, ATTACK | YES))
+    );
+    assert_same(&copy, &replayed(&copy), "confirmed attack");
+    assert_same(&copy, &reload(&copy), "hostile resident");
+    let before = copy.mission.world.elapsed_moves();
+    examine(&mut copy, id);
+    assert_eq!(shortcuts(&copy), "tspwiradS");
+    let list = current(&copy, Language::En).unwrap();
+    assert!(
+        !list
+            .rows
+            .iter()
+            .find(|r| r.shortcut == Some('S'))
+            .unwrap()
+            .enabled
+    );
+    let mut clicked = reload(&copy);
+    let talk = list.rows.iter().find(|r| r.shortcut == Some('t')).unwrap();
+    Table::new(&clicked).done(talk.command.clone(), &mut clicked);
+    copy.key('t').unwrap();
+    assert_eq!(copy.mode, Mode::Move);
+    for game in [&copy, &clicked] {
+        let Some(Notice::Kept(message)) = &game.notice else {
+            panic!("no hostile reply")
+        };
+        assert!(message.text(Language::En).contains("is hostile!"));
+    }
+    assert_same(&copy, &clicked, "tapping Talk preserves the hostile reply");
+    assert_eq!(copy.mission.world.elapsed_moves(), before);
+    examine(&mut copy, id);
+    copy.key('a').unwrap();
+    assert_eq!(copy.mode, Mode::Move);
+    assert!(copy.mission.world.elapsed_moves() > before);
+}
+
+/// A capital T belongs to the ally tutorial, and s and S there are different
+/// topics. Esc returns to the same physical row without advancing the world.
+#[test]
+fn ally_tutorial_preserves_case_and_selection() {
+    let (mut game, id) = companion();
+    let before = game.mission.world.elapsed_moves();
+    examine(&mut game, id);
+    assert_eq!(shortcuts(&game), "tspwiracT");
+    game.key('T').unwrap();
+    assert_eq!(shortcuts(&game), "uirsctnmavhgbSMf");
+    let mut desk = Table::new(&game);
+    for (key, title) in [
+        ('s', "Shouted Commands"),
+        ('S', "Social Interaction"),
+        ('r', "Radio Communication"),
+    ] {
+        desk.press(Input::Char(key), &mut game);
+        let list = current(&game, Language::En).unwrap();
+        assert_eq!(list.title, title);
+        assert!(list.passage.is_some());
+        frames(&game);
+        game.key('\u{1b}').unwrap();
+        assert_eq!(game.panel.row, Some(row(id, TIP | u64::from(key))));
+    }
+    game.key('\u{1b}').unwrap();
+    assert_eq!(game.mode, Mode::Move);
+    assert!(game.panel().is_none());
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    assert!(game.commands().is_empty());
+}
+
+/// A lower-case s trades places with a willing ally. The two positions,
+/// charge and replay all come from the same resident action as a mouse pick.
+#[test]
+fn swap_with_an_ally_charges_the_actual_action_once() {
+    let (mut game, id) = companion();
+    let world = &game.mission.world;
+    let before = world.elapsed_moves();
+    let to = world.npc(id).unwrap().position;
+    let dir = Direction::ALL
+        .into_iter()
+        .find(|&dir| world.player().neighbor(dir) == Some(to))
+        .unwrap();
+    let mut walking = world.clone();
+    assert_eq!(
+        walking.apply(crt_core::Action::Step(dir)),
+        crt_core::Outcome::Moved
+    );
+    let cost = walking.elapsed_moves() - before + u64::from(world.elapsed_cost(200));
+    assert!(world.can_swap_resident(id));
+    assert!(!world.resident_swap_danger(id));
+    examine(&mut game, id);
+    game.key('s').unwrap();
+    assert_eq!(game.mode, Mode::Move);
+    assert_eq!(game.mission.world.player(), to);
+    assert_eq!(game.mission.world.elapsed_moves() - before, cost);
+    assert_same(&game, &replayed(&game), "swapped positions");
+}
+
+/// Pushing uses lowercase p even though the client normally reserves it for
+/// saving. Verify both command translation and the real 20-move charge.
+#[test]
+fn push_reaches_the_ally_instead_of_saving() {
+    let (mut game, id) = companion();
+    let before = game.mission.world.elapsed_moves();
+    let cost = u64::from(game.mission.world.elapsed_cost(20));
+    examine(&mut game, id);
+    let mut desk = Table::new(&game);
+    desk.press(Input::Char('p'), &mut game);
+    assert_eq!(game.mode, Mode::Move);
+    assert_eq!(game.mission.world.elapsed_moves() - before, cost);
+    assert_eq!(game.commands(), format!("{{examine:{}:n}}", row(id, PUSH)));
+    assert_same(&game, &replayed(&game), "push aside");
+}
+
+/// Uppercase S asks about the risk before revealing the selected NPC's
+/// possessions. Browsing is free and a chosen item is charged only once.
+#[test]
+fn steal_keeps_the_resident_and_item_through_the_warning() {
+    let mut game = shelter();
+    let world = &mut game.mission.world;
+    let here = world.player();
+    let id = Direction::ALL
+        .into_iter()
+        .filter_map(|d| here.neighbor(d))
+        .find_map(|at| world.spawn_npc("refugee_UyenTran", at).ok())
+        .unwrap();
+    let choices = world.steal_choices(id);
+    assert!(!choices.is_empty());
+    let before = world.elapsed_moves();
+    let cost = u64::from(world.elapsed_cost(200));
+    let mut game = Session::new(game.mission);
+    examine(&mut game, id);
+    game.key('S').unwrap();
+    assert_eq!(shortcuts(&game), "yn");
+    game.key('y').unwrap();
+    let list = current(&game, Language::En).unwrap();
+    assert_eq!(list.title, "Steal which item?");
+    assert_eq!(list.rows.len(), choices.len());
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    assert!(game.commands().is_empty());
+    let selection = list.rows.last().unwrap().id;
+    assert_eq!(selection, row(id, POCKET + choices.len() as u64 - 1));
+    frames(&game);
+    game.key('\u{1b}').unwrap();
+    assert_eq!(game.mode, Mode::Move);
+    assert!(game.pick(EXAMINE.id, selection, '.').is_err());
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    assert!(game.commands().is_empty());
+    examine(&mut game, id);
+    game.key('S').unwrap();
+    game.key('y').unwrap();
+    game.pick(EXAMINE.id, selection, '.').unwrap();
+    assert_eq!(game.mode, Mode::Move);
+    assert_eq!(game.mission.world.elapsed_moves() - before, cost);
+    assert_same(&game, &replayed(&game), "steal the chosen item");
+}

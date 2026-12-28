@@ -30,6 +30,7 @@ pub(crate) const PANEL: PanelDef = PanelDef {
     choose,
 };
 
+pub(crate) mod actions;
 mod recreation;
 
 /// A shortcut may switch a reversible tool or read an instrument. Unknown

@@ -1,4 +1,6 @@
 //! The use menu as list data, and what the game says after a use.
+pub(crate) mod actions;
+
 use crt_core::{
     CareReport, CarrierDenial, CarrierOutcome, CarrierReport, CombatToolOutcome, CombatToolReport,
     FishingDenial, Item, ItemUse, ToolEffect, Transform, UseAction, UseDenial, UseReport, UseRule,
@@ -71,6 +73,7 @@ const LABELS: &[(&str, &str)] = &[
     ("Strike the striker", "점화하기"),
     ("Switch regulator", "조절기 여닫기"),
     ("Switch mode", "방식 바꾸기"),
+    ("Take a photo", "사진 찍기"),
     ("Tazer", "전기충격기"),
     ("Tighten", "조이기"),
     ("Tighten Limbs (high)", "활대 조이기 (강)"),
@@ -142,12 +145,16 @@ pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> List
     if let Some(page) = gadget_uses::page(game, menu, language) {
         return page;
     }
-    let tr = |ko, en| language.text(ko, en);
-    let world = &game.mission.world;
     if let Some(page) = menu.pages.last() {
         return super::gear::page(game, page.key, menu, language);
     }
-    let uses = world.item_uses();
+    main_list(game, menu, language, &game.mission.world.item_uses())
+}
+
+/// Both selectors share use previews and the extra actions of the chosen tool.
+fn main_list(game: &Session, menu: &PanelMenu, language: Language, uses: &[ItemUse]) -> ListPanel {
+    let tr = |ko, en| language.text(ko, en);
+    let world = &game.mission.world;
     let gear = super::gear::entries(game, language);
     let title = if uses.is_empty() && gear.is_empty() {
         tr(
@@ -195,10 +202,10 @@ pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> List
     list.rows.extend(gear);
     list.action('.', tr("사용", "Use"));
     // The keys of the parts that the chosen remedy can treat.
-    let chosen = uses
-        .iter()
-        .find(|it| menu.row.is_some() && row(it) == menu.row)
-        .or(uses.first());
+    let chosen = match menu.row {
+        Some(id) => uses.iter().find(|it| row(it) == Some(id)),
+        None => uses.first(),
+    };
     let own = chosen.is_some_and(|it| it.action.action == "BLOOD_DRAW" && it.denial.is_none());
     if own && world.can_draw_corpse_blood() {
         list.action('o', tr("내 피", "Own blood"));
@@ -211,7 +218,7 @@ pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> List
             }
         }
     }
-    gadget_uses::decorate(world, &uses, chosen, &mut list, language);
+    gadget_uses::decorate(world, uses, chosen, &mut list, language);
     list
 }
 

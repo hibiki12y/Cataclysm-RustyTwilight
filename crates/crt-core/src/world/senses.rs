@@ -107,7 +107,7 @@ pub(super) struct Senses {
     battery_moves: u32,
     here: Trace,
     parked: BTreeMap<String, Arc<Trace>>,
-    /// Sight across a boundary does not populate or activate the neighboring area.
+    /// Terrain seen before its area could be populated, including rock and open air.
     scouted: BTreeMap<[i32; 3], Arc<Trace>>,
     /// What the survivor wrote on the overmap, kept as BN gave it.
     notes: Vec<OvermapNote>,
@@ -745,6 +745,12 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn can_see_with(&self, pass: &SightPass, p: Point) -> bool {
+        if let Some(edge) = &self.zones.edge {
+            let (dx, dy) = self.melee_delta(p);
+            let distance = dx.abs().max(dy.abs());
+            return distance <= i32::from(pass.max_range())
+                && (distance == 1 || edge.visible.as_ref().is_some_and(|grid| grid.get(p.x, p.y)));
+        }
         if pass.blindfold && p != pass.player {
             return false;
         }
@@ -991,12 +997,91 @@ impl World<'_> {
             return;
         }
         let attenuation = self.weather_sound_attenuation();
-        let Some(s) = &mut self.senses else { return };
         let volume = volume.saturating_sub(attenuation);
-        if volume == 0 {
+        if volume == 0 || self.senses.is_none() {
             return;
         }
         let field = Arc::new(Signal::Sound.spread(&self.map, [(position, volume)]));
+        let noise = Noise {
+            position,
+            volume,
+            at,
+            maker,
+            field,
+        };
+        if let Some(edge) = self.zones.edge.as_ref() {
+            let projected = edge.project(position);
+            self.edge_noise(noise, projected, count, attenuation);
+        } else {
+            self.local_noise(noise, count, attenuation, true);
+        }
+    }
+
+    /// Keep the actual source on its own map. A survivor on the opposite
+    /// bank hears the signal where it crosses the boundary. A saved trace
+    /// stores the origin and intensity so it can rebuild the same field.
+    fn edge_noise(&mut self, noise: Noise, projected: [i32; 2], count: u16, attenuation: u8) {
+        let zone = self.active_zone().to_owned();
+        let Some(s) = &mut self.senses else { return };
+        let Noise {
+            position,
+            volume,
+            at,
+            maker,
+            field,
+        } = noise;
+        Arc::make_mut(s.parked.entry(zone).or_default()).record(Noise {
+            position,
+            volume,
+            at,
+            maker: maker.clone(),
+            field: Arc::default(),
+        });
+        if volume >= 110 {
+            self.signal_hordes(position, volume, at);
+        }
+        if volume >= 95 && self.advanced_tactics_enabled() {
+            self.rally_packs(position, at, |p| field.get(&p).copied().unwrap_or(0));
+        }
+        self.wake_sleepers_by_noise(|p| field.get(&p).copied().unwrap_or(0), at);
+        self.with_survivor_area(|world| {
+            let [x, y] = projected;
+            let entry = Point {
+                x: x.clamp(0, i32::from(world.map.width() - 1)) as u16,
+                y: y.clamp(0, i32::from(world.map.height() - 1)) as u16,
+            };
+            let dx = i32::from(entry.x) - x;
+            let dy = i32::from(entry.y) - y;
+            let exit = Point {
+                x: (i32::from(position.x) + dx - dx.signum()) as u16,
+                y: (i32::from(position.y) + dy - dy.signum()) as u16,
+            };
+            let cost = field::sound_obstacle(world.map.at(entry).expect("clamped entry"))
+                + if dx != 0 && dy != 0 { 4 } else { 3 };
+            let volume = field.get(&exit).copied().unwrap_or(0).saturating_sub(cost);
+            if volume > 0 {
+                let field = Arc::new(Signal::Sound.spread(&world.map, [(entry, volume)]));
+                let crossing = Noise {
+                    position: entry,
+                    volume,
+                    at,
+                    maker,
+                    field,
+                };
+                world.local_noise(crossing, count, attenuation, false);
+            }
+        });
+    }
+
+    fn local_noise(&mut self, noise: Noise, count: u16, attenuation: u8, original: bool) {
+        let Some(s) = &mut self.senses else { return };
+        let Noise {
+            position,
+            volume,
+            at,
+            maker,
+            field,
+        } = noise;
         let earlier = s.here.sounds.iter().filter(|n| n.at == at).count();
         let arrived = field.get(&self.player).copied();
         let bedside = arrived.unwrap_or(0);
@@ -1012,7 +1097,7 @@ impl World<'_> {
         if layered && volume > passages::STAIR_LOSS {
             self.pass_sound(&field, at, maker.as_deref());
         }
-        if volume >= 110 {
+        if original && volume >= 110 {
             self.signal_hordes(position, volume, at);
         }
         if volume >= 95 && self.advanced_tactics_enabled() {
@@ -1163,6 +1248,12 @@ impl World<'_> {
     }
 
     pub(super) fn refresh_senses(&mut self) {
+        // The light grid, scent and active sound paths still belong to the
+        // survivor's map, even if an adjacent blast has destroyed a wall.
+        if self.zones.edge.is_some() {
+            self.invalidate_visibility();
+            return;
+        }
         if let Some(s) = &mut self.senses {
             s.rebuild(&self.map, self.player, self.elapsed_moves);
             self.bump_sight_epoch();
@@ -1171,6 +1262,10 @@ impl World<'_> {
     }
 
     pub(super) fn refresh_door_senses(&mut self, door: Point) {
+        if self.zones.edge.is_some() {
+            self.invalidate_visibility();
+            return;
+        }
         if let Some(s) = &mut self.senses {
             s.update_door(&self.map, door, self.player, self.elapsed_moves);
             self.bump_sight_epoch();
@@ -1268,7 +1363,9 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn observe(&mut self) {
-        if self.senses.is_none() {
+        // The adjacent map's reserved return square is not an observer.
+        // The action will refresh the real sight after restoring the map.
+        if self.senses.is_none() || self.zones.edge.is_some() {
             return;
         }
         self.update_passage_light();

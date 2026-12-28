@@ -127,6 +127,15 @@ impl<'a> World<'a> {
             s.pursuits.clear();
         }
     }
+
+    /// Reentry or live combat supersedes this area's last departure.
+    /// Its actors cannot also spend the same time pursuing that passage.
+    pub(in crate::world) fn end_pursuit_from(&mut self, id: &str) {
+        if let Some(state) = &mut self.lifecycle {
+            state.pursuits.remove(id);
+        }
+    }
+
     /// Active-zone arrivals still on their last known route.
     pub fn approaching_monsters(&self) -> usize {
         self.lifecycle
@@ -185,12 +194,7 @@ impl<'a> World<'a> {
         if !self.advanced_tactics_enabled() || self.lifecycle.is_none() {
             return;
         }
-        // Re-entry returns control to the normal active map loop.
-        self.lifecycle
-            .as_mut()
-            .expect("enabled")
-            .pursuits
-            .remove(id);
+        self.end_pursuit_from(id);
         let Some((exit, entry)) = gates else {
             return;
         };

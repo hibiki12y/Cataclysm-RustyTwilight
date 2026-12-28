@@ -161,7 +161,7 @@ fn overmap_route_stops_before_enemy_and_unexplored() {
     let (catalog, maps) = data();
     let mut s = campaign();
     let far = RegionCoord::new(9, 9);
-    assert!(plan_overmap_route(&s.mission, far).is_none());
+    assert!(plan_overmap_route(&s, far).is_none());
     assert!(s.start_overmap_route(far).is_err());
 
     let east_coord = visit_east_and_return(&mut s);
@@ -192,6 +192,38 @@ fn overmap_route_stops_before_enemy_and_unexplored() {
     assert_eq!(step, RouteStep::Stopped(RouteStop::Enemy));
     assert!(s.overmap_route().is_none());
     assert_eq!(s.commands(), before_cmds);
+}
+
+/// Plan a route before a nearby note becomes dangerous. A resumed route must
+/// stop before moving, and clearing the radius must make the same route usable.
+#[test]
+fn overmap_route_avoids_new_danger_after_reload() {
+    let (catalog, maps) = data();
+    let mut game = campaign();
+    let east = visit_east_and_return(&mut game);
+    let mark = [east.x + 1, east.y + 1, 0];
+    let upstairs = [mark[0], mark[1], 1];
+    for at in [mark, upstairs] {
+        game.map_notes.write(at, "R;!:Hazard".into()).unwrap();
+    }
+    game.map_notes.mark_danger(upstairs, Some(20)).unwrap();
+    game.map_notes.mark_danger(mark, Some(0)).unwrap();
+    game.start_overmap_route(east).unwrap();
+    game.map_notes.mark_danger(mark, Some(1)).unwrap();
+    assert!(plan_overmap_route(&game, east).is_none());
+    let bytes = checkpoint::encode(catalog, &game).unwrap();
+    let mut loaded = checkpoint::decode_with_maps(&bytes, catalog, maps).unwrap();
+    let before = loaded.commands().to_owned();
+    assert_eq!(
+        loaded.step_overmap_route().unwrap(),
+        RouteStep::Stopped(RouteStop::Hazard)
+    );
+    assert!(loaded.overmap_route().is_none());
+    assert_eq!(loaded.commands(), before);
+    assert!(loaded.start_overmap_route(east).is_err());
+    loaded.map_notes.mark_danger(mark, None).unwrap();
+    loaded.start_overmap_route(east).unwrap();
+    assert_eq!(loaded.overmap_route().unwrap().legs, [Direction::East]);
 }
 
 /// Auto-travel steps record the exact same single-key commands as manual

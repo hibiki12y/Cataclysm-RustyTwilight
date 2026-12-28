@@ -39,10 +39,14 @@ pub(crate) fn step_safe(game: &Session, direction: Direction, pos: Point) -> Opt
 }
 
 fn cannot_walk(game: &Session) -> Option<RouteStop> {
-    let world = &game.mission.world;
     if game.mode != Mode::Move {
         return Some(RouteStop::NotMoveMode);
     }
+    walking_block(game)
+}
+
+fn walking_block(game: &Session) -> Option<RouteStop> {
+    let world = &game.mission.world;
     if game.mission.phase.finished() {
         return Some(RouteStop::Finished);
     }
@@ -98,15 +102,18 @@ fn enemy_near(world: &World, [x, y]: [i32; 2]) -> bool {
 
 impl Walk {
     pub fn plan(game: &Session, target: Point) -> Option<Self> {
+        if game.mode != Mode::Move {
+            return None;
+        }
+        Self::plan_local(game, target)
+    }
+
+    fn plan_local(game: &Session, target: Point) -> Option<Self> {
         let world = &game.mission.world;
         let known =
             |p| !world.senses_enabled() || world.can_see(p) || world.remembered(p).is_some();
         let mut here = world.player();
-        if game.mode != Mode::Move
-            || game.mission.phase.finished()
-            || target == here
-            || !known(target)
-        {
+        if game.mission.phase.finished() || target == here || !known(target) {
             return None;
         }
         let mut steps = VecDeque::new();

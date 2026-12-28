@@ -17,6 +17,13 @@ pub(crate) struct MapWindow {
     /// Absolute map-square position at web coordinate (0, 0), for camera tracking.
     pub origin: [i32; 2],
     pub padding: u16,
+    /// LOOK can show a different floor without relocating the survivor.
+    #[serde(skip_serializing_if = "on_player_floor")]
+    pub look_dz: i8,
+}
+
+fn on_player_floor(dz: &i8) -> bool {
+    *dz == 0
 }
 
 impl MapWindow {
@@ -30,10 +37,11 @@ impl MapWindow {
         Some(Self {
             origin: [x - i32::from(padding), y - i32::from(padding)],
             padding,
+            look_dz: 0,
         })
     }
 
-    fn translate(self, at: &mut Point) {
+    pub(crate) fn translate(self, at: &mut Point) {
         at.x += self.padding;
         at.y += self.padding;
     }
@@ -275,7 +283,7 @@ impl View {
         let Some(window) = scene.window else {
             return self.inspect(mission, point);
         };
-        if let Some(local) = window.local(point, mission) {
+        if let Some(local) = window.local(point, mission).filter(|_| window.look_dz == 0) {
             return self.inspect(mission, local);
         }
         let data = mission.world.map().catalog();

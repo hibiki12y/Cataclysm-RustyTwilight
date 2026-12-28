@@ -836,13 +836,19 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn step_npc(&mut self, id: u32, from: Point, step: Point) {
+        self.move_resident(id, from, step, false);
+    }
+
+    /// A companion asked to move aside can spend the next turn's moves.
+    /// Normal AI movement still waits for enough accumulated moves.
+    pub(super) fn move_resident(&mut self, id: u32, from: Point, step: Point, immediate: bool) {
         // npc::move_to pays for the attempt even on success. An idle NPC
         // does not call Character::wait_effects, and adjacent melee bypasses
         // move_to entirely.
         let npc = self.npc(id).expect("walker");
         if npc.webbed > 0 {
             let strength = npc.strength.saturating_add(self.companion_bonuses(id).1);
-            self.npc_mut(id).moves -= MOVES_PER_TURN;
+            self.spend_moves(id, MOVES_PER_TURN);
             self.spoil_aim(id);
             self.struggle_resident_web(id, strength);
             return;
@@ -880,10 +886,9 @@ impl World<'_> {
                 self.npc_mut(id).moves = 0;
                 return;
             }
-            let n = self.npc_mut(id);
-            if n.moves >= cost {
-                n.moves -= cost;
-                n.position = step;
+            if immediate || self.resident(id).moves >= cost {
+                self.spend_moves(id, cost);
+                self.npc_mut(id).position = step;
                 self.spoil_aim(id);
                 self.enter_resident_web(id);
                 self.resident_slips(id);
@@ -892,7 +897,7 @@ impl World<'_> {
         } else if doors && self.vehicle_at(step).is_some() {
             self.spoil_aim(id);
             if self.move_door(from, step, true, Walker::Npc) {
-                self.npc_mut(id).moves -= OPEN_MOVES;
+                self.spend_moves(id, OPEN_MOVES);
             } else {
                 self.npc_mut(id).moves = 0;
             }
@@ -902,7 +907,7 @@ impl World<'_> {
         } else if self.map.change_door(step, true) {
             self.refresh_senses();
             self.spoil_aim(id);
-            self.npc_mut(id).moves -= MOVES_PER_TURN;
+            self.spend_moves(id, MOVES_PER_TURN);
         }
     }
 

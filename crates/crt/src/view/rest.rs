@@ -49,13 +49,17 @@ impl Language {
         ]
     }
 
-    pub(super) fn calendar_date(self, now: ClockReading) -> String {
-        let season = match now.season {
+    pub(super) fn season_name(self, season: Season) -> &'static str {
+        match season {
             Season::Spring => self.text("봄", "Spring"),
             Season::Summer => self.text("여름", "Summer"),
             Season::Autumn => self.text("가을", "Autumn"),
             Season::Winter => self.text("겨울", "Winter"),
-        };
+        }
+    }
+
+    pub(super) fn calendar_date(self, now: ClockReading) -> String {
+        let season = self.season_name(now.season);
         format!("{season} {}{}", now.day, self.text("일", ""))
     }
 

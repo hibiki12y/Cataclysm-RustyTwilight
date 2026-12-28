@@ -15,7 +15,7 @@ use serde::Deserialize;
 use super::{http, AllowedHosts};
 use crate::{
     controls::Session,
-    mission::{InjuryStart, PowerOptions, Start},
+    mission::{InjuryStart, PickupMode, PowerOptions, Start},
     translate::Languages,
     view::{
         creation::{self, Survivor as SurvivorLabel},
@@ -240,6 +240,7 @@ pub(super) fn start<'s>(data: &Catalog, seed: u64, options: &'s CharacterOptions
         seed: Some(seed),
         campaign: true,
         scenario_world: true,
+        pickup: PickupMode::Manual,
         frontier_spawns: Some(false),
         powers: PowerOptions {
             implants: data.implant_rules(),

@@ -2,7 +2,7 @@
 //! and the peek. Only the peek takes time and is recorded.
 mod interaction;
 pub(crate) use interaction::{
-    nearby_with_edges, NearbyTab, EXAMINE, JUMP, LIST_ITEMS, PEEK, PICKUP,
+    nearby_with_edges, NearbyTab, EXAMINE, JUMP, LIST_ITEMS, PEEK, PICKUP, SMASH,
 };
 
 #[cfg(test)]

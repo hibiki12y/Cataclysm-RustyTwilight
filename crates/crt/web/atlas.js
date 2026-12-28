@@ -439,6 +439,7 @@ export function parseTileConfig(json, getSheetInfo, tilesetName = DEFAULT_TILESE
   }
   const baseWidth = parseDimension(info.width, 0);
   const baseHeight = parseDimension(info.height, 0);
+  const pixelScale = Number.isFinite(info.pixelscale) && info.pixelscale > 0 ? info.pixelscale : 1;
   const projection = info.iso === true ? 'isometric' : 'square';
 
   const pages = Object.hasOwn(json, 'tiles-new') ? json['tiles-new'] : null;
@@ -582,6 +583,7 @@ export function parseTileConfig(json, getSheetInfo, tilesetName = DEFAULT_TILESE
     art,
     baseWidth,
     baseHeight,
+    pixelScale,
     projection,
     margin,
     asciiOffset,
@@ -754,6 +756,7 @@ export class TileAtlas {
    *   art: ReturnType<typeof parseArt>[],
    *   baseWidth: number,
    *   baseHeight: number,
+   *   pixelScale?: number,
    *   projection: 'square' | 'isometric',
    *   margin: number,
    *   asciiOffset: number | null,
@@ -769,6 +772,7 @@ export class TileAtlas {
     this.art = data.art;
     this.baseWidth = data.baseWidth;
     this.baseHeight = data.baseHeight;
+    this.pixelScale = data.pixelScale ?? 1;
     this.projection = data.projection;
     this.marginTiles = Math.max(
       0,
@@ -1093,8 +1097,8 @@ export class TileAtlas {
       return false;
     }
     const { sheet, sx, sy, sw, sh, offsetX, offsetY } = src;
-    const iso = this.projection === 'isometric' && dst.h * 2 === dst.w;
-    const height = iso ? Math.trunc((dst.w * this.baseHeight) / this.baseWidth) : dst.h;
+    const iso = this.projection === 'isometric' && dst.h === Math.trunc(dst.w / 2);
+    const height = iso ? dst.spriteHeight ?? Math.trunc((dst.w * this.baseHeight) / this.baseWidth) : dst.h;
     const dx = dst.x + Math.trunc((offsetX * dst.w) / this.baseWidth);
     const dy = dst.y + dst.h - height + Math.trunc((offsetY * height) / this.baseHeight);
     const dw = Math.trunc((sw * dst.w) / this.baseWidth);

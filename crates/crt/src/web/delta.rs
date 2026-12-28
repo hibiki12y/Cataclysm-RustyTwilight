@@ -401,6 +401,8 @@ pub(super) struct WireSnapshot<'a> {
     scene: WireScene<'a>,
     hud: WireHud<'a>,
     actions: &'a [ActionItem],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    suggested_actions: Option<&'a [&'static str]>,
     navigation: &'a [ActionItem],
     #[serde(skip_serializing_if = "Option::is_none")]
     list: &'a Option<ListPanel>,
@@ -473,8 +475,10 @@ impl<'a> WireSnapshot<'a> {
             scrollable,
             screen,
             scene: _,
+            spectator_scene,
             hud,
             actions,
+            suggested_actions,
             navigation,
             list,
             flames,
@@ -488,6 +492,7 @@ impl<'a> WireSnapshot<'a> {
             guide,
             visuals,
             overmap_mini,
+            public_chart,
             map_notes,
             nearby,
             messages,
@@ -497,6 +502,11 @@ impl<'a> WireSnapshot<'a> {
             recipes,
             heard,
         } = snapshot;
+        let private_look = redact_seed && spectator_scene.is_some();
+        let (screen, overmap_mini) = match public_chart {
+            Some(chart) if redact_seed => (chart.screen.as_ref().unwrap_or(screen), &chart.mini),
+            _ => (screen, overmap_mini),
+        };
         let (wire_hud, wire_screen, wire_overmap, wire_messages) = if redact_seed {
             if let Some(seed) = hud.seed {
                 let mut clean_hud = hud.clone();
@@ -526,12 +536,12 @@ impl<'a> WireSnapshot<'a> {
         };
         Self {
             language: *language,
-            mode: *mode,
+            mode: if private_look { Mode::Move } else { *mode },
             action: *action,
             question,
             lesson,
             status,
-            map: *map,
+            map: private_look || *map,
             editing: *editing,
             item_action: *item_action,
             trade_edit: if redact_seed {
@@ -539,13 +549,26 @@ impl<'a> WireSnapshot<'a> {
             } else {
                 trade_edit.as_ref()
             },
-            scrollable: *scrollable,
-            screen: wire_screen,
+            scrollable: !private_look && *scrollable,
+            screen: if private_look {
+                WireScreen::Redacted(Box::new(Screen {
+                    cols: screen.cols,
+                    rows: screen.rows,
+                    title: Vec::new(),
+                    objective: None,
+                    notice: None,
+                    body: Vec::new(),
+                }))
+            } else {
+                wire_screen
+            },
             scene,
             hud: wire_hud,
-            actions,
-            navigation,
-            list,
+            actions: if private_look { &[] } else { actions },
+            suggested_actions: (!redact_seed && !suggested_actions.is_empty())
+                .then_some(suggested_actions),
+            navigation: if private_look { &[] } else { navigation },
+            list: if private_look { &None } else { list },
             flames,
             healing,
             blast_toll,
@@ -989,7 +1012,7 @@ impl SceneEncoder {
         snapshot: &'a Snapshot,
         redact_seed: bool,
     ) -> WireSnapshot<'a> {
-        let scene = &snapshot.scene;
+        let scene = snapshot.web_scene(redact_seed);
         let total = usize::from(scene.width).checked_mul(usize::from(scene.height));
         let same_frame = self.has_state
             && total.is_some()

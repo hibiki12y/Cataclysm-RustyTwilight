@@ -254,6 +254,8 @@ impl Session<'_> {
                     area: true,
                     anchor: None,
                     edge: None,
+                    dz: 0,
+                    fast: false,
                 });
                 Ok(None)
             }

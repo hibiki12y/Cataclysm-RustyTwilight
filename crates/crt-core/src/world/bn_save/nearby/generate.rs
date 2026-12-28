@@ -572,6 +572,67 @@ impl<'a> World<'a> {
         Ok(())
     }
 
+    /// Give a visible neighbor the same population and floor services it
+    /// would have on entry, without crossing, searching or advancing time.
+    /// Stage the entire change so an inaccessible floor or failed spawn
+    /// leaves neither entities nor item identities behind.
+    fn draw_neighbor(&mut self, maps: &MapLibrary, id: String, origin: Abs) -> Result<()> {
+        let Some(seed) = self
+            .scenario_seed()
+            .filter(|_| self.in_wave(gates::B_SCENARIO_NEIGHBORS))
+        else {
+            return self.draw_area(maps, &id, origin, true);
+        };
+        let mut next = self.clone();
+        next.draw_area(maps, &id, origin, true)?;
+        next.validate_native_floors()?;
+        let area = next
+            .zones
+            .parked
+            .get(&id)
+            .context("missing neighbor")?
+            .clone();
+        next.register_bare_traps(&id, &area.map);
+        next.register_bare_environment(&id, &area.map);
+        drop(area);
+        // Do not let vehicle placement or a modified worksite observe the
+        // map at the square reserved solely for returning to this area.
+        let senses = next.senses.take();
+        next.with_parked_area(&id, |world| -> Result<()> {
+            world.refresh_vehicle_sight();
+            let now = world.elapsed_moves;
+            world.enter_settlement(now);
+            world.advance_lifecycle(now, false);
+            if world.community_enabled() {
+                world.populate_neighbor_residents(seed)?;
+            }
+            if world.vehicles_enabled() {
+                let sections = world.scenario_sections();
+                world.populate_vehicle_sections(sections.as_deref(), seed)?;
+            }
+            Ok(())
+        })
+        .context("missing neighboring floor")??;
+        next.senses = senses;
+        next.refresh_vehicle_sight();
+        next.begin_offscreen(id);
+        *self = next;
+        Ok(())
+    }
+
+    /// A preview can be solid, disconnected or beyond the area budget.
+    /// Such terrain still participates in line of sight and map memory.
+    pub(in crate::world) fn populate_scenario_neighbor(
+        &mut self,
+        maps: &MapLibrary,
+        origin: Abs,
+    ) -> bool {
+        let Some((id, origin)) = self.undrawn_area(origin) else {
+            return false;
+        };
+        self.draw_neighbor(maps, id, origin).is_ok()
+    }
+
     /// Draw the area beyond a border of this one, if BN never saved it.
     pub fn draw_native_neighbor(&mut self, maps: &MapLibrary, dir: Direction) -> Result<()> {
         let next = match border(dir) {
@@ -581,7 +642,7 @@ impl<'a> World<'a> {
                 .and_then(|(target, _)| self.undrawn_area(target)),
         };
         match next {
-            Some((id, origin)) => self.draw_area(maps, &id, origin, true),
+            Some((id, origin)) => self.draw_neighbor(maps, id, origin),
             None => Ok(()),
         }
     }

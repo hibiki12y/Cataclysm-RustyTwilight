@@ -1,5 +1,7 @@
 //! The look screen as list data. It shows what `World::gaze` shows and names
 //! it. Which rows exist never depends on the language.
+mod harvest;
+
 use std::collections::BTreeSet;
 
 use crt_core::{
@@ -16,7 +18,7 @@ use super::{
 use crate::{
     controls::{
         look::{place, Key, PANEL},
-        PanelMenu, Session,
+        MapCursor, PanelMenu, Session,
     },
     mission::Mission,
 };
@@ -27,7 +29,38 @@ const WIDTH: usize = 50;
 /// A language-independent line number, displayed cells and longer description.
 type SquareLine = (u8, Vec<String>, String);
 
-/// Every text of the data passes here, the one place for translations.
+/// The list can point only at a visible, filtered row. The reticle is
+/// independent of the real cursor, which would accept movement and clicks.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub(crate) struct NearbyPreview {
+    pub at: Option<Point>,
+    pub categories: bool,
+}
+
+pub(super) fn nearby_preview(
+    game: &Session,
+    menu: &PanelMenu,
+    selected: Option<u64>,
+) -> Option<NearbyPreview> {
+    let window = MapWindow::for_mission(&game.mission)?;
+    let at = selected.and_then(Key::read).and_then(|key| match key {
+        Key::EdgeMonster(pos) | Key::EdgeNpc(pos) => window.margin(pos, &game.mission),
+        _ => {
+            let mut at = place(&game.mission.world, key)?;
+            window.translate(&mut at);
+            Some(at)
+        }
+    });
+    Some(NearbyPreview {
+        at,
+        categories: menu.nearby_categories
+            && menu
+                .nearby_tab
+                .map_or(true, |t| t == crate::controls::look::NearbyTab::Items),
+    })
+}
+
+/// Translate the optional item and creature descriptions on detail pages.
 fn data_text(language: Language, entry: Option<(&str, Option<&str>)>) -> String {
     entry.map_or_else(String::new, |(text, context)| {
         language.description_text(text, context)
@@ -333,25 +366,29 @@ impl<'w, 'a> Look<'w, 'a> {
     }
 
     fn resident_row(&self, key: Key, npc: &crt_core::community::Npc, place: String) -> PanelRow {
-        let mood = if npc.hostile {
+        let mood = if self.world().inattentive() {
+            self.tr("사람", "Human")
+        } else if npc.hostile {
             self.tr("적대", "Hostile")
+        } else if self.world().is_player_ally(npc.id) {
+            self.tr("동료", "Ally")
         } else {
             self.tr("이웃", "Neighbor")
         };
-        let name = if self.mission.scenario_world() {
-            self.view.language.resident_name(&npc.name).to_owned()
-        } else {
-            npc.name.clone()
-        };
-        PanelRow::new(
+        let name = self.view.inspected_resident(self.mission, &npc.name);
+        let mut row = PanelRow::new(
             key.id(),
             [
                 self.tr("생물", "Creature").to_owned(),
-                name,
+                name.to_owned(),
                 mood.to_owned(),
                 place,
             ],
-        )
+        );
+        if self.mission.scenario_world() {
+            row.detail = super::community::describe_resident(self.world(), npc, self.view.language);
+        }
+        row
     }
 
     /// The neighbor's local coordinates are never passed to monster_look:
@@ -391,7 +428,7 @@ impl<'w, 'a> Look<'w, 'a> {
     }
 
     /// The list of everything in view.
-    fn everything(&self, edges: &[EdgeCreature]) -> Vec<PanelRow> {
+    fn everything(&self, edges: &[EdgeCreature], by_category: bool) -> Vec<PanelRow> {
         let world = self.world();
         let mut creatures = Vec::new();
         for s in world.creatures_in_view(&self.gaze) {
@@ -462,7 +499,11 @@ impl<'w, 'a> Look<'w, 'a> {
                     String::new(),
                     self.whereabouts(s.distance, s.bearing),
                 ];
-                things.push((order, self.body_row(body.slot, &body.monster, cells)));
+                things.push((
+                    "corpses",
+                    order,
+                    self.body_row(body.slot, &body.monster, cells),
+                ));
             }
         }
         for group in self.groups() {
@@ -482,16 +523,28 @@ impl<'w, 'a> Look<'w, 'a> {
                 let n = squares.len();
                 count.push_str(self.tr(&format!(" ({n}칸)"), &format!(" ({n} squares)")));
             }
+            let (category, label) = if by_category {
+                world
+                    .inventory_group(first.id)
+                    .map(|(id, source)| {
+                        (id, self.view.language.inventory_category_label(id, source))
+                    })
+                    .unwrap_or(("other", self.tr("기타", "Other")))
+            } else {
+                ("", self.tr("물품", "Item"))
+            };
             let cells = vec![
-                self.tr("물품", "Item").to_owned(),
+                label.to_owned(),
                 self.name(first) + &self.wear(group.key.2),
                 count,
                 self.whereabouts(distance, bearing),
             ];
-            things.push((group.order, self.item_row(first, cells)));
+            things.push((category, group.order, self.item_row(first, cells)));
         }
-        things.sort_by_key(|&(order, _)| order);
-        rows.extend(things.into_iter().map(|(_, row)| row));
+        // Keep the original distance order within each category. Never
+        // sort by translated names, as that would change the selected id.
+        things.sort_by_key(|&(category, order, _)| (by_category.then_some(category), order));
+        rows.extend(things.into_iter().map(|(_, _, row)| row));
         rows
     }
 
@@ -537,10 +590,9 @@ impl<'w, 'a> Look<'w, 'a> {
         let catalog = self.world().map().catalog();
         (
             self.view.ground_name(terrain).to_owned(),
-            data_text(
-                self.view.language,
-                catalog.description_entry(Described::Terrain, &terrain.id),
-            ),
+            self.view
+                .language
+                .tile_description(catalog, Described::Terrain, &terrain.id),
         )
     }
 
@@ -576,12 +628,10 @@ impl<'w, 'a> Look<'w, 'a> {
                     self.tr("가구", "Furniture").to_owned(),
                     self.view.ground_name(furniture).to_owned(),
                 ],
-                data_text(
-                    self.view.language,
-                    self.world()
-                        .map()
-                        .catalog()
-                        .description_entry(Described::Furniture, &furniture.id),
+                self.view.language.tile_description(
+                    self.world().map().catalog(),
+                    Described::Furniture,
+                    &furniture.id,
                 ),
             ));
         }
@@ -770,13 +820,21 @@ impl<'w, 'a> Look<'w, 'a> {
             }
             lines.push((8, cells, description(Described::Monster, kind.id())));
         }
-        if let Some((_, hostile)) = objects.resident {
-            let name = if hostile {
+        if let Some((id, hostile)) = objects.resident {
+            let npc = world.npc(id);
+            let name = if let Some(person) = npc {
+                self.view
+                    .inspected_resident(self.mission, &person.name)
+                    .to_owned()
+            } else if hostile {
                 tr("적대적 생존자", "Hostile survivor")
             } else {
                 tr("생존자", "Survivor")
             };
-            lines.push((9, vec![tr("생물", "Creature"), name], String::new()));
+            let detail = npc
+                .map(|n| super::community::describe_resident(world, n, language))
+                .unwrap_or_default();
+            lines.push((9, vec![tr("생물", "Creature"), name], detail));
         }
         if objects.vehicle.is_some() {
             lines.push((10, vec![tr("차량", "Vehicle")], String::new()));
@@ -825,6 +883,189 @@ impl<'w, 'a> Look<'w, 'a> {
         Some(list)
     }
 
+    /// A remembered square may provide a glyph, never a live description.
+    /// An opening names only the visible creature and surfaces on its floor.
+    fn opening_subjects(&self, cursor: MapCursor) -> (Vec<PanelRow>, Option<crt_core::Cell<'a>>) {
+        if cursor.edge.is_some() || cursor.dz >= 0 {
+            return (vec![], None);
+        }
+        let Some(below) =
+            self.gaze.openings().into_iter().find(|opening| {
+                opening.depth == cursor.dz.unsigned_abs() && opening.at == cursor.at
+            })
+        else {
+            return (vec![], None);
+        };
+        let mut rows: Vec<_> = self
+            .surface(below.cell, String::new())
+            .into_iter()
+            .map(|(line, cells, detail)| {
+                let mut row = PanelRow::new(Key::Line(cursor.at, line).id(), cells);
+                row.detail = detail;
+                row
+            })
+            .collect();
+        let label = self.tr("생물", "Creature");
+        if let Some(creature) = &below.monster {
+            let name = self.view.language.creature_name(self.world(), creature);
+            let mut row = PanelRow::new(Key::Text(8).id(), [label, name]);
+            row.detail = data_text(
+                self.view.language,
+                self.world()
+                    .map()
+                    .catalog()
+                    .description_entry(Described::Monster, creature.kind.id()),
+            );
+            rows.push(row);
+        }
+        if let Some(person) = below.resident {
+            let name = self.view.inspected_resident(self.mission, &person.name);
+            let mut row = PanelRow::new(Key::Text(9).id(), [label, name]);
+            if let Some(npc) = self.world().npc(person.id) {
+                row.detail =
+                    super::community::describe_resident(self.world(), npc, self.view.language);
+            }
+            rows.push(row);
+        }
+        (rows, Some(below.cell))
+    }
+
+    /// BN's extended description defaults to a visible creature, then
+    /// furniture and finally terrain. A memory never supplies live details.
+    fn extended_description(&self, cursor: MapCursor) -> ListPanel {
+        let (rows, visible_cell) = if cursor.dz != 0 {
+            self.opening_subjects(cursor)
+        } else if let Some(target) = cursor.edge {
+            self.mission
+                .scenario_maps()
+                .and_then(|maps| {
+                    self.gaze
+                        .scenario_edges(maps)
+                        .into_iter()
+                        .find_map(|square| match square {
+                            EdgeSquare::Shown { at, cell, .. } if at == target => {
+                                Some((self.edge_square_rows(Some(square)), Some(cell)))
+                            }
+                            _ => None,
+                        })
+                })
+                .unwrap_or_default()
+        } else if self.gaze.sees(cursor.at) {
+            (
+                self.square_rows(cursor.at),
+                self.world().map().at(cursor.at),
+            )
+        } else {
+            (Vec::new(), None)
+        };
+        let mut subjects = [None, None, None];
+        let mut sign = None;
+        for row in rows {
+            let index = match Key::read(row.id) {
+                Some(Key::Monster(_) | Key::Npc(_)) => 0,
+                Some(Key::Line(_, 1)) => 1,
+                Some(Key::Line(_, 0)) => 2,
+                Some(Key::Text(8 | 9)) if cursor.edge.is_some() || cursor.dz != 0 => 0,
+                Some(Key::Text(1)) if cursor.edge.is_some() => 1,
+                Some(Key::Text(0)) if cursor.edge.is_some() => 2,
+                Some(Key::Line(_, 2)) => {
+                    sign = Some(row.cells.join(" "));
+                    continue;
+                }
+                _ => continue,
+            };
+            subjects[index] = Some(row);
+        }
+        if let Some(cell) = visible_cell {
+            for (index, tile) in [(1, cell.furniture), (2, Some(cell.terrain))] {
+                if let (Some(row), Some(tile)) = (&mut subjects[index], tile) {
+                    self.describe_harvest(tile, &mut row.detail);
+                }
+            }
+        }
+        if cursor.dz == 0 && cursor.edge.is_none() && cursor.at == self.world().player() {
+            let world = self.world();
+            let language = self.view.language;
+            let name = self
+                .mission
+                .survivor_name()
+                .unwrap_or(self.tr("당신", "You"));
+            let mut avatar = PanelRow::new(Key::Text(0).id(), ["", name]);
+            let mut lines = Vec::new();
+            if let Some(injuries) = world.injuries() {
+                lines.extend(injuries.parts().map(|(part, state)| {
+                    format!("{} {}/{}", language.body_part(part), state.hp, state.max_hp)
+                }));
+            }
+            let empty = self.tr("없음", "Nothing");
+            let weapon = world
+                .weapon()
+                .map_or(empty, |kind| language.item_name_of(world, kind));
+            lines.push(format!("{} {weapon}", self.tr("손에 든 물품", "Wielding:")));
+            let worn: Vec<_> = world
+                .worn_armor_ids()
+                .filter_map(|id| world.instance(id))
+                .map(|it| self.name(it))
+                .collect();
+            let clothes = if worn.is_empty() {
+                empty.to_owned()
+            } else {
+                worn.join(", ")
+            };
+            lines.push(format!("{} {clothes}", self.tr("착용 장비", "Wearing:")));
+            avatar.detail = lines.join(" · ");
+            subjects[0] = Some(avatar);
+        }
+        let first = subjects.iter().position(Option::is_some).unwrap_or(2);
+        let labels = [
+            (
+                'c',
+                self.tr("생물", "Creature"),
+                self.tr(
+                    "이곳에 보이는 생물이 없습니다.",
+                    "You do not see any creature here.",
+                ),
+            ),
+            (
+                'f',
+                self.tr("가구", "Furniture"),
+                self.tr(
+                    "이곳에 보이는 가구가 없습니다.",
+                    "You do not see any furniture here.",
+                ),
+            ),
+            (
+                't',
+                self.tr("지형", "Terrain"),
+                self.tr(
+                    "이곳의 지형이 보이지 않습니다.",
+                    "You can't see the terrain here.",
+                ),
+            ),
+        ];
+        let mut list = ListPanel::new(PANEL.id, self.tr("상세 설명", "Extended description"));
+        for (index, (key, label, missing)) in labels.into_iter().enumerate() {
+            let mut row = PanelRow::new(Key::Text(index as u16).id(), [label]);
+            row.shortcut = Some(key);
+            row.enabled = false;
+            if let Some(subject) = subjects[index].take() {
+                row.cells.extend(subject.cells.into_iter().skip(1));
+                row.detail = subject.detail;
+            } else {
+                row.detail = missing.to_owned();
+            }
+            if let Some(sign) = &sign {
+                if !row.detail.is_empty() {
+                    row.detail.push_str(" · ");
+                }
+                row.detail.push_str(sign);
+            }
+            list.rows.push(row);
+        }
+        list.rows.rotate_left(first);
+        list
+    }
+
     fn square_rows(&self, at: Point) -> Vec<PanelRow> {
         let world = self.world();
         let mut rows: Vec<PanelRow> = Vec::new();
@@ -851,8 +1092,13 @@ impl<'w, 'a> Look<'w, 'a> {
                 .npcs()
                 .filter(|n| n.alive() && n.zone == world.active_zone() && n.position == at);
             for n in residents {
-                let cells = [self.tr("생물", "Creature").to_owned(), n.name.clone()];
+                let name = self.view.inspected_resident(self.mission, &n.name);
+                let cells = [self.tr("생물", "Creature").to_owned(), name.to_owned()];
                 let mut entry = PanelRow::new(Key::Npc(n.id).id(), cells);
+                if self.mission.scenario_world() {
+                    entry.detail =
+                        super::community::describe_resident(world, n, self.view.language);
+                }
                 // The page of this square is open already.
                 entry.enabled = false;
                 rows.push(entry);
@@ -1317,6 +1563,9 @@ pub(crate) fn list_with_edges(
         mission,
         gaze: world.gaze(),
     };
+    if let Some(cursor) = menu.return_look.filter(|_| menu.id == PANEL.id) {
+        return look.extended_description(cursor);
+    }
     let tr = |ko: &'static str, en: &'static str| language.text(ko, en);
     let pages: Vec<_> = menu.pages.iter().filter_map(|p| Key::read(p.key)).collect();
     if pages.len() != menu.pages.len() {
@@ -1330,9 +1579,17 @@ pub(crate) fn list_with_edges(
     let selected = menu.row.and_then(Key::read);
     let mut list = match pages.last().copied() {
         None => {
-            let title = format!("{}{corner}", tr("둘러보기", "Look around"));
+            let mut title = format!("{}{corner}", tr("둘러보기", "Look around"));
+            if menu.cursor.is_some_and(|c| c.fast) {
+                title.push_str(&format!(" ×{}", game.fast_scroll_offset()));
+            }
             let mut list = ListPanel::new(PANEL.id, title);
-            list.rows = look.everything(edges);
+            if let Some(cursor) = menu.cursor.filter(|cursor| cursor.dz != 0) {
+                list.title
+                    .push_str(&format!(" · Z {:+}", world.elevation() + cursor.dz));
+                return list;
+            }
+            list.rows = look.everything(edges, menu.nearby_categories);
             list.empty = list.rows.is_empty().then(|| {
                 tr(
                     "보이는 물품, 생물, 차량이 없습니다.",

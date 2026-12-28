@@ -469,6 +469,16 @@ impl World<'_> {
                     offers.push(line(None, plan(None)));
                 } else {
                     offers.extend(tools.iter().map(|&id| line(Some(id), plan(Some(id)))));
+                    // Examining a lock can prefer the integrated toolset over
+                    // a bar on the ground. Replay must find that same row in
+                    // nearby work. Keep older campaigns' tool lists intact.
+                    if job.id == "pry"
+                        && self.scenario_origin().is_some()
+                        && self.bionic_active("bio_tools")
+                        && self.implant_fits(worker, job.tools)
+                    {
+                        offers.push(line(None, plan(None)));
+                    }
                 }
             }
         }

@@ -1,5 +1,6 @@
-//! The worn armor from the outermost piece inward (BN's armor layers screen),
-//! and the words for a refused garment.
+//! Worn armor and the words for a refused garment.
+
+pub(crate) mod sort;
 
 use crt_core::{ArmorLayer, WearDenial, World};
 

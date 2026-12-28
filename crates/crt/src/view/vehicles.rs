@@ -44,7 +44,7 @@ impl Language {
         }
     }
 
-    pub(super) fn vehicle_name<'a>(self, world: &'a World, v: &'a Vehicle) -> &'a str {
+    pub(crate) fn vehicle_name<'a>(self, world: &'a World, v: &'a Vehicle) -> &'a str {
         if v.is_wreck() {
             self.text("잔해", "Wreckage")
         } else if v.prototype == "none" {

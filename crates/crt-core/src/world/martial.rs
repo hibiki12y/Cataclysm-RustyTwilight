@@ -596,10 +596,11 @@ impl<'a> World<'a> {
             return;
         }
         let from = self.zombies[index].position;
-        let Some(dir) = Direction::ALL
-            .into_iter()
-            .find(|&d| self.player.neighbor(d) == Some(from))
-        else {
+        let (dx, dy) = self.melee_delta(from);
+        if dx.abs().max(dy.abs()) != 1 {
+            return;
+        }
+        let Some(dir) = super::survey::offset_bearing(i64::from(dx), i64::from(dy)) else {
             return;
         };
         if self.zombies[index]
@@ -619,6 +620,11 @@ impl<'a> World<'a> {
     }
 
     pub(super) fn switch_side(&mut self, index: usize) {
+        // Switching sides through a border would transfer the actor to
+        // another area's roster. Never use the reserved return point.
+        if self.zones.edge.is_some() {
+            return;
+        }
         let actor = &self.zombies[index];
         let opposite = Direction::ALL
             .into_iter()
@@ -634,6 +640,7 @@ impl<'a> World<'a> {
             return false;
         };
         if tile.move_cost().is_none()
+            || self.zones.edge.is_some() && self.player == next
             || self.npc_at(next).is_some()
             || self.vehicle_at(next).is_some()
             || self.zombies.iter().any(|z| z.position == next)

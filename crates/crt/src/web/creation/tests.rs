@@ -1,4 +1,5 @@
 mod monitors;
+mod overmap;
 mod travel;
 
 use super::*;
@@ -1246,6 +1247,7 @@ fn scenario_overmap_notes_are_private_and_survive_floor_changes() {
             at,
             NoteAction::Remove {
                 previous: "!: 비밀표식".into(),
+                previous_radius: None,
             },
         ),
         &mut game,
@@ -1273,6 +1275,7 @@ fn scenario_overmap_notes_are_private_and_survive_floor_changes() {
             below,
             NoteAction::Remove {
                 previous: "지하창고".into(),
+                previous_radius: None,
             },
         ),
         &mut game,
@@ -1284,6 +1287,102 @@ fn scenario_overmap_notes_are_private_and_survive_floor_changes() {
     );
     assert_eq!(game.map_notes.at(at).unwrap().text, "!: 비밀표식");
     assert_eq!(game.mission.world.elapsed_moves(), start);
+}
+
+/// Send the browser's note commands through the client, then load the mark
+/// from a checkpoint. Editing must keep its radius private and reject stale
+/// deletion or clearing requests, even if the text itself has not changed.
+#[test]
+fn scenario_overmap_note_danger_is_private_and_persistent() {
+    use crate::{
+        client::{status::Status, tests::Table, Command, Input, Refused},
+        view::{snapshot::Snapshot, Language},
+        web::delta::SceneEncoder,
+    };
+    use serde_json::json;
+    let mut game = play("evacuee", "unemployed");
+    let mut table = Table::new(&game);
+    let start = game.mission.world.elapsed_moves();
+    let player = game.overmap_center();
+    table.type_keys("ml>", &mut game);
+    let at = game.overmap_center();
+    assert_eq!(at, [player[0] + 1, player[1], player[2] - 1]);
+    let send = |action| {
+        serde_json::from_value::<Command>(json!({"cmd":"map_note", "at":at, "action":action}))
+            .unwrap()
+    };
+    let danger = |text: &str, previous: Option<u8>, radius: Option<u8>| {
+        send(json!({"op":"danger","previous":text,"previous_radius":previous,"radius":radius}))
+    };
+    let raw = "r;!:SPRITE:toolbox;비밀 표식 LABEL:지하 보급소";
+    let edit = "G;$:SPRITE:toolbox;비밀 표식 LABEL:지하 창고";
+    table.done(
+        send(json!({"op":"set","previous":null,"text":raw})),
+        &mut game,
+    );
+    table.refused(danger(raw, None, Some(21)), &mut game, Refused::NotNow);
+    table.done(danger(raw, None, Some(0)), &mut game);
+    table.refused(danger(raw, None, Some(3)), &mut game, Refused::NotNow);
+    table.done(danger(raw, Some(0), Some(20)), &mut game);
+    table.done(
+        send(json!({"op":"set","previous":raw,"text":edit})),
+        &mut game,
+    );
+    table.refused(danger(raw, Some(20), None), &mut game, Refused::NotNow);
+    table.refused(
+        send(json!({"op":"remove","previous":edit})),
+        &mut game,
+        Refused::NotNow,
+    );
+    table.press(Input::Char('m'), &mut game);
+    let (data, maps) = checkout();
+    let bytes = checkpoint::encode(data, &game).unwrap();
+    let mut loaded = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+    assert_eq!(loaded.map_notes, game.map_notes);
+    // Serialize an invalid session through the normal encoder so the checksum
+    // passes and restoration actually reaches the note validator.
+    let mut bad = serde_json::to_value(&game.map_notes).unwrap();
+    bad["entries"][0]["danger_radius"] = json!(21);
+    game.map_notes = serde_json::from_value(bad).unwrap();
+    let err = checkpoint::decode_with_maps(&checkpoint::encode(data, &game).unwrap(), data, maps)
+        .err()
+        .expect("a radius over 20 must fail restoration");
+    assert!(format!("{err:#}").contains("invalid map note"), "{err:#}");
+    table.press(Input::Char('m'), &mut loaded);
+    table.done(send(json!({"op":"locate"})), &mut loaded);
+    let snap = Snapshot::for_web(&loaded, Status::default(), Language::Ko);
+    let mut encoder = SceneEncoder::new();
+    let owner = serde_json::to_value(encoder.encode_for_role(&snap, false)).unwrap();
+    let sheet = &owner["map_notes"];
+    assert_eq!(sheet["player"], json!(player));
+    assert_eq!(sheet["center"], json!(at));
+    assert_eq!(sheet["dangerous"], true);
+    let note = &sheet["entries"][0];
+    assert_eq!(note["text"], edit);
+    assert_eq!(note["symbol"], "$");
+    assert_eq!(note["color"], "green");
+    assert_eq!(note["danger_radius"], 20);
+    assert_eq!(note["sprite"], "toolbox");
+    assert_eq!(note["label"], "지하 창고");
+    let watch = serde_json::to_value(encoder.encode_for_role(&snap, true)).unwrap();
+    assert!(watch.get("map_notes").is_none());
+    let public = watch.to_string();
+    for private in ["비밀 표식", "지하 창고", "danger_radius", "SPRITE:toolbox"] {
+        assert!(!public.contains(private), "leaked {private}");
+    }
+    table.press(Input::Char('l'), &mut loaded);
+    table.refused(danger(edit, Some(20), None), &mut loaded, Refused::NotNow);
+    assert!(loaded.map_notes.is_dangerous(loaded.overmap_center()));
+    table.done(send(json!({"op":"locate"})), &mut loaded);
+    table.done(danger(edit, Some(20), None), &mut loaded);
+    assert!(!loaded.map_notes.is_dangerous(at));
+    table.done(danger(edit, None, Some(0)), &mut loaded);
+    table.done(
+        send(json!({"op":"remove","previous":edit,"previous_radius":0})),
+        &mut loaded,
+    );
+    assert!(loaded.map_notes.is_empty());
+    assert_eq!(loaded.mission.world.elapsed_moves(), start);
 }
 
 /// The overmap period toggles between ground level and the survivor's floor
@@ -1305,42 +1404,83 @@ fn scenario_overmap_surface_key_preserves_the_inspection_column() {
     assert!(game.commands().is_empty());
 }
 
-/// Zoom the actual web chart around a panned cursor. At every scale the
-/// player marker stays one tile west and unseen terrain stays unexplored.
+/// Cycle BN's five map scales in both directions around a panned cursor.
+/// The same terrain, player marker and cursor must line up after each wrap.
 #[test]
 fn scenario_overmap_zoom_preserves_cursor_memory_and_turn() {
     use crate::{
-        client::{status::Status, tests::Table, Input},
+        client::{status::Status, tests::Table, Command, Input},
+        map_notes::NoteAction,
         view::{screen::plain, snapshot::Snapshot, Language},
     };
     let mut game = play("evacuee", "unemployed");
     let mut table = Table::new(&game);
     let before = game.mission.world.elapsed_moves();
+    let start = game.overmap_center();
     table.press(Input::Char('m'), &mut game);
     table.press(Input::Right, &mut game);
     let center = game.overmap_center();
-    let mut mini = None;
-    for (key, width, height) in [
-        ('Z', 95, 45),
-        ('Z', 95, 45),
-        ('z', 63, 29),
-        ('z', 31, 15),
-        ('z', 31, 15),
-        ('Z', 63, 29),
+    let snapshot = |game: &Session| Snapshot::for_web(game, Status::default(), Language::En);
+    let initial = snapshot(&game);
+    let baseline = plain(&initial.screen.body[15].line);
+    let terrain = baseline.chars().skip(24).take(15).collect::<String>();
+    for (key, scale, width, height) in [
+        ('Z', 8, 127, 59),
+        ('Z', 4, 255, 119),
+        ('Z', 64, 15, 7),
+        ('Z', 32, 31, 15),
+        ('Z', 16, 63, 29),
+        ('z', 32, 31, 15),
+        ('z', 64, 15, 7),
+        ('z', 4, 255, 119),
+        ('z', 8, 127, 59),
+        ('z', 16, 63, 29),
     ] {
         table.press(Input::Char(key), &mut game);
-        let frame = Snapshot::for_web(&game, Status::default(), Language::En);
+        let frame = snapshot(&game);
+        assert_eq!(game.overmap_zoom, scale);
         assert_eq!(frame.screen.body.len(), height + 2, "{key}");
         let middle = &frame.screen.body[1 + height / 2].line;
-        assert_eq!(plain(middle).chars().nth(width / 2 - 1), Some('@'));
-        assert!(middle.iter().any(|s| s.bg == Some(4)));
-        assert_eq!(plain(middle).chars().nth(width - 1), Some('#'));
+        let row = plain(middle);
+        let local = row.chars().skip(width / 2 - 7).take(15).collect::<String>();
+        assert_eq!(local, terrain);
+        assert_eq!(row.chars().nth(width / 2 - 1), Some('@'));
+        let cursor = middle
+            .iter()
+            .flat_map(|span| span.text.chars().map(move |_| span.bg))
+            .nth(width / 2);
+        assert_eq!(cursor, Some(Some(4)));
+        if width > 15 {
+            assert_eq!(row.chars().nth(width - 1), Some('#'));
+        }
         assert_eq!(game.overmap_center(), center);
         assert_eq!(game.mission.world.elapsed_moves(), before);
-        assert_eq!(
-            mini.get_or_insert_with(|| frame.overmap_mini.clone()),
-            &frame.overmap_mini
-        );
+        assert_eq!(initial.overmap_mini, frame.overmap_mini);
     }
+
+    table.press(Input::Char('>'), &mut game);
+    let at = game.overmap_center();
+    table.done(
+        Command::MapNote {
+            at,
+            action: NoteAction::Set {
+                previous: None,
+                text: "Below the entrance".into(),
+            },
+        },
+        &mut game,
+    );
+    let note = snapshot(&game).map_notes.unwrap();
+    table.press(Input::Char('z'), &mut game);
+    assert_eq!(snapshot(&game).map_notes.unwrap(), note);
+    table.press(Input::Char('f'), &mut game);
+    table.press(Input::Left, &mut game);
+    assert_eq!(game.overmap_center(), [at[0] - 5, at[1], at[2]]);
+    table.press(Input::Esc, &mut game);
+    table.press(Input::Char('m'), &mut game);
+    assert_eq!(game.overmap_center(), start);
+    assert_eq!(game.overmap_step(), 1);
+    assert_eq!(game.overmap_zoom, 32);
+    assert_eq!(game.mission.world.elapsed_moves(), before);
     assert!(game.commands().is_empty());
 }

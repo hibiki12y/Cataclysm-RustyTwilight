@@ -9,6 +9,10 @@ impl Walk {
         if cannot_walk(game).is_some() {
             return None;
         }
+        Self::plan_edge(game, target)
+    }
+
+    fn plan_edge(game: &Session, target: Point) -> Option<Self> {
         let mission = &game.mission;
         let window = MapWindow::for_mission(mission)?;
         let route = mission
@@ -24,6 +28,75 @@ impl Walk {
             due: None,
             window: Some(window),
         })
+    }
+
+    /// BN's LOOK travel stops next to the inspected square. Keep the cursor
+    /// open on failure and never use neighbors to probe an unknown target.
+    pub(in crate::client) fn from_look(game: &Session) -> Option<Self> {
+        let cursor = game.look_cursor()?;
+        if cursor.dz != 0 {
+            return None;
+        }
+        let mission = &game.mission;
+        let world = &mission.world;
+        let window = MapWindow::for_mission(mission)?;
+        if walking_block(game).is_some() {
+            return None;
+        }
+        let target = if let Some(relative) = cursor.edge {
+            let known = world
+                .gaze()
+                .scenario_edges(mission.scenario_maps()?)
+                .into_iter()
+                .any(|square| match square {
+                    EdgeSquare::Shown { at, .. } | EdgeSquare::Memory { at, .. } => at == relative,
+                });
+            if !known {
+                return None;
+            }
+            window.margin(relative, mission)?
+        } else {
+            if world.senses_enabled()
+                && !world.can_see(cursor.at)
+                && world.remembered(cursor.at).is_none()
+            {
+                return None;
+            }
+            let mut at = cursor.at;
+            window.translate(&mut at);
+            at
+        };
+        let mut here = world.player();
+        window.translate(&mut here);
+        let distance = |p: &Point| here.x.abs_diff(p.x).max(here.y.abs_diff(p.y));
+        if distance(&target) <= 1 {
+            return None;
+        }
+        let plan = |p| match window.local(p, mission) {
+            Some(at) => Self::plan_local(game, at),
+            None => Self::plan_edge(game, p),
+        };
+        if let Some(mut route) = plan(target) {
+            // Opening a door and entering it use the same destination twice.
+            while route
+                .steps
+                .back()
+                .is_some_and(|&(_, at)| at == route.target)
+            {
+                route.steps.pop_back();
+            }
+            route.target = route.steps.back()?.1;
+            return Some(route);
+        }
+        // An obstacle such as a locker may itself be impassable. BN tries
+        // the nearest reachable adjacent square in that case.
+        let mut neighbors: Vec<_> = Direction::ALL
+            .into_iter()
+            .filter_map(|dir| target.neighbor(dir))
+            .filter(|&p| window.contains(p, mission))
+            .collect();
+        neighbors.sort_by_key(distance);
+        neighbors.into_iter().find_map(plan)
     }
 
     pub(in crate::client) fn targets_local(&self, at: Point) -> bool {

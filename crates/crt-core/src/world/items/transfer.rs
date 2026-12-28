@@ -3,6 +3,11 @@
 //! beside them. Three BN activities price a move: a pickup into the bag, a
 //! drop out of it (Character::item_handling_cost) and a move between two
 //! places (pickup::cost_to_move_item).
+mod nearby;
+mod neighbor;
+
+pub use nearby::NearbyPlace;
+
 use std::cmp::Reverse;
 
 use anyhow::{ensure, Context, Result};
@@ -90,12 +95,17 @@ pub(super) fn time_for(cost: u32, speed: u32, credit: &mut u64) -> u32 {
     u32::try_from(time).unwrap_or(u32::MAX)
 }
 
+/// Available millilitres and milligrams, or no limit when storage is disabled.
+enum Space {
+    Full,
+    Available(Option<(u64, u64)>),
+}
+
 /// One item on its way.
 struct Moving {
     id: u64,
     /// Units that this transfer asks of it, at most all of them.
     want: u32,
-    units: u32,
 }
 
 impl World<'_> {
@@ -117,7 +127,12 @@ impl World<'_> {
             }
         }
         let mut holds = Vec::new();
-        for v in self.vehicles() {
+        // A temporary neighbor view has only the far map. Do not measure
+        // food temperature inside an unreachable vehicle on the home map.
+        for v in self
+            .vehicles()
+            .filter(|v| v.zone == self.active_zone() && v.speed == 0)
+        {
             for hold in self.cargo_holds(v.id) {
                 if self.reachable_hold(v.id, hold.part).is_some() {
                     holds.push((v.id, hold.part));
@@ -164,11 +179,9 @@ impl World<'_> {
                 .filter(|it| it.position.is_none() && !it.equipped)
                 .map(|it| it.id)
                 .collect(),
-            TransferPlace::Ground(p) if self.can_access_items(p) => self
-                .instances()
-                .filter(|it| it.position == Some(p))
-                .map(|it| it.id)
-                .collect(),
+            TransferPlace::Ground(p) if self.can_access_items(p) => {
+                self.ground_instances_at(p).map(|it| it.id).collect()
+            }
             TransferPlace::Ground(_) => Vec::new(),
             TransferPlace::Hold { vehicle, part }
                 if self.reachable_hold(vehicle, part).is_some() =>
@@ -196,7 +209,10 @@ impl World<'_> {
     pub fn place_groups(&self, place: TransferPlace) -> Vec<Vec<u64>> {
         let mut groups: Vec<Vec<u64>> = Vec::new();
         for id in self.place_items(place) {
-            match groups.iter_mut().find(|group| self.alike(group[0], id)) {
+            match groups
+                .iter_mut()
+                .find(|group| self.same_item_stack(group[0], id))
+            {
                 Some(group) => group.push(id),
                 None => groups.push(vec![id]),
             }
@@ -205,7 +221,7 @@ impl World<'_> {
     }
 
     /// Whether nothing tells two items apart but their ids.
-    fn alike(&self, a: u64, b: u64) -> bool {
+    pub fn same_item_stack(&self, a: u64, b: u64) -> bool {
         let batch = |id| {
             let cargo = self.items.cargo.get(&id).copied();
             cargo.or_else(|| self.items.batch(id).map(|(_, batch)| batch))
@@ -248,11 +264,7 @@ impl World<'_> {
     pub fn transfer_fits(&self, ids: &[u64], to: TransferPlace) -> bool {
         ids.iter().any(|&id| {
             let units = self.item_units(id);
-            let it = Moving {
-                id,
-                want: units,
-                units,
-            };
+            let it = Moving { id, want: units };
             self.transfer_room(&it, None, to)
                 .is_ok_and(|(n, _)| n == units || n > 0 && self.divisible(id))
         })
@@ -268,6 +280,51 @@ impl World<'_> {
         self.stored_item(id)
             .and_then(|it| self.pack_charges_for(it))
             .map_or(1, u32::from)
+    }
+
+    /// Check the exact piece of gear as it will be carried. Neither time nor
+    /// item callbacks run while the survivor is browsing the pickup list.
+    pub fn pickup_gear_preview(&self, from: TransferPlace, id: u64) -> crate::Outcome {
+        use crate::Outcome;
+        if from == TransferPlace::Bag || !self.place_items(from).contains(&id) {
+            return Outcome::Blocked;
+        }
+        let mut next = self.clone();
+        if let TransferPlace::Hold { vehicle, .. } = from {
+            if next.take_from_hold(id, vehicle).is_err() {
+                return Outcome::Blocked;
+            }
+            let zone = next.active_zone().to_owned();
+            next.drop_stored_items(&zone, next.player, std::iter::once(id));
+        } else {
+            match next.pickup_preview(id) {
+                Outcome::PickedUp(_) => {}
+                direct => return direct,
+            }
+        }
+        let Some(item) = next.instance(id) else {
+            return Outcome::Blocked;
+        };
+        next.collect(item);
+        next.gear_change(id)
+    }
+
+    /// Predict what the selected units add to the pack. Counted charges
+    /// use the same rounding as moving part of that pack into the bag.
+    pub fn transfer_dimensions(&self, id: u64, units: u32) -> (u64, u64) {
+        if units == 0 {
+            return (0, 0);
+        }
+        if units < self.item_units(id) {
+            if let Some(def) = self
+                .stored_item(id)
+                .and_then(|item| self.item_definition(item.kind))
+            {
+                let count = u16::try_from(units).unwrap_or(u16::MAX);
+                return (def.weight_for(count), def.volume_for(count));
+            }
+        }
+        self.stored_dimensions(id)
     }
 
     fn stored_dimensions(&self, id: u64) -> (u64, u64) {
@@ -295,6 +352,11 @@ impl World<'_> {
 
     /// Items that this destination never takes, from this source.
     fn fixed_item(&mut self, id: u64, from: TransferPlace, to: TransferPlace) -> bool {
+        self.fixed_item_to(id, from, to.into())
+    }
+
+    fn fixed_item_to(&mut self, id: u64, from: TransferPlace, target: NearbyPlace) -> bool {
+        let to = target.place;
         let Some(item) = self.stored_item(id) else {
             return true;
         };
@@ -313,6 +375,9 @@ impl World<'_> {
         };
         #[cfg(feature = "lua")]
         if !fixed && from == TransferPlace::Bag {
+            if let Some(dir) = target.edge {
+                return !self.allow_lua_neighbor_drop(id, item.count, dir);
+            }
             let at = match to {
                 TransferPlace::Ground(p) => Some(p),
                 TransferPlace::Hold { vehicle, part } => self.reachable_hold(vehicle, part),
@@ -400,6 +465,40 @@ impl World<'_> {
         Ok(new_id)
     }
 
+    /// The destination can be on another map. Count only its own stacks.
+    fn transfer_space(&self, to: TransferPlace) -> Result<Space> {
+        let limit = match to {
+            TransferPlace::Bag => self.limited_inventory().then(|| {
+                let load = self.load();
+                (
+                    load.storage_ml.saturating_sub(load.volume_ml),
+                    load.capacity_mg
+                        .saturating_mul(4)
+                        .saturating_sub(load.weight_mg),
+                )
+            }),
+            TransferPlace::Ground(p) => {
+                let cell = self.map.at(p).context("missing square")?;
+                let max = cell.furniture.unwrap_or(cell.terrain).max_volume_ml;
+                let (stored, count) = self.square_load(p, &[]);
+                if count >= MAX_ITEMS_IN_SQUARE {
+                    return Ok(Space::Full);
+                }
+                Some((max.unwrap_or(0).saturating_sub(stored), u64::MAX))
+            }
+            TransferPlace::Hold { vehicle, part } => {
+                let holds = self.cargo_holds(vehicle);
+                let hold = holds.iter().find(|h| h.part == part && h.working);
+                let hold = hold.context("missing cargo hold")?;
+                if hold.items.len() >= MAX_ITEMS_IN_SQUARE {
+                    return Ok(Space::Full);
+                }
+                Some((hold.capacity_ml.saturating_sub(hold.used_ml), u64::MAX))
+            }
+        };
+        Ok(Space::Available(limit))
+    }
+
     /// The units of `it` that the destination takes, and the reason if that is
     /// not all of `want`.
     fn transfer_room(
@@ -407,6 +506,15 @@ impl World<'_> {
         it: &Moving,
         from: Option<TransferPlace>,
         to: TransferPlace,
+    ) -> Result<(u32, Option<TransferStays>)> {
+        self.transfer_room_in(it, from, self.transfer_space(to)?)
+    }
+
+    fn transfer_room_in(
+        &self,
+        it: &Moving,
+        from: Option<TransferPlace>,
+        space: Space,
     ) -> Result<(u32, Option<TransferStays>)> {
         let item = self.stored_item(it.id).context("missing item")?;
         // BN skips other people's things when it moves items, including cargo
@@ -428,48 +536,14 @@ impl World<'_> {
         if owned && !self.theft_allowed() {
             return Ok((0, Some(TransferStays::Theirs)));
         }
-        let limit = match to {
-            TransferPlace::Bag => self.limited_inventory().then(|| {
-                let load = self.load();
-                (
-                    load.storage_ml.saturating_sub(load.volume_ml),
-                    load.capacity_mg
-                        .saturating_mul(4)
-                        .saturating_sub(load.weight_mg),
-                )
-            }),
-            TransferPlace::Ground(p) => {
-                let cell = self.map.at(p).context("missing square")?;
-                let max = cell.furniture.unwrap_or(cell.terrain).max_volume_ml;
-                let (stored, count) = self.square_load(p, &[]);
-                if count >= MAX_ITEMS_IN_SQUARE {
-                    return Ok((0, Some(TransferStays::TooMany)));
-                }
-                Some((max.unwrap_or(0).saturating_sub(stored), u64::MAX))
-            }
-            TransferPlace::Hold { vehicle, part } => {
-                let holds = self.cargo_holds(vehicle);
-                let hold = holds.iter().find(|h| h.part == part && h.working);
-                let hold = hold.context("missing cargo hold")?;
-                if hold.items.len() >= MAX_ITEMS_IN_SQUARE {
-                    return Ok((0, Some(TransferStays::TooMany)));
-                }
-                Some((hold.capacity_ml.saturating_sub(hold.used_ml), u64::MAX))
-            }
+        let Space::Available(limit) = space else {
+            return Ok((0, Some(TransferStays::TooMany)));
         };
         let Some((free_ml, free_mg)) = limit else {
             return Ok((it.want, None));
         };
         let fits = |(mg, ml): (u64, u64)| ml <= free_ml && mg <= free_mg;
-        let size = |n: u32| -> (u64, u64) {
-            match self.item_definition(item.kind) {
-                Some(def) if n < it.units => {
-                    let n = u16::try_from(n).unwrap_or(u16::MAX);
-                    (def.weight_for(n), def.volume_for(n))
-                }
-                _ => self.stored_dimensions(it.id),
-            }
-        };
+        let size = |n: u32| self.transfer_dimensions(it.id, n);
         let whole = size(it.want);
         if fits(whole) {
             return Ok((it.want, None));
@@ -508,6 +582,11 @@ impl World<'_> {
         to: TransferPlace,
         listed: bool,
     ) -> Result<()> {
+        if to == TransferPlace::Bag {
+            let item = self.stow_item(id, from, listed)?;
+            self.finish_stow(item);
+            return Ok(());
+        }
         if let (TransferPlace::Hold { vehicle, .. }, true) = (from, listed) {
             self.take_from_hold(id, vehicle)?;
         }
@@ -520,14 +599,9 @@ impl World<'_> {
                 self.drop_stored_items(&zone, p, std::iter::once(id));
                 self.settle_overflowing(p, &[id], false);
             }
-            (TransferPlace::Hold { .. }, TransferPlace::Bag) => {
-                self.drop_stored_items(&zone, self.player, std::iter::once(id));
-                self.stow(id)?;
-            }
             (_, TransferPlace::Hold { vehicle, part }) => {
                 self.put_in_hold(id, vehicle, part)?;
             }
-            (TransferPlace::Ground(_), TransferPlace::Bag) => self.stow(id)?,
             (TransferPlace::Ground(_source), TransferPlace::Ground(p)) => {
                 self.items.isolate(id);
                 self.items.move_batch_to(id, Some(p));
@@ -538,27 +612,38 @@ impl World<'_> {
                 self.drop_item(id, count, p);
                 self.settle_overflowing(p, &[id], false);
             }
-            (TransferPlace::Bag, TransferPlace::Bag) => unreachable!("same place"),
+            (_, TransferPlace::Bag) => unreachable!("already stowed"),
         }
         Ok(())
     }
 
     /// Put an item of the ground into the bag, without wielding or wearing it.
-    fn stow(&mut self, id: u64) -> Result<()> {
+    fn stow_item(&mut self, id: u64, from: TransferPlace, listed: bool) -> Result<ItemInstance> {
+        if let TransferPlace::Hold { vehicle, .. } = from {
+            if listed {
+                self.take_from_hold(id, vehicle)?;
+            }
+            let zone = self.active_zone().to_owned();
+            self.drop_stored_items(&zone, self.player, std::iter::once(id));
+        }
         let item = self.instance(id).context("missing item")?;
         // A transfer reports for itself, so it leaves no record of a pickup.
         self.collect(item);
-        #[cfg(feature = "lua")]
-        self.lua_after_item(
-            crate::Action::Pickup(id),
-            crate::Outcome::PickedUp(item.kind),
-            [None, None],
-        );
-        Ok(())
+        Ok(item)
     }
 
-    /// Why `from` cannot give to `to` at all, whatever the items are.
-    pub fn check_transfer(&self, from: TransferPlace, to: TransferPlace) -> Result<()> {
+    /// Hooks can inspect the survivor's surroundings. Call them only after
+    /// restoring the original map for a pickup from a neighboring square.
+    fn finish_stow(&mut self, _item: ItemInstance) {
+        #[cfg(feature = "lua")]
+        self.lua_after_item(
+            crate::Action::Pickup(_item.id),
+            crate::Outcome::PickedUp(_item.kind),
+            [None, None],
+        );
+    }
+
+    fn transfer_ready(&self) -> Result<()> {
         ensure!(
             self.in_wave(gates::UI_ADVANCED_INVENTORY),
             "this game has no transfer"
@@ -570,12 +655,22 @@ impl World<'_> {
             self.vehicle_at(self.player).map_or(true, |v| v.speed == 0),
             "stop the vehicle first"
         );
+        Ok(())
+    }
+
+    /// Why `from` cannot give to `to` at all, whatever the items are.
+    pub fn check_transfer(&self, from: TransferPlace, to: TransferPlace) -> Result<()> {
+        self.transfer_ready()?;
         ensure!(from != to, "choose two different places");
         let places = self.transfer_places();
         ensure!(
             places.contains(&from) && places.contains(&to),
             "that place is out of reach"
         );
+        self.check_destination(to)
+    }
+
+    fn check_destination(&self, to: TransferPlace) -> Result<()> {
         match to {
             TransferPlace::Bag => {}
             TransferPlace::Ground(p) => {
@@ -603,9 +698,17 @@ impl World<'_> {
         what: TransferWhat<'_>,
         to: TransferPlace,
     ) -> Result<TransferReport> {
-        self.check_transfer(from, to)?;
+        self.transfer_sites(from.into(), what, to.into(), false)
+    }
+
+    /// Validate all requested ids before separating or moving any of them.
+    fn transfer_selection(
+        &self,
+        from: TransferPlace,
+        what: TransferWhat<'_>,
+    ) -> Result<(Vec<u64>, u32)> {
         let candidates = self.place_items(from);
-        let (mut ids, mut amount) = match what {
+        let (mut ids, amount) = match what {
             TransferWhat::Everything => {
                 let mut ids = candidates;
                 if let TransferPlace::Ground(p) = from {
@@ -638,108 +741,23 @@ impl World<'_> {
         } else {
             ids.reverse();
         }
-        self.clear_action_feedback();
-        let mut report = TransferReport::default();
-        let mut credit = 0;
-        let mut moved_any = false;
-        let mut interrupted = false;
-        let start = self.player;
-        for id in ids {
-            // The time of an earlier item can end this one. BN skips it.
-            if self.stored_item(id).is_none() {
-                continue;
-            }
-            let units = self.item_units(id);
-            let want = units.min(amount);
-            if want == 0 {
-                break;
-            }
-            amount -= want;
-            let mut it = Moving { id, want, units };
-            if interrupted {
-                report.left += want;
-                continue;
-            }
-            let (n, reason) = if self.fixed_item(id, from, to) {
-                (0, Some(TransferStays::Fixed))
-            } else {
-                // The place can change while the time of the last item passes.
-                if !self.transfer_places().contains(&to) || !self.place_items(from).contains(&id) {
-                    (0, Some(TransferStays::NoRoom))
-                } else {
-                    let (mut n, mut reason) = self.transfer_room(&it, Some(from), to)?;
-                    if n > 0 && n < units && !self.divisible(id) {
-                        (n, reason) = (0, Some(TransferStays::Fixed));
-                    }
-                    (n, reason)
-                }
-            };
-            report.left += want - n;
-            report.reason = report.reason.or(reason);
-            if n == 0 {
-                continue;
-            }
-            let speed = self.speed();
-            let listed = n == units;
-            if !listed {
-                it.id = self.divide_pack(id, n)?;
-            }
-            let (weight, volume) = self.stored_dimensions(it.id);
-            let cost = match (from, to) {
-                (_, TransferPlace::Bag) => 100,
-                (TransferPlace::Bag, _) => {
-                    let item = self.instance(it.id).context("missing item")?;
-                    let handcuffed = self
-                        .weapon()
-                        .is_some_and(|kind| self.item_id(kind) == "e_handcuffs");
-                    let factor = if handcuffed {
-                        4
-                    } else if self.grabbed() {
-                        2
-                    } else {
-                        1
-                    };
-                    put_down_cost(volume, self.handling_moves(item), factor)
-                }
-                _ => {
-                    let square = |place| match place {
-                        TransferPlace::Ground(p) => Some(p),
-                        TransferPlace::Hold { vehicle, part } => self.reachable_hold(vehicle, part),
-                        TransferPlace::Bag => None,
-                    };
-                    let distance = self.distance_to(
-                        square(from).context("missing source")?,
-                        square(to).context("missing destination")?,
-                    );
-                    let armed = self.weapon().is_some();
-                    move_cost(weight, self.load().capacity_mg, armed, distance)
-                }
-            };
-            self.carry_over(it.id, from, to, listed)?;
-            self.invalidate_visibility();
-            moved_any = true;
-            report.moved += n;
-            let time = time_for(cost, speed, &mut credit);
-            if !self.pay_moved(time, |w| w.player == start) {
-                interrupted = true;
-            }
-        }
-        if interrupted && report.left > 0 {
-            report.reason = report.reason.or(Some(TransferStays::Interrupted));
-        }
-        if moved_any {
-            self.reset_aim();
-        }
-        // ACT_MOVE_ITEMS ends a haul with nothing left to haul (1103).
-        if moved_any
-            && from != TransferPlace::Bag
-            && to != TransferPlace::Bag
-            && self.hauling()
-            && self.haulable_at(self.player).is_empty()
-        {
-            self.stop_haul();
-        }
-        Ok(report)
+        Ok((ids, amount))
+    }
+
+    fn transfer_drop_cost(&self, id: u64) -> Result<u32> {
+        let volume = self.stored_dimensions(id).1;
+        let item = self.instance(id).context("missing item")?;
+        let handcuffed = self
+            .weapon()
+            .is_some_and(|kind| self.item_id(kind) == "e_handcuffs");
+        let factor = if handcuffed {
+            4
+        } else if self.grabbed() {
+            2
+        } else {
+            1
+        };
+        Ok(put_down_cost(volume, self.handling_moves(item), factor))
     }
 }
 

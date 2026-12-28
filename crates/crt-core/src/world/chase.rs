@@ -35,6 +35,7 @@ impl World<'_> {
             && !self.has_active_npcs()
             && !self.has_pursuits()
             && !self.has_parked_lead()
+            && !self.has_edge_attackers()
         {
             self.advance_injuries(remaining, self.elapsed_moves);
             self.advance_poison(remaining, self.elapsed_moves);
@@ -260,6 +261,10 @@ impl World<'_> {
             }
             if self.spell_progression() && new_turn {
                 self.tick_monster_spells();
+            }
+            self.advance_edge_melee(start, now);
+            if self.hp == 0 {
+                return;
             }
             self.advance_pursuits(now);
             self.advance_offscreen(now);
@@ -587,17 +592,7 @@ impl World<'_> {
                     zombie.credit = 0;
                     return;
                 }
-                if !zombie.spend(u32::from(zombie.stats.attack_cost)) {
-                    return;
-                }
-                let stats = zombie.stats;
-                if self.combat_enabled() {
-                    self.monster_strike(index, now, None);
-                } else {
-                    self.take_hit(stats);
-                }
-                self.start_retreat(slot, now);
-                if self.hp == 0 {
+                if !self.spend_melee_attack(index, now) || self.hp == 0 {
                     return;
                 }
             } else if gait {
@@ -671,6 +666,22 @@ impl World<'_> {
             ticket -= u64::from(weight);
         }
         unreachable!("a positive weight must contain the ticket")
+    }
+
+    pub(super) fn spend_melee_attack(&mut self, index: usize, now: u64) -> bool {
+        let actor = &mut self.zombies[index];
+        let stats = actor.stats;
+        if !actor.spend(u32::from(stats.attack_cost)) {
+            return false;
+        }
+        let slot = actor.spawn_index;
+        if self.combat_enabled() {
+            self.monster_strike(index, now, None);
+        } else {
+            self.take_hit(stats);
+        }
+        self.start_retreat(slot, now);
+        true
     }
 
     pub(super) fn take_hit(&mut self, stats: ZombieStats) {

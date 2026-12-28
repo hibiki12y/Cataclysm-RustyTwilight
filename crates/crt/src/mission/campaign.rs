@@ -1262,13 +1262,21 @@ impl Mission<'_> {
             } else {
                 // A failed escape must not generate the neighboring area.
                 next.world.draw_native_neighbor(campaign.maps, dir)?;
-                if campaign.rules >= CampaignRules::NativeTransport && next.world.is_riding() {
-                    next.world.ride_native_horizontal(dir)?;
+                if next.world.scenario_melee_target(dir) {
+                    // Generation can reveal an occupant on the exact landing.
+                    // A swing is a paid step, and the survivor stays on this map.
+                    let result = next.world.apply(crt_core::Action::Step(dir));
+                    ensure!(result != Outcome::Blocked, "blocked BN crossing");
+                    result
                 } else {
-                    next.world.travel_native_horizontal(dir)?;
+                    if campaign.rules >= CampaignRules::NativeTransport && next.world.is_riding() {
+                        next.world.ride_native_horizontal(dir)?;
+                    } else {
+                        next.world.travel_native_horizontal(dir)?;
+                    }
+                    next.populate_residents()?;
+                    Outcome::Moved
                 }
-                next.populate_residents()?;
-                Outcome::Moved
             };
             next.clear_work_reports();
             next.last = Some((outcome, next.world.elapsed_moves() - before));

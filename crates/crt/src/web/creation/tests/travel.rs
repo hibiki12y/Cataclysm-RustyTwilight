@@ -1,4 +1,7 @@
+mod levels;
 mod look;
+mod melee;
+mod pickup;
 mod safety;
 
 use super::*;
@@ -19,6 +22,51 @@ fn shelter(seed: u64) -> Session<'static> {
         ..Default::default()
     };
     Session::new(start(data, seed, &options).build(data, Some(maps)).unwrap())
+}
+
+/// In BN TARGET the left button can only point, even on the reticle.
+/// Compare two clicks and a right-button shot to the ordinary fire key.
+#[test]
+fn scenario_target_clicks_select_and_only_the_right_button_fires() {
+    use crate::client::{tests::Table, Button, Command};
+    use crate::web::window::local_command;
+    let (data, maps) = checkout();
+    let options = CharacterOptions {
+        name: Some("Sky".into()),
+        scenario: "surrounded".into(),
+        profession: "marsoc".into(),
+        location: Some("sloc_cemetery".into()),
+        freeform: true,
+        map_start: true,
+        ..Default::default()
+    };
+    let mut game = Session::new(start(data, 42, &options).build(data, Some(maps)).unwrap());
+    let mut table = Table::new(&game);
+    game.key('*').unwrap();
+    let target = game.aim.unwrap().target;
+    assert_ne!(target, game.mission.world.player());
+    let mut drawn = target;
+    crate::view::scene::MapWindow::for_mission(&game.mission)
+        .unwrap()
+        .translate(&mut drawn);
+    let before = game.mission.world.elapsed_moves();
+    let mut typed = reload(&game);
+    game.key('0').unwrap();
+    for button in [Button::Primary, Button::Primary, Button::Secondary] {
+        let click = Command::Click {
+            x: drawn.x,
+            y: drawn.y,
+            button,
+        };
+        table.done(local_command(click, &game, false), &mut game);
+        if button == Button::Primary {
+            assert_eq!(game.aim.unwrap().target, target);
+            assert_eq!(game.mission.world.elapsed_moves(), before);
+        }
+    }
+    typed.key('.').unwrap();
+    assert!(game.mission.world.elapsed_moves() > before);
+    assert!(checkpoint::encode(data, &game).unwrap() == checkpoint::encode(data, &typed).unwrap());
 }
 
 fn position(game: &Session<'_>) -> [i32; 3] {

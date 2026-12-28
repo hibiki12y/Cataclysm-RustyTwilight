@@ -2,6 +2,10 @@
 //! the order in which the pieces take a blow. A move takes no game time, as in
 //! BN's screen.
 
+#[cfg(test)]
+mod scenario_tests;
+mod sort;
+
 use anyhow::{ensure, Result};
 
 use super::{
@@ -23,14 +27,24 @@ pub(crate) const PANEL: PanelDef = PanelDef {
         let game = &session.mission;
         !game.phase.finished()
             && game.world.armor_order_enabled()
-            && game.world.worn_armor_ids().nth(1).is_some()
+            && (game.scenario_world() || game.world.worn_armor_ids().nth(1).is_some())
     },
     open: |_| Step::Free,
-    content: |session, _, lang| data::armor_list(&session.mission.world, ID, lang),
+    content: |session, menu, lang| {
+        if session.mission.scenario_world() {
+            sort::list(session, menu, lang)
+        } else {
+            data::armor_list(&session.mission.world, ID, lang)
+        }
+    },
     choose,
 };
 
 fn choose(session: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
+    // Keep old histories which recorded direct outward and inward moves.
+    if session.mission.scenario_world() && !matches!(deed, Deed::Act('u' | 'd')) {
+        return sort::choose(session, row, deed);
+    }
     let outward = match deed {
         Deed::Act('u') => true,
         Deed::Act('d') => false,

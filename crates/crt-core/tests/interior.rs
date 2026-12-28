@@ -50,12 +50,18 @@ fn curtains_tear_down_changes_terrain_and_drops_bn_yields() {
     w.tear_down_curtains(window).unwrap();
     assert_eq!(w.map().at(window).unwrap().terrain.id, "t_window_domestic");
     let count_of = |id: &str| {
-        w.instances()
+        w.ground_instances_at(w.player())
             .filter(|it| w.item_id(it.kind) == id)
-            .map(|it| u32::from(it.count))
+            .map(|it| w.item_units(it.id))
             .sum::<u32>()
     };
     assert_eq!(count_of("nail"), 4);
+    assert_eq!(
+        w.ground_instances_at(w.player())
+            .filter(|it| w.item_id(it.kind) == "nail")
+            .count(),
+        1
+    );
     assert_eq!(count_of("sheet"), 2);
     assert_eq!(count_of("stick"), 1);
     assert_eq!(count_of("string_36"), 1);
