@@ -58,6 +58,63 @@ fn enemy_hp(game: &Session<'_>, slot: usize) -> Option<u16> {
         })
 }
 
+/// Walk back toward the same parked zombie with safe mode off. Both a
+/// map click and W must stop on the local side, before the crossing. Smoke
+/// between the two maps hides the monster without blocking the diagonal.
+#[test]
+fn scenario_edge_walk_stops_before_the_last_local_square_only_with_sight() {
+    use super::chart::request;
+    use crate::{
+        client::{walk::Walk, Input},
+        controls::campaign::route::RouteStop,
+        map_notes::TravelError,
+    };
+
+    let (mut game, slot, enemy, _) = encounter();
+    assert!(!game.safe_mode.enabled);
+    let landing = game.mission.world.player();
+    let away = if enemy.y < landing.y {
+        Direction::NorthEast
+    } else {
+        Direction::SouthEast
+    };
+    let back = if enemy.y < landing.y {
+        Direction::SouthWest
+    } else {
+        Direction::NorthWest
+    };
+    game.key(step_key(away)).unwrap();
+    assert_eq!(game.mission.world.player(), Point { x: 1, y: enemy.y });
+    assert!(enemy_hp(&game, slot).is_some());
+    let when = game.mission.world.elapsed_moves();
+    let actions = game.commands().to_owned();
+    let local = Walk::plan(&game, landing).unwrap();
+    assert_eq!(Walk::steering_stop(&game, back), Some(RouteStop::Enemy));
+    assert_eq!(local.next(&game), None);
+    assert_eq!(Walk::steering_stop(&game, Direction::East), None);
+
+    let mut table = Table::new(&game);
+    table.type_keys("m4", &mut game);
+    request(&mut table, &mut game, None);
+    request(&mut table, &mut game, None);
+    assert!(game.map_travel.confirm);
+    request(&mut table, &mut game, Some(true));
+    assert!(table.walk.is_none());
+    assert_eq!(game.map_travel.error, Some(TravelError::Blocked));
+    table.press(Input::Esc, &mut game);
+    assert_eq!(game.mission.world.elapsed_moves(), when);
+    assert_eq!(game.commands(), actions);
+
+    let screen = Point { x: 0, y: enemy.y };
+    game.mission
+        .world
+        .add_field(screen, FieldKind::Smoke, 3)
+        .unwrap();
+    assert!(enemy_hp(&game, slot).is_none());
+    assert_eq!(Walk::steering_stop(&game, back), None);
+    assert_eq!(local.next(&game), Some(step_key(back)));
+}
+
 /// Tab must see the same diagonal zombie as a movement key. Check that
 /// safe mode stops it first, then compare both attacks from the same save.
 #[test]

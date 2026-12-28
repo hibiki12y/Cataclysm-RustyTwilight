@@ -362,6 +362,68 @@ fn a_door_opens_by_key_and_a_refusal_is_kept() {
     panel(&game, &[("이미 열려", "already open")]);
 }
 
+/// Always changes the theft setting even when the lock stops the door.
+/// Wait and retry after a normal save, a pre-fix save and a fresh replay.
+#[test]
+fn always_on_a_locked_vehicle_door_survives_replay_and_restore() {
+    use crate::client::tests::assert_same;
+    use crt_core::ThiefMode;
+
+    let mut parked = at_a_trunk(CampaignRules::default(), 43200);
+    let world = &mut parked.mission.world;
+    let at = world.player().neighbor(Direction::South).unwrap();
+    let id = world.vehicle_at(at).unwrap().id;
+    world.set_vehicle_owner(id, Some("free_merchants")).unwrap();
+    let locked = forged(&parked, |game| {
+        let parts = &mut game["state"]["world"]["vehicles"]["vehicles"][id as usize - 1]["parts"];
+        for part in parts.as_array_mut().unwrap() {
+            if part["part"] == "door_trunk" {
+                part["systems"]["locked"] = json!(true);
+            }
+        }
+    })
+    .unwrap();
+    assert!(locked.mission.world.vehicle_door_locked(at));
+    let mut game = resume(&locked);
+    game.replay("o2a").unwrap();
+    assert_eq!(game.action_number(), 1);
+    let mut restored = resume(&game);
+    let mut older = forged(&game, |saved| saved["state"]["committed"] = json!(0)).unwrap();
+    for run in [&mut game, &mut restored, &mut older] {
+        assert_eq!(run.recent_commands(), ("o2a", 3));
+        assert_eq!(run.mission.world.thief_mode(), ThiefMode::Always);
+        assert_eq!(
+            run.report.as_ref().unwrap().text(Language::En),
+            "The door is locked."
+        );
+        assert_eq!(run.mission.world.elapsed_moves(), 0);
+        run.replay(".o2").unwrap();
+        assert_eq!(run.recent_commands(), ("o2a.o2", 4));
+        assert!(run.theft.is_none());
+        assert!(run.mission.world.vehicle_door_locked(at));
+    }
+    let mut replay = resume(&locked);
+    replay.replay(game.commands()).unwrap();
+    assert_same(&game, &replay, "always after a lock refusal");
+    assert_same(&game, &restored, "resumed after a lock refusal");
+    assert_same(&game, &older, "older command boundary");
+
+    // Yes is only for this attempt. A successful Always is already paid
+    // for by the door action and must not commit a second setting.
+    let mut once = resume(&locked);
+    once.replay("o2y").unwrap();
+    assert_eq!(once.recent_commands(), ("o2y", 0));
+    let mut once = resume(&once);
+    once.replay(".").unwrap();
+    assert_eq!(once.commands(), ".");
+    assert_eq!(once.mission.world.thief_mode(), ThiefMode::Ask);
+    parked.replay("o2a").unwrap();
+    assert_eq!(parked.action_number(), 1);
+    assert_eq!(parked.mission.world.vehicle_door(at), Some(true));
+    assert_eq!(parked.mission.world.thief_mode(), ThiefMode::Always);
+    assert_same(&parked, &resume(&parked), "paid opening");
+}
+
 /// A click behind the closed trunk walks through it: the route lists the
 /// opening once for both leaves. Why: a second opening step would move the
 /// survivor instead.

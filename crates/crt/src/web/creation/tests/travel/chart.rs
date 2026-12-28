@@ -1,0 +1,455 @@
+use super::*;
+use crate::{
+    client::{status::status, tests::Table, Command, Input, Refused, Reply},
+    controls::Mode,
+    map_notes::TravelError,
+    view::{snapshot::Snapshot, Language},
+    web::delta::SceneEncoder,
+};
+use serde_json::{json, Value};
+
+fn wire(table: &Table, game: &Session, watch: bool) -> Value {
+    let live = status(&table.slots, table.walk.as_ref(), None);
+    let frame = Snapshot::for_web(game, live, Language::En);
+    serde_json::to_value(SceneEncoder::new().encode_for_role(&frame, watch)).unwrap()
+}
+
+fn travel(at: [i32; 3], serial: u32, answer: Option<bool>) -> Command {
+    let action = match answer {
+        Some(yes) => json!({"op":"travel_answer","serial":serial,"yes":yes}),
+        None => json!({"op":"travel","serial":serial}),
+    };
+    serde_json::from_value(json!({"cmd":"map_note","at":at,"action":action})).unwrap()
+}
+
+pub(super) fn request(table: &mut Table, game: &mut Session<'static>, answer: Option<bool>) {
+    let cmd = travel(game.overmap_center(), game.map_travel.serial, answer);
+    table.done(cmd, game);
+}
+
+fn border() -> Session<'static> {
+    let mut game = shelter(42);
+    let (edge, _) = game.mission.world.native_exit(Direction::East).unwrap();
+    walk_to(&mut game, edge);
+    game
+}
+
+/// Preview the real shelter's eastern neighbor. A duplicate frame, a
+/// delayed answer or a held direction may neither move nor spend a turn.
+#[test]
+fn chart_confirmation_is_private_transient_and_tied_to_the_preview() {
+    let mut game = shelter(42);
+    let mut table = Table::new(&game);
+    let (data, _) = checkout();
+    let before = checkpoint::encode(data, &game).unwrap();
+    let origin = game.overmap_player();
+    table.refused(travel(origin, 0, None), &mut game, Refused::NotNow);
+    table.type_keys("m6", &mut game);
+    let at = game.overmap_center();
+    let public = wire(&table, &game, true);
+    let first = travel(at, game.map_travel.serial, None);
+    table.done(first.clone(), &mut game);
+    assert_eq!(game.map_travel.path, [at]);
+    assert!(!game.map_travel.confirm);
+    table.refused(first, &mut game, Refused::NotNow);
+    let serial = game.map_travel.serial;
+    table.refused(travel(at, serial, Some(true)), &mut game, Refused::NotNow);
+    table.refused(travel(origin, serial, None), &mut game, Refused::NotNow);
+    request(&mut table, &mut game, None);
+    let serial = game.map_travel.serial;
+    let owner = wire(&table, &game, false);
+    assert_eq!(
+        owner["map_notes"]["travel"],
+        json!({"path":[at],"confirm":true,"serial":serial})
+    );
+    assert_eq!(owner["map_notes"]["path"], json!([]));
+    let watch = wire(&table, &game, true);
+    assert!(watch.get("map_notes").is_none());
+    assert_eq!(watch["screen"], public["screen"]);
+    assert_eq!(watch["overmap_mini"], public["overmap_mini"]);
+    assert!(game.map_notes.is_empty());
+    assert!(reload(&game).map_travel.path.is_empty());
+    let yes = travel(at, serial, Some(true));
+    for command in [
+        Command::Press { key: Input::Left },
+        Command::Key { key: 'm' },
+        travel(at, serial, None),
+        Command::Stride {},
+    ] {
+        assert!(matches!(table.send(command, &mut game), Reply::Ignored));
+        assert!(game.map_travel.confirm);
+    }
+    table.refused(
+        travel(origin, serial, Some(true)),
+        &mut game,
+        Refused::NotNow,
+    );
+    request(&mut table, &mut game, Some(false));
+    assert_eq!(game.map_travel.path, [at]);
+    assert!(!game.map_travel.confirm);
+    request(&mut table, &mut game, None);
+    table.refused(yes, &mut game, Refused::NotNow);
+    assert!(game.map_travel.confirm);
+    table.press(Input::Esc, &mut game);
+    assert!(!game.map_travel.confirm);
+    assert_eq!(game.overmap_center(), at);
+    table.press(Input::Esc, &mut game);
+    assert!(game.map_travel.path.is_empty());
+    assert!(checkpoint::encode(data, &game).unwrap() == before);
+    assert!(table.walk.is_none());
+}
+
+/// Refuse a different floor and invalidate an already displayed route
+/// when an intermediate tile is marked as dangerous before confirmation.
+#[test]
+fn chart_never_accepts_a_hidden_or_changed_destination() {
+    let mut game = shelter(42);
+    let mut table = Table::new(&game);
+    table.type_keys("m6>", &mut game);
+    request(&mut table, &mut game, None);
+    assert_eq!(game.map_travel.error, Some(TravelError::Unreachable));
+    table.press(Input::Char('<'), &mut game);
+    let at = game.overmap_center();
+    request(&mut table, &mut game, None);
+    request(&mut table, &mut game, None);
+    assert!(game.map_travel.confirm);
+    game.map_notes.write(at, "Danger".into()).unwrap();
+    game.map_notes.mark_danger(at, Some(0)).unwrap();
+    request(&mut table, &mut game, Some(true));
+    assert!(table.walk.is_none());
+    assert!(!game.map_travel.confirm);
+    assert!(game.map_travel.path.is_empty());
+    assert_eq!(game.map_travel.error, Some(TravelError::Unreachable));
+    table.type_keys("f6666", &mut game);
+    request(&mut table, &mut game, None);
+    assert_eq!(game.map_travel.error, Some(TravelError::Unreachable));
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    assert!(game.commands().is_empty());
+}
+
+/// Start from a surveyed outdoor square. The owner's next moves are
+/// private. Only the single stride before Escape survives a reload.
+#[test]
+fn chart_walking_commits_only_real_strides_and_cancels_late_ticks() {
+    let mut game = border();
+    let mut table = Table::new(&game);
+    let (data, _) = checkout();
+    let before = checkpoint::encode(data, &game).unwrap();
+    let mut manual = reload(&game);
+    table.type_keys("m4", &mut game);
+    request(&mut table, &mut game, None);
+    request(&mut table, &mut game, None);
+    request(&mut table, &mut game, Some(true));
+    assert_eq!(game.mode, Mode::Move);
+    assert!(checkpoint::encode(data, &game).unwrap() == before);
+    assert_eq!(
+        wire(&table, &game, false)["status"]["route"]["moving"],
+        true
+    );
+    assert!(wire(&table, &game, true)["status"].get("route").is_none());
+    let step = table.walk.as_ref().unwrap().next(&game).unwrap();
+    table.done(Command::Stride {}, &mut game);
+    manual.key(step).unwrap();
+    assert!(table.walk.is_some());
+    table.press(Input::Esc, &mut game);
+    assert!(table.walk.is_none());
+    table.refused(Command::Stride {}, &mut game, Refused::NotNow);
+    assert!(checkpoint::encode(data, &game).unwrap() == checkpoint::encode(data, &manual).unwrap());
+    assert_eq!(position(&reload(&game)), position(&manual));
+}
+
+/// Reach the center of an adjacent tile beyond the active rectangle.
+/// Entering the tile is not arrival. Reproject every step at the seam.
+#[test]
+fn chart_walk_continues_beyond_the_zone_edge_to_the_tile_center() {
+    let mut game = border();
+    let mut table = Table::new(&game);
+    table.type_keys("m6", &mut game);
+    let target = game.overmap_center();
+    request(&mut table, &mut game, None);
+    assert_eq!(game.map_travel.path, [target]);
+    request(&mut table, &mut game, None);
+    request(&mut table, &mut game, Some(true));
+    let mut count = 0;
+    while table.walk.is_some() {
+        count += 1;
+        assert!(count < 60);
+        table.done(Command::Stride {}, &mut game);
+    }
+    assert!(count > 1, "failed to depart: {:?}", game.map_travel);
+    assert_ne!(game.mission.world.active_zone(), "bn/start");
+    assert_eq!(game.overmap_player(), target);
+    assert!(crate::client::walk::Walk::overmap_arrived(&game, target));
+    assert_eq!(position(&reload(&game)), position(&game));
+}
+
+/// Follow the approved sequence across the shelter boundary. In particular,
+/// reaching the first tile must advance the route instead of ending the walk.
+#[test]
+fn chart_walk_follows_each_approved_tile_to_the_final_center() {
+    let mut game = border();
+    let mut table = Table::new(&game);
+    table.type_keys("m62", &mut game);
+    let target = game.overmap_center();
+    request(&mut table, &mut game, None);
+    let path = game.map_travel.path.clone();
+    assert!(path.len() >= 2, "{:?}", game.map_travel);
+    assert_eq!(path.last(), Some(&target));
+    request(&mut table, &mut game, None);
+    request(&mut table, &mut game, Some(true));
+    let mut visited = Vec::new();
+    let mut count = 0;
+    while table.walk.is_some() {
+        count += 1;
+        assert!(count <= 110, "route did not terminate: {path:?}");
+        let from = game.overmap_player();
+        table.done(Command::Stride {}, &mut game);
+        if game.overmap_player() != from {
+            visited.push(game.overmap_player());
+        }
+    }
+    assert_eq!(visited, path);
+    assert!(crate::client::walk::Walk::overmap_arrived(&game, target));
+    assert_eq!(position(&reload(&game)), position(&game));
+}
+
+/// An unexpected change of load requires a fresh answer. Show the warning
+/// only to the owner and leave no travel state or turn cost after Escape.
+#[test]
+fn chart_rechecks_the_load_before_departure() {
+    let mut game = shelter(42);
+    let mut table = Table::new(&game);
+    table.type_keys("m6", &mut game);
+    request(&mut table, &mut game, None);
+    request(&mut table, &mut game, None);
+    assert!(!game.map_travel.overburdened);
+    let old = travel(game.overmap_center(), game.map_travel.serial, Some(true));
+    for _ in 0..3 {
+        crate::controls::gear_testing::give(&mut game, "log");
+    }
+    let load = game.mission.world.load();
+    assert!(load.weight_mg > load.capacity_mg);
+    table.done(old.clone(), &mut game);
+    assert!(table.walk.is_none());
+    assert!(game.map_travel.confirm);
+    assert_eq!(
+        wire(&table, &game, false)["map_notes"]["travel"]["overburdened"],
+        true
+    );
+    assert!(wire(&table, &game, true).get("map_notes").is_none());
+    table.refused(old, &mut game, Refused::NotNow);
+    request(&mut table, &mut game, Some(false));
+    assert!(!game.map_travel.overburdened);
+    assert!(!game.map_travel.confirm);
+    table.press(Input::Esc, &mut game);
+    assert!(game.map_travel.path.is_empty());
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    assert!(game.commands().is_empty());
+}
+
+/// BN switches to walking only on departure. Compare the free change to
+/// the movement menu, then save before the first timer tick can arrive.
+#[test]
+fn chart_walk_returns_to_walking_only_when_the_survivor_departs() {
+    use crt_core::Posture;
+    let origin = border();
+    for row in [1, 3, 4] {
+        let mut game = reload(&origin);
+        game.scenario_action("open_movement").unwrap();
+        game.pick("movement-mode", row, '.').unwrap();
+        let before = game.commands().to_owned();
+        let mut manual = reload(&game);
+        let mut table = Table::new(&game);
+        table.type_keys("m4", &mut game);
+        request(&mut table, &mut game, None);
+        request(&mut table, &mut game, None);
+        request(&mut table, &mut game, Some(false));
+        assert_eq!(game.commands(), before);
+        assert_eq!(game.mission.world.posture(), manual.mission.world.posture());
+        assert_eq!(game.mission.world.is_running(), row == 1);
+        request(&mut table, &mut game, None);
+        request(&mut table, &mut game, Some(true));
+        assert!(table.walk.is_some(), "mode {row}: {:?}", game.map_travel);
+        assert_eq!(game.mission.world.posture(), Posture::Standing);
+        assert!(!game.mission.world.is_running());
+        assert_eq!(
+            game.mission.world.elapsed_moves(),
+            origin.mission.world.elapsed_moves()
+        );
+        assert_eq!(position(&game), position(&origin));
+        manual.scenario_action("open_movement").unwrap();
+        manual.pick("movement-mode", 2, '.').unwrap();
+        assert_eq!(game.commands(), manual.commands());
+        let saved = reload(&game);
+        assert_eq!(saved.mission.world.posture(), Posture::Standing);
+        assert!(!saved.mission.world.is_running());
+    }
+}
+
+/// A monster seen before answering cancels departure. If it appears
+/// after departure, the next timer tick must stop before walking or firing.
+#[test]
+fn chart_checks_threats_both_at_confirmation_and_before_a_stride() {
+    for before in [false, true] {
+        let mut game = border();
+        let mut table = Table::new(&game);
+        let when = game.mission.world.elapsed_moves();
+        let actions = game.commands().to_owned();
+        table.type_keys("m4", &mut game);
+        request(&mut table, &mut game, None);
+        request(&mut table, &mut game, None);
+        if !before {
+            request(&mut table, &mut game, Some(true));
+            assert!(table.walk.is_some());
+        }
+        let world = &mut game.mission.world;
+        let mut enemy = world.player();
+        enemy.x -= 5;
+        world.spawn_tutorial_zombie(enemy).unwrap();
+        if before {
+            request(&mut table, &mut game, Some(true));
+            assert_eq!(game.mode, Mode::Overmap);
+            assert_eq!(game.map_travel.error, Some(TravelError::Blocked));
+            assert!(!game.map_travel.confirm);
+        } else {
+            table.refused(Command::Stride {}, &mut game, Refused::WalkStopped);
+        }
+        assert!(table.walk.is_none());
+        assert_eq!(game.commands(), actions);
+        assert_eq!(game.mission.world.elapsed_moves(), when);
+    }
+}
+
+/// Leave through a real open door and shut it from the next area so that
+/// the old area's saved return square moves off the door. The only way
+/// out is now a westward bump at the signed coordinate (-1, y).
+fn doorway() -> (Session<'static>, Point, Point) {
+    use crt_core::overmap::SECTOR_SIZE;
+    let mut game = border();
+    let world = &mut game.mission.world;
+    let old = world.active_zone().to_owned();
+    let door = world.player();
+    let midpoint = |v: u16| v / SECTOR_SIZE * SECTOR_SIZE + SECTOR_SIZE / 2;
+    let center = Point {
+        x: midpoint(door.x),
+        y: midpoint(door.y),
+    };
+    world.place_test_terrain(&old, door, "t_door_o").unwrap();
+    world.place_test_terrain(&old, center, "t_door_c").unwrap();
+    game.key('6').unwrap();
+    assert_eq!(game.mission.world.player().x, 0);
+    game.scenario_action("close_manual").unwrap();
+    game.key('4').unwrap();
+    let world = &mut game.mission.world;
+    assert_eq!(
+        world.zone_map(&old).unwrap().at(door).unwrap().terrain.id,
+        "t_door_c"
+    );
+    let current = world.active_zone().to_owned();
+    let here = world.player();
+    for y in here.y - 1..=here.y + 1 {
+        if y != here.y {
+            world
+                .place_test_terrain(&old, Point { x: door.x, y }, "t_wall")
+                .unwrap();
+            world
+                .place_test_terrain(&current, Point { x: 0, y }, "t_wall")
+                .unwrap();
+        }
+        world
+            .place_test_terrain(&current, Point { x: 1, y }, "t_wall")
+            .unwrap();
+    }
+    world.place_test_terrain(&current, here, "t_grass").unwrap();
+    let (_, maps) = checkout();
+    world.update_scenario_neighborhood(maps);
+    (reload(&game), door, center)
+}
+
+fn approve_west(table: &mut Table, game: &mut Session<'static>) -> [i32; 3] {
+    table.type_keys("m4", game);
+    let target = game.overmap_center();
+    request(table, game, None);
+    assert_eq!(game.map_travel.path, [target]);
+    request(table, game, None);
+    request(table, game, Some(true));
+    target
+}
+
+/// Opening must not consume the step into the next area. The second door
+/// at the final OMT center must also open and be entered, even though it
+/// would otherwise qualify for stopping two squares short.
+#[test]
+fn chart_walk_opens_then_enters_a_boundary_door_and_a_local_center_door() {
+    use crate::client::walk::Walk;
+    use crt_core::Outcome;
+    let (mut game, door, center) = doorway();
+    let mut table = Table::new(&game);
+    let start = position(&game);
+    let before = game.mission.world.elapsed_moves();
+    let cost = u64::from(game.mission.world.elapsed_cost(100));
+    let target = approve_west(&mut table, &mut game);
+    assert_eq!(table.walk.as_ref().unwrap().next(&game), Some('4'));
+    table.done(Command::Stride {}, &mut game);
+    assert_eq!(game.mission.last, Some((Outcome::Opened, cost)));
+    assert_eq!(game.mission.world.elapsed_moves() - before, cost);
+    assert_eq!(position(&game), start);
+    assert_eq!(table.walk.as_ref().unwrap().next(&game), Some('4'));
+    let mut manual = reload(&game);
+    manual.key('4').unwrap();
+    table.done(Command::Stride {}, &mut game);
+    assert_eq!(game.mission.world.player(), door);
+    assert_eq!(game.overmap_player(), target);
+    assert!(!Walk::overmap_arrived(&game, target));
+    crate::client::tests::assert_same(&game, &manual, "entry after reloading the open door");
+
+    let mut count = 0;
+    while game.mission.world.map().at(center).unwrap().terrain.id == "t_door_c" {
+        count += 1;
+        assert!(count < 40);
+        assert!(!Walk::overmap_arrived(&game, target));
+        table.done(Command::Stride {}, &mut game);
+    }
+    assert!(matches!(game.mission.last, Some((Outcome::Opened, _))));
+    assert_ne!(game.mission.world.player(), center);
+    assert!(!Walk::overmap_arrived(&game, target));
+    table.done(Command::Stride {}, &mut game);
+    assert!(table.walk.is_none());
+    assert_eq!(game.mission.world.player(), center);
+    assert!(Walk::overmap_arrived(&game, target));
+    assert_eq!(reload(&game).mission.world.player(), center);
+}
+
+/// A locked door is not a legal first step. Check both the confirmation
+/// and a late lock after approval, before the timer sends the first bump.
+#[test]
+fn chart_walk_refuses_a_locked_boundary_door_without_spending_a_turn() {
+    let (initial, door, _) = doorway();
+    for late in [false, true] {
+        let mut game = reload(&initial);
+        let mut table = Table::new(&game);
+        if late {
+            approve_west(&mut table, &mut game);
+            assert!(table.walk.is_some());
+        }
+        let world = &mut game.mission.world;
+        world
+            .place_test_terrain("bn/start", door, "t_door_locked")
+            .unwrap();
+        assert!(!world.can_operate_neighbor_door(Direction::West, true));
+        if late {
+            table.refused(Command::Stride {}, &mut game, Refused::WalkStopped);
+        } else {
+            approve_west(&mut table, &mut game);
+            assert_eq!(game.mode, Mode::Overmap);
+            assert_eq!(game.map_travel.error, Some(TravelError::Blocked));
+        }
+        assert!(table.walk.is_none());
+        assert_eq!(position(&game), position(&initial));
+        assert_eq!(game.commands(), initial.commands());
+        assert_eq!(
+            game.mission.world.elapsed_moves(),
+            initial.mission.world.elapsed_moves()
+        );
+    }
+}

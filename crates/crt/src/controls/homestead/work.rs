@@ -220,6 +220,18 @@ pub(crate) fn nearby_menu_offers(world: &World) -> Vec<Offer> {
 }
 
 fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
+    // The work list groups identical tools, but fireplace examination can
+    // select a charged copy behind an empty one. Recheck it during replay.
+    if let Deed::Square(at) = *deed {
+        let offer = game
+            .mission
+            .world
+            .fireplace_ignition(at)
+            .filter(|o| o.row() == row && o.plan.is_ok())
+            .context("that firestarter is no longer available")?;
+        game.report_fireplace_attempt(&offer)?;
+        return begin(game, offer.job.id, offer.order, u32::MAX);
+    }
     let offers = game.mission.world.nearby_offers();
     let work = game.mission.world.current_work().cloned();
     decide(game, offers, work.as_ref(), row, deed)

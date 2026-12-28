@@ -1,3 +1,4 @@
+mod fireplace;
 mod forage;
 mod liquid;
 
@@ -6,7 +7,7 @@ use crate::{
     client::{
         status::Status,
         tests::{assert_same, checkout, shelter, Table},
-        Command, Input,
+        Command, Input, Reply,
     },
     controls::{
         panels::tests::{frames, reload, replayed},
@@ -57,6 +58,37 @@ fn examine_monster_announces_the_zombie_before_the_floor_and_pickup() {
     assert_eq!(game.menu.pickup_at, Some(at));
     assert!(game.commands().is_empty());
     assert_eq!(game.mission.world.elapsed_moves(), 0);
+}
+
+/// Esc first leaves the filter. Cancelling the actual curtain menu reports
+/// the decision without changing the window, the clock or the command log.
+#[test]
+fn shelter_curtain_cancel_reports_never_mind_without_peeking() {
+    let mut game = shelter();
+    let world = &game.mission.world;
+    let at = world.player().neighbor(Direction::East).unwrap();
+    let before = world.elapsed_moves();
+    examine(&mut game, '6');
+    let mut table = Table::new(&game);
+    game.key('/').unwrap();
+    assert!(game.text_field().is_some());
+    table.press(Input::Esc, &mut game);
+    assert!(game.examine_peek_available());
+    assert!(game.notice.is_none());
+    table.press(Input::Esc, &mut game);
+    assert_eq!(game.mode, Mode::Move);
+    assert_eq!(message(&game, Language::En), "Never mind.");
+    assert_eq!(message(&game, Language::Ko), "그만둡니다.");
+    let (_, last) = game.visible_messages().next().unwrap();
+    assert_eq!(last.message.text(Language::En), "Never mind.");
+    assert_eq!(last.count, 1);
+    assert!(game.commands().is_empty());
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    assert_eq!(game.mission.world.peeked(), None);
+    assert_eq!(
+        game.mission.world.map().at(at).unwrap().terrain.id,
+        "t_curtains"
+    );
 }
 
 /// BN charges 200 moves for looking through curtains. Reload both the prompt
@@ -370,6 +402,40 @@ fn shelter_filter_searches_the_action_and_keeps_the_curtain() {
     );
 }
 
+/// Home and End have no movement in BN's curtain menu. Check both rows
+/// before pressing Enter so an unwanted jump cannot tear down the curtain.
+#[test]
+fn shelter_curtain_ignores_home_and_end_before_enter() {
+    let mut game = shelter();
+    let east = game
+        .mission
+        .world
+        .player()
+        .neighbor(Direction::East)
+        .unwrap();
+    let mut table = Table::new(&game);
+    examine(&mut game, '6');
+    for (key, choice) in [(Input::End, 'p'), (Input::Home, 't')] {
+        assert!(matches!(
+            table.send(Command::Press { key }, &mut game),
+            Reply::Ignored
+        ));
+        let list = current(&game, Language::En).unwrap();
+        assert_eq!(
+            list.rows.iter().find(|r| r.selected).unwrap().shortcut,
+            Some(choice)
+        );
+        table.press(Input::Down, &mut game);
+    }
+    assert!(game.commands().is_empty());
+    table.press(Input::Enter, &mut game);
+    assert_eq!(game.mission.world.peeked(), Some(east));
+    assert_eq!(
+        game.mission.world.map().at(east).unwrap().terrain.id,
+        "t_curtains"
+    );
+}
+
 /// Two downward steps on a closed curtain must wrap back to the free
 /// menu's first choice. Confirming it peeks, without tearing down the window.
 #[test]
@@ -485,6 +551,7 @@ fn shelter_nearby_filter_finds_bundled_korean_names_after_reload() {
     let shown = current(&game, ko).unwrap();
     let name = &shown.rows.iter().find(|row| row.id == nail).unwrap().cells[1];
     assert_eq!(name, "못");
+    let mut table = Table::new(&game);
     for filter in [name.as_str(), "NaIL"] {
         game.key('/').unwrap();
         game.type_text(filter).unwrap();
@@ -500,8 +567,12 @@ fn shelter_nearby_filter_finds_bundled_korean_names_after_reload() {
         assert_eq!(current(&copy, Language::En).unwrap().title, "nail");
         assert_eq!(copy.mission.world.elapsed_moves(), paid);
         assert_eq!(copy.commands(), commands);
-        game.key('/').unwrap();
-        game.key('\u{1b}').unwrap();
+        table.press(Input::Char('f'), &mut game);
+        table.type_keys("?", &mut game);
+        table.press(Input::Esc, &mut game);
+        assert_eq!(current(&game, ko).unwrap().filter, filter);
+        table.press(Input::Char('r'), &mut game);
+        assert_eq!(current(&game, Language::En).unwrap(), nearby);
     }
 }
 
@@ -579,6 +650,33 @@ fn room() -> Session<'static> {
         .unwrap();
     game.mission.world = world;
     game
+}
+
+/// An ordinary floor needs one line. An empty locker must still identify
+/// the furniture first, with its empty status left in the latest notice.
+#[test]
+fn examine_names_the_floor_and_locker_before_reporting_empty() {
+    let mut game = room();
+    examine(&mut game, '5');
+    assert_eq!(message(&game, Language::En), "That is a wooden floor.");
+    assert_eq!(message(&game, Language::Ko), "바닥입니다.");
+    examine(&mut game, '6');
+    assert_eq!(message(&game, Language::En), "It is empty.");
+    assert_eq!(message(&game, Language::Ko), "비어 있습니다.");
+    let mut log = game.visible_messages();
+    for (en, ko) in [
+        ("It is empty.", "비어 있습니다."),
+        ("That is a locker.", "사물함입니다."),
+        ("That is a wooden floor.", "바닥입니다."),
+    ] {
+        let (_, entry) = log.next().unwrap();
+        assert_eq!(entry.message.text(Language::En), en);
+        assert_eq!(entry.message.text(Language::Ko), ko);
+        assert_eq!(entry.count, 1);
+    }
+    assert_eq!(game.mode, Mode::Move);
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    assert!(game.commands().is_empty());
 }
 
 /// Empty, sealed, and ordinary squares report their own BN outcomes. A
@@ -662,6 +760,64 @@ fn sign_text_and_light_switch_use_the_actual_furniture() {
         ["OK"]
     );
     assert_eq!(game.mission.world.elapsed_moves(), 40);
+}
+
+/// A bare utility light switches off immediately. With loot on top the
+/// saved menu must keep both actions, and t must leave the loot untouched.
+#[test]
+fn examine_utility_light_restores_the_tile_and_the_action_menu() {
+    let mut game = shelter();
+    let world = &mut game.mission.world;
+    let at = world.player().neighbor(Direction::East).unwrap();
+    let zone = world.active_zone().to_owned();
+    world
+        .place_test_terrain(&zone, at, "t_utility_light")
+        .unwrap();
+    let initial = world.elapsed_moves();
+    let cost = u64::from(world.elapsed_cost(200));
+    examine(&mut game, '6');
+    assert_eq!(game.mode, Mode::Move);
+    assert_eq!(game.mission.world.elapsed_moves() - initial, cost);
+    assert!(game.visible_messages().any(|(_, entry)| entry
+        .message
+        .text(Language::En)
+        .starts_with("You flick the utility light off.")));
+    let mut game = reload(&game);
+    let world = &mut game.mission.world;
+    let off = world.map().at(at).unwrap();
+    assert_eq!(off.terrain.id, "t_utility_light_off");
+    assert_eq!(off.terrain.light_emitted, 0);
+    let rock = world.place_single_by_id(at, "rock").unwrap();
+    let before = world.elapsed_moves();
+    let cost = u64::from(world.elapsed_cost(200));
+    let history = game.commands().to_owned();
+    examine(&mut game, '6');
+    let mut game = reload(&game);
+    for (language, label) in [
+        (Language::En, "Switch on the utility light"),
+        (Language::Ko, "시설 조명 켜기"),
+    ] {
+        let list = current(&game, language).unwrap();
+        assert_eq!(list.rows.len(), 2);
+        assert_eq!(list.rows[0].shortcut, Some('g'));
+        assert_eq!(list.rows[1].shortcut, Some('t'));
+        assert_eq!(list.rows[1].cells[0], label);
+    }
+    assert_eq!(game.commands(), history);
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    game.key('t').unwrap();
+    let world = &game.mission.world;
+    let on = world.map().at(at).unwrap();
+    assert_eq!(on.terrain.id, "t_utility_light");
+    assert_eq!(on.terrain.light_emitted, 240);
+    assert!(on.furniture.is_none());
+    assert_eq!(world.instance(rock).unwrap().position, Some(at));
+    assert_eq!(world.elapsed_moves() - before, cost);
+    assert!(game.visible_messages().any(|(_, entry)| entry
+        .message
+        .text(Language::Ko)
+        .starts_with("시설 조명을 켰습니다.")));
+    assert_same(&game, &reload(&game), "utility light switched back on");
 }
 
 /// A known trap must ask first. Compare its effect and command with the

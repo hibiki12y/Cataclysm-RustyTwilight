@@ -243,8 +243,8 @@ impl Language {
         korean::creation("tile", &obj.name, false).unwrap_or(&obj.name)
     }
 
-    /// Free observations store both languages before a locale is opened.
-    /// Only an unchanged role from the NPC template may be translated.
+    /// Menu titles and their recorded messages use the same role. Never
+    /// translate a survivor's personal name or a role renamed by a mod.
     pub(crate) fn scenario_resident_name<'a>(
         self,
         data: &Catalog,
@@ -257,7 +257,10 @@ impl Language {
                 .and_then(|c| c.templates().get(&npc.template))
                 .is_some_and(|template| template.name == npc.name)
         {
-            return korean::creation("npc", &npc.name, false).unwrap_or(&npc.name);
+            return self
+                .lookup_inline(&npc.name, None, None)
+                .or_else(|| korean::creation("npc", &npc.name, false))
+                .unwrap_or(&npc.name);
         }
         &npc.name
     }
@@ -269,7 +272,10 @@ impl Language {
         world: &'a World,
         vehicle: &'a crt_core::vehicles::Vehicle,
     ) -> &'a str {
-        if let Some(name) = vehicle.identity.as_ref().and_then(|id| id.name.as_deref()) {
+        if let Some(name) = vehicle
+            .custom_name()
+            .or_else(|| vehicle.identity.as_ref().and_then(|id| id.name.as_deref()))
+        {
             return name;
         }
         let name = self.vehicle_name(world, vehicle);

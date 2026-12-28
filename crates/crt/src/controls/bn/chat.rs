@@ -96,7 +96,8 @@ fn listeners(game: &Session, key: char) -> Vec<u32> {
             CommunityMenu::neighbors(world)
                 .filter(|npc| world.left_body() != Some(npc.id) && world.can_see(npc.position))
                 .chain(world.npcs().filter(|npc| {
-                    !world.in_talking_range(npc) && world.can_chat_at_distance(npc.id)
+                    (npc.zone != world.active_zone() || !world.in_talking_range(npc))
+                        && world.can_chat_at_distance(npc.id)
                 }))
                 .map(|npc| npc.id)
                 .collect()
@@ -325,6 +326,18 @@ impl PanelMenu {
 }
 
 impl Session<'_> {
+    /// Both C and an examination across an area boundary must record the
+    /// chosen resident even when they are the only speaker in sight.
+    pub(in crate::controls) fn start_distant_talk(&mut self, id: u32) -> Result<()> {
+        if self.mission.world.talking_to() != Some(id) {
+            self.begin(CHAT.id, target('t', id), Deed::Act('.'))?;
+        }
+        if self.mission.world.talking_to() == Some(id) {
+            self.open_panel(TALK.id)?;
+        }
+        Ok(())
+    }
+
     /// Free navigation reuses the original controls for talking to one
     /// speaker, shouting, and issuing orders. Their replay keys stay intact.
     pub(in crate::controls) fn chat_choice(&mut self, row: u64) -> Result<()> {
@@ -358,15 +371,7 @@ impl Session<'_> {
             't' => {
                 let npc = world.npc(id).context("no speaker")?;
                 if world.can_chat_at_distance(id) {
-                    // Use an id-bearing record even when only one person
-                    // is visible. A replay must never choose a bystander.
-                    if world.talking_to() != Some(id) {
-                        self.begin(CHAT.id, target('t', id), Deed::Act('.'))?;
-                    }
-                    if self.mission.world.talking_to() == Some(id) {
-                        self.open_panel(TALK.id)?;
-                    }
-                    return Ok(());
+                    return self.start_distant_talk(id);
                 }
                 if CommunityMenu::default().can_converse(&self.mission, npc) {
                     return self.start_talk(id);

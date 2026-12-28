@@ -34,6 +34,15 @@ use crate::{
 };
 
 impl Session<'_> {
+    /// BN leaves running, crouching and prone movement on travel. Record
+    /// the same free choice as the movement menu, so replay keeps the pace.
+    pub(crate) fn start_walking(&mut self) -> Result<()> {
+        if movement_row(&self.mission.world) != 2 {
+            self.begin(MOVEMENT.id, 2, Deed::Act('.'))?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn scenario_action(&mut self, id: &str) -> Result<()> {
         if let Some(pick) = id.strip_prefix("pickup/") {
             return self.pickup_choice(pick);

@@ -7,6 +7,7 @@ mod artifacts;
 pub(crate) mod body;
 pub(crate) mod butchery;
 mod campaign;
+pub(crate) use campaign::scenario_route;
 mod character;
 mod combat;
 pub(crate) mod community;

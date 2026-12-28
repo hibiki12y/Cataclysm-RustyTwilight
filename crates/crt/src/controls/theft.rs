@@ -2,7 +2,7 @@
 //! what witnesses say.
 use crt_core::{Action, ThiefMode};
 
-use super::{Message, Notice, Session, Tone};
+use super::{direction_for_key, Message, Mode, Notice, Session, Tone};
 
 /// What waits for the answer to the question.
 #[derive(Clone, Copy, Debug)]
@@ -16,6 +16,21 @@ pub(crate) enum Held {
 }
 
 impl Session<'_> {
+    /// Older saves kept Always in the world but left the refused door and
+    /// its answer in the replaceable command tail. Never execute that tail.
+    pub(super) fn pending_door_setting(&self, tail: &str) -> bool {
+        let world = &self.mission.world;
+        let action = match tail.as_bytes() {
+            [b'o', b'.', b'a'] if self.mission.scenario_world() => Some(Action::OpenHere),
+            [b'o', key, b'a'] => direction_for_key(char::from(*key)).map(Action::Open),
+            [b'c', key, b'a'] => direction_for_key(char::from(*key)).map(Action::Close),
+            _ => None,
+        };
+        action.is_some_and(|a| {
+            world.thief_mode() == ThiefMode::Always && world.theft_question(a).is_some()
+        })
+    }
+
     /// Show the question and hold the action.
     pub(crate) fn ask_theft(&mut self, held: Held, owner: &str) {
         let name = self.mission.world.faction_name(owner);
@@ -44,6 +59,14 @@ impl Session<'_> {
         )));
     }
 
+    /// A scenario door direction has already been chosen. Declining ends
+    /// that action, while item and vehicle menus keep their selected rows.
+    fn finish_refused_door(&mut self) {
+        if matches!(self.mode, Mode::Open | Mode::Close) && self.mission.scenario_world() {
+            self.cancel();
+        }
+    }
+
     /// The answer of the question. The action runs with "y" or "a", and the
     /// answer is recorded behind it, so a replay gives it again.
     pub(crate) fn theft_key(&mut self, key: char) -> anyhow::Result<()> {
@@ -54,7 +77,10 @@ impl Session<'_> {
             'y' => self.mission.world.allow_theft(),
             'a' => self.mission.world.set_thief_mode(ThiefMode::Always)?,
             'v' => self.mission.world.set_thief_mode(ThiefMode::Never)?,
-            'n' | '\u{1b}' => return Ok(()),
+            'n' | '\u{1b}' => {
+                self.finish_refused_door();
+                return Ok(());
+            }
             _ => {
                 self.theft = Some((held, name));
                 self.repeat_theft_question();
@@ -137,6 +163,7 @@ impl Session<'_> {
         match world.thief_mode() {
             ThiefMode::Always => true,
             ThiefMode::Never => {
+                self.finish_refused_door();
                 self.refuse_theft(&owner);
                 false
             }

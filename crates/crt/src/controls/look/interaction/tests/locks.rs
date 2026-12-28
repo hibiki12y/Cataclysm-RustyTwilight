@@ -3,6 +3,107 @@ use crt_core::Posture;
 
 const EAST: Point = Point { x: 3, y: 2 };
 
+/// Replace the east window of a real shelter so both the indoor check and
+/// a save during the question use the scenario map and its real coordinates.
+fn shelter_peephole(terrain: &str) -> (Session<'static>, Point) {
+    let mut game = shelter();
+    let world = &mut game.mission.world;
+    let at = world.player().neighbor(Direction::East).unwrap();
+    let zone = world.active_zone().to_owned();
+    world.place_test_terrain(&zone, at, terrain).unwrap();
+    (game, at)
+}
+
+/// A boarded or welded door asks before spending any time. Esc and the
+/// unavailable open attempt must both leave the last paid action intact.
+#[test]
+fn examine_peephole_cancel_and_open_are_free() {
+    for terrain in ["t_door_boarded_peep", "t_door_metal_welded_peephole"] {
+        let (mut game, at) = shelter_peephole(terrain);
+        game.key('5').unwrap();
+        let before = game.mission.world.elapsed_moves();
+        let commands = game.commands().to_owned();
+        let last = game.mission.last;
+        assert!(before > 0 && !commands.is_empty());
+        let mut table = Table::new(&game);
+        examine(&mut game, '6');
+        for language in [Language::En, Language::Ko] {
+            let menu = current(&game, language).unwrap();
+            assert_eq!(
+                menu.title,
+                language.text("문을 어떻게 하시겠습니까?", "Do what with the door?")
+            );
+            assert_eq!(menu.rows.len(), 2);
+            let peek = &menu.rows[0];
+            let open = &menu.rows[1];
+            assert!(peek.enabled && peek.selected && open.enabled && !open.selected);
+            assert_eq!((peek.shortcut, open.shortcut), (Some('1'), Some('2')));
+            assert_eq!(
+                peek.cells[0],
+                language.text("문구멍으로 엿보기", "Peek through peephole.")
+            );
+            assert_eq!(open.cells[0], language.text("문 열기", "Open door."));
+        }
+        table.press(Input::Esc, &mut game);
+        assert_eq!(game.mode, Mode::Move);
+        assert_eq!(message(&game, Language::En), "Never mind.");
+        assert_eq!(game.commands(), commands);
+        assert_eq!(game.mission.world.elapsed_moves(), before);
+        assert_eq!(game.mission.last, last);
+        examine(&mut game, '6');
+        table.press(Input::Down, &mut game);
+        let mut copy = reload(&game);
+        table.press(Input::Enter, &mut copy);
+        table.press(Input::Char('2'), &mut game);
+        for g in [&game, &copy] {
+            assert_eq!(g.mode, Mode::Move);
+            assert_eq!(message(g, Language::Ko), "이 문은 열 수 없습니다.");
+            assert_eq!(message(g, Language::En), "You cannot open this door.");
+            assert_eq!(g.mission.world.map().at(at).unwrap().terrain.id, terrain);
+            assert_eq!(g.mission.world.peeked(), None);
+            assert_eq!(g.mission.world.elapsed_moves(), before);
+            assert_eq!(g.commands(), commands);
+        }
+        assert_eq!(game.mission.last, last);
+    }
+}
+
+/// The first number and Enter perform the same paid peek. A normal closed
+/// door skips the question and uses the same work order without opening it.
+#[test]
+fn examine_peephole_peeks_once_with_or_without_the_question() {
+    for terrain in ["t_door_boarded_peep", "t_door_c_peep"] {
+        let (mut game, at) = shelter_peephole(terrain);
+        let world = &game.mission.world;
+        let here = world.player();
+        let before = world.elapsed_moves();
+        let cost = u64::from(world.elapsed_cost(200));
+        let row = world
+            .examine_offers(at)
+            .into_iter()
+            .find(|o| o.job.id == "door_peephole" && o.plan.is_ok())
+            .unwrap()
+            .row();
+        let mut table = Table::new(&game);
+        examine(&mut game, '6');
+        if terrain == "t_door_boarded_peep" {
+            let mut copy = reload(&game);
+            table.press(Input::Char('1'), &mut game);
+            table.press(Input::Enter, &mut copy);
+            assert_same(&game, &copy, "number and Enter at a boarded door");
+        }
+        assert_eq!(game.map_cursor().unwrap().at, at);
+        assert_eq!(game.mission.world.player(), here);
+        assert_eq!(game.mission.world.peeked(), Some(at));
+        assert_eq!(game.mission.world.elapsed_moves() - before, cost);
+        assert_eq!(game.commands(), format!("{{work:{row}:.}}"));
+        table.press(Input::Esc, &mut game);
+        assert_eq!(game.mission.world.peeked(), None);
+        assert_eq!(game.mission.world.map().at(at).unwrap().terrain.id, terrain);
+        assert_eq!(game.mission.world.elapsed_moves() - before, cost);
+    }
+}
+
 /// Only the tile east of the survivor is examinable, so automatic and
 /// manual direction selection can both be exercised on the same lock.
 fn lock(tile: char, posture: Posture) -> Session<'static> {

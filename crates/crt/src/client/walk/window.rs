@@ -4,6 +4,9 @@
 use super::*;
 use crt_core::EdgeSquare;
 
+#[cfg(test)]
+mod tests;
+
 impl Walk {
     pub(crate) fn plan_window(game: &Session, target: Point) -> Option<Self> {
         if cannot_walk(game).is_some() {
@@ -27,6 +30,7 @@ impl Walk {
             steps,
             due: None,
             window: Some(window),
+            trip: None,
         })
     }
 
@@ -40,9 +44,6 @@ impl Walk {
         let mission = &game.mission;
         let world = &mission.world;
         let window = MapWindow::for_mission(mission)?;
-        if walking_block(game).is_some() {
-            return None;
-        }
         let target = if let Some(relative) = cursor.edge {
             let known = world
                 .gaze()
@@ -66,7 +67,17 @@ impl Walk {
             window.translate(&mut at);
             at
         };
-        let mut here = world.player();
+        Self::next_to(game, window, target)
+    }
+
+    /// LOOK and the nearby list both request a known square in the web
+    /// window. Walk from the survivor's actual position, even during a peek.
+    pub(super) fn next_to(game: &Session, window: MapWindow, target: Point) -> Option<Self> {
+        let mission = &game.mission;
+        if walking_block(game).is_some() || !window.contains(target, mission) {
+            return None;
+        }
+        let mut here = mission.world.player();
         window.translate(&mut here);
         let distance = |p: &Point| here.x.abs_diff(p.x).max(here.y.abs_diff(p.y));
         if distance(&target) <= 1 {
@@ -121,7 +132,9 @@ impl Walk {
             let at = window
                 .project([here.x as i16, here.y as i16])?
                 .neighbor(direction)?;
-            Self::crossing_key(game, window, direction, at)
+            let opening = world.can_operate_neighbor_door(direction, true)
+                && game.mission.region_exit(direction) != Some(here);
+            Self::crossing_key(game, window, direction, at, opening)
         });
         key.is_none().then_some(RouteStop::Blocked)
     }
@@ -134,6 +147,7 @@ impl Walk {
         window: MapWindow,
         direction: Direction,
         at: Point,
+        opening: bool,
     ) -> Option<char> {
         let world = &game.mission.world;
         let here = world.player();
@@ -151,30 +165,58 @@ impl Walk {
         }
         let mut visible = false;
         for square in world.gaze().scenario_edges(game.mission.scenario_maps()?) {
-            if let EdgeSquare::Shown { at, objects, .. } = square {
+            if let EdgeSquare::Shown { at, objects, cell } = square {
                 if objects.monster.is_some()
                     && at[0].abs_diff(next[0]) <= 1
                     && at[1].abs_diff(next[1]) <= 1
                 {
                     return None;
                 }
-                visible |= at == next;
+                if at == next {
+                    if opening
+                        && (cell.move_cost().is_some()
+                            || objects.trap.is_some()
+                            || objects.field.is_some())
+                    {
+                        return None;
+                    }
+                    visible = true;
+                }
             }
         }
         if !visible {
             return None;
         }
         let mut trial = game.mission.clone();
-        trial.cross_boundary(direction).ok()?;
+        if opening {
+            // An ordinary step bumps the shut door on its own floor. Only
+            // the second direction key can be a real boundary crossing.
+            if trial.region_exit(direction) == Some(here)
+                || !world.can_operate_neighbor_door(direction, true)
+            {
+                return None;
+            }
+            trial.apply(crt_core::Action::Step(direction));
+            if !matches!(trial.last, Some((Outcome::Opened, _))) {
+                return None;
+            }
+        } else {
+            trial.cross_boundary(direction).ok()?;
+        }
         let landed = &trial.world;
         let [x, y, _] = landed.map().absolute_position(landed.player())?;
-        if x != window.origin[0] + i32::from(at.x)
-            || y != window.origin[1] + i32::from(at.y)
+        let expected = if opening {
+            window.project([here.x as i16, here.y as i16])?
+        } else {
+            at
+        };
+        if x != window.origin[0] + i32::from(expected.x)
+            || y != window.origin[1] + i32::from(expected.y)
             || trial.phase.finished()
             || landed.trap_alert()
             || landed.damage_taken() > 0
             || landed.last_hit_part().is_some()
-            || danger(landed, landed.player()).is_some()
+            || danger(&trial, landed.player()).is_some()
         {
             return None;
         }
@@ -191,6 +233,19 @@ impl Walk {
             return false;
         };
         let world = &game.mission.world;
+        if matches!(game.mission.last, Some((Outcome::Opened, _)))
+            && current.local(step, &game.mission).is_none()
+        {
+            // West and north exits have negative active-map coordinates.
+            // Verify the still-pending entry in the original window.
+            let here = world.player();
+            return previous == current
+                && self.steps.front() == Some(&(dir, step))
+                && current
+                    .project([here.x as i16, here.y as i16])
+                    .and_then(|p| p.neighbor(dir))
+                    == Some(step);
+        }
         let project = |p: Point| {
             let x = u16::try_from(previous.origin[0] - current.origin[0] + i32::from(p.x)).ok()?;
             let y = u16::try_from(previous.origin[1] - current.origin[1] + i32::from(p.y)).ok()?;

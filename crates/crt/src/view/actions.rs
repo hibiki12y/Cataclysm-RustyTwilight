@@ -365,6 +365,11 @@ impl Language {
                 ('.', tr("입력 완료", "Finish")),
                 ('\u{8}', tr("지우기", "Erase")),
             ],
+            Mode::Open | Mode::Close if mission.scenario_world() => {
+                let mut keys = directions();
+                keys.insert(4, ('5', tr("현재 칸", "Here")));
+                keys
+            }
             Mode::Open | Mode::Close | Mode::Reach => directions(),
             Mode::Aim => {
                 let mut actions = vec![

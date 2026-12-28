@@ -61,6 +61,20 @@ pub(crate) fn translate(key: Input, game: &Session) -> Option<Command> {
     if game.question.is_some() {
         return Some(answer(Some(key)));
     }
+    // V uses left/right within an item's visible locations, never as tabs.
+    // The command names the same physical row as a click on the offered hint.
+    if matches!(key, Input::Left | Input::Right)
+        && game.panel().is_some_and(|menu| {
+            menu.id == crate::controls::look::LIST_ITEMS.id && menu.pages.is_empty()
+        })
+    {
+        let action = if key == Input::Left { '<' } else { '>' };
+        return panels::current(game, Default::default())?
+            .actions
+            .into_iter()
+            .find(|item| item.key == Some(action))
+            .map(|item| item.pick);
+    }
     // The warning is not a scrollable list. A typed period, Home or a
     // page jump must never select or confirm the first button.
     if game.confirming_npc_action() {
@@ -76,6 +90,39 @@ pub(crate) fn translate(key: Input, game: &Session) -> Option<Command> {
     let key = match key {
         Input::Esc => return Some(Command::Back {}),
         Input::Char(key) if game.editing() => key,
+        // V gives f to the item filter or the selected creature's aim.
+        // Only lowercase a/r edit a creature rule. R resets the item
+        // filter and must never restart, including on a detail page.
+        Input::Char(key @ ('f' | 'F' | 'a' | 'A' | 'r' | 'R' | '+' | '-'))
+            if game
+                .panel()
+                .is_some_and(|menu| menu.id == crate::controls::look::LIST_ITEMS.id) =>
+        {
+            let list = panels::current(game, Default::default())?;
+            let action = match key {
+                'f' | 'F' if list.whole.contains(&'o') => return Some(Command::Key { key: '/' }),
+                'f' | '+' | '-' | 'a' | 'r' => key,
+                'R' if list.whole.contains(&'r') => 'r',
+                _ => return None,
+            };
+            return list
+                .actions
+                .into_iter()
+                .find(|item| item.key == Some(action))
+                .map(|item| item.pick);
+        }
+        // Vehicle repair and siphon must never restart or scroll the game.
+        Input::Char(action @ ('r' | 's'))
+            if game
+                .panel()
+                .is_some_and(|menu| menu.id == crate::controls::INSPECTION.id) =>
+        {
+            return panels::current(game, Default::default())?
+                .actions
+                .into_iter()
+                .find(|item| item.key == Some(action))
+                .map(|item| item.pick);
+        }
         // In a scenario's trading window R clears only the active search.
         Input::Char('r' | 'R')
             if game.mission.scenario_world() && game.community.drafting(&game.mission.world) =>
@@ -163,6 +210,15 @@ fn jump(key: Input, game: &Session) -> Option<Command> {
     }
     let menu = game.panel()?;
     if menu.edit.is_some() || menu.cursor.is_some() {
+        return None;
+    }
+    // BN's initial examine choices use UILIST, whose scrolling ignores
+    // Home and End. Keep both keys in nested pickers such as NPC treatment.
+    if game.mission.scenario_world()
+        && menu.id == crate::controls::look::EXAMINE.id
+        && menu.pages.len() == 1
+        && matches!(key, Input::Home | Input::End)
+    {
         return None;
     }
     // BN turns the pages of a conversation with these keys.

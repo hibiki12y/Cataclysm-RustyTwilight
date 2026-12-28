@@ -9,6 +9,8 @@ mod fittings;
 mod generators;
 pub(super) mod grab;
 pub(super) mod handling;
+mod inspection;
+pub(crate) use inspection::{VehiclePlan, INSPECTION, TEXT_CHARS};
 mod noise;
 mod security;
 
@@ -79,10 +81,23 @@ pub(crate) fn devices<'a>(
     game: &'a Mission,
     v: &'a Vehicle,
 ) -> impl Iterator<Item = (&'static Device, Option<usize>)> + 'a {
-    DEVICES.iter().flat_map(move |&device| {
-        let mounts = (device.mounts)(game, v);
-        mounts.into_iter().map(move |part| (device, part))
-    })
+    device_rows(game, v, false)
+}
+
+/// Filter before collecting mounts so the mend screen never offers controls
+/// or devices on the same vehicle, even if they share the engine's position.
+fn device_rows<'a>(
+    game: &'a Mission,
+    v: &'a Vehicle,
+    mending: bool,
+) -> impl Iterator<Item = (&'static Device, Option<usize>)> + 'a {
+    DEVICES
+        .iter()
+        .filter(move |device| !mending || fittings::is_fault(device.number))
+        .flat_map(move |&device| {
+            let mounts = (device.mounts)(game, v);
+            mounts.into_iter().map(move |part| (device, part))
+        })
 }
 
 /// A row id from the vehicle, the device and the part. None of them changes
@@ -100,11 +115,11 @@ pub(crate) const DEVICE_LIST: PanelDef = PanelDef {
         let game = &session.mission;
         !game.phase.finished()
             && game.campaign.is_some()
-            && session
-                .panel
-                .device_vehicles(session)
-                .into_iter()
-                .any(|v| devices(game, v).next().is_some())
+            && session.panel.device_vehicles(session).into_iter().any(|v| {
+                device_rows(game, v, session.panel.vehicle_mending)
+                    .next()
+                    .is_some()
+            })
     },
     open: |_| Step::Free,
     content: device_list,
@@ -116,13 +131,14 @@ fn device_list(session: &Session, menu: &PanelMenu, lang: Language) -> ListPanel
     let mut list = ListPanel::new(DEVICE_LIST.id, lang.text("차량 장치", "Vehicle devices"));
     for v in menu.device_vehicles(session) {
         if !menu.pages.is_empty() {
-            list.title = format!(
-                "{} · {}",
-                lang.text("전자 장치 조작", "Electronics controls"),
-                lang.vehicle_name(&game.world, v)
-            );
+            let title = if menu.vehicle_mending {
+                lang.text("고장 수리", "Mend vehicle faults")
+            } else {
+                lang.text("전자 장치 조작", "Electronics controls")
+            };
+            list.title = format!("{title} · {}", lang.scenario_vehicle_name(&game.world, v));
         }
-        for (device, part) in devices(game, v) {
+        for (device, part) in device_rows(game, v, menu.vehicle_mending) {
             let row = (device.row)(game, v, part, lang);
             let place = part.map_or(format!("#{}", v.id), |part| {
                 format!("#{}-{}", v.id, part + 1)
@@ -135,18 +151,31 @@ fn device_list(session: &Session, menu: &PanelMenu, lang: Language) -> ListPanel
             });
         }
     }
-    list.action('.', lang.text("전환", "Switch"));
+    list.action(
+        '.',
+        if menu.vehicle_mending {
+            lang.text("고장 수리", "Mend")
+        } else {
+            lang.text("전환", "Switch")
+        },
+    );
     list
 }
 
 fn use_device(session: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     let game = &session.mission;
+    if session.panel.vehicle_mending {
+        ensure!(
+            crate::view::panels::selected(session) == Some(row),
+            "the selected fault has changed"
+        );
+    }
     let found = session
         .panel
         .device_vehicles(session)
         .into_iter()
         .find_map(|v| {
-            devices(game, v)
+            device_rows(game, v, session.panel.vehicle_mending)
                 .find(|&(device, part)| device_id(v, device, part) == row)
                 .map(|(device, part)| (v, device, part))
         });

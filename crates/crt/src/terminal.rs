@@ -264,6 +264,14 @@ fn request(
             _ => None,
         };
     }
+    if key.modifiers == KeyModifiers::CONTROL
+        && key.code == KeyCode::Char('u')
+        && session.panel().is_some_and(|menu| {
+            menu.id == crate::controls::look::LIST_ITEMS.id && menu.edit.is_some()
+        })
+    {
+        return Some(Command::Key { key: '\u{15}' });
+    }
     input(key.code).map(|key| Command::Press { key })
 }
 
@@ -650,6 +658,43 @@ mod tests {
             Command::Key { key } => Some(key),
             other => panic!("{code:?} was {other:?}"),
         }
+    }
+
+    /// Ctrl+U clears only the V draft. Esc after clearing must restore
+    /// the saved priority and leave the original search in effect.
+    #[test]
+    fn nearby_priority_ctrl_u_edits_only_the_open_line() {
+        use crate::client::tests::{shelter, Table};
+        let mut game = shelter();
+        let world = &mut game.mission.world;
+        let ground = crt_core::Direction::ALL
+            .into_iter()
+            .filter_map(|dir| world.player().neighbor(dir))
+            .find(|&at| world.gaze().sees_items(at) && world.can_drop_at(at))
+            .unwrap();
+        world.place_single_by_id(ground, "rock").unwrap();
+        game.scenario_action("listitems").unwrap();
+        let mut table = Table::new(&game);
+        table.type_keys("frock", &mut game);
+        table.press(Input::Enter, &mut game);
+        table.type_keys("+rock", &mut game);
+        table.press(Input::Enter, &mut game);
+        table.press(Input::Char('+'), &mut game);
+        let cmd = request(
+            KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL),
+            &mut None,
+            &game,
+            Language::Ko,
+            (MIN_COLS, MIN_ROWS),
+        )
+        .unwrap();
+        table.done(cmd, &mut game);
+        assert!(game.text_field().unwrap().text.is_empty());
+        table.press(Input::Esc, &mut game);
+        assert_eq!(game.panel().unwrap().filter, "rock");
+        table.press(Input::Char('+'), &mut game);
+        assert_eq!(game.text_field().unwrap().text, "rock");
+        assert!(game.commands().is_empty());
     }
 
     /// Play real terminal keys. R only asks, Y restarts, and F1 or Ctrl+Y

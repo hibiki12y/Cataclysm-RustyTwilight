@@ -27,8 +27,10 @@ const NO_PEEK: u64 = TAKE + 12;
 const NO_FLAME: u64 = TAKE + 13;
 const CONFIRM_SAFE: u64 = TAKE + 14;
 const CONFIRM_CLIMB: u64 = TAKE + 15;
+const OPEN_DOOR: u64 = TAKE + 16;
+const CONFIRM_FIRE_FOLD: u64 = TAKE + 17;
 
-fn flag(cell: Cell<'_>, name: &str) -> bool {
+pub(super) fn flag(cell: Cell<'_>, name: &str) -> bool {
     cell.terrain.flags.contains(name) || cell.furniture.is_some_and(|f| f.flags.contains(name))
 }
 
@@ -91,9 +93,62 @@ pub(super) fn has_items(world: &World, at: Point) -> bool {
 
 pub(super) fn offers(game: &Session, at: Point) -> Vec<Offer> {
     if (work::PANEL.available)(game) {
-        game.mission.world.examine_offers(at)
+        let world = &game.mission.world;
+        let mut jobs = world.examine_offers(at);
+        if world.examine_action(at) == Some("fireplace") {
+            jobs.retain(|o| match o.job.id {
+                "start_fire" => false,
+                "finger_fire" => o.plan.is_ok(),
+                _ => true,
+            });
+            if let Some(offer) = world.fireplace_ignition(at) {
+                jobs.insert(0, offer);
+            }
+        }
+        jobs
     } else {
         Vec::new()
+    }
+}
+
+fn neighbor_jobs(game: &Session, dir: Direction) -> Vec<Offer> {
+    if !(work::PANEL.available)(game) {
+        return Vec::new();
+    }
+    game.mission
+        .world
+        .work_offers(super::Worker::Survivor, &super::Target::Neighbor(dir))
+}
+
+/// Selecting an operable door immediately enters LOOK. A boarded or
+/// welded door and a curtain offer the same choices as a local square.
+pub(super) fn neighbor_prompt(game: &Session, dir: Direction, language: Language) -> ListPanel {
+    let jobs = neighbor_jobs(game, dir);
+    if let Some(peek) = peephole_offer(&jobs) {
+        return peephole_prompt(peek, language);
+    }
+    let mut list = ListPanel::new(EXAMINE.id, "");
+    if jobs.iter().any(|o| o.job.id == "curtain_tear") {
+        curtain_prompt(&mut list, language, &jobs);
+        append_jobs(game, &mut list, language, jobs, None);
+        list.action('.', language.text("선택", "Select"));
+    }
+    list
+}
+
+fn curtain_prompt(list: &mut ListPanel, language: Language, jobs: &[Offer]) {
+    list.title = language
+        .text("커튼을 어떻게 하시겠습니까?", "Do what with the curtains?")
+        .into();
+    if !jobs.iter().any(|o| o.job.id == "curtain_peek") {
+        let mut row = PanelRow::new(
+            NO_PEEK,
+            [language.text("닫힌 커튼 너머 엿보기", "Peek through the closed curtains.")],
+        );
+        // BN shows the muted letter, but registers no peek action.
+        row.shortcut = Some('p');
+        row.enabled = false;
+        list.rows.push(row);
     }
 }
 
@@ -113,6 +168,35 @@ fn forage_question<'a>(world: &World, at: Point, jobs: &'a [Offer]) -> Option<&'
 /// Leave disarming and unfinished construction on the ordinary action list.
 fn lock_only(world: &World, at: Point) -> bool {
     world.known_trap(at).is_none() && world.build_site(at).is_none()
+}
+
+/// Only an indoor peek offer can open BN's two-choice menu. A door that
+/// swings open normally skips the question and goes straight to the view.
+fn blocked_peephole<'a>(world: &World, at: Point, jobs: &'a [Offer]) -> Option<&'a Offer> {
+    peephole_offer(jobs).filter(|_| !world.can_operate_door(at, true))
+}
+
+fn peephole_offer(jobs: &[Offer]) -> Option<&Offer> {
+    jobs.iter()
+        .find(|o| o.job.id == "door_peephole" && o.plan.is_ok())
+}
+
+/// BN's unlabelled UILIST entries receive the first two numeric shortcuts.
+pub(super) fn peephole_prompt(peek: &Offer, language: Language) -> ListPanel {
+    let tr = |ko, en| language.text(ko, en);
+    let mut list = ListPanel::new(
+        EXAMINE.id,
+        tr("문을 어떻게 하시겠습니까?", "Do what with the door?"),
+    );
+    option(
+        &mut list,
+        peek.row(),
+        '1',
+        tr("문구멍으로 엿보기", "Peek through peephole."),
+    );
+    option(&mut list, OPEN_DOOR, '2', tr("문 열기", "Open door."));
+    list.action('.', tr("선택", "Select"));
+    list
 }
 
 /// The second page exists only after agreeing to hack a safe with two
@@ -197,17 +281,27 @@ fn sign(world: &World, at: Point) -> Option<String> {
 }
 
 fn fire(world: &World, at: Point, language: Language) -> Option<String> {
-    let level = world.field_at(at, FieldKind::Fire);
-    if level == 0 || !flag(world.map().at(at)?, "FIRE_CONTAINER") {
-        return None;
-    }
-    let age = world.signed_field_age_at(at, FieldKind::Fire).unwrap_or(0);
-    Some(look::fire_text(
+    look::contained_fire(
         language,
-        level,
-        age,
+        world.map().at(at)?,
+        Some((FieldKind::Fire, world.field_at(at, FieldKind::Fire))),
+        world.signed_field_age_at(at, FieldKind::Fire),
         world.skill("survival"),
-    ))
+    )
+}
+
+/// The confirmation belongs to the still-burning deployed fixture, not
+/// another row which happens to be on the same saved square.
+pub(super) fn valid_fire_fold(game: &Session, menu: &super::PanelMenu, at: Point) -> bool {
+    let [_, page] = menu.pages.as_slice() else {
+        return false;
+    };
+    page.key == CONFIRM_FIRE_FOLD
+        && game.mission.world.examine_action(at) == Some("fireplace")
+        && game.mission.world.field_at(at, FieldKind::Fire) > 0
+        && offers(game, at)
+            .iter()
+            .any(|o| o.job.id == "fold_furniture" && o.plan.is_ok() && o.row() == page.row)
 }
 
 fn passage(list: &mut ListPanel, language: Language, text: String) {
@@ -230,11 +324,12 @@ pub(super) fn option(list: &mut ListPanel, row: u64, key: char, label: &str) {
 }
 
 /// Buttons with a letter have the same effect as choosing their row with Enter.
-fn shortcut(job: &str) -> Option<char> {
+fn shortcut(job: &str, surface: Option<&str>) -> Option<char> {
     match job {
         "curtain_peek" => Some('p'),
         "curtain_tear" | "transform_furniture" => Some('t'),
-        "start_fire" => Some('f'),
+        "fold_furniture" if surface == Some("transform") => Some('T'),
+        "fold_furniture" if surface == Some("fireplace") => Some('t'),
         "finger_fire" => Some('b'),
         "write_sign" => Some('y'),
         _ => None,
@@ -258,7 +353,7 @@ fn extra(key: char) -> Option<u64> {
     }
 }
 
-fn ready_for_site(game: &Session) -> bool {
+pub(super) fn ready_for_site(game: &Session) -> bool {
     game.mission.world.settlement_enabled()
         && game.mission.recipes().is_some()
         && game.mission.training().is_some()
@@ -284,6 +379,9 @@ pub(super) fn list(game: &Session, at: Point, language: Language) -> ListPanel {
         return list;
     }
     let mut jobs = offers(game, at);
+    if let Some(peek) = blocked_peephole(world, at, &jobs) {
+        return peephole_prompt(peek, language);
+    }
     if let Some(menu) = liquid::list(game, at, &jobs, language) {
         return menu;
     }
@@ -329,20 +427,7 @@ pub(super) fn list(game: &Session, at: Point, language: Language) -> ListPanel {
     let mut take_first = false;
     match action {
         "curtains" if jobs.iter().any(|o| o.job.id == "curtain_tear") => {
-            list.title = tr("커튼을 어떻게 하시겠습니까?", "Do what with the curtains?").into();
-            if !jobs.iter().any(|o| o.job.id == "curtain_peek") {
-                let mut row = PanelRow::new(
-                    NO_PEEK,
-                    [tr(
-                        "닫힌 커튼 너머 엿보기",
-                        "Peek through the closed curtains.",
-                    )],
-                );
-                // BN shows the muted letter, but registers no peek action.
-                row.shortcut = Some('p');
-                row.enabled = false;
-                list.rows.push(row);
-            }
+            curtain_prompt(&mut list, language, &jobs);
         }
         "sign" => {
             list.title = tr("표지판", "Sign").into();
@@ -365,17 +450,38 @@ pub(super) fn list(game: &Session, at: Point, language: Language) -> ListPanel {
             jobs.retain(|o| o.plan.is_ok());
         }
         "fireplace" => {
+            if valid_fire_fold(game, &game.panel, at) {
+                let def = cell.furniture.unwrap_or(cell.terrain);
+                let ko = Language::scenario_korean_tile_name(def);
+                let en = Language::En.terrain_or_furniture_name(def);
+                list.title = language
+                    .text(
+                        &format!("불이 붙어 있는 {ko}을(를) 정말 거두시겠습니까?"),
+                        &format!("Really take down the {en} while it's on fire?"),
+                    )
+                    .to_owned();
+                option(&mut list, CONFIRM_FIRE_FOLD, 'y', tr("예", "Yes"));
+                option(&mut list, LEAVE, 'n', tr("아니요", "No"));
+                list.action('.', tr("선택", "Select"));
+                return list;
+            }
             option(&mut list, TAKE, 'g', tr("물품 줍기", "Get items"));
             take_first = true;
             if lit {
-                jobs.retain(|o| !matches!(o.job.id, "start_fire" | "finger_fire"));
-                if near && HomesteadInput::Douse.available(&game.mission) {
+                if jobs
+                    .iter()
+                    .any(|o| o.job.id == "extinguish_fireplace" && o.plan.is_ok())
+                {
                     option(&mut list, DOUSE, 'e', tr("불 끄기", "Extinguish fire"));
                 }
+                jobs.retain(|o| o.job.id == "fold_furniture");
                 if let Some(text) = fire(world, at, language) {
                     passage(&mut list, language, text);
                 }
-            } else if !jobs.iter().any(|o| o.job.id == "start_fire") {
+            } else if let Some(i) = jobs.iter().position(|o| o.job.id == "start_fire") {
+                let offer = jobs.remove(i);
+                option(&mut list, offer.row(), 'f', tr("불 피우기", "Start a fire"));
+            } else {
                 let mut row = PanelRow::new(
                     NO_FLAME,
                     [tr(
@@ -383,6 +489,7 @@ pub(super) fn list(game: &Session, at: Point, language: Language) -> ListPanel {
                         "Start a fire… you'll need a fire source.",
                     )],
                 );
+                row.shortcut = Some('f');
                 row.enabled = false;
                 list.rows.push(row);
             }
@@ -420,35 +527,7 @@ pub(super) fn list(game: &Session, at: Point, language: Language) -> ListPanel {
         option(&mut list, FILL, 'f', tr("용기에 담기", "Fill a container"));
     }
 
-    let mut hotkeys = Vec::new();
-    for offer in &jobs {
-        if let Some(key) = shortcut(offer.job.id).filter(|_| offer.plan.is_ok()) {
-            if !hotkeys.iter().any(|&(_, found)| found == key) {
-                hotkeys.push((offer.row(), key));
-            }
-        }
-    }
-    let mut work = language.work_rows(game, jobs, None);
-    for (id, key) in hotkeys {
-        if let Some(row) = work.rows.iter_mut().find(|r| r.id == id) {
-            let label = match key {
-                'p' => tr("닫힌 커튼 너머 엿보기", "Peek through the closed curtains."),
-                't' if action == "curtains" => tr("커튼 떼어내기", "Tear down the curtains."),
-                'y' if sign(world, at).is_some() => tr(
-                    "기존 글을 덮어쓰시겠습니까?",
-                    "Overwrite the existing message on the sign?",
-                ),
-                'y' => tr("표지판에 글을 쓰시겠습니까?", "Add a message to the sign?"),
-                _ => &row.cells[0],
-            }
-            .to_owned();
-            row.cells[0].clone_from(&label);
-            row.shortcut = Some(key);
-            list.whole_action(key, label);
-        }
-    }
-    list.rows.extend(work.rows);
-    list.marks = work.marks;
+    append_jobs(game, &mut list, language, jobs, Some(at));
     if climb_key(world, at).is_some() {
         let def = cell.furniture.unwrap_or(cell.terrain);
         let ko = Language::scenario_korean_tile_name(def);
@@ -487,19 +566,7 @@ pub(super) fn list(game: &Session, at: Point, language: Language) -> ListPanel {
         .known_trap(at)
         .filter(|t| t.difficulty < 99 && world.can_disarm_trap(at) && ready_for_site(game))
     {
-        let name = language.trap_name(trap);
-        let question = if trap.difficulty == 0 && trap.avoidance == 0 {
-            tr("회수하시겠습니까?", "Take down?")
-        } else {
-            tr("해체하시겠습니까?", "Disarm?")
-        };
-        list.title = format!(
-            "{} {question}",
-            language.text(
-                &format!("{name}이(가) 있습니다."),
-                &format!("There is a {name} there.")
-            )
-        );
+        list.title = super::trap::question(trap, language);
         option(&mut list, DISARM, 'y', tr("예", "Yes"));
         option(&mut list, LEAVE, 'n', tr("아니요", "No"));
     }
@@ -512,7 +579,122 @@ pub(super) fn list(game: &Session, at: Point, language: Language) -> ListPanel {
     list
 }
 
+fn append_jobs(
+    game: &Session,
+    list: &mut ListPanel,
+    language: Language,
+    jobs: Vec<Offer>,
+    at: Option<Point>,
+) {
+    let tr = |ko, en| language.text(ko, en);
+    let mut hotkeys = Vec::new();
+    let mut transform = None;
+    let world = &game.mission.world;
+    let surface = at.and_then(|p| world.examine_action(p));
+    let mut take_down = None;
+    for offer in &jobs {
+        if let Some(key) = shortcut(offer.job.id, surface).filter(|_| offer.plan.is_ok()) {
+            if !hotkeys.iter().any(|&(_, found, _)| found == key) {
+                hotkeys.push((offer.row(), key, offer.job.id));
+                if offer.job.id == "fold_furniture" {
+                    take_down = at.and_then(|p| world.map().at(p)?.furniture).map(|def| {
+                        let ko = Language::scenario_korean_tile_name(def);
+                        let en = language.terrain_or_furniture_name(def);
+                        language
+                            .text(
+                                &format!("{ko} {}", if key == 't' { "거두기" } else { "접기" }),
+                                &format!("Take down the {en}"),
+                            )
+                            .to_owned()
+                    });
+                }
+                if offer.job.id == "transform_furniture" {
+                    transform = offer.label.as_ref().map(|label| {
+                        language
+                            .lookup_inline(&label.en, None, None)
+                            .unwrap_or_else(|| language.text(&label.ko, &label.en))
+                            .to_owned()
+                    });
+                }
+            }
+        }
+    }
+    let mut work = language.work_rows(game, jobs, None);
+    for (id, key, job) in hotkeys {
+        if let Some(row) = work.rows.iter_mut().find(|r| r.id == id) {
+            let label = match key {
+                'p' => tr("닫힌 커튼 너머 엿보기", "Peek through the closed curtains."),
+                't' if job == "curtain_tear" => tr("커튼 떼어내기", "Tear down the curtains."),
+                't' | 'T' if job == "fold_furniture" => {
+                    take_down.as_deref().unwrap_or(&row.cells[0])
+                }
+                't' => transform.as_deref().unwrap_or(&row.cells[0]),
+                'b' => tr("CBM으로 불 피우기", "Use a CBM to start a fire"),
+                'y' if at.is_some_and(|at| sign(&game.mission.world, at).is_some()) => tr(
+                    "기존 글을 덮어쓰시겠습니까?",
+                    "Overwrite the existing message on the sign?",
+                ),
+                'y' => tr("표지판에 글을 쓰시겠습니까?", "Add a message to the sign?"),
+                _ => &row.cells[0],
+            }
+            .to_owned();
+            row.cells[0].clone_from(&label);
+            row.shortcut = Some(key);
+            list.whole_action(key, label);
+        }
+    }
+    list.rows.extend(work.rows);
+    list.marks = work.marks;
+}
+
 impl Session<'_> {
+    /// BN reports the furniture when leaving the main menu, then reports
+    /// the remaining fuel. Declining a takedown only reports the fire.
+    fn leave_fireplace(&mut self, at: Point, name: bool) {
+        if name {
+            self.describe_square(at);
+        } else {
+            self.cancel();
+        }
+        let world = &self.mission.world;
+        if let (Some(ko), Some(en)) = (fire(world, at, Language::Ko), fire(world, at, Language::En))
+        {
+            self.examine_message(&ko, &en);
+        }
+    }
+
+    pub(in crate::controls) fn cancel_fireplace_menu(&mut self) -> bool {
+        let Some(menu) = self.panel().filter(|m| m.id == EXAMINE.id) else {
+            return false;
+        };
+        let Some(at) = menu
+            .examined_square()
+            .filter(|&at| self.mission.world.examine_action(at) == Some("fireplace"))
+        else {
+            return false;
+        };
+        let main = menu.pages.len() == 1;
+        if !main && !valid_fire_fold(self, menu, at) {
+            return false;
+        }
+        self.leave_fireplace(at, main);
+        true
+    }
+
+    fn peephole_choice(&mut self, peek: &Offer, row: u64, action: char) -> Result<()> {
+        if action == '1' || action == '.' && row == peek.row() {
+            return self.submit_examine_work(peek, None);
+        }
+        ensure!(
+            action == '2' || action == '.' && row == OPEN_DOOR,
+            "choose a door action"
+        );
+        // A boarded or welded door has no open transition. Preserve
+        // the previous action and report that the door stayed shut.
+        self.decline_interaction("이 문은 열 수 없습니다.", "You cannot open this door.");
+        Ok(())
+    }
+
     /// Use the movement menu's commit boundary so a slip is recorded once
     /// and an obstructed landing leaves no partial movement command.
     fn examine_climb(&mut self, at: Point) -> Result<()> {
@@ -554,16 +736,46 @@ impl Session<'_> {
         Ok(())
     }
 
+    /// An outside window can offer lock work instead of the curtain menu.
+    fn interior_jobs(&self) -> Vec<Offer> {
+        let Some(menu) = self.panel().filter(|m| {
+            m.id == EXAMINE.id && m.pages.len() == 1 && m.edit.is_none() && m.cursor.is_none()
+        }) else {
+            return Vec::new();
+        };
+        if let Some(dir) = menu.examined_neighbor(self) {
+            neighbor_jobs(self, dir)
+        } else if let Some(at) = menu.examined_square().filter(|&at| {
+            matches!(
+                self.mission.world.examine_action(at),
+                Some("curtains" | "door_peephole")
+            )
+        }) {
+            offers(self, at)
+        } else {
+            Vec::new()
+        }
+    }
+
     /// The global save shortcut yields only to an enabled curtain peek.
     pub(crate) fn examine_peek_available(&self) -> bool {
-        self.panel()
-            .filter(|menu| menu.id == EXAMINE.id && menu.edit.is_none())
-            .and_then(|menu| menu.examined_square())
-            .is_some_and(|at| {
-                offers(self, at)
-                    .iter()
-                    .any(|o| o.job.id == "curtain_peek" && o.plan.is_ok())
-            })
+        self.interior_jobs()
+            .iter()
+            .any(|o| o.job.id == "curtain_peek" && o.plan.is_ok())
+    }
+
+    /// Esc closes the actual curtain or door question, including across
+    /// a boundary. The filter editor consumes its own Esc before this.
+    pub(in crate::controls) fn cancel_interior_menu(&mut self) -> bool {
+        if !self
+            .interior_jobs()
+            .iter()
+            .any(|o| matches!(o.job.id, "curtain_tear" | "door_peephole"))
+        {
+            return false;
+        }
+        self.examine_message("그만둡니다.", "Never mind.");
+        true
     }
 
     pub(super) fn examine_work(&mut self, at: Point, offer: &Offer) -> Result<()> {
@@ -572,15 +784,48 @@ impl Session<'_> {
             self.open_panel(JUMP.id)?;
             return self.jump_at(at, None);
         }
-        self.begin(work::PANEL.id, offer.row(), Deed::Act('.'))?;
+        let pickup = matches!(job, "open_safe" | "forage_pick" | "forage_search").then_some(at);
+        self.submit_examine_work(offer, pickup)
+    }
+
+    pub(super) fn peek_neighbor_door(&mut self, dir: Direction) -> Result<()> {
+        let jobs = neighbor_jobs(self, dir);
+        let peek = peephole_offer(&jobs).context("no accessible peephole")?;
+        self.submit_examine_work(peek, None)
+    }
+
+    pub(in crate::controls) fn report_fireplace_attempt(&mut self, offer: &Offer) -> Result<()> {
+        let world = &self.mission.world;
+        let tool = offer
+            .order
+            .tool
+            .and_then(|id| world.instance(id))
+            .context("missing firestarter")?;
+        let name = |language: Language| language.item_name_of(world, tool.kind);
+        self.observe_message(super::Message::new(
+            super::Tone::Plain,
+            &format!("{}(으)로 불을 붙여 봅니다…", name(Language::Ko)),
+            &format!(
+                "You attempt to start a fire with your {}…",
+                name(Language::En)
+            ),
+        ));
+        self.notice = None;
+        Ok(())
+    }
+
+    fn submit_examine_work(&mut self, offer: &Offer, pickup: Option<Point>) -> Result<()> {
+        let deed = match offer.order.target {
+            super::Target::Square(at) if offer.job.id == "start_fire" => Deed::Square(at),
+            _ => Deed::Act('.'),
+        };
+        self.begin(work::PANEL.id, offer.row(), deed)?;
         if self
             .panel()
             .is_some_and(|m| m.id == work::PANEL.id && m.edit.is_none() && m.pages.is_empty())
         {
             self.cancel();
-            if matches!(job, "open_safe" | "forage_pick" | "forage_search")
-                && has_items(&self.mission.world, at)
-            {
+            if let Some(at) = pickup.filter(|&at| has_items(&self.mission.world, at)) {
                 self.pickup_at(at)?;
             }
         }
@@ -674,7 +919,9 @@ impl Session<'_> {
                 }
             }
         }
-        if matches!(action, "toggle_lights" | "open_safe" | "door_peephole") {
+        if matches!(action, "toggle_lights" | "open_safe")
+            || action == "door_peephole" && world.can_operate_door(at, true)
+        {
             if let Some(offer) = offers(self, at).into_iter().find(|o| {
                 o.plan.is_ok() && matches!(o.job.id, "light_switch" | "open_safe" | "door_peephole")
             }) {
@@ -709,6 +956,7 @@ impl Session<'_> {
     /// An ordinary surface gives the same message on either side of an
     /// area boundary. At a boundary the caller supplies a visible cell.
     pub(super) fn describe_inert_surface(&mut self, cell: Cell<'_>, empty: bool) {
+        self.describe_cell(cell);
         if flag(cell, "SEALED") {
             let def = cell.furniture.unwrap_or(cell.terrain);
             let ko = Language::scenario_korean_tile_name(def);
@@ -726,8 +974,6 @@ impl Session<'_> {
             }
         } else if empty && flag(cell, "CONTAINER") {
             self.examine_message("비어 있습니다.", "It is empty.");
-        } else {
-            self.describe_cell(cell);
         }
     }
 
@@ -748,6 +994,9 @@ impl Session<'_> {
             );
         } else if let Some(text) = fire(world, at, Language::En) {
             let korean = fire(world, at, Language::Ko).unwrap_or_default();
+            if action.is_none() {
+                self.describe_cell(cell);
+            }
             self.examine_message(&korean, &text);
         } else if action.is_none() {
             let empty = world.known_trap(at).is_none()
@@ -843,6 +1092,38 @@ impl Session<'_> {
         if let Some((id, at)) = self.panel.examined_vehicle() {
             return self.vehicle_examine_choice(id, at, row, action);
         }
+        if self.panel.edge_vehicle_page().is_some() {
+            return self.edge_vehicle_choice(row, action);
+        }
+        if let Some((key, _)) = super::trap::examined(self, &self.panel) {
+            ensure!(
+                action == '.' && (row == key || row == key - 1),
+                "invalid trap choice"
+            );
+            if row == key {
+                return self.begin(EXAMINE.id, key, Deed::Act('d'));
+            }
+            self.cancel();
+            return Ok(());
+        }
+        if let Some(dir) = self.panel.examined_neighbor(self) {
+            let jobs = neighbor_jobs(self, dir);
+            if let Some(peek) = peephole_offer(&jobs) {
+                return self.peephole_choice(peek, row, action);
+            }
+            let offer = jobs
+                .iter()
+                .find(|o| {
+                    o.plan.is_ok()
+                        && if action == '.' {
+                            o.row() == row
+                        } else {
+                            shortcut(o.job.id, None) == Some(action)
+                        }
+                })
+                .context("unavailable curtain action")?;
+            return self.submit_examine_work(offer, None);
+        }
         let at = self
             .panel
             .examined_square()
@@ -854,6 +1135,34 @@ impl Session<'_> {
             "that square is out of reach"
         );
         let jobs = offers(self, at);
+        if let Some(offer) = jobs.iter().find(|o| {
+            o.job.id == "start_fire" && (action == 'f' || action == '.' && row == o.row())
+        }) {
+            if let Err(reason) = &offer.plan {
+                self.report_fireplace_attempt(offer)?;
+                self.examine_message(&reason.ko, &reason.en);
+                return Ok(());
+            }
+            return self.examine_work(at, offer);
+        }
+        if valid_fire_fold(self, &self.panel, at) {
+            if action == 'n' || action == '.' && row == LEAVE {
+                self.leave_fireplace(at, false);
+                return Ok(());
+            }
+            ensure!(
+                action == 'y' || action == '.' && row == CONFIRM_FIRE_FOLD,
+                "confirm taking down the burning fixture"
+            );
+            let offer = jobs
+                .iter()
+                .find(|o| o.row() == self.panel.pages[1].row)
+                .context("missing deployed fireplace")?;
+            return self.examine_work(at, offer);
+        }
+        if let Some(peek) = blocked_peephole(world, at, &jobs) {
+            return self.peephole_choice(peek, row, action);
+        }
         if let Some(menu) = liquid::list(self, at, &jobs, Language::En) {
             return self.liquid_choice(at, &jobs, &menu, row, action);
         }
@@ -902,7 +1211,9 @@ impl Session<'_> {
             CONFIRM_CLIMB
         } else {
             jobs.iter()
-                .find(|o| shortcut(o.job.id) == Some(action) && o.plan.is_ok())
+                .find(|o| {
+                    shortcut(o.job.id, world.examine_action(at)) == Some(action) && o.plan.is_ok()
+                })
                 .or_else(|| forage.filter(|_| action == 'y'))
                 .map(Offer::row)
                 .or_else(|| extra(action))
@@ -910,10 +1221,27 @@ impl Session<'_> {
         };
         // `pick` already checked the action, including availability of hotkeys.
         if let Some(offer) = jobs.iter().find(|o| o.row() == row && o.plan.is_ok()) {
+            if offer.job.id == "fold_furniture"
+                && world.examine_action(at) == Some("fireplace")
+                && world.field_at(at, FieldKind::Fire) > 0
+            {
+                self.panel.pages.push(Page {
+                    key: CONFIRM_FIRE_FOLD,
+                    row,
+                });
+                self.panel.row = Some(LEAVE);
+                self.panel.read = 0;
+                self.panel.filter.clear();
+                return Ok(());
+            }
             return self.examine_work(at, offer);
         }
         use HomesteadInput::*;
         match row {
+            TAKE if world.examine_action(at) == Some("fireplace") => {
+                self.leave_fireplace(at, true);
+                self.pickup_after_examine(at)
+            }
             TAKE => self.pickup_at(at),
             LEAVE if forage.is_some() || climb_question(self, at) => {
                 if world.can_see(at) {
@@ -937,7 +1265,13 @@ impl Session<'_> {
                 self.key(if row == CONTINUE { '>' } else { '-' })
             }
             DISARM => self.examine_site(at, Disarm),
-            DOUSE => self.examine_site(at, Douse),
+            DOUSE => {
+                let offer = jobs
+                    .iter()
+                    .find(|o| o.job.id == "extinguish_fireplace" && o.plan.is_ok())
+                    .context("no fire in this fireplace")?;
+                self.examine_work(at, offer)
+            }
             GATE => self.examine_site(at, Gate),
             FENCE if climb_key(world, at).is_some() => {
                 self.panel.pages.push(Page { key: row, row });

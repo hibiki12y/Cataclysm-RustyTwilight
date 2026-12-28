@@ -357,9 +357,40 @@ fn answering(cmd: Command) -> Command {
 
 /// The only function through which a front end changes a session.
 pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Reply {
+    // While the owner's travel question is visible, a click or held key
+    // from the previous view cannot select another destination.
+    if game.map_travel.confirm
+        && !matches!(
+            cmd,
+            Command::MapNote {
+                action: crate::map_notes::NoteAction::TravelAnswer { .. },
+                ..
+            }
+        )
+    {
+        if matches!(cmd, Command::Back {} | Command::Press { key: Input::Esc }) {
+            game.map_travel.dismiss();
+            return Reply::Done;
+        }
+        return Reply::Ignored;
+    }
     let cmd = match cmd {
         // Only the web window can resolve a scoped map coordinate.
         Command::MapClick { .. } => return Reply::Ignored,
+        // A delayed list shortcut cannot answer a modal or interrupt a route
+        // that already took the player out of the list.
+        Command::Choose { ref panel, .. }
+            if (panel == crate::controls::INSPECTION.id
+                || panel == crate::controls::console::PANEL.id
+                    && game.mission.scenario_world()
+                || panel == crate::controls::look::LIST_ITEMS.id)
+                && (desk.slots.selected.is_some()
+                    || game.question.is_some()
+                    || !game.lessons.is_empty()
+                    || !game.panel().is_some_and(|menu| menu.id == *panel)) =>
+        {
+            return Reply::Ignored;
+        }
         // A delayed menu shortcut must not discard a companion's pending
         // order or bypass the cost that is paid on leaving the armor menu.
         Command::Open { .. } | Command::Panel { .. }
@@ -688,9 +719,12 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
             if slots.selected.is_some() {
                 return Err(Refused::NotNow.because("close the save slots first"));
             }
-            let search = action.is_search();
-            game.map_note_action(at, action).map_err(Refused::session)?;
-            if !search {
+            let transient = action.is_search() || action.is_travel();
+            let before = game.action_number();
+            *walk = game.map_note_action(at, action).map_err(Refused::session)?;
+            // Confirming a walk can commit a change of movement mode.
+            // Leave a preview, a declined question or a search unsaved.
+            if !transient || game.action_number() != before {
                 saved = autosaved(game, storage);
             }
         }
@@ -701,6 +735,25 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
         }
         Command::Open { key: 'r' | 'R' } => {
             return Err(Refused::NotNow.because("restart has its own command"));
+        }
+        // Keep uppercase T distinct from the nearby list's internal next-tab key.
+        Command::Key { key: 'T' }
+            if !editing
+                && game
+                    .panel()
+                    .is_some_and(|menu| menu.id == crate::controls::look::LIST_ITEMS.id) =>
+        {
+            if slots.selected.is_some() {
+                return Err(Refused::NotNow.because("close the save slots first"));
+            }
+            *walk = Some(Walk::from_item(game, None)?);
+        }
+        Command::Choose {
+            panel,
+            row,
+            action: 'T',
+        } if panel == crate::controls::look::LIST_ITEMS.id => {
+            *walk = Some(Walk::from_item(game, Some(row))?);
         }
         Command::Key { key: 'T' } if game.look_cursor().is_some() && slots.selected.is_none() => {
             let mut route = Walk::from_look(game).ok_or_else(|| {
@@ -769,6 +822,8 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
             saved = press_key(key, game, storage)?;
             if saved && route.advance(game) {
                 *walk = Some(route);
+            } else if saved && route.is_chart_walk() {
+                return Err(Refused::WalkStopped.because("cannot continue to the next waypoint"));
             }
         }
         Command::Stop {} => {}

@@ -11,6 +11,9 @@ use crate::{
 use crt_core::{character::CharacterOptions, Catalog, MapLibrary, Survivor};
 use std::{path::Path, sync::OnceLock};
 
+#[path = "edges/vehicle.rs"]
+mod vehicle;
+
 fn data() -> &'static (Catalog, MapLibrary) {
     static DATA: OnceLock<(Catalog, MapLibrary)> = OnceLock::new();
     DATA.get_or_init(|| {
@@ -120,6 +123,236 @@ fn message<'a>(game: &'a Session, lang: Language) -> &'a str {
     message.text(lang)
 }
 
+/// Put a window on the old side of a real crossing and a small room on the
+/// new side. Use persistent construction edits so the normal loader can
+/// rebuild both maps at every stage of the interaction.
+fn border_window(terrain: &str) -> (Session<'static>, Point, Direction) {
+    let (mut game, _, at, dir) = border("rock");
+    let old = game.mission.world.active_zone().to_owned();
+    cross(&mut game);
+    let world = &mut game.mission.world;
+    world.place_test_terrain(&old, at, terrain).unwrap();
+    let here = world.player();
+    let current = world.active_zone().to_owned();
+    for y in here.y.saturating_sub(1)..=(here.y + 1).min(world.map().height() - 1) {
+        for x in 0..=1 {
+            world
+                .place_test_terrain(&current, Point { x, y }, "t_floor")
+                .unwrap();
+        }
+    }
+    let game = reload(&game);
+    (game, at, dir)
+}
+
+/// Use the normal e prompt across the western edge. The saved menu, peek
+/// and recentered cursor all refer to the same negative coordinate. Both
+/// jobs must report their result and charge once without crossing the edge.
+#[test]
+fn edge_examine_curtains_keeps_the_prompt_view_and_messages() {
+    use crate::view::panels::current;
+    let (mut game, at, dir) = border_window("t_curtains");
+    let here = game.mission.world.player();
+    let relative = [-1, at.y as i16];
+    choose(&mut game, "examine_manual", dir);
+    let mut copy = reload(&game);
+    assert_same(&game, &copy, "neighboring curtain menu");
+    for lang in [Language::En, Language::Ko] {
+        let list = current(&copy, lang).unwrap();
+        assert_eq!(
+            list.title,
+            lang.text("커튼을 어떻게 하시겠습니까?", "Do what with the curtains?")
+        );
+        assert_eq!(list.rows.len(), 2);
+        assert!(list.rows[0].selected && list.rows[0].enabled);
+        assert_eq!(list.rows[0].shortcut, Some('p'));
+        assert_eq!(list.rows[1].shortcut, Some('t'));
+    }
+    let mut table = Table::new(&copy);
+    let before = copy.mission.world.elapsed_moves();
+    let cost = u64::from(copy.mission.world.elapsed_cost(200));
+    table.press(Input::Char('p'), &mut copy);
+    assert_eq!(copy.mission.world.elapsed_moves() - before, cost);
+    assert_eq!(copy.mission.world.player(), here);
+    assert_eq!(copy.mission.world.peeked_edge(), Some(relative));
+    assert_eq!(copy.look_cursor().unwrap().edge, Some(relative));
+    assert!(copy.visible_messages().any(|(_, m)| m
+        .message
+        .text(Language::En)
+        .contains("peek through the curtains")));
+    table.press(Input::Right, &mut copy);
+    copy = reload(&copy);
+    table.press(Input::Char('0'), &mut copy);
+    assert_eq!(copy.look_cursor().unwrap().edge, Some(relative));
+    table.press(Input::Esc, &mut copy);
+    assert_eq!(copy.mission.world.peeked_edge(), None);
+    assert_eq!(copy.mission.world.elapsed_moves() - before, cost);
+    choose(&mut copy, "examine_manual", dir);
+    let before = copy.mission.world.elapsed_moves();
+    let cost = u64::from(copy.mission.world.elapsed_cost(1000));
+    table.press(Input::Char('t'), &mut copy);
+    assert_eq!(copy.mode, Mode::Move);
+    assert_eq!(copy.mission.world.player(), here);
+    assert_eq!(copy.mission.world.elapsed_moves() - before, cost);
+    assert!(copy
+        .visible_messages()
+        .any(|(_, m)| m.message.text(Language::Ko).contains("커튼과 커튼봉")));
+    assert_same(&copy, &reload(&copy), "neighboring window without curtains");
+    choose(&mut copy, "examine_manual", dir);
+    assert!(copy.pick("examine", 0, 't').is_err());
+}
+
+/// Drawing back the curtain disables p even if the client sends a stale
+/// shortcut. The removal row remains selected and Enter works after reload.
+#[test]
+fn edge_examine_curtains_disables_peek_when_drawn_back() {
+    use crate::view::panels::current;
+    let (mut game, _, dir) = border_window("t_window_domestic");
+    choose(&mut game, "examine_manual", dir);
+    let list = current(&game, Language::En).unwrap();
+    assert_eq!(list.rows.len(), 2);
+    assert!(!list.rows[0].enabled);
+    assert_eq!(list.rows[0].shortcut, Some('p'));
+    assert!(list.rows[1].selected);
+    assert!(!game.examine_peek_available());
+    assert!(game.pick("examine", 0, 'p').is_err());
+    let mut copy = reload(&game);
+    let mut table = Table::new(&copy);
+    let before = game.mission.world.elapsed_moves();
+    table.press(Input::Esc, &mut game);
+    assert_eq!(game.mode, Mode::Move);
+    assert_eq!(message(&game, Language::En), "Never mind.");
+    assert_eq!(message(&game, Language::Ko), "그만둡니다.");
+    assert!(game.mission.world.neighbor_curtain(dir).is_some());
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    table.press(Input::Enter, &mut copy);
+    assert_eq!(copy.mode, Mode::Move);
+    assert!(copy.mission.world.neighbor_curtain(dir).is_none());
+}
+
+/// A normal door immediately shows its far side. A boarded door asks
+/// first, including after reloading a choice on the other side of the seam.
+#[test]
+fn edge_examine_peephole_uses_the_players_side_and_charges_only_for_looking() {
+    use crate::view::panels::current;
+
+    for terrain in ["t_door_c_peep", "t_door_boarded_peep"] {
+        let (mut game, at, dir) = border_window(terrain);
+        let here = game.mission.world.player();
+        let relative = [-1, at.y as i16];
+        let before = game.mission.world.elapsed_moves();
+        let cost = u64::from(game.mission.world.elapsed_cost(200));
+        let commands = game.commands().to_owned();
+        assert!(game.mission.world.neighbor_peephole(dir).is_some());
+        if terrain == "t_door_boarded_peep" {
+            choose(&mut game, "examine_manual", dir);
+            let prompt = current(&game, Language::En).unwrap();
+            assert_eq!(prompt.title, "Do what with the door?");
+            assert_eq!(prompt.rows.len(), 2);
+            assert_eq!(prompt.rows[0].shortcut, Some('1'));
+            assert_eq!(prompt.rows[1].shortcut, Some('2'));
+            assert!(prompt.rows[0].selected);
+            let mut restored = reload(&game);
+            assert_same(&game, &restored, "door question at a boundary");
+            let mut table = Table::new(&game);
+            table.press(Input::Esc, &mut game);
+            assert_eq!(message(&game, Language::En), "Never mind.");
+            table.press(Input::Char('2'), &mut restored);
+            assert_eq!(
+                message(&restored, Language::En),
+                "You cannot open this door."
+            );
+            for state in [&game, &restored] {
+                assert_eq!(state.mode, Mode::Move);
+                assert_eq!(state.mission.world.elapsed_moves(), before);
+                assert_eq!(state.commands(), commands);
+                assert_eq!(state.mission.world.peeked_edge(), None);
+            }
+        }
+        let mut table = Table::new(&game);
+        table.done(
+            Command::Action {
+                id: "examine_manual".into(),
+            },
+            &mut game,
+        );
+        table.done(Command::Key { key: step_key(dir) }, &mut game);
+        if terrain == "t_door_boarded_peep" {
+            table.press(Input::Enter, &mut game);
+        }
+        assert_eq!(game.mission.world.elapsed_moves(), before + cost);
+        assert_eq!(game.mission.world.player(), here);
+        assert_eq!(game.mission.world.peeked_edge(), Some(relative));
+        assert_eq!(game.look_cursor().unwrap().edge, Some(relative));
+        let mut copy = reload(&game);
+        assert_same(&game, &copy, "peek at the neighboring door");
+        table.press(Input::Esc, &mut copy);
+        assert_eq!(copy.mission.world.elapsed_moves(), before + cost);
+        assert_eq!(copy.mission.world.peeked_edge(), None);
+        assert_eq!(copy.mission.world.player(), here);
+        assert_eq!(
+            copy.mission
+                .world
+                .neighbor_peephole(dir)
+                .unwrap()
+                .terrain
+                .id,
+            terrain
+        );
+    }
+}
+
+/// The previous floor's displayed flame carries its own signed age. The
+/// same e direction through a blindfold must not reveal its fuel.
+#[test]
+fn edge_examine_fireplace_reports_only_visible_fuel() {
+    use crt_core::FieldKind;
+    let (mut game, brazier, at, dir) = border("brazier");
+    let world = &mut game.mission.world;
+    world.deploy_furniture(brazier, at).unwrap();
+    world.add_field(at, FieldKind::Fire, 1).unwrap();
+    cross(&mut game);
+    // An empty brazier has no pickup stack. Inspect the actual floor.
+    let (view, pos) = game.mission.world.neighbor_transfer_view(dir).unwrap();
+    assert_eq!(pos, at);
+    let age = view.signed_field_age_at(at, FieldKind::Fire).unwrap();
+    let level = view.field_at(at, FieldKind::Fire);
+    let skill = game.mission.world.skill("survival");
+    let seen = game
+        .adjacent_view()
+        .into_iter()
+        .find_map(|square| {
+            if let EdgeSquare::Shown { at, objects, .. } = square {
+                if edge_direction(game.mission.world.player(), at) == Some(dir) {
+                    return Some(objects);
+                }
+            }
+            None
+        })
+        .unwrap();
+    assert_eq!(seen.field, Some((FieldKind::Fire, level)));
+    assert_eq!(seen.fire_age, Some(age));
+    let mut hidden = reload(&game);
+    hidden
+        .mission
+        .world
+        .set_bionic("bio_blindfold", true)
+        .unwrap();
+    choose(&mut hidden, "examine_manual", dir);
+    assert_eq!(
+        message(&hidden, Language::En),
+        "This square is out of sight."
+    );
+    choose(&mut game, "examine_manual", dir);
+    assert_eq!(game.mode, Mode::Move);
+    for lang in [Language::En, Language::Ko] {
+        assert_eq!(
+            message(&game, lang),
+            look::fire_text(lang, level, age, skill)
+        );
+    }
+}
+
 /// A brazier takes precedence over a loose item. The player can still
 /// choose the real item with directional pickup after a save and reload.
 #[test]
@@ -167,20 +400,53 @@ fn edge_examine_does_not_offer_the_contents_of_a_sealed_smoker() {
     assert_eq!(view.instance(id).unwrap().position, Some(at));
 }
 
-/// The parked map remembers a nailboard that the survivor installed.
-/// Examining its loose item neither disarms it nor opens the pickup list.
-#[test]
-fn edge_examine_reports_a_known_trap_before_the_item() {
+/// A nailboard and a rag share the square across a real crossing.
+fn border_trap() -> (Session<'static>, Point, Direction, u64) {
     let (mut game, board, at, dir) = border("board_trap");
     let world = &mut game.mission.world;
     assert_eq!(world.deploy_trap(at, board, false).unwrap(), Some(at));
-    world.place_single_by_id(at, "rag").unwrap();
+    let rag = world.place_single_by_id(at, "rag").unwrap();
     cross(&mut game);
+    (game, at, dir, rag)
+}
+
+/// Reload the prompt before refusing. Neither answer may remove the
+/// board, start pickup, spend a turn or create a replay record.
+#[test]
+fn edge_examine_reports_a_known_trap_before_the_item() {
+    use crate::view::panels::current;
+    let (mut game, at, dir, _) = border_trap();
+    let history = game.commands().to_owned();
+    let before = game.mission.world.elapsed_moves();
     choose(&mut game, "examine_manual", dir);
-    assert_eq!(game.mode, Mode::Move);
-    assert!(message(&game, Language::En).contains("spiked board"));
-    assert!(message(&game, Language::Ko).contains("못 박힌 판자"));
-    assert!(game.has_neighbor_pickup(dir));
+    let mut copy = reload(&game);
+    assert_same(&game, &copy, "neighboring nailboard prompt");
+    for lang in [Language::Ko, Language::En] {
+        let list = current(&copy, lang).unwrap();
+        assert!(list
+            .title
+            .contains(lang.text("못 박힌 판자", "spiked board")));
+        assert!(list
+            .title
+            .ends_with(lang.text("해체하시겠습니까?", "Disarm?")));
+        assert_eq!(list.rows.len(), 2);
+        assert_eq!(list.rows[0].shortcut, Some('y'));
+        assert_eq!(list.rows[1].shortcut, Some('n'));
+        assert!(list.rows[0].selected);
+    }
+    let mut table = Table::new(&game);
+    table.press(Input::Char('N'), &mut game);
+    table.press(Input::Esc, &mut copy);
+    for state in [&game, &copy] {
+        assert_eq!(state.mode, Mode::Move);
+        assert_eq!(state.commands(), history);
+        assert_eq!(state.mission.world.elapsed_moves(), before);
+        assert!(state.has_neighbor_pickup(dir));
+        assert_eq!(
+            state.mission.world.neighbor_disarm_target(dir).unwrap().id,
+            "tr_nailboard"
+        );
+    }
     game.key('4').unwrap();
     assert_eq!(
         game.mission.world.known_trap(at).unwrap().id,
@@ -188,26 +454,428 @@ fn edge_examine_reports_a_known_trap_before_the_item() {
     );
 }
 
-/// A resident on a parked map cannot be addressed using a local NPC
-/// index. Announce that exact person and leave the floor item untouched.
+/// A web click, Enter, Y and replay all take down the same board once.
+/// The component stays beside the rag on the original map, including on load.
+#[test]
+fn edge_examine_disarm_restores_the_actual_trap_and_rejects_duplicate_clicks() {
+    use crate::view::panels::current;
+    let (mut game, at, dir, rag) = border_trap();
+    let mut replay = reload(&game);
+    let offset = game.commands().len();
+    let world = &game.mission.world;
+    let here = world.player();
+    let zone = world.active_zone().to_owned();
+    let local_ground = world.items_at(at).to_vec();
+    let expected_time = world.elapsed_moves() + u64::from(world.elapsed_cost(100));
+    let old = world
+        .neighbor_pickup_view(dir)
+        .unwrap()
+        .0
+        .active_zone()
+        .to_owned();
+    choose(&mut game, "examine_manual", dir);
+    let click = current(&game, Language::En).unwrap().rows[0]
+        .command
+        .clone();
+    let mut table = Table::new(&game);
+    let mut enter = reload(&game);
+    let mut key = reload(&game);
+    table.done(click.clone(), &mut game);
+    table.press(Input::Enter, &mut enter);
+    table.press(Input::Char('Y'), &mut key);
+    replay.replay(&game.commands()[offset..]).unwrap();
+    assert_same(&game, &enter, "restored confirmation");
+    assert_same(&game, &key, "keyboard confirmation");
+    assert_same(&game, &replay, "recorded disarm");
+    let mut copy = reload(&game);
+    assert_same(&game, &copy, "disarmed trap on the neighboring map");
+    let world = &copy.mission.world;
+    assert_eq!(copy.mode, Mode::Move);
+    assert_eq!(world.elapsed_moves(), expected_time);
+    assert_eq!(world.player(), here);
+    assert_eq!(world.active_zone(), zone);
+    assert_eq!(world.items_at(at), local_ground);
+    let event = world.trap_event().unwrap();
+    assert_eq!(event.zone.as_deref(), Some(old.as_str()));
+    assert_eq!(event.position, at);
+    assert_eq!(event.outcome, crt_core::TrapOutcome::Disarmed);
+    assert_eq!(event.recovered, 1);
+    assert!(world.neighbor_disarm_target(dir).is_none());
+    let (view, pos) = world.neighbor_pickup_view(dir).unwrap();
+    assert_eq!(pos, at);
+    assert_eq!(view.instance(rag).unwrap().position, Some(pos));
+    assert_eq!(
+        view.instances()
+            .filter(|i| i.position == Some(pos) && view.item_id(i.kind) == "board_trap")
+            .count(),
+        1
+    );
+    assert!(copy.mission.world.disarm_neighbor_trap(dir).is_err());
+    assert!(matches!(
+        table.send(click, &mut copy),
+        Reply::Ignored | Reply::Refused(_)
+    ));
+    assert_eq!(copy.commands(), game.commands());
+    assert_eq!(copy.mission.world.elapsed_moves(), expected_time);
+    copy.key('4').unwrap();
+    assert_eq!(copy.mission.world.active_zone(), old);
+    assert!(copy.mission.world.known_trap(at).is_none());
+}
+
+/// A remembered trap does not confer sight. Invalidate the visual
+/// confirmation between rendering it and delivering a previously sent click.
+#[test]
+fn edge_examine_disarm_rechecks_visibility_when_choosing_and_restoring() {
+    use crate::view::panels::current;
+    let (mut game, _, dir, _) = border_trap();
+    let history = game.commands().to_owned();
+    let before = game.mission.world.elapsed_moves();
+    choose(&mut game, "examine_manual", dir);
+    let menu = game.panel().unwrap().clone();
+    let click = current(&game, Language::En).unwrap().rows[0]
+        .command
+        .clone();
+    let mut table = Table::new(&game);
+    game.mission
+        .world
+        .set_bionic("bio_blindfold", true)
+        .unwrap();
+    assert!(game.mission.world.neighbor_disarm_target(dir).is_none());
+    assert!(matches!(
+        table.send(click, &mut game),
+        Reply::Ignored | Reply::Refused(_)
+    ));
+    game.cancel();
+    assert!(game.restore_panel(menu.clone()).is_err());
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    assert_eq!(game.commands(), history);
+    game.mission
+        .world
+        .set_bionic("bio_blindfold", false)
+        .unwrap();
+    assert!(game.mission.world.neighbor_disarm_target(dir).is_some());
+    // Timed blindness leaves adjacent terrain visible but hides the trap.
+    game.mission
+        .world
+        .take_dose(crt_core::Dose {
+            id: "blind",
+            seconds: 10,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(game.mission.world.gaze().blind());
+    assert!(game.mission.world.neighbor_disarm_target(dir).is_none());
+    assert!(game.mission.world.disarm_neighbor_trap(dir).is_err());
+    assert!(game.restore_panel(menu).is_err());
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    assert_eq!(game.commands(), history);
+}
+
+/// A grappler can drag the survivor away on the disarm turn. Combine the
+/// original feedback with a displaced survivor, then reject a false origin.
+#[test]
+fn edge_examine_disarm_feedback_validates_the_attempt_before_displacement() {
+    use crate::checkpoint;
+    let (mut game, _, dir, _) = border_trap();
+    choose(&mut game, "examine_manual", dir);
+    game.key('y').unwrap();
+    let event = game.mission.world.trap_event().unwrap().clone();
+    let here = game.mission.world.player();
+    game.key('6').unwrap();
+    let moved = game.mission.world.player();
+    assert!(moved.x > here.x);
+    let mut saved: serde_json::Value = serde_json::from_slice(&encode(&game)).unwrap();
+    saved["game"]["state"]["world"]["traps"]["last"] = serde_json::json!(event);
+    let (data, maps) = data();
+    let restore =
+        |value| checkpoint::decode_with_maps(&checkpoint::signed(value).unwrap(), data, maps);
+    let loaded = restore(saved.clone()).unwrap();
+    let world = &loaded.mission.world;
+    assert_eq!(world.trap_event(), Some(&event));
+    assert_eq!(world.player(), moved);
+    saved["game"]["state"]["world"]["traps"]["last"]["attempted_from"] = serde_json::json!(moved);
+    assert!(restore(saved).is_err());
+}
+
+/// The resident's real wound report takes precedence over a loose rag.
+/// Check both languages, a restored inspection and the original clock.
 #[test]
 fn edge_examine_addresses_the_visible_resident_before_the_ground() {
+    use crate::view::panels::current;
+
     let (mut game, _, at, dir) = border("rock");
     let world = &mut game.mission.world;
     let npc = world.spawn_npc("thug", at).unwrap();
     let name = world.npc(npc).unwrap().name.clone();
-    world.place_single_by_id(at, "rag").unwrap();
+    let rag = world.place_single_by_id(at, "rag").unwrap();
     cross(&mut game);
+    let here = game.mission.world.player();
+    let before = game.mission.world.elapsed_moves();
+    let commands = game.commands().to_owned();
     choose(&mut game, "examine_manual", dir);
-    assert_eq!(game.mode, Mode::Move);
+    assert_eq!(game.panel().unwrap().examined_npc(), Some(npc));
     for lang in [Language::Ko, Language::En] {
-        assert!(message(&game, lang).contains(lang.resident_name(&name)));
+        let list = current(&game, lang).unwrap();
+        assert!(list.title.contains(lang.resident_name(&name)));
+        for row in list.rows {
+            assert_eq!(row.enabled, row.shortcut == Some('w'));
+            if !row.enabled {
+                assert_eq!(
+                    row.detail,
+                    lang.text("더 가까이 다가가세요.", "Move closer to interact.")
+                );
+            }
+        }
     }
-    assert!(game.has_neighbor_pickup(dir));
+    let menu = game.panel.clone();
+    let mut copy = reload(&game);
+    assert_same(&game, &copy, "resident beside the crossing");
+    let mut wrong = menu.clone();
+    wrong.pages[0].row += 1;
+    assert!(copy.restore_panel(wrong).is_err());
+    let mut wrong = menu.clone();
+    wrong.pages[0].key = Key::EdgeNpc([-1, here.y as i16]).id();
+    assert!(copy.restore_panel(wrong).is_err());
+    let mut table = Table::new(&game);
+    let list = current(&game, Language::En).unwrap();
+    let talk = list
+        .rows
+        .iter()
+        .find(|row| row.shortcut == Some('t'))
+        .unwrap();
+    table.done(talk.command.clone(), &mut game);
+    assert!(game.pick(EXAMINE.id, talk.id, '.').is_err());
+    assert!(game.mission.world.talking_to().is_none());
+    table.press(Input::Char('w'), &mut game);
+    let wounds = current(&game, Language::En).unwrap();
+    assert!(wounds.title.starts_with("Limbs of: "));
+    assert!(wounds.title.contains(&name));
+    assert!(wounds.rows.len() >= 6);
+    let mut resumed = reload(&game);
+    assert_same(&game, &resumed, "wounds across the crossing");
+    table.press(Input::Enter, &mut resumed);
+    table.press(Input::Esc, &mut game);
+    table.press(Input::Esc, &mut copy);
+    for g in [&game, &resumed, &copy] {
+        assert_eq!(g.mode, Mode::Move);
+        assert!(g.panel().is_none());
+        assert_eq!(g.mission.world.elapsed_moves(), before);
+        assert_eq!(g.mission.world.player(), here);
+        assert_eq!(g.commands(), commands);
+        let (view, position) = g.mission.world.neighbor_pickup_view(dir).unwrap();
+        assert_eq!(view.instance(rag).unwrap().position, Some(position));
+    }
+    copy.mission
+        .world
+        .set_bionic("bio_blindfold", true)
+        .unwrap();
+    assert!(copy.restore_panel(menu).is_err());
+    choose(&mut copy, "examine_manual", dir);
+    assert_eq!(copy.mode, Mode::Move);
+    assert_eq!(message(&copy, Language::En), "This square is out of sight.");
 }
 
-/// An actual zombie and a rag share the same ordinary square. The zombie
-/// is announced in both languages. A blindfold hides them both from e.
+/// Open the same parked camper through e and C. The greeting costs one turn,
+/// while the story costs none. Reload in mid-sentence and replay the choices
+/// from before the greeting, including the speaker's actual id.
+#[test]
+fn edge_examine_talk_and_chat_share_the_speaker_and_leave_trade_locked() {
+    use crate::view::panels::current;
+    use crt_core::community::{NpcAction, TalkLock};
+
+    let (mut game, _, at, dir) = border("rock");
+    let id = game.mission.world.spawn_npc("survivor_camper", at).unwrap();
+    let old = game.mission.world.active_zone().to_owned();
+    cross(&mut game);
+    let world = &game.mission.world;
+    let here = world.player();
+    let zone = world.active_zone().to_owned();
+    let before = world.elapsed_moves();
+    let cost = u64::from(world.elapsed_cost(crt_core::MOVES_PER_TURN));
+    let offset = game.commands().len();
+    let mut chat = reload(&game);
+    let mut replay = reload(&game);
+    let mut table = Table::new(&game);
+    let list = |game: &Session| current(game, Language::En).unwrap();
+
+    choose(&mut game, "examine_manual", dir);
+    let examined = list(&game);
+    let talk = examined
+        .rows
+        .iter()
+        .find(|r| r.shortcut == Some('t'))
+        .unwrap();
+    assert!(talk.enabled && talk.selected);
+    assert!(examined
+        .rows
+        .iter()
+        .filter(|r| r.enabled)
+        .all(|r| matches!(r.shortcut, Some('t' | 'w'))));
+    game = reload(&game);
+    table.press(Input::Char('t'), &mut game);
+    assert_eq!(game.mission.world.talking_to(), Some(id));
+    assert_eq!(game.mission.world.elapsed_moves(), before + cost);
+    let target = (u64::from('t') << 32) | u64::from(id);
+    assert_eq!(&game.commands()[offset..], format!("{{chat:{target}:.}}"));
+    assert_eq!(list(&game).id, "talk");
+
+    table.done(Command::Panel { id: "chat".into() }, &mut chat);
+    let picker = list(&chat)
+        .rows
+        .into_iter()
+        .find(|r| r.shortcut == Some('t'))
+        .unwrap();
+    table.done(picker.command, &mut chat);
+    if list(&chat).id == "chat" {
+        let speaker = list(&chat)
+            .rows
+            .into_iter()
+            .find(|r| r.id == target)
+            .unwrap();
+        table.done(speaker.command, &mut chat);
+    }
+    assert_same(&game, &chat, "same greeting from e and C");
+
+    let answer = list(&game).rows[0].command.clone();
+    table.done(answer.clone(), &mut game);
+    let topic = game.mission.world.conversation(id).unwrap();
+    assert_eq!(topic.topic, "TALK_NPC_CAMPER_SURVIVOR_INTRO");
+    assert_eq!(topic.replies[1].locked, Some(TalkLock::OutOfReach));
+    let mut resumed = reload(&game);
+    assert_same(&game, &resumed, "border conversation");
+    assert_eq!(resumed.mission.world.conversation(id), Some(topic));
+    let trade = &list(&resumed).rows[1];
+    assert!(!trade.enabled);
+    assert!(resumed.pick("talk", trade.id, '.').is_err());
+    assert!(resumed
+        .mission
+        .world
+        .interact_npc(id, NpcAction::Open)
+        .is_err());
+    assert!(resumed
+        .mission
+        .world
+        .chat_at_distance(id, NpcAction::Reply(1))
+        .is_err());
+    let leave = list(&resumed)
+        .actions
+        .into_iter()
+        .find(|a| a.key == Some('x'))
+        .unwrap();
+    table.done(leave.pick, &mut resumed);
+    assert_eq!(resumed.mode, Mode::Move);
+    let world = &resumed.mission.world;
+    assert_eq!(world.talking_to(), None);
+    assert_eq!(world.elapsed_moves(), before + cost);
+    assert_eq!(world.player(), here);
+    assert_eq!(world.active_zone(), zone);
+    assert_eq!(world.npc(id).unwrap().zone, old);
+    assert_eq!(world.npc(id).unwrap().position, at);
+    replay.replay(&resumed.commands()[offset..]).unwrap();
+    assert_same(
+        &resumed,
+        &replay,
+        "only the greeting and answers are recorded",
+    );
+
+    // The check on the next reply must use today's sight, not the last
+    // displayed list or the remembered terrain behind it.
+    chat.mission
+        .world
+        .set_bionic("bio_blindfold", true)
+        .unwrap();
+    assert!(chat.mission.world.talking_to().is_none());
+    assert!(chat.mission.world.conversation(id).is_none());
+    assert!(matches!(table.send(answer, &mut chat), Reply::Refused(_)));
+    assert_eq!(chat.mission.world.elapsed_moves(), before + cost);
+    assert_eq!(
+        chat.commands().len(),
+        offset + format!("{{chat:{target}:.}}").len()
+    );
+    chat.cancel();
+    let mut hidden = reload(&chat);
+    assert_same(&chat, &hidden, "lost sight without a turn");
+    hidden
+        .mission
+        .world
+        .set_bionic("bio_blindfold", false)
+        .unwrap();
+    assert!(hidden.mission.world.can_chat_at_distance(id));
+    assert_eq!(hidden.mission.world.talking_to(), None);
+    assert!(hidden.mission.world.has_met(id));
+    assert_eq!(hidden.mission.world.elapsed_moves(), before + cost);
+}
+
+/// Leave a recruited guard on the previous floor. The ally tutorial can
+/// be read there, but its shortcuts cannot issue movement or take control.
+#[test]
+fn edge_examine_allows_reading_the_ally_tutorial() {
+    use crate::view::panels::current;
+    use crt_core::community::NpcAction;
+
+    let (mut game, _, at, dir) = border("rock");
+    let world = &mut game.mission.world;
+    let npc = world.spawn_npc("survivor_camper", at).unwrap();
+    world.interact_npc(npc, NpcAction::Follow).unwrap();
+    world.interact_npc(npc, NpcAction::Guard).unwrap();
+    assert!(world.is_player_ally(npc));
+    cross(&mut game);
+    let before = game.mission.world.elapsed_moves();
+    let here = game.mission.world.player();
+    let commands = game.commands().to_owned();
+    choose(&mut game, "examine_manual", dir);
+    let list = current(&game, Language::En).unwrap();
+    let keys: String = list
+        .rows
+        .iter()
+        .filter(|r| r.enabled)
+        .filter_map(|r| r.shortcut)
+        .collect();
+    assert_eq!(keys, "twT");
+    let mut table = Table::new(&game);
+    table.press(Input::Char('T'), &mut game);
+    table.press(Input::Char('s'), &mut game);
+    assert_eq!(
+        current(&game, Language::En).unwrap().title,
+        "Shouted Commands"
+    );
+    table.press(Input::Esc, &mut game);
+    assert_eq!(
+        current(&game, Language::En).unwrap().title,
+        "NPC Ally Tutorial"
+    );
+    table.press(Input::Esc, &mut game);
+    assert_eq!(game.mode, Mode::Move);
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    assert_eq!(game.mission.world.player(), here);
+    assert_eq!(game.commands(), commands);
+}
+
+/// A loose item across the boundary opens pickup, but the ground under it
+/// must still be named using the observed square on the previous map.
+#[test]
+fn edge_examine_names_the_ground_before_pickup() {
+    let (mut game, _, at, dir) = border("rock");
+    let terrain = game.mission.world.map().at(at).unwrap().terrain;
+    let en = format!(
+        "That is a {}.",
+        Language::En.terrain_or_furniture_name(terrain)
+    );
+    let ko = format!("{}입니다.", Language::scenario_korean_tile_name(terrain));
+    let id = game.mission.world.place_single_by_id(at, "rag").unwrap();
+    cross(&mut game);
+    choose(&mut game, "examine_manual", dir);
+    assert_eq!(game.mode, Mode::Nearby);
+    assert_eq!(message(&game, Language::En), en);
+    assert_eq!(message(&game, Language::Ko), ko);
+    let (_, last) = game.visible_messages().next().unwrap();
+    assert_eq!(last.message.text(Language::En), en);
+    assert_eq!(last.count, 1);
+    assert_eq!(game.menu.pickup_rows(&game.mission.world)[0].item.id, id);
+}
+
+/// An actual zombie and a rag share the same ordinary square. Announce
+/// the zombie before the terrain. A blindfold hides them both from e.
 #[test]
 fn edge_examine_observes_a_monster_before_pickup_but_not_from_memory() {
     let (mut game, _, at, dir) = border("rock");
@@ -231,8 +899,16 @@ fn edge_examine_observes_a_monster_before_pickup_but_not_from_memory() {
     assert_eq!(message(&hidden, Language::Ko), "그 칸은 보이지 않습니다.");
     choose(&mut game, "examine_manual", dir);
     assert_eq!(game.mode, Mode::Nearby);
-    assert_eq!(message(&game, Language::En), "There is a zombie.");
-    assert!(message(&game, Language::Ko).contains("좀비"));
+    let mut log = game.visible_messages();
+    let (_, ground) = log.next().unwrap();
+    let (_, zombie) = log.next().unwrap();
+    assert!(ground.message.text(Language::En).starts_with("That is a "));
+    assert_eq!(
+        message(&game, Language::En),
+        ground.message.text(Language::En)
+    );
+    assert_eq!(zombie.message.text(Language::En), "There is a zombie.");
+    assert!(zombie.message.text(Language::Ko).contains("좀비"));
     assert_eq!(game.menu.pickup_rows(&game.mission.world)[0].item.id, id);
 }
 
@@ -285,10 +961,12 @@ fn secondary_on_an_edge_monster_never_targets_the_floor_or_a_local_square() {
     }
 }
 
-/// A shopping cart parks above a ground item. Examination reports the
-/// vehicle first. Only pickup opens the two real, independently saved sources.
+/// A shopping cart parks above a ground item. The vehicle menu offers both
+/// sources, and ordinary directional pickup still asks which one to open.
 #[test]
 fn edge_examine_distinguishes_vehicle_cargo_from_the_ground() {
+    use crate::view::panels::current;
+
     let (mut game, cargo, at, dir) = border("rock");
     let world = &mut game.mission.world;
     world
@@ -303,10 +981,17 @@ fn edge_examine_distinguishes_vehicle_cargo_from_the_ground() {
     assert!(game.mission.world.cargo_item(cargo).is_some());
     cross(&mut game);
     choose(&mut game, "examine_manual", dir);
+    let menu = current(&game, Language::Ko).unwrap();
+    assert!(menu.title.contains("쇼핑 카트"));
+    assert_eq!(
+        menu.rows
+            .iter()
+            .filter_map(|r| r.shortcut)
+            .collect::<String>(),
+        "egi"
+    );
+    game.key('\u{1b}').unwrap();
     assert_eq!(game.mode, Mode::Move);
-    assert!(message(&game, Language::En).contains("cargo"));
-    assert!(message(&game, Language::Ko).contains("쇼핑 카트"));
-    assert!(message(&game, Language::Ko).contains("짐칸"));
     choose(&mut game, "pickup_manual", dir);
     assert_eq!(game.mode, Mode::Nearby);
     let mut table = Table::new(&game);
@@ -322,7 +1007,8 @@ fn edge_examine_distinguishes_vehicle_cargo_from_the_ground() {
 }
 
 /// Cross a real shelter boundary, then use V to follow a rag and the cart
-/// above it. A save in LOOK must preserve the selected tab, filter and row.
+/// above it. Saves in LOOK and in the e/Enter description must preserve
+/// the selected tab, filter and row on return.
 #[test]
 fn edge_nearby_restores_the_filtered_item_and_vehicle_after_look() {
     use crate::view::{panels::current, snapshot::Snapshot};
@@ -394,12 +1080,20 @@ fn edge_nearby_restores_the_filtered_item_and_vehicle_after_look() {
         game = reload(&game);
         table.press(Input::Esc, &mut game);
         assert_eq!(shown(&game), selected);
-        table.press(Input::Enter, &mut game);
+        if matches!(key, Key::EdgeItem(_)) {
+            // Web e sends the displayed row's details command.
+            table.done(choose('.'), &mut game);
+        } else {
+            table.press(Input::Enter, &mut game);
+        }
         let detail = shown(&game);
+        assert!(detail.filter.is_empty());
         assert_eq!(detail.title, row.cells[1]);
         assert!(detail.rows.iter().any(|r| r.cells[0] == row.cells[3]));
-        assert_eq!(shown(&reload(&game)), detail);
+        game = reload(&game);
+        assert_eq!(shown(&game), detail);
         table.press(Input::Esc, &mut game);
+        assert_eq!(shown(&game), selected);
     }
     assert_eq!(game.mission.world.elapsed_moves(), before.0);
     assert_eq!(game.commands(), before.1);
@@ -435,6 +1129,10 @@ fn edge_nearby_rechecks_filtered_and_remembered_items() {
     check_hidden(&mut game);
     table.press(Input::Char('/'), &mut game);
     table.press(Input::Esc, &mut game);
+    assert_eq!(shown(&game).filter, "no_such_rag");
+    check_hidden(&mut game);
+    table.press(Input::Char('R'), &mut game);
+    assert!(shown(&game).filter.is_empty());
     table.done(
         Command::Choose {
             panel: LIST_ITEMS.id.into(),

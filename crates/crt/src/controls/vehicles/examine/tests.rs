@@ -162,8 +162,13 @@ fn only_controls_on_the_examined_tile_offer_driving() {
     game.scenario_action("examine").unwrap();
     assert_eq!(game.panel.examined_vehicle(), Some((id, seat)));
     game.key('e').unwrap();
-    assert_eq!(game.panel.id, look::PANEL.id);
-    assert!(!current(&game, Language::En).unwrap().rows.is_empty());
+    assert_eq!(game.panel.id, INSPECTION.id);
+    let inspection = current(&game, Language::En).unwrap();
+    assert!(inspection.vehicle_plan.is_some());
+    assert!(inspection
+        .rows
+        .iter()
+        .any(|row| row.selected && row.detail.contains("saddle")));
     game.key('\u{1b}').unwrap();
     assert_eq!(game.mode, Mode::Move);
     assert_eq!(game.mission.world.elapsed_moves(), before);
@@ -276,6 +281,7 @@ fn electronics_stay_with_the_examined_vehicle_across_restore() {
         .iter()
         .all(|row| row.id >> 32 == u64::from(target)));
     let saved = serde_json::to_value(&game.panel).unwrap();
+    assert!(saved.get("vehicle_mending").is_none());
     let mut invalid = game.panel.clone();
     invalid.row = Some(other_lamp);
     assert!(game.restore_panel(invalid).is_err());
@@ -303,4 +309,191 @@ fn electronics_stay_with_the_examined_vehicle_across_restore() {
         .rows
         .iter()
         .any(|row| row.id == other_lamp));
+}
+
+/// Start with a real scenario cart so a checkpoint can reconstruct its
+/// surroundings, vehicle systems and active examination from the same map.
+fn inspect_cart() -> (Session<'static>, u32, Point, u64) {
+    let mut game = shelter();
+    let (dir, at) = cart(&mut game);
+    let id = game.mission.world.vehicle_at(at).unwrap().id;
+    assert!(game.lists().all(|def| def.id != INSPECTION.id));
+    assert!(game.open_panel(INSPECTION.id).is_err());
+    examine(&mut game, dir);
+    game.key('e').unwrap();
+    let row = game.panel.row.unwrap();
+    assert_eq!(game.panel.id, INSPECTION.id);
+    assert_eq!(row >> 32, u64::from(id));
+    (game, id, at, row)
+}
+
+/// Resume an unfinished Korean label, clear it again and replay the same
+/// physical edits. Inspecting the plan and changing text take no game time.
+#[test]
+fn vehicle_plan_names_and_labels_survive_reload_and_replay() {
+    let (mut game, id, at, row) = inspect_cart();
+    let before = game.mission.world.elapsed_moves();
+    game.pick(INSPECTION.id, row, 'e').unwrap();
+    let list = current(&game, Language::En).unwrap();
+    assert!(list.vehicle_plan.is_none());
+    assert_eq!(list.edit.unwrap().char_limit, Some(100));
+    assert!(game.type_text(&"a".repeat(101)).is_err());
+    assert!(game.replace_panel_text(&"가".repeat(101)).is_err());
+    assert!(game.type_text("\u{202e}").is_err());
+    game.type_text("bicycle").unwrap();
+    game.key('\n').unwrap();
+    for lang in [Language::Ko, Language::En] {
+        let list = current(&game, lang).unwrap();
+        assert!(list.title.ends_with("bicycle"), "{}", list.title);
+        let plan = serde_json::to_value(list.vehicle_plan.unwrap()).unwrap();
+        assert_eq!(plan["name"], "bicycle");
+        assert_eq!(
+            plan["mounts"][0]["row"],
+            serde_json::to_value(&list.rows[0]).unwrap()["id"]
+        );
+    }
+    let mut game = reload(&game);
+    assert_eq!(
+        game.mission.world.vehicle(id).unwrap().custom_name(),
+        Some("bicycle")
+    );
+    game.pick(INSPECTION.id, row, 'a').unwrap();
+    game.type_text("식량").unwrap();
+    let mut copy = reload(&game);
+    assert_same(&game, &copy, "open vehicle label editor");
+    let label = "짐".repeat(100);
+    copy.replace_panel_text(&label).unwrap();
+    assert!(copy.key('1').is_err());
+    copy.key('\n').unwrap();
+    assert_eq!(copy.mission.world.vehicle_label(at), Some(label.as_str()));
+    frames(&copy);
+    let mut game = reload(&copy);
+    assert_same(&copy, &game, "saved vehicle label");
+    game.pick(INSPECTION.id, row, 'a').unwrap();
+    assert_eq!(
+        current(&game, Language::En).unwrap().edit.unwrap().text,
+        label
+    );
+    game.replace_panel_text("").unwrap();
+    game.key('\n').unwrap();
+    assert_eq!(game.mission.world.vehicle_label(at), None);
+    game.key('\u{1b}').unwrap();
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    let mut replay = shelter();
+    assert_eq!(cart(&mut replay).1, at);
+    replay.replay(game.commands()).unwrap();
+    assert_same(&game, &replay, "vehicle name and label replay");
+}
+
+/// Reassigning a cart or opening the other cart must invalidate a pending
+/// label. A stale physical row can never silently become the selected one.
+#[test]
+fn vehicle_plan_rechecks_ownership_and_the_physical_mount() {
+    let (mut game, id, at, row) = inspect_cart();
+    let (dir, other) = cart(&mut game);
+    let before = game.mission.world.elapsed_moves();
+    let foreign =
+        u64::from(game.mission.world.vehicle_at(other).unwrap().id) << 32 | u64::from(row as u32);
+    let mut invalid = game.panel.clone();
+    invalid.row = Some(foreign);
+    assert!(game.restore_panel(invalid).is_err());
+    assert!(game.pick(INSPECTION.id, foreign, 'e').is_err());
+    game.pick(INSPECTION.id, row, 'a').unwrap();
+    game.type_text("supply").unwrap();
+    let saved = game.panel.clone();
+    game.mission
+        .world
+        .set_vehicle_owner(id, Some("free_merchants"))
+        .unwrap();
+    assert!(game.restore_panel(saved).is_err());
+    assert!(game.key('\n').is_err());
+    assert_eq!(game.mission.world.vehicle_label(at), None);
+    game.key('\u{1b}').unwrap();
+    let list = current(&game, Language::En).unwrap();
+    assert!(!list
+        .actions
+        .iter()
+        .any(|item| matches!(item.key, Some('a' | 'e'))));
+    assert!(game.pick(INSPECTION.id, row, 'e').is_err());
+    game.key('\u{1b}').unwrap();
+    examine(&mut game, dir);
+    game.key('e').unwrap();
+    assert_eq!(game.panel.row, Some(foreign));
+    assert!(game.pick(INSPECTION.id, row, 'a').is_err());
+    assert!(game.commands().is_empty());
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+}
+
+/// The console must start on the damaged part. A physical r on the intact
+/// cart must do nothing and s must not scroll a tankless cart.
+#[test]
+fn vehicle_plan_repair_targets_the_damaged_part_without_acting() {
+    use crate::client::{keys::translate, Command, Input};
+    let (mut game, id, _, row) = inspect_cart();
+    for key in ['r', 's'] {
+        assert!(translate(Input::Char(key), &game).is_none());
+    }
+    let before = game.mission.world.elapsed_moves();
+    let index = game.mission.world.vehicle(id).unwrap().parts.len() - 1;
+    game.mission
+        .world
+        .damage_vehicle_part(id, index, crt_core::DamageType::True, 5)
+        .unwrap();
+    let action = translate(Input::Char('r'), &game).unwrap();
+    assert_eq!(
+        action,
+        Command::Choose {
+            panel: INSPECTION.id.into(),
+            row,
+            action: 'r'
+        }
+    );
+    game.pick(INSPECTION.id, row, 'r').unwrap();
+    assert_eq!(game.mode, Mode::Vehicle);
+    assert_eq!(game.vehicle.input, VehicleInput::Repair);
+    assert_eq!(game.vehicle.index, index);
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    assert!(game.commands().is_empty());
+}
+
+/// Repair from an intact saddle should first move the plan cursor to the
+/// damaged wheel. Only a second press there can start choosing the repair.
+#[test]
+fn repair_from_an_intact_mount_moves_to_the_damage_first() {
+    let mut game = open_floor();
+    let world = &mut game.mission.world;
+    let north = world.player().neighbor(Direction::North).unwrap();
+    let id = world
+        .spawn_vehicle("bicycle", north, Direction::East, 0)
+        .unwrap();
+    let index = world
+        .vehicle(id)
+        .unwrap()
+        .parts
+        .iter()
+        .position(|p| p.part == "wheel_bicycle")
+        .unwrap();
+    world
+        .damage_vehicle_part(id, index, crt_core::DamageType::True, 5)
+        .unwrap();
+    let before = world.elapsed_moves();
+    examine(&mut game, Direction::North);
+    game.key('e').unwrap();
+    let saddle = game.panel.row.unwrap();
+    game.pick(INSPECTION.id, saddle, 'r').unwrap();
+    assert_eq!(game.panel.id, INSPECTION.id);
+    let wheel = game.panel.row.unwrap();
+    assert_ne!(saddle, wheel);
+    assert!(current(&game, Language::En)
+        .unwrap()
+        .rows
+        .iter()
+        .any(|row| row.id == wheel && row.detail.contains("wheel")));
+    assert!(game.pick(INSPECTION.id, saddle, 'r').is_err());
+    game.pick(INSPECTION.id, wheel, 'r').unwrap();
+    assert_eq!(game.mode, Mode::Vehicle);
+    assert_eq!(game.vehicle.input, VehicleInput::Repair);
+    assert_eq!(game.vehicle.index, index);
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    assert!(game.commands().is_empty());
 }

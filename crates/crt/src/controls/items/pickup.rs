@@ -434,12 +434,11 @@ impl Session<'_> {
     }
 
     pub(in crate::controls) fn begin_pickup_list(&mut self, target: Option<Point>) -> Result<()> {
-        self.start_pickup(target, None)
+        self.start_pickup(target, None, None)
     }
 
     /// Sources offered by vehicle examination must match the physical pickup list.
-    pub(in crate::controls) fn vehicle_pickup_sources(&self, at: Point) -> (bool, bool) {
-        let world = &self.mission.world;
+    pub(in crate::controls) fn vehicle_pickup_sources(world: &World, at: Point) -> (bool, bool) {
         if world.is_riding() || world.mutation_powered("SHELL2") {
             return (false, false);
         }
@@ -451,21 +450,52 @@ impl Session<'_> {
         }
     }
 
+    /// Examination already chose cargo or ground. Keep the original edge
+    /// direction for the actual transfer, never a point on the parked map.
+    pub(in crate::controls) fn begin_vehicle_pickup(
+        &mut self,
+        target: Option<Point>,
+        edge: Option<Direction>,
+        cargo: bool,
+    ) -> Result<()> {
+        ensure!(
+            target.is_some() != edge.is_some(),
+            "missing vehicle pickup target"
+        );
+        self.start_pickup(
+            target,
+            edge,
+            Some(if cargo { Source::Cargo } else { Source::Ground }),
+        )
+    }
+
     pub(in crate::controls) fn has_neighbor_pickup(&self, dir: Direction) -> bool {
         initial_source(&self.mission.world, None, Some(dir)).is_some()
     }
 
     pub(in crate::controls) fn begin_neighbor_pickup(&mut self, dir: Direction) -> Result<()> {
-        self.start_pickup(None, Some(dir))
+        self.start_pickup(None, Some(dir), None)
     }
 
-    fn start_pickup(&mut self, target: Option<Point>, edge: Option<Direction>) -> Result<()> {
+    fn start_pickup(
+        &mut self,
+        target: Option<Point>,
+        edge: Option<Direction>,
+        requested: Option<Source>,
+    ) -> Result<()> {
         ensure!(
             self.mission.scenario_world() && !self.mission.phase.finished(),
             "pickup unavailable"
         );
         let world = &self.mission.world;
-        let source = initial_source(world, target, edge);
+        let mut source = initial_source(world, target, edge);
+        if let Some(requested) = requested {
+            ensure!(
+                source == Some(Source::ChooseCargo) || source == Some(requested),
+                "that pickup source is gone"
+            );
+            source = Some(requested);
+        }
         let blocked = world.is_riding() || world.mutation_powered("SHELL2");
         self.cancel();
         let message = if blocked {

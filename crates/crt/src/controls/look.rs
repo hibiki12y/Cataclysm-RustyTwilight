@@ -1,9 +1,11 @@
 //! The look screen: the list of what is in view, the squares, the comparison
 //! and the peek. Only the peek takes time and is recorded.
 mod interaction;
+mod priority;
 pub(crate) use interaction::{
     nearby_with_edges, NearbyTab, EXAMINE, JUMP, LIST_ITEMS, PEEK, PICKUP, SMASH,
 };
+pub(crate) use priority::{item_expression, Priority};
 
 #[cfg(test)]
 mod tests;

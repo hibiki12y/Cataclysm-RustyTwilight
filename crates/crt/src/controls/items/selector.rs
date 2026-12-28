@@ -2,44 +2,85 @@
 //! list and runs that command on the selected physical copy. Both routes finish
 //! through the same item controls as a replay.
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{Action, ItemInstance, Outcome, World};
+use crt_core::{Action, Item, ItemInstance, LootItem, Outcome, World};
 use serde::{Deserialize, Serialize};
 
 use super::{ItemMenu, Mode, Session};
 use crate::controls::{letters::LetterPrompt, theft::Held, uses};
 use crate::view::{Language, View};
 
+fn names(world: &World, kind: Item) -> String {
+    format!(
+        "{}\n{}\n{}",
+        world.item_id(kind),
+        Language::En.item_name_of(world, kind),
+        crate::view::names::korean_item_alias(world, kind)
+    )
+}
+
 /// Search the same BN terms as trade and loot zones. Include the two
 /// display names and any contents so saves keep matching in either language.
 pub(in crate::controls) fn matches_filter(world: &World, it: ItemInstance, filter: &str) -> bool {
-    let names = |kind| {
-        format!(
-            "{}\n{}\n{}",
-            world.item_id(kind),
-            Language::En.item_name_of(world, kind),
-            crate::view::names::korean_item_alias(world, kind)
-        )
-    };
-    let mut aliases = names(it.kind);
+    let mut aliases = names(world, it.kind);
     if let Some(label) = super::label(world, it.id) {
         aliases.push('\n');
         aliases.push_str(&label);
     }
     if let Some(stack) = world.contents(it.id) {
         aliases.push('\n');
-        aliases.push_str(&names(stack.kind));
+        aliases.push_str(&names(world, stack.kind));
     }
     let Some(item) = world.loot_item(it.id) else {
         return false;
     };
-    let category = world
-        .inventory_group(it.id)
-        .and_then(|(id, name)| crate::view::zones::korean_inventory_category(id, name));
+    matches_named(
+        world,
+        filter,
+        it.kind,
+        item,
+        &aliases,
+        world.inventory_group(it.id),
+    )
+}
+
+/// A V observation reveals the vessel and its displayed name only. The
+/// ordinary inventory matcher would also search the drink and its category.
+pub(in crate::controls) fn matches_visible_type(
+    world: &World,
+    kind: Item,
+    visible_name: &str,
+    filter: &str,
+) -> bool {
+    let mut aliases = names(world, kind);
+    if !visible_name.is_empty() {
+        aliases.push('\n');
+        aliases.push_str(visible_name);
+    }
+    matches_named(
+        world,
+        filter,
+        kind,
+        world.loot_item_type(kind),
+        &aliases,
+        world.inventory_group_for_kind(kind),
+    )
+}
+
+fn matches_named(
+    world: &World,
+    filter: &str,
+    kind: Item,
+    item: LootItem,
+    aliases: &str,
+    group: Option<(&str, &str)>,
+) -> bool {
+    let category =
+        group.and_then(|(id, name)| crate::view::zones::korean_inventory_category(id, name));
     let mut materials = Vec::new();
     if !filter.is_ascii() && filter.contains(':') {
         let lang = crate::translate::Tongue::bundled_korean();
         for id in world
-            .item_definition(it.kind)
+            .item_definition(kind)
             .into_iter()
             .flat_map(|d| &d.materials)
         {
@@ -50,7 +91,7 @@ pub(in crate::controls) fn matches_filter(world: &World, it: ItemInstance, filte
     world.filter_with_inventory_names(
         filter,
         item,
-        &aliases,
+        aliases,
         category.as_ref().map_or(&[], |names| names.as_slice()),
         &materials,
     )

@@ -26,6 +26,9 @@ serde.workspace = true
 serde_json.workspace = true
 unicode-width.workspace = true
 
+[dev-dependencies]
+crt-core = { path = "../crt-core", features = ["test-fixtures"] }
+
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "0.38", features = ["stdio", "termios"] }
 signal-hook = "0.3"

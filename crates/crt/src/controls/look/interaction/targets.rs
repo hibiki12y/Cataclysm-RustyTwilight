@@ -4,8 +4,13 @@ use super::*;
 use crate::view::scene::MapWindow;
 use crt_core::EdgeSquare;
 
-fn edge_direction(here: Point, at: [i16; 2]) -> Option<Direction> {
-    let offset = [at[0] - here.x as i16, at[1] - here.y as i16];
+mod vehicle;
+
+pub(super) fn edge_direction(here: Point, at: [i16; 2]) -> Option<Direction> {
+    let offset = [
+        at[0].checked_sub(here.x as i16)?,
+        at[1].checked_sub(here.y as i16)?,
+    ];
     Direction::ALL.into_iter().find(|&dir| {
         let step = Point { x: 1, y: 1 }.neighbor(dir).unwrap();
         offset == [step.x as i16 - 1, step.y as i16 - 1]
@@ -186,7 +191,7 @@ impl<'a> Session<'a> {
 
     fn interact_edge(&mut self, at: [i16; 2]) -> Result<()> {
         use crate::controls::mobility::actions::description;
-        use crt_core::{EdgeSubject, TransferPlace};
+        use crt_core::EdgeSubject;
 
         let window = MapWindow::for_mission(&self.mission).context("outside the map")?;
         window
@@ -227,22 +232,28 @@ impl<'a> Session<'a> {
                     EdgeSubject::Monster { monster, .. } => {
                         creature = Some(description(&self.mission.world, monster));
                     }
-                    EdgeSubject::Resident(npc) => {
-                        let data = self.mission.world.map().catalog();
-                        let ko = Language::Ko.scenario_resident_name(data, npc);
-                        let en = Language::En.scenario_resident_name(data, npc);
-                        resident = Some((
-                            format!("여기서는 {ko}와(과) 대화할 수 없습니다."),
-                            format!("You can't talk to {en} from here."),
-                        ));
-                    }
+                    EdgeSubject::Resident(npc) => resident = Some(npc.id),
                 }
             }
             if let Some(message) = creature {
                 self.observe_message(message);
             }
-            if let Some((ko, en)) = resident {
-                self.examine_message(&ko, &en);
+            if objects.resident.is_some() {
+                let world = &self.mission.world;
+                if world.is_riding() {
+                    self.decline_interaction(
+                        "탄 채로는 할 수 없습니다.",
+                        "You cannot do that while mounted.",
+                    );
+                } else if let Some(id) = resident.filter(|_| {
+                    !world.boarded_vehicle().is_some_and(|v| v.speed != 0)
+                        && world.peeked().is_none()
+                        && world.peeked_edge().is_none()
+                }) {
+                    self.examine_edge_npc(at, id);
+                } else {
+                    self.examine_message("그곳에는 손이 닿지 않습니다.", "You cannot reach there.");
+                }
                 return Ok(());
             }
         }
@@ -255,43 +266,19 @@ impl<'a> Session<'a> {
                 );
                 return Ok(());
             }
-            let vehicle = world.vehicle(id).context("vehicle is gone")?;
-            let name = |lang: Language| lang.scenario_vehicle_name(world, vehicle);
-            // Check only the visible mount. Cargo in a different part, or
-            // an item beneath an opaque roof, must not be advertised here.
-            let cargo = vehicle.speed == 0
-                && world.neighbor_pickup_view(dir).is_some_and(|(view, pos)| {
-                    pos == mount
-                        && view.cargo_holds(id).into_iter().any(|hold| {
-                            let part = hold.part;
-                            view.transfer_hold_square(id, part) == Some(pos)
-                                && view
-                                    .place_items(TransferPlace::Hold { vehicle: id, part })
-                                    .into_iter()
-                                    .any(|item| view.item_units(item) > 0)
-                        })
-                });
-            let (ko, en) = if cargo {
-                (
-                    "줍기로 짐칸의 물품을 꺼낼 수 있습니다.",
-                    "Use Pick up to retrieve cargo.",
-                )
-            } else if vehicle.speed == 0 && objects.item.is_some() && self.has_neighbor_pickup(dir)
+            if world.boarded_vehicle().is_some_and(|v| v.speed != 0)
+                || world.peeked().is_some()
+                || world.peeked_edge().is_some()
             {
-                (
-                    "줍기로 바닥의 물품을 가져올 수 있습니다.",
-                    "Use Pick up to take items on the ground.",
-                )
-            } else {
-                (
-                    "여기서는 차량을 조작할 수 없습니다.",
-                    "You can't operate the vehicle from here.",
-                )
-            };
-            self.examine_message(
-                &format!("{}입니다. {ko}", name(Language::Ko)),
-                &format!("There is a {}. {en}", name(Language::En)),
-            );
+                self.examine_message("그곳에는 손이 닿지 않습니다.", "You cannot reach there.");
+                return Ok(());
+            }
+            self.panel.cursor = None;
+            self.panel.pages.push(Page {
+                key: Key::EdgeVehicle(at).id(),
+                row: u64::from(id),
+            });
+            self.panel.row = Some(vehicle::row(id, mount, 'e'));
             return Ok(());
         }
         let special = world.can_examine_surface(cell);
@@ -302,9 +289,56 @@ impl<'a> Session<'a> {
             );
             return Ok(());
         }
+        let action = world.surface_action(cell);
+        if matches!(action, Some("curtains" | "door_peephole")) {
+            if action == Some("door_peephole") {
+                if world.neighbor_peephole(dir).is_some()
+                    && world.can_operate_neighbor_door(dir, true)
+                    && (work::PANEL.available)(self)
+                {
+                    return self.peek_neighbor_door(dir);
+                }
+                if !world.map().inside(here) && !examine::flag(cell, "OPENCLOSE_INSIDE") {
+                    self.examine_message(
+                        "밖에서는 문구멍으로 볼 수 없습니다.",
+                        "You cannot look through the peephole from the outside.",
+                    );
+                    return Ok(());
+                }
+            }
+            let menu = examine::neighbor_prompt(self, dir, Language::En);
+            if let Some(row) = menu.rows.iter().find(|row| row.enabled) {
+                self.panel.cursor = None;
+                self.panel.pages.push(Page {
+                    key: Key::EdgeSquare(at).id(),
+                    row: 0,
+                });
+                self.panel.row = Some(row.id);
+                return Ok(());
+            }
+            if action == Some("door_peephole") && world.map().inside(here) {
+                self.examine_message("그곳에서는 엿볼 수 없습니다.", "You cannot peek there.");
+                return Ok(());
+            }
+            let def = cell.furniture.unwrap_or(cell.terrain);
+            let ko = Language::scenario_korean_tile_name(def);
+            let en = Language::En.terrain_or_furniture_name(def);
+            self.examine_message(
+                &format!("{ko}은(는) 잠겨 있습니다. 비집어 열 도구가 필요합니다."),
+                &format!("The {en} is locked.  If only you had something to pry it…"),
+            );
+            return Ok(());
+        }
         let sealed = cell.terrain.flags.contains("SEALED")
             || cell.furniture.is_some_and(|f| f.flags.contains("SEALED"));
         if let Some(trap) = objects.trap {
+            if let Some((key, _)) = trap::target_key(self, at, dir).filter(|(_, t)| t.id == trap.id)
+            {
+                self.panel.cursor = None;
+                self.panel.pages.push(Page { key, row: 0 });
+                self.panel.row = Some(key);
+                return Ok(());
+            }
             let ko = Language::Ko.trap_name(trap);
             let en = Language::En.trap_name(trap);
             self.examine_message(
@@ -332,6 +366,7 @@ impl<'a> Session<'a> {
                 &format!("You can't use the {en} from here.{en_hint}"),
             );
         } else if objects.item.is_some() && self.has_neighbor_pickup(dir) {
+            self.describe_cell(cell);
             let notice = self.notice.take();
             self.begin_neighbor_pickup(dir)?;
             if self.notice.is_none() {
@@ -339,6 +374,17 @@ impl<'a> Session<'a> {
             }
         } else {
             self.describe_inert_surface(cell, objects.body.is_none() && objects.item.is_none());
+        }
+        // Use only the field that actually survived the sight pass. In
+        // particular, a remembered brazier cannot reveal a parked fire.
+        if objects.fire_age.is_some() && objects.trap.is_none() && !sealed {
+            let skill = self.mission.world.skill("survival");
+            let fuel = |language| {
+                look::contained_fire(language, cell, objects.field, objects.fire_age, skill)
+            };
+            if let (Some(ko), Some(en)) = (fuel(Language::Ko), fuel(Language::En)) {
+                self.observe_message(Message::new(Tone::Plain, &ko, &en));
+            }
         }
         Ok(())
     }

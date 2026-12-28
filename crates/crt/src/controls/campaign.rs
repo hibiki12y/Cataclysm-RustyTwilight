@@ -119,7 +119,7 @@ impl Session<'_> {
         &mut self,
         at: [i32; 3],
         action: crate::map_notes::NoteAction,
-    ) -> Result<()> {
+    ) -> Result<Option<crate::client::walk::Walk>> {
         use crate::map_notes::NoteAction;
         ensure!(
             self.mode == super::Mode::Overmap
@@ -137,11 +137,20 @@ impl Session<'_> {
         } else {
             ensure!(self.overmap_search.is_none(), "finish the map search first");
         }
+        if action.is_travel() {
+            ensure!(at == center, "overmap cursor moved");
+            return crate::client::walk::Walk::request_travel(self, at, action);
+        }
+        let changes_path = matches!(
+            action,
+            NoteAction::TogglePath {} | NoteAction::Danger { .. } | NoteAction::Remove { .. }
+        );
         let old = self.map_notes.at(at);
         let unchanged = |previous: &str, radius: Option<u8>| {
             at == center && old.is_some_and(|n| n.text == previous && n.danger_radius == radius)
         };
         match action {
+            NoteAction::Travel { .. } | NoteAction::TravelAnswer { .. } => unreachable!(),
             NoteAction::Inspect { center, size } => {
                 ensure!(
                     center == self.overmap_center()
@@ -223,7 +232,12 @@ impl Session<'_> {
                 self.map_notes.mark_danger(at, radius)?;
             }
         }
-        Ok(())
+        if changes_path {
+            self.map_travel.clear();
+        } else {
+            self.map_travel.error = None;
+        }
+        Ok(None)
     }
 
     pub(super) fn next_exit(&mut self) {

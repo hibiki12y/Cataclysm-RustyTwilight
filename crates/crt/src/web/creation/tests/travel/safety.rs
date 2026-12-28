@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    client::{tests::Table, walk::Walk, Command, Input, Refused},
+    client::{tests::Table, walk::Walk, Command, Input, Refused, Reply},
     controls::look::Key,
     safe_mode::RuleAttitude,
     view::{panels::ListPanel, scene::MapWindow, snapshot::Snapshot, Language},
@@ -43,6 +43,103 @@ fn creatures(table: &mut Table, game: &mut Session<'static>) -> ListPanel {
     }
     assert_eq!(list.title, "Nearby creatures");
     list
+}
+
+/// A rule on the other side of the map boundary must use the same name as
+/// the threat check. Exercise the keyboard, a translated button, a reload
+/// and replay without disturbing wildcard or short-range hostile rules.
+#[test]
+fn scenario_edge_safety_edits_the_selected_creature_rule_without_a_turn() {
+    let mut game = border();
+    let world = &mut game.mission.world;
+    let here = world.player();
+    world
+        .spawn_tutorial_zombie(Point {
+            x: here.x - 5,
+            y: here.y,
+        })
+        .unwrap();
+    cross(&mut game);
+    let enemy = game.safe_mode.threat(&game.mission).unwrap().0;
+    game.safe_mode
+        .add_rule("*", RuleAttitude::Hostile, 5, false)
+        .unwrap();
+    game.safe_mode
+        .add_rule(&enemy.name, RuleAttitude::Hostile, 5, false)
+        .unwrap();
+    let before = game.safe_mode.clone();
+    assert!(before.threat(&game.mission).is_none());
+    let mut replay = reload(&game);
+    let offset = game.commands().len();
+    let elapsed = game.mission.world.elapsed_moves();
+    let mut table = Table::new(&game);
+    creatures(&mut table, &mut game);
+    let row = Key::EdgeMonster([-6, here.y as i16]).id();
+    let choose = |action| Command::Choose {
+        panel: "listitems".into(),
+        row,
+        action,
+    };
+    table.done(choose(' '), &mut game);
+    let button = |game: &Session, language, key| {
+        Snapshot::for_web(game, Default::default(), language)
+            .list
+            .unwrap()
+            .actions
+            .into_iter()
+            .find(|a| a.key == Some(key))
+            .unwrap()
+            .pick
+    };
+    assert_eq!(button(&game, Language::Ko, 'a'), choose('a'));
+    for key in ['A', 'r', 'R'] {
+        assert!(matches!(
+            table.send(
+                Command::Press {
+                    key: Input::Char(key)
+                },
+                &mut game
+            ),
+            Reply::Ignored
+        ));
+    }
+    let number = game.action_number();
+    table.press(Input::Char('a'), &mut game);
+    assert_eq!(game.action_number(), number + 1);
+    assert_eq!(game.safe_mode.threat(&game.mission).unwrap().0, enemy);
+    let rule = game.safe_mode.rules.last().unwrap();
+    assert_eq!(rule.name, enemy.name);
+    assert_eq!(
+        (rule.attitude, rule.distance, rule.whitelist),
+        (RuleAttitude::Any, 0, false)
+    );
+    let remove = button(&game, Language::Ko, 'r');
+    assert_eq!(remove, choose('r'));
+    assert_eq!(remove, button(&game, Language::En, 'r'));
+    assert!(matches!(
+        table.send(
+            Command::Press {
+                key: Input::Char('R')
+            },
+            &mut game
+        ),
+        Reply::Ignored
+    ));
+    table.refused(choose('a'), &mut game, Refused::NotNow);
+    assert!(game.question.is_none());
+    replay.replay(&game.commands()[offset..]).unwrap();
+    assert_eq!(replay.safe_mode, game.safe_mode);
+    let offset = game.commands().len();
+    game = reload(&game);
+    assert_eq!(button(&game, Language::En, 'r'), remove);
+    table.done(remove.clone(), &mut game);
+    assert_eq!(game.safe_mode, before);
+    assert!(game.safe_mode.threat(&game.mission).is_none());
+    table.refused(remove, &mut game, Refused::NotNow);
+    replay.replay(&game.commands()[offset..]).unwrap();
+    assert_eq!(replay.safe_mode, before);
+    assert_eq!(game.mission.world.elapsed_moves(), elapsed);
+    assert_eq!(button(&game, Language::En, 'a'), choose('a'));
 }
 
 /// A zombie west of the active area is the same visible actor on the map,
@@ -102,12 +199,17 @@ fn scenario_edge_safety_uses_the_same_creature_for_hud_and_list() {
     let selected = web_list(&game);
     assert!(selected.rows.iter().any(|r| r.selected && r.id == key.id()));
     assert_eq!(selected.nearby.as_ref().unwrap().at, Some(projected));
-    for key in ['e', 'l'] {
+    for key in ['e', 'l', 'm', 'f'] {
         assert!(!selected.actions.iter().any(|a| a.key == Some(key)));
         table.refused(choose(key), &mut game, Refused::NotNow);
     }
-    assert!(selected.actions.iter().any(|a| a.key == Some('m')));
-    table.done(choose('m'), &mut game);
+    let look = selected
+        .actions
+        .iter()
+        .find(|a| a.key == Some('x'))
+        .unwrap();
+    assert_eq!(look.pick, choose('x'));
+    table.done(look.pick.clone(), &mut game);
     assert_eq!(game.look_cursor().unwrap().edge, Some(at));
     game = reload(&game);
     let focus = Snapshot::for_web(&game, Default::default(), Language::En);
@@ -262,6 +364,24 @@ fn scenario_edge_safety_honors_residents_and_camouflage() {
         .rows
         .iter()
         .any(|r| r.id == Key::EdgeMonster([-16, here.y as i16]).id()));
+    game.safe_mode
+        .add_rule("human", RuleAttitude::Hostile, 5, false)
+        .unwrap();
+    assert!(game.safe_mode.threat(&game.mission).is_none());
+    let choose = |row, action| Command::Choose {
+        panel: "listitems".into(),
+        row,
+        action,
+    };
+    let camouflaged = Key::EdgeMonster([-16, here.y as i16]).id();
+    table.refused(choose(camouflaged, 'a'), &mut game, Refused::Gone);
+    table.done(choose(key.id(), ' '), &mut game);
+    table.done(choose(key.id(), 'a'), &mut game);
+    assert_eq!(game.safe_mode.rules.last().unwrap().name, "human");
+    assert_eq!(game.safe_mode.threat(&game.mission).unwrap().0, enemy);
+    table.done(choose(key.id(), 'r'), &mut game);
+    assert!(game.safe_mode.threat(&game.mission).is_none());
+    game.safe_mode.rules.clear();
     table.press(Input::Esc, &mut game);
     table.done(action("ignore_enemy"), &mut game);
     assert_eq!(game.safe_mode.ignored, BTreeSet::from([enemy]));

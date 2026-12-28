@@ -22,6 +22,12 @@ pub(crate) fn shown_name(
 ) -> String {
     if world.left_body() == Some(id) {
         lang.text("원래 몸", "Your old body").to_owned()
+    } else if let Some(npc) = world
+        .npc(id)
+        .filter(|npc| world.scenario_origin().is_some() && npc.name == name)
+    {
+        lang.scenario_resident_name(world.map().catalog(), npc)
+            .to_owned()
     } else {
         lang.resident_name(name).to_owned()
     }

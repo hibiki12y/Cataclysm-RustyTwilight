@@ -108,6 +108,10 @@ fn treatment_pages_resume_cancel_and_reject_stale_copies() {
     assert_ne!(first.id, second.id);
     assert_ne!(first.shortcut, Some('k'));
     assert_eq!(second.shortcut, Some('z'));
+    table.press(Input::End, &mut game);
+    assert_eq!(game.panel.row, Some(second.id));
+    table.press(Input::Home, &mut game);
+    assert_eq!(game.panel.row, Some(first.id));
     table.press(Input::Up, &mut game);
     assert_eq!(game.panel.row, Some(second.id));
     table.press(Input::Down, &mut game);

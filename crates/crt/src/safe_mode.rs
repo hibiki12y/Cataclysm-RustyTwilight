@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     controls::{
+        look::Key,
         panels::{Deed, Step},
         PanelDef, PanelMenu, Session,
     },
@@ -44,6 +45,69 @@ pub(crate) const DELETE: char = 'x';
 pub(crate) const CLEAR_IGNORED: char = 'c';
 /// Shared text field identifier for adding a rule.
 const RULE_FIELD: &str = "rule";
+/// BN uses a single species name for all residents in the creature list.
+const HUMAN: &str = "human";
+
+/// The shortcut in V is also a regular, replayable safe-mode edit.
+pub(crate) enum NearbyRule {
+    Add(String),
+    Remove(u64),
+}
+
+impl NearbyRule {
+    pub(crate) fn key(&self) -> char {
+        match self {
+            Self::Add(_) => 'a',
+            Self::Remove(_) => 'r',
+        }
+    }
+
+    pub(crate) fn label(&self, language: Language) -> &'static str {
+        match self {
+            Self::Add(_) => language.text("안전 모드 차단 추가", "Add to safe mode blacklist"),
+            Self::Remove(_) => {
+                language.text("안전 모드 차단 삭제", "Remove from safe mode blacklist")
+            }
+        }
+    }
+
+    pub(crate) fn record(self) -> (u64, Deed) {
+        match self {
+            Self::Add(text) => (
+                0,
+                Deed::Text {
+                    field: RULE_FIELD.into(),
+                    text,
+                },
+            ),
+            Self::Remove(index) => (index, Deed::Act(DELETE)),
+        }
+    }
+}
+
+impl Session<'_> {
+    /// Use only a live V row. Both local and adjacent monster rows carry the
+    /// catalog id as their first private search term, independent of language.
+    pub(crate) fn nearby_rule(&self, row: &PanelRow) -> Option<NearbyRule> {
+        if !row.enabled || self.mission.phase.finished() || !(PANEL.available)(self) {
+            return None;
+        }
+        let name = match Key::read(row.id)? {
+            Key::Npc(_) | Key::EdgeNpc(_) => HUMAN,
+            Key::Monster(_) | Key::EdgeMonster(_) => {
+                let id = row.terms.first()?.as_str();
+                self.mission
+                    .world
+                    .map()
+                    .catalog()
+                    .monster_definition(id)
+                    .map_or(id, |def| def.name.as_str())
+            }
+            _ => return None,
+        };
+        self.safe_mode.nearby_rule_for(name)
+    }
+}
 
 pub(crate) const PANEL: PanelDef = PanelDef {
     id: "safe_mode",
@@ -122,16 +186,20 @@ pub(crate) struct Rule {
 
 impl Rule {
     fn validate(&self) -> Result<()> {
+        Self::validate_name(&self.name)
+    }
+
+    fn validate_name(name: &str) -> Result<()> {
         ensure!(
-            !self.name.trim().is_empty(),
+            !name.trim().is_empty(),
             "safe mode rule name must not be empty"
         );
         ensure!(
-            self.name.len() <= MAX_PATTERN_LEN,
+            name.len() <= MAX_PATTERN_LEN,
             "safe mode rule name is too long"
         );
         ensure!(
-            !self.name.chars().any(char::is_control),
+            !name.chars().any(char::is_control),
             "safe mode rule name contains control characters"
         );
         Ok(())
@@ -184,6 +252,30 @@ pub(crate) struct SafeMode {
 }
 
 impl SafeMode {
+    /// BN only offers shortcuts with custom rules. Remove the first exact
+    /// all-attitudes entry, including a whitelist or a distance limit, while
+    /// leaving broader wildcard and attitude-specific rules intact.
+    fn nearby_rule_for(&self, name: &str) -> Option<NearbyRule> {
+        if self.rules.is_empty() || name.contains(['*', '|']) || name.trim() != name {
+            return None;
+        }
+        if let Some(index) = self.rules.iter().position(|rule| {
+            rule.attitude == RuleAttitude::Any
+                && rule.name.len() == name.len()
+                && rule
+                    .name
+                    .chars()
+                    .flat_map(char::to_lowercase)
+                    .eq(name.chars().flat_map(char::to_lowercase))
+        }) {
+            return Some(NearbyRule::Remove(index as u64 + 1));
+        }
+        // A plain name in the shared editor means Any and full sight range
+        // (BN's default SAFEMODEPROXIMITY). Never turn a name into a pattern.
+        (self.rules.len() < MAX_RULES && Rule::validate_name(name).is_ok())
+            .then(|| NearbyRule::Add(name.to_owned()))
+    }
+
     /// BN's SAFEMODE option defaults to true. A resumed session restores
     /// its own value, including older saves where an absent field means off.
     pub(crate) fn at_start(mission: &Mission) -> Self {
@@ -243,6 +335,16 @@ impl SafeMode {
         attitude: MonsterAttitude,
         distance: u16,
     ) -> RuleState {
+        self.check_creature(name, None, attitude, distance)
+    }
+
+    fn check_creature(
+        &self,
+        name: &str,
+        resident_name: Option<&str>,
+        attitude: MonsterAttitude,
+        distance: u16,
+    ) -> RuleState {
         if self.rules.is_empty() {
             return if attitude == MonsterAttitude::Attack {
                 RuleState::Blacklisted
@@ -252,7 +354,9 @@ impl SafeMode {
         }
         let mut state = RuleState::None;
         for rule in &self.rules {
-            if rule.matches(name, attitude, distance) {
+            if rule.matches(name, attitude, distance)
+                || resident_name.is_some_and(|person| rule.matches(person, attitude, distance))
+            {
                 state = if rule.whitelist {
                     RuleState::Whitelisted
                 } else {
@@ -347,10 +451,16 @@ impl SafeMode {
             Some((key, warning(display(Language::Ko), display(Language::En))))
         };
         let resident_threat = move |npc: &Npc, distance| {
-            if !npc.hostile {
-                return None;
-            }
-            if self.check_monster(&npc.name, MonsterAttitude::Attack, distance)
+            let attitude = if npc.hostile {
+                MonsterAttitude::Attack
+            } else if world.is_player_ally(npc.id) {
+                MonsterAttitude::Friend
+            } else {
+                MonsterAttitude::Ignore
+            };
+            // Keep old per-resident rules and ignored identities. A new
+            // "human" rule also applies to neutral and friendly residents.
+            if self.check_creature(HUMAN, Some(&npc.name), attitude, distance)
                 != RuleState::Blacklisted
             {
                 return None;
@@ -389,12 +499,7 @@ impl SafeMode {
             )
         });
         let residents = world.npcs().filter_map(move |npc| {
-            if !scenario
-                || npc.zone != zone
-                || npc.hp == 0
-                || !npc.hostile
-                || !world.can_see(npc.position)
-            {
+            if !scenario || npc.zone != zone || npc.hp == 0 || !world.can_see(npc.position) {
                 return None;
             }
             resident_threat(npc, distance(npc.position))
@@ -602,4 +707,40 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         }
         _ => bail!("no such action in safe mode"),
     }
+}
+
+/// Only an exact Any rule can be removed, even at capacity. Catalog names
+/// containing editor separators or wildcards must never create a broader rule.
+#[test]
+fn nearby_creature_rule_removes_the_first_exact_match_even_at_capacity() {
+    let mut mode = SafeMode::default();
+    assert!(mode.nearby_rule_for("zombie").is_none());
+    mode.add_rule("zomb*", RuleAttitude::Any, 0, true).unwrap();
+    mode.add_rule("zombie", RuleAttitude::Hostile, 0, false)
+        .unwrap();
+    assert!(
+        matches!(mode.nearby_rule_for("zombie"), Some(NearbyRule::Add(name)) if name == "zombie")
+    );
+    for invalid in [
+        "",
+        " ",
+        " zombie",
+        "zombie|any|1",
+        "zomb*",
+        "bad\nname",
+        &"z".repeat(MAX_PATTERN_LEN + 1),
+    ] {
+        assert!(mode.nearby_rule_for(invalid).is_none());
+    }
+    mode.add_rule("ZOmBiE", RuleAttitude::Any, 4, true).unwrap();
+    mode.add_rule("zombie", RuleAttitude::Any, 0, false)
+        .unwrap();
+    while mode.rules.len() < MAX_RULES {
+        mode.add_rule("other", RuleAttitude::Any, 0, false).unwrap();
+    }
+    assert!(mode.nearby_rule_for("wolf").is_none());
+    assert_eq!(
+        mode.nearby_rule_for("zombie").unwrap().record(),
+        (3, Deed::Act(DELETE))
+    );
 }

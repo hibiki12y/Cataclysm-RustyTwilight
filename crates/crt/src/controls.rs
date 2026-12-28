@@ -64,7 +64,7 @@ pub(crate) mod tutorial;
 pub(crate) mod unfinished;
 pub(crate) mod uses;
 mod vehicles;
-pub(crate) use vehicles::{devices, install_suffix};
+pub(crate) use vehicles::{devices, install_suffix, VehiclePlan, INSPECTION};
 pub use vehicles::{VehicleFeedback, VehicleInput, VehicleMenu};
 mod zones;
 
@@ -123,6 +123,13 @@ const fn joined<T: Copy, const N: usize>(list: &[T], more: &[T]) -> [T; N] {
 /// A complete, deterministic run through the northern corridor.
 const TO_BATTERY: &str = "dd wwwww wwwww";
 const TO_RELAY: &str = "dddddd dddddd dddddd";
+
+/// A recorded door command already has a direction. Replaying an older
+/// command must consume that direction even if the prompt would now be denied.
+enum KeyOrigin {
+    Player,
+    Replay,
+}
 
 #[derive(Default, Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -395,6 +402,8 @@ pub struct Session<'a> {
     overmap_cursor: Option<[i32; 3]>,
     /// Transient browsing state, never a part of a checkpoint or replay.
     pub(crate) overmap_search: Option<Box<crate::map_notes::MapSearch>>,
+    /// Private travel previews are discarded on exit and are never saved.
+    pub(crate) map_travel: crate::map_notes::MapTravel,
     /// Private inspection must not move a spectator onto a search result or note.
     public_overmap_center: Option<[i32; 3]>,
     /// BN's custom waypoint survives closing the map, but is never saved.
@@ -462,6 +471,7 @@ impl<'a> Session<'a> {
             map_notes: Default::default(),
             overmap_cursor: None,
             overmap_search: None,
+            map_travel: Default::default(),
             public_overmap_center: None,
             overmap_waypoint: None,
             overmap_fast: false,
@@ -544,12 +554,16 @@ impl<'a> Session<'a> {
             "invalid saved command boundary"
         );
         self.commands = commands.to_owned();
-        self.committed = committed;
+        self.committed = if self.pending_door_setting(&commands[committed..]) {
+            commands.len()
+        } else {
+            committed
+        };
         // A haul may have ended at any change of pace before the save, and
         // the game does not tell which. Keep all of those changes.
         let hauls = crt_core::gates::UI_ADVANCED_INVENTORY;
         self.haul_ended = if self.mission.world.in_wave(hauls) {
-            committed
+            self.committed
         } else {
             0
         };
@@ -725,7 +739,8 @@ impl<'a> Session<'a> {
         if let Some(answer) = answer {
             self.commands.push(answer);
         }
-        if let Some(answer) = self.theft_answer.take() {
+        let theft_answer = self.theft_answer.take();
+        if let Some(answer) = theft_answer {
             self.commands.push(answer);
             // "Never" only settles what to do from now on.
             if answer == 'v' {
@@ -754,7 +769,29 @@ impl<'a> Session<'a> {
                 self.commit(Told::Pace { again: changes > 1 });
                 return;
             }
+            let record_result = cost != 0
+                || matches!(
+                    outcome,
+                    Outcome::Dropped(_)
+                        | Outcome::GunModInstalled(_)
+                        | Outcome::GunModRemoved(_)
+                        | Outcome::GunModFailed(_)
+                );
+            // Always survives a refused action. Commit the setting before
+            // reporting the refusal, since a commit clears the old report.
+            if !record_result && theft_answer == Some('a') {
+                self.commit_setting();
+            }
+            let nudge = if matches!(action, Action::Close(_)) {
+                self.door_nudge_message()
+            } else {
+                None
+            };
             if outcome == Outcome::Blocked {
+                if let Some(message) = nudge {
+                    self.observe_message(message);
+                    return;
+                }
                 if let Some(message) = door_warning(&self.mission.world, action)
                     .or_else(|| seat_warning(&self.mission.world, action))
                     .or_else(|| vehicles::grab::warning(&self.mission.world, action))
@@ -762,19 +799,13 @@ impl<'a> Session<'a> {
                     self.tell(message);
                 }
             }
-            if cost == 0
-                && !matches!(
-                    outcome,
-                    Outcome::Dropped(_)
-                        | Outcome::GunModInstalled(_)
-                        | Outcome::GunModRemoved(_)
-                        | Outcome::GunModFailed(_)
-                )
-            {
-                return;
+            if record_result {
+                self.commit_commands();
+                if let Some(message) = nudge {
+                    self.tell(message);
+                }
+                self.tell_rolled();
             }
-            self.commit_commands();
-            self.tell_rolled();
         }
     }
 
@@ -1024,7 +1055,11 @@ impl<'a> Session<'a> {
     }
 
     pub fn key(&mut self, key: char) -> Result<()> {
-        self.dispatch_key(key)?;
+        self.key_from(key, KeyOrigin::Player)
+    }
+
+    fn key_from(&mut self, key: char, origin: KeyOrigin) -> Result<()> {
+        self.dispatch_key(key, origin)?;
         self.settle()?;
         Ok(())
     }
@@ -1085,7 +1120,7 @@ impl<'a> Session<'a> {
         Ok(slept)
     }
 
-    fn dispatch_key(&mut self, key: char) -> Result<()> {
+    fn dispatch_key(&mut self, key: char, origin: KeyOrigin) -> Result<()> {
         self.notice = None;
         if self.stair_push.is_some() {
             return self.stair_push_key(key.to_ascii_lowercase());
@@ -1118,12 +1153,13 @@ impl<'a> Session<'a> {
             }
             return self.pick(look::EXAMINE.id, row.id, '.');
         }
-        // Preserve exact examine bindings even when a raw key bypasses the
-        // browser. An unbound T must not fall through to the tear action.
+        // Preserve exact bindings even when a raw key bypasses the browser.
+        // T cannot tear a curtain, and A cannot add a creature rule.
         if key.is_ascii_uppercase()
-            && self
-                .panel()
-                .is_some_and(|menu| menu.id == look::EXAMINE.id && menu.cursor.is_none())
+            && self.panel().is_some_and(|menu| {
+                menu.id == look::EXAMINE.id && menu.cursor.is_none()
+                    || menu.id == look::LIST_ITEMS.id && key == 'A'
+            })
         {
             bail!("no such action in this list");
         }
@@ -1206,20 +1242,14 @@ impl<'a> Session<'a> {
         // Keep these bindings out of prompts, item letters and older games.
         let scenario = self.mission.scenario_world();
         let key = match (scenario, self.mode, original) {
+            (true, Mode::Open | Mode::Close, '.' | '5') => {
+                self.door_here();
+                return Ok(());
+            }
             (true, Mode::Overmap, _) if self.overmap_search.is_some() => {
                 anyhow::bail!("finish the map search first");
             }
             (true, Mode::Move | Mode::Overmap, 'M') => return self.begin_journal(),
-            (true, Mode::Move, 'm') => {
-                self.overmap_search = None;
-                self.public_overmap_center = None;
-                self.overmap_cursor = self.overmap_surface.then(|| {
-                    let [x, y] = self.mission.world.atlas_position();
-                    [x, y, 0]
-                });
-                self.overmap_fast = false;
-                key
-            }
             (true, Mode::Overmap, _) if !matches!(key, 'm' | 'r') => {
                 return self.pan_overmap(original);
             }
@@ -1551,9 +1581,21 @@ impl<'a> Session<'a> {
                 && (self.mode == Mode::Overmap
                     || self.mission.phase != crate::mission::Phase::Dead) =>
             {
+                self.map_travel.clear();
                 self.mode = if self.mode == Mode::Overmap {
                     Mode::Move
                 } else {
+                    // A door prompt can also open the map. Start both views
+                    // together so a previous private selection stays private.
+                    if scenario {
+                        self.overmap_search = None;
+                        self.public_overmap_center = None;
+                        self.overmap_cursor = self.overmap_surface.then(|| {
+                            let [x, y] = self.mission.world.atlas_position();
+                            [x, y, 0]
+                        });
+                        self.overmap_fast = false;
+                    }
                     Mode::Overmap
                 };
                 return Ok(());
@@ -1576,6 +1618,11 @@ impl<'a> Session<'a> {
                 }
                 self.mode = Mode::Move;
                 return Ok(());
+            }
+            'o' | 'c'
+                if scenario && self.mode == Mode::Move && matches!(origin, KeyOrigin::Player) =>
+            {
+                return self.scenario_door(key == 'o', false);
             }
             'o' => {
                 self.mode = Mode::Open;
@@ -1696,7 +1743,7 @@ impl<'a> Session<'a> {
                 || ((self.editing() || self.mobility.stash.is_some()) && key == ' ')
                 || (self.text_field().is_some() && key == '\n')
             {
-                self.key(key)
+                self.key_from(key, KeyOrigin::Replay)
                     .with_context(|| format!("replay character {}", i + 1))?;
             }
         }
