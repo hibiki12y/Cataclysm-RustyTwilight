@@ -1,0 +1,142 @@
+// Run with node crates/scripts/web-bn-vehicle-live.mjs PATH_TO_CRT [chromium firefox webkit].
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { waitFor, withBrowsers, withServer } from './web-browser.mjs';
+
+/// Seed 42 parks the biker's motorcycle in an open field. Approach just the
+/// front wheel so the two e presses test automatic targeting and the actual
+/// examine menu. Only the walk should cost time or leave replay commands.
+async function inspect(context, origin) {
+  const page = await context.newPage();
+  const errors = [];
+  const messages = [];
+  const commands = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('websocket', socket => {
+    socket.on('framereceived', ({ payload }) => {
+      const frame = JSON.parse(payload);
+      if (frame.snapshot) messages.push(frame);
+    });
+    socket.on('framesent', ({ payload }) => {
+      const frame = JSON.parse(payload);
+      if (frame.type === 'command') commands.push(frame.command);
+    });
+  });
+  await page.goto(origin, { waitUntil: 'domcontentloaded' });
+  await page.locator('html[lang=en] [data-creation=custom]').waitFor();
+  await page.keyboard.press('u');
+  await page.locator('[data-id=free] .cg-pick').click();
+  await page.locator('#cg-tab-scenario').click();
+  await page.locator('[data-id=wilderness] .cg-pick').click();
+  await page.selectOption('#cg-location', 'sloc_field');
+  await page.locator('#cg-tab-profession').click();
+  await page.locator('[data-id=biker] .cg-pick').click();
+  await page.locator('#cg-tab-overview').click();
+  await page.fill('#cg-name', 'Rider');
+  await page.locator('#cg-next:enabled').click();
+  await waitFor(() => messages.some(m => m.type === 'welcome' && m.role === 'player'), 'biker welcome');
+  await page.locator('#btn-character').filter({ hasText: 'Rider' }).waitFor();
+  await page.locator('#status-banner').waitFor({ state: 'hidden' });
+
+  const current = () => messages.at(-1).snapshot;
+  const start = current().scene;
+  const wheel = start.cells.find(c => c.contents?.vehicle?.parts.some(p => start.ids[p.id] === 'wheel_motorbike'));
+  assert.ok(wheel, 'the new biker must see the front wheel');
+  const press = key => page.keyboard.press(key);
+  let parked;
+  async function step(input, panel) {
+    const before = messages.length;
+    if (typeof input === 'string') await press(input);
+    else await input();
+    await waitFor(() => messages.length > before, 'motorcycle input ' + input);
+    const state = current();
+    assert.equal(messages.at(-1).reply, 'done', String(input));
+    assert.equal(state.mode, panel ? 'panel' : 'move', String(input));
+    assert.equal(state.list?.id, panel, String(input));
+    if (parked) {
+      assert.equal(state.action, parked.action);
+      assert.deepEqual(state.hud.clock, parked.hud.clock);
+      assert.deepEqual(state.scene.player.at, parked.scene.player.at);
+      assert.deepEqual(state.scene.window.origin, parked.scene.window.origin);
+    }
+    return state;
+  }
+  await step('9');
+  for (let i = 0; i < 6; i++) await step('ArrowUp');
+  parked = current();
+  assert.deepEqual(parked.scene.player.at, { x: wheel.at.x + 1, y: wheel.at.y + 1 });
+  const modal = page.locator('#list-modal');
+  const panel = 'vehicle-inspection';
+  const scale = async percent => {
+    await modal.locator('.vehicle-grid[data-zoom="' + percent + '"]').waitFor();
+    assert.equal(await modal.locator('.vehicle-scale').textContent(), percent + '%');
+    assert.equal(await page.locator('#zoom-value').textContent(), '32px');
+  };
+  const open = async () => {
+    const examine = await step('e', 'examine');
+    assert.equal(examine.map, false);
+    assert.ok(examine.list.rows.some(row => row.shortcut === 'e' && row.enabled));
+    const { list } = await step('e', panel);
+    const plan = list.vehicle_plan;
+    assert.equal(plan.name, 'Motorcycle');
+    assert.equal(plan.mounts.length, 4);
+    const front = plan.mounts.find(m => m.y === -2);
+    assert.ok(front.parts.some(p => p.name === 'motorbike wheel'));
+    assert.equal(list.rows.find(r => r.selected).id, front.row);
+    await scale(100);
+    assert.equal(await modal.locator('.vehicle-mount').count(), plan.mounts.length);
+    assert.equal(await modal.locator('.vehicle-mount.selected').getAttribute('data-row-id'), String(front.row));
+    await modal.locator('.vehicle-parts').filter({ hasText: 'motorbike wheel' }).waitFor();
+    return plan;
+  };
+  const plan = await open();
+  const before = commands.length;
+  for (const [key, percent] of [['z', 200], ['Shift+KeyZ', 100], ['z', 200]]) {
+    await press(key);
+    await scale(percent);
+  }
+  const handle = plan.mounts.find(m => m.y === -1);
+  const next = await step('ArrowDown', panel);
+  assert.equal(next.list.rows.find(r => r.selected).id, handle.row);
+  assert.deepEqual(commands.slice(before), [{ cmd: 'choose', panel, row: handle.row, action: ' ' }]);
+  await scale(200);
+  await modal.locator('.vehicle-parts').filter({ hasText: 'headlight' }).waitFor();
+
+  const editor = await step('e', panel);
+  assert.ok(editor.list.edit);
+  const field = modal.locator('.vehicle-editor .edit-input');
+  await field.fill('임시 이름 ');
+  await page.keyboard.type('zZ');
+  assert.equal(await field.inputValue(), '임시 이름 zZ');
+  const cancelled = await step('Escape', panel);
+  assert.equal(cancelled.list.vehicle_plan.name, plan.name);
+  await scale(200);
+  await step('Escape');
+  await modal.waitFor({ state: 'hidden' });
+  await open();
+  await step(() => modal.locator('.vehicle-header .control-btn').click());
+  await modal.waitFor({ state: 'hidden' });
+  assert.equal(current().map, true);
+  assert.deepEqual(errors, []);
+}
+
+await withBrowsers(async (browser, engine) => {
+  const dir = mkdtempSync(join(tmpdir(), 'crt-bike-'));
+  try {
+    const save = join(dir, 'manual.json');
+    const args = ['--web', '127.0.0.1:0', '--lang', 'en', '--seed', '42', '--save', save];
+    if (process.env.CRT_BN_TEST_DATA_DIR) args.push('--data-dir', process.env.CRT_BN_TEST_DATA_DIR);
+    await withServer(browser, dir, args, async ({ context, origin, stop }) => {
+      await inspect(context, origin);
+      await stop();
+    });
+    const { game } = JSON.parse(readFileSync(save, 'utf8'));
+    assert.equal(game.character.profession, 'biker');
+    assert.equal(game.actions, '9wwwwww');
+    console.log(engine, 'motorcycle examination OK');
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});

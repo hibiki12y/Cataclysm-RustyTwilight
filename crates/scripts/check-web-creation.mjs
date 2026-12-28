@@ -12,6 +12,8 @@ import { waitFor, withBrowsers, withServer } from './web-browser.mjs';
 import { checkBnInput, checkBnTarget } from './web-bn-input.mjs';
 import { checkShelterExamine } from './web-bn-shelter.mjs';
 import { checkBnWait } from './web-bn-wait.mjs';
+import { checkBnTravel } from './web-bn-travel.mjs';
+import { checkBnWalking } from './web-bn-walking.mjs';
 import { checkBnPickupRules } from './web-bn-pickup-rules.mjs';
 import { checkBnDialogue } from './web-bn-dialogue.mjs';
 
@@ -611,6 +613,7 @@ async function checkShelter(page, messages, initial) {
   await checkShelterInteractions(page, messages);
   await checkBnWait(page, messages);
   await checkBnPickupRules(page, messages);
+  await checkBnTravel(page, messages);
 }
 
 // The east window at this shelter has closed curtains. The bench and
@@ -667,6 +670,11 @@ async function checkShelterInteractions(page, messages) {
   await step('Escape', 'move');
   await step('o', 'open');
   await step('Escape', 'move');
+  for (const key of ['.', '5']) {
+    await step('o', 'open');
+    await step(key, 'move');
+    await seen('No door there.');
+  }
   await toggle(true);
 
   const curtains = async click => {
@@ -714,6 +722,8 @@ async function checkShelterInteractions(page, messages) {
   await page.keyboard.press('.');
   await step('ArrowDown', 'panel');
   assert.equal(messages.length, beforePeriod + 1);
+  assert.equal(selectedKey(), 'p');
+  await step('End', 'panel');
   assert.equal(selectedKey(), 'p');
   await step('Enter', 'panel', true);
   assert.equal(current().list?.id, 'look');
@@ -787,6 +797,54 @@ async function checkShelterInteractions(page, messages) {
   }
   await step('Home', 'panel');
   await step('s', 'panel');
+  /// Put salvaged nails first and string last. Editing, canceling and
+  /// removing a rule must leave the current turn and ordinary filter alone.
+  const originalOrder = current().list.rows.map(row => row.id);
+  const priorities = [['Shift+Equal', 'high', 'nail'], ['-', 'low', 'long string']];
+  for (const [key, priority, name] of priorities) {
+    await step(key, 'panel');
+    assert(current().list.edit.editor.endsWith(':nearby-' + priority));
+    assert.equal(current().list.edit.char_limit, 256);
+    await filter.fill(name);
+    await step('Enter', 'panel');
+    assert(current().list.nearby[priority + '_priority']);
+    const row = current().list.rows.at(priority === 'high' ? 0 : -1);
+    assert.equal(row.priority, priority);
+    assert.equal(row.cells[1], name);
+    await panel.locator('.nearby-category').filter({ hasText: priority.toUpperCase() + ' PRIORITY' }).waitFor();
+  }
+  await step('Home', 'panel');
+  await step('ArrowDown', 'panel');
+  await panel.locator('[data-priority=high] .list-cell-first.bn-fg-yellow').filter({ hasText: 'nail' }).waitFor();
+  await panel.locator('[data-priority=low] .list-cell-first.bn-fg-red').filter({ hasText: 'long string' }).waitFor();
+  await step('F', 'panel');
+  await filter.fill('no such curtain material');
+  await step('Enter', 'panel');
+  assert.equal(current().list.rows.length, 0);
+  await step(() => panel.locator('.legend-btn').filter({ hasText: '[+]' }).click(), 'panel');
+  assert.equal(await filter.inputValue(), 'nail');
+  const beforeClear = messages.length;
+  await filter.press('Control+u');
+  assert.equal(await filter.inputValue(), '');
+  await step('Escape', 'panel');
+  assert.equal(messages.length, beforeClear + 1);
+  assert.equal(current().list.filter, 'no such curtain material');
+  await step('R', 'panel');
+  assert(!current().list.filter);
+  assert(current().list.nearby.high_priority && current().list.nearby.low_priority);
+  assert.equal(current().list.rows[0].priority, 'high');
+  assert.equal(current().list.rows.at(-1).priority, 'low');
+  for (const [key, priority, name] of priorities) {
+    await step(key, 'panel');
+    assert.equal(await filter.inputValue(), name);
+    await panel.locator('.nearby-clear').click();
+    assert.equal(await filter.inputValue(), '');
+    await step('Enter', 'panel');
+    assert(!current().list.nearby[priority + '_priority']);
+    assert(!current().list.rows.some(row => row.priority === priority));
+  }
+  assert.deepEqual(current().list.rows.map(row => row.id), originalOrder);
+  await step('Home', 'panel');
   const material = selected();
   assert.notEqual(material.cells[0], 'Item');
   await panel.locator('.nearby-category').filter({ hasText: material.cells[0] }).first().waitFor();
@@ -839,6 +897,17 @@ async function checkShelterInteractions(page, messages) {
   await step('F2', 'panel');
   assert.equal(selected().id, string.id);
   assert.equal(selected().cells[1], 'long string');
+  for (const key of ['e', 'E', 'I', 'Enter']) {
+    await step(key, 'panel');
+    assert(current().list.title.includes('long string'));
+    await step('Escape', 'panel');
+    assert.equal(current().list.id, 'listitems');
+    // Firefox's WebSocket trace can expose UTF-8 bytes as Latin-1.
+    // Check the filter shown to the player in all three engines.
+    await panel.locator('.modal-meta').filter({ hasText: '/ 긴 끈' }).waitFor();
+    assert.deepEqual(current().list.rows.map(row => row.id), [string.id]);
+    assert.equal(selected().id, string.id);
+  }
   await step('Escape', 'move');
   assert.deepEqual(current().hud.clock, clock);
 
@@ -868,6 +937,93 @@ async function checkShelterInteractions(page, messages) {
   const nails = current().inventory.rows.find(row => /nail/i.test(row.name));
   assert.equal(nails.selection.units, 2);
   await step('Escape', 'move');
+  await checkNearbyPlaces(page, messages, step);
+}
+
+/// The curtain left two nails on the floor and two in the bag. Put the
+/// carried pair one tile south so V has two real locations for the same row.
+async function checkNearbyPlaces(page, messages, step) {
+  const current = () => messages.at(-1).snapshot;
+  const list = () => current().list;
+  const selected = () => list().rows.find(row => row.selected);
+  const filter = async key => {
+    await step(key, 'panel');
+    const field = page.locator('#list-modal input.edit-input');
+    await field.fill('nail');
+    await step(() => field.press('Enter'), 'panel');
+    assert.equal(list().filter, 'nail');
+    assert.equal(list().rows.length, 1);
+  };
+  await step('/', 'panel');
+  await step('Numpad2', 'panel');
+  await step('Tab', 'panel');
+  assert.deepEqual(list().transfer.locations, ['2', 'i']);
+  await filter('f');
+  await step('M', 'panel', true);
+  await step('Escape', 'move');
+
+  const start = current();
+  const { x, y } = start.scene.player.at;
+  await step('V', 'panel');
+  await filter('/');
+  const at = async (index, id) => {
+    assert.equal(list().title, 'Nearby items');
+    assert.equal(list().filter, 'nail');
+    assert.equal(selected().id, id);
+    assert.equal(selected().cells[1], 'nail');
+    assert.deepEqual(list().nearby.at, { x, y: y + index - 1 });
+    // Read the multiplication sign from the DOM even when Firefox's
+    // WebSocket trace has decoded the UTF-8 bytes as Latin-1.
+    const row = page.locator(`#list-modal .list-row.selected[data-row-id="${id}"]`);
+    await row.filter({ hasText: `[${index}/2] ×2/4` }).waitFor();
+    const offered = key => list().actions.find(action => action.key === key)?.pick;
+    assert.equal(offered(index === 1 ? '>' : '<').row, id);
+    assert.equal(offered(index === 1 ? '<' : '>'), undefined);
+    assert.equal(offered('T').row, id);
+    assert.equal(offered('x'), undefined);
+    assert.deepEqual(current().hud.clock, start.hud.clock);
+  };
+  const here = selected().id;
+  await at(1, here);
+  await step('f', 'panel');
+  const editor = page.locator('#list-modal input.edit-input');
+  assert.equal(await editor.inputValue(), 'nail');
+  await editor.fill('no match');
+  await step(() => editor.press('Escape'), 'panel');
+  await at(1, here);
+  const before = messages.length;
+  for (const key of ['ArrowLeft', 'x', 'm']) await page.keyboard.press(key);
+  await step('ArrowRight', 'panel');
+  assert.equal(messages.length, before + 1, 'unavailable item commands escaped the list');
+  const south = selected().id;
+  assert.notEqual(south, here);
+  await at(2, south);
+  await step('Shift+Equal', 'panel');
+  assert(list().edit.editor.endsWith(':nearby-high'));
+  await editor.fill('nail');
+  await step(() => editor.press('Escape'), 'panel');
+  assert(!list().nearby.high_priority);
+  await at(2, south);
+  await step('e', 'panel');
+  assert.match(list().title, /nail/i);
+  await step('Escape', 'panel');
+  await at(2, south);
+  for (const [left, right] of [['h', 'l'], ['Numpad4', 'Numpad6']]) {
+    await step(left, 'panel');
+    await at(1, here);
+    await step(right, 'panel');
+    await at(2, south);
+  }
+  await step('ArrowLeft', 'panel');
+  await at(1, here);
+  await step('R', 'panel');
+  assert.equal(list().filter, undefined);
+  assert(list().rows.length > 1);
+  await filter('F');
+  await at(1, here);
+  await step('Escape', 'move');
+  assert.equal(current().action, start.action);
+  assert.deepEqual(current().hud.clock, start.hud.clock);
 }
 
 // The same random draw opens an editable survivor with R, keeps the default
@@ -932,6 +1088,9 @@ async function playNow(browser, dir) {
         const restored = load(save);
         assert.equal(restored.pickup, 'manual');
         assert.equal(restored.actions.match(/pickup-rules/g)?.length, 11);
+        assert.doesNotMatch(restored.actions, /nearby-(high|low)/);
+        assert.equal(restored.state.scenario_controls?.nearby_high, undefined);
+        assert.equal(restored.state.scenario_controls?.nearby_low, undefined);
       }
     });
   }
@@ -1292,6 +1451,7 @@ async function crossMapBoundary(browser, dir) {
       assert.deepEqual(errors, []);
     }, { hasTouch: true });
   }
+  await checkBnWalking(browser, dir, visit);
 }
 
 // Keep BN's core and the test mod together so the browser and the game

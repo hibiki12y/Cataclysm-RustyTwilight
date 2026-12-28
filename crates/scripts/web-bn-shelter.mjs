@@ -2,6 +2,43 @@
 // unemployed evacuee. Use the same Korean room on the web and in the lobby.
 import assert from 'node:assert/strict';
 
+/// Before a direction prompt, the full sidebar and toolbar must leave all
+/// eight neighboring tiles tappable even one zoom step above the default.
+async function checkMobileToolbar(page) {
+  const original = page.viewportSize();
+  const canvas = page.locator('#map-canvas');
+  const toggle = page.locator('#utility-toggle');
+  const strip = page.locator('#utility-strip');
+  const open = await strip.isVisible();
+  if (open) await toggle.click();
+  for (const [width, height] of [[320, 568], [568, 300]]) {
+    await page.setViewportSize({ width, height });
+    const before = await canvas.boundingBox();
+    await toggle.click();
+    await page.locator('#zoom-in').click();
+    assert.deepEqual(await canvas.boundingBox(), before);
+    assert(await canvas.evaluate(async map => {
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const tile = parseInt(document.querySelector('#zoom-value').textContent, 10);
+      const bar = document.querySelector('#utility-strip').getBoundingClientRect();
+      const hud = document.querySelector('#bn-sidebar').getBoundingClientRect();
+      if (tile !== 64 || bar.top < hud.bottom || bar.bottom > innerHeight) return false;
+      const rect = map.getBoundingClientRect();
+      for (const dx of [-tile, 0, tile]) {
+        for (const dy of [-tile, 0, tile]) {
+          if (document.elementFromPoint(rect.left + rect.width / 2 + dx, rect.top + rect.height / 2 + dy) !== map) return false;
+        }
+      }
+      return true;
+    }), 'mobile toolbar covers a neighbor or the sidebar at ' + width + 'x' + height);
+    await page.locator('#zoom-out').click();
+    await toggle.click();
+    assert.deepEqual(await canvas.boundingBox(), before);
+  }
+  await page.setViewportSize(original);
+  if (open) await toggle.click();
+}
+
 export async function checkShelterExamine(page, frames, waitFor) {
   const viewport = page.viewportSize();
   const current = () => frames.at(-1).snapshot;
@@ -23,6 +60,7 @@ export async function checkShelterExamine(page, frames, waitFor) {
   };
   const zoom = page.locator('#zoom-value');
   assert.equal(await zoom.textContent(), '32px');
+  await checkMobileToolbar(page);
   // The second down before release is a real repeat, one more zoom step.
   for (const value of ['64px', '128px']) {
     await page.keyboard.down('z');

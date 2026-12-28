@@ -1,7 +1,7 @@
 // Exercise the browser's actual key listeners, menu stack, camera and server
 // dispatch on the English evacuee start in check-web-creation.mjs.
 import assert from 'node:assert/strict';
-import { PREFS_STORAGE_KEY } from '../crt/web/protocol.js';
+import { DEFAULT_EDGE_SCROLL, PREFS_STORAGE_KEY } from '../crt/web/protocol.js';
 import { waitFor } from './web-browser.mjs';
 import { checkBnTransfer } from './web-bn-transfer.mjs';
 
@@ -114,6 +114,8 @@ export async function checkBnTarget(page, messages) {
   await page.mouse.move(0, 0);
   assert.equal(await zoom(), '32px');
   assert.equal(await centerPixels(page), original, 'TARGET left a camera offset on the map');
+  await checkNearbyAim(page, messages, input, first, clickCenter);
+  assert.equal(await centerPixels(page), original, 'V or LOOK left a camera offset on the map');
   for (const { snapshot } of messages) {
     assert.equal(snapshot.action, start.action);
     assert.equal(snapshot.hud.wielded.ammo, '15/15');
@@ -126,6 +128,143 @@ export async function checkBnTarget(page, messages) {
   assert.equal(current().mode, 'move');
   assert(current().action > start.action);
   assert.equal(current().hud.wielded.ammo, '14/15');
+  await checkNearbyRules(page, messages, input);
+}
+
+/// Open the safe mode manager through the pause menu. Once a custom rule
+/// exists, the V creature shortcut and its button must edit the same rule.
+async function checkNearbyRules(page, messages, input) {
+  const current = () => messages.at(-1).snapshot;
+  const start = current();
+  const list = () => current().list;
+  const selected = () => list().rows.find(row => row.selected);
+  const offered = key => list().actions.find(action => action.key === key)?.pick;
+  const creatures = async () => {
+    await input('V');
+    if (list().title === 'Nearby items') await input('Tab');
+    assert.equal(list().title, 'Nearby creatures');
+    assert(list().rows.length > 1);
+  };
+  const manager = async () => {
+    await page.keyboard.press('Escape');
+    await page.locator('#menu-modal').getByText('Safe mode manager', { exact: true }).waitFor();
+    await input('2');
+    assert.equal(list().id, 'safe_mode');
+  };
+  await creatures();
+  assert(!offered('a') && !offered('r'));
+  await input('Escape');
+  await manager();
+  assert.deepEqual(list().rows, []);
+  await input('a');
+  const modal = page.locator('#list-modal');
+  const editor = modal.locator('input.edit-input');
+  await editor.fill('*probe*');
+  await editor.press('Enter');
+  await waitFor(() => !list()?.edit && list()?.rows.length === 1, 'first safe mode rule');
+  await input('Escape');
+  await creatures();
+  await input('ArrowDown');
+  const row = selected().id;
+  assert.equal(offered('a')?.row, row);
+  await input('a');
+  assert.equal(selected().id, row);
+  assert.equal(offered('r')?.row, row);
+  assert.equal(offered('a'), undefined);
+  const before = messages.length;
+  await page.keyboard.press('R');
+  await input('r');
+  assert.equal(messages.length, before + 1, 'uppercase R removed a creature rule');
+  assert.equal(selected().id, row);
+  assert.equal(offered('a')?.row, row);
+  await input('add rule', () => modal.getByRole('button', { name: /Add to safe mode blacklist/ }).click());
+  assert.equal(offered('r')?.row, row);
+  await input('Escape');
+  await manager();
+  assert.equal(list().rows.length, 2);
+  assert.match(list().rows[0].detail, /\*probe\*/);
+  assert.match(list().rows[1].detail, /^Block Any any /);
+  await input('Escape');
+  assert.equal(current().action, start.action + 4);
+  assert.deepEqual(current().hud.clock, start.hud.clock);
+  assert.equal(current().hud.wielded.ammo, start.hud.wielded.ammo);
+}
+
+/// Pick a creature other than the gun's default target. The preview, LOOK
+/// and TARGET must agree on that square, without ever shooting on selection.
+async function checkNearbyAim(page, messages, input, first, clickCenter) {
+  const current = () => messages.at(-1).snapshot;
+  const list = () => current().list;
+  const selected = () => list().rows.find(row => row.selected);
+  const offered = key => list().actions.find(action => action.key === key)?.pick;
+  const creatures = async () => {
+    await input('V');
+    assert.equal(list().id, 'listitems');
+    if (list().title === 'Nearby items') await input('Tab');
+    assert.equal(list().title, 'Nearby creatures');
+    assert(list().rows.length > 1);
+    assert.equal(offered('m'), undefined);
+    assert.equal(offered('T'), undefined);
+  };
+  // A two-tile map offset must survive a temporary LOOK inside V,
+  // even when LOOK recenters and changes the scale before aiming.
+  const player = current().scene.player.at;
+  const offset = { ...player, x: player.x + 2 };
+  await page.keyboard.press('L');
+  await page.keyboard.press('L');
+  await creatures();
+  // Search on the category so the chosen creature and the filter both
+  // have to survive x, movement of the LOOK cursor and Escape.
+  await input('/');
+  const filter = page.locator('#list-modal input.edit-input');
+  await filter.fill('Creature');
+  await input('filter', () => filter.press('Enter'));
+  assert.equal(list().filter, 'Creature');
+  for (let i = 1; i < list().rows.length; i++) {
+    const at = list().nearby.at;
+    if (offered('f') && (at.x !== first.x || at.y !== first.y)) break;
+    await input('ArrowDown');
+  }
+  const target = list().nearby.at;
+  const row = selected().id;
+  assert.notDeepEqual(target, first, 'a second in-range creature is needed');
+  assert.equal(offered('x')?.row, row);
+  assert.equal(offered('f')?.row, row);
+  assert.deepEqual(await input('x'), target);
+  assert.equal(list().id, 'look');
+  await input('0');
+  assert.deepEqual(current().scene.focus, current().scene.player.at);
+  await page.keyboard.press('z');
+  assert.equal(await page.locator('#zoom-value').textContent(), '64px');
+  await input('Escape');
+  assert.equal(list().title, 'Nearby creatures');
+  assert.equal(list().filter, 'Creature');
+  assert.equal(selected().id, row);
+  assert.deepEqual(list().nearby.at, target);
+  await page.locator(`#list-modal .list-row.selected[data-row-id="${row}"]`).waitFor();
+  assert.deepEqual(await input('f'), target);
+  assert.equal(current().mode, 'aim');
+  assert(current().aim.target_hp > 0);
+  assert.deepEqual(await clickCenter(), offset, 'TARGET inherited the temporary LOOK camera');
+  await input('Escape');
+  assert.equal(current().mode, 'move');
+  await page.mouse.move(0, 0);
+  await page.keyboard.press('Z');
+  await page.keyboard.press(':');
+
+  // Opening V from LOOK must not start another LOOK or a firing action.
+  await input('x');
+  const cursor = await input('ArrowLeft');
+  await creatures();
+  assert.equal(offered('x'), undefined);
+  assert.equal(offered('f'), undefined);
+  const before = messages.length;
+  for (const key of ['x', 'f', 'm']) await page.keyboard.press(key);
+  assert.deepEqual(await input('Escape'), cursor);
+  assert.equal(messages.length, before + 1, 'a nested creature shortcut escaped V');
+  assert.equal(list().id, 'look');
+  await input('Escape');
+  assert.equal(current().mode, 'move');
 }
 
 // BN cycles the MSX tile widths with z/Z. Wheel gestures must stop at
@@ -283,6 +422,21 @@ async function checkTouchZoom(page) {
     await touch('touchEnd');
     assert.equal(await centerPixels(page), dragged, 'a cancelled pinch leaves the next drag usable');
     await page.keyboard.press(':');
+    // Opening the menu cancels all fingers, including a pinch held still
+    // until the map has focus again. No remaining finger may pan or tap.
+    for (const moveInMenu of [true, false]) {
+      await pinch('touchStart', 32);
+      await page.keyboard.press('Escape');
+      await page.locator('#menu-modal').waitFor();
+      if (moveInMenu) await pinch('touchMove', 60);
+      assert.equal(await page.locator('#zoom-value').textContent(), '32px');
+      await page.keyboard.press('Escape');
+      await page.locator('#menu-modal').waitFor({ state: 'hidden' });
+      await pinch('touchMove', 85);
+      await touch('touchEnd');
+      assert.equal(await centerPixels(page), centered.get(32), 'opening the menu drops captured touches');
+      assert.equal(await page.locator('#zoom-value').textContent(), '32px');
+    }
   } finally {
     await session.send('Emulation.setTouchEmulationEnabled', { enabled: false });
     await session.detach();
@@ -337,6 +491,106 @@ async function checkLookZoom(page, messages) {
   await page.keyboard.press('.');
   await page.locator('#list-modal').filter({ hasText: '1 square E' }).waitFor();
   assert.equal(messages.length, before + 1, 'only the tile information request should reach the game');
+}
+
+/// Follow real mouse motion through the canvas and the server-owned chart.
+/// Returning to the center and opening help must each end a stationary
+/// scroll. Record the wire commands to catch saves and unintended steps.
+async function checkEdgeScroll(page, messages) {
+  const start = messages.at(-1).snapshot;
+  const chart = start.mode === 'overmap';
+  const surface = page.locator(chart ? '#screen-modal .om-interactive' : '#map-canvas');
+  const box = await surface.boundingBox();
+  const cx = Math.floor(box.x + box.width / 2);
+  const cy = Math.floor(box.y + box.height / 2);
+  const right = Math.floor(box.x + box.width) - 2;
+  const coords = page.locator('#inspect-coords');
+  const help = page.locator('#help-modal');
+  const { x, y } = start.scene.player.at;
+  await page.bringToFront();
+  await page.waitForFunction(() => document.hasFocus() && !document.hidden);
+  await page.mouse.move(cx, cy);
+  if (!chart) await coords.filter({ hasText: new RegExp(`^${x},${y}$`) }).waitFor();
+  const trace = await page.evaluateHandle(() => {
+    const send = WebSocket.prototype.send;
+    const commands = [];
+    WebSocket.prototype.send = function (data) {
+      const frame = JSON.parse(data);
+      if (frame.type === 'command') commands.push(frame.command);
+      return send.call(this, data);
+    };
+    return { commands, restore() { WebSocket.prototype.send = send; } };
+  });
+  const before = messages.length;
+  try {
+    let center = start.map_notes?.center;
+    let inspected;
+    for (const menu of [false, true]) {
+      const initial = chart ? null : await centerPixels(page);
+      const first = messages.length;
+      await page.mouse.move(right, cy);
+      if (chart) {
+        await waitFor(() => messages.length >= first + 2, 'stationary mouse panning the overmap');
+      } else {
+        // Wait for a paint, independent of display speed and engine timing.
+        const deadline = Date.now() + 30000;
+        while (await centerPixels(page) === initial) assert(Date.now() < deadline, 'LOOK camera did not scroll');
+        assert.equal(await coords.innerText(), menu ? inspected : `${x},${y}`, 'the edge moved the LOOK reticle');
+      }
+      if (menu) {
+        await page.keyboard.press('F1');
+        await help.waitFor();
+      } else {
+        await page.mouse.move(cx, cy);
+        if (!chart) {
+          await page.waitForFunction(({ x, y }) => {
+            const [px, py] = document.querySelector('#inspect-coords').textContent.split(',').map(Number);
+            return px > x && py === y;
+          }, { x, y });
+          inspected = await coords.innerText();
+        }
+      }
+
+      // One chart reply can still be in flight. Drain it by command count
+      // before observing three idle intervals, including after closing help.
+      const count = await trace.evaluate(log => log.commands.length);
+      await waitFor(() => messages.length >= before + count, 'last overmap pan reply');
+      if (chart) await page.locator('.om-travel:enabled').waitFor({ state: 'attached' });
+      const still = chart ? null : await centerPixels(page);
+      if (menu) {
+        await page.keyboard.press('Escape');
+        await help.waitFor({ state: 'hidden' });
+      }
+      await page.evaluate(rate => new Promise(done => setTimeout(done, rate * 3)), DEFAULT_EDGE_SCROLL);
+      const sent = await trace.evaluate(log => log.commands);
+      assert.equal(sent.length, count, 'the stopped edge kept sending commands');
+      assert.equal(messages.length, before + count);
+      if (!chart) {
+        assert.deepEqual(sent, [], 'LOOK scrolling must be local');
+        assert.equal(await centerPixels(page), still, 'the stopped LOOK camera kept moving');
+      } else {
+        for (let i = first; i < messages.length; i++) {
+          const { snapshot, reply } = messages[i];
+          const next = [center[0] + (i === first ? 4 : 2), center[1], center[2]];
+          assert.deepEqual(sent[i - before], {
+            cmd: 'map_note', at: next, action: { op: 'inspect', center, size: [63, 29] },
+          });
+          assert.equal(reply, 'done');
+          assert.deepEqual(snapshot.map_notes.center, next);
+          assert.deepEqual(snapshot.scene.player.at, start.scene.player.at);
+          assert.deepEqual(snapshot.hud.clock, start.hud.clock);
+          assert.deepEqual(snapshot.hud.place, start.hud.place);
+          assert.equal(snapshot.action, start.action);
+          assert.deepEqual(snapshot.status.slots, start.status.slots);
+          center = next;
+        }
+      }
+    }
+    return inspected;
+  } finally {
+    await trace.evaluate(log => log.restore());
+    await trace.dispose();
+  }
 }
 
 // Hovering moves the reticle, while the avatar and the center stay put.
@@ -400,6 +654,13 @@ async function checkLookPointer(page, messages) {
     assert.equal(messages.length, before, 'moving the mouse must only request inspection');
     return expected - x;
   };
+  const inspected = await checkEdgeScroll(page, messages);
+  const afterScroll = Number(inspected.split(',')[0]) - x;
+  await step('e', snap => !snap.map && snap.list?.id === 'look');
+  await step('Escape', focus(afterScroll));
+  await step('0', focus());
+  assert.deepEqual(current().hud.clock, first.hud.clock);
+  assert.deepEqual(current().status.slots, first.status.slots);
   // A pointing device moves the reticle independently of the camera.
   // Changing scroll speed must not snap the center under that reticle.
   await point(3);
@@ -571,6 +832,11 @@ export async function checkBnInput(page, messages) {
   await help.waitFor();
   assert.equal(await filter.count(), 0);
   assert.match(await help.innerText(), /Choose a book to read/);
+  // The last direction must stay with the other three even in a font
+  // that uses double-width glyphs for arrows.
+  const arrows = help.getByText('← ↑ ↓ →', { exact: true }).first();
+  assert(await arrows.evaluate(node =>
+    node.getBoundingClientRect().height <= Math.ceil(parseFloat(getComputedStyle(node).lineHeight))));
   await press('Escape');
   await help.waitFor(hidden);
   await press('P');
@@ -803,6 +1069,9 @@ async function checkOvermapKeys(page, messages) {
   await step('m');
   await page.locator('#screen-modal .om-note-tools').waitFor();
   const [x, y, z] = notes().center;
+  await checkEdgeScroll(page, messages);
+  await step('0');
+  assert.deepEqual(notes().center, [x, y, z]);
   await step('ArrowRight');
   const lines = page.locator('.scenario-chart .screen-pre .screen-line');
   const checkChart = async (width = 63, height = 29) => {
