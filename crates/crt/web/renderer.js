@@ -2450,7 +2450,10 @@ export class MapRenderer {
     if (route && Array.isArray(route.steps)) {
       const guided = typeof scene.guided === 'number' ? scene.guided : 0;
       marks = marks.slice(guided);
-      for (const step of route.steps) {
+      // Leave out what the survivor on the screen has walked already.
+      const walked = scene === received ? -1
+        : route.steps.findLastIndex(step => step.x === ahead.x && step.y === ahead.y);
+      for (const step of route.steps.slice(walked + 1)) {
         const sr = view.square(step);
         if (sr.x < rect.w && sr.x + sr.w > 0 && sr.y < rect.h && sr.y + sr.h > 0) {
           if (sr.h < 16) {

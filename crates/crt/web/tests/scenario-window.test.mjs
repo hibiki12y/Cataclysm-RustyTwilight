@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { alikeSquares, commandStep, inspectTarget, lookCursorFocus, mapClickCommand, mapSquare, packTileKey, pointedLookCommand, restoreRepeats, SceneReconstructor, translateDomKey, Unanswered, walksFreely } from '../protocol.js';
+import { alikeSquares, commandStep, inspectTarget, lookCursorFocus, mapClickCommand, mapSquare, packTileKey, pointedLookCommand, onFoot, restoreRepeats, SceneReconstructor, strideStep, translateDomKey, Unanswered, walksFreely } from '../protocol.js';
 import { renderSidebar } from '../panels.js';
 import { buildRenderLayers, MapRenderer, Viewport } from '../renderer.js';
 
@@ -341,4 +341,26 @@ test('squares named together equal squares named one by one', () => {
   assert.equal(alikeSquares([0, -1e12], 5, 3).length, 15);
   assert.deepEqual(alikeSquares([14, 1, -3], 5, 3), [{ x: 4, y: 2 }]);
   for (const bad of [null, 'x', [1.5], [NaN]]) assert.deepEqual(alikeSquares(bad, 5, 3), []);
+});
+
+/// An auto-walk sends strides before the first reply. Each needs its own step
+/// from the route, a door opens before it is entered, and any other command
+/// on its way must hold back the next stride.
+test('strides ahead follow the route of the last reply', () => {
+  const at = (x, y) => ({ x, y });
+  const walk = { map: true, mode: 'move', hud: { pace: { by: 'walking' } }, scene: { player: { at: at(5, 5) } },
+    status: { route: { moving: true, steps: [at(6, 5), at(7, 6), at(7, 6), at(9, 6)] } } };
+  assert.deepEqual([0, 1, 2, 3, 4, Infinity].map(n => strideStep(walk, n)), [[1, 0], [1, 1], null, null, null, null]);
+  assert.equal(strideStep({ ...walk, status: {} }, 0), null);
+  assert.equal(onFoot(walk), true);
+  assert.equal(walksFreely(walk), false);
+  const queue = new Unanswered(() => 0);
+  assert.equal(queue.strides, 0);
+  queue.sent([1, 0], true);
+  queue.sent([1, 1], true);
+  assert.deepEqual([queue.strides, queue.steps()], [2, [[1, 0], [1, 1]]]);
+  queue.sent(null);
+  assert.equal(queue.strides, null);
+  for (let i = 0; i < 3; i += 1) queue.answered(null);
+  assert.equal(queue.strides, 0);
 });

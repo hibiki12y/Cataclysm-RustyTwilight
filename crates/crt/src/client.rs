@@ -142,6 +142,9 @@ pub(crate) enum Command {
     Walk {},
     /// Take one step of a started route. The front end owns the timer.
     Stride {},
+    /// The same, sent before the reply to the stride in front of it. If that
+    /// one ended the route or opened a question, this one does nothing.
+    StrideAhead {},
     /// Forget the route.
     Stop {},
     /// Esc: leave a prompt or a screen. On the map it asks for the main menu.
@@ -377,6 +380,16 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
     let cmd = match cmd {
         // Only the web window can resolve a scoped map coordinate.
         Command::MapClick { .. } => return Reply::Ignored,
+        Command::StrideAhead {}
+            if game.mode == Mode::Move
+                && game.question.is_none()
+                && game.lessons.is_empty()
+                && desk.slots.selected.is_none()
+                && desk.walk.as_ref().is_some_and(|walk| walk.due.is_some()) =>
+        {
+            Command::Stride {}
+        }
+        Command::StrideAhead {} => return Reply::Ignored,
         // A delayed list shortcut cannot answer a modal or interrupt a route
         // that already took the player out of the list.
         Command::Choose { ref panel, .. }
@@ -685,6 +698,7 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
         | Command::Click { .. }
         | Command::MapClick { .. }
         | Command::LookAt { .. }
+        | Command::StrideAhead {}
         | Command::WindowAdjacent { .. } => {
             unreachable!("resolved by apply")
         }
@@ -1767,6 +1781,7 @@ pub(crate) mod tests {
             },
             Command::Walk {},
             Command::Stride {},
+            Command::StrideAhead {},
             Command::Stop {},
             Command::Back {},
             Command::Restart {},
@@ -1840,6 +1855,7 @@ pub(crate) mod tests {
             Command::SubmitEdit { .. } => 22,
             Command::MapClick { .. } => 23,
             Command::StartLook { .. } => 24,
+            Command::StrideAhead {} => 25,
         };
         let internal = Command::WindowClick {
             at: Point { x: 1, y: 2 },
@@ -1876,7 +1892,7 @@ pub(crate) mod tests {
         }
         assert_eq!(
             seen.into_iter().collect::<Vec<_>>(),
-            (0..25).collect::<Vec<_>>()
+            (0..26).collect::<Vec<_>>()
         );
         assert_eq!(
             serde_json::to_string(&Command::Save {}).unwrap(),

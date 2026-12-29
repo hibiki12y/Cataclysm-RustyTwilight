@@ -3068,16 +3068,38 @@ export function commandStep(command) {
   return typeof key === 'string' && key in STEPS ? STEPS[key] : null;
 }
 
+/**
+ * The step of the stride that follows `ahead` others on a started route.
+ * @param {any} snapshot
+ * @param {number} ahead
+ * @returns {[number, number] | null}
+ */
+export function strideStep(snapshot, ahead) {
+  const steps = snapshot?.status?.route?.steps;
+  const from = ahead ? steps?.[ahead - 1] : snapshot?.scene?.player?.at;
+  const to = steps?.[ahead];
+  if (!from || !to) return null;
+  const step = [to.x - from.x, to.y - from.y];
+  return step.some(Boolean) && step.every(n => Math.abs(n) <= 1) ? step : null;
+}
+
 /** Whether a direction key is a plain step on foot in this view. */
 export function walksFreely(snapshot) {
+  return onFoot(snapshot) && snapshot.status?.route?.moving !== true;
+}
+
+/** Whether steps, of the keys or of a route, are plain steps in this view. */
+export function onFoot(snapshot) {
   return Boolean(snapshot?.map && snapshot.mode === 'move' && !snapshot.list && !snapshot.editing &&
     !snapshot.question && !snapshot.lesson && !snapshot.grabbed && !snapshot.hud?.finished &&
-    snapshot.status?.slots?.selected == null && snapshot.status?.route?.moving !== true &&
-    !snapshot.scene?.window?.look_dz && ['walking', 'running'].includes(snapshot.hud?.pace?.by));
+    snapshot.status?.slots?.selected == null && !snapshot.scene?.window?.look_dz &&
+    ['walking', 'running'].includes(snapshot.hud?.pace?.by));
 }
 
 /** Key repeats wait once this many commands have no reply yet. */
 export const MAX_UNANSWERED_REPEATS = 10;
+/** An auto-walk waits once this many of its strides have no reply yet. */
+export const MAX_UNANSWERED_STRIDES = 6;
 /** A reply that takes longer than this no longer moves the picture ahead. */
 const REPLY_PATIENCE_MS = 5000;
 
@@ -3093,15 +3115,23 @@ export class Unanswered {
   }
 
   reset() {
-    /** @type {Array<{ step: [number, number] | null, at: number }>} */
+    /** @type {Array<{ step: [number, number] | null, stride: boolean, at: number }>} */
     this.commands = [];
     // Set by a wrong guess, e.g. in safe mode, until a step succeeds.
     this.unsure = false;
   }
 
-  /** @param {[number, number] | null} step */
-  sent(step) {
-    this.commands.push({ step, at: this.now() });
+  /**
+   * @param {[number, number] | null} step
+   * @param {boolean} [stride] a step of a route
+   */
+  sent(step, stride = false) {
+    this.commands.push({ step, stride, at: this.now() });
+  }
+
+  /** Strides on their way, or null if any other command is, too. */
+  get strides() {
+    return this.commands.every(({ stride }) => stride) ? this.commands.length : null;
   }
 
   /** @returns {number} */

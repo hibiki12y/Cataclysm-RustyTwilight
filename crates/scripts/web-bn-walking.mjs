@@ -34,25 +34,27 @@ function controls(page, messages) {
   };
 }
 
-// Hold the third real timer request until the server has processed Esc.
-// No artificial stride, clock advance or timing-dependent sleep is needed.
+// Hold the third real timer request until the server has processed Esc, and
+// those that the page sends ahead of its reply. No artificial stride, clock
+// advance or timing-dependent sleep is needed.
 async function delayStride(page) {
   return page.evaluateHandle(() => {
     const send = WebSocket.prototype.send;
     let count = 0;
-    let held;
+    const held = [];
     WebSocket.prototype.send = function (data) {
-      if (JSON.parse(data).command?.cmd === 'stride' && ++count >= 3) {
-        held ??= () => send.call(this, data);
+      const cmd = JSON.parse(data).command?.cmd;
+      if (['stride', 'stride_ahead'].includes(cmd) && ++count >= 3) {
+        held.push({ cmd, go: () => send.call(this, data) });
         return;
       }
       return send.call(this, data);
     };
     return {
-      waiting: () => Boolean(held),
+      waiting: () => held.length >= 2,
       release() {
-        held();
-        return count;
+        for (const { go } of held) go();
+        return held.map(({ cmd }) => cmd);
       },
       restore() { WebSocket.prototype.send = send; },
     };
@@ -118,13 +120,19 @@ export async function checkBnWalking(browser, dir, visit) {
       assert(!stopped.status.route);
       await page.locator('#route-bar').waitFor({ state: 'hidden' });
       const before = messages.length;
-      assert.equal(await gate.evaluate(gate => gate.release()), 3);
-      await waitFor(() => messages.length > before, 'late stride after Esc');
+      const [third, ...others] = await gate.evaluate(gate => gate.release());
+      assert.equal(third, 'stride');
+      assert(others.length && others.every(cmd => cmd === 'stride_ahead'), others.join());
+      await waitFor(() => messages.length > before + others.length, 'late strides after Esc');
       const late = messages[before];
       assert.equal(late.type, 'refused');
       assert.equal(late.code, 'not_now');
       unchanged(late.snapshot, stopped);
       assert(!late.snapshot.status.route);
+      for (const { type, reply, snapshot } of messages.slice(before + 1)) {
+        assert.deepEqual([type, reply], ['snapshot', 'ignored']);
+        unchanged(snapshot, stopped);
+      }
     } finally {
       await gate.evaluate(gate => gate.restore());
       await gate.dispose();

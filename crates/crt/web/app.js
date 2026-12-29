@@ -83,6 +83,9 @@ import {
   selectPlayableSoundCues,
   SoundCursor,
   STRIDE_INTERVAL_MS,
+  strideStep,
+  onFoot,
+  MAX_UNANSWERED_STRIDES,
   menuWheelCommand,
   targetWheelCommand,
   translateDomKey,
@@ -247,6 +250,8 @@ let atlasLoadSeq = 0;
 let atlasAbortController = null;
 /** @type {number | null} */
 let strideTimer = null;
+/** When the last stride was sent, or the route was started. */
+let strideAt = -Infinity;
 /** @type {number | null} */
 let rafId = null;
 let renderDirty = true;
@@ -305,8 +310,12 @@ function sendMessage(message) {
   // Language changes also receive a snapshot. Inspections have their own reply.
   if (message.type === 'command' || message.type === 'language') {
     if (snapshot?.mode === 'overmap') chartRepliesDue++;
-    const step = walksFreely(snapshot) ? commandStep(message.command) : null;
-    unanswered.sent(step);
+    const { cmd } = message.command ?? {};
+    const stride = cmd === 'stride' || cmd === 'stride_ahead';
+    if (stride || cmd === 'walk') strideAt = performance.now();
+    const step = !onFoot(snapshot) ? null : stride ? strideStep(snapshot, unanswered.strides ?? Infinity)
+      : walksFreely(snapshot) ? commandStep(message.command) : null;
+    unanswered.sent(step, stride);
     // Take the step on the screen now. The reply corrects it if need be.
     if (step) scheduleRender();
     renderer.queueLookInput(message.command);
@@ -454,17 +463,24 @@ function canStride() {
     snapshot?.status?.slots?.selected == null && snapshot?.status?.route?.moving === true;
 }
 
-/** Schedules or cancels the auto-walk Stride timer. */
+/**
+ * Schedules or cancels the auto-walk Stride timer. Over a distant connection
+ * the next strides go out before the first reply. The server checks each one
+ * against the danger it finds then, and drops the rest once the route ends.
+ */
 function syncStrideTimer() {
-  const shouldWalk = canStride();
+  const ahead = unanswered.strides;
+  const shouldWalk = canStride() && ahead !== null &&
+    ahead < Math.min(snapshot.status.route.steps?.length || 1, MAX_UNANSWERED_STRIDES);
 
   if (shouldWalk && strideTimer === null) {
     strideTimer = window.setTimeout(() => {
       strideTimer = null;
-      if (canStride()) {
-        sendCommand({ cmd: 'stride' });
+      if (canStride() && unanswered.strides !== null) {
+        sendCommand({ cmd: unanswered.strides ? 'stride_ahead' : 'stride' });
+        syncStrideTimer();
       }
-    }, STRIDE_INTERVAL_MS);
+    }, Math.max(0, strideAt + STRIDE_INTERVAL_MS - performance.now()));
   } else if (!shouldWalk && strideTimer !== null) {
     window.clearTimeout(strideTimer);
     strideTimer = null;
@@ -622,7 +638,7 @@ function scheduleRender(map = true) {
       zoomSteps: prefs.zoom_steps,
       fixedCamera: prefs.fixed_camera,
       lookPointer: lookCursorFocus(snapshot, role, renderer.visiblePointer(snapshot?.scene)),
-      steps: walksFreely(snapshot) ? unanswered.steps() : [],
+      steps: onFoot(snapshot) ? unanswered.steps() : [],
       nowMs,
     });
     if (animating) {
@@ -1268,7 +1284,7 @@ function applySnapshot(nextSnapshot, refusedCode = null, ignored = false) {
     inspectState = null;
     lastInspectKey = '';
   }
-  const step = walksFreely(snapshot) ? unanswered.next() : null;
+  const step = onFoot(snapshot) ? unanswered.next() : null;
   // The scene keeps one cell map. Ask before the new frame changes it.
   const guess = step ? renderer.walkAhead(snapshot.scene, [step]) : null;
   const guessed = guess && guess !== snapshot.scene.player.at ? mapSquare(snapshot.scene, guess) : null;
