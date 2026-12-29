@@ -2167,7 +2167,7 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
     heading.appendChild(cancelBannerButton(lang, canMutate, handlers.onBack));
     box.appendChild(heading);
     listModal.appendChild(box);
-    if (promptRow?.shortcut === 'O') {
+    if (speech && promptRow?.shortcut === 'O') {
       box.appendChild(el('div', 'passage-box', tr(lang,
         '독백은 소리를 내지 않습니다. 문장 앞에 좋음, 나쁨, 혼합, 경고, 정보, 중립 중 하나와 쌍점을 붙이면 말투를 지정합니다.',
         'A monologue makes no sound. To set the tone, start with good, bad, mixed, warning, info or neutral followed by a colon.')));
@@ -2955,7 +2955,7 @@ function renderExamineChoices(box, list, canMutate, handlers) {
   // `uilist::text` is one block, whatever the number of its lines.
   if (list.passage?.paragraphs.length) {
     const passage = el('div', 'passage-box');
-    for (const text of list.passage.paragraphs) passage.appendChild(el('div', '', text || '\u00a0'));
+    for (const text of list.passage.marked ?? list.passage.paragraphs) passage.appendChild(markedText(text || '\u00a0'));
     box.appendChild(passage);
   }
   const rows = el('div', 'list-scroll-wrap');

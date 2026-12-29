@@ -66,10 +66,14 @@ fn the_autodoc_needs_a_patient_on_its_couch() {
     assert_eq!(keys, "iuswrb");
     // Every line stands alone, because the screens drop line breaks, and the
     // blank lines of BN stay.
-    let lines = list.passage.unwrap().paragraphs;
-    assert_eq!(lines[0], "WARNING: Operator missing");
+    let passage = list.passage.unwrap();
+    // The browser gets the colours of BN, the other screens the plain text.
+    assert!(passage.marked[0].contains("<color_red> WARNING"));
+    assert_eq!(passage.marked.len(), passage.paragraphs.len());
+    let lines = passage.paragraphs;
+    assert_eq!(lines[0], " /!\\ WARNING: Operator missing /!\\");
     assert_eq!(lines.iter().filter(|line| line.is_empty()).count(), 2);
-    assert!(lines.contains(&"Arm splints: 0".to_owned()));
+    assert!(lines.contains(&" Arm splints: 0".to_owned()));
     assert_loaded(&game);
 
     game.key('w').unwrap();
