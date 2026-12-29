@@ -78,7 +78,7 @@ impl Language {
                 "Too dark to craft this.",
             ),
             "morale is too low to craft" => self.text(
-                "사기가 너무 낮아 제작할 수 없습니다.",
+                "의욕이 너무 낮아 제작할 수 없습니다.",
                 "Your morale is too low to craft this.",
             ),
             "the work is too large for this place" => self.text(
@@ -141,7 +141,7 @@ impl Language {
                 format!("{} {lost}", self.text("모두 망가짐", "Work ruined"))
             }
             Some(CraftStop::Dark) => self.text("어두워서 중단", "Too dark").into(),
-            Some(CraftStop::Morale) => self.text("사기가 낮아 중단", "Morale too low").into(),
+            Some(CraftStop::Morale) => self.text("의욕이 낮아 중단", "Morale too low").into(),
             Some(CraftStop::Bench) => self.text("작업대 필요", "Needs a bench").into(),
             Some(CraftStop::Storage) => self.text("놓을 곳 없음", "No room for it").into(),
             Some(CraftStop::Charges) => self.text("충전량 부족으로 중단", "Out of charges").into(),

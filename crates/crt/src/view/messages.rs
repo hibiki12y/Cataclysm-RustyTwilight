@@ -665,7 +665,7 @@ impl View {
         // Blows and bleeding have lines of their own. A short action without
         // new wounds only repeats those that the screen still shows.
         let stale = cost < LONG && (unexplained(game) == 0 || !passed);
-        let block = format!("  {} {}", tr("막음", "Block"), game.world.blocked_damage());
+        let block = format!("  {} {}", tr("막기", "Block"), game.world.blocked_damage());
         let hit = format!("  {} -{} HP", tr("피격", "You"), game.world.damage_taken());
         if stale || passed && blows(game).next().is_some() {
             text = text.replacen(&block, "", 1);
@@ -754,7 +754,7 @@ impl View {
             text.push_str(&format!("  {}", super::effects::name(self.language, id, 1)));
         }
         if let Some(block) = &attack.block {
-            text.push_str(&format!("  {} {}", tr("막음", "Block"), block.prevented));
+            text.push_str(&format!("  {} {}", tr("막기", "Block"), block.prevented));
         }
         format!("{text}  {}", self.attacker(game, attack))
     }
@@ -764,10 +764,10 @@ impl View {
 fn kind(tone: Tone, language: Language) -> &'static str {
     match tone {
         Tone::Plain => language.text("일반", "neutral"),
-        Tone::Good => language.text("좋음", "good"),
-        Tone::Warn => language.text("주의", "warning"),
-        Tone::Danger => language.text("위험", "bad"),
-        Tone::Muted | Tone::Info => language.text("안내", "info"),
+        Tone::Good => language.text("긍정적", "good"),
+        Tone::Warn => language.text("경고", "warning"),
+        Tone::Danger => language.text("부정적", "bad"),
+        Tone::Muted | Tone::Info => language.text("정보", "info"),
     }
 }
 

@@ -263,7 +263,7 @@ pub(crate) fn catalog(
                 ("BORDERED", "시작 지역을 둘러싼 암벽", "Rock wall around the starting region"),
                 ("INFECTED", "상처 감염", "Infected wound"),
                 ("FIRE_START", "실내 화재", "Building on fire"),
-                ("BAD_DAY", "만취 · 사기 저하", "Drunk · low morale"),
+                ("BAD_DAY", "만취 · 의욕 저하", "Drunk · low morale"),
                 ("HELI_CRASH", "추락 부상", "Crash injuries"),
                 ("WIN_START", "겨울", "Winter"),
                 ("SUM_START", "여름", "Summer"),

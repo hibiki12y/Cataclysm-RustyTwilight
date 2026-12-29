@@ -523,13 +523,13 @@ fn native_threats_show_saved_speed_bleeding_and_disabled_attacks() {
     session.key('@').unwrap();
     screens(&session, |lang, screen| {
         for (ko, en) in [
-            ("실명 3.00s", "Blind 3.00s"),
-            ("투명화 8.00s", "Invisible 8.00s"),
-            ("실명 5.00s", "Blind 5.00s"),
-            ("거미줄 얽힘 ×2", "Webbed ×2"),
+            ("눈멂 3.00s", "Blind 3.00s"),
+            ("투명 8.00s", "Invisible 8.00s"),
+            ("눈멂 5.00s", "Blind 5.00s"),
+            ("거미줄에 덮임 ×2", "Webbed ×2"),
             ("속도 73", "Speed 73"),
             ("출혈 ×2 303s", "Bleed ×2 303s"),
-            ("기절 7.00s", "Stunned 7.00s"),
+            ("기절함 7.00s", "Stunned 7.00s"),
             ("붙잡기 비활성", "Grab Disabled"),
             ("물기 4.00s", "Bite 4.00s"),
         ] {
@@ -784,7 +784,7 @@ fn web_status_shows_how_to_escape_in_both_languages() {
     s.key('@').unwrap();
     screens(&s, |lang, screen| {
         for label in [
-            lang.text("거미줄 얽힘 ×3", "Webbed ×3"),
+            lang.text("거미줄에 덮임 ×3", "Webbed ×3"),
             lang.text("속도 -30", "Speed -30"),
             lang.text("G 탈출 시도", "G attempt escape"),
         ] {
@@ -822,7 +822,7 @@ fn a_web_does_not_hide_a_grab() {
     shows(
         &s,
         &[
-            ("거미줄 얽힘 ×3   속도 -30", "Webbed ×3   Speed -30"),
+            ("거미줄에 덮임 ×3   속도 -30", "Webbed ×3   Speed -30"),
             ("붙잡힘 1", "Grabbed 1"),
             ("G 탈출 시도", "G attempt escape"),
         ],
@@ -938,7 +938,7 @@ fn native_modifiers_can_be_paged_without_spending_time() {
         );
     });
     screens(&session, |lang, screen| {
-        assert!(screen.contains(lang.text("통증", "Pain")), "{screen}");
+        assert!(screen.contains(lang.text("고통", "Pain")), "{screen}");
         assert!(
             screen.contains(lang.text("신체 피해", "Injury")),
             "{screen}"
@@ -1187,7 +1187,7 @@ fn a_bile_burst_names_its_effects() {
     shows(
         &s,
         &[
-            ("담즙 실명 2", "Bile blindness 2"),
+            ("담즙에 눈멂 2", "Bile blindness 2"),
             ("빛나는 점액 23", "Glowing goo 23"),
         ],
     );
@@ -1196,7 +1196,7 @@ fn a_bile_burst_names_its_effects() {
     s.key('@').unwrap();
     shows(&s, &[("빛나는 점액 21", "Glowing goo 21")]);
     screens(&s, |lang, screen| {
-        assert!(!screen.contains(lang.text("담즙 실명", "Bile blindness")));
+        assert!(!screen.contains(lang.text("담즙에 눈멂", "Bile blindness")));
     });
 }
 
@@ -1599,7 +1599,7 @@ fn survivor_states_are_named_on_the_effects_page() {
     shows(
         &session,
         &[
-            ("실명 91.00s", "Blind 91.00s"),
+            ("눈멂 91.00s", "Blind 91.00s"),
             (
                 "완전히 마비됨 ×20 1800.00s",
                 "Totally Paralyzed ×20 1800.00s",
@@ -1639,7 +1639,7 @@ fn blindness_alone_is_not_named_twice() {
         })
         .unwrap();
     session.key('@').unwrap();
-    shows(&session, &[("실명 91.00s", "Blind 91.00s")]);
+    shows(&session, &[("눈멂 91.00s", "Blind 91.00s")]);
     shows(&session, &[("E 상태 효과 1", "E Effects 1")]);
 }
 

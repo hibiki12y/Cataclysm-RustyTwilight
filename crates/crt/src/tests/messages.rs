@@ -200,7 +200,7 @@ fn past_messages_are_read_and_searched() {
     let mut searches = vec![
         ("식 17", "소식 17번", "News 17!"),
         ("NEWS 23", "소식 23번", "News 23!"),
-        ("위험", "천장이", "The roof"),
+        ("부정적", "천장이", "The roof"),
         ("bad", "천장이", "The roof"),
     ];
     if exact {
