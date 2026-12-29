@@ -168,62 +168,68 @@ impl World<'_> {
     /// Trace each mount to its position about the hand. A swinging wheel
     /// may brush the jamb, but cannot cross a wall or slip between two corners.
     /// The subsequent step still needs both corners clear, as in a drive.
-    fn clear_swing(&self, old: &Vehicle, start: &Vehicle) -> bool {
+    /// The error is the square in the way, if it is on this map.
+    fn clear_swing(&self, old: &Vehicle, start: &Vehicle) -> Result<(), Option<Point>> {
         let open = |at| at != self.player && self.open_square(start, at).is_some();
-        old.parts.iter().all(|p| {
-            let Some(to) = start.position(p.offset) else {
-                return false;
-            };
-            let mut prev = old.position(p.offset).expect("registered mount");
-            prev.line_to(to).all(|at| {
-                let clear = open(at)
-                    && (prev.x == at.x
-                        || prev.y == at.y
-                        || open(Point { x: prev.x, y: at.y })
-                        || open(Point { x: at.x, y: prev.y }));
+        for part in &old.parts {
+            let to = start.position(part.offset).ok_or(None)?;
+            let mut prev = old.position(part.offset).expect("registered mount");
+            for at in prev.line_to(to) {
+                if !open(at) {
+                    return Err(Some(at));
+                }
+                let side = Point { x: prev.x, y: at.y };
+                if prev.x != at.x
+                    && prev.y != at.y
+                    && !open(side)
+                    && !open(Point { x: at.x, y: prev.y })
+                {
+                    return Err(Some(side));
+                }
                 prev = at;
-                clear
-            })
-        })
+            }
+        }
+        Ok(())
     }
 
     /// Move a standing vehicle one square. Riders, passengers and a survivor
     /// on it go along. Nothing changes and the answer is false if something is
     /// in the way, if it rolls or if it hangs on a tow line.
     pub(in crate::world) fn nudge_vehicle(&mut self, id: u32, by: (i8, i8)) -> bool {
-        self.nudge_from(id, by, None)
+        self.nudge_from(id, by, None).is_ok()
     }
 
     /// Turn a hand-pushed vehicle about the held mount before advancing one
     /// square. A pull or a shove by a creature keeps the original heading.
+    /// The error is the square that it ran into, if that was the cause.
     pub(super) fn nudge_from(
         &mut self,
         id: u32,
         by: (i8, i8),
         pivot: Option<(usize, Direction)>,
-    ) -> bool {
+    ) -> Result<(), Option<Point>> {
         let Some(old) = self.vehicle(id).filter(|v| v.folded_item.is_none()) else {
-            return false;
+            return Err(None);
         };
         if by == (0, 0) || old.speed != 0 || old.tow_hook().is_some() {
-            return false;
+            return Err(None);
         }
         let mut start = old.clone();
         if let Some((part, facing)) = pivot {
             if start.align_push(part, facing).is_none() {
-                return false;
+                return Err(None);
             }
         }
         let (Some(x), Some(y)) = (
             start.origin.x.checked_add_signed(i16::from(by.0)),
             start.origin.y.checked_add_signed(i16::from(by.1)),
         ) else {
-            return false;
+            return Err(None);
         };
         // A native pivot need not be an occupied mount, but the save
         // still requires the vehicle's origin to be on this map.
         if pivot.is_some() && self.map.at(Point { x, y }).is_none() {
-            return false;
+            return Err(None);
         }
         let old = old.clone();
         let aboard = self.boarded_vehicle().is_some_and(|v| v.id == id);
@@ -233,18 +239,22 @@ impl World<'_> {
             self.rider_mount(&old, self.player)
         };
         self.note_stowaways(&old);
-        if start.facing != old.facing && !self.clear_swing(&old, &start) {
-            self.forget_stowaways();
-            return false;
+        if start.facing != old.facing {
+            if let Err(hit) = self.clear_swing(&old, &start) {
+                self.forget_stowaways();
+                return Err(hit);
+            }
         }
         let mut moved = old;
         moved.origin = Point { x, y };
         moved.facing = start.facing;
-        if carried.is_none() && moved.occupies(self.player)
-            || self.obstruction(&start, &moved, &mut 0).is_some()
-        {
+        if carried.is_none() && moved.occupies(self.player) {
             self.forget_stowaways();
-            return false;
+            return Err(None);
+        }
+        if let Some((_, hit)) = self.obstruction(&start, &moved, &mut 0) {
+            self.forget_stowaways();
+            return Err(hit);
         }
         self.shed_vehicle_cables(id);
         let mut v = self.vehicle(id).expect("checked").clone();
@@ -266,7 +276,7 @@ impl World<'_> {
         if self.player != departure {
             self.rider_scent(departure);
         }
-        true
+        Ok(())
     }
 
     /// BN `vehicle::smash` after a shove: 99 of 1000 working parts lose less
