@@ -319,6 +319,22 @@ impl World<'_> {
         self.clone().shove_grabbed_vehicle(dir).err()
     }
 
+    /// The square that the held vehicle runs into on the step in `dir`, as the
+    /// `blocker_name` of BN. `None` if something else stops the step.
+    pub fn drag_obstacle(&self, dir: Direction) -> Option<Point> {
+        let (drag, grab) = (self.drag_plan(dir)?, self.vehicle_grab()?);
+        let mut next = self.clone();
+        if drag.push {
+            let pivot = Some((grab.part, dir));
+            return next.nudge_from(grab.vehicle, drag.by, pivot).err()?;
+        }
+        // The survivor steps aside before the vehicle follows. BN names what
+        // the last of its two tries ran into.
+        next.player = self.player.neighbor(dir)?;
+        let by = drag.other.unwrap_or(drag.by);
+        next.nudge_from(grab.vehicle, by, None).err()?
+    }
+
     /// The step of a survivor who holds a vehicle.
     pub(in crate::world) fn grabbed_step(&mut self, dir: Direction) -> Outcome {
         if self.drag_plan(dir).is_none() {
@@ -340,6 +356,7 @@ impl World<'_> {
             return false;
         };
         self.nudge_from(grab.vehicle, step_offset(dir), Some((grab.part, dir)))
+            .is_ok()
             && self.vehicle_at(dest).is_none()
     }
 

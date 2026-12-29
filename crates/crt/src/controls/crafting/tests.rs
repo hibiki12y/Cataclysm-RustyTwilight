@@ -322,3 +322,53 @@ fn scenario_crafting_marks_new_recipes_and_counts_hidden_and_nearby_ones() {
     give(&mut game, "pointy_stick");
     assert_eq!(nearby(&game), serde_json::json!(["2", 11]));
 }
+
+/// BN writes what is at hand beside each material, so that a player sees how
+/// much is missing. The recipe told only the needed amount. Read the nailboard
+/// with a stick, then with too few nails for the batch.
+#[test]
+fn a_recipe_shows_how_much_of_each_material_is_at_hand() {
+    let mut game = shelter();
+    let mut desk = Table::new(&game);
+    open(&mut desk, &mut game);
+    desk.type_keys("]", &mut game);
+    search(&mut desk, &mut game, "nailboard");
+    game.crafting.batch = 20;
+    let part = |game: &Session, language, name: &str| {
+        let view = crate::view::View {
+            language,
+            color: false,
+        };
+        let sheet = serde_json::to_value(view.recipe_sheet(game)).unwrap();
+        let lines = sheet["details"]["requirements"].as_array().unwrap().clone();
+        let parts = lines.iter().flat_map(|line| line.as_array().unwrap());
+        let mut found = parts.filter(|part| part[0].as_str().unwrap().contains(name));
+        let found = found.next().cloned();
+        found.unwrap_or_else(|| panic!("no {name} in {lines:?}"))
+    };
+    use crate::view::Language::{En, Ko};
+    let red = |text: &str| serde_json::json!([text, 1]);
+    assert_eq!(part(&game, En, "nail ("), red("nail (120)"));
+    assert_eq!(part(&game, En, "heavy stick"), red("heavy stick (20)"));
+    give(&mut game, "nail");
+    give(&mut game, "stick");
+    assert_eq!(part(&game, En, "nail ("), red("nail (120 of 100)"));
+    assert_eq!(part(&game, Ko, "nail ("), red("nail (120/보유 100)"));
+    assert_eq!(part(&game, En, "heavy stick"), red("heavy stick (20 of 1)"));
+    game.crafting.batch = 1;
+    let green = |text: &str| serde_json::json!([text, 2]);
+    assert_eq!(part(&game, En, "nail ("), green("nail (6 of 100)"));
+    assert_eq!(
+        part(&game, En, "heavy stick"),
+        green("heavy stick (1 of 1)")
+    );
+    // The test catalog has no Korean item names. Things without charges have the number in front.
+    search(&mut desk, &mut game, "rock_sock");
+    assert_eq!(part(&game, En, "of socks"), red("1 pair of socks"));
+    give(&mut game, "socks");
+    assert_eq!(part(&game, En, "of socks"), green("1 pair of socks of 1"));
+    assert_eq!(
+        part(&game, Ko, "pair of socks"),
+        green("pair of socks 1/보유 1")
+    );
+}
