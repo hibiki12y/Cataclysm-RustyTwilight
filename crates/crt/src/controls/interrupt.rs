@@ -199,6 +199,11 @@ impl Interruption {
         };
         self.at <= now && task && self.reason.valid()
     }
+
+    /// Only a timed choice of the imported rest menu can ask about proximity.
+    pub(super) fn timed_danger(&self) -> bool {
+        self.kind == HostileNear && matches!(self.task, Task::Wait { key: '1'..='8', .. })
+    }
 }
 
 fn open_question<'a>(game: &'a Session<'_>) -> Option<&'a Interruption> {
@@ -300,11 +305,6 @@ pub(super) const PANEL: PanelDef = PanelDef {
             _ => bail!("no such answer"),
         }
         match stopped.task {
-            Task::Wait { key, left } if !game.mission.scenario_world() => {
-                if let Some(report) = game.advance_rest(key, left)? {
-                    game.tell(report);
-                }
-            }
             Task::Wait { key, left } => game.wait_asking(key, left, stopped.ignored)?,
             Task::Sleep => {
                 game.mission
@@ -318,7 +318,7 @@ pub(super) const PANEL: PanelDef = PanelDef {
     },
 };
 
-/// The numbered wait menu of a BN import can ask about an alarm too.
+/// The numbered wait menu of a BN import can ask about alarms and nearby enemies.
 pub(super) fn imported_waits(mission: &Mission) -> bool {
     mission.world.in_wave(gates::WAIT_ASKS)
         && mission
