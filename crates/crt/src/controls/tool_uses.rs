@@ -394,6 +394,7 @@ const TOOLS: &[Tool] = &[
         ("수도망 연결 변경", "Modify fluid grid connections"),
         grids::PLUMBING,
     ),
+    device("UNFOLD_GENERIC", ("펼쳐놓기", "Unfold")),
 ];
 
 const fn device(action: &'static str, name: Text) -> Tool {
@@ -421,7 +422,7 @@ const NO: u64 = PAGE_LIMIT - 1;
 const RADIO: Screen = Screen {
     refused: |world, item| {
         let denial = world.device_denial(item, "RADIO_ON")?;
-        Some(devices::refused(denial))
+        Some(devices::refused(world, item, denial))
     },
     page: |page| {
         page.title("라디오:", "Radio:");
@@ -711,7 +712,7 @@ fn targets(world: &World, tool: &Tool) -> Vec<(u64, Option<Words>)> {
 fn use_device(game: &mut Session, item: u64, action: &str, scan: bool) -> Result<Step> {
     let world = &mut game.mission.world;
     let lines = world.use_device(item, action, scan)?.map_err(|denial| {
-        let (ko, en) = devices::refused(denial);
+        let (ko, en) = devices::refused(world, item, denial);
         Said(Message::new(Tone::Plain, &ko, &en))
     })?;
     if let Some(message) = devices::acted(world, &lines) {
@@ -843,7 +844,7 @@ fn shown_row(world: &World, it: &ToolUse, language: Language) -> Option<PanelRow
     let refused = match &tool.aim {
         Aim::Device => world
             .device_denial(it.item, it.action)
-            .map(devices::refused),
+            .map(|denial| devices::refused(world, it.item, denial)),
         Aim::Screen(screen) => (screen.refused)(world, it.item),
         _ => None,
     };

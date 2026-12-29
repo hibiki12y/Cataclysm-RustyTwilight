@@ -48,6 +48,7 @@ pub const TOOL_ACTIONS: &[&str] = &[
     "VOLTMETER",
     "REPORT_FLUID_GRID_CONNECTIONS",
     "MODIFY_FLUID_GRID_CONNECTIONS",
+    "UNFOLD_GENERIC",
 ];
 
 /// BN's `usages`: a quality, the least level and the actions that it gives.

@@ -55,6 +55,8 @@ pub enum DeviceLine {
     GooTakes(String),
     GooLives,
     GooPit,
+    /// The vehicle of a package.
+    Unfolded(u32),
 }
 
 /// Why a device does nothing.
@@ -64,6 +66,7 @@ pub enum DeviceDenial {
     Mounted,
     NoRadio,
     NotTuned,
+    NoRoom,
 }
 
 impl<'a> World<'a> {
@@ -79,7 +82,7 @@ impl<'a> World<'a> {
         if matches!(action, "TELEPORT" | "PORTAL") && self.is_riding() {
             return Some(DeviceDenial::Mounted);
         }
-        None
+        self.pack_denial(item, action)
     }
 
     /// Use a device. `scan` looks for the next station instead of switching
@@ -96,6 +99,9 @@ impl<'a> World<'a> {
         }
         if action == "DIRECTIONAL_ANTENNA" {
             return Ok(self.signal_direction().map(|way| vec![way]));
+        }
+        if action == "UNFOLD_GENERIC" {
+            return self.unfold_package(item).map(Ok);
         }
         let mut next = self.clone();
         next.dose_notes.clear();

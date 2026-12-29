@@ -392,18 +392,20 @@ fn carrier(game: &mut Session, item: u64, slot: usize, deed: &Deed) -> Result<St
     Ok(Step::Changed)
 }
 
-/// Unfold a vehicle item on an adjacent square.
+/// Unfold a vehicle item. BN puts it under the survivor; the commands of
+/// older saves name a square.
 fn unfold(game: &mut Session, item: u64, deed: &Deed) -> Result<Step> {
     let world = &mut game.mission.world;
     let at = match *deed {
         Deed::Square(at) => at,
-        Deed::Act('.') => {
-            return Ok(Step::Square {
-                from: world.player(),
-            })
-        }
+        Deed::Act('.') => world.player(),
         _ => bail!("no such action"),
     };
+    if world.clone().unfold_item(item, at).is_err() && *deed == Deed::Act('.') {
+        let denial = crt_core::DeviceDenial::NoRoom;
+        let (ko, en) = crate::view::devices::refused(world, item, denial);
+        return Err(Said(Message::new(Tone::Plain, &ko, &en)).into());
+    }
     world.unfold_item(item, at)?;
     game.tell(Message::new(
         Tone::Good,
@@ -991,10 +993,10 @@ mod tests {
         check_frames(&reload(&game), told);
     }
 
-    /// What: a folding item unfolds from the use menu on a chosen square, and
-    /// an inflatable boat says that it needs a hand pump, in both languages at
-    /// both sizes. Why: `veh-workshop`. How: pick the rows, name a free square
-    /// by records, then reload and replay.
+    /// What: a folding item unfolds under the survivor, an old command with a
+    /// square still works, and an inflatable boat says that it needs a hand
+    /// pump, in both languages at both sizes. Why: BN `unfold_vehicle_iuse`.
+    /// How: pick the rows, then reload and replay.
     #[test]
     fn a_folding_vehicle_is_unfolded_from_the_menu() {
         let start = || {
@@ -1013,25 +1015,29 @@ mod tests {
         });
         let board = row_of(&game, ids[1], "unfold_vehicle");
         let here = game.mission.world.player();
-        let at = (-1i32..=1)
-            .flat_map(|x| (-1i32..=1).map(move |y| (x, y)))
-            .map(|(x, y)| crt_core::Point {
-                x: (i32::from(here.x) + x) as u16,
-                y: (i32::from(here.y) + y) as u16,
-            })
+        let near = crt_core::Direction::ALL;
+        let beside = near
+            .into_iter()
+            .filter_map(|way| here.neighbor(way))
             .find(|&at| game.mission.world.clone().unfold_item(ids[1], at).is_ok())
             .expect("a free square");
-        game.replay(&format!("{{use-item:{board}:@{}.{}}}", at.x, at.y))
-            .unwrap();
-        assert!(game.mission.world.instance(ids[1]).is_none());
-        assert_eq!(
-            game.mission.world.vehicle_at(at).unwrap().prototype,
-            "skateboard"
-        );
-        assert_same(&game, &reload(&game), "unfolded");
-        let (mut copy, _) = start();
-        copy.replay(game.commands()).unwrap();
-        assert_same(&game, &copy, "replayed");
+        for (at, command) in [
+            (here, format!("{{use-item:{board}:.}}")),
+            (
+                beside,
+                format!("{{use-item:{board}:@{}.{}}}", beside.x, beside.y),
+            ),
+        ] {
+            let (mut game, _) = start();
+            game.replay(&command).unwrap();
+            let world = &game.mission.world;
+            assert!(world.instance(ids[1]).is_none());
+            assert_eq!(world.vehicle_at(at).unwrap().prototype, "skateboard");
+            assert_same(&game, &reload(&game), "unfolded");
+            let (mut copy, _) = start();
+            copy.replay(game.commands()).unwrap();
+            assert_same(&game, &copy, "replayed");
+        }
     }
 
     /// What: an ecig taken through the use panel and vodka drunk via `!`

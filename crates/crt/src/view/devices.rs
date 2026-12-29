@@ -198,7 +198,17 @@ pub(super) fn heard(world: &World, note: &DeviceNote) -> Message {
 }
 
 /// Why a device does nothing, in BN's words.
-pub(crate) fn refused(denial: DeviceDenial) -> (String, String) {
+pub(crate) fn refused(world: &World, item: u64, denial: DeviceDenial) -> (String, String) {
+    let named = |ko: &str, en: &str| {
+        let name = |language: Language| {
+            let kind = world.instance(item).map(|it| it.kind);
+            kind.map_or("", |kind| language.item_name_of(world, kind))
+        };
+        (
+            ko.replace("{}", name(Language::Ko)),
+            en.replace("{}", name(Language::En)),
+        )
+    };
     let (ko, en) = match denial {
         DeviceDenial::NeedsCharges(n) => {
             return (
@@ -213,6 +223,12 @@ pub(crate) fn refused(denial: DeviceDenial) -> (String, String) {
             "탑승 중에는 할 수 없습니다.",
             "You cannot do that while mounted.",
         ),
+        DeviceDenial::NoRoom => {
+            return named(
+                "{}을(를) 펼치기엔 공간이 부족합니다.",
+                "There's no room to unfold the {}.",
+            )
+        }
         DeviceDenial::NoRadio => (
             "사용 가능한 라디오가 있어야 신호 방향을 확인할 수 있다.",
             "Must have an active radio to check for signal direction.",
@@ -283,6 +299,16 @@ fn one_line(language: Language, world: &World, line: &DeviceLine) -> String {
                 .text(
                     &format!("용기에서 검은 오물이 튀어나와 {name}을(를) 덮칩니다!"),
                     &format!("Black goo emerges from the canister and envelopes a {name}!"),
+                )
+                .to_owned();
+        }
+        DeviceLine::Unfolded(id) => {
+            let vehicle = world.vehicle(*id);
+            let name = vehicle.map_or("", |v| language.vehicle_name(world, v));
+            return language
+                .text(
+                    &format!("공들여 {name}을(를) 펼쳐, 탈 수 있게 준비합니다."),
+                    &format!("You painstakingly unfold the {name} and make it ready to ride."),
                 )
                 .to_owned();
         }

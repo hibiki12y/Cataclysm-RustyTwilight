@@ -12,6 +12,7 @@ mod contacts;
 mod delayed;
 pub(in crate::world) mod devices;
 pub use devices::{DeviceDenial, DeviceLine};
+mod packs;
 pub(in crate::world) mod robots;
 pub use robots::{RobotDenial, RobotLine, RobotTarget};
 mod heating;
