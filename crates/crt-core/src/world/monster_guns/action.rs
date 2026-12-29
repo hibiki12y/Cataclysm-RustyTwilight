@@ -304,6 +304,36 @@ impl<'a> World<'a> {
         true
     }
 
+    /// Fire the gun of an attack that chose its target itself. False without
+    /// a round for it.
+    pub(in crate::world) fn fire_coded_gun(
+        &mut self,
+        slot: usize,
+        gun: &Firearm,
+        defender: CombatTarget,
+        now: u64,
+    ) -> bool {
+        let (Some(index), Some(position)) =
+            (self.monster_index(slot), self.target_square(defender))
+        else {
+            return false;
+        };
+        let actor = &self.zombies[index];
+        let (origin, kind, ammo) = (actor.position, actor.kind, actor.ammunition().into_owned());
+        let Some((round, available)) = gun.loaded(&ammo) else {
+            return false;
+        };
+        let shots = gun.shots_at(self.distance_to(origin, position));
+        let target = Target {
+            defender,
+            position,
+            shots: u32::from(shots.unwrap_or(1)).min(available) as u16,
+        };
+        self.fire_burst(index, gun, round, target, now);
+        self.monster_noise(kind, origin, round.volume, now);
+        true
+    }
+
     fn fire_burst(&mut self, index: usize, gun: &Firearm, round: &Round, target: Target, now: u64) {
         let actor = &self.zombies[index];
         let origin = actor.position;

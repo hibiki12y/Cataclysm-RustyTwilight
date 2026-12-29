@@ -26,7 +26,7 @@ impl View {
             "CLIMATE_CONTROL_COOLING" => tr("냉방", "cooling"),
             "CLIMATE_CONTROL_HEAD" => tr("머리 온도", "head climate"),
             "CLIMATE_CONTROL_MOUTH" => tr("입 온도", "mouth climate"),
-            "CLIMATE_CONTROL_TORSO" => tr("몸통 온도", "torso climate"),
+            "CLIMATE_CONTROL_TORSO" => tr("상체 온도", "torso climate"),
             "CLIMATE_CONTROL_ARM" => tr("팔 온도", "arm climate"),
             "CLIMATE_CONTROL_LEG" => tr("다리 온도", "leg climate"),
             "RANGED_AIM_SPEED" => tr("조준 속도", "aim speed"),

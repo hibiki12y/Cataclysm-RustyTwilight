@@ -34,6 +34,8 @@ pub enum RobotLine {
     Passive(String),
     Combat(String),
     Lost,
+    /// The work on this robot begins.
+    Starts(String),
     Attack(String),
     Overridden(String),
     ShortCircuit(String),
@@ -180,15 +182,14 @@ impl World<'_> {
     /// Work on the robot in `slot`, then roll whether it changes its side.
     pub fn hack_robot(&mut self, item: u64, slot: usize) -> Result<Vec<RobotLine>> {
         let target = self.monster_index(slot).map(|i| &self.zombies[i]);
-        ensure!(
-            target.is_some_and(|m| self.robot_in_reach(m)),
-            "no such robot"
-        );
+        let target = target.filter(|m| self.robot_in_reach(m));
+        let kind = target.context("no such robot")?.kind.id().to_owned();
         let [computer, intelligence] = self.hacker();
         let moves = (1000 - 10 * intelligence - 10 * computer).max(100) as u32;
         let mut next = self.clone();
         next.work_laptop(item, true, moves)?;
-        let lines = next.finish_override(slot);
+        let mut lines = vec![RobotLine::Starts(kind)];
+        lines.extend(next.finish_override(slot));
         *self = next;
         Ok(lines)
     }

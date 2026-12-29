@@ -593,7 +593,7 @@ impl View {
                             details.push(format!(
                                 "{}  {}s",
                                 tr(
-                                    "사기 -20, 통증 증가  행동 시간",
+                                    "의욕 -20, 고통 증가  행동 시간",
                                     "Morale -20, pain rises  Action"
                                 ),
                                 seconds(u64::from(w.elapsed_cost(100)))

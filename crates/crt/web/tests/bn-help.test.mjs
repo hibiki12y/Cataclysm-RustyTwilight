@@ -372,7 +372,7 @@ test('nearby touch buttons and help use only the current tab and its offered cho
       : { T: 'Travel next to item', '<': 'Previous location', '>': 'Next location', x: 'Look around', f: 'Aim', m: 'Show on map', t: 'Next tab', b: 'Previous tab' };
     Object.assign(names, lang === 'ko' ? { r: '검색 초기화', '/': '검색', o: '분류순 정렬' }
       : { r: 'Reset filter', '/': 'Filter', o: 'Sort by category' });
-    const rules = lang === 'ko' ? { a: '안전 모드 차단 목록에 추가', r: '안전 모드 차단 목록에서 제거' }
+    const rules = lang === 'ko' ? { a: '안전모드 차단 목록에 추가', r: '안전모드 차단 목록에서 제거' }
       : { a: 'Add to safemode blacklist', r: 'Remove from safemode blacklist' };
     const render = (active, keys, role = 'player') => {
       const id = [179, 52, '18446744073709551590'][active];
@@ -873,7 +873,7 @@ test('BN aiming hides legacy reload and unload controls without hiding switch am
   const el = documentFor(t);
   for (const [lang, reload, unload, ammo, mode] of [
     ['en', 'Reload', 'Unload', 'Switch ammo', 'Fire mode'],
-    ['ko', '장전', '탄약 빼기', '탄약 전환', '사격 모드'],
+    ['ko', '재장전', '비우기', '탄약 전환', '사격 모드'],
   ]) {
     const actions = [[':', reload], ['-', unload], ['o', ammo], ['m', mode]].map(([key, label]) =>
       ({ key, label, pick: { cmd: 'key', key } }));
@@ -1322,7 +1322,7 @@ test('zoom and Enter hints follow the current view in Korean and English', t => 
 test('pickup help follows marking, source selection and two-letter input', t => {
   const modal = documentFor(t)();
   for (const [lang, pick, wield, wear, cargo, ground, filter, scroll] of [
-    ['ko', '선택한 물품 줍기', '손에 들기', '착용', '짐칸', '바닥', '검색', '상세 정보 스크롤'],
+    ['ko', '선택한 물품 줍기', '들기', '착용', '화물', '지면', '필터', '상세 정보 스크롤'],
     ['en', 'Pick up marked items', 'Wield', 'Wear', 'Cargo', 'Ground', 'Filter', 'Scroll item details'],
   ]) {
     const show = pickup => {

@@ -105,6 +105,18 @@ impl<'a> World<'a> {
         (!dangers.is_empty()).then_some(StepWarning::Danger(dangers))
     }
 
+    /// The open air that a step would lead to, where BN opens the menu of the
+    /// ledge (`game::prompt_dangerous_tile`). None for a square out of sight.
+    pub fn ledge_ahead(&self, dir: Direction) -> Option<Point> {
+        let to = self.player.neighbor(dir)?;
+        let free = self.steps_freely()
+            && (!self.senses_enabled() || self.can_see(to))
+            && self.vehicle_at(to).is_none()
+            && self.npc_at(to).is_none()
+            && !self.zombies.iter().any(|m| m.position == to && m.hp > 0);
+        (free && self.is_ledge(to)).then_some(to)
+    }
+
     /// Whether a key moves the survivor and not a vehicle, or a web first.
     fn steps_freely(&self) -> bool {
         self.boarded_vehicle().is_none()

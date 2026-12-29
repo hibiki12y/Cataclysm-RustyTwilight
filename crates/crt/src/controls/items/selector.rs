@@ -201,20 +201,20 @@ impl Selector {
         match self {
             Self::Inventory => lang.text("소지품", "Inventory"),
             Self::InventoryItem { .. } => lang.text("물품 행동", "Item actions"),
-            Self::Wear => lang.text("착용", "Wear item"),
-            Self::TakeOff => lang.text("벗기", "Take off item"),
-            Self::Eat => lang.text("먹기·마시기", "Consume item"),
+            Self::Wear => lang.text("착용하기", "Wear item"),
+            Self::TakeOff => lang.text("장비 벗기", "Take off item"),
+            Self::Eat => lang.text("물품 소비", "Consume item"),
             Self::Read => lang.text("읽기", "Read"),
-            Self::Wield => lang.text("손에 들기", "Wield item"),
-            Self::Drop => lang.text("내려놓기", "Drop item"),
+            Self::Wield => lang.text("물품 손에 들기", "Wield item"),
+            Self::Drop => lang.text("물건 버리기", "Drop item"),
             Self::DropAdj => lang.text("옆 칸에 놓기", "Drop nearby"),
-            Self::Throw => lang.text("던지기", "Throw item"),
-            Self::Disassemble => lang.text("분해", "Disassemble item"),
+            Self::Throw => lang.text("물품 투척", "Throw item"),
+            Self::Disassemble => lang.text("물품 분해", "Disassemble item"),
             Self::Organize => lang.text("소지품 글자 변경", "Swap inventory letters"),
             Self::Compare => lang.text("비교", "Compare"),
             Self::Apply => lang.text("물품 사용", "Use item"),
-            Self::ReloadItem => lang.text("재장전", "Reload item"),
-            Self::Unload => lang.text("내용물 꺼내기", "Unload item"),
+            Self::ReloadItem => lang.text("내용물 넣기", "Reload item"),
+            Self::Unload => lang.text("내용물 회수", "Unload item"),
         }
     }
 
@@ -400,7 +400,7 @@ impl ItemMenu {
 
     pub(crate) fn selector_title(&self, lang: Language) -> Option<&'static str> {
         if self.drop.is_some() {
-            return Some(lang.text("여러 물품 내려놓기", "Multidrop"));
+            return Some(lang.text("여러가지 버리기", "Multidrop"));
         }
         Some(self.selector?.label(lang))
     }
@@ -411,7 +411,7 @@ impl ItemMenu {
             lang.text("확인", "Confirm")
         } else {
             match selector {
-                Selector::Inventory => lang.text("살펴보기", "Examine"),
+                Selector::Inventory => lang.text("조사", "Examine"),
                 Selector::InventoryItem { .. } => lang.text("선택", "Select"),
                 Selector::DropAdj if self.drop.is_some() => Selector::Drop.label(lang),
                 Selector::DropAdj => lang.text("방향 선택", "Choose direction"),
@@ -686,7 +686,7 @@ impl Session<'_> {
                     .expect("open item selector"),
             ),
             ('t', lang.text("정렬", "Sort")),
-            ('/', lang.text("검색", "Filter")),
+            ('/', lang.text("필터", "Filter")),
         ];
         if self.mission.world.item_letters_enabled() {
             choices.push(('\'', lang.text("글자로 이동", "Go to letter")));

@@ -109,7 +109,7 @@ fn a_ten_second_pause_keeps_the_remaining_play_work() {
         &game,
         &[
             ("놀이 완료", "Play finished"),
-            ("놀이 사기 +", "Play morale +"),
+            ("놀이 의욕 +", "Play morale +"),
         ],
     );
     assert_eq!(game.commands(), "_6yx_6y.");

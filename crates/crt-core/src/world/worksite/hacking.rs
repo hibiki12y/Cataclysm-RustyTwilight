@@ -170,7 +170,7 @@ impl World<'_> {
     /// The effects of a short circuit, BN's roll below zero.
     fn short_circuit(&mut self, work: &mut Work, roll: i32, said: &mut Vec<Words>) {
         said.push(Words::new(
-            "합선을 일으켰습니다!",
+            "합선을 일으킵니다!",
             "You cause a short circuit!",
         ));
         let bionic = work.order.pick == BIONIC;
@@ -181,7 +181,10 @@ impl World<'_> {
         }
         if roll <= -5 {
             if bionic {
-                said.push(Words::new("전력이 방전됩니다!", "Your power is drained!"));
+                said.push(Words::new(
+                    "바이오닉 전력을 흡수당합니다!",
+                    "Your power is drained!",
+                ));
                 // BN rng(25, kJ left), which also runs downwards.
                 let left = self.bionic_power_j() / 1000;
                 let (low, high) = (left.min(25), left.max(25));
@@ -189,7 +192,7 @@ impl World<'_> {
                 self.change_implant_power(-i64::try_from(lost * 1000).unwrap_or(i64::MAX));
             } else if let Some(&id) = self.carried_ids(&[ELECTROHACK]).first() {
                 said.push(Words::new(
-                    "전자 해킹 도구가 망가졌습니다!",
+                    "전자 해킹 장치가 고장났습니다!",
                     "Your electrohack is ruined!",
                 ));
                 self.dismiss_item(id);
@@ -286,12 +289,12 @@ fn finish_hack(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
                     .unwrap_or(false);
                 if routed {
                     said.push(Words::new(
-                        "단말기를 해킹해 남은 연료를 모두 주유기로 보냈습니다!",
+                        "단말기를 해킹해 남은 연료를 전부 펌프로 보냈습니다!",
                         "You hack the terminal and route all available fuel to your pump!",
                     ));
                 } else {
                     said.push(Words::new(
-                        "아무 일도 일어나지 않습니다.",
+                        "아무 일도 일어나지 않았습니다.",
                         "Nothing happens.",
                     ));
                 }
@@ -334,14 +337,14 @@ pub(super) const HACK: Job = Job {
         let mut choices = Vec::new();
         if !implant || !world.carried_ids(&[ELECTROHACK]).is_empty() {
             choices.push(Choice {
-                label: Some(Words::new("전자 해킹 도구", "electrohack")),
+                label: Some(Words::new("전자 해킹 장치", "electrohack")),
                 ..Choice::default()
             });
         }
         if implant {
             choices.push(Choice {
                 pick: BIONIC.into(),
-                label: Some(Words::new("손가락 해킹 도구", "Fingerhack")),
+                label: Some(Words::new("손가락 해킹 장치", "Fingerhack")),
                 ..Choice::default()
             });
         }
@@ -578,7 +581,7 @@ fn mask_plan(world: &World<'_>, order: &Order) -> Result<Plan, Words> {
         .ok_or_else(blocked_refusal)?;
     if !world.wears_mask() {
         return Err(Words::new(
-            "\"푸드퍼슨 감지. 단정한 모습을 갖춰 주십시오.\"",
+            "\"푸드퍼슨 감지됨. 자신의 진짜 모습을 보여주세요.\"",
             "\"FOODPERSON DETECTED.  Please make yourself presentable.\"",
         ));
     }
@@ -620,7 +623,7 @@ pub(super) const PRESS_MASK: Job =
                         "The nearby doors are unlocked.",
                     ),
                     Words::new(
-                        "\"안녕하세요, 푸드퍼슨. 어서 오세요.\"",
+                        "\"안녕하세요, 푸드퍼슨. 돌아오신걸 환영합니다.\"",
                         "\"Hello Foodperson.  Welcome home.\"",
                     ),
                 ],
@@ -653,7 +656,7 @@ pub(super) const LOCK_DOORS: Job = Job {
         for p in doors_near(world, at, UNLOCKED) {
             if p == world.player {
                 said.push(Words::new(
-                    "문간에 서 있습니다. 비켜선 뒤 다시 하십시오.",
+                    "문을 가로막고 있는 자리에서 비켜선 뒤에 다시 시도해야 합니다.",
                     "You are in the way of the door, move before trying again.",
                 ));
             } else {

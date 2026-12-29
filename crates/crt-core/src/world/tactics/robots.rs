@@ -488,7 +488,7 @@ fn perform_riotbot(world: &mut World<'_>, turn: &Turn<'_>, _plan: &Plan) -> Perf
         }
         world.set_attack_memory(turn.slot, "RIOTBOT", Some(&state));
         return Performed::Saying(AttackText::new(
-            "로봇이 당신을 정밀 스캔합니다.",
+            "로봇이 당신의 신원을 확인합니다.",
             "The robot carefully scans you.",
         ));
     }

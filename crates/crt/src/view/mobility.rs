@@ -105,11 +105,28 @@ impl View {
         if world.swimming() {
             return Some(tr("수영", "Swimming").into());
         }
+        self.posture(world).map(Into::into)
+    }
+
+    /// The name of BN's movement mode while the survivor is low.
+    fn posture(&self, world: &World) -> Option<&'static str> {
         match world.posture() {
             Posture::Standing => None,
-            Posture::Crouching => Some(tr("웅크림", "Crouching").into()),
-            Posture::Prone => Some(tr("엎드림", "Prone").into()),
+            Posture::Crouching => Some(self.language.text("앉기", "Crouching")),
+            Posture::Prone => Some(self.language.text("엎드리기", "Prone")),
         }
+    }
+
+    /// The words of the status line that the web sidebar already shows in its
+    /// own rows: safe mode, and how the survivor moves.
+    pub(super) fn status_words(&self, session: &Session) -> Vec<&'static str> {
+        let world = &session.mission.world;
+        (session.safe_mode.enabled)
+            .then(|| self.language.text("안전", "SAFE"))
+            .into_iter()
+            .chain(self.posture(world))
+            .chain([self.pace(world)])
+            .collect()
     }
 
     pub(super) fn mobility_panel(&self, session: &Session, cols: u16) -> Vec<String> {

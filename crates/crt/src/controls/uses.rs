@@ -460,7 +460,7 @@ fn hologram(game: &mut Session, item: u64, slot: usize, deed: &Deed) -> Result<S
     if !world.cast_hologram(item, slot, at)? {
         let blocked = Message::new(
             Tone::Plain,
-            "그곳에는 홀로그램을 만들 수 없습니다.",
+            "해당 지점에 홀로그램을 생성할 수 없습니다.",
             "Can't create a hologram there.",
         );
         return Err(Said(blocked).into());

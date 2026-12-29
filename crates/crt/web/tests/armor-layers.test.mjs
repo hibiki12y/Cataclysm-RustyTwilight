@@ -110,6 +110,14 @@ test('armor legend buttons show the BN key and use its exact command', t => {
     assert.deepEqual(sent.pop(), input(main, key), key);
   }
   assert.match(show(armor('.'))[0].textContent, /^\[Enter\]/);
+  // Esc answers some questions with No. The button must not say Back then.
+  for (const [escape, label] of [[undefined, '[Esc] Back'], ['No', '[Esc] No']]) {
+    const snapshot = armor('.');
+    snapshot.list.escape = escape;
+    const modal = node();
+    renderListModal(modal, node(), snapshot, 'player', 'en', handlers);
+    assert.equal(find(modal, 'modal-footer').children.at(-1).textContent, label);
+  }
 });
 
 // Use only the actions offered for this ally's outfit. A garment can

@@ -779,6 +779,7 @@ impl Session<'_> {
                 // A page chosen on the map is the only one above the list.
                 let row = self.panel.row.take().unwrap_or(NO_ROW);
                 self.panel.pages.push(Page { key, row });
+                self.panel.row = super::gadget_uses::first_choice(&self.panel);
                 if self.panel.id == super::look::LIST_ITEMS.id
                     && (!self.panel.filter.is_empty() || !self.panel.nearby_filters.is_empty())
                 {

@@ -577,7 +577,7 @@ impl Session<'_> {
             "elevator" => {
                 if world.lift_locked(at) {
                     self.examine_message(
-                        "제어판 화면이 깜박이더니 굵은 붉은 글씨로 \"UNAUTHORIZED\"라고 표시됩니다.",
+                        "제어판 화면이 깜박이더니 굵은 붉은 글씨로 \"제어판 화면에 \"미인가\" 라는 붉은색 글자가 굵은 글씨로 표시된 뒤 번쩍입니다.",
                         "The control panels' screen flashes before displaying \"UNAUTHORIZED\" in bold red letters.",
                     );
                 } else if self.mission.lift_floors(at).is_empty() {

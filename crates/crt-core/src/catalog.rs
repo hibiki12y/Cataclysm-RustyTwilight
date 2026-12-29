@@ -817,6 +817,12 @@ impl Catalog {
         self.climate.fields[&kind].levels()
     }
 
+    /// BN's English name of every level of every effect.
+    pub fn effect_names(&self) -> impl Iterator<Item = &str> {
+        let names = self.effect_types.values().flat_map(|kind| &kind.names);
+        names.map(String::as_str).filter(|name| !name.is_empty())
+    }
+
     pub(crate) fn effect_type(&self, id: &str) -> Option<&effect_types::EffectType> {
         self.effect_types.get(id)
     }

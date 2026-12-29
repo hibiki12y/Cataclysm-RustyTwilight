@@ -48,9 +48,9 @@ fn garment(world: &World, it: ItemInstance) -> bool {
 /// An action that the item does not allow stays in its place.
 pub(super) fn details(world: &World, it: ItemInstance) -> Vec<(char, &'static str, &'static str)> {
     let mut choices = vec![
-        ('a', "사용", "Activate"),
+        ('a', "사용하기", "Activate"),
         ('R', "읽기", "Read"),
-        ('E', "먹기·마시기", "Consume"),
+        ('E', "섭취하기", "Consume"),
         ('W', "착용", "Wear"),
     ];
     if world.wield_check(it.id).is_some()
@@ -60,9 +60,9 @@ pub(super) fn details(world: &World, it: ItemInstance) -> Vec<(char, &'static st
         )
     {
         choices.push(if world.weapon_instance() == Some(it.id) {
-            ('w', "집어넣기", "Unwield")
+            ('w', "착용 해제", "Unwield")
         } else {
-            ('w', "손에 들기", "Wield")
+            ('w', "들기", "Wield")
         });
     }
     if world.ranged_enabled() {
@@ -71,10 +71,10 @@ pub(super) fn details(world: &World, it: ItemInstance) -> Vec<(char, &'static st
     choices.extend([
         ('c', "착용 위치 변경", "Change side"),
         ('T', "벗기", "Take off"),
-        ('d', "내려놓기", "Drop"),
+        ('d', "버리기", "Drop"),
     ]);
     if world.ranged_enabled() {
-        choices.extend([('u', "탄약 빼기", "Unload"), ('r', "재장전", "Reload")]);
+        choices.extend([('u', "비우기", "Unload"), ('r', "재장전", "Reload")]);
     }
     choices.push(('D', "분해", "Disassemble"));
     let rules = world.in_wave(crt_core::gates::UI_PICKUP_RULES);

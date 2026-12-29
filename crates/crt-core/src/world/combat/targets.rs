@@ -251,7 +251,8 @@ mod tests {
         w.enable_combat_effects().unwrap();
         w.enable_weapon_attacks().unwrap();
         w.enable_monster_guns().unwrap();
-        let day = Calendar::new(15, hour, 30).unwrap();
+        // A new moon. The full moon of day 15 shows the turret at midnight.
+        let day = Calendar::new(10, hour, 30).unwrap();
         w.enable_senses(day).unwrap();
         // A shot at the survivor asks for the height of a rider.
         w.enable_mobility(0).unwrap();

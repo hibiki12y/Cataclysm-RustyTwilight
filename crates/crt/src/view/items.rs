@@ -689,10 +689,7 @@ impl View {
                         Ok(_) => tr("G / Enter 분리", "G / Enter remove"),
                         Err(reason) => self.ranged_error(reason),
                     };
-                    let location = self
-                        .language
-                        .lookup_inline(&part.location, None, None)
-                        .unwrap_or(&part.location);
+                    let location = information::place(self.language, &part.location);
                     let mut hint = format!("{hint}   #{} {location}", it.id);
                     hint.push_str(self.dust_word(world.dusty(it.id)));
                     if let Some((damage, limit)) = world.gun_mod_damage(it.id) {
@@ -942,10 +939,7 @@ impl View {
                                 } else {
                                     tr("장착", "install")
                                 };
-                                let location = self
-                                    .language
-                                    .lookup_inline(&part.location, None, None)
-                                    .unwrap_or(&part.location);
+                                let location = information::place(self.language, &part.location);
                                 format!(
                                     "G {label}   {}s   {location}",
                                     seconds(u64::from(world.elapsed_cost(moves)))

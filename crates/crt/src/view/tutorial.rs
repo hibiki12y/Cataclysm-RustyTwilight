@@ -62,7 +62,7 @@ lessons! {
         "It is dark down here! Luckily you have a flashlight. Press '{light}' to turn it on.";
     PICKUP_WATER: "'~'는 물입니다. 이런 곳에서 빈 용기를 채울 수 있습니다. 거점 화면 '{homestead}'에서 '{fill}' 키와 방향을 누르십시오.",
         "'~' is water. You can fill containers here: open '{homestead}', then press '{fill}' and a direction.";
-    TOOK_PAINKILLER: "방금 먹은 것은 진통제입니다. 통증은 능력치를 깎고 느리게 만드니 늘 챙기십시오. 센 약은 어지럽게 하고, 중독되는 것도 있습니다.",
+    TOOK_PAINKILLER: "방금 먹은 것은 진통제입니다. 고통은 능력치를 깎고 느리게 만드니 늘 챙기십시오. 센 약은 어지럽게 하고, 중독되는 것도 있습니다.",
         "That was a painkiller. Keep some at hand, as pain lowers stats and slows you. Strong ones make you woozy, and some are addictive.";
     TOOK_CIG: "방금 먹은 것은 몸에 효과를 남깁니다. 효과는 캐릭터 화면 '{character}'에서 봅니다. 대부분 잠깐이지만 병처럼 오래가는 것도 있습니다.",
         "That drug placed an effect on you. See your effects on the character screen, '{character}'. Most are short; some last until cured.";
