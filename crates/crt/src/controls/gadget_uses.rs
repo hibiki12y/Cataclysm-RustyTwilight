@@ -44,13 +44,13 @@ const NO: u64 = 2;
 const QUESTION_SHIFT: u32 = 2;
 /// Colours that a painting tool offers.
 pub(crate) const COLORS: &[(&str, &str)] = &[
-    ("red", "빨강"),
-    ("orange", "주황"),
-    ("yellow", "노랑"),
-    ("green", "초록"),
-    ("blue", "파랑"),
-    ("black", "검정"),
-    ("white", "하양"),
+    ("red", "빨간색"),
+    ("orange", "오렌지"),
+    ("yellow", "노란색"),
+    ("green", "녹색"),
+    ("blue", "파란색"),
+    ("black", "검은색"),
+    ("white", "하얀색"),
 ];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -783,9 +783,9 @@ fn rows(game: &Session, key: Key, language: Language) -> Vec<PanelRow> {
             })
             .filter_map(|it| {
                 let now = match world.radio_channel(it.id) {
-                    Some(RadioChannel::Red) => tr("빨강", "Red"),
-                    Some(RadioChannel::Blue) => tr("파랑", "Blue"),
-                    Some(RadioChannel::Green) => tr("초록", "Green"),
+                    Some(RadioChannel::Red) => tr("빨간색", "Red"),
+                    Some(RadioChannel::Blue) => tr("파란색", "Blue"),
+                    Some(RadioChannel::Green) => tr("녹색", "Green"),
                     None => String::new(),
                 };
                 entry(
@@ -900,9 +900,9 @@ pub(crate) fn page(game: &Session, menu: &PanelMenu, language: Language) -> Opti
             list.action('n', tr("메모", "Note"));
         }
         Page::Mods => {
-            list.action('1', tr("빨강", "Red"));
-            list.action('2', tr("파랑", "Blue"));
-            list.action('3', tr("초록", "Green"));
+            list.action('1', tr("빨간색", "Red"));
+            list.action('2', tr("파란색", "Blue"));
+            list.action('3', tr("녹색", "Green"));
         }
         Page::Bury | Page::Ask => {
             list.action('.', tr("결정", "Choose"));
@@ -1018,9 +1018,9 @@ pub(crate) fn decorate(
     match it.action.action.as_str() {
         "inscribe" => list.action('i', tr("물건에", "Item")),
         "RADIOCONTROL" => {
-            list.action('1', tr("빨강", "Red"));
-            list.action('2', tr("파랑", "Blue"));
-            list.action('3', tr("초록", "Green"));
+            list.action('1', tr("빨간색", "Red"));
+            list.action('2', tr("파란색", "Blue"));
+            list.action('3', tr("녹색", "Green"));
         }
         "RADIOCAR" if world.rc_car_payload(it.item).is_empty() => {
             list.action('l', tr("싣기", "Load"));

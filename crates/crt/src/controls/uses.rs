@@ -1145,7 +1145,7 @@ mod tests {
         session.mission.last = Some((refused, 0));
         check_frames(&session, |language| {
             vec![language
-                .text("불이 필요합니다.", "You need a source of fire!")
+                .text("불씨가 필요합니다!", "You need a source of fire!")
                 .to_owned()]
         });
 
@@ -1278,7 +1278,7 @@ mod tests {
         check_frames(&game, |language| {
             let text = |ko: &str, en: &str| language.text(ko, en).to_owned();
             vec![
-                text("가두기/내려놓기", "Capture/place"),
+                text("포획/배치하기", "Capture/place"),
                 "Labrador mutt 1/10".into(),
             ]
         });
