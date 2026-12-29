@@ -306,19 +306,28 @@ impl<'a> World<'a> {
         Ok(due == 0 || holder.is_some_and(|holder| self.drain(holder, due)))
     }
 
-    /// The components go to the ground. A liquid needs a vessel in reach.
+    /// The components go to the ground. A liquid first fills the vessels in
+    /// reach; the ground takes it when they have no room, as in BN.
     fn empty_cooker(&mut self, item: u64) -> Result<()> {
         let state = self.item_state(item);
         let held = state.and_then(|state| state.vars.get(PARTS));
         let held: Vec<Held> = held.map_or(Ok(Vec::new()), |text| serde_json::from_str(text))?;
         self.clear_cooker(item)?;
+        let here = self.player;
         for part in held {
-            let mut next = self.clone();
-            let (here, mut out) = (self.player, Vec::new());
+            let kind = self.map().catalog().item_kind(&part.kind);
+            let kind = kind.context("an unknown component")?;
+            let (mut next, mut out) = (self.clone(), Vec::new());
             let laid =
                 next.make_aged_product(&part.kind, part.count, here, None, part.age, &mut out);
             if laid.is_ok() {
                 *self = next;
+            } else if self.item_definition(kind).is_some_and(|def| def.liquid) {
+                let age = i128::from(part.age) * i128::from(MOVES_PER_TURN);
+                let born = i128::from(self.elapsed_moves) - age;
+                self.place_loose_liquid(here, kind, u16::try_from(part.count)?, Some(born))?;
+            } else {
+                laid?;
             }
         }
         Ok(())
