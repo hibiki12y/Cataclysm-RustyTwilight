@@ -1039,6 +1039,27 @@ test('adjacent action prompts never offer to jump or peek in place', t => {
   }
 });
 
+/// Drawing by number uses the shortcut of each visible gun. After filtering,
+/// the only remaining pistol can still be number 2, even in the first row.
+test('the draw menu displays the original digits on both sides of a filter', t => {
+  const el = documentFor(t);
+  const modal = el();
+  const rows = ['M24', 'USP .45'].map((name, index) => ({
+    id: 2 ** 52 + 100 + index, shortcut: String(index + 1), enabled: true, cells: [name],
+  }));
+  for (const filter of ['', 'USP']) {
+    const shown = rows.slice(filter ? 1 : 0).map((row, index) => ({ ...row, selected: index === 0 }));
+    const list = { id: 'fire', title: 'Do what?', filter, rows: shown };
+    const snapshot = { ...scenario, map: false, mode: 'panel', list };
+    renderListModal(modal, el(), snapshot, 'player', 'en', { keymap: 'bn', onBack() {} });
+    const buttons = find(modal, 'list-scroll-wrap').children;
+    assert.equal(modal.dataset.uilist, 'true');
+    assert.deepEqual(buttons.map(b => find(b, 'list-shortcut')?.textContent), filter ? ['2'] : ['1', '2']);
+    assert.deepEqual(translateDomKey({ key: '2' }, snapshot, { keymap: 'bn' }).command,
+      { cmd: 'press', key: { char: '2' } });
+  }
+});
+
 /// NPC and vehicle menus can carry shortcuts on individual rows only.
 /// Show their exact case and send the same choice for touch and keyboard.
 test('examine rows show shortcuts even without a whole-menu action', t => {

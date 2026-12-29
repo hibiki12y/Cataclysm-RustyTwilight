@@ -818,6 +818,12 @@ impl Session<'_> {
             self.panel.row = Some(row);
             return Ok(());
         }
+        if panel == super::bn::FIRE.id
+            && !menu.filter.is_empty()
+            && !data::visible(self).contains(&row)
+        {
+            bail!(Gone("the filter hides this weapon"));
+        }
         if panel == super::community::TALK.id && self.mission.scenario_world() && row != NO_ROW {
             if !menu.filter.is_empty() && !data::visible(self).contains(&row) {
                 bail!(Gone("the filter hides this reply"));
@@ -1417,6 +1423,16 @@ impl Session<'_> {
                     text: self.panel.filter.clone(),
                     limit: FILTER_LIMIT,
                 });
+            }
+            '0'..='9' if self.panel.id == super::bn::FIRE.id => {
+                // Record the physical row and the same deed as Enter.
+                let list = data::current(self, Language::default()).context("no draw menu")?;
+                let draw = list
+                    .rows
+                    .iter()
+                    .find(|row| row.shortcut == Some(key))
+                    .context("no such weapon in this list")?;
+                return self.pick(list.id, draw.id, '.');
             }
             'w' if self.examine_fixture_available() => {
                 return self.pick(super::look::EXAMINE.id, NO_ROW, key);

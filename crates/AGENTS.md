@@ -282,6 +282,8 @@
 - Test the Police Officer's first f and Enter before handling any items.
   Reload before and after drawing. The original holster, gun and magazine
   ids must survive, and an older save must keep its loose pistol.
+  Check that draw numbers are visible in the desktop menu and still
+  select the same guns after filtering. The menu hides its cursor.
 - Wield a gun as the Bionic Gangster before testing the Shotgun Arm's
   empty-hand check. Account for all 20 shells across firing and resume.
 - Check both outfits for each profession with `all_scenario_outfits_match_bn_and_reload`.

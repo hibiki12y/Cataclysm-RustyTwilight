@@ -2242,7 +2242,10 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
       btn.className = classes.join(' ');
       btn.dataset.rowId = String(row.id);
       btn.disabled = !canMutate || Boolean(list.edit);
-      btn.appendChild(el('span', 'list-cursor', row.selected ? '»' : ' '));
+      const shortcut = list.id === 'fire' && row.shortcut;
+      // The desktop uilist hides the cursor but must show the key.
+      btn.appendChild(shortcut ? el('span', 'list-shortcut bn-fg-lgreen', shortcut)
+        : el('span', 'list-cursor', row.selected ? '»' : ' '));
       const cells = Array.isArray(row.cells) ? row.cells : [];
       // In V, give the name the wide column. The location stays visible
       // on the right and each sorted category gets a single heading.

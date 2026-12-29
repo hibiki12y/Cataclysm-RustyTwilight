@@ -1278,7 +1278,10 @@ pub(crate) fn rows(list: &ListPanel, cols: u16, rows: u16) -> Vec<Row> {
         .saturating_sub(room / 2)
         .min(list.rows.len().saturating_sub(room));
     let entry = |row: &PanelRow| {
-        let mut text = String::from(if row.selected { "  > " } else { "    " });
+        let mut text = match (list.id, row.shortcut) {
+            ("fire", Some(key)) => format!("{} {key} ", if row.selected { '>' } else { ' ' }),
+            _ => String::from(if row.selected { "  > " } else { "    " }),
+        };
         for (cell, &size) in row.cells.iter().zip(&sizes) {
             let cell = fit_name(cell, size);
             let gap = size.saturating_sub(cell.width()) + 2;

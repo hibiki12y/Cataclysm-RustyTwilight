@@ -85,6 +85,100 @@ fn police_officer_draws_the_issued_pistol_and_aims() {
     assert_eq!(loaded.mission.world.wielded_ranged(), Some(gun));
 }
 
+/// A digit must draw the same pistol as Enter and record its physical row.
+/// Compare both paths from a saved police outfit, then reload the aimed gun.
+#[test]
+fn quick_draw_digit_replays_the_same_pistol_as_enter() {
+    use crate::{
+        client::{tests::Table, Input},
+        controls::Mode,
+    };
+    let mut game = play("evacuee", "cop");
+    let [draw] = game.mission.world.quick_draws().try_into().unwrap();
+    let mut desk = Table::new(&game);
+    desk.press(Input::Char('*'), &mut game);
+    let mut enter = reload(&game);
+    desk.press(Input::Enter, &mut enter);
+    desk.press(Input::Char('1'), &mut game);
+    assert_eq!(game.mode, Mode::Aim);
+    assert_eq!(game.commands(), enter.commands());
+    assert_eq!(game.mission.world.elapsed_moves(), 76);
+    let loaded = reload(&game);
+    assert_eq!(loaded.mode, Mode::Aim);
+    assert_eq!(loaded.mission.world.weapon_instance(), Some(draw.gun));
+    assert_eq!(loaded.mission.world.wielded_ranged().unwrap().rounds, 12);
+}
+
+/// The sniper's M24 and pistol have distinct holsters. Keep each digit with
+/// its gun when the cursor moves or a filter hides the other row.
+#[test]
+fn quick_draw_digits_stay_with_the_visible_guns() {
+    use crate::{
+        client::{tests::Table, Input},
+        controls::Mode,
+    };
+    let mut game = play("evacuee", "sniper_police");
+    let [rifle, pistol] = game.mission.world.quick_draws().try_into().unwrap();
+    let mut desk = Table::new(&game);
+    desk.press(Input::Char('*'), &mut game);
+    let list = crate::view::panels::current(&game, Language::En).unwrap();
+    let [first, second] = list.rows.as_slice() else {
+        panic!("{list:?}")
+    };
+    assert!(first.selected && !second.selected);
+    assert_eq!((first.shortcut, second.shortcut), (Some('1'), Some('2')));
+    let terminal = crate::view::View {
+        language: Language::En,
+        color: false,
+    };
+    let frame = terminal.frame(&game, 80, 24);
+    assert!(
+        frame.contains("> 1 Draw: M24") && frame.contains("  2 Draw: USP"),
+        "{frame}"
+    );
+    let mut direct = reload(&game);
+    desk.press(Input::Char('2'), &mut direct);
+    assert_eq!(direct.mode, Mode::Aim);
+    assert_eq!(direct.mission.world.weapon_instance(), Some(pistol.gun));
+    assert_eq!(direct.mission.world.quick_draws(), [rifle]);
+
+    let mut other = reload(&game);
+    desk.press(Input::Down, &mut other);
+    desk.press(Input::Char('1'), &mut other);
+    assert_eq!(other.mission.world.weapon_instance(), Some(rifle.gun));
+    assert_eq!(other.mission.world.quick_draws(), [pistol]);
+
+    desk.press(Input::Char('/'), &mut game);
+    desk.press(Input::Char('1'), &mut game);
+    assert_eq!(game.text_field().unwrap().text, "1");
+    desk.press(Input::Backspace, &mut game);
+    game.type_text("USP").unwrap();
+    desk.press(Input::Enter, &mut game);
+    let mut game = reload(&game);
+    let shown = crate::view::panels::current(&game, Language::Ko).unwrap();
+    assert_eq!(shown.rows.len(), 1);
+    assert_eq!(shown.rows[0].id, second.id);
+    assert_eq!(shown.rows[0].shortcut, Some('2'));
+    let frame = terminal.frame(&game, 80, 24);
+    assert!(
+        frame.contains("> 2 Draw: USP") && !frame.contains("Draw: M24"),
+        "{frame}"
+    );
+    let before = game.commands().to_owned();
+    for key in ['0', '1', '3', '9'] {
+        assert!(game.key(key).is_err());
+    }
+    assert!(game.pick("fire", first.id, '.').is_err());
+    assert_eq!(game.mode, Mode::Panel);
+    assert_eq!(game.commands(), before);
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    assert_eq!(game.mission.world.weapon_instance(), None);
+    desk.press(Input::Char('2'), &mut game);
+    assert_eq!(game.mode, Mode::Aim);
+    assert_eq!(game.commands(), direct.commands());
+    assert_eq!(game.mission.world.weapon_instance(), Some(pistol.gun));
+}
+
 /// In BN TARGET the left button can only point, even on the reticle.
 /// Compare two clicks and a right-button shot to the ordinary fire key.
 #[test]
