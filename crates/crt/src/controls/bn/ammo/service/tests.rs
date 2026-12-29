@@ -417,6 +417,40 @@ fn battery_messages_use_the_korean_name_of_the_device() {
     assert!(line.starts_with("손전등 (꺼짐)에서 꺼냈습니다"), "{line}");
 }
 
+/// What: the terminal says that there is nothing to reload only above an empty
+/// list. Why: it had said so above guns and magazines that could be chosen.
+/// How: draw the list with a pistol and its magazines at both sizes in both
+/// languages, then take all rows away and see that a line takes their place.
+#[test]
+fn the_terminal_keeps_the_empty_line_for_an_empty_list() {
+    let (mut game, ids) = equipped(&["glock_19", "glockmag", "glockmag", "9mm"]);
+    let missing = |frame: &String| {
+        [
+            "nothing to reload",
+            "장전할 것이 없습니다",
+            "No compatible",
+            "맞는 탄약이나 탄창이 없습니다",
+        ]
+        .iter()
+        .any(|text| frame.contains(text))
+    };
+    game.open_panel(RELOAD.id).unwrap();
+    for frame in frames(&game) {
+        assert!(frame.contains(&format!("#{}", ids[0])), "{frame}");
+        assert!(!missing(&frame), "{frame}");
+    }
+    game.pick(RELOAD.id, ids[1], '.').unwrap();
+    for frame in frames(&game) {
+        assert!(frame.contains(&format!("#{}", ids[3])), "{frame}");
+        assert!(!missing(&frame), "{frame}");
+    }
+    let mut empty = current(&game, Language::En).unwrap();
+    empty.rows.clear();
+    let shown = crate::view::panels::rows(&empty, 80, 24);
+    let shown = format!("{shown:?}");
+    assert!(shown.contains("No compatible"), "{shown}");
+}
+
 /// What: the line about a magazine dropped for a full one names the magazine
 /// and the gun in Korean. Why: its first half came from the drop message, which
 /// had the English name for a player without language files. How: change the
