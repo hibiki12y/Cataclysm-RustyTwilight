@@ -64,29 +64,47 @@ pub(super) fn section<'a>(
     } else {
         return Ok(None);
     };
-    let mut drawn = if rail {
-        MapLibrary::subway(
-            data,
-            sides,
-            around
-                .toward(8)
-                .is_some_and(|id| facing(id, "sewer_sub_station").is_some()),
-            seed,
-        )?
-    } else {
+    if !rail {
+        return MapLibrary::connected_sewer(data, sides, around, seed).map(Some);
+    }
+    let mut drawn = MapLibrary::subway(
+        data,
+        sides,
+        around
+            .toward(8)
+            .is_some_and(|id| facing(id, "sewer_sub_station").is_some()),
+        seed,
+    )?;
+    cross_connections(data, &mut drawn, around, sides, true)?;
+    Ok(Some(drawn))
+}
+
+impl MapLibrary {
+    /// BN records the closed side of an end and the open sides of other sewers.
+    pub(crate) fn sewer_exits(id: &str) -> Option<[bool; 4]> {
+        line(id, "sewer")
+    }
+
+    /// A sewer may join a manhole above, a station below or tracks alongside.
+    pub(crate) fn connected_sewer<'a>(
+        data: &'a Catalog,
+        sides: [bool; 4],
+        around: &Neighbors,
+        seed: u64,
+    ) -> Result<GeneratedMap<'a>> {
         let down = around
             .toward(9)
             .is_some_and(|id| facing(id, "underground_sub_station").is_some());
-        MapLibrary::sewer(
+        let mut drawn = Self::sewer(
             data,
             sides,
             around.toward(8) == Some("road_nesw_manhole"),
             down,
             seed,
-        )?
-    };
-    cross_connections(data, &mut drawn, around, sides, rail)?;
-    Ok(Some(drawn))
+        )?;
+        cross_connections(data, &mut drawn, around, sides, false)?;
+        Ok(drawn)
+    }
 }
 
 fn line(id: &str, kind: &str) -> Option<[bool; 4]> {

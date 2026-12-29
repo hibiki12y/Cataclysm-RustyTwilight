@@ -168,19 +168,193 @@ fn stairs_lead_into_a_drawn_floor() {
     assert_eq!(back.elevation(), -1);
 }
 
+fn manhole() -> Files {
+    let files = outpost(fields(), |map| {
+        map[0]["terrain"] = json!([["t_pavement", 65], "t_manhole", ["t_pavement", 78]]);
+    });
+    let mut layers = vec![json!([["empty_rock", 32400]]); 21];
+    layers[10] = json!([["field", 32399], ["road_nesw_manhole", 1]]);
+    layers[9] = json!([["empty_rock", 32399], ["sewer_end_south", 1]]);
+    files.write("o.-1.-1", json!({"layers": layers}));
+    files
+}
+
+/// An open manhole must reach the ladder below it, even if BN saved only the road.
+/// Draw the sewer on descent, check its closed south end, then resume and climb back.
+#[test]
+fn an_unsaved_sewer_connects_to_the_manhole_above() {
+    let (_, maps) = checkout();
+    let save = import(&manhole());
+    let mut w = drawn(&save, 42);
+    let start = w.player();
+    assert!(w.can_draw_native_floor(Vertical::Down));
+    w.draw_native_floor(maps, Vertical::Down).unwrap();
+    w.travel_native(Vertical::Down).unwrap();
+    assert_eq!(w.elevation(), -1);
+    assert_eq!(w.map().at(w.player()).unwrap().terrain.id, "t_ladder_up");
+    assert_eq!(
+        w.map().at(Point { x: 59, y: 48 }).unwrap().terrain.id,
+        "t_sewage"
+    );
+    assert_eq!(
+        w.map().at(Point { x: 59, y: 71 }).unwrap().terrain.id,
+        "t_rock"
+    );
+    assert!(w.take_news().is_empty());
+    let mut back = resumed(&save, 42, &w);
+    assert_eq!(picture(&back), picture(&w));
+    back.travel_native(Vertical::Up).unwrap();
+    assert_eq!(back.elevation(), 0);
+    assert_eq!(back.player(), start);
+    assert_eq!(back.map().at(start).unwrap().terrain.id, "t_manhole");
+}
+
+/// Sewer walls used to turn into walkable dirt. Check the four edges of each
+/// channel and walk from the saved quadrant into the rock of a closed end.
+#[test]
+fn an_unsaved_sewer_keeps_its_direction_and_saved_quadrant() {
+    for (id, exits) in [
+        ("sewer_end_east", "w"),
+        ("sewer_end_west", "e"),
+        ("sewer_end_north", "s"),
+        ("sewer_ns", "ns"),
+        ("sewer_es", "es"),
+        ("sewer_nsw", "nsw"),
+        ("sewer_nesw", "nesw"),
+    ] {
+        let files = outpost(json!([["empty_rock", 32399], [id, 1]]), |_| {});
+        let save = import(&files);
+        let mut w = drawn(&save, 42);
+        for (side, x, y) in [('n', 59, 48), ('e', 71, 59), ('s', 59, 71), ('w', 48, 59)] {
+            let expected = if exits.contains(side) {
+                "t_sewage"
+            } else {
+                "t_rock"
+            };
+            assert_eq!(
+                w.map().at(Point { x, y }).unwrap().terrain.id,
+                expected,
+                "{id} {side}"
+            );
+        }
+        assert_eq!(w.map().at(w.player()).unwrap().terrain.id, "t_floor");
+        assert!(w.take_news().is_empty());
+        if id == "sewer_end_east" {
+            for _ in 0..5 {
+                assert_eq!(w.apply(Action::Step(Direction::North)), Outcome::Moved);
+            }
+            assert_eq!(w.apply(Action::Step(Direction::North)), Outcome::Blocked);
+            assert_eq!(w.player(), Point { x: 65, y: 60 });
+        }
+    }
+}
+
+/// A saved landing takes precedence over generation. Put a ladder off center
+/// in a fully saved sewer, descend and check the original rock floor after reload.
+#[test]
+fn a_saved_sewer_keeps_its_ladder_and_floor() {
+    let files = manhole();
+    let dir = files.0.join("maps/-1.-1.-1");
+    fs::create_dir_all(&dir).unwrap();
+    let mut floor = Vec::new();
+    for x in [-2, -1] {
+        for y in [-2, -1] {
+            let tiles = if (x, y) == (-1, -1) {
+                json!([["t_rock_floor", 65], "t_ladder_up", ["t_rock_floor", 78]])
+            } else {
+                json!([["t_rock_floor", 144]])
+            };
+            floor.push(json!({"version":30, "coordinates":[x,y,-1], "terrain":tiles}));
+        }
+    }
+    fs::write(
+        dir.join("-1.-1.-1.map"),
+        serde_json::to_vec(&floor).unwrap(),
+    )
+    .unwrap();
+    let save = import(&files);
+    let mut w = drawn(&save, 42);
+    assert!(!w.can_draw_native_floor(Vertical::Down));
+    w.travel_native(Vertical::Down).unwrap();
+    assert_eq!(w.player(), Point { x: 65, y: 65 });
+    let back = resumed(&save, 42, &w);
+    for y in 48..72 {
+        for x in 48..72 {
+            let p = Point { x, y };
+            let expected = if p == back.player() {
+                "t_ladder_up"
+            } else {
+                "t_rock_floor"
+            };
+            assert_eq!(back.map().at(p).unwrap().terrain.id, expected);
+        }
+    }
+}
+
+/// Old imports could walk on dirt inside a sewer. Remove the new direction
+/// data and resume on a square that would otherwise become solid rock.
+#[test]
+fn an_older_import_keeps_its_open_ground_inside_a_sewer() {
+    let files = outpost(json!([["empty_rock", 32399], ["sewer_ns", 1]]), |_| {});
+    let mut raw = serde_json::to_value(import(&files)).unwrap();
+    let atlas = raw["atlas"].as_object_mut().unwrap();
+    assert_eq!(
+        atlas.remove("sewers").unwrap(),
+        json!({"sewer_ns": [true,false,true,false]})
+    );
+    let old: BnSave = serde_json::from_value(raw.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&old).unwrap(), raw);
+    let mut w = drawn(&old, 42);
+    assert_eq!(w.take_news(), [WorldNews::OpenGround("sewer_ns".into())]);
+    for _ in 0..6 {
+        assert_eq!(w.apply(Action::Step(Direction::North)), Outcome::Moved);
+    }
+    let mut back = resumed(&old, 42, &w);
+    assert_eq!(back.player(), Point { x: 65, y: 59 });
+    assert_eq!(back.map().at(back.player()).unwrap().terrain.id, "t_dirt");
+    assert!(back.take_news().is_empty());
+}
+
+/// Only BN's linear sewer ids can claim exits. Check a lookalike id on import
+/// and reject checkpoints that rename a channel or reverse its connections.
+#[test]
+fn an_unknown_sewer_id_cannot_claim_directions() {
+    let files = outpost(
+        json!([["empty_rock", 32398], ["sewer_ns", 1], ["sewer_service", 1]]),
+        |_| {},
+    );
+    let save = import(&files);
+    let mut w = drawn(&save, 42);
+    assert_eq!(
+        w.take_news(),
+        [WorldNews::OpenGround("sewer_service".into())]
+    );
+    for wrong in [
+        json!({"sewer_service": [true,false,true,false]}),
+        json!({"sewer_ns": [false,true,false,true]}),
+    ] {
+        let mut raw = serde_json::to_value(&save).unwrap();
+        raw["atlas"]["sewers"] = wrong;
+        assert!(serde_json::from_value::<BnSave>(raw)
+            .unwrap()
+            .validate()
+            .is_err());
+    }
+}
+
 /// What: a terrain that CRT cannot draw is open ground and named once. Why: the game must
 /// say what it left out. How: read the news, save, resume and draw another area with it.
 #[test]
 fn a_terrain_that_cannot_be_drawn_is_open_ground_and_named_once() {
     let (_, maps) = checkout();
-    let files = outpost(json!([["sewer_ns", 32400]]), |_| {});
+    let files = outpost(json!([["subway_ns", 32400]]), |_| {});
     let save = import(&files);
     let mut w = drawn(&save, 7);
     assert_eq!(
         w.map().at(Point { x: 3, y: 3 }).unwrap().terrain.id,
         "t_dirt"
     );
-    let name = vec![WorldNews::OpenGround("sewer_ns".into())];
+    let name = vec![WorldNews::OpenGround("subway_ns".into())];
     assert_eq!(w.take_news(), name);
     let mut back = resumed(&save, 7, &w);
     assert_eq!(back.take_news(), []);
