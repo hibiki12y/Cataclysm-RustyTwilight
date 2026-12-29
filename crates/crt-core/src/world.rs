@@ -541,6 +541,8 @@ pub struct World<'a> {
     blocked_damage: u16,
     /// Moves that the last action was charged. Feedback only, never saved.
     moves_charged: u32,
+    /// Why the last action did not move the held vehicle. Feedback only.
+    failed_drag: Option<vehicles::FailedDrag<'a>>,
     last_hit: Option<(BodyPart, u16)>,
     damage_dealt: u16,
     last_target: Option<ZombieKind<'a>>,
@@ -686,6 +688,7 @@ impl<'a> World<'a> {
             struck: None,
             blocked_damage: 0,
             moves_charged: 0,
+            failed_drag: None,
             last_hit: None,
             damage_dealt: 0,
             suffer_delay: 0,
@@ -986,6 +989,7 @@ impl<'a> World<'a> {
             struck: self.struck.clone(),
             blocked_damage: self.blocked_damage,
             moves_charged: self.moves_charged,
+            failed_drag: self.failed_drag.clone(),
             last_hit: self.last_hit,
             damage_dealt: self.damage_dealt,
             last_target: self.last_target,
@@ -1155,6 +1159,7 @@ impl<'a> World<'a> {
 
     /// Resolve the player action before advancing living monsters. Failed actions cost nothing.
     pub fn apply(&mut self, action: Action) -> Outcome {
+        self.failed_drag = None;
         // Somebody else's thing needs the player's agreement first.
         if self.theft_question(action).is_some() && !self.theft_allowed() {
             return Outcome::Blocked;

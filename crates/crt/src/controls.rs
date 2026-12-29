@@ -845,8 +845,6 @@ impl<'a> Session<'a> {
         if matches!(action, Action::Aim(_)) {
             self.commands.push('*');
         }
-        // What stands in the way can walk off while the try takes time.
-        let drag = vehicles::grab::warning(&self.mission.world, action);
         if let Action::Sleep(moves) = action {
             self.start_sleep(moves);
         } else {
@@ -894,7 +892,7 @@ impl<'a> Session<'a> {
                 warning = door_warning(&self.mission.world, action)
                     .or_else(|| friend_warning(&self.mission.world, action))
                     .or_else(|| seat_warning(&self.mission.world, action))
-                    .or(drag);
+                    .or_else(|| vehicles::grab::warning(&self.mission.world));
             }
             // A commit clears the old report, so a try that took time tells
             // its reason after it.

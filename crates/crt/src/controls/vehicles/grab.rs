@@ -3,8 +3,8 @@
 
 use anyhow::{ensure, Result};
 use crt_core::{
-    vehicles::{ShoveRefusal, Vehicle},
-    Action, Direction, Point, World,
+    vehicles::{Obstacle, ShoveRefusal, Vehicle},
+    Direction, Point, World,
 };
 
 use super::handling::Row;
@@ -113,24 +113,18 @@ fn text(why: ShoveRefusal) -> (&'static str, &'static str) {
 }
 
 /// Why the step that the survivor tried did not drag the held vehicle.
-pub(crate) fn warning(world: &World<'_>, action: Action) -> Option<Message> {
-    let Action::Step(direction) = action else {
-        return None;
-    };
-    let why = world.drag_refusal(direction)?;
+pub(crate) fn warning(world: &World<'_>) -> Option<Message> {
+    let failed = world.failed_drag()?;
     let held = world.vehicle(world.vehicle_grab()?.vehicle)?;
     let [ko, en] = LANGUAGES.map(|l| l.scenario_vehicle_name(world, held));
-    if let ShoveRefusal::TooHeavy { .. } = why {
+    if let ShoveRefusal::TooHeavy { .. } = failed.why {
         return Some(Message::new(
             Tone::Danger,
             &format!("{ko}(을)를 움직이기엔 힘이 부족합니다."),
             &format!("You lack the strength to move the {en}"),
         ));
     }
-    let hit = world
-        .drag_obstacle(direction)
-        .filter(|_| why == ShoveRefusal::Blocked)
-        .and_then(|at| obstacle(world, at));
+    let hit = failed.seen.as_ref().and_then(|seen| name(world, seen));
     if let Some([ko_hit, en_hit]) = hit {
         return Some(Message::new(
             Tone::Plain,
@@ -138,35 +132,27 @@ pub(crate) fn warning(world: &World<'_>, action: Action) -> Option<Message> {
             &format!("The {en} collides with {en_hit}."),
         ));
     }
-    let (ko, en) = text(why);
+    let (ko, en) = text(failed.why);
     Some(Message::new(Tone::Warn, ko, en))
 }
 
 const LANGUAGES: [Language; 2] = [Language::Ko, Language::En];
 
-/// `veh_collision::target_name` in Korean and English: a vehicle, then a
-/// creature, then the ground. `None` for anything that is out of sight.
-fn obstacle(world: &World<'_>, at: Point) -> Option<[String; 2]> {
-    if !world.can_see(at) {
-        return None;
-    }
+/// The name of an obstacle in Korean and English.
+fn name(world: &World<'_>, obstacle: &Obstacle<'_>) -> Option<[String; 2]> {
     let the = |[ko, en]: [&str; 2]| Some([ko.to_owned(), format!("the {en}")]);
-    if let Some(v) = world.vehicle_at(at) {
-        return the(LANGUAGES.map(|l| l.scenario_vehicle_name(world, v)));
-    }
-    if let Some(npc) = world.npc_at(at) {
-        let data = world.map().catalog();
-        return Some(LANGUAGES.map(|l| l.scenario_resident_name(data, npc).to_owned()));
-    }
-    if let Some(monster) = world.monsters().iter().find(|m| m.position == at) {
-        if !world.can_see_monster(monster) {
-            return None;
+    match obstacle {
+        Obstacle::Vehicle(id) => {
+            let v = world.vehicle(*id)?;
+            the(LANGUAGES.map(|l| l.scenario_vehicle_name(world, v)))
         }
-        return the(LANGUAGES.map(|l| l.creature_name(world, monster)));
+        Obstacle::Resident(id) => {
+            let (data, npc) = (world.map().catalog(), world.npc(*id)?);
+            Some(LANGUAGES.map(|l| l.scenario_resident_name(data, npc).to_owned()))
+        }
+        Obstacle::Monster(monster) => the(LANGUAGES.map(|l| l.creature_name(world, monster))),
+        Obstacle::Tile(def) => the([Language::scenario_korean_tile_name(def), &def.name]),
     }
-    let cell = world.map().at(at)?;
-    let def = cell.furniture.unwrap_or(cell.terrain);
-    the([Language::scenario_korean_tile_name(def), &def.name])
 }
 
 impl Session<'_> {
