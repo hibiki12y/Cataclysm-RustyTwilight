@@ -4395,6 +4395,13 @@ function paintChart({ canvas, paint }) {
 
 // Category, recipe and batch picks only move the server cursor. Crafting
 // requires a separate confirmation after the work site preview is known.
+/** Coloured text of BN: each line is a list of [text, colour]. */
+function textLine(parts) {
+  const line = el('div', 'bn-text');
+  for (const [text, fg] of parts) line.appendChild(el('span', 'xt-fg-' + fg, text));
+  return line;
+}
+
 function renderRecipeSheet(modal, snapshot, role, lang, handlers) {
   const sheet = snapshot.recipes;
   const info = sheet.details;
@@ -4491,7 +4498,7 @@ function renderRecipeSheet(modal, snapshot, role, lang, handlers) {
       const button = pick('screen-row' + (selected ? ' selected' : ''), undefined, row.pick, browsing);
       button.setAttribute('aria-current', String(selected));
       if (!sheet.batch) button.appendChild(el('span', 'recipe-index', String(row.index + 1)));
-      button.appendChild(el('span', '', (row.favorite ? '★ ' : '') + row.label));
+      button.appendChild(el('span', row.ready ? 'recipe-ready' : 'recipe-lacking', (row.favorite ? '★ ' : '') + row.label));
       rows.appendChild(button);
       if (selected) current = button;
     }
@@ -4519,31 +4526,25 @@ function renderRecipeSheet(modal, snapshot, role, lang, handlers) {
     split.appendChild(rows);
   }
   if (info) {
-    detail.appendChild(el('div', 'detail-pane-title bn-fg-yellow', info.name + '  ×' + info.amount));
-    if (sheet.result) {
-      if (info.size) detail.appendChild(el('div', 'bn-fg-lcyan', info.size));
-      if (info.description) detail.appendChild(el('div', 'list-detail', info.description));
+    const needs = el('div', 'recipe-needs');
+    needs.appendChild(el('div', 'detail-pane-title bn-fg-yellow', info.name + '  ×' + info.amount));
+    for (const [index, parts] of info.requirements.slice(0, 256).entries()) {
+      const line = textLine(parts);
+      needs.appendChild(line);
+      if (!sheet.result && info.detail && info.detail === index) target = line;
     }
-    detail.appendChild(el('div', 'bn-fg-lcyan',
-      [info.duration, info.skill].filter(Boolean).join('  ·  ')));
-    if (info.speed) detail.appendChild(el('div', 'list-detail', info.speed));
-    if (info.book) detail.appendChild(el('div', 'list-detail', title('책', 'Book') + ' · ' + info.book));
-    detail.appendChild(el('div', info.problem ? 'bn-fg-lred' : 'bn-fg-lgreen',
+    needs.appendChild(el('div', 'recipe-verdict ' + (info.problem ? 'bn-fg-lred' : 'bn-fg-lgreen'),
       info.problem || title('제작 가능', 'Ready to craft')));
     if (!sheet.result) {
-      detail.appendChild(pick('recipe-start', '[Enter] ' + title('제작', 'Craft'),
+      needs.appendChild(pick('recipe-start', '[Enter] ' + title('제작', 'Craft'),
         { cmd: 'press', key: 'enter' }, browsing && !info.problem));
     }
-    if (info.requirements.length) {
-      detail.appendChild(el('div', 'recipe-needs bn-fg-lcyan', title(
-        '요구 조건 · 각 묶음에서 한 가지 필요', 'Requirements · One option per group')));
-    }
-    for (const [index, line] of info.requirements.slice(0, 256).entries()) {
-      const item = el('div', 'list-detail', line);
-      detail.appendChild(item);
-      if (!sheet.result && info.detail && info.detail === index) target = item;
-    }
-    if (!sheet.result && info.description) detail.appendChild(el('div', 'recipe-description', info.description));
+    const product = el('div', 'recipe-product');
+    product.appendChild(el('div', 'recipe-product-name', info.name));
+    if (info.size) product.appendChild(el('div', 'bn-fg-lcyan', info.size));
+    if (info.description) product.appendChild(el('div', 'recipe-description', info.description));
+    detail.appendChild(needs);
+    detail.appendChild(product);
   }
   split.appendChild(detail);
   modal.appendChild(split);
@@ -5069,6 +5070,7 @@ function renderConstructionSheet(modal, snapshot, role, lang, handlers) {
   const split = el('div', 'list-split-body construction-split');
   const rows = el('div', 'list-scroll-wrap construction-projects');
   let current;
+  let target;
   for (const project of sheet.rows.slice(0, 51)) {
     const selected = project.index === sheet.selected;
     const button = pick('screen-row' + (selected ? ' selected' : ''), undefined, project.pick, choosing);
@@ -5086,9 +5088,9 @@ function renderConstructionSheet(modal, snapshot, role, lang, handlers) {
   const detail = el('div', 'list-detail-pane construction-detail');
   if (info) {
     detail.appendChild(el('div', 'detail-pane-title bn-fg-yellow', info.name));
-    const stage = title('단계', 'Stage') + ' ' + info.stage + '/' + info.stages;
-    detail.appendChild(el('div', 'bn-fg-lcyan', stage + '  ·  ' + info.duration));
-    if (info.result) detail.appendChild(el('div', 'bn-fg-white', title('결과', 'Result') + ' · ' + info.result));
+    const category = el('div', 'construction-category', title('분류: ', 'Category: '));
+    category.appendChild(el('span', 'xt-fg-5', info.category));
+    detail.appendChild(category);
     if (info.problem) detail.appendChild(el('div', 'bn-fg-lred', info.problem));
     const projection = snapshot.overmap_mini?.kind === 'scenario' ? handlers.projection : 'square';
     const sites = info.directions.slice(0, 8).map(dir => {
@@ -5108,13 +5110,16 @@ function renderConstructionSheet(modal, snapshot, role, lang, handlers) {
       detail.appendChild(pick('construction-site', '[Enter] ' + title('건설', 'Build') + '  ' + arrows,
         key('.'), choosing));
     }
-    for (const line of info.requirements.slice(0, 256)) {
-      detail.appendChild(el('div', 'list-detail', line));
+    for (const [index, parts] of info.requirements.slice(0, 256).entries()) {
+      const line = textLine(parts);
+      detail.appendChild(line);
+      if (info.detail && info.detail === index) target = line;
     }
   }
   split.appendChild(detail);
   modal.appendChild(split);
   current?.scrollIntoView?.({ block: 'nearest' });
+  target?.scrollIntoView?.({ block: 'start' });
 
   const visible = item => {
     if (!choosing || ['[', ']', '.'].includes(item.key)) return false;
@@ -6665,12 +6670,12 @@ export function buildPauseMenuItems(state, handlers) {
   for (const [id, key, ko, en] of [
     ['pickup-rules', bn ? '3' : '1', '자동 줍기 관리', 'Autopickup manager'],
     ['safe_mode', bn ? '5' : '2', '안전 모드 관리', 'Safe Mode manager'],
+    ['world-mods', bn ? '8' : '3', '활성화된 모드 목록', 'Active World Mods'],
   ]) {
     if (interactive && available(id)) {
       items.push({ key, label: tr(lang, ko, en), submenu: true, run: () => handlers.onPanel?.(id) });
     }
   }
-    ['world-mods', bn ? '8' : '3', '활성화된 모드 목록', 'Active World Mods'],
   if (interactive && game.map && game.mode === 'move') {
     items.push({ key: bn ? '9' : 'a', label: tr(lang, '행동 메뉴', 'Action Menu'), submenu: true, run: handlers.onActions });
   }

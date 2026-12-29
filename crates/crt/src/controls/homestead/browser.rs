@@ -41,6 +41,15 @@ pub(super) struct Browser {
     previous_filter: Option<String>,
 }
 
+/// The seen squares on which a construction could go.
+pub(crate) fn around<'a>(game: &'a Mission) -> impl Iterator<Item = crt_core::Cell<'a>> {
+    Direction::ALL
+        .into_iter()
+        .filter_map(|dir| neighbor(game, dir))
+        .filter(|&p| game.world.can_see(p))
+        .filter_map(|p| game.world.map().at(p))
+}
+
 /// A selectable construction and its possible materials or prior stages.
 pub(crate) struct Project<'a> {
     options: Vec<BuildRow<'a>>,
@@ -59,7 +68,7 @@ impl<'a> BuildRow<'a> {
         }
     }
 
-    fn category(self) -> &'a str {
+    pub(crate) fn category(self) -> &'a str {
         let category = match self {
             Self::Build(plan) => plan.rules.category.as_str(),
             Self::Takedown(plan) => plan.category.as_str(),
@@ -602,6 +611,12 @@ mod tests {
         assert_eq!(sheet["rows"].as_array().unwrap().len(), 51);
         assert!(sheet["total"].as_u64().unwrap() > 51);
         let row: Command = serde_json::from_value(sheet["rows"][4]["pick"].clone()).unwrap();
+        // The text of the first project follows BN's order and colours.
+        let lines = sheet["details"]["requirements"].as_array().unwrap();
+        assert_eq!(lines[0][0][0], "Stage/Variant #1: ");
+        assert_eq!(lines[0][1][1], 9);
+        assert!(lines.contains(&serde_json::json!([["Tools required:", 7]])));
+        assert!(lines.contains(&serde_json::json!([["> ", 7], ["NONE", 2]])));
         let favorites = serde_json::from_value(sheet["tabs"][0]["pick"].clone()).unwrap();
         table.done(row.clone(), &mut game);
         assert_eq!(game.homestead.index, 4);

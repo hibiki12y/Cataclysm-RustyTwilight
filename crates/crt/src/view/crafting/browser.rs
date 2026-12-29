@@ -4,8 +4,12 @@
 use crt_core::{crafting::Recipe, Described};
 use unicode_width::UnicodeWidthStr;
 
-use super::{fit_name, recipe_eta, Language, Session, View, AMBER, WATER};
-use crate::{client::Command, controls::CraftMenu, view::panels::wrap};
+use super::{fit_name, Language, Session, View, AMBER, WATER};
+use crate::{
+    client::Command,
+    controls::CraftMenu,
+    view::{panels::wrap, requirement_text::TextLine},
+};
 
 impl Language {
     fn recipe_label(self, value: &str) -> &str {
@@ -168,6 +172,8 @@ struct RecipeRow {
     index: usize,
     label: String,
     favorite: bool,
+    /// Every material and tool is at hand.
+    ready: bool,
     pick: Command,
 }
 
@@ -175,12 +181,8 @@ struct RecipeRow {
 struct RecipeDetails {
     name: String,
     amount: String,
-    duration: String,
-    skill: Option<String>,
-    book: Option<String>,
     problem: Option<&'static str>,
-    speed: Option<String>,
-    requirements: Vec<String>,
+    requirements: Vec<TextLine>,
     detail: usize,
     description: Option<String>,
     size: Option<String>,
@@ -270,6 +272,13 @@ impl View {
                     index,
                     label,
                     favorite: prefs.favorite_recipes.contains(&recipe.id),
+                    ready: world
+                        .check_requirements(
+                            catalog,
+                            &recipe.requirements,
+                            if batch { index as u16 + 1 } else { 1 },
+                        )
+                        .is_ok(),
                     pick: Command::Action { id },
                 })
             })
@@ -278,11 +287,8 @@ impl View {
             let batch = menu.batch;
             let speed = world.craft_speed(catalog, &recipe.id, batch);
             let known = game.knows_recipe(&recipe.id);
-            let book = (!known)
-                .then(|| world.recipe_guide(catalog, &recipe.id))
-                .flatten()
-                .map(|guide| lang.item_name_by_id(data, &guide.book).to_owned());
-            let problem = if !known && book.is_none() {
+            let book = !known && world.recipe_guide(catalog, &recipe.id).is_some();
+            let problem = if !known && !book {
                 Some(lang.text(
                     "아직 배우지 않은 제작법입니다.",
                     "You do not know this recipe.",
@@ -293,17 +299,7 @@ impl View {
                     .err()
                     .map(|error| lang.craft_problem(&error.to_string()))
             };
-            let skill = recipe.skill_used.as_deref().map(|id| {
-                let level = game.training().map_or(0, |t| t.level(id));
-                format!(
-                    "{} {level}  ·  {} {}",
-                    lang.skill(id),
-                    lang.text("난이도", "Difficulty"),
-                    recipe.difficulty
-                )
-            });
-            let mut requirements =
-                lang.requirement_rows(data, &recipe.requirements, &recipe.required_skills, batch);
+            let mut requirements = lang.recipe_text(game, recipe, batch, speed.as_ref());
             let start = menu.detail.saturating_sub(32);
             requirements = requirements.into_iter().skip(start).take(256).collect();
             RecipeDetails {
@@ -311,10 +307,6 @@ impl View {
                 amount: recipe
                     .output(data, batch)
                     .map_or_else(|_| "?".into(), |n| n.to_string()),
-                duration: format!("{}s", recipe_eta(world, recipe, batch, speed.as_ref())),
-                speed: speed.as_ref().map(|s| lang.speed_line(s)),
-                skill,
-                book,
                 problem,
                 requirements,
                 detail: menu.detail - start,

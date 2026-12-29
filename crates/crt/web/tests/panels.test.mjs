@@ -521,8 +521,8 @@ test('crafting separates selection from confirmation and locks stale picks in a 
   };
   const command = { cmd: 'action', id: 'recipe/row/pointy_stick' };
   const details = {
-    name: 'pointy stick', amount: '1', duration: '48s', skill: 'Fabrication 0',
-    requirements: ['Part 1   ×1   stick', 'Quality 1   ×1   Cutting 1'],
+    name: 'pointy stick', amount: '1',
+    requirements: [[['> ', 7], ['stick', 2], [' OR ', 15], ['plank', 8]], [['> ', 7], ['1 tool with cutting', 1]]],
   };
   const render = (role, editing = false, problem = null) => {
     const modal = element();
@@ -537,11 +537,13 @@ test('crafting separates selection from confirmation and locks stale picks in a 
     const flatten = node => [node, ...node.children.flatMap(flatten)];
     const nodes = flatten(modal);
     const find = css => nodes.find(n => n.className?.split(' ').includes(css));
-    return { body: text(modal), row: find('screen-row'), craft: find('recipe-start'), tab: find('recipe-tab') };
+    return { nodes, body: text(modal), row: find('screen-row'), craft: find('recipe-start'), tab: find('recipe-tab') };
   };
   const player = render('player');
   assert.match(player.body, /★ pointy stick/);
-  assert.match(player.body, /Quality 1.*Cutting/);
+  assert.match(player.body, /stick.* OR .*plank.*1 tool with cutting/);
+  assert.deepEqual(player.nodes.filter(n => /^xt-fg-/.test(n.className)).map(n => n.className),
+    [7, 2, 15, 8, 7, 1].map(fg => 'xt-fg-' + fg));
   player.row.click();
   assert.deepEqual(chosen, [command]);
   player.craft.click();
