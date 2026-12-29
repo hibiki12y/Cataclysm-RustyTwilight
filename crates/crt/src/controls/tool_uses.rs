@@ -892,6 +892,17 @@ pub(crate) fn row_item(row: u64) -> Option<u64> {
     read(row).map(|(item, _)| item)
 }
 
+/// BN draws a tool gray only for its charges (`has_enough_charges`). The other
+/// refusals come from the use itself, which closes the window.
+pub(crate) fn listed_gray(world: &World, row: u64, language: Language) -> Option<String> {
+    let (item, action) = read(row)?;
+    let denial = world
+        .device_denial(item, action)
+        .filter(|denial| matches!(denial, crt_core::DeviceDenial::NeedsCharges(_)))?;
+    let (ko, en) = devices::refused(world, item, denial);
+    Some(language.text(&ko, &en).to_owned())
+}
+
 /// The rows of this file in the use menu.
 pub(crate) fn rows(world: &World, language: Language) -> Vec<PanelRow> {
     world
