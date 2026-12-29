@@ -209,9 +209,7 @@ impl Mutations {
             on.retain(|id, _| self.active.contains(id));
         }
         self.resumed.retain(|id, _| self.active.contains(id));
-        if self.progression.is_some() {
-            self.update_modifiers(data);
-        }
+        self.update_modifiers(data);
         self.is_tiny = self
             .active
             .iter()
@@ -418,6 +416,7 @@ impl<'a> World<'a> {
         };
         state.rebuild(data)?;
         self.mutations = Some(state);
+        self.recalc_health();
         self.resize_reserve();
         self.invalidate_visibility();
         self.observe();
@@ -439,6 +438,7 @@ impl<'a> World<'a> {
         state.imported.clone_from(imported);
         state.spell_classes.clone_from(spell_classes);
         state.rebuild(data)?;
+        self.recalc_health();
         self.invalidate_visibility();
         self.observe();
         Ok(())
@@ -583,6 +583,7 @@ impl<'a> World<'a> {
                 self.displace_mutation_gear();
             } else {
                 state.dose(data, dose);
+                self.recalc_health();
                 self.resize_reserve();
             }
             self.invalidate_visibility();

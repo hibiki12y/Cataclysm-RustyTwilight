@@ -2,7 +2,7 @@
 use super::*;
 use crt_core::{
     mods::ModIndex,
-    BodySite,
+    BodyPart, BodySite,
     DamageType::{Acid, Bash, Bullet, Cut, Heat, Psi, Stab},
     MutationTraits,
 };
@@ -382,4 +382,104 @@ fn mods_extend_shipped_mutations() {
     assert_eq!(fur.traits.armor[&BodySite::Eyes][&Bash], 3.);
     let tusks = &data.mutation("TUSKS").unwrap().traits.attacks[0];
     assert!(tusks.base.iter().map(|u| u.kind).eq([Stab, Bash]));
+}
+
+/// A survivor of strength 8 with these traits under the rules of `release`.
+fn born(traits: &[&str], release: &str) -> World<'static> {
+    let mut w = unborn(release);
+    w.enable_mutations(traits).unwrap();
+    w
+}
+
+fn unborn(release: &str) -> World<'static> {
+    let data = real();
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":["......"],"fill_ter":"t_floor"})).unwrap();
+    let mut w = World::new(spec.build(data).unwrap(), p(0)).unwrap();
+    w.enable_wave(crt_core::Wave::of_release(release).unwrap())
+        .unwrap();
+    w.set_survivor(Survivor::new(data)).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_needs().unwrap();
+    w.enable_senses(Calendar::new(0, 0, 30).unwrap()).unwrap();
+    w
+}
+
+/// Tough and Fragile gave a new survivor no other hit points, because only a
+/// game with injected mutagen counted them. `Character::recalc_hp` always
+/// does. Compare the pools with those of BN, reload them, and check that a
+/// game of the last release keeps its own.
+#[test]
+fn starting_traits_change_the_hit_points() {
+    for (traits, hp) in [
+        (&["TOUGH"][..], 100),
+        (&["TOUGH2"], 109),
+        (&["TOUGH3"], 117),
+        (&["FLIMSY"], 63),
+        (&["FLIMSY2"], 42),
+        (&["FLIMSY3"], 21),
+        // 60 + 3 * 6 + 3: it takes two points of strength.
+        (&["BENDY2"], 81),
+        (&["TOUGH", "MUT_TOUGH"], 117),
+        (&["FASTREADER"], 84),
+    ] {
+        let pools = |w: &World<'_>| {
+            let parts = w.injuries().unwrap().parts();
+            parts
+                .map(|(_, part)| (part.hp, part.max_hp))
+                .collect::<Vec<_>>()
+        };
+        let w = born(traits, "0.211.0");
+        assert_eq!(pools(&w), vec![(hp, hp); 6], "{traits:?}");
+        let mut again = born(traits, "0.211.0");
+        again
+            .restore_snapshot(
+                &serde_json::from_value(save(&w)).unwrap(),
+                |_| unreachable!(),
+            )
+            .unwrap();
+        assert_eq!(save(&again), save(&w));
+        assert_eq!(pools(&born(traits, "0.210.0")), vec![(84, 84); 6]);
+    }
+}
+
+/// A trait gained in play changes the pools too and keeps their ratio. Drink
+/// mutagen that can only give a trait with hit points, hurt, in both rules.
+#[test]
+fn a_trait_gained_later_scales_the_hit_points() {
+    let data = Catalog::from_json(&json!([
+        {"type":"terrain","id":"t_floor","name":"floor","move_cost":2,"symbol":".","flags":"TRANSPARENT"},
+        {"type":"mutation","id":"thick","category":["FAST"],"dodge_modifier":-1,"hp_modifier_secondary":0.5},
+        {"type":"COMESTIBLE","id":"mutagen","comestible_type":"DRINK","phase":"liquid","weight":"250 g",
+         "volume":"250 ml","use_action":{"type":"mutagen","mutation_category":"FAST"}},
+        {"type":"GENERIC","id":"bottle","weight":"5 g","volume":"500 ml",
+         "container_data":{"contains":"500 ml","seals":true,"watertight":true}}
+    ]).to_string()).unwrap();
+    for (release, hp) in [("0.210.0", (74, 84)), ("0.211.0", (111, 126))] {
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["..."],"fill_ter":"t_floor"})).unwrap();
+        let mut w = World::new(spec.build(&data).unwrap(), p(0)).unwrap();
+        w.enable_wave(crt_core::Wave::of_release(release).unwrap())
+            .unwrap();
+        w.set_survivor(Survivor::new(&data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_needs().unwrap();
+        w.enable_mutations(&[]).unwrap();
+        w.injure(BodyPart::Torso, 10).unwrap();
+        let id = bottle(&mut w, "bottle", "mutagen", 1);
+        assert!(!matches!(w.apply(Consume(id)), Outcome::NotFood));
+        assert!(w.has_mutation("thick"));
+        let torso = w.injuries().unwrap().part(BodyPart::Torso);
+        assert_eq!((torso.hp, torso.max_hp), hp, "{release}");
+    }
+}
+
+/// The hearing traits had no effect for the same reason. A deaf survivor
+/// hears nothing, and good ears hear half again as much.
+#[test]
+fn starting_traits_change_the_hearing() {
+    for (name, factor) in [("GOODHEARING", 1.5), ("BADHEARING", 0.5), ("DEAF", 0.)] {
+        assert_eq!(born(&[name], "0.211.0").hearing_ability(), factor);
+        assert_eq!(born(&[name], "0.210.0").hearing_ability(), 1.);
+    }
 }

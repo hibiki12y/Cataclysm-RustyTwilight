@@ -252,6 +252,7 @@ pub const SM_SLEEP: u16 = 3; // S11, S18
 pub const SM_SPELL_BODY: u16 = 3; // M01
 pub const SM_SPELL_WORLD: u16 = 3; // M01
 pub const SM_STAT_GROWTH: u16 = 3; // S12
+pub const SM_TRAIT_MODIFIERS: u16 = OPEN; // recalc_hp and hearing_ability of traits
 pub const SM_TRAIT_SYMPTOMS: u16 = 3; // S15
 pub const SM_TRANSLOCATOR: u16 = 3; // M04
 pub const SM_TREATMENT: u16 = 3; // S04, S05

@@ -1673,4 +1673,6 @@ fn the_preview_tells_what_each_ability_gives() {
     let carry = world.load().capacity_mg as f64 / 1e6;
     assert_eq!(en[1], format!("Carry weight: {carry:.1} kg"));
     assert_eq!(en[1], "Carry weight: 31.9 kg");
+    // Strength 9: (60 + 27) * 1.2.
+    assert_eq!(en[0], "Base HP: 104");
 }
