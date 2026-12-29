@@ -1619,3 +1619,58 @@ fn scenario_overmap_zoom_preserves_cursor_memory_and_turn() {
     assert_eq!(game.mission.world.elapsed_moves(), before);
     assert!(game.commands().is_empty());
 }
+
+/// The Stats tab had no numbers, so a player could not see what a point buys.
+/// BN prints the values of `set_stats`, which traits change. Compare the lines
+/// of a preview with the numbers of BN, and the traits with the started game.
+#[test]
+fn the_preview_tells_what_each_ability_gives() {
+    let (data, maps) = checkout();
+    let c = data.character_catalog().unwrap();
+    let mut o = CharacterOptions {
+        name: Some("Dana".into()),
+        map_start: true,
+        freeform: true,
+        location: Some("sloc_shelter".into()),
+        ..Default::default()
+    };
+    let shown = |o: &CharacterOptions, lang, stat: &str| {
+        let preview = c.preview(data, o, 42).unwrap();
+        let all = creation::preview(data, &c, lang, o, &preview);
+        let lines = all["stat_effects"][stat].as_array().unwrap().clone();
+        let texts = lines
+            .iter()
+            .map(|line| line[0].as_str().unwrap().to_owned());
+        texts.collect::<Vec<_>>()
+    };
+    for (strength, hp, carry, hurt) in [(8, 84, "45.0", "6.0"), (9, 87, "49.0", "6.8")] {
+        o.stats.strength = strength;
+        let en = shown(&o, Language::En, "strength");
+        assert_eq!(en[0], format!("Base HP: {hp}"));
+        assert_eq!(en[1], format!("Carry weight: {carry} kg"));
+        assert_eq!(en[2], format!("Melee damage bonus: +{hurt}"));
+        assert_eq!(
+            shown(&o, Language::Ko, "strength")[0],
+            format!("기본 HP: {hp}")
+        );
+    }
+    let en = |stat| shown(&o, Language::En, stat).join("|");
+    assert!(en("dexterity").starts_with(
+        "Melee to-hit bonus: +2.00|Throwing penalty per target's dodge: +25|Ranged penalty: -6|"
+    ));
+    assert!(en("intelligence").starts_with("Skill rust: 0%|Crafting bonus: +8%|"));
+    assert!(en("perception").starts_with("Aiming penalty: -14|Night vision bonus: +1.7|"));
+
+    o.traits = ["TOUGH", "BADBACK"].map(String::from).into();
+    let game = Session::new(start(data, 42, &o).build(data, Some(maps)).unwrap());
+    let world = &game.mission.world;
+    let mut parts = world.injuries().unwrap().parts();
+    let head = parts
+        .find(|(part, _)| *part == crt_core::BodyPart::Head)
+        .unwrap();
+    let en = shown(&o, Language::En, "strength");
+    assert_eq!(en[0], format!("Base HP: {}", head.1.max_hp));
+    let carry = world.load().capacity_mg as f64 / 1e6;
+    assert_eq!(en[1], format!("Carry weight: {carry:.1} kg"));
+    assert_eq!(en[1], "Carry weight: 31.9 kg");
+}

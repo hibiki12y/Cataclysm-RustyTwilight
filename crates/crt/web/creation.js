@@ -1242,13 +1242,11 @@ export class CharacterCreator {
       }
       case 'stats': {
         title(this.name(row) + '  ' + this.o.stats[row.id]);
-        const help = {
-          strength: t('힘이 높을수록 무거운 물건을 들 수 있고, 근접 공격의 타격 피해가 커집니다.', 'Strength raises carrying capacity and the force of melee attacks.'),
-          dexterity: t('민첩은 근접 공격의 명중률과 회피, 손을 사용하는 작업에 영향을 줍니다.', 'Dexterity affects melee accuracy, dodging and work with your hands.'),
-          intelligence: t('지능이 높으면 새로운 기술을 익히기 쉽습니다. 책을 읽고 제작법을 배울 때도 쓰입니다.', 'Intelligence helps you learn skills, read books and understand crafting recipes.'),
-          perception: t('지각은 멀리 있는 표적을 조준하고 주변의 위험을 발견하는 데 쓰입니다.', 'Perception helps you aim at distant targets and notice danger.'),
-        };
-        copy(help[row.id]);
+        // The server counts the traits in. The last line has no number.
+        const effects = preview?.stat_effects[row.id] ?? [];
+        const marks = { good: 'cg-gain', bad: 'cg-bad' };
+        panel.append(...effects.slice(0, -1).map(([text, mark]) => box('cg-effect', span(text, marks[mark] ?? ''))));
+        copy(effects.at(-1)?.[0]);
         const scale = box('cg-scale');
         for (let i = 1; i <= 20; ++i) scale.append(span('', i <= this.o.stats[row.id] ? i > 14 ? 'cg-high' : 'cg-lit' : ''));
         panel.append(scale);
