@@ -1472,13 +1472,14 @@ test('sleep retry shows its confirmation keys and sends the tapped answer', t =>
 test('sleep retry names Get up on Escape in the footer and help', t => {
   const el = documentFor(t);
   for (const [lang, getUp] of [['en', 'Get up'], ['ko', '일어나기']]) {
-    const labels = (id, editing = false) => {
-      const list = { id, title: 'Sleep', rows: [], actions: [] };
+    const labels = (id, editing = false, escape) => {
+      const list = { id, title: 'Sleep', rows: [], actions: [], escape };
       if (editing) list.edit = { editor: 'sleep-question/filter', text: '', label: 'Filter', limit: 80 };
       const snapshot = { ...scenario, mode: 'panel', map: false, editing, list };
       const modal = el();
       let picks = 0;
       renderListModal(modal, el(), snapshot, 'player', lang, { keymap: 'bn', onBack() { picks++; } });
+      assert.equal(list.escape, escape);
       const action = find(modal, 'modal-footer').children.at(-1);
       action.handlers.click();
       assert.equal(picks, 1);
@@ -1490,5 +1491,7 @@ test('sleep retry names Get up on Escape in the footer and help', t => {
     assert.notEqual(ordinary[0], '[Esc] ' + getUp);
     assert.deepEqual(labels('sleep-question', true), ordinary);
     assert.deepEqual(labels('sleep-question'), ['[Esc] ' + getUp, getUp]);
+    const cancel = lang === 'ko' ? '취소' : 'Cancel';
+    assert.deepEqual(labels('sleep', false, cancel), ['[Esc] ' + cancel, cancel]);
   }
 });

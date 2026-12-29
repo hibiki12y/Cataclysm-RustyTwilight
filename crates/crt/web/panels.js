@@ -2297,7 +2297,9 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
 
   // The editor and legend reduce the space available for the selected row.
   appendListEditor(listModal, snapshot, canMutate, lang, handlers, keepValue);
-  listModal.appendChild(menuLegend(snapshot, canMutate, lang, handlers));
+  const escape = sleepEscapeLabel(snapshot, lang);
+  const legend = escape ? { ...snapshot, list: { ...list, escape } } : snapshot;
+  listModal.appendChild(menuLegend(legend, canMutate, lang, handlers));
   const selectedRowEl = rowsWrap.querySelector('.list-row.selected');
   if (selectedRowEl && typeof selectedRowEl.scrollIntoView === 'function') {
     selectedRowEl.scrollIntoView({ block: 'nearest' });
@@ -3070,8 +3072,7 @@ function menuLegend(snapshot, canMutate, lang, handlers, overmap) {
   backBtn.type = 'button';
   backBtn.disabled = !canMutate;
   backBtn.appendChild(el('span', 'bn-fg-yellow', '[Esc]'));
-  const label = sleepEscapeLabel(snapshot, lang) ?? tr(lang, '돌아가기', 'Back');
-  backBtn.appendChild(el('span', '', ` ${label}`));
+  backBtn.appendChild(el('span', '', ` ${snapshot.list?.escape ?? tr(lang, '뒤로', 'Back')}`));
   backBtn.addEventListener('click', handlers.onBack);
   footer.appendChild(backBtn);
   return footer;
@@ -6078,7 +6079,7 @@ function screenBindings(lang, snapshot, projection) {
     rows.set('Enter', tr(lang, '행동 메뉴', 'Actions'));
     rows.set('Esc', tr(lang, '메뉴', 'Menu'));
   } else {
-    rows.set('Esc', sleepEscapeLabel(snapshot, lang) ?? tr(lang, '뒤로', 'Back'));
+    rows.set('Esc', sleepEscapeLabel(snapshot, lang) ?? snapshot.list?.escape ?? tr(lang, '뒤로', 'Back'));
   }
   return [...rows];
 }
