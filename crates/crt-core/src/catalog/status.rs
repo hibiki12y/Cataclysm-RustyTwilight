@@ -78,6 +78,7 @@ const PLAYED: &[(&str, u16)] = &[
     ("got_checked", gates::ROBOT_NURSE),
     ("assisted", gates::ROBOT_NURSE),
     ("glowy_led", gates::SM_BIONIC_SURVIVAL),
+    ("laserlocked", gates::COMBAT_CHICKENBOT),
     ("attention", gates::COMBAT_CONTROL_ATTACKS),
     ("teleglow", gates::COMBAT_CONTROL_ATTACKS),
     ("fearparalyze", gates::COMBAT_CONTROL_ATTACKS),

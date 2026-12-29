@@ -330,6 +330,148 @@ fn an_enemy_that_comes_back_into_sight_is_a_reason() {
     assert!(reason.text(Language::En).contains("zombie"));
 }
 
+/// `start` begins a kind of work beside the zombie behind the window. Check the
+/// question with this verb, that No goes on with the work and that Yes leaves
+/// it as it was. `done` tells how far the work is, or none after its end.
+fn check_question<T: PartialEq + std::fmt::Debug>(
+    verb: [&str; 2],
+    prepare: impl FnOnce(&mut Session<'static>),
+    start: impl FnOnce(&mut Table, &mut Session<'static>),
+    done: impl Fn(&crt_core::World) -> Option<T>,
+) {
+    let mut game = shelter();
+    prepare(&mut game);
+    zombie_in_sight(&mut game);
+    let mut game = Session::new(game.mission.clone());
+    let mut table = Table::new(&game);
+    if !game.mission.world.light_on() {
+        table.press(Input::Char('^'), &mut game);
+    }
+    start(&mut table, &mut game);
+    let began = done(&game.mission.world).expect("paused work");
+    let [en, ko] = [Language::En, Language::Ko]
+        .map(|language| current(&game, language).expect("a question").title);
+    let asked = format!("The zombie is dangerously close! Stop {}?", verb[0]);
+    assert_eq!(en, asked);
+    assert!(
+        ko.ends_with(&format!("{}(을)를 멈춥니까?", verb[1])),
+        "{ko}"
+    );
+
+    let mut stopped = replayed(&game);
+    stopped.ask_interrupted();
+    let now = stopped.mission.world.elapsed_moves();
+    Table::new(&stopped).press(Input::Char('y'), &mut stopped);
+    let world = &stopped.mission.world;
+    assert_eq!((stopped.mode, world.elapsed_moves()), (Mode::Move, now));
+    assert!(
+        done(world).is_some_and(|left| left == began),
+        "still paused"
+    );
+    assert_eq!(stopped.scenario_controls.interrupted, None);
+
+    table.press(Input::Char('n'), &mut game);
+    let world = &game.mission.world;
+    assert!(world.elapsed_moves() > now, "No goes on");
+    assert!(done(world).map_or(true, |left| left != began));
+    if done(world).is_some() {
+        assert_eq!(
+            current(&game, Language::En).expect("asked again").title,
+            asked
+        );
+    }
+    // The recorded keys do not open the question again. The client does.
+    let mut back = replayed(&game);
+    back.ask_interrupted();
+    assert_same(&back, &game, "played back");
+}
+
+/// What: a disturbed reader is asked. Why: reading keeps its place on another
+/// path than crafting (`Task::Item`). How: open a book from the reading list
+/// while a zombie stands behind the window, then give both answers.
+#[test]
+fn disturbed_reading_asks_whether_to_stop() {
+    use crate::controls::gear_testing::give;
+    check_question(
+        ["reading", "읽기"],
+        |game| {
+            give(game, "manual_pistol");
+        },
+        |table, game| {
+            table.done(Command::Action { id: "read".into() }, game);
+            table.press(Input::Enter, game);
+        },
+        |world| world.pending_item_work().map(|(_, _, left)| left),
+    );
+}
+
+/// What: a disturbed builder is asked. Why: a building site is paused work of
+/// the world and goes on with `Task::Build`. How: set up a battery charger, which
+/// takes ten seconds and neither tools nor skill.
+#[test]
+fn disturbed_construction_asks_whether_to_stop() {
+    use crate::controls::gear_testing::give;
+    check_question(
+        ["constructing", "건설하기"],
+        |game| {
+            give(game, "battery_charger");
+        },
+        |table, game| {
+            table.done(
+                Command::Action {
+                    id: "construct".into(),
+                },
+                game,
+            );
+            table.press(Input::Char('/'), game);
+            table.done(
+                Command::Text {
+                    text: "constr_charger".into(),
+                },
+                game,
+            );
+            table.press(Input::Enter, game);
+            table.press(Input::Enter, game);
+            // The first free square beside the survivor takes it.
+            for dir in crt_core::Direction::ALL {
+                let key = crate::controls::step_key(dir);
+                if game.mission.world.current_build().is_none() {
+                    let _ = table.send(Command::Key { key }, game);
+                }
+            }
+        },
+        |world| world.current_build().map(|job| job.remaining()),
+    );
+}
+
+/// What: a disturbed butcher is asked. Why: butchery is a job of the work list
+/// (`Task::Job`) and starts from its own window. How: kill a zombie beside the
+/// survivor, take a knife and begin to cut while the other one looks on.
+#[test]
+fn disturbed_butchery_asks_whether_to_stop() {
+    use crate::controls::gear_testing::give;
+    check_question(
+        ["butchering", "도축"],
+        |game| {
+            give(game, "knife_butcher");
+            let world = &mut game.mission.world;
+            let here = world.player();
+            let beside = crt_core::Direction::ALL
+                .into_iter()
+                .filter_map(|dir| here.neighbor(dir))
+                .find(|&at| world.spawn_monster(at, "mon_zombie").is_ok())
+                .expect("a free square");
+            assert!(world.kill_test_monster(beside));
+        },
+        |table, game| {
+            let id = "butchery".into();
+            table.done(Command::Panel { id }, game);
+            table.press(Input::Enter, game);
+        },
+        |world| world.current_work().map(|job| format!("{job:?}")),
+    );
+}
+
 /// BN asks the same question for other work, with the verb of the activity.
 /// Start to carve a stick while a zombie stands behind the window: the craft
 /// pauses at once. No goes on with it and asks again, Ignore carries it to its

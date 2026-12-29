@@ -4,7 +4,7 @@ use std::{collections::HashMap, sync::OnceLock};
 
 type Translations = HashMap<(&'static str, &'static str), (&'static str, Option<&'static str>)>;
 
-fn rows() -> impl Iterator<Item = &'static str> {
+pub(super) fn rows() -> impl Iterator<Item = &'static str> {
     include_str!("creation_ko.tsv")
         .lines()
         .chain(include_str!("catalog_ko.tsv").lines())
@@ -24,6 +24,15 @@ pub(super) fn name_group<'a>(kind: &'a str, context: Option<&str>) -> Option<&'a
     }
 }
 
+/// A row stands on one line, so a text of several lines has `\n` in it.
+fn lines(text: &'static str) -> &'static str {
+    if text.contains("\\n") {
+        Box::leak(text.replace("\\n", "\n").into_boxed_str())
+    } else {
+        text
+    }
+}
+
 /// Keep the data's English source in the key. A mod can change a description
 /// without inheriting the old translation merely because it reuses an id.
 pub(super) fn creation(group: &str, source: &str, female: bool) -> Option<&'static str> {
@@ -31,7 +40,7 @@ pub(super) fn creation(group: &str, source: &str, female: bool) -> Option<&'stat
     let entries = ENTRIES.get_or_init(|| {
         rows()
             .filter_map(|line| {
-                let mut fields = line.split('\t');
+                let mut fields = line.split('\t').map(lines);
                 Some((
                     (fields.next()?, fields.next()?),
                     (fields.next()?, fields.next()),
@@ -45,6 +54,12 @@ pub(super) fn creation(group: &str, source: &str, female: bool) -> Option<&'stat
     } else {
         common
     })
+}
+
+/// BN's own translation of a sentence that its data has, for example what a
+/// tool says when it is switched on.
+pub(crate) fn message(source: &str) -> Option<&'static str> {
+    creation("message", source, false)
 }
 
 /// The id of a type and its name.
@@ -223,6 +238,7 @@ mod tests {
             assert!((3..=4).contains(&fields.len()), "{line}");
             assert!(fields.iter().all(|text| !text.trim().is_empty()), "{line}");
             assert!(seen.insert((fields[0], fields[1])), "{line}");
+            let fields: Vec<_> = fields.into_iter().map(super::lines).collect();
             assert_eq!(
                 super::creation(fields[0], fields[1], false),
                 Some(fields[2])

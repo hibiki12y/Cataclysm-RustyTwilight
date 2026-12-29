@@ -42,10 +42,10 @@ fn attack_rows<'n>(
     let mut rows = Vec::<(String, usize)>::new();
     for notice in notices {
         let text = match notice.line {
-            // `%s` stands for the attacker, whose name only the client knows.
+            // `%s` stands for a monster, whose name only the client knows.
             Some(line) => language
                 .text(&line.ko, &line.en)
-                .replace("%s", &name(notice.attacker)),
+                .replace("%s", &name(notice.subject)),
             None => {
                 let attack = language.text(&notice.name.ko, &notice.name.en);
                 format!("{}: {attack}", name(notice.attacker))
@@ -1251,6 +1251,7 @@ mod tests {
             attack,
             name: fuse,
             line,
+            subject: "bomber",
         };
         let notices = [
             notice("TEST_FUSE", None),

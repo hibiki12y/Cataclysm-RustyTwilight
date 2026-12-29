@@ -164,6 +164,44 @@ impl World<'_> {
         }
     }
 
+    /// Move the survivor along `way` until something is in the way. Returns
+    /// how many squares were left and whether a wall ended it.
+    pub(in crate::world) fn drag_survivor(&mut self, way: &[Point]) -> (usize, bool) {
+        if self.boarded_vehicle().is_some() {
+            return (0, false);
+        }
+        self.reset_aim();
+        self.running = false;
+        self.stop_haul();
+        let old = self.player;
+        let mut left = (0, false);
+        for (i, &to) in way.iter().enumerate() {
+            let wall = self.map.step_cost(self.player, to, self.distance).is_none();
+            if wall
+                || !self.free_square(to)
+                || self
+                    .map
+                    .at(to)
+                    .is_some_and(|c| c.terrain.flags.contains("DEEP_WATER"))
+            {
+                left = (way.len() - i, wall);
+                break;
+            }
+            self.release_mount();
+            self.player = to;
+            self.enter_player_web();
+        }
+        if old != self.player {
+            for actor in &mut self.zombies {
+                actor.timers.release_grip();
+            }
+            self.rider_scent(old);
+            self.enter_water();
+            self.refresh_senses();
+        }
+        left
+    }
+
     pub(in crate::world) fn knock_player_back(&mut self, from: Point, strength: u16) {
         if self.in_wave(crate::world::gates::COMBAT_UNCANNY_ATTACKS) {
             if self.current_bonuses().throw_immune {

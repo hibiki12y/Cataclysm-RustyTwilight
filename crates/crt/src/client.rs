@@ -489,7 +489,8 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
     } else if game.menu.confirm_meal && game.mode.item_list() {
         meal_answer(cmd)
     } else {
-        crate::controls::interrupt::answering(game, cmd)
+        let cmd = crate::controls::interrupt::answering(game, cmd);
+        crate::controls::gadget_uses::answering(game, cmd)
     };
     let act = match cmd {
         Command::Press { key } => if desk.slots.selected.is_some() {
@@ -833,7 +834,9 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
         }
         Command::Key { key } => {
             if let Some(key) = game.scenario_step(key).map_err(Refused::session)? {
-                if game.step_warning(key).is_some() {
+                if game.step_onto_ledge(key).map_err(Refused::session)? {
+                    // The menu of the ledge answers in place of the step.
+                } else if game.step_warning(key).is_some() {
                     game.question = Some(Question::Step(key));
                 } else {
                     if matches!(key, '\n' | '.') {

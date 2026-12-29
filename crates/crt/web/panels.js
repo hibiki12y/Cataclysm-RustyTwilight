@@ -3063,7 +3063,7 @@ function menuLegend(snapshot, canMutate, lang, handlers, overmap) {
   backBtn.type = 'button';
   backBtn.disabled = !canMutate;
   backBtn.appendChild(el('span', 'bn-fg-yellow', '[Esc]'));
-  backBtn.appendChild(el('span', '', ` ${tr(lang, '돌아가기', 'Back')}`));
+  backBtn.appendChild(el('span', '', ` ${snapshot.list?.escape ?? tr(lang, '돌아가기', 'Back')}`));
   backBtn.addEventListener('click', handlers.onBack);
   footer.appendChild(backBtn);
   return footer;

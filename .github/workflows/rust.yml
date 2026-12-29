@@ -56,6 +56,7 @@ jobs:
         run: |
           bash crates/scripts/check-web.sh
           python3 crates/scripts/issues_test.py
+          python3 crates/scripts/korean_names_test.py
       - name: Format and lint
         if: matrix.rust == 'stable'
         run: |

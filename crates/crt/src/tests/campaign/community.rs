@@ -1127,6 +1127,98 @@ fn convoy_field_menu_resumes_with_the_correct_target_and_cost() {
         .is_none());
 }
 
+/// What: the use menu asks a mind splicer for the data card, a zombie stops
+/// the work, and the chosen one of two cards holds the copy in the end. Why:
+/// BN's `MIND_SPLICER` asks for a card and goes on where it stopped. How:
+/// stand on the casualty with two cards, choose the second one with the
+/// commands of a client beside a zombie, then go on without it.
+#[test]
+fn a_mind_splicer_copies_onto_the_chosen_card() {
+    use crate::{
+        client::{tests::Table, Command},
+        controls::{panels::SELECT, uses},
+        view::panels::current,
+    };
+    let mut game = field_assignment_in(
+        crate::mission::CampaignRules::default(),
+        "MISSION_ROBOFAC_INTERCOM_2",
+    );
+    let world = &mut game.mission.world;
+    let body = world.stand_on_test_casualty().unwrap();
+    let spare = Direction::ALL
+        .into_iter()
+        .find_map(|d| {
+            world
+                .place_single_by_id(body.neighbor(d)?, "data_card")
+                .ok()
+        })
+        .unwrap();
+    world.apply(crt_core::Action::Pickup(spare));
+    let status = world.convoy_status().unwrap();
+    let (kit, cards) = (status.kit, status.cards);
+    assert_eq!((cards.len(), cards[1]), (2, spare));
+
+    let choose = |game: &mut Session<'static>, row: u64, action: char| {
+        let command: Command = serde_json::from_value(serde_json::json!({
+            "cmd": "choose", "panel": "use-item", "row": row, "action": action.to_string()
+        }))
+        .unwrap();
+        Table::new(game).done(command, game);
+    };
+    // Open the use menu, ask for the cards and work on the one at `place`.
+    let work = |game: &mut Session<'static>, place: usize| {
+        game.open_panel(uses::PANEL.id).unwrap();
+        let list = game.mission.world.item_uses();
+        let kit = list.iter().find(|it| it.item == kit).unwrap();
+        let row = uses::row(kit).unwrap();
+        choose(game, row, SELECT);
+        let start = game.mission.world.elapsed_moves();
+        choose(game, row, '.');
+        let list = current(game, Language::En).unwrap();
+        assert_eq!(list.title, "Select storage media");
+        assert_eq!(list.rows.len(), 2);
+        assert_eq!(game.mission.world.elapsed_moves(), start);
+        choose(game, list.rows[place].id, '.');
+        assert!(game.mission.world.elapsed_moves() > start);
+        View {
+            language: Language::En,
+            color: false,
+        }
+        .frame(game, 80, 24)
+    };
+    let mut calm = resume(&game);
+    let world = &mut game.mission.world;
+    let near = Direction::ALL.into_iter().any(|d| {
+        let at = body.neighbor(d);
+        at.is_some_and(|at| world.spawn_monster(at, "mon_zombie").is_ok())
+    });
+    assert!(near);
+    let frame = work(&mut game, 1);
+    assert!(frame.contains("You stop using the mind splicer"), "{frame}");
+    let status = game.mission.world.convoy_status().unwrap();
+    assert_eq!(
+        (status.card, status.download.is_none()),
+        (Some(spare), true)
+    );
+    assert!(status.remaining > 0 && status.remaining < status.moves);
+
+    // The card of the work is the first one now.
+    game.mission.world.stand_on_test_casualty().unwrap();
+    let mut frame = String::new();
+    for _ in 0..40 {
+        if game.mission.world.convoy_status().unwrap().ready {
+            break;
+        }
+        frame = work(&mut game, 0);
+    }
+    assert!(frame.contains("memory banks"), "{frame}");
+    let frame = work(&mut calm, 1);
+    assert!(frame.contains("memory banks"), "{frame}");
+    let loaded = resume(&calm);
+    let copy = loaded.mission.world.convoy_status().unwrap().download;
+    assert_eq!(copy.unwrap().drive, spare);
+}
+
 /// The offer names a basement section, so a ground-floor-only search
 /// would lose both the building and the direction from the shelter.
 #[test]

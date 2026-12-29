@@ -9,6 +9,23 @@ fn labels(game: &Session) -> Vec<String> {
     list.rows.iter().map(|r| r.cells[0].clone()).collect()
 }
 
+/// The browser shows a `Language::Loaded`: its Korean reads as `Language::Ko`,
+/// and a language without a translation reads as English.
+fn assert_loaded(game: &Session) {
+    let japanese = crate::translate::Tongue::from_po(
+        "ja_JP",
+        "msgid \"\"\nmsgstr \"Content-Type: text/plain; charset=UTF-8\\n\"\n\"Content-Transfer-Encoding: 8bit\\n\"\n",
+    );
+    for (loaded, plain) in [
+        (crate::translate::Tongue::bundled_korean(), Language::Ko),
+        (japanese, Language::En),
+    ] {
+        let [a, b] = [loaded, plain].map(|l| current(game, l).expect("a menu"));
+        assert_eq!((a.title, a.passage), (b.title, b.passage));
+        assert_eq!(a.rows, b.rows);
+    }
+}
+
 fn set(game: &mut Session, at: Point, terrain: &str) {
     let world = &mut game.mission.world;
     let zone = world.active_zone().to_owned();
@@ -48,6 +65,7 @@ fn the_autodoc_needs_a_patient_on_its_couch() {
     let lines = list.passage.unwrap().paragraphs;
     assert_eq!(lines[0], "WARNING: Operator missing");
     assert!(lines.contains(&"Arm splints: 0".to_owned()));
+    assert_loaded(&game);
 
     game.key('w').unwrap();
     assert_eq!(
@@ -261,14 +279,7 @@ fn a_shower_is_used_from_its_own_square() {
     let rows = labels(&game);
     assert!(rows[0].starts_with("Take a ") && rows[0].ends_with("shower"));
     assert!(rows[1].ends_with("shower and cleanse yourself"));
-    // The web client loads Korean from a file instead of `Language::Ko`.
-    let loaded = crate::translate::Tongue::from_po(
-        "ko_KR",
-        "msgid \"\"\nmsgstr \"Content-Type: text/plain; charset=UTF-8\\n\"\n\"Content-Transfer-Encoding: 8bit\\n\"\n",
-    );
-    for row in current(&game, loaded).unwrap().rows {
-        assert!(row.cells[0].contains("샤워하기"), "{:?}", row.cells);
-    }
+    assert_loaded(&game);
     game.key('1').unwrap();
     assert!(message(&game, Language::En).starts_with("Need 6.0 L of water for a shower"));
     assert!(game.panel().is_none());

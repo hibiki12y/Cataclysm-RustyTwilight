@@ -13,6 +13,7 @@ mod diet;
 mod flames;
 mod healing;
 mod homestead;
+mod item_information;
 mod item_names;
 mod levels;
 mod masks;

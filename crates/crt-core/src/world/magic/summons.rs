@@ -49,13 +49,10 @@ impl Summon {
     }
 }
 
-/// The species that a monster's spell calls as an enemy for a while.
+/// The species that a monster's spell calls for a while.
 pub(in crate::world) fn phantom(spell: &Spell) -> Option<&str> {
     let row = spell.row();
-    let brief = row["effect"] == "summon"
-        && spell.flags.contains("HOSTILE_SUMMON")
-        && !spell.flags.contains("PERMANENT")
-        && row.get("extra_effects").is_none();
+    let brief = row["effect"] == "summon" && !spell.flags.contains("PERMANENT");
     brief.then(|| row["effect_str"].as_str())?
 }
 
@@ -228,8 +225,12 @@ impl<'a> World<'a> {
         let casts = data.monster_definition(caller).is_some_and(|d| {
             d.tactics.declared.values().any(|attack| {
                 attack.actor.as_deref() == Some("spell")
-                    && crate::catalog::MonsterSpell::read(attack)
-                        .is_ok_and(|cast| cast.spell_id == s.spell && cast.level == s.level)
+                    && crate::catalog::MonsterSpell::read(attack).is_ok_and(|cast| {
+                        let main = data.spell(&cast.spell_id);
+                        let mut extras = main.into_iter().flat_map(|s| data.spell_extras(s));
+                        cast.level == s.level
+                            && (cast.spell_id == s.spell || extras.any(|e| e.id == s.spell))
+                    })
             })
         });
         let (shortest, longest) = spell.duration_span(s.level);
@@ -237,7 +238,7 @@ impl<'a> World<'a> {
             self.in_wave(gates::COMBAT_TIMED_SUMMONS)
                 && casts
                 && data.spawn_enabled(SpawnKind::Monster, kind)
-                && !s.friendly
+                && s.friendly != spell.flags.contains("HOSTILE_SUMMON")
                 && s.fungus.is_none()
                 && (FIRST..FIRST + MAX).contains(&slot)
                 && s.cast_at <= zone_clock
@@ -251,7 +252,8 @@ impl<'a> World<'a> {
         Ok(actor)
     }
 
-    /// Put a creature that `caller` called on a free square, as an enemy.
+    /// Put a creature that `caller` called on a free square. BN makes it a
+    /// friend of the survivor unless the spell says otherwise.
     pub(in crate::world) fn call_phantom(
         &mut self,
         p: Point,
@@ -266,7 +268,7 @@ impl<'a> World<'a> {
             return false;
         };
         let summon = Summon {
-            friendly: false,
+            friendly: !spell.flags.contains("HOSTILE_SUMMON"),
             fungus: None,
             spell: spell.id.clone(),
             hatch: None,

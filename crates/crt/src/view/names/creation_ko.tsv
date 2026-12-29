@@ -2001,7 +2001,7 @@ location	Bottom of a science lab	과학 연구소 최하층
 location	Cabin	오두막
 location	Campground	캠프장
 location	Campsite	야영지
-location	Cargo area Trans-Coast Logistics	트랜스코스트 물류센터 화물 구역
+location	Cargo area Trans-Coast Logistics	트랜스-코스트 로지스틱스 화물 구역
 location	Cemetery	묘지
 location	Chemist's Cabin	제약사의 오두막
 location	Chemistry Basement	지하실 화학 연구방
@@ -2032,7 +2032,7 @@ location	Horse Ranch	말 목장
 location	Hospital	병원
 location	House	주택
 location	House (boarded up)	주택 (판자로 덧댐)
-location	Houseboat	수상 가옥
+location	Houseboat	선상 가옥
 location	Hub 01	허브 01
 location	Hunting Lodge	사냥 오두막
 location	Inhabited Lumbermill	사람이 있는 제재소
@@ -2055,7 +2055,7 @@ location	Middle of Nowhere	허허벌판
 location	Military Surplus	군사용품점
 location	Nuclear Power Plant	원자력 발전소
 location	Office Tower	오피스 타워
-location	Oil Platform	해상 석유 시추 시설
+location	Oil Platform	석유 채취장
 location	Pawn Shop	전당포
 location	Police Station	경찰서
 location	Prepper Basement	생존주의자의 지하실
@@ -2615,7 +2615,7 @@ overmap	FEMA refugee camp	FEMA 난민 캠프
 overmap	LAN center	LAN 센터
 overmap	LAN center roof	LAN 센터 지붕
 overmap	LMOE shelter	LMOE 대피소
-overmap	Mi-go ship	미고 우주선
+overmap	Mi-go ship	미고 함선
 overmap	RV park	RV 캠핑장
 overmap	RV park roof	RV 캠핑장 지붕
 overmap	Vault - Armory	볼트 무기고
@@ -2659,9 +2659,9 @@ overmap	abandoned warehouse	버려진 창고
 overmap	abandoned warehouse roof	버려진 창고 지붕
 overmap	access shaft	출입구
 overmap	administration	관리실
-overmap	administration building	관리동
-overmap	administration building basement	관리동 지하실
-overmap	administration building roof	관리동 지붕
+overmap	administration building	관리 빌딩
+overmap	administration building basement	관리 빌딩 지하실
+overmap	administration building roof	관리 빌딩 지붕
 overmap	administration roof	관리실 지붕
 overmap	aircraft carrier	항공모함
 overmap	animal pound	동물 보호장
@@ -2673,7 +2673,7 @@ overmap	ant food storage	개미 먹이 저장소
 overmap	ant larva chamber	개미 부화장
 overmap	ant queen chamber	개며 여왕의 방
 overmap	ant tunnel	개미굴
-overmap	anthill	개미집
+overmap	anthill	개미총
 overmap	antique store	골동품점
 overmap	antique store roof	골동품점 지붕
 overmap	apartment tower	타워 아파트
@@ -2727,7 +2727,7 @@ overmap	cabin roof	오두막 지붕
 overmap	cafeteria	구내식당
 overmap	campground	캠프장
 overmap	campground roof	캠프장 지붕
-overmap	campsite	야영지
+overmap	campsite	캠프장
 overmap	candy shop	과자점
 overmap	candy shop roof	과자점 지붕
 overmap	car corner	길모퉁이
@@ -2735,7 +2735,7 @@ overmap	car dealership	중고차 대리점
 overmap	car showroom	자동차 전시장
 overmap	car showroom 2nd floor	자동차 전시장 2층
 overmap	car showroom roof	자동차 전시장 지붕
-overmap	caravan parking	캠핑 트레일러 주차장
+overmap	caravan parking	캐러밴 주차장
 overmap	carriage house	마차 차고
 overmap	carriage house roof	마차 차고 지붕
 overmap	cathedral	대성당
@@ -2746,13 +2746,13 @@ overmap	cavern	대형 동굴
 overmap	cemetery	묘지
 overmap	central lab	중앙 연구소
 overmap	central lab - Melchior	중앙 연구소 - 멜키오르
-overmap	central lab - access bay	중앙 연구소 - 출입 구역
+overmap	central lab - access bay	중앙 연구소 - 출입구역
 overmap	central lab - central processing	중앙 연구소 - 중앙 처리실
-overmap	central lab - core	중앙 연구소 - 핵심부
-overmap	central lab - observation	중앙 연구소 - 관측실
+overmap	central lab - core	중앙 연구소 - 코어
+overmap	central lab - observation	중앙 연구소 - 관측시설
 overmap	central lab - stairs	중앙 연구소 - 계단
 overmap	central lab - superportal	중앙 연구소 - 초대형 포탈
-overmap	central lab - superportal chamber	중앙 연구소 - 초대형 포탈실
+overmap	central lab - superportal chamber	중앙 연구소 - 초대형 포탈 구획
 overmap	central train depot	중앙역
 overmap	chalcopyrite vein	황동광 광맥
 overmap	chicken coop	닭장
@@ -2764,21 +2764,21 @@ overmap	city building	도시 건물
 overmap	clothing store	옷가게
 overmap	coffee shop	커피숍
 overmap	collapsed tower	무너진 타워
-overmap	collective center	공동체 센터
-overmap	collective center roof	공동체 센터 지붕
-overmap	commercial airport control tower	상업 공항 관제탑
-overmap	commercial airport control tower roof	상업 공항 관제탑 지붕
-overmap	commercial airport fuel yard	상업 공항 연료 저장소
-overmap	commercial airport hangar	상업 공항 격납고
-overmap	commercial airport hangar roof	상업 공항 격납고 지붕
-overmap	commercial airport helipad	상업 공항 헬기 착륙장
-overmap	commercial airport parking	상업 공항 주차장
-overmap	commercial airport runway	상업 공항 활주로
-overmap	commercial airport runway safety field	상업 공항 활주로 안전 구역
-overmap	commercial airport terminal	상업 공항 여객 터미널
-overmap	commercial airport terminal roof	상업 공항 여객 터미널 지붕
-overmap	community building	주민회관
-overmap	community building roof	주민회관 지붕
+overmap	collective center	집회장
+overmap	collective center roof	집회장 지붕
+overmap	commercial airport control tower	영업용 공항 관제탑
+overmap	commercial airport control tower roof	영업용 공항 관제탑 지붕
+overmap	commercial airport fuel yard	영업용 공항 항공유 저장소
+overmap	commercial airport hangar	영업용 공항 격납고
+overmap	commercial airport hangar roof	영업용 공항 격납고 지붕
+overmap	commercial airport helipad	영업용 공항 헬리콥터 착륙장
+overmap	commercial airport parking	영업용 공항 주차장
+overmap	commercial airport runway	영업용 공항 활주로
+overmap	commercial airport runway safety field	영업용 공항 활주로 안전구역
+overmap	commercial airport terminal	영업용 공항 터미널
+overmap	commercial airport terminal roof	영업용 공항 터미널 지붕
+overmap	community building	공공 빌딩
+overmap	community building roof	공공 빌딩 지붕
 overmap	community garden	공공 정원
 overmap	construction site	건설현장
 overmap	control tower	관제탑
@@ -2827,7 +2827,7 @@ overmap	electronics store roof	전자제품매장 지붕
 overmap	electrumite vein	호박 광맥
 overmap	empty commercial lot	빈 상업용 지역
 overmap	empty residential lot	빈 주거용 지역
-overmap	entrance gate	정문
+overmap	entrance gate	입구 게이트
 overmap	evac shelter	비상 대피소
 overmap	evac shelter roof	비상 대피소 지붕
 overmap	farm	농장
@@ -2843,7 +2843,7 @@ overmap	farm road	농장 길
 overmap	fast food restaurant	패스트푸드점
 overmap	fast food restaurant roof	패스트푸드점 지붕
 overmap	fence	철조망
-overmap	field	들판
+overmap	field	평야
 overmap	field campsite	야영지
 overmap	fire lookout tower	화재감시탑
 overmap	fire station	소방서
@@ -2858,7 +2858,7 @@ overmap	freshwater research station	청수 연구시설
 overmap	fuel station	연료 보급소
 overmap	fuel station roof	연료 보급소 지붕
 overmap	fungal bloom	진균체 근원
-overmap	fungal buds	진균체 꽃봉오리
+overmap	fungal buds	진균 봉오리
 overmap	fungal flowers	진균체 꽃밭
 overmap	fungal tower	진균체 기둥
 overmap	furniture store	가구 상점
@@ -2934,15 +2934,15 @@ overmap	gun store 2nd floor	총포사 2층
 overmap	gun store roof	총포사 지붕
 overmap	hardware store	철물점
 overmap	hardware store roof	철물점 지붕
-overmap	hay field	목초지
+overmap	hay field	건초지
 overmap	hazardous waste sarcophagus	유해 폐기물 석관
 overmap	head shop	담배 가게
 overmap	head shop roof	담배 가게 지붕
 overmap	helicopter pad	헬리콥터 착륙장
-overmap	helipad	헬기 착륙장
+overmap	helipad	헬리콥터 착륙장
 overmap	hellmouth	지옥문
 overmap	highway	고속도로
-overmap	home improvement store	주택 개보수 용품점
+overmap	home improvement store	인테리어점
 overmap	home improvement store roof	인테리어점 지붕
 overmap	home improvement superstore	대형 생활용품점
 overmap	home improvement superstore entrance	대형 생활용품점 입구
@@ -2958,7 +2958,7 @@ overmap	hotel entrance	호텔 출입구
 overmap	hotel parking	호텔 주차장
 overmap	house	주택
 overmap	house roof	지붕
-overmap	houseboat	수상 가옥
+overmap	houseboat	선상 가옥
 overmap	hub 01	허브 01
 overmap	hub 01 parking space	허브 01 주차장
 overmap	hunting blind	사냥 은신처
@@ -2982,13 +2982,13 @@ overmap	junkyard	폐차장
 overmap	kraken nest	크라켄 둥지
 overmap	lab	연구소
 overmap	lab basement	연구소 지하
-overmap	lab cargo zone	연구소 화물 구역
-overmap	lab health clinic	연구소 의무실
-overmap	lab maintenance zone	연구소 정비 구역
-overmap	lab recreation zone	연구소 휴게 구역
-overmap	lab research zone	연구소 연구 구역
-overmap	lab residential zone	연구소 주거 구역
-overmap	lab security zone	연구소 보안 구역
+overmap	lab cargo zone	연구소 창고
+overmap	lab health clinic	연구소 진료소
+overmap	lab maintenance zone	연구소 설비실
+overmap	lab recreation zone	연구소 오락실
+overmap	lab research zone	연구소 연구실
+overmap	lab residential zone	연구소 주택
+overmap	lab security zone	연구소 경비실
 overmap	lake	호수
 overmap	lake (submerged)	호수 (수중)
 overmap	lake bed (submerged)	호수 바닥 (수중)
@@ -2997,13 +2997,13 @@ overmap	lake shore (submerged)	호숫가 (수중)
 overmap	landfill	쓰레기 매립지
 overmap	landscaping supply co	조경 원예 회사
 overmap	landscaping supply co roof	조경 원예 회사 지붕
-overmap	large office tower	대형 사무용 빌딩
+overmap	large office tower	대형 오피스 타워
 overmap	large power substation	대형 변전소
 overmap	large power substation roof	대형 변전소 지붕
 overmap	laundromat	세탁소
 overmap	laundromat roof	세탁소 지붕
 overmap	lead vein	납 광맥
-overmap	lesser incursion	소규모 침입
+overmap	lesser incursion	소규모 침공
 overmap	library	도서관
 overmap	library roof	도서관 지붕
 overmap	light industry	경공업지구
@@ -3012,7 +3012,7 @@ overmap	lighthouse	등대
 overmap	lighthouse cellar	등대 지하실
 overmap	liquor store	주류 판매점
 overmap	liquor store roof	주류 판매점 지붕
-overmap	loading bay	하역장
+overmap	loading bay	물류구역
 overmap	local power plant	지역 발전소
 overmap	local power plant roof	지역 발전소 옥상
 overmap	looted building	약탈당한 건물
@@ -3043,7 +3043,7 @@ overmap	megastore parking lot	초대형 상점 주차장
 overmap	megastore roof	초대형 상점 옥상
 overmap	megastore, second floor	초대형 상점 2층
 overmap	mi-go encampment	미고 야전기지
-overmap	mi-go forward camp	미고 전초기지
+overmap	mi-go forward camp	미고 전방 캠프
 overmap	mi-go landing platform	미고 착륙 플랫폼
 overmap	mi-go scout tower	미고 정찰탑
 overmap	mi-go spire	미고 나선탑
@@ -3053,8 +3053,8 @@ overmap	military airfield	군사 비행장
 overmap	military airfield entrance	군사 비행장 입구
 overmap	military airfield roof	군사 비행장 지붕
 overmap	military airfield runway	군사 비행장 활주로
-overmap	military barracks	병영
-overmap	military barracks roof	병영 지붕
+overmap	military barracks	군 병영
+overmap	military barracks roof	군 병영 지붕
 overmap	military base	군사기지
 overmap	military base - armory	군사기지 무기고
 overmap	military base - barracks	군사기지 병영
@@ -3070,7 +3070,7 @@ overmap	military blacksite	군사 비밀 시설
 overmap	military bunker	군용 벙커
 overmap	military bunker roof	군용 벙커 지붕
 overmap	military camp	군사 캠프
-overmap	military helipad	군용 헬기 착륙장
+overmap	military helipad	군용 헬기장
 overmap	military outpost	군사 전초기지
 overmap	military outpost roof	군사 전초기지 지붕
 overmap	mine	광산
@@ -3083,7 +3083,7 @@ overmap	mineral vein	광맥
 overmap	miniature railway	미니어처 기찻길
 overmap	missile silo	미사일 격납고
 overmap	mobile home	이동식 주택
-overmap	mobile home park entrance	이동식 주택 단지 입구
+overmap	mobile home park entrance	이동식 주택 공원 입구
 overmap	mobile home roof	이동식 주택 지붕
 overmap	moonshine still	밀주 증류기
 overmap	moonshine still roof	밀주 증류기 지붕
@@ -3110,11 +3110,11 @@ overmap	noname	이름 없음
 overmap	nothing	없음
 overmap	nuclear plant	원자력 발전소
 overmap	office	사무소
-overmap	office building	사무용 건물
+overmap	office building	사무실 건물
 overmap	office courtyard	사무소 뜰
 overmap	office roof	사무소 지붕
 overmap	office tower	오피스 타워
-overmap	oil platform	해상 석유 시추 시설
+overmap	oil platform	석유 채취장
 overmap	open air	허공
 overmap	open sewer	열려있는 하수구
 overmap	orchard	과수원
@@ -3136,13 +3136,13 @@ overmap	pavilion	공연장
 overmap	pavilion roof	공연장 지붕
 overmap	pawn shop	전당포
 overmap	pawn shop roof	전당포 지붕
-overmap	perimeter wall	외곽 방벽
-overmap	pet supply store	반려동물 용품점
+overmap	perimeter wall	외벽
+overmap	pet supply store	애완동물용품점
 overmap	pet supply store roof	애완동물용품점 지붕
 overmap	pharmacy	약국
 overmap	pharmacy roof	약국 지붕
-overmap	physics department elevator	물리학부 승강기
-overmap	physics lab	물리학 연구실
+overmap	physics department elevator	물리학 부서 엘리베이터
+overmap	physics lab	물리학 연구소
 overmap	pizza parlor	피자 가게
 overmap	pizza parlor roof	피자 가게 지붕
 overmap	plaza	광장
@@ -3156,11 +3156,11 @@ overmap	post office roof	우체국 지붕
 overmap	power substation	변전소
 overmap	power substation roof	변전소 지붕
 overmap	prison	감옥
-overmap	private airport	민간 공항
+overmap	private airport	개인 공항
 overmap	private airport runway	개인 공항 활주로
 overmap	private park	개인 공원
 overmap	private park roof	개인공원 지붕
-overmap	private resort	개인 리조트
+overmap	private resort	개인 휴양지
 overmap	projects	공영주택
 overmap	public art piece	공공예술작품
 overmap	public garden	공공 정원
@@ -3205,15 +3205,15 @@ overmap	rest area parking	휴게소 주차장
 overmap	rest area roof	휴게소 지붕
 overmap	restaurant	레스토랑
 overmap	restaurant roof	레스토랑 지붕
-overmap	retirement community entrance	은퇴자 마을 입구
-overmap	retirement community park	은퇴자 마을 공원
-overmap	retirement community park underground	은퇴자 마을 공원 지하
-overmap	retirement home	노인 복지 주택
-overmap	retirement home roof	노인 복지 주택 지붕
+overmap	retirement community entrance	양로원 입구
+overmap	retirement community park	양로원 공원
+overmap	retirement community park underground	양로원 공원 지하
+overmap	retirement home	양로원
+overmap	retirement home roof	양로원 지붕
 overmap	rift	균열
 overmap	river	강
 overmap	river bank	강기슭
-overmap	river barge	하천용 바지선
+overmap	river barge	강 바지선
 overmap	riverside dwelling	강변 주택
 overmap	road	도로
 overmap	road, manhole	도로 맨홀
@@ -3235,7 +3235,7 @@ overmap	science lab tower	과학 연구소 타워
 overmap	science train depot	과학 연구소 역
 overmap	scrap yard	고철 하치장
 overmap	second floor hunting lodge	사냥 오두막 2층
-overmap	security building	경비동
+overmap	security building	보안 건물
 overmap	serving area interface	통신 배전반
 overmap	sewage treatment plant	하수 처리장
 overmap	sewage treatment plant - underground	하수 처리장 - 지하
@@ -3306,11 +3306,11 @@ overmap	subway station roof	지하철역 지붕
 overmap	subway station?	지하철역?
 overmap	sugar house	제당 과자점
 overmap	sugar house roof	제당 과자점 지붕
-overmap	sulfurous anthill	산성 개미총
+overmap	sulfurous anthill	유황 개미총
 overmap	sunken cargo ship	가라앉은 화물선
 overmap	sunken lab entrance	가라앉은 연구실 입구
 overmap	sunken ship	가라앉은 배
-overmap	survivor forest camp	숲속 생존자 야영지
+overmap	survivor forest camp	숲 생존자 캠프
 overmap	survivor's bunker	생존자의 벙커
 overmap	survivor's camp	생존자의 캠프
 overmap	swamp	늪
@@ -3333,8 +3333,8 @@ overmap	trailer park	트레일러 파크
 overmap	trailer park roof	트레일러 파크 지붕
 overmap	trailhead	오솔길 시작점
 overmap	trailhead roof	오솔길 시작점 지붕
-overmap	trans-coast logistics	트랜스코스트 물류센터
-overmap	trans-coast logistics roof	트랜스코스트 물류센터 지붕
+overmap	trans-coast logistics	트랜스-코스트 로지스틱스
+overmap	trans-coast logistics roof	트랜스-코스트 로지스틱스 지붕
 overmap	tree farm	나무 농장
 overmap	triffid grove	트리피드 숲
 overmap	triffid grove roof	트리피드 숲 지붕
@@ -3342,10 +3342,10 @@ overmap	triffid grove trunk	트리피드 숲 줄기
 overmap	triffid heart	트리피드 심장
 overmap	triffid roots	트리피드 뿌리
 overmap	triffid sprout	트리피드 새싹
-overmap	triffid sprout heart	트리피드 새싹 심장부
+overmap	triffid sprout heart	트리피드 새싹 심장
 overmap	tutorial room	튜토리얼 방
 overmap	urban city block	도심 건물 단지
-overmap	utilities	기반 시설
+overmap	utilities	유지보수시설
 overmap	vending park	자판기 구역
 overmap	vending park roof	자판기 구역 지붕
 overmap	ventilation shaft	환기통로

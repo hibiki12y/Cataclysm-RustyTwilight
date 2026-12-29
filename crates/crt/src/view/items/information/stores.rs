@@ -486,19 +486,19 @@ impl View {
             true => format!("* 이 음식은 <neutral>썩을 수 있으며</neutral>, 상온에서 유통기한이 약 <info>{life}</info> 정도 될 것입니다."),
             false => format!("* This food is <neutral>perishable</neutral>, and at room temperature has an estimated nominal shelf life of <info>{life}</info>."),
         });
-        let storage = food.temperature.map(|at| (at.storage, at.rot_per_hour));
+        let storage = food.temperature.map(|at| at.storage);
         let left = food.stats.spoils_seconds.saturating_sub(food.age_seconds);
         out.line(match storage {
             _ if food.preserved => self.kept_fresh(),
-            Some((FoodStorage::Freezer, _)) => self.kept_fresh(),
-            Some((FoodStorage::Fridge | FoodStorage::RootCellar, rot)) if rot > 0 => {
+            Some(FoodStorage::Freezer) => self.kept_fresh(),
+            Some(storage @ (FoodStorage::Fridge | FoodStorage::RootCellar)) => {
+                let rot = storage.most_rot_per_hour();
                 let left = self.shelf_life(left * 3600 / u64::from(rot));
                 match lang.korean() {
                     true => format!("* 현재 보관 상태일 때 부패를 <neutral>부분적으로</neutral> 방지합니다. 최소한 <info>{left}</info>까지는 신선한 상태로 유지될 것입니다."),
                     false => format!("* Current storage conditions <neutral>partially</neutral> protect this item from rot.  It will stay fresh at least <info>{left}</info>."),
                 }
             }
-            Some((FoodStorage::Fridge | FoodStorage::RootCellar, _)) => self.kept_fresh(),
             _ => lang
                 .text(
                     "* 현재 보관상태일 때 부패를 <bad>방지하지 못합니다</bad>.",

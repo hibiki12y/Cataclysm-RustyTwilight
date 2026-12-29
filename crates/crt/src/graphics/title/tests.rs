@@ -163,7 +163,7 @@ fn new_campaign_can_choose_wandering_hordes() {
     let before = draft.preview(c).unwrap().points.skills;
     assert_eq!(draft.value(c, Field::Hordes, Language::En), "Off");
     draft.change(c, Field::Hordes, 1);
-    assert_eq!(draft.value(c, Field::Hordes, Language::Ko), "켜짐");
+    assert_eq!(draft.value(c, Field::Hordes, Language::Ko), "켬");
     assert!(c.session(&draft).unwrap().mission.world.hordes_enabled());
     assert_eq!(draft.preview(c).unwrap().points.skills, before);
     draft.change(c, Field::Hordes, -1);
@@ -184,7 +184,7 @@ fn new_campaign_can_choose_random_survivors() {
         .world
         .random_npcs_enabled());
     draft.change(c, Field::RandomNpcs, 1);
-    assert_eq!(draft.value(c, Field::RandomNpcs, Language::Ko), "켜짐");
+    assert_eq!(draft.value(c, Field::RandomNpcs, Language::Ko), "켬");
     let world = &c.session(&draft).unwrap().mission.world;
     assert!(world.random_npcs_enabled() && world.random_npcs_chosen());
 }

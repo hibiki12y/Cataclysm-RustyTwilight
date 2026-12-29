@@ -4,7 +4,7 @@ use super::super::{
     panels::{After, Deed, Step},
     Session,
 };
-use crate::{messages::Message, view::marks::Tone, view::Language};
+use crate::{messages::Message, view::marks::Tone, view::names::said_name, view::Language};
 use anyhow::{bail, Result};
 
 const TIMER: &str = "timer";
@@ -42,7 +42,7 @@ pub(super) fn set_timer(game: &mut Session, item: u64, slot: usize, deed: &Deed)
     }
     let world = &mut game.mission.world;
     let report = world.use_item_timed(item, slot, turns)?;
-    let named = |language: Language| language.item_name_of(world, report.before).to_owned();
+    let named = |language: Language| said_name(language, world, report.before).to_owned();
     let (ko, en) = (named(Language::Ko), named(Language::En));
     game.tell(Message::new(
         Tone::Warn,
@@ -175,5 +175,44 @@ mod tests {
         let lies = world.instance(cold).unwrap();
         assert_eq!(world.item_id(lies.kind), "grenade");
         assert!(lies.position.is_some());
+    }
+
+    /// What: a pin and a lit rag say BN's words in both languages, and a lit
+    /// Molotov cocktail that nobody throws goes out with BN's sentence. Why:
+    /// the Korean line had an arrow and a type name in English, and nothing
+    /// read `revert_msg`. How: light both in a shelter and wait.
+    #[test]
+    fn a_molotov_is_lit_and_goes_out_in_the_words_of_bn() {
+        let mut game = crate::client::tests::shelter();
+        let told = |game: &Session, ko: &str, en: &str| {
+            let rows = || game.history.rows().map(|(_, it)| &it.message);
+            let found = rows().any(|it| it.text(Language::Ko) == ko && it.text(Language::En) == en);
+            let all: Vec<_> = rows().map(|it| it.text(Language::Ko).to_owned()).collect();
+            assert!(found, "{ko}: {all:?}");
+        };
+        let lighter = give(&mut game, "lighter");
+        let _ = game.mission.world.set_initial_charge(lighter, 25);
+        let rag = give(&mut game, "molotov");
+        game.activate_item(rag).unwrap();
+        if game.mode != Mode::Move {
+            game.key('.').unwrap();
+        }
+        told(
+            &game,
+            "화염병에 불을 붙였습니다!",
+            "You light the Molotov cocktail!",
+        );
+        for _ in 0..12 {
+            game.cancel();
+            game.replay(".").unwrap();
+        }
+        let world = &game.mission.world;
+        let kind = world.instance(rag).unwrap().kind;
+        assert_eq!(world.item_id(kind), "molotov");
+        told(
+            &game,
+            "화염병의 불이 꺼집니다.",
+            "Your lit molotov goes out.",
+        );
     }
 }
