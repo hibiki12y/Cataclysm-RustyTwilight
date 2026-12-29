@@ -59,7 +59,8 @@ def inspect_image(tag, role):
                                                      "opt/crt/crates/crt/web/")),
                                     "Nonessential data in a private image layer")
                             require(path.endswith((".json", ".jsonc", ".po", ".mo",
-                                                   ".html", ".css", ".js")),
+                                                   ".html", ".css", ".js"))
+                                    or path.startswith("opt/crt/crates/crt/web/fonts/"),
                                     "Unexpected private image file type")
     result = {"id": image_id, "layers_checked": len(layers)}
     if role == "gateway":
@@ -73,8 +74,11 @@ def inspect_image(tag, role):
             require(seen.get("opt/crt/" + str(p)) == digest(p.read_bytes()), "Catalog mismatch")
     # Both clients must ship the complete creator, gameplay and lobby module
     # graphs. A missing import leaves the browser blank despite a healthy HTTP root.
-    web = {f"opt/crt/{p}": digest(p.read_bytes()) for p in Path("crates/crt/web").iterdir()
-           if p.is_file() and p.suffix in (".js", ".html", ".css")}
+    # The fonts come with the note about their licenses.
+    root = Path("crates/crt/web")
+    web = {f"opt/crt/{p}": digest(p.read_bytes())
+           for p in [*root.iterdir(), *(root / "fonts").iterdir()]
+           if p.is_file() and (p.suffix in (".js", ".html", ".css") or p.parent.name == "fonts")}
     require(web and {k: v for k, v in seen.items() if k.startswith("opt/crt/crates/crt/web/")} == web,
             f"Browser assets differ from the source in the {role} image")
     files = [k for k in seen if k.startswith("opt/crt/")]
