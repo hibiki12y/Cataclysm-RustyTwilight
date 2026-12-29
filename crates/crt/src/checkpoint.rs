@@ -2061,7 +2061,7 @@ pub fn restore_authorized<'a>(
     // saved maps, rule fingerprint and UI state have passed validation.
     #[cfg(feature = "lua")]
     let mapgen = maps.map(MapLibrary::begin_mapgen_restore);
-    let mut mission = Start {
+    let start = Start {
         bn_import: saved
             .compatibility
             .as_ref()
@@ -2102,41 +2102,60 @@ pub fn restore_authorized<'a>(
         ranged: saved.ranged,
         ranged_kit: saved.ranged_kit.as_deref(),
         single_layers: !saved.shared_layers,
-    }
-    .prepare_scenario(
-        data,
-        maps,
-        if saved.scenario_world && !saved.scenario_outfits {
-            StartVersion::LooseNpcOutfits
-        } else if !saved.scenario_world && saved.starting_floor.is_none() {
-            StartVersion::LegacyValley
-        } else {
-            StartVersion::Current
-        },
-    )?;
-    ensure!(
-        StartingFloor::of(&mission) == saved.starting_floor,
-        "changed scenario building or stairs"
-    );
-    crate::compat::restore_with_maps(
-        &mut mission,
-        data,
-        saved.compatibility.clone(),
-        approved,
-        maps,
-    )?;
-    if saved.limit_pickup_capacity {
-        mission.world.set_pickup_limit_capacity(true)?;
-    }
-    let mut surface = mission
-        .campaign
-        .as_ref()
-        .is_some_and(|c| c.starts_away())
-        .then(|| mission.clone());
-    mission.activate_start()?;
-    // The game itself goes on by the current rule.
-    for start in surface.iter_mut().chain([&mut mission]) {
-        start.world.set_single_layers(false);
+    };
+    // The start as the game goes on from it, and the surface of one that
+    // begins away from it.
+    let build = |start: Start<'_>| -> Result<(Mission<'a>, Option<Mission<'a>>)> {
+        let mut mission = start.prepare_scenario(
+            data,
+            maps,
+            if saved.scenario_world && !saved.scenario_outfits {
+                StartVersion::LooseNpcOutfits
+            } else if !saved.scenario_world && saved.starting_floor.is_none() {
+                StartVersion::LegacyValley
+            } else {
+                StartVersion::Current
+            },
+        )?;
+        ensure!(
+            StartingFloor::of(&mission) == saved.starting_floor,
+            "changed scenario building or stairs"
+        );
+        crate::compat::restore_with_maps(
+            &mut mission,
+            data,
+            saved.compatibility.clone(),
+            approved,
+            maps,
+        )?;
+        if saved.limit_pickup_capacity {
+            mission.world.set_pickup_limit_capacity(true)?;
+        }
+        let mut surface = mission
+            .campaign
+            .as_ref()
+            .is_some_and(|c| c.starts_away())
+            .then(|| mission.clone());
+        mission.activate_start()?;
+        // The game itself goes on by the current rule.
+        for start in surface.iter_mut().chain([&mut mission]) {
+            start.world.set_single_layers(false);
+        }
+        Ok((mission, surface))
+    };
+    let (mut mission, mut surface) = build(start)?;
+    let mut found = rules(data, &mission, revision)?;
+    if found != saved.rules && saved.campaign && start.single_layers {
+        // For a few days new games had shared layers and did not say so.
+        #[cfg(feature = "lua")]
+        if let Some(maps) = maps {
+            maps.take_mapgen_notices();
+        }
+        (mission, surface) = build(Start {
+            single_layers: false,
+            ..start
+        })?;
+        found = rules(data, &mission, revision)?;
     }
     if let Some(state) = &saved.state {
         ensure!(
@@ -2145,7 +2164,7 @@ pub fn restore_authorized<'a>(
         );
     }
     ensure!(
-        rules(data, &mission, revision)? == saved.rules,
+        found == saved.rules,
         "save data mismatch. Use the original BN data directory"
     );
     let mut session = Session::new(mission);
@@ -2692,6 +2711,57 @@ mod tests {
                 "{error:#}"
             );
         }
+        Ok(())
+    }
+
+    /// What: a new game whose clothes share a layer opens even if its save does
+    /// not say so, and says so from then on. Why: the builds between the new
+    /// clothing rule and its mark wrote such saves. How: take the mark out of a
+    /// new save of a teacher, who wears two things on one layer. With another
+    /// rule sum, neither start fits and the save is refused as before.
+    #[test]
+    fn a_save_without_the_mark_of_shared_layers_opens() -> Result<()> {
+        let (data, maps) = crate::client::tests::checkout();
+        let character = crt_core::character::CharacterOptions {
+            profession: "teacher".into(),
+            location: Some("sloc_shelter".into()),
+            map_start: true,
+            freeform: true,
+            ..Default::default()
+        };
+        let start = Start {
+            campaign: true,
+            scenario_world: true,
+            seed: Some(42),
+            character: Some(&character),
+            survivor: Some(Survivor::new(data)),
+            combat: true,
+            ranged: true,
+            injury_start: Some(crate::mission::InjuryStart::default()),
+            ..Default::default()
+        };
+        let build = |single_layers| -> Result<Vec<u8>> {
+            let start = Start {
+                single_layers,
+                ..start
+            };
+            encode(data, &Session::new(start.build(data, Some(maps))?))
+        };
+        let (older, newer) = (build(true)?, build(false)?);
+        let mut raw: serde_json::Value = serde_json::from_slice(&newer)?;
+        let fields = raw["game"].as_object_mut().context("no game")?;
+        assert_eq!(fields.remove("shared_layers"), Some(true.into()));
+        assert_ne!(parse(&older)?.rules, parse(&newer)?.rules);
+        let unmarked = signed(raw)?;
+        let loaded = restore(parse(&unmarked)?, data, Some(maps))?;
+        assert!(encode(data, &loaded)? == newer);
+        let loaded = restore(parse(&older)?, data, Some(maps))?;
+        assert!(encode(data, &loaded)? == older);
+        let mut other = parse(&unmarked)?;
+        other.rules ^= 1;
+        let error = restore(other, data, Some(maps)).err();
+        let error = error.context("changed rules accepted")?.to_string();
+        assert!(error.contains("save data mismatch"), "{error}");
         Ok(())
     }
 
