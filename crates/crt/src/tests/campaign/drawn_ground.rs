@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use std::fs;
 
 /// One saved submap under the survivor with the given overmap layer.
-fn imported_with(layer: Value, terrain: &str) -> Session<'static> {
+pub(crate) fn imported_with(layer: Value, terrain: &str) -> Session<'static> {
     let (data, maps) = checkout();
     let root =
         std::env::temp_dir().join(format!("crt-drawn-ground-{}-{terrain}", std::process::id()));

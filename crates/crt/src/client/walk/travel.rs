@@ -13,7 +13,8 @@ use super::{
 use crate::{
     client::{Command, Input, Reply},
     map_notes::{NoteAction, TravelError},
-    view::scenario_route,
+    messages::Message,
+    view::{marks::Tone, scenario_route},
 };
 
 pub(super) struct Itinerary {
@@ -78,6 +79,11 @@ impl Walk {
             };
             if stop {
                 *walk = None;
+                game.observe_message(Message::new(
+                    Tone::Warn,
+                    "자동 이동 취소됨.",
+                    "Auto-move canceled.",
+                ));
             } else {
                 trip.confirm_stop = None;
                 route.due = Some(Instant::now());
@@ -122,13 +128,18 @@ impl Walk {
             return Ok(None);
         }
         let path = scenario_route(game, at).unwrap_or_default();
+        let marked = at != game.overmap_player() && game.map_notes.is_dangerous(at);
         let load = game.mission.world.load();
         let overburdened = load.weight_mg > load.capacity_mg;
         let travel = &mut game.map_travel;
         let same = !path.is_empty() && path == travel.path && travel.error.is_none();
         let weight_changed = travel.confirm && overburdened != travel.overburdened;
         travel.dismiss();
-        travel.error = path.is_empty().then_some(TravelError::Unreachable);
+        travel.error = path.is_empty().then_some(if marked {
+            TravelError::Dangerous
+        } else {
+            TravelError::Unreachable
+        });
         if !same {
             // An invalidated preview must be inspected again, even if the
             // alternative path ends on the same tile as the old one.
@@ -153,6 +164,7 @@ impl Walk {
             return Ok(None);
         };
         game.cancel();
+        game.map_travel.clear();
         game.start_walking()?;
         walk.trip = Some(trip);
         walk.due = Some(Instant::now());

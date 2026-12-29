@@ -469,6 +469,12 @@ impl View {
             lang.text("W 경로 미리보기", "W Preview route")
         };
         let status = match travel.error {
+            Some(TravelError::Dangerous) => lang
+                .text(
+                    "목적지가 직접 표시한 위험 구역 안에 있습니다.",
+                    "That destination is inside a danger area you marked.",
+                )
+                .into(),
             Some(TravelError::Unreachable) => lang
                 .text(
                     "목적지까지 가는 경로가 없습니다.",
