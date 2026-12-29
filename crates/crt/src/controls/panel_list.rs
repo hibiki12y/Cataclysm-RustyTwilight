@@ -53,6 +53,7 @@ pub(crate) const PANELS: &[&PanelDef] = &[
     &look::SMASH,
     &look::DROP,
     &look::LIST_ITEMS,
+    &look::POUR_OUT,
     &crate::view::butchery::PANEL,
     &homestead::work::PANEL,
     &throws::PANEL,

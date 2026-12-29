@@ -3,6 +3,7 @@
 mod interaction;
 mod priority;
 pub(crate) use interaction::{
+    dispose::{Disposal, Next, POUR_OUT},
     nearby_with_edges, NearbyTab, DROP, EXAMINE, JUMP, LIST_ITEMS, PEEK, PICKUP, SMASH,
 };
 pub(crate) use priority::{item_expression, Priority};

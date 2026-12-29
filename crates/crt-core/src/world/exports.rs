@@ -146,6 +146,7 @@ pub use super::items::NearbyPlace;
 pub use super::items::PickupRule;
 pub use super::items::PlaceLoad;
 pub use super::items::PlannedDrop;
+pub use super::items::PouredOut;
 pub use super::items::QuickDraw;
 pub use super::items::RadioForecast;
 pub use super::items::RadioReport;

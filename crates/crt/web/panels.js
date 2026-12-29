@@ -3093,7 +3093,7 @@ function menuLegend(snapshot, canMutate, lang, handlers, overmap) {
 function appendLegendKey(button, item, snapshot, { keymap, projection }) {
   if (!item.key) return;
   const k = keymap === 'bn' && snapshot.overmap_mini?.kind === 'scenario'
-    ? contextKey(item.key, snapshot, projection) : formatShortcut(item.key);
+    ? contextKey(item.key, snapshot, projection) : formatShortcut(item.key, snapshot.list?.actions);
   if (!k) return;
   if (keymap === 'bn' && snapshot.list?.id === 'listitems') {
     const shortcut = { T: 'Shift+T', '<': 'ArrowLeft H 4', '>': 'ArrowRight L 6',
@@ -6807,7 +6807,7 @@ export function renderActionMenuModal(actionMenuModal, open, snapshot, role, lan
       if (idx === selectedIndex) btn.setAttribute('aria-current', 'true');
       const key = item.key === ' ' ? 'Space' : item.key;
       const direct = snapshot.overmap_mini?.kind === 'scenario';
-      btn.appendChild(el('span', 'action-key', key ? (direct ? key : formatShortcut(key)) : ''));
+      btn.appendChild(el('span', 'action-key', key ? (direct ? key : formatShortcut(key, actions)) : ''));
       btn.appendChild(el('span', '', item.label ?? ''));
       btn.addEventListener('click', () => {
         if (!canMutate) return;

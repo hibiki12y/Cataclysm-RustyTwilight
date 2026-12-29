@@ -1,5 +1,6 @@
 //! Direction prompts are free. After a choice use the original operation so a
 //! door, a pickup, a peek and a job all have their usual history and costs.
+pub(crate) mod dispose;
 mod examine;
 mod ledge;
 mod liquid;
@@ -66,6 +67,7 @@ pub(crate) const EXAMINE: PanelDef = PanelDef {
     // The driver examines the controls on their own tile, even in motion.
     available: |game| {
         (ADJACENT.available)(game)
+            || game.panel.dispose.is_some() && !game.mission.phase.finished()
             || game.mission.scenario_world()
                 && !game.mission.phase.finished()
                 && game.mission.world.boarded_vehicle().is_some()
@@ -161,6 +163,12 @@ impl PanelMenu {
     }
 
     pub(in crate::controls) fn valid_interaction(&self, game: &Session) -> bool {
+        if let Some(disposal) = &self.dispose {
+            return self.id == EXAMINE.id
+                && self.pages.is_empty()
+                && self.cursor.is_none()
+                && disposal.valid(game, self);
+        }
         if !self.adjacent_prompt() {
             return true;
         }
@@ -522,6 +530,9 @@ fn leap(game: &Session, at: Point) -> Option<Offer> {
 
 fn adjacent_list(game: &Session, menu: &PanelMenu, language: Language) -> ListPanel {
     let tr = |ko, en| language.text(ko, en);
+    if let Some(disposal) = &menu.dispose {
+        return dispose::list(game, disposal, language);
+    }
     if menu.examined_npc().is_some() {
         return community::examine::list(game, menu, language);
     }

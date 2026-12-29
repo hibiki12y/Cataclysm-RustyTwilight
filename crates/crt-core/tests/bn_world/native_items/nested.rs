@@ -352,6 +352,49 @@ fn a_full_glass_spills_when_the_hand_puts_it_away() {
     }
 }
 
+/// BN asks where the drink of an open vessel goes. Pour a part of the wine on
+/// the floor, then as much as a bottle takes, and compare the charges, the
+/// time and the age. A far square and an empty glass must be refused.
+#[test]
+fn the_drink_in_the_hand_goes_where_the_survivor_pours_it() {
+    let save = in_hand(&holding("glass", json!([counted("wine_noir", 10)])));
+    let mut w = layered(&save);
+    let (glass, bottle) = (one(&w, "glass"), one(&w, "bottle_plastic"));
+    let (id, wine) = w.held_open_drink().unwrap();
+    assert_eq!((id, wine.charges), (glass, 10));
+    let fresh = w.food(glass).unwrap().freshness;
+    let (here, start) = (w.player(), w.elapsed_moves());
+    assert!(w
+        .pour_out_on(
+            Point {
+                x: here.x + 2,
+                ..here
+            },
+            1
+        )
+        .is_err());
+    let out = w.pour_out_on(here, 3).unwrap();
+    assert_eq!((out.poured, out.left), (3, 7));
+    let on_floor = |w: &World| -> u32 {
+        let ids = all(w, "wine_noir").into_iter();
+        ids.map(|id| u32::from(w.pack_charges(id).unwrap())).sum()
+    };
+    assert_eq!(on_floor(&w), 3);
+    assert_eq!(w.food(glass).unwrap().freshness, fresh);
+    let mut w = resume(&save, &w);
+    assert_eq!(w.pour_out_vessels(), [bottle]);
+    let out = w.pour_out_into(bottle).unwrap();
+    assert_eq!((out.poured, out.left), (7, 0));
+    assert_eq!(w.contents(bottle).unwrap().charges, 7);
+    assert_eq!(w.elapsed_moves() - start, 200);
+    assert_eq!(
+        (w.held_open_drink(), w.weapon_instance()),
+        (None, Some(glass))
+    );
+    assert!(w.pour_out_on(here, 1).is_err());
+    resume(&save, &w);
+}
+
 /// CRT has no way to hold a bucket, because BN gives it no damage. It must
 /// stand on the floor with its water and not travel in the bag.
 #[test]

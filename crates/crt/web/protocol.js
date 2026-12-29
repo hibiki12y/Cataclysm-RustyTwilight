@@ -2503,11 +2503,13 @@ export function plainLine(line) {
 }
 
 /**
- * Formats an ActionItem key label cleanly.
+ * Formats an ActionItem key label cleanly. A list that gives g and G to
+ * different actions keeps the case of both.
  * @param {string | null | undefined} key
+ * @param {Array<{ key?: string | null }>} [actions]
  * @returns {string}
  */
-export function formatShortcut(key) {
+export function formatShortcut(key, actions = []) {
   if (!key) {
     return '';
   }
@@ -2517,7 +2519,9 @@ export function formatShortcut(key) {
   if (key === '\n') {
     return '↵';
   }
-  return key.toUpperCase();
+  const upper = key.toUpperCase();
+  const other = key === upper ? key.toLowerCase() : upper;
+  return other !== key && actions.some((item) => item.key === other) ? key : upper;
 }
 
 /**

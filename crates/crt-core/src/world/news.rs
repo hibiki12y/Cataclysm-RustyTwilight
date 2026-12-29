@@ -3,7 +3,7 @@
 //! them after each recorded action, so none of them is part of a save.
 
 use super::World;
-use crate::{BodyPart, FieldKind};
+use crate::{BodyPart, FieldKind, Item};
 
 /// Lines that nobody takes, as in a test of the rules, stop here.
 const MOST: usize = 128;
@@ -37,6 +37,8 @@ pub enum WorldNews {
     ColdHarm { part: BodyPart, frostbite: bool },
     /// Initial water fish-grade observation when casting a fishing rod.
     FishingGrade(u8),
+    /// BN `npc::stow_weapon`: somebody in sight put this open vessel away.
+    PutAway { who: String, item: Item },
     /// A friend stood where the survivor wanted to go.
     Friend(FriendNews),
 }

@@ -49,6 +49,7 @@ mod nesting;
 pub(in crate::world) use nesting::stays_inside;
 mod overflow;
 mod pickup;
+mod pour_out;
 pub(super) use overflow::{ItemDrop, LiquidDrop};
 #[cfg(test)]
 mod powered_tests;
@@ -95,6 +96,7 @@ pub(super) use haul::Haul;
 pub use haul::{HaulBlock, HaulReport};
 pub use liquids::LiquidStack;
 pub(in crate::world) use liquids::{fits_liquid, standing_vessel};
+pub use pour_out::PouredOut;
 
 /// BN keeps the fuel of a station in its tank and pumps, sealed or not.
 pub(crate) fn stores_fuel(terrain: &str) -> bool {
@@ -1695,7 +1697,8 @@ impl World<'_> {
         Outcome::Dropped(kind)
     }
 
-    fn shortcut_id(&self, item: Item) -> Result<u64, Outcome> {
+    /// The copy that the shortcut for this kind takes or puts away.
+    pub fn shortcut_id(&self, item: Item) -> Result<u64, Outcome> {
         if self.hp == 0
             || matches!(item, Item::Battery | Item::Bandage)
             || (matches!(item, Item::Dynamic(_))

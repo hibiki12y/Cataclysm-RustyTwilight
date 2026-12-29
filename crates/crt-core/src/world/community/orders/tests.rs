@@ -579,6 +579,10 @@ fn a_companion_spills_a_full_mug_that_leaves_the_hand() {
                 .carried
                 .contains(&mug));
             assert_eq!(w.cargo_contents(mug), None);
+            // The player stands beside the companion and sees it.
+            let who = w.npc(id).unwrap().name.clone();
+            let item = w.map.catalog().item_kind("mug").unwrap();
+            assert!(w.has_news(&crate::WorldNews::PutAway { who, item }));
             at(1, 1)
         };
         let broths: Vec<_> = w

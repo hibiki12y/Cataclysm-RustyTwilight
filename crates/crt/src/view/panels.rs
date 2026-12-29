@@ -6,7 +6,7 @@ use serde::Serialize;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::{
-    actions::ActionItem,
+    actions::{key_name, ActionItem},
     fit_name,
     marks::{Mark, Shape, Tone},
     screen::{plain, unprintable, Line, Row, Span},
@@ -262,7 +262,8 @@ impl ListPanel {
                 || matches!(key, '<' | '>' | 'T' | 'r' | '+' | '-')
                     && self.id == crate::controls::look::LIST_ITEMS.id
                 || matches!(key, 'r' | 's') && self.id == "vehicle-inspection"
-                || matches!(key, 'p' | 'w' | 'T') && self.id == crate::controls::look::EXAMINE.id,
+                || matches!(key, 'p' | 'w' | 'T' | 'G')
+                    && self.id == crate::controls::look::EXAMINE.id,
             "{key:?} cannot name an action"
         );
         self.actions.push(ActionItem {
@@ -1025,7 +1026,7 @@ fn hints(list: &ListPanel, refused: bool, width: usize) -> Vec<String> {
         Some('.') => format!("Enter {}", item.label),
         Some('<') if list.id == crate::controls::look::LIST_ITEMS.id => format!("← {}", item.label),
         Some('>') if list.id == crate::controls::look::LIST_ITEMS.id => format!("→ {}", item.label),
-        Some(key) => format!("{} {}", key.to_ascii_uppercase(), item.label),
+        Some(key) => format!("{} {}", key_name(key, &list.actions), item.label),
         None => item.label.clone(),
     });
     // Never break an action in the middle. F1 lists all of them.

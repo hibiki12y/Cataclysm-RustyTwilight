@@ -446,6 +446,9 @@ test('xtermColor, text helpers, and refusal messages work cleanly', () => {
   assert.equal(plainLine([{ text: 'CAT' }, { text: 'ACLYSM' }]), 'CATACLYSM');
   assert.equal(formatShortcut('\u0008'), '←');
   assert.equal(formatShortcut('e'), 'E');
+  // BN pours all on the ground with g and a part of it with G.
+  const pours = [{ key: 'e' }, { key: 'g' }, { key: 'G' }];
+  assert.deepEqual(pours.map(({ key }) => formatShortcut(key, pours)), ['E', 'g', 'G']);
   assert.equal(utf8ByteLength('한글'), 6);
   assert.equal(utf8ByteLength('abc'), 3);
   assert.match(refusalText('unreachable', 'en'), /No known route/);

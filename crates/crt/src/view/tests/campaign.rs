@@ -29,6 +29,7 @@ mod native_residents;
 mod native_tracker;
 mod native_travel;
 mod needs;
+mod open_vessel;
 mod powers;
 mod relics;
 mod senses;

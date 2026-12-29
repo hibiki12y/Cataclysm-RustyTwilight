@@ -179,6 +179,10 @@ impl Session<'_> {
     /// Use an item with one action from another screen. The list of all uses
     /// does not stay behind it.
     fn apply_once(&mut self, row: u64) -> Result<()> {
+        if self.spills_to_draw(row) {
+            self.ask_to_dispose(super::look::Next::Draw(PANEL.id.into(), row));
+            return Ok(());
+        }
         let result = self.begin(PANEL.id, row, Deed::Act('.'));
         let asks = |menu: &super::PanelMenu| {
             menu.cursor.is_some() || menu.edit.is_some() || !menu.pages.is_empty()

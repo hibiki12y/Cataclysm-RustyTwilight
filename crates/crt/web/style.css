@@ -1213,9 +1213,9 @@ body {
 .viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"]) .list-row:not(.selected) .list-cell-first { color: var(--bn-yellow); }
 .viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"]) .list-cell-rest { flex: 1; white-space: normal; font-size: inherit; }
 .examine-dialog .edit-form,
-.viewport-modal:is([data-panel="wait"], [data-panel="sleep"]) .edit-form { flex-wrap: wrap; }
+.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="examine"]) .edit-form { flex-wrap: wrap; }
 .examine-dialog .edit-label,
-.viewport-modal:is([data-panel="wait"], [data-panel="sleep"]) .edit-label { flex-basis: 100%; white-space: normal; }
+.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="examine"]) .edit-label { flex-basis: 100%; white-space: normal; }
 .examine-dialog .edit-input[aria-invalid="true"] { border-color: var(--bn-lred); }
 .examine-dialog .edit-input[aria-invalid="true"] + .edit-count { color: var(--bn-lred); }
 /* Text edit row */

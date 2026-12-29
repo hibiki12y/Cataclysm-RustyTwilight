@@ -16,6 +16,22 @@ pub(crate) struct ActionItem {
 /// The keys that go down and up a stair.
 pub(crate) const STAIR_KEYS: [char; 2] = ['[', ']'];
 
+/// Whether the same letter in the other case does something else here, as g
+/// and G do when BN pours a liquid.
+pub(crate) fn has_twin(key: char, all: &[ActionItem]) -> bool {
+    all.iter()
+        .filter_map(|item| item.key)
+        .any(|other| other != key && other.eq_ignore_ascii_case(&key))
+}
+
+/// The letter that the player reads. Capitals, except beside such a twin.
+pub(crate) fn key_name(key: char, all: &[ActionItem]) -> char {
+    match has_twin(key, all) {
+        true => key,
+        false => key.to_ascii_uppercase(),
+    }
+}
+
 impl Language {
     pub(crate) fn direction_commands(self) -> [(crt_core::Direction, &'static str); 8] {
         use crt_core::Direction::*;

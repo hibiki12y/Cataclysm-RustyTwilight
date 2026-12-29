@@ -27,7 +27,7 @@ use record::Record;
 /// Bytes that one text may have before it is encoded for the history.
 pub(crate) const TEXT_LIMIT: usize = 2048;
 pub(super) const FILTER_LIMIT: usize = 80;
-const LABEL_LIMIT: usize = 128;
+const LABEL_LIMIT: usize = 256;
 /// The filter uses the same editor. No list can name a field like this.
 const FILTER: &str = "/";
 /// The action of [`Session::pick`] that moves the cursor to a row and
@@ -232,6 +232,9 @@ pub struct PanelMenu {
     /// The companion's proposed order stays local until Sort Armor closes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) companion_armor: Option<Box<super::layers::companion::CompanionArmor>>,
+    /// What becomes of the open vessel in the hands and of its drink.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) dispose: Option<Box<super::look::Disposal>>,
     /// The chosen row. The first one is chosen when it is missing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub row: Option<u64>,
@@ -359,6 +362,11 @@ impl std::error::Error for Said {}
 /// the cursor. Enter sends '.'.
 pub(crate) fn action_letter(key: char) -> bool {
     matches!(key, 'a'..='z' | '0'..='9' | '.') && !"pqrjkws".contains(key)
+}
+
+/// Lists that only another screen opens, or that only name a record.
+fn hidden(id: &str) -> bool {
+    id == super::vehicles::INSPECTION.id || id == super::look::POUR_OUT.id
 }
 
 /// Ids of lists and names of text fields, as they appear in the history.
@@ -570,7 +578,13 @@ impl PanelMenu {
     /// The rest needs the restored game.
     fn fits(&self, game: &Session) -> bool {
         let map = game.mission.world.map();
-        game.listed(&self.id).is_ok()
+        // The question about an open vessel stands in the list of a square
+        // also where this campaign cannot examine one.
+        let offered = match self.dispose {
+            Some(_) => super::look::POUR_OUT.id,
+            None => &self.id,
+        };
+        game.listed(offered).is_ok()
             && self.valid_interaction(game)
             && self.valid_animal(game)
             && self.valid_device_scope(game)
@@ -661,7 +675,7 @@ impl Session<'_> {
         PANELS
             .iter()
             .copied()
-            .filter(|def| def.id != super::vehicles::INSPECTION.id && self.listed(def.id).is_ok())
+            .filter(|def| !hidden(def.id) && self.listed(def.id).is_ok())
     }
 
     fn listed(&self, id: &str) -> Result<&'static PanelDef> {
@@ -680,10 +694,7 @@ impl Session<'_> {
 
     /// Show a list. This takes no time and is not recorded.
     pub(crate) fn open_panel(&mut self, id: &str) -> Result<()> {
-        ensure!(
-            id != super::vehicles::INSPECTION.id,
-            "examine a vehicle first"
-        );
+        ensure!(!hidden(id), "examine a vehicle first");
         self.open_panel_with_return(id, None)
     }
 
@@ -898,6 +909,10 @@ impl Session<'_> {
             "no such action in this list"
         );
         let enabled = row == 0 || initial_enabled;
+        if enabled && action == '.' && self.spills_to_draw(row) {
+            self.ask_to_dispose(super::look::Next::Draw(panel.into(), row));
+            return Ok(());
+        }
         if enabled && menu.transfer.is_some() {
             return self.transfer_action(row, action);
         }
@@ -1399,6 +1414,7 @@ impl Session<'_> {
             return Ok(());
         }
         match key {
+            '\u{1b}' if self.panel.dispose.is_some() => self.leave_disposal(),
             '\u{1b}' if self.panel.issuing_temporary_orders() => {
                 return self.finish_temporary_orders()
             }
@@ -1614,6 +1630,10 @@ impl Session<'_> {
                     self.finish_uilist_filter();
                 }
                 return Ok(());
+            }
+            '\n' if menu.dispose.is_some() => {
+                let text = edit.text.clone();
+                return self.dispose_amount(&text);
             }
             '\n' if menu.id == super::look::LIST_ITEMS.id => {
                 let priority = Priority::field(&edit.field).context("unknown priority field")?;
