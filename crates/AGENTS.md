@@ -84,13 +84,13 @@
   replay with a checkpoint. They are saved but do not record a key.
   Repeat with two items underfoot and a split stack before a neighboring
   pickup. Replay only the items taken before the interruption.
+  Check zero, one and multiple adjacent targets with automatic selection on
+  and off. Compare clicks and keys across an area boundary and inspect the
+  exact stack, action time and original square after crossing back.
   Dismantle a shelter sheet and mark the rags and thread. Check the
   clock and remaining charges for full and partial selections, then replay
   an older save that collected each rag individually. To fill the bag after
   disassembly, take off the second sheet. Starting gear requires turn zero.
-  Check zero, one and multiple adjacent targets with automatic selection on
-  and off. Compare clicks and keys across an area boundary and inspect the
-  exact stack, action time and original square after crossing back.
   Cycle z and Z on the map, in look mode and while aiming. Repeat keydown
   before keyup to check held zoom. Hold a prompt key through dismissal, then
   check the position and action count on the next reply. Test wheel and
