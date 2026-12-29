@@ -2856,7 +2856,7 @@ mod tests {
             let error = restore(invalid, data, Some(maps))
                 .err()
                 .context("changed load accepted")?;
-            assert!(error.to_string().contains(if uncapped {
+            assert!(error.to_string().contains(if legacy {
                 "save data mismatch"
             } else {
                 "changed capped loads"
