@@ -776,7 +776,7 @@ fn web_status_shows_how_to_escape_in_both_languages() {
     let time = s.mission.world.elapsed_cost(100);
     screens(&s, |lang, screen| {
         assert!(
-            screen.contains(lang.text("거미줄 얽힘 ×3", "Webbed ×3")),
+            screen.contains(lang.text("거미줄에 덮임 ×3", "Webbed ×3")),
             "{screen}"
         );
         assert!(screen.contains("@G"), "{screen}");

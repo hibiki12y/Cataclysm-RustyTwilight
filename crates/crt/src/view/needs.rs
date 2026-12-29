@@ -40,7 +40,7 @@ impl Language {
                 self.text("메스꺼움", "Nausea")
             }
             (false, false) if needs.infestation.is_some_and(|p| p.blind_seconds > 0) => {
-                self.text("일시적 실명", "Temporarily blind")
+                self.text("일시적 눈멂", "Temporarily blind")
             }
             (false, false) if needs.disease.is_some_and(|d| d.recover_seconds > 0) => {
                 self.text("회복 중", "Recovering")
@@ -268,7 +268,7 @@ impl View {
                     DANGER,
                 ),
                 (
-                    tr("일시적 실명", "Blindness"),
+                    tr("일시적 눈멂", "Blindness"),
                     u32::from(p.blind_seconds),
                     DANGER,
                 ),
@@ -490,9 +490,9 @@ impl View {
                             if n.treatment_pain_rolls() > 0 && !world.has_mutation("NOPAIN") =>
                         {
                             if n.treatment_pain_rolls() == 2 {
-                                tr("기생충 제거 · 통증 +16~48", "Cure parasites · pain +16–48")
+                                tr("기생충 제거 · 고통 +16~48", "Cure parasites · pain +16–48")
                             } else {
-                                tr("기생충 제거 · 통증 +8~24", "Cure parasites · pain +8–24")
+                                tr("기생충 제거 · 고통 +8~24", "Cure parasites · pain +8–24")
                             }
                         }
                         Medicine::Antiparasitic if n.parasites => {

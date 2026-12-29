@@ -63,9 +63,9 @@ fn prompt(row: u64) -> Option<Step> {
     let (field, label) = match row {
         SENTENCE => (
             "chat-yell",
-            ("외칠 문장을 입력하세요", "Enter a sentence to yell"),
+            ("고함 지를 문장 입력", "Enter a sentence to yell"),
         ),
-        MONOLOGUE => ("chat-monologue", ("독백", "Monologue")),
+        MONOLOGUE => ("chat-monologue", ("모놀로그", "Monologue")),
         _ => return None,
     };
     Some(Step::Text {
@@ -145,17 +145,17 @@ fn main_menu(game: &Session, lang: Language) -> ListPanel {
         add('t', label);
     }
     let yell = if world.has_mutation("SHOUT2") {
-        tr("비명 지르기", "Scream")
+        tr("비명", "Scream")
     } else if world.has_mutation("SHOUT3") {
-        tr("울부짖기", "Howl")
+        tr("포효", "Howl")
     } else {
         tr("외치기", "Yell")
     };
     add('a', yell.into());
-    add('b', tr("문장 외치기", "Yell a sentence").into());
-    add('O', tr("독백", "Monologue").into());
+    add('b', tr("고함 질러 말하기", "Yell a sentence").into());
+    add('O', tr("모놀로그", "Monologue").into());
     if emotes(world).next().is_some() {
-        add('E', tr("감정 표현", "Emote").into());
+        add('E', tr("감정표현", "Emote").into());
     }
     if let Some(label) = named(
         'f',
@@ -188,12 +188,16 @@ fn main_menu(game: &Session, lang: Language) -> ListPanel {
         }
         add(
             'w',
-            tr("동료 모두 깨우기", "Tell everyone on your team to wake up").into(),
+            tr(
+                "모두에게 일어나라고 말하기",
+                "Tell everyone on your team to wake up",
+            )
+            .into(),
         );
         add(
             'D',
             tr(
-                "동료에게 위험 알리기",
+                "모두에게 위험에 대비하라고 말하기",
                 "Tell everyone on your team to prepare for danger",
             )
             .into(),
@@ -201,7 +205,7 @@ fn main_menu(game: &Session, lang: Language) -> ListPanel {
         add(
             'r',
             tr(
-                "임시 명령 해제하기",
+                "모두에게 휴식을 취하라고 말하기 (임시 명령 해제)",
                 "Tell everyone on your team to relax (Clear Overrides)",
             )
             .into(),
@@ -209,7 +213,7 @@ fn main_menu(game: &Session, lang: Language) -> ListPanel {
         add(
             'o',
             tr(
-                "동료에게 임시 명령 내리기…",
+                "모두에게 일시적인 명령 내리기...",
                 "Tell everyone on your team to temporarily…",
             )
             .into(),
@@ -232,7 +236,7 @@ fn content(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
         Some(EMOTE) => {
             let mut list = ListPanel::new(
                 CHAT.id,
-                tr("어떤 상태를 표현하시겠습니까?", "Emote what status effect?"),
+                tr("어떤 상태를 감정표현할까요?", "Emote what status effect?"),
             );
             entry(&mut list, CLEAR, Some('a'), tr("해제", "Clear"));
             for (key, (row, id)) in ('b'..='z').zip(emotes(&game.mission.world)) {
@@ -243,10 +247,13 @@ fn content(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
         Some(page) => {
             let key = char::from_u32(page as u32).unwrap_or_default();
             let title = match key {
-                't' => tr("누구와 대화하시겠습니까?", "Talk to whom?"),
-                'C' => tr("누구를 조종하시겠습니까?", "Who do you want to control?"),
-                'f' => tr("누가 따라오게 할까요?", "Who should follow you?"),
-                'g' => tr("누가 여기를 지키게 할까요?", "Who should guard here?"),
+                't' => tr("누구에게 말을 겁니까?", "Talk to whom?"),
+                'C' => tr("누구를 조종합니까?", "Who do you want to control?"),
+                'f' => tr("누가 당신을 따르게 하겠습니까?", "Who should follow you?"),
+                'g' => tr(
+                    "누구를 여기에 경비로 세우겠습니까?",
+                    "Who should guard here?",
+                ),
                 _ => tr("누구를 이동시킬까요?", "Who should move?"),
             };
             let mut list = ListPanel::new(CHAT.id, title);
@@ -460,12 +467,12 @@ fn emote(game: &mut Session, row: u64) -> Result<()> {
             "emote refused"
         );
         if keep {
-            ("감정 표현을 유지합니다.", "You will keep emoting.")
+            ("감정표현을 유지합니다.", "You will keep emoting.")
         } else {
-            ("감정 표현을 시작합니다.", "You start emoting.")
+            ("감정표현을 시작합니다.", "You start emoting.")
         }
     } else {
-        ("감정 표현을 멈춥니다.", "You stop emoting.")
+        ("감정표현을 끝냅니다.", "You stop emoting.")
     };
     quiet_turn(world)?;
     game.tell(Message::new(Tone::Plain, ko, en));

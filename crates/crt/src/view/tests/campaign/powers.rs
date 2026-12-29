@@ -786,7 +786,7 @@ fn rpg_abandonment_warns_before_charging_and_shows_the_effect_clock() {
             lang.text("직업 포기", "Abandon class"),
             lang.text("72시간", "72h"),
             lang.text("속도 -25", "25 speed"),
-            lang.text("사기 -20", "Morale -20"),
+            lang.text("의욕 -20", "Morale -20"),
             lang.text("0 취소", "0 cancel"),
         ] {
             assert!(screen.contains(text), "{text} in {screen}");

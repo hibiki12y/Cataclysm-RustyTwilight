@@ -1289,7 +1289,7 @@ fn build_needs_status(world: &crt_core::World<'_>, language: Language) -> Option
             Some(language.text("메스꺼움", "Nausea"))
         }
         (false, false) if n.infestation.is_some_and(|p| p.blind_seconds > 0) => {
-            Some(language.text("일시적 실명", "Temporarily blind"))
+            Some(language.text("일시적 눈멂", "Temporarily blind"))
         }
         (false, false) if n.disease.is_some_and(|d| d.recover_seconds > 0) => {
             Some(language.text("회복 중", "Recovering"))

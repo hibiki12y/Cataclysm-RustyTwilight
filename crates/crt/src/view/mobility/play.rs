@@ -34,7 +34,7 @@ impl View {
                 format!(
                     " {}   {elapsed}s   {} +{}",
                     tr("놀이 완료", "Play finished"),
-                    tr("놀이 사기", "Play morale"),
+                    tr("놀이 의욕", "Play morale"),
                     report.morale_bonus
                 ),
             )
@@ -67,7 +67,7 @@ impl View {
             ),
             line(&format!(
                 "{} +{}",
-                tr("현재 놀이 사기", "Current play morale"),
+                tr("현재 놀이 의욕", "Current play morale"),
                 preview.morale_bonus
             )),
             rule.clone(),

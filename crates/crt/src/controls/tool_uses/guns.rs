@@ -170,7 +170,7 @@ fn refused(world: &World, gun: u64, denial: &GunRepairDenial) -> Words {
             )
         }
         GunRepairDenial::NotCarried | GunRepairDenial::NotFirearm => {
-            ("그것은 총기가 아닙니다!", "That isn't a firearm!")
+            ("그것은 총기가 아니다!", "That isn't a firearm!")
         }
         GunRepairDenial::NoPower { charges, .. } => {
             return (

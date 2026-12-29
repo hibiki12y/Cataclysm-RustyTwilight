@@ -255,7 +255,7 @@ impl View {
         };
         let mut lines = Vec::new();
         if tool.payload.flash.is_some() {
-            lines.push(tr("실명·기절·청력 손상", "Blinds, stuns, deafens").to_owned());
+            lines.push(tr("눈멂·기절·청력 손상", "Blinds, stuns, deafens").to_owned());
         }
         if let Some(cloud) = tool.payload.cloud {
             let name = self.language.field_name(cloud.kind);

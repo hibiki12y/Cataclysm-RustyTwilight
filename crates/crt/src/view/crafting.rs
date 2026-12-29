@@ -46,7 +46,7 @@ impl Language {
     pub(super) fn craft_problem(self, reason: &str) -> &'static str {
         match reason {
             "your eyes won't focus without reading glasses" => self.text(
-                "돋보기가 없으면 글자에 초점이 맞지 않습니다.",
+                "원시용 안경이 없으면 초점을 맞출 수가 없습니다.",
                 "Your eyes won't focus without reading glasses.",
             ),
             "not enough liquid storage" => self.text(
@@ -109,7 +109,7 @@ impl Language {
         let percent = |n: f32| (n * 100.).round() as i32;
         let place = match speed.place {
             WorkPlace::Hands => self.text("맨손", "Hands"),
-            WorkPlace::Ground => self.text("바닥", "Ground"),
+            WorkPlace::Ground => self.text("지면", "Ground"),
             WorkPlace::Bench => self.text("작업대", "Bench"),
         };
         let total = if speed.stop().is_some() {
@@ -121,9 +121,9 @@ impl Language {
         for (label, value) in [
             (self.text("조명", "Light"), speed.light),
             (place, speed.bench),
-            (self.text("사기", "Morale"), speed.morale),
+            (self.text("의욕", "Morale"), speed.morale),
             (self.text("몸 상태", "Body"), speed.body),
-            (self.text("체질", "Traits"), speed.traits),
+            (self.text("특성", "Traits"), speed.traits),
         ] {
             if percent(value) != 100 {
                 line.push_str(&format!("   {label} {}%", percent(value)));
@@ -349,7 +349,7 @@ impl View {
                             width,
                         ));
                     }
-                    ItemWork::Study => tr("독서", "Read"),
+                    ItemWork::Study => tr("읽기", "Read"),
                     ItemWork::Dismantle => tr("분해", "Dismantled"),
                     ItemWork::Repair if work.gun_repair.is_some() => {
                         use crt_core::crafting::GunRepairStep::*;
@@ -558,7 +558,7 @@ impl View {
                 line(&format!(
                     "{}   {current}/{count}   {} ×{batch}{}   {}",
                     tr("제작", "CRAFT"),
-                    tr("수량", "Batch"),
+                    tr("일괄제작", "Batch"),
                     if menu.entering_batch() { "_" } else { "" },
                     tr("일시 정지", "PAUSED")
                 )),

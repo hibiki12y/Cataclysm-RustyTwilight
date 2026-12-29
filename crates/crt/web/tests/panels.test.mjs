@@ -313,7 +313,7 @@ test('the character sheet lists momentary effects, profession benefits and wound
     return text(screen);
   };
   for (const [lang, infected, injured, empty] of [
-    ['ko', '감염', '부상', '특이 사항 없음'],
+    ['ko', '감염됨', '부상', '없음'],
     ['en', 'Infected', 'Injured', 'None'],
   ]) {
     const arm = { id: 'arm_l', label: 'L', hp: 80, max_hp: 80 };

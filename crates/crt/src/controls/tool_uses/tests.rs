@@ -472,7 +472,7 @@ fn a_hand_crank_charger_fills_the_cell() {
     apply(&mut game, ids[0], "HAND_CRANK");
     assert_said(
         &game,
-        "충전하려면 재충전 가능한 전지가 필요합니다.",
+        "재충전 가능한 배터리가 필요합니다.",
         "You need a rechargeable battery cell to charge.",
     );
     let charge = |charge: u32| {

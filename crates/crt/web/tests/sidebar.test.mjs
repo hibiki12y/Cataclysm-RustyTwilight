@@ -201,7 +201,8 @@ test('the options show the help of the first row', t => {
 });
 
 /// The Place and Movement rows already show the status line of the classic
-/// screen. It must not come back as a warning, but an objective must.
+/// screen. It must not come back as a warning, but an objective must. The
+/// server names the words of that line, so no language is known here.
 test('the status line does not repeat as a warning', t => {
   const create = fakeDocument(t);
   const alerts = (line, status_words) => {
@@ -212,12 +213,13 @@ test('the status line does not repeat as a warning', t => {
     });
     return bnAlerts.children.map(node => node.textContent);
   };
-  assert.deepEqual(alerts('evac shelter (169,267) Z+0  SAFE  Walking'), []);
+  assert.deepEqual(alerts('evac shelter (169,267) Z+0  SAFE  Walking', ['SAFE', 'Walking']), []);
   // The Move row has the letter of a crouching or lying survivor.
   for (const pace of ['Crouching', 'Prone', '앉기', '엎드리기']) {
     assert.deepEqual(alerts(`evac shelter (169,267) Z+0  ${pace}`, [pace, 'Walking']), []);
   }
-  assert.equal(alerts('Find the lab').length, 1);
+  assert.equal(alerts('evac shelter (169,267) Z+0  O₂ 30s', ['Walking']).length, 1);
+  assert.equal(alerts('Find the lab', ['Walking']).length, 1);
 });
 
 /// BN has no description box while the survivor simply stands there. Pointing

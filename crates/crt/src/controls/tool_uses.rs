@@ -100,10 +100,10 @@ const CUT: Site = Site {
         "There is no metal to cut up nearby.",
     )),
     wrong: ("그건 절단할 수 없습니다.", "You can't cut that."),
-    own: &[("왜 그런 짓을 하는 거죠?", "Why would you do that?")],
+    own: &[("왜 그런 짓을 하는거야?", "Why would you do that?")],
 };
 const PRY: Site = Site {
-    question: ("어디를 비틀어 엽니까?", "Pry where?"),
+    question: ("어느 문을 비틀어 엽니까?", "Pry where?"),
     none: Some((
         "비틀어 열 것이 없습니다.",
         "There is nothing to pry nearby.",
@@ -153,7 +153,7 @@ const TOOLS: &[Tool] = &[
         name: ("볼트/철사 절단", "Cut bolts or wires"),
         aim: Aim::Site(Site {
             own: &[(
-                "전신의 동맥과 정맥을 깔끔하게 절단해냅니다. 오 잠깐, 아무 것도 아니에요.",
+                "전신의 동맥과 정맥을 깔끔하게 절단해냅니다. 오 잠깐, 아무것도 아니에요.",
                 "You neatly sever all of the veins and arteries in your body.  Oh wait, Never mind.",
             )],
             ..CUT
@@ -227,7 +227,7 @@ const TOOLS: &[Tool] = &[
             )),
             wrong: ("채울 것이 없습니다.", "There is nothing to fill."),
             own: &[(
-                "벌써 스스로를 묻을 때는 아니라고 생각합니다.",
+                "스스로가 이렇게나 빨리 죽어서 땅에 묻혀야 한다고는 생각하지 않습니다.",
                 "You decide not to bury yourself that early.",
             )],
         }),
@@ -337,7 +337,7 @@ const TOOLS: &[Tool] = &[
             question: ("어디에 통발을 설치합니까?", "Put fish trap where?"),
             none: None,
             wrong: (
-                "그곳에서는 물고기를 낚을 수 없습니다!",
+                "그곳에서는 물고기를 낚을 수 없다!",
                 "You can't fish there!",
             ),
             own: &[],

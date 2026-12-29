@@ -19,21 +19,21 @@ impl Language {
     ) -> Cow<'a, str> {
         use GunMaintenance::*;
         Cow::Borrowed(match (method, done) {
-            (Eject, false) => self.text("탄피 배출", "Eject spent casing"),
+            (Eject, false) => self.text("탄피 제거", "Eject spent casing"),
             (Eject, true) => self.text("탄피 배출 완료", "Casing ejected"),
-            (Clean, false) => self.text("총기 세척", "Clean gun"),
+            (Clean, false) => self.text("총기 청소", "Clean gun"),
             (CleanBlackpowder, false) => {
-                self.text("흑색화약 찌꺼기 세척", "Clean blackpowder fouling")
+                self.text("흑색화약 검댕 청소", "Clean blackpowder fouling")
             }
             (Clean | CleanBlackpowder, true) => self.text("총기 세척 완료", "Gun cleaned"),
-            (CleanAndLube, false) => self.text("총기 세척과 윤활", "Clean gun and lubricate"),
+            (CleanAndLube, false) => self.text("총기 청소 및 기름칠", "Clean gun and lubricate"),
             (CleanBlackpowderAndLube, false) => {
                 self.text("흑색화약 세척과 윤활", "Clean blackpowder and lubricate")
             }
             (CleanAndLube | CleanBlackpowderAndLube, true) => {
                 self.text("세척과 윤활 완료", "Cleaned and lubricated")
             }
-            (Lubricate, false) => self.text("윤활", "Lubricate"),
+            (Lubricate, false) => self.text("기름칠", "Lubricate"),
             (Lubricate, true) => self.text("윤활 완료", "Lubricated"),
             // BN's obsolete "Dusty" has its own Korean words.
             (m @ Other { .. }, false) if m.fault() == DUSTY && self.korean() => "먼지 닦기",
