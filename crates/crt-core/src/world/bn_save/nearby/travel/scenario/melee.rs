@@ -448,15 +448,22 @@ fn a_friend_across_the_border_changes_places() -> Result<()> {
     assert!(told
         .iter()
         .any(|n| matches!(n, crate::WorldNews::Friend(_))));
-    let saved = w.snapshot()?;
-    let mut after = initial;
-    after.redraw_native_areas(&saved, maps)?;
-    after.restore_snapshot(&saved, |_| unreachable!())?;
-    for game in [&w, &after] {
-        let mut left = game.zones.parked[&home].monsters.iter();
-        let dog = left.find(|m| m.position == here).context("the dog")?;
-        assert_eq!((dog.kind.id(), dog.hp), ("mon_zombie", dog.stats.hp));
-        assert!(game.befriended(dog));
+    // Open a save made right after the crossing and one a turn later.
+    for wait in [false, true] {
+        if wait {
+            w.apply(Action::Wait);
+        }
+        let saved = w.snapshot()?;
+        let mut after = initial.clone();
+        after.redraw_native_areas(&saved, maps)?;
+        after.restore_snapshot(&saved, |_| unreachable!())?;
+        for game in [&w, &after] {
+            let parked = &game.zones.parked[&home].monsters;
+            let mut all = game.zombies.iter().chain(parked);
+            let dog = all.find(|m| game.befriended(m)).context("the dog")?;
+            assert_eq!((dog.kind.id(), dog.hp), ("mon_zombie", dog.stats.hp));
+            assert!(wait || dog.position == here);
+        }
     }
     Ok(())
 }

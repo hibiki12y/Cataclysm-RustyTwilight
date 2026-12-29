@@ -232,8 +232,9 @@ fn the_city_center_label_yields_to_the_target_name_at_the_map_limit() {
     }
 }
 
-/// The dog is nearby but the keeper is still at home. Follow the saved
-/// road back across three crossings and check when the hand-in appears.
+/// The dog is nearby but the keeper is still at home. Walk through the dog,
+/// which has to change places unhurt instead of taking a blow, and follow the
+/// saved road back across three crossings. Check when the hand-in appears.
 #[test]
 fn a_dog_found_away_from_its_giver_needs_an_escort_home() {
     let mut s = city(DOG, false, Block::House);
@@ -250,9 +251,20 @@ fn a_dog_found_away_from_its_giver_needs_an_escort_home() {
             "{screen}"
         );
     });
-    // The dog waits to the west. Walk around it, because a step into it strikes.
-    s.replay("mw").unwrap();
-    s.replay(&"a".repeat(387)).unwrap();
+    s.replay("m").unwrap();
+    let dog = |s: &Session| {
+        let mut all = s.mission.world.monsters().iter();
+        let dog = all.find(|m| m.kind.id() == "mon_dog").unwrap();
+        (dog.position, dog.hp)
+    };
+    let here = s.mission.world.player();
+    let (west, hp) = dog(&s);
+    assert_eq!(here.neighbor(crt_core::Direction::West), Some(west));
+    s.key('a').unwrap();
+    assert_eq!(s.mission.world.player(), west);
+    assert_eq!(dog(&s).1, hp);
+    assert_ne!(dog(&s).0, west);
+    s.replay(&"a".repeat(386)).unwrap();
     s.replay("m").unwrap();
     shows(
         &s,
