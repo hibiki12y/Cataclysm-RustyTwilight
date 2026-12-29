@@ -155,6 +155,7 @@ pub use super::items::UseReport;
 pub use super::items::WaterPurification;
 pub use super::items::WeaponCondition;
 pub use super::items::WearDenial;
+pub use super::items::WieldDenial;
 pub use super::items::CAMERA_WIPE_SLOT;
 pub use super::items::{BloodDraw, ItemUse, TileMark, TowelOutcome};
 pub use super::items::{BrokenPart, PartFate};

@@ -320,8 +320,10 @@ impl Selector {
             return targets.contains(&it.id);
         }
         if let Some(at) = it.position {
-            if !matches!(self, Self::Eat | Self::Read | Self::Disassemble)
-                || !world.can_pick_up_at(at)
+            if !matches!(
+                self,
+                Self::Eat | Self::Read | Self::Disassemble | Self::Wield
+            ) || !world.can_pick_up_at(at)
             {
                 return false;
             }
@@ -339,7 +341,8 @@ impl Selector {
                     || it.equipped && world.wear_denial(it.id).is_some()
                     || asks_before_undressing(world, it.id)
             }
-            Self::Wield => matches!(world.gear_change(it.id), Outcome::Wielded(_)),
+            // The wielded weapon is in the list too. It is put away.
+            Self::Wield => world.wield_check(it.id).is_some(),
             Self::Eat => {
                 world.food(it.id).is_some()
                     || it.position.is_none() && world.carried_remedy_use(it.id).is_some()
@@ -956,6 +959,7 @@ impl Session<'_> {
                     _ => bail!("unknown item action"),
                 }
             }
+            Selector::Wield if it.position.is_some() => return self.wield_from_ground(it.id),
             Selector::Wear | Selector::TakeOff | Selector::Wield => 'e',
             Selector::Read => 'b',
             Selector::Eat => '!',
@@ -972,6 +976,7 @@ impl Session<'_> {
                 '='
             }
             Selector::Compare => bail!("select two items"),
+            Selector::Apply if it.position.is_some() => return self.use_from_ground(it.id),
             Selector::Apply => return self.activate_item(it.id),
             Selector::ReloadItem => return self.reload_target(it.id, true),
             Selector::Unload => return self.reload_target(it.id, false),

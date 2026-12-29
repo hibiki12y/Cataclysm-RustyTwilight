@@ -2,7 +2,7 @@
 //! the skills of the reader, the recipes of a book or the rules of a use.
 use crt_core::{
     crafting::{Recipe, Requirements},
-    ItemDefinition, ItemInstance, Named,
+    ItemDefinition, ItemInstance, Named, WieldDenial, World,
 };
 
 use crate::{
@@ -43,7 +43,8 @@ impl View {
         let lang = self.language;
         let cells: Box<dyn Fn(&ItemInstance) -> Cells + '_> = match action? {
             "apply" => {
-                let uses = world.item_uses();
+                let mut uses = world.item_uses();
+                uses.extend(world.ground_uses());
                 Box::new(move |it| {
                     let (label, denial) = uses::purpose(session, &uses, it.id, lang);
                     Cells {
@@ -61,6 +62,13 @@ impl View {
                 }),
                 ..Default::default()
             }),
+            "wield" => Box::new(move |it| Cells {
+                denial: world
+                    .wield_check(it.id)
+                    .and_then(Result::err)
+                    .map(|why| self.wield_refusal(world, it, why)),
+                ..Default::default()
+            }),
             _ => return None,
         };
         Some(items.iter().map(cells).collect())
@@ -73,6 +81,58 @@ impl View {
         it: ItemInstance,
     ) -> Option<String> {
         self.item_cells(session, Some(action), &[it])?.pop()?.denial
+    }
+
+    /// BN `Character::can_wield`.
+    fn wield_refusal(&self, world: &World, it: &ItemInstance, why: WieldDenial) -> String {
+        let name = |kind| {
+            world
+                .item_definition(kind)
+                .map_or("", |def| self.language.item_name(def))
+        };
+        let own = name(it.kind);
+        let (ko, en) = match why {
+            WieldDenial::NoArms => (
+                "뭔가 들고 싶다면 최소한 팔이 하나는 있어야 합니다.".into(),
+                "You need at least one arm to even consider wielding something.".into(),
+            ),
+            WieldDenial::HeldFast(kind) if kind == it.kind && it.equipped => (
+                format!("{own}을(를) 손에서 놓을 수 없습니다."),
+                format!("You cannot unwield your {own}."),
+            ),
+            WieldDenial::HeldFast(kind) => (
+                format!("{} 때문에 {own}을(를) 손에 들 수 없습니다.", name(kind)),
+                format!(
+                    "The {} is preventing you from wielding the {own}.",
+                    name(kind)
+                ),
+            ),
+            WieldDenial::HandsHindered => (
+                "착용한 장비 탓에 양손을 쓰는데 걸리적거립니다.".into(),
+                "Something you are wearing hinders the use of both hands.".into(),
+            ),
+            WieldDenial::OneArm => (
+                format!("{own}은(는) 한손만으로 들 수 없습니다."),
+                format!("The {own} can't be wielded with only one arm."),
+            ),
+            WieldDenial::TooWeakForOneArm => (
+                format!("{own}을(를) 한 손으로 들기에는 힘이 부족합니다."),
+                format!("You are too weak to wield {own} with only one arm."),
+            ),
+            WieldDenial::TooHeavy => ("너무 무겁습니다.".into(), "It is too heavy.".into()),
+            WieldDenial::NoRoom => (
+                "소지품에 넣을 공간이 없습니다.".into(),
+                "There is no room for it in your inventory.".into(),
+            ),
+            WieldDenial::Unsuitable => (
+                "이 물품은 손에 들 수 없습니다.".into(),
+                "You can't wield that item.".to_owned(),
+            ),
+        };
+        match self.language {
+            crate::view::Language::Ko => ko,
+            _ => en,
+        }
     }
 
     /// BN `read_inventory_preset`.
