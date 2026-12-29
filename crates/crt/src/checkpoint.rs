@@ -722,6 +722,9 @@ pub(crate) struct Checkpoint {
     /// Omitted by the first native web scenarios, which gave out loose knives.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     scenario_outfits: bool,
+    /// Omitted by campaigns that began before garments could share a layer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    shared_layers: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hazard: Option<(crt_core::FieldKind, u8)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -835,6 +838,8 @@ struct CheckpointRef<'a> {
     scenario_world: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     scenario_outfits: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    shared_layers: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     hazard: Option<(crt_core::FieldKind, u8)>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1536,6 +1541,10 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
         !game.scenario_outfits || game.scenario_world,
         "invalid scenario outfit setting"
     );
+    ensure!(
+        !game.shared_layers || game.campaign,
+        "invalid clothing rule"
+    );
     // Native scenarios use their own spawn tables. An imported survivor
     // cannot have character options, even when it shares native travel.
     ensure!(
@@ -2052,7 +2061,7 @@ pub fn restore_authorized<'a>(
     // saved maps, rule fingerprint and UI state have passed validation.
     #[cfg(feature = "lua")]
     let mapgen = maps.map(MapLibrary::begin_mapgen_restore);
-    let mut mission = Start {
+    let start = Start {
         bn_import: saved
             .compatibility
             .as_ref()
@@ -2092,38 +2101,62 @@ pub fn restore_authorized<'a>(
         combat: saved.combat,
         ranged: saved.ranged,
         ranged_kit: saved.ranged_kit.as_deref(),
+        single_layers: !saved.shared_layers,
+    };
+    // The start as the game goes on from it, and the surface of one that
+    // begins away from it.
+    let build = |start: Start<'_>| -> Result<(Mission<'a>, Option<Mission<'a>>)> {
+        let mut mission = start.prepare_scenario(
+            data,
+            maps,
+            if saved.scenario_world && !saved.scenario_outfits {
+                StartVersion::LooseNpcOutfits
+            } else if !saved.scenario_world && saved.starting_floor.is_none() {
+                StartVersion::LegacyValley
+            } else {
+                StartVersion::Current
+            },
+        )?;
+        ensure!(
+            StartingFloor::of(&mission) == saved.starting_floor,
+            "changed scenario building or stairs"
+        );
+        crate::compat::restore_with_maps(
+            &mut mission,
+            data,
+            saved.compatibility.clone(),
+            approved,
+            maps,
+        )?;
+        if saved.limit_pickup_capacity {
+            mission.world.set_pickup_limit_capacity(true)?;
+        }
+        let mut surface = mission
+            .campaign
+            .as_ref()
+            .is_some_and(|c| c.starts_away())
+            .then(|| mission.clone());
+        mission.activate_start()?;
+        // The game itself goes on by the current rule.
+        for start in surface.iter_mut().chain([&mut mission]) {
+            start.world.set_single_layers(false);
+        }
+        Ok((mission, surface))
+    };
+    let (mut mission, mut surface) = build(start)?;
+    let mut found = rules(data, &mission, revision)?;
+    if found != saved.rules && saved.campaign && start.single_layers {
+        // For a few days new games had shared layers and did not say so.
+        #[cfg(feature = "lua")]
+        if let Some(maps) = maps {
+            maps.take_mapgen_notices();
+        }
+        (mission, surface) = build(Start {
+            single_layers: false,
+            ..start
+        })?;
+        found = rules(data, &mission, revision)?;
     }
-    .prepare_scenario(
-        data,
-        maps,
-        if saved.scenario_world && !saved.scenario_outfits {
-            StartVersion::LooseNpcOutfits
-        } else if !saved.scenario_world && saved.starting_floor.is_none() {
-            StartVersion::LegacyValley
-        } else {
-            StartVersion::Current
-        },
-    )?;
-    ensure!(
-        StartingFloor::of(&mission) == saved.starting_floor,
-        "changed scenario building or stairs"
-    );
-    crate::compat::restore_with_maps(
-        &mut mission,
-        data,
-        saved.compatibility.clone(),
-        approved,
-        maps,
-    )?;
-    if saved.limit_pickup_capacity {
-        mission.world.set_pickup_limit_capacity(true)?;
-    }
-    let surface = mission
-        .campaign
-        .as_ref()
-        .is_some_and(|c| c.starts_away())
-        .then(|| mission.clone());
-    mission.activate_start()?;
     if let Some(state) = &saved.state {
         ensure!(
             mission.world.wave() == state.world_wave(),
@@ -2131,7 +2164,7 @@ pub fn restore_authorized<'a>(
         );
     }
     ensure!(
-        rules(data, &mission, revision)? == saved.rules,
+        found == saved.rules,
         "save data mismatch. Use the original BN data directory"
     );
     let mut session = Session::new(mission);
@@ -2301,6 +2334,12 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
             .is_some_and(|c| c.frontier_spawns),
         scenario_world: session.initial.scenario_world(),
         scenario_outfits: session.initial.world.scenario_outfits(),
+        shared_layers: session
+            .initial
+            .campaign
+            .as_ref()
+            .is_some_and(|c| !c.single_layers)
+            && session.initial.world.layer_penalties_enabled(),
         sleeping: session.sleeping,
         alarm_menu: session.alarm_menu,
         treat_disinfect: session.treat_disinfect,
@@ -2568,6 +2607,8 @@ mod tests {
                 raw["game"].get("frontier_spawns").is_some(),
                 !scenario_world
             );
+            // Only a save from before garments could share a layer has none.
+            assert_eq!(raw["game"]["shared_layers"], true);
             let loaded = decode_with_maps(&bytes, data, maps).unwrap();
             assert_eq!(loaded.mission.seed(), Some(42));
             assert_eq!(loaded.mission.scenario_world(), scenario_world);
@@ -2669,6 +2710,98 @@ mod tests {
                 error.to_string().contains("save data mismatch"),
                 "{error:#}"
             );
+        }
+        Ok(())
+    }
+
+    /// What: a new game whose clothes share a layer opens even if its save does
+    /// not say so, and says so from then on. Why: the builds between the new
+    /// clothing rule and its mark wrote such saves. How: take the mark out of a
+    /// new save of a teacher, who wears two things on one layer. With another
+    /// rule sum, neither start fits and the save is refused as before.
+    #[test]
+    fn a_save_without_the_mark_of_shared_layers_opens() -> Result<()> {
+        let (data, maps) = crate::client::tests::checkout();
+        let character = crt_core::character::CharacterOptions {
+            profession: "teacher".into(),
+            location: Some("sloc_shelter".into()),
+            map_start: true,
+            freeform: true,
+            ..Default::default()
+        };
+        let start = Start {
+            campaign: true,
+            scenario_world: true,
+            seed: Some(42),
+            character: Some(&character),
+            survivor: Some(Survivor::new(data)),
+            combat: true,
+            ranged: true,
+            injury_start: Some(crate::mission::InjuryStart::default()),
+            ..Default::default()
+        };
+        let build = |single_layers| -> Result<Vec<u8>> {
+            let start = Start {
+                single_layers,
+                ..start
+            };
+            encode(data, &Session::new(start.build(data, Some(maps))?))
+        };
+        let (older, newer) = (build(true)?, build(false)?);
+        let mut raw: serde_json::Value = serde_json::from_slice(&newer)?;
+        let fields = raw["game"].as_object_mut().context("no game")?;
+        assert_eq!(fields.remove("shared_layers"), Some(true.into()));
+        assert_ne!(parse(&older)?.rules, parse(&newer)?.rules);
+        let unmarked = signed(raw)?;
+        let loaded = restore(parse(&unmarked)?, data, Some(maps))?;
+        assert!(encode(data, &loaded)? == newer);
+        let loaded = restore(parse(&older)?, data, Some(maps))?;
+        assert!(encode(data, &loaded)? == older);
+        let mut other = parse(&unmarked)?;
+        other.rules ^= 1;
+        let error = restore(other, data, Some(maps)).err();
+        let error = error.context("changed rules accepted")?.to_string();
+        assert!(error.contains("save data mismatch"), "{error}");
+        Ok(())
+    }
+
+    /// What: a new game opens again if a wall gave way to a vehicle while its
+    /// start was built. Why: the save recorded that wall as an edit of the
+    /// survivor, the fresh map had no wall any more, and the game refused its
+    /// own first save. How: a trencher stands in a brick wall of this field.
+    #[test]
+    fn a_start_with_a_vehicle_in_a_wall_opens_again() -> Result<()> {
+        let (data, maps) = crate::client::tests::checkout();
+        let character = crt_core::character::CharacterOptions {
+            scenario: "wilderness".into(),
+            profession: "trapper".into(),
+            location: Some("sloc_field".into()),
+            map_start: true,
+            freeform: true,
+            ..Default::default()
+        };
+        let start = Start {
+            campaign: true,
+            scenario_world: true,
+            seed: Some(54),
+            character: Some(&character),
+            survivor: Some(Survivor::new(data)),
+            combat: true,
+            ranged: true,
+            injury_start: Some(crate::mission::InjuryStart::default()),
+            ..Default::default()
+        };
+        let mut session = Session::new(start.build(data, Some(maps))?);
+        for _ in 0..2 {
+            let bytes = encode(data, &session)?;
+            let raw: serde_json::Value = serde_json::from_slice(&bytes)?;
+            let site = &raw["game"]["state"]["world"]["settlement"]["zones"]["bn/start"];
+            let edit = &site["changes"]["467"];
+            assert_eq!(edit["original"]["terrain"], "t_brick_wall");
+            assert_eq!(edit["current"]["terrain"], "t_dirt");
+            let loaded = decode_with_maps(&bytes, data, maps)?;
+            assert!(bytes == encode(data, &loaded)?);
+            session.key('.')?;
         }
         Ok(())
     }

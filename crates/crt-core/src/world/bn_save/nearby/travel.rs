@@ -359,6 +359,12 @@ impl World<'_> {
         (self.zones.parked.get(&id)?.map.native.as_ref()?.origin == target).then_some((id, side))
     }
 
+    /// The square of the next saved area that a step of the survivor reaches.
+    pub(in crate::world) fn native_neighbor(&self, dir: Direction) -> Option<(String, Point)> {
+        self.native_vehicle_crossing(dir, std::iter::once(self.player))
+            .map(|(id, _, to)| (id, to))
+    }
+
     /// A vehicle's leading mount fixes its lane. The vehicle sweep checks
     /// every traversed square on both maps, including the entrance itself.
     pub(in crate::world) fn native_vehicle_crossing(

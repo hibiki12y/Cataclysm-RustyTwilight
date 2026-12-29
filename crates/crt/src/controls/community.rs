@@ -19,8 +19,8 @@ pub(crate) use trade::{deals, Draft};
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{
     community::{
-        ClaimResult, DaveReply, LaborKind, Npc, NpcAction, QuestStatus, TeacherSkill, TeacherSpell,
-        TeacherStyle, TrainingOffer,
+        ClaimResult, DaveReply, LaborKind, Npc, NpcAction, QuestStatus, Speech, TeacherSkill,
+        TeacherSpell, TeacherStyle, TrainingOffer,
     },
     Direction, Freshness, World,
 };
@@ -267,7 +267,7 @@ impl CommunityMenu {
         Self::neighbors(world).nth(self.npc)
     }
 
-    pub fn dialogue_paragraphs(&self, game: &Mission, npc: &Npc) -> Vec<String> {
+    pub fn dialogue_paragraphs(&self, game: &Mission, npc: &Npc) -> Vec<Speech> {
         let world = &game.world;
         use CommunityInput::*;
         let mut paragraphs = Vec::new();
@@ -278,7 +278,7 @@ impl CommunityMenu {
             .and_then(|s| s.topic.as_deref())
             .and_then(|s| world.dialogue_line(s))
         {
-            paragraphs.push(line.to_owned());
+            paragraphs.push(line.into());
             return paragraphs;
         }
         if let Dave(choice) = self.input {
@@ -286,19 +286,19 @@ impl CommunityMenu {
                 .dave_dialogue(npc.id)
                 .and_then(|d| d.replies.into_iter().find(|r| r.0 == choice))
             {
-                paragraphs.push(answer.1.to_owned());
+                paragraphs.push(answer.1.into());
             }
         } else if self.input == Talk {
             if let Ok(chat) = world.talk_npc(npc.id) {
-                paragraphs.push(chat.greeting);
+                paragraphs.push(chat.speech);
             }
         } else if let Some(speech) = self.speech(game, npc) {
-            paragraphs.push(speech.name.to_owned());
+            paragraphs.push(speech.name.into());
             for line in [speech.text, speech.offer, speech.advice]
                 .into_iter()
                 .flatten()
             {
-                paragraphs.push(world.mission_text(line).into_owned());
+                paragraphs.push(world.mission_speech(line));
             }
         } else if matches!(
             self.input,
@@ -310,17 +310,17 @@ impl CommunityMenu {
                     .nth(self.quest_index)
                     .filter(|_| world.mission_variables().is_some())
                     .map(|q| q.status);
-                paragraphs.push(q.name.clone());
+                paragraphs.push(q.name.as_str().into());
                 match status {
                     Some(QuestStatus::Active) => {
-                        paragraphs.push(q.events.inquire.clone());
-                        paragraphs.push(q.advice.clone());
+                        paragraphs.push(q.events.inquire.as_str().into());
+                        paragraphs.push(q.advice.as_str().into());
                     }
-                    Some(QuestStatus::Completed) => paragraphs.push(q.success.clone()),
-                    Some(QuestStatus::Failed) => paragraphs.push(q.events.failure.clone()),
+                    Some(QuestStatus::Completed) => paragraphs.push(q.success.as_str().into()),
+                    Some(QuestStatus::Failed) => paragraphs.push(q.events.failure.as_str().into()),
                     _ => {
-                        paragraphs.push(q.offer.clone());
-                        paragraphs.push(q.advice.clone());
+                        paragraphs.push(q.offer.as_str().into());
+                        paragraphs.push(q.advice.as_str().into());
                     }
                 }
             }
@@ -331,7 +331,7 @@ impl CommunityMenu {
     pub fn dialogue(&self, game: &Mission, npc: &Npc) -> Vec<String> {
         let mut rows = Vec::new();
         for paragraph in self.dialogue_paragraphs(game, npc) {
-            wrap(&paragraph, &mut rows);
+            wrap(&paragraph.text(), &mut rows);
         }
         rows
     }

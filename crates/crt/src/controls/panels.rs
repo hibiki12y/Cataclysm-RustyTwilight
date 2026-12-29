@@ -1520,6 +1520,13 @@ impl Session<'_> {
         let edit = menu.edit.as_mut().context("no text field is open")?;
         let filter = edit.is_filter();
         match key {
+            // BN has no list behind the question of a used item.
+            '\u{1b}'
+                if !filter && self.mission.scenario_world() && menu.id == super::uses::PANEL.id =>
+            {
+                self.cancel();
+                return Ok(());
+            }
             '\u{1b}' => {
                 menu.edit = None;
                 if filter {

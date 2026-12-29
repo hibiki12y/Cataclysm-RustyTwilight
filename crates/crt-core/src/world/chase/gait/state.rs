@@ -97,11 +97,8 @@ impl Slot for Pushed {
     fn wave(&self) -> u16 {
         gates::COMBAT_MONSTER_GAIT
     }
-    fn validate(&self, world: &World<'_>, _: &Map<'_>, _: &Monster<'_>, _: u64) -> Result<()> {
-        ensure!(
-            world.advanced_tactics_enabled() || world.in_wave(gates::COMBAT_DISPLACE_FRIENDS),
-            "invalid monster push debt"
-        );
+    fn validate(&self, _: &World<'_>, _: &Map<'_>, _: &Monster<'_>, _: u64) -> Result<()> {
+        // The survivor can displace a friend in every game.
         Ok(())
     }
     fn survives(&self, _: &MonsterDefinition) -> bool {

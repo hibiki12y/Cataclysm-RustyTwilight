@@ -5,7 +5,7 @@ use crate::{
     client::{
         status::Status,
         tests::{assert_same, checkout, encode, Table},
-        Command,
+        Command, Input,
     },
     controls::Session,
     mission::{CampaignRules, Start},
@@ -91,8 +91,8 @@ fn check_news(game: &Session, shown: impl Fn(Language) -> String) {
     }
 }
 
-/// A deck of cards takes half an hour and gives morale. The history replays to
-/// the same game.
+/// A deck of cards takes half an hour and gives morale, after Yes to the
+/// question of BN. The history replays to the same game.
 #[test]
 fn a_game_is_played_from_the_use_menu() {
     let (mut game, ids) = game(&["deck_of_cards"]);
@@ -105,6 +105,13 @@ fn a_game_is_played_from_the_use_menu() {
     let before = game.mission.world.elapsed_moves();
     let play = row_of(&game, ids[0], "PLAY_GAME");
     choose(&mut table, play, &mut game);
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    check_news(&game, |language| {
+        language
+            .text("게임을 할까요?", "Play a game with the deck of cards?")
+            .into()
+    });
+    table.press(Input::Char('y'), &mut game);
     assert_eq!(game.mission.world.elapsed_moves(), before + 30 * 6000);
     assert_eq!(morale(&game, "morale_game"), 20);
     check_news(&game, |language| {

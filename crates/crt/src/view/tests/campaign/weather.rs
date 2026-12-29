@@ -449,7 +449,8 @@ const LIGHTNING: (&str, &str) = (
 /// In the storm of seed 42, repeat each until it thunders or flashes. The row
 /// under the map must still tell of it: behind the report when that uses the
 /// same row, else in full. A reload keeps the row, and an action that takes no
-/// time clears it.
+/// time clears it. A zombie that walks into view far away stops the craft, as in
+/// BN `game::mon_info_update`: go on with it, for only the storm matters here.
 #[test]
 fn an_action_with_its_own_report_still_tells_of_the_storm() {
     let event = |game: &Session, lang| {
@@ -463,7 +464,8 @@ fn an_action_with_its_own_report_still_tells_of_the_storm() {
         let before = game.mission.world.storm_report().unwrap();
         let mut after = before;
         for _ in 0..300 {
-            game.replay(keys).unwrap();
+            let paused = game.mission.world.current_craft().is_some();
+            game.replay(if paused { "+>" } else { keys }).unwrap();
             after = game.mission.world.storm_report().unwrap();
             if after != before {
                 break;

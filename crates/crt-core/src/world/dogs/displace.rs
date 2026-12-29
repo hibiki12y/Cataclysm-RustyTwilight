@@ -8,17 +8,33 @@ use crate::{
         news::{FriendMove, FriendNews},
         WorldNews,
     },
-    Direction, MonsterAttitude, Point,
+    Direction, MonsterAttitude, Point, MOVES_PER_TURN,
 };
 use anyhow::{Context, Result};
 
 impl<'a> World<'a> {
     /// Whether a step into this neighbor of the survivor leaves it unharmed.
+    /// This has no gate: a blow at a friend was never a rule. Only saves from
+    /// before the first friends replay their steps.
     pub fn befriended(&self, m: &Monster<'_>) -> bool {
-        self.in_wave(gates::COMBAT_DISPLACE_FRIENDS)
-            && (m.on_survivors_side()
-                || m.bn_pet_effect()
-                || m.attitude_at_distance(1, false) == MonsterAttitude::Friend)
+        m.on_survivors_side()
+            || m.bn_pet_effect()
+            || m.attitude_at_distance(1, false) == MonsterAttitude::Friend
+    }
+
+    /// BN `monster::move_to` takes the price without a look at the moves that
+    /// are left, so the friend can owe a part. The rules of an older game have
+    /// no place for that debt in a save. There it pays what it has.
+    fn pay_for_room(&mut self, index: usize, cost: u32) {
+        let owes = self.in_wave(gates::COMBAT_MONSTER_GAIT);
+        let friend = &mut self.zombies[index];
+        if owes {
+            friend.push_moves(cost);
+        } else {
+            friend.credit = friend
+                .credit
+                .saturating_sub(u64::from(cost) * u64::from(MOVES_PER_TURN));
+        }
     }
 
     fn moved_aside(&self, m: &Monster<'_>, how: FriendMove) -> WorldNews {
@@ -42,12 +58,11 @@ impl<'a> World<'a> {
         })
     }
 
-    /// The price of the friend's step to `to`, or None if it stays. BN walks
-    /// it over a trap that the survivor knows. Here it keeps off, so that a
-    /// step cannot cost a pet its life.
+    /// The price of the friend's step to `to`, or None if it stays. As in BN
+    /// `monster::can_move_to` most animals walk into a trap: only a creature
+    /// with PATH_AVOID_DANGER_2 looks for one, known or not.
     fn gives_way(&self, m: &Monster<'_>, to: Point) -> Option<u32> {
-        if self.gait_flag(m, "STATIONARY") || self.dangerous_trap(to) && !self.gait_flag(m, "FLIES")
-        {
+        if self.gait_flag(m, "STATIONARY") {
             return None;
         }
         self.gait_cost(m, m.position, to, self.elapsed_moves)
@@ -90,7 +105,7 @@ impl<'a> World<'a> {
             if !self.lua_allow_monster_move(slot, &id, target, to, false) {
                 return false;
             }
-            self.zombies[index].push_moves(cost);
+            self.pay_for_room(index, cost);
             self.arrive_monster(index, to, self.elapsed_moves);
             self.invalidate_visibility();
             // Unknown ground can throw it back.
@@ -120,13 +135,24 @@ impl<'a> World<'a> {
             || self.is_riding()
             || !self.may_change_map(id, m)
             || self.vehicle_at(self.player).is_some()
-            || self.dangerous_trap(self.player) && !self.gait_flag(m, "FLIES")
             || !self.stands_on(m, self.player, true)
         {
             return None;
         }
         let cost = m.push_cost(area.map.at(at)?, self.map.at(self.player)?)?;
         (cost > 0).then_some((index, cost))
+    }
+
+    /// The friend that stands on the landing square of this step over a border
+    /// and does not make room, and whether it is one that never could.
+    pub fn edge_friend_in_the_way(&self, dir: Direction) -> Option<(&Monster<'a>, bool)> {
+        let (id, at) = self
+            .scenario_neighbor(dir)
+            .or_else(|| self.native_neighbor(dir))?;
+        let area = self.zones.parked.get(&id)?;
+        let m = area.monsters.iter().find(|m| m.position == at)?;
+        (self.befriended(m) && !self.edge_friend_yields(&id, at))
+            .then(|| (m, self.gait_flag(m, "IMMOBILE")))
     }
 
     pub(in crate::world) fn edge_friend_yields(&self, id: &str, at: Point) -> bool {
@@ -141,7 +167,7 @@ impl<'a> World<'a> {
         };
         let slot = self.zones.parked[id].monsters[index].spawn_index;
         let index = self.bring_monster_here(id, slot, self.player);
-        self.zombies[index].push_moves(cost);
+        self.pay_for_room(index, cost);
         let news = self.moved_aside(&self.zombies[index], FriendMove::Displaced);
         self.tell_news(news);
         self.on_monster_trap(index, self.elapsed_moves);

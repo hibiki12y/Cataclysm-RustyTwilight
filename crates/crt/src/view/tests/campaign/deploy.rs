@@ -81,7 +81,7 @@ fn a_tent_is_put_up_from_the_use_menu() {
     let door = free.first().expect("room for a tent").1;
 
     game.open_panel("use-item").unwrap();
-    shows_list(&game, ("텐트 치기", "Put up"));
+    shows_list(&game, ("세우기", "Put up"));
     let row = row(&game, kit);
     let on_self = format!("{{use-item:{row}:@{}.{}}}", here.x, here.y);
     assert!(game.replay(&on_self).is_err());
