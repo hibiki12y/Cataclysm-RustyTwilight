@@ -480,6 +480,11 @@
 - Check both spare magazines of a new Police Officer in the worn leg
   pouch. Fire once, reload from the second row and resume. Compare the
   three magazine ids and round counts with earlier loose and packed saves.
+  Check space for the old magazine before removing the spare. Compare
+  Esc in the source list and at ejection. For a full-bag restore test,
+  enable manual pickup after equipping the character and set the same
+  rule on a fresh, unplayed world for restore. Two .45 ACP packs cover
+  35 rounds, since each pack holds 30.
 - While testing a return trip, distinguish a crossing from a step. Stepping
   onto a dropped weapon collects it in automatic mode. Crossing directly
   onto the same tile leaves the weapon there for deliberate pickup.

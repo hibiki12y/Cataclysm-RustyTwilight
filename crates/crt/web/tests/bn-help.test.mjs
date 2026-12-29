@@ -1060,6 +1060,32 @@ test('the draw menu displays the original digits on both sides of a filter', t =
   }
 });
 
+/// Ejection uses the same item list as reload. Keep the disabled store row
+/// visible, and send the drop command with its exact large id by touch.
+test('the reload prompt keeps the ejection digits and the selected physical pair', t => {
+  const el = documentFor(t);
+  const modal = el();
+  const sent = [];
+  const rows = ['Store in inventory', 'Drop item', 'Wear item'].map((label, i) => {
+    const raw = BigInt(i + 1) * (1n << 52n) + 15904801009n;
+    const id = i === 0 ? Number(raw) : String(raw);
+    const enabled = i === 1;
+    const command = { cmd: 'choose', panel: 'reload-item', row: id, action: enabled ? '.' : ' ' };
+    return { id, shortcut: String(i + 1), enabled, selected: enabled, cells: [label], command };
+  });
+  const list = { id: 'reload-item', title: 'Eject magazine?', rows };
+  const snapshot = { ...scenario, map: false, mode: 'panel', list };
+  renderListModal(modal, el(), snapshot, 'player', 'en',
+    { keymap: 'bn', onBack() {}, onCommand: command => sent.push(command) });
+  const buttons = find(modal, 'list-scroll-wrap').children;
+  assert.deepEqual(buttons.map(b => find(b, 'list-shortcut')?.textContent), ['1', '2', '3']);
+  assert.match(buttons[0].className, /disabled-row/);
+  buttons[1].handlers.click();
+  assert.deepEqual(sent, [rows[1].command]);
+  assert.deepEqual(translateDomKey({ key: '2' }, snapshot, { keymap: 'bn' }).command,
+    { cmd: 'press', key: { char: '2' } });
+});
+
 /// NPC and vehicle menus can carry shortcuts on individual rows only.
 /// Show their exact case and send the same choice for touch and keyboard.
 test('examine rows show shortcuts even without a whole-menu action', t => {

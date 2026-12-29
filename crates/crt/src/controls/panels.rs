@@ -1006,6 +1006,9 @@ impl Session<'_> {
                 "You cannot do that now.",
             )));
         }
+        if enabled && panel == super::bn::RELOAD.id && action == '.' && self.ask_to_eject(row)? {
+            return Ok(());
+        }
         let chosen = self.choose(panel, row, Deed::Act(action));
         if panel == super::uses::PANEL.id && super::tool_uses::owns(row) {
             return self.back_to_map(chosen);
@@ -1373,6 +1376,7 @@ impl Session<'_> {
                 return self.finish_temporary_orders()
             }
             '\u{1b}' if self.panel.escape_closes_npc_menu() => self.cancel(),
+            '\u{1b}' if self.panel.ejection_pair().is_some() => return self.cancel_ejection(),
             '\u{1b}' if self.panel.follows_item_choice() => self.cancel(),
             '\u{1b}' if self.panel.edge_vehicle_page().is_some() => self.cancel(),
             '\u{1b}' if self.cancel_interior_menu() => return Ok(()),
@@ -1424,15 +1428,17 @@ impl Session<'_> {
                     limit: FILTER_LIMIT,
                 });
             }
-            '0'..='9' if self.panel.id == super::bn::FIRE.id => {
+            '0'..='9'
+                if self.panel.id == super::bn::FIRE.id || self.panel.ejection_pair().is_some() =>
+            {
                 // Record the physical row and the same deed as Enter.
-                let list = data::current(self, Language::default()).context("no draw menu")?;
-                let draw = list
+                let list = data::current(self, Language::default()).context("no open list")?;
+                let choice = list
                     .rows
                     .iter()
                     .find(|row| row.shortcut == Some(key))
-                    .context("no such weapon in this list")?;
-                return self.pick(list.id, draw.id, '.');
+                    .context("no such choice in this list")?;
+                return self.pick(list.id, choice.id, '.');
             }
             'w' if self.examine_fixture_available() => {
                 return self.pick(super::look::EXAMINE.id, NO_ROW, key);
@@ -1442,7 +1448,9 @@ impl Session<'_> {
             }
             'k' | 'w' | 'j' | 's' => {
                 let down = matches!(key, 'j' | 's');
-                if (self.panel.id == super::look::EXAMINE.id || self.panel.id == super::bn::CHAT.id)
+                if (self.panel.id == super::look::EXAMINE.id
+                    || self.panel.id == super::bn::CHAT.id
+                    || self.panel.ejection_pair().is_some())
                     && self.cycle_uilist_choice(down)
                 {
                     return Ok(());

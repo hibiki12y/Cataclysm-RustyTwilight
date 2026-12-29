@@ -36,6 +36,26 @@ pub struct ReloadOffer {
     pub insert: bool,
 }
 
+/// The choice made when an inserted magazine must come out first.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MagazineDisposition {
+    Store,
+    Drop,
+    Cancel,
+}
+
+/// The old magazine and the extra handling cost, before fetching its replacement.
+pub struct MagazineEjection {
+    pub id: u64,
+    pub kind: Item,
+    pub gun: Item,
+    pub rounds: u16,
+    pub capacity: u16,
+    pub reload_moves: u32,
+    pub store_moves: Option<u32>,
+    pub can_drop: bool,
+}
+
 struct Slot<'a> {
     target: AmmoTarget,
     base: ItemInstance,
@@ -460,25 +480,13 @@ impl<'a> World<'a> {
             self.toggle_ammo(target, source);
             return Ok(0);
         }
-        let offer = self
-            .reload_stock(&slot)
-            .into_iter()
-            .find(|choice| choice.id == source)
-            .and_then(|choice| self.planned_offer(&slot, choice, count))
-            .context("unavailable ammunition or quantity")?;
-        let mut next = self.clone();
-        if slot.base.position.is_some() {
-            next.take_ground_item_to_inventory(slot.base.id)?;
-        }
-        next.items.isolate(slot.base.id);
+        let offer = self.selected_offer(&slot, source, count)?;
+        let mut next = self.prepare_reload(slot.base)?;
         if offer.insert {
             if slot.target.installed.is_some() {
                 next.eject_magazine(target, None);
             }
-            if let Some(it) = self.instance(source).filter(|it| it.position.is_some()) {
-                next.collect(it);
-            }
-            next.install_magazine(target, source);
+            next.insert_selected_magazine(target, source);
             if slot.target.installed.is_some() {
                 next.stow_ejected(slot.holder, false)?;
             }
@@ -498,7 +506,39 @@ impl<'a> World<'a> {
                 next.loosen_debris(slot.base.id);
             }
         }
-        if self.limited_inventory() && (slot.base.position.is_some() || offer.insert) {
+        self.finish_reload(
+            next,
+            offer.moves,
+            slot.base.position.is_some() || offer.insert,
+        )
+    }
+
+    fn selected_offer(&self, slot: &Slot, source: u64, count: Option<u16>) -> Result<ReloadOffer> {
+        self.reload_stock(slot)
+            .into_iter()
+            .find(|choice| choice.id == source)
+            .and_then(|choice| self.planned_offer(slot, choice, count))
+            .context("unavailable ammunition or quantity")
+    }
+
+    fn prepare_reload(&self, base: ItemInstance) -> Result<Self> {
+        let mut next = self.clone();
+        if base.position.is_some() {
+            next.take_ground_item_to_inventory(base.id)?;
+        }
+        next.items.isolate(base.id);
+        Ok(next)
+    }
+
+    fn insert_selected_magazine(&mut self, target: u64, source: u64) {
+        if let Some(it) = self.instance(source).filter(|it| it.position.is_some()) {
+            self.collect(it);
+        }
+        self.install_magazine(target, source);
+    }
+
+    fn finish_reload(&mut self, mut next: Self, moves: u32, check_volume: bool) -> Result<u32> {
+        if self.limited_inventory() && check_volume {
             let after = next.load();
             ensure!(
                 after.volume_ml <= after.storage_ml.max(self.load().volume_ml),
@@ -506,13 +546,83 @@ impl<'a> World<'a> {
             );
         }
         next.invalidate_visibility();
-        next.work(self.elapsed_cost(offer.moves))?;
+        next.work(self.elapsed_cost(moves))?;
         *self = next;
-        Ok(offer.moves)
+        Ok(moves)
     }
 
-    /// Decide where the ejected magazine fits after its replacement left the
-    /// bag. Testing earlier can drop a magazine even when the swap fits.
+    /// Model the instant of ejection on a copy. The new magazine still takes
+    /// its old space, even when it will leave the very same inventory.
+    fn prepare_ejection(&self, target: u64, source: u64) -> Result<(Self, MagazineEjection)> {
+        ensure!(
+            self.in_wave(crate::gates::ITEMS_HOLSTERS),
+            "no magazine choices"
+        );
+        let slot = self
+            .ammo_slot(target)
+            .filter(|s| s.target.reload && !s.target.select_only)
+            .context("cannot reload this item")?;
+        let kind = slot.target.installed.context("no magazine to eject")?;
+        let offer = self.selected_offer(&slot, source, None)?;
+        ensure!(offer.insert, "not a replacement magazine");
+        let mut next = self.prepare_reload(slot.base)?;
+        next.eject_magazine(target, None);
+        let load = next.load();
+        let fits = !self.limited_inventory() || load.volume_ml <= load.storage_ml;
+        let options = MagazineEjection {
+            id: slot.holder,
+            kind,
+            gun: slot.target.kind,
+            rounds: slot.target.rounds,
+            capacity: slot.target.capacity,
+            reload_moves: offer.moves,
+            store_moves: next.handling_cost(slot.holder).filter(|_| fits),
+            can_drop: self.can_drop_at(self.player),
+        };
+        Ok((next, options))
+    }
+
+    /// A gun without a magazine and a magazine with no rounds are different.
+    pub fn magazine_ejection(&self, target: u64, source: u64) -> Option<MagazineEjection> {
+        self.prepare_ejection(target, source)
+            .ok()
+            .map(|(_, choice)| choice)
+    }
+
+    /// BN asks at reload_finish. Cancelling there spends the reload time but
+    /// leaves both magazines in place. Only storing adds a handling cost.
+    pub fn swap_magazine(
+        &mut self,
+        target: u64,
+        source: u64,
+        choice: MagazineDisposition,
+    ) -> Result<u32> {
+        let (mut next, options) = self.prepare_ejection(target, source)?;
+        let mut moves = options.reload_moves;
+        match choice {
+            MagazineDisposition::Cancel => {
+                let elapsed = self.elapsed_cost(moves);
+                let mut unchanged = self.clone();
+                unchanged.work(elapsed)?;
+                *self = unchanged;
+                return Ok(moves);
+            }
+            MagazineDisposition::Store => {
+                moves =
+                    moves.saturating_add(options.store_moves.context("no room for the magazine")?);
+            }
+            MagazineDisposition::Drop => {
+                ensure!(options.can_drop, "cannot drop the magazine here");
+                next.put_creation_down(options.id);
+            }
+        }
+        next.insert_selected_magazine(target, source);
+        next.loosen_debris(target);
+        self.finish_reload(next, moves, true)
+    }
+
+    /// Unloading and older recorded swaps choose a place automatically.
+    /// On those swaps the replacement has already left the bag.
     fn stow_ejected(&mut self, magazine: u64, heavy: bool) -> Result<()> {
         if self.limited_inventory() {
             let after = self.load();

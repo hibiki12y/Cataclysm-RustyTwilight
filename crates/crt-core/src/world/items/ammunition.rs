@@ -9,6 +9,7 @@ use super::{has_flag, Batch, Item, Outcome, Quantities, World};
 use crate::{GunStats, Point, Side};
 
 mod manual;
+pub use manual::MagazineDisposition;
 #[cfg(test)]
 mod tests;
 

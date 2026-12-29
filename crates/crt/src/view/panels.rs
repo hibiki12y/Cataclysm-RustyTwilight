@@ -671,7 +671,8 @@ fn finalize_list(
         let confirm = list.transfer.is_none()
             && (row.selected
                 || matches!(id, "wait" | "sleep")
-                || matches!(id, "examine" | "chat" | "talk") && row.shortcut.is_some())
+                || matches!(id, "examine" | "chat" | "talk" | "reload-item")
+                    && row.shortcut.is_some())
             && row.enabled
             && confirms
             && !row.danger;
@@ -1279,7 +1280,9 @@ pub(crate) fn rows(list: &ListPanel, cols: u16, rows: u16) -> Vec<Row> {
         .min(list.rows.len().saturating_sub(room));
     let entry = |row: &PanelRow| {
         let mut text = match (list.id, row.shortcut) {
-            ("fire", Some(key)) => format!("{} {key} ", if row.selected { '>' } else { ' ' }),
+            ("fire" | "reload-item", Some(key)) => {
+                format!("{} {key} ", if row.selected { '>' } else { ' ' })
+            }
             _ => String::from(if row.selected { "  > " } else { "    " }),
         };
         for (cell, &size) in row.cells.iter().zip(&sizes) {

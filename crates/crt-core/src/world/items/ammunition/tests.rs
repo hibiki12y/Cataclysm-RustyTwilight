@@ -458,3 +458,104 @@ fn manual_tool_reload_uses_the_real_nested_power_source() {
     assert!(w.instance(4).is_some());
     assert_eq!(w.removable_tool_cell(2), None);
 }
+
+/// A spare in the bag cannot make room for its predecessor before ejection.
+/// Fill 2460 of 2500 ml, then check refusal, cancellation and a ground swap.
+#[test]
+fn magazine_ejection_checks_space_before_taking_the_spare() {
+    use crate::MagazineDisposition::{Cancel, Drop, Store};
+    let mut start = armed(&[
+        "usp_45",
+        "usp45mag",
+        "usp45mag",
+        "pants_army",
+        "police_belt",
+        "knife_chef",
+        "ear_plugs",
+    ]);
+    let mut w = start.clone();
+    assert_eq!(
+        w.apply(Action::ToggleInstance(4)),
+        Outcome::Worn(kind("pants_army"))
+    );
+    w.reload_selected(1, 2, None).unwrap();
+    // The setup starts over capacity until the first magazine is in the gun.
+    w.set_manual_pickup(true);
+    start.set_manual_pickup(true);
+    assert_eq!((w.load().volume_ml, w.load().storage_ml), (2460, 2500));
+    let old = saved(&w);
+    let offer = w.magazine_ejection(1, 3).unwrap();
+    assert_eq!((offer.id, offer.rounds, offer.store_moves), (2, 0, None));
+    assert!(offer.can_drop);
+    assert!(w.swap_magazine(1, 3, Store).is_err());
+    assert!(w.swap_magazine(1, 2, Drop).is_err());
+    assert!(w.swap_magazine(1, 4, Cancel).is_err());
+    assert_eq!(saved(&w), old);
+    let before = w.elapsed_moves();
+    let expected = u64::from(w.elapsed_cost(offer.reload_moves));
+    let mut cancelled = w.clone();
+    assert_eq!(
+        cancelled.swap_magazine(1, 3, Cancel).unwrap(),
+        offer.reload_moves
+    );
+    assert_eq!(cancelled.elapsed_moves() - before, expected);
+    assert_eq!(cancelled.wielded_ranged().unwrap().magazine_id, Some(2));
+    assert_eq!(cancelled.instance(3).unwrap().position, None);
+    assert_eq!(w.swap_magazine(1, 3, Drop).unwrap(), offer.reload_moves);
+    assert_eq!(w.elapsed_moves() - before, expected);
+    assert_eq!(w.wielded_ranged().unwrap().magazine_id, Some(3));
+    assert_eq!(w.instance(2).unwrap().position, Some(w.player()));
+    assert_eq!(w.load().volume_ml, 2210);
+    assert_eq!(saved(&resume(&start, &w)), saved(&w));
+}
+
+/// With two loaded spares in a worn pouch, only the selected one moves.
+/// Compare both destinations and the handling charge after a checkpoint.
+#[test]
+fn magazine_ejection_keeps_the_selected_pouch_and_round_ids() {
+    use crate::MagazineDisposition::{Drop, Store};
+    let start = armed(&[
+        "usp_45",
+        "usp45mag",
+        "usp45mag",
+        "usp45mag",
+        "legpouch_large",
+        "45_jhp",
+        "45_jhp",
+    ]);
+    let mut w = start.clone();
+    for (mag, pack, rounds) in [(2, 6, 11), (3, 6, 12), (4, 7, 12)] {
+        w.reload_selected(mag, pack, Some(rounds)).unwrap();
+    }
+    let handling = w.handling_cost(2).unwrap();
+    assert!(w.magazine_ejection(1, 2).is_none());
+    w.reload_selected(1, 2, None).unwrap();
+    for mag in [3, 4] {
+        w.holster_item(5, mag).unwrap();
+    }
+    assert_eq!(
+        w.apply(Action::ToggleInstance(5)),
+        Outcome::Worn(kind("legpouch_large"))
+    );
+    let offer = w.magazine_ejection(1, 4).unwrap();
+    assert_eq!(
+        (offer.id, offer.rounds, offer.store_moves),
+        (2, 11, Some(handling))
+    );
+    for (choice, cost, place) in [(Store, handling, None), (Drop, 0, Some(w.player()))] {
+        let mut after = w.clone();
+        let moves = offer.reload_moves + cost;
+        assert_eq!(after.swap_magazine(1, 4, choice).unwrap(), moves);
+        let after = resume(&start, &after);
+        assert_eq!(
+            after.elapsed_moves() - w.elapsed_moves(),
+            u64::from(w.elapsed_cost(moves))
+        );
+        let gun = after.wielded_ranged().unwrap();
+        assert_eq!((gun.magazine_id, gun.rounds), (Some(4), 12));
+        assert_eq!(after.instance(2).unwrap().position, place);
+        assert_eq!(after.magazine_load(2), Some((kind("45_jhp"), 11)));
+        assert_eq!(after.magazine_load(3), Some((kind("45_jhp"), 12)));
+        assert_eq!(after.nested(5).map(|it| it.id).collect::<Vec<_>>(), [3]);
+    }
+}

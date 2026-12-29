@@ -148,6 +148,14 @@ fn police_officer_can_reload_from_the_issued_leg_pouch() {
     let mut game = reload(&game);
     assert_eq!(game.mission.world.elapsed_moves(), before);
     desk.press(Input::Enter, &mut game);
+    let mut game = reload(&game);
+    let prompt = current(&game, Language::En).unwrap();
+    assert_eq!(prompt.title, "Eject USP .45 magazine from USP .45?");
+    assert_eq!(prompt.rows[0].shortcut, Some('1'));
+    assert_eq!(prompt.rows[1].shortcut, Some('2'));
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    assert_eq!(game.mission.world.nested(pouch.id).count(), 2);
+    desk.press(Input::Char('1'), &mut game);
     let game = reload(&game);
     let world = &game.mission.world;
     let loaded = world.wielded_ranged().unwrap();
@@ -160,7 +168,7 @@ fn police_officer_can_reload_from_the_issued_leg_pouch() {
     assert_eq!(world.magazine_load(previous), Some((gun.ammo.unwrap(), 11)));
     assert_eq!(
         world.elapsed_moves() - before,
-        u64::from(world.elapsed_cost(128))
+        u64::from(world.elapsed_cost(128 + world.handling_cost(previous).unwrap()))
     );
 }
 

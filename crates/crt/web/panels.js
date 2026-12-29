@@ -2242,7 +2242,7 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
       btn.className = classes.join(' ');
       btn.dataset.rowId = String(row.id);
       btn.disabled = !canMutate || Boolean(list.edit);
-      const shortcut = list.id === 'fire' && row.shortcut;
+      const shortcut = (list.id === 'fire' || list.id === 'reload-item') && row.shortcut;
       // The desktop uilist hides the cursor but must show the key.
       btn.appendChild(shortcut ? el('span', 'list-shortcut bn-fg-lgreen', shortcut)
         : el('span', 'list-cursor', row.selected ? '»' : ' '));
