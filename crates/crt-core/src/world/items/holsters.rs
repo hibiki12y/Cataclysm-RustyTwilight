@@ -495,7 +495,7 @@ impl<'a> World<'a> {
             next.items.equip_weapon(None);
             #[cfg(feature = "lua")]
             next.lua_on_unwield(old.id);
-            let _ = old;
+            next.put_away_drink(old.id);
         }
         let batch = next.items.nested.remove(item);
         let count = u32::from(batch.count);

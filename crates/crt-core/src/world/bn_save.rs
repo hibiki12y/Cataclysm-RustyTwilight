@@ -11,6 +11,7 @@ pub(super) use evolution::NativeEvolution;
 pub(super) use options::NativeOptions;
 mod item_state;
 mod items;
+pub(super) use items::IN_HAND;
 use items::{children, count, read_shield_side, Inventory};
 mod lua_state;
 pub(super) use lua_state::LuaState;
@@ -676,12 +677,7 @@ impl BnSave {
             .weapon
             .filter(|w| w["typeid"] != "null" && !mech_weapon.is_some_and(|id| w["typeid"] == id))
         {
-            items.push(inventory.profile_item(
-                &weapon,
-                Some("auto_wield"),
-                items.len(),
-                &mut cages,
-            )?);
+            items.push(inventory.profile_item(&weapon, Some(IN_HAND), items.len(), &mut cages)?);
         }
         for row in &player.inv {
             items.push(inventory.profile_item(

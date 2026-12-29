@@ -273,6 +273,141 @@ fn open_glasses_reject_bad_charges_and_storage() {
     assert!(files.load().is_err());
 }
 
+/// Import a survivor who holds `vessel` in the hands.
+fn in_hand(vessel: &Value) -> BnSave {
+    let files = native_column();
+    edit_native(&files, "test.sav", |s| {
+        s["active_monsters"] = json!([]);
+        s["player"]["worn"] = json!([{"typeid":"backpack"}]);
+        s["player"]["inv"] = json!([{"typeid":"bat"},{"typeid":"bottle_plastic"}]);
+        s["player"]["weapon"] = vessel.clone();
+    });
+    files.load().unwrap()
+}
+
+/// The units of this kind that lie loose on the square of the survivor.
+fn at_feet(w: &World, name: &str) -> u32 {
+    let kind = data().item_kind(name).unwrap();
+    let here = w.items_at(w.player());
+    here.iter().filter(|r| r.0 == kind).map(|r| r.1).sum()
+}
+
+/// BN keeps the drink in a glass that somebody holds, so such a world must
+/// open. Check the liquid after the import and after a load, pour one charge
+/// into a bottle, and set the glass down: dropping it spills nothing.
+#[test]
+fn a_full_glass_stays_full_in_the_hand_and_when_it_is_dropped() {
+    let save = in_hand(&holding("glass", json!([counted("water", 2)])));
+    let w = layered(&save);
+    let glass = one(&w, "glass");
+    assert_eq!(w.weapon_instance(), Some(glass));
+    assert_eq!(w.container_liquid_ml(glass), 500);
+    let mut w = resume(&save, &w);
+    let water = w.contents(glass).unwrap().kind;
+    let bottle = one(&w, "bottle_plastic");
+    assert_eq!(
+        w.apply(Action::Pour {
+            from: glass,
+            to: bottle
+        }),
+        Outcome::Poured(water)
+    );
+    let position = w.player();
+    assert!(matches!(
+        w.apply(Action::Drop {
+            id: glass,
+            count: 1,
+            position
+        }),
+        Outcome::Dropped(_)
+    ));
+    assert_eq!(w.weapon_instance(), None);
+    assert_eq!(
+        (w.container_liquid_ml(glass), at_feet(&w, "water")),
+        (250, 0)
+    );
+    assert_eq!(resume(&save, &w).container_liquid_ml(glass), 250);
+}
+
+/// BN `Character::dispose_item` spills an open vessel that goes from the hand
+/// into the bag. Put one away, or take the bat in its place, and look for the
+/// liquid on the floor. The game must load after each.
+#[test]
+fn a_full_glass_spills_when_the_hand_puts_it_away() {
+    for other in [false, true] {
+        let save = in_hand(&holding("glass", json!([counted("wine_noir", 10)])));
+        let mut w = layered(&save);
+        let glass = one(&w, "glass");
+        let id = if other { one(&w, "bat") } else { glass };
+        w.apply(Action::ToggleInstance(id));
+        assert_eq!(w.weapon_instance(), other.then_some(id));
+        assert!(w.instance(glass).unwrap().position.is_none());
+        assert_eq!(w.contents(glass), None);
+        assert_eq!(
+            all(&w, "wine_noir").len(),
+            at_feet(&w, "wine_noir") as usize
+        );
+        assert!(at_feet(&w, "wine_noir") > 0);
+        resume(&save, &w);
+    }
+}
+
+/// CRT has no way to hold a bucket, because BN gives it no damage. It must
+/// stand on the floor with its water and not travel in the bag.
+#[test]
+fn a_full_bucket_from_the_hands_stands_on_the_floor() {
+    let save = in_hand(&holding("bucket", json!([counted("water", 16)])));
+    let w = resume(&save, &layered(&save));
+    let bucket = one(&w, "bucket");
+    let held = w.weapon_instance() == Some(bucket);
+    assert!(held || w.instance(bucket).unwrap().position.is_some());
+    assert_eq!(w.contents(bucket).unwrap().charges, 16);
+}
+
+/// A resident holds a full mug as well as the survivor does. A save that
+/// moves the mug from the hand to the bag of the resident, or full into the
+/// bag of the survivor, must not open.
+#[test]
+fn a_full_mug_stays_full_in_the_hand_of_a_resident() {
+    let files = Files::new();
+    outfit(&files, |n| {
+        n["weapon"] = holding("ceramic_mug", json!([counted("water", 1)]));
+        n["inv"] = json!([]);
+    });
+    let save = files.load().unwrap();
+    let w = start(&save);
+    let gear = w.npc(1).unwrap().gear.clone().unwrap();
+    let mug = gear.weapon.unwrap();
+    assert_eq!(names(&w, &[mug]), ["ceramic_mug"]);
+    assert_eq!(w.cargo_contents(mug).unwrap().charges, 1);
+    let photo = state(&w);
+    let load = |raw: Value| {
+        let mut copy = start(&save);
+        copy.restore_snapshot(&serde_json::from_value(raw).unwrap(), |_| unreachable!())
+            .map(|()| state(&copy))
+    };
+    assert_eq!(load(photo.clone()).unwrap(), photo);
+    let mut forged = photo.clone();
+    let cargo = forged["inventory"]["cargo"].as_array_mut().unwrap();
+    let index = cargo
+        .iter()
+        .position(|row| row["object"]["kind"] == "ceramic_mug")
+        .unwrap();
+    let row = cargo.remove(index);
+    forged["inventory"]["carried"]
+        .as_array_mut()
+        .unwrap()
+        .push(row);
+    assert!(load(forged).is_err());
+
+    // The bag of a resident is no hand.
+    let files = Files::new();
+    outfit(&files, |n| {
+        n["inv"] = json!([holding("ceramic_mug", json!([counted("water", 1)]))]);
+    });
+    assert!(files.load().is_err());
+}
+
 /// Only a factory package can claim an intact seal or a broken one.
 /// Try both flags on the normalized liquid row of an ordinary glass.
 #[test]

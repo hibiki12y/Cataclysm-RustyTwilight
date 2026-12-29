@@ -142,6 +142,104 @@ impl World<'_> {
             && standing_vessel(host)
     }
 
+    /// BN `item::spill_contents` for the liquid of an open vessel: it runs
+    /// out on `at`. The vessel may be on the map, carried or in cargo.
+    pub(in crate::world) fn spill_drink(&mut self, id: u64, at: crate::Point) {
+        let batch = if self.items.cargo.contains_key(&id) {
+            self.items.cargo.get_mut(&id).expect("held vessel")
+        } else if self.items.batch(id).is_some() {
+            self.items.isolate(id)
+        } else {
+            return;
+        };
+        let (born_at, rot_delta) = (batch.born_at, batch.rot_delta);
+        let Some(liquid) = batch.contents.take() else {
+            return;
+        };
+        (batch.born_at, batch.rot_delta) = (0, 0);
+        self.invalidate_visibility();
+        let lost = |c| super::has_flag(c, "DESTROY_ITEM") || super::has_flag(c, "SWIMMABLE");
+        let Some(cell) = self.map.at(at).filter(|&c| !lost(c)) else {
+            return;
+        };
+        let field = !super::has_flag(cell, "LIQUIDCONT")
+            && self
+                .item_definition(liquid.kind)
+                .is_some_and(|d| d.spills_milk);
+        if field {
+            // A square that takes no field takes no milk either.
+            let _ = self.spill_liquid(at, liquid.kind, liquid.charges);
+            return;
+        }
+        // Only food keeps an age when it lies loose.
+        let food = self.map.catalog().food_stats(liquid.kind).is_some();
+        let born_at = food.then_some(born_at);
+        let Ok(packs) = self.place_loose_liquid(at, liquid.kind, liquid.charges, born_at) else {
+            return;
+        };
+        for pack in packs.clone().filter(|_| food) {
+            self.items.isolate(pack).rot_delta = rot_delta;
+        }
+        self.spill_taint(packs, liquid.poison, liquid.marks);
+    }
+
+    /// BN `Character::dispose_item`: an open vessel that leaves the hands for
+    /// the bag or for the body spills at the feet. Dropping one does not.
+    pub(in crate::world) fn put_away_drink(&mut self, id: u64) {
+        let carried = (self.instance(id)).is_some_and(|it| it.position.is_none());
+        if carried && self.items.weapon != Some(id) && self.holds_standing_drink(id) {
+            self.spill_drink(id, self.player);
+        }
+    }
+
+    /// BN `npc::stow_weapon`: what this resident no longer holds spills.
+    pub(in crate::world) fn put_away_resident_drinks(&mut self, id: u32) {
+        let Some(npc) = self.npc(id) else {
+            return;
+        };
+        let at = (npc.zone == self.active_zone()).then_some(npc.position);
+        let Some(gear) = &npc.gear else {
+            return;
+        };
+        let full: Vec<u64> = (gear.worn.iter().chain(&gear.carried).copied())
+            .filter(|&id| self.cargo_holds_drink(id))
+            .collect();
+        for item in full {
+            match at {
+                Some(at) => self.spill_drink(item, at),
+                None => {
+                    let batch = self.items.cargo.get_mut(&item).expect("held vessel");
+                    (batch.contents, batch.born_at, batch.rot_delta) = (None, 0, 0);
+                }
+            }
+        }
+    }
+
+    fn cargo_holds_drink(&self, id: u64) -> bool {
+        self.items.cargo.get(&id).is_some_and(|batch| {
+            batch.contents.is_some()
+                && self
+                    .item_definition(batch.kind)
+                    .is_some_and(|host| self.open_ground_vessel(host))
+        })
+    }
+
+    /// An open drink in the bag or in cargo, which only a hand can keep.
+    pub(in crate::world) fn check_held_drinks(&self) -> Result<()> {
+        let held: std::collections::BTreeSet<u64> = self
+            .npcs()
+            .filter_map(|npc| npc.gear.as_ref()?.weapon)
+            .collect();
+        ensure!(
+            self.items
+                .cargo
+                .keys()
+                .all(|id| held.contains(id) || !self.cargo_holds_drink(*id)),
+            "an open drink outside a hand"
+        );
+        Ok(())
+    }
+
     /// An open drink must be emptied before it can go into storage.
     pub(in crate::world) fn holds_standing_drink(&self, id: u64) -> bool {
         self.items.batch(id).is_some_and(|(_, batch)| {
