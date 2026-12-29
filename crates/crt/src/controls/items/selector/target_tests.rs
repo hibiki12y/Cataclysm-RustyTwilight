@@ -18,6 +18,8 @@ fn sheet_row(run: &Session, id: u64) -> serde_json::Value {
     let shown = crate::view::snapshot::Snapshot::for_web(run, Default::default(), Language::En);
     let sheet = serde_json::to_value(shown.inventory).unwrap();
     let rows = sheet["rows"].as_array().unwrap();
+    // A copy from the start of the game may stand for the line.
+    let id = run.line_of(id).map_or(id, |line| line.item().id);
     let id = id.to_string();
     let row = rows.iter().find(|row| row["id"] == id.as_str());
     row.unwrap_or(&serde_json::Value::Null).clone()
@@ -26,7 +28,7 @@ fn sheet_row(run: &Session, id: u64) -> serde_json::Value {
 fn select(desk: &mut Table, run: &mut Session<'static>, id: u64) {
     let pick = sheet_row(run, id)["pick"].clone();
     desk.done(serde_json::from_value(pick).unwrap(), run);
-    assert_eq!(run.menu.id, Some(id));
+    assert!(run.line_of(id).unwrap().has(run.menu.id.unwrap()));
 }
 
 /// What: r on a pistol and its magazine. Why: BN first shows the items, takes

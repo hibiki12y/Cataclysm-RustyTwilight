@@ -6,7 +6,10 @@ use serde::Serialize;
 use super::comparison::ComparedItem;
 use crate::{
     client::Command,
-    controls::{Mode, Session, Sort, PICKUP_PAGE},
+    controls::{
+        items::stacks::{fold, ItemStack},
+        Mode, Session, Sort, PICKUP_PAGE,
+    },
     mission::Mission,
     view::{actions::ActionItem, snapshot::CarryHud, View},
 };
@@ -108,9 +111,11 @@ pub(super) struct InventoryDetails {
 }
 
 impl View {
-    fn inventory_row(&self, session: &Session, game: &Mission, it: ItemInstance) -> InventoryRow {
+    fn inventory_row(&self, session: &Session, game: &Mission, line: &ItemStack) -> InventoryRow {
         let world = &game.world;
-        let (weight_mg, volume_ml) = world.dimensions(it);
+        let it = line.item();
+        let (weight_mg, volume_ml) = line.dimensions(world);
+        let (name, quantity) = self.line_label(game, line);
         let drop = session.menu.drop.as_ref();
         let compare = session.menu.compare.as_ref();
         let (source, category) = if let Some(at) = it.position {
@@ -139,24 +144,24 @@ impl View {
         };
         InventoryRow {
             id: it.id.to_string(),
-            name: self.line_name(game, it),
+            name: name.to_string(),
             source,
             category,
-            quantity: self.item_quantity(game, it),
+            quantity,
             weight_mg,
             volume_ml,
             favorite: world.item_favorite(it.id),
-            letter: world.item_letter(it.id),
+            letter: line.letter(world),
             wear: world.wear_level(it.id),
             denial: None,
             figures: self.inventory_figures(session.shown_item_action(), game, it),
             selection: drop
-                .map(|drop| drop.marked(it.id).into())
-                .or_else(|| compare.map(|c| if c.marked(it.id) { it.count.into() } else { 0 }))
+                .map(|drop| drop.marked(line))
+                .or_else(|| compare.map(|c| if c.marked(line) { line.count() } else { 0 }))
                 .map(|marked| PickupSelection {
                     hotkey: String::new(),
                     marked,
-                    units: it.count.into(),
+                    units: line.count(),
                 }),
             pick: session.item_action().map(|action| Command::Action {
                 id: format!(
@@ -180,22 +185,40 @@ impl View {
         let world = &game.world;
         let tr = |ko, en| self.language.text(ko, en);
         let plan = drop.plan(world);
-        let rows = plan
-            .drops
-            .iter()
-            .filter_map(|entry| {
-                let it = world.instance(entry.id)?;
+        let carried = |it: &ItemInstance| it.position.is_none();
+        let lines = fold(world, world.instances().filter(carried).collect());
+        // Equal items leave one after the other, but stand on one line.
+        let mut sums: Vec<(usize, bool, u32)> = Vec::new();
+        for entry in &plan.drops {
+            let Some(at) = lines.iter().position(|line| line.has(entry.id)) else {
+                continue;
+            };
+            let n = u32::from(entry.count);
+            match sums
+                .iter_mut()
+                .find(|(line, automatic, _)| (*line, *automatic) == (at, entry.automatic))
+            {
+                Some((.., sum)) => *sum += n,
+                None => sums.push((at, entry.automatic, n)),
+            }
+        }
+        let rows = sums
+            .into_iter()
+            .map(|(at, automatic, count)| {
+                let line = &lines[at];
+                let it = line.item();
                 let name = self.line_name(game, it);
-                Some(ChosenRow {
-                    name: if entry.count < it.count {
+                let all = line.count();
+                ChosenRow {
+                    name: if count < all {
                         match self.language {
                             crate::view::Language::Ko => {
-                                format!("{}개 중 {}개 {name}", it.count, entry.count)
+                                format!("{all}개 중 {count}개 {name}")
                             }
-                            _ => format!("{} of {} {name}", entry.count, it.count),
+                            _ => format!("{count} of {all} {name}"),
                         }
-                    } else if it.count > 1 {
-                        format!("{} {name}", it.count)
+                    } else if all > 1 {
+                        format!("{all} {name}")
                     } else {
                         name
                     },
@@ -206,8 +229,8 @@ impl View {
                     } else {
                         "bag"
                     },
-                    automatic: entry.automatic,
-                })
+                    automatic,
+                }
             })
             .collect();
         Some(ChosenItems {
@@ -230,7 +253,8 @@ impl View {
                 .world
                 .instance(id)
                 .or_else(|| game.world.cargo_item(id))?;
-            let row = self.inventory_row(session, game, it);
+            let line = fold(&game.world, vec![it]).pop()?;
+            let row = self.inventory_row(session, game, &line);
             Some(ChosenRow {
                 name: row.name,
                 source: row.source,
@@ -543,15 +567,16 @@ impl View {
             return None;
         }
         let title = menu.selector_title(self.language)?;
-        let items = menu.rows(&session.mission.world, session.mode);
+        let lines = menu.stacks(&session.mission.world, session.mode);
+        let items: Vec<_> = lines.iter().map(ItemStack::item).collect();
         let selected = menu.index(&items);
         let page = Self::item_page_size(session, &items);
         let offset = selected.unwrap_or_default() / page * page;
-        let mut rows: Vec<_> = items
+        let mut rows: Vec<_> = lines
             .iter()
             .skip(offset)
             .take(page)
-            .map(|&it| self.inventory_row(session, &session.mission, it))
+            .map(|line| self.inventory_row(session, &session.mission, line))
             .collect();
         if session.item_action() == Some("reload_item") {
             // The key that opened the list takes the weapon.

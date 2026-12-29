@@ -56,6 +56,16 @@ pub(crate) fn give(game: &mut Session, id: &str) -> u64 {
     world.give_starting_item(kind).unwrap()
 }
 
+/// An item with a note of its own, so that no other copy shares its line.
+pub(crate) fn give_unique(game: &mut Session, id: &str) -> u64 {
+    let id = give(game, id);
+    let world = &mut game.mission.world;
+    let note = ("test_copy".to_owned(), id.to_string());
+    let write = world.update_item_state(id, |state| state.vars.extend([note]));
+    write.unwrap();
+    id
+}
+
 /// Commands arrive as JSON, as from a client in another process.
 pub(crate) fn send(table: &mut Table, command: serde_json::Value, game: &mut Session<'static>) {
     let command: Command = serde_json::from_value(command).unwrap();

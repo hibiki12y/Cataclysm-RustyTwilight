@@ -4,7 +4,7 @@ use crate::{
         tests::{assert_same, shelter, Table},
         Command, Input,
     },
-    controls::gear_testing::{check_frames, game, give, reload},
+    controls::gear_testing::{check_frames, game, give, give_unique, reload},
     mission::CampaignRules,
 };
 use crt_core::Direction;
@@ -15,13 +15,7 @@ fn select(table: &mut Table, run: &mut Session<'static>, action: &str, id: u64) 
     } else {
         run.begin_item_action(action).unwrap();
     }
-    assert!(
-        run.menu
-            .rows(&run.mission.world, run.mode)
-            .iter()
-            .any(|it| it.id == id),
-        "{action} #{id}"
-    );
+    assert!(run.line_of(id).is_ok(), "{action} #{id}");
     select_id(table, run, id);
     assert_eq!(run.menu.id, Some(id));
 }
@@ -419,7 +413,9 @@ fn visible_items(run: &Session) -> Vec<(u64, Command)> {
 #[test]
 fn scenario_item_pages_follow_the_visible_filtered_rows() {
     let mut run = shelter();
-    let books: Vec<_> = (0..27).map(|_| give(&mut run, "manual_pistol")).collect();
+    let books: Vec<_> = (0..27)
+        .map(|_| give_unique(&mut run, "manual_pistol"))
+        .collect();
     let mut desk = Table::new(&run);
     let before = run.mission.world.elapsed_moves();
     for action in ["inventory", "disassemble"] {
@@ -469,7 +465,7 @@ fn scenario_inventory_tab_keeps_category_steps_separate_from_clicks() {
     let mut run = shelter();
     let first = give(&mut run, "rock");
     let apple = give(&mut run, "apple");
-    let second = give(&mut run, "rock");
+    let second = give_unique(&mut run, "rock");
     let mut desk = Table::new(&run);
     select(&mut desk, &mut run, "inventory", first);
     assert_eq!(run.mission.world.inventory_category(first), Some("rocks"));
@@ -570,7 +566,7 @@ fn inventory_sheet(run: &Session) -> serde_json::Value {
 fn scenario_inventory_sheet_clicks_select_only_the_named_copy() {
     let mut run = shelter();
     let first = give(&mut run, "manual_pistol");
-    let second = give(&mut run, "manual_pistol");
+    let second = give_unique(&mut run, "manual_pistol");
     let mut desk = Table::new(&run);
     desk.done(
         Command::Action {
@@ -787,13 +783,13 @@ fn shortcut(run: &Session, key: char) -> Option<Command> {
     Some(serde_json::from_value(action["pick"].clone()).unwrap())
 }
 
-/// Select two identical items by row. A delayed favorite must never affect
+/// Select two items of one type by row. A delayed favorite must never affect
 /// the other copy, and repeating the same button must not undo a saved mark.
 #[test]
 fn scenario_inventory_shortcuts_keep_favorite_focus_and_row_clicks() {
     let mut run = shelter();
     let first = give(&mut run, "rock");
-    let second = give(&mut run, "rock");
+    let second = give_unique(&mut run, "rock");
     let mut desk = Table::new(&run);
     select(&mut desk, &mut run, "inventory", first);
     desk.press(Input::Char('/'), &mut run);

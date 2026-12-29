@@ -8,9 +8,12 @@ use crt_core::{
 use unicode_width::UnicodeWidthStr;
 
 use super::{
-    battery_level, fit_name, grams, seconds, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER,
+    battery_level, fit_name, grams, names::ItemName, seconds, View, AMBER, DANGER, DIM, MINT, PALE,
+    RUST, WATER,
 };
-use crate::controls::{letters::LetterPrompt, Mode, PowerMode, Session, Sort};
+use crate::controls::{
+    items::stacks::ItemStack, letters::LetterPrompt, Mode, PowerMode, Session, Sort,
+};
 use crate::mission::Mission;
 
 pub(crate) mod browser;
@@ -181,6 +184,19 @@ impl View {
             }
         }
         battery_level(game, it.id).unwrap_or_else(|| format!("×{}", it.count))
+    }
+
+    /// Name and amount of a line. Plain items add up. BN writes the number of
+    /// others, such as loaded magazines, before the name.
+    fn line_label(&self, game: &Mission, line: &ItemStack) -> (ItemName, String) {
+        let it = line.item();
+        let mut name = self.instance_name(game, it);
+        let quantity = self.item_quantity(game, it);
+        if quantity == format!("×{}", it.count) {
+            return (name, format!("×{}", line.count()));
+        }
+        name.count(line.copies());
+        (name, quantity)
     }
 
     fn battery_hint(&self, session: &Session, rechargeable: bool) -> &'static str {
@@ -371,6 +387,7 @@ impl View {
         let rule = self.paint(DIM, line(&"─".repeat(width)));
         let index = menu.index(items);
         let selected = index.map(|i| items[i]);
+        let stacks = menu.stacks(world, session.mode);
         if let (Some(cursor), Some(it)) = (menu.detail_cursor(), selected) {
             return self.item_actions(session, it, cursor, cols, rows);
         }
@@ -510,7 +527,7 @@ impl View {
         } = ItemLayout::new(session, items, rows);
         let start = index.unwrap_or(0) / page * page;
         for i in start..start + page {
-            let Some(it) = items.get(i) else {
+            let Some((it, stack)) = items.get(i).zip(stacks.get(i)) else {
                 lines.push(
                     if i == 0 && menu.pour_from.is_some() && menu.filter.is_empty() {
                         line(tr(
@@ -545,26 +562,25 @@ impl View {
             } else {
                 tr("가방", "Bag").into()
             };
-            let (weight, volume) = world.dimensions(*it);
-            let name = self.instance_name(&session.mission, *it);
-            let letter = world.item_letter(it.id).unwrap_or(' ');
+            let (weight, volume) = stack.dimensions(world);
+            let (name, quantity) = self.line_label(&session.mission, stack);
+            let letter = stack.letter(world).unwrap_or(' ');
             // BN puts a star before a favourite.
             let star = if world.item_favorite(it.id) { '*' } else { ' ' };
             // BN marks items to drop with a plus, or # for a part of a stack.
             let compared =
                 menu.compare
                     .as_ref()
-                    .map_or('#', |compare| if compare.marked(it.id) { '+' } else { '-' });
+                    .map_or('#', |compare| if compare.marked(stack) { '+' } else { '-' });
             let sign = menu
                 .drop
                 .as_ref()
-                .map_or(compared, |drop| match drop.marked(it.id) {
+                .map_or(compared, |drop| match drop.marked(stack) {
                     0 => '-',
-                    n if n < it.count => '#',
+                    n if n < stack.count() => '#',
                     _ => '+',
                 });
             let prefix = format!("{marker}{letter}{sign}{:<3}{star}", it.id);
-            let quantity = self.item_quantity(&session.mission, *it);
             let fresh = (world.needs().is_some() && menu.pour_from.is_none())
                 .then(|| self.compact_freshness(world, it.id))
                 .flatten();
@@ -711,7 +727,7 @@ impl View {
         if let Some(confirm) = menu.selector_confirm(self.language) {
             if let Some(prompt) = menu.letter {
                 lines.push(self.paint(WATER, line(&self.letter_prompt(prompt))));
-            } else if let Some(it) = selected {
+            } else if let (Some(it), Some(i)) = (selected, index) {
                 let name = self.line_name(&session.mission, it);
                 let count = menu.count.unwrap_or(it.count);
                 let detail = if let Some(drop) = &menu.drop {
@@ -719,8 +735,8 @@ impl View {
                     format!(
                         "#{}   {}/{}   {name}{typed}",
                         it.id,
-                        drop.marked(it.id),
-                        it.count
+                        drop.marked(&stacks[i]),
+                        stacks[i].count()
                     )
                 } else if menu.drop_selector() {
                     format!("#{}   ×{count}   {name}", it.id)
