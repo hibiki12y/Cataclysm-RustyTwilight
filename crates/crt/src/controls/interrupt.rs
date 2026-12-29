@@ -90,6 +90,8 @@ pub(crate) enum Task {
         key: char,
         left: u32,
     },
+    /// The world keeps the original deadline and the half-hour retry choice.
+    Sleep,
     /// A job of `crt_core::work`.
     Job,
     Craft,
@@ -107,6 +109,9 @@ impl Task {
     fn verb(self, world: &World) -> Option<(&'static str, &'static str)> {
         Some(match self {
             Self::Wait { .. } => ("대기", "waiting"),
+            Self::Sleep => world
+                .sleep_danger()
+                .then_some(("잠 청하기", "trying to fall asleep"))?,
             Self::Craft => world.current_craft().map(|_| ("제작", "crafting"))?,
             Self::Build => world
                 .current_build()
@@ -182,6 +187,7 @@ pub(crate) struct Interruption {
 impl Interruption {
     pub(crate) fn valid(&self, now: u64) -> bool {
         let task = match self.task {
+            Task::Sleep => self.at == now && self.kind == HostileNear && self.ignored.is_empty(),
             Task::Wait { key, left } => {
                 (key.is_ascii_alphanumeric() || key == '#') && (1..=i32::MAX as u32).contains(&left)
             }
@@ -272,6 +278,9 @@ pub(super) const PANEL: PanelDef = PanelDef {
         ensure!(*deed == Deed::Act('.'), "no such action");
         let mut stopped = open_question(game).context("nothing was stopped")?.clone();
         if matches!(row, YES | MANAGER) {
+            if stopped.task == Task::Sleep {
+                game.mission.world.stop_trying()?;
+            }
             // An answered question must not come back from a save.
             game.scenario_controls.interrupted = None;
         }
@@ -286,6 +295,12 @@ pub(super) const PANEL: PanelDef = PanelDef {
         }
         match stopped.task {
             Task::Wait { key, left } => game.wait_asking(key, left, stopped.ignored)?,
+            Task::Sleep => {
+                game.mission
+                    .world
+                    .continue_past_danger(stopped.ignored.contains(&HostileNear))?;
+                game.scenario_controls.interrupted = None;
+            }
             task => game.go_on_with(task, stopped.ignored)?,
         }
         Ok(Step::Then(After::Map))
@@ -412,6 +427,7 @@ impl Session<'_> {
     /// One command's worth of paused work.
     fn stretch(&mut self, task: Task) -> Result<()> {
         match task {
+            Task::Sleep => bail!("sleep has its own clock"),
             Task::Wait { .. } => bail!("a wait has its own clock"),
             Task::Job => super::homestead::work::proceed(self),
             Task::Craft => {

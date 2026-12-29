@@ -10,7 +10,7 @@ use crate::{
     client::walk::Walk,
     controls::{
         direction_for_key,
-        interrupt::{Distraction, Interruption},
+        interrupt::{Distraction, Interruption, Task},
         CraftMenu,
     },
     mission::Mission,
@@ -102,6 +102,13 @@ impl ScenarioControls {
                 .as_ref()
                 .map_or(true, |stopped| stopped.valid(mission.world.elapsed_moves())),
             "invalid interrupted wait"
+        );
+        ensure!(
+            self.interrupted
+                .as_ref()
+                .is_some_and(|q| q.task == Task::Sleep)
+                == mission.world.sleep_danger(),
+            "inconsistent sleep warning"
         );
         if let Some((recipe, batch)) = &self.last_recipe {
             ensure!(

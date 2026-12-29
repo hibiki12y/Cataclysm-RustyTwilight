@@ -174,6 +174,11 @@ pub enum Action {
     ConsumeAnyway(u64),
     /// Requested sleep in world moves, with 100 moves per second.
     Sleep(u32),
+    /// A bedtime choice can pause before sleep to ask about a nearby enemy.
+    TrySleep {
+        moves: u32,
+        ignore_near: bool,
+    },
     /// Request up to this many units from a nearby charger.
     Charge {
         id: u64,
@@ -1267,12 +1272,18 @@ impl<'a> World<'a> {
                     }
                 }
             }
-            Action::Sleep(moves) => {
-                return if self.sleep(moves).is_ok() {
+            Action::Sleep(moves) | Action::TrySleep { moves, .. } => {
+                let nearby = match action {
+                    Action::TrySleep { ignore_near, .. } if self.in_wave(gates::WORK_ASKS) => {
+                        sleep::Nearby::watch(ignore_near)
+                    }
+                    _ => sleep::Nearby::Stop,
+                };
+                return if self.sleep_with(moves, nearby).is_ok() {
                     Outcome::Slept
                 } else {
                     Outcome::Blocked
-                }
+                };
             }
             Action::Charge { id, amount } | Action::Discharge { id, amount } => {
                 let charge = matches!(action, Action::Charge { .. });

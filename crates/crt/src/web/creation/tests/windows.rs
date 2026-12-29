@@ -415,10 +415,7 @@ fn sleep_retry_restores_the_missing_question_but_keeps_an_open_selection() {
     assert!(awake.panel().is_none());
 }
 
-/// An approaching zombie ends the attempt before the first question. Start
-/// next to one, then check the map and the interruption log after a reload.
-#[test]
-fn sleep_retry_stays_closed_when_danger_ends_the_attempt() {
+fn near_zombie() -> Session<'static> {
     let mut game = play("evacuee", "unemployed");
     let here = game.mission.world.player();
     let at = Point {
@@ -427,8 +424,46 @@ fn sleep_retry_stays_closed_when_danger_ends_the_attempt() {
     };
     assert!(game.mission.world.can_see(at));
     game.mission.world.spawn_tutorial_zombie(at).unwrap();
-    let _table = try_sleep(&mut game, 1);
+    game
+}
+
+/// A nearby zombie should pause the attempt before the first roll. Reload
+/// the warning, stop without spending time and check the log on the map.
+#[test]
+fn sleep_danger_asks_before_ending_the_attempt() {
+    let mut game = near_zombie();
+    let mut table = try_sleep(&mut game, 1);
     let (data, maps) = checkout();
+    let saved = checkpoint::encode(data, &game).unwrap();
+    let mut resumed = checkpoint::decode_with_maps(&saved, data, maps).unwrap();
+    for game in [&game, &resumed] {
+        let (player, _) = wires(game);
+        let list = &player["list"];
+        assert_eq!(list["id"], "interrupted");
+        assert_eq!(
+            list["title"],
+            "The zombie is dangerously close! Stop trying to fall asleep?"
+        );
+        let keys: Vec<_> = list["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["cells"][0].as_str().unwrap())
+            .collect();
+        assert_eq!(keys, ["Y", "N", "M", "I"]);
+        let ko = crate::view::panels::current(game, Language::Ko).unwrap();
+        assert!(
+            ko.title.ends_with("잠 청하기(을)를 멈춥니까?"),
+            "{}",
+            ko.title
+        );
+        assert!(game.mission.world.sleep_report().is_none());
+    }
+    let at = resumed.mission.world.elapsed_moves();
+    table.press(Input::Char('y'), &mut resumed);
+    let game = resumed;
+    assert_eq!(game.mission.world.elapsed_moves(), at);
+    assert_eq!(game.commands(), "{sleep:1:.}{interrupted:1:.}");
     let saved = checkpoint::encode(data, &game).unwrap();
     let resumed = checkpoint::decode_with_maps(&saved, data, maps).unwrap();
     for game in [&game, &resumed] {
@@ -450,6 +485,133 @@ fn sleep_retry_stays_closed_when_danger_ends_the_attempt() {
             );
         }
     }
+}
+
+/// No keeps the alarm and the original attempt. Ignore then permits the
+/// zombie to get close, but a real injury can still end the attempt.
+#[test]
+fn sleep_danger_continues_and_ignores_only_this_threat() {
+    let mut game = near_zombie();
+    let mut table = try_sleep(&mut game, 3);
+    let first = game.mission.world.elapsed_moves();
+    let alarm = game.mission.world.alarm_at().unwrap();
+    table.press(Input::Char('n'), &mut game);
+    assert_eq!(
+        game.mission.world.elapsed_moves(),
+        first + u64::from(crt_core::MOVES_PER_TURN)
+    );
+    assert_eq!(game.mission.world.alarm_at(), Some(alarm));
+    assert!(game.mission.world.sleep_danger());
+    assert_eq!(game.panel().unwrap().id, "interrupted");
+    assert_eq!(game.commands(), "{sleep:3:.}{interrupted:2:.}");
+    table.press(Input::Char('I'), &mut game);
+    assert!(!game.mission.world.sleep_question());
+    assert!(game.scenario_controls.ignored_distractions.is_empty());
+    assert_eq!(
+        game.mission.world.sleep_report().unwrap().ended,
+        Some(crt_core::Wake::Hurt)
+    );
+    assert_eq!(
+        game.commands(),
+        "{sleep:3:.}{interrupted:2:.}{interrupted:4:.}"
+    );
+    let mut replay = near_zombie();
+    replay.replay(game.commands()).unwrap();
+    crate::client::tests::assert_same(&replay, &game, "continue and ignore");
+}
+
+/// Opening the manager stops now. Turn off the nearby-enemy rule, start
+/// again and replay both attempts, including the persistent preference.
+#[test]
+fn sleep_danger_manager_stops_and_remembers_its_setting() {
+    let mut game = near_zombie();
+    let mut table = try_sleep(&mut game, 1);
+    let first = game.mission.world.elapsed_moves();
+    table.press(Input::Char('M'), &mut game);
+    assert_eq!(game.mission.world.elapsed_moves(), first);
+    assert_eq!(game.panel().unwrap().id, "distractions");
+    assert!(!game.mission.world.sleep_question());
+    assert_eq!(
+        game.mission.world.sleep_report().unwrap().ended,
+        Some(crt_core::Wake::Danger)
+    );
+    table.done(
+        Command::Choose {
+            panel: "distractions".into(),
+            row: 5,
+            action: '.',
+        },
+        &mut game,
+    );
+    table.press(Input::Esc, &mut game);
+    let _table = try_sleep(&mut game, 1);
+    assert!(!game.mission.world.sleep_danger());
+    assert!(game.mission.world.elapsed_moves() > first);
+    assert_eq!(
+        game.mission.world.sleep_report().unwrap().ended,
+        Some(crt_core::Wake::Hurt)
+    );
+    let mut replay = near_zombie();
+    replay.replay(game.commands()).unwrap();
+    crate::client::tests::assert_same(&replay, &game, "managed sleep");
+}
+
+/// The terminal also offers a numbered sleep. Try it with and without an
+/// alarm, replay an answer and compare with the former unanswered command.
+#[test]
+fn sleep_danger_applies_to_numbered_scenario_sleeps() {
+    for keys in ["~z1", "~za3"] {
+        let mut game = near_zombie();
+        let mut table = Table::new(&game);
+        table.type_keys(keys, &mut game);
+        assert_eq!(game.panel().unwrap().id, "interrupted");
+        assert_eq!(game.commands(), keys);
+        table.press(Input::Char('Y'), &mut game);
+        let mut replay = near_zombie();
+        replay.replay(game.commands()).unwrap();
+        crate::client::tests::assert_same(&replay, &game, keys);
+        let mut old = near_zombie();
+        old.replay(keys).unwrap();
+        assert_eq!(
+            old.mission.world.elapsed_moves(),
+            game.mission.world.elapsed_moves()
+        );
+        assert_eq!(
+            old.mission.world.sleep_report(),
+            game.mission.world.sleep_report()
+        );
+        assert!(!old.mission.world.sleep_question());
+    }
+}
+
+/// Prior histories have no answer after the bedtime choice. Play one and
+/// check that it still reports the original stop on the same turn.
+#[test]
+fn sleep_danger_keeps_old_recordings_stopped() {
+    let mut game = near_zombie();
+    game.replay("{sleep:1:.}").unwrap();
+    assert_eq!(game.commands(), "{sleep:1:.}");
+    assert_eq!(
+        game.mission.world.elapsed_moves(),
+        u64::from(crt_core::MOVES_PER_TURN)
+    );
+    assert_eq!(
+        game.mission.world.sleep_report().unwrap().ended,
+        Some(crt_core::Wake::Danger)
+    );
+    assert!(game.scenario_controls.interrupted.is_none());
+    assert!(!game.mission.world.sleep_question());
+    assert_eq!(
+        game.visible_messages()
+            .next()
+            .unwrap()
+            .1
+            .message
+            .text(Language::En),
+        "You sense danger and stop trying to sleep."
+    );
+    game.replay(".").unwrap();
+    assert!(!game.mission.world.sleep_danger());
 }
 
 /// Enter and a typed period must submit the highlighted answer. Resume the

@@ -501,6 +501,10 @@ impl World<'_> {
     /// Sleep for up to the supplied world moves. A hit, full rest or a
     /// life-threatening need wakes the survivor before the requested time.
     pub fn sleep(&mut self, moves: u32) -> Result<()> {
+        self.sleep_with(moves, super::sleep::Nearby::Stop)
+    }
+
+    pub(super) fn sleep_with(&mut self, moves: u32, nearby: super::sleep::Nearby) -> Result<()> {
         ensure!(
             moves > 0 && self.hp > 0 && self.needs.is_some() && !self.is_riding(),
             "cannot sleep"
@@ -508,7 +512,7 @@ impl World<'_> {
         self.running = false;
         self.reset_aim();
         if self.sleep_rules() {
-            return self.try_sleep(moves);
+            return self.try_sleep(moves, nearby);
         }
         let needs = self.needs.as_mut().expect("needs enabled");
         needs.sleeping = true;

@@ -4,6 +4,7 @@ use anyhow::{bail, ensure, Result};
 use crt_core::{Action, BodyNews, Drowse, Wake, MOVES_PER_TURN};
 
 use super::{
+    interrupt::{Distraction, Interruption, Task},
     panels::{After, Deed, PanelDef, PanelMenu, Step},
     Mode, Session,
 };
@@ -26,7 +27,11 @@ pub(crate) const PANEL: PanelDef = PanelDef {
     id: ID,
     key: None,
     label: ("잠 청하기", "Trying to sleep"),
-    available: |game| game.mission.world.sleep_question() && !game.mission.phase.finished(),
+    available: |game| {
+        game.mission.world.sleep_question()
+            && !game.mission.world.sleep_danger()
+            && !game.mission.phase.finished()
+    },
     open: |_| Step::Free,
     content: |_, _, language| list(language),
     choose,
@@ -210,7 +215,7 @@ fn go_to_bed(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     };
     // BN tries to sleep until one turn past the alarm.
     let past = if hours == 24 { 0 } else { MOVES_PER_TURN };
-    game.mission.apply(Action::Sleep(hours * HOUR + past));
+    game.start_sleep(hours * HOUR + past);
     Ok(Step::Then(After::Map))
 }
 
@@ -321,6 +326,21 @@ fn line(news: &BodyNews) -> Option<Message> {
 }
 
 impl Session<'_> {
+    /// A scenario's bedtime list and numbered sleep menu start the same
+    /// activity. Older maps have no distractions manager.
+    pub(super) fn start_sleep(&mut self, moves: u32) {
+        let action = if self.mission.scenario_world() {
+            let ignore_near = self
+                .scenario_controls
+                .ignored_distractions
+                .contains(&Distraction::HostileNear);
+            Action::TrySleep { moves, ignore_near }
+        } else {
+            Action::Sleep(moves)
+        };
+        self.mission.apply(action);
+    }
+
     /// The retry letters name rows regardless of the selection. As with
     /// a tap, pick checks whether the filter still shows the named row.
     pub(crate) fn sleep_shortcut(&self, key: char) -> Option<u64> {
@@ -334,7 +354,20 @@ impl Session<'_> {
     }
 
     pub(super) fn body_news(&mut self) -> Result<()> {
-        let news = self.mission.world.take_body_news();
+        let world = &mut self.mission.world;
+        if self.replay_stops_sleep && world.sleep_danger() {
+            world.stop_trying()?;
+        }
+        if world.sleep_danger() && !self.mission.phase.finished() {
+            self.scenario_controls.interrupted = Some(Interruption {
+                at: world.elapsed_moves(),
+                task: Task::Sleep,
+                kind: Distraction::HostileNear,
+                ignored: Default::default(),
+                reason: super::rest::close_enemy(world),
+            });
+        }
+        let news = world.take_body_news();
         if self.mission.phase.finished() {
             return Ok(());
         }
