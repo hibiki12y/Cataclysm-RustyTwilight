@@ -302,6 +302,14 @@ impl Language {
                 lines.push(pair(tr("필요:", "Requires:"), name, fg));
             }
         }
+        if let BuildRow::Build(plan) = stage {
+            if let Some(note) = &plan.rules.note {
+                let note = self
+                    .lookup_inline(note, None, None)
+                    .unwrap_or_else(|| self.creation_fallback("construction_note", note, false));
+                lines.push(pair(tr("주석:", "Annotation:"), note, CYAN));
+            }
+        }
         let moves = world.construction_time(stage.moves());
         lines.push(pair(
             tr("제작 요구 시간:", "Time to complete:"),
