@@ -235,6 +235,18 @@
 }
 .cg .cg-primary:hover:not(:disabled) { background: #ffe2a3; }
 .cg .cg-prev { padding: 9px 16px; }
+.cg-discard {
+  width: min(440px, 92vw);
+  margin: auto;
+  padding: 0;
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid #57707f;
+}
+.cg-discard::backdrop { background: #01050ab3; }
+.cg-discard h2 { padding: 18px var(--space); }
+.cg-discard .cg-bottom { justify-content: flex-end; }
+.cg-discard .cg-prev:focus { background: var(--gold); color: var(--bg); }
 body:has(.cg[open]) { overflow: hidden; }
 
 @media (max-width: 940px), (max-height: 705px) {
