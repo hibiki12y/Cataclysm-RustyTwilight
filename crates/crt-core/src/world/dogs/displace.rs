@@ -143,6 +143,18 @@ impl<'a> World<'a> {
         (cost > 0).then_some((index, cost))
     }
 
+    /// The friend that stands on the landing square of this step over a border
+    /// and does not make room, and whether it is one that never could.
+    pub fn edge_friend_in_the_way(&self, dir: Direction) -> Option<(&Monster<'a>, bool)> {
+        let (id, at) = self
+            .scenario_neighbor(dir)
+            .or_else(|| self.native_neighbor(dir))?;
+        let area = self.zones.parked.get(&id)?;
+        let m = area.monsters.iter().find(|m| m.position == at)?;
+        (self.befriended(m) && !self.edge_friend_yields(&id, at))
+            .then(|| (m, self.gait_flag(m, "IMMOBILE")))
+    }
+
     pub(in crate::world) fn edge_friend_yields(&self, id: &str, at: Point) -> bool {
         self.edge_friend(id, at).is_some()
     }
