@@ -1,7 +1,7 @@
 //! BN keeps these input modes with the survivor. Record the chosen action,
 //! not the search or the local travel heuristic, in the command history.
 use anyhow::{ensure, Context, Result};
-use crt_core::Direction;
+use crt_core::{Direction, StepWarning};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -209,6 +209,30 @@ impl Session<'_> {
             }
         }
         Ok(Some(key))
+    }
+
+    /// What BN asks before the step of this key. Safe mode stops the step
+    /// earlier, and prompts and menus use the same keys for other things.
+    pub(crate) fn step_warning(&self, key: char) -> Option<StepWarning<'_>> {
+        let world = &self.mission.world;
+        if self.mode != Mode::Move
+            || !self.mission.scenario_world()
+            || self.mission.phase.finished()
+            || self.start_menu_visible()
+            || self.autodriving().is_some()
+            || self.stair_push.is_some()
+            || self.theft.is_some()
+            || world.arrest_question().is_some()
+            || world.animal_work().is_some()
+            || world.pet_stash_activity().is_some()
+        {
+            return None;
+        }
+        let warning = world.step_warning(direction_for_key(key)?)?;
+        self.safe_mode
+            .threat(&self.mission)
+            .is_none()
+            .then_some(warning)
     }
 
     pub(super) fn recraft(&mut self) -> Result<()> {

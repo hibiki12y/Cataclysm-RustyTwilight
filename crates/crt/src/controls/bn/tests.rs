@@ -184,6 +184,99 @@ fn the_sidebar_counts_spent_moves_and_ages_the_messages() {
     }
 }
 
+/// BN asks before a step into a fire, onto a creature that ignores the
+/// survivor, and not again inside the same kind of field. Put each beside a
+/// new survivor, press the direction and answer. A No must change nothing.
+#[test]
+fn a_dangerous_step_waits_for_an_answer() {
+    use crate::{
+        client::{status::Status, Question},
+        view::snapshot::Snapshot,
+    };
+    use crt_core::FieldKind;
+    let title = |game: &Session| {
+        Snapshot::new(game, Status::default(), Language::En)
+            .question
+            .map(|prompt| prompt.title)
+    };
+    let yes = |yes| Command::Answer { yes };
+    let mut game = shelter();
+    let mut table = Table::new(&game);
+    table.done(action("safemode"), &mut game);
+    let start = game.mission.world.player();
+    let (key, to) = "4682"
+        .chars()
+        .filter_map(|key| {
+            Some((
+                key,
+                start.neighbor(crate::controls::direction_for_key(key)?)?,
+            ))
+        })
+        .find(|&(_, to)| game.mission.world.walk_cost(start, to).is_some())
+        .expect("a free square");
+    let arrow = match key {
+        '4' => Input::Left,
+        '6' => Input::Right,
+        '8' => Input::Up,
+        _ => Input::Down,
+    };
+    let world = &mut game.mission.world;
+    world.add_field(to, FieldKind::Fire, 1).unwrap();
+    let before = (
+        game.commands().to_owned(),
+        game.mission.world.elapsed_moves(),
+    );
+    for refusal in [Input::Char('n'), Input::Esc, arrow] {
+        table.press(arrow, &mut game);
+        assert!(matches!(game.question, Some(Question::Step(_))));
+        assert_eq!(title(&game).unwrap(), "Really step into fire?");
+        table.press(refusal, &mut game);
+        assert_eq!(title(&game), None);
+        let after = (
+            game.commands().to_owned(),
+            game.mission.world.elapsed_moves(),
+        );
+        assert_eq!(before, after, "{refusal:?}");
+    }
+    table.press(arrow, &mut game);
+    table.done(yes(true), &mut game);
+    assert_eq!(game.mission.world.player(), to);
+
+    // The way back burns too, but the survivor already stands in a fire.
+    let world = &mut game.mission.world;
+    world.add_field(start, FieldKind::Fire, 1).unwrap();
+    let back = match arrow {
+        Input::Left => Input::Right,
+        Input::Right => Input::Left,
+        Input::Up => Input::Down,
+        _ => Input::Up,
+    };
+    table.press(back, &mut game);
+    assert_eq!(game.question, None);
+    assert_eq!(game.mission.world.player(), start);
+
+    let mut game = shelter();
+    table.done(action("safemode"), &mut game);
+    let world = &mut game.mission.world;
+    world.spawn_monster(to, "mon_deer").unwrap();
+    table.press(arrow, &mut game);
+    assert_eq!(title(&game).unwrap(), "You may be attacked!  Proceed?");
+    let hp = |game: &Session| {
+        game.mission
+            .world
+            .monsters()
+            .iter()
+            .map(|m| m.hp)
+            .sum::<u16>()
+    };
+    let unhurt = (hp(&game), game.mission.world.elapsed_moves());
+    table.done(yes(false), &mut game);
+    assert_eq!((hp(&game), game.mission.world.elapsed_moves()), unhurt);
+    table.press(arrow, &mut game);
+    table.done(yes(true), &mut game);
+    assert!(game.mission.world.elapsed_moves() > unhurt.1);
+}
+
 /// Two separate visible zombies must stop repeated attempts until one
 /// acknowledgement. A whitelist belongs to the species, an ignore to the
 /// individual spawn. The test inserts actors only into this live encounter.

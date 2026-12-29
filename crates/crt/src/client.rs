@@ -212,6 +212,8 @@ pub(crate) enum Button {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Question {
     Restart,
+    /// BN asks before a step into danger. The key takes the step.
+    Step(#[serde(skip)] char),
 }
 
 #[must_use]
@@ -765,7 +767,11 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
         }
         Command::Key { key } => {
             if let Some(key) = game.scenario_step(key).map_err(Refused::session)? {
-                saved = press_key(key, game, storage)?;
+                if game.step_warning(key).is_some() {
+                    game.question = Some(Question::Step(key));
+                } else {
+                    saved = press_key(key, game, storage)?;
+                }
             }
         }
         Command::Open { key } => {
@@ -848,7 +854,8 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
         }
         Command::Answer { yes } => match question {
             Some(Question::Restart) if yes => saved = press_key('r', game, storage)?,
-            Some(Question::Restart) => {}
+            Some(Question::Step(key)) if yes => saved = press_key(key, game, storage)?,
+            Some(Question::Restart | Question::Step(_)) => {}
             None => return Err(Refused::NotNow.because("no question is open")),
         },
         Command::Slot { index } => {
