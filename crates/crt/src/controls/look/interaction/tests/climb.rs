@@ -270,7 +270,7 @@ fn examine_climb_restores_the_flipped_table_question() {
     assert!(game.restore_panel(invalid).is_err());
     assert_eq!(game.mission.world.elapsed_moves(), before);
     assert_eq!(game.commands(), history);
-    Table::new(&loaded).press(Input::Enter, &mut loaded);
+    Table::new(&loaded).press(Input::Char('y'), &mut loaded);
     let world = &loaded.mission.world;
     assert_eq!(world.player(), landing);
     assert_eq!(world.elapsed_moves() - before, cost);

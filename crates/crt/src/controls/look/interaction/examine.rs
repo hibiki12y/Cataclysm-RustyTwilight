@@ -278,8 +278,7 @@ fn safe_menu(game: &Session, at: Point, jobs: &[Offer], language: Language) -> O
                     .into(),
             );
         }
-        option(&mut list, CONFIRM_SAFE, 'y', language.text("예", "Yes"));
-        option(&mut list, LEAVE, 'n', language.text("아니요", "No"));
+        query_yn(&mut list, CONFIRM_SAFE, LEAVE, language);
     }
     list.action('.', language.text("선택", "Select"));
     Some(list)
@@ -341,6 +340,13 @@ pub(super) fn option(list: &mut ListPanel, row: u64, key: char, label: &str) {
     list.whole_action(key, label);
 }
 
+/// The two answers of a BN `query_yn`.
+pub(super) fn query_yn(list: &mut ListPanel, yes: u64, no: u64, language: Language) {
+    option(list, yes, 'y', language.text("예", "Yes"));
+    option(list, no, 'n', language.text("아니오", "No"));
+    list.query_yn(no, language);
+}
+
 /// Buttons with a letter have the same effect as choosing their row with Enter.
 fn shortcut(job: &str, surface: Option<&str>) -> Option<char> {
     match job {
@@ -391,8 +397,7 @@ pub(super) fn list(game: &Session, at: Point, language: Language) -> ListPanel {
     let near = at != world.player() && ready_for_site(game);
     if climb_question(game, at) {
         list.title = tr("장애물을 넘으시겠습니까?", "Climb obstacle?").into();
-        option(&mut list, CONFIRM_CLIMB, 'y', tr("예", "Yes"));
-        option(&mut list, LEAVE, 'n', tr("아니요", "No"));
+        query_yn(&mut list, CONFIRM_CLIMB, LEAVE, language);
         list.action('.', tr("선택", "Select"));
         return list;
     }
@@ -439,8 +444,7 @@ pub(super) fn list(game: &Session, at: Point, language: Language) -> ListPanel {
                 )
                 .to_owned()
         };
-        option(&mut list, offer.row(), 'y', tr("예", "Yes"));
-        option(&mut list, LEAVE, 'n', tr("아니요", "No"));
+        query_yn(&mut list, offer.row(), LEAVE, language);
         if can_take {
             option(&mut list, TAKE, 'g', tr("물품 줍기", "Get items"));
         }
@@ -487,8 +491,7 @@ pub(super) fn list(game: &Session, at: Point, language: Language) -> ListPanel {
                         &format!("Really take down the {en} while it's on fire?"),
                     )
                     .to_owned();
-                option(&mut list, CONFIRM_FIRE_FOLD, 'y', tr("예", "Yes"));
-                option(&mut list, LEAVE, 'n', tr("아니요", "No"));
+                query_yn(&mut list, CONFIRM_FIRE_FOLD, LEAVE, language);
                 list.action('.', tr("선택", "Select"));
                 return list;
             }
@@ -594,8 +597,7 @@ pub(super) fn list(game: &Session, at: Point, language: Language) -> ListPanel {
         .filter(|t| t.difficulty < 99 && world.can_disarm_trap(at) && ready_for_site(game))
     {
         list.title = super::trap::question(trap, language);
-        option(&mut list, DISARM, 'y', tr("예", "Yes"));
-        option(&mut list, LEAVE, 'n', tr("아니요", "No"));
+        query_yn(&mut list, DISARM, LEAVE, language);
     }
     if !take_first && can_take && !list.rows.is_empty() && action != "curtains" {
         option(&mut list, TAKE, 'g', tr("물품 줍기", "Get items"));
@@ -996,7 +998,8 @@ impl Session<'_> {
                 key: Key::Square(at).id(),
                 row: 0,
             });
-            self.panel.row = menu.rows.iter().find(|r| r.enabled).map(|r| r.id);
+            let usable = menu.rows.iter().find(|r| r.enabled).map(|r| r.id);
+            self.panel.row = usable.filter(|_| menu.escape.is_none());
             return Ok(());
         }
         self.examine_feedback(at)?;
@@ -1303,7 +1306,7 @@ impl Session<'_> {
                     key: CONFIRM_FIRE_FOLD,
                     row,
                 });
-                self.panel.row = Some(LEAVE);
+                self.panel.row = None;
                 self.panel.read = 0;
                 self.panel.filter.clear();
                 return Ok(());
@@ -1359,7 +1362,7 @@ impl Session<'_> {
                 self.panel.pages.push(Page { key: row, row });
                 self.panel.read = 0;
                 self.panel.filter.clear();
-                self.panel.row = Some(CONFIRM_CLIMB);
+                self.panel.row = None;
                 Ok(())
             }
             CONFIRM_CLIMB => self.examine_climb(at),

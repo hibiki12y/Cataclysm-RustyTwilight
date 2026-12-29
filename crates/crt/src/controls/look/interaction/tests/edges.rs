@@ -473,10 +473,10 @@ fn edge_examine_reports_a_known_trap_before_the_item() {
         assert_eq!(list.rows.len(), 2);
         assert_eq!(list.rows[0].shortcut, Some('y'));
         assert_eq!(list.rows[1].shortcut, Some('n'));
-        assert!(list.rows[0].selected);
+        assert!(list.rows[1].selected);
     }
     let mut table = Table::new(&game);
-    table.press(Input::Char('N'), &mut game);
+    table.press(Input::Enter, &mut game);
     table.press(Input::Esc, &mut copy);
     for state in [&game, &copy] {
         assert_eq!(state.mode, Mode::Move);
@@ -495,7 +495,7 @@ fn edge_examine_reports_a_known_trap_before_the_item() {
     );
 }
 
-/// A web click, Enter, Y and replay all take down the same board once.
+/// A web click, Up with Enter, Y and replay all take down the same board once.
 /// The component stays beside the rag on the original map, including on load.
 #[test]
 fn edge_examine_disarm_restores_the_actual_trap_and_rejects_duplicate_clicks() {
@@ -522,6 +522,7 @@ fn edge_examine_disarm_restores_the_actual_trap_and_rejects_duplicate_clicks() {
     let mut enter = reload(&game);
     let mut key = reload(&game);
     table.done(click.clone(), &mut game);
+    table.press(Input::Up, &mut enter);
     table.press(Input::Enter, &mut enter);
     table.press(Input::Char('Y'), &mut key);
     replay.replay(&game.commands()[offset..]).unwrap();

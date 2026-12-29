@@ -618,6 +618,9 @@ fn a_voltmeter_connects_and_disconnects_the_grid() {
     kit(&mut game);
     choose_rows(&mut game, meter, "VOLTMETER", &[1, 11]);
     assert_eq!(title(&game), "Are you sure?");
+    // BN's Lua script asks this one, so it starts on Yes.
+    let list = current(&game, Language::En).unwrap();
+    assert!(list.rows[0].selected && list.escape.is_none());
     choose_rows(&mut game, meter, "VOLTMETER", &[1, 11, 41]);
     assert_eq!(told(&game, Language::En)[0], "Grid connection established.");
     apply(&mut game, meter, "VOLTMETER");
@@ -711,6 +714,27 @@ fn a_portable_cooker_cooks_from_its_menus() {
     shows(&game, "cooked meat: 15 min left");
     choose(&mut game, "Stop crafting");
     assert_eq!(title(&game), "Really stop?");
+    // Like every `query_yn` it starts on No, and Y or a click answers at once.
+    let list = current(&game, Language::En).unwrap();
+    assert!(list.rows[1].selected);
+    assert_eq!(list.escape, Some("No"));
+    for no in [Input::Enter, Input::Esc, Input::Char('n')] {
+        let mut copy = reload(&game);
+        Table::new(&copy).press(no, &mut copy);
+        assert!(copy.panel().is_none(), "{no:?}");
+        apply(&mut copy, cooker, "multicooker");
+        shows(&copy, "cooked meat: 15 min left");
+    }
+    let mut key = reload(&game);
+    Table::new(&key).press(Input::Char('y'), &mut key);
+    let mut click = reload(&game);
+    let yes = list.rows[0].command.clone();
+    Table::new(&click).done(yes, &mut click);
+    assert_same(&key, &click, "stopped by a key and by a click");
+    apply(&mut key, cooker, "multicooker");
+    let list = current(&key, Language::En).unwrap();
+    let left = |row: &crate::view::panels::PanelRow| row.cells[0].contains("Stop crafting");
+    assert!(!list.rows.iter().any(left));
     game.open_panel("wait").unwrap();
     if current(&game, Language::En).unwrap().rows.len() == 2 {
         choose_in(&mut game, "wait", "w");

@@ -96,11 +96,15 @@ fn scenario_armor_layers_remove_confirm_and_equip_here() {
     );
     assert!(run.pick(ID, id, '.').is_err());
     assert!(run.pick(ID, id, 'u').is_err());
-    desk.press(Input::Esc, &mut run);
-    assert_eq!(selected(&run), id);
-    assert_eq!(run.mission.world.armor_order(), before);
-    assert!(run.commands().is_empty());
-    pick(&mut desk, &mut run, 'u');
+    // BN's `query_yn` starts on No, so Enter keeps the garment like Esc.
+    assert_eq!(current(&run, Language::En).unwrap().escape, Some("No"));
+    for no in [Input::Esc, Input::Enter] {
+        desk.press(no, &mut run);
+        assert_eq!(selected(&run), id);
+        assert_eq!(run.mission.world.armor_order(), before);
+        assert!(run.commands().is_empty());
+        pick(&mut desk, &mut run, 'u');
+    }
     let mut copy = reload(&run);
     assert_same(&run, &copy, "remove question");
     pick(&mut desk, &mut copy, 'y');

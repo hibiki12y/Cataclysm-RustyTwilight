@@ -1089,7 +1089,8 @@ function armorKey(key, event, list) {
   const action = actions.find(item => {
     if (!Object.hasOwn(ARMOR_KEYS, item.key)) return false;
     if (step) return item.key === step;
-    if (key === 'Enter') return item.key === '.';
+    // A question has no row to confirm. BN's starts on No.
+    if (key === 'Enter') return item.key === (actions.some(a => a.key === 'y') ? 'n' : '.');
     if (item.key === 'y' || item.key === 'n') return key.toLowerCase() === item.key;
     return main && ARMOR_KEYS[item.key] === key;
   });
