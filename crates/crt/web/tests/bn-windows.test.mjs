@@ -1,0 +1,181 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { buildPauseMenuItems, messageAge, powerKey, renderListModal, renderScreenModal } from '../panels.js';
+import { noItemsToShow, translateDomKey } from '../protocol.js';
+
+const scenario = { map: false, overmap_mini: { kind: 'scenario' } };
+const press = (snapshot, key, extra = {}) => translateDomKey({ key, ...extra }, snapshot, { keymap: 'bn' });
+
+function withDocument(t) {
+  const node = () => ({
+    className: '', children: [], dataset: {}, attributes: {}, handlers: {}, content: '',
+    get textContent() { return this.content + this.children.map(child => child.textContent).join(''); },
+    set textContent(value) { this.children = []; this.content = value; },
+    get childElementCount() { return this.children.length; },
+    appendChild(child) { this.children.push(child); },
+    setAttribute(name, value) { this.attributes[name] = value; },
+    addEventListener(name, handler) { this.handlers[name] = handler; },
+    all(cls) {
+      return this.children.flatMap(child => [
+        ...(child.className.split(' ').includes(cls) ? [child] : []), ...child.all(cls),
+      ]);
+    },
+    querySelector() { return null; },
+  });
+  const previous = globalThis.document;
+  globalThis.document = { createElement: node, createDocumentFragment: node };
+  t.after(() => {
+    if (previous === undefined) delete globalThis.document;
+    else globalThis.document = previous;
+  });
+  return node;
+}
+
+const row = (at, name, active, page = 'b') => ({ page, at, name, active, fg: 9, notes: [] });
+const bionics = {
+  kind: 'bionics', page: 'b', at: 1, detail: 'Burns ethanol.', aiming: false,
+  power: ['500kJ', '500kJ'],
+  rows: [row(0, 'Zapper', false), row(1, 'Ethanol Burner', true), row(2, 'Alarm', true)],
+};
+
+// What: letters, arrows and Tab in the bionics window. Why: BN works an
+// implant by its letter, but the server only knows a cursor and `.`; a wrong
+// step would switch another implant. How: the commands for each key.
+test('a bionic letter selects its own row and only switches an active one', () => {
+  const root = {};
+  const use = { cmd: 'key', key: '.' };
+  assert.deepEqual(powerKey(root, bionics, 'b'), [use]);
+  assert.deepEqual(powerKey(root, bionics, 'c'), [{ cmd: 'scroll', rows: 1 }, use]);
+  assert.deepEqual(powerKey(root, bionics, 'a'), [{ cmd: 'scroll', rows: -1 }]);
+  assert.deepEqual(powerKey(root, bionics, 'z'), []);
+  assert.deepEqual(powerKey(root, bionics, 'tab'), [{ cmd: 'scroll', rows: -1 }]);
+  assert.deepEqual(powerKey(root, bionics, 'down'), [{ cmd: 'scroll', rows: 1 }]);
+  // Examining never switches anything.
+  assert.equal(powerKey(root, bionics, 'examine'), null);
+  assert.deepEqual(powerKey(root, bionics, 'c'), [{ cmd: 'scroll', rows: 1 }]);
+});
+
+// What: a usable trait is on another server page than the passive ones.
+// Why: the cursor starts at its first row there. How: from the passive page.
+test('a usable trait opens its own page before the cursor moves', () => {
+  const sheet = {
+    kind: 'mutations', page: 'v', at: 2, detail: '', aiming: false,
+    rows: [row(0, 'Far-Sighted', false, 'v'), row(0, 'Wings', true, 'a'), row(1, 'Glow', true, 'a')],
+  };
+  assert.deepEqual(powerKey({}, sheet, 'c'),
+    [{ cmd: 'key', key: 'a' }, { cmd: 'scroll', rows: 1 }, { cmd: 'key', key: '.' }]);
+});
+
+// What: the key map of the window. Why: CRT's other pages use letters that BN
+// gives to implants, and a module that aims needs its plain keys.
+test('power letters stay local and capitals open the other pages', () => {
+  const state = { ...scenario, mode: 'powers', powers: bionics };
+  assert.deepEqual(press(state, 'c'), { kind: 'local', action: 'power_c' });
+  assert.deepEqual(press(state, 'Tab'), { kind: 'local', action: 'power_tab' });
+  assert.deepEqual(press(state, 'V').command, { cmd: 'press', key: { char: 'v' } });
+  assert.equal(press(state, 'c', { repeat: true }), null);
+  const aiming = { ...state, powers: { ...bionics, aiming: true } };
+  assert.notEqual(press(aiming, 'c')?.kind, 'local');
+});
+
+// What: a watcher gets the bionics window without a control that works.
+test('a watcher cannot switch a bionic', t => {
+  const modal = withDocument(t)();
+  const sent = [];
+  const handlers = { keymap: 'bn', onCommand: command => sent.push(command), onBack() {} };
+  const state = { ...scenario, mode: 'powers', powers: bionics, actions: [] };
+  renderScreenModal(modal, state, 'player', 'en', handlers);
+  assert.equal(modal.dataset.frame, 'powers');
+  assert.match(modal.textContent, /BIONICS.*Bionic Power: 500kJ\/500kJ.*ACTIVE \(2\)PASSIVE \(1\)/);
+  assert(modal.all('power-row').every(button => !button.disabled));
+  renderScreenModal(modal, state, 'watch', 'en', handlers);
+  assert(modal.all('power-row').every(button => button.disabled));
+  assert.deepEqual(sent, []);
+});
+
+// What: an empty item list. Why: BN shows one sentence and closes on any key;
+// a search with no match must keep its window. How: both states and a key.
+test('an empty item list is a popup that any key closes', t => {
+  const inventory = { total: 0, filter: '', rows: [], title: 'Read', order: 'id' };
+  const state = { ...scenario, mode: 'carried', item_action: 'read', inventory };
+  assert(noItemsToShow(state));
+  assert.deepEqual(press(state, 'g').command, { cmd: 'press', key: 'esc' });
+  assert(!noItemsToShow({ ...state, inventory: { ...inventory, filter: 'x' } }));
+  assert(!noItemsToShow({ ...state, inventory: { ...inventory, total: 1 } }));
+  assert(!noItemsToShow({ ...state, editing: true }));
+  const modal = withDocument(t)();
+  renderScreenModal(modal, state, 'player', 'en', { keymap: 'bn', onCommand() {}, onBack() {} });
+  assert.equal(modal.textContent, 'You have nothing to read.');
+});
+
+// What: the missions window and the direction question. Why: both replaced a
+// full panel with BN's own shape. How: their text, on one screen each.
+test('missions and directions use the BN windows', t => {
+  const node = withDocument(t);
+  const modal = node();
+  const journal = {
+    tabs: ['ACTIVE MISSIONS', 'COMPLETED MISSIONS'], active: 0, names: [], selected: null, notes: [],
+    empty: 'You have no active missions!',
+  };
+  const handlers = { keymap: 'bn', onCommand() {}, onBack() {} };
+  renderScreenModal(modal, { ...scenario, mode: 'community', journal, actions: [] }, 'player', 'en', handlers);
+  assert.match(modal.textContent, /ACTIVE MISSIONS.*You have no active missions!/);
+  const banner = node();
+  const list = { id: 'examine', title: 'Examine where?', rows: [], actions: [] };
+  renderListModal(node(), banner, { ...scenario, map: true, mode: 'panel', list }, 'player', 'en', handlers);
+  assert.match(banner.textContent, /^Examine where\? \(Direction button\)/);
+});
+
+// What: the main menu. Why: `handle_main_menu` numbers its entries, and CRT
+// leaves out the managers it lacks. How: one key must never name two entries.
+test('the main menu keeps the BN keys without a clash', () => {
+  const snapshot = {
+    ...scenario, map: true, mode: 'move', hud: { finished: false },
+    actions: ['pickup-rules', 'safe_mode'].map(id => ({ pick: { cmd: 'panel', id } })),
+  };
+  const items = buildPauseMenuItems({ role: 'player', snapshot, prefs: { language: 'en', keymap: 'bn' } }, {});
+  const keys = items.map(item => item.key);
+  assert.equal(new Set(keys).size, keys.length);
+  const label = key => items.find(item => item.key === key)?.label;
+  assert.equal(label('5'), 'Safe Mode manager');
+  assert.equal(label('9'), 'Action Menu');
+  assert.match(label('a'), /^Quicksave/);
+});
+
+// What: ages in the message log. Why: BN clips an age to its largest unit and
+// lines the units up. How: one value on each side of a unit's limit.
+test('a message age keeps only its largest unit', () => {
+  assert.equal(messageAge(0, 'en'), '0 seconds');
+  assert.equal(messageAge(1, 'en'), '1  second');
+  assert.equal(messageAge(3599, 'en'), '59 minutes');
+  assert.equal(messageAge(3600, 'en'), '1    hour');
+  assert.equal(messageAge(14 * 86400, 'en'), '2   weeks');
+  assert.equal(messageAge(90, 'ko'), '1분');
+  assert.equal(messageAge(-5, 'ko'), '0초');
+});
+
+// What: the three columns of Sort Armor. Why: a companion's list and the
+// dialogs share its id but carry no columns, and must stay plain lists.
+// How: draw the same list with and without the columns.
+test('sort armor draws its columns only when the server sends them', t => {
+  const node = withDocument(t);
+  const line = (text, right) => ({ text, fg: 7, right: right && [right, 7] });
+  const list = {
+    id: 'armor-layers', title: 'Sort Armor', total: 1, selected: 0, filter: '', actions: [],
+    rows: [{ selected: true, id: 1, text: 'jeans', lines: [line('jeans', '0.50'), line('    Warmth:', '20')] }],
+  };
+  const draw = extra => {
+    const modal = node();
+    const snapshot = { ...scenario, mode: 'panel', list: { ...list, ...extra } };
+    renderListModal(modal, node(), snapshot, 'player', 'en', { keymap: 'bn', onCommand() {}, onBack() {} });
+    return modal;
+  };
+  const wide = draw({ side: [line('Legs:')], foot: [{ ...line('Legs', '( 20)'), mid: ['16', 11] }] });
+  assert.equal(wide.dataset.frame, 'armor');
+  assert.equal(wide.all('armor-parts').length, 1);
+  assert.match(wide.all('armor-about')[0].textContent, /Warmth:20/);
+  assert.equal(wide.all('frame-mid')[0].textContent, '16');
+  const plain = draw({});
+  assert.notEqual(plain.dataset.frame, 'armor');
+  assert.equal(plain.all('armor-parts').length, 0);
+});

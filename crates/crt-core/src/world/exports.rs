@@ -317,6 +317,7 @@ pub use super::survey::Pace;
 pub use super::survey::PeekBlock;
 pub use super::survey::Rank;
 pub use super::survey::Sighting;
+pub use super::survey::SquareTraits;
 pub use super::survey::Subject;
 pub use super::survey::VehicleLook;
 pub use super::survey::Verdict;

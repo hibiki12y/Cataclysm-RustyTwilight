@@ -2,6 +2,7 @@
 //! it. Which rows exist never depends on the language.
 mod edges;
 mod harvest;
+pub(crate) mod sheet;
 pub(crate) use edges::VisibleEdges;
 
 use std::collections::BTreeMap;

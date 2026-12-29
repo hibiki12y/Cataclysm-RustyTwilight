@@ -234,6 +234,20 @@ impl World<'_> {
         Some(batch.damage)
     }
 
+    /// BN `item::damage_level( 4 )` of anything that wears out, from an
+    /// intact 0 to 4. A stack that counts by charges has none.
+    pub fn wear_level(&self, id: u64) -> Option<u8> {
+        if let Some(weapon) = self.weapon_condition(id) {
+            return Some(crate::catalog::damage_level(
+                weapon.damage,
+                weapon.max_damage,
+            ));
+        }
+        let damage = self.armor_damage(id)?;
+        let profile = self.armor_profile(self.instance(id)?.kind)?;
+        Some(profile.damage_level(damage))
+    }
+
     pub(in crate::world) fn item_damage(&self, id: u64) -> u32 {
         self.items.batch(id).map_or(0, |(_, b)| b.damage)
     }

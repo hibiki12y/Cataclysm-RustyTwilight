@@ -57,7 +57,7 @@ impl PowersPage {
         }
         tabs
     }
-    fn key(self) -> char {
+    pub(crate) fn key(self) -> char {
         match self {
             Self::Mutations => 'v',
             Self::Abilities => 'a',

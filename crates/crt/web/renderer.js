@@ -11,8 +11,8 @@
  *   -> hover/focus reticle.
  */
 
-import { variant, vehicleRotation } from './atlas.js?v=cg7';
-import { BN_COLORS, packTileKey, xtermColor, zoomPixels, zoomScale } from './protocol.js?v=cg7';
+import { connection, variant, vehicleRotation } from './atlas.js?v=cg8';
+import { BN_COLORS, packTileKey, xtermColor, zoomPixels, zoomScale } from './protocol.js?v=cg8';
 
 export const MAX_VISIBLE_SPAN = 256;
 export const MAX_MEMORY_ZONES = 24;
@@ -870,6 +870,8 @@ export class MapRenderer {
     if (!scene || this.lastRememberedScene === scene) {
       return;
     }
+    // Several frames can arrive before the next drawing.
+    this.learnLooks(scene.looks);
     const previous = this.lastRememberedScene;
     this.lastRememberedScene = scene;
     if (typeof action === 'number') {
@@ -1484,8 +1486,33 @@ export class MapRenderer {
         tiles: Array.isArray(look.tiles) ? look.tiles.filter((name) => typeof name === 'string') : [],
         glyph: typeof look.glyph === 'string' ? look.glyph : '',
         color: look.color,
+        walk: look.walk === true,
       });
     }
+  }
+
+  /**
+   * Where these steps lead over open ground in plain sight. Stops before
+   * anything that could turn a step into something else.
+   * @param {any} scene
+   * @param {Array<[number, number]>} steps
+   * @returns {{ x: number, y: number }}
+   */
+  walkAhead(scene, steps) {
+    let { at } = scene.player;
+    if (!(scene.cellMap instanceof Map)) return at;
+    const open = (sprite) => this.looks.get(this.idName(scene, sprite.id))?.walk === true;
+    const others = [...(scene.monsters ?? []), ...(scene.npcs ?? [])];
+    if (scene.cellMap.get(packTileKey(at.x, at.y))?.contents?.vehicle) return at;
+    for (const [dx, dy] of steps) {
+      const next = { x: at.x + dx, y: at.y + dy };
+      const cell = scene.cellMap.get(packTileKey(next.x, next.y));
+      if (cell?.seen !== 'shown' || !open(cell.terrain) || (cell.furniture && !open(cell.furniture)) ||
+          cell.contents?.vehicle || cell.contents?.trap || cell.contents?.field ||
+          others.some((other) => other.at?.x === next.x && other.at?.y === next.y)) break;
+      at = next;
+    }
+    return at;
   }
 
   /** The letter of a tile that no tileset entry covers, in its BN color. */
@@ -1886,6 +1913,154 @@ export class MapRenderer {
     }
   }
 
+  /** Some tilesets have no overmap sprites. Their chart keeps its letters. */
+  get chartSprites() {
+    return Boolean(this.atlas?.has('unknown_terrain') && this.atlas.has('field') &&
+      this.atlas.projection !== 'isometric');
+  }
+
+  /**
+   * BN `cata_tiles::draw_om`. The canvas holds the whole chart, one square
+   * tile per cell. Only cells inside `clip` are painted.
+   * @param {HTMLCanvasElement} canvas
+   * @param {{ cell: number, dpr: number, clip: { x: number, y: number, w: number, h: number } }} view
+   * @param {any} chart snapshot.chart_tiles
+   * @param {any} snapshot
+   * @param {{ notes?: Array<any>, marked?: Array<number[]>, path?: Array<number[]> }} overlay
+   */
+  drawOvermap(canvas, { cell, dpr, clip }, chart, snapshot, overlay = {}) {
+    const ctx = canvas.getContext('2d', { alpha: false });
+    if (!ctx || !this.chartSprites) return false;
+    const [cols, rows] = chart.size;
+    const [cx, cy, z] = chart.center;
+    const [west, north] = [cx - (cols >> 1), cy - (rows >> 1)];
+    const floors = chart.floors.map(runs => {
+      const cells = new Uint32Array(cols * rows);
+      let at = 0;
+      for (let i = 0; i + 1 < runs.length; i += 2) {
+        cells.fill(runs[i], at, at + runs[i + 1]);
+        at += runs[i + 1];
+      }
+      return cells;
+    });
+    const names = chart.looks.map(look => look.looks.find(id => this.atlas.has(id)));
+    const explored = new Set((snapshot.map_notes?.explored ?? []).filter(at => at[2] === z)
+      .map(([x, y]) => `${x},${y}`));
+    const old = this.ctx;
+    this.ctx = ctx;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = '#000';
+    ctx.fillRect(clip.x, clip.y, clip.w, clip.h);
+    const square = (x, y) => ({ x: (x - west) * cell, y: (y - north) * cell, w: cell, h: cell });
+    const shown = ([x, y]) => x >= west && y >= north && x < west + cols && y < north + rows;
+    const sprite = (id, at) => this.atlas.draw(ctx, id, square(at[0], at[1]), 0, 0);
+    const air = value => value && chart.looks[Math.floor((value - 1) / 20)]?.looks[0] === 'open_air';
+    const terrain = (index, floor, dst, seed) => {
+      const value = floors[floor][index];
+      if (!value) return;
+      const look = Math.floor((value - 1) / 20);
+      const turn = (value - 1) % 20;
+      const id = names[look];
+      // The survivor may know a roof and not the floor under it.
+      if (floor + 1 < floors.length && id && this.atlas.seeThrough(id)) terrain(index, floor + 1, dst, seed);
+      const [part, rotation] = turn < 4 ? ['', turn] : connection(turn - 4);
+      if (id && this.atlas.drawOriented(ctx, id, dst, seed, part, rotation)) return;
+      const { glyph, fg } = chart.looks[look];
+      this.drawSymbol(glyph, dst, xtermColor(fg) ?? PALETTE.white, ASCII_COLORS[fg % 8], fg >= 8);
+    };
+    const first = (start, size) => Math.max(0, Math.floor(start / size));
+    const last = (end, size, limit) => Math.min(limit, Math.ceil(end / size));
+    for (let row = first(clip.y, cell); row < last(clip.y + clip.h, cell, rows); row += 1) {
+      for (let col = first(clip.x, cell); col < last(clip.x + clip.w, cell, cols); col += 1) {
+        const [x, y] = [west + col, north + row];
+        const dst = square(x, y);
+        const index = row * cols + col;
+        if (!floors[0][index]) {
+          this.atlas.draw(ctx, 'unknown_terrain', dst, 0, 0);
+          continue;
+        }
+        let floor = 0;
+        while (air(floors[floor][index]) && floors[floor + 1]?.[index]) floor += 1;
+        terrain(index, floor, dst, (x + y * 65536) >>> 0);
+        // BN draws explored squares with its gray filter.
+        if (explored.has(`${x},${y}`)) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'saturation';
+          ctx.fillStyle = '#808080';
+          ctx.fillRect(dst.x, dst.y, cell, cell);
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.fillStyle = 'rgb(0 0 0 / 35%)';
+          ctx.fillRect(dst.x, dst.y, cell, cell);
+          ctx.restore();
+        }
+      }
+    }
+    const here = snapshot.map_notes?.player;
+    for (const note of overlay.notes ?? []) {
+      if (note.at[2] !== z || !shown(note.at) || note.label) continue;
+      if (note.sprite && sprite(note.sprite, note.at)) continue;
+      if (sprite(`note_${note.symbol}_${note.color}`, note.at)) continue;
+      this.drawCenteredText(square(note.at[0], note.at[1]), note.symbol,
+        xtermColor(note.ink) ?? PALETTE.yellow, 0.75);
+    }
+    for (const at of overlay.marked ?? []) if (at[2] === z && shown(at)) sprite('overmap_path', at);
+    if (here?.[2] === z && shown(here) && snapshot.scene?.player) {
+      this.drawAvatar(snapshot.scene, snapshot.scene.player, square(here[0], here[1]));
+    }
+    if (!sprite('cursor', chart.center)) this.drawBrackets(square(cx, cy), PALETTE.white);
+    for (const at of overlay.path ?? []) {
+      if (!shown(at)) continue;
+      sprite(at[2] === z ? 'overmap_path' : at[2] > z ? 'overmap_path_above' : 'overmap_path_below', at);
+    }
+    const target = snapshot.map_notes?.waypoint ?? chart.mission;
+    if (target) this.drawMissionArrow(target, chart.center, square, {
+      left: west + Math.ceil(clip.x / cell), top: north + Math.ceil(clip.y / cell),
+      right: west + Math.floor((clip.x + clip.w) / cell) - 1,
+      bottom: north + Math.floor((clip.y + clip.h) / cell) - 1,
+    });
+    for (const note of overlay.notes ?? []) {
+      if (note.label && note.at[2] === z && shown(note.at)) this.drawChartLabel(square(note.at[0], note.at[1]), note.label);
+    }
+    this.ctx = old;
+    return true;
+  }
+
+  /** BN `get_mission_arrow`: on the target, or on the edge of the view towards it. */
+  drawMissionArrow([tx, ty, tz], [cx, cy, z], square, { left, top, right, bottom }) {
+    const inside = (x, y) => x >= left && x <= right && y >= top && y <= bottom;
+    let id = 'mission_cursor';
+    let [x, y] = [tx, ty];
+    if (inside(tx, ty)) {
+      if (tz !== z) id = tz > z ? 'mission_arrow_up' : 'mission_arrow_down';
+    } else {
+      const line = bresenhamLine({ x: cx, y: cy }, { x: tx, y: ty });
+      const edge = line.filter(p => inside(p.x, p.y)).at(-1);
+      if (!edge) return;
+      ({ x, y } = edge);
+      const turn = Math.round(Math.atan2(ty - cy, tx - cx) / (Math.PI / 4));
+      id = 'mission_arrow_' + ['e', 'se', 's', 'sw', 'w', 'nw', 'n', 'ne'][(turn + 8) % 8];
+    }
+    const dst = square(x, y);
+    if (!this.atlas.draw(this.ctx, id, dst, 0, 0)) this.drawCenteredText(dst, '*', PALETTE.red, 0.8);
+  }
+
+  /** BN writes a place label in yellow on a black box. */
+  drawChartLabel(dst, label) {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.font = `16px ${FONT_MONO}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const width = ctx.measureText(label).width;
+    const [x, y] = [dst.x + dst.w / 2, dst.y + dst.h / 2];
+    ctx.fillStyle = '#000';
+    ctx.fillRect(x - width / 2, y - 8, width, 16);
+    ctx.fillStyle = xtermColor(11);
+    ctx.fillText(label, x, y);
+    ctx.restore();
+  }
+
   /**
    * @param {Viewport} view
    * @param {Array<any>} marks
@@ -1923,8 +2098,9 @@ export class MapRenderer {
       } else if (shape === 'frame') {
         this.drawBrackets(r, color);
       } else if (shape === 'fill') {
-        this.fillGround(r, hexRgba(color, 0.27));
-        if (targeting && mark.tone === 'good') this.strokeOutline(r, color, r.w < 24 ? 1 : 2);
+        // BN's `highlight` tile: brackets around the squares that can be chosen.
+        if (targeting && mark.tone === 'good') this.drawBrackets(r, PALETTE.amber);
+        else this.fillGround(r, hexRgba(color, 0.27));
       }
       if (glyph) {
         this.drawCenteredText(r, glyph, color, 0.62);
@@ -2076,16 +2252,21 @@ export class MapRenderer {
     ctx.fillStyle = PALETTE.bg;
     ctx.fillRect(0, 0, this.logicalWidth, this.logicalHeight);
 
-    const scene = snapshot?.scene;
+    const received = snapshot?.scene;
     if (
-      !scene ||
-      !scene.player?.at ||
-      typeof scene.player.at.x !== 'number' ||
-      typeof scene.player.at.y !== 'number'
+      !received ||
+      !received.player?.at ||
+      typeof received.player.at.x !== 'number' ||
+      typeof received.player.at.y !== 'number'
     ) {
       this.viewport = null;
       return false;
     }
+    this.rememberShownCells(received, snapshot.action);
+    const ahead = opts.steps?.length ? this.walkAhead(received, opts.steps) : received.player.at;
+    const scene = ahead === received.player.at ? received : Object.create(received, {
+      player: { value: { ...received.player, at: ahead } },
+    });
 
     const projection = this.atlas?.projection ?? 'square';
     const zoom = zoomPixels(this.atlas, opts.zoomIndex, opts.zoomSteps);
@@ -2131,8 +2312,6 @@ export class MapRenderer {
       }
       cellMap = this.cellCache.map;
     }
-    this.learnLooks(scene.looks);
-    this.rememberShownCells(scene, snapshot.action);
     const zoneMem = this.zoneMemory(scene.zone ?? '', scene.floor ?? 0);
 
     let belowMap = null;
@@ -2171,7 +2350,7 @@ export class MapRenderer {
         if (!entry || !Number.isFinite(entry.dx) || !Number.isFinite(entry.dy)) {
           continue;
         }
-        const key = packTileKey(scene.player.at.x + Math.trunc(entry.dx), scene.player.at.y + Math.trunc(entry.dy));
+        const key = packTileKey(received.player.at.x + Math.trunc(entry.dx), received.player.at.y + Math.trunc(entry.dy));
         if (key !== null && !nearbyMap.has(key)) {
           nearbyMap.set(key, entry);
         }

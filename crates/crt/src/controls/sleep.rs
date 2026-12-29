@@ -1,10 +1,10 @@
 //! The question of an attempt to sleep, and what the body has to tell.
 
 use anyhow::{bail, ensure, Result};
-use crt_core::{BodyNews, Drowse, Wake};
+use crt_core::{Action, BodyNews, Drowse, Wake, MOVES_PER_TURN};
 
 use super::{
-    panels::{Deed, PanelDef, Step},
+    panels::{After, Deed, PanelDef, PanelMenu, Step},
     Mode, Session,
 };
 use crate::{
@@ -66,6 +66,113 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         _ => bail!("no such answer"),
     }
     Ok(Step::Changed)
+}
+
+/// BN `sleep()`: it asks before the attempt, and then for an alarm.
+pub(crate) const BEDTIME: PanelDef = PanelDef {
+    id: "sleep",
+    key: None,
+    label: ("잠자기", "Sleep"),
+    available: |game| {
+        let world = &game.mission.world;
+        game.mission.scenario_world() && !game.mission.phase.finished() && world.needs().is_some()
+    },
+    open: |_| Step::Free,
+    content: bedtime,
+    choose: go_to_bed,
+};
+
+const ALARM: u64 = 2;
+/// The rows of the alarm page are the hours, and this one declines it.
+const NO_ALARM: u64 = 1;
+const YES: u64 = 10;
+const NO: u64 = 11;
+const HOUR: u32 = 3_600 * MOVES_PER_TURN;
+
+/// What BN names before a sleep, because it burns fuel or wakes the sleeper.
+fn left_on(game: &Session, language: Language) -> Vec<String> {
+    let world = &game.mission.world;
+    let data = world.map().catalog();
+    let lamp = world
+        .light_on()
+        .then(|| language.text("켜 둔 등불", "your light").to_owned());
+    let bionics = world
+        .installed_bionics()
+        .filter(|(b, _)| {
+            b.upkeep_j > 0
+                && world.bionic_active(&b.id)
+                && !b.flags.contains("BIONIC_SLEEP_FRIENDLY")
+        })
+        .map(|(b, _)| language.bionic_name(data, &b.id).to_owned());
+    lamp.into_iter().chain(bionics).collect()
+}
+
+fn bedtime(game: &Session, menu: &PanelMenu, language: Language) -> ListPanel {
+    let tr = |ko, en| language.text(ko, en);
+    let row = |id, key: char, text: &str| PanelRow::new(id, [key.to_string(), text.to_owned()]);
+    let alarm = menu.pages.last().is_some_and(|page| page.key == ALARM);
+    let mut title = if alarm {
+        tr(
+            "알람 시계가 있습니다. 알람을 맞출까요?",
+            "You have an alarm clock.  Set an alarm?",
+        )
+    } else {
+        tr("정말 주무시겠습니까?", "Are you sure you want to sleep?")
+    }
+    .to_owned();
+    let on = left_on(game, language);
+    if !alarm && !on.is_empty() {
+        title.push_str(tr(
+            " 먼저 끄는 편이 좋습니다: ",
+            "  You may want to extinguish or turn off: ",
+        ));
+        title.push_str(&on.join(", "));
+    }
+    let mut list = ListPanel::new(BEDTIME.id, title);
+    if alarm {
+        list.rows.push(row(
+            NO_ALARM,
+            'n',
+            tr("아니요, 맞추지 않습니다.", "No, don't set an alarm."),
+        ));
+        for hours in super::alarm::hours(true) {
+            let text = if language.korean() {
+                format!("{hours}시간 뒤에 깨도록 맞춥니다.")
+            } else {
+                format!("Set alarm to wake up in {hours} hours.")
+            };
+            let key = char::from(b'0' + hours);
+            list.rows.push(row(u64::from(hours), key, &text));
+        }
+    } else {
+        list.rows.push(row(YES, 'y', tr("예.", "Yes.")));
+        list.rows.push(row(NO, 'n', tr("아니요.", "No.")));
+    }
+    list.action('.', tr("선택", "Select"));
+    list
+}
+
+fn go_to_bed(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
+    ensure!(*deed == Deed::Act('.'), "no such action");
+    let world = &mut game.mission.world;
+    let clock = super::alarm::offered(world);
+    let hours = match row {
+        NO => return Ok(Step::Close),
+        YES if clock => return Ok(Step::Page(ALARM)),
+        YES => 24,
+        NO_ALARM if clock => 24,
+        3..=9 if clock => {
+            let hours = u8::try_from(row)?;
+            ensure!(!world.is_riding(), "get off the mount first");
+            world.set_alarm(hours)?;
+            u32::from(hours)
+        }
+        _ => bail!("no such answer"),
+    };
+    // BN tries to sleep until one turn past the alarm.
+    let past = if hours == 24 { 0 } else { MOVES_PER_TURN };
+    game.mission.apply(Action::Sleep(hours * HOUR + past));
+    Ok(Step::Then(After::Map))
 }
 
 fn alarm_woke() -> Message {

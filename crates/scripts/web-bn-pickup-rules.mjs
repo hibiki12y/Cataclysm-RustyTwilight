@@ -38,7 +38,7 @@ export async function checkBnPickupRules(page, messages) {
   const open = async () => {
     await page.keyboard.press('Escape');
     await page.locator('#menu-modal').getByText('Autopickup manager', { exact: true }).waitFor();
-    await press('1');
+    await press('3');
     await modal.waitFor();
     assert(manager());
     assert.equal(list().title, 'Auto pickup OFF');

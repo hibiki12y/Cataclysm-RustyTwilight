@@ -2,7 +2,7 @@
 //! A scent needs a path and cannot pass a sealed diagonal corner.
 
 use super::{distance, index, points, square};
-use crate::{world::items::has_flag, Map, Point};
+use crate::{world::items::has_flag, Distance, Map, Point};
 
 #[derive(Clone, Copy)]
 pub(super) enum Signal {
@@ -234,7 +234,7 @@ pub(super) struct Light {
 /// Scan the map once when entering. Daylight pushes outward only from
 /// exposed transparent tiles (zero work underground). Fixed sources and
 /// sunlight both need line of sight.
-pub(super) fn lighting(map: &Map<'_>) -> (Vec<Light>, Vec<(Point, u16)>) {
+pub(super) fn lighting(map: &Map<'_>, shape: Distance) -> (Vec<Light>, Vec<(Point, u16)>) {
     let exposed: Vec<_> = points(map).map(|p| map.admits_daylight(p)).collect();
     let mut output = vec![Light::default(); exposed.len()];
     let mut emitters = Vec::new();
@@ -250,7 +250,7 @@ pub(super) fn lighting(map: &Map<'_>) -> (Vec<Light>, Vec<(Point, u16)>) {
                     if exposed[qi] {
                         continue;
                     }
-                    let value = 100 - distance(p, q) as u8 * 20;
+                    let value = daylight(shape.between(p, q));
                     if value > output[qi].sky && map.sees(p, q) {
                         output[qi].sky = value;
                     }
@@ -266,7 +266,7 @@ pub(super) fn lighting(map: &Map<'_>) -> (Vec<Light>, Vec<(Point, u16)>) {
         }
         emitters.push((p, power));
         for q in square(map, p, 16) {
-            let value = falloff(power, distance(p, q));
+            let value = fixed_light(power, shape.between(p, q));
             let tile = &mut output[index(map, q) as usize];
             if value > tile.emitted && map.sees(p, q) {
                 tile.emitted = value;
@@ -283,6 +283,7 @@ pub(super) fn update_door_lighting(
     emitters: &[(Point, u16)],
     map: &Map<'_>,
     door: Point,
+    shape: Distance,
 ) {
     let Some(cell) = map.at(door) else { return };
     lights[index(map, door) as usize].transparent = cell.transparent();
@@ -305,7 +306,7 @@ pub(super) fn update_door_lighting(
                     continue;
                 }
                 let qi = index(map, q) as usize;
-                let value = 100 - distance(p, q) as u8 * 20;
+                let value = daylight(shape.between(p, q));
                 if value > lights[qi].sky && map.sees(p, q) {
                     lights[qi].sky = value;
                 }
@@ -330,12 +331,26 @@ pub(super) fn update_door_lighting(
             if !in_em(q) {
                 continue;
             }
-            let value = falloff(power, distance(src, q));
+            let value = fixed_light(power, shape.between(src, q));
             let tile = &mut lights[index(map, q) as usize];
             if value > tile.emitted && map.sees(src, q) {
                 tile.emitted = value;
             }
         }
+    }
+}
+
+/// Percent of the daylight that is left this far from an opening.
+fn daylight(range: u16) -> u8 {
+    100u16.saturating_sub(range * 20) as u8
+}
+
+/// Terrain and furniture shine sixteen squares far, also toward the corners.
+fn fixed_light(power: u16, range: u16) -> u8 {
+    if range > 16 {
+        0
+    } else {
+        falloff(power, range)
     }
 }
 
@@ -396,7 +411,7 @@ mod tests {
         values
     }
 
-    fn naive_lighting(map: &Map<'_>) -> Vec<Light> {
+    fn naive_lighting(map: &Map<'_>, shape: Distance) -> Vec<Light> {
         let exposed: Vec<_> = points(map).map(|p| map.admits_daylight(p)).collect();
         let mut output = vec![Light::default(); exposed.len()];
         for p in points(map) {
@@ -407,7 +422,7 @@ mod tests {
                 output[i].sky = 100;
             } else {
                 for q in square(map, p, 4) {
-                    let value = 100 - distance(p, q) as u8 * 20;
+                    let value = daylight(shape.between(p, q));
                     if value > output[i].sky
                         && exposed[index(map, q) as usize]
                         && map.at(q).is_some_and(|c| c.transparent())
@@ -425,7 +440,7 @@ mod tests {
                 continue;
             }
             for q in square(map, p, 16) {
-                let value = falloff(power, distance(p, q));
+                let value = fixed_light(power, shape.between(p, q));
                 let tile = &mut output[index(map, q) as usize];
                 if value > tile.emitted && map.sees(p, q) {
                     tile.emitted = value;
@@ -460,7 +475,7 @@ mod tests {
             }
         }))
         .unwrap();
-        let mut map = spec.build(data()).unwrap();
+        let map = spec.build(data()).unwrap();
         let seeds = [
             (Point { x: 2, y: 3 }, 255u8),
             (Point { x: 10, y: 4 }, 180),
@@ -477,22 +492,25 @@ mod tests {
         let empty = Signal::Scent.spread(&map, []);
         assert_eq!(empty.get(&Point { x: 0, y: 0 }), None);
 
-        let (mut lights, emitters) = lighting(&map);
-        assert_eq!(lights, naive_lighting(&map));
         let door = Point { x: 6, y: 3 };
-        assert!(map.change_door(door, true));
-        update_door_lighting(&mut lights, &emitters, &map, door);
-        assert_eq!(lights, naive_lighting(&map));
-        assert!(map.change_door(door, false));
-        update_door_lighting(&mut lights, &emitters, &map, door);
-        assert_eq!(lights, naive_lighting(&map));
-
-        map.bury();
-        let (mut under, under_emitters) = lighting(&map);
-        assert_eq!(under, naive_lighting(&map));
-        assert!(map.change_door(door, true));
-        update_door_lighting(&mut under, &under_emitters, &map, door);
-        assert_eq!(under, naive_lighting(&map));
+        for (outdoors, shape) in [
+            (true, Distance::Square),
+            (true, Distance::Circular),
+            (false, Distance::Square),
+            (false, Distance::Circular),
+        ] {
+            let mut map = map.clone();
+            if !outdoors {
+                map.bury();
+            }
+            let (mut lights, emitters) = lighting(&map, shape);
+            assert_eq!(lights, naive_lighting(&map, shape));
+            for open in [true, false] {
+                assert!(map.change_door(door, open));
+                update_door_lighting(&mut lights, &emitters, &map, door, shape);
+                assert_eq!(lights, naive_lighting(&map, shape));
+            }
+        }
 
         // Also cover the >30x30 Signal::Scent path (`crt_kernel::spread_signal` with seal_diagonals=true).
         let mut grid: Vec<String> = vec![".".repeat(40); 40];

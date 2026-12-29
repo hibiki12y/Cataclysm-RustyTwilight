@@ -274,7 +274,10 @@ test('character tabs preserve the server cursor, training choice and explicit sk
   const render = (snapshot, role = 'player') => {
     modal.children = [];
     renderScreenModal(modal, snapshot, role, 'en', handlers);
-    return modal.children[0].children[1].children;
+    // The speed and the strip of notes cannot have the focus.
+    const order = ['stats', 'encumbrance', 'skills', 'traits', 'bionics', 'effects'];
+    const all = modal.children[0].children[1].children;
+    return order.map(name => all.find(box => box.attributes['data-box'] === name)).filter(Boolean);
   };
   const move = action => moveCharacterFocus(modal, 'sheet_' + action);
   const start = frame();
@@ -507,14 +510,14 @@ test('Esc exposes rule managers before saving and never runs game commands for a
   const handlers = { onPanel: id => chosen.push(id), onActions: () => chosen.push('actions') };
   const menu = role => buildPauseMenuItems({ role, snapshot }, handlers);
   const items = menu('player');
-  assert.deepEqual(items.slice(0, 8).map(row => row.key), ['0', '?', 'o', '1', '2', 'a', 's', 'S']);
-  for (const key of ['1', '2', 'a']) items.find(row => row.key === key).run();
+  assert.deepEqual(items.slice(0, 8).map(row => row.key), ['0', '1', '2', '3', '5', '9', 'a', 'S']);
+  for (const key of ['3', '5', '9']) items.find(row => row.key === key).run();
   assert.deepEqual(chosen, ['pickup-rules', 'safe_mode', 'actions']);
   const watch = menu('watch');
-  for (const key of ['1', '2', 'a', 's', 'S', 'F3', 'l', 'r', 'q']) {
+  for (const key of ['3', '5', '9', 'a', 'S', 'F3', 'l', 'r', 'q']) {
     assert(!watch.some(row => row.key === key && !row.disabled), key);
   }
-  assert(watch.some(row => row.key === 'o' && !row.disabled));
+  assert(watch.some(row => row.key === '2' && !row.disabled));
 });
 
 test('crafting separates selection from confirmation and locks stale picks in a filter or watch view', t => {

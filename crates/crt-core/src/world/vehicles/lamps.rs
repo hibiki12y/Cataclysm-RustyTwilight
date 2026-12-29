@@ -8,7 +8,7 @@ use super::{
     systems::{Case, System},
     BrokenPart, PartDefinition, Vehicle, VehicleCatalog, VehiclePart, World,
 };
-use crate::world::gates;
+use crate::{world::gates, Distance};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 
@@ -89,9 +89,9 @@ pub(super) struct Beam {
 impl Beam {
     /// Whether the square `[dx, dy]` from the lamp lies in the beam of a
     /// vehicle that heads `[hx, hy]`.
-    pub(super) fn covers(self, [dx, dy]: [i32; 2], [hx, hy]: [i32; 2]) -> bool {
+    pub(super) fn covers(self, [dx, dy]: [i32; 2], [hx, hy]: [i32; 2], shape: Distance) -> bool {
         let ahead = dx * hx + dy * hy;
-        dx.abs().max(dy.abs()) <= i32::from(self.reach)
+        shape.length(dx.unsigned_abs() as u16, dy.unsigned_abs() as u16) <= self.reach
             && match self.spread {
                 Spread::Circle => true,
                 Spread::Half => ahead >= 0,
@@ -257,7 +257,8 @@ mod tests {
     /// reach. Ask squares ahead, beside, behind and too far.
     #[test]
     fn each_spread_covers_its_side() {
-        let at = |spread, square| Beam { reach: 3, spread }.covers(square, [1, 0]);
+        let at =
+            |spread, square| Beam { reach: 3, spread }.covers(square, [1, 0], Distance::Square);
         for (square, quarter, half, circle) in [
             ([3, 0], true, true, true),
             ([2, 2], true, true, true),

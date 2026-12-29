@@ -328,7 +328,8 @@ impl<'w, 'a> Gaze<'w, 'a> {
         self.pass.player
     }
 
-    /// Maximum Chebyshev sight radius from [`Self::from`] when senses are on.
+    /// Maximum sight radius from [`Self::from`] when senses are on. A box of
+    /// this size holds the round view.
     pub fn max_sight_range(&self) -> u16 {
         self.pass.max_range()
     }
@@ -476,6 +477,38 @@ pub struct VehicleLook {
     pub state: Wreckage,
     /// Used and whole cargo space.
     pub cargo_ml: Option<(u64, u64)>,
+}
+
+/// `map_feature_description` in the order of its data file. All but the
+/// first two are flags.
+const FEATURES: [&str; 18] = [
+    "BASHABLE",
+    "DIGGABLE",
+    "PLOWABLE",
+    "ROUGH",
+    "UNSTABLE",
+    "SHARP",
+    "FLAT",
+    "ROOF",
+    "EASY_DECONSTRUCT",
+    "MOUNTABLE",
+    "SUPPORTS_ROOF",
+    "COLLAPSES",
+    "CLIMBABLE",
+    "SEALED",
+    "FIRE_CONTAINER",
+    "LIQUIDCONT",
+    "CAN_SIT",
+    "SHORT",
+];
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SquareTraits {
+    /// Percent.
+    pub concealment: u8,
+    /// Percent of stray shots that stop here.
+    pub cover: u8,
+    pub features: Vec<&'static str>,
 }
 
 /// Which items stand beside the carried ones in a comparison.
@@ -718,6 +751,49 @@ impl<'a> World<'a> {
             wheels: self.vehicle_speed_limit(id).map(|limit| limit != 0),
             state,
             cargo_ml: self.vehicle_storage(id).filter(|&(_, total)| total > 0),
+        })
+    }
+
+    /// What BN lists under the terrain of a looked at square: how well it
+    /// hides, how often it stops a stray shot, and `map::features`.
+    pub fn square_traits(&self, p: Point) -> Option<SquareTraits> {
+        let cell = self.map.at(p)?;
+        let concealment = match (cell.furniture, self.vehicle_at(p)) {
+            (Some(f), _) => f.coverage,
+            (None, Some(_)) if self.vehicle_obstacle(p) => 60,
+            (None, Some(v)) if !self.vehicle_aisle(v, p) && !self.mount_has(p, "PROTRUSION") => 45,
+            _ => cell.terrain.coverage,
+        };
+        // BN reads an unset `ranged` here. Leave that number out.
+        let cover = cell
+            .furniture
+            .unwrap_or(cell.terrain)
+            .site
+            .whole
+            .cover
+            .as_ref()
+            .map_or(0, |cover| cover.block_percent);
+        let has = |flag: &str| {
+            cell.terrain.flags.contains(flag)
+                || cell.furniture.is_some_and(|f| f.flags.contains(flag))
+        };
+        let smashable = [Some(cell.terrain), cell.furniture]
+            .into_iter()
+            .flatten()
+            .any(|tile| tile.site.whole.bash.is_some())
+            || self.vehicle_obstacle(p);
+        let features = FEATURES
+            .into_iter()
+            .filter(|&feature| match feature {
+                "BASHABLE" => smashable,
+                "DIGGABLE" => cell.terrain.diggable,
+                flag => has(flag),
+            })
+            .collect();
+        Some(SquareTraits {
+            concealment,
+            cover,
+            features,
         })
     }
 

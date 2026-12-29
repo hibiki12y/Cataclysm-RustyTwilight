@@ -61,7 +61,7 @@ test('category navigation stays out of prompts, item actions, old lists and the 
 
 function inventoryPanel(t) {
   const node = () => ({
-    className: '', children: [], attributes: {}, handlers: {}, content: '',
+    className: '', children: [], dataset: {}, attributes: {}, handlers: {}, content: '',
     get textContent() { return this.content + this.children.map(child => child.textContent).join(''); },
     set textContent(value) { this.children = []; this.content = value; },
     appendChild(child) { this.children.push(child); },
@@ -257,8 +257,8 @@ test('pickup renders multiple marks, quantities and the projected load in Korean
   assert.match(modal.all('inventory-source')[0].textContent, /짐칸.*의료품/);
   assert.equal(modal.all('pickup-quantity')[0].textContent, '입력 2_');
   const carry = modal.all('inventory-capacity')[0];
-  assert.equal(carry.textContent, '무게 3.5/30.0 kg부피 2.20/2.00 L');
-  assert.equal(carry.all('bn-fg-red')[0].textContent, '부피 2.20/2.00 L');
+  assert.equal(carry.textContent, '무게 (kg): 3.5/30.0부피 (L): 2.20/2.00');
+  assert.equal(carry.all('bn-fg-red')[0].textContent, '부피 (L): 2.20/2.00');
   assert.equal(modal.all('inventory-primary')[0].textContent, '[Enter]줍기 (3)');
   assert(!modal.textContent.includes(id));
   for (const row of rows) row.handlers.click();

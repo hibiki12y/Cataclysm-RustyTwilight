@@ -29,7 +29,6 @@ use crate::{
     view::{
         marks::Tone,
         panels::{ListPanel, PanelRow},
-        View,
     },
 };
 
@@ -107,6 +106,9 @@ impl Session<'_> {
             }
             "sleep" => {
                 ensure!(world.needs().is_some(), "sleep unavailable");
+                if self.mission.scenario_world() {
+                    return self.open_panel("sleep");
+                }
                 self.begin_rest();
                 self.rest_key('z')
             }
@@ -303,32 +305,6 @@ pub(super) const MORALE: PanelDef = PanelDef {
     label: ("사기", "Morale"),
     available: |game| game.mission.scenario_world() && game.mission.training().is_some(),
     open: |_| Step::Free,
-    content: |game, _, language| {
-        let points = game.mission.training().map_or(0, |t| t.effective_morale());
-        let mut list = ListPanel::new(
-            MORALE.id,
-            format!("{}  {points:+}", language.text("사기", "Morale")),
-        );
-        let view = View {
-            language,
-            color: false,
-        };
-        for (i, source) in game.mood_causes().iter().enumerate() {
-            let name = view.morale_name(&game.mission, source, 72);
-            list.rows.push(PanelRow::new(
-                i as u64 + 1,
-                [name, format!("{:+}", source.points)],
-            ));
-        }
-        list.empty = Some(
-            language
-                .text(
-                    "사기에 영향을 주는 요인이 없습니다.",
-                    "Nothing affects your morale.",
-                )
-                .into(),
-        );
-        list
-    },
+    content: |game, _, language| crate::view::morale::list(game, language, MORALE.id),
     choose: |_, _, _| bail!("morale is read-only"),
 };

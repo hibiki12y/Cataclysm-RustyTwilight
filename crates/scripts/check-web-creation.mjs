@@ -7,7 +7,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { SceneReconstructor } from '../crt/web/protocol.js';
+import { restoreRepeats, SceneReconstructor } from '../crt/web/protocol.js';
 import { waitFor, withBrowsers, withServer } from './web-browser.mjs';
 import { checkBnInput, checkBnTarget } from './web-bn-input.mjs';
 import { checkShelterExamine } from './web-bn-shelter.mjs';
@@ -30,7 +30,9 @@ async function visit(context, url) {
   page.on('websocket', socket => socket.on('framereceived', ({ payload }) => {
     if (typeof payload !== 'string') return;
     const message = JSON.parse(payload);
-    if (message.snapshot) messages.push(message);
+    if (!message.snapshot) return;
+    restoreRepeats(message.snapshot, messages.at(-1)?.snapshot);
+    messages.push(message);
   }));
   await page.goto(url, { waitUntil: 'domcontentloaded' });
   const ready = async (name, role = 'player') => {
@@ -638,11 +640,11 @@ async function checkShelterInteractions(page, messages) {
     await step(key, 'panel');
     assert.equal(current().list?.id, id);
     assert(current().map);
-    await page.locator('#cursor-banner').waitFor();
+    await page.locator(':is(#cursor-banner, #look-sheet):visible').first().waitFor();
   };
   const toggle = async enabled => {
     await page.keyboard.press('Escape');
-    await page.keyboard.press('o');
+    await page.keyboard.press('2');
     await page.locator('#menu-modal').getByRole('button', { name: 'Interface' }).click();
     const setting = page.locator('#menu-auto-select-target');
     assert.equal(await setting.getAttribute('aria-pressed'), String(!enabled));
@@ -1384,7 +1386,7 @@ async function crossMapBoundary(browser, dir) {
       // and tile information must refer to the same neighboring tile.
       const action = messages.at(-1).snapshot.action;
       await key(saved ? ';' : 'x');
-      await page.locator('#cursor-banner').waitFor();
+      await page.locator(':is(#cursor-banner, #look-sheet):visible').first().waitFor();
       if (saved) {
         // Deliver the hover inspection only once the tap has cleared
         // that preview. Its reply precedes the cursor snapshot on the same
@@ -1415,7 +1417,7 @@ async function crossMapBoundary(browser, dir) {
       assert.deepEqual(position(scene.focus), goal);
       assert(!route());
       const coords = scene.focus.x + ',' + scene.focus.y;
-      await page.locator('#inspect-coords').filter({ hasText: coords }).waitFor();
+      await page.locator('#inspect-coords').filter({ hasText: coords }).waitFor({ state: 'attached' });
       await key('.');
       await page.locator('#list-modal').waitFor();
       const detail = messages.at(-1).snapshot.list;

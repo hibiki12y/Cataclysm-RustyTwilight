@@ -67,6 +67,12 @@ pub(crate) struct ListPanel {
     /// them into pages.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub passage: Option<Passage>,
+    /// Figures under the rows, such as the total morale.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub foot: Vec<super::look::sheet::SheetLine>,
+    /// A column beside the rows that stays the same for every choice.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub side: Vec<super::look::sheet::SheetLine>,
     /// Actions that stand for the whole list, whatever row is chosen.
     #[serde(skip)]
     pub whole: Vec<char>,
@@ -120,6 +126,9 @@ pub(crate) struct PanelRow {
     /// in the survivor's preferences until its own editor is opened.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub priority: Option<Priority>,
+    /// Coloured text under the row, for a list that BN shows as one text.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<super::look::sheet::SheetLine>,
     /// Needs a second thought: Enter does not choose it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub danger: bool,
@@ -175,6 +184,8 @@ impl ListPanel {
             marks: Vec::new(),
             empty: None,
             passage: None,
+            foot: Vec::new(),
+            side: Vec::new(),
             whole: Vec::new(),
         }
     }
@@ -247,6 +258,7 @@ impl PanelRow {
             selected: false,
             tone: None,
             priority: None,
+            lines: Vec::new(),
             danger: false,
             command: Command::Stop {},
             terms: Vec::new(),
@@ -647,7 +659,7 @@ fn finalize_list(
         // touch must address the displayed row just like its accelerator.
         let confirm = list.transfer.is_none()
             && (row.selected
-                || id == "wait"
+                || matches!(id, "wait" | "sleep")
                 || matches!(id, "examine" | "chat" | "talk") && row.shortcut.is_some())
             && row.enabled
             && confirms

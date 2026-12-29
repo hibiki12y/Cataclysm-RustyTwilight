@@ -190,6 +190,25 @@ struct OvermapStyle {
     symbol: Option<char>,
     color: String,
     linear: bool,
+    no_rotate: bool,
+    looks_like: Vec<String>,
+}
+
+/// How BN picks the overmap sprite of one terrain type and direction.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OvermapSprite<'c> {
+    /// Tile ids in the order BN tries them. The type itself is the first.
+    pub looks: Vec<&'c str>,
+    pub turn: OvermapTurn,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OvermapTurn {
+    /// Counterclockwise quarter turns from the north.
+    Quarters(u8),
+    /// Roads, rivers and tunnels: neighbours to the north 1, east 2,
+    /// south 4 and west 8.
+    Links(u8),
 }
 
 fn symbol(value: &Value) -> Option<char> {
@@ -214,6 +233,29 @@ fn line_symbol(suffix: &str) -> Option<char> {
         "_nsw" => '┤',
         "_new" => '┴',
         "_isolated" | "_nesw" => '┼',
+        _ => return None,
+    })
+}
+
+/// BN `om_lines::all`. An end is named for the side where the line stops.
+fn line_links(suffix: &str) -> Option<u8> {
+    Some(match suffix {
+        "_isolated" => 0,
+        "_end_south" => 1,
+        "_end_west" => 2,
+        "_ne" => 3,
+        "_end_north" => 4,
+        "_ns" => 5,
+        "_es" => 6,
+        "_nes" => 7,
+        "_end_east" => 8,
+        "_wn" => 9,
+        "_ew" => 10,
+        "_new" => 11,
+        "_sw" => 12,
+        "_nsw" => 13,
+        "_esw" => 14,
+        "_nesw" => 15,
         _ => return None,
     })
 }
@@ -442,6 +484,24 @@ impl Descriptions {
             }
             if let Some(flags) = row["flags"].as_array() {
                 style.linear = flags.iter().any(|flag| flag == "LINEAR");
+                style.no_rotate = flags.iter().any(|flag| flag == "NO_ROTATE");
+            }
+            // BN `oter_type_t::load`: a child without its own list looks
+            // like its parent first, then like the parent's list.
+            match &row["looks_like"] {
+                Value::String(one) => style.looks_like = vec![one.clone()],
+                Value::Array(all) => {
+                    style.looks_like = all
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect();
+                }
+                _ => {
+                    if let Some(parent) = row["copy-from"].as_str() {
+                        style.looks_like.insert(0, parent.to_owned());
+                    }
+                }
             }
             Some((name, style))
         });
@@ -536,6 +596,45 @@ impl Descriptions {
             base = base.rsplit_once('_')?.0;
         }
     }
+
+    fn overmap_sprite(&self, id: &str) -> Option<OvermapSprite<'_>> {
+        let (key, ..) = self.overmap_display(id)?;
+        let style = &self.overmap[key];
+        let suffix = &id[key.len()..];
+        let turn = if style.linear {
+            OvermapTurn::Links(line_links(suffix).unwrap_or(5))
+        } else {
+            OvermapTurn::Quarters(match suffix {
+                _ if style.no_rotate => 0,
+                "_west" => 1,
+                "_south" => 2,
+                "_east" => 3,
+                _ => 0,
+            })
+        };
+        let mut looks = Vec::new();
+        self.overmap_looks(key, 10, &mut looks);
+        Some(OvermapSprite { looks, turn })
+    }
+
+    /// BN `cata_tiles::find_tile_looks_like` for overmap terrain. Every
+    /// jump and every alternative uses up the same limit.
+    fn overmap_looks<'c>(&'c self, id: &'c str, limit: usize, looks: &mut Vec<&'c str>) {
+        if limit == 0 {
+            return;
+        }
+        if !looks.contains(&id) {
+            looks.push(id);
+        }
+        let Some(style) = self.overmap.get(id) else {
+            return;
+        };
+        for (used, next) in style.looks_like.iter().enumerate().take(limit) {
+            if !looks.contains(&next.as_str()) {
+                self.overmap_looks(next, limit - used - 1, looks);
+            }
+        }
+    }
 }
 
 impl Catalog {
@@ -590,6 +689,11 @@ impl Catalog {
     pub fn overmap_display(&self, id: &str) -> Option<(&str, char, &str)> {
         self.descriptions().overmap_display(id)
     }
+
+    /// The tile ids and the direction BN draws on its overmap.
+    pub fn overmap_sprite(&self, id: &str) -> Option<OvermapSprite<'_>> {
+        self.descriptions().overmap_sprite(id)
+    }
 }
 
 #[cfg(test)]
@@ -611,6 +715,29 @@ mod tests {
         assert_eq!(sections["pad_se"].context.as_deref(), Some("place"));
         assert_eq!(sections["pad_nw"].text, "tower");
         assert!(!sections.contains_key("pad"));
+    }
+
+    /// The overmap sprite of a rotated building, a road and a child record.
+    /// BN turns buildings counterclockwise and names a road end for the
+    /// side where it stops, so check both against `om_lines::all`.
+    #[test]
+    fn overmap_sprites_turn_and_fall_back_as_in_bn() {
+        let all = Descriptions::read(&[
+            json!({"type":"overmap_terrain","id":"shop","name":"shop","sym":"S","color":"red"}),
+            json!({"type":"overmap_terrain","id":"shop_2","copy-from":"shop"}),
+            json!({"type":"overmap_terrain","id":"shop_3","copy-from":"shop_2","looks_like":["mall","shop"]}),
+            json!({"type":"overmap_terrain","id":"field","name":"field","sym":".","color":"brown","flags":["NO_ROTATE"]}),
+            json!({"type":"overmap_terrain","id":"road","name":"road","color":"dark_gray","flags":["LINEAR"]}),
+        ]);
+        let sprite = |id| all.overmap_sprite(id).unwrap();
+        assert_eq!(sprite("shop_2_east").looks, ["shop_2", "shop"]);
+        assert_eq!(sprite("shop_2_east").turn, OvermapTurn::Quarters(3));
+        assert_eq!(sprite("shop_west").turn, OvermapTurn::Quarters(1));
+        assert_eq!(sprite("shop_3_north").looks, ["shop_3", "mall", "shop"]);
+        assert_eq!(sprite("field").turn, OvermapTurn::Quarters(0));
+        assert_eq!(sprite("road_ew").turn, OvermapTurn::Links(10));
+        assert_eq!(sprite("road_end_north").turn, OvermapTurn::Links(4));
+        assert!(all.overmap_sprite("nowhere").is_none());
     }
 
     /// A tileset without a tile draws the one of `looks_like`. A record

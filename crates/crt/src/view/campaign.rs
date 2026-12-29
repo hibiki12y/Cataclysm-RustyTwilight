@@ -144,6 +144,11 @@ impl<'g, 'a> ScenarioAtlas<'g, 'a> {
         Some((id, objective))
     }
 
+    /// The full id of a square the survivor knows.
+    pub(super) fn known_id(&self, at: [i32; 3]) -> Option<&'g str> {
+        self.known_terrain(at, |_| true).map(|(id, _)| id)
+    }
+
     pub(super) fn tile_at(
         &self,
         lang: Language,

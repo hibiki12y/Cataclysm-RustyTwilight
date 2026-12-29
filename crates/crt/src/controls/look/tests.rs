@@ -89,6 +89,10 @@ fn directional_prompts_cancel_and_peek_once() {
         assert_eq!(game.mode, Mode::Move);
         assert_eq!(game.mission.world.elapsed_moves(), before);
     }
+    // Each "Never mind." went to the message log, and a replay does not know
+    // of keys that cost nothing. Compare the peek alone in a new game.
+    let mut game = shelter();
+    let mut desk = Table::new(&game);
     desk.done(action("peek"), &mut game);
     let mut clicked = reload(&game);
     desk.press(key, &mut game);

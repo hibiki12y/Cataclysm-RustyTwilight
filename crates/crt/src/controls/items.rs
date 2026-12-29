@@ -106,6 +106,17 @@ fn asks_before_eating(world: &World, id: u64) -> bool {
             .is_some_and(|meal| !meal.warnings.is_empty())
 }
 
+/// BN `Character::takeoff`: a worn item that does not fit in the bags can
+/// only go to the ground, and BN asks for that first.
+pub(crate) fn asks_before_undressing(world: &World, id: u64) -> bool {
+    world.instance(id).is_some_and(|it| {
+        it.equipped
+            && world.worn_armor_ids().any(|worn| worn == id)
+            && world.gear_change(id) == Outcome::NoStorage
+            && world.drop_cost(id, it.count).is_ok()
+    })
+}
+
 impl ItemMenu {
     pub(crate) fn editing_selector(&self) -> bool {
         (self.selector.is_some() || self.pickup.is_some()) && self.editing
@@ -216,7 +227,8 @@ impl ItemMenu {
         }
         if self.confirm_meal {
             return self.id.is_some_and(|id| {
-                self.index(&self.rows(world, mode)).is_some() && asks_before_eating(world, id)
+                self.index(&self.rows(world, mode)).is_some()
+                    && (asks_before_eating(world, id) || asks_before_undressing(world, id))
             });
         }
         if self.deploying {
@@ -369,9 +381,9 @@ impl ItemMenu {
             Sort::Volume => items.sort_by_key(|it| std::cmp::Reverse(world.dimensions(*it).1)),
         }
         if self.selector.is_some() {
-            // Each BN source column keeps its own order. Tab also groups
-            // the bag by category without changing the physical selection.
-            items.sort_by_cached_key(|it| selector::group(world, *it, self.by_category));
+            // Each BN source column keeps its own order, and the bag its
+            // categories. Tab only lets the cursor skip from one to the next.
+            items.sort_by_cached_key(|it| selector::group(world, *it));
         }
         items
     }
@@ -639,6 +651,19 @@ impl Session<'_> {
         if self.menu.confirm_meal {
             // Only Enter eats. A second `!` must not.
             if key == '.' {
+                let it = selected()?;
+                if asks_before_undressing(world, it.id) {
+                    let position = world.player();
+                    self.menu.confirm_meal = false;
+                    return self.request_item(
+                        key,
+                        Action::Drop {
+                            id: it.id,
+                            count: it.count,
+                            position,
+                        },
+                    );
+                }
                 self.act(key, Action::ConsumeAnyway(selected()?.id));
             } else {
                 self.menu.confirm_meal = false;
@@ -967,6 +992,12 @@ impl Session<'_> {
             ('e', None) if carried && self.mission.survival => {
                 let id = selected()?.id;
                 if self.tell_wear_denial(id) {
+                    return Ok(());
+                }
+                if self.menu.selector.is_some() && asks_before_undressing(&self.mission.world, id) {
+                    self.menu.id = Some(id);
+                    self.menu.typing_id = false;
+                    self.menu.confirm_meal = true;
                     return Ok(());
                 }
                 ensure!(

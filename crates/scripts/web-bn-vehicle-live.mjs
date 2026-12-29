@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { restoreRepeats } from '../crt/web/protocol.js';
 import { waitFor, withBrowsers, withServer } from './web-browser.mjs';
 
 /// Seed 42 parks the biker's motorcycle in an open field. Approach just the
@@ -17,7 +18,9 @@ async function inspect(context, origin) {
   page.on('websocket', socket => {
     socket.on('framereceived', ({ payload }) => {
       const frame = JSON.parse(payload);
-      if (frame.snapshot) messages.push(frame);
+      if (!frame.snapshot) return;
+      restoreRepeats(frame.snapshot, messages.at(-1)?.snapshot);
+      messages.push(frame);
     });
     socket.on('framesent', ({ payload }) => {
       const frame = JSON.parse(payload);

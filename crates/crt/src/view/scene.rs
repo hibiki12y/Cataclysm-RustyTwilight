@@ -106,6 +106,9 @@ pub(crate) struct TileStyle {
     pub glyph: Option<char>,
     /// In the xterm palette.
     pub color: u8,
+    /// A step onto it succeeds, so the browser may draw it at once.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub walk: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]

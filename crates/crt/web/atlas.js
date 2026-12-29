@@ -355,6 +355,7 @@ function parseArt(rootTile) {
    *   fg: Sprites,
    *   bg: Sprites,
    *   rotates: boolean,
+   *   seeThrough?: boolean,
    *   connections: Map<string, ArtEntry>,
    * }} ArtEntry
    */
@@ -363,6 +364,7 @@ function parseArt(rootTile) {
     fg: Sprites.read(rootTile.fg),
     bg: Sprites.read(rootTile.bg),
     rotates: rootTile.rotates === true,
+    seeThrough: rootTile.has_om_transparency === true,
     connections: new Map(),
   };
   /** @type {Array<{ src: Record<string, any>, dst: ArtEntry, depth: number }>} */
@@ -929,6 +931,16 @@ export class TileAtlas {
    */
   has(id) {
     return typeof id === 'string' && this.index.has(id);
+  }
+
+  /**
+   * An overmap roof or open air whose sprite shows the floor below it.
+   * @param {string} id
+   * @returns {boolean}
+   */
+  seeThrough(id) {
+    const idx = this.index.get(id);
+    return idx !== undefined && this.art[idx].seeThrough === true;
   }
 
   /**

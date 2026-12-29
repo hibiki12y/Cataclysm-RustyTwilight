@@ -241,7 +241,9 @@ fn scenario_overmap_search_selection_stays_private_across_door_prompts() {
         assert_eq!(game.mode, Mode::Overmap);
         let reopened = spectator(&game);
         assert_eq!(reopened["screen"]["body"][0], public["screen"]["body"][0]);
-        assert_eq!(reopened["overmap_mini"], public["overmap_mini"]);
+        // An unchanged minimap is left out of the frame.
+        assert!(reopened.get("overmap_mini").is_none());
+        assert!(reopened["same"].to_string().contains("overmap_mini"));
         assert_eq!(game.overmap_center(), origin);
         assert_eq!(game.overmap_waypoint, waypoint);
         assert!(game.overmap_search.is_none());
@@ -387,7 +389,15 @@ fn scenario_overmap_marks_are_private_and_clipped_to_the_current_grid() {
     assert!(cell.mapped);
     assert!(!cell.target);
     let delta = serde_json::to_value(watch.encode_for_role(&private, true)).unwrap();
-    assert_eq!(delta["overmap_mini"], baseline["overmap_mini"]);
+    // The public overview is the previous one, whatever the owner drew on it.
+    let repeats = |frame: &serde_json::Value| {
+        frame.get("overmap_mini").is_none()
+            && frame["same"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("overmap_mini"))
+    };
+    assert!(repeats(&delta));
     assert!(delta.get("map_notes").is_none());
     table.type_keys("fllEPc0zz", &mut game);
     let far = [east[0] + 10, east[1], east[2]];
@@ -409,7 +419,7 @@ fn scenario_overmap_marks_are_private_and_clipped_to_the_current_grid() {
     let marker = mini.tiles.iter().find(|t| t.target).unwrap();
     assert_eq!((marker.x, marker.y, marker.glyph), (8, 4, '*'));
     let delta = serde_json::to_value(watch.encode_for_role(&closed, true)).unwrap();
-    assert_eq!(delta["overmap_mini"], baseline["overmap_mini"]);
+    assert!(repeats(&delta));
     table.type_keys("mZ", &mut game);
     let reopened = serde_json::to_value(frame(&game).map_notes.unwrap()).unwrap();
     assert_eq!(reopened["explored"], json!([east, far]));
@@ -489,7 +499,11 @@ fn scenario_overmap_vertical_waypoint_occupies_the_private_center_only() {
         assert_eq!(center.target, glyph != terrain);
         assert_eq!(center.label, original.label);
         let public = serde_json::to_value(watch.encode_for_role(&snap, true)).unwrap();
-        assert_eq!(public["overmap_mini"], json!(before));
+        // The first frame carries the minimap. Later ones say it is the same.
+        match public.get("overmap_mini") {
+            Some(mini) => assert_eq!(mini, &json!(before)),
+            None => assert!(public["same"].to_string().contains("overmap_mini")),
+        }
         assert!(public.get("map_notes").is_none());
     }
     assert!(game.commands().is_empty());

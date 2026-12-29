@@ -5,7 +5,7 @@
  * Kept DOM-free so Node tests exercise the exact production logic.
  */
 
-import { DEFAULT_TILESET, TILESETS } from './atlas.js?v=cg7';
+import { DEFAULT_TILESET, TILESETS } from './atlas.js?v=cg8';
 
 export { DEFAULT_TILESET, TILESETS };
 
@@ -1036,6 +1036,13 @@ function pressDomKey(key) {
   return input === null ? null : press(input);
 }
 
+/** An item list that BN would answer with a popup in place of a window. */
+export function noItemsToShow(snapshot) {
+  const sheet = snapshot?.inventory;
+  return Boolean(snapshot?.item_action && sheet && !sheet.pickup && sheet.total === 0 && !sheet.filter &&
+    !sheet.details && !snapshot.editing && !snapshot.question && !snapshot.status?.refused);
+}
+
 const ARROWS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
 // BN's zone manager binds both cases. The same table labels each button.
 export const ZONE_KEYS = Object.freeze({
@@ -1634,6 +1641,17 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
     return Object.hasOwn(moves, key) ? local('sheet_' + moves[key]) : null;
   }
 
+  // BN's bionics and mutations: a letter works the entry at once. The pages
+  // that only CRT has take the capital letter of their own key.
+  if (snapshot.powers && !snapshot.list && !['Escape', 'Enter'].includes(key)) {
+    const move = { ArrowUp: 'up', ArrowDown: 'down', Tab: 'tab', '!': 'examine' }[key];
+    if (move) return local('power_' + move);
+    if (!snapshot.powers.aiming) {
+      if (/^[a-z]$/.test(key)) return event.repeat ? null : local('power_' + key);
+      if (/^[A-Z]$/.test(key)) return character(key.toLowerCase());
+    }
+  }
+
   const choices = scenarioMoveChoices(snapshot);
   if (choices) {
     if (event.repeat) return null;
@@ -1779,6 +1797,8 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
     }
     if (key === 's' && snapshot.list.id === 'factions' && keys?.includes('o')) return character('o');
   }
+  // BN's popup of an empty list closes on any key.
+  if (noItemsToShow(snapshot)) return event.repeat ? local('noop') : press('esc');
   if (mode === 'carried' && snapshot.item_action) {
     const detail = snapshot.item_action === 'inventory_item';
     // Only a BN inventory with server-issued actions may claim these keys.
@@ -1867,11 +1887,11 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
         if (row) return command({ cmd: 'choose', panel: id, row: row.id, action: row.enabled ? '.' : ' ' });
       }
     }
-    if (id === 'movement-mode' || id === 'zone-activities' || id === 'wait') {
+    if (id === 'movement-mode' || id === 'zone-activities' || id === 'wait' || id === 'sleep') {
       // Match case-sensitive BN menu accelerators against the actual rows.
       // Dispatch by id, bypassing CRT's save keys and ignoring disabled jobs.
       const row = snapshot.list.rows?.find(entry => entry.cells?.[0] === key);
-      if (id === 'wait') {
+      if (id === 'wait' || id === 'sleep') {
         if (event.repeat && (row || key === 'Enter' || key === '.')) return null;
         // No fallthrough to CRT movement keys or old numeric waits when
         // this page doesn't offer the shortcut (w, W and k in particular).
@@ -3043,6 +3063,115 @@ export function prepareScreenModal(snapshot, lang) {
  * 120×120 updates touch only changed/removed cells while keeping full-scene
  * parity for MapRenderer and any consumer reading `scene.cells`.
  */
+/** Snapshot fields that the server may leave out when they did not change. */
+const REPEATED_FIELDS = Object.freeze(['actions', 'overmap_mini']);
+
+/**
+ * Puts back the parts that a frame names in `same` instead of repeating them.
+ * @param {any} next
+ * @param {any} previous
+ */
+export function restoreRepeats(next, previous) {
+  if (!Array.isArray(next?.same)) return next;
+  for (const field of REPEATED_FIELDS) {
+    if (next.same.includes(field) && previous?.[field] !== undefined) next[field] = previous[field];
+  }
+  delete next.same;
+  return next;
+}
+
+const STEPS = Object.freeze(Object.assign(Object.create(null), {
+  up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0],
+  k: [0, -1], j: [0, 1], h: [-1, 0], l: [1, 0], y: [-1, -1], u: [1, -1], b: [-1, 1], n: [1, 1],
+  8: [0, -1], 2: [0, 1], 4: [-1, 0], 6: [1, 0], 7: [-1, -1], 9: [1, -1], 1: [-1, 1], 3: [1, 1],
+}));
+
+/**
+ * The square offset of a walking command, or null for any other command.
+ * @param {any} command
+ * @returns {[number, number] | null}
+ */
+export function commandStep(command) {
+  const key = command?.cmd === 'key' ? command.key
+    : command?.cmd === 'press' ? command.key?.char ?? command.key : null;
+  return typeof key === 'string' && key in STEPS ? STEPS[key] : null;
+}
+
+/** Whether a direction key is a plain step on foot in this view. */
+export function walksFreely(snapshot) {
+  return Boolean(snapshot?.map && snapshot.mode === 'move' && !snapshot.list && !snapshot.editing &&
+    !snapshot.question && !snapshot.lesson && !snapshot.grabbed && !snapshot.hud?.finished &&
+    snapshot.status?.slots?.selected == null && snapshot.status?.route?.moving !== true &&
+    !snapshot.scene?.window?.look_dz && ['walking', 'running'].includes(snapshot.hud?.pace?.by));
+}
+
+/** Key repeats wait once this many commands have no reply yet. */
+export const MAX_UNANSWERED_REPEATS = 10;
+/** A reply that takes longer than this no longer moves the picture ahead. */
+const REPLY_PATIENCE_MS = 5000;
+
+/**
+ * Commands on their way to the server. Every command gets one reply, in order.
+ * Over a distant connection the picture takes the steps among them at once;
+ * the server still decides, and each reply replaces the guess.
+ */
+export class Unanswered {
+  constructor(now = () => performance.now()) {
+    this.now = now;
+    this.reset();
+  }
+
+  reset() {
+    /** @type {Array<{ step: [number, number] | null, at: number }>} */
+    this.commands = [];
+    // Set by a wrong guess, e.g. in safe mode, until a step succeeds.
+    this.unsure = false;
+  }
+
+  /** @param {[number, number] | null} step */
+  sent(step) {
+    this.commands.push({ step, at: this.now() });
+  }
+
+  /** @returns {number} */
+  get count() {
+    const since = this.now() - REPLY_PATIENCE_MS;
+    return this.commands.reduce((n, { at }) => n + (at > since ? 1 : 0), 0);
+  }
+
+  /** Whether the survivor is still on the way to another square. */
+  get walking() {
+    return this.count > 0 && this.commands.some(({ step }) => step);
+  }
+
+  /** The steps that the next replies should confirm. */
+  steps() {
+    if (this.unsure || this.count < this.commands.length) return [];
+    const end = this.commands.findIndex(({ step }) => !step);
+    return this.commands.slice(0, end < 0 ? undefined : end).map(({ step }) => step);
+  }
+
+  /** The step that the next reply answers. */
+  next() {
+    return this.commands[0]?.step ?? null;
+  }
+
+  /**
+   * @param {boolean | null} right whether the guess held; null without a guess
+   */
+  answered(right) {
+    this.commands.shift();
+    if (right !== null) this.unsure = !right;
+  }
+}
+
+/** A square that keeps its name when the loaded window moves. */
+export function mapSquare(scene, at = scene?.player?.at) {
+  if (!at) return '';
+  const origin = scene.window?.origin;
+  return Array.isArray(origin) ? `${at.x + origin[0]},${at.y + origin[1]}` : `${scene.zone}:${at.x},${at.y}`;
+}
+
 export class SceneReconstructor {
   constructor() {
     this.zone = '';

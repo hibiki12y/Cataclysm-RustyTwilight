@@ -696,6 +696,8 @@ pub(super) fn read_ws_into<E: Send + 'static, G: Send + 'static>(
         _guard,
     } = ctx;
     let _ = stream.set_read_timeout(Some(WS_READ_TIMEOUT));
+    // Every step is one small frame. Never hold it back for the previous ACK.
+    let _ = stream.set_nodelay(true);
     let mut reader = io::Cursor::new(leftover).chain(&stream);
     let mut pending_text = None;
     let in_flight = Arc::new(AtomicUsize::new(0));

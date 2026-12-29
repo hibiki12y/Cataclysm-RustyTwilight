@@ -80,3 +80,11 @@ export async function withBrowsers(exercise) {
     }
   }
 }
+
+/// A tileset without overmap sprites keeps the letters and the buttons beside
+/// the chart. Choose which of the two forms of the world map to draw next.
+export const chartSprites = (page, enabled) => page.evaluate(async on => {
+  const { MapRenderer } = await import('/renderer.js?v=cg8');
+  const own = window.chartSprites ??= Object.getOwnPropertyDescriptor(MapRenderer.prototype, 'chartSprites');
+  Object.defineProperty(MapRenderer.prototype, 'chartSprites', on ? own : { ...own, get: () => false });
+}, enabled);

@@ -20,6 +20,7 @@ use super::{
     question::{self, Prompt},
     scene::Scene,
     screen::{map_mode, plain, scrollable_with, Screen},
+    sheet_notes::{self, Note},
     sight::Seen,
     tutorial, Language, View,
 };
@@ -116,6 +117,21 @@ pub(crate) struct Snapshot {
     /// A private overlay kept out of the shared screen and sidebar.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub map_notes: Option<Box<crate::map_notes::NoteSheet>>,
+    /// Sprites of the large map. Spectators keep the letters.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chart_tiles: Option<Box<super::chart::ChartTiles>>,
+    /// What BN's look window says about the square under the cursor.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub look_sheet: Option<Box<super::look::sheet::LookSheet>>,
+    /// The mission window of a scenario survivor.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub journal: Option<Box<super::community::JournalSheet>>,
+    /// Seconds from the start of the game, to age the messages.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub log_now: Option<u64>,
+    /// The bionics or the mutations window of a scenario survivor.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub powers: Option<Box<super::power_sheet::PowerSheet>>,
     /// Spectators see neither the marked sidebar nor the private cursor
     /// used to browse notes and search results.
     #[serde(skip)]
@@ -298,6 +314,17 @@ pub(crate) struct CharacterSheet {
     pub skills: Vec<SkillRow>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub morale_causes: Vec<MoraleCauseRow>,
+    /// Descriptions for the rows of the lists with the same names.
+    pub notes: SheetNotes,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub(crate) struct SheetNotes {
+    pub stats: Vec<Note>,
+    pub encumbrance: Vec<Note>,
+    pub traits: Vec<String>,
+    pub bionics: Vec<String>,
+    pub skills: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -308,6 +335,9 @@ pub(crate) struct EncumbPart {
     pub warmth_label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warmth_tone: Option<Tone>,
+    /// BN's number for the temperature of the part.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warmth: Option<i16>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -347,6 +377,9 @@ pub(crate) struct SkillPrompt {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct SkillRow {
+    /// The heading above the skills of the same kind.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<&'static str>,
     pub training: bool,
     pub name: String,
     pub level: u8,
@@ -626,6 +659,8 @@ pub(crate) struct NearbyEntity {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct LogEntry {
     pub id: u64,
+    /// Seconds from the start of the game, for the age in BN's log window.
+    pub at: u64,
     pub count: u32,
     pub tone: Tone,
     pub text: String,
@@ -1899,11 +1934,34 @@ fn build_messages(game: &Session, language: Language) -> Vec<LogEntry> {
         .take(MAX_SNAPSHOT_MESSAGES)
         .map(|(id, entry)| LogEntry {
             id,
+            at: entry.at / 100,
             count: entry.count,
             tone: entry.message.tone(),
             text: entry.message.text(language).to_owned(),
         })
         .collect();
+    // `main_menu::new_character_tab`: a new game opens with its scenario.
+    // Row ids start at 1, and the text needs no place in the save.
+    if game.mission.scenario_world()
+        && entries.len() < MAX_SNAPSHOT_MESSAGES
+        && game.whole_history()
+    {
+        let female = game.mission.character().is_some_and(|p| p.female);
+        let context = if female {
+            "scen_desc_female"
+        } else {
+            "scen_desc_male"
+        };
+        if let Some(intro) = game.character_notes().intro.as_deref() {
+            entries.push(LogEntry {
+                id: 0,
+                at: 0,
+                count: 1,
+                tone: Tone::Plain,
+                text: language.creation_description("scenario", intro, Some(context), female),
+            });
+        }
+    }
     entries.reverse();
     entries
 }
@@ -2034,7 +2092,7 @@ fn build_character_sheet(
     let controlled = world.controlled_companion();
     let data = world.map().catalog();
 
-    let (name, profession, sex, traits_iter): (String, String, String, Vec<String>) =
+    let (name, profession, sex, trait_ids): (String, String, String, Vec<&str>) =
         if let Some(body) = &controlled {
             (
                 body.name.clone(),
@@ -2042,10 +2100,7 @@ fn build_character_sheet(
                 language
                     .text("동료 몸 조종 중", "Controlling companion")
                     .to_owned(),
-                body.traits
-                    .iter()
-                    .map(|id| language.mutation_name(data, id).to_owned())
-                    .collect(),
+                body.traits.iter().map(|id| id.as_ref()).collect(),
             )
         } else {
             let title_text = language.profession_title(&profile.title, profile.female);
@@ -2068,11 +2123,7 @@ fn build_character_sheet(
                 mission.survivor_name().unwrap_or(title_text).to_owned(),
                 prof_label,
                 sex_label.to_owned(),
-                profile
-                    .traits
-                    .iter()
-                    .map(|id| language.mutation_name(data, id).to_owned())
-                    .collect(),
+                profile.traits.iter().map(|id| id.as_ref()).collect(),
             )
         };
     let scenario = language
@@ -2104,6 +2155,7 @@ fn build_character_sheet(
             encumb: world.clothing_encumbrance(bp),
             warmth_label: thermal.as_ref().map(|t| t.0.clone()),
             warmth_tone: thermal.map(|t| t.1),
+            warmth: None,
         });
     }
     for (ko, en, side) in [
@@ -2115,6 +2167,7 @@ fn build_character_sheet(
             encumb: world.hand_encumbrance(side),
             warmth_label: None,
             warmth_tone: None,
+            warmth: None,
         });
     }
     for bp in [BodyPart::LegL, BodyPart::LegR] {
@@ -2124,7 +2177,26 @@ fn build_character_sheet(
             encumb: world.clothing_encumbrance(bp),
             warmth_label: thermal.as_ref().map(|t| t.0.clone()),
             warmth_tone: thermal.map(|t| t.1),
+            warmth: None,
         });
+    }
+
+    let sites = if mission.scenario_world() && world.natural_body() {
+        sheet_notes::sites(world)
+    } else {
+        Vec::new()
+    };
+    if !sites.is_empty() {
+        encumbrance = sites
+            .iter()
+            .map(|&row| EncumbPart {
+                label: sheet_notes::site_name(language, row).to_owned(),
+                encumb: row.burden,
+                warmth_label: None,
+                warmth_tone: None,
+                warmth: row.warmth,
+            })
+            .collect();
     }
 
     let injuries = world.injuries();
@@ -2221,10 +2293,58 @@ fn build_character_sheet(
     });
     #[cfg(not(feature = "lua"))]
     let skill_prompt = None;
+    let sheet_skills = if mission.scenario_world() {
+        game.character_notes().skills.as_slice()
+    } else {
+        &[]
+    };
+    let known = |id: &str| sheet_skills.iter().find(|skill| skill.id == id);
+    let athletics = world.skill("swimming");
+    let notes = SheetNotes {
+        stats: if mission.scenario_world() {
+            sheet_notes::stats(world, language, &stats)
+        } else {
+            Vec::new()
+        },
+        encumbrance: sites
+            .iter()
+            .map(|&row| sheet_notes::burden(language, row, athletics))
+            .collect(),
+        traits: trait_ids
+            .iter()
+            .map(|id| language.mutation_desc(data, id).unwrap_or_default())
+            .collect(),
+        bionics: world
+            .installed_bionics()
+            .map(|(b, _)| {
+                let context = b.description_context.as_deref();
+                language.creation_description("bionic", &b.description, context, false)
+            })
+            .collect(),
+        skills: game
+            .character_skills()
+            .into_iter()
+            .map(|id| {
+                known(id).map_or_else(String::new, |skill| {
+                    language.creation_description("skill", &skill.description, None, false)
+                })
+            })
+            .collect(),
+    };
     let skills = game
         .character_skills()
         .into_iter()
         .map(|id| SkillRow {
+            group: known(id).and_then(|skill| {
+                Some(match skill.group {
+                    0 => language.text("근접 기술", "Melee skills"),
+                    1 => language.text("원거리 기술", "Ranged skills"),
+                    2 => language.text("제작 기술", "Crafting skills"),
+                    3 => language.text("상호작용 기술", "Interaction skills"),
+                    4 => language.text("사회 기술", "Social skills"),
+                    _ => return None,
+                })
+            }),
             training: training.is_training(id),
             name: language.skill(id).to_owned(),
             level: training.level(id),
@@ -2275,12 +2395,16 @@ fn build_character_sheet(
         stats,
         encumbrance,
         speed,
-        traits: traits_iter,
+        traits: trait_ids
+            .iter()
+            .map(|id| language.mutation_name(data, id).to_owned())
+            .collect(),
         perks,
         bionics,
         effects,
         skills,
         morale_causes,
+        notes,
     }))
 }
 
@@ -2539,6 +2663,22 @@ impl Snapshot {
                     })
                     .with_search(game.overmap_search.as_deref())
             }),
+            chart_tiles: (web && game.mode == Mode::Overmap && game.mission.scenario_world())
+                .then(|| Box::new(super::chart::ChartTiles::new(game, language))),
+            look_sheet: web
+                .then(|| super::look::sheet::sheet(game, language))
+                .flatten()
+                .map(Box::new),
+            journal: web
+                .then(|| super::community::journal_sheet(game, language))
+                .flatten()
+                .map(Box::new),
+            log_now: (web && game.mission.scenario_world())
+                .then(|| game.mission.world.elapsed_moves() / 100),
+            powers: web
+                .then(|| super::power_sheet::sheet(game, language))
+                .flatten()
+                .map(Box::new),
             nearby,
             messages,
             character_sheet,

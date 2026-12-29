@@ -6,13 +6,14 @@
  * auto-walk Stride timer, SoundCursor dedup, and localStorage preferences.
  */
 
-import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cg7';
-import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cg7';
+import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cg8';
+import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cg8';
 import {
   buildActionMenuItems,
   buildPauseMenuItems,
   captureBindingKey,
   moveCharacterFocus,
+  powerKey,
   moveVehicleView,
   openMapNote,
   overmapScrollTarget,
@@ -20,6 +21,7 @@ import {
   renderHelpModal,
   renderLessonModal,
   renderListModal,
+  renderLookSheet,
   renderLogModal,
   renderMenuModal,
   renderQuestionModal,
@@ -28,7 +30,7 @@ import {
   renderSlotModal,
   renderUtilityBar,
   resetTravelDialog,
-} from './panels.js?v=cg7';
+} from './panels.js?v=cg8';
 import {
   accessEndedMessage,
   buildClientMessage,
@@ -71,6 +73,12 @@ import {
   resolveInitialLanguage,
   resolveWatcherKeyAction,
   savePreferences,
+  commandStep,
+  mapSquare,
+  MAX_UNANSWERED_REPEATS,
+  restoreRepeats,
+  Unanswered,
+  walksFreely,
   SceneReconstructor,
   selectPlayableSoundCues,
   SoundCursor,
@@ -82,9 +90,9 @@ import {
   nextZoom,
   zoomPixels,
   zoomScale,
-} from './protocol.js?v=cg7';
-import { MapRenderer, reprojectPan } from './renderer.js?v=cg7';
-import { drawPixelMinimap, moveSidebarCursor, SIDEBAR_PANELS } from './sidebar.js?v=cg7';
+} from './protocol.js?v=cg8';
+import { MapRenderer, reprojectPan } from './renderer.js?v=cg8';
+import { drawPixelMinimap, moveSidebarCursor, SIDEBAR_PANELS } from './sidebar.js?v=cg8';
 
 const els = {
   appShell: document.getElementById('app'),
@@ -146,6 +154,7 @@ const els = {
   bnCompass: document.getElementById('bn-compass'),
   bnMana: document.getElementById('bn-mana'),
   bnSound: document.getElementById('bn-sound'),
+  lookSheet: document.getElementById('look-sheet'),
   bnMap: /** @type {HTMLCanvasElement | null} */ (document.getElementById('bn-map')),
   bnLogSection: document.getElementById('bn-log-section'),
   bnVehicle: document.getElementById('bn-vehicle'),
@@ -175,6 +184,7 @@ const renderer = new MapRenderer(els.mapCanvas);
 const sceneReconstructor = new SceneReconstructor();
 const soundCursor = new SoundCursor();
 const keyRepeatGuard = new KeyRepeatGuard();
+const unanswered = new Unanswered();
 
 let serverTilesets = [...TILESETS];
 let serverSoundpacks = [];
@@ -298,6 +308,10 @@ function sendMessage(message) {
   // Language changes also receive a snapshot. Inspections have their own reply.
   if (message.type === 'command' || message.type === 'language') {
     if (snapshot?.mode === 'overmap') chartRepliesDue++;
+    const step = walksFreely(snapshot) ? commandStep(message.command) : null;
+    unanswered.sent(step);
+    // Take the step on the screen now. The reply corrects it if need be.
+    if (step) scheduleRender();
     renderer.queueLookInput(message.command);
   }
   return true;
@@ -515,6 +529,16 @@ function syncStrideTimer() {
   }
 }
 
+/** BN's look window, for the square under the mouse if there is one. */
+function paintLookSheet() {
+  if (!els.lookSheet) return;
+  const pointed = lookCursorFocus(snapshot, role, renderer.visiblePointer(snapshot?.scene));
+  renderLookSheet(els.lookSheet, snapshot, role, activeLang, {
+    pointed: pointed && inspectState?.x === pointed.x && inspectState.y === pointed.y ? inspectState : null,
+    onCommand: sendCommand, onToggleMinimap: () => dispatchLocalAction('toggle_minimap'),
+  });
+}
+
 /**
  * Requests read-only View::inspect for the hovered tile, list cursor, or player.
  * @param {boolean} [force=false]
@@ -523,6 +547,9 @@ function requestInspect(force = false) {
   if (!snapshot || !connected) return;
   const target = inspectTarget(snapshot, role, renderer.visiblePointer(snapshot?.scene));
   if (!target) return;
+  // The reply to the last step asks again. A description of a square that
+  // the survivor is about to leave would only delay the next step.
+  if (!force && unanswered.walking) return;
   const key = `${snapshot.action}:${activeLang}:${snapshot.scene.floor}:${target.x},${target.y}`;
   if (!force && key === lastInspectKey) return;
   lastInspectKey = key;
@@ -592,6 +619,7 @@ function effectiveLogs() {
   if (Array.isArray(snapshot?.messages) && snapshot.messages.length > 0) {
     return snapshot.messages.slice(-MAX_LOG_ENTRIES).map((entry) => ({
       id: entry.id,
+      at: entry.at,
       tone: entry.tone,
       count: entry.count ?? 1,
       text: redactApproxClockText(entry.text ?? '', approx),
@@ -640,6 +668,7 @@ function scheduleRender() {
       zoomSteps: prefs.zoom_steps,
       fixedCamera: prefs.fixed_camera,
       lookPointer: lookCursorFocus(snapshot, role, renderer.visiblePointer(snapshot?.scene)),
+      steps: walksFreely(snapshot) ? unanswered.steps() : [],
       nowMs,
     });
     if (animating) {
@@ -705,6 +734,7 @@ function updateUI() {
   );
 
   renderSidebar(els, sidebarState(), sidebarHandlers);
+  paintLookSheet();
   if (els.bnMap?.clientHeight) drawPixelMinimap(els.bnMap, snapshot?.scene, renderer.atlas);
 
   // The server translates the entries. Switch the surrounding labels in
@@ -727,6 +757,7 @@ function updateUI() {
     deferTravel: hasLocalOverlay(),
     travelPending: () => pendingTravelSerial !== null || pendingChartStep !== null,
     projection,
+    drawChart: renderer.chartSprites ? (...args) => renderer.drawOvermap(...args) : null,
     onCommand: sendCommand,
     onSkillOffer: askSkillPurchase,
     onEditSubmit,
@@ -754,6 +785,7 @@ function updateUI() {
   }, textOnly);
 
   renderLogModal(els.logModal, logOpen, logEntries, activeLang, approx, {
+    now: snapshot?.log_now,
     keymap: prefs.keymap,
     bindings: canSendCommand(role) && prefs.keymap === 'bn' && snapshot?.overmap_mini?.kind === 'scenario' && prefs.bindings,
     onClose: () => {
@@ -1311,10 +1343,15 @@ function applySnapshot(nextSnapshot, refusedCode = null, ignored = false) {
     inspectState = null;
     lastInspectKey = '';
   }
+  const step = walksFreely(snapshot) ? unanswered.next() : null;
+  // The scene keeps one cell map. Ask before the new frame changes it.
+  const guess = step ? renderer.walkAhead(snapshot.scene, [step]) : null;
+  const guessed = guess && guess !== snapshot.scene.player.at ? mapSquare(snapshot.scene, guess) : null;
   snapshot =
     nextSnapshot && typeof nextSnapshot === 'object' && nextSnapshot.scene
       ? { ...nextSnapshot, scene: sceneReconstructor.apply(nextSnapshot.scene) }
       : nextSnapshot;
+  unanswered.answered(guessed && mapSquare(snapshot?.scene) === guessed);
   syncCursorCamera(ignored || !!refusedCode);
   if (Array.isArray(snapshot?.status?.slots?.used)) {
     cachedSlotsUsed = snapshot.status.slots.used.slice(0, 4);
@@ -1369,8 +1406,10 @@ function applySnapshot(nextSnapshot, refusedCode = null, ignored = false) {
  */
 function handleServerMessage(msg) {
   if (!msg || typeof msg !== 'object') return;
+  restoreRepeats(msg.snapshot, msg.type === 'welcome' ? null : snapshot);
   switch (msg.type) {
     case 'welcome': {
+      unanswered.reset();
       reconnectAttempt = 0;
       connected = true;
       resetEdgeInput();
@@ -1520,6 +1559,7 @@ function handleServerMessage(msg) {
         text: localizeInspectText(msg.text ?? '', activeLang),
       };
       renderSidebar(els, sidebarState(), sidebarHandlers);
+      paintLookSheet();
       break;
     }
   }
@@ -2307,6 +2347,13 @@ function dispatchLocalAction(action) {
     if (canSendCommand(role)) openMapNote(els.screenModal, action.slice(5));
     return;
   }
+  if (action.startsWith('power_')) {
+    if (!canSendCommand(role) || !snapshot?.powers) return;
+    const steps = powerKey(els.screenModal, snapshot.powers, action.slice(6));
+    if (steps) steps.forEach(step => sendCommand(step));
+    else updateUI();
+    return;
+  }
   if (action.startsWith('sheet_')) {
     moveCharacterFocus(els.screenModal, action);
     return;
@@ -2540,7 +2587,8 @@ window.addEventListener('keydown', (ev) => {
   // In particular, / and apostrophe must not open Firefox Quick Find.
   ev.preventDefault();
   if (mapped.kind === 'local') dispatchLocalAction(mapped.action);
-  else sendCommand(mapped.command);
+  // A held key must not pile up steps on a slow connection.
+  else if (!ev.repeat || unanswered.count < MAX_UNANSWERED_REPEATS) sendCommand(mapped.command);
 });
 
 window.addEventListener('resize', () => {

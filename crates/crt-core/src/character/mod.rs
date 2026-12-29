@@ -248,6 +248,9 @@ pub struct Skill {
     pub name: String,
     #[serde(default)]
     pub tags: BTreeSet<String>,
+    /// The heading of the skill on the character screen.
+    #[serde(default, skip_serializing)]
+    pub display_category: String,
 }
 
 #[derive(Debug, Default)]

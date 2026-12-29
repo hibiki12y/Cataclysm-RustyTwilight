@@ -96,6 +96,23 @@ pub enum Distance {
 }
 
 impl Distance {
+    /// BN `rl_dist`. Circular distances round, so a circle has no steps
+    /// where the root is cut to a whole square.
+    pub(crate) fn between(self, a: Point, b: Point) -> u16 {
+        self.length(a.x.abs_diff(b.x), a.y.abs_diff(b.y))
+    }
+
+    /// The same for the two sides of an offset.
+    pub(crate) fn length(self, dx: u16, dy: u16) -> u16 {
+        match self {
+            Self::Square => dx.max(dy),
+            Self::Circular => {
+                let (x, y) = (f64::from(dx), f64::from(dy));
+                ((x * x + y * y).sqrt() + 0.5) as u16
+            }
+        }
+    }
+
     pub(crate) fn cost(self, start: u16, end: u16, diagonal: bool) -> u32 {
         // map::combined_movecost multiplies before dividing, including on odd sums.
         let factor = if diagonal && self == Self::Circular {
@@ -367,6 +384,25 @@ impl<'a> Map<'a> {
                 .terrain
                 .flag_bits
                 .has(crate::catalog::flags::TileFlags::NO_FLOOR)
+    }
+
+    /// Whether a survivor on foot can plainly step on this terrain or
+    /// furniture anywhere. A fact of the game data, not of any square.
+    pub fn plain_footing(catalog: &Catalog, id: &str) -> bool {
+        use crate::catalog::flags::TileFlags;
+        catalog.terrain(id).map_or_else(
+            || {
+                catalog
+                    .furniture(id)
+                    .is_some_and(|f| u16::try_from(f.cost).is_ok())
+            },
+            |t| {
+                t.cost > 0
+                    && !t.flag_bits.has(TileFlags::NO_FLOOR)
+                    && !t.flags.contains("DEEP_WATER")
+                    && !t.flags.contains("DESTROY_ITEM")
+            },
+        )
     }
 
     fn walk_cost(&self, cell: Cell<'_>) -> Option<u16> {
@@ -690,5 +726,44 @@ impl<'a> Map<'a> {
         });
         cell.furniture = Some(self.catalog.furniture(target?)?);
         Some(cell)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The browser draws a step at once where the data promises that it works.
+    /// Floors, stairs and a chair do. Walls, closed doors, air, deep water,
+    /// lava and solid furniture do not, and neither do unknown ids.
+    #[test]
+    fn plain_footing_leaves_out_whatever_needs_the_rules() {
+        let data = crate::catalog::checkout::data();
+        for (id, plain) in [
+            ("t_floor", true),
+            ("t_grass", true),
+            ("t_stairs_down", true),
+            ("f_chair", true),
+            ("t_wall", false),
+            ("t_door_c", false),
+            ("t_open_air", false),
+            ("t_water_dp", false),
+            ("t_lava", false),
+            ("f_bookcase", false),
+            ("no_such_tile", false),
+        ] {
+            assert_eq!(Map::plain_footing(data, id), plain, "{id}");
+        }
+    }
+
+    /// BN `trigdist` rounds the straight distance, `square_dist` takes the
+    /// longer axis. 42 squares on both axes are still inside a view of 60.
+    #[test]
+    fn distances_follow_the_circledist_option() {
+        for (dx, dy, circle, square) in [(60, 0, 60, 60), (42, 42, 59, 42), (43, 43, 61, 43)] {
+            assert_eq!(Distance::Circular.length(dx, dy), circle);
+            assert_eq!(Distance::Square.length(dx, dy), square);
+        }
+        assert_eq!(Distance::Circular.length(1, 1), 1);
     }
 }

@@ -6,7 +6,7 @@ use super::{
     lamps::{self, Beam, Spread},
     VehicleCatalog, VehiclePart, World,
 };
-use crate::{catalog::flags::PartFlags, Map, Point};
+use crate::{catalog::flags::PartFlags, Distance, Map, Point};
 
 pub(super) const TILE_OPAQUE: u8 = 1 << 0;
 pub(super) const TILE_BARRIER: u8 = 1 << 1;
@@ -28,6 +28,7 @@ pub(in crate::world) struct Lamp {
     dx: i32,
     dy: i32,
     beam: Beam,
+    shape: Distance,
 }
 
 impl Lamp {
@@ -38,6 +39,7 @@ impl Lamp {
         heading: Point,
         lit: bool,
         each: bool,
+        shape: Distance,
     ) -> Option<Self> {
         if part.hp == 0 {
             return None;
@@ -48,6 +50,7 @@ impl Lamp {
             at,
             dx: i32::from(heading.x) - 1,
             dy: i32::from(heading.y) - 1,
+            shape,
             beam: if each {
                 lamps::beam(def)
             } else {
@@ -64,7 +67,7 @@ impl Lamp {
     }
 
     pub(in crate::world) fn covers(self, delta: [i32; 2]) -> bool {
-        self.beam.covers(delta, [self.dx, self.dy])
+        self.beam.covers(delta, [self.dx, self.dy], self.shape)
     }
 
     pub(in crate::world) fn reach(self) -> u16 {
@@ -114,6 +117,7 @@ impl World<'_> {
     pub(in crate::world) fn refresh_vehicle_sight(&mut self) {
         let Some(fleet) = &self.fleet else { return };
         let each = self.in_wave(crate::world::gates::B_VEHICLE_PARTS);
+        let shape = self.sight_shape();
         let width = self.map.width();
         let height = self.map.height();
         let mut sight = VehicleSight {
@@ -178,7 +182,7 @@ impl World<'_> {
                         }
                     }
                 }
-                if let Some(lamp) = Lamp::on_mount(data, part, at, heading, lit, each) {
+                if let Some(lamp) = Lamp::on_mount(data, part, at, heading, lit, each, shape) {
                     sight.lamps.push(lamp);
                 }
             }
@@ -202,6 +206,7 @@ impl World<'_> {
             return fleet.sight.lamps.clone();
         }
         let each = self.in_wave(crate::world::gates::B_VEHICLE_PARTS);
+        let shape = self.sight_shape();
         let mut lamps = Vec::new();
         for v in self.vehicles().filter(|v| v.zone == zone && v.shines()) {
             let lit = v.lights_on && self.vehicle_supplied(&fleet.state, v);
@@ -214,6 +219,7 @@ impl World<'_> {
                     heading,
                     lit,
                     each,
+                    shape,
                 )
             }));
         }

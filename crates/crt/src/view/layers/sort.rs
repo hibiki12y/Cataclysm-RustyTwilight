@@ -192,6 +192,9 @@ pub(crate) fn garments(
     let current = selected
         .filter(|&id| list.rows.iter().any(|row| row.id == id))
         .or_else(|| list.rows.first().map(|r| r.id));
+    if owner.is_none() {
+        super::window::fill(&mut list, world, site, current, lang);
+    }
     if let Some(item) = current {
         if moving == Some(item) {
             list.action('.', tr("이동 마치기", "Stop moving"));

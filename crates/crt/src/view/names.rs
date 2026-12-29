@@ -404,7 +404,7 @@ impl Language {
     }
 
     /// Localized bionic display name (falls back to matching CBM item name).
-    pub(super) fn bionic_name<'a>(self, data: &'a Catalog, id: &'a str) -> &'a str {
+    pub(crate) fn bionic_name<'a>(self, data: &'a Catalog, id: &'a str) -> &'a str {
         if let Some(b) = data.bionic(id) {
             if !b.name.is_empty() {
                 return self

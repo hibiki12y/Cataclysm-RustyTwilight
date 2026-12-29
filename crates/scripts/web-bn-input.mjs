@@ -2,7 +2,7 @@
 // dispatch on the English evacuee start in check-web-creation.mjs.
 import assert from 'node:assert/strict';
 import { DEFAULT_EDGE_SCROLL, PREFS_STORAGE_KEY } from '../crt/web/protocol.js';
-import { waitFor } from './web-browser.mjs';
+import { chartSprites, waitFor } from './web-browser.mjs';
 import { checkBnTransfer } from './web-bn-transfer.mjs';
 
 // Sample the player and surrounding ground after the scheduled canvas draw.
@@ -148,7 +148,7 @@ async function checkNearbyRules(page, messages, input) {
   const manager = async () => {
     await page.keyboard.press('Escape');
     await page.locator('#menu-modal').getByText('Safe Mode manager', { exact: true }).waitFor();
-    await input('2');
+    await input('5');
     assert.equal(list().id, 'safe_mode');
   };
   await creatures();
@@ -319,7 +319,7 @@ async function checkMapZoom(page, center) {
   // intermediate width with the menu button and with the gameplay key.
   const configure = async (from, to, smaller) => {
     await press('Escape');
-    await press('o');
+    await press('2');
     await page.locator('#menu-modal').getByRole('button', { name: 'Graphics' }).click();
     const steps = page.locator('#menu-zoom-steps');
     assert.equal(await steps.inputValue(), from);
@@ -457,7 +457,7 @@ async function checkLookZoom(page, messages) {
   await waitFor(() => messages.at(-1).snapshot.scene?.focus?.x === x + 1, 'LOOK one square east');
   assert.deepEqual(messages.at(-1).snapshot.scene.focus, { x: x + 1, y });
   const coords = page.locator('#inspect-coords');
-  await coords.filter({ hasText: `${x + 1},${y}` }).waitFor();
+  await coords.filter({ hasText: `${x + 1},${y}` }).waitFor({ state: 'attached' });
   // Extended description is a temporary LOOK screen. Its own f must
   // select furniture and Esc must restore the same off-center square.
   const action = messages.at(-1).snapshot.action;
@@ -468,7 +468,7 @@ async function checkLookZoom(page, messages) {
   await page.keyboard.press('f');
   await subjects.nth(1).and(page.locator('[aria-pressed=true]')).waitFor();
   await page.keyboard.press('Escape');
-  await page.locator('#cursor-banner .look-actions').waitFor();
+  await page.locator('#look-sheet .look-sheet-foot').waitFor();
   assert.deepEqual(messages.at(-1).snapshot.scene.focus, { x: x + 1, y });
   assert.equal(messages.at(-1).snapshot.action, action);
   const before = messages.length;
@@ -511,7 +511,7 @@ async function checkEdgeScroll(page, messages) {
   await page.bringToFront();
   await page.waitForFunction(() => document.hasFocus() && !document.hidden);
   await page.mouse.move(cx, cy);
-  if (!chart) await coords.filter({ hasText: new RegExp(`^${x},${y}$`) }).waitFor();
+  if (!chart) await coords.filter({ hasText: new RegExp(`^${x},${y}$`) }).waitFor({ state: 'attached' });
   const trace = await page.evaluateHandle(() => {
     const send = WebSocket.prototype.send;
     const commands = [];
@@ -610,14 +610,15 @@ async function checkLookPointer(page, messages) {
   };
   const focus = (dx = 0, floor = 0) => snap => snap.map &&
     snap.scene?.focus?.x === x + dx && snap.scene.focus.y === y && snap.scene.floor === floor;
-  await step('x', focus());
   // Switch the live atlas with LOOK open. The screen's up key should
   // reach world northeast in HitButton and north again on the square map.
   const tiles = page.locator('#tileset-select');
   const original = await tiles.inputValue();
   const hidden = await tiles.isHidden();
   const toggle = page.locator('#utility-toggle');
+  // The look window covers the sidebar with its toolbar button.
   if (hidden) await toggle.click();
+  await step('x', focus());
   const select = async name => {
     await tiles.selectOption(name);
     await page.waitForFunction(name => document.querySelector('#tileset-select').value === name &&
@@ -639,7 +640,11 @@ async function checkLookPointer(page, messages) {
   await above('ArrowUp', 1);
   await above('7', 0);
   await select(original);
-  if (hidden) await toggle.click();
+  if (hidden) {
+    await step('Escape', snap => snap.mode === 'move');
+    await toggle.click();
+    await step('x', focus());
+  }
   await above('ArrowUp', 0);
   const canvas = page.locator('#map-canvas');
   const coords = page.locator('#inspect-coords');
@@ -651,7 +656,7 @@ async function checkLookPointer(page, messages) {
     await page.mouse.move(box.x + box.width / 2 + size * dx, box.y + box.height / 2);
     const expected = x + center + dx;
     const suffix = current().scene.window?.look_dz ? ',' + current().scene.floor : '';
-    await coords.filter({ hasText: new RegExp('^' + expected + ',' + y + suffix + '$') }).waitFor();
+    await coords.filter({ hasText: new RegExp('^' + expected + ',' + y + suffix + '$') }).waitFor({ state: 'attached' });
     assert.equal(messages.length, before, 'moving the mouse must only request inspection');
     return expected - x;
   };
@@ -670,15 +675,18 @@ async function checkLookPointer(page, messages) {
   await step('f', focus());
   const east = await point(1);
   assert.equal(east, 1);
+  // The look window describes the square under the mouse, not the camera's.
+  const { at } = current().look_sheet;
+  await page.locator('#look-sheet .look-sheet-at').filter({ hasText: `(${at[0] + 1},${at[1]},${at[2]})` }).waitFor();
   // F2 refreshes the server's description without moving its cursor.
   // Keep the preview on the same tile until e commits that exact square.
   const description = page.locator('#inspect-text');
   const english = await description.innerText();
   await page.keyboard.press('F2');
-  await description.filter({ hasText: /[가-힣]/ }).waitFor();
+  await description.filter({ hasText: /[가-힣]/ }).waitFor({ state: 'attached' });
   assert.equal(await coords.innerText(), `${x + east},${y}`);
   await page.keyboard.press('F2');
-  await description.filter({ hasText: english }).waitFor();
+  await description.filter({ hasText: english }).waitFor({ state: 'attached' });
   assert(focus()(current()));
   await step('e', snap => !snap.map && snap.list?.id === 'look');
   assert.notEqual(current().list.rows.find(row => row.selected).shortcut, 'c');
@@ -717,7 +725,6 @@ async function checkLookPointer(page, messages) {
     await delayed.evaluate(queue => queue.release());
     await waitFor(() => messages.length > before && focus(3)(current()), 'first delayed zoom');
     await centerPixels(page);
-    await coords.waitFor({ state: 'visible' });
     assert.equal(await coords.innerText(), `${x},${y}`);
     await point(1);
     await point(0);
@@ -736,9 +743,9 @@ async function checkLookPointer(page, messages) {
   await step('PageUp', focus(0, 1));
   assert.equal(current().scene.window.look_dz, 1);
   assert.equal(current().scene.cells.length, 0);
-  await coords.filter({ hasText: x + ',' + y + ',1' }).waitFor();
+  await coords.filter({ hasText: x + ',' + y + ',1' }).waitFor({ state: 'attached' });
   assert.match(await page.locator('#inspect-text').innerText(), /out of sight/i);
-  assert(await page.locator('#cursor-banner').getByRole('button', { name: /\[T\]/ }).isDisabled());
+  assert(await page.locator('#cursor-banner').getByRole('button', { name: /\[T\]/, includeHidden: true }).isDisabled());
   assert.equal(await point(-1), -1);
   const before = messages.length;
   await page.keyboard.press('T');
@@ -922,7 +929,12 @@ export async function checkBnInput(page, messages) {
   await modal.waitFor(hidden);
   assert.equal(messages.length, before, 'client-only keys sent a game command');
 
+  // Read the marks from the letters first, then check that the sprites
+  // follow the cursor.
+  await chartSprites(page, false);
   await checkOvermapKeys(page, messages);
+  await chartSprites(page, true);
+  await checkOvermapSprites(page, messages);
   const open = async (key, id) => {
     const count = messages.length;
     await press(key);
@@ -931,7 +943,7 @@ export async function checkBnInput(page, messages) {
     assert.equal(snapshot.list?.id, id);
     assert.equal(snapshot.action, initial.action);
     assert.deepEqual(snapshot.hud.place, initial.hud.place);
-    await page.locator(snapshot.map ? '#cursor-banner' : '#list-modal').waitFor();
+    await page.locator(snapshot.map ? ':is(#cursor-banner, #look-sheet):visible' : '#list-modal').first().waitFor();
   };
   const close = async key => {
     const count = messages.length;
@@ -963,7 +975,7 @@ export async function checkBnInput(page, messages) {
   const player = messages.at(-1).snapshot.scene.player.at;
   assert.deepEqual(messages.at(-1).snapshot.scene.focus, { x: player.x - 1, y: player.y });
   await press('ArrowRight');
-  await page.locator('#inspect-coords').filter({ hasText: `${player.x},${player.y}` }).waitFor();
+  await page.locator('#inspect-coords').filter({ hasText: `${player.x},${player.y}` }).waitFor({ state: 'attached' });
   await press('z');
   await close('Escape');
   assert.equal(await centerPixels(page), enlargedPan, 'leaving LOOK keeps zoom and restores the follow offset');
@@ -994,12 +1006,12 @@ export async function checkBnInput(page, messages) {
   await focus.filter({ hasText: 'EFFECTS' }).waitFor();
   // A touch on a different section should select that exact skill without
   // toggling training or requiring a second touch to move the cursor.
-  await sheet.locator('.char-sheet-grid > .cs-box').nth(2).locator('.cs-row').nth(4).click();
+  await sheet.locator('[data-box=skills] .cs-row').nth(4).click();
   await waitFor(() => messages.at(-1).snapshot.character_sheet?.offset === 4, 'touched skill');
   await focus.filter({ hasText: 'SKILLS' }).waitFor();
   await close('Escape');
   await open(')', 'scoreboard');
-  const tabs = page.locator('#list-modal .modal-title-wrap .bn-opt-tab');
+  const tabs = page.locator('#list-modal .frame-tab');
   assert.deepEqual(await tabs.allTextContents(), ['ACHIEVEMENTS', 'SCORES', 'KILLS']);
   await tabs.last().click();
   await waitFor(() => messages.at(-1).snapshot.list?.tabs?.active === 2, 'kill tab');
@@ -1089,6 +1101,43 @@ async function checkOvermapTouch(page, step) {
     await session?.send('Emulation.setTouchEmulationEnabled', { enabled: false });
     await session?.detach();
   }
+}
+
+// The sprite chart must stay painted at every size and select the clicked tile.
+async function checkOvermapSprites(page, messages) {
+  const center = () => messages.at(-1).snapshot.map_notes.center;
+  const canvas = page.locator('.scenario-chart canvas.om-canvas');
+  const send = async activate => {
+    const before = messages.length;
+    await activate();
+    await waitFor(() => messages.length > before, 'overmap sprites');
+  };
+  const original = page.viewportSize();
+  await send(() => page.keyboard.press('m'));
+  const [x, y, z] = center();
+  for (const size of [original, { width: 320, height: 568 }, { width: 568, height: 300 }]) {
+    await page.setViewportSize(size);
+    await canvas.waitFor();
+    assert.equal(await page.locator('.scenario-chart .screen-pre').count(), 0);
+    const picture = () => canvas.evaluate(node => new Promise(resolve => requestAnimationFrame(() => {
+      const box = node.closest('.om-viewport').getBoundingClientRect();
+      const [px, py] = [node.width >> 1, node.height >> 1];
+      const data = node.getContext('2d').getImageData(px - 40, py - 40, 80, 80).data;
+      const colors = new Set();
+      for (let i = 0; i < data.length; i += 4) colors.add(data[i] << 16 | data[i + 1] << 8 | data[i + 2]);
+      const cell = node.getBoundingClientRect().width / Math.round(window.chartColumns);
+      resolve({ colors: colors.size, cell, at: [box.x + box.width / 2, box.y + box.height / 2] });
+    })));
+    await page.evaluate(columns => { window.chartColumns = columns; }, messages.at(-1).snapshot.chart_tiles.size[0]);
+    const { colors, cell, at } = await picture();
+    assert(colors > 4, `overmap sprites at ${size.width}×${size.height}: ${colors} colors`);
+    await send(() => page.mouse.click(at[0] + cell, at[1]));
+    assert.deepEqual(center(), [x + 1, y, z]);
+    await send(() => page.keyboard.press('0'));
+    assert.deepEqual(center(), [x, y, z]);
+  }
+  await page.setViewportSize(original);
+  await send(() => page.keyboard.press('Escape'));
 }
 
 // Pan away from the player before zooming so an implicit recenter is visible.
@@ -1387,7 +1436,7 @@ async function checkInventoryKeys(page, messages) {
   // Grouping by category can reorder the items on this page.
   const second = state().inventory.rows[1];
   await rows.nth(1).click();
-  await sheet.locator('.inventory-detail .inventory-name').filter({ hasText: second.name }).waitFor();
+  await sheet.locator('.inventory-detail .inventory-name').filter({ hasText: second.name }).waitFor({ state: 'attached' });
   assert.equal(state().inventory.selected, 1);
   await press('Enter');
   const choices = sheet.locator('.inventory-action');

@@ -405,7 +405,8 @@ pub(super) struct WireSnapshot<'a> {
     screen: WireScreen<'a>,
     scene: WireScene<'a>,
     hud: WireHud<'a>,
-    actions: &'a [ActionItem],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    actions: Option<&'a [ActionItem]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     suggested_actions: Option<&'a [&'static str]>,
     navigation: &'a [ActionItem],
@@ -435,6 +436,16 @@ pub(super) struct WireSnapshot<'a> {
     overmap_mini: WireOvermap<'a>,
     #[serde(skip_serializing_if = "Option::is_none")]
     map_notes: Option<&'a crate::map_notes::NoteSheet>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chart_tiles: Option<&'a crate::view::chart::ChartTiles>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    look_sheet: Option<&'a crate::view::look::sheet::LookSheet>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    journal: Option<&'a crate::view::community::JournalSheet>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    powers: Option<&'a crate::view::power_sheet::PowerSheet>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    log_now: Option<u64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     nearby: &'a Vec<crate::view::snapshot::NearbyEntity>,
     #[serde(skip_serializing_if = "messages_is_empty")]
@@ -448,6 +459,9 @@ pub(super) struct WireSnapshot<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     recipes: Option<&'a crate::view::snapshot::RecipeSheet>,
     heard: &'a Heard,
+    /// Fields left out because they are those of the previous frame.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    same: Vec<&'static str>,
 }
 
 fn overmap_is_none(mini: &WireOvermap<'_>) -> bool {
@@ -499,6 +513,11 @@ impl<'a> WireSnapshot<'a> {
             overmap_mini,
             public_chart,
             map_notes,
+            chart_tiles,
+            look_sheet,
+            journal,
+            powers,
+            log_now,
             nearby,
             messages,
             character_sheet,
@@ -600,7 +619,7 @@ impl<'a> WireSnapshot<'a> {
             },
             scene,
             hud: wire_hud,
-            actions: if private_panel { &[] } else { actions },
+            actions: Some(if private_panel { &[] } else { actions }),
             suggested_actions: (!redact_seed && !suggested_actions.is_empty())
                 .then_some(suggested_actions),
             navigation: if private_panel { &[] } else { navigation },
@@ -621,6 +640,23 @@ impl<'a> WireSnapshot<'a> {
             } else {
                 map_notes.as_deref()
             },
+            chart_tiles: if redact_seed {
+                None
+            } else {
+                chart_tiles.as_deref()
+            },
+            look_sheet: if redact_seed {
+                None
+            } else {
+                look_sheet.as_deref()
+            },
+            journal: if redact_seed {
+                None
+            } else {
+                journal.as_deref()
+            },
+            powers: if redact_seed { None } else { powers.as_deref() },
+            log_now: log_now.filter(|_| !redact_seed),
             nearby,
             messages: wire_messages,
             character_sheet,
@@ -641,6 +677,7 @@ impl<'a> WireSnapshot<'a> {
                 recipes.as_deref()
             },
             heard,
+            same: Vec::new(),
         }
     }
 }
@@ -1040,6 +1077,9 @@ pub(super) struct SceneEncoder {
     id_index: BTreeMap<String, u16>,
     cells: Vec<Option<WireCell>>,
     has_state: bool,
+    /// The bulky parts that rarely change, as this connection last got them.
+    actions: Vec<ActionItem>,
+    overmap: Option<OvermapMini>,
 }
 
 impl SceneEncoder {
@@ -1054,6 +1094,8 @@ impl SceneEncoder {
             id_index: BTreeMap::new(),
             cells: Vec::new(),
             has_state: false,
+            actions: Vec::new(),
+            overmap: None,
         }
     }
 
@@ -1084,12 +1126,43 @@ impl SceneEncoder {
         if same_frame {
             if let Some(delta_scene) = self.try_encode_delta(scene, snapshot.action, total.unwrap())
             {
-                return WireSnapshot::from_snapshot(snapshot, delta_scene, redact_seed);
+                let mut wire = WireSnapshot::from_snapshot(snapshot, delta_scene, redact_seed);
+                self.leave_out_repeats(&mut wire);
+                return wire;
             }
         }
 
         let full_scene = self.encode_full(scene, snapshot.action, total);
-        WireSnapshot::from_snapshot(snapshot, full_scene, redact_seed)
+        let mut wire = WireSnapshot::from_snapshot(snapshot, full_scene, redact_seed);
+        // A full frame stands alone.
+        self.actions.clear();
+        self.overmap = None;
+        self.leave_out_repeats(&mut wire);
+        wire
+    }
+
+    /// The action buttons and the overview map are two thirds of the frame
+    /// that answers a step, and a step seldom changes them. Compare what this
+    /// connection would get, after any redaction, with what it got last.
+    fn leave_out_repeats(&mut self, wire: &mut WireSnapshot<'_>) {
+        if let Some(actions) = wire.actions {
+            if !actions.is_empty() && self.actions == actions {
+                wire.actions = None;
+                wire.same.push("actions");
+            } else {
+                self.actions = actions.to_vec();
+            }
+        }
+        let overmap = match &wire.overmap_mini {
+            WireOvermap::Borrowed(mini) => mini.as_ref(),
+            WireOvermap::Redacted(mini) => mini.as_ref(),
+        };
+        if overmap.is_none() || self.overmap.as_ref() != overmap {
+            self.overmap = overmap.cloned();
+        } else {
+            wire.overmap_mini = WireOvermap::Redacted(None);
+            wire.same.push("overmap_mini");
+        }
     }
 
     fn try_encode_delta<'a>(

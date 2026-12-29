@@ -263,6 +263,7 @@ impl<'s, 'a> Seen<'s, 'a> {
                     tiles: look.tiles.clone(),
                     glyph: look.symbol,
                     color: map_colors(&look.color).0,
+                    walk: crt_core::Map::plain_footing(catalog, id),
                 };
                 Some((id.clone(), style))
             })
