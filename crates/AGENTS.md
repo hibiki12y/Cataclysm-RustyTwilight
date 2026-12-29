@@ -91,6 +91,11 @@
   clock and remaining charges for full and partial selections, then replay
   an older save that collected each rag individually. To fill the bag after
   disassembly, take off the second sheet. Starting gear requires turn zero.
+  With the knife in hand, request nine rags plus the thread, then ten
+  plus the thread from the same save. Only the second request asks about
+  the rags. Cancel either question and check the thread is already stored.
+  After a swap, drop the whole pile and split it again. Compare the charges,
+  mass and volume and replay an older command that took just nine.
   Cycle z and Z on the map, in look mode and while aiming. Repeat keydown
   before keyup to check held zoom. Hold a prompt key through dismissal, then
   check the position and action count on the next reply. Test wheel and

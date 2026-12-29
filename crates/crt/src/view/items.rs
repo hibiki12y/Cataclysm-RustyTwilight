@@ -382,7 +382,12 @@ impl View {
         } else {
             session.menu.id?
         };
-        let name = self.instance_name(&session.mission, world.instance(id)?);
+        let name = self.line_name(&session.mission, world.instance(id)?);
+        let name = if choice.disposing {
+            name
+        } else {
+            choice.target_name(name)
+        };
         Some(match (choice.disposing, self.language.korean()) {
             (false, false) => format!("Not enough capacity to stash {name}."),
             (false, true) => format!("{name} 보관 공간이 부족합니다."),

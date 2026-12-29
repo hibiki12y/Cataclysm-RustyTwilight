@@ -108,7 +108,7 @@ impl Language {
                 )
             };
             let id = game.menu.id.expect("capacity question");
-            let target = name(id);
+            let target = choice.target_name(name(id));
             let old = choice.held.map(name);
             return choice
                 .keys(world, id)

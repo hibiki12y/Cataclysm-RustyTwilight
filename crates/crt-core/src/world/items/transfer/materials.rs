@@ -1,54 +1,125 @@
 //! A dismantled sheet leaves separate physical ids for the charges of
 //! one rag stack. Keep those ids in old saves and in the survivor's bag.
-use super::{super::found::is_charge_stackable, World};
-use crate::{Action, Outcome};
+use super::{super::found::is_charge_stackable, gates, TransferPlace, World};
+use crate::{Action, Outcome, PickupGear};
 use anyhow::{ensure, Context, Result};
 
 impl World<'_> {
-    /// The prefix of this ground stack that fits as one pickup. Return
-    /// zero for singletons and when the first item needs its own question.
-    pub fn pickup_material_count(&self, ids: &[u64]) -> usize {
-        let Some(first) = ids.first().and_then(|&id| self.instance(id)) else {
-            return 0;
-        };
-        if ids.len() < 2
+    /// Check the requested stack as a unit. A dismantled material may have
+    /// one id per charge, while a pile put down from the hands has just one.
+    /// Other items still need their ordinary pickup and ownership checks.
+    pub fn pickup_material_preview(&self, ids: &[u64], amount: u32) -> Option<Outcome> {
+        let first = self.instance(*ids.first()?)?;
+        let units = u32::from(self.pack_charges(first.id)?);
+        if amount < 2
             || !is_charge_stackable(self.map.catalog(), first.kind)
-            || self.pack_charges(first.id) != Some(1)
-            || !matches!(self.pickup_preview(first.id), Outcome::PickedUp(_))
+            || units == 0
+            || ids.len() != amount.div_ceil(units) as usize
+            || !ids.windows(2).all(|pair| pair[0] < pair[1])
+            || !matches!(
+                self.pickup_preview(first.id),
+                Outcome::PickedUp(_) | Outcome::NoStorage | Outcome::TooHeavy
+            )
         {
-            return 0;
+            return None;
         }
-        let mut load = self.load();
-        let count = ids
-            .iter()
-            .take_while(|&&id| {
-                let Some(item) = self.instance(id) else {
-                    return false;
-                };
-                if item.position != first.position
-                    || self.foreign_item(id).is_some()
-                    || !self.same_item_stack(first.id, id)
-                    || self.holds_solids(id)
-                    || self.contents(id).is_some()
-                {
-                    return false;
-                }
-                let (weight, volume) = self.dimensions(item);
-                if self.limited_inventory()
-                    && !load.can_store(weight, volume, self.dangerous_pickups)
-                {
-                    return false;
-                }
-                load.weight_mg = load.weight_mg.saturating_add(weight);
-                load.volume_ml = load.volume_ml.saturating_add(volume);
-                true
-            })
-            .count();
-        if count > 1 {
-            count
+        let mut left = amount;
+        let mut weight = 0_u64;
+        let mut volume = 0_u64;
+        for &id in ids {
+            if self.instance(id)?.position != first.position
+                || self.foreign_item(id).is_some()
+                || !self.same_item_stack(first.id, id)
+                || self.holds_solids(id)
+                || self.contents(id).is_some()
+            {
+                return None;
+            }
+            let take = units.min(left);
+            let (mg, ml) = self.transfer_dimensions(id, take);
+            left -= take;
+            weight = weight.saturating_add(mg);
+            volume = volume.saturating_add(ml);
+        }
+        if self.limited_inventory() {
+            let load = self.load();
+            if !load.can_lift(weight, self.dangerous_pickups) {
+                return Some(Outcome::TooHeavy);
+            }
+            if !load.can_store(weight, volume, self.dangerous_pickups) {
+                return Some(Outcome::NoStorage);
+            }
+        }
+        Some(Outcome::PickedUp(first.kind))
+    }
+
+    /// Only a confirmed wield needs one physical id in the hands. Stage the
+    /// exact group on a copy so cancellation and a failed swap keep every id.
+    fn material_in_hand(&self, first: u64, amount: u32) -> Result<(Self, u64)> {
+        let at = self
+            .instance(first)
+            .and_then(|it| it.position)
+            .context("missing material")?;
+        let group = self
+            .place_groups(TransferPlace::Ground(at))
+            .into_iter()
+            .find(|ids| ids.first() == Some(&first))
+            .context("missing material stack")?;
+        let units = self.item_units(first);
+        ensure!(units != 0, "empty material stack");
+        let count = amount.div_ceil(units) as usize;
+        let ids = group.get(..count).context("invalid material quantity")?;
+        ensure!(
+            self.in_wave(gates::W_MAPGEN_RULES)
+                && self.pickup_material_preview(ids, amount) == Some(Outcome::NoStorage),
+            "invalid material pickup"
+        );
+        let charges = u16::try_from(amount)?;
+        let mut next = self.clone();
+        let held = if amount < units {
+            next.divide_pack(first, amount)?
         } else {
-            0
-        }
+            if ids.len() > 1 {
+                next.set_pack_charges(first, charges);
+                let mut left = amount - units;
+                for &id in &ids[1..] {
+                    let take = units.min(left);
+                    next.consume_material(id, u16::try_from(take)?);
+                    left -= take;
+                }
+            }
+            first
+        };
+        Ok((next, held))
+    }
+
+    /// Offer only swaps that work for the weight and size of the entire pile.
+    pub fn material_wield_choices(&self, first: u64, amount: u32) -> Vec<PickupGear> {
+        use PickupGear::*;
+        let Ok((next, id)) = self.material_in_hand(first, amount) else {
+            return vec![];
+        };
+        [Wield, StowAndWield, DropAndWield]
+            .into_iter()
+            .filter(|&gear| matches!(next.pickup_equip_preview(id, gear), Outcome::Wielded(_)))
+            .collect()
+    }
+
+    /// Recheck the pile and the old weapon on both live input and replay.
+    pub fn wield_materials(
+        &mut self,
+        first: u64,
+        amount: u32,
+        gear: PickupGear,
+    ) -> Result<Outcome> {
+        let (mut next, id) = self.material_in_hand(first, amount)?;
+        let outcome = next.apply(Action::EquipPickup(id, gear));
+        ensure!(
+            matches!(outcome, Outcome::Wielded(_)),
+            "cannot wield this stack"
+        );
+        *self = next;
+        Ok(outcome)
     }
 
     /// BN pays 100 moves for the selected charges together. Run the normal
@@ -56,8 +127,10 @@ impl World<'_> {
     pub fn pickup_materials(&mut self, ids: &[u64]) -> Result<usize> {
         ensure!(
             ids.len() >= 2
-                && ids.windows(2).all(|pair| pair[0] < pair[1])
-                && self.pickup_material_count(ids) == ids.len(),
+                && matches!(
+                    self.pickup_material_preview(ids, u32::try_from(ids.len())?),
+                    Some(Outcome::PickedUp(_))
+                ),
             "invalid material stack"
         );
         let start = self.elapsed_moves();

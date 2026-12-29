@@ -146,10 +146,7 @@ fn material_pickups_respect_squares_labels_and_discrete_equipment() {
     reload(&game);
 }
 
-/// With a spare sheet in the backpack there is room for nine rags. Keep
-/// the rest and the next marked material in place when the bag fills up.
-#[test]
-fn a_full_bag_stops_a_material_pickup_before_the_next_row() {
+fn loaded_bag() -> Session<'static> {
     let mut game = cut_sheet();
     let w = &game.mission.world;
     let extra = w
@@ -159,26 +156,65 @@ fn a_full_bag_stops_a_material_pickup_before_the_next_row() {
         .id;
     game.replay(&format!(";{extra}e")).unwrap();
     assert_eq!(game.mission.world.load().volume_ml, 4125);
-    let before = game.mission.world.elapsed_moves();
-    let mut desk = Table::new(&game);
-    desk.done(action("pickup"), &mut game);
-    for key in ["b", "c"] {
-        desk.done(action(&format!("pickup/key/{key}")), &mut game);
-    }
-    desk.press(Input::Enter, &mut game);
-    let w = &game.mission.world;
-    assert_eq!(w.elapsed_moves() - before, 100);
-    assert!(!w.instance(extra).unwrap().equipped);
-    assert_eq!(w.load().volume_ml, 6375);
-    let remaining = |name| {
-        w.ground_instances_at(w.player())
-            .filter(|it| w.item_id(it.kind) == name)
+    game
+}
+
+fn materials_at(w: &crt_core::World<'_>, at: Option<Point>) -> [u32; 2] {
+    ["rag", "thread"].map(|name| {
+        w.instances()
+            .filter(|it| it.position == at && w.item_id(it.kind) == name)
             .map(|it| w.item_units(it.id))
-            .sum::<u32>()
-    };
-    assert_eq!(remaining("rag"), 11);
-    assert_eq!(remaining("thread"), 50);
-    reload(&game);
+            .sum()
+    })
+}
+
+/// The shelter bench has 20 rags and 50 thread. The unselected tenth
+/// rag stays put, but a request for ten must ask about the whole amount.
+#[test]
+fn a_full_bag_checks_the_requested_charges_before_taking_any() {
+    let start = loaded_bag();
+    let before = start.mission.world.elapsed_moves();
+    for (keys, requested, taken, thread, cost) in [
+        ("bc", 20, 0, 50, 100),
+        ("cb", 20, 0, 50, 100),
+        ("b", 20, 0, 0, 0),
+        ("10b25c", 10, 0, 25, 100),
+        ("9bc", 0, 9, 50, 200),
+        ("9b", 0, 9, 0, 100),
+    ] {
+        let mut game = reload(&start);
+        let mut desk = Table::new(&game);
+        ask_about_materials(&mut game, &mut desk, keys);
+        if requested > 0 {
+            assert_eq!(game.mode, Mode::Nearby, "{keys}");
+            let snap = Snapshot::for_web(&game, Default::default(), Language::En);
+            let inv = serde_json::to_value(snap.inventory.unwrap()).unwrap();
+            assert_eq!(
+                inv["pickup"]["overflow"],
+                format!("Not enough capacity to stash rag ({requested}).")
+            );
+            assert_eq!(snap.actions[0].key, Some('w'));
+            assert!(!snap.actions.iter().any(|a| a.key == Some('W')));
+            game = reload(&game);
+            desk.press(Input::Esc, &mut game);
+        }
+        let w = &game.mission.world;
+        assert_eq!(game.mode, Mode::Move, "{keys}");
+        assert_eq!(w.elapsed_moves() - before, cost, "{keys}");
+        assert_eq!(w.weapon_instance(), start.mission.world.weapon_instance());
+        assert_eq!(materials_at(w, None), [taken, thread], "{keys}");
+        assert_eq!(
+            materials_at(w, Some(w.player())),
+            [20 - taken, 50 - thread],
+            "{keys}"
+        );
+        let mut replay = reload(&start);
+        replay
+            .replay(&game.commands()[start.commands().len()..])
+            .unwrap();
+        assert_same(&game, &replay, keys);
+        reload(&game);
+    }
 }
 
 /// A group of claimed rags goes through the same theft question as a
@@ -209,4 +245,285 @@ fn a_material_pickup_cannot_bypass_ownership() {
         assert_eq!(w.item_owner(id), Some("free_merchants"));
         assert_eq!(w.instance(id).unwrap().position, Some(w.player()));
     }
+}
+
+fn ask_about_materials(game: &mut Session<'static>, desk: &mut Table, keys: &str) {
+    desk.done(action("pickup"), game);
+    for key in keys.chars() {
+        desk.done(action(&format!("pickup/key/{key}")), game);
+    }
+    desk.press(Input::Enter, game);
+}
+
+/// Asking and canceling cannot combine or move the rags. Only a confirmed
+/// decision about the knife may put the selected quantity in the hands.
+#[test]
+fn a_material_swap_commits_only_the_requested_quantity_and_replays() {
+    let start = loaded_bag();
+    let knife = start.mission.world.weapon_instance().unwrap();
+    let mut desk = Table::new(&start);
+    for (keys, amount, thread) in [("bc", 20, 50), ("10b25c", 10, 25)] {
+        let mut game = reload(&start);
+        ask_about_materials(&mut game, &mut desk, keys);
+        let id = game.menu.id.unwrap();
+        let before = game.mission.world.elapsed_moves();
+        let bag = game.mission.world.load();
+        let other = if amount == 10 { 20 } else { 10 };
+        desk.refused(
+            action(&format!("pickup/overflow/{id}/{knife}/{other}/w")),
+            &mut game,
+            crate::client::Refused::NotNow,
+        );
+        let mut choose = reload(&game);
+        desk.press(Input::Char('w'), &mut choose);
+        assert_eq!(choose.mission.world.elapsed_moves(), before);
+        assert_eq!(choose.commands(), game.commands());
+        let mut cancel = reload(&choose);
+        desk.press(Input::Esc, &mut cancel);
+        let w = &cancel.mission.world;
+        assert_eq!(w.weapon_instance(), Some(knife));
+        assert_eq!(w.elapsed_moves(), before);
+        assert_eq!(w.load(), bag);
+        assert_eq!(materials_at(w, None), [0, thread]);
+        assert!((id..id + 20)
+            .all(|i| w.item_units(i) == 1 && w.instance(i).unwrap().position == Some(w.player())));
+        for key in ['1', '2'] {
+            let mut typed = reload(&choose);
+            let mut tapped = reload(&choose);
+            let button = Snapshot::for_web(&tapped, Default::default(), Language::Ko)
+                .actions
+                .into_iter()
+                .find(|a| a.key == Some(key))
+                .unwrap()
+                .pick;
+            desk.done(button, &mut tapped);
+            desk.press(Input::Char(key), &mut typed);
+            assert_same(&typed, &tapped, keys);
+            let w = &typed.mission.world;
+            assert_eq!(typed.mode, Mode::Move);
+            let stow = key == '1';
+            let (knife_weight, knife_volume) = w.transfer_dimensions(knife, 1);
+            let (weight, volume) = w.transfer_dimensions(id, amount);
+            assert_eq!(
+                (weight, volume),
+                (80_000 * u64::from(amount), 250 * u64::from(amount))
+            );
+            assert_eq!(w.weapon_instance(), Some(id));
+            assert_eq!(w.item_units(id), amount);
+            assert_eq!(
+                w.instance(knife).unwrap().position,
+                (!stow).then(|| w.player())
+            );
+            assert_eq!(
+                w.load().volume_ml,
+                bag.volume_ml + if stow { knife_volume } else { 0 }
+            );
+            assert_eq!(
+                w.load().weight_mg,
+                bag.weight_mg + weight - if stow { 0 } else { knife_weight }
+            );
+            assert_eq!(materials_at(w, None), [amount, thread]);
+            assert_eq!(
+                materials_at(w, Some(w.player())),
+                [20 - amount, 50 - thread]
+            );
+            assert_eq!(w.elapsed_moves() - before, if stow { 200 } else { 100 });
+            let mut replay = reload(&start);
+            replay
+                .replay(&typed.commands()[start.commands().len()..])
+                .unwrap();
+            assert_same(&typed, &replay, keys);
+            reload(&typed);
+        }
+    }
+}
+
+/// A pile put down after a swap is still a normal source of counted
+/// charges for the pickup list, saved games and the crafting planner.
+#[test]
+fn putting_down_a_wielded_material_allows_splitting_and_consumption() {
+    use crt_core::crafting::{Component, Requirements};
+    let start = loaded_bag();
+    let mut game = reload(&start);
+    let mut desk = Table::new(&game);
+    ask_about_materials(&mut game, &mut desk, "bc");
+    let id = game.menu.id.unwrap();
+    desk.press(Input::Char('w'), &mut game);
+    desk.press(Input::Char('1'), &mut game);
+    game = reload(&game);
+    game.replay(&format!(";{id}.")).unwrap();
+    let mut game = reload(&game);
+    let w = &game.mission.world;
+    assert_eq!(w.weapon_instance(), None);
+    assert_eq!(w.item_units(id), 20);
+    assert_eq!(w.instance(id).unwrap().position, Some(w.player()));
+    let empty = w.load();
+    let mut hands = reload(&game);
+    ask_about_materials(&mut hands, &mut desk, "10b");
+    let mut hands = reload(&hands);
+    desk.press(Input::Char('w'), &mut hands);
+    let w = &hands.mission.world;
+    let half = w.weapon_instance().unwrap();
+    assert_ne!(half, id);
+    assert_eq!((w.item_units(id), w.item_units(half)), (10, 10));
+    assert_eq!(w.load().weight_mg, empty.weight_mg + 800_000);
+    assert_eq!(w.load().volume_ml, empty.volume_ml);
+    // The two ten-charge packs now form one row. A second partial
+    // swap must also leave the unused charges on their original square.
+    let mut hands = reload(&hands);
+    hands.replay(&format!(";{half}.")).unwrap();
+    ask_about_materials(&mut hands, &mut desk, "15b");
+    let mut hands = reload(&hands);
+    desk.press(Input::Char('w'), &mut hands);
+    let w = &hands.mission.world;
+    assert_eq!(w.item_units(w.weapon_instance().unwrap()), 15);
+    assert_eq!(materials_at(w, Some(w.player())), [5, 0]);
+    assert_eq!(w.load().weight_mg, empty.weight_mg + 1_200_000);
+    assert_eq!(w.load().volume_ml, empty.volume_ml);
+    reload(&hands);
+    ask_about_materials(&mut game, &mut desk, "9b");
+    assert_eq!(game.mode, Mode::Move);
+    let mut game = reload(&game);
+    let w = &game.mission.world;
+    assert_eq!(materials_at(w, None), [9, 50]);
+    assert_eq!(materials_at(w, Some(w.player())), [11, 0]);
+    assert_eq!(w.load().weight_mg, empty.weight_mg + 720_000);
+    assert_eq!(w.load().volume_ml, empty.volume_ml + 2250);
+    let mut replay = reload(&start);
+    replay
+        .replay(&game.commands()[start.commands().len()..])
+        .unwrap();
+    assert_same(&game, &replay, "split after wield");
+    let recipes = game.mission.recipes().unwrap();
+    let w = &mut game.mission.world;
+    let needs = |count| Requirements {
+        components: vec![vec![Component {
+            id: "rag".into(),
+            count,
+            recoverable: true,
+        }]],
+        ..Default::default()
+    };
+    assert!(w.consume_requirements(recipes, &needs(21), 1).is_err());
+    w.consume_requirements(recipes, &needs(12), 1).unwrap();
+    let remaining = materials_at(w, None)[0] + materials_at(w, Some(w.player()))[0];
+    assert_eq!(remaining, 8);
+    let mut game = reload(&game);
+    let w = &mut game.mission.world;
+    w.consume_requirements(recipes, &needs(8), 1).unwrap();
+    assert_eq!(materials_at(w, None), [0, 50]);
+    assert_eq!(materials_at(w, Some(w.player())), [0, 0]);
+    assert_eq!(w.load(), empty);
+    reload(&game);
+}
+
+/// A pre-fix replay named the nine affordable ids then tried the tenth.
+/// Its physical commands and elapsed time stay valid on the new reader.
+#[test]
+fn an_old_prefix_command_still_takes_nine_and_leaves_the_thread() {
+    let mut game = loaded_bag();
+    let w = &game.mission.world;
+    let first = w
+        .ground_instances_at(w.player())
+        .filter(|it| w.item_id(it.kind) == "rag")
+        .map(|it| it.id)
+        .min()
+        .unwrap();
+    let before = w.elapsed_moves();
+    game.replay(&format!(
+        "{{transfer:{}:material_pickup=39}},{}.",
+        first * 2,
+        first + 9
+    ))
+    .unwrap();
+    let w = &game.mission.world;
+    assert_eq!(w.elapsed_moves() - before, 100);
+    assert_eq!(materials_at(w, None), [9, 0]);
+    assert_eq!(materials_at(w, Some(w.player())), [11, 50]);
+    reload(&game);
+}
+
+/// The first ten rags can be wielded together. Neither a neighboring
+/// owner's pile nor a labeled rag in the same square can fill that request.
+#[test]
+fn a_material_swap_rechecks_the_owner_and_state_of_every_charge() {
+    let mut game = loaded_bag();
+    let w = &mut game.mission.world;
+    let here = w.player();
+    let mut ids = w
+        .ground_instances_at(here)
+        .filter(|it| w.item_id(it.kind) == "rag")
+        .map(|it| it.id)
+        .collect::<Vec<_>>();
+    ids.sort_unstable();
+    for &id in &ids[10..14] {
+        w.set_item_owner(id, Some("free_merchants")).unwrap();
+    }
+    for &id in &ids[14..18] {
+        w.set_item_owner(id, Some("old_guard")).unwrap();
+    }
+    for &id in &ids[18..] {
+        w.update_item_state(id, |state| {
+            state.vars.insert("item_label".into(), "Ada".into());
+        })
+        .unwrap();
+    }
+    let before = w.elapsed_moves();
+    for (id, count) in [
+        (ids[0], 11),
+        (ids[1], 10),
+        (ids[10], 4),
+        (ids[14], 4),
+        (ids[0], 9),
+    ] {
+        assert!(w
+            .wield_materials(id, count, crt_core::PickupGear::DropAndWield)
+            .is_err());
+    }
+    assert_eq!(w.elapsed_moves(), before);
+    assert_eq!(materials_at(w, Some(here)), [20, 50]);
+    let mut desk = Table::new(&game);
+    desk.done(action("pickup"), &mut game);
+    desk.done(action(&format!("pickup/toggle/{}", ids[0])), &mut game);
+    desk.press(Input::Enter, &mut game);
+    let mut game = reload(&game);
+    desk.press(Input::Char('w'), &mut game);
+    desk.press(Input::Char('1'), &mut game);
+    let game = reload(&game);
+    let w = &game.mission.world;
+    assert_eq!(w.weapon_instance(), Some(ids[0]));
+    assert_eq!(w.item_units(ids[0]), 10);
+    for &id in &ids[10..] {
+        assert_eq!(w.item_units(id), 1);
+        assert_eq!(w.instance(id).unwrap().position, Some(here));
+    }
+    for &id in &ids[10..14] {
+        assert_eq!(w.item_owner(id), Some("free_merchants"));
+    }
+    for &id in &ids[14..18] {
+        assert_eq!(w.item_owner(id), Some("old_guard"));
+    }
+    for &id in &ids[18..] {
+        assert_eq!(w.item_state(id).unwrap().vars["item_label"], "Ada");
+    }
+}
+
+/// An attack during the thread pickup must interrupt the batch before
+/// opening a question or sending a second command for the rags.
+#[test]
+fn an_interrupted_pickup_does_not_continue_to_the_material_prompt() {
+    let mut game = loaded_bag();
+    add_visible_attacker(&mut game);
+    let mut replay = reload(&game);
+    let before = game.mission.world.elapsed_moves();
+    let mut desk = Table::new(&game);
+    ask_about_materials(&mut game, &mut desk, "bc");
+    let w = &game.mission.world;
+    assert_eq!(game.mode, Mode::Move);
+    assert!(w.pickup_interrupted(before));
+    assert_eq!(materials_at(w, None), [0, 50]);
+    assert_eq!(materials_at(w, Some(w.player())), [20, 0]);
+    let from = replay.commands().len();
+    replay.replay(&game.commands()[from..]).unwrap();
+    assert_same(&game, &replay, "interrupted before swap");
 }

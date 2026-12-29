@@ -4,12 +4,13 @@ use super::{Item, ItemInstance, Outcome, World};
 use crate::{ArmorLayer, BodySite, PickupGear};
 
 impl World<'_> {
-    /// A garment can occupy the hands without becoming a weapon in the
+    /// A garment or a pile of material can occupy the hands without becoming a weapon in the
     /// catalog, in the ordinary wield list or in combat previews.
     pub(super) fn can_hold_pickup(&self, id: u64, kind: Item) -> bool {
         self.can_wield_instance(id, kind)
             || (self.limited_inventory()
-                && self.armor_stats(kind).is_some()
+                && (self.armor_stats(kind).is_some()
+                    || super::found::is_charge_stackable(self.map.catalog(), kind))
                 && !self.needs_container(kind)
                 && self.held_tool_stats(kind).is_some())
     }
