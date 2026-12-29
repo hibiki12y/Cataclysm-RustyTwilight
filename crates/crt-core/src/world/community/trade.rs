@@ -760,6 +760,8 @@ impl World<'_> {
             report.received.push(item);
         }
         let supply = deal.take.contains_key("microcentrifuge") && self.negotiation(id).is_some();
+        // Returned containers already have a destination. Only stow new stock.
+        let first = report.received.len();
         // The record of a supply drop names the first thing received.
         let mut names: Vec<_> = deal.take.iter().collect();
         names.sort_by_key(|(name, _)| name.as_str() != "microcentrifuge");
@@ -779,6 +781,7 @@ impl World<'_> {
                 self.pay_gifts(std::slice::from_ref(&gift), report)?;
             }
         }
+        self.stow_products(&report.received[first..]);
         match lesson {
             Some((subject, price)) => {
                 // An ally keeps the balance, so only the fee can change it.
