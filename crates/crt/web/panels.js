@@ -2226,9 +2226,25 @@ function transferChoices(list) {
   return choices;
 }
 
+/** The weight and the volume of a pane. BN colours those of the survivor. */
+function transferLoad(load) {
+  const line = el('div', 'transfer-load');
+  // BN rounds a volume up, but not a weight.
+  const part = (now, most, unit, text) => {
+    const cls = load.capacity_mg == null ? '' : now > most ? 'bn-fg-red' : 'bn-fg-lgreen';
+    const span = el('span', '');
+    span.appendChild(el('span', cls, text(now)));
+    span.appendChild(el('span', '', (most == null ? '' : '/' + text(most)) + ' ' + unit));
+    line.appendChild(span);
+  };
+  part(load.weight_mg, load.capacity_mg, 'kg', mg => (mg / 1e6).toFixed(1));
+  part(load.volume_ml, load.capacity_ml, 'L', ml => roundUp(ml / 1000, 2));
+  return line;
+}
+
 function renderTransfer(modal, snapshot, canMutate, lang, handlers) {
   const { list } = snapshot;
-  const { active, labels, locations, other = [], other_filter: otherFilter } = list.transfer;
+  const { active, labels, locations, other = [], other_filter: otherFilter, sorts = [], loads = [] } = list.transfer;
   const t = (ko, en) => tr(lang, ko, en);
   const bn = handlers.keymap === 'bn';
   const choices = transferChoices(list);
@@ -2271,7 +2287,7 @@ function renderTransfer(modal, snapshot, canMutate, lang, handlers) {
   header.appendChild(close);
   modal.appendChild(header);
 
-  const body = el('div', 'transfer-panes');
+  const body = el('div', 'transfer-panes' + (active === 1 ? ' is-right' : ''));
   const index = list.rows.findIndex(row => row.selected);
   const preview = other.slice(0, MAX_MODAL_DOM_ROWS / 2);
   const rows = windowedSlice(list.rows, index, MAX_MODAL_DOM_ROWS - preview.length);
@@ -2286,6 +2302,14 @@ function renderTransfer(modal, snapshot, canMutate, lang, handlers) {
     const count = current ? (index + 1) + '/' + list.rows.length : other.length;
     heading.appendChild(el('span', 'modal-meta', String(count)));
     pane.appendChild(heading);
+    if (loads[side]) pane.appendChild(transferLoad(loads[side]));
+    const around = locations[side] === 'a';
+    const titles = el('div', 'transfer-columns' + (around ? ' has-origin' : ''));
+    titles.setAttribute('aria-hidden', 'true');
+    for (const name of [t('이름 (충전량)', 'Name (charges)'), ...(around ? [t('칸', 'src')] : []),
+      t('수량', 'amt'), t('무게', 'weight'), t('부피', 'vol')]) titles.appendChild(el('span', '', name));
+    pane.appendChild(titles);
+    if (sorts[side]) pane.appendChild(el('span', 'transfer-legend', '< [s] ' + t('정렬', 'Sort') + ': ' + sorts[side] + ' >'));
     const filter = current ? list.filter : otherFilter;
     if (filter) pane.appendChild(el('div', 'transfer-filter bn-fg-yellow', '/ ' + filter));
     const items = el('div', 'list-scroll-wrap');
@@ -2299,16 +2323,18 @@ function renderTransfer(modal, snapshot, canMutate, lang, handlers) {
       const cells = current ? row.cells : row;
       const pick = row.command;
       const select = pick?.cmd === 'choose' && pick.panel === list.id && pick.row === row.id && pick.action === ' ';
-      const item = current ? button('list-row' + (row.selected ? ' selected' : ''), '', '', select && pick)
-        : el('div', 'transfer-preview');
+      const kind = around ? ' has-origin' : '';
+      const item = current ? button('list-row' + (row.selected ? ' selected' : '') + kind, '', '', select && pick)
+        : el('div', 'transfer-preview' + kind);
       if (current) {
         item.dataset.rowId = String(row.id);
         item.setAttribute('aria-pressed', String(row.selected));
         item.appendChild(el('span', 'list-cursor', row.selected ? '»' : ' '));
       }
       item.appendChild(el('span', 'list-cell-first', cells[0]));
-      item.appendChild(el('span', 'list-cell-rest', cells[1]));
-      if (locations[side] === 'a') item.appendChild(el('span', 'transfer-origin', cells[2]));
+      if (around) item.appendChild(el('span', 'transfer-origin', cells[2]));
+      item.appendChild(el('span', 'list-cell-rest' + (cells[1] === '×1' ? ' is-single' : ''), cells[1]));
+      for (const figure of cells.slice(3, 5)) item.appendChild(el('span', 'transfer-figure', figure));
       items.appendChild(item);
     }
     pane.appendChild(items);

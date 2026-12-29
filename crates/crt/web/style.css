@@ -3729,6 +3729,52 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   .transfer-tip { display: none; }
 }
 
+.transfer-columns, .transfer-legend, .transfer-figure { display: none; }
+.transfer-load { display: flex; flex: none; flex-wrap: wrap; justify-content: flex-end; gap: 0 2ch; padding: 2px 5px; color: var(--muted); font-size: var(--t, 11px); }
+/* `advanced_inventory::print_items`: two framed panes with four columns. The
+   keys of the places stand in the corner of the pane that takes the input. */
+@media (min-width: 1081px) and (min-height: 521px) {
+  .viewport-modal:has(> .transfer-panes) { line-height: 16px; }
+  .transfer-header { flex: none; height: 32px; border-bottom: 0; }
+  .transfer-header .modal-carry-stats { display: none; }
+  .transfer-panes { gap: 1ch; margin-bottom: 8px; }
+  .transfer-pane, .transfer-pane + .transfer-pane { position: relative; padding: 8px 1ch; border: 1px solid var(--bn-dgray); color: var(--bn-dgray); }
+  .transfer-pane.active { border-color: var(--bn-gray); color: var(--bn-gray); }
+  .transfer-pane > .transfer-heading { min-height: 64px; padding: 0; border: 0; align-items: flex-start; align-content: flex-start; background: transparent; color: var(--bn-gray); font-weight: normal; }
+  .transfer-pane > .transfer-heading[aria-pressed=true] { background: transparent; color: var(--bn-green); }
+  .transfer-pane.active > .transfer-heading > .bn-fg-yellow, .transfer-pane > .transfer-heading > :is(.transfer-role, .modal-meta) { display: none; }
+  .transfer-load { padding: 0; color: inherit; font-size: inherit; }
+  .transfer-pane.active .transfer-load { color: var(--bn-white); }
+  .transfer-columns, .transfer-pane .list-row, .transfer-pane .transfer-preview {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 5ch 7ch 6ch;
+    gap: 0;
+    padding: 0 0 0 3ch;
+    min-height: 16px;
+    line-height: 16px;
+    border: 0;
+  }
+  .transfer-pane .has-origin { grid-template-columns: minmax(0, 1fr) 8ch 5ch 7ch 6ch; }
+  .transfer-columns { flex: none; color: var(--bn-gray); }
+  .transfer-pane .list-row { position: relative; color: var(--bn-gray); }
+  .transfer-pane .list-row.selected { color: var(--bn-white); }
+  .transfer-pane .list-cursor { position: absolute; left: 0; }
+  .transfer-pane .list-cell-first { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .transfer-pane .transfer-preview { color: var(--bn-dgray); }
+  .transfer-figure { display: inline; }
+  .transfer-columns > span + span, .transfer-pane :is(.list-cell-rest, .transfer-origin, .transfer-figure) { max-width: none; font-size: inherit; color: inherit; text-align: right; }
+  .transfer-pane .list-cell-rest.is-single { visibility: hidden; }
+  .transfer-pane .list-scroll-wrap { padding: 0; }
+  .transfer-legend { display: block; position: absolute; top: -8px; left: 1ch; padding: 0 1ch; background: var(--bn-black); }
+  .transfer-pane .transfer-filter { position: absolute; bottom: -9px; left: 1ch; max-width: calc(100% - 4ch); max-height: 16px; overflow: hidden; padding: 0 1ch; background: var(--bn-black); }
+  .transfer-tools > .transfer-keypad, .transfer-tools > .transfer-locations { position: absolute; top: 50px; right: calc(50% + 2.5ch); z-index: 1; gap: 0; }
+  .transfer-panes.is-right ~ .transfer-tools > :is(.transfer-keypad, .transfer-locations) { right: 3ch; }
+  .transfer-tools > .transfer-locations { flex-direction: column; align-items: flex-end; margin-right: 11ch; }
+  .transfer-locations > div { display: none; }
+  .transfer-tools :is(.transfer-keypad, .transfer-locations) > .transfer-action { min-height: 16px; padding: 0; border: 0; line-height: 16px; }
+  .transfer-tools > .transfer-options { flex-wrap: wrap; }
+}
+
 /* BN dialogue uses three fifths of the window for the conversation. */
 .dialogue {
   flex: 1;

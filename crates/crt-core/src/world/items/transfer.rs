@@ -15,6 +15,16 @@ use anyhow::{ensure, Context, Result};
 use super::{has_flag, overflow::MAX_ITEMS_IN_SQUARE, World};
 use crate::{world::gates, ItemInstance, Point};
 
+/// The load of a pane of the advanced inventory. Only a survivor has a limit
+/// of the weight.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct PlaceLoad {
+    pub weight_mg: u64,
+    pub volume_ml: u64,
+    pub capacity_mg: Option<u64>,
+    pub capacity_ml: Option<u64>,
+}
+
 /// One end of a transfer. All places are within one square of the survivor.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TransferPlace {
@@ -463,6 +473,47 @@ impl World<'_> {
             self.items.insert_batch(new_id, batch);
         }
         Ok(new_id)
+    }
+
+    /// What lies at a place, and the most it holds.
+    pub fn place_load(&self, place: TransferPlace) -> PlaceLoad {
+        let sum = |ids: &[u64]| {
+            ids.iter().fold((0_u64, 0_u64), |(weight, volume), &id| {
+                let (mg, ml) = self.stored_dimensions(id);
+                (weight.saturating_add(mg), volume.saturating_add(ml))
+            })
+        };
+        match place {
+            TransferPlace::Bag => {
+                let load = self.load();
+                PlaceLoad {
+                    weight_mg: load.weight_mg,
+                    volume_ml: load.volume_ml,
+                    capacity_mg: Some(load.capacity_mg),
+                    capacity_ml: Some(load.storage_ml),
+                }
+            }
+            TransferPlace::Ground(at) => {
+                let (weight_mg, volume_ml) = sum(&self.place_items(place));
+                let cell = self.map.at(at);
+                PlaceLoad {
+                    weight_mg,
+                    volume_ml,
+                    capacity_mg: None,
+                    capacity_ml: cell.and_then(|c| c.furniture.unwrap_or(c.terrain).max_volume_ml),
+                }
+            }
+            TransferPlace::Hold { vehicle, part } => {
+                let holds = self.cargo_holds(vehicle);
+                let hold = holds.iter().find(|hold| hold.part == part);
+                PlaceLoad {
+                    weight_mg: sum(&self.place_items(place)).0,
+                    volume_ml: hold.map_or(0, |hold| hold.used_ml),
+                    capacity_mg: None,
+                    capacity_ml: hold.map(|hold| hold.capacity_ml),
+                }
+            }
+        }
     }
 
     /// The destination can be on another map. Count only its own stacks.
