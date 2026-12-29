@@ -508,7 +508,6 @@ const LATE: &[&str] = &[
     "explosion",
     "place_trap",
     "change_scent",
-    "place_trap",
     SAMPLER,
     ARROW,
     SPLICER,
