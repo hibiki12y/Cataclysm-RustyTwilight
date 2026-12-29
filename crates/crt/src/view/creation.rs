@@ -275,7 +275,7 @@ pub(crate) fn catalog(
                 }
             }
             if s.surrounded(data) {
-                conditions.push(lang.text("적에게 포위됨", "Surrounded"));
+                conditions.push(lang.text("포위됨", "Surrounded"));
             }
             if s.forced_traits.contains("PROF_FERAL") || jobs.iter().all(|id| c.professions[*id].traits.contains("PROF_FERAL")) {
                 conditions.push(lang.text("맑은 정신 3일", "Lucidity for 3 days"));

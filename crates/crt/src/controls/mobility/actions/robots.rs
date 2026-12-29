@@ -260,7 +260,7 @@ pub(crate) const RELOAD: AnimalAction = AnimalAction {
             .map(|rounds| {
                 let detail = format!(
                     "{} {}, {} {}. {}",
-                    site.tr("휴대", "Carried"),
+                    site.tr("소지", "Carried"),
                     rounds.count,
                     site.tr("장전량", "loads"),
                     rounds.count.min(rounds.limit),
@@ -311,7 +311,7 @@ pub(crate) const UNLOAD: AnimalAction = AnimalAction {
                 );
                 let label = format!(
                     "{}: {}",
-                    site.tr("탄약 빼기", "Unload"),
+                    site.tr("비우기", "Unload"),
                     site.kind(rounds.ammo)
                 );
                 Entry::new(rounds.row(), label, detail)

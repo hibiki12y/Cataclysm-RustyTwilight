@@ -1163,8 +1163,10 @@ export class MapRenderer {
    * @param {any} scene
    * @param {any[]} blasts
    * @param {number} nowMs
+   * @param {boolean} [still] The player asks for less motion.
    */
-  startBlasts(scene, blasts, nowMs) {
+  startBlasts(scene, blasts, nowMs, still = false) {
+    if (still) return;
     const [ox, oy] = scene?.window?.origin ?? [0, 0];
     const floor = scene?.floor ?? 0;
     const zone = scene?.window ? '' : scene?.zone ?? '';

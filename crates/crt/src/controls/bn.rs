@@ -327,14 +327,17 @@ pub(super) const MOVEMENT: PanelDef = PanelDef {
     content: |_, _, lang| {
         let mut list = ListPanel::new(
             MOVEMENT.id,
-            lang.text("이동 방식 선택", "Change to which movement mode?"),
+            lang.text(
+                "어떤 이동 방식으로 변경하시겠습니까?",
+                "Change to which movement mode?",
+            ),
         );
         for (i, (key, ko, en)) in [
             ("r", "달리기", "Run"),
             ("w", "걷기", "Walk"),
-            ("c", "웅크리기", "Crouch"),
+            ("c", "앉기", "Crouch"),
             ("p", "엎드리기", "Prone"),
-            ("\"", "이동 방식 전환", "Cycle move mode"),
+            ("\"", "이동 모드 전환", "Cycle move mode"),
         ]
         .into_iter()
         .enumerate()
@@ -391,7 +394,7 @@ pub(super) const MOVEMENT: PanelDef = PanelDef {
 pub(super) const MORALE: PanelDef = PanelDef {
     id: "morale",
     key: None,
-    label: ("사기", "Morale"),
+    label: ("의욕", "Morale"),
     available: |game| game.mission.scenario_world() && game.mission.training().is_some(),
     open: |_| Step::Free,
     content: |game, _, language| crate::view::morale::list(game, language, MORALE.id),

@@ -143,6 +143,7 @@ pub const ITEMS_NESTED_STORAGE_MOVES: u16 = OPEN; // I09
 pub const ITEMS_NESTED_STORAGE_USE: u16 = OPEN; // I09
 pub const ITEMS_OWNERSHIP: u16 = OPEN; // I22
 pub const ITEMS_PACKAGES: u16 = OPEN; // I17
+pub const ITEMS_PLACE_TRAP: u16 = OPEN; // BN place_trap_actor
 pub const ITEMS_POWER_ARMOR: u16 = OPEN; // I12, X03
 pub const ITEMS_RADIO_CONTROL: u16 = OPEN; // I28
 pub const ITEMS_RECIPE_LEARNING: u16 = OPEN; // I27

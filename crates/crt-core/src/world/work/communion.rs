@@ -162,7 +162,7 @@ pub(in crate::world) const TREE_COMMUNION: Job = Job {
         }
         if !has_adjacent_tree(world) {
             return Err(Words::new(
-                "나무 옆에서만 교감할 수 있습니다.",
+                "나무에 인접한 상태일 때만 할 수 있습니다.",
                 "You can only do that next to a tree.",
             ));
         }

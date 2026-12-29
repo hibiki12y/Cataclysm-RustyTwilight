@@ -54,7 +54,7 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
             let refused = world.graze_refused();
             let (ko, en) = match world.graze()? {
                 _ if refused => (REFUSED_KO, REFUSED_EN),
-                Meal::Grass => ("풀을 뜯어먹었습니다.", "You eat the grass."),
+                Meal::Grass => ("잔디를 뜯어먹었습니다.", "You eat the grass."),
                 Meal::Underbrush => ("덤불을 먹었습니다.", "You eat the underbrush."),
             };
             tell(game, ko, en);
@@ -65,7 +65,7 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
             } else {
                 tell(
                     game,
-                    "동면하려면 배와 물이 거의 가득해야 합니다.",
+                    "동면을 시작하려면 허기와 갈증을 충분히 채운 상태여야 합니다.",
                     "You need to be nearly full of food and water to enter hibernation.",
                 );
             }
@@ -99,9 +99,12 @@ fn drink(game: &mut Session, at: Point) -> Result<()> {
     let (ko, en) = if report.refused {
         (REFUSED_KO, REFUSED_EN)
     } else if report.poppy {
-        ("몽롱한 꿀을 마셨습니다.", "You slowly suck up the nectar.")
+        (
+            "천천히 꽃에서 꿀을 빨아먹습니다.",
+            "You slowly suck up the nectar.",
+        )
     } else {
-        ("꿀을 마셨습니다.", "You drink some nectar.")
+        ("꽃에서 꿀을 빨아먹습니다.", "You drink some nectar.")
     };
     tell(game, ko, en);
     Ok(())

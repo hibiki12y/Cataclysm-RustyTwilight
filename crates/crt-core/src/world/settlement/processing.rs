@@ -5,7 +5,7 @@
 pub(super) mod furnaces;
 pub(in crate::world) mod mill;
 pub(in crate::world) mod multicooker;
-pub(super) mod smoker;
+pub(in crate::world) mod smoker;
 pub(in crate::world) mod vats;
 
 use anyhow::{ensure, Result};

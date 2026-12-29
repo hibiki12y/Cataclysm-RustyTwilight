@@ -3,8 +3,9 @@
 //! [`super::mill::Timers`].
 
 use super::mill::{
-    carried_charges, check_load, device_of, load_of, loaded, loads, moves, name, no_device, only,
-    plain, put_in, report, said, set_furniture, square, stock, take_out, transform, volume, Device,
+    carried_charges, check_load, device_of, load_of, loaded, loads, mill_free, moves, name,
+    no_device, only, plain, put_in, report, said, set_furniture, square, stock, take_out,
+    transform, volume, Device,
 };
 use crate::work::{Answer, Ask, Choice, Job, Order, Target, Words, Worker};
 use crate::world::{gates, World};
@@ -57,6 +58,42 @@ fn holds_finished(world: &World<'_>, at: Point) -> bool {
     stock(world, at)
         .into_iter()
         .any(|(_, kind, _)| !flagged(world, kind, "SMOKABLE") && !is_charcoal(world, kind))
+}
+
+/// What the menu of a smoking rack or a mill shows.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FoodStation {
+    pub mill: bool,
+    pub running: bool,
+    /// Nothing but fuel is inside.
+    pub empty: bool,
+    pub free_ml: u64,
+    /// Fuel in the rack, and what the food in it needs.
+    pub charcoal: u64,
+    pub needed: u64,
+}
+
+impl World<'_> {
+    /// The smoking rack or the mill at `at` within reach of the survivor.
+    pub fn food_station(&self, at: Point) -> Option<FoodStation> {
+        let (at, device, running) = device_of(self, Worker::Survivor, &Target::Square(at))?;
+        let mill = device.mills();
+        let empty = !stock(self, at)
+            .into_iter()
+            .any(|(_, kind, _)| !is_charcoal(self, kind));
+        let food = food_ml(self, at);
+        Some(FoodStation {
+            mill,
+            running,
+            empty,
+            free_ml: match mill {
+                true => mill_free(self, at),
+                false => limit_ml(device).saturating_sub(food),
+            },
+            charcoal: charcoal_in(self, at),
+            needed: charcoal_for(food),
+        })
+    }
 }
 
 fn finished_first() -> Words {

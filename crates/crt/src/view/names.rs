@@ -4,7 +4,7 @@
 mod gaps;
 mod korean;
 
-use crt_core::ToolStop;
+use crt_core::{StoppedTool, ToolStop};
 use std::fmt;
 
 use crt_core::{
@@ -14,10 +14,11 @@ use unicode_width::UnicodeWidthStr;
 
 use super::{
     fit_name,
+    marks::Tone,
     screen::{turns, unprintable},
     Language, View,
 };
-use crate::{mission::Mission, translate::Text};
+use crate::{messages::Message, mission::Mission, translate::Text};
 
 /// A BN save can hold a megabyte of text. No line shows more letters.
 const LETTERS: usize = 128;
@@ -100,6 +101,75 @@ pub(crate) fn label(world: &World, id: u64) -> Option<String> {
     let item = state.and_then(|s| s.label());
     let robot = world.robot_item(id).and_then(|s| s.label.as_deref());
     [item, robot].into_iter().flatten().find_map(written)
+}
+
+/// BN's own Korean of a sentence from its data.
+pub(crate) fn bn_message(text: &str) -> Option<&'static str> {
+    korean::message(text)
+}
+
+/// The name of an item inside a message. The log keeps both languages, so its
+/// Korean must not wait for the translation files of a player.
+pub(crate) fn said_name<'a>(language: Language, world: &'a World, kind: Item) -> &'a str {
+    if matches!(language, Language::Ko) {
+        korean_item_alias(world, kind)
+    } else {
+        language.item_name_of(world, kind)
+    }
+}
+
+/// BN has a sentence for this end of a tool. The message log says it.
+fn worded(game: &Mission, stop: &StoppedTool) -> bool {
+    let data = game.world.map().catalog();
+    let def = data.item_definition(&stop.item);
+    let said = matches!(
+        stop.cause,
+        ToolStop::Water | ToolStop::Rain | ToolStop::Wind
+    );
+    game.scenario_world() && (said || def.is_some_and(|def| def.revert_message.is_some()))
+}
+
+/// What `item::process_extinguish` and `item::revert` print of the carried
+/// tools that went out after `turn`.
+pub(super) fn went_out(game: &Mission, turn: u64) -> Vec<Message> {
+    let world = &game.world;
+    let data = world.map().catalog();
+    let mut lines = Vec::new();
+    let stops = world.stopped_tools().iter();
+    for stop in stops.filter(|it| it.turn > turn && worded(game, it)) {
+        let Some(kind) = data.item_kind(&stop.item) else {
+            continue;
+        };
+        let quenched = match stop.cause {
+            ToolStop::Water => Some((
+                "%s(이)가 물에 젖어 꺼졌습니다.",
+                "Your %s is quenched by water.",
+            )),
+            ToolStop::Rain => Some((
+                "%s(이)가 비에 젖어 꺼졌습니다.",
+                "Your %s is quenched by precipitation.",
+            )),
+            ToolStop::Wind => Some((
+                "%s(이)가 바람에 꺼졌습니다.",
+                "Your %s is blown out by the wind.",
+            )),
+            ToolStop::Empty | ToolStop::Auto => None,
+        };
+        let own = data.item_definition(&stop.item);
+        let own = own.and_then(|def| def.revert_message.as_deref());
+        let own = own.map(|text| (korean::message(text).unwrap_or(text), text));
+        for (ko, en) in quenched.into_iter().chain(own) {
+            let said = |language, text| {
+                crate::translate::format_printf(text, &[said_name(language, world, kind)])
+            };
+            lines.push(Message::new(
+                Tone::Plain,
+                &said(Language::Ko, ko),
+                &said(Language::En, en),
+            ));
+        }
+    }
+    lines
 }
 
 /// Keep the Korean name of starter gear searchable even when reloading
@@ -275,6 +345,43 @@ impl Language {
 
     /// Scenario messages store both languages even before a player opens a
     /// locale. Match the source text so a mod can rename a stock tile.
+    /// The Korean text of a rule with the BN names in it translated. A rule
+    /// knows the English name of an item or a material only.
+    pub(crate) fn korean_names(text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(start) = rest.find(|c: char| c.is_ascii_alphabetic()) {
+            let (before, tail) = rest.split_at(start);
+            out.push_str(before);
+            let run = tail
+                .find(|c: char| !c.is_ascii() || c.is_ascii_control())
+                .unwrap_or(tail.len());
+            // The longest name that ends at the end of a word.
+            let ends = (1..=run).rev().filter(|&end| {
+                tail.as_bytes()[end - 1].is_ascii_alphanumeric()
+                    && !tail
+                        .as_bytes()
+                        .get(end)
+                        .is_some_and(u8::is_ascii_alphanumeric)
+            });
+            let found = ends.into_iter().find_map(|end| {
+                let name = &tail[..end];
+                ["item", "material", "material:material"]
+                    .into_iter()
+                    .find_map(|group| korean::creation(group, name, false))
+                    .map(|ko| (ko, end))
+            });
+            let word = tail
+                .find(|c: char| !c.is_ascii_alphanumeric())
+                .unwrap_or(tail.len());
+            let (shown, end) = found.unwrap_or((&tail[..word], word));
+            out.push_str(shown);
+            rest = &tail[end..];
+        }
+        out.push_str(rest);
+        out
+    }
+
     pub(crate) fn scenario_korean_tile_name(obj: &crt_core::Definition) -> &str {
         korean::creation("tile", &obj.name, false).unwrap_or(&obj.name)
     }
@@ -822,7 +929,7 @@ impl View {
             .world
             .stopped_tools()
             .iter()
-            .filter(|it| it.turn > turn);
+            .filter(|it| it.turn > turn && !worded(game, it));
         let mut news: Vec<_> = news.collect();
         let last = news.pop()?;
         let data = game.world.map().catalog();

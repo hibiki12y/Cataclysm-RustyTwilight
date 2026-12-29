@@ -72,7 +72,7 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     let (tone, ko, en) = match game.mission.world.answer_arrest(*answer)? {
         ArrestOutcome::Cuffed => (
             Tone::Warn,
-            "로봇이 수갑을 채웠습니다.",
+            "로봇이 당신에게 수갑을 채웁니다.",
             "The robot puts handcuffs on you.",
         ),
         ArrestOutcome::SlippedOut => (
@@ -82,7 +82,7 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         ),
         ArrestOutcome::Gassed => (
             Tone::Warn,
-            "로봇이 최루 가스를 뿌립니다!",
+            "로봇이 최루 가스를 분사합니다!",
             "The robot sprays tear gas!",
         ),
         ArrestOutcome::Fooled => (

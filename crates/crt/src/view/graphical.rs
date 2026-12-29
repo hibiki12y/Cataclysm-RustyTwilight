@@ -39,17 +39,17 @@ impl View {
         let visible = gaze.sees(pos);
         if world.electrosense().contains(&pos) {
             return tr(
-                "전기를 띤 생물의 기척이 느껴집니다.",
+                "전자기 개체가 있는게 느껴집니다.",
                 "You sense an electric critter.",
             )
             .into();
         }
         if world.antennae_sense(pos) {
-            return tr("생물의 기척", "You sense a critter.").into();
+            return tr("어떤 개체가 있는게 느껴집니다.", "You sense a critter.").into();
         }
         if world.senses_enabled() && !visible {
             if world.warmth().contains(&pos) {
-                return tr("뭔가 따뜻한 것이 보입니다.", "You see something warm.").into();
+                return tr("무언가 따뜻한 것이 느껴집니다.", "You see something warm.").into();
             }
             return if let Some(ch) = world.remembered(pos) {
                 format!("{}  {ch}", tr("기억 속 지형", "Remembered terrain"))
@@ -90,7 +90,7 @@ impl View {
                     self.inspected_resident(mission, &npc.name),
                     npc.hp,
                     if npc.hostile {
-                        tr("적대", "Hostile")
+                        tr("적대적", "Hostile")
                     } else {
                         tr("이웃", "Neighbor")
                     }

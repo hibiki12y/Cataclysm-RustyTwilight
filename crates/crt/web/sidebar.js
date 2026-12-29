@@ -101,10 +101,10 @@ export function reserveClass({ value, max }) {
 /** `Creature::get_pain_description` with the colors of `Character`. */
 export function painLabel(pain, lang) {
   const text = [
-    [70, '심각한 통증', 'Severe pain'], [60, '극심한 통증', 'Intense pain'],
-    [50, '견디기 힘든 통증', 'Unmanageable pain'], [40, '괴로운 통증', 'Distressing pain'],
-    [30, '거슬리는 통증', 'Distracting pain'], [20, '중간 통증', 'Moderate pain'],
-    [10, '약한 통증', 'Mild pain'], [0, '미미한 통증', 'Minimal pain'],
+    [70, '극한의 고통', 'Severe pain'], [60, '극심한 고통', 'Intense pain'],
+    [50, '심각한 고통', 'Unmanageable pain'], [40, '심한 고통', 'Distressing pain'],
+    [30, '상당한 고통', 'Distracting pain'], [20, '중간 고통', 'Moderate pain'],
+    [10, '약한 고통', 'Mild pain'], [0, '최저 고통', 'Minimal pain'],
   ].find(([above]) => pain > above);
   return {
     text: text ? tr(lang, text[1], text[2]) : '',
@@ -135,8 +135,8 @@ export function roundUp(value, places) {
 
 // Index 8 is the survivor's own square, as in game::mon_info.
 const HEADINGS = Object.freeze([
-  ['n', '북쪽:', 'North:'], ['ne', '북동:', 'NE:'], ['e', '동쪽:', 'East:'], ['se', '남동:', 'SE:'],
-  ['s', '남쪽:', 'South:'], ['sw', '남서:', 'SW:'], ['w', '서쪽:', 'West:'], ['nw', '북서:', 'NW:'],
+  ['n', '북쪽:', 'North:'], ['ne', '북동쪽:', 'NE:'], ['e', '동쪽:', 'East:'], ['se', '남동쪽:', 'SE:'],
+  ['s', '남쪽:', 'South:'], ['sw', '남서쪽:', 'SW:'], ['w', '서쪽:', 'West:'], ['nw', '북서쪽:', 'NW:'],
 ]);
 
 /** `direction_from`: a small sideways offset stays in the cardinal sector. */
@@ -320,15 +320,15 @@ export function drawPixelMinimap(canvas, scene, atlas) {
 
 /** Panels in the order of BN's "labels" layout. */
 export const SIDEBAR_PANELS = Object.freeze([
-  ['hint', '도움말', 'Hint'], ['limbs', '신체', 'Limbs'], ['movement', '이동', 'Movement'],
+  ['hint', '힌트', 'Hint'], ['limbs', '사지', 'Limbs'], ['movement', '이동', 'Movement'],
   ['mana', '마나', 'Mana'], ['stats', '능력치', 'Stats'], ['vehicle', '차량', 'Vehicle'],
-  ['location', '위치', 'Location'], ['weapon', '무기', 'Weapon'], ['wgtvol', '무게/부피', 'Wgt/Vol'],
-  ['needs', '욕구', 'Needs'], ['sound', '소리', 'Sound'], ['log', '기록', 'Log'],
+  ['location', '장소', 'Location'], ['weapon', '무기', 'Weapon'], ['wgtvol', '무게/용량', 'Wgt/Vol'],
+  ['needs', '욕구', 'Needs'], ['sound', '소리', 'Sound'], ['log', '로그', 'Log'],
   ['compass', '나침반', 'Compass'], ['map', '지도', 'Map'],
 ].map(Object.freeze));
 
 const STYLE_NAMES = Object.freeze({
-  labels: ['라벨', 'labels'], compact: ['압축', 'compact'], classic: ['클래식', 'classic'], narrow: ['좁은 라벨', 'labels-narrow'],
+  labels: ['라벨', 'labels'], compact: ['압축', 'compact'], classic: ['고전', 'classic'], narrow: ['라벨-좁게', 'labels-narrow'],
 });
 
 /** Is this panel on in the current layout? */
@@ -374,7 +374,7 @@ export function renderSidebarOptions(modal, state, handlers) {
   });
   const help = el('div', 'sidebar-options-help');
   for (const [key, ko, en] of [
-    ['TAB:', '패널 켜기/끄기', 'Toggle panels on/off'],
+    ['TAB:', '패널 활성화/비활성화', 'Toggle panels on/off'],
     ['RETURN:', '배치 선택', 'Select a layout'],
     ['ESC, q, Q, SPACE:', '닫기', 'Exit'],
   ]) {

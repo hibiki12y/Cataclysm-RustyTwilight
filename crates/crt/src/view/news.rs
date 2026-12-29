@@ -11,7 +11,7 @@ pub(crate) fn line(catalog: &Catalog, news: &WorldNews) -> Option<Message> {
             let name = &catalog.achievements_catalog().ok()?.get(id)?.name;
             Message::new(
                 Tone::Good,
-                &format!("업적을 달성했습니다: \"{name}\""),
+                &format!("도전과제를 달성했습니다: \"{name}\""),
                 &format!("You completed the achievement \"{name}\"."),
             )
         }
@@ -31,17 +31,17 @@ pub(crate) fn line(catalog: &Catalog, news: &WorldNews) -> Option<Message> {
         }
         WorldNews::SlimeTorn => Message::new(
             Tone::Warn,
-            "점액이 몸에서 뜯겨 나가 스스로 움직입니다!",
+            "슬라임이 몸에서 떨어져 나와 스스로 움직입니다!",
             "Slime is torn from you, and moves on its own!",
         ),
         WorldNews::SlimeBorn => Message::new(
             Tone::Good,
-            "집중하자 기분 좋게 갈라지며 새 슬라임이 태어납니다!",
+            "집중해서, 쾌활한 퐁 소리와 함께 새 슬라임 새끼를 낳았다!",
             "You focus, and with a pleasant splitting feeling, birth a new slimespring!",
         ),
         WorldNews::SlimeHemmed => Message::new(
             Tone::Warn,
-            "집중했지만 주위가 막혀 새 슬라임을 낳지 못했습니다!",
+            "집중해 봤지만, 새로운 슬라임 자식을 만들기엔 너무 비좁습니다!",
             "You focus, but are too hemmed in to birth a new slimespring!",
         ),
         WorldNews::OpenGround(id) => Message::new(
@@ -94,13 +94,13 @@ fn shot(effect: ShotEffect) -> (Tone, &'static str, &'static str) {
         ),
         ShotEffect::Paralyzing => (
             Tone::Danger,
-            "독이 몸에 퍼지는 것이 느껴집니다!",
+            "온몸에 독이 퍼지는게 느껴집니다!",
             "You feel poison coursing through your body!",
         ),
-        ShotEffect::Envenomed => (Tone::Danger, "중독되었습니다!", "You're envenomed!"),
+        ShotEffect::Envenomed => (Tone::Danger, "중독되었다!", "You're envenomed!"),
         ShotEffect::Venom => (
             Tone::Danger,
-            "맹독이 퍼지며 온몸이 아픕니다…",
+            "당신의 몸에 독이 흐르는게 느껴집니다. 고통이 당신을 쪼개버리는듯합니다…",
             "You feel venom flood your body, wracking you with pain…",
         ),
         ShotEffect::Stunned => (Tone::Danger, "충격에 정신이 멍합니다.", "You are stunned."),
@@ -122,7 +122,7 @@ fn field(news: &FieldNews) -> Message {
     let spill = match news.line {
         Oil => Some(("기름", "oil")),
         CookingOil => Some(("식용유", "cooking oil")),
-        Lubricant => Some(("공업용 윤활유", "industrial lubricant")),
+        Lubricant => Some(("윤활유", "industrial lubricant")),
         SoapyWater => Some(("비눗물", "soapy water")),
         _ => None,
     };
@@ -152,15 +152,15 @@ fn field(news: &FieldNews) -> Message {
     } else {
         match (news.line, who) {
             (Torched, Some(n)) => (
-                format!("{n}: 불길에 휩싸입니다!"),
+                format!("{n}: 불길에 닿았다!"),
                 format!("{n} is torched by flames!"),
             ),
             (IncendiaryBurn, Some(n)) => (
-                format!("{n}: 소이 물질에 화상을 입습니다!"),
+                format!("{n}: 소이제가 불타오르며 몸을 불태운다!"),
                 format!("The incendiary burns {n}!"),
             ),
             (IncendiaryMelt, Some(n)) => (
-                format!("{n}: 소이 물질이 살에 녹아듭니다!"),
+                format!("{n}: 소이제가 불타오르며 피부를 녹인다!"),
                 format!("The incendiary melts into {n}'s skin!"),
             ),
             (line, _) => {
@@ -192,16 +192,19 @@ fn field_of_survivor(line: FieldLine) -> (&'static str, &'static str) {
             "트리피드 꽃가루를 마셔 속이 메스껍습니다.",
             "You feel sick from inhaling the triffid pollen.",
         ),
-        Torched => ("불길에 휩싸입니다!", "You're torched by flames!"),
-        FlameProof => (
-            "이 불길은 당신을 태우지 못합니다.",
-            "These flames do not burn you.",
+        Torched => ("불길에 닿았다!", "You're torched by flames!"),
+        FlameProof => ("불길에 불타오르지 않는다.", "These flames do not burn you."),
+        Teleported => (
+            "급격하게 공간이동이 되었다!",
+            "You're violently teleported!",
         ),
-        Teleported => ("거칠게 순간이동합니다!", "You're violently teleported!"),
         Stung => ("벌에 쏘입니다!", "The bees sting you!"),
-        IncendiaryBurn => ("소이 물질에 화상을 입습니다!", "The incendiary burns you!"),
+        IncendiaryBurn => (
+            "소이제가 불타오르며 몸을 불태운다!",
+            "The incendiary burns you!",
+        ),
         IncendiaryMelt => (
-            "소이 물질이 살에 녹아듭니다!",
+            "소이제가 불타오르며 피부를 녹인다!",
             "The incendiary melts into your skin!",
         ),
         GasSick => (
@@ -219,42 +222,42 @@ fn hallu(phase: HalluNews) -> (Tone, &'static str, &'static str) {
     match phase {
         HalluNews::Strange => (
             Tone::Warn,
-            "기분이 조금 이상합니다.",
+            "조금 이상한 기분이 들었습니다.",
             "You feel a little strange.",
         ),
         HalluNews::Dreamlike => (
             Tone::Warn,
-            "세상이 꿈처럼 느껴집니다.",
+            "마치 꿈 속에 있는 것만 같습니다.",
             "The world takes on a dreamlike quality.",
         ),
         HalluNews::Nostalgic => (
             Tone::Warn,
-            "갑자기 그리운 느낌이 듭니다.",
+            "갑자기 향수에 잠깁니다.",
             "You have a sudden nostalgic feeling.",
         ),
         HalluNews::Breathing => (
             Tone::Warn,
-            "주위의 모든 것이 숨 쉬기 시작합니다.",
+            "주위의 모든 것이 숨쉬기 시작합니다.",
             "Everything around you is starting to breathe.",
         ),
         HalluNews::Wrong => (
             Tone::Warn,
-            "무언가 아주 크게 잘못된 느낌입니다.",
+            "뭔가 매우, 정말로 잘못된 것 같습니다.",
             "Something feels very, very wrong.",
         ),
         HalluNews::Fractals => (
             Tone::Danger,
-            "프랙털 무늬가 눈앞에서 춤춥니다.",
+            "눈 앞에 프랙탈 형상이 춤을 춥니다.",
             "Fractal patterns dance across your vision.",
         ),
         HalluNews::Boring => (
             Tone::Plain,
-            "이제 모든 것이 너무 지루해 보입니다.",
+            "모든 것이 아주 심심하고 뻔해보입니다.",
             "Everything looks SO boring now.",
         ),
         HalluNews::Normal => (
             Tone::Plain,
-            "상태가 정상으로 돌아옵니다.",
+            "뭔가 정상으로 돌아가는 것 같습니다.",
             "Things are returning to normal.",
         ),
         HalluNews::Sick => (
@@ -265,22 +268,22 @@ fn hallu(phase: HalluNews) -> (Tone, &'static str, &'static str) {
         HalluNews::NpcSay(pick) => match pick % 4 {
             0 => (
                 Tone::Warn,
-                "\"이제 슬슬 올라오는 것 같은데.\"",
+                "\"약빨이 듣는 것 같은데.\"",
                 "\"I think it's starting to kick in.\"",
             ),
             1 => (
                 Tone::Warn,
-                "\"맙소사, 대체 무슨 일이야?\"",
+                "\"오 맙소사, 대체 무슨 일이 벌어지고 있는 거야?\"",
                 "\"Oh God, what's happening?\"",
             ),
             2 => (
                 Tone::Warn,
-                "\"그렇지… 전부 프랙털이었어!\"",
+                "\"당연하지... 전부 프랙탈이야!\"",
                 "\"Of course… it's all fractals!\"",
             ),
             _ => (
                 Tone::Warn,
-                "\"어? 방금 그거 뭐였어?\"",
+                "\"흠? 방금 그게 뭐였지?\"",
                 "\"Huh?  What was that?\"",
             ),
         },

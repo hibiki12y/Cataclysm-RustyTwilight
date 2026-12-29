@@ -855,7 +855,7 @@ fn contact_blow_names_effects_in_message_log() {
         let game = hit_session.unwrap_or_else(|| panic!("{monster} hit with {ids:?}"));
         let news = crate::view::messages::news(&game, true, false);
         for lang in [Language::Ko, Language::En] {
-            let first = lang.text("독에 부은 상처", "Poisoned Wound");
+            let first = lang.text("중독된 상처", "Poisoned Wound");
             let line = news
                 .iter()
                 .map(|m| m.text(lang))

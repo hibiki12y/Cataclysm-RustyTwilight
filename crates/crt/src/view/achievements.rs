@@ -12,7 +12,7 @@ use crate::controls::{
 pub(crate) const PANEL: PanelDef = PanelDef {
     id: "achievements",
     key: None,
-    label: ("업적", "Achievements"),
+    label: ("도전과제", "Achievements"),
     // Also after the end, to read what happened.
     available: |game| game.mission.world.in_wave(gates::MISC_STATISTICS_GOALS),
     open: |_| Step::Free,
@@ -241,7 +241,7 @@ pub(crate) fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPan
         .iter()
         .filter(|e| matches!(e.state, AchievementState::Achieved { .. }))
         .count();
-    let title = language.text("업적", "Achievements");
+    let title = language.text("도전과제", "Achievements");
     let mut list = ListPanel::new("achievements", format!("{title} {done}/{}", entries.len()));
     let catalog = game.mission.world.map().catalog().achievements_catalog();
     list.rows = shown(&entries, language)

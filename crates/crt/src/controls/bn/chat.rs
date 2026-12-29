@@ -326,6 +326,22 @@ impl PanelMenu {
 }
 
 impl Session<'_> {
+    /// Open the conversation that this speaker can have from here.
+    pub(in crate::controls) fn talk_with(&mut self, id: u32) -> Result<()> {
+        let world = &self.mission.world;
+        let npc = world.npc(id).context("no speaker")?;
+        if world.can_chat_at_distance(id) {
+            return self.start_distant_talk(id);
+        }
+        if CommunityMenu::default().can_converse(&self.mission, npc) {
+            return self.start_talk(id);
+        }
+        let index = CommunityMenu::neighbors(world)
+            .position(|n| n.id == id)
+            .context("no speaker")?;
+        self.begin_community_at(index)
+    }
+
     /// Both C and an examination across an area boundary must record the
     /// chosen resident even when they are the only speaker in sight.
     pub(in crate::controls) fn start_distant_talk(&mut self, id: u32) -> Result<()> {
@@ -362,25 +378,12 @@ impl Session<'_> {
                 (key, ids.first().copied().unwrap_or(0))
             }
         };
-        let world = &self.mission.world;
         match key {
             'a' => {
                 self.cancel();
                 self.key('&')
             }
-            't' => {
-                let npc = world.npc(id).context("no speaker")?;
-                if world.can_chat_at_distance(id) {
-                    return self.start_distant_talk(id);
-                }
-                if CommunityMenu::default().can_converse(&self.mission, npc) {
-                    return self.start_talk(id);
-                }
-                let index = CommunityMenu::neighbors(world)
-                    .position(|n| n.id == id)
-                    .context("no speaker")?;
-                self.begin_community_at(index)
-            }
+            't' => self.talk_with(id),
             _ => {
                 let action = match key {
                     'G' => 'm',

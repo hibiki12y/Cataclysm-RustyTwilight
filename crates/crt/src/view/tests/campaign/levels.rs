@@ -124,7 +124,7 @@ fn stair_guide_shows_the_walk_and_stops_before_the_floor_change() {
     assert!(run.key(']').is_err());
     assert_eq!(run.guide_stair, Some(landing));
     screens(&run, |lang, screen| {
-        assert!(screen.contains(lang.text("도보", "Walk")), "{screen}");
+        assert!(screen.contains(lang.text("걷기", "Walk")), "{screen}");
         assert!(
             screen.contains(lang.text("> 자동 이동", "> auto-walk")),
             "{screen}"

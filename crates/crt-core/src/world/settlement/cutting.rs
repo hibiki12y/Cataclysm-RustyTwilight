@@ -23,7 +23,7 @@ use crate::{
 pub(in crate::world) const HACKSAW: Job = Job {
     id: "hacksaw",
     wave: gates::ITEMS_METAL_CUTTING,
-    name: ("금속 자르기", "Cut metal"),
+    name: ("금속 절단", "Cut metal"),
     tools: &[Tool::Quality("SAW_M", 2), Tool::Action("HACKSAW")],
     choices: |w, worker, target| choices(w, worker, target, Blade::Hacksaw),
     plan: |w, order| plan(w, order, Blade::Hacksaw),
@@ -38,7 +38,7 @@ pub(in crate::world) const HACKSAW: Job = Job {
 pub(in crate::world) const BOLT_CUTTERS: Job = Job {
     id: "bolt_cutters",
     wave: gates::ITEMS_METAL_CUTTING,
-    name: ("볼트커터로 자르기", "Cut bolts or wires"),
+    name: ("볼트/철사 절단", "Cut bolts or wires"),
     tools: &[Tool::Action("BOLTCUTTERS")],
     choices: |w, worker, target| choices(w, worker, target, Blade::BoltCutters),
     plan: |w, order| plan(w, order, Blade::BoltCutters),
@@ -79,7 +79,7 @@ fn choices(world: &World<'_>, worker: Worker, target: &Target, blade: Blade) -> 
 }
 
 fn nothing_to_cut() -> Words {
-    Words::new("자를 수 있는 것이 없습니다.", "You can't cut that.")
+    Words::new("그건 절단할 수 없습니다.", "You can't cut that.")
 }
 
 fn ran_out() -> Words {
@@ -137,13 +137,13 @@ fn check(world: &World<'_>, work: &Work, blade: Blade) -> Result<()> {
 fn able<'a>(world: &World<'a>, p: Point, blade: Blade) -> Result<&'a Cut, Words> {
     if world.is_riding() {
         return Err(Words::new(
-            "탄 채로는 할 수 없습니다.",
+            "탑승 중에는 할 수 없습니다.",
             "You cannot do that while mounted.",
         ));
     }
     if blade == Blade::Torch && !world.shields_glare() {
         return Err(Words::new(
-            "용접용 보안경이 필요합니다.",
+            "작업을 시작하려면 용접용 고글이 필요합니다.",
             "You need welding goggles to do that.",
         ));
     }
@@ -405,7 +405,7 @@ fn finish(world: &mut World<'_>, work: &mut Work, blade: Blade) -> Result<Finish
     }
     Ok(Finish {
         said: vec![Words::new(
-            "금속을 다 잘랐습니다.",
+            "금속 절단을 마쳤다.",
             "You finish cutting the metal.",
         )],
         next: None,

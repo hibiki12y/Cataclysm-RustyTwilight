@@ -247,6 +247,40 @@ fn tampered_wash_notes_are_rejected_on_restore() {
     }
 }
 
+/// What: the end of a wash names the soap, also in a save of the wash. Why: BN
+/// keeps `cleaner_label` in the activity. How: wash with a soap, save halfway
+/// and finish from the save; then a record that names an unknown soap.
+#[test]
+fn a_wash_names_its_soap() {
+    let mut w = world_with_furn("f_shower", Some(Wave::CURRENT));
+    place_water(&mut w, "jerrycan", "water", 40);
+    give(&mut w, "soap");
+    let here = Point { x: 0, y: 0 };
+    let soap = w.wash_place(here).unwrap().soap.unwrap();
+    assert_eq!(w.item_id(soap), "soap");
+    w.start_work("wash_self", order_here("cold_cleanse"), 1_000)
+        .unwrap();
+    let saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    let restore = |saved: &serde_json::Value| {
+        let saved = serde_json::from_value(saved.clone()).unwrap();
+        let mut fresh = world_with_furn("f_shower", Some(Wave::CURRENT));
+        fresh
+            .restore_snapshot(&saved, |_| unreachable!())
+            .map(|()| fresh)
+    };
+    let mut fresh = restore(&saved).unwrap();
+    let report = fresh.continue_work(200_000).unwrap();
+    let name = w.item_definition(soap).unwrap().name.clone();
+    let said = &report.said.last().unwrap().en;
+    assert!(
+        said.contains(&format!("You cleansed yourself with {name}.")),
+        "{said}"
+    );
+    let mut bad = saved;
+    bad["features"]["work"]["work"]["notes"]["soap"] = json!("no_such_soap");
+    assert!(restore(&bad).is_err());
+}
+
 /// What: blood around a shower keeps the survivor out until it is cleaned, and
 /// a wash without a towel leaves the survivor wet. Why: BN `plumbing.lua`
 /// `clean_bloody_room` and `finish_wash`. How: put blood beside the shower, try

@@ -27,18 +27,18 @@ const ROW: usize = 50;
 /// Korean names for frequent commands of BN. Another name stays in English.
 const LABELS: &[(&str, &str)] = &[
     ("Contact Us", "연락처"),
-    ("Activate Resonance Cascade", "공명 폭포 일으키기"),
+    ("Activate Resonance Cascade", "대공명 활성화"),
     ("COMMAND: REACTIVATE ELEVATOR", "명령: 승강기 재가동"),
-    ("Disable External Power", "외부 전원 차단"),
-    ("Disarm Missile", "미사일 해체"),
-    ("Emergency Message", "비상 안내"),
-    ("Funeral Toll", "장례 종"),
-    ("Gathering Toll", "집회 종"),
+    ("Disable External Power", "외부 전원 비활성화"),
+    ("Disarm Missile", "미사일 해제"),
+    ("Emergency Message", "비상 메시지"),
+    ("Funeral Toll", "장례식 종소리"),
+    ("Gathering Toll", "집회 종소리"),
     ("Lock Door", "문 잠그기"),
     ("Open Vault", "금고 열기"),
-    ("Unlock Door", "문 잠금 해제"),
-    ("View Research Logs", "연구 기록 보기"),
-    ("Wedding Toll", "결혼 종"),
+    ("Unlock Door", "문 잠금 해제하기"),
+    ("View Research Logs", "연구일지 열람"),
+    ("Wedding Toll", "결혼식 종소리"),
 ];
 
 /// Commands that BN asks about first. Their rows run with Y only.
@@ -50,10 +50,10 @@ const CONFIRM: &[(&str, &str, &str)] = &[
     ),
     (
         "extract_rad_source",
-        "되돌릴 수 없습니다. 방사성 물질을 꺼냅니까?",
+        "이 동작은 되돌릴 수 없습니다. 방사성 물질을 추출합니까?",
         "Operation irreversible.  Extract radioactive material?",
     ),
-    ("miss_disarm", "미사일을 해체합니까?", "Disarm missile."),
+    ("miss_disarm", "미사일 비활성화", "Disarm missile."),
 ];
 
 fn confirmation(action: &str) -> Option<(&'static str, &'static str)> {
@@ -148,12 +148,12 @@ fn block(
     if view.security > 0 {
         let warning = if view.blocked_until.is_some() {
             tr(
-                "보안 때문에 접속이 일시 차단되었습니다.",
+                "보안상 일시적으로 접근이 차단되었습니다.",
                 "Access is temporarily blocked for security purposes.",
             )
         } else {
             view.access_denied
-                .unwrap_or_else(|| tr("오류!  접근이 거부되었습니다!", "ERROR!  Access denied!"))
+                .unwrap_or_else(|| tr("오류! 접근 거부됨!", "ERROR!  Access denied!"))
         };
         let lines = wrapped(warning).into_iter().take((PAGE - WARNING) as usize);
         rows.extend(
@@ -249,7 +249,7 @@ fn login_row(
 /// BN's warning before an attempt that cannot pass, or nothing.
 fn hopeless(language: Language, attempt: HackView) -> String {
     let warning = language.text(
-        "지금의 컴퓨터 기술과 지능으로는 이 보안을 절대 뚫을 수 없습니다.",
+        "컴퓨터 기술과 지능이 너무 낮은 탓에 아무리 노력해도 이 보안을 우회할 수 없습니다.",
         "Your computer skill and intelligence are too low to ever bypass this security.",
     );
     if attempt.hopeless {
@@ -403,23 +403,23 @@ fn detail(
 pub(crate) fn refusal(denial: TerminalDenial) -> (&'static str, &'static str) {
     match denial {
         TerminalDenial::Riding => (
-            "탈것에서 내려야 단말기를 쓸 수 있습니다.",
+            "타고 있는 중에는 콘솔을 조작할 수 없습니다.",
             "You cannot use a console while mounted.",
         ),
         TerminalDenial::Illiterate => (
-            "컴퓨터 화면을 읽을 수 없습니다.",
+            "컴퓨터 화면을 읽을 수 없습니다!",
             "You can not read a computer screen!",
         ),
         TerminalDenial::Blind => (
-            "컴퓨터 화면이 보이지 않습니다.",
+            "컴퓨터 화면을 볼 수 없습니다!",
             "You can not see a computer screen!",
         ),
         TerminalDenial::Farsighted => (
-            "화면을 보려면 돋보기안경을 써야 합니다.",
+            "화면을 보려면 원시용 안경을 착용해야 합니다.",
             "You'll need to put on reading glasses before you can see the screen.",
         ),
         TerminalDenial::Blank => (
-            "화면에 알아볼 수 있는 내용이 없습니다.",
+            "콘솔에 제대로 된 내용이 표시되지 않습니다.",
             "The console doesn't display anything coherent.",
         ),
     }
@@ -440,7 +440,7 @@ fn screen(language: Language, page: &PageText) -> Vec<String> {
             .iter()
             .flat_map(|(ko, en)| wrapped(tr(ko, en)))
             .collect(),
-        PageText::Note(None) => wrapped(tr("자료가 없습니다.", "No data found.")),
+        PageText::Note(None) => wrapped(tr("데이터를 찾을 수 없습니다.", "No data found.")),
         PageText::Recording { number, text } => {
             let heading = language
                 .text(
@@ -753,7 +753,7 @@ mod tests {
             None,
             |_| 1,
             |language, text| {
-                let default = language.text("접근이 거부되었습니다", "ERROR!  Access denied!");
+                let default = language.text("접근 거부됨", "ERROR!  Access denied!");
                 assert!(text.contains(default), "{text}");
             },
         );
@@ -842,7 +842,7 @@ mod tests {
     #[test]
     fn the_login_row_warns_or_gives_the_reason() {
         for (block, ko, en) in [
-            (None, "절대 뚫을 수 없습니다", "ever bypass this security."),
+            (None, "우회할 수 없습니다", "ever bypass this security."),
             (
                 Some(HackBlock::Failure),
                 "아직 다룰 수 없습니다",

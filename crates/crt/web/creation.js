@@ -1147,7 +1147,7 @@ export class CharacterCreator {
         title(this.name(row));
         copy(description(row, this.o.female));
         if (row.conditions.length) detail(t('시작 조건', 'Start conditions'), inlineList(row.conditions));
-        if (row.vehicle) detail(t('시작 차량', 'Vehicle'), row.vehicle);
+        if (row.vehicle) detail(t('차량', 'Vehicle'), row.vehicle);
         detail(t('선택 가능 직업', 'Professions'), t(row.professions.length + '종', row.professions.length + ' available'));
         if (row.locked.length) detail(t('고정 특성', 'Locked traits'), traitNames(row.locked));
         if (row.id === this.scene.id) {
@@ -1169,7 +1169,7 @@ export class CharacterCreator {
         detail(t('직업 기술', 'Starting skills'), skillNames(row.skills));
         professionEffects(row);
         if (row.locked.length) detail(t('고정 특성', 'Locked traits'), traitNames(row.locked));
-        if (row.vehicle && !this.scene.vehicle) detail(t('시작 차량', 'Vehicle'), row.vehicle);
+        if (row.vehicle && !this.scene.vehicle) detail(t('차량', 'Vehicle'), row.vehicle);
         companions(row);
         if (row.id === this.job.id) {
           const builtIn = builtInBionics(preview);
@@ -1269,7 +1269,7 @@ export class CharacterCreator {
         if (this.scene.conditions.length) detail(t('시작 조건', 'Start conditions'), inlineList(this.scene.conditions));
         for (const goal of preview.missions) detail(t('시작 임무', 'Starting mission'), goal);
         const vehicle = this.scene.vehicle || this.job.vehicle;
-        if (vehicle) detail(t('시작 차량', 'Vehicle'), vehicle);
+        if (vehicle) detail(t('차량', 'Vehicle'), vehicle);
         detail(t('능력치', 'Stats'), STATS.map((s) => this.label(s) + ' ' + this.o.stats[s[0]]).join('   '));
         detail(t('특성', 'Traits'), traitNames(preview.resolved_traits));
         professionEffects(this.job);

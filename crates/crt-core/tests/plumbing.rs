@@ -116,7 +116,7 @@ fn too_little_water_refuses_with_the_amounts() {
     fill(&mut w, "water", 23);
     assert_eq!(
         wash(&mut w, "cold", 1_000_000).unwrap_err(),
-        "Need 6 L: 0 L clean, 5.8 L regular."
+        "Need 6.0 L of water for a shower, currently: 0.0 L clean / 5.8 L regular."
     );
     assert_eq!(stored(&w, "water"), 5_750);
     // Two tanks keep clean and regular water apart.
@@ -125,7 +125,7 @@ fn too_little_water_refuses_with_the_amounts() {
     fill(&mut w, "water_clean", 4);
     assert_eq!(
         wash(&mut w, "cold", 1_000_000).unwrap_err(),
-        "Need 6 L: 1 L clean, 30.8 L regular."
+        "Need 6.0 L of water for a shower, currently: 1.0 L clean / 30.8 L regular."
     );
     assert!(w.current_work().is_none());
 }

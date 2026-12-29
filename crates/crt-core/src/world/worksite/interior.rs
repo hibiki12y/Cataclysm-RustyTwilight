@@ -228,7 +228,7 @@ pub(super) const CURTAIN_PEEK: Job = Job {
         finish_peek(w, &work.order.target)?;
         Ok(Finish {
             said: vec![words(
-                "커튼 사이로 조심스럽게 밖을 내다봅니다.",
+                "커튼을 살짝 걷고 살펴 봅니다.",
                 "You carefully peek through the curtains.",
             )],
             next: None,
@@ -281,7 +281,7 @@ pub(super) const CURTAIN_TEAR: Job = Job {
         }
         Ok(Finish {
             said: vec![words(
-                "창틀에서 커튼과 커튼봉을 떼어냈습니다.",
+                "커튼을 뜯어내고 창문틀에서 커튼 봉을 빼냅니다.",
                 "You tear the curtains and curtain rod off the windowframe.",
             )],
             next: None,
@@ -309,7 +309,7 @@ pub(super) const PEEPHOLE: Job = Job {
         finish_peek(w, &work.order.target)?;
         Ok(Finish {
             said: vec![words(
-                "엿보기 구멍으로 건너편을 살핍니다.",
+                "외시경으로 엿봅니다.",
                 "You peek through the peephole.",
             )],
             next: None,
@@ -619,7 +619,7 @@ pub(super) const LIGHT_SWITCH: Job = Job {
             .context("no switch here")?;
         w.toggle_lights(p)?;
         Ok(Finish {
-            said: vec![words("딸깍.", "Click.")],
+            said: vec![words("찰칵.", "Click.")],
             next: None,
         })
     },
@@ -662,7 +662,7 @@ fn transform_target<'a>(
 pub(super) const TRANSFORM: Job = Job {
     id: "transform_furniture",
     wave: gates::W_INTERIOR,
-    name: ("가구 전환", "Transform furniture"),
+    name: ("가구 변경", "Transform furniture"),
     interruption: Interruption::Restart,
     choices: |world, worker, target| {
         transform_target(world, worker, target)
@@ -718,7 +718,7 @@ pub(super) const OPEN_SAFE: Job = Job {
         world.reshape(at, true, "f_safe_o")?;
         Ok(Finish {
             said: vec![words(
-                "잠기지 않은 금고를 엽니다.",
+                "잠금 해제된 금고를 엽니다.",
                 "You open the unlocked safe.",
             )],
             next: None,
@@ -754,7 +754,7 @@ pub(super) const SIGN: Job = Job {
                 || w.annotated_map().and_then(|m| m.sign_at(p)).is_some())
         {
             Some(words(
-                "문맹이라 표지판의 글을 읽을 수 없습니다.",
+                "문맹이라서 표지판에 뭐라고 적혀 있는지 읽을 수 없습니다.",
                 "You're illiterate, and can't read the message on the sign.",
             ))
         } else {
@@ -773,7 +773,7 @@ pub(super) const SIGN: Job = Job {
             Answer::None => 0,
             _ => {
                 return Err(words(
-                    "표지판을 그대로 둡니다.",
+                    "표지판을 그대로 뒀습니다.",
                     "You leave the sign alone.",
                 ))
             }
@@ -791,7 +791,7 @@ pub(super) const SIGN: Job = Job {
         w.spend_tool_charges(pen, 1);
         Ok(Finish {
             said: vec![words(
-                "표지판에 글을 적었습니다.",
+                "표지판에 그래피티를 남겼습니다.",
                 "You graffiti a message onto the sign.",
             )],
             next: None,
@@ -955,15 +955,15 @@ mod tests {
                 "f_bench_flipped",
                 words("벤치 뒤집기", "Flip bench"),
                 words(
-                    "벤치를 발로 차서 옆으로 넘어뜨렸습니다.",
+                    "벤치를 옆으로 뒤집었다.",
                     "You kick the bench over onto its side.",
                 ),
             ),
             (
                 "f_bench",
-                words("벤치 바로 세우기", "Set bench upright"),
+                words("벤치 원래대로 되돌려놓기", "Set bench upright"),
                 words(
-                    "벤치를 다시 바로 세웠습니다.",
+                    "벤치를 원래대로 되돌려놓았습니다.",
                     "You set the bench back upright.",
                 ),
             ),

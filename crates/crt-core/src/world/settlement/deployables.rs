@@ -25,7 +25,7 @@ fn words(ko: &str, en: &str) -> Words {
 fn on_foot(world: &World<'_>) -> Result<(), Words> {
     if world.is_riding() {
         return Err(words(
-            "탄 채로는 할 수 없습니다.",
+            "탑승 중에는 할 수 없습니다.",
             "You cannot do that while mounted.",
         ));
     }

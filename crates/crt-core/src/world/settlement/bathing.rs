@@ -11,29 +11,7 @@
 use anyhow::{ensure, Result};
 
 use super::fluid::FluidOmt;
-use crate::{
-    gates,
-    world::{work::Words, World},
-    Point,
-};
-
-#[cfg(test)]
-mod tests;
-
-/// The whole charges of clean and of regular water on one network.
-struct Stored {
-    clean: u32,
-    regular: u32,
-}
-
-/// Litres of water charges; a charge is a quarter litre.
-fn litres(charges: u32) -> String {
-    let tenths = (u64::from(charges) * 5).div_ceil(2);
-    match tenths % 10 {
-        0 => format!("{}", tenths / 10),
-        rest => format!("{}.{rest}", tenths / 10),
-    }
-}
+use crate::{gates, world::World, Point};
 
 impl World<'_> {
     /// The fluid network that feeds the fixture at `p`, if the grid rule
@@ -49,7 +27,8 @@ impl World<'_> {
         (self.fluid_storage_stats_at(omt).tank_count > 0).then_some(omt)
     }
 
-    fn network_water(&self, omt: FluidOmt) -> Stored {
+    /// The whole charges of clean and of regular water on one network.
+    pub(in crate::world) fn network_water(&self, omt: FluidOmt) -> (u32, u32) {
         let stats = self.fluid_storage_stats_at(omt);
         let charges = |id: &str| {
             let ml = stats.stored_by_type.get(id).copied().unwrap_or(0);
@@ -62,10 +41,7 @@ impl World<'_> {
                 })
                 .unwrap_or(0)
         };
-        Stored {
-            clean: charges("water_clean"),
-            regular: charges("water"),
-        }
+        (charges("water_clean"), charges("water"))
     }
 
     /// BN takes clean water if the network has any, else regular water, and
@@ -75,26 +51,13 @@ impl World<'_> {
         omt: FluidOmt,
         needed: u32,
     ) -> Option<&'static str> {
-        let stored = self.network_water(omt);
-        let (id, charges) = if stored.clean > 0 {
-            ("water_clean", stored.clean)
+        let (clean, regular) = self.network_water(omt);
+        let (id, charges) = if clean > 0 {
+            ("water_clean", clean)
         } else {
-            ("water", stored.regular)
+            ("water", regular)
         };
         (charges >= needed).then_some(id)
-    }
-
-    /// Why a wash at `p` that needs `needed` charges has no water.
-    pub(in crate::world) fn wash_water_shortage(&self, p: Point, needed: u32) -> Words {
-        let Some(omt) = self.wash_network(p) else {
-            return Words::new("물이 부족합니다.", "Not enough water to wash.");
-        };
-        let stored = self.network_water(omt);
-        let (need, clean, regular) = (litres(needed), litres(stored.clean), litres(stored.regular));
-        Words::new(
-            format!("물 {need}L 필요. 깨끗한 물 {clean}L, 물 {regular}L."),
-            format!("Need {need} L: {clean} L clean, {regular} L regular."),
-        )
     }
 
     pub(in crate::world) fn drain_wash_network(

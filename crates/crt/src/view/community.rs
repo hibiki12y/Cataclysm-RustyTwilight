@@ -83,12 +83,12 @@ pub(super) fn resident_gear(world: &World, npc: &Npc, lang: Language) -> [String
     [
         format!(
             "{} {}",
-            tr("손에 든 물품", "Wielding:"),
+            tr("들고 있는 것:", "Wielding:"),
             weapon.unwrap_or(none)
         ),
         format!(
             "{} {}",
-            tr("착용 장비", "Wearing:"),
+            tr("착용:", "Wearing:"),
             if worn.is_empty() { none } else { &worn }
         ),
     ]
@@ -99,16 +99,13 @@ pub(super) fn resident_attitude(world: &World, npc: &Npc, lang: Language) -> &'s
     if world.inattentive() {
         tr("사람입니다.", "It is a person.")
     } else if matches!(world.resident_mood(npc.id), Some(ResidentMood::Fleeing(_))) {
-        tr(
-            "당신에게서 도망치고 있습니다.",
-            "Is trying to flee from you.",
-        )
+        tr("당신에게서 도망가려함.", "Is trying to flee from you.")
     } else if npc.hostile {
-        tr("당신을 죽이려 합니다.", "Is trying to kill you.")
+        tr("당신을 죽이려함.", "Is trying to kill you.")
     } else if world.is_player_ally(npc.id) {
-        tr("당신의 동료입니다.", "Is your friend.")
+        tr("당신의 친구.", "Is your friend.")
     } else {
-        tr("중립적입니다.", "Is neutral.")
+        tr("중립적 상태", "Is neutral.")
     }
 }
 
@@ -150,8 +147,8 @@ impl Language {
 
     fn duty(self, duty: Duty) -> &'static str {
         match duty {
-            Duty::Guard => self.text("경계", "Guarding"),
-            Duty::Follow => self.text("동행", "Following"),
+            Duty::Guard => self.text("경비 중", "Guarding"),
+            Duty::Follow => self.text("따라감", "Following"),
             Duty::Settled => self.text("정착", "Settled"),
             Duty::Forage => self.text("채집", "Foraging"),
         }
@@ -162,10 +159,10 @@ impl Language {
             LaborKind::Sort => self.text("물품 정리", "Sort items"),
             LaborKind::Till => self.text("밭 갈기", "Till plots"),
             LaborKind::ChopTrees => self.text("벌목", "Chop trees"),
-            LaborKind::ChopPlanks => self.text("판자 켜기", "Chop planks"),
-            LaborKind::Fish => self.text("낚시", "Fish"),
+            LaborKind::ChopPlanks => self.text("널빤지 제작", "Chop planks"),
+            LaborKind::Fish => self.text("낚시하기", "Fish"),
             LaborKind::Mine => self.text("채광", "Mine"),
-            LaborKind::Butcher => self.text("도축", "Butcher"),
+            LaborKind::Butcher => self.text("시체 해체", "Butcher"),
             LaborKind::Dissect => self.text("해부", "Dissect"),
             LaborKind::Build => self.text("건설", "Build"),
         }
@@ -174,7 +171,7 @@ impl Language {
     fn topic(self, input: CommunityInput) -> &'static str {
         use CommunityInput::*;
         match input {
-            Talk => self.text("대화", "Talk"),
+            Talk => self.text("대화하기", "Talk"),
             Dave(choice) => self.dave_reply(choice),
             Persuade => self.text("설득", "Persuade"),
             Intimidate => self.text("위협", "Intimidate"),
@@ -407,7 +404,7 @@ impl Language {
                     };
                     action.push_str(&format!(" · {label}"));
                 }
-                let site = location(self.text("산장", "Cabin"));
+                let site = location(self.text("오두막", "Cabin"));
                 format!("{site}{action}")
             }
         }
@@ -883,7 +880,7 @@ impl View {
         if npc.webbed > 0 {
             let note = format!(
                 "{} ×{}   {} -{}",
-                tr("거미줄 얽힘", "Webbed"),
+                tr("거미줄에 덮임", "Webbed"),
                 npc.webbed,
                 tr("속도", "Speed"),
                 npc.web_speed_penalty()
@@ -897,7 +894,7 @@ impl View {
         notes.extend(world.resident_mood(npc.id).map(|mood| match mood {
             ResidentMood::Fleeing(left) => (
                 DANGER,
-                format!("{} {left}{}", tr("도주 중", "Fleeing"), tr("초", "s")),
+                format!("{} {left}{}", tr("도망침", "Fleeing"), tr("초", "s")),
             ),
             ResidentMood::AvoidingFire => (AMBER, tr("불을 피하는 중", "Avoiding fire").into()),
             ResidentMood::Fighting => (AMBER, tr("교전 중", "Fighting").into()),
@@ -1542,7 +1539,7 @@ impl View {
                     line(id),
                     line(&format!(
                         "{} ({},{}) ×{total}",
-                        tr("위치", "Location"),
+                        tr("장소", "Location"),
                         at.x,
                         at.y
                     )),
@@ -1893,7 +1890,7 @@ impl View {
                     if paused.is_some() {
                         tr("전체", "Total")
                     } else {
-                        tr("학습", "Study")
+                        tr("공부하기", "Study")
                     },
                     tr("분", "m")
                 )));
@@ -2158,7 +2155,7 @@ impl View {
             let arm = gear
                 .weapon
                 .and_then(|id| world.cargo_item(id))
-                .map_or(tr("맨손", "Unarmed"), |item| {
+                .map_or(tr("비무장", "Unarmed"), |item| {
                     lang.item_name_of(world, item.kind)
                 });
             lines.push(line(&format!(

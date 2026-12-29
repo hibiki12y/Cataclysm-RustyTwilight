@@ -55,7 +55,7 @@ impl Language {
         if menu.stash_items(&session.mission.world).is_some() {
             commands.push(('m', self.text("여러 물품 넣기", "Store multiple")));
         }
-        commands.push(('a', self.text("돌아가기", "Back")));
+        commands.push(('a', self.text("뒤로", "Back")));
         commands
     }
 }
@@ -120,7 +120,7 @@ impl View {
                 let source = if item.equipped {
                     tr("장비 해제", "Unequip")
                 } else {
-                    tr("소지품", "Carried")
+                    tr("소지", "Carried")
                 };
                 lines.push(line(&format!(
                     "{source}   +{volume} ml   +{} g",
@@ -161,11 +161,11 @@ impl View {
             let bag = world.instance(id).expect("selectable bag");
             let kind = self.language.item_name_of(world, bag.kind);
             let source = if let Some(p) = bag.position {
-                format!("{} ({},{})", tr("바닥", "Ground"), p.x, p.y)
+                format!("{} ({},{})", tr("지면", "Ground"), p.x, p.y)
             } else if bag.equipped {
-                tr("착용 중", "Worn").to_owned()
+                tr("착용", "Worn").to_owned()
             } else {
-                tr("소지품", "Carried").to_owned()
+                tr("소지", "Carried").to_owned()
             };
             let capacity = world
                 .item_definition(bag.kind)

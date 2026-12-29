@@ -245,7 +245,7 @@ fn examine_climb_restores_the_flipped_table_question() {
             && entry
                 .message
                 .text(Language::Ko)
-                .starts_with("여행 테이블을 옆으로 넘어뜨렸습니다.")
+                .starts_with("여행 테이블을 옆으로 뒤집었다.")
     }));
     let cost = u64::from(game.mission.world.elapsed_cost(300));
     let history = game.commands().to_owned();

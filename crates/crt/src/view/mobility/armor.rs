@@ -35,7 +35,7 @@ impl Language {
             actions.push(('[', self.text("이전 방어구", "Previous armor")));
             actions.push((']', self.text("다음 방어구", "Next armor")));
         }
-        actions.push(('i', self.text("돌아가기", "Back")));
+        actions.push(('i', self.text("뒤로", "Back")));
         actions
     }
 }
@@ -102,9 +102,9 @@ impl View {
             let kind = self.language.item_name_of(world, item.kind);
             let (weight, volume) = world.dimensions(item);
             let source = if let Some(p) = item.position {
-                format!("{} ({},{})", tr("바닥", "Ground"), p.x, p.y)
+                format!("{} ({},{})", tr("지면", "Ground"), p.x, p.y)
             } else {
-                tr("소지품", "Carried").to_owned()
+                tr("소지", "Carried").to_owned()
             };
             lines.push(self.paint(
                 WATER,

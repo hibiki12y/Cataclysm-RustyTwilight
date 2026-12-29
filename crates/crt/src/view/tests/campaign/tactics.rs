@@ -95,7 +95,7 @@ fn riot_shield_details_follow_the_worn_copy() {
                 lang.text("> #12  진압 방패", "> #12  riot shield"),
                 lang.text("피복률 100%", "Cover 100%"),
                 lang.text(
-                    "투사체 방어 몸통 90%  다리 75%",
+                    "투사체 방어 상체 90%  다리 75%",
                     "Intercept torso 90%  leg 75%",
                 ),
                 lang.text(
@@ -925,7 +925,7 @@ fn native_modifiers_can_be_paged_without_spending_time() {
     });
     session.replay("e3").unwrap();
     screens(&session, |lang, screen| {
-        let poisoned = lang.text("심한 중독 ×1  5.00s", "Badly Poisoned ×1  5.00s");
+        let poisoned = lang.text("심각한 중독 ×1  5.00s", "Badly Poisoned ×1  5.00s");
         assert!(screen.contains(poisoned), "{screen}");
         assert!(
             screen.contains(lang.text("내성 적용", "Resisted")),
@@ -991,13 +991,13 @@ fn contact_effects_show_names_hit_dodge_and_no_escape_hint_without_holder() {
     // Walk through all entries and collect every rendered line.
     let count = session.mission.world.native_modifiers().count();
     let expected = [
-        ("venom_dmg", "독에 부은 상처", "Poisoned Wound"),
-        ("venom_weaken", "쇠약 독", "Weakening Poison"),
+        ("venom_dmg", "중독된 상처", "Poisoned Wound"),
+        ("venom_weaken", "약화독", "Weakening Poison"),
         ("grabbed", "붙잡힘", "Grabbed"),
         ("poison", "중독", "Poisoned"),
-        ("badpoison", "심한 중독", "Badly Poisoned"),
-        ("paralyzepoison", "둔해짐", "Slowed"),
-        ("slimed", "점액 범벅", "Slimed"),
+        ("badpoison", "심각한 중독", "Badly Poisoned"),
+        ("paralyzepoison", "감속됨", "Slowed"),
+        ("slimed", "끈적거림", "Slimed"),
         ("corroding", "부식", "Corroding"),
     ];
     for lang in [Language::Ko, Language::En] {
@@ -1070,7 +1070,7 @@ fn effects_from_play_are_listed_in_a_new_campaign() {
     shows(
         &session,
         &[
-            ("둔해짐 ×4  70.00s", "Slowed ×4  70.00s"),
+            ("감속됨 ×4  70.00s", "Slowed ×4  70.00s"),
             ("민첩-1", "DEX-1"),
             ("속도-20", "Speed-20"),
             ("전신", "Whole body"),
@@ -1541,10 +1541,13 @@ fn monster_states_are_named_in_full_on_the_threat_page() {
     shows(
         &session,
         &[
-            ("실명 1800.00s", "Blind 1800.00s"),
-            ("청력 상실 86400.00s", "Deaf 86400.00s"),
-            ("완전 마비 ×20 1800.00s", "Totally Paralyzed ×20 1800.00s"),
-            ("점액 범벅 40.00s", "Slimed 40.00s"),
+            ("눈멂 1800.00s", "Blind 1800.00s"),
+            ("귀먹음 86400.00s", "Deaf 86400.00s"),
+            (
+                "완전히 마비됨 ×20 1800.00s",
+                "Totally Paralyzed ×20 1800.00s",
+            ),
+            ("끈적거림 40.00s", "Slimed 40.00s"),
             ("부식 ×5 30.00s", "Corroding ×5 30.00s"),
             ("묶임 (그물)", "Tied up (net)"),
             ("HP", "HP"),
@@ -1580,20 +1583,23 @@ fn survivor_states_are_named_on_the_effects_page() {
         &session,
         &[
             ("실명 91.00s", "Blind 91.00s"),
-            ("완전 마비 ×20 1800.00s", "Totally Paralyzed ×20 1800.00s"),
+            (
+                "완전히 마비됨 ×20 1800.00s",
+                "Totally Paralyzed ×20 1800.00s",
+            ),
         ],
     );
     session.key('e').unwrap();
     for (row, ko, en) in [
         (
             "1",
-            "완전 마비 ×20  1800.00s",
+            "완전히 마비됨 ×20  1800.00s",
             "Totally Paralyzed ×20  1800.00s",
         ),
-        ("2", "청력 상실 ×3  300.00s", "Deaf ×3  300.00s"),
+        ("2", "귀먹음 ×3  300.00s", "Deaf ×3  300.00s"),
         ("3", "부식 ×5  30.00s", "Corroding ×5  30.00s"),
         ("4", "최루 가스 ×1  60.00s", "Tear gas ×1  60.00s"),
-        ("5", "실명 ×1  90.00s", "Blind ×1  90.00s"),
+        ("5", "눈멂 ×1  90.00s", "Blind ×1  90.00s"),
     ] {
         // E starts the row number again.
         session.replay(&format!("e{row}")).unwrap();
@@ -1699,7 +1705,7 @@ fn a_human_body_asks_before_the_knife() {
             for language in [Language::Ko, Language::En] {
                 for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
                     let screen = sized_frame(&s, language, cols, rows);
-                    let question = language.text("사람의 시체입니다.", "Would you dare");
+                    let question = language.text("우리와 동족인", "Would you dare");
                     assert!(screen.contains(question), "{screen}");
                 }
             }

@@ -299,7 +299,7 @@ fn a_refused_construction_names_its_reason() {
     assert!(game.key('.').is_err());
     screens(&game, |lang, screen| {
         let text = lang.text(
-            "너무 어두워 지금은 건설할 수 없습니다.",
+            "지금 건설하기에는 너무 어둡습니다.",
             "It is too dark to construct right now.",
         );
         assert!(screen.contains(text), "{screen}");
@@ -513,7 +513,7 @@ fn a_new_game_lights_a_fire_from_the_homestead_panel() {
     game.replay("|l6").unwrap();
     screens(&game, |lang, screen| {
         let refused = lang.text(
-            "불을 붙일 것이 없습니다.",
+            "불붙일만한 것이 없습니다.",
             "There's nothing to light there.",
         );
         assert!(screen.contains(refused), "{screen}");

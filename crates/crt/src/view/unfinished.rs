@@ -60,7 +60,7 @@ fn reason(language: Language, denial: &ResumeDenial) -> (&'static str, String) {
         ResumeDenial::Mounted => (
             tr("탑승 중", "Mounted"),
             tr(
-                "탈것에서 내려야 합니다.",
+                "탑승 중에는 할 수 없습니다.",
                 "You cannot do that while mounted.",
             ),
         ),

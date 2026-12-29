@@ -812,7 +812,7 @@ impl<'a> World<'a> {
                 self.pay_editor(&order.target)?;
                 if rolls.below(100) + 1 < 80 {
                     return Ok(words(
-                        "연구에서 결과가 나오지 않았습니다.",
+                        "연구 결과 아무 성과도 없었습니다.",
                         "The research produced no result.",
                     ));
                 }
@@ -1150,7 +1150,7 @@ pub(super) const EGG_SACK: Job = Job {
 pub(super) const GENOME: Job = Job {
     id: "dna_editor",
     wave: gates::W_MACHINES,
-    name: ("유전체 표본 다루기", "Inspect genome samples"),
+    name: ("게놈 샘플 분석", "Inspect genome samples"),
     choices: |world, worker, target| {
         if worker != Worker::Survivor {
             return Vec::new();

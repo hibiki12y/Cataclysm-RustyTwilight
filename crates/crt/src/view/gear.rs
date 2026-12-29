@@ -66,16 +66,16 @@ pub(crate) fn reason(language: Language, denial: &GearDenial) -> String {
             "손에 든 것을 넣을 공간이 없습니다.",
             "You have no room for what is in your hands.",
         ),
-        GearDenial::Empty => ("비어 있습니다.", "It is empty."),
+        GearDenial::Empty => ("비어있습니다.", "It is empty."),
         GearDenial::Mounted => (
-            "탈것을 탄 채로는 할 수 없습니다.",
+            "탑승 중에는 할 수 없습니다.",
             "You cannot do that while mounted.",
         ),
         GearDenial::Underwater => (
             "물속에서는 할 수 없습니다.",
             "You cannot do that while underwater.",
         ),
-        GearDenial::TooDark => ("어두워서 바느질할 수 없습니다.", "You can't see to sew!"),
+        GearDenial::TooDark => ("보이지 않아 바느질할 수 없습니다!", "You can't see to sew!"),
         GearDenial::Thread { need } => {
             let needs = language.text("필요한 충전량:", "Charges needed:");
             return format!("{needs} {need}");
@@ -99,7 +99,7 @@ pub(crate) fn reason(language: Language, denial: &GearDenial) -> String {
             "It needs repair or fitting first.",
         ),
         GearDenial::NothingToLearn => (
-            "더 배울 것이 없습니다.",
+            "그 행동에서 아무것도 배운 것이 없습니다.",
             "You won't learn anything more by doing that.",
         ),
         _ => ("지금은 할 수 없습니다.", "You cannot do that now."),
@@ -180,7 +180,7 @@ pub(crate) fn entries(game: &Session, language: Language) -> Vec<PanelRow> {
                 let spec = world.bandolier_spec(it.id)?;
                 let rounds = world.bandolier_load(it.id).map_or(0, |(_, n)| n);
                 (
-                    tr("탄약 채우기", "Store ammo"),
+                    tr("탄약 수납", "Store ammo"),
                     format!("{rounds}/{}", spec.capacity),
                 )
             };

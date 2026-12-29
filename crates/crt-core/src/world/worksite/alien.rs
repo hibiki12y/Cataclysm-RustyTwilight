@@ -2,13 +2,14 @@
 //! flower (BN `iexamine::migo_nerve_cluster`, `iexamine::fungus`).
 
 use anyhow::Result;
+use serde::{Deserialize, Serialize};
 
 use crate::world::{
     gates,
     lifecycle::{BirthCause, Newborn, Side},
     tactics::fungi::fungalize_spot,
     work::{Choice, Finish, Job, Plan, Target, Words, Work, Worker},
-    World,
+    Random, World,
 };
 use crate::{Cell, Point};
 
@@ -82,6 +83,44 @@ pub(super) const SPORES: Job = Job {
     ..Job::PLAIN
 };
 
+/// What a torn or smashed nerve cluster set off.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Nerves {
+    pub cages_open: bool,
+    pub guard: bool,
+}
+
+impl Nerves {
+    /// The sentences of BN `finish_migo_nerve_cage_removal`.
+    pub fn words(self) -> Vec<Words> {
+        let mut said = vec![
+            if self.cages_open {
+                Words::new(
+                    "신경 다발이 저절로 무너지고, 근처의 우리가 열립니다!",
+                    "The nerve cluster collapses in on itself, and the nearby cages open!",
+                )
+            } else {
+                Words::new(
+                    "신경 다발이 저절로 무너지지만, 눈에 띄는 변화는 없습니다.",
+                    "The nerve cluster collapses in on itself, to no discernible effect.",
+                )
+            },
+            Words::new(
+                "이 세상의 것이 아닌 커다란 비명이 구조물을 타고 울려퍼집니다!",
+                "You hear a loud alien shriek reverberating through the structure!",
+            ),
+        ];
+        if self.guard {
+            said.push(Words::new(
+                "무언가가 으깨진 살점과 신경 더미를 헤치고 기어나옵니다!",
+                "Something stirs and clambers out of the ruined mass of flesh and nerves!",
+            ));
+        }
+        said
+    }
+}
+
 impl World<'_> {
     fn squares_around(&self, at: Point, reach: u16) -> Vec<Point> {
         let span = |n: u16| n.saturating_sub(reach)..=n.saturating_add(reach);
@@ -92,11 +131,14 @@ impl World<'_> {
     }
 
     /// BN `migo_nerve_cage_removal`.
-    fn tear_nerves(&mut self, work: &mut Work) -> Result<Finish> {
-        let order = &work.order;
-        let Some(at) = site(self, order.worker, &order.target, "migo_nerve_cluster") else {
-            return Ok(Finish::default());
-        };
+    /// Open the cages in reach, shriek and release the guard. A smashed
+    /// cluster releases it hurt. The furniture itself is left to the caller.
+    pub(in crate::world) fn wake_nerves(
+        &mut self,
+        at: Point,
+        hurt: bool,
+        rolls: &mut Random,
+    ) -> Nerves {
         let data = self.map.catalog();
         let floor = data.terrain("t_floor_resin");
         let cages: Vec<(Point, Cell<'_>)> = self
@@ -113,35 +155,25 @@ impl World<'_> {
                 ))
             })
             .collect();
-        let mut said = vec![
-            Words::new(
-                "근육질 덩굴을 붙잡고 빠질 때까지 확 비틉니다!",
-                "You grab hold of a sinewy tendril and wrench it loose!",
-            ),
-            if cages.is_empty() {
-                Words::new(
-                    "신경 다발이 저절로 무너지지만, 눈에 띄는 변화는 없습니다.",
-                    "The nerve cluster collapses in on itself, to no discernible effect.",
-                )
-            } else {
-                Words::new(
-                    "신경 다발이 저절로 무너지고, 근처의 우리가 열립니다!",
-                    "The nerve cluster collapses in on itself, and the nearby cages open!",
-                )
-            },
-            Words::new(
-                "이 세상의 것이 아닌 커다란 비명이 구조물을 타고 울려퍼집니다!",
-                "You hear a loud alien shriek reverberating through the structure!",
-            ),
-        ];
+        let cages_open = !cages.is_empty();
         self.edit_sites(cages);
         self.noise(at, 120, self.elapsed_moves);
-        if self.release_guard(at, work) {
-            said.push(Words::new(
-                "무언가가 으깨진 살점과 신경 더미를 헤치고 기어나옵니다!",
-                "Something stirs and clambers out of the ruined mass of flesh and nerves!",
-            ));
-        }
+        let guard = self.release_guard(at, hurt, rolls);
+        Nerves { cages_open, guard }
+    }
+
+    fn tear_nerves(&mut self, work: &mut Work) -> Result<Finish> {
+        let order = &work.order;
+        let Some(at) = site(self, order.worker, &order.target, "migo_nerve_cluster") else {
+            return Ok(Finish::default());
+        };
+        let nerves = self.wake_nerves(at, false, &mut work.rolls);
+        let mut said = vec![Words::new(
+            "근육질 덩굴을 붙잡고 빠질 때까지 확 비틉니다!",
+            "You grab hold of a sinewy tendril and wrench it loose!",
+        )];
+        said.extend(nerves.words());
+        let data = self.map.catalog();
         if let Some((cell, scar)) = self.map.at(at).zip(data.furniture("f_alien_scar")) {
             self.edit_site(
                 at,
@@ -158,7 +190,7 @@ impl World<'_> {
     }
 
     /// BN `place_critter_around`: on the cluster if it can, else beside it.
-    fn release_guard(&mut self, at: Point, work: &mut Work) -> bool {
+    fn release_guard(&mut self, at: Point, hurt: bool, rolls: &mut Random) -> bool {
         let guard = self.map.catalog().monster_definition(MYRMIDON);
         if guard.is_none() || !self.lifecycle_enabled() {
             return false;
@@ -174,7 +206,7 @@ impl World<'_> {
         if free.is_empty() {
             return false;
         }
-        let position = free[work.rolls.below(free.len() as u64) as usize];
+        let position = free[rolls.below(free.len() as u64) as usize];
         let young = Newborn {
             kind: MYRMIDON,
             maker: None,
@@ -187,6 +219,9 @@ impl World<'_> {
         if let Some(i) = self.monster_index(slot) {
             let actor = &mut self.zombies[i];
             actor.charge_moves(DAZE);
+            if hurt {
+                actor.hp = actor.max_hp() / 2;
+            }
             actor.timers.script_owes = true;
         }
         true

@@ -56,6 +56,12 @@ pub(super) fn creation(group: &str, source: &str, female: bool) -> Option<&'stat
     })
 }
 
+/// BN's own translation of a sentence that its data has, for example what a
+/// tool says when it is switched on.
+pub(crate) fn message(source: &str) -> Option<&'static str> {
+    creation("message", source, false)
+}
+
 /// The id of a type and its name.
 pub(super) const ITEMS: &[(&str, &str)] = &[
     ("striped_shirt", "줄무늬 셔츠"),

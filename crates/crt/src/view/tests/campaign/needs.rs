@@ -18,8 +18,8 @@ fn nearby_food_shows_effects_and_why_the_next_meal_is_blocked() {
             ("주변 3°C", "Ambient 3°C"),
             ("+95 kcal", "+95 kcal"),
             ("갈증 -3", "Thirst -3"),
-            ("건강 +1", "Health +1"),
-            ("포만 300s", "Full 300s"),
+            ("건강도 +1", "Health +1"),
+            ("배부름 300s", "Full 300s"),
         ],
     );
     // A survivor who is not thirsty is asked before the water is wasted.
@@ -36,7 +36,7 @@ fn nearby_food_shows_effects_and_why_the_next_meal_is_blocked() {
         &game,
         &[
             ("소화 중 95 kcal", "Digesting 95 kcal"),
-            ("포만 298s", "Full 298s"),
+            ("배부름 298s", "Full 298s"),
             ("질병 없음", "No illness"),
             ("속도 감소 0", "Speed penalty 0"),
         ],
@@ -289,7 +289,10 @@ fn native_inventory_marks_a_preserving_seal_in_both_languages() {
     game.key('!').unwrap();
     shows(
         &game,
-        &[("썩어서 악취가 납니다.", "This is rotten and smells awful!")],
+        &[(
+            "이건 푹 썩은데다 냄새도 지독합니다!",
+            "This is rotten and smells awful!",
+        )],
     );
     assert_eq!(game.mission.world.elapsed_moves(), 0);
 }
@@ -383,7 +386,7 @@ fn disease_preview_and_remaining_dose_fit_the_inventory() {
         &[
             ("! 복용 2.50s", "! Take dose 2.50s"),
             ("항생제 +12시간 · 역행", "Antibiotic +12h · reverse"),
-            ("건강 -5", "Health -5"),
+            ("건강도 -5", "Health -5"),
             ("×5", "×5"),
         ],
     );
@@ -392,7 +395,7 @@ fn disease_preview_and_remaining_dose_fit_the_inventory() {
         &game,
         &[
             ("강한 항생제 43198s", "Strong antibiotic 43198s"),
-            ("건강 -5", "Health -5"),
+            ("건강도 -5", "Health -5"),
         ],
     );
 }
@@ -527,7 +530,7 @@ fn fungicide_taste_preview_follows_the_selected_pack_and_implant() {
                 "{screen}"
             );
             assert!(
-                screen.contains(&format!("{} → {morale:+}", lang.text("사기", "Morale"))),
+                screen.contains(&format!("{} → {morale:+}", lang.text("의욕", "Morale"))),
                 "{screen}"
             );
             assert!(screen.contains(lang.text("각성 -7", "Stim -7")), "{screen}");
@@ -725,11 +728,11 @@ fn sidebar_warns_on_dehydration_and_low_calories_within_width() {
     };
     let base_needs = game.mission.world.needs().unwrap().clone();
     let cases = [
-        (201, 17_500, "탈수", "Dehydrated"),
-        (440, 17_500, "탈수", "Dehydrated"),
-        (1200, 17_500, "탈수", "Dehydrated"),
-        (0, 10_412, "허기", "Hungry"),
-        (0, 7_000, "기아", "Starving"),
+        (201, 17_500, "탈수증", "Dehydrated"),
+        (440, 17_500, "탈수증", "Dehydrated"),
+        (1200, 17_500, "탈수증", "Dehydrated"),
+        (0, 10_412, "배고픔", "Hungry"),
+        (0, 7_000, "기아상태", "Starving"),
     ];
     for (thirst, kcal, ko, en) in cases {
         let mut n = base_needs.clone();
