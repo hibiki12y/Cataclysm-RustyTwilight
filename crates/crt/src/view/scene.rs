@@ -109,6 +109,9 @@ pub(crate) struct TileStyle {
     /// A step onto it succeeds, so the browser may draw it at once.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub walk: bool,
+    /// Terrain with a roof or a floor over it, where no rain falls.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub roof: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]

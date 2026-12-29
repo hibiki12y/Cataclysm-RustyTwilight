@@ -408,6 +408,7 @@ function parseArt(rootTile) {
    *   bg: Sprites,
    *   rotates: boolean,
    *   subtile?: boolean,
+   *   animated?: boolean,
    *   seeThrough?: boolean,
    *   connections: Map<string, ArtEntry>,
    * }} ArtEntry
@@ -418,6 +419,7 @@ function parseArt(rootTile) {
     bg: Sprites.read(rootTile.bg),
     // BN tileset_loader::load_tilejson_from_file: a multitile turns by default.
     rotates: typeof rootTile.rotates === 'boolean' ? rootTile.rotates : rootTile.multitile === true,
+    animated: rootTile.animated === true,
     seeThrough: rootTile.has_om_transparency === true,
     connections: new Map(),
   };
@@ -449,6 +451,7 @@ function parseArt(rootTile) {
         bg: Sprites.read(sub.bg),
         rotates: true,
         subtile: MULTITILE_KEYS.has(sub.id),
+        animated: sub.animated === true,
         connections: new Map(),
       };
       dst.connections.set(sub.id, child);
@@ -782,6 +785,10 @@ export class TileAtlas {
     this.filter = '';
     /** Whether creatures drawn from now on look to the left. */
     this.mirrored = false;
+    /** The picture of animated tiles, 60 for each second. Null stops them. */
+    this.frame = /** @type {number | null} */ (0);
+    /** Whether an animated tile was drawn since this was last cleared. */
+    this.moving = false;
     /** The strength of the haze over the sprites of a lower floor, 0 to 1. */
     this.haze = 0;
     /** @type {Map<string, { image: any, x: number, y: number, w: number, h: number } | null>} */
@@ -1090,13 +1097,21 @@ export class TileAtlas {
         ? base.connections.get(connectionName)
         : undefined;
     const chosen = sub ?? base;
+    // BN idle_animation_manager: the weight of a picture is the number of
+    // frames it stays, and the seed keeps equal tiles out of step.
+    const { fg, bg } = chosen;
+    if (chosen.animated && Math.max(fg.variants.length, bg.variants.length) > 1) {
+      const loop = fg.totalWeight === 1 ? bg.totalWeight : fg.totalWeight;
+      seed = this.frame === null || loop < 1 ? 0 : (this.frame + (seed >>> 0)) % loop;
+      this.moving ||= this.frame !== null;
+    }
     // BN cata_tiles::draw_from_id_string and draw_sprite_at.
     const turn = chosen.rotates ? rotation : 0;
     return {
-      bg: chosen.bg.pick(seed, rotation),
-      fg: chosen.fg.pick(seed, rotation),
-      bgTurn: chosen.subtile ? 0 : chosen.bg.turn(seed, turn),
-      fgTurn: chosen.fg.turn(seed, turn),
+      bg: bg.pick(seed, rotation),
+      fg: fg.pick(seed, rotation),
+      bgTurn: chosen.subtile ? 0 : bg.turn(seed, turn),
+      fgTurn: fg.turn(seed, turn),
       artName: sub ? connectionName : 'base',
       rotation,
       rotates: base.rotates,

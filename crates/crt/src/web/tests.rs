@@ -1618,6 +1618,10 @@ fn scene_delta_encoder_matches_full_snapshot_and_handles_reordering_and_transiti
     assert!(floor
         .keys()
         .all(|id| base.scene.ids.iter().any(|name| name == id)));
+    // The browser lets no rain fall under a roof, so the ids say what has one.
+    let roofed = |id: &str| floor.get(id).map(|look| look["roof"] == true);
+    assert_eq!(roofed("t_floor"), Some(true));
+    assert_eq!(roofed("t_grass"), Some(false));
 
     // 2. Identical next turn produces a minimal delta with 0 cells.
     let mut same = base.clone();

@@ -211,3 +211,50 @@ test('a vehicle part with a single picture turns with the vehicle', () => {
   }
   assert.deepEqual(turns, [0, 1, 2, 3].flatMap(turn => [[0, turn], [1, turn]]));
 });
+
+// BN draws rain on squares in sight under the open sky, not on creatures.
+// Let it storm for many moments over a yard with a roofed room and collect
+// the wet squares. The wall of the room touches the yard, so it gets wet too.
+test('rain falls on open squares in sight and starts again every moment', (t) => {
+  const previous = globalThis.window;
+  globalThis.window = { devicePixelRatio: 1 };
+  t.after(() => {
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  });
+  const { renderer } = drawing(32, 'square');
+  const wet = new Set();
+  renderer.atlas.has = id => id === 'weather_rain_drop';
+  renderer.atlas.draw = (_ctx, id, dst) => {
+    if (id === 'weather_rain_drop') {
+      const at = renderer.viewport.pick(dst.x + 1, dst.y + 1);
+      wet.add(`${at.x},${at.y}`);
+    }
+    return true;
+  };
+  const cells = [];
+  for (let y = 0; y < 24; y += 1) for (let x = 0; x < 24; x += 1) {
+    cells.push({ seen: 'shown', at: { x, y }, terrain: { id: x > 9 ? 1 : 0, glyph: '.' }, ...(y !== 9 && { contents: {} }) });
+  }
+  const scene = {
+    zone: 'a', floor: 0, width: 24, height: 24, ids: ['t_grass', 't_floor'], cells,
+    looks: { t_grass: { tiles: [], color: 2 }, t_floor: { tiles: [], color: 7, roof: true } },
+    player: { at, female: false, worn: [] },
+  };
+  const options = { zoomIndex: 0, fixedCamera: false };
+  const storm = (more) => {
+    wet.clear();
+    for (let i = 0; i < 4000; i += 1) {
+      renderer.render({ action: 1, env: { weather_id: 'lightning' }, scene, ...more }, { ...options, ...more, nowMs: i * 125 });
+    }
+    return [...wet].map(key => key.split(',').map(Number));
+  };
+  const squares = storm({});
+  assert.equal(renderer.moving, true);
+  assert.ok(squares.some(([x]) => x < 10) && squares.some(([x]) => x === 10));
+  assert.ok(squares.every(([x, y]) => x <= 10 && y !== 9), 'no rain in the room or out of sight');
+  assert.equal(wet.has(`${at.x},${at.y}`), false, 'no rain on the survivor');
+  assert.deepEqual(storm({ still: true }), []);
+  assert.deepEqual(storm({ scene: { ...scene, floor: -1 } }), []);
+  assert.equal(renderer.moving, false);
+});

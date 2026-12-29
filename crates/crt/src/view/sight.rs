@@ -264,6 +264,7 @@ impl<'s, 'a> Seen<'s, 'a> {
                     glyph: look.symbol,
                     color: map_colors(&look.color).0,
                     walk: crt_core::Map::plain_footing(catalog, id),
+                    roof: catalog.terrain(id).is_some_and(|t| t.roof.is_some()),
                 };
                 Some((id.clone(), style))
             })

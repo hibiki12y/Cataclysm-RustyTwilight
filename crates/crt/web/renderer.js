@@ -81,6 +81,29 @@ export const OPEN_AIR_TERRAINS = Object.freeze(
   new Set(['t_open_air', 't_open_air_rooved', 't_open_air_rooved_outside']),
 );
 
+/** The time between two pictures of BN's idle map, in milliseconds. */
+export const REDRAW_MS = 125;
+
+/** A square and the eight around it. */
+const NEAR = Object.freeze([-1, 0, 1].flatMap((dy) => [-1, 0, 1].map((dx) => [dx, dy])));
+
+const falls = (tile, share) => ({ tile, share });
+/** The `animation` of BN weather_type.json: what falls and on how many squares. */
+const WEATHER_FALL = Object.freeze({
+  light_drizzle: falls('weather_rain_drop', 0.01),
+  drizzle: falls('weather_rain_drop', 0.01),
+  rain: falls('weather_rain_drop', 0.02),
+  heavy_rain: falls('weather_rain_drop', 0.02),
+  thunder: falls('weather_rain_drop', 0.02),
+  lightning: falls('weather_rain_drop', 0.04),
+  acid_drizzle: falls('weather_acid_drop', 0.01),
+  acid_rain: falls('weather_acid_drop', 0.02),
+  light_flurries: falls('weather_snowflake', 0.01),
+  flurries: falls('weather_snowflake', 0.01),
+  snowing: falls('weather_snowflake', 0.02),
+  snowstorm: falls('weather_snowflake', 0.04),
+});
+
 /** Prototype-safe sprite fallback aliases for tiles missing from smaller packs. */
 export const TERRAIN_LOOKS_LIKE = Object.freeze(
   Object.assign(Object.create(null), {
@@ -1497,8 +1520,41 @@ export class MapRenderer {
         glyph: typeof look.glyph === 'string' ? look.glyph : '',
         color: look.color,
         walk: look.walk === true,
+        roof: look.roof === true,
       });
     }
+  }
+
+  /**
+   * BN generate_weather_anim_frame: new drops on random squares under the
+   * open sky, eight times a second. Nothing falls on a creature.
+   * @param {string | undefined} weather
+   * @param {any} scene
+   * @param {Array<{ x: number, y: number }>} squares
+   * @param {Map<number, any>} cellMap
+   * @param {Viewport} view
+   * @param {number} nowMs
+   * @returns {boolean} whether something falls in this weather
+   */
+  drawWeather(weather, scene, squares, cellMap, view, nowMs) {
+    const fall = weather && Object.hasOwn(WEATHER_FALL, weather) ? WEATHER_FALL[weather] : null;
+    if (!fall || (scene.floor ?? 0) < 0 || !this.atlas?.has(fall.tile)) return false;
+    const taken = new Set([scene.player, ...(scene.monsters ?? []), ...(scene.npcs ?? [])]
+      .map(({ at }) => packTileKey(at.x, at.y)));
+    const open = (cell) => cell?.seen === 'shown' &&
+      this.looks.get(this.idName(scene, cell.terrain.id))?.roof !== true;
+    const turn = Math.floor(nowMs / REDRAW_MS);
+    for (let i = Math.floor(squares.length * fall.share); i > 0; i -= 1) {
+      const at = squares[variant({ x: turn, y: i }) % squares.length];
+      const key = packTileKey(at.x, at.y);
+      const cell = cellMap.get(key);
+      if (!cell?.contents || taken.has(key)) continue;
+      // BN submap::rebuild_outside_cache: one open square next to it is enough.
+      if (NEAR.some(([dx, dy]) => open(cellMap.get(packTileKey(at.x + dx, at.y + dy))))) {
+        this.atlas.draw(this.ctx, fall.tile, view.square(at));
+      }
+    }
+    return true;
   }
 
   /**
@@ -2270,7 +2326,11 @@ export class MapRenderer {
       player: { value: { ...received.player, at: ahead } },
     });
 
-    this.atlas?.setSeason?.(snapshot.env?.season ?? '');
+    if (this.atlas) {
+      this.atlas.setSeason?.(snapshot.env?.season ?? '');
+      this.atlas.frame = opts.still ? null : Math.floor(nowMs / 17);
+      this.atlas.moving = false;
+    }
     const projection = this.atlas?.projection ?? 'square';
     const zoom = zoomPixels(this.atlas, opts.zoomIndex, opts.zoomSteps);
     this.trackCamera(scene, opts.fixedCamera, nowMs);
@@ -2421,6 +2481,10 @@ export class MapRenderer {
     }
 
     if (this.atlas) this.atlas.filter = '';
+    const falling = !opts.still && !otherFloor &&
+      this.drawWeather(snapshot.env?.weather_id, scene, visiblePositions, cellMap, view, nowMs);
+    /** Whether the next picture differs without any input. */
+    this.moving = falling || Boolean(this.atlas?.moving);
 
     // BN's mouse cursor moves independently of the center of the view.
     const cursor = nearby ?? opts.lookPointer ?? scene.focus;

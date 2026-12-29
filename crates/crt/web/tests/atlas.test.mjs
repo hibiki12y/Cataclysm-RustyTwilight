@@ -392,3 +392,22 @@ test('tiles follow the season of the year', () => {
   assert.equal(tree(), 0, 'a season without its own tile shows the plain one');
   assert.equal(atlas.has('t_ice'), true);
 });
+
+// Stairs, fire and smoke move in BN. The weight of a picture is the number
+// of frames it stays, so step through two pictures of three and one frames.
+test('an animated tile shows its pictures one after the other', () => {
+  const atlas = parseTileConfig({
+    tile_info: [{ width: 32, height: 32 }],
+    'tiles-new': [{ file: 'a.png', tiles: [
+      { id: 'fd_fire', animated: true, fg: [{ weight: 3, sprite: 0 }, { weight: 1, sprite: 1 }] },
+      { id: 't_dirt', fg: [{ weight: 3, sprite: 0 }, { weight: 1, sprite: 1 }] },
+    ] }],
+  }, () => ({ width: 64, height: 32 }));
+  const at = (id, frame, seed = 0) => { atlas.frame = frame; return atlas.resolve(id, seed).fg; };
+  assert.deepEqual([0, 1, 2, 3, 4].map(f => at('t_dirt', f)), [0, 0, 0, 0, 0]);
+  assert.equal(atlas.moving, false);
+  assert.deepEqual([0, 1, 2, 3, 4].map(f => at('fd_fire', f)), [0, 0, 0, 1, 0]);
+  assert.equal(at('fd_fire', 0, 3), 1, 'the seed keeps two fires out of step');
+  assert.equal(atlas.moving, true);
+  assert.equal(at('fd_fire', null, 3), 0, 'a still map shows the first picture');
+});
