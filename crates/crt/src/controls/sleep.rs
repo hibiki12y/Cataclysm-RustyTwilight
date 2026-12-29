@@ -371,6 +371,10 @@ impl Session<'_> {
                 ignored: Default::default(),
                 reason: super::rest::close_enemy(world),
             });
+        } else if !world.sleep_danger() {
+            // Other time ended the attempt, and its warning goes with it.
+            let asked = &mut self.scenario_controls.interrupted;
+            *asked = asked.take().filter(|stopped| stopped.task != Task::Sleep);
         }
         let news = world.take_body_news();
         if self.mission.phase.finished() {

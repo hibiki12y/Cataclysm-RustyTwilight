@@ -914,3 +914,26 @@ fn sleep_escape_names_get_up_outside_the_filter() {
         }
     }
 }
+
+/// What: a turn that a late command spends under the sleep warning. Why: it
+/// ends the attempt, and a save that kept the warning did not open. How: turn
+/// safe mode off, step or pause under the warning, then save and load.
+#[test]
+fn sleep_danger_does_not_outlive_its_attempt() {
+    let (data, maps) = checkout();
+    for key in ['6', '.'] {
+        let mut game = near_zombie();
+        let mut table = Table::new(&game);
+        let id = "safemode".into();
+        table.done(Command::Action { id }, &mut game);
+        let mut table = try_sleep(&mut game, 1);
+        assert!(game.mission.world.sleep_danger());
+        let at = game.mission.world.elapsed_moves();
+        table.done(Command::Open { key }, &mut game);
+        assert!(game.mission.world.elapsed_moves() > at, "{key}");
+        assert!(!game.mission.world.sleep_danger());
+        assert!(game.scenario_controls.interrupted.is_none());
+        let saved = checkpoint::encode(data, &game).unwrap();
+        checkpoint::decode_with_maps(&saved, data, maps).unwrap();
+    }
+}
