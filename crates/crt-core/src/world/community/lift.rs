@@ -37,6 +37,33 @@ pub(in crate::world) fn is_elevator_tile(map: &Map<'_>, p: Point) -> bool {
         .is_some_and(|c| c.terrain.id == "t_elevator" || c.terrain.flags.contains("ELEVATOR"))
 }
 
+/// [`World::elevator_tiles`] on any map.
+pub(in crate::world) fn lift_tiles(map: &Map<'_>, start: Point) -> BTreeSet<(u16, u16)> {
+    let mut visited = BTreeSet::new();
+    if !is_elevator_tile(map, start) {
+        return visited;
+    }
+    let mut queue = VecDeque::new();
+    visited.insert((start.x, start.y));
+    queue.push_back(start);
+    while let Some(p) = queue.pop_front() {
+        for dir in [
+            Direction::North,
+            Direction::East,
+            Direction::South,
+            Direction::West,
+        ] {
+            let Some(next) = p.neighbor(dir) else {
+                continue;
+            };
+            if is_elevator_tile(map, next) && visited.insert((next.x, next.y)) {
+                queue.push_back(next);
+            }
+        }
+    }
+    visited
+}
+
 /// Relationship between a vehicle's parts and an elevator footprint
 /// (BN `overlap_status`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -87,29 +114,12 @@ impl World<'_> {
     /// 4-connected flood fill of elevator tiles starting at `start`
     /// (BN `elevator::here`), returned in deterministic `(x, y)` order.
     pub fn elevator_tiles(&self, start: Point) -> BTreeSet<(u16, u16)> {
-        let mut visited = BTreeSet::new();
-        if !is_elevator_tile(&self.map, start) {
-            return visited;
-        }
-        let mut queue = VecDeque::new();
-        visited.insert((start.x, start.y));
-        queue.push_back(start);
-        while let Some(p) = queue.pop_front() {
-            for dir in [
-                Direction::North,
-                Direction::East,
-                Direction::South,
-                Direction::West,
-            ] {
-                let Some(next) = p.neighbor(dir) else {
-                    continue;
-                };
-                if is_elevator_tile(&self.map, next) && visited.insert((next.x, next.y)) {
-                    queue.push_back(next);
-                }
-            }
-        }
-        visited
+        lift_tiles(&self.map, start)
+    }
+
+    /// Whether the survivor stands in a lift.
+    pub fn on_lift(&self) -> bool {
+        is_elevator_tile(&self.map, self.player)
     }
 
     /// Find the nearest open, passable, non-elevator, unoccupied square within
@@ -152,6 +162,77 @@ impl World<'_> {
             }
         }
         None
+    }
+
+    /// Push the creatures on `dest_tiles` of `dest_zone` to nearby open
+    /// squares (BN `move_creatures_away`).
+    pub(in crate::world) fn clear_lift(
+        &mut self,
+        dest_zone: &str,
+        dest_tiles: &BTreeSet<(u16, u16)>,
+    ) -> Result<()> {
+        let mut occupied: BTreeSet<(u16, u16)> = BTreeSet::new();
+        if let Some(parked) = self.zones.parked.get(dest_zone) {
+            for m in &parked.monsters {
+                occupied.insert((m.position.x, m.position.y));
+            }
+            occupied.insert((parked.player.x, parked.player.y));
+        }
+        for n in self.npcs().filter(|n| n.alive() && n.zone == dest_zone) {
+            occupied.insert((n.position.x, n.position.y));
+        }
+
+        let mut monster_moves = Vec::new();
+        if let Some(parked) = self.zones.parked.get(dest_zone) {
+            for (idx, m) in parked.monsters.iter().enumerate() {
+                if dest_tiles.contains(&(m.position.x, m.position.y)) {
+                    let to = self
+                        .open_push_tile(dest_zone, m.position, &occupied)
+                        .context("no free tile to push a creature off the destination elevator")?;
+                    occupied.remove(&(m.position.x, m.position.y));
+                    occupied.insert((to.x, to.y));
+                    monster_moves.push((idx, to));
+                }
+            }
+        }
+        let mut npc_moves = Vec::new();
+        let dest_npcs: Vec<(u32, Point)> = self
+            .npcs()
+            .filter(|n| {
+                n.alive()
+                    && n.zone == dest_zone
+                    && dest_tiles.contains(&(n.position.x, n.position.y))
+            })
+            .map(|n| (n.id, n.position))
+            .collect();
+        for (id, pos) in dest_npcs {
+            let to = self
+                .open_push_tile(dest_zone, pos, &occupied)
+                .context("no free tile to push a creature off the destination elevator")?;
+            occupied.remove(&(pos.x, pos.y));
+            occupied.insert((to.x, to.y));
+            npc_moves.push((id, to));
+        }
+        if !monster_moves.is_empty() {
+            if let Some(parked) = self.zones.parked.get_mut(dest_zone) {
+                let floor = Arc::make_mut(parked);
+                for (idx, to) in monster_moves {
+                    if let Some(m) = floor.monsters.get_mut(idx) {
+                        m.position = to;
+                    }
+                }
+            }
+        }
+        if !npc_moves.is_empty() {
+            if let Some(c) = &mut self.community {
+                for (id, to) in npc_moves {
+                    if let Some(n) = c.state.npcs.iter_mut().find(|n| n.id == id) {
+                        n.position = to;
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Move all vehicles completely inside `from_tiles` on the active floor to
@@ -247,68 +328,7 @@ impl World<'_> {
             }
         }
 
-        // Push creatures on destination elevator tiles to nearby open squares.
-        let mut occupied: BTreeSet<(u16, u16)> = BTreeSet::new();
-        if let Some(parked) = self.zones.parked.get(dest_zone) {
-            for m in &parked.monsters {
-                occupied.insert((m.position.x, m.position.y));
-            }
-            occupied.insert((parked.player.x, parked.player.y));
-        }
-        for n in self.npcs().filter(|n| n.alive() && n.zone == dest_zone) {
-            occupied.insert((n.position.x, n.position.y));
-        }
-
-        let mut monster_moves = Vec::new();
-        if let Some(parked) = self.zones.parked.get(dest_zone) {
-            for (idx, m) in parked.monsters.iter().enumerate() {
-                if dest_tiles.contains(&(m.position.x, m.position.y)) {
-                    let to = self
-                        .open_push_tile(dest_zone, m.position, &occupied)
-                        .context("no free tile to push a creature off the destination elevator")?;
-                    occupied.remove(&(m.position.x, m.position.y));
-                    occupied.insert((to.x, to.y));
-                    monster_moves.push((idx, to));
-                }
-            }
-        }
-        let mut npc_moves = Vec::new();
-        let dest_npcs: Vec<(u32, Point)> = self
-            .npcs()
-            .filter(|n| {
-                n.alive()
-                    && n.zone == dest_zone
-                    && dest_tiles.contains(&(n.position.x, n.position.y))
-            })
-            .map(|n| (n.id, n.position))
-            .collect();
-        for (id, pos) in dest_npcs {
-            let to = self
-                .open_push_tile(dest_zone, pos, &occupied)
-                .context("no free tile to push a creature off the destination elevator")?;
-            occupied.remove(&(pos.x, pos.y));
-            occupied.insert((to.x, to.y));
-            npc_moves.push((id, to));
-        }
-        if !monster_moves.is_empty() {
-            if let Some(parked) = self.zones.parked.get_mut(dest_zone) {
-                let floor = Arc::make_mut(parked);
-                for (idx, to) in monster_moves {
-                    if let Some(m) = floor.monsters.get_mut(idx) {
-                        m.position = to;
-                    }
-                }
-            }
-        }
-        if !npc_moves.is_empty() {
-            if let Some(c) = &mut self.community {
-                for (id, to) in npc_moves {
-                    if let Some(n) = c.state.npcs.iter_mut().find(|n| n.id == id) {
-                        n.position = to;
-                    }
-                }
-            }
-        }
+        self.clear_lift(dest_zone, dest_tiles)?;
 
         // Move vehicles (with all cargo, parts, fuel, battery, and state intact).
         for (vid, new_origin) in targets {

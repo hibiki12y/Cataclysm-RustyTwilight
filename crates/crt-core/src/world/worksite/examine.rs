@@ -191,6 +191,8 @@ impl<'a> World<'a> {
                     "chainfence" => id == "leap",
                     "ledge" => matches!(id, "climb_down" | "climb_up" | "pull_up_rope"),
                     "rubble" => id == "clear_rubble",
+                    "migo_nerve_cluster" => id == "nerve_cluster",
+                    "fungus" => id == "fungal_flower",
                     "pit" => id == "cover_pit",
                     "pit_covered" => id == "uncover_pit",
                     "aggie_plant" => id == "crop_fertilize",

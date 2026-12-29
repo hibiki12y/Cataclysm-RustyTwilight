@@ -427,7 +427,7 @@ impl<'a> World<'a> {
     }
 
     /// `Character::mod_pain` for pain that a treatment causes.
-    fn feel_pain(&mut self, amount: u16) {
+    pub(super) fn feel_pain(&mut self, amount: u16) {
         // No narcosis yet: sm-bionic-survival plans it.
         if self.has_mutation("NOPAIN") {
             return;
@@ -1177,7 +1177,7 @@ impl<'a> World<'a> {
 /// The first slot of the actions of a liquid.
 pub(crate) const LIQUID_SLOT: usize = 32;
 
-fn part_words(part: BodyPart) -> (&'static str, &'static str) {
+pub(super) fn part_words(part: BodyPart) -> (&'static str, &'static str) {
     match part.main() {
         BodyPart::Head => ("머리", "head"),
         BodyPart::ArmL => ("왼팔", "left arm"),
