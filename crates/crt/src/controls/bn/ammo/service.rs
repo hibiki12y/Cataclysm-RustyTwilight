@@ -475,6 +475,33 @@ fn source_page(
     }
 }
 
+/// The sentence of BN's `reload_finish`. `single` is a loose round for a gun
+/// that takes one at a time.
+fn reloaded(world: &World, kind: Item, single: Option<Item>, vessel: bool) -> Message {
+    let [ko, en] = [Language::Ko, Language::En].map(|language| {
+        let name = kind_name(language, world, kind);
+        let (words, round) = match single {
+            Some(round) => (
+                language.text(
+                    "%1$s에 %2$s(을)를 한 발 장전했습니다.",
+                    "You insert one %2$s into the %1$s.",
+                ),
+                kind_name(language, world, round),
+            ),
+            None if vessel => (
+                language.text("%s에 채워넣었습니다.", "You refill the %s."),
+                "",
+            ),
+            None => (
+                language.text("%s(을)를 재장전합니다.", "You reload the %s."),
+                "",
+            ),
+        };
+        crate::translate::format_printf(words, &[name, round])
+    });
+    Message::new(Tone::Plain, &ko, &en)
+}
+
 fn choose(game: &mut Session, row: u64, deed: &Deed, reload: bool) -> Result<Step> {
     let world = &mut game.mission.world;
     let (id, other) = if row < RADIX {
@@ -525,6 +552,10 @@ fn choose(game: &mut Session, row: u64, deed: &Deed, reload: bool) -> Result<Ste
         _ => bail!("no such choice"),
     };
     let before = world.elapsed_moves();
+    let one = world
+        .item_definition(target.kind)
+        .is_some_and(|def| def.kind == "GUN" && def.flags.contains("RELOAD_ONE"));
+    let single = source.as_ref().filter(|s| one && !s.insert).map(|s| s.kind);
     let mut selected = false;
     match target.task {
         Task::Select | Task::Load => {
@@ -563,8 +594,16 @@ fn choose(game: &mut Session, row: u64, deed: &Deed, reload: bool) -> Result<Ste
                 matches!(game.mission.last, Some((Outcome::Poured(_), _))),
                 "cannot pour this liquid"
             );
+            if target.task == Task::Refill {
+                game.tell(reloaded(&game.mission.world, target.kind, None, true));
+            }
             return Ok(Step::Then(After::Map));
         }
+    }
+    if matches!(target.task, Task::Load | Task::InsertCell) && !selected {
+        let message = reloaded(world, target.kind, single, false);
+        game.tell(message);
+        return Ok(Step::Then(After::Map));
     }
     let elapsed = seconds(world.elapsed_moves() - before);
     let ko = kind_name(Language::Ko, world, target.kind);
