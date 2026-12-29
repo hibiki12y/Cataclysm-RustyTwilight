@@ -319,6 +319,14 @@ impl World<'_> {
             || recipe.grown_into(|skill| self.skill(skill))
     }
 
+    /// All recipes that the survivor knows by heart.
+    pub(in crate::world) fn recipes_by_heart(&self) -> Result<Vec<&Recipe>> {
+        let told = self.told_recipes();
+        let recipes = self.map().catalog().recipe_catalog()?;
+        let all = recipes.recipes.values();
+        Ok(all.filter(|r| self.memorized(r, &told)).collect())
+    }
+
     fn cooker_menu<'r>(&self, recipes: &'r RecipeCatalog, model: &Model) -> Vec<&'r Recipe> {
         let told = self.told_recipes();
         recipes

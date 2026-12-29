@@ -87,6 +87,13 @@ impl<'a> Page<'a> {
         self.cells(target, [text]);
     }
 
+    /// Whether the last row can be chosen.
+    pub fn enable(&mut self, enabled: bool) {
+        if let Some(row) = self.list.rows.last_mut() {
+            row.enabled = enabled;
+        }
+    }
+
     /// BN `query_yn`. The answer no closes the menu.
     pub fn yes_no(&mut self, yes: u64) {
         self.row(yes, "예", "Yes");

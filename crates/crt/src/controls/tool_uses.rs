@@ -6,6 +6,7 @@
 //! replay can decide from the row alone.
 
 mod autoclave;
+mod cooker;
 mod grids;
 mod guns;
 mod purifier;
@@ -398,6 +399,7 @@ const TOOLS: &[Tool] = &[
     screen("GUN_REPAIR", ("총기 수리", "Repair a gun"), guns::REPAIR),
     screen("WATER_PURIFIER", ("정수", "Purify some water"), purifier::SCREEN),
     screen("REMOTEVEH", ("차량 조종", "Control a vehicle"), remote::SCREEN),
+    screen("multicooker", ("제작", "CRAFT"), cooker::SCREEN),
 ];
 
 const fn device(action: &'static str, name: Text) -> Tool {
@@ -718,7 +720,7 @@ fn targets(world: &World, tool: &Tool) -> Vec<(u64, Option<Words>)> {
 
 /// The charger has nothing to do for a full cell.
 fn charged(world: &World, charger: Item, cell: Item) -> anyhow::Error {
-    let name = |language: Language, kind| language.item_name_of(world, kind);
+    let name = |language, kind| crate::view::names::said_name(language, world, kind);
     let ko = (name(Language::Ko, charger), name(Language::Ko, cell));
     let en = (name(Language::En, charger), name(Language::En, cell));
     let message = Message::new(
