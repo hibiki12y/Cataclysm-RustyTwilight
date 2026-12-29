@@ -36,6 +36,8 @@ struct Outfit {
     seal_solids: bool,
     /// Only scenario starts use the profession's original equipment layout.
     scenario: Option<ScenarioOutfit>,
+    /// Only a new profession requests a load. Imported and saved counts are exact.
+    limit_gun_loads: bool,
     carrier_zone: String,
     carrier_path: Vec<usize>,
     carrier_targets: std::collections::BTreeMap<Vec<usize>, usize>,
@@ -46,6 +48,11 @@ impl World<'_> {
     /// impossible quantity or late nested error cannot partly dress a survivor.
     /// Existing floor loot and all simulation clocks are preserved.
     pub fn equip_profile(&mut self, profile: &CharacterProfile) -> Result<StartingEquipment> {
+        self.issue_profile(profile, Default::default(), |_| {}, None, true)
+    }
+
+    /// Reconstruct a saved outfit without interpreting its counts as new requests.
+    pub fn equip_saved_profile(&mut self, profile: &CharacterProfile) -> Result<StartingEquipment> {
         self.equip_indexed_profile_with_carriers(profile, Default::default(), |_| {})
     }
 
@@ -76,7 +83,13 @@ impl World<'_> {
         profile: &CharacterProfile,
         outfit: ScenarioOutfit,
     ) -> Result<StartingEquipment> {
-        let issued = self.issue_profile(profile, Default::default(), |_| {}, Some(outfit))?;
+        let issued = self.issue_profile(
+            profile,
+            Default::default(),
+            |_| {},
+            Some(outfit),
+            !outfit.reject_overfilled_guns,
+        )?;
         if outfit.transfer_overflow {
             for &id in &issued.ground {
                 self.collect(self.instance(id).context("missing starting equipment")?);
@@ -123,7 +136,7 @@ impl World<'_> {
         carrier_targets: std::collections::BTreeMap<Vec<usize>, usize>,
         outer: impl FnMut(u64),
     ) -> Result<StartingEquipment> {
-        self.issue_profile(profile, carrier_targets, outer, None)
+        self.issue_profile(profile, carrier_targets, outer, None, false)
     }
 
     fn issue_profile(
@@ -132,6 +145,7 @@ impl World<'_> {
         carrier_targets: std::collections::BTreeMap<Vec<usize>, usize>,
         mut outer: impl FnMut(u64),
         scenario: Option<ScenarioOutfit>,
+        limit_gun_loads: bool,
     ) -> Result<StartingEquipment> {
         ensure!(
             self.elapsed_moves == 0 && self.hp > 0 && self.inventory().next().is_none(),
@@ -171,6 +185,7 @@ impl World<'_> {
             stack_materials: false,
             seal_solids: next.in_wave(gates::B_SEALED_CANS),
             scenario,
+            limit_gun_loads,
             carrier_zone: if carrier_targets.is_empty() {
                 String::new()
             } else {
@@ -286,6 +301,7 @@ impl World<'_> {
             stack_materials,
             seal_solids,
             scenario: None,
+            limit_gun_loads: false,
             carrier_zone: if carrier_targets.is_empty() {
                 String::new()
             } else {
@@ -337,7 +353,13 @@ impl World<'_> {
     }
 
     /// Resolve the exact holder before allocating a detachable magazine.
-    fn starting_load(&mut self, id: u64, ammo: Item, quantity: Option<u16>) -> Result<Option<u64>> {
+    fn starting_load(
+        &mut self,
+        id: u64,
+        ammo: Item,
+        mut quantity: Option<u16>,
+        outfit: &mut Outfit,
+    ) -> Result<Option<u64>> {
         let data = self.map.catalog();
         let kind = self.instance(id).expect("new item").kind;
         let gun = self.fitted_gun_stats(id);
@@ -350,6 +372,12 @@ impl World<'_> {
         let required = quantity.unwrap_or(1);
         let (holder, capacity) = if let Some(gun) = gun.as_deref() {
             if self.accepts_round(gun, None, ammo) {
+                // BN item::ammo_set limits a compatible load to the fixed magazine.
+                // The profession's separate packs are independent of this request.
+                if gun.integral() && required > gun.clip_size && outfit.limit_gun_loads {
+                    quantity = Some(gun.clip_size);
+                    outfit.issued.capped_loads.push((id, gun.clip_size));
+                }
                 (
                     id,
                     gun.clip_size.max(if gun.reload_and_shoot {
@@ -1051,7 +1079,7 @@ impl Outfit {
                 }
             } else if let Some(round) = ammo {
                 let n = gear.charges.map(u16::try_from).transpose()?;
-                match world.starting_load(id, round, n)? {
+                match world.starting_load(id, round, n, self)? {
                     Some(holder) if holder != id => self.issued.installed.push(holder),
                     Some(_) => {}
                     None if n != Some(0) => {
@@ -1263,6 +1291,7 @@ impl Outfit {
                 load.weight_mg += weight;
             }
         }
+        world.order_starting_holsters(&self.issued.holstered);
         self.issued.worn = world.worn_armor_ids().collect();
         load = world.load();
         let mut weapons = self

@@ -538,6 +538,154 @@ fn issued_rifle_and_spares_have_independent_loads() {
     );
 }
 
+/// BN fills the Police Sniper's M24 to five and issues one separate pack.
+/// Check both holsters before drawing and the physical pack after restore.
+#[test]
+fn sniper_starts_with_a_loaded_rifle_and_one_spare_pack() {
+    let profile = start(CharacterOptions {
+        map_start: true,
+        freeform: true,
+        ..options("evacuee", "sniper_police")
+    })
+    .unwrap();
+    let mut w = fresh();
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    w.equip_scenario_profile(&profile).unwrap();
+    let rounds = |holster| {
+        let id = gear_id(&w, holster);
+        w.quick_draws()
+            .into_iter()
+            .find(|d| d.holster == id)
+            .unwrap()
+            .rounds
+    };
+    assert_eq!(rounds("back_holster"), 5);
+    assert_eq!(rounds("holster"), 12);
+    let packs = w
+        .instances()
+        .filter(|it| w.item_id(it.kind) == "308")
+        .collect::<Vec<_>>();
+    assert_eq!(packs.len(), 1);
+    assert_eq!(packs[0].count, 1);
+    assert_eq!(w.loose_rounds(packs[0].id), Some(20));
+    assert_eq!(w.elapsed_moves(), 0);
+    let mut resumed = w.clone();
+    resumed
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(bytes(&resumed), bytes(&w));
+}
+
+/// BN puts a waist holster below a belted one. Reverse the profession's
+/// requests too, so neither storage priority nor item ids can set the menu.
+#[test]
+fn sniper_holsters_follow_their_layers_after_restore() {
+    let mut profile = start(CharacterOptions {
+        map_start: true,
+        freeform: true,
+        ..options("evacuee", "sniper_police")
+    })
+    .unwrap();
+    for _ in 0..2 {
+        let mut w = fresh();
+        w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+        let issued = w.equip_scenario_profile(&profile).unwrap();
+        let hip = gear_id(&w, "holster");
+        let back = gear_id(&w, "back_holster");
+        let worn = |w: &World<'_>| {
+            w.worn_armor_ids()
+                .filter(|id| [hip, back].contains(id))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(worn(&w), [hip, back]);
+        assert_eq!(issued.worn, w.worn_armor_ids().collect::<Vec<_>>());
+        let mut loaded = w.clone();
+        loaded
+            .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(worn(&loaded), [hip, back]);
+        assert_eq!(loaded.quick_draws(), w.quick_draws());
+        let draws = loaded.quick_draws();
+        assert_eq!(
+            draws
+                .iter()
+                .map(|d| (d.holster, d.rounds))
+                .collect::<Vec<_>>(),
+            [(hip, 12), (back, 5)]
+        );
+        profile.items.reverse();
+    }
+}
+
+/// A valley start uses a different placement path. Check the loose M24
+/// and its ammunition without changing what the survivor wields.
+#[test]
+fn sniper_valley_issues_the_same_load_without_holstering() {
+    let profile = start(options("evacuee", "sniper_police")).unwrap();
+    let mut w = fresh();
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let kit = w.equip_profile(&profile).unwrap();
+    let id = gear_id(&w, "M24");
+    assert_eq!(w.ranged_weapon(id).unwrap().rounds, 5);
+    assert_eq!(kit.capped_loads, [(id, 5)]);
+    assert!(kit.holstered.is_empty());
+    let packs = w
+        .instances()
+        .filter(|it| w.item_id(it.kind) == "308")
+        .map(|it| w.loose_rounds(it.id).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(packs, [20]);
+}
+
+/// Vary just the rifle's requested ammunition. A short load stays short,
+/// and an incompatible round cannot be made valid by limiting the count.
+#[test]
+fn sniper_only_limits_compatible_excess_rounds() {
+    let mut profile = start(options("evacuee", "sniper_police")).unwrap();
+    let mut rifle = profile
+        .items
+        .iter()
+        .find(|i| i.id == "M24")
+        .unwrap()
+        .clone();
+    rifle.container = None;
+    for (ammo, count, loaded, loose) in [
+        ("308", 0, 0, None),
+        ("308", 3, 3, None),
+        ("308", 5, 5, None),
+        ("45_jhp", 20, 0, Some(20)),
+        ("308", 20, 5, None),
+        ("308", u32::from(u16::MAX), 5, None),
+    ] {
+        rifle.ammo = Some(ammo.into());
+        rifle.charges = Some(count);
+        profile.items = vec![rifle.clone()];
+        let mut w = fresh();
+        let kit = w.equip_scenario_profile(&profile).unwrap();
+        let id = gear_id(&w, "M24");
+        let gun = w.ranged_weapon(id).unwrap();
+        assert_eq!(
+            kit.capped_loads,
+            if loaded == 5 && count > 5 {
+                vec![(id, 5)]
+            } else {
+                vec![]
+            }
+        );
+        assert_eq!((gun.rounds, gun.capacity), (loaded, 5), "{ammo} {count}");
+        let packs = w
+            .instances()
+            .filter(|it| w.item_id(it.kind) == ammo)
+            .filter_map(|it| w.loose_rounds(it.id))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            packs,
+            loose.into_iter().collect::<Vec<_>>(),
+            "{ammo} {count}"
+        );
+    }
+}
+
 /// Issue the default water in a real bottle, drink it and keep the original
 /// empty vessel. The lighter's explicit charges must survive a checkpoint.
 #[test]

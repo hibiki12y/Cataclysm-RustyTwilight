@@ -11,7 +11,7 @@ import { restoreRepeats, SceneReconstructor } from '../crt/web/protocol.js';
 import { waitFor, withBrowsers, withServer } from './web-browser.mjs';
 import { checkBnHelp, checkBnInput, checkBnTarget } from './web-bn-input.mjs';
 import { checkShelterExamine } from './web-bn-shelter.mjs';
-import { checkBnWait } from './web-bn-wait.mjs';
+import { checkBnWait, checkImportedWait } from './web-bn-wait.mjs';
 import { checkBnTravel } from './web-bn-travel.mjs';
 import { checkBnWalking } from './web-bn-walking.mjs';
 import { checkBnPickupRules } from './web-bn-pickup-rules.mjs';
@@ -1803,8 +1803,37 @@ async function examinePatient(browser, dir) {
   });
 }
 
+// A BN map with a visible, disabled turret isolates proximity from damage.
+async function importedWait(browser, dir) {
+  const save = join(dir, 'bn', 'test.sav');
+  const maps = join(dir, 'bn', 'maps', '0.0.0');
+  mkdirSync(maps, { recursive: true });
+  const world = {
+    turn: 43200,
+    player: {
+      name: 'Rowan', abs_pos: [2, 2, 0], str_max: 8, dex_max: 8, int_max: 8, per_max: 8,
+      stamina: 8000, worn: [{ typeid: 'wristwatch' }],
+    },
+    active_monsters: [{
+      typeid: 'mon_turret_light', pos_abs: [3, 2, 0], hp: 15,
+      special_attacks: { gun: { enabled: false, cooldown: 0 } },
+    }],
+  };
+  writeFileSync(save, '# version 30\n' + JSON.stringify(world));
+  writeFileSync(join(maps, '0.0.0.map'), JSON.stringify([
+    { version: 30, coordinates: [0, 0, 0], terrain: [['t_floor', 144]] },
+  ]));
+  const args = ['--web', '127.0.0.1:0', '--lang', 'en', '--seed', '42', '--import-bn-world', save];
+  await withServer(browser, dir, args, async ({ context, origin }) => {
+    const { page, messages, errors } = await visit(context, origin);
+    await waitFor(() => messages.at(-1)?.snapshot.hud?.clock, 'imported clock');
+    await checkImportedWait(page, messages);
+    assert.deepEqual(errors, []);
+  });
+}
+
 await withBrowsers(async (browser, name) => {
-  for (const test of [lobby, solo, playNow, guestRoll, crossMapBoundary, modSettings, targeting, dialogue, examinePatient, companionArmor]) {
+  for (const test of [lobby, solo, playNow, guestRoll, crossMapBoundary, modSettings, targeting, dialogue, examinePatient, companionArmor, importedWait]) {
     const dir = mkdtempSync(join(tmpdir(), 'crt-creation-'));
     try {
       await test(browser, dir);

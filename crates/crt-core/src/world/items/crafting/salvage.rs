@@ -3,14 +3,14 @@
 //! Both are lost when something interrupts them, as `no_resume` of
 //! ACT_LONGSALVAGE says, and the items stay whole.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
 use super::{Item, World};
 use crate::{
-    crafting::salvage::{loss, SalvageCatalog},
+    crafting::salvage::{loss, Recovery, SalvageCatalog, Scrap},
     gates,
     work::{Choice, Finish, Flow, Interruption, Job, Pace, Plan, Target, Words, Work, Worker},
     Direction, ItemInstance, Point,
@@ -41,12 +41,12 @@ pub(in crate::world) const CUT_UP: Job = Job {
         let Target::Item(id) = order.target else {
             return Err(missing());
         };
-        if let Some(why) = world.salvage_denial(id, &world.salvage_tools()) {
-            return Err(why);
-        }
+        let recovery = world.salvage_check(id, &world.salvage_tools())?;
+        let mut preview = Preview::default();
+        preview.add(recovery);
         Ok(Plan {
             moves: world.salvage_moves(id),
-            note: Some(world.salvage_note(id)),
+            note: Some(world.salvage_note(preview, Some(id))),
         })
     },
     start: |world, work| {
@@ -56,9 +56,7 @@ pub(in crate::world) const CUT_UP: Job = Job {
         Ok(())
     },
     ready: |world, work| match work.order.target {
-        Target::Item(id) => world
-            .salvage_denial(id, &world.salvage_tools())
-            .map_or(Ok(()), Err),
+        Target::Item(id) => world.salvage_check(id, &world.salvage_tools()).map(drop),
         _ => Err(missing()),
     },
     pace: |world, work| {
@@ -97,9 +95,14 @@ pub(in crate::world) const CUT_UP_ALL: Job = Job {
         }
         if let Some(work) = world.paused_salvage() {
             world.salvage_ready(work)?;
+            let mut pending = Queue::deserialize(&work.notes)
+                .map_err(|_| missing())?
+                .queue;
+            let mut preview = Preview::default();
+            world.retain_salvage(&mut pending, Some(&mut preview));
             return Ok(Plan {
                 moves: work.remaining(),
-                note: None,
+                note: Some(world.salvage_note(preview, None)),
             });
         }
         // BN's butcher menu, the only way to this, refuses a closed shell.
@@ -118,7 +121,8 @@ pub(in crate::world) const CUT_UP_ALL: Job = Job {
                 "You are not in the mood and the prospect of work stops you before you begin.",
             ));
         }
-        let queue = world.salvage_queue(world.player);
+        let mut preview = Preview::default();
+        let queue = world.salvage_queue(world.player, Some(&mut preview));
         let Some(&first) = queue.first() else {
             return Err(Words::new(
                 "해체할 수 있는 물품이 없습니다.",
@@ -128,25 +132,21 @@ pub(in crate::world) const CUT_UP_ALL: Job = Job {
         if queue.len() == 1 {
             return Ok(Plan {
                 moves: world.salvage_moves(first),
-                note: Some(world.salvage_note(first)),
+                note: Some(world.salvage_note(preview, Some(first))),
             });
         }
-        let seconds: u64 = queue
-            .iter()
-            .map(|&id| u64::from(world.salvage_moves(id)))
-            .sum::<u64>()
-            / 100;
         let n = queue.len();
+        let note = world.salvage_note(preview, None);
         Ok(Plan {
             moves: world.salvage_moves(first),
             note: Some(Words::new(
-                format!("물품 {n}개를 차례로 자릅니다. 모두 {seconds}초."),
-                format!("Salvages {n} items in turn, {seconds} s in all."),
+                format!("물품 {n}개를 차례로 자릅니다. {}", note.ko),
+                format!("Salvages {n} items in turn. {}", note.en),
             )),
         })
     },
     start: |world, work| {
-        let queue = world.salvage_queue(world.player);
+        let queue = world.salvage_queue(world.player, None);
         for &id in &queue {
             world.items.isolate(id);
         }
@@ -156,19 +156,23 @@ pub(in crate::world) const CUT_UP_ALL: Job = Job {
     ready: |world, work| world.salvage_ready(work),
     pace: |world, work| world.salvage_pace(current(work), work.order.worker),
     turn: |world, work| {
-        let gone = current(work).map_or(true, |id| world.salvage_fault(id).is_some());
+        // Losing the last tool pauses the job at its actual progress in
+        // `ready`. Only a lost or invalid target ends this cut early.
+        let gone = current(work).map_or(true, |id| {
+            world.salvage_materials(id, &world.salvage_tools()).is_err()
+        });
         Ok(if gone { Flow::Done } else { Flow::Go })
     },
     finish: |world, work| {
         let mut queue = serde_json::from_value::<Queue>(work.notes.take())?.queue;
         ensure!(!queue.is_empty(), "an empty list of items");
         let id = queue.remove(0);
-        let mut said = if world.salvage_denial(id, &world.salvage_tools()).is_none() {
+        let mut said = if world.salvage_check(id, &world.salvage_tools()).is_ok() {
             world.cut_up(id, work)?
         } else {
             Vec::new()
         };
-        world.retain_salvage(&mut queue);
+        world.retain_salvage(&mut queue, None);
         let next = queue.first().map(|&id| world.salvage_moves(id));
         if next.is_none() {
             said.push(done());
@@ -213,6 +217,23 @@ fn done() -> Words {
 /// Tools in reach and on the body, by kind.
 struct Tools(BTreeMap<Item, u32>);
 
+/// A batch rounds each item's yield down before summing it. A fraction
+/// of a plastic chunk from one cut cannot carry over to the next.
+#[derive(Default)]
+struct Preview {
+    products: BTreeMap<String, u64>,
+    missing: BTreeSet<String>,
+}
+
+impl Preview {
+    fn add(&mut self, recovery: Recovery) {
+        for (name, amount) in recovery.products {
+            *self.products.entry(name).or_default() += amount.floor() as u64;
+        }
+        self.missing.extend(recovery.missing);
+    }
+}
+
 impl World<'_> {
     fn salvage_rules(&self) -> Option<&SalvageCatalog> {
         self.map.catalog().salvage_catalog().ok()
@@ -241,15 +262,20 @@ impl World<'_> {
     }
 
     /// The exact yield of the item as it is now.
-    fn salvage_yields(&self, id: u64) -> BTreeMap<String, f32> {
+    fn salvage_yields(&self, id: u64, tools: &Tools) -> Recovery {
         let Some(it) = self.instance(id) else {
-            return BTreeMap::new();
+            return Recovery::default();
         };
         let Some((rules, def)) = self.salvage_rules().zip(self.item_definition(it.kind)) else {
-            return BTreeMap::new();
+            return Recovery::default();
         };
         let materials = def.materials.iter().map(String::as_str);
-        rules.yields(materials, self.dimensions(it).0, self.unit_weight())
+        rules.yields(
+            materials,
+            self.dimensions(it).0,
+            self.unit_weight(),
+            |scrap| self.can_cut_material(it, scrap, tools),
+        )
     }
 
     fn salvage_moves(&self, id: u64) -> u32 {
@@ -323,7 +349,7 @@ impl World<'_> {
                 "It is too small to salvage any material from.",
             ));
         }
-        self.salvage_room(id)
+        None
     }
 
     /// What BN counts as content: things, liquid and a magazine. Rounds in a
@@ -346,7 +372,7 @@ impl World<'_> {
     }
 
     /// Whether the products can be made.
-    fn salvage_room(&self, id: u64) -> Option<Words> {
+    fn salvage_room(&self, recovery: &Recovery) -> Option<Words> {
         if self.salvage_square().is_none() {
             return Some(Words::new(
                 "재료를 놓을 자리가 없습니다.",
@@ -354,7 +380,7 @@ impl World<'_> {
             ));
         }
         let data = self.map.catalog();
-        let too_many = self.salvage_yields(id).iter().any(|(name, amount)| {
+        let too_many = recovery.products.iter().any(|(name, amount)| {
             let held = data
                 .item_kind(name)
                 .and_then(|kind| self.items.quantities.get(&kind))
@@ -390,41 +416,47 @@ impl World<'_> {
         Tools(tools)
     }
 
-    /// One material with one tool of any level is enough, and the item is no
-    /// tool for itself.
-    fn has_salvage_tool(&self, item: ItemInstance, tools: &Tools) -> bool {
-        let kind = item.kind;
+    /// Any listed quality suffices. Exclude the target itself, but count a
+    /// second physical copy and any suitable implant.
+    fn can_cut_material(&self, item: ItemInstance, scrap: &Scrap, tools: &Tools) -> bool {
         let counted = self.usable_here(item.id, item.position);
-        let Some((rules, def)) = self.salvage_rules().zip(self.item_definition(kind)) else {
-            return false;
-        };
         let recipes = self.map.catalog().recipe_catalog().ok();
-        def.materials
-            .iter()
-            .filter_map(|m| rules.cuttable(m))
-            .flat_map(|scrap| &scrap.qualities)
-            .any(|quality| {
-                self.implant_quality(Worker::Survivor, quality).is_some()
-                    || recipes.is_some_and(|recipes| {
-                        tools.0.iter().any(|(&tool, &count)| {
-                            count > u32::from(counted && tool == kind)
-                                && recipes.quality(self.item_id(tool), quality).is_some()
-                        })
+        scrap.qualities.iter().any(|quality| {
+            self.implant_quality(Worker::Survivor, quality).is_some()
+                || recipes.is_some_and(|recipes| {
+                    tools.0.iter().any(|(&tool, &count)| {
+                        count > u32::from(counted && tool == item.kind)
+                            && recipes.quality(self.item_id(tool), quality).is_some()
                     })
-            })
+                })
+        })
     }
 
-    /// BN's `try_salvage`.
-    fn salvage_denial(&self, id: u64, tools: &Tools) -> Option<Words> {
+    /// Check room for the products that these tools can actually recover.
+    fn salvage_materials(&self, id: u64, tools: &Tools) -> Result<Recovery, Words> {
         if let Some(why) = self.salvage_fault(id) {
-            return Some(why);
+            return Err(why);
         }
+        let recovery = self.salvage_yields(id, tools);
+        self.salvage_room(&recovery).map_or(Ok(recovery), Err)
+    }
+
+    fn salvage_check(&self, id: u64, tools: &Tools) -> Result<Recovery, Words> {
+        let recovery = self.salvage_materials(id, tools)?;
         self.salvage_tool_denial(id, tools)
+            .map_or(Ok(recovery), Err)
     }
 
     fn salvage_tool_denial(&self, id: u64, tools: &Tools) -> Option<Words> {
         let it = self.instance(id)?;
-        (!self.has_salvage_tool(it, tools)).then(|| {
+        let def = self.item_definition(it.kind)?;
+        let rules = self.salvage_rules()?;
+        let any = def
+            .materials
+            .iter()
+            .filter_map(|m| rules.cuttable(m))
+            .any(|scrap| self.can_cut_material(it, scrap, tools));
+        (!any).then(|| {
             Words::new(
                 "이 재료를 자를 도구가 없습니다.",
                 "You lack proper tools to salvage any material from it.",
@@ -453,15 +485,15 @@ impl World<'_> {
 
     /// What BN asks before it starts: the yield, and that the item is worn,
     /// wielded or could be disassembled. Ordering the line is the yes.
-    fn salvage_note(&self, id: u64) -> Words {
+    fn salvage_note(&self, preview: Preview, single: Option<u64>) -> Words {
         let data = self.map.catalog();
-        let parts: Vec<String> = self
-            .salvage_yields(id)
+        let parts: Vec<String> = preview
+            .products
             .into_iter()
-            .filter(|(_, n)| n.floor() > 0.0)
+            .filter(|(_, n)| *n > 0)
             .filter_map(|(name, n)| {
                 let def = data.item_definition(&name)?;
-                Some(format!("{} {}", n.floor() as u32, def.name))
+                Some(format!("{n} {}", def.name))
             })
             .collect();
         let list = parts.join(", ");
@@ -474,8 +506,20 @@ impl World<'_> {
             note.ko = format!("{} {ko}", note.ko);
             note.en = format!("{} {en}", note.en);
         };
-        if let Some(it) = self.instance(id) {
-            if self.weapon_instance() == Some(id) {
+        let missing = preview
+            .missing
+            .iter()
+            .filter_map(|name| data.item_definition(name).map(|def| def.name.as_str()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        if !missing.is_empty() {
+            add(
+                &format!("도구가 부족해 일부 재료를 회수할 수 없습니다 ({missing})."),
+                &format!("Your tools cannot recover some materials ({missing})."),
+            );
+        }
+        if let Some(it) = single.and_then(|id| self.instance(id)) {
+            if self.weapon_instance() == Some(it.id) {
                 add("들고 있는 물품입니다.", "You are wielding that.");
             } else if it.equipped {
                 add("입고 있는 물품입니다.", "You're wearing that.");
@@ -507,6 +551,41 @@ impl World<'_> {
         })
     }
 
+    /// Estimate the accepted cuts, without changing the first stretch the
+    /// engine actually runs. Only an active cut has fractional progress or a
+    /// saved pace. Each new item gets its own bench and rounding.
+    pub(in crate::world) fn salvage_batch_time(&self, work: &Work) -> u32 {
+        let saved = if work.notes.is_null() {
+            self.paused_salvage()
+        } else {
+            Some(work)
+        };
+        let queue = if let Some(saved) = saved {
+            // A blocked target must remain first until the tool returns.
+            if self.salvage_ready(saved).is_err() {
+                return self.stretch_time(&CUT_UP_ALL, saved);
+            }
+            let Ok(mut pending) = Queue::deserialize(&saved.notes) else {
+                return self.stretch_time(&CUT_UP_ALL, saved);
+            };
+            self.retain_salvage(&mut pending.queue, None);
+            pending.queue
+        } else {
+            self.salvage_queue(self.player, None)
+        };
+        let mut cut = Work::new(self, &CUT_UP, work.order.clone(), &Plan::default());
+        queue.into_iter().fold(0_u32, |total, id| {
+            let moves = if let Some(active) = saved.filter(|active| current(active) == Some(id)) {
+                self.stretch_time(&CUT_UP_ALL, active)
+            } else {
+                cut.order.target = Target::Item(id);
+                cut.total = self.salvage_moves(id);
+                self.stretch_time(&CUT_UP, &cut)
+            };
+            total.saturating_add(moves)
+        })
+    }
+
     /// A paused job can have just one item left. New batches need two.
     fn salvage_batch_choice(&self) -> Option<Choice> {
         let n = if let Some(work) = self.paused_salvage() {
@@ -514,11 +593,11 @@ impl World<'_> {
             // An older queue may still include targets that lost their tool.
             // A blocked current item keeps its row so it can be resumed.
             if self.salvage_ready(work).is_ok() {
-                self.retain_salvage(&mut pending);
+                self.retain_salvage(&mut pending, None);
             }
             pending.len()
         } else {
-            let queue = self.salvage_queue(self.player);
+            let queue = self.salvage_queue(self.player, None);
             if let [only] = queue[..] {
                 // Recordings made before tools were removed in order may
                 // name this batch. Keep its row without a menu label only
@@ -526,7 +605,7 @@ impl World<'_> {
                 let tools = self.salvage_tools();
                 return self
                     .ground_instances_at(self.player)
-                    .any(|it| it.id != only && self.salvage_denial(it.id, &tools).is_none())
+                    .any(|it| it.id != only && self.salvage_check(it.id, &tools).is_ok())
                     .then(Choice::default);
             }
             queue.len()
@@ -543,27 +622,34 @@ impl World<'_> {
     }
 
     /// Plan in the same physical id order in which the cuts will be made.
-    fn salvage_queue(&self, at: Point) -> Vec<u64> {
+    fn salvage_queue(&self, at: Point, preview: Option<&mut Preview>) -> Vec<u64> {
         let mut queue: Vec<_> = self
             .ground_instances_at(at)
             .filter(|it| self.salvageable(it.id, it.kind))
             .map(|it| it.id)
             .collect();
-        self.retain_salvage(&mut queue);
-        queue.truncate(MOST_QUEUE);
+        self.retain_salvage(&mut queue, preview);
         queue
     }
 
     /// Only an accepted cut consumes a tool. Use the same rule for the
     /// initial preview and for the remaining ids of an older saved queue.
-    fn retain_salvage(&self, queue: &mut Vec<u64>) {
+    fn retain_salvage(&self, queue: &mut Vec<u64>, mut preview: Option<&mut Preview>) {
         if queue.is_empty() {
             return;
         }
         let mut tools = self.salvage_tools();
+        let mut left = MOST_QUEUE;
         queue.retain(|&id| {
-            if self.salvage_denial(id, &tools).is_some() {
+            if left == 0 {
                 return false;
+            }
+            let Ok(recovery) = self.salvage_check(id, &tools) else {
+                return false;
+            };
+            left -= 1;
+            if let Some(preview) = &mut preview {
+                preview.add(recovery);
             }
             if let Some(it) = self
                 .instance(id)
@@ -663,8 +749,10 @@ impl World<'_> {
             ));
         }
         let square = self.salvage_square().context("no space for materials")?;
+        // A detached part cannot act as the tool for its own cut.
+        let tools = self.salvage_tools();
         self.salvage_unload(id, square)?;
-        let yields = self.salvage_yields(id);
+        let yields = self.salvage_yields(id, &tools).products;
         self.salvage_remove(id);
         for (product, amount) in yields {
             let def = self.map.catalog().item_definition(&product);
@@ -768,6 +856,14 @@ mod tests {
             assert_eq!(started.end, crate::work::WorkEnd::Spent);
             let work = w.current_work().unwrap().clone();
             w.dismiss_item(knife);
+            if batch {
+                // A loss during the clock step reaches the turn callback
+                // before the next readiness check. Done would fill the bar.
+                assert_eq!(
+                    (CUT_UP_ALL.turn)(&mut w, &mut work.clone()).unwrap(),
+                    Flow::Go
+                );
+            }
             let stopped = w.continue_work(9000).unwrap();
             assert_eq!(stopped.moves, 0);
             assert!(
@@ -786,6 +882,30 @@ mod tests {
             );
             assert!(w.instance(sheet).is_none());
         }
+    }
+
+    /// A paused cut uses the tools still within reach. Remove only the saw
+    /// and check that the knife can finish without recovering any steel.
+    #[test]
+    fn losing_one_tool_loses_only_its_material() {
+        let mut w = game();
+        give(&mut w, "pockknife");
+        let saw = give(&mut w, "hacksaw");
+        let dryer = give(&mut w, "hair_dryer");
+        let order = crate::work::Order {
+            worker: Worker::Survivor,
+            target: Target::Item(dryer),
+            pick: String::new(),
+            tool: None,
+            answer: crate::work::Answer::None,
+        };
+        w.start_work("cut_up", order, 100).unwrap();
+        w.dismiss_item(saw);
+        let finished = w.continue_work(9000).unwrap();
+        assert_eq!(finished.end, crate::work::WorkEnd::Finished);
+        assert_eq!(finished.moves, 1192);
+        assert_eq!(charges(&w, "plastic_chunk"), 6);
+        assert_eq!(charges(&w, "scrap"), 0);
     }
 
     /// Why: acceptance line 5, a gun with parts and rounds can be cut. The
