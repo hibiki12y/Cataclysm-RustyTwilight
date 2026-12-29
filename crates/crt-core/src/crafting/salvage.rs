@@ -219,10 +219,10 @@ impl SalvageCatalog {
             let Some(one) = unit(product).filter(|&n| n > 0) else {
                 continue;
             };
+            let amount = weight_mg as f32 * share / one as f32;
             if can_cut(scrap) {
-                *all.products.entry(product.clone()).or_default() +=
-                    weight_mg as f32 * share / one as f32;
-            } else {
+                *all.products.entry(product.clone()).or_default() += amount;
+            } else if amount >= 1.0 {
                 all.missing.insert(product.clone());
             }
         }
@@ -418,6 +418,9 @@ mod tests {
         );
         assert_eq!(got.products["scrap"], 2.5);
         assert!(got.missing.contains("scrap"));
+        // BN does not warn of a share that is too small for one piece.
+        let small = table.yields(["a", "b"].into_iter(), 90, |_| Some(50), |_| false);
+        assert!(small.missing.is_empty());
     }
 
     /// Why: acceptance line 1, skill changes only the chance of one loss of
