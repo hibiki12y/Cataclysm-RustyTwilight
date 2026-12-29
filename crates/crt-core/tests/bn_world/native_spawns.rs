@@ -237,8 +237,10 @@ fn small_blob_health_is_bound_to_the_saved_split_speed() {
     }
 }
 
-/// Strike the original creature and replay from both sides of the hit.
-/// A split shares the original deadline, while an ordinary brood is wild.
+/// Strike the original creature and replay from both sides of the hit. As in
+/// BN a step changes places with a friend and a throw flies past one that is
+/// near, so use a spear from two squares away. A split shares the original
+/// deadline, while an ordinary brood is wild.
 #[test]
 fn split_allegiance_is_inherited_without_pet_ownership() {
     use crt_core::{Action, Direction, MonsterAttitude, Outcome};
@@ -250,8 +252,8 @@ fn split_allegiance_is_inherited_without_pet_ownership() {
     ] {
         let files = Files::new();
         edit_native(&files, "test.sav", |row| {
-            row["player"]["weapon"] = json!({"typeid":"katana"});
-            row["active_monsters"] = json!([{"typeid":kind, "hp":1, "pos_abs":[-6,-7,0],
+            row["player"]["weapon"] = json!({"typeid":"spear_steel"});
+            row["active_monsters"] = json!([{"typeid":kind, "hp":1, "pos_abs":[-5,-7,0],
                 "friendly":side, "no_extra_death_drops":true, "effects":{"stunned":{
                 "12":{"bp":"num_bp","eff_type":"stunned","duration":60,"intensity":1}}}}]);
         });
@@ -267,7 +269,7 @@ fn split_allegiance_is_inherited_without_pet_ownership() {
         let mut copy = setup();
         copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
             .unwrap();
-        let strike = Action::Step(Direction::East);
+        let strike = Action::Reach(Direction::East);
         for _ in 0..3 {
             let result = w.apply(strike);
             assert_eq!(copy.apply(strike), result);

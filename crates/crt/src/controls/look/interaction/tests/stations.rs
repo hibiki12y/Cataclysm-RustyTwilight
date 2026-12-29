@@ -1,4 +1,5 @@
 //! The autodoc, the autoclave and the lift from the examine key.
+use super::super::stations::LETTERS;
 use super::question::{beside, give, title};
 use super::*;
 use crate::{mission::Start, translate::Tongue, view::View};
@@ -66,10 +67,14 @@ fn the_autodoc_needs_a_patient_on_its_couch() {
     assert_eq!(keys, "iuswrb");
     // Every line stands alone, because the screens drop line breaks, and the
     // blank lines of BN stay.
-    let lines = list.passage.unwrap().paragraphs;
-    assert_eq!(lines[0], "WARNING: Operator missing");
+    let passage = list.passage.unwrap();
+    // The browser gets the colours of BN, the other screens the plain text.
+    assert!(passage.marked[0].contains("<color_red> WARNING"));
+    assert_eq!(passage.marked.len(), passage.paragraphs.len());
+    let lines = passage.paragraphs;
+    assert_eq!(lines[0], " /!\\ WARNING: Operator missing /!\\");
     assert_eq!(lines.iter().filter(|line| line.is_empty()).count(), 2);
-    assert!(lines.contains(&"Arm splints: 0".to_owned()));
+    assert!(lines.contains(&" Arm splints: 0".to_owned()));
     assert_loaded(&game);
 
     game.key('w').unwrap();
@@ -538,4 +543,146 @@ fn a_korean_sentence_holds_korean_names() {
     ] {
         assert_eq!(Language::korean_names(text), shown);
     }
+}
+
+/// What: the nanofabricator asks for a template, then for one of its recipes,
+/// then for the units of a liquid, and names what is missing. Why: CRT showed
+/// all recipes of all templates in one list and asked for 10000 units first.
+/// How: examine it without a template, with a template of the power group, and
+/// with canisters; dispense 2 units and replay the game.
+#[test]
+fn a_nanofabricator_asks_as_bn_does() {
+    let (mut game, at) = beside("f_nanofab_portable");
+    examine(&mut game, '6');
+    assert_eq!(
+        message(&game, Language::En),
+        "You don't have any usable templates."
+    );
+    let id = give(&mut game, "standard_template_construct");
+    let world = &mut game.mission.world;
+    world
+        .update_item_state(id, |state| {
+            let group = "nanofab_template_power".to_owned();
+            state.vars.insert("NANOFAB_GROUP_ID".into(), group);
+        })
+        .unwrap();
+    game.initial = game.mission.clone();
+    examine(&mut game, '6');
+    assert_eq!(
+        title(&game, Language::En),
+        "Introduce nanofabricator template:"
+    );
+    assert_eq!(labels(&game), ["nanofabricator template"]);
+    game.key('1').unwrap();
+    assert_eq!(title(&game, Language::En), "Choose a recipe:");
+    let rows = labels(&game);
+    let diesel = rows.iter().position(|r| r.starts_with("diesel [")).unwrap();
+    let ko = current(&game, Tongue::bundled_korean()).unwrap().rows[diesel].cells[0].clone();
+    assert!(ko.starts_with("경유"), "{ko}");
+    let key = LETTERS.chars().nth(diesel).unwrap();
+    game.key(key).unwrap();
+    assert_eq!(
+        message(&game, Language::En),
+        "These components are missing: nanomaterial canister (5)"
+    );
+
+    give(&mut game, "nanomaterial");
+    game.initial = game.mission.clone();
+    if game.panel().is_none() {
+        examine(&mut game, '6');
+        game.key('1').unwrap();
+    }
+    game.key(key).unwrap();
+    let edit = game.panel().unwrap().edit.clone().expect("an amount");
+    assert_eq!(edit.label[1], "Dispense how many units?");
+    assert_eq!(edit.text, "1");
+    // Escape leaves no other list open, and neither does the answer.
+    game.key('\u{1b}').unwrap();
+    assert_eq!(game.mode, Mode::Move);
+    examine(&mut game, '6');
+    game.key('1').unwrap();
+    game.key(key).unwrap();
+    Table::new(&game).press(Input::Backspace, &mut game);
+    game.type_text("2").unwrap();
+    game.key('\n').unwrap();
+    assert_eq!(game.mode, Mode::Move);
+    assert_eq!(poured(&game, at), 2);
+    let state = |game: &Session| serde_json::to_value(game.mission.world.snapshot().unwrap());
+    assert_eq!(state(&game).unwrap(), state(&replayed(&game)).unwrap());
+}
+
+/// The units of diesel on a square.
+fn poured(game: &Session, at: Point) -> u32 {
+    let world = &game.mission.world;
+    let kind = world.map().catalog().item_kind("diesel").unwrap();
+    world
+        .ground_instances_at(at)
+        .filter(|it| it.kind == kind)
+        .map(|it| u32::from(world.pack_charges(it.id).unwrap_or(1)))
+        .sum()
+}
+
+/// What: a game saved with a window of the nanofabricator open goes on from
+/// that window. Why: a browser that loses its connection saves the open window,
+/// and a window that a save cannot restore locks the player out of the game.
+/// How: save and open the game at the template, at the recipe and at the
+/// amount, compare the window and go on until 2 units of diesel are made.
+#[test]
+fn an_open_window_of_the_nanofabricator_survives_a_save() {
+    for window in ["template", "recipe", "amount"] {
+        let (mut game, at) = beside("f_nanofab_portable");
+        let id = give(&mut game, "standard_template_construct");
+        let world = &mut game.mission.world;
+        world
+            .update_item_state(id, |state| {
+                let group = "nanofab_template_power".to_owned();
+                state.vars.insert("NANOFAB_GROUP_ID".into(), group);
+            })
+            .unwrap();
+        give(&mut game, "nanomaterial");
+        examine(&mut game, '6');
+
+        for step in ["template", "recipe", "amount"] {
+            if step == window {
+                let opened = reload(&game);
+                assert_eq!(opened.panel(), game.panel(), "{window}");
+                let shown = |game: &Session| current(game, Language::En).map(|l| (l.title, l.rows));
+                assert_eq!(shown(&opened), shown(&game), "{window}");
+                game = opened;
+            }
+            match step {
+                "template" => game.key('1').unwrap(),
+                "recipe" => {
+                    let rows = labels(&game);
+                    let diesel = rows.iter().position(|r| r.starts_with("diesel [")).unwrap();
+                    game.key(LETTERS.chars().nth(diesel).unwrap()).unwrap();
+                }
+                _ => {
+                    assert_eq!(game.text_field().expect("an amount").text, "1");
+                    Table::new(&game).press(Input::Backspace, &mut game);
+                    game.type_text("2").unwrap();
+                    game.key('\n').unwrap();
+                }
+            }
+        }
+        assert_eq!(game.mode, Mode::Move, "{window}");
+        assert_eq!(poured(&game, at), 2, "{window}");
+        reload(&game);
+    }
+}
+
+/// What: the superalloy forge asks BN's question. Why: CRT showed a list with
+/// one row. How: a panel beside its body, one sheet metal and canisters.
+#[test]
+fn a_superalloy_forge_asks_for_its_materials() {
+    let (mut game, at) = beside("t_nanoforge");
+    let far = at.neighbor(Direction::East).unwrap();
+    set(&mut game, far, "t_nanoforge_body");
+    give(&mut game, "sheet_metal");
+    give(&mut game, "nanomaterial");
+    examine(&mut game, '6');
+    assert_eq!(
+        title(&game, Language::En),
+        "Use the superalloy forge? Requires 1 sheet metal and 5 nanomaterial canisters."
+    );
 }

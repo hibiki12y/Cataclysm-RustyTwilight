@@ -145,15 +145,14 @@ fn around(at: Point) -> impl Iterator<Item = Point> {
     )
 }
 
-/// The square of the survivor's order, if its terrain has this examine action
-/// and is in reach on foot.
+/// The square of the survivor's order, if its furniture or its terrain has
+/// this examine action and is in reach on foot.
 fn panel(world: &World<'_>, worker: Worker, target: &Target, action: &str) -> Option<Point> {
     let at = square(target)?;
-    let cell = world.map.at(at)?;
     (worker == Worker::Survivor
         && !world.is_riding()
         && adjacent(world.player, at)
-        && cell.terrain.site.examine.as_deref() == Some(action))
+        && world.examine_action(at) == Some(action))
     .then_some(at)
 }
 
@@ -321,6 +320,15 @@ impl<'a> World<'a> {
         (volume / 250).clamp(1, u64::from(u16::MAX)) as u16
     }
 
+    /// BN shows the cost of the volume of the item type, which is a whole
+    /// stack of anything that has charges.
+    fn nanofab_volume(&self, id: &str) -> u64 {
+        let data = self.map.catalog();
+        data.item_kind(id)
+            .and_then(|kind| data.definition_for_item(kind))
+            .map_or(0, |def| def.volume_ml.max(0) as u64 / 250)
+    }
+
     fn dispenses_liquid(&self, id: &str) -> bool {
         let data = self.map.catalog();
         data.item_kind(id)
@@ -359,8 +367,11 @@ impl<'a> World<'a> {
         let lack = || {
             let n = 5 * u32::from(steps);
             words(
-                format!("나노 소재 통 {n}개가 필요합니다."),
-                format!("{n} nanomaterial canisters are needed."),
+                format!("현재 없는 재료: {} ({n})", self.name_of("nanomaterial")),
+                format!(
+                    "These components are missing: {} ({n})",
+                    self.name_of("nanomaterial")
+                ),
             )
         };
         let needs = self.requirement("nanofabricator").ok_or_else(lack)?;
@@ -905,7 +916,9 @@ pub(super) const NANOFAB: Job = Job {
         for template in world.templates() {
             for result in world.template_results(template) {
                 let name = world.name_of(&result);
-                let cost = 5 * u32::from(world.nanofab_steps(&result, world.full_charges(&result)));
+                let cost = 5 * world
+                    .nanofab_volume(&result)
+                    .clamp(1, u64::from(u32::MAX) / 5);
                 let text = format!("{name} [{cost}]");
                 let mut row = choice(format!("{template}/{result}"), text.clone(), text);
                 if world.dispenses_liquid(&result) {

@@ -4,7 +4,7 @@
 use crt_core::{
     character::CharacterProfile,
     work::{Target, Worker},
-    Calendar, Catalog, MapSpec, Point, Survivor, Wave, World,
+    Action, Calendar, Catalog, MapSpec, Outcome, Point, Survivor, Wave, World,
 };
 use serde_json::json;
 use std::path::Path;
@@ -164,6 +164,63 @@ fn warm_water_takes_the_power_of_the_grid() {
     assert!(before >= 500, "no energy: {before}");
     wash(&mut w, "warm", 1).unwrap();
     assert_eq!(w.grid_at(p(0)).unwrap().available_kj(), before - 500);
+}
+
+/// What: a cold wash cools each part of the body by 2.4 °C and not below 34 °C,
+/// a warm one heats it by 2 °C and to at most 40 °C, and no clothing keeps the
+/// water out. Why: BN `finish_wash` sets the temperatures and drenches the body
+/// without a look at waterproof gear. How: in cold weather, wash in a hazmat suit,
+/// stop just before the end, finish and compare.
+#[test]
+fn a_wash_changes_the_temperature_of_the_body() {
+    let start = |seed| {
+        let mut w = world(Wave::CURRENT, "HTBSSSS", seed);
+        w.enable_thermoregulation().unwrap();
+        w.seed_combat(seed);
+        w.enable_radiation(0).unwrap();
+        w
+    };
+    let offers_warm = |w: &World<'_>| {
+        w.work_offers(Worker::Survivor, &Target::Here)
+            .iter()
+            .any(|o| o.order.pick == "warm")
+    };
+    let cold = (0..4_000)
+        .find(|&seed| offers_warm(&start(seed)))
+        .expect("a cold noon");
+    for (pick, change, least, most) in [("cold", -240, 3400, 5500), ("warm", 200, 3700, 4000)] {
+        let mut w = start(cold);
+        let suit = data().item_kind("hazmat_suit").unwrap();
+        let id = w.give_starting_item(suit).unwrap();
+        assert_eq!(w.apply(Action::ToggleInstance(id)), Outcome::Worn(suit));
+        fill(&mut w, "water", 100);
+        if pick == "warm" {
+            for _ in 0..30 {
+                w.advance_time(PERIOD).unwrap();
+            }
+            assert!(offers_warm(&w), "the weather turned warm");
+        }
+        // The climate ticks on whole minutes, so the wash ends between two.
+        w.advance_time(100).unwrap();
+        wash(&mut w, pick, 100).unwrap();
+        let left = w.current_work().unwrap().remaining();
+        w.continue_work(left - 50).unwrap();
+        assert!(w.thermal_clothing().unwrap()[0].waterproof);
+        let before = w.exposure().unwrap().parts.unwrap();
+        w.continue_work(1_000).unwrap();
+        assert!(w.current_work().is_none());
+        let after = w.exposure().unwrap();
+        for (old, new) in before.iter().zip(after.parts.unwrap()) {
+            let expected = (old.centi_c + change).clamp(least, most);
+            assert_eq!(new.centi_c, expected, "{pick} {:?}", old.part);
+            assert_eq!(new.wetness, 100, "{pick} {:?}", old.part);
+        }
+        assert_eq!(after.wetness, 100);
+        let saved = w.snapshot().unwrap();
+        start(cold)
+            .restore_snapshot(&saved, |_| unreachable!())
+            .unwrap();
+    }
 }
 
 /// What: a bath that is saved in its middle ends as one without a save, and

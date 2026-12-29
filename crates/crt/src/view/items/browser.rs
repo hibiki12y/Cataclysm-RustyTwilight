@@ -2,7 +2,7 @@
 //! action cursor. Only the selected item needs a full BN description.
 use std::borrow::Cow;
 
-use crt_core::{Described, FigureKind, ItemInstance, Named, World};
+use crt_core::{FigureKind, ItemInstance, Named, World};
 use serde::Serialize;
 
 use super::comparison::ComparedItem;
@@ -419,9 +419,8 @@ impl View {
         let world = &game.world;
         let data = world.map().catalog();
         let lang = self.language;
-        let id = world.item_id(it.kind);
         let description: String = lang
-            .catalog_description(data, Described::Item, id)
+            .item_description(game, world, it)
             .map(|text| text.chars().take(4096).collect())
             .unwrap_or_default();
         let sections = self.item_information(game, it, &description);

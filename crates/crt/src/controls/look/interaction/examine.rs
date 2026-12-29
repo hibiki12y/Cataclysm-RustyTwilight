@@ -1,5 +1,7 @@
 //! Resolve a chosen examine square. Menus are free and reconstructed from
 //! the live square. A choice goes through the same command as its usual UI.
+use std::borrow::Cow;
+
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{work::Offer, Cell, Direction, FieldKind, Point, TransferPlace, World};
 
@@ -9,6 +11,7 @@ use super::{
 };
 use crate::{
     controls::{step_key, translocator, HomesteadInput},
+    translate::strip_markup,
     view::{look, panels::Passage},
 };
 
@@ -321,9 +324,13 @@ pub(super) fn valid_fire_fold(game: &Session, menu: &super::PanelMenu, at: Point
 
 /// Each line is a paragraph, because the screens drop line breaks. An empty
 /// line stays, as in the text of a `uilist`.
+/// The text may hold the marks of BN for colours, which only the browser draws.
 pub(super) fn passage(list: &mut ListPanel, language: Language, text: String) {
+    let plain = strip_markup(&text);
+    let marked = matches!(plain, Cow::Owned(_));
     list.passage = Some(Passage {
-        paragraphs: text.lines().map(str::to_owned).collect(),
+        paragraphs: plain.lines().map(str::to_owned).collect(),
+        marked: text.lines().filter(|_| marked).map(str::to_owned).collect(),
         words: [
             language.text("줄", "line").to_owned(),
             language.text("쪽", "page").to_owned(),
@@ -856,6 +863,9 @@ impl Session<'_> {
             _ => Deed::Act('.'),
         };
         self.begin(work::PANEL.id, offer.row(), deed)?;
+        if let Some(edit) = &mut self.panel.edit {
+            edit.field.push_str(crate::controls::panels::LOOKED);
+        }
         if self
             .panel()
             .is_some_and(|m| m.id == work::PANEL.id && m.edit.is_none() && m.pages.is_empty())

@@ -153,23 +153,28 @@ fn fabricator() -> World<'static> {
 
 /// What: the fabricator makes the item of the template on its body and takes
 /// 5 nanomaterial for each 250 ml (BN `iexamine::nanofab`). Why: its one job.
-/// How: a template that names a scalpel, a pack of 50 canisters, one
-/// order.
+/// The portable unit is furniture and is its own body. How: with both kinds, a
+/// template that names a scalpel, a pack of 50 canisters, one order.
 #[test]
 fn the_fabricator_prints_the_item_of_its_template() {
-    let mut world = fabricator();
-    give(
-        &mut world,
-        "standard_template_construct",
-        &[("NANOFAB_ITEM_ID", "scalpel")],
-    );
-    assert!(offers(&world, "nanofab")[0].plan.is_err());
-    world.place_item_by_id(NORTH, "nanomaterial", 1).unwrap();
-    let offer = pick(&world, "nanofab", "");
-    run(&mut world, offer);
-    assert_eq!(lying(&world, "scalpel", BEYOND), 1);
-    assert_eq!(charges(&world, "nanomaterial"), 45);
-    reload(&world, fabricator());
+    let portable = || room(json!({"furn": "f_nanofab_portable"}), json!({}));
+    let kinds: [(&dyn Fn() -> World<'static>, Point); 2] =
+        [(&fabricator, BEYOND), (&portable, EAST)];
+    for (fresh, spout) in kinds {
+        let mut world = fresh();
+        give(
+            &mut world,
+            "standard_template_construct",
+            &[("NANOFAB_ITEM_ID", "scalpel")],
+        );
+        assert!(offers(&world, "nanofab")[0].plan.is_err());
+        world.place_item_by_id(NORTH, "nanomaterial", 1).unwrap();
+        let offer = pick(&world, "nanofab", "");
+        run(&mut world, offer);
+        assert_eq!(lying(&world, "scalpel", spout), 1);
+        assert_eq!(charges(&world, "nanomaterial"), 45);
+        reload(&world, fresh());
+    }
 }
 
 /// What: a template that CRT spawned has no variables and still offers the

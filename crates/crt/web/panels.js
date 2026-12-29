@@ -231,6 +231,7 @@ function compassArrow(dx, dy, scenario) {
   return table[sy + 1][sx + 1];
 }
 
+/** `body_part_hp_bar_ui_text`, which BN fills up to five columns. */
 function shortLimbLabel(id, fallback, lang) {
   if (isKorean(lang)) {
     switch (id) {
@@ -238,8 +239,8 @@ function shortLimbLabel(id, fallback, lang) {
       case 'torso': return '상체';
       case 'arm_l': return '왼팔';
       case 'arm_r': return '오른팔';
-      case 'leg_l': return '왼다리';
-      case 'leg_r': return '오른다리';
+      case 'leg_l': return '좌다리';
+      case 'leg_r': return '우다리';
       default: return fallback || id;
     }
   }
@@ -727,7 +728,7 @@ export function renderSidebar(els, state, handlers = {}) {
         const row = el('div', 'limb-row');
         const hp = Number.isFinite(limb.hp) ? limb.hp : 0;
         const maxHp = Math.max(1, Number.isFinite(limb.max_hp) ? limb.max_hp : 1);
-        row.appendChild(el('span', `limb-label ${limbLabelClass(limb)}`, `${shortLimbLabel(limb.id, limb.label, lang).padEnd(isKorean(lang) ? 0 : 5)}:`));
+        row.appendChild(el('span', `limb-label ${limbLabelClass(limb)}`, `${shortLimbLabel(limb.id, limb.label, lang).padEnd(isKorean(lang) ? 3 : 5)}:`));
         row.appendChild(barNode(limb.fractured ? mendingBar(hp, maxHp, limb.splinted) : hpBar(hp, maxHp)));
         row.title = [`${limb.label ?? limb.id}: ${hp}/${maxHp}`, ...limbConditions(limb, lang)].join(' · ');
         els.bnLimbs.appendChild(row);
@@ -2148,13 +2149,15 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
   }
 
   const speech = list.id === 'chat' && list.edit?.char_limit != null;
-  const promptRow = speech && list.rows?.find(row => row.selected);
-  if (['examine', 'chat'].includes(list.id) && handlers.keymap === 'bn' &&
+  // A field that the examine key opened is BN's `string_input_popup`.
+  const asked = list.id === 'work' && Boolean(list.edit?.editor?.endsWith('-looked'));
+  const promptRow = (speech || asked) && list.rows?.find(row => row.selected);
+  if ((asked || ['examine', 'chat'].includes(list.id)) && handlers.keymap === 'bn' &&
       snapshot.overmap_mini?.kind === 'scenario' &&
-      (list.id === 'examine' || speech || !list.edit && list.rows?.length && !list.filter)) {
+      (list.id === 'examine' || asked || speech || !list.edit && list.rows?.length && !list.filter)) {
     const box = el('div', list.npc_confirmation ? 'examine-dialog npc-confirmation' : 'examine-dialog');
     const heading = el('div', 'modal-header');
-    heading.appendChild(speech ? el('span', 'modal-title', promptRow?.cells?.[0] ?? list.title)
+    heading.appendChild(speech || asked ? el('span', 'modal-title', promptRow?.cells?.[0] ?? list.title)
       : listHeading(list, canMutate, handlers));
     const filter = !list.edit && examineUilist(list) && snapshot.navigation?.find(item => item.key === '/');
     if (filter?.pick) {
@@ -2167,14 +2170,14 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
     heading.appendChild(cancelBannerButton(lang, canMutate, handlers.onBack, list.escape));
     box.appendChild(heading);
     listModal.appendChild(box);
-    if (promptRow?.shortcut === 'O') {
+    if (speech && promptRow?.shortcut === 'O') {
       box.appendChild(el('div', 'passage-box', tr(lang,
         '독백은 소리를 내지 않습니다. 문장 앞에 좋음, 나쁨, 혼합, 경고, 정보, 중립 중 하나와 쌍점을 붙이면 말투를 지정합니다.',
         'A monologue makes no sound. To set the tone, start with good, bad, mixed, warning, info or neutral followed by a colon.')));
     }
     const preview = canMutate && list.edit && list.id === 'examine' && list.filter_choices?.length
       ? examineFilterPreview(box, list.filter_choices, lang) : null;
-    if (!speech && !preview) renderExamineChoices(box, list, canMutate && !list.edit, handlers);
+    if (!speech && !asked && !preview) renderExamineChoices(box, list, canMutate && !list.edit, handlers);
     if (list.edit) appendListEditor(box, snapshot, canMutate, lang, handlers, keepValue, preview);
     if (list.npc_confirmation && canMutate) {
       box.appendChild(el('div', 'list-detail', tr(lang,
@@ -2223,6 +2226,10 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
   const split = el('div', 'list-split-body');
   const rowsWrap = el('div', 'list-scroll-wrap');
   const rows = Array.isArray(list.rows) ? list.rows : [];
+  // The text of one thing, a line per row. No row has more to tell.
+  if (['look', 'listitems'].includes(list.id) && rows.length && rows.every(row => !row.detail && row.cells?.length === 1)) {
+    split.className += ' is-text';
+  }
   const editor = handlers.keymap === 'bn' && nearbyEditor(snapshot);
   const itemTab = nearby && (!list.tabs || list.tabs.active === 0) && (editor || nearbyChoice(list, 'o'));
   const visibleRows = windowedSlice(rows, selectedIndex, MAX_MODAL_DOM_ROWS);
@@ -2955,7 +2962,7 @@ function renderExamineChoices(box, list, canMutate, handlers) {
   // `uilist::text` is one block, whatever the number of its lines.
   if (list.passage?.paragraphs.length) {
     const passage = el('div', 'passage-box');
-    for (const text of list.passage.paragraphs) passage.appendChild(el('div', '', text || '\u00a0'));
+    for (const text of list.passage.marked ?? list.passage.paragraphs) passage.appendChild(markedText(text || '\u00a0'));
     box.appendChild(passage);
   }
   const rows = el('div', 'list-scroll-wrap');
