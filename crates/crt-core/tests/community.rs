@@ -684,6 +684,42 @@ fn cataclysm_day_condition_uses_the_campaign_clock() {
     assert_eq!(w.interact_npc(id, complete()).unwrap().credit, real.value);
 }
 
+/// Day 16 can be the first morning or two weeks after the cataclysm.
+/// Reload the accepted job in both cases and keep the result of an older campaign.
+#[test]
+fn survivor_week_counts_from_the_cataclysm() {
+    use crt_core::{Calendar, Wave};
+    let (data, _, c) = checkout();
+    let real = &c.missions()["MISSION_PROVE_YOU_ARE_A_SURVIVOR"];
+    let rules = custom(
+        json!({"type":"mission_definition","id":"job","value":real.value,
+        "goal":"MGOAL_CONDITION","goal_condition":{"days_since_cataclysm":7}}),
+    );
+    for (wave, start, ready) in [
+        (Wave::CURRENT, None, false),
+        (Wave::CURRENT, Some(8 * 3600), true),
+        (Wave::of_release("0.209.0").unwrap(), None, true),
+    ] {
+        let mut w = blank(data);
+        w.enable_wave(wave).unwrap();
+        w.enable_senses(Calendar::default()).unwrap();
+        if let Some(start) = start {
+            w.set_cataclysm_start(start).unwrap();
+        }
+        w.enable_community(&rules).unwrap();
+        let id = w.spawn_npc("guardian", p(1)).unwrap();
+        let mut loaded = w.clone();
+        w.interact_npc(id, NpcAction::Accept).unwrap();
+        loaded
+            .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(loaded.interact_npc(id, complete()).is_ok(), ready);
+        if !ready {
+            assert_eq!(bytes(&loaded), bytes(&w));
+        }
+    }
+}
+
 /// Bind a recruitment order to a real cabin section. A second survivor
 /// with the same template cannot substitute for the assigned tracker.
 #[test]

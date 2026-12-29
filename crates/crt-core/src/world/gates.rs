@@ -201,6 +201,7 @@ pub const NPC_HUB_TRANSPORT: u16 = OPEN; // N03
 pub const NPC_IMPORTED_BODY_BODY: u16 = OPEN; // N04
 pub const NPC_IMPORTED_BODY_IMPORT: u16 = OPEN; // N04
 pub const NPC_MISSION_COLLAPSE: u16 = OPEN; // N03
+pub const NPC_MISSION_DAYS: u16 = OPEN; // Mission days since the cataclysm
 pub const NPC_ORDERS: u16 = OPEN; // N09
 pub const NPC_RANDOM: u16 = OPEN; // N11
 pub const NPC_STARTING_GEAR: u16 = OPEN; // N04, N08
