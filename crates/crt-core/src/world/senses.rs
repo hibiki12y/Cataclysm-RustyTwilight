@@ -367,7 +367,8 @@ impl Senses {
         let Sight { player, own, .. } = pass.sight;
         let i = index(map, p) as usize;
         let cell = self.lights[i];
-        let mut light = cell.emitted.max(cell.sunlit(pass.sky, pass.sun_up));
+        let sun = cell.sunlit(pass.sky, pass.sun_up);
+        let mut light = cell.emitted;
         let d = pass.shape.between(player, p);
         if vehicles.is_some_and(|v| v.illuminates(map, p)) {
             light = 100;
@@ -398,9 +399,16 @@ impl Senses {
                 light = light.max(field::falloff(power, range));
             }
         }
-        env.map_or(light, |e| {
+        let light = env.map_or(light, |e| {
             light.max(e.light_from(map, &pass.glowing_fields, p, pass.shape))
-        })
+        });
+        // A lamp adds nothing below `LIGHT_AMBIENT_LOW`. A dark sky may have the
+        // same whole number, and a room must not count as open ground.
+        if self.optics.indoors && light < 4 {
+            sun
+        } else {
+            sun.max(light)
+        }
     }
 
     fn visible_with(
