@@ -550,6 +550,7 @@ fn drone_operator_links_the_unfolded_drone_and_restores_both_ends() {
     game.open_panel("use-item").unwrap();
     game.pick("use-item", row, '.').unwrap();
     game.key(key).unwrap();
+    game.key('\u{1b}').unwrap();
     let world = &game.mission.world;
     assert!(world.instance(drone.item).is_none());
     let vehicle = world.vehicle_at(pad).unwrap();
