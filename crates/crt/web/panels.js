@@ -4269,7 +4269,8 @@ function overmapSidebar(modal, snapshot, tools, lang, handlers) {
   const line = (cls, text) => side.appendChild(el('div', cls, text));
   if (tiles.place) line('bn-fg-white', tiles.place);
   else line('bn-fg-dgray', t('# 조사되지 않음', '# Unexplored'));
-  const target = sheet.waypoint ?? tiles.mission;
+  // The waypoint has its own line beside the controls, as in BN.
+  const target = tiles.mission;
   if (target) {
     line('bn-fg-white om-bn-gap', t('활성화된 임무까지 거리', 'Distance to active mission:'));
     const distance = Math.max(Math.abs(target[0] - cx), Math.abs(target[1] - cy), Math.abs(target[2] - z));

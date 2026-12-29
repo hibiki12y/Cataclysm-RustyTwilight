@@ -441,6 +441,25 @@ test('travel paints a private blue path on the viewed floor and respects map ove
   }
 });
 
+/// What: a personal waypoint never fills the line of the active mission. Why:
+/// BN measures that line to the mission only (`get_active_mission_target`), so
+/// a waypoint without a mission must not name one. How: draw the wide sidebar
+/// with a waypoint, first without and then with a mission.
+test('the overmap sidebar measures the active mission and never the waypoint', t => {
+  const modal = documentFor(t)();
+  const snapshot = pannedMap();
+  const center = [-16, -4, 0];
+  snapshot.map_notes = { center, entries: [], explored: [], path: [], player: center, waypoint: [-13, -4, 0] };
+  const render = mission => {
+    snapshot.chart_tiles = { center, size: [63, 29], ...(mission && { mission }) };
+    renderScreenModal(modal, snapshot, 'player', 'en', { keymap: 'bn', onCommand() {}, drawChart() {} });
+    return text(find(modal, 'om-bn'));
+  };
+  assert.doesNotMatch(render(), /active mission|tiles/);
+  assert.match(text(find(modal, 'om-waypoint')), /Waypoint \(-13, -4\) Z0 · 3 tiles/);
+  assert.match(render([-9, -4, 1]), /Distance to active mission:7 tilesAbove us/);
+});
+
 /// The W button belongs in the footer so the phone's pan and mark rows do
 /// not move. Only a fresh server preview should scroll the legend to it.
 test('overmap travel reuses the shown serial and leaves the phone legend in place', t => {
