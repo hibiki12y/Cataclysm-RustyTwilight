@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildPauseMenuItems, messageAge, powerInput, powerKey, renderListModal, renderScreenModal, ruleColumnKey } from '../panels.js';
+import { buildPauseMenuItems, messageAge, powerInput, powerKey, renderListModal, renderScreenModal, ruleColumnKey, scrollSheetText } from '../panels.js';
 import { noItemsToShow, sanitizePreferences, translateDomKey } from '../protocol.js';
 
 const scenario = { map: false, overmap_mini: { kind: 'scenario' } };
@@ -162,13 +162,15 @@ test('missions and directions use the BN windows', t => {
 test('the main menu keeps the BN keys without a clash', () => {
   const snapshot = {
     ...scenario, map: true, mode: 'move', hud: { finished: false },
-    actions: ['pickup-rules', 'safe_mode'].map(id => ({ pick: { cmd: 'panel', id } })),
+    actions: ['pickup-rules', 'safe_mode', 'distractions', 'world-mods'].map(id => ({ pick: { cmd: 'panel', id } })),
   };
   const items = buildPauseMenuItems({ role: 'player', snapshot, prefs: { language: 'en', keymap: 'bn' } }, {});
   const keys = items.map(item => item.key);
   assert.equal(new Set(keys).size, keys.length);
   const label = key => items.find(item => item.key === key)?.label;
   assert.equal(label('5'), 'Safe Mode manager');
+  assert.equal(label('6'), 'Distractions manager');
+  assert.equal(label('8'), 'Active World Mods');
   assert.equal(label('9'), 'Action Menu');
   assert.match(label('a'), /^Quicksave/);
 });
@@ -291,4 +293,27 @@ test('the zones manager stands beside the map and its menus stay menus', t => {
   renderListModal(root, banner, types, 'player', 'en', handlers);
   assert.equal(root.dataset.frame, '');
   assert.equal(root.dataset.uilist, 'true');
+});
+
+// What: the keys that move the text of a recipe or of a construction. Why:
+// only the page knows how many lines fit, so a request to the server left the
+// last lines out of reach. How: a pane of 100 points that is 1000 long.
+test('the text of a recipe and of a construction moves by one page', () => {
+  const pane = { scrollTop: 0, clientHeight: 100, scrollHeight: 1000 };
+  const modal = { querySelectorAll: () => [pane] };
+  const key = key => ({ cmd: 'key', key });
+  const recipe = { mode: 'crafting', recipes: {} };
+  assert.equal(scrollSheetText(modal, recipe, { cmd: 'press', key: { char: 'd' } }), true);
+  assert.equal(pane.scrollTop, 100);
+  assert.equal(scrollSheetText(modal, recipe, key('a')), true);
+  assert.equal(pane.scrollTop, 0);
+  // These letters are text in a filter, and orders in another window.
+  assert.equal(scrollSheetText(modal, { ...recipe, editing: true }, key('d')), false);
+  assert.equal(scrollSheetText(modal, { mode: 'move' }, key('d')), false);
+  assert.equal(scrollSheetText(modal, recipe, key('j')), false);
+  // The server moves to the next stage while there is one.
+  const build = stage => ({ mode: 'homestead', construction: { details: { stage, stages: 2 } } });
+  assert.equal(scrollSheetText(modal, build(1), key('d')), false);
+  assert.equal(scrollSheetText(modal, build(2), key('d')), true);
+  assert.equal(pane.scrollTop, 100);
 });

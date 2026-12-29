@@ -279,10 +279,11 @@ fn an_adjacent_drop_of_an_older_save_still_takes_a_direction() {
     );
 }
 
-/// Activate a reversible baton immediately but leave a phone's multiple
-/// actions and a grenade's fuse untouched until the player chooses the row.
+/// Activate a reversible baton immediately and pull the pin of a grenade as
+/// BN's `invoke_item` does with a single action, but leave a phone's multiple
+/// actions untouched until the player chooses the row.
 #[test]
-fn only_a_single_safe_activation_skips_the_use_picker() {
+fn only_a_single_activation_skips_the_use_picker() {
     let (mut run, ids) = game(
         CampaignRules::default(),
         &["baton", "smart_phone", "grenade_inc"],
@@ -298,21 +299,20 @@ fn only_a_single_safe_activation_skips_the_use_picker() {
     assert_eq!(run.mode, Mode::Move);
     assert!(run.commands().contains("{use-item:"));
     let before = run.commands().to_owned();
-    for &id in &ids[1..] {
-        let available = run.mission.world.item_uses();
-        let rows: Vec<_> = available.iter().filter(|entry| entry.item == id).collect();
-        if id == ids[1] {
-            assert!(rows.len() > 1);
-        } else {
-            assert_eq!(rows.len(), 1);
-        }
-        let selected = uses::row(rows[0]).unwrap();
-        run.activate_item(id).unwrap();
-        assert_eq!(run.panel().unwrap().row, Some(selected));
-        assert_eq!(run.commands(), before);
-        assert!(!run.mission.world.fuse_burning(id));
-        desk.press(Input::Esc, &mut run);
-    }
+    let phone = ids[1];
+    let available = run.mission.world.item_uses();
+    let rows: Vec<_> = available.iter().filter(|it| it.item == phone).collect();
+    assert!(rows.len() > 1);
+    let selected = uses::row(rows[0]).unwrap();
+    run.activate_item(phone).unwrap();
+    assert_eq!(run.panel().unwrap().row, Some(selected));
+    assert_eq!(run.commands(), before);
+    desk.press(Input::Esc, &mut run);
+    let grenade = ids[2];
+    assert!(!run.mission.world.fuse_burning(grenade));
+    run.activate_item(grenade).unwrap();
+    assert!(run.mission.world.fuse_burning(grenade));
+    assert_eq!(run.mode, Mode::Move);
 }
 
 /// A uses the wielded physical copy even if an identical baton occurs first

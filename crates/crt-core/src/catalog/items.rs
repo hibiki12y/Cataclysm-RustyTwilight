@@ -204,7 +204,7 @@ pub struct ItemDefinition {
     #[serde(skip)]
     pub(crate) unseals_into: Option<String>,
     #[serde(skip)]
-    pub(crate) preserves: bool,
+    pub preserves: bool,
     /// This is the opened form of a factory package, even if the lid
     /// cannot be put back on after opening.
     #[serde(skip)]

@@ -882,8 +882,16 @@ def robot_pulses(press, tr, save, before, *, name):
         return
     emp = name == "pulse_emp"
     tool = "EMP" if emp else tr("스크램블러", "Scrambler")
-    fuse = tr("신관 3s", "Fuse 3s")
+    fuse = tr("신관 4s", "Fuse 4s")
     radius = tr("반경 4", "Radius 4")
+    use = tr("물품 사용", "Use item")
+    page = press(F1, menu=True)
+    while not any(row.lstrip().startswith(">") and use in row for row in page.split("\n")):
+        page = press(DOWN, menu=True)
+    # The grenade is the only thing to use. Enter pulls its pin.
+    pin = [tr("핀 뽑기", "Pull pin"), tr("4초 뒤", "Goes off in 4s")]
+    press("\r", *pin, menu=tr("Esc 닫기", "Esc close"))
+    press("\r", tool, radius, "4.00s")
     press(";")
     press("2", tool, fuse, radius)
     press("@")
@@ -894,7 +902,8 @@ def robot_pulses(press, tr, save, before, *, name):
         if emp
         else tr("로봇 일시 우호", "Temporary robot ally"),
     )
-    press(".", tool, radius, "2.19s" if emp else "2.17s")
+    press(".", tool, radius, "3.19s" if emp else "3.17s")
+    press(".", tool, radius)
     press(".", tool, radius)
     press(".", tool, radius, "0.19s" if emp else "0.17s")
     save()
@@ -903,7 +912,7 @@ def robot_pulses(press, tr, save, before, *, name):
         raise RuntimeError(f"missing shortened alliance countdown\n{page}")
     if f"^ {tool} " in page:
         raise RuntimeError("spent pulse still has a fuse")
-    grenade = tr("EMP 수류탄", "EMP grenade")
+    grenade = tr("EMP 수류탄", "active EMP grenade")
     if emp and ("EMP (53,52)" not in page or grenade not in page):
         raise RuntimeError(f"missing EMP impact report\n{page}")
 
@@ -1656,8 +1665,8 @@ def play(fd, slot, lang, cols, rows, scenario):
                 "목록을 보는 동안 게임 시간은 멈춥니다.",
                 "Game time is paused while browsing.",
             )
-            if menu
-            else tr("Q 종료", "Q quit")
+            if menu is True
+            else menu or tr("Q 종료", "Q quit")
         )
         screen = frame(fd, key, footer, cols, rows)
         for label in labels:
@@ -2278,7 +2287,7 @@ def check(binary, data, directory, jobs):
         add(take(rides, name), "317", keys, partial(death_bursts, name=name))
     demo["pulses"](rides)
     for name in ("pulse_emp", "pulse_scramble", "pulse_expiry"):
-        keys = ".." if name == "pulse_expiry" else ";2@7...."
+        keys = ".." if name == "pulse_expiry" else "{use-item:128:.};2@7....."
         seed = "2" if name == "pulse_emp" else "317"
         add(take(rides, name), seed, keys, partial(robot_pulses, name=name))
     demo["turrets"](rides)

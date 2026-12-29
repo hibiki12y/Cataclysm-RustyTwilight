@@ -248,6 +248,7 @@ fn events(session: &Session) -> Vec<Message> {
     let blast = world
         .ranged_report()
         .filter(|shot| shot.pellets == 0 && shot.explosion_radius > 0);
+    news.extend(super::bombs::news(game));
     news.extend(blast.and_then(|_| both(Tone::Danger, |view| view.impact_line(game, WIDE))));
     let gains = world.training().into_iter().flat_map(|t| t.skill_gains());
     news.extend(gains.flat_map(skill_gain));

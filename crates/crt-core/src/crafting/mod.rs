@@ -381,6 +381,11 @@ impl RecipeCatalog {
     pub fn quality(&self, item: &str, quality: &str) -> Option<i16> {
         self.tools.qualities.get(item)?.get(quality).copied()
     }
+    /// All qualities of an item with their levels, in the order of the ids.
+    pub fn qualities<'a>(&'a self, item: &str) -> impl Iterator<Item = (&'a str, i16)> {
+        let found = self.tools.qualities.get(item);
+        found.into_iter().flatten().map(|(id, n)| (id.as_str(), *n))
+    }
     /// Every item with the quality, in the order of the ids.
     pub(crate) fn with_quality<'a>(
         &'a self,

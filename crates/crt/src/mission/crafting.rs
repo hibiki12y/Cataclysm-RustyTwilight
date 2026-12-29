@@ -88,6 +88,14 @@ impl<'a> Mission<'a> {
         self.campaign.as_ref()?.recipes
     }
 
+    /// Known, or written in a book within reach.
+    pub fn can_follow(&self, id: &str) -> bool {
+        self.knows_recipe(id)
+            || self
+                .recipes()
+                .is_some_and(|recipes| self.world.recipe_guide(recipes, id).is_some())
+    }
+
     pub fn knows_recipe(&self, id: &str) -> bool {
         let Some(recipe) = self.recipes().and_then(|r| r.get(id)) else {
             return false;

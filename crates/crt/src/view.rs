@@ -5,6 +5,7 @@ pub(crate) mod actions;
 mod alarm;
 mod artifacts;
 pub(crate) mod body;
+mod bombs;
 pub(crate) mod butchery;
 mod campaign;
 pub(crate) use campaign::scenario_route;

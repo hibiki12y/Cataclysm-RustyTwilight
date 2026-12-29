@@ -1,9 +1,10 @@
 //! Runtime rules for Molotov cocktails, acid bombs, incendiary grenades and
 //! firecrackers. Kept behind `gates::COMBAT_INCENDIARIES`.
 
-use super::{ActiveExplosive, RangedReport};
+use super::{ActiveExplosive, BombSound, RangedReport};
 use crate::{
-    catalog::ThrownTool, world::gates, ExplosionStats, FieldKind, Point, World, MOVES_PER_TURN,
+    catalog::ThrownTool, world::gates, ExplosionStats, FieldKind, Point, UseRule, World,
+    MOVES_PER_TURN,
 };
 
 const SECOND: u64 = MOVES_PER_TURN as u64;
@@ -221,20 +222,31 @@ impl World<'_> {
         let _ = self.insert_items(canister, 1, position);
     }
 
+    /// Loudness of each second of a burning fuse. None is silent.
+    fn tick_volume(&self, bomb: &ActiveExplosive) -> Option<u8> {
+        let data = self.map.catalog();
+        let kind = data.item_kind(&bomb.item_id)?;
+        if let Some(tool) = data.thrown_tool(kind) {
+            return tool.hiss();
+        }
+        if !self.in_wave(gates::COMBAT_ARMED_BOMBS) {
+            return None;
+        }
+        self.uses_of(kind)?.values().find_map(|a| match &a.rule {
+            UseRule::Bomb(actor) => actor.volume,
+            _ => None,
+        })
+    }
+
     /// Whether a burning fuse should hiss at `now`.
     pub(super) fn hiss_due(&self, now: u64) -> bool {
         if !self.incendiaries_enabled() {
             return false;
         }
-        let data = self.map.catalog();
         self.active_explosives().iter().any(|bomb| {
             bomb.detonate_at > now
                 && (bomb.detonate_at - now) % SECOND == 0
-                && data
-                    .item_kind(&bomb.item_id)
-                    .and_then(|kind| data.thrown_tool(kind))
-                    .and_then(ThrownTool::hiss)
-                    .is_some()
+                && self.tick_volume(bomb).is_some()
         })
     }
 
@@ -243,21 +255,21 @@ impl World<'_> {
         if !self.incendiaries_enabled() {
             return;
         }
-        let data = self.map.catalog();
         let due: Vec<_> = self
             .active_explosives()
             .iter()
             .filter_map(|bomb| {
-                let volume = data
-                    .item_kind(&bomb.item_id)
-                    .and_then(|kind| data.thrown_tool(kind))
-                    .and_then(ThrownTool::hiss)?;
-                (bomb.detonate_at > now && (bomb.detonate_at - now) % SECOND == 0)
-                    .then_some((bomb.position, volume))
+                let volume = self.tick_volume(bomb)?;
+                let kind = self.map.catalog().item_kind(&bomb.item_id)?;
+                (bomb.detonate_at > now && (bomb.detonate_at - now) % SECOND == 0).then_some((
+                    bomb.position,
+                    volume,
+                    kind,
+                ))
             })
             .collect();
-        for (at, volume) in due {
-            self.noise(at, volume, now);
+        for (at, volume, kind) in due {
+            self.bomb_noise(at, volume, now, BombSound::Tick(kind));
         }
     }
 
@@ -267,15 +279,9 @@ impl World<'_> {
         if !self.incendiaries_enabled() {
             return limit;
         }
-        let data = self.map.catalog();
         let mut best = limit;
         for bomb in self.active_explosives() {
-            let has_hiss = data
-                .item_kind(&bomb.item_id)
-                .and_then(|kind| data.thrown_tool(kind))
-                .and_then(ThrownTool::hiss)
-                .is_some();
-            if !has_hiss || bomb.detonate_at <= now {
+            if bomb.detonate_at <= now || self.tick_volume(bomb).is_none() {
                 continue;
             }
             let diff = bomb.detonate_at - now;

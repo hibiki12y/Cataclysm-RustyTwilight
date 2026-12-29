@@ -10431,3 +10431,535 @@ sound	whump!	쿵!
 sound	whump.	쿵.
 sound	whunk!	터엉!
 sound	womp!	왕!
+construction	Add Mattress to Bed Frame	침대 틀에 매트리스 올리기
+construction	Advanced Object Deconstruction	고급 물품 해체하기
+construction	Armor Reinforced Window	보강된 창문 강화하기
+construction	Board Up Window	창문 덧대기
+construction	Board Up Wood Door	나무 문 덧대기
+construction	Build Adobe Floor	어도비 벽돌 바닥 건설
+construction	Build Arc Furnace	아크 용광로 제작
+construction	Build Armchair	안락 의자 제작
+construction	Build Bar Door	쇠창살 문 제작
+construction	Build Barbed Wire Fence	가시철조망 건설
+construction	Build Bathtub	욕조 제작
+construction	Build Beaded Curtain	구슬장식 커튼 달기
+construction	Build Bed Frame	침대 틀 제작
+construction	Build Bed from Scratch	잡동사니로 침대 제작
+construction	Build Beehive	벌집 제작
+construction	Build Bellows	풀무 건설
+construction	Build Bench	벤치 제작
+construction	Build Bookcase	책장 제작
+construction	Build Brick Wall	벽돌 벽 건설
+construction	Build Brick Wall from Adobe	어도비 벽돌 벽 건설
+construction	Build Bulletin Board	게시판 제작
+construction	Build Bunk Bed	2단 침대 제작
+construction	Build Butchering Rack	도축대 제작
+construction	Build Cardboard Fort	골판지 요새 건설
+construction	Build Chainlink Fence	철책 건설
+construction	Build Chainlink Gate	철책 문 건설
+construction	Build Chair	의자 제작
+construction	Build Charcoal Kiln	목탄 가마 제작
+construction	Build Charcoal Purifier	목탄 정수기 제작
+construction	Build Chickenwire Fence	육각 철조망 울타리 건설
+construction	Build Chickenwire Gate	육각 철조망 울타리 문 건설
+construction	Build Clay Kiln	점토 가마 제작
+construction	Build Coat Rack	코트 걸이 제작
+construction	Build Coffee Table	커피 탁자 제작
+construction	Build Coffin	관 제작
+construction	Build Concrete Column	콘크리트 기둥 건설
+construction	Build Concrete Floor	콘크리트 바닥 건설
+construction	Build Counter	카운터 건설
+construction	Build Counter Gate	카운터 문 건설
+construction	Build Crate	상자 제작
+construction	Build Cupboard	찬장 제작
+construction	Build Dark Plastered Wooden Wall	어두운 색 회칠한 나무 벽 건설
+construction	Build Decorative Tree	장식용 나무 건설
+construction	Build Deep River Dock	깊은 강 부두 건설
+construction	Build Desk	책상 제작
+construction	Build Diagonal Small Railroad Track	대각선 소형 철도 선로 건설
+construction	Build Door	문 건설
+construction	Build Door Curtain	문에 커튼 달기
+construction	Build Door Frame	문틀 제작
+construction	Build Dresser	옷장 제작
+construction	Build Dry Stone Wall	돌담 건설
+construction	Build Dumpster	쓰레기 컨테이너 제작
+construction	Build Earthbag Wall	흙 자루 벽 건설
+construction	Build Entertainment Center	오락기기 제작
+construction	Build Fence	울타리 건설
+construction	Build Fence Gate	울타리 문 건설
+construction	Build Fence Posts	울타리 기둥 건설
+construction	Build Fermenting Vat	발효통 제작
+construction	Build Fire Ring	모닥불 터 제작
+construction	Build Fortification	총안구 건축하기
+construction	Build High End of a Concrete Ramp	콘크리트 경사로 최고점 건설
+construction	Build High End of a Rammed Earth Ramp	굳힌 흙 경사로 최고점 건설
+construction	Build High End of a Wooden Ramp	나무 경사로 최고점 건설
+construction	Build Improvised Shelter	임시 은신처 건설
+construction	Build Jumper Cable Connector	점퍼 케이블 단자 제작
+construction	Build Junk Metal Barrier	쓰레기 금속 장벽 건설
+construction	Build Junk Metal Door	쓰레기 금속 문 건설
+construction	Build Junk Metal Floor	쓰레기 금속 바닥 건설
+construction	Build Junk Metal Roof Over Floor	쓰레기 금속 바닥 위 지붕 건설
+construction	Build Large Metal Support	대형 금속 지지대 제작
+construction	Build Leather Tarp Lean-To	가죽 방수포 피난처 제작
+construction	Build Locker	사물함 제작
+construction	Build Log Stool	통나무 의자 제작
+construction	Build Log Wall	통나무 벽 건설
+construction	Build Low End of a Concrete Ramp	콘크리트 경사로 최저점 건설
+construction	Build Low End of a Rammed Earth Ramp	굳힌 흙 경사로 최저점 건설
+construction	Build Low End of a Wooden Ramp	나무 경사로 최저점 건설
+construction	Build Mailbox	우편함 제작
+construction	Build Makeshift Bed	간이 침대 제작
+construction	Build Makeshift Door	임시 문 건설
+construction	Build Metal Bars	쇠창살 건설
+construction	Build Metal Charcoal Kiln	금속 목탄 가마 제작
+construction	Build Metal Door	금속 문 건설
+construction	Build Metal Grate Over a Window	창문에 금속 격자 달기
+construction	Build Metal Grate Over a Window Without Glass	유리 없는 창문에 금속 격자 달기
+construction	Build Metal Rack	철제 선반 제작
+construction	Build Metal Wall	금속 벽 건설
+construction	Build Mushroom Rack	버섯 선반 제작
+construction	Build Niter Bed	초석 재배지 건설
+construction	Build Ore Smelter	광석 제련로 건설
+construction	Build Palisade Gate	말뚝 울타리문 건설
+construction	Build Palisade Wall	말뚝 울타리벽 건설
+construction	Build Pile of Leaves	나뭇잎 더미 제작
+construction	Build Pillow Fort	베개 요새 제작
+construction	Build Pine Lean-To	소나무 은신처 제작
+construction	Build Planter	플랜터 제작
+construction	Build Plastered Wooden Wall	회칠한 나무 벽 건설
+construction	Build Plastic Window	플라스틱 창문 제작
+construction	Build Pontoon Bridge	부교 건설
+construction	Build Pony Wall	낮은 벽 건설
+construction	Build Privacy Fence	보안 울타리 건설
+construction	Build Privacy Fence Gate	보안 울타리 문 건설
+construction	Build Rain Collector	빗물 수집기 제작
+construction	Build Rammed Earth Wall	굳힌 흙 벽 건설
+construction	Build Reinforced Concrete Wall	철근 콘크리트 벽 건설
+construction	Build Reinforced Glass Window	보강유리 창문 제작
+construction	Build Reinforced Plastic Window	보강된 플라스틱 창문 제작
+construction	Build River Bridge	강 다리 건설
+construction	Build River Dock/Shallow Bridge	얉은 강 부두/다리 건설
+construction	Build Road Barricade	도로 바리케이드 제작
+construction	Build Rock Forge	석재 용광로 제작
+construction	Build Roof Over Adobe Floor	어도비 벽돌 바닥 위 지붕 건설
+construction	Build Roof Over Concrete Floor	콘크리트 바닥 위 지붕 건설
+construction	Build Roof Over Dirt Floor	흙 바닥 위 지붕 건설
+construction	Build Roof Over Primitive Floor	원시적 바닥 위 지붕 건설
+construction	Build Roof Over Reinforced Concrete Floor	강화된 콘크리트 바닥 위 지붕 건설
+construction	Build Roof Over Simple Metal Floor	단순한 금속 바닥
+construction	Build Roof Over Wooden Floor	나무 바닥 위 지붕 건설
+construction	Build Root Cellar	지하 저장실 건설
+construction	Build Rope & Pulley System	도르래 장치 제작
+construction	Build Rope Fence	줄 울타리 건설
+construction	Build Safe	금고 제작
+construction	Build Sandbag Wall	모래주머니 벽 건설
+construction	Build Screen Door	플라스틱 망 문 건설
+construction	Build Screen Mesh Wall	플라스틱 망 벽 건설
+construction	Build Shallow Temporary Bridge	얉은 강 임시 다리 건설
+construction	Build Shower Booth	샤워 부스 건설
+construction	Build Sign	표지판 제작
+construction	Build Simple Concrete Wall	간이 콘크리트 벽 건설
+construction	Build Simple Wooden Barricade	간이 나무 바리케이드 제작
+construction	Build Sink	싱크대 건설
+construction	Build Sky Light	채광창 제작
+construction	Build Sky Light Frame	채광창 프레임 제작
+construction	Build Small Metal Support	소형 금속 지지대 제작
+construction	Build Smoking Rack	훈제 선반 제작
+construction	Build Sofa	소파 제작
+construction	Build Split Rail Fence	가로 장 울타리 건설
+construction	Build Split Rail Fence Gate	가로 장 울타리 문 건설
+construction	Build Standing Tank	물탱크 제작
+construction	Build Stone Fireplace	석재 난로 제작
+construction	Build Stone Wall	돌벽 건설
+construction	Build Stool	간이 의자 제작
+construction	Build Straight Small Railroad Track	직선 소형 철도 선로 건설
+construction	Build Straw Bed	짚 침대 제작
+construction	Build Table	탁자 제작
+construction	Build Tarp Lean-To	방수포 은신처 제작
+construction	Build Thatched Roof Over Dirt Floor	흙 바닥 위 초가 지붕 건설
+construction	Build Translocator Gate	전송 관문 제작
+construction	Build Utility Shelf	다용도 선반 제작
+construction	Build Wardrobe	옷장 제작
+construction	Build Warehouse Shelf	창고 선반 제작
+construction	Build Water Well	우물 건설
+construction	Build Wattle-and-Daub Wall	초벽 건설
+construction	Build Window	창문 제작
+construction	Build Window from Tempered Glass	강화유리 창문 제작
+construction	Build Windowed Door	창문 달린 문 건설
+construction	Build Wire Fence	철조망 건설
+construction	Build Wood Stove	장작 난로 제작
+construction	Build Wood Wall	나무 벽 건설
+construction	Build Wooden Chest	나무 상자 제작
+construction	Build Wooden Flagpole	나무 깃대 제작
+construction	Build Wooden Floor	나무 바닥 건설
+construction	Build Wooden Keg	나무통 제작
+construction	Build Wooden Rack	나무 선반 제작
+construction	Build Wooden Railing	나무 난간 제작
+construction	Build Wooden Staircase	나무 계단 제작
+construction	Build Workbench	작업대 제작
+construction	Build a drop hammer	단조용 드롭 해머 제작
+construction	Build a radio tower	방송탑 건설
+construction	Build a radio tower console	방송탑 제어기 제작
+construction	Build canvas door	캔버스 문 건설
+construction	Build canvas flooring	캔버스 바닥 건설
+construction	Build canvas wall	캔버스 벽 건설
+construction	Build floodlight	투광 조명등 제작
+construction	Build floor lamp	실내용 전등 제작
+construction	Build mechanical winch	기계식 윈치 건설
+construction	Build metal garage gate	강철 차고 문 건설
+construction	Build steel target	강철 표적 제작
+construction	Carpet Floor Green	녹색 카펫 깔기
+construction	Carpet Floor Purple	자주색 카펫 깔기
+construction	Carpet Floor Red	빨간색 카펫 깔기
+construction	Carpet Floor Yellow	노란색 카펫 깔기
+construction	Carve Fortification	총안구 조각하기
+construction	Chop Tree Trunk Into Planks	나무 줄기를 널빤지로 다듬기
+construction	Clean Broken Window	깨진 창문 치우기
+construction	Clog Mi-Go gas emitter	미고 가스 방출기 폐쇄
+construction	Construct Crude Bridge	간이 다리 건설
+construction	Cover Manhole	맨홀 뚜껑 덮기
+construction	Cut Grass	풀 베기
+construction	Deconstruct Furniture	가구 분해하기
+construction	Deconstruct Simple Furniture	간단한 가구 분해하기
+construction	Dig Downstair	아래층으로 가는 구멍 파기
+construction	Dig Grave and Bury Sealed Coffin	무덤을 파고 봉한 관을 넣기
+construction	Dig High End of a Ramp	경사로 최고점 건설
+construction	Dig Low End of a Ramp	경사로 최저점 건설
+construction	Dig Up Blackberry Bush	블랙베리 덤불 파내기
+construction	Dig Up Blueberry Bush	블루베리 덤불 파내기
+construction	Dig Up Grape Bush	포도 덤불 파내기
+construction	Dig Up Harvested Blackberry Bush	수확한 블랙베리 덤불 파내기
+construction	Dig Up Harvested Blueberry Bush	수확한 블루베리 덤불 파내기
+construction	Dig Up Harvested Grape Bush	수확한 포도 덤불 파내기
+construction	Dig Up Harvested Huckleberry Bush	수확한 허클베리 덤불 파내기
+construction	Dig Up Harvested Peanut Bush	수확한 땅콩 덤불 파내기
+construction	Dig Up Harvested Raspberry Bush	수확한 산딸기 덤불 파내기
+construction	Dig Up Harvested Strawberry Bush	수확한 딸기 덤불 파내기
+construction	Dig Up Huckleberry Bush	허클베리 덤불 파내기
+construction	Dig Up Peanut Bush	땅콩 덤불 파내기
+construction	Dig Up Raspberry Bush	산딸기 덤불 파내기
+construction	Dig Up Strawberry Bush	딸기 덤불 파내기
+construction	Dig a Deep Pit	깊은 구덩이 파기
+construction	Dig a Shallow Pit	얕은 구덩이 파기
+construction	Extrude Resin Door	수지 문 압출성형
+construction	Extrude Resin Floor (no roof)	수지 바닥 압출성형 (지붕 없음)
+construction	Extrude Resin Floor and Roof	수지 바닥 및 지붕 압출성형
+construction	Extrude Resin Lattice	수지 격자 압출성형
+construction	Extrude Resin Wall	수지 벽 압출성형
+construction	Fill Bathtub with Money	욕조를 돈으로 채우기
+construction	Fill Pit With Dirt	구덩이를 흙으로 채우기
+construction	Fill Pit With Salt Water	구덩이를 소금물로 채우기
+construction	Fill Pit With Water	구덩이를 물로 채우기
+construction	Fill Salt Water With Dirt	소금물을 흙으로 채우기
+construction	Fill Shallow Grave	얕은 무덤 채우기
+construction	Fill Shallow Water With Dirt	얕은 물을 흙으로 채우기
+construction	Gather Clay From Dirt	흙에서 점토 긁어모으기
+construction	Glass Pit	구덩이에 유리 채우기
+construction	Hang Hanging Meathook	고기 갈고리 매달기
+construction	Hoist American Flag	성조기 게양
+construction	Hoist Aromantic Pride Flag	에이로맨틱 자긍심 깃발 게양
+construction	Hoist Asexual Pride Flag	에이섹슈얼 자긍심 깃발 게양
+construction	Hoist Autism Pride Flag	자폐 자긍심 깃발 게양
+construction	Hoist Bisexual Pride Flag	바이섹슈얼 자긍심 깃발 게양
+construction	Hoist Gay Pride Flag	게이 자긍심 깃발 게양
+construction	Hoist Genderfluid Pride Flag	젠더플루이드 자긍심 깃발 게양
+construction	Hoist Intersex Pride Flag	인터섹스 자긍심 깃발 게양
+construction	Hoist Jolly Roger	해적 깃발 게양
+construction	Hoist LGBTQ+ Pride Flag	LGBTQ+ 자긍심 깃발 게양
+construction	Hoist Lesbian Pride Flag	레즈비언 자긍심 깃발 게양
+construction	Hoist Non-binary Pride Flag	논바이너리 자긍심 깃발 게양
+construction	Hoist Pansexual Pride Flag	판섹슈얼 자긍심 깃발 게양
+construction	Hoist Trans Pride Flag	트랜스젠더 자긍심 깃발 게양
+construction	Install Autodoc	오토닥 설치
+construction	Install Autodoc couch	오토닥 소파 설치
+construction	Install Bars Onto Window	창문에 창살 달기
+construction	Install Car Battery	차량용 배터리 설치
+construction	Install Foldable Solar Panel	접이식 태양 전지판 설치
+construction	Install Grid Reloading Press	탄약 제조기 콘센트 연결
+construction	Install Hydraulic Press	유압 프레스 설치
+construction	Install Industrial Freezer	산업용 냉동고 설치
+construction	Install Large Storage Battery	대형 축전지 설치
+construction	Install Large Water Wheel	대형 수력발전기 설치
+construction	Install Large Wind Turbine	대형 풍력발전용 터빈 설치
+construction	Install Medium Storage Battery	중형 축전지 설치
+construction	Install Metal Compactor	금속 압축기 설치
+construction	Install Motorbike Battery	오토바이 배터리 설치
+construction	Install Small Motorbike Battery	소형 오토바이 배터리 설치
+construction	Install Small Storage Battery	소형 축전지 설치
+construction	Install Solar Panel	태양광 발전기 설치
+construction	Install Upgraded Solar Panel	개량형 태양광 발전기 설치
+construction	Install Very Large Storage Battery	초대형 축전지 설치
+construction	Install Water Purifier	정수기 설치
+construction	Install Water Wheel	수력발전기 설치
+construction	Install Wind Turbine	풍력발전용 터빈 설치
+construction	Install a ceiling lamp	천장 전등 설치
+construction	Install a light switch	전등 스위치 설치
+construction	Make Gravel Floor	자갈 바닥 제작
+construction	Make Trash Island	쓰레기 섬 제작
+construction	Make Woodchip Floor	나뭇조각 바닥 제작
+construction	Make crafting spot	제작 장소 꾸리기
+construction	Makeshift Wall	임시 벽
+construction	Mark firewood source	땔감 타일 지정하기
+construction	Mark practice target	연습용 목표 지정
+construction	Mine Downstair	아래로 가는 계단 제작
+construction	Mine Upstair	위로 가는 계단 제작
+construction	Paint Grass White	풀을 흰색으로 채색
+construction	Paint Pavement Yellow	도로 노란색으로 칠하기
+construction	Paint Wall Blue	벽에 파란색 페인트 바르기
+construction	Paint Wall Green	벽에 녹색 페인트 바르기
+construction	Paint Wall Purple	벽에 자주색 페인트 바르기
+construction	Paint Wall Red	벽에 빨간색 페인트 바르기
+construction	Paint Wall White	벽에 흰색 페인트 바르기
+construction	Paint Wall Yellow	벽에 노란색 페인트 바르기
+construction	Place Advanced 3D Printer	첨단 3D 프린터 설치
+construction	Place Advanced Butchering Station	첨단 도축기 설치
+construction	Place Arcade Machine	아케이드 게임기 설치
+construction	Place Autoclave	오토클레이브 설치
+construction	Place Ball Machine	피칭 머신 설치
+construction	Place Chemistry Lab	화학실험장비 설치
+construction	Place Clay Pots	물통 놓기
+construction	Place Concrete Mixer	콘크리트 믹서 설치
+construction	Place Dancing Pole	댄스용 기둥 설치
+construction	Place Electric Forge	전기 용광로 설치
+construction	Place Electric Kiln	전기 가마 설치
+construction	Place Ergometer	에르고미터 설치
+construction	Place Exercise Bench	운동용 벤치 설치
+construction	Place FOODCO Kitchen Buddy	FOODCO 주방 친구 설치
+construction	Place Forge	목탄 용광로 설치
+construction	Place Forge Rig	차량용 용광로 설치
+construction	Place Hay Bale	건초 더미 설치
+construction	Place KitchenMaster Cooking Buddy	키친마스터 요리 친구 설치
+construction	Place MetalMaster forge buddy	메탈마스터 단조 친구 설치
+construction	Place Pinball Machine	핀볼 머신 설치
+construction	Place Pool Table	당구대 설치
+construction	Place Portable Nanofab	휴대용 나노제작기 설치
+construction	Place Punching Bag	샌드백 설치
+construction	Place RV-kitchen Unit	RV-주방장비 설치
+construction	Place Recharging Station	배터리 충전소 설치
+construction	Place Roulette Table	룰렛 테이블 설치
+construction	Place Still	증류기 설치
+construction	Place Table	테이블 설치
+construction	Place Treadmill	트레드밀 설치
+construction	Place Water Mill	물레방아 설치
+construction	Place Welding Rig	차량용 용접장비 설치
+construction	Place Wind Mill	풍차 설치
+construction	Place Window-Mounted AC Unit	창문형 에어컨 설치
+construction	Place Workbench	작업대 설치
+construction	Place cooking rig	조리장비 설치
+construction	Plant Grass	잔디 심기
+construction	Plow A Paddy Field	논 건설
+construction	Plug In 3D Printer	3D 프린터 콘센트 연결
+construction	Plug In Arc Welder	아크 용접기 콘센트 연결
+construction	Plug In Basic Analysis Kit	기초 실험실 분석 키트 콘센트 연결
+construction	Plug In Charger	충전기 콘센트 연결
+construction	Plug In Chemistry Set	화학 용품 콘센트 연결
+construction	Plug In Cloning Vat	복제 장치 설치
+construction	Plug In Coffeemaker	커피메이커 콘센트 연결
+construction	Plug In Electrolysis Kit	전기분해 키트 콘센트 연결
+construction	Plug In Firearm Repair Kit	총기 수리 키트 콘센트 연결
+construction	Plug In Food Dehydrator	음식 건조기 콘센트 연결
+construction	Plug In Food Processor	음식 손질기 콘센트 연결
+construction	Plug In Freezer	냉동고 콘센트 연결
+construction	Plug In Genome Workstation	게놈 워크스테이션 콘센트 연결
+construction	Plug In Glass Freezer	유리문 냉동고 콘센트 연결
+construction	Plug In Glass Refrigerator	유리문 냉장고 콘센트 연결
+construction	Plug In Gunsmith Kit	총기장인 수리 키트 콘센트 연결
+construction	Plug In Hotplate	핫플레이트 콘센트 연결
+construction	Plug In Improved Multi Cooker	첨단 멀티쿠커 콘센트 연결
+construction	Plug In Large Space Heater	대형 난방기 콘센트 연결
+construction	Plug In Makeshift Vacuum Sealer	간이 진공 포장기 콘센트 연결
+construction	Plug In Microcentrifuge	원심분리기 콘센트 연결
+construction	Plug In Microwave	전자레인지 콘센트 연결
+construction	Plug In Minifreezer	소형 냉동고 콘센트 연결
+construction	Plug In Minifridge	소형 냉장고 콘센트 연결
+construction	Plug In Multi Cooker	멀티쿠커 콘센트 연결
+construction	Plug In Oven	오븐 콘센트 연결
+construction	Plug In Plutonium Generator	플루토늄 발전기 연결
+construction	Plug In Refrigerator	냉장고 콘센트 연결
+construction	Plug In Small Space Heater	소형 난방기 콘센트 연결
+construction	Plug In Soda Machine	소다 머신 콘센트 연결
+construction	Plug In Soldering Iron	납땜기 콘센트 연결
+construction	Plug In Vacuum Sealer	진공 포장기 콘센트 연결
+construction	Put Up Big Mouth Billy Bass	큰 입 빌리 베이스 놓기
+construction	Quarry Ground Away	지면 채굴하기
+construction	Reinforce Boarded Window	덧댄 창문 보강하기
+construction	Reinforce Junk Metal Wall using bolts	볼트로 쓰레기 금속 장벽 보강하기
+construction	Reinforce Junk Metal Wall using spot-welds	용접으로 쓰레기 금속 장벽 보강하기
+construction	Reinforce Wood Door	나무 문 보강하기
+construction	Remove A Paddy Field	논 제거
+construction	Remove Flat Roof	평평한 지붕 제거
+construction	Remove Grass	풀 제거
+construction	Remove Mi-Go gas emitter	미고 가스 방출기 제거
+construction	Remove Money from Bathtub	욕조에서 돈 꺼내기
+construction	Remove Tape from Window	창문에 붙어있는 테이프 떼어내기
+construction	Remove Wax From Floor	바닥에서 왁스 긁어내기
+construction	Remove a brick wall	벽돌 벽 제거하기
+construction	Remove a concrete floor	콘크리트 바닥 제거하기
+construction	Remove a concrete wall	콘크리트 벽 제거하기
+construction	Remove a plastered wooden wall	회칠한 나무 벽 제거하기
+construction	Remove a reinforced concrete floor	철근 콘크리트 바닥 제거하기
+construction	Remove a rock wall	바위 벽 제거하기
+construction	Remove a segment of the road/sidewalk	도로 또는 보도 일부 제거하기
+construction	Remove a wooden floor	나무 바닥 제거하기
+construction	Remove a wooden wall	나무 벽 제거하기
+construction	Remove an empty window frame	빈 창문틀 제거하기
+construction	Remove concrete column	콘크리트 기둥 제거하기
+construction	Remove glass door	유리 문 제거하기
+construction	Remove glass wall	유리벽 제거하기
+construction	Remove gravel and replace with dirt	자갈을 치우고 흙으로 교체하기
+construction	Remove linoleum tiles	리놀륨 타일 제거하기
+construction	Remove metal door	금속 문 제거하기
+construction	Remove rebar cage	철근 골조 제거하기
+construction	Remove reinforced concrete wall	철근 콘크리트 벽 제거하기
+construction	Repair Log Wall	통나무 벽 수리하기
+construction	Repair Wattle-and-Daub Wall	초벽 수리하기
+construction	Repair Wood Door	나무 문 수리하기
+construction	Repair Wood Wall	나무 벽 수리하기
+construction	Repair Wooden Staircase	나무 계단 수리하기
+construction	Replant Blackberry Bush	블랙베리 덤불 심기
+construction	Replant Blueberry Bush	블루베리 덤불 심기
+construction	Replant Grape Bush	포도 덤불 심기
+construction	Replant Harvested Blackberry Bush	수확한 블랙베리 덤불 심기
+construction	Replant Harvested Blueberry Bush	수확한 블루베리 덤불 심기
+construction	Replant Harvested Grape Bush	수확한 포도 덤불 심기
+construction	Replant Harvested Huckleberry Bush	수확한 허클베리 덤불 심기
+construction	Replant Harvested Peanut Bush	수확한 땅콩 덤불 심기
+construction	Replant Harvested Raspberry Bush	수확한 산딸기 덤불 심기
+construction	Replant Harvested Strawberry Bush	수확한 딸기 덤불 심기
+construction	Replant Huckleberry Bush	허클베리 덤불 심기
+construction	Replant Peanut Bush	땅콩 덤불 심기
+construction	Replant Raspberry Bush	산딸기 덤불 심기
+construction	Replant Strawberry Bush	딸기 덤불 심기
+construction	Rewire Street Light	가로등 개조
+construction	Seal Coffin	관 봉인하기
+construction	Seal Crate	상자 봉인하기
+construction	Spike Pit	구덩이에 말뚝 박기
+construction	Start Vehicle Construction	자동차 제작 시작
+construction	Take Paint Off Pavement	도로 색칠 벗겨내기
+construction	Take Paint Off Wall	벽에서 페인트 벗겨내기
+construction	Tape Up Window	창문에 테이프 붙이기
+construction	Wax Floor	바닥 왁스칠하기
+construction	Weld Shut Metal Door	금속 문 용접
+construction_note	Build a concrete ramp leading to the next z-level above, and the corresponding ramp down leading from the z-level above to this level.  It must be built next to a low end of a ramp to allow moving between z-levels in both directions.	다음 z축 높이로 향하는 콘크리트 경사로와 해당 높이에서 이곳으로 내려오는 경사로를 만듭니다. 경사로 최저점이 반드시 인접해있어야 양쪽 방향에서 z축 높이를 오갈 수 있습니다.
+construction_note	Build a concrete ramp leading to the next z-level above, and the corresponding ramp down leading from the z-level above to this level.  The high end of a ramp must be built adjacent to allow moving between z-levels in both directions.	다음 z축 높이로 향하는 콘크리트 경사로와 해당 높이에서 이곳으로 내려오는 경사로를 만듭니다. 경사로 최고점이 반드시 인접해있어야 양쪽 방향에서 z축 높이를 오갈 수 있습니다.
+construction_note	Build a rammed earth ramp leading to the next z-level above, and the corresponding ramp down leading from the z-level above to this level.  It must be built next to a low end of a ramp to allow moving between z-levels in both directions.	다음 z축 높이로 향하는 콘크리트 경사로와 해당 높이에서 이곳으로 내려오는 경사로를 만듭니다. 경사로 최저점이 반드시 인접해있어야 양쪽 방향에서 z축 높이를 오갈 수 있습니다.
+construction_note	Build a rammed earth ramp leading to the next z-level above, and the corresponding ramp down leading from the z-level above to this level.  The high end of a ramp must be built adjacent to allow moving between z-levels in both directions.	다음 z축 높이로 향하는 굳힌 흙 경사로와 해당 높이에서 이곳으로 내려오는 경사로를 만듭니다. 경사로 최고점이 반드시 인접해있어야 양쪽 방향에서 z축 높이를 오갈 수 있습니다.
+construction_note	Build a wooden ramp leading to the next z-level above, and the corresponding ramp down leading from the z-level above to this level.  It must be built next to a low end of a ramp to allow moving between z-levels in both directions.	다음 z축 높이로 향하는 나무 경사로와 해당 높이에서 이곳으로 내려오는 경사로를 만듭니다. 경사로 최저점이 반드시 인접해있어야 양쪽 방향에서 z축 높이를 오갈 수 있습니다.
+construction_note	Build a wooden ramp leading to the next z-level above, and the corresponding ramp down leading from the z-level above to this level.  The high end of a ramp must be built adjacent to allow moving between z-levels in both directions.	다음 z축 높이로 향하는 나무 경사로와 해당 높이에서 이곳으로 내려오는 경사로를 만듭니다. 경사로 최고점이 반드시 인접해있어야 양쪽 방향에서 z축 높이를 오갈 수 있습니다.
+construction_note	Can be deconstructed without tools.	도구 없이도 분해할 수 있습니다.
+construction_note	Can be deconstructed without tools.  Must be adjacent to a palisade wall that is itself adjacent to a palisade gate in order to open said gate.	도구 없이도 분해할 수 있습니다. 말뚝 울타리문과 인접한 말뚝 울타리벽에 붙어있어야 문을 여닫을 수 있습니다.
+construction_note	Certain terrain and furniture can be deconstructed without any tools.	일부 지형과 가구는 도구 없이도 분해할 수 있습니다.
+construction_note	Covers any reinforced holes with some 2x4 to make a crude bridge.	보강된 구덩이 위로 널빤지를 덮어 간이 다리를 만듭니다.
+construction_note	Digs a simple stone ramp leading to the next z-level above, and the corresponding ramp down leading from the z-level above to this level.  It must be built next to a low end of a ramp to allow moving between z-levels in both directions.	다음 z축 높이로 향하는 단순한 석재 경사로와 해당 높이에서 이곳으로 내려오는 경사로를 만듭니다. 경사로 최저점이 반드시 인접해있어야 양쪽 방향에서 z축 높이를 오갈 수 있습니다.
+construction_note	Digs a simple stone ramp leading to the next z-level above, and the corresponding ramp down leading from the z-level above to this level.  The high end of a ramp must be built adjacent to allow moving between z-levels in both directions.	다음 z축 높이로 향하는 단순한 석재 경사로와 해당 높이에서 이곳으로 내려오는 경사로를 만듭니다. 경사로 최고점이 반드시 인접해있어야 양쪽 방향에서 z축 높이를 오갈 수 있습니다.
+construction_note	Firewood or other flammable materials on a nearby tile marked in this way may be used to automatically refuel fires.  This will be done to maintain light during long-running tasks that require it such as crafting or reading, but not (for example) if you are simply waiting nearby.	표시된 타일 근처에 있는 장작 또는 가연성 물질을 소모하여 자동으로 땔감을 집어넣을 수 있습니다. 제작이나 책 읽기와 같이 오랫동안 빛을 필요로 하는 작업 동안 빛을 유지하기 위하여 작동되지만, 단순히 근처에서 기다리는 경우에는 그렇지 않습니다.
+construction_note	Firing will automatically target the first practice target found in gun range, if no enemies are around.	사정거리 내에 연습용 표적이 있고 다른 적이 없다면 그 주변에서의 사격은 연습용 표적을 우선적으로 사격합니다.
+construction_note	Install Bars Onto Empty Window Frame	빈 창문틀에 창살 달기
+construction_note	Install Bars Onto Store Showcase Window	가게 진열대 창문에 창살 달기
+construction_note	Install Bars Onto Store Showcase Window With Alarm	경보기 달린 가게 진열대에 창살 달기
+construction_note	Install Bars Onto Window With No Curtains	커튼이 안 달린 창문에 창살 달기
+construction_note	Install Curtains Onto Window With Bars	창살 달린 창문에 커튼 달기
+construction_note	Mark a spot for crafting.  Crafting tasks next to this tile will automatically use this location instead of attempting to craft in your hands, with the usual crafting speed penalty for working on the ground.  Does not prevent using a proper workbench, if available.  Deconstruct or smash to remove.	한 장소를 제작소로 지정합니다. 해당 타일 주변에서 제작을 시도하면 손에 들고 제작하는 대신 해당 타일에 놓고 제작합니다. 제작 속도 페널티는 손에 들고 제작하는 것과 같습니다. 다른 작업대를 사용할 수 있다면, 그 작업대를 사용하는 것을 막지 않습니다. 때려부수거나 건축 메뉴에서 제거할 수 있습니다.
+construction_note	Mark a spot for target practice.  Firing will automatically target the first practice target location found in gun range, if no enemies are around.	표적 사격을 위한 목표를 지정합니다. 사정거리 내에 연습용 표적이 있고 다른 적이 없다면 그 주변에서의 사격은 연습용 표적을 우선적으로 사격합니다.
+construction_note	Mines a hole straight through a rock floor; adding wood to not allow nearby rocks to fill the hole. You see no possible way this could go wrong.	돌 바닥에 구멍을 파고, 돌이 무너져 구멍에 차지 않도록 나무를 덧댑니다. 이게 잘못될 일은 없어보입니다.
+construction_note	Must be adjacent to a brick, concrete, stone or plastered wooden wall that is itself adjacent to a garage gate in order to open said gate.	벽돌, 콘크리트, 돌 내지는 회칠한 나무 벽 사이에서 서로 인접하고 있어야만 문을 여닫을 수 있습니다.
+construction_note	Must be between brick or (reinforced)concrete walls to function, and at least one wall must have an adjacent mechanical winch.	벽돌 혹은 (철근)콘크리트 벽 사이에서만 기능하며, 최소한 한 개의 벽은 기계 윈치와 인접해야 합니다.
+construction_note	Must be between palisade walls to function, and at least one wall must have an adjacent rope & pulley system.	말뚝 울타리벽 사이에서만 기능하며, 적어도 벽 하나는 도르래 장치와 인접해야 합니다.
+construction_note	Must be constructed on an opened window, empty window frame, or similar opening.  Will only work if constructed in/on a building that has an electric grid with a mounted battery.	전력망이 연결되어 있고 배터리가 설치되어 있는 건물에 설치되었을 때에만 작동합니다. 열린 창문, 빈 창문틀 등의 공간에 설치되어야 합니다.
+construction_note	Must be supported on at least two sides.	적어도 두 방향에서 지지해줘야 합니다.
+construction_note	Needs to be supported on both sides by fencing, walls, etc.	울타리나 벽 따위로 양쪽에서 지지해주어야 합니다.
+construction_note	Reinforces a 2x4 plank bridge into a much more sturdy metal version.	널빤지 다리를 더 튼튼한 금속 버전으로 보강합니다.
+construction_note	Remove a section of roof while carefully reinforcing the area to not collapse.	주변이 무너지지 않도록 보강하면서 지붕 구획을 제거합니다.
+construction_note	Removes any remaining material left in the pit, and smooths and reinforces the surrounding ground to not fall in.	구덩이 안의 내용물을 제거하고, 인근 지형을 매끄럽게 보강해 발이 걸리지 않게 만듭니다.
+construction_note	Requires a flat, stable area.	평평하고 안정적인 지역이 필요합니다.
+construction_note	Requires being built with a roof overhead.  Will only work if constructed in/on a building that has an electric grid with a mounted battery.	머리 위에 지붕이 있는 환경에 설치되어야 합니다. 전력망이 연결되어 있고 배터리가 설치되어 있는 건물 안 혹은 위에 설치되었을 때에만 작동합니다.
+construction_note	Will be harvestable after one season.	한 계절 뒤에 수확할 수 있습니다.
+construction_note	Will only work if constructed in a building with an electric grid.	전력망이 연결되어 있는 건물 안에 설치되었을 때에만 작동합니다.
+construction_note	Will only work if constructed in/on a building that has an electric grid with a mounted battery.	전력망이 연결되어 있고 배터리가 설치되어 있는 건물 안 혹은 위에 설치되었을 때에만 작동합니다.
+construction_note	Will only work if constructed in/on a building that has an electric grid with a mounted battery.  Connect it to a fluid grid to purify water.	전력망이 연결되어 있고 배터리가 설치되어 있는 건물 안 혹은 위에 설치되었을 때에만 작동합니다. 수도망에 연결하여 물을 정화할 수 있습니다.
+construction_note	Will only work if constructed in/on a building that has an electric grid.	전력망이 연결되어 있는 건물 안 혹은 위에 설치되었을 때에만 작동합니다.
+construction_note	Will only work if constructed near a building that has an electric grid with a mounted battery.	전력망이 연결되어 있고 배터리가 설치되어 있는 건물 근처에 설치되었을 때에만 작동합니다.
+construction_note	Will only work if constructed on a roof.  Also needs a building that has an electric grid with a mounted battery.	전력망이 연결되어 있고 배터리가 설치되어 있는 건물 지붕에 설치되었을 때에만 작동합니다.
+construction_note	Will only work if constructed on flowing water.  Also needs a building that has an electric grid with a mounted battery.	흐르는 물 위에 설치되었을 때에만 작동합니다. 전력망이 연결되어 있고 배터리가 설치되어 있는 건물이 필요합니다.
+construction_note	You need a deep pit to construct a root cellar.	지하 저장실을 건설하려면 깊은 구덩이가 필요합니다.
+quality	anvil	모루
+quality	bionic assembly	바이오닉 조립
+quality	butchering	도축
+quality	churn	휘젓기
+quality	curved needle	굽은 바늘
+quality	digging	땅파기
+quality	drilling	구멍 뚫기
+quality	fishing	낚시
+quality	magic mutagen mixer	마법 뮤타젠 혼합기
+quality	mana focusing	마력 집중
+quality	mana infusing	마력 주입
+quality	mana weaving	마력 엮기
+quality	metal sawing	금속절삭
+quality	screw driving	나사 돌리기
+quality	sewing	재봉
+quality	welding	용접
+quality:tool	ammunition reloading	탄약 제조
+quality:tool	analysis	분해
+quality:tool	anesthesia	마취
+quality:tool	anvil	모루
+quality:tool	awl	송곳
+quality:tool	boiling	끓이기
+quality:tool	bolt turning	볼트 돌리기
+quality:tool	bullet pulling	탄약 분해
+quality:tool	butchering	도축
+quality:tool	casing forming	탄피 제조
+quality:tool	chemical making	화학 제조
+quality:tool	chiseling	조각
+quality:tool	chromatography	크로마토그래피
+quality:tool	churn	휘젓기
+quality:tool	clamping	고정
+quality:tool	concentration	농축
+quality:tool	containing	담기
+quality:tool	curved needle	굽은 바늘
+quality:tool	cutting	절단
+quality:tool	digging	땅파기
+quality:tool	distilling	증류
+quality:tool	drilling	구멍 뚫기
+quality:tool	extraction	추출
+quality:tool	filing	줄질
+quality:tool	filtration	여과
+quality:tool	fine bolt turning	정밀 볼트 돌리기
+quality:tool	fine cutting	정밀 절단
+quality:tool	fine distillation	정밀 증류
+quality:tool	fine hammering	정밀 망치
+quality:tool	fine metal sawing	정밀 금속절삭
+quality:tool	fine pulling	정밀 조작
+quality:tool	fine screw driving	정밀 나사 돌리기
+quality:tool	fishing	낚시
+quality:tool	food cooking	요리
+quality:tool	glare protection	눈부심 방지
+quality:tool	glassblowing	유리불기
+quality:tool	grinding	연마
+quality:tool	hammering	망치
+quality:tool	high voltage insulation	고전압 절연
+quality:tool	hot containing	열기 담기
+quality:tool	hot gripping	열기 움켜쥐기
+quality:tool	jacking	잭 사용
+quality:tool	knitting	뜨개질
+quality:tool	lifting	들어올리기
+quality:tool	lockpicking	잠금 해제
+quality:tool	metal cutting	금속 절단
+quality:tool	metal sawing	금속절삭
+quality:tool	pressurizing	가압
+quality:tool	prying	지레
+quality:tool	reaming	리밍
+quality:tool	sanding	사포질
+quality:tool	self jacking	자력 잭 사용
+quality:tool	separation	분리
+quality:tool	sewing	재봉
+quality:tool	shearing	털깎기
+quality:tool	siphoning	액체 흡입
+quality:tool	sleep aid	수면 도움
+quality:tool	smoking	흡연
+quality:tool	smoothing	미장
+quality:tool	swaging	구부리기
+quality:tool	tree cutting	벌목
+quality:tool	voltage measurement	전압 측정
+quality:tool	welding	용접
+quality:tool	wood sawing	목재 절삭

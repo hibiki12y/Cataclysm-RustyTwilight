@@ -278,3 +278,47 @@ fn scenario_crafting_web_picks_select_but_never_start_work() {
     assert!(game.commands().is_empty());
     assert_eq!(game.mission.world.elapsed_moves(), 0);
 }
+
+/// What: the marks and counts that BN adds to the recipe list. Why: new
+/// recipes, hidden ones and things already made are otherwise not told apart.
+/// How: pass over a recipe, hide one, hold two of the product and reload.
+#[test]
+fn scenario_crafting_marks_new_recipes_and_counts_hidden_and_nearby_ones() {
+    let mut game = shelter();
+    let mut desk = Table::new(&game);
+    open(&mut desk, &mut game);
+    desk.type_keys("]", &mut game);
+    let view = crate::view::View {
+        language: crate::view::Language::En,
+        color: false,
+    };
+    let sheet = |game: &Session| serde_json::to_value(view.recipe_sheet(game)).unwrap();
+    let before = sheet(&game);
+    assert_eq!(before["hidden"], 0);
+    assert_eq!(before["tabs"][1]["unread"], true);
+    // The first entry of a tab was not chosen, so it stays new.
+    assert_eq!(before["rows"][0]["unread"], true);
+    desk.type_keys("j", &mut game);
+    assert_eq!(sheet(&game)["rows"][0]["unread"], true);
+    assert_eq!(sheet(&game)["rows"][1]["unread"], false);
+    desk.type_keys("v", &mut game);
+    assert_eq!(sheet(&game)["rows"][1]["unread"], true);
+    desk.type_keys("v!", &mut game);
+    let after = sheet(&game);
+    assert_eq!(after["hidden"], 1);
+    let total = before["total"].as_u64().unwrap();
+    assert_eq!(after["total"], total - 1);
+    assert_same(&game, &reload(&game), "new and hidden recipes");
+
+    search(&mut desk, &mut game, "pointy_stick");
+    let nearby = |game: &Session| {
+        let sheet = sheet(game);
+        let lines = sheet["details"]["requirements"].as_array().unwrap().clone();
+        let line = lines.into_iter().find(|line| line[0][0] == "Nearby: ");
+        line.unwrap()[1].clone()
+    };
+    assert_eq!(nearby(&game), serde_json::json!(["0", 7]));
+    give(&mut game, "pointy_stick");
+    give(&mut game, "pointy_stick");
+    assert_eq!(nearby(&game), serde_json::json!(["2", 11]));
+}

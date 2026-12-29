@@ -99,7 +99,8 @@ const book = {
   weight_mg: 1250000, volume_ml: 500, letter: 'A', favorite: true,
   pick: { cmd: 'action', id: 'inventory/inventory/' + id },
 };
-const details = { cursor: null, count: null, description: 'A manual.', lines: ['Material  Paper'] };
+const details = { cursor: null, count: null, description: 'A manual.', notes: ['Not equipped'],
+  sections: [['Material: <color_light_blue>Paper</color>', 'Volume: <color_yellow>0.250</color> L'], ['A manual.']] };
 const inventory = {
   title: 'Inventory', order: 'id', filter: '', selected: 4, offset: 4, total: 5,
   by_category: true, rows: [book], details,
@@ -117,7 +118,8 @@ test('inventory shows a bounded page and sends the physical pick before any acti
   assert.equal(row.attributes['aria-current'], 'true');
   assert(row.textContent.includes('#' + id));
   assert.match(row.textContent, /★ \[A\] Book.*1.25 kg.*500 ml/);
-  assert.match(modal.textContent, /A manual\.Material  Paper/);
+  assert.match(modal.textContent, /Material: PaperVolume: 0\.250 LA manual\.Not equipped/);
+  assert.equal(modal.all('bn-fg-yellow').at(-1).textContent, '0.250');
   row.handlers.click();
   assert.deepEqual(sent, [book.pick]);
   modal.all('inventory-primary')[0].handlers.click();
@@ -344,11 +346,15 @@ test('pickup renders multiple marks, quantities and the projected load in Korean
 // What: the first line, the key lines and the red mark of the pickup window.
 // Why: BN `pick_up_from_items` shows the load with all marks, over the limit
 // in red, and `!` before the things of others. How: render one foreign stack
-// over the volume limit and use the keys by click.
+// over the volume limit and use the keys by click. Two phones with one line
+// keep their number before the name and their charge behind it.
 test('pickup has the lines of the Bright Nights window', t => {
   const { modal, sent, show } = inventoryPanel(t);
   const sheet = pickup.inventory;
   const rows = [{ ...sheet.rows[0], foreign: true }, ...sheet.rows.slice(1)];
+  const phones = { ...rows[1], name: 'phone', quantity: '9/20', selection: { hotkey: 'b', units: 2, marked: 0 } };
+  show({ ...pickup, inventory: { ...sheet, rows: [rows[0], phones] } }, 'en');
+  assert.match(modal.all('inventory-bn-name')[1].textContent, /^b- 2 phone \(9\/20\)/);
   show({ ...pickup, inventory: { ...sheet, rows } }, 'en');
   assert.equal(modal.dataset.frame, 'pickup');
   const head = modal.all('pickup-head')[0];

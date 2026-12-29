@@ -547,6 +547,7 @@ fn a_partial_turn_is_included_in_the_midnight_preview() {
 #[test]
 fn wait_screen_does_not_hide_an_armed_grenade() {
     let mut game = campaign(Some("glock_19"));
+    arm(&mut game, "grenade");
     game.replay(";/grenade.@ddddd.~").unwrap();
     let detonation = game.mission.world.active_explosives()[0].detonate_at;
     screens(&game, |lang, screen| {

@@ -4,8 +4,10 @@
 mod cookoff;
 mod damage;
 mod fling;
+mod sights;
 
 pub(in crate::world) use damage::{Contact, Frame};
+pub use sights::{BlastKind, BlastSight, BombCry, BombSound};
 
 use super::{ActiveExplosive, RangedReport};
 use crate::{
@@ -519,6 +521,7 @@ impl World<'_> {
 
     fn apply_blast(&mut self, blast: Blast, now: u64, frame: Frame, queue: &mut BlastQueue) {
         queue.started += 1;
+        self.see_blast(&blast);
         // The reserved return square on a map hosting an edge attack is empty.
         // Its survivor is reached by the part of this wave on the next map.
         let frame = if self.zones.edge.is_some() {
@@ -541,10 +544,18 @@ impl World<'_> {
         // The loudness of a death follows its own pressure. Tools and shells
         // keep the volume earlier campaigns were played with.
         let volume = volume.unwrap_or(match source {
+            // BN counts the strongest part, and fire is less loud.
+            Source::Survivor | Source::Nobody | Source::Item(_)
+                if self.in_wave(crate::world::gates::COMBAT_ARMED_BOMBS) =>
+            {
+                let base = stats.damage.max(stats.fragment_damage);
+                let extra = if fiery { 70 } else { 90 };
+                base.saturating_add(extra).min(191) as u8
+            }
             Source::Survivor | Source::Nobody | Source::Item(_) => 150,
             Source::Monster { .. } => stats.damage.saturating_add(90).min(191) as u8,
         });
-        self.noise(center, volume, now);
+        self.bomb_noise(center, volume, now, BombSound::Blast(volume));
         #[cfg(feature = "lua")]
         self.lua_explosion_start(center, stats.damage as i32, stats.radius as i32, fiery);
         if damaging {

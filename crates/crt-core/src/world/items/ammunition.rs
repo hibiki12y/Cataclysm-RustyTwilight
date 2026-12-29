@@ -1115,10 +1115,32 @@ impl World<'_> {
             && self.mount_powered()
             && self.instance(id).is_some_and(|it| {
                 it.position.is_none()
-                    && (!it.equipped || self.weapon_instance() == Some(id))
+                    && (!it.equipped
+                        || self.weapon_instance() == Some(id)
+                        || self.can_throw_worn(id))
                     && !self.needs_container(it.kind)
                     && self.item_definition(it.kind).is_some()
             })
+    }
+
+    /// BN `plthrow` also takes a garment that can come off. What the pockets
+    /// of the others cannot hold keeps it on, as for a drop.
+    fn can_throw_worn(&self, id: u64) -> bool {
+        self.in_wave(crate::world::gates::ITEMS_THROW_WORN)
+            && self.worn_armor_ids().any(|worn| worn == id)
+            && matches!(
+                self.gear_change(id),
+                Outcome::Removed(_) | Outcome::NoStorage
+            )
+            && self.drop_cost(id, 1).is_ok()
+    }
+
+    /// Take the garment off that is about to fly.
+    pub(in crate::world) fn undress_to_throw(&mut self, id: u64) {
+        if self.worn_armor_ids().any(|worn| worn == id) {
+            self.items.worn.remove(id);
+            self.took_off(id);
+        }
     }
 
     pub(in crate::world) fn can_land(&self, position: Point) -> bool {
