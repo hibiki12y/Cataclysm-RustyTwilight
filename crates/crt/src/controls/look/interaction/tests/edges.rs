@@ -196,7 +196,7 @@ fn edge_examine_curtains_keeps_the_prompt_view_and_messages() {
     assert_eq!(copy.mission.world.elapsed_moves() - before, cost);
     assert!(copy
         .visible_messages()
-        .any(|(_, m)| m.message.text(Language::Ko).contains("커튼과 커튼봉")));
+        .any(|(_, m)| m.message.text(Language::Ko).contains("커튼 봉")));
     assert_same(&copy, &reload(&copy), "neighboring window without curtains");
     choose(&mut copy, "examine_manual", dir);
     assert!(copy.pick("examine", 0, 't').is_err());

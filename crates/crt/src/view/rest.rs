@@ -78,7 +78,7 @@ impl Language {
 
     fn moon(self, phase: u8) -> &'static str {
         match phase {
-            0 => self.text("삭", "New moon"),
+            0 => self.text("합삭", "New moon"),
             1 => self.text("초승달", "Waxing crescent"),
             2 => self.text("상현달", "First quarter"),
             3 => self.text("차오르는 달", "Waxing gibbous"),

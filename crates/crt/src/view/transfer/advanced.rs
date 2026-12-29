@@ -26,7 +26,7 @@ pub(crate) struct TransferView {
 
 fn area_name(area: Area, language: Language) -> String {
     match area {
-        Area::Around => language.text("주변 전체", "Surrounding area").to_owned(),
+        Area::Around => language.text("주변 지역", "Surrounding area").to_owned(),
         Area::Inventory => language.text("소지품", "Inventory").to_owned(),
         Area::Ground(n) => {
             let index = "789456123"
@@ -35,7 +35,7 @@ fn area_name(area: Area, language: Language) -> String {
             let (ko, en) = SQUARES[index];
             language.text(ko, en).into()
         }
-        Area::Cargo(digit) => format!("{} {}", language.text("화물칸", "Cargo"), digit),
+        Area::Cargo(digit) => format!("{} {}", language.text("화물", "Cargo"), digit),
     }
 }
 

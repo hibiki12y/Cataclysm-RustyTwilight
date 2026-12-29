@@ -303,7 +303,7 @@ fn a_tank_is_unplumbed_plumbed_and_used_from_the_list() {
     let mut table = Table::new(&game);
     open_work(&mut table, &mut game);
     shown(&game, "Disconnect from fluid grid");
-    shown(&game, "배관에서 떼기");
+    shown(&game, "수도망에서 제거");
     let pick = offers(&game, "tank_disconnect").remove(0).order.pick;
     work(&mut table, &mut game, "tank_disconnect", &pick);
 
@@ -311,7 +311,7 @@ fn a_tank_is_unplumbed_plumbed_and_used_from_the_list() {
     let mut table = Table::new(&game);
     open_work(&mut table, &mut game);
     shown(&game, "Add to fluid grid");
-    shown(&game, "배관에 연결하기");
+    shown(&game, "수도망에 추가");
     let pick = offers(&game, "tank_connect").remove(0).order.pick;
     work(&mut table, &mut game, "tank_connect", &pick);
 

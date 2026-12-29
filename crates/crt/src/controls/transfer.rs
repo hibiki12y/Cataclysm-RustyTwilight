@@ -623,7 +623,7 @@ mod tests {
         refused(choose(bag, 'h'), &mut game);
         check_answer(
             &game,
-            "여기에는 끌 물품이 없습니다.",
+            "여기에 끌고 갈 아이템이 없습니다.",
             "There are no items to haul here.",
         );
         assert!(encode(&game) == before);

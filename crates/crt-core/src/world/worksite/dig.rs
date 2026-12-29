@@ -127,7 +127,7 @@ fn beside(world: &World<'_>, p: Point) -> bool {
 fn fit(world: &World<'_>) -> Result<(), Words> {
     if world.is_riding() {
         return Err(Words::new(
-            "탄 채로는 할 수 없습니다.",
+            "탑승 중에는 할 수 없습니다.",
             "You cannot do that while mounted.",
         ));
     }
@@ -138,7 +138,7 @@ fn dry(world: &World<'_>) -> Result<(), Words> {
     fit(world)?;
     if world.oxygen().is_some() {
         return Err(Words::new(
-            "물속에서는 할 수 없습니다.",
+            "수중에서는 할 수 없습니다.",
             "You can't do that while underwater.",
         ));
     }
@@ -199,7 +199,7 @@ fn deposit(world: &World<'_>, from: Point, answer: &Answer) -> Result<Option<Poi
         .map(Some)
         .ok_or_else(|| {
             Words::new(
-                "지나갈 수 없는 곳에는 흙을 둘 수 없습니다.",
+                "통과할 수 없는 지점에 파낸 것들을 놓을 수 없습니다.",
                 "You can't deposit the excavated materials onto an impassable location.",
             )
         })
@@ -262,12 +262,12 @@ fn plan_dig(world: &World<'_>, order: &Order, channel: bool) -> Result<Plan, Wor
     if quality < if channel { 1 } else { dig.min.max(1) } {
         return Err(if grave {
             Words::new(
-                "더 좋은 발굴 도구 없이는 무덤을 파낼 수 없습니다.",
+                "이 무덤을 파헤치려면 더 나은 땅파기 도구가 필요합니다.",
                 "You can't exhume a grave without a better digging tool.",
             )
         } else {
             Words::new(
-                "여기를 파기에는 도구가 모자랍니다.",
+                "이곳을 파헤칠만한 성능의 땅파기 도구가 없습니다!",
                 "You don't have a good enough digging tool to dig there!",
             )
         });
@@ -395,7 +395,7 @@ fn exhume_reaction(world: &mut World<'_>, rolls: &mut Random, said: &mut Vec<Wor
     };
     if world.has_mutation("SPIRITUAL") && !world.has_mutation("PSYCHOPATH") {
         said.push(Words::new(
-            "무덤을 파헤치는 일은 당신의 신념에 크게 어긋납니다.",
+            "묘지를 도굴하는건 정말로 당신의 신앙에 어긋나는 짓입니다.",
             "Exhuming a grave is really against your beliefs.",
         ));
         morale(world, -50, -100, 48 * 3600, 12 * 3600);
@@ -406,13 +406,13 @@ fn exhume_reaction(world: &mut World<'_>, rolls: &mut Random, said: &mut Vec<Wor
         }
     } else if world.has_mutation("PSYCHOPATH") {
         said.push(Words::new(
-            "아무도 막지 못하는 지금, 무덤 파헤치기는 제법 즐겁습니다.",
+            "묘지를 도굴하는건 재미있네요. 방해하는 사람이 없기도 하고요.",
             "Exhuming a grave is fun now, where there is no one to object.",
         ));
         morale(world, 25, 50, 2 * 3600, 3600);
     } else if !world.has_mutation("EATDEAD") && !world.has_mutation("SAPROVORE") {
         said.push(Words::new(
-            "무덤을 파헤치는 일은 끔찍하게 역겹습니다!",
+            "묘지를 도굴하는건 진짜로 구역질나는 짓입니다!",
             "Exhuming this grave is utterly disgusting!",
         ));
         morale(world, -25, -50, 2 * 3600, 3600);
@@ -441,7 +441,7 @@ fn dug(world: &mut World<'_>, work: &mut Work, channel: bool) -> Result<Finish> 
             let kind = UNDEAD[rolls.below(UNDEAD.len() as u64) as usize];
             let _ = world.release_wild(&EXHUMED, spoil, kind);
             said.push(Words::new(
-                "관에서 무언가 기어 나옵니다!",
+                "관에서 무언가가 기어나옵니다!",
                 "Something crawls out of the coffin!",
             ));
             "f_coffin_o"
@@ -495,7 +495,7 @@ fn dug(world: &mut World<'_>, work: &mut Work, channel: bool) -> Result<Finish> 
     said.push(if channel {
         Words::new("수로를 다 팠습니다.", "You finish digging the channel.")
     } else if grave {
-        Words::new("무덤 발굴을 마쳤습니다.", "You finish exhuming a grave.")
+        Words::new("무덤 도굴을 마쳤습니다.", "You finish exhuming a grave.")
     } else {
         Words::new("구덩이를 다 팠습니다.", "You finish digging the pit.")
     });
@@ -672,7 +672,7 @@ pub(super) const FILL_PIT: Job = Job {
         let at = square(&order.target).filter(|&p| beside(world, p));
         let minutes = at
             .and_then(|p| filling(world, p))
-            .ok_or_else(|| Words::new("메울 것이 없습니다.", "There is nothing to fill."))?;
+            .ok_or_else(|| Words::new("채울 것이 없습니다.", "There is nothing to fill."))?;
         Ok(Plan {
             moves: helped(world, minutes.saturating_mul(MINUTE)),
             note: None,
@@ -835,7 +835,7 @@ fn rubble(world: &World<'_>, at: Point) -> bool {
 pub(super) const CLEAR_RUBBLE: Job = Job {
     id: "clear_rubble",
     wave: gates::W_DIG,
-    name: ("잔해 치우기", "Clear rubble"),
+    name: ("돌무더기 정리", "Clear rubble"),
     activities: &[Activity {
         id: "ACT_CLEAR_RUBBLE",
         read: |_, worker, saved| {
@@ -860,7 +860,7 @@ pub(super) const CLEAR_RUBBLE: Job = Job {
         fit(world)?;
         if !square(&order.target).is_some_and(|p| rubble(world, p)) {
             return Err(Words::new(
-                "치울 잔해가 없습니다.",
+                "치울만한 돌무더기가 없습니다.",
                 "There's no rubble to clear.",
             ));
         }
@@ -914,10 +914,10 @@ fn plan_mining(world: &World<'_>, order: &Order, base: u32, per_point: u32) -> R
     dry(world)?;
     let at = square(&order.target)
         .filter(|&p| beside(world, p) && mineable(world, p))
-        .ok_or_else(|| Words::new("여기는 팔 수 없습니다.", "You can't mine there."))?;
+        .ok_or_else(|| Words::new("해당 지점을 파낼 수 없습니다.", "You can't mine there."))?;
     if world.vehicle_at(at).is_some() {
         return Err(Words::new(
-            "차량이 가로막고 있습니다.",
+            "경로에 차량이 있습니다!",
             "There's a vehicle in the way!",
         ));
     }
@@ -977,7 +977,7 @@ fn mined(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
     work.rolls = rolls;
     pay(world, &work.order)?;
     Ok(Finish {
-        said: vec![Words::new("다 파냈습니다.", "You finish digging.")],
+        said: vec![Words::new("굴착을 마쳤습니다.", "You finish digging.")],
         next: None,
     })
 }

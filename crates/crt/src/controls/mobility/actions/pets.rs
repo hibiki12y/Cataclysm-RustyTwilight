@@ -25,7 +25,7 @@ pub(crate) const PUSH: AnimalAction = AnimalAction {
             "뒤의 칸이 막혀 있으면 움직이지 않습니다. 30 행동력.",
             "It stays if the square behind it is blocked. 30 moves.",
         );
-        vec![Entry::new(0, site.tr("밀어내기", "Push away"), detail)]
+        vec![Entry::new(0, site.tr("밀치기", "Push away"), detail)]
     },
     run: |game, target| {
         let moved = game.mission.world.push_pet(target.dir)?;

@@ -76,7 +76,7 @@ pub(super) fn prompt(key: u64, trap: &Trap, language: Language) -> ListPanel {
     // action would discard the location supplied by the client.
     for (id, shortcut, label) in [
         (key, 'y', language.text("예", "Yes")),
-        (key - 1, 'n', language.text("아니요", "No")),
+        (key - 1, 'n', language.text("아니오", "No")),
     ] {
         list.rows.push(PanelRow {
             shortcut: Some(shortcut),

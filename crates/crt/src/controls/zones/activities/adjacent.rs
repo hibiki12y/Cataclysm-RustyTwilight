@@ -89,7 +89,7 @@ pub(super) fn vehicle(world: &World, activity: &Activity) -> Result<Task, Words>
     }
     if parts.is_empty() {
         return Err(Words::new(
-            "구역 안에 작업할 수 있는 차량 부품이 닿는 거리에 없습니다.",
+            "영역 안에 작업할 수 있는 차량 부품이 닿는 거리에 없습니다.",
             "No suitable vehicle part is within reach in this zone.",
         ));
     }

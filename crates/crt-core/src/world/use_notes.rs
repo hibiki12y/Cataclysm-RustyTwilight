@@ -69,29 +69,29 @@ pub enum UseNote {
 
 /// The answers of `iuse::magic_8_ball`: ten good, five open and five bad.
 const ANSWERS: [(&str, &str); 20] = [
-    ("확실합니다.", "It is certain."),
-    ("분명히 그렇습니다.", "It is decidedly so."),
-    ("의심할 여지가 없습니다.", "Without a doubt."),
-    ("네, 틀림없습니다.", "Yes - definitely."),
-    ("믿어도 됩니다.", "You may rely on it."),
-    ("제가 보기에는 그렇습니다.", "As I see it, yes."),
-    ("아마 그럴 겁니다.", "Most likely."),
-    ("전망이 좋습니다.", "Outlook good."),
+    ("확실해.", "It is certain."),
+    ("명확해.", "It is decidedly so."),
+    ("의심의 여지가 없어.", "Without a doubt."),
+    ("맞아 - 아주 명확해.", "Yes - definitely."),
+    ("믿어도 좋아.", "You may rely on it."),
+    ("내가 보기엔 맞아.", "As I see it, yes."),
+    ("아마 그럴걸.", "Most likely."),
+    ("전망이 좋아.", "Outlook good."),
     ("네.", "Yes."),
-    ("징조가 그렇다고 합니다.", "Signs point to yes."),
-    ("흐릿하니 다시 해 보세요.", "Reply hazy, try again."),
-    ("나중에 다시 물어보세요.", "Ask again later."),
+    ("표지가 긍정을 가리켰어.", "Signs point to yes."),
     (
-        "지금은 말하지 않는 편이 낫겠습니다.",
-        "Better not tell you now.",
+        "답이 애매합니다. 다시 시도해보자.",
+        "Reply hazy, try again.",
     ),
-    ("지금은 예측할 수 없습니다.", "Cannot predict now."),
-    ("집중하고 다시 물어보세요.", "Concentrate and ask again."),
-    ("기대하지 마세요.", "Don't count on it."),
-    ("제 대답은 아니요입니다.", "My reply is no."),
-    ("제 소식통은 아니라고 합니다.", "My sources say no."),
-    ("전망이 그리 좋지 않습니다.", "Outlook not so good."),
-    ("매우 의심스럽습니다.", "Very doubtful."),
+    ("나중에 다시 물어봐.", "Ask again later."),
+    ("나중에 말해주는 게 좋겠어.", "Better not tell you now."),
+    ("지금은 알 수 없어.", "Cannot predict now."),
+    ("집중해서 다시 물어보자.", "Concentrate and ask again."),
+    ("너무 믿지는 마.", "Don't count on it."),
+    ("내 대답은 '아니'야.", "My reply is no."),
+    ("내가 보기엔 '아니'야.", "My sources say no."),
+    ("전망이 좋지 않아.", "Outlook not so good."),
+    ("매우 의심스러워.", "Very doubtful."),
 ];
 
 impl UseNote {
@@ -182,115 +182,118 @@ impl UseNote {
             }
             // `World::speech_line` has the text.
             Self::Speech { .. } => return (ko.to_owned(), en.to_owned()),
-            Self::Bell { cow: true } => ("딸랑! 딸랑!", "Clank!  Clank!"),
-            Self::Bell { cow: false } => ("따르릉! 따르릉!", "Ring!  Ring!"),
+            Self::Bell { cow: true } => ("깡! 깡!", "Clank!  Clank!"),
+            Self::Bell { cow: false } => ("윙! 윙!", "Ring!  Ring!"),
             Self::ScentWashed => (
                 "물에 냄새가 씻겨 나갔습니다.",
                 "The water washes away the scent.",
             ),
             Self::OwnScent => (
-                "다시 자신의 체취가 납니다.",
+                "이제 좀 멀쩡해진 기분입니다.",
                 "You smell like yourself again.",
             ),
             Self::ArrowLit => ("화살에 불을 붙입니다!", "You light the arrow!"),
             Self::SolarUnfolded => (
-                "배낭에서 태양 전지판을 펼쳤습니다. 아직 케이블로 연결해야 합니다.",
+                "배낭의 태양 전지판을 펼칩니다. 이 자체로는 쓸모가 없고, 케이블로 연결해야 합니다.",
                 "You unfold solar array from the pack.  You still need to connect it with a cable.",
             ),
             Self::CableIsOff => (
-                "쓰려면 케이블 충전 장치를 켜세요.",
+                "케이블 충전 시스템을 활성화하면 충전이 시작될 것입니다.",
                 "Activate your cable charging system to take advantage of it.",
             ),
             Self::SolarFolded => (
-                "휴대용 태양 전지판을 배낭에 접어 넣었습니다.",
+                "휴대용 태양 전지판을 배낭 안에 접어넣습니다.",
                 "You fold your portable solar array into the pack.",
             ),
             Self::SolarUnplugged => (
-                "휴대용 태양 전지판을 뽑아 배낭에 접어 넣었습니다.",
+                "케이블을 뽑고, 휴대용 태양 전지판을 배낭 안에 집어넣습니다.",
                 "You unplug and fold your portable solar array into the pack.",
             ),
             Self::EyesWashed => (
-                "눈에 묻은 점액을 씻어 냈습니다.",
+                "눈에서 점액을 씻어냅니다.",
                 "You wash the slime from your eyes.",
             ),
             Self::Anticonvulsant => (
-                "항경련제를 복용했습니다.",
+                "항경련제를 복용합니다.",
                 "You take some anticonvulsant medication.",
             ),
             Self::Antibiotic(Medicine::WeakAntibiotic) => (
-                "감염 부위의 욱신거림이 줄었습니다. 아주 조금요.",
+                "감염된 부위의 욱신거리는 통증이 잦아듭니다. 약간은요.",
                 "The throbbing of the infection diminishes.  Slightly.",
             ),
             Self::Antibiotic(Medicine::StrongAntibiotic) => (
-                "훨씬 나아졌습니다. 거의 다 나은 것 같습니다.",
+                "기분이 훨씬 나아집니다 - 거의 완벽합니다.",
                 "You feel much better - almost entirely.",
             ),
             Self::Antibiotic(_) => (
-                "위약 효과일지도 모르지만, 약 기운이 돌면서 조금 나아진 느낌입니다.",
+                "플라시보 효과일지도 모르지만, 약을 들이키고 나니 기분이 좀 나아집니다.",
                 "Maybe just placebo effect, but you feel a little better as the dose settles in.",
             ),
             Self::Tapeworm { pain: true } => (
-                "뱃속에서 무언가가 죽으면서 창자가 아프게 경련합니다.",
+                "뱃속의 뭔가가 죽으면서 창자가 고통스럽게 경련합니다.",
                 "Your bowels spasm painfully as something inside them dies.",
             ),
             Self::Tapeworm { pain: false } => (
-                "뱃속에서 무언가가 죽으면서 창자가 조여듭니다.",
+                "뱃속의 뭔가가 죽으면서 창자가 꽉 죄입니다.",
                 "Your bowels clench as something inside them dies.",
             ),
             Self::Bloodworms => (
-                "잠시 피부가 따끔거리고 핏줄이 가렵습니다.",
+                "피부가 따끔거리고 정맥이 잠시 가려워집니다.",
                 "Your skin prickles and your veins itch for a few moments.",
             ),
             Self::Brainworms { pain: true } => (
-                "머릿속에서 무언가가 죽으면서 머리가 충치처럼 욱신거립니다.",
+                "머릿속의 뭔가가 죽으면서 머리가 마치 시린 이처럼 후들거립니다.",
                 "Your head pounds like a sore tooth as something inside of it dies.",
             ),
             Self::Brainworms { pain: false } => (
-                "머릿속의 압박감이 벌써 나아졌습니다.",
+                "머릿속의 압박감이 꽤 나아졌습니다.",
                 "The pressure inside your head feels better already.",
             ),
             Self::Paincysts { pain: true } => (
-                "관절의 통증이 사라졌습니다.",
+                "관절에서 느껴지던 고통이 사라집니다.",
                 "The pain in your joints goes away.",
             ),
             Self::Paincysts { pain: false } => (
-                "관절의 뻣뻣함이 사라졌습니다.",
+                "결리던 관절이 나아집니다.",
                 "The stiffness in your joints goes away.",
             ),
             Self::FungusDies => (
-                "피부 아래가 타는 듯하다가 금세 가라앉습니다.",
+                "피부 밑에서 불타는 듯한 감각이 느껴지다가 빠르게 잦아듭니다.",
                 "You feel a burning sensation under your skin that quickly fades away.",
             ),
             Self::SporesWarm => (
-                "잠시 피부가 따뜻해집니다.",
+                "피부가 잠시 뜨거워집니다.",
                 "Your skin grows warm for a moment.",
             ),
-            Self::ShakesStopped => ("떨림이 멈췄습니다.", "You stop shaking."),
+            Self::ShakesStopped => ("몸의 떨림이 멈춥니다.", "You stop shaking."),
             Self::Vaccine => (
                 "백신을 주사했습니다. 튼튼해진 느낌입니다.",
                 "You inject the vaccine. You feel tough.",
             ),
             Self::AsthmaRelief => (
-                "당분간은 천식 발작을 걱정하지 않아도 됩니다.",
+                "천식 발작을 걱정하지 않아도 될 것 같습니다. 적어도 당분간은요.",
                 "You no longer need to worry about asthma attacks, at least for a while.",
             ),
-            Self::Exhausted => ("완전히 지친 느낌입니다.", "You feel completely exhausted."),
-            Self::Wobbly => ("조금 휘청거립니다.", "You feel a bit wobbly."),
+            Self::Exhausted => ("완전히 지쳤습니다.", "You feel completely exhausted."),
+            Self::Wobbly => ("조금 어지럽습니다.", "You feel a bit wobbly."),
             Self::Adrenaline => (
-                "아드레날린을 주사했습니다.",
+                "스스로에게 아드레날린을 주사합니다.",
                 "You inject yourself with adrenaline.",
             ),
-            Self::HeartSpasm => ("심장이 경련합니다!", "Your heart spasms!"),
+            Self::HeartSpasm => ("심장이 경련을 일으킵니다!", "Your heart spasms!"),
             Self::JetInjector => (
-                "제트 주사기로 약물을 주사했습니다.",
+                "제트 주사기로 약물을 주사합니다.",
                 "You inject yourself with the jet injector.",
             ),
             Self::HeartRacing => (
-                "심장이 위험할 만큼 빠르게 뜁니다!",
+                "심장이 미친듯이 빠르게 뜁니다!",
                 "Your heart is beating alarmingly fast!",
             ),
-            Self::AcidGross => ("웩, 맛이 역겹습니다!", "Blech, that tastes gross!"),
-            Self::AcidBurns => ("웩, 목이 타는 듯합니다!", "Blech, that burns your throat!"),
+            Self::AcidGross => ("우웩, 맛이 끔찍합니다!", "Blech, that tastes gross!"),
+            Self::AcidBurns => (
+                "우웩, 목이 타는 것 같습니다!",
+                "Blech, that burns your throat!",
+            ),
         };
         (ko.to_owned(), en.to_owned())
     }

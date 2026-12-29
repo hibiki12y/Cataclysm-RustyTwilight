@@ -35,14 +35,14 @@ impl View {
         }
         let mut status = format!(
             "  {} {}   {} {bleed}   {} {}",
-            tr("통증", "Pain"),
+            tr("고통", "Pain"),
             injuries.pain(),
             tr("출혈", "Bleed"),
             tr("속도", "Speed"),
             game.world.speed()
         );
         for (label, count) in [
-            (tr("교상", "Bite"), bites),
+            (tr("물림", "Bite"), bites),
             (tr("골절", "Break"), fractures),
             (tr("감염", "Inf"), infected),
         ] {
@@ -162,11 +162,11 @@ impl View {
             ),
             line(&format!(
                 "{} {}   {} {}   {} {}s   {} {running}",
-                tr("통증", "Pain"),
+                tr("고통", "Pain"),
                 injuries.pain(),
                 tr("속도", "Speed"),
                 world.speed(),
-                tr("평지 걷기", "Walk"),
+                tr("걷기", "Walk"),
                 step(false),
                 tr("달리기", "Run"),
             )),
@@ -181,7 +181,7 @@ impl View {
                         tr("부위", "Part"),
                         "HP",
                         tr("출혈", "Bleed"),
-                        tr("교상", "Bite"),
+                        tr("물림", "Bite"),
                         tr("골절", "Fracture"),
                         tr("감염", "Infect"),
                         tr("붕대", "Wrap"),
@@ -294,7 +294,7 @@ impl View {
             };
             lines.push(line(&format!(
                 "{} {span}   {} {}%   {} {}%",
-                tr("지속", "Duration"),
+                tr("지속 시간", "Duration"),
                 tr("교상 치료", "Cure bite"),
                 treatment.bite_percent,
                 tr("감염 치료", "Cure infection"),

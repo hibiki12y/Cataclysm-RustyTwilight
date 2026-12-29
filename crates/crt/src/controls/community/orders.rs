@@ -68,7 +68,7 @@ fn order_refusal_message(refusal: OrderRefusal) -> Message {
         ),
         OrderRefusal::Unreachable => Message::new(
             Tone::Warn,
-            "그곳에는 갈 수 없다.",
+            "해당 목적지에 도달할 수 있는 경로가 없습니다.",
             "This destination can't be reached.",
         ),
         OrderRefusal::Aboard => Message::new(

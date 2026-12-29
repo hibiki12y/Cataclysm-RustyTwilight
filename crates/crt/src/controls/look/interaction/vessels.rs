@@ -59,10 +59,7 @@ fn furnace(world: &World, kind: ProcessingKind, state: FurnaceState) -> (Vec<Lin
     let there = || {
         pick(
             line("목탄 가마가 있습니다.", "There's a charcoal kiln there."),
-            line(
-                "여기 아크 용광로가 있습니다.",
-                "There's an arc furnace there.",
-            ),
+            line("여기 아크 용광로가 있다.", "There's an arc furnace there."),
         )
     };
     let stop = |text: Line| (vec![text], Then::Stop);
@@ -75,7 +72,7 @@ fn furnace(world: &World, kind: ProcessingKind, state: FurnaceState) -> (Vec<Lin
                         "This furnace already contains calcium carbide.",
                     ),
                     line(
-                        "용광로를 다시 작동시키기 전에 꺼내야 합니다.",
+                        "아크 용광로를 다시 작동시키기 전에 먼저 빼내세요.",
                         "Remove it before activating the arc furnace again.",
                     ),
                 ]
@@ -86,7 +83,7 @@ fn furnace(world: &World, kind: ProcessingKind, state: FurnaceState) -> (Vec<Lin
                         "This kiln already contains charcoal.",
                     ),
                     line(
-                        "가마에 다시 불을 지피기 전에 꺼내야 합니다.",
+                        "불을 다시 붙이기 전에 가마를 비워야 합니다.",
                         "Remove it before firing the kiln again.",
                     ),
                 ]

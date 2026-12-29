@@ -113,7 +113,7 @@ impl Language {
                 if w.animal_work().is_some() {
                     actions.push(('n', tr("작업 취소", "Cancel work")));
                 }
-                actions.push(('_', tr("돌아가기", "Back")));
+                actions.push(('_', tr("뒤로", "Back")));
                 return actions;
             }
             Some(CompanionChoice::Pay { .. }) => {
@@ -144,13 +144,13 @@ impl Language {
                 actions.push(('.', tr("로봇 끄기", "Deactivate")));
             }
             Some(CompanionChoice::Reload { pick: Some(_) }) => {
-                actions.push(('.', tr("장전", "Reload")));
+                actions.push(('.', tr("재장전", "Reload")));
             }
             Some(CompanionChoice::Reload { pick: None }) => {
                 actions.push(('.', tr("확인", "Check")));
             }
             Some(CompanionChoice::Unload { .. }) => {
-                actions.push(('.', tr("탄약 빼기", "Unload")));
+                actions.push(('.', tr("비우기", "Unload")));
             }
             Some(CompanionChoice::Battery { action }) => {
                 if let Some(a) = action {
@@ -184,7 +184,7 @@ impl Language {
             actions.push(('[', tr("이전 물품", "Previous item")));
             actions.push((']', tr("다음 물품", "Next item")));
         }
-        actions.push(('_', tr("돌아가기", "Back")));
+        actions.push(('_', tr("뒤로", "Back")));
         actions
     }
 }
@@ -278,7 +278,7 @@ impl View {
                 ),
                 AnimalProduct::Wool => format!(
                     " {} ×{}   {} −{}",
-                    tr("양털", "Wool"),
+                    tr("양모", "Wool"),
                     r.produced,
                     tr("가위 전력", "Tool charge"),
                     r.tool_charges
@@ -312,7 +312,7 @@ impl View {
             CompanionChoice::Pay { .. } => tr("친선 관계", "FRIENDSHIP"),
             CompanionChoice::Deactivate => tr("로봇 끄기", "DEACTIVATE"),
             CompanionChoice::Reload { .. } => tr("재장전", "RELOAD"),
-            CompanionChoice::Unload { .. } => tr("탄약 빼기", "UNLOAD"),
+            CompanionChoice::Unload { .. } => tr("비우기", "UNLOAD"),
         };
         let mut lines = vec![
             self.paint(RUST, line(&format!("{title}   {name}"))),
@@ -577,7 +577,7 @@ impl View {
                             WATER,
                             line(&format!(
                                 "{} #{id}   {}",
-                                tr("용기", "Container"),
+                                tr("보관용기", "Container"),
                                 id_name(id)
                             )),
                         ));
@@ -619,7 +619,7 @@ impl View {
                 }
                 CompanionChoice::Shear => {
                     lines.push(line(tr(
-                        "완료하면 발밑에 양털 22개를 놓습니다.",
+                        "완료하면 발밑에 양모 22개를 놓습니다.",
                         "Finish to place 22 wool staples at your feet.",
                     )));
                     let tool = task.and_then(|j| j.tool).or(stock.shears);
@@ -744,7 +744,7 @@ impl View {
                 let held = &slot.carried[usize::from(a)];
                 lines.push(line(&format!(
                     "{}   {} ×{}",
-                    tr("휴대", "Carried"),
+                    tr("소지", "Carried"),
                     named(&held.id),
                     held.count
                 )));
@@ -763,7 +763,7 @@ impl View {
                     held.count,
                     tr("→ 소지품", "→ inventory")
                 )));
-                lines.push(commit(". / Enter 탄약 빼기", ". / Enter unload"));
+                lines.push(commit(". / Enter 비우기", ". / Enter unload"));
             }
             _ => {
                 lines.push(self.paint(
@@ -810,7 +810,7 @@ impl View {
                 "HP {}/{}   {} +{}",
                 m.hp,
                 m.max_hp(),
-                tr("힘", "Strength"),
+                tr("근력", "Strength"),
                 mech.strength_bonus
             )),
             self.paint(
@@ -869,11 +869,11 @@ impl View {
                 w.mounted_dodge_penalty()
             )));
             lines.push(line(tr(
-                "U 서기   C 웅크리기   1–9 방향   D 내리기",
+                "U 서기   C 앉기   1–9 방향   D 내리기",
                 "U stand   C crouch   1–9 exit   D dismount",
             )));
             lines.push(line(tr(
-                "이동 전력   걷기 2 · 웅크리기 1 · 달리기 3",
+                "이동 전력   걷기 2 · 앉기 1 · 달리기 3",
                 "Move power   walk 2 · crouch 1 · run 3",
             )));
             if let Some((key, label)) = self.language.card_command(s) {

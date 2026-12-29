@@ -32,7 +32,7 @@ impl Language {
             Cut => self.text("절단", "Cut"),
             Stab => self.text("관통", "Stab"),
             Bullet => self.text("탄환", "Bullet"),
-            Acid => self.text("산성", "Acid"),
+            Acid => self.text("강산", "Acid"),
             Heat => self.text("열", "Heat"),
             Cold => self.text("냉기", "Cold"),
             Electric => self.text("전기", "Electric"),
@@ -522,7 +522,7 @@ impl View {
                     let label = if block.intercepted {
                         tr("가로막음", "Intercept")
                     } else {
-                        tr("받아넘김", "Parry")
+                        tr("받아내기", "Parry")
                     };
                     lines.push(self.paint(
                         MINT,

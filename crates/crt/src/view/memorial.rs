@@ -238,7 +238,7 @@ pub(crate) fn text(game: &Session, language: Language) -> String {
         .collect();
     rows.extend(people);
     rows.push(if total == 0 {
-        tr("처치한 괴물이 없습니다.", "No monsters were killed.").to_owned()
+        tr("아무것도 죽이지 않았습니다.", "No monsters were killed.").to_owned()
     } else {
         format!("{}: {total}", tr("처치한 괴물 합계", "Total kills"))
     });
@@ -260,7 +260,7 @@ pub(crate) fn text(game: &Session, language: Language) -> String {
     section(&mut out, tr("특성", "Traits"), traits);
 
     let pain = world.injuries().map_or(0, |injuries| injuries.pain());
-    let effects = (pain > 0).then(|| format!("{} ({pain})", tr("통증", "Pain")));
+    let effects = (pain > 0).then(|| format!("{} ({pain})", tr("고통", "Pain")));
     section(
         &mut out,
         tr("남은 상태", "Ongoing effects"),
@@ -279,7 +279,7 @@ pub(crate) fn text(game: &Session, language: Language) -> String {
             world.bionic_capacity_j() / 1000
         ));
     }
-    section(&mut out, tr("생체공학", "Bionics"), bionics);
+    section(&mut out, tr("바이오닉", "Bionics"), bionics);
 
     let weapon = world.weapon_instance();
     let worn: Vec<_> = world.worn_armor_ids().collect();
@@ -296,7 +296,7 @@ pub(crate) fn text(game: &Session, language: Language) -> String {
         Some(name)
     };
     let held = weapon.and_then(name).into_iter().collect();
-    section(&mut out, tr("든 무기", "Weapon"), held);
+    section(&mut out, tr("무기", "Weapon"), held);
     let clothes = worn.iter().copied().filter_map(name).collect();
     section(&mut out, tr("착용 장비", "Equipment"), clothes);
     let mut pack = BTreeMap::new();
@@ -333,7 +333,7 @@ pub(crate) fn text(game: &Session, language: Language) -> String {
                 }
                 crt_core::Happening::MarlossThreshold => {
                     marloss.push(
-                        tr("마를로스 관문을 열었습니다.", "Opened the Marloss Gateway.").to_owned(),
+                        tr("말로스 관문을 열었습니다.", "Opened the Marloss Gateway.").to_owned(),
                     );
                 }
                 _ => {}

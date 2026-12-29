@@ -53,11 +53,11 @@ impl Language {
     fn power_page(self, page: PowersPage) -> &'static str {
         use PowersPage::*;
         match page {
-            Mutations => self.text("돌연변이", "Mutations"),
+            Mutations => self.text("변이", "Mutations"),
             Abilities => self.text("능동 변이", "Abilities"),
             Purify => self.text("선택 정화", "Selective purification"),
             Doses => self.text("유발제·정화제", "Doses"),
-            Implants => self.text("생체공학", "Bionics"),
+            Implants => self.text("바이오닉", "Bionics"),
             Install => self.text("모듈 설치", "Install CBM"),
             Fuel => self.text("연료 충전", "Refuel"),
             Remove => self.text("모듈 제거", "Remove CBM"),
@@ -87,32 +87,32 @@ impl Language {
         match id {
             "downed" => self.combat_condition(Downed),
             "stunned" => self.combat_condition(Dazed),
-            "blind" => self.text("실명", "Blind"),
+            "blind" => self.text("눈멂", "Blind"),
             "corroding" => self.text("부식", "Corroding"),
-            "magic_slowed" => self.text("둔화", "Slowed"),
-            "entangled" => self.text("덩굴에 얽힘", "Vegetative Grasp"),
-            "root_impale" => self.text("뿌리에 꿰임", "Root Impale"),
-            "effect_ethereal_grasp" => self.text("영체의 속박", "Ethereal Hold"),
-            "biomancer_dart_venom" => self.text("생체술 독", "Biomantic Venom"),
-            "haste" => self.text("가속", "Hasted"),
+            "magic_slowed" => self.text("감속됨", "Slowed"),
+            "entangled" => self.text("초목의 손아귀", "Vegetative Grasp"),
+            "root_impale" => self.text("관통하는 뿌리", "Root Impale"),
+            "effect_ethereal_grasp" => self.text("붙들어매는 영체", "Ethereal Hold"),
+            "biomancer_dart_venom" => self.text("바이오맨서 맹독", "Biomantic Venom"),
+            "haste" => self.text("가속됨", "Hasted"),
             "synaptic_stim" => self.text("시냅스 자극", "Synaptic Stimulation"),
-            "bless" => self.text("축복", "Blessed"),
+            "bless" => self.text("축복받음", "Blessed"),
             "invisibility" => self.text("투명화", "Invisibility"),
-            "dark_sight" => self.text("어둠 시야", "Dark Sight"),
-            "ward_cold" => self.text("냉기 보호", "Ward Against Ice"),
-            "ward_fire" => self.text("화염 보호", "Ward Against Fire"),
-            "ward_acid" => self.text("산성 보호", "Ward Against Acid"),
-            "ward_lightning" => self.text("번개 보호", "Ward Against Lightning"),
-            "ogres_strength" => self.text("오거의 힘", "Ogre's Strength"),
-            "cats_grace" => self.text("고양이의 날렵함", "Cat's Grace"),
-            "eagles_sight" => self.text("독수리의 눈", "Eagle's Sight"),
-            "foxs_cunning" => self.text("여우의 꾀", "Fox's Cunning"),
+            "dark_sight" => self.text("어둠의 시야", "Dark Sight"),
+            "ward_cold" => self.text("냉기 방호", "Ward Against Ice"),
+            "ward_fire" => self.text("화염 방호", "Ward Against Fire"),
+            "ward_acid" => self.text("강산 방호", "Ward Against Acid"),
+            "ward_lightning" => self.text("전격 방호", "Ward Against Lightning"),
+            "ogres_strength" => self.text("오우거의 힘", "Ogre's Strength"),
+            "cats_grace" => self.text("고양이의 우아함", "Cat's Grace"),
+            "eagles_sight" => self.text("독수리의 시야", "Eagle's Sight"),
+            "foxs_cunning" => self.text("여우의 교활함", "Fox's Cunning"),
             "bio_boost" => self.text("기괴한 강화", "Grotesque Enhancement"),
-            "blademaster_repose" => self.text("검술 달인의 평정", "Blademaster's Repose"),
+            "blademaster_repose" => self.text("검귀의 평온", "Blademaster's Repose"),
             "mana_fatigue" => self.text("마나 피로", "Mana Fatigue"),
-            "bio_weave" => self.text("응혈 직조", "Coagulant Weave"),
-            "adventure_cure" => self.text("모험가의 치유", "Adventurer's Cure"),
-            "biomancer_visceral_side_effects" => self.text("장기 혹사", "Visceral Overexertion"),
+            "bio_weave" => self.text("응고의 바느질", "Coagulant Weave"),
+            "adventure_cure" => self.text("모험가의 해독", "Adventurer's Cure"),
+            "biomancer_visceral_side_effects" => self.text("생체 과로", "Visceral Overexertion"),
             _ => id,
         }
     }
@@ -124,7 +124,7 @@ impl Language {
             SpellEnergy::Bionic => "kJ",
             SpellEnergy::Health => "HP",
             SpellEnergy::Fatigue => self.text("피로", "Fatigue"),
-            SpellEnergy::Pain => self.text("통증", "Pain"),
+            SpellEnergy::Pain => self.text("고통", "Pain"),
             SpellEnergy::None => self.text("무료", "Free"),
         }
     }
@@ -257,7 +257,7 @@ impl View {
                 "{} {}  {} {}",
                 tr("명중", "Hits"),
                 r.hits,
-                tr("피해", "Damage"),
+                tr("피해량", "Damage"),
                 r.units
             ),
             Books => tr("주문 습득", "Spell learned").into(),
@@ -449,11 +449,11 @@ impl View {
                         return lines;
                     } else if title == "=== [System] Information ===" {
                         lines[1] = line(tr("시스템 도움말", "System information"));
-                        for (entry, ko) in entries.iter_mut().zip([
-                            "시스템 안내",
-                            "레벨 보너스 배율 조정",
-                            "← 뒤로",
-                        ]) {
+                        for (entry, ko) in
+                            entries
+                                .iter_mut()
+                                .zip(["시스템 안내", "레벨 스케일링 조정", "← 뒤로"])
+                        {
                             *entry = self.language.text(ko, entry).to_owned();
                         }
                         if let Some(scale) = w.lua_rpg().and_then(|r| r.level_scaling) {
@@ -464,7 +464,7 @@ impl View {
                         let scale = w.lua_rpg().and_then(|r| r.level_scaling).unwrap_or(100);
                         lines[1] = line(&format!(
                             "{}  {scale}%",
-                            tr("레벨 보너스 배율 조정", "Adjust Level Scaling")
+                            tr("레벨 스케일링 조정", "Adjust Level Scaling")
                         ));
                         for (entry, ko) in entries.iter_mut().zip([
                             "0% (끄기)",
@@ -564,7 +564,7 @@ impl View {
                                 {
                                     *entry = format!(
                                         "{}  {}/{}",
-                                        tr("특성 관리", "Manage Traits"),
+                                        tr("특성 설정", "Manage Traits"),
                                         r.selected_traits().count(),
                                         r.slots
                                     );
@@ -735,7 +735,7 @@ impl View {
                         MutationAction::Light(n) => format!("{} {n}", tr("발광", "Light")),
                         MutationAction::Wings(rate) => format!(
                             "{} ×{rate:.2}   {} 60",
-                            tr("이동 비용", "Move cost"),
+                            tr("이동 포인트", "Move cost"),
                             tr("소음", "Noise")
                         ),
                         MutationAction::Shell {
@@ -866,9 +866,9 @@ impl View {
                         ));
                         details.push(format!(
                             "{} +{}  {} {:+}  {} {:+}",
-                            tr("통증", "Pain"),
+                            tr("고통", "Pain"),
                             cost.pain,
-                            tr("건강", "Health"),
+                            tr("건강도", "Health"),
                             cost.health,
                             tr("자극", "Stim"),
                             cost.stimulant
@@ -958,7 +958,7 @@ impl View {
                     let definition = w.item_definition(food.kind).expect("ingestible");
                     let label = match definition.mutagen.as_ref().expect("mutagen") {
                         Mutagen::Purifier => tr("정화제", "Purifier"),
-                        Mutagen::Oral(_) => tr("유발제", "Mutagen"),
+                        Mutagen::Oral(_) => tr("뮤타젠", "Mutagen"),
                     };
                     entries.push(format!(
                         "#{}  {label} ×{}   {}",
@@ -1545,7 +1545,7 @@ impl View {
                                 Some(crt_core::SpellEffect::Push) if spell.power(level).0 < 0 => {
                                     tr("당기기", "Pull")
                                 }
-                                Some(crt_core::SpellEffect::Push) => tr("밀기", "Push"),
+                                Some(crt_core::SpellEffect::Push) => tr("밀치기", "Push"),
                                 Some(crt_core::SpellEffect::Dash) => tr("돌진", "Dash"),
                                 _ if spell.flags.contains("SWAP_POS")
                                     && w.map().catalog().extended_spells() =>

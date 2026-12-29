@@ -89,40 +89,52 @@ fn loot(v: &Value) -> Vec<Loot> {
 /// The Korean text of a BN message of these jobs.
 pub(crate) fn korean(english: &str) -> Option<&'static str> {
     Some(match english {
-        "You pry open the door." => "문을 지레로 열었습니다.",
-        "You pry, but cannot pry open the door." => "지레질했지만 문이 열리지 않습니다.",
-        "You damage the door!" => "문이 부서졌습니다!",
-        "You pry open the window." => "창문을 지레로 열었습니다.",
-        "You pry, but cannot pry open the window." => "지레질했지만 창문이 열리지 않습니다.",
-        "You break the glass." => "유리가 깨졌습니다.",
-        "You lift the manhole cover." => "맨홀 뚜껑을 들어 올렸습니다.",
-        "You pry, but cannot lift the manhole cover." => {
-            "지레질했지만 맨홀 뚜껑이 들리지 않습니다."
+        "You pry open the door." => "지레질해 문을 열었습니다.",
+        "You pry, but cannot pry open the door." => "지레질을 시도했지만, 문이 열리지 않았습니다.",
+        "You damage the door!" => "문을 망가뜨립니다!",
+        "You pry open the window." => "지레질해 창문을 열었습니다.",
+        "You pry, but cannot pry open the window." => {
+            "지레질을 시도했지만, 창문이 열리지 않았습니다."
         }
-        "You pry open the gate." => "철문을 지레로 열었습니다.",
-        "You pry, but cannot pry open the gate." => "지레질했지만 철문이 열리지 않습니다.",
-        "You wedge open the coffin." => "관 뚜껑을 비집어 열었습니다.",
-        "You pry, but the coffin remains closed." => "지레질했지만 관이 열리지 않습니다.",
-        "You pop open the crate." => "나무 상자를 열었습니다.",
-        "You pry, but cannot pop open the crate." => "지레질했지만 나무 상자가 열리지 않습니다.",
-        "You pry open the safe." => "금고를 지레로 열었습니다.",
-        "You pry, but cannot pry open the safe." => "지레질했지만 금고가 열리지 않습니다.",
-        "Your clumsy attempt jams the safe!" => "서툰 지레질에 금고가 고장 났습니다!",
-        "You pry open the display case." => "진열장을 지레로 열었습니다.",
-        "You pry, but cannot pry open the display." => "지레질했지만 진열장이 열리지 않습니다.",
+        "You break the glass." => "유리를 깨뜨렸습니다.",
+        "You lift the manhole cover." => "맨홀 뚜껑을 들어올립니다.",
+        "You pry, but cannot lift the manhole cover." => {
+            "지레질을 시도했지만, 맨홀 뚜껑을 들어올리지 못했습니다."
+        }
+        "You pry open the gate." => "지레질해 철책 문을 열었습니다.",
+        "You pry, but cannot pry open the gate." => {
+            "지레질을 시도했지만, 철책 문이 열리지 않았습니다."
+        }
+        "You wedge open the coffin." => "관 뚜껑을 쐐기질해 열었습니다.",
+        "You pry, but the coffin remains closed." => {
+            "지레질을 시도했지만, 관 뚜껑이 열리지 않았습니다."
+        }
+        "You pop open the crate." => "상자를 열었습니다.",
+        "You pry, but cannot pop open the crate." => {
+            "지레질을 시도했지만, 상자가 열리지 않았습니다."
+        }
+        "You pry open the safe." => "지레질해 금고를 열었습니다.",
+        "You pry, but cannot pry open the safe." => {
+            "지레질을 시도했지만, 금고가 열리지 않았습니다."
+        }
+        "Your clumsy attempt jams the safe!" => "섣불리 시도하다가 금고 자물쇠가 망가졌습니다!",
+        "You pry open the display case." => "지레질해 장식장을 열었습니다.",
+        "You pry, but cannot pry open the display." => {
+            "지레질을 시도했지만, 장식장이 열리지 않았습니다."
+        }
         "With a satisfying click, the lock on the gate opens." => {
-            "딸깍 소리와 함께 철문의 자물쇠가 열렸습니다."
+            "기분좋은 딸깍소리와 함께 대문의 자물쇠가 열립니다."
         }
         "With a satisfying click, the lock on the gun safe door opens." => {
-            "딸깍 소리와 함께 총기 금고의 자물쇠가 열렸습니다."
+            "기분좋은 딸깍소리와 함께 총기 금고의 자물쇠가 열립니다!"
         }
         "With a satisfying click, the display case slides open." => {
-            "딸깍 소리와 함께 진열장이 열렸습니다."
+            "기분좋은 딸깍소리와 함께 장식장의 자물쇠가 열립니다."
         }
         "With a satisfying click, the lock on the door opens." => {
-            "딸깍 소리와 함께 문의 자물쇠가 열렸습니다."
+            "기분좋은 딸깍소리와 함께 문의 잠금 장치가 열립니다."
         }
-        "The door swings open…" => "문이 활짝 열립니다…",
+        "The door swings open…" => "문이 활짝 열립니다...",
         "The lock opens…" => "자물쇠가 열립니다…",
         _ => return None,
     })

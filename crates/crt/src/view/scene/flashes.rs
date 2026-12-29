@@ -191,7 +191,7 @@ impl Flashes {
             } else if grazed {
                 (
                     TextKind::Grazing,
-                    view.language.text("스침.", "Grazing hit."),
+                    view.language.text("스침", "Grazing hit."),
                 )
             } else {
                 (TextKind::Dealt, "")

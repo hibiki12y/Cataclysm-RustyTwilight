@@ -77,7 +77,7 @@ impl View {
             MonsterAttitude::Attack => (DANGER, tr("공격", "Attack")),
             MonsterAttitude::Follow => (AMBER, tr("추적", "Follow")),
             MonsterAttitude::Flee => (WATER, tr("도주", "Flee")),
-            MonsterAttitude::Ignore => (PALE, tr("무관심", "Ignore")),
+            MonsterAttitude::Ignore => (PALE, tr("무시", "Ignore")),
             MonsterAttitude::Friend => (MINT, tr("우호", "Friend")),
         }
     }
@@ -112,7 +112,7 @@ impl View {
         );
         let room = usize::from(cols).saturating_sub(keys.width());
         let weapon = hand.map_or_else(
-            || fit_name(tr("맨손", "Unarmed"), room),
+            || fit_name(tr("비무장", "Unarmed"), room),
             |name| name.fit(room),
         );
         format!("{}{}", self.paint(PALE, keys), self.paint(WATER, weapon))
@@ -147,8 +147,8 @@ impl View {
     /// A resident who attacks the survivor, with the sign of the map.
     fn resident_threat(&self, world: &World, npc: &Npc) -> Threat {
         let state = match world.resident_mood(npc.id) {
-            Some(ResidentMood::Fleeing(_)) => self.language.text("도주", "Fleeing"),
-            _ => self.language.text("적대", "Hostile"),
+            Some(ResidentMood::Fleeing(_)) => self.language.text("도망침", "Fleeing"),
+            _ => self.language.text("적대적", "Hostile"),
         };
         Threat {
             at: npc.position,
@@ -249,7 +249,7 @@ impl View {
                 format!(
                     "{} {part}  {} {blocked}",
                     tr("피격", "Last"),
-                    tr("막음", "Block")
+                    tr("막기", "Block")
                 ),
             ));
         } else if game.encounter.is_some() {
@@ -353,7 +353,7 @@ impl View {
                 profile.strength,
                 tr("민첩", "DEX"),
                 profile.dexterity,
-                tr("근접", "Melee"),
+                tr("근접전투", "Melee"),
                 profile.melee
             ),
             self.paint(

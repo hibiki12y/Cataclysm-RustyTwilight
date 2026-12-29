@@ -648,7 +648,7 @@ fn a_rider_walks_and_takes_the_wheel_by_keys() {
     );
     game.replay("b").unwrap();
     assert!(!game.mission.world.passenger_only());
-    panel(&game, &[("운전대를 잡았습니다", "take control")]);
+    panel(&game, &[("조종간을 붙잡습니다", "take control")]);
     game.replay("$").unwrap();
     panel(
         &game,

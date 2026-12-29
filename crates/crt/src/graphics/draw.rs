@@ -595,7 +595,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         self.fill(panel, PANEL)?;
         self.border(panel, LINE)?;
         self.fill(Rect::new(340, 110, 600, 4), RUST)?;
-        self.text(376, 136, 528, 2, tr("언어", "Language"), AMBER)?;
+        self.text(376, 136, 528, 2, tr("표시언어", "Language"), AMBER)?;
         let current = client.language.locale().index();
         for (i, locale) in LOCALES.iter().enumerate() {
             let x = 376 + (i / 7) as i32 * 276;
@@ -697,7 +697,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         self.button(
             Rect::new(654, 249, 325, 42),
             Command::Music,
-            &format!("{}  {}", tr("배경 음악", "Music"), on(prefs.music)),
+            &format!("{}  {}", tr("음악", "Music"), on(prefs.music)),
         )?;
         self.button(Rect::new(654, 304, 80, 42), Command::Volume(-10), "-")?;
         self.center(
@@ -736,10 +736,10 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             AQUA,
         )?;
         for (i, name) in [
-            tr("북", "North"),
-            tr("서", "West"),
-            tr("남", "South"),
-            tr("동", "East"),
+            tr("북쪽", "North"),
+            tr("서쪽", "West"),
+            tr("남쪽", "South"),
+            tr("동쪽", "East"),
             tr("장비", "Gear"),
             tr("주변", "Nearby"),
             tr("제작", "Craft"),

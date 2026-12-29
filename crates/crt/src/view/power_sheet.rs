@@ -97,9 +97,9 @@ fn usage(b: &Bionic, toggled: Option<bool>, language: Language) -> Vec<String> {
     if let Some(on) = toggled {
         out.push(
             if on {
-                tr("켬", "ON")
+                tr("켜짐", "ON")
             } else {
-                tr("끔", "OFF")
+                tr("꺼짐", "OFF")
             }
             .to_owned(),
         );

@@ -18,9 +18,9 @@ pub(crate) const HIBERNATE: u64 = 103;
 pub(crate) fn power_name(language: Language, power: BodyPower) -> &'static str {
     let (ko, en) = match power {
         BodyPower::Hibernate => ("동면", "Hibernation"),
-        BodyPower::Ruminant => ("반추위", "Ruminant"),
-        BodyPower::Grazer => ("풀 뜯기", "Grazer"),
-        BodyPower::Proboscis => ("대롱 주둥이", "Proboscis"),
+        BodyPower::Ruminant => ("되새김동물", "Ruminant"),
+        BodyPower::Grazer => ("방목가축", "Grazer"),
+        BodyPower::Proboscis => ("모기 주둥이", "Proboscis"),
         BodyPower::BeakHum => ("벌새 부리", "Hummingbird beak"),
         BodyPower::WingsBird => ("새 날개", "Bird wings"),
         BodyPower::WingsBat => ("박쥐 날개", "Bat wings"),

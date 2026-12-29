@@ -71,7 +71,7 @@ fn may_start(world: &World<'_>, order: &Order) -> Result<SkillPractice, Words> {
     let (rule, charges, cost) = tool(world, order)?;
     if charges < cost {
         return Err(Words::new(
-            "충전량이 부족합니다.",
+            "도구의 충전량이 부족합니다.",
             "This tool doesn't have enough charges.",
         ));
     }
@@ -131,7 +131,7 @@ fn turn(world: &mut World<'_>, work: &mut Work) -> Result<Flow> {
         }
         if i32::from(world.skill(&rule.skill)) >= rule.max_level {
             return Ok(Flow::Cancel(Words::new(
-                "이것으로는 더 배울 것이 없습니다.",
+                "이것으로는 더 이상 배울 수 없습니다.",
                 "You can no longer learn anything from this.",
             )));
         }
@@ -142,7 +142,7 @@ fn turn(world: &mut World<'_>, work: &mut Work) -> Result<Flow> {
     }
     if world.needs().is_some_and(|n| n.fatigue >= DEAD_TIRED) {
         return Ok(Flow::Cancel(Words::new(
-            "너무 지쳐 계속할 수 없습니다.",
+            "계속하기에는 너무 지쳤다.",
             "You're too tired to continue.",
         )));
     }

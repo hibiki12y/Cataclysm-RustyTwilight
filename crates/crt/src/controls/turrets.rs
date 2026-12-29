@@ -24,7 +24,7 @@ use crate::{
 pub(crate) const PANEL: PanelDef = PanelDef {
     id: "vehicle-turrets",
     key: None,
-    label: ("포탑", "Turrets"),
+    label: ("터렛", "Turrets"),
     available: |session| {
         let game = &session.mission;
         !game.phase.finished()
@@ -82,7 +82,7 @@ fn list(session: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
             .collect();
         if views.iter().filter(|view| !view.hand_only).count() > 1 {
             let detail = match world.group_turrets(v.id) {
-                Ok(ready) => format!("{} {}", lang.text("준비됨", "ready"), ready.len()),
+                Ok(ready) => format!("{} {}", lang.text("준비", "ready"), ready.len()),
                 Err(fault) => turret_fault(lang, fault, false),
             };
             list.rows.push(PanelRow {
@@ -109,7 +109,7 @@ fn list(session: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
             };
             // The reason comes first, so a narrow screen never cuts it.
             let mut detail = vec![fault.map_or_else(
-                || lang.text("준비됨", "ready").to_owned(),
+                || lang.text("준비", "ready").to_owned(),
                 |fault| turret_fault(lang, fault, view.tanks),
             )];
             let beside = world.player().x.abs_diff(view.square.x) <= 1
@@ -153,7 +153,7 @@ fn list(session: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
                 list.action('l', lang.text("장전", "Load"));
             }
             if view.rounds > 0 {
-                list.action('u', lang.text("빼기", "Unload"));
+                list.action('u', lang.text("비우기", "Unload"));
             }
         }
         if view.modes > 1 {

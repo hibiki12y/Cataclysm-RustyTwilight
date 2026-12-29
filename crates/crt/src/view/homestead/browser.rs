@@ -70,15 +70,15 @@ impl Language {
         let tr = |ko, en| self.text(ko, en);
         match tab {
             "FAVORITE" => tr("즐겨찾기", "Favorite"),
-            "ALL" => tr("전체", "All"),
+            "ALL" => tr("전부", "All"),
             "CONSTRUCT" => tr("건설", "Constructions"),
             "WORKSHOP" => tr("작업장", "Workshop"),
             "FURN" => tr("가구", "Furniture"),
-            "DIG" => tr("굴착과 채굴", "Digging and Mining"),
+            "DIG" => tr("채굴", "Digging and Mining"),
             "REPAIR" => tr("수리", "Repairing"),
             "REINFORCE" => tr("보강", "Reinforcing"),
             "DECORATE" => tr("장식", "Decorative"),
-            "FARM_WOOD" => tr("농사와 벌목", "Farming and Woodcutting"),
+            "FARM_WOOD" => tr("경작/벌목", "Farming and Woodcutting"),
             "WINDOWS" => tr("창문", "Windows"),
             "RECREATION" => tr("오락용 가구", "Recreational Furniture"),
             "FILTER" => tr("검색 결과", "Filter"),
@@ -123,7 +123,7 @@ impl View {
                 WATER,
                 line(&format!(
                     "{}  {tail}{}",
-                    tr("검색", "Filter"),
+                    tr("필터", "Filter"),
                     if menu.editing { "_" } else { "" }
                 )),
             ));
