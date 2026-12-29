@@ -2224,6 +2224,10 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
   const split = el('div', 'list-split-body');
   const rowsWrap = el('div', 'list-scroll-wrap');
   const rows = Array.isArray(list.rows) ? list.rows : [];
+  // The text of one thing, a line per row. No row has more to tell.
+  if (['look', 'listitems'].includes(list.id) && rows.length && rows.every(row => !row.detail && row.cells?.length === 1)) {
+    split.className += ' is-text';
+  }
   const editor = handlers.keymap === 'bn' && nearbyEditor(snapshot);
   const itemTab = nearby && (!list.tabs || list.tabs.active === 0) && (editor || nearbyChoice(list, 'o'));
   const visibleRows = windowedSlice(rows, selectedIndex, MAX_MODAL_DOM_ROWS);

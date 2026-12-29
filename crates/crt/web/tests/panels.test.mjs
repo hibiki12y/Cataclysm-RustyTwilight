@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { translateDomKey } from '../protocol.js';
-import { buildActionMenuItems, buildPauseMenuItems, moveCharacterFocus, renderActionMenuModal, renderHelpModal, renderMenuModal, renderScreenModal, renderSidebar, renderUtilityBar } from '../panels.js';
+import { buildActionMenuItems, buildPauseMenuItems, moveCharacterFocus, renderActionMenuModal, renderHelpModal, renderListModal, renderMenuModal, renderScreenModal, renderSidebar, renderUtilityBar } from '../panels.js';
 
 function withDocument(t) {
   const element = () => ({
@@ -559,4 +559,36 @@ test('crafting separates selection from confirmation and locks stale picks in a 
     }
   }
   assert.equal(chosen.length, 2);
+});
+
+// What: a long text, such as a newspaper, has the whole width of the list
+// window. Why: beside an empty pane its lines ended in dots on a phone. How: a
+// page of text rows, and a list whose row has a detail of its own.
+test('a page of text in the list of things in view has no pane beside it', (t) => {
+  const { element } = withDocument(t);
+  const split = (rows) => {
+    const modal = element();
+    const list = { id: 'listitems', title: 'newspaper page', rows, actions: [] };
+    renderListModal(modal, element(), { mode: 'panel', list, actions: [] }, 'player', 'en', {});
+    return modal.children.find(node => node.className?.startsWith('list-split-body')).className;
+  };
+  const line = (id, detail = '') => ({ id, cells: ['CRACKDOWN ON CLINICS.'], detail, enabled: true, selected: id === 1 });
+  assert(split([line(1), line(2)]).includes('is-text'));
+  assert(!split([line(1), line(2, 'A page.')]).includes('is-text'));
+});
+
+// What: the names of the limbs fill five columns, as in BN, and the Korean
+// legs have its short names. Why: a longer name pushed its bar out of the
+// window. How: read the labels of six limbs in both languages.
+test('the names of the limbs leave room for their bars', (t) => {
+  const { element } = withDocument(t);
+  const limbs = ['head', 'torso', 'arm_l', 'arm_r', 'leg_l', 'leg_r'].map(id => ({ id, hp: 84, max_hp: 84 }));
+  for (const [language, names] of [
+    ['ko', ['머리 :', '상체 :', '왼팔 :', '오른팔:', '좌다리:', '우다리:']],
+    ['en', ['HEAD :', 'TORSO:', 'L ARM:', 'R ARM:', 'L LEG:', 'R LEG:']],
+  ]) {
+    const bnLimbs = element();
+    renderSidebar({ bnLimbs }, { snapshot: { hud: { limbs } }, prefs: { language } });
+    assert.deepEqual(bnLimbs.children.map(row => row.children[0].textContent), names);
+  }
 });

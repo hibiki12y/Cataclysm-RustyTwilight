@@ -1078,6 +1078,10 @@ body {
   overflow: hidden;
 }
 
+.list-split-body.is-text { grid-template-columns: minmax(0, 1fr); }
+.is-text > .list-detail-pane { display: none; }
+.is-text .list-cell-first { white-space: normal; overflow-wrap: anywhere; }
+
 .list-scroll-wrap {
   overflow-y: auto;
   min-height: 0;
