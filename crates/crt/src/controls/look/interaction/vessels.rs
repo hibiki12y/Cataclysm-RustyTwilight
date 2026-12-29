@@ -4,6 +4,7 @@ use anyhow::Result;
 use crt_core::{FurnaceState, Item, Point, ProcessingKind, VesselView, World};
 
 use super::{examine, Language, Message, Session, Tone};
+use crate::view::names::said_name;
 
 /// One line in both languages.
 struct Line(String, String);
@@ -24,7 +25,7 @@ enum Then {
 
 fn names(world: &World, kind: Item) -> (String, String) {
     (
-        Language::Ko.item_name_of(world, kind).to_owned(),
+        said_name(Language::Ko, world, kind).to_owned(),
         Language::En.item_name_of(world, kind).to_owned(),
     )
 }

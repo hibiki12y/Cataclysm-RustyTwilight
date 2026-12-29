@@ -17,6 +17,7 @@ use crate::{
     },
     messages::Message,
     mission::Mission,
+    translate::Tongue,
     view::{
         marks::Tone,
         panels::{ListPanel, PanelRow},
@@ -343,7 +344,7 @@ pub(crate) fn done(
     tone: Tone,
     text: impl Fn(&Mission, Language) -> String,
 ) -> Step {
-    let [ko, en] = [Language::Ko, Language::En].map(|lang| text(&game.mission, lang));
+    let [ko, en] = [Tongue::bundled_korean(), Language::En].map(|lang| text(&game.mission, lang));
     game.tell(Message::new(tone, ko.trim(), en.trim()));
     Step::Changed
 }

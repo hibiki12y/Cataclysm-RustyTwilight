@@ -12,7 +12,7 @@ use crate::{
 };
 
 fn name<'a>(language: Language, world: &'a World, kind: Item) -> &'a str {
-    language.item_name_of(world, kind)
+    super::names::said_name(language, world, kind)
 }
 
 fn denial(language: Language, denial: ToolModDenial) -> String {

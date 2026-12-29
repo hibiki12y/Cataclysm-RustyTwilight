@@ -202,7 +202,7 @@ pub(crate) fn refused(world: &World, item: u64, denial: DeviceDenial) -> (String
     let named = |ko: &str, en: &str| {
         let name = |language: Language| {
             let kind = world.instance(item).map(|it| it.kind);
-            kind.map_or("", |kind| language.item_name_of(world, kind))
+            kind.map_or("", |kind| super::names::said_name(language, world, kind))
         };
         (
             ko.replace("{}", name(Language::Ko)),

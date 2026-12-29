@@ -865,8 +865,8 @@ fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -
             let names = missing
                 .iter()
                 .map(|id| {
-                    let def = world.map().catalog().item_definition(id);
-                    def.map_or(id.as_str(), |def| language.item_name(def))
+                    let kind = world.map().catalog().item_kind(id);
+                    kind.map_or(id.as_str(), |kind| said_name(language, world, kind))
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
