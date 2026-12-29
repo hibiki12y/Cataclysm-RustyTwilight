@@ -599,6 +599,9 @@ impl World<'_> {
         );
         ensure!(
             obj.born_at == 0
+                || (obj.liquid.is_none()
+                    && (1..=i128::from(self.elapsed_moves)).contains(&obj.born_at)
+                    && self.tracks_transform_age(kind))
                 || (self.needs.is_some()
                     && obj.born_at <= i128::from(self.elapsed_moves)
                     && (obj.born_at >= 0

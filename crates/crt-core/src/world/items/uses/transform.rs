@@ -451,9 +451,14 @@ impl<'a> World<'a> {
         let fitted = self.fitted_kind(to, self.toolmods(id));
         let capacity = fitted.map_or(0, |tool| tool.capacity);
         let ammo = target_ammo.and_then(|a| data.item_kind(a));
+        let finished_wait = self.tracks_transform_age(self.items.batch(id)?.1.kind)
+            && !self.tracks_transform_age(to);
         let batch = self.items.isolate(id);
         let carried = batch.position.is_none();
         let from = std::mem::replace(&mut batch.kind, to);
+        if finished_wait {
+            batch.born_at = 0;
+        }
         batch.stored_charges = match (ammo, target_charges) {
             (None, Some(charges)) => Some(charges),
             _ => Some(level.min(capacity)),

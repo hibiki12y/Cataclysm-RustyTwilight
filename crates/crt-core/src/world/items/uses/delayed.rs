@@ -2,9 +2,20 @@
 //! `transform_age` turns old, then changes it when the survivor uses it.
 
 use super::{UseDenial, Used, World};
-use crate::{catalog::DelayedTransform, world::gates, Item, Transform, MOVES_PER_TURN};
+use crate::{catalog::DelayedTransform, world::gates, Item, Transform, UseRule, MOVES_PER_TURN};
 
 impl<'a> World<'a> {
+    /// Nonperishable products with a delay need a birthday even in games
+    /// without hunger. Perishable food already has its own clock.
+    pub(in crate::world::items) fn tracks_transform_age(&self, kind: Item) -> bool {
+        self.in_wave(gates::ITEMS_FURNACES_DELAYED)
+            && self.map.catalog().food_stats(kind).is_none()
+            && self.uses_of(kind).is_some_and(|uses| {
+                uses.values()
+                    .any(|action| matches!(action.rule, UseRule::DelayedTransform(_)))
+            })
+    }
+
     /// BN `delayed_transform_iuse::time_to_do` in whole turns (seconds).
     fn delayed_time_left(&self, id: u64, rule: &DelayedTransform) -> Option<i64> {
         let (_, batch) = self.items.batch(id)?;
@@ -108,7 +119,7 @@ impl<'a> World<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Action, Catalog, MapSpec, Outcome, Point, Survivor, UseRule, Wave};
+    use crate::{Action, Catalog, MapSpec, Outcome, Point, Survivor, Wave};
     use serde_json::json;
     use std::{path::Path, sync::OnceLock};
 
@@ -333,6 +344,62 @@ mod tests {
         assert_eq!(w.instance(id).unwrap().kind, from);
         assert_eq!(w.instances().count(), 1);
         assert!(!w.holds_items(id));
+    }
+
+    /// A nonfood timer must survive a save and end when the type changes.
+    /// Make a brick late, use it on the last turn and reload both stages.
+    #[test]
+    fn a_crafted_brick_keeps_only_its_own_wait() {
+        let mut w = world(Wave::CURRENT);
+        w.advance_time(110_000 * MOVES_PER_TURN).unwrap();
+        let mut out = Vec::new();
+        w.make_product("soft_adobe_brick", 1, BESIDE, None, &mut out)
+            .unwrap();
+        let id = out[0];
+        let made = w.elapsed_moves();
+        w.apply(Action::Pickup(id));
+        let elapsed = (w.elapsed_moves() - made) as u32;
+        w.advance_time(100_799 * MOVES_PER_TURN - elapsed).unwrap();
+        let mut resumed = world(Wave::CURRENT);
+        resumed
+            .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        let action = resumed
+            .item_uses()
+            .into_iter()
+            .find(|u| u.item == id)
+            .unwrap();
+        assert_eq!(action.denial, Some(UseDenial::NotReady(1)));
+        resumed.advance_time(MOVES_PER_TURN).unwrap();
+        let used = resumed.use_item(id, action.slot).unwrap();
+        assert_eq!(resumed.item_id(used.after), "adobe_brick");
+        let mut w = world(Wave::CURRENT);
+        w.restore_snapshot(&resumed.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(w.instance(id).unwrap().kind, used.after);
+        assert_eq!(w.items.batch(id).unwrap().1.born_at, 0);
+    }
+
+    /// Delayed items only accept a birthday within the campaign. Try a
+    /// negative one, a future one and one on an unrelated object.
+    #[test]
+    fn crafting_delays_do_not_allow_arbitrary_birthdays() {
+        for (name, time) in [
+            ("soft_adobe_brick", -1),
+            ("soft_adobe_brick", 101),
+            ("rock", 1),
+        ] {
+            let mut w = world(Wave::CURRENT);
+            let id = w
+                .give_starting_item(data().item_kind(name).unwrap())
+                .unwrap();
+            w.advance_time(100).unwrap();
+            w.items.isolate(id).born_at = time;
+            let mut resumed = world(Wave::CURRENT);
+            assert!(resumed
+                .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+                .is_err());
+        }
     }
 
     /// Checks: released wave `0.209.0` hides `delayed_transform` from
