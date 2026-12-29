@@ -937,11 +937,19 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
             let Some(key) = route.next(game) else {
                 return Err(Refused::WalkStopped.because("the way ahead changed"));
             };
+            let travels = route.is_chart_walk();
             saved = press_key(key, game, storage)?;
             if saved && route.advance(game) {
                 *walk = Some(route);
             } else if saved && route.is_chart_walk() {
                 return Err(Refused::WalkStopped.because("cannot continue to the next waypoint"));
+            } else if saved && travels {
+                // Only an arrival takes the trip off the route.
+                game.observe_message(crate::messages::Message::new(
+                    crate::view::marks::Tone::Info,
+                    "목적지에 도착했습니다.",
+                    "You have reached your destination.",
+                ));
             }
         }
         Command::Stop {} => {}

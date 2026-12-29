@@ -78,8 +78,12 @@ impl Load {
 impl Survivor {
     /// Creature::weight_capacity for a medium human plus Character's strength bonus.
     pub fn weight_capacity_mg(self) -> u64 {
-        (13 + u64::from(self.strength) * 4) * 1_000_000
+        weight_capacity_mg(self.strength)
     }
+}
+
+pub(in crate::world) fn weight_capacity_mg(strength: u8) -> u64 {
+    (13 + u64::from(strength) * 4) * 1_000_000
 }
 
 impl World<'_> {

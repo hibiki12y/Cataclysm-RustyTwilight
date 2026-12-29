@@ -344,6 +344,14 @@ impl World<'_> {
         self.clone().shove_grabbed_vehicle(dir).err()
     }
 
+    /// The square that the held vehicle runs into on the step in `dir`, as the
+    /// `blocker_name` of BN. `None` if something else stops the step.
+    pub fn drag_obstacle(&self, dir: Direction) -> Option<Point> {
+        let (drag, grab) = (self.drag_plan(dir)?, self.vehicle_grab()?);
+        let dest = self.player.neighbor(dir)?;
+        self.clone().follow_hand(grab, drag, dest).err()?
+    }
+
     /// The step of a survivor who holds a vehicle.
     pub(in crate::world) fn grabbed_step(&mut self, dir: Direction) -> Outcome {
         if self.drag_plan(dir).is_none() {
@@ -378,16 +386,25 @@ impl World<'_> {
         outcome
     }
 
-    /// Put the held vehicle where it follows a step to `dest`.
-    fn follow_hand(&mut self, grab: VehicleGrab, drag: Drag, dest: Point) -> bool {
-        [Some(drag.pose), drag.other]
-            .into_iter()
-            .flatten()
-            .any(|pose| {
-                dest.neighbor(pose.held).is_some_and(|held| {
-                    self.drag_to(grab.vehicle, grab.part, pose.facing, held, dest)
-                })
-            })
+    /// Put the held vehicle where it follows a step to `dest`. The error is the
+    /// square that the last try ran into.
+    fn follow_hand(
+        &mut self,
+        grab: VehicleGrab,
+        drag: Drag,
+        dest: Point,
+    ) -> Result<(), Option<Point>> {
+        let mut hit = None;
+        for pose in [Some(drag.pose), drag.other].into_iter().flatten() {
+            let Some(held) = dest.neighbor(pose.held) else {
+                continue;
+            };
+            match self.drag_to(grab.vehicle, grab.part, pose.facing, held, dest) {
+                Ok(()) => return Ok(()),
+                Err(at) => hit = at.or(hit),
+            }
+        }
+        Err(hit)
     }
 
     /// BN turns the vehicle before it looks for obstacles and does not turn it
@@ -442,7 +459,7 @@ impl World<'_> {
             // Only the vehicle running into something was an effort.
             ShoveRefusal::Blocked => {
                 let dest = self.player.neighbor(dir).expect("planned");
-                if self.clone().follow_hand(grab, drag, dest) {
+                if self.clone().follow_hand(grab, drag, dest).is_ok() {
                     return;
                 }
                 let Some((required, _)) = self.drag_effort(grab.vehicle) else {
@@ -522,7 +539,7 @@ impl World<'_> {
         let step = next
             .step_without(grab.vehicle, dest)
             .ok_or(ShoveRefusal::Blocked)?;
-        if !next.follow_hand(grab, drag, dest) {
+        if next.follow_hand(grab, drag, dest).is_err() {
             return Err(ShoveRefusal::Blocked);
         }
         if next.grabbed() || next.nyctophobia_blocks_move(dest, next.running) {
@@ -676,6 +693,7 @@ mod tests {
     fn follow(w: &mut World<'_>, dir: Direction) -> bool {
         let (grab, drag) = (w.vehicle_grab().unwrap(), w.drag_plan(dir).unwrap());
         w.follow_hand(grab, drag, w.player.neighbor(dir).unwrap())
+            .is_ok()
     }
 
     /// The squares of the rear wheel, the saddle and the front wheel.
@@ -1032,6 +1050,8 @@ mod tests {
         assert_eq!(left.vehicle_grab(), held);
 
         ground(&mut w, at(6, 4), "t_wall");
+        // BN names what the second try ran into.
+        assert_eq!(w.drag_obstacle(Direction::NorthEast), Some(at(6, 4)));
         let (before, moves) = (bike(&w, id), w.elapsed_moves);
         assert_eq!(
             w.apply(Action::Step(Direction::NorthEast)),

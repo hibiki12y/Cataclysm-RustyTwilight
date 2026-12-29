@@ -149,6 +149,50 @@ fn the_look_window_hides_unseen_squares_and_stays_private() {
     assert!(!there.contains("Move cost"), "{there}");
 }
 
+/// What: a loaded Bright Nights world has the look window too. Why: it once
+/// kept the ordinary sidebar, so nothing on the screen gave the terrain or the
+/// move cost of a square. How: look at the survivor's square, then at the next
+/// one, use the keys that the window names, and load a save made meanwhile. A
+/// spectator gets no window.
+#[test]
+fn an_imported_world_has_the_look_window() {
+    let road = serde_json::json!([["road_ew", 32400]]);
+    let mut game = crate::tests::campaign::drawn_ground::imported_with(road, "t_sidewalk");
+    let mut table = Table::new(&game);
+    table.done(panel("look"), &mut game);
+    let (player, watch) = wires(&game);
+    assert!(watch.get("look_sheet").is_none());
+    let sheet = &player["look_sheet"];
+    assert_eq!(sheet["at"], serde_json::json!([-7, -7, 0]));
+    let here = texts(&sheet["lines"]);
+    assert_eq!(here[0], "road");
+    assert_eq!(sheet["lines"][0]["right"][0], "Move cost: 100");
+    assert_eq!(here[1], "sidewalk");
+    assert!(here.contains(&"You"), "{here:?}");
+
+    table.press(Input::Right, &mut game);
+    table.press(Input::Char('f'), &mut game);
+    let sheet = wires(&game).0["look_sheet"].clone();
+    assert_eq!(sheet["at"], serde_json::json!([-6, -7, 0]));
+    assert_eq!(sheet["fast"], true);
+    let (data, maps) = crate::client::tests::checkout();
+    let bytes = checkpoint::encode(data, &game).unwrap();
+    let loaded = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+    assert_eq!(wires(&loaded).0["look_sheet"], sheet);
+    table.press(Input::Char('0'), &mut game);
+    let sheet = wires(&game).0["look_sheet"].clone();
+    assert_eq!(sheet["at"], serde_json::json!([-7, -7, 0]));
+    table.press(Input::Char('e'), &mut game);
+    let (player, _) = wires(&game);
+    let rows = player["list"]["rows"].as_array().unwrap();
+    let keys: Vec<_> = rows.iter().map(|row| &row["shortcut"]).collect();
+    assert_eq!(keys, ["c", "f", "t"]);
+    table.press(Input::Esc, &mut game);
+    assert_eq!(wires(&game).0["look_sheet"], sheet);
+    assert!(game.commands().is_empty());
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+}
+
 /// What: the missions window and the world map's own tiles. Why: both show
 /// what the survivor knows. How: open each and compare both browsers.
 #[test]

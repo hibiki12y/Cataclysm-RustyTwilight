@@ -192,6 +192,7 @@ impl World<'_> {
     /// where it ends count, not the way there, and the survivor, who steps to
     /// `dest`, is not in the way. A pull by the rear can leave a mount over
     /// `dest`. The survivor then stands in it, so it must be one to stand in.
+    /// The error is the square that it ran into, if that was the cause.
     pub(super) fn drag_to(
         &mut self,
         id: u32,
@@ -199,28 +200,25 @@ impl World<'_> {
         facing: Direction,
         held: Point,
         dest: Point,
-    ) -> bool {
+    ) -> Result<(), Option<Point>> {
         let Some(old) = self.standing_vehicle(id).cloned() else {
-            return false;
+            return Err(None);
         };
         let mut moved = old.clone();
         // An imported pivot need not be an occupied mount, but a save has the
         // origin of every vehicle on its map.
         if moved.turn_about(part, facing, held).is_none() || self.map.at(moved.origin).is_none() {
-            return false;
+            return Err(None);
         }
         self.note_stowaways(&old);
-        let fits = moved.parts.iter().all(|p| {
-            moved
-                .position(p.offset)
-                .is_some_and(|at| self.open_square(&moved, at).is_some())
-        });
-        if !fits || moved.occupies(dest) && !self.leaves_room(&moved, dest) {
+        let mut squares = moved.parts.iter().map(|p| moved.position(p.offset));
+        let hit = squares.find(|at| !at.is_some_and(|at| self.open_square(&moved, at).is_some()));
+        if hit.is_some() || moved.occupies(dest) && !self.leaves_room(&moved, dest) {
             self.forget_stowaways();
-            return false;
+            return Err(hit.flatten());
         }
         self.settle_nudge(moved, None);
-        true
+        Ok(())
     }
 
     /// Whether the survivor can stand on the mount of `v` over `at`. A saved

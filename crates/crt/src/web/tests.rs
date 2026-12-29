@@ -3691,6 +3691,31 @@ fn scenario_action_suggestions_follow_curtains_and_stay_private() {
     assert_eq!(game.commands(), "o6c6");
 }
 
+/// The status line told of an open window when only its curtains moved. BN
+/// moves the curtains first and the glass second. Open and close both layers
+/// of a shelter window and read the line in both languages.
+#[test]
+fn the_status_line_tells_the_curtains_from_the_glass() {
+    use crate::{
+        client::{status::Status, tests::shelter},
+        view::{snapshot::Snapshot, Language},
+    };
+    let mut game = shelter();
+    for (keys, ko, en) in [
+        ("o6", "커튼을 젖혔습니다.", "Opened the curtains."),
+        ("o6", "창문을 열었습니다.", "Opened the window."),
+        ("c6", "창문을 닫았습니다.", "Closed the window."),
+        ("c6", "커튼을 닫았습니다.", "Closed the curtains."),
+    ] {
+        game.replay(keys).unwrap();
+        for (lang, text) in [(Language::Ko, ko), (Language::En, en)] {
+            let snap = Snapshot::for_web(&game, Status::default(), lang);
+            let line = snap.hud.message.unwrap_or_default();
+            assert!(line.trim_start().starts_with(text), "{line}");
+        }
+    }
+}
+
 /// Older campaigns print private notes directly on both maps. A spectator
 /// must see exactly the terrain and labels from before the note was added.
 #[test]

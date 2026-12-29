@@ -98,7 +98,8 @@ impl Language {
                     detail.extend(self.work_amount(&line.ask));
                     detail.extend(note.map(|words| self.said(words).to_owned()));
                     if line.job.interruption == Interruption::Restart {
-                        detail.push(self.restart_warning().into());
+                        let now = "바로 이어서 하지 않으면 진행도가 사라집니다.";
+                        detail.push(tr(now, "Go on now, or the progress is lost.").into());
                     }
                     if near {
                         detail.extend(self.work_tool(game, line));
@@ -136,7 +137,13 @@ impl Language {
                     detail.extend(self.work_amount(&offer.ask));
                     detail.extend(plan.note.as_ref().map(|note| self.said(note)));
                     if plan.moves > 0 && offer.job.interruption == Interruption::Restart {
-                        detail.push(self.restart_warning().into());
+                        detail.push(
+                            tr(
+                                "멈추면 바로 이어서 하지 않는 한 처음부터 다시 해야 합니다.",
+                                "If interrupted, go on at once or start over.",
+                            )
+                            .into(),
+                        );
                     }
                     if let Some((_, paused)) = &paused {
                         // The engine never gives back work that cannot resume,
@@ -198,13 +205,6 @@ impl Language {
         } else {
             words.en.clone()
         }
-    }
-
-    fn restart_warning(self) -> &'static str {
-        self.text(
-            "멈추면 처음부터 다시 해야 합니다.",
-            "An interruption loses all progress.",
-        )
     }
 
     fn work_title(self, offer: &Offer) -> String {

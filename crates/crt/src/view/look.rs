@@ -1063,9 +1063,16 @@ impl<'w, 'a> Look<'w, 'a> {
             subjects[index] = Some(row);
         }
         if let Some(cell) = visible_cell {
+            let data = self.world().map().catalog();
             for (index, tile) in [(1, cell.furniture), (2, Some(cell.terrain))] {
                 if let (Some(row), Some(tile)) = (&mut subjects[index], tile) {
                     self.describe_harvest(tile, &mut row.detail);
+                    let block = if index == 1 {
+                        data.furniture_takedown(&tile.id)
+                    } else {
+                        data.terrain_takedown(&tile.id)
+                    };
+                    self.describe_takedown(block, &mut row.detail);
                 }
             }
         }

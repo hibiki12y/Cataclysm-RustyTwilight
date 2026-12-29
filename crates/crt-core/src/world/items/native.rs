@@ -863,6 +863,44 @@ mod tests {
         assert!(old.own_pickups().is_empty());
     }
 
+    /// What: a report of picked up nails has their number, not one for the
+    /// pack. Why: BN's `show_pickup_message` adds up `item::count`, the charges
+    /// of such items. How: take four nails by hand, then two packs of them and
+    /// a hammer by a step onto their square.
+    #[test]
+    fn a_pickup_counts_the_charges_of_a_pack() {
+        let counts = |w: &World| {
+            let taken = w.last_pickups().iter();
+            let mut counts: Vec<_> = taken
+                .map(|&(kind, n)| (w.item_id(kind).to_owned(), n))
+                .collect();
+            counts.sort();
+            counts
+        };
+        let nails = |n| pack("nail", n, "");
+        let mut w = game();
+        let ids = w.place_bn_stack(HERE, &[nails(4)]).unwrap();
+        assert!(matches!(
+            w.apply(Action::Pickup(ids[0])),
+            Outcome::PickedUp(_)
+        ));
+        assert_eq!(counts(&w), [("nail".to_owned(), 4)]);
+
+        let mut w = game();
+        w.set_manual_pickup(false);
+        let hammer = StartingItem {
+            charges: None,
+            ..pack("hammer", 1, "")
+        };
+        w.place_bn_stack(THERE, &[nails(4), hammer, nails(3)])
+            .unwrap();
+        assert_eq!(w.apply(Action::Step(Direction::East)), Outcome::Moved);
+        assert_eq!(
+            counts(&w),
+            [("hammer".to_owned(), 1), ("nail".to_owned(), 7)]
+        );
+    }
+
     /// A row stands for one object. Reject a count above one and the state
     /// of a magazine that is not there, and leave the world as it was.
     #[test]

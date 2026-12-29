@@ -53,14 +53,12 @@ import {
   inspectTarget,
   isFramedWindow,
   isKorean,
-  isTuiKeybindLine,
   KeyRepeatGuard,
   loadPreferences,
   LOCALES,
   localizeInspectText,
   lookCursorFocus,
   mapClickCommand,
-  MAX_LOG_ENTRIES,
   MAX_RECONNECT_ATTEMPTS,
   normalizeKeymapMode,
   normalizeLocale,
@@ -71,8 +69,6 @@ import {
   parseServerMessage,
   planEditSubmission,
   pointedLookCommand,
-  redactApproxClockText,
-  refusalText,
   resolveEffectiveRole,
   resolveGameplayKey,
   resolveInitialLanguage,
@@ -223,8 +219,6 @@ let menuIndex = 0;
 let optionsTab = 'ui';
 /** @type {boolean[] | null} */
 let cachedSlotsUsed = null;
-/** @type {number | null} */
-let prevSnapshotAction = null;
 let pendingStopSuppress = false;
 let pendingRecipeKey = false;
 /** @type {number | null} */
@@ -244,9 +238,6 @@ let lastRefused = null;
 /** @type {{ x: number, y: number, text: string } | null} */
 let inspectState = null;
 let lastInspectKey = '';
-/** @type {Array<{ kind: 'event' | 'msg' | 'refused', count: number, text: string }>} */
-const logs = [];
-let lastLogKey = '';
 let tilesetLoading = false;
 let loadingTilesetName = '';
 /** @type {string | null} */
@@ -541,82 +532,8 @@ function requestInspect(force = false) {
   sendMessage({ type: 'inspect', x: target.x, y: target.y });
 }
 
-/**
- * Appends new event/message entries to the rolling sidebar log without duplicating
- * across zero-time modal toggles or language switches, collapsing repeats with ×N.
- * @param {any} snap
- */
-function recordSnapshotLogs(snap) {
-  if (!snap) return;
-  if (
-    prevSnapshotAction !== null &&
-    typeof snap.action === 'number' &&
-    snap.action < prevSnapshotAction
-  ) {
-    logs.length = 0;
-    lastLogKey = '';
-    pushLog('event', isKorean(activeLang) ? '--- 저장 상태 불러옴 ---' : '--- Loaded save ---');
-  }
-  if (typeof snap.action === 'number') {
-    prevSnapshotAction = snap.action;
-  }
-  const rawEvent = typeof snap.hud?.event === 'string' ? snap.hud.event.trim() : '';
-  const rawMsg = typeof snap.hud?.message === 'string' ? snap.hud.message.trim() : '';
-  const event = isTuiKeybindLine(rawEvent) ? '' : rawEvent;
-  const msg = isTuiKeybindLine(rawMsg) ? '' : rawMsg;
-  // A text screen temporarily clears both lines without a new game action.
-  if (!event && !msg) return;
-  const key = `${snap.action}|${event}|${msg}`;
-  if (key === lastLogKey) return;
-  lastLogKey = key;
-  if (event) pushLog('event', event);
-  if (msg && msg !== event) pushLog('msg', msg);
-}
-
-/**
- * @param {'event' | 'msg' | 'refused'} kind
- * @param {string} text
- */
-function pushLog(kind, text) {
-  if (!text) return;
-  const last = logs[logs.length - 1];
-  if (last && last.kind === kind && last.text === text) {
-    last.count += 1;
-    return;
-  }
-  logs.push({ kind, count: 1, text });
-  if (logs.length > MAX_LOG_ENTRIES) {
-    logs.splice(0, logs.length - MAX_LOG_ENTRIES);
-  }
-}
-
 function approxClockActive() {
   return Boolean(snapshot?.hud?.approx_clock && !snapshot?.hud?.clock);
-}
-
-/**
- * Prefers server-backed colored `snapshot.messages` (oldest-first) when present
- * and falls back to the client rolling log buffer.
- * @returns {Array<{ id?: number, kind?: string, tone?: string, count?: number, text: string }>}
- */
-function effectiveLogs() {
-  const approx = approxClockActive();
-  if (Array.isArray(snapshot?.messages) && snapshot.messages.length > 0) {
-    return snapshot.messages.slice(-MAX_LOG_ENTRIES).map((entry) => ({
-      id: entry.id,
-      at: entry.at,
-      tone: entry.tone,
-      age: entry.age,
-      count: entry.count ?? 1,
-      text: redactApproxClockText(entry.text ?? '', approx),
-    }));
-  }
-  return logs.map((entry) => ({
-    kind: entry.kind,
-    tone: entry.kind === 'refused' ? 'danger' : entry.kind === 'event' ? 'good' : 'neutral',
-    count: entry.count,
-    text: redactApproxClockText(entry.text, approx),
-  }));
 }
 
 function sidebarState() {
@@ -625,7 +542,6 @@ function sidebarState() {
     showMinimap,
     role,
     prefs: { ...prefs, language: activeLang },
-    logs: effectiveLogs(),
     inspectState,
     hovered: renderer.visiblePointer(snapshot?.scene),
     tilesetLoading,
@@ -699,7 +615,6 @@ function updateUI() {
   const showLobby = roomEndpoints.roomId !== null && !gateway;
   const showLogout = gateway;
   const approx = approxClockActive();
-  const logEntries = effectiveLogs();
 
   if (els.tilesetSelect) {
     els.tilesetSelect.hidden = gateway || !welcomed;
@@ -793,7 +708,7 @@ function updateUI() {
     },
   });
 
-  renderLogModal(els.logModal, logOpen, logEntries, activeLang, approx, {
+  renderLogModal(els.logModal, logOpen, snapshot?.messages, activeLang, approx, {
     now: snapshot?.log_now,
     keymap: prefs.keymap,
     bindings: canSendCommand(role) && prefs.keymap === 'bn' && snapshot?.overmap_mini?.kind === 'scenario' && prefs.bindings,
@@ -1304,7 +1219,7 @@ function syncCursorCamera(rejected = false) {
 }
 
 /**
- * Applies a newly received Snapshot and runs sound dedup, logs, inspect, and stride timer.
+ * Applies a newly received Snapshot and runs sound dedup, inspect, and stride timer.
  * @param {any} nextSnapshot
  * @param {string | null} [refusedCode=null]
  * @param {boolean} [ignored=false]
@@ -1390,10 +1305,6 @@ function applySnapshot(nextSnapshot, refusedCode = null, ignored = false) {
   // Record shown sprites synchronously on every WS snapshot so backgrounded
   // tabs (e.g. ?role=watch with throttled rAF) stay 100% synced with Player.
   renderer.rememberShownCells(snapshot?.scene, snapshot?.action);
-  if (refusedCode) {
-    pushLog('refused', refusalText(refusedCode, activeLang));
-  }
-  recordSnapshotLogs(snapshot);
   // Blasts play once, like the sounds, and never for the first snapshot.
   if (soundCursor.seen !== null && snapshot?.heard?.action > soundCursor.seen) {
     renderer.startBlasts(snapshot.scene, snapshot.heard.blasts, performance.now(), calmMotion?.matches === true);
@@ -1431,10 +1342,7 @@ function handleServerMessage(msg) {
       actionMenuIndex = 0;
       menuOpen = false;
       pendingStopSuppress = false;
-      prevSnapshotAction = null;
       cachedSlotsUsed = null;
-      logs.length = 0;
-      lastLogKey = '';
       const effective = resolveEffectiveRole(requestedRole, msg.role);
       if (role !== effective) {
         role = effective;
@@ -1576,7 +1484,6 @@ function endAccess(message) {
   snapshot = null;
   inspectState = null;
   cachedSlotsUsed = null;
-  logs.length = 0;
   if (rafId !== null) window.cancelAnimationFrame(rafId);
   rafId = null;
   renderDirty = false;

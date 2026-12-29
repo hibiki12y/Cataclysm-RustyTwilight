@@ -624,8 +624,8 @@ mod tests {
             for part in [
                 tr("시간 26m 00s", "time 26m 00s"),
                 tr(
-                    "멈추면 처음부터 다시 해야 합니다.",
-                    "An interruption loses all progress.",
+                    "멈추면 바로 이어서 하지 않는 한 처음부터 다시 해야 합니다.",
+                    "If interrupted, go on at once or start over.",
                 ),
                 tr("수량 1-12", "amount 1-12"),
                 tr("통나무 3개", "gives 3 logs"),
@@ -713,6 +713,27 @@ mod tests {
                 assert!(row
                     .detail
                     .contains(language.text("도구가 부족합니다.", "Missing tools.")));
+            }
+        }
+    }
+
+    /// What: a rest from work that starts over says that the work must go on
+    /// at once, and other work says nothing. Why: the line told that the
+    /// progress was already gone, but the player can still go on. How: pause
+    /// one job of each kind and read the first row of the list.
+    #[test]
+    fn a_rest_from_fragile_work_tells_how_to_keep_the_progress() {
+        let game = game();
+        for (job, warned) in [(&FRAGILE, true), (&SAMPLE, false)] {
+            let line = offer(job, Target::Here, 1000);
+            let work = paused(&game, &line);
+            for (language, text) in [
+                (Language::En, "Go on now, or the progress is lost."),
+                (Language::Ko, "바로 이어서 하지 않으면 진행도가 사라집니다."),
+            ] {
+                let list = language.work_rows(&game, vec![line.clone()], Some(&work));
+                let shown = painted(&list, 0, 100, 30);
+                assert_eq!(packed(&shown).contains(&packed(text)), warned, "{shown}");
             }
         }
     }

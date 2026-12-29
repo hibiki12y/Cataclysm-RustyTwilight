@@ -24,7 +24,7 @@ const LONG: u64 = 60 * MOVES_PER_TURN as u64;
 
 /// The same text in both languages, or nothing. The Korean one has the names
 /// of BN, as the windows do.
-pub(super) fn both(tone: Tone, text: impl Fn(&View) -> Option<String>) -> Option<Message> {
+pub(crate) fn both(tone: Tone, text: impl Fn(&View) -> Option<String>) -> Option<Message> {
     let [ko, en] = [Tongue::bundled_korean(), Language::En].map(|language| {
         text(&View {
             language,

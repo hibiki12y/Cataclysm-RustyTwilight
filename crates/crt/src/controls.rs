@@ -845,6 +845,8 @@ impl<'a> Session<'a> {
         if matches!(action, Action::Aim(_)) {
             self.commands.push('*');
         }
+        // What stands in the way can walk off while the try takes time.
+        let drag = vehicles::grab::warning(&self.mission.world, action);
         if let Action::Sleep(moves) = action {
             self.start_sleep(moves);
         } else {
@@ -883,24 +885,26 @@ impl<'a> Session<'a> {
             } else {
                 None
             };
+            let mut warning = None;
             if outcome == Outcome::Blocked {
                 if let Some(message) = nudge {
                     self.observe_message(message);
                     return;
                 }
-                if let Some(message) = door_warning(&self.mission.world, action)
+                warning = door_warning(&self.mission.world, action)
                     .or_else(|| friend_warning(&self.mission.world, action))
                     .or_else(|| seat_warning(&self.mission.world, action))
-                    .or_else(|| vehicles::grab::warning(&self.mission.world, action))
-                {
-                    self.tell(message);
-                }
+                    .or(drag);
             }
+            // A commit clears the old report, so a try that took time tells
+            // its reason after it.
             if record_result {
                 self.commit_commands();
-                if let Some(message) = nudge {
-                    self.tell(message);
-                }
+            }
+            if let Some(message) = nudge.or(warning) {
+                self.tell(message);
+            }
+            if record_result {
                 self.tell_rolled();
             }
         }
@@ -1744,7 +1748,11 @@ impl<'a> Session<'a> {
                 && (self.mode == Mode::Overmap
                     || self.mission.phase != crate::mission::Phase::Dead) =>
             {
-                self.map_travel.clear();
+                self.map_travel.put_away();
+                // The survivor walked there by hand in the meantime.
+                if self.map_travel.path.last() == Some(&self.overmap_player()) {
+                    self.map_travel.clear();
+                }
                 self.mode = if self.mode == Mode::Overmap {
                     Mode::Move
                 } else {
