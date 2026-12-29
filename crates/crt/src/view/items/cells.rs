@@ -23,11 +23,11 @@ impl View {
         match action {
             Some("apply") => vec![tr("행동", "ACTION")],
             Some("read") => vec![
-                tr("배울 기술 (현재)", "TRAINS (CURRENT)"),
+                tr("훈련 (현재)", "TRAINS (CURRENT)"),
                 tr("제작법", "RECIPES"),
-                tr("한 장 시간", "CHAPTER IN"),
+                tr("챕터당", "CHAPTER IN"),
             ],
-            Some("disassemble") => vec![tr("얻는 것", "YIELD"), tr("시간", "TIME")],
+            Some("disassemble") => vec![tr("획득", "YIELD"), tr("소요시간", "TIME")],
             _ => Vec::new(),
         }
     }
@@ -181,7 +181,7 @@ impl View {
         };
         if world.training().is_some_and(|t| t.has_trait("ILLITERATE")) {
             denial = Some(
-                lang.text("글을 읽지 못합니다!", "You're illiterate!")
+                lang.text("당신은 문맹입니다!", "You're illiterate!")
                     .to_owned(),
             );
         }

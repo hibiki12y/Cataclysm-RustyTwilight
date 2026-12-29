@@ -136,7 +136,7 @@ fn matching<'a>(world: &'a World<'_>, pattern: &'a str) -> impl Iterator<Item = 
 
 fn preview(world: &World, row: u64, language: Language) -> ListPanel {
     let tr = |ko, en| language.text(ko, en);
-    let mut list = ListPanel::new(PANEL.id, tr("규칙 시험", "Test rule"));
+    let mut list = ListPanel::new(PANEL.id, tr("규칙 테스트하기", "Test rule"));
     let Some(index) = index(world, row) else {
         return list;
     };
@@ -234,7 +234,7 @@ fn manager(world: &World, menu: &PanelMenu, language: Language) -> ListPanel {
         list.action(DELETE, tr("삭제", "Remove"));
         list.action(HIGHER, tr("우선순위 높이기", "Raise priority"));
         list.action(LOWER, tr("우선순위 낮추기", "Lower priority"));
-        list.action(TEST, tr("규칙 시험", "Test rule"));
+        list.action(TEST, tr("규칙 테스트하기", "Test rule"));
     }
     list
 }

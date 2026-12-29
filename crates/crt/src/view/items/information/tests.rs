@@ -71,7 +71,7 @@ fn garments_tell_what_they_cover_and_how_they_protect() {
     );
     assert!(told("shield_riot", Language::En).contains("Covers: Either arm. Either hand.\n"));
     assert!(told("ear_plugs", Language::En).contains("Covers: Nothing.\n"));
-    assert!(told("mask_dust", Language::Ko).contains("부위: 입.\n착용 방식:일반.\n"));
+    assert!(told("mask_dust", Language::Ko).contains("부위: 입.\n착용 방식:보통.\n"));
 }
 
 /// Food, containers and lifting tools have sections of their own.

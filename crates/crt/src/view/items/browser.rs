@@ -139,7 +139,7 @@ impl View {
                 .map_or(self.language.text("여기", "Here"), |(_, label)| label);
             ("ground", direction.to_owned())
         } else if world.instance(it.id).is_none() {
-            ("cargo", self.language.text("짐칸", "Cargo").to_owned())
+            ("cargo", self.language.text("화물", "Cargo").to_owned())
         } else {
             let source = if world.weapon_instance() == Some(it.id) {
                 "wielded"
@@ -247,7 +247,7 @@ impl View {
             .collect();
         Some(ChosenItems {
             hint: tr(
-                "일부만 놓으려면 고르기 전에 수량을 입력하세요.",
+                "같은 물건을 여러 개 버리려면, 숫자를 입력한 뒤에 선택하세요.",
                 "To drop x items, type a number before selecting.",
             ),
             title: tr("내려놓을 물품", "ITEMS TO DROP"),
@@ -275,7 +275,7 @@ impl View {
         };
         Some(ChosenItems {
             hint: self.language.text(
-                "비교할 물품을 두 개 고르세요.",
+                "비교할 물건 두 개를 선택하세요.",
                 "Select two items to compare them.",
             ),
             title: self.language.text("비교할 물품", "ITEMS TO COMPARE"),
@@ -290,31 +290,31 @@ impl View {
         let tr = |ko, en| self.language.text(ko, en);
         match action {
             Some("eat") => vec![
-                tr("열량", "CALORIES"),
+                tr("칼로리", "CALORIES"),
                 tr("갈증 해소", "QUENCH"),
-                tr("즐거움", "JOY"),
-                tr("보존 기간", "SHELF LIFE"),
+                tr("의욕증가", "JOY"),
+                tr("유통 기한", "SHELF LIFE"),
                 tr("부피", "VOLUME"),
             ],
             Some("wear" | "take_off") => vec![
                 tr("평균 방해도", "AVG ENCUMBRANCE"),
-                tr("수납", "STORAGE"),
-                tr("평균 범위", "AVG COVERAGE"),
-                tr("보온", "WARMTH"),
-                tr("타격", "BASH"),
-                tr("절단", "CUT"),
+                tr("저장공간", "STORAGE"),
+                tr("평균 보호율", "AVG COVERAGE"),
+                tr("보온력", "WARMTH"),
+                tr("타격 피해", "BASH"),
+                tr("절단 피해", "CUT"),
                 tr("총탄", "BULLET"),
-                tr("산성", "ACID"),
-                tr("화염", "FIRE"),
-                tr("환경", "ENV"),
+                tr("강산 피해", "ACID"),
+                tr("화염 피해", "FIRE"),
+                tr("환경 피해", "ENV"),
             ],
             Some("wield") => vec![
-                tr("사격", "SHOT"),
-                tr("타격", "BASH"),
-                tr("절단", "CUT"),
-                tr("찌르기", "STAB"),
-                tr("근접", "MELEE"),
-                tr("행동력", "MOVES"),
+                tr("사격 피해", "SHOT"),
+                tr("타격 피해", "BASH"),
+                tr("절단 피해", "CUT"),
+                tr("관통 피해", "STAB"),
+                tr("근접 명중률", "MELEE"),
+                tr("행동력 소모", "MOVES"),
             ],
             _ => self.cell_columns(action),
         }
@@ -342,7 +342,7 @@ impl View {
                     }
                 };
                 let shelf = match food.map_or(0, |food| food.stats.spoils_seconds) {
-                    0 => self.language.text("무기한", "indefinite").to_owned(),
+                    0 => self.language.text("무한", "indefinite").to_owned(),
                     seconds => self.shelf_life(seconds),
                 };
                 let volume = world.dimensions(it).1 as f64 / 1000. / f64::from(it.count.max(1));
@@ -639,7 +639,7 @@ impl View {
                     .map(move |(key, verb)| {
                         let label = match verb {
                             "wear" => self.language.text("착용", "Wear"),
-                            "wield" => self.language.text("손에 들기", "Wield"),
+                            "wield" => self.language.text("들기", "Wield"),
                             "favorite" => self.language.text("즐겨찾기 추가", "Add favorite"),
                             _ => self.language.text("즐겨찾기 해제", "Remove favorite"),
                         };

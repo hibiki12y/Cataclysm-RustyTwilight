@@ -151,7 +151,7 @@ def drive_truck(press, tr, save, before):
     if save() != before:
         raise RuntimeError("browsing the parked truck changed the checkpoint")
 
-    morale = tr("사기 →", "Morale →")
+    morale = tr("의욕 →", "Morale →")
     power = tr("미각 장치 -15000 J", "Taste CBM -15000 J")
     press(";", tr("소지품", "CARRIED"))
     if morale in press(DOWN, "> #2", "antifungal", "×5"):
@@ -438,10 +438,10 @@ def train_dog(press, tr, save, before):
     press(
         "+",
         tr("동물 훈련", "PET TRAINING"),
-        tr("생존 10/3", "Survival 10/3"),
+        tr("생존술 10/3", "Survival 10/3"),
         "3600.00s",
     )
-    press(F1, tr("최대 10초", "Up to 10 s"), tr("돌아가기", "Back"), menu=True)
+    press(F1, tr("최대 10초", "Up to 10 s"), tr("뒤로", "Back"), menu=True)
     press(F1)
     if press("n") != selected:
         raise RuntimeError("leaving training changed the selected pet")
@@ -478,7 +478,7 @@ def finish_bonded_training(press, tr, save, before):
     press("_")
     press("6", "Cedar", tr("+ 훈련 계속", "+ Resume training"))
     press(
-        "+", "HP 30/43", tr("유대 보너스", "Bond bonus"), tr("생존 5/3", "Survival 5/3")
+        "+", "HP 30/43", tr("유대 보너스", "Bond bonus"), tr("생존술 5/3", "Survival 5/3")
     )
     press("Y", tr("훈련 성공", "Training succeeded"), tr("최대 HP 51", "Max HP 51"))
     press("_")
@@ -722,7 +722,7 @@ def companion_actions(press, tr, save, before, *, name):
     if name == "shear":
         press("x")
         press("_", tr("털 깎기", "SHEARING"), "75 → 50", tr("작업 취소", "cancel work"))
-        press(".", tr("양털 ×22", "Wool ×22"))
+        press(".", tr("양모 ×22", "Wool ×22"))
         return
     press("6")
     if name.startswith("milk_"):
@@ -1007,9 +1007,9 @@ def play_with_dog(press, tr, save, before):
         "y",
         tr("동물과 놀기", "PLAY WITH PET"),
         "5000–12500",
-        tr("현재 놀이 사기 +0", "Current play morale +0"),
+        tr("현재 놀이 의욕 +0", "Current play morale +0"),
     )
-    press(F1, tr("최대 10초", "Up to 10 s"), tr("돌아가기", "Back"), menu=True)
+    press(F1, tr("최대 10초", "Up to 10 s"), tr("뒤로", "Back"), menu=True)
     press(F1)
     if press("n") != selected:
         raise RuntimeError("declining play changed the selected pet")
@@ -1025,9 +1025,9 @@ def play_with_dog(press, tr, save, before):
     press(
         "y",
         tr("남은 행동력", "Moves left"),
-        tr("현재 놀이 사기 +0", "Current play morale +0"),
+        tr("현재 놀이 의욕 +0", "Current play morale +0"),
     )
-    press("Y", tr("놀이 완료", "Play finished"), tr("놀이 사기 +", "Play morale +"))
+    press("Y", tr("놀이 완료", "Play finished"), tr("놀이 의욕 +", "Play morale +"))
 
 
 def resume_play(press, tr, save, before):
@@ -1111,7 +1111,7 @@ def fit_armor(press, tr, save, before):
     """Switch suits, cancel once, then fit and remove the second one."""
     leather = "boiled leather small quadruped"
     press("_")
-    selected = press("6", "Cedar", tr("I 방어구", "I Armor"), tr("A 가방", "A Bag"))
+    selected = press("6", "Cedar", tr("I 보호구", "I Armor"), tr("A 가방", "A Bag"))
     press(
         "i",
         tr("동물 방어구", "PET ARMOR"),
@@ -1385,7 +1385,7 @@ def push_companion(press, tr, save, before, *, name):
     """The live save key must not push the animal or change the selected direction."""
     direction = "3" if name == "push_drone" else "6"
     press("_")
-    press(direction, tr("> 밀어내기", "> Push away"), tr("P 저장", "P save"))
+    press(direction, tr("> 밀치기", "> Push away"), tr("P 저장", "P save"))
     saved = save()
     if json.loads(saved)["game"]["actions"] != json.loads(before)["game"]["actions"]:
         raise RuntimeError("saving an open companion menu committed a push")
@@ -1482,7 +1482,7 @@ def leash_round_trip(press, tr, save, before):
     press("6", tr("목줄 착용 #3", "Leashed #3"), tr("K 묶기", "K Tie"))
     press("k", tr("동물을 묶었습니다.", "Pet tied."))
     press("_")
-    press("6", tr("묶임 #3", "Tied #3"), tr("K 풀어주기", "K Untie"))
+    press("6", tr("묶임 #3", "Tied #3"), tr("K 풀기", "K Untie"))
     if tr("목줄 벗기기", "Remove leash") in press(F1, menu=True):
         raise RuntimeError("a tied dog offered to remove its leash")
     press(F1)
@@ -1505,7 +1505,7 @@ def existing_leash(press, tr, save, before):
     press("7", "Rye", tr("묶임 · 원래 목줄", "Tied · Original leash"))
     press("e", tr("동물을 이끕니다.", "Leading your pet."))
     press("_")
-    press("7", tr("이끄는 중 · 원래 목줄", "Leading · Original leash"))
+    press("7", tr("이끌어감 · 원래 목줄", "Leading · Original leash"))
     press("e")
     press("_")
     press("7", tr("목줄 착용 · 원래 목줄", "Leashed · Original leash"))

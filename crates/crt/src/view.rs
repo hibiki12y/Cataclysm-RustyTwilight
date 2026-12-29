@@ -253,7 +253,7 @@ impl Language {
 
     pub(crate) fn body_part(self, part: BodyPart) -> &'static str {
         match part {
-            BodyPart::Torso => self.text("몸통", "Torso"),
+            BodyPart::Torso => self.text("상체", "Torso"),
             BodyPart::Head => self.text("머리", "Head"),
             BodyPart::Eyes => self.text("눈", "Eyes"),
             BodyPart::ArmL => self.text("왼팔", "L arm"),
@@ -751,20 +751,19 @@ impl View {
         }
         // A bracketed key distinguishes the run command from the bandage map symbol.
         // Paused screens and direction prompts show the mode without suggesting a toggle.
-        let (pace, key, tint) = if game.phase == Phase::Dead {
-            (tr("사망", "Dead"), "", DANGER)
-        } else if game.world.passenger_only() {
-            (tr("동승", "Passenger"), "", WATER)
-        } else if game.world.boarded_vehicle().is_some() {
-            (tr("운전", "Driving"), "", WATER)
-        } else if game.world.is_running() {
-            (
-                tr("달리기", "Running"),
-                tr("  [!] 걷기", "  [!] Walk"),
-                AMBER,
-            )
+        let pace = if game.phase == Phase::Dead {
+            tr("사망", "Dead")
         } else {
-            (tr("걷기", "Walking"), tr("  [!] 달리기", "  [!] Run"), MINT)
+            self.pace(&game.world)
+        };
+        let (key, tint) = if game.phase == Phase::Dead {
+            ("", DANGER)
+        } else if game.world.passenger_only() || game.world.boarded_vehicle().is_some() {
+            ("", WATER)
+        } else if game.world.is_running() {
+            (tr("  [!] 걷기", "  [!] Walk"), AMBER)
+        } else {
+            (tr("  [!] 달리기", "  [!] Run"), MINT)
         };
         let mobile = (game.phase != Phase::Dead)
             .then(|| self.movement_status(&game.world))
@@ -786,6 +785,20 @@ impl View {
         let text = fit_name(text, room.saturating_sub(1));
         let gap = room.saturating_sub(text.width());
         format!("{}{}{status}", self.paint(color, text), " ".repeat(gap))
+    }
+
+    /// How the survivor moves, or their seat in a vehicle.
+    fn pace(&self, world: &crt_core::World) -> &'static str {
+        let tr = |ko, en| self.language.text(ko, en);
+        if world.passenger_only() {
+            tr("동승", "Passenger")
+        } else if world.boarded_vehicle().is_some() {
+            tr("운전", "Driving")
+        } else if world.is_running() {
+            tr("달리기", "Running")
+        } else {
+            tr("걷기", "Walking")
+        }
     }
 
     fn clock(&self, game: &Mission, title: &str) -> Vec<String> {
@@ -1140,7 +1153,7 @@ impl View {
                 format!(
                     "  {mode}   {} {nearby}   {} {carried}",
                     self.language.text("주변 물건", "Nearby"),
-                    self.language.text("소지품", "Carried")
+                    self.language.text("소지", "Carried")
                 ),
             );
         }
@@ -1150,9 +1163,9 @@ impl View {
                 "  {mode}   [,] {} {nearby}   [;] {}",
                 self.language.text("주변", "Nearby"),
                 if game.survival {
-                    self.language.text("내려놓기·장착", "Drop / equip")
+                    self.language.text("버리기·장착", "Drop / equip")
                 } else {
-                    self.language.text("내려놓기", "Drop")
+                    self.language.text("버리기", "Drop")
                 }
             ),
         )
@@ -1198,7 +1211,7 @@ impl View {
         };
         let blocked = game.world.blocked_damage();
         let guard = if blocked > 0 {
-            format!("  {} {blocked}", tr("막음", "Block"))
+            format!("  {} {blocked}", tr("막기", "Block"))
         } else {
             String::new()
         };
@@ -1369,7 +1382,7 @@ impl View {
         if session.mode == Mode::Move && !game.phase.finished() && game.world.webbed() > 0 {
             return format!(
                 "{} ×{}   {}",
-                tr("거미줄 얽힘", "Webbed"),
+                tr("거미줄에 덮임", "Webbed"),
                 game.world.webbed(),
                 if game.scenario_world() {
                     tr(
@@ -1766,7 +1779,7 @@ impl View {
                     && game.world.dressing_refusal() == Some(UseDenial::Mounted) =>
             {
                 tr(
-                    "타고 있는 동안에는 할 수 없습니다.",
+                    "탑승 중에는 할 수 없습니다.",
                     "You can't do that while mounted.",
                 )
             }
@@ -1774,7 +1787,7 @@ impl View {
                 if session.commands().ends_with('f') && game.world.dressing_refusal().is_some() =>
             {
                 tr(
-                    "물속에서는 할 수 없습니다.",
+                    "수중에서는 할 수 없습니다.",
                     "You can't do that while underwater.",
                 )
             }
@@ -1841,12 +1854,12 @@ impl View {
                 if let Some(part) = game.world.last_treated() {
                     description = format!(
                         "{}  {}",
-                        tr("붕대 사용", "Bandaged"),
+                        tr("붕대 감음", "Bandaged"),
                         self.language.body_part(part)
                     );
                     &description
                 } else {
-                    tr("붕대 사용", "Bandaged")
+                    tr("붕대 감음", "Bandaged")
                 }
             }
             Outcome::FullHealth if game.world.injuries().is_some() => tr(

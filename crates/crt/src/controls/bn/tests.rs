@@ -174,7 +174,13 @@ fn the_sidebar_counts_spent_moves_and_ages_the_messages() {
         ("Auto travel mode ON!".into(), Tone::Info, Age::New)
     );
 
-    for (row, gait) in [(1, Gait::Run), (3, Gait::Crouch), (4, Gait::Prone)] {
+    // The browser hides these words of the status line, so they have to follow
+    // the chosen movement mode. Safe mode is off here and adds no word.
+    for (row, gait, words) in [
+        (1, Gait::Run, vec!["Running"]),
+        (3, Gait::Crouch, vec!["Crouching", "Walking"]),
+        (4, Gait::Prone, vec!["Prone", "Walking"]),
+    ] {
         table.done(action("open_movement"), &mut game);
         table.done(
             Command::Choose {
@@ -185,6 +191,7 @@ fn the_sidebar_counts_spent_moves_and_ages_the_messages() {
             &mut game,
         );
         assert_eq!(shown(&game).hud.gait, gait);
+        assert_eq!(shown(&game).hud.status_words, words);
     }
 }
 

@@ -1195,7 +1195,7 @@ impl Language {
             Mode::Mobility if world.piloting_mech() => [
                 ('d', tr("로봇에서 내리기", "Dismount mech")),
                 ('u', tr("일어서기", "Stand")),
-                ('c', tr("웅크리기", "Crouch")),
+                ('c', tr("앉기", "Crouch")),
             ]
             .into_iter()
             .chain(self.card_command(game))
@@ -1222,7 +1222,7 @@ impl Language {
             Mode::Mobility => {
                 let mut choices = vec![
                     ('u', tr("서기", "Stand")),
-                    ('c', tr("웅크리기", "Crouch")),
+                    ('c', tr("앉기", "Crouch")),
                     ('l', tr("엎드리기", "Prone")),
                     ('s', tr("수면 위로", "Surface")),
                     ('g', tr("오르기", "Climb")),

@@ -796,7 +796,7 @@ mod tests {
         for (end, ko, en) in [
             (
                 WorkEnd::Finished,
-                "끝냄: 나무 베기  24m 46s",
+                "완료: 나무 베기  24m 46s",
                 "Done: Fell the tree  24m 46s",
             ),
             (
