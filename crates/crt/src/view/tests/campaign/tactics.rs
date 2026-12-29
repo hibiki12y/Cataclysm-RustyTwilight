@@ -523,13 +523,13 @@ fn native_threats_show_saved_speed_bleeding_and_disabled_attacks() {
     session.key('@').unwrap();
     screens(&session, |lang, screen| {
         for (ko, en) in [
-            ("실명 3.00s", "Blind 3.00s"),
-            ("투명화 8.00s", "Invisible 8.00s"),
-            ("실명 5.00s", "Blind 5.00s"),
-            ("거미줄 얽힘 ×2", "Webbed ×2"),
+            ("눈멂 3.00s", "Blind 3.00s"),
+            ("투명 8.00s", "Invisible 8.00s"),
+            ("눈멂 5.00s", "Blind 5.00s"),
+            ("거미줄에 덮임 ×2", "Webbed ×2"),
             ("속도 73", "Speed 73"),
             ("출혈 ×2 303s", "Bleed ×2 303s"),
-            ("기절 7.00s", "Stunned 7.00s"),
+            ("기절함 7.00s", "Stunned 7.00s"),
             ("붙잡기 비활성", "Grab Disabled"),
             ("물기 4.00s", "Bite 4.00s"),
         ] {
@@ -784,7 +784,7 @@ fn web_status_shows_how_to_escape_in_both_languages() {
     s.key('@').unwrap();
     screens(&s, |lang, screen| {
         for label in [
-            lang.text("거미줄 얽힘 ×3", "Webbed ×3"),
+            lang.text("거미줄에 덮임 ×3", "Webbed ×3"),
             lang.text("속도 -30", "Speed -30"),
             lang.text("G 탈출 시도", "G attempt escape"),
         ] {
@@ -822,7 +822,7 @@ fn a_web_does_not_hide_a_grab() {
     shows(
         &s,
         &[
-            ("거미줄 얽힘 ×3   속도 -30", "Webbed ×3   Speed -30"),
+            ("거미줄에 덮임 ×3   속도 -30", "Webbed ×3   Speed -30"),
             ("붙잡힘 1", "Grabbed 1"),
             ("G 탈출 시도", "G attempt escape"),
         ],
@@ -938,7 +938,7 @@ fn native_modifiers_can_be_paged_without_spending_time() {
         );
     });
     screens(&session, |lang, screen| {
-        assert!(screen.contains(lang.text("통증", "Pain")), "{screen}");
+        assert!(screen.contains(lang.text("고통", "Pain")), "{screen}");
         assert!(
             screen.contains(lang.text("신체 피해", "Injury")),
             "{screen}"
@@ -1187,7 +1187,7 @@ fn a_bile_burst_names_its_effects() {
     shows(
         &s,
         &[
-            ("담즙 실명 2", "Bile blindness 2"),
+            ("담즙에 눈멂 2", "Bile blindness 2"),
             ("빛나는 점액 23", "Glowing goo 23"),
         ],
     );
@@ -1196,7 +1196,7 @@ fn a_bile_burst_names_its_effects() {
     s.key('@').unwrap();
     shows(&s, &[("빛나는 점액 21", "Glowing goo 21")]);
     screens(&s, |lang, screen| {
-        assert!(!screen.contains(lang.text("담즙 실명", "Bile blindness")));
+        assert!(!screen.contains(lang.text("담즙에 눈멂", "Bile blindness")));
     });
 }
 
@@ -1209,10 +1209,27 @@ fn standoff(resident: &str) -> Mission<'static> {
 
 /// The same yard in a game that has `wave` from before its lifecycle.
 fn standoff_in(wave: Option<crt_core::Wave>, resident: &str) -> Mission<'static> {
+    standoff_at(false, wave, resident)
+}
+
+/// The yard at midnight, because by day the sun shines far under the roof. A
+/// glowing portal beside the survivor shows them to a turret there, and is too
+/// weak to show the turret.
+fn dark_standoff(resident: &str) -> Mission<'static> {
+    standoff_at(true, None, resident)
+}
+
+fn standoff_at(dark: bool, wave: Option<crt_core::Wave>, resident: &str) -> Mission<'static> {
     use crt_core::{community::CommunityCatalog, Calendar};
+    let mut rows = vec![format!("{}{}", "h".repeat(8), ".".repeat(16)); 24];
+    let mut calendar = Calendar::default();
+    if dark {
+        rows[11].replace_range(11..12, "p");
+        calendar = Calendar::new(15, 0, 30).unwrap();
+    }
     let map = serde_json::json!({
-        "rows":vec![format!("{}{}", "h".repeat(8), ".".repeat(16));24],
-        "fill_ter":"t_pavement","terrain":{"h":"t_floor"}
+        "rows":rows,"fill_ter":"t_pavement",
+        "terrain":{"h":"t_floor","p":"t_dimensional_portal"}
     });
     let mut game = dojo_in(wave, map, &[], false);
     let (data, _) = populated_catalog();
@@ -1223,15 +1240,15 @@ fn standoff_in(wave: Option<crt_core::Wave>, resident: &str) -> Mission<'static>
     w.enable_combat_effects().unwrap();
     w.enable_weapon_attacks().unwrap();
     w.enable_monster_guns().unwrap();
-    w.enable_senses(Calendar::default()).unwrap();
+    w.enable_senses(calendar).unwrap();
     // A shot at the survivor asks for the height of a rider.
     w.enable_mobility(0).unwrap();
-    w.enable_environment(Calendar::default(), 9).unwrap();
+    w.enable_environment(calendar, 9).unwrap();
     w.enable_thermoregulation().unwrap();
     w.enable_hazard_fields().unwrap();
     w.enable_web_fields().unwrap();
     w.enable_animal_mounts(175).unwrap();
-    w.enable_vehicles(data.vehicle_catalog().unwrap(), Calendar::default())
+    w.enable_vehicles(data.vehicle_catalog().unwrap(), calendar)
         .unwrap();
     let people = CommunityCatalog::load(data.source().unwrap()).unwrap();
     w.enable_community(&people).unwrap();
@@ -1379,7 +1396,7 @@ fn a_blow_at_a_resident_shows_a_dodge_or_the_part() {
 /// target, and the log names the car.
 #[test]
 fn an_unseen_shooter_stays_unknown_and_a_struck_car_is_named() {
-    let mut game = standoff("survivor_camper");
+    let mut game = dark_standoff("survivor_camper");
     let start = game.world.clone();
     let place = |w: &mut World<'static>| {
         w.spawn_monster(Point { x: 2, y: 10 }, "mon_turret_light")
@@ -1441,7 +1458,7 @@ fn an_unseen_shooter_stays_unknown_and_a_struck_car_is_named() {
     let told = |edit: &dyn Fn(&mut serde_json::Value)| {
         let mut save = saved.clone();
         edit(&mut save["combat"]["report"]["attacks"][0]);
-        let mut game = standoff("survivor_camper");
+        let mut game = dark_standoff("survivor_camper");
         place(&mut game.world);
         game.world
             .restore_snapshot(&serde_json::from_value(save).unwrap(), |_| unreachable!())
@@ -1468,7 +1485,7 @@ fn an_unseen_shooter_stays_unknown_and_a_struck_car_is_named() {
     // The same holds for the line of a special attack. Say that a zombie in
     // the dark bit, while another zombie stands in sight.
     let special = |unseen: bool| {
-        let mut game = standoff("survivor_camper");
+        let mut game = dark_standoff("survivor_camper");
         place(&mut game.world);
         let mut save = saved.clone();
         save["tactics"]["last"] = "bite".into();
@@ -1582,7 +1599,7 @@ fn survivor_states_are_named_on_the_effects_page() {
     shows(
         &session,
         &[
-            ("실명 91.00s", "Blind 91.00s"),
+            ("눈멂 91.00s", "Blind 91.00s"),
             (
                 "완전히 마비됨 ×20 1800.00s",
                 "Totally Paralyzed ×20 1800.00s",
@@ -1622,7 +1639,7 @@ fn blindness_alone_is_not_named_twice() {
         })
         .unwrap();
     session.key('@').unwrap();
-    shows(&session, &[("실명 91.00s", "Blind 91.00s")]);
+    shows(&session, &[("눈멂 91.00s", "Blind 91.00s")]);
     shows(&session, &[("E 상태 효과 1", "E Effects 1")]);
 }
 

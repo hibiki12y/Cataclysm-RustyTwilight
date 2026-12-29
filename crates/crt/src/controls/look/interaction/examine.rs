@@ -141,12 +141,15 @@ pub(super) fn neighbor_prompt(game: &Session, dir: Direction, language: Language
 
 fn curtain_prompt(list: &mut ListPanel, language: Language, jobs: &[Offer]) {
     list.title = language
-        .text("커튼을 어떻게 하시겠습니까?", "Do what with the curtains?")
+        .text("커튼으로 뭘 할까요?", "Do what with the curtains?")
         .into();
     if !jobs.iter().any(|o| o.job.id == "curtain_peek") {
         let mut row = PanelRow::new(
             NO_PEEK,
-            [language.text("닫힌 커튼 너머 엿보기", "Peek through the closed curtains.")],
+            [language.text(
+                "닫힌 커튼 사이로 엿보기",
+                "Peek through the closed curtains.",
+            )],
         );
         // BN shows the muted letter, but registers no peek action.
         row.shortcut = Some('p');
@@ -189,15 +192,15 @@ pub(super) fn peephole_prompt(peek: &Offer, language: Language) -> ListPanel {
     let tr = |ko, en| language.text(ko, en);
     let mut list = ListPanel::new(
         EXAMINE.id,
-        tr("문을 어떻게 하시겠습니까?", "Do what with the door?"),
+        tr("문으로 뭘 할까요?", "Do what with the door?"),
     );
     option(
         &mut list,
         peek.row(),
         '1',
-        tr("문구멍으로 엿보기", "Peek through peephole."),
+        tr("외시경으로 엿보기.", "Peek through peephole."),
     );
-    option(&mut list, OPEN_DOOR, '2', tr("문 열기", "Open door."));
+    option(&mut list, OPEN_DOOR, '2', tr("문 열기.", "Open door."));
     list.action('.', tr("선택", "Select"));
     list
 }
@@ -235,7 +238,7 @@ fn safe_menu(game: &Session, at: Point, jobs: &[Offer], language: Language) -> O
             language.text("금고를 따시겠습니까?", "Attempt to crack the safe?")
         }
         ("gunsafe_el", "hack_lock") => {
-            language.text("이 금고를 해킹하시겠습니까?", "Attempt to hack this safe?")
+            language.text("이 금고를 해킹합니까?", "Attempt to hack this safe?")
         }
         ("cardreader" | "cardreader_fp", _) if jobs.iter().any(|o| o.job.id == "hack_lock") => {
             language.text(
@@ -251,7 +254,7 @@ fn safe_menu(game: &Session, at: Point, jobs: &[Offer], language: Language) -> O
     let mut list = ListPanel::new(EXAMINE.id, question);
     if game.panel.pages.last().is_some_and(choosing_tool) {
         list.title = language
-            .text("어떤 해킹 도구를 쓰시겠습니까?", "Use which hacking tool?")
+            .text("어느 해킹툴을 사용합니까?", "Use which hacking tool?")
             .into();
         for (key, offer) in ['a', 'b']
             .into_iter()
@@ -278,8 +281,7 @@ fn safe_menu(game: &Session, at: Point, jobs: &[Offer], language: Language) -> O
                     .into(),
             );
         }
-        option(&mut list, CONFIRM_SAFE, 'y', language.text("예", "Yes"));
-        option(&mut list, LEAVE, 'n', language.text("아니요", "No"));
+        query_yn(&mut list, CONFIRM_SAFE, LEAVE, language);
     }
     list.action('.', language.text("선택", "Select"));
     Some(list)
@@ -317,14 +319,11 @@ pub(super) fn valid_fire_fold(game: &Session, menu: &super::PanelMenu, at: Point
             .any(|o| o.job.id == "fold_furniture" && o.plan.is_ok() && o.row() == page.row)
 }
 
-/// Each line is a paragraph, because the screens drop line breaks.
+/// Each line is a paragraph, because the screens drop line breaks. An empty
+/// line stays, as in the text of a `uilist`.
 pub(super) fn passage(list: &mut ListPanel, language: Language, text: String) {
     list.passage = Some(Passage {
-        paragraphs: text
-            .lines()
-            .filter(|line| !line.is_empty())
-            .map(str::to_owned)
-            .collect(),
+        paragraphs: text.lines().map(str::to_owned).collect(),
         words: [
             language.text("줄", "line").to_owned(),
             language.text("쪽", "page").to_owned(),
@@ -339,6 +338,13 @@ pub(super) fn option(list: &mut ListPanel, row: u64, key: char, label: &str) {
         ..PanelRow::new(row, [label])
     });
     list.whole_action(key, label);
+}
+
+/// The two answers of a BN `query_yn`.
+pub(super) fn query_yn(list: &mut ListPanel, yes: u64, no: u64, language: Language) {
+    option(list, yes, 'y', language.text("예", "Yes"));
+    option(list, no, 'n', language.text("아니오", "No"));
+    list.query_yn(no, language);
 }
 
 /// Buttons with a letter have the same effect as choosing their row with Enter.
@@ -380,7 +386,7 @@ pub(super) fn ready_for_site(game: &Session) -> bool {
 pub(super) fn list(game: &Session, at: Point, language: Language) -> ListPanel {
     let world = &game.mission.world;
     let tr = |ko, en| language.text(ko, en);
-    let mut list = ListPanel::new(EXAMINE.id, tr("행동을 선택하세요", "Select an action"));
+    let mut list = ListPanel::new(EXAMINE.id, tr("행동 선택", "Select an action"));
     let Some(cell) = world.map().at(at) else {
         return list;
     };
@@ -390,9 +396,8 @@ pub(super) fn list(game: &Session, at: Point, language: Language) -> ListPanel {
     let action = world.examine_action(at).unwrap_or_default();
     let near = at != world.player() && ready_for_site(game);
     if climb_question(game, at) {
-        list.title = tr("장애물을 넘으시겠습니까?", "Climb obstacle?").into();
-        option(&mut list, CONFIRM_CLIMB, 'y', tr("예", "Yes"));
-        option(&mut list, LEAVE, 'n', tr("아니요", "No"));
+        list.title = tr("장애물에 오릅니까?", "Climb obstacle?").into();
+        query_yn(&mut list, CONFIRM_CLIMB, LEAVE, language);
         list.action('.', tr("선택", "Select"));
         return list;
     }
@@ -439,10 +444,9 @@ pub(super) fn list(game: &Session, at: Point, language: Language) -> ListPanel {
                 )
                 .to_owned()
         };
-        option(&mut list, offer.row(), 'y', tr("예", "Yes"));
-        option(&mut list, LEAVE, 'n', tr("아니요", "No"));
+        query_yn(&mut list, offer.row(), LEAVE, language);
         if can_take {
-            option(&mut list, TAKE, 'g', tr("물품 줍기", "Get items"));
+            option(&mut list, TAKE, 'g', tr("물건 줍기", "Get items"));
         }
         list.action('.', tr("선택", "Select"));
         return list;
@@ -460,14 +464,14 @@ pub(super) fn list(game: &Session, at: Point, language: Language) -> ListPanel {
             list.title = tr("표지판", "Sign").into();
             let text = if world.illiterate() {
                 tr(
-                    "문맹이라 표지판의 글을 읽을 수 없습니다.",
+                    "문맹이라서 표지판에 뭐라고 적혀 있는지 읽을 수 없습니다.",
                     "You're illiterate, and can't read the message on the sign.",
                 )
                 .into()
             } else {
                 sign(world, at, language).unwrap_or_else(|| {
                     tr(
-                        "표지판에 읽을 만한 글이 없습니다.",
+                        "표지판 내용을 도저히 읽을 수 없습니다.",
                         "Nothing legible on the sign.",
                     )
                     .to_owned()
@@ -487,12 +491,11 @@ pub(super) fn list(game: &Session, at: Point, language: Language) -> ListPanel {
                         &format!("Really take down the {en} while it's on fire?"),
                     )
                     .to_owned();
-                option(&mut list, CONFIRM_FIRE_FOLD, 'y', tr("예", "Yes"));
-                option(&mut list, LEAVE, 'n', tr("아니요", "No"));
+                query_yn(&mut list, CONFIRM_FIRE_FOLD, LEAVE, language);
                 list.action('.', tr("선택", "Select"));
                 return list;
             }
-            option(&mut list, TAKE, 'g', tr("물품 줍기", "Get items"));
+            option(&mut list, TAKE, 'g', tr("물건 줍기", "Get items"));
             take_first = true;
             if lit {
                 if jobs
@@ -507,7 +510,7 @@ pub(super) fn list(game: &Session, at: Point, language: Language) -> ListPanel {
                 }
             } else if let Some(i) = jobs.iter().position(|o| o.job.id == "start_fire") {
                 let offer = jobs.remove(i);
-                option(&mut list, offer.row(), 'f', tr("불 피우기", "Start a fire"));
+                option(&mut list, offer.row(), 'f', tr("불 지피기", "Start a fire"));
             } else {
                 let mut row = PanelRow::new(
                     NO_FLAME,
@@ -522,7 +525,7 @@ pub(super) fn list(game: &Session, at: Point, language: Language) -> ListPanel {
             }
         }
         "transform" if can_take => {
-            option(&mut list, TAKE, 'g', tr("물품 줍기", "Get items"));
+            option(&mut list, TAKE, 'g', tr("물건 줍기", "Get items"));
             take_first = true;
         }
         "controls_gate" if near => option(
@@ -594,11 +597,10 @@ pub(super) fn list(game: &Session, at: Point, language: Language) -> ListPanel {
         .filter(|t| t.difficulty < 99 && world.can_disarm_trap(at) && ready_for_site(game))
     {
         list.title = super::trap::question(trap, language);
-        option(&mut list, DISARM, 'y', tr("예", "Yes"));
-        option(&mut list, LEAVE, 'n', tr("아니요", "No"));
+        query_yn(&mut list, DISARM, LEAVE, language);
     }
     if !take_first && can_take && !list.rows.is_empty() && action != "curtains" {
-        option(&mut list, TAKE, 'g', tr("물품 줍기", "Get items"));
+        option(&mut list, TAKE, 'g', tr("물건 줍기", "Get items"));
     }
     if !list.rows.is_empty() {
         list.action('.', tr("선택", "Select"));
@@ -650,8 +652,11 @@ fn append_jobs(
     for (id, key, job) in hotkeys {
         if let Some(row) = work.rows.iter_mut().find(|r| r.id == id) {
             let label = match key {
-                'p' => tr("닫힌 커튼 너머 엿보기", "Peek through the closed curtains."),
-                't' if job == "curtain_tear" => tr("커튼 떼어내기", "Tear down the curtains."),
+                'p' => tr(
+                    "닫힌 커튼 사이로 엿보기",
+                    "Peek through the closed curtains.",
+                ),
+                't' if job == "curtain_tear" => tr("커튼 뜯기", "Tear down the curtains."),
                 't' | 'T' if job == "fold_furniture" => {
                     take_down.as_deref().unwrap_or(&row.cells[0])
                 }
@@ -661,11 +666,11 @@ fn append_jobs(
                     .is_some_and(|at| sign(&game.mission.world, at, Language::En).is_some()) =>
                 {
                     tr(
-                        "기존 글을 덮어쓰시겠습니까?",
+                        "표지판에 이미 써있는 문구를 덮어씁니까?",
                         "Overwrite the existing message on the sign?",
                     )
                 }
-                'y' => tr("표지판에 글을 쓰시겠습니까?", "Add a message to the sign?"),
+                'y' => tr("표지판에 문구를 더합니까?", "Add a message to the sign?"),
                 _ => &row.cells[0],
             }
             .to_owned();
@@ -805,7 +810,7 @@ impl Session<'_> {
         {
             return false;
         }
-        self.examine_message("그만둡니다.", "Never mind.");
+        self.examine_message("아무것도 하지 않습니다.", "Never mind.");
         true
     }
 
@@ -901,7 +906,7 @@ impl Session<'_> {
             && (cell.furniture.is_some() || !action.is_empty() || world.known_trap(at).is_some())
         {
             self.decline_interaction(
-                "탄 채로는 할 수 없습니다.",
+                "탑승 중에는 할 수 없습니다.",
                 "You cannot do that while mounted.",
             );
             return Ok(());
@@ -991,7 +996,7 @@ impl Session<'_> {
             if action == "cardreader_fp" && jobs.iter().all(|o| o.job.id == "hack_lock") {
                 self.observe_message(super::Message::new(
                     super::Tone::Plain,
-                    "\"등록되지 않은 얼굴입니다.  돌아가주십시오.\"",
+                    "\"등록되지 않은 얼굴입니다. 돌아가주십시오.\"",
                     "\"Your face is inadequate.  Please go away.\"",
                 ));
             }
@@ -1000,7 +1005,8 @@ impl Session<'_> {
                 key: Key::Square(at).id(),
                 row: 0,
             });
-            self.panel.row = menu.rows.iter().find(|r| r.enabled).map(|r| r.id);
+            let usable = menu.rows.iter().find(|r| r.enabled).map(|r| r.id);
+            self.panel.row = usable.filter(|_| menu.escape.is_none());
             return Ok(());
         }
         self.examine_feedback(at)?;
@@ -1038,7 +1044,7 @@ impl Session<'_> {
                 );
             }
         } else if empty && flag(cell, "CONTAINER") {
-            self.examine_message("비어 있습니다.", "It is empty.");
+            self.examine_message("비어있습니다.", "It is empty.");
         }
     }
 
@@ -1092,7 +1098,7 @@ impl Session<'_> {
             // BN's manual examine follows the empty harvest with iexamine::none.
             let visible = world.can_see(at);
             self.examine_message(
-                "지금은 수확할 수 없습니다.",
+                "현재 수확할 수 있는 것이 없습니다.",
                 "Nothing can be harvested from this currently.",
             );
             if visible {
@@ -1100,7 +1106,7 @@ impl Session<'_> {
             }
         } else if action == Some("door_peephole") && !flag(cell, "OPENCLOSE_INSIDE") {
             self.examine_message(
-                "밖에서는 문구멍으로 볼 수 없습니다.",
+                "바깥에서 외시경을 들여다볼 수는 없습니다.",
                 "You cannot look through the peephole from the outside.",
             );
         } else if matches!(action, Some("locked_object" | "curtains" | "door_peephole")) {
@@ -1307,7 +1313,7 @@ impl Session<'_> {
                     key: CONFIRM_FIRE_FOLD,
                     row,
                 });
-                self.panel.row = Some(LEAVE);
+                self.panel.row = None;
                 self.panel.read = 0;
                 self.panel.filter.clear();
                 return Ok(());
@@ -1363,7 +1369,7 @@ impl Session<'_> {
                 self.panel.pages.push(Page { key: row, row });
                 self.panel.read = 0;
                 self.panel.filter.clear();
-                self.panel.row = Some(CONFIRM_CLIMB);
+                self.panel.row = None;
                 Ok(())
             }
             CONFIRM_CLIMB => self.examine_climb(at),

@@ -1154,8 +1154,8 @@ function directionPopup(question, hint, lang) {
   return popup;
 }
 
-function cancelBannerButton(lang, canMutate, onBack) {
-  const button = el('button', 'control-btn', tr(lang, 'Esc 취소', 'Esc Cancel'));
+function cancelBannerButton(lang, canMutate, onBack, answer) {
+  const button = el('button', 'control-btn', answer ? 'Esc ' + answer : tr(lang, 'Esc 취소', 'Esc Cancel'));
   button.type = 'button';
   button.disabled = !canMutate;
   button.addEventListener('click', onBack);
@@ -2164,7 +2164,7 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
       if (canMutate) button.addEventListener('click', () => handlers.onCommand(filter.pick));
       heading.appendChild(button);
     }
-    heading.appendChild(cancelBannerButton(lang, canMutate, handlers.onBack));
+    heading.appendChild(cancelBannerButton(lang, canMutate, handlers.onBack, list.escape));
     box.appendChild(heading);
     listModal.appendChild(box);
     if (promptRow?.shortcut === 'O') {
@@ -2952,7 +2952,12 @@ function examineFilterPreview(box, choices, lang) {
 // The direction and the selected object are distinct prompts. Keep the map
 // visible behind BN's short object menu and use the server's exact choices.
 function renderExamineChoices(box, list, canMutate, handlers) {
-  for (const text of list.passage?.paragraphs ?? []) box.appendChild(el('div', 'passage-box', text));
+  // `uilist::text` is one block, whatever the number of its lines.
+  if (list.passage?.paragraphs.length) {
+    const passage = el('div', 'passage-box');
+    for (const text of list.passage.paragraphs) passage.appendChild(el('div', '', text || '\u00a0'));
+    box.appendChild(passage);
+  }
   const rows = el('div', 'list-scroll-wrap');
   if (!list.rows.length && list.empty) rows.appendChild(el('div', 'muted list-empty', list.empty));
   for (const row of windowedSlice(list.rows, list.rows.findIndex(r => r.selected), MAX_MODAL_DOM_ROWS)) {

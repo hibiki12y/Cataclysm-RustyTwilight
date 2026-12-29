@@ -73,6 +73,28 @@ fn immediate_use(world: &World, it: &ItemUse) -> bool {
         })
 }
 
+/// Whether the use begins with a question for a square or with a list of its
+/// own, so that nothing is done before the player answers. `inscribe` offers
+/// the square and the things in the bag, and keeps the window for that.
+fn asks_itself(world: &World, it: &ItemUse) -> bool {
+    let action = it.action.action.as_str();
+    it.denial.is_none()
+        && (combat_tool_needs_square(action)
+            || action == "ARTIFACT" && world.artifact_needs_square(it.item)
+            || matches!(
+                action,
+                "CAPTURE_MONSTER_ACT"
+                    | "DIRECTIONAL_HOLOGRAM"
+                    | "LADDER"
+                    | "MIND_SPLICER"
+                    | "RADIO_MOD"
+                    | "cloning_syringe"
+                    | "deploy_furn"
+                    | "deploy_tent"
+                    | "paint_stuff"
+            ))
+}
+
 /// A holster, sewing tool or bandolier has a page in the same list as the
 /// ordinary use actions. It also makes an otherwise single action ambiguous.
 pub(crate) fn gear_row(world: &World, id: u64) -> Option<u64> {
@@ -156,9 +178,7 @@ impl Session<'_> {
         {
             let why = |language| refusal(language, world, denied).unwrap_or_default();
             let message = Message::new(Tone::Warn, &why(Language::Ko), &why(Language::En));
-            self.cancel();
-            self.tell(message);
-            return Ok(());
+            return self.back_to_map(Err(Said(message).into()));
         }
         if gear.is_none()
             && tool.is_none()
@@ -168,6 +188,14 @@ impl Session<'_> {
             self.cancel();
             self.perform(&PANEL, selected, Deed::Act('.'))?;
             return Ok(());
+        }
+        // BN `avatar::invoke_item`: a single use asks its own question.
+        if gear.is_none()
+            && tool.is_none()
+            && single
+            && first.is_some_and(|it| asks_itself(world, it))
+        {
+            return self.apply_once(selected);
         }
         let asks = gear.is_none()
             && tool.is_none()

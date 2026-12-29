@@ -250,6 +250,29 @@ pub(crate) fn refusal(language: Language, world: &World, it: &ItemUse) -> Option
     Some(reason(language, world, it, it.denial.as_ref()?))
 }
 
+/// Actions whose refusals BN knows before the choice (`can_use`).
+const CHECKED: [&str; 6] = [
+    "cauterize",
+    "fireweapon_off",
+    "install_bionic",
+    "musical_instrument",
+    "paint_stuff",
+    "prospect_pick",
+];
+
+/// Whether BN draws the item gray, so that it cannot be chosen
+/// (`inventory_ui.cpp`, `get_input`). All other uses are chosen, say why they
+/// fail and close the window. The reasons that only CRT has stay gray.
+fn listed_gray(it: &ItemUse) -> bool {
+    use UseDenial::*;
+    it.denial.as_ref().is_some_and(|denial| match denial {
+        NeedsCharges(_) | Tools(_) | MainPiece | Incompatible => true,
+        Unsupported(_) | Equipped | NoRoom | KeepsState | Conjured => true,
+        Underwater if matches!(it.action.rule, UseRule::Transform(_)) => true,
+        _ => CHECKED.contains(&it.action.action.as_str()),
+    })
+}
+
 /// BN `activatable_inventory_preset`: the ACTION cell and why an item with a
 /// single use refuses it now. `uses` holds the uses of all items.
 pub(crate) fn purpose(
@@ -267,7 +290,8 @@ pub(crate) fn purpose(
         if !own.is_empty() || gear.is_some() || !tools.is_empty() {
             return ("…".to_owned(), None);
         }
-        let denial = (!tool.enabled).then_some(tool.detail);
+        let gray = tool_uses::listed_gray(world, tool.id, language);
+        let denial = gray.filter(|_| !tool.enabled);
         return (tool.cells.into_iter().nth(1).unwrap_or_default(), denial);
     }
     match (own.as_slice(), gear) {
@@ -288,7 +312,10 @@ pub(crate) fn purpose(
             let label = entry.and_then(|entry| entry.cells.into_iter().nth(1));
             (label.unwrap_or_default(), None)
         }
-        ([only], None) => (label(language, only.label), refusal(language, world, only)),
+        ([only], None) => {
+            let gray = listed_gray(only).then(|| refusal(language, world, only));
+            (label(language, only.label), gray.flatten())
+        }
         _ => ("…".to_owned(), None),
     }
 }

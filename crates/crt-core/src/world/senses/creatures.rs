@@ -151,7 +151,7 @@ impl World<'_> {
             return true;
         }
         if let Some(s) = &self.senses {
-            let d = s.shape.between(self.player, monster.position);
+            let d = s.optics.shape.between(self.player, monster.position);
             if d > super::VIEW
                 || self.map.at(monster.position).is_none()
                 || !s.unobstructed(&self.map, self.player, monster.position)

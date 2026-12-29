@@ -90,7 +90,7 @@ fn page(page: &mut Page) -> Option<()> {
             );
             page.title("그래도 시도합니까?", "Try anyway?");
             page.text(vec![language.text(&ko, &en).to_owned()]);
-            page.yes_no(target + (SURE << 1));
+            page.query_yn(target + (SURE << 1));
         }
         _ => return None,
     }

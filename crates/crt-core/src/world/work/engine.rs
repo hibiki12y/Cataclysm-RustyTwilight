@@ -17,7 +17,7 @@ use crate::{
     fingerprint::Fingerprint,
     gates,
     random::Random,
-    world::{features::subsystem::Subsystem, World},
+    world::{features::subsystem::Subsystem, Monster, World},
     Direction, Item, MonsterAttitude, Point, MOVES_PER_TURN,
 };
 
@@ -868,19 +868,24 @@ impl World<'_> {
         Ok(report)
     }
 
-    fn watch(&self) -> Watch {
+    /// The enemies that BN `game::mon_info` counts as seen.
+    pub(in crate::world) fn enemies_seen(&self, sees: impl Fn(&Monster<'_>) -> bool) -> usize {
         let zone = self.active_zone();
         let monsters = self.zombies.iter().filter(|m| {
             matches!(
                 m.attitude(self.player),
                 MonsterAttitude::Attack | MonsterAttitude::Follow
-            ) && self.can_see(m.position)
+            ) && sees(m)
         });
         let residents = self
             .npcs()
             .filter(|n| n.alive() && n.hostile && n.zone == zone && self.can_see(n.position));
+        monsters.count() + residents.count()
+    }
+
+    fn watch(&self) -> Watch {
         Watch {
-            enemies: monsters.count() + residents.count(),
+            enemies: self.enemies_seen(|m| self.can_see(m.position)),
             pain: self.perceived_pain(),
             hp: self.hp,
         }
@@ -975,7 +980,11 @@ impl World<'_> {
                 idle = 0;
             }
             let before = self.watch();
+            let start = self.elapsed_moves;
             let finish = (job.finish)(self, work)?;
+            // A climb or a leap spends its time here and not as work.
+            let elapsed = u32::try_from(self.elapsed_moves - start).unwrap_or(u32::MAX);
+            report.moves = report.moves.saturating_add(elapsed);
             report.said.extend(finish.said);
             if self.hp == 0 {
                 break Ending::dropped(WorkEnd::Disturbed);

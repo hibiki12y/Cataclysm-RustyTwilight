@@ -565,13 +565,21 @@ fn validate_path(
         .catalog()
         .monster_definition(id)
         .context("unknown trajectory source")?;
+    // A brute's blow, a tendril or the blast of a monster throws a body with
+    // `World::hurl`, like the survivor does. A mech knocks monsters straight
+    // back, which has its own check below.
+    if world.in_wave(gates::COMBAT_UNCANNY_ATTACKS)
+        && !(def.rideable_mech() && matches!(attack.defender, Combatant::Monster(_)))
+        && trail.gun.is_none()
+        && trail.aim.is_none()
+    {
+        return world.validate_thrown_body(attack, trail);
+    }
     ensure!(
         (if trail.gun.is_some() {
             world.monster_guns_enabled() && trail.aim.is_some()
         } else {
             world.native_companion_actions_enabled()
-                || world.in_wave(crate::world::gates::COMBAT_UNCANNY_ATTACKS)
-                    && def.tactics.declared.contains_key("FLESH_TENDRIL")
                 || world.traces_on_foot()
                     && [crate::SpecialAttack::Acid, crate::SpecialAttack::Boomer]
                         .into_iter()
@@ -732,14 +740,11 @@ fn validate_path(
                     .zip(&trail.path)
                     .all(|(&p, &q)| p.neighbor(dir) == Some(q))
             });
-        let tendril_ok = world.in_wave(crate::world::gates::COMBAT_UNCANNY_ATTACKS)
-            && def.tactics.declared.contains_key("FLESH_TENDRIL")
-            && trail.path.len() <= 4;
         ensure!(
             attack.source == AttackSource::Melee
                 && attack.result == HitResult::Hit
                 && attack.aimed_mount.is_none()
-                && (hydraulic_ok || tendril_ok),
+                && hydraulic_ok,
             "invalid hydraulic path"
         );
     }

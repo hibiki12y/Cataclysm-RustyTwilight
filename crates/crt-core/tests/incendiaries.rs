@@ -626,6 +626,71 @@ fn a_hidden_middle_of_a_blast_is_not_told() {
     assert!(all.all(|p| *p != bomb));
 }
 
+/// What: the blast that kills the survivor is shown, and so are those that it
+/// sets off, still without a square behind the wall. Why: BN draws a blast
+/// without asking who is alive. How: hold a grenade beside a wall until it
+/// kills, with explosive bolts on the squares around.
+#[test]
+fn a_deadly_blast_and_those_after_it_are_shown() {
+    let mut rows = vec![".".repeat(15); 15];
+    rows[5] = "#".repeat(15);
+    let mut w = yard(Wave::CURRENT, rows, 9);
+    let bolts = [at(6, 7), at(8, 7)];
+    for p in bolts {
+        w.place_item_by_id(p, "bolt_explosive", 5).unwrap();
+    }
+    let bomb = armed(&mut w, "grenade", None);
+    while w.fuse_burning(bomb) {
+        w.apply(Action::Wait);
+    }
+    assert_eq!(w.hp(), 0);
+    let centers: Vec<_> = w.blast_sights().iter().map(|b| b.center).collect();
+    assert_eq!(centers[0], HOME);
+    assert!(centers.len() > 1, "nothing after the deadly blast");
+    assert!(
+        centers[1..].iter().all(|p| bolts.contains(p)),
+        "{centers:?}"
+    );
+    for sight in w.blast_sights() {
+        for p in sight.squares.iter().chain(&sight.fragments) {
+            assert!(p.y >= 5, "a square behind the wall: {p:?}");
+        }
+    }
+}
+
+/// What: a blast that goes off out of sight after the death does not tell its
+/// place. Why: a dead survivor's client keeps its map, and no hidden square may
+/// reach it. How: a held grenade kills and sets off bolts in a gap of the wall,
+/// and those set off bolts behind the wall.
+#[test]
+fn a_hidden_blast_after_the_death_is_not_told() {
+    let mut rows = vec![".".repeat(15); 15];
+    rows[5] = format!("{}.{}", "#".repeat(8), "#".repeat(6));
+    let mut w = yard(Wave::CURRENT, rows, 9);
+    let hidden = at(7, 4);
+    for p in [at(8, 6), at(8, 5), hidden] {
+        w.place_item_by_id(p, "bolt_explosive", 5).unwrap();
+    }
+    let behind = |w: &World<'_>| -> u16 {
+        let bolts = w.instances().filter(|i| i.position == Some(hidden));
+        bolts.filter_map(|i| w.pack_charges(i.id)).sum()
+    };
+    assert!(!w.can_see(hidden));
+    let before = behind(&w);
+    let bomb = armed(&mut w, "grenade", None);
+    while w.fuse_burning(bomb) {
+        w.apply(Action::Wait);
+    }
+    assert_eq!(w.hp(), 0);
+    assert!(behind(&w) < before, "the hidden bolts did not go off");
+    assert!(w.blast_sights().len() > 1);
+    for sight in w.blast_sights() {
+        let mut all = sight.squares.iter().chain(&sight.fragments);
+        assert!(all.clone().any(|p| *p == sight.center));
+        assert!(all.all(|p| *p != hidden), "{:?}", sight.center);
+    }
+}
+
 /// What: a flashbang shows a ring of 8 squares and is heard as a boom, and
 /// its ticks are heard before that. Why: BN draws this ring in white and plays
 /// `flashbang`. How: hold one until it goes off.

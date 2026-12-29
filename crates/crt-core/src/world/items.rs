@@ -379,6 +379,9 @@ pub(super) struct Items {
     pub(super) mounted: Option<(u64, Item)>,
     /// Set before issuing imported gear, including on a parked map.
     pub(super) exact_wrecks: bool,
+    /// Construction only. The start of a save from before garments could
+    /// share a layer, which dressed everybody by the older rule.
+    single_layers: bool,
     /// Construction only. A profile slot can allocate several objects,
     /// so the original cage ID cannot be inferred from inventory order.
     pub(super) profile_cages: BTreeMap<usize, super::bn_save::PendingCage>,

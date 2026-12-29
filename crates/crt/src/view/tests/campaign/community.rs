@@ -404,7 +404,7 @@ fn resident_bile_is_visible_only_on_the_soiled_neighbor() {
     game.key('"').unwrap();
     screens(&game, |lang, screen| {
         for text in [
-            lang.text("담즙 실명 2", "Bile blindness 2"),
+            lang.text("담즙에 눈멂 2", "Bile blindness 2"),
             lang.text("빛나는 점액 2", "Glowing goo 2"),
         ] {
             assert!(screen.contains(text), "{text} missing in {screen}");
@@ -442,7 +442,7 @@ fn a_resident_shows_every_state_at_once() {
     screens(&game, |lang, screen| {
         for text in [
             lang.text("거미줄에 덮임 ×3   속도 -30", "Webbed ×3   Speed -30"),
-            lang.text("담즙 실명 2", "Bile blindness 2"),
+            lang.text("담즙에 눈멂 2", "Bile blindness 2"),
             lang.text("빛나는 점액 2", "Glowing goo 2"),
             lang.text("특성 Asthmatic", "Traits Asthmatic"),
             lang.text("A 수락", "A accept"),

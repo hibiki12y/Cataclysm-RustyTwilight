@@ -867,8 +867,8 @@ impl World<'_> {
         flung
     }
 
-    /// The saved record of a monster that the survivor threw. The steps of
-    /// its path are checked with those of every other trajectory.
+    /// The saved record of a body that the survivor or a monster threw. The
+    /// steps of its path are checked with those of every other trajectory.
     pub(in crate::world) fn validate_thrown_body(
         &self,
         attack: &AttackReport,

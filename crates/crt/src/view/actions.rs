@@ -800,7 +800,7 @@ impl Language {
                 let mut actions = vec![
                     ('v', tr("위협", "Threats")),
                     ('c', tr("시체", "Corpses")),
-                    ('s', tr("유파", "Styles")),
+                    ('s', tr("무술", "Styles")),
                     ('t', tr("기술", "Techniques")),
                     ('m', tr("교본", "Manuals")),
                     ('g', tr("탈출", "Break free")),

@@ -511,7 +511,7 @@ impl World<'_> {
         Ok(Plan {
             moves: raw_moves(def.size_rank(), method, &body.carved),
             note: deliberate
-                .then(|| words("사기가 50 떨어집니다.", "This will cost you 50 morale.")),
+                .then(|| words("의욕이 50 떨어집니다.", "This will cost you 50 morale.")),
         })
     }
 

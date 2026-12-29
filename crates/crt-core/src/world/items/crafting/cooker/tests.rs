@@ -131,3 +131,36 @@ fn a_cooker_without_power_makes_no_dish() {
     assert_eq!(w.take_from_cooker(id).unwrap(), CookerNote::RanOut);
     assert_eq!((count(&w, "meat"), count(&w, "meat_cooked")), (3, 0));
 }
+
+/// What: a stopped job puts a liquid component on the ground when no vessel
+/// has room for it. Why: BN drops every component, so none may vanish. How:
+/// clean water in the better cooker, fill the empty bottle with something
+/// else, stop, count the water at the feet and load the save.
+#[test]
+fn a_stopped_cooker_spills_a_liquid_without_a_vessel() {
+    let mut w = yard();
+    let id = w
+        .insert_items(kind("multi_cooker_improved"), 1, None)
+        .unwrap();
+    let cell = w.give_starting_item(kind("medium_battery_cell")).unwrap();
+    w.set_initial_charge(cell, 80).unwrap();
+    let bottle = w.insert_items(kind("bottle_plastic"), 1, None).unwrap();
+    w.add_liquid(bottle, kind("water"), 1).unwrap();
+    let note = w.start_cooker(id, "water_clean", 1).unwrap();
+    assert_eq!(note, CookerNote::Hums);
+    assert!(w.contents(bottle).is_none());
+    let room = w.remaining_charges(bottle, kind("bleach"));
+    w.add_liquid(bottle, kind("bleach"), room).unwrap();
+
+    assert_eq!(w.stop_cooker(id).unwrap(), CookerNote::Stopped);
+    let here = w.player();
+    let water: Vec<_> = w
+        .instances()
+        .filter(|it| it.kind == kind("water"))
+        .collect();
+    assert_eq!(water.len(), 1);
+    assert_eq!(water[0].position, Some(here));
+    assert_eq!(w.pack_charges_for(water[0]), Some(1));
+    let saved = w.snapshot().unwrap();
+    yard().restore_snapshot(&saved, |_| unreachable!()).unwrap();
+}

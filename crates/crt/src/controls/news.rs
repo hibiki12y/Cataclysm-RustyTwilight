@@ -1,7 +1,7 @@
 //! What happened to the survivor on their own, told once: it goes to the
 //! message log, and the notable ones also stand on the notice line.
 
-use crt_core::WorldNews;
+use crt_core::{FriendMove, FriendNews, WorldNews};
 
 use super::{Notice, Session};
 use crate::{messages::Message, view::news::line};
@@ -20,7 +20,15 @@ impl Session<'_> {
             use WorldNews::*;
             matches!(
                 news,
-                Achievement(_) | SlimeTorn | SlimeBorn | SlimeHemmed | OpenGround(_)
+                Achievement(_)
+                    | SlimeTorn
+                    | SlimeBorn
+                    | SlimeHemmed
+                    | OpenGround(_)
+                    | Friend(FriendNews {
+                        how: FriendMove::Stuck | FriendMove::Hemmed,
+                        ..
+                    })
             )
         });
         // A save holds one report only, so this stands beside it as a notice.

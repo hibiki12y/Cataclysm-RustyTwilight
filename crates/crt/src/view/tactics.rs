@@ -73,10 +73,10 @@ impl Language {
         use crt_core::Symptom::*;
         match kind {
             HealthTarget => self.text("건강 목표치", "Health target"),
-            Health => self.text("건강", "Health"),
+            Health => self.text("건강도", "Health"),
             Thirst => self.text("갈증", "Thirst"),
             Fatigue => self.text("피로", "Fatigue"),
-            Pain => self.text("통증", "Pain"),
+            Pain => self.text("고통", "Pain"),
             Damage => self.text("신체 피해", "Injury"),
             Sleep => self.text("의식 상실", "Blackout"),
             Painkiller => self.text("진통", "Pain relief"),
@@ -93,7 +93,7 @@ impl Language {
         match page {
             Threats => self.text("위협", "Threats"),
             Corpses => self.text("시체", "Corpses"),
-            Styles => self.text("유파", "Styles"),
+            Styles => self.text("무술", "Styles"),
             Techniques => self.text("기술", "Techniques"),
             Manuals => self.text("교재", "Manuals"),
             Weapons => self.text("무기 공격", "Weapon attacks"),
@@ -109,8 +109,8 @@ impl Language {
             BadlyPoisoned => self.text("심한 중독", "Badly poisoned"),
             Weakened => self.text("쇠약", "Weakened"),
             Unsteady => self.text("휘청임", "Unsteady"),
-            Blinded => self.text("담즙 실명", "Bile blindness"),
-            Sapped => self.text("수액에 덮임", "Sap-coated"),
+            Blinded => self.text("담즙에 눈멂", "Bile blindness"),
+            Sapped => self.text("수액 뒤덮임", "Sap-coated"),
             Glowing => self.text("빛나는 점액", "Glowing goo"),
         }
     }
@@ -145,9 +145,9 @@ impl Language {
             })
             .collect::<Vec<_>>();
         for (name, moves) in [
-            (self.text("실명", "Blind"), game.world.blind_moves()),
+            (self.text("눈멂", "Blind"), game.world.blind_moves()),
             (
-                self.text("투명화", "Invisible"),
+                self.text("투명", "Invisible"),
                 game.world.native_invisible_moves(),
             ),
         ] {
@@ -249,10 +249,10 @@ impl View {
                     tr("도축했지만 건진 것이 없음", "Butchered, nothing usable")
                 }
                 Butcher if report.complete => tr("도축 완료", "Butchered"),
-                Study if report.complete => tr("유파 습득", "Style learned"),
+                Study if report.complete => tr("무술 습득", "Style learned"),
                 Butcher => tr("도축 작업 중단", "Interrupted butchering"),
-                Study => tr("유파 익히기 작업 중단", "Interrupted study"),
-                Style => w.martial_style().map_or(tr("유파 해제", "No style"), |s| {
+                Study => tr("무술 익히기 작업 중단", "Interrupted study"),
+                Style => w.martial_style().map_or(tr("무술없음", "No style"), |s| {
                     self.language.style_name(w.map().catalog(), &s.id)
                 }),
                 WeaponAttack => w
@@ -276,7 +276,7 @@ impl View {
             if report.mourned {
                 text.push(
                     tr(
-                        "마음이 무겁습니다. 사기 -50",
+                        "마음이 무겁습니다. 의욕 -50",
                         "This will haunt you. Morale -50",
                     )
                     .to_owned(),
@@ -325,7 +325,7 @@ impl View {
             self.paint(AMBER, line(&title)),
             line(if world.weapon_attacks_enabled() {
                 tr(
-                    "V 위협  C 시체  S 유파  T 기술  M 교재  W 무기",
+                    "V 위협  C 시체  S 무술  T 기술  M 교재  W 무기",
                     if width < 61 {
                         "V threats C bodies S styles T tech M books W weapons"
                     } else {
@@ -334,7 +334,7 @@ impl View {
                 )
             } else {
                 tr(
-                    "V 위협  C 시체  S 유파  T 기술  M 교재",
+                    "V 위협  C 시체  S 무술  T 기술  M 교재",
                     "V threats C corpses S styles T techniques M manuals",
                 )
             }),
@@ -344,7 +344,7 @@ impl View {
         if world.webbed() > 0 {
             holds.push(format!(
                 "{} ×{}   {} -{}",
-                tr("거미줄 얽힘", "Webbed"),
+                tr("거미줄에 덮임", "Webbed"),
                 world.webbed(),
                 tr("속도", "Speed"),
                 world.web_speed_penalty()
@@ -372,7 +372,7 @@ impl View {
         let data = world.map().catalog();
         let style = world
             .martial_style()
-            .map_or(tr("유파 없음", "No style"), |s| {
+            .map_or(tr("무술없음", "No style"), |s| {
                 self.language.style_name(data, &s.id)
             });
         let move_id = if world.automatic_techniques() {
@@ -411,7 +411,7 @@ impl View {
                 .join("  ");
             lines.push(self.paint(
                 MINT,
-                line(&format!("{}  {names}", tr("유파 효과", "Style buffs"))),
+                line(&format!("{}  {names}", tr("무술 효과", "Style buffs"))),
             ));
         }
         let mut choices = Vec::new();
@@ -534,7 +534,7 @@ impl View {
                             s.kind == crt_core::MonsterCondition::Blind && s.remaining_moves > blind
                         });
                         if blind > 0 && !timed {
-                            details.push(format!("{} {}s", tr("실명", "Blind"), seconds(blind)));
+                            details.push(format!("{} {}s", tr("눈멂", "Blind"), seconds(blind)));
                         }
                         for state in states {
                             // The longer of the two blindnesses is enough.
@@ -552,7 +552,7 @@ impl View {
                         if m.webbed() > 0 {
                             details.push(format!(
                                 "{} ×{}",
-                                tr("거미줄 얽힘", "Webbed"),
+                                tr("거미줄에 덮임", "Webbed"),
                                 m.webbed()
                             ));
                         }
@@ -573,13 +573,13 @@ impl View {
                                 details.push(tr("무장", "Armed").into());
                             }
                             if m.disarmed() {
-                                details.push(tr("무장 해제", "Disarmed").into());
+                                details.push(tr("무장해제됨", "Disarmed").into());
                             }
                             for (name, until) in [
                                 (tr("불붙음", "On fire"), m.burning_until()),
-                                (tr("기절", "Stunned"), m.stunned_until()),
+                                (tr("기절함", "Stunned"), m.stunned_until()),
                                 (tr("넘어짐", "Down"), m.down_until()),
-                                (tr("수액에 덮임", "Sap-coated"), m.sap_until()),
+                                (tr("수액 뒤덮임", "Sap-coated"), m.sap_until()),
                             ] {
                                 if until > world.elapsed_moves() {
                                     details.push(format!(
@@ -773,7 +773,7 @@ impl View {
             }
             Styles => {
                 let data = world.map().catalog();
-                choices.push(tr("유파 해제", "No style").into());
+                choices.push(tr("무술없음", "No style").into());
                 for s in world.known_styles() {
                     let style_label = self.language.style_name(data, &s.id);
                     choices.push(format!(
@@ -821,7 +821,7 @@ impl View {
                     }
                 }
                 tr(
-                    ". 유파 선택 · 변경 시 공격 기술 초기화",
+                    ". 무술 선택 · 변경 시 공격 기술 초기화",
                     ". select style and reset the active attack",
                 )
             }
@@ -877,10 +877,14 @@ impl View {
                                 }
                             }
                             if locked && !critical_counter && t.unarmed > 0 {
-                                details.push(format!("{} {}", tr("맨손", "Unarmed"), t.unarmed));
+                                details.push(format!(
+                                    "{} {}",
+                                    tr("비무장전투", "Unarmed"),
+                                    t.unarmed
+                                ));
                             }
                             if locked && !critical_counter && t.melee > 0 {
-                                details.push(format!("{} {}", tr("근접", "Melee"), t.melee));
+                                details.push(format!("{} {}", tr("근접전투", "Melee"), t.melee));
                             }
                             for buff in &req.req_buffs {
                                 let buff_label = self.language.buff_name(data, buff);
@@ -1147,7 +1151,7 @@ impl View {
                     }
                 }
                 tr(
-                    ". 소지한 교재로 유파 학습 · 중단 시 재시도",
+                    ". 소지한 교재로 무술 학습 · 중단 시 재시도",
                     ". study a carried manual · retry if interrupted",
                 )
             }

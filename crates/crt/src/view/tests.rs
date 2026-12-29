@@ -876,7 +876,7 @@ fn armor_lists_body_parts_and_reports_fully_blocked_contacts() {
     session.key('x').unwrap();
     for language in [Language::Ko, Language::En] {
         let protected = frame(&session, language);
-        assert!(protected.contains(language.text("피격 오른다리 막음 5", "Last  R leg  Block 5")));
+        assert!(protected.contains(language.text("피격 오른다리 막기 5", "Last  R leg  Block 5")));
         assert!(!protected.contains("-5 HP") && protected.contains("HP 90/100"));
     }
     session.key('i').unwrap();
