@@ -129,3 +129,23 @@ fn a_note_shows_its_own_text_and_keeps_it() {
     let text_in_hand = Language::En.item_description(&game.mission, &game.mission.world, carried);
     assert_eq!(text_in_hand, Some(text));
 }
+
+/// The log names an item as the windows do. Its Korean lines are written
+/// without a language file, and once had the English name of the data. How:
+/// drop a newspaper and read the last line in both languages.
+#[test]
+fn the_log_names_a_dropped_paper_in_korean() {
+    let mut game = imported("t_floor", None, &[json!({"typeid": "years_old_newspaper"})]);
+    let world = &mut game.mission.world;
+    let id = world.ground_instances_at(WEST).next().unwrap().id;
+    world.apply(crt_core::Action::Pickup(id));
+    let kind = world.instance(id).unwrap().kind;
+    let both = crate::view::messages::both(crate::view::marks::Tone::Plain, |view| {
+        Some(view.dropped(&game.mission, kind))
+    });
+    let both = both.unwrap();
+    assert!(both.text(Language::Ko).starts_with("신문지(을)를 "));
+    assert!(both
+        .text(Language::En)
+        .starts_with("You drop your newspaper page"));
+}

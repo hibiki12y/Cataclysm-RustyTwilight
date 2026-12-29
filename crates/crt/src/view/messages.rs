@@ -14,6 +14,7 @@ use crate::{
     },
     messages::Message,
     mission::Mission,
+    translate::Tongue,
 };
 
 /// Wide enough for every text. A list row or its detail cuts it later.
@@ -21,9 +22,10 @@ pub(super) const WIDE: u16 = 400;
 /// The result of a longer action names its duration.
 const LONG: u64 = 60 * MOVES_PER_TURN as u64;
 
-/// The same text in both languages, or nothing.
+/// The same text in both languages, or nothing. The Korean one has the names
+/// of BN, as the windows do.
 pub(super) fn both(tone: Tone, text: impl Fn(&View) -> Option<String>) -> Option<Message> {
-    let [ko, en] = [Language::Ko, Language::En].map(|language| {
+    let [ko, en] = [Tongue::bundled_korean(), Language::En].map(|language| {
         text(&View {
             language,
             color: false,
@@ -185,7 +187,9 @@ fn struck(game: &Mission) -> Vec<Message> {
         }
         .struck(game)
     };
-    let pairs = lines(Language::Ko).into_iter().zip(lines(Language::En));
+    let pairs = lines(Tongue::bundled_korean())
+        .into_iter()
+        .zip(lines(Language::En));
     pairs
         .map(|((tone, ko), (_, en))| Message::new(tone, &ko, &en))
         .collect()
