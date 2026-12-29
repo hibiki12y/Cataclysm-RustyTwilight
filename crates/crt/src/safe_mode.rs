@@ -304,11 +304,15 @@ impl SafeMode {
             .then(|| NearbyRule::Add(name.to_owned()))
     }
 
-    /// BN's SAFEMODE option defaults to true. A resumed session restores
-    /// its own value, including older saves where an absent field means off.
+    /// New scenarios use BN's default. Imported worlds keep their saved setting.
+    /// On resume the CRT checkpoint restores the player's most recent choice.
     pub(crate) fn at_start(mission: &Mission) -> Self {
         Self {
-            enabled: mission.scenario_world() && mission.world.in_wave(gates::UI_SAFE_MODE),
+            enabled: mission.world.in_wave(gates::UI_SAFE_MODE)
+                && (mission.scenario_world()
+                    || mission
+                        .bn_world()
+                        .is_some_and(crt_core::BnSave::safe_mode_enabled)),
             ..Self::default()
         }
     }

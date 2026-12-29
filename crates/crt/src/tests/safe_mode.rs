@@ -36,6 +36,86 @@ fn spawn_hostile(session: &mut Session<'_>, at: Point) {
         .unwrap();
 }
 
+/// Import BN's off, on and stopped states from a submap. A nearby zombie
+/// must still stop a step, and a later CRT toggle must win on resume.
+#[test]
+fn bn_world_safe_mode_applies_only_at_start() {
+    use crate::{compat, mission::Start};
+    use std::fs;
+
+    let (data, maps) = checkout();
+    let dir = std::env::temp_dir().join(format!("crt-safe-mode-{}", std::process::id()));
+    let segment = dir.join("maps/0.0.0");
+    fs::create_dir_all(&segment).unwrap();
+    let map = json!([{"version":30,"coordinates":[0,0,0],"terrain":[["t_floor",144]]}]);
+    fs::write(segment.join("0.0.0.map"), map.to_string()).unwrap();
+    let path = dir.join("test.sav");
+    for (world, mode, enabled) in [
+        (true, Some(1), true),
+        (true, Some(2), true),
+        (true, Some(0), false),
+        (true, None, false),
+        (false, Some(1), false),
+    ] {
+        let mut body = json!({"turn":43200,"player":{"id":1,"name":"Kai","abs_pos":[5,5,0],
+            "str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000}});
+        if let Some(mode) = mode {
+            body["run_mode"] = json!(mode);
+        }
+        if mode == Some(2) {
+            body["active_monsters"] = json!([{"typeid":"mon_zombie","pos_abs":[7,5,0],"hp":20}]);
+        }
+        fs::write(&path, format!("# version 30\n{body}")).unwrap();
+        let options = compat::Options {
+            import: Some(path.clone()),
+            world,
+            ..Default::default()
+        };
+        let imported = options.read_import(data).unwrap();
+        let mut mission = Start {
+            campaign: true,
+            seed: Some(42),
+            bn_import: imported.as_ref(),
+            ..Default::default()
+        }
+        .prepare(data, Some(maps))
+        .unwrap();
+        let setup = options.setup(data, None, imported).unwrap();
+        compat::activate(&mut mission, data, setup, &[]).unwrap();
+        mission.activate_start().unwrap();
+        let mut session = Session::new(mission);
+        assert_eq!(
+            session.safe_mode.enabled, enabled,
+            "world={world}, mode={mode:?}"
+        );
+        if mode == Some(2) {
+            session.key('d').unwrap();
+            assert_eq!(session.mission.world.elapsed_moves(), 0);
+            assert_eq!(session.safe_mode.ignored.len(), 1);
+        }
+        session.open_panel("safe_mode").unwrap();
+        session.pick("safe_mode", 0, TOGGLE).unwrap();
+        let bytes = encode(&session);
+        let mut resumed = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+        assert_eq!(resumed.safe_mode.enabled, !enabled);
+        resumed.cancel();
+        resumed.key('r').unwrap();
+        assert_eq!(resumed.safe_mode.enabled, enabled);
+
+        if world && mode == Some(1) {
+            // The starting mode is part of the rules, even after opting out.
+            let mut changed: Value = serde_json::from_slice(&bytes).unwrap();
+            changed["game"]["compatibility"]["imported"]["safe_mode"] = json!(false);
+            let changed = checkpoint::signed(changed).unwrap();
+            assert!(matches!(
+                checkpoint::decode_with_maps(&changed, data, maps),
+                Err(error) if error.to_string().contains("save data mismatch")
+            ));
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// Checks iterative wildcard matching, attitude/distance filtering, whitelist
 /// override ordering, and BN `is_sound_safe` semantics.
 #[test]
