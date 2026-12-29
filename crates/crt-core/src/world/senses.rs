@@ -12,6 +12,7 @@ mod openings;
 mod overmap;
 mod passages;
 mod passive;
+mod reach;
 mod save;
 mod scouted;
 mod traits;
@@ -25,7 +26,10 @@ use std::{collections::BTreeMap, sync::Arc};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 
-use self::field::{Field, Light, Signal};
+use self::{
+    field::{Field, Light, Signal},
+    reach::Reach,
+};
 use super::{
     environment::{Environment, Glow},
     vehicles::VehicleSight,
@@ -135,7 +139,7 @@ pub(super) struct Senses {
     fov_unrecorded: Option<(Point, u16, Vec<Point>)>,
     /// What the last observation depended on. Sight can return, and a lamp or
     /// a glowing resident can come closer, without a move of the survivor.
-    observed: Option<(Point, bool, u8, bool, Option<u16>, passive::Sources)>,
+    observed: Option<Observed>,
 }
 
 fn points(map: &Map<'_>) -> impl Iterator<Item = Point> {
@@ -418,7 +422,7 @@ impl Senses {
         };
         // Even in a storm the survivor can make out the nearest two tiles.
         // Opaque terrain and dense fields still obstruct those short rays.
-        if d <= 2 {
+        if d <= pass.reach.near() {
             return clear(p);
         }
         let penalty = env
@@ -426,10 +430,7 @@ impl Senses {
             .map_or(1., |w| w.sight_penalty);
         let lit = |q| {
             let light = self.light_with(map, q, env, vehicles, pass);
-            let range = (2 + u16::from(light) * (VIEW - 2) / 100)
-                .saturating_add(pass.sight.night.floor() as u16)
-                .min(VIEW);
-            f32::from(d) * penalty <= f32::from(range)
+            pass.reach.covers(light, f32::from(d) * penalty)
         };
         if !pass.sight.directional_light
             || self.lights[index(map, p) as usize].transparent
@@ -454,9 +455,6 @@ impl Senses {
     }
 }
 
-/// BN shows colors above this light.
-const LIGHT_AMBIENT_LIT: u8 = 10;
-
 pub(super) struct Sight {
     passive: passive::Sources,
     pub(super) blinded: bool,
@@ -473,6 +471,10 @@ pub(super) struct Sight {
     glow: Glow,
 }
 
+/// What the last look at the map depended on: the place, the lamp, the sky,
+/// blindness, the limit and the reach of the eyes, and the lights.
+type Observed = (Point, bool, u8, bool, Option<u16>, Reach, passive::Sources);
+
 /// Precomputed read-only perception snapshot for one LOS/light pass, avoiding
 /// per-tile light-source scans and peek-time `World::clone()`.
 pub(in crate::world) struct SightPass {
@@ -485,6 +487,7 @@ pub(in crate::world) struct SightPass {
     pub(super) blindfold: bool,
     pub(super) shell: bool,
     pub(super) limit: Option<u16>,
+    pub(super) reach: Reach,
     pub(super) sight: Sight,
     pub(super) glowing_fields: Vec<(Point, u8)>,
 }
@@ -591,7 +594,7 @@ impl World<'_> {
             .environment
             .as_ref()
             .map_or_else(Vec::new, |e| e.glowing_fields(&self.map, sight.glow));
-        SightPass {
+        let mut pass = SightPass {
             player,
             shape: self.sight_shape(),
             neighbor_view: None,
@@ -599,9 +602,12 @@ impl World<'_> {
             blindfold: self.bionic_active("bio_blindfold"),
             shell: sight.shell,
             limit: sight.limit,
+            reach: self.plain_reach(&sight),
             sight,
             glowing_fields,
-        }
+        };
+        pass.reach = self.eye_reach(&pass);
+        pass
     }
 
     /// Enable perception before the first turn. The same calendar must be
@@ -784,7 +790,9 @@ impl World<'_> {
         let Some(s) = &self.senses else {
             return false;
         };
-        let lit = |q| self.light_at_with(pass, q) > LIGHT_AMBIENT_LIT;
+        let gap = f32::from(pass.shape.between(pass.player, p))
+            * self.weather().map_or(1., |w| w.sight_penalty);
+        let lit = |q| pass.reach.colors(self.light_at_with(pass, q), gap);
         let open = |q| s.lights[index(&self.map, q) as usize].transparent;
         if self.map.at(p).is_none() {
             return false;
@@ -1464,38 +1472,22 @@ impl World<'_> {
         {
             return;
         }
-        let sky = self.ambient_light();
-        let sight = self.sight();
+        let mut pass = self.sight_pass();
+        pass.blindfold = false;
         let Some(s) = &mut self.senses else { return };
-
-        let lit = sight.passive.clone();
         let key = Some((
             self.player,
             s.light_on,
-            sky,
-            sight.blinded,
-            sight.limit,
-            lit,
+            pass.sky,
+            pass.sight.blinded,
+            pass.limit,
+            pass.reach,
+            pass.sight.passive.clone(),
         ));
         if s.observed == key {
             return;
         }
         s.observed = key;
-        let glowing_fields = self
-            .environment
-            .as_ref()
-            .map_or_else(Vec::new, |e| e.glowing_fields(&self.map, sight.glow));
-        let pass = SightPass {
-            player: self.player,
-            shape: s.shape,
-            neighbor_view: None,
-            sky,
-            blindfold: false,
-            shell: sight.shell,
-            limit: sight.limit,
-            sight,
-            glowing_fields,
-        };
         let vis_radius = VIEW
             .min(pass.limit.unwrap_or(VIEW))
             .min(if pass.shell { 2 } else { VIEW })

@@ -202,7 +202,7 @@ struct Window<'a> {
     range: u16,
     shape: Distance,
     lamp: u16,
-    night: u16,
+    reach: super::reach::Reach,
     weather: f32,
     squares: Vec<Square<'a>>,
     objects: BTreeMap<usize, EdgeObjects<'a>>,
@@ -266,7 +266,7 @@ impl<'a> Window<'a> {
             } else {
                 pass.sight.own
             },
-            night: pass.sight.night.floor() as u16,
+            reach: pass.reach,
             weather: world.weather().map_or(1., |w| w.sight_penalty),
             squares: vec![Square::default(); usize::from(WIDTH).pow(2)],
             objects: BTreeMap::new(),
@@ -475,11 +475,8 @@ impl<'a> Window<'a> {
     }
 
     fn lit(&self, at: [u16; 2], distance: u16) -> bool {
-        let light = self.light_for(at);
-        let reach = (2 + u16::from(light) * (VIEW - 2) / 100)
-            .saturating_add(self.night)
-            .min(VIEW);
-        f32::from(distance) * self.weather <= f32::from(reach)
+        let gap = f32::from(distance) * self.weather;
+        self.reach.covers(self.light_for(at), gap)
     }
 
     fn visible(&self, at: [u16; 2], cell: Cell<'_>) -> bool {
@@ -487,7 +484,7 @@ impl<'a> Window<'a> {
         if d > self.range || !self.clear(at) {
             return false;
         }
-        if d <= 2 {
+        if d <= self.reach.near() {
             return true;
         }
         if cell.transparent()
@@ -501,7 +498,8 @@ impl<'a> Window<'a> {
 
     /// The same limit as on the active map: BN's `lit_level::LOW`.
     fn dim(&self, at: [u16; 2], cell: Cell<'_>) -> bool {
-        let lit = |q| self.light_for(q) > super::LIGHT_AMBIENT_LIT;
+        let gap = f32::from(self.gap(at)) * self.weather;
+        let lit = |q| self.reach.colors(self.light_for(q), gap);
         if cell.transparent() {
             !lit(at)
         } else {
