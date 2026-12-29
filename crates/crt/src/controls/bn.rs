@@ -118,12 +118,6 @@ impl Session<'_> {
             }
             "safemode" => {
                 self.perform(&safe_mode::PANEL, 0, Deed::Act(safe_mode::TOGGLE))?;
-                let (ko, en) = if self.safe_mode.enabled {
-                    ("안전 모드를 켰습니다.", "Safe mode ON!")
-                } else {
-                    ("안전 모드를 껐습니다.", "Safe mode OFF!")
-                };
-                self.tell(Message::new(Tone::Plain, ko, en));
                 Ok(())
             }
             "haul" => {

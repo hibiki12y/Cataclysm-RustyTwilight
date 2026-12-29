@@ -605,7 +605,7 @@ fn kind(tone: Tone, language: Language) -> &'static str {
         Tone::Good => language.text("좋음", "good"),
         Tone::Warn => language.text("주의", "warning"),
         Tone::Danger => language.text("위험", "bad"),
-        Tone::Muted => language.text("안내", "info"),
+        Tone::Muted | Tone::Info => language.text("안내", "info"),
     }
 }
 

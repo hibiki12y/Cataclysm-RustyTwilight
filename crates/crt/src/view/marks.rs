@@ -3,7 +3,7 @@
 use crt_core::{Direction, Point};
 use serde::{Deserialize, Serialize};
 
-use super::{valley, AMBER, DANGER, DIM, MINT, PALE};
+use super::{valley, AMBER, BLUE, DANGER, DIM, MINT, PALE};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Mark {
@@ -37,6 +37,8 @@ pub(crate) enum Tone {
     Warn,
     Danger,
     Muted,
+    /// BN `m_info`: a refusal, a setting or a hint.
+    Info,
 }
 
 impl Tone {
@@ -48,6 +50,7 @@ impl Tone {
             Self::Warn => AMBER,
             Self::Danger => DANGER,
             Self::Muted => DIM,
+            Self::Info => BLUE,
         }
     }
 }

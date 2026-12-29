@@ -665,11 +665,17 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
                 game.safe_mode.ignored.extend(seen);
                 ("적을 무시합니다.", "Ignoring enemy!")
             };
-            game.tell(Message::new(Tone::Plain, ko, en));
+            game.tell(Message::new(Tone::Info, ko, en));
             Ok(Step::Changed)
         }
         Deed::Act(TOGGLE) => {
             game.safe_mode.enabled = !game.safe_mode.enabled;
+            let (ko, en) = if game.safe_mode.enabled {
+                ("안전 모드를 켰습니다.", "Safe mode ON!")
+            } else {
+                ("안전 모드를 껐습니다.", "Safe mode OFF!")
+            };
+            game.tell(Message::new(Tone::Info, ko, en));
             Ok(Step::Changed)
         }
         Deed::Act(ADD) => Ok(Step::Text {

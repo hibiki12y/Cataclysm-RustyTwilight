@@ -101,6 +101,7 @@ const WATER: u8 = 81;
 const PINK: u8 = 211;
 const PALE: u8 = 252;
 const DIM: u8 = 243;
+const BLUE: u8 = 75;
 const DANGER: u8 = 203;
 
 pub const MIN_COLS: u16 = 56;

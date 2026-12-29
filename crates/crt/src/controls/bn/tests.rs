@@ -9,7 +9,7 @@ use crate::{
     safe_mode::RuleAttitude,
     view::{panels::current, Language},
 };
-use crt_core::{MapSpec, Point, Survivor, Wave, World};
+use crt_core::{MapSpec, Point, Survivor, Wave, World, MOVES_PER_TURN};
 
 fn action(id: &str) -> Command {
     Command::Action { id: id.into() }
@@ -127,6 +127,61 @@ fn control_modes_round_trip_and_tab_waits_once_on_a_clear_map() {
     assert_eq!(game.mission.world.player(), copy.mission.world.player());
     assert_eq!(game.commands(), copy.commands());
     assert_same(&game, &reload(&game), "autoattack wait");
+}
+
+/// BN shows the moves that the last key was charged, 0 after a load, and the
+/// letter of the movement mode. Its log takes in every switched setting and
+/// ages by turns. Wait and switch as a player does, then read the snapshot.
+#[test]
+fn the_sidebar_counts_spent_moves_and_ages_the_messages() {
+    use crate::{
+        client::status::Status,
+        view::{
+            marks::Tone,
+            snapshot::{Age, Gait, Snapshot},
+        },
+    };
+    let shown = |game: &Session| Snapshot::new(game, Status::default(), Language::En);
+    let last = |game: &Session| {
+        let line = shown(game).messages.pop().expect("a message");
+        (line.text, line.tone, line.age)
+    };
+    let mut game = shelter();
+    let mut table = Table::new(&game);
+    assert_eq!(shown(&game).hud.move_cost, Some(0));
+    table.press(Input::Char('.'), &mut game);
+    assert_eq!(shown(&game).hud.move_cost, Some(MOVES_PER_TURN));
+    assert_eq!(shown(&reload(&game)).hud.move_cost, Some(0));
+
+    // A setting costs nothing, and the log names it at once.
+    table.done(action("safemode"), &mut game);
+    assert_eq!(shown(&game).hud.move_cost, Some(0));
+    let off = || "Safe mode OFF!".to_owned();
+    assert_eq!(last(&game), (off(), Tone::Info, Age::New));
+    table.press(Input::Char('.'), &mut game);
+    assert_eq!(last(&game), (off(), Tone::Info, Age::Recent));
+    for _ in 0..5 {
+        table.press(Input::Char('.'), &mut game);
+    }
+    assert_eq!(last(&game), (off(), Tone::Info, Age::Old));
+    table.done(action("auto_travel_mode"), &mut game);
+    assert_eq!(
+        last(&game),
+        ("Auto travel mode ON!".into(), Tone::Info, Age::New)
+    );
+
+    for (row, gait) in [(1, Gait::Run), (3, Gait::Crouch), (4, Gait::Prone)] {
+        table.done(action("open_movement"), &mut game);
+        table.done(
+            Command::Choose {
+                panel: MOVEMENT.id.into(),
+                row,
+                action: '.',
+            },
+            &mut game,
+        );
+        assert_eq!(shown(&game).hud.gait, gait);
+    }
 }
 
 /// Two separate visible zombies must stop repeated attempts until one

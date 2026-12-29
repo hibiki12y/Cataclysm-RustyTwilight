@@ -125,7 +125,7 @@ impl Session<'_> {
         } else {
             ("자동 이동 모드를 껐습니다.", "Auto travel mode OFF!")
         };
-        self.tell(Message::new(Tone::Plain, ko, en));
+        self.observe_message(Message::new(Tone::Info, ko, en));
         Ok(())
     }
 
@@ -141,7 +141,7 @@ impl Session<'_> {
         } else {
             ("수동 전투 모드를 껐습니다.", "Manual combat mode OFF!")
         };
-        self.tell(Message::new(Tone::Plain, ko, en));
+        self.observe_message(Message::new(Tone::Info, ko, en));
         Ok(())
     }
 

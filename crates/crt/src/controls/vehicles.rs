@@ -1202,6 +1202,9 @@ impl Session<'_> {
                     self.mission.world.meddle_with_vehicle(id);
                 }
                 self.commit_commands();
+                if drove && !matches!(key, '.' | 'l' | 'y' | 'k' | '0') {
+                    self.count_elapsed();
+                }
                 self.tell_wheel(key, drove, rode);
                 self.tell_rolled();
             }

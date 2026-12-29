@@ -241,8 +241,12 @@ pub(crate) struct Hud {
     pub light: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scent: Option<u8>,
+    /// BN `movecounter`: what the last action was charged, not the next step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub move_cost: Option<u32>,
+    /// BN shows the speed and the movement mode of the survivor also on board.
+    pub speed: u32,
+    pub gait: Gait,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wielded: Option<WieldedInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -663,7 +667,36 @@ pub(crate) struct LogEntry {
     pub at: u64,
     pub count: u32,
     pub tone: Tone,
+    #[serde(skip_serializing_if = "Age::is_new")]
+    pub age: Age,
     pub text: String,
+}
+
+/// `game_message::get_color`: a line is bright when it comes, dim for five
+/// turns and dark gray after that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Age {
+    New,
+    Recent,
+    Old,
+}
+
+impl Age {
+    fn is_new(&self) -> bool {
+        *self == Self::New
+    }
+
+    /// All in moves of the world. The last action began at `began`.
+    fn of(at: u64, began: u64, now: u64) -> Self {
+        if at > began || at == now {
+            Self::New
+        } else if at + 5 * u64::from(MOVES_PER_TURN) >= now {
+            Self::Recent
+        } else {
+            Self::Old
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -728,6 +761,27 @@ pub(crate) enum Pace {
         engine: bool,
         charge: u64,
     },
+}
+
+/// `Character::get_movement_mode`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Gait {
+    Walk,
+    Run,
+    Crouch,
+    Prone,
+}
+
+impl Gait {
+    fn of(world: &crt_core::World<'_>) -> Self {
+        match world.posture() {
+            _ if world.is_running() => Self::Run,
+            crt_core::Posture::Crouching => Self::Crouch,
+            crt_core::Posture::Prone => Self::Prone,
+            crt_core::Posture::Standing => Self::Walk,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -846,7 +900,7 @@ impl Hud {
         } else {
             (None, None, None, None)
         };
-        let move_cost = Some(world.movement_cost(MOVES_PER_TURN, false, world.is_running()));
+        let move_cost = Some(game.moves_spent());
         let wielded = build_wielded(game, view);
         let catalog = world.map().catalog();
         let martial_style = world
@@ -925,6 +979,8 @@ impl Hud {
             light,
             scent,
             move_cost,
+            speed: world.speed(),
+            gait: Gait::of(world),
             wielded,
             martial_style,
             martial_technique,
@@ -1929,6 +1985,7 @@ fn suggested_actions(
 }
 
 fn build_messages(game: &Session, language: Language) -> Vec<LogEntry> {
+    let (began, now) = (game.action_start(), game.mission.world.elapsed_moves());
     let mut entries: Vec<LogEntry> = game
         .visible_messages()
         .take(MAX_SNAPSHOT_MESSAGES)
@@ -1937,6 +1994,7 @@ fn build_messages(game: &Session, language: Language) -> Vec<LogEntry> {
             at: entry.at / 100,
             count: entry.count,
             tone: entry.message.tone(),
+            age: Age::of(entry.at, began, now),
             text: entry.message.text(language).to_owned(),
         })
         .collect();
@@ -1958,6 +2016,7 @@ fn build_messages(game: &Session, language: Language) -> Vec<LogEntry> {
                 at: 0,
                 count: 1,
                 tone: Tone::Plain,
+                age: Age::of(0, began, now),
                 text: language.creation_description("scenario", intro, Some(context), female),
             });
         }

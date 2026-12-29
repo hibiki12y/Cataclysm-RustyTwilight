@@ -92,6 +92,7 @@ impl Session<'_> {
             self.commands.push('y');
         }
         self.commit_commands();
+        self.count_elapsed();
     }
 }
 

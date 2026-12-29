@@ -3410,6 +3410,7 @@ fn wire_snapshot_redacts_seed_in_messages_and_overmap_mini() {
         id: 1,
         count: 1,
         tone: Tone::Warn,
+        age: crate::view::snapshot::Age::New,
         text: format!("Note {en_tok} and {ko_tok}"),
     });
     snap.overmap_mini = Some(OvermapMini {
