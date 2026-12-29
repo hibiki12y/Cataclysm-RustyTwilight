@@ -37,11 +37,11 @@ fn initial(world: &World, at: Point) -> Option<Stage> {
 }
 
 fn name<'a>(world: &'a World, kind: Item, lang: Language) -> &'a str {
-    match (lang, world.item_id(kind)) {
-        (Language::Ko, "water") => "물",
-        (Language::Ko, "water_clean") => "깨끗한 물",
-        (Language::Ko, "water_sewage") => "하수",
-        (Language::Ko, "salt_water") => "소금물",
+    match (lang.korean(), world.item_id(kind)) {
+        (true, "water") => "물",
+        (true, "water_clean") => "깨끗한 물",
+        (true, "water_sewage") => "하수",
+        (true, "salt_water") => "소금물",
         _ => lang.item_name_of(world, kind),
     }
 }
