@@ -260,14 +260,16 @@ mod tests {
         assert!(game.mission.world.elapsed_moves() > moves);
         game.key('a').unwrap();
         assert_eq!(game.mission.world.player().x, here.x);
-        assert_eq!(at(&game, id).x, bike.x);
+        // A pull turns the bike, so its front lies ahead of the held wheel.
+        assert_eq!(at(&game, id).x, here.x);
+        let left = at(&game, id);
 
         let mut game = resumed(&game);
         assert!(game.release_grab().unwrap());
         assert!(game.mission.world.vehicle_grab().is_none());
         assert_eq!(game.mode, Mode::Move);
         game.key('a').unwrap();
-        assert_eq!(at(&game, id).x, bike.x);
+        assert_eq!(at(&game, id), left);
         assert!(resumed(&game).mission.world.vehicle_grab().is_none());
     }
 
