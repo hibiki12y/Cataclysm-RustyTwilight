@@ -148,7 +148,7 @@ async function resume(visitor, id, dir) {
   const manual = join(dir, 'character.json');
   await turn(visitor);
   await page.locator('#hint-menu').click();
-  await pauseKey(page, 's').click();
+  await pauseKey(page, 'a').click();
   await waitFor(() => existsSync(manual), 'manual guest save');
   assert.equal(load(manual).actions, '.');
   await page.locator('#btn-lobby').click();
@@ -272,7 +272,7 @@ async function verify(browser, dir, { context: first, origin, stop }) {
     await other.page.locator('#games-tbody tr').filter({ hasText: '한서진' }).getByRole('button', { name: 'Watch' }).click();
     assert.deepEqual(await game(other, 'watch', '한서진'), { room: id.room, key: null });
     await other.page.locator('#hint-menu').click();
-    assert(await pauseKey(other.page, 's').isDisabled());
+    assert(await pauseKey(other.page, 'a').isDisabled());
     await pauseKey(other.page, 'b').click();
     await other.page.locator('#conn-badge.status-live').waitFor();
     assert.equal((await second.cookies()).length, 0);
