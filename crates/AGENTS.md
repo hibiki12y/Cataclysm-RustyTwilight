@@ -1056,6 +1056,9 @@
   before the assigned one. Reload between those attacks. In a deferred
   submap spawn, distinguish the saved center from a member's final square.
   Check the original mission UID on that member after entering the map.
+- `Vehicle::mount_at` converts a square to an offset even on another
+  vehicle. Put a rider on a second parked vehicle when testing who
+  moves with a vehicle that turns or advances.
 - Test a native monster in an intact vehicle aisle, then on a broken
   aisle and on a bare frame. The SWAT truck can contain a living zombie
   when importing an unrelated mission on a different map.

@@ -333,6 +333,16 @@ impl World<'_> {
         }
     }
 
+    /// Use the same pivot and collision test for a real push and for the
+    /// effort charged when that push fails.
+    fn push_held(&mut self, grab: VehicleGrab, dir: Direction) -> bool {
+        let Some(dest) = self.player.neighbor(dir) else {
+            return false;
+        };
+        self.nudge_from(grab.vehicle, step_offset(dir), Some((grab.part, dir)))
+            && self.vehicle_at(dest).is_none()
+    }
+
     /// BN `grabbed_veh_move` keeps the hand on the vehicle when a step fails,
     /// but the try still costs: a second's 100 moves when the vehicle is too
     /// heavy, and the whole effort when it runs into something.
@@ -349,7 +359,12 @@ impl World<'_> {
             // Only the vehicle running into something was an effort.
             ShoveRefusal::Blocked => {
                 let moves = |by| self.clone().nudge_vehicle(grab.vehicle, by);
-                if moves(drag.by) || drag.other.is_some_and(moves) {
+                let clear = if drag.push {
+                    self.clone().push_held(grab, dir)
+                } else {
+                    moves(drag.by) || drag.other.is_some_and(moves)
+                };
+                if clear {
                     return;
                 }
                 let Some((required, _)) = self.drag_effort(grab.vehicle) else {
@@ -419,9 +434,7 @@ impl World<'_> {
         next.clear_action_feedback();
         let load = next.load();
         let speed = next.speed_with_load(load);
-        if drag.push
-            && (!next.nudge_vehicle(grab.vehicle, drag.by) || next.vehicle_at(dest).is_some())
-        {
+        if drag.push && !next.push_held(grab, dir) {
             return Err(ShoveRefusal::Blocked);
         }
         let from = next.player;
@@ -522,17 +535,13 @@ impl World<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::vehicles::VehicleCatalog;
+    use crate::world::vehicles::VehicleAction;
     use crate::world::{Survivor, Wave};
     use crate::{Action, Calendar, MapSpec};
     use serde_json::json;
-    use std::path::Path;
 
-    fn test_world(wave: Wave, prototype: &str, strength: u8) -> (World<'static>, u32, usize) {
+    fn empty_yard(wave: Wave, strength: u8) -> World<'static> {
         let data = crate::catalog::checkout::data();
-        let vehicles =
-            VehicleCatalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json"))
-                .unwrap();
         let spec: MapSpec = serde_json::from_value(json!({
             "rows": [
                 "..........",
@@ -551,7 +560,13 @@ mod tests {
         let mut s = Survivor::new(data);
         s.strength = strength;
         w.set_survivor(s).unwrap();
-        w.enable_vehicles(&vehicles, Calendar::default()).unwrap();
+        w.enable_vehicles(data.vehicle_catalog().unwrap(), Calendar::default())
+            .unwrap();
+        w
+    }
+
+    fn test_world(wave: Wave, prototype: &str, strength: u8) -> (World<'static>, u32, usize) {
+        let mut w = empty_yard(wave, strength);
         let vid = w
             .spawn_vehicle(prototype, Point { x: 4, y: 3 }, Direction::East, 0)
             .unwrap();
@@ -584,6 +599,284 @@ mod tests {
             .filter_map(|(i, p)| Some((i, v.position(p.offset)?)))
             .min_by_key(|(_, at)| (at.x, at.y))
             .unwrap()
+    }
+
+    fn ground(w: &mut World<'_>, at: Point, name: &str) {
+        let mut cell = w.map.at(at).unwrap();
+        cell.terrain = crate::catalog::checkout::data().terrain(name).unwrap();
+        w.map.rebuild_tile(at, cell);
+    }
+
+    /// The front wheel would hit the wall if the bicycle slid sideways.
+    /// Push by the rear into the opening and check every mount, including the stairs.
+    #[test]
+    fn push_the_rear_of_a_bicycle_through_an_opening() {
+        let (mut w, id, _) = test_world(Wave::CURRENT, "bicycle", 8);
+        let (part, rear) = west_end(&w, id);
+        w.player = rear.neighbor(Direction::North).unwrap();
+        ground(&mut w, Point { x: 5, y: 4 }, "t_wall");
+        ground(&mut w, Point { x: 3, y: 5 }, "t_stairs_down");
+        w.grab_vehicle(id, part).unwrap();
+        let held = w.vehicle_grab();
+        assert_eq!(w.apply(Action::Step(Direction::South)), Outcome::Moved);
+        assert_eq!(w.player, rear);
+        assert_eq!(w.vehicle_grab(), held);
+        let bike = w.vehicle(id).unwrap();
+        assert_eq!(bike.facing, Direction::South);
+        for (offset, y) in [([-1, 0], 4), ([0, 0], 5), ([1, 0], 6)] {
+            assert_eq!(bike.position(offset), Some(Point { x: 3, y }));
+        }
+    }
+
+    /// A wall in the swing or under the final wheel stops the whole bike.
+    /// The second wall would allow a sideways slide. Charge for the actual turn.
+    #[test]
+    fn a_blocked_pivot_only_costs_the_push() {
+        let (mut yard, id, _) = test_world(Wave::CURRENT, "bicycle", 8);
+        let (part, rear) = west_end(&yard, id);
+        yard.player = rear.neighbor(Direction::North).unwrap();
+        yard.grab_vehicle(id, part).unwrap();
+        let held = yard.vehicle_grab();
+        for at in [Point { x: 4, y: 4 }, Point { x: 3, y: 6 }] {
+            let mut w = yard.clone();
+            ground(&mut w, at, "t_wall");
+            let before = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+            assert_eq!(
+                w.drag_refusal(Direction::South),
+                Some(ShoveRefusal::Blocked)
+            );
+            assert_eq!(
+                w.shove_grabbed_vehicle(Direction::South),
+                Err(ShoveRefusal::Blocked)
+            );
+            assert_eq!(serde_json::to_value(w.snapshot().unwrap()).unwrap(), before);
+            assert_eq!(w.apply(Action::Step(Direction::South)), Outcome::Blocked);
+            assert_eq!(w.elapsed_moves, 50);
+            assert_eq!(w.player, yard.player);
+            assert_eq!(w.vehicle_grab(), held);
+            let bike = w.vehicle(id).unwrap();
+            assert_eq!(bike.origin, Point { x: 4, y: 3 });
+            assert_eq!(bike.facing, Direction::East);
+        }
+    }
+
+    /// A diagonal push still sweeps both corners when advancing. A bike
+    /// saved about the rear wheel must end on the same squares as a centered one.
+    #[test]
+    fn diagonal_push_respects_corners_and_a_shifted_origin() {
+        let (mut w, id, _) = test_world(Wave::CURRENT, "bicycle_dirt", 8);
+        let (part, rear) = west_end(&w, id);
+        w.player = rear.neighbor(Direction::NorthWest).unwrap();
+        w.grab_vehicle(id, part).unwrap();
+        let held = w.vehicle_grab();
+        let mut blocked = w.clone();
+        ground(&mut blocked, Point { x: 3, y: 4 }, "t_wall");
+        assert_eq!(
+            blocked.apply(Action::Step(Direction::SouthEast)),
+            Outcome::Blocked
+        );
+        assert_eq!(blocked.vehicle_grab(), held);
+
+        let mut shifted = w.clone();
+        let bike = shifted.vehicle_mut(id);
+        bike.origin = rear;
+        for p in &mut bike.parts {
+            p.offset[0] += 1;
+        }
+        shifted.refresh_vehicle_sight();
+        for mut world in [w, shifted] {
+            assert_eq!(
+                world.apply(Action::Step(Direction::SouthEast)),
+                Outcome::Moved
+            );
+            assert_eq!(world.player, rear);
+            assert_eq!(world.vehicle_grab(), held);
+            for n in 4..=6 {
+                assert_eq!(world.vehicle_at(Point { x: n, y: n }).unwrap().id, id);
+            }
+            let bike = world.vehicle(id).unwrap();
+            assert_eq!(bike.facing, Direction::SouthEast);
+            assert_eq!(
+                bike.position(bike.parts[part].offset),
+                Some(Point { x: 4, y: 4 })
+            );
+            // The front wheel is now at the map edge.
+            assert_eq!(
+                world.apply(Action::Step(Direction::SouthEast)),
+                Outcome::Blocked
+            );
+            assert_eq!(world.player, rear);
+            assert_eq!(world.vehicle_grab(), held);
+        }
+    }
+
+    /// An occupant keeps the saddle's mount as it turns. A parked vehicle
+    /// on that route blocks the turn and no rider list leaks into the next try.
+    #[test]
+    fn a_turn_carries_the_saddle_rider_but_not_another_vehicle() {
+        let (mut w, id, _) = test_world(Wave::CURRENT, "bicycle", 8);
+        let (part, rear) = west_end(&w, id);
+        w.player = rear.neighbor(Direction::North).unwrap();
+        w.grab_vehicle(id, part).unwrap();
+        let grip = w.vehicle_grab().unwrap();
+        let mut seated = w.clone();
+        seated.vehicle_action(id, VehicleAction::Board).unwrap();
+        assert_eq!(seated.vehicle_grab(), None);
+        assert!(seated.grab_vehicle(id, part).is_err());
+
+        let mut standing = w.clone();
+        let from = standing.player;
+        standing.player = Point { x: 0, y: 0 };
+        standing
+            .spawn_vehicle("bicycle", from, Direction::East, 0)
+            .unwrap();
+        standing.player = from;
+        assert!(standing.push_held(grip, Direction::South));
+        assert_eq!(standing.player, from);
+
+        let saddle = w.vehicle(id).unwrap().origin;
+        assert!(w.mount_has(saddle, "BOARDABLE"));
+        w.spawn_monster(Point { x: 0, y: 0 }, "mon_zombie").unwrap();
+        w.zombies[0].position = saddle;
+        let parked = Point { x: 7, y: 3 };
+        w.spawn_vehicle("bicycle", parked, Direction::East, 0)
+            .unwrap();
+        w.spawn_monster(Point { x: 0, y: 0 }, "mon_breather")
+            .unwrap();
+        w.zombies[1].position = parked;
+        let mut blocked = w.clone();
+        let target = Point { x: 3, y: 5 };
+        blocked
+            .spawn_vehicle("shopping_cart", target, Direction::East, 0)
+            .unwrap();
+        // Check the nudge before the rider takes a monster turn.
+        assert!(!blocked.push_held(grip, Direction::South));
+        assert_eq!(blocked.zombies[0].position, saddle);
+        assert!(!blocked.is_stowaway(blocked.zombies[0].spawn_index));
+        assert!(w.push_held(grip, Direction::South));
+        assert_eq!(w.zombies[0].position, target);
+        assert_eq!(w.zombies[1].position, parked);
+        assert!(w.mount_has(target, "BOARDABLE"));
+        assert!(!w.is_stowaway(w.zombies[0].spawn_index));
+    }
+
+    /// Detach a physical cable only on departure and leave it at the old
+    /// clip. The basket's item and the hand move with the bike and survive a reload.
+    #[test]
+    fn a_turn_sheds_the_cable_and_keeps_the_load() {
+        let yard = || {
+            let mut w = empty_yard(Wave::CURRENT, 8);
+            w.enable_vehicle_cables().unwrap();
+            w
+        };
+        let mut w = yard();
+        let id = w
+            .spawn_vehicle("bicycle", Point { x: 4, y: 3 }, Direction::East, 0)
+            .unwrap();
+        let other = w
+            .spawn_vehicle("bicycle", Point { x: 7, y: 3 }, Direction::East, 0)
+            .unwrap();
+        let (part, rear) = west_end(&w, id);
+        w.player = rear.neighbor(Direction::North).unwrap();
+        let data = crate::catalog::checkout::data();
+        let mut tied = w.clone();
+        let tow = tied
+            .give_starting_item(data.item_kind("hd_tow_cable").unwrap())
+            .unwrap();
+        let line = tied
+            .vehicle_cable_options(id)
+            .into_iter()
+            .find(|c| c.other == other && c.item == tow)
+            .unwrap();
+        tied.vehicle_cable_action(id, line).unwrap();
+        tied.grab_vehicle(id, part).unwrap();
+        assert_eq!(tied.apply(Action::Step(Direction::South)), Outcome::Blocked);
+        assert_eq!(tied.vehicle(id).unwrap().facing, Direction::East);
+        assert_eq!(tied.vehicle_tows()[0].item, tow);
+
+        let knife = w
+            .give_starting_item(data.item_kind("pockknife").unwrap())
+            .unwrap();
+        let spool = w
+            .give_starting_item(data.item_kind("jumper_cable_heavy").unwrap())
+            .unwrap();
+        w.vehicle_action(id, VehicleAction::Store(knife)).unwrap();
+        let option = w
+            .vehicle_cable_options(id)
+            .into_iter()
+            .find(|c| c.other == other && c.item == spool)
+            .unwrap();
+        w.vehicle_cable_action(id, option).unwrap();
+        let link = w.vehicle_cables()[0].clone();
+        let clip = w.vehicle(id).unwrap().position(link.mount_a).unwrap();
+        w.grab_vehicle(id, part).unwrap();
+        let mut blocked = w.clone();
+        ground(&mut blocked, Point { x: 3, y: 6 }, "t_wall");
+        assert_eq!(
+            blocked.apply(Action::Step(Direction::South)),
+            Outcome::Blocked
+        );
+        assert_eq!(blocked.vehicle_cables(), &[link]);
+        assert!(blocked.instance(spool).is_none());
+        assert_eq!(blocked.vehicle(id).unwrap().cargo, [knife]);
+
+        assert_eq!(w.apply(Action::Step(Direction::South)), Outcome::Moved);
+        assert!(w.vehicle_cables().is_empty());
+        assert_eq!(w.instance(spool).unwrap().position, Some(clip));
+        let mut resumed = yard();
+        resumed
+            .restore_snapshot(&w.snapshot().unwrap(), |_| anyhow::bail!("no zones"))
+            .unwrap();
+        assert_eq!(resumed.vehicle_grab(), w.vehicle_grab());
+        assert_eq!(resumed.vehicle(id).unwrap().cargo, [knife]);
+        assert_eq!(resumed.vehicle(id).unwrap().facing, Direction::South);
+        assert_eq!(resumed.instance(spool).unwrap().position, Some(clip));
+    }
+
+    /// A one-square cart rolls sideways without acquiring a new heading,
+    /// and pushing the front of a bicycle straight back does not spin it.
+    #[test]
+    fn caster_and_reverse_push_keep_their_heading() {
+        let (mut cart, id, part) = test_world(Wave::CURRENT, "shopping_cart", 8);
+        cart.player = Point { x: 4, y: 2 };
+        cart.grab_vehicle(id, part).unwrap();
+        assert_eq!(cart.apply(Action::Step(Direction::South)), Outcome::Moved);
+        assert_eq!(cart.vehicle(id).unwrap().origin, Point { x: 4, y: 4 });
+        assert_eq!(cart.vehicle(id).unwrap().facing, Direction::East);
+        let (mut w, id, _) = test_world(Wave::CURRENT, "bicycle", 8);
+        w.player = Point { x: 6, y: 3 };
+        let part = w.grab_handles(id)[0];
+        w.grab_vehicle(id, part).unwrap();
+        assert_eq!(w.apply(Action::Step(Direction::West)), Outcome::Moved);
+        assert_eq!(w.vehicle(id).unwrap().origin, Point { x: 3, y: 3 });
+        assert_eq!(w.vehicle(id).unwrap().facing, Direction::East);
+    }
+
+    /// Place an immobile breather on each saddle. A straight push must carry
+    /// the first breather one square and leave the second on its parked bike.
+    #[test]
+    fn a_straight_push_carries_only_the_rider_of_the_moving_bicycle() {
+        let (mut w, id, _) = test_world(Wave::CURRENT, "bicycle", 8);
+        let (part, rear) = west_end(&w, id);
+        w.player = rear.neighbor(Direction::West).unwrap();
+        let saddle = w.vehicle(id).unwrap().origin;
+        let parked = Point { x: 7, y: 1 };
+        let other = w
+            .spawn_vehicle("bicycle", parked, Direction::East, 0)
+            .unwrap();
+        for (i, at) in [saddle, parked].into_iter().enumerate() {
+            assert!(w.mount_has(at, "BOARDABLE"));
+            w.spawn_monster(Point { x: 0, y: 0 }, "mon_breather")
+                .unwrap();
+            w.zombies[i].position = at;
+        }
+        w.grab_vehicle(id, part).unwrap();
+        assert_eq!(w.apply(Action::Step(Direction::East)), Outcome::Moved);
+        let to = saddle.neighbor(Direction::East).unwrap();
+        assert_eq!(w.vehicle(id).unwrap().origin, to);
+        assert_eq!(w.zombies[0].position, to);
+        assert_eq!(w.vehicle(other).unwrap().origin, parked);
+        assert_eq!(w.zombies[1].position, parked);
     }
 
     /// The grab rules of BN: an old game refuses, a restored game keeps the
