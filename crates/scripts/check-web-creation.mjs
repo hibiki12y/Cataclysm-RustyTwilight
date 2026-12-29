@@ -86,8 +86,9 @@ async function checkMenuFocus(page, lang) {
   await page.locator('[data-creation=custom].is-selected:focus').waitFor();
 }
 
-// Escape must preserve an edited survivor until the player explicitly
-// discards it. Check the actual stat and preview after declining each exit.
+// BN asks on every way out of creation, also when nothing was changed. The
+// survivor must stay until the player explicitly leaves. Check the actual stat
+// and preview after declining each exit.
 async function checkDiscardDraft(page, lang) {
   const creator = page.locator('#character-creator');
   const strength = page.locator('[data-id=strength] .cg-value');
@@ -96,7 +97,15 @@ async function checkDiscardDraft(page, lang) {
   await page.keyboard.press('u');
   await page.locator('#cg-tab-points[aria-current]').waitFor();
   await page.keyboard.press('Escape');
-  assert(!await creator.isVisible());
+  await no.waitFor();
+  assert.equal(await page.locator('#cg-discard-title').innerText(),
+    lang === 'ko' ? '메인 메뉴로 돌아갑니까?' : 'Return to main menu?');
+  await page.keyboard.press('N');
+  assert(await creator.isVisible());
+  await page.locator('#cg-back').click();
+  await no.waitFor();
+  await page.keyboard.press('Y');
+  await creator.waitFor({ state: 'hidden' });
   await page.keyboard.press('u');
   await page.locator('#cg-tab-points[aria-current]').waitFor();
   for (const key of ['4', '+', '3', '4', '8']) await page.keyboard.press(key);
@@ -133,7 +142,9 @@ async function checkDiscardDraft(page, lang) {
   await page.keyboard.press('+');
   await page.keyboard.press('-');
   await page.keyboard.press('Escape');
-  assert(!await creator.isVisible());
+  await no.waitFor();
+  await page.keyboard.press('Y');
+  await creator.waitFor({ state: 'hidden' });
 }
 
 async function translateFocused(page, selector, lang) {
@@ -463,10 +474,12 @@ async function lobby(browser, dir) {
     await page.locator('.cg-pick').filter({ hasText: '서윤' }).click();
     await checkJudo(page);
     await page.locator('#cg-close').click();
+    await page.locator('#cg-discard-yes').click();
     await page.locator('[data-creation=random]').click();
     await page.locator('#cg-next:enabled').waitFor();
     assert.equal(await page.inputValue('#cg-name') === '', false);
     await page.locator('#cg-close').click();
+    await page.locator('#cg-discard-yes').click();
     await page.locator('[data-creation=custom]').click();
     await page.locator('#cg-tab-overview').click();
     await page.locator('#cg-name').fill('서윤');
@@ -1127,6 +1140,7 @@ async function playNow(browser, dir) {
       await page.locator('#cg-next:enabled').waitFor();
       assert(await page.locator('#cg-name').isEditable());
       await page.locator('#cg-close').click();
+      await page.locator('#cg-discard-yes').click();
       assert.deepEqual(starts, []);
       assert(!existsSync(save));
 
@@ -1314,6 +1328,7 @@ async function solo(browser, dir) {
       await page.locator('#cg-next:enabled').click();
       await page.locator('.cg-feedback').filter({ hasText: /replace/i }).waitFor();
       await page.locator('#cg-close').click();
+      await page.locator('#cg-discard-yes').click();
     }
     await page.keyboard.press('u');
     await page.locator('[data-id=free] .cg-pick').click();
