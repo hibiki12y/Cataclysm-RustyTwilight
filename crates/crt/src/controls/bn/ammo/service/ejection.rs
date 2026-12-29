@@ -19,7 +19,7 @@ const WEAR: u64 = 3 * CHOICE;
 const CANCEL: u64 = 4 * CHOICE;
 
 impl PanelMenu {
-    pub(in crate::controls) fn ejection_pair(&self) -> Option<u64> {
+    pub(crate) fn ejection_pair(&self) -> Option<u64> {
         let [page] = self.pages.as_slice() else {
             return None;
         };

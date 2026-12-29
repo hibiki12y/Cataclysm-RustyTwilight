@@ -650,9 +650,15 @@ fn finalize_list(
         list.actions.retain(|item| item.key != Some('.'));
     }
     let confirms = list.actions.iter().any(|item| item.key == Some('.'));
+    let ejecting = menu.ejection_pair().is_some() && list.transfer.is_none() && confirms;
     tidy(list);
     for row in &mut list.rows {
         row.selected = Some(row.id) == selected;
+        // A click answers the pending question, even on the other enabled row.
+        if ejecting && row.enabled && !row.danger {
+            row.command = choose(row.id, '.');
+            continue;
+        }
         if let Some(priority) = row.priority {
             let (tone, label) = match priority {
                 Priority::High => (Tone::Warn, language.text("높은 우선순위", "HIGH PRIORITY")),
@@ -671,8 +677,7 @@ fn finalize_list(
         let confirm = list.transfer.is_none()
             && (row.selected
                 || matches!(id, "wait" | "sleep")
-                || matches!(id, "examine" | "chat" | "talk" | "reload-item")
-                    && row.shortcut.is_some())
+                || matches!(id, "examine" | "chat" | "talk") && row.shortcut.is_some())
             && row.enabled
             && confirms
             && !row.danger;
