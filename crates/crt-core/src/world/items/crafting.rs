@@ -1,5 +1,6 @@
 //! Commit a checked allocation by physical id. The same planner supports
 //! construction, recipe previews and actual fabrication.
+mod cooker;
 mod fixtures;
 mod freshness;
 mod history;
@@ -9,6 +10,7 @@ mod own_state;
 pub(super) mod salvage;
 mod speed;
 mod workshop;
+pub use cooker::{CookerChoice, CookerNote, CookerState};
 pub(in crate::world) use fixtures::Reach;
 pub(super) use history::History;
 pub use imported::{ResumeDenial, UnfinishedItem};
