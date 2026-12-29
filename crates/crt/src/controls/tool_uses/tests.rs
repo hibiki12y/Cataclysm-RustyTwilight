@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     client::{
-        tests::{assert_same, shelter, Table},
+        tests::{assert_same, shelter, shelter_of, Table},
         Input,
     },
     controls::{
@@ -60,7 +60,8 @@ fn assert_said(game: &Session, ko: &str, en: &str) {
     assert_eq!((news.text(Language::Ko), news.text(Language::En)), (ko, en));
 }
 
-/// What: every action of the core has a job here, with BN's English name.
+/// What: every action of the core has a job here or acts at once, with BN's
+/// English name.
 /// Why: a tool without one would have a row that does nothing. How: compare
 /// both tables and read `item_actions.json`.
 #[test]
@@ -73,7 +74,9 @@ fn every_tool_action_has_its_job_and_the_name_of_bn() {
     let native: Vec<serde_json::Value> = serde_json::from_str(&text).unwrap();
     for (place, &action) in TOOL_ACTIONS.iter().enumerate() {
         let tool = tool(action).unwrap_or_else(|| panic!("{action} does nothing"));
-        assert!(crt_core::work::Job::named(tool.job).is_some(), "{action}");
+        let job = crt_core::work::Job::named(tool.job).is_some();
+        let own = matches!(tool.aim, Aim::Device | Aim::Screen(_));
+        assert_eq!(job, !own, "{action}");
         let entry = native.iter().find(|it| it["id"] == action).unwrap();
         let name = entry["name"].get("str").unwrap_or(&entry["name"]);
         assert_eq!(name, tool.name.1, "{action}");
@@ -262,4 +265,218 @@ fn a_tool_with_one_action_starts_from_the_inventory() {
     apply(&mut game, ids[0], "PICKAXE");
     table.press(Input::Right, &mut game);
     assert_ne!(terrain(&game, Direction::East), "t_rock");
+}
+
+/// The new game of a seed with a device in the bag and a full cell beside.
+fn device_game(seed: u64, item: &str) -> (Session<'static>, u64) {
+    let mut game = shelter_of(seed);
+    let world = &mut game.mission.world;
+    let mut give = |id: &str| {
+        let kind = world.map().catalog().item_kind(id).unwrap();
+        world.give_starting_item(kind).unwrap()
+    };
+    let (device, cell) = (give(item), give("light_battery_cell"));
+    world.set_initial_charge(cell, 100).unwrap();
+    (game, device)
+}
+
+/// The texts of the message log, newest first.
+fn told(game: &Session, language: Language) -> Vec<String> {
+    let rows = game.visible_messages();
+    rows.map(|(_, row)| row.message.text(language).to_owned())
+        .collect()
+}
+
+fn kind_of<'a>(game: &'a Session, item: u64) -> &'a str {
+    let world = &game.mission.world;
+    world.item_id(world.instance(item).unwrap().kind)
+}
+
+/// What: a radio switches on at once, hisses until it is tuned, takes the
+/// next station by "Scan" and tells its message in pieces, also after a save.
+/// Then the antenna points at the station and "Turn off" ends the noise.
+/// Why: BN `radio_off`, `radio_on` and `directional_antenna`. How: play it in
+/// the world of seed 3, which has one radio tower to the south-east, and
+/// compare a reloaded and a replayed game.
+#[test]
+fn a_radio_finds_the_station_and_the_antenna_its_direction() {
+    let start = || {
+        let (mut game, radio) = device_game(3, "radio");
+        let world = &mut game.mission.world;
+        let kind = world.map().catalog().item_kind("directional_antenna");
+        let antenna = world.give_starting_item(kind.unwrap()).unwrap();
+        (game, radio, antenna)
+    };
+    let (mut game, radio, antenna) = start();
+    let mut table = Table::new(&game);
+    assert_eq!(game.mission.world.radio_stations().len(), 1);
+    apply(&mut game, antenna, "DIRECTIONAL_ANTENNA");
+    assert_said(
+        &game,
+        "사용 가능한 라디오가 있어야 신호 방향을 확인할 수 있다.",
+        "Must have an active radio to check for signal direction.",
+    );
+    apply(&mut game, radio, "RADIO_OFF");
+    assert_eq!(kind_of(&game, radio), "radio_on");
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    assert_eq!(told(&game, Language::En), ["You turn the radio on."]);
+    table.press(Input::Char('.'), &mut game);
+    assert_eq!(
+        told(&game, Language::En)[0],
+        "From your position you hear Radio: Kssssssssssssh."
+    );
+    assert_eq!(
+        told(&game, Language::Ko)[0],
+        "라디오: 치이이이이이익. 소리가 주변에서 들렸습니다."
+    );
+    apply(&mut game, antenna, "DIRECTIONAL_ANTENNA");
+    assert_said(
+        &game,
+        "라디오 주파수를 조정하지 않으면 방향을 찾을 수 없습니다.",
+        "You can't find the direction if your radio isn't tuned.",
+    );
+    apply(&mut game, radio, "RADIO_ON");
+    assert_eq!(title(&game), "Radio:");
+    for frame in frames(&game) {
+        assert!(frame.contains("스캔") || frame.contains("Scan"), "{frame}");
+    }
+    let scan = page_row(radio, "RADIO_ON", 1).unwrap();
+    game.begin(PANEL.id, scan, Deed::Act('.')).unwrap();
+    assert_eq!(kind_of(&game, radio), "radio_on");
+    let mut loaded = reload(&game);
+    for game in [&mut game, &mut loaded] {
+        table.press(Input::Char('.'), game);
+    }
+    assert_same(&loaded, &game, "a running radio");
+    let line = &told(&game, Language::En)[0];
+    let piece = line.strip_prefix("From your position you hear radio: ");
+    assert!(piece.is_some_and(|text| !text.contains("Ksss")), "{line}");
+    apply(&mut game, antenna, "DIRECTIONAL_ANTENNA");
+    for (language, text) in [
+        (
+            Language::Ko,
+            "신호가 남동쪽 방향에서 가장 강한 것 같습니다.",
+        ),
+        (Language::En, "The signal seems strongest to the southeast."),
+    ] {
+        assert_eq!(told(&game, language)[0], text);
+    }
+    apply(&mut game, radio, "RADIO_ON");
+    let off = page_row(radio, "RADIO_ON", 2).unwrap();
+    game.begin(PANEL.id, off, Deed::Act('.')).unwrap();
+    assert_eq!(kind_of(&game, radio), "radio");
+    let lines = told(&game, Language::En).len();
+    table.press(Input::Char('.'), &mut game);
+    assert_eq!(told(&game, Language::En).len(), lines);
+    let (mut again, ..) = start();
+    again.replay(game.commands()).unwrap();
+    assert_same(&again, &game, "replayed");
+}
+
+/// What: a device without power is a grey row that says what it needs, and
+/// does nothing. Why: BN refuses in `invoke_item`. How: give a noise emitter
+/// no cell at all.
+#[test]
+fn a_device_without_power_names_the_charge() {
+    let (mut game, ids) = yard(&[], &["noise_emitter"]);
+    for (language, text) in [
+        (Language::Ko, "충전량이 1 이상 필요합니다."),
+        (Language::En, "Needs at least 1 charge."),
+    ] {
+        let rows = rows(&game.mission.world, language);
+        assert_eq!((rows[0].enabled, &*rows[0].detail), (false, text));
+    }
+    apply(&mut game, ids[0], "NOISE_EMITTER_OFF");
+    assert_eq!(kind_of(&game, ids[0]), "noise_emitter");
+}
+
+/// What: a noise emitter that is on is heard each time that time passes, and
+/// it stops when it is switched off. Why: BN `noise_emitter_on`. How: switch
+/// it on, wait, read the log in both languages, switch it off and wait.
+#[test]
+fn a_noise_emitter_screams_until_it_is_off() {
+    let (mut game, emitter) = device_game(42, "noise_emitter");
+    let mut table = Table::new(&game);
+    apply(&mut game, emitter, "NOISE_EMITTER_OFF");
+    assert_eq!(kind_of(&game, emitter), "noise_emitter_on");
+    table.press(Input::Char('.'), &mut game);
+    assert_eq!(
+        told(&game, Language::En)[0],
+        "From your position you hear KXSHHHHRRCRKLKKK!"
+    );
+    assert_eq!(
+        told(&game, Language::Ko)[0],
+        "삐삐삐이이이삐이이이익! 소리가 주변에서 들렸습니다."
+    );
+    let mut loaded = reload(&game);
+    apply(&mut game, emitter, "NOISE_EMITTER_ON");
+    apply(&mut loaded, emitter, "NOISE_EMITTER_ON");
+    assert_same(&loaded, &game, "off again");
+    assert_eq!(kind_of(&game, emitter), "noise_emitter");
+    let lines = told(&game, Language::En).len();
+    table.press(Input::Char('.'), &mut game);
+    assert_eq!(told(&game, Language::En).len(), lines);
+}
+
+/// What: the laptop opens its menu, spends a charge on a search without
+/// robots, takes over a mech, sends it into passive mode and saves it.
+/// Why: BN `iuse::robotcontrol`. How: the survivor hacks an idle mech until a
+/// roll makes it a friend, then the world goes through a save.
+#[test]
+fn a_control_laptop_overrides_a_robot() {
+    let start = |robot: Option<&str>| {
+        let (mut game, ids) = yard(&[], &["control_laptop"]);
+        let world = &mut game.mission.world;
+        world.set_initial_charge(ids[0], 500).unwrap();
+        if let Some(kind) = robot {
+            let at = world.player().neighbor(Direction::East).unwrap();
+            world.spawn_monster(at, kind).unwrap();
+        }
+        (game, ids[0])
+    };
+    let pick = |game: &mut Session, item: u64, target: u64| {
+        let row = page_row(item, "ROBOTCONTROL", target).unwrap();
+        game.begin(PANEL.id, row, Deed::Act('.')).unwrap();
+    };
+    let (mut game, laptop) = start(None);
+    apply(&mut game, laptop, "ROBOTCONTROL");
+    assert_eq!(title(&game), "Welcome to hackPRO!:");
+    pick(&mut game, laptop, 1);
+    assert_eq!(told(&game, Language::En)[0], "No enemy robots in range.");
+    assert_eq!(game.mission.world.tool_charges(laptop), Some(498));
+    apply(&mut game, laptop, "ROBOTCONTROL");
+    pick(&mut game, laptop, 2);
+    assert_eq!(told(&game, Language::Ko)[0], "조종 중인 로봇이 없습니다.");
+    assert_eq!(game.mission.world.tool_charges(laptop), Some(498));
+
+    let (mut game, laptop) = start(Some("mon_mech_lifter"));
+    let ally = |game: &Session| {
+        let mut all = game.mission.world.monsters().iter();
+        all.any(|m| m.kind.id() == "mon_mech_lifter" && m.bn_friendly())
+    };
+    for _ in 0..40 {
+        if ally(&game) {
+            break;
+        }
+        apply(&mut game, laptop, "ROBOTCONTROL");
+        pick(&mut game, laptop, 1);
+        let page = current(&game, Language::En);
+        let Some(row) = page.and_then(|list| list.rows.first().cloned()) else {
+            // A friend for some turns is no target.
+            game.begin(PANEL.id, 0, Deed::Act('.')).ok();
+            continue;
+        };
+        assert_eq!(row.cells[1], "east");
+        let before = game.mission.world.elapsed_moves();
+        game.begin(PANEL.id, row.id, Deed::Act('.')).unwrap();
+        assert!(game.mission.world.elapsed_moves() - before >= 900);
+        assert!(told(&game, Language::En)[0].contains("You unleash your override attack on"));
+    }
+    assert!(ally(&game), "{:?}", told(&game, Language::En));
+    apply(&mut game, laptop, "ROBOTCONTROL");
+    pick(&mut game, laptop, 2);
+    assert!(told(&game, Language::En)[0].ends_with("goes into passive mode."));
+    let (mut again, _) = start(Some("mon_mech_lifter"));
+    again.replay(game.commands()).unwrap();
+    assert_same(&again, &game, "replayed");
 }

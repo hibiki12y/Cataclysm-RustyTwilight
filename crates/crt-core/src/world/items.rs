@@ -99,7 +99,9 @@ pub use modifications::{GunModFailure, GunModKit, GunModOdds};
 pub(super) use native::{inherited, serving_poison};
 pub use native::{Marks, TaintTags};
 pub use nesting::{NestDenial, NestReport, NestedItem};
-pub use radio::{RadioReport, RcCarReport};
+pub use radio::{
+    DeviceNote, RadioForecast, RadioReport, RadioSignal, RadioWords, RcCarReport, Reception,
+};
 pub use temperature::{FoodStorage, FoodTemperature};
 pub use toolmods::{ToolModDenial, ToolModJob, ToolModOffer, ToolModReport};
 pub use transfer::{

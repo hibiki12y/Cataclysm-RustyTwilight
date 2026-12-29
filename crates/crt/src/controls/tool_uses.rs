@@ -5,11 +5,16 @@
 //! The rows stand in the use menu. A row names the action and the tool, so a
 //! replay can decide from the row alone.
 
+mod robots;
+mod screens;
+
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{
     work::{Answer, Ask, Offer, Order, Target, Words, Worker},
     Direction, Point, ToolUse, World, TOOL_ACTIONS,
 };
+
+use screens::{Page, Pick, Screen};
 
 use super::{
     homestead,
@@ -20,6 +25,7 @@ use super::{
 use crate::{
     messages::Message,
     view::{
+        devices,
         marks::Tone,
         panels::{ListPanel, PanelRow},
         Language,
@@ -63,6 +69,10 @@ enum Aim {
     },
     /// The tool itself.
     Myself,
+    /// A device that acts at once, without a job.
+    Device,
+    /// Menus of its own.
+    Screen(Screen),
     /// An item in reach.
     Item {
         question: Text,
@@ -100,7 +110,7 @@ const PRY: Site = Site {
     )],
 };
 
-/// One row per action of [`TOOL_ACTIONS`] that starts a job.
+/// One row per action of [`TOOL_ACTIONS`], in its order.
 const TOOLS: &[Tool] = &[
     Tool {
         action: "CROWBAR",
@@ -358,7 +368,52 @@ const TOOLS: &[Tool] = &[
             none: ("총기가 없습니다.", "You don't have any guns."),
         },
     },
+    device("RADIO_OFF", ("켜기", "Turn on")),
+    screen("RADIO_ON", ("끄기", "Turn off"), RADIO),
+    device("NOISE_EMITTER_OFF", ("켜기", "Turn on")),
+    device("NOISE_EMITTER_ON", ("끄기", "Turn off")),
+    device("DIRECTIONAL_ANTENNA", ("방향 찾기", "Find direction")),
+    screen("ROBOTCONTROL", ("로봇 해킹", "Hack a robot"), robots::SCREEN),
 ];
+
+const fn device(action: &'static str, name: Text) -> Tool {
+    Tool {
+        action,
+        job: "",
+        name,
+        aim: Aim::Device,
+    }
+}
+
+const fn screen(action: &'static str, name: Text, screen: Screen) -> Tool {
+    Tool {
+        action,
+        job: "",
+        name,
+        aim: Aim::Screen(screen),
+    }
+}
+
+/// The answer no of every question of a tool.
+const NO: u64 = PAGE_LIMIT - 1;
+
+/// BN asks what to do with a radio that is on.
+const RADIO: Screen = Screen {
+    refused: |world, item| {
+        let denial = world.device_denial(item, "RADIO_ON")?;
+        Some(devices::refused(denial))
+    },
+    page: |page| {
+        page.title("라디오:", "Radio:");
+        page.row(1, "스캔", "Scan");
+        page.row(2, "끄기", "Turn off");
+        Some(())
+    },
+    choose: |game, pick| {
+        ensure!(matches!(pick.target, 1 | 2), "no such row");
+        use_device(game, pick.item, pick.action, pick.target == 1)
+    },
+};
 
 /// The places around the survivor clockwise from north, then the own one, as
 /// the jobs count them from 1.
@@ -632,6 +687,26 @@ fn targets(world: &World, tool: &Tool) -> Vec<(u64, Option<Words>)> {
     found
 }
 
+/// Use a device and tell what came of it.
+fn use_device(game: &mut Session, item: u64, action: &str, scan: bool) -> Result<Step> {
+    let world = &mut game.mission.world;
+    let lines = world.use_device(item, action, scan)?.map_err(|denial| {
+        let (ko, en) = devices::refused(denial);
+        Said(Message::new(Tone::Plain, &ko, &en))
+    })?;
+    if let Some(message) = devices::acted(&lines) {
+        game.tell(message);
+    }
+    Ok(Step::Then(After::Map))
+}
+
+fn allowed(world: &World, screen: &Screen, item: u64) -> Result<()> {
+    match (screen.refused)(world, item) {
+        Some((ko, en)) => Err(Said(Message::new(Tone::Plain, &ko, &en)).into()),
+        None => Ok(()),
+    }
+}
+
 /// Do what a row of this file says.
 pub(crate) fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     if let Some((item, action, target)) = read_page(row) {
@@ -639,6 +714,18 @@ pub(crate) fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> 
         let known = game.mission.world.tool_use(item, action).is_some();
         ensure!(known, "no such tool");
         ensure!(matches!(deed, Deed::Act('.')), "no such action");
+        if let Aim::Screen(screen) = &tool.aim {
+            if target == NO {
+                return Ok(Step::Then(After::Map));
+            }
+            allowed(&game.mission.world, screen, item)?;
+            let pick = Pick {
+                item,
+                action,
+                target,
+            };
+            return (screen.choose)(game, &pick);
+        }
         return begin(game, tool, item, Target::Item(target), Answer::None);
     }
     let (item, action) = read(row).context("no such row")?;
@@ -648,14 +735,25 @@ pub(crate) fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> 
         matches!(deed, Deed::Act('.') | Deed::Square(_)),
         "no such action"
     );
+    let tool = tool(action).context("no such tool")?;
+    if let Aim::Screen(screen) = &tool.aim {
+        ensure!(matches!(deed, Deed::Act('.')), "no such action");
+        allowed(world, screen, item)?;
+        let page = page_row(item, action, 0).context("item out of range")?;
+        return Ok(Step::Page(page));
+    }
+    if matches!(tool.aim, Aim::Device) {
+        ensure!(matches!(deed, Deed::Act('.')), "no such action");
+        return use_device(game, item, action, false);
+    }
     if world.is_riding() {
         return Err(said((
             "탑승 중에는 할 수 없습니다.",
             "You cannot do that while mounted.",
         )));
     }
-    let tool = tool(action).context("no such tool")?;
     match &tool.aim {
+        Aim::Device | Aim::Screen(_) => bail!("no job"),
         Aim::Site(site) => choose_site(game, tool, item, site, deed),
         &Aim::Dig { refused } => choose_dig(game, tool, item, refused, deed),
         Aim::Myself => begin(game, tool, item, Target::Item(item), Answer::None),
@@ -699,7 +797,7 @@ fn question(world: &World, action: &str) -> Option<Text> {
         Aim::Site(site) => site.question,
         Aim::Dig { .. } => SPOIL,
         Aim::Item { question, .. } => *question,
-        Aim::Myself => return None,
+        Aim::Myself | Aim::Device | Aim::Screen(_) => return None,
     })
 }
 
@@ -718,6 +816,17 @@ fn shown_row(world: &World, it: &ToolUse, language: Language) -> Option<PanelRow
         Some(asked) => format!("{action}: {asked}"),
         None => action,
     };
+    let refused = match &tool.aim {
+        Aim::Device => world
+            .device_denial(it.item, it.action)
+            .map(devices::refused),
+        Aim::Screen(screen) => (screen.refused)(world, it.item),
+        _ => None,
+    };
+    if let Some((ko, en)) = refused {
+        row.enabled = false;
+        row.detail = language.text(&ko, &en).to_owned();
+    }
     Some(row)
 }
 
@@ -759,9 +868,19 @@ pub(crate) fn squares(world: &World, menu: &PanelMenu) -> Vec<Point> {
 
 /// The list of the items that a tool can be used on.
 pub(crate) fn page(game: &Session, menu: &PanelMenu, language: Language) -> Option<ListPanel> {
-    let (item, action, _) = read_page(menu.pages.last()?.key)?;
+    let (item, action, target) = read_page(menu.pages.last()?.key)?;
     let world = &game.mission.world;
     let tool = tool(action)?;
+    if let Aim::Screen(screen) = &tool.aim {
+        let pick = Pick {
+            item,
+            action,
+            target,
+        };
+        let mut page = Page::new(world, language, &pick);
+        (screen.page)(&mut page)?;
+        return Some(page.list);
+    }
     let (ko, en) = question(world, action)?;
     let mut list = ListPanel::new(PANEL.id, language.text(ko, en));
     list.rows = targets(world, tool)

@@ -1,6 +1,6 @@
 //! The use actions of carried tools that ask for a place, another item or a
 //! menu first, and are not in [`super::RULES`]: most of them start a job of
-//! the work engine. BN also gives some of them to every tool with a quality,
+//! the work engine. `devices.rs` has the ones that act at once. BN also gives some of them to every tool with a quality,
 //! as `Item_factory::finalize_post` reads the `usages` of
 //! `data/json/tool_qualities.json`.
 //!
@@ -34,6 +34,12 @@ pub const TOOL_ACTIONS: &[&str] = &[
     "HAIRKIT",
     "saw_barrel",
     "saw_stock",
+    "RADIO_OFF",
+    "RADIO_ON",
+    "NOISE_EMITTER_OFF",
+    "NOISE_EMITTER_ON",
+    "DIRECTIONAL_ANTENNA",
+    "ROBOTCONTROL",
 ];
 
 /// BN's `usages`: a quality, the least level and the actions that it gives.

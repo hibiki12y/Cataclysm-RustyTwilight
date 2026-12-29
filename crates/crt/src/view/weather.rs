@@ -25,7 +25,7 @@ impl Language {
             Mouth => self.text("입", "Mouth"),
         }
     }
-    fn weather_name(self, id: &str) -> &str {
+    pub(super) fn weather_name(self, id: &str) -> &str {
         match id {
             "clear" => self.text("맑음", "Clear"),
             "sunny" => self.text("쾌청", "Sunny"),

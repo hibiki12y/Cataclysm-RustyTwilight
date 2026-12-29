@@ -111,6 +111,14 @@ impl Language {
             .map_or(raw, |group| self.creation_fallback(group, raw, false))
     }
 
+    /// A text of the snippets `radio_archive`, as the message log keeps it.
+    pub(super) fn radio_archive(self, text: &str) -> &str {
+        if !self.korean() {
+            return text;
+        }
+        korean::creation("radio", text, false).unwrap_or(text)
+    }
+
     pub(super) fn creation_fallback<'a>(self, group: &str, raw: &'a str, female: bool) -> &'a str {
         if matches!(self, Self::Loaded(tongue) if tongue.survivor_names) {
             return korean::creation(group, raw, female).unwrap_or(raw);

@@ -1400,10 +1400,12 @@ impl Sources {
         let mut left_running = BTreeSet::new();
         for def in catalog.definitions.values() {
             let regulator = def.id.ends_with("_on") && def.use_actions.contains("DIVE_TANK");
-            let radio = def
-                .uses
-                .values()
-                .any(|a| matches!(a.action.as_str(), "RADIOCONTROL" | "RADIOCARON"));
+            let radio = def.uses.values().any(|a| {
+                matches!(
+                    a.action.as_str(),
+                    "RADIOCONTROL" | "RADIOCARON" | "RADIO_ON" | "NOISE_EMITTER_ON"
+                )
+            });
             if regulator || radio {
                 left_running.insert(def.id.clone());
             }

@@ -43,6 +43,8 @@ impl World<'_> {
                     "FOODPERSON" => self.tick_foodperson(id, place, from, to),
                     "BULLET_VIBE_ON" => self.tick_bullet_vibe(id, kind, place, from, to),
                     "NOTE_BIONICS" => self.tick_note_bionics(id, kind, place),
+                    "RADIO_ON" => self.tick_loud_device(id, place, to, true),
+                    "NOISE_EMITTER_ON" => self.tick_loud_device(id, place, to, false),
                     _ => {}
                 }
             }

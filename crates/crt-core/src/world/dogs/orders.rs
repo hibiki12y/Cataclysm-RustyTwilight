@@ -138,7 +138,9 @@ impl World<'_> {
         ensure!(
             !m.is_docile()
                 || self.rescue_dogs && m.responds_to_whistle()
-                || self.pet_orders && m.accepts_pet_orders(),
+                || self.pet_orders && m.accepts_pet_orders()
+                // A control laptop orders every robot.
+                || m.electronic(),
             "invalid companion combat order"
         );
         Ok(())

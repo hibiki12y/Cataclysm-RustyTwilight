@@ -21,11 +21,15 @@ const DRIVE_MOVES: u32 = 50;
 const COLLISION_VOLUME: u8 = 65;
 const CAR_VAR: &str = "remote_car";
 
-/// Whether the use of a radio tool leaves it running.
+/// Whether the own use of a tool leaves it running: the radio tools and the
+/// noise emitter.
 pub fn radio_runs(def: &crate::ItemDefinition) -> bool {
-    def.uses
-        .values()
-        .any(|a| matches!(a.action.as_str(), "RADIOCONTROL" | "RADIOCARON"))
+    def.uses.values().any(|a| {
+        matches!(
+            a.action.as_str(),
+            "RADIOCONTROL" | "RADIOCARON" | "RADIO_ON" | "NOISE_EMITTER_ON"
+        )
+    })
 }
 
 /// Result of commanding an active RC car to move one tile.

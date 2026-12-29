@@ -16,6 +16,7 @@ pub(crate) mod console;
 pub(crate) mod containers;
 mod crafting;
 pub(crate) mod creation;
+pub(crate) mod devices;
 pub(crate) mod diary;
 pub(crate) mod dormant;
 mod doses;

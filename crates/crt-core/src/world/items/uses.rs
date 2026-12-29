@@ -10,6 +10,10 @@
 mod care;
 mod contacts;
 mod delayed;
+pub(in crate::world) mod devices;
+pub use devices::{DeviceDenial, DeviceLine};
+pub(in crate::world) mod robots;
+pub use robots::{RobotDenial, RobotLine, RobotTarget};
 mod heating;
 mod instruments;
 mod lures;
@@ -925,6 +929,7 @@ impl<'a> World<'a> {
     fn commit_use(&mut self, used: Used<'a>) -> Result<UseReport> {
         let moves = self.elapsed_cost(used.report.moves);
         let (mut next, report) = (used.world, used.report);
+        next.device_notes.clear();
         if moves > 0 {
             if next.dose_notes.is_empty() {
                 next.work(moves)?;
