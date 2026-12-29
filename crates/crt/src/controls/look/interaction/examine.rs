@@ -4,8 +4,8 @@ use anyhow::{bail, ensure, Context, Result};
 use crt_core::{work::Offer, Cell, Direction, FieldKind, Point, TransferPlace, World};
 
 use super::{
-    adjacent, liquid, question, stations, work, Deed, Key, Language, ListPanel, Page, PanelRow,
-    Session, EXAMINE, JUMP,
+    adjacent, ledge, liquid, question, stations, work, Deed, Key, Language, ListPanel, Page,
+    PanelRow, Session, EXAMINE, JUMP,
 };
 use crate::{
     controls::{step_key, translocator, HomesteadInput},
@@ -399,6 +399,9 @@ pub(super) fn list(game: &Session, at: Point, language: Language) -> ListPanel {
         return menu;
     }
     if let Some(menu) = safe_menu(game, at, &jobs, language) {
+        return menu;
+    }
+    if let Some(menu) = ledge::list(game, at, &jobs, language) {
         return menu;
     }
     if let Some(menu) = stations::list(game, at, &jobs, language) {
@@ -1218,6 +1221,9 @@ impl Session<'_> {
         }
         if let Some(menu) = liquid::list(self, at, &jobs, Language::En) {
             return self.liquid_choice(at, &jobs, &menu, row, action);
+        }
+        if let Some(menu) = ledge::list(self, at, &jobs, Language::En) {
+            return self.ledge_choice(at, &jobs, &menu, row, action);
         }
         if let Some(menu) = stations::list(self, at, &jobs, Language::En) {
             return self.station_choice(at, &jobs, &menu, row, action);

@@ -1,6 +1,7 @@
 //! Direction prompts are free. After a choice use the original operation so a
 //! door, a pickup, a peek and a job all have their usual history and costs.
 mod examine;
+mod ledge;
 mod liquid;
 mod question;
 mod smash;
@@ -190,6 +191,7 @@ impl PanelMenu {
                 && world.map().at(at).is_some()
                 && (self.id == EXAMINE.id
                     && (liquid::valid_path(game, self, at)
+                        || ledge::valid_drop(game, self, at)
                         || examine::valid_climb(game, self, at)
                         || examine::valid_fire_fold(game, self, at)
                         || examine::valid_hack_tools(game, self, at)
