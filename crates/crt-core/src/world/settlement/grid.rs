@@ -181,7 +181,8 @@ impl World<'_> {
 
     pub(crate) fn grid_in_zone(&self, zone: &str, at: Point) -> Option<GridPower> {
         let s = self.settlement.as_ref()?;
-        if s.networks.is_some() {
+        // The wires of a new world join tiles, but its squares keep the store.
+        if self.has_native_networks() {
             return self.native_power(zone, at);
         }
         Some(s.zones.get(zone)?.power(
