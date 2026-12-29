@@ -16,7 +16,7 @@ mod robots;
 mod scenario;
 mod self_destruct;
 mod speech;
-mod spellcasting;
+pub(in crate::world) mod spellcasting;
 pub(super) mod support;
 pub(in crate::world) mod swarm;
 mod trails;
