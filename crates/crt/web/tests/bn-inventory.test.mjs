@@ -99,7 +99,8 @@ const book = {
   weight_mg: 1250000, volume_ml: 500, letter: 'A', favorite: true,
   pick: { cmd: 'action', id: 'inventory/inventory/' + id },
 };
-const details = { cursor: null, count: null, description: 'A manual.', lines: ['Material  Paper'] };
+const details = { cursor: null, count: null, description: 'A manual.', notes: ['Not equipped'],
+  sections: [['Material: <color_light_blue>Paper</color>', 'Volume: <color_yellow>0.250</color> L'], ['A manual.']] };
 const inventory = {
   title: 'Inventory', order: 'id', filter: '', selected: 4, offset: 4, total: 5,
   by_category: true, rows: [book], details,
@@ -117,7 +118,8 @@ test('inventory shows a bounded page and sends the physical pick before any acti
   assert.equal(row.attributes['aria-current'], 'true');
   assert(row.textContent.includes('#' + id));
   assert.match(row.textContent, /★ \[A\] Book.*1.25 kg.*500 ml/);
-  assert.match(modal.textContent, /A manual\.Material  Paper/);
+  assert.match(modal.textContent, /Material: PaperVolume: 0\.250 LA manual\.Not equipped/);
+  assert.equal(modal.all('bn-fg-yellow').at(-1).textContent, '0.250');
   row.handlers.click();
   assert.deepEqual(sent, [book.pick]);
   modal.all('inventory-primary')[0].handlers.click();

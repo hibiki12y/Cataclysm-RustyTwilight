@@ -110,7 +110,12 @@ pub(super) struct InventoryDetails {
     cursor: Option<usize>,
     count: Option<u16>,
     pub(super) description: String,
+    #[serde(skip)]
     pub(super) lines: Vec<String>,
+    /// BN `item::info` with its colour marks. A rule divides the sections.
+    sections: Vec<Vec<String>>,
+    /// What only this port tells: wear, freshness and the effect of a meal.
+    notes: Vec<String>,
 }
 
 impl View {
@@ -412,10 +417,11 @@ impl View {
         let data = world.map().catalog();
         let lang = self.language;
         let id = world.item_id(it.kind);
-        let description = lang
+        let description: String = lang
             .catalog_description(data, Described::Item, id)
             .map(|text| text.chars().take(4096).collect())
             .unwrap_or_default();
+        let sections = self.item_information(game, it, &description);
         let mut lines = Vec::new();
         if let Some(def) = world.item_definition(it.kind) {
             let materials: Vec<_> = def
@@ -442,6 +448,8 @@ impl View {
                 lang.faction_name(world, owner)
             ));
         }
+        let mut basic = lines.len();
+        let garment = self.weapon_status(game, it.id, 160).is_none();
         if let Some(status) = self
             .weapon_status(game, it.id, 160)
             .or_else(|| self.armor_status(game, it.id, 160))
@@ -454,6 +462,10 @@ impl View {
                     .trim()
                     .into(),
             );
+        }
+        if garment {
+            // The sections have the figures of a garment.
+            basic = lines.len();
         }
         lines.extend(self.liquid_label(game, it.id));
         if let Some(food) = world.food(it.id) {
@@ -471,7 +483,9 @@ impl View {
             cursor: session.menu.detail_cursor(),
             count: session.menu.count,
             description,
+            notes: lines[basic..].to_vec(),
             lines,
+            sections,
         }
     }
 

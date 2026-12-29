@@ -4991,10 +4991,12 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
         }
       }
     }
-    if (info.description) inspector.appendChild(el('div', 'inventory-description', info.description));
-    for (const line of info.lines.slice(0, 16)) {
-      inspector.appendChild(el('div', 'inventory-stat', line));
+    for (const lines of info.sections.slice(0, 24)) {
+      const section = el('div', 'inventory-stat');
+      for (const line of lines.slice(0, 40)) section.appendChild(markedText(line, snapshot));
+      inspector.appendChild(section);
     }
+    if (info.notes.length) inspector.appendChild(el('div', 'inventory-stat', info.notes.slice(0, 16).join('\n')));
   } else {
     inspector.appendChild(el('div', 'inventory-empty', sheet.rows.length ?
       t('목록에서 물품을 선택하세요.', 'Choose an item from this list.') :
