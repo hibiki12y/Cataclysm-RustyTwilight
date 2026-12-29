@@ -2,7 +2,7 @@
 use super::*;
 use crt_core::{
     character::CharacterProfile,
-    work::{Answer, Order, Target, WorkEnd, WorkReport, Worker},
+    work::{Answer, Order, Target, Work, WorkEnd, WorkReport, Worker},
     Survivor, Wave,
 };
 
@@ -392,7 +392,11 @@ fn a_pile_is_cut_in_turn_across_a_save() {
         .unwrap();
     assert_eq!(offer.order.target, Target::Square(pos(1)));
     assert_eq!(offer.label.unwrap().en, "3 items");
-    assert!(offer.plan.unwrap().note.unwrap().ko.contains("48초"));
+    let plan = offer.plan.unwrap();
+    assert_eq!(plan.moves, 180);
+    let menu = Work::new(&w, offer.job, offer.order, &plan);
+    assert_eq!(w.work_time(&menu), Some(4840));
+    assert!(plan.note.unwrap().ko.contains("물품 3개"));
 
     let report = cut_all(&mut w, 1000);
     assert_eq!((report.moves, report.end), (1000, WorkEnd::Spent));
@@ -402,6 +406,7 @@ fn a_pile_is_cut_in_turn_across_a_save() {
     assert_eq!(work.notes, json!({"queue":[ids[1], ids[2]]}));
 
     let mut saved = reload(&empty, &w);
+    assert_eq!(saved.work_time(saved.current_work().unwrap()), Some(3840));
     let rest = saved.continue_work(9000).unwrap();
     assert_eq!((rest.moves, &rest.end), (3840, &WorkEnd::Finished));
     assert_eq!(w.continue_work(9000).unwrap(), rest);
@@ -414,6 +419,39 @@ fn a_pile_is_cut_in_turn_across_a_save() {
     for id in &ids[3..] {
         assert!(w.instance(*id).is_some());
     }
+}
+
+/// The menu must add the rounded duration of each cut. At fabrication 5,
+/// a rate of 121 turns 231 and 1740 into 191 and 1439 world moves, one
+/// more than rounding the combined work. A save must keep fractional work.
+#[test]
+fn a_batch_estimates_each_cut_at_its_current_speed() {
+    let mut w = shop(5, 12);
+    give(&mut w, "hacksaw");
+    let ids = ["sheet", "honey_scraper"].map(|kind| lay(&mut w, 1, kind));
+    let fresh = w.clone();
+    stand_on(&mut w, &ids);
+    let offer = w
+        .nearby_offers()
+        .into_iter()
+        .find(|o| o.job.id == "cut_up_all")
+        .unwrap();
+    let plan = offer.plan.unwrap();
+    assert_eq!(plan.moves, 231);
+    let menu = Work::new(&w, offer.job, offer.order, &plan);
+    let before = bytes(&w);
+    let mut single = w.clone();
+    assert_eq!(cut(&mut single, ids[0], 9000).moves, 191);
+    assert_eq!(cut(&mut single, ids[1], 9000).moves, 1439);
+    assert_eq!(w.work_time(&menu), Some(1630));
+    assert_eq!(bytes(&w), before);
+    assert_eq!(cut_all(&mut w, 17).end, WorkEnd::Spent);
+    let mut restored = reload(&fresh, &w);
+    let work = restored.current_work().unwrap();
+    assert_eq!((work.total, work.worked), (231, 20));
+    assert_eq!(restored.work_time(work), Some(1613));
+    let rest = restored.continue_work(9000).unwrap();
+    assert_eq!((rest.moves, rest.end), (1613, WorkEnd::Finished));
 }
 
 /// Why: a hacksaw cuts steel but cannot cut cotton after it destroys the
@@ -529,12 +567,12 @@ fn a_batch_skips_only_the_targets_that_lost_their_tool() {
         .find(|o| o.job.id == "cut_up_all")
         .unwrap();
     assert_eq!(offer.label.unwrap().en, "2 items");
-    let note = offer.plan.unwrap().note.unwrap();
-    assert!(note.en.starts_with(&format!(
-        "Salvages 2 items in turn, {} s in all.",
-        cost / 100
-    )));
-    assert!(note.ko.contains(&format!("{}초", cost / 100)));
+    let plan = offer.plan.unwrap();
+    let menu = Work::new(&w, offer.job, offer.order, &plan);
+    assert_eq!(w.work_time(&menu), Some(cost));
+    let note = plan.note.unwrap();
+    assert!(note.en.contains("2 items"));
+    assert!(note.ko.contains("물품 2개"));
     assert_eq!(cut_all(&mut w, 100).end, WorkEnd::Spent);
     assert_eq!(
         w.current_work().unwrap().notes,
@@ -563,6 +601,7 @@ fn a_batch_skips_only_the_targets_that_lost_their_tool() {
         .find(|o| o.job.id == "cut_up_all")
         .unwrap();
     assert_eq!(old_offer.label.unwrap().en, "2 items");
+    assert_eq!(old.work_time(old.current_work().unwrap()), Some(cost - 100));
     let report = saved.continue_work(9000).unwrap();
     assert_eq!(
         (report.moves, &report.end),

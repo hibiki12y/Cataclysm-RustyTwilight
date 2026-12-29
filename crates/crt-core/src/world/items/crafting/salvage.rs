@@ -135,24 +135,13 @@ pub(in crate::world) const CUT_UP_ALL: Job = Job {
                 note: Some(world.salvage_note(preview, Some(first))),
             });
         }
-        let seconds: u64 = queue
-            .iter()
-            .map(|&id| u64::from(world.salvage_moves(id)))
-            .sum::<u64>()
-            / 100;
         let n = queue.len();
         let note = world.salvage_note(preview, None);
         Ok(Plan {
             moves: world.salvage_moves(first),
             note: Some(Words::new(
-                format!(
-                    "물품 {n}개를 차례로 자릅니다. 모두 {seconds}초. {}",
-                    note.ko
-                ),
-                format!(
-                    "Salvages {n} items in turn, {seconds} s in all. {}",
-                    note.en
-                ),
+                format!("물품 {n}개를 차례로 자릅니다. {}", note.ko),
+                format!("Salvages {n} items in turn. {}", note.en),
             )),
         })
     },
@@ -556,6 +545,41 @@ impl World<'_> {
             work.job == CUT_UP_ALL.id
                 && work.zone == self.active_zone()
                 && work.order.target == Target::Square(self.player)
+        })
+    }
+
+    /// Estimate the accepted cuts, without changing the first stretch the
+    /// engine actually runs. Only an active cut has fractional progress or a
+    /// saved pace. Each new item gets its own bench and rounding.
+    pub(in crate::world) fn salvage_batch_time(&self, work: &Work) -> u32 {
+        let saved = if work.notes.is_null() {
+            self.paused_salvage()
+        } else {
+            Some(work)
+        };
+        let queue = if let Some(saved) = saved {
+            // A blocked target must remain first until the tool returns.
+            if self.salvage_ready(saved).is_err() {
+                return self.stretch_time(&CUT_UP_ALL, saved);
+            }
+            let Ok(mut pending) = Queue::deserialize(&saved.notes) else {
+                return self.stretch_time(&CUT_UP_ALL, saved);
+            };
+            self.retain_salvage(&mut pending.queue, None);
+            pending.queue
+        } else {
+            self.salvage_queue(self.player, None)
+        };
+        let mut cut = Work::new(self, &CUT_UP, work.order.clone(), &Plan::default());
+        queue.into_iter().fold(0_u32, |total, id| {
+            let moves = if let Some(active) = saved.filter(|active| current(active) == Some(id)) {
+                self.stretch_time(&CUT_UP_ALL, active)
+            } else {
+                cut.order.target = Target::Item(id);
+                cut.total = self.salvage_moves(id);
+                self.stretch_time(&CUT_UP, &cut)
+            };
+            total.saturating_add(moves)
         })
     }
 
