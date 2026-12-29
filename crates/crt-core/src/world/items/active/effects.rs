@@ -117,8 +117,7 @@ impl World<'_> {
             .and_then(|d| d.revert_to.as_deref())
             .or(base_id.as_deref())
             .and_then(|name| self.map.catalog().item_kind(name));
-        self.set_running(id, None);
-        self.eject_tool_cell(id);
+        self.stop_tool_power(id, target);
         if let Some(to) = target {
             self.retype(id, to);
         }

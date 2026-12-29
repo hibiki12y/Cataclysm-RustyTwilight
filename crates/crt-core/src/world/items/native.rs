@@ -501,13 +501,16 @@ impl World<'_> {
             .item_definition(kind)
             .is_some_and(|def| def.liquid && def.count_by_charges);
         let mut state = self.item_state(id).cloned().unwrap_or_default();
-        let running = state.running;
+        let running = (state.running, state.loaded_cell);
         change(&mut state);
         ensure!(
             !loose || state.only_taint() || self.genome_dna(kind),
             "a loose liquid has no state of its own"
         );
-        ensure!(state.running == running, "only a use switches a tool");
+        ensure!(
+            (state.running, state.loaded_cell) == running,
+            "only a use switches a tool"
+        );
         ensure!(
             state.carried_damage == 0
                 && (!state.carries_wear() || self.in_wave(crate::world::gates::B_EXACT_WEAR)),
