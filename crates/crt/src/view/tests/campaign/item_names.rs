@@ -564,3 +564,43 @@ fn every_line_about_an_item_has_its_korean_name() {
     let emptied = message(containers::taken(world, &nest(false), true));
     assert!(emptied.contains("마대자루"), "{emptied}");
 }
+
+/// What: the lines about a creature name it in Korean. Why: only twelve
+/// species had a Korean name for a player without language files. How: let the
+/// functions that write such a line speak about a species that is not one of
+/// them and read the Korean text.
+#[test]
+fn every_line_about_a_creature_has_its_korean_name() {
+    use crt_core::{CarrierOutcome, CarrierReport, DeviceLine, FriendMove, FriendNews, WorldNews};
+
+    let s = hammers("korean-creatures");
+    let world = &s.mission.world;
+    let data = world.map().catalog();
+    let id = "mon_zombie_child".to_owned();
+    let en = Language::En.monster_name_by_id(data, &id);
+    let ko = crate::translate::Tongue::bundled_korean().monster_name_by_id(data, &id);
+    assert_ne!(en, ko);
+    let friend = FriendNews {
+        id: id.clone(),
+        name: None,
+        how: FriendMove::Displaced,
+    };
+    let caught = CarrierReport {
+        outcome: CarrierOutcome::Caught,
+        item: id_of(&s, "hammer", 1),
+        creature: en.to_owned(),
+        moves: 100,
+    };
+    let lines = [
+        crate::view::news::line(data, &WorldNews::PhantomHit(id.clone())),
+        crate::view::news::line(data, &WorldNews::Friend(friend)),
+        crate::view::devices::acted(world, &[DeviceLine::GooTakes(id.clone())]),
+        Some(crate::view::uses::carried(world, &caught)),
+    ];
+    for line in lines {
+        let line = line.unwrap();
+        let text = line.text(Language::Ko);
+        assert!(text.contains(ko) && !text.contains(en), "{text}");
+        assert!(line.text(Language::En).contains(en));
+    }
+}

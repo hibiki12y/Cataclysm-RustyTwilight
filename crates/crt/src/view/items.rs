@@ -39,7 +39,7 @@ fn compact_measurements(weight_mg: u64, volume_ml: u64) -> String {
 }
 
 /// The drink and its servings in a vessel, also in one of a cargo hold.
-fn vessel_drink(world: &crt_core::World, id: u64) -> Option<(Item, u16)> {
+pub(super) fn vessel_drink(world: &crt_core::World, id: u64) -> Option<(Item, u16)> {
     let drink = world.contents(id).or_else(|| world.cargo_contents(id))?;
     Some((drink.kind, drink.charges))
 }

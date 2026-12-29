@@ -9,7 +9,7 @@ use crt_core::{
 
 use super::{
     marks::Tone,
-    names::{bn_message, said_name},
+    names::{bn_message, said_languages, said_name},
     panels::ListPanel,
     panels::PanelRow,
     seconds, Language,
@@ -665,9 +665,7 @@ fn carrier_preview(language: Language, world: &World, item: u64) -> String {
             let chance = target
                 .one_in
                 .map_or_else(|| tr("확실", "certain").to_owned(), |n| format!("1/{n}"));
-            let creature = language
-                .lookup_inline(&target.creature, None, Some(1))
-                .unwrap_or(&target.creature);
+            let creature = language.species_name(&target.creature);
             format!("{way} {creature} {chance}")
         })
         .collect();
@@ -724,24 +722,24 @@ fn carrier_reason(language: Language, world: &World, it: &ItemUse, why: CarrierD
 
 /// BN's own message in English, and the same in Korean.
 pub(crate) fn carried(world: &World, report: &CarrierReport) -> Message {
-    let creature = &report.creature;
+    let [ko_creature, creature] = said_languages().map(|l| l.species_name(&report.creature));
     let kind = world.instance(report.item).map(|it| it.kind);
     let ko_item = kind.map_or("", |kind| name(Language::Ko, world, kind));
     let en_item = kind.map_or("", |kind| name(Language::En, world, kind));
     let (tone, korean, english) = match report.outcome {
         CarrierOutcome::Caught => (
             Tone::Good,
-            format!("{creature}을(를) {ko_item}에 가뒀습니다."),
+            format!("{ko_creature}을(를) {ko_item}에 가뒀습니다."),
             format!("You capture the {creature} in your {en_item}."),
         ),
         CarrierOutcome::Escaped => (
             Tone::Warn,
-            format!("{creature}이(가) {ko_item}을(를) 피했습니다."),
+            format!("{ko_creature}이(가) {ko_item}을(를) 피했습니다."),
             format!("The {creature} avoids your attempts to put it in the {en_item}."),
         ),
         CarrierOutcome::Released => (
             Tone::Good,
-            format!("{creature}을(를) 놓아주었습니다."),
+            format!("{ko_creature}을(를) 놓아주었습니다."),
             format!("You release the {creature}."),
         ),
     };

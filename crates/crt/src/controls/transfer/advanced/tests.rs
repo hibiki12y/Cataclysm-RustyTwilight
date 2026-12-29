@@ -349,3 +349,26 @@ fn panes_show_the_weight_and_volume_of_rows_and_places() {
     assert_eq!(floor.weight_mg, before.weight_mg + 3 * mg);
     assert_eq!(floor.volume_ml, before.volume_ml + 3 * ml);
 }
+
+/// Both panes name the drink of a bottle, as BN and the other lists do. They
+/// said "plastic bottle" only. The filter still compares what it did before,
+/// so that recorded filters find the same items. How: read the row of the
+/// filled bottle that the shelter gives, then its title in the details.
+#[test]
+fn a_bottle_is_listed_with_its_drink() {
+    let mut game = shelter();
+    let mut table = open(&mut game);
+    press(&mut game, &mut table, 'l');
+    for (language, name) in [
+        (Language::En, "clean water (plastic bottle)"),
+        (
+            crate::translate::Tongue::bundled_korean(),
+            "깨끗한 물 (플라스틱 병)",
+        ),
+    ] {
+        let list = current(&game, language).unwrap();
+        let rows: Vec<_> = list.rows.iter().map(|row| row.cells[0].clone()).collect();
+        assert!(rows.iter().any(|row| row == name), "{rows:?}");
+        assert!(list.rows.iter().any(|row| row.detail.starts_with(name)));
+    }
+}

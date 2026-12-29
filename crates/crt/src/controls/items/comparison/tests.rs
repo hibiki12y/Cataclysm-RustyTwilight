@@ -112,3 +112,25 @@ fn a_marked_item_can_disappear() {
     let pair = copy.compared_pair().expect("two items again");
     assert_eq!(pair.map(|it| it.id), [ids[0], ids[2]]);
 }
+
+/// The comparison names the drink of a bottle, as the other lists do. It said
+/// "plastic bottle" for a full and an empty one. How: compare both.
+#[test]
+fn a_compared_bottle_names_its_drink() {
+    let mut run = shelter();
+    let filled = {
+        let world = &run.mission.world;
+        let mut carried = world.instances().filter(|it| it.position.is_none());
+        let bottle = carried.find(|it| world.contents(it.id).is_some());
+        bottle.expect("a filled bottle").id
+    };
+    let ids = [filled, give(&mut run, "bottle_plastic")];
+    let mut desk = Table::new(&run);
+    act(&mut desk, &mut run, "compare");
+    for id in ids {
+        act(&mut desk, &mut run, &format!("inventory/compare/{id}/mark"));
+    }
+    let shown = sheet(&run);
+    let names = [0, 1].map(|i| shown["compared"][i]["name"].clone());
+    assert_eq!(names, ["clean water (plastic bottle)", "plastic bottle"]);
+}

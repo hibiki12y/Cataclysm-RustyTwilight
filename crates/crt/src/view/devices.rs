@@ -7,7 +7,7 @@ use crt_core::{
 };
 use unicode_width::UnicodeWidthChar;
 
-use super::{panels::wrap, Language};
+use super::{names::said_languages, panels::wrap, Language};
 use crate::{messages::Message, view::marks::Tone};
 
 /// BN `RADIO_PER_TURN`: the columns of a message that one turn brings.
@@ -254,7 +254,8 @@ pub(crate) fn acted(world: &World, lines: &[DeviceLine]) -> Option<Message> {
         )
     });
     let tone = if warns { Tone::Warn } else { Tone::Plain };
-    let message = Message::new(tone, &words(Language::Ko), &words(Language::En));
+    let [ko, en] = said_languages().map(words);
+    let message = Message::new(tone, &ko, &en);
     (!lines.is_empty()).then_some(message)
 }
 

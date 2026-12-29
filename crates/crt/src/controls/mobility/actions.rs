@@ -20,6 +20,7 @@ use crate::{
     translate::Tongue,
     view::{
         marks::Tone,
+        names::said_languages,
         panels::{ListPanel, PanelRow},
         Language,
     },
@@ -167,7 +168,7 @@ impl PanelMenu {
 
 /// BN names the creature even if it has no menu and examination continues on the tile.
 pub(in crate::controls) fn description(world: &World, creature: &Monster) -> Message {
-    let [ko, en] = [Language::Ko, Language::En].map(|lang| {
+    let [ko, en] = said_languages().map(|lang| {
         let species = lang.creature_name(world, creature);
         match world.pet_display_name(creature) {
             Some(name) => format!("{species}: {name}"),

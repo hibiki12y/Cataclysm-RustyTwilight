@@ -19,6 +19,7 @@ use crate::{
     messages::Message,
     view::{
         marks::Tone,
+        names::said_languages,
         panels::{ListPanel, PanelRow},
         uses::note_words,
         Language,
@@ -403,8 +404,7 @@ fn sample_genome(game: &mut Session, item: u64, at: Point, drive: Option<u64>) -
             needed,
         } => {
             let data = world.map().catalog();
-            let [who_ko, who] =
-                [Language::Ko, Language::En].map(|l| l.monster_name_by_id(data, &species));
+            let [who_ko, who] = said_languages().map(|l| l.monster_name_by_id(data, &species));
             let (state_ko, state) = if held >= needed {
                 (
                     "샘플 작업이 완료되었습니다.".into(),

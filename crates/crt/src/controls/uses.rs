@@ -83,7 +83,7 @@ impl Session<'_> {
         }
         let data = world.map().catalog();
         let [ko, en] =
-            [Language::Ko, Language::En].map(|l| l.style_name(data, &style.id).to_string());
+            crate::view::names::said_languages().map(|l| l.style_name(data, &style.id).to_string());
         let mut next = world.clone();
         let learned = next.study_martial_manual(id)?;
         self.mission.clear_work_reports();
@@ -1327,7 +1327,7 @@ mod tests {
         check_frames(&game, |language| {
             vec![language
                 .text(
-                    "Labrador mutt을(를) 놓아주었습니다.",
+                    "래브라도 개을(를) 놓아주었습니다.",
                     "You release the Labrador mutt.",
                 )
                 .into()]

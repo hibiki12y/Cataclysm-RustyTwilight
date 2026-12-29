@@ -1969,7 +1969,7 @@ fn friend_warning(world: &World<'_>, action: Action) -> Option<Message> {
         .fixed_friend(dir)
         .map(|m| (m, true))
         .or_else(|| world.edge_friend_in_the_way(dir))?;
-    let [ko, en] = [crate::view::Language::Ko, crate::view::Language::En].map(|l| {
+    let [ko, en] = crate::view::names::said_languages().map(|l| {
         crate::view::news::called(
             l.creature_name(world, friend),
             world.pet_display_name(friend),
