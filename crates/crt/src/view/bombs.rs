@@ -4,8 +4,8 @@
 use super::{marks::Tone, messages::both, Language, View};
 use crate::{messages::Message, mission::Mission};
 use crt_core::{
-    look_bearing, AttackSource, BombSound, Combatant, DamageType, Direction, ItemUse, ThrownTool,
-    UseRule, World,
+    look_bearing, AttackReport, AttackSource, BombSound, Combatant, DamageType, Direction, ItemUse,
+    ThrownTool, UseRule, World,
 };
 
 /// The time of a bomb before it is armed.
@@ -142,6 +142,53 @@ fn cries(game: &Mission) -> Vec<Message> {
         .collect()
 }
 
+/// One creature that a blast hit and what it lost, as in `print_damage`. The
+/// pressure of a blast is its only bash.
+fn hurt(game: &Mission, attacks: &[&AttackReport]) -> Option<Message> {
+    let defender = &attacks.first()?.defender;
+    let rows = || attacks.iter().flat_map(|attack| &attack.damage);
+    let blasted = rows().any(|it| it.kind == DamageType::Bash);
+    let shredded = rows().any(|it| it.kind != DamageType::Bash);
+    if !blasted && !shredded {
+        return None;
+    }
+    let dealt: u32 = rows().map(|it| u32::from(it.dealt)).sum();
+    let mine = *defender == Combatant::Player;
+    let tone = if mine && dealt > 0 {
+        Tone::Danger
+    } else {
+        Tone::Plain
+    };
+    both(tone, |view: &View| {
+        let (ko, en) = match (blasted, shredded) {
+            (true, true) => ("폭발과 파편", "the explosion and shrapnel"),
+            (true, false) => ("폭발", "the explosion"),
+            _ => ("파편", "the shrapnel"),
+        };
+        let (hurt_ko, hurt_en) = match (dealt, mine) {
+            (0, true) => ("피해를 받지 않습니다".into(), "but take no damage".into()),
+            (0, false) => ("피해를 받지 않습니다".into(), "but takes no damage".into()),
+            _ => (
+                format!("{dealt} 피해를 받습니다"),
+                format!("taking {dealt} damage"),
+            ),
+        };
+        let (ko, en) = if mine {
+            (
+                format!("{ko}에 맞아, {hurt_ko}."),
+                format!("You are hit by {en}, {hurt_en}."),
+            )
+        } else {
+            let who = view.actor(game, defender);
+            (
+                format!("{who}이(가) {ko}에 맞아, {hurt_ko}."),
+                format!("{who} is hit by {en}, {hurt_en}."),
+            )
+        };
+        Some(view.language.text(&ko, &en).to_owned())
+    })
+}
+
 /// The sounds of bombs, then whom a blast hit, as BN prints them.
 pub(super) fn news(game: &Mission) -> Vec<Message> {
     let mut news = cries(game);
@@ -150,50 +197,26 @@ pub(super) fn news(game: &Mission) -> Vec<Message> {
         .flat_map(|log| &log.attacks)
         .filter(|attack| attack.source == AttackSource::Blast)
         .collect();
-    for attack in &blasts {
-        let mine = attack.defender == Combatant::Player;
-        // The parts of the survivor have a line each.
-        if mine || attack.damage.is_empty() {
-            continue;
-        }
-        // Only the pressure of a blast is a bash.
-        let blasted = attack.damage.iter().any(|it| it.kind == DamageType::Bash);
-        let shredded = attack.damage.iter().any(|it| it.kind != DamageType::Bash);
-        let dealt: u32 = attack.damage.iter().map(|it| u32::from(it.dealt)).sum();
-        news.extend(both(Tone::Plain, |view: &View| {
-            let who = view.actor(game, &attack.defender);
-            let (ko, en) = match (blasted, shredded) {
-                (true, true) => ("폭발과 파편", "the explosion and shrapnel"),
-                (true, false) => ("폭발", "the explosion"),
-                _ => ("파편", "the shrapnel"),
-            };
-            let (hurt_ko, hurt_en) = if dealt > 0 {
-                (
-                    format!("{dealt} 피해를 받습니다"),
-                    format!("taking {dealt} damage"),
-                )
-            } else {
-                (
-                    "피해를 받지 않습니다".to_owned(),
-                    "but takes no damage".to_owned(),
-                )
-            };
-            let ko = format!("{who}이(가) {ko}에 맞아, {hurt_ko}.");
-            let en = format!("{who} is hit by {en}, {hurt_en}.");
-            Some(view.language.text(&ko, &en).to_owned())
-        }));
-    }
-    let caught = blasts.iter().any(|attack| {
-        attack.defender == Combatant::Player
-            && attack.damage.iter().any(|it| it.kind == DamageType::Bash)
-    });
-    if caught {
+    let pressed =
+        |attack: &AttackReport| attack.damage.iter().any(|it| it.kind == DamageType::Bash);
+    let (mine, others): (Vec<_>, Vec<_>) = blasts
+        .into_iter()
+        .partition(|attack| attack.defender == Combatant::Player);
+    if mine.iter().any(|attack| pressed(attack)) {
         news.push(Message::new(
             Tone::Danger,
             "폭발에 휘말렸습니다!",
             "You're caught in the explosion!",
         ));
     }
+    // `print_damage`: the monsters, the residents, the survivor.
+    let resident = |attack: &&AttackReport| matches!(attack.defender, Combatant::Resident(_));
+    let (people, monsters): (Vec<_>, Vec<_>) = others.into_iter().partition(resident);
+    for attack in monsters.into_iter().chain(people) {
+        news.extend(hurt(game, &[attack]));
+    }
+    // The blast strikes each part of the survivor. BN gives the sum.
+    news.extend(hurt(game, &mine));
     if game.world.pulse_drained() {
         news.push(Message::new(
             Tone::Danger,

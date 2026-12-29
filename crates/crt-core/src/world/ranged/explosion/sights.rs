@@ -25,6 +25,7 @@ pub enum BlastKind {
 /// One blast as the survivor saw it. Squares out of sight are absent.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BlastSight {
+    /// The middle, or the nearest square in sight if the middle is hidden.
     pub center: Point,
     pub kind: BlastKind,
     pub radius: u16,
@@ -176,7 +177,9 @@ impl World<'_> {
         if sight.fragment_range > 0 {
             sight.fragments = seen(sight.fragment_range);
         }
-        if !sight.squares.is_empty() || !sight.fragments.is_empty() {
+        // The clients get this square, so it must not tell of a hidden middle.
+        if let Some(&nearest) = sight.squares.first().or(sight.fragments.first()) {
+            sight.center = nearest;
             self.blast_sights.push(sight);
         }
     }

@@ -16,6 +16,7 @@ use super::{
     PanelMenu, Session,
 };
 use crate::{
+    client::{Command, Input},
     messages::Message,
     view::{
         marks::Tone,
@@ -37,6 +38,9 @@ const TEXT_LIMIT: usize = 128;
 
 /// Rows of the paint page whose colour is for the items on the square.
 const ON_ITEMS: u64 = 7;
+/// The answers of the page that asks whether to bury a trap.
+const BURY: u64 = 1;
+const SURFACE: u64 = 2;
 /// Colours that a painting tool offers.
 pub(crate) const COLORS: &[(&str, &str)] = &[
     ("red", "빨강"),
@@ -67,11 +71,13 @@ enum Page {
     Drives,
     /// The data cards for the copy of a memory.
     Cards,
+    /// Whether to bury a trap on a square. The colour is the answer.
+    Bury,
 }
 
 /// The number of each page in a row, in rising order. The number
 /// `tool_uses::ITEM_PAGE` of the same panel must stay above them.
-const PAGES: [(u64, Page); 8] = [
+const PAGES: [(u64, Page); 9] = [
     (1, Page::Ink),
     (2, Page::Paint),
     (3, Page::Items),
@@ -80,6 +86,7 @@ const PAGES: [(u64, Page); 8] = [
     (6, Page::Load),
     (7, Page::Drives),
     (8, Page::Cards),
+    (9, Page::Bury),
 ];
 const _: () = assert!(PAGES[PAGES.len() - 1].0 < super::tool_uses::ITEM_PAGE >> PAGE_SHIFT);
 
@@ -115,6 +122,37 @@ impl Key {
             tool: row >> TOOL_SHIFT & (TOOL_LIMIT - 1),
             payload: row & (PAYLOAD_LIMIT - 1),
         })
+    }
+}
+
+/// The page that asks whether to bury the trap `tool` on a square.
+pub(super) fn bury_page(tool: u64, at: Point) -> Option<Step> {
+    Key::new(Page::Bury, tool, packed(at)).map(|key| Step::Page(key.row()))
+}
+
+/// Esc and the button beside it answer No when the game asks whether to bury a
+/// trap, as in BN's `query_yn`: the trap is set in the open.
+pub(crate) fn answering(game: &Session, command: Command) -> Command {
+    if !matches!(
+        command,
+        Command::Back {} | Command::Press { key: Input::Esc }
+    ) {
+        return command;
+    }
+    let asked = game
+        .panel()
+        .filter(|menu| menu.id == PANEL.id && menu.edit.is_none() && menu.cursor.is_none())
+        .and_then(|menu| Key::read(menu.pages.last()?.key))
+        .filter(|key| key.page == Page::Bury);
+    let Some(key) = asked else { return command };
+    let no = Key {
+        color: SURFACE,
+        ..key
+    };
+    Command::Choose {
+        panel: PANEL.id.into(),
+        row: no.row(),
+        action: '.',
     }
 }
 
@@ -160,7 +198,7 @@ fn name(language: Language, world: &World, id: u64) -> String {
     let item = world.instance(id);
     item.map_or_else(
         || "?".to_owned(),
-        |it| language.item_name_of(world, it.kind).to_owned(),
+        |it| crate::view::names::said_name(language, world, it.kind).to_owned(),
     )
 }
 
@@ -276,7 +314,7 @@ pub(crate) fn choose(
             game.mission.world.use_item_on(item, slot, None)?;
             good(
                 game,
-                &format!("{ko_held}의 안전핀을 뽑았습니다."),
+                &format!("{ko_held} 핀을 뽑았다."),
                 &format!("You pull the pin on the {en_held}."),
             );
             Ok(Step::Changed)
@@ -502,6 +540,13 @@ fn on_page(game: &mut Session, key: Key, deed: &Deed) -> Result<Step> {
     ensure!(listed, "this row is gone");
     let tool = key.tool;
     match (key.page, deed) {
+        (Page::Bury, Deed::Act(answer @ ('.' | 'y' | 'n'))) => {
+            let bury = match answer {
+                '.' => key.color == BURY,
+                answer => *answer == 'y',
+            };
+            super::uses::traps::set(game, tool, square(key.payload), bury)
+        }
         (Page::Ink, Deed::Act('.')) => Ok(ink_text(&game.mission.world, square(key.payload))),
         (Page::Paint, Deed::Act('.')) => match key.color.checked_sub(1) {
             None => Ok(ink_text(&game.mission.world, square(key.payload))),
@@ -783,6 +828,13 @@ fn rows(game: &Session, key: Key, language: Language) -> Vec<PanelRow> {
                 .filter_map(|id| entry(id, 0, cells(id), String::new()))
                 .collect()
         }
+        Page::Bury => [(BURY, tr("예", "Yes")), (SURFACE, tr("아니오", "No"))]
+            .into_iter()
+            .filter_map(|(answer, word)| {
+                let cells = [word, String::new(), String::new()];
+                entry(key.payload, answer, cells, String::new())
+            })
+            .collect(),
         Page::Load => carried()
             .filter(|it| world.clone().load_rc_car(key.tool, it.id).is_ok())
             .filter_map(|it| {
@@ -817,6 +869,7 @@ pub(crate) fn page(game: &Session, menu: &PanelMenu, language: Language) -> Opti
             "Store genome sample on which device?",
         ),
         Page::Cards => tr("저장 매체 선택", "Select storage media"),
+        Page::Bury => super::uses::traps::question(&game.mission.world, key.tool, language),
     };
     let mut list = ListPanel::new(PANEL.id, title);
     list.rows = rows(game, key, language);
@@ -833,6 +886,11 @@ pub(crate) fn page(game: &Session, menu: &PanelMenu, language: Language) -> Opti
             list.action('1', tr("빨강", "Red"));
             list.action('2', tr("파랑", "Blue"));
             list.action('3', tr("초록", "Green"));
+        }
+        Page::Bury => {
+            list.action('.', tr("결정", "Choose"));
+            list.action('y', tr("예", "Yes"));
+            list.action('n', tr("아니오", "No"));
         }
         _ => list.action('.', tr("결정", "Choose")),
     }
