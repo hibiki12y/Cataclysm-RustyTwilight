@@ -53,6 +53,33 @@ fn vars(w: &World, id: u64) -> Value {
     w.item_state(id).map_or(json!({}), |s| json!(s.vars))
 }
 
+/// A grocery store can have negative rot before the first turn. Import
+/// that banana from a map and check its remaining time after pickup.
+#[test]
+fn negative_rot_on_the_ground_survives_pickup_and_reload() {
+    let save = source(
+        json!([]),
+        json!([{"typeid":"banana","charges":1,"active":true,"rot":-12596}]),
+    );
+    let w = layered(&save);
+    let id = one(&w, "banana");
+    assert_eq!(w.instance(id).unwrap().position, Some(EAST));
+    let fruit = w.food(id).unwrap();
+    assert_eq!(fruit.freshness, crt_core::Freshness::Fresh);
+    assert_eq!(
+        fruit.remaining_seconds(),
+        Some(fruit.stats.spoils_seconds + 12_596)
+    );
+    let mut w = resume(&save, &w);
+    assert!(matches!(w.apply(Action::Pickup(id)), Outcome::PickedUp(_)));
+    let w = resume(&save, &w);
+    assert!(w.elapsed_moves() > 0);
+    assert_eq!(
+        w.food(id).unwrap().remaining_seconds(),
+        Some(fruit.stats.spoils_seconds + 12_596 - w.elapsed_moves() / 100)
+    );
+}
+
 /// BN writes one record per object, also for the magazine and the scope in a
 /// gun. Import such a set, look up each physical id and compare its
 /// variables. Rounds, water and dirt have CRT state and no second copy.

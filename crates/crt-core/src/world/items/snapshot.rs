@@ -92,6 +92,9 @@ struct Object {
     native: Option<crate::character::NativeItemState>,
     #[serde(default, skip_serializing_if = "is_zero")]
     born_at: i128,
+    /// Only a native food bonus can move the rot clock past the present.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    freshness_bonus_moves: i128,
     #[serde(default, skip_serializing_if = "is_zero")]
     rot_delta: i128,
 }
@@ -475,6 +478,7 @@ impl World<'_> {
     }
 
     fn save_object(&self, id: u64, batch: Batch) -> Object {
+        let clock = batch.rot_clock(self);
         Object {
             id,
             kind: self.item_id(batch.kind).to_owned(),
@@ -488,7 +492,8 @@ impl World<'_> {
             alterations: self.items.alterations.get(&id).copied(),
             robot: self.items.robot_items.get(&id).cloned(),
             native: self.items.native.get(id).cloned(),
-            born_at: batch.born_at,
+            born_at: batch.born_at.min(clock),
+            freshness_bonus_moves: (batch.born_at - clock).max(0),
             rot_delta: batch.rot_delta
                 + self.items.food_clock.as_ref().map_or(0, |c| c.pending(id)),
             water_poison: batch.contents.map(|s| s.poison).filter(|&n| n > 0),
@@ -711,6 +716,20 @@ impl World<'_> {
             && batch.contents.is_some()
         {
             ensure!(batch.born_at <= 0, "invalid sealed food age");
+        }
+        if obj.freshness_bonus_moves != 0 {
+            let edible = batch.contents.map_or(kind, |liquid| liquid.kind);
+            ensure!(
+                self.needs.is_some()
+                    && batch.born_at == batch.rot_clock(self)
+                    && data
+                        .food_stats(edible)
+                        .is_some_and(|s| s.spoils_seconds > 0)
+                    && (1..=-self.minimum_food_rot() * i128::from(crate::MOVES_PER_TURN))
+                        .contains(&obj.freshness_bonus_moves),
+                "invalid initial food bonus"
+            );
+            batch.born_at += obj.freshness_bonus_moves;
         }
         batch.validate_rot(self)?;
         if obj.gas_mask.is_some_and(|mask| mask.active) && obj.charges == Some(0) {

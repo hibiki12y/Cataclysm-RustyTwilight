@@ -27,7 +27,7 @@ pub(super) struct Part {
     charges: Option<u32>,
     /// BN freezes each component's rot while it belongs to the result.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) age_seconds: Option<u64>,
+    pub(super) age_seconds: Option<i128>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     prior: Option<History>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -110,7 +110,7 @@ impl Part {
         let spoils = data.food_stats(kind).is_some_and(|s| s.spoils_seconds > 0);
         let mut part = Self::plain(gear.id.clone(), 1);
         part.age_seconds = (spoils && world.ingredient_age_enabled())
-            .then(|| u64::from(gear.rot_seconds.unwrap_or(0)));
+            .then(|| i128::from(gear.rot_seconds.unwrap_or(0)));
         part.own = OwnState::of_gear(gear);
         if !def.count_by_charges {
             part.damage = gear.damage.unwrap_or(0).min(world.damage_limit(kind));
@@ -220,7 +220,9 @@ impl Part {
         for part in group {
             ensure!(
                 match (lifetime, part.age_seconds) {
-                    (Some(limit), Some(age)) => age <= limit,
+                    (Some(limit), Some(age)) => {
+                        (w.minimum_food_rot()..=i128::from(limit)).contains(&age)
+                    }
                     (None, None) => true,
                     _ => false,
                 },

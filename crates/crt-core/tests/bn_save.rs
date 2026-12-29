@@ -761,6 +761,76 @@ fn native_inventory_ages_food_and_opens_actual_vessels() {
     assert_eq!(bytes(&reloaded), bytes(&resumed));
 }
 
+/// BN can give fresh food a head start. Reload while the bonus is still
+/// active, then cross zero and mix one sealed serving with older milk.
+#[test]
+fn native_inventory_keeps_negative_rot_through_reload_and_pouring() {
+    use crt_core::{Action, Freshness, Outcome};
+    let mut source = fixture();
+    source["player"]["worn"] = json!([{"typeid":"backpack"}]);
+    source["player"]["inv"] = json!([
+        {"typeid":"apple","rot":-12},
+        {"typeid":"jar_glass_sealed","contents":{"items":[{"typeid":"milk","charges":2,"rot":-40}]}},
+        {"typeid":"bottle_plastic","contents":{"items":[{"typeid":"milk","charges":1,"rot":80}]}}
+    ]);
+    let save = BnSave::parse(&encoded(source), data()).unwrap();
+    let save: BnSave = serde_json::from_slice(&serde_json::to_vec(&save).unwrap()).unwrap();
+    // A plain profession has no BN clock to restore.
+    let mut profile = save.profile().clone();
+    profile.items.retain(|it| it.id == "apple");
+    assert!(fresh().equip_profile(&profile).is_err());
+    profile.items[0].rot_seconds = None;
+    fresh().equip_profile(&profile).unwrap();
+    let make = || {
+        let mut w = fresh();
+        w.import_bn_save(&save).unwrap();
+        w
+    };
+    let mut w = make();
+    let id = |name: &str| {
+        w.instances()
+            .find(|it| w.item_id(it.kind) == name)
+            .unwrap()
+            .id
+    };
+    let fruit = id("apple");
+    let jar = id("jar_glass_sealed");
+    let bottle = id("bottle_plastic");
+    let apple = w.food(fruit).unwrap();
+    assert_eq!(apple.freshness, Freshness::Fresh);
+    assert_eq!(
+        apple.remaining_seconds(),
+        Some(apple.stats.spoils_seconds + 12)
+    );
+    w.advance_time(800).unwrap();
+    let mut resumed = make();
+    resumed
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(bytes(&resumed), bytes(&w));
+    resumed.advance_time(600).unwrap();
+    assert_eq!(resumed.food(fruit).unwrap().age_seconds, 2);
+    let milk = resumed.contents(jar).unwrap().kind;
+    assert_eq!(
+        resumed.apply(Action::Pour {
+            from: jar,
+            to: bottle
+        }),
+        Outcome::Poured(milk)
+    );
+    let after = (resumed.elapsed_moves() - 1400) / 100;
+    assert_eq!(
+        resumed.food(bottle).unwrap().age_seconds,
+        (80 + 14 - 40) / 2 + after
+    );
+    let mut copy = make();
+    copy.restore_snapshot(&resumed.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(bytes(&copy), bytes(&resumed));
+    copy.advance_time(4_000).unwrap();
+    assert_eq!(copy.food(jar).unwrap().age_seconds, after);
+}
+
 /// Dirty gear and broken rot values are refused; tainted food is covered by
 /// bn_world/native_taint.rs. Old campaigns retain their seal semantics.
 #[test]
@@ -768,7 +838,7 @@ fn native_inventory_hazards_and_legacy_seals_are_checked() {
     use crt_core::{Action, Outcome};
     for item in [
         json!({"typeid":"bandages","charges":3,"item_tags":["DIRTY"]}),
-        json!({"typeid":"apple","rot":-1}),
+        json!({"typeid":"apple","rot":-2147483649_i64}),
         json!({"typeid":"apple","rot":2147483648_u64}),
     ] {
         let mut source = fixture();
@@ -855,10 +925,17 @@ fn native_inventory_rejects_impossible_clocks_atomically() {
     let mut w = fresh();
     w.import_bn_save(&save).unwrap();
     let initial = bytes(&w);
-    for (kind, age) in [
-        ("apple", 1_i64),
-        ("apple", -214748364800),
-        ("aspirin", -100),
+    assert!(!std::str::from_utf8(&initial)
+        .unwrap()
+        .contains("freshness_bonus_moves"));
+    for (kind, age, bonus) in [
+        ("apple", 1_i64, 0_i64),
+        ("apple", -214748364800, 0),
+        ("aspirin", -100, 0),
+        ("apple", 0, -1),
+        ("apple", 0, 214748364801),
+        ("apple", -100, 100),
+        ("aspirin", 0, 100),
     ] {
         let mut bad: Value = serde_json::from_slice(&initial).unwrap();
         let obj = bad["inventory"]["carried"]
@@ -869,6 +946,7 @@ fn native_inventory_rejects_impossible_clocks_atomically() {
             .find(|obj| obj["kind"] == kind)
             .unwrap();
         obj["born_at"] = json!(age);
+        obj["freshness_bonus_moves"] = json!(bonus);
         assert!(w
             .restore_snapshot(&serde_json::from_value(bad).unwrap(), |_| unreachable!())
             .is_err());
@@ -967,7 +1045,8 @@ fn native_temperature_applies_only_after_unsealing_and_preserves_imported_rot() 
     source["player"]["worn"] = json!([{"typeid":"backpack"}]);
     source["player"]["inv"] = json!([
         {"typeid":"jar_glass_sealed","contents":{"items":[{"typeid":"milk","charges":2,"rot":25200}]}},
-        {"typeid":"bottle_plastic","contents":{"items":[{"typeid":"milk","charges":1,"rot":79200}]}}
+        {"typeid":"bottle_plastic","contents":{"items":[{"typeid":"milk","charges":1,"rot":79200}]}},
+        {"typeid":"apple","rot":-600}
     ]);
     let save = BnSave::parse(&encoded(source), data()).unwrap();
     let make = || {
@@ -986,6 +1065,7 @@ fn native_temperature_applies_only_after_unsealing_and_preserves_imported_rot() 
     };
     let jar = id("jar_glass_sealed");
     let bottle = id("bottle_plastic");
+    let apple = id("apple");
     let child = game.contents(jar).unwrap();
     let rate = u64::from(game.food(bottle).unwrap().temperature.unwrap().rot_per_hour);
     assert_ne!(rate, 3600);
@@ -995,6 +1075,12 @@ fn native_temperature_applies_only_after_unsealing_and_preserves_imported_rot() 
     assert_eq!(before.remaining_seconds(), None);
     game.advance_time(5117).unwrap();
     assert_eq!(game.food(jar), Some(before));
+    let fruit = game.food(apple).unwrap();
+    assert_eq!(fruit.freshness, crt_core::Freshness::Fresh);
+    assert_eq!(
+        fruit.remaining_seconds(),
+        ((fruit.stats.spoils_seconds + 600 - 5117 * rate / 360000) * 3600).checked_div(rate)
+    );
     assert_eq!(
         game.food(bottle).unwrap().age_seconds,
         79200 + 5117 * rate / 360000

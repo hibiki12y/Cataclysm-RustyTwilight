@@ -639,12 +639,11 @@ impl Outfit {
                 "invalid robot item state"
             );
         }
-        if gear.rot_seconds.is_some() {
+        if let Some(rot) = gear.rot_seconds {
             ensure!(
-                data.food_stats(kind).is_some_and(|f| f.spoils_seconds > 0)
-                    && gear
-                        .rot_seconds
-                        .is_some_and(|n| (1..=i32::MAX as u32).contains(&n)),
+                rot != 0
+                    && i128::from(rot) >= world.minimum_food_rot()
+                    && data.food_stats(kind).is_some_and(|f| f.spoils_seconds > 0),
                 "unexpected rot on nonperishable item"
             );
         }

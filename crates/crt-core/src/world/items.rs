@@ -194,8 +194,8 @@ pub(super) struct Batch {
     /// The relic clock travels with the physical cell, including through cargo.
     relic_turn: Option<u64>,
     gas_mask: Option<GasMask>,
-    /// Food clock in moves. Negative timestamps preserve accumulated BN rot
-    /// from before the import. A factory seal pauses this clock at turn zero.
+    /// Food clock in moves. BN rot shifts its origin in either direction.
+    /// A factory seal pauses this clock at turn zero.
     born_at: i128,
     /// Change from room-temperature ageing in 1/3600 movement points.
     /// Keep BN's imported rot and the physical creation time untouched.

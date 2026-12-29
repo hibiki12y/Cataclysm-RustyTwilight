@@ -324,6 +324,47 @@ fn a_craft_out_of_reach_is_named() {
     assert!(text.contains("\"recipe\":\"pot_helmet\""));
 }
 
+/// An unfinished craft freezes the rot of each part. Take it apart after
+/// time has passed and check both a loose fruit and a contained drink.
+#[test]
+fn negative_rot_in_parts_waits_until_the_craft_is_taken_apart() {
+    let files = Files::new();
+    let job = json!({"typeid":"craft","craft_data":{"making":"milkshake"},"components":[
+        {"typeid":"apple","rot":-37},
+        {"typeid":"bottle_plastic","contents":{"items":[{"typeid":"milk","charges":1,"rot":-23}]}}
+    ]});
+    player(&files, &[("inv", json!([job]))]);
+    let save = files.load().unwrap();
+    let make = || {
+        let mut w = start(&save);
+        w.enable_ingredient_age().unwrap();
+        w
+    };
+    let mut w = make();
+    let craft = w
+        .instances()
+        .find(|i| w.item_id(i.kind) == "craft")
+        .unwrap()
+        .id;
+    w.advance_time(2_300).unwrap();
+    w.take_apart_craft(craft).unwrap();
+    let mut copy = make();
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    for (kind, bonus) in [("apple", 37), ("bottle_plastic", 23)] {
+        let id = copy
+            .instances()
+            .find(|i| copy.item_id(i.kind) == kind)
+            .unwrap()
+            .id;
+        let held = copy.food(id).unwrap();
+        assert_eq!(
+            held.remaining_seconds(),
+            Some(held.stats.spoils_seconds + bonus)
+        );
+    }
+}
+
 /// What: an ingredient that CRT cannot take never stops the import. Why: such
 /// a save loaded before the work was read. How: an unknown id, poisoned meat,
 /// poisoned water and a mission object among good ones; then a work without a
