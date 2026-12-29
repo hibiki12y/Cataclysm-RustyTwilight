@@ -1,6 +1,6 @@
 # Cataclysm: Rusty Twilight
 
-[한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
+[한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Contributing](CONTRIBUTING.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Cataclysm: Rusty Twilight (CRT) is an incremental Rust port of Cataclysm: Bright Nights. Rusty Twilight is the release name.
 In **v0.210.0**, create a survivor in your [web browser](#play-in-a-web-browser) or the [tile window](#play-in-a-tile-window), or start a campaign in your terminal.
@@ -2233,10 +2233,10 @@ cargo run --quiet --locked -- --load truce-v205.json --replay '.'
 cargo run --quiet --locked -- --import-bn-world demo/roach_nest/test.sav --seed 317 --replay 'd@'
 ```
 
-* One strike kills the worm and leaves two halfworms with 20 HP and speed 80. The first command selects the second halfworm.
-* The large blob splits into two creatures with 58 HP and speed 58. The second strike reduces one to 24 HP. Save there, then load and strike again. Only the wounded blob splits. You now have one blob with 58 HP, two with 24 HP each and two slime scraps on the ground.
-* The two fragments of a temporary ally have 0.27 seconds of truce left when you save. Wait once more and both turn hostile.
-* The pregnant giant cockroach leaves a corpse and three nymphs with 10 HP each.
+- One strike kills the worm and leaves two halfworms with 20 HP and speed 80. The first command selects the second halfworm.
+- The large blob splits into two creatures with 58 HP and speed 58. The second strike reduces one to 24 HP. Save there, then load and strike again. Only the wounded blob splits. You now have one blob with 58 HP, two with 24 HP each and two slime scraps on the ground.
+- The two fragments of a temporary ally have 0.27 seconds of truce left when you save. Wait once more and both turn hostile.
+- The pregnant giant cockroach leaves a corpse and three nymphs with 10 HP each.
 
 ## When a dying monster explodes or burns
 
@@ -2252,11 +2252,11 @@ cargo run --quiet --locked -- --import-bn-world demo/burning_zombie/test.sav --s
 cargo run --quiet --locked -- --load burning-v206.json --replay '...'
 ```
 
-* Killing the first hazmat bot also destroys the second one behind it. The first blast hits all six body parts and the second one hits each of them again. The soldier beside them keeps 62 HP and the zombie further away keeps 65 HP. You are credited with one kill, not two.
-* The second strike destroys a mini-tank. Its blast opens the wall square beside it and takes 25 HP from the zombie on the other side. Load the save, step onto the wreck and walk through the opening.
-* The gasoline zombie is already on fire, so it explodes and spreads flames over the nearby squares. **#** inspects the fire on your square.
-* The next gasoline zombie is not burning. It bursts into flames when it dies but does not explode. With another seed the fuel may fizzle out.
-* The last zombie walked out of a fire and keeps burning. It has 67 HP when you save and 50 HP three seconds later, when the fire goes out. A monster that burns to death is not counted as your kill.
+- Killing the first hazmat bot also destroys the second one behind it. The first blast hits all six body parts and the second one hits each of them again. The soldier beside them keeps 62 HP and the zombie further away keeps 65 HP. You are credited with one kill, not two.
+- The second strike destroys a mini-tank. Its blast opens the wall square beside it and takes 25 HP from the zombie on the other side. Load the save, step onto the wreck and walk through the opening.
+- The gasoline zombie is already on fire, so it explodes and spreads flames over the nearby squares. **#** inspects the fire on your square.
+- The next gasoline zombie is not burning. It bursts into flames when it dies but does not explode. With another seed the fuel may fizzle out.
+- The last zombie walked out of a fire and keeps burning. It has 67 HP when you save and 50 HP three seconds later, when the fire goes out. A monster that burns to death is not counted as your kill.
 
 ## Continue a trip from a BN world
 
@@ -3306,6 +3306,10 @@ The Rust code and missions follow the Cataclysm and Bright
 Nights contributors’ [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) license.
 See [LICENSE.txt](LICENSE.txt) for component-specific terms.
 
+## Contributing to Rusty Twilight
+
+AI writes the code here, and people decide what it must do. Pull requests written by AI are preferred, and human-written code is discouraged. People set goals, play the changes, review them and decide what is merged. See [CONTRIBUTING.md](CONTRIBUTING.md) for the policy and the checks to run.
+
 <details>
 <summary>Original Bright Nights README, downloads and C++ build instructions</summary>
 
@@ -3391,7 +3395,7 @@ Please read the official docs for details:
 > covered by different software licenses have their own license notices.
 
 Please check the [official docs](https://docs.cataclysmbn.org/contribute/contributing/) for
-details.
+details. They are the rules of Bright Nights. This repository follows [its own policy](CONTRIBUTING.md).
 
 ## Documentation
 

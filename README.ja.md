@@ -85,6 +85,8 @@ Bright Nightsは、メインゲームに同梱されていないModを簡単に�
 
 詳細は[公式ドキュメント](https://docs.cataclysmbn.org/contribute/contributing/)をご確認ください。
 
+これはBright Nightsの規則です。このリポジトリでは、コードはAIが書くことを推奨し、人が書いたコードは推奨しません。[貢献方針（英語）](CONTRIBUTING.md)をご覧ください。
+
 ## ドキュメント
 
 ゲームプレイと開発のドキュメントは、マークダウン形式で [doc](./docs/)ディレクトリにあります。以下も利用できます:

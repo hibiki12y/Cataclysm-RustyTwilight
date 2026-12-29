@@ -1,5 +1,11 @@
 # Contributing
 
+> [!IMPORTANT]
+> In Rusty Twilight, AI writes the code and people decide what it must do. Read the
+> [contribution policy](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/rusty-twilight/CONTRIBUTING.md)
+> first. The rest of this page is the guide of Bright Nights for its C++ and JSON files. Where the two
+> differ, the policy wins in this repository.
+
 ## Want to help?
 
 Help is appreciated, especially with:
@@ -272,26 +278,22 @@ for it, and will prevent anything that isn't completely ready from being merged 
 It is not required to solve or reference an open issue to file a PR, however, if you do so, you need
 to explain the problem your PR is solving in full detail.
 
-### AI-assisted pull requests
+### AI-written pull requests
 
-> [!CAUTION]
-> PR summary must be written by a human. PRs with AI-generated summary will be closed without warning. This is because
->
-> 1. those summaries are almost always of low quality, and hard to read for reviewers
-> 2. it usually indicates that the PR author vibe-coded the PR and doesn't understand what the PR does.
+Rusty Twilight prefers code, tests and pull request text written by AI, and discourages human-written
+code. A person still sets the goal, reads the change and answers for it. See the
+[contribution policy](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/rusty-twilight/CONTRIBUTING.md).
 
-If AI coding assistants contributed to a PR, the PR description must disclose the use of AI.
-
-Each commit that was written, generated, or substantively revised with AI assistance must include an
-`Assisted-by:` trailer in the Linux kernel format described in
-[AI Coding Assistants](https://docs.kernel.org/7.2/process/coding-assistants.html) and
-[Submitting patches](https://docs.kernel.org/7.2/process/submitting-patches.html#using-assisted-by).
-
-Example:
+Each commit that AI wrote or substantively revised names the model in a trailer:
 
 ```text
-Assisted-by: Claude:claude-3-opus coccinelle sparse
+Assisted-by: AGENT:MODEL
 ```
+
+> [!CAUTION]
+> Bright Nights has the opposite rule. It closes pull requests with an AI-generated summary and
+> requires you to disclose AI assistance. Follow
+> [its guide](https://docs.cataclysmbn.org/contribute/contributing/) for changes that you send there.
 
 ### Closing issues using keywords
 
