@@ -1,6 +1,8 @@
 //! Aiming reuses the normal local map. The preview shows the engine's
 //! trajectory up to the first obstacle and never advances the simulation.
 
+mod rounds;
+
 use std::borrow::Cow;
 use std::collections::HashSet;
 

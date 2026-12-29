@@ -12,6 +12,7 @@ pub use crate::catalog::status::symptoms::Symptom;
 pub use crate::catalog::Achievement;
 pub use crate::catalog::AchievementsCatalog;
 pub use crate::catalog::AmmoStats;
+pub use crate::catalog::AmmoTrait;
 pub use crate::catalog::ArmorLayer;
 pub use crate::catalog::ArmorProfile;
 pub use crate::catalog::ArmorStats;

@@ -388,7 +388,7 @@ impl View {
             .catalog_description(data, Described::Item, id)
             .map(|text| text.chars().take(4096).collect())
             .unwrap_or_default();
-        let mut lines = Vec::new();
+        let mut lines = lang.ammo_notes(data, it.kind);
         if let Some(def) = world.item_definition(it.kind) {
             let materials: Vec<_> = def
                 .materials
