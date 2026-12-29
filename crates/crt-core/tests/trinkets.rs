@@ -268,3 +268,42 @@ fn fetid_goop_masks_the_scent() {
     }
     assert!(!masked(&w) && w.native_modifier_active("fetid_goop"));
 }
+
+/// A flammable arrow becomes one flaming arrow, which a bow then shoots. Why:
+/// the crafted arrow had no use at all. How: light it without a fire, then
+/// with a lighter, whose charge is spent, and with the last arrow of a pair.
+#[test]
+fn a_flammable_arrow_needs_a_flame() {
+    let mut w = world(&[]);
+    let arrow = give(&mut w, "flamable_arrow");
+    assert_eq!(denial(&w, arrow), Some(UseDenial::NoFire));
+    assert!(act(&mut w, arrow, "ARROW_FLAMABLE").is_err());
+    // Only a world that has not begun takes a charge for the lighter.
+    let mut w = world(&[]);
+    let lighter = w.place_single_by_id(BESIDE, "lighter").unwrap();
+    w.set_initial_charge(lighter, 5).unwrap();
+    w.apply(Action::Pickup(lighter));
+    let arrow = give(&mut w, "flamable_arrow");
+    let rounds = |w: &World<'_>| -> u32 {
+        let lit = data().item_kind("arrow_flamming").unwrap();
+        // Without a pocket it lies at the feet.
+        w.instances()
+            .filter(|it| it.kind == lit)
+            .map(|it| u32::from(it.count))
+            .sum()
+    };
+    let start = w.elapsed_moves();
+    act(&mut w, arrow, "ARROW_FLAMABLE").unwrap();
+    assert_eq!(w.elapsed_moves() - start, 100);
+    assert_eq!(note(&w), UseNote::ArrowLit);
+    assert_eq!(w.tool_charges(lighter), Some(4));
+    assert_eq!((w.instance(arrow), rounds(&w)), (None, 1));
+    let second = give(&mut w, "flamable_arrow");
+    act(&mut w, second, "ARROW_FLAMABLE").unwrap();
+    assert_eq!(rounds(&w), 2);
+    let saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    let mut loaded = world(&[]);
+    let saved = serde_json::from_value(saved).unwrap();
+    loaded.restore_snapshot(&saved, |_| unreachable!()).unwrap();
+    assert_eq!(rounds(&loaded), 2);
+}

@@ -439,6 +439,36 @@ impl World<'_> {
         self.invalidate_visibility();
         true
     }
+
+    /// Bring all items of the square `from` on a parked floor to `to` here.
+    pub(in crate::world) fn carry_parked(&mut self, zone: &str, from: Point, to: Point) {
+        let Some(floor) = self.zones.parked.get_mut(zone) else {
+            return;
+        };
+        let Some(tile) = floor.ground.stacks.get(&from) else {
+            return;
+        };
+        let firsts: Vec<u64> = tile.batches.iter().copied().collect();
+        let ground = &mut std::sync::Arc::make_mut(floor).ground;
+        let mut taken = Vec::with_capacity(firsts.len());
+        for first in firsts {
+            taken.push((first, ground.batches[&first]));
+            ground.batches.remove(&first);
+        }
+        ground.stacks.remove(&from);
+        for (first, batch) in taken {
+            // As above: the clock of the parked floor is under the first id.
+            let mut aging = Ground {
+                batches: super::batch_index::BatchIndex::from_map([(first, batch)].into(), 0),
+                stacks: Default::default(),
+            };
+            self.resume_food_temperature(&mut aging);
+            let mut batch = aging.batches[&first];
+            batch.position = Some(to);
+            self.items.insert_batch(first, batch);
+        }
+        self.invalidate_visibility();
+    }
 }
 
 #[cfg(test)]

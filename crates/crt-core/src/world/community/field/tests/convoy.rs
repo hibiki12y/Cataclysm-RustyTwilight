@@ -1,6 +1,6 @@
 //! Check the ordinary field prompt and the real equipment issued by the intercom.
 use super::*;
-use crate::{character::CharacterProfile, overmap::RegionCoord, Calendar, Survivor};
+use crate::{character::CharacterProfile, overmap::RegionCoord, Calendar, Survivor, UseDenial};
 
 const JOB: &str = "MISSION_ROBOFAC_INTERCOM_2";
 const PREVIOUS: &str = "MISSION_ROBOFAC_INTERCOM_1";
@@ -467,4 +467,40 @@ fn convoy_vehicles_are_not_placed_again_from_their_notes() {
     let here: Vec<_> = w.vehicles().filter(|v| v.zone == zone).collect();
     assert_eq!(here.len(), 3);
     assert!(here.iter().all(|v| !v.is_wreck()));
+}
+
+/// The kit itself does the recording, as BN's `MIND_SPLICER` does. Why: the
+/// field prompt was the only way, and using the kit did nothing. How: use it
+/// away from the casualty, which refuses and takes no time, then on it with
+/// the second card. The work ends with one use and that card can be returned.
+#[test]
+fn the_kit_copies_the_memory_in_one_use() {
+    let (mut initial, route) = setup(42, 0);
+    initial.enable_wave(crate::Wave::CURRENT).unwrap();
+    let mut w = initial.clone();
+    accept(&mut w);
+    let kit = w.convoy_status().unwrap().kit;
+    let refusal = |w: &World<'_>| {
+        let uses = w.item_uses();
+        let row = uses.iter().find(|it| it.item == kit).unwrap();
+        assert_eq!(row.label, "Extract data from memory banks");
+        row.denial.clone()
+    };
+    assert_eq!(refusal(&w), Some(UseDenial::NothingHere));
+    let beside = Point { x: 1, y: 1 };
+    let spare = w.place_single_by_id(beside, "data_card").unwrap();
+    w.apply(Action::Pickup(spare));
+    let before = w.elapsed_moves();
+    assert!(w.splice_mind(kit, spare).is_err());
+    assert_eq!(w.elapsed_moves(), before);
+    approach_scene(&mut w, &route);
+    assert_eq!(refusal(&w), None);
+    let start = w.elapsed_moves();
+    assert!(w.splice_mind(kit, spare).unwrap());
+    assert_eq!(w.elapsed_moves() - start, 170 * 6000);
+    let status = w.convoy_status().unwrap();
+    assert!(status.ready);
+    assert_eq!(status.download.unwrap().drive, spare);
+    assert_eq!(refusal(&w), Some(UseDenial::NothingHere));
+    restore(&w, &route[0], &initial);
 }

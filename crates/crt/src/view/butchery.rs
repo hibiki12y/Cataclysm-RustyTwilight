@@ -9,7 +9,9 @@ use crt_core::{
 use super::{marks::Tone, panels::ListPanel, panels::PanelRow, Language, View};
 use crate::{
     controls::{
+        interrupt::Task,
         panels::{Deed, PanelDef, Step},
+        rest::Look,
         PanelMenu, Session, TacticsMenu,
     },
     messages::Message,
@@ -234,11 +236,13 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         }
     }
     let slot = entry.slot;
+    let look = Look::new(&game.mission.world);
     let world = &mut game.mission.world;
     let died = world.corpses().find(|c| c.slot == slot).map(|c| c.died_at);
     let report = world.start_work(offer.job.id, offer.order, u32::MAX)?;
     let mut said = report.said;
     let mut tone = Tone::Good;
+    let disturbed = report.end == WorkEnd::Disturbed;
     let there = world
         .corpses()
         .any(|c| c.slot == slot && Some(c.died_at) == died);
@@ -269,6 +273,9 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     let join = |pick: fn(&Words) -> &str| said.iter().map(pick).collect::<Vec<_>>().join(" ");
     let message = Message::new(tone, &join(|w| &w.ko), &join(|w| &w.en));
     game.tell(message);
+    if disturbed {
+        game.ask_about(&look, Task::Job);
+    }
     Ok(Step::Changed)
 }
 

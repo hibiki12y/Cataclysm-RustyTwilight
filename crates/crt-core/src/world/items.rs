@@ -1546,7 +1546,7 @@ impl World<'_> {
         Outcome::PickedUp(item.kind)
     }
 
-    pub(super) fn collect(&mut self, item: ItemInstance) {
+    pub(in crate::world) fn collect(&mut self, item: ItemInstance) {
         let id = item.id;
         let ItemInstance { kind, count, .. } = item;
         self.items.isolate(id);

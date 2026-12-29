@@ -1166,6 +1166,11 @@ impl Session<'_> {
             }
             return;
         }
+        if self.interrupted() {
+            self.cancel();
+            self.ask_interrupted();
+            return;
+        }
         if finished
             || step.changed()
                 && (self.listed(panel).is_err() || !self.panel.terminal_still_present(self))

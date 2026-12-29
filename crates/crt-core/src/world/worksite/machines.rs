@@ -21,6 +21,8 @@ use crate::{
     Item, Point, MOVES_PER_TURN,
 };
 
+pub(in crate::world) mod sampler;
+
 /// BN `turns_to_clone`: 12 hours for each size step.
 const CLONE_SECONDS: u64 = 43_200;
 /// BN `mod_moves( -250 )` when the vat is loaded.
@@ -656,17 +658,23 @@ impl<'a> World<'a> {
             .collect()
     }
 
+    /// BN `digital_genome_storage`: a drive or an unencrypted card.
+    fn stores_samples(&self, kind: Item) -> bool {
+        self.item_definition(kind).is_some_and(|d| {
+            d.flags.contains("DIGITAL_STORAGE")
+                && !d.flags.contains("DIGITAL_READER")
+                && !d.flags.contains("MC_ENCRYPTED")
+        })
+    }
+
     /// Carried media that do not yet hold a copy of this sample.
     fn copy_targets(&self, sample: u64) -> Vec<u64> {
         let file = |id| (self.item_var(id, SPECIES), self.item_var(id, PROGRESS));
         self.carried_things()
             .into_iter()
             .filter(|&(id, kind)| {
-                self.item_definition(kind).is_some_and(|d| {
-                    d.flags.contains("DIGITAL_STORAGE")
-                        && !d.flags.contains("DIGITAL_READER")
-                        && !d.flags.contains("MC_ENCRYPTED")
-                }) && id != sample
+                self.stores_samples(kind)
+                    && id != sample
                     && self
                         .nested(id)
                         .all(|n| n.id != sample && file(n.id) != file(sample))

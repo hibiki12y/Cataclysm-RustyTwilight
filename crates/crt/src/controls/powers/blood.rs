@@ -20,12 +20,13 @@ pub(in crate::controls) const PANEL: PanelDef = PanelDef {
     available: |game| {
         let mission = &game.mission;
         !mission.phase.finished()
-            && mission.world.has_blood_analyzer()
-            && mission
-                .campaign
-                .as_ref()
-                .and_then(|c| c.powers_report.as_ref())
-                .is_some_and(|r| r.blood_analysis())
+            && (mission.world.autodoc_patient()
+                || mission.world.has_blood_analyzer()
+                    && mission
+                        .campaign
+                        .as_ref()
+                        .and_then(|c| c.powers_report.as_ref())
+                        .is_some_and(|r| r.blood_analysis()))
     },
     open: |_| Step::Free,
     content: list,

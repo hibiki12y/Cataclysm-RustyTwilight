@@ -7,7 +7,7 @@ use std::{path::Path, sync::OnceLock};
 use crt_core::{
     character::CharacterProfile,
     work::{Answer, Order, Target, Worker},
-    Action, Calendar, Catalog, MapSpec, Outcome, Point, Survivor, Wave, World,
+    Action, Calendar, Catalog, FieldKind, MapSpec, Outcome, Point, Survivor, Wave, World,
 };
 use serde_json::json;
 
@@ -245,4 +245,46 @@ fn tampered_wash_notes_are_rejected_on_restore() {
             "expected tampered notes {bad} to be rejected"
         );
     }
+}
+
+/// What: blood around a shower keeps the survivor out until it is cleaned, and
+/// a wash without a towel leaves the survivor wet. Why: BN `plumbing.lua`
+/// `clean_bloody_room` and `finish_wash`. How: put blood beside the shower, try
+/// to wash, clean, and wash with and without a towel in reach.
+#[test]
+fn a_bloody_shower_has_to_be_cleaned_first() {
+    let wash = |w: &mut World<'_>| {
+        let report = w
+            .start_work("wash_self", order_here("cold"), 200_000)
+            .unwrap();
+        report.said.last().unwrap().en.clone()
+    };
+    let here = Point { x: 0, y: 0 };
+    let mut w = world_with_furn("f_shower", Some(Wave::CURRENT));
+    place_water(&mut w, "jerrycan", "water", 40);
+    assert_eq!(w.wash_place(here).unwrap().bloody, 0);
+    w.add_field(Point { x: 1, y: 1 }, FieldKind::Blood, 2)
+        .unwrap();
+    assert_eq!(w.wash_place(here).unwrap().bloody, 1);
+    let refused = w
+        .work_offers(Worker::Survivor, &Target::Here)
+        .into_iter()
+        .find(|o| o.job.id == "wash_self")
+        .unwrap()
+        .plan
+        .unwrap_err();
+    assert!(refused
+        .en
+        .starts_with("This shower is too bloody to use.  Blood covers 1 tile(s)."));
+    let before = w.elapsed_moves();
+    let report = w.start_work("wash_clean", order_here(""), 1).unwrap();
+    assert_eq!(report.said[0].en, "You clean the blood from the shower.");
+    assert_eq!(w.elapsed_moves(), before, "BN takes no time");
+    assert_eq!(w.wash_place(here).unwrap().bloody, 0);
+
+    let mut dry = w.clone();
+    assert!(wash(&mut w).ends_with("Without a dry towel, you are soaked."));
+    assert!(w.exposure().unwrap().wetness > 0);
+    give(&mut dry, "towel");
+    assert!(wash(&mut dry).ends_with("You dry off with towel."));
 }

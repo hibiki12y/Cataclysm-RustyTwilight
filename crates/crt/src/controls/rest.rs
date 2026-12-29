@@ -19,7 +19,7 @@ use crt_core::{
 };
 
 use super::{
-    interrupt::{Distraction, Interruption},
+    interrupt::{Distraction, Interruption, Task},
     Mode, Session,
 };
 use crate::{
@@ -173,6 +173,58 @@ impl Halt {
             &format!("대기 중단: {ko}  {time} s"),
             &format!("Wait stopped: {en}  {time} s"),
         )
+    }
+}
+
+/// What the survivor knew before a stretch of work that is not a wait.
+pub(crate) struct Look {
+    enemies: Enemies,
+    wounds: usize,
+    explosives: usize,
+    hp: u16,
+    pain: u16,
+}
+
+impl Look {
+    pub(crate) fn new(world: &World) -> Self {
+        Self {
+            enemies: Enemies::new(world),
+            wounds: wounds(world),
+            explosives: world.active_explosives().len(),
+            hp: world.hp(),
+            pain: world.perceived_pain(),
+        }
+    }
+
+    /// Why the work stopped since then: the kind and BN's words for it. None
+    /// for a reason that BN does not ask about, such as a survivor who faints.
+    pub(super) fn news(&self, world: &World) -> Option<(Distraction, Message)> {
+        if world.hp() == 0 || world.passed_out() {
+            return None;
+        }
+        let seen = Enemies::new(world);
+        let halt = if world.survivor_fought() {
+            Halt::Fight
+        } else if world.hp() < self.hp || world.damage_taken() > 0 {
+            Halt::Hurt(world.environmental_harm())
+        } else if let Some(body) = world.rising() {
+            Halt::Rising(body)
+        } else if let Some(survivor) = seen.close {
+            Halt::Close { survivor }
+        } else if seen.count > self.enemies.count {
+            Halt::Seen {
+                survivor: seen.survivors > self.enemies.survivors,
+            }
+        } else if wounds(world) > self.wounds || world.perceived_pain() >= self.pain + 2 {
+            Halt::Wound
+        } else if world.active_explosives().len() != self.explosives {
+            Halt::Blast
+        } else if world.last_collapse().is_some() {
+            Halt::Collapse
+        } else {
+            return None;
+        };
+        Some((halt.kind(), halt.reason(world)))
     }
 }
 
@@ -445,8 +497,10 @@ impl Session<'_> {
             let left = u64::from(moves).checked_sub(stop.waited)?;
             Some(Interruption {
                 at: world.elapsed_moves(),
-                key,
-                left: u32::try_from(left).ok().filter(|&left| left > 0)?,
+                task: Task::Wait {
+                    key,
+                    left: u32::try_from(left).ok().filter(|&left| left > 0)?,
+                },
                 kind: stop.halt.kind(),
                 ignored,
                 reason: stop.halt.reason(world),

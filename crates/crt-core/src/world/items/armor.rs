@@ -83,7 +83,7 @@ impl Worn {
         self.order = order;
     }
 
-    pub(super) fn splinted_with(&self, id: u64, limb: BodyPart) -> Self {
+    pub(in crate::world) fn splinted_with(&self, id: u64, limb: BodyPart) -> Self {
         let mut next = self.clone();
         next.splints.push((id, limb));
         next
