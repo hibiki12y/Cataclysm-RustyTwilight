@@ -12,7 +12,12 @@ use crate::{
     messages::Message,
 };
 
+/// A message keeps its plain Korean text in the save, so its names must not
+/// wait for the language files of a player.
 pub(crate) fn kind_name<'a>(language: Language, world: &'a World, kind: Item) -> &'a str {
+    if matches!(language, Language::Ko) {
+        return super::names::said_name(language, world, kind);
+    }
     let def = world.item_definition(kind);
     def.map_or_else(|| world.item_id(kind), |def| language.item_name(def))
 }

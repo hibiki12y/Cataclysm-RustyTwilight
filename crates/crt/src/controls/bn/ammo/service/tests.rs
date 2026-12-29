@@ -395,3 +395,46 @@ fn an_installed_empty_magazine_also_needs_a_destination() {
     assert_eq!(w.wielded_ranged().unwrap().magazine_id, Some(spare));
     assert_eq!(w.instance(old).unwrap().position, Some(w.player()));
 }
+
+/// What: the lines about putting a battery into a flashlight and taking it out
+/// name it in Korean. Why: the log keeps its Korean text, and these lines had
+/// kept the English name for a player without language files. How: load and
+/// unload the cell in the two menus and read the Korean of each last line.
+#[test]
+fn battery_messages_use_the_korean_name_of_the_device() {
+    let mut game = shelter();
+    let tool = give(&mut game, "flashlight");
+    let cell = give(&mut game, "light_battery_cell");
+    let korean = |game: &Session| {
+        let (_, entry) = game.visible_messages().next().expect("a message");
+        entry.message.text(Language::Ko).to_owned()
+    };
+    choose_pair(&mut game, RELOAD.id, tool, cell);
+    assert_eq!(korean(&game), "손전등 (꺼짐)(을)를 재장전합니다.");
+    game.open_panel(UNLOAD.id).unwrap();
+    game.pick(UNLOAD.id, tool, '.').unwrap();
+    let line = korean(&game);
+    assert!(line.starts_with("손전등 (꺼짐)에서 꺼냈습니다"), "{line}");
+}
+
+/// What: the line about a magazine dropped for a full one names the magazine
+/// and the gun in Korean. Why: its first half came from the drop message, which
+/// had the English name for a player without language files. How: change the
+/// magazine of an MP5, answer 2 to drop the old one and read both languages.
+#[test]
+fn a_dropped_magazine_has_its_korean_name() {
+    let (mut game, ids) = equipped(&["hk_mp5", "mp5mag", "mp5mag", "9mm"]);
+    let (gun, old, new, pack) = (ids[0], ids[1], ids[2], ids[3]);
+    let w = &mut game.mission.world;
+    w.reload_selected(old, pack, Some(2)).unwrap();
+    w.reload_selected(new, pack, Some(3)).unwrap();
+    w.reload_selected(gun, old, None).unwrap();
+    assert!(game.ask_to_eject(pair(gun, new).unwrap()).unwrap());
+    game.key('2').unwrap();
+    assert!(game.mission.world.instance(old).unwrap().position.is_some());
+    let (_, entry) = game.visible_messages().next().expect("a message");
+    let en = entry.message.text(Language::En);
+    assert!(en.starts_with("You drop your MP5"), "{en}");
+    let ko = entry.message.text(Language::Ko);
+    assert!(ko.starts_with("MP5 탄창(을)를 "), "{ko}");
+}
