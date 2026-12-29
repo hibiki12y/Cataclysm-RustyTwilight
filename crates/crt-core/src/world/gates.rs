@@ -160,6 +160,7 @@ pub const ITEMS_SPLIT_ARMOR: u16 = 3; // I12
 pub const ITEMS_THROW_WORN: u16 = 3; // BN plthrow
 pub const ITEMS_TOOLMODS: u16 = 3; // I17
 pub const ITEMS_UPS: u16 = 3; // I29, X02
+pub const ITEMS_WIELDED_COMPONENT: u16 = OPEN; // crafting_inventory takes primary_weapon()
 pub const ITEMS_WORK_HELPERS: u16 = 3; // I13
 pub const LUA_CHARACTER_HOOKS: u16 = 3; // L01
 pub const LUA_CONSOLE_DESPAWN: u16 = 3; // L03

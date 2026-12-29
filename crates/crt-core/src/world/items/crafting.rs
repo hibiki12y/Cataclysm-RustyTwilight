@@ -86,7 +86,7 @@ impl World<'_> {
                 self.consume_nested_material(spent.id, spent.count as u16);
                 continue;
             }
-            self.consume_material(spent.id, spent.count as u16);
+            self.spend_carried(spent.id, spent.count as u16);
         }
         for spent in &usage.tools {
             if self.is_nested(spent.id) {
