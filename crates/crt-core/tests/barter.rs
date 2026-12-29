@@ -223,9 +223,75 @@ fn several_goods_leave_a_debt_within_the_credit_limit() {
         .is_err());
 }
 
-/// BN accepts a deal only if the balance and the credit are above zero
-/// together. A pack of jerky costs 400 cents, so a resident that lends 400
-/// refuses it for nothing and one that lends 500 sells it.
+/// Choose the guide's stock while keeping the ordinary zero-credit terms.
+fn guide_with_stock(stock: Value) -> World<'static> {
+    let mut w = Setup::new("guide").start();
+    let mut saved = state(&w);
+    saved["community"]["npcs"][0]["stock"] = stock;
+    w.restore_snapshot(&serde_json::from_value(saved).unwrap(), |_| Ok(yard()))
+        .unwrap();
+    w
+}
+
+/// A zero balance alone cannot buy a free rock or cover a fee. Even an
+/// exchange at equal prices still has to fit in the resident's pack.
+#[test]
+fn only_paid_goods_pass_the_zero_credit_check() {
+    let mut w = guide_with_stock(json!({"rock": 40, "pockknife": 7, "bandages": 1}));
+    let hammers = carry(&mut w, "hammer", 8);
+    let before = state(&w);
+    for (offer, fee) in [
+        (Deal::default(), 0),
+        (deal(&[], &[("rock", 1)]), 0),
+        (deal(&hammers[..1], &[("bandages", 1)]), 35),
+    ] {
+        let quote = w.trade_quote(ID, &offer, fee).unwrap();
+        assert_eq!((quote.credit_limit, quote.balance), (0, 0));
+        assert_eq!(quote.refusal, Some(Refusal::Offer));
+    }
+    let offer = deal(&hammers, &[("pockknife", 7)]);
+    let quote = w.trade_quote(ID, &offer, 0).unwrap();
+    assert_eq!((quote.given, quote.taken), (1120, 1120));
+    assert_eq!(quote.refusal, Some(Refusal::Load));
+    assert!(barter(&mut w, offer).is_err());
+    assert_eq!(state(&w), before);
+}
+
+/// Eight hammers at 140 cents buy seven knives at 160 each. Check that
+/// the same goods cannot bypass a fee or a debt from borrowing one knife.
+#[test]
+fn even_goods_do_not_clear_an_existing_debt_or_fee() {
+    let mut w = guide_with_stock(json!({"pockknife": 8}));
+    let hammers = carry(&mut w, "hammer", 8);
+    let offer = deal(&hammers, &[("pockknife", 7)]);
+    let quote = w.trade_quote(ID, &offer, 0).unwrap();
+    assert_eq!(
+        (quote.credit_limit, quote.balance, quote.refusal),
+        (0, 0, None)
+    );
+    let extra = w.trade_quote(ID, &offer, 1).unwrap();
+    assert_eq!((extra.balance, extra.refusal), (-1, Some(Refusal::Offer)));
+
+    w.interact_npc(ID, NpcAction::Open).unwrap();
+    let view = w.conversation(ID).unwrap();
+    let gift = view.replies.iter().position(|r| r.text == "gift").unwrap();
+    w.interact_npc(ID, NpcAction::Reply(gift)).unwrap();
+    assert_eq!(w.npc(ID).unwrap().debt, 100);
+    let before = state(&w);
+    for (deal, balance) in [(offer, -100), (deal(&hammers[..3], &[("pockknife", 2)]), 0)] {
+        let quote = w.trade_quote(ID, &deal, 0).unwrap();
+        assert_eq!(
+            (quote.balance, quote.refusal),
+            (balance, Some(Refusal::Offer))
+        );
+        assert!(barter(&mut w, deal).is_err());
+        assert_eq!(state(&w), before);
+    }
+}
+
+/// Borrowing still needs room below the limit. A pack of jerky costs 400
+/// cents, so a resident that lends 400 refuses it for nothing and one that
+/// lends 500 sells it.
 #[test]
 fn the_credit_limit_itself_is_refused() {
     let offer = deal(&[], &[("jerky", 1)]);

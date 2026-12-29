@@ -656,7 +656,11 @@ impl World<'_> {
             settle(owed, willing, balance)
         };
         let (shopkeeper, room_ml, room_mg) = self.room_after(npc, deal);
-        let refusal = if !free && balance.saturating_add(credit_limit) <= 0 {
+        // Equal goods need no loan. Keep BN's strict boundary when using credit
+        // or settling a previous balance or a service fee.
+        let even_exchange =
+            credit_limit == 0 && owed == 0 && cost == 0 && given > 0 && given == taken;
+        let refusal = if !free && !even_exchange && balance.saturating_add(credit_limit) <= 0 {
             Some(if credit_limit == 0 {
                 Refusal::Offer
             } else {
