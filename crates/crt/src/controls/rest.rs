@@ -1180,7 +1180,7 @@ mod tests {
         let (data, _) = checkout();
         let spec: crt_core::MapSpec = serde_json::from_value(serde_json::json!({
             "rows": vec![".".repeat(15); 15],
-            "fill_ter": "t_floor",
+            "fill_ter": "t_pavement",
         }))
         .unwrap();
         let mut world =

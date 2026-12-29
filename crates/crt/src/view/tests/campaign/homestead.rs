@@ -201,7 +201,8 @@ fn floor_job_seed(lit: bool, seed: u64) -> (Session<'static>, char) {
         seed: Some(seed),
         character: Some(&options),
         clock: crate::mission::ClockStart {
-            hour: Some(12),
+            // By day the sun comes in through the windows.
+            hour: Some(if lit { 12 } else { 0 }),
             ..Default::default()
         },
         survivor: Some(Survivor::new(data)),
@@ -228,7 +229,7 @@ fn floor_job_seed(lit: bool, seed: u64) -> (Session<'static>, char) {
         .iter()
         .find(|(_, p)| *p != site)
         .expect("a second floor square");
-    // The shelter is an unlit basement.
+    // The shelter has no lamp of its own.
     if lit {
         let lamp = data.item_kind("flashlight").expect("flashlight");
         world.give_starting_item(lamp).unwrap();
@@ -280,8 +281,8 @@ fn a_finished_floor_leaves_boards_that_the_report_counts() {
     assert!(crate::checkpoint::decode_with_maps(&bytes, data, maps).is_err());
 }
 
-/// The fire ring refuses a wooden floor and the unlit basement refuses the
-/// floor job. A resume that is refused by `|>` opens the panel with the
+/// The fire ring refuses a wooden floor and the dark shelter refuses the
+/// floor job at midnight. A resume that is refused by `|>` opens the panel with the
 /// reason and leaves the world and the recorded keys alone.
 #[test]
 fn a_refused_construction_names_its_reason() {

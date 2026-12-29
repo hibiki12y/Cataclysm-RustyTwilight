@@ -15,7 +15,7 @@ use std::{
 
 use crt_kernel::BitGrid256;
 
-use super::{field, index, Light, SightPass, Trace, World, LAMP, VIEW};
+use super::{daylight::Optics, field, index, Light, SightPass, Trace, World, LAMP, VIEW};
 use crate::{
     world::items::has_flag, Catalog, Cell, Distance, FieldKind, Item, Map, MapLibrary, Point, Trap,
     ZombieKind,
@@ -69,7 +69,7 @@ const CACHE_LIMIT: usize = 4;
 #[derive(Debug)]
 pub(in crate::world) struct EdgeArea {
     origin: [i32; 3],
-    shape: Distance,
+    optics: Optics,
     width: u16,
     palette: Vec<(String, Option<String>)>,
     cells: Vec<u16>,
@@ -108,7 +108,7 @@ impl LightInput {
 #[derive(Debug)]
 struct ParkedLight {
     origin: [i32; 3],
-    shape: Distance,
+    optics: Optics,
     inputs: Vec<LightInput>,
     lights: Arc<Vec<Light>>,
 }
@@ -116,21 +116,21 @@ struct ParkedLight {
 impl EdgeCache {
     /// Static light depends on exposure, opacity and light sources only.
     /// Smoke, fire, personal light and vehicles are superimposed per view.
-    fn parked_lights(&self, origin: [i32; 3], map: &Map<'_>, shape: Distance) -> Arc<Vec<Light>> {
+    fn parked_lights(&self, origin: [i32; 3], map: &Map<'_>, optics: Optics) -> Arc<Vec<Light>> {
         let mut parked = self.parked.lock().unwrap_or_else(|e| e.into_inner());
         let inputs = || super::points(map).map(|p| LightInput::at(map, p));
         if let Some(i) = parked.iter().position(|entry| entry.origin == origin) {
             let entry = parked.remove(i).expect("matching area");
-            if entry.shape == shape && inputs().eq(entry.inputs.iter().copied()) {
+            if entry.optics == optics && inputs().eq(entry.inputs.iter().copied()) {
                 let lights = entry.lights.clone();
                 parked.push_front(entry);
                 return lights;
             }
         }
-        let lights = Arc::new(field::lighting(map, shape).0);
+        let lights = Arc::new(field::lighting(map, optics).0);
         parked.push_front(ParkedLight {
             origin,
-            shape,
+            optics,
             inputs: inputs().collect(),
             lights: lights.clone(),
         });
@@ -141,20 +141,20 @@ impl EdgeCache {
     pub(in crate::world) fn area<'a>(
         &self,
         origin: [i32; 3],
-        shape: Distance,
+        optics: Optics,
         draw: impl FnOnce() -> Option<Map<'a>>,
     ) -> Option<Arc<EdgeArea>> {
         let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         let hit = entries
             .iter()
-            .position(|area| area.origin == origin && area.shape == shape);
+            .position(|area| area.origin == origin && area.optics == optics);
         let area = if let Some(index) = hit {
             entries.remove(index)?
         } else {
             let map = draw()?;
             // Keep a palette of owned IDs. Storing map references under a mutex
             // would tie every world borrowing a catalog to its exact lifetime.
-            let lights = field::lighting(&map, shape).0;
+            let lights = field::lighting(&map, optics).0;
             let mut palette = Vec::new();
             let mut tiles = BTreeMap::new();
             let mut cells = Vec::with_capacity(lights.len());
@@ -173,7 +173,7 @@ impl EdgeCache {
             }
             Arc::new(EdgeArea {
                 origin,
-                shape,
+                optics,
                 width: map.width(),
                 palette,
                 cells,
@@ -334,9 +334,7 @@ impl<'a> Window<'a> {
             let light = lights[index(map, p) as usize];
             let square = &mut self.squares[slot(at)];
             square.cell = map.at(p);
-            square.light = light
-                .emitted
-                .max((u16::from(pass.sky) * u16::from(light.sky) / 100) as u8);
+            square.light = light.emitted.max(light.sunlit(pass.sky, pass.sun_up));
             let mut opaque = !light.transparent;
             if let Some(id) = zone {
                 if let Some(env) = world.environment.as_ref() {
@@ -458,9 +456,7 @@ impl<'a> Window<'a> {
             let light = preview.lights[i];
             let square = &mut self.squares[slot(at)];
             square.cell = Some(palette[usize::from(preview.cells[i])]);
-            square.light = light
-                .emitted
-                .max((u16::from(pass.sky) * u16::from(light.sky) / 100) as u8);
+            square.light = light.emitted.max(light.sunlit(pass.sky, pass.sun_up));
             self.opaque.set(x, y, !light.transparent);
         }
     }
@@ -721,7 +717,9 @@ impl<'a> World<'a> {
                 if !window.available(&patch) {
                     window.blocked(&patch);
                 } else if let Some((id, area)) = parked {
-                    let lights = source.previews.parked_lights(origin, &area.map, pass.shape);
+                    let lights = source
+                        .previews
+                        .parked_lights(origin, &area.map, self.optics());
                     window.fill(self, pass, &patch, &area.map, &lights, Some(id));
                     neighbors.push((id, patch));
                 } else if let Some(preview) =

@@ -1,10 +1,8 @@
 //! How far the eyes reach at each brightness (`map::apparent_light_at` and
 //! `Character::get_vision_threshold`).
-use super::{Sight, SightPass, World, VIEW};
+use super::{daylight::OPEN_AIR, Sight, SightPass, World, VIEW};
 use crate::{world::gates, BodySite};
 
-/// `LIGHT_TRANSPARENCY_OPEN_AIR`: how much of the light each square swallows.
-const OPEN_AIR: f32 = 0.038_376_418;
 /// `LIGHT_AMBIENT_LOW`: every square under a roof has at least this light.
 const AMBIENT_LOW: f32 = 3.5;
 /// `LIGHT_AMBIENT_MINIMAL`: the darkest sky.
@@ -21,6 +19,8 @@ pub(in crate::world) enum Reach {
         threshold: f32,
         /// The light of the sky, as the squares hold it and in full.
         sky: Option<(u8, f32)>,
+        /// How long a square is for the haze, see `haze`.
+        haze: f32,
     },
 }
 
@@ -33,6 +33,15 @@ impl Reach {
             _ => f32::from(light),
         }
         .max(AMBIENT_LOW)
+    }
+
+    /// Whether enough light is left behind this much air. Most squares are far
+    /// brighter or darker than `least`, and those need no exponential.
+    fn passes(light: f32, haze: f32, gap: f32, least: f32) -> bool {
+        let air = OPEN_AIR * haze * gap;
+        // e^x < 1 / (1 - x) and e^x > 1 + x for the x in question.
+        light >= least * (1. + air)
+            && (light * (1. - air) >= least || light * (-air).exp() >= least)
     }
 
     /// The distance within which only an obstacle hides a square.
@@ -52,9 +61,11 @@ impl Reach {
                     .min(VIEW);
                 gap <= f32::from(range)
             }
-            Self::Eyes { threshold, sky } => {
-                Self::brightness(sky, light) * (-OPEN_AIR * gap).exp() >= threshold
-            }
+            Self::Eyes {
+                threshold,
+                sky,
+                haze,
+            } => Self::passes(Self::brightness(sky, light), haze, gap, threshold),
         }
     }
 
@@ -62,11 +73,17 @@ impl Reach {
     pub(super) fn colors(self, light: u8, gap: f32) -> bool {
         match self {
             Self::Steps(_) => f32::from(light) > AMBIENT_LIT,
-            Self::Eyes { sky, .. } => {
-                Self::brightness(sky, light) * (-OPEN_AIR * gap).exp() > AMBIENT_LIT
+            Self::Eyes { sky, haze, .. } => {
+                Self::brightness(sky, light) * (-OPEN_AIR * haze * gap).exp() > AMBIENT_LIT
             }
         }
     }
+}
+
+/// `visibility_scale_factor`: air dims the view over 84 squares rather than 60,
+/// a little less for dull eyes. The options have their defaults here.
+fn haze(perception: u8) -> f32 {
+    60. / (84. + (f32::from(perception) - 10.).min(0.) / 6.)
 }
 
 /// `get_vision_threshold`. Light around the survivor blinds eyes that would
@@ -103,6 +120,7 @@ impl World<'_> {
         Reach::Eyes {
             threshold: threshold(night, around),
             sky,
+            haze: haze(self.perception()),
         }
     }
 }
@@ -112,7 +130,11 @@ mod tests {
     use super::*;
 
     fn range(threshold: f32, sky: Option<(u8, f32)>, light: u8) -> usize {
-        let eyes = Reach::Eyes { threshold, sky };
+        let eyes = Reach::Eyes {
+            threshold,
+            sky,
+            haze: haze(8),
+        };
         (1..=60)
             .take_while(|&d| eyes.covers(light, d as f32))
             .count()
@@ -123,8 +145,8 @@ mod tests {
     #[test]
     fn darkness_leaves_the_range_of_bright_nights() {
         let eyes = |around| threshold(8. / 3., around);
-        assert_eq!(range(eyes(3.5), None, 0), 1, "a dark room");
-        for (moon, squares) in [(3.7_f32, 2), (5., 10), (10., 28)] {
+        assert_eq!(range(eyes(3.5), None, 0), 2, "a dark room");
+        for (moon, squares) in [(3.7_f32, 4), (5., 14), (10., 40)] {
             let sky = Some((moon as u8, moon));
             assert_eq!(range(eyes(moon), sky, moon as u8), squares, "sky {moon}");
         }
@@ -137,7 +159,7 @@ mod tests {
     fn night_vision_helps_only_in_the_dark() {
         let dark = range(threshold(8. / 3. + 10., 3.5), None, 0);
         let lit = range(threshold(8. / 3. + 10., 20.), None, 0);
-        assert_eq!((dark, lit), (11, 1));
+        assert_eq!((dark, lit), (16, 2));
     }
 
     /// A square far away needs more light for its colors than one nearby.
@@ -146,6 +168,7 @@ mod tests {
         let eyes = Reach::Eyes {
             threshold: 3.,
             sky: None,
+            haze: 1.,
         };
         assert!(eyes.colors(12, 1.) && !eyes.colors(12, 10.));
         assert!(!eyes.colors(10, 0.));

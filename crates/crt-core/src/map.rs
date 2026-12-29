@@ -327,6 +327,22 @@ impl<'a> Map<'a> {
         self.daylit.contains(&(p.x, p.y)) || self.at(p).is_some_and(|c| c.terrain.roof.is_none())
     }
 
+    /// Whether nothing covers the square itself. The mask of an imported area
+    /// counts a square beside open sky as outside too (`outside_cache`), so
+    /// there every square around `p` has to be outside.
+    pub(crate) fn uncovered(&self, p: Point) -> bool {
+        let masked = self
+            .native
+            .as_ref()
+            .is_some_and(|n| n.sky.contains_key(&(p.x / 12, p.y / 12)));
+        self.admits_daylight(p)
+            && (!masked
+                || Direction::ALL
+                    .into_iter()
+                    .filter_map(|d| p.neighbor(d))
+                    .all(|q| self.at(q).is_none() || self.admits_daylight(q)))
+    }
+
     pub(crate) fn open_sky(&mut self, p: Point, open: bool) {
         let changed = if open {
             self.daylit.insert((p.x, p.y))

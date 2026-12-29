@@ -265,8 +265,9 @@ fn unseen_ranged_report_impact_hides_critical_and_grazing() {
         world.enable_injuries().unwrap();
         world.enable_combat().unwrap();
         world.enable_ranged().unwrap();
+        // A new moon. The full moon of day 15 shows the target.
         world
-            .enable_senses(crt_core::Calendar::new(15, 0, 30).unwrap())
+            .enable_senses(crt_core::Calendar::new(10, 0, 30).unwrap())
             .unwrap();
         world.seed_combat(seed);
         let at = Point { x: 0, y: 1 };

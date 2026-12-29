@@ -121,12 +121,11 @@ impl<'a> World<'a> {
             let (id, map) = (floors[depth].as_str(), maps[depth]);
             let d = pass.shape.between(from, p);
             let light = self.senses.as_ref().map_or(100, |_| {
-                let lit = lights[depth].get_or_insert_with(|| field::lighting(map, pass.shape).0);
+                let lit =
+                    lights[depth].get_or_insert_with(|| field::lighting(map, self.optics()).0);
                 let cell = lit[index(map, p) as usize];
                 let sky = if self.level_of(id) < 0 { 0 } else { daylight };
-                let mut light = cell
-                    .emitted
-                    .max((u16::from(sky) * u16::from(cell.sky) / 100) as u8);
+                let mut light = cell.emitted.max(cell.sunlit(sky, pass.sun_up));
                 if lamp > 0 && d <= 12 {
                     light = light.max(field::falloff(lamp, d));
                 }

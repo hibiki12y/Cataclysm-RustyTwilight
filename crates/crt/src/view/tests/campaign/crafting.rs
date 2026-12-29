@@ -7,6 +7,22 @@ fn shelter() -> Session<'static> {
     campaign(None)
 }
 
+/// The same shelter without a ray of the sun.
+fn midnight() -> Session<'static> {
+    let (data, maps) = populated_catalog();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        clock: crate::mission::ClockStart {
+            hour: Some(0),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    Session::new(start.build(data, Some(maps)).unwrap())
+}
+
 /// A campaign of 0.208.0, where work keeps its ingredients on the floor and
 /// always runs at full speed.
 fn earlier() -> Session<'static> {
@@ -150,12 +166,12 @@ fn abandoning_work_releases_the_ingredients_and_is_replayable() {
     });
 }
 
-/// The shelter is dark, so the menu names light as the cause of the slow
-/// work. The lamp brings back full speed. The time on the screen is the time
+/// The shelter is dark at midnight, while by day the sun comes in through its
+/// windows. So the menu names light as the cause of the slow work. The lamp brings back full speed. The time on the screen is the time
 /// that the work takes, and light and lamp survive a save.
 #[test]
 fn the_menu_names_the_speed_and_what_changes_it() {
-    let mut dark = shelter();
+    let mut dark = midnight();
     dark.replay("+/pointy_stick.]").unwrap();
     shows(
         &dark,
@@ -166,7 +182,7 @@ fn the_menu_names_the_speed_and_what_changes_it() {
             ("(1/4)  ×2   heavy stick", "(1/4)  ×2   heavy stick"),
         ],
     );
-    let mut lit = shelter();
+    let mut lit = midnight();
     lit.replay("^+/pointy_stick.]").unwrap();
     screens(&lit, |lang, screen| {
         let line = lang.text("속도 100%", "Speed 100%");
