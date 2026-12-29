@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { restoreRepeats } from '../crt/web/protocol.js';
 import { waitFor, withBrowsers, withServer } from './web-browser.mjs';
 
 /// Seed 42 parks the biker's motorcycle in an open field. Approach just the
@@ -17,7 +18,9 @@ async function inspect(context, origin) {
   page.on('websocket', socket => {
     socket.on('framereceived', ({ payload }) => {
       const frame = JSON.parse(payload);
-      if (frame.snapshot) messages.push(frame);
+      if (!frame.snapshot) return;
+      restoreRepeats(frame.snapshot, messages.at(-1)?.snapshot);
+      messages.push(frame);
     });
     socket.on('framesent', ({ payload }) => {
       const frame = JSON.parse(payload);
@@ -42,7 +45,7 @@ async function inspect(context, origin) {
 
   const current = () => messages.at(-1).snapshot;
   const start = current().scene;
-  const wheel = start.cells.find(c => c.contents?.vehicle?.parts.some(p => start.ids[p.id] === 'wheel_motorbike'));
+  const wheel = start.cells.find(c => start.ids[c.contents?.vehicle?.part] === 'wheel_motorbike');
   assert.ok(wheel, 'the new biker must see the front wheel');
   const press = key => page.keyboard.press(key);
   let parked;

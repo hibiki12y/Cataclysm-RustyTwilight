@@ -1,7 +1,7 @@
 // Exercise W without accepting a trip. This shares the English seed 42
 // shelter with the pickup and wait checks, so take a fresh clock reading.
 import assert from 'node:assert/strict';
-import { waitFor } from './web-browser.mjs';
+import { chartSprites, waitFor } from './web-browser.mjs';
 
 export async function checkBnTravel(page, messages) {
   const current = () => messages.at(-1).snapshot;
@@ -91,6 +91,8 @@ export async function checkBnTravel(page, messages) {
     return true;
   };
 
+  // The letters show the painted route in the text of the chart.
+  await chartSprites(page, false);
   await press('m');
   assert.deepEqual(sheet().center, home);
   const neighbors = [
@@ -119,6 +121,7 @@ export async function checkBnTravel(page, messages) {
   assert.deepEqual(sheet().center, other);
   if (await preview(other)) await cancel(other, 'Escape');
   await press('Escape', 'move');
+  await chartSprites(page, true);
   await screen.waitFor(hidden);
   assert.equal(current().map, true);
   assert.equal(current().map_notes, undefined);
