@@ -171,6 +171,22 @@ impl Item {
     }
 }
 
+/// What the last action put down, for BN's sentence about it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DropNote {
+    /// The first item. It can be gone since, for example into a pack there.
+    pub id: u64,
+    /// The sum of [`World::pickup_units`].
+    pub units: u32,
+    pub at: Point,
+    /// When the first drop began, in moves of the world.
+    pub began: u64,
+    /// Items of other types followed in the same turn.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub several: bool,
+}
+
 /// One physical item, identified independently of its type and location.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ItemInstance {
@@ -1616,6 +1632,48 @@ impl World<'_> {
         }
         item.count = count;
         Ok(self.handling_moves(item))
+    }
+
+    /// A drop that the player asked for. Remember what BN's sentence about it
+    /// has to know.
+    pub(super) fn drop_on_purpose(&mut self, id: u64, count: u16, position: Point) -> Outcome {
+        let note = self.instance(id).map(|it| {
+            // As in `place_carried`, a part of a stack gets the next id.
+            let (id, units) = if count < it.count {
+                (self.items.last_id.saturating_add(1), count.into())
+            } else {
+                (id, self.pickup_units(it))
+            };
+            DropNote {
+                id,
+                units,
+                at: position,
+                began: self.elapsed_moves,
+                several: false,
+            }
+        });
+        let outcome = self.drop_item(id, count, position);
+        if matches!(outcome, Outcome::Dropped(_)) {
+            self.last_drop = note;
+        }
+        outcome
+    }
+
+    /// What the last action put down, if it was a drop.
+    pub fn last_drop(&self) -> Option<DropNote> {
+        self.last_drop
+    }
+
+    /// BN `drop_on_map` tells about all items of one turn in one sentence.
+    /// Count the drop before the last one, of the same type or not, with it.
+    pub fn join_last_drop(&mut self, earlier: DropNote, same_type: bool) {
+        if let Some(note) = &mut self.last_drop {
+            *note = DropNote {
+                units: earlier.units.saturating_add(note.units),
+                several: earlier.several || !same_type,
+                ..earlier
+            };
+        }
     }
 
     /// After drop_cost validates the item, check the destination and keep the

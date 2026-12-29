@@ -4,8 +4,8 @@
 use crt_core::{
     character::SkillGain,
     community::{Deed, ResidentDeed},
-    AttackReport, AttackSource, Combatant, HitResult, Item, Outcome, SpecialAttack, World,
-    MOVES_PER_TURN,
+    AttackReport, AttackSource, Combatant, DropNote, HitResult, Item, Outcome, SpecialAttack,
+    World, MOVES_PER_TURN,
 };
 
 use super::{marks::Tone, panels::ListPanel, panels::PanelRow, seconds, Language, Place, View};
@@ -704,19 +704,53 @@ impl View {
         (!text.is_empty()).then_some(text)
     }
 
-    /// The words of `drop_on_map` for a drop on purpose. The ground has a name
-    /// only where the item lies underfoot: a drop does not keep its square.
-    pub(crate) fn dropped(&self, game: &Mission, item: Item) -> String {
+    /// The words of `drop_on_map` for a drop on purpose. Without a note, as
+    /// in an older save, the ground has a name only where the item lies
+    /// underfoot.
+    pub(crate) fn dropped(&self, game: &Mission, item: Item, note: Option<DropNote>) -> String {
+        // The status line of a player without language files says what the log
+        // keeps.
+        if matches!(self.language, Language::Ko) {
+            let language = Tongue::bundled_korean();
+            return Self { language, ..*self }.dropped(game, item, note);
+        }
         let world = &game.world;
-        let name = self.language.item_name_of(world, item);
         let here = world.player();
-        let below = world.items_at(here).iter().any(|&(kind, _)| kind == item);
-        let cell = world.map().at(here).filter(|_| below);
+        let name = note.map_or_else(
+            || self.language.item_name_of(world, item).to_owned(),
+            |note| self.counted_name(world, note.id, item, note.units),
+        );
+        let at = match note {
+            Some(note) => (note.at == here || world.can_see(note.at)).then_some(note.at),
+            None => {
+                let below = world.items_at(here).iter().any(|&(kind, _)| kind == item);
+                below.then_some(here)
+            }
+        };
+        let cell = at.and_then(|at| world.map().at(at));
         let ground = cell.map(|cell| self.ground_name(cell.furniture.unwrap_or(cell.terrain)));
+        // What one cannot walk on, such as a locker, holds the item.
+        let inside = note.is_some() && cell.is_some_and(|cell| cell.move_cost().is_none());
+        let several = note.is_some_and(|note| note.several);
         match (self.language.korean(), ground) {
-            (true, Some(ground)) => format!("{name}(을)를 {ground}에 버렸습니다."),
+            (true, Some(ground)) => match (several, inside) {
+                (true, true) => format!("{ground}에 몇 가지 물품을 넣었습니다."),
+                (true, false) => format!("{ground}에 몇 가지 물품을 버렸습니다."),
+                (false, true) => format!("{name}(을)를 {ground}에 두었습니다."),
+                (false, false) => format!("{name}(을)를 {ground}에 버렸습니다."),
+            },
+            (true, None) if several => "몇 가지 물품을 버렸습니다.".to_owned(),
             (true, None) => format!("{name}(을)를 버렸습니다."),
-            (false, Some(ground)) => format!("You drop your {name} on the {ground}."),
+            (false, Some(ground)) => {
+                let way = if inside { "in" } else { "on" };
+                let verb = if inside { "put" } else { "drop" };
+                if several {
+                    format!("You {verb} several items {way} the {ground}.")
+                } else {
+                    format!("You {verb} your {name} {way} the {ground}.")
+                }
+            }
+            (false, None) if several => "You drop several items.".to_owned(),
             (false, None) => format!("You drop your {name}."),
         }
     }

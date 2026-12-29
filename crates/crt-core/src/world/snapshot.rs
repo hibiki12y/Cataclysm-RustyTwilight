@@ -45,6 +45,8 @@ struct Feedback {
     pickups: Vec<(String, u32)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     own_pickups: Vec<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dropped: Option<super::DropNote>,
     wear: Option<(u64, String, bool)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     rust: Vec<u64>,
@@ -456,6 +458,7 @@ impl<'a> World<'a> {
                     .map(|&(kind, n)| (self.item_id(kind).to_owned(), n))
                     .collect(),
                 own_pickups: self.own_pickups.clone(),
+                dropped: self.last_drop,
                 rust: self.last_rust.clone(),
                 rising: self.rising,
                 faded: self
@@ -1104,6 +1107,16 @@ impl<'a> World<'a> {
             "invalid record of items picked up"
         );
         self.own_pickups.clone_from(&f.own_pickups);
+        ensure!(
+            f.dropped.map_or(true, |note| {
+                (1..=last).contains(&note.id)
+                    && note.units > 0
+                    && note.began <= s.elapsed_moves
+                    && self.map.at(note.at).is_some()
+            }),
+            "invalid record of a drop"
+        );
+        self.last_drop = f.dropped;
         ensure!(
             f.rust.windows(2).all(|ids| ids[0] < ids[1])
                 && f.rust.iter().all(|&id| self.valid_rust(id)),

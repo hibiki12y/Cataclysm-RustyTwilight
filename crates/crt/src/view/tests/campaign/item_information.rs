@@ -141,11 +141,74 @@ fn the_log_names_a_dropped_paper_in_korean() {
     world.apply(crt_core::Action::Pickup(id));
     let kind = world.instance(id).unwrap().kind;
     let both = crate::view::messages::both(crate::view::marks::Tone::Plain, |view| {
-        Some(view.dropped(&game.mission, kind))
+        Some(view.dropped(&game.mission, kind, None))
     });
     let both = both.unwrap();
     assert!(both.text(Language::Ko).starts_with("신문지(을)를 "));
     assert!(both
         .text(Language::En)
         .starts_with("You drop your newspaper page"));
+}
+
+/// The line about a drop has the words of BN `drop_on_map`: the plural for
+/// more than one, the drink before its bottle, and "put in" for a square that
+/// nobody can walk on. CRT had the bare name and no square beside the
+/// survivor. How: pick each item up from a floor and from a locker, drop it
+/// there again and read the line in both languages, also after a reload.
+#[test]
+fn a_drop_is_told_with_the_words_of_bn() {
+    let nails = json!({"typeid": "nail", "charges": 100});
+    let nail = json!({"typeid": "nail", "charges": 1});
+    let bottle = json!({"typeid": "bottle_plastic",
+        "contents": {"items": [{"typeid": "water_clean", "charges": 1}]}});
+    let bottled = ["clean water (plastic bottle)", "깨끗한 물 (플라스틱 병)"];
+    for (item, [en, ko]) in [
+        (&nails, ["nails", "못"]),
+        (&nail, ["nail", "못"]),
+        (&bottle, bottled),
+    ] {
+        for (furniture, told) in [
+            (
+                None,
+                [
+                    format!("You drop your {en} on the wooden floor."),
+                    format!("{ko}(을)를 바닥에 버렸습니다."),
+                ],
+            ),
+            (
+                Some("f_locker"),
+                [
+                    format!("You put your {en} in the locker."),
+                    format!("{ko}(을)를 사물함에 두었습니다."),
+                ],
+            ),
+        ] {
+            let mut game = imported("t_floor", furniture, std::slice::from_ref(item));
+            let world = &mut game.mission.world;
+            let id = world.ground_instances_at(WEST).next().unwrap().id;
+            world.apply(crt_core::Action::Pickup(id));
+            let kind = world.instance(id).unwrap().kind;
+            assert_eq!(world.instance(id).unwrap().position, None);
+            let outcome = world.apply(crt_core::Action::Drop {
+                id,
+                count: 1,
+                position: WEST,
+            });
+            assert_eq!(outcome, crt_core::Outcome::Dropped(kind));
+            let line = |game: &Session| {
+                let both = crate::view::messages::both(crate::view::marks::Tone::Plain, |view| {
+                    Some(view.dropped(&game.mission, kind, game.mission.world.last_drop()))
+                });
+                let both = both.unwrap();
+                [Language::En, Language::Ko].map(|language| both.text(language).to_owned())
+            };
+            assert_eq!(line(&game), told);
+            let (language, color) = (Language::Ko, false);
+            let note = game.mission.world.last_drop();
+            let status = View { language, color }.dropped(&game.mission, kind, note);
+            assert_eq!(status, told[1], "the status line has the same name");
+            let reloaded = crate::controls::panels::tests::reload(&game);
+            assert_eq!(line(&reloaded), told, "after a reload");
+        }
+    }
 }

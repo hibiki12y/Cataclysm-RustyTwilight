@@ -79,7 +79,7 @@ use anyhow::{bail, ensure, Context, Result};
 use crt_core::character::{MoraleSource, Training};
 use crt_core::{
     vehicles::{DoorRefusal, SeatRefusal},
-    Action, BodyPart, Direction, Item, Outcome, World,
+    Action, BodyPart, Direction, DropNote, Item, Outcome, World,
 };
 
 use crate::{
@@ -419,6 +419,11 @@ pub struct Session<'a> {
     /// Counts recorded actions. A client uses it to play an event once. It
     /// never goes down and is not saved.
     action: u64,
+    /// The next drop belongs to the one before it, as BN drops all marked
+    /// items at once. Never saved: only [`Session::act`] reads it.
+    pub(super) together: bool,
+    /// The line of the log that the last action continues.
+    pub(crate) continued: Option<crate::messages::Message>,
     // Retain state changes (including free drops) and one failed attempt for the status line.
     commands: String,
     committed: usize,
@@ -499,6 +504,8 @@ impl<'a> Session<'a> {
             safe_mode,
             scenario_controls: Default::default(),
             action: 0,
+            together: false,
+            continued: None,
             commands: String::new(),
             committed: 0,
             legacy_pickup: None,
@@ -733,6 +740,28 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
+    /// The drop just before `action`, if BN tells both in one sentence: on
+    /// the same square and in the same turn. The log must still end with it.
+    fn earlier_drop(&self, action: Action) -> Option<(DropNote, Item, crate::messages::Message)> {
+        let (Action::Drop { position, .. } | Action::DropCharges { position, .. }) = action else {
+            return None;
+        };
+        let world = &self.mission.world;
+        let Some((Outcome::Dropped(kind), _)) = self.mission.last else {
+            return None;
+        };
+        let note = world.last_drop().filter(|note| {
+            let turn = note.began + u64::from(crt_core::MOVES_PER_TURN);
+            note.at == position && world.elapsed_moves() < turn
+        })?;
+        let (_, last) = self.history.rows().next()?;
+        let told = crate::view::messages::both(last.message.tone(), |view| {
+            Some(view.dropped(&self.mission, kind, Some(note)))
+        });
+        told.filter(|told| *told == last.message)
+            .map(|line| (note, kind, line))
+    }
+
     fn act(&mut self, key: char, action: Action) {
         if !self.may_take(key, action) {
             return;
@@ -749,10 +778,16 @@ impl<'a> Session<'a> {
             return;
         }
         self.legacy_pickup = None;
+        let earlier = std::mem::take(&mut self.together)
+            .then(|| self.earlier_drop(action))
+            .flatten();
         // A failed attempt replaces the report as well.
         self.report = None;
         self.announced = None;
         self.commands.truncate(self.committed);
+        if earlier.is_some() {
+            self.commands.push('*');
+        }
         match action {
             Action::Open(_) | Action::OpenHere => self.commands.push('o'),
             Action::Close(_) => self.commands.push('c'),
@@ -851,6 +886,12 @@ impl<'a> Session<'a> {
             self.start_sleep(moves);
         } else {
             self.mission.apply(action);
+        }
+        if let (Some((note, kind, line)), Some((Outcome::Dropped(last), _))) =
+            (earlier, self.mission.last)
+        {
+            self.mission.world.join_last_drop(note, kind == last);
+            self.continued = Some(line);
         }
         if let Some((outcome, cost)) = self.mission.last {
             if matches!(outcome, Outcome::Running | Outcome::Walking) {
@@ -1900,7 +1941,17 @@ impl<'a> Session<'a> {
             if self.mode == Mode::Panel && self.panel.id == powers::blood::PANEL.id {
                 self.cancel();
             }
-            if key == '!' && self.mode == Mode::Aim {
+            if key == '*'
+                && self.mode == Mode::Move
+                && matches!(self.mission.last, Some((Outcome::Dropped(_), _)))
+                && characters
+                    .clone()
+                    .next()
+                    .is_some_and(|(_, next)| next == ';')
+            {
+                // Aiming begins with a star too, but no list opens after it.
+                self.together = true;
+            } else if key == '!' && self.mode == Mode::Aim {
                 let (_, trigger) = characters
                     .next()
                     .context("expected an aimed shot after !")?;

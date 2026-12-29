@@ -149,7 +149,9 @@ pub(super) fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> 
         MagazineDisposition::Store => reloaded(world, gun.kind, None, false),
         MagazineDisposition::Drop => {
             let reload = reloaded(world, gun.kind, None, false);
-            let drop = both(Tone::Plain, |view| Some(view.dropped(&game.mission, old)));
+            let drop = both(Tone::Plain, |view| {
+                Some(view.dropped(&game.mission, old, None))
+            });
             let drop = drop.context("no words for a dropped magazine")?;
             let [ko, en] = [Language::Ko, Language::En]
                 .map(|language| format!("{} {}", drop.text(language), reload.text(language)));

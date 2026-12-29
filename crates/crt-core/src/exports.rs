@@ -250,6 +250,7 @@ pub use crate::world::DoseDenial;
 pub use crate::world::DoseNote;
 pub use crate::world::DoseOutcome;
 pub use crate::world::DosePreview;
+pub use crate::world::DropNote;
 pub use crate::world::DropPlan;
 pub use crate::world::EdgeCreature;
 pub use crate::world::EdgeObjects;

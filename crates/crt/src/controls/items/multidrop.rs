@@ -1,6 +1,8 @@
 //! BN `inventory_drop_selector`: mark items and amounts, see the load that
 //! remains, then drop everything at once. Marks are free. The history gets
-//! one ordinary drop for each item that leaves the survivor.
+//! one ordinary drop for each item that leaves the survivor. A star before a
+//! drop says that it goes with the one before it, so that the log has one line
+//! for each turn, as in BN.
 use std::collections::BTreeMap;
 
 use anyhow::{bail, ensure, Context, Result};
@@ -294,7 +296,9 @@ impl Session<'_> {
                 .menu
                 .drop_action(world, it, key)
                 .context("outside map")?;
+            self.together = index > 0;
             self.request_item(key, action)?;
+            self.together = false;
             if self.settle()?
                 || self.mode != Mode::Move
                 || !matches!(self.mission.last, Some((Outcome::Dropped(_), _)))
