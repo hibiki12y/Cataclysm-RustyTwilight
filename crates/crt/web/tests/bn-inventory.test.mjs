@@ -12,6 +12,27 @@ const input = (item_action, event, state = {}) => translateDomKey(
   typeof event === 'string' ? { key: event } : event, { ...list, item_action, ...state }, { keymap: 'bn' },
 );
 
+/// Press the two BN item keys on both import paths. They must request
+/// the named selector, while explicit drops and modal answers stay local.
+test('imported games distinguish eat and apply from the ordinary carried list', () => {
+  for (const kind of ['bn', 'campaign']) {
+    const map = { mode: 'move', map: true, overmap_mini: { kind } };
+    for (const [key, id] of [['E', 'eat'], ['a', 'apply']]) {
+      const expected = { kind: 'command', command: { cmd: 'action', id } };
+      assert.deepEqual(input(undefined, key, map), expected);
+      assert.deepEqual(translateDomKey({ key }, map, { keymap: 'crt' }), press({ char: key }));
+      assert.equal(input(undefined, { key, ctrlKey: true }, map), null);
+      assert.equal(input(undefined, { key, repeat: true }, map), null);
+      for (const guard of [{ editing: true }, { list: {} }, { status: { slots: { selected: 0 } } },
+        { hud: { finished: true } }, { question: {} }, { lesson: {} }, { mode: 'aim' }]) {
+        assert.notDeepEqual(input(undefined, key, { ...map, ...guard }), expected);
+      }
+    }
+    for (const key of ['i', 'd', 'w', 'r']) assert.deepEqual(input(undefined, key, map), press({ char: ';' }));
+    assert.deepEqual(input(undefined, 'F', map), press({ char: 'F' }));
+  }
+});
+
 // The BN inventory context toggles categories. Page and endpoint inputs
 // reach the server, which knows the displayed rows after a filter or sort.
 test('BN inventory and disassembly use the selector for pages and category mode', () => {
@@ -107,6 +128,36 @@ const inventory = {
 };
 const examine = { key: '.', label: 'Examine', pick: { cmd: 'key', key: '.' } };
 const snapshot = { ...list, inventory, item_action: 'inventory', actions: [examine] };
+
+/// Imported consume and apply lists need the same row clicks, navigation
+/// and empty-list cancellation as scenarios. Exercise the rendered sheet.
+test('imported item windows select a physical row without acting on it', t => {
+  const { modal, sent, show } = inventoryPanel(t);
+  for (const kind of ['bn', 'campaign']) {
+    for (const item_action of ['eat', 'apply']) {
+      const pick = { cmd: 'action', id: 'inventory/' + item_action + '/' + id };
+      const state = { ...snapshot, item_action, overmap_mini: { kind },
+        inventory: { ...inventory, rows: [{ ...book, pick }] } };
+      show(state);
+      assert.equal(modal.all('inventory-row').length, 1);
+      modal.all('inventory-row')[0].handlers.click();
+      assert.deepEqual(sent.at(-1), pick);
+      assert.deepEqual(input(item_action, 'Tab', state), press({ char: '\t' }));
+      assert.deepEqual(input(item_action, 'q', state), press('esc'));
+      const editor = { ...state, editing: true, item_action: null,
+        inventory: { ...state.inventory, editor: 'carried:' + item_action + ':area' } };
+      show(editor);
+      assert.equal(modal.all('inventory-row').length, 1);
+      assert.deepEqual(input(null, 'q', editor), press({ char: 'q' }));
+      show(state, 'en', 'watch');
+      assert.equal(modal.all('inventory-row').length, 0);
+      show(state, 'en', 'player', 'crt');
+      assert.equal(modal.all('inventory-row').length, 0);
+      const empty = { ...state, inventory: { total: 0, rows: [] } };
+      assert.deepEqual(input(item_action, 'Enter', empty), press('esc'));
+    }
+  }
+});
 
 // Selecting a row never invokes its action. Check the exact decimal id,
 // page offset, choice labels and uppercase Read command after opening it.

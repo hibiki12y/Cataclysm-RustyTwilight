@@ -48,6 +48,14 @@ impl ItemStack {
         self.items.iter().map(|it| u32::from(it.count)).sum()
     }
 
+    /// The drop selector can also divide counted packs such as loose nails.
+    pub(crate) fn drop_units(&self, world: &World) -> u32 {
+        self.items
+            .iter()
+            .map(|&it| u32::from(world.drop_units(it)))
+            .sum()
+    }
+
     pub(crate) fn dimensions(&self, world: &World) -> (u64, u64) {
         self.items.iter().fold((0, 0), |(mg, ml), &it| {
             let (weight, volume) = world.dimensions(it);

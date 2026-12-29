@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     client::{
         tests::{assert_same, shelter, Table},
-        Command, Input,
+        Command, Input, Refused,
     },
     controls::gear_testing::{check_frames, game, give, reload},
     mission::CampaignRules,
@@ -31,6 +31,137 @@ fn select(desk: &mut Table, run: &mut Session<'static>, id: u64) {
     let pick = sheet_row(run, id)["pick"].clone();
     desk.done(serde_json::from_value(pick).unwrap(), run);
     assert!(run.line_of(id).unwrap().has(run.menu.id.unwrap()));
+}
+
+/// E must not drop worn clothing in a BN world. Take a full bottle, open
+/// the web selector, cancel its warning and confirm it once after a reload.
+#[test]
+fn imported_world_eat_keeps_clothes_and_drinks_one_charge() {
+    let mut run = crate::tests::traps::with_tools("", 42, "t_floor", &["rock"]);
+    let world = &mut run.mission.world;
+    let pack = world.instances().find(|it| it.equipped).unwrap();
+    let at = world.player().neighbor(crt_core::Direction::East).unwrap();
+    let bottle = world.place_single_by_id(at, "bottle_plastic").unwrap();
+    let water = world.map().catalog().item_kind("water_clean").unwrap();
+    world.place_liquid(bottle, water, 2).unwrap();
+    world.apply(Action::Pickup(bottle));
+    assert!(world.instance(bottle).unwrap().position.is_none());
+    let before = world.elapsed_moves();
+    let mut desk = Table::new(&run);
+    open(&mut desk, &mut run, "eat");
+    assert!(sheet_row(&run, pack.id).is_null());
+    select(&mut desk, &mut run, bottle);
+    desk.press(Input::Enter, &mut run);
+    assert!(run.menu.confirm_meal);
+    let shown = crate::view::snapshot::Snapshot::for_web(&run, Default::default(), Language::En);
+    let question = shown.question.unwrap();
+    assert_eq!(question.title, "Drink your clean water anyway?");
+    let korean = crate::view::snapshot::Snapshot::for_web(&run, Default::default(), Language::Ko);
+    assert_eq!(
+        korean.question.unwrap().title,
+        "그래도 깨끗한 물을(를) 마실까요?"
+    );
+    let stale = Command::Action {
+        id: format!("inventory/eat/{bottle}"),
+    };
+    desk.refused(stale, &mut run, Refused::NotNow);
+    desk.done(question.answers[1].pick.clone(), &mut run);
+    assert_eq!(run.item_action(), Some("eat"));
+    assert_eq!(run.mission.world.contents(bottle).unwrap().charges, 2);
+    assert_eq!(run.mission.world.elapsed_moves(), before);
+    assert!(run.commands().is_empty());
+    desk.press(Input::Enter, &mut run);
+    let mut copy = reload(&run);
+    desk.done(question.answers[0].pick.clone(), &mut copy);
+    let world = &copy.mission.world;
+    assert_eq!(world.contents(bottle).unwrap().charges, 1);
+    assert_eq!(world.instance(pack.id), Some(pack));
+    assert!(world.instance(bottle).unwrap().position.is_none());
+    assert_eq!(copy.commands(), format!(";{bottle}!."));
+}
+
+/// An imported survivor can choose an injured limb with a. Cancel once to
+/// guard against automatic use, then wrap the less damaged leg from the pack.
+#[test]
+fn imported_character_apply_asks_before_using_one_bandage() {
+    use crt_core::{BnSave, BodyPart};
+    let (data, maps) = crate::client::tests::checkout();
+    let raw = serde_json::json!({"turn": 43200, "player": {"name": "Ray", "str_max": 8,
+        "dex_max": 8, "int_max": 8, "per_max": 8, "stamina": 8000,
+        "worn": [{"typeid":"backpack"}],
+        "inv": [{"typeid":"bandages","charges":3}]}});
+    let save = BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let start = crate::mission::Start {
+        campaign: true,
+        seed: Some(42),
+        bn_import: Some(&save),
+        ..Default::default()
+    };
+    let mut run = Session::new(start.build(data, Some(maps)).unwrap());
+    let world = &mut run.mission.world;
+    world.injure(BodyPart::ArmL, 24).unwrap();
+    world.injure(BodyPart::LegL, 18).unwrap();
+    let id = world
+        .instances()
+        .find(|it| it.kind == Item::Bandage && it.position.is_none())
+        .unwrap()
+        .id;
+    let mut desk = Table::new(&run);
+    let choose = |desk: &mut Table, run: &mut Session<'static>| {
+        open(desk, run, "apply");
+        select(desk, run, id);
+        desk.press(Input::Enter, run);
+        let list = current(run, Language::En).unwrap();
+        assert!(list.actions.iter().any(|a| a.key == Some('5')));
+    };
+    choose(&mut desk, &mut run);
+    desk.press(Input::Esc, &mut run);
+    assert_eq!(run.mode, Mode::Move);
+    assert_eq!(run.mission.world.item_units(id), 3);
+    assert_eq!(run.mission.world.elapsed_moves(), 0);
+    assert!(run.commands().is_empty());
+    choose(&mut desk, &mut run);
+    desk.press(Input::Char('5'), &mut run);
+    let world = &run.mission.world;
+    assert_eq!(world.item_units(id), 2);
+    assert!(world.instance(id).unwrap().position.is_none());
+    let injuries = world.injuries().unwrap();
+    assert!(injuries.part(BodyPart::LegL).bandaged);
+    assert!(!injuries.part(BodyPart::ArmL).bandaged);
+}
+
+/// Keep old campaign drops replayable. Only accept the new selectors on
+/// an idle map and make sure a filter cannot turn back into an item pick.
+#[test]
+fn campaign_item_commands_respect_prompts_and_keep_drop_replays() {
+    let start = || game(CampaignRules::default(), &["apple"]);
+    let (mut run, ids) = start();
+    let id = ids[0];
+    let mut desk = Table::new(&run);
+    let action = |id: &str| Command::Action { id: id.into() };
+    desk.refused(action("drop"), &mut run, Refused::NotNow);
+    desk.slots.select(Some(0));
+    desk.refused(action("eat"), &mut run, Refused::NotNow);
+    desk.slots.select(None);
+    open(&mut desk, &mut run, "eat");
+    desk.refused(action("apply"), &mut run, Refused::NotNow);
+    desk.press(Input::Char('/'), &mut run);
+    assert!(run.item_filter_editor().is_some());
+    assert!(sheet_row(&run, id)["pick"].is_null());
+    desk.press(Input::Esc, &mut run);
+    desk.press(Input::Esc, &mut run);
+    assert_eq!(run.mode, Mode::Move);
+    assert!(run.commands().is_empty());
+
+    desk.type_keys(&format!(";{id}"), &mut run);
+    assert!(!run.show_inventory_sheet());
+    desk.press(Input::Enter, &mut run);
+    assert_eq!(run.commands(), format!(";{id}*1."));
+    let world = &run.mission.world;
+    assert_eq!(world.instance(id).unwrap().position, Some(world.player()));
+    let (mut replay, _) = start();
+    replay.replay(run.commands()).unwrap();
+    assert_same(&run, &replay, "explicit drop");
 }
 
 /// What: r on a pistol and its magazine. Why: BN first shows the items, takes

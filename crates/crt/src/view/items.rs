@@ -189,12 +189,17 @@ impl View {
 
     /// Name and amount of a line. Plain items add up. BN writes the number of
     /// others, such as loaded magazines, before the name.
-    fn line_label(&self, game: &Mission, line: &ItemStack) -> (ItemName, String) {
+    fn line_label(&self, game: &Mission, line: &ItemStack, dropping: bool) -> (ItemName, String) {
         let it = line.item();
         let mut name = self.instance_name(game, it);
         let quantity = self.item_quantity(game, it);
         if quantity == format!("×{}", it.count) {
-            return (name, format!("×{}", line.count()));
+            let count = if dropping {
+                line.drop_units(&game.world)
+            } else {
+                line.count()
+            };
+            return (name, format!("×{count}"));
         }
         name.count(line.copies());
         (name, quantity)
@@ -564,7 +569,7 @@ impl View {
                 tr("가방", "Bag").into()
             };
             let (weight, volume) = stack.dimensions(world);
-            let (name, quantity) = self.line_label(&session.mission, stack);
+            let (name, quantity) = self.line_label(&session.mission, stack, menu.drop.is_some());
             let letter = stack.letter(world).unwrap_or(' ');
             // BN puts a star before a favourite.
             let star = if world.item_favorite(it.id) { '*' } else { ' ' };
@@ -578,7 +583,7 @@ impl View {
                 .as_ref()
                 .map_or(compared, |drop| match drop.marked(stack) {
                     0 => '-',
-                    n if n < stack.count() => '#',
+                    n if n < stack.drop_units(world) => '#',
                     _ => '+',
                 });
             let prefix = format!("{marker}{letter}{sign}{:<3}{star}", it.id);
@@ -740,7 +745,7 @@ impl View {
                         "#{}   {}/{}   {name}{typed}",
                         it.id,
                         drop.marked(&stacks[i]),
-                        stacks[i].count()
+                        stacks[i].drop_units(world)
                     )
                 } else if menu.drop_selector() {
                     format!("#{}   ×{count}   {name}", it.id)

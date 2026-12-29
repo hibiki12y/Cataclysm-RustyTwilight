@@ -127,8 +127,8 @@ impl View {
         let world = &game.world;
         let it = line.item();
         let (weight_mg, volume_ml) = line.dimensions(world);
-        let (name, quantity) = self.line_label(game, line);
         let drop = session.menu.drop.as_ref();
+        let (name, quantity) = self.line_label(game, line, drop.is_some());
         let compare = session.menu.compare.as_ref();
         let (source, category) = if let Some(at) = it.position {
             let direction = self
@@ -174,7 +174,11 @@ impl View {
                 .map(|marked| PickupSelection {
                     hotkey: String::new(),
                     marked,
-                    units: line.count(),
+                    units: if drop.is_some() {
+                        line.drop_units(world)
+                    } else {
+                        line.count()
+                    },
                 }),
             pick: session.item_action().map(|action| Command::Action {
                 id: format!(
@@ -221,7 +225,7 @@ impl View {
                 let line = &lines[at];
                 let it = line.item();
                 let name = self.line_name(game, it);
-                let all = line.count();
+                let all = line.drop_units(world);
                 ChosenRow {
                     name: if count < all {
                         if self.language.korean() {
@@ -595,10 +599,7 @@ impl View {
         if session.mode == Mode::Nearby && session.mission.scenario_world() {
             return self.pickup_sheet(session);
         }
-        if !session.mission.scenario_world()
-            || session.mode != Mode::Carried
-            || (session.shown_item_action().is_none() && !menu.editing)
-        {
+        if !session.show_inventory_sheet() {
             return None;
         }
         let title = menu.selector_title(self.language)?;

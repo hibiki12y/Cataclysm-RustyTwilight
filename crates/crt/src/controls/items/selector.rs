@@ -525,6 +525,17 @@ impl Session<'_> {
         self.item_action().or(selector.map(Selector::id))
     }
 
+    /// The filter editor still belongs to its selector while it hides the
+    /// action shortcuts. Keep the plain carried list on its original screen.
+    pub(crate) fn show_inventory_sheet(&self) -> bool {
+        self.mode == Mode::Carried
+            && self
+                .menu
+                .selector
+                .is_some_and(|selector| self.supports_bn_action(selector.id()))
+            && (self.shown_item_action().is_some() || self.menu.editing)
+    }
+
     pub(crate) fn category_navigation(&self) -> bool {
         self.menu.by_category && self.item_action().is_some_and(|id| id != "inventory_item")
     }
@@ -582,7 +593,7 @@ impl Session<'_> {
             .split_once('/')
             .context("missing inventory selection")?;
         ensure!(
-            self.mission.scenario_world()
+            self.supports_bn_action(action)
                 && !self.mission.phase.finished()
                 && self.item_action() == Some(action),
             "inventory menu changed"

@@ -415,7 +415,7 @@ impl World<'_> {
     }
 
     /// Whether a pack can be divided without losing state of its own.
-    fn divisible(&self, id: u64) -> bool {
+    pub(super) fn divisible(&self, id: u64) -> bool {
         let batch = match self.items.cargo.get(&id) {
             Some(&batch) => batch,
             None => match self.items.batch(id) {

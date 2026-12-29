@@ -808,6 +808,9 @@ impl<'a> Session<'a> {
                     self.commands.push('d');
                 }
             }
+            Action::DropCharges { id, count, .. } => {
+                self.commands.push_str(&format!(";{id}*{count}p"));
+            }
             _ => {}
         }
         self.commands.push(key);
@@ -948,7 +951,8 @@ impl<'a> Session<'a> {
                     keys.push_str(&format!(";{id}*{count}"));
                     '.'
                 }
-                Action::Sleep(_)
+                Action::DropCharges { .. }
+                | Action::Sleep(_)
                 | Action::Consume(_)
                 | Action::ConsumeAnyway(_)
                 | Action::Shoot(_)

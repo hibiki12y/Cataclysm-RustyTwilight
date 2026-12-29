@@ -69,6 +69,13 @@ impl Session<'_> {
         Ok(())
     }
 
+    /// Imports and older campaigns use the original map controls. Only E
+    /// and a need named item selectors to keep Enter from dropping an item.
+    pub(super) fn supports_bn_action(&self, id: &str) -> bool {
+        self.mission.scenario_world()
+            || self.mission.campaign.is_some() && matches!(id, "eat" | "apply")
+    }
+
     pub(crate) fn scenario_action(&mut self, id: &str) -> Result<()> {
         if let Some(pick) = id.strip_prefix("pickup/") {
             return self.pickup_choice(pick);
@@ -84,7 +91,7 @@ impl Session<'_> {
         }
         let world = &self.mission.world;
         ensure!(
-            self.mission.scenario_world()
+            self.supports_bn_action(id)
                 && self.mode == Mode::Move
                 && !self.mission.phase.finished()
                 && !self.start_menu_visible()

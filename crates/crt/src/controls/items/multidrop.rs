@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{Action, Direction, DropPlan, Outcome, World};
+use crt_core::{Direction, DropPlan, Outcome, World};
 use serde::{Deserialize, Serialize};
 
 use super::{selector, stacks::ItemStack, step_key, ItemMenu, Mode, Session};
@@ -18,6 +18,9 @@ mod tests;
 pub(crate) struct DropMenu {
     /// Chosen amounts by physical id, whatever the filter hides.
     marks: BTreeMap<u64, u16>,
+    /// Older saves counted physical packs. A mark of one meant a whole pack.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    counts_charges: bool,
     /// The amount typed before the next choice.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) quantity: Option<u16>,
@@ -30,8 +33,27 @@ impl DropMenu {
     pub(super) fn towards(to: Option<Direction>) -> Self {
         Self {
             to,
+            counts_charges: true,
             ..Default::default()
         }
+    }
+
+    /// Only a restored world knows how many charges a marked pack contains.
+    /// Check the old limit first so a malformed mark cannot become valid.
+    pub(crate) fn restore_marks(&mut self, world: &World) -> Result<()> {
+        if !self.counts_charges {
+            for (&id, count) in &mut self.marks {
+                let it = world
+                    .instance(id)
+                    .filter(|it| (1..=it.count).contains(count))
+                    .context("invalid saved item selection")?;
+                if *count == it.count {
+                    *count = world.drop_units(it);
+                }
+            }
+            self.counts_charges = true;
+        }
+        Ok(())
     }
 
     /// The chosen pieces of a line.
@@ -59,14 +81,19 @@ impl DropMenu {
                 .neighbor(dir)
                 .is_some_and(|at| world.can_drop_at(at))
         }) && self.marks.iter().all(|(&id, &n)| {
-            world.can_plan_drop(id) && world.instance(id).is_some_and(|it| n <= it.count)
+            world.can_plan_drop(id)
+                && world
+                    .instance(id)
+                    .is_some_and(|it| n <= world.drop_units(it))
         })
     }
 
     /// Choose the first `count` pieces of a line.
-    fn set(&mut self, line: &ItemStack, mut count: u32) {
-        for it in line.items() {
-            let n = u16::try_from(count).unwrap_or(u16::MAX).min(it.count);
+    fn set(&mut self, world: &World, line: &ItemStack, mut count: u32) {
+        for &it in line.items() {
+            let n = u16::try_from(count)
+                .unwrap_or(u16::MAX)
+                .min(world.drop_units(it));
             count -= u32::from(n);
             match n {
                 0 => self.marks.remove(&it.id),
@@ -85,13 +112,14 @@ impl Session<'_> {
     /// A click or the letter of an item: mark it, or take the mark away.
     pub(super) fn toggle_drop(&mut self, id: u64) -> Result<()> {
         let line = self.line_of(id)?;
+        let world = &self.mission.world;
         let drop = self.menu.drop.as_mut().context("no items to drop")?;
         let count = match drop.quantity.take() {
             Some(n) => n.into(),
-            None if drop.marked(&line) == 0 => line.count(),
+            None if drop.marked(&line) == 0 => line.drop_units(world),
             None => 0,
         };
-        drop.set(&line, count);
+        drop.set(world, &line, count);
         self.menu.id = Some(id);
         self.notice = None;
         Ok(())
@@ -139,7 +167,7 @@ impl Session<'_> {
                 self.menu.id = Some(line.item().id);
                 if let Some(count) = drop.quantity.take() {
                     let count = count.into();
-                    chosen.iter().for_each(|line| drop.set(line, count));
+                    chosen.iter().for_each(|line| drop.set(world, line, count));
                     return Ok(());
                 }
                 // First whatever is no favourite, then the favourites. A
@@ -158,8 +186,10 @@ impl Session<'_> {
                 };
                 for line in chosen {
                     match favorite {
-                        None => drop.set(line, 0),
-                        Some(kind) if favored(line) == kind => drop.set(line, line.count()),
+                        None => drop.set(world, line, 0),
+                        Some(kind) if favored(line) == kind => {
+                            drop.set(world, line, line.drop_units(world))
+                        }
                         Some(_) => {}
                     }
                 }
@@ -180,12 +210,15 @@ impl Session<'_> {
                     None if loose.iter().any(|line| drop.marked(line) > 0) => 0,
                     None => u32::MAX,
                 };
-                loose.into_iter().for_each(|line| drop.set(line, count));
+                loose
+                    .into_iter()
+                    .for_each(|line| drop.set(world, line, count));
             }
             '+' | '-' => {
                 let line = current.context("no matching item in this list")?;
                 let n = drop.marked(line);
                 drop.set(
+                    world,
                     line,
                     if key == '+' {
                         n.saturating_add(1)
@@ -224,20 +257,24 @@ impl Session<'_> {
         let to = drop.to;
         let here = world.player();
         let zone = world.active_zone().to_owned();
-        let position = match to {
-            Some(dir) => here.neighbor(dir).context("outside map")?,
-            None => here,
-        };
+        let key = to.map_or('.', step_key);
         let start = world.elapsed_moves();
         self.cancel();
         let last = plan.drops.len().saturating_sub(1);
         for (index, entry) in plan.drops.into_iter().enumerate() {
             let world = &self.mission.world;
+            let Some(it) = world.instance(entry.id) else {
+                return Ok(());
+            };
+            let units = world.drop_units(it);
             // An earlier drop can hurt, move or stop the survivor.
             if world.hp() == 0
                 || world.player() != here
                 || world.active_zone() != zone
-                || world.drop_cost(entry.id, entry.count).is_err()
+                || entry.count > units
+                || world
+                    .drop_cost(entry.id, entry.count.min(it.count))
+                    .is_err()
                 || self.mission.phase.finished()
                 || self.mode != Mode::Move
                 || !self.lessons.is_empty()
@@ -246,16 +283,18 @@ impl Session<'_> {
             }
             self.mode = Mode::Carried;
             self.menu.id = Some(entry.id);
-            self.menu.count = Some(entry.count);
-            self.menu.aiming = to.is_some();
-            self.request_item(
-                to.map_or('.', step_key),
-                Action::Drop {
-                    id: entry.id,
-                    count: entry.count,
-                    position,
-                },
-            )?;
+            self.menu.count = Some(if entry.count == units {
+                it.count
+            } else {
+                entry.count
+            });
+            self.menu.split_drop = entry.count < units && it.count < units;
+            self.menu.aiming = to.is_some() || self.menu.split_drop;
+            let action = self
+                .menu
+                .drop_action(world, it, key)
+                .context("outside map")?;
+            self.request_item(key, action)?;
             if self.settle()?
                 || self.mode != Mode::Move
                 || !matches!(self.mission.last, Some((Outcome::Dropped(_), _)))

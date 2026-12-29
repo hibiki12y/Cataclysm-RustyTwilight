@@ -2051,7 +2051,7 @@ pub fn restore<'a>(
 }
 
 pub fn restore_authorized<'a>(
-    saved: Checkpoint,
+    mut saved: Checkpoint,
     data: &'a Catalog,
     maps: Option<&'a MapLibrary>,
     approved: &[String],
@@ -2194,6 +2194,9 @@ pub fn restore_authorized<'a>(
         saved.menu.power.is_none() || session.battery_controls_enabled(),
         "cannot change battery charge after the mission has ended"
     );
+    if let Some(drop) = &mut saved.menu.drop {
+        drop.restore_marks(&session.mission.world)?;
+    }
     ensure!(
         (!(saved.menu.deploying || saved.menu.confirm_meal) || !session.mission.phase.finished())
             && (saved.menu.pickup.is_none()

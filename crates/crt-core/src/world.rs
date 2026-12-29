@@ -194,6 +194,12 @@ pub enum Action {
         count: u16,
         position: Point,
     },
+    /// Part of a counted pack. A legacy Drop of one still means the entire pack.
+    DropCharges {
+        id: u64,
+        count: u16,
+        position: Point,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -1295,6 +1301,25 @@ impl<'a> World<'a> {
                     Err(reason) => return reason,
                 };
                 self.drop_item(id, count, position)
+            }
+            Action::DropCharges {
+                id,
+                count,
+                position,
+            } => {
+                cost = match self.drop_charge_cost(id, count, position) {
+                    Ok(moves) => moves,
+                    Err(reason) => return reason,
+                };
+                let Ok(part) = self.divide_pack(id, u32::from(count)) else {
+                    return Outcome::Blocked;
+                };
+                let outcome = self.drop_item(part, 1, position);
+                if matches!(outcome, Outcome::Dropped(_)) {
+                    // As in advanced inventory, merge matching loose rounds on the square.
+                    self.settle_overflowing(position, &[part], false);
+                }
+                outcome
             }
             Action::Treat(part) => {
                 cost = match self.treat(Some(part)) {
