@@ -211,6 +211,88 @@ fn bandages() -> (Session<'static>, u64) {
     (game, id)
 }
 
+/// Set and then replace a count without collecting anything. After saving,
+/// collecting the split pack must match the physical pickup made by keys.
+#[test]
+fn pickup_quantity_replaces_one_mark_without_spending_a_turn() {
+    let (mut game, id) = bandages();
+    let mut desk = Table::new(&game);
+    let before = game.mission.world.elapsed_moves();
+    desk.done(action("pickup"), &mut game);
+    desk.done(key('3'), &mut game);
+    for count in [5, 1, 2, 2] {
+        desk.done(action(&format!("pickup/quantity/{id}/{count}")), &mut game);
+        assert_eq!(game.menu.id, Some(id));
+        assert_eq!(game.menu.pickup_load(&game.mission.world).0, count);
+        assert_eq!(game.menu.pickup.as_ref().unwrap().quantity, 0);
+        assert_eq!(game.mission.world.item_units(id), 5);
+        assert_eq!(game.mission.world.elapsed_moves(), before);
+        assert!(game.commands().is_empty());
+    }
+    let mut resumed = reload(&game);
+    desk.done(key('.'), &mut resumed);
+    assert_eq!(resumed.mission.world.item_units(id), 3);
+    let (mut keys, _) = bandages();
+    let mut keyboard = Table::new(&keys);
+    keyboard.done(action("pickup"), &mut keys);
+    for ch in ['2', 'a', '.'] {
+        keyboard.done(key(ch), &mut keys);
+    }
+    assert_same(&keys, &resumed, "touch and keyboard split the same pack");
+}
+
+/// Keep both marks and a pending number intact when the input is invalid,
+/// the stack disappears behind a filter or another prompt owns the keys.
+#[test]
+fn pickup_quantity_rejects_a_stale_or_invalid_request() {
+    let (mut game, ..) = stacks();
+    let mut desk = Table::new(&game);
+    desk.done(action("pickup_all"), &mut game);
+    desk.done(key(','), &mut game);
+    let id = game
+        .menu
+        .pickup_rows(&game.mission.world)
+        .into_iter()
+        .find(|row| row.units == 3)
+        .unwrap()
+        .item
+        .id;
+    let toggle = action(&format!("pickup/toggle/{id}"));
+    desk.done(toggle.clone(), &mut game);
+    desk.done(toggle, &mut game);
+    desk.done(key('2'), &mut game);
+    let request = format!("pickup/quantity/{id}/1");
+    let refuse = |desk: &mut Table, game: &mut Session<'static>, name: &str| {
+        let before = game.menu.clone();
+        desk.refused(action(name), game, Refused::NotNow);
+        assert_eq!(game.menu, before);
+        assert!(game.commands().is_empty());
+    };
+    for tail in ["0", "4", "-1", "+1", "1.5", "1/2", "", "4294967296"] {
+        refuse(
+            &mut desk,
+            &mut game,
+            &format!("pickup/quantity/{id}/{tail}"),
+        );
+    }
+    refuse(&mut desk, &mut game, "pickup/quantity/0/1");
+    refuse(&mut desk, &mut game, &format!("pickup/amount/{id}/1"));
+    desk.done(key('`'), &mut game);
+    refuse(&mut desk, &mut game, &request);
+    desk.press(Input::Esc, &mut game);
+    desk.done(action(&request), &mut game);
+    assert_eq!(game.menu.pickup_load(&game.mission.world).0, 2);
+    desk.done(key('j'), &mut game);
+    refuse(&mut desk, &mut game, &request);
+    desk.done(key('k'), &mut game);
+    desk.done(key('/'), &mut game);
+    refuse(&mut desk, &mut game, &request);
+    desk.done(Command::Text { text: "rag".into() }, &mut game);
+    desk.press(Input::Enter, &mut game);
+    refuse(&mut desk, &mut game, &request);
+    assert_eq!(game.menu.pickup_load(&game.mission.world).0, 2);
+}
+
 /// A partial counted pack keeps the original id on the floor. Its load
 /// prediction, charge balance and physical split must survive a replay.
 #[test]

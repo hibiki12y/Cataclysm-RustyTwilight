@@ -4679,8 +4679,83 @@ function pickupHead(load, lang) {
   return line;
 }
 
+/// Keep the draft local until Apply. The two buttons work without a soft
+/// keyboard, and the field also accepts a large count in one edit.
+function pickupAmountDialog(modal, snapshot, row, t, handlers) {
+  const { marked, units } = row.selection;
+  const title = t('수량', 'Quantity') + ' · ' + row.name;
+  if (modal.querySelector('.pickup-amount')?.open) return;
+  const dialog = el('dialog', 'pickup-amount');
+  dialog.setAttribute('aria-label', title);
+  dialog.appendChild(el('h2', 'dialog-title', title));
+  const fields = el('div', 'edit-form');
+  const button = (box, cls, label) => {
+    const control = el('button', 'control-btn pickup-' + cls, label);
+    control.type = 'button';
+    box.appendChild(control);
+    return control;
+  };
+  const less = button(fields, 'less', '−');
+  labelControl(less, t('수량 줄이기', 'Decrease quantity'));
+  const input = el('input', 'edit-input pickup-count');
+  input.type = 'text';
+  input.inputMode = 'numeric';
+  input.autocomplete = 'off';
+  input.value = String(snapshot.inventory.pickup.quantity || marked || 1);
+  labelControl(input, title + ' (1–' + units + ')');
+  fields.appendChild(input);
+  fields.appendChild(el('span', 'edit-count', '/ ' + units));
+  const more = button(fields, 'more', '+');
+  labelControl(more, t('수량 늘리기', 'Increase quantity'));
+  dialog.appendChild(fields);
+  const actions = el('div', 'dialog-actions');
+  const cancel = button(actions, 'cancel', t('취소', 'Cancel'));
+  cancel.autofocus = true;
+  const apply = button(actions, 'apply', t('적용', 'Apply'));
+  dialog.appendChild(actions);
+  const validate = () => {
+    const n = Number(input.value);
+    const invalid = !/^\d{1,10}$/.test(input.value) || n < 1 || n > units;
+    input.setAttribute('aria-invalid', String(invalid));
+    less.disabled = invalid || n === 1;
+    more.disabled = invalid || n === units;
+    apply.disabled = invalid;
+  };
+  const adjust = delta => {
+    input.value = String(Number(input.value) + delta);
+    validate();
+  };
+  const submit = () => {
+    if (!dialog.open || !modal.contains(dialog) || input.disabled) return;
+    validate();
+    if (apply.disabled) return;
+    const n = Number(input.value);
+    if (n === marked && !snapshot.inventory.pickup.quantity) return dialog.close();
+    if (handlers.onCommand({ cmd: 'action', id: 'pickup/quantity/' + row.id + '/' + n }) === false) return;
+    dialog.setAttribute('aria-busy', 'true');
+    for (const control of [input, apply, cancel, less, more]) control.disabled = true;
+  };
+  less.addEventListener('click', () => adjust(-1));
+  more.addEventListener('click', () => adjust(1));
+  input.addEventListener('focus', () => input.select());
+  input.addEventListener('input', validate);
+  cancel.addEventListener('click', () => dialog.close());
+  apply.addEventListener('click', submit);
+  dialog.addEventListener('close', () => dialog.remove());
+  dialog.addEventListener('cancel', event => { if (input.disabled) event.preventDefault(); });
+  dialog.addEventListener('keydown', event => {
+    event.stopPropagation();
+    if (event.key !== 'Enter' || event.target !== input || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    if (!event.repeat) submit();
+  });
+  validate();
+  modal.appendChild(dialog);
+  dialog.showModal();
+}
+
 /** Its two lines of keys, and a third one for a mouse and a typed number. */
-function pickupKeys(pickup, filter, lang, pick, command) {
+function pickupKeys(pickup, filter, lang, pick, command, amountButton) {
   const t = (ko, en) => tr(lang, ko, en);
   const box = el('div', 'pickup-keys');
   const pending = pickup.prefix != null ? '`' + pickup.prefix : pickup.quantity || '';
@@ -4691,7 +4766,7 @@ function pickupKeys(pickup, filter, lang, pick, command) {
     ['RETURN', t('줍기', 'Pick up') + ' (' + pickup.marked + ')', command('.')],
   ]) {
     const text = name ? '[' + name + '] ' + label : label;
-    box.appendChild(action ? pick('pickup-key', text, action) : el('span', 'bn-fg-yellow', text));
+    box.appendChild(action ? pick('pickup-key', text, action) : amountButton(text, 'bn-fg-yellow'));
   }
   return box;
 }
@@ -4807,6 +4882,18 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
     button.appendChild(el('span', '', label));
     return button;
   };
+  const amountButton = (text, cls = 'inventory-tool pickup-quantity') => {
+    const row = sheet.rows[sheet.selected - sheet.offset];
+    const button = el('button', cls, text || t('수량', 'Quantity'));
+    button.type = 'button';
+    button.disabled = pickup.prefix != null || sheet.selected == null || !row?.pick || (row.selection?.units ?? 0) < 2;
+    if (!button.disabled) button.title = t('숫자로 수량 지정', 'Type a quantity') + ' · ' + row.name;
+    button.setAttribute('aria-haspopup', 'dialog');
+    button.addEventListener('click', () => {
+      if (!button.disabled && modal.contains(button)) pickupAmountDialog(modal, snapshot, row, t, handlers);
+    });
+    return button;
+  };
   const location = source => ({
     bag: t('소지품', 'Carried'), ground: pickup ? t('바닥', 'Ground') : t('근처', 'Nearby'),
     cargo: t('짐칸', 'Cargo'),
@@ -4914,8 +5001,7 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
     bar.appendChild(shortcut('→', t('선택', 'Select'), pickupKey('l')));
     if (sheet.filter) bar.appendChild(el('div', 'inventory-filter', sheet.filter));
     const pending = pickup.prefix != null ? '`' + pickup.prefix : pickup.quantity || '';
-    const amount = el('div', 'pickup-quantity',
-      pending ? t('입력 ', 'Input ') + pending + '_' : t('숫자로 수량 지정', 'Type a quantity'));
+    const amount = amountButton(pending ? t('입력 ', 'Input ') + pending + '_' : '');
     amount.setAttribute('aria-live', 'polite');
     bar.appendChild(amount);
     root.appendChild(bar);
@@ -5066,7 +5152,7 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
       t('검색어를 바꿔 보세요.', 'Try a different filter.')));
   }
   area.appendChild(inspector);
-  if (pickup && !editing) root.appendChild(pickupKeys(pickup, sheet.filter, lang, pick, pickupKey));
+  if (pickup && !editing) root.appendChild(pickupKeys(pickup, sheet.filter, lang, pick, pickupKey, amountButton));
   root.appendChild(area);
 
   if (!editing) {

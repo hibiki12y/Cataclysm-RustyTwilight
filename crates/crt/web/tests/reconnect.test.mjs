@@ -331,6 +331,85 @@ test('a fresh LOOK pointer overrides an unacknowledged zoom even on the old focu
   }
 });
 
+function pickupFrame({ id = '18446744073709551615', marked = 4, quantity = 0 } = {}) {
+  const row = { id, name: 'nail', source: 'ground', category: 'Parts', quantity: '×4',
+    weight_mg: 16000, volume_ml: 10, selection: { hotkey: 'a', units: 4, marked },
+    pick: { cmd: 'action', id: 'pickup/toggle/' + id } };
+  return welcome('player', { mode: 'nearby', map: false, inventory: {
+    title: 'Pick up', filter: '', selected: 0, offset: 0, total: 1, rows: [row],
+    pickup: { marked, quantity, prefix: null, cargo: null },
+  } });
+}
+
+/// Keep a quantity draft local until Apply. Delay the response and try a
+/// second tap, then deliver a refusal and correct the original mark.
+test('touch pickup sends one count for the physical stack and can retry a refusal', async t => {
+  const app = await client(t);
+  const socket = app.open();
+  const screen = app.elements.get('screen-modal');
+  const button = cls => screen.querySelector('.pickup-' + cls);
+  const commands = () => socket.sent.filter(m => m.type === 'command').map(m => m.command);
+  socket.receive(pickupFrame());
+  button('quantity').emit('click');
+  assert(button('amount')?.open, 'touch must open a quantity control');
+  const input = button('count');
+  assert.equal(input.inputMode, 'numeric');
+  assert.equal(input.value, '4');
+  button('less').emit('click');
+  button('less').emit('click');
+  assert.equal(input.value, '2');
+  assert.deepEqual(commands(), []);
+  const apply = button('apply');
+  apply.emit('click');
+  apply.emit('click');
+  const pick = { cmd: 'action', id: 'pickup/quantity/18446744073709551615/2' };
+  assert.deepEqual(commands(), [pick]);
+  socket.receive({ type: 'refused', code: 'not_now', snapshot: pickupFrame().snapshot });
+  apply.emit('click');
+  assert.deepEqual(commands(), [pick], 'a detached control cannot submit');
+  button('quantity').emit('click');
+  assert.equal(button('count').value, '4');
+  button('less').emit('click');
+  button('apply').emit('click');
+  assert.deepEqual(commands(), [pick, { ...pick, id: 'pickup/quantity/18446744073709551615/3' }]);
+  socket.receive({ type: 'snapshot', reply: 'done', snapshot: pickupFrame({ marked: 3 }).snapshot });
+  assert(!button('amount')?.open);
+});
+
+/// A touch draft starts with the pending keyboard count. Invalid input,
+/// Cancel and replacing the stack under an old dialog must send no command.
+test('pickup validates the draft and drops it on cancel or a changed item', async t => {
+  const app = await client(t);
+  const socket = app.open();
+  const screen = app.elements.get('screen-modal');
+  const button = cls => screen.querySelector('.pickup-' + cls);
+  socket.receive(pickupFrame({ quantity: 2 }));
+  button('quantity').emit('click');
+  const input = button('count');
+  assert.equal(input.value, '2');
+  for (const value of ['', '0', '5', '-1', '2.5', '2e0', ' 1']) {
+    input.value = value;
+    input.emit('input');
+    assert(button('apply').disabled, value);
+    button('apply').emit('click');
+  }
+  input.value = '1';
+  input.emit('input');
+  assert(button('less').disabled);
+  for (let i = 0; i < 3; i++) button('more').emit('click');
+  assert.equal(input.value, '4');
+  assert(button('more').disabled);
+  button('cancel').emit('click');
+  assert(!button('amount').open);
+  socket.receive({ type: 'snapshot', reply: 'done', snapshot: pickupFrame().snapshot });
+  button('quantity').emit('click');
+  button('less').emit('click');
+  const old = button('apply');
+  socket.receive({ type: 'snapshot', reply: 'done', snapshot: pickupFrame({ id: '2' }).snapshot });
+  old.emit('click');
+  assert.deepEqual(socket.sent.filter(m => m.type === 'command'), []);
+});
+
 /// A pending direction also moves the cursor. A held zoom with no
 /// new pointer input must leave that move in the server's hands.
 test('LOOK distinguishes a fresh pointer from a held zoom after a direction', async t => {

@@ -544,21 +544,41 @@ impl Session<'_> {
             let key = text.parse::<char>().context("invalid pickup key")?;
             return self.pickup_key(key);
         }
-        let id = choice
-            .strip_prefix("toggle/")
-            .context("unknown pickup choice")?
-            .parse::<u64>()?;
+        let (id, amount) = if let Some(text) = choice.strip_prefix("quantity/") {
+            let (id, count) = text.split_once('/').context("missing pickup quantity")?;
+            ensure!(
+                id.bytes().chain(count.bytes()).all(|b| b.is_ascii_digit()),
+                "invalid pickup quantity"
+            );
+            (id, Some(count.parse::<u32>()?))
+        } else {
+            (
+                choice
+                    .strip_prefix("toggle/")
+                    .context("unknown pickup choice")?,
+                None,
+            )
+        };
+        let id = id.parse::<u64>()?;
         let rows = self.menu.pickup_rows(&self.mission.world);
         let row = rows
             .iter()
             .find(|row| row.item.id == id)
             .context("pickup choice changed")?;
+        let pick = self.menu.pickup.as_mut().unwrap();
+        if let Some(count) = amount {
+            // The quantity dialog belongs to the highlighted stack. Validate
+            // before replacing its mark or consuming a pending keyboard count.
+            ensure!(
+                pick.extended.is_none()
+                    && (1..=row.units).contains(&count)
+                    && self.menu.id.unwrap_or(rows[0].item.id) == id,
+                "pickup quantity changed"
+            );
+            pick.quantity = count;
+        }
         self.menu.id = Some(id);
-        self.menu
-            .pickup
-            .as_mut()
-            .unwrap()
-            .mark(row, row.marked == 0);
+        pick.mark(row, amount.is_some() || row.marked == 0);
         Ok(())
     }
 
