@@ -152,7 +152,8 @@ impl World<'_> {
             .map(|it| it.squares.len() + it.fragments.len())
             .sum();
         let mut room = SQUARES.saturating_sub(kept);
-        if self.blast_sights.len() >= BLASTS || self.hp == 0 {
+        // BN also draws what goes off after the blast that killed.
+        if self.blast_sights.len() >= BLASTS {
             return;
         }
         let pass = if sight.kind == BlastKind::Fire {
