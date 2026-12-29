@@ -4,10 +4,10 @@
 #    include "calendar.h"
 #    include "effect.h"
 #    include "game.h"
+#    include "game/monfaction.h"
 #    include "map/field_type.h"
 #    include "map/map.h"
 #    include "math/rng_scope.h"
-#    include "game/monfaction.h"
 #    include "monster.h"
 #    include "native_saves.h"
 #    include "sounds.h"
@@ -32,9 +32,8 @@ auto place(const std::string& id, const tripoint_bub_ms& p) -> monster& {
 }
 
 auto tell(const std::string& stage, const monster& m) -> void {
-    WARN(
-        stage << " " << m.type->id.str() << " hp " << m.get_hp() << "/" << m.get_hp_max()
-              << " anger " << m.anger << " morale " << m.morale);
+    WARN(stage << " " << m.type->id.str() << " hp " << m.get_hp() << "/" << m.get_hp_max()
+               << " anger " << m.anger << " morale " << m.morale);
 }
 
 /// Apply one damage of the survivor as a blow does: apply_damage, then on_hit.
@@ -126,9 +125,8 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_monster_mood", "[.][crt_native_mo
         save_stage("memory_before");
         strike(bot, 30);
         const auto player_side = mfaction_str_id("player").id();
-        WARN(
-            "faction anger of " << player_side.id().str() << " is "
-                                << bot.get_faction_anger(player_side));
+        WARN("faction anger of " << player_side.id().str() << " is "
+                                 << bot.get_faction_anger(player_side));
         save_stage("memory_hit");
     }
     {
@@ -137,9 +135,8 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_monster_mood", "[.][crt_native_mo
         save_stage("sound_before");
         const auto event = sound_event{.origin = at(1, 0)};
         rabbit.hear_sound(event, 6500, 4000, false, false);
-        WARN(
-            "sound wandf " << rabbit.wandf << " wander " << rabbit.wander_pos.x() - origin.x() << ","
-                           << rabbit.wander_pos.y() - origin.y());
+        WARN("sound wandf " << rabbit.wandf << " wander " << rabbit.wander_pos.x() - origin.x()
+                            << "," << rabbit.wander_pos.y() - origin.y());
         save_stage("sound_heard");
     }
     {
@@ -185,23 +182,20 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_monster_mood", "[.][crt_native_mo
             save_stage("heal_" + p.stage + "_00");
             if (p.burn > 0) { m.add_effect(onfire, time_duration::from_turns(p.burn)); }
             if (p.acid > 0) { m.add_effect(corroding, time_duration::from_turns(p.acid)); }
-            if (p.burn > 0) {
-                WARN(p.stage << " onfire intensity " << m.get_effect_int(onfire));
-            }
+            if (p.burn > 0) { WARN(p.stage << " onfire intensity " << m.get_effect_int(onfire)); }
             if (p.acid > 0) {
                 WARN(p.stage << " corroding intensity " << m.get_effect_int(corroding));
             }
             for (auto turn = 1; turn <= 20; ++turn) {
                 calendar::turn += 1_turns;
                 const auto before = m.get_hp();
-                const auto fire =
-                    m.has_effect(onfire) ? m.get_effect_int(onfire) : 0;
+                const auto fire = m.has_effect(onfire) ? m.get_effect_int(onfire) : 0;
                 m.process_turn();
                 m.set_moves(0);
-                WARN(p.stage << " turn " << turn << " fire before " << fire << " hp before " << before);
-                WARN(
-                    p.stage << " turn " << turn << " hp " << m.get_hp() << " anger " << m.anger
-                            << " morale " << m.morale);
+                WARN(p.stage << " turn " << turn << " fire before " << fire << " hp before "
+                             << before);
+                WARN(p.stage << " turn " << turn << " hp " << m.get_hp() << " anger " << m.anger
+                             << " morale " << m.morale);
                 if (turn == 1 || turn == 2 || turn == 5 || turn == 20) {
                     const auto two = turn < 10 ? "0" + std::to_string(turn) : std::to_string(turn);
                     save_stage("heal_" + p.stage + "_" + two);
@@ -241,10 +235,9 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_monster_mood", "[.][crt_native_mo
                 const auto before = m.get_hp();
                 m.process_turn();
                 m.set_moves(0);
-                WARN(
-                    "dark " << l.stage << " turn " << turn << " light "
-                            << here.ambient_light_at(m.bub_pos()) << " hp " << before << " -> "
-                            << m.get_hp());
+                WARN("dark " << l.stage << " turn " << turn << " light "
+                             << here.ambient_light_at(m.bub_pos()) << " hp " << before << " -> "
+                             << m.get_hp());
             }
             save_stage("dark_" + l.stage + "_10");
             for (const auto& p : here.points_in_radius(at(5, 0), 4)) {

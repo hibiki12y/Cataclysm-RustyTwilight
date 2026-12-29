@@ -41,11 +41,10 @@ auto talk(dialogue& d, const std::string& answer) -> std::string {
 }
 
 auto show(const std::string& when, const npc& who) -> void {
-    WARN(
-        when << " " << who.name << " first_topic " << who.chatbin.first_topic << " offered "
-             << who.chatbin.missions.size() << " assigned " << who.chatbin.missions_assigned.size()
-             << " attitude " << static_cast<int>(who.get_attitude()) << " trust "
-             << who.op_of_u.trust);
+    WARN(when << " " << who.name << " first_topic " << who.chatbin.first_topic << " offered "
+              << who.chatbin.missions.size() << " assigned " << who.chatbin.missions_assigned.size()
+              << " attitude " << static_cast<int>(who.get_attitude()) << " trust "
+              << who.op_of_u.trust);
     for (auto* m : who.chatbin.missions) {
         WARN(when << " offers " << m->get_type().id.str() << " uid " << m->get_id());
     }

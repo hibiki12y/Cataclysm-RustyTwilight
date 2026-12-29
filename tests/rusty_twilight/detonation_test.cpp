@@ -302,10 +302,8 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_death_chain", "[.][crt_native_dea
         int damage;
     };
     const auto targets = std::array{
-        target{.step = 1, .damage = 60},
-        target{.step = 3, .damage = 45},
-        target{.step = 4, .damage = 15},
-        target{.step = 5, .damage = 15},
+        target{.step = 1, .damage = 60}, target{.step = 3, .damage = 45},
+        target{.step = 4, .damage = 15}, target{.step = 5, .damage = 15},
         target{.step = 6, .damage = 0}};
     for (const auto& t : targets) { place_idle("mon_zombie", center + point(t.step, 0)); }
     for (auto x = 0; x <= 6; ++x) {

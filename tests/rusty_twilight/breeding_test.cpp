@@ -88,10 +88,9 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_breeding", "[.][crt_native_breedi
     const auto at = get_avatar().bub_pos();
     const auto start = calendar::turn;
     REQUIRE(get_option<int>("ANIMAL_LIFE_CYCLE_SCALING") == 0);
-    WARN(
-        "start turn " << to_turn<int>(start) << " season days "
-                      << to_days<int>(calendar::season_length()) << " season ratio "
-                      << calendar::season_ratio());
+    WARN("start turn " << to_turn<int>(start) << " season days "
+                       << to_days<int>(calendar::season_length()) << " season ratio "
+                       << calendar::season_ratio());
 
     const auto place = [&](const std::string& id, const point& offset) -> monster& {
         auto* const m = g->place_critter_at(mtype_id(id), at + offset);
@@ -111,18 +110,17 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_breeding", "[.][crt_native_breedi
     auto& old_hen = place("mon_chicken", point(3, -3));
     pet_hen.make_pet();
     pet_dog.make_pet();
-    const auto all = std::vector<monster*>{&hen, &pet_hen, &grouse,  &dog,
-                                           &pet_dog, &pup,  &cow,    &old_hen};
+    const auto all =
+        std::vector<monster*>{&hen, &pet_hen, &grouse, &dog, &pet_dog, &pup, &cow, &old_hen};
     const auto female = seed_for(true);
     const auto male = seed_for(false);
     for (auto* const m : all) {
         const auto roll = rng_scope{female};
         REQUIRE(next_birth(*m) == -1);
         m->try_reproduce();
-        WARN(
-            "first call " << m->type->id.str() << " baby_timer " << next_birth(*m) << " = start + "
-                          << (next_birth(*m) - to_turn<int>(start)) / 86400 << " days, max babies "
-                          << m->type->baby_count);
+        WARN("first call " << m->type->id.str() << " baby_timer " << next_birth(*m) << " = start + "
+                           << (next_birth(*m) - to_turn<int>(start)) / 86400 << " days, max babies "
+                           << m->type->baby_count);
         CHECK(here.i_at(m->bub_pos()).empty());
     }
     CHECK(spawn_points(at).empty());
@@ -139,12 +137,11 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_breeding", "[.][crt_native_breedi
             const auto roll = rng_scope{female};
             m->try_reproduce();
         }
-        WARN(
-            "born " << m->type->id.str() << " pet " << m->is_pet() << " due " << due << " season "
-                    << static_cast<int>(season_of_year(time_point::from_turn(due))) << " called at "
-                    << to_turn<int>(calendar::turn) << " next " << next_birth(*m) << " eggs "
-                    << eggs_at(m->bub_pos()) << " spawns before " << before << " after "
-                    << spawn_points(at));
+        WARN("born " << m->type->id.str() << " pet " << m->is_pet() << " due " << due << " season "
+                     << static_cast<int>(season_of_year(time_point::from_turn(due)))
+                     << " called at " << to_turn<int>(calendar::turn) << " next " << next_birth(*m)
+                     << " eggs " << eggs_at(m->bub_pos()) << " spawns before " << before
+                     << " after " << spawn_points(at));
     }
     // A pup has NO_BREED, although it inherits the reproduction of its parent.
     CHECK(pup.has_flag(MF_NO_BREED));
@@ -159,10 +156,9 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_breeding", "[.][crt_native_breedi
         const auto roll = rng_scope{female};
         old_hen.try_reproduce();
     }
-    WARN(
-        "absence female seed " << female << " due " << long_due << " called at "
-                               << to_turn<int>(calendar::turn) << " next " << next_birth(old_hen)
-                               << " eggs " << eggs_at(old_hen.bub_pos()));
+    WARN("absence female seed " << female << " due " << long_due << " called at "
+                                << to_turn<int>(calendar::turn) << " next " << next_birth(old_hen)
+                                << " eggs " << eggs_at(old_hen.bub_pos()));
     CHECK(next_birth(old_hen) == first + 10 * period);
     capture("breeding_born");
 
@@ -182,10 +178,9 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_breeding", "[.][crt_native_breedi
         here.spawn_monsters(true);
     }
     for (const monster& m : g->all_monsters()) {
-        WARN(
-            "spawned " << m.type->id.str() << " pet " << m.is_pet() << " friendly " << m.friendly
-                       << " at " << (m.bub_pos() - at).x() << "," << (m.bub_pos() - at).y()
-                       << " baby_timer " << next_birth(m));
+        WARN("spawned " << m.type->id.str() << " pet " << m.is_pet() << " friendly " << m.friendly
+                        << " at " << (m.bub_pos() - at).x() << "," << (m.bub_pos() - at).y()
+                        << " baby_timer " << next_birth(m));
     }
     CHECK(spawn_points(at).empty());
     capture("breeding_spawned");
@@ -205,9 +200,8 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_breeding", "[.][crt_native_breedi
         old_dog.try_reproduce();
     }
     CHECK(next_birth(old_dog) == dog_first + 10 * dog_period);
-    WARN(
-        "dog absence due " << dog_first << " called at " << to_turn<int>(calendar::turn) << " next "
-                           << next_birth(old_dog) << " spawns " << spawn_points(at));
+    WARN("dog absence due " << dog_first << " called at " << to_turn<int>(calendar::turn)
+                            << " next " << next_birth(old_dog) << " spawns " << spawn_points(at));
     capture("breeding_absence");
 }
 

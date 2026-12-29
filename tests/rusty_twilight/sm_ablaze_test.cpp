@@ -4,9 +4,9 @@
 #    include "calendar.h"
 #    include "character_turn.h"
 #    include "creature.h"
-#    include "game/damage.h"
 #    include "effect.h"
 #    include "game.h"
+#    include "game/damage.h"
 #    include "item.h"
 #    include "map/map.h"
 #    include "math/rng_scope.h"
@@ -28,15 +28,13 @@ auto tell(const std::string& stage) -> void {
     for (const auto* const part : {"head", "torso", "arm_l", "arm_r", "leg_l", "leg_r"}) {
         const auto id = bodypart_str_id(part);
         const auto burning = who.has_effect(onfire, id);
-        WARN(
-            stage << " " << part << " hp " << who.get_part_hp_cur(id.id()) << " onfire turns "
-                  << (burning ? to_turns<int>(who.get_effect_dur(onfire, id)) : -1) << " intensity "
-                  << (burning ? who.get_effect_int(onfire, id) : 0));
+        WARN(stage << " " << part << " hp " << who.get_part_hp_cur(id.id()) << " onfire turns "
+                   << (burning ? to_turns<int>(who.get_effect_dur(onfire, id)) : -1)
+                   << " intensity " << (burning ? who.get_effect_int(onfire, id) : 0));
     }
     for (const auto* const worn : who.worn) {
-        WARN(
-            stage << " worn " << worn->typeId().str() << " damage " << worn->damage() << " burnt "
-                  << worn->burnt);
+        WARN(stage << " worn " << worn->typeId().str() << " damage " << worn->damage() << " burnt "
+                   << worn->burnt);
     }
     WARN(stage << " downed " << who.has_effect(downed));
 }
@@ -159,17 +157,16 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_sm_ablaze", "[.][crt_native_sm_ab
                 nullptr, bodypart_id("torso"),
                 damage_instance(DT_HEAT, static_cast<float>(amount)));
             if (who.has_effect(onfire, bodypart_str_id("torso"))) {
-                const auto turns =
-                    to_turns<int>(who.get_effect_dur(onfire, bodypart_str_id("torso")));
+                const auto turns = to_turns<int>(
+                    who.get_effect_dur(onfire, bodypart_str_id("torso")));
                 caught++;
                 shortest = std::min(shortest, turns);
                 longest = std::max(longest, turns);
             }
             if (trial == 0) { WARN("bare heat " << amount << " dealt " << dealt.total_damage()); }
         }
-        WARN(
-            "bare heat " << amount << " caught " << caught << " of 1000, turns " << shortest
-                         << " to " << longest);
+        WARN("bare heat " << amount << " caught " << caught << " of 1000, turns " << shortest
+                          << " to " << longest);
     }
 }
 

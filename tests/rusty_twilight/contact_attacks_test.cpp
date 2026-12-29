@@ -6,9 +6,9 @@
 #    include "game.h"
 #    include "item.h"
 #    include "map/map.h"
-#    include "mattack_common.h"
 #    include "math/rng_scope.h"
 #    include "mattack_actors.h"
+#    include "mattack_common.h"
 #    include "monster.h"
 #    include "mtype.h"
 #    include "native_saves.h"
@@ -50,7 +50,9 @@ auto measure_contact(const contact_row& row, const int uses) -> void {
     get_map().build_map_cache(0);
     // A thrown survivor also takes damage from the landing, so the throw is off here.
     auto special = std::unique_ptr<mattack_actor>(m->type->special_attacks.at(row.attack)->clone());
-    if (auto* const melee = dynamic_cast<melee_actor*>(special.get())) { melee->throw_strength = 0; }
+    if (auto* const melee = dynamic_cast<melee_actor*>(special.get())) {
+        melee->throw_strength = 0;
+    }
     auto moved = 0;
     auto harmed = 0;
     auto not_used = 0;
@@ -104,8 +106,8 @@ auto measure_contact(const contact_row& row, const int uses) -> void {
         }
     }
     std::cout << "MEASURE contact " << row.name << " " << row.monster << " " << row.attack
-              << " uses " << uses << " not_used " << not_used << " harmed " << harmed
-              << " dodge " << who.get_dodge() << " flung " << moved << " move_cost";
+              << " uses " << uses << " not_used " << not_used << " harmed " << harmed << " dodge "
+              << who.get_dodge() << " flung " << moved << " move_cost";
     for (const auto& [value, count] : costs) { std::cout << " " << value << ":" << count; }
     std::cout << std::endl << "MEASURE contact " << row.name << " parts";
     for (const auto& [value, count] : parts) { std::cout << " " << value << ":" << count; }
@@ -134,7 +136,8 @@ auto strip_survivor() -> void {
 /// without skills, to get the parts, damage and effects of each. Then save a
 /// poisoned survivor after snake and triffid blows, and a signal maw before and
 /// after its first uncanny dodge of a shot.
-TEST_CASE_METHOD(native_saves, "rusty_twilight_contact_attacks", "[.][crt_native_contact_attacks]") {
+TEST_CASE_METHOD(
+    native_saves, "rusty_twilight_contact_attacks", "[.][crt_native_contact_attacks]") {
     prepare("CRT Fang", point(8, 8));
     set_time(calendar::turn_zero + 12_hours);
     use_real_mapgen();
@@ -179,8 +182,8 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_contact_attacks", "[.][crt_native
         auto* const m = g->place_critter_at(mtype_id(id), origin + point_east);
         REQUIRE(m != nullptr);
         m->no_extra_death_drops = true;
-        const auto wanted = efftype_id(std::string(id) == "mon_rattlesnake" ? "badpoison"
-                                                                              : "paralyzepoison");
+        const auto wanted = efftype_id(
+            std::string(id) == "mon_rattlesnake" ? "badpoison" : "paralyzepoison");
         auto blows = 0;
         while (!who.has_effect(wanted) && blows < 200) {
             who.set_all_parts_hp_to_max();

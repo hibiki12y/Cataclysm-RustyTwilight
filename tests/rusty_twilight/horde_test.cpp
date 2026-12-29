@@ -148,10 +148,8 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_horde", "[.][crt_native_overmap_h
     }
     for (auto& m : g->all_monsters()) {
         const auto sm = project_to<coords::sm>(m.abs_pos());
-        WARN(
-            "spawned at " << m.type->id.str() << " sm offset " << sm.x() - center.x() << ","
-                          << sm.y() - center.y() << " hp " << m.get_hp() << " wander "
-                          << m.wandf);
+        WARN("spawned at " << m.type->id.str() << " sm offset " << sm.x() - center.x() << ","
+                           << sm.y() - center.y() << " hp " << m.get_hp() << " wander " << m.wandf);
     }
     here.spawn_monsters(true);
     CHECK(census("spawned again") == first);
@@ -164,13 +162,13 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_horde", "[.][crt_native_overmap_h
             g->clear_zombies();
             om.clear_mon_groups();
             const auto roll = rng_scope{value};
-            place(
-                center, {.type = "GROUP_ZOMBIE",
-                         .offset = point(3, 0),
-                         .population = population,
-                         .horde = true,
-                         .behaviour = "roam",
-                         .interest = 50});
+            place(center,
+                  {.type = "GROUP_ZOMBIE",
+                   .offset = point(3, 0),
+                   .population = population,
+                   .horde = true,
+                   .behaviour = "roam",
+                   .interest = 50});
             here.spawn_monsters(true);
             auto n = 0;
             for (auto& m : g->all_monsters()) {
@@ -183,13 +181,13 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_horde", "[.][crt_native_overmap_h
     for (const auto population : {1, 2, 3, 10, 11}) {
         g->clear_zombies();
         om.clear_mon_groups();
-        place(
-            center, {.type = "GROUP_BEE",
-                     .offset = point(3, 0),
-                     .population = population,
-                     .horde = true,
-                     .behaviour = "roam",
-                     .interest = 50});
+        place(center,
+              {.type = "GROUP_BEE",
+               .offset = point(3, 0),
+               .population = population,
+               .horde = true,
+               .behaviour = "roam",
+               .interest = 50});
         here.spawn_monsters(true);
         auto n = 0;
         for (auto& m : g->all_monsters()) {
