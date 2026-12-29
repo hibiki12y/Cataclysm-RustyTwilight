@@ -605,11 +605,14 @@ fn a_monster_at_the_car_is_reported() {
         }
     }
     let news = crate::view::messages::news(&game, true, false);
-    for (language, label) in [(Language::Ko, "차량 파손"), (Language::En, "Vehicle hit")] {
+    for (language, label, car) in [
+        (Language::Ko, "차량 파손", "자동차  -"),
+        (Language::En, "Vehicle hit", "Car  -"),
+    ] {
         assert!(
             news.iter().any(|m| {
                 let line = m.text(language);
-                line.starts_with(label) && line.contains("Car  -")
+                line.starts_with(label) && line.contains(car)
             }),
             "{label}"
         );

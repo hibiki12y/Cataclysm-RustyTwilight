@@ -73,3 +73,79 @@ fn food_tells_how_its_place_keeps_it_fresh() {
         assert_eq!(ko.contains("방지하지 못합니다"), line == open, "{ko}");
     }
 }
+
+/// A note shows what is written on it in place of the words for all notes, as
+/// BN `item::info` does. The save of BN names the text of the first one. The
+/// others have none, like every note in an older save of this game: each gets
+/// one from its number, so it must be the same text after a save and in the
+/// hand. The saved file must not tell the text, and nothing in it may change
+/// because someone read it. How: six notes on the square, two languages.
+#[test]
+fn a_note_shows_its_own_text_and_keeps_it() {
+    let note = || json!({"typeid": "survnote"});
+    let known = json!({"typeid": "survnote", "snip_id": "note_1"});
+    let mut notes = vec![known];
+    notes.extend((0..5).map(|_| note()));
+    let game = imported("t_floor", None, &notes);
+    let ko = Tongue::bundled_korean();
+    let read = |game: &Session, language: Language| -> Vec<(u64, String)> {
+        let world = &game.mission.world;
+        let ids = world.ground_instances_at(WEST).flat_map(|it| {
+            (0..u64::from(it.count)).map(move |n| crt_core::ItemInstance {
+                id: it.id + n,
+                ..it
+            })
+        });
+        ids.map(|it| {
+            let text = language.item_description(&game.mission, world, it);
+            (it.id, text.unwrap())
+        })
+        .collect()
+    };
+    let before = crate::client::tests::encode(&game);
+    let (en, korean) = (read(&game, Language::En), read(&game, ko));
+    assert_eq!(en.len(), 6);
+    let first = "\"WE WERE RIGHT THE GOVERNMENT DID IT\"";
+    assert!(en.iter().any(|(_, text)| text == first), "{en:?}");
+    let texts: std::collections::BTreeSet<_> = en.iter().map(|(_, text)| text).collect();
+    assert!(texts.len() > 3, "{en:?}");
+    for ((_, english), (_, korean)) in en.iter().zip(&korean) {
+        assert!(!english.starts_with("A scrap of paper"), "{english}");
+        assert!(
+            korean.contains(|ch| ('가'..='힣').contains(&ch)),
+            "{korean}"
+        );
+    }
+    assert_eq!(crate::client::tests::encode(&game), before);
+    let saved = String::from_utf8_lossy(before.as_ref()).into_owned();
+    assert!(!saved.contains("THE GOVERNMENT DID IT"));
+
+    let mut game = crate::controls::panels::tests::reload(&game);
+    assert_eq!(read(&game, Language::En), en);
+    let (id, text) = en.last().unwrap().clone();
+    game.mission.world.apply(crt_core::Action::Pickup(id));
+    let carried = game.mission.world.instance(id).unwrap();
+    assert!(carried.position.is_none());
+    let text_in_hand = Language::En.item_description(&game.mission, &game.mission.world, carried);
+    assert_eq!(text_in_hand, Some(text));
+}
+
+/// The log names an item as the windows do. Its Korean lines are written
+/// without a language file, and once had the English name of the data. How:
+/// drop a newspaper and read the last line in both languages.
+#[test]
+fn the_log_names_a_dropped_paper_in_korean() {
+    let mut game = imported("t_floor", None, &[json!({"typeid": "years_old_newspaper"})]);
+    let world = &mut game.mission.world;
+    let id = world.ground_instances_at(WEST).next().unwrap().id;
+    world.apply(crt_core::Action::Pickup(id));
+    let kind = world.instance(id).unwrap().kind;
+    let both = crate::view::messages::both(crate::view::marks::Tone::Plain, |view| {
+        Some(view.dropped(&game.mission, kind))
+    });
+    let both = both.unwrap();
+    assert!(both.text(Language::Ko).starts_with("신문지(을)를 "));
+    assert!(both
+        .text(Language::En)
+        .starts_with("You drop your newspaper page"));
+}

@@ -231,6 +231,7 @@ function compassArrow(dx, dy, scenario) {
   return table[sy + 1][sx + 1];
 }
 
+/** `body_part_hp_bar_ui_text`, which BN fills up to five columns. */
 function shortLimbLabel(id, fallback, lang) {
   if (isKorean(lang)) {
     switch (id) {
@@ -238,8 +239,8 @@ function shortLimbLabel(id, fallback, lang) {
       case 'torso': return '상체';
       case 'arm_l': return '왼팔';
       case 'arm_r': return '오른팔';
-      case 'leg_l': return '왼다리';
-      case 'leg_r': return '오른다리';
+      case 'leg_l': return '좌다리';
+      case 'leg_r': return '우다리';
       default: return fallback || id;
     }
   }
@@ -727,7 +728,7 @@ export function renderSidebar(els, state, handlers = {}) {
         const row = el('div', 'limb-row');
         const hp = Number.isFinite(limb.hp) ? limb.hp : 0;
         const maxHp = Math.max(1, Number.isFinite(limb.max_hp) ? limb.max_hp : 1);
-        row.appendChild(el('span', `limb-label ${limbLabelClass(limb)}`, `${shortLimbLabel(limb.id, limb.label, lang).padEnd(isKorean(lang) ? 0 : 5)}:`));
+        row.appendChild(el('span', `limb-label ${limbLabelClass(limb)}`, `${shortLimbLabel(limb.id, limb.label, lang).padEnd(isKorean(lang) ? 3 : 5)}:`));
         row.appendChild(barNode(limb.fractured ? mendingBar(hp, maxHp, limb.splinted) : hpBar(hp, maxHp)));
         row.title = [`${limb.label ?? limb.id}: ${hp}/${maxHp}`, ...limbConditions(limb, lang)].join(' · ');
         els.bnLimbs.appendChild(row);
@@ -2225,6 +2226,10 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
   const split = el('div', 'list-split-body');
   const rowsWrap = el('div', 'list-scroll-wrap');
   const rows = Array.isArray(list.rows) ? list.rows : [];
+  // The text of one thing, a line per row. No row has more to tell.
+  if (['look', 'listitems'].includes(list.id) && rows.length && rows.every(row => !row.detail && row.cells?.length === 1)) {
+    split.className += ' is-text';
+  }
   const editor = handlers.keymap === 'bn' && nearbyEditor(snapshot);
   const itemTab = nearby && (!list.tabs || list.tabs.active === 0) && (editor || nearbyChoice(list, 'o'));
   const visibleRows = windowedSlice(rows, selectedIndex, MAX_MODAL_DOM_ROWS);
