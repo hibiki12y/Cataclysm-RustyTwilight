@@ -236,7 +236,9 @@ pub use super::mutations::ShellForm;
 pub use super::mutations::SLIMESPRING_HEMMED_IN;
 pub use super::needs::NeedDeath;
 pub use super::needs::Needs;
-pub use super::news::{FieldLine, FieldNews, HalluNews, ShotEffect, WorldNews};
+pub use super::news::{
+    FieldLine, FieldNews, FriendMove, FriendNews, HalluNews, ShotEffect, WorldNews,
+};
 pub use super::ownership::{TheftReport, ThiefMode};
 pub use super::parasites::Infestation;
 pub use super::ranged::ActiveExplosive;

@@ -99,7 +99,7 @@ impl Slot for Pushed {
     }
     fn validate(&self, world: &World<'_>, _: &Map<'_>, _: &Monster<'_>, _: u64) -> Result<()> {
         ensure!(
-            world.advanced_tactics_enabled(),
+            world.advanced_tactics_enabled() || world.in_wave(gates::COMBAT_DISPLACE_FRIENDS),
             "invalid monster push debt"
         );
         Ok(())
@@ -193,8 +193,9 @@ impl Monster<'_> {
         }
     }
 
-    /// Pay for a push, the pusher as well as its victim.
-    pub(super) fn push_moves(&mut self, moves: u32) {
+    /// Pay for a push, the pusher as well as its victim. A save has to know
+    /// why the debt is there.
+    pub(in crate::world) fn push_moves(&mut self, moves: u32) {
         self.charge_moves(moves);
         if self.move_debt_hundredths() > 0 {
             self.timers.state.pushed = Some(Box::new(Pushed {}));

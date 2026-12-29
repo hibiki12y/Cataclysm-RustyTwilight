@@ -1,6 +1,7 @@
 //! Exercise the ordinary companion menu from an imported world. The player's
 //! attempt and the animal's actual step have independent movement costs.
 use super::*;
+use crt_core::{FriendMove, WorldNews};
 
 fn dog() -> Value {
     json!({"typeid":"mon_dog","friendly":-1,"pos_abs":[-6,-7,0],"hp":20,
@@ -191,5 +192,70 @@ fn pet_push_rejects_inconsistent_snapshots_and_old_commands() {
             "{path}"
         );
         assert_eq!(state(&target), before);
+    }
+}
+
+fn told(w: &mut World<'_>) -> Vec<(FriendMove, Option<String>)> {
+    let news = w.take_news().into_iter();
+    news.filter_map(|n| match n {
+        WorldNews::Friend(friend) => Some((friend.how, friend.name)),
+        _ => None,
+    })
+    .collect()
+}
+
+/// A pet of a BN save stands in the way. A step has to change places with it
+/// instead of hitting it, and the line has to use the name that it got.
+#[test]
+fn a_step_changes_places_with_an_imported_pet() {
+    let save = pen(dog(), "t_floor", json!([]));
+    let mut w = game(&save);
+    let (from, to) = (w.player(), w.monsters()[0].position);
+    assert_eq!(w.apply(Action::Step(East)), Outcome::Moved);
+    assert_eq!((w.player(), w.monsters()[0].position), (to, from));
+    assert_eq!(w.monsters()[0].hp, 20);
+    assert_eq!(
+        told(&mut w),
+        [(FriendMove::Displaced, Some("Cedar".to_owned()))]
+    );
+    resume(&save, &w);
+}
+
+/// A rider keeps the saddle, so BN pushes the pet to an empty neighbor of its
+/// square. Try it in the open and in a cell with no other floor, where both
+/// have to stay as they are.
+#[test]
+fn a_rider_pushes_a_pet_out_of_the_way() {
+    for (floor, how) in [
+        (json!([["t_floor", 144]]), FriendMove::Pushed),
+        (
+            json!([["t_rock", 65], ["t_floor", 2], ["t_rock", 77]]),
+            FriendMove::Hemmed,
+        ),
+    ] {
+        let mut raw = fear::pair();
+        raw["active_monsters"][1] = dog();
+        let files = Files::new();
+        fs::remove_file(files.0.join("master.gsav")).unwrap();
+        fs::remove_file(files.0.join("o.-1.-1")).unwrap();
+        files.map(&json!([{"version":30,"coordinates":[-1,-1,0],"terrain":floor}]));
+        files.write("test.sav", raw);
+        let save = files.load().unwrap();
+        let mut w = combat::game(&save);
+        let start = w.player();
+        let there = start.neighbor(East).unwrap();
+        let pushed = how == FriendMove::Pushed;
+        let result = w.apply(Action::Step(East));
+        assert_eq!(result == Outcome::Moved, pushed);
+        assert_eq!(result == Outcome::Blocked, !pushed);
+        assert!(w.elapsed_moves() > 0);
+        assert_eq!(w.player(), if pushed { there } else { start });
+        let pet = w.monsters().iter().find(|m| m.kind.id() == "mon_dog");
+        let pet = pet.unwrap();
+        assert_eq!(pet.hp, 20);
+        assert_ne!(pet.position, w.player());
+        assert_eq!(pet.position == there, !pushed);
+        assert!(w.is_riding());
+        assert_eq!(told(&mut w)[0].0, how);
     }
 }

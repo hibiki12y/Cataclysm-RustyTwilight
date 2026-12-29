@@ -3,8 +3,9 @@
 //! client asks, and a step of a replay is never held back.
 use super::contact::env_immune;
 use crate::{
-    world::items::has_flag, Cell, DamageType, Direction, EdgeSquare, FieldKind, MonsterAttitude,
-    Point, Trap, World,
+    world::{items::has_flag, vehicles::step_offset},
+    Cell, DamageType, Direction, EdgeSquare, FieldKind, Monster, MonsterAttitude, Point, Trap,
+    World,
 };
 
 /// Why BN asks before this step.
@@ -35,14 +36,17 @@ impl<'a> World<'a> {
         if !self.steps_freely() || self.senses_enabled() && !self.can_see(to) {
             return None;
         }
-        if let Some(there) = self.zombies.iter().find(|m| m.position == to && m.hp > 0) {
+        if self.fixed_friend(dir).is_some() {
+            return None;
+        }
+        // A friend makes room, so its square is as good as empty.
+        if let Some(there) = self
+            .zombies
+            .iter()
+            .find(|m| m.position == to && m.hp > 0 && !self.befriended(m))
+        {
             // Somebody who cannot be seen must not show in a question.
-            let neutral = self.can_see_monster(there)
-                && there.timers.struck_until <= self.elapsed_moves
-                && matches!(
-                    there.attitude(self.player),
-                    MonsterAttitude::Ignore | MonsterAttitude::Flee
-                );
+            let neutral = self.can_see_monster(there) && self.left_alone(there);
             return neutral.then_some(StepWarning::Neutral);
         }
         if self.npc_at(to).is_some() {
@@ -73,11 +77,28 @@ impl<'a> World<'a> {
     /// The same for a square of the next area as the survivor sees it. A
     /// remembered square says nothing: what is there now is not known.
     pub fn edge_step_warning(&self, square: &EdgeSquare<'a>) -> Option<StepWarning<'a>> {
-        let EdgeSquare::Shown { cell, objects, .. } = square else {
+        let EdgeSquare::Shown {
+            at, cell, objects, ..
+        } = square
+        else {
             return None;
         };
+        let there = objects.monster_slot.and_then(|slot| {
+            let dir = Direction::ALL.into_iter().find(|&dir| {
+                let (dx, dy) = step_offset(dir);
+                let Point { x, y } = self.player;
+                [x as i16 + i16::from(dx), y as i16 + i16::from(dy)] == *at
+            })?;
+            let (id, _) = self.scenario_neighbor(dir)?;
+            let area = self.zones.parked.get(&id)?;
+            area.monsters.iter().find(|m| m.spawn_index == slot)
+        });
+        let friend = there.is_some_and(|m| self.befriended(m));
+        if self.steps_freely() && there.is_some_and(|m| self.left_alone(m)) {
+            return Some(StepWarning::Neutral);
+        }
         if !self.steps_freely()
-            || objects.monster.is_some()
+            || objects.monster.is_some() && !friend
             || objects.resident.is_some()
             || cell.move_cost().is_none()
         {
@@ -103,6 +124,15 @@ impl<'a> World<'a> {
             dangers.push(StepDanger::Ground(*cell));
         }
         (!dangers.is_empty()).then_some(StepWarning::Danger(dangers))
+    }
+
+    /// A neighbor that BN calls neutral, unless the survivor struck it lately.
+    fn left_alone(&self, m: &Monster<'_>) -> bool {
+        m.timers.struck_until <= self.elapsed_moves
+            && matches!(
+                m.attitude_at_distance(1, false),
+                MonsterAttitude::Ignore | MonsterAttitude::Flee
+            )
     }
 
     /// Whether a key moves the survivor and not a vehicle, or a web first.

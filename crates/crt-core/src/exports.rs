@@ -511,7 +511,9 @@ pub use crate::world::{ButcheryReport, Carved};
 pub use crate::world::{Collapse, FoodStation, Nerves, Struck};
 pub use crate::world::{DamageReport, Flared};
 pub use crate::world::{Disarm, Pocketed, Steal, TheftReport, ThiefMode};
-pub use crate::world::{FieldLine, FieldNews, HalluNews, ShotEffect, WorldNews};
+pub use crate::world::{
+    FieldLine, FieldNews, FriendMove, FriendNews, HalluNews, ShotEffect, WorldNews,
+};
 pub use crate::world::{FurnaceState, ProcessingKind, VesselView};
 pub use crate::world::{GenomeScan, UseNote};
 pub use crate::world::{ImplantSign, SignKind};
