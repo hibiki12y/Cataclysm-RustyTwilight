@@ -1,7 +1,7 @@
 //! A direction prompt and automatic selection use the same set of squares.
 //! A player may also deliberately examine an unmarked square.
 use super::*;
-use crate::view::scene::MapWindow;
+use crate::{controls::tool_uses, view::scene::MapWindow};
 use crt_core::EdgeSquare;
 
 mod vehicle;
@@ -114,6 +114,7 @@ impl<'a> Session<'a> {
                 .filter(|&at| world.map().at(at).is_some() && !world.vehicle_wall(here, at))
                 .filter(|&at| leap(self, at).is_some_and(|offer| offer.plan.is_ok()))
                 .collect(),
+            _ if self.choosing_use_square() => tool_uses::squares(world, &self.panel),
             _ => Vec::new(),
         }
     }

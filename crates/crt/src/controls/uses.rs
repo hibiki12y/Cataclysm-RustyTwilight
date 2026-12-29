@@ -4,12 +4,14 @@ use std::collections::BTreeSet;
 
 use crate::messages::Message;
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{combat_tool_needs_square, Direction, ItemUse, UseRule, World, CAMERA_WIPE_SLOT};
+use crt_core::{
+    combat_tool_needs_square, Direction, ItemUse, Point, UseRule, World, CAMERA_WIPE_SLOT,
+};
 
 use super::{
     care, gadget_uses,
     panels::{Deed, Page, PanelDef, Said, Step, NO_ROW},
-    treatment_choices, Session,
+    tool_uses, treatment_choices, Session,
 };
 use crate::view::{
     marks::Tone,
@@ -128,17 +130,32 @@ impl Session<'_> {
         let first = options.next();
         let single = options.next().is_none();
         let gear = gear_row(world, id);
-        let Some(selected) = first.and_then(row).or(gear) else {
+        let tools: Vec<_> = world
+            .tool_uses()
+            .into_iter()
+            .filter(|it| it.item == id)
+            .filter_map(|it| tool_uses::row_for(id, it.action))
+            .collect();
+        // BN shows no menu for a tool with a single use.
+        if let ([tool], None, None) = (tools.as_slice(), first, gear) {
+            return self.apply_once(*tool);
+        }
+        let tool = tools.first().copied();
+        let Some(selected) = first.and_then(row).or(tool).or(gear) else {
             return self.inspect_special_use(id);
         };
-        if let Some(denied) = first.filter(|it| single && gear.is_none() && it.denial.is_some()) {
+        if let Some(denied) = first.filter(|it| single && gear.is_none() && tool.is_none() && it.denial.is_some()) {
             let why = |language| refusal(language, world, denied).unwrap_or_default();
             let message = Message::new(Tone::Warn, &why(Language::Ko), &why(Language::En));
             self.cancel();
             self.tell(message);
             return Ok(());
         }
-        if gear.is_none() && single && first.is_some_and(|it| immediate_use(world, it)) {
+        if gear.is_none()
+            && tool.is_none()
+            && single
+            && first.is_some_and(|it| immediate_use(world, it))
+        {
             self.cancel();
             self.perform(&PANEL, selected, Deed::Act('.'))?;
             return Ok(());
@@ -151,6 +168,46 @@ impl Session<'_> {
             row: NO_ROW,
         });
         self.pick(PANEL.id, selected, super::panels::SELECT)
+    }
+
+    /// Whether a direction now answers the question of a used item. BN acts at
+    /// once on the square; the campaigns of CRT move a cursor first.
+    pub(crate) fn choosing_use_square(&self) -> bool {
+        self.mission.scenario_world()
+            && self.panel().is_some_and(|menu| {
+                menu.cursor.is_some_and(|cursor| !cursor.area)
+                    && [PANEL.id, actions::PANEL.id].contains(&menu.id.as_str())
+                    && menu.row.map_or(true, |row| {
+                        // BN looks around for the target of an artifact.
+                        used_action(&self.mission.world, row) != Some("ARTIFACT")
+                    })
+            })
+    }
+
+    /// The chosen square ends the question, also when it does not fit.
+    pub(super) fn use_on_square(&mut self, at: Point) -> Result<()> {
+        let (id, row) = (self.panel.id.clone(), self.panel.row.unwrap_or(0));
+        let result = self.choose(&id, row, Deed::Square(at));
+        self.back_to_map(result)
+    }
+
+    /// Use a tool with one action from another screen.
+    fn apply_once(&mut self, row: u64) -> Result<()> {
+        let result = self.begin(PANEL.id, row, Deed::Act('.'));
+        self.back_to_map(result)
+    }
+
+    /// A refusal of BN closes the menu and leaves its line in the log.
+    fn back_to_map(&mut self, result: Result<()>) -> Result<()> {
+        match result.map_err(|error| error.downcast::<Said>()) {
+            Ok(()) => Ok(()),
+            Err(Ok(Said(message))) => {
+                self.cancel();
+                self.observe_message(message);
+                Ok(())
+            }
+            Err(Err(error)) => Err(error),
+        }
     }
 }
 
@@ -202,6 +259,12 @@ pub(crate) fn row(it: &ItemUse) -> Option<u64> {
     row_for(it.item, it.slot)
 }
 
+/// The BN action of a plain row.
+pub(crate) fn used_action<'a>(world: &'a World, row: u64) -> Option<&'a str> {
+    let (item, slot) = unpacked(row).ok()?;
+    Some(world.use_action(item, slot)?.1.action.as_str())
+}
+
 fn unpacked(row: u64) -> Result<(u64, usize)> {
     let (item, slot) = (row / SLOTS, row % SLOTS);
     let slot = if item == 0 {
@@ -215,6 +278,9 @@ fn unpacked(row: u64) -> Result<(u64, usize)> {
 fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     if super::gear::owns(row) {
         return super::gear::choose(game, row, deed);
+    }
+    if tool_uses::owns(row) {
+        return tool_uses::choose(game, row, deed);
     }
     let (item, slot) = unpacked(row)?;
     if gadget_uses::owns(&game.mission.world, row, item, slot) {

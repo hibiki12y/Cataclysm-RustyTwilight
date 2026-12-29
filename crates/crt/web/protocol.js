@@ -697,7 +697,7 @@ function answersScenarioPrompt(snapshot, key, code) {
   if (mode === 'move') return Boolean(scenarioMoveChoices(snapshot));
   if (mode === 'open' || mode === 'close' || mode === 'reach') return true;
   if (mode !== 'panel') return false;
-  if (map) return ['examine', 'pickup', 'peek', 'jump', 'smash', 'drop_adj'].includes(list?.id);
+  if (map) return ['examine', 'pickup', 'peek', 'jump', 'smash', 'drop_adj'].includes(list?.id) || Boolean(list?.direction);
   if (list?.id === 'listitems') return !NEARBY_SCROLL.has(key);
   if (list?.id === 'examine' && list.npc_confirmation) return true;
   if (list?.id === 'jump') return list.actions?.some(item => item.key === key);

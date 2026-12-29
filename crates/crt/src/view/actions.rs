@@ -74,9 +74,10 @@ impl Language {
                     item(Some(key), label, Command::Key { key })
                 })
                 .collect();
-            if game.panel().is_some_and(|m| {
-                matches!(m.id.as_str(), "examine" | "pickup" | "smash" | "drop_adj")
-            }) {
+            if game
+                .panel()
+                .is_some_and(|m| !matches!(m.id.as_str(), "peek" | "jump"))
+            {
                 choices.insert(
                     4,
                     item(

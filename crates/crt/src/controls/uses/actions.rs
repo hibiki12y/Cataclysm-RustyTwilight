@@ -13,7 +13,7 @@ use crate::{
     controls::{
         gadget_uses, gear, homestead,
         panels::{After, Deed, PanelDef, Step},
-        Session,
+        tool_uses, Session,
     },
     view::{panels::PanelRow, Language},
 };
@@ -112,6 +112,18 @@ impl<'a> Candidate<'a> {
         })
     }
 
+    fn from_tool(world: &World, it: &crt_core::ToolUse) -> Option<Self> {
+        let required = world.item_definition(it.kind)?.charges_per_use;
+        let remaining = world.running_charges(it.item).unwrap_or(0);
+        (remaining >= required).then_some(Self {
+            action: it.action,
+            row: tool_uses::row_for(it.item, it.action)?,
+            item: it.item,
+            required,
+            remaining,
+        })
+    }
+
     /// The firestarter actor belongs to the work system. It still has
     /// a real use slot, so the saved choice can keep this exact lighter.
     fn firestarter(world: &World, item: u64) -> Option<Self> {
@@ -147,6 +159,12 @@ pub(crate) fn candidates<'a>(
         .chain(
             rows.iter()
                 .filter_map(|row| Candidate::from_gear(world, row)),
+        )
+        .chain(
+            world
+                .tool_uses()
+                .iter()
+                .filter_map(|it| Candidate::from_tool(world, it)),
         )
         .chain(repair::available(game).into_iter().map(|work| work.tool))
         .collect();
@@ -217,8 +235,11 @@ fn light(game: &mut Session, item: u64, deed: &Deed) -> Result<Step> {
 /// Gear and gadget subpages encode the complete choice in their own rows.
 /// Recompute the tool for a direct use even during replay without an open list.
 fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
-    let world = &game.mission.world;
     let (item, slot) = super::unpacked(row)?;
+    if tool_uses::is_page(row) {
+        return tool_uses::choose(game, row, deed);
+    }
+    let world = &game.mission.world;
     let next = if repair::owns(row) {
         repair::choose(game, row, deed)?
     } else if gear::Choice::read(row).is_some()

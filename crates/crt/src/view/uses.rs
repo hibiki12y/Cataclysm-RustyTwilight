@@ -10,8 +10,8 @@ use crt_core::{
 use super::{marks::Tone, panels::ListPanel, panels::PanelRow, seconds, Language};
 use crate::{
     controls::{
-        gadget_uses, treatment_choices,
-        uses::{gear_row, page_item, row, PANEL},
+        gadget_uses, tool_uses, treatment_choices,
+        uses::{gear_row, page_item, row, used_action, PANEL},
         PanelMenu, Session,
     },
     messages::Message,
@@ -117,6 +117,34 @@ const LABELS: &[(&str, &str)] = &[
 const QUALITIES: &[(&str, &str, &str)] =
     &[("SCREW_FINE", "정밀 나사 돌리기", "fine screw driving")];
 
+/// How BN asks for the square of a use.
+const QUESTIONS: &[(&str, &str, &str)] = &[
+    ("firestarter", "어디를 밝힙니까?", "Light where?"),
+    ("deploy_furn", "어디에 설치합니까?", "Deploy where?"),
+    ("inscribe", "어디에 씁니까?", "Write where?"),
+    ("paint_stuff", "어디에 스프레이를 뿌립니까?", "Spray where?"),
+    ("LADDER", "어디에 사다리를 둡니까?", "Put the ladder where?"),
+    (
+        "EXTINGUISHER",
+        "어디에 스프레이를 뿌립니까?",
+        "Spray where?",
+    ),
+    ("TAZER", "어디에 전기충격을 줍니까?", "Shock where?"),
+    ("TAZER2", "어디에 전기충격을 줍니까?", "Shock where?"),
+];
+
+/// The question over the map while the player chooses a square, or the name
+/// of the use when BN has no fixed words.
+fn question(world: &World, menu: &PanelMenu, language: Language) -> Option<String> {
+    if let Some(title) = tool_uses::title(world, menu, language) {
+        return Some(title);
+    }
+    menu.cursor?;
+    let action = used_action(world, menu.row?)?;
+    let &(_, ko, en) = QUESTIONS.iter().find(|(id, ..)| *id == action)?;
+    Some(language.text(ko, en).to_owned())
+}
+
 fn label(language: Language, english: &str) -> String {
     if let Some(found) = language.lookup_inline(english, None, None) {
         return found.to_owned();
@@ -159,6 +187,9 @@ pub(crate) fn note_words(language: Language, world: &World, note: crt_core::Dose
 
 pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> ListPanel {
     if let Some(page) = gadget_uses::page(game, menu, language) {
+        return page;
+    }
+    if let Some(page) = tool_uses::page(game, menu, language) {
         return page;
     }
     if let Some(page) = menu.pages.last() {
@@ -237,7 +268,8 @@ fn main_list(game: &Session, menu: &PanelMenu, language: Language, uses: &[ItemU
     let tr = |ko, en| language.text(ko, en);
     let world = &game.mission.world;
     let gear = super::gear::entries(game, language);
-    let title = if uses.is_empty() && gear.is_empty() {
+    let tools = tool_uses::rows(world, language);
+    let title = if uses.is_empty() && gear.is_empty() && tools.is_empty() {
         tr(
             "물품 사용: 사용할 물품이 없습니다",
             "Use item: nothing to use",
@@ -280,7 +312,12 @@ fn main_list(game: &Session, menu: &PanelMenu, language: Language, uses: &[ItemU
             Some(entry)
         })
         .collect();
+    list.rows.extend(tools);
     list.rows.extend(gear);
+    if let Some(title) = question(world, menu, language) {
+        list.title = title;
+    }
+    list.direction = game.choosing_use_square();
     list.action('.', tr("사용", "Use"));
     // The keys of the parts that the chosen remedy can treat.
     let chosen = match menu.row {

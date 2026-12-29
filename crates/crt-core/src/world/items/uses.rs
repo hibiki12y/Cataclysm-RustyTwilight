@@ -22,6 +22,8 @@ mod surface;
 pub(in crate::world) use surface::SurfaceMarks;
 pub use surface::{Inscription, TileMark};
 mod survey;
+mod tools;
+pub use tools::{ToolUse, TOOL_ACTIONS};
 mod transform;
 mod trinkets;
 pub(in crate::world) mod wiring;

@@ -1116,12 +1116,13 @@ export function renderSidebar(els, state, handlers = {}) {
 
 // Adjacent interactions execute on a direction. The free look cursor and
 // area selection still move first and use a separate confirmation.
-function directionPrompt(id) {
-  return ['pickup', 'examine', 'peek', 'jump', 'smash', 'drop_adj'].includes(id);
+function directionPrompt(snapshot) {
+  const { list } = snapshot;
+  return ['pickup', 'examine', 'peek', 'jump', 'smash', 'drop_adj'].includes(list?.id) || Boolean(list?.direction);
 }
 
 function allowsHere(id) {
-  return ['pickup', 'examine', 'smash', 'drop_adj'].includes(id);
+  return !['peek', 'jump'].includes(id);
 }
 
 function directionQuestion(mode, lang) {
@@ -1960,7 +1961,7 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
     listModal.dataset.editKey = '';
     cursorBanner.hidden = false;
     cursorBanner.textContent = '';
-    const adjacent = directionPrompt(list.id);
+    const adjacent = directionPrompt(snapshot);
     const look = list.id === 'look' && snapshot.overmap_mini?.kind === 'scenario' && handlers.keymap === 'bn';
     const hint = adjacent
       ? tr(lang, '방향키나 옆 칸을 눌러 바로 실행', 'Press a direction or tap a tile to act immediately.')
@@ -5812,7 +5813,7 @@ function screenBindings(lang, snapshot, projection) {
     return [...snapshot.list.rows.map(row => [row.shortcut, row.cells[0]]),
       ['Enter / Esc', tr(lang, '둘러보기로 돌아가기', 'Back to look around')]];
   }
-  if (snapshot.map && directionPrompt(snapshot.list?.id)) {
+  if (snapshot.map && directionPrompt(snapshot)) {
     const rows = [['← ↑ ↓ →', tr(lang, '방향을 고르면 즉시 실행', 'Act immediately in a direction')]];
     rows.push(...directionBindings(lang, projection));
     if (allowsHere(snapshot.list.id)) {
