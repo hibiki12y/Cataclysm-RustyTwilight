@@ -2,7 +2,10 @@
 //! distance for every ray, never a second source at the crossing itself.
 
 use super::{field, slot, Cell, Map, Patch, Point, SightPass, Window, World, WIDTH};
-use crate::world::{gates, vehicles::Lamp};
+use crate::{
+    world::{gates, vehicles::Lamp},
+    Distance,
+};
 use std::{collections::BTreeMap, sync::Arc};
 
 /// Terrain and fire reach sixteen squares. A personal light reaches twelve.
@@ -38,6 +41,7 @@ impl Source {
         self,
         [sx, sy]: [i16; 2],
         [width, height]: [u16; 2],
+        shape: Distance,
         mut visit: impl FnMut([u16; 2], u8),
     ) {
         let r = self.radius();
@@ -51,7 +55,11 @@ impl Source {
                         100
                     }
                     Self::Fixed(power) | Self::Portable(power) => {
-                        field::falloff(power, x.abs_diff(sx).max(y.abs_diff(sy)))
+                        let d = shape.length(x.abs_diff(sx), y.abs_diff(sy));
+                        if d > r as u16 {
+                            continue;
+                        }
+                        field::falloff(power, d)
                     }
                 };
                 if value > 0 {
@@ -161,15 +169,20 @@ impl Window<'_> {
             }
         }
         for &(from, source) in &self.sources {
-            source.cast(from.map(|n| n as i16), [WIDTH; 2], |to, value| {
-                let target = &mut self.squares[slot(to)];
-                if target.cell.is_some()
-                    && value > target.light
-                    && crt_kernel::los_ray(&self.opaque, from, to)
-                {
-                    target.light = value;
-                }
-            });
+            source.cast(
+                from.map(|n| n as i16),
+                [WIDTH; 2],
+                self.shape,
+                |to, value| {
+                    let target = &mut self.squares[slot(to)];
+                    if target.cell.is_some()
+                        && value > target.light
+                        && crt_kernel::los_ray(&self.opaque, from, to)
+                    {
+                        target.light = value;
+                    }
+                },
+            );
         }
     }
 }
@@ -291,7 +304,7 @@ impl World<'_> {
         let mut lights = vec![0u8; usize::from(dims[0]) * usize::from(dims[1])];
         for (at @ [sx, sy], source) in emitters {
             let from = shifted(sx, sy);
-            source.cast(at, dims, |[x, y], value| {
+            source.cast(at, dims, self.sight_shape(), |[x, y], value| {
                 let tile = &mut lights[usize::from(y) * usize::from(dims[0]) + usize::from(x)];
                 let to = Point {
                     x: x + MARGIN,

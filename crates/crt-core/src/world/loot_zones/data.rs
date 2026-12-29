@@ -75,6 +75,8 @@ impl Blueprint {
 #[derive(Debug, Default)]
 pub(super) struct Category {
     pub name: String,
+    /// The order of the headings in an inventory.
+    pub rank: i64,
     pub zone: Option<String>,
     /// Zones that items with one of these flags prefer, in order.
     pub priority: Vec<(String, BTreeSet<String>)>,
@@ -292,6 +294,7 @@ impl LootCatalog {
                     let priority = row["priority_zones"].as_array().into_iter().flatten();
                     let category = Category {
                         name,
+                        rank: row["sort_rank"].as_i64().unwrap_or(0),
                         zone: row["zone"].as_str().map(str::to_owned),
                         priority: priority
                             .map(|entry| {

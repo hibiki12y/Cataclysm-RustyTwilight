@@ -31,7 +31,7 @@ use super::{
     vehicles::VehicleSight,
     Monster, Outcome, World, MOVES_PER_TURN,
 };
-use crate::{Calendar, Direction, Map, Point};
+use crate::{Calendar, Direction, Distance, Map, Point};
 pub use hearing::HearingProtection;
 pub(super) use notes::Imported;
 pub use notes::OvermapNote;
@@ -104,6 +104,8 @@ pub(super) struct Senses {
     /// Precomputed non-timed tool kinds that emit constant passive light.
     pub(in crate::world) fixed_tool_lights: BTreeMap<crate::Item, u16>,
     light_on: bool,
+    /// How far a square is for eyes and light, see `World::sight_shape`.
+    shape: Distance,
     battery_moves: u32,
     here: Trace,
     parked: BTreeMap<String, Arc<Trace>>,
@@ -181,6 +183,7 @@ impl Senses {
             passive: None,
             fixed_tool_lights: BTreeMap::new(),
             light_on: false,
+            shape: Distance::Square,
             battery_moves: LAMP_CAPACITY,
             here: Trace::default(),
             parked: BTreeMap::new(),
@@ -228,7 +231,7 @@ impl Senses {
         self.observed = None;
         self.fov_unrecorded = None;
         self.spill_at = None;
-        let (lights, emitters) = field::lighting(map);
+        let (lights, emitters) = field::lighting(map, self.shape);
         let opaque = if usize::from(map.width()) <= crt_kernel::BIT_GRID_SIDE
             && usize::from(map.height()) <= crt_kernel::BIT_GRID_SIDE
         {
@@ -288,6 +291,7 @@ impl Senses {
             &self.light_emitters,
             map,
             door,
+            self.shape,
         );
         if let Some(opaque) = self.opaque.as_mut() {
             if let Some(cell) = map.at(door) {
@@ -357,7 +361,7 @@ impl Senses {
         let mut light = cell
             .emitted
             .max((u16::from(pass.sky) * u16::from(cell.sky) / 100) as u8);
-        let d = distance(player, p);
+        let d = pass.shape.between(player, p);
         if vehicles.is_some_and(|v| v.illuminates(map, p)) {
             light = 100;
         }
@@ -378,7 +382,7 @@ impl Senses {
             .map(|&(at, power)| (at, u16::from(power)))
             .chain(pass.sight.passive.ground.iter().copied())
         {
-            let range = distance(at, p);
+            let range = pass.shape.between(at, p);
             if range <= 12
                 && self.unobstructed(map, at, p)
                 && vehicles.map_or(true, |v| v.clear(at, p))
@@ -388,7 +392,7 @@ impl Senses {
             }
         }
         env.map_or(light, |e| {
-            light.max(e.light_from(map, &pass.glowing_fields, p))
+            light.max(e.light_from(map, &pass.glowing_fields, p, pass.shape))
         })
     }
 
@@ -401,7 +405,7 @@ impl Senses {
         pass: &SightPass,
     ) -> bool {
         let player = pass.player;
-        let d = distance(player, p);
+        let d = pass.shape.between(player, p);
         if d > pass.limit.unwrap_or(VIEW) || (pass.shell && d > 2) || (pass.sight.blinded && d > 1)
         {
             return false;
@@ -450,6 +454,9 @@ impl Senses {
     }
 }
 
+/// BN shows colors above this light.
+const LIGHT_AMBIENT_LIT: u8 = 10;
+
 pub(super) struct Sight {
     passive: passive::Sources,
     pub(super) blinded: bool,
@@ -470,6 +477,8 @@ pub(super) struct Sight {
 /// per-tile light-source scans and peek-time `World::clone()`.
 pub(in crate::world) struct SightPass {
     pub(super) player: Point,
+    /// The metric of the range and of every light.
+    pub(super) shape: Distance,
     /// The visible part of the active map when the eyes are just outside it.
     pub(super) neighbor_view: Option<Box<crt_kernel::BitGrid256>>,
     pub(super) sky: u8,
@@ -481,7 +490,8 @@ pub(in crate::world) struct SightPass {
 }
 
 impl SightPass {
-    /// Maximum Chebyshev radius from `player` that can possibly be seen.
+    /// The farthest distance from `player` that can possibly be seen. No
+    /// square of either metric lies outside the box with this radius.
     pub(super) fn max_range(&self) -> u16 {
         if self.blindfold {
             0
@@ -547,6 +557,29 @@ impl World<'_> {
     }
 
     /// Build a read-only [`SightPass`] anchored at the survivor's position.
+    /// BN measures sight and light with `rl_dist`, so with circular distances
+    /// the view and the glow of a lamp are round. Older worlds saw a square.
+    pub(in crate::world) fn sight_shape(&self) -> Distance {
+        if self.in_wave(super::gates::B_CIRCULAR_SIGHT) {
+            self.distance
+        } else {
+            Distance::Square
+        }
+    }
+
+    /// The wave and the option can arrive after the senses. The light of the
+    /// map has to follow them.
+    pub(in crate::world) fn fit_sight_shape(&mut self) {
+        let shape = self.sight_shape();
+        if let Some(s) = self.senses.as_mut().filter(|s| s.shape != shape) {
+            s.shape = shape;
+            s.rebuild(&self.map, self.player, self.elapsed_moves);
+            self.bump_sight_epoch();
+            // The headlights keep the metric that they were made with.
+            self.refresh_vehicle_sight();
+        }
+    }
+
     pub(in crate::world) fn sight_pass(&self) -> SightPass {
         self.sight_pass_at(self.player)
     }
@@ -560,6 +593,7 @@ impl World<'_> {
             .map_or_else(Vec::new, |e| e.glowing_fields(&self.map, sight.glow));
         SightPass {
             player,
+            shape: self.sight_shape(),
             neighbor_view: None,
             sky: self.ambient_light(),
             blindfold: self.bionic_active("bio_blindfold"),
@@ -582,6 +616,7 @@ impl World<'_> {
             "perception requires a new world"
         );
         let mut senses = Senses::new(calendar);
+        senses.shape = self.sight_shape();
         senses.fixed_tool_lights = super::items::active::fixed_tool_lights(self.map.catalog());
         senses.rebuild(&self.map, self.player, self.elapsed_moves);
         self.senses = Some(senses);
@@ -742,6 +777,30 @@ impl World<'_> {
         })
     }
 
+    /// Whether BN draws a visible square at `lit_level::LOW`. Light has to
+    /// exceed `LIGHT_AMBIENT_LIT` to show colors, and only the face of a wall
+    /// that the survivor sees can reflect it.
+    pub(in crate::world) fn dim_with(&self, pass: &SightPass, p: Point) -> bool {
+        let Some(s) = &self.senses else {
+            return false;
+        };
+        let lit = |q| self.light_at_with(pass, q) > LIGHT_AMBIENT_LIT;
+        let open = |q| s.lights[index(&self.map, q) as usize].transparent;
+        if self.map.at(p).is_none() {
+            return false;
+        }
+        if open(p) {
+            return !lit(p);
+        }
+        let dx = i32::from(pass.player.x) - i32::from(p.x);
+        let dy = i32::from(pass.player.y) - i32::from(p.y);
+        !square(&self.map, p, 1).any(|q| {
+            let facing =
+                (i32::from(q.x) - i32::from(p.x)) * dx + (i32::from(q.y) - i32::from(p.y)) * dy;
+            facing >= 0 && open(q) && lit(q)
+        })
+    }
+
     pub fn can_see(&self, p: Point) -> bool {
         let pass = self.sight_pass();
         self.can_see_with(&pass, p)
@@ -753,17 +812,20 @@ impl World<'_> {
         }
         if let Some(edge) = &self.zones.edge {
             let (dx, dy) = self.melee_delta(p);
-            let distance = dx.abs().max(dy.abs());
+            let distance = i32::from(
+                pass.shape
+                    .length(dx.unsigned_abs() as u16, dy.unsigned_abs() as u16),
+            );
             return distance <= i32::from(pass.max_range())
                 && (distance == 1 || edge.visible.as_ref().is_some_and(|grid| grid.get(p.x, p.y)));
         }
         if pass.blindfold && p != pass.player {
             return false;
         }
-        if pass.shell && distance(pass.player, p) > 2
+        if pass.shell && pass.shape.between(pass.player, p) > 2
             || pass
                 .limit
-                .is_some_and(|limit| distance(pass.player, p) > limit)
+                .is_some_and(|limit| pass.shape.between(pass.player, p) > limit)
         {
             return false;
         }
@@ -1372,6 +1434,7 @@ impl World<'_> {
         if self.senses.is_none() || self.zones.edge.is_some() {
             return;
         }
+        self.fit_sight_shape();
         self.update_passage_light();
         self.update_edge_light();
         self.refresh_scent();
@@ -1424,6 +1487,7 @@ impl World<'_> {
             .map_or_else(Vec::new, |e| e.glowing_fields(&self.map, sight.glow));
         let pass = SightPass {
             player: self.player,
+            shape: s.shape,
             neighbor_view: None,
             sky,
             blindfold: false,
@@ -1581,7 +1645,7 @@ impl World<'_> {
             return false;
         };
         let pos = npc.position;
-        let d = distance(pos, target);
+        let d = self.sight_shape().between(pos, target);
         if d <= 1 {
             return true;
         }
@@ -1652,7 +1716,7 @@ impl World<'_> {
         now: u64,
     ) -> bool {
         let pos = actor.position;
-        let d = distance(pos, target);
+        let d = self.sight_shape().between(pos, target);
         if d <= 1 {
             return true;
         }
@@ -1906,6 +1970,93 @@ mod tests {
         Ok(())
     }
 
+    /// The view on open ground is the circle that BN's `rl_dist` draws with its
+    /// default CIRCLEDIST option, and a game from an earlier release keeps the
+    /// square it had. Stand in the middle of a bright field that is larger than
+    /// the view and compare every square, in sight and in map memory. A monster
+    /// looks back with the same measure.
+    #[test]
+    fn open_ground_is_seen_in_a_circle() -> Result<()> {
+        let data = crate::catalog::checkout::data();
+        let ground = Cell {
+            terrain: data.terrain("t_pavement").unwrap(),
+            furniture: None,
+        };
+        let side = 2 * VIEW + 11;
+        let eyes = Point {
+            x: side / 2,
+            y: side / 2,
+        };
+        let gap = |p: Point| {
+            let square = |a: u16, b: u16| f64::from(a.abs_diff(b)).powi(2);
+            (square(p.x, eyes.x) + square(p.y, eyes.y)).sqrt().round()
+        };
+        let map = Map::from_cells(data, side, side, vec![ground; usize::from(side).pow(2)]);
+        for (release, round) in [("0.209.0", false), ("0.210.0", true)] {
+            let mut world = World::new(map.clone(), eyes)?;
+            world.enable_wave(Wave::of_release(release).unwrap())?;
+            world.enable_senses(Calendar::new(0, 12, 30).unwrap())?;
+            for p in points(&map) {
+                let near = distance(eyes, p) <= VIEW;
+                let expected = if round {
+                    gap(p) <= f64::from(VIEW)
+                } else {
+                    near
+                };
+                assert_eq!(world.can_see(p), expected, "{release} {p:?}");
+                assert_eq!(world.remembered(p).is_some(), expected, "{release} {p:?}");
+            }
+            // A zombie sees 40 squares far by day. 30 squares away on both
+            // axes are 42 in a circle.
+            world.set_survivor(crate::Survivor::new(data))?;
+            world.enable_injuries()?;
+            world.enable_combat()?;
+            world.spawn_monster(
+                Point {
+                    x: eyes.x + 30,
+                    y: eyes.y + 30,
+                },
+                "mon_zombie",
+            )?;
+            let zombie = world.monsters().last().unwrap();
+            assert_eq!(
+                world.sees_actor_with(zombie, eyes, 100, None, 0),
+                !round,
+                "{release}"
+            );
+        }
+        Ok(())
+    }
+
+    /// A lamp in the dark lights a round patch of floor. Compare two squares
+    /// of the same row and column distance, straight ahead and on the diagonal.
+    #[test]
+    fn a_lamp_lights_a_circle() -> Result<()> {
+        let data = crate::catalog::checkout::data();
+        let floor = Cell {
+            terrain: data.terrain("t_floor").unwrap(),
+            furniture: None,
+        };
+        let lamp = Point { x: 20, y: 20 };
+        let mut cells = vec![floor; 41 * 41];
+        cells[index_xy(41, lamp.x, lamp.y)].terrain = data.terrain("t_floor_olight").unwrap();
+        let mut world = World::new(Map::from_cells(data, 41, 41, cells), Point { x: 1, y: 1 })?;
+        let power = world.map.at(lamp).unwrap().terrain.light_emitted;
+        world.enable_wave(Wave::CURRENT)?;
+        world.enable_senses(Calendar::new(0, 0, 30).unwrap())?;
+        let base = world.light_at(Point { x: 40, y: 40 });
+        assert_eq!(
+            world.light_at(Point { x: 26, y: 20 }),
+            field::falloff(power, 6).max(base)
+        );
+        assert_eq!(
+            world.light_at(Point { x: 26, y: 26 }),
+            field::falloff(power, 8).max(base)
+        );
+        assert_eq!(world.light_at(Point { x: 33, y: 33 }), base);
+        Ok(())
+    }
+
     /// Checks: `seed_scent` stores remaining scent strength under `Wave::CURRENT`,
     /// decays by one per second of elapsed moves until zero, and is a no-op
     /// under `0.209.0`. Why: acceptance #2 requires imported scent to affect
@@ -1977,7 +2128,7 @@ mod tests {
         assert!(world.light_at(beyond) > 0);
         assert!(world.can_see_with(&world.sight_pass_at(source), beyond));
         assert_eq!(world.remembered(here), Some('.'));
-        let (lights, emitters) = field::lighting(&world.map);
+        let (lights, emitters) = field::lighting(&world.map, Distance::Circular);
         let senses = world.senses.as_ref().unwrap();
         assert_eq!(*senses.lights, lights);
         assert_eq!(*senses.light_emitters, emitters);
@@ -2022,7 +2173,7 @@ mod tests {
         let map = &w.map;
         let s = w.senses.as_mut().unwrap();
         s.update_door(map, door, player, now);
-        let (want_lights, want_emitters) = field::lighting(map);
+        let (want_lights, want_emitters) = field::lighting(map, Distance::Circular);
         assert_eq!(*s.lights, want_lights);
         assert_eq!(*s.light_emitters, want_emitters);
     }

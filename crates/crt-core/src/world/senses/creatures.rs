@@ -47,6 +47,17 @@ impl World<'_> {
         contacts
     }
 
+    /// Whether the survivor sees a body that dies in its own fire. The flames
+    /// still light the square, as the light of the turn does in BN, although
+    /// the dead monster is no longer among [`Self::creature_lights`].
+    pub(in crate::world) fn sees_burning_death(&self, at: Point) -> bool {
+        let mut pass = self.sight_pass();
+        if self.in_wave(gates::COMBAT_STEALTH_AND_GLOW) {
+            pass.sight.passive.ground.push((at, BURNING_GLOW));
+        }
+        self.can_see_with(&pass, at)
+    }
+
     /// Dynamic point lights from living monsters on the active floor: species
     /// `luminance` and burning light (`BURNING_GLOW`), whichever is stronger.
     /// Empty before `gates::COMBAT_STEALTH_AND_GLOW`.
@@ -80,13 +91,13 @@ impl World<'_> {
     }
 
     /// Whether a monster on a visible square stays hidden because of
-    /// `NIGHT_INVISIBILITY` or `CAMOUFLAGE`. Adjacent monsters (Chebyshev
-    /// distance <= 1) are always visible, matching BN `Creature::sees`.
+    /// `NIGHT_INVISIBILITY` or `CAMOUFLAGE`. Adjacent monsters
+    /// (distance <= 1) are always visible, matching BN `Creature::sees`.
     fn monster_hidden_with(&self, pass: &SightPass, monster: &Monster<'_>) -> bool {
         if !self.in_wave(gates::COMBAT_STEALTH_AND_GLOW) {
             return false;
         }
-        let dist = distance(pass.player, monster.position);
+        let dist = pass.shape.between(pass.player, monster.position);
         if dist <= 1 {
             return false;
         }
@@ -109,7 +120,8 @@ impl World<'_> {
 
     /// The same hiding places for a monster of a floor below, under its light.
     pub(super) fn hidden_below_at(&self, from: Point, monster: &Monster<'_>, light: u8) -> bool {
-        self.hidden_at_distance(distance(from, monster.position), monster, light)
+        let dist = self.sight_shape().between(from, monster.position);
+        self.hidden_at_distance(dist, monster, light)
     }
 
     /// The eyes and the creature may use different area-local coordinates.
@@ -132,7 +144,7 @@ impl World<'_> {
             return true;
         }
         if let Some(s) = &self.senses {
-            let d = distance(self.player, monster.position);
+            let d = s.shape.between(self.player, monster.position);
             if d > super::VIEW
                 || self.map.at(monster.position).is_none()
                 || !s.unobstructed(&self.map, self.player, monster.position)

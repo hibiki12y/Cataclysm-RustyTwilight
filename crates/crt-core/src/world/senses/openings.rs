@@ -119,9 +119,9 @@ impl<'a> World<'a> {
                 continue;
             }
             let (id, map) = (floors[depth].as_str(), maps[depth]);
-            let d = distance(from, p);
+            let d = pass.shape.between(from, p);
             let light = self.senses.as_ref().map_or(100, |_| {
-                let lit = lights[depth].get_or_insert_with(|| field::lighting(map).0);
+                let lit = lights[depth].get_or_insert_with(|| field::lighting(map, pass.shape).0);
                 let cell = lit[index(map, p) as usize];
                 let sky = if self.level_of(id) < 0 { 0 } else { daylight };
                 let mut light = cell
@@ -130,9 +130,9 @@ impl<'a> World<'a> {
                 if lamp > 0 && d <= 12 {
                     light = light.max(field::falloff(lamp, d));
                 }
-                self.environment
-                    .as_ref()
-                    .map_or(light, |e| e.parked_light(id, map, p, sight.glow, |_| light))
+                self.environment.as_ref().map_or(light, |e| {
+                    e.parked_light(id, map, p, sight.glow, pass.shape, |_| light)
+                })
             });
             let range = (2 + u16::from(light) * (VIEW - 2) / 100)
                 .saturating_add(sight.night.floor() as u16)

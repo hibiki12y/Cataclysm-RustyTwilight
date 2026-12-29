@@ -96,6 +96,42 @@ fn crossing_a_lit_border_preserves_falloff_in_both_directions() -> Result<()> {
     Ok(())
 }
 
+/// The round view of open ground goes on beyond the border of the area. Stand
+/// close to it by day and compare every square of the next area with BN's
+/// rounded distance. The square view of an earlier release reached the corners.
+#[test]
+fn the_view_stays_round_across_a_border() -> Result<()> {
+    let at = Point { x: 110, y: 60 };
+    for (release, round) in [("0.209.0", false), ("0.210.0", true)] {
+        let (mut world, next, maps) = rooms(at, None)?;
+        world.enable_wave(crate::Wave::of_release(release).unwrap())?;
+        world.map.light_interior();
+        world.enable_senses(Calendar::new(15, 12, 30)?)?;
+        let east = Point { x: 0, y: 60 };
+        let mut next = World::new(next, east)?;
+        next.map.light_interior();
+        world.enter_zone_at("east", Some(next), east)?;
+        world.enter_zone_at("bn/start", None, at)?;
+        let view = world.gaze().scenario_edges(maps);
+        for x in 120..175 {
+            for y in 0..120 {
+                let (dx, dy) = (f64::from(x - 110), f64::from(y - 60));
+                let gap = if round {
+                    dx.hypot(dy).round()
+                } else {
+                    dx.abs().max(dy.abs())
+                };
+                assert_eq!(
+                    shown(&view, [x, y]).is_some(),
+                    gap <= f64::from(VIEW),
+                    "{release} {x},{y}"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Look back across the seam at a discovered trap in overlapping fields and
 /// an undiscovered mine. Closing the curtain leaves only the old terrain.
 #[test]
@@ -312,13 +348,14 @@ fn parked_firelight_matches_individual_queries() -> Result<()> {
     let map = world.zone_map(&old).unwrap();
     let env = world.environment.as_ref().unwrap();
     let glow = world.field_glow();
+    let shape = world.sight_shape();
     let sources = env.parked_glowing_fields(&old, map, glow);
-    let light = env.parked_light_pass(&old, map, &sources);
+    let light = env.parked_light_pass(&old, map, &sources, shape);
     assert!(light(fire) > 0);
     for p in super::super::points(map) {
         assert_eq!(
             light(p),
-            env.parked_light(&old, map, p, glow, |_| 0),
+            env.parked_light(&old, map, p, glow, shape, |_| 0),
             "{p:?}"
         );
     }
@@ -351,9 +388,12 @@ fn parked_objects_and_lighting_follow_the_actual_curtain() -> Result<()> {
         let mut window = Window::new(game, &pass, None);
         let patch = Patch::new([-60, 0], [120, 120]).unwrap();
         let map = game.zone_map(&old).unwrap();
-        let light = cache.parked_lights(origin, map);
-        assert!(Arc::ptr_eq(&light, &cache.parked_lights(origin, map)));
-        assert_eq!(*light, field::lighting(map).0);
+        let light = cache.parked_lights(origin, map, pass.shape);
+        assert!(Arc::ptr_eq(
+            &light,
+            &cache.parked_lights(origin, map, pass.shape)
+        ));
+        assert_eq!(*light, field::lighting(map, pass.shape).0);
         window.fill(game, &pass, &patch, map, &light, Some(&old));
         window.cast_sources();
         window.parked_objects(game, &patch, &old);
@@ -417,5 +457,40 @@ fn an_unbroken_ray_and_enough_light_are_required_across_a_border() -> Result<()>
     assert!(window.visible(target, ground));
     pass.blindfold = true;
     assert!(!Window::new(&w, &pass, None).visible([61, 60], ground));
+    Ok(())
+}
+
+/// The colors must not change at an invisible map border. Compare the squares
+/// past the edge with the light that the same lamp gives at their distance,
+/// then turn the lamp off: the nearest squares stay visible, without colors.
+#[test]
+fn low_light_hides_colors_across_a_border() -> Result<()> {
+    let west = Point { x: 119, y: 60 };
+    for lamp in [Some(Point { x: 117, y: 60 }), None] {
+        let (mut world, next, maps) = rooms(west, lamp)?;
+        let power = lamp.map_or(0, |at| world.map.at(at).unwrap().terrain.light_emitted);
+        world.enable_senses(Calendar::new(15, 0, 91)?)?;
+        let entry = Point { x: 0, y: 60 };
+        world.enter_zone_at("east", Some(World::new(next, entry)?), entry)?;
+        let home = world.initial_zone_id().to_string();
+        world.enter_zone_at(&home, None, west)?;
+        let row: Vec<_> = world
+            .gaze()
+            .scenario_edges(maps)
+            .into_iter()
+            .filter_map(|square| match square {
+                EdgeSquare::Shown {
+                    at: [x, 60], dim, ..
+                } if x >= 120 => Some((x, dim)),
+                _ => None,
+            })
+            .collect();
+        assert!(row.len() >= 2, "{row:?}");
+        for &(x, dim) in &row {
+            let light = field::falloff(power, x as u16 - 117);
+            assert_eq!(dim, light <= 10, "x {x}, light {light}");
+        }
+        assert_eq!(row[0], (120, lamp.is_none()));
+    }
     Ok(())
 }

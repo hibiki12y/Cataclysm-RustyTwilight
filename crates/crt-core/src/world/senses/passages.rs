@@ -1,10 +1,10 @@
 //! Transfer a signal through one already crossed pair of stairs. No recursive
 //! reflection, view into an unseen floor, or portable light left behind.
-use super::{distance, field, square, Field, Noise, Signal, World, SECOND};
+use super::{field, square, Field, Noise, Signal, World, SECOND};
 use crate::{
     overmap::{LevelCoord, Overmap, SiteStairs, Vertical},
     world::{gates, settlement::construction::has_ramp},
-    Map, Point,
+    Distance, Map, Point,
 };
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
@@ -97,11 +97,20 @@ impl Passage {
 }
 
 /// Only sources in the original floor's light radius can reach its stair.
-fn incident(map: &Map<'_>, p: Point, sky: u8, clear: &dyn Fn(Point) -> bool) -> u8 {
+fn incident(
+    map: &Map<'_>,
+    p: Point,
+    sky: u8,
+    shape: Distance,
+    clear: &dyn Fn(Point) -> bool,
+) -> u8 {
     let mut result = 0;
     for q in square(map, p, 16) {
         let Some(cell) = map.at(q) else { continue };
-        let d = distance(q, p);
+        let d = shape.between(q, p);
+        if d > 16 {
+            continue;
+        }
         let power = cell
             .terrain
             .light_emitted
@@ -211,6 +220,7 @@ impl World<'_> {
         }
         let sky = self.daylight();
         let glow = self.field_glow();
+        let shape = self.sight_shape();
         let minute = self.elapsed_moves / (60 * SECOND);
         if s.spill_at == Some((minute, sky)) {
             return;
@@ -220,9 +230,10 @@ impl World<'_> {
             let Some(zone) = self.zones.parked.get(id) else {
                 continue;
             };
-            let sample = |clear: &dyn Fn(Point) -> bool| incident(&zone.map, there, sky, clear);
+            let sample =
+                |clear: &dyn Fn(Point) -> bool| incident(&zone.map, there, sky, shape, clear);
             let level = if let Some(env) = &self.environment {
-                env.parked_light(id, &zone.map, there, glow, sample)
+                env.parked_light(id, &zone.map, there, glow, shape, sample)
             } else {
                 sample(&|_| true)
             };

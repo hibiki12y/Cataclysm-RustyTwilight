@@ -21,6 +21,7 @@ pub const B_ACTIVE_TOOLS: u16 = OPEN; // B04
 pub const B_ACTIVITY_DISPATCH: u16 = OPEN; // B01
 pub const B_ACTIVITY_WORK: u16 = OPEN; // B01
 pub const B_BODY_CLIMATE: u16 = OPEN; // B21
+pub const B_CIRCULAR_SIGHT: u16 = OPEN; // CIRCLEDIST in sight and light
 pub const B_CRAFT_IN_PROGRESS_IMPORT: u16 = OPEN; // B01, B02
 pub const B_CRAFT_IN_PROGRESS_RESUME: u16 = OPEN; // B01, B02
 pub const B_EXACT_WEAR: u16 = OPEN; // B17

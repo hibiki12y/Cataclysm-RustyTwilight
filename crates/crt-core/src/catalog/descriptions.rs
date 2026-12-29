@@ -1,6 +1,6 @@
 //! The `description` texts of the data, read on first use. The main load
 //! drops them, so no rule and no fingerprint depends on them.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::Result;
 use serde_json::Value;
@@ -45,6 +45,7 @@ const RECORDS: Selection = Selection {
         "furniture",
         "MONSTER",
         "field_type",
+        "trap",
         "tool_quality",
         "material",
         "skill",
@@ -102,10 +103,86 @@ fn wanted(kind: &str, key: &str) -> bool {
             | "description"
             | "intensity_levels"
             | "group"
-    ) || matches!(
-        (kind, key),
-        ("overmap_terrain", "sym" | "color" | "flags") | ("rotatable_symbol", "tuple")
+    ) || matches!(key, "looks_like" | "symbol" | "color") && drawn(kind)
+        || matches!(
+            (kind, key),
+            ("overmap_terrain", "sym" | "color" | "flags") | ("rotatable_symbol", "tuple")
+        )
+}
+
+/// The records that have a tile of their own on the map.
+fn drawn(kind: &str) -> bool {
+    !matches!(
+        kind,
+        "field_type"
+            | "tool_quality"
+            | "material"
+            | "skill"
+            | "start_location"
+            | "profession"
+            | "scenario"
+            | "overmap_terrain"
+            | "rotatable_symbol"
+            | "construction_group"
+            | "construction"
+            | "npc_class"
+            | "faction"
     )
+}
+
+/// What a tileset without the tile of a record draws.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct TileLook {
+    /// The tiles that BN tries, the best one first.
+    pub tiles: Vec<String>,
+    /// The letter if none of them exists.
+    pub symbol: Option<char>,
+    /// Its BN color name.
+    pub color: String,
+}
+
+/// Where BN's search for a missing tile stops.
+const LOOK_JUMPS: usize = 10;
+
+/// `looks_like` of one record. A copy without its own takes that of its
+/// parent, or else the parent. A copied item looks like a real parent first.
+fn look(row: &Value, base: Option<&TileLook>, item: bool, real: bool) -> TileLook {
+    let mut look = base.cloned().unwrap_or_default();
+    if let Some(parent) = row["copy-from"].as_str() {
+        if look.tiles.is_empty() || item && real {
+            look.tiles = vec![parent.to_owned()];
+        }
+    }
+    if let Some(own) = row["looks_like"].as_str() {
+        look.tiles = vec![own.to_owned()];
+    }
+    look.symbol = symbol(&row["symbol"]).or(look.symbol);
+    // Terrain may have one color for each season.
+    if let Some(color) = row["color"].as_str().or_else(|| row["color"][0].as_str()) {
+        look.color = color.to_owned();
+    }
+    look
+}
+
+/// Follow `looks_like` from record to record.
+fn follow_looks(table: &mut BTreeMap<String, TileLook>) {
+    let next: BTreeMap<_, _> = table
+        .iter()
+        .map(|(id, look)| (id.clone(), look.tiles.first().cloned()))
+        .collect();
+    for (id, look) in table {
+        look.tiles.clear();
+        let mut name = next[id].as_ref();
+        while let Some(tile) = name.filter(|tile| {
+            look.tiles.len() < LOOK_JUMPS
+                && !tile.is_empty()
+                && *tile != id
+                && !look.tiles.contains(tile)
+        }) {
+            look.tiles.push(tile.clone());
+            name = next.get(tile).and_then(Option::as_ref);
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -113,6 +190,25 @@ struct OvermapStyle {
     symbol: Option<char>,
     color: String,
     linear: bool,
+    no_rotate: bool,
+    looks_like: Vec<String>,
+}
+
+/// How BN picks the overmap sprite of one terrain type and direction.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OvermapSprite<'c> {
+    /// Tile ids in the order BN tries them. The type itself is the first.
+    pub looks: Vec<&'c str>,
+    pub turn: OvermapTurn,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OvermapTurn {
+    /// Counterclockwise quarter turns from the north.
+    Quarters(u8),
+    /// Roads, rivers and tunnels: neighbours to the north 1, east 2,
+    /// south 4 and west 8.
+    Links(u8),
 }
 
 fn symbol(value: &Value) -> Option<char> {
@@ -141,6 +237,29 @@ fn line_symbol(suffix: &str) -> Option<char> {
     })
 }
 
+/// BN `om_lines::all`. An end is named for the side where the line stops.
+fn line_links(suffix: &str) -> Option<u8> {
+    Some(match suffix {
+        "_isolated" => 0,
+        "_end_south" => 1,
+        "_end_west" => 2,
+        "_ne" => 3,
+        "_end_north" => 4,
+        "_ns" => 5,
+        "_es" => 6,
+        "_nes" => 7,
+        "_end_east" => 8,
+        "_wn" => 9,
+        "_ew" => 10,
+        "_new" => 11,
+        "_sw" => 12,
+        "_nsw" => 13,
+        "_esw" => 14,
+        "_nesw" => 15,
+        _ => return None,
+    })
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Descriptions {
     tables: [BTreeMap<String, EntryText>; 4],
@@ -148,6 +267,7 @@ pub(crate) struct Descriptions {
     names: [BTreeMap<String, EntryText>; 10],
     overmap: BTreeMap<String, OvermapStyle>,
     rotations: BTreeMap<char, [char; 4]>,
+    looks: BTreeMap<String, TileLook>,
 }
 
 /// A plain string, or an object with `str`, `str_sp`, or `male` (professions).
@@ -223,7 +343,7 @@ impl Descriptions {
     }
 
     fn read(rows: &[Value]) -> Self {
-        let mut groups: [Vec<Entry>; 5] = Default::default();
+        let mut groups: [Vec<Entry>; 6] = Default::default();
         let mut names: [BTreeMap<String, EntryText>; 10] = Default::default();
         let mut construction_groups: BTreeMap<String, EntryText> = BTreeMap::new();
         let mut constructions: Vec<(String, String)> = Vec::new();
@@ -344,6 +464,7 @@ impl Descriptions {
                 Some("furniture") => 1,
                 Some("MONSTER") => 2,
                 Some("field_type") => 4,
+                Some("trap") => 5,
                 Some(_) => 3,
                 None => continue,
             };
@@ -363,6 +484,24 @@ impl Descriptions {
             }
             if let Some(flags) = row["flags"].as_array() {
                 style.linear = flags.iter().any(|flag| flag == "LINEAR");
+                style.no_rotate = flags.iter().any(|flag| flag == "NO_ROTATE");
+            }
+            // BN `oter_type_t::load`: a child without its own list looks
+            // like its parent first, then like the parent's list.
+            match &row["looks_like"] {
+                Value::String(one) => style.looks_like = vec![one.clone()],
+                Value::Array(all) => {
+                    style.looks_like = all
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect();
+                }
+                _ => {
+                    if let Some(parent) = row["copy-from"].as_str() {
+                        style.looks_like.insert(0, parent.to_owned());
+                    }
+                }
             }
             Some((name, style))
         });
@@ -383,7 +522,23 @@ impl Descriptions {
                 .entry(id)
                 .or_insert(entry);
         }
-        let [terrain, furniture, monsters, items, fields] = groups;
+        let mut looks = BTreeMap::new();
+        // Items first: the ids of the map are the more specific ones.
+        for group in [3, 2, 5, 1, 0] {
+            let templates: BTreeSet<_> = groups[group]
+                .iter()
+                .filter(|(_, template, ..)| *template)
+                .map(|(id, ..)| id.clone())
+                .collect();
+            let mut table = resolve(groups[group].clone(), |row, base| {
+                let parent = row["copy-from"].as_str();
+                let real = parent.is_some_and(|parent| !templates.contains(parent));
+                Some(look(row, base, group == 3, real))
+            });
+            follow_looks(&mut table);
+            looks.append(&mut table);
+        }
+        let [terrain, furniture, monsters, items, fields, _] = groups;
         let own = |row: &Value, base: Option<&EntryText>| {
             row.get("description")
                 .and_then(text_entry)
@@ -415,6 +570,7 @@ impl Descriptions {
             names,
             overmap,
             rotations,
+            looks,
         }
     }
 
@@ -438,6 +594,45 @@ impl Descriptions {
                 return Some((key, ch, &style.color));
             }
             base = base.rsplit_once('_')?.0;
+        }
+    }
+
+    fn overmap_sprite(&self, id: &str) -> Option<OvermapSprite<'_>> {
+        let (key, ..) = self.overmap_display(id)?;
+        let style = &self.overmap[key];
+        let suffix = &id[key.len()..];
+        let turn = if style.linear {
+            OvermapTurn::Links(line_links(suffix).unwrap_or(5))
+        } else {
+            OvermapTurn::Quarters(match suffix {
+                _ if style.no_rotate => 0,
+                "_west" => 1,
+                "_south" => 2,
+                "_east" => 3,
+                _ => 0,
+            })
+        };
+        let mut looks = Vec::new();
+        self.overmap_looks(key, 10, &mut looks);
+        Some(OvermapSprite { looks, turn })
+    }
+
+    /// BN `cata_tiles::find_tile_looks_like` for overmap terrain. Every
+    /// jump and every alternative uses up the same limit.
+    fn overmap_looks<'c>(&'c self, id: &'c str, limit: usize, looks: &mut Vec<&'c str>) {
+        if limit == 0 {
+            return;
+        }
+        if !looks.contains(&id) {
+            looks.push(id);
+        }
+        let Some(style) = self.overmap.get(id) else {
+            return;
+        };
+        for (used, next) in style.looks_like.iter().enumerate().take(limit) {
+            if !looks.contains(&next.as_str()) {
+                self.overmap_looks(next, limit - used - 1, looks);
+            }
         }
     }
 }
@@ -483,10 +678,21 @@ impl Catalog {
         (!entry.text.is_empty()).then_some((entry.text.as_str(), entry.context.as_deref()))
     }
 
+    /// How to draw terrain, furniture, a trap, a monster or an item for a
+    /// tileset that lacks it.
+    pub fn tile_look(&self, id: &str) -> Option<&TileLook> {
+        self.descriptions().looks.get(id)
+    }
+
     /// The named terrain ID, oriented symbol and BN color for a generated
     /// overmap tile. Explicit section IDs take precedence over suffixes.
     pub fn overmap_display(&self, id: &str) -> Option<(&str, char, &str)> {
         self.descriptions().overmap_display(id)
+    }
+
+    /// The tile ids and the direction BN draws on its overmap.
+    pub fn overmap_sprite(&self, id: &str) -> Option<OvermapSprite<'_>> {
+        self.descriptions().overmap_sprite(id)
     }
 }
 
@@ -509,6 +715,62 @@ mod tests {
         assert_eq!(sections["pad_se"].context.as_deref(), Some("place"));
         assert_eq!(sections["pad_nw"].text, "tower");
         assert!(!sections.contains_key("pad"));
+    }
+
+    /// The overmap sprite of a rotated building, a road and a child record.
+    /// BN turns buildings counterclockwise and names a road end for the
+    /// side where it stops, so check both against `om_lines::all`.
+    #[test]
+    fn overmap_sprites_turn_and_fall_back_as_in_bn() {
+        let all = Descriptions::read(&[
+            json!({"type":"overmap_terrain","id":"shop","name":"shop","sym":"S","color":"red"}),
+            json!({"type":"overmap_terrain","id":"shop_2","copy-from":"shop"}),
+            json!({"type":"overmap_terrain","id":"shop_3","copy-from":"shop_2","looks_like":["mall","shop"]}),
+            json!({"type":"overmap_terrain","id":"field","name":"field","sym":".","color":"brown","flags":["NO_ROTATE"]}),
+            json!({"type":"overmap_terrain","id":"road","name":"road","color":"dark_gray","flags":["LINEAR"]}),
+        ]);
+        let sprite = |id| all.overmap_sprite(id).unwrap();
+        assert_eq!(sprite("shop_2_east").looks, ["shop_2", "shop"]);
+        assert_eq!(sprite("shop_2_east").turn, OvermapTurn::Quarters(3));
+        assert_eq!(sprite("shop_west").turn, OvermapTurn::Quarters(1));
+        assert_eq!(sprite("shop_3_north").looks, ["shop_3", "mall", "shop"]);
+        assert_eq!(sprite("field").turn, OvermapTurn::Quarters(0));
+        assert_eq!(sprite("road_ew").turn, OvermapTurn::Links(10));
+        assert_eq!(sprite("road_end_north").turn, OvermapTurn::Links(4));
+        assert!(all.overmap_sprite("nowhere").is_none());
+    }
+
+    /// A tileset without a tile draws the one of `looks_like`. A record
+    /// without that key takes its parent's, or else the parent; an item that
+    /// copies a real item looks like it. Follow the names to their end, also
+    /// in a circle, and keep the letter and the color of the parent.
+    #[test]
+    fn missing_tiles_follow_looks_like_as_in_bn() {
+        let all = Descriptions::read(&[
+            json!({"type":"terrain","id":"t_base","symbol":".","color":"brown"}),
+            json!({"type":"terrain","id":"t_copy","copy-from":"t_base"}),
+            json!({"type":"terrain","id":"t_far","looks_like":"t_copy","symbol":"#",
+                "color":["red","blue","green","white"]}),
+            json!({"type":"furniture","id":"f_a","looks_like":"f_b"}),
+            json!({"type":"furniture","id":"f_b","looks_like":"f_a"}),
+            json!({"type":"TOOL","abstract":"lamp","looks_like":"candle"}),
+            json!({"type":"TOOL","id":"lamp_off","copy-from":"lamp"}),
+            json!({"type":"TOOL","id":"lamp_on","copy-from":"lamp_off"}),
+        ]);
+        for (id, tiles) in [
+            ("t_base", &[][..]),
+            ("t_copy", &["t_base"]),
+            ("t_far", &["t_copy", "t_base"]),
+            ("f_a", &["f_b"]),
+            ("lamp_off", &["candle"]),
+            ("lamp_on", &["lamp_off", "candle"]),
+        ] {
+            assert_eq!(all.looks[id].tiles, tiles, "{id}");
+        }
+        let copy = &all.looks["t_copy"];
+        assert_eq!((copy.symbol, copy.color.as_str()), (Some('.'), "brown"));
+        assert_eq!(all.looks["t_far"].color, "red");
+        assert!(!all.looks.contains_key("lamp"));
     }
 
     /// Rotate both two- and four-way symbols after resolving templates.

@@ -12,7 +12,7 @@ use super::{
     Serialize, Weather, World, SECOND,
 };
 use crate::world::items::has_flag;
-use crate::{Direction, Map};
+use crate::{Direction, Distance, Map};
 use FieldKind::{Fire, Smoke};
 
 /// Which fields give light. Before rule wave 1 only fire and electricity did,
@@ -474,8 +474,9 @@ impl Environment {
         map: &Map<'_>,
         glowing: &[(Point, u8)],
         to: Point,
+        shape: Distance,
     ) -> u8 {
-        self.here.light_from(map, glowing, to)
+        self.here.light_from(map, glowing, to, shape)
     }
 
     /// Whether the smoke of one floor lets a look pass this square.
@@ -518,9 +519,10 @@ impl Environment {
         id: &str,
         map: &'w Map<'w>,
         sources: &'w [(Point, u8)],
+        shape: Distance,
     ) -> impl Fn(Point) -> u8 + 'w {
         let fields = self.parked.get(id);
-        move |p| fields.map_or(0, |f| f.light_from(map, sources, p))
+        move |p| fields.map_or(0, |f| f.light_from(map, sources, p, shape))
     }
 
     /// A single query for light through a floor opening.
@@ -530,13 +532,14 @@ impl Environment {
         map: &Map<'_>,
         at: Point,
         glow: Glow,
+        shape: Distance,
         incident: impl FnOnce(&dyn Fn(Point) -> bool) -> u8,
     ) -> u8 {
         let Some(fields) = self.parked.get(id) else {
             return incident(&|_| true);
         };
         let clear = |from| fields.unobscured(map, from, at);
-        incident(&clear).max(fields.light(map, at, glow))
+        incident(&clear).max(fields.light(map, at, glow, shape))
     }
 }
 
@@ -571,11 +574,11 @@ impl Fields {
             .collect()
     }
 
-    fn light_from(&self, map: &Map<'_>, glowing: &[(Point, u8)], to: Point) -> u8 {
+    fn light_from(&self, map: &Map<'_>, glowing: &[(Point, u8)], to: Point, shape: Distance) -> u8 {
         glowing
             .iter()
             .filter_map(|&(p, power)| {
-                let d = p.x.abs_diff(to.x).max(p.y.abs_diff(to.y));
+                let d = shape.between(p, to);
                 if d > 16 || !map.sees(p, to) || !self.unobscured(map, p, to) {
                     return None;
                 }
@@ -585,12 +588,12 @@ impl Fields {
             .unwrap_or(0)
     }
 
-    fn light(&self, map: &Map<'_>, to: Point, glow: Glow) -> u8 {
+    fn light(&self, map: &Map<'_>, to: Point, glow: Glow, shape: Distance) -> u8 {
         self.cells
             .iter()
             .filter_map(|(&i, row)| {
                 let p = point(map, i);
-                let d = p.x.abs_diff(to.x).max(p.y.abs_diff(to.y));
+                let d = shape.between(p, to);
                 if d > 16 {
                     return None;
                 }

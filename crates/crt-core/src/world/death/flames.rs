@@ -55,7 +55,12 @@ impl World<'_> {
             Burst::Fireball | Burst::Conflagration => FlameOutcome::Exploded,
             Burst::None | Burst::Pressure(..) => return,
         };
-        if !self.can_see(actor.position) {
+        let seen = if outcome == FlameOutcome::Exploded {
+            self.sees_burning_death(actor.position)
+        } else {
+            self.can_see(actor.position)
+        };
+        if !seen {
             return;
         }
         if let Some(life) = &mut self.lifecycle {

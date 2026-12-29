@@ -36,7 +36,7 @@ mod creature_size;
 pub use creature_size::CreatureSize;
 pub(crate) mod cutting;
 mod descriptions;
-pub use descriptions::{Described, Named};
+pub use descriptions::{Described, Named, OvermapSprite, OvermapTurn, TileLook};
 mod dreams;
 pub use dreams::Dream;
 mod earth;
@@ -300,6 +300,9 @@ pub struct Definition {
     /// None for a value CRT cannot read; only those rules refuse it.
     #[serde(skip)]
     pub max_volume_ml: Option<u64>,
+    /// How well something hides here, in percent. Only shown to the player.
+    #[serde(skip)]
+    pub coverage: u8,
     /// How soft a piece of furniture is to sleep on.
     #[serde(skip)]
     pub comfort: i16,
@@ -1077,6 +1080,7 @@ struct Source {
     #[serde(default, deserialize_with = "read_strings")]
     emissions: Option<BTreeSet<String>>,
     max_volume: Option<serde_json::Value>,
+    coverage: Option<u8>,
     comfort: Option<i16>,
     floor_bedding_warmth: Option<i32>,
     #[serde(flatten)]
@@ -1841,6 +1845,7 @@ struct Fields {
     light_emitted: u16,
     emissions: BTreeSet<String>,
     max_volume: Option<serde_json::Value>,
+    coverage: u8,
     comfort: i16,
     bedding_warmth: i32,
     site: SiteRules,
@@ -1886,6 +1891,7 @@ impl Fields {
         if let Some(remove) = &source.delete.emissions {
             self.emissions.retain(|id| !remove.contains(id));
         }
+        self.coverage = source.coverage.unwrap_or(self.coverage);
         self.comfort = source.comfort.unwrap_or(self.comfort);
         self.bedding_warmth = source.floor_bedding_warmth.unwrap_or(self.bedding_warmth);
         if let Some(volume) = &source.max_volume {
@@ -1944,6 +1950,7 @@ impl Fields {
             id: id.to_owned(),
             name: self.name.context("missing name")?,
             max_volume_ml,
+            coverage: self.coverage,
             comfort: self.comfort,
             bedding_warmth: self.bedding_warmth,
             symbol,

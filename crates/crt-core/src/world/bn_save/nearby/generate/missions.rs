@@ -70,11 +70,19 @@ impl World<'_> {
     }
 
     pub fn scenario_mission_at(&self, at: Abs) -> bool {
+        self.scenario_mission_targets().any(|target| target == at)
+    }
+
+    /// The marked places of the missions that are still open, in log order.
+    pub fn scenario_mission_targets(&self) -> impl Iterator<Item = Abs> + '_ {
         self.opening_missions()
-            .any(|q| q.completed_at.is_none() && self.scenario_marker(&q.id) == Some(at))
-            || self.refuge_mission().is_some_and(|q| {
-                q.completed_at.is_none() && self.scenario_marker(REFUGEE_MISSION) == Some(at)
-            })
+            .filter(|q| q.completed_at.is_none())
+            .filter_map(|q| self.scenario_marker(&q.id))
+            .chain(
+                self.refuge_mission()
+                    .filter(|q| q.completed_at.is_none())
+                    .and_then(|_| self.scenario_marker(REFUGEE_MISSION)),
+            )
     }
 }
 

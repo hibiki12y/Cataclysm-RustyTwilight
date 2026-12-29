@@ -280,6 +280,16 @@ impl World<'_> {
         self.inventory_group(id).map(|(key, _)| key)
     }
 
+    /// Where BN lists the category of [`World::inventory_category`].
+    pub fn inventory_category_rank(&self, id: u64) -> i64 {
+        let rank = || {
+            let kind = self.inventory_front(id)?;
+            let data = self.map().catalog().loot_catalog().ok()?;
+            Some(self.loot_category(data, kind).1?.rank)
+        };
+        rank().unwrap_or(0)
+    }
+
     /// Translation source of the same BN category shown in the inventory.
     pub fn inventory_category_name(&self, id: u64) -> Option<&str> {
         self.inventory_group(id).map(|(_, name)| name)
@@ -288,11 +298,16 @@ impl World<'_> {
     /// Resolve the category id and untranslated name together, including
     /// the category of a filled container's first item.
     pub fn inventory_group(&self, id: u64) -> Option<(&str, &str)> {
-        let front = self
+        self.inventory_group_for_kind(self.inventory_front(id)?)
+    }
+
+    /// The first item of a filled container, or the item itself.
+    fn inventory_front(&self, id: u64) -> Option<Item> {
+        let kind = self.stored_item(id)?.kind;
+        let inside = self
             .contents(id)
-            .or_else(|| self.items.cargo.get(&id)?.contents)
-            .map_or(self.stored_item(id)?.kind, |stack| stack.kind);
-        self.inventory_group_for_kind(front)
+            .or_else(|| self.items.cargo.get(&id)?.contents);
+        Some(inside.map_or(kind, |stack| stack.kind))
     }
 
     /// The inventory category of an observed item type. A distant bottle

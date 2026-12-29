@@ -24,6 +24,27 @@ impl World<'_> {
         })
     }
 
+    /// BN `vehicle::print_part_list`: the parts of the mount on `p`, each
+    /// with the brackets that mark armor `(`, structure `[` or others `-`.
+    pub fn mount_part_list(&self, p: Point) -> Vec<(char, &str)> {
+        let Some(fleet) = &self.fleet else {
+            return Vec::new();
+        };
+        self.parts_on(p)
+            .map(|(_, _, part)| {
+                let def = fleet.data.part_def(part);
+                let kind = if def.flags.contains("ARMOR") {
+                    '('
+                } else if def.location == "structure" {
+                    '['
+                } else {
+                    '-'
+                };
+                (kind, part.part.as_str())
+            })
+            .collect()
+    }
+
     /// Whether the mount on `at` has a working part with `flag`.
     pub(in crate::world) fn mount_has(&self, at: Point, flag: &str) -> bool {
         let Some(fleet) = &self.fleet else {
