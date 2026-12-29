@@ -180,6 +180,7 @@ fn by_part(world: &World, lang: Language) -> Vec<SheetLine> {
         site,
         pair,
         burden: 0,
+        layers: 0,
         warmth: None,
     };
     let mut parts: Vec<_> = [Torso, Head, Eyes, Mouth]
@@ -263,7 +264,10 @@ pub(super) fn fill(
             site_name(lang, row),
             if covers(row.site) { GREEN } else { GRAY },
         );
-        line.mid = Some((row.burden.to_string(), burden_colour(row.burden)));
+        line.mid = Some((
+            format!("{}+{}", row.burden.saturating_sub(row.layers), row.layers),
+            burden_colour(row.burden),
+        ));
         line.right = row.warmth.map(|n| (format!("({n:>3})"), warmth_colour(n)));
         list.foot.push(line);
     }

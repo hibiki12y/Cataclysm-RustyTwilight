@@ -63,4 +63,5 @@ pub(crate) const PANELS: &[&PanelDef] = &[
     &minirose::PANEL,
     &translocator::PANEL,
     &crate::view::achievements::PANEL,
+    &crate::view::help::PANEL,
 ];

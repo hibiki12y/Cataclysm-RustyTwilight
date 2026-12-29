@@ -335,6 +335,9 @@ pub(crate) struct SheetNotes {
 pub(crate) struct EncumbPart {
     pub label: String,
     pub encumb: u32,
+    /// How much of it comes from garments on the same layer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layers: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warmth_label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2212,6 +2215,7 @@ fn build_character_sheet(
         encumbrance.push(EncumbPart {
             label: label.to_owned(),
             encumb: world.clothing_encumbrance(bp),
+            layers: None,
             warmth_label: thermal.as_ref().map(|t| t.0.clone()),
             warmth_tone: thermal.map(|t| t.1),
             warmth: None,
@@ -2224,6 +2228,7 @@ fn build_character_sheet(
         encumbrance.push(EncumbPart {
             label: language.text(ko, en).to_owned(),
             encumb: world.hand_encumbrance(side),
+            layers: None,
             warmth_label: None,
             warmth_tone: None,
             warmth: None,
@@ -2234,6 +2239,7 @@ fn build_character_sheet(
         encumbrance.push(EncumbPart {
             label: language.body_part(bp).to_owned(),
             encumb: world.clothing_encumbrance(bp),
+            layers: None,
             warmth_label: thermal.as_ref().map(|t| t.0.clone()),
             warmth_tone: thermal.map(|t| t.1),
             warmth: None,
@@ -2251,6 +2257,7 @@ fn build_character_sheet(
             .map(|&row| EncumbPart {
                 label: sheet_notes::site_name(language, row).to_owned(),
                 encumb: row.burden,
+                layers: Some(row.layers),
                 warmth_label: None,
                 warmth_tone: None,
                 warmth: row.warmth,

@@ -329,6 +329,17 @@ test('the character sheet lists momentary effects, profession benefits and wound
   }
 });
 
+// What: BN's `X+Y` in the encumbrance rows. Why: the Y shows which part two
+// garments of one layer hinder. How: a new row, and one of an older game.
+test('the character sheet separates the penalty of the layers', (t) => {
+  const { element, text } = withDocument(t);
+  const screen = element();
+  renderScreenModal(screen, { mode: 'character', hud: { limbs: [] }, character_sheet: { traits: [], encumbrance: [
+    { label: 'Torso', encumb: 12, layers: 4 }, { label: 'Head', encumb: 7 },
+  ] } }, 'player', 'en', {});
+  assert.match(text(screen), /Torso\s*8\+4\s*Head\s*7/);
+});
+
 test('a named survivor’s death stays visible above a scrolling sidebar', () => {
   for (const [language, cause, dead] of [
     ['ko', '탈수로 사망했습니다. R 재시작', '사망'],
@@ -411,7 +422,7 @@ test('the seven BN action groups keep their order, case and direct keyboard comm
     assert.deepEqual(groups.map(row => row.category), categories);
     assert.deepEqual(groups.map(row => row.key), ['1', '2', '3', '4', '5', '6', '7']);
     assert.equal(menu().find(row => row.key === 'S').local, 'confirm_save_quit');
-    assert.equal(menu().find(row => row.key === '0').local, 'toggle_help');
+    assert.equal(menu().find(row => row.key === '0').local, 'open_help');
     for (const group of categories) {
       const rows = menu(group);
       const keys = rows.map(row => row.key).filter(Boolean);

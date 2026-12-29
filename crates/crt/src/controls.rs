@@ -45,7 +45,7 @@ pub(crate) mod pickup_rules;
 mod powers;
 pub(crate) use powers::BookLesson;
 pub use powers::{PowersMenu, PowersPage, PowersReport};
-mod sleep;
+pub(crate) mod sleep;
 mod statistics;
 mod tactics;
 mod theft;

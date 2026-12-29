@@ -182,8 +182,8 @@ async function checkNearbyRules(page, messages, input) {
   await input('Escape');
   await manager();
   assert.equal(list().rows.length, 2);
-  assert.match(list().rows[0].detail, /\*probe\*/);
-  assert.match(list().rows[1].detail, /^Block Any any /);
+  assert.match(list().rows[0].cells.join(' '), /\*probe\*/);
+  assert.deepEqual(list().rows[1].cells.slice(2), ['Any', '0', 'Blacklist']);
   await input('Escape');
   assert.equal(current().action, start.action + 4);
   assert.deepEqual(current().hud.clock, start.hud.clock);
@@ -807,6 +807,31 @@ async function checkMenuResize(page, menu) {
   await page.setViewportSize(original);
 }
 
+// BN's help is a menu of topics, on the map and in the main menu. Reading a
+// topic scrolls in the browser, and its letters must not reach the map.
+export async function checkBnHelp(page, messages) {
+  const modal = page.locator('#list-modal[data-frame=help]');
+  const start = messages.at(-1).snapshot;
+  for (const path of [['0'], ['Escape', '0']]) {
+    for (const key of path) await page.keyboard.press(key);
+    await modal.getByText('Items overview', { exact: false }).waitFor();
+    assert.equal(await modal.locator('.help-topic').count(), 23);
+    await page.keyboard.press('n');
+    const text = modal.locator('.help-page:focus');
+    await text.waitFor();
+    assert.match(await text.innerText(), /simply press g to pick up items/);
+    await page.keyboard.press('PageDown');
+    await page.waitForFunction(() => document.querySelector('.help-page').scrollTop > 0);
+    await page.keyboard.press('j');
+    await page.keyboard.press('Escape');
+    await modal.locator('.help-topic.selected').getByText('Items overview', { exact: false }).waitFor();
+    await page.keyboard.press('Escape');
+    await modal.waitFor({ state: 'hidden' });
+  }
+  const end = messages.at(-1).snapshot;
+  assert.deepEqual([end.mode, end.action, end.hud.clock], [start.mode, start.action, start.hud.clock]);
+}
+
 export async function checkBnInput(page, messages) {
   const before = messages.length;
   const initial = messages.at(-1).snapshot;
@@ -876,7 +901,7 @@ export async function checkBnInput(page, messages) {
   assert.match(await match.innerText(), /Map/);
   await press('Escape');
   await help.waitFor(hidden);
-  await press('0');
+  await press('F1');
   await help.waitFor();
   assert.equal(await filter.count(), 0);
   assert.match(await help.innerText(), /Choose a book to read/);

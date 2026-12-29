@@ -83,10 +83,13 @@ pub(crate) const BEDTIME: PanelDef = PanelDef {
 };
 
 const ALARM: u64 = 2;
+/// The same page, after the choice to save the game first.
+const ALARM_SAVED: u64 = 3;
 /// The rows of the alarm page are the hours, and this one declines it.
 const NO_ALARM: u64 = 1;
 const YES: u64 = 10;
 const NO: u64 = 11;
+const SAVE: u64 = 12;
 const HOUR: u32 = 3_600 * MOVES_PER_TURN;
 
 /// What BN names before a sleep, because it burns fuel or wakes the sleeper.
@@ -107,10 +110,30 @@ fn left_on(game: &Session, language: Language) -> Vec<String> {
     lamp.into_iter().chain(bionics).collect()
 }
 
+/// Whether an answer lies down in a game that the player wants saved: this
+/// row, or the selected one for Enter. BN `sleep()` calls `quicksave` when it
+/// has nothing left to ask.
+pub(crate) fn saves_first(game: &Session, row: Option<u64>) -> bool {
+    let Some(menu) = game.panel().filter(|menu| menu.id == BEDTIME.id) else {
+        return false;
+    };
+    match (
+        menu.pages.last().map(|page| page.key),
+        row.or_else(|| crate::view::panels::selected(game)),
+    ) {
+        (Some(ALARM_SAVED), Some(row)) => matches!(row, NO_ALARM | 3..=9),
+        (None, Some(row)) => row == SAVE && !super::alarm::offered(&game.mission.world),
+        _ => false,
+    }
+}
+
 fn bedtime(game: &Session, menu: &PanelMenu, language: Language) -> ListPanel {
     let tr = |ko, en| language.text(ko, en);
     let row = |id, key: char, text: &str| PanelRow::new(id, [key.to_string(), text.to_owned()]);
-    let alarm = menu.pages.last().is_some_and(|page| page.key == ALARM);
+    let alarm = menu
+        .pages
+        .last()
+        .is_some_and(|page| matches!(page.key, ALARM | ALARM_SAVED));
     let mut title = if alarm {
         tr(
             "알람 시계가 있습니다. 알람을 맞출까요?",
@@ -132,8 +155,11 @@ fn bedtime(game: &Session, menu: &PanelMenu, language: Language) -> ListPanel {
     if alarm {
         list.rows.push(row(
             NO_ALARM,
-            'n',
-            tr("아니요, 맞추지 않습니다.", "No, don't set an alarm."),
+            'N',
+            tr(
+                "아니오, 알람을 설정하지 않습니다.",
+                "No, don't set an alarm.",
+            ),
         ));
         for hours in super::alarm::hours(true) {
             let text = if language.korean() {
@@ -145,8 +171,16 @@ fn bedtime(game: &Session, menu: &PanelMenu, language: Language) -> ListPanel {
             list.rows.push(row(u64::from(hours), key, &text));
         }
     } else {
-        list.rows.push(row(YES, 'y', tr("예.", "Yes.")));
-        list.rows.push(row(NO, 'n', tr("아니요.", "No.")));
+        list.rows.push(row(YES, 'Y', tr("네.", "Yes.")));
+        list.rows.push(row(
+            SAVE,
+            'S',
+            tr(
+                "네, 그리고 자기 전에 게임을 저장합니다.",
+                "Yes, and save game before sleeping.",
+            ),
+        ));
+        list.rows.push(row(NO, 'N', tr("아니.", "No.")));
     }
     list.action('.', tr("선택", "Select"));
     list
@@ -159,7 +193,8 @@ fn go_to_bed(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     let hours = match row {
         NO => return Ok(Step::Close),
         YES if clock => return Ok(Step::Page(ALARM)),
-        YES => 24,
+        SAVE if clock => return Ok(Step::Page(ALARM_SAVED)),
+        YES | SAVE => 24,
         NO_ALARM if clock => 24,
         3..=9 if clock => {
             let hours = u8::try_from(row)?;

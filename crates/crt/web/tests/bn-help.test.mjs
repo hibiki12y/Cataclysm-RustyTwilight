@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { buildActionMenuItems, captureBindingKey, renderHelpModal, renderListModal, renderScreenModal, renderSidebar, renderUtilityBar } from '../panels.js';
+import { buildActionMenuItems, captureBindingKey, markedText, renderHelpModal, renderListModal, renderScreenModal, renderSidebar, renderUtilityBar } from '../panels.js';
 import { bnAction, rebindGameplay, translateDomKey } from '../protocol.js';
 
 const scenario = { map: true, mode: 'move', overmap_mini: { kind: 'scenario' } };
@@ -1407,4 +1407,36 @@ test('LOOK extended descriptions switch subjects and remain read-only for specta
     assert(button.disabled);
     assert.equal(button.handlers.click, undefined);
   }
+});
+
+// What: BN's marks in the help. Why: a player who moved an action to another
+// key must read that key, and an unknown mark must not vanish silently.
+// How: a page with colours, a changed key, a renamed action and plain `<`.
+test('a help topic shows the keys of the player and the colours of the text', t => {
+  documentFor(t);
+  const nodes = markedText('Press <press_pickup> or <press_construction>. <color_light_green>^>v<</color> <token>',
+    { overmap_mini: { kind: 'scenario' }, hud: {} }, { pickup: 'Q' }).children;
+  assert.deepEqual(nodes.map(node => [node.className ?? '', node.textContent]), [
+    ['', 'Press '], ['bn-fg-lblue', 'Q'], ['', ' or '], ['bn-fg-lblue', '*'], ['', '. '],
+    ['bn-fg-lgreen', '^>v<'], ['', ' <token>'],
+  ]);
+  // A topic opens by its letter, also `j`; a letter without a topic does nothing.
+  const list = { id: 'help', rows: [{ id: 10, cells: ['j', 'Radioactivity and mutation'] }] };
+  const state = { ...scenario, map: false, mode: 'panel', list };
+  assert.deepEqual(translateDomKey({ key: 'J' }, state, { keymap: 'bn' }).command,
+    { cmd: 'choose', panel: 'help', row: 10, action: '.' });
+  assert.equal(translateDomKey({ key: 'z' }, state, { keymap: 'bn' }), null);
+});
+
+// What: BN's capital letters answer the sleep question, and so do small ones.
+// Why: `s` moves a cursor and `n` walks elsewhere, but here they are answers.
+// How: the three rows of the question, and a letter that has none.
+test('the sleep question takes its letters in both cases', () => {
+  const rows = [['Y', 10], ['S', 12], ['N', 11]].map(([key, id]) => ({ id, enabled: true, cells: [key, ''] }));
+  const state = { ...scenario, map: false, mode: 'panel', list: { id: 'sleep', rows } };
+  for (const [key, row] of [['Y', 10], ['s', 12], ['S', 12], ['n', 11]]) {
+    assert.deepEqual(translateDomKey({ key }, state, { keymap: 'bn' }).command,
+      { cmd: 'choose', panel: 'sleep', row, action: '.' });
+  }
+  assert.equal(translateDomKey({ key: 'w' }, state, { keymap: 'bn' }), null);
 });

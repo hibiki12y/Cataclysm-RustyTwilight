@@ -1083,6 +1083,8 @@ impl Session<'_> {
         let from_map = matches!(deed, Deed::Square(_));
         let next_row = if panel == super::pickup_rules::PANEL.id && self.mission.scenario_world() {
             super::pickup_rules::next_row(&self.mission.world, row, &deed)
+        } else if panel == crate::safe_mode::PANEL.id && self.mission.scenario_world() {
+            crate::safe_mode::next_row(&self.safe_mode, row, &deed)
         } else {
             row
         };

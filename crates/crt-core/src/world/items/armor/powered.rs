@@ -89,8 +89,8 @@ impl World<'_> {
             && [Side::Left, Side::Right]
                 .into_iter()
                 .any(|side| on.covers_foot(side) && new.covers_foot(side))
-            // CRT takes the old pair off by itself on a change of clothes.
-            && !self.garments_clash(old, kind, new)
+            // Before the layer penalty CRT takes the old pair off by itself.
+            && (self.layer_penalties_enabled() || !self.garments_clash(old, kind, new))
     }
 
     fn shoes_refuse(&self, kind: Item, worn: &[Item]) -> bool {
@@ -127,7 +127,7 @@ impl World<'_> {
     ) -> Option<WearDenial> {
         use WearDenial as No;
         // BN `MAX_WORN_PER_TYPE`, for pieces that no layer rule limits.
-        if self.worn_plainly(kind) {
+        if self.worn_plainly(kind) || self.layer_penalties_enabled() {
             let same = worn.iter().filter(|&&old| old == kind).count();
             if same >= MOST_OF_A_TYPE || same > 0 && self.gear_flag(kind, "ONLY_ONE") {
                 return Some(No::OnlyOne);

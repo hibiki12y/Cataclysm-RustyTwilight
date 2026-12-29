@@ -12,7 +12,9 @@ import {
   buildPauseMenuItems,
   captureBindingKey,
   moveCharacterFocus,
+  powerInput,
   powerKey,
+  ruleColumnKey,
   moveVehicleView,
   openMapNote,
   overmapScrollTarget,
@@ -270,6 +272,17 @@ let pointerStart = { x: 0, y: 0 };
 // effective role can select the preference record to write.
 function storePreferences() {
   if (welcomed) savePreferences(getSafeStorage(window), prefs, role);
+}
+
+/** The letters of bionics and traits that `=` changed, and how to keep them. */
+function powerLetters() {
+  return {
+    saved: prefs.power_letters,
+    store: letters => {
+      prefs.power_letters = { ...prefs.power_letters, ...letters };
+      storePreferences();
+    },
+  };
 }
 
 /**
@@ -714,6 +727,7 @@ function updateUI() {
   const onEditSubmit = submitEditText.bind(null, snapshot);
   renderListModal(els.listModal, els.cursorBanner, snapshot, role, snapshotLang, {
     keymap: prefs.keymap,
+    bindings: prefs.bindings,
     aimView: renderer.aimView?.mode,
     onAimView: dispatchLocalAction,
     onCommand: sendCommand,
@@ -730,6 +744,8 @@ function updateUI() {
     drawChart: renderer.chartSprites ? (...args) => renderer.drawOvermap(...args) : null,
     onCommand: sendCommand,
     onSkillOffer: askSkillPurchase,
+    onLocal: dispatchLocalAction,
+    powerLetters: powerLetters(),
     onEditSubmit,
     onBack: () => sendCommand({ cmd: 'back' }),
   });
@@ -848,7 +864,7 @@ function updateUI() {
       sendCommand({ cmd: 'slot', index: snapshot?.status?.slots?.active ?? 0 });
       updateUI();
     },
-    onHelp: () => toggleHelp(),
+    onHelp: () => openHelpTopics(),
     onKeybindings: () => toggleHelp(true),
     onLog: () => {
       menuOpen = false;
@@ -1029,6 +1045,21 @@ function changeGameplayKeys(bindings, id) {
       .find(node => node.dataset.binding === id && !node.hidden);
     (row ?? filter)?.focus();
   }
+}
+
+// BN's help is a menu of topics. A watcher and the older campaigns have only
+// the overview of the keys.
+function openHelpTopics() {
+  const pick = canSendCommand(role) && prefs.keymap === 'bn' &&
+    snapshot?.actions?.find(item => item.pick?.cmd === 'panel' && item.pick.id === 'help')?.pick;
+  if (!pick) {
+    toggleHelp();
+    return;
+  }
+  menuOpen = logOpen = helpOpen = actionMenuOpen = false;
+  menuView = 'pause';
+  sendCommand(pick);
+  updateUI();
 }
 
 function toggleHelp(keybindings = false) {
@@ -2135,7 +2166,8 @@ function handleMenuKey(ev, key = ev.key) {
   }
   if (key === 'F1' || key === '0') {
     ev.preventDefault();
-    toggleHelp();
+    if (key === '0') openHelpTopics();
+    else toggleHelp();
     return;
   }
   const index = ['Enter', ' ', 'ArrowRight'].includes(key) ? menuIndex : items.findIndex(item => item.key === key);
@@ -2290,8 +2322,15 @@ function dispatchLocalAction(action) {
   }
   if (action.startsWith('power_')) {
     if (!canSendCommand(role) || !snapshot?.powers) return;
-    const steps = powerKey(els.screenModal, snapshot.powers, action.slice(6));
+    const steps = powerKey(els.screenModal, snapshot.powers, action.slice(6), powerLetters());
     if (steps) steps.forEach(step => sendCommand(step));
+    else updateUI();
+    return;
+  }
+  if (action.startsWith('rules_')) {
+    if (!canSendCommand(role) || !snapshot?.list) return;
+    const pick = ruleColumnKey(els.listModal, snapshot.list, action.slice(6));
+    if (pick) sendCommand(pick);
     else updateUI();
     return;
   }
@@ -2302,6 +2341,9 @@ function dispatchLocalAction(action) {
   switch (action) {
     case 'toggle_keybindings':
       toggleHelp(true);
+      break;
+    case 'open_help':
+      openHelpTopics();
       break;
     case 'toggle_help':
       toggleHelp();
@@ -2524,6 +2566,7 @@ window.addEventListener('keydown', (ev) => {
     projection: renderer.atlas?.projection ?? 'square',
     onStairsDown: detectStairUnderPlayer(snapshot?.scene, 'down'),
     onStairsUp: detectStairUnderPlayer(snapshot?.scene, 'up'),
+    powers: snapshot?.powers && powerInput(els.screenModal, snapshot.powers, powerLetters()),
   });
   if (!mapped) return;
 

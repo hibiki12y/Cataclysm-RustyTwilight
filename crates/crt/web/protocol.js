@@ -948,7 +948,7 @@ const BN_ACTIONS = new Map([
   ['scores', ')', panel('scoreboard')],
   ['morale', 'v'],
   ['messages', 'P', local('toggle_log')],
-  ['help', '0', local('toggle_help')],
+  ['help', '0', local('open_help')],
   ['HELP_KEYBINDINGS', '?', local('toggle_keybindings')],
   ['zoom_out', 'Z', local('zoom_out')],
   ['zoom_in', 'z', local('zoom_in')],
@@ -1053,12 +1053,24 @@ export const ZONE_KEYS = Object.freeze({
 export const PICKUP_RULE_KEYS = Object.freeze({
   o: 's', a: 'a', x: 'r', c: 'c', e: 'e', d: 'd', u: '+', n: '-', v: 't', m: 'm', h: 'h', i: 'i',
 });
+// The attitude, distance and list columns have no letter in BN: the cursor
+// picks the column and Enter changes it.
+export const SAFE_RULE_KEYS = Object.freeze({
+  t: 's', a: 'a', x: 'r', g: 'c', e: 'e', d: 'd', u: '+', n: '-', f: '~', c: 'i', b: '', h: '', m: '',
+});
 // SORT_ARMOR keeps its own bindings, including the distinction between
 // selecting a garment (s) and sorting everything into natural order (S).
 export const ARMOR_KEYS = Object.freeze({
   '.': 's', u: 'u', i: '↑', o: '↓', b: '←', t: '→', z: 'S', c: 'c',
   v: 'H', a: 'r', e: 'e', f: 'E', g: 'F1', y: 'y', n: 'n',
 });
+
+/** The key table of a rules manager, or null on its other pages. */
+export function ruleManagerKeys(list) {
+  const offers = key => list?.actions?.some(item => item.key === key);
+  if (list?.id === 'pickup-rules' && offers('o')) return PICKUP_RULE_KEYS;
+  return list?.id === 'safe_mode' && offers('f') ? SAFE_RULE_KEYS : null;
+}
 
 function armorKey(key, event, list) {
   const actions = list.actions ?? [];
@@ -1590,7 +1602,7 @@ function scenarioSmashPrompt(snapshot) {
 }
 
 /** Translate a BN key in its current input context, without touching text. */
-function scenarioKey(key, event, snapshot, { bindings: overrides, projection, shiftAimView }) {
+function scenarioKey(key, event, snapshot, { bindings: overrides, projection, shiftAimView, powers }) {
   const { mode, map, hud, status } = snapshot;
   if (status?.slots?.selected != null) return SLOT_KEYS.has(key) ? pressDomKey(key) : null;
   const transfer = mode === 'panel' && !map && snapshot.list?.id === 'transfer';
@@ -1643,10 +1655,17 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
 
   // BN's bionics and mutations: a letter works the entry at once. The pages
   // that only CRT has take the capital letter of their own key.
+  if (snapshot.powers && !snapshot.list && powers?.prompt) {
+    // `=` waits for an entry and then for its letter: every key is an answer.
+    const name = { Escape: 'cancel', Enter: 'confirm', ArrowUp: 'up', ArrowDown: 'down' }[key] ?? key;
+    return event.repeat || BARE_MODIFIERS.has(key) ? local('noop') : local('power_' + name);
+  }
   if (snapshot.powers && !snapshot.list && !['Escape', 'Enter'].includes(key)) {
     const move = { ArrowUp: 'up', ArrowDown: 'down', Tab: 'tab', '!': 'examine' }[key];
     if (move) return local('power_' + move);
     if (!snapshot.powers.aiming) {
+      if (powers?.letters?.includes(key)) return event.repeat ? null : local('power_' + key);
+      if (key === '=') return event.repeat ? null : local('power_reassign');
       if (/^[a-z]$/.test(key)) return event.repeat ? null : local('power_' + key);
       if (/^[A-Z]$/.test(key)) return character(key.toLowerCase());
     }
@@ -1885,6 +1904,12 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
       // curtain even one step from Peek selects Tear down.
       if (shortcut) return null;
     }
+    if (id === 'help') {
+      // `help::display_help` reads a topic by its letter or digit.
+      const topic = snapshot.list.rows?.find(row => row.cells?.[0] === key.toLowerCase());
+      if (topic) return event.repeat ? null : command({ cmd: 'choose', panel: id, row: topic.id, action: '.' });
+      if (/^[a-z0-9]$/i.test(key)) return null;
+    }
     if (id === 'zones') {
       const actions = snapshot.list.actions ?? [];
       const manager = actions.some(item => item.key === 'a');
@@ -1901,7 +1926,9 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
     if (id === 'movement-mode' || id === 'zone-activities' || id === 'wait' || id === 'sleep') {
       // Match case-sensitive BN menu accelerators against the actual rows.
       // Dispatch by id, bypassing CRT's save keys and ignoring disabled jobs.
-      const row = snapshot.list.rows?.find(entry => entry.cells?.[0] === key);
+      // BN prints Y, S and N in the sleep question. A plain y is as clear.
+      const row = snapshot.list.rows?.find(entry => entry.cells?.[0] === key) ??
+        (id === 'sleep' ? snapshot.list.rows?.find(entry => entry.cells?.[0] === key.toUpperCase()) : undefined);
       if (id === 'wait' || id === 'sleep') {
         if (event.repeat && (row || key === 'Enter' || key === '.')) return null;
         // No fallthrough to CRT movement keys or old numeric waits when
@@ -1914,8 +1941,11 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
         return command({ cmd: 'choose', panel: id, row: row.id, action: row.enabled ? '.' : ' ' });
       }
     }
-    if (id === 'pickup-rules' && snapshot.list.actions?.some(item => item.key === 'o')) {
-      const action = snapshot.list.actions.find(item => PICKUP_RULE_KEYS[item.key] === key.toLowerCase());
+    const ruleKeys = ruleManagerKeys(snapshot.list);
+    if (ruleKeys) {
+      const column = { ArrowLeft: 'left', ArrowRight: 'right', Enter: 'edit' }[key];
+      if (column) return local(event.repeat && column === 'edit' ? 'noop' : 'rules_' + column);
+      const action = snapshot.list.actions.find(item => ruleKeys[item.key] === key.toLowerCase());
       if (action) {
         if (event.repeat) return local('noop');
         const pick = action.pick;
@@ -1923,7 +1953,7 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
           ? command(pick) : character(action.key);
       }
       // Do not let a hidden action (or its transport key) move or delete a rule.
-      if (/^[a-z+-]$/i.test(key) && key !== 'j' && key !== 'k') return null;
+      if (/^[a-z+~-]$/i.test(key) && key !== 'j' && key !== 'k') return null;
     } else if (id === 'safe_mode' || id === 'pickup-rules') {
       const offered = action => id === 'safe_mode' || snapshot.list.actions?.some(item => item.key === action);
       if (key === 's' || key === 'S') return offered('t') ? character('t') : null;
@@ -2244,6 +2274,17 @@ function cleanHiddenPanels(raw) {
   return entries.length ? Object.fromEntries(entries) : null;
 }
 
+/** `bionic_chars` and `mutation_chars`. */
+export const POWER_CHARS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"#&()*+./:;@[\\]^_{|}';
+
+/** The letters that the player gave to bionics and traits, by their id. */
+function cleanPowerLetters(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const entries = Object.entries(raw).filter(([id, letter]) => /^\w[\w.:-]{0,79}$/.test(id) &&
+    typeof letter === 'string' && letter.length === 1 && (letter === ' ' || POWER_CHARS.includes(letter)));
+  return entries.length ? Object.fromEntries(entries.slice(-512)) : null;
+}
+
 /** Turns one panel of the current layout on or off. */
 export function toggleSidebarPanel(prefs, id) {
   const hidden = { ...prefs.hidden_panels };
@@ -2284,6 +2325,8 @@ export function sanitizePreferences(raw) {
   if (Object.keys(bindings).length) prefs.bindings = bindings;
   const hidden = cleanHiddenPanels(raw.hidden_panels);
   if (hidden) prefs.hidden_panels = hidden;
+  const letters = cleanPowerLetters(raw.power_letters);
+  if (letters) prefs.power_letters = letters;
   return prefs;
 }
 

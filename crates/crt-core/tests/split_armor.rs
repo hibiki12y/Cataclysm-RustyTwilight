@@ -5,8 +5,8 @@ use std::{path::Path, sync::OnceLock};
 
 use crt_core::{
     character::{CharacterOptions, CharacterProfile, StartingItem},
-    Action, BnSave, BodyPart, Calendar, Catalog, CoverPart, Item, MapSpec, Outcome, Point, Side,
-    Survivor, Wave, World,
+    Action, BnSave, BodyPart, BodySite, Calendar, Catalog, CoverPart, MapSpec, Outcome, Point,
+    Side, Survivor, Wave, World,
 };
 use serde_json::{json, Value};
 
@@ -339,12 +339,12 @@ fn hands_feet_mouth_and_eyes() {
     assert_eq!((mouth.1, mouth.2), (70, 12));
 }
 
-/// What: split garments on one layer clash on hands or mouth alone. Why: CRT
-/// wears one garment per layer and part, over all twelve parts. How: two
-/// garments that share only one hand or only the mouth, and one on another
-/// layer.
+/// What: split garments on one layer hinder each other on hands or mouth
+/// alone. Why: BN wears both and adds the penalty on the parts they share, of
+/// all twelve. How: two garments that share only one hand or only the mouth,
+/// and one on another layer.
 #[test]
-fn same_layer_clashes_on_any_of_the_twelve_parts() {
+fn one_layer_adds_a_penalty_on_any_of_the_twelve_parts() {
     let part = |names: Value| json!([{"covers":names,"coverage":50}]);
     let pockets = || json!({"storage":"2 L"});
     let data = synthetic(json!([
@@ -358,12 +358,16 @@ fn same_layer_clashes_on_any_of_the_twelve_parts() {
         ),
     ]))
     .unwrap();
-    for other in ["hand", "mouth"] {
+    for (other, shared) in [("hand", BodySite::HandL), ("mouth", BodySite::Mouth)] {
         let mut w = current(&data, &["a", other, "under"]);
         take_all(&mut w, 3);
         assert_eq!(w.worn_armor_ids().collect::<Vec<_>>(), [1, 3], "{other}");
         w.apply(Action::ToggleInstance(2));
-        assert_eq!(w.worn_armor_ids().collect::<Vec<_>>(), [3, 2], "{other}");
+        assert_eq!(w.worn_armor_ids().collect::<Vec<_>>(), [1, 3, 2], "{other}");
+        for site in BodySite::ALL {
+            let expected = if site == shared { 2 } else { 0 };
+            assert_eq!(w.layer_penalty(site), expected, "{other} {site:?}");
+        }
     }
 }
 
@@ -526,12 +530,12 @@ fn an_earlier_import_keeps_split_items_as_loot() {
     assert_eq!(w.worn_armor_ids().count(), 0);
 }
 
-/// What: a split shirt never takes the place of a garment that a new
-/// character wore before. Why: CRT wears one garment per layer and part, and
-/// the sheltered survivor starts with a T-shirt and a sweater. How: create
-/// that character and look at what is on.
+/// What: a new character wears all the clothes of the profession, also two on
+/// one layer. Why: BN puts on every garment of the outfit, and the
+/// sheltered survivor starts with a T-shirt and a sweater. How: create that
+/// character and look at what is on.
 #[test]
-fn starting_clothes_keep_the_sweater() {
+fn starting_clothes_go_over_each_other() {
     let data = real();
     let profile = data
         .character_catalog()
@@ -554,9 +558,7 @@ fn starting_clothes_keep_the_sweater() {
         .map(|id| w.item_id(w.instance(id).unwrap().kind).to_owned())
         .collect();
     assert!(worn.iter().any(|id| id == "sweater"), "{worn:?}");
-    assert!(!worn.iter().any(|id| id == "tshirt"), "{worn:?}");
-    let shirt: Item = data.item_kind("tshirt").unwrap();
-    assert!(w.instances().any(|it| it.kind == shirt));
+    assert!(worn.iter().any(|id| id == "tshirt"), "{worn:?}");
 }
 
 /// What: damaged split gear can be issued only under the new rules. Why: an

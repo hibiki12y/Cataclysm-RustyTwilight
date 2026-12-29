@@ -131,6 +131,7 @@ pub const ITEMS_GUN_UPKEEP_REPAIR: u16 = OPEN; // I21, I24, I26
 pub const ITEMS_GUN_UPKEEP_WEAPONS: u16 = OPEN; // I21, I24, I26
 pub const ITEMS_HOLSTERS: u16 = OPEN; // I02
 pub const ITEMS_IMPORT_STATE: u16 = OPEN; // I20
+pub const ITEMS_LAYER_PENALTY: u16 = OPEN; // The + of the encumbrance rows
 pub const ITEMS_METAL_CUTTING: u16 = OPEN; // I15
 pub const ITEMS_NESTED_STORAGE_CORE: u16 = OPEN; // I09
 pub const ITEMS_NESTED_STORAGE_IMPORT: u16 = OPEN; // I09

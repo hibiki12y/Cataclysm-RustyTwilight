@@ -1017,9 +1017,9 @@ fn fungal_haze_combines_the_hood_and_trait_only_in_new_campaigns() {
 }
 
 /// The native test character wears a jacket and a hazmat suit on the
-/// same layer. Preserve both physical items when selecting one to wear.
+/// same layer. Both stay on, and the suit protects from the gas.
 #[test]
-fn fungal_native_gas_suit_takes_precedence_over_an_outer_jacket() {
+fn fungal_native_gas_suit_stays_on_with_an_outer_jacket() {
     let outfit = json!([
         {"typeid":"rebreather_on","charges":60},
         {"typeid":"jacket_leather"},
@@ -1033,12 +1033,11 @@ fn fungal_native_gas_suit_takes_precedence_over_an_outer_jacket() {
     old.prepare_radiation_gear().unwrap();
     old.import_bn_save(&save).unwrap();
     let worn = |w: &World<'_>, name: &str| w.worn_armor_ids().any(|id| id == item(w, name));
-    assert!(worn(&old, "jacket_leather"));
-    assert!(!worn(&old, "hazmat_suit"));
+    assert!(worn(&old, "jacket_leather") && worn(&old, "hazmat_suit"));
     let start = protected_patient(outfit, &["THRESH_MARLOSS"], true);
     let mut w = start.clone();
     assert!(worn(&w, "hazmat_suit") && worn(&w, "rebreather_on"));
-    assert!(!worn(&w, "jacket_leather"));
+    assert!(worn(&w, "jacket_leather"));
     w.add_field(w.player(), FungicidalGas, 1).unwrap();
     assert_eq!(w.field_exposure(FungicidalGas), 0);
     w.advance_time(100).unwrap();

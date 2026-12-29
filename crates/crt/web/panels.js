@@ -20,7 +20,7 @@ import {
   resolveGameplayKey,
   resolveWatcherKeyAction,
   ZONE_KEYS,
-  PICKUP_RULE_KEYS,
+  ruleManagerKeys,
   ARMOR_KEYS,
   canSendCommand,
   classifyNeed,
@@ -53,6 +53,7 @@ import {
   EDGE_SCROLL_RATES,
   DEFAULT_EDGE_SCROLL,
   overmapSearchCommand,
+  POWER_CHARS,
   overmapMarkCommand,
   atTravelDestination,
   overmapTravel,
@@ -1200,7 +1201,8 @@ function listHeading(list, canMutate, handlers) {
 }
 
 // Windows that BN draws in the middle of the terminal, with a white frame.
-const FRAMES = { 'armor-layers': 'armor', scoreboard: 'scores', factions: 'columns', morale: 'morale' };
+const FRAMES = { 'armor-layers': 'armor', scoreboard: 'scores', factions: 'columns', morale: 'morale',
+  safe_mode: 'rules', 'pickup-rules': 'rules', zones: 'zones', help: 'help' };
 
 // BN `draw_tabs`: boxes that stand on the frame, the open one between < and >.
 function frameTabs(labels, active, choose) {
@@ -1304,23 +1306,331 @@ function renderFrame(root, snapshot, canMutate, lang, handlers, keepValue) {
   rowsWrap.querySelector('.selected')?.scrollIntoView?.({ block: list.id === 'scoreboard' ? 'start' : 'nearest' });
 }
 
+// `safemode::show` and `auto_pickup::user_interface`: the cells of a rule and
+// the action that changes each one. The first cell is only its number.
+const RULE_COLUMNS = {
+  safe_mode: { edits: ['', '.', 'b', 'h', 'm'], cells: row => row.cells },
+  'pickup-rules': { edits: ['', '.', 'm'], cells: row => row.cells.slice(0, 3) },
+};
+const ruleColumns = new WeakMap();
+
+function ruleColumn(root, list) {
+  const kept = ruleColumns.get(root);
+  return kept?.id === list.id ? kept.column : 1;
+}
+
+/** Left and Right move the column cursor; Enter changes the cell under it. */
+export function ruleColumnKey(root, list, action) {
+  const edits = RULE_COLUMNS[list?.id]?.edits;
+  if (!edits || list.edit) return null;
+  const last = edits.length - 1;
+  const column = ruleColumn(root, list);
+  if (action === 'edit') return list.actions?.find(item => item.key === edits[column])?.pick ?? null;
+  const next = action === 'left' ? (column === 1 ? last : column - 1) : column === last ? 1 : column + 1;
+  ruleColumns.set(root, { id: list.id, column: next });
+  return null;
+}
+
+function renderRules(root, snapshot, canMutate, lang, handlers, keepValue) {
+  const { list } = snapshot;
+  const safe = list.id === 'safe_mode';
+  const { edits, cells } = RULE_COLUMNS[list.id];
+  const can = canMutate && !list.edit;
+  const pickOf = key => list.actions?.find(item => item.key === key)?.pick;
+  root.appendChild(el('div', 'frame-title rules-title bn-fg-lred', safe
+    ? tr(lang, '안전모드 관리자', 'SAFE MODE MANAGER') : tr(lang, '자동 줍기 관리자', 'AUTO PICKUP MANAGER')));
+
+  const head = el('div', 'rules-head');
+  const hints = el('div', 'rules-hints');
+  const hint = shortcutHints(list, can, lang, handlers);
+  hint(hints, 'a', 'A', '추가', 'dd');
+  hint(hints, 'x', 'R', '제거', 'emove');
+  hint(hints, safe ? 'g' : 'c', 'C', '복사', 'opy');
+  hint(hints, 'e', 'E', '활성', 'nable');
+  hint(hints, 'd', 'D', '비활성', 'isable');
+  if (safe) hint(hints, 'f', '~', '기본 규칙', ' Default rule');
+  else hint(hints, 'v', 'T', '테스트', 'est');
+  hint(hints, 'u', '+', '아래로', ' Move down');
+  hint(hints, 'n', '-', '위로', ' Move up');
+  if (safe) hint(hints, 'c', 'I', '무시한 적 잊기', ' Forget ignored');
+  else hint(hints, 'i', 'I', '물품에서 추가', ' Add from item');
+  const edit = pickOf(edits[ruleColumn(root, list)]);
+  if (edit) {
+    const button = el('button', 'rules-hint');
+    button.type = 'button';
+    button.disabled = !can;
+    button.appendChild(el('span', 'bn-fg-lgreen', 'Enter'));
+    button.appendChild(el('span', '', tr(lang, ' 수정', '-Edit')));
+    button.addEventListener('click', () => handlers.onCommand(ruleColumnKey(root, list, 'edit')));
+    hints.appendChild(button);
+  }
+  head.appendChild(hints);
+  const option = el('div', 'rules-option');
+  option.appendChild(el('span', 'bn-fg-white', safe
+    ? tr(lang, '안전모드 작동:', 'Safe Mode enabled:') : tr(lang, '자동 줍기 설정:', 'Auto pickup enabled:')));
+  option.appendChild(el('span', list.switched ? 'bn-fg-lgreen' : 'bn-fg-lred',
+    list.switched ? tr(lang, '켬', 'True') : tr(lang, '끔', 'False')));
+  hint(option, safe ? 't' : 'o', 'S', '전환', 'witch');
+  head.appendChild(option);
+  root.appendChild(head);
+
+  const table = el('div', 'frame-body rules-table');
+  const caption = el('div', 'rules-row rules-caption bn-fg-white');
+  for (const text of ['#', tr(lang, '규칙', 'Rules'), ...safe
+    ? [tr(lang, '태도', 'Attitude'), tr(lang, '범위', 'Dist'), 'B/W'] : ['I/E']]) caption.appendChild(el('span', '', text));
+  table.appendChild(caption);
+  const rows = list.rows ?? [];
+  const wrap = el('div', 'frame-rows');
+  if (!rows.length) wrap.appendChild(el('div', 'frame-empty bn-fg-white', list.empty ?? tr(lang, '항목이 없습니다.', 'No entries.')));
+  for (const row of windowedSlice(rows, rows.findIndex(item => item.selected), MAX_MODAL_DOM_ROWS)) {
+    const line = el('button', 'rules-row ' + (row.tone ? 'bn-fg-gray' : 'bn-fg-white') + (row.selected ? ' selected' : ''));
+    line.type = 'button';
+    line.dataset.rowId = String(row.id);
+    line.disabled = !can;
+    cells(row).forEach((text, column) => {
+      const cell = el('span', '');
+      if (column === 1) cell.appendChild(el('span', 'bn-fg-yellow rules-cursor', row.selected ? '>> ' : '   '));
+      const current = row.selected && column === ruleColumn(root, list);
+      const value = el('span', current ? 'rules-current' : '', text);
+      cell.appendChild(value);
+      // A click on a cell of the chosen rule changes it, as Enter does.
+      if (row.selected && column) cell.addEventListener('click', event => {
+        if (!can) return;
+        event.stopPropagation();
+        ruleColumns.set(root, { id: list.id, column });
+        const pick = ruleColumnKey(root, list, 'edit');
+        if (pick) handlers.onCommand(pick);
+      });
+      line.appendChild(cell);
+    });
+    if (row.command) line.addEventListener('click', () => handlers.onCommand(row.command));
+    wrap.appendChild(line);
+  }
+  table.appendChild(wrap);
+  root.appendChild(table);
+  appendListEditor(root, snapshot, canMutate, lang, handlers, keepValue);
+  root.appendChild(frameBack(canMutate, lang, handlers));
+  wrap.querySelector('.selected')?.scrollIntoView?.({ block: 'nearest' });
+}
+
+function frameBack(canMutate, lang, handlers) {
+  const foot = el('div', 'modal-footer');
+  const back = el('button', 'legend-btn');
+  back.type = 'button';
+  back.disabled = !canMutate;
+  back.appendChild(el('span', 'bn-fg-yellow', '[Esc]'));
+  back.appendChild(el('span', '', tr(lang, ' 돌아가기', ' Back')));
+  back.addEventListener('click', handlers.onBack);
+  foot.appendChild(back);
+  return foot;
+}
+
+// `<press_...>` marks of the help and the actions of the key table.
+const HELP_KEYS = { construction: 'construct', reload: 'reload_item' };
+const HELP_INKS = { light_gray: 'gray', pink: 'lmagenta' };
+const HELP_ARROWS = { UP: '↑', DOWN: '↓', LEFT: '←', RIGHT: '→' };
+
+/** Text with BN's marks for colours and keys, as nodes. */
+export function markedText(text, snapshot, bindings) {
+  const line = el('div', 'help-text');
+  let color = '';
+  for (const part of text.split(/(<press_\w+>|<color_\w+>|<\/color>)/)) {
+    const [, kind, name] = part.match(/^<(press|color)_(\w+)>$/) ?? [];
+    if (kind === 'color') color = 'bn-fg-' + (HELP_INKS[name] ?? name.replace('light_', 'l').replace('dark_', 'd'));
+    else if (part === '</color>') color = '';
+    else if (kind) {
+      const key = HELP_ARROWS[name] ?? bnAction(HELP_KEYS[name] ?? name, snapshot, bindings)?.key;
+      line.appendChild(el('span', 'bn-fg-lblue', key || '?'));
+    } else if (part) line.appendChild(el('span', color, part));
+  }
+  return line;
+}
+
+/** `help::display_help`: the topics in two columns, then one long text. */
+function renderTopics(root, snapshot, canMutate, lang, handlers, keepValue) {
+  const { list } = snapshot;
+  const can = canMutate && !list.edit;
+  root.appendChild(el('div', 'frame-title rules-title help-title', tr(lang, '도움말', 'HELP')));
+  if (list.passage) {
+    const text = el('div', 'frame-body help-page');
+    text.tabIndex = 0;
+    text.appendChild(el('div', 'bn-fg-lblue', list.title));
+    (list.passage.marked ?? list.passage.paragraphs).forEach(paragraph =>
+      text.appendChild(markedText(paragraph, snapshot, handlers.bindings)));
+    // One scrolling text: the keys must not move a cursor on the server.
+    text.addEventListener('keydown', event => {
+      if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) event.stopPropagation();
+    });
+    root.appendChild(text);
+    root.appendChild(frameBack(canMutate, lang, handlers));
+    if (canMutate && !snapshot.question) text.focus?.();
+    return;
+  }
+  const body = el('div', 'frame-body help-topics');
+  body.appendChild(el('div', 'help-intro bn-fg-white', tr(lang,
+    '다음 항목 중 도움말을 보고 싶은 주제에 해당하는 키를 누르세요:\n게임으로 돌아가려면 ESC를 누르세요.',
+    'Please press one of the following for help on that topic:\nPress ESC to return to the game.')));
+  const columns = el('div', 'help-columns');
+  for (const row of list.rows) {
+    const topic = el('button', 'help-topic bn-fg-white' + (row.selected ? ' selected' : ''));
+    topic.type = 'button';
+    topic.dataset.rowId = String(row.id);
+    topic.disabled = !can;
+    topic.appendChild(el('span', 'bn-fg-lblue', row.cells[0]));
+    topic.appendChild(el('span', '', ': ' + row.cells[1]));
+    topic.addEventListener('click', () => handlers.onCommand({ cmd: 'choose', panel: list.id, row: row.id, action: '.' }));
+    columns.appendChild(topic);
+  }
+  body.appendChild(columns);
+  root.appendChild(body);
+  appendListEditor(root, snapshot, canMutate, lang, handlers, keepValue);
+  root.appendChild(frameBack(canMutate, lang, handlers));
+  columns.querySelector('.selected')?.scrollIntoView?.({ block: 'nearest' });
+}
+
+const zoneManager = list => Boolean(list.actions?.some(item => item.key === 'g'));
+
+/** `game::zones_manager`: beside the map, where the sidebar stands. */
+function renderZones(root, snapshot, canMutate, lang, handlers, keepValue) {
+  const { list } = snapshot;
+  const can = canMutate && !list.edit;
+  root.appendChild(el('div', 'frame-title bn-fg-white', tr(lang, '영역 관리자', 'Zones manager')));
+  const body = el('div', 'frame-body');
+  const wrap = el('div', 'frame-rows');
+  const rows = list.rows ?? [];
+  const selected = rows.find(row => row.selected);
+  if (!rows.length) {
+    wrap.appendChild(el('div', 'frame-empty', list.filter ? tr(lang, '항목이 없습니다.', 'No entries.')
+      : tr(lang, '정의된 영역이 없습니다.', 'No Zones defined.')));
+  }
+  for (const row of windowedSlice(rows, rows.indexOf(selected), MAX_MODAL_DOM_ROWS)) {
+    const current = row === selected;
+    const line = el('button', 'zone-row bn-fg-' +
+      (current ? (row.tone ? 'green' : 'lgreen') : row.tone ? 'gray' : 'white') + (current ? ' selected' : ''));
+    line.type = 'button';
+    line.dataset.rowId = String(row.id);
+    line.disabled = !can;
+    line.appendChild(el('span', 'bn-fg-yellow', current ? '>>' : ''));
+    line.appendChild(el('span', 'zone-name', row.cells[1]));
+    line.appendChild(el('span', '', row.cells[3]));
+    if (row.command) line.addEventListener('click', () => handlers.onCommand(row.command));
+    wrap.appendChild(line);
+  }
+  body.appendChild(wrap);
+  root.appendChild(body);
+  const about = el('div', 'zone-about');
+  const options = el('div', 'zone-options');
+  if (selected) {
+    options.appendChild(el('div', 'bn-fg-white', selected.cells[2]));
+    options.appendChild(el('div', 'bn-fg-gray', selected.detail));
+  }
+  about.appendChild(options);
+  const hint = shortcutHints(list, can, lang, handlers);
+  const hints = el('div', 'rules-hints');
+  hint(hints, 'a', 'A', '추가', 'dd');
+  hint(hints, 'x', 'R', '제거', 'emove');
+  hint(hints, 'e', 'E', '활성', 'nable');
+  hint(hints, 'd', 'D', '비활성', 'isable');
+  hint(hints, 'u', '+', '아래로', ' Move down');
+  hint(hints, 'n', '-', '위로', ' Move up');
+  hint(hints, '.', 'Enter', '수정', '-Edit');
+  hint(hints, 'm', 'M', '지도', 'ap');
+  // These three say what they do next.
+  for (const [action, key] of [['f', 'S'], ['o', 'O'], ['g', 'G']]) {
+    const label = list.actions.find(item => item.key === action)?.label;
+    if (label) hint(hints, action, key, label, ' ' + label);
+  }
+  about.appendChild(hints);
+  root.appendChild(about);
+  appendListEditor(root, snapshot, canMutate, lang, handlers, keepValue);
+  root.appendChild(frameBack(canMutate, lang, handlers));
+  wrap.querySelector('.selected')?.scrollIntoView?.({ block: 'nearest' });
+}
+
+// BN prints "<A>dd" with a green A; Korean puts the key before the word.
+function shortcutHints(list, can, lang, handlers) {
+  return (into, action, key, ko, en) => {
+    const item = list.actions?.find(entry => entry.key === action);
+    if (!item) return;
+    const button = el('button', 'rules-hint');
+    button.type = 'button';
+    button.disabled = !can;
+    button.setAttribute('data-key', action);
+    labelControl(button, item.label);
+    button.appendChild(el('span', 'bn-fg-lgreen', key));
+    button.appendChild(el('span', '', lang === 'ko' ? ' ' + ko : en));
+    button.addEventListener('click', () => handlers.onCommand(item.pick));
+    into.appendChild(button);
+  };
+}
+
 function listFrame(list, snapshot, handlers) {
   // The dialogs of the armor list and a companion's list have no columns.
   if (list.id === 'armor-layers' && !list.side?.length) return '';
+  // The type picker and the editor of a zone are plain menus in BN.
+  if (list.id === 'zones' && !zoneManager(list)) return '';
+  // Neither have the item pages of the pickup rules.
+  if (['safe_mode', 'pickup-rules'].includes(list.id) && list.switched == null) return '';
   return handlers.keymap === 'bn' && snapshot.overmap_mini?.kind === 'scenario' && FRAMES[list.id] || '';
 }
 
-// BN gives each bionic and each trait a letter. The two lists share them.
-const POWER_LETTERS = 'abcdefghijklmnopqrstuvwxyz';
 const powerNotes = new WeakMap();
+// What `=` waits for: 'pick' for an entry, then the id of that entry.
+const powerPrompts = new WeakMap();
 
-function powerOrder(sheet) {
-  // BN sorts by name, and the traits by their letter.
-  const rows = [...sheet.rows].sort((a, b) => a.active - b.active ||
-    (sheet.kind === 'bionics' ? a.name.localeCompare(b.name) : 0));
-  const letters = new Map(sheet.rows.map((row, i) => [row, POWER_LETTERS[i] ?? ' ']));
+/**
+ * BN gives a letter to each trait and to each bionic that can be switched
+ * (`add_bionic`), except the letters that the bionics window reads as actions.
+ */
+function powerOrder(sheet, saved) {
+  const bionics = sheet.kind === 'bionics';
+  const letters = new Map();
+  const used = new Set();
+  for (const row of sheet.rows) {
+    const letter = saved?.[row.id];
+    if (!letter || used.has(letter) || letter === ' ' && !bionics) continue;
+    letters.set(row, letter);
+    if (letter !== ' ') used.add(letter);
+  }
+  const free = [...POWER_CHARS].filter(letter => !used.has(letter) && !(bionics && 'qsQSHA'.includes(letter)));
+  for (const row of sheet.rows) {
+    if (!letters.has(row)) letters.set(row, (bionics && !row.active ? null : free.shift()) ?? ' ');
+  }
+  // BN sorts the bionics by name, and the traits by their letter.
+  const rows = [...sheet.rows].sort((a, b) => a.active - b.active || (bionics
+    ? a.name.localeCompare(b.name) : POWER_CHARS.indexOf(letters.get(a)) - POWER_CHARS.indexOf(letters.get(b))));
   const selected = rows.find(row => row.page === sheet.page && row.at === sheet.at) ?? null;
   return { rows, letters, selected, active: Boolean(selected?.active) };
+}
+
+/** What the keyboard needs to know: the letters in use, and an open prompt. */
+export function powerInput(root, sheet, keep) {
+  const { letters } = powerOrder(sheet, keep?.saved);
+  return { prompt: powerPrompts.has(root), letters: [...letters.values()].filter(letter => letter !== ' ').join('') };
+}
+
+/** The answers to `=`: an entry, then its new letter. */
+function powerAnswer(root, sheet, action, keep, { rows, letters, selected }) {
+  const waiting = powerPrompts.get(root);
+  if (waiting === 'pick') {
+    const row = action === 'confirm' ? selected : rows.find(entry => action !== ' ' && letters.get(entry) === action);
+    if (row) powerPrompts.set(root, row.id);
+    else powerPrompts.delete(root);
+    return null;
+  }
+  const row = rows.find(entry => entry.id === waiting);
+  if (row && action !== 'cancel') {
+    // A key that is no letter leaves the question open.
+    if (action.length !== 1 || action !== ' ' && !POWER_CHARS.includes(action)) return null;
+    const other = action !== ' ' && rows.find(entry => entry !== row && letters.get(entry) === action);
+    if (other) letters.set(other, letters.get(row));
+    letters.set(row, action);
+    // Every letter of the window stays, also the ones that BN gave itself.
+    keep.store(Object.fromEntries(rows.filter(entry => letters.get(entry) !== ' ' || entry.active || keep.saved?.[entry.id])
+      .map(entry => [entry.id, letters.get(entry)])));
+  }
+  powerPrompts.delete(root);
+  return null;
 }
 
 /**
@@ -1336,8 +1646,17 @@ function powerSteps(sheet, row) {
 }
 
 /** A key of the bionics or mutations window. Returns the commands to send. */
-export function powerKey(root, sheet, action) {
-  const { rows, letters, selected, active } = powerOrder(sheet);
+export function powerKey(root, sheet, action, keep) {
+  const order = powerOrder(sheet, keep?.saved);
+  const { rows, letters, selected, active } = order;
+  if (action === 'reassign') {
+    powerPrompts.set(root, 'pick');
+    return null;
+  }
+  const moving = ['up', 'down', 'tab'].includes(action);
+  if (powerPrompts.has(root) && !(moving && powerPrompts.get(root) === 'pick')) {
+    return powerAnswer(root, sheet, action, keep, order);
+  }
   if (action === 'examine') {
     powerNotes.set(root, !powerNotes.get(root));
     return null;
@@ -1353,12 +1672,32 @@ export function powerKey(root, sheet, action) {
     const next = tab[(at + (action === 'up' ? tab.length - 1 : 1)) % tab.length];
     return powerSteps(sheet, next);
   }
-  const row = rows.find(entry => letters.get(entry) === action);
+  const row = rows.find(entry => action !== ' ' && letters.get(entry) === action);
   if (!row) return [];
   const steps = powerSteps(sheet, row);
   // Examining only shows the text. A passive one has nothing to switch.
   if (!powerNotes.get(root) && row.active) steps.push({ cmd: 'key', key: '.' });
   return steps;
+}
+
+/** BN's popup for the new letter, with the letters to touch. */
+function powerLetterPrompt(row, can, lang, act) {
+  const box = el('div', 'power-prompt');
+  box.setAttribute('role', 'dialog');
+  box.appendChild(el('div', '', tr(lang,
+    `${row.name}; 할당할 새 키를 누르세요. 스페이스 바를 누르면 초기화되며, Esc 키를 누르면 취소됩니다.`,
+    `${row.name}; enter new letter.  Space to clear.  Esc to cancel.`)));
+  const keys = el('div', 'power-letters');
+  for (const [action, label] of [...[...POWER_CHARS].map(letter => [letter, letter]),
+    [' ', tr(lang, '초기화', 'Clear')], ['cancel', tr(lang, '취소', 'Cancel')]]) {
+    const button = el('button', 'power-letter', label);
+    button.type = 'button';
+    button.disabled = !can;
+    button.addEventListener('click', act(action));
+    keys.appendChild(button);
+  }
+  box.appendChild(keys);
+  return box;
 }
 
 /** `bionics_ui.cpp` and `mutation_ui.cpp`. */
@@ -1367,7 +1706,11 @@ function renderPowers(root, snapshot, role, lang, handlers) {
   const can = canSendCommand(role);
   const bionics = sheet.kind === 'bionics';
   const examining = Boolean(powerNotes.get(root));
-  const { rows, letters, selected, active } = powerOrder(sheet);
+  const { rows, letters, selected, active } = powerOrder(sheet, handlers.powerLetters?.saved);
+  const waiting = powerPrompts.get(root);
+  const renamed = waiting && rows.find(row => row.id === waiting);
+  if (waiting && waiting !== 'pick' && !renamed) powerPrompts.delete(root);
+  const act = action => () => handlers.onLocal?.('power_' + action);
   root.hidden = false;
   root.textContent = '';
   root.dataset.frame = 'powers';
@@ -1375,15 +1718,28 @@ function renderPowers(root, snapshot, role, lang, handlers) {
     ? tr(lang, '생체공학', 'BIONICS') : tr(lang, '돌연변이', 'MUTATIONS')));
   const head = el('div', 'power-head');
   const help = el('div', 'power-help bn-fg-white');
-  help.appendChild(el('span', examining ? 'bn-fg-lblue' : 'bn-fg-green',
-    examining ? tr(lang, '살펴보기', 'Examining') : tr(lang, '작동', 'Activating')));
-  for (const [key, label] of [
-    ['!', examining ? tr(lang, '작동', 'Activate') : tr(lang, '살펴보기', 'Examine')],
-    ['TAB', tr(lang, '탭 전환', 'Switch tabs')],
-  ]) {
-    help.appendChild(el('span', '', '  ['));
-    help.appendChild(el('span', 'bn-fg-yellow', key));
-    help.appendChild(el('span', '', `] ${label}`));
+  if (waiting) {
+    help.appendChild(el('span', '', bionics
+      ? tr(lang, '단축키 변경 중. 단축키를 변경하고 싶은 바이오닉을 선택하거나, 스페이스 바를 눌러 취소합니다.',
+        'Reassigning.  Select a bionic to reassign or press SPACE to cancel.')
+      : tr(lang, '재지정  단축키를 변경하고 싶은 돌연변이를 선택하거나, 스페이스 바를 눌러 취소합니다.',
+        'Reassigning.  Select a mutation to reassign or press SPACE to cancel.')));
+  } else {
+    help.appendChild(el('span', examining ? 'bn-fg-lblue' : 'bn-fg-green',
+      examining ? tr(lang, '살펴보기', 'Examining') : tr(lang, '작동', 'Activating')));
+    for (const [key, label, action] of [
+      ['!', examining ? tr(lang, '작동', 'Activate') : tr(lang, '살펴보기', 'Examine'), 'examine'],
+      ['=', tr(lang, '재배정', 'Reassign'), 'reassign'],
+      ['TAB', tr(lang, '탭 전환', 'Switch tabs'), 'tab'],
+    ]) {
+      const button = el('button', 'power-key', ' [');
+      button.type = 'button';
+      button.disabled = !can;
+      button.appendChild(el('span', 'bn-fg-yellow', key));
+      button.appendChild(el('span', '', `] ${label}`));
+      button.addEventListener('click', act(action));
+      help.appendChild(button);
+    }
   }
   if (sheet.warning) help.appendChild(el('div', 'bn-fg-lred', sheet.warning));
   head.appendChild(help);
@@ -1419,6 +1775,11 @@ function renderPowers(root, snapshot, role, lang, handlers) {
       button.type = 'button';
       button.disabled = !can;
       button.addEventListener('click', () => {
+        if (powerPrompts.has(root)) {
+          powerPrompts.set(root, row.id);
+          act('noop')();
+          return;
+        }
         const steps = powerSteps(sheet, row);
         if (row === selected && row.active && !examining) steps.push({ cmd: 'key', key: '.' });
         steps.forEach(step => handlers.onCommand(step));
@@ -1446,6 +1807,7 @@ function renderPowers(root, snapshot, role, lang, handlers) {
   }
   root.appendChild(body);
   if (examining && !bionics) root.appendChild(el('div', 'power-detail power-under bn-fg-lblue', sheet.detail));
+  if (renamed) root.appendChild(powerLetterPrompt(renamed, can, lang, act));
   root.appendChild(menuLegend(snapshot, can, lang, handlers));
   body.querySelector('.selected')?.scrollIntoView?.({ block: 'nearest' });
 }
@@ -1658,7 +2020,7 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
   listModal.dataset.panel = list.id;
   const nearby = list.id === 'listitems' && list.nearby;
   listModal.dataset.nearby = nearby ? 'true' : 'false';
-  listModal.dataset.uilist = String(UILISTS.has(list.id) && !list.passage && !list.edit && handlers.keymap === 'bn' &&
+  listModal.dataset.uilist = String((UILISTS.has(list.id) || list.id === 'zones' && !zoneManager(list)) && !list.passage && !list.edit && handlers.keymap === 'bn' &&
     snapshot.overmap_mini?.kind === 'scenario');
   if (list.id === 'listitems' && handlers.keymap === 'bn' && snapshot.overmap_mini?.kind === 'scenario') {
     const view = {};
@@ -1700,6 +2062,18 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
 
   const frame = listFrame(list, snapshot, handlers);
   listModal.dataset.frame = frame;
+  if (frame === 'help') {
+    renderTopics(listModal, snapshot, canMutate, lang, handlers, keepValue);
+    return;
+  }
+  if (frame === 'zones') {
+    renderZones(listModal, snapshot, canMutate, lang, handlers, keepValue);
+    return;
+  }
+  if (frame === 'rules') {
+    renderRules(listModal, snapshot, canMutate, lang, handlers, keepValue);
+    return;
+  }
   if (frame) {
     renderFrame(listModal, snapshot, canMutate, lang, handlers, keepValue);
     return;
@@ -2590,8 +2964,15 @@ function renderExamineChoices(box, list, canMutate, handlers) {
     rows.appendChild(btn);
   }
   box.appendChild(rows);
-  const detail = list.rows.find(row => row.selected)?.detail;
-  if (detail) box.appendChild(el('div', 'list-detail', detail));
+  // BN's row has only the name. A wide window says the rest under the rows.
+  const active = list.rows.find(row => row.selected);
+  const rest = list.npc_confirmation ? '' : active?.cells.slice(1).filter(cell => cell && !active.detail?.includes(cell)).join('  ');
+  if (active?.detail || rest) {
+    const detail = el('div', 'list-detail' + (active.detail ? '' : ' rest-only'));
+    if (rest) detail.appendChild(el('div', 'examine-rest', rest));
+    if (active.detail) detail.appendChild(el('div', '', active.detail));
+    box.appendChild(detail);
+  }
   rows.querySelector('.selected')?.scrollIntoView?.({ block: 'nearest' });
 }
 
@@ -2916,7 +3297,8 @@ function renderCharacterSheet(screenModal, snapshot, role, lang, handlers) {
   for (const [i, p] of (cs.encumbrance ?? []).entries()) {
     const eCls = p.encumb >= 70 ? 'bn-fg-red' : p.encumb >= 40 ? 'bn-fg-lred' : p.encumb >= 10 ? 'bn-fg-yellow' : 'bn-fg-gray';
     const right = el('span', 'cs-burden');
-    right.appendChild(el('span', eCls, `${p.encumb}`));
+    // `print_encumbrance`: the garments, then what their layers add.
+    right.appendChild(el('span', eCls, p.layers == null ? `${p.encumb}` : `${Math.max(p.encumb - p.layers, 0)}+${p.layers}`));
     if (scenario) {
       right.appendChild(el('span', warmthClass(p.warmth), `(${String(p.warmth ?? 0).padStart(3)})`));
     } else if (p.warmth_label) {
@@ -4795,11 +5177,13 @@ export function renderScreenModal(screenModal, snapshot, role, lang, handlers) {
   if (!showNotes) mapNotes.delete(screenModal);
   if (snapshot?.mode !== 'character' || !snapshot.character_sheet) sheetNav.delete(screenModal);
   if (!snapshot || snapshot.map || snapshot.list) {
+    powerPrompts.delete(screenModal);
     screenModal.hidden = true;
     screenModal.textContent = '';
     return;
   }
   screenModal.dataset.frame = '';
+  if (!snapshot.powers) powerPrompts.delete(screenModal);
   if (snapshot.journal && handlers.keymap === 'bn') {
     renderJournal(screenModal, snapshot, role, lang, handlers);
     return;
@@ -5293,8 +5677,9 @@ function contextKey(key, snapshot, projection) {
     if (key === '.') return snapshot.list.actions?.some(item => item.key === 'z') ? 's / Enter' : 'Enter';
     if (Object.hasOwn(ARMOR_KEYS, key)) return ARMOR_KEYS[key];
   }
-  if (snapshot.list?.id === 'pickup-rules' && snapshot.list.actions?.some(item => item.key === 'o')) {
-    if (Object.hasOwn(PICKUP_RULE_KEYS, key)) return PICKUP_RULE_KEYS[key];
+  const ruleKeys = ruleManagerKeys(snapshot.list);
+  if (ruleKeys) {
+    if (Object.hasOwn(ruleKeys, key)) return ruleKeys[key];
   } else if (['safe_mode', 'pickup-rules'].includes(snapshot.list?.id)) {
     if (key === 't') return 's';
     if (key === 'x') return 'r';

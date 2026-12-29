@@ -73,6 +73,9 @@ pub(crate) struct ListPanel {
     /// A column beside the rows that stays the same for every choice.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub side: Vec<super::look::sheet::SheetLine>,
+    /// Whether the option that this manager works for is on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub switched: Option<bool>,
     /// Actions that stand for the whole list, whatever row is chosen.
     #[serde(skip)]
     pub whole: Vec<char>,
@@ -87,6 +90,9 @@ pub(crate) struct ListTabs {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub(crate) struct Passage {
     pub paragraphs: Vec<String>,
+    /// The same text with BN's marks for colours and keys, for the browser.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub marked: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub history: Vec<DialogueLine>,
     /// How often the player read on.
@@ -186,6 +192,7 @@ impl ListPanel {
             passage: None,
             foot: Vec::new(),
             side: Vec::new(),
+            switched: None,
             whole: Vec::new(),
         }
     }

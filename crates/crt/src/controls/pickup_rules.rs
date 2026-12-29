@@ -168,6 +168,7 @@ fn manager(world: &World, menu: &PanelMenu, language: Language) -> ListPanel {
         )
     };
     let mut list = ListPanel::new(PANEL.id, title);
+    list.switched = Some(enabled);
     if rules.is_empty() {
         list.empty = Some(tr("규칙을 추가하세요.", "Add a rule to get started.").into());
     }
@@ -192,6 +193,7 @@ fn manager(world: &World, menu: &PanelMenu, language: Language) -> ListPanel {
             ],
         );
         row.terms.push(rule.pattern.clone());
+        row.tone = (!rule.enabled).then_some(crate::view::marks::Tone::Muted);
         row.detail = tr(
             "여러 규칙에 일치하면 아래쪽 규칙을 따릅니다.",
             "When several rules match, the last one wins.",

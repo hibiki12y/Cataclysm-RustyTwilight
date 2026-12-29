@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildPauseMenuItems, messageAge, powerKey, renderListModal, renderScreenModal } from '../panels.js';
-import { noItemsToShow, translateDomKey } from '../protocol.js';
+import { buildPauseMenuItems, messageAge, powerInput, powerKey, renderListModal, renderScreenModal, ruleColumnKey } from '../panels.js';
+import { noItemsToShow, sanitizePreferences, translateDomKey } from '../protocol.js';
 
 const scenario = { map: false, overmap_mini: { kind: 'scenario' } };
 const press = (snapshot, key, extra = {}) => translateDomKey({ key, ...extra }, snapshot, { keymap: 'bn' });
@@ -31,7 +31,7 @@ function withDocument(t) {
   return node;
 }
 
-const row = (at, name, active, page = 'b') => ({ page, at, name, active, fg: 9, notes: [] });
+const row = (at, name, active, page = 'b') => ({ page, at, id: name.replaceAll(' ', '_'), name, active, fg: 9, notes: [] });
 const bionics = {
   kind: 'bionics', page: 'b', at: 1, detail: 'Burns ethanol.', aiming: false,
   power: ['500kJ', '500kJ'],
@@ -40,19 +40,44 @@ const bionics = {
 
 // What: letters, arrows and Tab in the bionics window. Why: BN works an
 // implant by its letter, but the server only knows a cursor and `.`; a wrong
-// step would switch another implant. How: the commands for each key.
+// step would switch another implant. A passive one has no letter
+// (`add_bionic`). How: the commands for each key.
 test('a bionic letter selects its own row and only switches an active one', () => {
   const root = {};
   const use = { cmd: 'key', key: '.' };
-  assert.deepEqual(powerKey(root, bionics, 'b'), [use]);
-  assert.deepEqual(powerKey(root, bionics, 'c'), [{ cmd: 'scroll', rows: 1 }, use]);
-  assert.deepEqual(powerKey(root, bionics, 'a'), [{ cmd: 'scroll', rows: -1 }]);
-  assert.deepEqual(powerKey(root, bionics, 'z'), []);
+  assert.deepEqual(powerKey(root, bionics, 'a'), [use]);
+  assert.deepEqual(powerKey(root, bionics, 'b'), [{ cmd: 'scroll', rows: 1 }, use]);
+  assert.deepEqual(powerKey(root, bionics, 'c'), []);
+  assert.deepEqual(powerKey(root, bionics, ' '), []);
   assert.deepEqual(powerKey(root, bionics, 'tab'), [{ cmd: 'scroll', rows: -1 }]);
   assert.deepEqual(powerKey(root, bionics, 'down'), [{ cmd: 'scroll', rows: 1 }]);
   // Examining never switches anything.
   assert.equal(powerKey(root, bionics, 'examine'), null);
-  assert.deepEqual(powerKey(root, bionics, 'c'), [{ cmd: 'scroll', rows: 1 }]);
+  assert.deepEqual(powerKey(root, bionics, 'b'), [{ cmd: 'scroll', rows: 1 }]);
+});
+
+// What: `=` gives a bionic another letter. Why: BN swaps the letters of two
+// bionics, Space takes one away and Escape changes nothing; nothing may be
+// switched on the way. How: the answers one after the other, with a store
+// that keeps what the browser would keep, and the settings that read it back.
+test('a bionic takes a new letter and swaps it with the one that had it', () => {
+  const root = {};
+  const keep = { saved: {}, store: letters => Object.assign(keep.saved, letters) };
+  const answer = (...keys) => keys.forEach(key => assert.equal(powerKey(root, bionics, key, keep), null, key));
+  const input = () => powerInput(root, bionics, keep);
+  assert.deepEqual(input(), { prompt: false, letters: 'ab' });
+  answer('reassign');
+  assert(input().prompt);
+  answer('a', '1', 'b');
+  assert.deepEqual(keep.saved, { Ethanol_Burner: 'b', Alarm: 'a' });
+  // The entry under the cursor, also when it has no letter.
+  answer('reassign', 'confirm', ';');
+  assert.equal(keep.saved.Ethanol_Burner, ';');
+  answer('reassign', 'a', ' ');
+  assert.equal(keep.saved.Alarm, ' ');
+  answer('reassign', ';', 'cancel', 'reassign', ' ');
+  assert.deepEqual(input(), { prompt: false, letters: ';' });
+  assert.deepEqual(sanitizePreferences({ power_letters: { ...keep.saved, '<b>': 'a', bio_x: 'xy' } }).power_letters, keep.saved);
 });
 
 // What: a usable trait is on another server page than the passive ones.
@@ -74,6 +99,12 @@ test('power letters stay local and capitals open the other pages', () => {
   assert.deepEqual(press(state, 'Tab'), { kind: 'local', action: 'power_tab' });
   assert.deepEqual(press(state, 'V').command, { cmd: 'press', key: { char: 'v' } });
   assert.equal(press(state, 'c', { repeat: true }), null);
+  assert.deepEqual(press(state, '='), { kind: 'local', action: 'power_reassign' });
+  // A letter that the player gave wins, and an open question takes every key.
+  const mapped = (key, powers) => translateDomKey({ key }, state, { keymap: 'bn', powers })?.action;
+  assert.equal(mapped('V', { prompt: false, letters: 'V' }), 'power_V');
+  assert.deepEqual(['Escape', 'Enter', ' ', 'V', ';'].map(key => mapped(key, { prompt: true, letters: '' })),
+    ['power_cancel', 'power_confirm', 'power_ ', 'power_V', 'power_;']);
   const aiming = { ...state, powers: { ...bionics, aiming: true } };
   assert.notEqual(press(aiming, 'c')?.kind, 'local');
 });
@@ -178,4 +209,86 @@ test('sort armor draws its columns only when the server sends them', t => {
   const plain = draw({});
   assert.notEqual(plain.dataset.frame, 'armor');
   assert.equal(plain.all('armor-parts').length, 0);
+});
+
+// What: the rules managers of safe mode and auto pickup. Why: Left and Right
+// choose a column and Enter changes only that one, so a wrong column would
+// change another part of the rule. How: the keys, the window and its clicks.
+test('a rules manager changes the column under the cursor', t => {
+  withDocument(t);
+  const act = (key, at = 1) => ({ key, label: key, pick: { cmd: 'choose', panel: 'safe_mode', row: at, action: key } });
+  const list = {
+    id: 'safe_mode', title: 'Safe mode ON', switched: true,
+    rows: [{ id: 1, cells: ['1', 'zombie*', 'Hostile', '0', 'Blacklist'], enabled: true, selected: true,
+      command: { cmd: 'choose', panel: 'safe_mode', row: 1, action: '.' } }],
+    actions: [act('t', 0), act('a', 0), act('f', 0), ...['.', 'b', 'h', 'm', 'x', 'g', 'e', 'd', 'u', 'n'].map(key => act(key))],
+  };
+  const snapshot = { ...scenario, mode: 'panel', list };
+  for (const [key, action] of [['s', 't'], ['a', 'a'], ['~', 'f'], ['r', 'x'], ['c', 'g'], ['+', 'u'], ['-', 'n']]) {
+    assert.deepEqual(press(snapshot, key).command, list.actions.find(item => item.key === action).pick, key);
+  }
+  // The transport letters of the server are not keys of the window.
+  for (const key of ['t', 'g', 'b', 'h', 'x', 'u', 'n']) assert.equal(press(snapshot, key), null, key);
+  assert.deepEqual(press(snapshot, 'ArrowRight'), { kind: 'local', action: 'rules_right' });
+  assert.deepEqual(press(snapshot, 'Enter'), { kind: 'local', action: 'rules_edit' });
+  assert.deepEqual(press(snapshot, 'Enter', { repeat: true }), { kind: 'local', action: 'noop' });
+
+  const node = document.createElement('div');
+  const chosen = () => ruleColumnKey(node, list, 'edit').action;
+  assert.equal(chosen(), '.');
+  for (const action of ['b', 'h', 'm', '.']) {
+    assert.equal(ruleColumnKey(node, list, 'right'), null);
+    assert.equal(chosen(), action);
+  }
+  ruleColumnKey(node, list, 'left');
+  assert.equal(chosen(), 'm');
+
+  const sent = [];
+  const handlers = { keymap: 'bn', onCommand: pick => sent.push(pick.action), onBack() {} };
+  const banner = document.createElement('div');
+  renderListModal(node, banner, snapshot, 'player', 'en', handlers);
+  assert.equal(node.dataset.frame, 'rules');
+  assert.match(node.textContent, /SAFE MODE MANAGERAddRemoveCopyEnableDisable~ Default rule/);
+  assert.match(node.textContent, /Safe Mode enabled:TrueSwitch#RulesAttitudeDistB\/W1>> zombie\*Hostile0Blacklist/);
+  // A click on a cell of the chosen rule changes that cell.
+  const [, line] = node.all('rules-row');
+  line.children[2].handlers.click({ stopPropagation() {} });
+  assert.deepEqual(sent, ['b']);
+  // A watcher sees the rules but cannot change them.
+  renderListModal(node, banner, snapshot, 'spectator', 'en', handlers);
+  assert(node.all('rules-hint').every(button => button.disabled));
+  // The item pages of the pickup rules keep the ordinary list.
+  const items = { ...snapshot, list: { id: 'pickup-rules', title: 'Items', rows: [], actions: [] } };
+  renderListModal(node, banner, items, 'player', 'en', handlers);
+  assert.equal(node.dataset.frame, '');
+});
+
+// What: the zones manager and its menus. Why: BN keeps the map in view, so
+// the manager is a side panel, but its type and edit menus are plain menus;
+// `+` moves a zone down the list there. How: the frame, the text and a click.
+test('the zones manager stands beside the map and its menus stay menus', t => {
+  withDocument(t);
+  const sent = [];
+  const handlers = { keymap: 'bn', onCommand: pick => sent.push(pick), onBack() {} };
+  const act = key => ({ key, label: key, pick: { cmd: 'choose', panel: 'zones', row: 2, action: key } });
+  const zone = (id, name, more) => ({ id, cells: ['on', name, 'Auto Eat', '← 1'], detail: '1×1 squares', enabled: true,
+    command: { cmd: 'choose', panel: 'zones', row: id, action: ' ' }, ...more });
+  const snapshot = { ...scenario, mode: 'panel', list: { id: 'zones', title: 'Zone manager',
+    rows: [zone(1, 'Kitchen', { tone: 'muted' }), zone(2, 'Pantry', { selected: true })],
+    actions: ['a', 'x', 'd', 'u', 'n', '.', 'm', 'f', 'o', 'g'].map(act) } };
+  const root = document.createElement('div');
+  const banner = document.createElement('div');
+  renderListModal(root, banner, snapshot, 'player', 'en', handlers);
+  assert.equal(root.dataset.frame, 'zones');
+  assert.equal(root.dataset.uilist, 'false');
+  assert.match(root.textContent, /^Zones managerKitchen← 1>>Pantry← 1Auto Eat1×1 squaresAddRemoveDisable\+ Move down- Move up/);
+  const [off, on] = root.all('zone-row');
+  assert.match(off.className, /bn-fg-gray/);
+  assert.match(on.className, /bn-fg-lgreen/);
+  off.handlers.click();
+  assert.deepEqual(sent, [snapshot.list.rows[0].command]);
+  const types = { ...snapshot, list: { id: 'zones', title: 'Select zone type', rows: [], actions: [act('.')] } };
+  renderListModal(root, banner, types, 'player', 'en', handlers);
+  assert.equal(root.dataset.frame, '');
+  assert.equal(root.dataset.uilist, 'true');
 });

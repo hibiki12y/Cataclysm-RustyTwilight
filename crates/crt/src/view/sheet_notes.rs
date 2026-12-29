@@ -21,6 +21,8 @@ pub(crate) struct Site {
     pub site: BodySite,
     pub pair: bool,
     pub burden: u32,
+    /// The part of `burden` that comes from garments on the same layer.
+    pub layers: u32,
     /// BN's scale: 0 is comfortable, and -100 and 100 are deadly.
     /// The eyes have no temperature of their own.
     pub warmth: Option<i16>,
@@ -51,6 +53,7 @@ pub(crate) fn sites(world: &World<'_>) -> Vec<Site> {
         site,
         pair: false,
         burden: world.site_encumbrance(site),
+        layers: world.layer_penalty(site),
         warmth: parts
             .zip(thermal(site))
             .and_then(|(parts, part)| parts.iter().find(|entry| entry.part == part))
@@ -59,7 +62,7 @@ pub(crate) fn sites(world: &World<'_>) -> Vec<Site> {
     let mut rows = vec![one(Head), one(Eyes), one(Mouth), one(Torso)];
     for (left, right) in [(ArmL, ArmR), (HandL, HandR), (LegL, LegR), (FootL, FootR)] {
         let (left, right) = (one(left), one(right));
-        if (left.burden, left.warmth) == (right.burden, right.warmth) {
+        if (left.burden, left.layers, left.warmth) == (right.burden, right.layers, right.warmth) {
             rows.push(Site { pair: true, ..left });
         } else {
             rows.extend([left, right]);
@@ -329,6 +332,7 @@ mod tests {
             site,
             pair,
             burden,
+            layers: 0,
             warmth: None,
         };
         let values = |note: Note| note.rows.into_iter().map(|row| row.1).collect::<Vec<_>>();
