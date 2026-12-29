@@ -80,6 +80,7 @@ mod writing;
 pub use wear::GunModDamage;
 mod zones;
 
+pub use ammunition::MagazineDisposition;
 pub use ammunition::RangedWeaponState;
 pub use armor::WearDenial;
 pub(super) use armor::Worn;

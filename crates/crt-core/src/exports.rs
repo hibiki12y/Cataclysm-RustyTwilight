@@ -316,6 +316,7 @@ pub use crate::world::Load;
 pub use crate::world::LootCatalog;
 pub use crate::world::LootItem;
 pub use crate::world::LootZone;
+pub use crate::world::MagazineDisposition;
 pub use crate::world::Marks;
 pub use crate::world::MarlossNote;
 pub use crate::world::Meal;

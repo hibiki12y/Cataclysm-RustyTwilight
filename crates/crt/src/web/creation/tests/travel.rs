@@ -40,6 +40,277 @@ fn cemetery() -> Session<'static> {
     Session::new(start(data, 42, &options).build(data, Some(maps)).unwrap())
 }
 
+/// Each police device starts with its own charged cell. Resume before
+/// activation and check the identities and charges of all three copies.
+#[test]
+fn police_officer_starts_with_a_battery_in_each_device() {
+    let game = play("evacuee", "cop");
+    let check = |world: &World<'_>| {
+        let mut ids = BTreeSet::new();
+        for name in ["two_way_radio", "flashlight", "tazer"] {
+            let tool = world
+                .instances()
+                .find(|it| it.position.is_none() && world.item_id(it.kind) == name)
+                .unwrap();
+            let mut children = world.nested(tool.id);
+            let cell = children
+                .next()
+                .unwrap_or_else(|| panic!("missing battery in {name}"));
+            assert!(children.next().is_none());
+            assert_eq!(world.item_id(cell.kind), "light_disposable_cell");
+            assert!(world.instance(cell.id).is_none());
+            assert!(!world.tool_running(tool.id));
+            assert!(!world.can_load_tool_cell(tool.id));
+            assert_eq!(world.removable_tool_cell(tool.id).unwrap().0, cell.id);
+            assert_eq!(world.battery(cell.id).unwrap().charges, 300);
+            assert!(ids.insert((tool.id, cell.id)));
+        }
+        assert!(!world
+            .instances()
+            .any(|it| it.position.is_none() && world.item_id(it.kind) == "light_disposable_cell"));
+        assert_eq!(world.elapsed_moves(), 0);
+        ids
+    };
+    let pairs = check(&game.mission.world);
+    let mut loaded = reload(&game);
+    assert_eq!(check(&loaded.mission.world), pairs);
+    let world = &loaded.mission.world;
+    let lamp = world
+        .item_uses()
+        .into_iter()
+        .find(|it| world.item_id(it.kind) == "flashlight")
+        .unwrap();
+    let row = crate::controls::uses::row(&lamp).unwrap();
+    loaded.open_panel("use-item").unwrap();
+    loaded.pick("use-item", row, '.').unwrap();
+    let active = reload(&loaded);
+    let world = &active.mission.world;
+    assert_eq!(world.running_charges(lamp.item), Some(299));
+    for (tool, cell) in pairs {
+        if tool != lamp.item {
+            assert_eq!(world.removable_tool_cell(tool).unwrap().0, cell);
+            assert_eq!(world.battery(cell).unwrap().charges, 300);
+        }
+    }
+}
+
+/// Fire once, open the two physical reload choices and resume on the
+/// second one. Only that magazine can move from the pouch into the pistol.
+#[test]
+fn police_officer_can_reload_from_the_issued_leg_pouch() {
+    use crate::{
+        client::{tests::Table, Command, Input},
+        view::panels::current,
+    };
+    let mut game = play("evacuee", "cop");
+    let world = &game.mission.world;
+    let pouch = world
+        .instances()
+        .find(|it| world.item_id(it.kind) == "legpouch_large")
+        .unwrap();
+    assert!(pouch.equipped);
+    let [first, second] = world
+        .nested(pouch.id)
+        .map(|it| it.id)
+        .collect::<Vec<_>>()
+        .try_into()
+        .expect("two spares in the worn leg pouch");
+    assert_eq!(world.elapsed_moves(), 0);
+    for id in [first, second] {
+        let (round, count) = world.magazine_load(id).unwrap();
+        assert_eq!((world.item_id(round), count), ("45_jhp", 12));
+        assert!(world.instance(id).is_none());
+    }
+    let mut desk = Table::new(&game);
+    desk.type_keys("*10", &mut game);
+    desk.press(Input::Down, &mut game);
+    desk.press(Input::Down, &mut game);
+    desk.press(Input::Char('.'), &mut game);
+    let gun = game.mission.world.wielded_ranged().unwrap();
+    assert_eq!(gun.rounds, 11);
+    let previous = gun.magazine_id.unwrap();
+    let before = game.mission.world.elapsed_moves();
+    desk.done(
+        Command::Action {
+            id: "reload_item".into(),
+        },
+        &mut game,
+    );
+    desk.press(Input::Char('r'), &mut game);
+    let list = current(&game, Language::En).unwrap();
+    assert_eq!(list.id, "reload-item");
+    assert_eq!(list.rows.len(), 2);
+    for (row, id) in list.rows.iter().zip([first, second]) {
+        assert!(row.cells[0].ends_with(&format!("#{id}")));
+        assert_eq!(row.cells[2], "leg magazine pouch");
+    }
+    desk.press(Input::Down, &mut game);
+    let mut game = reload(&game);
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    desk.press(Input::Enter, &mut game);
+    let mut game = reload(&game);
+    let prompt = current(&game, Language::En).unwrap();
+    assert_eq!(prompt.title, "Eject USP .45 magazine from USP .45?");
+    assert_eq!(prompt.rows[0].shortcut, Some('1'));
+    assert_eq!(prompt.rows[1].shortcut, Some('2'));
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    assert_eq!(game.mission.world.nested(pouch.id).count(), 2);
+    desk.press(Input::Char('1'), &mut game);
+    let game = reload(&game);
+    let world = &game.mission.world;
+    let loaded = world.wielded_ranged().unwrap();
+    assert_eq!((loaded.magazine_id, loaded.rounds), (Some(second), 12));
+    assert_eq!(
+        world.nested(pouch.id).map(|it| it.id).collect::<Vec<_>>(),
+        [first]
+    );
+    assert_eq!(world.magazine_load(first), Some((gun.ammo.unwrap(), 12)));
+    assert_eq!(world.magazine_load(previous), Some((gun.ammo.unwrap(), 11)));
+    assert_eq!(
+        world.elapsed_moves() - before,
+        u64::from(world.elapsed_cost(128 + world.handling_cost(previous).unwrap()))
+    );
+}
+
+/// The police outfit specifies the holster for this loaded pistol. Resume
+/// before and after drawing with the fire key to catch a loose or copied gun.
+#[test]
+fn police_officer_draws_the_issued_pistol_and_aims() {
+    use crate::{
+        client::{tests::Table, Input},
+        controls::Mode,
+    };
+    let game = play("evacuee", "cop");
+    let world = &game.mission.world;
+    assert_eq!(world.elapsed_moves(), 0);
+    assert_eq!(world.weapon_instance(), None);
+    let [draw] = world.quick_draws().try_into().expect("one holstered gun");
+    assert_eq!(draw.rounds, 12);
+    let host = world.instance(draw.holster).unwrap();
+    assert!(host.equipped);
+    assert_eq!(world.item_id(host.kind), "holster");
+    assert!(!world
+        .instances()
+        .any(|it| world.item_id(it.kind) == "usp_45"));
+
+    let mut game = reload(&game);
+    assert_eq!(game.mission.world.quick_draws(), [draw]);
+    let mut table = Table::new(&game);
+    table.press(Input::Char('*'), &mut game);
+    let list = crate::view::panels::current(&game, Language::En).unwrap();
+    assert_eq!(list.id, "fire");
+    assert_eq!(list.rows.len(), 1);
+    assert_eq!(list.rows[0].cells[0], "Draw: USP .45 from holster (12)");
+    table.press(Input::Enter, &mut game);
+    assert_eq!(game.mode, Mode::Aim);
+    let world = &game.mission.world;
+    assert_eq!(world.weapon_instance(), Some(draw.gun));
+    assert_eq!(world.nested(draw.holster).count(), 0);
+    let gun = world.wielded_ranged().unwrap();
+    assert_eq!(world.item_id(gun.weapon), "usp_45");
+    assert_eq!(world.item_id(gun.magazine.unwrap()), "usp45mag");
+    assert_eq!(world.item_id(gun.ammo.unwrap()), "45_jhp");
+    assert_eq!((gun.rounds, gun.capacity), (12, 12));
+    let loaded = reload(&game);
+    assert_eq!(loaded.mode, Mode::Aim);
+    assert_eq!(loaded.mission.world.weapon_instance(), Some(draw.gun));
+    assert_eq!(loaded.mission.world.wielded_ranged(), Some(gun));
+}
+
+/// A digit must draw the same pistol as Enter and record its physical row.
+/// Compare both paths from a saved police outfit, then reload the aimed gun.
+#[test]
+fn quick_draw_digit_replays_the_same_pistol_as_enter() {
+    use crate::{
+        client::{tests::Table, Input},
+        controls::Mode,
+    };
+    let mut game = play("evacuee", "cop");
+    let [draw] = game.mission.world.quick_draws().try_into().unwrap();
+    let mut desk = Table::new(&game);
+    desk.press(Input::Char('*'), &mut game);
+    let mut enter = reload(&game);
+    desk.press(Input::Enter, &mut enter);
+    desk.press(Input::Char('1'), &mut game);
+    assert_eq!(game.mode, Mode::Aim);
+    assert_eq!(game.commands(), enter.commands());
+    assert_eq!(game.mission.world.elapsed_moves(), 76);
+    let loaded = reload(&game);
+    assert_eq!(loaded.mode, Mode::Aim);
+    assert_eq!(loaded.mission.world.weapon_instance(), Some(draw.gun));
+    assert_eq!(loaded.mission.world.wielded_ranged().unwrap().rounds, 12);
+}
+
+/// The sniper's M24 and pistol have distinct holsters. Keep each digit with
+/// its gun when the cursor moves or a filter hides the other row.
+#[test]
+fn quick_draw_digits_stay_with_the_visible_guns() {
+    use crate::{
+        client::{tests::Table, Input},
+        controls::Mode,
+    };
+    let mut game = play("evacuee", "sniper_police");
+    let [rifle, pistol] = game.mission.world.quick_draws().try_into().unwrap();
+    let mut desk = Table::new(&game);
+    desk.press(Input::Char('*'), &mut game);
+    let list = crate::view::panels::current(&game, Language::En).unwrap();
+    let [first, second] = list.rows.as_slice() else {
+        panic!("{list:?}")
+    };
+    assert!(first.selected && !second.selected);
+    assert_eq!((first.shortcut, second.shortcut), (Some('1'), Some('2')));
+    let terminal = crate::view::View {
+        language: Language::En,
+        color: false,
+    };
+    let frame = terminal.frame(&game, 80, 24);
+    assert!(
+        frame.contains("> 1 Draw: M24") && frame.contains("  2 Draw: USP"),
+        "{frame}"
+    );
+    let mut direct = reload(&game);
+    desk.press(Input::Char('2'), &mut direct);
+    assert_eq!(direct.mode, Mode::Aim);
+    assert_eq!(direct.mission.world.weapon_instance(), Some(pistol.gun));
+    assert_eq!(direct.mission.world.quick_draws(), [rifle]);
+
+    let mut other = reload(&game);
+    desk.press(Input::Down, &mut other);
+    desk.press(Input::Char('1'), &mut other);
+    assert_eq!(other.mission.world.weapon_instance(), Some(rifle.gun));
+    assert_eq!(other.mission.world.quick_draws(), [pistol]);
+
+    desk.press(Input::Char('/'), &mut game);
+    desk.press(Input::Char('1'), &mut game);
+    assert_eq!(game.text_field().unwrap().text, "1");
+    desk.press(Input::Backspace, &mut game);
+    game.type_text("USP").unwrap();
+    desk.press(Input::Enter, &mut game);
+    let mut game = reload(&game);
+    let shown = crate::view::panels::current(&game, Language::Ko).unwrap();
+    assert_eq!(shown.rows.len(), 1);
+    assert_eq!(shown.rows[0].id, second.id);
+    assert_eq!(shown.rows[0].shortcut, Some('2'));
+    let frame = terminal.frame(&game, 80, 24);
+    assert!(
+        frame.contains("> 2 Draw: USP") && !frame.contains("Draw: M24"),
+        "{frame}"
+    );
+    let before = game.commands().to_owned();
+    for key in ['0', '1', '3', '9'] {
+        assert!(game.key(key).is_err());
+    }
+    assert!(game.pick("fire", first.id, '.').is_err());
+    assert_eq!(game.mode, Mode::Panel);
+    assert_eq!(game.commands(), before);
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    assert_eq!(game.mission.world.weapon_instance(), None);
+    desk.press(Input::Char('2'), &mut game);
+    assert_eq!(game.mode, Mode::Aim);
+    assert_eq!(game.commands(), direct.commands());
+    assert_eq!(game.mission.world.weapon_instance(), Some(pistol.gun));
+}
+
 /// In BN TARGET the left button can only point, even on the reticle.
 /// Compare two clicks and a right-button shot to the ordinary fire key.
 #[test]

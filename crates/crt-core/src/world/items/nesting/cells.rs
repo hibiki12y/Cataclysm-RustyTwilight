@@ -3,7 +3,6 @@
 
 use std::collections::BTreeSet;
 
-use super::super::ammunition::Installed;
 use crate::{gates, world::World, Outcome};
 
 impl World<'_> {
@@ -103,13 +102,6 @@ impl World<'_> {
 
     /// Put the cell that a tool is about to run on into its power slot.
     pub(in crate::world::items) fn install_cell(&mut self, tool: u64, cell: u64) {
-        if !self.is_nested(cell) {
-            return self.install_magazine(tool, cell);
-        }
-        let batch = self.items.nested.remove(cell);
-        self.items
-            .ammo
-            .installed
-            .insert(tool, Installed { id: cell, batch });
+        self.install_magazine(tool, cell);
     }
 }

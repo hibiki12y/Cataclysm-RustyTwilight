@@ -1,6 +1,7 @@
 //! BN's reload and unload selectors share a physical target list. A second
 //! page chooses the ammunition, the item to stow, or the other vessel.
 //! Only the final physical ids and quantity belong to the replay.
+mod ejection;
 #[cfg(test)]
 mod tests;
 
@@ -235,7 +236,7 @@ struct Source {
     id: u64,
     kind: Item,
     contents: Option<Item>,
-    bandolier: Option<Item>,
+    holder: Option<Item>,
     rounds: Option<u32>,
     quantity: u16,
     moves: Option<u32>,
@@ -254,7 +255,7 @@ fn sources(world: &World, target: &Target) -> Vec<Source> {
                     id: source.id,
                     kind: source.kind,
                     contents: source.ammo.filter(|kind| *kind != source.kind),
-                    bandolier: source.bandolier,
+                    holder: source.holder,
                     rounds: Some(u32::from(source.rounds)),
                     quantity: offer.quantity,
                     moves: Some(offer.moves),
@@ -271,7 +272,7 @@ fn sources(world: &World, target: &Target) -> Vec<Source> {
                 id: it.id,
                 kind: it.kind,
                 contents: None,
-                bandolier: None,
+                holder: None,
                 rounds: None,
                 quantity: 1,
                 moves: None,
@@ -353,6 +354,10 @@ fn price(lang: Language, world: &World, moves: u32) -> String {
 fn list(world: &World, menu: &PanelMenu, lang: Language, reload: bool) -> ListPanel {
     let def = if reload { &RELOAD } else { &UNLOAD };
     let mut list = ListPanel::new(def.id, lang.text(def.label.0, def.label.1));
+    if let Some(pair) = menu.ejection_pair() {
+        ejection::page(&mut list, lang, world, pair);
+        return list;
+    }
     let mut targets = targets(world, reload);
     let host = menu.pages.last().and_then(|page| host_of(page.key));
     if let Some(host) = host {
@@ -450,7 +455,7 @@ fn source_page(
             Some(n) => format!("×{} / {n}", source.quantity),
             None => String::new(),
         };
-        let place = source.bandolier.map_or_else(
+        let place = source.holder.map_or_else(
             || place(lang, world, source.id),
             |kind| kind_name(lang, world, kind).to_owned(),
         );
@@ -510,6 +515,9 @@ fn reloaded(world: &World, kind: Item, single: Option<Item>, vessel: bool) -> Me
 }
 
 fn choose(game: &mut Session, row: u64, deed: &Deed, reload: bool) -> Result<Step> {
+    if reload && row >= ejection::CHOICE {
+        return ejection::choose(game, row, deed);
+    }
     let world = &mut game.mission.world;
     let (id, other) = if row < RADIX {
         (row, None)
@@ -673,7 +681,12 @@ impl Session<'_> {
                     self.tell(message);
                     return Ok(());
                 }
-                [only] => row = pair(target.id, only.id).context("no such source")?,
+                [only] => {
+                    row = pair(target.id, only.id).context("no such source")?;
+                    if self.ask_to_eject(row)? {
+                        return Ok(());
+                    }
+                }
                 _ => {}
             }
         }
@@ -702,8 +715,11 @@ impl PanelMenu {
             return false;
         }
         let world = &game.mission.world;
-        let targets = targets(world, self.id == RELOAD.id);
         let edit = self.edit.as_ref().filter(|edit| !edit.is_filter());
+        if let Some(pair) = self.ejection_pair() {
+            return edit.is_none() && ejection::valid(self, world, pair);
+        }
+        let targets = targets(world, self.id == RELOAD.id);
         let (host, pages) = match self.pages.as_slice() {
             [first, rest @ ..] if host_of(first.key).is_some() => (host_of(first.key), rest),
             pages => (None, pages),

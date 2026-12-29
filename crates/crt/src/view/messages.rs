@@ -700,7 +700,7 @@ impl View {
 
     /// The words of `drop_on_map` for a drop on purpose. The ground has a name
     /// only where the item lies underfoot: a drop does not keep its square.
-    pub(super) fn dropped(&self, game: &Mission, item: Item) -> String {
+    pub(crate) fn dropped(&self, game: &Mission, item: Item) -> String {
         let world = &game.world;
         let name = self.language.item_name_of(world, item);
         let here = world.player();

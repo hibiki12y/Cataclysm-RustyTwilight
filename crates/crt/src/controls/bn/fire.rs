@@ -56,7 +56,12 @@ pub(in crate::controls) const FIRE: PanelDef = PanelDef {
             let korean = format!("뽑기: {holster}의 {gun} ({rounds})");
             let english = format!("Draw: {gun} from {holster} ({rounds})");
             let text = lang.text(&korean, &english).to_owned();
-            list.rows.push(PanelRow::new(row, [text]));
+            // BN assigns digits before filtering. Keep the holster and gun
+            // in the row id so changing the visible order cannot redirect it.
+            list.rows.push(PanelRow {
+                shortcut: "1234567890".chars().nth(list.rows.len()),
+                ..PanelRow::new(row, [text])
+            });
         }
         list.action('.', lang.text("선택", "Select"));
         list

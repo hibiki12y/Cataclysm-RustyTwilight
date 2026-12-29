@@ -727,9 +727,15 @@ fn finalize_list(
         list.actions.retain(|item| item.key != Some('.'));
     }
     let confirms = list.actions.iter().any(|item| item.key == Some('.'));
+    let ejecting = menu.ejection_pair().is_some() && list.transfer.is_none() && confirms;
     tidy(list);
     for row in &mut list.rows {
         row.selected = Some(row.id) == selected;
+        // A click answers the pending question, even on the other enabled row.
+        if ejecting && row.enabled && !row.danger {
+            row.command = choose(row.id, '.');
+            continue;
+        }
         if let Some(priority) = row.priority {
             let (tone, label) = match priority {
                 Priority::High => (Tone::Warn, language.text("높은 우선순위", "HIGH PRIORITY")),
@@ -1357,7 +1363,12 @@ pub(crate) fn rows(list: &ListPanel, cols: u16, rows: u16) -> Vec<Row> {
         .saturating_sub(room / 2)
         .min(list.rows.len().saturating_sub(room));
     let entry = |row: &PanelRow| {
-        let mut text = String::from(if row.selected { "  > " } else { "    " });
+        let mut text = match (list.id, row.shortcut) {
+            ("fire" | "reload-item", Some(key)) => {
+                format!("{} {key} ", if row.selected { '>' } else { ' ' })
+            }
+            _ => String::from(if row.selected { "  > " } else { "    " }),
+        };
         for (cell, &size) in row.cells.iter().zip(&sizes) {
             let cell = fit_name(cell, size);
             let gap = size.saturating_sub(cell.width()) + 2;

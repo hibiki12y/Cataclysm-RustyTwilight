@@ -789,6 +789,256 @@ fn scenario_outfits_keep_unmarked_weapons_in_inventory() {
     }
 }
 
+/// Give two identical holstered pistols, a loose one and an incompatible
+/// package. Only the declared pairs move inside. Compare every gun and
+/// magazine id with the old placement, including overflow on another floor.
+#[test]
+fn scenario_holsters_keep_only_their_own_guns() {
+    use crt_core::character::{ScenarioOutfit, StartingItem};
+    let mut profile = start(options("evacuee", "cop")).unwrap();
+    let gun = profile
+        .items
+        .iter()
+        .find(|i| i.id == "usp_45")
+        .unwrap()
+        .clone();
+    profile.items = vec![
+        StartingItem {
+            container: None,
+            charges: Some(5),
+            ..gun.clone()
+        },
+        StartingItem {
+            count: 2,
+            ..gun.clone()
+        },
+        StartingItem {
+            container: Some("sheath".into()),
+            ..gun
+        },
+        StartingItem {
+            id: "knife_combat".into(),
+            count: 1,
+            container: Some("sheath".into()),
+            ..Default::default()
+        },
+    ];
+    let mut w = fresh();
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let mut old = w.clone();
+    let loose = old
+        .equip_scenario_outfit(
+            &profile,
+            ScenarioOutfit {
+                loose_guns: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let ids = |world: &World<'_>, name: &str| {
+        world
+            .instances()
+            .filter(|it| world.item_id(it.kind) == name)
+            .map(|it| it.id)
+            .collect::<Vec<_>>()
+    };
+    let [spare, first, second, wrong] = ids(&old, "usp_45").try_into().unwrap();
+    let [left, right] = ids(&old, "holster").try_into().unwrap();
+    assert!(loose.holstered.is_empty());
+    let issued = w
+        .equip_scenario_outfit(
+            &profile,
+            ScenarioOutfit {
+                transfer_overflow: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(issued.holstered, [(left, first), (right, second)]);
+    assert_eq!(issued.installed, loose.installed);
+    assert_eq!(issued.installed.len(), 4);
+    assert_eq!(w.weapon_instance(), None);
+    w.unpack_starting_gear(&issued.ground).unwrap();
+    for (host, gun) in issued.holstered {
+        assert_eq!(w.nested(host).map(|it| it.id).collect::<Vec<_>>(), [gun]);
+        assert!(w.instance(gun).is_none());
+        assert!(!issued.ground.contains(&gun));
+    }
+    assert_eq!(ids(&w, "usp_45"), [spare, wrong]);
+    assert_eq!(ids(&w, "knife_combat"), ids(&old, "knife_combat"));
+    assert_eq!(w.ranged_weapon(spare), old.ranged_weapon(spare));
+    assert_eq!(w.ranged_weapon(wrong), old.ranged_weapon(wrong));
+    let mut resumed = w.clone();
+    resumed
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(bytes(&resumed), bytes(&w));
+    resumed.draw_holstered(left, first).unwrap();
+    assert_eq!(resumed.wielded_ranged(), old.ranged_weapon(first));
+}
+
+/// Mix identical spare magazines with one loose copy and an incompatible
+/// holder. The pouch takes only its first two magazines and leaves the rest
+/// in their original order, including a battery that also fits the pouch.
+#[test]
+fn scenario_pouches_keep_only_their_declared_spares_up_to_capacity() {
+    use crt_core::character::{ScenarioOutfit, StartingItem};
+    let mut profile = start(options("evacuee", "cop")).unwrap();
+    let mut pouch = profile
+        .items
+        .iter()
+        .find(|i| i.id == "legpouch_large")
+        .unwrap()
+        .clone();
+    let spare = pouch.contents[0].clone();
+    let cell = StartingItem {
+        id: "light_disposable_cell".into(),
+        count: 1,
+        charges: Some(27),
+        ..Default::default()
+    };
+    pouch.contents = vec![
+        cell,
+        StartingItem {
+            count: 3,
+            ..spare.clone()
+        },
+    ];
+    profile.items = vec![
+        spare.clone(),
+        pouch,
+        StartingItem {
+            id: "sheath".into(),
+            count: 1,
+            contents: vec![spare],
+            ..Default::default()
+        },
+    ];
+    let mut w = fresh();
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let mut old = w.clone();
+    let mags = |world: &World<'_>| {
+        let mut ids = world
+            .instances()
+            .filter(|it| world.item_id(it.kind) == "usp45mag")
+            .map(|it| it.id)
+            .collect::<Vec<_>>();
+        ids.sort_unstable();
+        ids
+    };
+    old.equip_scenario_outfit(
+        &profile,
+        ScenarioOutfit {
+            loose_magazines: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let [loose, first, second, extra, wrong] = mags(&old).try_into().unwrap();
+    let host = gear_id(&old, "legpouch_large");
+    let battery = gear_id(&old, "light_disposable_cell");
+    assert!(old.can_holster(host, battery));
+    let kit = w
+        .equip_scenario_outfit(
+            &profile,
+            ScenarioOutfit {
+                transfer_overflow: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    w.unpack_starting_gear(&kit.ground).unwrap();
+    assert_eq!(kit.pouched, [(host, first), (host, second)]);
+    assert_eq!(mags(&w), [loose, extra, wrong]);
+    assert_eq!(w.battery(battery).unwrap().charges, 27);
+    assert_eq!(
+        w.nested(host).map(|it| it.id).collect::<Vec<_>>(),
+        [first, second]
+    );
+    for id in [loose, first, second, extra, wrong] {
+        assert_eq!(w.magazine_load(id), old.magazine_load(id));
+    }
+}
+
+/// Give two identical flashlights, a loose spare and two incompatible
+/// pairs. Compare physical ids with the loose outfit and remove one cell
+/// after restoring the snapshot to check its partial charge.
+#[test]
+fn scenario_devices_keep_only_their_own_compatible_cells() {
+    use crt_core::character::{ScenarioOutfit, StartingItem};
+    let mut profile = start(options("evacuee", "cop")).unwrap();
+    let cell = StartingItem {
+        id: "light_disposable_cell".into(),
+        count: 1,
+        charges: Some(51),
+        ..Default::default()
+    };
+    profile.items = vec![
+        cell.clone(),
+        StartingItem {
+            count: 2,
+            container: Some("flashlight".into()),
+            ..cell.clone()
+        },
+        StartingItem {
+            container: Some("camera_pro".into()),
+            ..cell.clone()
+        },
+        StartingItem {
+            id: "medium_battery_cell".into(),
+            container: Some("flashlight".into()),
+            ..cell
+        },
+    ];
+    let mut w = fresh();
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let mut old = w.clone();
+    let loose = old
+        .equip_scenario_outfit(
+            &profile,
+            ScenarioOutfit {
+                loose_cells: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let ids = |world: &World<'_>, name: &str| {
+        let mut ids = world
+            .instances()
+            .filter(|it| world.item_id(it.kind) == name)
+            .map(|it| it.id)
+            .collect::<Vec<_>>();
+        ids.sort_unstable();
+        ids
+    };
+    assert!(loose.device_cells.is_empty());
+    let [left, right, empty] = ids(&old, "flashlight").try_into().unwrap();
+    let [spare, first, second, wrong] = ids(&old, "light_disposable_cell").try_into().unwrap();
+    let kit = w.equip_scenario_profile(&profile).unwrap();
+    assert_eq!(kit.device_cells, [(left, first), (right, second)]);
+    assert_eq!(ids(&w, "light_disposable_cell"), [spare, wrong]);
+    assert_eq!(
+        gear_id(&w, "medium_battery_cell"),
+        gear_id(&old, "medium_battery_cell")
+    );
+    assert!(!w.holds_items(empty));
+    assert!(!w.holds_items(gear_id(&w, "camera_pro")));
+    for (tool, cell) in kit.device_cells {
+        assert_eq!(w.nested(tool).next().unwrap().id, cell);
+        assert_eq!(w.battery(cell), old.battery(cell));
+        assert!(!kit.ground.contains(&cell));
+    }
+    let mut resumed = w.clone();
+    resumed
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(bytes(&resumed), bytes(&w));
+    resumed.unload_tool_cell(left).unwrap();
+    assert_eq!(resumed.battery(first).unwrap().charges, 51);
+    assert!(resumed.instance(first).is_some());
+    assert_eq!(resumed.nested(right).next().unwrap().id, second);
+}
+
 /// When several objects are marked, no_auto_equip wins and the first
 /// eligible object stays in hand even if a stronger weapon follows it.
 #[test]

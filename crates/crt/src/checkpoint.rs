@@ -731,6 +731,15 @@ pub(crate) struct Checkpoint {
     pub(crate) site: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     starting_floor: Option<StartingFloor>,
+    /// Old starts, and professions without holstered guns, omit this list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    starting_holsters: Vec<(u64, u64)>,
+    /// Some older starts kept only their guns inside holsters.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    starting_pouches: Vec<(u64, u64)>,
+    /// Older professions issued loose cells even after packing magazines.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    starting_cells: Vec<(u64, u64)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) quest_giver: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -849,6 +858,12 @@ struct CheckpointRef<'a> {
     site: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     starting_floor: Option<StartingFloor>,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    starting_holsters: &'a [(u64, u64)],
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    starting_pouches: &'a [(u64, u64)],
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    starting_cells: &'a [(u64, u64)],
     #[serde(skip_serializing_if = "Option::is_none")]
     quest_giver: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1328,6 +1343,34 @@ fn rules(data: &Catalog, initial: &Mission, revision: Revision) -> Result<u64> {
             .instances()
             .map(|it| (data.item_id(it.kind), it.kind))
             .collect::<std::collections::BTreeMap<_, _>>();
+        // Nested starting gear is absent from instances(). Preserve the
+        // original holster tag for both guns and pouched magazines.
+        for (tag, &(host, child)) in initial
+            .starting_holsters()
+            .iter()
+            .chain(initial.starting_pouches())
+            .map(|pair| ("holster", pair))
+            .chain(initial.starting_cells().iter().map(|pair| ("device", pair)))
+        {
+            let item = initial
+                .world
+                .nested(host)
+                .find(|it| it.id == child && it.parent == host)
+                .context("missing nested starting item")?;
+            let id = data.item_id(item.kind);
+            serde_json::to_writer(
+                &mut bytes,
+                &(
+                    tag,
+                    host,
+                    child,
+                    id,
+                    data.item_definition(id),
+                    data.weapon_stats(item.kind),
+                ),
+            )?;
+            items.insert(id, item.kind);
+        }
         for actor in initial.world.monsters() {
             let def = data.monster_definition(actor.kind.id());
             // Valley actors use their BN flags and faction data as well as
@@ -2073,6 +2116,9 @@ pub fn restore_authorized<'a>(
             .and_then(|setup| setup.imported.as_ref()),
         seed: saved.seed,
         campaign: saved.campaign,
+        loose_guns: saved.starting_holsters.is_empty(),
+        loose_magazines: saved.starting_pouches.is_empty(),
+        loose_cells: saved.starting_cells.is_empty(),
         tutorial: saved.tutorial,
         wandering_hordes: saved.wandering_hordes,
         random_npcs: saved.random_npcs,
@@ -2178,6 +2224,18 @@ pub fn restore_authorized<'a>(
         "save data mismatch for starting water"
     );
     let mut session = Session::new(mission);
+    ensure!(
+        session.initial.starting_holsters() == saved.starting_holsters,
+        "changed starting holsters"
+    );
+    ensure!(
+        session.initial.starting_pouches() == saved.starting_pouches,
+        "changed starting pouches"
+    );
+    ensure!(
+        session.initial.starting_cells() == saved.starting_cells,
+        "changed starting cells"
+    );
     if let Some(state) = &saved.state {
         if let Some(base) = surface {
             session.mission = base;
@@ -2393,6 +2451,9 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
             .as_ref()
             .and_then(|c| c.quest_giver.as_deref()),
         starting_floor: StartingFloor::of(&session.initial),
+        starting_holsters: session.initial.starting_holsters(),
+        starting_pouches: session.initial.starting_pouches(),
+        starting_cells: session.initial.starting_cells(),
         site: session
             .initial
             .campaign
@@ -2540,6 +2601,163 @@ mod tests {
         assert_eq!(pit.at(Point { x: 1, y: 1 }).unwrap().terrain.id, "t_floor");
         restore_authorized(parse(&bytes).unwrap(), data, Some(maps), &[]).unwrap();
         assert!(!maps.has_map(data, "slimepit"));
+    }
+
+    /// Rebuild each version of the police outfit. Loose items keep their
+    /// ids. Reject changed starting pairs even after drawing the gun.
+    #[test]
+    fn scenario_holsters_restore_the_original_pairs_or_loose_guns() -> Result<()> {
+        let (data, maps) = crate::client::tests::checkout();
+        let character = crt_core::character::CharacterOptions {
+            profession: "cop".into(),
+            location: Some("sloc_shelter".into()),
+            map_start: true,
+            ..Default::default()
+        };
+        let start = Start {
+            campaign: true,
+            scenario_world: true,
+            seed: Some(42),
+            character: Some(&character),
+            survivor: Some(Survivor::new(data)),
+            combat: true,
+            ranged: true,
+            injury_start: Some(crate::mission::InjuryStart::default()),
+            ..Default::default()
+        };
+        let mut game = Session::new(start.build(data, Some(maps))?);
+        let &[(host, gun)] = game.initial.starting_holsters() else {
+            anyhow::bail!("expected one police pistol");
+        };
+        let &[(pouch, first), (other, second)] = game.initial.starting_pouches() else {
+            anyhow::bail!("expected two pouched magazines");
+        };
+        assert_eq!(pouch, other);
+        let cells = game.initial.starting_cells().to_vec();
+        assert_eq!(cells.len(), 3);
+        let loose = Start {
+            loose_cells: true,
+            ..start
+        };
+        let loose = Session::new(loose.build(data, Some(maps))?);
+        let bytes = encode(data, &loose)?;
+        let loaded = decode_with_maps(&bytes, data, maps)?;
+        assert!(bytes == encode(data, &loaded)?);
+        assert_eq!(loaded.initial.starting_holsters(), [(host, gun)]);
+        assert_eq!(
+            loaded.initial.starting_pouches(),
+            [(pouch, first), (pouch, second)]
+        );
+        assert!(loaded.initial.starting_cells().is_empty());
+        for &(tool, cell) in &cells {
+            let world = &loaded.mission.world;
+            assert!(world.can_load_tool_cell(tool));
+            assert!(world.instance(cell).is_some());
+            assert_eq!(world.battery(cell).unwrap().charges, 300);
+        }
+        let intermediate = Start {
+            loose_magazines: true,
+            loose_cells: true,
+            ..start
+        };
+        let intermediate = Session::new(intermediate.build(data, Some(maps))?);
+        let bytes = encode(data, &intermediate)?;
+        let loaded = decode_with_maps(&bytes, data, maps)?;
+        assert!(bytes == encode(data, &loaded)?);
+        assert_eq!(loaded.initial.starting_holsters(), [(host, gun)]);
+        assert!(loaded.initial.starting_pouches().is_empty());
+        assert_eq!(loaded.mission.world.nested(pouch).count(), 0);
+        for id in [first, second] {
+            assert!(loaded.mission.world.instance(id).is_some());
+            assert_eq!(loaded.mission.world.magazine_load(id).unwrap().1, 12);
+        }
+        let old = Start {
+            loose_guns: true,
+            loose_magazines: true,
+            loose_cells: true,
+            ..start
+        };
+        let old = Session::new(old.build(data, Some(maps))?);
+        let bytes = encode(data, &old)?;
+        let mut loaded = decode_with_maps(&bytes, data, maps)?;
+        assert!(bytes == encode(data, &loaded)?);
+        assert!(loaded.initial.starting_holsters().is_empty());
+        assert!(loaded.initial.starting_pouches().is_empty());
+        assert!(loaded.mission.world.quick_draws().is_empty());
+        let loose = loaded
+            .mission
+            .world
+            .ranged_weapon(gun)
+            .context("missing loose pistol")?;
+        assert_eq!(loose.rounds, 12);
+        loaded.replay(&format!(";{gun}e"))?;
+        assert_eq!(loaded.mission.world.weapon_instance(), Some(gun));
+
+        game.key('*')?;
+        let row = crate::view::panels::current(&game, crate::view::Language::En)
+            .unwrap()
+            .rows[0]
+            .id;
+        game.pick("fire", row, '.')?;
+        let bytes = encode(data, &game)?;
+        let loaded = decode_with_maps(&bytes, data, maps)?;
+        assert!(bytes == encode(data, &loaded)?);
+        assert_eq!(loaded.mission.world.wielded_ranged(), Some(loose));
+        assert_eq!(parse(&bytes)?.starting_holsters, [(host, gun)]);
+        assert_eq!(
+            parse(&bytes)?.starting_pouches,
+            [(pouch, first), (pouch, second)]
+        );
+        assert_eq!(parse(&bytes)?.starting_cells, cells);
+        let mut swapped = cells.clone();
+        swapped[0].1 = cells[1].1;
+        swapped[1].1 = cells[0].1;
+        for pairs in [vec![], vec![cells[0]; 3], swapped] {
+            let mut invalid = parse(&bytes)?;
+            invalid.starting_cells = pairs;
+            let error = restore(invalid, data, Some(maps))
+                .err()
+                .context("changed device cells accepted")?;
+            let message = error.to_string();
+            assert!(
+                message.contains("save data mismatch") || message == "changed starting cells",
+                "{message}"
+            );
+        }
+        for pairs in [
+            vec![],
+            vec![(pouch, first); 2],
+            vec![(host, first), (pouch, second)],
+        ] {
+            let mut invalid = parse(&bytes)?;
+            invalid.starting_pouches = pairs;
+            let error = restore(invalid, data, Some(maps))
+                .err()
+                .context("changed pouch pairs accepted")?;
+            let message = error.to_string();
+            assert!(
+                message.contains("save data mismatch") || message == "changed starting pouches",
+                "{message}"
+            );
+        }
+        for pairs in [
+            vec![],
+            vec![(host, gun + 1)],
+            vec![(gun, host)],
+            vec![(host, gun); 2],
+        ] {
+            let mut invalid = parse(&bytes)?;
+            invalid.starting_holsters = pairs;
+            let error = restore(invalid, data, Some(maps))
+                .err()
+                .context("changed starting pairs accepted")?;
+            let message = error.to_string();
+            assert!(
+                message.contains("save data mismatch") || message == "changed starting holsters",
+                "{message}"
+            );
+        }
+        Ok(())
     }
 
     /// The same release wrote valley-only saves before scenario buildings.

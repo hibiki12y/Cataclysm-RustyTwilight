@@ -581,6 +581,14 @@ impl<'a> World<'a> {
         }
     }
 
+    /// BN contents_item_location::obtain_cost uses a holster's draw cost
+    /// without inventory volume penalties or the wielding skill discount.
+    pub(super) fn pouch_draw_cost(&self, magazine: u64) -> Option<u32> {
+        let pouch = self.items.nested.parent(magazine)?;
+        let spec = self.holster_spec(pouch)?;
+        Some(self.gear_handling(self.nested_instance(magazine)?, spec.draw_cost, false))
+    }
+
     /// BN `Character::item_handling_cost` of a draw from a bandolier.
     pub(super) fn bandolier_draw_cost(&self, bandolier: u64, pack: u64) -> Option<u32> {
         let spec = self.bandolier_spec(bandolier)?;

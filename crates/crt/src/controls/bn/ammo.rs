@@ -50,7 +50,7 @@ pub(in crate::controls) const AMMO: PanelDef = PanelDef {
                 Some(kind) if kind != source.kind => format!(" · {}", kind_name(lang, world, kind)),
                 _ => String::new(),
             };
-            let place = source.bandolier.map_or_else(
+            let place = source.holder.map_or_else(
                 || lang.text("소지품", "Inventory"),
                 |kind| kind_name(lang, world, kind),
             );
