@@ -550,7 +550,9 @@ fn a_control_laptop_overrides_a_robot() {
         let before = game.mission.world.elapsed_moves();
         game.begin(PANEL.id, row.id, Deed::Act('.')).unwrap();
         assert!(game.mission.world.elapsed_moves() - before >= 900);
-        assert!(told(&game, Language::En)[0].contains("You unleash your override attack on"));
+        let said = told(&game, Language::En)[0].clone();
+        assert!(said.starts_with("You start reprogramming the "), "{said}");
+        assert!(said.contains("You unleash your override attack on"));
     }
     assert!(ally(&game), "{:?}", told(&game, Language::En));
     apply(&mut game, laptop, "ROBOTCONTROL");
