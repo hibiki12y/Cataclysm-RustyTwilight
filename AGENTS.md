@@ -71,6 +71,7 @@ auto print_button( const catacurses::window &w, const button_options &opts ) -> 
    Each new test needs a short `///` comment that a developer new to that code can follow: what it checks, why, and how.
 5. Commit atomically with [Conventional Commits](./docs/en/contribute/changelog_guidelines.md); no body/footer unless critical.
 6. [Contribution policy](./CONTRIBUTING.md): AI writes code, tests and PR text here; human-written code is discouraged. Name the model in a commit trailer, and report only checks that ran.
+   File and read issues only with `python3 crates/scripts/issues.py` ([issue-round](./.agents/skills/issue-round/SKILL.md)). Never write to Bright Nights: no push, PR, issue, comment or link to its issues or PRs. Write `BN 1234` instead.
 7. PR: [template](./.github/pull_request_template.md), no fluff, **SHOULD** use ASD-STE100 Simplified Technical English. `git push && gh pr create --web --fill`. Track `gh pr checks` until done; fix branch-owned failures, rerun or report transient ones with the failing job.
 
 If a mistake is found during a task, update AGENTS.md or the skill and fix the current branch before summarizing.
