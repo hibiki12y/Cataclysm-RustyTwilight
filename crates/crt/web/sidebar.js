@@ -51,9 +51,21 @@ export function hpBar(value, max) {
 }
 
 /** A broken limb shows how far it has mended instead of its health. */
-export function mendingBar(value, max) {
+export function mendingBar(value, max, splinted = false) {
   const mended = Math.max(0, Math.min(BAR_WIDTH, Math.trunc((100 * value) / Math.max(1, max) / 20)));
-  return [{ text: '#'.repeat(mended) + '='.repeat(BAR_WIDTH - mended), cls: 'bn-fg-dgray' }];
+  return [{ text: '#'.repeat(mended) + '='.repeat(BAR_WIDTH - mended), cls: splinted ? 'bn-fg-blue' : 'bn-fg-dgray' }];
+}
+
+const FACINGS = ['north', 'north_east', 'east', 'south_east', 'south', 'south_west', 'west', 'north_west'];
+
+/** `tileray::to_string_azimuth_from_north` for the eight headings here. */
+export function azimuth(facing) {
+  return Math.max(0, FACINGS.indexOf(facing)) * 45;
+}
+
+/** `convert_velocity`: a tile per turn is 1.78816 m/s, cut to whole km/h. */
+export function vehicleSpeed(tiles) {
+  return Math.trunc((Number.isFinite(tiles) ? tiles : 0) * 1.78816 * 3.6);
 }
 
 export function barNode(pieces) {

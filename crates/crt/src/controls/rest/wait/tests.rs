@@ -1,4 +1,6 @@
 use super::*;
+use crt_core::Point;
+
 use crate::{
     client::{
         tests::{assert_same, campaign, shelter, Table},
@@ -218,4 +220,84 @@ fn custom_duration_matches_bn_units_and_clock_rollover() {
     assert_eq!(diurnal(noon, 0, 720), DAY);
     assert_eq!(diurnal(noon, 1, 720), DAY - 1);
     assert_eq!(diurnal(noon, 10, 0), 12 * HOUR - 10);
+}
+
+/// BN asks whether to stop a disturbed wait. Put a zombie in sight of
+/// the survivor and give each answer: No waits on and asks again, Ignore
+/// drops this reason until the wait ends, Yes keeps the time that passed, and
+/// what the manager turns off no longer asks at all. A save must hold the
+/// open question, and the recorded answers must play back to the same world.
+#[test]
+fn a_disturbed_wait_asks_whether_to_stop() {
+    use crate::controls::interrupt::Distraction;
+    let title = |game: &Session| current(game, Language::En).map(|list| list.title);
+    let choose = |table: &mut Table, game: &mut Session<'static>, panel: &str, row| {
+        let panel = panel.into();
+        let action = '.';
+        table.done(Command::Choose { panel, row, action }, game);
+    };
+    let mut game = shelter();
+    let world = &mut game.mission.world;
+    let here = world.player();
+    let far = |p: &Point| p.x.abs_diff(here.x).max(p.y.abs_diff(here.y));
+    let around = (0..=10).flat_map(|y| (0..=10).map(move |x| [x, y]));
+    let around = around.map(|[x, y]| Point {
+        x: here.x - 5 + x,
+        y: here.y - 5 + y,
+    });
+    let seen = around.filter(|p| far(p) > 1 && world.can_see(*p));
+    let mut seen: Vec<_> = seen.collect();
+    seen.sort_by_key(|p| std::cmp::Reverse(far(p)));
+    let spawned = seen
+        .iter()
+        .any(|&at| world.spawn_monster(at, "mon_zombie").is_ok());
+    assert!(spawned, "no room in sight: {seen:?}");
+    // The world of a save may not hold more monsters than its start, so the
+    // answers are tried on copies that play the record again.
+    let mut game = Session::new(game.mission.clone());
+    let began = game.mission.world.elapsed_moves();
+    let mut table = Table::new(&game);
+    wait(&mut table, &mut game);
+    pick(&mut table, &mut game, '2');
+    let close = "The zombie is dangerously close! Stop waiting?";
+    assert_eq!(title(&game).as_deref(), Some(close));
+    let first = game.mission.world.elapsed_moves();
+    assert!((began + 1..began + u64::from(MINUTE)).contains(&first));
+    let saved = serde_json::to_string(&game.scenario_controls).unwrap();
+    let saved: crate::controls::bn::ScenarioControls = serde_json::from_str(&saved).unwrap();
+    assert_eq!(saved, game.scenario_controls);
+    assert!(saved.interrupted.is_some_and(|asked| asked.valid(first)));
+
+    let again = |game: &Session<'static>| {
+        let mut copy = replayed(game);
+        copy.ask_interrupted();
+        copy
+    };
+    let mut stopped = again(&game);
+    choose(&mut Table::new(&stopped), &mut stopped, "interrupted", 1);
+    assert_eq!(stopped.mode, Mode::Move);
+    assert_eq!(stopped.mission.world.elapsed_moves(), first);
+    assert_eq!(stopped.scenario_controls.interrupted, None);
+
+    let mut managed = again(&game);
+    choose(&mut Table::new(&managed), &mut managed, "interrupted", 3);
+    assert_eq!(title(&managed).as_deref(), Some("Distractions manager"));
+    choose(&mut Table::new(&managed), &mut managed, "distractions", 5);
+    let off = &managed.scenario_controls.ignored_distractions;
+    assert!(off.iter().eq([&Distraction::HostileNear]));
+    managed.cancel();
+    assert_same(&replayed(&managed), &managed, "played back");
+
+    choose(&mut table, &mut game, "interrupted", 2);
+    let asked = game.scenario_controls.interrupted.clone().expect("again");
+    assert!(asked.at > first && asked.ignored.is_empty(), "{asked:?}");
+    let ignored = asked.kind;
+    choose(&mut table, &mut game, "interrupted", 4);
+    let asked = game.scenario_controls.interrupted.clone().expect("a blow");
+    assert_ne!(asked.kind, ignored, "{asked:?}");
+    assert!(asked.ignored.iter().eq([&ignored]));
+    let waited = game.mission.world.elapsed_moves() - began;
+    assert_eq!(waited + u64::from(asked.left), u64::from(30 * MINUTE));
+    game.cancel();
+    assert_same(&replayed(&game), &game, "played back");
 }

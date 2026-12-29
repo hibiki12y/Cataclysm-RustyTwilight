@@ -940,7 +940,7 @@ fn secondary_on_an_edge_monster_never_targets_the_floor_or_a_local_square() {
             )
         } else {
             (
-                "원거리 무기를 들고 있지 않습니다.",
+                "원거리 무기를 휘두를 수 없습니다.",
                 "You are not wielding a ranged weapon.",
             )
         };

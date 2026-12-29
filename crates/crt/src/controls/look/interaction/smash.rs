@@ -108,6 +108,40 @@ mod tests {
         }
     }
 
+    /// BN tells a blow by its sound. Strike the shelter window until it
+    /// breaks: each blow must print the words of the window's own data, and
+    /// the last one the sound of the break. No line may show coordinates.
+    #[test]
+    fn a_blow_prints_the_sound_of_the_tile() {
+        use crate::{client::status::Status, view::snapshot::Snapshot};
+        let mut game = shelter();
+        let mut table = Table::new(&game);
+        for _ in 0..40 {
+            table.press(Input::Char('X'), &mut game);
+            table.press(Input::Right, &mut game);
+            let blow = game.mission.world.struck().expect("a blow").clone();
+            let shown = Snapshot::new(&game, Status::default(), Language::En);
+            let said = format!("You hear {}", blow.sound);
+            assert!(
+                shown
+                    .messages
+                    .iter()
+                    .any(|line| line.text.starts_with(&said)),
+                "{blow:?}"
+            );
+            assert!(shown
+                .messages
+                .iter()
+                .all(|line| !line.text.contains("Bash")));
+            assert_same(&game, &reload(&game), "saved sound");
+            if game.mission.homestead_report().unwrap().completed {
+                assert_ne!(blow.sound, "a noise");
+                return;
+            }
+        }
+        panic!("the window never broke");
+    }
+
     /// Failed site validation used to leave the hidden work menu selected.
     /// An occupied tile must return to movement without spending a turn.
     #[test]

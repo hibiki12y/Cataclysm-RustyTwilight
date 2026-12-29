@@ -62,7 +62,7 @@ import {
 } from './protocol.js';
 import {
   barNode, bnColorClass, clockText, focusClass, hpBar, limbLabelClass, mendingBar, moodFace, nearbyOvermap,
-  painLabel, panelShown, renderCompass, renderSidebarOptions, reserveClass, roundUp, weatherClass,
+  azimuth, painLabel, panelShown, renderCompass, renderSidebarOptions, reserveClass, roundUp, vehicleSpeed, weatherClass,
 } from './sidebar.js';
 
 export const MAX_MODAL_DOM_ROWS = 512;
@@ -97,8 +97,8 @@ function warningKeys(text, bindings) {
   for (const [tail, now] of [
     [" (Press ! to turn it off, Press ' to ignore monster)", (off, skip) =>
       ` (${off ? 'Press ' + off : 'Try'} to turn it off, ${skip ? 'Press ' + skip : 'Try'} to ignore monster)`],
-    [" (끄기: !, 이 몬스터 무시: ')", (off, skip) =>
-      ` (끄기: ${off || '키 없음'}, 이 몬스터 무시: ${skip || '키 없음'})`],
+    [" (끄려면 입력 !, 적을 무시하려면 입력 ')", (off, skip) =>
+      ` (끄려면 ${off ? '입력 ' + off : '시도'}, 적을 무시하려면 ${skip ? '입력 ' + skip : '시도'})`],
   ]) {
     if (text.endsWith(tail)) return text.slice(0, -tail.length) + now(disable, ignore);
   }
@@ -302,13 +302,15 @@ function formatCarryPair(carry) {
   };
 }
 
-function lightLabel(light, lang) {
-  if (typeof light !== 'number') return null;
-  if (light >= 40) return { text: tr(lang, '밝음', 'bright'), cls: 'bn-fg-yellow' };
-  if (light >= 15) return { text: tr(lang, '흐림', 'cloudy'), cls: 'bn-fg-white' };
-  if (light >= 5) return { text: tr(lang, '그늘', 'shady'), cls: 'bn-fg-gray' };
-  if (light >= 1) return { text: tr(lang, '어두움', 'dark'), cls: 'bn-fg-dgray' };
-  return { text: tr(lang, '칠흑', 'very dark'), cls: 'bn-inverse' };
+const LIGHT_STEPS = [
+  ['밝음', 'bright', 'bn-fg-yellow'], ['흐림', 'cloudy', 'bn-fg-white'], ['그늘짐', 'shady', 'bn-fg-gray'],
+  ['어두움', 'dark', 'bn-fg-dgray'], ['캄캄함', 'very dark', 'bn-inverse'],
+];
+
+/** `get_light_level`: the server sends the step from 1 to 5. */
+function lightLabel(step, lang) {
+  const found = LIGHT_STEPS[step - 1];
+  return found ? { text: tr(lang, found[0], found[1]), cls: found[2] } : null;
 }
 
 function formatPowerShort(power) {
@@ -728,7 +730,7 @@ export function renderSidebar(els, state, handlers = {}) {
         const hp = Number.isFinite(limb.hp) ? limb.hp : 0;
         const maxHp = Math.max(1, Number.isFinite(limb.max_hp) ? limb.max_hp : 1);
         row.appendChild(el('span', `limb-label ${limbLabelClass(limb)}`, `${shortLimbLabel(limb.id, limb.label, lang).padEnd(isKorean(lang) ? 0 : 5)}:`));
-        row.appendChild(barNode(limb.fractured ? mendingBar(hp, maxHp) : hpBar(hp, maxHp)));
+        row.appendChild(barNode(limb.fractured ? mendingBar(hp, maxHp, limb.splinted) : hpBar(hp, maxHp)));
         row.title = [`${limb.label ?? limb.id}: ${hp}/${maxHp}`, ...limbConditions(limb, lang)].join(' · ');
         els.bnLimbs.appendChild(row);
       }
@@ -1041,18 +1043,29 @@ export function renderSidebar(els, state, handlers = {}) {
     const veh = hud?.vehicle_hud;
     if (veh) {
       els.bnVehicle.hidden = false;
-      const head = el('div', 'bn-row-head');
-      head.appendChild(el('span', 'bn-fg-lcyan', veh.name ?? tr(lang, '차량', 'Vehicle')));
-      head.appendChild(
-        el('span', veh.engine_on ? 'bn-fg-lgreen' : 'bn-fg-gray', veh.engine_on ? tr(lang, '시동', 'ON') : tr(lang, '정지', 'OFF')),
-      );
-      els.bnVehicle.appendChild(head);
-      const line1 = [`${tr(lang, '속도', 'Spd')} ${veh.speed ?? 0}`];
-      if (typeof veh.cruise === 'number') line1.push(`C:${veh.cruise}`);
-      if (veh.lights_on) line1.push(tr(lang, '전조등', 'LGT'));
-      if (veh.locked) line1.push(tr(lang, '잠김', 'LCK'));
-      if (veh.alarm) line1.push(tr(lang, '경보', 'ALM'));
-      els.bnVehicle.appendChild(el('div', 'bn-wield-line', line1.join(' · ')));
+      // draw_veh_padding: heading and speed, then the needle of the fuel.
+      const speeds = el('div', 'bn-wield-line');
+      speeds.appendChild(el('span', 'bn-fg-gray', `${azimuth(veh.facing)}°`.padEnd(6) + 'km/h : '));
+      const over = typeof veh.speed_limit === 'number' && Math.abs(veh.speed) > veh.speed_limit;
+      speeds.appendChild(el('span', over ? 'bn-fg-lred' : 'bn-fg-lblue', `${vehicleSpeed(veh.speed)}`));
+      if (typeof veh.cruise === 'number') {
+        speeds.appendChild(el('span', 'bn-fg-gray', ' > '));
+        speeds.appendChild(el('span', 'bn-fg-lgreen', `${vehicleSpeed(veh.cruise)}`));
+      }
+      els.bnVehicle.appendChild(speeds);
+      const tank = el('div', 'bn-wield-line');
+      tank.appendChild(el('span', 'bn-fg-gray', tr(lang, '연료: ', 'fuel: ')));
+      if (veh.fuel) {
+        const [needle, color] = veh.fuel;
+        tank.appendChild(el('span', 'bn-fg-gray', 'E...F'.slice(0, needle)));
+        tank.appendChild(el('span', bnColorClass(color), 'E\\|/F'[needle]));
+        tank.appendChild(el('span', 'bn-fg-gray', 'E...F'.slice(needle + 1)));
+      }
+      els.bnVehicle.appendChild(tank);
+      // BN has no room for these. The tooltip keeps them.
+      els.bnVehicle.title = [veh.name, veh.engine_on ? tr(lang, '시동', 'Engine on') : tr(lang, '정지', 'Engine off'),
+        veh.lights_on && tr(lang, '전조등', 'Lights'), veh.locked && tr(lang, '잠김', 'Locked'),
+        veh.alarm && tr(lang, '경보', 'Alarm')].filter(Boolean).join(' · ');
     } else {
       els.bnVehicle.hidden = true;
     }
@@ -1849,7 +1862,7 @@ function renderJournal(root, snapshot, role, lang, handlers) {
 // Panels that are a plain `uilist` in BN: a small framed menu over the map.
 // A narrow or coarse screen keeps the full panel with its larger targets.
 const UILISTS = new Set([
-  'animals', 'default-ammo', 'dormant-effects', 'fire', 'item-actions', 'manual-attack', 'movement-mode', 'reload-item',
+  'animals', 'default-ammo', 'distractions', 'dormant-effects', 'fire', 'interrupted', 'item-actions', 'manual-attack', 'movement-mode', 'reload-item',
   'sample', 'tool-mods', 'unfinished-craft', 'unload-item', 'use-item', 'vehicle-devices', 'vehicle-handling',
   'sleep', 'sleep-question', 'vehicle-turrets', 'wait', 'water-extract', 'work', 'zone-activities',
 ]);
@@ -6445,7 +6458,7 @@ const EXTRA_PANELS = {
   combat: ['throws', 'vehicle-turrets'],
   craft: ['unfinished-craft', 'work'],
   info: ['statistics', 'dormant-effects', 'blood-analysis'],
-  misc: ['body-powers', 'vehicle-devices', 'sleep-question', 'minirose', 'translocator'],
+  misc: ['distractions', 'body-powers', 'vehicle-devices', 'sleep-question', 'minirose', 'translocator'],
 };
 const EXTRA_ACTIONS = { look: ['#'], interact: ['&'], combat: ['!', '/', 'f'], info: ['?'], misc: ['^', '.'] };
 

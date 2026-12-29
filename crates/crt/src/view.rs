@@ -1580,6 +1580,7 @@ impl View {
             .and_then(direction_for_key)
             .and_then(|d| game.world.player().neighbor(d))
             .and_then(|at| game.world.locked_door(at));
+        let bn_words = self.gear_sentence(game, outcome);
         let description;
         let text = match outcome {
             Outcome::Aimed => tr("조준했습니다.", "Aimed."),
@@ -1587,6 +1588,10 @@ impl View {
                 description = self
                     .projectile_message(game, outcome == Outcome::Thrown)
                     .into_owned();
+                &description
+            }
+            Outcome::Reloaded | Outcome::Worn(_) | Outcome::Removed(_) if bn_words.is_some() => {
+                description = bn_words.unwrap_or_default();
                 &description
             }
             Outcome::Reloaded => tr("장전했습니다.", "Reloaded."),

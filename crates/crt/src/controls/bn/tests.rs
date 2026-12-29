@@ -216,7 +216,7 @@ fn common_actions_print_the_sentences_of_bn() {
         [Language::En, Language::Ko].map(|language| language.item_name_of(world, kind).to_owned());
     let [text, korean] = last(&game);
     assert_eq!(text, format!("You drop your {en} on the wooden floor."));
-    assert!(korean.starts_with(&format!("{ko}을(를) ")), "{korean}");
+    assert!(korean.starts_with(&format!("{ko}(을)를 ")), "{korean}");
     table.done(action("pickup"), &mut game);
     table.press(Input::Right, &mut game);
     table.press(Input::Enter, &mut game);
@@ -226,7 +226,7 @@ fn common_actions_print_the_sentences_of_bn() {
         taken,
         [
             format!("You pick up: {count} {en}"),
-            format!("주웠습니다: {count} {ko}")
+            format!("획득: {count}개 {ko}")
         ]
     );
     table.press(Input::Char('6'), &mut game);
@@ -244,6 +244,40 @@ fn common_actions_print_the_sentences_of_bn() {
     assert!(matches!(click, crate::client::Reply::Done));
     assert_eq!(last(&game)[0], "Nothing relevant here.");
     assert_eq!(game.mission.world.elapsed_moves(), before);
+}
+
+/// A key without an action gets two lines from BN, the key with its code and
+/// where to see the keys. The browser sends the key that nobody answers. It
+/// must cost no time, and text or a control character is no key.
+#[test]
+fn an_unknown_key_is_named_with_its_code() {
+    let mut game = shelter();
+    let mut table = Table::new(&game);
+    table.done(action("unknown/q"), &mut game);
+    for (language, first, second) in [
+        (
+            Language::En,
+            "Unknown command: \"q\" (113)",
+            "Press ? at any time to see and edit",
+        ),
+        (
+            Language::Ko,
+            "한영키 전환 필요: \"q\" (113)",
+            "입력 ? 현재 상황",
+        ),
+    ] {
+        let shown = Snapshot::new(&game, Status::default(), language);
+        let [.., name, hint] = shown.messages.as_slice() else {
+            panic!("two messages");
+        };
+        assert_eq!(name.text, first);
+        assert!(hint.text.starts_with(second), "{}", hint.text);
+    }
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    assert!(game.commands().is_empty());
+    for bad in ["unknown/", "unknown/qq", "unknown/\u{1b}"] {
+        assert!(game.scenario_action(bad).is_err(), "{bad:?}");
+    }
 }
 
 /// BN asks before a step into a fire, onto a creature that ignores the

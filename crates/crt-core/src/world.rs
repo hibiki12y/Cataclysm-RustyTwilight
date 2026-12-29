@@ -507,6 +507,7 @@ pub struct World<'a> {
     kills: u32,
     damage_taken: u16,
     collapse: Option<settlement::Collapse>,
+    struck: Option<settlement::Struck>,
     blocked_damage: u16,
     /// Moves that the last action was charged. Feedback only, never saved.
     moves_charged: u32,
@@ -647,6 +648,7 @@ impl<'a> World<'a> {
             kills: 0,
             damage_taken: 0,
             collapse: None,
+            struck: None,
             blocked_damage: 0,
             moves_charged: 0,
             last_hit: None,
@@ -941,6 +943,7 @@ impl<'a> World<'a> {
             kills: self.kills,
             damage_taken: self.damage_taken,
             collapse: self.collapse,
+            struck: self.struck.clone(),
             blocked_damage: self.blocked_damage,
             moves_charged: self.moves_charged,
             last_hit: self.last_hit,
@@ -1082,6 +1085,7 @@ impl<'a> World<'a> {
         self.forget_spectacle();
         self.damage_taken = 0;
         self.collapse = None;
+        self.struck = None;
         self.forget_environmental_harm();
         self.blocked_damage = 0;
         self.moves_charged = 0;

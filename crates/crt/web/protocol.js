@@ -1324,6 +1324,12 @@ function directionKey(key, projection = 'square', driving = false) {
   return direction ? press(direction) : null;
 }
 
+/** BN names a visible key that has no action, and where to see the keys. */
+function unknownKey(key) {
+  // The backquote opens the Lua console of BN, which no browser has.
+  return key !== '`' && /^[\p{L}\p{N}\p{P}\p{S}]$/u.test(key) ? command({ cmd: 'action', id: 'unknown/' + key }) : null;
+}
+
 function targetKey(key, event, snapshot, projection, shiftView = false) {
   if (shiftView) {
     if (key === '0') return local('aim_center');
@@ -1693,7 +1699,8 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
     if (event.repeat && id && overrides?.[id] === key && !id.startsWith('shift_') && !isZoom(id)) return local('noop');
     const binding = bnAction(id, snapshot, overrides);
     if (binding) return binding.kind === 'local' ? local(binding.action) : command(binding.command);
-    return directionKey(key, projection, hud?.pace?.by === 'driving');
+    return directionKey(key, projection, hud?.pace?.by === 'driving') ??
+      (id || event.repeat ? null : unknownKey(key));
   }
 
   if (!map && mode === 'panel' && snapshot.list?.id === 'examine' && snapshot.list.npc_confirmation) {
@@ -1704,6 +1711,16 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
   }
   if (!map && mode === 'panel' && dialogueReplies(snapshot.list)) {
     return dialogueKey(key, event, snapshot.list);
+  }
+
+  if (!map && mode === 'panel' && snapshot.list?.id === 'interrupted') {
+    // CANCEL_ACTIVITY_OR_IGNORE_QUERY has Y, N, M and I in either case, and
+    // Esc is No. A held key must not answer the next question as well.
+    const letter = key === 'Escape' ? 'N' : key.toUpperCase();
+    const row = snapshot.list.rows?.find(entry => entry.cells?.[0] === letter);
+    if (event.repeat) return local('noop');
+    if (row) return command({ cmd: 'choose', panel: 'interrupted', row: row.id, action: '.' });
+    return ['Enter', 'ArrowUp', 'ArrowDown'].includes(key) ? pressDomKey(key) : null;
   }
 
   // A modal's BN QUIT is not the server's Quit command. The server also
