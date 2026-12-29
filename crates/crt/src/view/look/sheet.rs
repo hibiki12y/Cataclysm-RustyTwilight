@@ -107,11 +107,25 @@ impl Look<'_, '_> {
         }
     }
 
-    fn sheet_place(&self, [x, y, z]: [i32; 3], cost: String) -> SheetLine {
+    /// An older import knows the place of its squares from the save alone.
+    fn absolute(&self, at: Point) -> Option<[i32; 3]> {
+        let saved = || self.mission.bn_world()?.world_position(at);
+        self.world().map().absolute_position(at).or_else(saved)
+    }
+
+    /// The overmap terrain of a square on an imported map.
+    fn imported_place(&self, at: Point) -> Option<&str> {
+        let save = self.mission.bn_world()?;
+        save.terrain_on_map(at, self.world().map())
+            .or_else(|| self.world().drawn_terrain(at))
+    }
+
+    fn sheet_place(&self, [x, y, z]: [i32; 3], local: Option<Point>, cost: String) -> SheetLine {
         let omt = [x.div_euclid(24), y.div_euclid(24), z];
         let name = self
             .world()
             .scenario_terrain(omt)
+            .or_else(|| self.imported_place(local?))
             .and_then(|id| chart::place(self.world(), self.view.language, id));
         let (name, fg) = name.unwrap_or_default();
         let mut line = SheetLine::new(name, fg);
@@ -145,8 +159,9 @@ impl Look<'_, '_> {
         let Some(cell) = world.map().at(at) else {
             return;
         };
-        let place = world.map().absolute_position(at).unwrap_or_default();
-        lines.push(self.sheet_place(place, self.move_cost_text(world.look_cost(at))));
+        let place = self.absolute(at).unwrap_or_default();
+        let cost = self.move_cost_text(world.look_cost(at));
+        lines.push(self.sheet_place(place, Some(at), cost));
         self.sheet_ground(cell, lines);
         if let Some(traits) = world.square_traits(at) {
             for (percent, ko, en) in [
@@ -318,7 +333,7 @@ impl Look<'_, '_> {
 
     fn sheet(&self, cursor: MapCursor) -> Option<LookSheet> {
         let world = self.world();
-        let [x, y, z] = world.map().absolute_position(world.player())?;
+        let [x, y, z] = self.absolute(world.player())?;
         let [cx, cy] = cursor.relative();
         let at = [
             x + i32::from(cx) - i32::from(world.player().x),
@@ -330,7 +345,7 @@ impl Look<'_, '_> {
         if cursor.dz != 0 {
             let (rows, cell) = self.opening_subjects(cursor);
             if let Some(cell) = cell {
-                lines.push(self.sheet_place(at, String::new()));
+                lines.push(self.sheet_place(at, None, String::new()));
                 self.sheet_ground(cell, &mut lines);
                 Self::blank(&mut lines);
                 for row in rows {
@@ -355,7 +370,7 @@ impl Look<'_, '_> {
                     .first()
                     .and_then(|row| row.cells.get(2).cloned())
                     .unwrap_or_default();
-                lines.push(self.sheet_place(at, cost));
+                lines.push(self.sheet_place(at, None, cost));
                 self.sheet_ground(cell, &mut lines);
                 Self::blank(&mut lines);
                 rows.retain(|row| !matches!(Key::read(row.id), Some(Key::Text(0 | 1))));
@@ -364,7 +379,7 @@ impl Look<'_, '_> {
                 }
             }
         } else if self.gaze.sees(cursor.at) {
-            light = Some(world.light_at(cursor.at));
+            light = Some(world.ambient_light_at(cursor.at));
             self.sheet_local(cursor.at, &mut lines);
         }
         if lines.is_empty() {
@@ -384,7 +399,7 @@ impl Look<'_, '_> {
 
 /// The text of the look window, for the player's own web client.
 pub(crate) fn sheet(game: &Session, language: Language) -> Option<LookSheet> {
-    let cursor = game.look_cursor()?;
+    let cursor = game.sheet_cursor()?;
     let mission = &game.mission;
     Look {
         view: View {

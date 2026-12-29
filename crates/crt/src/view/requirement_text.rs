@@ -133,8 +133,12 @@ impl Language {
             components: vec![rows.to_vec()],
             ..Default::default()
         };
+        let stock = game.world.nearby_materials();
         for choices in &req.components {
-            let names = choices.iter().map(|c| self.part_text(data, c, batch));
+            let names = choices.iter().map(|c| {
+                let have = stock.get(c.id.as_str()).copied().unwrap_or(0);
+                self.part_text(data, c, batch, have)
+            });
             lines.push(group(names.collect(), met(part(choices)), &|i| {
                 met(part(&choices[i..=i]))
             }));
@@ -167,18 +171,27 @@ impl Language {
         .to_owned()
     }
 
-    fn part_text(self, data: &Catalog, need: &Component, batch: u16) -> String {
+    /// `item_comp::to_string`: the needed amount, and what is at hand if there
+    /// is any.
+    fn part_text(self, data: &Catalog, need: &Component, batch: u16, have: u64) -> String {
         let name = self.item_name_by_id(data, &need.id);
         let total = i64::from(need.count.unsigned_abs()) * i64::from(batch);
         let charges = data
             .item_definition(&need.id)
             .is_some_and(|def| def.count_by_charges);
-        if charges {
-            format!("{name} ({total})")
+        let (ko, en) = match have {
+            0 => (String::new(), String::new()),
+            have => (format!("/보유 {have}"), format!(" of {have}")),
+        };
+        let (ko, en) = if charges {
+            (
+                format!("{name} ({total}{ko})"),
+                format!("{name} ({total}{en})"),
+            )
         } else {
-            self.text(&format!("{name} {total}"), &format!("{total} {name}"))
-                .to_owned()
-        }
+            (format!("{name} {total}{ko}"), format!("{total} {name}{en}"))
+        };
+        self.text(&ko, &en).to_owned()
     }
 
     /// `required_skills_as_string`: the level of the survivor and the needed one.
@@ -447,7 +460,10 @@ impl Language {
                 count: n as i32,
                 recoverable: false,
             };
-            lines.push(plain(&format!("> {}", self.part_text(data, &made, batch))));
+            lines.push(plain(&format!(
+                "> {}",
+                self.part_text(data, &made, batch, 0)
+            )));
         }
         lines.extend(self.requirement_text(game, &recipe.requirements, batch));
         if !known {

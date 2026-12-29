@@ -685,7 +685,8 @@ impl World<'_> {
                     && (slot.seals
                         || host.unseals_into.is_some()
                         || self.tracks_seals() && host.opened_package
-                        || obj.position.is_some() && self.open_ground_vessel(host)),
+                        || (obj.position.is_some() || self.items.upright)
+                            && self.open_ground_vessel(host)),
                 "invalid container contents"
             );
             ids.reserve(*id, 1, self.items.last_id)?;
@@ -868,6 +869,8 @@ impl World<'_> {
 
     fn restore_record(&mut self, rec: &Record, ids: &mut Ids) -> Result<Batch> {
         let batch = self.restore_outer(rec, ids)?;
+        // What lies inside the item is in no hand.
+        self.items.upright = false;
         self.restore_contents(rec, batch, 0, ids)?;
         Ok(batch)
     }
@@ -1295,6 +1298,7 @@ impl World<'_> {
                 rec.object.position.is_none(),
                 "carried item has a ground position"
             );
+            self.items.upright = saved.weapon == Some(rec.object.id);
             let batch = self.restore_record(rec, ids)?;
             self.items.insert_batch(rec.object.id, batch);
         }
@@ -1302,6 +1306,8 @@ impl World<'_> {
             if self.in_wave(crate::world::gates::VEH_TURRET_MANUAL) {
                 self.items.mounted = Some((rec.object.id, Item::Bandage));
             }
+            // `check_held_drinks` asks for the hand once the residents are here.
+            self.items.upright = true;
             let b = self.restore_record(rec, ids)?;
             self.items.mounted = None;
             ensure!(

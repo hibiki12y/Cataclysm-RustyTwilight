@@ -1,6 +1,6 @@
 //! What an item contains: one liquid in a vessel, or solid items that stay
 //! inside it. A warning names the items that CRT must place beside it.
-use super::{children, CarrierScope, Inventory, Row, StartingItem};
+use super::{children, CarrierScope, Inventory, Row, StartingItem, IN_HAND};
 use crate::character::FittedToolMod;
 use crate::world::items::{fits_liquid, standing_vessel};
 use anyhow::{ensure, Context, Result};
@@ -38,7 +38,8 @@ impl Inventory<'_> {
                 self.native_world
                     && crate::Wave::CURRENT.reaches(crate::gates::B_OPEN_VESSELS)
                     && row.depth == 0
-                    && matches!(self.carrier_scope, Some(CarrierScope::Ground { .. }))
+                    && (matches!(self.carrier_scope, Some(CarrierScope::Ground { .. }))
+                        || flag == Some(IN_HAND))
                     && children(child)?.is_empty()
                     && super::count(child)?
                         .map_or(true, |n| (1..=u32::from(u16::MAX)).contains(&n)),

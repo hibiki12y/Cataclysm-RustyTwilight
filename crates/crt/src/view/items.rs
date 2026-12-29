@@ -3,7 +3,7 @@
 
 use crt_core::{
     crafting::{GunRepairDenial, GunRepairStep, ItemWork},
-    ItemInstance, Outcome, MOVES_PER_TURN,
+    Item, ItemInstance, Outcome, MOVES_PER_TURN,
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -36,6 +36,12 @@ fn compact_measurements(weight_mg: u64, volume_ml: u64) -> String {
         format!("{volume_ml}ml")
     };
     format!("{weight} {volume}")
+}
+
+/// The drink and its servings in a vessel, also in one of a cargo hold.
+fn vessel_drink(world: &crt_core::World, id: u64) -> Option<(Item, u16)> {
+    let drink = world.contents(id).or_else(|| world.cargo_contents(id))?;
+    Some((drink.kind, drink.charges))
 }
 
 fn sealed_item_nearby(world: &crt_core::World<'_>, here: crt_core::Point) -> bool {
@@ -177,7 +183,14 @@ impl View {
                 );
             }
             if let Some(rounds) = world.loose_rounds(it.id) {
-                return format!("{rounds}{}", self.language.text("발", " rd"));
+                // BN lists nails and thread with the materials. They are only
+                // ammunition by the type of their data.
+                let shots = world.inventory_category(it.id);
+                return if shots.map_or(true, |group| group == "ammo") {
+                    format!("{rounds}{}", self.language.text("발", " rd"))
+                } else {
+                    format!("×{rounds}")
+                };
             }
         }
         if game.character().is_some() {
@@ -188,12 +201,33 @@ impl View {
         battery_level(game, it.id).unwrap_or_else(|| format!("×{}", it.count))
     }
 
+    /// BN `item::tname` puts the drink in front of its vessel. Only lists of
+    /// items within reach say so: a look from afar must not tell the drink.
+    fn listed_name(&self, game: &Mission, it: ItemInstance) -> ItemName {
+        let world = &game.world;
+        let mut name = self.instance_name(game, it);
+        if let Some((drink, servings)) = vessel_drink(world, it.id) {
+            name.fill(&self.language.counted_item(world, drink, servings.into()));
+        }
+        name
+    }
+
+    /// BN `item::display_name`: the servings in a vessel and how many fit.
+    fn servings(&self, world: &crt_core::World, it: ItemInstance) -> Option<String> {
+        let (drink, servings) = vessel_drink(world, it.id)?;
+        let vessel = world.item_definition(it.kind)?.container.as_ref()?;
+        let drink = world.item_definition(drink)?;
+        let fits = drink.charges_per_volume(vessel.capacity_ml);
+        Some(format!("{servings}/{fits}"))
+    }
+
     /// Name and amount of a line. Plain items add up. BN writes the number of
     /// others, such as loaded magazines, before the name.
     fn line_label(&self, game: &Mission, line: &ItemStack, dropping: bool) -> (ItemName, String) {
         let it = line.item();
-        let mut name = self.instance_name(game, it);
-        let quantity = self.item_quantity(game, it);
+        let mut name = self.listed_name(game, it);
+        let servings = self.servings(&game.world, it);
+        let quantity = servings.unwrap_or_else(|| self.item_quantity(game, it));
         if quantity == format!("×{}", it.count) {
             let count = if dropping {
                 line.drop_units(&game.world)

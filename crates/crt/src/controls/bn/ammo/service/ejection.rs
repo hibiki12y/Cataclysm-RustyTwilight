@@ -3,7 +3,7 @@
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{MagazineDisposition, World};
 
-use crate::view::View;
+use crate::view::messages::both;
 
 use super::{
     kind_name, price, reloaded, After, Deed, Language, ListPanel, Message, Page, PanelMenu,
@@ -149,14 +149,10 @@ pub(super) fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> 
         MagazineDisposition::Store => reloaded(world, gun.kind, None, false),
         MagazineDisposition::Drop => {
             let reload = reloaded(world, gun.kind, None, false);
-            let [ko, en] = [Language::Ko, Language::En].map(|language| {
-                let view = View {
-                    language,
-                    color: false,
-                };
-                let drop = view.dropped(&game.mission, old);
-                format!("{drop} {}", reload.text(language))
-            });
+            let drop = both(Tone::Plain, |view| Some(view.dropped(&game.mission, old)));
+            let drop = drop.context("no words for a dropped magazine")?;
+            let [ko, en] = [Language::Ko, Language::En]
+                .map(|language| format!("{} {}", drop.text(language), reload.text(language)));
             Message::new(Tone::Plain, &ko, &en)
         }
     };

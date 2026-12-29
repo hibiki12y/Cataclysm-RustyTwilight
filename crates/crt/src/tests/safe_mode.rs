@@ -36,7 +36,8 @@ fn spawn_hostile(session: &mut Session<'_>, at: Point) {
         .unwrap();
 }
 
-/// Import BN's off, on and stopped states from a submap. A nearby zombie
+/// Import BN's off, on and stopped states from a submap. BN turns the off
+/// state on when it loads, because its option is on. A nearby zombie
 /// must still stop a step, and a later CRT toggle must win on resume.
 #[test]
 fn bn_world_safe_mode_applies_only_at_start() {
@@ -53,7 +54,7 @@ fn bn_world_safe_mode_applies_only_at_start() {
     for (world, mode, enabled) in [
         (true, Some(1), true),
         (true, Some(2), true),
-        (true, Some(0), false),
+        (true, Some(0), true),
         (true, None, false),
         (false, Some(1), false),
     ] {

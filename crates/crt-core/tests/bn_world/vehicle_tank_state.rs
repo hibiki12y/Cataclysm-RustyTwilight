@@ -154,6 +154,22 @@ fn vehicle_tank_keeps_water_poison_and_rejects_unsafe_values() {
     }
 }
 
+/// BN gives food of the first days up to 20 % of its shelf life as a bonus
+/// and saves it as a negative rot, also for the milk of a tank truck. Load
+/// such milk: the world must open, and the milk must be fresh.
+#[test]
+fn vehicle_tank_opens_milk_with_a_freshness_bonus() {
+    let mut input = row();
+    let raw = "/0/vehicles/0/parts/1/base/contents/items/0/rot";
+    *input.pointer_mut(raw).unwrap() = json!(-90);
+    let save = source(input).load().unwrap();
+    let w = game(&save, true).unwrap();
+    assert_eq!(w.vehicle(1).unwrap().parts[1].charges, 12);
+    assert_eq!(liquid(&w, 1).rot_seconds, 0);
+    assert_eq!(liquid(&w, 2).rot_seconds, 90);
+    resume(&save, &w);
+}
+
 /// Change persisted clocks, quantities and switches at the source and
 /// snapshot boundaries. Never accept a tank clock on a battery mount.
 #[test]

@@ -170,7 +170,11 @@ impl World<'_> {
         if uncanny || deft {
             return Ok(ArrestOutcome::SlippedOut);
         }
+        let held = self.weapon_instance();
         self.items.equip_weapon(Some(cuffs));
+        if let Some(old) = held {
+            self.put_away_drink(old);
+        }
         let charge = self.tool_capacity(cuffs);
         // Without the rules of the combat tools the cuffs are inert.
         let _ = self.activate_ehandcuffs(cuffs, charge);
@@ -472,7 +476,11 @@ fn perform_riotbot(world: &mut World<'_>, turn: &Turn<'_>, _plan: &Plan) -> Perf
             }
             if let Some(kind) = world.map.catalog().item_kind("e_handcuffs") {
                 if let Ok(cuffs) = world.insert_items(kind, 1, None) {
+                    let held = world.weapon_instance();
                     world.items.equip_weapon(Some(cuffs));
+                    if let Some(old) = held {
+                        world.put_away_drink(old);
+                    }
                     let charge = world.tool_capacity(cuffs);
                     // Without the rules of the combat tools the cuffs are
                     // inert, as older saves recorded them.

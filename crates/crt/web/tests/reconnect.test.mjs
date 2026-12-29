@@ -849,7 +849,7 @@ test('overmap stop asks once and resumes the same route only after No', async t 
   const app = await client(t, { keymap: 'bn' });
   const socket = app.open();
   const frame = confirm_stop => welcome('player', { status: {
-    route: { moving: confirm_stop == null, confirm_stop, steps: [{ x: 4, y: 4 }] },
+    route: { moving: confirm_stop == null, confirm_stop, stop_question: `Stop ${confirm_stop}?`, steps: [{ x: 4, y: 4 }] },
   } });
   const show = serial => socket.receive({ type: 'snapshot', snapshot: frame(serial).snapshot });
   const dialog = () => app.elements.get('screen-modal').querySelector('.om-travel-dialog');
@@ -862,6 +862,7 @@ test('overmap stop asks once and resumes the same route only after No', async t 
   show(7);
   const first = dialog();
   assert(first?.open);
+  assert.equal(first.querySelector('.dialog-title').textContent, 'Stop 7?', 'the server names the reason');
   const [yes, no] = first.querySelector('.om-note-actions').children;
   assert.equal(document.activeElement, no);
   show(7);

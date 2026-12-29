@@ -40,6 +40,12 @@ fn data() -> &'static (Catalog, CommunityCatalog) {
             {"type":"terrain","id":"t_door_o","name":"open door","symbol":"'","move_cost":2,"close":"t_door_c","flags":["TRANSPARENT","DOOR"]},
             {"type":"terrain","id":"t_stairs_down","name":"stairs","symbol":">","move_cost":2,"flags":["TRANSPARENT","GOES_DOWN"]},
             weapon("bat", 26, 3, 1750, 1133, &[]),
+            {"type":"GENERIC","id":"mug","name":"mug","symbol":")","bashing":3,
+                "volume":"250 ml","weight":"200 g","price":100,"price_postapoc":100,
+                "container_data":{"contains":"500 ml","watertight":true}},
+            {"type":"COMESTIBLE","comestible_type":"DRINK","id":"broth","name":"broth","symbol":"~",
+                "phase":"liquid","volume":"250 ml","weight":"250 g","charges":1,"price":50,"price_postapoc":50,
+                "stack_size":1,"calories":10},
             weapon("glued", 12, 1, 500, 1250, &["NO_UNWIELD"]),
             weapon("bomb", 5, 0, 250, 500, &["DANGEROUS"]),
             weapon("box_small", 0, 0, 400, 500, &[]),
@@ -530,6 +536,85 @@ fn returning_starting_weapon_to_carry_clears_kit_and_keeps_fists() {
     assert!(npc.features.kit.is_none());
     assert_eq!(npc.gear.as_ref().unwrap().weapon, None);
     assert!(npc.gear.as_ref().unwrap().carried.contains(&bat));
+}
+
+/// BN `npc::stow_weapon` and `item::on_pickup`: a mug without a lid is full
+/// only in a hand. Give one to a companion, let the companion put it away
+/// and, in a second game, take it into the player's bag. The broth must lie
+/// at the feet of whoever put the mug away, and the game must still load.
+#[test]
+fn a_companion_spills_a_full_mug_that_leaves_the_hand() {
+    for taken in [false, true] {
+        let (mut w, id) = camp(Wave::CURRENT);
+        w.items.native_inventory = true;
+        w.npc_mut(id).position = at(1, 1);
+        wear_pack(&mut w);
+        let mug = give_stored(&mut w, id, "mug", "weapon");
+        let broth = w.map.catalog().item_kind("broth").unwrap();
+        w.items.last_id += 1;
+        let stack = crate::world::items::LiquidStack {
+            id: w.items.last_id,
+            kind: broth,
+            charges: 2,
+            poison: 0,
+            marks: Default::default(),
+        };
+        w.items.cargo.get_mut(&mug).unwrap().contents = Some(stack);
+        w.check_held_drinks().unwrap();
+        let feet = if taken {
+            w.take_from_companion(id, mug).unwrap();
+            assert!(w.instance(mug).unwrap().position.is_none());
+            assert_eq!(w.contents(mug), None);
+            w.player
+        } else {
+            w.set_resident_grip(id, None, true, 0);
+            assert!(w.npc(id).unwrap().gear.is_some());
+            w.rebuild_companion_gear(id, None, None);
+            assert!(w
+                .npc(id)
+                .unwrap()
+                .gear
+                .as_ref()
+                .unwrap()
+                .carried
+                .contains(&mug));
+            assert_eq!(w.cargo_contents(mug), None);
+            at(1, 1)
+        };
+        let broths: Vec<_> = w
+            .items_at(feet)
+            .iter()
+            .filter(|&&(kind, _)| kind == broth)
+            .map(|&(_, n)| n)
+            .collect();
+        assert_eq!(broths, [2], "taken: {taken}");
+        w.check_held_drinks().unwrap();
+    }
+}
+
+/// A mug that is sold out of the hand goes into the shop's store, which holds
+/// no open drink. Put a held full mug there: the broth must lie at the feet
+/// and not in the store, where no save may have it.
+#[test]
+fn a_full_mug_spills_when_it_goes_from_the_hand_into_a_store() {
+    let (mut w, _) = camp(Wave::CURRENT);
+    w.items.native_inventory = true;
+    let mug = carry_item(&mut w, "mug");
+    w.items.equip_weapon(Some(mug));
+    let broth = w.map.catalog().item_kind("broth").unwrap();
+    w.items.last_id += 1;
+    let stack = crate::world::items::LiquidStack {
+        id: w.items.last_id,
+        kind: broth,
+        charges: 2,
+        poison: 0,
+        marks: Default::default(),
+    };
+    w.items.isolate(mug).contents = Some(stack);
+    w.store_stocked_container(mug).unwrap();
+    assert_eq!(w.cargo_contents(mug), None);
+    assert!(w.items_at(w.player).contains(&(broth, 2)));
+    w.check_held_drinks().unwrap();
 }
 
 /// A forced replacement must not bypass NO_TAKEOFF. Try the same coat

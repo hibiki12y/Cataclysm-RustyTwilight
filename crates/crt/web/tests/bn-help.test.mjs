@@ -998,6 +998,20 @@ test('a repeated safe-mode warning follows reassigned keys on the map and in the
   assert.equal(snapshot.messages[0].text, raw);
 });
 
+/// An imported game starts without any message. The page then wrote its own
+/// log from the status line, which gained a copy with each change of language
+/// and told of a window when only its curtains moved. Give the sidebar such a
+/// frame in both languages and expect an empty log.
+test('the log of a game without messages does not repeat the status line', t => {
+  const el = documentFor(t);
+  const els = { messageLog: el() };
+  for (const [language, message] of [['en', 'Opened the window.  1.00 s'], ['ko', '창문을 열었습니다.  1.00 s']]) {
+    const snapshot = { ...scenario, hud: { event: 'V vehicle   $ controls', message } };
+    renderSidebar(els, { snapshot, role: 'player', prefs: { language }, logs: [{ kind: 'msg', count: 1, text: message }] });
+    assert.equal(els.messageLog.textContent, '');
+  }
+});
+
 // The terminal saves default hints in both languages. Rebinding can
 // change the browser display without mutating history or spectator text.
 test('safe-mode notices and logs name the current keys in both languages', t => {

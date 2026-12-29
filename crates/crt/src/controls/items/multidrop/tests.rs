@@ -471,3 +471,25 @@ fn invalid_pending_counts_are_rejected_in_both_formats() {
     );
     check(&run);
 }
+
+/// What: nails and thread have a bare number, and cartridges keep "rd". Why:
+/// all are ammunition in BN's data, but the first two are materials there. How:
+/// give one pack of each and read the amounts in the browser and the terminal.
+#[test]
+fn only_cartridges_are_counted_in_rounds() {
+    let mut run = shelter();
+    let ids = ["nail", "thread", "9mm"].map(|name| give(&mut run, name));
+    let mut desk = Table::new(&run);
+    act(&mut desk, &mut run, "inventory");
+    let shown = sheet(&run);
+    let rows = shown["rows"].as_array().unwrap();
+    let amounts = ids.map(|id| {
+        let mut rows = rows.iter();
+        let row = rows.find(|row| row["id"] == id.to_string());
+        row.expect("a row")["quantity"].clone()
+    });
+    assert_eq!(amounts, ["100", "50", "50 rd"]);
+    desk.type_keys("/nail", &mut run);
+    desk.press(Input::Enter, &mut run);
+    check_frames(&run, |_| vec!["×100".into()]);
+}

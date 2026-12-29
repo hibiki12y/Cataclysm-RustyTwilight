@@ -192,3 +192,26 @@ fn rows_of_other_pages_are_not_gear_rows() {
     assert_eq!(Choice::read(row), Some(choice));
     assert_eq!(entry_item(entry_row(7).unwrap()), Some(7));
 }
+
+/// What: the lines about a holster name it in Korean. Why: the log keeps its
+/// Korean text, and it had the English name for a player without language
+/// files. How: put a pistol away, draw it and read the Korean of both lines.
+#[test]
+fn holster_messages_use_the_korean_name() {
+    let (mut game, ids) = game(CampaignRules::default(), &["holster", "glock_19"]);
+    for &id in &ids {
+        game.mission.world.apply(Action::ToggleInstance(id));
+    }
+    let mut table = Table::new(&game);
+    open(&mut table, &mut game, ids[0]);
+    for (verb, done) in [
+        ("Holster", "권총집에 넣었습니다"),
+        ("Draw", "권총집에서 꺼냈습니다"),
+    ] {
+        let row = row_named(&game, verb, "Glock 19");
+        send(&mut table, choose_row(row, '.'), &mut game);
+        let (_, entry) = game.visible_messages().next().expect("a message");
+        let line = entry.message.text(Language::Ko);
+        assert!(line.contains(done), "{line}");
+    }
+}

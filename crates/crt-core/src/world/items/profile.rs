@@ -4,7 +4,10 @@ use std::cmp::Reverse;
 use anyhow::{ensure, Context, Result};
 
 use super::{ammunition::Load, Item, ItemInstance, World};
-use crate::world::{bn_save::MAX_NEW_OBJECTS, gates, ImportLimit, LimitExceeded};
+use crate::world::{
+    bn_save::{IN_HAND, MAX_NEW_OBJECTS},
+    gates, ImportLimit, LimitExceeded,
+};
 use crate::Catalog;
 use crate::{
     character::{
@@ -337,6 +340,7 @@ impl World<'_> {
             self.items.isolate(id);
             self.items.move_batch_to(id, Some(dest));
         }
+        self.put_away_drink(id);
         Ok(())
     }
 
@@ -819,7 +823,7 @@ impl Outfit {
                 let n = u16::try_from(uses)?;
                 let child = if let Some(vessel) = standing {
                     ensure!(
-                        self.ground_liquids
+                        (self.ground_liquids || gear.flags.contains(IN_HAND))
                             && depth == 0
                             && !sealed
                             && !opened
@@ -1336,7 +1340,11 @@ impl Outfit {
                 continue;
             }
             let (weight, volume) = world.dimensions(item);
-            if !world.needs_container(item.kind) && load.can_store(weight, volume, false) {
+            // A full vessel that the hands cannot hold here stands on the floor.
+            if !world.needs_container(item.kind)
+                && !world.holds_standing_drink(item.id)
+                && load.can_store(weight, volume, false)
+            {
                 world.collect(item);
                 load.weight_mg += weight;
                 load.volume_ml += volume;

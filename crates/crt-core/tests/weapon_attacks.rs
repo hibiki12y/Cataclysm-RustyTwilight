@@ -20,7 +20,8 @@ fn catalog(stab: u16) -> Catalog {
         {"type":"MONSTER","id":"target","hp":300,"speed":0,"vision_day":20,"vision_night":20,"melee_skill":1,"melee_dice":1,"melee_dice_sides":1,"flags":["IMMOBILE"]},
         {"type":"MONSTER","id":"armored","copy-from":"target","armor_stab":15,"armor_cut":80,"armor_bash":80,"armor_electric":3},
         {"type":"MONSTER","id":"fragile","copy-from":"target","hp":1},
-        {"type":"GENERIC","abstract":"shaft","name":"shaft","weight":"1200 g","volume":"1 L","flags":["REACH_ATTACK"],
+        {"type":"GENERIC","abstract":"stick","name":"shaft","weight":"1200 g","volume":"1 L","flags":["REACH_ATTACK"]},
+        {"type":"GENERIC","abstract":"shaft","copy-from":"stick",
             "attacks":[
                 {"id":"BASH_NEAR","max_range":1,"to_hit":3,"damage":{"damage_type":"bash","amount":30}},
                 {"id":"PIERCE","min_range":2,"to_hit":2,"damage":{"values":[{"damage_type":"stab","amount":stab,"armor_penetration":15},{"damage_type":"electric","amount":12}]}}
@@ -30,12 +31,12 @@ fn catalog(stab: u16) -> Catalog {
         {"type":"GENERIC","id":"legacy","copy-from":"shaft","bashing":8,"cutting":6,"to_hit":2,"flags":["STAB"],"attacks":[
             {"id":"DEFAULT","to_hit":99,"damage":{"damage_type":"heat","amount":45}}
         ]},
-        {"type":"GENERIC","id":"blade","copy-from":"shaft","attacks":[
+        {"type":"GENERIC","id":"blade","copy-from":"stick","attacks":[
             {"id":"A","to_hit":-10,"damage":{"damage_type":"cut","amount":70}},
             {"id":"B","to_hit":6,"damage":{"damage_type":"stab","amount":18}},
             {"id":"B","damage":{"damage_type":"stab","amount":20,"armor_penetration":15}}
         ]},
-        {"type":"GENERIC","id":"plain","copy-from":"shaft","attacks":[],"bashing":11}
+        {"type":"GENERIC","id":"plain","copy-from":"stick","attacks":[],"bashing":11}
     ]);
     Catalog::from_json(&records.to_string()).unwrap()
 }
@@ -158,8 +159,9 @@ fn shipped_weapons_retain_damage_reach_and_swing_time() {
     }
 }
 
-/// An omitted list inherits the parent's attacks. A local list replaces
-/// them, and DEFAULT is rebuilt with the final STAB flag and old fields.
+/// An omitted list inherits the parent's attacks. A weapon without a parent
+/// that has some gets its own list, and DEFAULT is rebuilt with the final
+/// STAB flag and old fields.
 #[test]
 fn inheritance_replacement_and_default_are_distinct() {
     let d = data();
@@ -247,6 +249,45 @@ fn inherited_attacks_adjust_accuracy_and_typed_damage() {
     assert_eq!(repaired["THRUST"].damage, thrust.damage);
 }
 
+/// BN keeps an attack of the parent that the list of the child does not
+/// name, and adds `relative` damage to the type. Magical Nights' animist
+/// broadsword names only SLASH and must keep CUT. Check a child with a whole
+/// new attack, one with changed amounts and one with an empty list.
+#[test]
+fn a_local_list_keeps_the_other_attacks_of_the_parent() {
+    let records = json!([
+        {"type":"GENERIC","id":"broad","name":"broad","weight":"910 g","volume":"1250 ml",
+            "attacks":[
+                {"id":"CUT","to_hit":1,"damage":{"values":[
+                    {"damage_type":"cut","amount":28,"armor_penetration":2,"armor_multiplier":0.5}]}},
+                {"id":"SLASH","to_hit":2,"damage":{"damage_type":"cut","amount":30}}
+            ]},
+        {"type":"GENERIC","id":"animist","copy-from":"broad","attacks":[
+            {"id":"SLASH","to_hit":3,"damage":{"damage_type":"cut","amount":35}}
+        ]},
+        {"type":"GENERIC","id":"heated","copy-from":"broad","attacks":[
+            {"id":"CUT","relative":{"damage":{"values":[
+                {"damage_type":"cut","amount":-8,"armor_penetration":3,"armor_multiplier":0.5},
+                {"damage_type":"heat","amount":4}]}},
+             "proportional":{"damage":{"values":[
+                {"damage_type":"cut","amount":0.5},{"damage_type":"bash","amount":2}]}}}
+        ]},
+        {"type":"GENERIC","id":"same","copy-from":"broad","attacks":[]}
+    ]);
+    let d = Catalog::from_json(&records.to_string()).unwrap();
+    let attacks = |id: &str| &d.item_definition(id).unwrap().melee_attacks;
+    let (broad, animist) = (attacks("broad"), attacks("animist"));
+    assert_eq!(animist.len(), 2);
+    assert_eq!(animist["CUT"], broad["CUT"]);
+    let slash = &animist["SLASH"];
+    assert_eq!((slash.to_hit, slash.amount(Cut, 0)), (3, 35));
+    let cut = &attacks("heated")["CUT"];
+    assert_eq!((cut.amount(Cut, 0), cut.amount(Heat, 0)), (10, 4));
+    assert_eq!(cut.unit(Cut).unwrap().penetration, 5);
+    assert_eq!((cut.armor_percent[&Cut], cut.unit(Bash)), (25, None));
+    assert_eq!(attacks("same"), broad);
+}
+
 /// A missing base or a bad scale must still stop the load. Try each
 /// malformed edit on a weapon with one known attack and damage type.
 #[test]
@@ -255,6 +296,7 @@ fn inherited_attacks_reject_missing_damage_and_invalid_edits() {
         json!({"id":"UNKNOWN","relative":{"to_hit":1}}),
         json!({"id":"CUT","relative":{"to_hit":2147483647}}),
         json!({"id":"CUT","relative":false}),
+        json!({"id":"CUT","relative":{"damage":{"damage_type":"cut","amount":-29}}}),
         json!({"id":"CUT","proportional":0.5}),
         json!({"id":"CUT","proportional":{"damage":{"values":[]}}}),
         json!({"id":"CUT","proportional":{"damage":{"values":[{"damage_type":"cut"}]}}}),

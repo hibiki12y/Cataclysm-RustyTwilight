@@ -19,6 +19,16 @@ pub struct MeleeAttack {
     pub armor_percent: BTreeMap<DamageType, u16>,
 }
 impl MeleeAttack {
+    fn blank(id: &str) -> Self {
+        Self {
+            id: id.to_owned(),
+            to_hit: 0,
+            min_range: 0,
+            max_range: None,
+            damage: vec![],
+            armor_percent: BTreeMap::new(),
+        }
+    }
     pub fn in_range(&self, distance: u16) -> bool {
         distance >= self.min_range && self.max_range.map_or(true, |max| distance <= max)
     }
@@ -75,8 +85,48 @@ impl MeleeAttack {
             self.read_damage(damage)?;
         }
         ensure!(!self.damage.is_empty(), "missing melee damage");
+        if let Some(damage) = row["relative"].get("damage") {
+            self.add_damage(damage)?;
+        }
         if let Some(damage) = row["proportional"].get("damage") {
             self.scale_damage(damage)?;
+        }
+        Ok(())
+    }
+
+    /// BN `damage_instance::add`: amounts and penetration of one type add
+    /// up and its armor multipliers multiply. A new type is appended.
+    fn add_damage(&mut self, damage: &Value) -> Result<()> {
+        for row in damage_rows(damage)? {
+            let kind = DamageType::deserialize(&row["damage_type"])?;
+            let index = self.damage.iter().position(|u| u.kind == kind);
+            let index = index.unwrap_or_else(|| {
+                self.damage.push(DamageUnit {
+                    kind,
+                    amount: 0,
+                    penetration: 0,
+                });
+                self.damage.len() - 1
+            });
+            let unit = &mut self.damage[index];
+            for (value, key) in [
+                (&mut unit.amount, "amount"),
+                (&mut unit.penetration, "armor_penetration"),
+            ] {
+                let change = match row.get(key) {
+                    Some(n) => n.as_i64().with_context(|| format!("invalid {key}"))?,
+                    None => 0,
+                };
+                *value = i64::from(*value)
+                    .checked_add(change)
+                    .and_then(|n| u16::try_from(n).ok())
+                    .context("melee damage out of range")?;
+            }
+            if let Some(percent) = armor_percent(row)? {
+                let old = self.armor_percent.entry(kind).or_insert(100);
+                *old = u16::try_from(u32::from(*old) * u32::from(percent) / 100)
+                    .context("invalid melee armor multiplier")?;
+            }
         }
         Ok(())
     }
@@ -94,11 +144,10 @@ impl MeleeAttack {
                 .as_f64()
                 .filter(|&n| n >= 0.0)
                 .context("invalid melee damage factor")?;
-            let unit = self
-                .damage
-                .iter_mut()
-                .find(|u| u.kind == kind)
-                .context("missing base melee damage type")?;
+            // A factor of a type that the attack does not have adds nothing.
+            let Some(unit) = self.damage.iter_mut().find(|u| u.kind == kind) else {
+                continue;
+            };
             let base = f64::from(unit.amount);
             let amount = base + (base * (factor - 1.0)).floor();
             ensure!(
@@ -111,18 +160,10 @@ impl MeleeAttack {
     }
 
     fn read_damage(&mut self, damage: &Value) -> Result<()> {
-        let units = damage.get("values").unwrap_or(damage);
-        let rows = units
-            .as_array()
-            .map_or_else(|| std::slice::from_ref(units), Vec::as_slice);
-        ensure!(!rows.is_empty(), "empty melee damage");
-        for entry in rows {
+        for entry in damage_rows(damage)? {
             let unit: DamageUnit = serde_json::from_value(entry.clone())?;
-            if let Some(value) = entry.get("armor_multiplier") {
-                let x = value.as_f64().context("invalid armor multiplier")?;
-                ensure!((0.0..=10.0).contains(&x), "invalid melee armor multiplier");
-                self.armor_percent
-                    .insert(unit.kind, (100. * x).round() as u16);
+            if let Some(percent) = armor_percent(entry)? {
+                self.armor_percent.insert(unit.kind, percent);
             }
             if let Some(existing) = self.damage.iter_mut().find(|u| u.kind == unit.kind) {
                 *existing = unit;
@@ -133,24 +174,36 @@ impl MeleeAttack {
         Ok(())
     }
 }
+
+/// The units of a damage object, a list of them or a single one.
+fn damage_rows(damage: &Value) -> Result<&[Value]> {
+    let units = damage.get("values").unwrap_or(damage);
+    let rows = units
+        .as_array()
+        .map_or_else(|| std::slice::from_ref(units), Vec::as_slice);
+    ensure!(!rows.is_empty(), "empty melee damage");
+    Ok(rows)
+}
+
+fn armor_percent(row: &Value) -> Result<Option<u16>> {
+    let Some(value) = row.get("armor_multiplier") else {
+        return Ok(None);
+    };
+    let x = value.as_f64().context("invalid armor multiplier")?;
+    ensure!((0.0..=10.0).contains(&x), "invalid melee armor multiplier");
+    Ok(Some((100. * x).round() as u16))
+}
+
 impl ItemDefinition {
-    /// Older BN data supplies a complete replacement list, including an
-    /// empty list to clear attacks. Newer edits refer to named attacks
-    /// from the parent and discard only its automatically built DEFAULT.
+    /// BN edits the attacks of the parent by name and removes only the
+    /// DEFAULT that it builds from `bashing` and `cutting`. An attack that
+    /// the list does not name stays.
     pub(in crate::catalog) fn edit_attacks(&mut self, row: &Value) -> Result<()> {
         let Some(list) = row.get("attacks") else {
             return Ok(());
         };
         let list = list.as_array().context("expected weapon attacks array")?;
-        if list.iter().any(|attack| {
-            attack.get("damage").is_none()
-                || attack.get("relative").is_some()
-                || attack.get("proportional").is_some()
-        }) {
-            self.melee_attacks.remove("DEFAULT");
-        } else {
-            self.melee_attacks.clear();
-        }
+        self.melee_attacks.remove("DEFAULT");
         for row in list {
             let id = row["id"]
                 .as_str()
@@ -159,14 +212,7 @@ impl ItemDefinition {
             let attack = self
                 .melee_attacks
                 .entry(id.to_owned())
-                .or_insert_with(|| MeleeAttack {
-                    id: id.to_owned(),
-                    to_hit: 0,
-                    min_range: 0,
-                    max_range: None,
-                    damage: vec![],
-                    armor_percent: BTreeMap::new(),
-                });
+                .or_insert_with(|| MeleeAttack::blank(id));
             attack
                 .read(row)
                 .with_context(|| format!("melee attack {id}"))?;

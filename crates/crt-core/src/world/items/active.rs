@@ -780,6 +780,7 @@ impl World<'_> {
             if self.weapon_stats(to).is_none() {
                 self.items.equip_weapon(None);
                 self.reset_aim();
+                self.put_away_drink(id);
             }
             let selected = self.items.attack.as_deref();
             if selected.is_some_and(|key| !self.weapon_attacks().any(|a| a.id == key)) {
