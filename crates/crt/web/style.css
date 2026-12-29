@@ -4060,6 +4060,8 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   .bn-hint-meta { flex: none; gap: 1ch; }
   .bn-cell, .limb-row { gap: 0; }
   .sidebar .bn-lbl, .sidebar .limb-label { min-width: 7ch; }
+  /* A blank also follows a name of six columns, whose bar BN moves by one. */
+  .sidebar .limb-label { padding-right: 1ch; }
   .bn-limbs, .bn-char, .bn-stats { grid-template-columns: 15ch 15ch minmax(0, 1fr); gap: 0; }
   .bn-carry, .bn-needs, .bn-mana { grid-template-columns: 22ch minmax(0, 1fr); gap: 0; }
   .app-shell:is([data-sidebar-style="compact"], [data-sidebar-style="narrow"])
