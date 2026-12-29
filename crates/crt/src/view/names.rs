@@ -499,6 +499,8 @@ impl Language {
                 Named::Material => self.catalog_name_fallback("material", raw, context),
                 Named::Quality => self.catalog_name_fallback("quality", raw, context),
                 Named::Construction => self.catalog_name_fallback("construction", raw, context),
+                Named::Ammunition => self.creation_fallback("ammunition_type", raw, false),
+                Named::WeaponCategory => self.creation_fallback("weapon_category", raw, false),
                 _ => raw,
             };
         }

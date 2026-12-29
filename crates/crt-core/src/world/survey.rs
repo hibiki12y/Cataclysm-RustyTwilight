@@ -1301,16 +1301,29 @@ impl<'a> World<'a> {
         }
     }
 
-    /// The ranged figures of a loaded gun.
+    /// BN `item::gun_info`: the default round that the figures of an empty gun
+    /// assume. None for a loaded gun.
+    pub fn assumed_round(&self, id: u64) -> Option<crate::Item> {
+        let empty = self.ranged_weapon(id)?.ammo.is_none();
+        let gun = self.fitted_gun_stats(id).filter(|_| empty)?;
+        self.default_ammo_for(&gun)
+    }
+
+    /// The ranged figures of a gun with its round, or with the default one.
     fn gun_figures(&self, id: u64, add: &mut impl FnMut(FigureKind, bool, f64)) {
-        let (Some(shot), Some(gun)) = (self.loaded_shot(id), self.fitted_gun_stats(id)) else {
+        let catalog = self.map.catalog();
+        let loaded = self.ranged_weapon(id).and_then(|state| state.ammo);
+        let (Some(ammo), Some(gun)) = (
+            loaded.or_else(|| self.assumed_round(id)),
+            self.fitted_gun_stats(id),
+        ) else {
             return;
         };
-        let Some(round) = self
-            .ranged_weapon(id)
-            .and_then(|state| state.ammo)
-            .and_then(|ammo| self.map.catalog().ammo_stats(ammo))
-        else {
+        let strength = self.survivor().map_or(8, |s| s.strength);
+        let (Some(shot), Some(round)) = (
+            catalog.configured_shot(&gun, ammo, strength),
+            catalog.ammo_stats(ammo),
+        ) else {
             return;
         };
         use FigureKind::*;
