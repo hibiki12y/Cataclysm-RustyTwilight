@@ -564,6 +564,8 @@
   and parse the seed separately from the F1 hint in `--overmap` output.
 - Imported BN vehicles on the map start unfolded. Restore a physical
   vehicle with cargo and compare the cargo ids and mounts after restart.
+  A held cart can have the grip on the frame and the items in the basket.
+  Check the part numbers separately, then release the cart and reload again.
 - Link each isolated verification tree directly to the checkout data.
   Moving or retiring an earlier worktree must not hide inputs mid-test.
 - Keep named field targets on their assigned map. Ordinary actors in

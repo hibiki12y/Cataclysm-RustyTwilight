@@ -130,6 +130,7 @@ fn save_fault(fault: &SaveFault) -> String {
         SaveFault::TileVarPosition(_) => "BN 타일 변수의 위치가 올바르지 않습니다",
         SaveFault::TileVarValue(_) => "BN 타일 변수가 올바르지 않습니다",
         SaveFault::OutsideSubmap => "BN 위치가 서브맵을 벗어났습니다",
+        SaveFault::VehicleGrab => "BN 차량을 잡은 상태가 올바르지 않습니다",
         SaveFault::Conversation(name) => {
             return format!("{name}과(와)의 대화 상태가 올바르지 않습니다")
         }

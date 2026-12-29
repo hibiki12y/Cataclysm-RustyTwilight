@@ -9,13 +9,40 @@ mod tanks;
 use super::super::{children, count};
 use super::{offset, valid_id, Inventory, Point, StartingItem, World};
 use crate::{
-    vehicles::{Vehicle, VehicleIdentity, VehiclePart},
+    vehicles::{Vehicle, VehicleGrab, VehicleIdentity, VehiclePart},
     world::vehicles::VehicleLinks,
     Direction,
 };
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+/// BN saves the held square relative to the survivor. Resolve it on the
+/// validated fleet with the same choice of intact handles as a manual grab.
+pub(super) fn saved_grab(world: &World<'_>, player: &Value) -> Option<VehicleGrab> {
+    if player["grab_type"] != "OBJECT_VEHICLE"
+        || player["in_vehicle"] == true
+        || player.get("mounted_creature").is_some()
+    {
+        return None;
+    }
+    let [dx, dy, 0] = <[i16; 3]>::deserialize(&player["grab_point"]).ok()? else {
+        return None;
+    };
+    let at = Point {
+        x: world.player().x.checked_add_signed(dx)?,
+        y: world.player().y.checked_add_signed(dy)?,
+    };
+    let car = world.vehicle_at(at)?;
+    let part = world
+        .grab_handles(car.id)
+        .into_iter()
+        .find(|&i| car.position(car.parts[i].offset) == Some(at))?;
+    Some(VehicleGrab {
+        vehicle: car.id,
+        part,
+    })
+}
 
 #[derive(Deserialize)]
 pub(super) struct RawVehicle {

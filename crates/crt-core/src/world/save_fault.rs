@@ -11,6 +11,7 @@ pub enum SaveFault {
     TileVarPosition(serde_json::Error),
     TileVarValue(serde_json::Error),
     OutsideSubmap,
+    VehicleGrab,
     /// The name of the resident.
     Conversation(String),
     TalkMemory,
@@ -28,6 +29,7 @@ impl fmt::Display for SaveFault {
             Self::TileVarPosition(_) => "invalid BN tile variable position",
             Self::TileVarValue(_) => "invalid BN tile variables",
             Self::OutsideSubmap => "BN position outside submap",
+            Self::VehicleGrab => "invalid BN vehicle grab",
             Self::Conversation(name) => return write!(f, "invalid conversation with {name}"),
             Self::TalkMemory => "invalid memory of conversations",
             Self::TalkVariables => "invalid variables of conversations",
