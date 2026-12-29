@@ -74,9 +74,14 @@ fn order(at: Point, pick: &str) -> Order {
     }
 }
 
+/// Do a job to its end. Its report must name all the time that passed, also
+/// the time of a climb, which the effect of the job spends.
 fn run(w: &mut World<'static>, job: &str, at: Point, pick: &str) {
+    let before = w.elapsed_moves();
     let report = w.start_work(job, order(at, pick), 100_000).unwrap();
     assert_eq!(report.end, WorkEnd::Finished, "{job}: {report:?}");
+    let passed = w.elapsed_moves() - before;
+    assert_eq!(u64::from(report.moves), passed, "{job}");
 }
 
 /// The reason or the note of one menu line.
