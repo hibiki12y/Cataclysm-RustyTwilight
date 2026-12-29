@@ -257,9 +257,13 @@ fn line(news: &BodyNews) -> Option<Message> {
                 Wake::Cold => warn("추워서 깼습니다.", "It is too cold to sleep."),
                 Wake::Hot => warn("더워서 깼습니다.", "It is too hot to sleep."),
                 Wake::Pain | Wake::Hurt => warn("아파서 깼습니다.", "Pain wakes you."),
-                Wake::Danger => warn(
+                Wake::Danger if report.slept => warn(
                     "다가오는 적을 보고 깼습니다.",
                     "You see an enemy approach and wake.",
+                ),
+                Wake::Danger => warn(
+                    "위험을 느껴 잠을 청하다 그만뒀습니다.",
+                    "You sense danger and stop trying to sleep.",
                 ),
                 Wake::Vomit => warn("속이 뒤집혀 깼습니다.", "Your stomach wakes you."),
                 Wake::Alarm if report.slept => Some(alarm_woke()),

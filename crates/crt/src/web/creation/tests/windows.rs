@@ -416,7 +416,7 @@ fn sleep_retry_restores_the_missing_question_but_keeps_an_open_selection() {
 }
 
 /// An approaching zombie ends the attempt before the first question. Start
-/// next to one and check that the bedtime list still closes onto the map.
+/// next to one, then check the map and the interruption log after a reload.
 #[test]
 fn sleep_retry_stays_closed_when_danger_ends_the_attempt() {
     let mut game = play("evacuee", "unemployed");
@@ -428,13 +428,28 @@ fn sleep_retry_stays_closed_when_danger_ends_the_attempt() {
     assert!(game.mission.world.can_see(at));
     game.mission.world.spawn_tutorial_zombie(at).unwrap();
     let _table = try_sleep(&mut game, 1);
-    let world = &game.mission.world;
-    assert_eq!(
-        world.sleep_report().and_then(|report| report.ended),
-        Some(crt_core::Wake::Danger)
-    );
-    assert!(!world.sleep_question());
-    assert_eq!(game.mode, crate::controls::Mode::Move);
+    let (data, maps) = checkout();
+    let saved = checkpoint::encode(data, &game).unwrap();
+    let resumed = checkpoint::decode_with_maps(&saved, data, maps).unwrap();
+    for game in [&game, &resumed] {
+        let world = &game.mission.world;
+        let report = world.sleep_report().unwrap();
+        assert_eq!(report.ended, Some(crt_core::Wake::Danger));
+        assert!(!report.slept);
+        assert!(!world.sleep_question());
+        assert_eq!(game.mode, crate::controls::Mode::Move);
+        let (_, entry) = game.visible_messages().next().unwrap();
+        assert_eq!(entry.at, world.elapsed_moves());
+        for language in [Language::Ko, Language::En] {
+            assert_eq!(
+                entry.message.text(language),
+                language.text(
+                    "위험을 느껴 잠을 청하다 그만뒀습니다.",
+                    "You sense danger and stop trying to sleep.",
+                )
+            );
+        }
+    }
 }
 
 /// Enter and a typed period must submit the highlighted answer. Resume the

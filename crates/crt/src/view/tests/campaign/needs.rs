@@ -641,6 +641,40 @@ fn a_rested_survivor_is_asked_whether_to_keep_trying() {
     );
 }
 
+/// Lidless Eyes can spot danger while asleep. Import a dim room where a
+/// zombie walks into view after sleep begins and check both translations.
+#[test]
+fn sleep_danger_wakes_a_survivor_after_falling_asleep() {
+    use serde_json::json;
+    use std::fs;
+    let (data, _) = populated_catalog();
+    let dir = std::env::temp_dir().join(format!("crt-sleep-danger-{}", std::process::id()));
+    let maps = dir.join("maps/0.0.0");
+    fs::create_dir_all(&maps).unwrap();
+    let source = json!({"turn":43200,"player":{"name":"Lin","id":1,"abs_pos":[2,2,0],
+        "str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000,
+        "fatigue":600,"traits":["SEESLEEP"]},
+        "active_monsters":[{"typeid":"mon_zombie","pos_abs":[7,2,0],"hp":80,"speed":85}]});
+    let map = json!([{"version":30,"coordinates":[0,0,0],"terrain":[["t_floor",144]]}]);
+    let path = dir.join("player.sav");
+    fs::write(&path, format!("# version 30\n{source}")).unwrap();
+    fs::write(maps.join("0.0.0.map"), map.to_string()).unwrap();
+    let save = crt_core::BnSave::load_world(&path, data);
+    fs::remove_dir_all(dir).unwrap();
+    let mut game = imported_campaign(save.unwrap(), Start::default());
+    game.replay("~z1").unwrap();
+    let report = game.mission.world.sleep_report().unwrap();
+    assert!(report.slept);
+    assert_eq!(report.ended, Some(crt_core::Wake::Danger));
+    shows(
+        &game,
+        &[(
+            "다가오는 적을 보고 깼습니다.",
+            "You see an enemy approach and wake.",
+        )],
+    );
+}
+
 /// An attempt that waits for an answer is asked again after a load, and a lit
 /// lamp is named below the sleep choices. Both are checked by building a new
 /// session from the saved state and by pressing the lamp key in the list.
