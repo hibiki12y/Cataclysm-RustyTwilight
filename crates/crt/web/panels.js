@@ -4651,7 +4651,8 @@ function inventoryName(row, mark, figures) {
   const wear = WEAR_MARKS[row.wear];
   if (wear) name.appendChild(el('span', 'bn-fg-' + wear[1], wear[0] + ' '));
   const count = /^×(\d+)$/.exec(row.quantity);
-  name.appendChild(el('span', '', (count && count[1] !== '1' ? count[1] + ' ' : '') + row.name));
+  const units = Number(count ? count[1] : row.selection?.units ?? 1);
+  name.appendChild(el('span', '', (units > 1 ? units + ' ' : '') + row.name));
   if (!count && row.quantity) name.appendChild(el('span', 'bn-fg-green', ' (' + row.quantity + ')'));
   if (row.favorite) name.appendChild(el('span', 'bn-fg-white', ' *'));
   line.appendChild(name);
@@ -5043,10 +5044,12 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
         }
       }
     }
-    if (info.description) inspector.appendChild(el('div', 'inventory-description', info.description));
-    for (const line of info.lines.slice(0, 16)) {
-      inspector.appendChild(el('div', 'inventory-stat', line));
+    for (const lines of info.sections.slice(0, 24)) {
+      const section = el('div', 'inventory-stat');
+      for (const line of lines.slice(0, 40)) section.appendChild(markedText(line, snapshot));
+      inspector.appendChild(section);
     }
+    if (info.notes.length) inspector.appendChild(el('div', 'inventory-stat', info.notes.slice(0, 16).join('\n')));
   } else {
     inspector.appendChild(el('div', 'inventory-empty', sheet.rows.length ?
       t('목록에서 물품을 선택하세요.', 'Choose an item from this list.') :

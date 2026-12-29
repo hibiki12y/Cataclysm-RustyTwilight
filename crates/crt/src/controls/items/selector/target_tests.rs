@@ -5,7 +5,8 @@ use crate::{
         tests::{assert_same, shelter, Table},
         Command, Input,
     },
-    controls::gear_testing::{check_frames, give, reload},
+    controls::gear_testing::{check_frames, game, give, reload},
+    mission::CampaignRules,
     view::panels::current,
 };
 
@@ -279,4 +280,45 @@ fn wield_tells_why_a_weapon_stays_down() {
     assert_eq!(run.item_action(), Some("wield"));
     assert!(run.report.is_some());
     assert_eq!(run.mission.world.weapon_instance(), None);
+}
+
+/// What: t also offers a garment that is worn. Why: BN `plthrow` lists the
+/// whole inventory and takes the garment off. How: wear a hat, choose it in
+/// the list, throw it and look for it on the floor. A game with the rules of
+/// an older release refuses it, so that its saved commands stay the same.
+#[test]
+fn throw_takes_a_worn_garment_off() {
+    let mut run = shelter();
+    let hat = give(&mut run, "hat_ball");
+    let world = &mut run.mission.world;
+    let wear = Action::ToggleInstance(hat);
+    assert!(matches!(world.apply(wear), Outcome::Worn(_)));
+    let mut desk = Table::new(&run);
+    open(&mut desk, &mut run, "throw");
+    assert_eq!(sheet_row(&run, hat)["source"], "worn");
+    select(&mut desk, &mut run, hat);
+    desk.press(Input::Enter, &mut run);
+    assert_eq!(run.mode, Mode::Aim, "the target comes next");
+
+    let world = &mut run.mission.world;
+    let here = world.player();
+    let target = crt_core::Direction::ALL
+        .into_iter()
+        .filter_map(|way| here.neighbor(way))
+        .find(|&at| world.throw_preview(hat, at).is_ok())
+        .unwrap();
+    let throw = Action::Throw { id: hat, target };
+    assert_eq!(world.apply(throw), Outcome::Thrown);
+    assert!(world.worn_armor_ids().all(|id| id != hat));
+    assert!(world.instance(hat).unwrap().position.is_some());
+
+    let last = crt_core::Wave::of_release("0.209.0").unwrap();
+    let (mut old, ids) = game(CampaignRules::Wave(last), &["hat_ball"]);
+    let hat = ids[0];
+    let world = &mut old.mission.world;
+    assert!(matches!(
+        world.apply(Action::ToggleInstance(hat)),
+        Outcome::Worn(_)
+    ));
+    assert!(!world.can_throw(hat));
 }

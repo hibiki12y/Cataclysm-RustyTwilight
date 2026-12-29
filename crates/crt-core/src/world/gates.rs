@@ -150,6 +150,7 @@ pub const ITEMS_RUNNING_EFFECTS: u16 = OPEN; // I01
 pub const ITEMS_SALVAGE: u16 = OPEN; // I25
 pub const ITEMS_SPILL_RECOVERY: u16 = OPEN; // I24
 pub const ITEMS_SPLIT_ARMOR: u16 = OPEN; // I12
+pub const ITEMS_THROW_WORN: u16 = OPEN; // BN plthrow
 pub const ITEMS_TOOLMODS: u16 = OPEN; // I17
 pub const ITEMS_UPS: u16 = OPEN; // I29, X02
 pub const ITEMS_WORK_HELPERS: u16 = OPEN; // I13
