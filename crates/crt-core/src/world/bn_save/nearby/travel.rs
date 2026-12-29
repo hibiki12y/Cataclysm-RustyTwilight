@@ -421,7 +421,8 @@ impl World<'_> {
             zone.map.standing_cost(at).is_some()
                 && self.npc_in_zone(id, at).is_none()
                 && self.vehicle_in_zone(id, at).is_none()
-                && !zone.monsters.iter().any(|m| m.position == at)
+                && (!zone.monsters.iter().any(|m| m.position == at)
+                    || self.edge_friend_yields(id, at))
         })
     }
 
@@ -504,7 +505,9 @@ impl World<'_> {
         let diagonal = self.scenario_diagonal(dir).is_some();
         let base = self.native_step_cost(&id, to, diagonal)?;
         let mut next = self.clone();
+        next.trade_over_edge(&id, to);
         next.enter_zone_at(&id, None, to)?;
+        next.vacate_return_square(self.active_zone())?;
         let scenario = self.scenario_origin().is_some();
         let cost = if scenario {
             // Price the destination on its own map, so an edge through a

@@ -37,6 +37,27 @@ pub enum WorldNews {
     ColdHarm { part: BodyPart, frostbite: bool },
     /// Initial water fish-grade observation when casting a fishing rod.
     FishingGrade(u8),
+    /// A friend stood where the survivor wanted to go.
+    Friend(FriendNews),
+}
+
+/// How BN `game::place_player` moves a friend.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FriendNews {
+    /// The id of its species.
+    pub id: String,
+    /// The name that somebody gave it.
+    pub name: Option<String>,
+    pub how: FriendMove,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FriendMove {
+    Displaced,
+    Stuck,
+    /// The same two for a rider.
+    Pushed,
+    Hemmed,
 }
 
 /// One line of BN `map::player_in_field` or `map::creature_in_field`.

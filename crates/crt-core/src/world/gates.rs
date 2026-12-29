@@ -65,6 +65,7 @@ pub const COMBAT_CONTROL_ATTACKS: u16 = OPEN; // C10
 pub const COMBAT_COVER_DAMAGE: u16 = OPEN; // C26
 pub const COMBAT_DEPLOYERS: u16 = OPEN; // C09
 pub const COMBAT_DISABLING_AMMO: u16 = OPEN; // C21
+pub const COMBAT_DISPLACE_FRIENDS: u16 = OPEN; // Pets and allies in the way
 pub const COMBAT_EDGE_MELEE: u16 = OPEN; // Scenario borders
 pub const COMBAT_EMP_MACHINES: u16 = OPEN; // C02
 pub const COMBAT_FLAMING_WEAPONS: u16 = OPEN; // C15

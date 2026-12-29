@@ -10,7 +10,7 @@ const PUSH: u32 = 30;
 impl Monster<'_> {
     /// monster::calc_movecost uses the two endpoints even for a diagonal.
     /// A push always increases the lead distance, so it earns no catch-up bonus.
-    fn push_cost(&self, from: Cell<'_>, to: Cell<'_>) -> Option<u32> {
+    pub(super) fn push_cost(&self, from: Cell<'_>, to: Cell<'_>) -> Option<u32> {
         let underground = self.timers.state.buried.is_some();
         Gait::new(|id| self.has_monster_flag(id), 0, underground).step_cost(from, to, false)
     }

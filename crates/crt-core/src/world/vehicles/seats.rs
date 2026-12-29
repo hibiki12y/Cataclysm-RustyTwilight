@@ -14,7 +14,10 @@ use super::{
     systems::{Case, System},
     Vehicle, VehicleCatalog, World,
 };
-use crate::{world::gates, Direction, Outcome, Point, MOVES_PER_TURN};
+use crate::{
+    world::{gates, WorldNews},
+    Direction, Outcome, Point, MOVES_PER_TURN,
+};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 
@@ -281,7 +284,9 @@ impl World<'_> {
         let v = self.boarded_vehicle().expect("a rider");
         let data = &self.fleet.as_ref().expect("aboard").data;
         let npc = self.npc_at(target);
-        if npc.is_some_and(|n| n.hostile) || self.zombies.iter().any(|z| z.position == target) {
+        let there = self.zombies.iter().find(|z| z.position == target);
+        let friend = there.is_some_and(|z| self.befriended(z));
+        if npc.is_some_and(|n| n.hostile) || there.is_some() && !friend {
             return RiderStep::Attack;
         }
         if self.grabbed() {
@@ -309,6 +314,14 @@ impl World<'_> {
         }
         if !powered && !v.carries(data, mount) {
             return RiderStep::Afoot;
+        }
+        // An animal has no seat to trade. On foot it makes room.
+        if friend {
+            return if powered {
+                Refused(Some(Occupied))
+            } else {
+                RiderStep::Afoot
+            };
         }
         if let Some(npc) = npc {
             if !self.is_vehicle_passenger(npc.id) {
@@ -456,6 +469,10 @@ impl World<'_> {
                 | Outcome::NeedsContainer
         ) {
             *self = next;
+        } else {
+            // Why the way was not free is still worth telling.
+            next.news.retain(|n| matches!(n, WorldNews::Friend(_)));
+            self.news.append(&mut next.news);
         }
         result
     }

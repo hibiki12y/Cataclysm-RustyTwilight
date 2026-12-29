@@ -1461,7 +1461,13 @@ impl<'a> World<'a> {
                 } else if npc.is_some() && self.swimming() {
                     // Exchanging places must not strand a companion in deep water.
                     return Outcome::Blocked;
-                } else if let Some(index) = self.zombies.iter().position(|z| z.position == target) {
+                } else if walking && self.fixed_friend(direction).is_some() {
+                    return Outcome::Blocked;
+                } else if let Some(index) = self
+                    .zombies
+                    .iter()
+                    .position(|z| z.position == target && !(walking && self.befriended(z)))
+                {
                     if !matches!(action, Action::Step(_)) {
                         return Outcome::Blocked;
                     }
@@ -1515,6 +1521,12 @@ impl<'a> World<'a> {
                             }
                             let diagonal = self.player.x != target.x && self.player.y != target.y;
                             cost = self.step_moves(target, moves, diagonal);
+                            if !self.displace_friend(target) {
+                                self.reset_aim();
+                                let elapsed = movement::elapsed_at_speed(cost, speed);
+                                self.advance_clock(Outcome::Waited, cost, elapsed, load);
+                                return Outcome::Blocked;
+                            }
                             self.yield_square(target);
                             self.spend_mech_power(self.mech_step_cost());
                             haul_from = self.haul_step(target);

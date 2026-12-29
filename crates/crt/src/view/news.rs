@@ -1,6 +1,8 @@
 //! The words for [`WorldNews`], in Korean and English.
 
-use crt_core::{Catalog, FieldLine, FieldNews, HalluNews, ShotEffect, WorldNews};
+use crt_core::{
+    Catalog, FieldLine, FieldNews, FriendMove, FriendNews, HalluNews, ShotEffect, WorldNews,
+};
 
 use super::{marks::Tone, Language};
 use crate::messages::Message;
@@ -77,12 +79,51 @@ pub(crate) fn line(catalog: &Catalog, news: &WorldNews) -> Option<Message> {
                 )
             }
         }
+        WorldNews::Friend(news) => friend(catalog, news),
         WorldNews::FishingGrade(grade) => {
             let words = crt_core::fishing_grade_words(*grade);
             Message::new(Tone::Plain, &words.ko, &words.en)
         }
     };
     Some(message)
+}
+
+/// BN `monster::name` of a creature that somebody named.
+pub(crate) fn called(species: &str, name: Option<&str>) -> String {
+    name.map_or_else(|| species.to_owned(), |name| format!("{species}: {name}"))
+}
+
+/// BN `game::place_player` about a friend on the square.
+fn friend(catalog: &Catalog, news: &FriendNews) -> Message {
+    let [ko, en] = [Language::Ko, Language::En].map(|language| {
+        called(
+            language.monster_name_by_id(catalog, &news.id),
+            news.name.as_deref(),
+        )
+    });
+    let (tone, ko, en) = match news.how {
+        FriendMove::Displaced => (
+            Tone::Plain,
+            format!("{ko}와(과) 자리를 바꾸었습니다."),
+            format!("You displace the {en}."),
+        ),
+        FriendMove::Stuck => (
+            Tone::Warn,
+            format!("{ko}(을)를 밀어낼 수 없습니다."),
+            format!("You cannot move the {en} out of the way."),
+        ),
+        FriendMove::Pushed => (
+            Tone::Plain,
+            format!("{ko}(을)를 바깥으로 밀어냈습니다."),
+            format!("You push the {en} out of the way."),
+        ),
+        FriendMove::Hemmed => (
+            Tone::Warn,
+            format!("{ko}(을)를 밀어낼 공간이 없습니다."),
+            format!("There is no room to push the {en} out of the way."),
+        ),
+    };
+    Message::new(tone, &ko, &en)
 }
 
 fn shot(effect: ShotEffect) -> (Tone, &'static str, &'static str) {

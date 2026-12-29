@@ -68,7 +68,7 @@ fn adjacent(a: Point, b: Point) -> bool {
     a.x.abs_diff(b.x).max(a.y.abs_diff(b.y)) <= 1
 }
 
-fn step_offset(dir: Direction) -> (i8, i8) {
+pub(in crate::world) fn step_offset(dir: Direction) -> (i8, i8) {
     match dir {
         Direction::North => (0, -1),
         Direction::NorthEast => (1, -1),
