@@ -281,7 +281,7 @@ fn nothing() -> Words {
 
 fn no_zone() -> Words {
     Words::new(
-        "가까운 곳에 미분류 구역이 없습니다.",
+        "가까운 곳에 미분류 영역이 없습니다.",
         "There is no unsorted loot zone nearby.",
     )
 }

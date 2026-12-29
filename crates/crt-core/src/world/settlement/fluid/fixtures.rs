@@ -388,7 +388,7 @@ impl World<'_> {
     fn fixture_supply(&self, p: Point) -> Result<(Item, String, u32), Words> {
         if self.fluid_fixture(p).is_none() {
             return Err(words(
-                "배관 설비가 닿지 않습니다.",
+                "배관 기구가 닿지 않습니다.",
                 "No fixture within reach.",
             ));
         }
@@ -480,7 +480,7 @@ fn fixture_square(order: &Order) -> Result<Point, Words> {
     match order.target {
         Target::Square(at) => Ok(at),
         _ => Err(words(
-            "배관 설비가 닿지 않습니다.",
+            "배관 기구가 닿지 않습니다.",
             "No fixture within reach.",
         )),
     }
@@ -504,7 +504,7 @@ fn at_fixture(world: &World<'_>, worker: Worker, target: &Target) -> Option<Poin
 pub(in crate::world) const DRINK: Job = Job {
     id: "fixture_drink",
     wave: gates::W_FLUID_FIXTURES,
-    name: ("설비에서 마시기", "Drink from fixture"),
+    name: ("기구에서 마시기", "Drink from fixture"),
     interruption: Interruption::Restart,
     choices: |world, worker, target| match at_fixture(world, worker, target) {
         Some(at) if world.fixture_assigned_liquid(at).is_some() => {
@@ -544,7 +544,7 @@ pub(in crate::world) const DRINK: Job = Job {
 pub(in crate::world) const FILL: Job = Job {
     id: "fixture_fill",
     wave: gates::W_FLUID_FIXTURES,
-    name: ("설비에서 받기", "Fill from fixture"),
+    name: ("기구에서 받기", "Fill from fixture"),
     interruption: Interruption::Restart,
     choices: |world, worker, target| match at_fixture(world, worker, target) {
         Some(at) => world.fixture_vessels(at),
@@ -575,7 +575,7 @@ pub(in crate::world) const FILL: Job = Job {
 pub(in crate::world) const ASSIGN: Job = Job {
     id: "fixture_assign",
     wave: gates::W_FLUID_FIXTURES,
-    name: ("설비 액체 지정", "Assign fixture"),
+    name: ("기구 액체 지정", "Assign fixture"),
     tools: &[Tool::Item(TOOLKIT)],
     interruption: Interruption::Restart,
     choices: |world, worker, target| match at_fixture(world, worker, target) {
@@ -607,7 +607,7 @@ pub(in crate::world) const ASSIGN: Job = Job {
 pub(in crate::world) const UNASSIGN: Job = Job {
     id: "fixture_unassign",
     wave: gates::W_FLUID_FIXTURES,
-    name: ("설비 지정 해제", "Unassign fixture"),
+    name: ("기구 설정 해제", "Unassign fixture"),
     tools: &[Tool::Item(TOOLKIT)],
     interruption: Interruption::Restart,
     choices: |world, worker, target| match at_fixture(world, worker, target) {

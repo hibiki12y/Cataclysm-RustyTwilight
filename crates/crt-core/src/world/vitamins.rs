@@ -67,42 +67,51 @@ impl VitaminNote {
         use VitaminNote::*;
         match self {
             BrittleBones => (
-                "뼈가 점점 약해집니다.",
+                "뼈가 점점 약해지고 있습니다.",
                 "Your bones are becoming more brittle.",
             ),
             BonesRecovered => (
-                "뼈가 원래 강도를 되찾았습니다.",
+                "뼈가 정상 강도를 되찾았습니다.",
                 "Your bones regain their usual strength.",
             ),
             Tired => (
-                "점점 피곤하고 기운이 빠집니다.",
+                "점점 힘이 빠지고 피곤해집니다.",
                 "You begin feeling increasingly tired and listless.",
             ),
-            NotAnemic => ("빈혈 기운이 사라졌습니다.", "You no longer feel anemic."),
+            NotAnemic => (
+                "더이상 빈혈기가 느껴지지 않습니다.",
+                "You no longer feel anemic.",
+            ),
             Blurred => (
-                "세세한 것이 잘 안 보입니다.",
+                "눈이 침침해서 정교한 작업을 하기 힘듭니다.",
                 "You start struggling to make out the finer details.",
             ),
-            SightReturned => ("시력이 돌아왔습니다.", "Your normal visual acuity returns."),
+            SightReturned => (
+                "시력이 회복되었습니다.",
+                "Your normal visual acuity returns.",
+            ),
             SlowHealing => (
-                "작은 상처도 예사롭지 않습니다.",
+                "간단한 상처도 평소보다 더 위험해집니다.",
                 "Simple wounds are starting to concern you more than usual.",
             ),
-            Healing => ("상처가 다시 잘 아뭅니다.", "Your wounds now heal normally."),
+            Healing => (
+                "이제 부상이 다시금 정상적인 속도로 회복됩니다.",
+                "Your wounds now heal normally.",
+            ),
             Scurvy => (
-                "괴혈병 증상이 나타납니다.",
+                "괴혈병 증상이 생겼습니다.",
                 "You start to develop symptoms of scurvy.",
             ),
-            ScurvyGone => ("괴혈병이 나았습니다.", "Your scurvy has resolved."),
+            ScurvyGone => ("괴혈병이 사라졌습니다.", "Your scurvy has resolved."),
             Unstable => (
-                "신진대사가 불안정해집니다.",
+                "신진대사가 불안정해졌다.",
                 "Your metabolism becomes unstable.",
             ),
             Stable => (
-                "신진대사가 안정됩니다.",
+                "신진대사의 균형이 바로 잡히고 있습니다.",
                 "Your metabolism becomes more stable.",
             ),
-            Weird => ("기분이 이상합니다.", "You feel weird."),
+            Weird => ("이상한 기분이 듭니다.", "You feel weird."),
         }
     }
 }

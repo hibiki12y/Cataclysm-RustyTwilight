@@ -84,7 +84,7 @@ impl World<'_> {
     fn marloss_order(&self, order: &Order) -> Result<(Point, &'static str), Words> {
         if self.is_riding() {
             return Err(words(
-                "탈것에 탄 채로는 할 수 없습니다.",
+                "탑승 중에는 할 수 없습니다.",
                 "You cannot do that while mounted.",
             ));
         }
@@ -137,7 +137,7 @@ impl World<'_> {
             FLOWER if work.order.pick == DRINK => {
                 self.marloss_teleglow();
                 said.push(words(
-                    "이 꽃은 맛이 아주 이상합니다…",
+                    "이 꽃은 뭔가 잘못된 맛이 납니다...",
                     "This flower tastes very wrong…",
                 ));
             }
@@ -156,7 +156,7 @@ impl World<'_> {
                 self.marloss_yield("mycus_fruit", 1)?;
                 self.marloss_ground(at, "t_fungus");
                 said.push(words(
-                    "덤불이 열매를 내주고 균류 바닥으로 무너집니다.",
+                    "덤불이 과일을 내놓고는 이내 진균 더미로 무너져내립니다.",
                     "The shrub offers up a fruit, then crumbles into a fungal bed.",
                 ));
             }
@@ -166,7 +166,7 @@ impl World<'_> {
                 if self.has_mutation("M_DEPENDENT") && work.rolls.below(3) == 0 {
                     self.marloss_ground(at, "t_marloss_tree");
                     said.push(words(
-                        "아래에 귀한 양분이 더 있습니다.",
+                        "추가 자양분을 확보할 수 있다.",
                         "Additional nourishment is available.",
                     ));
                 }
@@ -175,7 +175,7 @@ impl World<'_> {
                 self.marloss_yield("mycus_fruit", 1)?;
                 self.marloss_ground(at, "t_tree_fungal");
                 said.push(words(
-                    "나무가 열매를 내주고 균류 나무로 시듭니다.",
+                    "나무는 과실을 하나 맺었고, 진균에 덮여 쪼그라들었습니다.",
                     "The tree offers up a fruit, then shrivels into a fungal tree.",
                 ));
             }

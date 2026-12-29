@@ -154,7 +154,7 @@ impl World<'_> {
         let name = jobs::item_name(self, item);
         if self.is_riding() {
             return Err(Words::new(
-                "탄 채로는 연주할 수 없습니다.",
+                "탑승 중에는 음악을 연주할 수 없습니다.",
                 "You can't play music while mounted.",
             ));
         }

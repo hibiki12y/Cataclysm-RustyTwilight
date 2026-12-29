@@ -126,7 +126,7 @@ pub(in crate::world) const PULL_METAL_WEAPON: NamedAttack = NamedAttack {
 pub(in crate::world) const BIO_OP_TAKEDOWN: NamedAttack = NamedAttack {
     handles: Handles::Id("BIO_OP_TAKEDOWN"),
     wave: gates::COMBAT_CONTROL_ATTACKS,
-    name: AttackText::new("제압 공격", "Takedown"),
+    name: AttackText::new("쓰러뜨리기", "Takedown"),
     accepts: always,
     cooldown: declared,
     switches_off: false,
@@ -392,7 +392,7 @@ impl World<'_> {
     fn perform_stare(&mut self) -> Performed {
         if self.dimensional_anchor() {
             return Performed::Saying(AttackText::new(
-                "몸 주위로 기묘한 공명이 퍼진다.",
+                "몸 전체에 퍼지는 기이한 전율을 느낍니다.",
                 "You feel a strange reverberation across your body.",
             ));
         }

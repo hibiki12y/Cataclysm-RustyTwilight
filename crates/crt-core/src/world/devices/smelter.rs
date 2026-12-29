@@ -99,7 +99,7 @@ fn plan_start(world: &World<'_>, order: &Order) -> Result<(Point, u32), Words> {
     let (_, _, count) = ores_at(world, at);
     if count == 0 {
         return Err(Words::new(
-            "제련할 금속 광석이 없습니다.",
+            "제련로 안에 제련할 수 있는 금속이 없습니다.",
             "The smelter does not have suitable metal to smelt.",
         ));
     }
@@ -326,7 +326,7 @@ pub(in crate::world) const SMELT_CHECK: Job = Job {
         }
         Ok(Finish {
             said: vec![Words::new(
-                "제련로에서 결과물을 꺼냈습니다.",
+                "제련로에서 재료를 꺼냅니다.",
                 "You retrieve the materials from the smelter.",
             )],
             next: None,

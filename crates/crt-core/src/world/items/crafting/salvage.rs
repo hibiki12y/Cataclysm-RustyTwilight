@@ -31,7 +31,7 @@ struct Queue {
 pub(in crate::world) const CUT_UP: Job = Job {
     id: "cut_up",
     wave: gates::ITEMS_SALVAGE,
-    name: ("재료로 자르기", "Salvage"),
+    name: ("해체", "Salvage"),
     interruption: Interruption::Restart,
     choices: |world, worker, target| match (worker, target) {
         (Worker::Survivor, &Target::Item(id)) => world.salvage_line(id).into_iter().collect(),
@@ -81,7 +81,7 @@ pub(in crate::world) const CUT_UP: Job = Job {
 pub(in crate::world) const CUT_UP_ALL: Job = Job {
     id: "cut_up_all",
     wave: gates::ITEMS_SALVAGE,
-    name: ("모두 재료로 자르기", "Salvage everything"),
+    name: ("전체 해체", "Salvage everything"),
     interruption: Interruption::Restart,
     choices: |world, worker, target| {
         if worker != Worker::Survivor || *target != Target::Square(world.player) {
@@ -103,7 +103,7 @@ pub(in crate::world) const CUT_UP_ALL: Job = Job {
         // BN's butcher menu, the only way to this, refuses a closed shell.
         if world.mutation_powered("SHELL2") {
             return Err(Words::new(
-                "등딱지 안에서는 모두 자를 수 없습니다.",
+                "껍질 안에 있는 동안엔 도축할 수 없습니다.",
                 "You can't butcher while you're in your shell.",
             ));
         }
@@ -112,14 +112,14 @@ pub(in crate::world) const CUT_UP_ALL: Job = Job {
         }
         if world.training().is_some_and(|t| t.effective_morale() < -50) {
             return Err(Words::new(
-                "그럴 기분이 아닙니다.",
+                "기분도 좋지 않고, 앞으로 해야할 일들을 생각하자 작업이 손에 잡히지 않습니다.",
                 "You are not in the mood and the prospect of work stops you before you begin.",
             ));
         }
         let queue = world.salvage_queue(world.player);
         let Some(&first) = queue.first() else {
             return Err(Words::new(
-                "자를 물품이 없습니다.",
+                "해체할 수 있는 물품이 없습니다.",
                 "You have nothing to salvage.",
             ));
         };
@@ -192,11 +192,14 @@ fn current(work: &Work) -> Option<u64> {
 }
 
 fn missing() -> Words {
-    Words::new("그 물품이 없습니다.", "You do not have that item.")
+    Words::new(
+        "그런 물품은 가지고 있지 않습니다.",
+        "You do not have that item.",
+    )
 }
 
 fn done() -> Words {
-    Words::new("자르기를 마쳤습니다.", "You finish salvaging.")
+    Words::new("수거를 마칩니다.", "You finish salvaging.")
 }
 
 /// Tools in reach and on the body, by kind.
@@ -265,7 +268,7 @@ impl World<'_> {
     fn salvage_seat(&self) -> Option<Words> {
         if self.is_riding() {
             return Some(Words::new(
-                "탈것에 탄 채로는 자를 수 없습니다.",
+                "조종 중에는 해체할 수 없습니다.",
                 "You can't salvage items while you're riding.",
             ));
         }
@@ -273,7 +276,7 @@ impl World<'_> {
             .is_some_and(|v| v.speed != 0)
             .then(|| {
                 Words::new(
-                    "운전 중에는 자를 수 없습니다.",
+                    "운전 중에는 해체할 수 없습니다.",
                     "You can't salvage items while driving.",
                 )
             })
