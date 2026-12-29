@@ -1131,3 +1131,37 @@ fn a_drink_is_listed_by_its_name_and_servings() {
         desk.press(Input::Char('y'), &mut run);
     }
 }
+
+/// What: the line under a list names a drink as its row does. Why: the row said
+/// "clean water (plastic bottle)" and the line "plastic bottle". How: select a
+/// new survivor's bottle in the list of carried things, read the line about
+/// dropping it, open its actions and read their heading.
+#[test]
+fn the_line_under_a_list_names_the_drink() {
+    let mut run = shelter();
+    let bottle = {
+        let world = &run.mission.world;
+        let mut carried = world.instances().filter(|it| it.position.is_none());
+        let filled = carried.find(|it| world.contents(it.id).is_some());
+        filled.expect("a filled bottle").id
+    };
+    let named = |run: &Session, mark: [&str; 2]| {
+        let korean = crate::translate::Tongue::bundled_korean();
+        for (language, mark, name) in [
+            (Language::En, mark[0], "clean water (plastic bottle)"),
+            (korean, mark[1], "깨끗한 물 (플라스틱 병)"),
+        ] {
+            let color = false;
+            let frame = View { language, color }.frame(run, 80, 24);
+            let mut lines = frame.lines().skip_while(|line| !line.contains(mark));
+            let near = [lines.next(), lines.next()].map(Option::unwrap_or_default);
+            assert!(near.concat().contains(name), "{frame}");
+        }
+    };
+    run.replay(&format!(";{bottle}")).unwrap();
+    named(&run, ["Drop ×1", "버리기 ×1"]);
+    let mut desk = Table::new(&run);
+    desk.press(Input::Esc, &mut run);
+    inspect(&mut desk, &mut run, bottle);
+    named(&run, ["Item actions", "물품 행동"]);
+}
