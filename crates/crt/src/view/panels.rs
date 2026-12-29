@@ -654,6 +654,7 @@ fn finalize_list(
         list.actions.retain(|item| item.key != Some('.'));
     }
     let confirms = list.actions.iter().any(|item| item.key == Some('.'));
+    let asks = crate::controls::gadget_uses::first_choice(menu).is_some();
     tidy(list);
     for row in &mut list.rows {
         row.selected = Some(row.id) == selected;
@@ -671,9 +672,11 @@ fn finalize_list(
             }
         }
         // A wait answer, examine, chat or dialogue shortcut is a direct choice. A
-        // touch must address the displayed row just like its accelerator.
+        // touch must address the displayed row just like its accelerator. So is
+        // the Yes or No of a question.
         let confirm = list.transfer.is_none()
             && (row.selected
+                || asks
                 || matches!(id, "wait" | "sleep")
                 || matches!(id, "examine" | "chat" | "talk") && row.shortcut.is_some())
             && row.enabled

@@ -12,7 +12,7 @@ use crt_core::{character::RadioChannel, DoseNote, GenomeScan, Inscription, ItemU
 
 use super::{
     panels::{After, Deed, Said, Step},
-    uses::PANEL,
+    uses::{questions::Question, PANEL},
     PanelMenu, Session,
 };
 use crate::{
@@ -38,9 +38,11 @@ const TEXT_LIMIT: usize = 128;
 
 /// Rows of the paint page whose colour is for the items on the square.
 const ON_ITEMS: u64 = 7;
-/// The answers of the page that asks whether to bury a trap.
-const BURY: u64 = 1;
-const SURFACE: u64 = 2;
+/// The answers of a page that asks yes or no.
+const YES: u64 = 1;
+const NO: u64 = 2;
+/// The colour of [`Page::Ask`] also holds the question, above the answer.
+const QUESTION_SHIFT: u32 = 2;
 /// Colours that a painting tool offers.
 pub(crate) const COLORS: &[(&str, &str)] = &[
     ("red", "빨강"),
@@ -73,11 +75,13 @@ enum Page {
     Cards,
     /// Whether to bury a trap on a square. The colour is the answer.
     Bury,
+    /// BN's question about a use. See [`Question`].
+    Ask,
 }
 
 /// The number of each page in a row, in rising order. The number
 /// `tool_uses::ITEM_PAGE` of the same panel must stay above them.
-const PAGES: [(u64, Page); 9] = [
+const PAGES: [(u64, Page); 10] = [
     (1, Page::Ink),
     (2, Page::Paint),
     (3, Page::Items),
@@ -87,10 +91,11 @@ const PAGES: [(u64, Page); 9] = [
     (7, Page::Drives),
     (8, Page::Cards),
     (9, Page::Bury),
+    (10, Page::Ask),
 ];
 const _: () = assert!(PAGES[PAGES.len() - 1].0 < super::tool_uses::ITEM_PAGE >> PAGE_SHIFT);
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 struct Key {
     page: Page,
     color: u64,
@@ -114,13 +119,22 @@ impl Key {
         page << PAGE_SHIFT | self.color << COLOR_SHIFT | self.tool << TOOL_SHIFT | self.payload
     }
 
-    /// The answer No of the page that asks whether to bury a trap.
-    fn unburied(self) -> u64 {
+    /// Whether the page asks yes or no, as BN's `query_yn`.
+    fn asks(self) -> bool {
+        matches!(self.page, Page::Bury | Page::Ask)
+    }
+
+    /// The row with this answer.
+    fn answered(self, answer: u64) -> Self {
+        let question = self.color >> QUESTION_SHIFT << QUESTION_SHIFT;
         Self {
-            color: SURFACE,
+            color: question | answer,
             ..self
         }
-        .row()
+    }
+
+    fn yes(self) -> bool {
+        self == self.answered(YES)
     }
 
     fn read(row: u64) -> Option<Self> {
@@ -139,15 +153,33 @@ pub(super) fn bury_page(tool: u64, at: Point) -> Option<Step> {
     Key::new(Page::Bury, tool, packed(at)).map(|key| Step::Page(key.row()))
 }
 
-/// The row that a page starts on, if that is not the first one. BN's `query_yn`
-/// starts on No.
-pub(super) fn first_choice(menu: &PanelMenu) -> Option<u64> {
-    let key = Key::read(menu.pages.last()?.key).filter(|_| menu.id == PANEL.id)?;
-    (key.page == Page::Bury).then(|| key.unburied())
+/// The page with BN's question about a use. `payload` is the place of the
+/// action, or the square that the use is for.
+pub(super) fn ask_page(question: Question, item: u64, payload: u64) -> Option<Step> {
+    let key = Key::new(Page::Ask, item, payload)?;
+    let color = (question as u64) << QUESTION_SHIFT;
+    Some(Step::Page(Key { color, ..key }.row()))
 }
 
-/// Esc and the button beside it answer No when the game asks whether to bury a
-/// trap, as in BN's `query_yn`: the trap is set in the open.
+/// As [`ask_page`], for a use on a square.
+pub(super) fn ask_page_at(question: Question, item: u64, at: Point) -> Option<Step> {
+    ask_page(question, item, packed(at))
+}
+
+/// The page of the use menu that asks yes or no, if one is open.
+fn asking(menu: &PanelMenu) -> Option<Key> {
+    let ours = [PANEL.id, super::uses::actions::PANEL.id].contains(&menu.id.as_str());
+    Key::read(menu.pages.last()?.key).filter(|key| ours && key.asks())
+}
+
+/// The row that a page starts on, if that is not the first one. BN's `query_yn`
+/// starts on No.
+pub(crate) fn first_choice(menu: &PanelMenu) -> Option<u64> {
+    Some(asking(menu)?.answered(NO).row())
+}
+
+/// Esc and the button beside it answer No when a page asks yes or no, as in
+/// BN's `query_yn`: a trap is then set in the open.
 pub(crate) fn answering(game: &Session, command: Command) -> Command {
     if !matches!(
         command,
@@ -155,15 +187,15 @@ pub(crate) fn answering(game: &Session, command: Command) -> Command {
     ) {
         return command;
     }
-    let asked = game
+    let menu = game
         .panel()
-        .filter(|menu| menu.id == PANEL.id && menu.edit.is_none() && menu.cursor.is_none())
-        .and_then(|menu| Key::read(menu.pages.last()?.key))
-        .filter(|key| key.page == Page::Bury);
-    let Some(key) = asked else { return command };
+        .filter(|menu| menu.edit.is_none() && menu.cursor.is_none());
+    let Some((menu, key)) = menu.and_then(|menu| Some((menu, asking(menu)?))) else {
+        return command;
+    };
     Command::Choose {
-        panel: PANEL.id.into(),
-        row: key.unburied(),
+        panel: menu.id.clone(),
+        row: key.answered(NO).row(),
         action: '.',
     }
 }
@@ -172,7 +204,7 @@ fn packed(at: Point) -> u64 {
     u64::from(at.x) << 16 | u64::from(at.y)
 }
 
-fn square(payload: u64) -> Point {
+pub(super) fn square(payload: u64) -> Point {
     Point {
         x: (payload >> 16) as u16,
         y: payload as u16,
@@ -203,7 +235,7 @@ fn good(game: &mut Session, ko: &str, en: &str) {
     game.tell(Message::new(Tone::Good, ko, en));
 }
 
-fn name(language: Language, world: &World, id: u64) -> String {
+pub(super) fn name(language: Language, world: &World, id: u64) -> String {
     if let Some(label) = crate::view::names::label(world, id) {
         return label;
     }
@@ -555,12 +587,15 @@ fn on_page(game: &mut Session, key: Key, deed: &Deed) -> Result<Step> {
     ensure!(listed, "this row is gone");
     let tool = key.tool;
     match (key.page, deed) {
-        (Page::Bury, Deed::Act(answer @ ('.' | 'y' | 'n'))) => {
-            let bury = match answer {
-                '.' => key.color == BURY,
+        (Page::Bury | Page::Ask, Deed::Act(answer @ ('.' | 'y' | 'n'))) => {
+            let yes = match answer {
+                '.' => key.yes(),
                 answer => *answer == 'y',
             };
-            super::uses::traps::set(game, tool, square(key.payload), bury)
+            match Question::read(key.color >> QUESTION_SHIFT).filter(|_| key.page == Page::Ask) {
+                Some(question) => question.answer(game, tool, key.payload, yes),
+                None => super::uses::traps::set(game, tool, square(key.payload), yes),
+            }
         }
         (Page::Ink, Deed::Act('.')) => Ok(ink_text(&game.mission.world, square(key.payload))),
         (Page::Paint, Deed::Act('.')) => match key.color.checked_sub(1) {
@@ -843,11 +878,12 @@ fn rows(game: &Session, key: Key, language: Language) -> Vec<PanelRow> {
                 .filter_map(|id| entry(id, 0, cells(id), String::new()))
                 .collect()
         }
-        Page::Bury => [(BURY, tr("예", "Yes")), (SURFACE, tr("아니오", "No"))]
+        Page::Bury | Page::Ask => [(YES, tr("예", "Yes")), (NO, tr("아니오", "No"))]
             .into_iter()
             .filter_map(|(answer, word)| {
                 let cells = [word, String::new(), String::new()];
-                entry(key.payload, answer, cells, String::new())
+                let color = key.answered(answer).color;
+                entry(key.payload, color, cells, String::new())
             })
             .collect(),
         Page::Load => carried()
@@ -872,6 +908,7 @@ fn rows(game: &Session, key: Key, language: Language) -> Vec<PanelRow> {
 pub(crate) fn page(game: &Session, menu: &PanelMenu, language: Language) -> Option<ListPanel> {
     let key = Key::read(menu.pages.last()?.key)?;
     let tr = |ko, en| language.text(ko, en);
+    let asked;
     let title = match key.page {
         Page::Ink => tr("바닥에 쓰기", "Write on the floor"),
         Page::Paint => tr("칠하기", "Paint"),
@@ -885,6 +922,11 @@ pub(crate) fn page(game: &Session, menu: &PanelMenu, language: Language) -> Opti
         ),
         Page::Cards => tr("저장 매체 선택", "Select storage media"),
         Page::Bury => super::uses::traps::question(&game.mission.world, key.tool, language),
+        Page::Ask => {
+            let question = Question::read(key.color >> QUESTION_SHIFT)?;
+            asked = question.words(&game.mission.world, key.tool, key.payload, language)?;
+            &asked
+        }
     };
     let mut list = ListPanel::new(PANEL.id, title);
     list.rows = rows(game, key, language);
@@ -902,7 +944,7 @@ pub(crate) fn page(game: &Session, menu: &PanelMenu, language: Language) -> Opti
             list.action('2', tr("파랑", "Blue"));
             list.action('3', tr("초록", "Green"));
         }
-        Page::Bury => {
+        Page::Bury | Page::Ask => {
             list.action('.', tr("결정", "Choose"));
             list.action('y', tr("예", "Yes"));
             list.action('n', tr("아니오", "No"));

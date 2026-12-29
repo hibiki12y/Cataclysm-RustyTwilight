@@ -941,6 +941,11 @@ impl Session<'_> {
             }
             Selector::Compare => bail!("select two items"),
             Selector::Apply if it.position.is_some() => return self.use_from_ground(it.id),
+            Selector::Apply
+                if !usable(world, it.id) && uses::consumed_use(world, it.id).is_some() =>
+            {
+                '!'
+            }
             Selector::Apply => return self.activate_item(it.id),
             Selector::ReloadItem => return self.reload_target(it.id, true),
             Selector::Unload => return self.reload_target(it.id, false),
