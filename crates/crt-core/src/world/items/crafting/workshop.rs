@@ -1040,7 +1040,7 @@ impl World<'_> {
             self.items.isolate(id);
             self.spill_at_item(id);
             if self.gun_upkeep() {
-                self.spill_gun(id);
+                self.spill_gun(id)?;
             }
             self.release_toolmods(id, true, self.player)?;
             self.items.consume_one(id);

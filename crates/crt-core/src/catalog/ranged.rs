@@ -528,10 +528,23 @@ impl Catalog {
         })
     }
 
-    /// A round, or the liquid that a turret draws from a tank.
-    pub(crate) fn turret_ammo(&self, item: Item) -> Option<&AmmoStats> {
+    /// Ordinary rounds and liquids fired from a built-in reservoir or a turret tank.
+    pub(crate) fn loaded_ammo(&self, item: Item) -> Option<&AmmoStats> {
         self.ammo_stats(item)
             .or_else(|| self.items.ranged.liquid_ammo.get(&item))
+    }
+
+    /// A liquid with BN ammo_data may fill an integral gun. A detached
+    /// magazine and a loose ammunition pack still require an ordinary round.
+    pub(crate) fn ammo_for_holder(&self, item: Item, gun: Option<&GunStats>) -> Option<&AmmoStats> {
+        self.ammo_stats(item).or_else(|| {
+            let def = self.definition_for_item(item)?;
+            if gun?.integral() && def.liquid && def.count_by_charges && def.default_charges > 0 {
+                self.items.ranged.liquid_ammo.get(&item)
+            } else {
+                None
+            }
+        })
     }
 
     /// What the text of a round says about its effects, in BN's order.
@@ -598,8 +611,7 @@ impl Catalog {
         ammo: Item,
         strength: u8,
     ) -> Option<ShotStats> {
-        // No hand gun can hold a liquid round, so this only serves turrets.
-        let round = self.turret_ammo(ammo)?;
+        let round = self.loaded_ammo(ammo)?;
         if !weapon.accepts_ammo(round) {
             return None;
         }

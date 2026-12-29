@@ -1161,7 +1161,6 @@ impl World<'_> {
         }
         if let Some((name, rounds)) = load {
             let ammo = resolve(data, name)?;
-            let ammo_stats = data.ammo_stats(ammo).context("invalid ammunition")?;
             let capacity = if let Some(gun) = gun {
                 ensure!(
                     self.accepts_round(gun, magazine, ammo),
@@ -1180,6 +1179,7 @@ impl World<'_> {
                 let mag = data
                     .magazine_stats(batch.kind)
                     .context("load without a magazine")?;
+                let ammo_stats = data.ammo_stats(ammo).context("invalid ammunition")?;
                 ensure!(mag.accepts_ammo(ammo_stats), "incompatible magazine load");
                 mag.capacity
             };

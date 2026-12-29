@@ -329,14 +329,15 @@ impl World<'_> {
     fn starting_load(&mut self, id: u64, ammo: Item, quantity: Option<u16>) -> Result<Option<u64>> {
         let data = self.map.catalog();
         let kind = self.instance(id).expect("new item").kind;
-        let Some(round) = data.ammo_stats(ammo) else {
+        let gun = self.fitted_gun_stats(id);
+        let Some(round) = data.ammo_for_holder(ammo, gun.as_deref()) else {
             return Ok(None);
         };
         if quantity == Some(0) {
             return Ok(None);
         }
         let required = quantity.unwrap_or(1);
-        let (holder, capacity) = if let Some(gun) = self.fitted_gun_stats(id).as_deref() {
+        let (holder, capacity) = if let Some(gun) = gun.as_deref() {
             if self.accepts_round(gun, None, ammo) {
                 (
                     id,

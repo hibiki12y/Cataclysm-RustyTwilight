@@ -226,6 +226,102 @@ fn integral_and_detachable_loads_validate_before_import() {
     }
 }
 
+/// Water is stored as a gun load in BN, but remains a drink when loose.
+/// Restore a loaded water gun, fire once, then check the remaining charges.
+#[test]
+fn liquid_gun_load_survives_an_import_and_a_shot() {
+    use crt_core::{Action, Outcome};
+    for name in ["water", "water_clean"] {
+        let mut source = fixture();
+        source["player"]["weapon"] = json!({"typeid":"super_soaker","curammo":name,"charges":8});
+        let save = BnSave::parse(&encoded(source), data()).unwrap();
+        let make = || {
+            let mut world = fresh();
+            world.import_bn_save(&save).unwrap();
+            world
+        };
+        let mut w = make();
+        let water = data().item_kind(name).unwrap();
+        let gun = w.wielded_ranged().unwrap();
+        assert_eq!((gun.ammo, gun.rounds, gun.capacity), (Some(water), 8, 8));
+        assert!(w.instances().all(|it| it.kind != water));
+        assert!(data().ammo_stats(water).is_none());
+        let mut loaded = make();
+        loaded
+            .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(loaded.wielded_ranged(), Some(gun));
+        assert_eq!(
+            loaded.apply(Action::Shoot(Point { x: 2, y: 0 })),
+            Outcome::Fired
+        );
+        w.restore_snapshot(&loaded.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(w.wielded_ranged().unwrap().rounds, 7);
+    }
+}
+
+/// A reservoir must never turn into a loose stack in a pocket. Try to
+/// unload into a small bottle, then use a jug and reload the checkpoint.
+#[test]
+fn liquid_gun_load_needs_enough_storage_to_unload() {
+    use crt_core::{Action, Outcome};
+    for vessel in ["bottle_plastic", "jug_plastic"] {
+        let mut source = fixture();
+        source["player"]["weapon"] = json!({"typeid":"super_soaker","curammo":"water","charges":8});
+        source["player"]["inv"] = json!([{"typeid":vessel}]);
+        let save = BnSave::parse(&encoded(source), data()).unwrap();
+        let mut w = fresh();
+        w.import_bn_save(&save).unwrap();
+        let id = w
+            .instances()
+            .find(|it| w.item_id(it.kind) == vessel)
+            .unwrap()
+            .id;
+        let enough = vessel == "jug_plastic";
+        let result = w.apply(Action::Unload);
+        assert_eq!(
+            result,
+            if enough {
+                Outcome::Unloaded
+            } else {
+                Outcome::NoStorage
+            }
+        );
+        let mut loaded = fresh();
+        loaded.import_bn_save(&save).unwrap();
+        loaded
+            .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        let water = data().item_kind("water").unwrap();
+        assert!(loaded.instances().all(|it| it.kind != water));
+        assert_eq!(
+            loaded.wielded_ranged().unwrap().rounds,
+            if enough { 0 } else { 8 }
+        );
+        assert_eq!(
+            loaded.contents(id).map(|s| (s.kind, s.charges)),
+            enough.then_some((water, 8))
+        );
+    }
+}
+
+/// A liquid's ammunition slot does not override the gun's caliber or capacity.
+/// Try a wrong liquid, a wrong gun and one charge beyond the reservoir.
+#[test]
+fn liquid_gun_load_checks_caliber_and_capacity() {
+    for weapon in [
+        json!({"typeid":"super_soaker","curammo":"milk","charges":1}),
+        json!({"typeid":"sw629","curammo":"water","charges":1}),
+        json!({"typeid":"super_soaker","curammo":"water","charges":9}),
+        json!({"typeid":"glockmag","curammo":"water","charges":2}),
+    ] {
+        let mut source = fixture();
+        source["player"]["inv"] = json!([weapon]);
+        assert!(BnSave::parse(&encoded(source), data()).is_err(), "{weapon}");
+    }
+}
+
 /// Read both BN martial art layouts, using the old top-level list when
 /// supplied. The no-style sentinel is never a selectable CRT technique.
 #[test]

@@ -762,3 +762,21 @@ fn native_items_keep_tool_mods_inside_their_tools() {
     let old: BnSave = serde_json::from_value(raw).unwrap();
     assert!(old.validate().is_err());
 }
+
+/// A loaded super soaker in a remote shop used to block the whole world.
+/// Put it on a nearby floor and verify its precise load after a checkpoint.
+#[test]
+fn ground_water_gun_preserves_its_integral_load() {
+    let save = source(
+        json!([]),
+        json!([{"typeid":"super_soaker","charges":8,"curammo":"water"}]),
+    );
+    let w = layered(&save);
+    let id = one(&w, "super_soaker");
+    let w = resume(&save, &w);
+    assert_eq!(w.instance(id).unwrap().position, Some(EAST));
+    let gun = w.ranged_weapon(id).unwrap();
+    assert_eq!(gun.ammo, w.map().catalog().item_kind("water"));
+    assert_eq!((gun.rounds, gun.capacity), (8, 8));
+    assert!(all(&w, "water").is_empty());
+}

@@ -663,7 +663,7 @@ impl World<'_> {
         low
     }
 
-    fn fill_product(
+    pub(super) fn fill_product(
         &mut self,
         kind: Item,
         mut left: u16,
