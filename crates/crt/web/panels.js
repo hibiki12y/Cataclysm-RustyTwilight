@@ -3948,6 +3948,9 @@ export function resetTravelDialog(modal) {
 function travelStatus(sheet, t) {
   const { path, error } = sheet.travel;
   if (error === 'blocked') return t('지금은 이동할 수 없습니다.', 'You cannot travel right now.');
+  if (error === 'dangerous') {
+    return t('목적지가 직접 표시한 위험 구역 안에 있습니다.', 'That destination is inside a danger area you marked.');
+  }
   if (error === 'unreachable') return t('목적지까지 가는 경로가 없습니다.', 'No route to that destination.');
   if (!path.length) return '';
   const [x, y, z] = path.at(-1);

@@ -161,12 +161,40 @@ fn chart_never_accepts_a_hidden_or_changed_destination() {
     assert!(table.walk.is_none());
     assert!(!game.map_travel.confirm);
     assert!(game.map_travel.path.is_empty());
-    assert_eq!(game.map_travel.error, Some(TravelError::Unreachable));
+    assert_eq!(game.map_travel.error, Some(TravelError::Dangerous));
     table.type_keys("f6666", &mut game);
     request(&mut table, &mut game, None);
     assert_eq!(game.map_travel.error, Some(TravelError::Unreachable));
     assert_eq!(game.mission.world.elapsed_moves(), 0);
     assert!(game.commands().is_empty());
+}
+
+/// What: a trip into the player's own danger radius names that reason. Why:
+/// with the notes hidden, "no route" alone gave no hint that a mark was in the
+/// way. How: put the mark one tile beyond the destination, so that only its
+/// radius covers it, ask for the trip, then clear the mark and ask again. The
+/// reply stays private and never holds the text of the note.
+#[test]
+fn chart_names_the_players_danger_mark_as_the_reason() {
+    let mut game = shelter(42);
+    let mut table = Table::new(&game);
+    table.type_keys("m6", &mut game);
+    let at @ [x, y, z] = game.overmap_center();
+    let note = [x + 1, y, z];
+    game.map_notes.write(note, "Secret".into()).unwrap();
+    request(&mut table, &mut game, None);
+    assert_eq!(game.map_travel.error, None);
+    game.map_notes.mark_danger(note, Some(1)).unwrap();
+    request(&mut table, &mut game, None);
+    let owner = wire(&table, &game, false);
+    let sent = &owner["map_notes"]["travel"];
+    assert_eq!(sent["error"], "dangerous");
+    assert!(!sent.to_string().contains("Secret"));
+    assert!(wire(&table, &game, true).get("map_notes").is_none());
+    game.map_notes.mark_danger(note, None).unwrap();
+    request(&mut table, &mut game, None);
+    assert_eq!(game.map_travel.error, None);
+    assert_eq!(game.map_travel.path, [at]);
 }
 
 /// Start from a surveyed outdoor square. The owner's next moves are

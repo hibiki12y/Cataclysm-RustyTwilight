@@ -128,13 +128,18 @@ impl Walk {
             return Ok(None);
         }
         let path = scenario_route(game, at).unwrap_or_default();
+        let marked = at != game.overmap_player() && game.map_notes.is_dangerous(at);
         let load = game.mission.world.load();
         let overburdened = load.weight_mg > load.capacity_mg;
         let travel = &mut game.map_travel;
         let same = !path.is_empty() && path == travel.path && travel.error.is_none();
         let weight_changed = travel.confirm && overburdened != travel.overburdened;
         travel.dismiss();
-        travel.error = path.is_empty().then_some(TravelError::Unreachable);
+        travel.error = path.is_empty().then_some(if marked {
+            TravelError::Dangerous
+        } else {
+            TravelError::Unreachable
+        });
         if !same {
             // An invalidated preview must be inspected again, even if the
             // alternative path ends on the same tile as the old one.

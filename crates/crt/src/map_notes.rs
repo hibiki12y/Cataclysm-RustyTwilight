@@ -109,6 +109,8 @@ pub(crate) struct MapTravel {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum TravelError {
+    /// The player marked the destination as dangerous. The mark can be hidden.
+    Dangerous,
     Unreachable,
     Blocked,
 }

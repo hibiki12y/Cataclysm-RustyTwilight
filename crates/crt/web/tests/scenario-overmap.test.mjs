@@ -511,6 +511,7 @@ test('overmap travel reuses the shown serial and leaves the phone legend in plac
   assert.deepEqual(sent, []);
   for (const [error, ko, en] of [
     ['blocked', '지금은 이동할 수 없습니다.', 'You cannot travel right now.'],
+    ['dangerous', '목적지가 직접 표시한 위험 구역 안에 있습니다.', 'That destination is inside a danger area you marked.'],
     ['unreachable', '목적지까지 가는 경로가 없습니다.', 'No route to that destination.'],
   ]) {
     for (const [lang, message] of [['ko', ko], ['en', en]]) {
