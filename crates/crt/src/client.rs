@@ -599,6 +599,27 @@ fn press_key<'a>(
     Ok(autosaved(game, storage))
 }
 
+/// "Yes, and save game before sleeping." A game that could not be saved does
+/// not go to sleep.
+fn save_before_sleep<'a>(
+    row: Option<u64>,
+    slots: &mut slots::Slots,
+    game: &mut Session<'a>,
+    storage: &mut Storage<'a, '_>,
+) -> Result<(), Refusal> {
+    if !crate::controls::sleep::saves_first(game, row) {
+        return Ok(());
+    }
+    slots.select(None);
+    slots
+        .apply(Action::Write, game, storage)
+        .map(drop)
+        .map_err(|error| {
+            game.notice = Some(Notice::SaveFailed);
+            Refused::Slot.with(error)
+        })
+}
+
 fn autosaved<'a>(game: &mut Session<'a>, storage: &mut Storage<'a, '_>) -> bool {
     let saved = storage.autosave.after_input(game).is_ok();
     if !saved {
@@ -765,6 +786,9 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
         }
         Command::Key { key } => {
             if let Some(key) = game.scenario_step(key).map_err(Refused::session)? {
+                if matches!(key, '\n' | '.') {
+                    save_before_sleep(None, slots, game, storage)?;
+                }
                 saved = press_key(key, game, storage)?;
             }
         }
@@ -784,6 +808,9 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
             // As with a keyboard action, clear the previous notice before
             // dispatch so the selected object's reply survives the click.
             game.notice = None;
+            if action == '.' && panel == "sleep" {
+                save_before_sleep(Some(row), slots, game, storage)?;
+            }
             game.pick(&panel, row, action).map_err(Refused::session)?;
             saved = autosaved(game, storage);
         }

@@ -1168,29 +1168,29 @@ body {
   font-size: var(--t, 12px);
 }
 
-/* The wait prompt has one answer per line, with no separate inspector. */
-.viewport-modal[data-panel="wait"] {
+/* The wait and sleep prompts have one answer per line, with no separate inspector. */
+.viewport-modal:is([data-panel="wait"], [data-panel="sleep"]) {
   inset: 50% auto auto 50%;
   transform: translate(-50%, -50%);
   width: min(100%, 32rem);
   max-height: 100%;
   height: fit-content;
 }
-.viewport-modal[data-panel="wait"] .list-split-body {
+.viewport-modal:is([data-panel="wait"], [data-panel="sleep"]) .list-split-body {
   display: flex;
   flex: 1 1 auto;
 }
-.viewport-modal[data-panel="wait"] .list-scroll-wrap { width: 100%; border: 0; }
-.viewport-modal[data-panel="wait"] .list-detail-pane,
-.viewport-modal[data-panel="wait"] .modal-header-right { display: none; }
-.viewport-modal[data-panel="wait"] .list-row { padding-block: 5px; }
-.viewport-modal[data-panel="wait"] .list-cell-first { flex: 0 0 2ch; }
-.viewport-modal[data-panel="wait"] .list-row:not(.selected) .list-cell-first { color: var(--bn-yellow); }
-.viewport-modal[data-panel="wait"] .list-cell-rest { flex: 1; white-space: normal; font-size: inherit; }
+.viewport-modal:is([data-panel="wait"], [data-panel="sleep"]) .list-scroll-wrap { width: 100%; border: 0; }
+.viewport-modal:is([data-panel="wait"], [data-panel="sleep"]) .list-detail-pane,
+.viewport-modal:is([data-panel="wait"], [data-panel="sleep"]) .modal-header-right { display: none; }
+.viewport-modal:is([data-panel="wait"], [data-panel="sleep"]) .list-row { padding-block: 5px; }
+.viewport-modal:is([data-panel="wait"], [data-panel="sleep"]) .list-cell-first { flex: 0 0 2ch; }
+.viewport-modal:is([data-panel="wait"], [data-panel="sleep"]) .list-row:not(.selected) .list-cell-first { color: var(--bn-yellow); }
+.viewport-modal:is([data-panel="wait"], [data-panel="sleep"]) .list-cell-rest { flex: 1; white-space: normal; font-size: inherit; }
 .examine-dialog .edit-form,
-.viewport-modal[data-panel="wait"] .edit-form { flex-wrap: wrap; }
+.viewport-modal:is([data-panel="wait"], [data-panel="sleep"]) .edit-form { flex-wrap: wrap; }
 .examine-dialog .edit-label,
-.viewport-modal[data-panel="wait"] .edit-label { flex-basis: 100%; white-space: normal; }
+.viewport-modal:is([data-panel="wait"], [data-panel="sleep"]) .edit-label { flex-basis: 100%; white-space: normal; }
 .examine-dialog .edit-input[aria-invalid="true"] { border-color: var(--bn-lred); }
 .examine-dialog .edit-input[aria-invalid="true"] + .edit-count { color: var(--bn-lred); }
 /* Text edit row */

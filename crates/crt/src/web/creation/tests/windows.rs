@@ -2,7 +2,8 @@
 //! time by themselves, and that a spectator does not get the private ones.
 use super::*;
 use crate::{
-    client::{status::Status, tests::Table, Command, Input},
+    checkpoint,
+    client::{status::Status, tests::Table, Command, Input, Reply},
     view::{snapshot::Snapshot, Language},
     web::delta::SceneEncoder,
 };
@@ -55,6 +56,60 @@ fn sleep_asks_first_and_replays_the_alarm() {
         copy.mission.world.elapsed_moves(),
         game.mission.world.elapsed_moves()
     );
+}
+
+/// What: "Yes, and save game before sleeping." writes the game as it is before
+/// the first second of sleep, from a key and from a click. Why: BN `sleep()`
+/// calls `quicksave` before it lies down, and a game that could not be saved
+/// must stay awake. How: sleep with S, load the file and compare the clocks,
+/// then try again with a directory in the place of the file.
+#[test]
+fn sleep_can_save_the_game_first() {
+    let (data, maps) = checkout();
+    let row = |player: &Value| {
+        let rows = player["list"]["rows"].as_array().unwrap();
+        let row = rows.iter().find(|row| row["cells"][0] == "S").unwrap();
+        row["id"].as_u64().unwrap()
+    };
+    let pick = |row| Command::Choose {
+        panel: "sleep".into(),
+        row,
+        action: '.',
+    };
+    for enter in [false, true] {
+        let mut game = play("evacuee", "unemployed");
+        let mut table = Table::new(&game);
+        let start = game.mission.world.elapsed_moves();
+        table.done(Command::Action { id: "sleep".into() }, &mut game);
+        let save = row(&wires(&game).0);
+        if enter {
+            table.press(Input::Down, &mut game);
+            table.press(Input::Enter, &mut game);
+        } else {
+            table.done(pick(save), &mut game);
+        }
+        if game.panel().is_some() {
+            // The survivor has an alarm clock: no alarm, please.
+            assert!(!table.slots.active_path().exists());
+            table.press(Input::Enter, &mut game);
+        }
+        assert!(game.mission.world.elapsed_moves() > start);
+        let bytes = std::fs::read(table.slots.active_path()).unwrap();
+        let saved = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+        assert_eq!(saved.mission.world.elapsed_moves(), start);
+    }
+    let mut game = play("evacuee", "unemployed");
+    let mut table = Table::new(&game);
+    let start = game.mission.world.elapsed_moves();
+    std::fs::create_dir(table.slots.active_path()).unwrap();
+    table.done(Command::Action { id: "sleep".into() }, &mut game);
+    let save = row(&wires(&game).0);
+    let mut reply = table.send(pick(save), &mut game);
+    if matches!(reply, Reply::Done) {
+        reply = table.send(pick(1), &mut game);
+    }
+    assert!(matches!(reply, Reply::Refused(_)), "{reply:?}");
+    assert_eq!(game.mission.world.elapsed_moves(), start);
 }
 
 /// What: the look-around window describes the square of the cursor. Why: it

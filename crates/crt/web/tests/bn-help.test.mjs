@@ -1422,3 +1422,16 @@ test('a help topic shows the keys of the player and the colours of the text', t 
     { cmd: 'choose', panel: 'help', row: 10, action: '.' });
   assert.equal(translateDomKey({ key: 'z' }, state, { keymap: 'bn' }), null);
 });
+
+// What: BN's capital letters answer the sleep question, and so do small ones.
+// Why: `s` moves a cursor and `n` walks elsewhere, but here they are answers.
+// How: the three rows of the question, and a letter that has none.
+test('the sleep question takes its letters in both cases', () => {
+  const rows = [['Y', 10], ['S', 12], ['N', 11]].map(([key, id]) => ({ id, enabled: true, cells: [key, ''] }));
+  const state = { ...scenario, map: false, mode: 'panel', list: { id: 'sleep', rows } };
+  for (const [key, row] of [['Y', 10], ['s', 12], ['S', 12], ['n', 11]]) {
+    assert.deepEqual(translateDomKey({ key }, state, { keymap: 'bn' }).command,
+      { cmd: 'choose', panel: 'sleep', row, action: '.' });
+  }
+  assert.equal(translateDomKey({ key: 'w' }, state, { keymap: 'bn' }), null);
+});

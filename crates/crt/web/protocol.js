@@ -1908,7 +1908,9 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
     if (id === 'movement-mode' || id === 'zone-activities' || id === 'wait' || id === 'sleep') {
       // Match case-sensitive BN menu accelerators against the actual rows.
       // Dispatch by id, bypassing CRT's save keys and ignoring disabled jobs.
-      const row = snapshot.list.rows?.find(entry => entry.cells?.[0] === key);
+      // BN prints Y, S and N in the sleep question. A plain y is as clear.
+      const row = snapshot.list.rows?.find(entry => entry.cells?.[0] === key) ??
+        (id === 'sleep' ? snapshot.list.rows?.find(entry => entry.cells?.[0] === key.toUpperCase()) : undefined);
       if (id === 'wait' || id === 'sleep') {
         if (event.repeat && (row || key === 'Enter' || key === '.')) return null;
         // No fallthrough to CRT movement keys or old numeric waits when
