@@ -194,6 +194,11 @@ const RULES: &[Rule] = &[
         label: "Deploy",
     },
     Rule {
+        action: "place_trap",
+        wave: gates::ITEMS_PLACE_TRAP,
+        label: "Place",
+    },
+    Rule {
         action: "deploy_tent",
         wave: gates::ITEMS_DEPLOYABLES,
         label: "Put up",
@@ -821,6 +826,8 @@ impl<'a> World<'a> {
                     } else if matches!(action.action.as_str(), "deploy_furn" | "deploy_tent") {
                         // It needs a square, so only the rider is asked here.
                         self.is_riding().then_some(UseDenial::Mounted)
+                    } else if action.action == "place_trap" {
+                        self.trap_listing(item)?
                     } else if action.action == "ARTIFACT" {
                         // Trying it would roll its effects.
                         self.artifact_denial(item)

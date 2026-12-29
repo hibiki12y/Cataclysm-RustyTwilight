@@ -7,11 +7,17 @@ use crt_core::{
     World, CAMERA_WIPE_SLOT,
 };
 
-use super::{marks::Tone, panels::ListPanel, panels::PanelRow, seconds, Language};
+use super::{
+    marks::Tone,
+    names::{bn_message, said_name},
+    panels::ListPanel,
+    panels::PanelRow,
+    seconds, Language,
+};
 use crate::{
     controls::{
         gadget_uses, tool_uses, treatment_choices,
-        uses::{gear_row, page_item, row, used_action, PANEL},
+        uses::{gear_row, page_item, row, traps, used_action, PANEL},
         PanelMenu, Session,
     },
     messages::Message,
@@ -79,6 +85,7 @@ const LABELS: &[(&str, &str)] = &[
     ("Lower", "내리기"),
     ("Make noise", "소리 내기"),
     ("Meditate", "명상하기"),
+    ("Place", "설치하기"),
     ("Play a game", "게임하기"),
     ("Play a video game", "비디오 게임하기"),
     ("Play music", "연주하기"),
@@ -147,6 +154,9 @@ fn question(world: &World, menu: &PanelMenu, language: Language) -> Option<Strin
     }
     menu.cursor?;
     let action = used_action(world, menu.row?)?;
+    if action == traps::ACTION {
+        return traps::where_to(world, menu.row?, language);
+    }
     let &(_, ko, en) = QUESTIONS.iter().find(|(id, ..)| *id == action)?;
     Some(language.text(ko, en).to_owned())
 }
@@ -221,7 +231,9 @@ fn item_list(game: &Session, menu: &PanelMenu, language: Language, item: u64) ->
     for row in &mut list.rows {
         row.cells.remove(0);
     }
-    if let Some(it) = world.instance(item).filter(|_| !list.rows.is_empty()) {
+    // The question for a square takes the place of the one for the use.
+    let asked = question(world, menu, language).is_some() || list.rows.is_empty();
+    if let Some(it) = world.instance(item).filter(|_| !asked) {
         let name = name(language, world, it.kind);
         list.title = language
             .text(
@@ -1086,8 +1098,8 @@ pub(crate) fn done(world: &World, report: UseReport, action: &UseAction) -> Mess
         return Message::new(Tone::Good, map_read(&map.message), &map.message);
     }
     let (ko_before, ko_after) = (
-        name(Language::Ko, world, report.before),
-        name(Language::Ko, world, report.after),
+        said_name(Language::Ko, world, report.before),
+        said_name(Language::Ko, world, report.after),
     );
     let (en_before, en_after) = (
         name(Language::En, world, report.before),
@@ -1098,10 +1110,13 @@ pub(crate) fn done(world: &World, report: UseReport, action: &UseAction) -> Mess
         let english = format!("You put the {en_before} in your eyes.");
         return Message::new(Tone::Good, &korean, &english);
     }
-    let english = change(&action.rule)
-        .and_then(|rule| rule.message.as_ref())
-        .map(|text| filled(text, en_before));
+    // Both languages say what BN prints for this change.
+    let text = change(&action.rule).and_then(|rule| rule.message.as_deref());
+    let english = text.map(|text| filled(text, en_before));
     let english = english.unwrap_or_else(|| format!("{en_before} → {en_after}"));
+    if let Some(korean) = text.and_then(bn_message) {
+        return Message::new(Tone::Good, &filled(korean, ko_before), &english);
+    }
     let korean = match action.label.as_deref() {
         Some(text) => format!("{}: {ko_before} → {ko_after}", label(Language::Ko, text)),
         None => format!("{ko_before} → {ko_after}"),

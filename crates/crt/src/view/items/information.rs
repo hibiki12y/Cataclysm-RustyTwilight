@@ -79,7 +79,7 @@ fn painted(mut text: String) -> String {
 
 impl View {
     /// The sections that BN divides with a rule.
-    pub(super) fn item_information(
+    pub(in crate::view) fn item_information(
         &self,
         game: &Mission,
         it: ItemInstance,

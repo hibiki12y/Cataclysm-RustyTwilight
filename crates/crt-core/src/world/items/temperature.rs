@@ -35,6 +35,12 @@ pub struct FoodTemperature {
 }
 
 impl FoodStorage {
+    /// The rot of an hour in the warmest weather, from which BN tells how long
+    /// food keeps at least (`item::minimum_freshness_duration`).
+    pub fn most_rot_per_hour(self) -> u32 {
+        self.at(40., false).rot_per_hour
+    }
+
     pub(in crate::world) fn at(self, ambient: f32, paused: bool) -> FoodTemperature {
         let temp = match self {
             Self::Ambient => ambient,

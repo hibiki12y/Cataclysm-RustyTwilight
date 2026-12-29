@@ -1,8 +1,10 @@
 //! The name of one physical item, which can differ from that of its type.
 
+#[cfg(test)]
+mod gaps;
 mod korean;
 
-use crt_core::ToolStop;
+use crt_core::{StoppedTool, ToolStop};
 use std::fmt;
 
 use crt_core::{
@@ -12,10 +14,11 @@ use unicode_width::UnicodeWidthStr;
 
 use super::{
     fit_name,
+    marks::Tone,
     screen::{turns, unprintable},
     Language, View,
 };
-use crate::{mission::Mission, translate::Text};
+use crate::{messages::Message, mission::Mission, translate::Text};
 
 /// A BN save can hold a megabyte of text. No line shows more letters.
 const LETTERS: usize = 128;
@@ -98,6 +101,75 @@ pub(crate) fn label(world: &World, id: u64) -> Option<String> {
     let item = state.and_then(|s| s.label());
     let robot = world.robot_item(id).and_then(|s| s.label.as_deref());
     [item, robot].into_iter().flatten().find_map(written)
+}
+
+/// BN's own Korean of a sentence from its data.
+pub(crate) fn bn_message(text: &str) -> Option<&'static str> {
+    korean::message(text)
+}
+
+/// The name of an item inside a message. The log keeps both languages, so its
+/// Korean must not wait for the translation files of a player.
+pub(crate) fn said_name<'a>(language: Language, world: &'a World, kind: Item) -> &'a str {
+    if matches!(language, Language::Ko) {
+        korean_item_alias(world, kind)
+    } else {
+        language.item_name_of(world, kind)
+    }
+}
+
+/// BN has a sentence for this end of a tool. The message log says it.
+fn worded(game: &Mission, stop: &StoppedTool) -> bool {
+    let data = game.world.map().catalog();
+    let def = data.item_definition(&stop.item);
+    let said = matches!(
+        stop.cause,
+        ToolStop::Water | ToolStop::Rain | ToolStop::Wind
+    );
+    game.scenario_world() && (said || def.is_some_and(|def| def.revert_message.is_some()))
+}
+
+/// What `item::process_extinguish` and `item::revert` print of the carried
+/// tools that went out after `turn`.
+pub(super) fn went_out(game: &Mission, turn: u64) -> Vec<Message> {
+    let world = &game.world;
+    let data = world.map().catalog();
+    let mut lines = Vec::new();
+    let stops = world.stopped_tools().iter();
+    for stop in stops.filter(|it| it.turn > turn && worded(game, it)) {
+        let Some(kind) = data.item_kind(&stop.item) else {
+            continue;
+        };
+        let quenched = match stop.cause {
+            ToolStop::Water => Some((
+                "%s(이)가 물에 젖어 꺼졌습니다.",
+                "Your %s is quenched by water.",
+            )),
+            ToolStop::Rain => Some((
+                "%s(이)가 비에 젖어 꺼졌습니다.",
+                "Your %s is quenched by precipitation.",
+            )),
+            ToolStop::Wind => Some((
+                "%s(이)가 바람에 꺼졌습니다.",
+                "Your %s is blown out by the wind.",
+            )),
+            ToolStop::Empty | ToolStop::Auto => None,
+        };
+        let own = data.item_definition(&stop.item);
+        let own = own.and_then(|def| def.revert_message.as_deref());
+        let own = own.map(|text| (korean::message(text).unwrap_or(text), text));
+        for (ko, en) in quenched.into_iter().chain(own) {
+            let said = |language, text| {
+                crate::translate::format_printf(text, &[said_name(language, world, kind)])
+            };
+            lines.push(Message::new(
+                Tone::Plain,
+                &said(Language::Ko, ko),
+                &said(Language::En, en),
+            ));
+        }
+    }
+    lines
 }
 
 /// Keep the Korean name of starter gear searchable even when reloading
@@ -471,7 +543,7 @@ impl Language {
             cat.name.as_str()
         };
         self.lookup_inline(raw, cat.name_context.as_deref(), None)
-            .unwrap_or(raw)
+            .unwrap_or_else(|| self.creation_fallback("mutation_category", raw, false))
     }
 
     /// Localized bionic display name (falls back to matching CBM item name).
@@ -489,8 +561,9 @@ impl Language {
     /// Localized bionic description (for detail panes).
     pub(super) fn bionic_desc(self, data: &Catalog, id: &str) -> Option<String> {
         let b = data.bionic(id)?;
+        let context = b.description_context.as_deref();
         (!b.description.is_empty())
-            .then(|| self.translate_block(&b.description, b.description_context.as_deref()))
+            .then(|| self.creation_description("bionic", &b.description, context, false))
     }
 
     /// Localized spell display name.
@@ -499,13 +572,14 @@ impl Language {
             return id;
         };
         let (name, context) = spell.display_name();
-        self.lookup_inline(name, context, None).unwrap_or(name)
+        self.lookup_inline(name, context, None)
+            .unwrap_or_else(|| self.creation_fallback("spell", name, false))
     }
 
     /// Localized spell description.
     pub(super) fn spell_desc(self, data: &Catalog, id: &str) -> Option<String> {
         let (text, context) = data.spell(id)?.description()?;
-        Some(self.translate_block(text, context))
+        Some(self.creation_description("spell", text, context, false))
     }
 
     /// Localized lazy BN display name for qualities, materials, skills, sites,
@@ -546,13 +620,24 @@ impl Language {
                 Named::Scenario => self.scenario_title(raw, false),
                 Named::StartLocation => self.creation_fallback("location", raw, false),
                 Named::OvermapTerrain => self.creation_fallback("overmap", raw, false),
-                Named::NpcClass => self.creation_fallback("npc", raw, false),
+                Named::NpcClass => match self.creation_fallback("npc_class", raw, false) {
+                    name if name == raw => self.creation_fallback("npc", raw, false),
+                    name => name,
+                },
                 Named::Material => self.catalog_name_fallback("material", raw, context),
                 Named::Quality => self.catalog_name_fallback("quality", raw, context),
                 Named::Construction => self.catalog_name_fallback("construction", raw, context),
                 Named::Ammunition => self.creation_fallback("ammunition_type", raw, false),
                 Named::WeaponCategory => self.creation_fallback("weapon_category", raw, false),
-                _ => raw,
+                // The other screens have the same words for a skill.
+                Named::Skill if matches!(self, Self::Loaded(t) if t.survivor_names) => {
+                    match self.skill(id) {
+                        name if name == id => self.creation_fallback("skill", raw, false),
+                        name => name,
+                    }
+                }
+                Named::Skill => raw,
+                Named::Faction => self.creation_fallback("faction", raw, false),
             };
         }
         if kind == Named::StartLocation && id == "shelter" {
@@ -628,7 +713,16 @@ impl Language {
         let Some((raw, context)) = world.vehicle_part_name(part_id) else {
             return part_id;
         };
-        self.lookup_inline(raw, context, None).unwrap_or(raw)
+        self.lookup_inline(raw, context, None)
+            .unwrap_or_else(|| self.part_fallback(raw, context))
+    }
+
+    /// A part without a name of its own has that of its item.
+    fn part_fallback<'a>(self, raw: &'a str, context: Option<&str>) -> &'a str {
+        match self.creation_fallback("vehicle_part", raw, false) {
+            name if name == raw => self.catalog_name_fallback("item", raw, context),
+            name => name,
+        }
     }
 
     /// Localized faction display name (from world factions or lazy catalog).
@@ -835,7 +929,7 @@ impl View {
             .world
             .stopped_tools()
             .iter()
-            .filter(|it| it.turn > turn);
+            .filter(|it| it.turn > turn && !worded(game, it));
         let mut news: Vec<_> = news.collect();
         let last = news.pop()?;
         let data = game.world.map().catalog();

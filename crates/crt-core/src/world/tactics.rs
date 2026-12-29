@@ -3,6 +3,7 @@
 
 mod advanced;
 pub(super) mod bosses;
+mod chickenbot;
 pub(in crate::world) mod control;
 mod deployers;
 mod effects;
