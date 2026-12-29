@@ -79,12 +79,12 @@ impl Session<'_> {
         );
         match id {
             "inventory" | "wear" | "take_off" | "eat" | "read" | "wield" | "drop" | "throw"
-            | "disassemble" | "organize" => self.begin_item_action(id),
+            | "disassemble" | "organize" | "compare" => self.begin_item_action(id),
             "pickup_all" => self.begin_pickup_list(None),
             "open" | "open_manual" => self.scenario_door(true, id == "open"),
             "close" | "close_manual" => self.scenario_door(false, id == "close"),
             "examine" | "examine_manual" | "peek" | "pickup" | "pickup_manual" | "listitems"
-            | "compare" | "jump" | "jump_manual" | "drop_adj" => self.begin_interaction(id),
+            | "jump" | "jump_manual" | "drop_adj" => self.begin_interaction(id),
             "bionics" | "mutations" | "cast_spell" => {
                 let page = match id {
                     "bionics" => PowersPage::Implants,

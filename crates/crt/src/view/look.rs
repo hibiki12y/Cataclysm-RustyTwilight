@@ -1598,6 +1598,41 @@ impl<'w, 'a> Look<'w, 'a> {
     }
 }
 
+impl View {
+    /// The figures of `it`, each with its verdict against `other`.
+    pub(super) fn compared_figures(
+        &self,
+        mission: &Mission,
+        it: ItemInstance,
+        other: ItemInstance,
+    ) -> Vec<super::items::comparison::ComparedFigure> {
+        let world = &mission.world;
+        let look = Look {
+            view: View {
+                language: self.language,
+                color: false,
+            },
+            mission,
+            gaze: world.gaze(),
+        };
+        let others = world.figures(other.id);
+        world
+            .figures(it.id)
+            .iter()
+            .map(|figure| super::items::comparison::ComparedFigure {
+                name: look.figure_name(figure),
+                value: Look::value(figure),
+                verdict: match look_verdict(figure, &others) {
+                    Verdict::Better => "better",
+                    Verdict::Worse => "worse",
+                    Verdict::Equal => "equal",
+                    Verdict::Alone | Verdict::Plain => "",
+                },
+            })
+            .collect()
+    }
+}
+
 /// The text of a page that shows a thing that cannot be seen any more.
 fn gone(language: Language) -> ListPanel {
     ListPanel::new(PANEL.id, language.text("사라졌습니다.", "It is gone."))

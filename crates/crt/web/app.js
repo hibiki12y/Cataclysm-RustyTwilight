@@ -2244,6 +2244,12 @@ function dispatchLocalAction(action) {
     if (detail) detail.scrollTop += detail.clientHeight * (action === 'pickup_up' ? -1 : 1);
     return;
   }
+  if (action === 'compared_up' || action === 'compared_down') {
+    for (const box of els.screenModal.querySelectorAll('.compared-item')) {
+      box.scrollTop += action === 'compared_up' ? -16 : 16;
+    }
+    return;
+  }
   if (action.startsWith('note_')) {
     if (canSendCommand(role)) openMapNote(els.screenModal, action.slice(5));
     return;

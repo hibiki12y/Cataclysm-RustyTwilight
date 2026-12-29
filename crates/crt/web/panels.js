@@ -4166,6 +4166,37 @@ function chosenColumn(chosen) {
   return box;
 }
 
+/** Two items as BN draws them, each in one half of the screen. */
+function renderComparedItems(modal, items, lang, handlers) {
+  const scrolled = [...(modal.querySelectorAll?.('.compared-item') ?? [])].map(box => box.scrollTop);
+  modal.textContent = '';
+  modal.hidden = false;
+  modal.dataset.frame = 'compared';
+  const root = el('div', 'compared-items');
+  const boxes = items.slice(0, 2).map(item => {
+    const box = el('div', 'compared-item');
+    box.appendChild(el('div', 'compared-name', item.name));
+    if (item.kind) box.appendChild(el('div', '', item.kind));
+    if (item.description) box.appendChild(el('div', 'compared-text', item.description));
+    for (const line of item.lines.slice(0, 16)) box.appendChild(el('div', '', line));
+    for (const figure of item.figures.slice(0, 80)) {
+      const line = el('div', 'compared-figure');
+      line.appendChild(el('span', '', figure.name + ': '));
+      line.appendChild(el('span', { better: 'bn-fg-lgreen', worse: 'bn-fg-lred', equal: 'bn-fg-gray' }[figure.verdict] ??
+        'bn-fg-yellow', figure.value));
+      box.appendChild(line);
+    }
+    root.appendChild(box);
+    return box;
+  });
+  modal.appendChild(root);
+  const back = el('button', 'compared-back', '[Esc] ' + tr(lang, '뒤로', 'Back'));
+  back.type = 'button';
+  back.addEventListener('click', () => handlers.onCommand({ cmd: 'back' }));
+  modal.appendChild(back);
+  boxes.forEach((box, i) => { box.scrollTop = scrolled[i] ?? 0; });
+}
+
 /** What BN says in place of a list with no items (`inv_internal`). */
 function emptyItems(action, lang) {
   const text = {
@@ -4178,6 +4209,7 @@ function emptyItems(action, lang) {
     drop: ['내려놓을 것이 없습니다.', 'You have nothing to drop.'],
     drop_adj: ['내려놓을 것이 없습니다.', 'You have nothing to drop.'],
     throw: ['던질 것이 없습니다.', "You don't have any items to throw."],
+    compare: ['비교할 물품이 없습니다.', 'There are no items to compare.'],
     disassemble: ['분해할 수 있는 물건이 없습니다.', "You don't have any items you could disassemble."],
   }[action] ?? ['소지품이 없습니다.', 'Your inventory is empty.'];
   return tr(lang, ...text);
@@ -4195,6 +4227,7 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
     modal.appendChild(button);
     return;
   }
+  if (sheet.compared) return renderComparedItems(modal, sheet.compared, lang, handlers);
   delete modal.dataset.frame;
   const info = sheet.details;
   const pickup = sheet.pickup;
@@ -4346,7 +4379,7 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
       const confirm = actions.find(item => item.key === '.');
       if (confirm) bar.appendChild(shortcut('Enter', confirm.label + ' (' + chosen.rows.length + ')', confirm.pick));
       bar.appendChild(shortcut('→', t('고르기', 'Mark'), press('right')));
-      bar.appendChild(shortcut(',', t('모두', 'All'), key(',')));
+      if (chosen.load) bar.appendChild(shortcut(',', t('모두', 'All'), key(',')));
       const amount = el('div', 'pickup-quantity', chosen.quantity == null ? '' : t('수량 ', 'Count ') + chosen.quantity + '_');
       amount.setAttribute('aria-live', 'polite');
       bar.appendChild(amount);

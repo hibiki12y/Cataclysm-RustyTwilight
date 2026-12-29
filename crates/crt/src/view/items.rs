@@ -14,6 +14,7 @@ use crate::controls::{letters::LetterPrompt, Mode, PowerMode, Session, Sort};
 use crate::mission::Mission;
 
 pub(crate) mod browser;
+pub(super) mod comparison;
 
 /// Preserve exact measurements when a long name and the item state
 /// compete for space. Only use whole kilograms and litres.
@@ -372,6 +373,9 @@ impl View {
         if let (Some(cursor), Some(it)) = (menu.detail_cursor(), selected) {
             return self.item_actions(session, it, cursor, cols, rows);
         }
+        if let Some(pair) = self.compared_items(session) {
+            return self.comparison_lines(&pair, width, rows);
+        }
         if let Some(menu) = &menu.maintenance {
             return self.maintenance_panel(session, &menu.method, menu.offset, width, rows);
         }
@@ -546,10 +550,14 @@ impl View {
             // BN puts a star before a favourite.
             let star = if world.item_favorite(it.id) { '*' } else { ' ' };
             // BN marks items to drop with a plus, or # for a part of a stack.
+            let compared =
+                menu.compare
+                    .as_ref()
+                    .map_or('#', |compare| if compare.marked(it.id) { '+' } else { '-' });
             let sign = menu
                 .drop
                 .as_ref()
-                .map_or('#', |drop| match drop.marked(it.id) {
+                .map_or(compared, |drop| match drop.marked(it.id) {
                     0 => '-',
                     n if n < it.count => '#',
                     _ => '+',

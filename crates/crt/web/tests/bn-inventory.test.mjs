@@ -255,6 +255,35 @@ test('the drop list has a column with the chosen items', t => {
   }
 });
 
+// What: a comparison fills the screen with two item windows, each figure in
+// the colour of its verdict, and the arrows scroll without a command.
+// Why: BN shows both descriptions together, green for the better figure.
+// How: render a pair, read the colours, press the keys and the back button.
+test('two compared items stand side by side', t => {
+  const { modal, sent, show } = inventoryPanel(t);
+  const item = (name, verdict) => ({
+    name, description: 'About ' + name, lines: ['Material  Wood'],
+    figures: [{ name: 'Bash', value: '12', verdict }, { name: 'Storage', value: '1.00 L', verdict: '' }],
+  });
+  const state = {
+    ...snapshot, item_action: 'compare', actions: [],
+    inventory: { ...inventory, compared: [item('bat', 'better'), { ...item('rock', 'worse'), kind: 'stone' }] },
+  };
+  show(state, 'en');
+  assert.equal(modal.dataset.frame, 'compared');
+  const boxes = modal.all('compared-item');
+  assert.deepEqual(boxes.map(box => box.children[0].textContent), ['bat', 'rock']);
+  assert.equal(boxes[1].children[1].textContent, 'stone');
+  const colors = boxes.map(box => box.all('compared-figure').map(line => line.children[1].className));
+  assert.deepEqual(colors, [['bn-fg-lgreen', 'bn-fg-yellow'], ['bn-fg-lred', 'bn-fg-yellow']]);
+  modal.all('compared-back')[0].handlers.click();
+  assert.deepEqual(sent.pop(), { cmd: 'back' });
+  for (const [key, action] of [['ArrowUp', 'compared_up'], ['PageDown', 'compared_down'], ['Enter', 'noop'], ['d', 'noop']]) {
+    assert.deepEqual(input('compare', key, state), { kind: 'local', action });
+  }
+  assert.deepEqual(input('compare', 'Escape', state), press('esc'));
+});
+
 function pickupRow(id, hotkey, name, units, marked, source = 'ground') {
   return {
     ...book, id, name, source, category: '의료품', quantity: '×' + units, favorite: false, letter: null,

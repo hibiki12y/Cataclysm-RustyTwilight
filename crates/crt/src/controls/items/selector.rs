@@ -5,7 +5,9 @@ use anyhow::{bail, ensure, Context, Result};
 use crt_core::{Action, Item, ItemInstance, LootItem, Outcome, World};
 use serde::{Deserialize, Serialize};
 
-use super::{asks_before_undressing, multidrop::DropMenu, ItemMenu, Mode, Session};
+use super::{
+    asks_before_undressing, comparison::CompareMenu, multidrop::DropMenu, ItemMenu, Mode, Session,
+};
 use crate::controls::{letters::LetterPrompt, theft::Held, uses};
 use crate::view::{Language, View};
 
@@ -103,6 +105,7 @@ fn matches_named(
 pub(super) enum Category<'a> {
     Bag(i64, &'a str),
     Ground(crt_core::Point),
+    Cargo,
     Wielded,
     Worn,
 }
@@ -110,6 +113,8 @@ pub(super) enum Category<'a> {
 pub(super) fn group<'a>(world: &'a World, it: ItemInstance) -> Category<'a> {
     if let Some(at) = it.position {
         Category::Ground(at)
+    } else if world.instance(it.id).is_none() {
+        Category::Cargo
     } else if world.weapon_instance() == Some(it.id) {
         Category::Wielded
     } else if it.equipped {
@@ -124,9 +129,9 @@ pub(super) fn group<'a>(world: &'a World, it: ItemInstance) -> Category<'a> {
 
 /// CRT draws BN's bag, nearby and equipment columns as one list. Skip
 /// empty columns without leaving the current sort or filter.
-fn change_column(rows: &[ItemInstance], at: usize, forward: bool) -> usize {
+fn change_column(world: &World, rows: &[ItemInstance], at: usize, forward: bool) -> usize {
     let column = |it: &ItemInstance| {
-        if it.position.is_some() {
+        if it.position.is_some() || world.instance(it.id).is_none() {
             1
         } else if it.equipped {
             2
@@ -160,6 +165,7 @@ pub(super) enum Selector {
     Throw,
     Disassemble,
     Organize,
+    Compare,
 }
 
 impl Selector {
@@ -177,6 +183,7 @@ impl Selector {
             Self::Throw => "throw",
             Self::Disassemble => "disassemble",
             Self::Organize => "organize",
+            Self::Compare => "compare",
         }
     }
 
@@ -194,6 +201,7 @@ impl Selector {
             Self::Throw => lang.text("던지기", "Throw item"),
             Self::Disassemble => lang.text("분해", "Disassemble item"),
             Self::Organize => lang.text("소지품 글자 변경", "Swap inventory letters"),
+            Self::Compare => lang.text("비교", "Compare"),
         }
     }
 
@@ -240,6 +248,8 @@ impl Selector {
             && menu.drop.as_ref().map_or(true, |drop| {
                 self.drops() && drop.valid(menu, self == Self::DropAdj)
             })
+            && menu.compare.is_some() == (self == Self::Compare)
+            && menu.compare.as_ref().map_or(true, |it| it.valid(menu))
             && !menu.gun_mods
             && menu.pour_from.is_none()
             && menu.maintenance.is_none()
@@ -281,6 +291,9 @@ impl Selector {
     }
 
     pub(super) fn accepts(self, world: &World, it: ItemInstance) -> bool {
+        if self == Self::Compare {
+            return true;
+        }
         if let Some(at) = it.position {
             if !matches!(self, Self::Eat | Self::Read | Self::Disassemble)
                 || !world.can_pick_up_at(at)
@@ -289,7 +302,7 @@ impl Selector {
             }
         }
         match self {
-            Self::Inventory | Self::InventoryItem { .. } => true,
+            Self::Inventory | Self::InventoryItem { .. } | Self::Compare => true,
             Self::Wear => matches!(world.gear_change(it.id), Outcome::Worn(_)),
             Self::TakeOff => {
                 matches!(world.gear_change(it.id), Outcome::Removed(_))
@@ -503,6 +516,7 @@ impl Session<'_> {
             "throw" => Selector::Throw,
             "disassemble" => Selector::Disassemble,
             "organize" => Selector::Organize,
+            "compare" => Selector::Compare,
             _ => bail!("unknown item action"),
         };
         self.cancel();
@@ -510,6 +524,9 @@ impl Session<'_> {
         self.menu.selector = Some(selector);
         if selector == Selector::Drop && self.mission.scenario_world() {
             self.menu.drop = Some(DropMenu::towards(None));
+        }
+        if selector == Selector::Compare {
+            self.menu.compare = Some(CompareMenu::default());
         }
         Ok(())
     }
@@ -591,6 +608,9 @@ impl Session<'_> {
             .split_once('/')
             .map_or((item, None), |(id, verb)| (id, Some(verb)));
         let id = item.parse::<u64>().context("invalid item id")?;
+        if self.menu.compare.is_some() && verb == Some("mark") {
+            return self.toggle_comparison(id);
+        }
         if let (Some(_), Some(verb)) = (&self.menu.drop, verb) {
             return self.drop_choice(id, verb);
         }
@@ -646,7 +666,7 @@ impl Session<'_> {
         let next = match (key, at) {
             ('}', _) => last,
             ('{', _) | (_, None) => 0,
-            ('h' | 'l', Some(i)) => change_column(&rows, i, key == 'l'),
+            ('h' | 'l', Some(i)) => change_column(world, &rows, i, key == 'l'),
             ('[' | ']', Some(i)) if step(i) / page != i / page => step(i),
             ('[', Some(i)) => i - i % page,
             (']', Some(i)) => (i - i % page + page - 1).min(last),
@@ -675,6 +695,9 @@ impl Session<'_> {
                 .map(|(key, ko, en)| (key, lang.text(ko, en)))
                 .collect();
         }
+        if self.compared_pair().is_some() {
+            return Vec::new();
+        }
         let mut choices = vec![
             (
                 '.',
@@ -695,6 +718,8 @@ impl Session<'_> {
                 ('+', lang.text("수량 증가", "More")),
                 ('-', lang.text("수량 감소", "Less")),
             ]);
+        } else if self.menu.compare.is_some() {
+            choices.push(('l', lang.text("고르기·해제", "Mark/unmark")));
         } else if self.menu.drop_selector() {
             choices.extend([
                 ('*', lang.text("수량 지정", "Set count")),
@@ -724,6 +749,8 @@ impl Session<'_> {
             .is_some_and(|drop| drop.quantity.take().is_some())
         {
             // The typed amount goes away before the list does.
+        } else if self.menu.compare.as_mut().is_some_and(CompareMenu::back) {
+            // The two windows close before the list does.
         } else if matches!(selector, Selector::InventoryItem { .. }) {
             self.menu.selector = Some(Selector::Inventory);
         } else {
@@ -770,6 +797,9 @@ impl Session<'_> {
         }
         if self.menu.drop.is_some() {
             return self.drop_key(key);
+        }
+        if self.menu.compare.is_some() {
+            return self.compare_key(key);
         }
         if !matches!(selector, Selector::InventoryItem { .. }) && !self.menu.confirm_meal {
             match key {
@@ -860,6 +890,7 @@ impl Session<'_> {
             Selector::Throw => '@',
             Selector::Disassemble => 'z',
             Selector::Organize => '=',
+            Selector::Compare => bail!("select two items"),
         };
         self.run_selection(key, it)
     }

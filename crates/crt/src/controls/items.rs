@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::{direction_for_key, step_key, Mode, Session};
 use crate::view::names::label;
 
+mod comparison;
 mod multidrop;
 mod pickup;
 pub(crate) use pickup::PAGE as PICKUP_PAGE;
@@ -67,6 +68,9 @@ pub struct ItemMenu {
     /// them still drop the one selected item.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) drop: Option<multidrop::DropMenu>,
+    /// The marks of the comparison list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) compare: Option<comparison::CompareMenu>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub maintenance: Option<MaintenanceMenu>,
     /// The list is now restricted to actual parts on the wielded gun.
@@ -152,7 +156,7 @@ impl ItemMenu {
         ];
         prompts.into_iter().filter(|&open| open).count() <= 1
             && self.selector.map_or(true, |s| s.valid(self, mode))
-            && (self.drop.is_none() || self.selector.is_some())
+            && (self.drop.is_none() && self.compare.is_none() || self.selector.is_some())
             && (!self.by_category || self.selector.is_some())
             && (self.pickup_at.is_none() || mode == Mode::Nearby)
             && self
@@ -343,8 +347,12 @@ impl ItemMenu {
                     .item_definition(kind)
                     .is_some_and(|def| def.name.to_ascii_lowercase().contains(&self.filter))
         };
-        let mut items: Vec<_> = world
-            .instances()
+        let source: Box<dyn Iterator<Item = ItemInstance> + '_> = if self.compare.is_some() {
+            Box::new(comparison::candidates(world).into_iter())
+        } else {
+            Box::new(world.instances())
+        };
+        let mut items: Vec<_> = source
             .filter(|it| {
                 let available = if let Some(from) = self.pour_from {
                     // Ground and carried targets share one list. Keep compatible
@@ -772,6 +780,7 @@ impl Session<'_> {
                     pickup_at: self.menu.pickup_at,
                     selector: self.menu.selector,
                     drop: self.menu.drop.take(),
+                    compare: self.menu.compare.take(),
                     by_category: self.menu.by_category,
                     sort: self.menu.sort,
                     pour_from,

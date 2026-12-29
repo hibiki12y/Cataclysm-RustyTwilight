@@ -228,7 +228,6 @@ impl Session<'_> {
     pub(in crate::controls) fn begin_interaction(&mut self, id: &str) -> Result<()> {
         let manual = id.strip_suffix("_manual");
         match manual.unwrap_or(id) {
-            "compare" => self.begin(PANEL.id, 0, Deed::Act('i')),
             id @ ("examine" | "pickup" | "jump") => self.begin_adjacent(id, manual.is_none()),
             "peek" | "listitems" => self.open_panel(id),
             "drop_adj" => self.begin_drop_adjacent(),

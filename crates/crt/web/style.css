@@ -3587,6 +3587,19 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   .is-pickup .inventory-tools .inventory-key { display: inline; }
 }
 
+/* Two items beside each other (`game_menus::inv::compare`). */
+.viewport-modal[data-frame="compared"] { position: fixed; inset: 0; width: auto; height: auto; max-width: none; max-height: none; transform: none; display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+.viewport-modal[data-frame="compared"][hidden] { display: none; }
+.compared-items { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; }
+.compared-item { min-width: 0; overflow: auto; padding: 8px 1ch; border: 1px solid var(--bn-white); overflow-wrap: anywhere; color: var(--bn-gray); }
+.compared-name { color: var(--bn-white); }
+.compared-text { margin: 8px 0; }
+.compared-back { flex: none; min-height: 44px; padding: 0 1ch; font: inherit; color: var(--bn-gray); background: var(--bn-black); border: 0; }
+@media (min-width: 1081px) and (min-height: 521px) {
+  .compared-item { line-height: 16px; }
+  .compared-back { position: absolute; right: 2ch; bottom: 0; min-height: 16px; line-height: 16px; }
+}
+
 /* Advanced inventory keeps both panes visible and the move controls separate
    from the location keypad, even in a narrow map viewport. */
 .viewport-modal:has(> .transfer-panes) {

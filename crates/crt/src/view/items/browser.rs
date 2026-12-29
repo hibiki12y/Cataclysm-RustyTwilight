@@ -3,6 +3,7 @@
 use crt_core::{Described, FigureKind, ItemInstance, Named};
 use serde::Serialize;
 
+use super::comparison::ComparedItem;
 use crate::{
     client::Command,
     controls::{Mode, Session, Sort, PICKUP_PAGE},
@@ -31,6 +32,9 @@ pub(crate) struct InventorySheet {
     pickup: Option<PickupState>,
     #[serde(skip_serializing_if = "Option::is_none")]
     chosen: Option<ChosenItems>,
+    /// The two windows of a comparison take the place of the list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compared: Option<[ComparedItem; 2]>,
 }
 
 /// The last column of BN's multiselectors.
@@ -41,7 +45,8 @@ struct ChosenItems {
     rows: Vec<ChosenRow>,
     quantity: Option<u16>,
     /// What the survivor carries once the choice is carried out.
-    load: CarryHud,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    load: Option<CarryHud>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -92,11 +97,11 @@ struct PickupSelection {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
-struct InventoryDetails {
+pub(super) struct InventoryDetails {
     cursor: Option<usize>,
     count: Option<u16>,
-    description: String,
-    lines: Vec<String>,
+    pub(super) description: String,
+    pub(super) lines: Vec<String>,
 }
 
 impl View {
@@ -104,6 +109,7 @@ impl View {
         let world = &game.world;
         let (weight_mg, volume_ml) = world.dimensions(it);
         let drop = session.menu.drop.as_ref();
+        let compare = session.menu.compare.as_ref();
         let (source, category) = if let Some(at) = it.position {
             let direction = self
                 .language
@@ -112,6 +118,8 @@ impl View {
                 .find(|(dir, _)| world.player().neighbor(*dir) == Some(at))
                 .map_or(self.language.text("여기", "Here"), |(_, label)| label);
             ("ground", direction.to_owned())
+        } else if world.instance(it.id).is_none() {
+            ("cargo", self.language.text("짐칸", "Cargo").to_owned())
         } else {
             let source = if world.weapon_instance() == Some(it.id) {
                 "wielded"
@@ -138,16 +146,23 @@ impl View {
             letter: world.item_letter(it.id),
             wear: world.wear_level(it.id),
             figures: self.inventory_figures(session.item_action(), game, it),
-            selection: drop.map(|drop| PickupSelection {
-                hotkey: String::new(),
-                marked: drop.marked(it.id).into(),
-                units: it.count.into(),
-            }),
+            selection: drop
+                .map(|drop| drop.marked(it.id).into())
+                .or_else(|| compare.map(|c| if c.marked(it.id) { it.count.into() } else { 0 }))
+                .map(|marked| PickupSelection {
+                    hotkey: String::new(),
+                    marked,
+                    units: it.count.into(),
+                }),
             pick: session.item_action().map(|action| Command::Action {
                 id: format!(
                     "inventory/{action}/{}{}",
                     it.id,
-                    if drop.is_some() { "/mark" } else { "" }
+                    if drop.is_some() || compare.is_some() {
+                        "/mark"
+                    } else {
+                        ""
+                    }
                 ),
             }),
         }
@@ -199,7 +214,34 @@ impl View {
             title: tr("내려놓을 물품", "ITEMS TO DROP"),
             rows,
             quantity: drop.quantity,
-            load: plan.load.into(),
+            load: Some(plan.load.into()),
+        })
+    }
+
+    fn chosen_comparison(&self, session: &Session) -> Option<ChosenItems> {
+        let compare = session.menu.compare.as_ref()?;
+        let game = &session.mission;
+        let row = |&id: &u64| {
+            let it = game
+                .world
+                .instance(id)
+                .or_else(|| game.world.cargo_item(id))?;
+            let row = self.inventory_row(session, game, it);
+            Some(ChosenRow {
+                name: row.name,
+                source: row.source,
+                automatic: false,
+            })
+        };
+        Some(ChosenItems {
+            hint: self.language.text(
+                "비교할 물품을 두 개 고르세요.",
+                "Select two items to compare them.",
+            ),
+            title: self.language.text("비교할 물품", "ITEMS TO COMPARE"),
+            rows: compare.marks().iter().filter_map(row).collect(),
+            quantity: None,
+            load: None,
         })
     }
 
@@ -328,7 +370,7 @@ impl View {
         }
     }
 
-    fn inventory_details(
+    pub(super) fn inventory_details(
         &self,
         session: &Session,
         game: &Mission,
@@ -472,6 +514,7 @@ impl View {
                     items[index].item,
                 )
             }),
+            compared: None,
             pickup: Some(PickupState {
                 cargo: pickup.choose_cargo(),
                 marked,
@@ -532,7 +575,10 @@ impl View {
         Some(Box::new(InventorySheet {
             title,
             pickup: None,
-            chosen: self.chosen_drops(session),
+            chosen: self
+                .chosen_drops(session)
+                .or_else(|| self.chosen_comparison(session)),
+            compared: self.compared_items(session),
             order: menu.sort,
             by_category: menu.by_category,
             filter: menu.filter.clone(),
