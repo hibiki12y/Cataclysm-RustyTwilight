@@ -697,7 +697,7 @@ function answersScenarioPrompt(snapshot, key, code) {
   if (mode === 'move') return Boolean(scenarioMoveChoices(snapshot));
   if (mode === 'open' || mode === 'close' || mode === 'reach') return true;
   if (mode !== 'panel') return false;
-  if (map) return ['examine', 'pickup', 'peek', 'jump', 'smash'].includes(list?.id);
+  if (map) return ['examine', 'pickup', 'peek', 'jump', 'smash', 'drop_adj'].includes(list?.id);
   if (list?.id === 'listitems') return !NEARBY_SCROLL.has(key);
   if (list?.id === 'examine' && list.npc_confirmation) return true;
   if (list?.id === 'jump') return list.actions?.some(item => item.key === key);
@@ -906,7 +906,7 @@ const BN_ACTIONS = new Map([
   ['inventory', 'i'],
   ['compare', 'I'],
   ['organize', '='],
-  ['apply', 'a', panel('use-item')],
+  ['apply', 'a'],
   ['apply_wielded', 'A'],
   ['wear', 'W'],
   ['take_off', 'T'],
@@ -914,8 +914,8 @@ const BN_ACTIONS = new Map([
   ['read', 'R'],
   ['wield', 'w'],
   ['pick_style', '_'],
-  ['reload_item', 'r', panel('reload-item')],
-  ['unload', 'U', panel('unload-item')],
+  ['reload_item', 'r'],
+  ['unload', 'U'],
   ['throw', 't'],
   ['fire', 'f', character('*')],
   ['cast_spell', ']'],
@@ -1815,8 +1815,19 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
     // Only the actual INVENTORY_ITEM bindings may request these actions.
     if (detail && ['b', ':', '.'].includes(key)) return null;
     if (detail && (key === 'r' || key === 'R')) return event.repeat ? null : character(key);
+    // In BN the key that opened this list takes the wielded item.
+    if (key === 'r' && snapshot.item_action === 'reload_item') return event.repeat ? local('noop') : character(key);
     if (key === 'ArrowRight' && snapshot.item_action === 'inventory') return press('enter');
     if (key === 'ArrowLeft' && detail) return press('esc');
+    // BN moves both windows by one line, with the page keys too.
+    if (snapshot.inventory?.compared) {
+      if (['ArrowUp', 'k', 'PageUp'].includes(key)) return local('compared_up');
+      if (['ArrowDown', 'j', 'PageDown'].includes(key)) return local('compared_down');
+      return key === 'Escape' && !event.repeat ? press('esc') : local('noop');
+    }
+    // A held key must not turn a mark on and off, or drop what it just marked.
+    if (event.repeat && snapshot.inventory?.chosen &&
+        !['ArrowUp', 'ArrowDown', 'j', 'k', 'PageUp', 'PageDown', 'Backspace'].includes(key)) return local('noop');
   }
   if (key === 'Tab') {
     const page = event.shiftKey ? '[' : ']';

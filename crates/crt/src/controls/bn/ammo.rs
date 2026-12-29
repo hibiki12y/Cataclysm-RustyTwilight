@@ -1,6 +1,6 @@
 //! BN's default ammunition prompt. Rows name physical inventory items so a
 //! saved choice or a replay cannot silently select another pack of the same kind.
-mod service;
+pub(in crate::controls) mod service;
 pub(in crate::controls) use service::{RELOAD, UNLOAD};
 
 use anyhow::{ensure, Context};

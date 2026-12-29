@@ -436,8 +436,8 @@ test('the seven BN action groups keep their order, case and direct keyboard comm
     assert.equal(choose('inventory', '/').pick.id, 'transfer');
     assert.equal(choose('inventory', 'W').id, 'wear');
     assert.equal(choose('inventory', 'w').id, 'wield');
-    assert.equal(choose('combat', 'r').pick.id, 'reload-item');
-    assert.equal(choose('inventory', 'U').pick.id, 'unload-item');
+    assert.equal(choose('combat', 'r').pick.id, 'reload_item');
+    assert.equal(choose('inventory', 'U').pick.id, 'unload');
     assert.equal(choose('craft', '&').id, 'craft');
     assert.equal(choose('info', 'M').id, 'missions');
     assert.equal(choose('info', 'Home').pick.id, 'diary');

@@ -86,7 +86,7 @@ test('one direction cannot both answer a prompt and walk on the next map', () =>
   const guard = new KeyRepeatGuard();
   const prompts = [
     ...['open', 'close', 'reach'].map(mode => ({ ...map, mode })),
-    ...['examine', 'pickup', 'peek', 'jump', 'smash'].map(id => ({ ...map, mode: 'panel', list: { id } })),
+    ...['examine', 'pickup', 'peek', 'jump', 'smash', 'drop_adj'].map(id => ({ ...map, mode: 'panel', list: { id } })),
   ];
   for (const prompt of prompts) {
     for (const event of [

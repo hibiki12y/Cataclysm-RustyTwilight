@@ -131,6 +131,8 @@ pub(crate) enum After {
         id: u32,
         quest: Option<usize>,
     },
+    /// The sight of the gun in the hands.
+    Aim,
 }
 
 /// Pages that a list can stack above its first one.
@@ -1176,6 +1178,10 @@ impl Session<'_> {
                 return;
             }
         }
+        if step == Step::Changed && self.panel.follows_item_choice() {
+            self.cancel();
+            return;
+        }
         let chosen = Some(row).filter(|&row| row != 0);
         // A text or a square for the whole list must not reach an older row.
         let pending = matches!(
@@ -1330,6 +1336,7 @@ impl Session<'_> {
                 return self.finish_temporary_orders()
             }
             '\u{1b}' if self.panel.escape_closes_npc_menu() => self.cancel(),
+            '\u{1b}' if self.panel.follows_item_choice() => self.cancel(),
             '\u{1b}' if self.panel.edge_vehicle_page().is_some() => self.cancel(),
             '\u{1b}' if self.cancel_interior_menu() => return Ok(()),
             '\u{1b}' if self.cancel_fireplace_menu() => return Ok(()),

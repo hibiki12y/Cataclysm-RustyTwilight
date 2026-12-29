@@ -61,6 +61,10 @@ mod relocate;
 pub(in crate::world) use relocate::Spot;
 mod resident_guns;
 pub(in crate::world) use resident_guns::CargoSupply;
+mod quickdraw;
+pub use quickdraw::QuickDraw;
+mod shedding;
+pub use shedding::{DropPlan, PlannedDrop};
 pub(super) mod snapshot;
 mod tailoring;
 mod temperature;
@@ -98,7 +102,9 @@ pub use nesting::{NestDenial, NestReport, NestedItem};
 pub use radio::{RadioReport, RcCarReport};
 pub use temperature::{FoodStorage, FoodTemperature};
 pub use toolmods::{ToolModDenial, ToolModJob, ToolModOffer, ToolModReport};
-pub use transfer::{NearbyPlace, TransferPlace, TransferReport, TransferStays, TransferWhat};
+pub use transfer::{
+    NearbyPlace, PlaceLoad, TransferPlace, TransferReport, TransferStays, TransferWhat,
+};
 pub(in crate::world) use uses::SurfaceMarks;
 pub use uses::CAMERA_WIPE_SLOT;
 pub use uses::{BloodDraw, Inscription, ItemUse, TileMark, TowelOutcome, UseDenial, UseReport};

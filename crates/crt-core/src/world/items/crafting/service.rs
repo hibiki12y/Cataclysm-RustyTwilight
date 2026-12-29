@@ -2,7 +2,7 @@
 //! required tool, charge, ingredient and destination has been validated.
 use super::World;
 use crate::{
-    crafting::{Chapter, Consumption, ItemWork, RecipeCatalog, Usage, WorkReport},
+    crafting::{Chapter, Consumption, ItemWork, RecipeCatalog, Requirements, Usage, WorkReport},
     Direction, MOVES_PER_TURN,
 };
 use anyhow::{bail, ensure, Context, Result};
@@ -93,6 +93,31 @@ impl World<'_> {
         result.moves = u32::try_from(next.elapsed_moves - self.elapsed_moves)?;
         *self = next;
         Ok(result)
+    }
+
+    /// The time of one chapter for this reader, before any interruption.
+    pub fn chapter_moves(&self, book: &Chapter) -> Option<u32> {
+        self.reading_time(book).ok()
+    }
+
+    /// The first tool that is missing to take an item of this kind apart. The
+    /// result has one group of alternatives, as a tool or as a quality.
+    pub fn dismantling_lack(&self, recipes: &RecipeCatalog, kind: &str) -> Option<Requirements> {
+        let needs = recipes.disassembly(kind)?.requirements.reverse_tools();
+        let quality = |group| Requirements {
+            qualities: vec![group],
+            ..Default::default()
+        };
+        let tool = |group| Requirements {
+            tools: vec![group],
+            ..Default::default()
+        };
+        needs
+            .qualities
+            .into_iter()
+            .map(quality)
+            .chain(needs.tools.into_iter().map(tool))
+            .find(|need| self.check_requirements(recipes, need, 1).is_err())
     }
 
     pub(super) fn reading_time(&self, book: &Chapter) -> Result<u32> {

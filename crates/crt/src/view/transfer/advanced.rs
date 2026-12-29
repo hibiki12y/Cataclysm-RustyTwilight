@@ -7,7 +7,7 @@ use crate::{
     },
     view::panels::Passage,
 };
-use crt_core::{gates, Described};
+use crt_core::{gates, Described, PlaceLoad};
 use serde::Serialize;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -15,6 +15,9 @@ pub(crate) struct TransferView {
     pub active: usize,
     pub labels: [String; 2],
     pub locations: [String; 2],
+    /// The order of each pane.
+    pub sorts: [String; 2],
+    pub loads: [PlaceLoad; 2],
     pub other: Vec<Vec<String>>,
     pub other_filter: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -33,6 +36,40 @@ fn area_name(area: Area, language: Language) -> String {
             language.text(ko, en).into()
         }
         Area::Cargo(digit) => format!("{} {}", language.text("화물칸", "Cargo"), digit),
+    }
+}
+
+/// BN gives a weight five columns.
+fn kilograms(mg: u64) -> String {
+    let kg = mg as f64 / 1e6;
+    match kg {
+        _ if kg >= 10_000.0 => "9999".into(),
+        _ if kg >= 1000.0 => format!("{kg:.0}"),
+        _ if kg >= 100.0 => format!("{kg:.1}"),
+        _ => format!("{kg:.2}"),
+    }
+}
+
+/// `format_volume` rounds up, so that a small item is never without volume.
+fn liters(ml: u64) -> String {
+    match ml {
+        0..=99_999 => {
+            let hundredths = ml.div_ceil(10);
+            format!("{}.{:02}", hundredths / 100, hundredths % 100)
+        }
+        _ => {
+            let tenths = ml.div_ceil(100).min(99_999);
+            format!("{}.{}", tenths / 10, tenths % 10)
+        }
+    }
+}
+
+fn order_name(sort: Sort, language: Language) -> &'static str {
+    match sort {
+        Sort::Name => language.text("이름", "name"),
+        Sort::Weight => language.text("무게", "weight"),
+        Sort::Volume => language.text("부피", "volume"),
+        Sort::Id => language.text("기본", "unsorted"),
     }
 }
 
@@ -60,8 +97,20 @@ fn rows(
             if world.item_favorite(id) {
                 label.insert_str(0, "★ ");
             }
-            let mut row = PanelRow::new(first, [label, format!("×{count}"), at]);
-            row.detail = row.cells.join(" · ");
+            let (weight, volume) = ids
+                .iter()
+                .map(|&id| world.transfer_dimensions(id, world.item_units(id)))
+                .fold((0_u64, 0_u64), |(mg, ml), (w, v)| (mg + w, ml + v));
+            let detail = format!("{label} · ×{count} · {at}");
+            let cells = [
+                label,
+                format!("×{count}"),
+                at,
+                kilograms(weight),
+                liters(volume),
+            ];
+            let mut row = PanelRow::new(first, cells);
+            row.detail = detail;
             Some(row)
         })
         .collect()
@@ -109,15 +158,23 @@ pub(super) fn list(
         }
         return list;
     }
-    let areas = if panes.right {
-        [panes.other, panes.active]
-    } else {
-        [panes.active, panes.other]
-    };
+    let mut areas = [panes.active, panes.other];
+    let mut sorts = [panes.sort, panes.other_sort];
+    let mut loads = [
+        nearby.load(panes.active, panes.other),
+        nearby.load(panes.other, panes.active),
+    ];
+    if panes.right {
+        areas.reverse();
+        sorts.reverse();
+        loads.reverse();
+    }
     list.transfer = Some(TransferView {
         active: usize::from(panes.right),
         locations: areas.map(Area::key),
         labels: areas.map(|a| area_name(a, language)),
+        sorts: sorts.map(|sort| order_name(sort, language).to_owned()),
+        loads,
         other: rows(game, menu, panes, &nearby, &view, true)
             .into_iter()
             .map(|row| row.cells)
@@ -145,12 +202,7 @@ pub(super) fn list(
     if !menu.filter.is_empty() {
         list.whole_action('x', tr("필터 초기화", "Reset filter"));
     }
-    let order = match panes.sort {
-        Sort::Name => tr("이름", "name"),
-        Sort::Weight => tr("무게", "weight"),
-        Sort::Volume => tr("부피", "volume"),
-        Sort::Id => tr("기본", "unsorted"),
-    };
+    let order = order_name(panes.sort, language);
     list.whole_action('o', format!("{} · {order}", tr("정렬", "Sort")));
     if !list.rows.is_empty() {
         // A whole action is validated with row zero even for a selected stack.

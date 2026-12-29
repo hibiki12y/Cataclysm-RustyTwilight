@@ -14,6 +14,8 @@ use crate::controls::{letters::LetterPrompt, Mode, PowerMode, Session, Sort};
 use crate::mission::Mission;
 
 pub(crate) mod browser;
+mod cells;
+pub(super) mod comparison;
 
 /// Preserve exact measurements when a long name and the item state
 /// compete for space. Only use whole kilograms and litres.
@@ -372,6 +374,9 @@ impl View {
         if let (Some(cursor), Some(it)) = (menu.detail_cursor(), selected) {
             return self.item_actions(session, it, cursor, cols, rows);
         }
+        if let Some(pair) = self.compared_items(session) {
+            return self.comparison_lines(&pair, width, rows);
+        }
         if let Some(menu) = &menu.maintenance {
             return self.maintenance_panel(session, &menu.method, menu.offset, width, rows);
         }
@@ -545,7 +550,20 @@ impl View {
             let letter = world.item_letter(it.id).unwrap_or(' ');
             // BN puts a star before a favourite.
             let star = if world.item_favorite(it.id) { '*' } else { ' ' };
-            let prefix = format!("{marker}{letter}#{:<3}{star}", it.id);
+            // BN marks items to drop with a plus, or # for a part of a stack.
+            let compared =
+                menu.compare
+                    .as_ref()
+                    .map_or('#', |compare| if compare.marked(it.id) { '+' } else { '-' });
+            let sign = menu
+                .drop
+                .as_ref()
+                .map_or(compared, |drop| match drop.marked(it.id) {
+                    0 => '-',
+                    n if n < it.count => '#',
+                    _ => '+',
+                });
+            let prefix = format!("{marker}{letter}{sign}{:<3}{star}", it.id);
             let quantity = self.item_quantity(&session.mission, *it);
             let fresh = (world.needs().is_some() && menu.pour_from.is_none())
                 .then(|| self.compact_freshness(world, it.id))
@@ -696,7 +714,15 @@ impl View {
             } else if let Some(it) = selected {
                 let name = self.line_name(&session.mission, it);
                 let count = menu.count.unwrap_or(it.count);
-                let detail = if menu.drop_selector() {
+                let detail = if let Some(drop) = &menu.drop {
+                    let typed = drop.quantity.map_or(String::new(), |n| format!("   {n}_"));
+                    format!(
+                        "#{}   {}/{}   {name}{typed}",
+                        it.id,
+                        drop.marked(it.id),
+                        it.count
+                    )
+                } else if menu.drop_selector() {
                     format!("#{}   ×{count}   {name}", it.id)
                 } else {
                     format!("#{}   {name}{}", it.id, self.note(world, it.id))
@@ -752,10 +778,14 @@ impl View {
             };
             lines.push(self.paint(AMBER, line(&help)));
             if menu.drop_selector() && !menu.editing && !menu.aiming {
-                lines.push(line(tr(
-                    "* 수량 입력   +/− 조절",
-                    "* set count   +/− adjust",
-                )));
+                lines.push(line(if menu.drop.is_some() {
+                    tr(
+                        "→ 고르기   , 모두   숫자 수량   +/− 조절",
+                        "→ mark   , all   digits: count   +/− adjust",
+                    )
+                } else {
+                    tr("* 수량 입력   +/− 조절", "* set count   +/− adjust")
+                }));
             }
             return lines;
         }

@@ -17,7 +17,7 @@ pub(crate) fn kind_name<'a>(language: Language, world: &'a World, kind: Item) ->
     def.map_or_else(|| world.item_id(kind), |def| language.item_name(def))
 }
 
-pub(super) fn name(language: Language, world: &World, id: u64) -> String {
+pub(crate) fn name(language: Language, world: &World, id: u64) -> String {
     let inside = || {
         let parent = world.instances().find_map(|it| {
             let child = world.nested(it.id).find(|n| n.id == id)?;

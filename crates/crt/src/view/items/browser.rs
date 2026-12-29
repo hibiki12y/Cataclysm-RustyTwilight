@@ -3,6 +3,7 @@
 use crt_core::{Described, FigureKind, ItemInstance, Named};
 use serde::Serialize;
 
+use super::comparison::ComparedItem;
 use crate::{
     client::Command,
     controls::{Mode, Session, Sort, PICKUP_PAGE},
@@ -29,6 +30,32 @@ pub(crate) struct InventorySheet {
     details: Option<InventoryDetails>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pickup: Option<PickupState>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chosen: Option<ChosenItems>,
+    /// The two windows of a comparison take the place of the list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compared: Option<[ComparedItem; 2]>,
+}
+
+/// The last column of BN's multiselectors.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+struct ChosenItems {
+    hint: &'static str,
+    title: &'static str,
+    rows: Vec<ChosenRow>,
+    quantity: Option<u16>,
+    /// What the survivor carries once the choice is carried out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    load: Option<CarryHud>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+struct ChosenRow {
+    name: String,
+    source: &'static str,
+    /// BN puts a backslash before what only falls out of a dropped bag.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    automatic: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -54,6 +81,9 @@ struct InventoryRow {
     /// BN `damage_level`: 0 is intact.
     #[serde(skip_serializing_if = "Option::is_none")]
     wear: Option<u8>,
+    /// Why the action would refuse this item now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    denial: Option<String>,
     /// One entry per column of the sheet. Empty text has no figure.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     figures: Vec<String>,
@@ -70,17 +100,19 @@ struct PickupSelection {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
-struct InventoryDetails {
+pub(super) struct InventoryDetails {
     cursor: Option<usize>,
     count: Option<u16>,
-    description: String,
-    lines: Vec<String>,
+    pub(super) description: String,
+    pub(super) lines: Vec<String>,
 }
 
 impl View {
     fn inventory_row(&self, session: &Session, game: &Mission, it: ItemInstance) -> InventoryRow {
         let world = &game.world;
         let (weight_mg, volume_ml) = world.dimensions(it);
+        let drop = session.menu.drop.as_ref();
+        let compare = session.menu.compare.as_ref();
         let (source, category) = if let Some(at) = it.position {
             let direction = self
                 .language
@@ -89,6 +121,8 @@ impl View {
                 .find(|(dir, _)| world.player().neighbor(*dir) == Some(at))
                 .map_or(self.language.text("여기", "Here"), |(_, label)| label);
             ("ground", direction.to_owned())
+        } else if world.instance(it.id).is_none() {
+            ("cargo", self.language.text("짐칸", "Cargo").to_owned())
         } else {
             let source = if world.weapon_instance() == Some(it.id) {
                 "wielded"
@@ -114,12 +148,105 @@ impl View {
             favorite: world.item_favorite(it.id),
             letter: world.item_letter(it.id),
             wear: world.wear_level(it.id),
+            denial: None,
             figures: self.inventory_figures(session.item_action(), game, it),
-            selection: None,
+            selection: drop
+                .map(|drop| drop.marked(it.id).into())
+                .or_else(|| compare.map(|c| if c.marked(it.id) { it.count.into() } else { 0 }))
+                .map(|marked| PickupSelection {
+                    hotkey: String::new(),
+                    marked,
+                    units: it.count.into(),
+                }),
             pick: session.item_action().map(|action| Command::Action {
-                id: format!("inventory/{action}/{}", it.id),
+                id: format!(
+                    "inventory/{action}/{}{}",
+                    it.id,
+                    if drop.is_some() || compare.is_some() {
+                        "/mark"
+                    } else {
+                        ""
+                    }
+                ),
             }),
         }
+    }
+
+    /// BN `selection_column_preset`: the amount comes before the name, and
+    /// the drops stand in the order in which they will happen.
+    fn chosen_drops(&self, session: &Session) -> Option<ChosenItems> {
+        let drop = session.menu.drop.as_ref()?;
+        let game = &session.mission;
+        let world = &game.world;
+        let tr = |ko, en| self.language.text(ko, en);
+        let plan = drop.plan(world);
+        let rows = plan
+            .drops
+            .iter()
+            .filter_map(|entry| {
+                let it = world.instance(entry.id)?;
+                let name = self.line_name(game, it);
+                Some(ChosenRow {
+                    name: if entry.count < it.count {
+                        match self.language {
+                            crate::view::Language::Ko => {
+                                format!("{}개 중 {}개 {name}", it.count, entry.count)
+                            }
+                            _ => format!("{} of {} {name}", entry.count, it.count),
+                        }
+                    } else if it.count > 1 {
+                        format!("{} {name}", it.count)
+                    } else {
+                        name
+                    },
+                    source: if world.weapon_instance() == Some(it.id) {
+                        "wielded"
+                    } else if it.equipped {
+                        "worn"
+                    } else {
+                        "bag"
+                    },
+                    automatic: entry.automatic,
+                })
+            })
+            .collect();
+        Some(ChosenItems {
+            hint: tr(
+                "일부만 놓으려면 고르기 전에 수량을 입력하세요.",
+                "To drop x items, type a number before selecting.",
+            ),
+            title: tr("내려놓을 물품", "ITEMS TO DROP"),
+            rows,
+            quantity: drop.quantity,
+            load: Some(plan.load.into()),
+        })
+    }
+
+    fn chosen_comparison(&self, session: &Session) -> Option<ChosenItems> {
+        let compare = session.menu.compare.as_ref()?;
+        let game = &session.mission;
+        let row = |&id: &u64| {
+            let it = game
+                .world
+                .instance(id)
+                .or_else(|| game.world.cargo_item(id))?;
+            let row = self.inventory_row(session, game, it);
+            Some(ChosenRow {
+                name: row.name,
+                source: row.source,
+                automatic: false,
+            })
+        };
+        Some(ChosenItems {
+            hint: self.language.text(
+                "비교할 물품을 두 개 고르세요.",
+                "Select two items to compare them.",
+            ),
+            title: self.language.text("비교할 물품", "ITEMS TO COMPARE"),
+            rows: compare.marks().iter().filter_map(row).collect(),
+            quantity: None,
+            load: None,
+        })
     }
 
     /// The cells of BN's `inventory_selector_preset` for each action.
@@ -153,7 +280,7 @@ impl View {
                 tr("근접", "MELEE"),
                 tr("행동력", "MOVES"),
             ],
-            _ => Vec::new(),
+            _ => self.cell_columns(action),
         }
     }
 
@@ -227,7 +354,7 @@ impl View {
     }
 
     /// BN `to_string_clipped`: the largest unit alone.
-    fn shelf_life(&self, seconds: u64) -> String {
+    pub(super) fn shelf_life(&self, seconds: u64) -> String {
         let units = [
             (91 * 86_400, "계절", "season"),
             (7 * 86_400, "주", "week"),
@@ -247,7 +374,7 @@ impl View {
         }
     }
 
-    fn inventory_details(
+    pub(super) fn inventory_details(
         &self,
         session: &Session,
         game: &Mission,
@@ -360,6 +487,7 @@ impl View {
                     favorite: source.item_favorite(item.id),
                     letter: None,
                     wear: source.wear_level(item.id),
+                    denial: None,
                     figures: Vec::new(),
                     selection: Some(PickupSelection {
                         hotkey: stack.hotkey(i),
@@ -391,6 +519,7 @@ impl View {
                     items[index].item,
                 )
             }),
+            compared: None,
             pickup: Some(PickupState {
                 cargo: pickup.choose_cargo(),
                 marked,
@@ -398,6 +527,7 @@ impl View {
                 prefix: pickup.extended.clone(),
                 load: load.into(),
             }),
+            chosen: None,
         }))
     }
 
@@ -417,12 +547,27 @@ impl View {
         let selected = menu.index(&items);
         let page = Self::item_page_size(session, &items);
         let offset = selected.unwrap_or_default() / page * page;
-        let rows = items
+        let mut rows: Vec<_> = items
             .iter()
             .skip(offset)
             .take(page)
             .map(|&it| self.inventory_row(session, &session.mission, it))
             .collect();
+        if session.item_action() == Some("reload_item") {
+            // The key that opened the list takes the weapon.
+            let held = rows.iter_mut().find(|row| row.source == "wielded");
+            if let Some(row) = held.filter(|row| row.letter.is_none()) {
+                row.letter = Some('r');
+            }
+        }
+        let shown = &items[offset..(offset + rows.len())];
+        let cells = self.item_cells(session, session.item_action(), shown);
+        for (row, cells) in rows.iter_mut().zip(cells.into_iter().flatten()) {
+            row.denial = cells.denial;
+            if !cells.figures.is_empty() {
+                row.figures = cells.figures;
+            }
+        }
         let shortcuts = selected
             .into_iter()
             .flat_map(|index| {
@@ -450,6 +595,10 @@ impl View {
         Some(Box::new(InventorySheet {
             title,
             pickup: None,
+            chosen: self
+                .chosen_drops(session)
+                .or_else(|| self.chosen_comparison(session)),
+            compared: self.compared_items(session),
             order: menu.sort,
             by_category: menu.by_category,
             filter: menu.filter.clone(),

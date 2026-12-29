@@ -318,3 +318,34 @@ fn cargo_selection_does_not_move_items() {
     assert!(game.mission.world.cargo_item(ids[3]).is_some());
     assert_same(&game, &reload(&game), "selected cargo hold");
 }
+
+/// What: the figures of BN `advanced_inventory::print_items`. Why: the player
+/// compares the load of both places before a move. How: three equal rocks have
+/// one weight and volume. Move them, and both totals follow the world.
+#[test]
+fn panes_show_the_weight_and_volume_of_rows_and_places() {
+    let (mut game, ids) = bag();
+    let mut table = open(&mut game);
+    press(&mut game, &mut table, 'l');
+    let list = screen(&game);
+    let load = game.mission.world.load();
+    let panes = list.transfer.unwrap();
+    assert_eq!(panes.sorts, ["name", "name"]);
+    assert_eq!(panes.loads[1].weight_mg, load.weight_mg);
+    assert_eq!(panes.loads[1].capacity_ml, Some(load.storage_ml));
+    assert_eq!(panes.loads[0].capacity_mg, None);
+    assert!(panes.loads[0].capacity_ml.unwrap() > 0);
+    let rock = list.rows.iter().find(|r| r.id == 2 * ids[0]).unwrap();
+    let (mg, ml) = game.mission.world.transfer_dimensions(ids[0], 1);
+    assert_eq!(rock.cells[1], "×3");
+    assert_eq!(rock.cells[3], format!("{:.2}", 3.0 * mg as f64 / 1e6));
+    let liters = (3 * ml).div_ceil(10) as f64 / 100.0;
+    assert_eq!(rock.cells[4], format!("{liters:.2}"));
+
+    let before = panes.loads[0];
+    table.done(rock.command.clone(), &mut game);
+    press(&mut game, &mut table, 'g');
+    let floor = screen(&game).transfer.unwrap().loads[0];
+    assert_eq!(floor.weight_mg, before.weight_mg + 3 * mg);
+    assert_eq!(floor.volume_ml, before.volume_ml + 3 * ml);
+}

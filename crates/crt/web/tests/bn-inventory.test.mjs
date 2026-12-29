@@ -217,6 +217,73 @@ test('BN inventory offers W, w and * only for the selected physical copy', t => 
   }
 });
 
+// What: the list of drops shows marks, BN's third column and the load after
+// the drop, and a click, the arrow and Enter work on the marks.
+// Why: BN drops many items at once and says in advance what is left.
+// How: render one marked and one unmarked row and use each control.
+test('the drop list has a column with the chosen items', t => {
+  const { modal, sent, show } = inventoryPanel(t);
+  const row = (id, name, marked, units) => ({
+    ...book, id, name, quantity: '×' + units, favorite: false, letter: null,
+    selection: { hotkey: '', marked, units },
+    pick: { cmd: 'action', id: 'inventory/drop/' + id + '/mark' },
+  });
+  const drop = { key: '.', label: 'Drop item', pick: { cmd: 'key', key: '.' } };
+  const chosen = {
+    hint: 'To drop x items, type a number before selecting.', title: 'ITEMS TO DROP', quantity: 7,
+    rows: [{ name: '3 of 9 nail', source: 'bag' }, { name: 'rock', source: 'worn', automatic: true }],
+    load: { weight_mg: 1000000, capacity_mg: 30000000, volume_ml: 500, storage_ml: 2000 },
+  };
+  const state = {
+    ...snapshot, item_action: 'drop', actions: [drop],
+    inventory: { ...inventory, total: 2, selected: 0, offset: 0, chosen, rows: [row('3', 'nail', 3, 9), row('4', 'rag', 0, 1)] },
+  };
+  show(state, 'en');
+  assert.equal(modal.all('inventory-hint')[0].textContent, chosen.hint);
+  const column = modal.all('inventory-chosen')[0];
+  assert.deepEqual(column.children.map(line => line.textContent), ['ITEMS TO DROP', '3 of 9 nail', '\\ rock']);
+  assert.deepEqual(modal.all('inventory-bn-mark').map(mark => mark.textContent), ['# ', '- ']);
+  assert.match(modal.all('inventory-capacity')[0].textContent, /1\.0\/30\.0/);
+  assert.match(modal.all('pickup-quantity')[0].textContent, /7_/);
+  modal.all('inventory-row')[1].handlers.click();
+  assert.deepEqual(sent.pop(), { cmd: 'action', id: 'inventory/drop/4/mark' });
+  for (const button of modal.all('inventory-tool').filter(b => /Enter|→/.test(b.textContent))) button.handlers.click();
+  assert.deepEqual(sent.splice(-2), [drop.pick, { cmd: 'press', key: 'right' }]);
+  assert.deepEqual(input('drop', 'ArrowRight', state), press('right'));
+  for (const key of ['ArrowRight', 'Enter', ',']) {
+    assert.deepEqual(input('drop', { key, repeat: true }, state), { kind: 'local', action: 'noop' });
+  }
+});
+
+// What: a comparison fills the screen with two item windows, each figure in
+// the colour of its verdict, and the arrows scroll without a command.
+// Why: BN shows both descriptions together, green for the better figure.
+// How: render a pair, read the colours, press the keys and the back button.
+test('two compared items stand side by side', t => {
+  const { modal, sent, show } = inventoryPanel(t);
+  const item = (name, verdict) => ({
+    name, description: 'About ' + name, lines: ['Material  Wood'],
+    figures: [{ name: 'Bash', value: '12', verdict }, { name: 'Storage', value: '1.00 L', verdict: '' }],
+  });
+  const state = {
+    ...snapshot, item_action: 'compare', actions: [],
+    inventory: { ...inventory, compared: [item('bat', 'better'), { ...item('rock', 'worse'), kind: 'stone' }] },
+  };
+  show(state, 'en');
+  assert.equal(modal.dataset.frame, 'compared');
+  const boxes = modal.all('compared-item');
+  assert.deepEqual(boxes.map(box => box.children[0].textContent), ['bat', 'rock']);
+  assert.equal(boxes[1].children[1].textContent, 'stone');
+  const colors = boxes.map(box => box.all('compared-figure').map(line => line.children[1].className));
+  assert.deepEqual(colors, [['bn-fg-lgreen', 'bn-fg-yellow'], ['bn-fg-lred', 'bn-fg-yellow']]);
+  modal.all('compared-back')[0].handlers.click();
+  assert.deepEqual(sent.pop(), { cmd: 'back' });
+  for (const [key, action] of [['ArrowUp', 'compared_up'], ['PageDown', 'compared_down'], ['Enter', 'noop'], ['d', 'noop']]) {
+    assert.deepEqual(input('compare', key, state), { kind: 'local', action });
+  }
+  assert.deepEqual(input('compare', 'Escape', state), press('esc'));
+});
+
 function pickupRow(id, hotkey, name, units, marked, source = 'ground') {
   return {
     ...book, id, name, source, category: '의료품', quantity: '×' + units, favorite: false, letter: null,
@@ -335,4 +402,24 @@ test('pickup chooses between cargo and ground before listing any rows', t => {
   show({ ...pickup, screen: { title: [{ text: 'Items' }], body: [] } }, 'ko', 'watch');
   assert.equal(modal.all('inventory-sheet').length, 0);
   assert.doesNotMatch(modal.textContent, /붕대|소독약/);
+});
+
+// What: the "Use item" window with a refused row. Why: BN keeps only the name
+// and a red reason, and takes the ACTION column of the others. How: render one
+// row of each kind, and check the key that takes the wielded item in r.
+test('refused items keep their name and the reason in place of the figures', t => {
+  const { modal, show } = inventoryPanel(t);
+  const row = (id, rest) => ({ id, name: 'Item ' + id, source: 'bag', category: 'TOOLS', quantity: '×1',
+    weight_mg: 1000, volume_ml: 250, favorite: false, letter: null, figures: ['Light fuse'], pick: null, ...rest });
+  show({ ...list, item_action: 'apply', actions: [], inventory: {
+    title: 'Use item', order: 'id', filter: '', total: 2, selected: null, offset: 0, columns: ['ACTION'],
+    rows: [row('1'), row('2', { denial: 'You need a source of fire!' })], details: null,
+  } }, 'en');
+  const [usable, refused] = modal.all('inventory-row');
+  assert.equal(usable.all('inventory-figure')[0].textContent, 'Light fuse');
+  assert.equal(usable.all('inventory-note')[0].textContent, 'Light fuse');
+  assert.equal(refused.all('inventory-figure').length, 0);
+  assert.equal(refused.all('inventory-denial')[0].textContent, 'You need a source of fire!');
+  assert.match(refused.attributes['aria-label'], /You need a source of fire!/);
+  assert.deepEqual(input('reload_item', 'r'), press({ char: 'r' }));
 });

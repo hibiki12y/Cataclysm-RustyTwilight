@@ -174,6 +174,8 @@ impl Session<'_> {
     pub(crate) fn show_after(&mut self, after: After) {
         let (id, quest) = match after {
             After::Map => return,
+            // Without a gun the map stays.
+            After::Aim => return drop(self.begin_aim(None)),
             After::Trade(id) => (id, None),
             After::Lessons { id, quest } => (id, quest),
         };

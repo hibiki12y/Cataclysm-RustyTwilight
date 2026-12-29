@@ -952,6 +952,16 @@ export async function checkBnInput(page, messages) {
     assert.equal(messages.at(-1).snapshot.mode, 'move');
     assert.equal(messages.at(-1).snapshot.action, initial.action);
   };
+  // An item window of BN: open it, take its rows and leave without a choice.
+  const itemList = async (key, id) => {
+    const count = messages.length;
+    await press(key);
+    await waitFor(() => messages.length > count, 'BN item list ' + id);
+    const snapshot = messages.at(-1).snapshot;
+    assert.equal(snapshot.item_action, id);
+    await close('Escape');
+    return snapshot.inventory.rows;
+  };
   // Run the suggestion through the same server prompt as a direct e.
   await press('Enter');
   await modal.waitFor();
@@ -1022,16 +1032,13 @@ export async function checkBnInput(page, messages) {
   await checkBnTransfer(page, messages);
   // Apply lists physical items. The action menu names each usable action
   // first and omits refused uses, while retaining unavailable BN bindings.
-  await open('a', 'use-item');
-  const uses = messages.at(-1).snapshot.list.rows;
-  await close('Escape');
+  const uses = await itemList('a', 'apply');
   await open('Shift+Digit5', 'item-actions');
   const actions = messages.at(-1).snapshot.list;
-  const phone = uses.find(row => row.enabled && row.cells[1] === 'Toggle UPS charging');
-  assert(phone);
-  const action = actions.rows.find(row => row.id === phone.id);
-  assert.deepEqual(action.cells.slice(0, 2), [phone.cells[1], phone.cells[0]]);
-  assert(!actions.rows.some(row => uses.some(use => !use.enabled && use.id === row.id)));
+  // A refused use has a reason in the item list and no row in the action menu.
+  const same = (row, use) => row.enabled && row.cells[1] === use.name && row.cells[0].endsWith(use.figures[0]);
+  assert(uses.some(use => !use.denial && actions.rows.some(row => same(row, use))));
+  assert(!actions.rows.some(row => uses.some(use => use.denial && same(row, use))));
   const fire = actions.rows.find(row => row.shortcut === 'f');
   assert(fire);
   await press('f');
@@ -1047,10 +1054,11 @@ export async function checkBnInput(page, messages) {
   await open('"', 'movement-mode');
   assert.match(await page.locator('#list-modal').innerText(), /Crouch/);
   await close('w'); // Keep walking. Do not consume a turn to reselect the active mode.
-  for (const [key, id] of [['e', 'examine'], ['X', 'peek'], ['V', 'listitems'], ['v', 'morale'], ['r', 'reload-item'], ['U', 'unload-item']]) {
+  for (const [key, id] of [['e', 'examine'], ['X', 'peek'], ['V', 'listitems'], ['v', 'morale']]) {
     await open(key, id);
     await close('Escape');
   }
+  for (const [key, id] of [['r', 'reload_item'], ['U', 'unload']]) await itemList(key, id);
   await checkRecipeBrowser(page, messages);
   await checkConstructionBrowser(page, messages);
 }

@@ -1004,9 +1004,9 @@ test('adjacent action prompts never offer to jump or peek in place', t => {
   const modal = el();
   const sent = [];
   const handlers = { keymap: 'bn', onCommand: command => sent.push(command), onBack() {} };
-  for (const id of ['examine', 'pickup', 'peek', 'jump', 'smash', 'look']) {
+  for (const id of ['examine', 'pickup', 'peek', 'jump', 'smash', 'drop_adj', 'look']) {
     const snapshot = { ...scenario, mode: 'panel', list: { id, title: id } };
-    const here = ['examine', 'pickup', 'smash'].includes(id);
+    const here = ['examine', 'pickup', 'smash', 'drop_adj'].includes(id);
     renderListModal(el(), banner, snapshot, 'player', 'en', handlers);
     renderHelpModal(modal, true, 'en', 'bn', { snapshot, keybindings: true });
     const keys = new Map(bindings(modal));

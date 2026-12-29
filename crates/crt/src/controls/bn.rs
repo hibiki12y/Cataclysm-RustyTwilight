@@ -1,10 +1,11 @@
 //! Named actions that need more context than one existing session key.
 //! The client chooses an action, the session validates its context and the
 //! existing controls still record each actual change in the replay history.
-mod ammo;
+pub(super) mod ammo;
 mod attack;
 mod chat;
 mod doors;
+mod fire;
 mod preferences;
 mod social;
 #[cfg(test)]
@@ -13,6 +14,7 @@ mod tests;
 pub(super) use ammo::{AMMO, RELOAD, UNLOAD};
 pub(super) use attack::ATTACK;
 pub(super) use chat::{CHAT, SPEECH_LENGTH};
+pub(super) use fire::FIRE;
 pub(crate) use preferences::ScenarioControls;
 pub(super) use social::{FACTIONS, PERKS};
 
@@ -21,7 +23,7 @@ use crt_core::{Action, Direction, EdgeSubject, MonsterAttitude, Outcome, Posture
 
 use super::{
     panels::{After, Deed, Step},
-    step_key, transfer, Mode, PanelDef, PowersPage, Session, TacticsPage,
+    step_key, transfer, uses, Mode, PanelDef, PowersPage, Session, TacticsPage,
 };
 use crate::{
     messages::Message,
@@ -76,13 +78,23 @@ impl Session<'_> {
             "brake first"
         );
         match id {
-            "inventory" | "wear" | "take_off" | "eat" | "read" | "wield" | "drop" | "drop_adj"
-            | "throw" | "disassemble" | "organize" => self.begin_item_action(id),
+            "inventory" | "wear" | "take_off" | "eat" | "read" | "wield" | "drop" | "throw"
+            | "disassemble" | "organize" | "compare" | "reload_item" | "unload" => {
+                self.begin_item_action(id)
+            }
+            "apply" => {
+                self.begin_item_action(id)?;
+                let world = &self.mission.world;
+                if self.menu.rows(world, self.mode).is_empty() && uses::implanted_tools(world) {
+                    return self.open_panel(uses::PANEL.id);
+                }
+                Ok(())
+            }
             "pickup_all" => self.begin_pickup_list(None),
             "open" | "open_manual" => self.scenario_door(true, id == "open"),
             "close" | "close_manual" => self.scenario_door(false, id == "close"),
             "examine" | "examine_manual" | "peek" | "pickup" | "pickup_manual" | "listitems"
-            | "compare" | "jump" | "jump_manual" => self.begin_interaction(id),
+            | "jump" | "jump_manual" | "drop_adj" => self.begin_interaction(id),
             "bionics" | "mutations" | "cast_spell" => {
                 let page = match id {
                     "bionics" => PowersPage::Implants,

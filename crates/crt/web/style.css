@@ -1409,7 +1409,7 @@ body {
 
 .look-sheet { display: none; }
 .inventory-source-column { display: contents; }
-.inventory-heading, .inventory-bn, .inventory-hint { display: none; }
+.inventory-heading, .inventory-bn, .inventory-hint, .inventory-chosen { display: none; }
 
 .om-canvas { display: block; image-rendering: pixelated; }
 .om-tiles .om-terrain-key, .om-bn { display: none; }
@@ -3494,6 +3494,9 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   overflow-wrap: anywhere;
 }
 .inventory-sheet .inventory-row { min-height: 34px; padding: 6px 9px; }
+.inventory-note { display: block; color: var(--bn-lgreen); }
+.is-refused .inventory-note, .inventory-denial { color: var(--bn-red); }
+.inventory-sheet .is-refused > span:nth-child(2) { color: #979797; }
 .inventory-sheet .inventory-row.selected,
 .inventory-sheet .inventory-action[aria-current=true] {
   background-color: var(--bn-select);
@@ -3580,10 +3583,11 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
 }
 
 /* The quantity preview and all commands stay outside the scrolling item list. */
+@media (max-width: 1080px) { .is-multi :is(.inventory-tools, .inventory-nav) { flex-wrap: wrap; } }
 .pickup-sources { margin: auto; padding: 16px; display: grid; gap: 8px; }
 .pickup-quantity { color: var(--bn-yellow); margin-left: auto; white-space: nowrap; }
-.is-pickup .inventory-row[aria-pressed=true] > span:nth-child(2),
-.is-pickup .inventory-row[aria-pressed=true] > span:nth-child(3) { color: var(--bn-lgreen); }
+:is(.is-pickup, .is-multi) .inventory-row[aria-pressed=true] > span:nth-child(2),
+:is(.is-pickup, .is-multi) .inventory-row[aria-pressed=true] > span:nth-child(3) { color: var(--bn-lgreen); }
 .is-pickup .inventory-nav .inventory-primary { margin: 0; width: auto; min-width: max-content; }
 .is-pickup .inventory-detail .inventory-tool { margin: 6px 8px 4px 0; }
 .is-pickup .inventory-row > span:first-child { color: var(--bn-lcyan); }
@@ -3592,6 +3596,19 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   .is-pickup .inventory-columns > span:first-child { display: inline; }
   .is-pickup .inventory-columns > span:nth-child(n+4) { display: none; }
   .is-pickup .inventory-tools .inventory-key { display: inline; }
+}
+
+/* Two items beside each other (`game_menus::inv::compare`). */
+.viewport-modal[data-frame="compared"] { position: fixed; inset: 0; width: auto; height: auto; max-width: none; max-height: none; transform: none; display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+.viewport-modal[data-frame="compared"][hidden] { display: none; }
+.compared-items { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; }
+.compared-item { min-width: 0; overflow: auto; padding: 8px 1ch; border: 1px solid var(--bn-white); overflow-wrap: anywhere; color: var(--bn-gray); }
+.compared-name { color: var(--bn-white); }
+.compared-text { margin: 8px 0; }
+.compared-back { flex: none; min-height: 44px; padding: 0 1ch; font: inherit; color: var(--bn-gray); background: var(--bn-black); border: 0; }
+@media (min-width: 1081px) and (min-height: 521px) {
+  .compared-item { line-height: 16px; }
+  .compared-back { position: absolute; right: 2ch; bottom: 0; min-height: 16px; line-height: 16px; }
 }
 
 /* Advanced inventory keeps both panes visible and the move controls separate
@@ -3718,6 +3735,52 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   .transfer-locations > div { width: auto; }
   .transfer-action { padding: 2px; }
   .transfer-tip { display: none; }
+}
+
+.transfer-columns, .transfer-legend, .transfer-figure { display: none; }
+.transfer-load { display: flex; flex: none; flex-wrap: wrap; justify-content: flex-end; gap: 0 2ch; padding: 2px 5px; color: var(--muted); font-size: var(--t, 11px); }
+/* `advanced_inventory::print_items`: two framed panes with four columns. The
+   keys of the places stand in the corner of the pane that takes the input. */
+@media (min-width: 1081px) and (min-height: 521px) {
+  .viewport-modal:has(> .transfer-panes) { line-height: 16px; }
+  .transfer-header { flex: none; height: 32px; border-bottom: 0; }
+  .transfer-header .modal-carry-stats { display: none; }
+  .transfer-panes { gap: 1ch; margin-bottom: 8px; }
+  .transfer-pane, .transfer-pane + .transfer-pane { position: relative; padding: 8px 1ch; border: 1px solid var(--bn-dgray); color: var(--bn-dgray); }
+  .transfer-pane.active { border-color: var(--bn-gray); color: var(--bn-gray); }
+  .transfer-pane > .transfer-heading { min-height: 64px; padding: 0; border: 0; align-items: flex-start; align-content: flex-start; background: transparent; color: var(--bn-gray); font-weight: normal; }
+  .transfer-pane > .transfer-heading[aria-pressed=true] { background: transparent; color: var(--bn-green); }
+  .transfer-pane.active > .transfer-heading > .bn-fg-yellow, .transfer-pane > .transfer-heading > :is(.transfer-role, .modal-meta) { display: none; }
+  .transfer-load { padding: 0; color: inherit; font-size: inherit; }
+  .transfer-pane.active .transfer-load { color: var(--bn-white); }
+  .transfer-columns, .transfer-pane .list-row, .transfer-pane .transfer-preview {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 5ch 7ch 6ch;
+    gap: 0;
+    padding: 0 0 0 3ch;
+    min-height: 16px;
+    line-height: 16px;
+    border: 0;
+  }
+  .transfer-pane .has-origin { grid-template-columns: minmax(0, 1fr) 8ch 5ch 7ch 6ch; }
+  .transfer-columns { flex: none; color: var(--bn-gray); }
+  .transfer-pane .list-row { position: relative; color: var(--bn-gray); }
+  .transfer-pane .list-row.selected { color: var(--bn-white); }
+  .transfer-pane .list-cursor { position: absolute; left: 0; }
+  .transfer-pane .list-cell-first { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .transfer-pane .transfer-preview { color: var(--bn-dgray); }
+  .transfer-figure { display: inline; }
+  .transfer-columns > span + span, .transfer-pane :is(.list-cell-rest, .transfer-origin, .transfer-figure) { max-width: none; font-size: inherit; color: inherit; text-align: right; }
+  .transfer-pane .list-cell-rest.is-single { visibility: hidden; }
+  .transfer-pane .list-scroll-wrap { padding: 0; }
+  .transfer-legend { display: block; position: absolute; top: -8px; left: 1ch; padding: 0 1ch; background: var(--bn-black); }
+  .transfer-pane .transfer-filter { position: absolute; bottom: -9px; left: 1ch; max-width: calc(100% - 4ch); max-height: 16px; overflow: hidden; padding: 0 1ch; background: var(--bn-black); }
+  .transfer-tools > .transfer-keypad, .transfer-tools > .transfer-locations { position: absolute; top: 50px; right: calc(50% + 2.5ch); z-index: 1; gap: 0; }
+  .transfer-panes.is-right ~ .transfer-tools > :is(.transfer-keypad, .transfer-locations) { right: 3ch; }
+  .transfer-tools > .transfer-locations { flex-direction: column; align-items: flex-end; margin-right: 11ch; }
+  .transfer-locations > div { display: none; }
+  .transfer-tools :is(.transfer-keypad, .transfer-locations) > .transfer-action { min-height: 16px; padding: 0; border: 0; line-height: 16px; }
+  .transfer-tools > .transfer-options { flex-wrap: wrap; }
 }
 
 /* BN dialogue uses three fifths of the window for the conversation. */
@@ -4202,7 +4265,16 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   .inventory-sheet .inventory-row.selected { background: transparent; }
   .inventory-sheet .inventory-row.selected > .inventory-bn { color: var(--bn-white); background: var(--bn-select); }
   .inventory-bn-letter { display: inline-block; width: 2ch; }
-  .inventory-figure { text-align: right; }
+  .inventory-figure { max-width: 60ch; overflow: hidden; text-overflow: ellipsis; text-align: right; }
+  .inventory-row .inventory-denial { grid-column: 2 / -1; text-align: right; }
+  .inventory-sheet .is-refused:not(.selected) .inventory-bn-name, .inventory-sheet .is-refused:not(.selected) .inventory-bn-name * { color: var(--bn-dgray); }
+  .inventory-sheet.is-pick:not(.is-details) .inventory-header { padding-bottom: 8px; }
+  .inventory-sheet.is-pick:not(.is-details) .inventory-capacity { display: none; }
+  /* `selection_column`: the names alone, in the order of the drops. */
+  .inventory-sheet:not(.is-details) .inventory-chosen { display: block; min-width: 24ch; color: var(--bn-gray); }
+  .inventory-chosen-row { padding-left: 2ch; white-space: nowrap; line-height: 16px; }
+  /* Room for all the keys of the list and for a typed number. */
+  .inventory-sheet.is-multi { min-width: 96ch; }
 
   /* `choose_direction` and the popup of an empty item list. */
   .cursor-banner:has(.direction-popup) { top: 0; padding: 8px 1ch; border-color: var(--bn-white); color: var(--bn-white); }
