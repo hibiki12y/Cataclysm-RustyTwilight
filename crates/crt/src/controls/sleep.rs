@@ -18,6 +18,9 @@ use crate::{
 
 const ID: &str = "sleep-question";
 pub(super) const GET_UP: u64 = 1;
+const ASK_AGAIN: u64 = 2;
+const ASK_NO_MORE: u64 = 3;
+const ANSWERS: [(u64, char); 3] = [(GET_UP, 'S'), (ASK_AGAIN, 'c'), (ASK_NO_MORE, 'C')];
 
 pub(crate) const PANEL: PanelDef = PanelDef {
     id: ID,
@@ -47,8 +50,8 @@ fn list(language: Language) -> ListPanel {
         ),
     ]
     .into_iter()
-    .zip(1..)
-    .map(|(text, id)| PanelRow::new(id, [text]))
+    .zip(ANSWERS)
+    .map(|(text, (id, key))| PanelRow::new(id, [key.to_string(), text.to_owned()]))
     .collect();
     list.action('.', tr("고르기", "Choose"));
     list
@@ -62,8 +65,8 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     ensure!(world.sleep_question(), "no attempt to sleep waits");
     match row {
         GET_UP => world.stop_trying()?,
-        2 => world.keep_trying(true)?,
-        3 => world.keep_trying(false)?,
+        ASK_AGAIN => world.keep_trying(true)?,
+        ASK_NO_MORE => world.keep_trying(false)?,
         _ => bail!("no such answer"),
     }
     Ok(Step::Changed)
@@ -314,6 +317,18 @@ fn line(news: &BodyNews) -> Option<Message> {
 }
 
 impl Session<'_> {
+    /// The retry letters name rows regardless of the selection. As with
+    /// a tap, pick checks whether the filter still shows the named row.
+    pub(crate) fn sleep_shortcut(&self, key: char) -> Option<u64> {
+        let menu = self.panel()?;
+        if menu.id != ID || menu.edit.is_some() || menu.cursor.is_some() {
+            return None;
+        }
+        ANSWERS
+            .into_iter()
+            .find_map(|(row, letter)| (letter == key).then_some(row))
+    }
+
     pub(super) fn body_news(&mut self) -> Result<()> {
         let news = self.mission.world.take_body_news();
         if self.mission.phase.finished() {

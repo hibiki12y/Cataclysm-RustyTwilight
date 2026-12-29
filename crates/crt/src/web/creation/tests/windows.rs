@@ -446,6 +446,101 @@ fn sleep_answer_refuses_hidden_rows_and_replays_the_old_key() {
     crate::client::tests::assert_same(&replay, &game, "legacy sleep answer");
 }
 
+/// A resumed question may point at a different answer. Compare each BN
+/// letter with tapping its own row, including the next prompt and the alarm.
+#[test]
+fn sleep_shortcuts_answer_the_named_row_after_reload() {
+    let (data, maps) = checkout();
+    let mut game = play("evacuee", "unemployed");
+    let mut table = try_sleep(&mut game, 3);
+    for (key, row, seconds) in [('S', 1, 1_800), ('c', 2, 3_600), ('C', 3, 10_800)] {
+        table.press(
+            if key == 'S' { Input::Down } else { Input::Home },
+            &mut game,
+        );
+        let saved = checkpoint::encode(data, &game).unwrap();
+        let load = || checkpoint::decode_with_maps(&saved, data, maps).unwrap();
+        let mut expected = load();
+        let mut resumed = load();
+        table.done(
+            Command::Choose {
+                panel: "sleep-question".into(),
+                row,
+                action: '.',
+            },
+            &mut expected,
+        );
+        table.press(Input::Char(key), &mut resumed);
+        assert_eq!(
+            resumed.mission.world.elapsed_moves(),
+            u64::from(seconds * crt_core::MOVES_PER_TURN)
+        );
+        assert_eq!(resumed.mission.world.sleep_question(), key == 'c');
+        crate::client::tests::assert_same(&resumed, &expected, key);
+    }
+}
+
+/// Editing and a restart confirmation must consume the letters first.
+/// A hidden shortcut cannot accept the highlighted choice as a fallback.
+#[test]
+fn sleep_shortcuts_respect_the_editor_prompt_and_filter() {
+    use crate::client::Refused;
+    let mut game = play("evacuee", "unemployed");
+    let mut table = try_sleep(&mut game, 1);
+    table.type_keys("/ScC", &mut game);
+    assert_eq!(game.text_field().unwrap().text, "ScC");
+    table.press(Input::Esc, &mut game);
+    table.done(Command::Restart {}, &mut game);
+    table.press(Input::Char('S'), &mut game);
+    assert!(game.question.is_none());
+    table.press(Input::Char('s'), &mut game);
+    assert_eq!(wires(&game).0["list"]["rows"][1]["selected"], true);
+    table.type_keys("/get up", &mut game);
+    table.press(Input::Enter, &mut game);
+    for key in ['c', 'C'] {
+        table.refused(Command::Key { key }, &mut game, Refused::Gone);
+    }
+    assert_eq!(game.commands(), "{sleep:1:.}");
+    game.key('S').unwrap();
+    assert_eq!(game.commands(), "{sleep:1:.}{sleep-question:1:.}");
+}
+
+/// Keep case visible next to each translated answer on a small terminal
+/// and in the same web rows that carry the clickable commands.
+#[test]
+fn sleep_shortcuts_are_visible_beside_the_answers() {
+    let mut game = play("evacuee", "unemployed");
+    let _table = try_sleep(&mut game, 1);
+    let (player, _) = wires(&game);
+    for language in [Language::Ko, Language::En] {
+        let view = crate::view::View {
+            language,
+            color: false,
+        };
+        let frame = view.frame(&game, 56, 21);
+        let rows = [
+            ("S", language.text("그만두고 일어납니다", "Get up")),
+            ("c", language.text("계속 잠을 청합니다", "Keep trying")),
+            (
+                "C",
+                language.text(
+                    "다시 묻지 않고 계속합니다",
+                    "Keep trying and do not ask again",
+                ),
+            ),
+        ];
+        for (i, (key, text)) in rows.into_iter().enumerate() {
+            assert_eq!(player["list"]["rows"][i]["cells"][0], key);
+            assert!(
+                frame
+                    .lines()
+                    .any(|line| line.trim_end().ends_with(&format!("{key}  {text}"))),
+                "{frame}"
+            );
+        }
+    }
+}
+
 /// BN cancels the attempt on Escape even if the cursor points at Continue.
 /// Compare with Get up, then reload and replay to catch a pending question.
 #[test]

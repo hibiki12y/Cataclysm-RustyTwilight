@@ -1251,6 +1251,11 @@ impl<'a> Session<'a> {
         if let Some(action) = self.panel().and_then(PanelMenu::npc_confirmation) {
             return self.npc_confirmation_key(action, key);
         }
+        // S stops the attempt, while c and C differ on the next question.
+        // Read the original letter before list navigation folds its case.
+        if let Some(row) = self.sleep_shortcut(key) {
+            return self.pick(sleep::PANEL.id, row, '.');
+        }
         if let Some(row) = self.examine_shortcut(key) {
             if !row.enabled {
                 return Ok(());

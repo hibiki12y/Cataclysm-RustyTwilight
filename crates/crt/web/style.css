@@ -1196,12 +1196,11 @@ body {
 .viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"]) .modal-header-right { display: none; }
 @media (pointer: coarse), (max-width: 680px) {
   .viewport-modal[data-panel="sleep-question"] .list-row { min-height: 44px; align-items: center; }
-  .viewport-modal[data-panel="sleep-question"] .list-cell-first { white-space: normal; }
 }
 .viewport-modal:is([data-panel="wait"], [data-panel="sleep"]) .list-row { padding-block: 5px; }
-.viewport-modal:is([data-panel="wait"], [data-panel="sleep"]) .list-cell-first { flex: 0 0 2ch; }
-.viewport-modal:is([data-panel="wait"], [data-panel="sleep"]) .list-row:not(.selected) .list-cell-first { color: var(--bn-yellow); }
-.viewport-modal:is([data-panel="wait"], [data-panel="sleep"]) .list-cell-rest { flex: 1; white-space: normal; font-size: inherit; }
+.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"]) .list-cell-first { flex: 0 0 2ch; }
+.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"]) .list-row:not(.selected) .list-cell-first { color: var(--bn-yellow); }
+.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"]) .list-cell-rest { flex: 1; white-space: normal; font-size: inherit; }
 .examine-dialog .edit-form,
 .viewport-modal:is([data-panel="wait"], [data-panel="sleep"]) .edit-form { flex-wrap: wrap; }
 .examine-dialog .edit-label,
@@ -4237,7 +4236,7 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   .viewport-modal[data-uilist="true"] .list-cursor { display: none; }
   .viewport-modal[data-uilist="true"] :is(.list-cell-first, .list-cell-rest) { white-space: pre; opacity: 1; font-size: inherit; }
   .viewport-modal[data-uilist="true"] :is(.list-empty, .muted) { grid-column: 1 / -1; padding: 0 1ch; }
-  .viewport-modal[data-uilist="true"]:is([data-panel="movement-mode"], [data-panel="wait"], [data-panel="sleep"], [data-panel="zone-activities"])
+  .viewport-modal[data-uilist="true"]:is([data-panel="movement-mode"], [data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"], [data-panel="zone-activities"])
     .list-row:not(.disabled-row) .list-cell-first { color: var(--bn-lgreen); }
   .viewport-modal[data-uilist="true"] .list-detail-pane {
     width: 0;
