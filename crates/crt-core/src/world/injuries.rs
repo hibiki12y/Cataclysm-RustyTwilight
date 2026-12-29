@@ -13,7 +13,7 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
 use super::disease::WoundCare;
-use super::{Happening, Item, Load, Outcome, World, MOVES_PER_TURN, PLAYER_MAX_HP};
+use super::{gates, Happening, Item, Load, Outcome, World, MOVES_PER_TURN, PLAYER_MAX_HP};
 use crate::{random::Random, BandageTreatment, BodyPart, DamageType, DressingRules, InjuryRules};
 
 const HOUR: u32 = 3600;
@@ -1165,6 +1165,9 @@ impl World<'_> {
         let trapped = self.trap_alert();
         let fallen = self.last_mount_fall().is_some();
         let noticed = self.timed_event_report();
+        // BN `game::mon_info` cancels an activity when more enemies are seen.
+        let mut sighted = (working.is_some() && self.in_wave(gates::WORK_SPOTS))
+            .then(|| self.enemies_seen(|m| self.can_see_monster(m)));
         while moves > 0 && self.hp > 0 {
             let partial = self.elapsed_moves % u64::from(MOVES_PER_TURN);
             let one_turn = moves.min(MOVES_PER_TURN - partial as u32);
@@ -1228,6 +1231,10 @@ impl World<'_> {
             moves -= slice;
             let symptoms = self.symptom_cost_since(start);
             let alarm = self.motion_alarm_since(start);
+            let spotted = sighted.as_mut().is_some_and(|before| {
+                let now = self.enemies_seen(|m| self.can_see_monster(m));
+                std::mem::replace(before, now) < now
+            });
             let interrupted = working.is_some_and(|available| {
                 alarm
                     || !available(self)
@@ -1237,6 +1244,7 @@ impl World<'_> {
                     || !trapped && self.trap_alert()
                     || self.blocked_damage > blocked
                     || self.nearby_work_threat()
+                    || spotted
             });
             if self.woke_up() || interrupted || self.vomit_woke_sleeper(start) || self.passed_out()
             {

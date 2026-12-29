@@ -287,6 +287,7 @@ pub const VEH_WORKSHOP: u16 = OPEN; // V09, V11
 pub const SMASH_SOUNDS: u16 = OPEN; // the sound of a blow, and one on a solid tile
 pub const WAIT_ASKS: u16 = OPEN; // a disturbed wait asks whether to stop
 pub const WORK_ASKS: u16 = OPEN; // and so does other disturbed work
+pub const WORK_SPOTS: u16 = OPEN; // work stops at a new enemy in sight, however far
 pub const WAIT_DANGER_INTERRUPT: u16 = OPEN; // LP-BUG-06
 pub const W_ALARM: u16 = OPEN; // W18
 pub const W_ATLAS: u16 = OPEN; // W08
