@@ -1353,6 +1353,122 @@ fn imported_effects_validate_clocks_intensities_and_body_parts() {
     }
 }
 
+fn glove_owner(worn: &[&str]) -> Value {
+    let mut raw = fixture();
+    raw["player"]["worn"] = worn.iter().map(|id| json!({"typeid": id})).collect();
+    raw["player"]["inv"] = json!([]);
+    raw
+}
+
+/// As in the client, weather is ready when the survivor dresses, but
+/// extremity gear only gets its thermal stats after the BN import.
+fn with_gloves(save: &BnSave) -> World<'static> {
+    let mut w = fresh();
+    w.enable_wave(save.wave().unwrap()).unwrap();
+    w.enable_environment(save.calendar(), 42).unwrap();
+    w.import_bn_save(save).unwrap();
+    w.enable_thermoregulation().unwrap();
+    w
+}
+
+fn resume_gloves(save: &BnSave, w: &World) -> World<'static> {
+    let mut restored = with_gloves(save);
+    restored
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(bytes(&restored), bytes(w));
+    restored
+}
+
+/// BN wears liners under tactical gloves. Restore both physical items,
+/// change their order, then take the outer pair off and put it back on.
+#[test]
+fn imported_gloves_keep_both_layers_after_dressing_and_resume() {
+    use crt_core::{Action, Outcome, Side};
+    let raw = glove_owner(&["gloves_liner", "gloves_tactical", "backpack"]);
+    let save = BnSave::parse(&encoded(raw), data()).unwrap();
+    let w = with_gloves(&save);
+    let find = |name| {
+        w.worn_armor_ids()
+            .find(|&id| w.item_id(w.instance(id).unwrap().kind) == name)
+            .unwrap()
+    };
+    let liner = find("gloves_liner");
+    let outer = find("gloves_tactical");
+    let mut w = resume_gloves(&save, &w);
+    let burden = w.hand_encumbrance(Side::Left);
+    assert_eq!(w.gloves_instance(), Some(outer));
+    assert!(w.move_armor(liner, true));
+    let mut w = resume_gloves(&save, &w);
+    assert_eq!(w.gloves_instance(), Some(liner));
+    let item = w.instance(liner).unwrap().kind;
+    assert_eq!(
+        w.apply(Action::ToggleInstance(liner)),
+        Outcome::Removed(item)
+    );
+    let mut w = resume_gloves(&save, &w);
+    assert_eq!(w.gloves_instance(), Some(outer));
+    assert!(w.hand_encumbrance(Side::Left) < burden);
+    assert_eq!(w.apply(Action::ToggleInstance(liner)), Outcome::Worn(item));
+    let w = resume_gloves(&save, &w);
+    assert_eq!(w.gloves_instance(), Some(outer));
+    assert_eq!(w.hand_encumbrance(Side::Left), burden);
+    assert!(w.instance(liner).unwrap().equipped);
+}
+
+/// A single glove pair before boots must keep its place on reload. A
+/// repeated physical id or a forged layer order must still fail to load.
+#[test]
+fn imported_gloves_before_boots_preserve_and_validate_worn_ids() {
+    let raw = glove_owner(&["gloves_tactical", "boots_combat", "webbing_belt"]);
+    let save = BnSave::parse(&encoded(raw), data()).unwrap();
+    let w = with_gloves(&save);
+    let w = resume_gloves(&save, &w);
+    let glove = w.gloves_instance().unwrap();
+    assert_eq!(w.worn_armor_ids().next(), Some(glove));
+    for (field, value) in [
+        ("worn", json!([glove, glove])),
+        ("layer_order", json!([glove, glove])),
+        ("shield_side", json!(crt_core::Side::Left)),
+    ] {
+        let mut invalid = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        invalid["inventory"][field] = value;
+        let invalid = serde_json::from_value(invalid).unwrap();
+        assert!(with_gloves(&save)
+            .restore_snapshot(&invalid, |_| unreachable!())
+            .is_err());
+    }
+}
+
+/// Only current imports layer the two gloves. The inner fencing glove
+/// makes the left hand busier, so the shield must go on the right.
+#[test]
+fn imported_gloves_keep_the_legacy_slot_outside_current_imports() {
+    use crt_core::{Side, Wave};
+    let raw = glove_owner(&[
+        "gauntlet_fencing_l",
+        "gloves_leather",
+        "shield_wooden",
+        "backpack",
+    ]);
+    let old = before_last_turns(raw.clone());
+    let current = BnSave::parse(&encoded(raw), data()).unwrap();
+    let w = resume_gloves(&current, &with_gloves(&current));
+    assert_eq!(w.worn_armor_ids().count(), 4);
+    assert_eq!(w.shield_side(), Some(Side::Right));
+    let mut local = fresh();
+    local.enable_wave(Wave::CURRENT).unwrap();
+    local.equip_profile(current.profile()).unwrap();
+    for w in [local, resume_gloves(&old, &with_gloves(&old))] {
+        let glove = w.gloves_instance().unwrap();
+        assert_eq!(
+            w.item_id(w.instance(glove).unwrap().kind),
+            "gauntlet_fencing_l"
+        );
+        assert_eq!(w.worn_armor_ids().count(), 3);
+    }
+}
+
 fn shield_owner() -> Value {
     let mut raw = fixture();
     let p = &mut raw["player"];

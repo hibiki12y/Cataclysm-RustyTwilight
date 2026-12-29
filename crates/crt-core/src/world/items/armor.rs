@@ -16,8 +16,9 @@ use crate::{ArmorProfile, ArmorStats, BodyPart, BodySite, CoverPart, Side, Split
 #[derive(Clone, Debug, Default)]
 pub(in crate::world) struct Worn {
     /// Clothing and shield in dressing order for ties on a blocking layer.
-    /// Other garments keep their original position before gloves and shield.
+    /// Native imports can include several pairs of gloves among these layers.
     layers: Vec<u64>,
+    /// The single glove slot for games without imported glove layers.
     gloves: Option<u64>,
     shield: Option<(u64, Side)>,
     /// Splints and their limbs. They are no armor.
@@ -320,8 +321,21 @@ impl World<'_> {
             + self.implant_encumbrance(part.id())
     }
 
+    /// A BN import can dress the survivor before thermoregulation recognizes
+    /// gloves. Keep them in the same layers when restoring the dressed body.
+    fn layered_gloves(&self) -> bool {
+        self.items.native_inventory && self.layer_penalties_enabled()
+    }
+
+    /// The outermost pair, including a layer order chosen by the survivor.
     pub fn gloves_instance(&self) -> Option<u64> {
-        self.items.worn.gloves
+        if !self.layered_gloves() {
+            return self.items.worn.gloves;
+        }
+        self.armor_order().into_iter().rfind(|id| {
+            self.armor_stats(self.items.batches[id].kind)
+                .is_some_and(ArmorStats::is_gloves)
+        })
     }
 
     pub fn shield_instance(&self) -> Option<u64> {
@@ -544,16 +558,16 @@ impl World<'_> {
     fn preferred_side(&self, shield: ArmorStats) -> Side {
         let burden = |side| {
             let arm_cost = self.worn_burden(arm(side));
-            let hand_cost = self
-                .glove_stats()
-                .filter(|a| shield.covers_hand(side, None) && a.covers_hand(side, None))
-                .map_or(0, |a| u32::from(a.encumbrance));
-            let split_cost: u32 = self
-                .split_clothing()
+            let hand_cost: u32 = self
+                .items
+                .worn
+                .clothing()
+                .chain(self.items.worn.gloves)
                 .filter(|_| shield.covers_hand(side, None))
+                .filter_map(|id| self.armor_instance_stats(id))
                 .map(|a| a.encumbrance_hand(side))
                 .sum();
-            arm_cost + hand_cost + split_cost
+            arm_cost + hand_cost
         };
         if burden(Side::Left) <= burden(Side::Right) {
             Side::Left
@@ -660,7 +674,7 @@ impl World<'_> {
         let worn = &self.items.worn;
         if stats.is_shield() {
             worn.shield.is_none()
-        } else if stats.is_gloves() {
+        } else if stats.is_gloves() && !self.layered_gloves() {
             worn.gloves.is_none()
         } else {
             !worn.clothing().any(|old| self.overlaps(old, kind, stats))
@@ -675,7 +689,7 @@ impl World<'_> {
             }
             worn.shield = Some((id, self.preferred_side(stats)));
             worn.layers.push(id);
-        } else if stats.is_gloves() {
+        } else if stats.is_gloves() && !self.layered_gloves() {
             worn.gloves = Some(id);
         } else {
             let kind = self.items.batch(id).expect("selected garment").1.kind;
