@@ -432,7 +432,7 @@ impl Progress {
                 installed.push(id);
             }
         }
-        world.enable_surgery(&installed, self.power_j, intelligence)?;
+        world.enable_imported_surgery(&installed, self.power_j, intelligence)?;
         world.activate_imported_bionics(&self.active)?;
         world.import_implant_fuel(&self.fuel, &self.startup, &self.auto_start)?;
         self.body.apply(world)?;
