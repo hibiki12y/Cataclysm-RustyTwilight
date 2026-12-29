@@ -162,6 +162,32 @@ mod tests {
         assert_eq!((dark, lit), (16, 2));
     }
 
+    /// A weak lamp must not make a room as bright as the open ground. Its light
+    /// eight squares away has the same whole number as a sky without a moon. The
+    /// survivor sees two squares, as in a room without the lamp, and the lamp.
+    #[test]
+    fn a_weak_lamp_does_not_open_the_roof() {
+        let data = crate::catalog::checkout::data();
+        let mut cells = vec![
+            crate::map::Cell {
+                terrain: data.terrain("t_floor").unwrap(),
+                furniture: None,
+            };
+            21 * 21
+        ];
+        cells[10 * 21 + 12].furniture = data.furniture("f_glowingbulb");
+        let at = |x| crate::Point { x, y: 10 };
+        let map = crate::Map::from_cells(data, 21, 21, cells);
+        let mut w = World::new(map, at(1)).unwrap();
+        w.enable_wave(crate::Wave::CURRENT).unwrap();
+        w.enable_senses(crate::Calendar::new(0, 0, 30).unwrap())
+            .unwrap();
+        assert_eq!(w.ambient_light(), 1);
+        let seen: Vec<_> = (2..=6).filter(|&x| w.can_see(at(x))).collect();
+        assert_eq!(seen, [2, 3]);
+        assert!(w.can_see(at(12)));
+    }
+
     /// A square far away needs more light for its colors than one nearby.
     #[test]
     fn colors_fade_with_the_distance() {

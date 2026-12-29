@@ -8,7 +8,8 @@ fn recruitment(close: bool) -> Session<'static> {
     let maps = dir.join("maps/-1.-1.0");
     fs::create_dir_all(&maps).unwrap();
     let x = if close { -14 } else { -38 };
-    // At noon the far cabin is in plain sight. Midnight has a new moon.
+    // The far tracker must be out of sight. At noon the survivor sees 60
+    // squares, as in Bright Nights, and at midnight with a new moon only four.
     let turn = if close { 43200 } else { 0 };
     let source = json!({"turn":turn,"player":{"id":1,"name":"Explorer","abs_pos":[x,-13,0],
         "str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000}});

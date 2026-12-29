@@ -216,7 +216,9 @@ fn noon(s: &BnSave) -> World<'static> {
 }
 
 /// An inaccessible upper submap can admit sunlight without becoming
-/// a destination or contributing its own monsters to the lower floor.
+/// a destination or contributing its own monsters to the lower floor. As in BN
+/// `build_sunlight_cache`, the four neighbors of a hole get the full light, and
+/// a corner gets the light that spreads there in two steps.
 #[test]
 fn native_dog_daylight_uses_a_saved_ceiling_and_survives_source_deletion() {
     let files = Files::new();
@@ -225,24 +227,30 @@ fn native_dog_daylight_uses_a_saved_ceiling_and_survives_source_deletion() {
     files.map(&ground);
     let legacy = noon(&files.load().unwrap());
     assert!(legacy.light_at(legacy.player()) < legacy.ambient_light());
-    // The only opening is one square southeast of the player.
-    for open in ["t_open_air", "t_ramp_down_low"] {
+    // The only opening is one square southeast and then east of the player.
+    for (before, open, percent) in [
+        (78, "t_open_air", 86),
+        (78, "t_ramp_down_low", 86),
+        (66, "t_open_air", 100),
+        (66, "t_ramp_down_low", 100),
+    ] {
         ceiling(
             &files,
             1,
-            json!([["t_flat_roof", 78], open, ["t_flat_roof", 65]]),
+            json!([["t_flat_roof", before], open, ["t_flat_roof", 143 - before]]),
         );
         let s = files.load().unwrap();
         assert_eq!(s.floor_heights(), [0]);
         let w = noon(&s);
         assert_eq!(w.monsters().len(), 1);
         assert!(w.ambient_light() > 40);
-        assert_eq!(w.light_at(w.player()), w.ambient_light());
+        let light = u16::from(w.ambient_light()) * percent / 100;
+        assert_eq!(u16::from(w.light_at(w.player())), light);
         let west = Point {
             x: w.player().x - 1,
             y: w.player().y,
         };
-        assert!(w.light_at(west) < w.ambient_light());
+        assert!(w.light_at(west) < w.light_at(w.player()));
     }
     let s = files.load().unwrap();
     let live = noon(&s).snapshot().unwrap();

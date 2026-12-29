@@ -1056,6 +1056,59 @@ fn aim_info_hides_unseen_monster_and_watcher_redacts_seed_with_new_fields() {
     assert!(!wire_json.to_string().contains(&seed_str));
 }
 
+/// What: a monster and a thing in a dark room are in no frame, for the player or
+/// a watcher, until a lamp shows them. Why: by the rules of Bright Nights the
+/// survivor sees two squares there, so more squares hide something than before.
+/// How: at midnight, put both on squares that only the lamp shows, and look for
+/// their names in the whole frame before and after the lamp goes on.
+#[test]
+fn a_dark_room_hides_its_monster_and_its_things_from_every_frame() {
+    use crate::view::{snapshot::Snapshot, Language};
+    let (data, maps) = crate::client::tests::checkout();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        clock: crate::mission::ClockStart {
+            hour: Some(0),
+            ..Default::default()
+        },
+        survivor: Some(Survivor::new(data)),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    let dark = &game.mission.world;
+    let mut lit = dark.clone();
+    lit.apply(crt_core::Action::ToggleLight);
+    let (width, height) = (dark.map().width(), dark.map().height());
+    let hidden: Vec<_> = (0..height)
+        .flat_map(|y| (0..width).map(move |x| Point { x, y }))
+        .filter(|&p| dark.map().at(p).unwrap().terrain.id == "t_floor")
+        .filter(|&p| dark.map().at(p).unwrap().furniture.is_none())
+        .filter(|&p| lit.can_see(p) && !dark.can_see(p) && dark.npc_at(p).is_none())
+        .collect();
+    let [lair, spot, ..] = hidden[..] else {
+        panic!("{hidden:?}");
+    };
+    let world = &mut game.mission.world;
+    world.spawn_monster(lair, "mon_zombie_hulk").unwrap();
+    world.place_item_by_id(spot, "anvil", 1).unwrap();
+    let frames = |game: &Session| {
+        let snap = Snapshot::new(game, Default::default(), Language::En);
+        [false, true].map(|watcher| {
+            let mut encoder = super::delta::SceneEncoder::new();
+            let wire = encoder.encode_for_role(&snap, watcher);
+            serde_json::to_string(&wire).unwrap()
+        })
+    };
+    for frame in frames(&game) {
+        assert!(!frame.contains("hulk") && !frame.contains("anvil"));
+    }
+    game.replay("^").unwrap();
+    for frame in frames(&game) {
+        assert!(frame.contains("hulk") && frame.contains("anvil"));
+    }
+}
+
 /// Checks that `read_frame_with` keeps partial header, mask, and payload bytes
 /// across `TimedOut`/`WouldBlock` pauses, and that a live WebSocket command
 /// split across pauses longer than `WS_READ_TIMEOUT` (200 ms) decodes intact.
