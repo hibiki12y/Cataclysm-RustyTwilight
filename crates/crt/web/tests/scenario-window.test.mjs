@@ -281,6 +281,30 @@ test('steps ahead stop before anything that is not open ground', () => {
   assert.equal(reach(aboard), 2);
 });
 
+/// At night most of the way is out of sight, but the browser has seen it. Show
+/// a street, then only remember it. The survivor may walk ahead up to a wall,
+/// a parked car or a square that this browser never saw.
+test('steps ahead cross squares that were seen before', () => {
+  const renderer = new MapRenderer({ getContext: () => ({}) });
+  const reader = new SceneReconstructor();
+  const base = { ...edge('bn/start', 0, 0, [0, 0]), width: 9, ids: ['t_street', 't_wall'],
+    looks: { t_street: { color: 7, walk: true }, t_wall: { color: 7 } } };
+  const reach = way => {
+    const at = x => ({ x, y: 0 });
+    renderer.resetMemory();
+    reader.reset();
+    const cells = way.map((extra, x) => extra && { seen: 'shown', at: at(x), terrain: { id: 0, glyph: '.' }, ...extra });
+    renderer.rememberShownCells(reader.apply({ ...base, cells: cells.filter(Boolean) }), 1);
+    const night = reader.apply({ ...base, delta: true, ids: undefined, cells: [], mem: way.map((_, x) => [x, 0, '.']).slice(1) });
+    renderer.rememberShownCells(night, 2);
+    return renderer.walkAhead(night, [[1, 0], [1, 0], [1, 0], [1, 0]]).x;
+  };
+  assert.equal(reach([{}, {}, {}, {}, {}]), 4);
+  assert.equal(reach([{}, {}, {}, { terrain: { id: 1, glyph: '#' } }, {}]), 2);
+  assert.equal(reach([{}, {}, { contents: { vehicle: { id: 0, glyph: 'o' } } }, {}, {}]), 1);
+  assert.equal(reach([{}, {}, {}, null, {}]), 2);
+});
+
 /// The queue holds what the server has not answered. Steps after another
 /// command stay out of the picture, and so does everything after a stall.
 test('only confirmed kinds of steps count as steps ahead', () => {
