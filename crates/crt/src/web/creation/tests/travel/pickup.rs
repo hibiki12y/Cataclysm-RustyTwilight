@@ -530,6 +530,120 @@ fn pickup_overflow_wear_stow_and_drop_are_explicit_and_replayable() {
     reload(&old);
 }
 
+/// BN asks about an anvil that is too heavy and about a bucket with a rag in
+/// it, before it looks at the room. What: the texts, the order and the keys of
+/// both questions. Why: the anvil was only refused, and the bucket lost its
+/// contents without a word. How: answer each question in the browser's list,
+/// reload at the question, and replay the recorded commands from the start.
+#[test]
+fn pickup_asks_about_heavy_items_and_filled_buckets() {
+    let start = |id: &str| {
+        let (mut game, here, knife, _) = sheets(true, 0);
+        let world = &mut game.mission.world;
+        let item = world.place_single_by_id(here, id).unwrap();
+        if id == "bucket" {
+            let rag = world.place_single_by_id(here, "rag").unwrap();
+            world.nest_test_item(rag, item);
+        }
+        (reload(&game), knife, item)
+    };
+    let labels = |game: &Session, language| {
+        let snap = Snapshot::for_web(game, Default::default(), language);
+        let inv = serde_json::to_value(snap.inventory.unwrap()).unwrap();
+        let rows = snap.actions.into_iter();
+        let rows = rows.map(|row| (row.key.unwrap(), row.label)).collect();
+        (inv["pickup"]["overflow"].as_str().unwrap().to_owned(), rows)
+    };
+    type Shown = (String, Vec<(char, String)>);
+    let texts = |question: &str, rows: &[(char, &str)]| -> Shown {
+        let rows = rows.iter().map(|&(key, text)| (key, text.to_owned()));
+        (question.to_owned(), rows.collect())
+    };
+
+    let (first, _, anvil) = start("anvil");
+    let mut game = reload(&first);
+    let mut desk = Table::new(&game);
+    mark_sheets(&mut game, &mut desk);
+    assert_eq!(
+        labels(&game, Language::En),
+        texts(
+            "The anvil is too heavy!",
+            &[('w', "Dispose of pocket knife and wield anvil")]
+        )
+    );
+    assert!(labels(&game, Language::Ko)
+        .0
+        .ends_with("(은)는 너무 무겁다!"));
+    let mut game = reload(&game);
+    desk.type_keys("w2", &mut game);
+    assert_eq!(game.mission.world.weapon_instance(), Some(anvil));
+    let mut replay = reload(&first);
+    replay.replay(game.commands()).unwrap();
+    assert_same(&game, &replay, "heavy");
+
+    let (first, _, bucket) = start("bucket");
+    let mut game = reload(&first);
+    let mut desk = Table::new(&game);
+    mark_sheets(&mut game, &mut desk);
+    let (question, rows): Shown = labels(&game, Language::En);
+    assert_eq!(question, "Can't stash bucket while it's not empty");
+    let keys: Vec<_> = rows.iter().map(|row| row.0).collect();
+    let room = game.mission.world.load();
+    let fits = room.storage_ml - room.volume_ml >= 5000;
+    assert_eq!(keys, if fits { vec!['w', 's'] } else { vec!['w'] });
+    assert!(game.commands().is_empty());
+    desk.type_keys("w2", &mut game);
+    let world = &game.mission.world;
+    assert_eq!(world.weapon_instance(), Some(bucket));
+    assert_eq!(world.nested(bucket).count(), 1);
+    let mut replay = reload(&first);
+    replay.replay(game.commands()).unwrap();
+    assert_same(&game, &replay, "held bucket");
+}
+
+/// The spill answer needs room for the bucket. Give the survivor a backpack,
+/// and check the text, the recorded key and the rag that goes into the bag.
+#[test]
+fn pickup_spills_a_bucket_first() {
+    let (mut game, here, _, _) = sheets(false, 0);
+    let pack = give(&mut game, "backpack");
+    let world = &mut game.mission.world;
+    if !world.instance(pack).unwrap().equipped {
+        world.apply(crt_core::Action::ToggleInstance(pack));
+    }
+    let bucket = world.place_single_by_id(here, "bucket").unwrap();
+    let rag = world.place_single_by_id(here, "rag").unwrap();
+    world.nest_test_item(rag, bucket);
+    let first = reload(&game);
+    let mut desk = Table::new(&game);
+    mark_sheets(&mut game, &mut desk);
+    crate::controls::gear_testing::check_frames(&game, |lang| {
+        vec![
+            lang.text(
+                "비어 있지 않으면 보관할 수 없습니다.",
+                "Can't stash bucket while it's not empty",
+            )
+            .into(),
+            "[w]".into(),
+            lang.text("(을)를 줍는다.", "[s] Spill rag, then pick up bucket")
+                .into(),
+        ]
+    });
+    let mut game = reload(&game);
+    let before = game.mission.world.elapsed_moves();
+    desk.press(Input::Char('s'), &mut game);
+    let world = &game.mission.world;
+    assert_eq!(world.elapsed_moves() - before, 100);
+    assert_eq!(world.nested(bucket).count(), 0);
+    for id in [bucket, rag] {
+        assert_eq!(world.instance(id).unwrap().position, None);
+    }
+    assert_eq!(game.commands(), format!(",{bucket}_"));
+    let mut replay = reload(&first);
+    replay.replay(game.commands()).unwrap();
+    assert_same(&game, &replay, "spill");
+}
+
 /// A partial quantity fitting in the bag needs no question. An empty hand
 /// can take exactly one extra sheet without silently taking the third.
 #[test]

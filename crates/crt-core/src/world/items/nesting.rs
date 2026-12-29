@@ -90,6 +90,16 @@ pub(super) fn is_bucket(def: &ItemDefinition) -> bool {
 }
 
 impl World<'_> {
+    /// BN `item::is_bucket_nonempty`, for the contents that a pickup spills.
+    pub(in crate::world) fn filled_bucket(&self, id: u64) -> bool {
+        self.holds_standing_drink(id)
+            || (self.holds_solids(id)
+                && self.in_wave(gates::ITEMS_NESTED_STORAGE_MOVES)
+                && (self.instance(id))
+                    .and_then(|it| self.item_definition(it.kind))
+                    .is_some_and(is_bucket))
+    }
+
     /// BN spills the solids of a bucket when it is picked up or loaded
     /// (item::on_pickup, vehicle::add_item).
     pub(in crate::world) fn spill_bucket(&mut self, id: u64, at: Point) {

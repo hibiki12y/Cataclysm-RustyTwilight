@@ -180,6 +180,29 @@ fn a_resident_dodges_both_attackers() {
     assert!(missed > 0 && missed < 200, "{missed}");
 }
 
+/// A garment taken into the hands from the pickup question is no weapon of
+/// the catalog, but BN `Character::melee_attack` swings whatever is held. Why:
+/// each blow at a person missed. How: hold a sheet and count the hits.
+#[test]
+fn a_held_garment_can_hit_a_resident() {
+    let mut w = open();
+    w.set_manual_pickup(true);
+    let sheet = w.place_single_by_id(at(11, 11), "sheet").unwrap();
+    let kind = w.instance(sheet).unwrap().kind;
+    assert!(w.weapon_stats(kind).is_none());
+    w.apply(Action::EquipPickup(sheet, crate::PickupGear::Wield));
+    assert_eq!(w.weapon_instance(), Some(sheet));
+    let full = w.npc(1).unwrap().hp;
+    let (mut hits, mut cost) = (0, 0);
+    for _ in 0..200 {
+        w.npc_mut(1).features.defense = None;
+        hits += u32::from(w.strike_npc(at(10, 10), &mut cost) != Outcome::Missed);
+        w.npc_mut(1).hp = full;
+        w.npc_mut(1).features.profile = None;
+    }
+    assert!(hits > 0 && hits < 200, "{hits}");
+}
+
 /// A sleeper and a resident under narcosis cannot dodge, a snare halves the
 /// dodge (`Character::get_dodge`).
 #[test]

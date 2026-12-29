@@ -1541,10 +1541,10 @@ impl World<'_> {
 
     pub(super) fn pickup(&mut self, id: u64) -> Outcome {
         let preview = self.pickup_preview(id);
-        self.finish_pickup(id, preview)
+        self.finish_pickup(id, preview, false)
     }
 
-    fn finish_pickup(&mut self, id: u64, preview: Outcome) -> Outcome {
+    fn finish_pickup(&mut self, id: u64, preview: Outcome, keeps: bool) -> Outcome {
         let worn = matches!(preview, Outcome::Worn(_));
         let held = self.weapon_instance();
         match preview {
@@ -1557,7 +1557,9 @@ impl World<'_> {
         }
         let item = self.instance(id).expect("validated pickup");
         self.collect(item);
-        self.spill_bucket(id, self.player);
+        if !keeps {
+            self.spill_bucket(id, self.player);
+        }
         self.put_away_drink(id);
         if let Some(old) = held {
             self.put_away_drink(old);
@@ -1864,6 +1866,7 @@ impl World<'_> {
             }
             Outcome::Stowed(_) => {
                 self.items.equip_weapon(None);
+                self.spill_stowed(id);
                 #[cfg(feature = "lua")]
                 self.lua_on_unwield(id);
             }

@@ -369,7 +369,7 @@ fn parked_firelight_matches_individual_queries() -> Result<()> {
 fn a_strong_lamp_reaches_far_across_a_border() -> Result<()> {
     let west = Point { x: 119, y: 60 };
     let lamp = Point { x: 100, y: 60 };
-    for (wave, light) in [("0.210.0", 7), ("0.209.0", 0)] {
+    for (wave, light) in [("0.211.0", 7), ("0.210.0", 0), ("0.209.0", 0)] {
         let (mut world, next, _) = rooms(west, None)?;
         let mut home = world.map.clone();
         let data = home.catalog();
