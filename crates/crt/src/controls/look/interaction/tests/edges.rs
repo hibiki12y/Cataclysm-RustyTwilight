@@ -161,7 +161,7 @@ fn edge_examine_curtains_keeps_the_prompt_view_and_messages() {
         let list = current(&copy, lang).unwrap();
         assert_eq!(
             list.title,
-            lang.text("커튼을 어떻게 하시겠습니까?", "Do what with the curtains?")
+            lang.text("커튼으로 뭘 할까요?", "Do what with the curtains?")
         );
         assert_eq!(list.rows.len(), 2);
         assert!(list.rows[0].selected && list.rows[0].enabled);
@@ -222,7 +222,7 @@ fn edge_examine_curtains_disables_peek_when_drawn_back() {
     table.press(Input::Esc, &mut game);
     assert_eq!(game.mode, Mode::Move);
     assert_eq!(message(&game, Language::En), "Never mind.");
-    assert_eq!(message(&game, Language::Ko), "그만둡니다.");
+    assert_eq!(message(&game, Language::Ko), "아무것도 하지 않습니다.");
     assert!(game.mission.world.neighbor_curtain(dir).is_some());
     assert_eq!(game.mission.world.elapsed_moves(), before);
     table.press(Input::Enter, &mut copy);

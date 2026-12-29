@@ -161,7 +161,7 @@ impl World<'_> {
             .ok_or_else(|| words("뛸 수 없습니다.", "You cannot jump."))?;
         if s.strength < LEAP_STRENGTH {
             return Err(words(
-                "힘이 모자라 뛰어넘을 수 없습니다.",
+                "장애물을 뛰어넘기엔 너무 약합니다.",
                 "You are too weak to jump over an obstacle.",
             ));
         }
@@ -173,7 +173,7 @@ impl World<'_> {
         }
         if self.injuries.as_ref().is_some_and(|i| !i.can_run()) {
             return Err(words(
-                "뛰려면 두 다리가 멀쩡해야 합니다.",
+                "멀쩡한 다리가 둘 있어야 뛰어오를 수 있습니다.",
                 "You need two functional legs to jump.",
             ));
         }
@@ -182,7 +182,7 @@ impl World<'_> {
         }
         if self.swimming() {
             return Err(words(
-                "물에서는 뛸 수 없습니다.",
+                "물에서 뛰어오를 수 없습니다.",
                 "You cannot jump from water.",
             ));
         }
@@ -194,7 +194,7 @@ impl World<'_> {
         }
         if self.posture() == crate::Posture::Prone || self.downed_at(self.elapsed_moves) {
             return Err(words(
-                "일어서야 뛸 수 있습니다.",
+                "뛰어오르려면 우선 일어서야 합니다!",
                 "You need to stand up in order to jump!",
             ));
         }
@@ -405,7 +405,7 @@ impl World<'_> {
         let mut said = vec![if bashes_window {
             words("창문을 깨고 뛰어듭니다.", "You crash through the window.")
         } else {
-            words("건너뛰었습니다.", "You leap across.")
+            words("펄쩍 뛰어넘습니다.", "You leap across.")
         }];
         if let Some((part, amount)) = cut {
             self.hurt(part, DamageType::Cut, amount);
@@ -469,7 +469,7 @@ impl World<'_> {
         let below = self.footing(p)?;
         if !self.footing_free(&below.zone, p) {
             return Err(words(
-                "아래가 막혀 있어 내려갈 수 없습니다.",
+                "그곳으로 내려갈 수 없습니다.",
                 "You can't climb down there.",
             ));
         }
@@ -613,7 +613,7 @@ impl World<'_> {
         if hauled {
             self.tell_haul_stopped();
         }
-        Ok(vec![words("아래로 내려왔습니다.", "You climb down.")])
+        Ok(vec![words("기어내려옵니다.", "You climb down.")])
     }
 
     /// The squares of the floor above that a climb from here can end on.
@@ -634,7 +634,7 @@ impl World<'_> {
             })?;
         if !self.open_air(&above, self.player) {
             return Err(words(
-                "머리 위가 천장에 막혀 있습니다.",
+                "올라갈 수가 없습니다 - 머리 위에 천장이 있습니다.",
                 "You can't climb here - there's a ceiling above your head.",
             ));
         }
@@ -683,7 +683,7 @@ impl World<'_> {
             let s = self.survivor.context("missing survivor")?;
             if s.stamina < cost * 3 {
                 return Err(words(
-                    "너무 지쳐 오를 수 없습니다.",
+                    "기어오르기에는 너무 피곤합니다.",
                     "You are too exhausted to climb.",
                 )
                 .into());
@@ -705,7 +705,7 @@ impl World<'_> {
             if slip {
                 self.advance_travel(self.elapsed_cost(spent))?;
                 return Ok(vec![words(
-                    "오르다가 미끄러져 다시 내려왔습니다.",
+                    "미끄러져서 떨어졌습니다.",
                     "You slip while climbing and fall down again.",
                 )]);
             }
