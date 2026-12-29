@@ -1,12 +1,13 @@
 //! The `description` texts of the data, read on first use. The main load
 //! drops them, so no rule and no fingerprint depends on them.
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 
 use anyhow::Result;
 use serde_json::Value;
 
 use super::optional::{self, Layers, Selection};
 use super::Catalog;
+use crate::{fingerprint::Fingerprint, random::Random};
 
 /// The record groups that share one id space for descriptions.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -81,6 +82,7 @@ const RECORDS: Selection = Selection {
         "GUNMOD",
         "BATTERY",
         "BIONIC_ITEM",
+        "snippet",
     ],
     project: |row| row.pick(|key| wanted(row.kind(), key)).map(Some),
     whole: |mut row| {
@@ -108,13 +110,14 @@ fn wanted(kind: &str, key: &str) -> bool {
             | "description"
             | "intensity_levels"
             | "group"
-    ) || matches!(key, "looks_like" | "symbol" | "color") && drawn(kind)
+    ) || matches!(key, "looks_like" | "symbol" | "color" | "snippet_category") && drawn(kind)
         || matches!(
             (kind, key),
             ("overmap_terrain", "sym" | "color" | "flags")
                 | ("rotatable_symbol", "tuple")
                 | ("overlay_order", "overlay_ordering")
                 | ("mutation", "flags")
+                | ("snippet", "category" | "text")
         )
 }
 
@@ -135,6 +138,7 @@ fn drawn(kind: &str) -> bool {
             | "construction"
             | "npc_class"
             | "faction"
+            | "snippet"
     )
 }
 
@@ -278,6 +282,60 @@ pub(crate) struct Descriptions {
     looks: BTreeMap<String, TileLook>,
     overlays: BTreeMap<String, i32>,
     mutation_flags: BTreeMap<String, Vec<String>>,
+    writings: Writings,
+}
+
+/// The texts that take the place of the description of a single item, such as
+/// a note, a newspaper or a printed mug (BN `itype::snippet_category`).
+#[derive(Debug, Default)]
+struct Writings {
+    /// The category of an item type. A list of its own is named after it.
+    items: BTreeMap<String, String>,
+    /// The ids of a category in their order. BN gives an item no other text.
+    categories: BTreeMap<String, Vec<String>>,
+    texts: BTreeMap<String, EntryText>,
+}
+
+impl Writings {
+    /// BN keeps the first text of an id.
+    fn add(&mut self, category: &str, entry: &Value) {
+        let (Some(id), Some(text)) = (entry["id"].as_str(), entry.get("text").and_then(text_entry))
+        else {
+            return;
+        };
+        if let Entry::Vacant(place) = self.texts.entry(id.to_owned()) {
+            place.insert(text);
+            let ids = self.categories.entry(category.to_owned()).or_default();
+            ids.push(id.to_owned());
+        }
+    }
+
+    fn read(rows: &[Value], items: Vec<Record<'_>>) -> Self {
+        let mut all = Self::default();
+        for row in rows.iter().filter(|row| row["type"] == "snippet") {
+            let category = row["category"].as_str().unwrap_or_default();
+            match row["text"].as_array() {
+                Some(entries) => entries.iter().for_each(|entry| all.add(category, entry)),
+                None => all.add(category, row),
+            }
+        }
+        for (id, _, _, row) in &items {
+            for entry in row["snippet_category"].as_array().into_iter().flatten() {
+                all.add(&format!("auto:{id}"), entry);
+            }
+        }
+        // As in BN, a child does not take the category of its parent.
+        all.items = resolve(items, |row, _| match &row["snippet_category"] {
+            Value::String(category) => Some(category.clone()),
+            Value::Array(_) => Some(format!("auto:{}", optional::id(row).ok()?)),
+            _ => None,
+        });
+        let used: BTreeSet<_> = all.items.values().collect();
+        all.categories.retain(|category, _| used.contains(category));
+        let kept: BTreeSet<_> = all.categories.values().flatten().collect();
+        all.texts.retain(|id, _| kept.contains(id));
+        all
+    }
 }
 
 /// A plain string, or an object with `str`, `str_sp`, or `male` (professions).
@@ -344,7 +402,7 @@ fn resolve<T: Clone>(
 }
 
 /// An id, whether it is abstract, its parent and the record.
-type Entry<'v> = (String, bool, Option<String>, &'v Value);
+type Record<'v> = (String, bool, Option<String>, &'v Value);
 
 impl Descriptions {
     pub(crate) fn load(layers: Layers) -> Result<Self> {
@@ -353,7 +411,7 @@ impl Descriptions {
     }
 
     fn read(rows: &[Value]) -> Self {
-        let mut groups: [Vec<Entry>; 6] = Default::default();
+        let mut groups: [Vec<Record>; 6] = Default::default();
         let mut names: [BTreeMap<String, EntryText>; 12] = Default::default();
         let mut construction_groups: BTreeMap<String, EntryText> = BTreeMap::new();
         let mut constructions: Vec<(String, String)> = Vec::new();
@@ -483,6 +541,7 @@ impl Descriptions {
                     }
                     continue;
                 }
+                Some("snippet") => continue,
                 Some("faction") => {
                     if let (Ok(id), Some(entry)) =
                         (optional::id(row), row.get("name").and_then(text_entry))
@@ -581,6 +640,7 @@ impl Descriptions {
             looks.append(&mut table);
         }
         let [terrain, furniture, monsters, items, fields, _] = groups;
+        let writings = Writings::read(rows, items.clone());
         let own = |row: &Value, base: Option<&EntryText>| {
             row.get("description")
                 .and_then(text_entry)
@@ -615,6 +675,7 @@ impl Descriptions {
             looks,
             overlays,
             mutation_flags,
+            writings,
         }
     }
 
@@ -701,6 +762,32 @@ impl Catalog {
     pub fn description_entry(&self, of: Described, id: &str) -> Option<(&str, Option<&str>)> {
         let entry = self.descriptions().tables[of as usize].get(id)?;
         (!entry.text.is_empty()).then_some((entry.text.as_str(), entry.context.as_deref()))
+    }
+
+    /// The text on one item of this type, in place of the description. `known`
+    /// is the id that the item brings along. Without one, `key` picks a text:
+    /// the same key always gets the same one, and it changes for few keys when
+    /// the data gains or loses a text.
+    pub fn writing(&self, item: &str, known: Option<&str>, key: u64) -> Option<&str> {
+        let all = &self.descriptions().writings;
+        let id = match known {
+            Some(id) => id,
+            None => {
+                let ids = all.categories.get(all.items.get(item)?)?;
+                ids.iter().max_by_key(|id| {
+                    let mut hash = Fingerprint::new();
+                    hash.record(&(key, id)).ok()?;
+                    Some(Random(hash.finish()).next())
+                })?
+            }
+        };
+        Some(all.texts.get(id)?.text.as_str())
+    }
+
+    /// Every text that [`Self::writing`] can give.
+    pub fn writings(&self) -> impl Iterator<Item = &str> {
+        let texts = self.descriptions().writings.texts.values();
+        texts.map(|entry| entry.text.as_str())
     }
 
     /// The English name of a field at this intensity, from 1.
@@ -876,6 +963,48 @@ mod tests {
         }
         assert_eq!(all.overmap_display("bridge"), None);
         assert_eq!(all.overmap_display("unregistered"), None);
+    }
+
+    /// Which text a single item gets: the one that it brings along, or one of
+    /// its type that depends on nothing but the key. An item that was made
+    /// before a new text came into the data must mostly keep its own, because
+    /// no save says which one it was. A child has no texts of its parent, as
+    /// in BN. How: read small records twice, the second time with one more text.
+    #[test]
+    fn an_item_keeps_its_own_text() {
+        let list = |ids: std::ops::Range<u32>| -> Vec<Value> {
+            ids.map(|n| json!({"id": format!("n{n}"), "text": format!("text {n}")}))
+                .collect()
+        };
+        let read = |last| {
+            let rows = [
+                json!({"type": "snippet", "category": "note", "text": list(0..last)}),
+                json!({"type": "snippet", "category": "other", "id": "x", "text": "unused"}),
+                json!({"type": "GENERIC", "id": "paper", "snippet_category": "note"}),
+                json!({"type": "GENERIC", "id": "copy", "copy-from": "paper"}),
+                json!({"type": "GENERIC", "id": "mug", "copy-from": "paper",
+                    "snippet_category": [{"id": "cat", "text": "A cat."}, "no id"]}),
+            ];
+            let data = Catalog::from_json(
+                r#"{"type":"terrain","id":"t_a","name":"a","symbol":".","move_cost":2}"#,
+            )
+            .unwrap();
+            data.descriptions.set(Descriptions::read(&rows)).unwrap();
+            data
+        };
+        let (old, new) = (read(9), read(10));
+        let text = |data: &Catalog, key| data.writing("paper", None, key).unwrap().to_owned();
+        let picked: BTreeSet<_> = (0..400).map(|key| text(&old, key)).collect();
+        assert_eq!(picked.len(), 9);
+        let moved = (0..400).filter(|&key| text(&old, key) != text(&new, key));
+        assert!((20..70).contains(&moved.clone().count()));
+        assert!(moved.into_iter().all(|key| text(&new, key) == "text 9"));
+        assert_eq!(old.writing("paper", Some("n3"), 7), Some("text 3"));
+        assert_eq!(old.writing("mug", None, 7), Some("A cat."));
+        for (item, known) in [("copy", None), ("paper", Some("gone")), ("rock", None)] {
+            assert_eq!(old.writing(item, known, 7), None);
+        }
+        assert_eq!(old.writings().count(), 10);
     }
 
     /// A child takes the text of its parent as it is when the child is loaded,

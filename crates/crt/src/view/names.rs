@@ -206,6 +206,21 @@ impl Language {
         writing.fill(&self.written(&writing.source), None)
     }
 
+    /// The description of a single item: what is written on it, or else the
+    /// words for its type. `world` is a copy of the game beyond the edge.
+    pub(crate) fn item_description(
+        self,
+        game: &Mission,
+        world: &World,
+        it: ItemInstance,
+    ) -> Option<String> {
+        if let Some(text) = world.item_writing(it.id, game.seed().unwrap_or(0)) {
+            return Some(self.written(text));
+        }
+        let id = world.item_id(it.kind);
+        self.catalog_description(world.map().catalog(), Described::Item, id)
+    }
+
     /// A text of the snippets `radio_archive`, as the message log keeps it.
     pub(super) fn radio_archive(self, text: &str) -> &str {
         if !self.korean() {

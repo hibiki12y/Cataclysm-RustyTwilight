@@ -76,6 +76,7 @@ pub(in crate::world) mod uses;
 mod vehicle;
 mod water;
 mod wear;
+mod writing;
 pub use wear::GunModDamage;
 mod zones;
 

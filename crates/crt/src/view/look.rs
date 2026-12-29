@@ -303,6 +303,12 @@ impl<'w, 'a> Look<'w, 'a> {
             .unwrap_or_default()
     }
 
+    fn item_description(&self, it: ItemInstance) -> String {
+        let lang = self.view.language;
+        lang.item_description(self.mission, self.world(), it)
+            .unwrap_or_default()
+    }
+
     fn tr<'t>(&self, ko: &'t str, en: &'t str) -> &'t str {
         self.view.language.text(ko, en)
     }
@@ -400,7 +406,7 @@ impl<'w, 'a> Look<'w, 'a> {
     fn item_row(&self, it: ItemInstance, cells: Vec<String>) -> PanelRow {
         let id = self.world().item_id(it.kind);
         let mut row = PanelRow::new(Key::Item(it.id).id(), cells);
-        row.detail = self.description(Described::Item, id);
+        row.detail = self.item_description(it);
         row.terms = vec![id.to_owned()];
         row
     }
@@ -1265,7 +1271,7 @@ impl<'w, 'a> Look<'w, 'a> {
         paragraphs
             .iter()
             .filter(|p| !p.is_empty())
-            .flat_map(|p| wrap(p, WIDTH))
+            .flat_map(|p| p.split('\n').flat_map(|line| wrap(line, WIDTH)))
             .zip(0..)
             .map(|(line, n)| PanelRow::new(Key::Text(n).id(), [line]))
             .collect()
@@ -1283,7 +1289,7 @@ impl<'w, 'a> Look<'w, 'a> {
             }
             Key::Item(id) => {
                 let it = self.in_view(id).or_else(|| self.candidate(id, None))?;
-                let text = self.description(Described::Item, world.item_id(it.kind));
+                let text = self.item_description(it);
                 let title = self.name(it) + &self.wear(self.damage(it));
                 Some((title, self.text_rows(&[text])))
             }
