@@ -121,6 +121,22 @@ impl Language {
                         ('w', Some(held), false) => format!("Dispose of {held} and wield {target}"),
                         ('w', None, true) => format!("{target} 손에 들기"),
                         ('w', None, false) => format!("Wield {target}"),
+                        ('s', _, korean) => {
+                            let data = world.map().catalog();
+                            let inside = world.first_content(id).expect("filled bucket");
+                            let inside = self.item_name_by_id(data, world.item_id(inside));
+                            if korean {
+                                format!("{inside}(을)를 버리고, {target}(을)를 줍는다.")
+                            } else {
+                                format!("Spill {inside}, then pick up {target}")
+                            }
+                        }
+                        ('1', _, _) if choice.held.is_some_and(|id| world.stow_spills(id)) => self
+                            .text(
+                                "내용물을 비우고 소지품에 넣기",
+                                "Spill contents and store in inventory",
+                            )
+                            .to_owned(),
                         ('1', _, _) => self.text("소지품에 보관", "Store in inventory").to_owned(),
                         ('2', _, _) => self.text("바닥에 내려놓기", "Drop item").to_owned(),
                         _ => unreachable!("pickup option"),

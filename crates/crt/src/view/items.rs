@@ -3,7 +3,7 @@
 
 use crt_core::{
     crafting::{GunRepairDenial, GunRepairStep, ItemWork},
-    Item, ItemInstance, Outcome, MOVES_PER_TURN,
+    Item, ItemInstance, Outcome, PickupProblem, MOVES_PER_TURN,
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -427,9 +427,20 @@ impl View {
         } else {
             choice.target_name(name)
         };
+        let problem = choice.problem(world, session.menu.id?);
         Some(match (choice.disposing, self.language.korean()) {
-            (false, false) => format!("Not enough capacity to stash {name}."),
-            (false, true) => format!("{name} 보관 공간이 부족합니다."),
+            (false, false) => match problem {
+                Some(PickupProblem::TooHeavy) => format!("The {name} is too heavy!"),
+                Some(PickupProblem::Filled) => format!("Can't stash {name} while it's not empty"),
+                _ => format!("Not enough capacity to stash {name}."),
+            },
+            (false, true) => match problem {
+                Some(PickupProblem::TooHeavy) => format!("{name}(은)는 너무 무겁다!"),
+                Some(PickupProblem::Filled) => {
+                    format!("{name}(이)가 비어 있지 않으면 보관할 수 없습니다.")
+                }
+                _ => format!("{name} 보관 공간이 부족합니다."),
+            },
             (true, false) => format!("What do you want to do with your {name}?"),
             (true, true) => format!("손에 든 {name}, 어떻게 할까요?"),
         })
@@ -900,6 +911,11 @@ impl View {
                         tr("처리 방법 선택", "Choose action"),
                         Err(Outcome::NoStorage),
                     ),
+                    _ if session.mission.scenario_world()
+                        && world.pickup_problem(it.id) == Some(PickupProblem::Filled) =>
+                    {
+                        (tr("처리 방법 선택", "Choose action"), Ok(MOVES_PER_TURN))
+                    }
                     Outcome::Wielded(_) => (tr("집어 들기", "Wield"), Ok(MOVES_PER_TURN)),
                     Outcome::Worn(_) => (tr("집어 입기", "Wear"), Ok(MOVES_PER_TURN)),
                     Outcome::PickedUp(_) => (take, Ok(MOVES_PER_TURN)),

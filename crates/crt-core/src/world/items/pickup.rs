@@ -1,31 +1,65 @@
 //! BN handle_problematic_pickup. Check both choices before moving anything,
 //! including the old weapon. Earlier replays still use Action::Pickup.
 use super::{Item, ItemInstance, Outcome, World};
-use crate::{ArmorLayer, BodySite, PickupGear};
+use crate::{gates, ArmorLayer, BodySite, PickupGear, PickupProblem};
 
 impl World<'_> {
-    /// A garment or a pile of material can occupy the hands without becoming a weapon in the
-    /// catalog, in the ordinary wield list or in combat previews.
+    /// BN lets the survivor hold any solid item. In CRT it does not become a
+    /// weapon in the catalog, in the ordinary wield list or in combat previews.
+    /// Of the things counted by charges only a pile of material can be held.
     pub(super) fn can_hold_pickup(&self, id: u64, kind: Item) -> bool {
         self.can_wield_instance(id, kind)
             || (self.limited_inventory()
-                && (self.armor_stats(kind).is_some()
-                    || super::found::is_charge_stackable(self.map.catalog(), kind))
+                && (super::found::is_charge_stackable(self.map.catalog(), kind)
+                    || (self.item_definition(kind)).is_some_and(|def| !def.count_by_charges))
                 && !self.needs_container(kind)
                 && self.held_tool_stats(kind).is_some())
+    }
+
+    /// The question of BN `pick_one_up` about this item. None if it goes
+    /// straight into storage, or if the survivor cannot take it at all.
+    pub fn pickup_problem(&self, id: u64) -> Option<PickupProblem> {
+        let it = self.instance(id)?;
+        if self.hp == 0
+            || !it.position.is_some_and(|p| self.can_pick_up_at(p))
+            || self.limited_inventory() && self.needs_container(it.kind)
+        {
+            return None;
+        }
+        let (weight, _) = self.dimensions(it);
+        if self.limited_inventory() && !self.load().can_lift(weight, self.dangerous_pickups) {
+            return Some(PickupProblem::TooHeavy);
+        }
+        if self.filled_bucket(id) {
+            return Some(PickupProblem::Filled);
+        }
+        matches!(
+            self.pickup_preview(id),
+            Outcome::Worn(_) | Outcome::Wielded(_) | Outcome::NoStorage | Outcome::HandsBusy
+        )
+        .then_some(PickupProblem::NoRoom)
     }
 
     /// Check the live physical item again on confirmation and replay.
     pub fn pickup_equip_preview(&self, id: u64, gear: PickupGear) -> Outcome {
         use PickupGear::*;
-        if !matches!(
-            self.pickup_preview(id),
-            Outcome::Worn(_) | Outcome::Wielded(_) | Outcome::NoStorage | Outcome::HandsBusy
-        ) {
+        if self.pickup_problem(id).is_none() {
             return Outcome::Blocked;
         }
         let it = self.instance(id).expect("reachable pickup");
         let kind = it.kind;
+        if gear == Spill {
+            // BN asks only for the room: the weight goes with the contents.
+            let load = self.load();
+            let volume = load.volume_ml.saturating_add(self.dimensions(it).1);
+            return if !self.filled_bucket(id) {
+                Outcome::Blocked
+            } else if self.limited_inventory() && volume > load.storage_ml {
+                Outcome::NoStorage
+            } else {
+                Outcome::PickedUp(kind)
+            };
+        }
         if gear == Wear {
             return if self
                 .armor_stats(kind)
@@ -91,12 +125,22 @@ impl World<'_> {
         cost: &mut u32,
     ) -> Outcome {
         let slot = self.pickup_equip_preview(id, gear);
-        if !matches!(slot, Outcome::Worn(_) | Outcome::Wielded(_)) {
+        if !matches!(
+            slot,
+            Outcome::Worn(_) | Outcome::Wielded(_) | Outcome::PickedUp(_)
+        ) {
             return slot;
         }
+        let stowed = self
+            .weapon_instance()
+            .filter(|_| gear == PickupGear::StowAndWield);
         let extra = match gear {
             PickupGear::Wear => self.pickup_wear_moves(self.instance(id).expect("checked garment")),
             PickupGear::Wield => 0,
+            PickupGear::Spill => {
+                self.empty_bucket(id);
+                0
+            }
             PickupGear::StowAndWield => self
                 .handling_cost(self.weapon_instance().expect("checked weapon"))
                 .expect("held item"),
@@ -118,7 +162,56 @@ impl World<'_> {
             }
         };
         *cost = cost.saturating_add(extra);
-        self.finish_pickup(id, slot);
+        // A bucket keeps its contents in the hands, as in BN.
+        self.finish_pickup(id, slot, matches!(slot, Outcome::Wielded(_)));
+        if let Some(old) = stowed {
+            self.spill_stowed(old);
+        }
         slot
+    }
+
+    /// The type of the first thing in a container, solid or liquid.
+    pub fn first_content(&self, id: u64) -> Option<Item> {
+        let solid = self.items.nested.children(id).first();
+        solid
+            .and_then(|&child| self.nested_instance(child))
+            .map(|it| it.kind)
+            .or_else(|| self.contents(id).map(|liquid| liquid.kind))
+    }
+
+    /// Whether this item in the hands loses its contents in storage.
+    pub fn stow_spills(&self, id: u64) -> bool {
+        self.in_wave(gates::B_OPEN_VESSELS) && self.filled_bucket(id)
+    }
+
+    /// BN `Character::dispose_item`: a filled bucket is emptied before it goes
+    /// from the hands into storage. Older games keep their rule.
+    pub(super) fn spill_stowed(&mut self, id: u64) {
+        if self.stow_spills(id) {
+            self.spill_bucket(id, self.player);
+        }
+    }
+
+    /// Empty a bucket on the ground. As in BN `handle_liquid_or_spill` solids
+    /// go into storage if they fit. A liquid goes to the survivor's feet.
+    fn empty_bucket(&mut self, id: u64) {
+        let at = self.player;
+        if self.holds_standing_drink(id) {
+            return self.spill_drink(id, at);
+        }
+        let bucket = self.instance(id).expect("checked bucket");
+        for child in self.items.nested.children(id).to_vec() {
+            // Leave room for the bucket itself.
+            let (load, size) = (self.load(), self.nested_dimensions(child));
+            let volume = load
+                .volume_ml
+                .saturating_add(self.dimensions(bucket).1)
+                .saturating_add(size.map_or(0, |(_, volume)| volume));
+            let fits = !self.limited_inventory() || volume <= load.storage_ml;
+            if !fits || self.unnest(child).is_err() {
+                self.unwrap_item(child, at);
+                self.settle_unwrapped(child, at);
+            }
+        }
     }
 }
