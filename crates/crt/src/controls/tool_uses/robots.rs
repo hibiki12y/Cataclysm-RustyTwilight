@@ -18,7 +18,7 @@ pub(super) const SCREEN: Screen = Screen {
         let (ko, en) = match world.robot_denial(item)? {
             RobotDenial::Dead => {
                 let kind = world.instance(item)?.kind;
-                let name = |language: Language| language.item_name_of(world, kind);
+                let name = |language| crate::view::names::said_name(language, world, kind);
                 return Some((
                     format!("{}의 배터리가 다 되었습니다.", name(Language::Ko)),
                     format!("The {}'s batteries are dead.", name(Language::En)),
