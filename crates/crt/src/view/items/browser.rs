@@ -601,10 +601,7 @@ impl View {
         if session.mode == Mode::Nearby && session.mission.scenario_world() {
             return self.pickup_sheet(session);
         }
-        if !session.mission.scenario_world()
-            || session.mode != Mode::Carried
-            || (session.shown_item_action().is_none() && !menu.editing)
-        {
+        if !session.show_inventory_sheet() {
             return None;
         }
         let title = menu.selector_title(self.language)?;

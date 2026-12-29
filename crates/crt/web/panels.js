@@ -22,6 +22,7 @@ import {
   ZONE_KEYS,
   ruleManagerKeys,
   ARMOR_KEYS,
+  campaignItemWindow,
   canSendCommand,
   classifyNeed,
   cleanObjectiveLine,
@@ -5326,7 +5327,7 @@ export function renderScreenModal(screenModal, snapshot, role, lang, handlers) {
   }
   if ((snapshot.mode === 'carried' || snapshot.mode === 'nearby' && snapshot.inventory?.pickup) &&
       snapshot.inventory && handlers.keymap === 'bn' &&
-      snapshot.overmap_mini?.kind === 'scenario' && canSendCommand(role)) {
+      (snapshot.overmap_mini?.kind === 'scenario' || campaignItemWindow(snapshot)) && canSendCommand(role)) {
     renderInventorySheet(screenModal, snapshot, lang, handlers);
     return;
   }

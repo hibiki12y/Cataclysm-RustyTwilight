@@ -7,15 +7,18 @@ use crt_core::MealWarning;
 impl View {
     /// The question that the open item list waits for.
     pub(crate) fn meal_question(&self, game: &Session) -> Option<Prompt> {
-        if !game.mission.scenario_world() || !game.menu.confirm_meal || !game.mode.item_list() {
+        if !game.menu.confirm_meal
+            || !game.mode.item_list()
+            || !game.mission.scenario_world() && !game.show_inventory_sheet()
+        {
             return None;
         }
         let tr = |ko, en| self.language.text(ko, en);
         let world = &game.mission.world;
         let rows = game.menu.rows(world, game.mode);
         let it = rows[game.menu.index(&rows)?];
-        let name = self.name_of(&game.mission, Some(it.id), it.kind);
         let (title, detail) = if crate::controls::asks_before_undressing(world, it.id) {
+            let name = self.name_of(&game.mission, Some(it.id), it.kind);
             let ko = format!("{name}을(를) 바닥에 놓을까요?");
             let en = format!("No room in inventory for your {name}.  Drop it?");
             let why = tr("소지품에 넣을 공간이 없습니다.", "");
@@ -34,9 +37,12 @@ impl View {
                 }
             });
             let reasons = reasons.collect::<Vec<_>>().join("\n");
-            let kind = world.map().catalog().food_details(it.kind);
+            // The selected bottle stays in the bag. Ask about its contents.
+            let food = world.food(it.id)?;
+            let name = self.name_of(&game.mission, Some(food.id), food.kind);
+            let kind = world.map().catalog().food_details(food.kind);
             let eaten = world
-                .item_definition(it.kind)
+                .item_definition(food.kind)
                 .is_some_and(|def| def.flags.contains("USE_EAT_VERB"));
             let kind = kind.as_ref().map(|food| food.category.as_str());
             let (ko, en) = match kind.filter(|_| !eaten) {

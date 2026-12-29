@@ -1036,6 +1036,18 @@ function pressDomKey(key) {
   return input === null ? null : press(input);
 }
 
+function campaignMap(snapshot) {
+  const kind = snapshot?.overmap_mini?.kind;
+  return kind === 'bn' || kind === 'campaign';
+}
+
+// The server also sends a sheet while the player edits its filter, when
+// item_action is absent. A plain carried list still uses the CRT controls.
+export function campaignItemWindow(snapshot) {
+  return campaignMap(snapshot) && snapshot.mode === 'carried' && !!snapshot.inventory &&
+    (snapshot.item_action === 'eat' || snapshot.item_action === 'apply' || !!snapshot.editing);
+}
+
 /** An item list that BN would answer with a popup in place of a window. */
 export function noItemsToShow(snapshot) {
   const sheet = snapshot?.inventory;
@@ -2089,7 +2101,9 @@ export function translateDomKey(event, snapshot, opts = {}) {
     if (effectiveKey === 'F6') {
       return { kind: 'local', action: 'cycle_tileset' };
     }
-    if (scenario) return scenarioKey(effectiveKey, event, snapshot, opts);
+    if (scenario || (keymap === 'bn' && campaignItemWindow(snapshot))) {
+      return scenarioKey(effectiveKey, event, snapshot, opts);
+    }
     if (snapshot?.mode === 'overmap' && effectiveKey === 'W' && !snapshot.editing &&
         snapshot.status?.slots?.selected == null) return null;
     // Raw presses on a scenario overmap invoke the terminal's BN marks.
@@ -2160,6 +2174,12 @@ export function translateDomKey(event, snapshot, opts = {}) {
     if (effectiveKey === '<') return character(opts.onStairsUp ? ']' : '<');
     if (effectiveKey === 'x' || effectiveKey === ';' || effectiveKey === 'e') {
       return { kind: 'command', command: { cmd: 'panel', id: 'look' } };
+    }
+    // The generic carried list confirms a drop. Open the matching selector
+    // for both kinds of import without changing the other campaign keys.
+    if (campaignMap(snapshot) && (effectiveKey === 'E' || effectiveKey === 'a')) {
+      if (event.repeat || snapshot.hud?.finished) return null;
+      return command({ cmd: 'action', id: BN_KEYS.get(effectiveKey) });
     }
     if (Object.hasOwn(BN_IDLE_KEY_MAP, effectiveKey)) return character(BN_IDLE_KEY_MAP[effectiveKey]);
   }
