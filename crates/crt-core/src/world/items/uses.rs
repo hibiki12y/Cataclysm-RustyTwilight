@@ -34,7 +34,10 @@ use anyhow::{bail, ensure, Context, Result};
 use super::{combat_tools, has_flag, Item, World};
 use crate::{
     fingerprint::Fingerprint,
-    world::{carriers, gates, items::active::ToolEffect, worksite::machines::sampler::SAMPLER},
+    world::{
+        carriers, community::SPLICER, gates, items::active::ToolEffect,
+        worksite::machines::sampler::SAMPLER,
+    },
     BodyPart, CareReport, CarrierDenial, Leavings, Point, UseAction, UseActions, UseRule,
 };
 pub use combat_tools::{combat_tool_needs_square, CombatToolOutcome, CombatToolReport};
@@ -445,6 +448,11 @@ const RULES: &[Rule] = &[
         label: "Light up",
     },
     Rule {
+        action: SPLICER,
+        wave: gates::W_MACHINES,
+        label: "Extract data from memory banks",
+    },
+    Rule {
         action: "CORRUPTED_FILE",
         wave: gates::LUA_CORE_DEVICES,
         label: "Open",
@@ -483,6 +491,7 @@ const LATE: &[&str] = &[
     "change_scent",
     SAMPLER,
     ARROW,
+    SPLICER,
     "install_bionic",
 ];
 
@@ -565,6 +574,8 @@ pub enum UseDenial {
     CannotDismantle,
     /// A manual of a martial art that the survivor knows.
     KnownStyle,
+    /// Nothing on this square is fit for the item.
+    NothingHere,
     /// A bionic from a corpse that was not cleaned.
     NotSterile,
     /// The body cannot take this bionic.
@@ -834,6 +845,8 @@ impl<'a> World<'a> {
                         self.hologram_denial(item)
                     } else if action.action == SAMPLER {
                         self.sampler_denial(item)
+                    } else if action.action == SPLICER {
+                        self.splicer_denial(item)
                     } else if action.action == "install_bionic" {
                         self.implant_denial(item)
                     } else {

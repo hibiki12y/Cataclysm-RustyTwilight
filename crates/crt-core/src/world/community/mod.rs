@@ -25,6 +25,7 @@ pub(in crate::world) use control::Control;
 pub use control::{ControlRefusal, ControlledBody};
 mod convoy;
 pub use convoy::ConvoyStatus;
+pub(in crate::world) use convoy::SPLICER;
 mod data;
 mod dave;
 pub use dave::{DaveDialogue, DaveReply};

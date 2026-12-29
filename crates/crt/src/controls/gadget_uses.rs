@@ -1,7 +1,7 @@
 //! The uses of the carried tools that ask for more than Enter: mops, markers,
 //! paint, ladders, radio mods, remote controls, RC cars, canister grenades,
-//! electronic handcuffs, and the genome sampler. They share the list and the panel
-//! of the use menu.
+//! electronic handcuffs, the genome sampler and the mind splicer kit. They
+//! share the list and the panel of the use menu.
 //!
 //! A row of a further page holds everything that its choice needs, so a replay
 //! can decide from the row alone: the kind of page, the colour, the tool and
@@ -65,9 +65,11 @@ enum Page {
     /// The devices for the genome sample of the creature beside the survivor.
     /// The colour is the place of its square among the neighbours.
     Drives,
+    /// The data cards for the copy of a memory.
+    Cards,
 }
 
-const PAGES: [Page; 7] = [
+const PAGES: [Page; 8] = [
     Page::Ink,
     Page::Paint,
     Page::Items,
@@ -75,6 +77,7 @@ const PAGES: [Page; 7] = [
     Page::Cars,
     Page::Load,
     Page::Drives,
+    Page::Cards,
 ];
 
 #[derive(Clone, Copy)]
@@ -135,6 +138,7 @@ const OWN: &[&str] = &[
     "countdown",
     "EHANDCUFFS",
     "cloning_syringe",
+    "MIND_SPLICER",
 ];
 
 fn refused<T>(ko: &str, en: &str) -> Result<T> {
@@ -211,6 +215,7 @@ pub(crate) fn choose(
         }
         ("cloning_syringe", Deed::Act('.')) => Ok(Step::Square { from: player }),
         ("cloning_syringe", &Deed::Square(at)) => sample_genome(game, item, at, None),
+        ("MIND_SPLICER", Deed::Act('.')) => page(Page::Cards, 0),
         ("RADIO_MOD", Deed::Act('.')) => page(Page::Mods, 0),
         ("RADIOCONTROL", Deed::Act('.')) => {
             if world.rc_controller().is_some() {
@@ -383,6 +388,32 @@ fn beside(from: Point) -> impl Iterator<Item = Option<Point>> {
             })
         })
     })
+}
+
+/// Copy the memory of the casualty below onto a data card.
+fn splice_mind(game: &mut Session, kit: u64, card: u64) -> Result<Step> {
+    let mut next = game.mission.world.clone();
+    let done = next.splice_mind(kit, card)?;
+    game.mission.clear_work_reports();
+    game.mission.last = None;
+    game.mission.world = next;
+    if game.mission.world.hp() == 0 {
+        game.mission.phase = crate::mission::Phase::Dead;
+    }
+    game.tell(if done {
+        Message::new(
+            Tone::Good,
+            "...마침내 기억 저장소를 찾아냈습니다. 키트가 바이오닉 내부 데이터의 복사본을 만들었습니다.",
+            "…you finally find the memory banks. The kit makes a copy of the data inside the bionic.",
+        )
+    } else {
+        Message::new(
+            Tone::Warn,
+            "마인드 스플라이서 키트 사용을 멈췄습니다.",
+            "You stop using the mind splicer.",
+        )
+    });
+    Ok(Step::Then(After::Map))
 }
 
 fn paint(game: &mut Session, tool: u64, at: Point, color: &str) -> Result<Step> {
@@ -563,6 +594,7 @@ fn on_page(game: &mut Session, key: Key, deed: &Deed) -> Result<Step> {
             let at = beside(from).nth(key.color as usize).flatten();
             sample_genome(game, tool, at.context("no such square")?, Some(key.payload))
         }
+        (Page::Cards, Deed::Act('.')) => splice_mind(game, tool, key.payload),
         (Page::Cars, Deed::Act('.')) => take_control(game, tool, key.payload),
         (Page::Load, Deed::Act('.')) => {
             if game
@@ -737,6 +769,16 @@ fn rows(game: &Session, key: Key, language: Language) -> Vec<PanelRow> {
                 .filter_map(|id| entry(id, key.color, cells(id), String::new()))
                 .collect()
         }
+        Page::Cards => {
+            let status = world.convoy_status();
+            let cells = |id| [name(language, world, id), String::new(), String::new()];
+            status
+                .filter(|s| s.kit == key.tool)
+                .into_iter()
+                .flat_map(|s| s.cards)
+                .filter_map(|id| entry(id, 0, cells(id), String::new()))
+                .collect()
+        }
         Page::Load => carried()
             .filter(|it| world.clone().load_rc_car(key.tool, it.id).is_ok())
             .filter_map(|it| {
@@ -770,6 +812,7 @@ pub(crate) fn page(game: &Session, menu: &PanelMenu, language: Language) -> Opti
             "게놈 샘플을 어느 장치에 저장할까요?",
             "Store genome sample on which device?",
         ),
+        Page::Cards => tr("저장 매체 선택", "Select storage media"),
     };
     let mut list = ListPanel::new(PANEL.id, title);
     list.rows = rows(game, key, language);
