@@ -228,6 +228,33 @@ fn a_refused_use_of_the_menu_says_why() {
     );
 }
 
+/// What: an autoclave on the floor is used where it stands. Why: nobody lifts
+/// one, and the window takes the other things from the floor first. How:
+/// use the one beside the survivor, who has no implant to clean.
+#[test]
+fn an_autoclave_is_used_from_the_floor() {
+    let mut run = shelter();
+    let world = &mut run.mission.world;
+    let mut around = crt_core::Direction::ALL.into_iter();
+    let at = around.find_map(|way| {
+        let at = world.player().neighbor(way)?;
+        world.map().at(at)?.move_cost().map(|_| at)
+    });
+    let at = at.expect("a free square");
+    let autoclave = world.place_single_by_id(at, "autoclave").unwrap();
+    let mut desk = Table::new(&run);
+    open(&mut desk, &mut run, "apply");
+    // The row says why it cannot work now, so take the step after it.
+    select(&mut desk, &mut run, autoclave);
+    run.use_from_ground(autoclave).unwrap();
+    assert_eq!(run.mode, Mode::Move);
+    let last = run.visible_messages().last().unwrap().1;
+    let said = last.message.text(Language::En);
+    assert_eq!(said, "You don't have any devices to sterilize.");
+    let place = run.mission.world.instance(autoclave).unwrap().position;
+    assert_eq!(place, Some(at));
+}
+
 /// What: the columns of R and (. Why: BN tells what a book trains, for how
 /// long, and why it cannot be read, and the parts of a dismantled item. How:
 /// a book above the skill of the reader and one that anyone reads.
