@@ -28,9 +28,9 @@ pub struct StartingItem {
     /// BN item_tags belong to one copy, even when its type is shared.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alterations: Option<crate::crafting::Alterations>,
-    /// Native BN accumulated rot of the food or contained drink in seconds.
+    /// BN can give fresh food or drink a negative initial rot in seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rot_seconds: Option<u32>,
+    pub rot_seconds: Option<i32>,
     /// Only BN bottled raw water and sewage carry a poison strength.
     #[serde(
         default,

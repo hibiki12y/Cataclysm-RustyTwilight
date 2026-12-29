@@ -140,9 +140,9 @@ impl Inventory<'_> {
         }
         if let Some(rot) = row.raw.get("rot") {
             let n = i32::deserialize(rot).context("invalid BN accumulated rot")?;
-            ensure!(n >= 0, "negative BN accumulated rot");
-            if n > 0 && food.is_some_and(|f| f.spoils_seconds > 0) {
-                gear.rot_seconds = Some(n as u32);
+            // BN varies initial rot by up to 20% of the shelf life in either direction.
+            if n != 0 && food.is_some_and(|f| f.spoils_seconds > 0) {
+                gear.rot_seconds = Some(n);
             }
         }
         Ok(())

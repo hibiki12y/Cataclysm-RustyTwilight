@@ -4,6 +4,8 @@ mod cables;
 mod contents;
 mod links;
 pub(super) use links::bubble_corner;
+mod parking;
+pub(super) use parking::Parking;
 mod parts;
 mod tanks;
 use super::super::{children, count};
@@ -92,6 +94,9 @@ pub(in crate::world::bn_save) struct Parked {
     pub(super) links: VehicleLinks,
     #[serde(skip)]
     tow_point: Option<super::Abs>,
+    /// Raw links can disappear when two clips become a single cable.
+    #[serde(skip)]
+    anchored: bool,
 }
 
 impl RawVehicle {
@@ -153,12 +158,23 @@ impl RawVehicle {
             tank_cooling: vec![],
             links: Default::default(),
             tow_point: None,
+            anchored: false,
         };
         for p in self.parts {
             let def = data
                 .parts()
                 .get(&p.id)
                 .with_context(|| format!("unknown BN vehicle part {}", p.id))?;
+            // Flags include passengers, animals, racks and grid clips. Keep
+            // both ends fixed even when only one side owns the joined link.
+            result.anchored |= p.flags != 0
+                || p.z_offset != 0
+                || def.flags.contains("POWER_TRANSFER")
+                || def.flags.contains("TOW_CABLE")
+                || def.flags.contains("UNMOUNT_ON_MOVE")
+                || def.flags.contains("FLOATS")
+                || def.flags.contains("RAIL")
+                || def.flags.iter().any(|f| f.starts_with("HARNESS_"));
             ensure!(
                 p.base["typeid"] == def.item,
                 "BN vehicle part item mismatch"

@@ -29,9 +29,9 @@ struct Outfit {
     origin: Point,
     candidates: Vec<Candidate>,
     issued: StartingEquipment,
-    /// A BN basin such as a bathtub, a toilet or a gas pump keeps loose
-    /// liquid without a vessel.
-    basins: bool,
+    /// Native ground stacks can keep loose liquid in a basin or a drink
+    /// standing in an open vessel.
+    ground_liquids: bool,
     /// Pack stackable non-liquid materials (such as `paper`) up to `u16::MAX`
     /// charges per stack during mapgen settlement under `W_MAPGEN_RULES`.
     stack_materials: bool,
@@ -158,7 +158,7 @@ impl World<'_> {
             origin,
             candidates: Vec::new(),
             issued: StartingEquipment::default(),
-            basins: false,
+            ground_liquids: false,
             stack_materials: false,
             seal_solids: next.in_wave(gates::B_SEALED_CANS),
             carrier_zone: if carrier_targets.is_empty() {
@@ -272,7 +272,7 @@ impl World<'_> {
             origin,
             candidates: vec![],
             issued: StartingEquipment::default(),
-            basins,
+            ground_liquids: basins,
             stack_materials,
             seal_solids,
             carrier_zone: if carrier_targets.is_empty() {
@@ -329,14 +329,15 @@ impl World<'_> {
     fn starting_load(&mut self, id: u64, ammo: Item, quantity: Option<u16>) -> Result<Option<u64>> {
         let data = self.map.catalog();
         let kind = self.instance(id).expect("new item").kind;
-        let Some(round) = data.ammo_stats(ammo) else {
+        let gun = self.fitted_gun_stats(id);
+        let Some(round) = data.ammo_for_holder(ammo, gun.as_deref()) else {
             return Ok(None);
         };
         if quantity == Some(0) {
             return Ok(None);
         }
         let required = quantity.unwrap_or(1);
-        let (holder, capacity) = if let Some(gun) = self.fitted_gun_stats(id).as_deref() {
+        let (holder, capacity) = if let Some(gun) = gun.as_deref() {
             if self.accepts_round(gun, None, ammo) {
                 (
                     id,
@@ -477,7 +478,7 @@ impl Outfit {
             .catalog()
             .item_kind(&gear.id)
             .and_then(|kind| world.item_definition(kind));
-        self.basins
+        self.ground_liquids
             && depth == 0
             && def.is_some_and(|d| d.liquid && d.count_by_charges && d.default_charges > 0)
             && gear.container.is_none()
@@ -639,12 +640,11 @@ impl Outfit {
                 "invalid robot item state"
             );
         }
-        if gear.rot_seconds.is_some() {
+        if let Some(rot) = gear.rot_seconds {
             ensure!(
-                data.food_stats(kind).is_some_and(|f| f.spoils_seconds > 0)
-                    && gear
-                        .rot_seconds
-                        .is_some_and(|n| (1..=i32::MAX as u32).contains(&n)),
+                rot != 0
+                    && i128::from(rot) >= world.minimum_food_rot()
+                    && data.food_stats(kind).is_some_and(|f| f.spoils_seconds > 0),
                 "unexpected rot on nonperishable item"
             );
         }
@@ -740,6 +740,12 @@ impl Outfit {
             None
         });
         let vessel = package.map(resolve).transpose()?;
+        let opened = gear.flags.contains("bn_opened");
+        let sealed = gear.flags.contains("bn_sealed");
+        let standing = vessel
+            .filter(|_| def.liquid && gear.container.is_some())
+            .and_then(|kind| data.definition_for_item(kind))
+            .filter(|host| world.open_ground_vessel(host));
         for _ in 0..gear.count {
             let outer = vessel
                 .map(|v| self.insert(world, v, 1, gear, true))
@@ -755,23 +761,31 @@ impl Outfit {
             let uses = gear
                 .charges
                 .unwrap_or(u32::from(def.default_charges.max(1)));
-            let opened = gear.flags.contains("bn_opened");
-            if gear.flags.contains("bn_sealed") || opened {
+            if sealed || opened || standing.is_some() {
                 let host = outer.context("missing BN factory-sealed vessel")?;
                 ensure!(
                     gear.container.is_some()
                         && gear.contents.is_empty()
-                        && !(opened && gear.flags.contains("bn_sealed"))
+                        && !(opened && sealed)
                         && gear.damage.is_none()
                         && ammo.is_none(),
                     "invalid sealed contents"
                 );
-                self.issued.liquids.push(world.place_factory_drink(
-                    host,
-                    kind,
-                    u16::try_from(uses)?,
-                    opened,
-                )?);
+                let n = u16::try_from(uses)?;
+                let child = if let Some(vessel) = standing {
+                    ensure!(
+                        self.ground_liquids
+                            && depth == 0
+                            && !sealed
+                            && !opened
+                            && super::fits_liquid(vessel, def, n),
+                        "invalid open drink"
+                    );
+                    world.insert_liquid(host, kind, n)?
+                } else {
+                    world.place_factory_drink(host, kind, n, opened)?
+                };
+                self.issued.liquids.push(child);
                 let (poison, marks) = gear.liquid_taint();
                 world.taint_liquid(host, poison, marks);
                 world.items.isolate(host).born_at =

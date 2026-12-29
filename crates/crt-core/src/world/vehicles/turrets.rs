@@ -239,7 +239,7 @@ impl<'a> World<'a> {
             .filter_map(|name| catalog.item_kind(name))
             .filter(|&kind| {
                 catalog
-                    .turret_ammo(kind)
+                    .loaded_ammo(kind)
                     .is_some_and(|round| gun.stats.accepts_ammo(round))
             })
             .collect()
@@ -402,7 +402,7 @@ impl<'a> World<'a> {
     pub(in crate::world) fn turret_range(&self, at: TurretRef, gun: &TurretGun<'_>) -> u16 {
         let round = self
             .turret_round(at, gun)
-            .and_then(|kind| self.map.catalog().turret_ammo(kind));
+            .and_then(|kind| self.map.catalog().loaded_ammo(kind));
         crate::Catalog::turret_range(&gun.stats, round)
     }
 
@@ -891,7 +891,7 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
                 .context("unknown turret gun")?;
             let round = catalog
                 .item_kind(liquid)
-                .and_then(|kind| catalog.turret_ammo(kind));
+                .and_then(|kind| catalog.loaded_ammo(kind));
             ensure!(
                 definition.flags.contains("USE_TANKS")
                     && round.is_some_and(|r| gun.accepts_ammo(r)),

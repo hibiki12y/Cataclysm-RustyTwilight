@@ -871,6 +871,7 @@ impl<'a> World<'a> {
         let def = self.item_definition(item.kind)?;
         let name = self.item_id(item.kind);
         if def.liquid
+            || self.holds_standing_drink(id)
             || def.flags.contains("NO_DROP")
             || name == "generic_folded_vehicle"
             || self.conjured_seconds(id).is_some()

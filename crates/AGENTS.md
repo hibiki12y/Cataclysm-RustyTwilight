@@ -399,6 +399,9 @@
 - When an item conversion changes whether food spoils, reload the
   result after cooling. Stable items cannot carry pre-import rot or a
   temperature correction, even when their former contents were perishable.
+- Test BN rot in both the core and the checkpoint CLI. A perishable can
+  start at `-1`. Use a value below `i32::MIN` to check that a rejected
+  import leaves a previous save intact.
 - Compare a rigid bottle's remaining capacity directly when the other vessel is empty.
   A failed pour from an empty source says nothing about the receiving bottle.
 - Check v0.13.0 saves against their original rule fields. After saving again, verify
@@ -999,6 +1002,8 @@
 - Test a native monster in an intact vehicle aisle, then on a broken
   aisle and on a bare frame. The SWAT truck can contain a living zombie
   when importing an unrelated mission on a different map.
+- Test a mount that reaches a parked vehicle across a saved area border.
+  Keep the neighbor in place and check a collision within one area separately.
 - At 56 columns, verify the last digit of the mission counter in the
   52-cell journal row and the 54-cell chart with signed overmap coordinates.
 - Check BN prefix matches with the complete base id, a suffixed id and

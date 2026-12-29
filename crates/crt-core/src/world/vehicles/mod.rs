@@ -853,6 +853,7 @@ impl World<'_> {
             if it.equipped
                 || self.conjured_seconds(id).is_some()
                 || self.fuse_burning(id)
+                || self.holds_standing_drink(id)
                 || self.item_definition(it.kind).is_some_and(|d| d.liquid)
             {
                 return false;

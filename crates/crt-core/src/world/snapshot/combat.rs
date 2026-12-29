@@ -514,7 +514,7 @@ fn validate_path(
         let ammo = resolve(data, &gun.ammo)?;
         ensure!(
             data.gun_stats(weapon).is_some()
-                && data.ammo_stats(ammo).is_some()
+                && data.loaded_ammo(ammo).is_some()
                 && !gun.attack.is_empty()
                 && gun.attack.len() <= 64,
             "invalid resident firearm projectile"

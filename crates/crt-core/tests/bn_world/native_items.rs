@@ -53,6 +53,33 @@ fn vars(w: &World, id: u64) -> Value {
     w.item_state(id).map_or(json!({}), |s| json!(s.vars))
 }
 
+/// A grocery store can have negative rot before the first turn. Import
+/// that banana from a map and check its remaining time after pickup.
+#[test]
+fn negative_rot_on_the_ground_survives_pickup_and_reload() {
+    let save = source(
+        json!([]),
+        json!([{"typeid":"banana","charges":1,"active":true,"rot":-12596}]),
+    );
+    let w = layered(&save);
+    let id = one(&w, "banana");
+    assert_eq!(w.instance(id).unwrap().position, Some(EAST));
+    let fruit = w.food(id).unwrap();
+    assert_eq!(fruit.freshness, crt_core::Freshness::Fresh);
+    assert_eq!(
+        fruit.remaining_seconds(),
+        Some(fruit.stats.spoils_seconds + 12_596)
+    );
+    let mut w = resume(&save, &w);
+    assert!(matches!(w.apply(Action::Pickup(id)), Outcome::PickedUp(_)));
+    let w = resume(&save, &w);
+    assert!(w.elapsed_moves() > 0);
+    assert_eq!(
+        w.food(id).unwrap().remaining_seconds(),
+        Some(fruit.stats.spoils_seconds + 12_596 - w.elapsed_moves() / 100)
+    );
+}
+
 /// BN writes one record per object, also for the magazine and the scope in a
 /// gun. Import such a set, look up each physical id and compare its
 /// variables. Rounds, water and dirt have CRT state and no second copy.
@@ -734,4 +761,22 @@ fn native_items_keep_tool_mods_inside_their_tools() {
     rewind(&mut raw, "0.209.0");
     let old: BnSave = serde_json::from_value(raw).unwrap();
     assert!(old.validate().is_err());
+}
+
+/// A loaded super soaker in a remote shop used to block the whole world.
+/// Put it on a nearby floor and verify its precise load after a checkpoint.
+#[test]
+fn ground_water_gun_preserves_its_integral_load() {
+    let save = source(
+        json!([]),
+        json!([{"typeid":"super_soaker","charges":8,"curammo":"water"}]),
+    );
+    let w = layered(&save);
+    let id = one(&w, "super_soaker");
+    let w = resume(&save, &w);
+    assert_eq!(w.instance(id).unwrap().position, Some(EAST));
+    let gun = w.ranged_weapon(id).unwrap();
+    assert_eq!(gun.ammo, w.map().catalog().item_kind("water"));
+    assert_eq!((gun.rounds, gun.capacity), (8, 8));
+    assert!(all(&w, "water").is_empty());
 }

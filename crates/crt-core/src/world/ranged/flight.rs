@@ -1016,7 +1016,7 @@ impl World<'_> {
         let round = self
             .map
             .catalog()
-            .turret_ammo(ammo)
+            .loaded_ammo(ammo)
             .filter(|_| !mech)
             .map(|a| a.effects.grading());
         let mut load = Load::default();

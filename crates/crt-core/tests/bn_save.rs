@@ -226,6 +226,102 @@ fn integral_and_detachable_loads_validate_before_import() {
     }
 }
 
+/// Water is stored as a gun load in BN, but remains a drink when loose.
+/// Restore a loaded water gun, fire once, then check the remaining charges.
+#[test]
+fn liquid_gun_load_survives_an_import_and_a_shot() {
+    use crt_core::{Action, Outcome};
+    for name in ["water", "water_clean"] {
+        let mut source = fixture();
+        source["player"]["weapon"] = json!({"typeid":"super_soaker","curammo":name,"charges":8});
+        let save = BnSave::parse(&encoded(source), data()).unwrap();
+        let make = || {
+            let mut world = fresh();
+            world.import_bn_save(&save).unwrap();
+            world
+        };
+        let mut w = make();
+        let water = data().item_kind(name).unwrap();
+        let gun = w.wielded_ranged().unwrap();
+        assert_eq!((gun.ammo, gun.rounds, gun.capacity), (Some(water), 8, 8));
+        assert!(w.instances().all(|it| it.kind != water));
+        assert!(data().ammo_stats(water).is_none());
+        let mut loaded = make();
+        loaded
+            .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(loaded.wielded_ranged(), Some(gun));
+        assert_eq!(
+            loaded.apply(Action::Shoot(Point { x: 2, y: 0 })),
+            Outcome::Fired
+        );
+        w.restore_snapshot(&loaded.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(w.wielded_ranged().unwrap().rounds, 7);
+    }
+}
+
+/// A reservoir must never turn into a loose stack in a pocket. Try to
+/// unload into a small bottle, then use a jug and reload the checkpoint.
+#[test]
+fn liquid_gun_load_needs_enough_storage_to_unload() {
+    use crt_core::{Action, Outcome};
+    for vessel in ["bottle_plastic", "jug_plastic"] {
+        let mut source = fixture();
+        source["player"]["weapon"] = json!({"typeid":"super_soaker","curammo":"water","charges":8});
+        source["player"]["inv"] = json!([{"typeid":vessel}]);
+        let save = BnSave::parse(&encoded(source), data()).unwrap();
+        let mut w = fresh();
+        w.import_bn_save(&save).unwrap();
+        let id = w
+            .instances()
+            .find(|it| w.item_id(it.kind) == vessel)
+            .unwrap()
+            .id;
+        let enough = vessel == "jug_plastic";
+        let result = w.apply(Action::Unload);
+        assert_eq!(
+            result,
+            if enough {
+                Outcome::Unloaded
+            } else {
+                Outcome::NoStorage
+            }
+        );
+        let mut loaded = fresh();
+        loaded.import_bn_save(&save).unwrap();
+        loaded
+            .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        let water = data().item_kind("water").unwrap();
+        assert!(loaded.instances().all(|it| it.kind != water));
+        assert_eq!(
+            loaded.wielded_ranged().unwrap().rounds,
+            if enough { 0 } else { 8 }
+        );
+        assert_eq!(
+            loaded.contents(id).map(|s| (s.kind, s.charges)),
+            enough.then_some((water, 8))
+        );
+    }
+}
+
+/// A liquid's ammunition slot does not override the gun's caliber or capacity.
+/// Try a wrong liquid, a wrong gun and one charge beyond the reservoir.
+#[test]
+fn liquid_gun_load_checks_caliber_and_capacity() {
+    for weapon in [
+        json!({"typeid":"super_soaker","curammo":"milk","charges":1}),
+        json!({"typeid":"sw629","curammo":"water","charges":1}),
+        json!({"typeid":"super_soaker","curammo":"water","charges":9}),
+        json!({"typeid":"glockmag","curammo":"water","charges":2}),
+    ] {
+        let mut source = fixture();
+        source["player"]["inv"] = json!([weapon]);
+        assert!(BnSave::parse(&encoded(source), data()).is_err(), "{weapon}");
+    }
+}
+
 /// Read both BN martial art layouts, using the old top-level list when
 /// supplied. The no-style sentinel is never a selectable CRT technique.
 #[test]
@@ -761,6 +857,76 @@ fn native_inventory_ages_food_and_opens_actual_vessels() {
     assert_eq!(bytes(&reloaded), bytes(&resumed));
 }
 
+/// BN can give fresh food a head start. Reload while the bonus is still
+/// active, then cross zero and mix one sealed serving with older milk.
+#[test]
+fn native_inventory_keeps_negative_rot_through_reload_and_pouring() {
+    use crt_core::{Action, Freshness, Outcome};
+    let mut source = fixture();
+    source["player"]["worn"] = json!([{"typeid":"backpack"}]);
+    source["player"]["inv"] = json!([
+        {"typeid":"apple","rot":-12},
+        {"typeid":"jar_glass_sealed","contents":{"items":[{"typeid":"milk","charges":2,"rot":-40}]}},
+        {"typeid":"bottle_plastic","contents":{"items":[{"typeid":"milk","charges":1,"rot":80}]}}
+    ]);
+    let save = BnSave::parse(&encoded(source), data()).unwrap();
+    let save: BnSave = serde_json::from_slice(&serde_json::to_vec(&save).unwrap()).unwrap();
+    // A plain profession has no BN clock to restore.
+    let mut profile = save.profile().clone();
+    profile.items.retain(|it| it.id == "apple");
+    assert!(fresh().equip_profile(&profile).is_err());
+    profile.items[0].rot_seconds = None;
+    fresh().equip_profile(&profile).unwrap();
+    let make = || {
+        let mut w = fresh();
+        w.import_bn_save(&save).unwrap();
+        w
+    };
+    let mut w = make();
+    let id = |name: &str| {
+        w.instances()
+            .find(|it| w.item_id(it.kind) == name)
+            .unwrap()
+            .id
+    };
+    let fruit = id("apple");
+    let jar = id("jar_glass_sealed");
+    let bottle = id("bottle_plastic");
+    let apple = w.food(fruit).unwrap();
+    assert_eq!(apple.freshness, Freshness::Fresh);
+    assert_eq!(
+        apple.remaining_seconds(),
+        Some(apple.stats.spoils_seconds + 12)
+    );
+    w.advance_time(800).unwrap();
+    let mut resumed = make();
+    resumed
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(bytes(&resumed), bytes(&w));
+    resumed.advance_time(600).unwrap();
+    assert_eq!(resumed.food(fruit).unwrap().age_seconds, 2);
+    let milk = resumed.contents(jar).unwrap().kind;
+    assert_eq!(
+        resumed.apply(Action::Pour {
+            from: jar,
+            to: bottle
+        }),
+        Outcome::Poured(milk)
+    );
+    let after = (resumed.elapsed_moves() - 1400) / 100;
+    assert_eq!(
+        resumed.food(bottle).unwrap().age_seconds,
+        (80 + 14 - 40) / 2 + after
+    );
+    let mut copy = make();
+    copy.restore_snapshot(&resumed.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(bytes(&copy), bytes(&resumed));
+    copy.advance_time(4_000).unwrap();
+    assert_eq!(copy.food(jar).unwrap().age_seconds, after);
+}
+
 /// Dirty gear and broken rot values are refused; tainted food is covered by
 /// bn_world/native_taint.rs. Old campaigns retain their seal semantics.
 #[test]
@@ -768,7 +934,7 @@ fn native_inventory_hazards_and_legacy_seals_are_checked() {
     use crt_core::{Action, Outcome};
     for item in [
         json!({"typeid":"bandages","charges":3,"item_tags":["DIRTY"]}),
-        json!({"typeid":"apple","rot":-1}),
+        json!({"typeid":"apple","rot":-2147483649_i64}),
         json!({"typeid":"apple","rot":2147483648_u64}),
     ] {
         let mut source = fixture();
@@ -855,10 +1021,17 @@ fn native_inventory_rejects_impossible_clocks_atomically() {
     let mut w = fresh();
     w.import_bn_save(&save).unwrap();
     let initial = bytes(&w);
-    for (kind, age) in [
-        ("apple", 1_i64),
-        ("apple", -214748364800),
-        ("aspirin", -100),
+    assert!(!std::str::from_utf8(&initial)
+        .unwrap()
+        .contains("freshness_bonus_moves"));
+    for (kind, age, bonus) in [
+        ("apple", 1_i64, 0_i64),
+        ("apple", -214748364800, 0),
+        ("aspirin", -100, 0),
+        ("apple", 0, -1),
+        ("apple", 0, 214748364801),
+        ("apple", -100, 100),
+        ("aspirin", 0, 100),
     ] {
         let mut bad: Value = serde_json::from_slice(&initial).unwrap();
         let obj = bad["inventory"]["carried"]
@@ -869,6 +1042,7 @@ fn native_inventory_rejects_impossible_clocks_atomically() {
             .find(|obj| obj["kind"] == kind)
             .unwrap();
         obj["born_at"] = json!(age);
+        obj["freshness_bonus_moves"] = json!(bonus);
         assert!(w
             .restore_snapshot(&serde_json::from_value(bad).unwrap(), |_| unreachable!())
             .is_err());
@@ -967,7 +1141,8 @@ fn native_temperature_applies_only_after_unsealing_and_preserves_imported_rot() 
     source["player"]["worn"] = json!([{"typeid":"backpack"}]);
     source["player"]["inv"] = json!([
         {"typeid":"jar_glass_sealed","contents":{"items":[{"typeid":"milk","charges":2,"rot":25200}]}},
-        {"typeid":"bottle_plastic","contents":{"items":[{"typeid":"milk","charges":1,"rot":79200}]}}
+        {"typeid":"bottle_plastic","contents":{"items":[{"typeid":"milk","charges":1,"rot":79200}]}},
+        {"typeid":"apple","rot":-600}
     ]);
     let save = BnSave::parse(&encoded(source), data()).unwrap();
     let make = || {
@@ -986,6 +1161,7 @@ fn native_temperature_applies_only_after_unsealing_and_preserves_imported_rot() 
     };
     let jar = id("jar_glass_sealed");
     let bottle = id("bottle_plastic");
+    let apple = id("apple");
     let child = game.contents(jar).unwrap();
     let rate = u64::from(game.food(bottle).unwrap().temperature.unwrap().rot_per_hour);
     assert_ne!(rate, 3600);
@@ -995,6 +1171,12 @@ fn native_temperature_applies_only_after_unsealing_and_preserves_imported_rot() 
     assert_eq!(before.remaining_seconds(), None);
     game.advance_time(5117).unwrap();
     assert_eq!(game.food(jar), Some(before));
+    let fruit = game.food(apple).unwrap();
+    assert_eq!(fruit.freshness, crt_core::Freshness::Fresh);
+    assert_eq!(
+        fruit.remaining_seconds(),
+        ((fruit.stats.spoils_seconds + 600 - 5117 * rate / 360000) * 3600).checked_div(rate)
+    );
     assert_eq!(
         game.food(bottle).unwrap().age_seconds,
         79200 + 5117 * rate / 360000
@@ -1168,6 +1350,122 @@ fn imported_effects_validate_clocks_intensities_and_body_parts() {
         let before = bytes(&target);
         assert!(target.import_bn_save(&invalid).is_err(), "{key}");
         assert_eq!(bytes(&target), before);
+    }
+}
+
+fn glove_owner(worn: &[&str]) -> Value {
+    let mut raw = fixture();
+    raw["player"]["worn"] = worn.iter().map(|id| json!({"typeid": id})).collect();
+    raw["player"]["inv"] = json!([]);
+    raw
+}
+
+/// As in the client, weather is ready when the survivor dresses, but
+/// extremity gear only gets its thermal stats after the BN import.
+fn with_gloves(save: &BnSave) -> World<'static> {
+    let mut w = fresh();
+    w.enable_wave(save.wave().unwrap()).unwrap();
+    w.enable_environment(save.calendar(), 42).unwrap();
+    w.import_bn_save(save).unwrap();
+    w.enable_thermoregulation().unwrap();
+    w
+}
+
+fn resume_gloves(save: &BnSave, w: &World) -> World<'static> {
+    let mut restored = with_gloves(save);
+    restored
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(bytes(&restored), bytes(w));
+    restored
+}
+
+/// BN wears liners under tactical gloves. Restore both physical items,
+/// change their order, then take the outer pair off and put it back on.
+#[test]
+fn imported_gloves_keep_both_layers_after_dressing_and_resume() {
+    use crt_core::{Action, Outcome, Side};
+    let raw = glove_owner(&["gloves_liner", "gloves_tactical", "backpack"]);
+    let save = BnSave::parse(&encoded(raw), data()).unwrap();
+    let w = with_gloves(&save);
+    let find = |name| {
+        w.worn_armor_ids()
+            .find(|&id| w.item_id(w.instance(id).unwrap().kind) == name)
+            .unwrap()
+    };
+    let liner = find("gloves_liner");
+    let outer = find("gloves_tactical");
+    let mut w = resume_gloves(&save, &w);
+    let burden = w.hand_encumbrance(Side::Left);
+    assert_eq!(w.gloves_instance(), Some(outer));
+    assert!(w.move_armor(liner, true));
+    let mut w = resume_gloves(&save, &w);
+    assert_eq!(w.gloves_instance(), Some(liner));
+    let item = w.instance(liner).unwrap().kind;
+    assert_eq!(
+        w.apply(Action::ToggleInstance(liner)),
+        Outcome::Removed(item)
+    );
+    let mut w = resume_gloves(&save, &w);
+    assert_eq!(w.gloves_instance(), Some(outer));
+    assert!(w.hand_encumbrance(Side::Left) < burden);
+    assert_eq!(w.apply(Action::ToggleInstance(liner)), Outcome::Worn(item));
+    let w = resume_gloves(&save, &w);
+    assert_eq!(w.gloves_instance(), Some(outer));
+    assert_eq!(w.hand_encumbrance(Side::Left), burden);
+    assert!(w.instance(liner).unwrap().equipped);
+}
+
+/// A single glove pair before boots must keep its place on reload. A
+/// repeated physical id or a forged layer order must still fail to load.
+#[test]
+fn imported_gloves_before_boots_preserve_and_validate_worn_ids() {
+    let raw = glove_owner(&["gloves_tactical", "boots_combat", "webbing_belt"]);
+    let save = BnSave::parse(&encoded(raw), data()).unwrap();
+    let w = with_gloves(&save);
+    let w = resume_gloves(&save, &w);
+    let glove = w.gloves_instance().unwrap();
+    assert_eq!(w.worn_armor_ids().next(), Some(glove));
+    for (field, value) in [
+        ("worn", json!([glove, glove])),
+        ("layer_order", json!([glove, glove])),
+        ("shield_side", json!(crt_core::Side::Left)),
+    ] {
+        let mut invalid = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        invalid["inventory"][field] = value;
+        let invalid = serde_json::from_value(invalid).unwrap();
+        assert!(with_gloves(&save)
+            .restore_snapshot(&invalid, |_| unreachable!())
+            .is_err());
+    }
+}
+
+/// Only current imports layer the two gloves. The inner fencing glove
+/// makes the left hand busier, so the shield must go on the right.
+#[test]
+fn imported_gloves_keep_the_legacy_slot_outside_current_imports() {
+    use crt_core::{Side, Wave};
+    let raw = glove_owner(&[
+        "gauntlet_fencing_l",
+        "gloves_leather",
+        "shield_wooden",
+        "backpack",
+    ]);
+    let old = before_last_turns(raw.clone());
+    let current = BnSave::parse(&encoded(raw), data()).unwrap();
+    let w = resume_gloves(&current, &with_gloves(&current));
+    assert_eq!(w.worn_armor_ids().count(), 4);
+    assert_eq!(w.shield_side(), Some(Side::Right));
+    let mut local = fresh();
+    local.enable_wave(Wave::CURRENT).unwrap();
+    local.equip_profile(current.profile()).unwrap();
+    for w in [local, resume_gloves(&old, &with_gloves(&old))] {
+        let glove = w.gloves_instance().unwrap();
+        assert_eq!(
+            w.item_id(w.instance(glove).unwrap().kind),
+            "gauntlet_fencing_l"
+        );
+        assert_eq!(w.worn_armor_ids().count(), 3);
     }
 }
 

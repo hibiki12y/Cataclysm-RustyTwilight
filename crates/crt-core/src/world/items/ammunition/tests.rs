@@ -39,6 +39,30 @@ fn resume(start: &World<'static>, w: &World<'_>) -> World<'static> {
     next
 }
 
+/// A broken reservoir spills water in ordinary liquid portions. Break
+/// a full water gun and count its loose charges after a checkpoint.
+#[test]
+fn liquid_gun_load_spills_into_recoverable_ground_portions() {
+    let start = armed(&["super_soaker"]);
+    let mut w = start.clone();
+    let water = kind("water");
+    let gun = w.weapon_instance().unwrap();
+    w.set_mounted_load(gun, water, 8);
+    w.spill_gun(gun).unwrap();
+    let w = resume(&start, &w);
+    assert_eq!(w.ranged_weapon(gun).unwrap().rounds, 0);
+    let charges = w
+        .instances()
+        .filter(|it| it.kind == water)
+        .map(|it| {
+            assert_eq!(it.position, Some(w.player));
+            assert!(w.loose_rounds(it.id).is_none());
+            w.pack_charges(it.id).unwrap()
+        })
+        .sum::<u16>();
+    assert_eq!(charges, 8);
+}
+
 /// Two identical guns and packs must stay distinct. Choose the second pack,
 /// save before reloading and check that only that pack loses a real round.
 #[test]

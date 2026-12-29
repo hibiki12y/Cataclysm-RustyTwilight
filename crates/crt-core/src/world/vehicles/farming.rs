@@ -406,7 +406,9 @@ fn operate_scoop(
                 .instances()
                 .filter(|item| item.position == Some(p))
                 .filter(|item| {
-                    world.conjured_seconds(item.id).is_none() && !world.fuse_burning(item.id)
+                    world.conjured_seconds(item.id).is_none()
+                        && !world.fuse_burning(item.id)
+                        && !world.holds_standing_drink(item.id)
                 })
                 .filter_map(|item| {
                     let (_, vol) = world.ground_item_dimensions(item.id)?;

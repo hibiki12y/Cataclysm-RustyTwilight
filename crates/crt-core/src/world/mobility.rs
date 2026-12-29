@@ -375,6 +375,11 @@ impl World<'_> {
                 .filter(|&kind| self.stays_on_floor(kind, target) || !self.auto_pickup_allows(kind))
                 .collect();
             let mut skip = self.theirs_at(target);
+            // An empty glass of the same kind can still be picked up.
+            skip.extend(
+                self.ground_batches_at(target)
+                    .filter(|&id| self.holds_standing_drink(id)),
+            );
             if self.survivor.is_some() && self.pickup_limit_capacity() {
                 let mut load = self.load();
                 let candidates: Vec<_> = self

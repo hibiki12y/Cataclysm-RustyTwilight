@@ -614,7 +614,7 @@ impl Inventory<'_> {
         if let Some((ammo, amount)) = loaded {
             let round = data
                 .item_kind(&ammo)
-                .and_then(|kind| data.ammo_stats(kind))
+                .and_then(|kind| data.ammo_for_holder(kind, gun))
                 .context("unknown BN ammunition")?;
             let capacity = if let Some(holder) = data.magazine_stats(row.kind) {
                 ensure!(holder.accepts_ammo(round), "incompatible BN ammunition");

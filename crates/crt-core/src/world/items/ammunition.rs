@@ -287,7 +287,7 @@ impl World<'_> {
         round: Item,
     ) -> bool {
         let catalog = self.map.catalog();
-        let Some(stats) = catalog.ammo_stats(round) else {
+        let Some(stats) = catalog.ammo_for_holder(round, magazine.is_none().then_some(gun)) else {
             return false;
         };
         if !gun.accepts_ammo(stats) {
@@ -845,23 +845,26 @@ impl World<'_> {
     /// BN `damage_item` spills a destroyed weapon: the magazine and the loaded
     /// rounds fall where the weapon was. Removable gunmods are destroyed with
     /// it, and CRT has no physical mod of another kind.
-    pub(in crate::world::items) fn spill_gun(&mut self, weapon: u64) {
+    pub(in crate::world::items) fn spill_gun(&mut self, weapon: u64) -> Result<()> {
         let Some((_, batch)) = self.items.batch(weapon) else {
-            return;
+            return Ok(());
         };
-        let place = batch.position.or(Some(self.player));
+        let place = batch.position.unwrap_or(self.player);
         let rounds = self.items.ammo.loads.remove(&weapon);
         let magazine = self.items.ammo.installed.remove(&weapon);
         if let Some(mut part) = magazine {
-            part.batch.position = place;
+            part.batch.position = Some(place);
             self.items.insert_batch(part.id, part.batch);
         }
         if let Some(load) = rounds {
-            let id = self
-                .insert_items(load.ammo, 1, place)
-                .expect("spilled rounds have room on the ground");
-            self.items.portions.insert(id, load.rounds);
+            if self.map.catalog().ammo_stats(load.ammo).is_none() {
+                self.place_loose_liquid(place, load.ammo, load.rounds, None)?;
+            } else {
+                let id = self.insert_items(load.ammo, 1, Some(place))?;
+                self.items.portions.insert(id, load.rounds);
+            }
         }
+        Ok(())
     }
 
     pub(in crate::world) fn unload(&mut self) -> Result<u32, Outcome> {
@@ -933,6 +936,16 @@ impl World<'_> {
     /// A heavy load recovered from the ground goes straight back there.
     fn recover_rounds(&mut self, holder: u64, load: Load, drop: bool) -> Result<(), Outcome> {
         let def = self.item_definition(load.ammo).expect("round");
+        if self.map.catalog().ammo_stats(load.ammo).is_none() {
+            // Filling may touch several vessels before running out of room.
+            // Leave the reservoir and every vessel intact on failure.
+            let mut next = self.clone();
+            next.clear_gun_load(holder, load);
+            next.fill_product(load.ammo, load.rounds, 0, &mut Vec::new())
+                .map_err(|_| Outcome::NoStorage)?;
+            *self = next;
+            return Ok(());
+        }
         let existing = self.items.batches().find_map(|(id, b)| {
             // Loaded rounds have no state, so they join only a plain pack.
             if drop || !b.carried(load.ammo) || self.items.native.get(id).is_some() {

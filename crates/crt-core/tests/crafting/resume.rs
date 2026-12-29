@@ -541,7 +541,7 @@ fn an_unfinished_item_weighs_what_it_holds() {
     }
 }
 
-fn apple(rot: u32) -> UnfinishedCraft {
+fn apple(rot: i32) -> UnfinishedCraft {
     let mut state = craft("box_apple", 0);
     state.needed = [("apple".into(), 1)].into();
     state.parts = vec![StartingItem {
@@ -567,11 +567,11 @@ fn food_keeps_its_age() {
         w.advance_time(3_600 * 100).unwrap();
         let mut left = reload(&w);
         left.take_apart_craft(id).unwrap();
-        assert_eq!(apple_age(&left), u64::from(rot));
+        assert_eq!(apple_age(&left), u64::try_from(rot).unwrap());
         assert!(!resume(&mut w, id, 100).completed);
         let mut w = reload(&w);
         w.cancel_craft().unwrap();
-        assert_eq!(apple_age(&w), u64::from(rot));
+        assert_eq!(apple_age(&w), u64::try_from(rot).unwrap());
     }
 }
 
@@ -685,7 +685,7 @@ fn a_fresh_drink_in_a_part_can_be_saved() {
         let w = reload(&w);
         let found = w.instances().find(|it| w.item_id(it.kind) == "jar");
         let age = w.food(found.unwrap().id).unwrap().age_seconds;
-        assert_eq!(age, u64::from(rot.unwrap_or(0)));
+        assert_eq!(age, u64::try_from(rot.unwrap_or(0)).unwrap());
     }
 }
 

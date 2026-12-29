@@ -548,7 +548,7 @@ impl World<'_> {
         amount: u32,
         pos: Point,
         container: Option<&str>,
-        age_seconds: u64,
+        age_seconds: impl Into<i128>,
         out: &mut Vec<u64>,
     ) -> Result<()> {
         let data = self.map.catalog();
@@ -562,7 +562,7 @@ impl World<'_> {
         );
         let mut left = u16::try_from(amount).context("product quantity overflow")?;
         ensure!(left > 0, "empty product");
-        let age = i128::from(age_seconds) * i128::from(crate::MOVES_PER_TURN);
+        let age = age_seconds.into() * i128::from(crate::MOVES_PER_TURN);
         if def.liquid {
             if let Some(name) = container {
                 let vessel = data.item_kind(name).context("unknown recipe container")?;
@@ -673,7 +673,7 @@ impl World<'_> {
         low
     }
 
-    fn fill_product(
+    pub(super) fn fill_product(
         &mut self,
         kind: Item,
         mut left: u16,

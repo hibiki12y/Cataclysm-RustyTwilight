@@ -868,6 +868,7 @@ impl BnSave {
         let links = save
             .wave
             .is_some_and(|wave| wave.reaches(crate::world::gates::B_VEHICLE_LINKS));
+        let mut parking = vehicles::Parking::new(&area, &floors, player, &body["player"]);
         let position =
             area.resolve_boarding(&mut floors, &body["player"], player, links, &mut inventory)?;
         if links {
@@ -878,6 +879,7 @@ impl BnSave {
         }
         let mut monsters = Budget::new(ImportLimit::Monsters);
         for current in std::iter::once(&mut area).chain(&mut floors) {
+            parking.place(current, position, &mut inventory)?;
             current.place_queued_spawns(position, &mut inventory, &mut monsters)?;
             current.place_hordes(position, &mut inventory, &mut monsters)?;
         }

@@ -998,7 +998,7 @@ impl BnSave {
                             || save.in_wave(super::gates::B_TAINTED_FOOD))
                         && item
                             .rot_seconds
-                            .map_or(true, |n| inventory && (1..=i32::MAX as u32).contains(&n))
+                            .map_or(true, |n| inventory && n != 0)
                         && item
                             .damage
                             .map_or(true, |n| native && n > 0 && item.container.is_none())

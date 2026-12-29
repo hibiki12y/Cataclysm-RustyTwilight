@@ -153,7 +153,7 @@ pub(in crate::catalog) struct Items {
     /// Guns that no hand can fire here, which a vehicle turret can: they take
     /// UPS charges or no round. A turret part names its gun item.
     pub(super) mounted: BTreeMap<Item, (u32, GunStats)>,
-    /// The `ammo_data` of liquids, which only a turret draws from a tank.
+    /// The `ammo_data` of liquids for integral guns and tank-fed turrets.
     pub(super) liquid_ammo: BTreeMap<Item, AmmoStats>,
     /// The blast of a liquid and whether it leaves fire. Apart from
     /// `explosions`, which the catalog fingerprint covers.

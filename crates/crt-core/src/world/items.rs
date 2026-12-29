@@ -92,6 +92,7 @@ pub use gear_denial::GearDenial;
 pub(super) use haul::Haul;
 pub use haul::{HaulBlock, HaulReport};
 pub use liquids::LiquidStack;
+pub(in crate::world) use liquids::{fits_liquid, standing_vessel};
 
 /// BN keeps the fuel of a station in its tank and pumps, sealed or not.
 pub(crate) fn stores_fuel(terrain: &str) -> bool {
@@ -195,8 +196,8 @@ pub(super) struct Batch {
     /// The relic clock travels with the physical cell, including through cargo.
     relic_turn: Option<u64>,
     gas_mask: Option<GasMask>,
-    /// Food clock in moves. Negative timestamps preserve accumulated BN rot
-    /// from before the import. A factory seal pauses this clock at turn zero.
+    /// Food clock in moves. BN rot shifts its origin in either direction.
+    /// A factory seal pauses this clock at turn zero.
     born_at: i128,
     /// Change from room-temperature ageing in 1/3600 movement points.
     /// Keep BN's imported rot and the physical creation time untouched.
@@ -1494,6 +1495,9 @@ impl World<'_> {
             return Outcome::Blocked;
         }
         let kind = item.kind;
+        if self.holds_standing_drink(id) {
+            return Outcome::NeedsContainer;
+        }
         if self.limited_inventory() {
             // Custom shelter supplies can include loose bionic weapons or files.
             // Taking one would permanently occupy the survivor's limited pockets.

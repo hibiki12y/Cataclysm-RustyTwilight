@@ -8,7 +8,7 @@ use crate::{
 
 #[derive(Clone, Copy)]
 pub(super) struct Rot {
-    pub(super) seconds: u64,
+    pub(super) seconds: i128,
     shelf: u64,
 }
 
@@ -27,9 +27,14 @@ impl Rot {
         })
     }
 
+    /// The oldest ingredient sets the result's age, starting at zero.
+    /// A component keeps its own signed rot in case it is returned.
+    fn age(self) -> u128 {
+        self.seconds.max(0) as u128
+    }
+
     fn older_than(self, other: Self) -> bool {
-        u128::from(self.seconds) * u128::from(other.shelf)
-            > u128::from(other.seconds) * u128::from(self.shelf)
+        self.age() * u128::from(other.shelf) > other.age() * u128::from(self.shelf)
     }
 
     pub(super) fn age_for(self, data: &Catalog, name: &str) -> u64 {
@@ -39,7 +44,7 @@ impl Rot {
             .map_or(0, |stats| stats.spoils_seconds);
         // The planner excludes rotten inputs. Divide after multiplying so
         // that a change in shelf life loses at most one whole second.
-        (u128::from(self.seconds) * u128::from(shelf) / u128::from(self.shelf)) as u64
+        (self.age() * u128::from(shelf) / u128::from(self.shelf)) as u64
     }
 }
 
@@ -50,7 +55,7 @@ impl World<'_> {
         }
         let food = self.food(used.holder.unwrap_or(used.id))?;
         (food.stats.spoils_seconds > 0).then_some(Rot {
-            seconds: food.age_seconds,
+            seconds: i128::from(food.age_seconds) - i128::from(food.freshness_bonus),
             shelf: food.stats.spoils_seconds,
         })
     }
