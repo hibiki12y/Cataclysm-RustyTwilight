@@ -483,3 +483,35 @@ fn starting_traits_change_the_hearing() {
         assert_eq!(born(&[name], "0.210.0").hearing_ability(), 1.);
     }
 }
+
+/// Reading took everybody the same time. `Character::read_speed` counts
+/// intelligence and both reader traits, and a hard book adds a second for each
+/// missing point. Compare the moves for a minute with the formula of BN.
+#[test]
+fn intelligence_and_traits_change_the_reading_time() {
+    use crt_core::character::CharacterProfile;
+    let minute = |traits: &[&str], intelligence: u8, hard: u8, release: &str| {
+        let mut w = unborn(release);
+        let mut profile = CharacterProfile::valley(Survivor::new(real()), 0);
+        profile.stats.intelligence = intelligence;
+        w.enable_training(&profile).unwrap();
+        w.enable_mutations(traits).unwrap();
+        w.reading_minute(hard)
+    };
+    for (traits, intelligence, hard, moves) in [
+        (&[][..], 8, 0, 6000),
+        (&[], 12, 0, 4800),
+        (&[], 4, 0, 7200),
+        (&["FASTREADER"], 8, 0, 4800),
+        // 6000 * 1.3f, cut as in BN.
+        (&["SLOWREADER"], 8, 0, 7799),
+        (&["FASTREADER"], 12, 0, 3840),
+        (&["SLOWREADER"], 6, 10, 8580 + 400),
+    ] {
+        let now = minute(traits, intelligence, hard, "0.211.0");
+        assert_eq!(now, moves, "{traits:?} {intelligence}");
+        let missing = u32::from(hard.saturating_sub(intelligence));
+        let old = minute(traits, intelligence, hard, "0.210.0");
+        assert_eq!(old, 6000 + 600 * missing);
+    }
+}

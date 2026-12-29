@@ -1658,7 +1658,7 @@ fn the_preview_tells_what_each_ability_gives() {
     assert!(en("dexterity").starts_with(
         "Melee to-hit bonus: +2.00|Throwing penalty per target's dodge: +25|Ranged penalty: -6|"
     ));
-    assert!(en("intelligence").starts_with("Skill rust: 0%|Crafting bonus: +8%|"));
+    assert!(en("intelligence").starts_with("Read times: 100%|Skill rust: 0%|Crafting bonus: +8%|"));
     assert!(en("perception").starts_with("Aiming penalty: -14|Night vision bonus: +1.7|"));
 
     o.traits = ["TOUGH", "BADBACK"].map(String::from).into();
@@ -1675,4 +1675,11 @@ fn the_preview_tells_what_each_ability_gives() {
     assert_eq!(en[1], "Carry weight: 31.9 kg");
     // Strength 9: (60 + 27) * 1.2.
     assert_eq!(en[0], "Base HP: 104");
+    // The game starts with its reader traits as well.
+    o.traits = ["FASTREADER"].map(String::from).into();
+    o.stats.intelligence = 10;
+    let game = Session::new(start(data, 42, &o).build(data, Some(maps)).unwrap());
+    let ko = shown(&o, Language::Ko, "intelligence");
+    assert_eq!(ko[0], "독서 시간: 72%");
+    assert_eq!(game.mission.world.reading_minute(0), 72 * 60);
 }

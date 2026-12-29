@@ -417,9 +417,18 @@ fn stat_effects(lang: Language, stats: Attributes, body: &Newcomer) -> Value {
         "Dexterity also enhances many actions which require finesse.",
     ));
     let (rust, craft) = (body.rust_percent, stats.intelligence);
-    // `Read times` of BN is left out: intelligence and traits do not change
-    // the time for a page outside the RPG rules.
+    let read = body.read_percent;
+    let slow = match read.cmp(&100) {
+        std::cmp::Ordering::Less => "good",
+        std::cmp::Ordering::Equal => "",
+        std::cmp::Ordering::Greater => "bad",
+    };
     let intelligence = vec![
+        line(
+            slow,
+            format!("독서 시간: {read}%"),
+            format!("Read times: {read}%"),
+        ),
         line(
             "bad",
             format!("기술 망각: {rust}%"),

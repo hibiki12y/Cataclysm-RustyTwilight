@@ -127,7 +127,7 @@ impl World<'_> {
         } else {
             book.intelligence.saturating_sub(student.stats.intelligence)
         };
-        if self.rpg_traits_enabled() || self.memory_coprocessor().is_some() {
+        if self.reads_at_own_pace() || self.memory_coprocessor().is_some() {
             Ok(u32::try_from(
                 (u64::from(book.moves) * u64::from(self.reading_minute(book.intelligence)))
                     .div_ceil(6000),
