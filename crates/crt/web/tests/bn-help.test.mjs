@@ -1241,6 +1241,30 @@ test('chat preserves composition and submits at most 128 printable characters on
   assert.deepEqual(sent, []);
 });
 
+/// What: an amount that the examine key asks for is a small prompt, and the
+/// text above a machine keeps BN's colours. Why: the whole list of work stood
+/// behind the prompt. How: draw both lists of the server.
+test('a machine asks in a small prompt and shows the colours of BN', t => {
+  const el = documentFor(t);
+  const modal = el();
+  const handlers = { keymap: 'bn', onCommand() {}, onBack() {} };
+  const rows = [{ id: 4, selected: true, enabled: true, cells: ['diesel [5]'] }];
+  const edit = { editor: 'work:4:amount-looked', label: 'Dispense how many units?', text: '1', limit: 20 };
+  const show = list => renderListModal(modal, el(), {
+    phase: 'active', overmap_mini: { kind: 'scenario' }, mode: 'panel', editing: Boolean(list.edit), list,
+  }, 'player', 'en', handlers);
+  show({ id: 'work', title: 'Nearby work', rows, actions: [], edit });
+  const prompt = find(modal, 'examine-dialog');
+  assert.equal(find(prompt, 'edit-label').textContent, edit.label);
+  assert.equal(find(prompt, 'modal-title').textContent, 'diesel [5]');
+  assert.equal(find(prompt, 'list-row'), undefined);
+  show({ id: 'work', title: 'Nearby work', rows, actions: [], edit: { ...edit, editor: 'work:4:amount' } });
+  assert.equal(find(modal, 'examine-dialog'), undefined);
+  show({ id: 'examine', title: 'Autodoc', rows, actions: [],
+    passage: { paragraphs: [' WARNING'], marked: ['<color_red> WARNING</color>'] } });
+  assert.equal(find(find(modal, 'passage-box'), 'bn-fg-red').textContent, ' WARNING');
+});
+
 /// A tap addresses the printed row even if the current selection uses
 /// another accelerator. A disabled curtain shortcut stays read only.
 test('chat and examination show the same actions for touch and keyboard', t => {

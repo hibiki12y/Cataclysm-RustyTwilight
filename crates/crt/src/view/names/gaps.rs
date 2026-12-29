@@ -182,7 +182,12 @@ fn rows() -> Vec<Row<'static>> {
             all.push(("dialogue", text.to_owned(), None, Box::new(show)));
         }
     }
-    for text in written_texts() {
+    let own = data.writings().map(str::to_owned);
+    for text in written_texts()
+        .into_iter()
+        .chain(own)
+        .collect::<BTreeSet<_>>()
+    {
         let one = text.clone();
         let show = move |lang: Language| lang.written(&one);
         all.push(("snippet", text, None, Box::new(show)));

@@ -618,6 +618,12 @@ impl View {
             "Esc 취소   P 저장   R 재시작   Q 종료",
             "Esc cancel   P save   R restart   Q quit",
         );
+        // The answer of Enter is in brackets.
+        let answers = if menu.chose_yes {
+            tr("Y [예]  N 아니오", "Y [Yes]  N No")
+        } else {
+            tr("Y 예  N [아니오]", "Y Yes  N [No]")
+        };
         if let Some(it) = selected
             .filter(|it| menu.confirm_meal && crate::controls::asks_before_undressing(world, it.id))
         {
@@ -625,9 +631,9 @@ impl View {
             lines.push(self.paint(
                 AMBER,
                 line(&if self.language.korean() {
-                    format!("{name}: 소지품에 넣을 공간이 없습니다. 바닥에 놓을까요?  Enter 놓기")
+                    format!("{name}: 소지품에 넣을 공간이 없습니다. 바닥에 놓을까요?  {answers}")
                 } else {
-                    format!("No room in inventory for your {name}.  Drop it?  Enter drop")
+                    format!("No room in inventory for your {name}.  Drop it?  {answers}")
                 }),
             ));
             lines.push(line(shortcuts));
@@ -646,14 +652,14 @@ impl View {
             }
             lines.push(self.paint(
                 AMBER,
-                line(if drink {
-                    tr(
-                        "그래도 마실까요?  Enter 마시기",
-                        "Drink it anyway?  Enter drink",
-                    )
-                } else {
-                    tr("그래도 먹을까요?  Enter 먹기", "Eat it anyway?  Enter eat")
-                }),
+                line(&format!(
+                    "{}  {answers}",
+                    if drink {
+                        tr("그래도 마실까요?", "Drink it anyway?")
+                    } else {
+                        tr("그래도 먹을까요?", "Eat it anyway?")
+                    }
+                )),
             ));
             lines.push(line(shortcuts));
             return lines;

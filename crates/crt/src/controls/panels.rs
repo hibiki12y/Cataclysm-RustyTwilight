@@ -266,6 +266,10 @@ fn on_player_floor(dz: &i8) -> bool {
 /// More presses than any text of the data can use.
 const READ_LIMIT: u16 = 999;
 
+/// Ends the name of a field that the examine key opened. The list behind it
+/// closes with it.
+pub(super) const LOOKED: &str = "-looked";
+
 /// An open text field. Every letter is text here, also Q, P, R, '.' and '/'.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1520,6 +1524,10 @@ impl Session<'_> {
         let edit = menu.edit.as_mut().context("no text field is open")?;
         let filter = edit.is_filter();
         match key {
+            '\u{1b}' if edit.field.ends_with(LOOKED) => {
+                self.cancel();
+                return Ok(());
+            }
             // BN has no list behind the question of a used item.
             '\u{1b}'
                 if !filter && self.mission.scenario_world() && menu.id == super::uses::PANEL.id =>
@@ -1559,10 +1567,12 @@ impl Session<'_> {
                 return Ok(());
             }
             '\n' => {
+                let looked = edit.field.strip_suffix(LOOKED);
                 let deed = Deed::Text {
-                    field: edit.field.clone(),
+                    field: looked.unwrap_or(&edit.field).into(),
                     text: edit.text.clone(),
                 };
+                let looked = looked.is_some();
                 let (id, row) = (menu.id.clone(), menu.row.unwrap_or(0));
                 // A refused text stays open, so the player can correct it.
                 let result = if menu.transfer.is_some() {
@@ -1570,6 +1580,9 @@ impl Session<'_> {
                 } else {
                     self.choose(&id, row, deed)
                 };
+                if looked && result.is_ok() && self.panel().is_some_and(|m| m.edit.is_none()) {
+                    self.cancel();
+                }
                 // A choice that says why keeps its own words.
                 if result.as_ref().is_err_and(|error| !error.is::<Said>()) {
                     self.notice = Some(Notice::Kept(Message::new(

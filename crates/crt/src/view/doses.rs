@@ -128,7 +128,7 @@ fn action_words(action: &str) -> Option<(&'static str, &'static str)> {
 /// The line for a serving of `item` that was just taken. It is empty for
 /// medicine that has said its own words, as in BN's `consume_med`.
 pub(super) fn taken(language: Language, world: &World, item: Item) -> String {
-    let name = language.item_name_of(world, item);
+    let name = super::names::said_name(language, world, item);
     let filled = |text: &str| crate::translate::format_printf(text, &[name]);
     let data = world.map().catalog();
     let uses = world.item_definition(item).map(|def| &def.uses);

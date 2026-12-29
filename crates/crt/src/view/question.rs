@@ -23,6 +23,10 @@ pub(crate) struct Prompt {
     /// One button for each answer. Everything else cancels.
     pub answers: [ActionItem; 2],
     pub hint: &'static str,
+    /// The answer of Enter, which the arrows move. None if every key but Y is
+    /// a No.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chosen: Option<usize>,
 }
 
 /// None while nothing is asked.
@@ -52,6 +56,7 @@ pub(crate) fn prompt(game: &Session, language: Language) -> Option<Prompt> {
                 "그 밖의 입력은 모두 취소합니다.",
                 "Anything else cancels too.",
             ),
+            chosen: None,
         }),
         Question::Step(key) => Some(Prompt {
             id,
@@ -62,6 +67,7 @@ pub(crate) fn prompt(game: &Session, language: Language) -> Option<Prompt> {
                 answer('n', tr("아니오", "No"), false),
             ],
             hint: "",
+            chosen: None,
         }),
     })
 }

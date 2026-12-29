@@ -209,7 +209,7 @@ The single-player container runs as non-root user `crt` on a read-only root file
 
 - **Tutorial**: Run `crt --tutorial` (terminal, `--graphics`, or `--web`) to learn basic actions in BN's tutorial house (`crt-tutorial.json` by default).
 - **World & campaign toggles**: `--wandering-hordes` enables wandering zombie hordes, `--random-npcs` enables periodic random survivor arrivals (matching BN's `RANDOM_NPC` / `NPC_DENSITY`), and `--rules RELEASE` starts a campaign under an earlier release's rules (such as `0.209.0`).
-- **Localization files**: Built-in Korean and English UI chrome and fallback names work out of the box. Standard BN `.po` (`lang/po/<locale>.po`) and `.mo` (`lang/mo/<locale>/LC_MESSAGES/cataclysm-bn.mo`) catalogs plus mod `lang/` catalogs are loaded offline automatically when present.
+- **Localization files**: Built-in Korean and English UI chrome and names work out of the box, and so do the official Korean texts of conversations, missions, signs and notes. Standard BN `.po` (`lang/po/<locale>.po`) and `.mo` (`lang/mo/<locale>/LC_MESSAGES/cataclysm-bn.mo`) catalogs plus mod `lang/` catalogs are loaded offline automatically when present.
 - **Cargo feature flags**:
   - Default build: enforces `#![forbid(unsafe_code)]` across all three workspace crates (`crt-core`, `crt-kernel`, `crt`) using pure safe Rust.
   - `--features graphics`: SDL2 tile window and audio (`libsdl2-dev`, `image`, `ttf`, `mixer`).

@@ -545,6 +545,33 @@ fn car_to_vehicle_impact() {
     resume(fresh, &w);
 }
 
+/// The web version may save on the turn on which a car hits a creature. Drive
+/// into a hulk, which lives through the blow, and open the save of that turn.
+#[test]
+fn a_save_opens_after_a_car_hits_a_creature() {
+    let mut fresh = plain(p(10, 8), None);
+    fresh.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    fresh.enable_injuries().unwrap();
+    fresh.enable_combat().unwrap();
+    fresh
+        .enable_vehicles(checkout().1, Calendar::default())
+        .unwrap();
+    let mut probe = fresh.clone();
+    let id = spawn(&mut probe, "car", 80);
+    let car = probe.vehicle(id).unwrap();
+    let front = car.parts.iter().map(|p| p.offset[0]).max().unwrap() as u16 + 10;
+    fresh
+        .spawn_monster(p(front + 2, 10), "mon_zombie_hulk")
+        .unwrap();
+    let mut w = fresh.clone();
+    let id = spawn(&mut w, "car", 80);
+    let hp = w.monsters()[0].hp;
+    start(&mut w, id);
+    let hit = (0..3).any(|_| w.vehicle_action(id, drive(0, 1)).unwrap().collision);
+    assert!(hit && w.monsters()[0].hp < hp);
+    resume(fresh, &w);
+}
+
 /// Reject bad group references, cyclic templates and missing mounts before
 /// a campaign can even allocate a vehicle id.
 #[test]

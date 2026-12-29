@@ -164,3 +164,64 @@ fn a_stopped_cooker_spills_a_liquid_without_a_vessel() {
     let saved = w.snapshot().unwrap();
     yard().restore_snapshot(&saved, |_| unreachable!()).unwrap();
 }
+
+/// What: the hidden poison of a component passes to the dish, and a stopped
+/// job gives it back with the component. Why: a cooker must not clean food, and
+/// BN copies `item::poison` and the flags. How: poison one of three pieces of
+/// meat, cook all three and stop another job after a minute; reload in between.
+#[test]
+fn a_cooker_keeps_the_hidden_poison_of_its_components() {
+    let marks = Marks {
+        hidden_poison: true,
+        ..Marks::default()
+    };
+    let tainted = |w: &World<'_>, id: &str| -> Vec<(i32, Marks)> {
+        let found = w.instances().filter(|it| w.item_id(it.kind) == id);
+        let mut found: Vec<_> = found.map(|it| w.taint_of(it.id)).collect();
+        found.sort_by_key(|&(poison, _)| poison);
+        found
+    };
+    let clean = (0, Marks::default());
+    let start = || {
+        let (mut w, id) = kitchen(80);
+        let meat = w.instances().find(|it| it.kind == kind("meat")).unwrap().id;
+        w.set_taint(meat, 5, marks).unwrap();
+        w.start_cooker(id, "meat_cooked", 3).unwrap();
+        assert_eq!(count(&w, "meat"), 0);
+        pass(&mut w, 60);
+        let saved = w.snapshot().unwrap();
+        let mut w = yard();
+        w.restore_snapshot(&saved, |_| unreachable!()).unwrap();
+        (w, id)
+    };
+
+    let (mut w, id) = start();
+    assert_eq!(w.stop_cooker(id).unwrap(), CookerNote::Stopped);
+    assert_eq!(tainted(&w, "meat"), [clean, clean, (5, marks)]);
+
+    let (mut w, id) = start();
+    let Some(CookerState::Cooking { seconds, .. }) = w.cooker_state(id) else {
+        panic!("nothing is cooking");
+    };
+    pass(&mut w, u32::try_from(seconds).unwrap());
+    let result = kind("meat_cooked");
+    assert_eq!(w.take_from_cooker(id).unwrap(), CookerNote::Took(result));
+    assert_eq!(tainted(&w, "meat_cooked"), [(5, marks); 3]);
+    let saved = w.snapshot().unwrap();
+    yard().restore_snapshot(&saved, |_| unreachable!()).unwrap();
+}
+
+/// What: a job of a save without the poison of its components still ends.
+/// Why: the two fields are newer than the cooker. How: remove them from the
+/// job and take the dish.
+#[test]
+fn a_job_without_the_poison_of_its_components_ends() {
+    let held = r#"[{"kind":"meat","count":1,"age":0}]"#;
+    let (mut w, id) = kitchen(80);
+    w.start_cooker(id, "meat_cooked", 1).unwrap();
+    let state = w.item_state(id).unwrap();
+    assert_eq!(state.vars[PARTS], held, "clean parts keep the old form");
+    pass(&mut w, 900);
+    let result = kind("meat_cooked");
+    assert_eq!(w.take_from_cooker(id).unwrap(), CookerNote::Took(result));
+}

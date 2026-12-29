@@ -178,15 +178,15 @@ impl View {
             all.push(out);
         }
         let mut inside: Vec<(Item, String)> = Vec::new();
+        let mut written = Vec::new();
         if let Some(stack) = world.contents(it.id) {
             inside.push((stack.kind, format!(" ×{}", stack.charges)));
         }
-        inside.extend(
-            world
-                .nested(it.id)
-                .filter(|item| item.depth == 1)
-                .map(|item| (item.kind, String::new())),
-        );
+        for item in world.nested(it.id).filter(|item| item.depth == 1) {
+            let text = world.item_writing(item.id, game.seed().unwrap_or(0));
+            written.extend(text.map(|text| (inside.len(), lang.written(text))));
+            inside.push((item.kind, String::new()));
+        }
         let gun = world.ranged_weapon(it.id);
         if let Some((gun, magazine)) = gun.and_then(|gun| Some((gun, gun.magazine?))) {
             inside.push((magazine, format!(" ({}/{})", gun.rounds, gun.capacity)));
@@ -208,7 +208,9 @@ impl View {
                 _ => " ".into(),
             });
             out.line(format!("{}{count}", self.item(game, kind).1));
-            about(kind).into_iter().for_each(|text| out.line(text));
+            let own = written.iter().find(|(at, _)| *at == i);
+            let text = own.map(|(_, text)| text.clone()).or_else(|| about(kind));
+            text.into_iter().for_each(|text| out.line(text));
         }
         all.push(out);
         all

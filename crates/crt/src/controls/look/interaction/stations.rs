@@ -4,8 +4,8 @@ use anyhow::{ensure, Context, Result};
 use crt_core::{work::Offer, Named, Point, World};
 
 use super::{
-    examine, Deed, Key, Language, ListPanel, Page, PanelMenu, Session, Step, Target, Worker,
-    EXAMINE,
+    examine, nanofab, Deed, Key, Language, ListPanel, Page, PanelMenu, Session, Step, Target,
+    Worker, EXAMINE,
 };
 use crate::{
     controls::{levels, panels::After, powers::blood, Notice, PowersPage},
@@ -22,7 +22,7 @@ const LOADING: u64 = examine::TAKE + 23;
 const FLOOR: u64 = examine::TAKE + 40;
 const LOWEST: i8 = -10;
 /// BN MENU_AUTOASSIGN.
-const LETTERS: &str = "1234567890abcdefghijk";
+pub(super) const LETTERS: &str = "1234567890abcdefghijk";
 /// The treatments with the letters of BN.
 const TREATMENTS: [(&str, char); 4] = [
     ("autodoc_splint", 's'),
@@ -51,25 +51,33 @@ fn autodoc(world: &World, at: Point, jobs: &[Offer], language: Language) -> Opti
     );
     let (arms, legs) = (station.arm_splints, station.leg_splints);
     let warning = tr(
-        "경고: 작업자 없음\n\
-         적절한 조작자 없이 오토닥을 사용하는 것은 심각한 부상 및 다양한 내장 바이오닉 오작동을 초래할 수 있습니다.\n\
-         제조사는 정상 작동 중에 자동화된 바이오닉 설치를 보장합니다.\n\
-         제조사는 자동화된 바이오닉 제거를 보장하지 않습니다.\n\
+        "경고: 작업자 없음\n  \
+         적절한 조작자 없이 오토닥을 사용하는 것은 <color_light_cyan>심각한 부상</color> 및 <color_light_cyan>다양한 내장 바이오닉 오작동</color>을 초래할 수 있습니다.\n  \
+         제조사는 <color_light_green>정상 작동 중에 자동화된 바이오닉 설치를 보장합니다</color>.\n  \
+         제조사는 <color_light_cyan>자동화된 바이오닉 제거를 보장하지 않습니다</color>.\n  \
          계속하면 당신이 위험을 감수하기로 택했고, 사고 발생시 본사에 법적 행동을 취하지 않을 것임을 이해한 것으로 간주됩니다.\n\n\
          이하 기술이 오토닥 설치에 관여합니다: 컴퓨터, 응급치료, 전자공학.",
-        "WARNING: Operator missing\n\
-         Using the Autodoc without an operator can lead to serious injuries and various internal bionic malfunctions.\n\
-         Manufacturer guarantees automated bionic installation in functional condition.\n\
-         Manufacturer does not guarantee automated bionic uninstallation.\n\
+        " WARNING: Operator missing\n \
+         Using the Autodoc without an operator can lead to <color_light_cyan>serious injuries</color> and <color_light_cyan>various internal bionic malfunctions</color>.\n \
+         Manufacturer <color_light_green>guarantees automated bionic installation in functional condition</color>.\n \
+         Manufacturer <color_light_cyan>does not guarantee automated bionic uninstallation</color>.\n \
          By continuing with the operation you accept the risks and acknowledge that you will not take any legal actions against this facility in case of an accident.\n\n\
          The following skills affect autodoc installation: Computers, First Aid, and Electronics.",
     );
+    let sign = " <color_yellow>/</color><color_red>!</color><color_yellow>\\</color>";
+    let (first, warning) = warning.split_once('\n')?;
     let supplies = if language.korean() {
-        format!("잔여 부목 보유량:\n팔 부목: {arms}\n다리 부목: {legs}")
+        format!("<color_white>잔여 부목 보유량:</color>\n 팔 부목: {arms}\n 다리 부목: {legs}")
     } else {
-        format!("Internal supplies:\nArm splints: {arms}\nLeg splints: {legs}")
+        format!(
+            "<color_white>Internal supplies:</color>\n Arm splints: {arms}\n Leg splints: {legs}"
+        )
     };
-    examine::passage(&mut list, language, format!("{warning}\n\n{supplies}"));
+    examine::passage(
+        &mut list,
+        language,
+        format!("{sign}<color_red>{first}</color>{sign}\n{warning}\n\n{supplies}"),
+    );
     if world.bionics_enabled() {
         for (row, key, ko, en) in [
             (
@@ -483,6 +491,7 @@ pub(super) fn list(
         .or_else(|| lift(game, at, language))
         .or_else(|| food(game, at, jobs, language))
         .or_else(|| compactor(world, at, jobs, language))
+        .or_else(|| nanofab::list(game, jobs, language))
 }
 
 /// The recorded ride. The controls and the floor are part of the command.
@@ -586,6 +595,11 @@ impl Session<'_> {
                     return Ok(false);
                 }
             }
+            "nanofab" => {
+                if !self.lacks_templates(at) {
+                    return Ok(false);
+                }
+            }
             "autoclave_empty" => {
                 let unsterile = world.instances().any(|it| world.nonsterile_cbm(it.id));
                 if !unsterile || self.begin_powers().is_err() {
@@ -677,8 +691,14 @@ impl Session<'_> {
                 .and_then(|menu| menu.rows.iter().find(|r| r.enabled).map(|r| r.id));
             return Ok(());
         }
+        if self.insert_template(at, jobs, row)? {
+            return Ok(());
+        }
         let washing = washing(&self.mission.world, at);
         if let Some(offer) = jobs.iter().chain(&washing).find(|o| o.row() == row) {
+            if offer.job.id == "nanofab" {
+                return self.fabricate(at, offer);
+            }
             if let Err(reason) = &offer.plan {
                 self.examine_message(&Language::korean_names(&reason.ko), &reason.en);
                 return Ok(());

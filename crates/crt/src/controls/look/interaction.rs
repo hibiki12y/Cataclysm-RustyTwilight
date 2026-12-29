@@ -3,6 +3,7 @@
 mod examine;
 mod ledge;
 mod liquid;
+mod nanofab;
 mod question;
 mod smash;
 mod stations;
@@ -198,7 +199,8 @@ impl PanelMenu {
                         || question::valid_no_swipe(game, self, at)
                         || question::valid_again(game, self, at)
                         || stations::valid_managing(game, self, at)
-                        || stations::valid_loading(game, self, at))
+                        || stations::valid_loading(game, self, at)
+                        || nanofab::valid_recipes(game, self, at))
                     || self.id == JUMP.id
                         && leap(game, at)
                             .is_some_and(|offer| offer.plan.is_ok_and(|p| p.note.is_some())))
@@ -444,7 +446,7 @@ impl Session<'_> {
             if let Some(npc) = world.npc_at(at) {
                 if world.is_riding() {
                     self.decline_interaction(
-                        "탄 채로는 할 수 없습니다.",
+                        "탑승 중에는 할 수 없습니다.",
                         "You cannot do that while mounted.",
                     );
                     return Ok(());
@@ -455,7 +457,7 @@ impl Session<'_> {
                 if world.is_riding() && !world.ridden_animal().is_some_and(|mount| mount.is_mech())
                 {
                     self.decline_interaction(
-                        "동물에 탄 채로는 차량을 조작할 수 없습니다.",
+                        "탑승 중에는 차량과 상호작용할 수 없습니다.",
                         "You cannot interact with a vehicle while mounted.",
                     );
                     return Ok(());

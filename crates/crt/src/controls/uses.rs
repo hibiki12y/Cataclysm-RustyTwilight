@@ -721,7 +721,12 @@ mod tests {
             vec![
                 text("물품 사용", "Use item"),
                 text("펼치기", "Expand"),
-                "expandable baton → expandable baton (extended)".into(),
+                language
+                    .text(
+                        "삼단봉 → 삼단봉 (펴짐)",
+                        "expandable baton → expandable baton (extended)",
+                    )
+                    .into(),
                 text("시간 없음", "no time"),
                 text("Enter 사용", "Enter Use"),
             ]
@@ -1298,7 +1303,7 @@ mod tests {
         check_frames(&game, |language| {
             vec![
                 language
-                    .text("pet carrier (개)", "pet carrier (Labrador mutt)")
+                    .text("애완동물 이동장 (개)", "pet carrier (Labrador mutt)")
                     .into(),
                 language
                     .text("놓을 방향 선택", "Choose where to place the Labrador mutt")

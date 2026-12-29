@@ -816,6 +816,9 @@ def death_spawns(press, tr, save, before, *, name):
         "split_truce": (38, 38, 2),
         "roach_nest": (50, 10, 3),
     }[name]
+    if name == "split_truce":
+        # A step would only change places with the ally.
+        press("/")
     press("d")
     label = tr(f"속도 {speed}", f"Speed {speed}")
     press("@", label, f"{hp} HP", f"1/{count}")
@@ -2272,7 +2275,7 @@ def check(binary, data, directory, jobs):
     for name, keys in [
         ("split_worm", "dd"),
         ("split_blob", "ddd"),
-        ("split_truce", "d........."),
+        ("split_truce", "/d........."),
         ("roach_nest", "dd"),
     ]:
         add(take(rides, name), "317", keys, partial(death_spawns, name=name))

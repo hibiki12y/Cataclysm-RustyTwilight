@@ -7,7 +7,7 @@ use crate::{
     },
     view::panels::Passage,
 };
-use crt_core::{gates, Described, PlaceLoad};
+use crt_core::{gates, PlaceLoad};
 use serde::Serialize;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -139,12 +139,9 @@ pub(super) fn list(
             list.title = name_on(&view, &game.mission, world, it.id);
             let (mg, ml) = world.transfer_dimensions(it.id, world.item_units(it.id));
             let mut paragraphs = vec![format!("{} g · {ml} ml", mg / 1000)];
-            if let Some(text) = language.catalog_description(
-                world.map().catalog(),
-                Described::Item,
-                world.item_id(it.kind),
-            ) {
-                paragraphs.push(text.chars().take(4096).collect());
+            if let Some(text) = language.item_description(&game.mission, world, it) {
+                let parts = text.split('\n').filter(|part| !part.trim().is_empty());
+                paragraphs.extend(parts.map(str::to_owned));
             }
             list.passage = Some(Passage {
                 paragraphs,

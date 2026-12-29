@@ -175,6 +175,23 @@ test('Snapshot.question suppresses event.repeat and maps Y vs everything else', 
   }
 });
 
+// What: the arrows and Enter reach the server at a question with a chosen
+// answer. Why: BN's query_yn moves between Yes and No, and only the server
+// knows the choice. How: translate keys with and without a choice.
+test('a question with a chosen answer takes the arrows and Enter', () => {
+  const asked = chosen => ({ map: false, mode: 'carried', question: { id: 'meal', title: '', detail: '', answers: [], hint: '', chosen } });
+  const pressed = key => ({ kind: 'command', command: { cmd: 'press', key } });
+  for (const chosen of [0, 1]) {
+    assert.deepEqual(translateDomKey({ key: 'ArrowLeft' }, asked(chosen)), pressed('left'));
+    assert.deepEqual(translateDomKey({ key: 'ArrowRight' }, asked(chosen)), pressed('right'));
+    assert.deepEqual(translateDomKey({ key: '4', code: 'Numpad4' }, asked(chosen)), pressed('left'));
+    assert.deepEqual(translateDomKey({ key: 'Enter' }, asked(chosen)), pressed('enter'));
+    assert.deepEqual(translateDomKey({ key: 'Escape' }, asked(chosen)).command, { cmd: 'answer', yes: false });
+    assert.equal(translateDomKey({ key: 'ArrowLeft', repeat: true }, asked(chosen)), null);
+  }
+  assert.deepEqual(translateDomKey({ key: 'ArrowLeft' }, asked(undefined)).command, { cmd: 'answer', yes: false });
+});
+
 test('KeyRepeatGuard suppresses held-key repeats after Snapshot.question closes', () => {
   const guard = new KeyRepeatGuard();
   const qSnap = {
