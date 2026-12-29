@@ -420,6 +420,25 @@ pub(in crate::world::settlement) const COMPACT: Job = Job {
 };
 
 impl World<'_> {
+    /// Put down single pieces. One CRT item of a counted type is a full pack,
+    /// for example 50 charcoal.
+    fn place_charges(&mut self, at: Point, kind: crate::Item, charges: u64) -> Result<()> {
+        let size = self
+            .item_definition(kind)
+            .filter(|def| def.count_by_charges)
+            .map_or(1, |def| def.default_charges.max(1));
+        let packs = u16::try_from(charges / u64::from(size)).unwrap_or(u16::MAX);
+        if packs > 0 {
+            self.place_ground_stack(at, kind, packs)?;
+        }
+        let rest = (charges % u64::from(size)) as u16;
+        if rest > 0 {
+            let id = self.insert_items(kind, 1, Some(at))?;
+            self.set_pack_charges(id, rest);
+        }
+        Ok(())
+    }
+
     /// Take the load and put down BN's `rng(6, 9) / 10` of its weight, in the
     /// largest pieces first from the chosen one.
     fn compact_load(&mut self, at: Point, press: Press) -> Result<Vec<Words>> {
@@ -453,8 +472,7 @@ impl World<'_> {
                 let kind = data
                     .item_kind(out)
                     .with_context(|| format!("unknown item {out}"))?;
-                let count = u16::try_from(count).unwrap_or(u16::MAX);
-                self.place_ground_stack(at, kind, count)?;
+                self.place_charges(at, kind, count)?;
                 made.push(index);
             }
         }
@@ -774,8 +792,7 @@ pub(in crate::world::settlement) const COLLECT: crate::work::Job = crate::work::
         let said = match world.collect_furnace(at)? {
             Some((kind, charges)) => {
                 if let Some(product_kind) = world.map.catalog().item_kind(kind.product_id()) {
-                    let count = u16::try_from(charges).unwrap_or(u16::MAX).max(1);
-                    let _ = world.insert_items(product_kind, count, Some(at))?;
+                    world.place_charges(at, product_kind, u64::from(charges.max(1)))?;
                 }
                 set_furniture(world, at, furnace_furniture_id(kind, false));
                 match kind {
@@ -974,6 +991,35 @@ mod tests {
         assert!(w.sound_at(at) > 0);
     }
 
+    /// The single pieces on a square. One item is a full pack.
+    fn charges(w: &World<'_>, at: Point, id: &str) -> u32 {
+        w.instances()
+            .filter(|it| it.position == Some(at) && w.item_id(it.kind) == id)
+            .map(|it| w.pack_charges(it.id).map_or(1, u32::from))
+            .sum()
+    }
+
+    /// What: the press returns metal powders by the piece. Why: it put down a
+    /// pack of 200 for each piece, so copper grew. How: press copper scrap and
+    /// compare the weight of all pieces with that of the load.
+    #[test]
+    fn compactor_makes_no_metal_out_of_nothing() {
+        let (mut w, at) = compactor(Wave::CURRENT, &[("scrap_copper", 40)]);
+        let before = weight(&w, at);
+        let offer = offers(&w)
+            .into_iter()
+            .find(|o| o.order.pick == "copper/1")
+            .unwrap();
+        w.start_work(offer.job.id, offer.order, 1000).unwrap();
+        let kind = w.map().catalog().item_kind("copper").unwrap();
+        let piece = w.item_definition(kind).unwrap().weight_for(1);
+        let made = u64::from(charges(&w, at, "copper")) * piece;
+        assert!(
+            made > before / 2 && made <= before * 9 / 10,
+            "{made} of {before}"
+        );
+    }
+
     /// What: a thing of another material stops the press before anything is
     /// taken. How: put wood with the steel and ask for the offer.
     #[test]
@@ -1102,12 +1148,7 @@ mod tests {
             Some("f_kiln_empty")
         );
         assert!(w.features.processing.is_none());
-        let charcoal: u32 = w
-            .items
-            .batches()
-            .filter(|(_, b)| b.position == Some(at) && w.item_id(b.kind) == "charcoal")
-            .map(|(_, b)| u32::from(b.count))
-            .sum();
-        assert_eq!(charcoal, expected);
+        // A full pack holds 50, so this is far fewer items than pieces.
+        assert_eq!(charges(&w, at, "charcoal"), expected);
     }
 }
