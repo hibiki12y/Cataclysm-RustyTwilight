@@ -90,6 +90,9 @@ pub(crate) struct ListTabs {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub(crate) struct Passage {
     pub paragraphs: Vec<String>,
+    /// The same text with BN's marks for colours and keys, for the browser.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub marked: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub history: Vec<DialogueLine>,
     /// How often the player read on.

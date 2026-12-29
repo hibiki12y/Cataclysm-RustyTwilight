@@ -2038,6 +2038,28 @@ button.cs-box-title {
 .rules-cursor { white-space: pre; }
 .rules-current { background: var(--bn-select); }
 [data-frame="rules"] .frame-empty { padding: 16px 2ch; color: var(--bn-white); white-space: pre-line; }
+/* The help: a menu of topics, then one long text. */
+.frame-title.help-title { padding: 0 1ch; background: var(--bn-gray); color: var(--bn-black); }
+.help-topics { display: block; overflow: auto; padding: 0 1ch; }
+.help-intro { white-space: pre-line; margin-bottom: 16px; }
+.help-columns { columns: 2; column-gap: 2ch; }
+.help-topic {
+  display: block;
+  width: 100%;
+  min-height: 40px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  break-inside: avoid;
+}
+.help-topic.selected { background: var(--bn-select); }
+.help-page { display: block; overflow: auto; padding: 0 1ch; color: var(--bn-white); }
+.help-page:focus-visible { outline: 0; }
+.help-text { margin-top: 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 680px) { .help-columns { columns: 1; } }
 /* The zones manager. */
 .zone-row {
   display: grid;
@@ -4090,7 +4112,7 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   }
   .viewport-modal[data-uilist="true"] .scenario-controls .legend-btn:not([data-key="/"]) { display: none; }
 
-  .viewport-modal:is([data-frame="columns"], [data-frame="scores"], [data-frame="morale"], [data-frame="powers"], [data-frame="armor"], [data-frame="rules"]) {
+  .viewport-modal:is([data-frame="columns"], [data-frame="scores"], [data-frame="morale"], [data-frame="powers"], [data-frame="armor"], [data-frame="rules"], [data-frame="help"]) {
     position: fixed;
     inset: 50% auto auto 50vw;
     transform: translate(-50%, -50%);
@@ -4103,7 +4125,7 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
     line-height: 16px;
   }
   .viewport-modal[data-frame="scores"] { height: calc(100vh - 32px); }
-  .viewport-modal[data-frame="rules"] { outline: 1px solid var(--bn-gray); outline-offset: -8px; padding: 0 calc(.5ch + 1px) 8px; }
+  .viewport-modal:is([data-frame="rules"], [data-frame="help"]) { outline: 1px solid var(--bn-gray); outline-offset: -8px; padding: 0 calc(.5ch + 1px) 8px; }
   /* It takes the place of the sidebar, so the map and the marked squares stay in view. */
   .viewport-modal[data-frame="zones"] {
     position: fixed; inset: 0 0 0 auto; width: 45ch; padding: 8px calc(.5ch) 8px; border: 0; gap: 0;
@@ -4117,6 +4139,9 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   [data-frame="zones"] .zone-about { margin: 0 4px; padding-bottom: 8px; border-width: 1px 0 0; }
   [data-frame="zones"] .zone-options { height: 96px; }
   [data-frame="rules"] .rules-title { padding: 0 1ch; background: var(--bn-black); z-index: 1; }
+  [data-frame="help"] .help-title { z-index: 1; }
+  [data-frame="help"] .frame-body { margin: 0 2px 8px; border: 0; }
+  .help-topic { min-height: 16px; line-height: 16px; }
   [data-frame="rules"] .rules-head { min-height: 32px; }
   [data-frame="rules"] .rules-option { width: 23ch; }
   [data-frame="rules"] :is(.rules-hint, .rules-row) { min-height: 16px; line-height: 16px; }

@@ -683,6 +683,7 @@ function updateUI() {
   const onEditSubmit = submitEditText.bind(null, snapshot);
   renderListModal(els.listModal, els.cursorBanner, snapshot, role, snapshotLang, {
     keymap: prefs.keymap,
+    bindings: prefs.bindings,
     aimView: renderer.aimView?.mode,
     onAimView: dispatchLocalAction,
     onCommand: sendCommand,
@@ -817,7 +818,7 @@ function updateUI() {
       sendCommand({ cmd: 'slot', index: snapshot?.status?.slots?.active ?? 0 });
       updateUI();
     },
-    onHelp: () => toggleHelp(),
+    onHelp: () => openHelpTopics(),
     onKeybindings: () => toggleHelp(true),
     onLog: () => {
       menuOpen = false;
@@ -998,6 +999,21 @@ function changeGameplayKeys(bindings, id) {
       .find(node => node.dataset.binding === id && !node.hidden);
     (row ?? filter)?.focus();
   }
+}
+
+// BN's help is a menu of topics. A watcher and the older campaigns have only
+// the overview of the keys.
+function openHelpTopics() {
+  const pick = canSendCommand(role) && prefs.keymap === 'bn' &&
+    snapshot?.actions?.find(item => item.pick?.cmd === 'panel' && item.pick.id === 'help')?.pick;
+  if (!pick) {
+    toggleHelp();
+    return;
+  }
+  menuOpen = logOpen = helpOpen = actionMenuOpen = false;
+  menuView = 'pause';
+  sendCommand(pick);
+  updateUI();
 }
 
 function toggleHelp(keybindings = false) {
@@ -2102,7 +2118,8 @@ function handleMenuKey(ev, key = ev.key) {
   }
   if (key === 'F1' || key === '0') {
     ev.preventDefault();
-    toggleHelp();
+    if (key === '0') openHelpTopics();
+    else toggleHelp();
     return;
   }
   const index = ['Enter', ' ', 'ArrowRight'].includes(key) ? menuIndex : items.findIndex(item => item.key === key);
@@ -2270,6 +2287,9 @@ function dispatchLocalAction(action) {
   switch (action) {
     case 'toggle_keybindings':
       toggleHelp(true);
+      break;
+    case 'open_help':
+      openHelpTopics();
       break;
     case 'toggle_help':
       toggleHelp();

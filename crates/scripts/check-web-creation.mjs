@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { restoreRepeats, SceneReconstructor } from '../crt/web/protocol.js';
 import { waitFor, withBrowsers, withServer } from './web-browser.mjs';
-import { checkBnInput, checkBnTarget } from './web-bn-input.mjs';
+import { checkBnHelp, checkBnInput, checkBnTarget } from './web-bn-input.mjs';
 import { checkShelterExamine } from './web-bn-shelter.mjs';
 import { checkBnWait } from './web-bn-wait.mjs';
 import { checkBnTravel } from './web-bn-travel.mjs';
@@ -542,6 +542,7 @@ async function checkShelter(page, messages, initial) {
   assert.equal(initial.overmap_mini.kind, 'scenario');
   assert(!initial.guide);
   await checkBnInput(page, messages);
+  await checkBnHelp(page, messages);
   const press = async (key, mode) => {
     const before = messages.length;
     await page.keyboard.press(key);

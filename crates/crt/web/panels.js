@@ -1175,7 +1175,7 @@ function listHeading(list, canMutate, handlers) {
 
 // Windows that BN draws in the middle of the terminal, with a white frame.
 const FRAMES = { 'armor-layers': 'armor', scoreboard: 'scores', factions: 'columns', morale: 'morale',
-  safe_mode: 'rules', 'pickup-rules': 'rules', zones: 'zones' };
+  safe_mode: 'rules', 'pickup-rules': 'rules', zones: 'zones', help: 'help' };
 
 // BN `draw_tabs`: boxes that stand on the frame, the open one between < and >.
 function frameTabs(labels, active, choose) {
@@ -1396,6 +1396,69 @@ function frameBack(canMutate, lang, handlers) {
   back.addEventListener('click', handlers.onBack);
   foot.appendChild(back);
   return foot;
+}
+
+// `<press_...>` marks of the help and the actions of the key table.
+const HELP_KEYS = { construction: 'construct', reload: 'reload_item' };
+const HELP_INKS = { light_gray: 'gray', pink: 'lmagenta' };
+const HELP_ARROWS = { UP: '↑', DOWN: '↓', LEFT: '←', RIGHT: '→' };
+
+/** Text with BN's marks for colours and keys, as nodes. */
+export function markedText(text, snapshot, bindings) {
+  const line = el('div', 'help-text');
+  let color = '';
+  for (const part of text.split(/(<press_\w+>|<color_\w+>|<\/color>)/)) {
+    const [, kind, name] = part.match(/^<(press|color)_(\w+)>$/) ?? [];
+    if (kind === 'color') color = 'bn-fg-' + (HELP_INKS[name] ?? name.replace('light_', 'l').replace('dark_', 'd'));
+    else if (part === '</color>') color = '';
+    else if (kind) {
+      const key = HELP_ARROWS[name] ?? bnAction(HELP_KEYS[name] ?? name, snapshot, bindings)?.key;
+      line.appendChild(el('span', 'bn-fg-lblue', key || '?'));
+    } else if (part) line.appendChild(el('span', color, part));
+  }
+  return line;
+}
+
+/** `help::display_help`: the topics in two columns, then one long text. */
+function renderTopics(root, snapshot, canMutate, lang, handlers, keepValue) {
+  const { list } = snapshot;
+  const can = canMutate && !list.edit;
+  root.appendChild(el('div', 'frame-title rules-title help-title', tr(lang, '도움말', 'HELP')));
+  if (list.passage) {
+    const text = el('div', 'frame-body help-page');
+    text.tabIndex = 0;
+    text.appendChild(el('div', 'bn-fg-lblue', list.title));
+    (list.passage.marked ?? list.passage.paragraphs).forEach(paragraph =>
+      text.appendChild(markedText(paragraph, snapshot, handlers.bindings)));
+    // One scrolling text: the keys must not move a cursor on the server.
+    text.addEventListener('keydown', event => {
+      if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) event.stopPropagation();
+    });
+    root.appendChild(text);
+    root.appendChild(frameBack(canMutate, lang, handlers));
+    if (canMutate && !snapshot.question) text.focus?.();
+    return;
+  }
+  const body = el('div', 'frame-body help-topics');
+  body.appendChild(el('div', 'help-intro bn-fg-white', tr(lang,
+    '다음 항목 중 도움말을 보고 싶은 주제에 해당하는 키를 누르세요:\n게임으로 돌아가려면 ESC를 누르세요.',
+    'Please press one of the following for help on that topic:\nPress ESC to return to the game.')));
+  const columns = el('div', 'help-columns');
+  for (const row of list.rows) {
+    const topic = el('button', 'help-topic bn-fg-white' + (row.selected ? ' selected' : ''));
+    topic.type = 'button';
+    topic.dataset.rowId = String(row.id);
+    topic.disabled = !can;
+    topic.appendChild(el('span', 'bn-fg-lblue', row.cells[0]));
+    topic.appendChild(el('span', '', ': ' + row.cells[1]));
+    topic.addEventListener('click', () => handlers.onCommand({ cmd: 'choose', panel: list.id, row: row.id, action: '.' }));
+    columns.appendChild(topic);
+  }
+  body.appendChild(columns);
+  root.appendChild(body);
+  appendListEditor(root, snapshot, canMutate, lang, handlers, keepValue);
+  root.appendChild(frameBack(canMutate, lang, handlers));
+  columns.querySelector('.selected')?.scrollIntoView?.({ block: 'nearest' });
 }
 
 const zoneManager = list => Boolean(list.actions?.some(item => item.key === 'g'));
@@ -1874,6 +1937,10 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
 
   const frame = listFrame(list, snapshot, handlers);
   listModal.dataset.frame = frame;
+  if (frame === 'help') {
+    renderTopics(listModal, snapshot, canMutate, lang, handlers, keepValue);
+    return;
+  }
   if (frame === 'zones') {
     renderZones(listModal, snapshot, canMutate, lang, handlers, keepValue);
     return;

@@ -129,7 +129,7 @@ test('BN item selectors, directions, powers, interaction and camera shortcuts ar
   for (const [key, value] of Object.entries(native)) assert.deepEqual(input(key), char(value), key);
   const camera = {
     H: 'pan_left', J: 'pan_down', K: 'pan_up', L: 'pan_right', ':': 'center_camera', z: 'zoom_in', Z: 'zoom_out',
-    N: 'toggle_minimap', '}': 'sidebar_options', S: 'confirm_save_quit', P: 'toggle_log', '?': 'toggle_keybindings', '0': 'toggle_help', F1: 'toggle_help',
+    N: 'toggle_minimap', '}': 'sidebar_options', S: 'confirm_save_quit', P: 'toggle_log', '?': 'toggle_keybindings', '0': 'open_help', F1: 'toggle_help',
     Enter: 'toggle_action_menu', Escape: 'open_menu',
   };
   for (const [key, value] of Object.entries(camera)) assert.deepEqual(input(key), local(value), key);

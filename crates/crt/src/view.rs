@@ -25,6 +25,7 @@ mod flames;
 pub(crate) mod graphical;
 mod hands;
 mod held;
+pub(crate) mod help;
 mod homestead;
 pub(crate) use homestead::takedown_block_text;
 pub(crate) mod gear;

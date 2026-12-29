@@ -948,7 +948,7 @@ const BN_ACTIONS = new Map([
   ['scores', ')', panel('scoreboard')],
   ['morale', 'v'],
   ['messages', 'P', local('toggle_log')],
-  ['help', '0', local('toggle_help')],
+  ['help', '0', local('open_help')],
   ['HELP_KEYBINDINGS', '?', local('toggle_keybindings')],
   ['zoom_out', 'Z', local('zoom_out')],
   ['zoom_in', 'z', local('zoom_in')],
@@ -1885,6 +1885,12 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
       // Unbound letters must not become CRT list navigation. On a closed
       // curtain even one step from Peek selects Tear down.
       if (shortcut) return null;
+    }
+    if (id === 'help') {
+      // `help::display_help` reads a topic by its letter or digit.
+      const topic = snapshot.list.rows?.find(row => row.cells?.[0] === key.toLowerCase());
+      if (topic) return event.repeat ? null : command({ cmd: 'choose', panel: id, row: topic.id, action: '.' });
+      if (/^[a-z0-9]$/i.test(key)) return null;
     }
     if (id === 'zones') {
       const actions = snapshot.list.actions ?? [];
