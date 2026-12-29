@@ -247,6 +247,7 @@ pub use super::senses::EdgeSubject;
 pub use super::senses::Opening;
 pub use super::senses::OpeningResident;
 pub use super::senses::{HearingProtection, OvermapNote, Visibility};
+pub use super::settlement::processing::smoker::FoodStation;
 pub use super::settlement::BuildActivity;
 pub use super::settlement::BuildSite;
 pub use super::settlement::Crop;

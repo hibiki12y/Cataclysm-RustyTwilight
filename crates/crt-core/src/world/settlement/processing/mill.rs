@@ -570,7 +570,7 @@ pub(super) fn check_load(work: &Work) -> Result<()> {
     Ok(())
 }
 
-fn mill_free(world: &World<'_>, at: Point) -> u64 {
+pub(super) fn mill_free(world: &World<'_>, at: Point) -> u64 {
     let used = stock(world, at)
         .into_iter()
         .map(|(_, kind, n)| volume(world, kind, n))
