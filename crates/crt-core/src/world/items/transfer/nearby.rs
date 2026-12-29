@@ -269,9 +269,10 @@ impl World<'_> {
             }
             let speed = self.speed();
             let listed = n == units;
-            let (id, weight) = self.at_site(&source, |w| {
+            let (id, weight, kind) = self.at_site(&source, |w| {
                 let id = if listed { id } else { w.divide_pack(id, n)? };
-                Ok((id, w.stored_dimensions(id).0))
+                let kind = w.stored_item(id).map(|it| it.kind);
+                Ok((id, w.stored_dimensions(id).0, kind))
             })?;
             let cost = match (from.place, to.place) {
                 (_, Place::Bag) => 100,
@@ -291,7 +292,7 @@ impl World<'_> {
             };
             self.carry_between_sites(id, &source, &target, listed)?;
             self.invalidate_visibility();
-            report.moved += n;
+            report.count(n, kind);
             let time = time_for(cost, speed, &mut credit);
             interrupted = !self.pay_moved(time, |w| w.player == start);
         }

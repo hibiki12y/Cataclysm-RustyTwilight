@@ -116,7 +116,6 @@ export class CharacterCreator {
   get scene() { return this.catalog.scenarios.get(this.o.scenario); }
   get job() { return this.catalog.professions.get(this.o.profession); }
   get presetKey() { return 'crt.survivors.v1.' + this.account; }
-  get edited() { return JSON.stringify(this.draft) !== this.initialDraft; }
   tr(ko, en) { return this.lang === 'ko' ? ko : en; }
   name(row) { return displayName(row, this.o.female); }
   label(row) { return row[this.lang === 'ko' ? 1 : 2]; }
@@ -153,8 +152,6 @@ export class CharacterCreator {
       this.draft = draft ?? newDraft(catalog, randomName(lang));
       if (guest) this.copyGuestPreset();
       if (roll) rollCharacter(catalog, this.draft, method === 'default');
-      // A draft returned by the lobby already contains the player's work.
-      this.initialDraft = draft ? null : JSON.stringify(this.draft);
       if (!direct) this.shell();
       this.refresh(0, roll, direct);
     } catch {
@@ -181,14 +178,15 @@ export class CharacterCreator {
 
   requestClose() {
     if (this.busy || this.discard?.open) return;
-    if (!this.tabs?.isConnected || !this.edited) return this.close();
+    // Like BN, every tab asks, changed or not. The list of presets does not.
+    if (!this.tabs?.isConnected || this.pickingPreset) return this.close();
     ++this.loading; // A pending language switch must not replace the question.
     this.discard.showModal();
   }
 
   discardPrompt() {
     const prompt = make('dialog', 'cg-discard');
-    const title = make('h2', '', this.tr('변경 사항을 버리고 메뉴로 돌아갈까요?', 'Discard changes and return to the menu?'));
+    const title = make('h2', '', this.tr('메인 메뉴로 돌아갑니까?', 'Return to main menu?'));
     title.id = 'cg-discard-title';
     prompt.setAttribute('aria-labelledby', title.id);
     const keepEditing = () => {
@@ -444,14 +442,6 @@ export class CharacterCreator {
     return draft;
   }
 
-  // Automatic rolls and preview defaults are part of the initial character.
-  // Never absorb a player edit made while waiting for the server.
-  applyPreview(fields) {
-    const edited = this.edited;
-    Object.assign(this.o, fields);
-    if (!edited) this.initialDraft = JSON.stringify(this.draft);
-  }
-
   refresh(delay = 0, roll = false, direct = false) {
     const request = ++this.request;
     clearTimeout(this.timer);
@@ -473,10 +463,10 @@ export class CharacterCreator {
         if (request !== this.request) return;
         if (!response.ok) throw new Error(preview.error);
         if (roll && !this.o.traits.length) {
-          this.applyPreview({ traits: rollTraits(this.catalog, preview) });
+          this.o.traits = rollTraits(this.catalog, preview);
           if (this.o.traits.length) return this.refresh(0, true, direct);
         } else if (roll && preview.traits.length === 1) {
-          this.applyPreview({ traits: replaceConflictingPerk(this.catalog, preview) });
+          this.o.traits = replaceConflictingPerk(this.catalog, preview);
           return this.refresh(0, false, direct);
         }
         const removed = this.o.traits.filter((id) => !preview.traits.includes(id));
@@ -489,7 +479,7 @@ export class CharacterCreator {
           const removedLabels = removedBionics.map((id) => this.name(this.catalog.bionics.get(id)));
           this.notice = this.tr('선택 조건이 바뀌어 해제된 바이오닉 ', 'Removed incompatible bionics ') + inlineList(removedLabels);
         }
-        this.applyPreview({
+        Object.assign(this.o, {
           traits: preview.traits,
           bionics: preview.bionics,
           styles: Object.fromEntries(preview.styles.map(({ grant, selected }) => [grant, selected])),
@@ -1059,7 +1049,6 @@ export class CharacterCreator {
     for (const preset of presets) {
       const pick = button('', () => {
         this.draft = restorePreset(this.catalog, preset);
-        this.initialDraft = JSON.stringify(this.draft);
         this.result = null;
         this.go(this.steps.length - 1);
         this.refresh();
@@ -1242,13 +1231,11 @@ export class CharacterCreator {
       }
       case 'stats': {
         title(this.name(row) + '  ' + this.o.stats[row.id]);
-        const help = {
-          strength: t('힘이 높을수록 무거운 물건을 들 수 있고, 근접 공격의 타격 피해가 커집니다.', 'Strength raises carrying capacity and the force of melee attacks.'),
-          dexterity: t('민첩은 근접 공격의 명중률과 회피, 손을 사용하는 작업에 영향을 줍니다.', 'Dexterity affects melee accuracy, dodging and work with your hands.'),
-          intelligence: t('지능이 높으면 새로운 기술을 익히기 쉽습니다. 책을 읽고 제작법을 배울 때도 쓰입니다.', 'Intelligence helps you learn skills, read books and understand crafting recipes.'),
-          perception: t('지각은 멀리 있는 표적을 조준하고 주변의 위험을 발견하는 데 쓰입니다.', 'Perception helps you aim at distant targets and notice danger.'),
-        };
-        copy(help[row.id]);
+        // The server counts the traits in. The last line has no number.
+        const effects = preview?.stat_effects[row.id] ?? [];
+        const marks = { good: 'cg-gain', bad: 'cg-bad' };
+        panel.append(...effects.slice(0, -1).map(([text, mark]) => box('cg-effect', span(text, marks[mark] ?? ''))));
+        copy(effects.at(-1)?.[0]);
         const scale = box('cg-scale');
         for (let i = 1; i <= 20; ++i) scale.append(span('', i <= this.o.stats[row.id] ? i > 14 ? 'cg-high' : 'cg-lit' : ''));
         panel.append(scale);

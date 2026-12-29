@@ -30,18 +30,9 @@ auto tell(const std::string& stage) -> void {
         WARN(stage << " fun_for " << id << " " << fun.first << " max " << fun.second);
     }
     for (const auto* const type :
-         {"morale_food_good",
-          "morale_food_bad",
-          "morale_food_hot",
-          "morale_food_very_cold",
-          "morale_food_cold",
-          "morale_cannibal",
-          "morale_vegetarian",
-          "morale_meatarian",
-          "morale_antijunk",
-          "morale_antifruit",
-          "morale_antiwheat",
-          "morale_no_digest",
+         {"morale_food_good", "morale_food_bad", "morale_food_hot", "morale_food_very_cold",
+          "morale_food_cold", "morale_cannibal", "morale_vegetarian", "morale_meatarian",
+          "morale_antijunk", "morale_antifruit", "morale_antiwheat", "morale_no_digest",
           "morale_sweettooth"}) {
         if (who.has_morale(morale_type(type))) {
             WARN(stage << " " << type << " " << who.get_morale(morale_type(type)));
@@ -49,16 +40,13 @@ auto tell(const std::string& stage) -> void {
     }
     auto meals = std::string{};
     for (const auto& e : who.consumption_history->elems) {
-        meals += e.type_id.str() + "@" + std::to_string(to_turns<int>(calendar::turn - e.time))
-                 + " ";
+        meals +=
+            e.type_id.str() + "@" + std::to_string(to_turns<int>(calendar::turn - e.time)) + " ";
     }
-    WARN(
-        stage << " meals " << who.consumption_history->elems.size() << " " << meals
-              << "healthy_mod " << who.get_healthy_mod() << " stored_kcal "
-              << who.get_stored_kcal() << " foodpoison "
-              << (who.has_effect(foodpoison)
-                      ? to_turns<int>(who.get_effect_dur(foodpoison))
-                      : 0));
+    WARN(stage << " meals " << who.consumption_history->elems.size() << " " << meals
+               << "healthy_mod " << who.get_healthy_mod() << " stored_kcal "
+               << who.get_stored_kcal() << " foodpoison "
+               << (who.has_effect(foodpoison) ? to_turns<int>(who.get_effect_dur(foodpoison)) : 0));
 }
 
 /// Remove hunger, mood and the record of meals, so that no case changes the next one.
@@ -84,9 +72,8 @@ auto meal(const std::string& id, const double rot = 0.0) -> void {
     who.set_moves(1000);
     const auto before = who.fun_for(*food);
     const auto done = who.eat(*food, true);
-    WARN(
-        "eat " << id << " rot " << rot << " taste " << before.first << " max " << before.second
-               << " done " << done << " moves " << 1000 - who.get_moves());
+    WARN("eat " << id << " rot " << rot << " taste " << before.first << " max " << before.second
+                << " done " << done << " moves " << 1000 - who.get_moves());
     REQUIRE(done);
 }
 

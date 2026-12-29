@@ -53,11 +53,10 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_pursuit", "[.][crt_native_pursuit
     const auto at = [&](const int x, const int y) { return origin + point(x, y); };
     const auto save_stage = [&](const std::string& stage) {
         for (auto& m : g->all_monsters()) {
-            WARN(
-                stage << " " << m.type->id.str() << " at " << (m.bub_pos() - origin).x() << ","
-                      << (m.bub_pos() - origin).y() << " wandf " << m.wandf << " wander "
-                      << (m.wander_pos - origin).x() << "," << (m.wander_pos - origin).y()
-                      << " drag " << m.dragged_foe_id.get_value());
+            WARN(stage << " " << m.type->id.str() << " at " << (m.bub_pos() - origin).x() << ","
+                       << (m.bub_pos() - origin).y() << " wandf " << m.wandf << " wander "
+                       << (m.wander_pos - origin).x() << "," << (m.wander_pos - origin).y()
+                       << " drag " << m.dragged_foe_id.get_value());
         }
         capture(stage);
     };

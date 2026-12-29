@@ -24,9 +24,8 @@ using crt_test::use_real_mapgen;
 auto describe(const std::string& what, const item& it) -> void {
     auto flags = std::string{};
     for (const auto& f : it.get_flags()) { flags += f.str() + " "; }
-    WARN(
-        what << ": " << it.typeId().str() << " charges " << it.charges << " poison " << it.poison
-             << " flags " << flags << " name '" << it.tname() << "'");
+    WARN(what << ": " << it.typeId().str() << " charges " << it.charges << " poison " << it.poison
+              << " flags " << flags << " name '" << it.tname() << "'");
 }
 
 /// Forget what the last meal did, so each meal is measured alone.
@@ -45,9 +44,8 @@ auto report_meal(const std::string& what) -> void {
         const auto type = efftype_id(id);
         if (who.has_effect(type)) {
             WARN(
-                what << " effect " << id << " seconds "
-                     << to_seconds<int>(who.get_effect_dur(type)) << " intensity "
-                     << who.get_effect_int(type));
+                what << " effect " << id << " seconds " << to_seconds<int>(who.get_effect_dur(type))
+                     << " intensity " << who.get_effect_int(type));
         } else {
             WARN(what << " effect " << id << " absent");
         }
@@ -90,10 +88,8 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_tainted_food", "[.][crt_native_ta
         kept.is_favorite = true;
         held.push_back(&kept);
         describe(m.key, kept);
-        WARN(
-            m.key << " has_flag " << kept.has_flag(flag_id(m.flag)) << " can_eat "
-                  << who.can_eat(kept).success() << " reason '" << who.can_eat(kept).str()
-                  << "'");
+        WARN(m.key << " has_flag " << kept.has_flag(flag_id(m.flag)) << " can_eat "
+                   << who.can_eat(kept).success() << " reason '" << who.can_eat(kept).str() << "'");
     }
     // The BN code that read FILTHY is gone. A save that still has the flag
     // loads without it.
@@ -111,9 +107,8 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_tainted_food", "[.][crt_native_ta
             held[0]->info_string().find("On closer inspection") != std::string::npos;
         const auto hallu_text =
             held[2]->info_string().find("On closer inspection") != std::string::npos;
-        WARN(
-            "survival " << skill << " shows poisonous " << poison_text << " hallucinogenic "
-                        << hallu_text);
+        WARN("survival " << skill << " shows poisonous " << poison_text << " hallucinogenic "
+                         << hallu_text);
         CHECK(poison_text == (skill >= 3));
         CHECK(hallu_text == (skill >= 5));
     }
@@ -139,8 +134,8 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_tainted_food", "[.][crt_native_ta
     REQUIRE(veh != nullptr);
     const auto add_tank = [&](int x) -> int {
         veh->install_part(tripoint_mnt_veh(x, 0, 0), vpart_id("frame_vertical"), true);
-        const auto index = veh->install_part(
-            tripoint_mnt_veh(x, 0, 0), vpart_id("tank_medium"), true);
+        const auto index =
+            veh->install_part(tripoint_mnt_veh(x, 0, 0), vpart_id("tank_medium"), true);
         REQUIRE(index >= 0);
         return index;
     };
@@ -198,8 +193,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_tainted_food", "[.][crt_native_ta
         const auto before = held[i]->charges;
         const auto ate = who.eat(*held[i], true);
         WARN(
-            meals[i].key << " eaten " << ate << " charges " << before << " -> "
-                         << held[i]->charges);
+            meals[i].key << " eaten " << ate << " charges " << before << " -> " << held[i]->charges);
         report_meal(meals[i].key);
     }
     // The last meal's effects go in the second save: eat the strongest poison again.

@@ -529,7 +529,12 @@ impl World<'_> {
     /// World moves that `work` still takes at the present pace, for a menu.
     /// None for an unknown job.
     pub fn work_time(&self, work: &Work) -> Option<u32> {
-        self.time_of(work)
+        let job = Job::named(&work.job)?;
+        Some(if job.id == super::items::CUT_UP_ALL.id {
+            self.salvage_batch_time(work)
+        } else {
+            self.stretch_time(job, work)
+        })
     }
 
     /// The pace of a BN activity for [`Job::pace`]: its `complex_moves` with

@@ -413,6 +413,78 @@ fn prior_traits_and_power_survive_a_real_purification() {
     assert_eq!(bytes(&resumed), bytes(&w));
 }
 
+/// BN asks for the prerequisite of an implant at the operation only, so a
+/// character can arrive with Hydraulic Muscles and without the alloy plating
+/// (`bio_weight`) that they need. Import one, use it, save and load, and
+/// check that a save cannot add another implant that lacks its own.
+#[test]
+fn an_implant_without_its_prerequisite_comes_along() {
+    let mut raw = native_powers();
+    raw["player"]["my_bionics"] = json!([{"id":"bio_power_storage"}, {"id":"bio_hydraulics"}]);
+    raw["player"]["max_power_level"] = json!("100 kJ");
+    raw["player"]["power_level"] = json!("90 kJ");
+    let begin = |raw: &Value| {
+        let save = BnSave::parse(&encoded(raw.clone()), data()).unwrap();
+        let mut w = fresh();
+        w.import_bn_save(&save).unwrap();
+        w
+    };
+    let mut w = begin(&raw);
+    assert!(w.has_bionic("bio_hydraulics") && !w.has_bionic("bio_weight"));
+    w.set_bionic("bio_hydraulics", true).unwrap();
+    w.advance_time(100).unwrap();
+    let mut copy = begin(&raw);
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert!(copy.bionic_active("bio_hydraulics"));
+    assert_eq!(bytes(&copy), bytes(&w));
+
+    // The exception belongs to the start of this game.
+    let photo = w.snapshot().unwrap();
+    raw["player"]["my_bionics"] = json!([{"id":"bio_power_storage"}]);
+    assert!(begin(&raw)
+        .restore_snapshot(&photo, |_| unreachable!())
+        .is_err());
+    assert!(fresh_with_implants(&["bio_power_storage", "bio_hydraulics"]).is_err());
+}
+
+/// BN counts the slots of a body part at the operation only, and only with the
+/// option `CBM_SLOTS_ENABLED`. Import legs with more implants than the slots of
+/// CRT allow, save and load. A body with room keeps the limit of older games.
+#[test]
+fn a_crowded_body_comes_along() {
+    let legs = [
+        "bio_jointservo",
+        "bio_str_enhancer",
+        "bio_dex_enhancer",
+        "bio_speed",
+    ];
+    let begin = |ids: &[&str]| {
+        let mut raw = native_powers();
+        raw["player"]["my_bionics"] = ids.iter().map(|id| json!({"id":id})).collect();
+        raw["player"]["max_power_level"] = json!("0 kJ");
+        raw["player"]["power_level"] = json!("0 kJ");
+        let save = BnSave::parse(&encoded(raw), data()).unwrap();
+        let mut w = fresh();
+        w.import_bn_save(&save).unwrap();
+        w
+    };
+    let w = begin(&legs);
+    assert!(w.bionic_slots_used("leg_l") > data().bionic_slots("leg_l"));
+    assert!(!w.bionic_slots_limited());
+    let mut copy = begin(&legs);
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(bytes(&copy), bytes(&w));
+    assert!(begin(&legs[..1]).bionic_slots_limited());
+}
+
+fn fresh_with_implants(ids: &[&str]) -> anyhow::Result<()> {
+    let mut w = fresh();
+    w.set_survivor(crt_core::Survivor::new(data()))?;
+    w.enable_surgery(ids, 0, 8)
+}
+
 /// A prior implant must fit the actual slots. Reject duplicate switches,
 /// malformed charges and conflicting knowledge before granting equipment.
 #[test]

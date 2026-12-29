@@ -591,8 +591,43 @@ mod tests {
         let mut table = Table::new(&game);
         send(&mut table, choose(row, 'b'), &mut game);
         check_frames(&game, |language| {
-            vec![language.text("1개를 남겼습니다.", "Moved 1, left 1.")]
+            vec![language.text("1개를 남겼습니다.", "You pick up: 1 rock. Left 1.")]
         });
+    }
+
+    /// What: a part of a stack that goes into the bag is told as a pickup, with
+    /// its name and count. Why: BN says "You pick up: 2 nails", and the line
+    /// was "Moved 2 to Bag." How: take two of the nails beside the survivor, then
+    /// a pile of two types, which keeps the short line with the number of all.
+    #[test]
+    fn a_part_of_a_stack_is_told_as_a_pickup() {
+        let (mut game, _) = game(CampaignRules::default(), &[]);
+        let world = &mut game.mission.world;
+        let (at, nails) = (1..=9)
+            .filter(|&digit| digit != 5)
+            .filter_map(|digit| keypad(world, digit))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .find_map(|at| Some((at, world.place_single_by_id(at, "nail").ok()?)))
+            .unwrap();
+        assert!(world.item_units(nails) > 2);
+        let part = |text: &str| Deed::Text {
+            field: MOVE.into(),
+            text: text.into(),
+        };
+        let told = |game: &Session| {
+            let (_, last) = game.visible_messages().next().expect("a message");
+            [Language::En, Language::Ko].map(|lang| last.message.text(lang).to_owned())
+        };
+        game.perform(&PANEL, row(nails), part("2 b")).unwrap();
+        assert_eq!(told(&game), ["You pick up: 2 nails", "획득: 2개 못"]);
+
+        let world = &mut game.mission.world;
+        let left = world.item_units(nails);
+        world.place_single_by_id(at, "rock").unwrap();
+        let pile = place_row(world, Place::Ground(at));
+        game.perform(&PANEL, pile, Deed::Act('b')).unwrap();
+        assert_eq!(told(&game)[0], format!("Moved {} to Bag.", left + 1));
     }
 
     /// The notice row of both languages at both sizes has the answer and no
@@ -600,7 +635,7 @@ mod tests {
     fn check_answer(game: &Session, ko: &str, en: &str) {
         for (language, text, old) in [
             (Language::Ko, ko, "1개를 남겼습니다."),
-            (Language::En, en, "Moved 1, left 1."),
+            (Language::En, en, "Left 1."),
         ] {
             for (cols, rows) in [(56, 21), (80, 24)] {
                 let view = View {

@@ -1,5 +1,3 @@
-#include "native_saves.h"
-
 #include "../catch/catch.hpp"
 #include "../map_helpers.h"
 #include "../state_helpers.h"
@@ -12,6 +10,7 @@
 #include "map/mapbuffer.h"
 #include "map/submap.h"
 #include "map/submap_load_manager.h"
+#include "native_saves.h"
 #include "overmap/overmapbuffer.h"
 #include "thread_pool.h"
 #include "type_id.h"

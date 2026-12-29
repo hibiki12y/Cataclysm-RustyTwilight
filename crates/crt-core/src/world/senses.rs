@@ -367,10 +367,24 @@ impl Senses {
         vehicles: Option<&VehicleSight>,
         pass: &SightPass,
     ) -> u8 {
+        let cell = self.lights[index(map, p) as usize];
+        let sun = cell.sunlit(pass.sky, pass.sun_up);
+        self.light_beside(sun, map, p, env, vehicles, pass)
+    }
+
+    /// The light of `p` when `sun` is what the sky gives it.
+    fn light_beside(
+        &self,
+        sun: u8,
+        map: &Map<'_>,
+        p: Point,
+        env: Option<&Environment>,
+        vehicles: Option<&VehicleSight>,
+        pass: &SightPass,
+    ) -> u8 {
         let Sight { player, own, .. } = pass.sight;
         let i = index(map, p) as usize;
         let cell = self.lights[i];
-        let sun = cell.sunlit(pass.sky, pass.sun_up);
         let mut light = cell.emitted;
         let d = pass.shape.between(player, p);
         if let Some(v) = vehicles {
@@ -809,6 +823,28 @@ impl World<'_> {
         }
         let pass = self.sight_pass();
         self.light_at_with(&pass, p)
+    }
+
+    /// The light that the look window names (`map::ambient_light_at`). BN
+    /// spreads daylight through clear squares only (`lm_daylight_diffuse`), so
+    /// a drawn curtain or a wall below a roof stays as dark as the room. The
+    /// rules keep reading `light_at`.
+    pub fn ambient_light_at(&self, p: Point) -> u8 {
+        let Some(s) = self.senses.as_ref().filter(|_| self.map.at(p).is_some()) else {
+            return self.light_at(p);
+        };
+        let cell = s.lights[index(&self.map, p) as usize];
+        if cell.transparent || cell.exposed {
+            return self.light_at(p);
+        }
+        s.light_beside(
+            0,
+            &self.map,
+            p,
+            self.environment.as_ref(),
+            self.fleet.as_ref().map(|f| &f.sight),
+            &self.sight_pass(),
+        )
     }
 
     pub(in crate::world) fn light_at_with(&self, pass: &SightPass, p: Point) -> u8 {
@@ -1971,7 +2007,8 @@ mod tests {
     use crate::{Action, Cell, Wave};
 
     /// Compare both faces of the same shelter wall and the legacy view,
-    /// then draw back a real curtain to let daylight reach the survivor.
+    /// then draw back a real curtain to let daylight reach the survivor. The
+    /// light that the look window names follows the curtain, as in BN.
     #[test]
     fn shelter_wall_reflects_daylight_only_on_the_visible_side() -> Result<()> {
         let (data, maps) = crate::catalog::checkout::checkout();
@@ -2002,6 +2039,12 @@ mod tests {
         world.enable_senses(calendar)?;
         assert_eq!(world.map.at(window).unwrap().terrain.id, "t_curtains");
         assert_eq!(world.light_at(world.player()), 0);
+        assert_eq!(world.ambient_light_at(world.player()), 0);
+        // The look window calls the drawn curtain and the wall dark, and the
+        // open ground bright. The rules still know the daylight on the glass.
+        assert_eq!([window, wall].map(|p| world.ambient_light_at(p)), [0, 0]);
+        assert!(world.light_at(window) > 0);
+        assert!(world.ambient_light_at(outside) > 10);
         assert_eq!(world.visibility(wall), Visibility::Unseen);
         assert!(world.can_see_with(&world.sight_pass_at(outside), wall));
 
@@ -2011,8 +2054,10 @@ mod tests {
             "t_window_domestic"
         );
         assert!(world.light_at(world.player()) > 0);
+        assert!(world.ambient_light_at(window) > 10);
         assert_eq!(world.apply(Action::Close(Direction::East)), Outcome::Closed);
         assert_eq!(world.light_at(world.player()), 0);
+        assert_eq!(world.ambient_light_at(window), 0);
         Ok(())
     }
 

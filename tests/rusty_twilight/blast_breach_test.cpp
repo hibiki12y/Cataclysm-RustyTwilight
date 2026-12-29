@@ -3,11 +3,11 @@
 #    include "../options_helpers.h"
 #    include "../player_helpers.h"
 #    include "avatar.h"
-#    include "game/bodypart.h"
 #    include "calendar.h"
 #    include "explosion.h"
 #    include "explosion_queue.h"
 #    include "game.h"
+#    include "game/bodypart.h"
 #    include "item.h"
 #    include "itype.h"
 #    include "iuse.h"
@@ -84,15 +84,15 @@ auto yard_items(const tripoint_bub_ms& center) -> std::string {
             row.first += 1;
             row.second += it->count_by_charges() ? it->charges : 1;
             if (it->damage_level(4) > 0 || it->is_corpse()) {
-                damaged += " " + it->typeId().str() + " damage "
-                         + std::to_string(it->damage()) + "/" + std::to_string(it->max_damage());
+                damaged += " " + it->typeId().str() + " damage " + std::to_string(it->damage())
+                         + "/" + std::to_string(it->max_damage());
             }
         }
     }
     auto out = std::string{};
     for (const auto& [id, n] : count) {
-        out += id + " stacks " + std::to_string(n.first) + " count " + std::to_string(n.second)
-             + "; ";
+        out +=
+            id + " stacks " + std::to_string(n.first) + " count " + std::to_string(n.second) + "; ";
     }
     return out + damaged;
 }
@@ -121,12 +121,11 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_blast_damage", "[.][crt_native_bl
         here.build_map_cache(0);
         capture("grenade_alive");
         set_off("grenade_act", center);
-        WARN(
-            "grenade wall " << terrain_at(point(0, -1)) << " door " << terrain_at(point(0, 1))
-                            << " bookcase furn " << here.furn(center + point(1, 0)).id().str()
-                            << " zombie behind lost " << behind.get_hp_max() - behind.get_hp()
-                            << " soldier at 2 lost " << soldier.get_hp_max() - soldier.get_hp()
-                            << " items " << yard_items(center));
+        WARN("grenade wall " << terrain_at(point(0, -1)) << " door " << terrain_at(point(0, 1))
+                             << " bookcase furn " << here.furn(center + point(1, 0)).id().str()
+                             << " zombie behind lost " << behind.get_hp_max() - behind.get_hp()
+                             << " soldier at 2 lost " << soldier.get_hp_max() - soldier.get_hp()
+                             << " items " << yard_items(center));
         CHECK(here.ter(center + point(0, -1)) == ter_id("t_rock_floor_no_roof"));
         CHECK(here.ter(center + point(0, 1)) == ter_id("t_rock_floor_no_roof"));
         CHECK(here.furn(center + point(1, 0)) == furn_id("f_null"));
@@ -140,10 +139,9 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_blast_damage", "[.][crt_native_bl
         here.build_map_cache(0);
         capture("dynamite_alive");
         set_off("dynamite_act", center);
-        WARN(
-            "dynamite wall1 " << terrain_at(point(0, -1)) << " wall3 " << terrain_at(point(3, 0))
-                              << " wall4 " << terrain_at(point(0, 4)) << " dirt3 west "
-                              << terrain_at(point(-3, 0)));
+        WARN("dynamite wall1 " << terrain_at(point(0, -1)) << " wall3 " << terrain_at(point(3, 0))
+                               << " wall4 " << terrain_at(point(0, 4)) << " dirt3 west "
+                               << terrain_at(point(-3, 0)));
         for (auto r = 0; r <= 6; ++r) {
             WARN("dynamite dirt at " << r << " west " << terrain_at(point(-r, 0)));
         }
@@ -170,8 +168,8 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_blast_damage", "[.][crt_native_bl
     }
     {
         breach_yard(away, center);
-        auto* car = here.add_vehicle(
-            vproto_id("car"), center + point(5, 0), 0_degrees, 0, 0, false);
+        auto* car =
+            here.add_vehicle(vproto_id("car"), center + point(5, 0), 0_degrees, 0, 0, false);
         REQUIRE(car != nullptr);
         const auto nearest = [&]() {
             auto best = 100;
@@ -201,9 +199,8 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_blast_damage", "[.][crt_native_bl
             if (now == was) { continue; }
             lost += was - now;
             const auto p = car->bub_part_location(part.part()) - center;
-            WARN(
-                "vehicle part " << part.part().info().get_id().str() << " at " << p.x() << ","
-                                << p.y() << " hp " << was << " to " << now);
+            WARN("vehicle part " << part.part().info().get_id().str() << " at " << p.x() << ","
+                                 << p.y() << " hp " << was << " to " << now);
         }
         WARN("vehicle pivot offset " << 5 + shift << " total lost " << lost);
         CHECK(lost > 0);
@@ -224,9 +221,8 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_blast_damage", "[.][crt_native_bl
         capture("resident_alive");
         set_off("grenade_act", center);
         for (const auto* const part : parts) {
-            WARN(
-                "resident " << part << " " << before[part] << " to "
-                            << resident.get_part_hp_cur(bodypart_id(part)));
+            WARN("resident " << part << " " << before[part] << " to "
+                             << resident.get_part_hp_cur(bodypart_id(part)));
         }
         CHECK(resident.get_part_hp_cur(bodypart_id("torso")) < before["torso"]);
         capture("resident");

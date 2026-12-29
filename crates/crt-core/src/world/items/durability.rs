@@ -159,6 +159,7 @@ impl World<'_> {
         self.eject_tool_cell(id);
         if spill {
             self.spill_broken_weapon(id);
+            self.put_away_drink(id);
         }
         // Contents spill on breakage. CRT does not retain loose liquid on
         // the map, so the contained stack leaves play with its vessel.
@@ -175,6 +176,7 @@ impl World<'_> {
         }
         self.eject_tool_cell(id);
         self.spill_broken_weapon(id);
+        self.put_away_drink(id);
         self.spill_at_item(id);
         self.items.consume_one(id);
     }

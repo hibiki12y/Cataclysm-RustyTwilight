@@ -3,8 +3,8 @@
 #    include "avatar.h"
 #    include "craft/recipe_dictionary.h"
 #    include "crafting.h"
-#    include "game/damage.h"
 #    include "game.h"
+#    include "game/damage.h"
 #    include "item.h"
 #    include "item_handling_util.h"
 #    include "json.h"
@@ -25,13 +25,11 @@ using crt_test::use_real_mapgen;
 
 auto weapon(const std::string& what, const item& it) -> void {
     const auto& who = get_avatar();
-    WARN(
-        what << " " << it.typeId().str() << " melee bash " << it.damage_melee(DT_BASH) << " cut "
-             << it.damage_melee(DT_CUT) << " stab " << it.damage_melee(DT_STAB));
+    WARN(what << " " << it.typeId().str() << " melee bash " << it.damage_melee(DT_BASH) << " cut "
+              << it.damage_melee(DT_CUT) << " stab " << it.damage_melee(DT_STAB));
     if (!it.is_gun()) { return; }
-    WARN(
-        what << " gun damage " << it.gun_damage().total_damage() << " range " << it.gun_range(&who)
-             << " dispersion " << it.gun_dispersion() << " recoil " << it.gun_recoil());
+    WARN(what << " gun damage " << it.gun_damage().total_damage() << " range " << it.gun_range(&who)
+              << " dispersion " << it.gun_dispersion() << " recoil " << it.gun_recoil());
 }
 
 /// Save items that carry the state which CRT does not keep yet: components,
@@ -95,8 +93,8 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_import_state", "[.][crt_native_im
     auto paper = item::spawn("flyer", calendar::turn);
     WARN("flyer rolled snippet " << paper->snip_id.str());
     auto written = item::spawn("survnote", calendar::turn);
-    WARN(
-        "survnote rolled snippet " << written->snip_id.str() << " name '" << written->tname() << "'");
+    WARN("survnote rolled snippet "
+         << written->snip_id.str() << " name '" << written->tname() << "'");
     add(std::move(paper));
     add(std::move(written));
 
@@ -130,9 +128,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_import_state", "[.][crt_native_im
     who.set_skill_level(skill_id("fabrication"), 10);
     for (const auto* id : {"scissors", "sewing_kit"}) {
         auto tool = item::spawn(id, calendar::turn);
-        if (tool->typeId() == itype_id("sewing_kit")) {
-            tool->ammo_set(itype_id("thread"), 100);
-        }
+        if (tool->typeId() == itype_id("sewing_kit")) { tool->ammo_set(itype_id("thread"), 100); }
         add(std::move(tool));
     }
     here.i_clear(who.bub_pos() + point_south);

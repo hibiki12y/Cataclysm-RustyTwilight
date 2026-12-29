@@ -540,13 +540,8 @@ impl World<'_> {
     }
 
     /// World moves until the rest of this stretch is done at the present pace.
-    pub(super) fn time_of(&self, work: &Work) -> Option<u32> {
-        let job = Job::named(&work.job)?;
-        Some(pace::need(
-            work.remaining(),
-            work.part,
-            self.work_rate(job, work),
-        ))
+    pub(in crate::world) fn stretch_time(&self, job: &Job, work: &Work) -> u32 {
+        pace::need(work.remaining(), work.part, self.work_rate(job, work))
     }
 
     /// BN's `activity_speed` for one of its activities and a worker. Fixed,

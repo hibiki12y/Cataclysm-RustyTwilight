@@ -14,8 +14,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{ensure, Context, Result};
 use crt_core::{
-    BodyPart, EnvironmentalHarm, MonsterAttitude, Outcome, PartHealth, Point, Rising, World,
-    MOVES_PER_TURN,
+    BodyPart, EdgeSubject, EnvironmentalHarm, MonsterAttitude, Outcome, PartHealth, Point, Rising,
+    World, MOVES_PER_TURN,
 };
 
 use super::{
@@ -99,10 +99,7 @@ impl Halt {
             nearest.map(|(_, name)| name)
         };
         let (ko, en) = match (self, name(Language::Ko).zip(name(Language::En))) {
-            (Self::Close { .. }, Some((ko, en))) => (
-                format!("{ko}(이)가 위험할 정도로 가깝습니다!"),
-                format!("The {en} is dangerously close!"),
-            ),
+            (Self::Close { .. }, Some((ko, en))) => return too_close(&ko, &en),
             (Self::Fight, Some((ko, en))) => (
                 format!("{ko}에게 공격받았다!"),
                 format!("You were attacked by {en}!"),
@@ -167,6 +164,47 @@ impl Halt {
             &format!("Wait stopped: {en}  {time} s"),
         )
     }
+}
+
+/// `game::is_hostile_very_close` for a survivor who travels, with BN's
+/// warning. A trip crosses areas, so an enemy behind the border counts too.
+/// None if the distractions manager ignores such enemies.
+pub(crate) fn close_threat(game: &Session) -> Option<Message> {
+    let off = &game.scenario_controls.ignored_distractions;
+    if off.contains(&Distraction::HostileNear) {
+        return None;
+    }
+    let world = &game.mission.world;
+    if Enemies::new(world).close.is_some() {
+        return Some(close_enemy(world));
+    }
+    let edges = world.visible_edge_creatures(game.mission.scenario_maps()?);
+    let near = edges.iter().filter(|enemy| enemy.distance <= CLOSE);
+    let [ko, en] = near
+        .filter_map(|enemy| {
+            let name = |language: Language| match enemy.subject {
+                EdgeSubject::Monster { monster, .. } => language.creature_name(world, monster),
+                EdgeSubject::Resident(npc) => language.resident_name(&npc.name),
+            };
+            let hostile = match enemy.subject {
+                EdgeSubject::Monster { attitude, .. } => attitude == MonsterAttitude::Attack,
+                EdgeSubject::Resident(npc) => npc.hostile,
+            };
+            hostile.then(|| {
+                let names = [Language::Ko, Language::En].map(|tongue| name(tongue).to_owned());
+                (enemy.distance, names)
+            })
+        })
+        .min_by_key(|(distance, _)| *distance)?
+        .1;
+    Some(too_close(&ko, &en))
+}
+
+/// "The %s is dangerously close!"
+fn too_close(ko: &str, en: &str) -> Message {
+    let ko = format!("{ko}(이)가 위험할 정도로 가깝습니다!");
+    let en = format!("The {en} is dangerously close!");
+    Message::new(Tone::Danger, &ko, &en)
 }
 
 /// Use the same name and warning when danger interrupts a sleep attempt.
@@ -499,7 +537,10 @@ impl Session<'_> {
         moves: u32,
         ignored: BTreeSet<Distraction>,
     ) -> Result<()> {
-        self.rest_until(key, moves, Some(ignored)).map(drop)
+        if let Some(report) = self.rest_until(key, moves, Some(ignored))? {
+            self.tell(report);
+        }
+        Ok(())
     }
 
     fn rest_until(
@@ -508,13 +549,14 @@ impl Session<'_> {
         moves: u32,
         ignored: Option<BTreeSet<Distraction>>,
     ) -> Result<Option<Message>> {
-        let asks = ignored.is_some();
-        let ignored = ignored.unwrap_or_default();
         let imported = super::interrupt::imported_waits(&self.mission);
+        // An imported wait keeps its numbered menu's stop rules on resume.
+        let asks_all = ignored.is_some() && !imported;
+        let ignored = ignored.unwrap_or_default();
         // A scenario's original numbered waits predate the manager.
         let off = &self.scenario_controls.ignored_distractions;
         let heeds =
-            |kind| !ignored.contains(&kind) && (!(asks || imported) || !off.contains(&kind));
+            |kind| !ignored.contains(&kind) && (!(asks_all || imported) || !off.contains(&kind));
         let asks_alarm = imported
             || self.mission.scenario_world()
                 && self.mission.world.in_wave(crt_core::gates::WAIT_ASKS);
@@ -526,7 +568,7 @@ impl Session<'_> {
             .checked_add(u64::from(moves))
             .context("world clock overflow")?;
         let mut watch = Watch::new(world, key);
-        let mut timed_watch = TimedWatch::new(world, key, asks);
+        let mut timed_watch = TimedWatch::new(world, key, asks_all);
         let mut halt = None;
         let mut timed_halt = false;
         while world.elapsed_moves() < end && world.hp() > 0 {
@@ -617,10 +659,15 @@ impl Session<'_> {
             && !watch.as_ref().is_some_and(|w| w.arrived(world))
         {
             Some((Distraction::Alert, super::sleep::alarm_rang()))
-        } else if asks {
-            halt.map(|h| (h.kind(), h.reason(world)))
         } else {
-            None
+            halt.filter(|h| {
+                asks_all
+                    || imported
+                        && !self.replay_stops_wait
+                        && timed_halt
+                        && matches!(h, Halt::Close { .. })
+            })
+            .map(|h| (h.kind(), h.reason(world)))
         };
         self.scenario_controls.interrupted = question.and_then(|(kind, reason)| {
             Some(Interruption {
@@ -638,7 +685,8 @@ impl Session<'_> {
         // but not that cold or an illness ended the wait.
         Ok(halt
             .filter(|h| {
-                !asks
+                !asks_all
+                    && self.scenario_controls.interrupted.is_none()
                     && (watch.is_some()
                         || timed_halt
                         || matches!(h, Halt::Hurt(Some(_))) && world.in_wave(1))

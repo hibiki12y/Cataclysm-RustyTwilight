@@ -115,7 +115,6 @@ export function nextZoom(index, steps, direction, wrap = true) {
 export const STRIDE_INTERVAL_MS = 165;
 export const PREFS_STORAGE_KEY = 'crt.web.prefs.v1';
 const WATCH_PREFS_STORAGE_KEY = 'crt.web.watch.prefs.v1';
-export const MAX_LOG_ENTRIES = 256;
 export const SIDEBAR_STYLES = Object.freeze(['labels', 'compact', 'classic', 'narrow']);
 export const DEFAULT_SIDEBAR_STYLE = 'labels';
 export const KEYMAP_MODES = Object.freeze(['bn', 'crt']);

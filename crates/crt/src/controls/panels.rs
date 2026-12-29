@@ -549,13 +549,12 @@ impl PanelMenu {
         self.return_look.map_or(true, |cursor| {
             self.valid_return_look()
                 && valid_floor(cursor.dz)
-                && game.mission.scenario_world()
+                && game.has_look_window()
                 && game.mission.world.map().at(cursor.at).is_some()
                 && cursor.edge.map_or(true, valid)
         }) && self.cursor.map_or(true, |cursor| {
             valid_floor(cursor.dz)
-                && (!cursor.fast
-                    || self.id == PANEL.id && !cursor.area && game.mission.scenario_world())
+                && (!cursor.fast || self.id == PANEL.id && !cursor.area && game.has_look_window())
         }) && self
             .cursor
             .and_then(|cursor| cursor.edge)
@@ -1319,6 +1318,12 @@ impl Session<'_> {
     /// Repeat one recorded choice. No list is open afterwards, as after any
     /// other recorded action.
     pub(super) fn replay_record(&mut self, text: &str) -> Result<()> {
+        let result = self.replay_choice(text);
+        self.replay_stops_wait = false;
+        result
+    }
+
+    fn replay_choice(&mut self, text: &str) -> Result<()> {
         let (record, rest) = record::read(text).context("invalid record of a list")?;
         ensure!(rest.is_empty(), "invalid record of a list");
         let def = self.listed(&record.panel)?;
@@ -1679,7 +1684,8 @@ impl Session<'_> {
         if self.choosing_adjacent() {
             return self.adjacent_key(key);
         }
-        if self.look_cursor().is_some() {
+        if self.sheet_cursor().is_some() {
+            let extended = self.look_cursor().is_some();
             match key {
                 '0' => {
                     let world = &self.mission.world;
@@ -1691,7 +1697,7 @@ impl Session<'_> {
                     });
                     return Ok(());
                 }
-                '<' | '>' => {
+                '<' | '>' if extended => {
                     let z = self.mission.world.elevation();
                     let step = if key == '<' { 1 } else { -1 };
                     let floor = (z + cursor.dz + step).clamp(-10, 10);
@@ -1708,7 +1714,7 @@ impl Session<'_> {
                     });
                     return Ok(());
                 }
-                'v' if self.panel.pages.is_empty() => {
+                'v' if extended && self.panel.pages.is_empty() => {
                     if self.panel.return_nearby.is_some() {
                         self.close_or_restore_nearby();
                         return Ok(());
@@ -1773,13 +1779,25 @@ impl Session<'_> {
         Ok(())
     }
 
+    /// A map of BN, drawn here or loaded from its save, has the look window.
+    fn has_look_window(&self) -> bool {
+        self.mission.scenario_world() || self.mission.bn_world().is_some()
+    }
+
+    /// The square that the look window describes. An imported map has no
+    /// extended window, so its cursor stays on the local squares.
+    pub(crate) fn sheet_cursor(&self) -> Option<MapCursor> {
+        let menu = self.panel()?;
+        let cursor = menu.cursor?;
+        (menu.id == super::look::PANEL.id && !cursor.area && self.has_look_window())
+            .then_some(cursor)
+    }
+
     /// Only the read-only look screen can inspect the extended window.
     /// Aiming, selecting zones and adjacent actions require a local square.
     pub(crate) fn look_cursor(&self) -> Option<MapCursor> {
-        let menu = self.panel()?;
-        let cursor = menu.cursor?;
-        (menu.id == super::look::PANEL.id && !cursor.area && self.mission.scenario_world())
-            .then_some(cursor)
+        self.sheet_cursor()
+            .filter(|_| self.mission.scenario_world())
     }
 
     pub(crate) fn move_look_cursor(&mut self, at: Point) -> Result<()> {

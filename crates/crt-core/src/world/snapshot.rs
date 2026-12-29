@@ -791,6 +791,7 @@ impl<'a> World<'a> {
         );
         next.check_surgery_assistants()?;
         next.validate_conjurations()?;
+        next.check_held_drinks()?;
         next.restore_vehicles(s.vehicles.as_ref())?;
         next.validate_companion_orders()?;
         next.validate_carriers()?;

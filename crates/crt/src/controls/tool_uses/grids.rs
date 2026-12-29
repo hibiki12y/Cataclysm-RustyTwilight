@@ -14,6 +14,7 @@ use crate::{
         Session,
     },
     messages::Message,
+    translate::Tongue,
     view::{marks::Tone, Language},
 };
 
@@ -57,7 +58,8 @@ pub(super) const VOLTMETER: Screen = Screen {
 /// The report has no menu: BN writes it into the message log.
 pub(super) fn report(game: &mut Session) -> Step {
     let world = &game.mission.world;
-    let [ko, en] = [Language::Ko, Language::En].map(|language| fluid(world, language).join(" "));
+    let [ko, en] =
+        [Tongue::bundled_korean(), Language::En].map(|language| fluid(world, language).join(" "));
     game.tell(Message::new(Tone::Plain, &ko, &en));
     Step::Then(After::Map)
 }

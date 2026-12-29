@@ -302,6 +302,8 @@ pub struct Campaign<'a> {
     pub(crate) starting_pouches: Vec<(u64, u64)>,
     /// Switching on a device or replacing its cell keeps this original pair.
     pub(crate) starting_cells: Vec<(u64, u64)>,
+    /// The issued load stays the same after firing or reloading.
+    pub(crate) capped_loads: Vec<(u64, u16)>,
     pub(crate) building: Option<std::sync::Arc<Building<'a>>>,
     pub(crate) character: Option<std::sync::Arc<crt_core::character::CharacterProfile>>,
     pub(crate) options: Option<crt_core::character::CharacterOptions>,
@@ -369,6 +371,7 @@ impl<'a> Campaign<'a> {
             starting_holsters: Vec::new(),
             starting_pouches: Vec::new(),
             starting_cells: Vec::new(),
+            capped_loads: Vec::new(),
             building: None,
             options: None,
             ranged_kit: None,
@@ -1044,6 +1047,10 @@ impl Mission<'_> {
 
     pub(crate) fn packed_start(&self) -> bool {
         self.campaign.as_ref().is_some_and(|c| c.packed_start)
+    }
+
+    pub(crate) fn capped_loads(&self) -> &[(u64, u16)] {
+        self.campaign.as_ref().map_or(&[], |c| &c.capped_loads)
     }
 
     pub(crate) fn character_options(&self) -> Option<&crt_core::character::CharacterOptions> {

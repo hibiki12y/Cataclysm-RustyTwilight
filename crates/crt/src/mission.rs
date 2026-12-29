@@ -173,6 +173,8 @@ pub struct Start<'s> {
     /// Restore a scenario that laid the contents of the profession's items
     /// beside them and gave a drink the default charges of its type.
     pub(crate) unpacked: bool,
+    /// Reproduce starts that refused a load larger than the integral magazine.
+    pub(crate) reject_overfilled_guns: bool,
     pub campaign_rules: CampaignRules,
     pub wandering_hordes: bool,
     /// BN's `RANDOM_NPC`, off unless chosen.
@@ -858,6 +860,7 @@ impl Start<'_> {
                         loose_magazines: legacy || self.loose_magazines,
                         loose_cells: legacy || self.loose_cells,
                         packed: self.packs_outfit(version),
+                        reject_overfilled_guns: legacy || self.reject_overfilled_guns,
                         transfer_overflow: campaign.starts_away(),
                     };
                     let issued = game.world.equip_scenario_outfit(&profile, outfit)?;
@@ -865,11 +868,17 @@ impl Start<'_> {
                     campaign.starting_pouches = issued.pouched;
                     campaign.starting_cells = issued.device_cells;
                     campaign.packed_start = outfit.packed;
+                    campaign.capped_loads = issued.capped_loads;
                     if outfit.transfer_overflow {
                         campaign.starting_gear = issued.ground;
                     }
                 } else if self.character.is_some() {
-                    game.world.equip_profile(&profile)?;
+                    let issued = if self.reject_overfilled_guns {
+                        game.world.equip_saved_profile(&profile)?
+                    } else {
+                        game.world.equip_profile(&profile)?
+                    };
+                    campaign.capped_loads = issued.capped_loads;
                 }
                 if !self
                     .bn_import

@@ -86,8 +86,8 @@ auto take(item& dose, const std::string& stage) -> void {
     } else {
         who.invoke_item(&dose);
     }
-    std::cout << "MEASURE drug " << stage << " took " << name << " moves "
-              << 1000 - who.get_moves() << std::endl;
+    std::cout << "MEASURE drug " << stage << " took " << name << " moves " << 1000 - who.get_moves()
+              << std::endl;
     print_drug_state(stage);
 }
 

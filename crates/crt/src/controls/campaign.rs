@@ -358,8 +358,75 @@ mod tests {
         },
         controls::{vehicles::handling, Mode},
         mission::{InjuryStart, Start},
+        view::Language,
     };
     use crt_core::{character::CharacterOptions, Survivor};
+
+    /// `G` takes hold of a cart from the list, but lets go of it at once, as
+    /// in BN. Play both, and the older way through the list, and replay them.
+    #[test]
+    fn grab_key_lets_go_of_a_held_cart_without_a_list() {
+        let (data, maps) = checkout();
+        let options = CharacterOptions {
+            name: Some("Lee".into()),
+            map_start: true,
+            location: Some("sloc_shelter".into()),
+            ..Default::default()
+        };
+        let mut mission = Start {
+            campaign: true,
+            scenario_world: true,
+            frontier_spawns: Some(false),
+            seed: Some(42),
+            character: Some(&options),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap();
+        let world = &mut mission.world;
+        let here = world.player();
+        assert!(Direction::ALL
+            .into_iter()
+            .filter_map(|d| here.neighbor(d))
+            .any(|at| world
+                .spawn_vehicle("shopping_cart", at, Direction::East, 0)
+                .is_ok()));
+        let mut game = Session::new(mission.clone());
+        let mut table = Table::new(&game);
+        let mut old = Session::new(mission.clone());
+        table.type_keys("G.", &mut game);
+        table.press(Input::Esc, &mut game);
+        assert!(game.mission.world.vehicle_grab().is_some());
+        old.replay(game.commands()).unwrap();
+
+        let when = game.mission.world.elapsed_moves();
+        table.press(Input::Char('G'), &mut game);
+        assert!(game.mission.world.vehicle_grab().is_none());
+        assert_eq!(game.mode, Mode::Move);
+        assert!(game.panel().is_none());
+        assert_eq!(game.mission.world.elapsed_moves(), when);
+        for (lang, text) in [
+            (Language::En, "You release the Shopping Cart."),
+            (Language::Ko, "(을)를 손에서 놓습니다."),
+        ] {
+            assert!(game
+                .visible_messages()
+                .any(|(_, entry)| entry.message.text(lang).contains(text)));
+        }
+
+        old.open_panel(handling::PANEL.id).unwrap();
+        old.key('.').unwrap();
+        old.cancel();
+        assert_same(&game, &old, "the list lets go as well");
+        assert_eq!(game.commands(), old.commands());
+        let mut again = Session::new(mission);
+        again.replay(game.commands()).unwrap();
+        assert_same(&game, &again, "replayed grab and release");
+
+        table.press(Input::Char('G'), &mut game);
+        assert_eq!(game.panel().unwrap().id, handling::PANEL.id);
+    }
 
     /// A web survivor can inspect items and missions without taking a
     /// turn. Compare both stair keys with the recorded commands so an

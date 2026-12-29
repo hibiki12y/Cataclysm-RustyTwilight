@@ -12,7 +12,7 @@ use super::{
 use crate::{
     controls::{step_key, translocator, HomesteadInput},
     translate::strip_markup,
-    view::{look, panels::Passage},
+    view::{look, names::said_name, panels::Passage},
 };
 
 // Work orders have stable ids below this range. Keep these ids exact in JSON.
@@ -844,7 +844,7 @@ impl Session<'_> {
             .tool
             .and_then(|id| world.instance(id))
             .context("missing firestarter")?;
-        let name = |language: Language| language.item_name_of(world, tool.kind);
+        let name = |language: Language| said_name(language, world, tool.kind);
         self.observe_message(super::Message::new(
             super::Tone::Plain,
             &format!("{}(으)로 불을 붙여 봅니다…", name(Language::Ko)),

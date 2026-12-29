@@ -21,10 +21,10 @@ namespace {
 using crt_test::native_saves;
 using crt_test::use_real_mapgen;
 
-const auto rpg_keys = {
-    "rpg_level",        "rpg_exp",          "rpg_xp_to_next_level", "rpg_max_traits",
-    "rpg_num_traits",   "rpg_stat_points",  "rpg_assigned_str",     "rpg_assigned_dex",
-    "rpg_assigned_int", "rpg_assigned_per", "rpg_level_scaling"};
+const auto rpg_keys =
+    {"rpg_level",        "rpg_exp",          "rpg_xp_to_next_level", "rpg_max_traits",
+     "rpg_num_traits",   "rpg_stat_points",  "rpg_assigned_str",     "rpg_assigned_dex",
+     "rpg_assigned_int", "rpg_assigned_per", "rpg_level_scaling"};
 
 auto dump(const std::string& stage) -> void {
     for (const auto* key : rpg_keys) {

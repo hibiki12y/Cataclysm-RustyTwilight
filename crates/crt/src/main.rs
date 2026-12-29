@@ -1620,6 +1620,7 @@ fn run() -> Result<()> {
         loose_magazines: false,
         loose_cells: false,
         unpacked: false,
+        reject_overfilled_guns: false,
         tutorial,
         campaign,
         campaign_rules: rules.unwrap_or_default(),

@@ -122,7 +122,7 @@ impl<'a> World<'a> {
                     let whole = moved == units;
                     let id = if whole { id } else { w.divide_pack(id, moved)? };
                     let item = w.stow_item(id, from, whole)?;
-                    report.moved += moved;
+                    report.count(moved, Some(item.kind));
                     report.left -= moved;
                     Ok::<_, anyhow::Error>(Some(item))
                 })

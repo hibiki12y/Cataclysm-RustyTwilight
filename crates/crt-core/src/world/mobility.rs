@@ -375,11 +375,14 @@ impl World<'_> {
                 .filter(|&kind| self.stays_on_floor(kind, target) || !self.auto_pickup_allows(kind))
                 .collect();
             let mut skip = self.theirs_at(target);
-            // An empty glass of the same kind can still be picked up.
-            skip.extend(
-                self.ground_batches_at(target)
-                    .filter(|&id| self.holds_standing_drink(id)),
-            );
+            // BN leaves a filled bucket without a question. An empty glass of
+            // the same kind can still be picked up.
+            if self.in_wave(crate::gates::B_OPEN_VESSELS) {
+                skip.extend(
+                    self.ground_batches_at(target)
+                        .filter(|&id| self.filled_bucket(id)),
+                );
+            }
             if self.survivor.is_some() && self.pickup_limit_capacity() {
                 let mut load = self.load();
                 let candidates: Vec<_> = self
@@ -401,9 +404,20 @@ impl World<'_> {
                     }
                 }
             }
-            let (stacks, ids) = self
+            let (mut stacks, ids) = self
                 .items
                 .take_at(target, |kind| leave.contains(&kind), &skip);
+            for (kind, count) in &mut stacks {
+                let batches = ids.iter().filter_map(|&id| self.items.batch(id));
+                let units = batches
+                    .filter(|(_, batch)| batch.kind == *kind)
+                    .flat_map(|(first, batch)| (first..).take(batch.units().into()))
+                    .filter_map(|id| self.instance(id))
+                    .map(|it| self.pickup_units(it))
+                    .fold(0, u32::saturating_add);
+                // A snapshot refuses a record above this limit.
+                *count = units.min(self.quantity_limit());
+            }
             self.last_pickups = stacks;
             self.note_own_pickups(ids);
         }

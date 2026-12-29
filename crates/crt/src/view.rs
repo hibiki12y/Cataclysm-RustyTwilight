@@ -1725,42 +1725,34 @@ impl View {
                 tr("보급품 획득", "Supplies collected.")
             }
             Outcome::Moved | Outcome::PickedUp(_) => self.pickup_words(game),
-            Outcome::Opened => {
-                let is_window = session
+            Outcome::Opened | Outcome::Closed => {
+                let opened = outcome == Outcome::Opened;
+                let cell = session
                     .commands()
                     .bytes()
-                    .rev()
-                    .take(2)
-                    .next()
+                    .next_back()
                     .and_then(|b| crate::controls::direction_for_key(b as char))
                     .and_then(|dir| game.world.player().neighbor(dir))
-                    .and_then(|pos| game.world.map().at(pos))
-                    .is_some_and(|cell| {
-                        cell.terrain.id.contains("window") || cell.terrain.id.contains("curtain")
-                    });
-                if is_window {
-                    tr("창문을 열었습니다.", "Opened the window.")
-                } else {
-                    tr("문을 열었습니다.", "Opened the door.")
-                }
-            }
-            Outcome::Closed => {
-                let is_window = session
-                    .commands()
-                    .bytes()
-                    .rev()
-                    .take(2)
-                    .next()
-                    .and_then(|b| crate::controls::direction_for_key(b as char))
-                    .and_then(|dir| game.world.player().neighbor(dir))
-                    .and_then(|pos| game.world.map().at(pos))
-                    .is_some_and(|cell| {
-                        cell.terrain.id.contains("window") || cell.terrain.id.contains("curtain")
-                    });
-                if is_window {
-                    tr("창문을 닫았습니다.", "Closed the window.")
-                } else {
-                    tr("문을 닫았습니다.", "Closed the door.")
+                    .and_then(|pos| game.world.map().at(pos));
+                let id = cell.map_or("", |cell| cell.terrain.id.as_str());
+                // The first use of a curtained window moves only the curtains.
+                // The glass stays shut, so nobody can pass.
+                let curtains = id.contains("door_curtain")
+                    || (id.contains("window") || id.contains("curtain"))
+                        && cell.is_some_and(|cell| {
+                            if opened {
+                                cell.move_cost().is_none()
+                            } else {
+                                !cell.transparent()
+                            }
+                        });
+                match (opened, curtains, id.contains("window")) {
+                    (true, true, _) => tr("커튼을 젖혔습니다.", "Opened the curtains."),
+                    (false, true, _) => tr("커튼을 닫았습니다.", "Closed the curtains."),
+                    (true, _, true) => tr("창문을 열었습니다.", "Opened the window."),
+                    (false, _, true) => tr("창문을 닫았습니다.", "Closed the window."),
+                    (true, ..) => tr("문을 열었습니다.", "Opened the door."),
+                    (false, ..) => tr("문을 닫았습니다.", "Closed the door."),
                 }
             }
             Outcome::Blocked if game.world.last_mount_refusal() => tr(

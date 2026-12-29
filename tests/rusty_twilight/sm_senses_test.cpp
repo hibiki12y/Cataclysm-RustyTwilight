@@ -54,12 +54,11 @@ auto listen() -> void {
 
 auto report(const std::string& stage) -> void {
     auto& who = get_avatar();
-    WARN(
-        stage << ": deaf " << (who.has_effect(deaf) ? to_turns<int>(who.get_effect_dur(deaf)) : -1)
-              << " s, intensity " << (who.has_effect(deaf) ? who.get_effect_int(deaf) : 0)
-              << ", is_deaf " << who.is_deaf() << ", hearing " << who.hearing_ability()
-              << ", passive " << who.get_char_hearing_protection() << ", active "
-              << who.get_char_hearing_protection(true) << ", pain " << who.get_pain());
+    WARN(stage << ": deaf " << (who.has_effect(deaf) ? to_turns<int>(who.get_effect_dur(deaf)) : -1)
+               << " s, intensity " << (who.has_effect(deaf) ? who.get_effect_int(deaf) : 0)
+               << ", is_deaf " << who.is_deaf() << ", hearing " << who.hearing_ability()
+               << ", passive " << who.get_char_hearing_protection() << ", active "
+               << who.get_char_hearing_protection(true) << ", pain " << who.get_pain());
 }
 
 auto fire(
@@ -103,9 +102,11 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_senses", "[.][crt_native_senses]"
 
     for (const auto* id : {"glock_19", "ruger_1022", "tac50"}) {
         auto gun = item::spawn(id);
-        const auto ammo = std::string(id) == "glock_19"     ? "9mm"
-                          : std::string(id) == "ruger_1022" ? "22_lr"
-                                                            : "50bmg";
+        const auto ammo =
+            std::string(id) == "glock_19" ? "9mm"
+            : std::string(id) == "ruger_1022"
+                ? "22_lr"
+                : "50bmg";
         gun->ammo_set(itype_id(ammo), 5);
         const auto noise = gun->gun_noise();
         WARN(id << " " << ammo << " noise " << noise.volume);
@@ -192,9 +193,8 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_senses", "[.][crt_native_senses]"
     // Sight limits.
     const auto sight = [&](const std::string& stage) {
         who.recalc_sight_limits();
-        WARN(
-            stage << ": sight_range(100) " << who.sight_range(100) << ", sight_range(1) "
-                  << who.sight_range(1));
+        WARN(stage << ": sight_range(100) " << who.sight_range(100) << ", sight_range(1) "
+                   << who.sight_range(1));
     };
     rest();
     sight("plain");
@@ -218,9 +218,8 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_senses", "[.][crt_native_senses]"
         here.invalidate_map_cache(who.bub_pos().z());
         g->reset_light_level();
         g->refresh_player_visibility_cache_if_needed();
-        WARN(
-            "infrared " << id << " warm " << target.has_flag(MF_WARM) << " seen "
-                        << !who.sees_with_specials(target, true).is_null());
+        WARN("infrared " << id << " warm " << target.has_flag(MF_WARM) << " seen "
+                         << !who.sees_with_specials(target, true).is_null());
         target.die(nullptr);
         g->cleanup_dead();
     }

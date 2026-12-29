@@ -915,6 +915,11 @@ fn every_outfit_reaches_the_survivor_as_it_is_packed() {
             wrong.push(format!("{}: {e:#}", options.profession));
             continue;
         }
+        let worn: Vec<_> = world.worn_armor_ids().collect();
+        let once: BTreeSet<_> = worn.iter().collect();
+        if once.len() != worn.len() {
+            wrong.push(format!("{}: worn twice {worn:?}", options.profession));
+        }
         let mut want = Vec::new();
         for node in nodes(&profile.items) {
             let first = wanted(data, &node, &mut want);

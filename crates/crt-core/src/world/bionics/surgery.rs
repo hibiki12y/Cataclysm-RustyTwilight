@@ -267,6 +267,12 @@ impl Bionics {
                         devices.remove(o);
                     }
                 }
+                ensure!(
+                    !self.installed.keys().any(|other| data
+                        .bionic(other)
+                        .is_some_and(|o| o.required_bionics.contains(id))),
+                    "required by another implant"
+                );
             }
             self.power = self
                 .power
@@ -277,6 +283,11 @@ impl Bionics {
             for other in included {
                 self.installed.entry(other).or_insert(1);
             }
+            // An operation always asks, also in a body from BN that lacks one.
+            ensure!(
+                data.bionic_grounded(id, &self.installed),
+                "missing prerequisite for {id}"
+            );
         }
         self.validate(data)
     }
@@ -393,7 +404,7 @@ impl<'a> World<'a> {
         let rules = ModuleRules::starting(data);
         surgery.scenario_start = rules.scenario_start;
         surgery.unlimited_slots = rules.unlimited_slots;
-        self.init_bionics(installed, 0, Some(surgery))?;
+        self.init_bionics(installed, 0, Some(surgery), false)?;
         for &id in installed {
             let b = data.bionic(id).expect("validated implant");
             if data.added_bionic(b, self.wave()).is_none() {

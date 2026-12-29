@@ -63,27 +63,38 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_flash_and_gas", "[.][crt_native_f
     auto& who = get_avatar();
     const auto origin = who.bub_pos();
     const auto robots = std::vector<flash_target>{
-        {"mon_zombie", point(2, 0)},       {"mon_zombie", point(4, 0)},
-        {"mon_zombie", point(5, 0)},       {"mon_zombie", point(8, 0)},
-        {"mon_zombie", point(9, 0)},       {"mon_zombie", point(0, -4)},
-        {"mon_zombie", point(0, -9)},      {"mon_eyebot", point(0, 2)},
-        {"mon_blob", point(1, 2)},         {"mon_skitterbot", point(-1, 2)}};
+        {"mon_zombie", point(2, 0)},     {"mon_zombie", point(4, 0)}, {"mon_zombie", point(5, 0)},
+        {"mon_zombie", point(8, 0)},     {"mon_zombie", point(9, 0)}, {"mon_zombie", point(0, -4)},
+        {"mon_zombie", point(0, -9)},    {"mon_eyebot", point(0, 2)}, {"mon_blob", point(1, 2)},
+        {"mon_skitterbot", point(-1, 2)}};
     const auto scenes = std::vector<flash_scene>{
-        {.stage = "flash_near", .bomb = "flashbang_act", .at = point(3, 0),
-         .walls = {point(-1, -2), point(0, -2), point(1, -2)}, .targets = robots},
-        {.stage = "flash_wall", .bomb = "flashbang_act", .at = point(3, 0),
+        {.stage = "flash_near",
+         .bomb = "flashbang_act",
+         .at = point(3, 0),
+         .walls = {point(-1, -2), point(0, -2), point(1, -2)},
+         .targets = robots},
+        {.stage = "flash_wall",
+         .bomb = "flashbang_act",
+         .at = point(3, 0),
          .walls = {point(-2, -1), point(-2, 0), point(-2, 1)}},
         {.stage = "flash_far", .bomb = "flashbang_act", .at = point(8, 0)},
-        {.stage = "flash_goggles", .bomb = "flashbang_act", .at = point(8, 0),
+        {.stage = "flash_goggles",
+         .bomb = "flashbang_act",
+         .at = point(8, 0),
          .worn = {"goggles_welding"}},
-        {.stage = "flash_plugs", .bomb = "flashbang_act", .at = point(2, 0),
-         .worn = {"ear_plugs"}},
-        {.stage = "flash_plugs_goggles", .bomb = "flashbang_act", .at = point(2, 0),
+        {.stage = "flash_plugs", .bomb = "flashbang_act", .at = point(2, 0), .worn = {"ear_plugs"}},
+        {.stage = "flash_plugs_goggles",
+         .bomb = "flashbang_act",
+         .at = point(2, 0),
          .worn = {"ear_plugs", "goggles_welding"}},
-        {.stage = "gas_tear", .bomb = "tear_gas_payload_act", .at = point(6, 0),
+        {.stage = "gas_tear",
+         .bomb = "tear_gas_payload_act",
+         .at = point(6, 0),
          .walls = {point(1, -1), point(1, 0), point(0, -1)}},
         {.stage = "gas_toxic", .bomb = "gasbomb_makeshift_act", .at = point(9, 0)},
-        {.stage = "gas_smoke", .bomb = "tool_rocket_candy_act", .at = point(6, 0),
+        {.stage = "gas_smoke",
+         .bomb = "tool_rocket_candy_act",
+         .at = point(6, 0),
          .old_smoke = true}};
     for (const auto& scene : scenes) {
         CAPTURE(scene.stage);
@@ -98,9 +109,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_flash_and_gas", "[.][crt_native_f
         who.healall(1000);
         while (who.takeoff(who.i_at(-2))) {}
         who.inv_clear();
-        for (const auto& id : scene.worn) {
-            REQUIRE_FALSE(who.wear_item(item::spawn(id), false));
-        }
+        for (const auto& id : scene.worn) { REQUIRE_FALSE(who.wear_item(item::spawn(id), false)); }
         for (const auto& p : here.points_in_radius(center, 16)) {
             if (auto* const old = g->critter_at<monster>(p)) { g->remove_zombie(*old); }
             here.i_clear(p);
@@ -109,7 +118,9 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_flash_and_gas", "[.][crt_native_f
         }
         // Gas scenes place the walls next to the bomb, flash scenes as listed.
         const auto wall_base = center;
-        for (const auto& offset : scene.walls) { here.ter_set(wall_base + offset, ter_id("t_wall")); }
+        for (const auto& offset : scene.walls) {
+            here.ter_set(wall_base + offset, ter_id("t_wall"));
+        }
         auto bodies = std::vector<monster*>{};
         for (const auto& t : scene.targets) {
             auto* const m = g->place_critter_at(mtype_id(t.id), center + t.offset);
@@ -170,12 +181,13 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_flash_and_gas", "[.][crt_native_f
                 total += n;
                 low = std::min(low, n);
                 high = std::max(high, n);
-                reach = std::max({reach, std::abs(p.x() - center.x()), std::abs(p.y() - center.y())});
+                reach = std::max(
+                    {reach, std::abs(p.x() - center.x()), std::abs(p.y() - center.y())});
             }
             if (tiles == 0) { continue; }
-            std::cout << "MEASURE flash " << scene.stage << " field " << type.id().str() << " tiles "
-                      << tiles << " total " << total << " min " << low << " max " << high
-                      << " reach " << reach;
+            std::cout << "MEASURE flash " << scene.stage << " field " << type.id().str()
+                      << " tiles " << tiles << " total " << total << " min " << low << " max "
+                      << high << " reach " << reach;
             if (scene.old_smoke) {
                 std::cout << " old_square " << here.get_field_intensity(center + point_east, type);
             }

@@ -38,12 +38,11 @@ auto walk(monster& m, const std::vector<tripoint_bub_ms>& path) -> std::vector<i
         m.set_moves(1000);
         const auto done = m.move_to(next);
         costs.push_back(1000 - m.get_moves());
-        WARN(
-            m.type->id.str()
-            << " from " << from.x() << "," << from.y() << " to " << next.x() << "," << next.y()
-            << " terrain " << get_map().ter(next).id().str() << " done " << done << " cost "
-            << costs.back() << " underwater " << m.is_underwater() << " left terrain "
-            << get_map().ter(from).id().str() << " hp " << m.get_hp());
+        WARN(m.type->id.str() << " from " << from.x() << "," << from.y() << " to " << next.x()
+                              << "," << next.y() << " terrain " << get_map().ter(next).id().str()
+                              << " done " << done << " cost " << costs.back() << " underwater "
+                              << m.is_underwater() << " left terrain "
+                              << get_map().ter(from).id().str() << " hp " << m.get_hp());
     }
     m.set_moves(0);
     return costs;
@@ -162,18 +161,16 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_monster_gait", "[.][crt_native_mo
     CHECK_FALSE(machine.is_underwater());
     CHECK(walk(machine, {at(3, 6)}) == std::vector<int>{0});
 
-    WARN(
-        "door outside " << here.is_outside(opener.bub_pos()) << " can_move_to "
-                        << opener.can_move_to(at(-5, -10)));
+    WARN("door outside " << here.is_outside(opener.bub_pos()) << " can_move_to "
+                         << opener.can_move_to(at(-5, -10)));
     // The first action opens the door for free, the second one steps into the doorway.
     for (auto action = 0; action < 2; ++action) {
         opener.set_dest(at(-4, -10));
         opener.set_moves(1000);
         opener.move();
-        WARN(
-            "door action " << action << " cost " << 1000 - opener.get_moves() << " at "
-                           << opener.bub_pos().x() << "," << opener.bub_pos().y() << " terrain "
-                           << here.ter(at(-5, -10)).id().str());
+        WARN("door action " << action << " cost " << 1000 - opener.get_moves() << " at "
+                            << opener.bub_pos().x() << "," << opener.bub_pos().y() << " terrain "
+                            << here.ter(at(-5, -10)).id().str());
     }
     CHECK(opener.bub_pos() == at(-5, -10));
     opener.set_moves(0);
@@ -183,10 +180,8 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_monster_gait", "[.][crt_native_mo
         const auto outside = here.is_outside(keyed[i]->bub_pos());
         const auto opened = here.can_open_door(keyed[i], at(-5, d.y), !outside);
         if (opened) { here.open_door(keyed[i], at(-5, d.y), !outside); }
-        WARN(
-            "locked door roof "
-            << d.roof << " outside " << outside << " opened " << opened << " terrain "
-            << here.ter(at(-5, d.y)).id().str());
+        WARN("locked door roof " << d.roof << " outside " << outside << " opened " << opened
+                                 << " terrain " << here.ter(at(-5, d.y)).id().str());
         CHECK(opened == d.opens);
     }
 
@@ -229,13 +224,11 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_monster_gait", "[.][crt_native_mo
     for (auto turn = 1; turn <= 6; ++turn) {
         calendar::turn += 1_turns;
         winged.process_turn();
-        WARN(
-            "after turn end "
-            << turn << " run "
-            << (winged.has_effect(run_effect)
-                    ? to_turns<int>(winged.get_effect_dur(run_effect))
-                    : -1)
-            << " flees " << (winged.attitude(&who) == MATT_FLEE));
+        WARN("after turn end " << turn << " run "
+                               << (winged.has_effect(run_effect)
+                                       ? to_turns<int>(winged.get_effect_dur(run_effect))
+                                       : -1)
+                               << " flees " << (winged.attitude(&who) == MATT_FLEE));
     }
     winged.set_moves(0);
     spent.add_effect(run_effect, 4_turns);

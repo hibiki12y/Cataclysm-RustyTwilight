@@ -15,7 +15,7 @@ fn name<'a>(language: Language, world: &'a World, id: u64) -> &'a str {
         let mut all = world.instances().flat_map(|it| world.nested(it.id));
         all.find(|n| n.id == id).map(|n| n.kind)
     });
-    kind.map_or("?", |kind| language.item_name_of(world, kind))
+    kind.map_or("?", |kind| super::names::said_name(language, world, kind))
 }
 
 fn place(language: Language, it: ItemInstance) -> String {

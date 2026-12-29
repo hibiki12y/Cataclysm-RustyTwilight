@@ -18,7 +18,7 @@ fn action(id: &str) -> Command {
     Command::Action { id: id.into() }
 }
 
-fn cross(game: &mut Session<'static>) {
+pub(super) fn cross(game: &mut Session<'static>) {
     let mut table = Table::new(game);
     table.done(action("safemode"), game);
     assert!(!game.safe_mode.enabled);

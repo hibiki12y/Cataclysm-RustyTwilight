@@ -4,9 +4,10 @@ use std::collections::BTreeSet;
 
 use crt_core::{
     character::{
-        CharacterCatalog, CharacterOptions, CharacterPreview, CreationRules, StartingItem,
+        Attributes, CharacterCatalog, CharacterOptions, CharacterPreview, CreationRules,
+        StartingItem,
     },
-    Catalog, Named,
+    Catalog, Named, Newcomer,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -367,6 +368,101 @@ pub(crate) fn catalog(
     .to_string()
 }
 
+/// `set_stats`: the lines beside each ability. `good` marks the green lines of
+/// BN and `bad` the red ones.
+fn stat_effects(lang: Language, stats: Attributes, body: &Newcomer) -> Value {
+    let line = |mark: &str, ko: String, en: String| json!([lang.text(&ko, &en), mark]);
+    let plain = |ko: &str, en: &str| line("", ko.into(), en.into());
+    let short = |stat: u8, rate: f64| ((20. - f64::from(stat)) * rate).max(0.) as u32;
+    let (hp, carry) = (body.head_hp, body.capacity_mg as f64 / 1e6);
+    let hurt = f64::from(stats.strength) * 0.75;
+    let strength = vec![
+        line("", format!("기본 HP: {hp}"), format!("Base HP: {hp}")),
+        line(
+            "",
+            format!("운반 무게: {carry:.1} kg"),
+            format!("Carry weight: {carry:.1} kg"),
+        ),
+        line(
+            "good",
+            format!("근접 피해 보너스: +{hurt:.1}"),
+            format!("Melee damage bonus: +{hurt:.1}"),
+        ),
+        plain(
+            "근력은 여러 질병 및 독에 대한 저항력에 관여하며, 육체적 힘이 필요한 행동의 효율을 높여줍니다.",
+            "Strength also makes you more resistant to many diseases and poisons, and makes actions which require brute force more effective.",
+        ),
+    ];
+    let hit = f64::from(stats.dexterity) / 4.;
+    let dodge = (100. / (2. + hit).max(1.)) as u32;
+    let mut dexterity = vec![
+        line(
+            "good",
+            format!("근접 명중률: +{hit:.2}"),
+            format!("Melee to-hit bonus: +{hit:.2}"),
+        ),
+        line(
+            "good",
+            format!("목표 회피력 당 투척 페널티: +{dodge}"),
+            format!("Throwing penalty per target's dodge: +{dodge}"),
+        ),
+    ];
+    let range = short(stats.dexterity, 0.5);
+    if range > 0 {
+        dexterity.push(line(
+            "bad",
+            format!("원거리 명중률: -{range}"),
+            format!("Ranged penalty: -{range}"),
+        ));
+    }
+    dexterity.push(plain(
+        "민첩성은 세밀함이 요구되는 행동을 향상시킵니다.",
+        "Dexterity also enhances many actions which require finesse.",
+    ));
+    let (rust, craft) = (body.rust_percent, stats.intelligence);
+    // `Read times` of BN is left out: intelligence and traits do not change
+    // the time for a page outside the RPG rules.
+    let intelligence = vec![
+        line(
+            "bad",
+            format!("기술 망각: {rust}%"),
+            format!("Skill rust: {rust}%"),
+        ),
+        line(
+            "good",
+            format!("제작시간 보너스: +{craft}%"),
+            format!("Crafting bonus: +{craft}%"),
+        ),
+        plain(
+            "지능은 물품 제작, 바이오닉 설치, NPC 와의 상호작용에 사용됩니다.",
+            "Intelligence is also used when crafting, installing bionics, and interacting with NPCs.",
+        ),
+    ];
+    let mut perception = Vec::new();
+    let aim = short(stats.perception, 1.2);
+    if aim > 0 {
+        perception.push(line(
+            "bad",
+            format!("조준 페널티: -{aim}"),
+            format!("Aiming penalty: -{aim}"),
+        ));
+    }
+    let night = f64::from(stats.perception) / 3. - 1.;
+    perception.push(line(
+        "good",
+        format!("야간 시야 보너스: +{night:.1}"),
+        format!("Night vision bonus: +{night:.1}"),
+    ));
+    perception.push(plain(
+        "지각력은 함정, 위장 중인 개체, 그리고 다른 흥미로운 것들을 발견하는데도 영향을 끼칩니다.",
+        "Perception is also used for detecting traps, camouflaged creatures, and other things of interest.",
+    ));
+    json!({
+        "strength": strength, "dexterity": dexterity,
+        "intelligence": intelligence, "perception": perception,
+    })
+}
+
 pub(crate) fn preview(
     data: &Catalog,
     c: &CharacterCatalog,
@@ -428,6 +524,7 @@ pub(crate) fn preview(
         "traits": options.traits, "resolved_traits": profile.traits, "available_traits": c.available_traits(data, options),
         "bionics": options.bionics, "installed": preview.implants, "power_j": power_j,
         "styles": styles,
+        "stat_effects": stat_effects(lang, options.stats, &Newcomer::new(data, &profile.traits, options.stats)),
         "available_bionics": c.available_bionics(data, options),
         "skills": profile.skills, "age": profile.age, "location": profile.location, "start": start, "missions": goals,
         "items": items.into_iter().map(|(name, count)| json!({"name": name, "count": count})).collect::<Vec<_>>(),

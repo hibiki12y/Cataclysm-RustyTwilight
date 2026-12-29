@@ -381,6 +381,9 @@ pub(super) struct Items {
     /// The turret gun that is carried for the length of one operation, so
     /// that the rules of a gun apply to it. Never saved.
     pub(super) mounted: Option<(u64, Item)>,
+    /// While a save is read: somebody may hold the next item in the hands,
+    /// so an open vessel can be full. Never saved.
+    upright: bool,
     /// Set before issuing imported gear, including on a parked map.
     pub(super) exact_wrecks: bool,
     /// Construction only. The start of a save from before garments could
@@ -1538,11 +1541,12 @@ impl World<'_> {
 
     pub(super) fn pickup(&mut self, id: u64) -> Outcome {
         let preview = self.pickup_preview(id);
-        self.finish_pickup(id, preview)
+        self.finish_pickup(id, preview, false)
     }
 
-    fn finish_pickup(&mut self, id: u64, preview: Outcome) -> Outcome {
+    fn finish_pickup(&mut self, id: u64, preview: Outcome, keeps: bool) -> Outcome {
         let worn = matches!(preview, Outcome::Worn(_));
+        let held = self.weapon_instance();
         match preview {
             Outcome::Wielded(_) => self.items.equip_weapon(Some(id)),
             Outcome::Worn(kind) => {
@@ -1553,11 +1557,17 @@ impl World<'_> {
         }
         let item = self.instance(id).expect("validated pickup");
         self.collect(item);
-        self.spill_bucket(id, self.player);
+        if !keeps {
+            self.spill_bucket(id, self.player);
+        }
+        self.put_away_drink(id);
+        if let Some(old) = held {
+            self.put_away_drink(old);
+        }
         if worn {
             self.put_on(id);
         }
-        self.last_pickups.push((item.kind, u32::from(item.count)));
+        self.last_pickups.push((item.kind, self.pickup_units(item)));
         self.note_own_pickups([id]);
         Outcome::PickedUp(item.kind)
     }
@@ -1817,6 +1827,7 @@ impl World<'_> {
 
     pub(super) fn toggle_instance(&mut self, id: u64) -> Outcome {
         let outcome = self.gear_change(id);
+        let held = self.weapon_instance();
         match outcome {
             Outcome::Wielded(_) => {
                 #[cfg(feature = "lua")]
@@ -1855,6 +1866,7 @@ impl World<'_> {
             }
             Outcome::Stowed(_) => {
                 self.items.equip_weapon(None);
+                self.spill_stowed(id);
                 #[cfg(feature = "lua")]
                 self.lua_on_unwield(id);
             }
@@ -1870,7 +1882,17 @@ impl World<'_> {
             }
             _ => {}
         }
+        if let Some(old) = held {
+            self.put_away_drink(old);
+        }
         outcome
+    }
+
+    /// BN `item::count`: the charges of what counts by charges, such as loose
+    /// nails, else the pieces.
+    pub fn pickup_units(&self, it: ItemInstance) -> u32 {
+        let charges = self.pack_charges_for(it);
+        charges.map_or(it.count, |n| n.max(1)).into()
     }
 
     /// Remember which of the items `ids`, just picked up, differ from others

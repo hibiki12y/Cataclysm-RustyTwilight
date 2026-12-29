@@ -45,6 +45,25 @@ impl World<'_> {
         order
     }
 
+    /// BN draws in worn order. After storage and fit have decided which
+    /// holsters can be worn, order just their slots by layer. On the same
+    /// layer the profession's earlier holster stays first.
+    pub(in crate::world::items) fn order_starting_holsters(&mut self, pairs: &[(u64, u64)]) {
+        if pairs.len() < 2 {
+            return;
+        }
+        let layers = &self.items.worn.layers;
+        let mut slots = pairs
+            .iter()
+            .filter_map(|&(host, _)| layers.iter().position(|&id| id == host))
+            .collect::<Vec<_>>();
+        let ordered = self.order_garments(slots.iter().map(|&at| layers[at]), &[]);
+        slots.sort_unstable();
+        for (at, id) in slots.into_iter().zip(ordered) {
+            self.items.worn.layers[at] = id;
+        }
+    }
+
     /// Sort the garments over one part, inner first.
     pub(in crate::world) fn sort_by_worn_order<T>(
         &self,

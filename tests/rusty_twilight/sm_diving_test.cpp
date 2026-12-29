@@ -122,10 +122,9 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_sm_diving", "[.][crt_native_sm_di
         who.set_moves(1000);
         step(stage + "_before");
         const auto used = who.invoke_item(held, "OXYGEN_BOTTLE");
-        WARN(
-            stage << " used " << used << " moves " << 1000 - who.get_moves() << " charges "
-                  << held->charges << " asthma " << who.has_effect(asthma) << " smoke "
-                  << who.has_effect(smoke));
+        WARN(stage << " used " << used << " moves " << 1000 - who.get_moves() << " charges "
+                   << held->charges << " asthma " << who.has_effect(asthma) << " smoke "
+                   << who.has_effect(smoke));
         step(stage);
     };
     who.set_stim(0);

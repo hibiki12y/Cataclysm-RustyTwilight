@@ -4,7 +4,8 @@
 use crt_core::{
     character::SkillGain,
     community::{Deed, ResidentDeed},
-    AttackReport, AttackSource, Combatant, HitResult, Item, Outcome, SpecialAttack, MOVES_PER_TURN,
+    AttackReport, AttackSource, Combatant, HitResult, Item, Outcome, SpecialAttack, World,
+    MOVES_PER_TURN,
 };
 
 use super::{marks::Tone, panels::ListPanel, panels::PanelRow, seconds, Language, Place, View};
@@ -24,7 +25,7 @@ const LONG: u64 = 60 * MOVES_PER_TURN as u64;
 
 /// The same text in both languages, or nothing. The Korean one has the names
 /// of BN, as the windows do.
-pub(super) fn both(tone: Tone, text: impl Fn(&View) -> Option<String>) -> Option<Message> {
+pub(crate) fn both(tone: Tone, text: impl Fn(&View) -> Option<String>) -> Option<Message> {
     let [ko, en] = [Tongue::bundled_korean(), Language::En].map(|language| {
         text(&View {
             language,
@@ -108,18 +109,23 @@ pub(crate) fn news(session: &Session, passed: bool, fresh: bool) -> Vec<Message>
     news
 }
 
+/// The words of BN's `show_pickup_message`.
+pub(super) fn picked_up(language: Language, world: &World, item: Item, count: u32) -> String {
+    let name = language.counted_item(world, item, count.into());
+    if language.korean() {
+        format!("획득: {count}개 {name}")
+    } else {
+        format!("You pick up: {count} {name}")
+    }
+}
+
 /// `show_pickup_message`: a line for each stack that the last action took.
 fn pickups(game: &Mission) -> Vec<Message> {
     let taken = matches!(game.last, Some((Outcome::Moved | Outcome::PickedUp(_), _)));
     let stacks = game.world.last_pickups().iter().filter(|_| taken);
     let line = |&(item, count): &(Item, u32)| {
         both(Tone::Plain, |view| {
-            let name = view.language.counted_item(&game.world, item, count.into());
-            Some(if view.language.korean() {
-                format!("획득: {count}개 {name}")
-            } else {
-                format!("You pick up: {count} {name}")
-            })
+            Some(picked_up(view.language, &game.world, item, count))
         })
     };
     stacks.filter_map(line).collect()
