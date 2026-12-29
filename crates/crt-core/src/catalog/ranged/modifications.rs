@@ -510,6 +510,16 @@ impl GunModStats {
         self.difficult || burst_fire && self.mode_difficulty == Some(true)
     }
 
+    /// Whether the newest rules can fit the part to a gun.
+    pub(crate) fn works(&self) -> bool {
+        self.supported
+            || self.difficult
+            || self.adds_firing_modes()
+            || self.waterproof
+            || self.wear.is_some()
+            || self.auxiliary.is_some()
+    }
+
     pub fn adds_firing_modes(&self) -> bool {
         self.mode_difficulty.is_some()
     }

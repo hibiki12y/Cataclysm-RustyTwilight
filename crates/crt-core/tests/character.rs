@@ -1100,7 +1100,14 @@ fn scenario_overflow_keeps_the_loaded_rifle_on_the_starting_floor() {
     .unwrap();
     profile.items.retain(|item| item.id == "m4a1");
     let mut w = fresh();
-    let overflow = w.equip_for_starting_floor(&profile).unwrap();
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let outfit = crt_core::character::ScenarioOutfit {
+        packed: true,
+        transfer_overflow: true,
+        ..Default::default()
+    };
+    let overflow = w.equip_scenario_outfit(&profile, outfit).unwrap().ground;
+    w.prepare_gun_mods().unwrap();
     let rifle = gear_id(&w, "m4a1");
     assert!(overflow.contains(&rifle));
     assert_eq!(w.weapon_instance(), None);

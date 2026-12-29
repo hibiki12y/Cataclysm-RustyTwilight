@@ -299,6 +299,8 @@ pub struct ScenarioOutfit {
     pub loose_magazines: bool,
     /// Earlier starts issued the batteries outside the devices they power.
     pub loose_cells: bool,
+    /// The items of the profile hold everything that BN puts inside them.
+    pub packed: bool,
     /// Carry overflow to the actual starting floor before dropping it.
     pub transfer_overflow: bool,
 }

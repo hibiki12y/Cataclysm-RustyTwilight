@@ -170,6 +170,9 @@ pub struct Start<'s> {
     pub(crate) loose_magazines: bool,
     /// Restore a scenario whose profession issued the device batteries loose.
     pub(crate) loose_cells: bool,
+    /// Restore a scenario that laid the contents of the profession's items
+    /// beside them and gave a drink the default charges of its type.
+    pub(crate) unpacked: bool,
     pub campaign_rules: CampaignRules,
     pub wandering_hordes: bool,
     /// BN's `RANDOM_NPC`, off unless chosen.
@@ -185,9 +188,6 @@ pub struct Start<'s> {
     pub hazard: Option<(crt_core::FieldKind, u8)>,
     pub bn_import: Option<&'s crt_core::BnSave>,
     pub character: Option<&'s crt_core::character::CharacterOptions>,
-    /// Reconstruct an older scenario that used the item's default water
-    /// charges before its first turn. This does not affect play or imports.
-    pub(crate) legacy_water: bool,
     pub clock: ClockStart,
     /// The tutorial game, which is a campaign in its own house.
     pub tutorial: bool,
@@ -209,6 +209,14 @@ pub struct Start<'s> {
 }
 
 impl Start<'_> {
+    /// A new scenario start packs the profession's items as BN does.
+    fn packs_outfit(&self, version: StartVersion) -> bool {
+        self.scenario_world
+            && version == StartVersion::Current
+            && !self.unpacked
+            && self.character.is_some_and(|options| options.map_start)
+    }
+
     // Respirators need the weather rules during starting equipment selection.
     // Older imports must keep their original outfit and item placement.
     fn imports_respirators(self) -> bool {
@@ -520,20 +528,15 @@ impl Start<'_> {
             let mut season_scenario = false;
             let mut origin = None;
             let mut boarded = false;
-            let mut starting_water = None;
             let profile = if let Some(save) = self.bn_import {
                 Some(save.profile().clone())
             } else if let Some(options) = self.character {
                 let mut characters = data.character_catalog()?;
-                let preview = if self.scenario_world
-                    && version == StartVersion::Current
-                    && !self.legacy_water
-                {
+                let preview = if self.packs_outfit(version) {
                     characters.preview(data, options, seed)?
                 } else {
-                    characters.preview_with_default_charges(data, options, seed)?
+                    characters.preview_unpacked(data, options, seed)?
                 };
-                starting_water = preview.starting_water;
                 preview.check_budget(options.freeform)?;
                 let profile = preview.profile;
                 if options.map_start {
@@ -854,12 +857,14 @@ impl Start<'_> {
                         loose_guns: legacy || self.loose_guns,
                         loose_magazines: legacy || self.loose_magazines,
                         loose_cells: legacy || self.loose_cells,
+                        packed: self.packs_outfit(version),
                         transfer_overflow: campaign.starts_away(),
                     };
                     let issued = game.world.equip_scenario_outfit(&profile, outfit)?;
                     campaign.starting_holsters = issued.holstered;
                     campaign.starting_pouches = issued.pouched;
                     campaign.starting_cells = issued.device_cells;
+                    campaign.packed_start = outfit.packed;
                     if outfit.transfer_overflow {
                         campaign.starting_gear = issued.ground;
                     }
@@ -874,7 +879,6 @@ impl Start<'_> {
                 }
                 campaign.character = Some(profile.into());
                 campaign.options = self.character.cloned();
-                campaign.starting_water = starting_water;
             }
             if let Some(id) = self.ranged_kit {
                 ranged::equip_kit(&mut game.world, data, id)?;

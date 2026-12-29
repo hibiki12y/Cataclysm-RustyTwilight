@@ -44,6 +44,47 @@ fn round_trip(game: &mut Session<'_>) {
     }
 }
 
+/// What: a new game of every profession opens again and stays the same, also
+/// after a turn. Why: opening a save builds the start anew from the seed, which
+/// must put every round, part and drink where it was. How: start each one in
+/// its first scenario and load it twice. No loose gun may lose its stats to the
+/// parts that BN fits to it.
+#[test]
+fn a_new_game_of_every_profession_opens_again() {
+    let (data, _) = checkout();
+    let characters = data.character_catalog().unwrap();
+    let jobs: Vec<_> = characters.professions.keys().collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let wrong = std::sync::Mutex::new(Vec::new());
+    let check = |job: &str| {
+        let mut scenes = characters.scenarios_in_order();
+        let scene = scenes.find(|s| s.selectable(data) && characters.permits(&s.id, job));
+        let Some(scene) = scene else { return };
+        let mut game = play(&scene.id, job);
+        assert!(game.initial.packed_start());
+        let world = &game.mission.world;
+        for it in world.instances() {
+            let bare = data.gun_stats(it.kind).is_some() && world.fitted_gun_stats(it.id).is_none();
+            assert!(!bare, "{} has bad parts", world.item_id(it.kind));
+        }
+        round_trip(&mut game);
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| loop {
+                let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(job) = jobs.get(n) else { break };
+                let run = std::panic::AssertUnwindSafe(|| check(job));
+                if std::panic::catch_unwind(run).is_err() {
+                    wrong.lock().unwrap().push(job.as_str());
+                }
+            });
+        }
+    });
+    let wrong = wrong.into_inner().unwrap();
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
 /// BN fills the Survivor's default bottle. Drink once through the command
 /// log and reload to ensure the same vessel still holds a second serving.
 #[test]
@@ -312,6 +353,7 @@ fn lab_technician_has_overflow_gear_on_the_starting_floor() {
         ..Default::default()
     };
     let mut setup = start(data, 42, &options);
+    setup.unpacked = true;
     setup.loose_cells = true;
     let mut old = Session::new(setup.build(data, Some(maps)).unwrap());
     let world = &old.mission.world;

@@ -752,9 +752,9 @@ pub(crate) struct Checkpoint {
     treat_disinfect: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) character: Option<crt_core::character::CharacterOptions>,
-    /// Earlier scenarios in the same release used the water type's default.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    starting_water: Option<u16>,
+    /// Older starts laid the contents of the profession's items beside them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    packed_start: bool,
     #[serde(default, skip_serializing_if = "is_zero")]
     character_page: usize,
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -876,8 +876,8 @@ struct CheckpointRef<'a> {
     treat_disinfect: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     character: Option<&'a crt_core::character::CharacterOptions>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    starting_water: Option<u16>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    packed_start: bool,
     #[serde(skip_serializing_if = "is_zero")]
     character_page: usize,
     #[serde(skip_serializing_if = "is_zero")]
@@ -1370,6 +1370,25 @@ fn rules(data: &Catalog, initial: &Mission, revision: Revision) -> Result<u64> {
                 ),
             )?;
             items.insert(id, item.kind);
+        }
+        // The pairs name only guns, magazines and cells. A packed start also
+        // compares every other object that lies inside another one.
+        if initial.packed_start() {
+            for gear in initial.world.packed_gear() {
+                let id = data.item_id(gear.kind);
+                serde_json::to_writer(
+                    &mut bytes,
+                    &(
+                        "packed",
+                        gear.holder,
+                        gear.id,
+                        id,
+                        gear.amount,
+                        data.item_definition(id),
+                    ),
+                )?;
+                items.insert(id, gear.kind);
+            }
         }
         for actor in initial.world.monsters() {
             let def = data.monster_definition(actor.kind.id());
@@ -2126,7 +2145,7 @@ pub fn restore_authorized<'a>(
         scenario_world: saved.scenario_world,
         powers: saved.powers,
         character: saved.character.as_ref(),
-        legacy_water: saved.starting_water.is_none(),
+        unpacked: !saved.packed_start,
         campaign_rules: saved
             .campaign_rules
             .unwrap_or(crate::mission::CampaignRules::Original),
@@ -2220,8 +2239,8 @@ pub fn restore_authorized<'a>(
         "save data mismatch. Use the original BN data directory"
     );
     ensure!(
-        mission.campaign.as_ref().and_then(|c| c.starting_water) == saved.starting_water,
-        "save data mismatch for starting water"
+        mission.packed_start() == saved.packed_start,
+        "save data mismatch for the starting outfit"
     );
     let mut session = Session::new(mission);
     ensure!(
@@ -2420,11 +2439,7 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
             .campaign
             .as_ref()
             .and_then(|c| c.options.as_ref()),
-        starting_water: session
-            .initial
-            .campaign
-            .as_ref()
-            .and_then(|c| c.starting_water),
+        packed_start: session.initial.packed_start(),
         character_page: session.character_page,
         character_offset: session.character_offset,
         crafting: (session.mode == Mode::Crafting).then_some(&session.crafting),
@@ -2623,6 +2638,7 @@ mod tests {
             survivor: Some(Survivor::new(data)),
             combat: true,
             ranged: true,
+            unpacked: true,
             injury_start: Some(crate::mission::InjuryStart::default()),
             ..Default::default()
         };
@@ -2925,13 +2941,15 @@ mod tests {
             injury_start: Some(crate::mission::InjuryStart::default()),
             ..Default::default()
         };
-        for (version, packed, water) in [
-            (StartVersion::LooseNpcOutfits, false, None),
-            (StartVersion::Current, true, None),
-            (StartVersion::Current, true, Some(2)),
+        for (version, packed, gear) in [
+            (StartVersion::LooseNpcOutfits, false, false),
+            (StartVersion::Current, true, false),
+            (StartVersion::Current, true, true),
         ] {
+            // Two servings fill the bottle, one is the default of the type.
+            let water = if gear { 2 } else { 1 };
             let start = Start {
-                legacy_water: water.is_none(),
+                unpacked: !gear,
                 ..start
             };
             let mut mission = start.prepare_scenario(data, Some(maps), version)?;
@@ -2939,7 +2957,7 @@ mod tests {
             let bytes = encode(data, &Session::new(mission))?;
             let raw: serde_json::Value = serde_json::from_slice(&bytes)?;
             assert_eq!(raw["game"].get("scenario_outfits").is_some(), packed);
-            assert_eq!(parse(&bytes)?.starting_water, water);
+            assert_eq!(parse(&bytes)?.packed_start, gear);
             let mut loaded = decode_with_maps(&bytes, data, maps)?;
             assert_eq!(loaded.initial.world.scenario_outfits(), packed);
             assert_eq!(loaded.mission.world.scenario_outfits(), packed);
@@ -2950,25 +2968,23 @@ mod tests {
                 .find(|it| it.position.is_none() && world.item_id(it.kind) == "bottle_plastic")
                 .context("missing starting bottle")?
                 .id;
-            assert_eq!(world.contents(bottle).unwrap().charges, water.unwrap_or(1));
+            assert_eq!(world.contents(bottle).unwrap().charges, water);
             loaded.replay(&format!(";{bottle}!."))?;
             let resumed = decode_with_maps(&encode(data, &loaded)?, data, maps)?;
             assert_eq!(
                 resumed.mission.world.contents(bottle).map(|s| s.charges),
-                water.map(|n| n - 1)
+                gear.then_some(1)
             );
 
-            for quantity in [water.is_none().then_some(2), Some(3)] {
-                let mut changed = parse(&bytes)?;
-                changed.starting_water = quantity;
-                let error = restore(changed, data, Some(maps))
-                    .err()
-                    .context("changed water accepted")?;
-                assert!(
-                    error.to_string().contains("save data mismatch"),
-                    "{error:#}"
-                );
-            }
+            let mut changed = parse(&bytes)?;
+            changed.packed_start = !gear;
+            let error = restore(changed, data, Some(maps))
+                .err()
+                .context("changed outfit accepted")?;
+            assert!(
+                error.to_string().contains("save data mismatch"),
+                "{error:#}"
+            );
             let mut swapped = parse(&bytes)?;
             swapped.scenario_outfits = !packed;
             let error = restore(swapped, data, Some(maps))

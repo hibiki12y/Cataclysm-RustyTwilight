@@ -293,6 +293,9 @@ pub struct ItemDefinition {
     pub(crate) petfood: BTreeSet<String>,
     #[serde(skip)]
     pub(crate) tool_cells: BTreeSet<String>,
+    /// BN `magazine_default` of a battery tool: the first cell it lists.
+    #[serde(skip)]
+    pub(crate) default_cell: Option<String>,
     /// The welding tanks that a tool takes. Only from the wave of metal
     /// cutting on do they power it.
     #[serde(skip)]
@@ -1819,6 +1822,11 @@ impl Loaded {
                         .is_some_and(|a| a.iter().any(|id| id == "battery"));
             }
             if let Some(mags) = record.get("magazines").and_then(Value::as_array) {
+                def.default_cell = mags
+                    .iter()
+                    .find(|m| m[0] == "battery")
+                    .and_then(|m| m[1][0].as_str())
+                    .map(str::to_owned);
                 def.tool_cells = mags
                     .iter()
                     .filter(|m| m[0] == "battery")

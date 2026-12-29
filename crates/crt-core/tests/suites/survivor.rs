@@ -67,6 +67,8 @@ mod spell_progression;
 mod spell_rules;
 #[path = "../spell_world.rs"]
 mod spell_world;
+#[path = "../starting_gear.rs"]
+mod starting_gear;
 #[path = "../stat_growth.rs"]
 mod stat_growth;
 #[path = "../thermal.rs"]
