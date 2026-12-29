@@ -818,6 +818,74 @@ test('travel confirmation waits for a welcome and consumes a held answer across 
   assert.equal(restored.sent.length, before + 1);
 });
 
+async function recipeFilter(t, filter = '') {
+  const app = await client(t, { keymap: 'bn' });
+  const socket = app.open();
+  const modal = app.elements.get('screen-modal');
+  modal.querySelectorAll = () => [];
+  const recipes = { tabs: [], subcategories: [], rows: [], filter, total: 0 };
+  const frame = welcome('player', { mode: 'crafting', map: false, editing: true, recipes });
+  socket.receive(frame);
+  await Promise.resolve();
+  return { app, socket, modal, frame, field: modal.querySelector('.recipe-search') };
+}
+
+/// Open the recipe filter without clicking. The browser needs a focused
+/// field to paste or compose Korean, and Enter during composition must
+/// leave the filter open until the player submits the finished text.
+test('the recipe filter accepts Korean input as soon as it opens', async t => {
+  const { socket, modal, frame, field } = await recipeFilter(t);
+  assert.equal(document.activeElement, field);
+  const enter = extra => field.emit('keydown', { key: 'Enter', preventDefault() {}, stopPropagation() {}, ...extra });
+  field.emit('compositionstart');
+  field.value = '못';
+  field.emit('input');
+  socket.receive({ type: 'snapshot', snapshot: frame.snapshot });
+  assert.equal(modal.querySelector('.recipe-search'), field);
+  enter({ isComposing: true, keyCode: 229 });
+  field.emit('compositionend');
+  assert.equal(modal.querySelector('.edit-count').textContent, '3/64');
+  assert(!socket.sent.some(msg => msg.type === 'command'));
+  enter();
+  assert.deepEqual(socket.sent.at(-1).command, { cmd: 'submit_edit', editor: 'crafting', previous: '', text: '못' });
+});
+
+/// A plain letter at the end of the current filter updates the results
+/// immediately. The browser still owns a paste and edits to its local draft.
+test('the focused recipe filter keeps live desktop typing', async t => {
+  const { app, socket, field } = await recipeFilter(t, 'nail');
+  const key = (key, extra = {}) => app.key(key, { target: field, ...extra });
+  field.selectionStart = field.selectionEnd = 4;
+  key('v', { ctrlKey: true });
+  key('Process', { isComposing: true, code: 'KeyA' });
+  field.selectionStart = 0;
+  key('x');
+  field.selectionStart = field.selectionEnd = 2;
+  key('a');
+  field.value = '못';
+  field.selectionStart = field.selectionEnd = 1;
+  key('a');
+  field.value = 'nail';
+  field.selectionStart = field.selectionEnd = 4;
+  key('b');
+  // Submit before the server echoes the letter. Keep it in the final query.
+  field.emit('keydown', { key: 'Enter', preventDefault() {}, stopPropagation() {} });
+  assert.deepEqual(socket.sent.filter(msg => msg.type === 'command').map(msg => msg.command), [
+    { cmd: 'press', key: { char: 'b' } },
+    { cmd: 'press', key: 'enter' },
+  ]);
+});
+
+/// A delayed Escape closes the filter. Sending a raw Enter behind it
+/// would activate the first recipe instead of submitting a text field.
+test('an unanswered recipe cancellation does not turn Enter into a craft command', async t => {
+  const { socket, field } = await recipeFilter(t);
+  const key = key => field.emit('keydown', { key, preventDefault() {}, stopPropagation() {} });
+  key('Escape');
+  key('Enter');
+  assert.deepEqual(socket.sent.filter(msg => msg.type === 'command').map(msg => msg.command), [{ cmd: 'back' }]);
+});
+
 /// A submit between reconnect and welcome must leave the draft editable.
 /// Only a fresh Enter in the restored editor may send the replacement.
 test('a pending editor survives reconnect without replaying Enter', async t => {
