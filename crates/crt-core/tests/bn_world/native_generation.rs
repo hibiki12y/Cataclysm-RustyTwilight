@@ -342,19 +342,196 @@ fn an_unknown_sewer_id_cannot_claim_directions() {
     }
 }
 
+/// The survivor starts at the east edge of BN's saved straight track on z = -2.
+/// The next 24 squares belong to the missing section.
+fn subway(id: &str) -> Files {
+    let files = Files::new();
+    fs::remove_file(files.0.join(MAP)).unwrap();
+    fs::remove_file(files.0.join("o.-1.-1")).unwrap();
+    let player = json!({"id":1, "name":"Explorer", "abs_pos":[23,21,-2], "stamina":8000,
+        "str_max":8, "dex_max":8, "int_max":8, "per_max":8});
+    files.write(
+        "test.sav",
+        json!({"turn":1324800, "player":player, "active_monsters":[]}),
+    );
+    files.write("master.gsav", json!({"active_missions":[]}));
+    let mut layers = vec![json!([["empty_rock", 32400]]); 21];
+    layers[8] = json!([["subway_ew", 1], [id, 1], ["empty_rock", 32398]]);
+    files.write("o.0.0", json!({"layers":layers}));
+    let dir = files.0.join("maps/0.0.-2");
+    fs::create_dir_all(&dir).unwrap();
+    let floor = [[0, 0, -2], [0, 1, -2], [1, 0, -2], [1, 1, -2]]
+        .map(|at| json!({"version":30, "coordinates":at, "terrain":[["t_rock_floor",144]]}));
+    fs::write(dir.join("0.0.-2.map"), serde_json::to_vec(&floor).unwrap()).unwrap();
+    files
+}
+
+/// A west-to-north bend used to be walkable dirt. Step east across the BN
+/// boundary, check the rock that stops the eighth step and reload by the rail.
+#[test]
+fn an_unsaved_subway_bend_blocks_the_eighth_step() {
+    let save = import(&subway("subway_wn"));
+    let mut w = drawn(&save, 42);
+    let start = w.player();
+    for _ in 0..7 {
+        assert_eq!(w.apply(Action::Step(Direction::East)), Outcome::Moved);
+    }
+    assert_eq!(w.apply(Action::Step(Direction::East)), Outcome::Blocked);
+    assert_eq!(save.world_position(w.player()), Some([30, 21, -2]));
+    assert_eq!(w.elapsed_moves(), 700);
+    let at = |x, y| Point {
+        x: start.x + 1 + x,
+        y: start.y - 21 + y,
+    };
+    assert_eq!(w.map().at(at(7, 21)).unwrap().terrain.id, "t_rock");
+    assert_eq!(
+        w.map().at(at(0, 4)).unwrap().terrain.id,
+        "t_railroad_track_d"
+    );
+    assert!(w.take_news().is_empty());
+    assert_eq!(picture(&resumed(&save, 42, &w)), picture(&w));
+}
+
+/// Check the BN templates at a rail, a diagonal or a terminal wall in each
+/// rotation. In a dead end the suffix names the blocked side.
+#[test]
+fn an_unsaved_subway_follows_the_overmap_directions() {
+    for (id, x, y, terrain) in [
+        ("subway_end_east", 23, 12, "t_rock"),
+        ("subway_end_south", 12, 23, "t_rock"),
+        ("subway_end_west", 0, 12, "t_rock"),
+        ("subway_end_north", 12, 0, "t_rock"),
+        ("subway_ns", 4, 0, "t_railroad_track"),
+        ("subway_ew", 23, 4, "t_railroad_track"),
+        ("subway_ne", 4, 0, "t_railroad_track_d"),
+        ("subway_es", 23, 4, "t_railroad_track_d"),
+        ("subway_sw", 19, 23, "t_railroad_track_d"),
+        ("subway_new", 3, 0, "t_railroad_track_d"),
+        ("subway_nes", 23, 3, "t_railroad_track_d"),
+        ("subway_esw", 20, 23, "t_railroad_track_d"),
+        ("subway_nsw", 0, 20, "t_railroad_track_d"),
+        ("subway_nesw", 4, 4, "t_railroad_track_d"),
+    ] {
+        let save = import(&subway(id));
+        let mut w = drawn(&save, 42);
+        let p = Point {
+            x: 72 + x,
+            y: 48 + y,
+        };
+        assert_eq!(w.map().at(p).unwrap().terrain.id, terrain, "{id}");
+        assert!(w.take_news().is_empty(), "{id}");
+    }
+}
+
+/// A partially saved tunnel must keep its original quadrant. Check an
+/// off-center stair and both sides of the sewer passage after reloading.
+#[test]
+fn subway_generation_keeps_saved_tiles_and_connects_to_sewers() {
+    for (sewer, link) in [("sewer_ns", "t_door_metal_c"), ("sewer_ew", "t_sewage")] {
+        let files = outpost(
+            json!([["empty_rock", 32398], [sewer, 1], ["subway_ns", 1]]),
+            |map| {
+                map[0]["terrain"] = json!([["t_floor", 65], "t_stairs_up", ["t_floor", 78]]);
+            },
+        );
+        let save = import(&files);
+        let w = drawn(&save, 42);
+        let back = resumed(&save, 42, &w);
+        let tile = |x, y| back.map().at(Point { x, y }).unwrap().terrain.id.as_str();
+        assert_eq!(tile(65, 65), "t_stairs_up");
+        assert_eq!(tile(67, 60), "t_floor");
+        assert_eq!(tile(67, 48), "t_railroad_track");
+        assert_eq!(tile(51, 59), link);
+        assert_eq!(tile(38, 59), link);
+    }
+}
+
+/// An older survivor could stand in today's solid wall. Replay both legacy
+/// import formats, with and without the sewer directions, and resume there.
+#[test]
+fn older_subway_imports_keep_their_ground_and_sewer_layout() {
+    let files = outpost(
+        json!([["empty_rock", 32398], ["sewer_ns", 1], ["subway_wn", 1]]),
+        |_| {},
+    );
+    let mut raw = serde_json::to_value(import(&files)).unwrap();
+    let atlas = raw["atlas"].as_object_mut().unwrap();
+    assert_eq!(atlas.remove("subways"), Some(json!(true)));
+    for (with_sewer, expected) in [(true, "t_sewage"), (false, "t_dirt")] {
+        if !with_sewer {
+            raw["atlas"]
+                .as_object_mut()
+                .unwrap()
+                .remove("sewers")
+                .unwrap();
+        }
+        let old: BnSave = serde_json::from_value(raw.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&old).unwrap(), raw);
+        let mut w = drawn(&old, 42);
+        assert!(w
+            .take_news()
+            .contains(&WorldNews::OpenGround("subway_wn".into())));
+        for _ in 0..6 {
+            assert_eq!(w.apply(Action::Step(Direction::West)), Outcome::Moved);
+        }
+        let mut back = resumed(&old, 42, &w);
+        assert_eq!(back.player(), Point { x: 59, y: 65 });
+        assert_eq!(back.map().at(back.player()).unwrap().terrain.id, "t_dirt");
+        assert_eq!(
+            back.map().at(Point { x: 35, y: 48 }).unwrap().terrain.id,
+            expected
+        );
+        assert!(back.take_news().is_empty());
+    }
+}
+
+/// No import can enable rail generation without a real track or lose only
+/// the sewer directions. Check both inconsistent records at load time.
+#[test]
+fn subway_generation_rejects_inconsistent_atlas_records() {
+    for id in [
+        "subway_service",
+        "subway_nesw_manhole",
+        "subway_isolated",
+        "subway_ns",
+    ] {
+        let files = outpost(
+            json!([["empty_rock", 32398], ["sewer_ew", 1], [id, 1]]),
+            |_| {},
+        );
+        let mut raw = serde_json::to_value(import(&files)).unwrap();
+        if id == "subway_ns" {
+            raw["atlas"]
+                .as_object_mut()
+                .unwrap()
+                .remove("sewers")
+                .unwrap();
+        } else {
+            raw["atlas"]["subways"] = json!(true);
+        }
+        assert!(
+            serde_json::from_value::<BnSave>(raw)
+                .unwrap()
+                .validate()
+                .is_err(),
+            "{id}"
+        );
+    }
+}
+
 /// What: a terrain that CRT cannot draw is open ground and named once. Why: the game must
 /// say what it left out. How: read the news, save, resume and draw another area with it.
 #[test]
 fn a_terrain_that_cannot_be_drawn_is_open_ground_and_named_once() {
     let (_, maps) = checkout();
-    let files = outpost(json!([["subway_ns", 32400]]), |_| {});
+    let files = outpost(json!([["subway_service", 32400]]), |_| {});
     let save = import(&files);
     let mut w = drawn(&save, 7);
     assert_eq!(
         w.map().at(Point { x: 3, y: 3 }).unwrap().terrain.id,
         "t_dirt"
     );
-    let name = vec![WorldNews::OpenGround("subway_ns".into())];
+    let name = vec![WorldNews::OpenGround("subway_service".into())];
     assert_eq!(w.take_news(), name);
     let mut back = resumed(&save, 7, &w);
     assert_eq!(back.take_news(), []);

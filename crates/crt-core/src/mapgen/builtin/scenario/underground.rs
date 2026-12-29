@@ -67,19 +67,31 @@ pub(super) fn section<'a>(
     if !rail {
         return MapLibrary::connected_sewer(data, sides, around, seed).map(Some);
     }
-    let mut drawn = MapLibrary::subway(
-        data,
-        sides,
-        around
-            .toward(8)
-            .is_some_and(|id| facing(id, "sewer_sub_station").is_some()),
-        seed,
-    )?;
-    cross_connections(data, &mut drawn, around, sides, true)?;
-    Ok(Some(drawn))
+    MapLibrary::connected_subway(data, sides, around, seed).map(Some)
 }
 
 impl MapLibrary {
+    /// Only directional BN track ids have a layout. A bare or isolated id
+    /// does not identify which way a train could enter.
+    pub(crate) fn subway_exits(id: &str) -> Option<[bool; 4]> {
+        line(id, "subway").filter(|sides| sides.contains(&true))
+    }
+
+    /// Use the same station stairs and sewer passages on both kinds of map.
+    pub(crate) fn connected_subway<'a>(
+        data: &'a Catalog,
+        sides: [bool; 4],
+        around: &Neighbors,
+        seed: u64,
+    ) -> Result<GeneratedMap<'a>> {
+        let up = around
+            .toward(8)
+            .is_some_and(|id| facing(id, "sewer_sub_station").is_some());
+        let mut drawn = Self::subway(data, sides, up, seed)?;
+        cross_connections(data, &mut drawn, around, sides, true)?;
+        Ok(drawn)
+    }
+
     /// BN records the closed side of an end and the open sides of other sewers.
     pub(crate) fn sewer_exits(id: &str) -> Option<[bool; 4]> {
         line(id, "sewer")
