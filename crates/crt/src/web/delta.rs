@@ -1,9 +1,9 @@
 //! Per-connection incremental `Scene` delta encoder for `crt --web`.
 //!
 //! Keeps `Welcome`, zone/floor/size transitions, action rollbacks, and large
-//! resets as full snapshots. Large scenario windows and incremental turns
-//! use compact memory triples. Incremental turns also keep a stable,
-//! append-only per-connection string id table.
+//! resets as full snapshots. Scenario windows name squares that look alike
+//! together, and incremental turns use compact memory triples. Incremental
+//! turns also keep a stable, append-only per-connection string id table.
 
 use std::{collections::BTreeMap, fmt};
 
@@ -27,10 +27,13 @@ use crate::{
     },
 };
 
+mod alike;
 #[cfg(test)]
 mod chat;
 #[cfg(test)]
 mod nearby;
+
+use alike::{Remembered, Shown};
 
 /// Upper bound on a connection's append-only id table before resetting with a
 /// full snapshot so `u16` indices can never overflow in marathon sessions.
@@ -39,11 +42,6 @@ const MAX_STABLE_IDS: usize = 4096;
 /// Above this many removed cells in one turn (e.g. same-zone restart or load),
 /// emit a clean full snapshot instead of a long removal list.
 const MAX_DELTA_REMOVALS: usize = 64;
-
-/// Preserve the original full-frame format for ordinary views. Once a
-/// window includes more than a whole 121-square-wide field of view, its
-/// remembered cells can otherwise push the frame past the browser's cap.
-const COMPACT_WINDOW_AFTER: usize = 121 * 121;
 
 #[derive(Debug)]
 struct ExtractIdError;
@@ -706,10 +704,10 @@ struct WireScene<'a> {
     /// Only for the ids that this frame names for the first time.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     looks: BTreeMap<&'a str, &'a TileStyle>,
-    cells: Vec<WireCell>,
-    /// Compact `[x, y, glyph]` entries for remembered squares.
+    cells: Vec<Shown>,
+    /// Compact entries for remembered squares.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    mem: Vec<(u16, u16, char)>,
+    mem: Vec<Remembered>,
     /// Compact `[x, y]` entries for cells that became unseen in delta frames.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     removed: Vec<(u16, u16)>,
@@ -744,7 +742,7 @@ enum WireCell {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 struct WireSprite {
     id: u16,
     glyph: char,
@@ -752,7 +750,7 @@ struct WireSprite {
     links: u8,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 struct WireContents {
     #[serde(skip_serializing_if = "Option::is_none")]
     vehicle: Option<WireVehicleTile>,
@@ -1065,6 +1063,26 @@ fn cell_matches(prev: &WireCell, next: &Cell, remap: &[u16]) -> bool {
     }
 }
 
+/// Name the squares of one look together on the wide maps of BN worlds. The
+/// small maps of the older modes keep an entry for each square.
+fn shown_entries(cells: Vec<WireCell>, scene: &Scene) -> Vec<Shown> {
+    if scene.window.is_some() {
+        alike::group_shown(cells, scene.width)
+    } else {
+        cells.into_iter().map(Shown::One).collect()
+    }
+}
+
+fn memory_entries(mem: Vec<(u16, u16, char)>, scene: &Scene) -> Vec<Remembered> {
+    if scene.window.is_some() {
+        alike::group_memory(mem, scene.width)
+    } else {
+        mem.into_iter()
+            .map(|(x, y, glyph)| Remembered::One(x, y, glyph))
+            .collect()
+    }
+}
+
 /// Per-connection scene state that produces full snapshots on initial connect
 /// and zone/floor/reset transitions, and compact cell deltas on incremental turns.
 pub(super) struct SceneEncoder {
@@ -1266,8 +1284,8 @@ impl SceneEncoder {
             ids: None,
             looks: tile_styles(scene, &ids_append),
             ids_append,
-            cells: changed_shown,
-            mem: changed_mem,
+            cells: shown_entries(changed_shown, scene),
+            mem: memory_entries(changed_mem, scene),
             removed: removed.into_iter().map(|(_, pt)| pt).collect(),
             bodies: scene.bodies.iter().map(|b| map_body(b, &remap)).collect(),
             npcs: &scene.npcs,
@@ -1331,7 +1349,7 @@ impl SceneEncoder {
         // Build the baseline from every cell before compacting the wire
         // copy, so the next step can hide, reveal or remove any memory.
         let mut mem = Vec::new();
-        if scene.window.is_some() && cells.len() > COMPACT_WINDOW_AFTER {
+        if scene.window.is_some() {
             cells.retain(|cell| match *cell {
                 WireCell::Shown { .. } => true,
                 WireCell::Memory { at, glyph } => {
@@ -1350,8 +1368,8 @@ impl SceneEncoder {
             ids: Some(&scene.ids),
             looks: tile_styles(scene, &scene.ids),
             ids_append: Vec::new(),
-            cells,
-            mem,
+            cells: shown_entries(cells, scene),
+            mem: memory_entries(mem, scene),
             removed: Vec::new(),
             bodies: scene.bodies.iter().map(|b| map_body(b, &remap)).collect(),
             npcs: &scene.npcs,

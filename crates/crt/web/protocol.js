@@ -3143,6 +3143,62 @@ export function mapSquare(scene, at = scene?.player?.at) {
   return Array.isArray(origin) ? `${at.x + origin[0]},${at.y + origin[1]}` : `${scene.zone}:${at.x},${at.y}`;
 }
 
+/**
+ * The squares that a scene entry names together, counted along the rows of
+ * the map. A number from zero up goes that many squares on from the last one
+ * and names the square there. A negative one names that many next to it too.
+ * @param {any} squares
+ * @param {number} width
+ * @param {number} height
+ * @returns {Array<{ x: number, y: number }>}
+ */
+export function alikeSquares(squares, width, height) {
+  const out = [];
+  if (!Array.isArray(squares) || !(width > 0)) return out;
+  const end = Math.min(width * height, MAX_SCENE_CELLS);
+  let index = 0;
+  const name = () => out.push({ x: index % width, y: Math.floor(index / width) });
+  for (const n of squares) {
+    if (!Number.isInteger(n)) break;
+    if (n >= 0) {
+      index += n;
+      if (index >= end) break;
+      name();
+    } else {
+      for (let left = -n; left > 0 && index + 1 < end; left -= 1) {
+        index += 1;
+        name();
+      }
+    }
+  }
+  return out;
+}
+
+/** Every square of `cells`, one by one. */
+function* eachCell(cells, width, height) {
+  if (!Array.isArray(cells)) return;
+  for (const cell of cells) {
+    if (!Array.isArray(cell?.squares)) {
+      if (cell && typeof cell === 'object' && cell.at) yield cell;
+      continue;
+    }
+    const { squares, ...look } = cell;
+    for (const at of alikeSquares(squares, width, height)) yield { seen: 'shown', at, ...look };
+  }
+}
+
+/** Every `[x, y, glyph]` of `mem`, one by one. */
+function* eachMemory(entries, width, height) {
+  if (!Array.isArray(entries)) return;
+  for (const entry of entries) {
+    if (!Array.isArray(entry)) continue;
+    if (entry.length === 3) yield entry;
+    else if (entry.length === 2) {
+      for (const { x, y } of alikeSquares(entry[1], width, height)) yield [x, y, entry[0]];
+    }
+  }
+}
+
 export class SceneReconstructor {
   constructor() {
     this.zone = '';
@@ -3169,10 +3225,7 @@ export class SceneReconstructor {
   // Both deltas and full, extensively explored windows can carry compact
   // memories. A conflicting memory must never erase a visible full cell.
   readMemory(entries, width, height, fullCells = null) {
-    if (!Array.isArray(entries)) return;
-    for (const entry of entries) {
-      if (!Array.isArray(entry) || entry.length !== 3) continue;
-      const [x, y, glyph] = entry;
+    for (const [x, y, glyph] of eachMemory(entries, width, height)) {
       if (typeof glyph !== 'string') continue;
       const key = packTileKey(x, y, width, height);
       if (key === null || (fullCells && this.cellMap.has(key))) continue;
@@ -3222,15 +3275,12 @@ export class SceneReconstructor {
       const limitW = this.width > 0 ? this.width : 65536;
       const limitH = this.height > 0 ? this.height : 65536;
       const cells = [];
-      if (Array.isArray(incoming.cells)) {
-        for (const cell of incoming.cells) {
-          if (!cell || typeof cell !== 'object' || !cell.at) continue;
-          const key = packTileKey(cell.at.x, cell.at.y, limitW, limitH);
-          if (key === null) continue;
-          if (!this.cellMap.has(key) && this.cellMap.size >= MAX_SCENE_CELLS) continue;
-          this.cellMap.set(key, cell);
-          cells.push(cell);
-        }
+      for (const cell of eachCell(incoming.cells, this.width, this.height)) {
+        const key = packTileKey(cell.at.x, cell.at.y, limitW, limitH);
+        if (key === null) continue;
+        if (!this.cellMap.has(key) && this.cellMap.size >= MAX_SCENE_CELLS) continue;
+        this.cellMap.set(key, cell);
+        cells.push(cell);
       }
       this.readMemory(incoming.mem, limitW, limitH, cells);
       this.initialized = true;
@@ -3300,15 +3350,12 @@ export class SceneReconstructor {
 
     this.readMemory(incoming.mem, limitW, limitH);
     const changedCells = [];
-    if (Array.isArray(incoming.cells)) {
-      for (const cell of incoming.cells) {
-        if (!cell || typeof cell !== 'object' || !cell.at) continue;
-        const key = packTileKey(cell.at.x, cell.at.y, limitW, limitH);
-        if (key === null) continue;
-        if (!this.cellMap.has(key) && this.cellMap.size >= MAX_SCENE_CELLS) continue;
-        this.cellMap.set(key, cell);
-        changedCells.push(cell);
-      }
+    for (const cell of eachCell(incoming.cells, this.width, this.height)) {
+      const key = packTileKey(cell.at.x, cell.at.y, limitW, limitH);
+      if (key === null) continue;
+      if (!this.cellMap.has(key) && this.cellMap.size >= MAX_SCENE_CELLS) continue;
+      this.cellMap.set(key, cell);
+      changedCells.push(cell);
     }
 
     const out = {

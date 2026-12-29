@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { commandStep, inspectTarget, lookCursorFocus, mapClickCommand, mapSquare, packTileKey, pointedLookCommand, restoreRepeats, SceneReconstructor, translateDomKey, Unanswered, walksFreely } from '../protocol.js';
+import { alikeSquares, commandStep, inspectTarget, lookCursorFocus, mapClickCommand, mapSquare, packTileKey, pointedLookCommand, restoreRepeats, SceneReconstructor, translateDomKey, Unanswered, walksFreely } from '../protocol.js';
 import { renderSidebar } from '../panels.js';
 import { buildRenderLayers, MapRenderer, Viewport } from '../renderer.js';
 
@@ -323,4 +323,22 @@ test('repeated parts of a frame come from the previous one', () => {
   assert.deepEqual(restoreRepeats({ action: 2, same: ['actions', 'overmap_mini', 'secret'] }, last),
     { action: 2, actions: [1], overmap_mini: { kind: 'scenario' } });
   assert.deepEqual(restoreRepeats({ actions: [2] }, last), { actions: [2] });
+});
+
+/// The server names squares of one look together. Take a frame of single
+/// entries and the same frame in groups, and expect the same map from both.
+/// A list from a broken server must stop at the edge of the map.
+test('squares named together equal squares named one by one', () => {
+  const floor = { terrain: { id: 0, glyph: '.' }, contents: {} };
+  const base = { zone: 'z', floor: 0, width: 5, height: 3, ids: ['t_floor'], player: { at: { x: 0, y: 0 } }, window: { origin: [0, 0] } };
+  const at = [[3, 0], [4, 0], [0, 1], [2, 2]];
+  const read = frame => new SceneReconstructor().apply({ ...base, ...frame }).cellMap;
+  const alone = read({ cells: at.map(([x, y]) => ({ seen: 'shown', at: { x, y }, ...floor })), mem: [[1, 1, '#'], [2, 1, '#']] });
+  const together = read({ cells: [{ ...floor, squares: [3, -2, 7] }], mem: [['#', [6, -1]]] });
+  const sorted = map => [...map].sort(([a], [b]) => a - b);
+  assert.equal(together.size, 6);
+  assert.deepEqual(sorted(together), sorted(alone));
+  assert.equal(alikeSquares([0, -1e12], 5, 3).length, 15);
+  assert.deepEqual(alikeSquares([14, 1, -3], 5, 3), [{ x: 4, y: 2 }]);
+  for (const bad of [null, 'x', [1.5], [NaN]]) assert.deepEqual(alikeSquares(bad, 5, 3), []);
 });
