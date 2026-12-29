@@ -759,7 +759,9 @@ impl BnSave {
             wave: Some(wave),
             cataclysm: Some(root["calendar_start"].as_i64().unwrap_or(0)),
             // BN's ON (1) and STOP (2) both check threats before the next step.
-            safe_mode: native_world && matches!(root["run_mode"].as_i64(), Some(1 | 2)),
+            // `game::unserialize` turns OFF (0) on when the option SAFEMODE is
+            // on, as it is by default. A world has no copy of that option.
+            safe_mode: native_world && matches!(root["run_mode"].as_i64(), Some(0..=2)),
             statistics,
             loot_zones: LootZones::default(),
             memory: nearby::Memory::default(),
