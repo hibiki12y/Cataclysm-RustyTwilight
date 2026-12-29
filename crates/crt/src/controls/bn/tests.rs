@@ -246,6 +246,40 @@ fn common_actions_print_the_sentences_of_bn() {
     assert_eq!(game.mission.world.elapsed_moves(), before);
 }
 
+/// A key without an action gets two lines from BN, the key with its code and
+/// where to see the keys. The browser sends the key that nobody answers. It
+/// must cost no time, and text or a control character is no key.
+#[test]
+fn an_unknown_key_is_named_with_its_code() {
+    let mut game = shelter();
+    let mut table = Table::new(&game);
+    table.done(action("unknown/q"), &mut game);
+    for (language, first, second) in [
+        (
+            Language::En,
+            "Unknown command: \"q\" (113)",
+            "Press ? at any time to see and edit",
+        ),
+        (
+            Language::Ko,
+            "한영키 전환 필요: \"q\" (113)",
+            "입력 ? 현재 상황",
+        ),
+    ] {
+        let shown = Snapshot::new(&game, Status::default(), language);
+        let [.., name, hint] = shown.messages.as_slice() else {
+            panic!("two messages");
+        };
+        assert_eq!(name.text, first);
+        assert!(hint.text.starts_with(second), "{}", hint.text);
+    }
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    assert!(game.commands().is_empty());
+    for bad in ["unknown/", "unknown/qq", "unknown/\u{1b}"] {
+        assert!(game.scenario_action(bad).is_err(), "{bad:?}");
+    }
+}
+
 /// BN asks before a step into a fire, onto a creature that ignores the
 /// survivor, and not again inside the same kind of field. Put each beside a
 /// new survivor, press the direction and answer. A No must change nothing.

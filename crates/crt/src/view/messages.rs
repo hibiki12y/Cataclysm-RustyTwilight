@@ -64,6 +64,7 @@ pub(crate) fn news(session: &Session, passed: bool, fresh: bool) -> Vec<Message>
         }));
     }
     if fresh {
+        news.extend(struck(game));
         news.extend(reports(game));
     }
     // A trap that goes off while another is laid ends that work at once.
@@ -171,6 +172,21 @@ fn bleeding(game: &Mission) -> bool {
 /// The line of the action must not count it a second time then.
 fn itemized(game: &Mission) -> bool {
     blows(game).next().is_some() || unexplained(game) > 0 && bleeding(game)
+}
+
+/// The sound of a blow and a tile that it can never break, one message each.
+fn struck(game: &Mission) -> Vec<Message> {
+    let lines = |language| {
+        View {
+            language,
+            color: false,
+        }
+        .struck(game)
+    };
+    let pairs = lines(Language::Ko).into_iter().zip(lines(Language::En));
+    pairs
+        .map(|((tone, ko), (_, en))| Message::new(tone, &ko, &en))
+        .collect()
 }
 
 /// The reports of crafts, conversations, vehicles and other work.
@@ -432,6 +448,56 @@ fn skill_gain(gain: &SkillGain) -> impl Iterator<Item = Message> + '_ {
 }
 
 impl View {
+    /// `sounds::process_sound_markers` and the end of `smash` for the last
+    /// blow of the survivor. A blow without a sound says nothing.
+    pub(super) fn struck(&self, game: &Mission) -> Vec<(Tone, String)> {
+        let world = &game.world;
+        let Some(blow) = world.struck() else {
+            return Vec::new();
+        };
+        let lang = self.language;
+        let mut lines = Vec::new();
+        if !blow.sound.trim().is_empty() {
+            let ko = match blow.sound.as_str() {
+                "thump!" => Some("쿵!"),
+                "a noise" => Some("소음"),
+                _ => None,
+            };
+            let mut sound = lang.translate_inline_owned(&blow.sound, None, None, ko);
+            if !sound.ends_with(['.', '!', '?', '…']) {
+                sound.push('.');
+            }
+            lines.push((
+                Tone::Warn,
+                match (blow.unseen, lang.korean()) {
+                    (None, true) => format!("{sound}(을)를 들었습니다."),
+                    (None, false) => format!("You hear {sound}"),
+                    (Some(from), true) => {
+                        format!("{}에서 {sound} (이)가 들립니다.", lang.compass_name(from))
+                    }
+                    (Some(from), false) => {
+                        let from = lang.compass_name(from).to_lowercase();
+                        format!("From the {from} you hear {sound}")
+                    }
+                },
+            ));
+        }
+        let hard = blow.unharmed.as_deref();
+        let data = world.map().catalog();
+        if let Some(tile) = hard.and_then(|id| data.furniture(id).or_else(|| data.terrain(id))) {
+            let name = self.ground_name(tile);
+            lines.push((
+                Tone::Plain,
+                if lang.korean() {
+                    format!("{name}(은)는 좀처럼 부서질 것 같지 않습니다.")
+                } else {
+                    format!("You don't seem to be damaging the {name}.")
+                },
+            ));
+        }
+        lines
+    }
+
     /// What BN prints when a resident the survivor sees looks after itself.
     pub(crate) fn resident_deed(&self, game: &Mission, deed: &ResidentDeed) -> Option<String> {
         let korean = self.language.korean();

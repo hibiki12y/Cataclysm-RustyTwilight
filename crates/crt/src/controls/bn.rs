@@ -44,6 +44,31 @@ impl Session<'_> {
         Ok(())
     }
 
+    /// `game::handle_action` for a key without an action. The browser knows
+    /// the keys of its player, so it names the one that nothing answers.
+    fn unknown_command(&mut self, key: &str) -> Result<()> {
+        let mut letters = key.chars();
+        let (Some(ch), None) = (letters.next(), letters.next()) else {
+            bail!("not one key");
+        };
+        ensure!(!crate::view::screen::unprintable(ch), "not a visible key");
+        let code = u32::from(ch);
+        for (ko, en) in [
+            (
+                format!("한영키 전환 필요: \"{ch}\" ({code})"),
+                format!("Unknown command: \"{ch}\" ({code})"),
+            ),
+            (
+                "입력 ? 현재 상황에 연관된 단축키 설정을 보거나 변경".into(),
+                "Press ? at any time to see and edit keybindings relevant to the current context."
+                    .into(),
+            ),
+        ] {
+            self.observe_message(Message::new(Tone::Info, &ko, &en));
+        }
+        Ok(())
+    }
+
     pub(crate) fn scenario_action(&mut self, id: &str) -> Result<()> {
         if let Some(pick) = id.strip_prefix("pickup/") {
             return self.pickup_choice(pick);
@@ -71,6 +96,9 @@ impl Session<'_> {
                 && world.pet_stash_activity().is_none(),
             "finish the current action first"
         );
+        if let Some(key) = id.strip_prefix("unknown/") {
+            return self.unknown_command(key);
+        }
         ensure!(
             !world.boarded_vehicle().is_some_and(|v| v.speed != 0)
                 || matches!(id, "morale" | "safemode")

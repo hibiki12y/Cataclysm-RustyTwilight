@@ -23,8 +23,8 @@ use crate::{
     random::Random,
     world::ranged::BlastQueue,
     world::{death::KillCredit, items::has_flag, senses::square, Monster},
-    Bash, BodyPart, Cell, DamageType, DamageUnit, Definition, ExplosionStats, InjuryKind,
-    ItemSource, Point, MOVES_PER_TURN,
+    Bash, BodyPart, Catalog, Cell, DamageType, DamageUnit, Definition, Direction, ExplosionStats,
+    InjuryKind, ItemSource, Point, MOVES_PER_TURN,
 };
 
 /// The rule wave that lets a broken support bring down what it carried.
@@ -53,6 +53,33 @@ pub struct Collapse {
     /// It hit a vehicle.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub vehicle: bool,
+}
+
+/// What the survivor's last blow on a tile sounded like.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Struck {
+    /// BN's words in the source language. Empty when nothing was heard.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sound: String,
+    /// Where the sound came from, when the square itself was out of sight.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unseen: Option<Direction>,
+    /// The id of a tile that this strength can never break.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unharmed: Option<String>,
+}
+
+impl Struck {
+    /// The longest text that a save may hold. A mod can write what it likes.
+    const LETTERS: usize = 200;
+
+    pub(in crate::world) fn valid(&self, data: &Catalog) -> bool {
+        self.sound.chars().count() <= Self::LETTERS
+            && self.unharmed.as_deref().map_or(true, |id| {
+                data.terrain(id).is_some() || data.furniture(id).is_some()
+            })
+    }
 }
 
 /// One layer of a square.
@@ -186,7 +213,54 @@ impl<'a> World<'a> {
                 .and_then(|id| self.weapon_condition(id))
                 .map_or(0, |w| w.bashing),
         );
-        let success = self.bash_with_force(p, force)?;
+        let heard = self.in_wave(super::gates::SMASH_SOUNDS);
+        let toward = Direction::ALL
+            .into_iter()
+            .find(|&dir| self.player.neighbor(dir) == Some(p));
+        let rule = self.bash_result(p, false).ok().map(|(_, bash)| bash);
+        // BN `map::bash_ter_furn`: a tile that nothing can break still thuds
+        // under the blow when it is solid. The blow takes its time.
+        let solid = self.map.at(p).is_some_and(|c| c.move_cost().is_none());
+        let (success, sound) = match rule {
+            None if heard && solid => {
+                self.alarm_bashed(p);
+                (false, "thump!")
+            }
+            _ => {
+                let success = self.bash_with_force(p, force)?;
+                let bash = rule.context("nothing to bash")?;
+                let words = if success {
+                    &bash.sound
+                } else {
+                    &bash.fail_sound
+                };
+                // A break without words is silent, a failure without them not.
+                let noise = words.is_empty() && !success;
+                (success, if noise { "a noise" } else { words.as_str() })
+            }
+        };
+        if heard {
+            let cell = self.map.at(p).context("outside the map")?;
+            let lowest = rule.map_or(0, |bash| self.resistance(p, bash)[0]);
+            // One time in ten, by the next die, which stays unspent.
+            let told = !success && force < lowest && {
+                let mut peek = self.settlement.as_ref().context("no settlement")?.rolls;
+                peek.below(10) == 0
+            };
+            let hard = cell
+                .furniture
+                .filter(|f| self.bash_rule(&f.site).is_some())
+                .unwrap_or(cell.terrain);
+            self.struck = Some(Struck {
+                sound: if self.deafened() {
+                    String::new()
+                } else {
+                    sound.chars().take(Struck::LETTERS).collect()
+                },
+                unseen: toward.filter(|_| !self.can_see(p)),
+                unharmed: told.then(|| hard.id.clone()),
+            });
+        }
         // BN prices the blow before the lesson that it gives.
         let cost = self.attack_cost();
         self.practice_smash();
@@ -1145,6 +1219,11 @@ impl<'a> World<'a> {
     /// The news of a collapse in this action.
     fn collapsed(&mut self) -> &mut Collapse {
         self.collapse.get_or_insert_with(Default::default)
+    }
+
+    /// What the survivor's last blow on a tile sounded like.
+    pub fn struck(&self) -> Option<&Struck> {
+        self.struck.as_ref()
     }
 
     /// What the last action brought down.
