@@ -311,7 +311,7 @@ impl Session<'_> {
                 format!("'{en}' added to character pickup rules."),
             )
         };
-        self.tell(Message::new(Tone::Info, &ko, &en));
+        self.observe_message(Message::new(Tone::Info, &ko, &en));
         Ok(())
     }
 }

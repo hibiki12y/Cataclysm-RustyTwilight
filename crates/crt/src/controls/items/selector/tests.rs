@@ -1000,6 +1000,9 @@ fn the_item_window_adds_and_removes_a_pickup_rule() {
         assert_eq!(offered[0].0, key);
         desk.press(Input::Char(key), &mut run);
         assert_eq!(run.item_action(), Some("inventory"));
+        let (_, last) = run.visible_messages().next().unwrap();
+        let text = last.message.text(Language::En);
+        assert!(text.ends_with("character pickup rules."), "{text}");
         desk.press(Input::Esc, &mut run);
     }
     let world = &run.mission.world;
