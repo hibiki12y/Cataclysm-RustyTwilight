@@ -496,6 +496,8 @@ pub struct World<'a> {
     /// between actions, so no save holds it.
     suffer_delay: u32,
     dose_notes: Vec<consumption::DoseNote>,
+    /// What running devices let the survivor hear in this action.
+    device_notes: Vec<items::DeviceNote>,
     /// `bio_ads` powered down in this action.
     shield_note: Option<bionics::ShieldNote>,
     /// Item and denial for the most recent `Outcome::DoseRefused`. Always
@@ -661,6 +663,7 @@ impl<'a> World<'a> {
             damage_dealt: 0,
             suffer_delay: 0,
             dose_notes: Vec::new(),
+            device_notes: Vec::new(),
             shield_note: None,
             last_dose_refusal: None,
             last_door_nudge: None,
@@ -944,6 +947,7 @@ impl<'a> World<'a> {
             hp: self.hp,
             suffer_delay: self.suffer_delay,
             dose_notes: self.dose_notes.clone(),
+            device_notes: self.device_notes.clone(),
             shield_note: self.shield_note,
             last_dose_refusal: self.last_dose_refusal,
             last_door_nudge: self.last_door_nudge,
@@ -1114,6 +1118,7 @@ impl<'a> World<'a> {
         self.stopped_running = false;
         self.features.broken_weapon = None;
         self.dose_notes.clear();
+        self.device_notes.clear();
         self.shield_note = None;
         self.last_dose_refusal = None;
         self.last_door_nudge = None;

@@ -1021,6 +1021,11 @@ pub(crate) mod tests {
 
     /// A real new-game survivor at the BN emergency shelter.
     pub(crate) fn shelter() -> Session<'static> {
+        shelter_of(42)
+    }
+
+    /// The same in the world of another seed.
+    pub(crate) fn shelter_of(seed: u64) -> Session<'static> {
         let (data, maps) = checkout();
         let options = CharacterOptions {
             name: Some("Kim".into()),
@@ -1034,7 +1039,7 @@ pub(crate) mod tests {
             campaign: true,
             scenario_world: true,
             frontier_spawns: Some(false),
-            seed: Some(42),
+            seed: Some(seed),
             character: Some(&options),
             survivor: Some(Survivor::new(data)),
             combat: true,

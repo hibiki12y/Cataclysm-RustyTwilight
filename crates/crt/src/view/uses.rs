@@ -22,6 +22,7 @@ const LABELS: &[(&str, &str)] = &[
     ("Ask", "질문하기"),
     ("Flip", "던지기"),
     ("Fold", "접기"),
+    ("Unfold", "펼쳐놓기"),
     ("Get content", "내용물 꺼내기"),
     ("Install bionic", "바이오닉 이식하기"),
     ("Mask scent", "체취 가리기"),
@@ -212,8 +213,11 @@ fn item_list(game: &Session, menu: &PanelMenu, language: Language, item: u64) ->
     let mut uses = world.item_uses();
     uses.retain(|it| it.item == item);
     let mut list = main_list(game, menu, language, &uses);
-    list.rows
-        .retain(|row| crate::controls::gear::entry_item(row.id).map_or(true, |id| id == item));
+    list.rows.retain(|row| {
+        let owner = tool_uses::row_item(row.id);
+        let owner = owner.or_else(|| crate::controls::gear::entry_item(row.id));
+        owner.map_or(true, |id| id == item)
+    });
     for row in &mut list.rows {
         row.cells.remove(0);
     }
@@ -245,6 +249,15 @@ pub(crate) fn purpose(
     let world = &game.mission.world;
     let own: Vec<_> = uses.iter().filter(|it| it.item == id).collect();
     let gear = gear_row(world, id);
+    let mut tools = tool_uses::rows(world, language);
+    tools.retain(|row| tool_uses::row_item(row.id) == Some(id));
+    if let Some(tool) = tools.pop() {
+        if !own.is_empty() || gear.is_some() || !tools.is_empty() {
+            return ("…".to_owned(), None);
+        }
+        let denial = (!tool.enabled).then_some(tool.detail);
+        return (tool.cells.into_iter().nth(1).unwrap_or_default(), denial);
+    }
     match (own.as_slice(), gear) {
         ([], None) => {
             let (ko, en) = if world.robot_deployment(id).is_some() {

@@ -277,7 +277,7 @@ struct Step {
 
 /// Where a running tool is.
 #[derive(Clone, Copy)]
-enum Place {
+pub(super) enum Place {
     Carried,
     Ground(Point),
     Cargo(Point, bool),

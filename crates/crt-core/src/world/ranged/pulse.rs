@@ -14,7 +14,7 @@ const MIN_SECONDS: u64 = 5;
 const MAX_SECONDS: u64 = MIN_SECONDS + 25 + 20;
 
 impl Monster<'_> {
-    fn change_target_side(&mut self) {
+    pub(in crate::world) fn change_target_side(&mut self) {
         self.last_seen = None;
         self.timers.release_grip();
         self.lose_gun_target();

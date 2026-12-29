@@ -108,6 +108,20 @@ impl<'a> Monster<'a> {
         }
     }
 
+    /// The goo of `iuse::can_goo` on a monster of any species: a blob that
+    /// has lost some of its speed and as many hit points as it has speed.
+    pub(in crate::world) fn engulf(&mut self, blob: &'a MonsterDefinition, loss: u16) {
+        if self.kind.id() != BLOB {
+            self.transform(blob);
+            self.timers.goo = Some(Reshaped {
+                blob: true,
+                speed: self.stats.speed,
+            });
+        }
+        self.set_speed(i32::from(self.stats.speed) - i32::from(loss));
+        self.hp = self.stats.speed.min(self.max_hp()).max(1);
+    }
+
     /// `trapfunc::glow` slows a monster to nine tenths of its speed.
     pub(in crate::world) fn dim(&mut self) {
         let speed = (f64::from(self.stats.speed) * 0.9) as i32;
@@ -118,8 +132,9 @@ impl<'a> Monster<'a> {
     pub(in crate::world) fn reshape(&mut self, data: &'a Catalog, change: Reshaped) -> Result<()> {
         if change.blob {
             let def = data.monster_definition(BLOB).context("no blob")?;
+            // The goo pit spares robots, the goo of a canister does not.
             ensure!(
-                self.kind.id() != BLOB && !self.is_robot(),
+                self.kind.id() != BLOB,
                 "a blob cannot come from this monster"
             );
             self.transform(def);

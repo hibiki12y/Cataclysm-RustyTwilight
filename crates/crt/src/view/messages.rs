@@ -92,6 +92,8 @@ pub(crate) fn news(session: &Session, passed: bool, fresh: bool) -> Vec<Message>
             }));
         }
         news.extend(events(session));
+        let heard = game.world.device_notes().iter();
+        news.extend(heard.map(|note| super::devices::heard(&game.world, note)));
     }
     if passed || fresh {
         news.extend(super::transfer::haul_news(&game.world));

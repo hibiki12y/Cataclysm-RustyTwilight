@@ -134,9 +134,9 @@ impl World<'_> {
             v.zone = self.active_zone().to_owned();
             v.facing = Direction::East;
             ensure!(
-                v.parts
-                    .iter()
-                    .all(|p| v.position(p.offset).is_some_and(|at| next.has_room(&v, at))),
+                v.parts.iter().all(|p| v
+                    .position(p.offset)
+                    .is_some_and(|at| next.unfolding_room(&v, at))),
                 "unfolding area blocked"
             );
             let id = v.id;
@@ -145,7 +145,12 @@ impl World<'_> {
             id
         } else {
             let fuel = if rule.full_battery { 100 } else { 0 };
-            let id = next.spawn_vehicle(&rule.vehicle, origin, Direction::East, fuel)?;
+            let id = next.set_down_vehicle(
+                &rule.vehicle,
+                (origin, Direction::East),
+                fuel,
+                Self::unfolding_room,
+            )?;
             if let Some(raw) = saved_parts.as_deref() {
                 next.restore_folded_damage(id, raw);
             }

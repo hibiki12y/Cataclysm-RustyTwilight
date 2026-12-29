@@ -92,7 +92,7 @@ impl<'a> World<'a> {
 
     /// An item inside another one as an instance, which [`World::instance`]
     /// does not give.
-    fn nested_instance(&self, id: u64) -> Option<ItemInstance> {
+    pub(in crate::world) fn nested_instance(&self, id: u64) -> Option<ItemInstance> {
         let batch = self.items.nested.get(id)?;
         Some(batch.instance(id, false))
     }

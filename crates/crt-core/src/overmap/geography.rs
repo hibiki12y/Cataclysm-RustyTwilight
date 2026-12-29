@@ -43,7 +43,7 @@ pub(crate) const RECORDS: Selection = optional::all(&[
     "start_location",
 ]);
 
-const SIZE: i32 = 180;
+pub(crate) const SIZE: i32 = 180;
 type Pos = [i32; 2];
 type Tile = [i32; 3];
 const DIRS: [Pos; 4] = [[0, -1], [1, 0], [0, 1], [-1, 0]];
@@ -502,6 +502,24 @@ impl ScenarioMap {
             return Some("rock_border");
         }
         Some(self.grids.get(&om)?.label([x, y, z]))
+    }
+
+    /// Every building at the surface of the overmaps that a square of side
+    /// `2 * radius + 1` touches, in a fixed order.
+    pub(crate) fn landmarks(
+        &self,
+        [x, y]: Pos,
+        radius: i32,
+    ) -> impl Iterator<Item = (Pos, &str)> + '_ {
+        let span = |n: i32| (n - radius).div_euclid(SIZE)..=(n + radius).div_euclid(SIZE);
+        let (wide, high) = (span(x), span(y));
+        self.grids
+            .iter()
+            .filter(move |(om, _)| wide.contains(&om[0]) && high.contains(&om[1]))
+            .flat_map(|(_, grid)| {
+                let surface = grid.tiles.iter().filter(|(tile, _)| tile[2] == 0);
+                surface.map(|(&[x, y, _], id)| (grid.abs([x, y]), id.as_str()))
+            })
     }
 
     pub(crate) fn section_seed(&self, mut at: Tile) -> u64 {
