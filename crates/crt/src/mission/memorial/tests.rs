@@ -284,7 +284,7 @@ fn a_memorial_lists_marloss_events_only_when_present() {
     let ko = memorial::text(&game, Language::Ko);
     assert!(ko.contains("마를로스"), "{ko}");
     assert!(ko.contains("섭취 ×2"), "{ko}");
-    assert!(ko.contains("마를로스 관문을 열었습니다."), "{ko}");
+    assert!(ko.contains("말로스 관문을 열었습니다."), "{ko}");
 }
 
 /// Checks `LP-BUG-07`: memorial text reports the campaign calendar date and

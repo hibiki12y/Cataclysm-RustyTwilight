@@ -118,7 +118,7 @@ fn negative_scan_and_unpowered_devices() {
     );
     select(&mut game, "bio_blood_anal");
     game.key('.').unwrap();
-    results(&game, "검출된 효과 없음", "No effects.");
+    results(&game, "효과 없음.", "No effects.");
     assert_eq!(game.mission.world.bionic_power_j(), 99_900);
     assert_eq!(game.mission.world.elapsed_moves(), 0);
     for id in ["bio_blood_anal", "bio_alarm"] {
@@ -239,7 +239,7 @@ fn electrosense_marks_a_contact_without_identifying_or_targeting_it() {
         assert_eq!(
             view.inspect(&game.mission, at),
             language.text(
-                "전기를 띤 생물의 기척이 느껴집니다.",
+                "전자기 개체가 있는게 느껴집니다.",
                 "You sense an electric critter."
             )
         );

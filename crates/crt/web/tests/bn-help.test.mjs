@@ -48,7 +48,7 @@ test('score tab headings use the translated labels and the supplied picks', t =>
   const el = documentFor(t);
   const sent = [];
   const handlers = { keymap: 'bn', onCommand: command => sent.push(command), onBack() {} };
-  const labels = ['업적', '점수', '처치'];
+  const labels = ['도전과제', '점수', '처치'];
   const actions = ['b', 't'].map(key => ({
     key, label: key, pick: { cmd: 'choose', panel: 'scoreboard', row: 0, action: key },
   }));
