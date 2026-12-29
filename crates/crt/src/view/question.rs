@@ -1,5 +1,6 @@
 //! The question that covers the game until the player answers it. The words
 //! and the answers are data, so every client asks the same thing.
+use crt_core::{StepDanger, StepWarning};
 use serde::Serialize;
 
 use super::{
@@ -15,7 +16,7 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct Prompt {
     pub id: Question,
-    pub title: &'static str,
+    pub title: String,
     pub detail: &'static str,
     /// One button for each answer. Everything else cancels.
     pub answers: [ActionItem; 2],
@@ -33,7 +34,7 @@ pub(crate) fn prompt(game: &Session, language: Language) -> Option<Prompt> {
     game.question.map(|id| match id {
         Question::Restart => Prompt {
             id,
-            title: tr("처음부터 다시 시작할까요?", "Restart from the beginning?"),
+            title: tr("처음부터 다시 시작할까요?", "Restart from the beginning?").into(),
             detail: tr(
                 "마지막으로 저장한 뒤의 진행은 사라집니다.",
                 "Progress since the last save will be lost.",
@@ -47,7 +48,59 @@ pub(crate) fn prompt(game: &Session, language: Language) -> Option<Prompt> {
                 "Anything else cancels too.",
             ),
         },
+        Question::Step(key) => Prompt {
+            id,
+            title: step_title(game, key, language),
+            detail: "",
+            answers: [
+                answer('y', tr("예", "Yes"), true),
+                answer('n', tr("아니오", "No"), false),
+            ],
+            hint: "",
+        },
     })
+}
+
+/// The words of `game::prompt_dangerous_tile` and `avatar_action::move`.
+fn step_title(game: &Session, key: char, language: Language) -> String {
+    let tr = |ko: &str, en: &str| language.text(ko, en).to_owned();
+    let world = &game.mission.world;
+    let dangers = match game.step_warning(key) {
+        Some(StepWarning::Water) => return tr("물에 뛰어들까요?", "Dive into the water?"),
+        Some(StepWarning::Danger(dangers)) => dangers,
+        _ => {
+            return tr(
+                "공격받을 수 있습니다!  계속할까요?",
+                "You may be attacked!  Proceed?",
+            )
+        }
+    };
+    let names: Vec<_> = dangers
+        .iter()
+        .map(|danger| match danger {
+            // BN keeps field names in lower case.
+            StepDanger::Field(kind) => language.field_name(*kind).to_lowercase(),
+            StepDanger::Trap(trap) => language.trap_name(trap).to_owned(),
+            StepDanger::Ground(at) => world.map().at(*at).map_or_else(String::new, |cell| {
+                let shown = cell.furniture.unwrap_or(cell.terrain);
+                language.terrain_or_furniture_name(shown).to_owned()
+            }),
+        })
+        .collect();
+    tr(
+        &format!("정말로 들어갈까요?  ({})", names.join(", ")),
+        &format!("Really step into {}?", enumerate(&names)),
+    )
+}
+
+/// `enumerate_as_string`: "a", "a and b" or "a, b, and c".
+fn enumerate(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [one, two] => format!("{one} and {two}"),
+        [head @ .., last] => format!("{}, and {last}", head.join(", ")),
+    }
 }
 
 impl View {
@@ -67,7 +120,7 @@ impl View {
         let text = |text: &str, fg| row(vec![span(format!("  {text}"), fg)], None);
         let mut body = vec![
             row(Line::new(), None),
-            text(prompt.title, AMBER),
+            text(&prompt.title, AMBER),
             text(prompt.detail, PALE),
             row(Line::new(), None),
         ];

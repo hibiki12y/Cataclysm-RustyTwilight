@@ -26,6 +26,7 @@ impl Session<'_> {
             // A weak blow is still a committed action. An invalid square
             // leaves the world unchanged and must never expose the work menu.
             if self.homestead_key('.').is_ok() {
+                self.count_elapsed();
                 return Ok(());
             }
         }
@@ -82,6 +83,8 @@ mod tests {
         assert_eq!(hit.input, HomesteadInput::Bash);
         assert_eq!(hit.target, east);
         assert!(hit.moves > 0);
+        // The Move row of the sidebar shows what the blow cost.
+        assert_eq!(u64::from(arrow.moves_spent()), hit.moves);
         assert_eq!(arrow.mission.world.elapsed_moves(), hit.moves);
         assert_eq!(arrow.mission.world.player(), here);
         assert_same(&arrow, &replayed(&arrow), "recorded smash");

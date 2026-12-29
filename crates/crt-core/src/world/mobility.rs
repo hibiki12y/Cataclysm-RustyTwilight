@@ -94,8 +94,32 @@ impl World<'_> {
             .map_or(Posture::Standing, |m| m.posture)
     }
 
-    /// Mode changes are free, as with ToggleRun. The next action decides
-    /// how many movement points to spend at the selected pace.
+    /// The time that `avatar::set_movement_mode` takes to change between
+    /// standing, crouching and lying. A mech changes only its leg power.
+    pub(super) fn charge_posture(&mut self, from: Posture, to: Posture) {
+        use Posture::{Crouching, Prone, Standing};
+        let cost = match (from, to) {
+            (Standing, Crouching) | (Crouching, Standing) => 100,
+            (Crouching, Prone) | (Prone, Crouching) => 200,
+            (Standing, Prone) | (Prone, Standing) => 300,
+            _ => return,
+        };
+        if self.is_riding() || !self.in_wave(super::gates::POSTURE_MOVES) {
+            return;
+        }
+        let load = self.load();
+        let elapsed = self.elapsed_cost(cost);
+        self.advance_clock(Outcome::Waited, cost, elapsed, load);
+    }
+
+    /// Set up a posture without the time that the change takes.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    pub fn start_in_posture(&mut self, posture: Posture) {
+        self.mobility.as_mut().expect("mobility").posture = posture;
+    }
+
+    /// Older games change the posture for free. The next action decides how
+    /// many movement points to spend at the selected pace.
     pub fn set_posture(&mut self, posture: Posture) -> Result<()> {
         ensure!(self.hp > 0, "the survivor is dead");
         ensure!(self.boarded_vehicle().is_none(), "leave the vehicle first");
@@ -112,6 +136,7 @@ impl World<'_> {
             return Ok(());
         }
         let state = self.mobility.as_mut().context("mobility disabled")?;
+        let before = state.posture;
         if state.posture != posture || self.running {
             state.posture = posture;
             self.running = false;
@@ -121,6 +146,7 @@ impl World<'_> {
         if posture == Posture::Prone {
             self.stop_haul();
         }
+        self.charge_posture(before, posture);
         Ok(())
     }
 

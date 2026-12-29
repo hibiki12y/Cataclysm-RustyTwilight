@@ -403,6 +403,8 @@ pub struct Session<'a> {
     /// Read the first with [`Session::action_start`].
     began: u64,
     ended: u64,
+    /// BN `Character::movecounter`: moves spent by the last action. Not saved.
+    moves_spent: u32,
     /// The same for `announce`. It outlives the notice on the screen.
     pub(crate) announced: Option<crate::messages::Message>,
     /// The latest messages for the message list.
@@ -484,6 +486,7 @@ impl<'a> Session<'a> {
             report: None,
             began: now,
             ended: now,
+            moves_spent: 0,
             announced: None,
             history: Default::default(),
             safe_mode,
@@ -558,8 +561,48 @@ impl<'a> Session<'a> {
         })
     }
 
+    /// BN `Character::movecounter`, 0 after a load.
+    pub(crate) fn moves_spent(&self) -> u32 {
+        self.moves_spent
+    }
+
+    /// `game::handle_action` counts what the key itself was charged. An
+    /// activity is paid later, turn by turn, and leaves the counter at 0.
+    fn count_moves(&self) -> u32 {
+        let activity = self.mission.last.is_some_and(|(outcome, _)| {
+            matches!(
+                outcome,
+                Outcome::PickedUp(_)
+                    | Outcome::Dropped(_)
+                    | Outcome::Reloaded
+                    | Outcome::Bandaged
+                    | Outcome::Aimed
+                    | Outcome::Fired
+                    | Outcome::Misfire
+                    | Outcome::Thrown
+                    | Outcome::GunModInstalled(_)
+                    | Outcome::GunModFailed(_)
+                    | Outcome::Slept
+            )
+        });
+        if activity || self.ended == self.began {
+            0
+        } else {
+            self.mission.world.moves_charged()
+        }
+    }
+
+    /// A crossing or the wheel is paid as time. Count it as the moves of the
+    /// key, which BN charges at once.
+    pub(crate) fn count_elapsed(&mut self) {
+        let speed = u64::from(self.mission.world.speed());
+        let moves = (self.ended - self.began) * speed / u64::from(crt_core::MOVES_PER_TURN);
+        self.moves_spent = u32::try_from(moves).unwrap_or(u32::MAX);
+    }
+
     /// The time runs on from here after a load or a restart.
     pub(crate) fn resume_clock(&mut self, began: Option<u64>) {
+        self.moves_spent = 0;
         self.ended = self.mission.world.elapsed_moves();
         self.began = began.unwrap_or(self.ended);
     }
@@ -630,6 +673,10 @@ impl<'a> Session<'a> {
         self.committed = self.commands.len();
         self.report = None;
         self.began = std::mem::replace(&mut self.ended, self.mission.world.elapsed_moves());
+        self.moves_spent = match told {
+            Told::Result => self.count_moves(),
+            Told::Setting | Told::Pace { .. } => 0,
+        };
         self.announced = None;
         self.history.expect(told);
         self.action += 1;
@@ -676,6 +723,7 @@ impl<'a> Session<'a> {
             self.commands.truncate(self.committed);
             self.commands.push(key);
             self.commit_commands();
+            self.count_elapsed();
         }
         Ok(())
     }

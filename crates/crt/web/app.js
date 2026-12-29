@@ -560,6 +560,7 @@ function effectiveLogs() {
       id: entry.id,
       at: entry.at,
       tone: entry.tone,
+      age: entry.age,
       count: entry.count ?? 1,
       text: redactApproxClockText(entry.text ?? '', approx),
     }));

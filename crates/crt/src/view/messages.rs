@@ -4,7 +4,7 @@
 use crt_core::{
     character::SkillGain,
     community::{Deed, ResidentDeed},
-    AttackReport, Combatant, HitResult, Outcome, SpecialAttack, MOVES_PER_TURN,
+    AttackReport, Combatant, HitResult, Item, Outcome, SpecialAttack, MOVES_PER_TURN,
 };
 
 use super::{marks::Tone, panels::ListPanel, panels::PanelRow, seconds, Language, Place, View};
@@ -58,6 +58,7 @@ pub(crate) fn news(session: &Session, passed: bool, fresh: bool) -> Vec<Message>
     });
     let mut news: Vec<_> = told.into_iter().chain(notice).collect();
     if fresh && session.report.is_none() {
+        news.extend(pickups(game));
         news.extend(both(outcome_tone(game, passed), |view| {
             view.outcome(session, passed)
         }));
@@ -100,6 +101,23 @@ pub(crate) fn news(session: &Session, passed: bool, fresh: bool) -> Vec<Message>
         }));
     }
     news
+}
+
+/// `show_pickup_message`: a line for each stack that the last action took.
+fn pickups(game: &Mission) -> Vec<Message> {
+    let taken = matches!(game.last, Some((Outcome::Moved | Outcome::PickedUp(_), _)));
+    let stacks = game.world.last_pickups().iter().filter(|_| taken);
+    let line = |&(item, count): &(Item, u32)| {
+        both(Tone::Plain, |view| {
+            let name = view.language.counted_item(&game.world, item, count.into());
+            Some(if view.language.korean() {
+                format!("주웠습니다: {count} {name}")
+            } else {
+                format!("You pick up: {count} {name}")
+            })
+        })
+    };
+    stacks.filter_map(line).collect()
 }
 
 fn outcome_tone(game: &Mission, passed: bool) -> Tone {
@@ -541,12 +559,42 @@ impl View {
         if stale || passed && itemized(game) {
             text = text.replacen(&hit, "", 1);
         }
-        let quiet = match outcome {
-            Outcome::Moved => tr("이동", "Moved"),
-            Outcome::Waited => tr("잠시 기다렸습니다.", "Waited."),
-            _ => return Some(text),
+        // The words of the status line end at its first detail.
+        let end = text.find("  ").unwrap_or(text.len());
+        let words = &text[..end];
+        let said = match outcome {
+            // The pickup lines name each stack already.
+            Outcome::Moved | Outcome::PickedUp(_) => {
+                words == self.pickup_words(game)
+                    || words == tr("보급품 획득", "Supplies collected.")
+            }
+            Outcome::Waited => words == tr("잠시 기다렸습니다.", "Waited."),
+            // The map shows a door that moved. BN says nothing about it.
+            Outcome::Opened | Outcome::Closed => true,
+            _ => false,
         };
-        (text != quiet).then_some(text)
+        if said {
+            text.replace_range(..end, "");
+            text = text.trim_start().to_owned();
+        }
+        (!text.is_empty()).then_some(text)
+    }
+
+    /// The words of `drop_on_map` for a drop on purpose. The ground has a name
+    /// only where the item lies underfoot: a drop does not keep its square.
+    pub(super) fn dropped(&self, game: &Mission, item: Item) -> String {
+        let world = &game.world;
+        let name = self.language.item_name_of(world, item);
+        let here = world.player();
+        let below = world.items_at(here).iter().any(|&(kind, _)| kind == item);
+        let cell = world.map().at(here).filter(|_| below);
+        let ground = cell.map(|cell| self.ground_name(cell.furniture.unwrap_or(cell.terrain)));
+        match (self.language.korean(), ground) {
+            (true, Some(ground)) => format!("{name}을(를) {ground}에 내려놓았습니다."),
+            (true, None) => format!("{name}을(를) 내려놓았습니다."),
+            (false, Some(ground)) => format!("You drop your {name} on the {ground}."),
+            (false, None) => format!("You drop your {name}."),
+        }
     }
 
     /// The last special attack of a monster, also one without a blow such as a
@@ -605,7 +653,7 @@ fn kind(tone: Tone, language: Language) -> &'static str {
         Tone::Good => language.text("좋음", "good"),
         Tone::Warn => language.text("주의", "warning"),
         Tone::Danger => language.text("위험", "bad"),
-        Tone::Muted => language.text("안내", "info"),
+        Tone::Muted | Tone::Info => language.text("안내", "info"),
     }
 }
 

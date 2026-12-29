@@ -128,6 +128,7 @@ body {
 .bn-tone-warn { color: var(--bn-yellow); }
 .bn-tone-danger { color: var(--bn-lred); }
 .bn-tone-muted { color: var(--bn-dgray); }
+.bn-tone-info { color: var(--bn-lblue); }
 
 /* 100vh full-height app shell */
 .app-shell {
@@ -830,7 +831,7 @@ body {
 
 .message-log li,
 .log-modal-list li {
-  color: var(--bn-gray);
+  color: var(--bn-white);
   padding: 0;
   word-break: break-word;
 }
@@ -844,12 +845,19 @@ body {
 .message-log li.log-muted,
 .log-modal-list li.log-muted { color: var(--bn-dgray); }
 
+.message-log li.log-info,
+.log-modal-list li.log-info { color: var(--bn-lblue); }
+/* `game_message::get_color`: dim for five turns, then dark gray. */
+.message-log li.log-recent { color: var(--bn-gray); }
+.message-log li.log-recent.log-good { color: var(--bn-green); }
+.message-log li.log-recent.log-warn { color: var(--bn-brown); }
+.message-log li.log-recent.log-danger { color: var(--bn-red); }
+.message-log li.log-recent.log-info { color: var(--bn-blue); }
+.message-log li.log-recent.log-muted,
+.message-log li.log-old { color: var(--bn-dgray); }
+
 .log-modal-list li:has(> .log-age) { display: flex; }
 .log-age { flex: 0 0 11ch; white-space: pre; }
-.log-count {
-  color: var(--bn-dgray);
-  font-size: var(--t, 10.5px);
-}
 
 /* Compass (`game::mon_info`): three rows of headings, then names */
 .bn-compass {

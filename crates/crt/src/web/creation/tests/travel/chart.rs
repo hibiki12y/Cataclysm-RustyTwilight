@@ -253,7 +253,8 @@ fn chart_rechecks_the_load_before_departure() {
 fn chart_walk_returns_to_walking_only_when_the_survivor_departs() {
     use crt_core::Posture;
     let origin = border();
-    for row in [1, 3, 4] {
+    // Getting down and up again takes the time of BN. Running is free.
+    for (row, spent) in [(1, 0), (3, 200), (4, 600)] {
         let mut game = reload(&origin);
         game.scenario_action("open_movement").unwrap();
         game.pick("movement-mode", row, '.').unwrap();
@@ -274,7 +275,7 @@ fn chart_walk_returns_to_walking_only_when_the_survivor_departs() {
         assert!(!game.mission.world.is_running());
         assert_eq!(
             game.mission.world.elapsed_moves(),
-            origin.mission.world.elapsed_moves()
+            origin.mission.world.elapsed_moves() + spent
         );
         assert_eq!(position(&game), position(&origin));
         manual.scenario_action("open_movement").unwrap();

@@ -411,18 +411,20 @@ impl SafeMode {
         let data = world.map().catalog();
         let scenario = world.scenario_origin().is_some();
         let warning = move |ko: &str, en: &str| {
-            let (ko, en) = if scenario {
-                (
-                    format!("안전 모드 · {ko} 발견!  ' 무시  ! 끄기"),
-                    format!("Safe mode: spotted {en}!  ' Ignore  ! Disable"),
-                )
+            // The words of `game::check_safe_mode_allowed`. A browser puts
+            // the present keys in the place of `!` and `'`.
+            if scenario {
+                let ko =
+                    format!("{ko} 발견--안전 모드가 켜져 있습니다! (끄기: !, 이 몬스터 무시: ')");
+                let en = format!(
+                    "Spotted {en}--safe mode is on! (Press ! to turn it off, Press ' to ignore monster)"
+                );
+                Message::new(Tone::Warn, &ko, &en)
             } else {
-                (
-                    format!("안전 모드: {ko} 발견!"),
-                    format!("Safe mode: spotted {en}!"),
-                )
-            };
-            Message::new(Tone::Danger, &ko, &en)
+                let ko = format!("안전 모드: {ko} 발견!");
+                let en = format!("Safe mode: spotted {en}!");
+                Message::new(Tone::Danger, &ko, &en)
+            }
         };
         // The same rule and saved identity apply before crossing an edge,
         // while inside that area and after returning to it.
@@ -665,11 +667,17 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
                 game.safe_mode.ignored.extend(seen);
                 ("적을 무시합니다.", "Ignoring enemy!")
             };
-            game.tell(Message::new(Tone::Plain, ko, en));
+            game.tell(Message::new(Tone::Info, ko, en));
             Ok(Step::Changed)
         }
         Deed::Act(TOGGLE) => {
             game.safe_mode.enabled = !game.safe_mode.enabled;
+            let (ko, en) = if game.safe_mode.enabled {
+                ("안전 모드를 켰습니다.", "Safe mode ON!")
+            } else {
+                ("안전 모드를 껐습니다.", "Safe mode OFF!")
+            };
+            game.tell(Message::new(Tone::Info, ko, en));
             Ok(Step::Changed)
         }
         Deed::Act(ADD) => Ok(Step::Text {

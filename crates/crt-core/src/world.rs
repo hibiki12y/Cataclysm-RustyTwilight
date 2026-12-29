@@ -504,6 +504,8 @@ pub struct World<'a> {
     damage_taken: u16,
     collapse: Option<settlement::Collapse>,
     blocked_damage: u16,
+    /// Moves that the last action was charged. Feedback only, never saved.
+    moves_charged: u32,
     last_hit: Option<(BodyPart, u16)>,
     damage_dealt: u16,
     last_target: Option<ZombieKind<'a>>,
@@ -641,6 +643,7 @@ impl<'a> World<'a> {
             damage_taken: 0,
             collapse: None,
             blocked_damage: 0,
+            moves_charged: 0,
             last_hit: None,
             damage_dealt: 0,
             suffer_delay: 0,
@@ -705,6 +708,12 @@ impl<'a> World<'a> {
     /// Actual health lost during the last player action, summed across attackers.
     pub fn damage_taken(&self) -> u16 {
         self.damage_taken
+    }
+
+    /// Moves that the last action was charged, before the speed of the
+    /// survivor turned them into time. Activities and waits charge none.
+    pub fn moves_charged(&self) -> u32 {
+        self.moves_charged
     }
 
     /// Damage stopped by armor across all hits during the last action.
@@ -927,6 +936,7 @@ impl<'a> World<'a> {
             damage_taken: self.damage_taken,
             collapse: self.collapse,
             blocked_damage: self.blocked_damage,
+            moves_charged: self.moves_charged,
             last_hit: self.last_hit,
             damage_dealt: self.damage_dealt,
             last_target: self.last_target,
@@ -1067,6 +1077,7 @@ impl<'a> World<'a> {
         self.collapse = None;
         self.forget_environmental_harm();
         self.blocked_damage = 0;
+        self.moves_charged = 0;
         self.last_hit = None;
         self.last_pickups.clear();
         self.last_pickup_blocked = false;
@@ -1565,6 +1576,7 @@ impl<'a> World<'a> {
         reach: bool,
     ) {
         let elapsed = self.thaw(elapsed);
+        self.moves_charged = self.moves_charged.saturating_add(cost);
         let start = self.elapsed_moves;
         self.ledger_clock = Some(start);
         self.tend_fuses();

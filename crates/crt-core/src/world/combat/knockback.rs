@@ -408,7 +408,7 @@ impl World<'_> {
 
     /// ROUGH ground against thin footwear, or SHARP ground against a body
     /// that is not proof against a cut of 10.
-    fn hurts_to_step(&self, p: Point) -> bool {
+    pub(in crate::world) fn hurts_to_step(&self, p: Point) -> bool {
         let flag = |at, name| self.map.at(at).is_some_and(|c| has_flag(c, name));
         let new = |name| flag(p, name) && !flag(self.player, name);
         let foot = |side| match side {
@@ -1283,5 +1283,26 @@ mod tests {
         let mut crowded = lane("......", 1, 1);
         crowded.spawn_monster(p(2), "mon_zombie").unwrap();
         assert!(!crowded.may_follow(p(2)), "occupied");
+    }
+
+    /// game::prompt_dangerous_tile and "Dive into the water?" ask before a
+    /// normal step. Put each kind of square beside the survivor. Plain floor
+    /// and a creature that attacks anyway need no question.
+    #[test]
+    fn a_step_names_what_bn_asks_about() {
+        use crate::{Direction::East, StepDanger, StepWarning};
+        assert!(lane("......", 1, 1).step_warning(East).is_none());
+        let sharp = lane(".._...", 1, 1);
+        let Some(StepWarning::Danger(found)) = sharp.step_warning(East) else {
+            panic!("SHARP");
+        };
+        assert!(matches!(found[..], [StepDanger::Ground(at)] if at == p(2)));
+        let shore = lane("..~...", 1, 1);
+        assert!(matches!(shore.step_warning(East), Some(StepWarning::Water)));
+        let swimmer = lane(".~~...", 1, 1);
+        assert!(swimmer.step_warning(East).is_none(), "already in the water");
+        let mut enemy = lane(".._...", 1, 1);
+        enemy.spawn_monster(p(2), "mon_zombie").unwrap();
+        assert!(enemy.step_warning(East).is_none(), "an attack");
     }
 }

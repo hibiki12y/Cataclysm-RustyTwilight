@@ -336,6 +336,7 @@ impl Session<'_> {
             self.commands.truncate(self.committed);
             self.commands.push(step_key(dir));
             self.commit_commands();
+            self.count_elapsed();
         }
         Ok(())
     }

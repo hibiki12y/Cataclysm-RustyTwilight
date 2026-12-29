@@ -118,12 +118,6 @@ impl Session<'_> {
             }
             "safemode" => {
                 self.perform(&safe_mode::PANEL, 0, Deed::Act(safe_mode::TOGGLE))?;
-                let (ko, en) = if self.safe_mode.enabled {
-                    ("안전 모드를 켰습니다.", "Safe mode ON!")
-                } else {
-                    ("안전 모드를 껐습니다.", "Safe mode OFF!")
-                };
-                self.tell(Message::new(Tone::Plain, ko, en));
                 Ok(())
             }
             "haul" => {
@@ -239,6 +233,46 @@ fn movement_row(world: &crt_core::World) -> u64 {
     }
 }
 
+/// The messages of `avatar::set_movement_mode` between two rows of the menu.
+fn movement_words(mech: bool, from: u64, to: u64) -> (&'static str, &'static str) {
+    match (mech, from, to) {
+        (true, _, 1) => (
+            "메크의 다리 출력을 최대로 올립니다.",
+            "You set the power of your mech's leg servos to maximum.",
+        ),
+        (true, _, 2) => (
+            "메크의 다리 출력을 빠른 걸음에 맞춥니다.",
+            "You set your mech's leg power to a loping fast walk.",
+        ),
+        (true, ..) => (
+            "메크의 다리 출력을 최소로 낮춥니다.",
+            "You reduce the power of your mech's leg servos to minimum.",
+        ),
+        (_, 4, 1) => (
+            "땅에서 일어나 달리기 시작합니다.",
+            "You get up from the ground and start running.",
+        ),
+        (_, 3, 1) => (
+            "일어서서 달리기 시작합니다.",
+            "You stand up and start running.",
+        ),
+        (_, _, 1) => ("달리기 시작합니다.", "You start running."),
+        (_, 4, 2) => ("땅에서 일어납니다.", "You get up from the ground."),
+        (_, 3, 2) => ("일어섭니다.", "You stand up."),
+        (_, _, 2) => ("걷기 시작합니다.", "You start walking."),
+        (_, 4, 3) => (
+            "엎드린 자세에서 웅크린 자세로 일어납니다.",
+            "You rise from prone to a crouch.",
+        ),
+        (_, _, 3) => ("웅크립니다.", "You start crouching."),
+        (_, 3, _) => (
+            "웅크린 자세에서 엎드립니다.",
+            "You go prone from a crouching position.",
+        ),
+        _ => ("땅에 엎드립니다.", "You drop to the ground."),
+    }
+}
+
 pub(super) const MOVEMENT: PanelDef = PanelDef {
     id: "movement-mode",
     key: None,
@@ -286,14 +320,29 @@ pub(super) const MOVEMENT: PanelDef = PanelDef {
             return Ok(Step::Close);
         }
         match next {
-            1 => ensure!(
-                world.apply(Action::ToggleRun) == Outcome::Running,
-                "cannot run"
-            ),
+            1 if world.apply(Action::ToggleRun) != Outcome::Running => {
+                let legs = world.injuries().is_some_and(|body| !body.can_run());
+                let (ko, en) = if legs {
+                    (
+                        "달리려면 멀쩡한 다리가 두 개 필요합니다.",
+                        "You need two functional legs to run.",
+                    )
+                } else {
+                    ("너무 지쳐서 달릴 수 없습니다.", "You're too tired to run.")
+                };
+                game.observe_message(Message::new(Tone::Danger, ko, en));
+                return Ok(Step::Close);
+            }
+            1 => {}
             2 => world.set_posture(Posture::Standing)?,
             3 => world.set_posture(Posture::Crouching)?,
             4 => world.set_posture(Posture::Prone)?,
             _ => bail!("invalid movement mode"),
+        }
+        // Somebody knocked down can still lie there after the attempt.
+        if movement_row(world) == next {
+            let (ko, en) = movement_words(world.is_riding(), current, next);
+            game.tell(Message::new(Tone::Plain, ko, en));
         }
         Ok(Step::Then(After::Map))
     },

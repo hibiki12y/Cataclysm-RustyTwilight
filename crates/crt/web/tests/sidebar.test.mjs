@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { sanitizePreferences, toggleSidebarPanel } from '../protocol.js';
-import { renderMenuModal, renderSidebar } from '../panels.js';
+import { logLineClass, moveModeBadge, renderMenuModal, renderSidebar } from '../panels.js';
 import {
   clockText, compassData, drawPixelMinimap, focusClass, headingIndex, hpBar, limbLabelClass, mendingBar,
   moodFace, moveSidebarCursor, nearbyOvermap, painLabel, panelShown, reserveClass, roundUp, SIDEBAR_PANELS, weatherClass,
@@ -27,6 +27,20 @@ function fakeDocument(t) {
 
 const find = (node, cls) => [node, ...node.children.flatMap(child => find(child, cls))]
   .filter((one, i) => i > 0 || one.className?.split(' ').includes(cls));
+
+/// `move_mode_string` and `move_mode_color` name the mode also in a vehicle,
+/// and `game_message::get_color` dims a line by its age. Compare each result
+/// with the BN tables, because the server sends only names.
+test('the movement mode and the age of a message take the BN colors', () => {
+  assert.deepEqual(moveModeBadge({ gait: 'crouch', speed: 90, pace: { by: 'driving', speed: 3 } }),
+    { code: 'C', speed: 90, cls: 'bn-fg-lblue' });
+  assert.deepEqual(['walk', 'run', 'prone'].map(gait => moveModeBadge({ gait }).code + moveModeBadge({ gait }).cls),
+    ['Wbn-fg-gray', 'Rbn-fg-red', 'Pbn-fg-brown']);
+  assert.equal(logLineClass('plain', undefined), '');
+  assert.equal(logLineClass('plain', 'old'), 'log-old');
+  assert.equal(logLineClass('info', undefined), 'log-info');
+  assert.equal(logLineClass('danger', 'recent'), 'log-danger log-recent');
+});
 
 /// The bars, colors and words must be the ones that BN prints. The expected
 /// values come from get_hp_bar, morale_emotion, focus_color and print_wv_vols.
@@ -152,6 +166,10 @@ test('the status line does not repeat as a warning', t => {
     return bnAlerts.children.map(node => node.textContent);
   };
   assert.deepEqual(alerts('evac shelter (169,267) Z+0  SAFE  Walking'), []);
+  // The Move row has the letter of a crouching or lying survivor.
+  for (const pace of ['Crouching', 'Prone', '웅크림', '엎드림']) {
+    assert.deepEqual(alerts(`evac shelter (169,267) Z+0  ${pace}`), []);
+  }
   assert.equal(alerts('Find the lab').length, 1);
 });
 

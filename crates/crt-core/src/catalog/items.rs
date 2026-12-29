@@ -172,7 +172,8 @@ pub struct ItemDefinition {
     /// knows it.
     #[serde(skip)]
     pub name_context: Option<String>,
-    /// The plural English form of `name`, when BN gives `str_pl`.
+    /// The plural English form of `name`, when BN gives `str_pl` or, for the
+    /// same form, `str_sp`. Without one BN adds an `s`.
     #[serde(skip)]
     pub name_plural: Option<String>,
     pub symbol: char,
@@ -1608,7 +1609,7 @@ impl Loaded {
             .map(str::to_owned);
         def.name_plural = record
             .get("name")
-            .and_then(|name| name["str_pl"].as_str())
+            .and_then(|name| name["str_pl"].as_str().or_else(|| name["str_sp"].as_str()))
             .map(str::to_owned);
         if let Some(n) = assigned(&record, "price", def.price, money)? {
             ensure!(n >= 0, "negative price");

@@ -46,7 +46,7 @@ impl Language {
         }
     }
 
-    pub(super) fn field_name(self, kind: FieldKind) -> &'static str {
+    pub(crate) fn field_name(self, kind: FieldKind) -> &'static str {
         match kind {
             FieldKind::Fire => self.text("불", "Fire"),
             FieldKind::Smoke => self.text("연기", "Smoke"),

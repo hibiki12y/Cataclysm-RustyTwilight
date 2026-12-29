@@ -37,6 +37,7 @@ pub(super) const AQUA: Color = Color::RGB(111, 218, 201);
 pub(super) const WHITE: Color = Color::RGB(231, 237, 232);
 pub(super) const RED: Color = Color::RGB(252, 118, 101);
 pub(super) const MUTED: Color = Color::RGB(153, 174, 183);
+const BLUE: Color = Color::RGB(120, 170, 255);
 pub(super) const LINE: Color = Color::RGB(54, 73, 81);
 pub(super) const PANEL: Color = Color::RGB(25, 35, 41);
 pub(super) const BUTTON: Color = Color::RGB(36, 50, 57);
@@ -56,6 +57,7 @@ impl From<Tone> for Color {
             Tone::Warn => AMBER,
             Tone::Danger => RED,
             Tone::Muted => MUTED,
+            Tone::Info => BLUE,
         }
     }
 }
@@ -491,7 +493,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         self.fill(Rect::new(340, 270, 600, 250), PANEL)?;
         self.border(Rect::new(340, 270, 600, 250), LINE)?;
         self.fill(Rect::new(340, 270, 600, 4), RUST)?;
-        self.text(376, 296, 528, 2, prompt.title, AMBER)?;
+        self.text(376, 296, 528, 2, &prompt.title, AMBER)?;
         self.text(376, 344, 528, 1, prompt.detail, WHITE)?;
         for (x, answer) in [376, 652].into_iter().zip(&prompt.answers) {
             let key = answer.key.map_or(' ', |key| key.to_ascii_uppercase());

@@ -92,6 +92,16 @@ function warningKeys(text, bindings) {
   if (!bindings || (bindings.ignore_enemy == null && bindings.safemode == null)) return text;
   const ignore = bindings.ignore_enemy ?? "'";
   const disable = bindings.safemode ?? '!';
+  // `press_x` of Bright Nights says "Try" where no key is bound.
+  for (const [tail, now] of [
+    [" (Press ! to turn it off, Press ' to ignore monster)", (off, skip) =>
+      ` (${off ? 'Press ' + off : 'Try'} to turn it off, ${skip ? 'Press ' + skip : 'Try'} to ignore monster)`],
+    [" (끄기: !, 이 몬스터 무시: ')", (off, skip) =>
+      ` (끄기: ${off || '키 없음'}, 이 몬스터 무시: ${skip || '키 없음'})`],
+  ]) {
+    if (text.endsWith(tail)) return text.slice(0, -tail.length) + now(disable, ignore);
+  }
+  // Older saves keep the legend that their warnings had.
   const action = (key, label) => key ? '  ' + key + ' ' + label : '';
   for (const [prefix, ignoreLabel, disableLabel] of [
     ['안전 모드 · ', '무시', '끄기'],
@@ -154,7 +164,7 @@ function sidebarStyleLabel(id, lang) {
 
 /**
  * @param {unknown} tone
- * @returns {'plain' | 'good' | 'warn' | 'danger' | 'muted'}
+ * @returns {'plain' | 'good' | 'warn' | 'danger' | 'muted' | 'info'}
  */
 function safeTone(tone) {
   switch (tone) {
@@ -162,10 +172,21 @@ function safeTone(tone) {
     case 'warn':
     case 'danger':
     case 'muted':
+    case 'info':
       return tone;
     default:
       return 'plain';
   }
+}
+
+/**
+ * The colour of a line of the sidebar log: its kind and its age.
+ * @param {string} tone
+ * @param {string | undefined} age
+ */
+export function logLineClass(tone, age) {
+  const kind = tone === 'plain' ? '' : `log-${tone}`;
+  return age === 'recent' || age === 'old' ? `${kind} log-${age}`.trim() : kind;
 }
 
 function toneFgClass(tone) {
@@ -173,21 +194,22 @@ function toneFgClass(tone) {
 }
 
 /**
- * @param {any} pace
+ * `move_mode_string` and `move_mode_color`: the letter of the mode, also on
+ * board a vehicle.
+ * @param {any} hud
  * @returns {{ code: string, speed: number, cls: string }}
  */
-function paceMoveBadge(pace) {
-  if (!pace || typeof pace !== 'object') return { code: 'W', speed: 100, cls: 'bn-fg-gray' };
-  const spd = Number.isFinite(pace.speed) ? pace.speed : 100;
-  switch (pace.by) {
-    case 'running':
-      return { code: 'R', speed: spd, cls: 'bn-fg-red' };
-    case 'driving':
-      return { code: 'D', speed: spd, cls: 'bn-fg-lcyan' };
-    case 'passenger':
-      return { code: 'P', speed: spd, cls: 'bn-fg-lblue' };
+export function moveModeBadge(hud) {
+  const speed = Number.isFinite(hud?.speed) ? hud.speed : 100;
+  switch (hud?.gait) {
+    case 'run':
+      return { code: 'R', speed, cls: 'bn-fg-red' };
+    case 'crouch':
+      return { code: 'C', speed, cls: 'bn-fg-lblue' };
+    case 'prone':
+      return { code: 'P', speed, cls: 'bn-fg-brown' };
     default:
-      return { code: 'W', speed: spd, cls: 'bn-fg-gray' };
+      return { code: 'W', speed, cls: 'bn-fg-gray' };
   }
 }
 
@@ -664,8 +686,8 @@ function isRedundantObjectiveLine(line, placeLabel, zoneLabel) {
   rest = rest
     .replace(/\(\s*-?\d+\s*,\s*-?\d+\s*\)/g, ' ')
     .replace(/\bZ[+-]?\d+\b/gi, ' ')
-    .replace(/\b(?:SAFE|walking|running|walk|run|passenger|driving|drive)\b(?:\s+[+-]?\d+)?/gi, ' ')
-    .replace(/(?:안전|걷기|달리기|동승 중|동승|운전)(?:\s+[+-]?\d+)?/g, ' ')
+    .replace(/\b(?:SAFE|walking|running|crouching|prone|walk|run|passenger|driving|drive)\b(?:\s+[+-]?\d+)?/gi, ' ')
+    .replace(/(?:안전|걷기|달리기|웅크림|엎드림|동승 중|동승|운전)(?:\s+[+-]?\d+)?/g, ' ')
     .replace(/[\s·\-:|/]+/g, '');
   return rest.length === 0;
 }
@@ -727,8 +749,8 @@ export function renderSidebar(els, state, handlers = {}) {
     const stamNode = hud?.stamina
       ? barNode(hpBar(hud.stamina.value, hud.stamina.max))
       : el('span', 'bn-val bn-fg-gray', '-----');
-    const pace = paceMoveBadge(hud?.pace);
-    const moveCost = typeof hud?.move_cost === 'number' ? hud.move_cost : 100;
+    const pace = moveModeBadge(hud);
+    const moveCost = typeof hud?.move_cost === 'number' ? hud.move_cost : 0;
 
     els.bnChar.appendChild(kvCell(tr(lang, '소리:', 'Sound:'), '', '', sndNode));
     els.bnChar.appendChild(kvCell(tr(lang, '기분:', 'Mood :'), '', '', moodNode));
@@ -1060,11 +1082,11 @@ export function renderSidebar(els, state, handlers = {}) {
           : entry.kind === 'refused'
             ? 'danger'
             : 'plain';
-      li.className = tone === 'plain' ? '' : `log-${tone}`;
+      li.className = logLineClass(tone, entry.age);
       const message = warningKeys(String(entry.text ?? ''), bindings);
       li.appendChild(el('span', '', redactApproxClockText(message, approxActive)));
       if (typeof entry.count === 'number' && entry.count > 1) {
-        li.appendChild(el('span', 'log-count', ` x${entry.count}`));
+        li.appendChild(el('span', 'log-count', ` x ${entry.count}`));
       }
       els.messageLog.appendChild(li);
     }
@@ -4964,7 +4986,7 @@ export function renderQuestionModal(questionModal, snapshot, role, handlers) {
   card.setAttribute('role', 'alertdialog');
   card.setAttribute('aria-modal', 'true');
   card.appendChild(el('h2', 'dialog-title', prompt.title ?? ''));
-  card.appendChild(el('p', 'dialog-detail', prompt.detail ?? ''));
+  if (prompt.detail) card.appendChild(el('p', 'dialog-detail', prompt.detail));
 
   const actions = el('div', 'dialog-actions');
   const answers = Array.isArray(prompt.answers) ? prompt.answers : [];
@@ -4981,7 +5003,7 @@ export function renderQuestionModal(questionModal, snapshot, role, handlers) {
     actions.appendChild(btn);
   });
   card.appendChild(actions);
-  card.appendChild(el('p', 'dialog-hint', prompt.hint ?? ''));
+  if (prompt.hint) card.appendChild(el('p', 'dialog-hint', prompt.hint));
   questionModal.appendChild(card);
 }
 
@@ -5815,7 +5837,7 @@ export function renderLogModal(logModal, open, entries, lang, approxActive, hand
       const message = warningKeys(String(entry.text ?? ''), handlers?.bindings);
       li.appendChild(el('span', '', redactApproxClockText(message, approxActive)));
       if (typeof entry.count === 'number' && entry.count > 1) {
-        li.appendChild(el('span', 'log-count', ` x${entry.count}`));
+        li.appendChild(el('span', 'log-count', ` x ${entry.count}`));
       }
       ul.appendChild(li);
     }
