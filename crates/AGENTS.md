@@ -778,6 +778,9 @@
   turn, since a silent step can move the rider without a footstep event.
 - Place test equipment on an accessible neighboring square before pickup.
   Initial item placement rejects the survivor’s square.
+  Use the shelter from `web::creation::tests::travel` for capacity prompts.
+  The shelter in `client::tests` starts with automatic pickup. Check both
+  question stages before and after a save, including the item in hand.
 - When testing mission rewards, reject a second hand-in and compare
   the saved bytes as well as the report. Activate combat before hazard
   fields in tests that ride an animal received as a mission reward.

@@ -371,6 +371,25 @@ impl View {
         lines
     }
 
+    /// The same question and physical choices feed both the terminal and
+    /// the browser. No selection key depends on a translated item name.
+    pub(super) fn pickup_question(&self, session: &Session) -> Option<String> {
+        let choice = session.menu.pickup.as_ref()?.overflow?;
+        let world = &session.mission.world;
+        let id = if choice.disposing {
+            choice.held?
+        } else {
+            session.menu.id?
+        };
+        let name = self.instance_name(&session.mission, world.instance(id)?);
+        Some(match (choice.disposing, self.language.korean()) {
+            (false, false) => format!("Not enough capacity to stash {name}."),
+            (false, true) => format!("{name} 보관 공간이 부족합니다."),
+            (true, false) => format!("What do you want to do with your {name}?"),
+            (true, true) => format!("손에 든 {name}, 어떻게 할까요?"),
+        })
+    }
+
     pub(super) fn items(
         &self,
         session: &Session,
@@ -386,6 +405,24 @@ impl View {
         let width = usize::from(cols.min(85) - 4);
         let line = |text: &str| format!("  {}", fit_name(text, width));
         let rule = self.paint(DIM, line(&"─".repeat(width)));
+        if let Some(question) = self.pickup_question(session) {
+            let wrap = |text: &str| super::panels::wrap(text, width);
+            let mut lines = wrap(&question)
+                .iter()
+                .map(|s| self.paint(AMBER, line(s)))
+                .collect::<Vec<_>>();
+            lines.push(rule);
+            for option in self.language.choices(session) {
+                let key = option.key.expect("pickup option");
+                lines.extend(
+                    wrap(&format!("[{key}] {}", option.label))
+                        .iter()
+                        .map(|s| line(s)),
+                );
+            }
+            lines.push(line(tr("[Esc] 그만두기", "[Esc] Cancel pickup")));
+            return lines;
+        }
         let index = menu.index(items);
         let selected = index.map(|i| items[i]);
         let stacks = menu.stacks(world, session.mode);
@@ -829,6 +866,10 @@ impl View {
             } else if nearby {
                 let take = tr("줍기", "Take");
                 match world.pickup_preview(it.id) {
+                    Outcome::Worn(_) | Outcome::Wielded(_) if session.mission.scenario_world() => (
+                        tr("처리 방법 선택", "Choose action"),
+                        Err(Outcome::NoStorage),
+                    ),
                     Outcome::Wielded(_) => (tr("집어 들기", "Wield"), Ok(MOVES_PER_TURN)),
                     Outcome::Worn(_) => (tr("집어 입기", "Wear"), Ok(MOVES_PER_TURN)),
                     Outcome::PickedUp(_) => (take, Ok(MOVES_PER_TURN)),
@@ -1505,6 +1546,11 @@ impl View {
             tr(
                 "위험한 운반 허용  ·  무게 한도의 4배까지",
                 "Dangerous pickups allowed up to 4× safe weight",
+            )
+        } else if world.manual_pickup() && session.mission.scenario_world() {
+            tr(
+                "수납 공간이 부족하면 장비할지 묻습니다.",
+                "Choose before equipping when storage is full.",
             )
         } else if world.manual_pickup() && world.combat_enabled() {
             tr(

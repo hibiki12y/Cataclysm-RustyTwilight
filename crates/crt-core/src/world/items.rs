@@ -48,6 +48,7 @@ pub(in crate::world) use native::split_wear;
 mod nesting;
 pub(in crate::world) use nesting::stays_inside;
 mod overflow;
+mod pickup;
 pub(super) use overflow::{ItemDrop, LiquidDrop};
 #[cfg(test)]
 mod powered_tests;
@@ -1528,6 +1529,10 @@ impl World<'_> {
 
     pub(super) fn pickup(&mut self, id: u64) -> Outcome {
         let preview = self.pickup_preview(id);
+        self.finish_pickup(id, preview)
+    }
+
+    fn finish_pickup(&mut self, id: u64, preview: Outcome) -> Outcome {
         let worn = matches!(preview, Outcome::Worn(_));
         match preview {
             Outcome::Wielded(_) => self.items.equip_weapon(Some(id)),
@@ -1570,6 +1575,7 @@ impl World<'_> {
             return Err(Outcome::CannotDrop);
         }
         if item.equipped
+            && self.weapon_instance() != Some(id)
             && (self.armor_stats(item.kind).is_some() || self.splint_kind(item.kind).is_some())
         {
             if self.limited_inventory()
@@ -1728,7 +1734,7 @@ impl World<'_> {
             return Outcome::Blocked;
         };
         let kind = item.kind;
-        let wieldable = self.can_wield_instance(id, kind);
+        let wieldable = self.weapon_instance() == Some(id) || self.can_wield_instance(id, kind);
         // Cuffs on the wrists stay, and nothing else can be taken in hand.
         if self
             .cuffs_locked()
@@ -2070,10 +2076,8 @@ impl World<'_> {
     }
 
     fn equipped_weapon_stats(&self) -> Option<WeaponStats> {
-        self.weapon().map(|item| {
-            self.weapon_stats(item)
-                .expect("placed weapon requires stats")
-        })
+        // Holding a garment during pickup gives it no weapon profile.
+        self.weapon().and_then(|item| self.weapon_stats(item))
     }
 
     /// Damage per strike before limiting the hit to the target's remaining HP.

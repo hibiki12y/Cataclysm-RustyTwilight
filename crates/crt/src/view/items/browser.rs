@@ -66,6 +66,8 @@ struct ChosenRow {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 struct PickupState {
     cargo: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    overflow: Option<String>,
     marked: u32,
     quantity: u32,
     prefix: Option<String>,
@@ -500,7 +502,12 @@ impl View {
         let menu = &session.menu;
         let pickup = menu.pickup.as_ref()?;
         let world = &session.mission.world;
-        let (items, marked, load) = menu.pickup_sheet_rows(world);
+        let overflow = self.pickup_question(session);
+        let (items, marked, load) = if overflow.is_some() {
+            (Vec::new(), 0, world.load())
+        } else {
+            menu.pickup_sheet_rows(world)
+        };
         let selected = items
             .iter()
             .position(|row| menu.id.map_or(true, |id| row.item.id == id));
@@ -583,6 +590,7 @@ impl View {
             compared: None,
             pickup: Some(PickupState {
                 cargo: pickup.choose_cargo(),
+                overflow,
                 marked,
                 quantity: pickup.quantity,
                 prefix: pickup.extended.clone(),

@@ -1306,8 +1306,7 @@ impl World<'_> {
             if Some(id) == saved.weapon {
                 ensure!(
                     self.implant_weapon().is_none()
-                        && (self.can_wield_instance(id, kind)
-                            || self.item_id(kind) == "e_handcuffs"),
+                        && (self.can_hold_pickup(id, kind) || self.item_id(kind) == "e_handcuffs"),
                     "invalid wielded weapon"
                 );
                 self.items.equip_weapon(Some(id));

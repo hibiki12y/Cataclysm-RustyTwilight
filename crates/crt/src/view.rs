@@ -1855,6 +1855,21 @@ impl View {
             ),
             Outcome::FullHealth => tr("체력이 가득 찼습니다.", "Already at full health."),
             Outcome::NoBandage => tr("붕대가 없습니다.", "No bandages left."),
+            Outcome::Wielded(item)
+                if game
+                    .world
+                    .last_pickups()
+                    .iter()
+                    .any(|&(kind, _)| kind == item) =>
+            {
+                let name = self.name_of(game, game.world.weapon_instance(), item);
+                description = if self.language.korean() {
+                    format!("{name}(을)를 손에 들었습니다.")
+                } else {
+                    format!("Wielding - {name}")
+                };
+                &description
+            }
             Outcome::Wielded(Item::Bat) => tr("방망이를 들었습니다.", "Wielding the bat."),
             Outcome::Wielded(Item::Cudgel) => tr("곤봉을 들었습니다.", "Wielding the cudgel."),
             Outcome::Wielded(Item::Flail) => tr("도리깨를 들었습니다.", "Wielding the flail."),

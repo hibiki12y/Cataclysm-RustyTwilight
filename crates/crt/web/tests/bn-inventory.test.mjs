@@ -474,3 +474,36 @@ test('refused items keep their name and the reason in place of the figures', t =
   assert.match(refused.attributes['aria-label'], /You need a source of fire!/);
   assert.deepEqual(input('reload_item', 'r'), press({ char: 'r' }));
 });
+
+/// A second Enter or held key must never equip an overflowing item. Both
+/// input methods send the exact action of this physical copy and prompt.
+test('capacity and weapon disposal choices use physical ids and have no default action', t => {
+  const { modal, sent, show } = inventoryPanel(t);
+  for (const [overflow, keys] of [['Not enough capacity to stash sheet.', 'Ww'], ['Dispose of knife?', '12']]) {
+    const actions = [...keys].map(key => ({
+      key, label: 'Choose ' + key, pick: { cmd: 'action', id: 'pickup/overflow/' + id + '/237/' + key },
+    }));
+    const state = { ...pickup, actions, inventory: {
+      ...pickup.inventory, rows: [], total: 0, selected: null, details: null,
+      pickup: { ...pickup.inventory.pickup, overflow, marked: 0, quantity: 0 },
+    } };
+    show(state, 'en');
+    assert(modal.textContent.includes(overflow));
+    assert.equal(modal.all('inventory-row').length, 0);
+    assert.equal(modal.all('inventory-primary').length, 0);
+    const choices = modal.all('inventory-action');
+    assert.equal(choices.length, 2);
+    for (const [index, choice] of actions.entries()) {
+      choices[index].handlers.click();
+      assert.deepEqual(sent.at(-1), choice.pick);
+      assert.deepEqual(input(null, choice.key, state), { kind: 'command', command: choice.pick });
+      assert.deepEqual(input(null, { key: choice.key, repeat: true }, state), { kind: 'local', action: 'noop' });
+    }
+    for (const key of ['Enter', '.', 'ArrowRight', keys === '12' ? 'w' : '2']) {
+      assert.deepEqual(input(null, key, state), { kind: 'local', action: 'noop' });
+    }
+    assert.deepEqual(input(null, 'Escape', state), press('esc'));
+    modal.all('pickup-cancel')[0].handlers.click();
+    assert.deepEqual(sent.at(-1), { cmd: 'back' });
+  }
+});

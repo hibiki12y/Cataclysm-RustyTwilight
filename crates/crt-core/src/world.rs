@@ -129,6 +129,15 @@ const SHIELD_SEED: u64 = 0x7368_6965_6c64_726e;
 const INJURY_SEED: u64 = 0x696e_6a75_7279_726e;
 const WEAR_SEED: u64 = 0x7765_6172_5f72_6e67;
 
+/// Explicit answers to BN's capacity and weapon disposal questions.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PickupGear {
+    Wear,
+    Wield,
+    StowAndWield,
+    DropAndWield,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Action {
     Step(Direction),
@@ -169,6 +178,7 @@ pub enum Action {
     ToggleInstance(u64),
     SetShieldSide(u64, Side),
     Pickup(u64),
+    EquipPickup(u64, PickupGear),
     Consume(u64),
     /// Eat or drink in spite of the warnings of the meal.
     ConsumeAnyway(u64),
@@ -1254,6 +1264,7 @@ impl<'a> World<'a> {
                 self.set_shield_side(id, side)
             }
             Action::Pickup(id) => self.pickup(id),
+            Action::EquipPickup(id, gear) => self.equip_pickup(id, gear, &mut cost),
             Action::Consume(id) | Action::ConsumeAnyway(id) => {
                 cost = self.food(id).map_or(250, |f| self.consume_moves(f.kind));
                 match self.consume_food(id, matches!(action, Action::ConsumeAnyway(_))) {

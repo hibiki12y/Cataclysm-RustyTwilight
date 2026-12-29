@@ -4775,7 +4775,8 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
   delete modal.dataset.frame;
   const info = sheet.details;
   const pickup = sheet.pickup;
-  if (pickup && pickup.cargo == null) modal.dataset.frame = 'pickup';
+  const picking = pickup && pickup.cargo == null && !pickup.overflow;
+  if (picking) modal.dataset.frame = 'pickup';
   if (snapshot.item_action === 'inventory_item') modal.dataset.frame = 'item';
   // The choice of an action must not move the information back to its start.
   const oldInfo = modal.querySelector('.is-details .inventory-detail');
@@ -4823,7 +4824,7 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
   const root = el('div', 'inventory-sheet' + (detail ? ' is-details' : pickup ? ' is-pickup' : chosen ? ' is-multi' : ''));
   const header = el('div', 'inventory-header');
   const title = el('div', 'inventory-title', sheet.title);
-  if (pickup?.cargo == null) {
+  if (!pickup || picking) {
     title.appendChild(el('span', 'inventory-position',
       ' ' + (sheet.selected == null ? 0 : sheet.selected + 1) + '/' + sheet.total));
   }
@@ -4837,8 +4838,8 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
     load.appendChild(el('span', carry.vCls, t('부피 (L): ', 'Volume (L): ') + carry.vText));
     header.appendChild(load);
   }
-  header.appendChild(shortcut('Esc', t('뒤로', 'Back'), { cmd: 'back' }, 'inventory-back'));
-  if (pickup && pickup.cargo == null) root.appendChild(pickupHead(pickup.load, lang));
+  if (!pickup?.overflow) header.appendChild(shortcut('Esc', t('뒤로', 'Back'), { cmd: 'back' }, 'inventory-back'));
+  if (picking) root.appendChild(pickupHead(pickup.load, lang));
   root.appendChild(header);
   if (snapshot.item_action === 'inventory') {
     const letters = sheet.rows.filter(row => row.letter).length;
@@ -4873,6 +4874,18 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
     if (refused) message.textContent = refusalText(refused, lang);
     else message.appendChild(renderSpans(notice, snapshot.hud?.approx_clock && !snapshot.hud?.clock));
     root.appendChild(message);
+  }
+
+  if (pickup?.overflow) {
+    const choices = el('div', 'pickup-sources');
+    choices.appendChild(el('div', 'bn-fg-yellow', pickup.overflow));
+    for (const action of actions) {
+      choices.appendChild(shortcut(action.key, action.label, action.pick, 'inventory-action'));
+    }
+    choices.appendChild(shortcut('Esc', t('줍기 취소', 'Cancel pickup'), { cmd: 'back' }, 'inventory-tool pickup-cancel'));
+    root.appendChild(choices);
+    modal.appendChild(root);
+    return;
   }
 
   if (pickup?.cargo != null) {
