@@ -975,7 +975,11 @@ impl World<'_> {
                 idle = 0;
             }
             let before = self.watch();
+            let start = self.elapsed_moves;
             let finish = (job.finish)(self, work)?;
+            // A climb or a leap spends its time here and not as work.
+            let elapsed = u32::try_from(self.elapsed_moves - start).unwrap_or(u32::MAX);
+            report.moves = report.moves.saturating_add(elapsed);
             report.said.extend(finish.said);
             if self.hp == 0 {
                 break Ending::dropped(WorkEnd::Disturbed);
