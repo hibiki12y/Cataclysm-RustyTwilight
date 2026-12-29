@@ -55,7 +55,7 @@ mod nearby;
 use nearby::{check_values, Budget};
 pub(super) use nearby::{choose_spawn, Absent, Boarding, Journal, MAX_AREAS, MAX_NEW_OBJECTS};
 pub use nearby::{ImportLimit, LimitExceeded};
-pub use nearby::{NativeLesson, NativeSpellPractice, NativeSpellStudy, NativeStairPush};
+pub use nearby::{LiftFloor, NativeLesson, NativeSpellPractice, NativeSpellStudy, NativeStairPush};
 pub(super) use nearby::{Unsaved, UnsavedState};
 mod options;
 pub(in crate::world) mod progress;

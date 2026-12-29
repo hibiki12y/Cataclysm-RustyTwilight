@@ -16,6 +16,8 @@ impl Monster<'_> {
     pub(super) fn earn_moves(&mut self, credit: u64) {
         let paid = credit.min(self.timers.move_debt);
         self.timers.move_debt -= paid;
+        // A save refuses the mark on a creature that owes nothing.
+        self.timers.script_owes &= self.timers.move_debt > 0;
         self.credit = self.credit.saturating_add(credit - paid);
     }
 

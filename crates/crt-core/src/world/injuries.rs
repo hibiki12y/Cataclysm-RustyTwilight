@@ -1,6 +1,7 @@
 //! Optional human health pools, using a separate stream for wounds and treatment.
 //! The main parts own all effects, even when the hit roll selected an eye.
 
+pub(in crate::world) mod autodoc;
 pub(in crate::world) mod remedies;
 pub(in crate::world) mod splints;
 
