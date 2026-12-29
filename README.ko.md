@@ -209,7 +209,7 @@ docker compose up -d --build
 
 - **튜토리얼**: `crt --tutorial`(터미널·`--graphics`·`--web` 모두 지원)로 BN 튜토리얼 집에서 기본 조작을 익힙니다(기본 저장 파일 `crt-tutorial.json`).
 - **월드·캠페인 옵션**: `--wandering-hordes`는 배회하는 좀비 무리를, `--random-npcs`는 주기적인 무작위 생존자 출현(BN `RANDOM_NPC` / `NPC_DENSITY`)을 켜며, `--rules RELEASE`로 이전 릴리스(`0.209.0` 등) 규칙의 새 캠페인을 시작할 수 있습니다.
-- **번역 파일 배치**: 내장 한국어·영어 UI 문구와 기본 이름표는 별도 파일 없이 동작합니다. 저장소의 `lang/po/<locale>.po` 또는 `lang/mo/<locale>/LC_MESSAGES/cataclysm-bn.mo` 및 모드 `lang/` 카탈로그가 있으면 오프라인으로 자동 적용합니다.
+- **번역 파일 배치**: 내장 한국어·영어 UI 문구와 이름, 대화·임무·표지판·쪽지의 공식 한국어 번역은 별도 파일 없이 동작합니다. 저장소의 `lang/po/<locale>.po` 또는 `lang/mo/<locale>/LC_MESSAGES/cataclysm-bn.mo` 및 모드 `lang/` 카탈로그가 있으면 오프라인으로 자동 적용합니다.
 - **Cargo 기능 플래그**:
   - 기본 빌드: 세 워크스페이스 크레이트(`crt-core`, `crt-kernel`, `crt`) 전체에 `#![forbid(unsafe_code)]`를 적용한 100% 안전 Rust 빌드입니다.
   - `--features graphics`: SDL2 타일 창과 음향(`libsdl2-dev`, `image`, `ttf`, `mixer`).
