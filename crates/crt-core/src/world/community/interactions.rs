@@ -69,6 +69,9 @@ pub enum NpcAction {
 pub struct Conversation {
     pub id: u32,
     pub greeting: String,
+    /// The greeting for a screen in another language.
+    #[serde(skip)]
+    pub speech: super::Speech,
     pub offer: Option<String>,
     pub advice: Option<String>,
     pub reputation: Reputation,
@@ -232,12 +235,13 @@ impl World<'_> {
         let n = self.npc(id).expect("nearby");
         let data = &self.community.as_ref().expect("enabled").data;
         let template = &data.templates()[&n.template];
-        let greeting = self
+        let known = || data.0.greetings.get(topic);
+        let speech = self
             .dave_dialogue(id)
-            .map(|d| d.greeting.to_owned())
+            .map(|d| d.greeting.into())
             .or_else(|| self.talk_greeting(id, topic))
-            .or_else(|| data.0.greetings.get(topic).cloned())
-            .unwrap_or_else(|| data.classes()[&template.class].description.clone());
+            .or_else(|| known().map(|line| line.as_str().into()))
+            .unwrap_or_else(|| data.classes()[&template.class].description.as_str().into());
         let nearby = self.npc_in_reach(n);
         let quest = self.npc_quest(id).filter(|_| nearby);
         let stock = n
@@ -248,7 +252,8 @@ impl World<'_> {
             .collect();
         Ok(Conversation {
             id,
-            greeting,
+            greeting: speech.text(),
+            speech,
             stock,
             offer: quest.map(|q| q.offer.clone()),
             advice: quest.map(|q| q.advice.clone()),

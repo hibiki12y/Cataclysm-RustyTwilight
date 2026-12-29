@@ -219,8 +219,8 @@ impl Languages {
         &self.mods
     }
 
-    /// Call before opening the first locale for a character creator or a
-    /// resumed survivor. Old games retain their original display and search text.
+    /// Call before opening the first locale for a character creator, a resumed
+    /// survivor or an imported world of Bright Nights. Old games retain their original display and search text.
     pub fn enable_survivor_names(&mut self) {
         if !self.survivor_names {
             self.survivor_names = true;

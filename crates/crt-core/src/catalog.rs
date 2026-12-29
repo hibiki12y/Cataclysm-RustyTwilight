@@ -946,6 +946,11 @@ impl Catalog {
         &self.benches
     }
 
+    /// Every text of the data that a terminal can show.
+    pub fn terminal_texts(&self) -> impl Iterator<Item = &str> {
+        self.terminal_texts.0.values().flatten().map(String::as_str)
+    }
+
     pub fn terrains(&self) -> impl ExactSizeIterator<Item = &Definition> {
         self.terrain.entries.values()
     }

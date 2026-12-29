@@ -86,8 +86,10 @@ fn label(language: Language, english: &str) -> String {
     let known = LABELS
         .iter()
         .find(|(en, _)| en.eq_ignore_ascii_case(english));
-    let korean = known.map_or(english, |&(_, ko)| ko);
-    language.text(korean, english).to_owned()
+    known.map_or_else(
+        || language.written(english),
+        |&(_, ko)| language.text(ko, english).to_owned(),
+    )
 }
 
 /// What the rows of one terminal need besides its view.
@@ -146,16 +148,18 @@ fn block(
         rows.push(login_row(language, view, attempt, id(LOGIN), &elapsed));
     }
     if view.security > 0 {
-        let warning = if view.blocked_until.is_some() {
-            tr(
+        let warning = match view.access_denied {
+            _ if view.blocked_until.is_some() => tr(
                 "보안상 일시적으로 접근이 차단되었습니다.",
                 "Access is temporarily blocked for security purposes.",
             )
-        } else {
-            view.access_denied
-                .unwrap_or_else(|| tr("오류! 접근 거부됨!", "ERROR!  Access denied!"))
+            .to_owned(),
+            Some(text) => language.written(text),
+            None => tr("오류! 접근 거부됨!", "ERROR!  Access denied!").to_owned(),
         };
-        let lines = wrapped(warning).into_iter().take((PAGE - WARNING) as usize);
+        let lines = wrapped(&warning)
+            .into_iter()
+            .take((PAGE - WARNING) as usize);
         rows.extend(
             (WARNING..)
                 .zip(lines)
@@ -189,11 +193,9 @@ fn header(language: Language, view: &TerminalView, id: u64) -> PanelRow {
             } else {
                 String::new()
             };
-            let title = language
-                .lookup_inline(view.name, None, None)
-                .unwrap_or(view.name);
-            let name = fit_name(title, ROW - bracket.width());
-            (name + &bracket, title.to_owned())
+            let title = language.written(view.name);
+            let name = fit_name(&title, ROW - bracket.width());
+            (name + &bracket, title)
         }
     };
     let mut entry = PanelRow::new(id, [cell]);
@@ -430,15 +432,16 @@ fn wrapped(text: &str) -> Vec<String> {
     text.split('\n').flat_map(|line| wrap(line, ROW)).collect()
 }
 
-/// The lines of a screen. The texts of the data stay English, BN's fixed
+/// The lines of a screen. The texts of the data come in English, BN's fixed
 /// screens are written in both languages.
 fn screen(language: Language, page: &PageText) -> Vec<String> {
     let tr = |ko, en| language.text(ko, en);
     match page {
-        PageText::Note(Some(text)) => wrapped(text),
+        PageText::Note(Some(text)) => wrapped(&language.written(text)),
         PageText::Lines(lines) => lines
             .iter()
-            .flat_map(|(ko, en)| wrapped(tr(ko, en)))
+            // A text of the data is the same in both places.
+            .flat_map(|(ko, en)| wrapped(&language.written(tr(ko, en))))
             .collect(),
         PageText::Note(None) => wrapped(tr("데이터를 찾을 수 없습니다.", "No data found.")),
         PageText::Recording { number, text } => {
@@ -448,7 +451,7 @@ fn screen(language: Language, page: &PageText) -> Vec<String> {
                     &format!("Accessing archive.  Playing audio recording nr {number}."),
                 )
                 .to_owned();
-            wrapped(&format!("{heading}\n{text}"))
+            wrapped(&format!("{heading}\n{}", language.written(text)))
         }
         PageText::Fixed(TerminalScreen::Emergency) => wrapped(tr(
             "시민 여러분, 생물학 공격이 발생하여 비상사태가\n\
@@ -636,6 +639,32 @@ mod tests {
     const BANK: &str = "High Security Consolidated Computerized Bank of the Treasury";
     const WARNING_TEXT: &str =
         "ERROR!  Access denied!  Unauthorized access will be met with lethal force!";
+
+    /// The texts that a screen takes from the data: a research note of several
+    /// lines, an archived broadcast and the message of a laboratory. Each must
+    /// be Korean without translation files, and whole.
+    #[test]
+    fn the_texts_of_the_data_are_korean_on_a_screen() {
+        let korean = crate::translate::Tongue::bundled_korean();
+        let data = &crate::client::tests::checkout().0;
+        let words = |text: &str| text.split_whitespace().collect::<String>();
+        for text in data.terminal_texts() {
+            let own = || text.to_owned();
+            let whole = words(&korean.written(text));
+            assert_ne!(whole, words(text));
+            for page in [
+                PageText::Note(Some(own())),
+                PageText::Recording {
+                    number: 7,
+                    text: own(),
+                },
+                PageText::Lines(vec![(own(), own())]),
+            ] {
+                let shown = words(&screen(korean, &page).concat());
+                assert!(shown.ends_with(&whole), "{shown}");
+            }
+        }
+    }
 
     fn terminal(security: i32, access_denied: Option<&str>) -> TerminalView<'_> {
         TerminalView {

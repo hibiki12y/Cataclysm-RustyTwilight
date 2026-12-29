@@ -210,6 +210,24 @@ fn filtered_nearby_meal_keeps_its_warning_and_source() {
     assert_same(&copy, &replayed, "meal history");
 }
 
+/// What: Enter at the question before a meal answers No, and Y eats. Why: BN's
+/// `query_yn` starts on No. How: a new survivor is not thirsty, so an apple
+/// asks; answer with each key.
+#[test]
+fn a_meal_with_warnings_is_not_eaten_by_enter() {
+    let mut run = shelter();
+    let apple = give(&mut run, "apple");
+    let mut desk = Table::new(&run);
+    select(&mut desk, &mut run, "eat", apple);
+    for (key, left) in [(Input::Enter, true), (Input::Char('y'), false)] {
+        desk.press(Input::Enter, &mut run);
+        assert!(run.menu.confirm_meal);
+        desk.press(key, &mut run);
+        assert!(!run.menu.confirm_meal);
+        assert_eq!(run.mission.world.instance(apple).is_some(), left);
+    }
+}
+
 fn select_id(desk: &mut Table, run: &mut Session<'static>, id: u64) {
     for digit in id.to_string().chars() {
         desk.press(Input::Char(digit), run);

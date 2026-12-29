@@ -145,7 +145,7 @@ impl<'a> BuildRow<'a> {
                             .is_some_and(|def| contains(&def.name))
                         || !needle.is_ascii()
                             && contains(Language::Ko.item_name_by_id(data, &item.id))
-                        || game.scenario_world()
+                        || (game.scenario_world() || game.imported_world())
                             && contains(
                                 crate::translate::Tongue::bundled_korean()
                                     .item_name_by_id(data, &item.id),
