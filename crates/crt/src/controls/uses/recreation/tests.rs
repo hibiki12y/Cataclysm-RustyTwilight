@@ -161,7 +161,10 @@ fn a_music_player_plays_until_it_is_switched_off() {
     assert!(!game.mission.world.tool_running(ids[0]));
     check_news(&game, |language| {
         language
-            .text("껐습니다.", "mp3 player (on) turns off.")
+            .text(
+                "MP3 플레이어 (켜짐)을(를) 껐습니다.",
+                "mp3 player (on) turns off.",
+            )
             .into()
     });
 }
@@ -191,7 +194,7 @@ fn an_instrument_is_played_from_the_use_menu() {
     check_news(&game, |language| {
         language
             .text(
-                "ukulele 연주를 시작합니다.",
+                "우쿨렐레 연주를 시작합니다.",
                 "You start playing your ukulele.",
             )
             .into()

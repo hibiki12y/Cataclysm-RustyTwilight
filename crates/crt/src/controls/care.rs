@@ -13,7 +13,7 @@ use super::{
     uses::questions::Question,
     Session,
 };
-use crate::{messages::Message, view::marks::Tone};
+use crate::{messages::Message, view::marks::Tone, view::names::said_name, view::Language};
 
 /// Whether `choose` takes the action.
 pub(super) fn handles(action: &str) -> bool {
@@ -23,9 +23,13 @@ pub(super) fn handles(action: &str) -> bool {
     )
 }
 
-fn name(world: &World, kind: Item) -> String {
-    let def = world.item_definition(kind);
-    def.map_or(world.item_id(kind), |def| &def.name).to_owned()
+/// The Korean and the English name of an item for the message log.
+pub(super) fn names(world: &World, kind: Option<Item>) -> [String; 2] {
+    [Language::Ko, Language::En].map(|language| {
+        kind.map_or_else(String::new, |kind| {
+            said_name(language, world, kind).to_owned()
+        })
+    })
 }
 
 /// Erase the photographs of a camera.
@@ -70,21 +74,21 @@ pub(super) fn feed_person(game: &mut Session, item: u64, at: Point) -> Result<St
         .ok_or_else(|| anyhow!("choose an adjacent square"))?;
     let kind = world.instance(item).map(|it| it.kind);
     let kind = world.contents(item).map(|c| c.kind).or(kind);
-    let food = kind.map_or_else(String::new, |kind| name(world, kind));
+    let [food_ko, food] = names(world, kind);
     let person = world
         .npc_at(at)
         .map_or_else(String::new, |n| n.name.clone());
     let message = match world.offer_resident_pet_food(dir, item, true)? {
         ResidentFeedingOutcome::Tolerated => Message::new(
             Tone::Plain,
-            &format!("{person}의 입에 {food}을(를) 넣었습니다. \"다시는 주지 마.\""),
+            &format!("{person}의 입에 {food_ko}을(를) 넣었습니다. \"다시는 주지 마.\""),
             &format!(
                 "You put your {food} into {person}'s mouth!  \"Okay, but please, don't give me this again...\""
             ),
         ),
         ResidentFeedingOutcome::Angered => Message::new(
             Tone::Warn,
-            &format!("{person}이(가) {food}을(를) 손에서 쳐냈습니다!"),
+            &format!("{person}이(가) {food_ko}을(를) 손에서 쳐냈습니다!"),
             &format!("{person} knocks the {food} out from your hand!"),
         ),
         ResidentFeedingOutcome::Declined => return Err(anyhow!("nothing was offered")),
@@ -147,9 +151,9 @@ pub(super) fn choose(game: &mut Session, item: u64, action: &str, deed: &Deed) -
     }
     let world = &mut game.mission.world;
     let kind = world.instance(item).map(|it| it.kind);
-    let item_name = kind.map_or_else(String::new, |kind| name(world, kind));
+    let [name_ko, name] = names(world, kind);
     let message = match action {
-        "TOWEL" => towel(world.use_towel(item)?, &item_name),
+        "TOWEL" => towel(world.use_towel(item)?, [&name_ko, &name]),
         "DIVE_TANK" => {
             let on = world
                 .use_dive_tank(item)
@@ -157,14 +161,14 @@ pub(super) fn choose(game: &mut Session, item: u64, action: &str, deed: &Deed) -
             if on {
                 Message::new(
                     Tone::Good,
-                    &format!("{item_name}: 조절기를 켰습니다."),
-                    &format!("You turn on the {item_name}."),
+                    &format!("{name_ko}: 조절기를 켰습니다."),
+                    &format!("You turn on the {name}."),
                 )
             } else {
                 Message::new(
                     Tone::Plain,
-                    &format!("{item_name}: 조절기를 끄고 뗐습니다."),
-                    &format!("You turn off the regulator and remove the {item_name}."),
+                    &format!("{name_ko}: 조절기를 끄고 뗐습니다."),
+                    &format!("You turn off the regulator and remove the {name}."),
                 )
             }
         }
@@ -172,7 +176,7 @@ pub(super) fn choose(game: &mut Session, item: u64, action: &str, deed: &Deed) -
             let effect = world
                 .use_oxygen_bottle(item)
                 .map_err(|_| anyhow!("the bottle cannot be used now"))?;
-            breath(effect, &item_name)
+            breath(effect, [&name_ko, &name])
         }
         "BLOOD_DRAW" => {
             let corpse = world.blood_corpse().is_some();
@@ -184,33 +188,33 @@ pub(super) fn choose(game: &mut Session, item: u64, action: &str, deed: &Deed) -
     Ok(Step::Changed)
 }
 
-fn towel(outcome: TowelOutcome, towel: &str) -> Message {
+fn towel(outcome: TowelOutcome, [towel_ko, towel]: [&str; 2]) -> Message {
     let (tone, ko, en) = match outcome {
         TowelOutcome::AlreadyWet => (
             Tone::Warn,
-            format!("{towel}: 너무 젖어 더 닦을 수 없습니다."),
+            format!("{towel_ko}: 너무 젖어 더 닦을 수 없습니다."),
             format!("That {towel} is too wet to soak up any more liquid!"),
         ),
         TowelOutcome::CleanedEffects => (
             Tone::Good,
-            format!("{towel}(으)로 몸을 닦아 점액투성이가 되었습니다."),
+            format!("{towel_ko}(으)로 몸을 닦아 점액투성이가 되었습니다."),
             format!("You use the {towel} to clean yourself off, saturating it with slime!"),
         ),
         TowelOutcome::Dried => (
             Tone::Good,
-            format!("{towel}(으)로 몸을 말렸습니다."),
+            format!("{towel_ko}(으)로 몸을 말렸습니다."),
             format!("You use the {towel} to dry off, saturating it with water!"),
         ),
         TowelOutcome::AlreadyDry => (
             Tone::Plain,
-            format!("이미 말라 있어 {towel}은(는) 소용없습니다."),
+            format!("이미 말라 있어 {towel_ko}은(는) 소용없습니다."),
             format!("You are already dry, the {towel} does nothing."),
         ),
     };
     Message::new(tone, &ko, &en)
 }
 
-fn breath(effect: OxygenEffect, bottle: &str) -> Message {
+fn breath(effect: OxygenEffect, [bottle_ko, bottle]: [&str; 2]) -> Message {
     let (ko, en) = match effect {
         OxygenEffect::ClearedSmoke => ("연기가 가셨습니다.", "The smoke clears."),
         OxygenEffect::ClearedTeargas => ("최루 가스가 가셨습니다.", "The tear gas clears."),
@@ -220,7 +224,7 @@ fn breath(effect: OxygenEffect, bottle: &str) -> Message {
     };
     Message::new(
         Tone::Good,
-        &format!("{bottle}에서 깊이 들이쉽니다. {ko}"),
+        &format!("{bottle_ko}에서 깊이 들이쉽니다. {ko}"),
         &format!("You breathe deeply from the {bottle}. {en}"),
     )
 }
@@ -303,6 +307,12 @@ pub(crate) mod tests {
         assert!(packed(&frame).contains(&packed(text)), "{text}\n{frame}");
     }
 
+    /// The log also keeps the Korean words, with BN's name of the item.
+    fn said_in_korean(game: &Session, text: &str) {
+        let mut log = game.history.rows();
+        assert!(log.any(|(_, it)| it.message.text(Language::Ko).contains(text)));
+    }
+
     /// Every frame fits both sizes and languages and holds the text.
     pub(crate) fn check_frames(game: &Session, shown: [&str; 2]) {
         let packed = |text: &str| text.split_whitespace().collect::<String>();
@@ -338,6 +348,7 @@ pub(crate) mod tests {
         let row = row_of(&game, towel, "TOWEL");
         pick(&mut table, row, &mut game);
         said(&game, "You are already dry, the towel does nothing.");
+        said_in_korean(&game, "이미 말라 있어 수건은(는) 소용없습니다.");
 
         let uses = game.mission.world.item_uses();
         let soaked = uses.iter().find(|it| it.item == wet).unwrap();
@@ -355,6 +366,7 @@ pub(crate) mod tests {
         pick(&mut table, row_of(&game, tank, "DIVE_TANK"), &mut game);
         assert_eq!(game.mission.world.active_dive_tank(), Some(tank));
         said(&game, "You turn on the small scuba tank.");
+        said_in_korean(&game, "소형 스쿠버 탱크: 조절기를 켰습니다.");
         let mut game = reload(&game);
         assert_eq!(game.mission.world.active_dive_tank(), Some(tank));
         let mut table = Table::new(&game);
@@ -368,6 +380,7 @@ pub(crate) mod tests {
         assert_eq!(game.mission.world.tool_charges(bottle), Some(before - 1));
         assert!(game.mission.world.elapsed_moves() > then);
         said(&game, "You breathe deeply from the oxygen tank.");
+        said_in_korean(&game, "산소 탱크에서 깊이 들이쉽니다.");
 
         let (mut again, _) = self::game(&items);
         again.replay(&game.commands).unwrap();

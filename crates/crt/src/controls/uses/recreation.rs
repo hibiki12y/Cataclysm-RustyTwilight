@@ -1,6 +1,7 @@
 //! Games, meditation, practice, grooming and music from the use menu. All but music are
 //! jobs of the work engine, so choosing the row again goes on where it stopped.
 use super::super::{
+    care::names,
     homestead::work::begin,
     panels::{Deed, Step},
     Session,
@@ -26,12 +27,6 @@ fn job(action: &str) -> Option<&'static str> {
 /// Whether this module settles the use.
 pub(super) fn takes(action: &str) -> bool {
     job(action).is_some() || matches!(action, "musical_instrument" | "MP3_ON")
-}
-
-fn name(game: &Session, item: u64) -> Option<String> {
-    let world = &game.mission.world;
-    let kind = world.instance(item)?.kind;
-    Some(world.item_definition(kind)?.name.clone())
 }
 
 /// Start the job, or go on with it. Practice first asks for its hours, as BN
@@ -75,25 +70,26 @@ pub(super) fn choose(game: &mut Session, item: u64, action: &str, deed: &Deed) -
         return work(game, item, job, deed);
     }
     ensure!(matches!(deed, Deed::Act('.')), "no such action");
-    let name = name(game, item).context("no such item")?;
     let world = &mut game.mission.world;
+    let kind = world.instance(item).context("no such item")?.kind;
+    let [name_ko, name] = names(world, Some(kind));
     let message = if action == "MP3_ON" {
         world.toggle_music_player(item)?;
         Message::new(
             Tone::Plain,
-            &format!("{name}을(를) 껐습니다."),
+            &format!("{name_ko}을(를) 껐습니다."),
             &format!("The {name} turns off."),
         )
     } else if world.toggle_instrument(item)? {
         Message::new(
             Tone::Good,
-            &format!("{name} 연주를 시작합니다."),
+            &format!("{name_ko} 연주를 시작합니다."),
             &format!("You start playing your {name}."),
         )
     } else {
         Message::new(
             Tone::Plain,
-            &format!("{name} 연주를 멈춥니다."),
+            &format!("{name_ko} 연주를 멈춥니다."),
             &format!("You stop playing your {name}."),
         )
     };
