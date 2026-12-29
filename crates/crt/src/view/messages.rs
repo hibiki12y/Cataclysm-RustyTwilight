@@ -771,6 +771,18 @@ fn kind(tone: Tone, language: Language) -> &'static str {
     }
 }
 
+/// The Korean words that the log showed before it took those of BN. The search
+/// still finds them, but no row shows them.
+fn former_kind(tone: Tone) -> Option<&'static str> {
+    match tone {
+        Tone::Plain => None,
+        Tone::Good => Some("좋음"),
+        Tone::Warn => Some("주의"),
+        Tone::Danger => Some("위험"),
+        Tone::Muted | Tone::Info => Some("안내"),
+    }
+}
+
 /// The time of a message for its row and for the detail of the row.
 fn time(game: &Mission, at: u64, language: Language) -> [String; 2] {
     let (Some(calendar), Some(now)) = (game.calendar(), game.clock()) else {
@@ -815,6 +827,8 @@ pub(crate) fn list(session: &Session, _: &PanelMenu, language: Language) -> List
             let kind = kind(entry.message.tone(), language);
             let mut row = PanelRow::new(id, [time, text.to_owned(), count]);
             row.detail = format!("{date}  {kind}  {text}");
+            row.terms
+                .extend(former_kind(entry.message.tone()).map(String::from));
             row
         })
         .collect();
