@@ -2398,7 +2398,7 @@ cargo run --quiet --locked -- --load name-v184.json --replay '빛._4o'
 
 ## 개에게 가방 달아 주기
 
-`python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. **_**와 **6**으로 동쪽 개를 고른 뒤 **A**를 누르세요. **[**과 **]**로 착용 중인 배낭과 소지한 가방을 둘러볼 수 있습니다. 첫 명령은 세 번째 가방인 핸드백을 선택한 채 저장합니다.
+`python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. **_**와 **6**으로 동쪽 개를 고른 뒤 **A**를 누르세요. **[**과 **]**로 개에게 달 수 있는 가방을 둘러보세요. `demo/pet_bag`에서 배낭을 벗으면 다른 짐을 넣을 곳이 없어 허리 가방과 핸드백만 보입니다. `demo/pet_bag_room`에서는 허리 가방을 착용해 배낭도 고를 수 있습니다. 첫 명령은 두 예제 모두에서 핸드백(물건 번호 3)을 선택한 채 저장합니다.
 
 ```sh
 cargo run --quiet --locked -- --import-bn-world demo/pet_bag/test.sav --seed 42 --replay '_6a[' --save purse-v185.json

@@ -1353,20 +1353,25 @@ def take_last_slot(press, tr, save, before):
     press("a", "2750/3000 ml", "1/11", tr("S 넣기", "S Store"))
 
 
-def fit_pet_bag(press, tr, save, before):
+def fit_pet_bag(press, tr, save, before, *, spare=False):
     """Cancel with the purse highlighted and then use the same item twice."""
     press("_")
     previous = press("6", "Cedar", tr("A 가방", "A Bag"))
-    press("a", "#1 backpack", tr("가방 달기", "Attach bag"))
-    press("]", "#2 fanny", "3000 ml")
-    press("]", "#3 purse")
+    attach = tr("가방 달기", "Attach bag")
+    if spare:
+        press("a", "1/3", "#1 backpack", attach)
+        press("]", "2/3", "#2 fanny", "3000 ml")
+        press("]", "3/3", "#3 purse")
+    else:
+        press("a", "1/2", "#2 fanny", "3000 ml", attach)
+        press("]", "2/2", "#3 purse")
     press(F1, tr("다음", "Next"), tr("가방 달기", "Attach bag"), menu=True)
     press(F1)
     if press("\x1b") != previous:
         raise RuntimeError("closing the bag did not return to the pet")
     press("\x1b")
     if save() != before:
-        raise RuntimeError("browsing three bags changed the checkpoint")
+        raise RuntimeError("browsing bags changed the checkpoint")
     press("_")
     press("6")
     press("a")
@@ -2075,6 +2080,7 @@ def check(binary, data, directory, jobs):
     demo["pet_bags"](bags)
     for name, keys, scenario, items in [
         ("pet_bag", "_6a[._6a.", fit_pet_bag, ["purse"]),
+        ("pet_bag_room", "_6a[._6a.", partial(fit_pet_bag, spare=True), ["purse"]),
         ("pet_packed", "_6a].", remove_pet_bag, ["fanny", "rock", "rope_6"]),
     ]:
 

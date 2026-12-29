@@ -126,6 +126,7 @@ CASES = {
     "pet_stash": ("_6as._6as._6at]", "._6as._6ad.", ["--seed", "42"]),
     "pet_full": ("_6at[", "._6a", ["--seed", "42"]),
     "pet_bag": ("_6a[", "._6a.", ["--seed", "42"]),
+    "pet_bag_room": ("_6a[", "._6a.", ["--seed", "42"]),
     "pet_packed": ("_6a]", ".", ["--seed", "42"]),
     "push_dog": ("_6", ">_6", ["--seed", "42"]),
     "push_wall": ("_6", ">_6", ["--seed", "42"]),
@@ -2724,7 +2725,7 @@ def check_world(binary, data, directory, source, log=print):
             raise RuntimeError(
                 "taking the last rock must leave every earlier native slot alone"
             )
-    if name in {"pet_bag", "pet_packed"}:
+    if name in {"pet_bag", "pet_bag_room", "pet_packed"}:
         menu = initial["mobility"]["bag"]
         pet = initial["monsters"][0]
         final_pet = continued["monsters"][0]
@@ -2743,7 +2744,7 @@ def check_world(binary, data, directory, source, log=print):
             and not final_pet["bag"]["contents"]
         ):
             raise RuntimeError("bag removal changed the tether, time, or pet equipment")
-        if name == "pet_bag":
+        if name in {"pet_bag", "pet_bag_room"}:
             if not (
                 menu["action"] == {"attach": 3}
                 and not pet["bag"]["equipped"]

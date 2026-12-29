@@ -1291,6 +1291,8 @@
   Mark its lifecycle `Fate` and make the restore validator check the mark.
 - `World::pickup` refuses for lack of room only with `manual_pickup`. A
   test of a refused pickup must enable it and resume with the same rule.
+  Run the full terminal smoke test after changing the default. In the pet
+  bag menu, offer a worn pack only if the other gear still fits without it.
 - The movement panel prints four commands per 52-column row and cuts the
   last one. Keep a command label short and check it at 56×21 in Korean.
 - Prove each refusal test fails without its guard. Mounting moves the
