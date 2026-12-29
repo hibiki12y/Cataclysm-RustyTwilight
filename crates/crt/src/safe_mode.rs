@@ -304,7 +304,7 @@ impl SafeMode {
             .then(|| NearbyRule::Add(name.to_owned()))
     }
 
-    /// New scenarios use BN's default. Imported worlds keep their saved setting.
+    /// New scenarios use BN's default, and so does a world that BN saved.
     /// On resume the CRT checkpoint restores the player's most recent choice.
     pub(crate) fn at_start(mission: &Mission) -> Self {
         Self {
