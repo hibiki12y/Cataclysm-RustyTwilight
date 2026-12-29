@@ -186,8 +186,12 @@ impl World<'_> {
             kcal: needs.healthy_kcal - needs.stored_kcal - needs.stomach_kcal,
             thirst: needs.thirst,
         };
-        self.judge(serving, |dish, eater| diet::warnings(dish, eater, room))
-            .unwrap_or_default()
+        self.judge(serving, |dish, eater| {
+            let mut warnings = diet::warnings(dish, eater, room);
+            warnings.extend(self.food_action_warning(serving.kind));
+            warnings
+        })
+        .unwrap_or_default()
     }
 
     /// The numbers that the body takes from the serving.
@@ -339,12 +343,13 @@ impl World<'_> {
             .push(&plan.item, now);
     }
 
-    /// Milk from the animal is not asked about, so only a full body may
-    /// drink it in spite of a warning.
+    /// Milk and the water of a tap or a pond are not asked about here. The
+    /// row or the menu of the water already says that it is not clean, so only
+    /// that and a full body allow the drink in spite of a warning.
     pub(in crate::world) fn diet_drinks_unasked(&self, serving: &Serving) -> bool {
         self.diet_warnings(serving)
             .iter()
-            .all(|&w| w == MealWarning::Full)
+            .all(|&w| matches!(w, MealWarning::Full | MealWarning::Unclean))
     }
 
     /// The taste of the serving if it was not eaten lately.

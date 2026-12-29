@@ -18,6 +18,7 @@ mod crafting;
 pub(crate) mod creation;
 pub(crate) mod diary;
 pub(crate) mod dormant;
+mod doses;
 mod effects;
 mod encounter;
 mod events;
@@ -1780,21 +1781,7 @@ impl View {
             Outcome::Waited => tr("잠시 기다렸습니다.", "Waited."),
             Outcome::Slept => tr("잠에서 깼습니다.", "Woke up."),
             Outcome::Consumed(item) => {
-                let name = self.item(game, item).1;
-                let drink = game
-                    .world
-                    .map()
-                    .catalog()
-                    .food_stats(item)
-                    .is_some_and(|s| s.drink);
-                let verb = if drink {
-                    tr("마심", "Drank")
-                } else if game.world.medicine(item).is_some() {
-                    tr("복용함", "Took")
-                } else {
-                    tr("먹음", "Ate")
-                };
-                description = format!("{verb}  {name}");
+                description = doses::taken(self.language, &game.world, item);
                 &description
             }
             Outcome::DoseRefused => {
@@ -1943,7 +1930,7 @@ impl View {
             .join(" ");
         let text = if notes.is_empty() {
             text.to_owned()
-        } else if outcome == Outcome::Waited {
+        } else if outcome == Outcome::Waited || text.is_empty() {
             notes
         } else {
             format!("{text} {notes}")

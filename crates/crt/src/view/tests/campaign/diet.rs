@@ -43,7 +43,7 @@ fn a_meal_with_warnings_waits_for_enter() {
         "{}",
         game.commands()
     );
-    shows(&game, &[("먹음  사과", "Ate  apple")]);
+    shows(&game, &[("사과을(를) 먹었습니다.", "You eat your apple.")]);
     let mut replayed = campaign(None);
     replayed.replay(game.commands()).unwrap();
     assert_eq!(

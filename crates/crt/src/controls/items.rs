@@ -879,7 +879,13 @@ impl Session<'_> {
                     self.commit_setting();
                     return Ok(());
                 }
-                if key == 'y' {
+                let world = &self.mission.world;
+                if key == 'b'
+                    && world.in_wave(crt_core::gates::SM_MANUALS)
+                    && world.martial_manual(id).is_some()
+                {
+                    self.read_manual(id)?;
+                } else if key == 'y' {
                     self.mission.purify_water(id)?;
                 } else {
                     let task = match key {

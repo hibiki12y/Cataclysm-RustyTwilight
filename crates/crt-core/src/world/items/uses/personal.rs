@@ -8,7 +8,7 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::world::World;
-use crate::{gates, MOVES_PER_TURN};
+use crate::{gates, CombatCondition, MOVES_PER_TURN};
 
 const TOWEL_BASE_MOVES: u32 = 50;
 /// BN dries a wet towel in 30 minutes.
@@ -76,6 +76,12 @@ impl World<'_> {
                 if next.end_effect(effect, None).unwrap_or(false) {
                     mult += 1;
                 }
+            }
+        }
+        // Bile and goo that a monster threw have clocks of their own.
+        if next.in_wave(gates::SM_FOOD_ACTIONS) {
+            for coat in [CombatCondition::Blinded, CombatCondition::Glowing] {
+                mult += u32::from(next.wash_off(coat));
             }
         }
         if mult > 0 {

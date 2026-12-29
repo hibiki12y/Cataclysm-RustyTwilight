@@ -503,7 +503,7 @@ impl Language {
     }
 
     /// Localized martial art style display name.
-    pub(super) fn style_name<'a>(self, data: &'a Catalog, id: &'a str) -> &'a str {
+    pub(crate) fn style_name<'a>(self, data: &'a Catalog, id: &'a str) -> &'a str {
         let Some(style) = data.martial_style(id) else {
             return id;
         };

@@ -3,6 +3,8 @@
 use crt_core::{StepDanger, StepWarning};
 use serde::Serialize;
 
+mod meal;
+
 use super::{
     actions::ActionItem,
     screen::{Line, Row, Screen, Span},
@@ -17,7 +19,7 @@ use crate::{
 pub(crate) struct Prompt {
     pub id: Question,
     pub title: String,
-    pub detail: &'static str,
+    pub detail: String,
     /// One button for each answer. Everything else cancels.
     pub answers: [ActionItem; 2],
     pub hint: &'static str,
@@ -31,14 +33,17 @@ pub(crate) fn prompt(game: &Session, language: Language) -> Option<Prompt> {
         label: label.into(),
         pick: Command::Answer { yes },
     };
-    game.question.map(|id| match id {
-        Question::Restart => Prompt {
+    game.question.and_then(|id| match id {
+        // `View::meal_question` has the words.
+        Question::Meal => None,
+        Question::Restart => Some(Prompt {
             id,
             title: tr("처음부터 다시 시작할까요?", "Restart from the beginning?").into(),
             detail: tr(
                 "마지막으로 저장한 뒤의 진행은 사라집니다.",
                 "Progress since the last save will be lost.",
-            ),
+            )
+            .into(),
             answers: [
                 answer('y', tr("다시 시작", "Restart"), true),
                 answer('n', tr("계속하기", "Keep playing"), false),
@@ -47,17 +52,17 @@ pub(crate) fn prompt(game: &Session, language: Language) -> Option<Prompt> {
                 "그 밖의 입력은 모두 취소합니다.",
                 "Anything else cancels too.",
             ),
-        },
-        Question::Step(key) => Prompt {
+        }),
+        Question::Step(key) => Some(Prompt {
             id,
             title: step_title(game, key, language),
-            detail: "",
+            detail: String::new(),
             answers: [
                 answer('y', tr("예", "Yes"), true),
                 answer('n', tr("아니오", "No"), false),
             ],
             hint: "",
-        },
+        }),
     })
 }
 
@@ -121,7 +126,7 @@ impl View {
         let mut body = vec![
             row(Line::new(), None),
             text(&prompt.title, AMBER),
-            text(prompt.detail, PALE),
+            text(&prompt.detail, PALE),
             row(Line::new(), None),
         ];
         body.extend(prompt.answers.into_iter().map(|answer| {

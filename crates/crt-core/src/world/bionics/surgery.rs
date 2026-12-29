@@ -2,7 +2,7 @@
 //! installation still attaches the module, while a failed removal leaves it
 //! in place. The history lets a fresh campaign verify changes to initial CBMs.
 use super::{Bionic, Bionics, Catalog, ModuleRules, World, MOVES_PER_TURN};
-use crate::{random::Random, BodyPart, Direction, InjuryKind};
+use crate::{random::Random, BodyPart, Direction, InjuryKind, UseDenial};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -457,6 +457,19 @@ impl<'a> World<'a> {
                 })
         })
     }
+    /// Why a CBM cannot go to the operation, before its chance is shown.
+    pub(in crate::world) fn implant_denial(&self, id: u64) -> Option<UseDenial> {
+        if self.is_riding() {
+            Some(UseDenial::Mounted)
+        } else if self.nonsterile_cbm(id) {
+            Some(UseDenial::NotSterile)
+        } else if !self.mutations_enabled() || self.implant_item(id).is_none() {
+            Some(UseDenial::NoImplant)
+        } else {
+            None
+        }
+    }
+
     pub fn implant_item(&self, id: u64) -> Option<&'a Bionic> {
         let it = self.instance(id)?;
         let def = self.item_definition(it.kind)?;

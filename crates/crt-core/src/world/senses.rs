@@ -1582,12 +1582,16 @@ impl World<'_> {
         if s.own_scent == own && s.trail_life == life {
             return;
         }
+        let masked = s.own_scent.masked && !own.masked;
         if s.own_scent.kind != own.kind {
             s.here.trail.clear();
         }
         s.own_scent = own;
         s.trail_life = life;
         s.update_trail(&self.map, self.player, self.elapsed_moves);
+        if masked {
+            self.note_use(crate::world::UseNote::OwnScent);
+        }
     }
 
     /// Whether a monster of this type follows a scent of the survivor's type.

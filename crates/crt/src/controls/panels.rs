@@ -104,6 +104,10 @@ pub(crate) enum Step {
     ChangedSquare {
         from: Point,
     },
+    /// Leave for the page that shows the chance of an implant. Free.
+    Implant {
+        item: u64,
+    },
     /// Clear stacked pages and search, then open the map cursor without recording.
     ResetSquare {
         from: Point,
@@ -730,7 +734,7 @@ impl Session<'_> {
                 "the cursor starts outside the map"
             ),
             Step::Page(key) => ensure!(*key != 0, "no such page"),
-            Step::Changed | Step::Then(_) | Step::Free | Step::Close => {}
+            Step::Changed | Step::Then(_) | Step::Free | Step::Close | Step::Implant { .. } => {}
         }
         Ok(())
     }
@@ -753,6 +757,7 @@ impl Session<'_> {
         match step {
             Step::Changed | Step::Free | Step::Then(_) => {}
             Step::Close => self.cancel(),
+            Step::Implant { item } => self.open_implant(item),
             Step::Text {
                 field,
                 label: (ko, en),

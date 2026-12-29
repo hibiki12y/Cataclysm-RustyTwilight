@@ -447,6 +447,7 @@ pub use crate::world::TravelBlock;
 pub use crate::world::TrunkPlankReport;
 pub use crate::world::UnfinishedItem;
 pub use crate::world::UseDenial;
+pub use crate::world::UseNote;
 pub use crate::world::UseReport;
 pub use crate::world::VehicleLook;
 pub use crate::world::Verdict;

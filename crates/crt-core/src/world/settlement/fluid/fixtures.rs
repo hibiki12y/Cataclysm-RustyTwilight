@@ -13,7 +13,10 @@ use std::collections::BTreeMap;
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use super::network::{omt_at, FluidOmt};
+use super::{
+    network::{omt_at, FluidOmt},
+    sources::untreated,
+};
 use crate::{
     catalog::{FluidRule, FluidTransform},
     fingerprint::Fingerprint,
@@ -504,7 +507,14 @@ pub(in crate::world) const DRINK: Job = Job {
     name: ("설비에서 마시기", "Drink from fixture"),
     interruption: Interruption::Restart,
     choices: |world, worker, target| match at_fixture(world, worker, target) {
-        Some(at) if world.fixture_assigned_liquid(at).is_some() => vec![Choice::default()],
+        Some(at) if world.fixture_assigned_liquid(at).is_some() => {
+            let supply = world.fixture_supply(at).ok();
+            let unclean = supply.is_some_and(|(kind, _, _)| world.untreated(kind));
+            vec![Choice {
+                label: unclean.then(untreated),
+                ..Choice::default()
+            }]
+        }
         _ => Vec::new(),
     },
     plan: |world, order| {

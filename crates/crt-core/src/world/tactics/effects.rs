@@ -277,6 +277,14 @@ impl World<'_> {
     pub(in crate::world) fn bile_blinded(&self) -> bool {
         self.afflicted(Blinded, self.elapsed_moves)
     }
+    /// Take bile or goo off the body. Return whether there was any.
+    pub(in crate::world) fn wash_off(&mut self, coat: CombatCondition) -> bool {
+        let active = self.afflicted(coat, self.elapsed_moves);
+        if let Some(effects) = self.tactics.as_mut().and_then(|t| t.effects.as_mut()) {
+            effects.conditions.remove(&coat);
+        }
+        active
+    }
     /// Goo on the skin lights the survivor's own square and little more.
     pub(in crate::world) fn goo_light(&self) -> u16 {
         if self.afflicted(Glowing, self.elapsed_moves) {

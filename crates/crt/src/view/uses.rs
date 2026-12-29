@@ -19,6 +19,22 @@ use crate::{
 
 /// Korean names for the menu texts of BN. Another text stays in English.
 const LABELS: &[(&str, &str)] = &[
+    ("Ask", "질문하기"),
+    ("Flip", "던지기"),
+    ("Fold", "접기"),
+    ("Get content", "내용물 꺼내기"),
+    ("Install bionic", "바이오닉 이식하기"),
+    ("Mask scent", "체취 가리기"),
+    ("Create a moving hologram", "움직이는 홀로그램 만들기"),
+    ("Read", "읽기"),
+    ("Shave", "면도하기"),
+    ("Trim the hair", "머리 다듬기"),
+    ("Make it talk", "말하게 하기"),
+    ("Pack an item", "꾸리기"),
+    ("Ring", "울리기"),
+    ("Roll die", "주사위 굴리기"),
+    ("Unfold", "펼치기"),
+    ("Unpack", "풀기"),
     ("Activate", "작동"),
     ("Activate Flashlight", "손전등 켜기"),
     ("Capture/place", "가두기/내려놓기"),
@@ -298,7 +314,7 @@ fn change(rule: &UseRule) -> Option<&Transform> {
         UseRule::Heal(_) | UseRule::Cauterize(_) => None,
         UseRule::Unpack(_) | UseRule::AmmoBelt(_) | UseRule::RevealMap(_) => None,
         UseRule::FireweaponOff(_) | UseRule::FireweaponOn(_) => None,
-        UseRule::ManualNoise(_) | UseRule::PassiveNoise(_) => None,
+        UseRule::ManualNoise(_) | UseRule::PassiveNoise(_) | UseRule::ChangeScent(_) => None,
         UseRule::DeployFurn { .. } | UseRule::DeployTent(_) => None,
         UseRule::Firestarter(_) | UseRule::Untyped | UseRule::Invalid(_) => None,
     }
@@ -460,7 +476,12 @@ fn preview(language: Language, world: &World, it: &ItemUse) -> String {
             }
             return String::new();
         }
-        UseRule::Untyped if matches!(it.action.action.as_str(), "INHALER" | "STIMPACK") => {
+        UseRule::Untyped
+            if matches!(
+                it.action.action.as_str(),
+                "INHALER" | "STIMPACK" | "JET_INJECTOR"
+            ) =>
+        {
             if let Some(dose) = world.dose_preview(it.item) {
                 let (parts, warnings) = super::needs::dose_preview_parts(language, &dose);
                 let mut all = parts;
@@ -806,6 +827,34 @@ fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -
         UseDenial::Dose(denial) => {
             return super::needs::dose_denial_words(language, world, it.kind, *denial);
         }
+        UseDenial::NoCableSystem => (
+            "연결할 케이블 충전 장치가 없어 그대로 둡니다.".to_owned(),
+            "You have no cable charging system to plug it in, so you leave it alone.".to_owned(),
+        ),
+        UseDenial::SecondSolarArray => (
+            "같은 종류를 이미 펼쳐 놓았습니다.".to_owned(),
+            format!("You cannot use the {item} with another of it's kind."),
+        ),
+        UseDenial::StillWorn => (
+            "벗은 다음에 꾸릴 수 있습니다.".to_owned(),
+            format!("You can't pack your {item} until you take it off."),
+        ),
+        UseDenial::CannotDismantle => (
+            "지금은 풀 수 없습니다.".to_owned(),
+            "You cannot take it apart now.".to_owned(),
+        ),
+        UseDenial::KnownStyle => (
+            "이미 익힌 무술입니다.".to_owned(),
+            "You already know this style.".to_owned(),
+        ),
+        UseDenial::NotSterile => (
+            "멸균되지 않은 CBM은 이식할 수 없습니다.".to_owned(),
+            "This CBM is not sterile, you can't install it.".to_owned(),
+        ),
+        UseDenial::NoImplant => (
+            "이 바이오닉은 이식할 수 없습니다.".to_owned(),
+            "You can't install this bionic.".to_owned(),
+        ),
         UseDenial::Fishing(why) => match why {
             FishingDenial::Mounted => (
                 "탈것에서 내린 뒤에 낚시할 수 있습니다.".to_owned(),
@@ -892,6 +941,10 @@ pub(crate) fn done(world: &World, report: UseReport, action: &UseAction) -> Mess
     }
     if matches!(action.rule, UseRule::Drug(_))
         || matches!(action.action.as_str(), "ARTIFACT" | "INHALER" | "STIMPACK")
+        || world
+            .dose_notes()
+            .iter()
+            .any(|n| matches!(n, crt_core::DoseNote::Use(_)))
     {
         let ko_item = name(Language::Ko, world, report.before);
         let en_item = name(Language::En, world, report.before);
@@ -1133,17 +1186,19 @@ fn remedy(care: CareReport) -> Message {
 /// The tone of drug and vitamin notices: deficiency and excess warn.
 fn dose_tone(notes: &[crt_core::DoseNote]) -> Tone {
     use crt_core::{DoseNote, VitaminNote::*};
+    let bad = |n: &DoseNote| matches!(n, DoseNote::Use(note) if note.bad());
     if notes.iter().any(|n| {
-        matches!(
-            n,
-            DoseNote::TooMuch
-                | DoseNote::Hollow
-                | DoseNote::Shakes
-                | DoseNote::Dread
-                | DoseNote::Vitamin(
-                    BrittleBones | Tired | Blurred | SlowHealing | Scurvy | Unstable | Weird
-                )
-        )
+        bad(n)
+            || matches!(
+                n,
+                DoseNote::TooMuch
+                    | DoseNote::Hollow
+                    | DoseNote::Shakes
+                    | DoseNote::Dread
+                    | DoseNote::Vitamin(
+                        BrittleBones | Tired | Blurred | SlowHealing | Scurvy | Unstable | Weird
+                    )
+            )
     }) {
         Tone::Warn
     } else {

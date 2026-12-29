@@ -1,4 +1,4 @@
-//! Games, meditation, practice and music from the use menu. All but music are
+//! Games, meditation, practice, grooming and music from the use menu. All but music are
 //! jobs of the work engine, so choosing the row again goes on where it stopped.
 use super::super::{
     homestead::work::begin,
@@ -16,6 +16,9 @@ fn job(action: &str) -> Option<&'static str> {
         "PORTABLE_GAME" => "portable_game",
         "MEDITATE" => "meditate",
         "train_skill" => "item_train",
+        "SHAVEKIT" => "shave",
+        "HAIRKIT" => "haircut",
+        "CORRUPTED_FILE" => "open_corrupted_file",
         _ => return None,
     })
 }

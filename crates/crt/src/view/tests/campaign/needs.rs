@@ -26,7 +26,10 @@ fn nearby_food_shows_effects_and_why_the_next_meal_is_blocked() {
     game.replay("!.").unwrap();
     shows(
         &game,
-        &[("먹음  사과", "Ate  apple"), ("갈증 -3", "Thirst -3")],
+        &[
+            ("사과을(를) 먹었습니다.", "You eat your apple."),
+            ("갈증 -3", "Thirst -3"),
+        ],
     );
     game.key('i').unwrap();
     shows(
@@ -71,7 +74,10 @@ fn drinking_from_a_carried_canteen_refreshes_both_quantities() {
         .unwrap()
         .id;
     game.replay("!.").unwrap();
-    shows(&game, &[("마심  깨끗한 물", "Drank  clean water")]);
+    shows(
+        &game,
+        &[("깨끗한 물을(를) 마셨습니다.", "You drink your clean water.")],
+    );
     game.replay(&format!(";{canteen}")).unwrap();
     shows(
         &game,
@@ -283,7 +289,7 @@ fn native_inventory_marks_a_preserving_seal_in_both_languages() {
     game.key('!').unwrap();
     shows(
         &game,
-        &[("썩어서 악취가 납니다.", "It is rotten and smells awful.")],
+        &[("썩어서 악취가 납니다.", "This is rotten and smells awful!")],
     );
     assert_eq!(game.mission.world.elapsed_moves(), 0);
 }

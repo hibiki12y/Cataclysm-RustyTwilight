@@ -149,7 +149,7 @@ impl View {
             letter: world.item_letter(it.id),
             wear: world.wear_level(it.id),
             denial: None,
-            figures: self.inventory_figures(session.item_action(), game, it),
+            figures: self.inventory_figures(session.shown_item_action(), game, it),
             selection: drop
                 .map(|drop| drop.marked(it.id).into())
                 .or_else(|| compare.map(|c| if c.marked(it.id) { it.count.into() } else { 0 }))
@@ -538,7 +538,7 @@ impl View {
         }
         if !session.mission.scenario_world()
             || session.mode != Mode::Carried
-            || (session.item_action().is_none() && !menu.editing)
+            || (session.shown_item_action().is_none() && !menu.editing)
         {
             return None;
         }
@@ -606,7 +606,7 @@ impl View {
             total: items.len(),
             selected,
             offset,
-            columns: self.inventory_columns(session.item_action()),
+            columns: self.inventory_columns(session.shown_item_action()),
             rows,
             shortcuts,
             details: selected

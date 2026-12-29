@@ -875,3 +875,46 @@ fn scenario_inventory_shortcuts_only_equip_the_selected_copy() {
         assert!(shortcut(&run, '*').is_none());
     }
 }
+
+/// What: the browser asks about harmful food in BN's yes/no box over the open
+/// list. Why: the list closed and a page of terminal text took its place. How:
+/// choose tainted meat, read the serialized question, say no with the button
+/// and with Esc, then yes with Y, and check that only the yes eats.
+#[test]
+fn harmful_food_asks_in_a_box_over_the_list() {
+    let mut run = shelter();
+    let meat = give(&mut run, "meat_tainted");
+    let mut desk = Table::new(&run);
+    let question = |run: &Session, language| {
+        let shown = crate::view::snapshot::Snapshot::for_web(run, Default::default(), language);
+        serde_json::to_value(shown.question).unwrap()
+    };
+    select(&mut desk, &mut run, "eat", meat);
+    assert!(question(&run, Language::En).is_null());
+    for refuse in [
+        Command::Answer { yes: false },
+        Command::Press { key: Input::Esc },
+    ] {
+        desk.press(Input::Enter, &mut run);
+        let asked = question(&run, Language::En);
+        let title = asked["title"].as_str().unwrap();
+        assert!(title.starts_with("Eat your ") && title.ends_with(" anyway?"));
+        assert!(asked["detail"].as_str().unwrap().contains("poisonous"));
+        let korean = question(&run, Language::Ko);
+        assert!(korean["title"].as_str().unwrap().ends_with("먹을까요?"));
+        let sheet = inventory_sheet(&run);
+        assert!(sheet["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["pick"].is_null()));
+        desk.done(refuse, &mut run);
+        assert!(question(&run, Language::En).is_null());
+        assert_eq!(run.item_action(), Some("eat"));
+        assert_eq!(run.mission.world.elapsed_moves(), 0);
+    }
+    desk.press(Input::Enter, &mut run);
+    desk.press(Input::Char('Y'), &mut run);
+    assert!(run.mission.world.instance(meat).is_none());
+    assert!(run.mission.world.elapsed_moves() > 0);
+}

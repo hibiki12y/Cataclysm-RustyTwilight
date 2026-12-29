@@ -128,7 +128,7 @@ impl<'a> World<'a> {
         Ok(())
     }
 
-    pub(super) fn knows_style(&self, id: &str) -> bool {
+    pub fn knows_style(&self, id: &str) -> bool {
         self.arts
             .as_ref()
             .is_some_and(|arts| arts.known.contains(id))
@@ -144,6 +144,15 @@ impl<'a> World<'a> {
         let arts = self.arts.as_mut().context("martial arts disabled")?;
         ensure!(arts.known.insert(id.to_owned()), "style already known");
         Ok(())
+    }
+
+    /// The style that a carried manual teaches.
+    pub fn martial_manual(&self, id: u64) -> Option<&'a MartialStyle> {
+        self.arts.as_ref()?;
+        let book = self.instance(id).filter(|it| it.position.is_none())?;
+        let data = self.map.catalog();
+        let style = data.definition_for_item(book.kind)?.martial_art.as_deref();
+        data.martial_style(style?)
     }
 
     /// Read a carried manual for one chapter. An interrupted chapter

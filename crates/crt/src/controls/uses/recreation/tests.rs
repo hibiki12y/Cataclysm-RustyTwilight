@@ -246,3 +246,72 @@ fn practice_asks_for_hours_and_takes_them() {
     again.replay(game.commands()).unwrap();
     assert_eq!(again.mission.world.elapsed_moves(), before + 360_000);
 }
+
+/// What: the shaving kit works from the use menu for five minutes, costs its
+/// charges and lifts the mood. Why: the job existed, but no menu led to it.
+/// How: choose the row as a client does, then compare a saved copy.
+#[test]
+fn a_shave_is_taken_from_the_use_menu() {
+    let (mut game, ids) = game(&["shavingkit"]);
+    let mut table = Table::new(&game);
+    let open = json!({"cmd": "panel", "id": PANEL.id});
+    send(&mut table, open, &mut game);
+    let before = game.mission.world.elapsed_moves();
+    let shave = row_of(&game, ids[0], "SHAVEKIT");
+    choose(&mut table, shave, &mut game);
+    assert_eq!(game.mission.world.elapsed_moves(), before + 5 * 6000);
+    assert_eq!(morale(&game, "morale_shave"), 8);
+    assert_same(&game, &reload(&game), "after the shave");
+}
+
+/// What: a martial arts manual teaches its style, both from the use menu and
+/// with Read in the item list. Why: Read spent the time of a chapter and
+/// taught nothing, and only the tactics screen knew the lesson. How: read two
+/// manuals in the two ways, check the news, and replay the history.
+#[test]
+fn a_manual_teaches_its_style_from_both_menus() {
+    let books = ["manual_boxing", "manual_aikido"];
+    let (mut game, ids) = game(&books);
+    let mut table = Table::new(&game);
+    let open = json!({"cmd": "panel", "id": PANEL.id});
+    send(&mut table, open, &mut game);
+    let read = row_of(&game, ids[0], "MA_MANUAL");
+    choose(&mut table, read, &mut game);
+    assert!(game.mission.world.knows_style("style_boxing"));
+    check_news(&game, |language| {
+        language
+            .text("Boxing을(를) 익혔습니다.", "You learn Boxing.")
+            .into()
+    });
+    let uses = game.mission.world.item_uses();
+    let again = uses.iter().find(|it| it.item == ids[0]).unwrap();
+    assert_eq!(again.denial, Some(crt_core::UseDenial::KnownStyle));
+
+    send(&mut table, json!({"cmd": "back"}), &mut game);
+    game.replay(&format!(";{}b", ids[1])).unwrap();
+    assert!(game.mission.world.knows_style("style_aikido"));
+    assert_same(&game, &reload(&game), "after both manuals");
+    let (mut same, _) = self::game(&books);
+    same.replay(game.commands()).unwrap();
+    assert!(same.mission.world.knows_style("style_aikido"));
+}
+
+/// What: a CBM leads from the use menu to the operation page with that CBM
+/// selected, without spending time. Why: BN installs a bionic by using it, and
+/// the page already shows the chance and asks. How: carry two CBMs, choose the
+/// second one and read which one the page names.
+#[test]
+fn a_bionic_opens_its_operation_page() {
+    let (mut game, ids) = game(&["bio_power_storage", "bio_flashlight"]);
+    let mut table = Table::new(&game);
+    let open = json!({"cmd": "panel", "id": PANEL.id});
+    send(&mut table, open, &mut game);
+    let before = game.mission.world.elapsed_moves();
+    let install = row_of(&game, ids[1], "install_bionic");
+    choose(&mut table, install, &mut game);
+    assert_eq!(game.mode, crate::controls::Mode::Powers);
+    let rows = game.powers.items(&game.mission.world);
+    assert_eq!(rows[game.powers.index].id, ids[1]);
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    assert!(game.commands().is_empty());
+}
