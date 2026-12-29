@@ -4366,13 +4366,15 @@ python3 crates/scripts/native-save-smoke.py --bn-tests out/build/linux-full/test
 ```sh
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-cargo test --workspace --locked
+python3 crates/scripts/test-parallel.py
 cargo test --locked -p crt-kernel --features asm-kernels
 CRT_KERNEL_BACKEND=scalar cargo test --locked -p crt-kernel --features asm-kernels
 cargo test --locked --features graphics,lua,bn-sqlite,asm-kernels -p cataclysm-rusty-twilight --bin crt
 bash crates/scripts/check-web.sh
 cargo test --locked --release --workspace -- --ignored
 ```
+
+[병렬 시험 실행기](scripts/test-parallel.py)는 `cargo test --workspace --locked`와 같은 시험을 여러 프로세스에 나누어 동시에 실행합니다. `cargo test`는 시험 프로그램을 하나씩 차례로 실행하므로 느린 시험 하나가 나머지 코어를 놀립니다. 동시에 실행할 수는 쉬고 있는 CPU와 남은 메모리로 정하고, `--jobs N`으로 바꿀 수 있습니다. `fast-test` 프로필로 빌드해 디버그 빌드의 검사는 그대로 두고 최적화만 켭니다. 이름의 일부를 인수로 주면 해당하는 시험만 실행합니다. 이 저장소에는 문서 시험이 없으며 실행기도 문서 시험은 실행하지 않습니다.
 
 | 기능 플래그 | 대상 크레이트 | 역할 |
 | --- | --- | --- |

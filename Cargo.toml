@@ -30,6 +30,13 @@ lto = "off"
 [profile.dev.package.serde_json]
 opt-level = 3
 
+# For crates/scripts/test-parallel.py: the checks of a dev build, but the long
+# simulations finish in a fraction of the time.
+[profile.fast-test]
+inherits = "dev"
+opt-level = 1
+debug = "line-tables-only"
+
 # Keep zero-dependency SoA compute kernels at full speed even in dev/test builds.
 [profile.dev.package.crt-kernel]
 opt-level = 3
