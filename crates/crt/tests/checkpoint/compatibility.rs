@@ -1806,8 +1806,7 @@ fn bn_inventory_seals_and_rot_survive_source_deletion() {
         start,
         crt.replay(&["--load", "opened.json", "--replay", "r"])
     );
-    // Since b-tainted-food, positive poison imports on milk as BN item::io stores it;
-    // negative rot is still rejected and leaves the existing save intact.
+    // BN keeps poison and signed rot separately, even inside a sealed jar.
     raw["player"]["inv"][1]["contents"]["items"][0]["poison"] = json!(9);
     fs::write(crt.dir.join(file), format!("# version 30\n{raw}")).unwrap();
     let tainted = crt.replay(&["--import-bn", file, "--replay", ""]);
@@ -1821,6 +1820,17 @@ fn bn_inventory_seals_and_rot_survive_source_deletion() {
         9
     );
     raw["player"]["inv"][1]["contents"]["items"][0]["rot"] = json!(-1);
+    fs::write(crt.dir.join(file), format!("# version 30\n{raw}")).unwrap();
+    let fresh = crt.replay(&["--import-bn", file, "--replay", "", "--save", "fresh.json"]);
+    let milk = instance(&fresh, id);
+    assert_eq!(milk["food"]["age_seconds"], 0);
+    assert_eq!(milk["food"]["preserved"], true);
+    assert_eq!(milk["contents"]["poison"], 9);
+    fs::remove_file(crt.dir.join(file)).unwrap();
+    assert_eq!(fresh, crt.replay(&["--load", "fresh.json", "--replay", ""]));
+
+    // A value below BN's signed range must still leave the old slot intact.
+    raw["player"]["inv"][1]["contents"]["items"][0]["rot"] = json!(i64::from(i32::MIN) - 1);
     fs::write(crt.dir.join(file), format!("# version 30\n{raw}")).unwrap();
     crt.reject(&["--import-bn", file, "--replay", "", "--save", SAVE]);
     assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", ""]));

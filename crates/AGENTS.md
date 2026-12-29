@@ -399,6 +399,9 @@
 - When an item conversion changes whether food spoils, reload the
   result after cooling. Stable items cannot carry pre-import rot or a
   temperature correction, even when their former contents were perishable.
+- Test BN rot in both the core and the checkpoint CLI. A perishable can
+  start at `-1`. Use a value below `i32::MIN` to check that a rejected
+  import leaves a previous save intact.
 - Compare a rigid bottle's remaining capacity directly when the other vessel is empty.
   A failed pour from an empty source says nothing about the receiving bottle.
 - Check v0.13.0 saves against their original rule fields. After saving again, verify
