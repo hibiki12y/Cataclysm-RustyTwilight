@@ -13,7 +13,7 @@ use crate::view::statistics::{list, scoreboard};
 pub(crate) const SCOREBOARD: PanelDef = PanelDef {
     id: "scoreboard",
     key: None,
-    label: ("업적·점수·처치", "Achievements, scores and kills"),
+    label: ("도전과제·점수·처치", "Achievements, scores and kills"),
     available: |game| game.mission.scenario_world() && game.mission.world.statistics().is_some(),
     open: |_| Step::Free,
     content: scoreboard,

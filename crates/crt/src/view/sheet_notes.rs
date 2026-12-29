@@ -76,16 +76,16 @@ pub(crate) fn site_name(language: Language, row: Site) -> &'static str {
         (BodySite::Head, _) => ("머리", "Head"),
         (BodySite::Eyes, _) => ("눈", "Eyes"),
         (BodySite::Mouth, _) => ("입", "Mouth"),
-        (BodySite::Torso, _) => ("몸통", "Torso"),
-        (BodySite::ArmL | BodySite::ArmR, true) => ("팔", "Arms"),
+        (BodySite::Torso, _) => ("상체", "Torso"),
+        (BodySite::ArmL | BodySite::ArmR, true) => ("양팔", "Arms"),
         (BodySite::ArmL, false) => ("왼팔", "L. Arm"),
         (BodySite::ArmR, false) => ("오른팔", "R. Arm"),
         (BodySite::HandL | BodySite::HandR, true) => ("손", "Hands"),
         (BodySite::HandL, false) => ("왼손", "L. Hand"),
         (BodySite::HandR, false) => ("오른손", "R. Hand"),
         (BodySite::LegL | BodySite::LegR, true) => ("다리", "Legs"),
-        (BodySite::LegL, false) => ("왼다리", "L. Leg"),
-        (BodySite::LegR, false) => ("오른다리", "R. Leg"),
+        (BodySite::LegL, false) => ("좌다리", "L. Leg"),
+        (BodySite::LegR, false) => ("우다리", "R. Leg"),
         (BodySite::FootL | BodySite::FootR, true) => ("발", "Feet"),
         (BodySite::FootL, false) => ("왼발", "L. Foot"),
         (BodySite::FootR, false) => ("오른발", "R. Foot"),
@@ -289,28 +289,28 @@ pub(crate) fn stats(world: &World<'_>, language: Language, stats: &StatBlock) ->
     vec![
         Note {
             lead: t(
-                "근력은 근접 피해, 운반할 수 있는 무게, 전체 HP, 여러 질병에 대한 저항력, 힘을 쓰는 행동의 효과에 영향을 줍니다.",
+                "근력은 근접 공격력에 영향을 끼치고, 한계 하중과 최대 HP를 결정하며, 많은 질병에 대한 저항력을 갖춰주고, 육체적인 힘이 필요한 행동의 효과에 영향을 끼칩니다.",
                 "Strength affects your melee damage, the amount of weight you can carry, your total HP, your resistance to many diseases, and the effectiveness of actions which require brute force.",
             ),
             rows: strength,
         },
         Note {
             lead: t(
-                "민첩은 근접전의 명중률에 영향을 주고, 사격할 때 총을 안정시키며, 섬세함이 필요한 여러 행동을 더 잘하게 합니다.",
+                "민첩성은 근접 공격 명중률에 영향을 끼치고, 안정적으로 화기를 다루는 데 도움을 주며, 정밀함을 필요로 하는 많은 행동의 성공률을 높여줍니다.",
                 "Dexterity affects your chance to hit in melee combat, helps you steady your gun for ranged combat, and enhances many actions that require finesse.",
             ),
             rows: dexterity,
         },
         Note {
             lead: t(
-                "지능은 대부분의 상황에서 덜 중요하지만 전자 제품 제작처럼 복잡한 일에는 꼭 필요합니다. 책을 읽어 익힐 수 있는 기술의 양에도 영향을 줍니다.",
+                "지능은 대부분의 상황에서 중요성이 떨어지는 능력치이지만, 전자제품 제작처럼 복잡한 작업에는 필수적입니다. 또한, 독서로 얻을 수 있는 기술 숙련량에도 영향을 미칩니다.",
                 "Intelligence is less important in most situations, but it is vital for more complex tasks like electronics crafting.  It also affects how much skill you can pick up from reading a book.",
             ),
             rows: intelligence,
         },
         Note {
             lead: t(
-                "지각은 원거리 전투에서 가장 중요한 능력치입니다. 함정이나 위장한 생물 등 눈여겨볼 것을 알아차리는 데도 쓰입니다.",
+                "지각력은 원거리 전투에서 가장 중요한 능력치이며, 함정, 위장 중인 개체, 그리고 다른 흥미로운 것들을 발견하는데 영향을 끼칩니다.",
                 "Perception is the most important stat for ranged combat.  It's also used for detecting traps, camouflaged creatures, and other things of interest.",
             ),
             rows: perception,

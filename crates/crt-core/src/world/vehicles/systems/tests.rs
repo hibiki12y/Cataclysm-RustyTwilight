@@ -556,13 +556,24 @@ fn a_package_unfolds_under_the_survivor() {
     let refused = full.use_device(item, ACTION, false).unwrap();
     assert_eq!(refused, Err(crate::DeviceDenial::NoRoom));
 
-    let lines = w.use_device(item, ACTION, false).unwrap().unwrap();
-    assert_eq!(lines, [crate::DeviceLine::Unfolded(1)]);
-    assert!(w.vehicle(1).unwrap().occupies(w.player));
-    assert!(w.instance(item).is_none());
-    let saved = save(&w);
-    let resumed = load(shore(Some(Wave::CURRENT), 1), &saved).unwrap();
-    assert_eq!(save(&resumed), saved);
+    // A swimmer unfolds it on the deep water below.
+    let mut swims = w.clone();
+    swims.player = water(&w);
+    for mut w in [w, swims] {
+        let lines = w.use_device(item, ACTION, false).unwrap().unwrap();
+        assert_eq!(lines, [crate::DeviceLine::Unfolded(1)]);
+        assert!(w.vehicle(1).unwrap().occupies(w.player));
+        assert!(w.instance(item).is_none());
+        let saved = save(&w);
+        let resumed = load(shore(Some(Wave::CURRENT), 1), &saved).unwrap();
+        assert_eq!(save(&resumed), saved);
+    }
+}
+
+fn water(w: &World) -> Point {
+    let all = (0..24).flat_map(|y| (0..24).map(move |x| p(x, y)));
+    let mut deep = all.filter(|&at| super::super::afloat(&w.map, at));
+    deep.next().expect("a lake")
 }
 
 /// Sail over the edge of the map onto the lake of the next one. The hooks see

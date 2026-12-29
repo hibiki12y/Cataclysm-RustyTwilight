@@ -8,9 +8,9 @@ use super::{panels::ListPanel, panels::PanelRow, Language};
 use crate::controls::{PanelMenu, Session};
 
 pub(crate) const SCORE_TABS: [(&str, &str); 3] = [
-    ("업적", "ACHIEVEMENTS"),
-    ("점수", "SCORES"),
-    ("처치", "KILLS"),
+    ("도전과제", "ACHIEVEMENTS"),
+    ("통계", "SCORES"),
+    ("죽인 목록", "KILLS"),
 ];
 
 /// BN's score tabs share one cursor. The old standalone lists remain
@@ -28,7 +28,7 @@ pub(crate) fn scoreboard(game: &Session, menu: &PanelMenu, language: Language) -
         list.empty = Some(
             language
                 .text(
-                    "이 게임에는 유효한 업적이 없습니다.",
+                    "이 게임에는 유효한 도전과제가 없습니다.",
                     "This game has no valid achievements.",
                 )
                 .into(),
@@ -64,7 +64,7 @@ fn kills(game: &Session, language: Language) -> ListPanel {
         list.empty = Some(
             language
                 .text(
-                    "아직 처치한 괴물이 없습니다.",
+                    "아직 아무것도 죽이지 않았습니다!",
                     "You haven't killed any monsters yet!",
                 )
                 .to_owned(),
@@ -188,7 +188,7 @@ pub(crate) fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPan
         list.rows.push(note(
             at,
             tr(
-                "아직 처치한 괴물이 없습니다.",
+                "아직 아무것도 죽이지 않았습니다!",
                 "You haven't killed any monsters yet!",
             ),
         ));

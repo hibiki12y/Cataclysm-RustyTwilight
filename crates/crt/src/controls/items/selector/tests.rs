@@ -26,7 +26,7 @@ fn inspect(table: &mut Table, run: &mut Session<'static>, id: u64) {
     assert_eq!(run.item_action(), Some("inventory_item"));
 }
 
-/// Use the scenario command and real Enter/Back events. A repeated Enter,
+/// Use the scenario command and real Enter/Back events. Opening the actions,
 /// movement or restoring the menu must never drop the highlighted item.
 #[test]
 fn scenario_inventory_examines_before_acting() {
@@ -48,7 +48,7 @@ fn scenario_inventory_examines_before_acting() {
     check_frames(&run, |lang| {
         vec![lang.text("물품 행동", "Item actions").into()]
     });
-    desk.press(Input::Enter, &mut run);
+    desk.press(Input::Left, &mut run);
     assert_eq!(run.item_action(), Some("inventory"));
     desk.press(Input::Right, &mut run);
     desk.press(Input::Down, &mut run);
@@ -612,7 +612,7 @@ fn scenario_inventory_sheet_clicks_select_only_the_named_copy() {
     desk.done(pick(&shown, first), &mut run);
     assert_eq!(run.menu.id, Some(first));
     assert_eq!(run.menu.detail_cursor(), Some(0));
-    desk.press(Input::Enter, &mut run);
+    desk.press(Input::Esc, &mut run);
     assert_eq!(run.item_action(), Some("inventory"));
     desk.press(Input::Char('/'), &mut run);
     assert!(inventory_sheet(&run)["rows"][0]["pick"].is_null());
@@ -913,4 +913,99 @@ fn harmful_food_asks_in_a_box_over_the_list() {
     desk.press(Input::Char('Y'), &mut run);
     assert!(run.mission.world.instance(meat).is_none());
     assert!(run.mission.world.elapsed_moves() > 0);
+}
+
+/// The window lists every action in the order of `examine_item_menu`, and the
+/// colour tells what the item allows. An apple, a garment, a book and a gun
+/// each differ in what they are good for. `+` is good, `?` may work, `-` not.
+#[test]
+fn item_actions_keep_the_order_and_the_ratings_of_bright_nights() {
+    let (mut run, ids) = game(
+        CampaignRules::default(),
+        &["apple", "jeans", "cookbook", "remington_870", "rock"],
+    );
+    run.mission.world.wield_starting_item(ids[3]).unwrap();
+    let mut desk = Table::new(&run);
+    let mut told = Vec::new();
+    for id in ids {
+        inspect(&mut desk, &mut run, id);
+        let ratings = run.item_ratings();
+        let it = run.mission.world.instance(id).unwrap();
+        let rows = details(&run.mission.world, it);
+        assert_eq!(rows.len(), ratings.len());
+        let marks = rows.iter().zip(&ratings).map(|((key, ..), rating)| {
+            let mark = match rating {
+                Rating::Good => '+',
+                Rating::Iffy => '?',
+                Rating::Cant => '-',
+            };
+            format!("{key}{mark}")
+        });
+        told.push(marks.collect::<Vec<_>>().join(" "));
+        desk.press(Input::Esc, &mut run);
+        desk.press(Input::Esc, &mut run);
+    }
+    assert_eq!(
+        told,
+        [
+            "a? R- E? W- t+ c? T- d+ u- r- D- f+ =+ ++",
+            "a? R- E- W+ t+ c? T? d+ u- r- D- f+ =+ ++",
+            "a? R+ E- W- t+ c? T- d+ u- r- D+ f+ =+ ++",
+            "a- R- E- W- w+ t+ c? T- d+ u- r? D- f+ =+ ++",
+            "a- R- E- W- t+ c? T- d+ u- r- D- f+ =+ ++",
+        ]
+    );
+}
+
+/// An action that the item does not allow says why, as BN does. The window
+/// stays open, no time passes and nothing is recorded for a replay.
+#[test]
+fn an_impossible_item_action_tells_why_and_keeps_the_window() {
+    let (mut run, ids) = game(CampaignRules::default(), &["rock"]);
+    let mut desk = Table::new(&run);
+    inspect(&mut desk, &mut run, ids[0]);
+    let before = (run.mission.world.elapsed_moves(), run.commands().to_owned());
+    for (key, told) in [
+        ('R', "is not good reading material."),
+        ('E', "You can't eat your"),
+        ('T', "You are not wearing that item."),
+        ('c', "You are not wearing that item."),
+        ('u', "You can't unload a"),
+        ('r', "You can't reload a"),
+    ] {
+        desk.press(Input::Char(key), &mut run);
+        assert_eq!(run.item_action(), Some("inventory_item"), "{key}");
+        let (_, last) = run.visible_messages().next().unwrap();
+        let text = last.message.text(Language::En);
+        assert!(text.contains(told), "{key}: {text}");
+    }
+    let after = (run.mission.world.elapsed_moves(), run.commands().to_owned());
+    assert_eq!(before, after);
+}
+
+/// `+` makes a pickup rule for the item type and `-` takes it away. Both show
+/// the inventory again, and the list offers the other one afterwards.
+#[test]
+fn the_item_window_adds_and_removes_a_pickup_rule() {
+    let (mut run, ids) = game(CampaignRules::default(), &["rock"]);
+    let mut desk = Table::new(&run);
+    for key in ['+', '-', '+'] {
+        inspect(&mut desk, &mut run, ids[0]);
+        let it = run.mission.world.instance(ids[0]).unwrap();
+        let offered: Vec<_> = details(&run.mission.world, it)
+            .into_iter()
+            .filter(|(key, ..)| matches!(key, '+' | '-'))
+            .collect();
+        assert_eq!(offered.len(), 1);
+        assert_eq!(offered[0].0, key);
+        desk.press(Input::Char(key), &mut run);
+        assert_eq!(run.item_action(), Some("inventory"));
+        let (_, last) = run.visible_messages().next().unwrap();
+        let text = last.message.text(Language::En);
+        assert!(text.ends_with("character pickup rules."), "{text}");
+        desk.press(Input::Esc, &mut run);
+    }
+    let world = &run.mission.world;
+    let kind = world.instance(ids[0]).unwrap().kind;
+    assert!(crate::controls::pickup_rules::rule_of(world, kind).is_some());
 }

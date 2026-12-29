@@ -119,7 +119,7 @@ impl<'a> World<'a> {
     fn on_foot(&self) -> Result<(), Words> {
         if self.is_riding() {
             return Err(words(
-                "탈것에 탄 채로는 할 수 없습니다.",
+                "탑승 중에는 할 수 없습니다.",
                 "You cannot do that while mounted.",
             ));
         }

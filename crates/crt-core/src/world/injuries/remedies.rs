@@ -1184,7 +1184,7 @@ pub(super) fn part_words(part: BodyPart) -> (&'static str, &'static str) {
         BodyPart::ArmR => ("오른팔", "right arm"),
         BodyPart::LegL => ("왼다리", "left leg"),
         BodyPart::LegR => ("오른다리", "right leg"),
-        _ => ("몸통", "torso"),
+        _ => ("상체", "torso"),
     }
 }
 
@@ -1259,11 +1259,11 @@ fn refusal(denial: UseDenial) -> Words {
         ),
         UseDenial::NoFire => Words::new("불이 필요합니다.", "You need a source of flame."),
         UseDenial::Mounted => Words::new(
-            "타고 있는 동안에는 할 수 없습니다.",
+            "탑승 중에는 소작을 시도할 수 없습니다.",
             "You cannot cauterize while mounted.",
         ),
         UseDenial::Underwater => Words::new(
-            "물속에서는 할 수 없습니다.",
+            "수중에서는 할 수 없습니다.",
             "You can't do that while underwater.",
         ),
         _ => Words::new(

@@ -149,7 +149,7 @@ fn character_sheet_reports_scenario_wounds_and_profession_effects() {
         assert!(feral
             .effects
             .iter()
-            .any(|e| e.name == lang.text("맑은 정신", "Lucidity")
+            .any(|e| e.name == lang.text("심신 통제", "Lucidity")
                 && e.duration.as_deref() == Some(lang.text("72시간", "72h"))));
         assert!(screen(&starts[4]).hud.limbs.iter().any(|p| p.hp < p.max_hp));
     }

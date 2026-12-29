@@ -214,7 +214,7 @@ impl Language {
         let causes: Vec<_> = [
             (place, speed.bench),
             (("조명", "Light"), speed.light),
-            (("사기", "Morale"), speed.morale),
+            (("의욕", "Morale"), speed.morale),
             (("특성", "Traits"), speed.traits),
             (("몸 상태", "Body"), speed.body),
         ]

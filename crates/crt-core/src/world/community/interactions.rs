@@ -125,8 +125,22 @@ impl World<'_> {
                     })
                 })
             }
-            _ => false,
+            _ => self.speaks_through_intercom(npc),
         }
+    }
+
+    /// BN `iexamine::intercom` calls `talk_to`: the speaker behind the
+    /// intercom talks as if they stood there, seen or not.
+    fn speaks_through_intercom(&self, npc: &super::Npc) -> bool {
+        self.in_wave(crate::world::gates::W_NERVE_CLUSTER)
+            && npc.zone == self.active_zone()
+            && self.intercom_voice(npc)
+            && crate::Direction::ALL.into_iter().any(|d| {
+                self.player
+                    .neighbor(d)
+                    .filter(|&p| self.examine_action(p) == Some("intercom"))
+                    .is_some_and(|p| self.intercom_speaker(p) == Some(npc.id))
+            })
     }
 
     pub(super) fn can_talk(&self, id: u32) -> Result<()> {

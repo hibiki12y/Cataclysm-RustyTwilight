@@ -196,7 +196,7 @@ fn edge_examine_curtains_keeps_the_prompt_view_and_messages() {
     assert_eq!(copy.mission.world.elapsed_moves() - before, cost);
     assert!(copy
         .visible_messages()
-        .any(|(_, m)| m.message.text(Language::Ko).contains("커튼과 커튼봉")));
+        .any(|(_, m)| m.message.text(Language::Ko).contains("커튼 봉")));
     assert_same(&copy, &reload(&copy), "neighboring window without curtains");
     choose(&mut copy, "examine_manual", dir);
     assert!(copy.pick("examine", 0, 't').is_err());
@@ -408,6 +408,47 @@ fn border_trap() -> (Session<'static>, Point, Direction, u64) {
     let rag = world.place_single_by_id(at, "rag").unwrap();
     cross(&mut game);
     (game, at, dir, rag)
+}
+
+/// What: BN asks before a step onto a known trap also when it lies in the next
+/// area. Why: `prompt_dangerous_tile` knows no areas, but a square out of sight
+/// must not tell its danger. How: step at a nailboard across the boundary, say
+/// no, then ask the same with covered eyes, and at last say yes.
+#[test]
+fn a_step_across_the_boundary_asks_only_about_what_is_in_sight() {
+    use crate::client::Question;
+    use crt_core::{StepDanger, StepWarning};
+    let (mut game, at, dir, _) = border_trap();
+    let key = step_key(dir);
+    let warned = |game: &Session| {
+        matches!(game.step_warning(key), Some(StepWarning::Danger(found))
+        if matches!(found[..], [StepDanger::Trap(trap)] if trap.id == "tr_nailboard"))
+    };
+    assert!(warned(&game));
+    let ahead = game.step_warning('4').is_some();
+    assert!(!ahead, "bare ground asks nothing");
+
+    let mut blind = reload(&game);
+    let world = &mut blind.mission.world;
+    world.set_bionic("bio_blindfold", true).unwrap();
+    assert!(blind.step_warning(key).is_none(), "nobody sees the board");
+
+    let before = (
+        game.commands().to_owned(),
+        game.mission.world.elapsed_moves(),
+    );
+    let mut table = Table::new(&game);
+    table.done(Command::Key { key }, &mut game);
+    assert_eq!(game.question, Some(Question::Step(key)));
+    table.press(Input::Char('n'), &mut game);
+    let after = (
+        game.commands().to_owned(),
+        game.mission.world.elapsed_moves(),
+    );
+    assert_eq!((game.question, after), (None, before));
+    table.done(Command::Key { key }, &mut game);
+    table.press(Input::Char('y'), &mut game);
+    assert_eq!(game.mission.world.player(), at, "the step crossed over");
 }
 
 /// Reload the prompt before refusing. Neither answer may remove the

@@ -283,7 +283,7 @@ pub(super) fn name() -> Step {
     Step::Text {
         field: NEW_NAME,
         label: (
-            "구역 이름 (비우면 종류 이름)",
+            "영역 이름 (비우면 종류 이름)",
             "Zone name (blank uses the type)",
         ),
         text: String::new(),
@@ -297,7 +297,7 @@ pub(super) fn named_zone(game: &mut Session, kind: &str, text: &str) -> Result<S
     let world = &mut game.mission.world;
     let id = world.add_loot_zone(kind, a, b)?;
     world.rename_loot_zone(id, &name)?;
-    Ok(report(game, id, "새 구역", "New zone"))
+    Ok(report(game, id, "새 영역", "New zone"))
 }
 
 /// Exchange two visible zones without reordering hidden floors between them.
@@ -343,5 +343,5 @@ pub(super) fn move_zone(game: &mut Session, zone: &LootZone, from: Point) -> Res
         return Ok(Step::Free);
     }
     world.place_loot_zone(zone.id(), from, to)?;
-    Ok(report(game, zone.id(), "구역 옮김", "Zone moved"))
+    Ok(report(game, zone.id(), "영역 옮김", "Zone moved"))
 }

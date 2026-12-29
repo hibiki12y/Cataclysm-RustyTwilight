@@ -833,7 +833,7 @@ pub(in crate::world::settlement) const CHECK: Job = Job {
                 ))
             }
             Some(left) if left > 0 => Err(Words::new(
-                "양조 작업이 완료되기까지 한 시간 이하로 남았습니다.",
+                "한 시간 이내로 양조가 완료될 것입니다.",
                 "It will finish brewing in less than an hour.",
             )),
             _ => moves(500),
@@ -913,7 +913,7 @@ pub(in crate::world::settlement) const DRAW: Job = Job {
 pub(in crate::world::settlement) const DRINK: Job = Job {
     id: "keg_drink",
     wave: gates::ITEMS_FERMENTERS_VATS,
-    name: ("한 잔 마시기", "Have a drink"),
+    name: ("마시기", "Have a drink"),
     interruption: Interruption::Restart,
     choices: |world, worker, target| match reach(world, worker, target) {
         Some((at, _)) if world.tappable(at) => world

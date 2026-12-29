@@ -53,7 +53,9 @@ jobs:
         run: rustup toolchain install ${{ matrix.rust }} --profile minimal --component rustfmt,clippy
       - name: Check browser modules and run web client tests
         if: matrix.rust == 'stable'
-        run: bash crates/scripts/check-web.sh
+        run: |
+          bash crates/scripts/check-web.sh
+          python3 crates/scripts/issues_test.py
       - name: Format and lint
         if: matrix.rust == 'stable'
         run: |

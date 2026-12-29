@@ -339,7 +339,7 @@ fn a_smoke_bomb_is_armed_and_goes_off() {
     act(&mut table, &mut game, row, SELECT);
     check_frames(&game, said("안전핀 뽑기", "Arm grenade"));
     act(&mut table, &mut game, row, '.');
-    check_frames(&game, said("안전핀을 뽑았습니다", "You pull the pin"));
+    check_frames(&game, said("핀을 뽑았다.", "You pull the pin"));
     keys(&mut table, &mut game, "\u{1b}..");
     assert_eq!(
         game.mission
@@ -681,7 +681,7 @@ fn a_riot_robot_puts_on_live_handcuffs() {
         }
     }
     assert_ne!(game.mission.world.player(), here);
-    check_frames(&game, said("전기가 옵니다", "Ouch, the cuffs"));
+    check_frames(&game, said("수갑이 전기충격", "Ouch, the cuffs"));
     assert!(game.mission.world.cuffs_state(cuffs).unwrap().remaining < 2960);
     replayed(&game, start().0);
     // Once the charge is spent the cuffs open and can be taken off.

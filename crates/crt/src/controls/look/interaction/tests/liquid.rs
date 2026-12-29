@@ -182,7 +182,10 @@ fn toilet_water_is_finite_and_browsing_never_samples_it() {
     assert!(current(&game, Language::En).unwrap().rows[0].selected);
     game.key('e').unwrap();
     assert_eq!(keys(&game), "yn");
-    assert!(current(&game, Language::Ko).unwrap().title.contains("깨끗"));
+    assert!(current(&game, Language::Ko)
+        .unwrap()
+        .title
+        .contains("더러워보이는데"));
     game.key('n').unwrap();
     assert_eq!(game.mode, Mode::Move);
     examine(&mut game, '6');

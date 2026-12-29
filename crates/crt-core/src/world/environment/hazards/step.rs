@@ -2,7 +2,10 @@
 //! questions of `avatar_action::move`. The world only names the reason. The
 //! client asks, and a step of a replay is never held back.
 use super::contact::env_immune;
-use crate::{DamageType, Direction, FieldKind, MonsterAttitude, Point, Trap, World};
+use crate::{
+    world::items::has_flag, Cell, DamageType, Direction, EdgeSquare, FieldKind, MonsterAttitude,
+    Point, Trap, World,
+};
 
 /// Why BN asks before this step.
 #[derive(Debug)]
@@ -19,8 +22,8 @@ pub enum StepWarning<'a> {
 pub enum StepDanger<'a> {
     Field(FieldKind),
     Trap(&'a Trap),
-    /// Rough or sharp ground on this square.
-    Ground(Point),
+    /// Rough or sharp ground.
+    Ground(Cell<'a>),
 }
 
 impl<'a> World<'a> {
@@ -28,14 +31,8 @@ impl<'a> World<'a> {
     /// survivor knows counts, so that the question gives nothing away.
     pub fn step_warning(&self, dir: Direction) -> Option<StepWarning<'a>> {
         let to = self.player.neighbor(dir)?;
-        self.map.at(to)?;
-        if self.boarded_vehicle().is_some()
-            || self.rc_controller().is_some()
-            || self.webbed() > 0
-            || self.mount_webbed() > 0
-            || self.knocked_down()
-            || self.senses_enabled() && !self.can_see(to)
-        {
+        let cell = self.map.at(to)?;
+        if !self.steps_freely() || self.senses_enabled() && !self.can_see(to) {
             return None;
         }
         if let Some(there) = self.zombies.iter().find(|m| m.position == to && m.hp > 0) {
@@ -68,21 +65,69 @@ impl<'a> World<'a> {
             }
         }
         if !self.vehicle_mount_flag(to, "BOARDABLE") && self.hurts_to_step(to) {
-            dangers.push(StepDanger::Ground(to));
+            dangers.push(StepDanger::Ground(cell));
         }
         (!dangers.is_empty()).then_some(StepWarning::Danger(dangers))
     }
 
+    /// The same for a square of the next area as the survivor sees it. A
+    /// remembered square says nothing: what is there now is not known.
+    pub fn edge_step_warning(&self, square: &EdgeSquare<'a>) -> Option<StepWarning<'a>> {
+        let EdgeSquare::Shown { cell, objects, .. } = square else {
+            return None;
+        };
+        if !self.steps_freely()
+            || objects.monster.is_some()
+            || objects.resident.is_some()
+            || cell.move_cost().is_none()
+        {
+            return None;
+        }
+        let bare = objects.vehicle.is_none();
+        if bare && has_flag(*cell, "DEEP_WATER") && has_flag(*cell, "SWIMMABLE") {
+            let dry = self.vehicle_at(self.player).is_some() || !self.deep(self.player);
+            return dry.then_some(StepWarning::Water);
+        }
+        let field = objects
+            .field
+            .filter(|&(kind, level)| self.fresh_field(kind, level));
+        let mut dangers: Vec<_> = field
+            .map(|(kind, _)| StepDanger::Field(kind))
+            .into_iter()
+            .collect();
+        let trap = objects
+            .trap
+            .filter(|t| bare && !t.benign && t.action != "none");
+        dangers.extend(trap.map(StepDanger::Trap));
+        if bare && self.ground_hurts(*cell) {
+            dangers.push(StepDanger::Ground(*cell));
+        }
+        (!dangers.is_empty()).then_some(StepWarning::Danger(dangers))
+    }
+
+    /// Whether a key moves the survivor and not a vehicle, or a web first.
+    fn steps_freely(&self) -> bool {
+        self.boarded_vehicle().is_none()
+            && self.rc_controller().is_none()
+            && self.webbed() == 0
+            && self.mount_webbed() == 0
+            && !self.knocked_down()
+    }
+
     /// Dangerous fields on a square of which the survivor's own has none.
     fn fresh_fields(&self, to: Point) -> impl Iterator<Item = FieldKind> + '_ {
-        self.fields_at(to).filter_map(|(kind, level)| {
-            let rules = &self.map.catalog().climate.fields[&kind];
-            let (mouth, eyes, _) = self.breathing_guard();
-            let immune = self.immune_by_trait(kind)
-                || env_immune(rules, mouth, eyes)
-                || kind == FieldKind::Electricity && self.hazard_immune(DamageType::Electric);
-            let harms = level > 0 && rules.dangerous.get(usize::from(level) - 1) == Some(&true);
-            (harms && !immune && self.field_at(self.player, kind) == 0).then_some(kind)
-        })
+        self.fields_at(to)
+            .filter(|&(kind, level)| self.fresh_field(kind, level))
+            .map(|(kind, _)| kind)
+    }
+
+    fn fresh_field(&self, kind: FieldKind, level: u8) -> bool {
+        let rules = &self.map.catalog().climate.fields[&kind];
+        let (mouth, eyes, _) = self.breathing_guard();
+        let immune = self.immune_by_trait(kind)
+            || env_immune(rules, mouth, eyes)
+            || kind == FieldKind::Electricity && self.hazard_immune(DamageType::Electric);
+        let harms = level > 0 && rules.dangerous.get(usize::from(level) - 1) == Some(&true);
+        harms && !immune && self.field_at(self.player, kind) == 0
     }
 }

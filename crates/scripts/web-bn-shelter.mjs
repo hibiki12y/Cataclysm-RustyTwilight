@@ -189,7 +189,7 @@ export async function checkShelterExamine(page, frames, waitFor) {
 
   await step('e', 'panel', 'examine');
   await step('7', 'panel', 'examine');
-  const wound = rows.filter({ hasText: '상처 살피기' });
+  const wound = rows.filter({ hasText: '부상 조사하기' });
   await wound.waitFor();
   assert.equal((await rows.locator('.list-cursor').allTextContents()).join(''), 'tspwiradS');
   const expectChoice = async shortcut => {
@@ -249,7 +249,7 @@ export async function checkShelterExamine(page, frames, waitFor) {
 
   await step('e', 'panel', 'examine');
   await step('7', 'panel', 'examine');
-  const swap = rows.filter({ hasText: '자리 바꾸기' });
+  const swap = rows.filter({ hasText: '위치 바꾸기' });
   await step(() => swap.click(), 'panel', 'examine');
   await expectChoice('s');
   await page.locator('.examine-dialog .list-detail').filter({ hasText: '동료' }).waitFor();

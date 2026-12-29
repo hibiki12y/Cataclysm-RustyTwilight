@@ -111,7 +111,7 @@ fn safe_mode_blocks_once_without_spending_time() {
     assert_eq!(session.mission.world.player(), before_pos);
     let report = session.report.as_ref().expect("safe mode warning reported");
     assert!(report.text(Language::En).contains("Safe mode"));
-    assert!(report.text(Language::Ko).contains("안전 모드"));
+    assert!(report.text(Language::Ko).contains("안전모드"));
     assert_eq!(session.safe_mode.ignored.len(), 1);
 
     // Moving again proceeds because that enemy is already ignored.

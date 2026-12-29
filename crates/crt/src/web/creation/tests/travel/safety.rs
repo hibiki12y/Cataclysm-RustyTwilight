@@ -427,10 +427,14 @@ fn scenario_edge_safety_does_not_use_remembered_or_hidden_occupants() {
 
 /// Leave acid on the departure square and cross a clear border. Check both a
 /// west arrow and an adjacent map click on return. Only a deliberate manual
-/// step may enter the acid, and rejected trials must keep the full world state.
+/// step may enter the acid, after a yes to the question that Bright Nights asks
+/// there, and rejected trials must keep the full world state.
 #[test]
 fn scenario_edge_safety_checks_auto_travel_for_arrows_and_clicks() {
-    use crate::{client::Button, web::window::local_command};
+    use crate::{
+        client::{Button, Question},
+        web::window::local_command,
+    };
     let mut game = border();
     let mut table = Table::new(&game);
     let departure = position(&game);
@@ -463,9 +467,13 @@ fn scenario_edge_safety_checks_auto_travel_for_arrows_and_clicks() {
         table.done(command, &mut game);
         assert!(world_bytes(&game) == before);
         assert_eq!(game.commands(), commands);
+        assert!(game.question.is_none(), "auto travel asks nothing");
     }
     table.done(action("auto_travel_mode"), &mut game);
     table.press(Input::Left, &mut game);
+    assert!(matches!(game.question, Some(Question::Step(_))));
+    assert!(world_bytes(&game) == before);
+    table.press(Input::Char('y'), &mut game);
     assert_eq!(position(&game), departure);
     assert!(game
         .mission

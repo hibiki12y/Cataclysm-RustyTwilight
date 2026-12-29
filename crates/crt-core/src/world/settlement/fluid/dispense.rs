@@ -44,7 +44,7 @@ impl World<'_> {
                 "Assign a liquid first.",
             ));
         };
-        let empty = || words("비어 있습니다.", "It is empty.");
+        let empty = || words("비어있습니다.", "It is empty.");
         let (held, _) = self.fluid_charges_and_room(self.fluid_omt_of(p), liquid);
         let kind = self.map.catalog().item_kind(liquid).ok_or_else(empty)?;
         (held > 0)
@@ -237,7 +237,7 @@ pub(in crate::world) const FILL: Job = Job {
 pub(in crate::world) const CONNECT: Job = Job {
     id: "tank_connect",
     wave: gates::W_FLUID_NETWORK,
-    name: ("배관에 연결하기", "Add to fluid grid"),
+    name: ("수도망에 추가", "Add to fluid grid"),
     interruption: Interruption::Restart,
     choices: |world, worker, target| match (worker, target) {
         (Worker::Survivor, &Target::Square(at)) if world.plumbing_tank(at, KEG_TANK) => {
@@ -275,7 +275,7 @@ pub(in crate::world) const CONNECT: Job = Job {
 pub(in crate::world) const DISCONNECT: Job = Job {
     id: "tank_disconnect",
     wave: gates::W_FLUID_NETWORK,
-    name: ("배관에서 떼기", "Disconnect from fluid grid"),
+    name: ("수도망에서 제거", "Disconnect from fluid grid"),
     interruption: Interruption::Restart,
     choices: |world, worker, target| match (worker, target) {
         (Worker::Survivor, &Target::Square(at)) if world.plumbing_tank(at, PLUMBED_TANK) => {

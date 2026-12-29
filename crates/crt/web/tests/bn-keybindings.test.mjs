@@ -861,7 +861,9 @@ test('auto pickup manager dispatches advertised BN actions only once', () => {
 });
 
 /// TARGET has no ordinary reload or unload shortcut. Internal aliases for
-/// reloading, reading and confirming must not escape an item action menu.
+/// reloading, reading and confirming must not escape an item action menu. The
+/// page keys of that menu move the information, Right confirms, and a held key
+/// does not run another action.
 test('BN target and inventory prompts cannot invoke internal action letters', () => {
   const aim = { mode: 'aim', actions: [{ key: ':' }, { key: '-' }] };
   const item = { mode: 'carried', map: false, item_action: 'inventory_item' };
@@ -877,6 +879,13 @@ test('BN target and inventory prompts cannot invoke internal action letters', ()
   }
   assert.deepEqual(input('Enter', item), press('enter'));
   assert.deepEqual(input('ArrowLeft', item), press('esc'));
+  assert.deepEqual(input('ArrowRight', item), press('enter'));
+  assert.deepEqual(input('PageUp', item), local('info_up'));
+  assert.deepEqual(input('PageDown', item), local('info_down'));
+  for (const key of ['+', '-', 'c']) assert.deepEqual(input(key, item), char(key));
+  for (const key of ['Enter', 'ArrowRight', 'd']) {
+    assert.deepEqual(input({ key, repeat: true }, item), local('noop'), key);
+  }
   assert.deepEqual(input('r'), action('reload_item'));
   assert.deepEqual(input('U'), action('unload'));
 });

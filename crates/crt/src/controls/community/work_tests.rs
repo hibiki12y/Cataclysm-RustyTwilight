@@ -244,9 +244,9 @@ fn new_labor_orders_render_and_assign_from_the_screen() {
     }
     for frame in frames(&game) {
         for (en, ko) in [
-            ("# Chop planks", "# 판자 켜기"),
+            ("# Chop planks", "# 널빤지 제작"),
             ("$ Mine", "$ 채광"),
-            ("% Butcher", "% 도축"),
+            ("% Butcher", "% 시체 해체"),
             ("& Dissect", "& 해부"),
             ("^ Build", "^ 건설"),
         ] {

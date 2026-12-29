@@ -655,7 +655,7 @@ function scheduleRender(map = true) {
   const frame = (nowMs) => {
     rafId = null;
     if (panelsDirty) finishPanels();
-    if (!renderDirty && !renderer.motion && !renderer.blasts.length) return;
+    if (!renderDirty) return;
     renderDirty = false;
     const animating = renderer.render(snapshot, {
       zoomIndex: prefs.zoom,
@@ -674,6 +674,7 @@ function scheduleRender(map = true) {
       }, REDRAW_MS);
     }
     if (animating) {
+      renderDirty = true;
       rafId = window.requestAnimationFrame(frame);
     }
   };
@@ -1385,9 +1386,8 @@ function applySnapshot(nextSnapshot, refusedCode = null, ignored = false) {
   }
   recordSnapshotLogs(snapshot);
   // Blasts play once, like the sounds, and never for the first snapshot.
-  if (soundCursor.seen !== null && snapshot?.heard?.action > soundCursor.seen &&
-      !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-    renderer.startBlasts(snapshot.scene, snapshot.heard.blasts, performance.now());
+  if (soundCursor.seen !== null && snapshot?.heard?.action > soundCursor.seen) {
+    renderer.startBlasts(snapshot.scene, snapshot.heard.blasts, performance.now(), calmMotion?.matches === true);
   }
   const cues = soundCursor.take(snapshot?.heard);
   playSoundCues(cues);
@@ -2336,6 +2336,11 @@ function dispatchLocalAction(action) {
   if (action === 'pickup_up' || action === 'pickup_down') {
     const detail = els.screenModal.querySelector('.pickup-detail');
     if (detail) detail.scrollTop += detail.clientHeight * (action === 'pickup_up' ? -1 : 1);
+    return;
+  }
+  if (action === 'info_up' || action === 'info_down') {
+    const info = els.screenModal.querySelector('.is-details .inventory-detail');
+    if (info) info.scrollTop += action === 'info_up' ? -48 : 48;
     return;
   }
   if (action === 'compared_up' || action === 'compared_down') {

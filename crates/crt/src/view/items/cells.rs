@@ -129,9 +129,10 @@ impl View {
                 "You can't wield that item.".to_owned(),
             ),
         };
-        match self.language {
-            crate::view::Language::Ko => ko,
-            _ => en,
+        if self.language.korean() {
+            ko
+        } else {
+            en
         }
     }
 

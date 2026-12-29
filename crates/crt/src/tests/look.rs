@@ -131,7 +131,7 @@ fn a_distant_square_is_described_without_time() {
     for part in ["Terrain", "Move cost: 100", "zombie", "hammer", "Field"] {
         assert!(text.contains(part), "{part}: {text}");
     }
-    assert!(words(&shown(&game, Language::Ko)).contains("이동 비용 100"));
+    assert!(words(&shown(&game, Language::Ko)).contains("이동력 소모: 100"));
     let ids: Vec<u64> = list.rows.iter().map(|row| row.id).collect();
     let korean: Vec<u64> = shown(&game, Language::Ko)
         .rows

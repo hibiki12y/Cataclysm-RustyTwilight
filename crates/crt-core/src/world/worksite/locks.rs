@@ -470,18 +470,18 @@ fn finish_pick(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
         destroyed = world.damage_pick(&tool);
         said.push(if destroyed {
             Words::new(
-                "자물쇠를 따지 못했고 도구가 망가졌습니다.",
+                "잠금 장치를 여는데 실패했고, 도구가 파괴되었습니다.",
                 "The lock stumps your efforts to pick it, and you destroy your tool.",
             )
         } else {
             Words::new(
-                "자물쇠를 따지 못했고 도구가 상했습니다.",
+                "잠금 장치를 여는데 실패했고, 도구가 손상되었습니다.",
                 "The lock stumps your efforts to pick it, and you damage your tool.",
             )
         });
     } else {
         said.push(Words::new(
-            "자물쇠를 따지 못했습니다.",
+            "잠금 장치를 여는데 실패했습니다.",
             "The lock stumps your efforts to pick it.",
         ));
     }
@@ -654,7 +654,7 @@ impl World<'_> {
     fn deaf_to_tumblers(&self) -> Result<(), Words> {
         if !self.can_decode() && self.cannot_hear() {
             Err(Words::new(
-                "귀가 들리지 않아 금고를 열 수 없습니다.",
+                "귀가 들리지 않으면 금고를 딸 수 없습니다!",
                 "You can't crack a safe while deaf!",
             ))
         } else {
@@ -669,7 +669,7 @@ fn crack_ready(world: &World<'_>, work: &Work) -> Result<(), Words> {
     at.ok_or_else(blocked_refusal)?;
     if !world.can_decode() && world.cannot_hear() {
         return Err(Words::new(
-            "자물쇠 소리가 들리지 않아 멈췄습니다.",
+            "더이상 딸깍거리는 소리가 들리지 않아 멈춥니다.",
             "You can't hear the tumblers anymore, so you stop.",
         ));
     }
@@ -722,7 +722,7 @@ pub(super) const CRACK: Job = Job {
         Ok(Finish {
             said: vec![
                 Words::new(
-                    "딸깍 소리와 함께 금고의 자물쇠가 열렸습니다!",
+                    "기분좋은 딸깍소리와 함께 금고의 자물쇠가 열립니다!",
                     "With a satisfying click, the lock on the safe opens!",
                 ),
                 Words::new("이제 문을 열 수 있습니다.", "Now you can open its door."),
@@ -767,12 +767,12 @@ pub(super) const DIAL: Job = Job {
         let said = if work.rolls.below(27_000) == 0 {
             world.reshape(at, true, "f_safe_o")?;
             Words::new(
-                "다이얼을 이리저리 돌려 보니… 금고가 열렸습니다!",
+                "도구 없이 열 기술이 없어 다이얼을 무턱대고 만지작거려보니... 열렸습니다!",
                 "Lacking the skill to crack this without tools, you mess with the dial for a little bit… and it opens!",
             )
         } else {
             Words::new(
-                "다이얼을 돌려 보았지만 금고는 열리지 않습니다.",
+                "도구 없이 열 기술이 없어 다이얼을 무턱대고 만지작거립니다.",
                 "Lacking the skill to crack this without tools, you mess with the dial for a little bit.",
             )
         };

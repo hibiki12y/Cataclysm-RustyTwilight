@@ -73,7 +73,7 @@ function inventoryPanel(t) {
         ...(child.className.split(' ').includes(cls) ? [child] : []), ...child.all(cls),
       ]);
     },
-    querySelector(selector) { return this.all(selector.slice(1))[0]; },
+    querySelector(selector) { return this.all(selector.split('.').at(-1))[0]; },
   });
   const previous = globalThis.document;
   globalThis.document = { createElement: node, createDocumentFragment: node };
@@ -137,6 +137,27 @@ test('inventory shows a bounded page and sends the physical pick before any acti
   assert.equal(action.attributes['aria-current'], 'true');
   action.handlers.click();
   assert.deepEqual(sent.at(-1), read.pick);
+});
+
+// The item window of examine_item_menu stands at the left edge, which its frame
+// name tells the style sheet. Each action has the colour of its rating, and the
+// information of the same item keeps its place when another action is chosen.
+test('item actions show their ratings and keep the information where it was', t => {
+  const { modal, show } = inventoryPanel(t);
+  const pick = key => ({ cmd: 'key', key });
+  const actions = ['a', 'R', 'd'].map(key => ({ key, label: 'Do ' + key, pick: pick(key) }));
+  const open = (cursor, ratings) => show({
+    ...snapshot, item_action: 'inventory_item', actions,
+    inventory: { ...inventory, details: { ...details, cursor, ratings } },
+  });
+  open(0, ['iffy', 'cant', 'good']);
+  assert.equal(modal.dataset.frame, 'item');
+  const rows = modal.all('inventory-action');
+  assert.deepEqual(rows.map(row => row.children[1].className), ['bn-fg-lred', 'bn-fg-gray', 'bn-fg-lgreen']);
+  assert.deepEqual(rows.map(row => row.className.includes('is-cant')), [false, true, false]);
+  modal.all('inventory-detail')[0].scrollTop = 96;
+  open(1, ['iffy', 'cant', 'good']);
+  assert.equal(modal.all('inventory-detail')[0].scrollTop, 96);
 });
 
 // While composing, neither Enter nor Escape should leak to the game.

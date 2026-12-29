@@ -669,7 +669,7 @@ def companion_actions(press, tr, save, before, *, name):
                 press(".", tr("이미 가득 찼습니다", "already fully loaded"))
         for key in "_6-":
             press(key)
-        press("[", tr("탄약 빼기", "UNLOAD"), "×90")
+        press("[", tr("비우기", "UNLOAD"), "×90")
         save()
         press(".", tr("탄약 회수:", "Unloaded:"), "×90")
         return
@@ -993,7 +993,7 @@ def spooked_ride(press, tr, save, before):
     press("_", "Willow", tr("길들임 · 맨등", "Tame · Bareback"), "5.90%")
     press("\x1b")
     for _ in range(5):
-        press(".", tr("탑승 중", "Riding"))
+        press(".", tr("기승", "Riding"))
     press(".", tr("놀란 탈것에서 낙마", "Thrown by a spooked mount"), "HP")
 
 
@@ -1159,7 +1159,7 @@ def refit_armor(press, tr, save, before):
     press("\r")
     press("_")
     press("6")
-    press("i", tr("바닥", "Ground"), "#2 boiled leather small quadruped")
+    press("i", tr("지면", "Ground"), "#2 boiled leather small quadruped")
     press("\r", tr("동물에게 방어구를 입혔습니다.", "Pet armor equipped."))
 
 

@@ -267,28 +267,28 @@ fn finish(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
     let (unlocked, alarm) = match hotwire(skill, was_ringing, &mut work.rolls) {
         Wire::Clean => {
             said.push(Words::new(
-                "이 전선이면 시동이 걸립니다.",
+                "이 전선을 합선시키면 엔진에 시동이 걸릴 것입니다.",
                 "This wire will start the engine.",
             ));
             (true, was_ringing)
         }
         Wire::Rough => {
             said.push(Words::new(
-                "아마 이 전선이면 시동이 걸릴 것입니다.",
+                "이 전선을 합선시키면 엔진에 시동이 걸릴 것 같습니다.",
                 "This wire will probably start the engine.",
             ));
             (true, works)
         }
         Wire::Last => {
             said.push(Words::new(
-                "남은 전선은 이것뿐입니다. 시동이 걸릴 것입니다.",
+                "소거법으로 이야기하자면, 이 전선을 합선시키면 엔진에 시동이 걸릴 것입니다.",
                 "By process of elimination, this wire will start the engine.",
             ));
             (true, was_ringing)
         }
         Wire::Wrong => {
             said.push(Words::new(
-                "시동선은 언제나 빨간 선 아니었나요?",
+                "시동이 걸리는건 항상 빨간 전선이더라. 안 그래?",
                 "The red wire always starts the engine, doesn't it?",
             ));
             (false, works)

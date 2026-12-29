@@ -17,71 +17,63 @@ const WHITE: u8 = 15;
 const LAYERS: [(&str, &str, &str); 6] = [
     (
         "PERSONAL",
-        "몸을 감싸는 기운 안에 있습니다.",
+        "당신의 개인 오라다.",
         "This is in your personal aura.",
     ),
     (
         "SKINTIGHT",
-        "피부에 닿게 입습니다.",
+        "피부에 밀착된다.",
         "This is worn next to the skin.",
     ),
     (
         "WAIST",
-        "허리나 그 둘레에 착용합니다.",
+        "허리에 매고 있다.",
         "This is worn on or around your waist.",
     ),
     (
         "OUTER",
-        "다른 옷 위에 입습니다.",
+        "다른 옷 위에 입는다.",
         "This is worn over your other clothes.",
     ),
-    (
-        "BELTED",
-        "몸에 매어 착용합니다.",
-        "This is strapped onto you.",
-    ),
-    (
-        "AURA",
-        "몸 둘레의 오라입니다.",
-        "This is an aura around you.",
-    ),
+    ("BELTED", "몸에 메고 있다.", "This is strapped onto you."),
+    ("AURA", "주변의 오라다.", "This is an aura around you."),
 ];
 
 /// `clothing_flags_description`, in BN's order.
 const TRAITS: [(&str, &str, &str); 11] = [
-    ("HOOD", "모자가 달려 있습니다.", "It has a hood."),
-    ("POCKETS", "주머니가 있습니다.", "It has pockets."),
-    ("WATERPROOF", "방수가 됩니다.", "It is waterproof."),
+    ("HOOD", "후드가 달려있습니다.", "It has a hood."),
+    ("POCKETS", "주머니가 달려있습니다.", "It has pockets."),
+    ("WATERPROOF", "방수 기능이 있습니다.", "It is waterproof."),
     (
         "WATER_FRIENDLY",
         "물에 젖어도 괜찮습니다.",
         "It is water friendly.",
     ),
-    ("FANCY", "멋져 보입니다.", "It looks fancy."),
+    ("FANCY", "멋져보입니다.", "It looks fancy."),
     (
         "SUPER_FANCY",
-        "아주 멋져 보입니다.",
+        "굉장히 멋져보입니다.",
         "It looks really fancy.",
     ),
     (
         "FLOTATION",
-        "물에 빠져 죽지 않습니다.",
+        "착용 중에 익사하지 않습니다.",
         "You will not drown today.",
     ),
     ("OVERSIZE", "부피가 아주 큽니다.", "It is very bulky."),
     (
         "SWIM_GOGGLES",
-        "물속에서 또렷하게 볼 수 있습니다.",
+        "수중 시야 확보에 도움이 됩니다.",
         "It helps you to see clearly underwater.",
     ),
     (
         "SEMITANGIBLE",
-        "다른 물건과 같은 자리에 있을 수 있습니다.",
+        "다른 것들과 같은 곳에 착용될 수 있습니다.",
         "It can occupy the same space as other things.",
     ),
     (
         "COMPACT",
-        "다른 것과 함께 입어도 불편하지 않습니다.",
+        "다른 물품과 함께 착용해도 거추장스럽지 않습니다.",
         "It won't encumber you when worn with other things.",
     ),
 ];
@@ -120,7 +112,7 @@ fn garment(
     let mut lines = vec![
         pair(label, storage.clone()),
         SheetLine::new(lang.item_name_of(world, kind), WHITE),
-        SheetLine::new(format!("  [{}]", tr("속성", "Properties")), GREEN),
+        SheetLine::new(format!("  [{}]", tr("성능", "Properties")), GREEN),
         pair(
             tr("    범위:", "    Coverage:"),
             whole(FigureKind::Coverage),
@@ -157,7 +149,7 @@ fn garment(
     if has("FIT") || world.garment_adjustments(item).is_some_and(|a| a.fitted) {
         note("몸에 잘 맞습니다.", "It fits you well.");
     } else if has("VARSIZE") {
-        note("몸에 맞게 고칠 수 있습니다.", "It could be refitted.");
+        note("치수를 고칠 수 있습니다.", "It could be refitted.");
     }
     for (_, ko, en) in TRAITS.into_iter().filter(|(flag, ..)| has(flag)) {
         note(ko, en);
@@ -256,7 +248,7 @@ pub(super) fn fill(
     let covers =
         |part: BodySite| selected.is_some_and(|item| world.site_cover(item, part).is_some());
     list.foot = vec![SheetLine::new(
-        lang.text("방해도와 체온", "Encumbrance and Warmth"),
+        lang.text("방해도와 보온력", "Encumbrance and Warmth"),
         WHITE,
     )];
     for row in sites(world) {

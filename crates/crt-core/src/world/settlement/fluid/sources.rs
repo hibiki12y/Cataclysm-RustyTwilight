@@ -239,7 +239,7 @@ pub(in crate::world) const DRINK: Job = Job {
 
 pub(in crate::world) const FILL: Job = Job {
     id: "source_fill",
-    name: ("용기에 담기", "Pour into a container"),
+    name: ("보관용기에 따르기", "Pour into a container"),
     wave: gates::W_FLUID_FIXTURES,
     interruption: Interruption::Restart,
     choices: |world, worker, target| match supply(world, worker, target) {
@@ -322,7 +322,7 @@ fn destination(world: &World<'_>, order: &Order) -> Result<(Supply, Point), Word
     let (at, _) = destinations(world, source)
         .into_iter()
         .find(|(_, choice)| choice.pick == order.pick)
-        .ok_or_else(|| Words::new("그곳에는 부을 수 없습니다.", "You can't pour there!"))?;
+        .ok_or_else(|| Words::new("그곳에 쏟을 수 없습니다!", "You can't pour there!"))?;
     Ok((source, at))
 }
 

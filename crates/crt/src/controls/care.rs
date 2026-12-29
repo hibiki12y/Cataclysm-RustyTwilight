@@ -117,7 +117,7 @@ fn blood(drawn: BloodDraw) -> Message {
         ),
         _ => (
             Tone::Warn,
-            "자신의 피를 뽑았습니다.",
+            "스스로의 피를 뽑아냅니다...",
             "You drew your own blood…",
         ),
     };

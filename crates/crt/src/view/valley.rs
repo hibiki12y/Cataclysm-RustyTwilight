@@ -255,7 +255,7 @@ impl Guide {
         } else if game.world.is_running() {
             tr("달리기", "Run")
         } else {
-            tr("도보", "Walk")
+            tr("걷기", "Walk")
         };
         let dir = arrow(self.first);
         let time = seconds(self.moves);

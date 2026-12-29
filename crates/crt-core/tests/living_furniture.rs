@@ -122,3 +122,32 @@ fn a_fungal_flower_crumbles_into_spores() {
     assert_eq!(w.elapsed_moves() - start, 50);
     assert!(w.map().at(THING).unwrap().furniture.is_none());
 }
+
+/// What: a nerve cluster that is smashed opens the cages too, and the guard
+/// comes out with half of its health. Why: BN `map::bash_furn_success` calls
+/// the same function as the examine action. How: hit it until it breaks, read
+/// what the blow set off, and restore the save.
+#[test]
+fn a_smashed_nerve_cluster_wakes_a_hurt_guard() {
+    let mut w = world("f_alien_nerve", "t_wall_resin_cage");
+    let broken = (0..200).any(|_| w.bash_at(THING).unwrap());
+    assert!(broken);
+    assert_eq!(
+        w.map().at(THING).unwrap().furniture.unwrap().id,
+        "f_alien_scar"
+    );
+    let cage = w.map().at(Point { x: 3, y: 2 }).unwrap().terrain;
+    assert_eq!(cage.id, "t_floor_resin");
+    let nerves = w.struck().unwrap().nerves.expect("a report");
+    assert!(nerves.cages_open && nerves.guard);
+    let [guard] = w.monsters() else {
+        panic!("one guard");
+    };
+    assert_eq!(guard.hp, guard.max_hp() / 2);
+    let saved = w.snapshot().unwrap();
+    let mut fresh = world("f_alien_nerve", "t_wall_resin_cage");
+    fresh
+        .restore_snapshot(&saved, |_| unreachable!("one zone"))
+        .unwrap();
+    assert_eq!(fresh.struck(), w.struck());
+}

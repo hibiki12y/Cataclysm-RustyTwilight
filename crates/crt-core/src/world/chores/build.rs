@@ -649,7 +649,7 @@ fn plan(world: &World<'_>, order: &Order) -> Result<Plan, Words> {
     let mut notes = fresh(world, order.worker);
     if notes.rest.is_empty() {
         return Err(Words::new(
-            "근처에 청사진 구역이 없습니다.",
+            "근처에 청사진 영역이 없습니다.",
             "There is no blueprint zone nearby.",
         ));
     }

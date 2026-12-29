@@ -65,7 +65,7 @@ impl View {
         Some([
             what,
             tr(
-                "공격받을 수 있습니다!  계속할까요?",
+                "공격받을 수 있습니다! 계속 진행합니까?",
                 "You may be attacked!  Proceed?",
             )
             .to_owned(),

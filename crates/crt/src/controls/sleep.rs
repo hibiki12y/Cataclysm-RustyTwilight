@@ -136,7 +136,7 @@ fn bedtime(game: &Session, menu: &PanelMenu, language: Language) -> ListPanel {
         .is_some_and(|page| matches!(page.key, ALARM | ALARM_SAVED));
     let mut title = if alarm {
         tr(
-            "알람 시계가 있습니다. 알람을 맞출까요?",
+            "알람 시계가 있습니다. 알람을 설정합니까?",
             "You have an alarm clock.  Set an alarm?",
         )
     } else {
@@ -213,7 +213,7 @@ fn go_to_bed(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
 fn alarm_woke() -> Message {
     Message::new(
         Tone::Good,
-        "알람 소리에 깼습니다.",
+        "알람시계가 당신을 일으킵니다.",
         "Your alarm clock wakes you up.",
     )
 }
@@ -239,7 +239,7 @@ fn line(news: &BodyNews) -> Option<Message> {
             return match ended {
                 Wake::Rested => Some(Message::new(
                     Tone::Good,
-                    "푹 자고 일어났습니다.",
+                    "편히 잘 쉰 것 같습니다.",
                     "You feel well rested.",
                 )),
                 Wake::StillInDebt => warn(
@@ -249,7 +249,7 @@ fn line(news: &BodyNews) -> Option<Message> {
                 Wake::TimeUp if report.slept => warn("잠에서 깼습니다.", "Woke up."),
                 Wake::TimeUp => warn("끝내 잠들지 못했습니다.", "You could not fall asleep."),
                 Wake::Bright => warn("너무 밝아서 깼습니다.", "It is too bright to sleep."),
-                Wake::Noise => warn("무슨 소리에 깼습니다.", "Something is making noise."),
+                Wake::Noise => warn("무언가가 소리를 낸다.", "Something is making noise."),
                 Wake::Cold => warn("추워서 깼습니다.", "It is too cold to sleep."),
                 Wake::Hot => warn("더워서 깼습니다.", "It is too hot to sleep."),
                 Wake::Pain | Wake::Hurt => warn("아파서 깼습니다.", "Pain wakes you."),
@@ -277,13 +277,13 @@ fn line(news: &BodyNews) -> Option<Message> {
     }
     if news.slept_through {
         return warn(
-            "알람이 울리는 동안 계속 잔 것 같습니다.",
+            "알람에도 불구하고 도로 잠든 것 같습니다...",
             "It looks like you've slept through the alarm…",
         );
     }
     if news.early {
         return warn(
-            "알람보다 먼저 깬 것 같습니다.",
+            "알람이 울리기 전에 일어난 것 같습니다.",
             "It looks like you woke up before your alarm.",
         );
     }
@@ -303,10 +303,10 @@ fn line(news: &BodyNews) -> Option<Message> {
     }
     if let Some(sign) = news.drowsy {
         return match sign {
-            1 => warn("피곤해서 눈을 비빕니다.", "You tiredly rub your eyes."),
-            2 => warn("작게 하품을 합니다.", "You let out a small yawn."),
+            1 => warn("피곤한 듯 눈을 비빕니다.", "You tiredly rub your eyes."),
+            2 => warn("작게 하품합니다.", "You let out a small yawn."),
             3 => warn("등을 쭉 폅니다.", "You stretch your back."),
-            _ => warn("정신이 지칩니다.", "You feel mentally tired."),
+            _ => warn("정신적인 피로감이 느껴집니다.", "You feel mentally tired."),
         };
     }
     None

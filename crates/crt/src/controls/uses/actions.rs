@@ -36,22 +36,17 @@ pub(crate) const BINDINGS: [(&str, char, &str, &str); 4] = [
     (
         "repair_fabric",
         's',
-        "천·가죽·울·노멕스·모피 수선",
+        "목화/가죽/양모/노멕스/모피 수리",
         "Repair cotton/leather/wool/Nomex/fur",
     ),
     (
         "repair_metal",
         'w',
-        "금속·플라스틱·케블라 수리",
+        "금속/플라스틱/케블라 수리",
         "Repair metal/plastic/kevlar",
     ),
-    (
-        "firestarter",
-        'f',
-        "빠르게 불 피우기",
-        "Start a fire quickly",
-    ),
-    ("holster", 'h', "홀스터 사용", "Use holster"),
+    ("firestarter", 'f', "불 피우기", "Start a fire quickly"),
+    ("holster", 'h', "넣기/빼기", "Use holster"),
 ];
 
 /// The row already identifies the physical item and the exact use slot.

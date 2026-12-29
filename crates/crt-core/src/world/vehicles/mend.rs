@@ -77,7 +77,7 @@ fn check(world: &World<'_>, order: &Order) -> Result<(u32, usize, Consumption), 
         .ok_or_else(gone)?;
     if world.vehicle(id).is_some_and(|v| v.speed != 0) {
         return Err(words(
-            "움직이는 차량은 수리할 수 없습니다.",
+            "운전 중에는 고장난 부품을 고칠 수 없습니다.",
             "You can't mend stuff while driving.",
         ));
     }
