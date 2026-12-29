@@ -788,8 +788,10 @@ def death_effects(press, tr, save, before, *, name):
     press("d")
     if name == "wreck_magazines":
         wear = tr("손상 125", "wear 125")
-        for key in (",", ";"):
-            page = press(key, wear, "5.56x45mm", "×1")
+        heavy = tr("무게 초과", "Too heavy")
+
+        def magazines(key, *labels):
+            page = press(key, *labels, "5.56x45mm", "×1")
             if (
                 len(re.findall(r"5\.56x45mm[^\n]*×30", page)) != 2
                 or len(re.findall(r"5\.56x45mm[^\n]*×1\b", page)) < 1
@@ -798,8 +800,17 @@ def death_effects(press, tr, save, before, *, name):
                 raise RuntimeError(f"wrong wreck or magazine rows\n{page}")
             save()
             press(key)
-            if key == ",":
-                press("d")
+
+        magazines(",", wear, heavy)
+        press("d")
+        magazines(",", wear, heavy)
+        for key in ",4.,5.,6.":
+            press(key)
+        magazines(";")
+        page = press(",", wear, heavy)
+        if "5.56x45mm" in page:
+            raise RuntimeError(f"picked magazines still on the floor\n{page}")
+        press(",")
     else:
         save()
         press("d")
@@ -2267,7 +2278,8 @@ def check(binary, data, directory, jobs):
         add(take(rides, name), "42", keys, partial(companion_actions, name=name))
     demo["death_effects"](rides)
     for name in ("wreck_magazines", "acid_remains", "smoke_burst"):
-        add(take(rides, name), "317", "dd", partial(death_effects, name=name))
+        keys = "dd,4.,5.,6." if name == "wreck_magazines" else "dd"
+        add(take(rides, name), "317", keys, partial(death_effects, name=name))
     demo["death_spawns"](rides)
     for name, keys in [
         ("split_worm", "dd"),

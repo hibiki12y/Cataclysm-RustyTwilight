@@ -175,7 +175,35 @@ fn bn_world_leaves_dropped_items_on_the_floor_by_default() {
     assert_eq!(instance(&dangerous, battery)["position"], walk["player"]);
     fs::remove_dir_all(dir).unwrap();
     assert_eq!(walk, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let take = format!(",{battery}.");
+    let picked = crt.replay(&["--load", SAVE, "--replay", &take, "--save", "picked.json"]);
+    assert_eq!(instance(&picked, battery), instance(&start, battery));
+    assert_eq!(
+        picked,
+        crt.replay(&["--load", "picked.json", "--replay", ""])
+    );
     assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", "r"]));
+}
+
+/// A v0.87 imported world has the spare shield selected and automatic
+/// pickup enabled. Drop it, resave, then walk back onto its square.
+#[test]
+fn an_imported_world_keeps_automatic_pickup_across_an_upgrade() {
+    let crt = Sandbox::new("");
+    fs::write(
+        crt.dir.join(SAVE),
+        include_bytes!("fixtures/shield-087.json"),
+    )
+    .unwrap();
+    let dropped = crt.replay(&["--load", SAVE, "--replay", ".", "--save", "dropped.json"]);
+    let shield = instance(&dropped, 4);
+    assert_eq!(shield["id"], "shield_riot");
+    assert_eq!(shield["position"], dropped["player"]);
+    let returned = crt.replay(&["--load", "dropped.json", "--replay", "ws"]);
+    assert_eq!(returned["player"], dropped["player"]);
+    assert_eq!(instance(&returned, 4)["position"], Value::Null);
+    assert_eq!(returned["inventory"]["shield_riot"], 1);
+    assert_eq!(returned, crt.replay(&["--load", SAVE, "--replay", ".ws"]));
 }
 
 /// An original save must never serve as either output, even through
@@ -822,9 +850,11 @@ fn bn_world_resumes_without_source_or_generated_neighbors() {
     fs::remove_dir_all(dir).unwrap();
     let moved = crt.replay(&["--load", SAVE, "--replay", "d", "--save", "moved.json"]);
     assert_eq!(moved["fields"], json!({"fd_fire":2,"fd_smoke":1}));
-    // The fire burns by the second: this one gets 10 per level and 1 older on
-    // its wooden floor, and smoke still ages by the minute.
-    assert_eq!(moved["field_ages"], json!({"fd_fire":8,"fd_smoke":15}));
+    // Walking into the fire leaves the hammer there. Its fuel offsets 25
+    // seconds of age on top of the floor's usual 10 per level plus one.
+    assert_eq!(instance(&moved, 1)["id"], "hammer");
+    assert_eq!(instance(&moved, 1)["position"], moved["player"]);
+    assert_eq!(moved["field_ages"], json!({"fd_fire":-17,"fd_smoke":15}));
     assert_eq!(moved["grid"]["stored_kj"], 734);
     assert_eq!(
         direct,

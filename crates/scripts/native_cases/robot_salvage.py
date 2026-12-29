@@ -67,11 +67,24 @@ def continue_salvage(play, initial, say):
         ("empty", "broken_secubot", 0),
     ):
         (floor,) = (it for it in initial[stage]["item_instances"] if it["id"] == kind)
-        result = play("picked", ["--load", stage], f",/{kind}..")
+        keys = f",/{kind}.."
+        slot = stage
+        if stage == "empty":
+            blocked = play("blocked", ["--load", stage], keys)
+            check(
+                floor["weight_mg"] > blocked["load"]["capacity_mg"]
+                and floor in blocked["item_instances"]
+                and blocked["elapsed_moves"] == 0
+                and blocked == play("refused", ["--load", "blocked"], ""),
+                "the heavy wreck should stay on the floor at no cost",
+            )
+            slot = "empty-dangerous"
+        result = play("picked", ["--load", slot], keys)
         (carried_item,) = (it for it in result["item_instances"] if it["id"] == kind)
         check(
             floor["instance"] == carried_item["instance"]
             and carried_item["position"] is None
+            and carried_item["equipped"] == (stage != "sealed")
             and carried_item["wreck_damage"] == damage
             and result == play("retained", ["--load", "picked"], ""),
             f"{stage} changed physical wreck during pickup or reload",
@@ -99,6 +112,21 @@ def continue_salvage(play, initial, say):
 
 def verify(stage):
     native_salvage(stage.name, stage.report, stage.source, stage.cells)
+    if stage.name == "empty":
+        # Only a new import can opt in to lifting the 100 kg wreck.
+        (avatar,) = stage.world.glob("*.sav")
+        stage.play(
+            "empty-dangerous",
+            [
+                "--import-bn-world",
+                avatar,
+                "--seed",
+                str(stage.report["seed"]),
+                "--manual-pickup",
+                "--dangerous-pickups",
+            ],
+            "",
+        )
 
 
 def resume(run):
