@@ -40,9 +40,11 @@ fn a_meal_and_a_pending_sleep_resume_at_the_next_tick() {
 
 /// Stop at the sleep prompt after a day of fasting and two servings. A
 /// survivor tired enough falls asleep, and the digestive rolls and the eight
-/// hours of sleep must survive reloading. With this seed no zombie comes to a
-/// window by day, where the sun shows it and `WAIT_DANGER_INTERRUPT` ends the
-/// 24-hour wait.
+/// hours of sleep must survive reloading. The wait needs a day without a
+/// zombie in the shelter. With the usual seed one sees the resident through
+/// the north window at ten, breaks in, and ends the wait. BN 4852a1b25e gives
+/// the same sight in this room (`Creature::sees` of the zombie and of the
+/// survivor in the corner), so the seed is another one here.
 #[test]
 fn a_tired_survivor_sleeps_eight_hours_across_a_save() {
     let crt = Sandbox::new("");
@@ -146,9 +148,8 @@ fn dehydration_stops_time_and_survives_reload() {
 
 /// Dehydration on the fifth day stops a requested 24-hour wait exactly
 /// at the lethal tick. Naps of sleep debt end some of the waits early. A
-/// second process can inspect the same death. With this seed no zombie comes to
-/// a window by day, where the sun shows it and `WAIT_DANGER_INTERRUPT` ends the
-/// wait.
+/// second process can inspect the same death. The seed is that of
+/// `a_tired_survivor_sleeps_eight_hours_across_a_save`, for the same reason.
 #[test]
 fn dehydration_comes_through_the_naps_of_sleep_debt() {
     let crt = Sandbox::new("");
