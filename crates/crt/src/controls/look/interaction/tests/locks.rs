@@ -251,13 +251,13 @@ fn cracking_a_safe_requires_confirmation() {
         "Attempt to crack the safe?"
     );
     assert!(current(&game, Language::Ko).unwrap().title.contains("금고"));
-    game.key('n').unwrap();
+    game.key('.').unwrap();
     assert_eq!(game.mode, Mode::Move);
     assert!(game.commands().is_empty());
     assert_eq!(game.mission.world.elapsed_moves(), 0);
     examine(&mut game, '6');
     let mut replay = Session::new(game.mission.clone());
-    game.key('.').unwrap();
+    game.key('y').unwrap();
     assert_eq!(game.commands(), command);
     replay.replay(game.commands()).unwrap();
     assert_eq!(

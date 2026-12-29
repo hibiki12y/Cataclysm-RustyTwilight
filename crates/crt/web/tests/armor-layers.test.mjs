@@ -50,17 +50,19 @@ test('SORT_ARMOR uses the original bindings on the selected garment', () => {
   assert.deepEqual(input(moving, 'ArrowDown', { code: 'Numpad2' }), pick('o'));
 });
 
-// The question owns y/n alone. Repeating u, hitting Enter or receiving
-// stale labels cannot remove, sort or swap another item.
+// The question owns y/n alone, and Enter says No as in BN. Repeating u or
+// receiving stale labels cannot remove, sort or swap another item.
 test('equipment questions and the wear list never inherit layer shortcuts', () => {
   const confirm = armor('yn');
   for (const key of ['y', 'Y', 'n', 'N']) {
     assert.deepEqual(input(confirm, key), pick(key.toLowerCase()));
     assert.equal(input(confirm, key, { repeat: true }), undefined);
   }
-  for (const key of ['s', 'S', 'u', 'd', 'r', 'H', 'Enter', 'e', 'E', 'c', 'F1', '/']) {
+  for (const key of ['s', 'S', 'u', 'd', 'r', 'H', 'e', 'E', 'c', 'F1', '/']) {
     assert.equal(input(confirm, key), undefined, key);
   }
+  assert.deepEqual(input(confirm, 'Enter'), pick('n'));
+  assert.equal(input(confirm, 'Enter', { repeat: true }), undefined);
   assert.deepEqual(input(confirm, 'Escape'), { cmd: 'press', key: 'esc' });
   const wear = armor('.');
   assert.deepEqual(input(wear, 'Enter'), pick('.'));

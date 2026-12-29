@@ -16,7 +16,6 @@ use super::{
     PanelMenu, Session,
 };
 use crate::{
-    client::{Command, Input},
     messages::Message,
     view::{
         marks::Tone,
@@ -137,35 +136,6 @@ impl Key {
 /// The page that asks whether to bury the trap `tool` on a square.
 pub(super) fn bury_page(tool: u64, at: Point) -> Option<Step> {
     Key::new(Page::Bury, tool, packed(at)).map(|key| Step::Page(key.row()))
-}
-
-/// The row that a page starts on, if that is not the first one. BN's `query_yn`
-/// starts on No.
-pub(super) fn first_choice(menu: &PanelMenu) -> Option<u64> {
-    let key = Key::read(menu.pages.last()?.key).filter(|_| menu.id == PANEL.id)?;
-    (key.page == Page::Bury).then(|| key.unburied())
-}
-
-/// Esc and the button beside it answer No when the game asks whether to bury a
-/// trap, as in BN's `query_yn`: the trap is set in the open.
-pub(crate) fn answering(game: &Session, command: Command) -> Command {
-    if !matches!(
-        command,
-        Command::Back {} | Command::Press { key: Input::Esc }
-    ) {
-        return command;
-    }
-    let asked = game
-        .panel()
-        .filter(|menu| menu.id == PANEL.id && menu.edit.is_none() && menu.cursor.is_none())
-        .and_then(|menu| Key::read(menu.pages.last()?.key))
-        .filter(|key| key.page == Page::Bury);
-    let Some(key) = asked else { return command };
-    Command::Choose {
-        panel: PANEL.id.into(),
-        row: key.unburied(),
-        action: '.',
-    }
 }
 
 fn packed(at: Point) -> u64 {
@@ -906,7 +876,7 @@ pub(crate) fn page(game: &Session, menu: &PanelMenu, language: Language) -> Opti
             list.action('.', tr("결정", "Choose"));
             list.action('y', tr("예", "Yes"));
             list.action('n', tr("아니오", "No"));
-            list.escape = Some(tr("아니오", "No"));
+            list.query_yn(key.unburied(), language);
         }
         _ => list.action('.', tr("결정", "Choose")),
     }

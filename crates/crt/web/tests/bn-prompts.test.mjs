@@ -58,7 +58,9 @@ test('door ownership answers take priority over directions, including IME and is
         }
         assert.equal(send({ key, ctrlKey: true }), null);
       }
-      for (const key of ['5', '.', 'h', 'ArrowRight', 'Enter', 'Home', 'End']) assert.equal(send({ key }), null);
+      for (const key of ['5', '.', 'h', 'ArrowRight', 'Home', 'End']) assert.equal(send({ key }), null);
+      assert.deepEqual(send({ key: 'Enter' }).command, { cmd: 'press', key: 'enter' });
+      assert.equal(send({ key: 'Enter', repeat: true }), null);
       for (const key of ['Escape', 'q', 'Q', ' ']) assert.deepEqual(send({ key }).command, { cmd: 'press', key: 'esc' });
     }
     // The direction controls, save slots and legacy input remain separate.
@@ -197,6 +199,13 @@ test('stair, ownership and numbered questions use the offered responses once', (
       guard.onKeyUp(event);
     }
     assert.equal(input(question, 'g'), null);
+    // Enter says No to a yes or no question. A numbered one needs its number.
+    if (keys === '120') assert.equal(input(question, 'Enter'), null);
+    else {
+      for (const map of [false, true]) {
+        assert.deepEqual(input({ ...question, map }, 'Enter').command, { cmd: 'press', key: 'enter' });
+      }
+    }
     assert.deepEqual(input(question, 'Escape').command, { cmd: 'press', key: 'esc' });
   }
 });

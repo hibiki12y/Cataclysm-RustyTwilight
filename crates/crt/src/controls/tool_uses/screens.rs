@@ -94,7 +94,15 @@ impl<'a> Page<'a> {
         }
     }
 
-    /// BN `query_yn`. The answer no closes the menu.
+    /// BN `query_yn`, which starts on No. The answer no closes the menu.
+    pub fn query_yn(&mut self, yes: u64) {
+        self.yes_no(yes);
+        if let Some(no) = page_row(self.item, self.action, super::NO) {
+            self.list.query_yn(no, self.language);
+        }
+    }
+
+    /// The question of a Lua script, which starts on Yes.
     pub fn yes_no(&mut self, yes: u64) {
         self.row(yes, "예", "Yes");
         self.row(super::NO, "아니오", "No");

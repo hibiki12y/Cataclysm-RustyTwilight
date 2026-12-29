@@ -360,7 +360,7 @@ impl<'a> Session<'a> {
             {
                 self.panel.cursor = None;
                 self.panel.pages.push(Page { key, row: 0 });
-                self.panel.row = Some(key);
+                self.panel.row = None;
                 return Ok(());
             }
             let ko = Language::Ko.trap_name(trap);
