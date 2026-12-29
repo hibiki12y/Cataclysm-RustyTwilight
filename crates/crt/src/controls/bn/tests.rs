@@ -216,7 +216,7 @@ fn common_actions_print_the_sentences_of_bn() {
         [Language::En, Language::Ko].map(|language| language.item_name_of(world, kind).to_owned());
     let [text, korean] = last(&game);
     assert_eq!(text, format!("You drop your {en} on the wooden floor."));
-    assert!(korean.starts_with(&format!("{ko}을(를) ")), "{korean}");
+    assert!(korean.starts_with(&format!("{ko}(을)를 ")), "{korean}");
     table.done(action("pickup"), &mut game);
     table.press(Input::Right, &mut game);
     table.press(Input::Enter, &mut game);
@@ -226,7 +226,7 @@ fn common_actions_print_the_sentences_of_bn() {
         taken,
         [
             format!("You pick up: {count} {en}"),
-            format!("주웠습니다: {count} {ko}")
+            format!("획득: {count}개 {ko}")
         ]
     );
     table.press(Input::Char('6'), &mut game);

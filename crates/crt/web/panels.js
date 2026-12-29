@@ -97,8 +97,8 @@ function warningKeys(text, bindings) {
   for (const [tail, now] of [
     [" (Press ! to turn it off, Press ' to ignore monster)", (off, skip) =>
       ` (${off ? 'Press ' + off : 'Try'} to turn it off, ${skip ? 'Press ' + skip : 'Try'} to ignore monster)`],
-    [" (끄기: !, 이 몬스터 무시: ')", (off, skip) =>
-      ` (끄기: ${off || '키 없음'}, 이 몬스터 무시: ${skip || '키 없음'})`],
+    [" (끄려면 입력 !, 적을 무시하려면 입력 ')", (off, skip) =>
+      ` (끄려면 ${off ? '입력 ' + off : '시도'}, 적을 무시하려면 ${skip ? '입력 ' + skip : '시도'})`],
   ]) {
     if (text.endsWith(tail)) return text.slice(0, -tail.length) + now(disable, ignore);
   }

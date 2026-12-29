@@ -121,9 +121,9 @@ impl Session<'_> {
         let setting = &mut self.scenario_controls.auto_travel;
         *setting = !*setting;
         let (ko, en) = if *setting {
-            ("자동 이동 모드를 켰습니다.", "Auto travel mode ON!")
+            ("자동 이동모드 켜짐!", "Auto travel mode ON!")
         } else {
-            ("자동 이동 모드를 껐습니다.", "Auto travel mode OFF!")
+            ("자동 이동모드 꺼짐!", "Auto travel mode OFF!")
         };
         self.observe_message(Message::new(Tone::Info, ko, en));
         Ok(())

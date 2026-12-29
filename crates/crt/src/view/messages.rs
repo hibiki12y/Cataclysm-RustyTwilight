@@ -112,7 +112,7 @@ fn pickups(game: &Mission) -> Vec<Message> {
         both(Tone::Plain, |view| {
             let name = view.language.counted_item(&game.world, item, count.into());
             Some(if view.language.korean() {
-                format!("주웠습니다: {count} {name}")
+                format!("획득: {count}개 {name}")
             } else {
                 format!("You pick up: {count} {name}")
             })
@@ -656,8 +656,8 @@ impl View {
         let cell = world.map().at(here).filter(|_| below);
         let ground = cell.map(|cell| self.ground_name(cell.furniture.unwrap_or(cell.terrain)));
         match (self.language.korean(), ground) {
-            (true, Some(ground)) => format!("{name}을(를) {ground}에 내려놓았습니다."),
-            (true, None) => format!("{name}을(를) 내려놓았습니다."),
+            (true, Some(ground)) => format!("{name}(을)를 {ground}에 버렸습니다."),
+            (true, None) => format!("{name}(을)를 버렸습니다."),
             (false, Some(ground)) => format!("You drop your {name} on the {ground}."),
             (false, None) => format!("You drop your {name}."),
         }
