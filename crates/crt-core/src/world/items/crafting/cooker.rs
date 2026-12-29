@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::{Item, World};
 use crate::{
     crafting::{Consumption, Recipe},
+    world::{items::inherited, Marks},
     MOVES_PER_TURN,
 };
 
@@ -121,6 +122,16 @@ struct Held {
     kind: String,
     count: u32,
     age: u64,
+    /// BN keeps the poison and the flags of each component. A job of an older
+    /// save has none.
+    #[serde(default, skip_serializing_if = "clean")]
+    poison: i32,
+    #[serde(default, skip_serializing_if = "Marks::is_none")]
+    marks: Marks,
+}
+
+fn clean(poison: &i32) -> bool {
+    *poison == 0
 }
 
 struct CookerJob {
@@ -263,12 +274,16 @@ impl<'a> World<'a> {
         let count = recipe.makes_amount(data)?.checked_mul(u32::from(batch));
         let count = count.context("too much food")?;
         let age = self.oldest_ingredient(&usage).age_for(data, &recipe.result);
-        let hold = |used: &crate::crafting::Usage| Held {
-            kind: used.kind.clone(),
-            count: used.count,
-            age: self
-                .food(used.holder.unwrap_or(used.id))
-                .map_or(0, |food| food.age_seconds),
+        let hold = |used: &crate::crafting::Usage| {
+            let id = used.holder.unwrap_or(used.id);
+            let (poison, marks) = self.taint_of(id);
+            Held {
+                kind: used.kind.clone(),
+                count: used.count,
+                age: self.food(id).map_or(0, |food| food.age_seconds),
+                poison,
+                marks,
+            }
         };
         let held: Vec<_> = usage.components.iter().map(hold).collect();
         let vars = [
@@ -292,6 +307,13 @@ impl<'a> World<'a> {
         Ok(CookerNote::Hums)
     }
 
+    /// The components of the job.
+    fn cooker_parts(&self, item: u64) -> Result<Vec<Held>> {
+        let state = self.item_state(item);
+        let held = state.and_then(|state| state.vars.get(PARTS));
+        Ok(held.map_or(Ok(Vec::new()), |text| serde_json::from_str(text))?)
+    }
+
     fn clear_cooker(&mut self, item: u64) -> Result<()> {
         self.update_item_state(item, |state| {
             state.vars.retain(|key, _| !VARS.contains(&key.as_str()));
@@ -309,9 +331,7 @@ impl<'a> World<'a> {
     /// The components go to the ground. A liquid first fills the vessels in
     /// reach; the ground takes it when they have no room, as in BN.
     fn empty_cooker(&mut self, item: u64) -> Result<()> {
-        let state = self.item_state(item);
-        let held = state.and_then(|state| state.vars.get(PARTS));
-        let held: Vec<Held> = held.map_or(Ok(Vec::new()), |text| serde_json::from_str(text))?;
+        let held = self.cooker_parts(item)?;
         self.clear_cooker(item)?;
         let here = self.player;
         for part in held {
@@ -325,9 +345,14 @@ impl<'a> World<'a> {
             } else if self.item_definition(kind).is_some_and(|def| def.liquid) {
                 let age = i128::from(part.age) * i128::from(MOVES_PER_TURN);
                 let born = i128::from(self.elapsed_moves) - age;
-                self.place_loose_liquid(here, kind, u16::try_from(part.count)?, Some(born))?;
+                out = self
+                    .place_loose_liquid(here, kind, u16::try_from(part.count)?, Some(born))?
+                    .collect();
             } else {
                 laid?;
+            }
+            for id in out {
+                self.set_taint(id, part.poison, part.marks)?;
             }
         }
         Ok(())
@@ -367,6 +392,13 @@ impl<'a> World<'a> {
             .is_err()
         {
             return Ok(CookerNote::NoVessel(job.result));
+        }
+        // BN's loop over the components at the end of the job.
+        let data = self.map().catalog();
+        let taint = |part: &Held| (part.poison, part.marks.with_type(data, &part.kind));
+        let (poison, marks) = inherited(self.cooker_parts(item)?.iter().map(taint));
+        for &id in &out {
+            next.taint_food(id, poison, marks)?;
         }
         next.clear_cooker(item)?;
         if !self

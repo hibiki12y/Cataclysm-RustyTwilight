@@ -12,7 +12,7 @@ use super::super::super::{gates, World};
 use crate::{
     character::{MoraleGain, MoraleSubject, NativeItemState},
     world::settlement::Taint as SeedTaint,
-    Item,
+    Catalog, Item,
 };
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -42,6 +42,15 @@ pub struct Marks {
 impl Marks {
     pub fn is_none(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// These with the flags that every item of the type `id` has.
+    pub(in crate::world) fn with_type(mut self, data: &Catalog, id: &str) -> Self {
+        if let Some(def) = data.item_definition(id) {
+            self.hidden_poison |= def.flags.contains("HIDDEN_POISON");
+            self.hidden_hallu |= def.flags.contains("HIDDEN_HALLU");
+        }
+        self
     }
 
     /// The flags among the `item_tags` of a BN item.
@@ -124,12 +133,8 @@ impl World<'_> {
 
     /// Flags of the item `id` with those that every item of its type has.
     pub(in crate::world) fn marks_of(&self, id: u64, kind: Item) -> Marks {
-        let mut marks = self.taint_of(id).1;
-        if let Some(def) = self.item_definition(kind) {
-            marks.hidden_poison |= def.flags.contains("HIDDEN_POISON");
-            marks.hidden_hallu |= def.flags.contains("HIDDEN_HALLU");
-        }
-        marks
+        let marks = self.taint_of(id).1;
+        marks.with_type(self.map.catalog(), self.item_id(kind))
     }
 
     /// The words behind the name of the item `id`. They never tell its poison.

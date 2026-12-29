@@ -44,15 +44,11 @@ impl Part {
     /// The poison and flags that this ingredient can hand to a product. BN
     /// asks its own flags and those of its type.
     pub(super) fn taint(&self, data: &Catalog) -> (i32, Marks) {
-        let (poison, mut marks) = self
+        let (poison, marks) = self
             .own
             .as_ref()
             .map_or_else(Default::default, |own| own.taint());
-        if let Some(def) = data.item_definition(&self.kind) {
-            marks.hidden_poison |= def.flags.contains("HIDDEN_POISON");
-            marks.hidden_hallu |= def.flags.contains("HIDDEN_HALLU");
-        }
-        (poison, marks)
+        (poison, marks.with_type(data, &self.kind))
     }
 
     pub(super) fn plain(kind: String, count: u32) -> Self {
