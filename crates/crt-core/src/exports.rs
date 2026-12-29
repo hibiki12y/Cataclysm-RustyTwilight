@@ -456,6 +456,7 @@ pub use crate::world::VehicleLook;
 pub use crate::world::Verdict;
 pub use crate::world::Visibility;
 pub use crate::world::VitaminNote;
+pub use crate::world::WashPlace;
 pub use crate::world::WaterPurification;
 pub use crate::world::Wave;
 pub use crate::world::WeaponAttackUse;

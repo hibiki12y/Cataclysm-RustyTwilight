@@ -3,7 +3,10 @@
 use anyhow::{ensure, Context, Result};
 use crt_core::{work::Offer, Named, Point, World};
 
-use super::{examine, Deed, Key, Language, ListPanel, Session, Step, EXAMINE};
+use super::{
+    examine, Deed, Key, Language, ListPanel, Page, PanelMenu, Session, Step, Target, Worker,
+    EXAMINE,
+};
 use crate::{
     controls::{levels, panels::After, powers::blood, Notice, PowersPage},
     view::panels::PanelRow,
@@ -11,6 +14,8 @@ use crate::{
 
 const INSTALL: u64 = examine::TAKE + 20;
 const UNINSTALL: u64 = examine::TAKE + 21;
+/// The liquid in a bathtub, which has the menu of a keg.
+const STORED: u64 = examine::TAKE + 22;
 /// The floors follow, from -10 to 10.
 const FLOOR: u64 = examine::TAKE + 40;
 const LOWEST: i8 = -10;
@@ -90,6 +95,71 @@ fn autodoc(world: &World, at: Point, jobs: &[Offer], language: Language) -> Opti
     Some(list)
 }
 
+/// What the shower or the bathtub under the survivor offers.
+fn washing(world: &World, at: Point) -> Vec<Offer> {
+    if at != world.player() || world.wash_place(at).is_none() {
+        return Vec::new();
+    }
+    let mut jobs = world.work_offers(Worker::Survivor, &Target::Here);
+    let clean = jobs.iter().any(|o| o.job.id == "wash_clean");
+    jobs.retain(|o| o.job.id == if clean { "wash_clean" } else { "wash_self" });
+    jobs
+}
+
+fn wash(world: &World, at: Point, language: Language) -> Option<ListPanel> {
+    let jobs = washing(world, at);
+    if jobs.is_empty() {
+        return None;
+    }
+    let place = world.wash_place(at)?;
+    let tr = |ko, en| language.text(ko, en);
+    let title = match place.bath {
+        true => tr("욕조", "Bathtub"),
+        false => tr("샤워 부스", "Shower Booth"),
+    };
+    let mut list = ListPanel::new(EXAMINE.id, title);
+    for (offer, key) in jobs.iter().zip('1'..) {
+        let pick = offer.order.pick.as_str();
+        let label = if offer.job.id == "wash_clean" {
+            tr("피 씻어내기", "Clean the blood away").to_owned()
+        } else {
+            let (ko, en) = match (pick.starts_with("warm"), place.cold) {
+                (true, _) => ("따뜻한 물로 ", "warm "),
+                (false, true) => ("차가운 물로 ", "cold "),
+                _ => ("", ""),
+            };
+            let (what_ko, what_en) = match place.bath {
+                true => ("목욕하기", "bath"),
+                false => ("샤워하기", "shower"),
+            };
+            let soap = pick.ends_with("cleanse");
+            let (and_ko, and_en) = match soap {
+                true => (" 및 깨끗하게 씻기", " and cleanse yourself"),
+                false => ("", ""),
+            };
+            match language {
+                Language::Ko => format!("{ko}{what_ko}{and_ko}"),
+                _ => format!("Take a {en}{what_en}{and_en}"),
+            }
+        };
+        option(&mut list, offer.row(), key, &label);
+    }
+    if place.bath {
+        let label = tr("저장된 내용물 관리", "Manage stored contents");
+        option(&mut list, STORED, '9', label);
+    }
+    list.action('.', tr("선택", "Select"));
+    Some(list)
+}
+
+fn managing(menu: &PanelMenu) -> bool {
+    matches!(menu.pages.as_slice(), [_, page] if page.key == STORED && page.row == STORED)
+}
+
+pub(super) fn valid_managing(game: &Session, menu: &PanelMenu, at: Point) -> bool {
+    managing(menu) && !washing(&game.mission.world, at).is_empty()
+}
+
 fn lift(game: &Session, at: Point, language: Language) -> Option<ListPanel> {
     let world = &game.mission.world;
     if world.examine_action(at) != Some("elevator") {
@@ -129,7 +199,10 @@ pub(super) fn list(
     jobs: &[Offer],
     language: Language,
 ) -> Option<ListPanel> {
-    autodoc(&game.mission.world, at, jobs, language).or_else(|| lift(game, at, language))
+    let world = &game.mission.world;
+    autodoc(world, at, jobs, language)
+        .or_else(|| wash(world, at, language).filter(|_| !managing(&game.panel)))
+        .or_else(|| lift(game, at, language))
 }
 
 /// The recorded ride. The controls and the floor are part of the command.
@@ -161,6 +234,33 @@ impl Session<'_> {
     /// What the machine says before its menu. True when nothing else follows.
     pub(super) fn examine_station(&mut self, at: Point) -> Result<bool> {
         let world = &self.mission.world;
+        if let Some(place) = world.wash_place(at) {
+            if at == world.player() {
+                // BN says why the menu is so short.
+                let jobs = washing(world, at);
+                if let Some(Err(why)) = (place.bloody > 0)
+                    .then(|| world.work_offers(Worker::Survivor, &Target::Here))
+                    .filter(|_| !jobs.is_empty())
+                    .into_iter()
+                    .flatten()
+                    .find(|o| o.job.id == "wash_self")
+                    .map(|o| o.plan)
+                {
+                    self.observe_message(super::Message::new(super::Tone::Plain, &why.ko, &why.en));
+                }
+                return Ok(false);
+            }
+            let (ko, en) = match place.bath {
+                true => ("욕조", "bathtub"),
+                false => ("샤워기", "shower"),
+            };
+            self.examine_message(
+                &format!("{ko} 타일 이내에 서있어야 사용할 수 있습니다."),
+                &format!("You need to stand on the {en} tile to use it."),
+            );
+            self.pickup_after_examine(at)?;
+            return Ok(true);
+        }
         match world.examine_action(at).unwrap_or_default() {
             "autodoc" => {
                 let Some(station) = world.autodoc(at) else {
@@ -245,7 +345,13 @@ impl Session<'_> {
             self.powers.page = page;
             return Ok(());
         }
-        if let Some(offer) = jobs.iter().find(|o| o.row() == row) {
+        if row == STORED {
+            self.panel.pages.push(Page { key: row, row });
+            self.panel.row = None;
+            return self.examine_keg(at);
+        }
+        let washing = washing(&self.mission.world, at);
+        if let Some(offer) = jobs.iter().chain(&washing).find(|o| o.row() == row) {
             if let Err(reason) = &offer.plan {
                 self.examine_message(&reason.ko, &reason.en);
                 return Ok(());

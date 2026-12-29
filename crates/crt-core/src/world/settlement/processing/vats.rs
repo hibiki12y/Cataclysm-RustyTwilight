@@ -48,6 +48,7 @@ const BREWS: &[(&str, u32, &[&str])] = &[
 #[rustfmt::skip]
 const KEGS: &[(&str, u64)] = &[
     ("f_atomic_butter_churn", 11_250),
+    ("f_bathtub", 200_000),
     ("f_butter_churn", 11_250),
     ("f_clay_storage", 150_000),
     ("f_standing_tank", 300_000),
@@ -1108,7 +1109,12 @@ mod tests {
         let data = Catalog::load(&data_root()).unwrap();
         let kegs: std::collections::BTreeSet<_> = data
             .furnishings()
-            .filter(|f| f.site.examine.as_deref() == Some("keg") && f.site.tank_ml.is_none())
+            // The menu of a bathtub is a script that opens the menu of a keg.
+            .filter(|f| {
+                let action = f.site.examine.as_deref();
+                matches!(action, Some("keg" | "lua:PLUMBING_BATHTUB_EXAMINE"))
+            })
+            .filter(|f| f.site.tank_ml.is_none())
             .map(|f| f.id.as_str())
             .collect();
         assert_eq!(kegs, KEGS.iter().map(|k| k.0).collect());

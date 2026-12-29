@@ -194,7 +194,8 @@ impl PanelMenu {
                         || examine::valid_fire_fold(game, self, at)
                         || examine::valid_hack_tools(game, self, at)
                         || question::valid_no_swipe(game, self, at)
-                        || question::valid_again(game, self, at))
+                        || question::valid_again(game, self, at)
+                        || stations::valid_managing(game, self, at))
                     || self.id == JUMP.id
                         && leap(game, at)
                             .is_some_and(|offer| offer.plan.is_ok_and(|p| p.note.is_some())))

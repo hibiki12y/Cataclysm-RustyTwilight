@@ -227,3 +227,46 @@ fn controls_without_a_shaft_do_not_respond() {
         "The elevator does not respond."
     );
 }
+
+/// What: a shower or a bathtub is used from its own square, with the choices
+/// of BN, and blood has to go first. Why: CRT only said "That is a shower".
+/// How: examine it from beside it, then on it with blood on the floor, clean,
+/// and ask for a wash without water; open the liquid of the bathtub.
+#[test]
+fn a_shower_is_used_from_its_own_square() {
+    let (mut game, _) = beside("f_shower");
+    examine(&mut game, '6');
+    assert_eq!(
+        message(&game, Language::En),
+        "You need to stand on the shower tile to use it."
+    );
+
+    let here = game.mission.world.player();
+    let world = &mut game.mission.world;
+    world.place_test_furniture(here, "f_shower").unwrap();
+    world
+        .add_field(here, crt_core::FieldKind::Blood, 1)
+        .unwrap();
+    game.initial = game.mission.clone();
+    examine(&mut game, '5');
+    assert_eq!(title(&game, Language::En), "Shower Booth");
+    assert_eq!(labels(&game), ["Clean the blood away"]);
+    assert!(message(&game, Language::En).starts_with("This shower is too bloody to use."));
+    game.key('1').unwrap();
+    assert_eq!(game.mission.world.wash_place(here).unwrap().bloody, 0);
+    examine(&mut game, '5');
+    let rows = labels(&game);
+    assert!(rows[0].starts_with("Take a ") && rows[0].ends_with("shower"));
+    assert!(rows[1].ends_with("shower and cleanse yourself"));
+    game.key('1').unwrap();
+    assert!(message(&game, Language::En).starts_with("Not enough water"));
+    assert!(game.panel().is_none());
+
+    let world = &mut game.mission.world;
+    world.place_test_furniture(here, "f_bathtub").unwrap();
+    examine(&mut game, '5');
+    assert_eq!(title(&game, Language::En), "Bathtub");
+    assert_eq!(labels(&game).last().unwrap(), "Manage stored contents");
+    game.key('9').unwrap();
+    assert!(message(&game, Language::En).starts_with("This keg is empty."));
+}

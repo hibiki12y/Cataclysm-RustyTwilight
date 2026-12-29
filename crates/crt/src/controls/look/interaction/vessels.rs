@@ -197,9 +197,19 @@ impl Session<'_> {
     /// nothing more to ask.
     pub(super) fn examine_vessel(&mut self, at: Point) -> Result<bool> {
         let world = &self.mission.world;
-        if !examine::lock_only(world, at) {
+        if !examine::lock_only(world, at) || world.wash_place(at).is_some() {
             return Ok(false);
         }
+        self.report_vessel(at)
+    }
+
+    /// The menu of a keg for a bathtub, after its content was read out.
+    pub(super) fn examine_keg(&mut self, at: Point) -> Result<()> {
+        self.report_vessel(at).map(drop)
+    }
+
+    fn report_vessel(&mut self, at: Point) -> Result<bool> {
+        let world = &self.mission.world;
         let jobs = examine::offers(self, at);
         let (said, then) = if let Some((kind, state)) = world.furnace_state(at) {
             furnace(world, kind, state)

@@ -227,6 +227,7 @@ pub const SM_EXERCISE: u16 = OPEN; // S07
 pub const SM_FIELD_CONTACT: u16 = OPEN; // S09
 pub const SM_FOOD_ACTIONS: u16 = OPEN; // Harmful food, seeds and the towel
 pub const SM_HYGIENE: u16 = OPEN; // S13
+pub const SM_HYGIENE_BLOOD: u16 = OPEN; // S13
 pub const SM_MANUALS: u16 = OPEN; // Reading a manual teaches its style
 pub const SM_IMPORT_BODY: u16 = OPEN; // M02
 pub const SM_ITEM_USE: u16 = OPEN; // S02

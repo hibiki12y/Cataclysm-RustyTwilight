@@ -101,6 +101,7 @@ pub use super::environment::ThermalClothing;
 pub use super::environment::ThermalPart;
 pub use super::environment::{StepDanger, StepWarning};
 pub use super::fishing::{fishing_grade_words, FishingDenial};
+pub use super::hygiene::WashPlace;
 pub use super::injuries::autodoc::AutodocStation;
 pub use super::injuries::Injuries;
 pub use super::injuries::InjuryKind;
