@@ -237,6 +237,13 @@ impl World<'_> {
             .flatten()
     }
 
+    /// A BN import starts at zero moves. The initial deadline stays fixed
+    /// even when the survivor later cancels or replaces the live alarm.
+    pub(in crate::world) fn imported_alarm_at(&self) -> Option<u64> {
+        let seconds = self.imported_effects?.alarm_seconds?;
+        Some(u64::from(seconds) * u64::from(MOVES_PER_TURN))
+    }
+
     pub(in crate::world) fn restore_alarm(&mut self, saved: Option<u64>) -> Result<()> {
         let Some(at) = saved else {
             ensure!(
@@ -251,8 +258,11 @@ impl World<'_> {
             "alarm clock state requires wave rules"
         );
         let max_future = u64::from(MAX_ALARM_HOURS) * HOUR_MOVES;
+        // BN can add a sleep alarm to an existing one. Only the original
+        // deadline can exceed the one-day limit on a new CRT alarm.
         ensure!(
-            at <= self.elapsed_moves.saturating_add(max_future),
+            at <= self.elapsed_moves.saturating_add(max_future)
+                || self.imported_alarm_at() == Some(at),
             "invalid alarm timestamp"
         );
         let needs = self.needs.as_mut().context("alarm requires needs")?;

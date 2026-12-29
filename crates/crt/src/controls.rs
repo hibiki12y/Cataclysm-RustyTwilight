@@ -126,8 +126,8 @@ const fn joined<T: Copy, const N: usize>(list: &[T], more: &[T]) -> [T; N] {
 const TO_BATTERY: &str = "dd wwwww wwwww";
 const TO_RELAY: &str = "dddddd dddddd dddddd";
 
-/// A recorded door command already has a direction. Replaying an older
-/// command must consume that direction even if the prompt would now be denied.
+/// Old recordings can differ from live keys. A recorded door command
+/// includes its direction and a recorded alarm zero cancels the alarm.
 enum KeyOrigin {
     Player,
     Replay,
@@ -1521,7 +1521,7 @@ impl<'a> Session<'a> {
             return Ok(());
         }
         if self.mode == Mode::Rest && key != 'r' {
-            return self.rest_key(key);
+            return self.rest_key(key, origin);
         }
         if self.mission.campaign.is_some() && self.mode == Mode::Move {
             if self.mission.world.senses_enabled() && matches!(key, '^' | '&') {
@@ -1918,6 +1918,22 @@ impl<'a> Session<'a> {
                 let result = self.key_from(key, KeyOrigin::Replay);
                 self.replay_stops_sleep = false;
                 result.with_context(|| format!("replay character {}", i + 1))?;
+            }
+            // Before alarm questions, a ringing clock ended the wait. Only
+            // a recorded answer immediately after it can resume that wait.
+            if self
+                .scenario_controls
+                .interrupted
+                .as_ref()
+                .is_some_and(|q| q.kind == interrupt::Distraction::Alert)
+            {
+                let mut next = characters
+                    .clone()
+                    .map(|(_, key)| key)
+                    .skip_while(|key| key.is_whitespace());
+                if !"{interrupted:".chars().all(|key| next.next() == Some(key)) {
+                    self.scenario_controls.interrupted = None;
+                }
             }
         }
         ensure!(

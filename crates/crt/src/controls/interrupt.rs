@@ -16,6 +16,7 @@ use super::{
 use crate::{
     client::{Command, Input},
     messages::Message,
+    mission::Mission,
     view::{
         panels::{ListPanel, PanelRow},
         Language,
@@ -31,6 +32,8 @@ pub(crate) enum Distraction {
     Attacked,
     HostileFar,
     HostileNear,
+    /// BN's alarm is an alert, independent of the manager's noise switch.
+    Alert,
 }
 
 use Distraction::*;
@@ -42,6 +45,7 @@ impl Distraction {
     fn words(self, language: Language) -> [&'static str; 2] {
         let tr = |ko, en| language.text(ko, en);
         match self {
+            Alert => unreachable!("alerts have no row in the distractions manager"),
             Noise => [
                 tr("소음", "Noise"),
                 tr(
@@ -191,7 +195,7 @@ impl Interruption {
             Task::Wait { key, left } => {
                 (key.is_ascii_alphanumeric() || key == '#') && (1..=i32::MAX as u32).contains(&left)
             }
-            _ => true,
+            _ => self.kind != Alert,
         };
         self.at <= now && task && self.reason.valid()
     }
@@ -214,9 +218,11 @@ pub(crate) fn answering(game: &Session, command: Command) -> Command {
         .is_some_and(|menu| menu.id == PANEL.id && menu.edit.is_none());
     let row = match command {
         Command::Back {} | Command::Press { key: Input::Esc } => NO,
+        // SDL has already translated the physical key before dispatch.
         Command::Press {
             key: Input::Char(key),
-        } => match key.to_ascii_uppercase() {
+        }
+        | Command::Key { key } => match key.to_ascii_uppercase() {
             'Y' => YES,
             'N' => NO,
             'M' => MANAGER,
@@ -294,6 +300,11 @@ pub(super) const PANEL: PanelDef = PanelDef {
             _ => bail!("no such answer"),
         }
         match stopped.task {
+            Task::Wait { key, left } if !game.mission.scenario_world() => {
+                if let Some(report) = game.advance_rest(key, left)? {
+                    game.tell(report);
+                }
+            }
             Task::Wait { key, left } => game.wait_asking(key, left, stopped.ignored)?,
             Task::Sleep => {
                 game.mission
@@ -307,6 +318,15 @@ pub(super) const PANEL: PanelDef = PanelDef {
     },
 };
 
+/// The numbered wait menu of a BN import can ask about an alarm too.
+pub(super) fn imported_waits(mission: &Mission) -> bool {
+    mission.world.in_wave(gates::WAIT_ASKS)
+        && mission
+            .compatibility
+            .as_ref()
+            .is_some_and(|setup| setup.imported.is_some())
+}
+
 /// BN's list of what may stop an activity. Enter turns a row on or off.
 pub(super) const MANAGER_PANEL: PanelDef = PanelDef {
     id: "distractions",
@@ -314,7 +334,9 @@ pub(super) const MANAGER_PANEL: PanelDef = PanelDef {
     label: ("작업 중단 설정 관리자", "Distractions manager"),
     available: |game| {
         let mission = &game.mission;
-        mission.scenario_world() && !mission.phase.finished() && mission.calendar().is_some()
+        (mission.scenario_world() || imported_waits(mission))
+            && !mission.phase.finished()
+            && mission.calendar().is_some()
     },
     open: |_| Step::Free,
     content: manager,

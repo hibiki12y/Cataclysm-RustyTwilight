@@ -63,9 +63,26 @@ impl ScenarioControls {
     }
 
     pub(crate) fn validate(&self, mission: &Mission) -> Result<()> {
+        // A BN import can save an alarm question and the manager settings,
+        // but cannot use the other controls of a scenario character.
+        if !mission.scenario_world() && !self.is_empty() {
+            let wait = Self {
+                ignored_distractions: self.ignored_distractions.clone(),
+                interrupted: self
+                    .interrupted
+                    .as_ref()
+                    .filter(|q| q.kind == Distraction::Alert)
+                    .cloned(),
+                ..Self::default()
+            };
+            ensure!(
+                crate::controls::interrupt::imported_waits(mission) && self == &wait,
+                "scenario controls on a legacy map"
+            );
+        }
         ensure!(
-            self.is_empty() || mission.scenario_world(),
-            "scenario controls on a legacy map"
+            !self.ignored_distractions.contains(&Distraction::Alert),
+            "alarms cannot be disabled in the distractions manager"
         );
         ensure!(
             !self.manual_combat || mission.world.martial_selection_enabled(),

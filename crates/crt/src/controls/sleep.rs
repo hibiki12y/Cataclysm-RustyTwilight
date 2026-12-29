@@ -170,7 +170,7 @@ fn bedtime(game: &Session, menu: &PanelMenu, language: Language) -> ListPanel {
                 "No, don't set an alarm.",
             ),
         ));
-        for hours in super::alarm::hours(true) {
+        for hours in super::alarm::choices(true) {
             let text = if language.korean() {
                 format!("{hours}시간 뒤에 깨도록 맞춥니다.")
             } else {
@@ -225,6 +225,11 @@ fn alarm_woke() -> Message {
         "알람시계가 당신을 일으킵니다.",
         "Your alarm clock wakes you up.",
     )
+}
+
+/// A waiting survivor sees the same alarm in the question and the log.
+pub(super) fn alarm_rang() -> Message {
+    Message::new(Tone::Warn, "알람이 울립니다.", "Your alarm is going off.")
 }
 
 /// One line for what happened, the most urgent first.
@@ -285,7 +290,7 @@ fn line(news: &BodyNews) -> Option<Message> {
     }
     match news.rang {
         Some(true) => return Some(alarm_woke()),
-        Some(false) => return warn("알람이 울립니다.", "Your alarm is going off."),
+        Some(false) => return Some(alarm_rang()),
         None => {}
     }
     if news.slept_through {

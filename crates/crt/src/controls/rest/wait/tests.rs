@@ -180,12 +180,133 @@ fn clock_offers_wait_set_change_and_cancel_before_choosing_a_duration() {
         game.mission.world.until_alarm(),
         Some(u64::from(30 * MINUTE))
     );
+    let mut numbered = reload(&game);
+    for key in "~3".chars() {
+        numbered.key(key).unwrap();
+    }
+    assert_eq!(keys(&numbered), "YNMI");
+    table.press(Input::Char('N'), &mut numbered);
+    assert_eq!(numbered.mission.world.elapsed_moves(), u64::from(HOUR));
+    assert_same(
+        &numbered,
+        &replayed(&numbered),
+        "numbered wait in a scenario",
+    );
     let mut copy = reload(&game);
     wait(&mut table, &mut copy);
     pick(&mut table, &mut copy, '3');
     assert_eq!(copy.mission.world.elapsed_moves(), u64::from(30 * MINUTE));
     assert_eq!(copy.mission.world.alarm_at(), None);
+    table.press(Input::Char('Y'), &mut copy);
     assert_same(&copy, &replayed(&copy), "alarm and wait");
+}
+
+/// Ring five minutes before the end of a scenario wait. Both language
+/// versions must offer BN's four answers, including after a save.
+#[test]
+fn a_half_hour_alarm_leaves_five_minutes_to_finish() {
+    let mut game = shelter();
+    let mut table = Table::new(&game);
+    open(&mut table, &mut game);
+    pick(&mut table, &mut game, 'a');
+    pick(&mut table, &mut game, '0');
+    for choice in ['1', '2'] {
+        wait(&mut table, &mut game);
+        pick(&mut table, &mut game, choice);
+    }
+    let due = u64::from(30 * MINUTE);
+    assert_eq!(game.mission.world.elapsed_moves(), due);
+    assert_eq!(game.mission.world.alarm_at(), None);
+    let list = current(&game, Language::En).expect("ask before ending the wait");
+    assert_eq!(list.title, "Your alarm is going off. Stop waiting?");
+    assert_eq!(keys(&game), "YNMI");
+    let saved = reload(&game);
+    assert_same(&saved, &game, "saved question");
+    assert!(current(&saved, Language::Ko)
+        .unwrap()
+        .title
+        .contains("알람이 울립니다."));
+    for key in ['y', 'N', 'i', 'M'] {
+        let mut copy = reload(&game);
+        table.press(Input::Char(key), &mut copy);
+        let minutes = if matches!(key, 'N' | 'i') { 35 } else { 30 };
+        assert_eq!(
+            copy.mission.world.elapsed_moves(),
+            u64::from(minutes * MINUTE),
+            "{key}"
+        );
+        assert!(copy.scenario_controls.interrupted.is_none());
+        if key == 'M' {
+            assert_eq!(copy.panel().unwrap().id, "distractions");
+            table.press(Input::Esc, &mut copy);
+        }
+        assert_eq!(copy.mode, Mode::Move);
+        assert_same(&copy, &replayed(&copy), key);
+    }
+}
+
+/// At the exact deadline the activity is complete. An older wait without
+/// an answer must also end at the alarm, even when more keys follow it.
+#[test]
+fn a_completed_wait_and_an_old_alarm_record_leave_no_question() {
+    let mut exact = shelter();
+    let mut table = Table::new(&exact);
+    open(&mut table, &mut exact);
+    pick(&mut table, &mut exact, 'a');
+    pick(&mut table, &mut exact, '0');
+    wait(&mut table, &mut exact);
+    pick(&mut table, &mut exact, '2');
+    assert_eq!(exact.mode, Mode::Move);
+    assert_eq!(exact.mission.world.elapsed_moves(), u64::from(30 * MINUTE));
+    assert!(exact.scenario_controls.interrupted.is_none());
+    assert_same(&replayed(&exact), &exact, "ended at the bell");
+
+    let mut older = shelter();
+    older
+        .replay("{wait:560:.}{wait:305:.}{wait:306:.}")
+        .unwrap();
+    assert_eq!(older.mission.world.elapsed_moves(), u64::from(30 * MINUTE));
+    assert_eq!(older.mode, Mode::Move);
+    assert!(older.scenario_controls.interrupted.is_none());
+    older.replay("{wait:305:.}").unwrap();
+    assert_eq!(older.mission.world.elapsed_moves(), u64::from(35 * MINUTE));
+    assert_same(&older, &replayed(&older), "a new wait after the old alarm");
+}
+
+/// The answer following a second wait is for its own danger. Ignore on
+/// an alarm must not hide a zombie while the rest of the first wait runs.
+#[test]
+fn an_alarm_cannot_take_a_later_danger_answer() {
+    use crate::controls::interrupt::Distraction;
+    let mut game = shelter();
+    zombie_in_sight(&mut game);
+    game.mission
+        .world
+        .set_alarm_in(u64::from(MOVES_PER_TURN))
+        .unwrap();
+    let mut game = Session::new(game.mission.clone());
+    let mut table = Table::new(&game);
+    wait(&mut table, &mut game);
+    pick(&mut table, &mut game, '1');
+    let asked = game.scenario_controls.interrupted.as_ref().unwrap();
+    assert_eq!(asked.kind, Distraction::Alert);
+    table.press(Input::Char('I'), &mut game);
+    let danger = game.scenario_controls.interrupted.as_ref().unwrap();
+    assert_ne!(danger.kind, Distraction::Alert);
+    assert!(danger.ignored.iter().eq([&Distraction::Alert]));
+    table.press(Input::Char('Y'), &mut game);
+    assert_same(&game, &replayed(&game), "alarm then danger");
+
+    let mut older = Session::new(game.initial.clone());
+    older
+        .replay("{wait:305:.}{wait:305:.}{interrupted:1:.}")
+        .unwrap();
+    assert!(older.mission.world.elapsed_moves() > u64::from(MOVES_PER_TURN));
+    assert!(older.scenario_controls.interrupted.is_none());
+    assert_eq!(
+        older.commands(),
+        "{wait:305:.}{wait:305:.}{interrupted:1:.}"
+    );
 }
 
 /// The BN parser treats a bare count as minutes. Mixed units, embedded
@@ -240,6 +361,71 @@ fn zombie_in_sight(game: &mut Session) {
         .iter()
         .any(|&at| world.spawn_monster(at, "mon_zombie").is_ok());
     assert!(spawned, "no room in sight: {seen:?}");
+}
+
+/// SDL translates letters before dispatch. Check both cases against the
+/// terminal, including a second answer when the zombie disturbs the wait again.
+#[test]
+fn window_shortcuts_answer_the_current_interruption() {
+    let mut game = shelter();
+    zombie_in_sight(&mut game);
+    let mut game = Session::new(game.mission.clone());
+    let mut table = Table::new(&game);
+    wait(&mut table, &mut game);
+    pick(&mut table, &mut game, '1');
+    let again = || {
+        let mut copy = replayed(&game);
+        copy.ask_interrupted();
+        copy
+    };
+    for key in "nNyYmMiI".chars() {
+        let mut terminal = again();
+        let mut window = again();
+        let input = Input::Char(key);
+        table.press(input, &mut terminal);
+        let cmd = crate::client::keys::translate(input, &window).unwrap();
+        table.done(cmd, &mut window);
+        assert_same(&window, &terminal, key);
+        if key.eq_ignore_ascii_case(&'n') {
+            assert!(window.mission.world.elapsed_moves() > game.mission.world.elapsed_moves());
+            assert_eq!(keys(&window), "YNMI");
+            table.done(Command::Key { key: 'Y' }, &mut window);
+            assert!(window
+                .commands()
+                .ends_with("{interrupted:2:.}{interrupted:1:.}"));
+            assert_same(&window, &replayed(&window), "continue then stop");
+        }
+    }
+}
+
+/// The same letters must stay in an active filter and leave an unrelated
+/// menu alone even when they arrive as translated keys.
+#[test]
+fn window_shortcuts_leave_filters_and_other_lists_alone() {
+    let mut game = shelter();
+    let mut table = Table::new(&game);
+    open(&mut table, &mut game);
+    for key in "yYnNmMiI".chars() {
+        let cmd = Command::Key { key };
+        assert_eq!(
+            crate::controls::interrupt::answering(&game, cmd.clone()),
+            cmd
+        );
+    }
+    pick(&mut table, &mut game, 'a');
+    pick(&mut table, &mut game, '0');
+    wait(&mut table, &mut game);
+    pick(&mut table, &mut game, '3');
+    assert_eq!(keys(&game), "YNMI");
+    table.press(Input::Char('/'), &mut game);
+    for key in "yYnNmMiI".chars() {
+        table.done(Command::Key { key }, &mut game);
+    }
+    assert_eq!(game.panel().unwrap().filter, "yYnNmMiI");
+    table.press(Input::Esc, &mut game);
+    assert_eq!(keys(&game), "YNMI");
+    table.done(Command::Key { key: 'm' }, &mut game);
+    assert_eq!(game.panel().unwrap().id, "distractions");
 }
 
 /// BN asks whether to stop a disturbed wait. Put a zombie in sight of

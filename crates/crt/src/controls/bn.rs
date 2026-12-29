@@ -157,7 +157,7 @@ impl Session<'_> {
                     return self.open_panel("sleep");
                 }
                 self.begin_rest();
-                self.rest_key('z')
+                self.rest_key('z', super::KeyOrigin::Player)
             }
             "apply_wielded" => {
                 let weapon = world.weapon_instance().context("empty hands")?;

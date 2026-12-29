@@ -23,6 +23,8 @@
   would compile again. `crt-core/src/save_formats.rs` compiles it once for the save types. Add a
   large type there when many test files read or write it.
 - Keep BN map rules in `crt-core`. Keep terminal I/O, controls and the relay scenario in `crt`.
+- Exercise a changed wait prompt in `crates/scripts/web-bn-wait.mjs`.
+  Check the clock when the question opens and again after the answer.
 - Test the documented gateway setup with disposable certificates. Check that a failed
   directory creation or a wrong issuer stops setup. Duplicate invites and failed
   cancellations must leave the active access file and permissions unchanged.

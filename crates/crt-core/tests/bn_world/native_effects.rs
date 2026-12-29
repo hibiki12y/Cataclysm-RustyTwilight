@@ -449,3 +449,147 @@ fn entries_that_no_import_writes_are_refused() {
         assert!(world.import_bn_save(&save).is_err(), "{id}");
     }
 }
+
+/// Both BN worlds were saved five minutes after setting an alarm. Import the
+/// remaining seconds once, even after serializing the campaign's initial state.
+#[test]
+fn native_alarm_uses_the_remaining_duration() {
+    for (turn, seconds) in [(1_327_202, 1_500), (1_332_902, 3_300)] {
+        let files = super::Files::new();
+        files.write(
+            "test.sav",
+            json!({
+                "turn": turn,
+                "player": {
+                    "id": 1, "name": "Rowan", "abs_pos": [-7, -7, 0],
+                    "str_max": 8, "dex_max": 8, "int_max": 8, "per_max": 8,
+                    "stamina": 8000, "worn": [{"typeid": "wristwatch"}],
+                    "effects": {"alarm_clock": {"12": {
+                        "eff_type": "alarm_clock", "duration": seconds, "bp": "num_bp",
+                        "intensity": 1, "start_turn": turn - 300
+                    }}}
+                }
+            }),
+        );
+        let saved = serde_json::to_vec(&files.load().unwrap()).unwrap();
+        let world = super::start(&serde_json::from_slice(&saved).unwrap());
+        assert_eq!(world.elapsed_moves(), 0);
+        assert_eq!(
+            world.until_alarm(),
+            Some(u64::from(seconds * crt_core::MOVES_PER_TURN))
+        );
+    }
+}
+
+/// A survivor-only import can have just one turn left. Resume one move before
+/// the ring, then restore the spent or cancelled alarm over the same import.
+#[test]
+fn native_alarm_rings_once_and_stays_cleared() {
+    let mut raw = captured();
+    raw["player"]["worn"] = json!([{"typeid": "wristwatch"}]);
+    raw["player"]["effects"] = json!({"alarm_clock": row("alarm_clock", 12, "num_bp", 1, 1).1});
+    raw["player"]["effects"]["alarm_clock"]["12"]["bp"] = json!(12);
+    let save = BnSave::parse(&format!("# version 30\n{raw}"), data()).unwrap();
+    let resume = |world: &World<'_>| {
+        let mut copy = start(&save);
+        copy.restore_snapshot(&world.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        copy
+    };
+    let mut world = start(&save);
+    world.advance_time(SECOND - 1).unwrap();
+    assert!(!world.alarm_rang());
+    let mut copy = resume(&world);
+    assert_eq!(copy.until_alarm(), Some(1));
+    copy.advance_time(1).unwrap();
+    assert_eq!(copy.take_body_news().rang, Some(false));
+    assert_eq!(resume(&copy).alarm_at(), None);
+
+    world.clear_alarm();
+    let mut cancelled = resume(&world);
+    cancelled.advance_time(SECOND).unwrap();
+    assert_eq!(cancelled.alarm_at(), None);
+    assert!(!cancelled.alarm_rang());
+}
+
+/// An expired alarm already rang, and waking a BN sleeper clears the alarm.
+/// Sleep debt alone leaves the alarm pending even after the clock was dropped.
+#[test]
+fn native_alarm_distinguishes_sleep_from_sleep_debt() {
+    let alarm = |seconds| row("alarm_clock", 12, "num_bp", seconds, 1);
+    for rows in [
+        vec![],
+        vec![alarm(0)],
+        vec![alarm(60), row("sleep", 12, "num_bp", 300, 1)],
+        vec![row("slept_through_alarm", 12, "num_bp", 1, 1)],
+    ] {
+        let save = save_with(rows);
+        assert!(serde_json::to_value(&save).unwrap()["actors"]["effects"]
+            .get("alarm_seconds")
+            .is_none());
+        assert_eq!(start(&save).alarm_at(), None);
+    }
+    let mut world = start(&save_with(vec![
+        alarm(1),
+        row("sleep_deprived", 12, "num_bp", 60, 1),
+    ]));
+    assert!(!world.has_alarm_clock());
+    assert_eq!(world.until_alarm(), Some(u64::from(SECOND)));
+    world.advance_time(SECOND).unwrap();
+    assert!(!world.alarm_rang());
+    assert_eq!(world.alarm_at(), None);
+}
+
+/// Only a timed whole-body alarm can be scheduled.
+/// A normalized import cannot put the timer into an older campaign.
+#[test]
+fn native_alarm_rejects_invalid_times_and_earlier_rules() {
+    let mut permanent = row("alarm_clock", 12, "num_bp", 60, 1);
+    permanent.1["12"]["permanent"] = json!(true);
+    for invalid in [
+        permanent,
+        row("alarm_clock", 0, "torso", 60, 1),
+        row("alarm_clock", 12, "num_bp", 60, 2),
+    ] {
+        let save = save_with(vec![invalid]);
+        assert!(save.warnings().contains(OMITTED));
+        assert_eq!(start(&save).alarm_at(), None);
+    }
+    let full_day = save_with(vec![row("alarm_clock", 12, "num_bp", 86_400, 1)]);
+    assert_eq!(
+        start(&full_day).until_alarm(),
+        Some(u64::from(86_400 * SECOND))
+    );
+    let mut raw = serde_json::to_value(save_with(vec![])).unwrap();
+    let valid = |v| serde_json::from_value::<BnSave>(v).is_ok_and(|s| s.validate().is_ok());
+    for bad in [json!(0), json!(i32::MAX as u32 + 1), Value::Null] {
+        let mut forged = raw.clone();
+        forged["actors"]["effects"]["alarm_seconds"] = bad;
+        assert!(!valid(forged));
+    }
+    rewind(&mut raw, "0.209.0");
+    assert!(valid(raw.clone()));
+    raw["actors"]["effects"]["alarm_seconds"] = json!(1);
+    assert!(!valid(raw));
+}
+
+/// BN added two sleep alarms to a seven-hour timer with a half-hour wait in
+/// between. Only this original deadline may exceed CRT's one-day limit.
+#[test]
+fn native_alarm_can_span_more_than_one_day() {
+    let save = save_with(vec![row("alarm_clock", 12, "num_bp", 88_200, 1)]);
+    let mut world = start(&save);
+    let deadline = u64::from(88_200 * SECOND);
+    assert_eq!(world.alarm_at(), Some(deadline));
+    world.advance_time(SECOND).unwrap();
+    let snapshot = world.snapshot().unwrap();
+    let mut copy = start(&save);
+    copy.restore_snapshot(&snapshot, |_| unreachable!())
+        .unwrap();
+    assert_eq!(copy.until_alarm(), Some(deadline - u64::from(SECOND)));
+    let mut bad = serde_json::to_value(&snapshot).unwrap();
+    bad["alarm_at"] = json!(deadline + 1);
+    assert!(start(&save)
+        .restore_snapshot(&serde_json::from_value(bad).unwrap(), |_| unreachable!())
+        .is_err());
+}
