@@ -852,6 +852,33 @@ mod tests {
         assert_eq!(w.vehicle(id).unwrap().facing, Direction::East);
     }
 
+    /// Place an immobile breather on each saddle. A straight push must carry
+    /// the first breather one square and leave the second on its parked bike.
+    #[test]
+    fn a_straight_push_carries_only_the_rider_of_the_moving_bicycle() {
+        let (mut w, id, _) = test_world(Wave::CURRENT, "bicycle", 8);
+        let (part, rear) = west_end(&w, id);
+        w.player = rear.neighbor(Direction::West).unwrap();
+        let saddle = w.vehicle(id).unwrap().origin;
+        let parked = Point { x: 7, y: 1 };
+        let other = w
+            .spawn_vehicle("bicycle", parked, Direction::East, 0)
+            .unwrap();
+        for (i, at) in [saddle, parked].into_iter().enumerate() {
+            assert!(w.mount_has(at, "BOARDABLE"));
+            w.spawn_monster(Point { x: 0, y: 0 }, "mon_breather")
+                .unwrap();
+            w.zombies[i].position = at;
+        }
+        w.grab_vehicle(id, part).unwrap();
+        assert_eq!(w.apply(Action::Step(Direction::East)), Outcome::Moved);
+        let to = saddle.neighbor(Direction::East).unwrap();
+        assert_eq!(w.vehicle(id).unwrap().origin, to);
+        assert_eq!(w.zombies[0].position, to);
+        assert_eq!(w.vehicle(other).unwrap().origin, parked);
+        assert_eq!(w.zombies[1].position, parked);
+    }
+
     /// The grab rules of BN: an old game refuses, a restored game keeps the
     /// grab, a step into the part pushes, a step away pulls, a strong monster
     /// in the way or a heavy car changes nothing. Each step is one `apply`.
