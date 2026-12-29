@@ -1640,6 +1640,7 @@ fn run() -> Result<()> {
         combat,
         ranged,
         ranged_kit: ranged_kit.as_deref(),
+        single_layers: false,
     };
     match command {
         Command::Garage(query) => {

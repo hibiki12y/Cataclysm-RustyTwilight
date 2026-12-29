@@ -56,7 +56,7 @@ impl<'a> World<'a> {
         maps: &MapLibrary,
         start: ScenarioStart<'_>,
     ) -> Result<(Self, StartSite)> {
-        Self::new_scenario_with_outfits(data, maps, start, true)
+        Self::new_scenario_with_outfits(data, maps, start, true, false)
     }
 
     /// Earlier web games issued a loose item for a wearable holder. Choose
@@ -66,6 +66,7 @@ impl<'a> World<'a> {
         maps: &MapLibrary,
         start: ScenarioStart<'_>,
         scenario_outfits: bool,
+        single_layers: bool,
     ) -> Result<(Self, StartSite)> {
         let seed = start.seed;
         let mut plan = ScenarioMap::find(data, seed, start.location, start.bordered)?;
@@ -107,6 +108,7 @@ impl<'a> World<'a> {
         }));
         world.zones.active = Some(world.initial_zone_id().into());
         world.enable_wave(start.wave)?;
+        world.set_single_layers(single_layers);
         world.set_survivor(start.survivor)?;
         world.seed_combat(seed);
         area.settle(&mut world, &spawns, true)?;

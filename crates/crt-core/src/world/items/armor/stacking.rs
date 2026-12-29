@@ -24,7 +24,14 @@ const LAYERS: usize = ArmorLayer::Aura as usize + 1;
 impl World<'_> {
     /// Whether garments on the same layer get in each other's way.
     pub fn layer_penalties_enabled(&self) -> bool {
-        self.natural_body() && self.in_wave(gates::ITEMS_LAYER_PENALTY)
+        !self.items.single_layers && self.natural_body() && self.in_wave(gates::ITEMS_LAYER_PENALTY)
+    }
+
+    /// Dress the start as before garments could share a layer. A save issues
+    /// its first clothes again, so set this for an older one while the start is
+    /// built, and take it back before the game goes on.
+    pub fn set_single_layers(&mut self, on: bool) {
+        self.items.single_layers = on;
     }
 
     /// The part of [`Self::site_encumbrance`] that comes from the layers. BN

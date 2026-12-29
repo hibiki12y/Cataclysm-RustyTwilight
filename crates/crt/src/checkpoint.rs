@@ -722,6 +722,9 @@ pub(crate) struct Checkpoint {
     /// Omitted by the first native web scenarios, which gave out loose knives.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     scenario_outfits: bool,
+    /// Omitted by campaigns that began before garments could share a layer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    shared_layers: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hazard: Option<(crt_core::FieldKind, u8)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -835,6 +838,8 @@ struct CheckpointRef<'a> {
     scenario_world: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     scenario_outfits: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    shared_layers: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     hazard: Option<(crt_core::FieldKind, u8)>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1536,6 +1541,10 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
         !game.scenario_outfits || game.scenario_world,
         "invalid scenario outfit setting"
     );
+    ensure!(
+        !game.shared_layers || game.campaign,
+        "invalid clothing rule"
+    );
     // Native scenarios use their own spawn tables. An imported survivor
     // cannot have character options, even when it shares native travel.
     ensure!(
@@ -2092,6 +2101,7 @@ pub fn restore_authorized<'a>(
         combat: saved.combat,
         ranged: saved.ranged,
         ranged_kit: saved.ranged_kit.as_deref(),
+        single_layers: !saved.shared_layers,
     }
     .prepare_scenario(
         data,
@@ -2118,12 +2128,16 @@ pub fn restore_authorized<'a>(
     if saved.limit_pickup_capacity {
         mission.world.set_pickup_limit_capacity(true)?;
     }
-    let surface = mission
+    let mut surface = mission
         .campaign
         .as_ref()
         .is_some_and(|c| c.starts_away())
         .then(|| mission.clone());
     mission.activate_start()?;
+    // The game itself goes on by the current rule.
+    for start in surface.iter_mut().chain([&mut mission]) {
+        start.world.set_single_layers(false);
+    }
     if let Some(state) = &saved.state {
         ensure!(
             mission.world.wave() == state.world_wave(),
@@ -2301,6 +2315,12 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
             .is_some_and(|c| c.frontier_spawns),
         scenario_world: session.initial.scenario_world(),
         scenario_outfits: session.initial.world.scenario_outfits(),
+        shared_layers: session
+            .initial
+            .campaign
+            .as_ref()
+            .is_some_and(|c| !c.single_layers)
+            && session.initial.world.layer_penalties_enabled(),
         sleeping: session.sleeping,
         alarm_menu: session.alarm_menu,
         treat_disinfect: session.treat_disinfect,
