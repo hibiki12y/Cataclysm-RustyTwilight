@@ -24,10 +24,10 @@ const SPRAY: [&str; 3] = ["water_clean", "water", "acid"];
 
 /// BN `six_cardinal_directions`, with their names.
 const DIRECTIONS: [((i32, i32, i32), &str, &str); 6] = [
-    ((0, -1, 0), "북", "north"),
-    ((1, 0, 0), "동", "east"),
-    ((0, 1, 0), "남", "south"),
-    ((-1, 0, 0), "서", "west"),
+    ((0, -1, 0), "북쪽", "north"),
+    ((1, 0, 0), "동쪽", "east"),
+    ((0, 1, 0), "남쪽", "south"),
+    ((-1, 0, 0), "서쪽", "west"),
     ((0, 0, 1), "위", "up"),
     ((0, 0, -1), "아래", "down"),
 ];
@@ -40,7 +40,7 @@ fn liquid_name(id: &str) -> Words {
     match id {
         "water" => words("물", "water"),
         "water_clean" => words("깨끗한 물", "clean water"),
-        "acid" => words("산", "acid"),
+        "acid" => words("강산", "acid"),
         _ => words(id, id),
     }
 }
@@ -406,7 +406,7 @@ pub(in crate::world) const ASSIGN: Job = Job {
 pub(in crate::world) const UNASSIGN: Job = Job {
     id: "tank_unassign",
     wave: gates::W_FLUID_NETWORK,
-    name: ("탱크 지정 해제", "Unassign tank"),
+    name: ("탱크 설정 해제", "Unassign tank"),
     tools: &[Tool::Item(TOOLKIT)],
     interruption: Interruption::Restart,
     choices: |world, worker, target| match at_tank(world, worker, target) {

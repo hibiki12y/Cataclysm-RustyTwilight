@@ -43,10 +43,7 @@ fn posture_and_obstacle_crossings_have_distinct_costs() {
     game.replay("_c").unwrap();
     assert_eq!(game.mission.world.posture(), Posture::Crouching);
     screens(&game, |lang, screen| {
-        assert!(
-            screen.contains(lang.text("웅크림", "Crouching")),
-            "{screen}"
-        )
+        assert!(screen.contains(lang.text("앉기", "Crouching")), "{screen}")
     });
     game.replay("_l_6").unwrap();
     assert!(game.mobility.valid(&game.mission, game.mode));

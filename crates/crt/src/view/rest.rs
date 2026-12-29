@@ -322,7 +322,7 @@ impl View {
                     )
                 } else if session.sleeping && game.world.sleep_rules() {
                     tr(
-                        "소리, 빛, 추위와 통증에도 깹니다.",
+                        "소리, 빛, 추위와 고통에도 깹니다.",
                         "Noise, light, cold and pain wake you.",
                     )
                 } else if session.sleeping {

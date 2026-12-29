@@ -135,7 +135,9 @@ fn list(page: &mut Page, ko: &str, en: &str) -> Option<()> {
 fn refused(world: &World, gun: u64, denial: &GunRepairDenial) -> Words {
     let name = |language: Language| {
         let kind = world.instance(gun).map(|it| it.kind);
-        kind.map_or("", |kind| language.item_name_of(world, kind))
+        kind.map_or("", |kind| {
+            crate::view::names::said_name(language, world, kind)
+        })
     };
     let (ko, en) = (name(Language::Ko), name(Language::En));
     let (ko, en) = match denial {
@@ -170,7 +172,7 @@ fn refused(world: &World, gun: u64, denial: &GunRepairDenial) -> Words {
             )
         }
         GunRepairDenial::NotCarried | GunRepairDenial::NotFirearm => {
-            ("그것은 총기가 아닙니다!", "That isn't a firearm!")
+            ("그것은 총기가 아니다!", "That isn't a firearm!")
         }
         GunRepairDenial::NoPower { charges, .. } => {
             return (

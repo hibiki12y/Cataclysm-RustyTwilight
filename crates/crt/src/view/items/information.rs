@@ -648,7 +648,7 @@ fn layer(lang: Language, def: &ItemDefinition) -> &'static str {
     ]
     .into_iter()
     .find(|&(flag, ..)| def.flags.contains(flag))
-    .map_or(lang.text("일반", "Normal"), |(_, ko, en)| {
+    .map_or(lang.text("보통", "Normal"), |(_, ko, en)| {
         lang.text(ko, en)
     })
 }

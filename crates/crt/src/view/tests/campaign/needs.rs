@@ -421,7 +421,7 @@ fn disease_cure_preview_follows_the_selected_parasite_treatment() {
     game.replay(&format!(",{fish}!.,{drug}")).unwrap();
     shows(
         &game,
-        &[("기생충 제거 · 통증 +8~24", "Cure parasites · pain +8–24")],
+        &[("기생충 제거 · 고통 +8~24", "Cure parasites · pain +8–24")],
     );
     game.replay("!i").unwrap();
     shows(&game, &[("질병 없음", "No illness")]);
@@ -466,7 +466,7 @@ fn parasites_inventory_names_and_double_pain_fit_both_languages() {
     game.replay(";;/antiparasitic.").unwrap();
     shows(
         &game,
-        &[("기생충 제거 · 통증 +16~48", "Cure parasites · pain +16–48")],
+        &[("기생충 제거 · 고통 +16~48", "Cure parasites · pain +16–48")],
     );
     game.replay("!;/apple.").unwrap();
     shows(&game, &[("+95 kcal", "+95 kcal")]);
@@ -508,7 +508,7 @@ fn fungicide_taste_preview_follows_the_selected_pack_and_implant() {
                 "{screen}"
             );
             assert!(
-                !screen.contains(lang.text("사기 →", "Morale →")),
+                !screen.contains(lang.text("의욕 →", "Morale →")),
                 "{screen}"
             );
         });
@@ -604,7 +604,7 @@ fn a_rested_survivor_is_asked_whether_to_keep_trying() {
             ("잠자리", "Bed:"),
             ("지금은 잠들 수 없습니다", "you cannot sleep now"),
             (
-                "소리, 빛, 추위와 통증에도 깹니다.",
+                "소리, 빛, 추위와 고통에도 깹니다.",
                 "Noise, light, cold and pain wake you.",
             ),
         ],

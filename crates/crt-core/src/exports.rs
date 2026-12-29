@@ -509,6 +509,7 @@ pub use crate::world::{BrokenPart, PartFate};
 pub use crate::world::{BuildReport, RampKind, RampReport, StairKind, StairReport};
 pub use crate::world::{ButcheryReport, Carved};
 pub use crate::world::{Collapse, FoodStation, Nerves, Struck};
+pub use crate::world::{CookerChoice, CookerNote, CookerState};
 pub use crate::world::{DamageReport, Flared};
 pub use crate::world::{Disarm, Pocketed, Steal, TheftReport, ThiefMode};
 pub use crate::world::{FieldLine, FieldNews, HalluNews, ShotEffect, WorldNews};

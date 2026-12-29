@@ -203,7 +203,7 @@ fn breath(effect: OxygenEffect, bottle: &str) -> Message {
         OxygenEffect::ClearedTeargas => ("최루 가스가 가셨습니다.", "The tear gas clears."),
         OxygenEffect::ClearedAsthma => ("천식이 가라앉았습니다.", "Your asthma eases."),
         OxygenEffect::Stimulated => ("정신이 맑아집니다.", "You feel more alert."),
-        OxygenEffect::PainkillerOnly => ("통증이 덜합니다.", "The pain eases."),
+        OxygenEffect::PainkillerOnly => ("고통이 덜합니다.", "The pain eases."),
     };
     Message::new(
         Tone::Good,

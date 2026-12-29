@@ -189,7 +189,9 @@ impl<'a> World<'a> {
                     "gunsafe_el" => id == "hack_lock",
                     "open_safe" => id == "open_safe",
                     "chainfence" => id == "leap",
-                    "ledge" => matches!(id, "climb_down" | "climb_up" | "pull_up_rope"),
+                    "ledge" => {
+                        matches!(id, "leap" | "climb_down" | "climb_up" | "pull_up_rope")
+                    }
                     "rubble" => id == "clear_rubble",
                     "migo_nerve_cluster" => id == "nerve_cluster",
                     "fungus" => id == "fungal_flower",

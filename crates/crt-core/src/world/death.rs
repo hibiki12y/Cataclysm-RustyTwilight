@@ -147,6 +147,14 @@ impl World<'_> {
         self.hurt_monster(index, self.zombies[index].hp) == Outcome::Killed
     }
 
+    /// Client tests cut up a body without a fight for it.
+    #[cfg(feature = "test-fixtures")]
+    #[doc(hidden)]
+    pub fn kill_test_monster(&mut self, at: crate::Point) -> bool {
+        let found = self.zombies.iter().position(|m| m.position == at);
+        found.is_some_and(|index| self.kill_monster(index))
+    }
+
     fn remove_slain_monster(
         &mut self,
         index: usize,

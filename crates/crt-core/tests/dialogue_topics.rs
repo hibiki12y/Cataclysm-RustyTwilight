@@ -288,7 +288,6 @@ const UNKNOWN_EFFECTS: &[&str] = &[
     "lead_to_safety",
     "leave",
     "mapgen_update",
-    "morale_chat_activity",
     "npc_change_faction",
     "npc_gets_item",
     "npc_gets_item_to_use",
@@ -1790,4 +1789,25 @@ fn a_reply_that_kills_or_angers_ends_the_talk() {
             assert_eq!(status == QuestStatus::Failed, dies, "{text}");
         }
     }
+}
+
+/// What: a friendly chat takes ten minutes and lifts the mood by three to ten
+/// points. Why: BN's `morale_chat_activity` ends a talk with a companion. How:
+/// give the reply of BN, look at the clock and the mood, and load the save.
+#[test]
+fn a_chat_takes_ten_minutes_and_lifts_the_mood() {
+    let rules = camp(json!([topic(json!([
+        {"text":"not bad","topic":"TALK_DONE","effect":["morale_chat_activity",
+            {"npc_add_effect":"asked_to_socialize","duration":7000}]}
+    ]))]));
+    let setup = Setup::new(&rules, "guide");
+    let mut w = setup.start();
+    open(&mut w);
+    let report = say(&mut w, "not bad");
+    assert_eq!(report.elapsed, 60_000);
+    assert!(report.talk.unwrap().chatted);
+    let loaded = setup.resume(&w);
+    let mood = loaded.training().unwrap().morale_sources();
+    let chat = mood.iter().find(|row| row.kind == "morale_chat").unwrap();
+    assert!((3..=10).contains(&chat.points), "{}", chat.points);
 }

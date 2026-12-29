@@ -265,6 +265,9 @@ pub struct TalkStep {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parting: Option<String>,
     pub ended: bool,
+    /// The resident chatted for a while, which lifts the mood.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub chatted: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]

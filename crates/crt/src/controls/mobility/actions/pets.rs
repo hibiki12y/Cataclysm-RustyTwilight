@@ -279,7 +279,7 @@ pub(crate) const PLAY: AnimalAction = AnimalAction {
             site.tr("예상 시간", "Estimated time"),
             play.min_elapsed_moves.div_ceil(100),
             play.max_elapsed_moves.div_ceil(100),
-            site.tr("현재 놀이 사기", "Current play morale"),
+            site.tr("현재 놀이 의욕", "Current play morale"),
             play.morale_bonus
         );
         let label = site.language.play_words(play.remaining_moves.is_some());

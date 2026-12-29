@@ -636,7 +636,7 @@ test('travel warns about pain in both languages only when overburdened', t => {
     renderScreenModal(modal, snapshot, 'player', lang, { keymap: 'bn' });
     return find(modal, 'om-travel-dialog');
   };
-  for (const [lang, warning] of [['ko', /짐이 너무 무겁습니다.*통증/], ['en', /overburdened.*painful/]]) {
+  for (const [lang, warning] of [['ko', /짐이 너무 무겁습니다.*고통/], ['en', /overburdened.*painful/]]) {
     const dialog = draw(lang, true);
     const line = find(dialog, 'om-travel-warning');
     assert.match(text(line), warning);
@@ -819,7 +819,7 @@ test('map search accepts 80 Unicode characters and guards Korean IME submission'
   assert.equal(get('om-note-dialog'), undefined);
   sheet.search = { term, count: 0, index: 0, origin: sheet.center };
   render();
-  assert.equal(text(get('om-search-empty')), '검색 결과가 없습니다.');
+  assert.equal(text(get('om-search-empty')), '검색 결과 없음.');
   assert.equal(get('om-controls'), undefined);
   get('om-search-results').children.find(b => text(b) === '/ 다시 검색').handlers.click();
   const retry = get('om-search-input');
