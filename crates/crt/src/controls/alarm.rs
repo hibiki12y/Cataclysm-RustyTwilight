@@ -45,7 +45,7 @@ impl Session<'_> {
             self.alarm_setting(key);
             self.tell(Message::new(
                 Tone::Plain,
-                "알람을 껐습니다.",
+                "알람을 끕니다.",
                 "You cancel your alarm.",
             ));
             return Ok(());
@@ -66,7 +66,7 @@ impl Session<'_> {
         self.alarm_setting(key);
         self.tell(Message::new(
             Tone::Good,
-            "알람을 맞췄습니다.",
+            "알람을 설정합니다.",
             "You set your alarm.",
         ));
         Ok(())

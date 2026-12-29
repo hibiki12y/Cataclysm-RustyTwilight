@@ -89,7 +89,7 @@ fn shelter_menu_and_wounds_are_free_and_survive_resume() {
         );
     }
     let ko = current(&game, Language::Ko).unwrap();
-    assert_eq!(ko.rows[0].cells, ["대화"]);
+    assert_eq!(ko.rows[0].cells, ["대화하기"]);
     assert!(en
         .rows
         .iter()
@@ -203,7 +203,7 @@ fn shelter_examine_quoted_filter_matches_the_whole_entry() {
         (r#""talk""#, ""),
         (r#""Tal""#, ""),
         ("tAlK", "t"),
-        (r#""대화""#, "t"),
+        (r#""대화하기""#, "t"),
     ] {
         let mut game = shelter();
         let id = resident(&game);
@@ -376,7 +376,7 @@ fn aggression_checks_the_target_and_records_only_a_confirmed_attack() {
     );
     assert_eq!(
         current(&game, Language::Ko).unwrap().title,
-        "공격당할 수 있습니다! 계속하시겠습니까?"
+        "공격받을 수 있습니다! 계속 진행합니까?"
     );
     let mut copy = reload(&game);
     assert_same(&game, &copy, "attack question");

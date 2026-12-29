@@ -964,7 +964,7 @@ fn a_new_level_from_practice_is_told() {
     for (language, wanted) in [
         (
             Language::Ko,
-            format!("근접 전투 기술 레벨이 {next}(으)로 올랐습니다!"),
+            format!("근접전투 기술 레벨이 {next}(으)로 올랐습니다!"),
         ),
         (
             Language::En,
@@ -978,7 +978,7 @@ fn a_new_level_from_practice_is_told() {
     assert_eq!(game.panel().unwrap().id, ID);
     let [ko, ko_wide, en, en_wide] = frames(&game);
     for frame in [ko, ko_wide] {
-        assert!(frame.contains("근접 전투 기술 레벨이"), "{frame}");
+        assert!(frame.contains("근접전투 기술 레벨이"), "{frame}");
     }
     for frame in [en, en_wide] {
         assert!(frame.contains("Your skill in Melee"), "{frame}");

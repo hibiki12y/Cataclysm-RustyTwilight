@@ -66,6 +66,6 @@ fn food_rows_show_the_mood_and_recent_meals() {
         .unwrap();
     shows(
         &game,
-        &[("2일간 1번 먹음", "eaten 1x in 2 days"), ("사기", "Morale")],
+        &[("2일간 1번 먹음", "eaten 1x in 2 days"), ("의욕", "Morale")],
     );
 }

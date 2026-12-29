@@ -478,6 +478,14 @@ fn a_far_grenade_wakes_only_those_who_hear() {
         w.restore_snapshot(&serde_json::from_value(value).unwrap(), |_| unreachable!())
             .unwrap();
         w.apply(Action::Pickup(grenade));
+        // A throw arms nothing, so pull the pin first.
+        let pin = w
+            .item_uses()
+            .iter()
+            .find(|it| it.item == grenade)
+            .unwrap()
+            .slot;
+        w.use_item(grenade, pin).unwrap();
         w.apply(Action::Throw {
             id: grenade,
             target: Point { x: 14, y: 0 },

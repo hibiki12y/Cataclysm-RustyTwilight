@@ -249,13 +249,13 @@ impl Question {
     pub(super) fn list(self, language: Language, can_take: bool) -> ListPanel {
         let mut list = ListPanel::new(EXAMINE.id, &self.title);
         option(&mut list, self.row, 'y', language.text("예", "Yes"));
-        option(&mut list, LEAVE, 'n', language.text("아니요", "No"));
+        option(&mut list, LEAVE, 'n', language.text("아니오", "No"));
         if can_take {
             option(
                 &mut list,
                 examine::TAKE,
                 'g',
-                language.text("물품 줍기", "Get items"),
+                language.text("물건 줍기", "Get items"),
             );
         }
         list.action('.', language.text("선택", "Select"));

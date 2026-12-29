@@ -168,8 +168,8 @@ fn item_menus_preview_capacity_and_partial_drop_costs() {
         (",2", "집어 들기 ×1  1.00s", "Wield ×1  1.00s"),
         (".,10", "수납 불가", "No room"),
         (".", "수납 공간이 부족합니다.", "Not enough storage space."),
-        (",5.,10.;10--", "놓기 ×1  1.01s", "Drop ×1  1.01s"),
-        ("+", "놓기 ×2  1.02s", "Drop ×2  1.02s"),
+        (",5.,10.;10--", "버리기 ×1  1.01s", "Drop ×1  1.01s"),
+        ("+", "버리기 ×2  1.02s", "Drop ×2  1.02s"),
         ("d", "놓을 방향", "Drop where?"),
     ] {
         run.replay(keys).unwrap();

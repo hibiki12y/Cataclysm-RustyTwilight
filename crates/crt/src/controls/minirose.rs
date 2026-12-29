@@ -21,7 +21,7 @@ pub(super) const ID: &str = "minirose";
 pub(crate) const PANEL: PanelDef = PanelDef {
     id: ID,
     key: None,
-    label: ("미니 로즈", "Minirose"),
+    label: ("미니어처 로즈", "Minirose"),
     available: |game| game.mission.world.minirose_asks() && !game.mission.phase.finished(),
     open: |_| Step::Free,
     content: |_, _, language| list(language),
@@ -63,7 +63,7 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
             world.set_bionic("bio_minirose", true)?;
             game.tell(Message::new(
                 Tone::Plain,
-                "미니 로즈의 사망 장치를 걸었습니다.",
+                "미니어처 로즈의 데드맨 스위치를 활성화시킵니다.",
                 "You arm the dead man's switch of minirose.",
             ));
         }

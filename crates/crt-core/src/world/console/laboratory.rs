@@ -156,10 +156,10 @@ impl<'a> World<'a> {
                 }
             }
             Station::SrcfSeal => {
-                say(&mut lines, "폭약이 터졌습니다.", "Charges Detonated");
+                say(&mut lines, "폭탄 점화됨", "Charges Detonated");
                 say(
                     &mut lines,
-                    "예비 발전기 전력이 끊깁니다.",
+                    "예비 발전기 기동 실패",
                     "Backup Generator Power Failing",
                 );
                 say(&mut lines, "즉시 대피하십시오!", "Evacuate Immediately!");
@@ -218,7 +218,7 @@ impl<'a> World<'a> {
             Station::MissDisarm => {
                 say(
                     &mut lines,
-                    "핵미사일을 해체했습니다!",
+                    "핵 미사일이 비활성화되었습니다!",
                     "Nuclear missile disarmed!",
                 );
                 self.spend_commands(at, record, None)?;
@@ -274,7 +274,7 @@ impl<'a> World<'a> {
         let Some((east, north)) = self.call_refugee_center()? else {
             say(
                 lines,
-                "주소가 어디를 가리키는지 알 수 없습니다…",
+                "주소가 어디인지 잘 모르겠습니다...",
                 "You don't know where the address could be…",
             );
             return Ok(());

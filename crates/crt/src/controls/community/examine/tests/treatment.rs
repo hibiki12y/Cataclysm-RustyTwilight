@@ -39,7 +39,7 @@ fn item_menu(game: &mut Session<'static>, id: u32, table: &mut Table) -> ListPan
     assert_eq!(list.title, "Use which item?");
     assert_eq!(
         current(game, Language::Ko).unwrap().title,
-        "무엇을 사용하시겠습니까?"
+        "어떤 물품을 사용합니까?"
     );
     list
 }

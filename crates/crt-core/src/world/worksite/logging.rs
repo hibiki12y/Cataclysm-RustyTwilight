@@ -239,7 +239,7 @@ fn which_way() -> Words {
 fn ready(world: &World<'_>, order: &Order, kind: Kind) -> Result<(), Words> {
     if order.worker == Worker::Survivor && world.is_riding() {
         return Err(Words::new(
-            "탄 채로는 할 수 없습니다.",
+            "탑승 중에는 할 수 없습니다.",
             "You cannot do that while mounted.",
         ));
     }
@@ -497,10 +497,7 @@ fn fell(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
     world.lay_terrain(tree, "t_stump")?;
     world.lose_support(tree, &mut rolls);
     work.rolls = rolls;
-    let felled = Words::new(
-        "나무를 베어 넘어뜨렸습니다.",
-        "You finish chopping down a tree.",
-    );
+    let felled = Words::new("벌목을 마쳤다.", "You finish chopping down a tree.");
     // BN says it again after it has found the tool.
     let again = chopping(world, &work.order).map(|_| felled.clone());
     exert(world, work);
@@ -545,7 +542,7 @@ fn split(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
     exert(world, work);
     Ok(Finish {
         said: vec![Words::new(
-            "나무를 다 쪼갰습니다.",
+            "나무를 잘라냈습니다.",
             "You finish chopping wood.",
         )],
         next: None,
@@ -588,7 +585,7 @@ fn saw(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
     }
     if made.planks < 5 {
         said.push(Words::new(
-            "나무를 많이 낭비했습니다.",
+            "나무를 상당히 낭비했습니다.",
             "You waste a lot of the wood.",
         ));
     }

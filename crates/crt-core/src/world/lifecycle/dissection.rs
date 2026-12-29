@@ -112,7 +112,7 @@ pub(in crate::world) const BLEED: Job = Job {
         }
         if !w.has_butcher_level() {
             return Err(words(
-                "해체에 쓸 도구가 없습니다.",
+                "소지 중인 절단 도구 중 도축에 적절한 것이 없습니다.",
                 "None of your cutting tools are suitable for butchering.",
             ));
         }
@@ -163,7 +163,7 @@ fn base_checks(w: &World<'_>, need_butcher: bool) -> Result<(), Words> {
     }
     if need_butcher && !w.has_butcher_level() {
         return Err(words(
-            "해체에 쓸 도구가 없습니다.",
+            "소지 중인 절단 도구 중 도축에 적절한 것이 없습니다.",
             "None of your cutting tools are suitable for butchering.",
         ));
     }

@@ -392,7 +392,7 @@ impl View {
             }
             let line = format!(
                 "  {} ×{} ({},{})",
-                tr("펑!", "Bang!"),
+                tr("꽝!", "Bang!"),
                 shot.pellets,
                 shot.impact.x,
                 shot.impact.y
@@ -753,7 +753,7 @@ impl View {
         }
         if let Some(cost) = world.reload_cost() {
             let time = seconds(u64::from(world.elapsed_cost(cost)));
-            line.push_str(&format!("   : {} {time}s", tr("장전", "Reload")));
+            line.push_str(&format!("   : {} {time}s", tr("재장전", "Reload")));
         }
         self.paint(WATER, fit_name(&line, usize::from(cols)))
     }
@@ -986,7 +986,7 @@ impl View {
             if turret.group {
                 rows.push(label(&format!(
                     "{} {}",
-                    tr("포탑", "Turrets"),
+                    tr("터렛", "Turrets"),
                     turret.turrets
                 )));
             }
@@ -1068,7 +1068,7 @@ impl View {
                     });
                 }
                 let action = if throw {
-                    tr("투척", "Throw")
+                    tr("던지기", "Throw")
                 } else {
                     tr("발사", "Fire")
                 };
@@ -1134,7 +1134,11 @@ impl View {
                 }
                 if !throw && sight.turret.is_none() {
                     if let Some(raw) = world.reload_cost() {
-                        rows.push(label(&format!(": {} {}s", tr("장전", "Reload"), time(raw))));
+                        rows.push(label(&format!(
+                            ": {} {}s",
+                            tr("재장전", "Reload"),
+                            time(raw)
+                        )));
                     }
                 }
             }

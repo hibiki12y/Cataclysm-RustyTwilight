@@ -596,6 +596,36 @@ fn a_blast_shows_only_the_squares_in_sight() {
     assert!(w.blast_sights().is_empty());
 }
 
+/// What: a blast that burns into view around a corner does not tell where its
+/// middle is. Why: clients receive this square, and hidden places must not
+/// reach them. How: throw a grenade through a gap, step aside until the wall
+/// hides it, and compare the reported middle with the bomb.
+#[test]
+fn a_hidden_middle_of_a_blast_is_not_told() {
+    let mut rows = vec![".".repeat(15); 15];
+    rows[4] = format!("{0}.{0}", "#".repeat(7));
+    let mut w = yard(Wave::CURRENT, rows, 9);
+    let id = armed(&mut w, "grenade", None);
+    let target = at(7, 3);
+    assert_eq!(w.apply(Action::Throw { id, target }), Outcome::Thrown);
+    let bomb = w.active_explosives()[0].position;
+    for _ in 0..3 {
+        let step = Action::Step(crt_core::Direction::West);
+        assert_eq!(w.apply(step), Outcome::Moved);
+    }
+    assert!(!w.can_see(bomb));
+    while w.fuse_burning(id) {
+        w.apply(Action::Wait);
+    }
+    let [sight] = w.blast_sights() else {
+        panic!("{:?}", w.blast_sights());
+    };
+    assert_ne!(sight.center, bomb);
+    let mut all = sight.squares.iter().chain(&sight.fragments);
+    assert!(all.clone().any(|p| *p == sight.center));
+    assert!(all.all(|p| *p != bomb));
+}
+
 /// What: a flashbang shows a ring of 8 squares and is heard as a boom, and
 /// its ticks are heard before that. Why: BN draws this ring in white and plays
 /// `flashbang`. How: hold one until it goes off.

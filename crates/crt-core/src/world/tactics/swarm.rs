@@ -481,7 +481,7 @@ pub(in crate::world) static SLIMESPRING: NamedAttack = NamedAttack {
             return Performed::No;
         }
         Performed::Saying(AttackText::new(
-            "\"괜찮을 거야, 우리가 같이 해낼 수 있어!\"",
+            "\"이봐, 전부 괜찮아질거야!\"",
             "\"hey, it's gonna be all right!\"",
         ))
     },
@@ -828,14 +828,14 @@ pub(in crate::world) static RATKING: NamedAttack = NamedAttack {
     },
     perform: |world, _turn, _| {
         let line = match world.combat.below(5) {
-            0 => AttackText::new("\"너는… 오물이다…\"", "\"YOU… ARE FILTH…\""),
-            1 => AttackText::new("\"해충… 넌 해충이다…\"", "\"VERMIN… YOU ARE VERMIN…\""),
-            2 => AttackText::new("\"당장 떠나…\"", "\"LEAVE NOW…\""),
+            0 => AttackText::new("\"너는... 오물이다...\"", "\"YOU… ARE FILTH…\""),
+            1 => AttackText::new("\"해충... 해충이여...\"", "\"VERMIN… YOU ARE VERMIN…\""),
+            2 => AttackText::new("\"당장 떠나라...\"", "\"LEAVE NOW…\""),
             3 => AttackText::new(
-                "\"우리가… 너를… 뜯어먹겠다…\"",
+                "\"우리는... 네놈을... 먹어치울 것이다...\"",
                 "\"WE… WILL FEAST… UPON YOU…\"",
             ),
-            _ => AttackText::new("\"더러운 침입자…\"", "\"FOUL INTERLOPER…\""),
+            _ => AttackText::new("\"더러운 침입자여...\"", "\"FOUL INTERLOPER…\""),
         };
         Performed::Saying(line)
     },

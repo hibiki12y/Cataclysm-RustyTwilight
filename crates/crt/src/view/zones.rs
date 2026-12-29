@@ -336,7 +336,7 @@ fn candidates(game: &Session, zone: &LootZone, edit: &Edit, list: &mut ListPanel
 
 pub(crate) fn content(game: &Session, menu: &PanelMenu, language: Language) -> ListPanel {
     let tr = |ko, en| language.text(ko, en);
-    let mut list = ListPanel::new(ID, tr("구역 관리자", "Zone manager"));
+    let mut list = ListPanel::new(ID, tr("영역 관리자", "Zone manager"));
     let Some(data) = data(game) else {
         return list;
     };
@@ -405,23 +405,23 @@ pub(crate) fn content(game: &Session, menu: &PanelMenu, language: Language) -> L
         let mut row = if scenario {
             PanelRow::new(id, [name])
         } else {
-            PanelRow::new(id, ["+", tr("새 구역", "new zone"), name])
+            PanelRow::new(id, ["+", tr("새 영역", "new zone"), name])
         };
         row.detail = if scenario {
             language.translate_inline_owned(
                 &kind.description,
                 None,
                 None,
-                Some("이 구역 종류를 선택합니다."),
+                Some("이 영역 종류를 선택합니다."),
             )
         } else {
-            tr("칸을 골라 새 구역을 만듭니다.", &kind.description).to_owned()
+            tr("칸을 골라 새 영역을 만듭니다.", &kind.description).to_owned()
         };
         row.terms = vec![kind.id.clone()];
         row
     }));
     if scenario {
-        list.title = tr("구역 종류 선택", "Select zone type").into();
+        list.title = tr("영역 종류 선택", "Select zone type").into();
         list.action('.', tr("선택", "Select"));
         return list;
     }
@@ -431,7 +431,7 @@ pub(crate) fn content(game: &Session, menu: &PanelMenu, language: Language) -> L
         list.action('e', tr("이름", "Name"));
         list.action('t', tr("종류", "Kind"));
         if !matches!(zone.options(), ZoneOptions::None) {
-            list.action('o', tr("옵션", "Options"));
+            list.action('o', tr("설정", "Options"));
         }
         if matches!(zone.options(), ZoneOptions::Blueprint { .. }) {
             list.action('l', tr("모양", "Layout"));
@@ -439,7 +439,7 @@ pub(crate) fn content(game: &Session, menu: &PanelMenu, language: Language) -> L
         list.action('a', tr("켜기/끄기", "On/off"));
         list.action('u', tr("위로", "Up"));
         list.action('d', tr("아래로", "Down"));
-        list.action('x', tr("지우기", "Delete"));
+        list.action('x', tr("삭제", "Delete"));
     } else if menu.row != Some(0) {
         list.action('.', tr("칸 고르기", "Squares"));
     }
@@ -601,8 +601,8 @@ fn korean(id: &str) -> Option<&'static str> {
         "MINING" => "채굴",
         "NO_AUTO_PICKUP" => "자동 줍기 금지",
         "NO_NPC_PICKUP" => "동료 줍기 금지",
-        "NPC_INVESTIGATE_ONLY" => "동료 소리 확인 구역",
-        "NPC_NO_INVESTIGATE" => "동료 소리 무시 구역",
+        "NPC_INVESTIGATE_ONLY" => "동료 소리 확인 영역",
+        "NPC_NO_INVESTIGATE" => "동료 소리 무시 영역",
         "NPC_RETREAT" => "동료 후퇴 지점",
         "SOURCE_FIREWOOD" => "땔감 공급",
         "VEHICLE_DECONSTRUCT" => "차량 해체",

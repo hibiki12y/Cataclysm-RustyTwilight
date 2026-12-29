@@ -11,7 +11,7 @@ pub(super) fn actions(
     let tr = |ko, en| lang.text(ko, en);
     list.empty = Some(
         tr(
-            "정의한 구역이 없습니다. A로 추가",
+            "정의한 영역이 없습니다. A로 추가",
             "No zones defined. Press A to add one.",
         )
         .into(),
@@ -39,17 +39,17 @@ pub(super) fn actions(
     list.whole_action(
         'f',
         if menu.zone_view.all {
-            tr("먼 구역 숨기기", "Hide distant zones")
+            tr("먼 영역 숨기기", "Hide distant zones")
         } else {
-            tr("모든 구역 표시", "Show all zones")
+            tr("모든 영역 표시", "Show all zones")
         },
     );
     list.whole_action(
         'o',
         if menu.zone_view.hide_overlay {
-            tr("구역 표시", "Show overlay")
+            tr("영역 표시", "Show overlay")
         } else {
-            tr("구역 숨기기", "Hide overlay")
+            tr("영역 숨기기", "Hide overlay")
         },
     );
     list.whole_action(
@@ -74,16 +74,16 @@ pub(super) fn editor(
         tr("무엇을 변경하시겠습니까?", "What do you want to change?"),
     );
     let edit_options = if matches!(zone.options(), ZoneOptions::Filter(_)) {
-        tr("필터 편집", "Edit filter")
+        tr("필터 변경", "Edit filter")
     } else {
-        tr("옵션 편집", "Edit options")
+        tr("설정 변경", "Edit options")
     };
     for (id, name) in [
-        (1, tr("이름 편집", "Edit name")),
-        (2, tr("종류 편집", "Edit type")),
+        (1, tr("이름 변경", "Edit name")),
+        (2, tr("유형 변경", "Edit type")),
         (3, edit_options),
-        (4, tr("범위 편집", "Edit position")),
-        (5, tr("위치 이동", "Move position")),
+        (4, tr("위치 변경", "Edit position")),
+        (5, tr("영역 이동", "Move position")),
     ] {
         let mut row = PanelRow::new(id, [id.to_string(), name.to_owned()]);
         row.enabled = id != 3 || !matches!(zone.options(), ZoneOptions::None);

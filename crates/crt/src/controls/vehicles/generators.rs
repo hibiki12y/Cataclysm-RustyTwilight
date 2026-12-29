@@ -18,7 +18,7 @@ pub(super) const SWITCH: Device = Device {
     row: |game, v, _, lang| {
         let reactors = game.world.vehicle_reactors(v.id);
         DeviceRow {
-            name: lang.text("원자로", "Reactor").into(),
+            name: lang.text("반응로", "Reactor").into(),
             state: if reactors.iter().any(|r| r.on && !r.broken) {
                 lang.text("켜짐", "on").into()
             } else {
@@ -165,7 +165,7 @@ mod tests {
         let screens = frames(&game);
         for (i, screen) in screens.iter().enumerate() {
             let text = if i < 2 {
-                "원자로 100000W"
+                "반응로 100000W"
             } else {
                 "Reactor 100000W"
             };
@@ -236,7 +236,7 @@ mod tests {
         let (solar, wind) = (now.solar.unwrap(), now.wind.unwrap());
         for (i, screen) in frames(&game).iter().enumerate() {
             let names = if i < 2 {
-                ["태양", "풍력", "수차", "원자로"]
+                ["태양", "풍력", "수차", "반응로"]
             } else {
                 ["Solar", "Wind", "Water", "Reactor"]
             };

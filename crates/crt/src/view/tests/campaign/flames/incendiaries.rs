@@ -131,6 +131,6 @@ fn incendiary_labels_fit_both_languages_and_sizes() {
     let _ = report;
     shows(&s, &[("폭죽 3.00s", "Firecracker 3.00s")]);
     s.replay("...").unwrap();
-    shows(&s, &[("펑! ×", "Bang! ×")]);
+    shows(&s, &[("꽝! ×", "Bang! ×")]);
     shows(&s, &[("남은 발수", "left")]);
 }

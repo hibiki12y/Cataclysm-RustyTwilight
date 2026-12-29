@@ -267,7 +267,7 @@ fn nearby_spawn_tiles(center: Point) -> Vec<Point> {
 pub(in crate::world) const OPEN_CORRUPTED: Job = Job {
     id: "open_corrupted_file",
     wave: gates::LUA_CORE_DEVICES,
-    name: ("손상된 파일 열기", "Open corrupted file"),
+    name: ("오염된 파일 열기", "Open corrupted file"),
     interruption: Interruption::Restart,
     choices: |world, worker, target| {
         let (Worker::Survivor, &Target::Item(id)) = (worker, target) else {

@@ -68,14 +68,14 @@ impl MarlossNote {
                 "주변과 하나가 되는 종교적인 체험을 합니다…",
                 "You have a near-religious experience…",
             ),
-            Self::Strange => ("아주 이상한 맛입니다!", "It tastes extremely strange!"),
-            Self::Better => ("온몸이 한결 낫습니다.", "You feel better all over."),
+            Self::Strange => ("정말 기묘한 맛이 납니다!", "It tastes extremely strange!"),
+            Self::Better => ("기분이 무척 좋아졌습니다.", "You feel better all over."),
             Self::Filling => (
-                "맛있고 아주 든든합니다!",
+                "맛있는데다 속도 든든해집니다!",
                 "It is delicious, and very filling!",
             ),
             Self::Vomit => (
-                "한 입 베어 물자마자 토합니다!",
+                "한 입 베어문 직후 곧장 구토합니다!",
                 "You take one bite, and immediately vomit!",
             ),
             Self::Rejected => (
@@ -90,12 +90,12 @@ impl MarlossNote {
                 "이상한 온기가 온몸에 퍼집니다…",
                 "A strange warmth spreads throughout your body…",
             ),
-            Self::Mycus => ("우리는 마이커스다.", "We are the Mycus."),
+            Self::Mycus => ("우리는 마이커스입니다.", "We are the Mycus."),
             Self::WeirdTaste => (
                 "맛이 정말 이상합니다! 몸에 좋을 것 같지 않습니다…",
                 "This tastes really weird! It may not be good for you…",
             ),
-            Self::Datura => ("다투라 씨앗을 먹습니다.", "You eat the datura seed."),
+            Self::Datura => ("흰독말풀 씨앗을 먹습니다.", "You eat the datura seed."),
         }
     }
 }

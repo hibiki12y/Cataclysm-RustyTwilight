@@ -30,7 +30,7 @@ impl Session<'_> {
             }
             DoorNudge::TooMuch => Message::new(
                 Tone::Warn,
-                "문 앞에 물건이 너무 많습니다.",
+                "걸리적거리는 것이 너무 많습니다.",
                 "There is too much stuff in the way.",
             ),
             DoorNudge::NoSpace => Message::new(
@@ -93,12 +93,12 @@ impl Session<'_> {
         let refusal = if world.mutation_powered("SHELL2") {
             Some(if open {
                 (
-                    "등껍질 안에서는 아무것도 열 수 없습니다.",
+                    "껍질 안에 있는 동안엔 무언가를 열 수 없습니다.",
                     "You can't open things while you're in your shell.",
                 )
             } else {
                 (
-                    "등껍질 안에서는 아무것도 닫을 수 없습니다.",
+                    "껍질 안에 있는 동안엔 뭔가 닫을 수 없습니다.",
                     "You can't close things while you're in your shell.",
                 )
             })
@@ -108,12 +108,12 @@ impl Session<'_> {
         {
             Some(if open {
                 (
-                    "탈것에 탄 채로는 아무것도 열 수 없습니다.",
+                    "타고 있는 동안엔 무언가를 열 수 없습니다.",
                     "You can't open things while you're riding.",
                 )
             } else {
                 (
-                    "탈것에 탄 채로는 아무것도 닫을 수 없습니다.",
+                    "타고 있는 동안엔 닫을 수 없습니다.",
                     "You can't close things while you're riding.",
                 )
             })
@@ -134,12 +134,12 @@ impl Session<'_> {
         if targets.is_empty() && !here {
             let (ko, en) = if open {
                 (
-                    "주변에 열 수 있는 것이 없습니다.",
+                    "근처에 열 수 있는 것이 없습니다.",
                     "There is nothing that can be opened nearby.",
                 )
             } else {
                 (
-                    "주변에 닫을 수 있는 것이 없습니다.",
+                    "근처에 닫을 수 있는 것이 없습니다.",
                     "There is nothing that can be closed nearby.",
                 )
             };
@@ -162,7 +162,7 @@ impl Session<'_> {
         let here = world.player();
         let (ko, en) = if self.mode == Mode::Close {
             (
-                "웬 얼간이가 길을 막고 있습니다!",
+                "어떤 멍청이가 거길 막고 있습니다!",
                 "There's some buffoon in the way!",
             )
         } else if world.can_operate_door(here, true) {
@@ -173,16 +173,16 @@ impl Session<'_> {
             .at(here)
             .is_some_and(|cell| cell.terrain.flags.contains("LOCKED"))
         {
-            ("문이 잠겨 있습니다!", "The door is locked!")
+            ("이 문은 잠겼습니다!", "The door is locked!")
         } else if world
             .map()
             .at(here)
             .is_some_and(|cell| cell.terrain.close.is_some())
             || world.vehicle_door(here) == Some(true)
         {
-            ("이미 열려 있는 문입니다.", "That door is already open.")
+            ("그 문은 이미 열려있습니다.", "That door is already open.")
         } else {
-            ("거기에는 문이 없습니다.", "No door there.")
+            ("그곳엔 문이 없습니다.", "No door there.")
         };
         self.cancel();
         self.observe_message(Message::new(Tone::Plain, ko, en));
@@ -341,7 +341,7 @@ mod tests {
             (
                 "brick",
                 51,
-                "문 앞에 물건이 너무 많습니다.",
+                "걸리적거리는 것이 너무 많습니다.",
                 "There is too much stuff in the way.",
             ),
         ] {
@@ -406,14 +406,14 @@ mod tests {
                 'o',
                 "open",
                 "open_manual",
-                "등껍질 안에서는 아무것도 열 수 없습니다.",
+                "껍질 안에 있는 동안엔 무언가를 열 수 없습니다.",
                 "You can't open things while you're in your shell.",
             ),
             (
                 'c',
                 "close",
                 "close_manual",
-                "등껍질 안에서는 아무것도 닫을 수 없습니다.",
+                "껍질 안에 있는 동안엔 뭔가 닫을 수 없습니다.",
                 "You can't close things while you're in your shell.",
             ),
         ] {
@@ -458,14 +458,14 @@ mod tests {
                 'o',
                 "open",
                 "open_manual",
-                "탈것에 탄 채로는 아무것도 열 수 없습니다.",
+                "타고 있는 동안엔 무언가를 열 수 없습니다.",
                 "You can't open things while you're riding.",
             ),
             (
                 'c',
                 "close",
                 "close_manual",
-                "탈것에 탄 채로는 아무것도 닫을 수 없습니다.",
+                "타고 있는 동안엔 닫을 수 없습니다.",
                 "You can't close things while you're riding.",
             ),
         ] {

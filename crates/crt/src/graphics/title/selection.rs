@@ -47,7 +47,7 @@ impl Field {
             Profession => ("직업", "Profession"),
             Gender => ("성별", "Gender"),
             Location => ("시작 위치", "Start location"),
-            Skill => ("기술 선택", "Skill"),
+            Skill => ("기술", "Skill"),
             Level => ("구매 레벨", "Buy levels"),
             Points => ("포인트 규칙", "Point rules"),
             Hordes => ("떠도는 무리", "Wandering hordes"),
@@ -282,9 +282,11 @@ impl Draft {
                 match id {
                     "sloc_shelter" => tr("대피소", "Shelter").to_owned(),
                     "sloc_house" => tr("주택", "House").to_owned(),
-                    "sloc_house_boarded" => tr("판자로 막은 주택", "House (boarded up)").to_owned(),
+                    "sloc_house_boarded" => {
+                        tr("주택 (판자로 덧댐)", "House (boarded up)").to_owned()
+                    }
                     "sloc_grocery_store" => tr("식료품점", "Grocery store").to_owned(),
-                    "sloc_field" => tr("들판", "Field").to_owned(),
+                    "sloc_field" => tr("평야", "Field").to_owned(),
                     "sloc_forest" => tr("숲", "Forest").to_owned(),
                     "sloc_refugee_center" => tr("난민 센터", "Refugee center").to_owned(),
                     "sloc_hospital" => tr("병원", "Hospital").to_owned(),
@@ -299,19 +301,19 @@ impl Draft {
                 o.skills.len()
             ),
             RandomNpcs => if self.random_npcs {
-                tr("켜짐", "On")
+                tr("켬", "On")
             } else {
-                tr("꺼짐", "Off")
+                tr("끔", "Off")
             }
             .into(),
             Hordes => if self.wandering_hordes {
-                tr("켜짐", "On")
+                tr("켬", "On")
             } else {
-                tr("꺼짐", "Off")
+                tr("끔", "Off")
             }
             .into(),
             Points => if o.freeform {
-                tr("자유 설정", "Freeform")
+                tr("자유 선택제", "Freeform")
             } else {
                 tr("기본 포인트", "Standard")
             }

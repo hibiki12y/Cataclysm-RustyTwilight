@@ -705,7 +705,7 @@ fn finalize_list(
     list.filter.clone_from(&menu.filter);
     clean(&mut list.filter);
     if list.rows.is_empty() && !list.filter.is_empty() {
-        let text = language.text("찾은 항목이 없습니다.", "Nothing found.");
+        let text = language.text("아무것도 찾지 못했습니다.", "Nothing found.");
         list.empty = Some(text.into());
     }
     list.edit = menu.edit.as_ref().map(|edit| {

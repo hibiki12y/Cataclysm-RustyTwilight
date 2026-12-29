@@ -13,6 +13,9 @@ pub struct TrapSetup {
     pub moves: u32,
     #[serde(default)]
     pub practice: u32,
+    /// What BN says when the trap is set. Not part of the rules.
+    #[serde(default, skip_serializing)]
+    pub done_message: String,
 }
 
 fn setup_moves() -> u32 {
@@ -24,6 +27,9 @@ pub struct TrapTool {
     #[serde(flatten)]
     pub surface: TrapSetup,
     pub bury: Option<TrapSetup>,
+    /// Not part of the rules.
+    #[serde(default, skip_serializing)]
+    pub bury_question: String,
     #[serde(default)]
     pub allow_underwater: bool,
     #[serde(default)]

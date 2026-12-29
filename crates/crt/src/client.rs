@@ -489,7 +489,8 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
     } else if game.menu.confirm_meal && game.mode.item_list() {
         meal_answer(cmd)
     } else {
-        crate::controls::interrupt::answering(game, cmd)
+        let cmd = crate::controls::interrupt::answering(game, cmd);
+        crate::controls::gadget_uses::answering(game, cmd)
     };
     let act = match cmd {
         Command::Press { key } => if desk.slots.selected.is_some() {

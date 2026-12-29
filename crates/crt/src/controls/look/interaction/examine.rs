@@ -317,9 +317,14 @@ pub(super) fn valid_fire_fold(game: &Session, menu: &super::PanelMenu, at: Point
             .any(|o| o.job.id == "fold_furniture" && o.plan.is_ok() && o.row() == page.row)
 }
 
+/// Each line is a paragraph, because the screens drop line breaks.
 pub(super) fn passage(list: &mut ListPanel, language: Language, text: String) {
     list.passage = Some(Passage {
-        paragraphs: vec![text],
+        paragraphs: text
+            .lines()
+            .filter(|line| !line.is_empty())
+            .map(str::to_owned)
+            .collect(),
         words: [
             language.text("줄", "line").to_owned(),
             language.text("쪽", "page").to_owned(),

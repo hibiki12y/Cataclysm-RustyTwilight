@@ -14,7 +14,7 @@ fn push_hint(game: &Session, available: bool) {
             "{actions:?}\n{screen}"
         );
         assert_eq!(
-            screen.contains(lang.text("> 밀어내기", "> Push away")),
+            screen.contains(lang.text("> 밀치기", "> Push away")),
             available,
             "{screen}"
         );

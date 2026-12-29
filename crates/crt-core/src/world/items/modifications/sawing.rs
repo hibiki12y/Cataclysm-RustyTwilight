@@ -15,7 +15,7 @@ use crate::{
 pub(in crate::world) const BARREL: Job = Job {
     id: "saw_barrel",
     wave: gates::ITEMS_METAL_CUTTING,
-    name: ("총열 자르기", "Saw down barrel"),
+    name: ("총열 절단", "Saw down barrel"),
     tools: &[Tool::Quality("SAW_M", 2)],
     choices: |w, worker, target| choices(w, worker, target, Part::Barrel),
     plan: |w, order| plan(w, order, Part::Barrel),
@@ -27,7 +27,7 @@ pub(in crate::world) const BARREL: Job = Job {
 pub(in crate::world) const STOCK: Job = Job {
     id: "saw_stock",
     wave: gates::ITEMS_METAL_CUTTING,
-    name: ("개머리 자르기", "Saw down stock"),
+    name: ("개머리판 절단", "Saw down stock"),
     tools: &[Tool::Quality("SAW_W", 2)],
     choices: |w, worker, target| choices(w, worker, target, Part::Stock),
     plan: |w, order| plan(w, order, Part::Stock),
@@ -93,26 +93,32 @@ impl Refusal {
     fn words(self) -> Words {
         let (ko, en) = match self {
             Self::NoBarrel => ("총열이 너무 짧습니다.", "The barrel is too short."),
-            Self::BarrelSawn => ("총열을 이미 잘랐습니다.", "The barrel is already sawn-off."),
+            Self::BarrelSawn => (
+                "총열을 이미 잘라냈습니다.",
+                "The barrel is already sawn-off.",
+            ),
             Self::BarrelModified => (
-                "개조한 총열은 자를 수 없습니다.",
+                "개조된 총열은 잘라낼 수 없습니다.",
                 "Can't saw off modified barrels.",
             ),
             Self::StockSawn => (
-                "개머리를 이미 잘랐습니다.",
+                "개머리판을 이미 잘라냈습니다.",
                 "The stock is already sawn-off.",
             ),
             Self::StockMount => (
-                "이 개머리에서는 잘라낼 것이 없습니다.",
+                "이 총기에서 잘라낼 수 있는 부분이 없습니다.",
                 "You can't saw anything off this.",
             ),
             Self::StockModified => (
-                "개조한 개머리는 자를 수 없습니다.",
+                "개조된 개머리판은 잘라낼 수 없습니다.",
                 "Can't cut off modified stocks.",
             ),
-            Self::NoStock => ("개머리가 없습니다.", "This doesn't have a stock."),
+            Self::NoStock => (
+                "이 총기에는 개머리판이 없습니다.",
+                "This doesn't have a stock.",
+            ),
             Self::NotWood => (
-                "나무 개머리만 자를 수 있습니다.",
+                "나무 재질이 아닌 개머리판은 잘라낼 수 없습니다.",
                 "Can't cut off non-wooden stocks.",
             ),
         };
@@ -209,7 +215,7 @@ fn gun(order: &Order) -> Option<u64> {
 }
 
 fn not_a_gun() -> Words {
-    Words::new("총이 아닙니다.", "It's not a gun.")
+    Words::new("그건 총이 아닙니다.", "It's not a gun.")
 }
 
 fn choices(world: &World<'_>, worker: Worker, target: &Target, part: Part) -> Vec<Choice> {
@@ -274,7 +280,7 @@ fn finish(world: &mut World<'_>, work: &mut Work, part: Part) -> Result<Finish> 
     }
     let (ko, en) = match part {
         Part::Barrel => ("총열을 잘라냈습니다.", "You saw down the barrel."),
-        Part::Stock => ("개머리를 잘라냈습니다.", "You saw down the stock."),
+        Part::Stock => ("개머리판을 잘라냈습니다.", "You saw down the stock."),
     };
     Ok(Finish {
         said: vec![Words::new(ko, en)],

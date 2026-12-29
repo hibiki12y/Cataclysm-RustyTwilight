@@ -202,7 +202,7 @@ mod tests {
         });
         let remove = row(ids[3], ToolModJob::Remove).unwrap();
         check_row(&mut game, remove, |language| {
-            language.text("나사를 돌릴 공구", "screwdriver")
+            language.text("스크류드라이버", "screwdriver")
         });
         let before = encode(&game);
         let act = Command::Choose {

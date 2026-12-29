@@ -233,12 +233,12 @@ impl<'a> World<'a> {
         }
         if spawned == 1 {
             self.artifact_tell(note(
-                "몸에서 뱀이 돋아납니다!",
+                "몸에서 뱀이 자라나기 시작합니다!",
                 "A snake sprouts from your body!",
             ));
         } else if spawned > 1 {
             self.artifact_tell(note(
-                "몸에서 뱀 몇 마리가 돋아납니다!",
+                "뱀 몇마리가 몸에서 자라나기 시작합니다!",
                 "Some snakes sprout from your body!",
             ));
         }
@@ -470,7 +470,7 @@ impl<'a> World<'a> {
         let now = self.elapsed_moves;
         match effect {
             Active::Storm => {
-                self.artifact_tell(note("콰과광!", "Ka-BOOM!"));
+                self.artifact_tell(note("콰-앙!", "Ka-BOOM!"));
                 self.noise(here, 160, now);
                 for _ in 0..range(rolls, 2, 4) {
                     let (mut dx, mut dy) = (0, 0);
@@ -519,7 +519,7 @@ impl<'a> World<'a> {
             }
             Active::Adrenaline => {
                 self.artifact_tell(note(
-                    "거센 기운이 온몸에 차오릅니다!",
+                    "전신에서 힘이 솟구칩니다!",
                     "You're filled with a roaring energy!",
                 ));
                 self.apply_timed("adrenaline", range(rolls, 120, 180) as u32, 1);
@@ -531,7 +531,7 @@ impl<'a> World<'a> {
                 };
                 if self.reveal_terrain(self.atlas_position(), 20, &[all]) {
                     self.artifact_tell(note(
-                        "주변 지역의 환영이 보입니다…",
+                        "주변 지형이 한눈에 들어옵니다...",
                         "You have a vision of the surrounding area…",
                     ));
                     return MOVES_PER_TURN;
@@ -540,7 +540,7 @@ impl<'a> World<'a> {
             Active::Blood => {
                 let squares: Vec<_> = around(here, 4).collect();
                 self.artifact_tell(note(
-                    "땅과 벽에서 피가 배어 나옵니다.",
+                    "벽과 땅에서 피가 배어나옵니다.",
                     "Blood soaks out of the ground and walls.",
                 ));
                 self.sow_artifact_field(&squares, FieldKind::Blood, || {
@@ -549,7 +549,7 @@ impl<'a> World<'a> {
             }
             Active::Fatigue => {
                 self.artifact_tell(note(
-                    "공간의 구조가 썩어 가는 듯합니다.",
+                    "공간의 막이 부패하는 것 같아보입니다.",
                     "The fabric of space seems to decay.",
                 ));
                 let (dx, dy) = (rolls.below(7) as i32 - 3, rolls.below(7) as i32 - 3);
@@ -564,7 +564,7 @@ impl<'a> World<'a> {
                 self.shake(&squares, 40, rolls);
             }
             Active::Heal => {
-                self.artifact_tell(note("상처가 나은 듯합니다.", "You feel healed."));
+                self.artifact_tell(note("상처가 낫는 것이 느껴집니다.", "You feel healed."));
                 if self.injuries.is_some() {
                     self.heal_parts(2, false);
                 }
@@ -615,25 +615,25 @@ impl<'a> World<'a> {
                     1..=4 => (
                         None,
                         0,
-                        "파리가 주위를 윙윙거립니다.",
+                        "파리가 주위를 날아다닙니다.",
                         "Flies buzz around you.",
                     ),
                     5..=7 => (
                         Some("mon_fly"),
                         range(rolls, 2, 4),
-                        "거대 파리가 나타납니다!",
+                        "거대 파리 떼가 나타났습니다!",
                         "Giant flies appear!",
                     ),
                     8..=9 => (
                         Some("mon_bee"),
                         range(rolls, 1, 3),
-                        "거대 벌이 나타납니다!",
+                        "거대한 벌들이 나타났습니다!",
                         "Giant bees appear!",
                     ),
                     _ => (
                         Some("mon_wasp"),
                         range(rolls, 1, 2),
-                        "거대 말벌이 나타납니다!",
+                        "거대한 말벌들이 나타났습니다!",
                         "Giant wasps appear!",
                     ),
                 };
@@ -664,7 +664,7 @@ impl<'a> World<'a> {
             }
             Active::Fun => {
                 self.artifact_tell(note(
-                    "황홀한 기쁨이 차오릅니다!",
+                    "압도적인 행복감으로 충만해집니다!",
                     "You're filled with euphoria!",
                 ));
                 let bonus = range(rolls, 20, 50) as i32;
@@ -672,7 +672,7 @@ impl<'a> World<'a> {
             }
             Active::Radiation => {
                 self.artifact_tell(note(
-                    "끔찍한 기체가 뿜어져 나옵니다!",
+                    "지독한 가스가 방출됩니다!",
                     "Horrible gases are emitted!",
                 ));
                 let squares: Vec<_> = around(here, 1).collect();
@@ -681,7 +681,7 @@ impl<'a> World<'a> {
                 });
             }
             Active::Pain => {
-                self.artifact_tell(note("극심한 고통이 덮칩니다!", "You're wracked with pain!"));
+                self.artifact_tell(note("고통에 짓눌립니다!", "You're wracked with pain!"));
                 self.add_pain(range(rolls, 5, 15) as u16);
             }
             Active::Mutate => {
@@ -690,12 +690,12 @@ impl<'a> World<'a> {
                 }
             }
             Active::Paralyze => {
-                self.artifact_tell(note("몸이 마비됩니다!", "You're paralyzed!"));
+                self.artifact_tell(note("마비되었습니다!", "You're paralyzed!"));
                 return range(rolls, 50, 200) as u32;
             }
             Active::Firestorm => {
                 self.artifact_tell(note(
-                    "주위에 불비가 쏟아집니다!",
+                    "당신 주변에 불타는 비가 내리기 시작합니다!",
                     "Fire rains down around you!",
                 ));
                 let squares: Vec<_> = around(here, 3).collect();
@@ -709,13 +709,13 @@ impl<'a> World<'a> {
             }
             Active::Attention => {
                 self.artifact_tell(note(
-                    "당신의 행동이 무언가의 주의를 끈 듯합니다.",
+                    "당신의 행동이 무언가의 주의를 끌었습니다.",
                     "You feel like your action has attracted attention.",
                 ));
                 self.apply_timed("attention", range(rolls, 3600, 10800) as u32, 1);
             }
             Active::Teleglow => {
-                self.artifact_tell(note("정신이 흐트러집니다.", "You feel unhinged."));
+                self.artifact_tell(note("기분이 기묘합니다.", "You feel unhinged."));
                 self.apply_timed("teleglow", range(rolls, 1800, 7200) as u32, 1);
             }
             Active::Noise => {
@@ -738,10 +738,7 @@ impl<'a> World<'a> {
                 }
             }
             Active::Dim => {
-                self.artifact_tell(note(
-                    "하늘이 어두워지기 시작합니다.",
-                    "The sky starts to dim.",
-                ));
+                self.artifact_tell(note("하늘이 어둠에 잠깁니다.", "The sky starts to dim."));
                 let _ = self.schedule_event(timed_events::TimedEventKind::Dim, 300);
             }
             Active::Flash => {
@@ -757,7 +754,7 @@ impl<'a> World<'a> {
             }
             Active::Vomit => {
                 self.artifact_tell(note(
-                    "메스꺼움이 밀려옵니다!",
+                    "참을 수 없는 구역질이 솟구칩니다!",
                     "A wave of nausea passes through you!",
                 ));
                 if let Some(needs) = &mut self.needs {
@@ -795,19 +792,19 @@ impl<'a> World<'a> {
                 }
                 if spawned > 1 {
                     self.artifact_tell(note(
-                        "그림자들이 주위에 나타납니다.",
+                        "주변에서 그림자가 빚어집니다.",
                         "Shadows form around you.",
                     ));
                 } else if spawned == 1 {
                     self.artifact_tell(note(
-                        "근처에 그림자가 나타납니다.",
+                        "가까운 곳에서 그림자가 생겨난다.",
                         "A shadow forms nearby.",
                     ));
                 }
             }
             Active::StaminaEmpty => {
                 self.artifact_tell(note(
-                    "몸이 흐물흐물해집니다.",
+                    "몸이 젤리가 된 기분입니다.",
                     "Your body feels like jelly.",
                 ));
                 self.drain_stamina(range(rolls, 3, 8) as u32);
@@ -930,7 +927,7 @@ impl<'a> World<'a> {
                 ChargeType::Solar => at % 600 == 0 && self.in_sunlight(self.player),
                 ChargeType::Pain => {
                     self.artifact_tell(note(
-                        "갑자기 이유 없이 날카로운 통증이 느껴집니다.",
+                        "아무 이유 없이 갑자기 날카로운 고통이 느껴집니다.",
                         "You suddenly feel sharp pain for no reason.",
                     ));
                     self.add_pain(3 * range(rolls, 1, 3) as u16);
@@ -938,7 +935,7 @@ impl<'a> World<'a> {
                 }
                 ChargeType::Hp => {
                     self.artifact_tell(note(
-                        "몸이 썩어 가는 듯합니다.",
+                        "몸이 점점 썩어가는 것이 느껴진다.",
                         "You feel your body decaying.",
                     ));
                     if self.injuries.is_some() {
@@ -948,7 +945,7 @@ impl<'a> World<'a> {
                 }
                 ChargeType::Fatigue => {
                     self.artifact_tell(note(
-                        "피로가 몸에 스며드는 것이 느껴집니다.",
+                        "피로가 몸에 스며드는게 느껴집니다.",
                         "You feel fatigue seeping into your body.",
                     ));
                     self.charge(0, 0, 3 * range(rolls, 1, 3) as i32);
@@ -968,7 +965,7 @@ impl<'a> World<'a> {
                         }
                         if self.active_trap(p).is_some_and(|t| t.id == "tr_portal") {
                             self.artifact_tell(note(
-                                "차원문이 무너집니다!",
+                                "포탈이 무너져내립니다!",
                                 "The portal collapses!",
                             ));
                             self.take_trap(p);
@@ -1129,7 +1126,7 @@ impl<'a> World<'a> {
             RechargeType::Pain | RechargeType::Hp | RechargeType::Fatigue if !carried => return,
             RechargeType::Pain => {
                 self.artifact_tell(note(
-                    "갑자기 이유 없이 날카로운 통증이 느껴집니다.",
+                    "아무 이유 없이 갑자기 날카로운 고통이 느껴집니다.",
                     "You suddenly feel sharp pain for no reason.",
                 ));
                 let pain = amount(rolls);
@@ -1137,7 +1134,7 @@ impl<'a> World<'a> {
             }
             RechargeType::Hp => {
                 self.artifact_tell(note(
-                    "몸이 썩어 가는 듯합니다.",
+                    "몸이 점점 썩어가는 것이 느껴진다.",
                     "You feel your body decaying.",
                 ));
                 let damage = amount(rolls);
@@ -1147,7 +1144,7 @@ impl<'a> World<'a> {
             }
             RechargeType::Fatigue => {
                 self.artifact_tell(note(
-                    "피로가 몸에 스며드는 것이 느껴집니다.",
+                    "피로가 몸에 스며드는게 느껴집니다.",
                     "You feel fatigue seeping into your body.",
                 ));
                 let fatigue = amount(rolls);

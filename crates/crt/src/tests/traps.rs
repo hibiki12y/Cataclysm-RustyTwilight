@@ -461,7 +461,7 @@ fn temple_traps_tell_only_what_is_heard_and_felt() {
         "A loose tile! Water starts to flood the room.",
     );
     let shift = (
-        "바위가 갈리며 움직이는 소리가 들립니다.",
+        "돌이 움직이며 갈리는 소리가 들립니다",
         "You hear the grinding of shifting rock.",
     );
     for (id, ground, tools, keys, sentence) in [

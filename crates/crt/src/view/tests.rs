@@ -396,7 +396,7 @@ fn inventory_uses_actual_skills_and_armor_for_each_weapon() {
         for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
             let bag = sized_frame(&session, language, cols, rows);
             for label in [
-                language.text("힘 8  민첩 10  근접 3", "STR 8  DEX 10  Melee 3"),
+                language.text("힘 8  민첩 10  근접전투 3", "STR 8  DEX 10  Melee 3"),
                 language.text("공격 51 / 0.70 s  지구력 -103", "ATK 51 / 0.70 s  STA -103"),
                 language.text("공격 69 / 0.87 s  지구력 -70", "ATK 69 / 0.87 s  STA -70"),
                 language.text("부담 7", "Enc 7"),
@@ -1240,13 +1240,7 @@ fn encounter_reserves_the_survivor_glyph_and_reports_visible_reactions() {
             "공격",
             "Attack",
         ),
-        (
-            "mon_dog_pup",
-            "강아지",
-            "Labrador puppy",
-            "무관심",
-            "Ignore",
-        ),
+        ("mon_dog_pup", "강아지", "Labrador puppy", "무시", "Ignore"),
         ("mon_rabbit", "토끼", "rabbit", "도주", "Flee"),
         (
             "mon_dragonfly_mega",

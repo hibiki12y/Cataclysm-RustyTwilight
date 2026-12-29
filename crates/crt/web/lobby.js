@@ -287,7 +287,7 @@ function renderStaticText() {
   els.btnChatSend.textContent = tr('전송', 'Send');
   els.morgueTitle.textContent = tr('최근 기록', 'RECENT RUNS');
   els.morgueEmpty.textContent = tr('아직 기록이 없습니다.', 'No recent runs yet.');
-  els.motdModalTitle.textContent = tr('공지 · MOTD', 'MOTD');
+  els.motdModalTitle.textContent = tr('오늘의 메시지', 'MOTD');
   els.motdModalServerLabel.textContent = tr('서버 공지', 'Server notice');
   els.motdModalCapLabel.textContent = tr('접속 현황', 'Server capacity');
   els.motdModalKeysLabel.textContent = tr('단축키 안내', 'Keyboard shortcuts');

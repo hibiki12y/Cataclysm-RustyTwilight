@@ -36,7 +36,7 @@ fn gear_panel_can_retrieve_a_worn_copy_from_the_shelter_ally() {
         let list = current(&game, lang).unwrap();
         let worn = list.rows.iter().find(|r| r.id == row).unwrap();
         assert!(worn.enabled);
-        assert_eq!(worn.cells[1], lang.text("착용 중", "worn"));
+        assert_eq!(worn.cells[1], lang.text("착용", "worn"));
     }
     game.pick(GEAR.id, row, SELECT).unwrap();
     let mut copy = reload(&game);
@@ -111,7 +111,7 @@ fn resume_and_commit_the_selected_companions_layers() {
     assert!(current(&game, Language::Ko)
         .unwrap()
         .title
-        .contains("방어구 정리"));
+        .contains("보호구 정렬"));
     assert_eq!(
         list.actions
             .iter()

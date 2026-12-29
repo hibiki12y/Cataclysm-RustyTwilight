@@ -82,7 +82,7 @@ fn a_lesson_resumes_without_restarting_its_clock() {
     shows(
         &game,
         &[
-            ("생존 10/3", "Survival 10/3"),
+            ("생존술 10/3", "Survival 10/3"),
             ("배부름", "Well fed"),
             ("3600.00s", "3600.00s"),
             ("최대 10초", "up to 10 s"),

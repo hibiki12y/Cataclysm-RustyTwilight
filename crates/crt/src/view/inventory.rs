@@ -208,7 +208,7 @@ impl View {
                 profile.strength,
                 tr("민첩", "DEX"),
                 profile.dexterity,
-                tr("근접", "Melee"),
+                tr("근접전투", "Melee"),
                 profile.melee
             ));
         } else {
@@ -470,7 +470,7 @@ impl View {
                             armor.encumbrance
                         ),
                         self.covered_parts(armor),
-                        tr("입기", "Wear"),
+                        tr("착용", "Wear"),
                         tr("벗기", "Take off"),
                     )
                 } else if Some(item) == extra {

@@ -209,7 +209,7 @@ fn animal_mount_panels_follow_the_live_horse() {
         for (ko, en) in [
             ("M 동물 타기", "M mount animal"),
             ("안장", "Saddled"),
-            ("생존 1/1", "Survival 1/1"),
+            ("생존술 1/1", "Survival 1/1"),
         ] {
             assert!(screen.contains(lang.text(ko, en)), "{screen}");
         }
@@ -237,7 +237,7 @@ fn animal_mount_panels_follow_the_live_horse() {
     game.replay("g_2").unwrap();
     screens(&game, |lang, screen| {
         for (ko, en) in [
-            ("탑승 중", "Riding"),
+            ("기승", "Riding"),
             ("D 내리기", "D dismount"),
             ("속도 300", "Speed 300"),
         ] {
@@ -278,7 +278,7 @@ fn animal_care_panel_tracks_food_skill_weight_and_remounted_tack() {
     assert_eq!(game.mission.world.elapsed_moves(), elapsed);
     screens(&game, |lang, screen| {
         for (ko, en) in [
-            ("생존 1/4", "Survival 1/4"),
+            ("생존술 1/4", "Survival 1/4"),
             ("포만", "Fed"),
             ("H 안장 얹기", "H Saddle"),
         ] {
@@ -333,7 +333,7 @@ fn mounted_travel_uses_the_same_exit_keys_in_the_valley_and_city() {
     game.key('d').unwrap();
     assert_eq!(game.mission.world.active_zone(), "frontier/1/0");
     screens(&game, |lang, screen| {
-        assert!(screen.contains(lang.text("탑승 중", "Riding")), "{screen}");
+        assert!(screen.contains(lang.text("기승", "Riding")), "{screen}");
         assert!(
             screen.contains(lang.text("[A] ← 황혼 계곡", "[A] ← Dusk Valley")),
             "{screen}"

@@ -27,7 +27,7 @@ impl Language {
                 actions.push((']', self.text("다음 먹이", "Next food")));
             }
         }
-        actions.push(('w', self.text("돌아가기", "Back")));
+        actions.push(('w', self.text("뒤로", "Back")));
         actions
     }
 }

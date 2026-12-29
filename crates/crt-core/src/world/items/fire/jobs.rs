@@ -183,7 +183,7 @@ fn lit() -> Finish {
 
 fn nothing_to_light() -> Words {
     Words::new(
-        "불을 붙일 것이 없습니다.",
+        "불붙일만한 것이 없습니다.",
         "There's nothing to light there.",
     )
 }
@@ -197,7 +197,7 @@ fn no_firestarter() -> Words {
 
 fn needs_tinder() -> Words {
     Words::new(
-        "이 도구를 쓰려면 그 칸에 불쏘시개가 있어야 합니다.",
+        "불을 붙이기 위해서는 부싯깃이 필요합니다.",
         "This item requires tinder to light.",
     )
 }
@@ -401,19 +401,19 @@ impl<'a> World<'a> {
     ) -> Result<(), Words> {
         if self.oxygen().is_some() {
             return Err(Words::new(
-                "물속에서는 할 수 없습니다.",
+                "수중에서는 할 수 없습니다.",
                 "You can't do that while underwater.",
             ));
         }
         if !self.has_charges_to_light(id, def) {
             return Err(Words::new(
-                "도구에 남은 연료나 전력이 모자랍니다.",
+                "도구의 충전량이 부족합니다.",
                 "This tool doesn't have enough charges.",
             ));
         }
         if rule.need_sunlight && self.lens_light() <= 0. {
             return Err(Words::new(
-                "햇빛이 바로 드는 곳이어야 합니다.",
+                "이 도구로 불을 붙이려면 직사광선이 필요합니다.",
                 "You need direct sunlight to light a fire with this.",
             ));
         }
@@ -477,13 +477,13 @@ impl<'a> World<'a> {
         self.check_firestarter(tool, def, rule)?;
         if p == self.player {
             return Err(Words::new(
-                "자기 몸에 불을 붙이게 됩니다.",
+                "스스로를 불태우는건 별로 좋지 않은 생각 같습니다.",
                 "You would set yourself on fire.",
             ));
         }
         if self.field_at(p, FieldKind::Fire) > 0 {
             return Err(Words::new(
-                "이미 불이 있습니다.",
+                "그곳은 이미 불타고 있습니다.",
                 "There is already a fire.",
             ));
         }
@@ -610,7 +610,7 @@ impl<'a> World<'a> {
             None => lit(),
             Some(true) => Finish {
                 said: vec![Words::new(
-                    "즐겁게 불을 붙였습니다.",
+                    "콧노래를 부르며 불을 붙입니다.",
                     "You happily light a fire.",
                 )],
                 next: None,
