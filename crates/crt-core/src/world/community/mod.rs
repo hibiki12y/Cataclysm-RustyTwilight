@@ -61,6 +61,7 @@ mod layers;
 pub use kit::{Handover, KitRefusal};
 mod lift;
 pub use lift::LiftBlocked;
+pub(in crate::world) use lift::{is_elevator_tile, lift_tiles};
 mod native;
 pub use native::NativeObjective;
 pub(in crate::world) use native::NativeTarget;

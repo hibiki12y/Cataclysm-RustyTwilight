@@ -88,6 +88,9 @@ pub(super) fn prompt(key: u64, trap: &Trap, language: Language) -> ListPanel {
 }
 
 pub(super) fn apply(game: &mut Session, selected: u64, deed: &Deed) -> Result<Step> {
+    if *deed == Deed::Act('l') {
+        return super::stations::ride(game, selected);
+    }
     if *deed != Deed::Act('d') {
         return community::examine::apply(game, selected, deed);
     }

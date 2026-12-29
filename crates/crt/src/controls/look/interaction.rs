@@ -4,6 +4,7 @@ mod examine;
 mod liquid;
 mod question;
 mod smash;
+mod stations;
 mod targets;
 mod trap;
 mod vessels;
