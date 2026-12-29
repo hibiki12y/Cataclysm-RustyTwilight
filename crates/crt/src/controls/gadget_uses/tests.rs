@@ -711,15 +711,17 @@ fn a_spray_can_paints_the_things_on_a_square() {
     replayed(&game, start().0);
 }
 
-/// The genome sampler asks for a square and then for one of two drives. Why:
-/// this use had no line in the menu. How: scan a cow, choose the second drive
-/// and replay the keys.
+/// The genome sampler asks for a square and then for one of two drives, and a
+/// flammable arrow is lit from the same menu. Why: neither use had a line in
+/// the menu. How: scan a cow, choose the second drive, light the arrow, and
+/// compare the result with a save and a replay.
 #[test]
-fn a_sampler_asks_for_a_drive() {
+fn a_sampler_asks_for_a_drive_and_an_arrow_catches_fire() {
     let start = || {
-        let items = ["genome_sampler", "usb_drive", "usb_drive"];
+        let items = ["genome_sampler", "usb_drive", "usb_drive", "flamable_arrow"];
         let (mut game, ids) = game(&items);
         cell(&mut game, "light_battery_cell", 100);
+        cell(&mut game, "lighter", 5);
         let (at, way) = neighbour(&game, |world, at| {
             world.spawn_monster(at, "mon_cow").is_ok()
         });
@@ -750,5 +752,11 @@ fn a_sampler_asks_for_a_drive() {
         said("오류음을 내뱉습니다", "emits a loud error beep!")
     };
     check_frames(&game, text);
+
+    open(&mut table, &mut game);
+    let row = row_of(&game, ids[3], "ARROW_FLAMABLE");
+    act(&mut table, &mut game, row, '.');
+    check_frames(&game, said("화살에 불을", "You light the arrow!"));
+    assert!(game.mission.world.instance(ids[3]).is_none());
     replayed(&game, start().0);
 }

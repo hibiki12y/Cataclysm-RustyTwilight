@@ -26,6 +26,7 @@ mod tools;
 pub use tools::{ToolUse, TOOL_ACTIONS};
 mod transform;
 mod trinkets;
+use trinkets::ARROW;
 pub(in crate::world) mod wiring;
 
 use anyhow::{bail, ensure, Context, Result};
@@ -439,6 +440,11 @@ const RULES: &[Rule] = &[
         label: "Take specimen sample",
     },
     Rule {
+        action: ARROW,
+        wave: gates::COMBAT_INCENDIARIES,
+        label: "Light up",
+    },
+    Rule {
         action: "CORRUPTED_FILE",
         wave: gates::LUA_CORE_DEVICES,
         label: "Open",
@@ -476,6 +482,7 @@ const LATE: &[&str] = &[
     "UNPACK_ITEM",
     "change_scent",
     SAMPLER,
+    ARROW,
     "install_bionic",
 ];
 
