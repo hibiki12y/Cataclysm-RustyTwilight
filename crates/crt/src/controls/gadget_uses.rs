@@ -79,6 +79,8 @@ const PAGES: [Page; 8] = [
     Page::Drives,
     Page::Cards,
 ];
+/// The number after the last page belongs to `tool_uses`.
+const _: () = assert!((PAGES.len() as u64) < super::tool_uses::ITEM_PAGE >> PAGE_SHIFT);
 
 #[derive(Clone, Copy)]
 struct Key {
