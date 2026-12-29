@@ -363,6 +363,133 @@ fn a_pile_is_cut_in_turn_across_a_save() {
     }
 }
 
+/// Why: a hacksaw cuts steel but cannot cut cotton after it destroys the
+/// only edge. How: change the order and add a spare knife, then compare the
+/// time and products against cutting the same items one at a time.
+#[test]
+fn a_batch_uses_only_tools_that_survive_earlier_cuts() {
+    for (first, spare) in [(true, false), (false, false), (true, true)] {
+        let mut w = shop(0, 12);
+        give(&mut w, "hacksaw");
+        if spare {
+            give(&mut w, "pockknife");
+        }
+        let mut kinds = ["honey_scraper", "sheet"];
+        if !first {
+            kinds.reverse();
+        }
+        let ids = kinds.map(|kind| lay(&mut w, 1, kind));
+        stand_on(&mut w, &ids);
+        let mut single = w.clone();
+        let mut cost = cut(&mut single, ids[0], 9000).moves;
+        if first && !spare {
+            refused(&single, ids[1], "proper tools");
+        } else {
+            cost += cut(&mut single, ids[1], 9000).moves;
+        }
+        let offer = w
+            .nearby_offers()
+            .into_iter()
+            .find(|o| o.job.id == "cut_up_all")
+            .unwrap();
+        // With one cut the row exists only for recorded orders.
+        assert_eq!(offer.label.is_some(), !first || spare);
+        let report = cut_all(&mut w, 9000);
+        assert_eq!((report.moves, report.end), (cost, WorkEnd::Finished));
+        assert_eq!(w.instance(ids[1]), single.instance(ids[1]));
+        for kind in ["scrap", "rag"] {
+            assert_eq!(charges(&w, 1, kind), charges(&single, 1, kind));
+        }
+    }
+}
+
+/// Why: a skipped target must add neither time nor work, even in a queue
+/// from an older save. How: the saw can still cut a pipe after the scraper.
+/// Put the skipped sheet back into the saved list before continuing.
+#[test]
+fn a_batch_skips_only_the_targets_that_lost_their_tool() {
+    let mut w = shop(0, 12);
+    give(&mut w, "hacksaw");
+    let ids = ["honey_scraper", "sheet", "pipe"].map(|kind| lay(&mut w, 1, kind));
+    let fresh = w.clone();
+    stand_on(&mut w, &ids);
+    let mut single = w.clone();
+    let first = cut(&mut single, ids[0], 9000).moves;
+    let cost = first + cut(&mut single, ids[2], 9000).moves;
+    let offer = w
+        .nearby_offers()
+        .into_iter()
+        .find(|o| o.job.id == "cut_up_all")
+        .unwrap();
+    assert_eq!(offer.label.unwrap().en, "2 items");
+    let note = offer.plan.unwrap().note.unwrap();
+    assert_eq!(
+        note.en,
+        format!("Salvages 2 items in turn, {} s in all.", cost / 100)
+    );
+    assert!(note.ko.contains(&format!("{}초", cost / 100)));
+    assert_eq!(cut_all(&mut w, 100).end, WorkEnd::Spent);
+    assert_eq!(
+        w.current_work().unwrap().notes,
+        json!({"queue": [ids[0], ids[2]]})
+    );
+    let mut saved = reload(&fresh, &w);
+    let mut state = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    assert_eq!(w.continue_work(first - 100).unwrap().end, WorkEnd::Spent);
+    let mut last = reload(&fresh, &w);
+    let paused = last
+        .nearby_offers()
+        .into_iter()
+        .find(|o| o.job.id == "cut_up_all")
+        .unwrap();
+    assert_eq!(paused.label.unwrap().en, "1 item");
+    assert_eq!(paused.plan.unwrap().moves, cost - first);
+    assert_eq!(last.continue_work(9000).unwrap().moves, cost - first);
+    let path = find(&state, "queue").unwrap();
+    *state.pointer_mut(&path).unwrap() = json!(ids);
+    let mut old = fresh;
+    old.restore_snapshot(&serde_json::from_value(state).unwrap(), |_| unreachable!())
+        .unwrap();
+    let old_offer = old
+        .nearby_offers()
+        .into_iter()
+        .find(|o| o.job.id == "cut_up_all")
+        .unwrap();
+    assert_eq!(old_offer.label.unwrap().en, "2 items");
+    let report = saved.continue_work(9000).unwrap();
+    assert_eq!(
+        (report.moves, &report.end),
+        (cost - 100, &WorkEnd::Finished)
+    );
+    assert_eq!(old.continue_work(9000).unwrap(), report);
+    assert_eq!(bytes(&old), bytes(&saved));
+    assert_eq!(bytes(&last), bytes(&saved));
+    assert!(saved.instance(ids[1]).is_some());
+    assert_eq!(charges(&saved, 1, "rag"), 0);
+}
+
+/// Why: only accepted cuts remove a tool, one physical copy at a time.
+/// How: two scrapers are a pair of usable edges until both are cut. Without
+/// a saw they stay on the ground and serve for both pieces of cloth.
+#[test]
+fn a_skipped_or_spare_tool_can_still_cut() {
+    for saw in [false, true] {
+        let mut w = shop(0, 12);
+        if saw {
+            give(&mut w, "hacksaw");
+        }
+        let ids =
+            ["honey_scraper", "sheet", "honey_scraper", "jeans"].map(|kind| lay(&mut w, 1, kind));
+        stand_on(&mut w, &ids);
+        let report = cut_all(&mut w, 9000);
+        assert_eq!(report.end, WorkEnd::Finished);
+        assert!(w.instance(ids[1]).is_none());
+        assert_eq!(w.instance(ids[0]).is_none(), saw);
+        assert_eq!(w.instance(ids[2]).is_none(), saw);
+        assert_eq!(w.instance(ids[3]).is_some(), saw);
+    }
+}
+
 /// Why: BN offers "salvage everything" only for the own square and only for
 /// two items or more. How: a pile next to the survivor, and one item under
 /// him, have no line.

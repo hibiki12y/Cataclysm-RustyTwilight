@@ -228,18 +228,19 @@ impl Session<'_> {
     }
 }
 
-/// Offers shown in `Nearby work (')`: hides salvaging equipped gear so players
-/// do not cut up worn armor or a wielded weapon from the default work list.
+/// Hide equipped gear and the unlabeled single-target batch kept for
+/// older recordings. Both remain addressable by their original row ids.
 pub(crate) fn nearby_menu_offers(world: &World) -> Vec<Offer> {
     world
         .nearby_offers()
         .into_iter()
-        .filter(|offer| {
-            !(offer.job.id == "cut_up"
-                && matches!(
-                    offer.order.target,
-                    Target::Item(id) if world.instance(id).is_some_and(|it| it.equipped)
-                ))
+        .filter(|offer| match offer.job.id {
+            "cut_up_all" => offer.label.is_some(),
+            "cut_up" => !matches!(
+                offer.order.target,
+                Target::Item(id) if world.instance(id).is_some_and(|it| it.equipped)
+            ),
+            _ => true,
         })
         .collect()
 }
@@ -473,6 +474,48 @@ mod tests {
     /// A long text goes on in the next line.
     fn packed(text: &str) -> String {
         text.split_whitespace().collect()
+    }
+
+    /// An old batch command can name a pile for which the menu now offers
+    /// just one cut. Drop the only edge first and replay the hidden row.
+    #[test]
+    fn a_recorded_salvage_batch_can_outlive_its_menu_row() {
+        use crt_core::{Action, MapSpec, Survivor};
+
+        let mut game = game();
+        let catalog = game.mission.world.map().catalog();
+        let spec: MapSpec = serde_json::from_value(serde_json::json!({
+            "rows": ["..."], "fill_ter": "t_floor"
+        }))
+        .unwrap();
+        let here = Point { x: 1, y: 0 };
+        let mut world = World::new(spec.build(catalog).unwrap(), here).unwrap();
+        world.enable_wave(Wave::CURRENT).unwrap();
+        world.set_survivor(Survivor::new(catalog)).unwrap();
+        let [scraper, sheet, _] = ["honey_scraper", "sheet", "hacksaw"].map(|id| {
+            world
+                .give_starting_item(catalog.item_kind(id).unwrap())
+                .unwrap()
+        });
+        for id in [scraper, sheet] {
+            world.apply(Action::Drop {
+                id,
+                count: 1,
+                position: here,
+            });
+        }
+        game.mission.world = world;
+        let world = &game.mission.world;
+        let row = world
+            .nearby_offers()
+            .into_iter()
+            .find(|o| o.job.id == "cut_up_all")
+            .unwrap()
+            .row();
+        assert!(nearby_menu_offers(world).iter().all(|o| o.row() != row));
+        choose(&mut game, row, &Deed::Act('.')).unwrap();
+        assert!(game.mission.world.instance(scraper).is_none());
+        assert!(game.mission.world.instance(sheet).is_some());
     }
 
     /// What: every kind of offer becomes a line with its name, place, state and
