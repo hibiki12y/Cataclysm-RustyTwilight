@@ -3448,6 +3448,11 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
 .recipe-detail .detail-pane-title, .recipe-list .detail-pane-title { font-size: var(--t, 14px); }
 .recipe-detail .list-detail { font-size: var(--t, 13px); }
 .bn-text { overflow-wrap: anywhere; white-space: pre-wrap; padding-left: 2ch; text-indent: -2ch; }
+/* Black on the colour of the state, as BN's i_red, i_green and i_yellow. */
+.pace { flex: none; margin-inline: auto 1ch; color: var(--bn-black); font-size: var(--t, 12px); }
+.pace-1 { background: var(--bn-red); }
+.pace-2 { background: var(--bn-green); }
+.pace-11 { background: var(--bn-yellow); }
 .recipe-lacking { color: var(--bn-dgray); }
 .recipe-ready { color: var(--bn-white); }
 .recipe-list .screen-row.selected .recipe-lacking { color: var(--bn-gray); }

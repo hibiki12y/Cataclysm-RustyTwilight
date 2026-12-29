@@ -300,6 +300,8 @@ struct ConstructionDetails {
     stages: usize,
     category: &'static str,
     problem: Option<&'static str>,
+    /// The speed at this place and its colour.
+    pace: Option<(String, u8)>,
     /// Every stage, one below the other.
     requirements: Vec<TextLine>,
     /// The line where the chosen stage starts.
@@ -400,6 +402,10 @@ impl View {
                 stages: project.stages().len(),
                 category: lang.construction_tab(plan.category()),
                 problem,
+                pace: project
+                    .stages()
+                    .first()
+                    .and_then(|&stage| lang.build_pace(game, stage)),
                 requirements,
                 detail,
                 directions,

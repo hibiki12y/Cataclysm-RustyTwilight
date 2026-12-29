@@ -222,6 +222,9 @@ fn scenario_crafting_web_picks_select_but_never_start_work() {
     desk.done(recipe.clone(), &mut game);
     let sheet = snapshot(&game);
     assert_eq!(sheet["details"]["name"], "pointy stick");
+    // The corner tells the speed that the light and the place allow.
+    let pace = &sheet["details"]["pace"];
+    assert!(pace[1] == 11 || pace[1] == 2, "{pace}");
     // BN's colours: the skill is high enough, and no knife is at hand.
     let lines = sheet["details"]["requirements"].as_array().unwrap();
     let line = |start: &str| {

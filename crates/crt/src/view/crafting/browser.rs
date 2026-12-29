@@ -182,6 +182,8 @@ struct RecipeDetails {
     name: String,
     amount: String,
     problem: Option<&'static str>,
+    /// The speed at this place and its colour.
+    pace: Option<(String, u8)>,
     requirements: Vec<TextLine>,
     detail: usize,
     description: Option<String>,
@@ -308,6 +310,7 @@ impl View {
                     .output(data, batch)
                     .map_or_else(|_| "?".into(), |n| n.to_string()),
                 problem,
+                pace: speed.as_ref().map(|speed| lang.craft_pace(speed)),
                 requirements,
                 detail: menu.detail - start,
                 description: lang.catalog_description(data, Described::Item, &recipe.result),

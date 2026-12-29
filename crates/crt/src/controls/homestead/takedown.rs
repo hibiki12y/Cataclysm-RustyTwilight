@@ -35,6 +35,13 @@ impl<'a> BuildRow<'a> {
         }
     }
 
+    pub fn moves(self) -> u32 {
+        match self {
+            Self::Build(plan) => plan.duration_moves,
+            Self::Takedown(plan) => plan.duration_moves,
+        }
+    }
+
     pub fn skills(self) -> &'a std::collections::BTreeMap<String, u8> {
         match self {
             Self::Build(plan) => &plan.skills,

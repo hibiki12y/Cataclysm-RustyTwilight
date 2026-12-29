@@ -611,6 +611,8 @@ mod tests {
         assert_eq!(sheet["rows"].as_array().unwrap().len(), 51);
         assert!(sheet["total"].as_u64().unwrap() > 51);
         let row: Command = serde_json::from_value(sheet["rows"][4]["pick"].clone()).unwrap();
+        let pace = serde_json::json!(["Construction speed 100%", 2]);
+        assert_eq!(sheet["details"]["pace"], pace);
         // The text of the first project follows BN's order and colours.
         let lines = sheet["details"]["requirements"].as_array().unwrap();
         assert_eq!(lines[0][0][0], "Stage/Variant #1: ");

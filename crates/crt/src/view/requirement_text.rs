@@ -2,7 +2,7 @@
 //! construction.cpp. The page wraps the lines, so they stay whole here.
 
 use crt_core::{
-    crafting::{Component, CraftSpeed, Quality, Recipe, Requirements, WorkPlace},
+    crafting::{Component, CraftSpeed, CraftStop, Quality, Recipe, Requirements, WorkPlace},
     Catalog, Described, Named, MOVES_PER_TURN,
 };
 
@@ -302,10 +302,7 @@ impl Language {
                 lines.push(pair(tr("필요:", "Requires:"), name, fg));
             }
         }
-        let moves = world.construction_time(match stage {
-            BuildRow::Build(plan) => plan.duration_moves,
-            BuildRow::Takedown(plan) => plan.duration_moves,
-        });
+        let moves = world.construction_time(stage.moves());
         lines.push(pair(
             tr("제작 요구 시간:", "Time to complete:"),
             self.long_duration(moves),
@@ -318,6 +315,46 @@ impl Language {
             lines.extend(self.requirement_text(game, &req, 1));
         }
         lines
+    }
+
+    /// `draw_can_craft_indicator`: the note in the corner and its background.
+    pub(super) fn craft_pace(self, speed: &CraftSpeed) -> (String, u8) {
+        let percent = speed.rate() / 100;
+        match speed.stop() {
+            Some(CraftStop::Dark) => (
+                self.text("제작하기엔 너무 어두움", "too dark to craft")
+                    .into(),
+                RED,
+            ),
+            Some(_) => (
+                self.text(
+                    "제대로 제작하기에 너무 슬픔",
+                    "too sad to craft effectively",
+                )
+                .into(),
+                RED,
+            ),
+            None if percent < 100 => {
+                let ko = format!("제작 느려짐 {percent}%");
+                let en = format!("crafting is slow {percent}%");
+                (self.text(&ko, &en).to_owned(), YELLOW)
+            }
+            None => (self.text("제작가능", "craftable").into(), GREEN),
+        }
+    }
+
+    /// The same note for the first stage of a construction.
+    pub(super) fn build_pace(self, game: &Mission, stage: BuildRow) -> Option<(String, u8)> {
+        let base = stage.moves();
+        let adjusted = game.world.construction_time(base);
+        if base == 0 || adjusted == 0 {
+            return None;
+        }
+        let percent = (100. * f64::from(base) / f64::from(adjusted)).round();
+        let ko = format!("건설 속도 {percent}%");
+        let en = format!("Construction speed {percent}%");
+        let fg = if percent < 100. { YELLOW } else { GREEN };
+        Some((self.text(&ko, &en).to_owned(), fg))
     }
 
     /// `recipe_info`: the whole middle column of the crafting window.

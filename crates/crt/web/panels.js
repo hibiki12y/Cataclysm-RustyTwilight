@@ -4434,6 +4434,7 @@ function renderRecipeSheet(modal, snapshot, role, lang, handlers) {
   if (!sheet.result && !snapshot.editing) {
     header.appendChild(pick('legend-btn recipe-filter', '[f] ' + title('검색', 'Filter'), key('/')));
   }
+  if (info?.pace) header.appendChild(el('span', 'pace pace-' + info.pace[1], info.pace[0]));
   header.appendChild(el('span', 'modal-meta',
     (info ? sheet.selected + 1 : 0) + '/' + sheet.total));
   modal.appendChild(header);
@@ -5016,6 +5017,7 @@ function renderConstructionSheet(modal, snapshot, role, lang, handlers) {
   const available = sheet.ready_only ? ' · ' + title('가능한 작업만', 'Available only') : '';
   header.appendChild(el('div', 'modal-title bn-fg-yellow',
     title('건설', 'CONSTRUCTION') + '  ‹ ' + category + ' ›' + available));
+  if (info?.pace) header.appendChild(el('span', 'pace pace-' + info.pace[1], info.pace[0]));
   header.appendChild(el('span', 'modal-meta', (info ? sheet.selected + 1 : 0) + '/' + sheet.total));
   modal.appendChild(header);
 
