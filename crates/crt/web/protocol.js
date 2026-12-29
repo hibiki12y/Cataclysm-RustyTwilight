@@ -3079,16 +3079,38 @@ export function commandStep(command) {
   return typeof key === 'string' && key in STEPS ? STEPS[key] : null;
 }
 
+/**
+ * The step of the stride that follows `ahead` others on a started route.
+ * @param {any} snapshot
+ * @param {number} ahead
+ * @returns {[number, number] | null}
+ */
+export function strideStep(snapshot, ahead) {
+  const steps = snapshot?.status?.route?.steps;
+  const from = ahead ? steps?.[ahead - 1] : snapshot?.scene?.player?.at;
+  const to = steps?.[ahead];
+  if (!from || !to) return null;
+  const step = [to.x - from.x, to.y - from.y];
+  return step.some(Boolean) && step.every(n => Math.abs(n) <= 1) ? step : null;
+}
+
 /** Whether a direction key is a plain step on foot in this view. */
 export function walksFreely(snapshot) {
+  return onFoot(snapshot) && snapshot.status?.route?.moving !== true;
+}
+
+/** Whether steps, of the keys or of a route, are plain steps in this view. */
+export function onFoot(snapshot) {
   return Boolean(snapshot?.map && snapshot.mode === 'move' && !snapshot.list && !snapshot.editing &&
     !snapshot.question && !snapshot.lesson && !snapshot.grabbed && !snapshot.hud?.finished &&
-    snapshot.status?.slots?.selected == null && snapshot.status?.route?.moving !== true &&
-    !snapshot.scene?.window?.look_dz && ['walking', 'running'].includes(snapshot.hud?.pace?.by));
+    snapshot.status?.slots?.selected == null && !snapshot.scene?.window?.look_dz &&
+    ['walking', 'running'].includes(snapshot.hud?.pace?.by));
 }
 
 /** Key repeats wait once this many commands have no reply yet. */
 export const MAX_UNANSWERED_REPEATS = 10;
+/** An auto-walk waits once this many of its strides have no reply yet. */
+export const MAX_UNANSWERED_STRIDES = 6;
 /** A reply that takes longer than this no longer moves the picture ahead. */
 const REPLY_PATIENCE_MS = 5000;
 
@@ -3104,15 +3126,23 @@ export class Unanswered {
   }
 
   reset() {
-    /** @type {Array<{ step: [number, number] | null, at: number }>} */
+    /** @type {Array<{ step: [number, number] | null, stride: boolean, at: number }>} */
     this.commands = [];
     // Set by a wrong guess, e.g. in safe mode, until a step succeeds.
     this.unsure = false;
   }
 
-  /** @param {[number, number] | null} step */
-  sent(step) {
-    this.commands.push({ step, at: this.now() });
+  /**
+   * @param {[number, number] | null} step
+   * @param {boolean} [stride] a step of a route
+   */
+  sent(step, stride = false) {
+    this.commands.push({ step, stride, at: this.now() });
+  }
+
+  /** Strides on their way, or null if any other command is, too. */
+  get strides() {
+    return this.commands.every(({ stride }) => stride) ? this.commands.length : null;
   }
 
   /** @returns {number} */
@@ -3154,6 +3184,62 @@ export function mapSquare(scene, at = scene?.player?.at) {
   return Array.isArray(origin) ? `${at.x + origin[0]},${at.y + origin[1]}` : `${scene.zone}:${at.x},${at.y}`;
 }
 
+/**
+ * The squares that a scene entry names together, counted along the rows of
+ * the map. A number from zero up goes that many squares on from the last one
+ * and names the square there. A negative one names that many next to it too.
+ * @param {any} squares
+ * @param {number} width
+ * @param {number} height
+ * @returns {Array<{ x: number, y: number }>}
+ */
+export function alikeSquares(squares, width, height) {
+  const out = [];
+  if (!Array.isArray(squares) || !(width > 0)) return out;
+  const end = Math.min(width * height, MAX_SCENE_CELLS);
+  let index = 0;
+  const name = () => out.push({ x: index % width, y: Math.floor(index / width) });
+  for (const n of squares) {
+    if (!Number.isInteger(n)) break;
+    if (n >= 0) {
+      index += n;
+      if (index >= end) break;
+      name();
+    } else {
+      for (let left = -n; left > 0 && index + 1 < end; left -= 1) {
+        index += 1;
+        name();
+      }
+    }
+  }
+  return out;
+}
+
+/** Every square of `cells`, one by one. */
+function* eachCell(cells, width, height) {
+  if (!Array.isArray(cells)) return;
+  for (const cell of cells) {
+    if (!Array.isArray(cell?.squares)) {
+      if (cell && typeof cell === 'object' && cell.at) yield cell;
+      continue;
+    }
+    const { squares, ...look } = cell;
+    for (const at of alikeSquares(squares, width, height)) yield { seen: 'shown', at, ...look };
+  }
+}
+
+/** Every `[x, y, glyph]` of `mem`, one by one. */
+function* eachMemory(entries, width, height) {
+  if (!Array.isArray(entries)) return;
+  for (const entry of entries) {
+    if (!Array.isArray(entry)) continue;
+    if (entry.length === 3) yield entry;
+    else if (entry.length === 2) {
+      for (const { x, y } of alikeSquares(entry[1], width, height)) yield [x, y, entry[0]];
+    }
+  }
+}
+
 export class SceneReconstructor {
   constructor() {
     this.zone = '';
@@ -3180,10 +3266,7 @@ export class SceneReconstructor {
   // Both deltas and full, extensively explored windows can carry compact
   // memories. A conflicting memory must never erase a visible full cell.
   readMemory(entries, width, height, fullCells = null) {
-    if (!Array.isArray(entries)) return;
-    for (const entry of entries) {
-      if (!Array.isArray(entry) || entry.length !== 3) continue;
-      const [x, y, glyph] = entry;
+    for (const [x, y, glyph] of eachMemory(entries, width, height)) {
       if (typeof glyph !== 'string') continue;
       const key = packTileKey(x, y, width, height);
       if (key === null || (fullCells && this.cellMap.has(key))) continue;
@@ -3233,15 +3316,12 @@ export class SceneReconstructor {
       const limitW = this.width > 0 ? this.width : 65536;
       const limitH = this.height > 0 ? this.height : 65536;
       const cells = [];
-      if (Array.isArray(incoming.cells)) {
-        for (const cell of incoming.cells) {
-          if (!cell || typeof cell !== 'object' || !cell.at) continue;
-          const key = packTileKey(cell.at.x, cell.at.y, limitW, limitH);
-          if (key === null) continue;
-          if (!this.cellMap.has(key) && this.cellMap.size >= MAX_SCENE_CELLS) continue;
-          this.cellMap.set(key, cell);
-          cells.push(cell);
-        }
+      for (const cell of eachCell(incoming.cells, this.width, this.height)) {
+        const key = packTileKey(cell.at.x, cell.at.y, limitW, limitH);
+        if (key === null) continue;
+        if (!this.cellMap.has(key) && this.cellMap.size >= MAX_SCENE_CELLS) continue;
+        this.cellMap.set(key, cell);
+        cells.push(cell);
       }
       this.readMemory(incoming.mem, limitW, limitH, cells);
       this.initialized = true;
@@ -3311,15 +3391,12 @@ export class SceneReconstructor {
 
     this.readMemory(incoming.mem, limitW, limitH);
     const changedCells = [];
-    if (Array.isArray(incoming.cells)) {
-      for (const cell of incoming.cells) {
-        if (!cell || typeof cell !== 'object' || !cell.at) continue;
-        const key = packTileKey(cell.at.x, cell.at.y, limitW, limitH);
-        if (key === null) continue;
-        if (!this.cellMap.has(key) && this.cellMap.size >= MAX_SCENE_CELLS) continue;
-        this.cellMap.set(key, cell);
-        changedCells.push(cell);
-      }
+    for (const cell of eachCell(incoming.cells, this.width, this.height)) {
+      const key = packTileKey(cell.at.x, cell.at.y, limitW, limitH);
+      if (key === null) continue;
+      if (!this.cellMap.has(key) && this.cellMap.size >= MAX_SCENE_CELLS) continue;
+      this.cellMap.set(key, cell);
+      changedCells.push(cell);
     }
 
     const out = {

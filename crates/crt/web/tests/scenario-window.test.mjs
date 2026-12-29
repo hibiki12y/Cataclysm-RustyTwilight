@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { commandStep, inspectTarget, lookCursorFocus, mapClickCommand, mapSquare, packTileKey, pointedLookCommand, restoreRepeats, SceneReconstructor, translateDomKey, Unanswered, walksFreely } from '../protocol.js';
+import { alikeSquares, commandStep, inspectTarget, lookCursorFocus, mapClickCommand, mapSquare, packTileKey, pointedLookCommand, onFoot, restoreRepeats, SceneReconstructor, strideStep, translateDomKey, Unanswered, walksFreely } from '../protocol.js';
 import { renderSidebar } from '../panels.js';
 import { buildRenderLayers, MapRenderer, Viewport } from '../renderer.js';
 
@@ -281,6 +281,30 @@ test('steps ahead stop before anything that is not open ground', () => {
   assert.equal(reach(aboard), 2);
 });
 
+/// At night most of the way is out of sight, but the browser has seen it. Show
+/// a street, then only remember it. The survivor may walk ahead up to a wall,
+/// a parked car or a square that this browser never saw.
+test('steps ahead cross squares that were seen before', () => {
+  const renderer = new MapRenderer({ getContext: () => ({}) });
+  const reader = new SceneReconstructor();
+  const base = { ...edge('bn/start', 0, 0, [0, 0]), width: 9, ids: ['t_street', 't_wall'],
+    looks: { t_street: { color: 7, walk: true }, t_wall: { color: 7 } } };
+  const reach = way => {
+    const at = x => ({ x, y: 0 });
+    renderer.resetMemory();
+    reader.reset();
+    const cells = way.map((extra, x) => extra && { seen: 'shown', at: at(x), terrain: { id: 0, glyph: '.' }, ...extra });
+    renderer.rememberShownCells(reader.apply({ ...base, cells: cells.filter(Boolean) }), 1);
+    const night = reader.apply({ ...base, delta: true, ids: undefined, cells: [], mem: way.map((_, x) => [x, 0, '.']).slice(1) });
+    renderer.rememberShownCells(night, 2);
+    return renderer.walkAhead(night, [[1, 0], [1, 0], [1, 0], [1, 0]]).x;
+  };
+  assert.equal(reach([{}, {}, {}, {}, {}]), 4);
+  assert.equal(reach([{}, {}, {}, { terrain: { id: 1, glyph: '#' } }, {}]), 2);
+  assert.equal(reach([{}, {}, { contents: { vehicle: { id: 0, glyph: 'o' } } }, {}, {}]), 1);
+  assert.equal(reach([{}, {}, {}, null, {}]), 2);
+});
+
 /// The queue holds what the server has not answered. Steps after another
 /// command stay out of the picture, and so does everything after a stall.
 test('only confirmed kinds of steps count as steps ahead', () => {
@@ -323,4 +347,44 @@ test('repeated parts of a frame come from the previous one', () => {
   assert.deepEqual(restoreRepeats({ action: 2, same: ['actions', 'overmap_mini', 'secret'] }, last),
     { action: 2, actions: [1], overmap_mini: { kind: 'scenario' } });
   assert.deepEqual(restoreRepeats({ actions: [2] }, last), { actions: [2] });
+});
+
+/// The server names squares of one look together. Take a frame of single
+/// entries and the same frame in groups, and expect the same map from both.
+/// A list from a broken server must stop at the edge of the map.
+test('squares named together equal squares named one by one', () => {
+  const floor = { terrain: { id: 0, glyph: '.' }, contents: {} };
+  const base = { zone: 'z', floor: 0, width: 5, height: 3, ids: ['t_floor'], player: { at: { x: 0, y: 0 } }, window: { origin: [0, 0] } };
+  const at = [[3, 0], [4, 0], [0, 1], [2, 2]];
+  const read = frame => new SceneReconstructor().apply({ ...base, ...frame }).cellMap;
+  const alone = read({ cells: at.map(([x, y]) => ({ seen: 'shown', at: { x, y }, ...floor })), mem: [[1, 1, '#'], [2, 1, '#']] });
+  const together = read({ cells: [{ ...floor, squares: [3, -2, 7] }], mem: [['#', [6, -1]]] });
+  const sorted = map => [...map].sort(([a], [b]) => a - b);
+  assert.equal(together.size, 6);
+  assert.deepEqual(sorted(together), sorted(alone));
+  assert.equal(alikeSquares([0, -1e12], 5, 3).length, 15);
+  assert.deepEqual(alikeSquares([14, 1, -3], 5, 3), [{ x: 4, y: 2 }]);
+  for (const bad of [null, 'x', [1.5], [NaN]]) assert.deepEqual(alikeSquares(bad, 5, 3), []);
+});
+
+/// An auto-walk sends strides before the first reply. Each needs its own step
+/// from the route, a door opens before it is entered, and any other command
+/// on its way must hold back the next stride.
+test('strides ahead follow the route of the last reply', () => {
+  const at = (x, y) => ({ x, y });
+  const walk = { map: true, mode: 'move', hud: { pace: { by: 'walking' } }, scene: { player: { at: at(5, 5) } },
+    status: { route: { moving: true, steps: [at(6, 5), at(7, 6), at(7, 6), at(9, 6)] } } };
+  assert.deepEqual([0, 1, 2, 3, 4, Infinity].map(n => strideStep(walk, n)), [[1, 0], [1, 1], null, null, null, null]);
+  assert.equal(strideStep({ ...walk, status: {} }, 0), null);
+  assert.equal(onFoot(walk), true);
+  assert.equal(walksFreely(walk), false);
+  const queue = new Unanswered(() => 0);
+  assert.equal(queue.strides, 0);
+  queue.sent([1, 0], true);
+  queue.sent([1, 1], true);
+  assert.deepEqual([queue.strides, queue.steps()], [2, [[1, 0], [1, 1]]]);
+  queue.sent(null);
+  assert.equal(queue.strides, null);
+  for (let i = 0; i < 3; i += 1) queue.answered(null);
+  assert.equal(queue.strides, 0);
 });

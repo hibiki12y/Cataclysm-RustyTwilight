@@ -388,7 +388,6 @@ impl Subsystem for State {
         let now = world.elapsed_moves;
         let midnight = calendar.seconds(now) / DAY_SECONDS * DAY_SECONDS;
         let scaling = world.breeding_scaling();
-        let (_, longest) = world.breeding_intervals();
         let seed = world.lifecycle.as_ref().map_or(0, |l| l.seed);
         let mut state = world.features.breeding.take().unwrap_or_else(|| {
             Box::new(State {
@@ -421,6 +420,8 @@ impl Subsystem for State {
             let dates = state.next.entry(parent.home.clone()).or_default();
             let next = *dates.entry(parent.original).or_insert_with(|| {
                 if let Some(due) = imported_due {
+                    // This reads every species, so not in each turn.
+                    let (_, longest) = world.breeding_intervals();
                     return due.min(now.saturating_add(longest));
                 }
                 let from = if parent.grown { now } else { parent.born };

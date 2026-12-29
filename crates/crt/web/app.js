@@ -26,6 +26,7 @@ import {
   renderQuestionModal,
   renderScreenModal,
   renderSidebar,
+  showNewestMessage,
   renderSlotModal,
   renderUtilityBar,
   resetTravelDialog,
@@ -82,6 +83,9 @@ import {
   selectPlayableSoundCues,
   SoundCursor,
   STRIDE_INTERVAL_MS,
+  strideStep,
+  onFoot,
+  MAX_UNANSWERED_STRIDES,
   menuWheelCommand,
   targetWheelCommand,
   translateDomKey,
@@ -246,9 +250,13 @@ let atlasLoadSeq = 0;
 let atlasAbortController = null;
 /** @type {number | null} */
 let strideTimer = null;
+/** When the last stride was sent, or the route was started. */
+let strideAt = -Infinity;
 /** @type {number | null} */
 let rafId = null;
 let renderDirty = true;
+// Newer panels wait for the next frame to be measured.
+let panelsDirty = true;
 /** @type {AudioContext | null} */
 let audioCtx = null;
 
@@ -302,8 +310,12 @@ function sendMessage(message) {
   // Language changes also receive a snapshot. Inspections have their own reply.
   if (message.type === 'command' || message.type === 'language') {
     if (snapshot?.mode === 'overmap') chartRepliesDue++;
-    const step = walksFreely(snapshot) ? commandStep(message.command) : null;
-    unanswered.sent(step);
+    const { cmd } = message.command ?? {};
+    const stride = cmd === 'stride' || cmd === 'stride_ahead';
+    if (stride || cmd === 'walk') strideAt = performance.now();
+    const step = !onFoot(snapshot) ? null : stride ? strideStep(snapshot, unanswered.strides ?? Infinity)
+      : walksFreely(snapshot) ? commandStep(message.command) : null;
+    unanswered.sent(step, stride);
     // Take the step on the screen now. The reply corrects it if need be.
     if (step) scheduleRender();
     renderer.queueLookInput(message.command);
@@ -451,17 +463,24 @@ function canStride() {
     snapshot?.status?.slots?.selected == null && snapshot?.status?.route?.moving === true;
 }
 
-/** Schedules or cancels the auto-walk Stride timer. */
+/**
+ * Schedules or cancels the auto-walk Stride timer. Over a distant connection
+ * the next strides go out before the first reply. The server checks each one
+ * against the danger it finds then, and drops the rest once the route ends.
+ */
 function syncStrideTimer() {
-  const shouldWalk = canStride();
+  const ahead = unanswered.strides;
+  const shouldWalk = canStride() && ahead !== null &&
+    ahead < Math.min(snapshot.status.route.steps?.length || 1, MAX_UNANSWERED_STRIDES);
 
   if (shouldWalk && strideTimer === null) {
     strideTimer = window.setTimeout(() => {
       strideTimer = null;
-      if (canStride()) {
-        sendCommand({ cmd: 'stride' });
+      if (canStride() && unanswered.strides !== null) {
+        sendCommand({ cmd: unanswered.strides ? 'stride_ahead' : 'stride' });
+        syncStrideTimer();
       }
-    }, STRIDE_INTERVAL_MS);
+    }, Math.max(0, strideAt + STRIDE_INTERVAL_MS - performance.now()));
   } else if (!shouldWalk && strideTimer !== null) {
     window.clearTimeout(strideTimer);
     strideTimer = null;
@@ -593,14 +612,26 @@ const sidebarHandlers = {
 };
 
 /**
- * Triggers a Canvas2D frame draw (looping only while camera easing is active).
+ * The parts of the sidebar that need its layout. Measuring in each reply
+ * made the browser lay out the page again for pictures nobody saw.
  */
-function scheduleRender() {
+function finishPanels() {
+  panelsDirty = false;
+  showNewestMessage(els);
+  if (els.bnMap?.clientHeight) drawPixelMinimap(els.bnMap, snapshot?.scene, renderer.atlas);
+}
+
+/**
+ * Triggers a Canvas2D frame draw (looping only while camera easing is active).
+ * @param {boolean} [map] false when only the panels changed
+ */
+function scheduleRender(map = true) {
   if (framed || accessEnded) return;
-  renderDirty = true;
+  renderDirty ||= map;
   if (rafId !== null) return;
   const frame = (nowMs) => {
     rafId = null;
+    if (panelsDirty) finishPanels();
     if (!renderDirty && !renderer.motion) return;
     renderDirty = false;
     const animating = renderer.render(snapshot, {
@@ -608,7 +639,7 @@ function scheduleRender() {
       zoomSteps: prefs.zoom_steps,
       fixedCamera: prefs.fixed_camera,
       lookPointer: lookCursorFocus(snapshot, role, renderer.visiblePointer(snapshot?.scene)),
-      steps: walksFreely(snapshot) ? unanswered.steps() : [],
+      steps: onFoot(snapshot) ? unanswered.steps() : [],
       nowMs,
     });
     if (animating) {
@@ -674,7 +705,7 @@ function updateUI() {
 
   renderSidebar(els, sidebarState(), sidebarHandlers);
   paintLookSheet();
-  if (els.bnMap?.clientHeight) drawPixelMinimap(els.bnMap, snapshot?.scene, renderer.atlas);
+  panelsDirty = true;
 
   // The server translates the entries. Switch the surrounding labels in
   // the same frame so a slow F2 reply never leaves a two-language sheet.
@@ -1254,7 +1285,7 @@ function applySnapshot(nextSnapshot, refusedCode = null, ignored = false) {
     inspectState = null;
     lastInspectKey = '';
   }
-  const step = walksFreely(snapshot) ? unanswered.next() : null;
+  const step = onFoot(snapshot) ? unanswered.next() : null;
   // The scene keeps one cell map. Ask before the new frame changes it.
   const guess = step ? renderer.walkAhead(snapshot.scene, [step]) : null;
   const guessed = guess && guess !== snapshot.scene.player.at ? mapSquare(snapshot.scene, guess) : null;
@@ -1461,6 +1492,8 @@ function handleServerMessage(msg) {
       };
       renderSidebar(els, sidebarState(), sidebarHandlers);
       paintLookSheet();
+      panelsDirty = true;
+      scheduleRender(false);
       break;
     }
   }
@@ -2309,6 +2342,8 @@ function dispatchLocalAction(action) {
     case 'toggle_minimap':
       showMinimap = !showMinimap;
       renderSidebar(els, sidebarState(), sidebarHandlers);
+      panelsDirty = true;
+      scheduleRender(false);
       break;
     case 'zoom_in':
       zoomBy(1);
@@ -2518,7 +2553,7 @@ if (typeof ResizeObserver === 'function') {
   }
   if (els.messageLog) {
     const logResizeObserver = new ResizeObserver(() => {
-      els.messageLog.scrollTop = els.messageLog.scrollHeight;
+      showNewestMessage(els);
     });
     logResizeObserver.observe(els.messageLog);
   }

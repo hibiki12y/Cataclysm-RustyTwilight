@@ -1340,6 +1340,57 @@ fn web_module_respects_client_boundary_and_determinism() {
     }
 }
 
+/// Give each square of a wire `scene` its own entry in `cells` and `mem`, as
+/// the browser does with the entries that name many squares.
+pub(super) fn spread(scene: &Value) -> Value {
+    let width = scene["width"].as_i64().unwrap();
+    let points = |squares: &Value| {
+        let mut at = Vec::new();
+        let mut index = 0;
+        for n in squares.as_array().unwrap() {
+            let n = n.as_i64().unwrap();
+            let range = if n < 0 { 1..=-n } else { n..=n };
+            let start = index;
+            for on in range {
+                index = start + on;
+                at.push((index % width, index / width));
+            }
+        }
+        at
+    };
+    let mut out = scene.clone();
+    let cells = scene["cells"].as_array().unwrap().iter().flat_map(|cell| {
+        let Some(squares) = cell.get("squares") else {
+            return vec![cell.clone()];
+        };
+        let mut look = cell.clone();
+        look.as_object_mut().unwrap().remove("squares");
+        look["seen"] = json!("shown");
+        points(squares)
+            .into_iter()
+            .map(|(x, y)| {
+                let mut one = look.clone();
+                one["at"] = json!({"x": x, "y": y});
+                one
+            })
+            .collect()
+    });
+    out["cells"] = cells.collect();
+    if let Some(mem) = scene.get("mem").and_then(Value::as_array) {
+        let mem = mem
+            .iter()
+            .flat_map(|entry| match entry.as_array().unwrap().as_slice() {
+                [glyph, squares] => points(squares)
+                    .into_iter()
+                    .map(|(x, y)| json!([x, y, glyph]))
+                    .collect(),
+                _ => vec![entry.clone()],
+            });
+        out["mem"] = mem.collect();
+    }
+    out
+}
+
 /// Reconstructs a wire `scene` (full or delta) into a canonical coordinate map
 /// where every interned `id` index is resolved to its BN string name so tests
 /// can assert exact cell-by-cell equivalence against a full `Snapshot`.
@@ -1365,6 +1416,7 @@ impl TestSceneState {
     }
 
     fn apply(&mut self, scene: &Value) {
+        let scene = &spread(scene);
         let is_delta = scene.get("delta").and_then(Value::as_bool).unwrap_or(false);
         if !is_delta {
             self.zone = scene["zone"].as_str().unwrap().to_owned();
@@ -1557,7 +1609,9 @@ fn scenario_full_window_compacts_memories_and_keeps_the_delta_baseline() {
     let size = full.encode_utf16().count();
     eprintln!("240x240 full window: {raw} -> {size} UTF-16 units");
     assert!(raw > limit && size < limit);
-    let incoming: Value = serde_json::from_str(&full).unwrap();
+    let mut incoming: Value = serde_json::from_str(&full).unwrap();
+    assert_eq!(incoming["scene"]["mem"].as_array().unwrap().len(), 1);
+    incoming["scene"] = spread(&incoming["scene"]);
     assert_eq!(
         incoming["scene"]["cells"].as_array().unwrap().len(),
         121 * 121

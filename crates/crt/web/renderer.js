@@ -1492,8 +1492,9 @@ export class MapRenderer {
   }
 
   /**
-   * Where these steps lead over open ground in plain sight. Stops before
-   * anything that could turn a step into something else.
+   * Where these steps lead over open ground. Stops before anything that
+   * could turn a step into something else. Squares out of sight, as at night,
+   * count as this browser last saw them, and unknown ones end the walk.
    * @param {any} scene
    * @param {Array<[number, number]>} steps
    * @returns {{ x: number, y: number }}
@@ -1501,14 +1502,23 @@ export class MapRenderer {
   walkAhead(scene, steps) {
     let { at } = scene.player;
     if (!(scene.cellMap instanceof Map)) return at;
-    const open = (sprite) => this.looks.get(this.idName(scene, sprite.id))?.walk === true;
+    const walk = name => this.looks.get(name)?.walk === true;
+    const open = sprite => walk(this.idName(scene, sprite.id));
+    const past = this.zoneMemory(scene.zone ?? '', scene.floor ?? 0);
+    const free = (cell, key) => {
+      if (cell?.seen === 'memory') {
+        const seen = past.get(key);
+        return Boolean(seen) && walk(seen.terrain.name) && (!seen.furniture || walk(seen.furniture.name)) && !seen.vehicle;
+      }
+      return cell?.seen === 'shown' && open(cell.terrain) && (!cell.furniture || open(cell.furniture)) &&
+        !cell.contents?.vehicle && !cell.contents?.trap && !cell.contents?.field;
+    };
     const others = [...(scene.monsters ?? []), ...(scene.npcs ?? [])];
     if (scene.cellMap.get(packTileKey(at.x, at.y))?.contents?.vehicle) return at;
     for (const [dx, dy] of steps) {
       const next = { x: at.x + dx, y: at.y + dy };
-      const cell = scene.cellMap.get(packTileKey(next.x, next.y));
-      if (cell?.seen !== 'shown' || !open(cell.terrain) || (cell.furniture && !open(cell.furniture)) ||
-          cell.contents?.vehicle || cell.contents?.trap || cell.contents?.field ||
+      const key = packTileKey(next.x, next.y);
+      if (!free(scene.cellMap.get(key), key) ||
           others.some((other) => other.at?.x === next.x && other.at?.y === next.y)) break;
       at = next;
     }
@@ -2450,7 +2460,10 @@ export class MapRenderer {
     if (route && Array.isArray(route.steps)) {
       const guided = typeof scene.guided === 'number' ? scene.guided : 0;
       marks = marks.slice(guided);
-      for (const step of route.steps) {
+      // Leave out what the survivor on the screen has walked already.
+      const walked = scene === received ? -1
+        : route.steps.findLastIndex(step => step.x === ahead.x && step.y === ahead.y);
+      for (const step of route.steps.slice(walked + 1)) {
         const sr = view.square(step);
         if (sr.x < rect.w && sr.x + sr.w > 0 && sr.y < rect.h && sr.y + sr.h > 0) {
           if (sr.h < 16) {

@@ -4,7 +4,7 @@
  * and the sidebar options window that BN opens with `}`.
  */
 
-import { isKorean, SIDEBAR_STYLES } from './protocol.js';
+import { isKorean, packTileKey, SIDEBAR_STYLES } from './protocol.js';
 
 const tr = (lang, ko, en) => (isKorean(lang) ? ko : en);
 
@@ -256,6 +256,18 @@ function tileColor(atlas, id) {
   return color;
 }
 
+/** The squares near the survivor. Listing a whole wide map takes far longer. */
+function* cellsAround(scene, reach) {
+  const { cellMap, player: { at } } = scene;
+  if (!(cellMap instanceof Map)) {
+    yield* scene.cells ?? [];
+    return;
+  }
+  for (let y = at.y - reach; y <= at.y + reach; y += 1) {
+    for (let x = at.x - reach; x <= at.x + reach; x += 1) yield cellMap.get(packTileKey(x, y));
+  }
+}
+
 /**
  * `pixel_minimap` in its "dots" mode: one dot for each visible square around
  * the survivor and a larger beacon for each visible creature. Remembered
@@ -273,8 +285,8 @@ export function drawPixelMinimap(canvas, scene, atlas) {
     Math.floor(side / 2) + (at.y - here.y) * step,
   ];
   const shown = ([x, y]) => x >= 0 && y >= 0 && x < side && y < side;
-  for (const cell of scene.cells ?? []) {
-    if (cell.seen !== 'shown') continue;
+  for (const cell of cellsAround(scene, Math.ceil(side / 2 / step))) {
+    if (cell?.seen !== 'shown') continue;
     const at = place(cell.at);
     if (!shown(at)) continue;
     const id = scene.ids?.[(cell.furniture ?? cell.terrain)?.id];

@@ -458,29 +458,8 @@ fn scenario_web_window_crosses_with_the_pointer_and_keeps_visible_cells() {
         let watched = serde_json::to_value(watcher.encode_for_role(&snapshot, true)).unwrap();
         assert_eq!(full["scene"], watched["scene"]);
         assert!(watched["hud"].get("seed").is_none());
-        // Full frames may pack remembered glyphs separately. Reassemble
-        // those coordinates before comparing every cell with the scene.
-        let mut expected = serde_json::to_value(scene).unwrap();
-        let mut actual = full["scene"].clone();
-        if let Some(memory) = actual.as_object_mut().unwrap().remove("mem") {
-            let cells = actual["cells"].as_array_mut().unwrap();
-            for entry in memory.as_array().unwrap() {
-                cells.push(serde_json::json!({
-                    "seen": "memory", "at": {"x": entry[0], "y": entry[1]}, "glyph": entry[2]
-                }));
-            }
-            for image in [&mut expected, &mut actual] {
-                image["cells"]
-                    .as_array_mut()
-                    .unwrap()
-                    .sort_unstable_by_key(|cell| {
-                        (
-                            cell["at"]["y"].as_u64().unwrap(),
-                            cell["at"]["x"].as_u64().unwrap(),
-                        )
-                    });
-            }
-        }
+        let expected = every_square(&serde_json::to_value(scene).unwrap());
+        let actual = every_square(&full["scene"]);
         assert!(
             actual == expected,
             "the full scene changed during transmission"
@@ -663,6 +642,26 @@ fn scenario_window_walk_rechecks_sight_and_danger_before_spending_moves() {
     assert_eq!(game.mission.world.elapsed_moves(), elapsed);
 }
 
+/// A scene with one entry in `cells` for each square, in the order of the
+/// map. Frames name memories and squares that look alike together.
+fn every_square(scene: &serde_json::Value) -> serde_json::Value {
+    let mut scene = crate::web::tests::spread(scene);
+    let memory = scene.as_object_mut().unwrap().remove("mem");
+    let cells = scene["cells"].as_array_mut().unwrap();
+    for entry in memory.iter().flat_map(|mem| mem.as_array().unwrap()) {
+        cells.push(serde_json::json!({
+            "seen": "memory", "at": {"x": entry[0], "y": entry[1]}, "glyph": entry[2]
+        }));
+    }
+    cells.sort_unstable_by_key(|cell| {
+        (
+            cell["at"]["y"].as_u64().unwrap(),
+            cell["at"]["x"].as_u64().unwrap(),
+        )
+    });
+    scene
+}
+
 /// Look back at a smoke bank after a real crossing. Both clients should see
 /// connected smoke sprites, but neither should receive the gas behind them.
 #[test]
@@ -716,6 +715,9 @@ fn scenario_web_window_shows_only_visible_parked_fields() {
         .contains("Toxic gas"));
     let watched =
         serde_json::to_value(SceneEncoder::new().encode_for_role(&snapshot, true)).unwrap();
-    assert_eq!(watched["scene"], serde_json::to_value(scene).unwrap());
+    assert_eq!(
+        every_square(&watched["scene"]),
+        every_square(&serde_json::to_value(scene).unwrap())
+    );
     assert!(watched["hud"].get("seed").is_none());
 }
