@@ -695,9 +695,15 @@ fn wash_finish(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
             capped: false,
         });
     }
+    if world.in_wave(gates::W_WASH_HEAT) {
+        let noted = |key: &str| work.notes.get(key).and_then(Value::as_bool) == Some(true);
+        if noted("warm") || noted("cold_wash") {
+            world.wash_temperature(noted("warm"));
+        }
+    }
     let dried = wet_towel(world, world.player).is_some();
     if !dried && world.in_wave(gates::SM_HYGIENE_BLOOD) {
-        world.soak();
+        world.drench();
     }
     let soap = work.notes.get("soap").and_then(Value::as_str);
     let soap = soap
