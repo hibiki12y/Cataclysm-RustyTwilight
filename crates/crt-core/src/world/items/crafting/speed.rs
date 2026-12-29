@@ -185,6 +185,13 @@ impl World<'_> {
         self.fine_vision() <= FINE_VISION
     }
 
+    /// The step of `get_light_level` in the sidebar, from one for bright to
+    /// five for very dark. It tells how well the survivor sees fine work, so
+    /// night vision and an own lamp count.
+    pub fn light_step(&self) -> u8 {
+        self.fine_vision().ceil().clamp(1., 5.) as u8
+    }
+
     /// character_funcs::fine_detail_vision_mod: one is perfect, eleven is
     /// blind, and work slows down above four.
     pub(in crate::world) fn fine_vision(&self) -> f32 {

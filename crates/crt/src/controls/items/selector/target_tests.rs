@@ -18,6 +18,8 @@ fn sheet_row(run: &Session, id: u64) -> serde_json::Value {
     let shown = crate::view::snapshot::Snapshot::for_web(run, Default::default(), Language::En);
     let sheet = serde_json::to_value(shown.inventory).unwrap();
     let rows = sheet["rows"].as_array().unwrap();
+    // A copy from the start of the game may stand for the line.
+    let id = run.line_of(id).map_or(id, |line| line.item().id);
     let id = id.to_string();
     let row = rows.iter().find(|row| row["id"] == id.as_str());
     row.unwrap_or(&serde_json::Value::Null).clone()
@@ -26,7 +28,7 @@ fn sheet_row(run: &Session, id: u64) -> serde_json::Value {
 fn select(desk: &mut Table, run: &mut Session<'static>, id: u64) {
     let pick = sheet_row(run, id)["pick"].clone();
     desk.done(serde_json::from_value(pick).unwrap(), run);
-    assert_eq!(run.menu.id, Some(id));
+    assert!(run.line_of(id).unwrap().has(run.menu.id.unwrap()));
 }
 
 /// What: r on a pistol and its magazine. Why: BN first shows the items, takes
@@ -195,4 +197,86 @@ fn books_and_parts_have_the_columns_of_bn() {
     let row = sheet_row(&run, phone);
     let why = row["denial"].as_str().unwrap();
     assert!(why.starts_with("You need 1 tool with"), "{why}");
+}
+
+/// What: a and w list the ground within one square. Why: BN opens both
+/// windows with radius 1, picks the item up and goes on with it. How: a
+/// baton beside the player is wielded, another one there is extended, and
+/// the history makes the same world again.
+#[test]
+fn the_ground_in_reach_can_be_used_and_wielded() {
+    let start = || {
+        let mut run = shelter();
+        let world = &mut run.mission.world;
+        let here = world.player();
+        let at = crt_core::Direction::ALL
+            .into_iter()
+            .filter_map(|dir| here.neighbor(dir))
+            .find(|&at| world.can_pick_up_at(at) && world.map().standing_cost(at).is_some())
+            .unwrap();
+        let ids = ["baton", "baton"].map(|id| world.place_single_by_id(at, id).unwrap());
+        (run, ids)
+    };
+    let (mut run, [baton, other]) = start();
+    let mut desk = Table::new(&run);
+    open(&mut desk, &mut run, "wield");
+    let row = sheet_row(&run, baton);
+    assert_eq!(row["source"], "ground", "{row}");
+    assert!(row["denial"].is_null(), "{row}");
+    assert!(!row["figures"][1].as_str().unwrap().is_empty(), "{row}");
+    select(&mut desk, &mut run, baton);
+    assert_same(&run, &reload(&run), "a row on the ground");
+    desk.press(Input::Enter, &mut run);
+    assert_eq!(run.mission.world.weapon_instance(), Some(baton));
+    assert_eq!(run.mode, Mode::Move);
+
+    open(&mut desk, &mut run, "apply");
+    let row = sheet_row(&run, other);
+    assert_eq!(row["source"], "ground", "{row}");
+    assert!(!row["figures"][0].as_str().unwrap().is_empty(), "{row}");
+    select(&mut desk, &mut run, other);
+    desk.press(Input::Enter, &mut run);
+    let world = &run.mission.world;
+    let it = world.instance(other).unwrap();
+    assert_eq!(it.position, None);
+    assert_eq!(world.item_id(it.kind), "baton-extended");
+
+    let (mut again, _) = start();
+    again.replay(run.commands()).unwrap();
+    assert_same(&run, &again, "commands on the ground");
+
+    // The wielded weapon stays in the list. BN puts it away.
+    open(&mut desk, &mut run, "wield");
+    select(&mut desk, &mut run, baton);
+    desk.press(Input::Enter, &mut run);
+    assert_eq!(run.mission.world.weapon_instance(), None);
+}
+
+/// What: w keeps a weapon that cannot be taken, with the reason. Why: BN
+/// `Character::can_wield` gives it in the list. How: a shield that hinders
+/// the hands and a weapon for two of them, in both languages.
+#[test]
+fn wield_tells_why_a_weapon_stays_down() {
+    let mut run = shelter();
+    let sword = give(&mut run, "zweihander");
+    let shield = give(&mut run, "shield_riot");
+    let world = &mut run.mission.world;
+    assert!(matches!(
+        world.apply(Action::ToggleInstance(shield)),
+        Outcome::Worn(_)
+    ));
+    assert_eq!(
+        world.wield_check(sword),
+        Some(Err(crt_core::WieldDenial::HandsHindered))
+    );
+    let mut desk = Table::new(&run);
+    open(&mut desk, &mut run, "wield");
+    let row = sheet_row(&run, sword);
+    let why = "Something you are wearing hinders the use of both hands.";
+    assert_eq!(row["denial"], why);
+    select(&mut desk, &mut run, sword);
+    desk.press(Input::Enter, &mut run);
+    assert_eq!(run.item_action(), Some("wield"));
+    assert!(run.report.is_some());
+    assert_eq!(run.mission.world.weapon_instance(), None);
 }

@@ -341,6 +341,30 @@ test('pickup renders multiple marks, quantities and the projected load in Korean
   assert.deepEqual(sent.at(-1), pickupKey('.'));
 });
 
+// What: the first line, the key lines and the red mark of the pickup window.
+// Why: BN `pick_up_from_items` shows the load with all marks, over the limit
+// in red, and `!` before the things of others. How: render one foreign stack
+// over the volume limit and use the keys by click.
+test('pickup has the lines of the Bright Nights window', t => {
+  const { modal, sent, show } = inventoryPanel(t);
+  const sheet = pickup.inventory;
+  const rows = [{ ...sheet.rows[0], foreign: true }, ...sheet.rows.slice(1)];
+  show({ ...pickup, inventory: { ...sheet, rows } }, 'en');
+  assert.equal(modal.dataset.frame, 'pickup');
+  const head = modal.all('pickup-head')[0];
+  assert.equal(head.textContent, 'PICK Wgt 3.5/30.0  Vol 2.20/2.00');
+  assert.equal(head.all('bn-fg-red')[0].textContent, '2.20');
+  const names = modal.all('inventory-bn-name').map(name => name.textContent);
+  assert.match(names[0], /^a# ! 5 붕대/);
+  assert.match(names[1], /^b\+ 소독약/);
+  const keys = modal.all('pickup-key');
+  assert.deepEqual(keys.map(item => item.textContent), ['[h] Unmark', '[/] Filter', '[l] Mark',
+    '[BACKTAB] Prev', '[,] All', '[TAB] Next', '[ESC] Cancel', '[RETURN] Pick up (3)']);
+  for (const item of keys) item.handlers.click();
+  assert.deepEqual(sent, [...'h/l[,]'].map(pickupKey).concat({ cmd: 'back' }, pickupKey('.')));
+  assert.equal(modal.all('pickup-keys')[0].all('bn-fg-yellow')[0].textContent, '2_');
+});
+
 // Buttons and physical keys use the same picker commands, including the
 // separate casing for wearing and wielding. Page keys scroll details locally.
 test('pickup sends BN mark, filter, gear and page choices by keyboard and click', t => {

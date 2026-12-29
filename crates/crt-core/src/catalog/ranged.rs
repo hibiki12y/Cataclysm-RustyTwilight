@@ -667,6 +667,19 @@ impl Catalog {
         })
     }
 
+    /// Whether BN draws the shots of this gun or round as flames: STREAM,
+    /// STREAM_BIG or JET.
+    pub fn sprays(&self, id: &str) -> bool {
+        let Some(item) = self.item_kind(id) else {
+            return false;
+        };
+        let ranged = &self.items.ranged;
+        let gun = ranged.guns.get(&item);
+        let gun = gun.or_else(|| ranged.powered.get(&item).map(|(_, gun)| gun));
+        gun.is_some_and(|gun| gun.reliability.effects.flight.stream)
+            || (ranged.ammo.get(&item)).is_some_and(|round| round.effects.flight.stream)
+    }
+
     pub(super) fn record_flight_tags(
         &self,
         hash: &mut crate::fingerprint::Fingerprint,

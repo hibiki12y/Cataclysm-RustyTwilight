@@ -71,11 +71,13 @@ fn step_title(game: &Session, key: char, language: Language) -> String {
     let tr = |ko: &str, en: &str| language.text(ko, en).to_owned();
     let world = &game.mission.world;
     let dangers = match game.step_warning(key) {
-        Some(StepWarning::Water) => return tr("물에 뛰어들까요?", "Dive into the water?"),
+        Some(StepWarning::Water) => {
+            return tr("물속으로 들어가시겠습니까?", "Dive into the water?")
+        }
         Some(StepWarning::Danger(dangers)) => dangers,
         _ => {
             return tr(
-                "공격받을 수 있습니다!  계속할까요?",
+                "공격받을 수 있습니다! 계속 진행합니까?",
                 "You may be attacked!  Proceed?",
             )
         }
@@ -93,18 +95,20 @@ fn step_title(game: &Session, key: char, language: Language) -> String {
         })
         .collect();
     tr(
-        &format!("정말로 들어갈까요?  ({})", names.join(", ")),
-        &format!("Really step into {}?", enumerate(&names)),
+        &format!("정말로 {}에 발을 내딛습니까?", listed(&names, " ")),
+        &format!("Really step into {}?", listed(&names, " and ")),
     )
 }
 
-/// `enumerate_as_string`: "a", "a and b" or "a, b, and c".
-fn enumerate(names: &[String]) -> String {
+/// `enumerate_as_string`: "a", "a and b" or "a, b, and c". The Korean of
+/// Bright Nights has no word for `and`.
+fn listed(names: &[String], and: &str) -> String {
     match names {
-        [] => String::new(),
-        [one] => one.clone(),
-        [one, two] => format!("{one} and {two}"),
-        [head @ .., last] => format!("{}, and {last}", head.join(", ")),
+        [one, two] => format!("{one}{and}{two}"),
+        [head @ .., last] if head.len() > 1 => {
+            format!("{},{and}{last}", head.join(", "))
+        }
+        names => names.concat(),
     }
 }
 

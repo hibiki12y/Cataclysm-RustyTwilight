@@ -44,6 +44,31 @@ impl Session<'_> {
         Ok(())
     }
 
+    /// `game::handle_action` for a key without an action. The browser knows
+    /// the keys of its player, so it names the one that nothing answers.
+    fn unknown_command(&mut self, key: &str) -> Result<()> {
+        let mut letters = key.chars();
+        let (Some(ch), None) = (letters.next(), letters.next()) else {
+            bail!("not one key");
+        };
+        ensure!(!crate::view::screen::unprintable(ch), "not a visible key");
+        let code = u32::from(ch);
+        for (ko, en) in [
+            (
+                format!("한영키 전환 필요: \"{ch}\" ({code})"),
+                format!("Unknown command: \"{ch}\" ({code})"),
+            ),
+            (
+                "입력 ? 현재 상황에 연관된 단축키 설정을 보거나 변경".into(),
+                "Press ? at any time to see and edit keybindings relevant to the current context."
+                    .into(),
+            ),
+        ] {
+            self.observe_message(Message::new(Tone::Info, &ko, &en));
+        }
+        Ok(())
+    }
+
     pub(crate) fn scenario_action(&mut self, id: &str) -> Result<()> {
         if let Some(pick) = id.strip_prefix("pickup/") {
             return self.pickup_choice(pick);
@@ -71,6 +96,9 @@ impl Session<'_> {
                 && world.pet_stash_activity().is_none(),
             "finish the current action first"
         );
+        if let Some(key) = id.strip_prefix("unknown/") {
+            return self.unknown_command(key);
+        }
         ensure!(
             !world.boarded_vehicle().is_some_and(|v| v.speed != 0)
                 || matches!(id, "morale" | "safemode")
@@ -249,39 +277,39 @@ fn movement_row(world: &crt_core::World) -> u64 {
 fn movement_words(mech: bool, from: u64, to: u64) -> (&'static str, &'static str) {
     match (mech, from, to) {
         (true, _, 1) => (
-            "메크의 다리 출력을 최대로 올립니다.",
+            "장비의 다리 서보모터 출력을 최대로 설정합니다.",
             "You set the power of your mech's leg servos to maximum.",
         ),
         (true, _, 2) => (
-            "메크의 다리 출력을 빠른 걸음에 맞춥니다.",
+            "장비의 다리 출력을 빠른 걷기로 설정합니다.",
             "You set your mech's leg power to a loping fast walk.",
         ),
         (true, ..) => (
-            "메크의 다리 출력을 최소로 낮춥니다.",
+            "장비의 다리 서보모터 출력을 최저로 설정합니다.",
             "You reduce the power of your mech's leg servos to minimum.",
         ),
         (_, 4, 1) => (
-            "땅에서 일어나 달리기 시작합니다.",
+            "바닥에서 일어나 달리기 시작합니다.",
             "You get up from the ground and start running.",
         ),
         (_, 3, 1) => (
-            "일어서서 달리기 시작합니다.",
+            "자리에서 일어나 달리기 시작합니다.",
             "You stand up and start running.",
         ),
         (_, _, 1) => ("달리기 시작합니다.", "You start running."),
-        (_, 4, 2) => ("땅에서 일어납니다.", "You get up from the ground."),
-        (_, 3, 2) => ("일어섭니다.", "You stand up."),
+        (_, 4, 2) => ("바닥에서 일어납니다.", "You get up from the ground."),
+        (_, 3, 2) => ("일어섰습니다.", "You stand up."),
         (_, _, 2) => ("걷기 시작합니다.", "You start walking."),
         (_, 4, 3) => (
-            "엎드린 자세에서 웅크린 자세로 일어납니다.",
+            "바닥에서 일어나 몸을 웅크립니다.",
             "You rise from prone to a crouch.",
         ),
-        (_, _, 3) => ("웅크립니다.", "You start crouching."),
+        (_, _, 3) => ("웅크려 앉았습니다.", "You start crouching."),
         (_, 3, _) => (
             "웅크린 자세에서 엎드립니다.",
             "You go prone from a crouching position.",
         ),
-        _ => ("땅에 엎드립니다.", "You drop to the ground."),
+        _ => ("지면에 엎드립니다.", "You drop to the ground."),
     }
 }
 
@@ -336,7 +364,7 @@ pub(super) const MOVEMENT: PanelDef = PanelDef {
                 let legs = world.injuries().is_some_and(|body| !body.can_run());
                 let (ko, en) = if legs {
                     (
-                        "달리려면 멀쩡한 다리가 두 개 필요합니다.",
+                        "멀쩡한 다리가 둘 있어야 달릴 수 있습니다.",
                         "You need two functional legs to run.",
                     )
                 } else {

@@ -446,8 +446,9 @@ impl SafeMode {
             // The words of `game::check_safe_mode_allowed`. A browser puts
             // the present keys in the place of `!` and `'`.
             if scenario {
-                let ko =
-                    format!("{ko} 발견--안전 모드가 켜져 있습니다! (끄기: !, 이 몬스터 무시: ')");
+                let ko = format!(
+                    "{ko}(을)를 발견하여 안전모드가 활성화되었습니다! (끄려면 입력 !, 적을 무시하려면 입력 ')"
+                );
                 let en = format!(
                     "Spotted {en}--safe mode is on! (Press ! to turn it off, Press ' to ignore monster)"
                 );
@@ -877,9 +878,9 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         Deed::Act(TOGGLE) => {
             game.safe_mode.enabled = !game.safe_mode.enabled;
             let (ko, en) = if game.safe_mode.enabled {
-                ("안전 모드를 켰습니다.", "Safe mode ON!")
+                ("안전모드 활성화!", "Safe mode ON!")
             } else {
-                ("안전 모드를 껐습니다.", "Safe mode OFF!")
+                ("안전모드 비활성화!", "Safe mode OFF!")
             };
             game.tell(Message::new(Tone::Info, ko, en));
             Ok(Step::Changed)

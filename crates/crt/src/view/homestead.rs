@@ -375,6 +375,13 @@ impl View {
         let width = place.width();
         let report = game.homestead_report()?;
         let lang = self.language;
+        if report.input == HomesteadInput::Bash && game.world.struck().is_some() {
+            // The log has a message for each of these sentences.
+            let told = self.struck(game).into_iter().next();
+            return told
+                .filter(|_| place != Place::Log)
+                .map(|(_, text)| fit_name(&text, width));
+        }
         if let Some(text) = lang.site_result(game, report) {
             return Some(fit_name(&text, width));
         }

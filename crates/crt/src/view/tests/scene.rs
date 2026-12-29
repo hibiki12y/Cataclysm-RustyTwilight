@@ -11,7 +11,7 @@ use crate::{
     mission::{CampaignRules, Start},
     view::{
         marks::{Mark, Shape, Tone},
-        scene::{Cell, Scene, Sprite},
+        scene::{Cell, Scene, Sprite, TextKind},
         snapshot::{Pace, Snapshot},
         weather::field_look,
     },
@@ -1116,4 +1116,76 @@ fn parallel_scene_projection_matches_single_thread_byte_for_byte() {
         .unwrap();
         assert_eq!(got, base, "threads={threads}");
     }
+}
+
+/// BN marks whoever is struck and lets the damage drift away as a short text.
+/// Hit a zombie in the north until it falls and compare the texts with the
+/// strikes of the world. Then rest: the next action must not repeat them.
+#[test]
+fn a_strike_flashes_once_beside_the_creature() {
+    let mut game = floor();
+    let Point { x, y } = game.mission.world.player();
+    let north = Point { x, y: y - 1 };
+    let world = &mut game.mission.world;
+    world.spawn_monster(north, "mon_zombie_tough").unwrap();
+    let mut left = false;
+    for _ in 0..60 {
+        game.key('w').unwrap();
+        let flashes = scene(&game).flashes.unwrap_or_default();
+        for strike in game.mission.world.strikes() {
+            assert_eq!(strike.at, north);
+            assert!(flashes.hits.contains(&north));
+            let kinds = |kind| flashes.texts.iter().any(|text| text.kind == kind);
+            assert_eq!(kinds(TextKind::Left), strike.left > 0);
+            left |= strike.left > 0;
+        }
+        for text in &flashes.texts {
+            assert!((1..=10).contains(&text.bar));
+            if text.at == north {
+                assert_eq!(text.to, [0, -1]);
+            }
+        }
+        if game.mission.world.corpses().count() > 0 {
+            break;
+        }
+    }
+    assert!(left && !game.mission.world.strikes().is_empty());
+    game.key('.').unwrap();
+    assert_eq!(scene(&game).flashes, None);
+}
+
+/// BN draws a missile only on the squares that the survivor sees. Throw a
+/// grenade to the east and compare the line with its path. Then lay thick
+/// smoke on the way: its squares must leave the line, also for a watcher.
+#[test]
+fn the_line_of_a_throw_skips_hidden_squares() {
+    let mut game = floor();
+    game.replay(";/grenade.@dddddd.").unwrap();
+    let path = game.mission.world.ranged_report().unwrap().path.clone();
+    assert!(path.len() > 3);
+    let line = |game: &Session, watcher| {
+        let snapshot = Snapshot::for_web(game, Status::default(), Language::En);
+        let flashes = snapshot.web_scene(watcher).flashes.clone();
+        let shots = flashes.unwrap_or_default().shots;
+        assert!(shots.iter().all(|it| it.item.as_deref() == Some("grenade")));
+        let steps = shots.into_iter().flat_map(|shot| shot.path);
+        steps.map(|step| step.at).collect::<Vec<_>>()
+    };
+    let window = Snapshot::for_web(&game, Status::default(), Language::En);
+    let shift = window.scene.window.map_or(0, |window| window.padding);
+    let moved = |at: &Point| Point {
+        x: at.x + shift,
+        y: at.y + shift,
+    };
+    assert_eq!(
+        line(&game, false),
+        path.iter().map(moved).collect::<Vec<_>>()
+    );
+    let world = &mut game.mission.world;
+    world.add_field(path[1], FieldKind::Smoke, 3).unwrap();
+    let seen: Vec<_> = path.iter().filter(|&&at| world.can_see(at)).collect();
+    assert!(seen.len() < path.len());
+    let seen: Vec<_> = seen.into_iter().map(moved).collect();
+    assert_eq!(line(&game, false), seen);
+    assert_eq!(line(&game, true), seen);
 }

@@ -350,7 +350,7 @@ pub struct Catalog {
     pub(crate) token: Arc<()>,
     mod_files: Vec<PathBuf>,
     mod_hash: Option<u64>,
-    #[cfg(feature = "lua")]
+    /// The chosen mods in the order of the world.
     mod_sources: Vec<mods::ModInfo>,
     #[cfg(feature = "lua")]
     no_practice: bool,
@@ -569,6 +569,12 @@ impl Catalog {
     /// active mission, even when a save is loaded from another directory.
     pub fn source(&self) -> Option<&Path> {
         self.source.as_deref()
+    }
+
+    /// The mods this data was read with, the core mod first. Empty for data
+    /// read without a mod list.
+    pub fn mods(&self) -> &[mods::ModInfo] {
+        &self.mod_sources
     }
 
     pub(crate) fn fuel_explosion(
@@ -1698,7 +1704,6 @@ impl Sources {
             token: Arc::default(),
             mod_files: vec![],
             mod_hash: None,
-            #[cfg(feature = "lua")]
             mod_sources: vec![],
             #[cfg(feature = "lua")]
             no_practice: false,

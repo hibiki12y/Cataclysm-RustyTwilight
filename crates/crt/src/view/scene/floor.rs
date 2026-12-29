@@ -69,6 +69,7 @@ impl Scene {
             marks,
             guided: 0,
             focus: self.focus,
+            flashes: None,
         })
     }
 }

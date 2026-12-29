@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { parseTileConfig } from '../atlas.js';
 import { BN_COLORS } from '../protocol.js';
-import { Facing, MapRenderer, Viewport } from '../renderer.js';
+import { Facing, Flashes, MapRenderer, Viewport } from '../renderer.js';
 
 const bounds = { x: 0, y: 0, w: 240, h: 160 };
 const at = { x: 9, y: 8 };
@@ -117,6 +117,27 @@ test('the map memory keeps parked vehicles only', () => {
   const kept = [...renderer.memorySprites.values()].flatMap(mem => [...mem.values()]).map(m => m.vehicle);
   assert.deepEqual(kept, [{ tiles: ['vp_wheel', 'vp_disc'], facing: 'west', state: '', seed: 3,
     glyph: 'o', color: 8 }, null]);
+});
+
+// A reloaded page knows only the letters of remembered squares. The dirt in
+// sight must lend its picture to the dirt around it, but not to a room behind
+// a wall, and a guess must not count as a square that the page saw.
+test('remembered squares take the picture of the known ground they touch', () => {
+  const { renderer } = drawing(32, 'square');
+  const shown = (x, id, glyph) => ({ seen: 'shown', at: { x, y: 0 }, terrain: { id, glyph } });
+  const old = (x, glyph) => ({ seen: 'memory', at: { x, y: 0 }, glyph });
+  const cells = [shown(0, 0, '.'), old(1, '.'), old(2, '.'), old(3, '#'), old(4, '.')];
+  const scene = { zone: 'z', floor: 0, width: 9, height: 9, ids: ['t_dirt'], cells, changedCells: cells,
+    cellMap: new Map(cells.map(c => [c.at.x, c])), isFull: true };
+  renderer.rememberShownCells(scene, 1);
+  assert.deepEqual([...renderer.guessed].map(([x, { terrain }]) => [x, terrain.name, terrain.links]),
+    [[1, 't_dirt', 10], [2, 't_dirt', 8]]);
+  assert.deepEqual([...renderer.zoneMemory('z', 0).keys()], [0]);
+  // One floor among much dirt lends nothing.
+  const rare = [...Array(5)].map((_, x) => shown(x, 0, '.')).concat(shown(5, 1, '.'), old(6, '.'));
+  renderer.rememberShownCells({ ...scene, zone: 'y', ids: ['t_dirt', 't_floor'], cells: rare, changedCells: rare,
+    cellMap: new Map(rare.map(c => [c.at.x, c])) }, 2);
+  assert.equal(renderer.guessed.size, 0);
 });
 
 // Paint a full frame so the real viewport, sight line, target brackets,
@@ -343,4 +364,37 @@ test('creatures look where they last walked', () => {
   assert.deepEqual(look(scene(0, 19, 31, [1, 9, 2], [1, 13, 2])), [true, false, true, false]);
   assert.deepEqual(look(scene(10, 19, 30, [1, 13, 2], [1, 9, 3])), [true, true, false, true],
     'a step north or south and the order of the list change nothing');
+});
+
+// BN shows a blow for a moment and lets its text drift for eight steps. Hit a
+// creature in the east, scroll the window by one square and look at both. The
+// same action, the first picture and a still map must play nothing.
+test('combat pictures play once and stay on their place in the world', () => {
+  const window = { origin: [100, 200] };
+  const scene = (origin = window.origin) => ({
+    floor: 0, width: 24, height: 24, window: { ...window, origin },
+    flashes: {
+      hits: [{ x: 5, y: 5 }],
+      texts: [
+        { at: { x: 5, y: 5 }, to: [1, 0], bar: 5, kind: 'critical', word: 'Critical!' },
+        { at: { x: 5, y: 5 }, to: [1, 0], bar: 10, kind: 'left', word: 'hp' },
+      ],
+    },
+  });
+  const flashes = new Flashes();
+  flashes.watch(scene(), 1, 0, false);
+  assert.deepEqual(flashes.at(scene(), 0).hits, [], 'nothing plays for the first picture');
+  flashes.watch(scene(), 2, 1000, false);
+  const first = flashes.at(scene(), 1000);
+  assert.deepEqual(first.hits, [{ x: 5, y: 5 }]);
+  assert.deepEqual(first.texts.map(({ at: place }) => place), [{ x: 6, y: 4 }, { x: 7, y: 5 }]);
+  assert.deepEqual(first.texts[0].words.map(({ color }) => color), [BN_COLORS.LGREEN, BN_COLORS.YELLOW]);
+  flashes.watch(scene(), 2, 1600, false);
+  const later = flashes.at(scene([101, 200]), 1600);
+  assert.deepEqual(later.hits, []);
+  assert.deepEqual(later.texts.map(({ at: place }) => place), [{ x: 9, y: 0 }, { x: 6, y: 5 }]);
+  assert.equal(later.texts[0].words[1].color, BN_COLORS.BROWN);
+  assert.deepEqual(flashes.at(scene(), 2100).texts, []);
+  flashes.watch(scene(), 3, 3000, true);
+  assert.deepEqual(flashes.at(scene(), 3000).texts, [], 'a still map');
 });

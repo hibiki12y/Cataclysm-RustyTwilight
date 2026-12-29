@@ -237,6 +237,7 @@ pub(super) fn usable_items(world: &World) -> BTreeSet<u64> {
             items.insert(it.id);
         }
     }
+    items.extend(world.ground_uses().iter().map(|it| it.item));
     items
 }
 

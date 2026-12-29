@@ -137,6 +137,8 @@ pub(crate) enum After {
     },
     /// The sight of the gun in the hands.
     Aim,
+    /// The list of what may stop an activity.
+    Distractions,
 }
 
 /// Pages that a list can stack above its first one.
@@ -1158,6 +1160,9 @@ impl Session<'_> {
             if !finished && !self.mission.phase.finished() {
                 self.cancel();
                 self.show_after(after);
+                if after == After::Map {
+                    self.ask_interrupted();
+                }
             }
             return;
         }

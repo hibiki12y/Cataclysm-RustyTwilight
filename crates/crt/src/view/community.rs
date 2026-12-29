@@ -506,7 +506,7 @@ impl Language {
         })
     }
 
-    fn compass_name(self, direction: crt_core::Direction) -> &'static str {
+    pub(super) fn compass_name(self, direction: crt_core::Direction) -> &'static str {
         use crt_core::Direction::*;
         match direction {
             North => self.text("북쪽", "North"),

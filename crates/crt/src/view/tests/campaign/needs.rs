@@ -27,7 +27,7 @@ fn nearby_food_shows_effects_and_why_the_next_meal_is_blocked() {
     shows(
         &game,
         &[
-            ("사과을(를) 먹었습니다.", "You eat your apple."),
+            ("사과(을)를 먹었습니다.", "You eat your apple."),
             ("갈증 -3", "Thirst -3"),
         ],
     );
@@ -76,7 +76,7 @@ fn drinking_from_a_carried_canteen_refreshes_both_quantities() {
     game.replay("!.").unwrap();
     shows(
         &game,
-        &[("깨끗한 물을(를) 마셨습니다.", "You drink your clean water.")],
+        &[("깨끗한 물(을)를 마십니다.", "You drink your clean water.")],
     );
     game.replay(&format!(";{canteen}")).unwrap();
     shows(

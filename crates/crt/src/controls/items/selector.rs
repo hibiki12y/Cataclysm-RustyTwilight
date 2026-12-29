@@ -216,7 +216,7 @@ impl Selector {
         }
     }
 
-    fn drops(self) -> bool {
+    pub(super) fn drops(self) -> bool {
         matches!(self, Self::Drop | Self::DropAdj)
     }
 
@@ -320,8 +320,10 @@ impl Selector {
             return targets.contains(&it.id);
         }
         if let Some(at) = it.position {
-            if !matches!(self, Self::Eat | Self::Read | Self::Disassemble)
-                || !world.can_pick_up_at(at)
+            if !matches!(
+                self,
+                Self::Eat | Self::Read | Self::Disassemble | Self::Wield
+            ) || !world.can_pick_up_at(at)
             {
                 return false;
             }
@@ -339,7 +341,8 @@ impl Selector {
                     || it.equipped && world.wear_denial(it.id).is_some()
                     || asks_before_undressing(world, it.id)
             }
-            Self::Wield => matches!(world.gear_change(it.id), Outcome::Wielded(_)),
+            // The wielded weapon is in the list too. It is put away.
+            Self::Wield => world.wield_check(it.id).is_some(),
             Self::Eat => {
                 world.food(it.id).is_some()
                     || it.position.is_none() && world.carried_remedy_use(it.id).is_some()
@@ -621,12 +624,7 @@ impl Session<'_> {
         self.menu.id = Some(it.id);
         self.menu.typing_id = false;
         if key == '*' {
-            // The legacy favorite command commits the physical id and closes
-            // its list. Restore the web cursor, order and filter before settling.
-            let menu = self.menu.clone();
-            self.item_list_key('o')?;
-            self.mode = Mode::Carried;
-            self.menu = menu;
+            self.favor_line(it.id)?;
         } else {
             self.item_list_key('e')?;
         }
@@ -662,10 +660,7 @@ impl Session<'_> {
             ensure!(rows[index].id == id, "inventory selection changed");
             return self.inventory_shortcut(rows[index], verb);
         }
-        ensure!(
-            rows.iter().any(|it| it.id == id),
-            "item no longer in this list"
-        );
+        self.line_of(id)?;
         if self.menu.id != Some(id) {
             self.menu.count = None;
             if self.menu.detail_cursor().is_some() {
@@ -964,6 +959,7 @@ impl Session<'_> {
                     _ => bail!("unknown item action"),
                 }
             }
+            Selector::Wield if it.position.is_some() => return self.wield_from_ground(it.id),
             Selector::Wear | Selector::TakeOff | Selector::Wield => 'e',
             Selector::Read => 'b',
             Selector::Eat => '!',
@@ -971,8 +967,16 @@ impl Session<'_> {
             Selector::DropAdj => 'd',
             Selector::Throw => '@',
             Selector::Disassemble => 'z',
-            Selector::Organize => '=',
+            Selector::Organize => {
+                // A new letter replaces the one that the line has.
+                let line = self.line_of(it.id)?;
+                let lettered = |it: &&ItemInstance| world.item_letter(it.id).is_some();
+                self.menu.id = line.items().iter().find(lettered).map(|it| it.id);
+                self.menu.id.get_or_insert(it.id);
+                '='
+            }
             Selector::Compare => bail!("select two items"),
+            Selector::Apply if it.position.is_some() => return self.use_from_ground(it.id),
             Selector::Apply => return self.activate_item(it.id),
             Selector::ReloadItem => return self.reload_target(it.id, true),
             Selector::Unload => return self.reload_target(it.id, false),

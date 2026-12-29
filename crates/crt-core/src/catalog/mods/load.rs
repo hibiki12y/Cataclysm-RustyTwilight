@@ -313,7 +313,6 @@ impl ModPlan {
         catalog.source = Some(self.ordered[0].root.clone());
         catalog.mod_files = extras;
         catalog.files = data;
-        #[cfg(feature = "lua")]
         catalog.mod_sources.clone_from(&self.ordered);
         catalog.mod_hash = Some(hash.finish());
         maps.finish(&catalog);

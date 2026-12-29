@@ -44,3 +44,17 @@ test('wait duration input and numeric keypad navigation leave the wait menu shor
   assert.deepEqual(input({ ...map, overmap_mini: undefined }, '|'), press({ char: '~' }));
   assert.deepEqual(input({ ...map, mode: 'rest', map: false }, '4'), press({ char: '4' }));
 });
+
+// BN asks before it stops a disturbed wait. Send its four letters in either
+// case and Esc, which means No there. A held key must not answer the next
+// question, and no other key may close this one.
+test('the question of a disturbed wait takes the keys of BN', () => {
+  const rows = ['Y', 'N', 'M', 'I'].map((key, at) => ({ id: at + 1, enabled: true, selected: !at, cells: [key, key] }));
+  const asked = { mode: 'panel', map: false, overmap_mini: { kind: 'scenario' }, list: { id: 'interrupted', rows } };
+  const input = event => translateDomKey(event, asked, { keymap: 'bn' });
+  for (const [key, row] of [['y', 1], ['Y', 1], ['n', 2], ['Escape', 2], ['m', 3], ['i', 4]]) {
+    assert.deepEqual(input({ key }).command, { cmd: 'choose', panel: 'interrupted', row, action: '.' }, key);
+    assert.deepEqual(input({ key, repeat: true }), { kind: 'local', action: 'noop' });
+  }
+  for (const key of ['q', ' ', 'p', 'r']) assert.equal(input({ key }), null, key);
+});

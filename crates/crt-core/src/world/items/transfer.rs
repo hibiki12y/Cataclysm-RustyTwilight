@@ -232,6 +232,17 @@ impl World<'_> {
 
     /// Whether nothing tells two items apart but their ids.
     pub fn same_item_stack(&self, a: u64, b: u64) -> bool {
+        self.items.native.same(a, b) && self.alike(a, b)
+    }
+
+    /// Whether BN lists two items of the survivor on one line. The letter is
+    /// that of the line, and an item with things inside stays alone.
+    pub fn same_inventory_line(&self, a: u64, b: u64) -> bool {
+        let empty = |id| self.nested(id).next().is_none() && !self.holds_animal(id);
+        self.items.native.same_but_letter(a, b) && empty(a) && empty(b) && self.alike(a, b)
+    }
+
+    fn alike(&self, a: u64, b: u64) -> bool {
         let batch = |id| {
             let cargo = self.items.cargo.get(&id).copied();
             cargo.or_else(|| self.items.batch(id).map(|(_, batch)| batch))
@@ -265,7 +276,6 @@ impl World<'_> {
             && ammo.condition.get(&a) == ammo.condition.get(&b)
             && ammo.modes.get(&a) == ammo.modes.get(&b)
             && ammo.preferred.get(&a) == ammo.preferred.get(&b)
-            && self.items.native.same(a, b)
             && plain(a)
             && plain(b)
     }

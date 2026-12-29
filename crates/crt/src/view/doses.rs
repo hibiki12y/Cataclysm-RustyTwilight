@@ -150,10 +150,10 @@ pub(super) fn taken(language: Language, world: &World, item: Item) -> String {
     let spoke = world.dose_notes().iter().any(spoke);
     let details = data.food_details(item);
     let (ko, en) = match details.as_ref().map(|food| food.category.as_str()) {
-        Some("DRINK") => ("%s을(를) 마셨습니다.", "You drink your %s."),
+        Some("DRINK") => ("%s(을)를 마십니다.", "You drink your %s."),
         Some("MED") if spoke => return String::new(),
         Some("MED") => ("%s을(를) 복용했습니다.", "You take some %s."),
-        _ => ("%s을(를) 먹었습니다.", "You eat your %s."),
+        _ => ("%s(을)를 먹었습니다.", "You eat your %s."),
     };
     filled(language.text(ko, en))
 }

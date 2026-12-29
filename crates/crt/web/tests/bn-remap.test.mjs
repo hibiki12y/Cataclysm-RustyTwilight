@@ -23,14 +23,16 @@ test('a local BN shortcut and its menu label move together and persist through a
   const { bindings } = loadPreferences(storage);
   assert.deepEqual(bindings, { inventory: 'q' });
   assert.deepEqual(input('q', bindings), input('i'));
-  assert.equal(input('i', bindings), null);
+  // BN names a key that no longer has an action.
+  const unknown = key => ({ kind: 'command', command: { cmd: 'action', id: 'unknown/' + key } });
+  assert.deepEqual(input('i', bindings), unknown('i'));
   assert.equal(bnAction('inventory', map, bindings).key, 'q');
   assert.equal(bnAction('inventory', map).key, 'i');
   const items = buildActionMenuItems(map, 'en', 'inventory', 'bn', bindings);
   assert.equal(items.find(item => item.id === 'inventory')?.key, 'q');
   const cleared = rebindGameplay(bindings, 'inventory', '').bindings;
-  assert.equal(input('i', cleared), null);
-  assert.equal(input('q', cleared), null);
+  assert.deepEqual(input('i', cleared), unknown('i'));
+  assert.deepEqual(input('q', cleared), unknown('q'));
   assert.deepEqual(bnAction('inventory', map, cleared).command, input('i').command);
   const restored = rebindGameplay(cleared, 'inventory', 'i');
   savePreferences(storage, { ...prefs, bindings: restored.bindings });

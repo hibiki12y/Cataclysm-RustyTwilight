@@ -13,6 +13,36 @@ impl World<'_> {
                     .any(|(_, d)| d.flags.contains("E_HEATER"))
             })
     }
+
+    /// The fuel of the one needle in the sidebar, with what is left and what
+    /// the tanks hold. As in `vehicle::print_fuel_indicators`, a running
+    /// engine goes first and legs have none.
+    pub fn vehicle_gauge(&self, id: u32) -> Option<(String, u64, u64)> {
+        let v = self.vehicle(id)?;
+        let data = &self.fleet.as_ref()?.data;
+        let items = self.map.catalog();
+        let held = |fuel: &str| match fuel {
+            "battery" => v.capacity(data, items),
+            _ => (v.working(data))
+                .filter(|(part, _)| part.fuel.as_deref().map_or(true, |held| held == fuel))
+                .map(|(_, def)| u64::from(tank_capacity(items, def, fuel)))
+                .sum(),
+        };
+        let engines = v.working(data).filter(|(_, d)| d.has_flag("ENGINE"));
+        let burnt = engines.flat_map(|(_, d)| d.fuels.iter().map(String::as_str));
+        let stored = v.parts.iter().filter_map(|part| part.fuel.as_deref());
+        let (fuel, room) = burnt
+            .chain(stored)
+            .chain(["battery"])
+            .filter(|&fuel| fuel != "muscle")
+            .map(|fuel| (fuel, held(fuel)))
+            .find(|&(_, room)| room > 0)?;
+        let left = match fuel {
+            "battery" => v.battery_j,
+            _ => v.fuel(fuel),
+        };
+        Some((fuel.to_owned(), left, room))
+    }
 }
 
 pub(super) enum Source {

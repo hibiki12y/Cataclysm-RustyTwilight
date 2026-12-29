@@ -50,6 +50,18 @@ function domEvent(name) {
   return { key: keys[name] ?? name };
 }
 
+// BN answers a visible key without an action with `Unknown command`. Press
+// free keys on the map, once and held, and one that the player unbound. A
+// menu, a chord or a used key must never say so.
+test('a key without an action is named to the player', () => {
+  const unknown = key => ({ kind: 'command', command: { cmd: 'action', id: 'unknown/' + key } });
+  for (const key of ['q', 'Q', 'é']) assert.deepEqual(input(key), unknown(key), key);
+  assert.equal(input({ key: 'q', repeat: true }), null);
+  assert.equal(input({ key: 'q', ctrlKey: true }), null);
+  assert.notDeepEqual(input('i'), unknown('i'));
+  assert.notDeepEqual(input('q', { list: { id: 'chat', rows: [] }, mode: 'panel', map: false }), unknown('q'));
+});
+
 // Exercise every registered BN keyboard binding and all of its aliases,
 // including the default context inherited by src/game.cpp. A new command
 // must be supported or explicitly inert instead of inheriting a CRT action.
@@ -92,7 +104,7 @@ test('BN gameplay keybindings and menu entries agree on the registered action', 
     checked.add(id);
   }
   assert.ok(checked.size >= 81, 'registered keyboard actions must not silently disappear');
-  for (const key of ['q', 'Q', 'Delete', 'End', 'F12', '`']) assert.equal(input(key), null, key);
+  for (const key of ['Delete', 'End', 'F12', '`']) assert.equal(input(key), null, key);
   for (const key of ['p', 'q', 'r', 'R', 'P', 'w', 's']) {
     for (const mod of ['ctrlKey', 'altKey', 'metaKey']) {
       if (mod === 'ctrlKey' && key.toLowerCase() === 'p') continue;

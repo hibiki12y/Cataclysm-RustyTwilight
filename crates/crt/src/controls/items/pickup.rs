@@ -929,6 +929,47 @@ impl Session<'_> {
         Ok(())
     }
 
+    /// BN `item::obtain`: the chosen item leaves the ground first. The
+    /// history has the two commands of a pickup and of what follows. False
+    /// if a question or an event came between them.
+    fn take_from_ground(&mut self, id: u64) -> Result<bool> {
+        self.cancel();
+        self.mode = Mode::Nearby;
+        self.menu.id = Some(id);
+        self.request_item('.', Action::Pickup(id))?;
+        let slept = self.settle()?;
+        let taken = |outcome: &Outcome| {
+            matches!(
+                outcome,
+                Outcome::PickedUp(_) | Outcome::Wielded(_) | Outcome::Worn(_)
+            )
+        };
+        Ok(!slept
+            && self.mode == Mode::Move
+            && !self.mission.phase.finished()
+            && self.lessons.is_empty()
+            && self.mission.last.as_ref().is_some_and(|(it, _)| taken(it))
+            && self
+                .mission
+                .world
+                .instance(id)
+                .is_some_and(|it| it.position.is_none()))
+    }
+
+    pub(super) fn wield_from_ground(&mut self, id: u64) -> Result<()> {
+        if self.take_from_ground(id)? && self.mission.world.weapon_instance() != Some(id) {
+            self.equip_picked(id, 'w')?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn use_from_ground(&mut self, id: u64) -> Result<()> {
+        if self.take_from_ground(id)? {
+            self.activate_item(id)?;
+        }
+        Ok(())
+    }
+
     fn equip_picked(&mut self, id: u64, key: char) -> Result<()> {
         let world = &self.mission.world;
         if !self.mission.phase.finished()

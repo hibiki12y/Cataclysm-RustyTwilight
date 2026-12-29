@@ -8,7 +8,11 @@ use std::collections::BTreeSet;
 use super::{attack, safe_mode, Deed, Message, Mode, Session, Tone};
 use crate::{
     client::walk::Walk,
-    controls::{direction_for_key, CraftMenu},
+    controls::{
+        direction_for_key,
+        interrupt::{Distraction, Interruption},
+        CraftMenu,
+    },
     mission::Mission,
 };
 
@@ -35,6 +39,12 @@ pub(crate) struct ScenarioControls {
     pub(crate) hidden_recipes: BTreeSet<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) recent_recipes: Vec<String>,
+    /// The distractions that the manager turned off.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) ignored_distractions: BTreeSet<Distraction>,
+    /// The question of the last wait that something stopped.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) interrupted: Option<Interruption>,
 }
 
 impl ScenarioControls {
@@ -83,6 +93,12 @@ impl ScenarioControls {
             crate::controls::homestead::browser::valid_favorites(mission, &self.favorite_builds),
             "invalid construction favorites"
         );
+        ensure!(
+            self.interrupted
+                .as_ref()
+                .map_or(true, |stopped| stopped.valid(mission.world.elapsed_moves())),
+            "invalid interrupted wait"
+        );
         if let Some((recipe, batch)) = &self.last_recipe {
             ensure!(
                 *batch > 0 && mission.recipes().and_then(|r| r.get(recipe)).is_some(),
@@ -121,9 +137,9 @@ impl Session<'_> {
         let setting = &mut self.scenario_controls.auto_travel;
         *setting = !*setting;
         let (ko, en) = if *setting {
-            ("자동 이동 모드를 켰습니다.", "Auto travel mode ON!")
+            ("자동 이동모드 켜짐!", "Auto travel mode ON!")
         } else {
-            ("자동 이동 모드를 껐습니다.", "Auto travel mode OFF!")
+            ("자동 이동모드 꺼짐!", "Auto travel mode OFF!")
         };
         self.observe_message(Message::new(Tone::Info, ko, en));
         Ok(())

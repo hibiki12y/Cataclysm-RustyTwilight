@@ -133,6 +133,9 @@ impl Scene {
         if let Some(focus) = &mut self.focus {
             shift(focus);
         }
+        if let Some(flashes) = &mut self.flashes {
+            flashes.shift(shift);
+        }
         if let Some(route) = status.route.as_mut().filter(|_| !status.window_route) {
             shift(&mut route.target);
             route.steps.iter_mut().for_each(shift);

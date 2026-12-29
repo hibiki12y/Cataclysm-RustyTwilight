@@ -1,8 +1,12 @@
 //! The map as data. It holds what the survivor sees or remembers and
 //! nothing else: every value comes from `Seen`, which filters it.
+mod flashes;
 mod floor;
 mod window;
 
+pub(crate) use flashes::Flashes;
+#[cfg(test)]
+pub(crate) use flashes::TextKind;
 use std::collections::{BTreeMap, HashMap};
 pub(crate) use window::MapWindow;
 
@@ -44,6 +48,9 @@ pub(crate) struct Scene {
     /// The aiming cursor, which the camera follows.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub focus: Option<Point>,
+    /// Played once for a new number of `Snapshot::action`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flashes: Option<Flashes>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -324,6 +331,7 @@ impl Scene {
             marks,
             guided,
             focus: seen.focus(),
+            flashes: None,
             ids: ids.list,
         }
     }

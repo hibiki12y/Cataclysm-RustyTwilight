@@ -24,6 +24,7 @@ import {
   renderListModal,
   renderLookSheet,
   renderLogModal,
+  moveOption,
   renderMenuModal,
   renderQuestionModal,
   renderScreenModal,
@@ -2161,9 +2162,10 @@ function handleMenuKey(ev, key = ev.key) {
   }
   if (menuView === 'options') {
     const order = ['ui', 'gfx', 'audio'];
-    if (key === 'Tab' || key === 'ArrowRight' || key === 'ArrowLeft') {
+    if (moveOption(els.menuModal, key)) ev.preventDefault();
+    else if (key === 'Tab') {
       ev.preventDefault();
-      const step = key === 'ArrowLeft' || (key === 'Tab' && ev.shiftKey) ? -1 : 1;
+      const step = ev.shiftKey ? -1 : 1;
       optionsTab = order[(order.indexOf(optionsTab) + step + order.length) % order.length];
       updateUI();
     }
@@ -2531,6 +2533,10 @@ window.addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape' && !ev.isComposing && !ev.repeat) {
       ev.preventDefault();
       closeTopLocalOverlay();
+    } else if (menuOpen && menuView === 'options' && !ev.altKey && !ev.ctrlKey && !ev.metaKey &&
+        (ev.key === 'Tab' || ev.key.startsWith('Arrow'))) {
+      // The value of the chosen row has the focus, but the window owns these keys.
+      handleMenuKey(ev);
     }
     return;
   }

@@ -32,7 +32,8 @@ pub(crate) mod tool_uses;
 pub use homestead::{
     BuildNews, BuildRow, HomesteadInput, HomesteadMenu, HomesteadReport, TakedownNote,
 };
-mod items;
+mod interrupt;
+pub(crate) mod items;
 mod layers;
 pub(crate) mod letters;
 mod levels;
@@ -1824,6 +1825,7 @@ impl<'a> Session<'a> {
             // The list that asks about sleep opens by itself. A recorded
             // command after it was chosen without it.
             self.leave_sleep_question();
+            self.leave_interrupt_question();
             // Closing the test results costs no moves and is absent from the replay.
             if self.mode == Mode::Panel && self.panel.id == powers::blood::PANEL.id {
                 self.cancel();

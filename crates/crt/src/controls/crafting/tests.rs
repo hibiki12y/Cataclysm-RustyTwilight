@@ -222,7 +222,29 @@ fn scenario_crafting_web_picks_select_but_never_start_work() {
     desk.done(recipe.clone(), &mut game);
     let sheet = snapshot(&game);
     assert_eq!(sheet["details"]["name"], "pointy stick");
-    assert!(sheet["details"]["requirements"].as_array().unwrap().len() > 1);
+    // The corner tells the speed that the light and the place allow.
+    let pace = &sheet["details"]["pace"];
+    assert!(pace[1] == 11 || pace[1] == 2, "{pace}");
+    // BN's colours: the skill is high enough, and no knife is at hand.
+    let lines = sheet["details"]["requirements"].as_array().unwrap();
+    let line = |start: &str| {
+        let found = lines.iter().find(|line| line[0][0] == start);
+        found.unwrap_or_else(|| panic!("no {start} in {lines:?}"))
+    };
+    assert_eq!(
+        line("Primary skill: ")[1],
+        serde_json::json!(["Fabrication ", 6])
+    );
+    assert_eq!(line("Time to complete: ")[1][1], 6);
+    assert_eq!(
+        line("Tools required:"),
+        &serde_json::json!([["Tools required:", 7]])
+    );
+    let tool = lines
+        .iter()
+        .find(|line| line[1][0] == "1 tool with cutting of 1 or more.")
+        .unwrap();
+    assert!(tool[1][1] == 1 || tool[1][1] == 2);
     desk.type_keys("b", &mut game);
     let sheet = snapshot(&game);
     assert_eq!(sheet["total"], 50);
