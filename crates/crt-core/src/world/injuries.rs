@@ -345,6 +345,21 @@ impl Injuries {
         }
     }
 
+    /// End every deep bite, or every bleeding.
+    pub(super) fn close_wounds(&mut self, bites: bool) {
+        for part in &mut self.parts {
+            if !bites {
+                part.bleeding = 0;
+                part.bleed_seconds = 0;
+            } else if part.bitten {
+                part.bitten = false;
+                if !part.infected {
+                    part.wound_seconds = 0;
+                }
+            }
+        }
+    }
+
     pub(super) fn has_effects(&self) -> bool {
         self.pain > 0
             || self.parts.iter().any(|p| {

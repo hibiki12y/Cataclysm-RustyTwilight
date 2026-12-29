@@ -79,5 +79,7 @@ mod trait_symptoms;
 mod translocation;
 #[path = "../treatment.rs"]
 mod treatment;
+#[path = "../trinkets.rs"]
+mod trinkets;
 #[path = "../vitamins.rs"]
 mod vitamins;

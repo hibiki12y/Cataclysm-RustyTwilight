@@ -727,6 +727,20 @@ impl PowersMenu {
 }
 
 impl Session<'_> {
+    /// The operation page with this CBM selected. It shows the chance and asks.
+    pub(super) fn open_implant(&mut self, item: u64) {
+        if self.begin_powers().is_err() {
+            return;
+        }
+        let mut menu = PowersMenu {
+            page: PowersPage::Install,
+            ..Default::default()
+        };
+        let rows = menu.items(&self.mission.world);
+        menu.index = rows.iter().position(|it| it.id == item).unwrap_or(0);
+        self.powers = menu;
+    }
+
     pub(super) fn begin_powers(&mut self) -> Result<()> {
         ensure!(
             self.mission.campaign.is_some()

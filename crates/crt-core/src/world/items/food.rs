@@ -468,7 +468,9 @@ impl World<'_> {
             return;
         }
         if self.antifungal(kind) {
+            let sick = self.fungal_infection().is_some();
             self.cure_fungus();
+            self.note_fungus(sick, self.native_modifier_active("spores"));
             return;
         }
         let serving = &self.diet_serving(*serving);

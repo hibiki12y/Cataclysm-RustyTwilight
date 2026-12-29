@@ -114,12 +114,12 @@ pub use injury::{
     Strength,
 };
 pub(crate) use items::{after_turn, sun_power, turns, Fuel};
+pub(crate) use items::{renamed, FittedTool, ManualNoise, RobotUse};
 pub use items::{
-    AmmoBelt, BatteryStats, ContainerStats, DelayedTransform, DeployTent, DrugUse, EffectDose,
-    Firestarter, FireweaponOff, FireweaponOn, Instrument, ItemDefinition, RevealMap, SetTransform,
-    SetTransformed, SkillPractice, Transform, Unpack, UseAction, UseActions, UseRule,
+    AmmoBelt, BatteryStats, ChangeScent, ContainerStats, DelayedTransform, DeployTent, DrugUse,
+    EffectDose, Firestarter, FireweaponOff, FireweaponOn, Instrument, ItemDefinition, RevealMap,
+    SetTransform, SetTransformed, SkillPractice, Transform, Unpack, UseAction, UseActions, UseRule,
 };
-pub(crate) use items::{FittedTool, ManualNoise, RobotUse};
 pub(crate) use lifecycle::{Breeding, CorpseRules, DeathBurst, DeathSpawn, FieldRelease, HARDENED};
 pub use lifecycle::{HarvestEntry, LifeCycle, Part, Upgrade, Yield};
 pub(crate) use magic::Followup as SpellStep;

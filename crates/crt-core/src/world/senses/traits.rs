@@ -23,6 +23,8 @@ pub(super) struct Scent {
     pub(super) strength: u8,
     /// The BN scent type.
     pub(super) kind: String,
+    /// Something on the skin covers the own smell.
+    pub(super) masked: bool,
 }
 
 impl Default for Scent {
@@ -30,6 +32,7 @@ impl Default for Scent {
         Self {
             strength: SCENT,
             kind: "sc_human".into(),
+            masked: false,
         }
     }
 }
@@ -139,7 +142,12 @@ impl<'a> World<'a> {
         if !self.keen_senses() {
             return Scent::default();
         }
-        scent_of(self.born_traits())
+        let mut scent = scent_of(self.born_traits());
+        if let Some(kind) = self.masking_scent() {
+            scent.kind = kind.to_owned();
+            scent.masked = true;
+        }
+        scent
     }
 
     /// The dark sight of switched on night vision goggles.

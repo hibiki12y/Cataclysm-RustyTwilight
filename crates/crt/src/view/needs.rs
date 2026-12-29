@@ -659,10 +659,10 @@ impl View {
 /// The question before a meal says each warning in full.
 pub(super) fn warning_words(warning: MealWarning) -> (&'static str, &'static str) {
     match warning {
-        MealWarning::Rotten => ("썩어서 악취가 납니다.", "It is rotten and smells awful."),
+        MealWarning::Rotten => ("썩어서 악취가 납니다.", "This is rotten and smells awful!"),
         MealWarning::HumanFlesh => (
             "인육을 먹는다고 생각하면 속이 메스껍습니다.",
-            "The thought of eating human flesh makes you sick.",
+            "The thought of eating human flesh makes you feel sick.",
         ),
         MealWarning::Allergy => (
             "몸에 맞지 않는 음식입니다 (알레르기).",
@@ -676,6 +676,13 @@ pub(super) fn warning_words(warning: MealWarning) -> (&'static str, &'static str
             "이미 배가 불러서 남는 양은 버려집니다.",
             "You are full. The excess will be wasted.",
         ),
+        MealWarning::Poisonous => ("독이 있어 보입니다.", "It looks poisonous."),
+        MealWarning::Unhealthy => ("몸에 나빠 보입니다.", "This looks unhealthy."),
+        MealWarning::Unclean => ("깨끗해 보이지 않습니다.", "This looks unclean."),
+        MealWarning::Plantable => (
+            "흙더미에 심을 수도 있습니다.",
+            "You could plant it in a mound of dirt.",
+        ),
     }
 }
 
@@ -686,7 +693,12 @@ fn warning_label(warning: MealWarning) -> Option<(&'static str, &'static str)> {
         MealWarning::HumanFlesh => Some(("인육", "Human flesh")),
         MealWarning::Allergy => Some(("알레르기", "Allergy")),
         MealWarning::NotRotten => Some(("덜 썩음", "Not rotten enough")),
-        MealWarning::Full => None,
+        MealWarning::Poisonous => Some(("독", "Poisonous")),
+        // The line of the item already calls it unsafe.
+        MealWarning::Unhealthy
+        | MealWarning::Unclean
+        | MealWarning::Plantable
+        | MealWarning::Full => None,
     }
 }
 
@@ -765,6 +777,10 @@ pub(super) fn effect_name(language: Language, id: &str) -> Option<&'static str> 
         "took_xanax" => ("자낙스", "Xanax"),
         "took_prozac" => ("프로작", "Prozac"),
         "took_prozac_bad" => ("프로작 부작용", "Prozac adverse"),
+        "valium" => ("항경련제", "Anticonvulsant"),
+        "took_thorazine" => ("소라진", "Thorazine"),
+        "adrenaline" => ("아드레날린 분비", "Adrenaline Rush"),
+        "jetinjector" => ("RX12 치료제", "RX12 Healing Rush"),
         "took_flumed" => ("감기약", "Cold medicine"),
         "took_antiasthmatic" => ("천식약", "Antiasthmatic"),
         "took_antinarcoleptic" => ("GHB", "GHB"),
@@ -886,6 +902,23 @@ pub(super) fn dose_note_words(language: Language, world: &World, note: DoseNote)
     match note {
         DoseNote::Marloss(note) => tr(note.words().0, note.words().1).into(),
         DoseNote::Vitamin(note) => tr(note.words().0, note.words().1).into(),
+        DoseNote::Use(note) => {
+            let name = |lang: Language| {
+                note.item()
+                    .map_or("", |item| lang.item_name_of(world, item))
+            };
+            if let Some(line) = world.speech_line(note) {
+                let said = language.lookup_inline(line, None, None).unwrap_or(line);
+                return language
+                    .text(
+                        &format!("\"{said}\"(이)라는 소리가 들립니다."),
+                        &format!("You hear \"{said}\""),
+                    )
+                    .into();
+            }
+            let (ko, en) = note.words(name(language), name(language));
+            language.text(&ko, &en).into()
+        }
         DoseNote::Artifact(note) => super::artifacts::note_words(language, world, note),
         DoseNote::TooMuch => tr(
             "니코틴이 과해 속이 메스껍습니다.",

@@ -102,6 +102,9 @@ const PLAYED: &[(&str, u16)] = &[
     ("potion_numbness", gates::SM_DRUGS),
     ("potion_strength", gates::SM_DRUGS),
     ("potion_speed", gates::SM_DRUGS),
+    ("valium", gates::SM_DRUGS),
+    ("took_thorazine", gates::SM_DRUGS),
+    ("masked_scent", gates::SM_FOOD_ACTIONS),
     ("stung", gates::SM_FIELD_CONTACT),
     (FERAL_LUCIDITY, gates::SM_TRAIT_SYMPTOMS),
 ];

@@ -12,6 +12,7 @@ use super::{
 use crate::view::{
     marks::Tone,
     uses::{carried, combat_tool_done, done, list, ups_toggled},
+    Language,
 };
 
 pub(crate) const PANEL: PanelDef = PanelDef {
@@ -76,6 +77,41 @@ pub(super) fn gear_row(world: &World, id: u64) -> Option<u64> {
 }
 
 impl Session<'_> {
+    /// Read one chapter of a martial arts manual, which teaches its style.
+    pub(super) fn read_manual(&mut self, id: u64) -> Result<()> {
+        let world = &self.mission.world;
+        let style = world.martial_manual(id).context("not a manual")?;
+        if world.knows_style(&style.id) {
+            let known = Message::new(
+                Tone::Warn,
+                "이미 익힌 무술입니다.",
+                "You already know this style.",
+            );
+            return Err(Said(known).into());
+        }
+        let data = world.map().catalog();
+        let [ko, en] =
+            [Language::Ko, Language::En].map(|l| l.style_name(data, &style.id).to_string());
+        let mut next = world.clone();
+        let learned = next.study_martial_manual(id)?;
+        self.mission.clear_work_reports();
+        self.mission.last = None;
+        self.mission.world = next;
+        if self.mission.world.hp() == 0 {
+            self.mission.phase = crate::mission::Phase::Dead;
+        }
+        self.tell(if learned {
+            Message::new(
+                Tone::Good,
+                &format!("{ko}을(를) 익혔습니다."),
+                &format!("You learn {en}."),
+            )
+        } else {
+            Message::new(Tone::Warn, "읽기를 멈췄습니다.", "You stop reading.")
+        });
+        Ok(())
+    }
+
     /// Both inventory Activate and Apply wielded must keep the chosen copy.
     /// Execute only an unambiguous safe action through normal panel history.
     pub(crate) fn activate_item(&mut self, id: u64) -> Result<()> {
@@ -172,6 +208,26 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     if recreation::takes(&action.action) {
         return recreation::choose(game, item, &action.action, deed);
     }
+    if action.action == "DIRECTIONAL_HOLOGRAM" {
+        return hologram(game, item, slot, deed);
+    }
+    if action.action == "install_bionic" {
+        ensure!(*deed == Deed::Act('.'), "no such action");
+        return Ok(Step::Implant { item });
+    }
+    if action.action == "MA_MANUAL" {
+        ensure!(*deed == Deed::Act('.'), "no such action");
+        game.read_manual(item)?;
+        return Ok(Step::Changed);
+    }
+    if action.action == "DISASSEMBLE" {
+        if *deed != Deed::Act('.') {
+            bail!("no such action");
+        }
+        game.mission
+            .item_work(item, crt_core::crafting::ItemWork::Dismantle)?;
+        return Ok(Step::Changed);
+    }
     // Enter takes the preselected part; 1 to 6 name one, as in the wounds.
     let part = match deed {
         Deed::Act('.') => None,
@@ -240,6 +296,34 @@ fn unfold(game: &mut Session, item: u64, deed: &Deed) -> Result<Step> {
         Tone::Good,
         "탈것을 펼쳤습니다.",
         "You unfold the vehicle.",
+    ));
+    Ok(Step::Changed)
+}
+
+/// Send the image of a hologram cloak away over an adjacent square.
+fn hologram(game: &mut Session, item: u64, slot: usize, deed: &Deed) -> Result<Step> {
+    let world = &mut game.mission.world;
+    let at = match *deed {
+        Deed::Square(at) => at,
+        Deed::Act('.') => {
+            return Ok(Step::Square {
+                from: world.player(),
+            })
+        }
+        _ => bail!("no such action"),
+    };
+    if !world.cast_hologram(item, slot, at)? {
+        let blocked = Message::new(
+            Tone::Plain,
+            "그곳에는 홀로그램을 만들 수 없습니다.",
+            "Can't create a hologram there.",
+        );
+        return Err(Said(blocked).into());
+    }
+    game.tell(Message::new(
+        Tone::Good,
+        "홀로그램이 걸어 나갑니다.",
+        "A hologram of you walks away.",
     ));
     Ok(Step::Changed)
 }

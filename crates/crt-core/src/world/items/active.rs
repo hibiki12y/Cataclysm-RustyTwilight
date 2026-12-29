@@ -1120,6 +1120,7 @@ mod tests {
                 UseRule::Drug(_) | UseRule::Practice(_) | UseRule::Instrument(_) => return None,
                 UseRule::Heal(_) | UseRule::Cauterize(_) => return None,
                 UseRule::Unpack(_) | UseRule::AmmoBelt(_) | UseRule::RevealMap(_) => return None,
+                UseRule::ChangeScent(_) => return None,
                 UseRule::FireweaponOff(_) | UseRule::FireweaponOn(_) => return None,
                 UseRule::Firestarter(_) => return None,
                 UseRule::ManualNoise(_) | UseRule::PassiveNoise(_) => return None,
@@ -1360,6 +1361,7 @@ mod tests {
                         | UseRule::Unpack(_)
                         | UseRule::AmmoBelt(_)
                         | UseRule::RevealMap(_)
+                        | UseRule::ChangeScent(_)
                         | UseRule::ManualNoise(_)
                         | UseRule::PassiveNoise(_)
                         | UseRule::Firestarter(_)

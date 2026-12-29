@@ -612,6 +612,10 @@ fn doubt_words(warning: MealWarning) -> (&'static str, &'static str) {
         MealWarning::Allergy => ("알레르기", "allergy"),
         MealWarning::NotRotten => ("덜 썩음", "not rotten enough"),
         MealWarning::Full => ("남으면 버림", "excess is wasted"),
+        MealWarning::Poisonous => ("독", "poisonous"),
+        MealWarning::Unhealthy => ("몸에 나쁨", "unhealthy"),
+        MealWarning::Unclean => ("더러움", "unclean"),
+        MealWarning::Plantable => ("심을 수 있음", "plantable"),
     }
 }
 

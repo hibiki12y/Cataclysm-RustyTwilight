@@ -506,6 +506,7 @@ impl World<'_> {
             second,
             Random(seed ^ 0x7468_6572_6d61_6c00 ^ second),
         );
+        self.wash_scent();
     }
     fn thermal_effects(&mut self, parts: [BodyTemperature; 11], second: u64, mut rng: Random) {
         let mut drain = 0;

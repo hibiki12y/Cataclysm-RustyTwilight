@@ -227,6 +227,8 @@ const NAMES: &[Names] = &[
     ),
     ("tpollen", &[("꽃가루 흡입", "Pollen Inhalation")]),
     ("tummy_tablet", &[("속이 진정됨", "Soothed stomach")]),
+    ("took_thorazine", &[("소라진 복용", "Took Thorazine")]),
+    ("valium", &[("항경련제 복용", "Took anticonvulsant drugs")]),
     ("venom_dmg", &[("독에 부은 상처", "Poisoned Wound")]),
     ("venom_weaken", &[("쇠약 독", "Weakening Poison")]),
     ("visuals", &[("환각", "Hallucinating")]),

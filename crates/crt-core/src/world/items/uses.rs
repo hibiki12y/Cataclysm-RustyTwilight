@@ -12,6 +12,7 @@ mod contacts;
 mod delayed;
 mod heating;
 mod instruments;
+mod lures;
 mod media;
 mod packages;
 mod personal;
@@ -22,6 +23,7 @@ pub(in crate::world) use surface::SurfaceMarks;
 pub use surface::{Inscription, TileMark};
 mod survey;
 mod transform;
+mod trinkets;
 pub(in crate::world) mod wiring;
 
 use anyhow::{bail, ensure, Context, Result};
@@ -260,6 +262,11 @@ const RULES: &[Rule] = &[
         label: "Inhale",
     },
     Rule {
+        action: "JET_INJECTOR",
+        wave: gates::SM_DRUGS,
+        label: "Inject",
+    },
+    Rule {
         action: "STIMPACK",
         wave: gates::SM_DRUGS,
         label: "Inject",
@@ -298,6 +305,76 @@ const RULES: &[Rule] = &[
         action: "MEDITATE",
         wave: gates::SM_RECREATION,
         label: "Meditate",
+    },
+    Rule {
+        action: "SHAVEKIT",
+        wave: gates::SM_HYGIENE,
+        label: "Shave",
+    },
+    Rule {
+        action: "HAIRKIT",
+        wave: gates::SM_HYGIENE,
+        label: "Trim the hair",
+    },
+    Rule {
+        action: "MA_MANUAL",
+        wave: gates::SM_MANUALS,
+        label: "Read",
+    },
+    Rule {
+        action: "install_bionic",
+        wave: gates::SM_MANUALS,
+        label: "Install bionic",
+    },
+    Rule {
+        action: "UNPACK_ITEM",
+        wave: gates::MISC_SURFACE_TOOLS,
+        label: "Unpack",
+    },
+    Rule {
+        action: "PACK_ITEM",
+        wave: gates::MISC_SURFACE_TOOLS,
+        label: "Pack an item",
+    },
+    Rule {
+        action: "SOLARPACK",
+        wave: gates::MISC_SURFACE_TOOLS,
+        label: "Unfold",
+    },
+    Rule {
+        action: "SOLARPACK_OFF",
+        wave: gates::MISC_SURFACE_TOOLS,
+        label: "Fold",
+    },
+    Rule {
+        action: "COIN_FLIP",
+        wave: gates::MISC_SURFACE_TOOLS,
+        label: "Flip",
+    },
+    Rule {
+        action: "MAGIC_8_BALL",
+        wave: gates::MISC_SURFACE_TOOLS,
+        label: "Ask",
+    },
+    Rule {
+        action: "RPGDIE",
+        wave: gates::MISC_SURFACE_TOOLS,
+        label: "Roll die",
+    },
+    Rule {
+        action: "DOLLCHAT",
+        wave: gates::MISC_SURFACE_TOOLS,
+        label: "Make it talk",
+    },
+    Rule {
+        action: "BELL",
+        wave: gates::MISC_SURFACE_TOOLS,
+        label: "Ring",
+    },
+    Rule {
+        action: "DISASSEMBLE",
+        wave: gates::MISC_SURFACE_TOOLS,
+        label: "Get content",
     },
     Rule {
         action: "TOWEL",
@@ -345,6 +422,21 @@ const RULES: &[Rule] = &[
         label: "Set down",
     },
     Rule {
+        action: "change_scent",
+        wave: gates::SM_FOOD_ACTIONS,
+        label: "Mask scent",
+    },
+    Rule {
+        action: lures::HOLOGRAM,
+        wave: gates::MISC_SURFACE_TOOLS,
+        label: "Create a moving hologram",
+    },
+    Rule {
+        action: "CORRUPTED_FILE",
+        wave: gates::LUA_CORE_DEVICES,
+        label: "Open",
+    },
+    Rule {
         action: "countdown",
         wave: gates::ITEMS_RUNNING_EFFECTS,
         label: "Arm grenade",
@@ -354,6 +446,29 @@ const RULES: &[Rule] = &[
         wave: gates::ANIMAL_FISHING,
         label: "Fish",
     },
+];
+
+/// Actions that got their rule after 0.210.0.
+const LATE: &[&str] = &[
+    "BELL",
+    "COIN_FLIP",
+    "CORRUPTED_FILE",
+    lures::HOLOGRAM,
+    "DISASSEMBLE",
+    "DOLLCHAT",
+    "FISH_ROD",
+    "HAIRKIT",
+    "JET_INJECTOR",
+    "MAGIC_8_BALL",
+    "MA_MANUAL",
+    "PACK_ITEM",
+    "RPGDIE",
+    "SHAVEKIT",
+    "SOLARPACK",
+    "SOLARPACK_OFF",
+    "UNPACK_ITEM",
+    "change_scent",
+    "install_bionic",
 ];
 
 /// One line of the use menu.
@@ -425,6 +540,20 @@ pub enum UseDenial {
     TooDark,
     /// This map showed all that it has.
     NothingNew,
+    /// The solar array has no cable system to feed.
+    NoCableSystem,
+    /// Another solar array is unfolded already.
+    SecondSolarArray,
+    /// It must come off before it can be packed.
+    StillWorn,
+    /// There is no way to take it apart now.
+    CannotDismantle,
+    /// A manual of a martial art that the survivor knows.
+    KnownStyle,
+    /// A bionic from a corpse that was not cleaned.
+    NotSterile,
+    /// The body cannot take this bionic.
+    NoImplant,
     /// A fishing rod cannot be cast here.
     Fishing(crate::world::FishingDenial),
 }
@@ -498,6 +627,9 @@ impl<'a> World<'a> {
         }
         if action.action == "countdown" {
             return self.arm_canister(id);
+        }
+        if trinkets::is_trinket(&action.action) {
+            return self.use_trinket(id, &action.action);
         }
         match action.action.as_str() {
             "gps_device" => return self.use_gps_device(id),
@@ -575,6 +707,7 @@ impl<'a> World<'a> {
             UseRule::FireweaponOff(rule) => self.fireweapon_off(id, rule),
             UseRule::FireweaponOn(rule) => self.fireweapon_on(id, rule),
             UseRule::ManualNoise(_) | UseRule::PassiveNoise(_) => None,
+            UseRule::ChangeScent(rule) => self.mask_scent(id, rule),
             UseRule::Untyped if self.in_wave(gates::SM_DRUGS) => self
                 .attempt_drug_use(id, action)
                 .map(|res| res.map(|(world, report)| Used { world, report })),
@@ -652,6 +785,9 @@ impl<'a> World<'a> {
                         self.artifact_denial(item)
                     } else if care::is_care(&action.action) {
                         self.care_denial(item, &action.action)
+                    } else if trinkets::is_trinket(&action.action) {
+                        // Trying it would roll the dice or make the noise.
+                        self.trinket_denial(item, &action.action)
                     } else if let Some(denial) = self.tool_listing(item, action) {
                         denial
                     } else if combat_tools::combat_tool_needs_square(&action.action) {
@@ -670,8 +806,19 @@ impl<'a> World<'a> {
                             | "MP3_ON"
                             | "MEDITATE"
                             | "train_skill"
+                            | "SHAVEKIT"
+                            | "HAIRKIT"
+                            | "CORRUPTED_FILE"
                     ) {
                         None
+                    } else if action.action == "MA_MANUAL" {
+                        let style = self.martial_manual(item)?;
+                        self.knows_style(&style.id).then_some(UseDenial::KnownStyle)
+                    } else if action.action == lures::HOLOGRAM {
+                        // It needs a square, so nothing is tried here.
+                        self.hologram_denial(item)
+                    } else if action.action == "install_bionic" {
+                        self.implant_denial(item)
                     } else {
                         self.attempt(item, action)?.err()
                     };
@@ -820,10 +967,12 @@ impl<'a> World<'a> {
             // A firestarter has no line in the use menu, but a job reads it.
             let job = matches!(action.rule, UseRule::Firestarter(_))
                 && self.in_wave(gates::ITEMS_FIRESTARTING);
-            // `FISH_ROD` only surfaces the existing `fish` job in the Use menu;
-            // skipping it keeps pre-existing 0.210.0 saves carrying fishing rods
-            // compatible with `item_rules`.
-            if usable && action.action != "FISH_ROD" && (job || self.use_rule(action).is_some()) {
+            // Skipping the late actions keeps the 0.210.0 saves that carry such
+            // an item compatible with `item_rules`.
+            if usable
+                && !LATE.contains(&action.action.as_str())
+                && (job || self.use_rule(action).is_some())
+            {
                 hash.record(&("BN use action", key, &action.action, &action.rule))?;
                 if action.action == carriers::CAPTURE {
                     let def = self.map.catalog().definition_for_item(kind);
