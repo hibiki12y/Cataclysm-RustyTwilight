@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crt_core::{Described, Named};
+use serde_json::Value;
 
 use super::korean;
 use crate::{
@@ -181,6 +182,11 @@ fn rows() -> Vec<Row<'static>> {
             all.push(("dialogue", text.to_owned(), None, Box::new(show)));
         }
     }
+    for text in written_texts() {
+        let one = text.clone();
+        let show = move |lang: Language| lang.written(&one);
+        all.push(("snippet", text, None, Box::new(show)));
+    }
     let mut short = |group, text: &'static str| {
         let show = move |lang: Language| lang.data_text(group, text);
         all.push((group, text.to_owned(), None, Box::new(show)));
@@ -211,6 +217,90 @@ fn rows() -> Vec<Row<'static>> {
     }
     all.retain(|(_, text, ..)| !text.is_empty());
     all
+}
+
+/// The texts on signs, walls and terminals, straight from the files of the
+/// maps: a map keeps only the ones that it picked.
+fn written_texts() -> BTreeSet<String> {
+    type Names = BTreeSet<String>;
+    fn take(row: &Value, keys: &[&str], texts: &mut Names, groups: &mut Names) {
+        texts.extend(
+            keys.iter()
+                .filter_map(|key| Some(row[*key].as_str()?.to_owned())),
+        );
+        groups.extend(row["snippet"].as_str().map(str::to_owned));
+    }
+    fn walk(value: &Value, texts: &mut Names, groups: &mut Names) {
+        let Value::Object(fields) = value else {
+            let rows = value.as_array().into_iter().flatten();
+            return rows.for_each(|row| walk(row, texts, groups));
+        };
+        take(value, &["signage", "access_denied"], texts, groups);
+        for (key, inner) in fields {
+            walk(inner, texts, groups);
+            // One record, a list, or a record for each symbol of the map.
+            let mut rows = vec![inner];
+            rows.extend(inner.as_array().into_iter().flatten());
+            rows.extend(inner.as_object().into_iter().flat_map(|all| all.values()));
+            for row in rows {
+                match key.as_str() {
+                    "graffiti" | "place_graffiti" => take(row, &["text"], texts, groups),
+                    "computer" | "computers" | "place_computers" => {
+                        take(row, &["name"], texts, groups);
+                        for option in row["options"].as_array().into_iter().flatten() {
+                            take(option, &["name"], texts, groups);
+                        }
+                    }
+                    _ => (),
+                }
+            }
+        }
+    }
+    let (mut texts, mut groups) = (BTreeSet::new(), BTreeSet::new());
+    let mut snippets = Vec::new();
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/json");
+    let mut folders = vec![std::path::PathBuf::from(root)];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            if path.extension().map_or(true, |kind| kind != "json") {
+                continue;
+            }
+            let file: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            for row in file.as_array().into_iter().flatten() {
+                match row["type"].as_str() {
+                    Some("mapgen" | "palette") => walk(row, &mut texts, &mut groups),
+                    Some("snippet") => snippets.push(row.clone()),
+                    _ => (),
+                }
+            }
+        }
+    }
+    texts.extend(checkout().0.terminal_texts().map(str::to_owned));
+    groups.insert("grave_label".to_owned());
+    for row in snippets {
+        if row["category"]
+            .as_str()
+            .is_some_and(|name| groups.contains(name))
+        {
+            let one = Some(&row["text"]).filter(|text| !text.is_array());
+            for line in row["text"].as_array().into_iter().flatten().chain(one) {
+                let mut line = line;
+                while let Some(inner) = line.get("text").or_else(|| line.get("str")) {
+                    line = inner;
+                }
+                texts.extend(line.as_str().map(str::to_owned));
+            }
+        }
+    }
+    // The signs of a minefield are not in the data.
+    texts.insert("DANGER!  MINEFIELD!".to_owned());
+    texts.remove("");
+    texts
 }
 
 /// A name that Bright Nights translates must not be English in a browser

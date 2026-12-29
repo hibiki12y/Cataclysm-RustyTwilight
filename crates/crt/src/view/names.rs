@@ -8,6 +8,7 @@ use crt_core::{StoppedTool, ToolStop};
 use std::fmt;
 
 use crt_core::{
+    annotations::Writing,
     community::{Piece, Speech},
     Catalog, Described, Item, ItemDefinition, ItemInstance, MonsterDefinition, Named, World,
 };
@@ -189,6 +190,20 @@ impl Language {
     fn catalog_name_fallback<'a>(self, kind: &str, raw: &'a str, context: Option<&str>) -> &'a str {
         korean::name_group(kind, context)
             .map_or(raw, |group| self.creation_fallback(group, raw, false))
+    }
+
+    /// A text of the data on a sign, a wall or the screen of a terminal.
+    pub(crate) fn written(self, raw: &str) -> String {
+        let text = self.creation_description("snippet", raw, None, false);
+        if text != raw {
+            return text;
+        }
+        self.radio_archive(raw).to_owned()
+    }
+
+    /// The same with its tags filled in. Every language has the same names.
+    pub(crate) fn writing(self, writing: &Writing) -> String {
+        writing.fill(&self.written(&writing.source), None)
     }
 
     /// A text of the snippets `radio_archive`, as the message log keeps it.

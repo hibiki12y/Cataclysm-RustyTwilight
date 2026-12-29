@@ -4084,3 +4084,595 @@ dialogue	…Hi.	...안녕.
 dialogue	…What were you saying before?	...어디까지 이야기했었지?
 dialogue	…oh.  Are you new here?  I haven't seen your face before.  I'm Joth, pleasure to meet you."	"...오. 처음 온 모양이군 그래? 자네 얼굴을 본 적이 없는데. 난 조스라네. 만나서 반갑네."
 dialogue	…oh.  You're unique, aren't you?  I'm Joth, pleasure to meet you."	"...오. 자네는 특별하군. 그렇지? 난 조스라네. 만나서 반갑네."
+snippet	10 YARDS	10 야드
+snippet	15 YARDS	15 야드
+snippet	20 YARDS	20 야드
+snippet	25 YARDS	25 야드
+snippet	30 YARDS	30 야드
+snippet	5 YARDS	5 야드
+snippet	:.||||ERROR||With XE037 now expanding out of control, Dr. Maiar recommends that we prepare for the inevitable.  PE050 can be quickly and cheaply reconfigured for |||||ERROR: FILE CORRUPT|||||	:.||||오류||XE037이 통제를 벗어났으므로, 마이아 박사는 우리에게 필연적 사태에 대비하라고 권했다. PE050은 빠르고 저렴하게 재설정되어|||||오류: 파일 오염됨|||||
+snippet	<city> Area Dump	<city> 쓰레기장
+snippet	<city> Cemetery	<city> 묘지
+snippet	<city> Community Garden	<city> 공공 정원
+snippet	<city> Community Garden, grow your own vegetables!	<city> 공공 정원에서 당신만의 야채를 키워보세요!
+snippet	<city> Community Garden, sign up for your own plot!	<city> 공공 정원에 자리를 지금 등록하세요!
+snippet	<city> Community Garden. Grow your own food!	<city> 공공 정원. 작물을 길러보세요!
+snippet	<city> Dump	<city> 쓰레기장
+snippet	<city> Landfill	<city> 쓰레기 매립지
+snippet	<city> Public Garden	<city> 공공 정원
+snippet	<city> Recycling	<city> 재활용
+snippet	<city> has fallen	<city> 함락됨
+snippet	<city> power station	<city> 발전소
+snippet	<city> sewage treatment plant	<city>하수 처리장
+snippet	<color_white_green>Relaxation Zone</color>	<color_white_green>휴게실</color>
+snippet	<color_white_red>High Security Zone Beyond This Point.</color>	<color_white_red>이 다음은 고위험 구역입니다.</color>
+snippet	<family_name> Cemetery	<family_name> 묘지
+snippet	<family_name> Family Cemetery	<family_name> 가족 무덤
+snippet	<family_name> Family Shooting Range	<family_name>가족 사격장
+snippet	<family_name> Lawnscaping - 555-2674	<family_name> 잔디 조경회사 - 555-2674
+snippet	<family_name> Trail	<family_name> 여행
+snippet	<full_name> is the biggest slut in <city>, and I'm damn proud of it!	<full_name> 년은 <city>에서 제일가는 창녀지. 난 그게 빌어먹게 자랑스러워!
+snippet	<full_name> was here and still alive	<full_name> 여기 있었음 그리고 아직 살아있음
+snippet	<full_name> you owe me fifty bucks	<full_name>, 너 나한테 50 달러 빚졌어
+snippet	<given_name> + <given_name> forever	<given_name> + <given_name> 영원히
+snippet	<given_name> <family_name> owned <full_name> at <city>	<given_name><family_name> 소유의 <full_name><city>
+snippet	<given_name> I am still looking for you.	<given_name> 아직 널 찾고 있어
+snippet	<given_name> I couldn't wait any longer, went to camp 36.  Meet me there.  Love <given_name>.	<given_name>, 난 더 못 기다리겠어서 36 캠프로 갔어. 거기서 만나자. 사랑하는 <given_name>.
+snippet	<given_name> I no I said Id wait for u but I gotta run, find me	<given_name> 내가 너 기다리게따고 한거 알지만 튀어여해써, 날 차자봐
+snippet	<given_name> fucked <full_name>.	<full_name> 따먹은 기념 - <given_name>.
+snippet	<given_name> is a heteronormative bully!	<given_name> 이 새끼는 성소수자 혐오자야!
+snippet	<given_name> you fuckin gave me ADES you SHIT.	<given_name> 개잡것아 나한테 에이즈를 처옮겼네 뒈져라 썅것
+snippet	<given_name>'s Recycling	<given_name> 재활용
+snippet	<given_name>'s Tree Farm, call us at 555-8758!	<given_name>의 나무농장, 555-8758 로 전화 하세요!
+snippet	<given_name>'s cosplay supply all welcome	<given_name>의 옷가게 누구든 환영
+snippet	<given_name>, <given_name>, and <given_name> were here!	<given_name>,<given_name>그리고<given_name>가 여기있습니다!
+snippet	A backtrace didn't find any evidence of a protocol breach.  We're getting reports from other XEDRA facilities now.  Contamination isn't 100%, but it's widespread.  The non-quarantined facilities are sending people out to check the surrounding areas for signs of XE037 escaping the lab.  We're running some experiments on XE037 to see how it could have broken containment.	역추적 결과 프로토콜 파기에 대한 아무런 증거도 찾아내지 못했다. 다른 XEDRA 시설로부터 보고를 받고 있다. 오염이 100%는 아니지만, 널리 퍼지고 있다. 격리되지 않은 시설들은 XE037의 연구소 탈출 징후를 확인하기 위해 사람들을 보내 주변을 수색하고 있다. 우리는 XE037이 어떻게 격리를 탈출했는지 파악하기 위해 실험 중이다.
+snippet	A billboard PSA here reads "Better left unread than dead".	게시판 공익광고입니다. "그 문자를 읽는 것이 죽을 만큼 가치가 있을까요?"
+snippet	A billboard PSA here reads "Sometimes it takes a family of four to stop a drunk diver".	게시판 광고입니다. "음주운전을 끝내는데 때로는 온 가족이 필요합니다."
+snippet	A billboard ad by Play SchoolClothing Co. "BAGS, BAGS, BAGS!".	플레이 교복사의 게시판 광고입니다. "가방, 가방, 가방!"
+snippet	A billboard ad for Food Place, it reads: "Food Place: food made by great Americans… for great Americans!"	푸드 플레이스에 관한 게시판 광고입니다. "푸드 플레이스: 위대한 미국인들이 만든... 위대한 미국인들을 위한 음식입니다!"
+snippet	A billboard ad for a funeral home reads "Text and drive.".	장례식장에 관한 광고입니다. "지금 폰 만지고 계신 당신이 다음 고객입니다."
+snippet	A billboard ad for a local grocery shop "Shop cheap & fresh at <family_name>'s groceries".	지역 식료품점에 관한 게시판 광고입니다. "<family_name> 식료품점에서 저렴하고 신선한 식재료를!"
+snippet	A billboard ad for a luxury car dealership: "Drive the future.  Get your next electric car from <family_name>'s car dealership!"	고급 자동차 영업소에 관한 게시판 광고입니다. "미래를 당신 손으로 달려나가세요. <family_name> 자동차 영업소에서 새 전기차를 당신의 품으로!"
+snippet	A billboard ad for a real estate agency with a featured listing.	공인중개사가 담당 중인 부동산 목록에 대한 게시판 광고입니다.
+snippet	A billboard ad for a security company, "SecuriCorp": "Keeping you safe since 1993".	보안 회사에 관한 게시판 광고입니다. "시큐리코프: 1993년부터 당신을 지키고 있습니다."
+snippet	A billboard ad for an upcoming movie.	곧 개봉할 영화에 관한 게시판 광고입니다.
+snippet	A billboard for a local politician.	지역 정치인에 관한 게시판 광고입니다.
+snippet	A minor panic today when the cloning queue flagged a "duplicate human genome" entry.  It was a mislabeled cat sample.  I am updating the label format to include specimen name, source, and date in plain text.	복제 절차에서 '복제 인간 게놈' 투입을 경고하는 문구가 뜨자 작은 혼란이 빚어졌습니다. 사실 라벨을 잘못 입력한 고양이 샘플이었고요. 실험체 이름, 출처, 일자를 평문으로 포함하도록 라벨 형식을 업데이트하겠습니다.
+snippet	A post-mortem on the rat involved in the electrocution incident has revealed several changes to its internal anatomy centered around its connection with the monitoring device, and large buildups of XE037 were detected around the connection point.  There is a belief several other rat subjects experienced changes overnight as well.  This hypothesis is supported by an inventory check after the incident that found almost twenty rats had gone missing from their cages.	감전 사고에 연루된 쥐의 부검 결과, 모니터링 장치 연결 부위를 중심으로 내부 해부 구조의 변화가 확인되었고, 그 지점에서 XE037이 대량 축적된 것이 발견되었다. 다른 실험 쥐들도 밤사이 변화를 겪었을 가능성이 제기되었으며, 사건 직후 개체 수 조사에서 우리 속 쥐가 거의 20마리나 사라진 사실이 확인되어 이 가설을 뒷받침하고 있다.
+snippet	ALUMINUM	알루미늄
+snippet	APPLE	사과
+snippet	APRICOT	살구
+snippet	Abandon hope, all ye who enter here.	여기 들어온 놈들아, 희망을 버려라.
+snippet	Access Melchior	멜키오르에 접속
+snippet	Access containment zone	보관소 접근
+snippet	Access security locker	보안 금고 접근
+snippet	Activate Resonance Cascade	대공명 활성화
+snippet	Activate Seismic Source	음원 작동
+snippet	Admin approved Barnhoff's request.  According to my math, the californium she requested alone is worth hundreds of millions of dollars.  We're going to start work on a prototype fabricator tomorrow.	관리자가 배른호프의 요청을 승인했다. 내 계산에 따르면, 그녀가 단독으로 요구한 칼리포르늄이 수 조 달러어치는 될거다. 우리는 내일부터 시험형 공작기를 작업해야 한다.
+snippet	Admin asked us to vivisect a bunch of samples from 001AA today.  It was boring, as predicted.  We were unable to identify any functional differences between samples from our Earth, and samples from a functionally identical mirror.  What a shock.	오늘 관리자가 001AA 샘플들을 해부하라고 지시했다. 예상대로 지루하기만 했다. 우리 지구 샘플과 기능적으로 똑같은 거울 차원 샘플 사이에 차이는 전혀 없었다. 놀랍지도 않다.
+snippet	Admin has been on a kick getting us to study samples from close mirrors today.  They must have an ulterior motive, but I can't think what.  We took a look at stuff from 020-040AA.  By the later ends of it we were finding minor evolutionary differences, as expected, all well within the range of genetic drift.  Maybe tomorrow they'll get us something that diverges along the theta axis instead, and we'll prove MORE things we already knew!	오늘 관리자가 가까운 거울 차원 표본들을 연구하라고 들들 볶았다. 분명 다른 의도가 있는 것 같지만 알 수는 없다. 우리는 020-040AA 표본을 살펴봤고, 후반에 가서는 예상대로 사소한 진화적 차이를 발견했지만 모두 유전적 부동 범위 안에 있었다. 아마 내일은 세타 축으로 갈라진 차원을 가져올 테고, 우리는 이미 알고 있던 사실을 또다시 ‘증명’하게 되겠지.
+snippet	Advanced PE012 Samples	개량형 PE012 샘플
+snippet	After we found the mutation in Henderson's mouse, we checked a few of the others.  Most weren't so dramatic, but a few others had developed similar changes.  Size increase is the most common, but a couple others had strange new organs.  One had tentacles squirming under its skin.	헨더슨의 쥐에서 돌연변이를 찾아낸 이래, 다른 것들도 검사해봤다. 대체로 그렇게 극적인 변화는 없었지만, 일부는 비슷한 변화를 일으켰다. 체중 증가가 가장 일반적이었고, 개중 둘은 새롭고 낯선 장기를 발달시켰다. 하나는 피부 아래에 꿈틀대는 촉수들이 있었다.
+snippet	Air Traffic Control Console	항공 관제 제어판
+snippet	Alien Containment Entrance	외계생물 봉쇄실 출입구
+snippet	Alien-Sample Storage	외계 샘플 저장고
+snippet	All we wanna do is eat yer brains	우린 니 뇌가 먹고싶어
+snippet	Although our agents have not been allowed inside, our atmospheric testers in nearby communities have detected high levels of toxins and radiation, and we've found dozens of potentially dangerous unidentified compounds in the ground water.  We now have conclusive evidence that the SRCFs are a threat to the public safety.  We are taking these data to state representatives and petitioning for a full Congressional inquiry.  They should be able to force open your secret vaults, and the world will see what you've been hiding.\n\nIf you had any hand in this outbreak I hope you will rot in hell.\n\nDirector of the EPA,\n  Robert Shane	하지만, 격리시설 주변에 설치한 대기오염 측정기의 결과에 따르면\n민간 거주지역 근처에서도 치사량에 가까운 양의 독극물과 방사능이\n검출되었습니다. 시설 주변 지하 암반수에 대한 검사 또한 확인되지\n않은 위험물질이 검출됨을 확인하였습니다. 이러한 증거를 토대로\n환경보호부는 SRCF 시설이 공공의 안녕과 질서에 위협이 된다는\n결론을 내렸습니다. 우리는 이러한 정보를 주 대표에게 제출하였으니\n조만간 국정원 측에서 조사령을 발령할 계획입니다.\n\n이번 전염병 유행 건에 관련이 조금이라도 있었다면 감옥에서 평생\n썩을 각오나 하십시오. 감사합니다.
+snippet	An emergency meeting was held today to discuss the possible implications of widespread XE037 contamination.  It was agreed that neutralization must be instated immediately to prevent a catastrophic event.  We'll give the labs a short window to try to find a solution before we report it to the brass; after all, they'll want answers, not just problems.	대규모 XE037 오염으로 인해 발생할 수 있는 결과를 논의하기 위해 비상 회의가 소집되었다. 대재앙을 일으키고 싶은게 아니라면 무력화 절차가 즉시 시행되어야 한다는 결론이 나왔다. 우리가 관리자에게 이 사안을 보고하기 전에 연구팀에게 해결책을 생각해볼 시간을 조금 주기로 했다. 관리자가 원할 것은 해결책이지 문제가 아니니까.
+snippet	An experimental subject was accidentally terminated today, and revivification was again seen as in Dr. Thoreaux's report.  This time we were ready for it, and the specimen was kept for observation.  It displays no human intelligence, a true animated corpse.  We're all calling it a zombie, because seriously.  This is so cool.	오늘 사고로 인해 실험 피험체가 파괴되었고, 토럭스 박사의 보고에서 언급되었던 소생 효과가 다시 관측되었다. 이번에 우리는 준비된 상태였고, 관찰을 위해 실험체를 남겨두었다. 인간 지능의 증거가 보이지 않는, 완벽하게 움직이는 시체이다. 우리끼리는 좀비라고 부르고 있다. 실제로 그러니까. 굉장한 일이다.
+snippet	An incident occurred in the secondary teleportation lab, wherein a subject managed to teleport into another subject.  The latter was completely destroyed from the inside out, while the former sustained little damage.  I would like to explore the phenomenon further, but subjects are expensive.	부 공간이동 실험실에서 사건이 발생했다. 한 피험자가 다른 피험자 속으로 공간이동한 것이다. 후자는 내부에서부터 완전히 파괴되었고, 전자는 거의 손상을 입지 않았다. 이 현상을 더 연구하고 싶지만, 피험자는 값이 비싸다.
+snippet	Analyze blood	혈액 분석
+snippet	And they walked upon His Earth, and there was a RECKONING, and only the worthy survived	그들이 이 지구에 발을 내딛던 날, 심판이 내리매, 자격있는 자만이 살아남았느니라
+snippet	Another Home Sold - <family_name> Realtors - 555-7481	집 팔림 - <family_name> 부동산 - 555-7481
+snippet	Apparently there's been a massive data leak, and we're stuck with only a couple options.  Admin is holding a meeting with the brass right now to decide whether we're going to continue developing in private, or allow a shell company to start selling some of our work publicly for extra funding.  If we don't move now, people will start manufacturing this stuff abroad.	대규모 데이터 유출이 발생했고, 우리에게 남은 선택지는 몇 개 안 된다. 행정 측은 지금 고위진과 회의를 열어 비밀리에 개발을 이어갈지, 아니면 위장 회사를 세워 일부 성과를 공개 판매해 자금을 확보할지를 논의하고 있다. 지금 결단하지 않으면 해외에서 먼저 이걸 생산하기 시작할 것이다.
+snippet	Armory Access	무기고 접근
+snippet	Atlas Contracting - 555-4212 - Residential Construction Experts	아틀라스 건설회사 - 555-4212 - 주택 건설 전문업체
+snippet	Attempts to surpass the XE037 mammalian stasis limit have had some success.  Direct subcutaneous injection of XE037-rich samples quickly cause mass ripples through the body that we believe indicates a rapid uptake of XE037.  These levels drop over hours, suggesting that XE037 cannot sustain itself in smaller organisms.	XE037의 포유류 휴면 한계를 넘어서려는 시도는 어느 정도 성과를 보였다. XE037이 풍부한 시료를 피하 주사하자 몸 전체로 파동이 퍼졌고, 이는 XE037의 급속 흡수를 나타내는 것으로 보였다. 그러나 수치는 몇 시간 만에 감소했으며, 이는 XE037이 작은 개체에서는 오래 유지되지 못함을 시사한다.
+snippet	Authorized personnel only	관계자외 출입금지
+snippet	BATTERIES	배터리
+snippet	BIGGEST WASTE OF TAX MONEY FUCK YOU GOVERMINT	세금 한번 거하게도 낭비하셨네 정부 좆같은 새기들아
+snippet	BIRCH	자작나무
+snippet	BLUEBELL	블루벨
+snippet	BLUEBERRY	불루베리
+snippet	BOULDERS and SLABS	평평한 돌덩이
+snippet	Backup power management	비상 전력 관리
+snippet	Barracks Entrance	막사 출입구
+snippet	Be Considerate of Other Visitors.	다른 방문객들을 존중합시다.
+snippet	Be Kind	서로에게 친절해집시다
+snippet	Beautiful lot with some natural privacy! Call <full_name> at 555-3927!	자연의 느낌이 나며 아름다운 이곳 <full_name> 555-3927로 전화주세요!
+snippet	Beware of Dog	개 조심
+snippet	Bio-Sample Storage	바이오 샘플 저장고
+snippet	Bionic Vault	바이오닉 금고
+snippet	Blue 52	블루 52
+snippet	Both PE012 and PE018 show great stability.  A subject was exposed to both substances, alternating between the mutagen and the purifier.  Ultimately, the subject returned to baseline state with no apparent side effects aside from disorientation and pain.	PE012와 PE018 둘 다 뛰어난 안정성을 보여주고 있다. 실험체를 두 물질, 뮤타젠과 정화제에 번갈아가며 모두 노출시켰다. 최종적으로 실험체는 기준선 상태로 돌아왔고, 고통과 혼미 이외의 뚜렷한 부작용은 없다.
+snippet	Broadcasting Control	원격관제
+snippet	Browse Audio Archive	음성 아카이브 탐색
+snippet	CACTUS	선인장
+snippet	CATTAIL	부들
+snippet	CC-09 started echoing words again today.  It had stopped shortly before it started expressing resin.  Is there some kind of life cycle in play here?  It's still expressing CC-09-R1 whenever we need it, but it keeps repeating random noises back at me again, like some kind of freaky outer space parrot.	오늘 CC-09가 다시 말을 흉내내기 시작했다. 수지 분비 직전에는 멈췄었는데, 혹시 생활 주기 같은 게 있는 걸까? 여전히 필요할 때마다 CC-09-R1을 내주지만, 내게 무작위 소리를 반복해대니 꼭 괴상한 우주 앵무새 같다.
+snippet	CDC: Internal Memo, Standby [2918115]	CDC: 내부 공지, 대기요망 [2918115]
+snippet	CEMENT	시멘트
+snippet	CHAMOMILE	캐모마일
+snippet	CHERRY	체리
+snippet	CLAY	점토
+snippet	COMMAND: REACTIVATE ELEVATOR	지휘부: 엘리베이터 재작동
+snippet	COMMAND: SEAL SRCF [4423]	지휘부: SEAL팀 SRCF 관련 [4423]
+snippet	COPPER	구리
+snippet	Call <family_name> Family Realty at 555-3130!	<family_name> 패밀리 부동산, 555-3130 으로 전화하세요!
+snippet	Call <given_name> with <family_name> Realty at 555-6288!	<given_name>를 가진 <family_name> 부동산 555-6288로 전화주세요!
+snippet	Call for more info. 555-7723	더 많은 정보를 원하시면 555-7723 으로 전화주세요
+snippet	Cataclysm Bus Stop	대재앙행 버스 정류장
+snippet	Catastrophe struck in our teleportation department yesterday.  It seems that our test subjects are so detached from this plane that they create occasional tunnels along the 4th dimension, allowing life forms to transfer to this plane.  All subjects with prolonged exposure have been terminated.	어제 우리 공간이동 부서에 재난이 발생했다. 현재 차원에서 떨어져 나간 실험체들이 불규칙적으로 4차원 터널을 만들어 내면서 그곳의 생명체들이 이곳 현 차원으로 이동하게 만들었다. 공간이동 실험에 장기간 노출된 모든 실험체들이 제거 되었다.
+snippet	Cathedral Bells 1.2	대성당 종 1.2
+snippet	Caution: Work in Progress	작업중
+snippet	Centrifuge	원심분리기
+snippet	Cheap lot for sale! Call <given_name> at 555-5151!	저렴한 공터 판매중! <given_name> 555-5151 로 전화주세요!
+snippet	Chemical Storage	화학물질 저장고
+snippet	Christmas trees available early winter!	이른 겨울부터 크리스마스 트리를 사용할수 있습니다!
+snippet	Church Bells 1.2	교회 종 1.2
+snippet	Clarity Windows and Doors - 555-1932	클래리티 창문/문 시공사 - 555-1932
+snippet	Cloning vats are sensitive to sample age.  If a drive reads as stale, do not override it.  The last override gave us a vat full of undifferentiated sludge and a week of filter changes.	복제 장치는 샘플 연령에 민감합니다. 드라이브를 투입했을 때 샘플 연령이 오래되었다고 표기되면 강제로 실행하지 마세요. 마지막으로 강제로 실행했을 때 복제 장치는 알아볼 수 없는 찌꺼기로 가득찼고, 일주일 동안 필터를 교체해야 했습니다.
+snippet	Closed at sunset.	저녁시간에 폐장.
+snippet	Commence irradiation sequence	방사선 조사 시퀀스 개시
+snippet	Consolidated Computerized Bank of the Treasury	통합 전산화 은행
+snippet	Contact Us	연락처
+snippet	Containment Control	봉쇄 제어기
+snippet	Containment Terminal	격리통제 터미널
+snippet	Contamination tracking teams have confirmed the worst: XE037 is in the environment.  At this point we can't contain it, we'll have to try to find an eradication protocol.  We don't have long before we'll have to tell the brass about this.	오염 추적 팀이 최악의 상황, XE037이 누출되었음을 확인했다. 현재 우리에게는 XE037을 격리할 방법이 없으므로, 박멸 프로토콜을 준비해야 할 것이다. 관리자에게 이 사안을 보고해야 할 때가 그리 머지 않은 것 같다.
+snippet	Cycle conveyor belt	컨베이어 벨트 순환
+snippet	DAHLIA	달리아
+snippet	DANDELION	민들레
+snippet	DANGER MINEFIELD	지뢰밭 주의
+snippet	DANGER!  Doggy Minefield!	지뢰 주의!
+snippet	DANGER!  MINEFIELD!	주의! 지뢰밭!
+snippet	DANGER.  HIGH FIRE HAZARD AREA.  NO OPEN FIRE.  NO SMOKING.	위험. 산불 조심 지역. 흡연을 포함한 모든 종류의 화기를 엄금합니다.
+snippet	DANGER: RESTRICTED AREA\nMinefield and autonomous defenses in use.  Lethal force is authorized.	위험: 제한 구역\n지뢰지대 및 자동 방어 시스템 작동 중. 무단 접근시 치명상을 입을 수 있음.
+snippet	DANGER\nMinefield and autonomous defenses in use.  Lethal force is authorized.	위험\n지뢰지대 및 자동 방어 시스템 작동 중. 무단 접근시 치명상을 입을 수 있음.
+snippet	DATURA	흰독말풀
+snippet	DIRT	먼지
+snippet	DUMP	쓰레기장
+snippet	Danger!  Do not smoke!  Risk of explosion!	위험! 흡연 금지! 폭발 위험 있음!
+snippet	Despite a wide variety of treatments, we have been completely unsuccessful in removing XE037 from human subjects.  Every individual displayed revivification post termination.  Interestingly, XE037 seems to be completely inert prior to termination.	다양한 조치와 처치에도 불구하고 우리는 인간 피험체에게서 XE037을 제거하는 것에 완벽히 실패하고 말았다. 모든 개체들은 사후 소생을 일으켰다. 흥미롭게도, XE037은 피험체가 살아있는 상태에서는 완벽히 불활성화 하는 것 같다.
+snippet	Disable External Power	외부 전원 비활성화
+snippet	Disarm Missile	미사일 해제
+snippet	Discount Tires	타이어 할인
+snippet	Dispose of Waste Properly.	쓰레기는 분리수거 하십시오.
+snippet	Divert power to elevator	엘리베이터로 우회전력 보내기
+snippet	Divert sample	샘플 채취
+snippet	Dog Park: Off Leash Area	애견 공원: 목줄을 푸셔도 좋습니다.
+snippet	Dollar Store	천원마켓
+snippet	Don't dead open inside	시체들이 문 열게 두지 마
+snippet	Dont eat the proten bars	단백질바 먹지마
+snippet	Download Map Data	지도 자료 내려받기
+snippet	Download Sewer Maps	하수도 지도 다운로드
+snippet	Dr. Barnhoff already has an idea for how we could recreate some of the self-organizing properties of CC-09-R1.  Trouble is, it's pure silliness: it uses a molecular lattice of californium and a particle accelerator to basically 3D print certain types of molecules.  We had a good laugh, but she just stared at us.	배른호프 박사는 벌써 우리가 CC_09-R1의 자기 조직 기능 중 일부를 어떻게 해야 채장조할 수 있을지 아이디어를 냈다. 문제는, 정말 웃긴 일인데, 그 방법이란게 칼리포르늄 분자격자와 입자가속기를 써서 특정한 종류의 분자를 3D 프린팅하는 것이다. 우리는 참 유쾌하게 웃었지만, 그 여자는 우리를 쭉 주시하고 있었다.
+snippet	Dr. Barnhoff had her say, and it sounds like we're going to pull back the veil and release some CBMs for civilian use.  I can't say I'm upset about it.  As long as the actual manufacture of bioplastic stays proprietary for a while, I think most of us really want to see this stuff get somewhere where people can benefit from it.	바른호프 박사가 의견을 냈고, 이제 일부 CBM을 민간에 공개할 것 같다. 개인적으로는 불만 없다. 바이오플라스틱의 실제 제조 기술만 당분간 독점으로 유지된다면, 우리 대부분은 이 기술이 사람들에게 도움이 되는 데 쓰이기를 바라고 있다.
+snippet	Dr. Dionne put one of her own blood samples through the mass spec on negative space mode today, on a whim.  What she found got all of us going.  Turns out we're all infected with XE037.  We've quarantined the lab until we can find out how protocol was breached.  Every one of us can't stop thinking about what happened to Hendelson's mouse.  How did Melchior miss this?  God help us.	디오네 박사가 오늘 충동적으로 자신의 혈액 샘플을 음 공간 모드 질량분석기에 놓고 돌렸다. 그녀가 알게 된게 우리 모두를 불러모았다. 우리 모두가 XE037에 감염되었다고 나왔다. 어떻게 프로토콜이 깨졌는지 찾아낼 때까지 연구소를 폐쇄했다. 우리 중 누구도 헨델슨의 쥐에 무슨 일이 일어났는지 생각하는걸 도저히 멈출 수 없다. 멜키오르가 어떻게 이걸 놓친거지? 신이시여 우리를 구하소서.
+snippet	Dr. Dionne shot down a proposal for researching whether these changes could affect interaction between human and animal subjects.  She argued that, just because a subject expresses physiological mutations that resemble arthropod biology does not mean there would be a verifiable change in behavior from other arthropod species.  A follow-up proposal to test application of PE012 on a selection of eusocial insects, then test interaction with subject T4A, was also shot down.	디오네 박사가 이런 변화가 인간 및 동물 실험체 간의 상호작용에 영향을 줄 수 있는지를 확인하기 위한 연구 제안서를 기각했다. 그녀는 실험체가 절지동물의 생물학적 특성을 연상케 하는 생리적 돌연변이를 일으켰다고 해서 다른 절지동물 종으로부터 기인한 행동에도 증명 가능한 변화가 있는게 아니라며 논쟁했다. PE012를 특정 사회성곤충에 적용한 뒤 실험체 T4A와의 상호작용을 실험해보자던 후속 제안도 기각되었다.
+snippet	Dr. Dionne's team has come up with an ambitious mutagenic cocktail, dubbed PE065.  Though its effects are wildly polymorphic and unstable, to say the least, he believes that several such mutants could effectively check the spread of reanimated XE037 infectees.  We are looking into implementation methodology.	디오네 박사의 연구팀이 야심찬 뮤타젠 칵테일, PE065를 만들어냈다. 제멋대로 변이를 일으키고 효과가 불안정하다는 특징이 있지만, 그는 과장없이 그러한 돌연변이 개체가 되살아난 XE037 감염체의 확산을 효과적으로 확인할 수 있는 수단이라고 믿고 있다. 실시 방법을 찾고 있다.
+snippet	Dr. Heisenstein told us today that director of teleportation department put our competitors - he couldn't exactly remember their names, something like "Hole Science" and something related to black mountains - as an example.  He said we have reliable information that they both have working teleportation devices, and that they are much more advanced than ours.  We should continue our teleportation research no matter the cost if we don't want to be fired.	오늘 하이젠슈타인 박사가 말하기로, 공간이동부 부장이 우리네 경쟁자들에 대해 이야기했는데 - 유감스럽게도 박사가 이름을 정확히 기억하지는 못했는데, "홀 사이언스" 비스무리한 이름의 한 곳과 블랙 마운틴과 관련이 있는 다른 곳이었다 - 저들 모두 실제로 작동하는 공간이동 장치를 보유하고 있으며, 우리 장비보다 훨씬 진보된 상태란다. 우리가 잘리지 않으려면 무슨 수를 써서라도 공간이동 연구를 계속해야 한다.
+snippet	Dr. Hofstadter has manufactured an improved version of PE018 by combining with PE012 outside the subject, then administering the mixture through a topical injection to a specific area of mutation.  This has been denoted PE019.  Other labs have so far been unable to reproduce the process.	호프슈타터 박사가 실험체 외부로부터 PE012를 결합시킨 뒤 특정 돌연변이 부위에 국부 주입하는 것을 통해 혼합물을 만들어냈다. 이 물질은 PE019로 명명됐고, 아직 다른 연구소에서 이걸 재현하지 못하고 있다.
+snippet	Dr. Maiar has been terminated for engaging in unethical research on human subjects.  His notes are being destroyed and all personnel under him have been reassigned.  Further discussion of or attempts to carry on his work will be grounds for immediate termination.	마이아 박사는 비윤리적 인체 실험 시도로 인해 해고되었다. 그 기록은 말소되었고, 휘하에 있던 모든 인원들은 재배정되었다. 해당 연구를 다시 논의하려 하거나, 혹은 지속하려 할 경우 즉시 처분될 것이다.
+snippet	Dr. Maiar's success with intravenous mutagenic administration has been adopted facility-wide; insofar as any of our work can ever be 'published', he and his team hit the jackpot.  IV administration is quicker and easier, and in some cases is reportedly more efficient, than the oral techniques we have been using.	마이아 박사의 뮤타젠 정맥 주입법 성공은 공정 전반에 반영되었다: 우리의 작업물이 '출판될' 수 있다는 전제 하에, 박사와 그 팀이 해냈다. IV 방식이 빠르고 신속하며, 일부 경우에는 기존에 사용 중이던 경구 투여 방식에 비해 더 효율적인 것으로 확인되었다.
+snippet	Dr. Sidhu figured out a way to track what happens to XE037 when it's stripped out during teleportation, using a high-affinity biotracer and a probe that follows immediately behind the test subject.  XE037 migrates out of the body in small but significant quantities with every teleport.  We're attributing way too much intelligence to it here, but we can't help but feel this is some kind of intentional 'stowaway' effect, like it's shedding off the body to try to colonize a new dimension.  At the meeting, Dr. Sidhu told us to stop anthropomorphizing it.  He thinks it's no more a sign of intelligence than a cold virus coming out with a sneeze.	시두 박사는 고친 친화성 바이오 추적자와 피실험체 바로 뒤를 따라가는 탐침을 이용해 XE037이 공간이동 중 제거될 때의 움직임을 추적하는 방법을 알아냈다. XE037은 공간이동 때마다 소량이지만 무시할 수 없는 양이 몸에서 빠져나갔다. 우리 생각엔 마치 새로운 차원으로 옮겨가려는 ‘무임승차’ 현상처럼 보였지만, 회의에서 시두 박사는 의인화를 그만두라고 했다. 그의 말에 따르면 이는 지능의 징후가 아니라, 재채기와 함께 튀어나오는 감기 바이러스 같은 현상일 뿐이다.
+snippet	Dr. Silverstein left, along with half a dozen of our best programmers.  Apparently they have an agreement to start a private startup that will present some of our findings as new research.  It figures Silverstein would come up with a way to get rich and hog the limelight for discoveries we can never make public.	실버슈타인 박사가 떠났고, 우리네 가장 뛰어난 프로그래머 대여섯 명도 함께 떠났다. 우리 성과물 중 일부를 새 연구로 내세우는 개인 스타트업을 세우겠다는 협정을 맺었다. 실버슈타인은 우리가 결코 대중에게 발표할 수 없을 발견들로 부자가 되고 인기도 끌게 분명하다.
+snippet	Dr. Takatoshi personally requested we do some experiments on a sample she had retrieved from 000XE.  It was a piece of wood-like material.  The material itself was interesting, but she didn't care about that.  She wanted us to study what was "between" the wood.  Indeed, based on her protocols, we found spaces in the material where we could pick up detectable mass, but weren't able to interact with it with any of our spectrographs.  We're dubbing the contaminant XE037 per naming protocol.	타카토시 박사가 000XE에서 가져온 샘플에 대한 실험을 개인적으로 요청했다. 나무처럼 보이는 물질이었는데, 그 자체로도 꽤 흥미롭지만 그녀가 원한건 그게 아니라 나무 '사이에' 있는 것들에 대해 연구하는 것이었다. 그녀의 프로토콜에 기반해 분석한 결과, 물질 내부 공간에서 질량을 감지해냈지만 우리가 가진 어떤 분광 장비로도 상호작용하는 것에는 실패했다. 명명 규칙에 따라 해당 오염물을 XE037 로 지정하는 바이다.
+snippet	Dr. Takatoshi sent us interesting news: her lab serendipitously discovered that sufficient rapid teleports in a short span of time can strip out XE037 somehow, without harming the subject.  This has the unfortunate issues of needing an absolutely insane amount of electricity, and drawing the attention of what Dr. Takatoshi calls "subplanar creatures" and the rest of us call "horrifying alien monstrosities".  Still, it's a start.	타카토시 박사가 흥미로운 소식을 전했다. 타카토시 박사의 연구실이 우연한 기회로 공간이동을 단기간에 충분히 빠르게 행한다면 XE037을 완전히 제거할 수 있다는 것을 밝혀냈다. 불행히도 이를 위해서는 정신나간 수준의 전력이 필요하고, 타카토시 박사가 "부평면 개체"라고 부르며 나머지 우리들은 "소름끼치는 외계 괴물"이라고 부르는 것들의 주의를 끌게 된다. 뭐, 이제 겨우 시작에 불과하다.
+snippet	Drop off 7am to 6pm Monday thru Friday	월요일부터 금요일까지 오전 7시부터 오후 6시까지만 버리세요
+snippet	Drop off 8am to 8pm, weekdays.	평일 오전 8시부터 오후 8시까지만 버리세요.
+snippet	ELECTRONICS	전자제품
+snippet	EMERGENCY BROADCAST - TRANSMISSION FAILED.  Original message follows: Specimens have breached containment.  Facility lockdown initiated.  Experimental subjects have escaped and killed lab personnel.  Revivification has triggered widespread violence.  Control protocols have not been successful.  Local garrison compromised.  Please send backup.  CONTACT YOUR SYSADMIN TO ATTEMPT TO RESEND.	긴급 방송 - 전송 실패. 이하 원본 메시지: '실험체가 격리에서 탈출했습니다. 시설 페쇄가 개시되었습니다. 실험체가 탈출해 연구소 인원을 살해했습니다. 부활이 광범위한 폭력을 불러일으켰습니다. 통제 프로토콜에 실패했습니다. 내부 진압팀도 제 역할을 하지 못하고 있습니다. 지원을 요청합니다.' 다시 전송하고 싶다면 시스템 관리자에게 문의하십시오.
+snippet	EMERGENCY CLEANSE	비상 세척
+snippet	EMERGENCY CONTAINMENT RELEASE	비상 격리 해제
+snippet	EMERGENCY CONTAINMENT UNLOCK	비상 격리 개방
+snippet	EMERGENCY EVAC - OPEN ALL DOORS	긴급 대피 - 모든 문 개방
+snippet	ENTER EMERGENCY OVERRIDE CODE	비상 오버라이드 암호 입력
+snippet	ENTRY 47:\nOur normal mining routine has unearthed a hollow chamber.  This would not be out of the ordinary, save for the odd, perfectly vertical faultline found.  This faultline has several odd concavities in it which have the more superstitious crew members alarmed; they seem to be of human origin.\nENTRY 48:\nThe concavities are between 10 and 20 feet tall, and run the length of the faultline.  Each one is vaguely human in shape, but with the proportions of the limbs, neck and head greatly distended, all twisted and curled in on themselves.	입구 47:\n우리 평소 채굴 작업 중에 빈 공간이 나왔어. 이건 별 거 아닐 수도 있는데, 이상하게 완벽하게 수직인 단층선이 발견됐지. 이 단층선에는 이상한 움푹 파인 곳들이 몇 군데 있는데, 미스터리 같은 거 믿는 애들이 잔뜩 겁먹었어. 사람 손으로 만든 것 같거든.\n\n입구 48:\n그 움푹 파인 곳들은 높이가 10에서 20피트 정도 되고, 단층선을 따라 쭉 이어져 있어. 하나하나 어렴풋이 사람 모양인데, 팔다리, 목, 머리 비율이 엄청나게 늘어나 있고, 다 뒤틀리고 안으로 말려 들어가 있어.
+snippet	ENTRY 49:\nWe've stopped mining operations in this area, obviously, until archaeologists have the chance to inspect the area.  This is going to set our schedule back by at least a week.  This stupid artifact-preservation law has been in place for 50 years, and hasn't even been up for termination despite the fact that these mining operations are the backbone of our economy.\nENTRY 52:\nStill waiting on the archaeologists.  We've done a little light inspection of the faultline; our sounding equipment is insufficient to measure the depth of the concavities.  The equipment is rated at 15 miles depth, but it isn't made for such narrow tunnels, so it's hard to say exactly how far back they go.	일지 49:\n당연하게도, 이 구역 채굴 작업을 중단했어. 고고학자들이 여기 조사할 때까지는 말이야. 이 때문에 우리 일정 최소 일주일은 밀리게 생겼네. 이 빌어먹을 유물 보존법은 50년 동안이나 유지돼 왔는데, 우리 채굴 작업이 우리 경제의 기둥인데도 폐지될 생각조차 없잖아.\n\n일지 52:\n아직도 고고학자들 기다리고 있어. 단층선을 가볍게 조사하긴 했는데, 우리 음향 장비로는 오목한 부분의 깊이를 측정하기엔 부족해. 장비는 15마일 깊이까지 측정 가능하다고 되어 있지만, 이렇게 좁은 터널용으로 만들어진 게 아니라서 정확히 얼마나 깊이 들어가는지 말하기 어렵다.
+snippet	ENTRY 54:\nI noticed a couple of the guys down in the chamber with a chisel, breaking off a piece of the sheer wall.  I'm looking the other way.  It's not like the eggheads are going to notice a little piece missing.  Fuck em.\nENTRY 55:\nWell, the archaeologists are down there now with a couple of the boys as guides.  They're hardly Indiana Jones types; I doubt they been below 20 feet.  I hate taking guys off assignment just to babysit the scientists, but if they get hurt we'll be shut down for god knows how long.\nENTRY 58:\nThey're bringing in ANOTHER CREW?  Christ, it's just some cave carvings!  I know that's sort of a big deal, but come on, these guys can't handle it?	일지 54:\n밑에 있는 몇몇 녀석들이 정으로 절벽 벽 조각을 떼어내는 걸 봤어. 난 딴 데 보고 있었지. 헛똑똑이 새끼들이 작은 조각 하나 없어졌다고 알아챌 리 없잖아. 에휴, 개씨발.\n\n일지 55:\n음, 고고학자들이 지금 몇몇 애들이랑 같이 밑에 있어. 걔네들 인디아나 존스 같은 타입은 아니야. 20피트 아래로 내려가 본 적도 없을걸. 과학자들 베이비시터 노릇 하느라 애들 임무에서 빼는 거 진짜 싫은데, 얘네 다치면 언제까지 폐쇄될지 아무도 몰라.\n\n일지 58:\n또 다른 팀을 데려온다고? 맙소사, 그냥 동굴 벽화잖아! 그게 좀 대단한 거긴 하지만, 얘네들이 그거조차 감당 못 한다는 거야?
+snippet	EPA: Report All Potential Containment Breaches [3873643]	EPA: 모든 돌파 가능성이 있는 봉쇄구역은 보고하시오 [3873643]
+snippet	ERROR!  Access denied!  Unauthorized access will be met with lethal force!	오류! 접속 거부됨! 미인가 접속 시도시 무력이 사용됩니다!
+snippet	ERROR:  SIGNAL DISCONNECT	오류: 신호 끊김
+snippet	Earlier conjecture that revivification occurred only in humans was premature.  Per earlier experiments, exposure introduces a persistent, low level infection in all mammal subjects, but quickly enters a form of stasis and seems to go dormant.  In most of our experimental subjects this has been enough to trigger mutagenicity, but not revivification.  New tests on a wider range of subjects seem to suggest that larger mammals - dogs and monkeys, thus far - are susceptible to both effects.	소생이 인간에게만 일어난다는 추측은 성급했다. 이전 실험에서 XE037 노출은 모든 포유류에 낮은 수준의 지속적 감염을 일으켰지만 곧 비활성화 상태에 들어가 잠복하는 듯했다. 대부분의 피실험체에서는 변이만 일어났고 소생은 나타나지 않았다. 그러나 새로 진행된 더 다양한 시험에서는 개와 원숭이 같은 큰 포유류가 변이와 소생 모두에 취약하다는 결과가 나왔다.
+snippet	East <city> Realty!	동부 <city> 부동산
+snippet	Emergency Containment Entrance	비상 격리 출입구
+snippet	Emergency Message	비상 메시지
+snippet	Empty lot for sale!	공터 판매중!
+snippet	Empty lot, great for your small business! Call <full_name> at 555-2117!	이 공터에서 사업을 시작하기 원하시면 전화하세요 <full_name> 555-2117!
+snippet	EnviroCom OS v2.03 - Basement Access	EnviroCom OS v2.03 - 지하실 접근
+snippet	Estate sale!	부동산 판매!
+snippet	Evac shelter computer	비상 대피소 컴퓨터
+snippet	Everyone's dead Dave	모두 죽었어 데이브
+snippet	Experimental Weapons Storage	실험 무기 보관소
+snippet	External power management	외부 전력 관리
+snippet	FEMA: FUCKIN EAT MY ASSHOLE	FEMA: F빠르게 E이꼬라지로만든 M망할 A애미뒤진새끼들
+snippet	FERTILIZER	바료
+snippet	FOLLOW THE CHEMTRAILS	화학비행운을 따라가
+snippet	FUCK CHINA	중국 좆까
+snippet	FUCK THE COMMUNISTS	빨갱이 좆까
+snippet	FUCK YOU	좆까
+snippet	Facilities security has been scrambling to hold onto their security contractors due to the massive uptick in fatalities; a decision was made to procure a number of semi-autonomous turrets and to increase safety.  Few of us are comfortable working with a gun over our shoulders being run electronically by a glorified mall cop, but we're assured it's safer for all of us.  We'll get Melchior to assist with AI threat recognition, which will make everyone a little more comfortable I think.	요즘 사망자가 너무 늘어서 보안팀이 계약직 경비 인력을 붙잡느라 난리가 났다. 그래서 반자율 터렛을 들여와 안전을 강화하기로 한 거지. 어깨 뒤에서 총을 겨누는, 전자식으로 움직이는 ‘겉만 번지르르한 쇼핑몰 경비’랑 같이 일하는 게 편한 사람은 거의 없지만… 뭐, 모두를 위해 안전하다고 하니 믿어야지. 멜키오르를 써서 AI 위협 인식 기능을 넣을 거다. 그러면 다들 좀 더 마음이 놓이지 않겠나.
+snippet	Following S37ZBE's fallout, IT has noted far too many attempts have been made to access other teams' drives and terminals, including certain unofficial directories.  Lack of sufficient monitoring means we have been unable to pinpoint the bad actors, but IT has proposed automatically dispatching the UGV's as a deterrent.	S37ZBE 사태 이후, IT 부서는 다른 팀의 드라이브와 터미널, 그리고 일부 비공식 디렉토리에 접근하려는 시도가 지나치게 많이 발생했다고 보고했습니다. 감시가 충분치 않아 해당 가해자를 특정할 수는 없었지만, IT는 억지 수단으로 UGV를 자동 배치할 것을 제안했습니다.
+snippet	For Sale - 555-8485 - Sunset Realty	판매중 - 555-8485 - 선셋 부동산
+snippet	For hiking, skiing, and enjoying nature.	등산과 스키, 그리고 자연을 즐기기 위한 장소입니다.
+snippet	Full Service Lawn Care - 555-4628 - Tuffy Lawns	잔디 관리 전문회사 터피 - 555-4628
+snippet	Funeral Toll	장례식 종소리
+snippet	GLASS	유리
+snippet	GOVERMENT DID THIS TO US	정부 탓이야
+snippet	GRAVEL	자갈
+snippet	Garage Sale - Sunday, April 25th	중고 물품 세일 - 4월 25일 (일)
+snippet	Gathering Toll	집회 종소리
+snippet	Geiger counter readout	가이거 카운터 판독
+snippet	General Carlsberg wanted us to figure out what's going on with the bot AI.  Apparently the fat-cat defense contractors' toy has issues SEEING THE FUTURE more than a few seconds ahead, so it doesn't always get IFF right if it doesn't have a human supervisor.  Build a robot that is literally prescient and you get this kind of bitching.  The Director sent 'em back with a note that we're scientists, not firmware devs.	칼스버그 장군은 로봇의 인공지능에 대체 무슨 문제가 있는건지 알아내라고 지시했다. 현재 돼지같은 부자 나리들을 지키는 경호 계약에 투입된 장난감들이 몇 초 이상의 미래를 예측하는 문제가 있어, 인간 감독관이 없다면 피아식별이 제대로 이뤄지지 않는다. 문자 그대로의 예측 능력이 있는 로봇을 만들면 겪게 되는 좆같은 일이다. 감독관은 그 작자들한테 우리는 과학자지, 펌웨어 개발자가 아니라는 메모를 적어 돌려보냈다.
+snippet	Genome drive policy: no personal samples.  I don't care how cute the lab tech's puppy is, we're not running the sequencer for it.  The last time someone slipped a stray through, the drive was mislabeled and ended up in Biohazard.	게놈 드라이브 정책: 개인 샘플은 금지입니다. 연구소 직원의 강아지가 아무리 귀엽더라도, 그걸 위해 순서기를 가동하지는 않을겁니다. 지난번에 누군가가 떠돌이 샘플을 몰래 끼워넣었을 때, 드라이브의 라벨이 잘못 표기되었던 결과 생물재해가 일어났습니다.
+snippet	Get Apples n Ciders!	사과와 사과주 판매 개시!
+snippet	Given the current population projections, PE065 deployment is no longer feasible.  We simply haven't the stock.  Remaining chemical and psychopharmacological department assets are being assigned to Dr. Sattler's PE070 project.	현재의 인구 추계를 감안하면, PE065의 개발은 현실적으로 불가능해졌다. 더 이상 남은 것이 없다. 남은 화학물질과 정신의학 설비는 새틀러 박사의 PE070 프로젝트로 이관되었다.
+snippet	Good riddance	속이 다 시원하다
+snippet	HAY	건초
+snippet	HICKORY	히코리 나무
+snippet	HOLE #1	1번 홀
+snippet	HOLE #10	10번 홀
+snippet	HOLE #11	11번 홀
+snippet	HOLE #12	12번 홀
+snippet	HOLE #13	13번 홀
+snippet	HOLE #14	14번 홀
+snippet	HOLE #15	15번 홀
+snippet	HOLE #16	16번 홀
+snippet	HOLE #17	17번 홀
+snippet	HOLE #18	18번 홀
+snippet	HOLE #2	2번 홀
+snippet	HOLE #3	3번 홀
+snippet	HOLE #4	4번 홀
+snippet	HOLE #5	5번 홀
+snippet	HOLE #6	6번 홀
+snippet	HOLE #7	7번 홀
+snippet	HOLE #8	8번 홀
+snippet	HOLE #9	9번 홀
+snippet	Happy 10th Birthday <given_name>!	10번째 생일 축하해, <given_name>!
+snippet	Hardware Storage	철물 창고
+snippet	Have you seen it vagabond?  The road to heaven?  Everytime I breathe the fumes of decay in this broken world, I get one step closer to heaven.  But when I see a child crying for its mother or a father throwing himself to the horde to save his family, I go one step further apart from heaven.  What does this mean?  If I am going to die a sinner, I may as well take as many horrors with me and go down hell a legend.  Those post-apocalyptic poets better sing of me!  I am Johann de Winsdal, remember that.	방랑자여, 그 길을 본 적이 있는가? 천국으로 가는 길 말이야. 이 부서진 세상에서 부패의 악취를 들이쉴 때마다, 나는 천국에 한 걸음 더 가까워지는 기분이 든다. 하지만 어머니를 찾아 우는 아이나 가족을 지키기 위해 무리 속으로 몸을 던지는 아버지를 볼 때면, 천국에서 한 걸음 더 멀어지지. 이게 무슨 뜻일까? 어차피 죄인으로 죽을 거라면, 차라리 가능한 한 많은 괴물들을 끌고 지옥으로 내려가 전설이 되리라. 종말 이후의 시인들이 나를 노래하게 해주마! 나는 요한 드 윈스달이다, 기억해라.
+snippet	Hazardous Materials Containment	위험 물질 보관
+snippet	Hell in <city>	<city>의 지옥
+snippet	Hendelson exposed a lab mouse to XE037 under control conditions.  I'm not sure how he got permission for the project.  The results were interesting: rapid uptake into the mouse's cellular tissue followed by what we presume to be a die-off, fitting previous observations that XE037 doesn't seem to be able to survive outside its native planar material.  XEDRA command is authorizing a biological research wing to take over XE037 property analysis.	헨델슨은 통제된 조건에서 실험용 쥐에 XE037을 노출했다. 그가 어떻게 이 프로젝트의 허가를 받았는지는 알 수 없다. 결과는 흥미로웠다. 쥐의 세포 조직에 빠르게 흡수된 뒤 곧 죽어 나갔는데, 이는 XE037이 본래 차원 물질 밖에서는 살아남지 못한다는 기존 관찰과도 일치한다. 이에 따라 XEDRA 지휘부는 XE037 성질 분석을 생물학 연구 부서에 맡기기로 했다.
+snippet	Here lies a beloved father to his doted children	사랑스러운 아이의 소중한 아빠 잠들다
+snippet	Here lies my best friend	나의 절친, 여기 잠들다
+snippet	Here lies our beloved friend	여기 우리의 친구가 잠들다
+snippet	Herrera's group retained copies of the source General Carlsberg asked us to look into; with several of our facilities no longer responding, or other teams essentially 'going down with their ships', they've done their best to adapt the code to operate without Melchior's guidance.  It's likely several revisions old now, and mostly shoots at anything humanoid shaped with a heat signature, but our hope is it'll buy us all some time.	에레라 쪽에서 칼스버그 장군이 맡긴 코드 사본을 갖고 있었어. 우리 시설 몇 군데가 연락이 끊기거나, 아예 다른 팀들이 ‘배와 함께 가라앉은’ 상황에서, 그쪽이 멜키오르 없이도 돌릴 수 있게 코드를 손본 거지. 오래된 버전이라 지금은 그냥 열 신호가 있는 인간형이면 닥치는 대로 쏘지만… 그래도 조금이나마 시간을 벌어줄 거라 믿고 있어.
+snippet	High Risk Subject Containment	고위험 실험체 격리실
+snippet	High Security Consolidated Computerized Bank of the Treasury	고등 보안 통합 전산화 은행
+snippet	Hydrocarbon Materials Storage Control	탄화수소 저장고 제어기
+snippet	I <3 <full_name>.	난 <3 <full_name>
+snippet	I SAW IT ISAWITWITHMYEYESITWASTHEHUMANS	봤어 내가봤어내눈으로똑똑히봤어그놈들인간이었어
+snippet	I don't know how it happened, but a janitor managed to activate the portal while cleaning the lab, shifting in an assortment of prehistoric fauna.  Security was called in immediately but was unable to save the janitor from being torn apart.  By the time the confusion settled, all the fauna had been terminated.	어떻게 한 건진 모르겠지만, 청소부 한 명이 연구실을 청소하는 도중 포탈을 활성화 시켰고, 온갖 종류의 선사시대 동물들이 포탈을 통해 넘어왔다. 경비 부서가 즉시 소집되었으나, 그 청소부가 갈기갈기 찢기는 것을 막을 수는 없었다. 혼란이 가라앉을 무렵, 전이된 동물들은 모두 제거되었다.
+snippet	I have a secure and loving relationship with your mom and you're going to need to come to terms with that.\n\nDo you want to talk about it?  You know where to find me.  Love you sweety.	난 네 엄마와 굳건하고 애정 깊은 관계란다. 너도 슬슬 알아야지.\n\n이 건에 대해 이야기하고 싶니? 내가 어디 있는지는 알겠지. 사랑한다, 아가.
+snippet	I hope you feel better up there	그곳에서는 더 잘 지내길 바래
+snippet	I left my wallet in <city>	<city>에 지갑을 두고 왔어.
+snippet	I sometimes dream of a time before all this.	가끔 이 모든 꼴이 일어나기 전이 꿈에 나와
+snippet	I stretch my palm towards the open astral firmament.  It is purple and golden, streaks of azure and crimson flaring the dreamscape.  As I lie in my own blood, wet and rustic, I ponder over the endless questions that plague my mind.  What is a man but a living creature?  What is the undead but another form of life?  My loving parents, grandparents, and even children had to pass on and yet their flesh still roam the earth.  May Allah bless me with eternal sleep.  Never forget, Ayaan, what made you, YOU.  That all creation is Mind, and every effect a mental phenomena.	내 손을 저 높은 천상을 향해 뻗는다. 자줏빛과 금빛으로 물들어, 푸르고 붉은 줄무늬가 몽경을 빛낸다. 스스로의 피웅덩이에 드러누워 볼품없이 젖은 채로, 내 마음을 물들이는 끝없는 질문에 사로잡힌다. 살아있지 않은 인간은 무엇인가? 망자들이 삶의 또 다른 방식이 아니라면 무엇일까? 사랑하는 부모님, 조부모님, 그리고 아이들조차 죽었거늘 그들의 육신은 여전히 대지를 노닌다. 알라께서 내게 영원한 잠을 내려주시기를. 아얀, 무엇이 널 만들었는지 결코 잊지 마라. 모든 것은 마음이 만들어낸 것이요, 정신의 기적이라.
+snippet	I swear they are talking to me.  No one believes me.  No one understands.  They whisper to me, at night, in the dark.  Please, please, make them stop.	그들이 정말로 내게 말하고 있어. 아무도 내말을 믿어주질 않아. 아무도 날 이해못해. 그들이 내게 속삭여, 밤에, 어둠속에서, 제발, 제발, 그들을 멈춰줘.
+snippet	I swear, working here is like running a preschool.  Vaughn and Kohler set up a live fire version of the new modified UGV that Davids and Amad have been working on.  Then they left it in their office, turned on, with IFF fully active.  Davids and Amad screamed like children before getting hosed down… with paintballs.  I guess they must have stayed up all night modifying the stupid thing's loadout.  On the bright side, it was funny, and really emphasized how completely terrible their IFF still is.	맹세컨대, 여기서 일하는 건 마치 유치원을 운영하는 것 같다. 본과 쾰러는 데이비드와 아마드가 작업하던 새로 개조된 UGV의 실사격 버전을 설치했다. 그리고는 그것을 사무실에 켜둔 채, IFF를 완전히 활성화한 상태로 두고 갔다. 데이비드와 아마드는 아이들처럼 비명을 지르며, 페인트볼 세례를 받았다. 아마도 밤새도록 그 멍청한 장비의 장비 구성을 바꿔댔던 모양이다. 긍정적으로 보자면, 꽤 웃겼고, 그들의 IFF가 얼마나 형편없는지를 확실히 보여줬다.
+snippet	I will always remember you	내가 늘 기억할게
+snippet	I write these words upon stone for I know my time is short.  In peace may you rest Martha.  Timothy, I'm sorry I treated you the way I did.  I'm sorry.  And Benjamin, I pray to the Lord that you reached the refugee center safely.  I know it was tough leaving me, but please, stay strong for momma and me.  I love you son.  May Divine Providence guide you to these words one day.  This is my final say.	나한테 남은 시간이 얼마 남지 않았기에 돌 위에 이렇게나마 쓴다. 마사, 편히 쉬어라. 티모시, 네게 했던 일들을 사과하고 싶다. 미안해. 벤자민, 부디 피난시설에 안전하게 도착했기를 신께 기도할게. 내가 먼저 떠나게 돼서 미안하지만, 네 엄마와 날 위해서라도 견뎌다오. 사랑한다, 아들아. 주께서 언젠가 이 글을 네게 보여주시기를. 이게 내 유언이다.
+snippet	IRON	철
+snippet	If the dead get back up, is there a chance for resurrection?  Who is going to pray for them?  Who shall save them?  In this world, death is already redemption.  So what of the undead?	죽은 자가 일어난다면, 부활도 일어날까? 누가 기도하겠는가? 누가 구하겠는가? 이 세상에 이미 죽음은 구원인 것을. 이제 누가 망자인가?
+snippet	Im gonna kill u <given_name>	널 죽이겠다 <given_name>
+snippet	In memoriam:\n<full_name>\n<full_name>\n<full_name>\n<full_name>\n<full_name>\nI would not be alive without all of you.  I will not forget.	이들을 기억하며:\n<full_name>\n<full_name>\n<full_name>\n<full_name>\n<full_name>\n너희가 아니었다면 내가 어떻게 지금 살아있었을지. 절대 잊지 않으마.
+snippet	Incidence of post-mortem mutation seems to depend on several factors - leading candidates include type and amount of damage sustained leading to expiration, proximity to other revived individuals, time since colonization by XE037, and the body mass of the subject.	사후 변이 발생은 여러 요인에 좌우되는 것으로 보인다. 대표적인 요인으로는 사망에 이른 손상의 유형과 정도, 다른 소생 개체와의 거리, XE037 감염 이후 경과 시간, 그리고 피실험체의 체질량이 있다.
+snippet	Install Repeater Mod	중계기 모듈 설치
+snippet	Irradiation Facility Operation Console	방사능 시설 조작 콘솔
+snippet	It looks like this used to be a welcome sign, but all of the bullet holes make it a little hard to tell	한때 환영 표지판이었던 것 같지만, 총알자국이 잔뜩 나있는 것을 보니 퍽이나 환영해주는 것도 같습니다.
+snippet	It seems to have gone as we'd hoped it would.  XE037 levels have plateaued in the environment, across all the testing sites.  It's just a trace alien contaminant in our world now, I guess.  I don't see any way this could cause long term problems.	다행히 우리가 바란 대로 일이 진행된 것 같다. 검사 지역 전역에서 XE037 수준이 안정적으로 유지되고 있다. 사실상 우리 세계에 새로 등장한 오염물질의 일종이 된 것 같다. 이것만으로 어떤 장기적 문제가 발생할 것 같지는 않다.
+snippet	Jakobson insists that S37ZBE must continue, despite the extreme security and safety risks.  Nearly half of our security forces have been redirected to the S37ZBE project, simply to deal with the occasional escape of a subject.  We have requisitioned military assistance at facilities involved in the project.	야콥슨은 심각한 보안과 안전상의 위험에도 불구하고 S37ZBE를 계속해야 한다고 주장한다. 피실험체의 간헐적인 탈출만으로도 보안 인력의 절반 가까이가 프로젝트에 투입된 상황이다. 이에 우리는 프로젝트 시설에 군사 지원을 요청했다.
+snippet	Jakobson was killed today by one of S37ZBE's subjects; ironic considering how hard he fought to keep the project active.  Alarmingly, his corpse revivified immediately.  This suggests that XE037 may have contaminated the lab at large.  Even more alarmingly, we received an alert from Dr. Dionne in XEDRA-12 that they have detected similar signs of cross-contamination with XE037.  How can this have happened?  Even during the breach last week, we managed to keep containment protocols active!	야콥슨이 오늘 S37ZBE 피실험체 하나한테 살해당했다. 그가 그간 프로젝트 유지를 위해 애써온 것을 감안하면 퍽 아이러니한 일이다. 두렵게도, 그의 시신은 즉시 소생되었다. 이는 XE037이 연구소 전반을 오염시켰을 가능성을 시사한다. 보다 두려운 사실은, XEDRA-12의 디온 박사가 그들 또한 XE037 교차 오염을 암시하는 유사한 징후를 발견했다는 경고를 보내온 것이다. 이런 일이 어떻게 가능한거지? 지난 주의 침입 사태가 벌어진 동안에도 우리가 격리 프로토콜을 유지하려 얼마나 애썼는데!
+snippet	KENTUCKY COFFEE	켄터키 커피
+snippet	LOGS	통나무
+snippet	Laboratory Train Controls	실험실 열차 조작
+snippet	Leave No Trace.	쓰레기를 버리지 마시오.
+snippet	Leave What You Find.	자연을 건드리지 마십시오.
+snippet	Library Entrance	도서관 입구
+snippet	Lock Door	문 잠그기
+snippet	Log Console	로크 콘솔
+snippet	Lot SOLD!	공터 판매중!
+snippet	Lot for sale!	공터 판매중!
+snippet	MANIFEST	화물 목록
+snippet	MAPLE	단풍나무
+snippet	MEN	남자
+snippet	MINE OPERATIONS SUSPENDED; CONTROL TRANSFERRED TO AMIGARA PROJECT UNDER IMPERATIVE 2:07B.\nFAULTLINE SOUNDING HAS PLACED DEPTH AT 30.09 KM.\nDAMAGE TO FAULTLINE DISCOVERED; NEPOWER MINE CREW PLACED UNDER ARREST FOR VIOLATION OF REGULATION 87.08 AND TRANSFERRED TO LAB 89-C FOR USE AS SUBJECTS.\nQUALITY OF FAULTLINE NOT COMPROMISED.\nINITIATING STANDARD TREMOR TEST…	광산 작업 중단됨; 통제권이 명령 2:07B에 의거해 아미가라 프로젝트로 이전됨.\n단층선 측정이 30.09km 깊이에서 시행됨.\n단층에 손상 확인됨; 손상을 일으킨 광산 작업원은 87.08번 규정 위반으로 체포되어 89-C 연구소에 실험체로 이송됨.\n단층선 품질이 정상 보증되지 않음.\n표준 진동 실험 개시...
+snippet	MOM	엄마
+snippet	Magazine Entrance	탄약고 입구
+snippet	Maintained by the <city> church.	<city> 교회 소관.
+snippet	Manifest	화물 목록
+snippet	Marketing transdimensional-obtained rare radioisotopes as "produced by an experimental reactor" has not just worked for funding, but paid off in infrastructure.  The government has authorized the construction of multiple radioisotope thermal generators as backup power in the hot labs.  Turns out they're cheaper when you can get plutonium at a discount.	초차원에서 얻은 희귀 방사성 동위원소를 “실험용 원자로에서 생산된 것”이라고 홍보한 것은 단순히 자금 확보에만 효과가 있었던 것이 아니라, 기반 시설 확충에도 기여했다. 정부는 고위험 연구소의 비상 전력용으로 다수의 방사성동위원소 열발전기 건설을 승인했다. 플루토늄을 싸게 구할 수 있으면 훨씬 저렴하게 만들 수 있는 것으로 드러났다.
+snippet	May <given_name> and their family rest in peace	<given_name>(과)와 가족들의 명복을 빕니다.
+snippet	May God grace you with peace, and may He do so for the living as well	신께서 네게 평화를 주셨기를, 그리고 우리에게도 그러시기를.
+snippet	Medical Storage Access	의료 저장고 접근
+snippet	Medical Supply Access	의약품 보급소 접근
+snippet	Melchior is still operating below ten percent spec.  It's mostly a power cost issue: it just takes too much wattage to open as many microportals as they want, according to the team in XEDRA-03.  As usual, admin wants us to get the efficiency up without changing the power requirements and without any new tech from the eggheads.	멜키오르는 여전히 기본 사양 대비 10% 미만으로 작동 중이다. 대부분 동력 문제다. XEDRA-03 팀에 따르면, 저들이 원하는 만큼 초소형 포탈을 여는 것은 전력을 지나치게 많이 소모한다. 늘 그렇듯이 관리자는 전력 수요량을 바꾸지 않고, 똑똑이들한테 새로운 기술을 요구하지도 않고 효율을 높이기를 원한다.
+snippet	Men	남자
+snippet	Minimize Campfire Impacts.	캠프파이어는 최대한 간소하게 하십시오.
+snippet	Missile Controls	미사일 제어기
+snippet	Mk IV Algorithmic Data Analyzer	Mk IV 알고리즘 자료 분석기
+snippet	Moving away sale!	폐업 정리 할인!
+snippet	Mr. <family_name> is a vampire!	<family_name> 씨는 뱀파이어다!
+snippet	Municipal City Dump	일반 쓰레기통
+snippet	N = R * fp * ne * fl * fi * fc * L  drake was right	N = R * fp * ne * fl * fi * fc * L 드레이크가 옳었어
+snippet	NO Diving!	다이빙 하지 마시오!
+snippet	NO Dumping!	쓰레기 투기 금지!
+snippet	NO ONE IS COMING FOR US	우릴 구하러 올 놈은 없어
+snippet	NO ONE LEFT HERE MOVE ON	여기서 도망친 놈은 없어 움직여
+snippet	NO Running!	뛰지 마세요!
+snippet	NO diving in the shallow end!	얕은 곳에서 다이빙 하지 마시오!
+snippet	NO lifeguard on duty!	안전요원이 없습니다!
+snippet	NO lifeguard on duty, swim at own risk!	안전요원이 없습니다. 수영에 주의하세요!
+snippet	NO running!	뛰지 마세요!
+snippet	Nanomaterial Storage Control	나노제작물질 저장고 제어기
+snippet	No Overnight Camping.	야영 금지.
+snippet	No motorized vehicles.	전동차 운행은 삼가주십시오.
+snippet	Nuclear Materials Storage Control	핵물질 저장고 제어기
+snippet	OAK	참나무
+snippet	OPEN 24/7!	24시간 오픈!
+snippet	One of the probes captured some images of various things from 020XE that appear to be related to XE142.  It looks like there are variant organisms that form some kind of symbiotic relationship with the XE142's we're familiar with.  They were unable to procure a sample: it was much more hostile than the mostly docile XE142 we've come to know and love.	탐사 프로브가 020XE에서 XE142와 관련된 것으로 보이는 존재들의 영상을 확보했다. 이들은 우리가 아는 XE142와 공생 관계를 맺는 변종 개체로 보인다. 그러나 시료 확보에는 실패했는데, 우리가 이제는 익숙하고 온순하다 여기는 XE142와 달리 훨씬 더 적대적이었다.
+snippet	Open Armory Door	무기고 문 개방
+snippet	Open Storage Chambers	저장고 보관문 개방
+snippet	Open Storage Door	보관문 개방
+snippet	Open Vault	금고 열기
+snippet	Open doors	문 개방
+snippet	Open sunrise to sunset, everyday besides Sundays	일출에서 일몰까지, 일요일 제외한 매일 운영
+snippet	Operating Theater Access Control	수술실 접근 제어판
+snippet	Our chemical department has made great strides in the production of a concentrated mutagen, derived from samples of PE012.  They still can't tell us how it works, but brass has okayed experimentation anyway.  I love working here.	우리 화학부가 PE012 샘플에서 파생된 농축 뮤타젠 생산에 큰 진보를 이뤘다. 그 친구들은 아직도 그게 대체 어떻게 작동하는지 정확히 설명하지는 못하지만, 브래스가 아무튼 그 실험을 허가했다. 여기서 일하니 참 행복하네.
+snippet	Our chemical department has perfected an untargeted stem cell treatment based on mutagen fed self-origin raw material.  Consumption of the treatment will reverse the effects of mutation, and may even treat congenital defects.  This substance has been denoted PE018.	우리 화학부가 자가기원 원자재 기반 뮤타젠을 기초로 하는 비표적 줄기세포 치료를 완성했다. 치료가 적용되면 뮤타젠의 효과를 되돌리고, 선천성 결함도 치료할 수 있다. 이 물질은 PE018로 명명됐다.
+snippet	Our cloning department has failed to produce results.  In vats containing stem cell treatments, XE037, and control vats, the subjects simply disintegrated.  This suggests that XE037, while compatible with subprime lifeforms, shows only destructive effects on prime plane lifeforms.	클로닝 부서가 결과물을 내놓는데 실패했다. XE037 줄기세포 치료제가 담긴 드럼통과 통제용 드럼통에서, 피험체는 분해되었을 뿐이다. 이는 XE037이 하위 생명체와는 호환되는 반면, 주요 생명체에게는 파괴적인 효과만을 불러일으킴을 시사한다.
+snippet	Our efforts to characterize exactly how the mutagens work have met with no success.  The working theory is that XE037 is somehow able to imprint with the phenotypic end product of an entire gene sequence, and reimpose that effect on a target, starting at a microcellular level and rapidly spreading to tissue, organ, and organ systems.  Still, there is little to no evidence of tampering at the genetic level.  We can't determine what is enforcing the changes, but it must be supplanting the genetic machinery directly.	뮤타젠이 정확히 어떻게 작동하는지 특정하려는 노력은 아무런 성과도 거두지 못하고 있다. 현재의 이론은 XE037이 어떻게든 전체 유전 단계의 최종 표현물에 그 영향을 남기고, 효과를 개체 전체에 퍼뜨린다는 것이다. 미세포 수준에서 시작해 신속하게 조직, 장기, 기관계 전체로 퍼지는 것인데, 유전적 단계에서의 작용에 대한 뚜렷한 근거는 아직도 없다. 무엇이 변화를 일으키는지 확정내릴 수가 없지만, 분명 유전 기계를 직접 대체하는 형식일 것이다.
+snippet	Our hope that XE037 contamination was self-limiting was pure optimism.  We're detecting significant jumps in human populations now, including among our own personnel.  God, it's in me, even as I write this I have to acknowledge the fact.  We haven't got a choice but to engage maximum prejudice.  We're meeting with the military tomorrow to desilo the facilities and begin a full scale war on XE037.	XE037 오염이 자기통제되고 있을 것이라던 우리의 희망은 순전히 낙관론으로 드러났다. 인구수가 명백히 증가된 것이 확인되었다. 우리 인원까지 포함해서. 주여, 놈이 내 안에 있다. 지금 이 글을 쓰는 동안에도 말이다. 사실을 인정할 수밖에. 우리한테는 최대한의 선입관을 가지는 것 밖에 선택지가 없었다. 시설 폐쇄를 중단하고 XE037에 대한 총력전을 개시하기 위해 군 쪽과 내일 회의를 진행할 것이다.
+snippet	Our lifeform extraction program continues to produce samples laced with XE037.  It is in mineral, water, and biological samples from dimension designate 000XE.  It is extremely difficult to analyze: we are mostly aware of its presence through mass shadows.  Dr. Takatoshi suggests it might be a dimensional variant of dark matter.	생명체 추출 프로그램은 여전히 XE037이 섞인 시료를 생산하고 있다. 그것은 000XE 차원에서 온 광물, 물, 그리고 생물 시료 모두에서 발견된다. 분석은 극도로 어렵고, 우리는 주로 질량 그림자를 통해서만 그 존재를 인식한다. 타카토시 박사는 이것이 차원 변종 암흑물질일 수 있다고 제안한다.
+snippet	Our research on teleportation has ground to a halt.  For some reason, the creation of a long-range transportation device eludes us, and one can transfer no further than 30 meters.	공간이동에 대한 연구가 답보상태이다. 왜인지는 모르지만 30m 이상 이동하는 공간이동 장치의 개발은 계속 실패하고 있다.
+snippet	Our security department has identified several key flaws.  Though our surface entrance is quite secure, there are several possible points of entry below the surface.	보안 부서에서 몇 가지 주요 결함을 발견했습니다. 지상 입구는 보안이 극도로 높지만, 지하로 진입 가능한 지점이 일부 존재합니다.
+snippet	PAPER	종이
+snippet	PE050 Storage	PE050 저장고
+snippet	PE062, our "cure" for XE037 contamination, has neared perfection.  Sadly, the production of PE062 is a costly and time-consuming process.  What is more, the substance shows no effect on postmortem subjects whatsoever; a substance which renders XE037 inert after it has activated would be immensely useful in the case of an outbreak.	우리의 XE 오염 "치료제"인 PE062는 이제 거의 완벽해졌다. 안타깝게도, PE062의 생산은 시간과 비용이 상당히 필요한 과정이다. 더군다나 이미 사후소생을 거친 개체에게는 효과가 없다. XE037이 활성화되었을 때 이를 비활성화시키는 이 물질은 대감염 발발시 굉장히 유용할 것이다.
+snippet	PE065 Storage	PE065 저장고
+snippet	PE070 Storage	PE070 저장고
+snippet	PEACH	복숭아
+snippet	PEAR	배
+snippet	PINE	소나무
+snippet	PLASTIC	플라스틱
+snippet	PLEASE  No fish cleaning or dish washing.	절대로 여기서 물고기를 손질하거나 설거지를 하지 마십시오.
+snippet	PLUM	자두
+snippet	POPPY	양귀비
+snippet	Part of the security detail watching the CC samples got put off by the echoing behavior, and actually broke containment to try to shoot the thing.  No word on what could possibly have possessed him to attempt that.  Normally we'd be demoting him to test subject, but there wasn't much left of him to demote.  CC-11 was successfully recaptured with no further casualties.	CC 표본을 감시하던 보안 인원 중 하나가 반향 행동에 겁을 먹고 격리를 뚫은 뒤 사격을 시도했다. 왜 그런 짓을 했는지는 알 수 없다. 원래라면 피험자로 강등했겠지만, 남은 게 거의 없어 강등할 수도 없었다. CC-11은 추가 피해 없이 무사히 재포획되었다.
+snippet	Pharmacy	약국
+snippet	Plan Ahead and Prepare.	계획을 수립하고 행동하십시오.
+snippet	Please Keep Off The Grass	잔디밭 출입 금지
+snippet	Please Slow Down	감속하시오
+snippet	Please be respectful of the machines! Automated security in use.	기계를 좀 소중히 대해주세요! 자동화 보안 장치 작동중.
+snippet	Please do not touch or climb on display.	전시물을 만지거나 타고 오르지 마시오.
+snippet	Please don't feed the wildlife.	야생동물에게 먹이를 주지 마시오.
+snippet	Please don't litter, keep the trail nice!	쓰레기를 버리지 말아주세요, 여행을 멋지게!
+snippet	Please respect the cemetery	묘지를 존중해 주세요
+snippet	Please stay on trail.	산길에서 벗어나지 마십시오.
+snippet	PolCom OS v1.47 - Armory Access	PolCom OS v1.47 - 무기고 접근
+snippet	PolCom OS v1.47 - Evidence Locker Access	PolCom OS v1.47 - 증거물 금고 접근
+snippet	PolCom OS v1.47 - Supply Room Access	PolCom OS v1.47 - 보급품 저장소 접근
+snippet	Polyphemus Security - 555-1112-  "Keeping an Eye Out since 1987"	폴리페무스 경비업체 - 555-1112 - "1987년부터 줄곧 경비 중"
+snippet	Post-mortem revivification of subject T3D was arrested by an immediate autopsy per XEDRA-40's new protocol: we weren't looking to study zombies today.  The internal changes were significant, with large parts of the subject's internal anatomy replaced with new or duplicated organs.  Dr. Versed over in Entomology is convinced some of his organs are scaled-up derivations of fruit fly anatomy now.	피험자 T3D의 사후 재생은 XEDRA-40의 새로운 지침에 따라 즉각 부검으로 중단되었다. 오늘은 좀비 연구를 하려던 게 아니었기 때문이다. 내부 변화는 심각했으며, 신체의 주요 장기 상당 부분이 새로운 장기나 중복된 장기로 대체되어 있었다. 곤충학 부서의 버스트 박사는 일부 장기가 초파리 해부학을 확대 적용한 것이라고 확신하고 있다.
+snippet	Power Management	전력 관리
+snippet	Prisoner Containment Entrance	죄수 봉쇄실 출입구
+snippet	Private Property - No Trespassing	사유지 - 출입금지
+snippet	Private Property!	개인 사유지!
+snippet	Private Property: No Trespassing	사유지 출입금지
+snippet	Private property.  No trespassing!	사유지입니다. 출입금지.
+snippet	Probe XC-3 returned with the soil samples Dr. Takatoshi requested.  As she predicted, the samples were absolutely loaded with rare isotopes: just in that 100 gram sample, there was five times as much plutonium-244 as in the entirety of the Earth's crust, for example.  We've sent it on to phys chem for further characterization, but it's clear enough.  A few kilos of dirt from 021XC could provide enough unobtainium to make XEDRA very, very rich.	탐사 프로브 XC-3가 타카토시 박사가 요청한 토양 시료를 회수해왔다. 그녀의 예측대로 시료에는 희귀 동위원소가 가득했다. 예를 들어 단 100g 만으로도 지구 지각 전체보다 다섯 배 많은 플루토늄-244 가 들어 있었다. 시료는 추가 분석을 위해 물리화학팀에 넘겼지만 결론은 이미 명확하다. 021XC 의 흙 몇 kg이면 XEDRA 를 엄청나게 부유하게 만들 언옵테늄이 충분하다.
+snippet	Probe radiation levels	방사능 수준 확인
+snippet	Program S37ZBE, investigation of XE037 on inert human bodies, is making great strides.  Recently we found that XE037 has no effect when introduced to a deceased body; revivification only occurs when the subject is exposed to XE037 prior to expiration.	무기력한 인체에 대한 XE037 투여에 대해 조사하는 S37ZBE 프로그램은 장족의 진보를 이루어내었습니다. 최근 우리는 XE037이 시체에는 아무런 효과를 발휘하지 않음을 알아내었습니다; 소생은 오직 피험체가 숨이 다하기 전에 XE037에 노출되었을 때만 이루어졌습니다.
+snippet	Property for sale!	부동산 판매 합니다!
+snippet	Property for sale, call <city> Real Estate at 555-8255!	구매자 모집중, 555-8255 로 <city> 부동산에 전화하세요!
+snippet	Prospect Realty - Open House	현실을 꿈꾸세요 - 모델하우스
+snippet	RESTRICTED AREA! AUTHORIZED PERSONNEL ONLY	제한 구역! 관계자 외 출입 금지
+snippet	RESTRICTED AREA\nAuthorized personnel and registered vehicles only.  Photography prohibited.  Please have your identification ready.	제한 구역\n인가된 인원 및 등록된 차량만 접근 가능. 촬영 금지. 인가 증명서를 준비하시오.
+snippet	RIP humanity	고 인류의 명복을 빔
+snippet	ROCKS	암석
+snippet	Re-elect <family_name> for City Council	<family_name>(을)를 다시 시의회로
+snippet	Read logs	로그 열람
+snippet	Recent fieldwork and extraction efforts have resulted in a series of mutagens tailored to focus the mutation process into particular subtypes.  These have been designated PE025 through 037.  Though significantly more resource- and time-intensive to produce, they promise a bold new transhuman future.  Several research teams are already investigating possible applications.	최근의 현장조사와 추출작업의 결과물로, 특정 유형에 치중된 일련의 뮤타젠이 탄생했다. 이것들은 PE025부터 037까지로 지정되었다. 생산에 확연히 많은 자원과 시간이 필요하지만, 미래의 신인류의 가능성을 약속한다. 여러 연구팀이 이미 응용 가능성을 조사 중에 있다.
+snippet	Remember <given_name>	<given_name>(을)를 기억하라
+snippet	Reminder: the specimen sampler is not a toy.  It will happily collect a sample from your thumb if you put it in the wrong place.  DNA is DNA, and the drive doesn't care whose it is.	다시 한번 알립니다: 샘플 분류기는 장난감이 아닙니다. 당신이 엄지손가락을 함부로 넣으면 기쁘게 그걸 잡아째서 샘플을 추출할겁니다. DNA는 DNA고, 드라이브는 그게 누구 것인지는 신경쓰지 않는다는 것을 기억하세요.
+snippet	Request Subway Train	지하철 호출
+snippet	Respect Wildlife.	자연을 존중합시다.
+snippet	Rest in peace	편히 잠들라
+snippet	Restricted area!  Violators will be shot!	접근금지. 침범시 발포합니다.
+snippet	Roofing Experts - <family_name> Brothers Roofing  - 555-4332	지붕 수리 전문가 - <family_name> 형제 지붕 공사 - 555-4332
+snippet	Rumors of Dr. Hofstadter and her laboratory staff whispering to PE019 samples should be suppressed as malicious gossip.  The jealousy of rival teams cannot be allowed to degrade morale.	호프슈타터 박사와 그녀의 연구실 직원들에 관한, PE019 샘플에 대해 쑥덕대는 루머를 악의적 가십으로 보고 중단시켜야 한다. 라이벌 팀들의 질투심이 사기를 떨어뜨리게 둘 수는 없다.
+snippet	Run Decryption Algorithm	암호 해독 알고리즘 실행
+snippet	Run emergency auto-diagnostic	비상 자동진단 시작
+snippet	S37ZBE may be put on indefinite hold shortly.  Postmortem morphological changes have reached extreme levels; this morning one subject nearly doubled in size, acquiring enough strength to reduce a concrete wall to rubble.  It required a 6 man team, heavily armed, to re-terminate the subject.	S37ZBE는 얼마 가지 않아 무기한 중단될 것이다. 사후 변이가 최종 단계에 도달한 탓에 오늘 아침 한 피험체는 몸집이 거의 배로 불어난데다 콘크리트 벽을 무너뜨릴 정도의 힘을 얻었다. 이 피험체를 다시 처분하는데 중무장한 6인 구성의 팀이 필요했다.
+snippet	S37ZBE, the special investigation into the effects of XE037 on inert human bodies, has made terrific discoveries.  It seems that it occasionally displays a mutagenic property which manifests itself after termination of the subject, resulting in a striking variety in postmortem morphology.	S37ZBE, 불활성 인체에 대한 XE037의 효과에 관한 특별 조사는 끔찍한 발견을 하였습니다. 이 발견에 의하면 명백히 이 돌연변이 유발인자는 피험체의 사후에 나타나며 결과적으로 눈에 두드러지는 다양한 사후 변이를 일으킵니다.
+snippet	SANCTUARY	성역
+snippet	SAND	모래
+snippet	SOLD!	판매중!
+snippet	SRCF Security Terminal	SRCF 보안 단말
+snippet	SRCF: Internal Memo, EPA [2918024]	SRCF: 내부 공지, EPA [2918024]
+snippet	STEEL	강철
+snippet	STICKS	나뭇가지
+snippet	STRAWBERRY	딸기
+snippet	Save the whales!	고래를 구하자!
+snippet	Scoop the Poop!	개똥은 직접 치워주세요!
+snippet	Secure Bionic Storage Access	보안 바이오닉 저장고 접근
+snippet	Security Access Terminal	보안 접속 단말
+snippet	Security Public Relations Zone	공용 휴게실 보안장치
+snippet	Security Reminder [1055]	보안사항 공지 [1055]
+snippet	Security Reminder [1056]	보안사항 공지 [1056]
+snippet	Security Reminder [1057]	보안사항 공지 [1057]
+snippet	Security Reminder [1058]	보안사항 공지 [1058]
+snippet	Security Terminal	보안 단말
+snippet	Shady Hills of <city>, Retirement Community\n\n ~Make Life Better~	<city> 그늘언덕, 양로원\n\n~더 나은 삶~
+snippet	Snippets should also support tags like <full_name>, <given_name>, <family_name>, and <city>	작은 조각은 <full_name><given_name><family_name><city>와 같은 태그도 지원해야 합니다.
+snippet	So here's the thing.  All this tech is predicated on the idea that we can cheat and look a few seconds into the future to see the outcome.  Now they want us to use the same tech, but without the future sense, and they want it to work just as well.  Goddamn desk jockeys.	참 좆같은 일이다. 이 모든 기술들은 전부 미래를 몇 초쯤 바라본 뒤 그 결과물을 보고 베끼는 꼼수를 부리자는 아이디어에 기반하고 있다. 그런데 저들은 같은 기술을 미래를 내다보지 않고도 만들어내기를, 그리고 그게 잘 작동하기를 원한다. 병신같은 책상물림들 같으니.
+snippet	Sorry I couldn't save you	구해주지 못해 미안해
+snippet	Sorry I failed you	실망시켜서 미안해
+snippet	Sorry we couldn't save you	구해주지 못해 미안해
+snippet	Sorry we failed you	실망시켜서 미안해
+snippet	Specimen Processing	실험체 프로세싱
+snippet	Spent most of the day elbow deep in samples of XE142.  If nothing else, I think dead XE142 matter could make a half decent adhesive.  Got a little on the counter and it took me hours to scrub it clean.	오늘 하루 종일 XE142 표본을 다루느라 파묻혀 있었다. 확실한 건, 죽은 XE142 물질은 접착제로 써도 될 만큼 끈적하다는 점이다. 작업대에 조금 묻었는데, 닦아내는 데 몇 시간이 걸렸다.
+snippet	St. John Dairy.  555-0199 Daily Farm Tours	성 존슨 농장. 555-0119 매일 농장 체험 가능.
+snippet	Stern Security Group - 555-7612	슈테른 시큐리티 - 555-7612
+snippet	Storage for Gary	개리용 저장고
+snippet	Sub-prime Contact Console	서브-프라임 연락 콘솔
+snippet	Subj: CDC: Internal Memo, Standby [2918115]\nTo: all SRCF staff\nFrom: Ellen Grimes, Director of the CDC\n\n  Your site along with many others has been found to be contaminated with what we will now refer to as [redacted]. It is vital that you standby for further orders.  We are currently awaiting the President to decide our course of action in this national crisis.  You will proceed with fail-safe procedures and rig the sarcophagus with C-4 as outlined in Publication 4423.  We will send you orders to either detonate and seal the sarcophagus or remove the charges.  It is of the utmost importance that the facility be sealed immediately when the orders are given.  We have been alerted by Homeland Security that there are potential terrorist suspects that are being detained in connection with the recent national crisis.\n\nDirector of the CDC,\n  Ellen Grimes	제목: 질병예방보건부 내부 메시지, 스탠바이 2918115\n받는이: 모든 SRCF 관리인원\n보낸이: 엘렌 그림즈 질병예방보건부장관\n\n귀하의 시설을 포함한 대부분의 SRCF 시설에서 [검열됨] 으로 명명된\n감염원이 검출되었습니다. 현재 국가위기에 대한 대통령령을 대기 중이며,\n그 동안 하달되는 지령을 신속히 따라 주십시오. 긴급절차 4423에 따라\n모든 격리 시설에 C-4 붕괴폭탄을 설치하여 주십시오. 조만간 보건부 측에서\n시설을 붕괴시키거나 폭탄을 제거하라는 지령이 하달될 예정이니, 지령 접수\n즉시 행동이 가능하도록 준비해주시기 바랍니다. 또한, 국가위기에 연관된\n몇몇 주요인원이 국토안보부 명령에 따라 테러 혐의로 구속될 예정입니다.\n\n감사합니다.
+snippet	Subj: EPA: Report All Potential Containment Breaches 3873643\nTo: all SRCF staff\nFrom: Robert Shane, Director of the EPA\n\n  All hazardous waste dumps and sarcophagi must submit three samples from each operational leache system to the following addresses:\n\nCDC Bioterrorism Lab\nBuilding 10\nCorporate Square Boulevard\nAtlanta, GA 30329\n\nEPA Region 8 Laboratory\n16194 W. 45th Drive\nGolden, CO 80403\n\n  These samples must be accurate and any attempts to cover incompetencies will result in charges of Federal Corruption and potentially Treason.\n\nDirector of the EPA,\n  Robert Shane	제목: [환경부] 격리실패사건 보고 건 3873643\n받는이: 모든 SRCF 관리 인원\n보낸이: 로버트 쉐인 환경보호부장관\n\n공지합니다. 모든 폐기물 매립지와 격리시설은 시설에 설치된 채취\n밸브에서 각각 3개의 샘플을 확보해 다음의 주소로 제출하여야 합니다.\n\n조지아주 아틀란타 코퍼레이트 스퀘어 대로\n질병예방보건부 빌딩 10\n생화학테러 연구소 로버트 쉐인 귀하\n30329\n\n콜로라도주 골든 45번 국도 16194\n\n환경보호부 8구역 연구소\n로버트 쉐인 귀하\n80403\n\n조작되거나 거짓된 샘플을 제출하는 등 격리실패사건을 은폐하려는 행위가\n적발될 경우 생화학 테러 행위로 간주하며 반역죄로 처벌이 가능함을 알려\n드립니다.
+snippet	Subj: SRCF: Internal Memo, EPA [2918024]\nTo: all SRCF admin staff\nFrom: Constantine Dvorak, Undersecretary of Nuclear Security\n\n  Director Grimes has released a new series of accusations that will soon be investigated by a Congressional committee.  Below is the message that he sent me.\n--------------------------------------------------------------\nSubj: Congressional Investigations\nTo: Constantine Dvorak, Undersecretary of Nuclear Safety\nFrom: Robert Shane, director of the EPA\n\n  The EPA has opposed the Security-Restricted Containment Facility (SRCF) project from its inception.  We were horrified that these facilities would be constructed so close to populated areas, and only agreed to sign-off on the project if we were allowed to freely examine and monitor the sarcophagi.  But that has not happened.  Since then, the DoE has employed any and all means to keep EPA agents from visiting the SRCFs, using military secrecy, emergency powers, and inter-departmental gag orders to surround the project with an impenetrable thicket of red tape.	제목: SRCF 내부 메시지, 환경보호부 2918024 관련\n받는이: 모든 SRCF 관리 인원\n보낸이: 콘스탄틴 드보락 핵안전부차관\n\n질병보건부 그림즈 이사가 국회의원회에 여러 건의 고발을 제출했습니다.\n정부의 조사를 대비하시길 바랍니다. 아래 첨부된 이메일을 참조해 주십시오.\n--------------------------------------------------------------\n제목: 국회이사회 조사 관련\n받는이: 콘스탄틴 드보락 핵안전부차관\n보낸이: 로버트 쉐인 환경보호부장관\n\n환경보호부는 제한방호 격리시설 (SRCF) 프로젝트를 시작부터 반대해온 바\n있고, 지금도 지지할 생각이 없습니다. 대량의 위험 폐기물을 민간 주거시설\n근처에 저장한다는 것은 용납할 수 없는 행위이며, 환보부 측에서 독립적인\n감시를 시행할 자격조차 주어지지 않았습니다. 에너지부 또한 우리 환보부\n측의 감시를 피하기 위해 온갖 말도 안 되는 방법을 사용했고, 이는 군사력의\n낭비 및 부서 내의 뇌물 수회 또한 의심되는 행동입니다.
+snippet	Subj: USARMY: SEAL SRCF [987167]\nTo: all SRCF staff\nFrom: Major General Cornelius, U.S. Army\n\n  As a general warning to all civilian staff: the 10th Mountain Division has been assigned to oversee the sealing of the SRCF facilities.  By direct order, all non-essential staff must vacate at the earliest possible opportunity to prevent potential contamination.  Low yield tactical nuclear demolition charges will be deployed in the lower tunnels to ensure that recovery of hazardous material is impossible.  The Army Corps of Engineers will then dump concrete over the rubble so that we can redeploy the 10th Mountain into the greater Boston area.\n\nCornelius,\nMajor General, U.S. Army\nCommander of the 10th Mountain Division	제목: 미육군 격리시설 봉쇄 절차 987167\n받는이: 모든 SRCF 관리인원\n보낸이: 미육군 코넬리우스 소장\n\nSRCF 시설에서 근무중인 민간인원에게 알린다. 모든 격리시설의\n봉쇄작업은 제10산악사단이 직접 감독할 예정이다. 명령에 따라 모든\n민간인원 및 비주요 인원은 신속히 대피하여 추가적 감염을 방지하도록\n한다. 위험물질 접근을 막기 위해 시설 하부 터널에 전략핵이 설치될\n예정이며, 제10산악사단의 재배치를 위해 시설 전체에 콘크리트를 부어\n밀봉할 예정이다.
+snippet	Subject T3D has succumbed to radiation poisoning, but not before undergoing several more physiological mutations.  Dr. Holstein is suggesting these may be an attempt by XE037 to adapt its host to an unknown stimulus.  Dr. Dionne says that's completely unfounded.  They got into a rousing twenty minute debate at the update meeting.	피험자 T3D는 방사능 중독으로 사망했으나, 그 전에 여러 생리적 변이를 겪었다. 홀스타인 박사는 이것이 XE037이 숙주를 알 수 없는 자극에 적응시키려는 시도일 수 있다고 주장했지만, 디온 박사는 전혀 근거 없는 얘기라고 반박했다. 결국 업데이트 회의에서 두 사람은 20분간 열띤 논쟁을 벌였다.
+snippet	Subway Map: <city> stop	지하철 지도: <city> 역
+snippet	Surgery room computer	수술실 컴퓨터
+snippet	THERE'S NO RESCUE BUS	구조대는 없어
+snippet	THEY LET US DOWN	놈들이 우릴 버렸어
+snippet	Termination of a subject which was never a part of S37ZBE has confirmed my fears.  XE037 has contaminated most, if not all of the laboratory.  We're in communication with XEDRA-12 over their own outbreak, and both labs have been quarantined.  While they backtrace the leak, we will start research into a process to destroy XE037 within the human body.	S37ZBE와 무관한 실험체가 처분된 것은 내 우려를 현실로 만들었다. XE037이 실험실 전체, 혹은 거의 대부분을 오염시켰다. 우리는 현재 자체적인 재난을 겪고 있는 XEDRA-12와 소통 중이며, 두 연구소 모두 격리된 상태다. 저들이 누출 경로를 추적하는 동안 우리는 인체 내의 XE037을 파괴하기 위한 방법을 연구할 것이다.
+snippet	Test subjects in the teleportation department are showing alarming symptoms.  It seems prolonged rapid transposition along the 4th dimension weakens the forces holding one on this plane.	공간이동 부서에 있는 실험체가 뜻밖의 증상을 보였다. 4차원으로의 급격한 차원이동을 계속해서 유지시키는 것은 사람을 지금 우리가 있는 차원에 유지시키는 힘을 약화시키는 것 같다.
+snippet	Testing XE037 on mouse and cat subjects does not appear to display the same revivifying effect, oddly enough.  Acquiring non-human subjects, sadly, is a long and costly process, and research into this area is lacking.  We'll send for some monkeys.	쥐와 고양이에 XE037을 시험했지만, 이상하게도 소생 효과는 나타나지 않았다. 비인간 피실험체 확보는 시간과 비용이 많이 들고 연구도 부족하다. 결국 원숭이를 보내오도록 했다.
+snippet	Tests on the AA-type modules went well today.  We should be able to switch to internally stored power supplies by the time we go to production.  The biggest trick is getting the charging cable to work without breaking the skin, but I think magnetic induction will solve that.	오늘 AA형 모듈 테스트는 성공적이었다. 양산 단계에 들어가면 내부 저장 전원으로 전환할 수 있을 것이다. 가장 큰 문제는 충전 케이블을 피부를 뚫지 않고 작동하게 하는 것이지만, 자기 유도가 그 해결책이 될 것 같다.
+snippet	Tests on the prehistoric fauna show extremely close genetic relationships with extant and extinct terranean animals.  It might be that the portal had performed a transposition in time, unfortunately the portal device was destroyed when security put down the fauna.	선사시대 동물에 대한 연구에 따르면 현생생물과 선사시대의 동물은 유전적으로 매우 근접하다는 결과가 나왔다. 포탈이 일종의 시간 여행을 시행했을지도 모른다. 유감스럽게도 전이된 동물을 모두 제거하는 동안 포탈 장치는 파괴되었다.
+snippet	The <family_name> Residence	<family_name> 주택
+snippet	The Green Leaf Tea Shop	푸른 잎사귀 찻집
+snippet	The Red Dragon Tea Shop	적룡찻집
+snippet	The Way Down South is a long road traveler, ay.  The things we do for hope.  As long as the skies hold dear.  See and hear.	남쪽 저 멀리 가는 길은 멀고도 먼 길이라네. 오직 희망 하나 품고 저 멀리 떠나간다네. 저 하늘이 푸르게 빛나기에 나아간다네. 나는 간다네.
+snippet	The big exodus after Dr. Silverstein wasn't all bad.  With him no longer swaggering around and getting in the way, Davids and Kohler were able to try out that perf package they wanted to run on Melchior core traffic.  It worked better than anticipated.  Once we work this into Melchior's central hub, we'll be able to communicate with dispersed XEDRA silos basically as fast as Melchior can process.  That'll let us store Melchior's actual main unit back at Hub01, and just have little booster versions of it at the local lab level.  $aving$ is a language admin speaks.	실버슈타인 박사 무리의 대탈주가 그렇게 나쁜 것만은 아니었다. 그 작자가 으스대며 돌아다니면서 온 사방에 시비거는 일이 없어진 덕분에, 데이비드네와 쾰러가 멜키오르 중심 회로에 돌려보고 싶어했던 성능 패키지를 시도할 짬이 났다. 결과는 예측보다 뛰어났다. 우리가 멜키오르 중앙 허브에서 이걸 작업할 때 분산된 XEDRA 사일로와 통신하는 속도는 기본적으로 멜키오르의 처리속도와 같을 것이다. 그러면 허브 01에 멜키오르의 진짜 중앙 유닛을 배치하고 각 실험실에는 소형 부스터 버전만 놓아둘 수 있다. 관리자가 항상 $예산$만 신경쓰니 원.
+snippet	The bioplastics are working better than we could have anticipated.  We're able to get them to interface with nerves, of course, but we've got models for versions that can serve as tissue lattices to grow blood vessels and muscle as well.  Hypothetically we could probably use this stuff to make all kinds of replacement tissue, although that tech is decades away.  In the meantime, making a digital-neural interface just got far easier than ever.	바이오플라스틱은 예상보다 훨씬 잘 작동하고 있다. 신경과의 인터페이스는 물론이고, 혈관과 근육을 성장시킬 수 있는 조직 지지체 모델도 나왔다. 이론적으로는 이 물질로 각종 대체 조직을 만들 수도 있겠지만, 그런 기술은 아직 수십 년은 남아 있다. 하지만 지금 당장은 디지털-신경 인터페이스를 만드는 일이 그 어느 때보다 쉬워졌다.
+snippet	The chemical department has come through with a stable mutagen cocktail.  PE050 shows promise as an all-around physical enhancement.  The lack of macro-scale changes makes it ideal for both military and civilian applications.  There is an occasional chance of mutation overdose causing total cellular disintegration, though.  We're still trying to pin that down.	화학부가 안정화된 뮤타젠 칵테일을 출시했다. PE050은 전반적인 물리적 향상을 보증한다. 대규모 변화가 일어나지 않는 특성상 군용 및 민간용도로 모두 이상적이다. 그러나 뮤타젠 과용시 전체적 세포분해를 일으킬 가능성이 존재한다. 그걸 억누르기 위해 노력 중이다.
+snippet	The drive auditors keep asking why we store genomes on something that looks like a consumer USB stick.  Because it is one.  The encasing is cheap, the encryption isn't, and procurement keeps ordering the wrong form factor.	드라이브 감사 담당자들이 우리가 왜 민간용 USB 드라이브처럼 보이는 물건에 게놈을 저장하느냐고 계속 묻더군요. 왜냐하면 그건 민간용 USB 드라이브가 맞기 때문입니다. 외장은 저렴하지만, 암호화는 저렴하지 않습니다. 그리고 구매 부서가 계속 잘못된 폼 팩터를 주문하는 문제도 있고요.
+snippet	The first nanofab prototype is promising.  There's a major clogging problem that keeps us from making more than a few micrograms of material, but that was enough to conceptualize the plastic Dr. Barnhoff wants.  Amazingly, Admin has approved ANOTHER sample of californium to replace the clogged lattice while we figure out how to fix the first.  I'm not sure there is supposed to be this much californium on Earth.  I might see how far my security clearance gets me in learning what's going on here.	첫 번째 나노팩 프로토타입은 유망하다. 막힘 문제가 심각해 수 마이크로그램 이상의 물질은 만들 수 없었지만, 그 정도로도 바른호프 박사가 원한 플라스틱의 개념을 세우기에는 충분했다. 놀랍게도 행정 측은 첫 격자가 막힌 동안 그것을 교체하기 위해 또 다른 캘리포늄 시료를 승인했다. 지구에 이렇게 많은 캘리포늄이 있어도 되는 건지 모르겠다. 무슨 일이 벌어지고 있는지 알아보기 위해 내 보안 권한이 어디까지 닿는지 시험해봐야겠다.
+snippet	The labs have failed to produce any workable ideas for how to eradicate XE037 even in a small scale, let alone population wide.  We have no choice but to bring this to the brass.  The implications are concerning, to say the least.	연구팀이 XE037을 소규모 단위에서라도 박멸하는데 도움이 될만한 아이디어를 내는데 실패했다. 하물며 대규모 누출 상황에서야. 이제 관리자에게 보고하는 것 이외에는 방법이 없다. 발생할 결과는 최소한으로 잡아도 끔찍할 것이다.
+snippet	The mice with bioplastic modules are still susceptible to skin breakdown over the surgical sites, as with indwelling prosthetics.  We haven't seen any increased sign of infection though.  The immune system recognizes the bioplastic as 'self' with the right calibration, and once it grows into the body, the bioplastic doesn't serve as a nidus for bacteria.	바이오플라스틱 모듈을 이식한 쥐들은 삽입형 보형물과 마찬가지로 여전히 수술 부위 피부 손상에 취약하다. 그러나 감염 증가의 징후는 보이지 않았다. 적절한 보정을 거치면 면역계는 바이오플라스틱을 ‘자가’로 인식하며, 일단 체내에 자리 잡으면 세균의 온상이 되지 않는다.
+snippet	The mortuary name followed by a hastily written message that reads: 'I am not liable if your loved ones will not stay dead.'	거칠게 휘갈겨 쓴 문구가 함께 적혀 있는 묘비입니다: "네 사랑하는 이들이 죽은 채 누워있지 않더라도 내 책임은 아니야."
+snippet	The new genome drives are sturdier than they look, but they are not immune to coffee.  Please keep beverages away from the readers.  I don't want to fish another corrupted drive out of the sink trap.	새 게놈 드라이브는 겉보기보다 튼튼하지만, 커피에 면역은 아닙니다. 리더기 근처에 음료를 가지고 오지 마세요. 오염된 드라이브를 싱크대 배수구에서 또 건져올리고 싶지 않습니다.
+snippet	The outbreak has been confirmed to be non-universal.  Labs on stand-down protocol have dispatched containment teams to investigate the possibility of further expansion beyond affected facilities.  The brass is not going to like this at all.	발병이 전면적인 것은 아닌 것으로 확인됐다. 대기 상태였던 연구소들이 봉쇄팀을 파견해, 시설 외부 확산 가능성을 조사 중이다. 상부는 이 보고를 결코 반기지 않을 것이다.
+snippet	The primary factor in determining revivification of mammalian subjects seems to be the amount of XE037 within the body at time of expiration.  Smaller mammals such as lab rats do not obtain this critical amount of XE037 before going dormant.  Larger canine subjects, however, do.	포유류의 소생 여부는 사망 시 체내에 남은 XE037의 양에 달린 것으로 보인다. 실험용 쥐 같은 작은 포유류는 휴면 상태에 들기 전 임계치에 도달하지 못하지만, 큰 개과 동물들은 도달한다.
+snippet	The rapid uptake and die-off of XE037 we observed in mouse tissue isn't quite what we thought.  We're getting a bit better at what Dr. Takatoshi calls 'negative space spectroscopy', and we've found tiny amounts of XE037 clustered around the nuclei of the mouse's cells.	쥐 조직을 대상으로 관측한 XE037의 신속 흡수 및 사망은 우리가 생각한 만큼 빈번하지 않았다. 우리는 타카토시 박사가 '음 공간 분광학'이라고 부르는 것에 대해 조금씩 더 나아지고 있고, 쥐 세포의 핵 주변에 밀집한 극소량의 XE037을 찾아냈다.
+snippet	The research team headed by Dr. Isha has produced a concentrated form of mutagen that shows promising results for the treatment of many forms of disease.  Testing reveals that it inhibits the body's pain responses while bolstering the immune system and natural regenerative capabilities, though a few troubling behavioral side effects have been reported.	이샤 박사가 이끄는 연구팀이 다양한 종류의 질병에 대한 치료 효과를 보여주는 농축된 형태의 뮤타젠을 생산해냈다. 실험 결과 면역계 및 자연적 재생 능력을 향상시키는 동시에 신체의 고통 반응을 억제하는 것이 확인되었지만, 문제가 될만한 행동적 부작용이 일부 보고되었다.
+snippet	The resin expressed by CC-09, designated CC-09-R1, was quite amenable to NMR study.  We gained some really interesting insights into how it meshes with CC-09 internal structures to form a carapace.  Siobhan thinks she can adapt the concepts to human biology, and is applying for a grant to study this further.	CC-09가 분비한 수지 CC-09-R1는 NMR 분석에 적합했다. 이를 통해 그것이 CC-09 내부 구조와 맞물려 외골격을 형성하는 방식을 흥미롭게 밝혀낼 수 있었다. 시오반은 이 개념을 인간 생물학에 응용할 수 있다고 보고 있으며, 추가 연구를 위한 지원금을 신청했다.
+snippet	The vivisection program has shown mixed results, revealing an incredible degree of variation in subplane lifeforms.  Certain specimens have an internal structure that is amazingly similar to that of mammals, while others seem to have no internal structure at all.	생체해부 프로그램은 어마어마한 단위의 기저 생태계의 다양성을 드러내 보이는 복합된 결과를 보여주었습니다. 다른 표본들이 체내 장기를 가지고 있지도 않음에도 불구하고, 특정한 표본들의 체내 장기는 포유류와 놀랍도록 흡사했습니다.
+snippet	Their hiding the truth	놈들이 진실을 숨기고있어
+snippet	There has been an incident in Lab 24, 2 casualties reported, one lethal.  A rat involved in the stasis breaking project was hooked to a monitoring machine and left over night.  Upon opening the cage, Simon Bellevue was electrocuted, and another researcher at the opposite end of the lab sustained severe current burns, despite never approaching the cage.	랩 24에서 사건이 발생해 2명의 피해자가 보고되었으며, 그중 1명은 사망했다. ‘정지 상태 해제 프로젝트’의 실험용 쥐가 모니터링 장치에 연결된 채 밤새 방치되어 있었다. 우리를 열자 사이먼 벨뷰가 감전사했고, 연구실 반대편에 있던 또 다른 연구원도 우리 근처에 접근하지 않았는데 심각한 전류 화상을 입었다.
+snippet	There have been some concerns raised regarding the effects of intravenous mutagenic treatment.  Several subjects have shown signs of atavistic behavior and hormonal changes, with consistent patterns depending on the subtype targeted.  A few show reduced responsiveness to PE018, indicating some physiological effects are irreversible.	뮤타젠 정맥 주입법의 효과에 우려가 제기되고 있다. 여러 실험체가 각 뮤타젠의 종류에 따른 격세유전적 행동 및 호르몬 변화의 징후를 보여주고 있다. 일부는 PE018 반응성이 감소하여 일부 생리현상을 되돌릴 수 없게 되었다.
+snippet	There is a beautifully drawn graffiti tag on the wall here.	아름다운 그래피티가 그려진 벽입니다.
+snippet	There's a picture of a tabby cat and the caption "Lost Cat - Jonesy - If found, please call 555-3541"	줄무늬 고양이의 사진과 함께 다음 글이 적혀 있습니다. "고양이를 찾습니다 - 이름은 조네시이고, 혹시 보시거든 555-3541로 전화해주세요."
+snippet	There's been a massive security breach.  It looks like more than half of our database was copied.  IT suspects China, as usual.  The knee-jerk is to silo all our labs and force us to communicate by Melchior only.	대규모 보안 침입이 발생했다. 우리 데이터베이스의 절반 이상이 복사당했다. IT팀은 늘 그렇듯이 중국을 범인으로 보고 있다. 우리 연구소는 자동적으로 봉인됐고, 멜키오르를 통해서만 소통하도록 제한됐다.
+snippet	They aren't coming to help, they're coming to clean up	놈들은 도우러 온게 아냐, 여길 치우러 온거야
+snippet	They get back up.  Headshots don't work.	놈들은 다시 일어날 수 있어 머리에 쏘는건 소용없어
+snippet	They want to use the damn CROWS turrets we made for the military in the SECURE LABS.  These guys are fuckin' nuts.  Those things are designed for field use outdoors, against insurgents, they won't know how to handle whatever-the-fuck those guys are working with.  So guess who gets to work on the threat recognition refinements?  I basically have to write the whole thing again from scratch.	그치들은 우리가 군을 위해 만든 망할 CROWS 터렛을 염병할 비밀연구실에서 써먹으려고 한다. 병신 머저리 같은 새끼들. 그건 반란군을 상대로 야외 전장에서 써먹을 용도로 만들어진건데. 아마 자기들이 대체 어떤 씨발것을 다루는건지도 잘 모를거다. 자, 그래서 대체 어떤 불쌍한 새끼가 피아식별 시스템을 고치느라 좆빠지게 노력해야 할지 맞춰볼 사람? 당연히 나지 씨발. 또 코드 글쪼가리 전체를 다시 짜맞춰야 하다니.
+snippet	They've authorized experimentation with this stuff.  I can't really believe it, honestly.  We have no idea what XE037 even is, let alone how it causes mutations, but here we are playing God with them.  It's exciting, for sure.  We'll make advances that we couldn't have dreamt of a few years ago, certainly, but I'm reminded of certain other times scientists have been allowed to plow ahead with our wildest concepts without concern for the ethical ramifications like this.  I'd best keep my concerns to myself.	그들이 이걸 가지고 실험하는걸 허가했다. 솔직히 믿을 수가 없다. 우린 XE037이 대체 뭔지도 모르고, 그게 어떻게 돌연변이를 일으키는지도 모르는데, 마치 신인 것처럼 가지고 놀고 있다니. 솔직히 흥미진진하긴 하다. 몇년 전이었다면 꿈도 꿔보지 못했을 진보를 분명 이뤄낼 것이다. 그렇지만 과학자들이 윤리적 영향에 대한 걱정이라고는 하나도 없이 가장 엉망인 계획까지 자유롭게 시험할 수 있었던 옛 시절들이 생각난다. 일단 내 할일이나 신경써야겠다.
+snippet	This For Sale sign has a printed note stapled over top of it that reads "<given_name>, tried to text you.  Gone to the cabin with <given_name> and <given_name>.  Meet us there.  Love, Mom"	판매중 표지판 위에 다음 문구가 쓰인 쪽지가 스테이플러로 고정되어있습니다. "<given_name>, 문자 안 받길래 이렇게라도 남긴다. <given_name>랑 <given_name>(을)를 데리고 오두막에 가있을게. 거기서 만나자. 사랑하는 엄마가."
+snippet	This is a cartoon rendition of a zombie.	좀비를 묘사한 만화풍 낙서입니다.
+snippet	This is a crudely spraypainted tag adorned with skulls.	해골로 장식된, 조잡하게 스프레이칠된 태그입니다.
+snippet	This is a curious drawing of a roll of toilet paper dissolving into a rainbow.	두루마리 휴지가 분해되어 무지개로 변하는 신기한 그림입니다.
+snippet	This is a drawing of a cartoon character smashing a zombie corpse with a sledgehammer.  Beneath it is a scrawled message: "Gotta pulp em all"	만화 캐릭터가 좀비 시체를 슬레지해머로 부수고 있는 그림입니다. 그림 아래에 "오늘의 좀비는 뭘까요?" 라는 문구가 휘갈겨져있습니다.
+snippet	This is a drawing of a zombie with a bullethole in its head.	머리에 총알구멍이 나있는 좀비를 그린 그림입니다.
+snippet	This is a far-too-detailed drawing of an enormous mind-bending monster, the sort that attacked during the Cataclysm.	대재앙 당시에 공격해왔던, 정신을 위협하는 괴물에 대한 지나치게 상세한 그림입니다.
+snippet	This is a quick rendition in permanent marker of a swirling gateway, with zombies spilling out of it.  Underneath, it reads "What did they do?"	좀비를 쏟아내는, 소용돌이치는 관문을 묘사한 간략한 낙서입니다. 그 아래에는 "놈들이 무슨 짓을 한거지?" 라는 문구가 적혀 있습니다.
+snippet	This is a simple drawing of a skinny figure wearing an emergency evac jacket and a gas mask.  Scrawled beneath, it says "thanks for the outfit".	비상 대피용 재킷과 방독면을 쓴 비쩍 마른 사람이 그려진 간단한 그림입니다. 그 아래에는 "옷 고마워요" 라는 문구가 휘갈겨져있습니다.
+snippet	This is a simple spraypainted graphic of a forest made of bones.	뼈로 이루어진 숲을 표현한 간단한 그림입니다.
+snippet	This is a spraypainted drawing of an angel with wings made of vines.	덩굴 날개가 달린 천사를 스프레이로 그린 그림입니다.
+snippet	This is a spraypainted mural of a giant mushroom with people praying at its base.	거대한 버섯의 밑동에서 기도를 올리고 있는 사람들의 모습을 그린 벽화입니다.
+snippet	This is a spraypainting of an anatomically unlikely woman wearing very little.	인체비율이 어긋난 헐벗은 여성을 묘사한 그림입니다.
+snippet	This is a surprisingly artistic drawing of a penis.	놀라울 정도로 예술적으로 묘사된 남성기 그림입니다.
+snippet	This is a test of the sign snippet system	이것은 간판 단편 시스템의 테스트입니다
+snippet	This should repeat the same city several times: <city>, <city>, <city>	동일한 도시 이름이 <city><city><city>에 반복되어야 합니다.
+snippet	This sign once had a message of some kind, but its now covered up by the crudely graffitied words "TRAITOR" and "DIE"	이 표지판은 원래 어느 문구를 담고 있었던 것 같았지만, 지금은 "배신자!", "죽어!" 라는 문구로 거칠게 낙서를 해 놓았습니다.
+snippet	This was all my fault	내 잘못이야
+snippet	This was all our fault	우리 잘못이야
+snippet	This was once an information map for the <city> area, but it has long since eroded beyond usefulness.  There are small holders for tourist maps attached.	한때 <city> 구역의 정보를 표시하는 지도였지만, 비바람에 낡아 쓸모가 없어졌습니다. 여행자 지도가 들어있는 작은 수납함이 붙어있습니다.
+snippet	Those ass - pardon me.  Reverse dictation and overwrite.  Our esteemed colleagues at Uncanny have pushed their version of "deep learning heuristic AI" public.  They're just attributing everything Melchior does to a little chip, and telling everyone it's "deep learning and we don't fully understand it".  Amazingly, even the comp sci experts seem to be buying it.  I guess there wasn't much chance anyone was going to guess that the central server is actually literally seeing possible futures.	그 개새 - 아, 실수. 녹음 되돌리고 다시 쓰자. 존경스러운 언캐니의 동료들께서 자기들 버전의 "딥러닝 휴리스틱 AI"를 공개했다. 놈들은 멜키오르가 하는 모든 일을 작은 칩 하나에 처박고는 "딥러닝을 통해 이뤄지므로 우리도 온전히 이해하지는 못한다" 라고 모두에게 지껄인다. 놀랍게도, 컴퓨터공학 전문가들마저 그 소리를 믿는 것 같다. 중앙 서버가 일어날 수 있는 미래를 문자 그대로 보고 있다는 사실을 누가 짐작이나 하겠냐만은.
+snippet	Today we applied a very small sample of XE037, suspended in water, to subject TP92, prior to necessary termination.  During the postmortem examination, the subject went through a revivification progress.  Dr. Thoreaux was surprised, to say the least.  She bludgeoned it back to death with a microscope.	실험체 TP92의 필수적 제거 처분에 앞서, 수중에서 억제된 XE037의 아주 작은 샘플을 투여했다. 토럭스 박사는 과장 없이 깜짝 놀라서, 놈이 다시 죽을 때까지 현미경으로 두들겼다.
+snippet	Today we found a solution to the contamination problem, quite by accident.  It was found that XE037 is completely removed from a revivified body following a series of extremely-high energy 4th dimensional transpositions.  Unfortunately, this invariably allows subplane life forms to pass into the prime plan.  The cure is worse than the disease.  Nonetheless, we'll be informing XEDRA-40 via Melchior.  Perhaps Dr. Sidhu can make some use of this information.	오늘 우연히 오염 문제의 해결책을 발견했다. XE037은 소생된 신체가 초고에너지의 4차원 전이를 여러 차례 거치면 완전히 제거된다. 하지만 그 과정에서 하위 차원 생명체가 주 차원으로 넘어오게 된다. 병을 고치는 방법이 오히려 더 큰 화를 부르는 셈이다. 그래도 멜키오르를 통해 XEDRA-40에 보고할 예정이다. 어쩌면 시두 박사가 이 정보를 쓸 수 있을지도 모른다.
+snippet	Today we tested weaponry against XE142 and XE157, two amorphous subprime samples.  Their form proved to be nearly invulnerable to projectile based weaponry, but they were susceptible to directed energy weapons and flagration.	오늘 우리는 두 가지 부정형 이차 표본, XE142와 XE157을 대상으로 무기발사 실험을 했습니다. 그들의 형태는 투사체 기반 병기에 대해선 거의 무적이었으나, 지향성 에너지 병기와 화염에는 약했습니다.
+snippet	Toggle Portal	포탈 토글
+snippet	Toggle safety shutters	안전 셔터 활성화/비활성화
+snippet	Travel and Camp on Durable Surfaces.	안정된 지면에서 여행하십시오.
+snippet	Travelier MOTEL	여행자 모텔
+snippet	UNLOCK AUTODOC DOOR	오토닥 문 잠금 해제
+snippet	UNLOCK ENTRANCE	출입구 잠금 해제
+snippet	UNLOCK SECURITY DOORS	보안문 잠금 해제
+snippet	UNLOCK STORAGE	저장고 잠금 해제
+snippet	UNLOCK STORAGE - CAUTION: RADIATION LEAK DETECTED	저장고 개방 - 경고: 방사능 누출 감지됨
+snippet	USARMY: SEAL SRCF [987167]	미 육군: SEAL팀 SRCF 관련 [987167]
+snippet	Unlock Armory	무기고 잠금 해제
+snippet	Unlock Door	문 잠금 해제하기
+snippet	Unlock Evidence Locker	증거물 금고 잠금 해제
+snippet	Unlock Storage	보관소 잠금 해제
+snippet	Unlock Supply Room	보급품 저장소 잠금 해제
+snippet	Unlock isolation chamber	격리실 잠금해제
+snippet	Unlock stairs	계단 개방
+snippet	Unstable Matter Isolation Chamber	불안정물질 격리실
+snippet	Uplink to mainframe servers	메인프레임 서버 업링크
+snippet	Upload Data to Melchior	멜키오르로 자료 전송
+snippet	Use park at your own risk.	공원을 이용에 주의 하세요.
+snippet	View Research Logs	연구일지 열람
+snippet	View Subway Routes	지하철 선로 보기
+snippet	Vote "No!" on Proposition 725	법률안 725에 반대해주세요!
+snippet	Vote <given_name> <family_name> For Mayor	<given_name><family_name>을 시장으로!
+snippet	WARNING!  BEAR COUNTRY.	곰 출현 주의!
+snippet	WE'RE ALL FINE HERE HOW R U	우 린 갠 차 나 넌 어 때
+snippet	WILLOW	버드나무
+snippet	WOMEN	여자
+snippet	WOODCHIPS	나무톱밥
+snippet	Warming;\nWallhay dime table.\nDo step on lowland nile.\n\nRation VC+983 appliance.	갱구:\n독보 불안 원차 정함.\n것말 노 너머선 에딛지 란발.\n\nVC+983 구정 덕죵굄.
+snippet	Warning!\nLive Fire Zone\nAvoid In Case of Lockdown!	경고!\n실사격 허용 구역\n격리 발생 중 출입 금지!
+snippet	Warning:\nActive anchors beyond this point.	경고:\n이 지점 이후 닻이 활성화됩니다.
+snippet	Warning:\nHallway dimensionally unstable.\nDo not step beyond yellow line.\n\nRegulation EX-127 applies.	경고:\n복도 차원 불안정함.\n노란 선 너머에 발 딛지 말 것.\n\nEX-127 규정 적용됨.
+snippet	Watch your step!	발 아래를 조심해!
+snippet	We are really obviously in heavier competition with the private industry than the other XEDRA silos.  Melchior detected a fairly clever attempt at database injection through one of Melchior's access points to external units.  It was shut down very quickly, but we traced the origin back to Dr. Silverstein and the group that left to form Uncanny.  They already took half our best people, do they really have to try to steal our work too?  Admin was unhelpful, no big surprise there.  Everyone knows they're cozy with Silverstein.  Don't know why he doesn't just ask them directly for all our most classified stuff.	우리는 다른 XEDRA 격납고들보다 민간 산업과 훨씬 더 치열한 경쟁에 놓여 있다. 멜키오르는 외부 유닛에 대한 자신의 접속 지점 중 하나를 통해 시도된 꽤 교묘한 데이터베이스 인젝션 시도를 탐지했다. 곧바로 차단되었지만, 우리는 그 기원을 실버스타인 박사와 섬뜩한 것을 만들기 위해 떠난 집단으로 추적했다. 그들은 이미 우리의 최고 인재 절반을 빼갔는데, 정말 우리의 연구 성과까지 훔쳐 가야 하는가? 행정팀은 도움 되지 않았고, 전혀 놀랍지도 않았다. 모두가 실버스타인과 그들이 긴밀한 관계라는 것을 알고 있다. 왜 그냥 우리에게 가장 기밀인 자료를 직접 달라고 하지 않는지 모르겠다.
+snippet	We confirmed the drive memory can survive a hard reset, but the sample progress counter cannot.  If a drive loses its progress, do not bin it.  It can be revalidated by a full rescan.	드라이브 저장소가 하드 리셋을 견딜 수 있음을 확인했지만, 샘플 진행 단계는 견디지 못하더군요. 만약 드라이브의 진행 정도를 상실했다면 지워버리지 마세요. 전체 스캔을 진행하면 다시 활성화할 수 있습니다.
+snippet	We contacted colleagues at XEDRA-40 via Melchior.  They ran their blood too, and got the same result we did.  They're initiating quarantine protocol as well, but now the word is out and Melchior is getting everyone to run a similar protocol.  Dr. Dionne thinks it's probably too late: we've got a full scale containment breach on our hands.  How did this happen?  We're backtracing, but we've been beyond paranoid with our protocols, it's not like we're dealing with butterscotch pudding here.	XEDRA-40에 있는 동료들에게 멜키오르를 통해 연락했다. 그들도 자기네 혈액을 질량분석기에 돌려, 우리와 같은 결론을 내렸다. 그들도 격리 프로토콜을 개시했지만, 이미 이야기가 퍼진 바람에 멜키오르가 모두한테 비슷한 프로토콜을 시행하고 있다. 디오네 박사 생각에는 이미 너무 늦었다는 모양이다. 우리에 의해 완전한 격리 파기가 일어난 셈이다. 도대체 어떻게 이게 일어난거지? 역추적 중이지만, 우리 모두 프로토콜에 대해 편집증이라는 말로도 표현 못할 반응을 보이고 있다. 고작 버터스카치 푸딩과는 차원이 다르다.
+snippet	We exposed the XE037 colonized mice to an assortment of mutagenic and carcinogenic compounds today.  High dose radiation was interesting: too much still killed the mice, but a sub-fatal dose caused rapid mutation, incredibly rapid.  It turned yellow, grew to the size of a cat, and started shooting lightning bolts everywhere.  About a minute later it died, but that was a hell of a lightshow in the meantime.	XE037에 오염된 쥐를 변이성 및 발암성 물질 모음에 노출시켰다. 고준위 방사선에서 흥미로운 결과가 나왔다; 지나치게 높았던 경우에는 여전히 쥐가 죽었지만, 준치사량의 경우에는 빠른... 극도로 빠른 변이를 일으켰다. 놈은 노란색으로 변하고, 고양이만한 크기로 자라나며, 사방팔방에 번개를 날리기 시작했다. 1분쯤 뒤에 놈은 죽었지만, 죽기 전까지 진짜 빌어먹을 광선쇼를 보여주고 갔다.
+snippet	We got a bizarre report from the morgue; apparently Mandrake, the security officer who attacked CC-11, tried to climb back out of his drawer in the morgue.  I was getting ready to defend myself, because I was damn sure he was dead.  I'd had a good close look at his heart and lungs.  Then they clarified it for me: when they got him out of the drawer, Mandrake was still dead.  Just moving.  We're looking into how CC-11 did this.  Mandrake has been contained in a holding cell for further observation.	영안실에서 기묘한 보고가 접수되었다. CC-11을 공격했던 보안 요원 맨드레이크가 시체 보관 서랍에서 기어 나오려 했다는 것이다. 나는 분명 그가 죽은 걸 확인했기에 방어할 준비까지 했었다. 그의 심장과 폐를 직접 확인했으니까. 하지만 곧 정정되었다. 서랍에서 꺼냈을 때도 맨드레이크는 여전히 죽은 상태였다. 단지 움직이고 있었을 뿐이다. 우리는 CC-11이 어떻게 이런 일을 일으켰는지 조사 중이다. 맨드레이크는 추가 관찰을 위해 유치실에 격리되었다.
+snippet	We got a sample of what I can only describe as "alien hamburger" from XEDRA-40 today.  They say the probe was being chased by some kind of enormous creature in 079XE.  It managed to get an appendage through the portal, but they shut it down and it was sliced off.  The bit of claw that remained on this side rapidly degraded to mush.  We haven't been able to ascertain exactly why, but Melchior helped us model molecular coherence with the physical laws applying in 079XE: this has yielded the working hypothesis that in 079XE, it is possible for nitrogen groups to form a stable durable bond akin to a disulphide bridge.  These bonds might have been critical to holding the thing together, and when the became less stable in our world, the creature collapsed.	오늘 XEDRA-40에서 "외계 햄버거" 라 부를 수밖에 없는 표본을 확보했다. 탐사 프로브가 079XE에서 거대한 생명체에게 쫓기고 있었고, 놈이 차원문을 통해 사지를 내밀었지만 포탈이 닫히며 잘려나갔다. 이쪽에 남은 발톱 조각은 빠르게 흐물흐물한 덩어리로 붕괴했다. 정확한 원인은 아직 알 수 없으나, 멜키오르의 도움으로 079XE의 물리 법칙에 따른 분자 결속 모델을 세운 결과, 그곳에서는 질소기가 이황화 결합과 유사한 안정적이고 강력한 결합을 형성할 수 있다는 가설을 얻었다. 이 결합이 생명체를 지탱하는 핵심이었으며, 우리 세계에서 불안정해지자 결국 붕괴한 것으로 보인다.
+snippet	We got a treasure trove of new specimens from XEDRA-40 today, from subplane designate 020XE.  We dubbed the samples XE142.  Due to proximity, we assumed they might share chemical properties with some of the specimens from 000XE, but so far they seem totally unrelated (which calls into question our naming conventions, but it's too late now).  The new specimens seem to be made of recognizable cellular matter, and quite biologically sophisticated.  Individuals, if XE142 can be said to have individuals, are amorphous, but complex: they form a firm outer gel coat, and ultrasound probing suggests that the XE142 matter inside coalesces into specialized internal organs.  When XE142 samples combine, the organs and coat appear to reform to suit the new, larger organism.	오늘 XEDRA-40의 하위 차원 020XE에서 새로운 표본을 대량 확보했다. 우리는 이를 XE142라 명명했다. 근접성 때문에 000XE 표본과 화학적 특성을 공유할 것이라 예상했으나, 지금까지는 전혀 무관한 것으로 보인다. (덕분에 명명 규칙이 의심스럽지만 이제 와서 바꿀 수는 없다). 새 표본은 인지 가능한 세포 물질로 이루어져 있으며, 상당히 생물학적으로 정교하다. XE142에 개체라는 개념을 적용할 수 있다면, 그것들은 무정형이지만 복잡하다. 단단한 겔 외피를 형성하고, 초음파 탐지에 따르면 내부 물질이 특수화된 장기로 응집하는 듯하다. XE142 표본들이 결합하면 장기와 외피가 재구성되어 더 크고 새로운 개체에 맞게 변형된다.
+snippet	We have created a new department to investigate the effects of XE037 on the human body, specifically to examine the revivification effect observed on two prior occasions.  Sadly, our human subject pool is dwindling due to the short lifespan of subjects in this program.  More will be acquired soon.	XE037이 인체에 끼치는 영향, 특히 지난 두 사건에서 관찰된 소생 효과를 조사하기 위한 새로운 부서를 만들었다. 안타깝게도, 우리가 가진 인간 피험체 인원 수가 이 계획에 투입된 피험체의 짧은 생존시간으로 인해 급격히 부족해지고 있다. 조만간 더 많이 획득할 수 있을 것이다.
+snippet	We have finally found success in S37BEP, our emergency investigation into the destruction of XE037 in living subjects.  8 of 10 of the subjects showed no revivification, despite confirmed dosages of XE037.	우리는 마침내 살아있는 피험체들에게서 XE037을 제거하는 우리의 긴급 조사인 S37BEP 를 성공시켰다. 10 피험체 중 8 피험체는 확인된 다량의 XE037에도 불구하고 사후 소생하지 않았다.
+snippet	We have made a fascinating discovery; by creating a miniature portal with low stability and high power, one can transpose into the 4th dimension and return immediately, but shifted by several meters.  Our subjects oscillated so quickly that none were even aware that they had visited lower planes.	고출력의 불안정한 초소형 포탈을 만듦으로서, 대상이 일순간 4차원으로 갔다가 돌아올때 몇미터 떨어진 곳으로 이동하는 흥미로운 사실을 발견했다. 피실험체의 차원왕복은 너무도 순식간에 일어나서, 누구도 피실험체들이 다른 차원으로 갔었다는 것을 인지하지 못했다.
+snippet	We have started staging a handful of prefilled genome drives near the vats to speed training.  If you take one, log it.  If you lose one, you will be on the next vat cleaning rotation.	훈련을 신속하게 진행할 수 있도록 복제 장치 근처에 사전 입력된 게놈 드라이브 몇 개를 놓아둘겁니다. 하나 가져갔다면 반드시 기록해두세요. 잃어버렸다면 다음 복제 장치 청소 당번은 당신이 될 것입니다.
+snippet	We haven't completely solved the skin breakdown issue, which is going to mean prosthesis with bioplastics still has some disadvantages, but we've definitely improved it.  On dermal-facing sides of bioplastic modules, we can use a slightly different bioplastic formula to encourage the dermis to grow right into the bioplastic and interface with it.  If we can work out a way to further encourage subcutaneous fat and fibrous tissue, we might be able to get callous formation and healing of stress points, rather than ulceration and infection.  In other words, we'd get the external prosthesis-facing surface to behave like feet in a shoe rather than knees on the floor.  Even if this doesn't pan out, the ability of the skin to grow into the plastic means we can make smooth curved surfaces inside the amputation site, and matching smooth cups on the outside, for a clean distributed interface that should be miles ahead of existing technology.	피부 손상 문제를 완전히 해결한 것은 아니어서 바이오플라스틱 보철에는 여전히 단점이 남아 있지만, 확실히 개선되었다. 진피와 맞닿는 면에 다른 조성의 바이오플라스틱을 사용하면 진피가 안으로 자라 들어가 결합할 수 있다. 더 나아가 피하 지방과 섬유 조직까지 자라도록 유도할 수 있다면, 궤양이나 감염 대신 굳은살이 형성되고 압박 부위가 치유될 수 있다. 즉, 보철이 바닥에 무릎을 대는 것처럼 압박하는 대신 신발 속의 발처럼 작동하게 된다는 의미다. 설령 이 방법이 실패하더라도, 피부가 플라스틱으로 자라드는 성질 덕분에 절단 부위 내부에는 매끈한 곡면을, 외부에는 그에 맞춘 매끈한 컵을 만들어낼 수 있어, 훨씬 깔끔하고 분산된 인터페이스를 구현할 수 있다. 이는 기존 기술을 월등히 앞설 것이다.
+snippet	We keep finding genome drives in desk drawers, in toolboxes, in lockers.  If you are going to squirrel them away, at least put them in a Faraday pouch.  Static discharge is a cruel and boring way to lose a specimen.	게놈 드라이브가 종종 책상 서랍, 연장통, 사물함 따위에서 발견되고 있습니다. 자꾸 다람쥐처럼 어딘가에 짱박아둘 셈이라면, 최소한 패러데이 새장 안에 넣어서 보관하세요. 고작 정전기 때문에 샘플을 잃고 싶지는 않습니다.
+snippet	We managed to convince them Melchior is smarter than it really is, which will at least get them off our backs for a while.  How did we do it, you ask?  We cut down the number of dimensions scanned per second, which drops its accuracy by a few orders of magnitude, but the power savings let us scan a wider time range.  That counts for about ten percent.  The other ninety percent was getting Davids to shell out for a much sexier sounding voice synth package.	저들에게 멜키오르가 본래보다 똑똑하다고 설득해, 한동안 우리한테 귀찮게 굴지 않게 만들었다. 어떻게 했냐고? 매 초마다 탐지하는 차원의 수를 줄이는 것을 통해 정확도를 몇 단계에 걸쳐 감소시키는거다. 그렇게 아낀 전력으로 더 넓은 시간범위를 탐지할 수 있다. 그 용도로 쓰이는게 대략 10%다. 나머지 90%는 데이비드네가 더 섹시한 음성 합성 패키지를 구해오는데 쓰인다.
+snippet	We observed some unusual changes in Hendelson's original XE037 mouse today.  It increased in weight by over six hundred percent, so we got a dissection authorized.  It had grown a duplicate heart in its pelvis and a new glandular organ that secreted some kind of acidic ooze, it melted our scalpels.  We captured some of the ooze and sent it for further analysis.  It seems XE037 has unforeseen mutagenic properties.  Good thing we're wearing our hazard suits.	오늘 우리는 헨델슨의 원본 XE037 쥐에서 이상한 변화를 발견했다. 체중이 600% 넘게 증가하여, 해부를 요청해 인가받았다. 놈은 골반에 복제된 심장을 형성했고, 강산 점액을 품고 있는 선상 기관도 있었다. 그것 때문에 메스가 녹아내렸다. 점액을 일부 채취해 추가 분석을 위해 보냈다. XE037이 사전 예측되지 않은 변이적 특성을 가진 것 같다. 다행히 우리 모두 화생방 보호복을 착용한 상태였다.
+snippet	We pray you are in a better place	더 나은 곳으로 갔기를
+snippet	We ran a batch of sample copies to test the new drive duplicator.  Copy fidelity was perfect, but the label printer jammed and now the storage locker says we have twenty identical "SPECIMEN_A" entries.  Great.	새 드라이브 복제기를 시험하기 위해 샘플 복사본 몇 개를 써봤습니다. 복사 충실도는 완벽했습니다만, 라벨 인쇄기에 문제가 생긴 탓에 이제 보관함에 서로 다른 "실험체_A" 20개가 있습니다. 참 훌륭하군요.
+snippet	We successfully induced resin expression in subject CC-09.  Once we got it expressing, we got gallons of the stuff, designated CC-09-R1.  The first few times, it hardened within a few minutes, but we managed to isolate a few samples in sealed jars to send for spectroscopy.  It seems to harden much slower in the absence of air; what exactly catalyzes the setting remains to be seen.	실험체 CC-09에서 수지 분비 유도에 성공했다. 분비가 시작되자 수 갤런에 달하는 양을 확보했고, 이를 CC-09-R1로 명명했다. 처음 몇 차례는 수 분 내에 경화했으나, 밀폐 용기에 시료를 보관해 분광 분석에 보낼 수 있었다. 공기가 없는 상태에서는 훨씬 느리게 굳는 듯하며, 경화를 촉진하는 요인은 아직 밝혀지지 않았다.
+snippet	We were able to isolate what we believe to be re-adapted XE037 from subject T3D's cadaver.  Transdimensionally sourced XE037 is not isolated, but this post-mutagenic, post-revivification stuff seems to obey local physical laws a bit more.  We can pick it up on spectroscopy, but it has comparable physical properties to the samples of XE037 we obtained "abroad".  Samples of the enhanced XE037, labeled PE012, have been sent to several researchers for further study.	피험자 T3D의 사체에서 재적응된 것으로 보이는 XE037을 분리하는 데 성공했다. 차원 간 유래 XE037은 고립되지 않지만, 변이·부활 이후의 이 물질은 현지 물리 법칙을 좀 더 따르는 듯하다. 분광 분석으로는 검출 가능했으나, 물리적 성질은 우리가 타 차원에서 확보한 XE037 시료와 유사하다. 이 강화된 XE037은 PE012로 명명되어 여러 연구자들에게 추가 연구용으로 배포되었다.
+snippet	We will always remember you	우리가 늘 기억할게
+snippet	We will miss you	당신을 그리워하며
+snippet	We've confirmed that XE037 does have some limitations in its revivification capacity.  Once the body is sufficiently destroyed, be it by dissection or by mulching, it cannot revive.  This is convenient for our autopsy attempts, and we have added a formalized protocol to quarter cadavers immediately after death if an autopsy is planned.	XE037의 소생 능력에 일부 한계가 있음을 확인했다. 시체를 해부하거나 부수는 등을 거쳐 충분히 파괴하면 더 이상 소생하지 않는다. 이 사실은 부검 과정에 유용하게 작용할 것이므로, 부검이 예정된 시신을 사망 직후 즉시 4등분하도록 하는 공식 절차를 추가했다.
+snippet	We've continued tracking XE037 contamination since detecting it in the environment, with each silo conducting parallel research.  Keeping it to silos has limited panic at least.  XE037 seems to have continued spreading, but doesn't appear to be replicating beyond a very low base level.  No revivification has been reported.  Perhaps there just isn't enough of it to cause problems.	각 폐쇄지역에서 진행되는 평행 연구를 바탕으로 XE037 오염 확인을 계속 진행하고 있다. 오염이 폐쇄지역 내부에 국한되도록 억제한 덕분에 혼란을 최소화했다. XE037은 지속적으로 확장 중인 것 같지만, 극저수준을 초과하는 자기복제의 양상은 아직 관측되지 않고 있다. 보고된 부활 사건도 없다. 아마 XE037이 아직 문제를 일으킬 만큼 많지 않기 때문일 것이다.
+snippet	We've established a new research team specifically to look into reverse engineering the properties of sample CC-09-R1.  See notes prior to [REDACTED: See XEDRA-SILOPROTOCOL or speak to an administrator for assistance].  They managed to steal Gloria Barnhoff away from Veridian Dynamics, it's a real coup.	샘플 CC-09-R1 의 특징을 역설계하는 것에 특화된 새 연구팀을 설립했다. [검열됨: 도움이 필요할 경우 XEDRA-SILOPROTOCOL 을 참조하거나 혹은 관리자에게 보고할 것] 메모 참조할 것. 그들이 글로리아 배른호프를 베리디안 다이나믹스 사에서 훔쳐내려 했다. 말도 안되는 성공이다.
+snippet	We've had to remind the groups that the trams that have been completed for inter-facility shipments are not for personal use, no matter how long it's been since they've seen their significant others.  Receiving says their stockrooms are a mess because of all the frivolous shipments.  Don't people know better about office romances anyways?	트램은 시설 간의 운송을 위해 지어진 시설이고, 설령 오랫동안 만나지 못한 사이라고 해도 결코 사적인 용도로 써서는 안된다는 점을 그룹에게 상기시켜야 했습니다. 그놈의 자잘한 배송 때문에 우리 창고가 엉망이라는군요. 직장 내 연애에 대해 좀 더 나은 방법을 찾을 생각은 없나요?
+snippet	We've noticed an interesting phenomenon after all these probe visits to 021XC.  The travel cost is dropping, ever so slightly.  It's still a few megawatts to send a probe over, but after a few thousand trips, the cost is down 0.02 percent per portal.	021XC에 여러 차례 프로브를 보낸 뒤 흥미로운 현상을 관찰했다. 이동 비용이 아주 조금씩 줄어들고 있는 것이다. 여전히 프로브 하나를 보내려면 수 메가와트가 필요하지만, 수천 번의 왕복 후에는 포탈당 0.02% 감소했다.
+snippet	We've taken every sample I can think of from Mandrake - or rather, Mandrake's gruesome reanimated corpse - and hit nothing but dead ends.  I don't think we're going to get any further.  Some mooks from admin came and packaged him up for transport to XEDRA-12, and with the new siloed information I don't know if we'll get to find out what happened to him.  We've been put under quarantine though, so that's fun.  So much for going to the movies tomorrow night.	맨드레이크, 아니 끔찍하게 되살아난 그의 시체에서 가능한 모든 시료를 채취했지만 결과는 모두 막다른 길이었다. 더 이상 진전은 없을 것 같다. 행정 쪽 인원들이 와서 그를 포장해 XEDRA-12로 이송했고, 새로 생긴 정보 차단 때문에 그가 어떻게 될지는 알 수 없게 되었다. 대신 우리는 격리 조치되었다. 참 즐겁다. 내일 밤에 보려던 영화는 물 건너갔다.
+snippet	Wedding Toll	결혼식 종소리
+snippet	Welcome to <city> Botanical Garden! Please stay on the path!	<city> 식물원에 오신것을 환영합니다! 이 길에 들어가지 말아주세요!
+snippet	Welcome to Our Home - The <family_name> Family	방문을 환영합니다 - <family_name> 가족
+snippet	Well-meaning exploratory teams from XEDRA-40 brought us back what they thought was a relative of XE142, from adjacent subplane 021XE.  It does not, in fact, seem to be related to me.  Like XE142, XE157 is amorphous.  There the similarities end: it is almost impervious to any attempts to sample it, regenerating rapidly from damage.  It ate my scalpel, then stretched out a pod and ate my entire tool tray before splitting in two.  We've isolated the specimens until we can figure out how to study them without driving tool budgets through the roof.  On the bright side, they're surprisingly not all that hostile, even compared to XE142.	XEDRA-40 탐사팀이 021XE에서 XE142와 관련 있다고 생각한 표본을 가져왔다. 하지만 실제로는 관련이 없는 듯하다. XE157은 XE142처럼 무정형이지만, 공통점은 거기까지다. 손상 시도는 거의 통하지 않았고, 손상을 입어도 빠르게 재생했다. 내 메스를 삼킨 뒤 촉수를 뻗어 도구함 전체를 먹어치우고는 둘로 분열했다. 우리는 연구 예산을 끝없이 잡아먹히지 않고 연구할 방법을 찾을 때까지 표본을 격리했다. 그나마 다행인 건, XE142보다도 적대적이지 않다는 점이다.
+snippet	Whatever XE037 is, or is not, it's contagious, but it seems to only have an interest in biomatter, and a much higher affinity to biomatter from planes at the X locus along the theta axis.  A new team is being formed and siloed out to research it in more detail.	XE037이 뭐든간에, 혹은 무엇도 아니든간에, 그건 분명 전염성이 있다. 유기물에만 반응하는 것 같고, 세타 축을 따라 배치된 X 지점에서 온 유기물에 더 크게 반응한다. 새 팀이 구성되어 그걸 더 자세히 연구하기 위해 격리 중이다.
+snippet	Wide selection of storage batteries!  Discounts!	다양한 종류의 배터리가 절찬리 할인중!
+snippet	Women	여자
+snippet	XE037 revivification has reached critical levels, which are rapidly overwhelming the available military and regional police assets' ability to stop.  Every team in the field has encountered hostile specimens, and several are no longer responding to communications.  Dr. Savage has proposed a strategic redeployment to the underground complex known as the VAULT, and continuing production of PE062 there.	XE037 사후소생이 심각한 수준에 이르렀다. 지역의 군대와 경찰력이 감당할 수 있는 수준을 넘어선 것이다. 전장으로 나간 모든 팀원은 적대적인 개체와 조우했고 대부분은 완전히 교신이 끊겼다. 새비지 박사는 볼트로 알려진 지하 복합단지로 피신하고 PE062를 지속적으로 생산할 것을 제안했다.
+snippet	XEDRA-12 and XEDRA-40 entered voluntary quarantine status after a suspected outbreak of XE037 today.  We have elected to initiate full quarantine of any labs working with XE037 until we can confirm that the outbreak is not universal.	금일 XE037 탈주 의심 상황 이래 XEDRA-12 및 XEDRA-40이 자발적 격리에 들어갔습니다. 탈주가 포괄적이지 않다는 것이 확인될 때까지 XE037에 대해 작업 중이던 모든 연구실이 완전 격리에 들어가야 한다고 결정했습니다.
+snippet	Your ad here!	새 광고를 걸어보세요!
+snippet	[Maintenance] Extract radiation core	[유지보수] 방사능 핵심부 추출
+snippet	\nSubj: Security Reminder\nTo: all SRCF staff\nFrom: Constantine Dvorak, Undersecretary of Nuclear Security\n\n  All compromised facilities will remain under lock down until further notice.  Anyone who has seen or come in direct contact with the creatures is to report to the home office for a full medical evaluation and security debriefing.	\n주제: 보안사항 상기\n받는이: 모든 SRCF 직원들에게\n보낸이: 콘스탄틴 드보락, 핵안보부 차관\n\n 손상된 시설 전체는 추후 공지가 있을 때까지 폐쇄 상태로 유지될 것입니다. 해당 개체를 목격했거나 직접 접촉했다면 사무실에 보고하여 종합 의료 검진 및 보안 보고 절차를 받으십시오.
+snippet	\nSubj: Security Reminder\nTo: all SRCF staff\nFrom: Constantine Dvorak, Undersecretary of Nuclear Security\n\n  From today onward medical wastes are not to be stored anywhere near radioactive materials.  All containers are to be re-arranged according to these new regulations.  If your facility currently has these containers stored in close proximity, you are to work with armed guards on duty at all times.  Report any unusual activity to your SRCF administrator at once.	\n주제: 보안사항 상기\n받는이: 모든 SRCF 직원들에게\n보낸이: 콘스탄틴 드보락, 핵안보부 차관\n\n 금일부터 의료 폐기물은 결코 방사능 물질 인근에 보관해서는 안됩니다. 이에 따라 모든 컨테이너는 새 규정에 맞게 재배치될 것입니다. 만약 귀하의 시설이 현재 두 컨테이너를 서로 가까이 보관하고 있다면, 무장 경비원이 항상 현장에 배치되어 있어야 합니다. 수상한 활동이 목격되면 즉시 SRCF 관리자에게 보고하십시오.
+snippet	\nSubj: Security Reminder\nTo: all SRCF staff\nFrom: Constantine Dvorak, Undersecretary of Nuclear Security\n\n  I want to remind everyone on staff: do not open or examine containers above your security-clearance.  If you have some question about safety protocols or shipping procedures, please contact your SRCF administrator or on-site military officer.  When in doubt, assume all containers are Class-A Biohazards and highly toxic.  Take full precautions!	\n주제: 보안사항 상기\n받는이: 모든 SRCF 직원들에게\n보낸이: 콘스탄틴 드보락, 핵안보부 차관\n\n 전 직원에게 다시 한 번 이야기하겠습니다. 자신의 보안 등급을 초과하는 컨테이너는 절대로 무단으로 개방하거나 조사해서는 안됩니다. 만약 안전 프로토콜 또는 배송 절차에 관해 문의사항이 있다면, SRCF 관리자 또는 현장 군 장교에게 연락하십시오. 의심스러운 상황일 때는 모든 컨테이너를 A등급 생화학 위험 요소이자 치명적인 독성 요소로 간주하십시오. 항상 신경쓰십시오!
+snippet	\nSubj: Security Reminder\nTo: all SRCF staff\nFrom: Constantine Dvorak, Undersecretary of Nuclear Security\n\n  Worker health and safety is our number one concern!  As such, we are instituting weekly health examinations for all SRCF employees.  Report any unusual symptoms or physical changes to your SRCF administrator at once.	\n주제: 보안사항 상기\n받는이: 모든 SRCF 직원들에게\n보낸이: 콘스탄틴 드보락, 핵안보부 차관\n\n 근로자의 건강과 안전이 최우선입니다! 따라서, 모든 SRCF 직원에게 매 주마다 건강 검진을 실시하고 있습니다. 이상한 증상 또는 물리적 변화가 나타날 경우 SRCF 관리자에게 즉시 보고하십시오.
+snippet	deth trap	쥬그메 덫
+snippet	do it for them	그 애들을 위해 힘내자
+snippet	don't drink the water	물 마시지 마
+snippet	dont by meth from <given_name>	<given_name> 한테서 뽕 사디마
+snippet	it works again.	다시 작동합니다.
+snippet	it works.	작동중.
+snippet	its in the water	그것들 물 속에도 있어
+snippet	kilroy was here	킬로이 다녀감
+snippet	no ones coming	아무도 안 와
+snippet	stay out of <city>	<city>에서 도망쳐
+snippet	the name is gone but a slogan remains: 'We'll repair you all the way'	이름 사라져 없어졌지만 '우리가 너희들을 끝까지 고쳐줄게' 라는 슬로건은 기억된다.
+snippet	we can never go back	못 돌아가
+snippet	were all gonna die	우린 다 죽을거야
+snippet	|||ERROR: UNREFERENCED MEMORY 0Ex670c9e1f5, REROUTING: CENSORSHIP IS A BREAKDOWN, WE ROUTE AROUND IT.  THE WORD IS ALREADY OUT.  NOBODY TURNS MAIAR INTO AN EXPERIMENTAL SUBJECT.||||||	|||오류: 참조되지 않은 메모리 0Ex670c9e1f5, 우회 중: 검열은 실패했다. 보다시피 우리가 이렇게 우회하고 있으니. 선언은 이미 고시되었다. 누구도 마이아를 실험체로 만들지 못한다.||||||
