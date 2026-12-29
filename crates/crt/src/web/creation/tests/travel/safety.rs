@@ -45,6 +45,53 @@ fn creatures(table: &mut Table, game: &mut Session<'static>) -> ListPanel {
     list
 }
 
+/// At the cemetery, try two blocked steps, a pause and Tab. Each refusal must show
+/// the threat and both keys without recording a turn, even after a reload.
+#[test]
+fn safe_mode_warns_on_the_map_and_in_history_without_a_turn() {
+    let mut game = cemetery();
+    let mut table = Table::new(&game);
+    let here = position(&game);
+    let (_, warning) = game.safe_mode.threat(&game.mission).unwrap();
+    let before = game.action_number();
+    for (i, cmd) in [
+        Command::Press { key: Input::Up },
+        Command::Press { key: Input::Left },
+        Command::Key { key: '.' },
+        action("autoattack"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        table.done(cmd, &mut game);
+        assert_eq!(position(&game), here);
+        assert_eq!(game.action_number(), before);
+        assert_eq!(game.mission.world.elapsed_moves(), 0);
+        for language in [Language::En, Language::Ko] {
+            let frame = Snapshot::for_web(&game, Default::default(), language);
+            assert!(frame.hud.reported);
+            let entry = frame.messages.last().unwrap();
+            assert_eq!(entry.text, warning.text(language));
+            assert_eq!(entry.count, i as u32 + 1);
+            assert_eq!(entry.tone, crate::view::marks::Tone::Warn);
+            assert!(entry
+                .text
+                .contains(language.text("화생방 좀비", "hazmat zombie")));
+            assert!(entry.text.contains(language.text("입력 !", "Press !")));
+            assert!(entry.text.contains(language.text("입력 '", "Press '")));
+            let notice = crate::view::screen::plain(frame.screen.notice.as_ref().unwrap());
+            assert_eq!(notice.trim(), entry.text);
+        }
+    }
+    let mut restored = reload(&game);
+    assert_eq!(restored.history, game.history);
+    assert_eq!(restored.safe_mode, game.safe_mode);
+    table.done(action("ignore_enemy"), &mut restored);
+    table.press(Input::Up, &mut restored);
+    assert_ne!(position(&restored), here);
+    assert!(restored.mission.world.elapsed_moves() > 0);
+}
+
 /// A rule on the other side of the map boundary must use the same name as
 /// the threat check. Exercise the keyboard, a translated button, a reload
 /// and replay without disturbing wildcard or short-range hostile rules.

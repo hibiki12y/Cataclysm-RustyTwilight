@@ -483,7 +483,14 @@ impl SafeMode {
                     |def| lang.monster_name(def),
                 )
             };
-            Some((key, warning(display(Language::Ko), display(Language::En))))
+            // History stores both texts before a browser chooses a language.
+            // Use the scenario's bundled name without changing the rule key.
+            let korean = if scenario {
+                crate::translate::Tongue::bundled_korean()
+            } else {
+                Language::Ko
+            };
+            Some((key, warning(display(korean), display(Language::En))))
         };
         let resident_threat = move |npc: &Npc, distance| {
             let attitude = if npc.hostile {

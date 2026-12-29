@@ -100,12 +100,19 @@ impl World<'_> {
         (self.aim_focus(at) == focus).then_some(at)
     }
 
-    /// Aimed fire is automatic after the key press. Stop for a visible
-    /// friendly in the line of fire rather than assuming consent.
-    fn friend_in_sights(&self, target: Point) -> bool {
+    /// The visible resident who would take offense at a deliberate shot,
+    /// even on a miss. Use the same line-of-fire and passenger rules as fire.
+    pub fn non_enemy_target(&self, target: Point) -> Option<u32> {
+        let id = self.aimed_resident(target).ok()??;
+        (!self.npc(id)?.hostile).then_some(id)
+    }
+
+    /// Consent covers the selected resident only. A bystander entering the
+    /// line of fire while the survivor aims must still stop the shot.
+    fn friend_in_sights(&self, target: Point, confirmed: Option<u32>) -> bool {
         self.shot_path(target).into_iter().any(|at| {
             self.npc_at(at)
-                .is_some_and(|n| !n.hostile && self.can_see(at))
+                .is_some_and(|n| !n.hostile && Some(n.id) != confirmed && self.can_see(at))
                 || self.monsters().iter().any(|m| {
                     m.hp > 0
                         && m.position == at
@@ -117,8 +124,18 @@ impl World<'_> {
 
     /// Spend only the aim moves needed before the ordinary shot. Monsters
     /// can move or interrupt between turns. BN bounds re-entry to ten turns.
-    pub(in crate::world) fn aim_and_fire(&mut self, mut target: Point, aim: ShotAim) -> Outcome {
+    pub(in crate::world) fn aim_and_fire(
+        &mut self,
+        mut target: Point,
+        aim: ShotAim,
+        confirmed: Option<u32>,
+    ) -> Outcome {
         let focus = self.aim_focus(target);
+        if let Some(id) = confirmed {
+            if focus != Focus::Resident(id) || self.non_enemy_target(target) != Some(id) {
+                return Outcome::Blocked;
+            }
+        }
         let weapon = self.firing_weapon_id();
         let origin = self.player;
         for turn in 0..=10 {
@@ -134,7 +151,7 @@ impl World<'_> {
             let Some((_, threshold)) = thresholds(sight).find(|&(mode, _)| mode == aim) else {
                 return Outcome::Blocked;
             };
-            if self.friend_in_sights(target) {
+            if self.friend_in_sights(target, confirmed) {
                 return if turn == 0 {
                     Outcome::Blocked
                 } else {

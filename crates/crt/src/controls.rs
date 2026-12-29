@@ -755,12 +755,20 @@ impl<'a> Session<'a> {
             Action::Close(_) => self.commands.push('c'),
             Action::Reach(_) => self.commands.push('/'),
             Action::Treat(_) => self.commands.push('f'),
-            Action::Aim(target) | Action::AimedShot { target, .. } | Action::Shoot(target) => {
+            Action::Aim(target)
+            | Action::AimedShot { target, .. }
+            | Action::AimedShotAtResident { target, .. }
+            | Action::Shoot(target) => {
                 AimCursor {
                     target,
                     thrown: None,
                 }
-                .write_selection(&self.mission.world, &mut self.commands)
+                .write_selection(&self.mission.world, &mut self.commands);
+                // A blocked shot may be the last command in an older save.
+                // Only a new, explicitly confirmed aimed shot gets this mark.
+                if matches!(action, Action::AimedShotAtResident { .. }) {
+                    self.commands.push('!');
+                }
             }
             Action::Throw { id, target } => AimCursor {
                 target,
@@ -958,6 +966,7 @@ impl<'a> Session<'a> {
                 | Action::Shoot(_)
                 | Action::Aim(_)
                 | Action::AimedShot { .. }
+                | Action::AimedShotAtResident { .. }
                 | Action::Throw { .. }
                 | Action::Hurl { .. }
                 | Action::Pour { .. }
@@ -1232,6 +1241,21 @@ impl<'a> Session<'a> {
         Ok(slept)
     }
 
+    /// A stopped scenario step has no action to report. Keep the warning
+    /// with other free observations, including its repeat count.
+    fn safe_mode_stops_step(&mut self) -> bool {
+        let Some(message) = self.safe_mode.check_step(&self.mission) else {
+            return false;
+        };
+        if self.mission.scenario_world() {
+            self.observe_message(message);
+        } else {
+            self.tell(message);
+            self.remember();
+        }
+        true
+    }
+
     fn dispatch_key(&mut self, key: char, origin: KeyOrigin) -> Result<()> {
         self.notice = None;
         if self.stair_push.is_some() {
@@ -1503,13 +1527,11 @@ impl<'a> Session<'a> {
             }
             // A scenario checks safe mode before a boundary crossing or a
             // pause too. Earlier campaigns only checked ordinary steps.
-            if self.mission.scenario_world()
+            if scenario
                 && (matches!(key, '.' | '5') || direction_for_key(key).is_some())
+                && self.safe_mode_stops_step()
             {
-                if let Some(message) = self.safe_mode.check_step(&self.mission) {
-                    self.tell(message);
-                    return Ok(());
-                }
+                return Ok(());
             }
             if let Some(dir) = direction_for_key(key) {
                 if !self.mission.phase.finished()
@@ -1783,12 +1805,8 @@ impl<'a> Session<'a> {
         };
         let action = match self.mode {
             Mode::Move => {
-                if !self.mission.scenario_world() {
-                    if let Some(message) = self.safe_mode.check_step(&self.mission) {
-                        self.tell(message);
-                        self.remember();
-                        return Ok(());
-                    }
+                if !scenario && self.safe_mode_stops_step() {
+                    return Ok(());
                 }
                 if self.mission.world.mech_would_push(direction) {
                     self.mech_push(key, direction);
@@ -1835,7 +1853,13 @@ impl<'a> Session<'a> {
             if self.mode == Mode::Panel && self.panel.id == powers::blood::PANEL.id {
                 self.cancel();
             }
-            if key == 'z'
+            if key == '!' && self.mode == Mode::Aim {
+                let (_, trigger) = characters
+                    .next()
+                    .context("expected an aimed shot after !")?;
+                self.confirmed_aimed_shot(trigger)
+                    .with_context(|| format!("replay character {}", i + 1))?;
+            } else if key == 'z'
                 && self.mode == Mode::Mobility
                 && !self.mobility.submenu()
                 && self.mission.world.native_pet_orders_enabled()

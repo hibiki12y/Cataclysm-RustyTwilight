@@ -84,6 +84,9 @@
   replay with a checkpoint. They are saved but do not record a key.
   Repeat with two items underfoot and a split stack before a neighboring
   pickup. Replay only the items taken before the interruption.
+  For a blocked safe-mode step, check the enemy name and both current keys
+  on the map and in P. A new survivor without language files must see the
+  same Korean name in the warning and the nearby list. Reload before moving.
   Check zero, one and multiple adjacent targets with automatic selection on
   and off. Compare clicks and keys across an area boundary and inspect the
   exact stack, action time and original square after crossing back.
@@ -1264,6 +1267,9 @@
 - In a single imported submap, count the 12×12 saved tiles separately
   from the surrounding rock. For a miss through the aimed square, target
   the smaller rider. A horse fills the entire square.
+- In a shot at a neutral resident, compare a live refusal, an accepted shot and a
+  blocked old sight key at the end of a save. Reload and replay each. A bystander
+  entering the line of fire must still stop an aimed shot after confirmation.
 - An immobile monster can fire. Check range on a diagonal using the world's
   distance option and shoot through a creature with a lower spawn slot.
   A miss passing through the aimed square must never reroll against it.

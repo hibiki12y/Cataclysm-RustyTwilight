@@ -288,9 +288,7 @@ impl Session<'_> {
         let route = self.mission.world.walking_route(target).context(error)?;
         for step in route.steps {
             // Respect safe mode before each auto-walk step, matching manual steps.
-            if let Some(message) = self.safe_mode.check_step(&self.mission) {
-                self.tell(message);
-                self.remember();
+            if self.safe_mode_stops_step() {
                 break;
             }
             // Never spend an entire trip fighting an unseen enemy or

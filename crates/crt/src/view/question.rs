@@ -37,7 +37,7 @@ pub(crate) fn prompt(game: &Session, language: Language) -> Option<Prompt> {
         label: label.into(),
         pick: Command::Answer { yes },
     };
-    game.question.and_then(|id| match id {
+    let mut prompt = game.question.and_then(|id| match id {
         // `View::meal_question` has the words.
         Question::Meal => None,
         Question::Restart => Some(Prompt {
@@ -58,9 +58,9 @@ pub(crate) fn prompt(game: &Session, language: Language) -> Option<Prompt> {
             ),
             chosen: None,
         }),
-        Question::Step(key) => Some(Prompt {
+        Question::Step(_) | Question::Attack(_) => Some(Prompt {
             id,
-            title: step_title(game, key, language),
+            title: String::new(),
             detail: String::new(),
             answers: [
                 answer('y', tr("예", "Yes"), true),
@@ -69,7 +69,20 @@ pub(crate) fn prompt(game: &Session, language: Language) -> Option<Prompt> {
             hint: "",
             chosen: None,
         }),
-    })
+    })?;
+    // Both warnings use the same answers. Describe the current tile or resident.
+    match prompt.id {
+        Question::Step(key) => prompt.title = step_title(game, key, language),
+        Question::Attack(attack) => {
+            let npc = game.mission.world.npc(attack.resident)?;
+            let name = language.resident_name(&npc.name);
+            prompt.title =
+                tr("정말로 %s을(를) 공격하시겠습니까?", "Really attack %s?").replace("%s", name);
+            prompt.hint = tr("Enter 키를 누르면 취소합니다.", "Enter cancels.");
+        }
+        Question::Restart | Question::Meal => {}
+    }
+    Some(prompt)
 }
 
 /// The words of `game::prompt_dangerous_tile` and `avatar_action::move`.

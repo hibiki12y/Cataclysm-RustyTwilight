@@ -5,7 +5,7 @@ use crate::{
         Button, Command, Input,
     },
     controls::{
-        gear_testing::{give, reload},
+        gear_testing::{check_frames, give, reload},
         panels::tests::stocked,
     },
     mission::{CampaignRules, Start},
@@ -258,6 +258,246 @@ fn paid_aim_does_not_keep_a_vacated_target() {
     let rounds = world.wielded_ranged().unwrap().rounds;
     game.key('.').unwrap();
     assert_eq!(game.mission.world.wielded_ranged().unwrap().rounds, rounds);
+}
+
+/// Enter, right-click and the canonical fire key all ask before a shot.
+/// Declining or taking the default must leave even the cursor and replay intact.
+#[test]
+fn firing_at_a_neutral_resident_requires_consent() {
+    let (mut game, _) = equipped(&["glock_19", "glockmag", "9mm"]);
+    game.key(':').unwrap();
+    let mut table = Table::new(&game);
+    let target = game
+        .mission
+        .world
+        .player()
+        .neighbor(Direction::NorthWest)
+        .unwrap();
+    let id = game.mission.world.npc_at(target).unwrap().id;
+    assert!(!game.mission.world.npc(id).unwrap().hostile);
+    game.key('*').unwrap();
+    let click = |button| Command::Click {
+        x: target.x,
+        y: target.y,
+        button,
+    };
+    table.done(click(Button::Primary), &mut game);
+    table.done(click(Button::Primary), &mut game);
+    assert_eq!(game.aim.unwrap().target, target);
+    assert!(game.question.is_none());
+    let before = reload(&game);
+    let moves = game.mission.world.elapsed_moves();
+    for (fire, decline) in [
+        (Command::Press { key: Input::Enter }, Input::Enter),
+        (click(Button::Secondary), Input::Esc),
+        (Command::Key { key: '.' }, Input::Char('n')),
+        (Command::Key { key: 'C' }, Input::Char('n')),
+    ] {
+        table.done(fire, &mut game);
+        assert!(game.question.is_some());
+        check_frames(&game, |language| {
+            let npc = game.mission.world.npc(id).unwrap();
+            let name = language.resident_name(&npc.name);
+            let prompt = Snapshot::new(&game, Default::default(), language)
+                .question
+                .unwrap();
+            let expected = if language.korean() {
+                format!("정말로 {name}을(를) 공격하시겠습니까?")
+            } else {
+                format!("Really attack {name}?")
+            };
+            assert_eq!(prompt.title, expected);
+            assert_eq!(
+                prompt.hint,
+                language.text("Enter 키를 누르면 취소합니다.", "Enter cancels.")
+            );
+            assert_eq!(prompt.answers[1].pick, Command::Answer { yes: false });
+            vec![expected, prompt.hint.into()]
+        });
+        assert_same(&game, &before, "the question is not saved");
+        table.press(decline, &mut game);
+        assert!(game.question.is_none());
+        assert_eq!(game.aim, before.aim);
+        assert_same(&game, &before, "declined shot");
+        let world = &game.mission.world;
+        assert_eq!(world.elapsed_moves(), moves);
+        assert_eq!(world.wielded_ranged().unwrap().rounds, 15);
+        assert!(!world.npc(id).unwrap().hostile);
+    }
+    table.press(Input::Enter, &mut game);
+    let mut restored = reload(&game);
+    assert!(restored.question.is_none());
+    assert_eq!(restored.aim, before.aim);
+    table.press(Input::Enter, &mut restored);
+    assert!(restored.question.is_some());
+    table.press(Input::Char('Y'), &mut restored);
+    assert!(restored.question.is_none());
+    let world = &restored.mission.world;
+    assert_eq!(world.wielded_ranged().unwrap().rounds, 14);
+    assert!(world.elapsed_moves() > moves);
+    assert!(world.npc(id).unwrap().hostile);
+    let mut replay = equipped(&["glock_19", "glockmag", "9mm"]).0;
+    replay.replay(restored.commands()).unwrap();
+    assert_same(&restored, &replay, "replay does not ask again");
+}
+
+/// Old blocked shots can survive at the tail of a save. Reopen and replay
+/// each old sight key without granting permission or spending any moves.
+#[test]
+fn older_neutral_aimed_shots_stay_blocked_on_replay() {
+    let kit = ["glock_19", "glockmag", "9mm"];
+    for key in ['z', 'c', 'p'] {
+        let (mut game, _) = equipped(&kit);
+        game.key(':').unwrap();
+        let mut table = Table::new(&game);
+        let target = game
+            .mission
+            .world
+            .player()
+            .neighbor(Direction::NorthWest)
+            .unwrap();
+        game.key('*').unwrap();
+        table.done(
+            Command::Click {
+                x: target.x,
+                y: target.y,
+                button: Button::Primary,
+            },
+            &mut game,
+        );
+        let moves = game.mission.world.elapsed_moves();
+        game.key(key).unwrap();
+        assert_eq!(game.mission.last, Some((Outcome::Blocked, 0)));
+        assert!(game.commands().ends_with(key));
+        assert_eq!(game.mission.world.elapsed_moves(), moves);
+        assert_eq!(game.mission.world.wielded_ranged().unwrap().rounds, 15);
+        assert!(!game.mission.world.npc_at(target).unwrap().hostile);
+        assert_same(&game, &reload(&game), "saved blocked shot");
+        let mut replay = equipped(&kit).0;
+        replay.replay(game.commands()).unwrap();
+        assert_same(&game, &replay, "replayed blocked shot");
+    }
+}
+
+/// All three sights are trigger presses. A mere aim stays free of prompts,
+/// and accepting an aimed shot must fire once in the original sight mode.
+#[test]
+fn neutral_aimed_shots_only_fire_after_yes() {
+    let kit = ["glock_19", "glockmag", "9mm"];
+    for (label, key) in [('a', 'z'), ('c', 'c'), ('p', 'p')] {
+        let (mut game, _) = equipped(&kit);
+        game.key(':').unwrap();
+        let mut table = Table::new(&game);
+        let target = game
+            .mission
+            .world
+            .player()
+            .neighbor(Direction::NorthWest)
+            .unwrap();
+        let id = game.mission.world.npc_at(target).unwrap().id;
+        game.key('*').unwrap();
+        table.done(
+            Command::Click {
+                x: target.x,
+                y: target.y,
+                button: Button::Primary,
+            },
+            &mut game,
+        );
+        table.done(Command::Key { key: '+' }, &mut game);
+        assert!(game.question.is_none());
+        assert_eq!(game.aim.unwrap().target, target);
+        let choice = button(&game, label).unwrap();
+        let before = game.commands().to_owned();
+        let moves = game.mission.world.elapsed_moves();
+        for yes in [false, true] {
+            table.done(choice.clone(), &mut game);
+            assert!(game.question.is_some());
+            assert_eq!(game.commands(), before);
+            assert_eq!(game.mission.world.elapsed_moves(), moves);
+            assert_eq!(game.mission.world.wielded_ranged().unwrap().rounds, 15);
+            assert!(!game.mission.world.npc(id).unwrap().hostile);
+            table.done(Command::Answer { yes }, &mut game);
+        }
+        assert_eq!(game.mission.last.unwrap().0, Outcome::Fired);
+        assert_eq!(game.mission.world.wielded_ranged().unwrap().rounds, 14);
+        assert!(game.mission.world.npc(id).unwrap().hostile);
+        assert!(game.commands().ends_with(&format!("!{key}")));
+        let mut replay = equipped(&kit).0;
+        replay.replay(game.commands()).unwrap();
+        assert_same(&game, &replay, "confirmed aimed shot");
+    }
+}
+
+/// Confirming one resident does not authorize shooting past another one.
+/// A stale answer after a cursor change must not be applied to a new square.
+#[test]
+fn consent_is_limited_to_the_selected_resident() {
+    let (mut game, _) = equipped(&["glock_19", "glockmag", "9mm"]);
+    game.key(':').unwrap();
+    let mut table = Table::new(&game);
+    let world = &mut game.mission.world;
+    let near = world.player().neighbor(Direction::South).unwrap();
+    let far = near.neighbor(Direction::South).unwrap();
+    let bystander = world.spawn_npc("survivor_camper", near).unwrap();
+    let selected = world.spawn_npc("survivor_camper", far).unwrap();
+    game.key('*').unwrap();
+    table.done(
+        Command::Click {
+            x: far.x,
+            y: far.y,
+            button: Button::Primary,
+        },
+        &mut game,
+    );
+    let moves = game.mission.world.elapsed_moves();
+    table.press(Input::Enter, &mut game);
+    assert!(game.question.is_some());
+    game.aim.as_mut().unwrap().target = near;
+    table.done(Command::Answer { yes: true }, &mut game);
+    assert_eq!(game.mission.world.elapsed_moves(), moves);
+    assert_eq!(game.mission.world.wielded_ranged().unwrap().rounds, 15);
+    game.aim.as_mut().unwrap().target = far;
+    table.done(Command::Key { key: 'c' }, &mut game);
+    assert!(game.question.is_some());
+    table.done(Command::Answer { yes: true }, &mut game);
+    let world = &game.mission.world;
+    assert_eq!(world.elapsed_moves(), moves);
+    assert_eq!(world.wielded_ranged().unwrap().rounds, 15);
+    assert!(!world.npc(bystander).unwrap().hostile);
+    assert!(!world.npc(selected).unwrap().hostile);
+}
+
+/// The original campaign cursor also targets residents. Exercise its literal
+/// fire key with a real carried rock so saying no cannot drop or throw it.
+#[test]
+fn a_neutral_throw_requires_consent_outside_scenarios() {
+    let mut game = stocked(CampaignRules::default());
+    let mut table = Table::new(&game);
+    let rock = give(&mut game, "rock");
+    let world = &mut game.mission.world;
+    assert!(world.scenario_origin().is_none());
+    let target = vacant(world, 1);
+    let id = world.spawn_npc("survivor_camper", target).unwrap();
+    game.begin_aim(Some(rock)).unwrap();
+    let cursor = AimCursor {
+        target,
+        thrown: Some(rock),
+    };
+    game.aim = Some(cursor);
+    let moves = game.mission.world.elapsed_moves();
+    for yes in [false, true] {
+        table.done(Command::Key { key: '.' }, &mut game);
+        assert!(game.question.is_some());
+        assert_eq!(game.aim, Some(cursor));
+        assert_eq!(game.mission.world.elapsed_moves(), moves);
+        assert!(!game.mission.world.npc(id).unwrap().hostile);
+        assert!(game.mission.world.can_throw(rock));
+        table.done(Command::Answer { yes }, &mut game);
+    }
+    assert_eq!(game.mission.last.unwrap().0, Outcome::Thrown);
+    assert!(!game.mission.world.can_throw(rock));
+    assert!(game.mission.world.npc(id).unwrap().hostile);
 }
 
 /// A hostile resident must be the same person under the cursor, in the

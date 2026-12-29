@@ -257,8 +257,7 @@ impl Session<'_> {
             self.key('/')?;
             return self.key(step_key(dir));
         }
-        if let Some(message) = self.safe_mode.check_step(&self.mission) {
-            self.tell(message);
+        if self.safe_mode_stops_step() {
             return Ok(());
         }
         self.key('.')?;
