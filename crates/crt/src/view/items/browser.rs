@@ -1,6 +1,8 @@
 //! The web inventory shares the terminal's filter, page, physical ids and
 //! action cursor. Only the selected item needs a full BN description.
-use crt_core::{Described, FigureKind, ItemInstance, Named};
+use std::borrow::Cow;
+
+use crt_core::{Described, FigureKind, ItemInstance, Named, World};
 use serde::Serialize;
 
 use super::comparison::ComparedItem;
@@ -500,6 +502,8 @@ impl View {
             .iter()
             .position(|row| menu.id.map_or(true, |id| row.item.id == id));
         let offset = selected.unwrap_or_default() / PICKUP_PAGE * PICKUP_PAGE;
+        // The mission of the last item, because one beyond the edge is a copy.
+        let mut near: Option<(&World, Cow<Mission>)> = None;
         let rows = items
             .iter()
             .enumerate()
@@ -514,6 +518,17 @@ impl View {
                     .map(|(id, name)| self.language.inventory_category_label(id, name))
                     .unwrap_or(self.language.text("기타", "Other"));
                 let (weight_mg, volume_ml) = stack.dimensions(world, stack.units);
+                if !matches!(&near, Some((known, _)) if std::ptr::eq(*known, source)) {
+                    near = Some((source, stack.mission(&session.mission)));
+                }
+                // Loads and charges as in the bag. Plain items and loose rounds
+                // show the number that can be taken.
+                let quantity = near
+                    .as_ref()
+                    .filter(|_| source.loose_rounds(item.id).is_none())
+                    .map(|(_, game)| self.item_quantity(game, item))
+                    .filter(|text| *text != format!("×{}", item.count))
+                    .unwrap_or_else(|| format!("×{}", stack.units));
                 InventoryRow {
                     id: item.id.to_string(),
                     name: self.own_name(source, item.id, plain).to_string(),
@@ -523,7 +538,7 @@ impl View {
                         "cargo"
                     },
                     category: category.to_owned(),
-                    quantity: format!("×{}", stack.units),
+                    quantity,
                     weight_mg,
                     volume_ml,
                     favorite: source.item_favorite(item.id),

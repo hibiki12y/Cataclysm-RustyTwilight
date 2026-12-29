@@ -3691,7 +3691,7 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
 .is-pickup .inventory-detail .inventory-tool { margin: 6px 8px 4px 0; }
 .is-pickup .inventory-row > span:first-child { color: var(--bn-lcyan); }
 @media (max-width: 620px), (max-height: 400px) {
-  .is-pickup .inventory-columns { grid-template-columns: 3ch minmax(0, 1fr) 6ch; }
+  .is-pickup .inventory-columns { grid-template-columns: 3ch minmax(0, 1fr) 8ch; }
   .is-pickup .inventory-columns > span:first-child { display: inline; }
   .is-pickup .inventory-columns > span:nth-child(n+4) { display: none; }
   .is-pickup .inventory-tools .inventory-key { display: inline; }

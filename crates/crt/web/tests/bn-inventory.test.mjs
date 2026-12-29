@@ -346,11 +346,15 @@ test('pickup renders multiple marks, quantities and the projected load in Korean
 // What: the first line, the key lines and the red mark of the pickup window.
 // Why: BN `pick_up_from_items` shows the load with all marks, over the limit
 // in red, and `!` before the things of others. How: render one foreign stack
-// over the volume limit and use the keys by click.
+// over the volume limit and use the keys by click. Two phones with one line
+// keep their number before the name and their charge behind it.
 test('pickup has the lines of the Bright Nights window', t => {
   const { modal, sent, show } = inventoryPanel(t);
   const sheet = pickup.inventory;
   const rows = [{ ...sheet.rows[0], foreign: true }, ...sheet.rows.slice(1)];
+  const phones = { ...rows[1], name: 'phone', quantity: '9/20', selection: { hotkey: 'b', units: 2, marked: 0 } };
+  show({ ...pickup, inventory: { ...sheet, rows: [rows[0], phones] } }, 'en');
+  assert.match(modal.all('inventory-bn-name')[1].textContent, /^b- 2 phone \(9\/20\)/);
   show({ ...pickup, inventory: { ...sheet, rows } }, 'en');
   assert.equal(modal.dataset.frame, 'pickup');
   const head = modal.all('pickup-head')[0];
