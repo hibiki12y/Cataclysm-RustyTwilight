@@ -1127,6 +1127,7 @@ mod tests {
                 UseRule::DeployFurn { .. }
                 | UseRule::DeployTent(_)
                 | UseRule::DelayedTransform(_)
+                | UseRule::Bomb(_)
                 | UseRule::Untyped
                 | UseRule::Invalid(_) => return None,
             };
@@ -1368,6 +1369,7 @@ mod tests {
                         | UseRule::DeployFurn { .. }
                         | UseRule::DeployTent(_)
                         | UseRule::DelayedTransform(_)
+                        | UseRule::Bomb(_)
                         | UseRule::Untyped
                         | UseRule::Invalid(_) => return false,
                     };

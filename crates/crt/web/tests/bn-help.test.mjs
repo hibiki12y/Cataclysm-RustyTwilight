@@ -128,6 +128,7 @@ test('editor IME, retries and double submits follow the server snapshot', async 
   ]) {
     const state = { ...scenario, ...fields, map: false, editing: true };
     const modal = create();
+    modal.querySelectorAll = () => [];
     const sent = [];
     const handlers = {
       keymap: 'bn', onBack: () => assert.fail('IME Escape left the editor'),
@@ -317,7 +318,7 @@ test('isometric key legends follow the active map and keep button commands in wo
       ...scenario, map: false, mode: 'homestead', actions: [actions[1]],
       construction: {
         placing: true, tabs: [], rows: [], selected: 0, total: 1,
-        details: { name: 'Wall', stage: 1, stages: 1, duration: '1 h', directions: [site], requirements: [] },
+        details: { name: 'Wall', stage: 1, stages: 1, category: 'Furniture', directions: [site], requirements: [] },
       },
     };
     assert.equal(show(plan).get('8'), site.label);
@@ -975,8 +976,8 @@ test('safe-mode notices and logs name the current keys in both languages', t => 
   const el = documentFor(t);
   const els = { messageLog: el(), noticeText: el() };
   for (const [language, raw, display] of [
-    ['ko', "좀비 발견--안전 모드가 켜져 있습니다! (끄기: !, 이 몬스터 무시: ')",
-      '좀비 발견--안전 모드가 켜져 있습니다! (끄기: 키 없음, 이 몬스터 무시: q)'],
+    ['ko', "좀비(을)를 발견하여 안전모드가 활성화되었습니다! (끄려면 입력 !, 적을 무시하려면 입력 ')",
+      '좀비(을)를 발견하여 안전모드가 활성화되었습니다! (끄려면 시도, 적을 무시하려면 입력 q)'],
     ['en', "Spotted zombie--safe mode is on! (Press ! to turn it off, Press ' to ignore monster)",
       'Spotted zombie--safe mode is on! (Try to turn it off, Press q to ignore monster)'],
     // A saved history can still hold the warnings of older versions.

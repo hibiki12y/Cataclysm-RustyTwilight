@@ -33,6 +33,36 @@ fn choose_pair(game: &mut Session, panel: &str, id: u64, other: u64) {
     game.pick(panel, pair(id, other).unwrap(), '.').unwrap();
 }
 
+/// The English of the last message.
+fn told(game: &Session) -> String {
+    let (_, entry) = game.visible_messages().next().expect("a message");
+    entry.message.text(Language::En).to_owned()
+}
+
+/// BN has one sentence for a gun that takes loose rounds one by one and one
+/// for every other reload. Load a lever gun and a magazine through the menu and
+/// read the last message; the Korean one must fill in both names as well.
+#[test]
+fn a_reload_names_the_gun_as_bn_does() {
+    let kit = ["marlin_1894c", "38_special", "glockmag", "9mm"];
+    let (mut game, ids) = equipped(&kit);
+    choose_pair(&mut game, RELOAD.id, ids[2], ids[3]);
+    assert!(
+        told(&game).starts_with("You reload the "),
+        "{}",
+        told(&game)
+    );
+    choose_pair(&mut game, RELOAD.id, ids[0], ids[1]);
+    let en = told(&game);
+    assert!(
+        en.starts_with("You insert one ") && en.contains(" into the "),
+        "{en}"
+    );
+    let (_, entry) = game.visible_messages().next().unwrap();
+    let ko = entry.message.text(Language::Ko);
+    assert!(ko.ends_with("(을)를 한 발 장전했습니다."), "{ko}");
+}
+
 /// Select a particular magazine and pack. Saving halfway through typing the
 /// amount must preserve both ids, and replay must perform only the final load.
 #[test]
@@ -199,6 +229,7 @@ fn refilling_and_unloading_vessels_use_the_normal_pour_rules() {
     let water = w.map().catalog().item_kind("water").unwrap();
     w.place_liquid(a, water, 2).unwrap();
     choose_pair(&mut game, RELOAD.id, b, a);
+    assert_eq!(told(&game), "You refill the plastic bottle.");
     assert_eq!(game.mission.world.contents(a).unwrap().charges, 1);
     assert_eq!(game.mission.world.contents(b).unwrap().charges, 1);
     let mut game = reload(&game);

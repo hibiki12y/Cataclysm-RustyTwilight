@@ -442,7 +442,7 @@ impl<'a> World<'a> {
         }
     }
 
-    fn has_fire_for(&self, charges: u32) -> bool {
+    pub(in crate::world) fn has_fire_for(&self, charges: u32) -> bool {
         let mut copy = self.clone();
         copy.take_fire(charges)
     }

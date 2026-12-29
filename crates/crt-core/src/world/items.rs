@@ -55,6 +55,7 @@ mod profile;
 pub(in crate::world) mod relics;
 pub(in crate::world) use profile::{least_objects, pack_size, state_text};
 mod radio;
+mod reach;
 mod reliability;
 pub use reliability::{GunCondition, GunEvent, GunFailure};
 mod relocate;
@@ -102,6 +103,7 @@ pub use nesting::{NestDenial, NestReport, NestedItem};
 pub use radio::{
     DeviceNote, RadioForecast, RadioReport, RadioSignal, RadioWords, RcCarReport, Reception,
 };
+pub use reach::WieldDenial;
 pub use temperature::{FoodStorage, FoodTemperature};
 pub use toolmods::{ToolModDenial, ToolModJob, ToolModOffer, ToolModReport};
 pub use transfer::{
@@ -1546,7 +1548,7 @@ impl World<'_> {
         Outcome::PickedUp(item.kind)
     }
 
-    pub(super) fn collect(&mut self, item: ItemInstance) {
+    pub(in crate::world) fn collect(&mut self, item: ItemInstance) {
         let id = item.id;
         let ItemInstance { kind, count, .. } = item;
         self.items.isolate(id);

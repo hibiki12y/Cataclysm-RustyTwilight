@@ -151,7 +151,7 @@ impl World<'_> {
         }
     }
 
-    fn living_monsters(&self) -> usize {
+    pub(super) fn living_monsters(&self) -> usize {
         self.zombies.iter().filter(|m| m.hp > 0).count()
     }
 

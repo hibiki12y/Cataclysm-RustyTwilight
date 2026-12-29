@@ -59,11 +59,8 @@ impl Session<'_> {
             },
             LetterPrompt::Jump => {
                 if !matches!(key, '.' | ';' | ',' | '\n') {
-                    let world = &self.mission.world;
-                    let found = world.lettered_item(key).filter(|&id| {
-                        let rows = self.menu.rows(world, self.mode);
-                        rows.iter().any(|it| it.id == id)
-                    });
+                    let found = self.mission.world.lettered_item(key);
+                    let found = found.filter(|&id| self.line_of(id).is_ok());
                     self.menu.id = Some(found.context("no item in this list has that letter")?);
                     self.menu.count = None;
                 }

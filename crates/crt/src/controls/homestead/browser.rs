@@ -41,6 +41,15 @@ pub(super) struct Browser {
     previous_filter: Option<String>,
 }
 
+/// The seen squares on which a construction could go.
+pub(crate) fn around<'a>(game: &'a Mission) -> impl Iterator<Item = crt_core::Cell<'a>> {
+    Direction::ALL
+        .into_iter()
+        .filter_map(|dir| neighbor(game, dir))
+        .filter(|&p| game.world.can_see(p))
+        .filter_map(|p| game.world.map().at(p))
+}
+
 /// A selectable construction and its possible materials or prior stages.
 pub(crate) struct Project<'a> {
     options: Vec<BuildRow<'a>>,
@@ -59,7 +68,7 @@ impl<'a> BuildRow<'a> {
         }
     }
 
-    fn category(self) -> &'a str {
+    pub(crate) fn category(self) -> &'a str {
         let category = match self {
             Self::Build(plan) => plan.rules.category.as_str(),
             Self::Takedown(plan) => plan.category.as_str(),
@@ -602,6 +611,14 @@ mod tests {
         assert_eq!(sheet["rows"].as_array().unwrap().len(), 51);
         assert!(sheet["total"].as_u64().unwrap() > 51);
         let row: Command = serde_json::from_value(sheet["rows"][4]["pick"].clone()).unwrap();
+        let pace = serde_json::json!(["Construction speed 100%", 2]);
+        assert_eq!(sheet["details"]["pace"], pace);
+        // The text of the first project follows BN's order and colours.
+        let lines = sheet["details"]["requirements"].as_array().unwrap();
+        assert_eq!(lines[0][0][0], "Stage/Variant #1: ");
+        assert_eq!(lines[0][1][1], 9);
+        assert!(lines.contains(&serde_json::json!([["Tools required:", 7]])));
+        assert!(lines.contains(&serde_json::json!([["> ", 7], ["NONE", 2]])));
         let favorites = serde_json::from_value(sheet["tabs"][0]["pick"].clone()).unwrap();
         table.done(row.clone(), &mut game);
         assert_eq!(game.homestead.index, 4);
@@ -625,6 +642,47 @@ mod tests {
         assert!(view.construction_sheet(&game).is_none());
         assert!(game.commands().is_empty());
         assert_eq!(game.mission.world.elapsed_moves(), 0);
+    }
+
+    /// What: BN's note of a construction and the Korean names. Why: CRT did
+    /// not read `pre_note`, wrote a line that BN has not and kept the names in
+    /// English without a loaded catalog. How: look up the crafting spot, which
+    /// has a note and may be marked in the dark, in both languages.
+    #[test]
+    fn scenario_construction_shows_the_note_and_korean_names() {
+        let mut game = shelter();
+        let mut table = Table::new(&game);
+        table.done(open(), &mut game);
+        table.press(Input::Char('/'), &mut game);
+        table.type_keys("crafting_spot", &mut game);
+        table.press(Input::Enter, &mut game);
+        for (language, name, label, note) in [
+            (
+                Language::En,
+                "Make crafting spot",
+                "Annotation: ",
+                "Mark a spot for crafting.",
+            ),
+            (
+                crate::translate::Tongue::bundled_korean(),
+                "제작 장소 꾸리기",
+                "주석: ",
+                "한 장소를 제작소로 지",
+            ),
+        ] {
+            let view = crate::view::View {
+                language,
+                color: false,
+            };
+            let sheet = serde_json::to_value(view.construction_sheet(&game)).unwrap();
+            assert_eq!(sheet["details"]["name"], name);
+            let lines = sheet["details"]["requirements"].as_array().unwrap();
+            let line = lines.iter().find(|line| line[0][0] == label).unwrap();
+            assert!(line[1][0].as_str().unwrap().starts_with(note), "{line}");
+            assert_eq!(line[1][1], 6);
+            let text = sheet["details"]["requirements"].to_string();
+            assert!(!text.contains("not needed") && !text.contains("어두워도"));
+        }
     }
 
     /// Exercise the actual scenario action, search editor, category switches

@@ -1,11 +1,17 @@
 //! BN category labels and the result page share the same localization and
 //! truncation rules as the rest of the crafting screen.
 
+use std::collections::BTreeSet;
+
 use crt_core::{crafting::Recipe, Described};
 use unicode_width::UnicodeWidthStr;
 
-use super::{fit_name, recipe_eta, Language, Session, View, AMBER, WATER};
-use crate::{client::Command, controls::CraftMenu, view::panels::wrap};
+use super::{fit_name, Language, Session, View, AMBER, WATER};
+use crate::{
+    client::Command,
+    controls::CraftMenu,
+    view::{panels::wrap, requirement_text::TextLine},
+};
 
 impl Language {
     fn recipe_label(self, value: &str) -> &str {
@@ -37,6 +43,56 @@ impl Language {
                 "PIERCING" => "관통",
                 "RANGED" => "원거리",
                 "DRINKS" => "음료",
+                "ALCHEMY" => "연금술",
+                "ARCANA" => "아르카나",
+                "ARMS" => "팔",
+                "ARROWS" => "화살",
+                "BEAR ARMOR" => "곰 갑옷",
+                "BREAD" => "빵",
+                "BREW" => "주류",
+                "BUILDING" => "건축",
+                "CANINE ARMOR" => "개 보호구",
+                "CBMS" => "CBM",
+                "CHEMICALS" => "화학물질",
+                "DRUGS" => "약물",
+                "DRY" => "건조",
+                "ELEPHANT ARMOR" => "코끼리 갑옷",
+                "ENCHANTED" => "마법 물품",
+                "ENCHANTING" => "마법 물품",
+                "EQUINE ARMOR" => "말 보호구",
+                "EQUINE STORAGE" => "말 저장공간",
+                "EXPLOSIVE" => "폭발물",
+                "FEET" => "발",
+                "FUEL" => "연료",
+                "HANDS" => "손",
+                "HEAD" => "머리",
+                "LAUNCHER" => "유탄 발사기",
+                "LEGS" => "다리",
+                "LIGHTING" => "조명",
+                "MAGAZINES" => "탄창",
+                "MAGITECH" => "마법공학",
+                "MEAT" => "육류",
+                "MODS" => "개조부품",
+                "MUTAGEN" => "뮤타젠",
+                "NESTED" => "집합",
+                "OSTRICH ARMOR" => "타조 갑옷",
+                "PARTS" => "차량 부품",
+                "PASTA" => "면류",
+                "PISTOL" => "권총류",
+                "POTIONS" => "물약",
+                "RIFLE" => "소총류",
+                "RUNES" => "룬",
+                "SEEDS" => "씨앗",
+                "SHIELD" => "방패",
+                "SHOT" => "산탄류",
+                "SNACK" => "간식",
+                "SPELLS" => "주문",
+                "STORAGE" => "저장공간",
+                "SUIT" => "전신",
+                "TORSO" => "상체",
+                "VEGGI" => "야채",
+                "VEHICLE" => "차량",
+                "WEAPONS" => "무기",
                 _ => value,
             }
         })
@@ -151,6 +207,8 @@ pub(crate) struct RecipeSheet {
     result: bool,
     selected: usize,
     total: usize,
+    /// Recipes that the player took off this list.
+    hidden: usize,
     rows: Vec<RecipeRow>,
     details: Option<RecipeDetails>,
 }
@@ -159,6 +217,8 @@ pub(crate) struct RecipeSheet {
 struct RecipeTab {
     label: String,
     active: bool,
+    /// A recipe below it is new.
+    unread: bool,
     count: usize,
     pick: Command,
 }
@@ -168,6 +228,10 @@ struct RecipeRow {
     index: usize,
     label: String,
     favorite: bool,
+    /// A known recipe that the cursor has not passed yet.
+    unread: bool,
+    /// Every material and tool is at hand.
+    ready: bool,
     pick: Command,
 }
 
@@ -175,12 +239,10 @@ struct RecipeRow {
 struct RecipeDetails {
     name: String,
     amount: String,
-    duration: String,
-    skill: Option<String>,
-    book: Option<String>,
     problem: Option<&'static str>,
-    speed: Option<String>,
-    requirements: Vec<String>,
+    /// The speed at this place and its colour.
+    pace: Option<(String, u8)>,
+    requirements: Vec<TextLine>,
     detail: usize,
     description: Option<String>,
     size: Option<String>,
@@ -219,6 +281,19 @@ impl View {
                 }
             }
         }
+        // The known recipes that are neither hidden nor read, by their tab.
+        let unread = |recipe: &Recipe| {
+            !prefs.read_recipes.contains(&recipe.id) && game.can_follow(&recipe.id)
+        };
+        let fresh: BTreeSet<(&str, &str)> = CraftMenu::default()
+            .rows(game)
+            .into_iter()
+            .filter(|recipe| {
+                !prefs.hidden_recipes.contains(&recipe.id)
+                    && !prefs.read_recipes.contains(&recipe.id)
+            })
+            .map(|recipe| (recipe.category.as_str(), recipe.subcategory.as_str()))
+            .collect();
         let tabs = catalog
             .categories
             .iter()
@@ -227,6 +302,7 @@ impl View {
                     .recipe_label(category.id.strip_prefix("CC_").unwrap_or(&category.id))
                     .into(),
                 active: tab == category.id,
+                unread: fresh.iter().any(|(id, _)| *id == category.id),
                 count: counts
                     .get(category.id.as_str())
                     .copied()
@@ -246,6 +322,8 @@ impl View {
             .map(|id| RecipeTab {
                 label: lang.recipe_subcategory(tab, id).into(),
                 active: id == sub,
+                unread: fresh.contains(&(tab, id.as_str()))
+                    || id == "CSC_ALL" && fresh.iter().any(|(id, _)| *id == tab),
                 count: 0,
                 pick: Command::Action {
                     id: format!("recipe/sub/{tab}/{id}"),
@@ -270,6 +348,14 @@ impl View {
                     index,
                     label,
                     favorite: prefs.favorite_recipes.contains(&recipe.id),
+                    unread: !batch && unread(recipe),
+                    ready: world
+                        .check_requirements(
+                            catalog,
+                            &recipe.requirements,
+                            if batch { index as u16 + 1 } else { 1 },
+                        )
+                        .is_ok(),
                     pick: Command::Action { id },
                 })
             })
@@ -278,11 +364,8 @@ impl View {
             let batch = menu.batch;
             let speed = world.craft_speed(catalog, &recipe.id, batch);
             let known = game.knows_recipe(&recipe.id);
-            let book = (!known)
-                .then(|| world.recipe_guide(catalog, &recipe.id))
-                .flatten()
-                .map(|guide| lang.item_name_by_id(data, &guide.book).to_owned());
-            let problem = if !known && book.is_none() {
+            let book = !known && world.recipe_guide(catalog, &recipe.id).is_some();
+            let problem = if !known && !book {
                 Some(lang.text(
                     "아직 배우지 않은 제작법입니다.",
                     "You do not know this recipe.",
@@ -293,17 +376,7 @@ impl View {
                     .err()
                     .map(|error| lang.craft_problem(&error.to_string()))
             };
-            let skill = recipe.skill_used.as_deref().map(|id| {
-                let level = game.training().map_or(0, |t| t.level(id));
-                format!(
-                    "{} {level}  ·  {} {}",
-                    lang.skill(id),
-                    lang.text("난이도", "Difficulty"),
-                    recipe.difficulty
-                )
-            });
-            let mut requirements =
-                lang.requirement_rows(data, &recipe.requirements, &recipe.required_skills, batch);
+            let mut requirements = lang.recipe_text(game, recipe, batch, speed.as_ref());
             let start = menu.detail.saturating_sub(32);
             requirements = requirements.into_iter().skip(start).take(256).collect();
             RecipeDetails {
@@ -311,11 +384,8 @@ impl View {
                 amount: recipe
                     .output(data, batch)
                     .map_or_else(|_| "?".into(), |n| n.to_string()),
-                duration: format!("{}s", recipe_eta(world, recipe, batch, speed.as_ref())),
-                speed: speed.as_ref().map(|s| lang.speed_line(s)),
-                skill,
-                book,
                 problem,
+                pace: speed.as_ref().map(|speed| lang.craft_pace(speed)),
                 requirements,
                 detail: menu.detail - start,
                 description: lang.catalog_description(data, Described::Item, &recipe.result),
@@ -340,6 +410,7 @@ impl View {
             result: menu.inspecting_result(),
             selected,
             total,
+            hidden: menu.hidden_count(session),
             rows,
             details,
         }))

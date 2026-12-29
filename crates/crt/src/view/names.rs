@@ -41,6 +41,13 @@ impl ItemName {
         }
     }
 
+    /// BN writes the number of equal items before their name.
+    pub fn count(&mut self, copies: usize) {
+        if copies > 1 {
+            self.name.insert_str(0, &format!("{copies} "));
+        }
+    }
+
     pub fn width(&self) -> usize {
         self.name.width() + self.tail.width()
     }
@@ -124,6 +131,12 @@ impl Language {
             return korean::creation(group, raw, female).unwrap_or(raw);
         }
         raw
+    }
+
+    /// The words of a tile for the sound of a blow. BN's Korean is built in,
+    /// and only a sound that BN does not have stays as its mod wrote it.
+    pub(super) fn sound(self, raw: &str) -> String {
+        self.translate_inline_owned(raw, None, None, korean::creation("sound", raw, false))
     }
 
     /// Prefer gender-specific gettext entries, then uncategorized ones. The
@@ -498,6 +511,8 @@ impl Language {
                 Named::OvermapTerrain => self.creation_fallback("overmap", raw, false),
                 Named::NpcClass => self.creation_fallback("npc", raw, false),
                 Named::Material => self.catalog_name_fallback("material", raw, context),
+                Named::Quality => self.catalog_name_fallback("quality", raw, context),
+                Named::Construction => self.catalog_name_fallback("construction", raw, context),
                 _ => raw,
             };
         }

@@ -75,8 +75,10 @@ mod save_fault;
 mod senses;
 mod settlement;
 pub(crate) mod sleep;
+mod spectacle;
 pub use sleep::{BodyNews, Comfort, Drowse, Outlook, SleepReport, Wake};
 pub use use_notes::UseNote;
+pub use worksite::machines::sampler::GenomeScan;
 mod snapshot;
 mod start_site;
 mod statistics;
@@ -396,6 +398,7 @@ pub struct World<'a> {
     wave: Option<rules::Wave>,
     /// Consent to a theft and what witnesses said, until the client has seen it.
     caught: ownership::Caught,
+    spectacle: spectacle::Spectacle,
     /// calendar::start_of_cataclysm in seconds from turn zero, where it is not
     /// midnight of the first day of play. The import and the scenario set it
     /// while the world is built, so no snapshot holds it.
@@ -507,6 +510,7 @@ pub struct World<'a> {
     kills: u32,
     damage_taken: u16,
     collapse: Option<settlement::Collapse>,
+    struck: Option<settlement::Struck>,
     blocked_damage: u16,
     /// Moves that the last action was charged. Feedback only, never saved.
     moves_charged: u32,
@@ -534,6 +538,11 @@ pub struct World<'a> {
     weapon_wear: WeaponWear,
     last_weapon_wear: Option<WeaponWearEvent>,
     last_rust: Vec<u64>,
+    /// What the last action showed of blasts. Not saved.
+    blast_sights: Vec<BlastSight>,
+    bomb_cries: Vec<BombCry>,
+    /// An EMP took bionic power in this action.
+    pulse_drained: bool,
     /// See [`World::take_news`].
     news: Vec<news::WorldNews>,
     /// The overmap of an imported world and what was drawn from it.
@@ -565,6 +574,7 @@ impl<'a> World<'a> {
             zones: zones::Zones::default(),
             wave: None,
             caught: Default::default(),
+            spectacle: Default::default(),
             cataclysm: None,
             loot_zones: Default::default(),
             features: Default::default(),
@@ -646,6 +656,7 @@ impl<'a> World<'a> {
             kills: 0,
             damage_taken: 0,
             collapse: None,
+            struck: None,
             blocked_damage: 0,
             moves_charged: 0,
             last_hit: None,
@@ -676,6 +687,9 @@ impl<'a> World<'a> {
             weapon_wear: WeaponWear::default(),
             last_weapon_wear: None,
             last_rust: Vec::new(),
+            blast_sights: Vec::new(),
+            bomb_cries: Vec::new(),
+            pulse_drained: false,
             news: Vec::new(),
             unsaved: None,
             slime_hits: Vec::new(),
@@ -854,6 +868,7 @@ impl<'a> World<'a> {
             zones: self.zones.clone(),
             wave: self.wave,
             caught: self.caught.clone(),
+            spectacle: self.spectacle.clone(),
             cataclysm: self.cataclysm,
             loot_zones: self.loot_zones.clone(),
             features: self.features.clone_for_navigation(),
@@ -941,6 +956,7 @@ impl<'a> World<'a> {
             kills: self.kills,
             damage_taken: self.damage_taken,
             collapse: self.collapse,
+            struck: self.struck.clone(),
             blocked_damage: self.blocked_damage,
             moves_charged: self.moves_charged,
             last_hit: self.last_hit,
@@ -965,6 +981,9 @@ impl<'a> World<'a> {
             weapon_wear: self.weapon_wear,
             last_weapon_wear: self.last_weapon_wear,
             last_rust: self.last_rust.clone(),
+            blast_sights: self.blast_sights.clone(),
+            bomb_cries: self.bomb_cries.clone(),
+            pulse_drained: self.pulse_drained,
             news: self.news.clone(),
             unsaved: self.unsaved.clone(),
             slime_hits: self.slime_hits.clone(),
@@ -1076,11 +1095,16 @@ impl<'a> World<'a> {
         self.terminal_page = None;
         self.last_weapon_wear = None;
         self.last_rust.clear();
+        self.blast_sights.clear();
+        self.bomb_cries.clear();
+        self.pulse_drained = false;
         self.rising = None;
         self.damage_dealt = 0;
         self.last_target = None;
+        self.forget_spectacle();
         self.damage_taken = 0;
         self.collapse = None;
+        self.struck = None;
         self.forget_environmental_harm();
         self.blocked_damage = 0;
         self.moves_charged = 0;

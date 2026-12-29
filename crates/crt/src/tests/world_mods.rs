@@ -464,6 +464,9 @@ fn the_later_mod_in_the_list_wins() {
             .choose(&folder.0.join("json"), None, Language::En);
         let (data, _) = plan.unwrap().plan.unwrap().load_with_maps().unwrap();
         assert_eq!(data.terrain("t_floor").unwrap().name, last);
+        // The main menu lists the mods in the same order.
+        let names: Vec<_> = data.mods().iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, ["core", first, last]);
     }
 }
 

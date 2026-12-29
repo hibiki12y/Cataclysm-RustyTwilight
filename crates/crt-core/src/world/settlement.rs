@@ -51,8 +51,9 @@ pub use construction::{
 pub(in crate::world) use crops::{epoch, epochs, growable, BnPlant};
 pub use crops::{Before, Crop, CropStage, Fertilizer, Taint};
 pub use grid::GridPower;
+pub use processing::{furnaces::FurnaceState, vats::VesselView, ProcessingKind};
 pub use sites::{BuildSite, Reclaimed, SiteReport};
-pub use smash::Collapse;
+pub use smash::{Collapse, Struck};
 
 const SECOND: u64 = MOVES_PER_TURN as u64;
 

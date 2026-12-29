@@ -981,6 +981,25 @@ impl Mission<'_> {
         self.finish_floor_change(before)
     }
 
+    /// The floors on the panel of the lift whose controls are at `at`.
+    pub(crate) fn lift_floors(&self, at: Point) -> Vec<crt_core::LiftFloor> {
+        match self.campaign.as_ref().filter(|c| c.imported) {
+            Some(c) if !self.phase.finished() => self.world.lift_floors(c.maps, at),
+            _ => Vec::new(),
+        }
+    }
+
+    pub(crate) fn ride_lift(&mut self, z: i8) -> Result<()> {
+        ensure!(!self.phase.finished(), "the game is over");
+        let mut next = self.clone();
+        let before = self.world.elapsed_moves();
+        let c = next.campaign.as_ref().context("no campaign")?;
+        next.world.ride_lift(c.maps, z)?;
+        next.finish_floor_change(before)?;
+        *self = next;
+        Ok(())
+    }
+
     fn finish_floor_change(&mut self, before: u64) -> Result<()> {
         self.populate_residents()?;
         self.clear_work_reports();

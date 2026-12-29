@@ -4,8 +4,8 @@ use anyhow::{bail, ensure, Context, Result};
 use crt_core::{work::Offer, Cell, Direction, FieldKind, Point, TransferPlace, World};
 
 use super::{
-    adjacent, liquid, question, work, Deed, Key, Language, ListPanel, Page, PanelRow, Session,
-    EXAMINE, JUMP,
+    adjacent, liquid, question, stations, work, Deed, Key, Language, ListPanel, Page, PanelRow,
+    Session, EXAMINE, JUMP,
 };
 use crate::{
     controls::{step_key, translocator, HomesteadInput},
@@ -31,6 +31,7 @@ const CONFIRM_CLIMB: u64 = TAKE + 15;
 const OPEN_DOOR: u64 = TAKE + 16;
 const CONFIRM_FIRE_FOLD: u64 = TAKE + 17;
 pub(super) const NO_SWIPE: u64 = TAKE + 18;
+pub(super) const AGAIN: u64 = TAKE + 19;
 
 pub(super) fn flag(cell: Cell<'_>, name: &str) -> bool {
     cell.terrain.flags.contains(name) || cell.furniture.is_some_and(|f| f.flags.contains(name))
@@ -316,7 +317,7 @@ pub(super) fn valid_fire_fold(game: &Session, menu: &super::PanelMenu, at: Point
             .any(|o| o.job.id == "fold_furniture" && o.plan.is_ok() && o.row() == page.row)
 }
 
-fn passage(list: &mut ListPanel, language: Language, text: String) {
+pub(super) fn passage(list: &mut ListPanel, language: Language, text: String) {
     list.passage = Some(Passage {
         paragraphs: vec![text],
         words: [
@@ -398,6 +399,9 @@ pub(super) fn list(game: &Session, at: Point, language: Language) -> ListPanel {
         return menu;
     }
     if let Some(menu) = safe_menu(game, at, &jobs, language) {
+        return menu;
+    }
+    if let Some(menu) = stations::list(game, at, &jobs, language) {
         return menu;
     }
     let can_take = has_items(world, at);
@@ -843,6 +847,9 @@ impl Session<'_> {
             if let Some(at) = pickup.filter(|&at| has_items(&self.mission.world, at)) {
                 self.pickup_at(at)?;
             }
+            if let super::Target::Square(at) = offer.order.target {
+                self.ask_again(at, offer.job.id)?;
+            }
         }
         Ok(())
     }
@@ -955,6 +962,10 @@ impl Session<'_> {
         if question::immediate(world, at, &jobs) {
             return self.examine_work(at, &jobs[0]);
         }
+        if self.examine_vessel(at)? || self.examine_station(at)? {
+            return Ok(());
+        }
+        let world = &self.mission.world;
         let menu = list(self, at, Language::En);
         if question::unusable_pit(world, at, &jobs) {
             self.examine_feedback(at)?;
@@ -1207,6 +1218,9 @@ impl Session<'_> {
         }
         if let Some(menu) = liquid::list(self, at, &jobs, Language::En) {
             return self.liquid_choice(at, &jobs, &menu, row, action);
+        }
+        if let Some(menu) = stations::list(self, at, &jobs, Language::En) {
+            return self.station_choice(at, &jobs, &menu, row, action);
         }
         if let Some(menu) = safe_menu(self, at, &jobs, Language::En) {
             let row = menu

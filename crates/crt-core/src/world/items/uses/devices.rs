@@ -218,7 +218,7 @@ impl<'a> World<'a> {
             need_charges_message: None,
             need_fire_message: None,
         };
-        self.transformed(item, kind, &rule, false)
+        self.transformed(item, kind, &rule, false, None)
             .map_err(|denial| anyhow::anyhow!("the device cannot be switched: {denial:?}"))
     }
 

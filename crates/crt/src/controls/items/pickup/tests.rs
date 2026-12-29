@@ -160,6 +160,47 @@ fn nearby_groups_marks_and_replays() {
     assert_same(&copy, &replay, "replayed physical ids");
 }
 
+/// What: the mark of the things of others in the pickup window.
+/// Why: BN puts a red `!` before them, so the player sees a theft before it.
+/// How: give one of two different things to a faction and read both rows.
+#[test]
+fn the_things_of_others_have_a_mark() {
+    let (mut game, _, _, rag) = stacks();
+    let world = &mut game.mission.world;
+    world.set_item_owner(rag, Some("free_merchants")).unwrap();
+    let mut desk = Table::new(&game);
+    desk.done(action("pickup_all"), &mut game);
+    let view = sheet(&game, &desk, Language::En);
+    let rows = view["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    for row in rows {
+        let theirs = row["id"].as_str() == Some(&rag.to_string());
+        assert_eq!(row["foreign"] == true, theirs, "{row}");
+    }
+}
+
+/// What: the charge of a tool in the pickup window. Why: BN writes it behind
+/// the name on the ground too, so an empty tool can stay there. How: a phone
+/// and a rock on one tile, of which only the phone has a charge to tell.
+#[test]
+fn the_pickup_list_tells_charges() {
+    let mut game = shelter();
+    let at = empty_tiles(&game)[0];
+    let world = &mut game.mission.world;
+    let phone = world.place_single_by_id(at, "smart_phone").unwrap();
+    world.place_single_by_id(at, "rock").unwrap();
+    let charges = world.tool_charges(phone).unwrap();
+    let charge = format!("{charges}/{}", world.tool_capacity(phone));
+    let mut desk = Table::new(&game);
+    desk.done(action("pickup_all"), &mut game);
+    let view = sheet(&game, &desk, Language::En);
+    for row in view["rows"].as_array().unwrap() {
+        let told = row["id"].as_str() == Some(&phone.to_string());
+        let expected = if told { charge.as_str() } else { "×1" };
+        assert_eq!(row["quantity"], expected, "{row}");
+    }
+}
+
 fn bandages() -> (Session<'static>, u64) {
     let mut game = shelter();
     let at = empty_tiles(&game)[0];

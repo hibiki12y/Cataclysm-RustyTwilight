@@ -64,6 +64,7 @@ pub enum UseNote {
     MaskedScent(Item),
     ScentWashed,
     OwnScent,
+    ArrowLit,
 }
 
 /// The answers of `iuse::magic_8_ball`: ten good, five open and five bad.
@@ -191,6 +192,7 @@ impl UseNote {
                 "다시 자신의 체취가 납니다.",
                 "You smell like yourself again.",
             ),
+            Self::ArrowLit => ("화살에 불을 붙입니다!", "You light the arrow!"),
             Self::SolarUnfolded => (
                 "배낭에서 태양 전지판을 펼쳤습니다. 아직 케이블로 연결해야 합니다.",
                 "You unfold solar array from the pack.  You still need to connect it with a cable.",

@@ -175,6 +175,21 @@ fn neighbour(game: &Session, fits: impl Fn(&mut World, Point) -> bool) -> (Point
     .expect("a fitting square")
 }
 
+/// What: no page of this file has the row number of a page of `tool_uses`,
+/// and each row reads back as its page. Why: both share one panel, and a row
+/// that `tool_uses` owns never comes here, so the card page could not be used.
+/// How: make a row of every page and ask both files.
+#[test]
+fn page_rows_belong_to_this_file_alone() {
+    for (number, page) in super::PAGES {
+        let row = super::Key::new(page, 77, 5).unwrap().row();
+        assert_eq!(row >> super::PAGE_SHIFT, number);
+        assert!(!super::super::tool_uses::owns(row), "{page:?}");
+        let key = super::Key::read(row).unwrap();
+        assert_eq!((key.page, key.tool, key.payload), (page, 77, 5));
+    }
+}
+
 /// The mop takes the blood on the floor and refuses a clean floor with BN's
 /// words, without a change. Both survive a save, and the history replays.
 #[test]
@@ -708,5 +723,55 @@ fn a_spray_can_paints_the_things_on_a_square() {
     assert_eq!(game.mission.world.item_tint(crowbar), Some("blue"));
     check_frames(&game, said("물건을 칠했습니다", "You paint the items."));
     assert_same(&game, &reload(&game), "painted things");
+    replayed(&game, start().0);
+}
+
+/// The genome sampler asks for a square and then for one of two drives, and a
+/// flammable arrow is lit from the same menu. Why: neither use had a line in
+/// the menu. How: scan a cow, choose the second drive, light the arrow, and
+/// compare the result with a save and a replay.
+#[test]
+fn a_sampler_asks_for_a_drive_and_an_arrow_catches_fire() {
+    let start = || {
+        let items = ["genome_sampler", "usb_drive", "usb_drive", "flamable_arrow"];
+        let (mut game, ids) = game(&items);
+        cell(&mut game, "light_battery_cell", 100);
+        cell(&mut game, "lighter", 5);
+        let (at, way) = neighbour(&game, |world, at| {
+            world.spawn_monster(at, "mon_cow").is_ok()
+        });
+        game.mission.world.spawn_monster(at, "mon_cow").unwrap();
+        (game, ids, way)
+    };
+    let (mut game, ids, way) = start();
+    let mut table = Table::new(&game);
+    open(&mut table, &mut game);
+    let row = row_of(&game, ids[0], "cloning_syringe");
+    act(&mut table, &mut game, row, SELECT);
+    check_frames(&game, said("복제 대상 샘플 획득", "Take specimen sample"));
+    act(&mut table, &mut game, row, '.');
+    let before = game.mission.world.elapsed_moves();
+    keys(&mut table, &mut game, &format!("{way}."));
+    check_frames(&game, said("어느 장치에", "on which device?"));
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    let drives = current(&game, Language::En).unwrap().rows;
+    assert_eq!(drives.len(), 2);
+    act(&mut table, &mut game, drives[1].id, '.');
+    assert!(game.mission.world.elapsed_moves() > before);
+    // The needle works or it does not; both cost 25 charges and are told.
+    let files = |id| game.mission.world.nested(id).count();
+    assert_eq!(files(ids[1]), 0);
+    let text = if files(ids[2]) == 1 {
+        said("샘플을 수집하는데", "gathered a sample")
+    } else {
+        said("오류음을 내뱉습니다", "emits a loud error beep!")
+    };
+    check_frames(&game, text);
+
+    open(&mut table, &mut game);
+    let row = row_of(&game, ids[3], "ARROW_FLAMABLE");
+    act(&mut table, &mut game, row, '.');
+    check_frames(&game, said("화살에 불을", "You light the arrow!"));
+    assert!(game.mission.world.instance(ids[3]).is_none());
     replayed(&game, start().0);
 }

@@ -46,8 +46,8 @@ const ACTION_LIMIT: u64 = 1 << (49 - ACTION_SHIFT);
 const TOOL_SHIFT: u64 = 6;
 const TOOL_LIMIT: u64 = 1 << (ACTION_SHIFT - TOOL_SHIFT);
 /// The pages that list the items for a tool. `gadget_uses` has the pages
-/// below this one.
-const ITEM_PAGE: u64 = 8 << 60;
+/// below this one, so it is the last number that fits.
+pub(crate) const ITEM_PAGE: u64 = 15 << 60;
 const PAGE_ACTION_SHIFT: u64 = 52;
 const PAGE_TOOL_SHIFT: u64 = 28;
 const PAGE_LIMIT: u64 = 1 << PAGE_TOOL_SHIFT;

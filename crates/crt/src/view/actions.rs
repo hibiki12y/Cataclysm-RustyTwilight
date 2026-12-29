@@ -592,6 +592,7 @@ impl Language {
                 ('=', tr("검색 초기화", "Reset filter")),
                 ('*', tr("즐겨찾기 전환", "Toggle favorite")),
                 ('!', tr("숨김 전환", "Hide/show recipe")),
+                ('v', tr("읽음/읽지 않음", "Read/unread")),
                 (
                     'u',
                     if game.crafting.shows_unavailable() {

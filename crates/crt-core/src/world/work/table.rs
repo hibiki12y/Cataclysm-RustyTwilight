@@ -34,6 +34,7 @@ pub(super) const JOBS: &[&Job] = &[
     &crate::world::items::CUT_UP,
     &crate::world::items::CUT_UP_ALL,
     &crate::world::hygiene::WASH,
+    &crate::world::hygiene::CLEAN,
     &crate::world::hygiene::SHAVE,
     &crate::world::hygiene::HAIRCUT,
     &crate::world::devices::OPEN_CORRUPTED,

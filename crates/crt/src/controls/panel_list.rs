@@ -7,6 +7,8 @@ pub(crate) const PANELS: &[&PanelDef] = &[
     // One entry on each line.
     &bn::MOVEMENT,
     &rest::WAIT,
+    &interrupt::PANEL,
+    &interrupt::MANAGER_PANEL,
     &bn::MORALE,
     &bn::AMMO,
     &bn::RELOAD,
@@ -64,4 +66,5 @@ pub(crate) const PANELS: &[&PanelDef] = &[
     &translocator::PANEL,
     &crate::view::achievements::PANEL,
     &crate::view::help::PANEL,
+    &crate::view::world_mods::PANEL,
 ];

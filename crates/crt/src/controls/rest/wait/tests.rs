@@ -1,4 +1,6 @@
 use super::*;
+use crt_core::Point;
+
 use crate::{
     client::{
         tests::{assert_same, campaign, shelter, Table},
@@ -218,4 +220,150 @@ fn custom_duration_matches_bn_units_and_clock_rollover() {
     assert_eq!(diurnal(noon, 0, 720), DAY);
     assert_eq!(diurnal(noon, 1, 720), DAY - 1);
     assert_eq!(diurnal(noon, 10, 0), 12 * HOUR - 10);
+}
+
+/// A zombie as far away as the light of the shelter lets the survivor see.
+fn zombie_in_sight(game: &mut Session) {
+    let world = &mut game.mission.world;
+    let here = world.player();
+    let far = |p: &Point| p.x.abs_diff(here.x).max(p.y.abs_diff(here.y));
+    let around = (0..=10).flat_map(|y| (0..=10).map(move |x| [x, y]));
+    let around = around.map(|[x, y]| Point {
+        x: here.x - 5 + x,
+        y: here.y - 5 + y,
+    });
+    let seen = around.filter(|p| far(p) > 1 && world.can_see(*p));
+    let mut seen: Vec<_> = seen.collect();
+    seen.sort_by_key(|p| std::cmp::Reverse(far(p)));
+    let spawned = seen
+        .iter()
+        .any(|&at| world.spawn_monster(at, "mon_zombie").is_ok());
+    assert!(spawned, "no room in sight: {seen:?}");
+}
+
+/// BN asks whether to stop a disturbed wait. Put a zombie in sight of
+/// the survivor and give each answer: No waits on and asks again, Ignore
+/// drops this reason until the wait ends, Yes keeps the time that passed, and
+/// what the manager turns off no longer asks at all. A save must hold the
+/// open question, and the recorded answers must play back to the same world.
+#[test]
+fn a_disturbed_wait_asks_whether_to_stop() {
+    use crate::controls::interrupt::{Distraction, Task};
+    let title = |game: &Session| current(game, Language::En).map(|list| list.title);
+    let choose = |table: &mut Table, game: &mut Session<'static>, panel: &str, row| {
+        let panel = panel.into();
+        let action = '.';
+        table.done(Command::Choose { panel, row, action }, game);
+    };
+    let mut game = shelter();
+    zombie_in_sight(&mut game);
+    // The world of a save may not hold more monsters than its start, so the
+    // answers are tried on copies that play the record again.
+    let mut game = Session::new(game.mission.clone());
+    let began = game.mission.world.elapsed_moves();
+    let mut table = Table::new(&game);
+    wait(&mut table, &mut game);
+    pick(&mut table, &mut game, '2');
+    let close = "The zombie is dangerously close! Stop waiting?";
+    assert_eq!(title(&game).as_deref(), Some(close));
+    let first = game.mission.world.elapsed_moves();
+    assert!((began + 1..began + u64::from(MINUTE)).contains(&first));
+    let saved = serde_json::to_string(&game.scenario_controls).unwrap();
+    let saved: crate::controls::bn::ScenarioControls = serde_json::from_str(&saved).unwrap();
+    assert_eq!(saved, game.scenario_controls);
+    assert!(saved.interrupted.is_some_and(|asked| asked.valid(first)));
+
+    let again = |game: &Session<'static>| {
+        let mut copy = replayed(game);
+        copy.ask_interrupted();
+        copy
+    };
+    let mut stopped = again(&game);
+    choose(&mut Table::new(&stopped), &mut stopped, "interrupted", 1);
+    assert_eq!(stopped.mode, Mode::Move);
+    assert_eq!(stopped.mission.world.elapsed_moves(), first);
+    assert_eq!(stopped.scenario_controls.interrupted, None);
+
+    let mut managed = again(&game);
+    choose(&mut Table::new(&managed), &mut managed, "interrupted", 3);
+    assert_eq!(title(&managed).as_deref(), Some("Distractions manager"));
+    choose(&mut Table::new(&managed), &mut managed, "distractions", 5);
+    let off = &managed.scenario_controls.ignored_distractions;
+    assert!(off.iter().eq([&Distraction::HostileNear]));
+    managed.cancel();
+    assert_same(&replayed(&managed), &managed, "played back");
+
+    // Esc and the button beside it are No, never a wait that stays stopped.
+    let mut pressed = again(&game);
+    Table::new(&pressed).press(Input::Esc, &mut pressed);
+    table.done(Command::Back {}, &mut game);
+    assert_same(&pressed, &game, "Esc and the button");
+    let asked = game.scenario_controls.interrupted.clone().expect("again");
+    assert!(asked.at > first && asked.ignored.is_empty(), "{asked:?}");
+    let ignored = asked.kind;
+    choose(&mut table, &mut game, "interrupted", 4);
+    let asked = game.scenario_controls.interrupted.clone().expect("a blow");
+    assert_ne!(asked.kind, ignored, "{asked:?}");
+    assert!(asked.ignored.iter().eq([&ignored]));
+    let waited = game.mission.world.elapsed_moves() - began;
+    let left = match asked.task {
+        Task::Wait { left, .. } => u64::from(left),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(waited + left, u64::from(30 * MINUTE));
+    game.cancel();
+    assert_same(&replayed(&game), &game, "played back");
+}
+
+/// BN asks the same question for other work, with the verb of the activity.
+/// Start to carve a stick while a zombie stands behind the window: the craft
+/// pauses at once. No goes on with it and asks again, Ignore carries it to its
+/// end, and Yes leaves the paused craft. The recorded answers must play back.
+#[test]
+fn disturbed_work_asks_whether_to_stop() {
+    use crate::controls::gear_testing::give;
+    let title = |game: &Session| {
+        [Language::En, Language::Ko].map(|language| current(game, language).map(|list| list.title))
+    };
+    let mut game = shelter();
+    for id in ["stick", "knife_folding"] {
+        give(&mut game, id);
+    }
+    zombie_in_sight(&mut game);
+    let mut game = Session::new(game.mission.clone());
+    let mut table = Table::new(&game);
+    if !game.mission.world.light_on() {
+        table.press(Input::Char('^'), &mut game);
+    }
+    table.done(Command::Action { id: "craft".into() }, &mut game);
+    table.press(Input::Char('/'), &mut game);
+    let text = "pointy_stick".into();
+    table.done(Command::Text { text }, &mut game);
+    table.press(Input::Enter, &mut game);
+    table.press(Input::Enter, &mut game);
+    let worked = |game: &Session| game.mission.world.current_craft().map(|job| job.worked);
+    let began = worked(&game).expect("a paused craft");
+    let [en, ko] = title(&game).map(|title| title.expect("a question"));
+    assert_eq!(en, "The zombie is dangerously close! Stop crafting?");
+    assert!(ko.ends_with("제작(을)를 멈춥니까?"), "{ko}");
+
+    let mut stopped = replayed(&game);
+    stopped.ask_interrupted();
+    Table::new(&stopped).press(Input::Char('y'), &mut stopped);
+    assert_eq!((stopped.mode, worked(&stopped)), (Mode::Move, Some(began)));
+    assert_eq!(stopped.scenario_controls.interrupted, None);
+
+    table.press(Input::Esc, &mut game);
+    assert!(worked(&game).expect("still paused") > began);
+    assert_eq!(title(&game)[0].as_deref(), Some(&*en));
+    table.press(Input::Char('i'), &mut game);
+    // Behind the glass the zombie gives no other reason to ask.
+    assert_eq!((game.mode, worked(&game)), (Mode::Move, None));
+    assert_eq!(game.scenario_controls.interrupted, None);
+    let world = &game.mission.world;
+    let mut items = world.instances();
+    let made = items.any(|it| world.item_id(it.kind) == "pointy_stick");
+    assert!(made, "the stick is done");
+    drop(items);
+    assert_same(&replayed(&game), &game, "played back");
 }

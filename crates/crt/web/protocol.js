@@ -1324,6 +1324,12 @@ function directionKey(key, projection = 'square', driving = false) {
   return direction ? press(direction) : null;
 }
 
+/** BN names a visible key that has no action, and where to see the keys. */
+function unknownKey(key) {
+  // The backquote opens the Lua console of BN, which no browser has.
+  return key !== '`' && /^[\p{L}\p{N}\p{P}\p{S}]$/u.test(key) ? command({ cmd: 'action', id: 'unknown/' + key }) : null;
+}
+
 function targetKey(key, event, snapshot, projection, shiftView = false) {
   if (shiftView) {
     if (key === '0') return local('aim_center');
@@ -1634,6 +1640,7 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
         ArrowUp: 'k', ArrowDown: 'j', ArrowLeft: 'h', ArrowRight: 'l',
         '8': 'k', '2': 'j', '4': 'h', '6': 'l', k: 'k', j: 'j', h: 'h', l: 'l',
         f: '/', F: '/', '/': '/', r: '=', R: '=', b: 'b', u: 'u', '*': '*', s: '!', e: 'e', E: 'e',
+        v: 'v',
         '[': 'a', ']': 'd', PageUp: '{', PageDown: '}',
       };
       return Object.hasOwn(recipe, key) ? character(recipe[key]) : null;
@@ -1693,7 +1700,8 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
     if (event.repeat && id && overrides?.[id] === key && !id.startsWith('shift_') && !isZoom(id)) return local('noop');
     const binding = bnAction(id, snapshot, overrides);
     if (binding) return binding.kind === 'local' ? local(binding.action) : command(binding.command);
-    return directionKey(key, projection, hud?.pace?.by === 'driving');
+    return directionKey(key, projection, hud?.pace?.by === 'driving') ??
+      (id || event.repeat ? null : unknownKey(key));
   }
 
   if (!map && mode === 'panel' && snapshot.list?.id === 'examine' && snapshot.list.npc_confirmation) {
@@ -1704,6 +1712,16 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
   }
   if (!map && mode === 'panel' && dialogueReplies(snapshot.list)) {
     return dialogueKey(key, event, snapshot.list);
+  }
+
+  if (!map && mode === 'panel' && snapshot.list?.id === 'interrupted') {
+    // CANCEL_ACTIVITY_OR_IGNORE_QUERY has Y, N, M and I in either case, and
+    // Esc is No. A held key must not answer the next question as well.
+    const letter = key === 'Escape' ? 'N' : key.toUpperCase();
+    const row = snapshot.list.rows?.find(entry => entry.cells?.[0] === letter);
+    if (event.repeat) return local('noop');
+    if (row) return command({ cmd: 'choose', panel: 'interrupted', row: row.id, action: '.' });
+    return ['Enter', 'ArrowUp', 'ArrowDown'].includes(key) ? pressDomKey(key) : null;
   }
 
   // A modal's BN QUIT is not the server's Quit command. The server also
@@ -1745,6 +1763,7 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
       if (key === 'Enter') return event.repeat ? null : press('enter');
       if (key === 'Tab') return character(event.shiftKey ? '[' : ']');
       if (key === '>' || key === '-') return offers(key) && !event.repeat ? character(key) : null;
+      if (key === '[' || key === ']') return local(key === '[' ? 'text_up' : 'text_down');
       const construction = {
         ArrowUp: 'k', ArrowDown: 'j', ArrowLeft: '[', ArrowRight: ']',
         '8': 'k', '2': 'j', '4': '[', '6': ']', k: 'k', j: 'j', h: '[', l: ']',
@@ -2619,15 +2638,17 @@ export function selectPlayableSoundCues(cues, volume, maxCues = MAX_SOUND_CUES_P
     if (!cue || typeof cue.id !== 'string' || !Number.isFinite(cue.volume)) {
       continue;
     }
-    if (seen.has(cue.id)) {
+    // BN keeps many unlike sounds under `misc`.
+    const id = cue.id === 'misc' ? cue.variant : cue.id;
+    if (seen.has(id)) {
       continue;
     }
     const gainLevel = Math.min(0.18, (Math.max(0, cue.volume) / 100) * master * 0.14);
     if (!Number.isFinite(gainLevel) || gainLevel <= 0.001) {
       continue;
     }
-    seen.add(cue.id);
-    out.push({ id: cue.id, gainLevel });
+    seen.add(id);
+    out.push({ id, gainLevel });
   }
   return out;
 }

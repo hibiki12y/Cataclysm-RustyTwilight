@@ -27,7 +27,7 @@ pub(in crate::world) use rites::Conjured;
 pub use rites::SpellReach;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-pub(super) use summons::Summon;
+pub(super) use summons::{phantom, Summon};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -19,7 +19,7 @@ test('BN crafting binds tabs, subcategories, batch, recipe details and actual fi
   const globalKeys = { FILTER: '/', RESET_FILTER: '=' };
   const craftKeys = {
     SCROLL_RECIPE_INFO_UP: 'a', SCROLL_RECIPE_INFO_DOWN: 'd', HELP_RECIPE: 'e',
-    CYCLE_BATCH: 'b', TOGGLE_FAVORITE: '*', HIDE_SHOW_RECIPE: '!', TOGGLE_UNAVAILABLE: 'u',
+    CYCLE_BATCH: 'b', TOGGLE_RECIPE_UNREAD: 'v', TOGGLE_FAVORITE: '*', HIDE_SHOW_RECIPE: '!', TOGGLE_UNAVAILABLE: 'u',
   };
   for (const [id, expected] of Object.entries({ ...globalKeys, ...craftKeys })) {
     const binding = bindings.find(row => row.id === id && row.category === (id in globalKeys ? undefined : 'CRAFTING'));

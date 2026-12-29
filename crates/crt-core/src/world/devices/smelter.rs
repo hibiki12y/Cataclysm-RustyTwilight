@@ -78,6 +78,14 @@ fn ores_at(world: &World<'_>, at: Point) -> (Vec<u64>, BTreeMap<String, u32>, u3
     (ids, counts, total)
 }
 
+impl World<'_> {
+    /// The ores in an empty smelter and the charcoal that they take.
+    pub fn smelter_load(&self, at: Point) -> (u32, u32) {
+        let count = ores_at(self, at).2;
+        (count, count.saturating_mul(FUEL_PER_ORE))
+    }
+}
+
 fn plan_start(world: &World<'_>, order: &Order) -> Result<(Point, u32), Words> {
     on_foot(world)?;
     let at = square(order)?;

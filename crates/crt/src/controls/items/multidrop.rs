@@ -4,10 +4,10 @@
 use std::collections::BTreeMap;
 
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{Action, Direction, DropPlan, ItemInstance, Outcome, World};
+use crt_core::{Action, Direction, DropPlan, Outcome, World};
 use serde::{Deserialize, Serialize};
 
-use super::{selector, step_key, ItemMenu, Mode, Session};
+use super::{selector, stacks::ItemStack, step_key, ItemMenu, Mode, Session};
 use crate::{controls::Notice, messages::Message, view::marks::Tone};
 
 #[cfg(test)]
@@ -34,8 +34,10 @@ impl DropMenu {
         }
     }
 
-    pub(crate) fn marked(&self, id: u64) -> u16 {
-        self.marks.get(&id).copied().unwrap_or(0)
+    /// The chosen pieces of a line.
+    pub(crate) fn marked(&self, line: &ItemStack) -> u32 {
+        let marks = line.items().iter().filter_map(|it| self.marks.get(&it.id));
+        marks.map(|&n| u32::from(n)).sum()
     }
 
     pub(crate) fn plan(&self, world: &World) -> DropPlan {
@@ -61,34 +63,35 @@ impl DropMenu {
         })
     }
 
-    fn set(&mut self, it: ItemInstance, count: u16) {
-        match count.min(it.count) {
-            0 => self.marks.remove(&it.id),
-            n => self.marks.insert(it.id, n),
-        };
+    /// Choose the first `count` pieces of a line.
+    fn set(&mut self, line: &ItemStack, mut count: u32) {
+        for it in line.items() {
+            let n = u16::try_from(count).unwrap_or(u16::MAX).min(it.count);
+            count -= u32::from(n);
+            match n {
+                0 => self.marks.remove(&it.id),
+                n => self.marks.insert(it.id, n),
+            };
+        }
     }
 }
 
 /// The bag and the equipment are separate columns.
-fn column(it: &ItemInstance) -> bool {
-    it.equipped
+fn column(line: &ItemStack) -> bool {
+    line.item().equipped
 }
 
 impl Session<'_> {
     /// A click or the letter of an item: mark it, or take the mark away.
     pub(super) fn toggle_drop(&mut self, id: u64) -> Result<()> {
-        let rows = self.menu.rows(&self.mission.world, self.mode);
-        let it = *rows
-            .iter()
-            .find(|it| it.id == id)
-            .context("item no longer in this list")?;
+        let line = self.line_of(id)?;
         let drop = self.menu.drop.as_mut().context("no items to drop")?;
         let count = match drop.quantity.take() {
-            Some(n) => n,
-            None if drop.marked(id) == 0 => it.count,
+            Some(n) => n.into(),
+            None if drop.marked(&line) == 0 => line.count(),
             None => 0,
         };
-        drop.set(it, count);
+        drop.set(&line, count);
         self.menu.id = Some(id);
         self.notice = None;
         Ok(())
@@ -108,8 +111,11 @@ impl Session<'_> {
             _ => {}
         }
         let world = &self.mission.world;
-        let rows = self.menu.rows(world, self.mode);
-        let current = self.menu.index(&rows).map(|i| rows[i]);
+        let rows = self.menu.stacks(world, self.mode);
+        let current = match self.menu.id {
+            Some(id) => rows.iter().find(|line| line.has(id)),
+            None => rows.first(),
+        };
         let drop = self.menu.drop.as_mut().context("no items to drop")?;
         match key {
             '0'..='9' => {
@@ -121,91 +127,83 @@ impl Session<'_> {
             // Without items, Enter still explains what is missing.
             '.' if drop.quantity.is_none() || current.is_none() => return self.drop_marked(),
             '.' | 'l' => {
-                let it = current.context("no matching item in this list")?;
+                let line = current.context("no matching item in this list")?;
                 let chosen: Vec<_> = if self.menu.by_category && key == 'l' {
-                    let group = selector::group(world, it);
+                    let group = selector::group(world, line.item());
                     rows.iter()
-                        .copied()
-                        .filter(|&other| selector::group(world, other) == group)
+                        .filter(|other| selector::group(world, other.item()) == group)
                         .collect()
                 } else {
-                    vec![it]
+                    vec![line]
                 };
-                self.menu.id = Some(it.id);
+                self.menu.id = Some(line.item().id);
                 if let Some(count) = drop.quantity.take() {
-                    chosen.iter().for_each(|&it| drop.set(it, count));
+                    let count = count.into();
+                    chosen.iter().for_each(|line| drop.set(line, count));
                     return Ok(());
                 }
                 // First whatever is no favourite, then the favourites. A
                 // group where everything is marked loses all its marks.
+                let favored = |line: &ItemStack| world.item_favorite(line.item().id);
                 let open = |favorite: bool| {
                     chosen
                         .iter()
-                        .filter(|it| drop.marked(it.id) == 0)
-                        .any(|it| world.item_favorite(it.id) == favorite)
+                        .filter(|line| drop.marked(line) == 0)
+                        .any(|line| favored(line) == favorite)
                 };
                 let favorite = if open(false) {
                     Some(false)
                 } else {
                     open(true).then_some(true)
                 };
-                for it in chosen {
+                for line in chosen {
                     match favorite {
-                        None => drop.set(it, 0),
-                        Some(kind) if world.item_favorite(it.id) == kind => {
-                            drop.set(it, it.count);
-                        }
+                        None => drop.set(line, 0),
+                        Some(kind) if favored(line) == kind => drop.set(line, line.count()),
                         Some(_) => {}
                     }
                 }
             }
             ',' => {
-                let side = current.as_ref().map(column);
+                let side = current.map(column);
                 let loose: Vec<_> = rows
                     .iter()
-                    .copied()
-                    .filter(|it| Some(column(it)) == side)
-                    .filter(|it| !world.item_favorite(it.id))
-                    .filter(|it| !it.equipped || world.weapon_instance() == Some(it.id))
+                    .filter(|line| Some(column(line)) == side)
+                    .filter(|line| {
+                        let it = line.item();
+                        !world.item_favorite(it.id)
+                            && (!it.equipped || world.weapon_instance() == Some(it.id))
+                    })
                     .collect();
-                let count = drop.quantity.take().unwrap_or_else(|| {
-                    if loose.iter().any(|it| drop.marked(it.id) > 0) {
-                        0
-                    } else {
-                        u16::MAX
-                    }
-                });
-                loose.into_iter().for_each(|it| drop.set(it, count));
+                let count = match drop.quantity.take() {
+                    Some(n) => n.into(),
+                    None if loose.iter().any(|line| drop.marked(line) > 0) => 0,
+                    None => u32::MAX,
+                };
+                loose.into_iter().for_each(|line| drop.set(line, count));
             }
             '+' | '-' => {
-                let it = current.context("no matching item in this list")?;
-                let n = drop.marked(it.id);
+                let line = current.context("no matching item in this list")?;
+                let n = drop.marked(line);
                 drop.set(
-                    it,
+                    line,
                     if key == '+' {
                         n.saturating_add(1)
                     } else {
                         n.saturating_sub(1)
                     },
                 );
-                self.menu.id = Some(it.id);
+                self.menu.id = Some(line.item().id);
             }
             '*' => {
-                let id = current.context("no matching item in this list")?.id;
+                let line = current.context("no matching item in this list")?;
+                let id = line.item().id;
                 self.menu.id = Some(id);
-                // Marking a favourite closes the ordinary list.
-                let menu = self.menu.clone();
-                self.item_list_key('o')?;
-                self.mode = Mode::Carried;
-                self.menu = menu;
+                self.favor_line(id)?;
             }
             _ => {
-                let id = rows
-                    .iter()
-                    .find(|it| world.item_letter(it.id) == Some(key))
-                    .context("mark items and confirm")?
-                    .id;
-                return self.toggle_drop(id);
+                let line = self.line_with(key).context("mark items and confirm")?;
+                return self.toggle_drop(line.item().id);
             }
         }
         Ok(())

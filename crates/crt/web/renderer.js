@@ -12,6 +12,7 @@
  */
 
 import { connection, variant, vehicleRotation } from './atlas.js';
+import { hpBar } from './sidebar.js';
 import { BN_COLORS, packTileKey, xtermColor, zoomPixels, zoomScale } from './protocol.js';
 
 export const MAX_VISIBLE_SPAN = 256;
@@ -93,6 +94,7 @@ function playerFloor(scene) {
   return Number.isInteger(scene.floor) ? scene.floor - (scene.window?.look_dz ?? 0) : 0;
 }
 
+const FONT_MONO = '"JetBrains Mono", "Noto Sans Mono CJK KR", "Unifont", monospace';
 const PALETTE = Object.freeze({
   bg: BN_COLORS.BLACK,
   openAirBg: '#0d1926',
@@ -421,6 +423,64 @@ export function resolveMemoryGlyphFallback(glyph, cellMap, scene, pos, atlas) {
 }
 
 /**
+ * Pictures for the remembered squares that this page never saw itself, as
+ * after a reload. The nearest known ground of the same letter lends its
+ * picture along touching squares of that letter, so dirt stays dirt and a
+ * room behind a wall does not take it over. Ground that is rare among the
+ * known squares of its letter lends nothing, or one floor would run out of
+ * an open house over the fields. It reads only what is known.
+ * @param {Map<number, any>} cellMap
+ * @param {Map<number, any>} mem
+ * @returns {Map<number, { terrain: { name: string, links: number, glyph: string }, furniture: null }>}
+ */
+export function guessMemory(cellMap, mem) {
+  const kind = (glyph) => (WALL_GLYPHS.has(glyph) ? '#' : glyph);
+  const steps = [[0, -1, 1], [1, 0, 2], [0, 1, 4], [-1, 0, 8]];
+  const beside = (key, dx, dy) => packTileKey((key % 65536) + dx, Math.floor(key / 65536) + dy);
+  const open = (key) => cellMap.get(key)?.seen === 'memory' && !mem.has(key);
+  const names = new Map();
+  let edge = [];
+  const count = new Map();
+  const most = new Map();
+  for (const [key, { terrain, furniture }] of mem) {
+    if (furniture || !terrain.name) continue;
+    const letter = kind(terrain.glyph);
+    const n = (count.get(terrain.name) ?? 0) + 1;
+    count.set(terrain.name, n);
+    most.set(letter, Math.max(most.get(letter) ?? 0, n));
+    edge.push([key, terrain.name, letter]);
+  }
+  edge = edge.filter(([, name, letter]) => letter === '#' || count.get(name) * 4 >= most.get(letter));
+  while (edge.length > 0) {
+    const next = [];
+    for (const [key, name, letter] of edge) {
+      for (const [dx, dy] of steps) {
+        const to = beside(key, dx, dy);
+        if (to === null || names.has(to) || !open(to) || kind(cellMap.get(to).glyph) !== letter) continue;
+        names.set(to, name);
+        next.push([to, name, letter]);
+      }
+    }
+    edge = next;
+  }
+  const guesses = new Map();
+  for (const [key, name] of names) {
+    const { glyph } = cellMap.get(key);
+    let links = 0;
+    for (const [dx, dy, bit] of steps) {
+      const to = beside(key, dx, dy);
+      const known = mem.get(to)?.terrain;
+      const joined = WALL_GLYPHS.has(glyph)
+        ? WALL_GLYPHS.has(known?.glyph ?? cellMap.get(to)?.glyph)
+        : (known?.name ?? names.get(to)) === name;
+      if (joined) links |= bit;
+    }
+    guesses.set(key, { terrain: { name, links, glyph }, furniture: null });
+  }
+  return guesses;
+}
+
+/**
  * Maps a Mark Tone string to CSS RGB/hex.
  * @param {string} tone
  * @returns {string}
@@ -700,6 +760,62 @@ export function belowHaze(depth) {
   return Math.min(192, 24 * (floors + 1)) / 255;
 }
 
+/** BN shows one square of a blast in 100 ms with ANIMATION_DELAY 10. */
+const BLAST_STEP_MS = 100;
+/** `explosion_animation` waits 7 times ANIMATION_DELAY for each ring. */
+const RING_STEPS = 0.7;
+/** The fragments take the time of three squares, then the pressure starts. */
+const SHARD_STEPS = 3;
+
+/** A fixed number from 0 to 1 for a square, so that no frame flickers. */
+function squareDraw(x, y, salt) {
+  let n = Math.imul(x + 1, 374761393) ^ Math.imul(y + 1, 668265263) ^ Math.imul(salt + 1, 2147483629);
+  n = Math.imul(n ^ (n >>> 13), 1274126177);
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
+/**
+ * When each square of a blast shows what, in ms from its start, after BN
+ * `ExplosionProcess::init_event_queue`, `blast_tile` and `draw_explosion`.
+ * @param {{ kind: string, at: number[], radius: number, shards?: number, level?: number,
+ *   squares?: number[][], hits?: number[][] }} blast
+ * @returns {Array<{ x: number, y: number, from: number, to: number, what: string, level: number }>}
+ */
+export function blastFrames(blast) {
+  const frames = [];
+  const [cx, cy] = blast.at;
+  const distance = ([x, y]) => Math.hypot(x - cx, y - cy);
+  const add = (what, [x, y], from, to, level = 0) => frames.push({
+    x, y, what, level, from: from * BLAST_STEP_MS, to: to * BLAST_STEP_MS,
+  });
+  const hits = blast.hits ?? [];
+  const squares = blast.squares ?? [];
+  if (blast.kind !== 'fire') {
+    // One ring more every 70 ms, and all of them vanish together.
+    for (const at of squares) {
+      const d = Math.max(Math.abs(at[0] - cx), Math.abs(at[1] - cy));
+      if (d > 0) add(blast.kind, at, (d - 1) * RING_STEPS, blast.radius * RING_STEPS);
+    }
+    return frames;
+  }
+  for (const at of hits) {
+    const part = distance(at) / Math.max(1, blast.shards ?? 1) + squareDraw(at[0], at[1], 1) * 0.4 - 0.2;
+    const from = SHARD_STEPS * Math.min(1, Math.max(0, part));
+    add('shard', at, from, from + 0.8);
+  }
+  const start = hits.length ? SHARD_STEPS : 0;
+  for (const at of squares) {
+    const from = start + distance(at);
+    const part = distance(at) / Math.max(1, blast.radius);
+    const burns = 1 + (2 + 2 * squareDraw(at[0], at[1], 2)) * Math.max(0.1, 1.1 - part);
+    add('fire', at, from + 0.5, from + 0.5 + burns, blast.level ?? 1);
+    const thin = 2 * part - 1;
+    const smokes = thin > 0 ? blast.radius * squareDraw(at[0], at[1], 3) * Math.max(0, 1.1 - thin) : 0;
+    add('smoke', at, from, from + 0.5 + smokes);
+  }
+  return frames;
+}
+
 /**
  * Builds the painter-order layer list matching graphics/terrain.rs terrain().
  * `below` sits immediately after `ground` so it is never painted over by
@@ -854,6 +970,108 @@ function markTile({ shape, tone, glyph }, targeting) {
   return shape === 'fill' && targeting && tone === 'good' ? 'highlight' : null;
 }
 
+/** BN shows a blow for one picture. */
+const HIT_MS = 60;
+/** `scrollingcombattext::iMaxSteps`, one step for each `REDRAW_MS`. */
+const TEXT_STEPS = 8;
+// The new and the old color of the bar and of the word, `msgtype_to_color`.
+const [GOOD, BAD, PLAIN] = [['LGREEN', 'GREEN'], ['LRED', 'RED'], ['WHITE', 'GRAY']];
+const TEXT_COLORS = {
+  dealt: [GOOD, GOOD],
+  critical: [GOOD, ['YELLOW', 'BROWN']],
+  grazing: [GOOD, ['LBLUE', 'BLUE']],
+  left: [GOOD, PLAIN],
+  taken: [BAD, PLAIN],
+};
+
+/**
+ * Plays `scene.flashes` once for each new action. Squares are kept in the
+ * coordinates of the world, for the window moves while a text drifts.
+ */
+export class Flashes {
+  constructor() {
+    this.action = null;
+    this.floor = 0;
+    this.start = -Infinity;
+    this.now = {};
+    this.texts = [];
+  }
+
+  watch(scene, action, nowMs, still) {
+    if (typeof action !== 'number' || action === this.action) return;
+    const fresh = this.action !== null && action > this.action;
+    this.action = action;
+    if (!fresh || this.floor !== scene.floor) this.texts = [];
+    this.floor = scene.floor;
+    this.now = {};
+    if (!fresh || still || !scene.flashes) return;
+    const [ox, oy] = windowOrigin(scene) ?? [0, 0];
+    const abs = ({ x, y }) => ({ x: x + ox, y: y + oy });
+    const { hits = [], shots = [], texts = [] } = scene.flashes;
+    this.start = nowMs;
+    this.now = {
+      hits: hits.map(abs),
+      shots: shots.map((shot) => ({ ...shot, path: shot.path.map(({ at, to }) => ({ at: abs(at), to })) })),
+    };
+    this.texts = this.texts.filter(({ start }) => nowMs - start < TEXT_STEPS * REDRAW_MS);
+    for (const text of texts) this.add({ ...text, at: abs(text.at), start: nowMs });
+  }
+
+  /** `scrollingcombattext::add`: later texts push the older ones ahead. */
+  add(text) {
+    let [dx, dy] = text.to;
+    if (text.kind === 'left') {
+      this.texts = this.texts.filter(({ kind }) => kind !== 'left');
+      [dx, dy] = [dx < 0 ? -1 : 1, 0];
+    } else if (dy === 0) {
+      // The two sides belong to the health of the creature.
+      [dx, dy] = [dx || -1, this.action % 2 ? 1 : -1];
+    }
+    let ahead = 0;
+    for (const old of [...this.texts].reverse()) {
+      const step = Math.floor((text.start - old.start) / REDRAW_MS) + old.ahead;
+      if (old.dx === dx && old.dy === dy && step === ahead) {
+        ahead += 1;
+        old.ahead += 1;
+      }
+    }
+    this.texts.push({ ...text, dx, dy, ahead: 0 });
+  }
+
+  /** What to draw at this time, in the squares of `scene`. */
+  at(scene, nowMs) {
+    const [ox, oy] = windowOrigin(scene) ?? [0, 0];
+    const here = ({ x, y }) => ({ x: x - ox, y: y - oy });
+    const { hits = [], shots = [] } = this.now;
+    const brief = nowMs - this.start < HIT_MS;
+    const texts = [];
+    for (const { at, dx, dy, ahead, start, kind, bar, word } of this.texts) {
+      const step = Math.floor(Math.max(0, nowMs - start) / REDRAW_MS) + 1;
+      if (step > TEXT_STEPS) continue;
+      const [first, second] = TEXT_COLORS[kind] ?? TEXT_COLORS.dealt;
+      const old = Number(step >= TEXT_STEPS / 2);
+      const words = [{ text: hpBar(bar, 10)[0].text, color: BN_COLORS[first[old]] }];
+      if (word) {
+        const color = BN_COLORS[second[old]];
+        if (dx < 0) words.unshift({ text: `${word} `, color });
+        else words.push({ text: ` ${word}`, color });
+      }
+      const way = kind === 'left' ? ahead + 1 : ahead + step;
+      const { x, y } = here(at);
+      texts.push({
+        at: { x: x + dx * way + (dx < 0 ? 1 : 0) + (dy === 0 ? dx : 0), y: y + dy * way + (dx === 0 ? dy : 0) },
+        side: dx,
+        words,
+      });
+    }
+    return {
+      hits: brief ? hits.map(here) : [],
+      shots: brief ? shots.map((shot) => ({ ...shot, path: shot.path.map(({ at, to }) => ({ at: here(at), to })) })) : [],
+      texts,
+    };
+  }
+}
+
 /**
  * Renders the game Scene on an HTML5 Canvas2D element with crisp pixel art.
  */
@@ -888,6 +1106,8 @@ export class MapRenderer {
     this.aimView = null;
     /** @type {{ start: number, dx: number, dy: number } | null} */
     this.motion = null;
+    /** Squares of running blasts at absolute positions. */
+    this.blasts = [];
     /** @type {{ x: number, y: number } | null} */
     this.lastFocus = null;
     /** @type {{ x: number, y: number } | null} */
@@ -903,9 +1123,12 @@ export class MapRenderer {
      * @type {Map<string, Map<number, { terrain: { name: string, links: number, glyph: string }, furniture: { name: string, links: number, glyph: string } | null }>>}
      */
     this.memorySprites = new Map();
+    /** Pictures of `guessMemory` for the current zone and floor. */
+    this.guessed = new Map();
     /** @type {Map<string, { tiles: string[], glyph: string, color: number }>} */
     this.looks = new Map();
     this.facing = new Facing();
+    this.flashes = new Flashes();
     /** @type {number | null} */
     this.lastAction = null;
     /** @type {any} */
@@ -917,6 +1140,8 @@ export class MapRenderer {
    */
   resetMemory() {
     this.memorySprites.clear();
+    this.guessed = new Map();
+    this.flashes = new Flashes();
     this.lastAction = null;
     this.lastRememberedScene = null;
     this.viewport = null;
@@ -928,7 +1153,90 @@ export class MapRenderer {
     this.aimView = null;
     this.pan = [0, 0];
     this.motion = null;
+    this.blasts = [];
     this.hovered = null;
+  }
+
+  /**
+   * Starts the blasts of one action. They run one after the other, as BN
+   * drains its queue, but a long chain overlaps.
+   * @param {any} scene
+   * @param {any[]} blasts
+   * @param {number} nowMs
+   */
+  startBlasts(scene, blasts, nowMs) {
+    const [ox, oy] = scene?.window?.origin ?? [0, 0];
+    const floor = scene?.floor ?? 0;
+    const zone = scene?.window ? '' : scene?.zone ?? '';
+    let start = nowMs;
+    for (const blast of blasts ?? []) {
+      let end = 0;
+      for (const frame of blastFrames(blast)) {
+        end = Math.max(end, frame.to);
+        this.blasts.push({
+          ...frame, x: frame.x + ox, y: frame.y + oy, floor, zone,
+          from: start + frame.from, to: start + frame.to,
+        });
+      }
+      start += Math.min(end, blasts.length > 3 ? 150 : end * 0.6);
+    }
+  }
+
+  /**
+   * Puts the burning squares of running blasts under the creatures.
+   * @param {any} scene
+   * @param {Viewport} view
+   * @param {any[]} layers
+   * @param {number} nowMs
+   * @returns {boolean} whether another frame follows
+   */
+  layBlasts(scene, view, layers, nowMs) {
+    if (!this.blasts.length) return false;
+    this.blasts = this.blasts.filter((it) => it.to > nowMs);
+    const [ox, oy] = scene.window?.origin ?? [0, 0];
+    const zone = scene.window ? '' : scene.zone ?? '';
+    const found = [];
+    for (const it of this.blasts) {
+      const pos = { x: it.x - ox, y: it.y - oy };
+      if (it.from > nowMs || it.floor !== (scene.floor ?? 0) || it.zone !== zone ||
+          pos.x < 0 || pos.y < 0 || pos.x >= scene.width || pos.y >= scene.height) continue;
+      found.push({ pos, dst: view.square(pos), kind: 'blast', data: it });
+    }
+    // Smoke lies under fire, and both under fragments.
+    const rank = { smoke: 0, fire: 1 };
+    found.sort((a, b) => (rank[a.data.what] ?? 2) - (rank[b.data.what] ?? 2));
+    const actors = new Set(['body', 'vehicle', 'npc', 'monster', 'player', 'revival']);
+    const at = layers.findIndex((it) => actors.has(it.kind));
+    layers.splice(view.projection === 'isometric' || at < 0 ? layers.length : at, 0, ...found);
+    return this.blasts.length > 0;
+  }
+
+  /**
+   * @param {{ x: number, y: number }} pos
+   * @param {{ what: string, level: number }} blast
+   * @param {{ x: number, y: number, w: number, h: number }} dst
+   */
+  drawBlast(pos, blast, dst) {
+    const seed = this.tileVariant(pos);
+    const draw = (ids) => this.atlas && ids.some((id) => this.atlas.draw(this.ctx, id, dst, seed, 0));
+    switch (blast.what) {
+      case 'fire':
+        if (!draw(['fd_fire_int' + blast.level, 'fd_fire'])) {
+          this.drawCenteredText(dst, '^', blast.level > 1 ? PALETTE.red : PALETTE.amber, 0.8);
+        }
+        break;
+      case 'smoke':
+        if (!draw(['fd_smoke_int3', 'fd_smoke'])) this.drawCenteredText(dst, '%', PALETTE.muted, 0.7);
+        break;
+      case 'shard':
+        this.ctx.fillStyle = PALETTE.white;
+        drawMapDot(this.ctx, dst, Math.max(2, Math.floor(dst.w / 8)));
+        break;
+      default: {
+        const color = { emp: PALETTE.blue, flash: PALETTE.white }[blast.what] ?? PALETTE.aqua;
+        if (!draw(['explosion'])) this.drawCenteredText(dst, '*', color, 0.7);
+      }
+    }
   }
 
   /**
@@ -1040,6 +1348,7 @@ export class MapRenderer {
         ...this.rememberedTop(scene, cell, furn),
       });
     }
+    if (scene.isFull && scene.cellMap instanceof Map) this.guessed = guessMemory(scene.cellMap, mem);
   }
 
   /**
@@ -1547,7 +1856,7 @@ export class MapRenderer {
     const px = box
       ? Math.floor(box.h * 0.85)
       : Math.min(r.w, Math.max(10, Math.round(Math.min(r.w, Math.max(r.h, r.w * 0.65)) * scale)));
-    ctx.font = `700 ${px}px "JetBrains Mono", "Noto Sans Mono CJK KR", "Unifont", monospace`;
+    ctx.font = `700 ${px}px ${FONT_MONO}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     if (box) ctx.fillText(text, box.x + box.w / 2, box.y + box.h / 2, box.w);
@@ -2202,6 +2511,58 @@ export class MapRenderer {
     if (!this.atlas.draw(this.ctx, id, dst, 0, 0)) this.drawCenteredText(dst, '*', PALETTE.red, 0.8);
   }
 
+  /**
+   * The short pictures of a shot and a blow, and the texts that drift away
+   * from whoever is hit. Returns whether the next one is due soon.
+   */
+  drawFlashes(scene, view, cellMap, nowMs) {
+    const { hits, shots, texts } = this.flashes.at(scene, nowMs);
+    if (texts.length > 0) this.moving = true;
+    if (this.atlas) {
+      for (const { item, flame, path } of shots) {
+        const names = [item && `animation_bullet_${item}`, item, flame && 'animation_bullet_flame', 'animation_bullet_normal_0deg', 'animation_bullet_normal'];
+        const name = names.find((id) => id && this.atlas.has(id));
+        if (name) for (const { at, to } of path) this.drawTurned(name, view.square(at), Math.atan2(to[0], -to[1]));
+      }
+      for (const at of hits) this.drawLit('animation_hit', view.square(at));
+    }
+    for (const text of texts) this.drawCombatText(text, view);
+    return hits.length > 0 || shots.length > 0;
+  }
+
+  /** @param {number} angle clockwise from the north, in radians */
+  drawTurned(id, dst, angle) {
+    const ctx = this.ctx;
+    if (!angle || this.atlas.projection === 'isometric') return this.drawLit(id, dst);
+    ctx.save();
+    ctx.translate(dst.x + dst.w / 2, dst.y + dst.h / 2);
+    ctx.rotate(angle);
+    const drawn = this.drawLit(id, { ...dst, x: -dst.w / 2, y: -dst.h / 2 });
+    ctx.restore();
+    return drawn;
+  }
+
+  /** BN prints the two words of a text in the font of the map. */
+  drawCombatText({ at, side, words }, view) {
+    const ctx = this.ctx;
+    const place = view.square(at);
+    ctx.save();
+    ctx.font = `16px ${FONT_MONO}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    const widths = words.map(({ text }) => ctx.measureText(text).width);
+    const width = widths.reduce((sum, one) => sum + one, 0);
+    let x = Math.round(place.x - (side < 0 ? width - 8 : side > 0 ? 0 : width / 2));
+    words.forEach(({ text, color }, i) => {
+      ctx.fillStyle = '#000';
+      for (const [dx, dy] of [[1, 0], [0, -1], [-1, 0], [0, 1]]) ctx.fillText(text, x + dx, place.y + dy);
+      ctx.fillStyle = color;
+      ctx.fillText(text, x, place.y);
+      x += widths[i];
+    });
+    ctx.restore();
+  }
+
   /** BN writes a place label in yellow on a black box. */
   drawChartLabel(dst, label) {
     const ctx = this.ctx;
@@ -2507,6 +2868,8 @@ export class MapRenderer {
       belowMap,
     );
 
+    const exploding = this.layBlasts(scene, view, layers, nowMs);
+
     // Index visible nearby metadata (attitude, who sees the survivor) by tile coordinate.
     /** @type {Map<number, any> | null} */
     let nearbyMap = null;
@@ -2545,7 +2908,7 @@ export class MapRenderer {
             data,
             pos,
             dst,
-            key !== null ? (zoneMem.get(key) ?? null) : null,
+            key !== null ? (zoneMem.get(key) ?? this.guessed.get(key) ?? null) : null,
             Boolean(key !== null && belowMap?.has(key)),
             cellMap,
           );
@@ -2562,6 +2925,9 @@ export class MapRenderer {
           if (data.contents) {
             this.drawContents(scene, pos, data.contents, dst);
           }
+          break;
+        case 'blast':
+          this.drawBlast(pos, data, dst);
           break;
         case 'body':
           this.drawBody(scene, data, dst);
@@ -2589,6 +2955,8 @@ export class MapRenderer {
       this.drawWeather(snapshot.env?.weather_id, scene, visiblePositions, cellMap, view, nowMs);
     /** Whether the next picture differs without any input. */
     this.moving = falling || Boolean(this.atlas?.moving);
+    this.flashes.watch(received, snapshot.action, nowMs, opts.still);
+    const flashing = !otherFloor && this.drawFlashes(scene, view, cellMap, nowMs);
 
     // BN's mouse cursor moves independently of the center of the view.
     const cursor = nearby ?? opts.lookPointer ?? scene.focus;
@@ -2688,6 +3056,6 @@ export class MapRenderer {
       this.strokeOutline(view.square(this.hovered), PALETTE.white, 1.5);
     }
 
-    return animating;
+    return animating || exploding || flashing;
   }
 }

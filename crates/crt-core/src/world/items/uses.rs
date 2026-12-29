@@ -7,6 +7,7 @@
 //!
 //! State that a use leaves on the item goes into `NativeItemState`. It has
 //! the physical id as its key and follows the item everywhere.
+mod bombs;
 mod care;
 mod contacts;
 mod delayed;
@@ -31,6 +32,7 @@ mod tools;
 pub use tools::{ToolUse, TOOL_ACTIONS};
 mod transform;
 mod trinkets;
+use trinkets::ARROW;
 pub(in crate::world) mod wiring;
 
 use anyhow::{bail, ensure, Context, Result};
@@ -38,7 +40,10 @@ use anyhow::{bail, ensure, Context, Result};
 use super::{combat_tools, has_flag, Item, World};
 use crate::{
     fingerprint::Fingerprint,
-    world::{carriers, gates, items::active::ToolEffect},
+    world::{
+        carriers, community::SPLICER, gates, items::active::ToolEffect,
+        worksite::machines::sampler::SAMPLER,
+    },
     BodyPart, CareReport, CarrierDenial, Leavings, Point, UseAction, UseActions, UseRule,
 };
 pub use combat_tools::{combat_tool_needs_square, CombatToolOutcome, CombatToolReport};
@@ -439,6 +444,21 @@ const RULES: &[Rule] = &[
         label: "Create a moving hologram",
     },
     Rule {
+        action: SAMPLER,
+        wave: gates::W_MACHINES,
+        label: "Take specimen sample",
+    },
+    Rule {
+        action: ARROW,
+        wave: gates::COMBAT_INCENDIARIES,
+        label: "Light up",
+    },
+    Rule {
+        action: SPLICER,
+        wave: gates::W_MACHINES,
+        label: "Extract data from memory banks",
+    },
+    Rule {
         action: "CORRUPTED_FILE",
         wave: gates::LUA_CORE_DEVICES,
         label: "Open",
@@ -447,6 +467,11 @@ const RULES: &[Rule] = &[
         action: "countdown",
         wave: gates::ITEMS_RUNNING_EFFECTS,
         label: "Arm grenade",
+    },
+    Rule {
+        action: "explosion",
+        wave: gates::COMBAT_ARMED_BOMBS,
+        label: "Activate",
     },
     Rule {
         action: "FISH_ROD",
@@ -474,7 +499,11 @@ const LATE: &[&str] = &[
     "SOLARPACK",
     "SOLARPACK_OFF",
     "UNPACK_ITEM",
+    "explosion",
     "change_scent",
+    SAMPLER,
+    ARROW,
+    SPLICER,
     "install_bionic",
 ];
 
@@ -547,6 +576,8 @@ pub enum UseDenial {
     TooDark,
     /// This map showed all that it has.
     NothingNew,
+    /// The fuse of this bomb burns already.
+    Ticking,
     /// The solar array has no cable system to feed.
     NoCableSystem,
     /// Another solar array is unfolded already.
@@ -557,6 +588,8 @@ pub enum UseDenial {
     CannotDismantle,
     /// A manual of a martial art that the survivor knows.
     KnownStyle,
+    /// Nothing on this square is fit for the item.
+    NothingHere,
     /// A bionic from a corpse that was not cleaned.
     NotSterile,
     /// The body cannot take this bionic.
@@ -684,7 +717,7 @@ impl<'a> World<'a> {
             return None;
         }
         match &action.rule {
-            UseRule::Transform(rule) => self.transform(id, rule),
+            UseRule::Transform(rule) => self.transform(id, rule, None),
             UseRule::DelayedTransform(rule) => self.delayed_transform(id, rule),
             UseRule::Drug(_) => self
                 .attempt_drug_use(id, action)
@@ -718,6 +751,7 @@ impl<'a> World<'a> {
             UseRule::Untyped if self.in_wave(gates::SM_DRUGS) => self
                 .attempt_drug_use(id, action)
                 .map(|res| res.map(|(world, report)| Used { world, report })),
+            UseRule::Bomb(_) => self.fuse_burning(id).then_some(Err(UseDenial::Ticking)),
             UseRule::Firestarter(_) | UseRule::Untyped | UseRule::Invalid(_) => None,
         }
     }
@@ -824,6 +858,10 @@ impl<'a> World<'a> {
                     } else if action.action == lures::HOLOGRAM {
                         // It needs a square, so nothing is tried here.
                         self.hologram_denial(item)
+                    } else if action.action == SAMPLER {
+                        self.sampler_denial(item)
+                    } else if action.action == SPLICER {
+                        self.splicer_denial(item)
                     } else if action.action == "install_bionic" {
                         self.implant_denial(item)
                     } else {
@@ -881,6 +919,17 @@ impl<'a> World<'a> {
         slot: usize,
         part: Option<BodyPart>,
     ) -> Result<UseReport> {
+        self.use_item_with(id, slot, part, None)
+    }
+
+    /// `timer` is the answer to BN's question for a `set_timer` action.
+    fn use_item_with(
+        &mut self,
+        id: u64,
+        slot: usize,
+        part: Option<BodyPart>,
+        timer: Option<u16>,
+    ) -> Result<UseReport> {
         ensure!(self.hp > 0, "only the living use items");
         ensure!(
             !self.boarded_vehicle().is_some_and(|v| v.speed != 0),
@@ -902,7 +951,14 @@ impl<'a> World<'a> {
             .uses_of(item.kind)
             .and_then(|uses| uses.values().nth(slot))
             .context("the item has no such action")?;
-        let used = match self.attempt(id, action) {
+        let used = match (timer, &action.rule) {
+            (None, _) => self.attempt(id, action),
+            (Some(_), UseRule::Transform(rule)) if self.asks_timer(rule) => {
+                self.transform(id, rule, timer)
+            }
+            (Some(_), _) => bail!("this use has no timer"),
+        };
+        let used = match used {
             Some(Ok(used)) => used,
             Some(Err(denial)) => bail!("the item cannot be used now: {denial:?}"),
             None => bail!("no rule for {}", action.action),

@@ -534,15 +534,22 @@ fn drone_operator_links_the_unfolded_drone_and_restores_both_ends() {
         })
         .expect("the carried delivery drone");
     let row = crate::controls::uses::row(&drone).unwrap();
-    let pad = Direction::ALL
-        .into_iter()
-        .filter_map(|dir| world.player().neighbor(dir))
-        .find(|&at| world.clone().unfold_item(drone.item, at).is_ok())
+    // Like BN, the direction key alone answers where to unfold it.
+    let (key, pad) = "hjklyubn"
+        .chars()
+        .filter_map(|key| {
+            Some((
+                key,
+                world
+                    .player()
+                    .neighbor(crate::controls::direction_for_key(key)?)?,
+            ))
+        })
+        .find(|&(_, at)| world.clone().unfold_item(drone.item, at).is_ok())
         .expect("a free landing pad");
     game.open_panel("use-item").unwrap();
     game.pick("use-item", row, '.').unwrap();
-    game.move_cursor(pad).unwrap();
-    game.key('.').unwrap();
+    game.key(key).unwrap();
     game.key('\u{1b}').unwrap();
     let world = &game.mission.world;
     assert!(world.instance(drone.item).is_none());

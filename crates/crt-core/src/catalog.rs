@@ -150,8 +150,9 @@ pub(crate) use ranged::GunModRules;
 pub(crate) use ranged::{flash_rows, FlashRow, FLASH_RANGE};
 pub(crate) use ranged::{AmmoFields, Disabling, Energy, FlightTags, Spread, Tire};
 pub use ranged::{
-    AmmoStats, AuxiliaryGun, ConeShape, ExplosionStats, GunModError, GunModStats, GunModWear,
-    GunReliability, GunStats, MagazineStats, PulseRadii, PulseTool, ShotStats, ThrownTool,
+    AmmoStats, AmmoTrait, AuxiliaryGun, ConeShape, ExplosionStats, GunModError, GunModStats,
+    GunModWear, GunReliability, GunStats, MagazineStats, PulseRadii, PulseTool, ShotStats,
+    ThrownTool,
 };
 pub use ranged::{Flash, GasCloud, Payload, PayloadTool};
 pub(crate) use settlement::ActiveSpecial;
@@ -349,7 +350,7 @@ pub struct Catalog {
     pub(crate) token: Arc<()>,
     mod_files: Vec<PathBuf>,
     mod_hash: Option<u64>,
-    #[cfg(feature = "lua")]
+    /// The chosen mods in the order of the world.
     mod_sources: Vec<mods::ModInfo>,
     #[cfg(feature = "lua")]
     no_practice: bool,
@@ -568,6 +569,12 @@ impl Catalog {
     /// active mission, even when a save is loaded from another directory.
     pub fn source(&self) -> Option<&Path> {
         self.source.as_deref()
+    }
+
+    /// The mods this data was read with, the core mod first. Empty for data
+    /// read without a mod list.
+    pub fn mods(&self) -> &[mods::ModInfo] {
+        &self.mod_sources
     }
 
     pub(crate) fn fuel_explosion(
@@ -1697,7 +1704,6 @@ impl Sources {
             token: Arc::default(),
             mod_files: vec![],
             mod_hash: None,
-            #[cfg(feature = "lua")]
             mod_sources: vec![],
             #[cfg(feature = "lua")]
             no_practice: false,

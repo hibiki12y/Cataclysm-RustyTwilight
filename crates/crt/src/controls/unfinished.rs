@@ -30,7 +30,9 @@ pub(crate) const PANEL: PanelDef = PanelDef {
 fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     match deed {
         Deed::Act('.') => {
+            let look = super::rest::Look::new(&game.mission.world);
             game.mission.resume_item(row)?;
+            game.ask_about(&look, super::interrupt::Task::Craft);
             // The message must be built before `tell` drops the report.
             if let Some(message) = worked(&game.mission) {
                 game.tell(message);

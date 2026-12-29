@@ -91,15 +91,16 @@ def native_pulses(stage, report, source, cells):
 
 def continue_pulses(play, initial, folder, say):
     """Reload a live fuse and a captured alliance without any BN files."""
-    for item, spent in (("grenade_emp", 381), ("scrambler", 383)):
+    for item, spent in (("grenade_emp", 481), ("scrambler", 483)):
         start = ["--load", item + "_before"]
-        armed = play("fuse", start, ";2@7...")
+        pin = "{use-item:128:.}"
+        armed = play("fuse", start, pin + ";2@7....")
         (live,) = armed["active_explosives"]
         x, y = armed["player"]
         check(
-            live["detonate_at"] == 300
+            live["detonate_at"] == 400
             and live["position"] == {"x": x, "y": y - 1}
-            and live["item_id"] == item
+            and live["item_id"] == item + "_act"
             and live["stats"]["radius"] == 4
             and armed["elapsed_moves"] == spent - 100
             and light_turret(armed)["attitude"] == "attack"
@@ -111,7 +112,7 @@ def continue_pulses(play, initial, folder, say):
             after["elapsed_moves"] == spent
             and not after["active_explosives"]
             and after == play("again", ["--load", "after"], "")
-            and after == play("direct", start, ";2@7...."),
+            and after == play("direct", start, pin + ";2@7....."),
             f"{item} changed across the fuse boundary",
         )
         if item == "grenade_emp":
@@ -124,7 +125,7 @@ def continue_pulses(play, initial, folder, say):
             check(
                 robot_loadout(after) == robot_loadout(initial["scrambled"])
                 and light_turret(after)["temporary_friendship_moves"]
-                == 3300 - (spent - 300)
+                == 3300 - (spent - 400)
                 and after["powers"]["power_j"] == 50_000,
                 "scrambler changed ammunition, ownership, duration or power",
             )
