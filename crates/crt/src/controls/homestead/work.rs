@@ -156,13 +156,14 @@ fn carry_out(
     Ok(disturbed && alive)
 }
 
-/// Go on with the paused work, for the question that stopped it.
-pub(crate) fn proceed(game: &mut Session) -> Result<()> {
+/// Go on with the paused work, for the question that stopped it. True if
+/// something disturbed it again.
+pub(crate) fn proceed(game: &mut Session) -> Result<bool> {
     let work = game.mission.world.current_work();
     let work = work.context("no paused work")?.clone();
     let job = Job::named(&work.job).context("unknown job")?;
     let act = |world: &mut World| world.continue_work(u32::MAX);
-    carry_out(game, job, &work.order.target, act).map(drop)
+    carry_out(game, job, &work.order.target, act)
 }
 
 impl Session<'_> {

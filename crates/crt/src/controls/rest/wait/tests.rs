@@ -315,6 +315,21 @@ fn a_disturbed_wait_asks_whether_to_stop() {
     assert_same(&replayed(&game), &game, "played back");
 }
 
+/// What: an enemy in sight is the reason for a disturbed job that brought no
+/// news. Why: a zombie behind a post comes back into sight; the job stops, but
+/// the number of enemies is that of the start, and without a question the web
+/// client had no way to go on. How: compare a yard without and with a zombie.
+#[test]
+fn an_enemy_that_comes_back_into_sight_is_a_reason() {
+    use crate::controls::{interrupt::Distraction, rest::Look};
+    let mut game = shelter();
+    assert_eq!(Look::seen_again(&game.mission.world), None);
+    zombie_in_sight(&mut game);
+    let (kind, reason) = Look::seen_again(&game.mission.world).unwrap();
+    assert_eq!(kind, Distraction::HostileFar);
+    assert!(reason.text(Language::En).contains("zombie"));
+}
+
 /// BN asks the same question for other work, with the verb of the activity.
 /// Start to carve a stick while a zombie stands behind the window: the craft
 /// pauses at once. No goes on with it and asks again, Ignore carries it to its
