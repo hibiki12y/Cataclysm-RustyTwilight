@@ -1252,6 +1252,9 @@
 - In a single imported submap, count the 12×12 saved tiles separately
   from the surrounding rock. For a miss through the aimed square, target
   the smaller rider. A horse fills the entire square.
+- In a shot at a neutral resident, compare a live refusal, an accepted shot and a
+  blocked old sight key at the end of a save. Reload and replay each. A bystander
+  entering the line of fire must still stop an aimed shot after confirmation.
 - An immobile monster can fire. Check range on a diagonal using the world's
   distance option and shoot through a creature with a lower spawn slot.
   A miss passing through the aimed square must never reroll against it.

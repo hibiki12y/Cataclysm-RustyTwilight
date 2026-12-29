@@ -755,12 +755,20 @@ impl<'a> Session<'a> {
             Action::Close(_) => self.commands.push('c'),
             Action::Reach(_) => self.commands.push('/'),
             Action::Treat(_) => self.commands.push('f'),
-            Action::Aim(target) | Action::AimedShot { target, .. } | Action::Shoot(target) => {
+            Action::Aim(target)
+            | Action::AimedShot { target, .. }
+            | Action::AimedShotAtResident { target, .. }
+            | Action::Shoot(target) => {
                 AimCursor {
                     target,
                     thrown: None,
                 }
-                .write_selection(&self.mission.world, &mut self.commands)
+                .write_selection(&self.mission.world, &mut self.commands);
+                // A blocked shot may be the last command in an older save.
+                // Only a new, explicitly confirmed aimed shot gets this mark.
+                if matches!(action, Action::AimedShotAtResident { .. }) {
+                    self.commands.push('!');
+                }
             }
             Action::Throw { id, target } => AimCursor {
                 target,
@@ -953,6 +961,7 @@ impl<'a> Session<'a> {
                 | Action::Shoot(_)
                 | Action::Aim(_)
                 | Action::AimedShot { .. }
+                | Action::AimedShotAtResident { .. }
                 | Action::Throw { .. }
                 | Action::Hurl { .. }
                 | Action::Pour { .. }
@@ -1830,7 +1839,13 @@ impl<'a> Session<'a> {
             if self.mode == Mode::Panel && self.panel.id == powers::blood::PANEL.id {
                 self.cancel();
             }
-            if key == 'z'
+            if key == '!' && self.mode == Mode::Aim {
+                let (_, trigger) = characters
+                    .next()
+                    .context("expected an aimed shot after !")?;
+                self.confirmed_aimed_shot(trigger)
+                    .with_context(|| format!("replay character {}", i + 1))?;
+            } else if key == 'z'
                 && self.mode == Mode::Mobility
                 && !self.mobility.submenu()
                 && self.mission.world.native_pet_orders_enabled()

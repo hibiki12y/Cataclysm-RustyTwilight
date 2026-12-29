@@ -210,6 +210,14 @@ pub(crate) enum Button {
     Secondary,
 }
 
+/// A live trigger press is valid only for the resident and square shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Attack {
+    pub key: char,
+    pub resident: u32,
+    pub target: Point,
+}
+
 /// What the player is asked before a command that cannot be undone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -217,6 +225,8 @@ pub(crate) enum Question {
     Restart,
     /// BN asks before a step into danger. The key takes the step.
     Step(#[serde(skip)] char),
+    /// Ask before attacking a non-hostile resident, never during replay.
+    Attack(#[serde(skip)] Attack),
     /// The item list asks before a harmful meal and before it drops clothes
     /// that fit nowhere. The list keeps this question itself.
     Meal,
@@ -835,6 +845,8 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
             if let Some(key) = game.scenario_step(key).map_err(Refused::session)? {
                 if game.step_warning(key).is_some() {
                     game.question = Some(Question::Step(key));
+                } else if let Some(attack) = game.attack_warning(key) {
+                    game.question = Some(Question::Attack(attack));
                 } else {
                     if matches!(key, '\n' | '.') {
                         save_before_sleep(None, slots, game, storage)?;
@@ -927,6 +939,17 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
         Command::Answer { yes } => match question {
             Some(Question::Restart) if yes => saved = press_key('r', game, storage)?,
             Some(Question::Step(key)) if yes => saved = press_key(key, game, storage)?,
+            Some(Question::Attack(attack)) => {
+                if yes && game.attack_warning(attack.key) == Some(attack) {
+                    if attack.key == '.' {
+                        saved = press_key(attack.key, game, storage)?;
+                    } else {
+                        game.confirmed_aimed_shot(attack.key)
+                            .map_err(Refused::session)?;
+                        saved = autosaved(game, storage);
+                    }
+                }
+            }
             Some(Question::Restart | Question::Step(_) | Question::Meal) => {}
             None => return Err(Refused::NotNow.because("no question is open")),
         },

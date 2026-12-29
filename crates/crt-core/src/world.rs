@@ -145,6 +145,12 @@ pub enum Action {
         target: Point,
         aim: ShotAim,
     },
+    /// The player explicitly agreed to an aimed shot at this resident.
+    AimedShotAtResident {
+        target: Point,
+        aim: ShotAim,
+        resident: u32,
+    },
     Shoot(Point),
     Throw {
         id: u64,
@@ -1175,6 +1181,7 @@ impl<'a> World<'a> {
                     | Action::Shoot(_)
                     | Action::Aim(_)
                     | Action::AimedShot { .. }
+                    | Action::AimedShotAtResident { .. }
                     | Action::Throw { .. }
                     | Action::ToggleRun
             )
@@ -1221,7 +1228,12 @@ impl<'a> World<'a> {
                 }
                 Outcome::Shouted
             }
-            Action::AimedShot { target, aim } => return self.aim_and_fire(target, aim),
+            Action::AimedShot { target, aim } => return self.aim_and_fire(target, aim, None),
+            Action::AimedShotAtResident {
+                target,
+                aim,
+                resident,
+            } => return self.aim_and_fire(target, aim, Some(resident)),
             Action::Aim(_)
             | Action::Shoot(_)
             | Action::Throw { .. }
