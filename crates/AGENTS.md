@@ -93,6 +93,15 @@
   Check zero, one and multiple adjacent targets with automatic selection on
   and off. Compare clicks and keys across an area boundary and inspect the
   exact stack, action time and original square after crossing back.
+  Dismantle a shelter sheet and mark the rags and thread. Check the
+  clock and remaining charges for full and partial selections, then replay
+  an older save that collected each rag individually. To fill the bag after
+  disassembly, take off the second sheet. Starting gear requires turn zero.
+  With the knife in hand, request nine rags plus the thread, then ten
+  plus the thread from the same save. Only the second request asks about
+  the rags. Cancel either question and check the thread is already stored.
+  After a swap, drop the whole pile and split it again. Compare the charges,
+  mass and volume and replay an older command that took just nine.
   Cycle z and Z on the map, in look mode and while aiming. Repeat keydown
   before keyup to check held zoom. Hold a prompt key through dismissal, then
   check the position and action count on the next reply. Test wheel and
@@ -812,6 +821,12 @@
   turn, since a silent step can move the rider without a footstep event.
 - Place test equipment on an accessible neighboring square before pickup.
   Initial item placement rejects the survivor’s square.
+  Use the shelter from `web::creation::tests::travel` for capacity prompts.
+  The shelter in `client::tests` starts with automatic pickup. Check both
+  question stages before and after a save, including the item in hand.
+  Compare physical terminal `g` with the browser's `pickup` action in a
+  manual scenario. Check a typed quantity and a saved mark separately
+  from the comma list and from old `g` replays that use physical ids.
 - When testing mission rewards, reject a second hand-in and compare
   the saved bytes as well as the report. Activate combat before hazard
   fields in tests that ride an animal received as a mission reward.

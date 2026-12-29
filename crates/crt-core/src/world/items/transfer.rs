@@ -3,6 +3,7 @@
 //! beside them. Three BN activities price a move: a pickup into the bag, a
 //! drop out of it (Character::item_handling_cost) and a move between two
 //! places (pickup::cost_to_move_item).
+mod materials;
 mod nearby;
 mod neighbor;
 

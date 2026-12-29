@@ -1761,6 +1761,10 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
     return directionKey(key, projection);
   }
   if (mode === 'nearby' && snapshot.inventory?.pickup) {
+    if (snapshot.inventory.pickup.overflow) {
+      const choice = snapshot.actions?.find(row => row.key === key);
+      return !event.repeat && choice ? command(choice.pick) : local('noop');
+    }
     const nav = {
       Enter: '.', ArrowUp: 'k', ArrowDown: 'j', ArrowLeft: 'h', ArrowRight: 'l',
       Tab: event.shiftKey ? '[' : ']', Backspace: '\b', Home: '{', End: '}',

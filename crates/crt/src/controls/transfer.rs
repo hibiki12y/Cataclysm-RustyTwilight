@@ -40,6 +40,8 @@ pub(crate) const PANEL: PanelDef = PanelDef {
 
 /// The field for a count and a place.
 const MOVE: &str = "move";
+pub(super) const MATERIAL_PICKUP: &str = "material_pickup";
+pub(super) const MATERIAL_WIELD: &str = "material_wield";
 pub(super) const EDGE_PICKUP: &str = "edge_pickup";
 
 /// What a row stands for. Place rows are odd and item rows even, so that both
@@ -221,6 +223,45 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     }
     let (from, group) = source(world, row)?;
     let (count, to) = match deed {
+        Deed::Text { field, text } if field == MATERIAL_WIELD => {
+            ensure!(
+                group.is_some() && matches!(from, Place::Ground(_)),
+                "missing material stack"
+            );
+            let (amount, key) = text.split_once(' ').context("invalid material choice")?;
+            let gear = match key {
+                "w" => crt_core::PickupGear::Wield,
+                "1" => crt_core::PickupGear::StowAndWield,
+                "2" => crt_core::PickupGear::DropAndWield,
+                _ => bail!("invalid material swap"),
+            };
+            let before = world.elapsed_moves();
+            let outcome = world.wield_materials(row / 2, amount.parse()?, gear)?;
+            let spent = world.elapsed_moves() - before;
+            game.mission.clear_work_reports();
+            game.mission.last = Some((outcome, spent));
+            game.mission.update_valley();
+            return Ok(Step::Changed);
+        }
+        Deed::Text { field, text } if field == MATERIAL_PICKUP => {
+            let count = text.parse::<usize>()?;
+            let ids = group
+                .as_deref()
+                .and_then(|g| g.get(..count))
+                .context("invalid material count")?;
+            let before = world.elapsed_moves();
+            let taken = world.pickup_materials(ids)?;
+            let kind = world.last_pickup().context("missing pickup")?;
+            let spent = world.elapsed_moves() - before;
+            game.mission.clear_work_reports();
+            game.mission.last = Some((crt_core::Outcome::PickedUp(kind), spent));
+            game.mission.update_valley();
+            return Ok(if taken == count {
+                Step::Changed
+            } else {
+                Step::Then(super::panels::After::Map)
+            });
+        }
         Deed::Act('.') if from == Place::Bag => (None, Place::Ground(world.player())),
         Deed::Act('.' | 'b') => (None, Place::Bag),
         Deed::Act('f') => (None, Place::Ground(world.player())),

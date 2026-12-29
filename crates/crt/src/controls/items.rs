@@ -12,7 +12,7 @@ use crate::view::names::label;
 mod comparison;
 mod multidrop;
 mod pickup;
-pub(crate) use pickup::PAGE as PICKUP_PAGE;
+pub(crate) use pickup::{PickupRow, PAGE as PICKUP_PAGE};
 pub(super) mod selector;
 pub(crate) use selector::Rating;
 pub(crate) mod stacks;
@@ -339,6 +339,7 @@ impl ItemMenu {
         let it = rows[self.index(&rows)?];
         let action = match (mode, self.aiming, key) {
             (Mode::Nearby, false, '.') => Action::Pickup(it.id),
+            (Mode::Nearby, false, key) => Action::EquipPickup(it.id, pickup::recorded_gear(key)?),
             (Mode::Carried, false, 'e') => Action::ToggleInstance(it.id),
             (Mode::Carried, aiming, key) if aiming || key == '.' => {
                 self.drop_action(world, it, key)?
@@ -641,16 +642,24 @@ impl Session<'_> {
     }
 
     pub(super) fn item_key(&mut self, key: char) -> Result<()> {
+        self.item_key_from(key, super::KeyOrigin::Player)
+    }
+
+    pub(super) fn item_key_from(&mut self, key: char, origin: super::KeyOrigin) -> Result<()> {
         if self.menu.pickup.is_some() {
             return self.pickup_key(key);
         }
         if let Some(selector) = self.menu.selector {
             return self.selector_key(selector, key);
         }
-        self.item_list_key(key.to_ascii_lowercase())
+        self.item_list_key_from(key.to_ascii_lowercase(), origin)
     }
 
     fn item_list_key(&mut self, key: char) -> Result<()> {
+        self.item_list_key_from(key, super::KeyOrigin::Player)
+    }
+
+    fn item_list_key_from(&mut self, key: char, origin: super::KeyOrigin) -> Result<()> {
         let carried = self.mode == Mode::Carried;
         if !self.menu.editing_selector()
             && matches!((self.mode, key), (Mode::Carried, ';') | (Mode::Nearby, ','))
@@ -737,6 +746,23 @@ impl Session<'_> {
             && !matches!(key, 'w' | 'k' | 's' | 'j' | '0'..='9' | '\u{8}' | 'g' | '.')
         {
             bail!("select a fitted part and use G to remove it");
+        }
+        if !carried && self.menu.pour_from.is_none() {
+            match origin {
+                super::KeyOrigin::Replay => {
+                    if let Some(gear) = pickup::recorded_gear(key) {
+                        return self.request_item(key, Action::EquipPickup(selected()?.id, gear));
+                    }
+                }
+                super::KeyOrigin::Player if key == '.' && self.mission.scenario_world() => {
+                    let item = selected()?;
+                    if self.ask_single_pickup(item) {
+                        return Ok(());
+                    }
+                    return self.request_item(key, Action::Pickup(item.id));
+                }
+                _ => {}
+            }
         }
         match (key, self.menu.pour_from) {
             ('=' | '\'', None) if !self.menu.gun_mods && world.item_letters_enabled() => {

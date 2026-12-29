@@ -67,7 +67,7 @@ impl<'a> World<'a> {
         Some(self.wield_denial(it).map_or(Ok(()), Err))
     }
 
-    fn wield_denial(&self, it: ItemInstance) -> Option<WieldDenial> {
+    pub(super) fn hands_denial(&self, it: ItemInstance) -> Option<WieldDenial> {
         let held = |id| self.instance(id).map(|it| WieldDenial::HeldFast(it.kind));
         if let Some(cuffs) = self.cuffs_locked() {
             return held(cuffs);
@@ -95,6 +95,13 @@ impl<'a> World<'a> {
                     WieldDenial::TooWeakForOneArm
                 });
             }
+        }
+        None
+    }
+
+    fn wield_denial(&self, it: ItemInstance) -> Option<WieldDenial> {
+        if let Some(reason) = self.hands_denial(it) {
+            return Some(reason);
         }
         let outcome = match it.position {
             Some(_) => self.pickup_preview(it.id),

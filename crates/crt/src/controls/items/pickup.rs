@@ -3,7 +3,9 @@
 use std::{collections::BTreeMap, rc::Rc};
 
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{Action, Direction, ItemInstance, Outcome, Point, TransferPlace as Place, World};
+use crt_core::{
+    Action, Direction, ItemInstance, Outcome, PickupGear, Point, TransferPlace as Place, World,
+};
 use serde::{Deserialize, Serialize};
 
 use super::{selector, ItemMenu, Mode, Session, Sort};
@@ -35,9 +37,85 @@ enum Source {
     Ground,
 }
 
+/// A fresh answer must refer to the same item, ground square and hands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Overflow {
+    at: Point,
+    pub(crate) held: Option<u64>,
+    pub(crate) disposing: bool,
+    /// Only a marked pile needs a quantity in addition to its first id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    materials: Option<u32>,
+}
+
+/// The legacy nearby list folds letter case. Give each explicit outcome
+/// its own replay key, keeping the old comma, id and dot unchanged.
+const GEAR_KEYS: [(char, PickupGear); 4] = [
+    ('e', PickupGear::Wear),
+    ('x', PickupGear::Wield),
+    ('+', PickupGear::StowAndWield),
+    ('-', PickupGear::DropAndWield),
+];
+
+pub(super) fn recorded_gear(key: char) -> Option<PickupGear> {
+    GEAR_KEYS.iter().find(|p| p.0 == key).map(|p| p.1)
+}
+
+impl Overflow {
+    /// A delayed disposal button cannot release a different weapon.
+    pub(crate) fn command(self, id: u64, key: char) -> String {
+        let old = self.held.unwrap_or_default();
+        match self.materials {
+            Some(amount) => format!("overflow/{id}/{old}/{amount}/{key}"),
+            None => format!("overflow/{id}/{old}/{key}"),
+        }
+    }
+
+    pub(crate) fn target_name(self, name: String) -> String {
+        match self.materials {
+            Some(amount) => format!("{name} ({amount})"),
+            None => name,
+        }
+    }
+
+    pub(crate) fn keys(self, world: &World, id: u64) -> Vec<char> {
+        use PickupGear::*;
+        if self.held != world.weapon_instance()
+            || world.instance(id).and_then(|it| it.position) != Some(self.at)
+        {
+            return vec![];
+        }
+        let stack = self
+            .materials
+            .map(|amount| world.material_wield_choices(id, amount));
+        let can = |gear| match &stack {
+            Some(choices) => choices.contains(&gear),
+            None => matches!(
+                world.pickup_equip_preview(id, gear),
+                Outcome::Worn(_) | Outcome::Wielded(_)
+            ),
+        };
+        let choices = if self.disposing {
+            [('1', can(StowAndWield)), ('2', can(DropAndWield))]
+        } else {
+            [
+                ('W', can(Wear)),
+                ('w', can(Wield) || can(StowAndWield) || can(DropAndWield)),
+            ]
+        };
+        choices
+            .into_iter()
+            .filter_map(|(key, ok)| ok.then_some(key))
+            .collect()
+    }
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct PickupMenu {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) overflow: Option<Overflow>,
     source: Source,
     /// A directional pickup retains its edge even after a checkpoint.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -187,6 +265,9 @@ impl PickupMenu {
     /// Searching all nearby stacks, the cargo and the ground at the
     /// same square are distinct edits. An edge has no local target.
     pub(super) fn filter_source(&self, target: Option<Point>) -> Option<String> {
+        if self.overflow.is_some() {
+            return None;
+        }
         let source = match self.source {
             Source::Nearby => return Some("all".into()),
             Source::Cargo => "cargo",
@@ -233,6 +314,14 @@ impl PickupMenu {
             && self.extended.as_ref().map_or(true, |text| {
                 !menu.editing && text.len() <= 1 && text.bytes().all(|b| LETTERS.contains(&b))
             })
+            && (self.overflow.is_none()
+                || (matches!(self.source, Source::Ground | Source::Nearby)
+                    && self.edge.is_none()
+                    && menu.id.is_some_and(|id| self.marks.contains_key(&id))
+                    && menu.filter.is_empty()
+                    && !menu.editing
+                    && self.quantity == 0
+                    && self.extended.is_none()))
             && (self.choose_cargo().is_none()
                 || (menu.id.is_none()
                     && menu.filter.is_empty()
@@ -257,7 +346,46 @@ impl PickupMenu {
         if self.choose_cargo().is_some() {
             return true;
         }
-        let rows = menu.pickup_groups(world);
+        if let (Some(choice), Some(id)) = (self.overflow, menu.id) {
+            // The terminal can name any physical copy on this square, even
+            // one that is not first in the grouped web row.
+            if choice.materials.is_none()
+                && self.source == Source::Ground
+                && menu.pickup_at == Some(choice.at)
+                && self.marks.len() == 1
+                && self.marks.get(&id) == Some(&world.item_units(id))
+            {
+                return world.place_items(Place::Ground(choice.at)).contains(&id)
+                    && !choice.keys(world, id).is_empty();
+            }
+        }
+        let rows = if self.overflow.is_some() {
+            menu.marked_pickups(world)
+        } else {
+            menu.pickup_groups(world)
+        };
+        if let Some(choice) = self.overflow {
+            let Some(row) = rows.first() else {
+                return false;
+            };
+            if menu.id != Some(row.item.id)
+                || row.edge.is_some()
+                || match choice.materials {
+                    Some(amount) => {
+                        let units = row.parts[0]
+                            .1
+                            .iter()
+                            .map(|&id| world.item_units(id))
+                            .fold(0, u32::saturating_add);
+                        amount != row.marked.min(units)
+                    }
+                    None => row.marked < world.item_units(row.item.id),
+                }
+                || choice.keys(world, row.item.id).is_empty()
+            {
+                return false;
+            }
+        }
         let marks = rows.iter().filter(|row| row.marked > 0).count();
         marks == self.marks.len()
             && rows.iter().all(|row| row.marked <= row.units)
@@ -330,6 +458,33 @@ impl ItemMenu {
                 it.id,
             )
         });
+        rows
+    }
+
+    /// BN pops selected rows from the back. Honor that order when stacks
+    /// on one square compete for space. Do not reorder gear or other sources.
+    fn marked_pickups<'a>(&self, world: &World<'a>) -> Vec<PickupRow<'a>> {
+        let mut rows = self.pickup_groups(world);
+        rows.retain(|row| row.marked > 0);
+        if rows.len() > 1
+            && rows.iter().all(|row| {
+                row.edge.is_none()
+                    && row.parts.len() == 1
+                    && matches!(row.parts[0].0, Place::Ground(_))
+                    && row.parts[0].0 == rows[0].parts[0].0
+                    && world.pack_charges(row.item.id).is_some()
+                    && world.foreign_item(row.item.id).is_none()
+            })
+        {
+            let load = world.load();
+            let volume = rows
+                .iter()
+                .map(|row| row.dimensions(world, row.marked).1)
+                .fold(load.volume_ml, u64::saturating_add);
+            if volume > load.storage_ml {
+                rows.reverse();
+            }
+        }
         rows
     }
 
@@ -539,6 +694,19 @@ impl Session<'_> {
                 && self.theft.is_none(),
             "no pickup selection"
         );
+        if let Some(prompt) = self.menu.pickup.as_ref().and_then(|p| p.overflow) {
+            let id = self.menu.id.context("missing pickup item")?;
+            let key = choice
+                .rsplit('/')
+                .next()
+                .context("missing pickup choice")?
+                .parse()?;
+            ensure!(
+                choice == prompt.command(id, key),
+                "pickup item or weapon changed"
+            );
+            return self.pickup_overflow_key(key);
+        }
         self.notice = None;
         if let Some(text) = choice.strip_prefix("key/") {
             let key = text.parse::<char>().context("invalid pickup key")?;
@@ -634,6 +802,13 @@ impl Session<'_> {
                 self.leave_pickup();
             }
             return Ok(());
+        }
+        if pick.overflow.is_some() {
+            // Repeating the Enter that confirmed the selection is harmless.
+            if key == '.' {
+                return Ok(());
+            }
+            return self.pickup_overflow_key(key);
         }
         if let Some(cargo) = pick.choose_cargo() {
             pick.source = match key {
@@ -777,7 +952,183 @@ impl Session<'_> {
         Ok(())
     }
 
+    /// The terminal's single-item list accepts physical ids. An old replay
+    /// of that same command already chose its equipment and must not pause.
+    pub(super) fn ask_single_pickup(&mut self, item: ItemInstance) -> bool {
+        let mut pickup = PickupMenu {
+            source: Source::Ground,
+            ..Default::default()
+        };
+        self.ask_pickup_capacity(
+            item.id,
+            self.mission.world.item_units(item.id),
+            &mut pickup,
+            item.position,
+            false,
+            None,
+        )
+    }
+
+    /// BN offers a swap only once per batch. Stop before any unconfirmed
+    /// item and retain remaining selections across either question.
+    fn ask_pickup_capacity(
+        &mut self,
+        id: u64,
+        remaining: u32,
+        pending: &mut PickupMenu,
+        target: Option<Point>,
+        offered_swap: bool,
+        materials: Option<u32>,
+    ) -> bool {
+        let world = &self.mission.world;
+        let preview = if materials.is_some() {
+            Outcome::NoStorage
+        } else {
+            world.pickup_preview(id)
+        };
+        let equips = matches!(preview, Outcome::Worn(_) | Outcome::Wielded(_));
+        if !equips && !matches!(preview, Outcome::NoStorage | Outcome::HandsBusy) {
+            return false;
+        }
+        let choice = Overflow {
+            at: world
+                .instance(id)
+                .and_then(|it| it.position)
+                .expect("reachable pickup"),
+            held: world.weapon_instance(),
+            disposing: false,
+            materials,
+        };
+        if choice.keys(world, id).is_empty() {
+            if equips || materials.is_some() {
+                self.observe_message(Message::new(
+                    Tone::Warn,
+                    "수납 공간이 부족하고 장비할 수도 없습니다.",
+                    "You have no room to store or equip that item.",
+                ));
+            }
+            return equips || materials.is_some();
+        }
+        if !offered_swap {
+            pending.marks.insert(id, remaining);
+            pending.overflow = Some(choice);
+            pending.quantity = 0;
+            pending.extended = None;
+            self.mode = Mode::Nearby;
+            self.menu = ItemMenu {
+                id: Some(id),
+                pickup_at: target,
+                pickup: Some(std::mem::take(pending)),
+                ..Default::default()
+            };
+        }
+        true
+    }
+
+    fn pickup_overflow_key(&mut self, key: char) -> Result<()> {
+        let world = &self.mission.world;
+        let id = self.menu.id.context("missing pickup item")?;
+        let choice = self
+            .menu
+            .pickup
+            .as_ref()
+            .and_then(|p| p.overflow)
+            .context("no capacity question")?;
+        ensure!(
+            choice.keys(world, id).contains(&key),
+            "unavailable pickup choice"
+        );
+        let gear = match key {
+            'W' => PickupGear::Wear,
+            'w' if choice.held.is_some() => {
+                self.menu.pickup.as_mut().unwrap().overflow = Some(Overflow {
+                    disposing: true,
+                    ..choice
+                });
+                return Ok(());
+            }
+            'w' => PickupGear::Wield,
+            '1' => PickupGear::StowAndWield,
+            '2' => PickupGear::DropAndWield,
+            _ => bail!("invalid pickup choice"),
+        };
+        let at = world.player();
+        let zone = world.active_zone().to_owned();
+        let start = world.elapsed_moves();
+        let mut pending = self.menu.clone();
+        let pick = pending.pickup.as_mut().unwrap();
+        pick.overflow = None;
+        let units = world.item_units(id);
+        let taken = choice.materials.unwrap_or(units);
+        let remaining = pick
+            .marks
+            .remove(&id)
+            .context("unmarked pickup")?
+            .checked_sub(taken)
+            .context("invalid pickup quantity")?;
+        if remaining > 0 {
+            let next = self
+                .menu
+                .pickup_groups(world)
+                .into_iter()
+                .find(|row| row.item.id == id)
+                .and_then(|row| {
+                    row.parts
+                        .into_iter()
+                        .flat_map(|(_, ids)| ids)
+                        .nth(taken.div_ceil(units) as usize)
+                })
+                .context("missing next pickup")?;
+            pick.marks.insert(next, remaining);
+        }
+        pending.id = None;
+        let more = !pick.marks.is_empty();
+        self.cancel();
+        let slept = if let Some(amount) = choice.materials {
+            let row = transfer::item_row(id).context("unaddressable stack")?;
+            self.perform(
+                &transfer::PANEL,
+                row,
+                Deed::Text {
+                    field: transfer::MATERIAL_WIELD.into(),
+                    text: format!("{amount} {key}"),
+                },
+            )?;
+            self.mission.world.passed_out()
+        } else {
+            let record = GEAR_KEYS.iter().find(|p| p.1 == gear).expect("gear key").0;
+            self.mode = Mode::Nearby;
+            self.menu.id = Some(id);
+            self.request_item(record, Action::EquipPickup(id, gear))?;
+            self.settle()?
+        };
+        let world = &self.mission.world;
+        if more
+            && !slept
+            && self.mode == Mode::Move
+            && !self.mission.phase.finished()
+            && self.lessons.is_empty()
+            && world.player() == at
+            && world.active_zone() == zone
+            && matches!(
+                self.mission.last,
+                Some((Outcome::Worn(_) | Outcome::Wielded(_), _))
+            )
+            && !world.pickup_interrupted(start)
+            && pending.valid_source(world, Mode::Nearby)
+        {
+            self.menu = pending;
+            self.mode = Mode::Nearby;
+            self.collect_remaining(None, true)?;
+        }
+        Ok(())
+    }
+
     fn collect_marked(&mut self, gear: Option<char>) -> Result<()> {
+        self.collect_remaining(gear, false)
+    }
+
+    fn collect_remaining(&mut self, gear: Option<char>, offered_swap: bool) -> Result<()> {
         let world = &self.mission.world;
         let rows = if let Some(key) = gear {
             let mut row = self
@@ -807,11 +1158,7 @@ impl Session<'_> {
             row.marked = row.source(world).item_units(row.item.id);
             vec![row]
         } else {
-            self.menu
-                .pickup_groups(world)
-                .into_iter()
-                .filter(|row| row.marked > 0)
-                .collect()
+            self.menu.marked_pickups(world)
         };
         if rows.is_empty() {
             self.leave_pickup();
@@ -820,9 +1167,12 @@ impl Session<'_> {
         let here = world.player();
         let zone = world.active_zone().to_owned();
         let start = world.elapsed_moves();
+        let mut pending = self.menu.pickup.take().expect("open pickup list");
+        let target = self.menu.pickup_at;
         self.cancel();
         let count = rows.len();
         for (index, row) in rows.into_iter().enumerate() {
+            pending.marks.remove(&row.item.id);
             let follow_up = index + 1 < count || gear.is_some();
             let mut remaining = row.marked;
             for (place, ids) in row.parts {
@@ -870,10 +1220,62 @@ impl Session<'_> {
                 if units == 0 {
                     return Ok(());
                 }
+                let amount = remaining.min(units.saturating_mul(ids.len() as u32));
+                let selected = amount.div_ceil(units) as usize;
+                let stack = if gear.is_none()
+                    && matches!(place, Place::Ground(_))
+                    && (transfer::PANEL.available)(self)
+                {
+                    world.pickup_material_preview(&ids[..selected], amount)
+                } else {
+                    None
+                };
+                if stack.is_some() && !world.place_groups(place).contains(&ids) {
+                    return Ok(());
+                }
+                match stack {
+                    Some(Outcome::PickedUp(_)) if units == 1 => {
+                        // Keep the recorded command for a group of separate ids.
+                        let row = transfer::item_row(ids[0]).context("unaddressable stack")?;
+                        let deed = Deed::Text {
+                            field: transfer::MATERIAL_PICKUP.into(),
+                            text: amount.to_string(),
+                        };
+                        if self.perform(&transfer::PANEL, row, deed)? != Step::Changed {
+                            return Ok(());
+                        }
+                        remaining -= amount;
+                        if (follow_up || remaining > 0)
+                            && self.mission.world.pickup_interrupted(start)
+                        {
+                            return Ok(());
+                        }
+                        continue;
+                    }
+                    Some(Outcome::NoStorage) => {
+                        self.ask_pickup_capacity(
+                            ids[0],
+                            remaining,
+                            &mut pending,
+                            target,
+                            offered_swap,
+                            Some(amount),
+                        );
+                        return Ok(());
+                    }
+                    Some(Outcome::TooHeavy) => {
+                        self.observe_message(Message::new(
+                            Tone::Warn,
+                            "너무 무겁습니다.",
+                            "It is too heavy.",
+                        ));
+                        return Ok(());
+                    }
+                    _ => {}
+                }
                 if matches!(place, Place::Hold { .. }) || remaining % units != 0 {
                     // The transfer action already handles split charges and
                     // cargo, keeping their contents and ids through a reload.
-                    let amount = remaining.min(units.saturating_mul(ids.len() as u32));
                     let id = *ids.last().unwrap();
                     let group = world
                         .place_groups(place)
@@ -919,6 +1321,18 @@ impl Session<'_> {
                             || self.mission.phase.finished()
                             || self.mode != Mode::Move
                             || !self.lessons.is_empty()
+                        {
+                            return Ok(());
+                        }
+                        if gear.is_none()
+                            && self.ask_pickup_capacity(
+                                id,
+                                remaining,
+                                &mut pending,
+                                target,
+                                offered_swap,
+                                None,
+                            )
                         {
                             return Ok(());
                         }

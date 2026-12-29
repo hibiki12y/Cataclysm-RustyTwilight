@@ -168,7 +168,10 @@ impl World<'_> {
             other => other,
         };
         let item_id = match action {
-            Action::ToggleInstance(id) | Action::Pickup(id) | Action::Drop { id, .. } => Some(id),
+            Action::ToggleInstance(id)
+            | Action::Pickup(id)
+            | Action::EquipPickup(id, _)
+            | Action::Drop { id, .. } => Some(id),
             Action::ToggleGear(_) => None,
             _ => None,
         };
@@ -176,6 +179,7 @@ impl World<'_> {
             Action::ToggleInstance(id) => self.gear_change(id),
             Action::ToggleGear(kind) => self.gear_shortcut(kind),
             Action::Pickup(id) => self.pickup_preview(id),
+            Action::EquipPickup(id, gear) => self.pickup_equip_preview(id, gear),
             Action::Drop {
                 id,
                 count,
@@ -319,6 +323,7 @@ impl World<'_> {
                 | Action::ToggleGear(_)
                 | Action::Drop { .. }
                 | Action::Pickup(_)
+                | Action::EquipPickup(_, _)
         ) || !self.has_active_item_callbacks()
         {
             return [None, None];
@@ -362,10 +367,18 @@ impl World<'_> {
             }
         }
         let item_id = match action {
-            Action::ToggleInstance(id) | Action::Pickup(id) | Action::Drop { id, .. } => Some(id),
+            Action::ToggleInstance(id)
+            | Action::Pickup(id)
+            | Action::EquipPickup(id, _)
+            | Action::Drop { id, .. } => Some(id),
             Action::ToggleGear(_) => None,
             _ => None,
         };
+        if let (Action::EquipPickup(_, _), Outcome::Worn(k) | Outcome::Wielded(k)) =
+            (action, outcome)
+        {
+            self.item_event(item_id, k, "on_pickup", (0, 0));
+        }
         let (kind, hook) = match outcome {
             Outcome::Wielded(k) if self.watches_item_id(self.item_id(k)) => (k, "on_wield"),
             Outcome::Worn(k) if self.watches_item_id(self.item_id(k)) => (k, "on_wear"),

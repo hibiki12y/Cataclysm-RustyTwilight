@@ -775,7 +775,9 @@ impl<'a> Session<'a> {
                 thrown: Some(id),
             }
             .write_selection(&self.mission.world, &mut self.commands),
-            Action::Pickup(id) => self.commands.push_str(&format!(",{id}")),
+            Action::Pickup(id) | Action::EquipPickup(id, _) => {
+                self.commands.push_str(&format!(",{id}"))
+            }
             Action::Consume(id) => {
                 let list = if mode == Mode::Carried { ';' } else { ',' };
                 self.commands.push_str(&format!("{list}{id}"));
@@ -969,6 +971,7 @@ impl<'a> Session<'a> {
                 | Action::AimedShotAtResident { .. }
                 | Action::Throw { .. }
                 | Action::Hurl { .. }
+                | Action::EquipPickup(..)
                 | Action::Pour { .. }
                 | Action::InstallGunMod(_)
                 | Action::InstallWithKit(..)
@@ -1403,6 +1406,13 @@ impl<'a> Session<'a> {
                         }
                     });
             }
+            // Manual scenarios use the same one-square selection as the
+            // browser. Old g + id replays and comma keep physical ids.
+            (true, Mode::Move, 'g')
+                if self.mission.world.manual_pickup() && matches!(origin, KeyOrigin::Player) =>
+            {
+                return self.scenario_action("pickup");
+            }
             (true, Mode::Move, 'g') => ',',
             (true, Mode::Move, '>') => '[',
             (true, Mode::Move, '<') => ']',
@@ -1488,7 +1498,7 @@ impl<'a> Session<'a> {
         if self.mode.item_list()
             && (key != 'r' || self.menu.editing || self.item_action().is_some())
         {
-            return self.item_key(original);
+            return self.item_key_from(original, origin);
         }
         if self.mode == Mode::Aim && key != 'r' {
             return self.aim_key(key);

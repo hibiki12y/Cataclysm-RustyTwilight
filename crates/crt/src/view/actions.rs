@@ -95,6 +95,46 @@ impl Language {
         if game.mode == Mode::Panel {
             return panel.map_or(Vec::new(), |list| list.actions.clone());
         }
+        if let Some(choice) = game.menu.pickup.as_ref().and_then(|p| p.overflow) {
+            let world = &game.mission.world;
+            let view = super::View {
+                language: self,
+                color: false,
+            };
+            let name = |id| {
+                view.line_name(
+                    &game.mission,
+                    world.instance(id).expect("checked pickup item"),
+                )
+            };
+            let id = game.menu.id.expect("capacity question");
+            let target = choice.target_name(name(id));
+            let old = choice.held.map(name);
+            return choice
+                .keys(world, id)
+                .into_iter()
+                .map(|key| {
+                    let label = match (key, &old, self.korean()) {
+                        ('W', _, true) => format!("{target} 착용"),
+                        ('W', _, false) => format!("Wear {target}"),
+                        ('w', Some(held), true) => format!("{held} 처리 후 {target} 손에 들기"),
+                        ('w', Some(held), false) => format!("Dispose of {held} and wield {target}"),
+                        ('w', None, true) => format!("{target} 손에 들기"),
+                        ('w', None, false) => format!("Wield {target}"),
+                        ('1', _, _) => self.text("소지품에 보관", "Store in inventory").to_owned(),
+                        ('2', _, _) => self.text("바닥에 내려놓기", "Drop item").to_owned(),
+                        _ => unreachable!("pickup option"),
+                    };
+                    item(
+                        Some(key),
+                        &label,
+                        Command::Action {
+                            id: format!("pickup/{}", choice.command(id, key)),
+                        },
+                    )
+                })
+                .collect();
+        }
         let (current, keys) = self.actions(game);
         // A seated survivor has the driving actions in place of the main list.
         // Only that list of an open screen offers the vehicle (`$`), and the

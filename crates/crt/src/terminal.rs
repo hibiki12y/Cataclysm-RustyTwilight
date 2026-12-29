@@ -32,11 +32,14 @@ struct Entry {
     pick: Pick,
 }
 
-impl From<ActionItem> for Entry {
-    fn from(item: ActionItem) -> Self {
+impl Entry {
+    fn action(item: ActionItem, pickup: bool) -> Self {
         // A list without a key of its own opens from here.
         let key = match item.key {
             Some('\u{8}') => '←',
+            // W wears and w wields. The pickup list also assigns upper-
+            // and lowercase letters to different rows.
+            Some(key) if pickup => key,
             Some(key) => key.to_ascii_uppercase(),
             None => ' ',
         };
@@ -75,7 +78,10 @@ impl Actions {
         }
         Self {
             title: language.text("F1   행동 선택", "F1   CHOOSE AN ACTION"),
-            entries: entries.into_iter().map(Entry::from).collect(),
+            entries: entries
+                .into_iter()
+                .map(|item| Entry::action(item, session.menu.pickup.is_some()))
+                .collect(),
             index: 0,
         }
     }
@@ -272,7 +278,22 @@ fn request(
     {
         return Some(Command::Key { key: '\u{15}' });
     }
-    input(key.code).map(|key| Command::Press { key })
+    let code = match key.code {
+        KeyCode::Tab | KeyCode::BackTab
+            if !session.editing()
+                && session.menu.pickup.as_ref().is_some_and(|p| {
+                    p.choose_cargo().is_none() && p.overflow.is_none() && p.extended.is_none()
+                }) =>
+        {
+            if key.code == KeyCode::BackTab || key.modifiers.contains(KeyModifiers::SHIFT) {
+                KeyCode::PageUp
+            } else {
+                KeyCode::PageDown
+            }
+        }
+        code => code,
+    };
+    input(code).map(|key| Command::Press { key })
 }
 
 /// The key that answered a question, until it is released. Most terminals
@@ -658,6 +679,56 @@ mod tests {
             Command::Key { key } => Some(key),
             other => panic!("{code:?} was {other:?}"),
         }
+    }
+
+    /// Tab and Backtab turn pickup pages. Exercise the actual terminal
+    /// events and make sure a filter draft never receives a page command.
+    #[test]
+    fn terminal_pickup_tabs_only_turn_open_pages() {
+        use crate::client::tests::shelter;
+
+        let mut game = shelter();
+        let tab = |game: &Session, code| {
+            request(
+                KeyEvent::new(code, KeyModifiers::NONE),
+                &mut None,
+                game,
+                Language::En,
+                (MIN_COLS, MIN_ROWS),
+            )
+        };
+        assert!(tab(&game, KeyCode::Tab).is_none());
+        let world = &mut game.mission.world;
+        let at = crt_core::Direction::ALL
+            .into_iter()
+            .filter_map(|dir| world.player().neighbor(dir))
+            .find(|&at| world.can_drop_at(at) && world.map().standing_cost(at).is_some())
+            .unwrap();
+        world.place_single_by_id(at, "rock").unwrap();
+        assert!(!world.manual_pickup());
+        game.key('g').unwrap();
+        assert_eq!(game.mode, Mode::Nearby);
+        assert!(game.menu.pickup.is_none());
+        game.cancel();
+        game.scenario_action("pickup").unwrap();
+        assert!(game.menu.pickup.is_some());
+        let menu = Actions::new(Language::En, &game);
+        for key in ["l", "h", "w", "W"] {
+            assert!(menu.entries.iter().any(|entry| entry.key == key));
+        }
+        assert_eq!(
+            tab(&game, KeyCode::Tab),
+            Some(Command::Press {
+                key: Input::PageDown
+            })
+        );
+        assert_eq!(
+            tab(&game, KeyCode::BackTab),
+            Some(Command::Press { key: Input::PageUp })
+        );
+        game.key('/').unwrap();
+        assert!(tab(&game, KeyCode::Tab).is_none());
+        assert!(tab(&game, KeyCode::BackTab).is_none());
     }
 
     /// Ctrl+U clears only the V draft. Esc after clearing must restore
