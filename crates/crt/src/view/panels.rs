@@ -73,6 +73,9 @@ pub(crate) struct ListPanel {
     /// A column beside the rows that stays the same for every choice.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub side: Vec<super::look::sheet::SheetLine>,
+    /// Whether the option that this manager works for is on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub switched: Option<bool>,
     /// Actions that stand for the whole list, whatever row is chosen.
     #[serde(skip)]
     pub whole: Vec<char>,
@@ -186,6 +189,7 @@ impl ListPanel {
             passage: None,
             foot: Vec::new(),
             side: Vec::new(),
+            switched: None,
             whole: Vec::new(),
         }
     }

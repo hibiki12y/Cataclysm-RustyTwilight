@@ -13,6 +13,7 @@ import {
   captureBindingKey,
   moveCharacterFocus,
   powerKey,
+  ruleColumnKey,
   moveVehicleView,
   openMapNote,
   overmapScrollTarget,
@@ -2252,6 +2253,13 @@ function dispatchLocalAction(action) {
     if (!canSendCommand(role) || !snapshot?.powers) return;
     const steps = powerKey(els.screenModal, snapshot.powers, action.slice(6));
     if (steps) steps.forEach(step => sendCommand(step));
+    else updateUI();
+    return;
+  }
+  if (action.startsWith('rules_')) {
+    if (!canSendCommand(role) || !snapshot?.list) return;
+    const pick = ruleColumnKey(els.listModal, snapshot.list, action.slice(6));
+    if (pick) sendCommand(pick);
     else updateUI();
     return;
   }

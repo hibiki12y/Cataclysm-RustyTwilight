@@ -506,3 +506,80 @@ fn uppercase_e_opens_effects_and_equals_wields_carried_weapon() {
         "{err}"
     );
 }
+
+/// What: every action of BN's safe mode manager on the rule under the cursor.
+/// Why: the last matching rule wins, so the order, the copy and the disabled
+/// mark must survive a save and a replay. How: the same commands that the
+/// browser sends, then the list, the match, a reload and a replay.
+#[test]
+fn the_manager_changes_each_column_and_keeps_the_rule_under_the_cursor() {
+    use crate::client::{
+        tests::{shelter, Table},
+        Command, Input,
+    };
+    let choose = |row: u64, action: char| Command::Choose {
+        panel: "safe_mode".into(),
+        row,
+        action,
+    };
+    let mut game = shelter();
+    let mut table = Table::new(&game);
+    let open = Command::Panel {
+        id: "safe_mode".into(),
+    };
+    table.done(open, &mut game);
+    let shown = |game: &Session| {
+        let menu = game.panel().cloned().unwrap();
+        let list = safe_mode::list(game, &menu, Language::En);
+        let rows = list.rows.iter().map(|row| row.cells.join(" "));
+        (rows.collect::<Vec<_>>(), menu.row.unwrap_or(1))
+    };
+    table.done(choose(0, safe_mode::DEFAULTS), &mut game);
+    assert_eq!(
+        shown(&game),
+        (vec!["1 * Hostile 0 Blacklist".to_owned()], 1)
+    );
+
+    // Each column has its own action. An allowed creature shows no distance.
+    table.done(choose(1, safe_mode::ATTITUDE), &mut game);
+    table.done(choose(1, WHITELIST), &mut game);
+    assert_eq!(shown(&game).0, ["1 * Neutral --- Whitelist"]);
+    table.done(choose(1, safe_mode::COPY), &mut game);
+    assert_eq!(shown(&game).1, 2);
+    for (action, text) in [(safe_mode::NAME, "human"), (safe_mode::DISTANCE, "7")] {
+        table.done(choose(2, action), &mut game);
+        table.press(Input::Backspace, &mut game);
+        game.type_text(text).unwrap();
+        table.press(Input::Enter, &mut game);
+    }
+    table.done(choose(2, WHITELIST), &mut game);
+    assert_eq!(
+        shown(&game).0,
+        ["1 * Neutral --- Whitelist", "2 human Neutral 7 Blacklist"]
+    );
+
+    // The cursor follows the moved rule, and the order decides.
+    let state = |game: &Session| {
+        game.safe_mode
+            .check_monster("human", MonsterAttitude::Ignore, 3)
+    };
+    assert_eq!(state(&game), RuleState::Blacklisted);
+    table.done(choose(2, safe_mode::LOWER), &mut game);
+    assert_eq!(shown(&game).1, 1);
+    assert_eq!(state(&game), RuleState::Whitelisted);
+    table.done(choose(2, safe_mode::DISABLE), &mut game);
+    assert_eq!(state(&game), RuleState::Blacklisted);
+
+    let mut replay = shelter();
+    replay.replay(game.commands()).unwrap();
+    assert_eq!(replay.safe_mode, game.safe_mode);
+    let (data, maps) = checkout();
+    let saved = checkpoint::decode_with_maps(&encode(&game), data, maps).unwrap();
+    assert_eq!(saved.safe_mode, game.safe_mode);
+
+    table.done(choose(2, DELETE), &mut game);
+    assert_eq!(
+        shown(&game),
+        (vec!["1 human Neutral 7 Blacklist".to_owned()], 1)
+    );
+}

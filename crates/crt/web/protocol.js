@@ -1053,12 +1053,24 @@ export const ZONE_KEYS = Object.freeze({
 export const PICKUP_RULE_KEYS = Object.freeze({
   o: 's', a: 'a', x: 'r', c: 'c', e: 'e', d: 'd', u: '+', n: '-', v: 't', m: 'm', h: 'h', i: 'i',
 });
+// The attitude, distance and list columns have no letter in BN: the cursor
+// picks the column and Enter changes it.
+export const SAFE_RULE_KEYS = Object.freeze({
+  t: 's', a: 'a', x: 'r', g: 'c', e: 'e', d: 'd', u: '+', n: '-', f: '~', c: 'i', b: '', h: '', m: '',
+});
 // SORT_ARMOR keeps its own bindings, including the distinction between
 // selecting a garment (s) and sorting everything into natural order (S).
 export const ARMOR_KEYS = Object.freeze({
   '.': 's', u: 'u', i: '↑', o: '↓', b: '←', t: '→', z: 'S', c: 'c',
   v: 'H', a: 'r', e: 'e', f: 'E', g: 'F1', y: 'y', n: 'n',
 });
+
+/** The key table of a rules manager, or null on its other pages. */
+export function ruleManagerKeys(list) {
+  const offers = key => list?.actions?.some(item => item.key === key);
+  if (list?.id === 'pickup-rules' && offers('o')) return PICKUP_RULE_KEYS;
+  return list?.id === 'safe_mode' && offers('f') ? SAFE_RULE_KEYS : null;
+}
 
 function armorKey(key, event, list) {
   const actions = list.actions ?? [];
@@ -1903,8 +1915,11 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
         return command({ cmd: 'choose', panel: id, row: row.id, action: row.enabled ? '.' : ' ' });
       }
     }
-    if (id === 'pickup-rules' && snapshot.list.actions?.some(item => item.key === 'o')) {
-      const action = snapshot.list.actions.find(item => PICKUP_RULE_KEYS[item.key] === key.toLowerCase());
+    const ruleKeys = ruleManagerKeys(snapshot.list);
+    if (ruleKeys) {
+      const column = { ArrowLeft: 'left', ArrowRight: 'right', Enter: 'edit' }[key];
+      if (column) return local(event.repeat && column === 'edit' ? 'noop' : 'rules_' + column);
+      const action = snapshot.list.actions.find(item => ruleKeys[item.key] === key.toLowerCase());
       if (action) {
         if (event.repeat) return local('noop');
         const pick = action.pick;
@@ -1912,7 +1927,7 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
           ? command(pick) : character(action.key);
       }
       // Do not let a hidden action (or its transport key) move or delete a rule.
-      if (/^[a-z+-]$/i.test(key) && key !== 'j' && key !== 'k') return null;
+      if (/^[a-z+~-]$/i.test(key) && key !== 'j' && key !== 'k') return null;
     } else if (id === 'safe_mode' || id === 'pickup-rules') {
       const offered = action => id === 'safe_mode' || snapshot.list.actions?.some(item => item.key === action);
       if (key === 's' || key === 'S') return offered('t') ? character('t') : null;

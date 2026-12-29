@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildPauseMenuItems, messageAge, powerKey, renderListModal, renderScreenModal } from '../panels.js';
+import { buildPauseMenuItems, messageAge, powerKey, renderListModal, renderScreenModal, ruleColumnKey } from '../panels.js';
 import { noItemsToShow, translateDomKey } from '../protocol.js';
 
 const scenario = { map: false, overmap_mini: { kind: 'scenario' } };
@@ -178,4 +178,56 @@ test('sort armor draws its columns only when the server sends them', t => {
   const plain = draw({});
   assert.notEqual(plain.dataset.frame, 'armor');
   assert.equal(plain.all('armor-parts').length, 0);
+});
+
+// What: the rules managers of safe mode and auto pickup. Why: Left and Right
+// choose a column and Enter changes only that one, so a wrong column would
+// change another part of the rule. How: the keys, the window and its clicks.
+test('a rules manager changes the column under the cursor', t => {
+  withDocument(t);
+  const act = (key, at = 1) => ({ key, label: key, pick: { cmd: 'choose', panel: 'safe_mode', row: at, action: key } });
+  const list = {
+    id: 'safe_mode', title: 'Safe mode ON', switched: true,
+    rows: [{ id: 1, cells: ['1', 'zombie*', 'Hostile', '0', 'Blacklist'], enabled: true, selected: true,
+      command: { cmd: 'choose', panel: 'safe_mode', row: 1, action: '.' } }],
+    actions: [act('t', 0), act('a', 0), act('f', 0), ...['.', 'b', 'h', 'm', 'x', 'g', 'e', 'd', 'u', 'n'].map(key => act(key))],
+  };
+  const snapshot = { ...scenario, mode: 'panel', list };
+  for (const [key, action] of [['s', 't'], ['a', 'a'], ['~', 'f'], ['r', 'x'], ['c', 'g'], ['+', 'u'], ['-', 'n']]) {
+    assert.deepEqual(press(snapshot, key).command, list.actions.find(item => item.key === action).pick, key);
+  }
+  // The transport letters of the server are not keys of the window.
+  for (const key of ['t', 'g', 'b', 'h', 'x', 'u', 'n']) assert.equal(press(snapshot, key), null, key);
+  assert.deepEqual(press(snapshot, 'ArrowRight'), { kind: 'local', action: 'rules_right' });
+  assert.deepEqual(press(snapshot, 'Enter'), { kind: 'local', action: 'rules_edit' });
+  assert.deepEqual(press(snapshot, 'Enter', { repeat: true }), { kind: 'local', action: 'noop' });
+
+  const node = document.createElement('div');
+  const chosen = () => ruleColumnKey(node, list, 'edit').action;
+  assert.equal(chosen(), '.');
+  for (const action of ['b', 'h', 'm', '.']) {
+    assert.equal(ruleColumnKey(node, list, 'right'), null);
+    assert.equal(chosen(), action);
+  }
+  ruleColumnKey(node, list, 'left');
+  assert.equal(chosen(), 'm');
+
+  const sent = [];
+  const handlers = { keymap: 'bn', onCommand: pick => sent.push(pick.action), onBack() {} };
+  const banner = document.createElement('div');
+  renderListModal(node, banner, snapshot, 'player', 'en', handlers);
+  assert.equal(node.dataset.frame, 'rules');
+  assert.match(node.textContent, /SAFE MODE MANAGERAddRemoveCopyEnableDisable~ Default rule/);
+  assert.match(node.textContent, /Safe Mode enabled:TrueSwitch#RulesAttitudeDistB\/W1>> zombie\*Hostile0Blacklist/);
+  // A click on a cell of the chosen rule changes that cell.
+  const [, line] = node.all('rules-row');
+  line.children[2].handlers.click({ stopPropagation() {} });
+  assert.deepEqual(sent, ['b']);
+  // A watcher sees the rules but cannot change them.
+  renderListModal(node, banner, snapshot, 'spectator', 'en', handlers);
+  assert(node.all('rules-hint').every(button => button.disabled));
+  // The item pages of the pickup rules keep the ordinary list.
+  const items = { ...snapshot, list: { id: 'pickup-rules', title: 'Items', rows: [], actions: [] } };
+  renderListModal(node, banner, items, 'player', 'en', handlers);
+  assert.equal(node.dataset.frame, '');
 });

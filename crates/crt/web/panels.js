@@ -20,7 +20,7 @@ import {
   resolveGameplayKey,
   resolveWatcherKeyAction,
   ZONE_KEYS,
-  PICKUP_RULE_KEYS,
+  ruleManagerKeys,
   ARMOR_KEYS,
   canSendCommand,
   classifyNeed,
@@ -1174,7 +1174,8 @@ function listHeading(list, canMutate, handlers) {
 }
 
 // Windows that BN draws in the middle of the terminal, with a white frame.
-const FRAMES = { 'armor-layers': 'armor', scoreboard: 'scores', factions: 'columns', morale: 'morale' };
+const FRAMES = { 'armor-layers': 'armor', scoreboard: 'scores', factions: 'columns', morale: 'morale',
+  safe_mode: 'rules', 'pickup-rules': 'rules' };
 
 // BN `draw_tabs`: boxes that stand on the frame, the open one between < and >.
 function frameTabs(labels, active, choose) {
@@ -1278,9 +1279,139 @@ function renderFrame(root, snapshot, canMutate, lang, handlers, keepValue) {
   rowsWrap.querySelector('.selected')?.scrollIntoView?.({ block: list.id === 'scoreboard' ? 'start' : 'nearest' });
 }
 
+// `safemode::show` and `auto_pickup::user_interface`: the cells of a rule and
+// the action that changes each one. The first cell is only its number.
+const RULE_COLUMNS = {
+  safe_mode: { edits: ['', '.', 'b', 'h', 'm'], cells: row => row.cells },
+  'pickup-rules': { edits: ['', '.', 'm'], cells: row => row.cells.slice(0, 3) },
+};
+const ruleColumns = new WeakMap();
+
+function ruleColumn(root, list) {
+  const kept = ruleColumns.get(root);
+  return kept?.id === list.id ? kept.column : 1;
+}
+
+/** Left and Right move the column cursor; Enter changes the cell under it. */
+export function ruleColumnKey(root, list, action) {
+  const edits = RULE_COLUMNS[list?.id]?.edits;
+  if (!edits || list.edit) return null;
+  const last = edits.length - 1;
+  const column = ruleColumn(root, list);
+  if (action === 'edit') return list.actions?.find(item => item.key === edits[column])?.pick ?? null;
+  const next = action === 'left' ? (column === 1 ? last : column - 1) : column === last ? 1 : column + 1;
+  ruleColumns.set(root, { id: list.id, column: next });
+  return null;
+}
+
+function renderRules(root, snapshot, canMutate, lang, handlers, keepValue) {
+  const { list } = snapshot;
+  const safe = list.id === 'safe_mode';
+  const { edits, cells } = RULE_COLUMNS[list.id];
+  const can = canMutate && !list.edit;
+  const pickOf = key => list.actions?.find(item => item.key === key)?.pick;
+  root.appendChild(el('div', 'frame-title rules-title bn-fg-lred', safe
+    ? tr(lang, '안전모드 관리자', 'SAFE MODE MANAGER') : tr(lang, '자동 줍기 관리자', 'AUTO PICKUP MANAGER')));
+
+  const head = el('div', 'rules-head');
+  const hints = el('div', 'rules-hints');
+  // BN prints "<A>dd" with a green A; Korean puts the key before the word.
+  const hint = (into, action, key, ko, en) => {
+    const item = list.actions?.find(entry => entry.key === action);
+    if (!item) return;
+    const button = el('button', 'rules-hint');
+    button.type = 'button';
+    button.disabled = !can;
+    button.setAttribute('data-key', action);
+    labelControl(button, item.label);
+    button.appendChild(el('span', 'bn-fg-lgreen', key));
+    button.appendChild(el('span', '', lang === 'ko' ? ' ' + ko : en));
+    button.addEventListener('click', () => handlers.onCommand(item.pick));
+    into.appendChild(button);
+  };
+  hint(hints, 'a', 'A', '추가', 'dd');
+  hint(hints, 'x', 'R', '제거', 'emove');
+  hint(hints, safe ? 'g' : 'c', 'C', '복사', 'opy');
+  hint(hints, 'e', 'E', '활성', 'nable');
+  hint(hints, 'd', 'D', '비활성', 'isable');
+  if (safe) hint(hints, 'f', '~', '기본 규칙', ' Default rule');
+  else hint(hints, 'v', 'T', '테스트', 'est');
+  hint(hints, 'u', '+', '아래로', ' Move down');
+  hint(hints, 'n', '-', '위로', ' Move up');
+  if (safe) hint(hints, 'c', 'I', '무시한 적 잊기', ' Forget ignored');
+  else hint(hints, 'i', 'I', '물품에서 추가', ' Add from item');
+  const edit = pickOf(edits[ruleColumn(root, list)]);
+  if (edit) {
+    const button = el('button', 'rules-hint');
+    button.type = 'button';
+    button.disabled = !can;
+    button.appendChild(el('span', 'bn-fg-lgreen', 'Enter'));
+    button.appendChild(el('span', '', tr(lang, ' 수정', '-Edit')));
+    button.addEventListener('click', () => handlers.onCommand(ruleColumnKey(root, list, 'edit')));
+    hints.appendChild(button);
+  }
+  head.appendChild(hints);
+  const option = el('div', 'rules-option');
+  option.appendChild(el('span', 'bn-fg-white', safe
+    ? tr(lang, '안전모드 작동:', 'Safe Mode enabled:') : tr(lang, '자동 줍기 설정:', 'Auto pickup enabled:')));
+  option.appendChild(el('span', list.switched ? 'bn-fg-lgreen' : 'bn-fg-lred',
+    list.switched ? tr(lang, '켬', 'True') : tr(lang, '끔', 'False')));
+  hint(option, safe ? 't' : 'o', 'S', '전환', 'witch');
+  head.appendChild(option);
+  root.appendChild(head);
+
+  const table = el('div', 'frame-body rules-table');
+  const caption = el('div', 'rules-row rules-caption bn-fg-white');
+  for (const text of ['#', tr(lang, '규칙', 'Rules'), ...safe
+    ? [tr(lang, '태도', 'Attitude'), tr(lang, '범위', 'Dist'), 'B/W'] : ['I/E']]) caption.appendChild(el('span', '', text));
+  table.appendChild(caption);
+  const rows = list.rows ?? [];
+  const wrap = el('div', 'frame-rows');
+  if (!rows.length) wrap.appendChild(el('div', 'frame-empty bn-fg-white', list.empty ?? tr(lang, '항목이 없습니다.', 'No entries.')));
+  for (const row of windowedSlice(rows, rows.findIndex(item => item.selected), MAX_MODAL_DOM_ROWS)) {
+    const line = el('button', 'rules-row ' + (row.tone ? 'bn-fg-gray' : 'bn-fg-white') + (row.selected ? ' selected' : ''));
+    line.type = 'button';
+    line.dataset.rowId = String(row.id);
+    line.disabled = !can;
+    cells(row).forEach((text, column) => {
+      const cell = el('span', '');
+      if (column === 1) cell.appendChild(el('span', 'bn-fg-yellow rules-cursor', row.selected ? '>> ' : '   '));
+      const current = row.selected && column === ruleColumn(root, list);
+      const value = el('span', current ? 'rules-current' : '', text);
+      cell.appendChild(value);
+      // A click on a cell of the chosen rule changes it, as Enter does.
+      if (row.selected && column) cell.addEventListener('click', event => {
+        if (!can) return;
+        event.stopPropagation();
+        ruleColumns.set(root, { id: list.id, column });
+        const pick = ruleColumnKey(root, list, 'edit');
+        if (pick) handlers.onCommand(pick);
+      });
+      line.appendChild(cell);
+    });
+    if (row.command) line.addEventListener('click', () => handlers.onCommand(row.command));
+    wrap.appendChild(line);
+  }
+  table.appendChild(wrap);
+  root.appendChild(table);
+  appendListEditor(root, snapshot, canMutate, lang, handlers, keepValue);
+  const foot = el('div', 'modal-footer');
+  const back = el('button', 'legend-btn');
+  back.type = 'button';
+  back.disabled = !canMutate;
+  back.appendChild(el('span', 'bn-fg-yellow', '[Esc]'));
+  back.appendChild(el('span', '', tr(lang, ' 돌아가기', ' Back')));
+  back.addEventListener('click', handlers.onBack);
+  foot.appendChild(back);
+  root.appendChild(foot);
+  wrap.querySelector('.selected')?.scrollIntoView?.({ block: 'nearest' });
+}
+
 function listFrame(list, snapshot, handlers) {
   // The dialogs of the armor list and a companion's list have no columns.
   if (list.id === 'armor-layers' && !list.side?.length) return '';
+  // Neither have the item pages of the pickup rules.
+  if (['safe_mode', 'pickup-rules'].includes(list.id) && list.switched == null) return '';
   return handlers.keymap === 'bn' && snapshot.overmap_mini?.kind === 'scenario' && FRAMES[list.id] || '';
 }
 
@@ -1674,6 +1805,10 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
 
   const frame = listFrame(list, snapshot, handlers);
   listModal.dataset.frame = frame;
+  if (frame === 'rules') {
+    renderRules(listModal, snapshot, canMutate, lang, handlers, keepValue);
+    return;
+  }
   if (frame) {
     renderFrame(listModal, snapshot, canMutate, lang, handlers, keepValue);
     return;
@@ -5165,8 +5300,9 @@ function contextKey(key, snapshot, projection) {
     if (key === '.') return snapshot.list.actions?.some(item => item.key === 'z') ? 's / Enter' : 'Enter';
     if (Object.hasOwn(ARMOR_KEYS, key)) return ARMOR_KEYS[key];
   }
-  if (snapshot.list?.id === 'pickup-rules' && snapshot.list.actions?.some(item => item.key === 'o')) {
-    if (Object.hasOwn(PICKUP_RULE_KEYS, key)) return PICKUP_RULE_KEYS[key];
+  const ruleKeys = ruleManagerKeys(snapshot.list);
+  if (ruleKeys) {
+    if (Object.hasOwn(ruleKeys, key)) return ruleKeys[key];
   } else if (['safe_mode', 'pickup-rules'].includes(snapshot.list?.id)) {
     if (key === 't') return 's';
     if (key === 'x') return 'r';
