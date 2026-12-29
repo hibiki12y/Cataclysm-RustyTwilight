@@ -42,6 +42,38 @@ impl<'a> World<'a> {
         (host.kind == "CONTAINER" && host.container.is_some()).then_some(to)
     }
 
+    /// BN counts starters by charges, but each is a single solid ingredient
+    /// with no separate food state. Maturing it changes only its type.
+    fn mature_ingredient(&self, id: u64, change: &Transform) -> Option<Item> {
+        if change.container.is_some()
+            || change.target_ammo.is_some()
+            || change.target_charges.is_some()
+            || !change.random_charges.is_empty()
+            || change.active
+            || change.set_timer
+            || change.countdown != 0
+            || self.pack_charges(id) != Some(1)
+        {
+            return None;
+        }
+        let data = self.map.catalog();
+        let from = self.items.batch(id)?.1.kind;
+        let to = data.item_kind(&change.target)?;
+        for kind in [from, to] {
+            let def = self.item_definition(kind)?;
+            if def.kind != "COMESTIBLE"
+                || !def.count_by_charges
+                || def.default_charges != 1
+                || def.liquid
+                || def.battery.is_some()
+                || data.food_stats(kind).is_some()
+            {
+                return None;
+            }
+        }
+        Some(to)
+    }
+
     /// BN `delayed_transform_iuse::use`: refuse the change until the item
     /// has reached its required age.
     pub(super) fn delayed_transform(
@@ -64,6 +96,9 @@ impl<'a> World<'a> {
             if self.holds_items(id) {
                 return Some(Err(UseDenial::KeepsState));
             }
+            return self.transform_into(id, to, &rule.change, None);
+        }
+        if let Some(to) = self.mature_ingredient(id, &rule.change) {
             return self.transform_into(id, to, &rule.change, None);
         }
         self.transform(id, &rule.change, None)
@@ -316,5 +351,83 @@ mod tests {
             .all(|u| ![hide, tray].contains(&u.item) || u.action.action != "delayed_transform"));
         assert!(w.use_item(tray, 0).is_err());
         assert!(!w.holds_items(tray));
+    }
+
+    /// A starter can be used as soon as it matures, even after a reload.
+    /// Wait with two starters and check that only the selected one changes.
+    #[test]
+    fn sourdough_matures_in_place_after_the_last_second() {
+        let ripe = data().item_kind("sourdough_starter_uncovered").unwrap();
+        for (name, seconds) in [
+            ("sourdough_young_uncovered", 200_000),
+            ("sourdough_split_uncovered", 180_000),
+        ] {
+            let young = data().item_kind(name).unwrap();
+            let mut w = world(Wave::CURRENT);
+            let other = w.give_starting_item(young).unwrap();
+            let id = w.give_starting_item(young).unwrap();
+            w.advance_time((seconds - 1) * MOVES_PER_TURN).unwrap();
+            let before = serde_json::to_vec(&w.snapshot().unwrap()).unwrap();
+            let early = w.item_uses().into_iter().find(|u| u.item == id).unwrap();
+            assert_eq!(early.denial, Some(UseDenial::NotReady(1)));
+            assert!(w.use_item(id, early.slot).is_err());
+            assert_eq!(serde_json::to_vec(&w.snapshot().unwrap()).unwrap(), before);
+            w.advance_time(MOVES_PER_TURN).unwrap();
+
+            let mut resumed = world(Wave::CURRENT);
+            resumed
+                .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+                .unwrap();
+            let ready = resumed.item_uses().into_iter().find(|u| u.item == id);
+            let ready = ready.unwrap_or_else(|| panic!("{name} lost its action at maturity"));
+            assert_eq!(ready.denial, None);
+            let report = resumed.use_item(id, ready.slot).unwrap();
+            assert_eq!(
+                (report.before, report.after, report.moves),
+                (young, ripe, 50)
+            );
+            assert!(resumed.use_item(id, ready.slot).is_err());
+            let mut w = world(Wave::CURRENT);
+            w.restore_snapshot(&resumed.snapshot().unwrap(), |_| unreachable!())
+                .unwrap();
+            assert_eq!(w.instance(id).unwrap().kind, ripe);
+            assert_eq!(w.instance(other).unwrap().kind, young);
+            assert_eq!(w.pack_charges(id), Some(1));
+            assert_eq!(w.pack_charges(other), Some(1));
+        }
+    }
+
+    /// A starter must not enable ordinary transforms of charged items.
+    /// Try the same change without its timer and with altered yields.
+    #[test]
+    fn sourdough_only_allows_a_single_delayed_ingredient() {
+        let kind = data().item_kind("sourdough_young_uncovered").unwrap();
+        let mut w = world(Wave::CURRENT);
+        let id = w.give_starting_item(kind).unwrap();
+        let action = w
+            .item_definition(kind)
+            .unwrap()
+            .uses
+            .values()
+            .next()
+            .unwrap();
+        let UseRule::DelayedTransform(rule) = &action.rule else {
+            panic!("starter must have an age gate");
+        };
+        let mut change = rule.change.clone();
+        assert!(w.transform(id, &change, None).is_none());
+        change.target_charges = Some(2);
+        assert!(w.mature_ingredient(id, &change).is_none());
+        change.target_charges = None;
+        for target in ["water", "dry_fruit", "yeast"] {
+            change.target = target.to_string();
+            assert!(w.mature_ingredient(id, &change).is_none());
+        }
+        let mut old = world(Wave::of_release("0.209.0").unwrap());
+        let id = old.give_starting_item(kind).unwrap();
+        old.advance_time(200_000 * MOVES_PER_TURN).unwrap();
+        assert!(old.item_uses().iter().all(|u| u.item != id));
+        assert!(old.use_item(id, 0).is_err());
+        assert_eq!(old.instance(id).unwrap().kind, kind);
     }
 }
