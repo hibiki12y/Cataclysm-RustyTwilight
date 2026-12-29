@@ -75,6 +75,9 @@ impl World<'_> {
         let lost = damage.min(u32::from(self.zombies[index].hp)) as u16;
         #[cfg(feature = "lua")]
         let maximum = self.zombies[index].stats.hp;
+        if credit == KillCredit::Survivor {
+            self.note_strike(index, lost);
+        }
         let outcome = self.hit_in(index, damage, credit, blasts);
         if outcome == Outcome::Blocked {
             return outcome;
