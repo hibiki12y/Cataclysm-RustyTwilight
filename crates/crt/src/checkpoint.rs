@@ -2588,6 +2588,8 @@ mod tests {
                 raw["game"].get("frontier_spawns").is_some(),
                 !scenario_world
             );
+            // Only a save from before garments could share a layer has none.
+            assert_eq!(raw["game"]["shared_layers"], true);
             let loaded = decode_with_maps(&bytes, data, maps).unwrap();
             assert_eq!(loaded.mission.seed(), Some(42));
             assert_eq!(loaded.mission.scenario_world(), scenario_world);
