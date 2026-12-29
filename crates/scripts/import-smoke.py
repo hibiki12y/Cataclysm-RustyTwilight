@@ -76,8 +76,9 @@ CASES = {
         # The litter flees into the southeast corner; chase it there to catch it.
         '"a.'
         + "d" * 290
+        + "...."
         + "dssdsdsdsdsdsssdddd"
-        + 's"el."ej."el."el."el."el.',
+        + 's"eu."en.',
         "w" * 10 + "a" * 300 + CAT_RELEASE,
         ["--seed", "42"],
     ),
@@ -2342,7 +2343,7 @@ def check_world(binary, data, directory, source, log=print):
         # The new offer takes a turn to accept and another on each failed
         # attempt. Capture, a blocked square and release are free.
         elapsed, return_moves, (east, south), caught = {
-            "cats_road": (31600, 31775, (300, 10), (1, 0)),
+            "cats_road": (31600, 31775, (300, 10), (1, 1)),
             "cats_assigned": (29200, 31050, (299, -10), (0, -1)),
             "cats_caged": (0, 100 * (273 + 10 + 1), (273, 10), None),
         }[name]

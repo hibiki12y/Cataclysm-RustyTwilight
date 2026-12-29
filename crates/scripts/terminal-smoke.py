@@ -1559,9 +1559,11 @@ def lead_dog(press, tr, save, before):
 FROM_CABIN = "w" * 10 + "a" * 273
 # Match the fleeing-cat chase sequences in import-smoke.py.
 CAT_ROAD_OUT = (
+    # The wait changes the rolls: the cat escapes once and is caught next.
     "d" * 290
+    + "...."
     + "dssdsdsdsdsdsssdddd"
-    + 's"el."ej."el."el."el."el.'
+    + 's"eu."en.'
 )
 CAT_ROAD_BACK = "w" * 10 + "a" * 300
 CAT_ASSIGNED_OUT = (
