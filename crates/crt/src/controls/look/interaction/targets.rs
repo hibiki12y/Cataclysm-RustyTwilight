@@ -171,6 +171,26 @@ impl<'a> Session<'a> {
             || here.y + 1 >= world.map().height()
     }
 
+    /// The danger of the first square of the next area.
+    pub(in crate::controls) fn edge_step_warning(
+        &self,
+        dir: Direction,
+    ) -> Option<crt_core::StepWarning<'a>> {
+        let world = &self.mission.world;
+        let here = world.player();
+        if here
+            .neighbor(dir)
+            .is_some_and(|at| world.map().at(at).is_some())
+        {
+            return None;
+        }
+        let edges = self.adjacent_view();
+        let square = edges.iter().find(|square| {
+            matches!(square, EdgeSquare::Shown { at, .. } if edge_direction(here, *at) == Some(dir))
+        })?;
+        world.edge_step_warning(square)
+    }
+
     fn adjacent_view(&self) -> Vec<EdgeSquare<'a>> {
         if !self.at_map_edge() {
             return Vec::new();

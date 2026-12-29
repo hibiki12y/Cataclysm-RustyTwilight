@@ -12,8 +12,8 @@ use crate::world::{
     death::KillCredit, gates, items::has_flag, mutations::attacks::Combo, ranged::BlastQueue,
 };
 use crate::{
-    BodyPart, BodySite, CombatCondition, DamageType, DamageUnit, Direction, HitResult, Outcome,
-    Point, Side, Technique, World, MOVES_PER_TURN,
+    BodyPart, BodySite, Cell, CombatCondition, DamageType, DamageUnit, Direction, HitResult,
+    Outcome, Point, Side, Technique, World, MOVES_PER_TURN,
 };
 use anyhow::{ensure, Result};
 
@@ -409,8 +409,13 @@ impl World<'_> {
     /// ROUGH ground against thin footwear, or SHARP ground against a body
     /// that is not proof against a cut of 10.
     pub(in crate::world) fn hurts_to_step(&self, p: Point) -> bool {
-        let flag = |at, name| self.map.at(at).is_some_and(|c| has_flag(c, name));
-        let new = |name| flag(p, name) && !flag(self.player, name);
+        self.map.at(p).is_some_and(|cell| self.ground_hurts(cell))
+    }
+
+    /// The same for a square of any area.
+    pub(in crate::world) fn ground_hurts(&self, cell: Cell<'_>) -> bool {
+        let here = self.map.at(self.player);
+        let new = |name| has_flag(cell, name) && !here.is_some_and(|c| has_flag(c, name));
         let foot = |side| match side {
             Side::Left => BodySite::FootL,
             Side::Right => BodySite::FootR,
@@ -1296,7 +1301,7 @@ mod tests {
         let Some(StepWarning::Danger(found)) = sharp.step_warning(East) else {
             panic!("SHARP");
         };
-        assert!(matches!(found[..], [StepDanger::Ground(at)] if at == p(2)));
+        assert!(matches!(found[..], [StepDanger::Ground(cell)] if has_flag(cell, "SHARP")));
         let shore = lane("..~...", 1, 1);
         assert!(matches!(shore.step_warning(East), Some(StepWarning::Water)));
         let swimmer = lane(".~~...", 1, 1);
