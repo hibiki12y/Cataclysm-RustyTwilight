@@ -91,6 +91,7 @@ fn importing_a_survivor_does_not_create_a_source_file_dependency() {
         SAVE,
     ]);
     assert_eq!(start["character"], preview["profile"]);
+    assert!(start.get("manual_pickup").is_none());
     assert_eq!(start["bn_import"]["position"], json!([-20, 60, 1]));
     assert_eq!(start["survivor"]["stamina"], 7654);
     assert_eq!(start["training"]["skills"]["melee"], 3);
@@ -114,6 +115,67 @@ fn importing_a_survivor_does_not_create_a_source_file_dependency() {
     assert_eq!(start, crt.replay(&["--load", "auto.json", "--replay", "r"]));
     crt.reject(&["--load", SAVE, "--mods", "DinoMod", "--replay", ""]);
     crt.reject(&["--load", SAVE, "--lua-mods", "speedydex", "--replay", ""]);
+}
+
+/// Drop a battery and walk back over it in an imported world. BN's global
+/// auto-pickup option is off by default. Compare an explicit manual start
+/// and resume the default game after removing the source.
+#[test]
+fn bn_world_leaves_dropped_items_on_the_floor_by_default() {
+    let crt = Sandbox::new("");
+    let dir = crt.dir.join("world");
+    fs::create_dir_all(dir.join("maps/-1.0.1")).unwrap();
+    let source = "world/source.sav";
+    write_survivor(&crt, source);
+    let map = json!([{"coordinates":[-2,5,1],"version":30,"terrain":[["t_floor",144]]}]);
+    fs::write(dir.join("maps/-1.0.1/-1.2.1.map"), map.to_string()).unwrap();
+    let start = crt.replay(&["--import-bn-world", source, "--replay", ""]);
+    let battery = start["item_instances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == "light_battery_cell")
+        .unwrap()["instance"]
+        .as_u64()
+        .unwrap();
+    let keys = format!(";{battery}*1.ad");
+    let returning = |options: &[&str], slot: &str| {
+        let command = [
+            "--import-bn-world",
+            source,
+            "--replay",
+            &keys,
+            "--save",
+            slot,
+        ];
+        crt.replay(&[&command[..], options].concat())
+    };
+    let walk = returning(&[], SAVE);
+    assert_eq!(walk["player"], start["player"]);
+    assert_eq!(instance(&walk, battery)["position"], walk["player"]);
+    assert_eq!(walk["manual_pickup"], true);
+    assert_eq!(walk["dangerous_pickups"], false);
+    let manual = returning(&["--manual-pickup"], "manual.json");
+    assert_eq!(walk, manual);
+    assert!(
+        fs::read(crt.dir.join(SAVE)).unwrap() == fs::read(crt.dir.join("manual.json")).unwrap()
+    );
+    crt.reject(&[
+        "--import-bn-world",
+        source,
+        "--dangerous-pickups",
+        "--replay",
+        "",
+    ]);
+    let dangerous = returning(
+        &["--manual-pickup", "--dangerous-pickups"],
+        "dangerous.json",
+    );
+    assert_eq!(dangerous["dangerous_pickups"], true);
+    assert_eq!(instance(&dangerous, battery)["position"], walk["player"]);
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(walk, crt.replay(&["--load", SAVE, "--replay", ""]));
+    assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", "r"]));
 }
 
 /// An original save must never serve as either output, even through

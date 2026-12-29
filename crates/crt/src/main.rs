@@ -67,6 +67,7 @@ const HELP: &str =
                    Save to a separate CRT file. The original is not needed to resume.
   --import-bn-world SAVE  Import saved BN areas linked by walkable borders and stairs.
                    Close BN first. SQLite worlds require --features bn-sqlite.
+                   Imported worlds start with manual pickup.
                    Choose manual and automatic slots outside the source directory.
   --list-mods      List installed BN mods. --mod-info ID shows dependencies and audit.
   --mods ID,...    Load BN data in dependency order. Scripts remain disabled.
@@ -1493,9 +1494,10 @@ fn run() -> Result<()> {
             ),
         "--manual-pickup requires a mission"
     );
+    // BN keeps AUTO_PICKUP in the user profile. A world import uses its off default.
     let pickup = if dangerous {
         PickupMode::Dangerous
-    } else if manual {
+    } else if manual || compatibility.world {
         PickupMode::Manual
     } else {
         PickupMode::Automatic
