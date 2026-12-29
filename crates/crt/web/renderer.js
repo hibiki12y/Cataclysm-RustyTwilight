@@ -422,6 +422,64 @@ export function resolveMemoryGlyphFallback(glyph, cellMap, scene, pos, atlas) {
 }
 
 /**
+ * Pictures for the remembered squares that this page never saw itself, as
+ * after a reload. The nearest known ground of the same letter lends its
+ * picture along touching squares of that letter, so dirt stays dirt and a
+ * room behind a wall does not take it over. Ground that is rare among the
+ * known squares of its letter lends nothing, or one floor would run out of
+ * an open house over the fields. It reads only what is known.
+ * @param {Map<number, any>} cellMap
+ * @param {Map<number, any>} mem
+ * @returns {Map<number, { terrain: { name: string, links: number, glyph: string }, furniture: null }>}
+ */
+export function guessMemory(cellMap, mem) {
+  const kind = (glyph) => (WALL_GLYPHS.has(glyph) ? '#' : glyph);
+  const steps = [[0, -1, 1], [1, 0, 2], [0, 1, 4], [-1, 0, 8]];
+  const beside = (key, dx, dy) => packTileKey((key % 65536) + dx, Math.floor(key / 65536) + dy);
+  const open = (key) => cellMap.get(key)?.seen === 'memory' && !mem.has(key);
+  const names = new Map();
+  let edge = [];
+  const count = new Map();
+  const most = new Map();
+  for (const [key, { terrain, furniture }] of mem) {
+    if (furniture || !terrain.name) continue;
+    const letter = kind(terrain.glyph);
+    const n = (count.get(terrain.name) ?? 0) + 1;
+    count.set(terrain.name, n);
+    most.set(letter, Math.max(most.get(letter) ?? 0, n));
+    edge.push([key, terrain.name, letter]);
+  }
+  edge = edge.filter(([, name, letter]) => letter === '#' || count.get(name) * 4 >= most.get(letter));
+  while (edge.length > 0) {
+    const next = [];
+    for (const [key, name, letter] of edge) {
+      for (const [dx, dy] of steps) {
+        const to = beside(key, dx, dy);
+        if (to === null || names.has(to) || !open(to) || kind(cellMap.get(to).glyph) !== letter) continue;
+        names.set(to, name);
+        next.push([to, name, letter]);
+      }
+    }
+    edge = next;
+  }
+  const guesses = new Map();
+  for (const [key, name] of names) {
+    const { glyph } = cellMap.get(key);
+    let links = 0;
+    for (const [dx, dy, bit] of steps) {
+      const to = beside(key, dx, dy);
+      const known = mem.get(to)?.terrain;
+      const joined = WALL_GLYPHS.has(glyph)
+        ? WALL_GLYPHS.has(known?.glyph ?? cellMap.get(to)?.glyph)
+        : (known?.name ?? names.get(to)) === name;
+      if (joined) links |= bit;
+    }
+    guesses.set(key, { terrain: { name, links, glyph }, furniture: null });
+  }
+  return guesses;
+}
+
+/**
  * Maps a Mark Tone string to CSS RGB/hex.
  * @param {string} tone
  * @returns {string}
@@ -1006,6 +1064,8 @@ export class MapRenderer {
      * @type {Map<string, Map<number, { terrain: { name: string, links: number, glyph: string }, furniture: { name: string, links: number, glyph: string } | null }>>}
      */
     this.memorySprites = new Map();
+    /** Pictures of `guessMemory` for the current zone and floor. */
+    this.guessed = new Map();
     /** @type {Map<string, { tiles: string[], glyph: string, color: number }>} */
     this.looks = new Map();
     this.facing = new Facing();
@@ -1021,6 +1081,7 @@ export class MapRenderer {
    */
   resetMemory() {
     this.memorySprites.clear();
+    this.guessed = new Map();
     this.flashes = new Flashes();
     this.lastAction = null;
     this.lastRememberedScene = null;
@@ -1145,6 +1206,7 @@ export class MapRenderer {
         ...this.rememberedTop(scene, cell, furn),
       });
     }
+    if (scene.isFull && scene.cellMap instanceof Map) this.guessed = guessMemory(scene.cellMap, mem);
   }
 
   /**
@@ -2702,7 +2764,7 @@ export class MapRenderer {
             data,
             pos,
             dst,
-            key !== null ? (zoneMem.get(key) ?? null) : null,
+            key !== null ? (zoneMem.get(key) ?? this.guessed.get(key) ?? null) : null,
             Boolean(key !== null && belowMap?.has(key)),
             cellMap,
           );

@@ -119,6 +119,27 @@ test('the map memory keeps parked vehicles only', () => {
     glyph: 'o', color: 8 }, null]);
 });
 
+// A reloaded page knows only the letters of remembered squares. The dirt in
+// sight must lend its picture to the dirt around it, but not to a room behind
+// a wall, and a guess must not count as a square that the page saw.
+test('remembered squares take the picture of the known ground they touch', () => {
+  const { renderer } = drawing(32, 'square');
+  const shown = (x, id, glyph) => ({ seen: 'shown', at: { x, y: 0 }, terrain: { id, glyph } });
+  const old = (x, glyph) => ({ seen: 'memory', at: { x, y: 0 }, glyph });
+  const cells = [shown(0, 0, '.'), old(1, '.'), old(2, '.'), old(3, '#'), old(4, '.')];
+  const scene = { zone: 'z', floor: 0, width: 9, height: 9, ids: ['t_dirt'], cells, changedCells: cells,
+    cellMap: new Map(cells.map(c => [c.at.x, c])), isFull: true };
+  renderer.rememberShownCells(scene, 1);
+  assert.deepEqual([...renderer.guessed].map(([x, { terrain }]) => [x, terrain.name, terrain.links]),
+    [[1, 't_dirt', 10], [2, 't_dirt', 8]]);
+  assert.deepEqual([...renderer.zoneMemory('z', 0).keys()], [0]);
+  // One floor among much dirt lends nothing.
+  const rare = [...Array(5)].map((_, x) => shown(x, 0, '.')).concat(shown(5, 1, '.'), old(6, '.'));
+  renderer.rememberShownCells({ ...scene, zone: 'y', ids: ['t_dirt', 't_floor'], cells: rare, changedCells: rare,
+    cellMap: new Map(rare.map(c => [c.at.x, c])) }, 2);
+  assert.equal(renderer.guessed.size, 0);
+});
+
 // Paint a full frame so the real viewport, sight line, target brackets,
 // suggested route and server-supplied mark all use the same projected cell.
 test('zoomed-out route, aim and server dots stay in the selected cell', t => {
