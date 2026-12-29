@@ -250,6 +250,8 @@
   the slot is empty. Cancel a delayed roll, check an existing save and repeat
   as a guest in the lobby before confirming that only the intended game starts.
   Previews omit the name. Check it in the overview and the first checkpoint.
+  Cancel a draft discard after a delayed preview rebuilds the selected trait.
+  Check that the replacement row receives keyboard focus.
   Check the sixth row (Continue) at 320×568 and use the keyboard to reach
   every choice in a landscape window only 300 pixels tall.
 - Compare the full decimal value of `u64::MAX` in the creation form, the

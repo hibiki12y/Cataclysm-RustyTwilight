@@ -6,6 +6,7 @@ import {
 } from './creation-model.js';
 import { horizon } from './horizon.js';
 import { NEW_GAME_ITEMS } from './lobby-protocol.js';
+import { resolveGameplayKey } from './protocol.js';
 
 const make = (tag, css, text) => {
   const element = document.createElement(tag);
@@ -89,7 +90,8 @@ export class CharacterCreator {
     document.body.append(this.dialog);
     this.dialog.addEventListener('cancel', (e) => {
       e.preventDefault();
-      if (!this.busy) this.close();
+      if (this.confirming) this.back();
+      else this.requestClose();
     });
     this.dialog.addEventListener('keydown', (e) => this.key(e));
     // A phone keyboard can shrink the viewport after the input has
@@ -114,6 +116,7 @@ export class CharacterCreator {
   get scene() { return this.catalog.scenarios.get(this.o.scenario); }
   get job() { return this.catalog.professions.get(this.o.profession); }
   get presetKey() { return 'crt.survivors.v1.' + this.account; }
+  get edited() { return JSON.stringify(this.draft) !== this.initialDraft; }
   tr(ko, en) { return this.lang === 'ko' ? ko : en; }
   name(row) { return displayName(row, this.o.female); }
   label(row) { return row[this.lang === 'ko' ? 1 : 2]; }
@@ -150,6 +153,8 @@ export class CharacterCreator {
       this.draft = draft ?? newDraft(catalog, randomName(lang));
       if (guest) this.copyGuestPreset();
       if (roll) rollCharacter(catalog, this.draft, method === 'default');
+      // A draft returned by the lobby already contains the player's work.
+      this.initialDraft = draft ? null : JSON.stringify(this.draft);
       if (!direct) this.shell();
       this.refresh(0, roll, direct);
     } catch {
@@ -174,12 +179,55 @@ export class CharacterCreator {
     this.dialog.replaceChildren(panel);
   }
 
+  requestClose() {
+    if (this.busy || this.discard?.open) return;
+    if (!this.tabs?.isConnected || !this.edited) return this.close();
+    ++this.loading; // A pending language switch must not replace the question.
+    this.discard.showModal();
+  }
+
+  discardPrompt() {
+    const prompt = make('dialog', 'cg-discard');
+    const title = make('h2', '', this.tr('변경 사항을 버리고 메뉴로 돌아갈까요?', 'Discard changes and return to the menu?'));
+    title.id = 'cg-discard-title';
+    prompt.setAttribute('aria-labelledby', title.id);
+    const keepEditing = () => {
+      prompt.close();
+      // A preview can replace the previously focused row while the prompt is open.
+      if (prompt.contains(document.activeElement) || !this.dialog.contains(document.activeElement)) this.focusChoice();
+    };
+    const yes = button(this.tr('[Y] 예', '[Y] Yes'), () => this.close(), 'cg-prev', 'cg-discard-yes');
+    const no = button(this.tr('[N] 아니요', '[N] No'), keepEditing, 'cg-prev', 'cg-discard-no');
+    no.autofocus = true;
+    prompt.append(title, box('cg-bottom', yes, no));
+    prompt.addEventListener('cancel', (event) => {
+      event.preventDefault();
+      keepEditing();
+    });
+    prompt.addEventListener('keydown', (event) => {
+      event.stopPropagation();
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      // Under a Korean IME, Shift+Y/N can arrive as Process. Enter that
+      // finishes text composition must never confirm a discard.
+      const composing = event.isComposing || event.keyCode === 229 || event.key === 'Process';
+      const shortcut = event.shiftKey && (event.code === 'KeyY' || event.code === 'KeyN');
+      if (event.repeat || (composing && !shortcut)) return event.preventDefault();
+      const key = resolveGameplayKey(event);
+      if (key === 'Y') yes.click();
+      else if (key === 'N' || key === 'n') no.click();
+      else if (key === 'ArrowLeft') yes.focus();
+      else if (key === 'ArrowRight') no.focus();
+    });
+    return prompt;
+  }
+
   close() {
     if (this.busy) return;
     ++this.loading;
     ++this.request;
     clearTimeout(this.timer);
     this.controller?.abort();
+    this.discard?.close();
     this.dialog.close();
     this.onClose?.();
   }
@@ -245,7 +293,7 @@ export class CharacterCreator {
     const title = make('h1', '', t('캐릭터 생성', 'Character creation'));
     title.id = 'cg-title';
     this.identity = box('cg-identity');
-    this.quit = button(t('닫기', 'Close'), () => this.close(), 'cg-link', 'cg-close');
+    this.quit = button(t('닫기', 'Close'), () => this.requestClose(), 'cg-link', 'cg-close');
     this.quit.prepend(span('[Esc] ', 'cg-key'));
     this.locale = button(this.lang === 'ko' ? 'F2  EN' : 'F2  KO', () => this.switchLanguage(), 'cg-link', 'cg-language');
     const top = box('cg-top', span('@', 'cg-mark'), title, this.identity, this.locale, this.quit);
@@ -270,7 +318,8 @@ export class CharacterCreator {
     this.next = button('', () => this.advance(), 'cg-primary', 'cg-next');
     this.keys = span('', 'cg-keys');
     const bottom = box('cg-bottom', this.previous, this.keys, this.next);
-    this.dialog.replaceChildren(top, this.tabs, this.budget, this.body, this.feedback, bottom);
+    this.discard = this.discardPrompt();
+    this.dialog.replaceChildren(top, this.tabs, this.budget, this.body, this.feedback, bottom, this.discard);
     this.render();
     this.focusStep();
   }
@@ -320,7 +369,7 @@ export class CharacterCreator {
       this.confirming = false;
       this.render();
     } else if (this.tab === 0 || this.pickingPreset) {
-      this.close();
+      this.requestClose();
     } else this.go(this.tab - 1);
   }
 
@@ -395,6 +444,14 @@ export class CharacterCreator {
     return draft;
   }
 
+  // Automatic rolls and preview defaults are part of the initial character.
+  // Never absorb a player edit made while waiting for the server.
+  applyPreview(fields) {
+    const edited = this.edited;
+    Object.assign(this.o, fields);
+    if (!edited) this.initialDraft = JSON.stringify(this.draft);
+  }
+
   refresh(delay = 0, roll = false, direct = false) {
     const request = ++this.request;
     clearTimeout(this.timer);
@@ -416,10 +473,10 @@ export class CharacterCreator {
         if (request !== this.request) return;
         if (!response.ok) throw new Error(preview.error);
         if (roll && !this.o.traits.length) {
-          this.o.traits = rollTraits(this.catalog, preview);
+          this.applyPreview({ traits: rollTraits(this.catalog, preview) });
           if (this.o.traits.length) return this.refresh(0, true, direct);
         } else if (roll && preview.traits.length === 1) {
-          this.o.traits = replaceConflictingPerk(this.catalog, preview);
+          this.applyPreview({ traits: replaceConflictingPerk(this.catalog, preview) });
           return this.refresh(0, false, direct);
         }
         const removed = this.o.traits.filter((id) => !preview.traits.includes(id));
@@ -432,9 +489,11 @@ export class CharacterCreator {
           const removedLabels = removedBionics.map((id) => this.name(this.catalog.bionics.get(id)));
           this.notice = this.tr('선택 조건이 바뀌어 해제된 바이오닉 ', 'Removed incompatible bionics ') + inlineList(removedLabels);
         }
-        this.o.traits = preview.traits;
-        this.o.bionics = preview.bionics;
-        this.o.styles = Object.fromEntries(preview.styles.map(({ grant, selected }) => [grant, selected]));
+        this.applyPreview({
+          traits: preview.traits,
+          bionics: preview.bionics,
+          styles: Object.fromEntries(preview.styles.map(({ grant, selected }) => [grant, selected])),
+        });
         this.result = preview;
         this.previewLanguage = this.lang;
         this.pending = false;
@@ -1000,6 +1059,7 @@ export class CharacterCreator {
     for (const preset of presets) {
       const pick = button('', () => {
         this.draft = restorePreset(this.catalog, preset);
+        this.initialDraft = JSON.stringify(this.draft);
         this.result = null;
         this.go(this.steps.length - 1);
         this.refresh();
@@ -1346,7 +1406,7 @@ export class CharacterCreator {
     if (key === 'Escape') {
       event.preventDefault();
       if (this.confirming) this.back();
-      else this.close();
+      else this.requestClose();
       return;
     }
     if (!this.tabs?.isConnected) return;
