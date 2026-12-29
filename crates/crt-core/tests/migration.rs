@@ -469,6 +469,23 @@ fn stair_daylight_tracks_the_clock() {
     assert_eq!(copy.light_at(p(2)), 50);
 }
 
+/// A stair is a floor for the light of BN 4852a1b25e (`build_sunlight_cache`
+/// passes only where the square above has no floor). Look from below at noon
+/// under a lamp and under the open sky: both stairs stay dark. The floor below
+/// has no wall, because the wall of this catalog has no roof.
+#[test]
+fn no_light_comes_down_a_stair_with_the_current_rules() {
+    for row in ["i!idiii", "...>..."] {
+        let mut w = start(row, 3, &[], true);
+        w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+        w.enable_senses(Calendar::new(0, 12, 30).unwrap()).unwrap();
+        w.enable_layered_floors(None).unwrap();
+        w.enter_zone_at(LOWER, Some(fresh("iiuiiii", 2)), p(2))
+            .unwrap();
+        assert_eq!(w.light_at(p(2)), 0, "{row}");
+    }
+}
+
 /// The listener upstairs cannot see the survivor. A late shot, after a
 /// quiet minute away, starts a new paid pursuit and crosses after a save.
 #[test]

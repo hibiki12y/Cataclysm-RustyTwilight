@@ -42,7 +42,7 @@ fn toward(from: u16, delta: i32, part: u32, whole: u32) -> u16 {
     (i32::from(from) + delta.signum() * steps as i32) as u16
 }
 
-fn open(map: &Map<'_>, beneath: Option<&Map<'_>>, p: Point) -> bool {
+pub(super) fn open(map: &Map<'_>, beneath: Option<&Map<'_>>, p: Point) -> bool {
     map.at(p)
         .is_some_and(|c| has_flag(c, "NO_FLOOR") || has_flag(c, "Z_TRANSPARENT"))
         && !beneath
@@ -126,11 +126,9 @@ impl<'a> World<'a> {
                 let cell = lit[index(map, p) as usize];
                 let sky = if self.level_of(id) < 0 { 0 } else { daylight };
                 let mut light = cell.emitted.max(cell.sunlit(sky, pass.sun_up));
-                if lamp > 0 && d <= 12 {
-                    light = light.max(field::falloff(lamp, d));
-                }
+                light = light.max(self.optics().lamp(lamp, d, field::PORTABLE));
                 self.environment.as_ref().map_or(light, |e| {
-                    e.parked_light(id, map, p, sight.glow, pass.shape, |_| light)
+                    e.parked_light(id, map, p, sight.glow, self.optics(), |_| light)
                 })
             });
             if self.senses.is_some()

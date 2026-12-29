@@ -1045,6 +1045,28 @@ fn headlights_change_real_sight_and_memory() {
     assert!(!w.can_see(ahead) && w.remembered(ahead).is_some());
 }
 
+/// A headlight of BN has a bonus of 8000 and a cone of 45 degrees. It fades
+/// with the distance: 8000 / (30 e^1.15) = 84 and 8000 / (45 e^1.73) = 31.
+/// Older games light a quarter of the circle evenly for twelve squares.
+#[test]
+fn a_headlight_reaches_far_in_a_narrow_cone() {
+    // A night without a moon.
+    let clock = Calendar::new(0, 0, 91).unwrap();
+    let light = |wave| {
+        let mut w = plain(p(9, 9), None);
+        w.enable_wave(crt_core::Wave::of_release(wave).unwrap())
+            .unwrap();
+        w.enable_vehicles(checkout().1, clock).unwrap();
+        let id = spawn(&mut w, "bicycle_electric", 70);
+        w.enable_senses(clock).unwrap();
+        w.vehicle_action(id, ToggleLights).unwrap();
+        // The lamp is at (11, 10).
+        [p(41, 10), p(56, 10), p(17, 12), p(17, 13), p(17, 15)].map(|at| w.light_at(at))
+    };
+    assert_eq!(light("0.210.0"), [84, 31, 255, 1, 1]);
+    assert_eq!(light("0.209.0"), [1, 1, 100, 100, 100]);
+}
+
 /// Even an open neighboring street cannot enter a hospital through an
 /// absent east gate. The stopped transfer must preserve every vehicle bit.
 #[test]

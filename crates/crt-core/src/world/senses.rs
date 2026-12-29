@@ -27,8 +27,11 @@ use std::{collections::BTreeMap, sync::Arc};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 
-use self::{
+pub(in crate::world) use self::{
     daylight::Optics,
+    field::{FIXED, PORTABLE},
+};
+use self::{
     field::{Field, Light, Signal},
     reach::Reach,
 };
@@ -370,19 +373,19 @@ impl Senses {
         let sun = cell.sunlit(pass.sky, pass.sun_up);
         let mut light = cell.emitted;
         let d = pass.shape.between(player, p);
-        if vehicles.is_some_and(|v| v.illuminates(map, p)) {
-            light = 100;
+        if let Some(v) = vehicles {
+            light = light.max(v.light(p, |from| self.unobstructed(map, from, p)));
         }
         if let Some(&incoming) = self.edge_light.get(i) {
             light = light.max(incoming);
         }
         let lamp = if self.light_on { own.max(LAMP) } else { own };
-        if lamp > 0
-            && d <= 12
+        let shine = self.optics.lamp(lamp, d, PORTABLE);
+        if shine > light
             && self.unobstructed(map, player, p)
             && vehicles.map_or(true, |v| v.clear(player, p))
         {
-            light = light.max(field::falloff(lamp, d));
+            light = shine;
         }
         for (at, power) in self
             .spill
@@ -391,20 +394,21 @@ impl Senses {
             .chain(pass.sight.passive.ground.iter().copied())
         {
             let range = pass.shape.between(at, p);
-            if range <= 12
+            let shine = self.optics.lamp(power, range, PORTABLE);
+            if shine > light
                 && self.unobstructed(map, at, p)
                 && vehicles.map_or(true, |v| v.clear(at, p))
                 && env.map_or(true, |e| e.unobscured(map, at, p))
             {
-                light = light.max(field::falloff(power, range));
+                light = shine;
             }
         }
         let light = env.map_or(light, |e| {
-            light.max(e.light_from(map, &pass.glowing_fields, p, pass.shape))
+            light.max(e.light_from(map, &pass.glowing_fields, p, self.optics))
         });
         // A lamp adds nothing below `LIGHT_AMBIENT_LOW`. A dark sky may have the
         // same whole number, and a room must not count as open ground.
-        if self.optics.indoors && light < 4 {
+        if self.optics.indoors && light < daylight::DARKEST {
             sun
         } else {
             sun.max(light)
@@ -2089,11 +2093,11 @@ mod tests {
         let base = world.light_at(Point { x: 40, y: 40 });
         assert_eq!(
             world.light_at(Point { x: 26, y: 20 }),
-            world.optics().lamp(power, 6).max(base)
+            world.optics().lamp(power, 6, FIXED).max(base)
         );
         assert_eq!(
             world.light_at(Point { x: 26, y: 26 }),
-            world.optics().lamp(power, 8).max(base)
+            world.optics().lamp(power, 8, FIXED).max(base)
         );
         assert_eq!(world.light_at(Point { x: 33, y: 33 }), base);
         Ok(())

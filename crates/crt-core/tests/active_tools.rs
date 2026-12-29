@@ -117,8 +117,8 @@ fn a_lamp_holds_its_cell_and_goes_out_with_it() {
     assert!(w.tool_running(lamp));
     assert!(w.instance(cell).is_none(), "the cell is inside the lamp");
     assert_eq!(w.tool_seconds(lamp), Some(200));
-    // BN lamp light: 300 * 4 / (4 + 5 * 5).
-    assert_eq!(w.light_at(far), 41);
+    // BN `light_calc`: 300 / (5 e^0.19).
+    assert_eq!(w.light_at(far), 49);
 
     wait(&mut w, 50);
     let mut w = reload(&w, fresh.clone());
@@ -153,8 +153,8 @@ fn a_lamp_on_the_floor_keeps_burning() {
         position: BESIDE,
     };
     assert!(matches!(w.apply(drop), Outcome::Dropped(_)));
-    // The light is at the lamp, four squares from x = 6.
-    assert_eq!(w.light_at(Point { x: 6, y: 0 }), 60);
+    // The light is at the lamp, four squares from x = 6: 300 / (4 e^0.15).
+    assert_eq!(w.light_at(Point { x: 6, y: 0 }), 64);
     let mut w = reload(&w, fresh.clone());
     // The one charge left lasts 100 s from the switch.
     let left = u32::try_from(w.tool_seconds(lamp).unwrap()).unwrap();
@@ -206,8 +206,8 @@ fn a_flare_dims_and_becomes_scrap() {
     ));
     use_it(&mut w, flare, "transform");
     let far = Point { x: 3, y: 0 };
-    // 40 * 4 / (4 + 2 * 2).
-    assert_eq!(w.light_at(far), 20);
+    // 40 / (2 e^0.08).
+    assert_eq!(w.light_at(far), 18);
     wait(&mut w, 30);
     let mut w = reload(&w, fresh.clone());
     assert_eq!(w.tool_seconds(flare), Some(31));

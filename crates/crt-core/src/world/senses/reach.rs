@@ -188,6 +188,30 @@ mod tests {
         assert!(w.can_see(at(12)));
     }
 
+    /// A flashlight on open ground at midnight shows 21 squares, as in BN
+    /// 4852a1b25e. The survivor's own light dulls the eyes, so the last lit
+    /// squares stay dark. Older worlds showed the twelve lit squares.
+    #[test]
+    fn a_flashlight_shows_the_squares_of_bright_nights() {
+        let data = crate::catalog::checkout::data();
+        let ground = crate::map::Cell {
+            terrain: data.terrain("t_pavement").unwrap(),
+            furniture: None,
+        };
+        let at = |x| crate::Point { x, y: 0 };
+        let shown = |wave| {
+            let map = crate::Map::from_cells(data, 40, 1, vec![ground; 40]);
+            let mut w = World::new(map, at(0)).unwrap();
+            w.enable_wave(wave).unwrap();
+            w.enable_senses(crate::Calendar::new(0, 0, 30).unwrap())
+                .unwrap();
+            w.senses.as_mut().unwrap().light_on = true;
+            (1..40).take_while(|&x| w.can_see(at(x))).count()
+        };
+        assert_eq!(shown(crate::Wave::CURRENT), 21);
+        assert!(shown(crate::Wave::of_release("0.209.0").unwrap()) <= 12);
+    }
+
     /// A square far away needs more light for its colors than one nearby.
     #[test]
     fn colors_fade_with_the_distance() {

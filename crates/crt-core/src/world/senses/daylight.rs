@@ -1,8 +1,8 @@
 //! The light of the sky under a roof (`map::build_sunlight_cache` and the
 //! openings in `map::generate_lightmap_worker`).
 use super::{
-    field::{fixed_light, Light},
-    index, points,
+    field::{falloff, Light},
+    index, points, VIEW,
 };
 use crate::{Distance, Map, Point};
 
@@ -15,14 +15,17 @@ const CONE: u16 = 15;
 /// A changed square moves the light as far as a cone behind an opening whose
 /// outer square lost its open neighbor.
 const REACH: u16 = SPREAD + 1;
+/// The first whole number above `LIGHT_AMBIENT_LOW`. A dark sky may have the
+/// number below, and a room must not count as open ground.
+pub(super) const DARKEST: u8 = 4;
 const SIDES: [(i32, i32); 4] = [(0, -1), (-1, 0), (1, 0), (0, 1)];
 
 /// How the eyes and the light measure squares, and which rule the sky follows.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::world) struct Optics {
-    pub(super) shape: Distance,
+    pub(in crate::world) shape: Distance,
     /// Older worlds let the sky shine four squares into a building.
-    pub(super) indoors: bool,
+    pub(in crate::world) indoors: bool,
 }
 
 impl Optics {
@@ -35,14 +38,40 @@ impl Optics {
         }
     }
 
-    /// The light of a fixed lamp. Older worlds lost it with the square of the
-    /// distance.
-    pub(super) fn lamp(self, power: u16, range: u16) -> u8 {
-        if self.indoors && range <= 16 {
-            shine(power, range)
-        } else {
-            fixed_light(power, range)
+    /// The light of a lamp or a fire this far away. BN ends it where it falls
+    /// below `LIGHT_AMBIENT_LOW`. Older worlds lost it with the square of the
+    /// distance and ended it after `older` squares.
+    pub(in crate::world) fn lamp(self, power: u16, range: u16, older: u16) -> u8 {
+        if !self.indoors {
+            return if range > older {
+                0
+            } else {
+                falloff(power, range)
+            };
         }
+        // Each square takes at least its share, so most need no exponential.
+        if range > VIEW || u32::from(power) * 4 < u32::from(range) * 15 {
+            return 0;
+        }
+        // Squares hold whole numbers: the last ones go to the nearer of 3.5,
+        // which is no light of a lamp, and 4.
+        let light = shine(power, range);
+        if light < 3.75 {
+            0
+        } else {
+            light.max(f32::from(DARKEST)) as u8
+        }
+    }
+
+    /// The farthest square that this lamp lights.
+    pub(in crate::world) fn span(self, power: u16, older: u16) -> u16 {
+        if !self.indoors {
+            return older;
+        }
+        (1..=VIEW)
+            .take_while(|&range| self.lamp(power, range, older) > 0)
+            .last()
+            .unwrap_or(0)
     }
 }
 
@@ -60,14 +89,14 @@ fn spread(steps: u16) -> u8 {
 }
 
 /// `light_calc`: what is left of a light this far from its source.
-fn shine(power: u16, range: u16) -> u8 {
+fn shine(power: u16, range: u16) -> f32 {
     let range = f32::from(range);
-    ((-OPEN_AIR * range).exp() * f32::from(power) / range.max(1.)) as u8
+    (-OPEN_AIR * range).exp() * f32::from(power) / range.max(1.)
 }
 
 /// Percent of the daylight this far behind an opening.
 fn cone(range: u16) -> u8 {
-    shine(100, range.max(1))
+    shine(100, range.max(1)) as u8
 }
 
 /// The whole map, whose squares already know their `exposed` and `transparent`.
@@ -259,6 +288,22 @@ mod tests {
                 "{steps}: {want}"
             );
         }
+    }
+
+    /// The numbers that BN 4852a1b25e gives beside a survivor with a lit
+    /// flashlight (`ambient_light_at` at midnight). The light ends before the
+    /// whole number of a dark sky. Older worlds keep their twelve squares.
+    #[test]
+    fn a_flashlight_fades_as_in_bright_nights() {
+        let shape = Distance::Square;
+        let [now, old] = [true, false].map(|indoors| Optics { shape, indoors });
+        for (range, light) in [(2, 138), (5, 49), (12, 15), (21, 6), (27, 4), (28, 0)] {
+            assert_eq!(now.lamp(300, range, 12), light, "{range}");
+        }
+        assert_eq!(now.span(300, 12), 27);
+        assert_eq!([now.span(8000, 12), now.span(3, 12)], [VIEW, 0]);
+        assert_eq!([old.lamp(300, 12, 12), old.lamp(300, 13, 12)], [8, 0]);
+        assert_eq!(old.span(8000, 12), 12);
     }
 
     /// The mask of an imported area counts the squares below the rim of a roof

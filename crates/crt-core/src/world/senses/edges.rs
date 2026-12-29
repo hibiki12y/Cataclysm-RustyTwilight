@@ -15,7 +15,9 @@ use std::{
 
 use crt_kernel::BitGrid256;
 
-use super::{daylight::Optics, field, index, Light, SightPass, Trace, World, LAMP, VIEW};
+use super::{
+    daylight::Optics, field, index, Light, SightPass, Trace, World, FIXED, LAMP, PORTABLE, VIEW,
+};
 use crate::{
     world::items::has_flag, Catalog, Cell, Distance, FieldKind, Item, Map, MapLibrary, Point, Trap,
     ZombieKind,
@@ -201,6 +203,7 @@ struct Window<'a> {
     origin: [i16; 2],
     range: u16,
     shape: Distance,
+    optics: Optics,
     lamp: u16,
     reach: super::reach::Reach,
     weather: f32,
@@ -261,6 +264,7 @@ impl<'a> Window<'a> {
             origin: [eyes[0] - VIEW as i16, eyes[1] - VIEW as i16],
             range: pass.max_range().min(VIEW),
             shape: pass.shape,
+            optics: world.optics(),
             lamp: if world.light_on() {
                 pass.sight.own.max(LAMP)
             } else {
@@ -328,7 +332,7 @@ impl<'a> Window<'a> {
             world
                 .environment
                 .as_ref()
-                .map(|env| env.parked_light_pass(id, map, &fields, pass.shape))
+                .map(|env| env.parked_light_pass(id, map, &fields, self.optics))
         });
         for (at @ [x, y], p) in area.positions() {
             let light = lights[index(map, p) as usize];
@@ -462,12 +466,9 @@ impl<'a> Window<'a> {
     }
 
     fn light_for(&self, at: [u16; 2]) -> u8 {
-        let mut light = self.squares[slot(at)].light;
-        let d = self.gap(at);
-        if self.lamp > 0 && d <= 12 {
-            light = light.max(field::falloff(self.lamp, d));
-        }
-        light
+        let light = self.squares[slot(at)].light;
+        let lamp = self.optics.lamp(self.lamp, self.gap(at), PORTABLE);
+        light.max(lamp)
     }
 
     fn lit(&self, at: [u16; 2], distance: u16) -> bool {
