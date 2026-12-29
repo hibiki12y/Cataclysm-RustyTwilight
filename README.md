@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Contributing](CONTRIBUTING.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Cataclysm: Rusty Twilight (CRT) is an incremental Rust port of Cataclysm: Bright Nights. Rusty Twilight is the release name.
-In **v0.210.0**, create a survivor in your [web browser](#play-in-a-web-browser) or the [tile window](#play-in-a-tile-window), or start a campaign in your terminal.
+In **v0.211.0**, create a survivor in your [web browser](#play-in-a-web-browser) or the [tile window](#play-in-a-tile-window), or start a campaign in your terminal.
 All three clients [open the same save](#save-and-resume-a-mission) and share the exact same deterministic rules.
 
 Install Rust 1.75 or newer and Cargo. Run this command from the repository root and open the printed address in your browser.
@@ -171,7 +171,7 @@ Set data mods with `--mods` when starting the lobby. Build with `--features lua`
 
 ### Windows and actions that follow Bright Nights
 
-These work in new games of 0.210.0. Games that started with older rules keep them.
+These work in new games of 0.210.0 and later. Sight in the dark, drinks left in open vessels, the days of a mission and work that stops at every new enemy in sight need a new game of 0.211.0. Games that started with older rules keep them.
 
 - **Disturbed work**: waiting, crafting, reading, repairs, construction and similar work ask whether to stop when something disturbs you. **Esc** means No, and the work goes on. The main menu opens the distractions manager with **6**.
 - **Dangerous steps**: the game asks before a step into a visible danger, deep water or a neutral creature. No costs no time.
@@ -3149,7 +3149,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.210.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB (compatible with saves from v0.13.0 through v0.209.0).
+CRT v0.211.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB (compatible with saves from v0.13.0 through v0.210.0).
 A game keeps the rules of the release it started in, also after an upgrade.
 CRT can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
