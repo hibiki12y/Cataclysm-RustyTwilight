@@ -250,7 +250,7 @@ fn quick_draw_digits_stay_with_the_visible_guns() {
         controls::Mode,
     };
     let mut game = play("evacuee", "sniper_police");
-    let [rifle, pistol] = game.mission.world.quick_draws().try_into().unwrap();
+    let [pistol, rifle] = game.mission.world.quick_draws().try_into().unwrap();
     let mut desk = Table::new(&game);
     desk.press(Input::Char('*'), &mut game);
     let list = crate::view::panels::current(&game, Language::En).unwrap();
@@ -265,26 +265,33 @@ fn quick_draw_digits_stay_with_the_visible_guns() {
     };
     let frame = terminal.frame(&game, 80, 24);
     assert!(
-        frame.contains("> 1 Draw: M24") && frame.contains("  2 Draw: USP"),
+        frame.contains("> 1 Draw: USP") && frame.contains("  2 Draw: M24"),
         "{frame}"
     );
+    let mut enter = reload(&game);
+    desk.press(Input::Enter, &mut enter);
+    assert_eq!(enter.mode, Mode::Aim);
+    assert_eq!(enter.mission.world.weapon_instance(), Some(pistol.gun));
+    assert_eq!(enter.mission.world.wielded_ranged().unwrap().rounds, 12);
+
     let mut direct = reload(&game);
     desk.press(Input::Char('2'), &mut direct);
     assert_eq!(direct.mode, Mode::Aim);
-    assert_eq!(direct.mission.world.weapon_instance(), Some(pistol.gun));
-    assert_eq!(direct.mission.world.quick_draws(), [rifle]);
+    assert_eq!(direct.mission.world.weapon_instance(), Some(rifle.gun));
+    assert_eq!(direct.mission.world.quick_draws(), [pistol]);
 
     let mut other = reload(&game);
     desk.press(Input::Down, &mut other);
     desk.press(Input::Char('1'), &mut other);
-    assert_eq!(other.mission.world.weapon_instance(), Some(rifle.gun));
-    assert_eq!(other.mission.world.quick_draws(), [pistol]);
+    assert_eq!(other.mission.world.weapon_instance(), Some(pistol.gun));
+    assert_eq!(other.mission.world.quick_draws(), [rifle]);
+    assert_eq!(other.commands(), enter.commands());
 
     desk.press(Input::Char('/'), &mut game);
     desk.press(Input::Char('1'), &mut game);
     assert_eq!(game.text_field().unwrap().text, "1");
     desk.press(Input::Backspace, &mut game);
-    game.type_text("USP").unwrap();
+    game.type_text("M24").unwrap();
     desk.press(Input::Enter, &mut game);
     let mut game = reload(&game);
     let shown = crate::view::panels::current(&game, Language::Ko).unwrap();
@@ -293,7 +300,7 @@ fn quick_draw_digits_stay_with_the_visible_guns() {
     assert_eq!(shown.rows[0].shortcut, Some('2'));
     let frame = terminal.frame(&game, 80, 24);
     assert!(
-        frame.contains("> 2 Draw: USP") && !frame.contains("Draw: M24"),
+        frame.contains("> 2 Draw: M24") && !frame.contains("Draw: USP"),
         "{frame}"
     );
     let before = game.commands().to_owned();
@@ -308,7 +315,7 @@ fn quick_draw_digits_stay_with_the_visible_guns() {
     desk.press(Input::Char('2'), &mut game);
     assert_eq!(game.mode, Mode::Aim);
     assert_eq!(game.commands(), direct.commands());
-    assert_eq!(game.mission.world.weapon_instance(), Some(pistol.gun));
+    assert_eq!(game.mission.world.weapon_instance(), Some(rifle.gun));
 }
 
 /// In BN TARGET the left button can only point, even on the reticle.
