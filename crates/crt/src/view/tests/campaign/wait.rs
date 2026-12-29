@@ -1,4 +1,4 @@
-//! Timed waits on a BN map still use the numbered rest menu.
+//! An imported BN map has a sleep question and a separate numbered rest menu.
 
 use super::{
     mobility::leash::{pen_with, reload},
@@ -7,7 +7,7 @@ use super::{
 use crate::{
     client::{
         tests::{assert_same, Table},
-        Input,
+        Command, Input,
     },
     controls::{
         interrupt::{Distraction, Task},
@@ -27,6 +27,70 @@ fn by_turret(name: &str) -> Session<'static> {
             "special_attacks": {"gun": {"enabled": false, "cooldown": 0}}
         }]);
     })
+}
+
+/// The sleep key used to open a wait. Restore both pages of the sleep
+/// question, cancel for free and compare a real attempt with its replay.
+#[test]
+fn imported_sleep_asks_before_setting_an_alarm() {
+    let mut game = by_turret("sleep-alarm");
+    let mut table = Table::new(&game);
+    let choose = |row| Command::Choose {
+        panel: "sleep".into(),
+        row,
+        action: '.',
+    };
+    table.done(Command::Panel { id: "sleep".into() }, &mut game);
+    let mut prompt = reload(&game);
+    let list = current(&prompt, Language::En).unwrap();
+    assert_eq!(list.id, "sleep");
+    assert!(list.title.contains("Are you sure you want to sleep?"));
+    assert!(current(&prompt, Language::Ko)
+        .unwrap()
+        .title
+        .contains("주무시겠습니까"));
+    table.done(choose(11), &mut prompt);
+    assert_eq!(prompt.mode, Mode::Move);
+    assert!(prompt.commands().is_empty());
+    assert_eq!(prompt.mission.world.elapsed_moves(), 0);
+
+    table.done(choose(10), &mut game);
+    let mut alarm = reload(&game);
+    assert!(current(&alarm, Language::En)
+        .unwrap()
+        .title
+        .contains("Set an alarm?"));
+    assert!(alarm.commands().is_empty());
+    assert_eq!(alarm.mission.world.elapsed_moves(), 0);
+    table.done(choose(3), &mut alarm);
+    assert_eq!(alarm.commands(), "{sleep:3:.}");
+    assert_eq!(alarm.mission.world.alarm_at(), Some(1_080_000));
+    assert_same(&alarm, &replayed(&alarm), "sleep with an alarm");
+
+    table.done(choose(1), &mut game);
+    assert_eq!(game.commands(), "{sleep:1:.}");
+    assert_eq!(game.mission.world.alarm_at(), None);
+    assert!(game.mission.world.elapsed_moves() > 0);
+    assert_same(&game, &replayed(&game), "sleep without an alarm");
+}
+
+/// A prior rest menu can be saved before the duration is chosen. Resume
+/// it and check that Z still selects a five-minute sleep, not a wait.
+#[test]
+fn imported_sleep_keeps_numbered_rest_records() {
+    let mut game = by_turret("sleep-numbered");
+    let mut table = Table::new(&game);
+    table.type_keys("~z", &mut game);
+    let mut saved = reload(&game);
+    assert_eq!(saved.mode, Mode::Rest);
+    assert!(saved.sleeping);
+    assert_eq!(saved.wait_moves('2'), Some(30_000));
+    table.press(Input::Char('2'), &mut saved);
+    assert_eq!(saved.commands(), "~z2");
+    assert_same(&saved, &replayed(&saved), "numbered sleep");
+    table.type_keys("a3", &mut game);
+    assert_eq!(game.commands(), "~za3");
+    assert_same(&game, &replayed(&game), "numbered alarm");
 }
 
 /// A nearby enemy must leave the remaining time up to the player. Save the

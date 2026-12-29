@@ -84,7 +84,14 @@ pub(crate) const BEDTIME: PanelDef = PanelDef {
     label: ("잠자기", "Sleep"),
     available: |game| {
         let world = &game.mission.world;
-        game.mission.scenario_world() && !game.mission.phase.finished() && world.needs().is_some()
+        // BN asks passengers, but not a driver or a mounted survivor.
+        let imported = game.mission.bn_world().is_some()
+            && !world.is_riding()
+            && world.remote_vehicle().is_none()
+            && (world.boarded_vehicle().is_none() || world.passenger_only());
+        (game.mission.scenario_world() || imported)
+            && !game.mission.phase.finished()
+            && world.needs().is_some()
     },
     open: |_| Step::Free,
     content: bedtime,

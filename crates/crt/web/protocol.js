@@ -2050,6 +2050,7 @@ export function translateDomKey(event, snapshot, opts = {}) {
   const hasModifier = Boolean(event.ctrlKey || event.altKey || event.metaKey);
 
   const scenario = keymap === 'bn' && snapshot?.overmap_mini?.kind === 'scenario';
+  const importedWorld = keymap === 'bn' && snapshot?.overmap_mini?.kind === 'bn';
   const isNumpad = Object.hasOwn(CODE_TO_NUMPAD, event.code ?? '') || event.location === 3;
   const gameKey = keymap === 'bn' && !snapshot?.editing && !snapshot?.question && !snapshot?.lesson;
   if (!gameKey && (event.isComposing || event.key === 'Process')) return null;
@@ -2135,6 +2136,9 @@ export function translateDomKey(event, snapshot, opts = {}) {
       if (effectiveKey === 'z') return local('zoom_in');
       if (effectiveKey === 'Z') return local('zoom_out');
     }
+    if (importedWorld && snapshot.mode === 'panel' && !snapshot.map && snapshot.list?.id === 'sleep') {
+      return scenarioKey(effectiveKey, event, snapshot, opts);
+    }
     if (
       effectiveKey === 'Home' &&
       !isNumpad &&
@@ -2171,6 +2175,10 @@ export function translateDomKey(event, snapshot, opts = {}) {
       snapshot?.status?.slots?.selected == null,
   );
   if (onIdleMap) {
+    // Imported worlds keep | for numbered waits, but $ asks about sleep first.
+    if (importedWorld && effectiveKey === '$') {
+      return event.repeat || snapshot.hud?.finished ? null : panel('sleep');
+    }
     if (effectiveKey === 'Tab') {
       return { kind: 'local', action: 'noop' };
     }

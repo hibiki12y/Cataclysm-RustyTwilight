@@ -1865,6 +1865,12 @@ const UILISTS = new Set([
   'sleep', 'sleep-question', 'vehicle-turrets', 'wait', 'water-extract', 'work', 'zone-activities',
 ]);
 
+// Imported worlds use the BN menu and key legend for the sleep question.
+function usesBnMenu(snapshot, keymap) {
+  const kind = snapshot.overmap_mini?.kind;
+  return keymap === 'bn' && (kind === 'scenario' || (kind === 'bn' && snapshot.list?.id === 'sleep'));
+}
+
 /**
  * Renders the fullscreen BN 2-pane `ListPanel` (Inventory `i`, Crafting `&`,
  * Nearby `,`, Homestead `*`, Vehicle `^`, etc.) matching `src/inventory_ui.cpp`
@@ -2032,8 +2038,8 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
   listModal.dataset.panel = list.id;
   const nearby = list.id === 'listitems' && list.nearby;
   listModal.dataset.nearby = nearby ? 'true' : 'false';
-  listModal.dataset.uilist = String((UILISTS.has(list.id) || list.id === 'zones' && !zoneManager(list)) && !list.passage && !list.edit && handlers.keymap === 'bn' &&
-    snapshot.overmap_mini?.kind === 'scenario');
+  listModal.dataset.uilist = String((UILISTS.has(list.id) || list.id === 'zones' && !zoneManager(list)) &&
+    !list.passage && !list.edit && usesBnMenu(snapshot, handlers.keymap));
   if (list.id === 'listitems' && handlers.keymap === 'bn' && snapshot.overmap_mini?.kind === 'scenario') {
     const view = {};
     nearbyViews.set(listModal, view);
@@ -3019,7 +3025,7 @@ function sleepEscapeLabel(snapshot, lang) {
 }
 
 function menuLegend(snapshot, canMutate, lang, handlers, overmap) {
-  const bn = canMutate && handlers.keymap === 'bn' && snapshot.overmap_mini?.kind === 'scenario';
+  const bn = canMutate && usesBnMenu(snapshot, handlers.keymap);
   const footer = el('div', 'modal-footer bn-legend-bar' + (bn ? ' scenario-legend' : ''));
   const controls = bn ? el('div', 'scenario-controls') : footer;
   const nearby = handlers.keymap === 'bn' && snapshot.overmap_mini?.kind === 'scenario' &&
@@ -3092,7 +3098,7 @@ function menuLegend(snapshot, canMutate, lang, handlers, overmap) {
 
 function appendLegendKey(button, item, snapshot, { keymap, projection }) {
   if (!item.key) return;
-  const k = keymap === 'bn' && snapshot.overmap_mini?.kind === 'scenario'
+  const k = usesBnMenu(snapshot, keymap)
     ? contextKey(item.key, snapshot, projection) : formatShortcut(item.key, snapshot.list?.actions);
   if (!k) return;
   if (keymap === 'bn' && snapshot.list?.id === 'listitems') {
