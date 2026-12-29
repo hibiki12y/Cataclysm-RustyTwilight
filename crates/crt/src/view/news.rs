@@ -93,6 +93,14 @@ pub(crate) fn called(species: &str, name: Option<&str>) -> String {
     name.map_or_else(|| species.to_owned(), |name| format!("{species}: {name}"))
 }
 
+pub(crate) fn immovable(ko: &str, en: &str) -> Message {
+    Message::new(
+        Tone::Warn,
+        &format!("{ko}(을)를 밀어낼 수 없습니다."),
+        &format!("You cannot move the {en} out of the way."),
+    )
+}
+
 /// BN `game::place_player` about a friend on the square.
 fn friend(catalog: &Catalog, news: &FriendNews) -> Message {
     let [ko, en] = [Language::Ko, Language::En].map(|language| {
@@ -107,11 +115,7 @@ fn friend(catalog: &Catalog, news: &FriendNews) -> Message {
             format!("{ko}와(과) 자리를 바꾸었습니다."),
             format!("You displace the {en}."),
         ),
-        FriendMove::Stuck => (
-            Tone::Warn,
-            format!("{ko}(을)를 밀어낼 수 없습니다."),
-            format!("You cannot move the {en} out of the way."),
-        ),
+        FriendMove::Stuck => return immovable(&ko, &en),
         FriendMove::Pushed => (
             Tone::Plain,
             format!("{ko}(을)를 바깥으로 밀어냈습니다."),

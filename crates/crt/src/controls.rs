@@ -1865,26 +1865,34 @@ impl<'a> Session<'a> {
     }
 }
 
-/// Why a rider cannot take that step.
-/// BN's refusal in `avatar_action::move` to displace a friend.
+/// BN's refusal in `avatar_action::move` to displace a friend. Over a border
+/// the refusal of `game::place_player` is here too, because no step begins.
 fn friend_warning(world: &World<'_>, action: Action) -> Option<Message> {
     let Action::Step(dir) = action else {
         return None;
     };
-    let friend = world.fixed_friend(dir)?;
+    let (friend, fixed) = world
+        .fixed_friend(dir)
+        .map(|m| (m, true))
+        .or_else(|| world.edge_friend_in_the_way(dir))?;
     let [ko, en] = [crate::view::Language::Ko, crate::view::Language::En].map(|l| {
         crate::view::news::called(
             l.creature_name(world, friend),
             world.pet_display_name(friend),
         )
     });
-    Some(Message::new(
-        Tone::Warn,
-        &format!("{ko}(을)를 옮길 수 없습니다."),
-        &format!("You can't displace your {en}."),
-    ))
+    Some(if fixed {
+        Message::new(
+            Tone::Warn,
+            &format!("{ko}(을)를 옮길 수 없습니다."),
+            &format!("You can't displace your {en}."),
+        )
+    } else {
+        crate::view::news::immovable(&ko, &en)
+    })
 }
 
+/// Why a rider cannot take that step.
 fn seat_warning(world: &World<'_>, action: Action) -> Option<Message> {
     let Action::Step(direction) = action else {
         return None;

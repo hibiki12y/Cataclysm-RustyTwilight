@@ -900,7 +900,7 @@ pub(super) fn dose_denial_words(
             .text("피울 도구가 필요합니다.", "You need a smoking apparatus.")
             .into(),
         DoseDenial::NoFire => language
-            .text("불이 필요합니다.", "You need a source of fire!")
+            .text("불씨가 필요합니다!", "You need a source of fire!")
             .into(),
         DoseDenial::Smoking => language
             .text("이미 피우고 있습니다.", "You're already smoking.")

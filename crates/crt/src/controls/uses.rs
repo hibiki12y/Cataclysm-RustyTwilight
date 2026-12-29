@@ -5,7 +5,8 @@ use std::collections::BTreeSet;
 use crate::messages::Message;
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{
-    combat_tool_needs_square, Direction, ItemUse, Point, UseRule, World, CAMERA_WIPE_SLOT,
+    combat_tool_needs_square, Direction, ItemUse, Point, UseActions, UseRule, World,
+    CAMERA_WIPE_SLOT,
 };
 
 use super::{
@@ -37,62 +38,21 @@ pub(crate) const PANEL: PanelDef = PanelDef {
 
 pub(crate) mod actions;
 mod bombs;
+pub(crate) mod questions;
 mod recreation;
 pub(crate) mod traps;
 
-/// A shortcut may switch a reversible tool or read an instrument. Unknown
-/// uses, timers, remedies and anything that can start a fire need a choice.
-fn immediate_use(world: &World, it: &ItemUse) -> bool {
-    if it.denial.is_some() || it.one_way || world.fuse_burning(it.item) {
-        return false;
-    }
-    let UseRule::Transform(change) = &it.action.rule else {
-        return matches!(
-            it.action.action.as_str(),
-            "WEATHER_TOOL" | "weigh_self" | "RADGLOVE" | "unfold_vehicle"
-        );
-    };
-    // BN pulls the pin at once, and asks only for the time of a timer.
-    if world.use_arms(it.item, it.slot) {
-        return !world.use_asks_timer(it.item, it.slot);
-    }
-    let data = world.map().catalog();
-    let Some(target) = data.item_definition(&change.target) else {
-        return false;
-    };
-    !change.set_timer
-        && change.countdown <= 0
-        && change.need_fire == 0
-        && change.target_charges.is_none()
-        && !target.flags.contains("BOMB")
-        && !target.flags.contains("DANGEROUS")
-        && (!change.active || target.flags.iter().any(|flag| flag.starts_with("LIGHT_")))
-        && target.uses.values().any(|action| {
-            matches!(&action.rule, UseRule::Transform(reverse)
-                if reverse.target == world.item_id(it.kind))
-        })
-}
-
-/// Whether the use begins with a question for a square or with a list of its
-/// own, so that nothing is done before the player answers. `inscribe` offers
-/// the square and the things in the bag, and keeps the window for that.
-fn asks_itself(world: &World, it: &ItemUse) -> bool {
-    let action = it.action.action.as_str();
-    it.denial.is_none()
-        && (combat_tool_needs_square(action)
-            || action == "ARTIFACT" && world.artifact_needs_square(it.item)
-            || matches!(
-                action,
-                "CAPTURE_MONSTER_ACT"
-                    | "DIRECTIONAL_HOLOGRAM"
-                    | "LADDER"
-                    | "MIND_SPLICER"
-                    | "RADIO_MOD"
-                    | "cloning_syringe"
-                    | "deploy_furn"
-                    | "deploy_tent"
-                    | "paint_stuff"
-            ))
+/// Whether BN opens a menu of its own for the use: the body parts of a remedy,
+/// the ammunition of a belt, or what to do with the device. The page of the
+/// item takes the place of that menu.
+fn has_menu(it: &ItemUse) -> bool {
+    matches!(
+        it.action.rule,
+        UseRule::Heal(_) | UseRule::Cauterize(_) | UseRule::AmmoBelt(_)
+    ) || matches!(
+        it.action.action.as_str(),
+        "CAMERA" | "RADIOCAR" | "RADIOCARON" | "RADIOCONTROL" | "inscribe"
+    )
 }
 
 /// A holster, sewing tool or bandolier has a page in the same list as the
@@ -145,7 +105,7 @@ impl Session<'_> {
     }
 
     /// Both inventory Activate and Apply wielded must keep the chosen copy.
-    /// Execute only an unambiguous safe action through normal panel history.
+    /// A single use runs at once through the normal panel history.
     pub(crate) fn activate_item(&mut self, id: u64) -> Result<()> {
         ensure!((PANEL.available)(self), "item use is unavailable");
         let world = &self.mission.world;
@@ -180,30 +140,11 @@ impl Session<'_> {
             let message = Message::new(Tone::Warn, &why(Language::Ko), &why(Language::En));
             return self.back_to_map(Err(Said(message).into()));
         }
-        if gear.is_none()
-            && tool.is_none()
-            && single
-            && first.is_some_and(|it| immediate_use(world, it))
-        {
-            self.cancel();
-            self.perform(&PANEL, selected, Deed::Act('.'))?;
-            return Ok(());
-        }
-        // BN `avatar::invoke_item`: a single use asks its own question.
-        if gear.is_none()
-            && tool.is_none()
-            && single
-            && first.is_some_and(|it| asks_itself(world, it))
-        {
+        // BN `avatar::invoke_item`: a single use starts at once. It asks its
+        // own questions.
+        if gear.is_none() && tool.is_none() && single && first.is_some_and(|it| !has_menu(it)) {
             return self.apply_once(selected);
         }
-        let asks = gear.is_none()
-            && tool.is_none()
-            && single
-            && first.is_some_and(|it| {
-                it.denial.is_none()
-                    && (world.use_asks_timer(it.item, it.slot) || it.action.action == traps::ACTION)
-            });
         // BN `invoke_item` asks only about the uses of this item.
         let page = page_for(id).context("no such item")?;
         self.open_panel(PANEL.id)?;
@@ -211,8 +152,7 @@ impl Session<'_> {
             key: page,
             row: NO_ROW,
         });
-        let key = if asks { '.' } else { super::panels::SELECT };
-        self.pick(PANEL.id, selected, key)
+        self.pick(PANEL.id, selected, super::panels::SELECT)
     }
 
     /// Whether a direction now answers the question of a used item. BN acts at
@@ -236,9 +176,20 @@ impl Session<'_> {
         self.back_to_map(result)
     }
 
-    /// Use a tool with one action from another screen.
+    /// Use an item with one action from another screen. The list of all uses
+    /// does not stay behind it.
     fn apply_once(&mut self, row: u64) -> Result<()> {
         let result = self.begin(PANEL.id, row, Deed::Act('.'));
+        let asks = |menu: &super::PanelMenu| {
+            menu.cursor.is_some() || menu.edit.is_some() || !menu.pages.is_empty()
+        };
+        if result.is_ok()
+            && self
+                .panel()
+                .is_some_and(|menu| menu.id == PANEL.id && !asks(menu))
+        {
+            self.cancel();
+        }
         self.back_to_map(result)
     }
 
@@ -256,6 +207,19 @@ impl Session<'_> {
     }
 }
 
+/// The use of food or medicine, which BN's "Use item" lists too. It is consumed
+/// as from the list of food. A bottle only shows the medicine in it.
+pub(crate) fn consumed_use<'a>(world: &'a World, id: u64) -> Option<&'a UseActions> {
+    let it = world.instance(id).filter(|it| it.position.is_none())?;
+    world.food(id)?;
+    let data = world.map().catalog();
+    let inside = world.contents(id).map(|contents| contents.kind);
+    let medicine = |kind| data.food_details(kind).is_some_and(|d| d.category == "MED");
+    let kind = inside.filter(|&kind| medicine(kind)).unwrap_or(it.kind);
+    let uses = &world.item_definition(kind)?.uses;
+    (!uses.is_empty()).then_some(uses)
+}
+
 /// The items that BN's "Use item" lists: everything with a use of its own.
 pub(super) fn usable_items(world: &World) -> BTreeSet<u64> {
     let uses = world.item_uses();
@@ -266,7 +230,10 @@ pub(super) fn usable_items(world: &World) -> BTreeSet<u64> {
         .chain(world.tool_uses().iter().map(|it| it.item))
         .collect();
     for it in world.instances().filter(|it| it.position.is_none()) {
-        if gear_row(world, it.id).is_some() || super::items::selector::direct_use(world, it.id) {
+        if gear_row(world, it.id).is_some()
+            || super::items::selector::direct_use(world, it.id)
+            || consumed_use(world, it.id).is_some()
+        {
             items.insert(it.id);
         }
     }
@@ -336,6 +303,16 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     if slot >= CAMERA_WIPE_SLOT {
         return care::wipe(game, item, deed);
     }
+    if *deed == Deed::Act('.') {
+        if let Some(question) = questions::before(&game.mission.world, item, slot) {
+            return gadget_uses::ask_page(question, item, slot as u64).context("too many items");
+        }
+    }
+    run(game, item, slot, deed)
+}
+
+/// Do the use. BN's question about it is answered.
+fn run(game: &mut Session, item: u64, slot: usize, deed: &Deed) -> Result<Step> {
     let world = &mut game.mission.world;
     let (_, action) = world.use_action(item, slot).context("no such item")?;
     // The capture action of BN is the one that asks for a square.
@@ -1168,7 +1145,7 @@ mod tests {
         session.mission.last = Some((refused, 0));
         check_frames(&session, |language| {
             vec![language
-                .text("불이 필요합니다.", "You need a source of fire!")
+                .text("불씨가 필요합니다!", "You need a source of fire!")
                 .to_owned()]
         });
 
@@ -1301,7 +1278,7 @@ mod tests {
         check_frames(&game, |language| {
             let text = |ko: &str, en: &str| language.text(ko, en).to_owned();
             vec![
-                text("가두기/내려놓기", "Capture/place"),
+                text("포획/배치하기", "Capture/place"),
                 "Labrador mutt 1/10".into(),
             ]
         });

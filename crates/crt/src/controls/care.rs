@@ -2,13 +2,15 @@
 //! regulator of a diving tank, the oxygen bottle, the blood draw kit, a
 //! camera's storage and pet food for a person. The words are BN's.
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, Context, Result};
 use crt_core::{
     BloodDraw, Direction, Item, OxygenEffect, Point, ResidentFeedingOutcome, TowelOutcome, World,
 };
 
 use super::{
+    gadget_uses,
     panels::{Deed, Step},
+    uses::questions::Question,
     Session,
 };
 use crate::{messages::Message, view::marks::Tone};
@@ -26,9 +28,6 @@ fn name(world: &World, kind: Item) -> String {
     def.map_or(world.item_id(kind), |def| &def.name).to_owned()
 }
 
-/// The key that draws one's own blood although a body lies here.
-pub(crate) const OWN_BLOOD: char = 'o';
-
 /// Erase the photographs of a camera.
 pub(super) fn wipe(game: &mut Session, item: u64, deed: &Deed) -> Result<Step> {
     if *deed != Deed::Act('.') {
@@ -45,8 +44,8 @@ pub(super) fn wipe(game: &mut Session, item: u64, deed: &Deed) -> Result<Step> {
 
 /// Pet food for a person: first the square, as BN's choice of a target.
 fn feed(game: &mut Session, item: u64, deed: &Deed) -> Result<Step> {
-    let world = &mut game.mission.world;
-    let at: Point = match *deed {
+    let world = &game.mission.world;
+    let at = match *deed {
         Deed::Square(at) => at,
         Deed::Act('.') => {
             return Ok(Step::Square {
@@ -55,6 +54,15 @@ fn feed(game: &mut Session, item: u64, deed: &Deed) -> Result<Step> {
         }
         _ => return Err(anyhow!("no such action")),
     };
+    if world.npc_at(at).is_none() {
+        return Err(anyhow!("no resident there"));
+    }
+    gadget_uses::ask_page_at(Question::FeedPerson, item, at).context("too many items")
+}
+
+/// Put the pet food into the mouth of the person on the square.
+pub(super) fn feed_person(game: &mut Session, item: u64, at: Point) -> Result<Step> {
+    let world = &mut game.mission.world;
     let player = world.player();
     let dir = Direction::ALL
         .into_iter()
@@ -66,7 +74,6 @@ fn feed(game: &mut Session, item: u64, deed: &Deed) -> Result<Step> {
     let person = world
         .npc_at(at)
         .map_or_else(String::new, |n| n.name.clone());
-    // The choice of the square is the answer to BN's question.
     let message = match world.offer_resident_pet_food(dir, item, true)? {
         ResidentFeedingOutcome::Tolerated => Message::new(
             Tone::Plain,
@@ -124,12 +131,18 @@ fn blood(drawn: BloodDraw) -> Message {
     Message::new(tone, ko, en)
 }
 
+/// Draw blood from the body here, or from the survivor.
+pub(super) fn draw_blood(game: &mut Session, item: u64, from_corpse: bool) -> Result<Step> {
+    let message = blood(game.mission.world.draw_blood(item, from_corpse)?);
+    game.tell(message);
+    Ok(Step::Changed)
+}
+
 pub(super) fn choose(game: &mut Session, item: u64, action: &str, deed: &Deed) -> Result<Step> {
     if action == "PETFOOD" {
         return feed(game, item, deed);
     }
-    let own = action == "BLOOD_DRAW" && *deed == Deed::Act(OWN_BLOOD);
-    if *deed != Deed::Act('.') && !own {
+    if *deed != Deed::Act('.') {
         return Err(anyhow!("no such action"));
     }
     let world = &mut game.mission.world;
@@ -162,8 +175,8 @@ pub(super) fn choose(game: &mut Session, item: u64, action: &str, deed: &Deed) -
             breath(effect, &item_name)
         }
         "BLOOD_DRAW" => {
-            let corpse = !own && world.can_draw_corpse_blood();
-            blood(world.draw_blood(item, corpse)?)
+            let corpse = world.blood_corpse().is_some();
+            return draw_blood(game, item, corpse);
         }
         _ => return Err(anyhow!("no such action")),
     };
@@ -377,13 +390,17 @@ mod more_tests {
     use super::tests::{check_frames, game, pick, reload, row_of, said};
     use super::*;
     use crate::{
-        client::tests::{assert_same, Table},
+        client::{
+            tests::{assert_same, Table},
+            Input,
+        },
         controls::{panels::Deed, uses::PANEL},
     };
     use crt_core::{Direction, CAMERA_WIPE_SLOT};
 
-    /// Without a body the kit draws the survivor's own blood into its tube,
-    /// and a full tube says so. The history replays to the same game.
+    /// Without a body the kit asks for the survivor's own blood, as BN does. No
+    /// is chosen first and draws nothing. Yes fills the tube, and a full tube
+    /// says so. The history replays to the same game.
     #[test]
     fn the_kit_draws_blood_from_the_menu() {
         let (mut game, ids) = game(&["vacutainer"]);
@@ -393,6 +410,12 @@ mod more_tests {
         let mut table = Table::new(&game);
         let row = row_of(&game, ids[0], "BLOOD_DRAW");
         pick(&mut table, row, &mut game);
+        check_frames(&game, ["자신의 피를 뽑습니까?", "Draw your own blood?"]);
+        table.press(Input::Enter, &mut game);
+        assert!(game.panel().is_none());
+        assert!(game.mission.world.contents(ids[0]).is_none());
+        pick(&mut table, row, &mut game);
+        table.press(Input::Char('y'), &mut game);
         said(&game, "You drew your own blood");
         assert!(game.mission.world.contents(ids[0]).is_some());
         let game_again = reload(&game);
@@ -445,8 +468,8 @@ mod more_tests {
     }
 
     /// Pet food is offered only when a person stands beside the survivor. The
-    /// menu asks for the square, the food is used up and the history replays
-    /// to the same game.
+    /// menu asks for the square and then BN's question, which starts on No. Yes
+    /// uses the food up, and the history replays to the same game.
     #[test]
     fn pet_food_is_put_into_a_persons_mouth() {
         let offered = |game: &Session, item: u64| {
@@ -474,10 +497,21 @@ mod more_tests {
             .position;
         let row = row_of(&game, food, "PETFOOD");
         game.open_panel(PANEL.id).unwrap();
-        check_frames(&game, ["정말 사람에게", "Really feed a person?"]);
-        game.choose(PANEL.id, row, Deed::Act('.')).unwrap();
-        game.choose(PANEL.id, row, Deed::Square(at)).unwrap();
-        assert!(game.mission.world.instance(food).is_none());
+        let mut table = Table::new(&game);
+        for (key, left) in [(Input::Enter, true), (Input::Char('y'), false)] {
+            if !left {
+                // The log keeps the answer No, and a replay does not know it.
+                (game, _) = self::game(&["dogfood"]);
+            }
+            game.open_panel(PANEL.id).unwrap();
+            game.choose(PANEL.id, row, Deed::Act('.')).unwrap();
+            game.choose(PANEL.id, row, Deed::Square(at)).unwrap();
+            let asked = ["정말 사람에게", "Are you sure you want to feed a person"];
+            check_frames(&game, asked);
+            table.press(key, &mut game);
+            assert!(game.panel().is_none());
+            assert_eq!(game.mission.world.instance(food).is_some(), left);
+        }
         let history = game.commands.clone();
         let (mut again, _) = self::game(&["dogfood"]);
         again.replay(&history).unwrap();
