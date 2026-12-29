@@ -43,7 +43,8 @@ pub(super) fn preview(language: Language, world: &World, it: &ItemUse) -> Option
 /// The answer of a lit bomb in Korean, with the time that is left.
 pub(super) fn ticking(world: &World, it: &ItemUse) -> String {
     let left = world.charge_stats(it.item).map_or(0, |stats| stats.fuse);
-    format!("이미 켜져 있습니다. {left}초 뒤 터지니 던지거나 멀리 피하세요.")
+    let item = Language::Ko.item_name_of(world, it.kind);
+    format!("이미 {item}의 타이머가 작동되었습니다. {left}초 뒤 터지니 멀리 떨어지는 편이 좋을 것 같습니다.")
 }
 
 /// BN writes the direction of a sound that comes from out of sight.
@@ -69,7 +70,7 @@ fn words(language: Language, world: &World, sound: BombSound) -> String {
         // `explosion_funcs::regular`.
         BombSound::Blast(180..) => text("거대한 폭발음", "a huge explosion!"),
         BombSound::Blast(120..) => text("폭발음", "an explosion!"),
-        BombSound::Blast(_) => text("크게 터지는 소리", "a loud pop!"),
+        BombSound::Blast(_) => text("큰 폭음", "a loud pop!"),
         BombSound::Flash => text("거대한 펑 소리", "a huge boom!"),
         BombSound::Tick(kind) => {
             let data = world.map().catalog();
@@ -85,10 +86,11 @@ fn words(language: Language, world: &World, sound: BombSound) -> String {
                 Some(ThrownTool::Firecracker | ThrownTool::FirecrackerPack)
             );
             let english = own.unwrap_or(if hissing { "ssss…" } else { "Tick!" });
-            let korean = if english.starts_with("Tick") {
-                "째깍 소리"
-            } else {
-                "치익 하는 소리"
+            let korean = match english {
+                "Tick!" => "째깍",
+                "Hiss." => "쉬익",
+                it if it.starts_with("Tick") => "틱",
+                _ => "치이익",
             };
             let mut line = text(korean, english);
             // BN `ensure_punctuation`.
@@ -114,19 +116,27 @@ fn cries(game: &Mission) -> Vec<Message> {
                 let sound = words(language, world, cry.sound);
                 let (ko, en) = match look_bearing(here, cry.at) {
                     None => (
-                        format!("바로 곁에서 {sound}가 들립니다."),
+                        format!("{sound}이 주변에서 들렸습니다."),
                         format!("From your position you hear {sound}"),
                     ),
                     Some(way) if !cry.seen => {
                         let way = bearing(language, way);
                         (
-                            format!("{way}에서 {sound}가 들립니다."),
+                            format!("{way}에서 {sound}이 들립니다."),
                             format!("From the {way} you hear {sound}"),
                         )
                     }
-                    Some(_) => (format!("{sound}가 들립니다."), format!("You hear {sound}")),
+                    Some(_) => (
+                        format!("{sound}을 들었습니다."),
+                        format!("You hear {sound}"),
+                    ),
                 };
-                Some(language.text(&ko, &en).replace("음가 ", "음이 "))
+                Some(
+                    language
+                        .text(&ko, &en)
+                        .replace("소리이 ", "소리가 ")
+                        .replace("소리을 ", "소리를 "),
+                )
             })
         })
         .collect()
@@ -158,11 +168,17 @@ pub(super) fn news(game: &Mission) -> Vec<Message> {
                 _ => ("파편", "the shrapnel"),
             };
             let (hurt_ko, hurt_en) = if dealt > 0 {
-                (format!("피해 {dealt}"), format!("taking {dealt} damage"))
+                (
+                    format!("{dealt} 피해를 받습니다"),
+                    format!("taking {dealt} damage"),
+                )
             } else {
-                ("피해 없음".to_owned(), "but takes no damage".to_owned())
+                (
+                    "피해를 받지 않습니다".to_owned(),
+                    "but takes no damage".to_owned(),
+                )
             };
-            let ko = format!("{who}: {ko}에 맞음, {hurt_ko}.");
+            let ko = format!("{who}이(가) {ko}에 맞아, {hurt_ko}.");
             let en = format!("{who} is hit by {en}, {hurt_en}.");
             Some(view.language.text(&ko, &en).to_owned())
         }));
@@ -176,6 +192,13 @@ pub(super) fn news(game: &Mission) -> Vec<Message> {
             Tone::Danger,
             "폭발에 휘말렸습니다!",
             "You're caught in the explosion!",
+        ));
+    }
+    if game.world.pulse_drained() {
+        news.push(Message::new(
+            Tone::Danger,
+            "EMP 폭발 때문에 내장 전력을 상실했습니다.",
+            "The EMP blast drains your power.",
         ));
     }
     news

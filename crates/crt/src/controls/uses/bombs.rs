@@ -17,7 +17,7 @@ pub(super) fn set_timer(game: &mut Session, item: u64, slot: usize, deed: &Deed)
             return Ok(Step::Text {
                 field: TIMER,
                 label: (
-                    "타이머를 몇 초로 맞출까요? (0은 취소)",
+                    "타이머를 몇 초로 지정할까요? (0은 취소)",
                     "Set the timer to (0 to cancel)?",
                 ),
                 text: String::new(),
@@ -33,7 +33,11 @@ pub(super) fn set_timer(game: &mut Session, item: u64, slot: usize, deed: &Deed)
     };
     if turns == 0 {
         // BN closes the question and says so.
-        game.observe_message(Message::new(Tone::Plain, "그만둡니다.", "Never mind."));
+        game.observe_message(Message::new(
+            Tone::Plain,
+            "아무것도 하지 않습니다.",
+            "Never mind.",
+        ));
         return Ok(Step::Close);
     }
     let world = &mut game.mission.world;
@@ -42,7 +46,7 @@ pub(super) fn set_timer(game: &mut Session, item: u64, slot: usize, deed: &Deed)
     let (ko, en) = (named(Language::Ko), named(Language::En));
     game.tell(Message::new(
         Tone::Warn,
-        &format!("{ko}의 타이머를 {turns}초로 맞췄습니다."),
+        &format!("{ko}의 타이머를 {turns}초로 설정합니다."),
         &format!("You set the timer on the {en}'s to {turns}."),
     ));
     Ok(Step::Then(After::Map))

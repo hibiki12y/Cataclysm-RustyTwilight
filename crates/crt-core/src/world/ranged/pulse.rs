@@ -199,12 +199,18 @@ impl World<'_> {
         false
     }
 
+    /// The last action drained bionic power with an EMP, which BN tells.
+    pub fn pulse_drained(&self) -> bool {
+        self.pulse_drained
+    }
+
     fn emp_power(&mut self) {
         let available = (self.bionic_power_j() / 1000).min(1000);
         if available > 0 {
             let minimum = available / 3 + 1;
             let lost = minimum + self.pulse_rolls().below(available - minimum + 1);
             self.change_implant_power(-(lost as i64) * 1000);
+            self.pulse_drained = true;
         }
     }
 

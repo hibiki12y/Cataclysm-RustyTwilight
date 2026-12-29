@@ -115,7 +115,9 @@ pub(crate) fn heard_for(game: &Session) -> Heard {
         let dist = cry.at.x.abs_diff(here.x).max(cry.at.y.abs_diff(here.y));
         push_cue(&mut sounds, id, variant, base, u32::from(dist) / 2, false);
     }
-    if let Some(ranged) = world.ranged_report() {
+    // A throw is silent, and a blast has no path and its own sound above.
+    let shot = world.ranged_report();
+    if let Some(ranged) = shot.filter(|it| it.thrown.is_none() && !it.path.is_empty()) {
         let dist = u32::from(ranged.target.x.abs_diff(world.player().x))
             .max(u32::from(ranged.target.y.abs_diff(world.player().y)));
         push_cue(&mut sounds, "fire_gun", "default", 100, dist / 2, deaf);

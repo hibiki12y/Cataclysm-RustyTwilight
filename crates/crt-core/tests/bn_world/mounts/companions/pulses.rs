@@ -277,6 +277,7 @@ fn emp_drains_only_exposed_power_sources_once() {
     assert_eq!(levels(&after), [87, 0, 0, 160]);
     assert_eq!(after.battery(cell).unwrap().charges, 25);
     assert!(after.bionic_power_j() <= 66_000);
+    assert!(after.pulse_drained(), "the log tells the loss");
     let power = after.bionic_power_j();
     let mut copy = resume_from(powered(), &after);
     copy.advance_time(200).unwrap();

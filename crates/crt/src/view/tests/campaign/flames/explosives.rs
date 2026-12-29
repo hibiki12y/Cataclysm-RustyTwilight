@@ -227,8 +227,13 @@ fn a_bomb_is_heard_and_names_its_victims() {
         );
     };
     has(Language::En, "From your position you hear ssss...");
-    has(Language::Ko, "바로 곁에서 치익 하는 소리가 들립니다.");
+    has(Language::Ko, "치이익이 주변에서 들렸습니다.");
     has(Language::En, "You're caught in the explosion!");
     has(Language::Ko, "폭발에 휘말렸습니다!");
     has(Language::En, "is hit by the explosion, taking");
+    has(Language::Ko, "이(가) 폭발에 맞아, ");
+    // A blast is no gunshot, although both leave a report.
+    let cues = crate::client::sounds::heard_for(&s).sounds;
+    assert!(cues.iter().any(|cue| cue.id == "explosion"), "{cues:?}");
+    assert!(cues.iter().all(|cue| cue.id != "fire_gun"), "{cues:?}");
 }
