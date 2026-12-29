@@ -181,7 +181,7 @@ const RULES: &[Rule] = &[
     Rule {
         action: "unfold_vehicle",
         wave: gates::VEH_WORKSHOP,
-        label: "Unfold vehicle",
+        label: "Unfold",
     },
     Rule {
         action: "deploy_furn",

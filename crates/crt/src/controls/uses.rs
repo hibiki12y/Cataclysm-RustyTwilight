@@ -47,7 +47,7 @@ fn immediate_use(world: &World, it: &ItemUse) -> bool {
     let UseRule::Transform(change) = &it.action.rule else {
         return matches!(
             it.action.action.as_str(),
-            "WEATHER_TOOL" | "weigh_self" | "RADGLOVE"
+            "WEATHER_TOOL" | "weigh_self" | "RADGLOVE" | "unfold_vehicle"
         );
     };
     let data = world.map().catalog();
@@ -220,6 +220,7 @@ pub(super) fn usable_items(world: &World) -> BTreeSet<u64> {
         .iter()
         .map(|it| it.item)
         .filter(|&id| id != 0)
+        .chain(world.tool_uses().iter().map(|it| it.item))
         .collect();
     for it in world.instances().filter(|it| it.position.is_none()) {
         if gear_row(world, it.id).is_some() || super::items::selector::direct_use(world, it.id) {

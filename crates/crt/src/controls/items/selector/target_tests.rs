@@ -155,6 +155,54 @@ fn use_item_names_actions_and_refusals() {
     check_frames(&run, |lang| vec![lang.text("물품 사용", "Use item").into()]);
 }
 
+/// What: the "Use item" window lists the tools that ask for a square, open a
+/// menu or act at once, and the page of one item has the uses of no other.
+/// Why: these uses have a list of their own, which the window left out. How:
+/// a voltmeter with one use, a toolkit with four (its saw gives two) and a
+/// radio that has a use in both lists, chosen with the real keys.
+#[test]
+fn use_item_lists_the_tools_of_the_work_engine() {
+    let mut run = shelter();
+    let [meter, toolkit, radio] =
+        ["voltmeter", "plumber_toolkit", "radio"].map(|id| give(&mut run, id));
+    let mut desk = Table::new(&run);
+    open(&mut desk, &mut run, "apply");
+    let label = |run: &Session, id| sheet_row(run, id)["figures"][0].clone();
+    assert_eq!(label(&run, meter), "Measure grid power");
+    assert_eq!(label(&run, toolkit), "…");
+    assert_eq!(label(&run, radio), "…");
+    select(&mut desk, &mut run, toolkit);
+    desk.press(Input::Enter, &mut run);
+    let page = current(&run, Language::En).unwrap();
+    let names: Vec<_> = page.rows.iter().map(|row| row.cells[0].as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "Cut metal",
+            "Saw down barrel",
+            "Check fluid grid connections",
+            "Modify fluid grid connections"
+        ]
+    );
+    desk.press(Input::Esc, &mut run);
+    open(&mut desk, &mut run, "apply");
+    select(&mut desk, &mut run, meter);
+    desk.press(Input::Enter, &mut run);
+    let page = current(&run, Language::En).unwrap();
+    assert_eq!(page.title, "Do you want to modify grid connections?");
+    assert_same(&run, &reload(&run), "the page of a tool");
+
+    // The only use of a folded vehicle needs no question.
+    let mut run = shelter();
+    let board = give(&mut run, "folding_skateboard");
+    let mut desk = Table::new(&run);
+    open(&mut desk, &mut run, "apply");
+    select(&mut desk, &mut run, board);
+    desk.press(Input::Enter, &mut run);
+    assert_eq!(run.mode, Mode::Move);
+    assert!(run.mission.world.instance(board).is_none());
+}
+
 /// What: the columns of R and (. Why: BN tells what a book trains, for how
 /// long, and why it cannot be read, and the parts of a dismantled item. How:
 /// a book above the skill of the reader and one that anyone reads.

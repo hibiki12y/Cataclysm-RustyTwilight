@@ -72,8 +72,6 @@ enum Aim {
     Dig {
         refused: Text,
     },
-    /// The tool itself.
-    Myself,
     /// A device that acts at once, without a job.
     Device,
     /// Menus of its own.
@@ -344,18 +342,6 @@ const TOOLS: &[Tool] = &[
             ),
             own: &[],
         }),
-    },
-    Tool {
-        action: "SHAVEKIT",
-        job: "shave",
-        name: ("면도", "Shave"),
-        aim: Aim::Myself,
-    },
-    Tool {
-        action: "HAIRKIT",
-        job: "haircut",
-        name: ("머리 깎기", "Trim the hair"),
-        aim: Aim::Myself,
     },
     Tool {
         action: "saw_barrel",
@@ -819,7 +805,6 @@ pub(crate) fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> 
         Aim::Device | Aim::Screen(_) => bail!("no job"),
         Aim::Site(site) => choose_site(game, tool, item, site, deed),
         &Aim::Dig { refused } => choose_dig(game, tool, item, refused, deed),
-        Aim::Myself => begin(game, tool, item, Target::Item(item), Answer::None),
         Aim::Crank => {
             if let Some((cell, true)) = world.crank_cell(item) {
                 let known = world.instance(item).context("no such tool")?;
@@ -867,7 +852,7 @@ fn question(world: &World, action: &str) -> Option<Text> {
         Aim::Site(site) => site.question,
         Aim::Dig { .. } => SPOIL,
         Aim::Item { question, .. } => *question,
-        Aim::Myself | Aim::Crank | Aim::Device | Aim::Screen(_) => return None,
+        Aim::Crank | Aim::Device | Aim::Screen(_) => return None,
     })
 }
 
@@ -898,6 +883,11 @@ fn shown_row(world: &World, it: &ToolUse, language: Language) -> Option<PanelRow
         row.detail = language.text(&ko, &en).to_owned();
     }
     Some(row)
+}
+
+/// The item of a row of this file.
+pub(crate) fn row_item(row: u64) -> Option<u64> {
+    read(row).map(|(item, _)| item)
 }
 
 /// The rows of this file in the use menu.

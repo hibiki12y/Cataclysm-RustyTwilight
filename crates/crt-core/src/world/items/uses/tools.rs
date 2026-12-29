@@ -30,8 +30,6 @@ pub const TOOL_ACTIONS: &[&str] = &[
     "LUMBER",
     "PICK_LOCK",
     "FISH_TRAP",
-    "SHAVEKIT",
-    "HAIRKIT",
     "saw_barrel",
     "saw_stock",
     "RADIO_OFF",
