@@ -314,7 +314,7 @@ fn hidden_things_are_absent_from_the_scene() {
                 .unwrap()
         },
     );
-    // A live grenade is a mark. Its item is gone from the bag.
+    // A live grenade is a mark on its item.
     vanishes(
         "",
         3,
@@ -327,6 +327,7 @@ fn hidden_things_are_absent_from_the_scene() {
             })
         },
         |game, _| {
+            arm(game, "grenade");
             game.replay(";/grenade.@ddd.").unwrap();
             assert!(!game.mission.world.active_explosives().is_empty());
         },
@@ -709,6 +710,7 @@ fn every_button_carries_its_command() {
 fn a_restored_game_gives_the_same_snapshot() {
     let (data, maps) = populated_catalog();
     let mut game = campaign();
+    arm(&mut game, "grenade");
     game.replay(";/grenade.@ddddd.*").unwrap();
     let bytes = checkpoint::encode(data, &game).unwrap();
     let mut copy = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
@@ -931,6 +933,7 @@ fn a_danger_stays_visible_under_a_mark() {
         y: y + dy,
     };
     let (trap, fire, grenade, free) = (at(1, 0), at(0, 1), at(3, 0), at(2, 1));
+    arm(&mut game, "grenade");
     game.replay(";/grenade.@ddd.").unwrap();
     let live = game.mission.world.active_explosives();
     assert_eq!(live[0].position, grenade);

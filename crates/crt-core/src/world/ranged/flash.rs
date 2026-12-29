@@ -6,7 +6,7 @@
 //! The noise of a flash is 180 dB. What that noise does to the ears of the
 //! survivor belongs to the hearing rules.
 
-use super::BlastQueue;
+use super::{BlastKind, BlastQueue, BombSound};
 use crate::{
     catalog::FLASH_RANGE,
     fingerprint::Fingerprint,
@@ -211,6 +211,7 @@ impl World<'_> {
         if !self.payloads_enabled() {
             return;
         }
+        self.see_ring(center, BlastKind::Flash, FLASH_RANGE);
         if !flash.spares_survivor {
             self.blind_survivor(center, salt, now);
         }
@@ -226,7 +227,7 @@ impl World<'_> {
         for slot in caught {
             self.dazzle_monster(slot, center, now);
         }
-        self.noise(center, BOOM, now);
+        self.bomb_noise(center, BOOM, now, BombSound::Flash);
     }
 
     /// Whether `from` sees the center of a flash. BN asks for a clear line

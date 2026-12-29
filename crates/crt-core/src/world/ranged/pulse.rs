@@ -216,6 +216,7 @@ impl World<'_> {
         now: u64,
         on_ground: bool,
     ) {
+        self.see_pulses(center, radii);
         // A robot that explodes can burst a boomer, which pushes others aside.
         // The pulse still finds everybody where they stood when it went off.
         let robots = self.zombies.iter().filter(|m| m.electronic());

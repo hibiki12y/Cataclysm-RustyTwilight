@@ -397,7 +397,13 @@ impl View {
             );
             return Some(self.paint(AMBER, fit_name(&line, usize::from(cols))));
         }
-        if game.world.senses_enabled() && !game.world.can_see(shot.impact) {
+        // Its own smoke often hides a blast that the survivor watched.
+        let watched = game
+            .world
+            .blast_sights()
+            .iter()
+            .any(|blast| blast.center == shot.impact);
+        if game.world.senses_enabled() && !watched && !game.world.can_see(shot.impact) {
             return Some(if shot.pellets == 0 && shot.explosion_radius > 0 {
                 self.paint(
                     DANGER,
@@ -922,7 +928,10 @@ impl View {
             if let Some(it) = world.instance(id) {
                 let name = self.instance_name(game, it);
                 rows.push(self.paint(PALE, label(&format!("#{id} {name}"))));
-                if let Some(hint) = self.thrown_hint(world, it.kind) {
+                if world.unarmed_bomb(it.kind) {
+                    let hint = tr("아직 켜지 않았습니다.", "It is not armed yet.");
+                    rows.push(self.paint(AMBER, label(hint)));
+                } else if let Some(hint) = self.thrown_hint(world, it.kind) {
                     rows.push(self.paint(AMBER, label(hint)));
                 } else if let Some(blast) = world.charge_stats(it.id) {
                     if matches!(

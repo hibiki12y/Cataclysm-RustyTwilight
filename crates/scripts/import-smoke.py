@@ -214,8 +214,9 @@ CASES = {
     "spell_vines": ("0s;.", ".....", ["--magical-nights", "--seed", "42"]),
     "strange_gas": (".", "~1", ["--seed", "42"]),
     "snow_day": ("~1", ".", ["--seed", "42"]),
-    "pulse_emp": (";2@7...", ".", ["--seed", "2"]),
-    "pulse_scramble": (";2@7...", ".", ["--seed", "317"]),
+    # Pull the pin of item 2 in the use menu, then throw it.
+    "pulse_emp": ("{use-item:128:.};2@7....", ".", ["--seed", "2"]),
+    "pulse_scramble": ("{use-item:128:.};2@7....", ".", ["--seed", "317"]),
     "pulse_expiry": (".", ".", ["--seed", "317"]),
     "turret_friend": (".", "..?", ["--seed", "317"]),
     "turret_hostile": (".", "..?", ["--seed", "317"]),
@@ -1097,20 +1098,21 @@ def check_pulse(name, initial, continued):
         return
 
     emp = name == "pulse_emp"
-    tool = "grenade_emp" if emp else "scrambler"
+    tool = "grenade_emp_act" if emp else "scrambler_act"
     x, y = initial["player"]
     (bomb,) = initial["active_explosives"]
     if not (
         bomb["item_id"] == tool
-        and bomb["detonate_at"] == 300
+        and bomb["detonate_at"] == 400
         and bomb["position"] == {"x": x, "y": y - 1}
         and bomb["stats"]["radius"] == 4
         and initial["powers"]["power_j"] == 50_000
-        and initial["elapsed_moves"] == (281 if emp else 283)
+        and initial["elapsed_moves"] == (381 if emp else 383)
         and before["attitude"] == "attack"
         and before["hp"] == 15
         and before["robot_ammo"] == {"9mmfmj": 17}
         and tool not in initial["inventory"]
+        and tool not in {i["id"] for i in continued["item_instances"]}
         and not continued["active_explosives"]
         and continued["elapsed_moves"] == initial["elapsed_moves"] + 100
         and continued["kills"] == 0

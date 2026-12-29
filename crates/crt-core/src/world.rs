@@ -532,6 +532,9 @@ pub struct World<'a> {
     weapon_wear: WeaponWear,
     last_weapon_wear: Option<WeaponWearEvent>,
     last_rust: Vec<u64>,
+    /// What the last action showed of blasts. Not saved.
+    blast_sights: Vec<BlastSight>,
+    bomb_cries: Vec<BombCry>,
     /// See [`World::take_news`].
     news: Vec<news::WorldNews>,
     /// The overmap of an imported world and what was drawn from it.
@@ -673,6 +676,8 @@ impl<'a> World<'a> {
             weapon_wear: WeaponWear::default(),
             last_weapon_wear: None,
             last_rust: Vec::new(),
+            blast_sights: Vec::new(),
+            bomb_cries: Vec::new(),
             news: Vec::new(),
             unsaved: None,
             slime_hits: Vec::new(),
@@ -961,6 +966,8 @@ impl<'a> World<'a> {
             weapon_wear: self.weapon_wear,
             last_weapon_wear: self.last_weapon_wear,
             last_rust: self.last_rust.clone(),
+            blast_sights: self.blast_sights.clone(),
+            bomb_cries: self.bomb_cries.clone(),
             news: self.news.clone(),
             unsaved: self.unsaved.clone(),
             slime_hits: self.slime_hits.clone(),
@@ -1072,6 +1079,8 @@ impl<'a> World<'a> {
         self.terminal_page = None;
         self.last_weapon_wear = None;
         self.last_rust.clear();
+        self.blast_sights.clear();
+        self.bomb_cries.clear();
         self.rising = None;
         self.damage_dealt = 0;
         self.last_target = None;

@@ -485,6 +485,7 @@ pub use crate::world::ZONE_NAME_LIMIT;
 pub use crate::world::{rad_badge_color, RadiationStatMods};
 pub use crate::world::{ArrestAnswer, ArrestOutcome};
 pub use crate::world::{Before, Fertilizer, Taint};
+pub use crate::world::{BlastKind, BlastSight, BombCry, BombSound};
 pub use crate::world::{BloodDraw, OxygenEffect, TileMark, TowelOutcome};
 pub use crate::world::{BodyNews, Comfort, DreamText, Drowse, Outlook, SleepReport, Wake};
 pub use crate::world::{BrokenPart, PartFate};

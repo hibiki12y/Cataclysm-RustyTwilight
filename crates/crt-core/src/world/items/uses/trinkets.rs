@@ -84,7 +84,7 @@ impl<'a> World<'a> {
     fn rename(&self, id: u64, action: &str) -> Option<Result<Used<'a>, UseDenial>> {
         let kind = self.instance(id)?.kind;
         let rule = crate::catalog::renamed(self.item_id(kind), action)?;
-        self.transform(id, &rule)
+        self.transform(id, &rule, None)
     }
 
     pub(super) fn use_trinket(&self, id: u64, action: &str) -> Option<Result<Used<'a>, UseDenial>> {

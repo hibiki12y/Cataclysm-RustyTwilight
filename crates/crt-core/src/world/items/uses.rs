@@ -7,6 +7,7 @@
 //!
 //! State that a use leaves on the item goes into `NativeItemState`. It has
 //! the physical id as its key and follows the item everywhere.
+mod bombs;
 mod care;
 mod contacts;
 mod delayed;
@@ -444,6 +445,11 @@ const RULES: &[Rule] = &[
         label: "Arm grenade",
     },
     Rule {
+        action: "explosion",
+        wave: gates::COMBAT_ARMED_BOMBS,
+        label: "Activate",
+    },
+    Rule {
         action: "FISH_ROD",
         wave: gates::ANIMAL_FISHING,
         label: "Fish",
@@ -469,6 +475,7 @@ const LATE: &[&str] = &[
     "SOLARPACK",
     "SOLARPACK_OFF",
     "UNPACK_ITEM",
+    "explosion",
     "change_scent",
     "install_bionic",
 ];
@@ -542,6 +549,8 @@ pub enum UseDenial {
     TooDark,
     /// This map showed all that it has.
     NothingNew,
+    /// The fuse of this bomb burns already.
+    Ticking,
     /// The solar array has no cable system to feed.
     NoCableSystem,
     /// Another solar array is unfolded already.
@@ -679,7 +688,7 @@ impl<'a> World<'a> {
             return None;
         }
         match &action.rule {
-            UseRule::Transform(rule) => self.transform(id, rule),
+            UseRule::Transform(rule) => self.transform(id, rule, None),
             UseRule::DelayedTransform(rule) => self.delayed_transform(id, rule),
             UseRule::Drug(_) => self
                 .attempt_drug_use(id, action)
@@ -713,6 +722,7 @@ impl<'a> World<'a> {
             UseRule::Untyped if self.in_wave(gates::SM_DRUGS) => self
                 .attempt_drug_use(id, action)
                 .map(|res| res.map(|(world, report)| Used { world, report })),
+            UseRule::Bomb(_) => self.fuse_burning(id).then_some(Err(UseDenial::Ticking)),
             UseRule::Firestarter(_) | UseRule::Untyped | UseRule::Invalid(_) => None,
         }
     }
@@ -876,6 +886,17 @@ impl<'a> World<'a> {
         slot: usize,
         part: Option<BodyPart>,
     ) -> Result<UseReport> {
+        self.use_item_with(id, slot, part, None)
+    }
+
+    /// `timer` is the answer to BN's question for a `set_timer` action.
+    fn use_item_with(
+        &mut self,
+        id: u64,
+        slot: usize,
+        part: Option<BodyPart>,
+        timer: Option<u16>,
+    ) -> Result<UseReport> {
         ensure!(self.hp > 0, "only the living use items");
         ensure!(
             !self.boarded_vehicle().is_some_and(|v| v.speed != 0),
@@ -897,7 +918,14 @@ impl<'a> World<'a> {
             .uses_of(item.kind)
             .and_then(|uses| uses.values().nth(slot))
             .context("the item has no such action")?;
-        let used = match self.attempt(id, action) {
+        let used = match (timer, &action.rule) {
+            (None, _) => self.attempt(id, action),
+            (Some(_), UseRule::Transform(rule)) if self.asks_timer(rule) => {
+                self.transform(id, rule, timer)
+            }
+            (Some(_), _) => bail!("this use has no timer"),
+        };
+        let used = match used {
             Some(Ok(used)) => used,
             Some(Err(denial)) => bail!("the item cannot be used now: {denial:?}"),
             None => bail!("no rule for {}", action.action),

@@ -49,6 +49,7 @@ pub const B_VEHICLE_CONTENTS: u16 = OPEN; // B09
 pub const B_VEHICLE_LINKS: u16 = OPEN; // B09
 pub const B_VEHICLE_PARTS: u16 = OPEN; // B09
 pub const B_WORLD_OPTIONS: u16 = OPEN; // B14
+pub const COMBAT_ARMED_BOMBS: u16 = OPEN; // C15
 pub const COMBAT_ATTACK_REGISTRY: u16 = OPEN; // C10
 pub const COMBAT_ATTACK_REGISTRY_CONTRACT: u16 = OPEN; // shared code
 pub const COMBAT_BLAST_BREACH: u16 = OPEN; // C22

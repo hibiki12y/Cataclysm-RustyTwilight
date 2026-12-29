@@ -121,6 +121,30 @@ pub(super) const ITEMS: &[(&str, &str)] = &[
     ("grenade_emp", "EMP 수류탄"),
     ("EMPbomb", "EMP 폭탄"),
     ("scrambler", "스크램블러 수류탄"),
+    ("grenade_act", "수류탄 (작동 중)"),
+    ("grenade_emp_act", "EMP 수류탄 (작동 중)"),
+    ("EMPbomb_act", "EMP 폭탄 (작동 중)"),
+    ("scrambler_act", "스크램블러 수류탄 (작동 중)"),
+    ("grenade_inc", "소이 수류탄"),
+    ("grenade_inc_act", "소이 수류탄 (작동 중)"),
+    ("flashbang", "섬광탄"),
+    ("flashbang_act", "섬광탄 (작동 중)"),
+    ("c4", "C-4 폭약"),
+    ("c4armed", "C-4 폭약 (작동 중)"),
+    ("c4_breaching", "C-4 돌파용 폭약"),
+    ("c4_breaching_armed", "C-4 돌파용 폭약 (작동 중)"),
+    ("dynamite", "다이너마이트"),
+    ("dynamite_act", "다이너마이트 (점화됨)"),
+    ("dynamite_bomb", "다이너마이트 폭탄"),
+    ("dynamite_bomb_act", "다이너마이트 폭탄 (점화됨)"),
+    ("mininuke", "소형 핵폭탄"),
+    ("mininuke_act", "소형 핵폭탄 (작동 중)"),
+    ("molotov", "화염병"),
+    ("molotov_lit", "화염병 (점화됨)"),
+    ("improvised_grenade", "급조 수류탄"),
+    ("improvised_grenade_act", "급조 수류탄 (점화됨)"),
+    ("improvised_pipebomb", "급조 파이프 폭탄"),
+    ("improvised_pipebomb_act", "급조 파이프 폭탄 (점화됨)"),
     ("pockknife", "주머니칼"),
     ("pants_cargo", "카고 바지"),
     ("machete", "마체테"),
@@ -580,7 +604,7 @@ mod tests {
         let mut ids: Vec<_> = ITEMS.iter().map(|(id, _)| *id).collect();
         ids.sort_unstable();
         ids.dedup();
-        assert_eq!(ids.len(), 80);
+        assert_eq!(ids.len(), 104);
         for id in ids {
             assert!(checkout().0.has_item(id), "{id}");
         }
