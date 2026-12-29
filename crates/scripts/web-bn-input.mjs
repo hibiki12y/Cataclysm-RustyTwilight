@@ -780,8 +780,8 @@ async function checkLookPointer(page, messages) {
   assert.deepEqual(current().scene.player.at, first.scene.player.at);
 }
 
-// Select the last entry before switching to touch rows. A second resize
-// should keep the visible choice, scroll position and keyboard focus intact.
+/// Switch to touch rows with the last entry selected. An overflowing list
+/// can contain the entire row even when the button is below the screen.
 async function checkMenuResize(page, menu) {
   const original = page.viewportSize();
   await page.keyboard.press('End');
@@ -792,7 +792,8 @@ async function checkMenuResize(page, menu) {
     const rect = button.getBoundingClientRect();
     const bounds = list.getBoundingClientRect();
     return {
-      visible: rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1,
+      visible: rect.top >= Math.max(0, bounds.top) - 1 && rect.bottom <= Math.min(innerHeight, bounds.bottom) + 1
+        && button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)),
       text: button.textContent, focused: button === document.activeElement, scroll: list.scrollTop,
     };
   });
@@ -804,6 +805,14 @@ async function checkMenuResize(page, menu) {
   assert.equal(narrow.focused, before.focused);
   await page.setViewportSize({ width: 340, height: 568 });
   assert.deepEqual(await read(), narrow);
+
+  // scrollIntoView also works with overflow: hidden. Check that a player can scroll back up.
+  if (narrow.scroll > 0) {
+    const { width, height } = page.viewportSize();
+    await page.mouse.move(width / 2, height / 2);
+    await page.mouse.wheel(0, -Math.ceil(narrow.scroll));
+    await page.waitForFunction(button => button.parentElement.scrollTop < 1, await row.elementHandle());
+  }
   await page.setViewportSize(original);
 }
 

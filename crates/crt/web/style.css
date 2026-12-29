@@ -1984,8 +1984,6 @@ button.cs-box-title {
   padding: 16px 8px 10px;
 }
 
-.action-menu-list,
-.bn-pause-list,
 /* BN's framed windows. Small screens show the same parts in the full panel. */
 .armor-parts { border-left: 1px solid var(--bn-gray); }
 [data-frame="armor"] .frame-row.selected { box-shadow: inset 3px 0 var(--bn-yellow); }
@@ -2157,6 +2155,8 @@ button.cs-box-title {
   [data-frame="columns"] .frame-notes { border-top: 1px solid var(--bn-gray); }
 }
 
+.action-menu-list,
+.bn-pause-list,
 .bn-opt-body {
   display: flex;
   flex-direction: column;
