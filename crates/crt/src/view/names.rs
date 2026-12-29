@@ -1,5 +1,7 @@
 //! The name of one physical item, which can differ from that of its type.
 
+#[cfg(test)]
+mod gaps;
 mod korean;
 
 use crt_core::{StoppedTool, ToolStop};
@@ -541,7 +543,7 @@ impl Language {
             cat.name.as_str()
         };
         self.lookup_inline(raw, cat.name_context.as_deref(), None)
-            .unwrap_or(raw)
+            .unwrap_or_else(|| self.creation_fallback("mutation_category", raw, false))
     }
 
     /// Localized bionic display name (falls back to matching CBM item name).
@@ -559,8 +561,9 @@ impl Language {
     /// Localized bionic description (for detail panes).
     pub(super) fn bionic_desc(self, data: &Catalog, id: &str) -> Option<String> {
         let b = data.bionic(id)?;
+        let context = b.description_context.as_deref();
         (!b.description.is_empty())
-            .then(|| self.translate_block(&b.description, b.description_context.as_deref()))
+            .then(|| self.creation_description("bionic", &b.description, context, false))
     }
 
     /// Localized spell display name.
@@ -569,13 +572,14 @@ impl Language {
             return id;
         };
         let (name, context) = spell.display_name();
-        self.lookup_inline(name, context, None).unwrap_or(name)
+        self.lookup_inline(name, context, None)
+            .unwrap_or_else(|| self.creation_fallback("spell", name, false))
     }
 
     /// Localized spell description.
     pub(super) fn spell_desc(self, data: &Catalog, id: &str) -> Option<String> {
         let (text, context) = data.spell(id)?.description()?;
-        Some(self.translate_block(text, context))
+        Some(self.creation_description("spell", text, context, false))
     }
 
     /// Localized lazy BN display name for qualities, materials, skills, sites,
@@ -616,13 +620,24 @@ impl Language {
                 Named::Scenario => self.scenario_title(raw, false),
                 Named::StartLocation => self.creation_fallback("location", raw, false),
                 Named::OvermapTerrain => self.creation_fallback("overmap", raw, false),
-                Named::NpcClass => self.creation_fallback("npc", raw, false),
+                Named::NpcClass => match self.creation_fallback("npc_class", raw, false) {
+                    name if name == raw => self.creation_fallback("npc", raw, false),
+                    name => name,
+                },
                 Named::Material => self.catalog_name_fallback("material", raw, context),
                 Named::Quality => self.catalog_name_fallback("quality", raw, context),
                 Named::Construction => self.catalog_name_fallback("construction", raw, context),
                 Named::Ammunition => self.creation_fallback("ammunition_type", raw, false),
                 Named::WeaponCategory => self.creation_fallback("weapon_category", raw, false),
-                _ => raw,
+                // The other screens have the same words for a skill.
+                Named::Skill if matches!(self, Self::Loaded(t) if t.survivor_names) => {
+                    match self.skill(id) {
+                        name if name == id => self.creation_fallback("skill", raw, false),
+                        name => name,
+                    }
+                }
+                Named::Skill => raw,
+                Named::Faction => self.creation_fallback("faction", raw, false),
             };
         }
         if kind == Named::StartLocation && id == "shelter" {
@@ -698,7 +713,16 @@ impl Language {
         let Some((raw, context)) = world.vehicle_part_name(part_id) else {
             return part_id;
         };
-        self.lookup_inline(raw, context, None).unwrap_or(raw)
+        self.lookup_inline(raw, context, None)
+            .unwrap_or_else(|| self.part_fallback(raw, context))
+    }
+
+    /// A part without a name of its own has that of its item.
+    fn part_fallback<'a>(self, raw: &'a str, context: Option<&str>) -> &'a str {
+        match self.creation_fallback("vehicle_part", raw, false) {
+            name if name == raw => self.catalog_name_fallback("item", raw, context),
+            name => name,
+        }
     }
 
     /// Localized faction display name (from world factions or lazy catalog).
