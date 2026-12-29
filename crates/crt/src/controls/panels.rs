@@ -1199,7 +1199,13 @@ impl Session<'_> {
                 return;
             }
         }
-        if step == Step::Changed && self.panel.follows_item_choice() {
+        // A finished use leads back to the map, as in BN. The list of a
+        // campaign stays open.
+        let used = self.mission.scenario_world()
+            && self.panel.pages.is_empty()
+            && [super::uses::PANEL.id, super::uses::actions::PANEL.id]
+                .contains(&self.panel.id.as_str());
+        if step == Step::Changed && (used || self.panel.follows_item_choice()) {
             self.cancel();
             return;
         }

@@ -964,7 +964,9 @@ impl Session<'_> {
     }
 
     pub(super) fn use_from_ground(&mut self, id: u64) -> Result<()> {
-        if self.take_from_ground(id)? {
+        // Nobody lifts an autoclave: BN uses it where it stands.
+        let fixed = self.mission.world.tool_uses();
+        if fixed.iter().any(|it| it.item == id) || self.take_from_ground(id)? {
             self.activate_item(id)?;
         }
         Ok(())
