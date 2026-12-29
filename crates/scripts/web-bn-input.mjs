@@ -182,8 +182,8 @@ async function checkNearbyRules(page, messages, input) {
   await input('Escape');
   await manager();
   assert.equal(list().rows.length, 2);
-  assert.match(list().rows[0].detail, /\*probe\*/);
-  assert.match(list().rows[1].detail, /^Block Any any /);
+  assert.match(list().rows[0].cells.join(' '), /\*probe\*/);
+  assert.deepEqual(list().rows[1].cells.slice(2), ['Any', '0', 'Blacklist']);
   await input('Escape');
   assert.equal(current().action, start.action + 4);
   assert.deepEqual(current().hud.clock, start.hud.clock);
