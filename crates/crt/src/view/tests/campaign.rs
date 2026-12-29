@@ -36,6 +36,7 @@ mod special_builds;
 mod tactics;
 mod tangle;
 mod vehicles;
+mod wait;
 mod weather;
 mod whistle;
 

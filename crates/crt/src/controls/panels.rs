@@ -1319,6 +1319,12 @@ impl Session<'_> {
     /// Repeat one recorded choice. No list is open afterwards, as after any
     /// other recorded action.
     pub(super) fn replay_record(&mut self, text: &str) -> Result<()> {
+        let result = self.replay_choice(text);
+        self.replay_stops_wait = false;
+        result
+    }
+
+    fn replay_choice(&mut self, text: &str) -> Result<()> {
         let (record, rest) = record::read(text).context("invalid record of a list")?;
         ensure!(rest.is_empty(), "invalid record of a list");
         let def = self.listed(&record.panel)?;
