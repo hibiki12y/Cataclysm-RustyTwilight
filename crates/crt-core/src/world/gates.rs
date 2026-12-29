@@ -24,6 +24,7 @@ pub const B_BODY_CLIMATE: u16 = OPEN; // B21
 pub const B_CIRCULAR_SIGHT: u16 = OPEN; // CIRCLEDIST in sight and light
 pub const B_CRAFT_IN_PROGRESS_IMPORT: u16 = OPEN; // B01, B02
 pub const B_CRAFT_IN_PROGRESS_RESUME: u16 = OPEN; // B01, B02
+pub const B_DARK_SIGHT: u16 = OPEN; // Character::get_vision_threshold
 pub const B_EXACT_WEAR: u16 = OPEN; // B17
 pub const B_FACTION_RECORDS: u16 = OPEN; // B24
 pub const B_FLUID_STORAGE: u16 = OPEN; // B11

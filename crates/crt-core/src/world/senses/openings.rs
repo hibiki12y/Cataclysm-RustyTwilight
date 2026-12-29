@@ -134,10 +134,10 @@ impl<'a> World<'a> {
                     e.parked_light(id, map, p, sight.glow, pass.shape, |_| light)
                 })
             });
-            let range = (2 + u16::from(light) * (VIEW - 2) / 100)
-                .saturating_add(sight.night.floor() as u16)
-                .min(VIEW);
-            if self.senses.is_some() && d > 2 && f32::from(d) * penalty > f32::from(range) {
+            if self.senses.is_some()
+                && d > pass.reach.near()
+                && !pass.reach.covers(light, f32::from(d) * penalty)
+            {
                 continue;
             }
             if let Some(opening) = self.look_down(from, id, map, p, depth as u8, light, blind) {
