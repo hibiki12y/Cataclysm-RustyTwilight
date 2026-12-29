@@ -19,6 +19,68 @@ export const MAX_MEMORY_ZONES = 24;
 export const MAX_ZONE_MEMORY_CELLS = 32768;
 const MAX_LOOKS = 16384;
 
+/**
+ * Who looks to the left. BN turns a creature when it steps west or east, and
+ * the server does not tell of it, so two following scenes are compared.
+ */
+export class Facing {
+  constructor() {
+    this.player = { x: NaN, left: false };
+    this.left = new WeakSet();
+    this.seen = [];
+    this.place = null;
+    this.monsters = null;
+    this.npcs = null;
+  }
+
+  /**
+   * @param {any} scene
+   * @param {(id: number) => string} name
+   */
+  watch(scene, name) {
+    const [ox, oy] = windowOrigin(scene) ?? [0, 0];
+    const place = scene.window ? '' : scene.zone;
+    const x = scene.player.at.x + ox;
+    if (place === this.place && x !== this.player.x) this.player.left = x < this.player.x;
+    this.player.x = x;
+    if (this.monsters === scene.monsters && this.npcs === scene.npcs) return;
+    const old = place === this.place ? this.seen : [];
+    const now = [];
+    for (const npc of scene.npcs ?? []) now.push({ who: npc, key: npc.seed, at: npc.at });
+    for (const m of scene.monsters ?? []) now.push({ who: m, key: name(m.id), at: m.at });
+    for (const one of now) {
+      one.x = one.at.x + ox;
+      one.y = one.at.y + oy;
+    }
+    // Monsters have no name: one that is gone from its square is the nearest
+    // new one of its kind. First those that did not move.
+    const last = new Map(old.map(one => [`${one.x},${one.y},${one.key}`, one]));
+    const moved = [];
+    for (const one of now) {
+      const before = last.get(`${one.x},${one.y},${one.key}`);
+      if (before) {
+        one.left = before.left;
+        before.found = true;
+      } else {
+        moved.push(one);
+      }
+    }
+    const rest = old.filter(one => !one.found);
+    for (const one of moved) {
+      const far = before => Math.max(Math.abs(before.x - one.x), Math.abs(before.y - one.y));
+      const near = rest.filter(before => !before.found && before.key === one.key && far(before) <= 4)
+        .sort((a, b) => far(a) - far(b))[0];
+      one.left = Boolean(near && (near.x === one.x ? near.left : one.x < near.x));
+      if (near) near.found = true;
+    }
+    this.left = new WeakSet(now.filter(one => one.left).map(one => one.who));
+    this.seen = now.map(({ key, x: cx, y: cy, left }) => ({ key, x: cx, y: cy, left }));
+    this.place = place;
+    this.monsters = scene.monsters;
+    this.npcs = scene.npcs;
+  }
+}
+
 // Only new scenario scenes use absolute map-square origins. Do not assume
 // that an arbitrary zone/floor transition is a walk to a neighboring area.
 function windowOrigin(scene) {
@@ -36,7 +98,6 @@ const PALETTE = Object.freeze({
   openAirBg: '#0d1926',
   openAirEdge: 'rgba(0, 240, 255, 0.14)',
   memoryFill: '#0e0e0e',
-  memoryFog: 'rgba(0, 0, 0, 0.58)',
   memoryGlyph: BN_COLORS.DGRAY,
   fallbackGround: '#242424',
   white: BN_COLORS.WHITE,
@@ -81,6 +142,29 @@ function drawMapDot(ctx, r, size) {
 export const OPEN_AIR_TERRAINS = Object.freeze(
   new Set(['t_open_air', 't_open_air_rooved', 't_open_air_rooved_outside']),
 );
+
+/** The time between two pictures of BN's idle map, in milliseconds. */
+export const REDRAW_MS = 125;
+
+/** A square and the eight around it. */
+const NEAR = Object.freeze([-1, 0, 1].flatMap((dy) => [-1, 0, 1].map((dx) => [dx, dy])));
+
+const falls = (tile, share) => ({ tile, share });
+/** The `animation` of BN weather_type.json: what falls and on how many squares. */
+const WEATHER_FALL = Object.freeze({
+  light_drizzle: falls('weather_rain_drop', 0.01),
+  drizzle: falls('weather_rain_drop', 0.01),
+  rain: falls('weather_rain_drop', 0.02),
+  heavy_rain: falls('weather_rain_drop', 0.02),
+  thunder: falls('weather_rain_drop', 0.02),
+  lightning: falls('weather_rain_drop', 0.04),
+  acid_drizzle: falls('weather_acid_drop', 0.01),
+  acid_rain: falls('weather_acid_drop', 0.02),
+  light_flurries: falls('weather_snowflake', 0.01),
+  flurries: falls('weather_snowflake', 0.01),
+  snowing: falls('weather_snowflake', 0.02),
+  snowstorm: falls('weather_snowflake', 0.04),
+});
 
 /** Prototype-safe sprite fallback aliases for tiles missing from smaller packs. */
 export const TERRAIN_LOOKS_LIKE = Object.freeze(
@@ -606,14 +690,14 @@ export function directionArrow(to, projection) {
 }
 
 /**
- * Computes BN open-view shading alpha for a lower floor tile, matching
- * graphics/terrain.rs below(): Color::RGBA(12, 24, 40, 70 + 20 * depth.min(4)).
+ * The haze of BN over the sprites of a lower floor: `base_overlay_alpha` for
+ * each floor in cata_tiles::draw_from_id_string, and once more for the first.
  * @param {number} depth
  * @returns {number} alpha in 0..1
  */
-export function belowShadeAlpha(depth) {
-  const clamped = Math.min(4, Math.max(0, Math.trunc(depth ?? 0)));
-  return (70 + 20 * clamped) / 255;
+export function belowHaze(depth) {
+  const floors = Math.max(1, Math.trunc(depth ?? 1));
+  return Math.min(192, 24 * (floors + 1)) / 255;
 }
 
 /**
@@ -758,6 +842,19 @@ function indexCells(cells) {
 }
 
 /**
+ * The tile that BN draws for a mark of the server, or null for a sign that BN
+ * does not have.
+ * @param {{ shape?: any, tone?: string, glyph?: string | null }} mark
+ * @param {boolean} targeting the squares of an open question for a direction
+ */
+function markTile({ shape, tone, glyph }, targeting) {
+  if (glyph === '?') return shape === 'frame' ? 'infrared_creature' : 'footstep';
+  if (glyph) return null;
+  if (shape === 'frame') return 'cursor';
+  return shape === 'fill' && targeting && tone === 'good' ? 'highlight' : null;
+}
+
+/**
  * Renders the game Scene on an HTML5 Canvas2D element with crisp pixel art.
  */
 export class MapRenderer {
@@ -808,6 +905,7 @@ export class MapRenderer {
     this.memorySprites = new Map();
     /** @type {Map<string, { tiles: string[], glyph: string, color: number }>} */
     this.looks = new Map();
+    this.facing = new Facing();
     /** @type {number | null} */
     this.lastAction = null;
     /** @type {any} */
@@ -939,13 +1037,24 @@ export class MapRenderer {
           links: cell.terrain.links ?? 0,
           glyph: cell.terrain.glyph ?? '',
         },
-        furniture: furn,
-        // A vehicle under way leaves no picture, as in BN.
-        vehicle: cell.contents?.vehicle && !cell.contents.vehicle.moving
-          ? this.vehicleLook(scene, cell.contents.vehicle)
-          : null,
+        ...this.rememberedTop(scene, cell, furn),
       });
     }
+  }
+
+  /**
+   * BN avatar::memorize_tile keeps the ground and the last thing drawn on it.
+   * A vehicle under way leaves no picture.
+   */
+  rememberedTop(scene, { contents }, furniture) {
+    const none = { furniture: null, marks: null, vehicle: null };
+    if (contents?.vehicle && !contents.vehicle.moving) {
+      return { ...none, vehicle: this.vehicleLook(scene, contents.vehicle) };
+    }
+    const mark = contents?.field ?? contents?.trap;
+    if (!mark) return { ...none, furniture };
+    const ids = [mark.id, mark.fallback].filter((id) => id !== undefined && id !== null);
+    return { ...none, furniture, marks: { names: ids.map((id) => this.idName(scene, id)), links: mark.links ?? 0 } };
   }
 
   /**
@@ -1458,14 +1567,13 @@ export class MapRenderer {
     if (!this.atlas || !id) {
       return false;
     }
-    if (this.atlas.draw(this.ctx, id, dst, seed, this.atlas.connected(id) ? links : 0)) {
+    if (this.atlas.draw(this.ctx, id, dst, seed, links)) {
       return true;
     }
     const alternatives = [...(this.looks.get(id)?.tiles ?? []),
       ...(aliasTable && Object.hasOwn(aliasTable, id) ? aliasTable[id] : [])];
     for (const alt of alternatives) {
-      const altLinks = this.atlas.connected(alt) ? links : 0;
-      if (this.atlas.draw(this.ctx, alt, dst, seed, altLinks)) {
+      if (this.atlas.draw(this.ctx, alt, dst, seed, links)) {
         return true;
       }
     }
@@ -1487,8 +1595,42 @@ export class MapRenderer {
         glyph: typeof look.glyph === 'string' ? look.glyph : '',
         color: look.color,
         walk: look.walk === true,
+        roof: look.roof === true,
+        kinds: Array.isArray(look.kinds) ? look.kinds : [],
       });
     }
+  }
+
+  /**
+   * BN generate_weather_anim_frame: new drops on random squares under the
+   * open sky, eight times a second. Nothing falls on a creature.
+   * @param {string | undefined} weather
+   * @param {any} scene
+   * @param {Array<{ x: number, y: number }>} squares
+   * @param {Map<number, any>} cellMap
+   * @param {Viewport} view
+   * @param {number} nowMs
+   * @returns {boolean} whether something falls in this weather
+   */
+  drawWeather(weather, scene, squares, cellMap, view, nowMs) {
+    const fall = weather && Object.hasOwn(WEATHER_FALL, weather) ? WEATHER_FALL[weather] : null;
+    if (!fall || (scene.floor ?? 0) < 0 || !this.atlas?.has(fall.tile)) return false;
+    const taken = new Set([scene.player, ...(scene.monsters ?? []), ...(scene.npcs ?? [])]
+      .map(({ at }) => packTileKey(at.x, at.y)));
+    const open = (cell) => cell?.seen === 'shown' &&
+      this.looks.get(this.idName(scene, cell.terrain.id))?.roof !== true;
+    const turn = Math.floor(nowMs / REDRAW_MS);
+    for (let i = Math.floor(squares.length * fall.share); i > 0; i -= 1) {
+      const at = squares[variant({ x: turn, y: i }) % squares.length];
+      const key = packTileKey(at.x, at.y);
+      const cell = cellMap.get(key);
+      if (!cell?.contents || taken.has(key)) continue;
+      // BN submap::rebuild_outside_cache: one open square next to it is enough.
+      if (NEAR.some(([dx, dy]) => open(cellMap.get(packTileKey(at.x + dx, at.y + dy))))) {
+        this.atlas.draw(this.ctx, fall.tile, view.square(at));
+      }
+    }
+    return true;
   }
 
   /**
@@ -1575,29 +1717,61 @@ export class MapRenderer {
   }
 
   /**
-   * @param {string} sex
-   * @param {{ x: number, y: number, w: number, h: number }} dst
-   * @param {number} seed
+   * A person with everything on them, as BN `draw_entity_with_overlays`.
+   * @param {any} scene
+   * @param {{ female?: boolean, overlays?: number[], worn?: number[], wielded?: number, pace?: string }} figure
+   * @param {string} kind `player` or `npc`
+   * @returns {boolean} false without a sprite for the body
    */
-  drawUnderlayers(sex, dst, seed) {
-    if (!this.atlas) {
-      return;
+  drawFigure(scene, figure, kind, dst, seed, left) {
+    const atlas = this.atlas;
+    const sex = figure.female ? 'female' : 'male';
+    if (!atlas) return false;
+    atlas.mirrored = left;
+    if (!atlas.draw(this.ctx, `${kind}_${sex}`, dst, seed, 0)) {
+      atlas.mirrored = false;
+      return false;
     }
-    const groups = [
-      ['worn_undershirt', 'worn_tshirt'],
-      ['worn_shorts', 'worn_pants', 'worn_jeans'],
-      ['mutation_hair_brown_short'],
-    ];
-    for (const choices of groups) {
-      for (const layer of choices) {
-        if (
-          this.atlas.draw(this.ctx, `overlay_${sex}_${layer}`, dst, seed, 0) ||
-          this.atlas.draw(this.ctx, `overlay_${layer}`, dst, seed, 0)
-        ) {
-          break;
-        }
+    const over = (slot, id) => {
+      const sprite = this.overlaySprite(sex, slot, this.idName(scene, id));
+      if (sprite) atlas.draw(this.ctx, sprite, dst, seed, 0);
+    };
+    const body = (figure.overlays ?? []).map((id) => {
+      const name = this.idName(scene, id);
+      return { name, id: name.replace(/^mutation_(active_)?/, ''), kinds: this.looks.get(name)?.kinds ?? [] };
+    });
+    for (const { name, id, kinds } of body) {
+      // Without a tint the color is a part of the name, as in hair_red_long.
+      const dye = kinds.includes('hair_style') && !atlas.tintPairs?.has('hair_style')
+        ? body.find((other) => other.kinds.includes('hair_color')) : null;
+      const sprite = (dye && this.overlaySprite(sex, 'mutation_', id.replace('hair', dye.id))) ||
+        this.overlaySprite(sex, '', name);
+      if (!sprite) continue;
+      atlas.tint = atlas.tintOf?.(id, kinds, body) ?? null;
+      atlas.draw(this.ctx, sprite, dst, seed, 0);
+      atlas.tint = null;
+    }
+    for (const id of figure.worn ?? []) over('worn_', id);
+    if (figure.wielded != null) over('wielded_', figure.wielded);
+    if (figure.pace) atlas.draw(this.ctx, `overlay_${figure.pace}`, dst, seed, 0);
+    atlas.mirrored = false;
+    return true;
+  }
+
+  /**
+   * BN `find_overlay_looks_like`: the sprite of one garment, weapon, mutation
+   * or effect, or else that of the thing it looks like.
+   */
+  overlaySprite(sex, kind, name) {
+    if (!name) return null;
+    const names = [name, ...(this.looks.get(name)?.tiles ?? [])];
+    if (name.startsWith('mutation_active_')) names.push(`mutation_${name.slice(16)}`);
+    for (const look of names) {
+      for (const id of [`overlay_${sex}_${kind}${look}`, `overlay_${kind}${look}`]) {
+        if (this.atlas.has(id)) return id;
       }
     }
+    return null;
   }
 
   /**
@@ -1642,21 +1816,14 @@ export class MapRenderer {
     }
   }
 
-  /**
-   * `color_pixel_grayscale`: BN draws a square at `lit_level::LOW`, and
-   * everything on it, without colors and at five eighths of the brightness.
-   */
-  shadeDim(layers) {
-    const ctx = this.ctx;
-    const dim = layers.filter(({ kind, data }) => kind === 'ground' && data?.dim);
-    if (!dim.length) return;
-    ctx.save();
-    for (const [mode, color] of [['saturation', '#808080'], ['multiply', '#9f9f9f']]) {
-      ctx.globalCompositeOperation = mode;
-      ctx.fillStyle = color;
-      for (const { dst } of dim) ctx.fillRect(dst.x, dst.y, dst.w, dst.h);
-    }
-    ctx.restore();
+  /** BN draws a mark at `lit_level::LIT` on dark and remembered squares too. */
+  drawLit(id, dst) {
+    if (!this.atlas) return false;
+    const { filter } = this.atlas;
+    this.atlas.filter = '';
+    const drawn = this.atlas.draw(this.ctx, id, dst, 0, 0);
+    this.atlas.filter = filter;
+    return drawn;
   }
 
   /**
@@ -1707,7 +1874,9 @@ export class MapRenderer {
           this.fillGround(dst, PALETTE.fallbackGround);
           this.drawSymbol(resolved.terrain.glyph || cell.glyph, dst, PALETTE.muted);
         }
-        if (resolved.furniture) {
+        const marked = resolved.marks?.names.some((name) =>
+          this.drawWithAliases(name, dst, this.tileVariant(pos), resolved.marks.links));
+        if (!marked && resolved.furniture) {
           if (
             !this.drawNamedSprite(
               resolved.furniture.name,
@@ -1721,7 +1890,6 @@ export class MapRenderer {
           }
         }
         if (resolved.vehicle) this.drawVehiclePart(resolved.vehicle, dst);
-        this.fillGround(dst, PALETTE.memoryFog);
         return;
       }
       this.fillGround(dst, PALETTE.memoryFill);
@@ -1775,9 +1943,8 @@ export class MapRenderer {
       const art = this.atlas.resolveOriented(tile, look.seed, look.state, rotation);
       if (!art) continue;
       let drew = false;
-      for (const idx of [art.bg, art.fg]) {
-        if (usable(idx)) drew = this.atlas.drawSprite(this.ctx, idx, dst) || drew;
-      }
+      if (usable(art.bg)) drew = this.atlas.drawSprite(this.ctx, art.bg, dst, art.bgTurn);
+      if (usable(art.fg)) drew = this.atlas.drawSprite(this.ctx, art.fg, dst, art.fgTurn) || drew;
       if (drew) return;
     }
     this.drawSymbol(look.glyph, dst, xtermColor(look.color) ?? PALETTE.white,
@@ -1829,7 +1996,7 @@ export class MapRenderer {
    * @param {{ x: number, y: number, w: number, h: number }} dst
    */
   drawItemHighlight(dst) {
-    if (!this.atlas || !this.atlas.draw(this.ctx, 'highlight_item', dst, 0, 0)) {
+    if (!this.drawLit('highlight_item', dst)) {
       this.fillGround(dst, 'rgba(0, 0, 127, 0.5)');
     }
   }
@@ -1896,30 +2063,10 @@ export class MapRenderer {
    * @param {{ x: number, y: number, w: number, h: number }} dst
    */
   drawAvatar(scene, avatar, dst) {
-    const sex = avatar.female ? 'female' : 'male';
     if (this.atlas?.name === 'ASCIITileset') {
       this.drawSymbol('@', dst, PALETTE.amber, 'YELLOW', true);
-      return;
-    }
-    if (!this.atlas || !this.atlas.draw(this.ctx, `player_${sex}`, dst, 0, 0)) {
+    } else if (!this.drawFigure(scene, avatar, 'player', dst, 0, this.facing.player.left)) {
       this.drawCenteredText(dst, '@', PALETTE.amber, 0.7);
-      return;
-    }
-    this.drawUnderlayers(sex, dst, 0);
-    if (Array.isArray(avatar.worn)) {
-      for (const wornId of avatar.worn) {
-        const name = this.idName(scene, wornId);
-        if (!name) continue;
-        this.atlas.draw(this.ctx, `overlay_${sex}_worn_${name}`, dst, 0, 0) ||
-          this.atlas.draw(this.ctx, `overlay_worn_${name}`, dst, 0, 0);
-      }
-    }
-    if (avatar.wielded !== undefined && avatar.wielded !== null) {
-      const name = this.idName(scene, avatar.wielded);
-      if (name) {
-        this.atlas.draw(this.ctx, `overlay_${sex}_wielded_${name}`, dst, 0, 0) ||
-          this.atlas.draw(this.ctx, `overlay_wielded_${name}`, dst, 0, 0);
-      }
     }
   }
 
@@ -2094,6 +2241,8 @@ export class MapRenderer {
       const color = toneColor(mark.tone);
       let glyph = mark.glyph ?? null;
       const shape = mark.shape;
+      const tile = markTile(mark, targeting);
+      if (tile && this.drawLit(tile, r)) continue;
       if (shape && typeof shape === 'object') {
         if ('dot' in shape) {
           const size = Math.max(2, shape.dot?.size ?? 6);
@@ -2108,9 +2257,11 @@ export class MapRenderer {
       } else if (shape === 'frame') {
         this.drawBrackets(r, color);
       } else if (shape === 'fill') {
-        // BN's `highlight` tile: brackets around the squares that can be chosen.
+        // For tilesets without BN's `highlight` tile.
         if (targeting && mark.tone === 'good') this.drawBrackets(r, PALETTE.amber);
-        else this.fillGround(r, hexRgba(color, 0.27));
+        // BN draw_zone_overlay: half a light green over a chosen area.
+        else if (mark.tone === 'muted') this.fillGround(r, hexRgba(color, 0.27));
+        else this.fillGround(r, hexRgba(BN_COLORS.LGREEN, 0.5));
       }
       if (glyph) {
         this.drawCenteredText(r, glyph, color, 0.62);
@@ -2138,7 +2289,7 @@ export class MapRenderer {
 
   /** BN draw_zombie_revival_indicators. Few tilesets have the mark. */
   drawRevival(body, dst) {
-    if (body.rises) this.atlas?.draw(this.ctx, 'zombie_revival_indicator', dst, 0, 0);
+    if (body.rises) this.drawLit('zombie_revival_indicator', dst);
   }
 
   /**
@@ -2148,7 +2299,7 @@ export class MapRenderer {
    */
   drawWatching(nearbyInfo, dst) {
     if (nearbyInfo?.watches) {
-      this.atlas?.draw(this.ctx, `overlay_${nearbyInfo.watches}_sees_player`, dst, 0, 0);
+      this.drawLit(`overlay_${nearbyInfo.watches}_sees_player`, dst);
     }
   }
 
@@ -2156,14 +2307,12 @@ export class MapRenderer {
    * @param {any} npc
    * @param {{ x: number, y: number, w: number, h: number }} dst
    */
-  drawNpc(npc, dst, nearbyInfo = null) {
+  drawNpc(scene, npc, dst, nearbyInfo = null) {
     const color = npc.hostile ? PALETTE.red : PALETTE.green;
     if (this.atlas?.name === 'ASCIITileset') {
       this.drawSymbol('@', dst, color, npc.hostile ? 'RED' : 'GREEN', true);
-    } else if (!this.atlas || !this.atlas.draw(this.ctx, 'npc_male', dst, npc.seed, 0)) {
+    } else if (!this.drawFigure(scene, npc, 'npc', dst, npc.seed, this.facing.left.has(npc))) {
       this.drawCenteredText(dst, '@', color, 0.65);
-    } else {
-      this.drawUnderlayers('male', dst, npc.seed);
     }
     this.drawWatching(nearbyInfo, dst);
   }
@@ -2188,8 +2337,11 @@ export class MapRenderer {
       attitude === 'friendly' ? 'GREEN' : attitude === 'neutral' ? 'YELLOW' : 'RED';
     if (this.atlas?.name === 'ASCIITileset') {
       this.drawSymbol(monster.glyph || 'Z', dst, attColor, asciiAtt, true);
-    } else if (!this.drawWithAliases(id, dst, this.tileVariant(pos))) {
-      this.drawCenteredText(dst, monster.glyph || 'Z', attColor, 0.65);
+    } else {
+      if (this.atlas) this.atlas.mirrored = this.facing.left.has(monster);
+      const drawn = this.drawWithAliases(id, dst, this.tileVariant(pos));
+      if (this.atlas) this.atlas.mirrored = false;
+      if (!drawn) this.drawCenteredText(dst, monster.glyph || 'Z', attColor, 0.65);
     }
     this.drawWatching(nearbyInfo, dst);
     if (monster.burning) {
@@ -2198,14 +2350,14 @@ export class MapRenderer {
   }
 
   /**
-   * Renders a lower-floor Below tile in place of open air, shaded by depth.
-   * Matches graphics/terrain.rs below().
+   * Renders a lower-floor Below tile in place of open air, in BN's haze.
    * @param {any} scene
    * @param {any} below
    * @param {{ x: number, y: number, w: number, h: number }} dst
    */
   drawBelow(scene, below, dst) {
     const pos = below.at;
+    if (this.atlas) this.atlas.haze = belowHaze(below.depth);
     for (const [idx, sprite] of [below.terrain, below.furniture].entries()) {
       if (!sprite) continue;
       if (this.atlas?.name === 'ASCIITileset') {
@@ -2235,13 +2387,12 @@ export class MapRenderer {
     }
     if (below.body) this.drawRevival(below.body, dst);
     if (below.npc) {
-      this.drawNpc(below.npc, dst);
+      this.drawNpc(scene, below.npc, dst);
     }
     if (below.monster) {
       this.drawMonster(scene, pos, below.monster, dst);
     }
-    const alpha = belowShadeAlpha(below.depth);
-    this.fillGround(dst, `rgba(12, 24, 40, ${alpha.toFixed(4)})`);
+    if (this.atlas) this.atlas.haze = 0;
   }
 
   /**
@@ -2278,6 +2429,12 @@ export class MapRenderer {
       player: { value: { ...received.player, at: ahead } },
     });
 
+    this.facing.watch(scene, this.idName.bind(this, scene));
+    if (this.atlas) {
+      this.atlas.setSeason?.(snapshot.env?.season ?? '');
+      this.atlas.frame = opts.still ? null : Math.floor(nowMs / 17);
+      this.atlas.moving = false;
+    }
     const projection = this.atlas?.projection ?? 'square';
     const zoom = zoomPixels(this.atlas, opts.zoomIndex, opts.zoomSteps);
     this.trackCamera(scene, opts.fixedCamera, nowMs);
@@ -2373,6 +2530,10 @@ export class MapRenderer {
 
     for (const item of layers) {
       const { pos, dst, kind, data } = item;
+      if (this.atlas) {
+        const cell = kind === 'ground' ? data : cellMap.get(packTileKey(pos.x, pos.y));
+        this.atlas.filter = cell?.seen === 'memory' ? 'memory' : cell?.dim ? 'shadow' : '';
+      }
       switch (kind) {
         case 'below':
           this.drawBelow(scene, data, dst);
@@ -2409,7 +2570,7 @@ export class MapRenderer {
           this.drawVehicle(scene, data, dst);
           break;
         case 'npc':
-          this.drawNpc(data, dst, nearbyAt(pos));
+          this.drawNpc(scene, data, dst, nearbyAt(pos));
           break;
         case 'monster':
           this.drawMonster(scene, pos, data, dst, nearbyAt(pos));
@@ -2423,18 +2584,24 @@ export class MapRenderer {
       }
     }
 
-    this.shadeDim(layers);
+    if (this.atlas) this.atlas.filter = '';
+    const falling = !opts.still && !otherFloor &&
+      this.drawWeather(snapshot.env?.weather_id, scene, visiblePositions, cellMap, view, nowMs);
+    /** Whether the next picture differs without any input. */
+    this.moving = falling || Boolean(this.atlas?.moving);
 
     // BN's mouse cursor moves independently of the center of the view.
     const cursor = nearby ?? opts.lookPointer ?? scene.focus;
     const hasDistinctFocus = Boolean(cursor &&
       (otherFloor || cursor.x !== scene.player.at.x || cursor.y !== scene.player.at.y));
     // A sprite needs no frame, as in BN. Letters do.
-    if (!otherFloor && (!this.atlas || hasDistinctFocus)) {
+    if (!otherFloor && !this.atlas) {
       this.drawBrackets(playerDst, hasDistinctFocus ? PALETTE.muted : PALETTE.amber);
     }
 
-    // Draw a trail to the selected nearby object or the aimed square.
+    // Draw a trail to the selected nearby object or the aimed square. BN
+    // shows an object of the list with nothing but the end of the line.
+    let pointed = false;
     if (hasDistinctFocus && (nearby || snapshot.mode === 'aim' || snapshot.aim)) {
       const blocked = snapshot.aim?.blocked === true;
       const lineColor = nearby ? PALETTE.aqua : blocked ? PALETTE.red : PALETTE.amber;
@@ -2444,9 +2611,10 @@ export class MapRenderer {
       for (let i = 1; i < line.length - 1; i += 1) {
         const pr = view.square(line[i]);
         if (pr.x < rect.w && pr.x + pr.w > 0 && pr.y < rect.h && pr.y + pr.h > 0) {
-          drawMapDot(ctx, pr, dotSize);
+          if (!this.drawLit('animation_line', pr)) drawMapDot(ctx, pr, dotSize);
         }
       }
+      pointed = this.drawLit('line_target', view.square(cursor)) && Boolean(nearby);
     }
 
     // Status.route preview hides the first `guided` suggested-route marks.
@@ -2466,6 +2634,8 @@ export class MapRenderer {
       for (const step of route.steps.slice(walked + 1)) {
         const sr = view.square(step);
         if (sr.x < rect.w && sr.x + sr.w > 0 && sr.y < rect.h && sr.y + sr.h > 0) {
+          const end = route.target && step.x === route.target.x && step.y === route.target.y;
+          if (this.drawLit(end ? 'line_target' : 'animation_line', sr)) continue;
           if (sr.h < 16) {
             ctx.fillStyle = PALETTE.aqua;
             drawMapDot(ctx, sr, 4);
@@ -2484,7 +2654,7 @@ export class MapRenderer {
             ctx.lineWidth = 2;
             ctx.stroke();
           }
-          if (route.target && step.x === route.target.x && step.y === route.target.y) {
+          if (end) {
             this.drawBrackets(sr, PALETTE.amber);
           }
         }
@@ -2502,7 +2672,9 @@ export class MapRenderer {
         : snapshot.mode === 'aim'
           ? PALETTE.amber
           : PALETTE.aqua;
-      this.drawBrackets(focusRect, reticleColor);
+      if (!pointed && !this.drawLit('cursor', focusRect)) {
+        this.drawBrackets(focusRect, reticleColor);
+      }
     }
 
     if (

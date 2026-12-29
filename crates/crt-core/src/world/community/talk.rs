@@ -362,6 +362,35 @@ impl Case<'_, '_> {
     }
 }
 
+impl World<'_> {
+    fn resident_rolls(&self, id: u32, stream: u64) -> Random {
+        let seed = self.community.as_ref().and_then(|c| c.teacher_seed);
+        Random(seed.unwrap_or(0) ^ stream ^ u64::from(id))
+    }
+
+    /// The traits that the class of a resident gives, the same at every visit
+    /// and without a place in the save. Nothing is made up for somebody who
+    /// has a past in BN.
+    pub fn resident_traits(&self, npc: &Npc) -> BTreeSet<String> {
+        let community = self.community.as_ref();
+        let community = community.filter(|_| npc.native_contact.is_none());
+        let traits = community.and_then(|c| {
+            let class = &c.data.templates().get(&npc.template)?.class;
+            let mut rolls = self.resident_rolls(npc.id, 0x7461_6c6b_7472_6169);
+            Some(c.data.0.topics.people.traits(class, &mut rolls))
+        });
+        traits.unwrap_or_default()
+    }
+
+    /// Whether others say "he" of this resident.
+    pub fn resident_is_man(&self, npc: &Npc) -> bool {
+        let mut rolls = self.resident_rolls(npc.id, 0x7461_6c6b_5f6d_616e);
+        self.community
+            .as_ref()
+            .is_some_and(|c| c.data.0.topics.people.man(&npc.template, &mut rolls))
+    }
+}
+
 /// Only a topic can have left these behind.
 fn sound_effects(effects: &Effects, who: Who, topics: &Topics, now: u64) -> bool {
     effects
@@ -514,24 +543,9 @@ impl<'w, 'd> Scene<'w, 'd> {
         })
     }
 
-    /// The same person at every visit, without a place in the save.
-    fn rolls(&self, stream: u64) -> Random {
-        let seed = self.world.community.as_ref().and_then(|c| c.teacher_seed);
-        Random(seed.unwrap_or(0) ^ stream ^ u64::from(self.npc.id))
-    }
-
-    /// The import does not read the traits of a resident, so nothing is made
-    /// up for somebody who has a past in BN.
     fn traits(&self) -> &BTreeSet<String> {
         self.traits.get_or_init(|| {
-            let mut rolls = self.rolls(0x7461_6c6b_7472_6169);
-            let class = self.world.community.as_ref().and_then(|c| {
-                let template = c.data.templates().get(&self.npc.template)?;
-                self.npc.native_contact.is_none().then_some(&template.class)
-            });
-            let mut traits = class
-                .map(|class| self.topics.people.traits(class, &mut rolls))
-                .unwrap_or_default();
+            let mut traits = self.world.resident_traits(self.npc);
             if self.npc.template == super::random::OPENER && self.world.scenario_origin().is_some()
             {
                 traits.insert("NPC_STARTING_NPC".into());
@@ -541,8 +555,7 @@ impl<'w, 'd> Scene<'w, 'd> {
     }
 
     fn man(&self) -> bool {
-        let mut rolls = self.rolls(0x7461_6c6b_5f6d_616e);
-        self.topics.people.man(&self.npc.template, &mut rolls)
+        self.world.resident_is_man(self.npc)
     }
 
     fn jobs(&self, status: QuestStatus) -> impl Iterator<Item = usize> + 'w {

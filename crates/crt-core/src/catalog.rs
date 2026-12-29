@@ -924,6 +924,11 @@ impl Catalog {
         self.clothing_mods.get(id)
     }
 
+    /// Whether furniture has the BN `workbench` data, which seats turn to.
+    pub fn is_workbench(&self, furniture: &str) -> bool {
+        self.benches().furniture(furniture).is_some()
+    }
+
     pub(crate) fn benches(&self) -> &workbench::Benches {
         &self.benches
     }

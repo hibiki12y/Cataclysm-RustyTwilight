@@ -21,6 +21,7 @@ pub(crate) mod dormant;
 mod effects;
 mod encounter;
 mod events;
+mod figure;
 mod flames;
 pub(crate) mod graphical;
 mod hands;

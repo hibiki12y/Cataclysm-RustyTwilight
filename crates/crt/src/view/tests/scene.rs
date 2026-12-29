@@ -170,6 +170,12 @@ fn floor_beside(edge: Option<Value>) -> Session<'static> {
 
 /// The same world with this ground in the submap of the survivor.
 fn floor_of(terrain: Value, edge: Option<Value>) -> Session<'static> {
+    let tables = json!([[5, 8, "f_table"], [6, 8, "f_table"]]);
+    furnished(terrain, tables, edge)
+}
+
+/// The same world with this ground and furniture around the survivor.
+fn furnished(terrain: Value, furniture: Value, edge: Option<Value>) -> Session<'static> {
     let (data, maps) = populated_catalog();
     let dir = std::env::temp_dir().join(format!(
         "crt-scene-{}-{:?}",
@@ -185,7 +191,7 @@ fn floor_of(terrain: Value, edge: Option<Value>) -> Session<'static> {
         "worn":[{"typeid":"backpack"}],"inv":[{"typeid":"grenade"}]}});
     std::fs::write(&path, format!("# version 30\n{save}")).unwrap();
     let cells = json!([{"version":30,"coordinates":[0,0,0],"terrain":terrain,
-        "furniture":[[5,8,"f_table"],[6,8,"f_table"]],
+        "furniture":furniture,
         "traps":[[3,5,"tr_nailboard"]]}]);
     std::fs::write(map.join("0.0.0.map"), cells.to_string()).unwrap();
     if let Some(traps) = edge {
@@ -345,6 +351,49 @@ fn a_known_trap_disappears_out_of_sight() {
     let foggy = honest(&game);
     assert!(contents(&foggy, at, |c| c.trap).is_none());
     assert!(!foggy.ids.iter().any(|id| id == "tr_nailboard"));
+}
+
+/// BN turns a chair to a workbench or puts its back to a wall, and joins the
+/// counters and the sink of a kitchen. Put each beside the survivor and read
+/// the bits. The rule for the edge of the map must give the same bits.
+#[test]
+fn furniture_turns_and_joins_as_in_bright_nights() {
+    // A piece of wall on column 9 of row 4, south of the second chair.
+    let terrain = json!([["t_pavement", 57], "t_wall", ["t_pavement", 86]]);
+    let furniture = json!([
+        [5, 8, "f_table"],
+        [5, 9, "f_chair"],
+        [9, 3, "f_chair"],
+        [5, 2, "f_chair"],
+        [8, 8, "f_counter"],
+        [9, 8, "f_sink"]
+    ]);
+    let game = furnished(terrain, furniture, None);
+    let here = game.mission.world.player();
+    let mut scene = scene(&game);
+    let links = |scene: &Scene, x: u16, y: u16| {
+        let at = Point {
+            x: here.x + x - 2,
+            y: here.y + y - 5,
+        };
+        match scene.cell(at) {
+            Some(Cell::Shown { furniture, .. }) => furniture.unwrap().links,
+            other => panic!("{at:?}: {other:?}"),
+        }
+    };
+    let expected = [
+        (5, 9, 2 << 4),
+        (9, 3, 2 << 4),
+        (5, 2, 0),
+        (8, 8, 2),
+        (9, 8, 8),
+    ];
+    for (x, y, bits) in expected {
+        assert_eq!(links(&scene, x, y), bits, "{x},{y}");
+    }
+    let before = scene.clone();
+    scene.connect_edges(scene.width / 2, game.mission.world.map().catalog());
+    assert_eq!(scene, before);
 }
 
 /// The zone cursor and the window name a square. Stairs and ladders, which

@@ -96,7 +96,7 @@ import {
   zoomPixels,
   zoomScale,
 } from './protocol.js';
-import { MapRenderer, reprojectPan } from './renderer.js';
+import { MapRenderer, REDRAW_MS, reprojectPan } from './renderer.js';
 import { drawPixelMinimap, moveSidebarCursor, SIDEBAR_PANELS } from './sidebar.js';
 
 const els = {
@@ -256,6 +256,10 @@ let strideTimer = null;
 let strideAt = -Infinity;
 /** @type {number | null} */
 let rafId = null;
+/** @type {number | null} */
+let idleTimer = null;
+/** Players who ask for less motion get a still map, as with BN's option. */
+const calmMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
 let renderDirty = true;
 // Newer panels wait for the next frame to be measured.
 let panelsDirty = true;
@@ -653,8 +657,16 @@ function scheduleRender(map = true) {
       fixedCamera: prefs.fixed_camera,
       lookPointer: lookCursorFocus(snapshot, role, renderer.visiblePointer(snapshot?.scene)),
       steps: onFoot(snapshot) ? unanswered.steps() : [],
+      still: calmMotion?.matches === true,
       nowMs,
     });
+    // Fire, water and rain move on while the player looks at the map.
+    if (renderer.moving && snapshot?.map && idleTimer === null) {
+      idleTimer = window.setTimeout(() => {
+        idleTimer = null;
+        scheduleRender();
+      }, REDRAW_MS);
+    }
     if (animating) {
       rafId = window.requestAnimationFrame(frame);
     }

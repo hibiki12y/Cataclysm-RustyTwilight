@@ -2,14 +2,18 @@
 //! radius on each side in the web scene so the usual cell delta, clipping,
 //! picking and isometric painter all work across the four seams and corners.
 use super::{
-    Body, Cell, Contents, Creature, Field, Ids, Point, Resident, Scene, Seen, Sprite, Trap,
+    Body, Cell, Contents, Creature, Field, Id, Ids, Point, Resident, Scene, Seen, Sprite, Trap,
 };
 use crate::{
     client::status::Status,
     mission::Mission,
-    view::{weather::field_look, Language, View},
+    view::{
+        sight::{aligned, aligns, joined, wall},
+        weather::field_look,
+        Language, View,
+    },
 };
-use crt_core::{EdgeSquare, FieldKind};
+use crt_core::{Catalog, Definition, EdgeSquare, FieldKind};
 use serde::Serialize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -169,7 +173,13 @@ impl Scene {
                         });
                     }
                     if let Some((seed, hostile)) = objects.resident {
-                        self.npcs.push(Resident { at, seed, hostile });
+                        let figure = seen.resident_figure(seed, &mut ids);
+                        self.npcs.push(Resident {
+                            at,
+                            seed,
+                            hostile,
+                            figure,
+                        });
                     }
                     if let Some((kind, rises)) = objects.body {
                         self.bodies.push(Body {
@@ -226,14 +236,23 @@ impl Scene {
         self.ids = ids.list;
         self.cells
             .sort_unstable_by_key(|cell| (cell.at().y, cell.at().x));
-        self.connect_edges(window.padding);
+        self.connect_edges(window.padding, seen.world().map().catalog());
     }
 
     /// Connect only currently shown sprites. Neither fog nor a remembered
     /// glyph may disclose a wall or join a fence to an unseen neighbor.
-    fn connect_edges(&mut self, pad: u16) {
+    pub(in crate::view) fn connect_edges(&mut self, pad: u16, catalog: &Catalog) {
         let (width, height) = (self.width, self.height);
         let index = |x: u16, y: u16| usize::from(y) * usize::from(width) + usize::from(x);
+        // What the ids stand for, once for all squares.
+        let kinds: Vec<_> = self
+            .ids
+            .iter()
+            .map(|id| (catalog.terrain(id), catalog.furniture(id)))
+            .collect();
+        let ground = |id: Id| kinds[usize::from(id.0)].0;
+        let object = |id: Id| kinds[usize::from(id.0)].1;
+        let bench = |f: &Definition| catalog.is_workbench(&f.id);
         let mut visible = vec![None; usize::from(width) * usize::from(height)];
         for cell in &self.cells {
             if let Cell::Shown {
@@ -264,6 +283,9 @@ impl Scene {
             {
                 continue;
             }
+            let here = (ground(terrain.id), furniture.and_then(|f| object(f.id)));
+            terrain.links = 0;
+            let (mut links, mut benches, mut walls) = (0, 0, 0);
             for (i, dir) in super::super::sight::SIDES.into_iter().enumerate() {
                 let Some(next) = at.neighbor(dir).filter(|p| p.x < width && p.y < height) else {
                     continue;
@@ -271,17 +293,25 @@ impl Scene {
                 let Some((t, f, field)) = visible[index(next.x, next.y)] else {
                     continue;
                 };
-                if terrain.id == t {
-                    terrain.links |= 1 << i;
-                }
-                if let Some(obj) = furniture.as_mut().filter(|obj| Some(obj.id) == f) {
-                    obj.links |= 1 << i;
-                }
+                let next = (ground(t), f.and_then(object));
+                let bit = |yes: bool| u8::from(yes) << i;
+                let both = |a: Option<&Definition>, b| a.zip(b).is_some_and(|(a, b)| joined(a, b));
+                terrain.links |= bit(terrain.id == t || both(here.0, next.0));
+                links |= bit(both(here.1, next.1));
+                benches |= bit(next.1.is_some_and(bench));
+                walls |= bit(next.0.is_some_and(wall) || next.1.is_some_and(wall));
                 if let Some(here) = contents.as_mut().and_then(|c| c.field.as_mut()) {
                     if Some(here.id) == field {
                         here.links |= 1 << i;
                     }
                 }
+            }
+            if let Some(obj) = furniture {
+                obj.links = if links == 0 {
+                    aligned(if aligns(here) { benches } else { 0 }, walls)
+                } else {
+                    links
+                };
             }
         }
     }
