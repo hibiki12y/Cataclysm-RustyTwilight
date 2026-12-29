@@ -797,7 +797,11 @@ impl<'a> World<'a> {
         &self,
         weapon: Option<Item>,
     ) -> Option<(Weapon<'a>, Option<&crate::Technique>, Option<Item>)> {
-        if weapon.is_some_and(|kind| self.weapon_stats(kind).is_none()) {
+        // The hands can hold a garment or a pile of material, which BN swings
+        // too. Only a preview of a thing that is not held has no blow.
+        if weapon
+            .is_some_and(|kind| self.weapon() != Some(kind) && self.weapon_stats(kind).is_none())
+        {
             return None;
         }
         let swung = self.martial_weapon(weapon);
