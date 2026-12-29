@@ -358,6 +358,7 @@ fn change(rule: &UseRule) -> Option<&Transform> {
         UseRule::FireweaponOff(_) | UseRule::FireweaponOn(_) => None,
         UseRule::ManualNoise(_) | UseRule::PassiveNoise(_) | UseRule::ChangeScent(_) => None,
         UseRule::DeployFurn { .. } | UseRule::DeployTent(_) => None,
+        UseRule::Bomb(_) => None,
         UseRule::Firestarter(_) | UseRule::Untyped | UseRule::Invalid(_) => None,
     }
 }
@@ -470,6 +471,9 @@ fn preview(language: Language, world: &World, it: &ItemUse) -> String {
                 }
             }
         }
+    }
+    if let Some(text) = super::bombs::preview(language, world, it) {
+        return text;
     }
     let part = world
         .remedy_choice(&it.action.rule)
@@ -825,6 +829,14 @@ fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -
                 format!("아직 지원하지 않습니다: {ko}"),
                 format!("Not supported yet: {en}."),
             )
+        }
+        UseDenial::Ticking => {
+            let actor = match &it.action.rule {
+                UseRule::Bomb(actor) => actor.lit_message.as_ref(),
+                _ => None,
+            };
+            let usual = "You've already set the %s's timer you might want to get away from it.";
+            (super::bombs::ticking(world, it), own(actor, usual))
         }
         UseDenial::VisionFine => (
             "시력은 이미 괜찮습니다.".to_owned(),

@@ -1442,16 +1442,20 @@ fn electronic_throw_resumes_the_same_fuse_and_temporary_side() {
         s.replay(";2").unwrap();
         shows(&s, &[name, ("신관 3s", "Fuse 3s"), ("반경 4", "Radius 4")]);
         s.replay("@7").unwrap();
-        shows(&s, &[effect, ("신관 3s", "Fuse 3s")]);
+        shows(&s, &[("아직 켜지 않았습니다.", "It is not armed yet.")]);
+        s.cancel();
+        arm(&mut s, id);
+        s.replay(";2@7").unwrap();
+        shows(&s, &[effect, ("신관 4s", "Fuse 4s")]);
         let mut s = reload(&s);
         assert_eq!(s.aim.unwrap().thrown, Some(2));
         assert_eq!(s.mission.world.elapsed_moves(), 0);
         s.key('.').unwrap();
         let bomb = &s.mission.world.active_explosives()[0];
-        assert_eq!(bomb.detonate_at, 300);
+        assert_eq!(bomb.detonate_at, 400);
         shows(&s, &[name, ("반경 4", "Radius 4")]);
         let mut s = reload(&s);
-        while s.mission.world.elapsed_moves() < 300 {
+        while s.mission.world.elapsed_moves() < 400 {
             s.key('.').unwrap();
         }
         assert!(s.mission.world.active_explosives().is_empty());

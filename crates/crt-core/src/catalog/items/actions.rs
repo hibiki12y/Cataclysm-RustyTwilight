@@ -8,9 +8,11 @@
 //! own list. Earlier rules and their fingerprints read it, so it must not
 //! change.
 
+mod bomb;
 mod drug;
 mod practice;
 
+pub use bomb::BombActor;
 pub use drug::{DrugUse, EffectDose};
 pub use practice::{Instrument, SkillPractice};
 
@@ -67,6 +69,8 @@ pub enum UseRule {
     DeployTent(Box<DeployTent>),
     /// `reveal_map`: show a part of the overmap.
     RevealMap(Box<RevealMap>),
+    /// `explosion`: what a lit bomb says while its fuse burns.
+    Bomb(Box<BombActor>),
     /// `change_scent`: cover the own smell with another.
     ChangeScent(Box<ChangeScent>),
     /// The registry keeps the action, but CRT does not know its parameters.
@@ -408,6 +412,7 @@ fn read_rule(kind: &str, value: &Value) -> Result<UseRule> {
         })),
         "change_scent" => UseRule::ChangeScent(Box::new(ChangeScent::read(value)?)),
         "reveal_map" => UseRule::RevealMap(Box::new(RevealMap::read(value)?)),
+        "explosion" => UseRule::Bomb(Box::new(BombActor::read(value))),
         _ => UseRule::Untyped,
     })
 }
@@ -819,6 +824,7 @@ mod tests {
                     }
                     UseRule::FireweaponOn(_) => {}
                     UseRule::Untyped
+                    | UseRule::Bomb(_)
                     | UseRule::Firestarter(_)
                     | UseRule::ManualNoise(_)
                     | UseRule::PassiveNoise(_)

@@ -24,6 +24,9 @@ pub(crate) struct FlightTags {
     /// IGNITE sets creatures alight. Kept out of the hash of the tags.
     #[serde(skip)]
     pub ignite: bool,
+    /// NO_DAMAGE_SCALING: every hit deals its plain damage. Also kept out.
+    #[serde(skip)]
+    pub flat: bool,
     /// The effects that hold or weaken what is hit. Also kept out.
     #[serde(skip)]
     pub disabling: Disabling,
@@ -120,6 +123,7 @@ impl FlightTags {
             no_recovery: any(&["IGNITE", "EXPLOSIVE"]),
             leaves_item: false,
             ignite: any(&["IGNITE"]),
+            flat: any(&["NO_DAMAGE_SCALING"]),
             disabling: Disabling::from_tags(tags),
         }
     }
@@ -137,6 +141,7 @@ impl FlightTags {
             no_recovery: self.no_recovery || other.no_recovery,
             leaves_item: self.leaves_item || other.leaves_item,
             ignite: self.ignite || other.ignite,
+            flat: self.flat || other.flat,
             disabling: self.disabling.join(other.disabling),
         }
     }

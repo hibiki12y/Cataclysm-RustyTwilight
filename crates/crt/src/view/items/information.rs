@@ -227,6 +227,9 @@ impl View {
             let label = lang.text("반동: ", "Recoil: ");
             out.line(format!("{label}{}", number(recoil)));
         }
+        for note in lang.ammo_notes(world.map().catalog(), it.kind) {
+            out.line(note);
+        }
         out
     }
 

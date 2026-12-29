@@ -23,6 +23,24 @@ use unicode_width::UnicodeWidthStr;
 use super::*;
 use crate::mission::Valley;
 
+/// Pull the pin or light the fuse of a carried bomb in the use menu. As in BN
+/// a throw alone arms nothing.
+fn arm(game: &mut Session, id: &str) {
+    let world = &game.mission.world;
+    let armed =
+        |it: &&crt_core::ItemUse| world.item_id(it.kind) == id && world.use_arms(it.item, it.slot);
+    let uses = world.item_uses();
+    let it = uses.iter().find(armed).unwrap();
+    let row = crate::controls::uses::row(it).unwrap();
+    // The answer to the question for a timer: "9" in hexadecimal.
+    let deed = if world.use_asks_timer(it.item, it.slot) {
+        "timer=39"
+    } else {
+        "."
+    };
+    game.replay(&format!("{{use-item:{row}:{deed}}}")).unwrap();
+}
+
 fn encounter(enemy_x: u16, door: bool) -> Session<'static> {
     arena(enemy_x, door, None)
 }

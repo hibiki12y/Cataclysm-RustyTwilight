@@ -36,6 +36,7 @@ pub(crate) const PANEL: PanelDef = PanelDef {
 };
 
 pub(crate) mod actions;
+mod bombs;
 mod recreation;
 
 /// A shortcut may switch a reversible tool or read an instrument. Unknown
@@ -50,6 +51,10 @@ fn immediate_use(world: &World, it: &ItemUse) -> bool {
             "WEATHER_TOOL" | "weigh_self" | "RADGLOVE"
         );
     };
+    // BN pulls the pin at once, and asks only for the time of a timer.
+    if world.use_arms(it.item, it.slot) {
+        return !world.use_asks_timer(it.item, it.slot);
+    }
     let data = world.map().catalog();
     let Some(target) = data.item_definition(&change.target) else {
         return false;
@@ -162,6 +167,11 @@ impl Session<'_> {
             self.perform(&PANEL, selected, Deed::Act('.'))?;
             return Ok(());
         }
+        let timer = gear.is_none()
+            && tool.is_none()
+            && single
+            && first
+                .is_some_and(|it| it.denial.is_none() && world.use_asks_timer(it.item, it.slot));
         // BN `invoke_item` asks only about the uses of this item.
         let page = page_for(id).context("no such item")?;
         self.open_panel(PANEL.id)?;
@@ -169,7 +179,8 @@ impl Session<'_> {
             key: page,
             row: NO_ROW,
         });
-        self.pick(PANEL.id, selected, super::panels::SELECT)
+        let key = if timer { '.' } else { super::panels::SELECT };
+        self.pick(PANEL.id, selected, key)
     }
 
     /// Whether a direction now answers the question of a used item. BN acts at
@@ -301,6 +312,9 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     if combat_tool_needs_square(&action.action) {
         return combat_tool(game, item, slot, deed);
     }
+    if world.use_asks_timer(item, slot) {
+        return bombs::set_timer(game, item, slot, deed);
+    }
     if action.action == "ARTIFACT" {
         return super::artifacts::activate(game, item, slot, deed);
     }
@@ -355,6 +369,7 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         ),
         _ => bail!("no such action"),
     };
+    let arms = world.use_arms(item, slot);
     let report = world.use_item_on(item, slot, part)?;
     let message = if action.action == "TOGGLE_UPS_CHARGING" {
         ups_toggled(world, report.after, world.ups_charging_enabled(item))
@@ -362,6 +377,10 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         done(world, report, action)
     };
     game.tell(message);
+    // Nobody reads on in a menu beside a burning fuse.
+    if arms {
+        return Ok(Step::Then(super::panels::After::Map));
+    }
     Ok(Step::Changed)
 }
 
@@ -907,8 +926,8 @@ mod tests {
             let id = world.item_id(world.instance(item).unwrap().kind);
             // Igniting a Molotov or pulling an incendiary grenade pin burns the
             // hoard survivor to 0 HP while later items advance time; their
-            // screen fit was checked above.
-            if matches!(id, "molotov" | "molotov_lit" | "grenade_inc") {
+            // screen fit was checked above. The same holds for every bomb.
+            if matches!(id, "molotov" | "molotov_lit") || world.use_arms(item, slot) {
                 return false;
             }
             world.use_item(item, slot).is_ok()

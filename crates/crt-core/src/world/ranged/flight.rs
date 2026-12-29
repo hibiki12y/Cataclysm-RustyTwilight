@@ -1856,8 +1856,12 @@ impl World<'_> {
                 &mut rolls,
             )
         };
-        let explosive = self.charge_stats(id);
         let burning = self.fuse_burning(id);
+        // BN's throw arms nothing: only what bursts on the impact goes off.
+        let inert = !burning && self.in_wave(gates::COMBAT_ARMED_BOMBS);
+        let explosive = self
+            .charge_stats(id)
+            .filter(|stats| !(inert && stats.fuse > 0));
         // A monster that the throw tangled keeps the item.
         let taken = self.bound_monsters() > held;
         let lands = explosive.is_none() && !taken;
