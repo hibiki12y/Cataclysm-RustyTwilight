@@ -63,7 +63,7 @@ impl ScenarioControls {
     }
 
     pub(crate) fn validate(&self, mission: &Mission) -> Result<()> {
-        // A BN import can save an alarm question and the manager settings,
+        // A BN import can save a wait question and the manager settings,
         // but cannot use the other controls of a scenario character.
         if !mission.scenario_world() && !self.is_empty() {
             let wait = Self {
@@ -71,7 +71,7 @@ impl ScenarioControls {
                 interrupted: self
                     .interrupted
                     .as_ref()
-                    .filter(|q| q.kind == Distraction::Alert)
+                    .filter(|q| q.kind == Distraction::Alert || q.timed_danger())
                     .cloned(),
                 ..Self::default()
             };

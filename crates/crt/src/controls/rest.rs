@@ -483,7 +483,10 @@ impl Session<'_> {
         moves: u32,
         ignored: BTreeSet<Distraction>,
     ) -> Result<()> {
-        self.rest_until(key, moves, Some(ignored)).map(drop)
+        if let Some(report) = self.rest_until(key, moves, Some(ignored))? {
+            self.tell(report);
+        }
+        Ok(())
     }
 
     fn rest_until(
@@ -492,13 +495,14 @@ impl Session<'_> {
         moves: u32,
         ignored: Option<BTreeSet<Distraction>>,
     ) -> Result<Option<Message>> {
-        let asks = ignored.is_some();
-        let ignored = ignored.unwrap_or_default();
         let imported = super::interrupt::imported_waits(&self.mission);
+        // An imported wait keeps its numbered menu's stop rules on resume.
+        let asks_all = ignored.is_some() && !imported;
+        let ignored = ignored.unwrap_or_default();
         // A scenario's original numbered waits predate the manager.
         let off = &self.scenario_controls.ignored_distractions;
         let heeds =
-            |kind| !ignored.contains(&kind) && (!(asks || imported) || !off.contains(&kind));
+            |kind| !ignored.contains(&kind) && (!(asks_all || imported) || !off.contains(&kind));
         let asks_alarm = imported
             || self.mission.scenario_world()
                 && self.mission.world.in_wave(crt_core::gates::WAIT_ASKS);
@@ -510,7 +514,7 @@ impl Session<'_> {
             .checked_add(u64::from(moves))
             .context("world clock overflow")?;
         let mut watch = Watch::new(world, key);
-        let mut timed_watch = TimedWatch::new(world, key, asks);
+        let mut timed_watch = TimedWatch::new(world, key, asks_all);
         let mut halt = None;
         let mut timed_halt = false;
         while world.elapsed_moves() < end && world.hp() > 0 {
@@ -601,10 +605,15 @@ impl Session<'_> {
             && !watch.as_ref().is_some_and(|w| w.arrived(world))
         {
             Some((Distraction::Alert, super::sleep::alarm_rang()))
-        } else if asks {
-            halt.map(|h| (h.kind(), h.reason(world)))
         } else {
-            None
+            halt.filter(|h| {
+                asks_all
+                    || imported
+                        && !self.replay_stops_wait
+                        && timed_halt
+                        && matches!(h, Halt::Close { .. })
+            })
+            .map(|h| (h.kind(), h.reason(world)))
         };
         self.scenario_controls.interrupted = question.and_then(|(kind, reason)| {
             Some(Interruption {
@@ -622,7 +631,8 @@ impl Session<'_> {
         // but not that cold or an illness ended the wait.
         Ok(halt
             .filter(|h| {
-                !asks
+                !asks_all
+                    && self.scenario_controls.interrupted.is_none()
                     && (watch.is_some()
                         || timed_halt
                         || matches!(h, Halt::Hurt(Some(_))) && world.in_wave(1))
