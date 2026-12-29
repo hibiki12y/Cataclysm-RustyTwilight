@@ -2693,6 +2693,47 @@ mod tests {
         Ok(())
     }
 
+    /// What: a new game opens again if a wall gave way to a vehicle while its
+    /// start was built. Why: the save recorded that wall as an edit of the
+    /// survivor, the fresh map had no wall any more, and the game refused its
+    /// own first save. How: a trencher stands in a brick wall of this field.
+    #[test]
+    fn a_start_with_a_vehicle_in_a_wall_opens_again() -> Result<()> {
+        let (data, maps) = crate::client::tests::checkout();
+        let character = crt_core::character::CharacterOptions {
+            scenario: "wilderness".into(),
+            profession: "trapper".into(),
+            location: Some("sloc_field".into()),
+            map_start: true,
+            freeform: true,
+            ..Default::default()
+        };
+        let start = Start {
+            campaign: true,
+            scenario_world: true,
+            seed: Some(54),
+            character: Some(&character),
+            survivor: Some(Survivor::new(data)),
+            combat: true,
+            ranged: true,
+            injury_start: Some(crate::mission::InjuryStart::default()),
+            ..Default::default()
+        };
+        let mut session = Session::new(start.build(data, Some(maps))?);
+        for _ in 0..2 {
+            let bytes = encode(data, &session)?;
+            let raw: serde_json::Value = serde_json::from_slice(&bytes)?;
+            let site = &raw["game"]["state"]["world"]["settlement"]["zones"]["bn/start"];
+            let edit = &site["changes"]["467"];
+            assert_eq!(edit["original"]["terrain"], "t_brick_wall");
+            assert_eq!(edit["current"]["terrain"], "t_dirt");
+            let loaded = decode_with_maps(&bytes, data, maps)?;
+            assert!(bytes == encode(data, &loaded)?);
+            session.key('.')?;
+        }
+        Ok(())
+    }
+
     /// A new game butchers a person as a job, which tells its result itself.
     /// Butcher one, save the state of the mission, load it and compare. A
     /// saved state that claims a report of a one-command cut is refused.
