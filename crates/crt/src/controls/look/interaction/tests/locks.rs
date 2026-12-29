@@ -296,7 +296,7 @@ fn an_unpowered_gun_safe_attempt_is_free() {
         assert_eq!(game.mission.world.elapsed_moves(), 0);
     }
     assert!(message(&game, Language::En).contains("enough charges"));
-    assert!(message(&game, Language::Ko).contains("전력"));
+    assert!(message(&game, Language::Ko).contains("충전된 해킹 툴"));
 }
 
 /// With both devices charged, restore the second prompt, reject a forged

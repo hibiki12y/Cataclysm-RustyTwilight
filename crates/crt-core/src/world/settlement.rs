@@ -656,6 +656,25 @@ impl<'a> World<'a> {
         Ok(())
     }
 
+    /// Put a piece of furniture on the active floor, as a construction does.
+    /// Client tests examine a machine without building it first.
+    #[cfg(feature = "test-fixtures")]
+    #[doc(hidden)]
+    pub fn place_test_furniture(&mut self, at: Point, furniture: &str) -> Result<()> {
+        let data = self.map.catalog();
+        let cell = Cell {
+            terrain: self.map.at(at).context("fixture outside map")?.terrain,
+            furniture: Some(
+                data.furniture(furniture)
+                    .context("missing fixture furniture")?,
+            ),
+        };
+        self.edit_site(at, cell);
+        self.invalidate_visibility();
+        self.refresh_senses();
+        Ok(())
+    }
+
     /// Change a tile of any visited floor. Crops of a tile that turns into
     /// something else are up to the caller.
     pub(in crate::world) fn edit_floor(

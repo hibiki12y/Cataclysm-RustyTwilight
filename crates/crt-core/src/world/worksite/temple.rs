@@ -69,13 +69,21 @@ pub(super) const PEDESTAL_TEMPLE: Job = Job {
             }
         }
         Err(Words::new(
-            "석화된 눈이 없습니다.",
-            "You need a petrified eye.",
+            "이 받침대는 눈 모양의 도형이 새겨져 있고, 맨 위에는 큰 반구 형태의 흔적이 있습니다.",
+            "This pedestal is engraved in eye-shaped diagrams, and has a large semi-spherical indentation at the top.",
         ))
     },
     finish: |world, work| {
         if let Target::Square(at) = work.order.target {
-            let _ = world.use_temple_pedestal(at)?;
+            if world.use_temple_pedestal(at)? {
+                return Ok(Finish {
+                    said: vec![Words::new(
+                        "받침대가 바닥 안으로 사라집니다...",
+                        "The pedestal sinks into the ground…",
+                    )],
+                    ..Finish::default()
+                });
+            }
         }
         Ok(Finish::default())
     },

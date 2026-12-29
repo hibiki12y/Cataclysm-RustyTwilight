@@ -4,7 +4,8 @@ use anyhow::{bail, ensure, Context, Result};
 use crt_core::{work::Offer, Cell, Direction, FieldKind, Point, TransferPlace, World};
 
 use super::{
-    adjacent, liquid, work, Deed, Key, Language, ListPanel, Page, PanelRow, Session, EXAMINE, JUMP,
+    adjacent, liquid, question, work, Deed, Key, Language, ListPanel, Page, PanelRow, Session,
+    EXAMINE, JUMP,
 };
 use crate::{
     controls::{step_key, translocator, HomesteadInput},
@@ -12,15 +13,15 @@ use crate::{
 };
 
 // Work orders have stable ids below this range. Keep these ids exact in JSON.
-const TAKE: u64 = 1 << 51;
-const LEAVE: u64 = TAKE + 1;
+pub(super) const TAKE: u64 = 1 << 51;
+pub(super) const LEAVE: u64 = TAKE + 1;
 const DISARM: u64 = TAKE + 2;
 const DOUSE: u64 = TAKE + 3;
-const GATE: u64 = TAKE + 5;
+pub(super) const GATE: u64 = TAKE + 5;
 const FENCE: u64 = TAKE + 6;
 const FILL: u64 = TAKE + 7;
 const SOW: u64 = TAKE + 8;
-const HARVEST: u64 = TAKE + 9;
+pub(super) const HARVEST: u64 = TAKE + 9;
 const CONTINUE: u64 = TAKE + 10;
 const REMOVE: u64 = TAKE + 11;
 const NO_PEEK: u64 = TAKE + 12;
@@ -29,6 +30,7 @@ const CONFIRM_SAFE: u64 = TAKE + 14;
 const CONFIRM_CLIMB: u64 = TAKE + 15;
 const OPEN_DOOR: u64 = TAKE + 16;
 const CONFIRM_FIRE_FOLD: u64 = TAKE + 17;
+pub(super) const NO_SWIPE: u64 = TAKE + 18;
 
 pub(super) fn flag(cell: Cell<'_>, name: &str) -> bool {
     cell.terrain.flags.contains(name) || cell.furniture.is_some_and(|f| f.flags.contains(name))
@@ -166,7 +168,7 @@ fn forage_question<'a>(world: &World, at: Point, jobs: &'a [Offer]) -> Option<&'
 }
 
 /// Leave disarming and unfinished construction on the ordinary action list.
-fn lock_only(world: &World, at: Point) -> bool {
+pub(super) fn lock_only(world: &World, at: Point) -> bool {
     world.known_trap(at).is_none() && world.build_site(at).is_none()
 }
 
@@ -199,26 +201,30 @@ pub(super) fn peephole_prompt(peek: &Offer, language: Language) -> ListPanel {
     list
 }
 
+pub(super) fn choosing_tool(page: &Page) -> bool {
+    page.key == CONFIRM_SAFE && page.row == CONFIRM_SAFE
+}
+
 /// The second page exists only after agreeing to hack a safe with two
 /// usable tools. Recheck both orders when restoring a saved prompt.
 pub(super) fn valid_hack_tools(game: &Session, menu: &super::PanelMenu, at: Point) -> bool {
     let world = &game.mission.world;
-    matches!(
-        menu.pages.as_slice(),
-        [
-            _,
-            Page {
-                key: CONFIRM_SAFE,
-                row: CONFIRM_SAFE
-            }
-        ]
-    ) && world.examine_action(at) == Some("gunsafe_el")
+    matches!(menu.pages.as_slice(), [_, page] if choosing_tool(page))
+        && matches!(
+            world.examine_action(at),
+            Some("gunsafe_el" | "cardreader" | "cardreader_fp")
+        )
         && lock_only(world, at)
         && offers(game, at)
             .iter()
             .filter(|o| o.job.id == "hack_lock" && o.plan.is_ok())
             .count()
             == 2
+}
+
+/// The other offers of a card reader have a question of their own.
+fn hackable(offer: &Offer) -> bool {
+    matches!(offer.job.id, "crack_safe" | "hack_lock" | "try_dial")
 }
 
 fn safe_menu(game: &Session, at: Point, jobs: &[Offer], language: Language) -> Option<ListPanel> {
@@ -230,19 +236,25 @@ fn safe_menu(game: &Session, at: Point, jobs: &[Offer], language: Language) -> O
         ("gunsafe_el", "hack_lock") => {
             language.text("이 금고를 해킹하시겠습니까?", "Attempt to hack this safe?")
         }
+        ("cardreader" | "cardreader_fp", _) if jobs.iter().any(|o| o.job.id == "hack_lock") => {
+            language.text(
+                "이 카드 인식기를 해킹합니까?",
+                "Attempt to hack this card-reader?",
+            )
+        }
         _ => return None,
     };
-    if !lock_only(world, at) {
+    if !lock_only(world, at) || question::swiping(game, at, jobs) {
         return None;
     }
     let mut list = ListPanel::new(EXAMINE.id, question);
-    if game.panel.pages.len() > 1 {
+    if game.panel.pages.last().is_some_and(choosing_tool) {
         list.title = language
             .text("어떤 해킹 도구를 쓰시겠습니까?", "Use which hacking tool?")
             .into();
         for (key, offer) in ['a', 'b']
             .into_iter()
-            .zip(jobs.iter().filter(|o| o.plan.is_ok()))
+            .zip(jobs.iter().filter(|o| hackable(o) && o.plan.is_ok()))
         {
             let label = offer.label.as_ref()?;
             option(
@@ -389,6 +401,9 @@ pub(super) fn list(game: &Session, at: Point, language: Language) -> ListPanel {
         return menu;
     }
     let can_take = has_items(world, at);
+    if let Some(question) = question::of(game, at, &jobs, language) {
+        return question.list(language, can_take);
+    }
     if let Some(offer) = forage_question(world, at, &jobs) {
         let def = cell.furniture.unwrap_or(cell.terrain);
         let name = match language {
@@ -855,6 +870,10 @@ impl Session<'_> {
         Ok(())
     }
 
+    pub(super) fn examine_sowing(&mut self, at: Point) -> Result<()> {
+        self.examine_site(at, HomesteadInput::Sow)
+    }
+
     pub(super) fn examine_surface(&mut self, at: Point) -> Result<()> {
         let world = &self.mission.world;
         let cell = world.map().at(at).context("outside the map")?;
@@ -928,8 +947,31 @@ impl Session<'_> {
                 return self.examine_work(at, &offer);
             }
         }
+        let near = at != world.player() && ready_for_site(self);
+        let jobs = offers(self, at);
+        if action == "dirtmound" && near && jobs.is_empty() && lock_only(world, at) {
+            return self.examine_mound(at);
+        }
+        if question::immediate(world, at, &jobs) {
+            return self.examine_work(at, &jobs[0]);
+        }
         let menu = list(self, at, Language::En);
+        if question::unusable_pit(world, at, &jobs) {
+            self.examine_feedback(at)?;
+            return self.pickup_after_examine(at);
+        }
+        if let Some(reason) = question::refusal(self, at, &menu, &jobs) {
+            self.examine_message(&reason.ko, &reason.en);
+            return self.pickup_after_examine(at);
+        }
         if !menu.rows.is_empty() {
+            if action == "cardreader_fp" && jobs.iter().all(|o| o.job.id == "hack_lock") {
+                self.observe_message(super::Message::new(
+                    super::Tone::Plain,
+                    "\"등록되지 않은 얼굴입니다.  돌아가주십시오.\"",
+                    "\"Your face is inadequate.  Please go away.\"",
+                ));
+            }
             self.panel.cursor = None;
             self.panel.pages.push(Page {
                 key: Key::Square(at).id(),
@@ -1183,7 +1225,7 @@ impl Session<'_> {
                 self.cancel();
                 return Ok(());
             }
-            let mut enabled = jobs.iter().filter(|o| o.plan.is_ok());
+            let mut enabled = jobs.iter().filter(|o| hackable(o) && o.plan.is_ok());
             if row != CONFIRM_SAFE {
                 let offer = enabled
                     .find(|o| o.row() == row)
@@ -1191,7 +1233,11 @@ impl Session<'_> {
                 return self.examine_work(at, offer);
             }
             let Some(offer) = enabled.next() else {
-                let reason = jobs[0].plan.as_ref().unwrap_err();
+                let reason = jobs
+                    .iter()
+                    .filter(|o| hackable(o))
+                    .find_map(|o| o.plan.as_ref().err())
+                    .context("no reason to refuse")?;
                 self.examine_message(&reason.ko, &reason.en);
                 return Ok(());
             };
@@ -1205,7 +1251,10 @@ impl Session<'_> {
             return Ok(());
         }
         let forage = forage_question(world, at, &jobs);
+        let asked = question::of(self, at, &jobs, Language::En).map(|q| q.row);
         let row = if action == '.' {
+            row
+        } else if let Some(row) = asked.filter(|_| action == 'y') {
             row
         } else if action == 'y' && climb_question(self, at) {
             CONFIRM_CLIMB
@@ -1243,7 +1292,15 @@ impl Session<'_> {
                 self.pickup_after_examine(at)
             }
             TAKE => self.pickup_at(at),
-            LEAVE if forage.is_some() || climb_question(self, at) => {
+            LEAVE if question::asks_hack_next(self, at, &jobs) => self.refuse_swipe(at),
+            LEAVE if world.examine_action(at) == Some("pedestal_wyrm") => {
+                self.examine_message(
+                    "돌 눈 조각을 받침대에 그대로 두기로 합니다…",
+                    "You decided to leave the petrified eye on the pedestal…",
+                );
+                Ok(())
+            }
+            LEAVE if forage.is_some() || asked.is_some() || climb_question(self, at) => {
                 if world.can_see(at) {
                     self.describe_square(at);
                 } else {
