@@ -964,6 +964,11 @@ fn paginate(list: &mut ListPanel, both: &[ListPanel; 2], lines: u16) {
     }
 }
 
+/// The words that stand in place of the rows, as in the browser.
+fn empty_text(list: &ListPanel) -> Option<&String> {
+    list.empty.as_ref().filter(|_| list.rows.is_empty())
+}
+
 /// What a list with a passage shows on one screen.
 struct Layout {
     /// Lines of the passage.
@@ -977,7 +982,7 @@ struct Layout {
 fn layout(list: &ListPanel, cols: u16, rows: u16, below: usize) -> Layout {
     let size = measure(list, cols);
     let passage = list.passage.as_ref().expect("a list with a passage");
-    let empty = usize::from(list.empty.is_some());
+    let empty = usize::from(empty_text(list).is_some());
     let free = free(rows, below, size.detail).saturating_sub(empty);
     let height = tallest(&passage.pages, &size.rows, passage.height).min(free.max(1));
     let room = free.saturating_sub(height);
@@ -1108,7 +1113,7 @@ fn paged_rows(list: &ListPanel, passage: &Passage, cols: u16, height: u16) -> Ve
         selected: false,
         pick: key.map(|key| Command::Key { key }),
     }));
-    let empty = list.empty.iter();
+    let empty = empty_text(list).into_iter();
     out.extend(empty.map(|text| plain_row(line(format!("    {text}"), Some(DIM)))));
     let page = passage.pages.get(at.page).cloned().unwrap_or(0..0);
     let mut room = at.height;
@@ -1389,7 +1394,7 @@ pub(crate) fn rows(list: &ListPanel, cols: u16, rows: u16) -> Vec<Row> {
         }
     };
     let entries = list.rows.iter().skip(start).take(room).map(entry);
-    let empty = list.empty.iter();
+    let empty = empty_text(list).into_iter();
     let empty = empty.map(|text| text_row(line(format!("    {text}"), Some(DIM))));
     std::iter::once(text_row(heading(list, width, "")))
         .chain(empty)

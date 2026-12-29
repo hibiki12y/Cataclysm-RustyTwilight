@@ -401,9 +401,20 @@ impl World<'_> {
                     }
                 }
             }
-            let (stacks, ids) = self
+            let (mut stacks, ids) = self
                 .items
                 .take_at(target, |kind| leave.contains(&kind), &skip);
+            for (kind, count) in &mut stacks {
+                let batches = ids.iter().filter_map(|&id| self.items.batch(id));
+                let units = batches
+                    .filter(|(_, batch)| batch.kind == *kind)
+                    .flat_map(|(first, batch)| (first..).take(batch.units().into()))
+                    .filter_map(|id| self.instance(id))
+                    .map(|it| self.pickup_units(it))
+                    .fold(0, u32::saturating_add);
+                // A snapshot refuses a record above this limit.
+                *count = units.min(self.quantity_limit());
+            }
             self.last_pickups = stacks;
             self.note_own_pickups(ids);
         }

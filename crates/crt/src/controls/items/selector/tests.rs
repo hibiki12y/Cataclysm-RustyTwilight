@@ -1093,3 +1093,41 @@ fn the_item_window_adds_and_removes_a_pickup_rule() {
     let kind = world.instance(ids[0]).unwrap().kind;
     assert!(crate::controls::pickup_rules::rule_of(world, kind).is_some());
 }
+
+/// What: a drink in the list of food has its own name, the servings left and
+/// the volume of one serving. Why: the row had the name and size of the bottle,
+/// while BN writes "clean water (plastic bottle) (2/2)" and 0.25L. How: read
+/// the row of a new survivor's bottle in both languages and drink one serving.
+#[test]
+fn a_drink_is_listed_by_its_name_and_servings() {
+    let mut run = shelter();
+    let bottle = {
+        let world = &run.mission.world;
+        let mut carried = world.instances().filter(|it| it.position.is_none());
+        let filled = carried.find(|it| world.contents(it.id).is_some());
+        filled.expect("a filled bottle").id
+    };
+    let row = |run: &Session, language| {
+        let shown = crate::view::snapshot::Snapshot::for_web(run, Default::default(), language);
+        let sheet = serde_json::to_value(shown.inventory).unwrap();
+        let mut rows = sheet["rows"].as_array().unwrap().iter();
+        rows.find(|row| row["id"] == bottle.to_string())
+            .expect("the bottle")
+            .clone()
+    };
+    let mut desk = Table::new(&run);
+    for left in ["2/2", "1/2"] {
+        select(&mut desk, &mut run, "eat", bottle);
+        for (language, name) in [
+            (Language::En, "clean water (plastic bottle)"),
+            (Language::Ko, "깨끗한 물 (플라스틱 병)"),
+        ] {
+            let row = row(&run, language);
+            assert_eq!(row["name"], name);
+            assert_eq!(row["quantity"], left);
+            assert_eq!(row["figures"][4], "0.25L");
+        }
+        desk.press(Input::Enter, &mut run);
+        desk.press(Input::Char('y'), &mut run);
+    }
+}
