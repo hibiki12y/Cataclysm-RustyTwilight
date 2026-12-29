@@ -53,10 +53,12 @@ impl World<'_> {
             return;
         }
         let layers = &self.items.worn.layers;
-        let mut slots = pairs
-            .iter()
-            .filter_map(|&(host, _)| layers.iter().position(|&id| id == host))
-            .collect::<Vec<_>>();
+        let mut slots = Vec::new();
+        for &(host, _) in pairs {
+            // A harness with several guns has a pair for each of them.
+            let at = layers.iter().position(|&id| id == host);
+            slots.extend(at.filter(|at| !slots.contains(at)));
+        }
         let ordered = self.order_garments(slots.iter().map(|&at| layers[at]), &[]);
         slots.sort_unstable();
         for (at, id) in slots.into_iter().zip(ordered) {

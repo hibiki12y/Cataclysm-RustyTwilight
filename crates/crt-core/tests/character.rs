@@ -625,6 +625,39 @@ fn sniper_holsters_follow_their_layers_after_restore() {
     }
 }
 
+/// What: a harness with two pistols and a hip holster are both worn, each
+/// once. Why: each gun names its holster, so the harness came up twice and
+/// took the place of the holster. How: give a pirate the holster of the
+/// Police Sniper, which lies under the harness.
+#[test]
+fn a_harness_with_two_guns_keeps_the_other_holster() {
+    let of = |job| {
+        let options = CharacterOptions {
+            map_start: true,
+            freeform: true,
+            ..options("evacuee", job)
+        };
+        start(options).unwrap()
+    };
+    let mut profile = of("prof_pirate");
+    let harness = profile.items.iter_mut();
+    let harness = harness.filter(|item| item.id == "baldric_holster");
+    let pistols = &mut harness.last().unwrap().contents;
+    assert_eq!(pistols.len(), 1);
+    pistols[0].count = 2;
+    let mut other = of("sniper_police").items;
+    other.retain(|item| item.id == "holster");
+    profile.items.retain(|item| item.id == "baldric_holster");
+    profile.items.extend(other);
+    let mut w = fresh();
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let kit = w.equip_scenario_outfit(&profile, packed()).unwrap();
+    assert_eq!(kit.holstered.len(), 3);
+    let worn: Vec<_> = w.worn_armor_ids().collect();
+    let [harness, hip] = ["baldric_holster", "holster"].map(|name| gear_id(&w, name));
+    assert_eq!(worn, [hip, harness]);
+}
+
 /// A valley start uses a different placement path. Check the loose M24
 /// and its ammunition without changing what the survivor wields.
 #[test]
