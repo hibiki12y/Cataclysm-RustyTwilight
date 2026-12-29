@@ -604,6 +604,11 @@ impl<'a> Autosave<'a> {
         Ok(())
     }
 
+    /// Whether the background thread still has a save to finish.
+    fn writing(&self) -> bool {
+        self.writer.borrow().as_ref().is_some_and(|w| w.outstanding)
+    }
+
     fn poll_background(&mut self) -> Result<()> {
         let outcome = {
             let mut guard = self.writer.borrow_mut();
@@ -671,6 +676,11 @@ impl<'a> Autosave<'a> {
             return Ok(());
         }
         self.poll_background()?;
+        // A slow disk can hold the last save for seconds. The game goes on, and
+        // the first input after that save makes the next one if it is due.
+        if self.writing() {
+            return Ok(());
+        }
         if self.retry_needed
             || self.zone != zone
             || now.saturating_sub(self.saved_at) >= u64::from(MOVES_PER_TURN) * 60
