@@ -379,7 +379,7 @@ impl Look<'_, '_> {
                 }
             }
         } else if self.gaze.sees(cursor.at) {
-            light = Some(world.light_at(cursor.at));
+            light = Some(world.ambient_light_at(cursor.at));
             self.sheet_local(cursor.at, &mut lines);
         }
         if lines.is_empty() {
