@@ -215,6 +215,6 @@ fn empty_season_is_a_free_observation() {
     );
     assert_eq!(
         refusal.message.text(Language::Ko),
-        "지금은 수확할 수 없습니다."
+        "현재 수확할 수 있는 것이 없습니다."
     );
 }
