@@ -94,6 +94,7 @@ function playerFloor(scene) {
   return Number.isInteger(scene.floor) ? scene.floor - (scene.window?.look_dz ?? 0) : 0;
 }
 
+const FONT_MONO = '"JetBrains Mono", "Noto Sans Mono CJK KR", "Unifont", monospace';
 const PALETTE = Object.freeze({
   bg: BN_COLORS.BLACK,
   openAirBg: '#0d1926',
@@ -1855,7 +1856,7 @@ export class MapRenderer {
     const px = box
       ? Math.floor(box.h * 0.85)
       : Math.min(r.w, Math.max(10, Math.round(Math.min(r.w, Math.max(r.h, r.w * 0.65)) * scale)));
-    ctx.font = `700 ${px}px "JetBrains Mono", "Noto Sans Mono CJK KR", "Unifont", monospace`;
+    ctx.font = `700 ${px}px ${FONT_MONO}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     if (box) ctx.fillText(text, box.x + box.w / 2, box.y + box.h / 2, box.w);

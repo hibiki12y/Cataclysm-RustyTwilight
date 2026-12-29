@@ -59,3 +59,21 @@ test('a running blast keeps its place under the creatures', () => {
   assert.equal(renderer.layBlasts(scene(101), view, later, 9000), false);
   assert.equal(later.length, 1);
 });
+
+// What: the texts of a hit and of a place are drawn. Why: their font had no
+// definition, so the first hit of a blast stopped the drawing of the map.
+// How: draw both on a canvas that only keeps the words.
+test('texts over the map have a font', () => {
+  const drawn = [];
+  const ctx = {
+    save() {}, restore() {}, fillRect() {}, strokeRect() {},
+    measureText: (text) => ({ width: text.length * 8 }),
+    fillText: (text) => drawn.push([text, ctx.font]),
+  };
+  const map = Object.assign(Object.create(MapRenderer.prototype), { ctx });
+  const place = { x: 0, y: 0, w: 32, h: 32 };
+  map.drawCombatText({ at: [1, 1], side: 0, words: [{ text: '24', color: '#f00' }] }, { square: () => place });
+  map.drawChartLabel(place, 'Town');
+  assert.deepEqual([...new Set(drawn.map(([text]) => text))], ['24', 'Town']);
+  assert.ok(drawn.every(([, font]) => /^16px .*monospace$/.test(font)));
+});
