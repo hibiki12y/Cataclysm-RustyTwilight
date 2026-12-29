@@ -701,7 +701,7 @@ function answersScenarioPrompt(snapshot, key, code) {
   if (list?.id === 'listitems') return !NEARBY_SCROLL.has(key);
   if (list?.id === 'examine' && list.npc_confirmation) return true;
   if (list?.id === 'jump') return list.actions?.some(item => item.key === key);
-  if (list?.id !== 'examine' && list?.id !== 'chat' && !dialogueReplies(list)) return false;
+  if (!['examine', 'chat', 'sleep-question'].includes(list?.id) && !dialogueReplies(list)) return false;
   // Resolve a fresh press so repeated shortcuts cannot become navigation.
   return scenarioKey(key, { code }, snapshot, {})?.command?.cmd === 'choose';
 }
@@ -1971,17 +1971,20 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
         if (row) return command({ cmd: 'choose', panel: id, row: row.id, action: row.enabled ? '.' : ' ' });
       }
     }
-    if (id === 'movement-mode' || id === 'zone-activities' || id === 'wait' || id === 'sleep') {
+    const retry = id === 'sleep-question';
+    if (id === 'movement-mode' || id === 'zone-activities' || id === 'wait' || id === 'sleep' || retry) {
       // Match case-sensitive BN menu accelerators against the actual rows.
       // Dispatch by id, bypassing CRT's save keys and ignoring disabled jobs.
       // BN prints Y, S and N in the sleep question. A plain y is as clear.
       const row = snapshot.list.rows?.find(entry => entry.cells?.[0] === key) ??
         (id === 'sleep' ? snapshot.list.rows?.find(entry => entry.cells?.[0] === key.toUpperCase()) : undefined);
-      if (id === 'wait' || id === 'sleep') {
+      if (id === 'wait' || id === 'sleep' || retry) {
         if (event.repeat && (row || key === 'Enter' || key === '.')) return null;
-        // No fallthrough to CRT movement keys or old numeric waits when
-        // this page doesn't offer the shortcut (w, W and k in particular).
-        if (!row && /^[0-9a-z]$/i.test(key) && key !== 'j') return null;
+        // A filtered retry answer cannot fall through to navigation. Keep
+        // lowercase s for scrolling and a for the original confirm key.
+        if (retry) {
+          if (!row && ['S', 'c', 'C'].includes(key)) return null;
+        } else if (!row && /^[0-9a-z]$/i.test(key) && key !== 'j') return null;
       }
       if (row && Number.isSafeInteger(row.id)) {
         // Select an unavailable job without running it to show why it is disabled.

@@ -76,6 +76,32 @@ pub struct SleepReport {
     pub ended: Option<Wake>,
 }
 
+/// Only an interactive attempt can pause for a nearby enemy. Old saves
+/// and non-interactive sleeps stop at the first sign of danger.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Nearby {
+    #[default]
+    Stop,
+    Ask,
+    Ignore,
+    Question,
+}
+
+impl Nearby {
+    pub(super) fn watch(ignore: bool) -> Self {
+        if ignore {
+            Self::Ignore
+        } else {
+            Self::Ask
+        }
+    }
+
+    fn stops(&self) -> bool {
+        *self == Self::Stop
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Attempt {
@@ -83,6 +109,8 @@ struct Attempt {
     until: u64,
     /// Ask at each half hour whether to go on.
     ask: bool,
+    #[serde(default, skip_serializing_if = "Nearby::stops")]
+    nearby: Nearby,
 }
 
 /// The saved state of sleep. All of it is absent until something happens.
@@ -226,6 +254,13 @@ impl World<'_> {
     /// An attempt waits for the answer of the player.
     pub fn sleep_question(&self) -> bool {
         self.hp > 0 && self.needs().is_some_and(|n| n.sleep.attempt.is_some())
+    }
+
+    /// The attempt paused for danger before this turn's sleep roll.
+    pub fn sleep_danger(&self) -> bool {
+        self.needs()
+            .and_then(|n| n.sleep.attempt)
+            .is_some_and(|a| a.nearby == Nearby::Question)
     }
 
     pub fn sleep_report(&self) -> Option<SleepReport> {
@@ -481,7 +516,8 @@ impl World<'_> {
                     .cough_until
                     .map_or(true, |at| at <= second + COUGH_LONGEST)
                 && rest.attempt.map_or(true, |a| {
-                    a.until > self.elapsed_moves
+                    (a.nearby.stops() || self.in_wave(super::gates::WORK_ASKS))
+                        && a.until > self.elapsed_moves
                         && a.until - self.elapsed_moves <= u64::from(LONGEST)
                         && self.hp > 0
                         && !self.is_riding()
@@ -730,43 +766,53 @@ impl World<'_> {
         })
     }
 
-    fn set_attempt(&mut self, moves: u32) {
+    fn set_attempt(&mut self, moves: u32, nearby: Nearby) {
         let until = self.elapsed_moves + u64::from(moves);
-        let pain = self.perceived_pain();
         let n = self.needs.as_mut().expect("needs");
         let ask = !n.sleep.quiet;
-        n.sleep.attempt = Some(Attempt { until, ask });
+        n.sleep.attempt = Some(Attempt { until, ask, nearby });
         n.sleep.cause = None;
         n.sleep.slept = false;
         n.sleep.ended = None;
-        n.live.pain = pain;
     }
 
     /// The player's sleep of at most `moves`.
-    pub(super) fn try_sleep(&mut self, moves: u32) -> Result<()> {
+    pub(super) fn try_sleep(&mut self, moves: u32, nearby: Nearby) -> Result<()> {
         ensure!(moves <= LONGEST, "cannot sleep that long");
         self.brush_web_aside();
-        self.set_attempt(moves);
-        self.run_attempt()
+        self.set_attempt(moves, nearby);
+        self.run_attempt(false)
     }
 
     /// Answer the question: go on, and ask again or not.
     pub fn keep_trying(&mut self, ask: bool) -> Result<()> {
-        ensure!(self.sleep_question(), "no attempt to sleep waits");
-        let pain = self.perceived_pain();
+        ensure!(
+            self.sleep_question() && !self.sleep_danger(),
+            "no retry waits"
+        );
         let n = self.needs.as_mut().expect("needs");
         n.sleep.attempt.as_mut().expect("asked").ask = ask;
         n.sleep.quiet = !ask;
-        n.live.pain = pain;
-        self.running = false;
-        self.reset_aim();
-        self.run_attempt()
+        self.run_attempt(false)
+    }
+
+    /// Continue this same attempt, preserving the deadline and retry choice.
+    pub fn continue_past_danger(&mut self, ignore: bool) -> Result<()> {
+        ensure!(self.sleep_danger(), "no sleep warning waits");
+        let n = self.needs.as_mut().expect("needs");
+        n.sleep.attempt.as_mut().expect("asked").nearby = Nearby::watch(ignore);
+        self.run_attempt(true)
     }
 
     /// Get up.
     pub fn stop_trying(&mut self) -> Result<()> {
         ensure!(self.sleep_question(), "no attempt to sleep waits");
-        self.needs.as_mut().expect("needs").sleep.attempt = None;
+        if self.sleep_danger() {
+            self.needs.as_mut().expect("needs").sleep.quiet = false;
+            self.end_sleep(Wake::Danger);
+        } else {
+            self.needs.as_mut().expect("needs").sleep.attempt = None;
+        }
         Ok(())
     }
 
@@ -783,13 +829,24 @@ impl World<'_> {
         }
     }
 
-    fn run_attempt(&mut self) -> Result<()> {
+    fn run_attempt(&mut self, resume_roll: bool) -> Result<()> {
         let attempt = self.needs().and_then(|n| n.sleep.attempt).expect("attempt");
         let moves = u32::try_from(attempt.until.saturating_sub(self.elapsed_moves))?;
+        self.running = false;
+        self.reset_aim();
+        let pain = self.perceived_pain();
         let live = &mut self.needs.as_mut().expect("needs").live;
+        live.pain = pain;
         live.trying = true;
         live.woken = false;
-        let result = self.advance_time(moves);
+        // A warning precedes the roll and the half-hour question. Finish
+        // that turn once before checking for a new threat next turn.
+        let result =
+            if resume_roll && self.roll_for_sleep(attempt, self.elapsed_moves % SECOND == 0) {
+                Ok(())
+            } else {
+                self.advance_time(moves)
+            };
         let over = self.hp == 0 || self.elapsed_moves >= attempt.until;
         let passed_out = self.passed_out();
         let n = self.needs.as_mut().expect("needs");
@@ -928,7 +985,12 @@ impl World<'_> {
             Some(Wake::Hurt)
         } else if pain >= n.live.pain.saturating_add(2) {
             Some(Wake::Pain)
-        } else if self.enemy_within(5) {
+        } else if attempt.nearby != Nearby::Ignore && self.enemy_within(5) {
+            if attempt.nearby == Nearby::Ask && self.elapsed_moves < attempt.until {
+                let n = self.needs.as_mut().expect("needs");
+                n.sleep.attempt.as_mut().expect("attempt").nearby = Nearby::Question;
+                return true;
+            }
             Some(Wake::Danger)
         } else {
             None
@@ -939,7 +1001,12 @@ impl World<'_> {
             self.end_sleep(why);
             return true;
         }
+        self.roll_for_sleep(attempt, whole)
+    }
+
+    fn roll_for_sleep(&mut self, attempt: Attempt, whole: bool) -> bool {
         let second = self.elapsed_moves / SECOND;
+        let n = self.needs().expect("needs");
         if whole && !self.meth() && n.sleep.next_try.map_or(true, |at| second >= at) {
             let seed = self.environment.as_ref().expect("climate").seed;
             let roll = between(&mut stream(seed, "sleep_try", second), -8, 8);
@@ -1434,6 +1501,42 @@ mod tests {
         w.check_sleep_state().unwrap();
     }
 
+    /// A warning can interrupt the very turn of a retry or a successful
+    /// roll. Resume on that turn without losing the retry or silencing real
+    /// danger after falling asleep with Lidless Eyes.
+    #[test]
+    fn sleep_danger_resumes_the_interrupted_roll() {
+        let data = catalog();
+        let warned = |traits: &[&str], fatigue| {
+            let mut w = lying(&data, traits);
+            w.enable_environment(Calendar::new(0, 0, 14).unwrap(), 42)
+                .unwrap();
+            w.advance_time((HALF_HOUR as u32 - 1) * MOVES_PER_TURN)
+                .unwrap();
+            w.needs.as_mut().unwrap().fatigue = fatigue;
+            w.spawn_monster(Point { x: 2, y: 0 }, "mon_zombie").unwrap();
+            w.try_sleep(3 * MOVES_PER_TURN, Nearby::Ask).unwrap();
+            assert_eq!(w.elapsed_moves, HALF_HOUR * SECOND);
+            assert!(w.sleep_danger());
+            assert!(w.take_body_news().woke.is_none());
+            w
+        };
+        let mut w = warned(&[], 0);
+        w.continue_past_danger(true).unwrap();
+        assert!(w.take_body_news().asked);
+        assert!(!w.sleep_danger());
+        assert_eq!(w.elapsed_moves, HALF_HOUR * SECOND);
+        let attempt = w.needs().unwrap().sleep.attempt.unwrap();
+        assert_eq!(attempt.until, (HALF_HOUR + 2) * SECOND);
+        assert_eq!(attempt.nearby, Nearby::Ignore);
+        let mut w = warned(&["SEESLEEP"], 1000);
+        w.continue_past_danger(true).unwrap();
+        let report = w.take_body_news().woke.unwrap();
+        assert_eq!((report.slept, report.ended), (true, Some(Wake::Danger)));
+        assert_eq!(w.elapsed_moves, HALF_HOUR * SECOND);
+        assert!(!w.sleep_question());
+    }
+
     /// The answer "do not ask again" lasts as BN's `sleep_query` does. An
     /// attempt that an interruption ends, or whose roll succeeds, forgets it.
     /// Sleep that nobody chose keeps it. Each case starts with the answer
@@ -1444,7 +1547,7 @@ mod tests {
         let quiet = |w: &World<'_>| w.needs().unwrap().sleep.quiet;
         let attempting = |w: &mut World<'_>| {
             w.needs.as_mut().unwrap().sleep.quiet = true;
-            w.set_attempt(360_000);
+            w.set_attempt(360_000, Nearby::Stop);
             w.needs.as_mut().unwrap().live.trying = true;
         };
         let fresh = || {

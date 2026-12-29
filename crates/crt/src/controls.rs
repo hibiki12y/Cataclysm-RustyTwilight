@@ -422,6 +422,8 @@ pub struct Session<'a> {
     committed: usize,
     /// A failed pre-v0.13.4 pickup that would now try to equip armor.
     pub(crate) legacy_pickup: Option<u64>,
+    /// A recorded bedtime choice predating the first danger question.
+    replay_stops_sleep: bool,
     /// Directory next to the save where diary exports are written. Never saved.
     export_dir: Option<std::path::PathBuf>,
     /// Active UI language for client-side exports. Never saved.
@@ -497,6 +499,7 @@ impl<'a> Session<'a> {
             commands: String::new(),
             committed: 0,
             legacy_pickup: None,
+            replay_stops_sleep: false,
             export_dir: None,
             export_language: crate::view::Language::Ko,
             map_notes: Default::default(),
@@ -511,11 +514,8 @@ impl<'a> Session<'a> {
             overmap_route: None,
         };
         session.observe_scenario_edges();
-        // A save can hold an attempt to sleep that still waits for an answer.
-        if session.mission.world.sleep_question() {
-            let opened = session.open_panel("sleep-question");
-            debug_assert!(opened.is_ok(), "the question of sleep is a panel");
-        }
+        let opened = session.resume_sleep_question();
+        debug_assert!(opened.is_ok(), "the question of sleep is a panel");
         let opened = session.arrest_order();
         debug_assert!(opened.is_ok(), "the order of arrest is a panel");
         session
@@ -842,7 +842,11 @@ impl<'a> Session<'a> {
         if matches!(action, Action::Aim(_)) {
             self.commands.push('*');
         }
-        self.mission.apply(action);
+        if let Action::Sleep(moves) = action {
+            self.start_sleep(moves);
+        } else {
+            self.mission.apply(action);
+        }
         if let Some((outcome, cost)) = self.mission.last {
             if matches!(outcome, Outcome::Running | Outcome::Walking) {
                 // Between paid actions, three successful toggles are equivalent to one.
@@ -965,6 +969,7 @@ impl<'a> Session<'a> {
                 | Action::Sleep(_)
                 | Action::Consume(_)
                 | Action::ConsumeAnyway(_)
+                | Action::TrySleep { .. }
                 | Action::Shoot(_)
                 | Action::Aim(_)
                 | Action::AimedShot { .. }
@@ -1285,6 +1290,11 @@ impl<'a> Session<'a> {
         }
         if let Some(action) = self.panel().and_then(PanelMenu::npc_confirmation) {
             return self.npc_confirmation_key(action, key);
+        }
+        // S stops the attempt, while c and C differ on the next question.
+        // Read the original letter before list navigation folds its case.
+        if let Some(row) = self.sleep_shortcut(key) {
+            return self.pick(sleep::PANEL.id, row, '.');
         }
         if let Some(row) = self.examine_shortcut(key) {
             if !row.enabled {
@@ -1853,6 +1863,14 @@ impl<'a> Session<'a> {
     }
 
     pub fn replay(&mut self, keys: &str) -> Result<()> {
+        // A nearby enemy used to end the attempt. A recorded answer right
+        // after a bedtime choice or numbered sleep distinguishes new games.
+        let unanswered = |rest: std::iter::Enumerate<std::str::Chars<'_>>| {
+            let mut next = rest
+                .map(|(_, key)| key)
+                .skip_while(|key| key.is_whitespace());
+            !"{interrupted:".chars().all(|key| next.next() == Some(key))
+        };
         let mut characters = keys.chars().enumerate();
         while let Some((i, key)) = characters.next() {
             // The list that asks about sleep opens by itself. A recorded
@@ -1885,14 +1903,21 @@ impl<'a> Session<'a> {
                     record.push(next);
                 }
                 self.notice = None;
-                self.replay_record(&record)
-                    .with_context(|| format!("replay character {}", i + 1))?;
+                self.replay_stops_sleep = (record.starts_with("{sleep:")
+                    || record.starts_with("{sleep-question:"))
+                    && unanswered(characters.clone());
+                let result = self.replay_record(&record);
+                self.replay_stops_sleep = false;
+                result.with_context(|| format!("replay character {}", i + 1))?;
             } else if !key.is_whitespace()
                 || ((self.editing() || self.mobility.stash.is_some()) && key == ' ')
                 || (self.text_field().is_some() && key == '\n')
             {
-                self.key_from(key, KeyOrigin::Replay)
-                    .with_context(|| format!("replay character {}", i + 1))?;
+                self.replay_stops_sleep =
+                    self.mode == Mode::Rest && self.sleeping && unanswered(characters.clone());
+                let result = self.key_from(key, KeyOrigin::Replay);
+                self.replay_stops_sleep = false;
+                result.with_context(|| format!("replay character {}", i + 1))?;
             }
         }
         ensure!(

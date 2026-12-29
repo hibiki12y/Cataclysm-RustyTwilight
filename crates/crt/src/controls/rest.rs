@@ -176,6 +176,11 @@ impl Halt {
     }
 }
 
+/// Use the same name and warning when danger interrupts a sleep attempt.
+pub(super) fn close_enemy(world: &World) -> Message {
+    Halt::Close { survivor: false }.reason(world)
+}
+
 /// What the survivor knew before a stretch of work that is not a wait.
 pub(crate) struct Look {
     enemies: Enemies,

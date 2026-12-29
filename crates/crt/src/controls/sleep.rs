@@ -4,6 +4,7 @@ use anyhow::{bail, ensure, Result};
 use crt_core::{Action, BodyNews, Drowse, Wake, MOVES_PER_TURN};
 
 use super::{
+    interrupt::{Distraction, Interruption, Task},
     panels::{After, Deed, PanelDef, PanelMenu, Step},
     Mode, Session,
 };
@@ -17,12 +18,20 @@ use crate::{
 };
 
 const ID: &str = "sleep-question";
+pub(super) const GET_UP: u64 = 1;
+const ASK_AGAIN: u64 = 2;
+const ASK_NO_MORE: u64 = 3;
+const ANSWERS: [(u64, char); 3] = [(GET_UP, 'S'), (ASK_AGAIN, 'c'), (ASK_NO_MORE, 'C')];
 
 pub(crate) const PANEL: PanelDef = PanelDef {
     id: ID,
     key: None,
     label: ("잠 청하기", "Trying to sleep"),
-    available: |game| game.mission.world.sleep_question() && !game.mission.phase.finished(),
+    available: |game| {
+        game.mission.world.sleep_question()
+            && !game.mission.world.sleep_danger()
+            && !game.mission.phase.finished()
+    },
     open: |_| Step::Free,
     content: |_, _, language| list(language),
     choose,
@@ -46,10 +55,10 @@ fn list(language: Language) -> ListPanel {
         ),
     ]
     .into_iter()
-    .zip(1..)
-    .map(|(text, id)| PanelRow::new(id, [text]))
+    .zip(ANSWERS)
+    .map(|(text, (id, key))| PanelRow::new(id, [key.to_string(), text.to_owned()]))
     .collect();
-    list.action('a', tr("고르기", "Choose"));
+    list.action('.', tr("고르기", "Choose"));
     list
 }
 
@@ -60,9 +69,9 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     let world = &mut game.mission.world;
     ensure!(world.sleep_question(), "no attempt to sleep waits");
     match row {
-        1 => world.stop_trying()?,
-        2 => world.keep_trying(true)?,
-        3 => world.keep_trying(false)?,
+        GET_UP => world.stop_trying()?,
+        ASK_AGAIN => world.keep_trying(true)?,
+        ASK_NO_MORE => world.keep_trying(false)?,
         _ => bail!("no such answer"),
     }
     Ok(Step::Changed)
@@ -206,7 +215,7 @@ fn go_to_bed(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     };
     // BN tries to sleep until one turn past the alarm.
     let past = if hours == 24 { 0 } else { MOVES_PER_TURN };
-    game.mission.apply(Action::Sleep(hours * HOUR + past));
+    game.start_sleep(hours * HOUR + past);
     Ok(Step::Then(After::Map))
 }
 
@@ -253,9 +262,13 @@ fn line(news: &BodyNews) -> Option<Message> {
                 Wake::Cold => warn("추워서 깼습니다.", "It is too cold to sleep."),
                 Wake::Hot => warn("더워서 깼습니다.", "It is too hot to sleep."),
                 Wake::Pain | Wake::Hurt => warn("아파서 깼습니다.", "Pain wakes you."),
-                Wake::Danger => warn(
+                Wake::Danger if report.slept => warn(
                     "다가오는 적을 보고 깼습니다.",
                     "You see an enemy approach and wake.",
+                ),
+                Wake::Danger => warn(
+                    "위험을 느껴 잠을 청하다 그만뒀습니다.",
+                    "You sense danger and stop trying to sleep.",
                 ),
                 Wake::Vomit => warn("속이 뒤집혀 깼습니다.", "Your stomach wakes you."),
                 Wake::Alarm if report.slept => Some(alarm_woke()),
@@ -313,8 +326,48 @@ fn line(news: &BodyNews) -> Option<Message> {
 }
 
 impl Session<'_> {
+    /// A scenario's bedtime list and numbered sleep menu start the same
+    /// activity. Older maps have no distractions manager.
+    pub(super) fn start_sleep(&mut self, moves: u32) {
+        let action = if self.mission.scenario_world() {
+            let ignore_near = self
+                .scenario_controls
+                .ignored_distractions
+                .contains(&Distraction::HostileNear);
+            Action::TrySleep { moves, ignore_near }
+        } else {
+            Action::Sleep(moves)
+        };
+        self.mission.apply(action);
+    }
+
+    /// The retry letters name rows regardless of the selection. As with
+    /// a tap, pick checks whether the filter still shows the named row.
+    pub(crate) fn sleep_shortcut(&self, key: char) -> Option<u64> {
+        let menu = self.panel()?;
+        if menu.id != ID || menu.edit.is_some() || menu.cursor.is_some() {
+            return None;
+        }
+        ANSWERS
+            .into_iter()
+            .find_map(|(row, letter)| (letter == key).then_some(row))
+    }
+
     pub(super) fn body_news(&mut self) -> Result<()> {
-        let news = self.mission.world.take_body_news();
+        let world = &mut self.mission.world;
+        if self.replay_stops_sleep && world.sleep_danger() {
+            world.stop_trying()?;
+        }
+        if world.sleep_danger() && !self.mission.phase.finished() {
+            self.scenario_controls.interrupted = Some(Interruption {
+                at: world.elapsed_moves(),
+                task: Task::Sleep,
+                kind: Distraction::HostileNear,
+                ignored: Default::default(),
+                reason: super::rest::close_enemy(world),
+            });
+        }
+        let news = world.take_body_news();
         if self.mission.phase.finished() {
             return Ok(());
         }
@@ -333,6 +386,15 @@ impl Session<'_> {
             }
         }
         if news.asked && self.mission.world.sleep_question() {
+            self.open_panel(ID)?;
+        }
+        Ok(())
+    }
+
+    /// Older saves sometimes show the map while the survivor waits for an
+    /// answer. Keep an open menu and its selection on a normal reload.
+    pub(crate) fn resume_sleep_question(&mut self) -> Result<()> {
+        if self.mode == Mode::Move && (PANEL.available)(self) {
             self.open_panel(ID)?;
         }
         Ok(())

@@ -1801,6 +1801,9 @@ impl View {
             Outcome::LightOff => tr("손전등을 껐습니다.", "Flashlight off."),
             Outcome::Shouted => tr("크게 소리쳤습니다.", "You shouted."),
             Outcome::Waited => tr("잠시 기다렸습니다.", "Waited."),
+            Outcome::Slept if game.world.sleep_question() => {
+                tr("잠이 오지 않아 뒤척입니다…", "You toss and turn…")
+            }
             Outcome::Slept => tr("잠에서 깼습니다.", "Woke up."),
             Outcome::Consumed(item) => {
                 description = doses::taken(self.language, &game.world, item);

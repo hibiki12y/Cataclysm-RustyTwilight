@@ -2310,7 +2310,9 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
 
   // The editor and legend reduce the space available for the selected row.
   appendListEditor(listModal, snapshot, canMutate, lang, handlers, keepValue);
-  listModal.appendChild(menuLegend(snapshot, canMutate, lang, handlers));
+  const escape = sleepEscapeLabel(snapshot, lang);
+  const legend = escape ? { ...snapshot, list: { ...list, escape } } : snapshot;
+  listModal.appendChild(menuLegend(legend, canMutate, lang, handlers));
   const selectedRowEl = rowsWrap.querySelector('.list-row.selected');
   if (selectedRowEl && typeof selectedRowEl.scrollIntoView === 'function') {
     selectedRowEl.scrollIntoView({ block: 'nearest' });
@@ -3013,6 +3015,13 @@ function renderExamineChoices(box, list, canMutate, handlers) {
 function isContextAction(item) {
   return item.pick?.cmd === 'key' || item.pick?.cmd === 'choose' ||
     (item.pick?.cmd === 'press' && item.pick.key?.char === item.key);
+}
+
+// Escape answers the sleep question, except while the filter owns the key.
+function sleepEscapeLabel(snapshot, lang) {
+  if (snapshot.list?.id === 'sleep-question' && !snapshot.list.edit && !snapshot.editing) {
+    return tr(lang, '일어나기', 'Get up');
+  }
 }
 
 function menuLegend(snapshot, canMutate, lang, handlers, overmap) {
@@ -5930,6 +5939,7 @@ function contextKey(key, snapshot, projection) {
   }
   if (snapshot.powers && !snapshot.powers.aiming && /^[a-z]$/.test(key)) return key.toUpperCase();
   if (snapshot.mode === 'rest' && (key === '9' || key === '#')) return key === '9' ? 'w' : 'W';
+  if (snapshot.list?.id === 'sleep-question' && key === '.') return 'Enter / .';
   if (snapshot.list?.id === 'wait' && (key === 'k' || key === 'j')) return key === 'k' ? '↑' : '↓';
   if (key === '.' && ['panel', 'community', 'carried', 'nearby', 'crafting', 'powers', 'tactics', 'vehicle', 'homestead'].includes(snapshot.mode)) return 'Enter';
   if (['[', ']'].includes(key) && snapshot.navigation?.some(row => row.key === key)) {
@@ -6186,7 +6196,7 @@ function screenBindings(lang, snapshot, projection) {
     rows.set('Enter', tr(lang, '행동', 'Actions'));
     rows.set('Esc', tr(lang, '메뉴', 'Menu'));
   } else {
-    rows.set('Esc', tr(lang, '뒤로', 'Back'));
+    rows.set('Esc', sleepEscapeLabel(snapshot, lang) ?? snapshot.list?.escape ?? tr(lang, '뒤로', 'Back'));
   }
   return [...rows];
 }

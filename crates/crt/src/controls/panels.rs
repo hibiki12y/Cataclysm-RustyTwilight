@@ -881,10 +881,21 @@ impl Session<'_> {
         }
         // An action for the whole list does not depend on the chosen row.
         let row = if list.whole.contains(&action) { 0 } else { row };
+        let sleep_answer = panel == super::sleep::PANEL.id;
+        if sleep_answer && !menu.filter.is_empty() && !data::visible(self).contains(&row) {
+            bail!(Gone("the filter hides this answer"));
+        }
+        // Earlier clients sent 'a'. Check the current confirm action but
+        // keep the actual key in the recording.
+        let offered = if sleep_answer && action == 'a' {
+            '.'
+        } else {
+            action
+        };
         let danger = list.rows.iter().any(|r| r.id == row && r.danger);
-        ensure!(!(danger && action == '.'), "confirm this reply with Y");
+        ensure!(!(danger && offered == '.'), "confirm this reply with Y");
         ensure!(
-            danger && action == 'y' || list.actions.iter().any(|item| item.key == Some(action)),
+            danger && action == 'y' || list.actions.iter().any(|item| item.key == Some(offered)),
             "no such action in this list"
         );
         let enabled = row == 0 || initial_enabled;
@@ -1174,7 +1185,9 @@ impl Session<'_> {
     fn settle_step(&mut self, panel: &str, row: u64, step: Step) {
         let finished = self.panel().is_none();
         if let Step::Then(after) = step {
-            if !finished && !self.mission.phase.finished() {
+            // Settling the choice may have replaced this list with a new
+            // question, for example after half an hour of trying to sleep.
+            if !finished && self.panel.id == panel && !self.mission.phase.finished() {
                 self.cancel();
                 self.show_after(after);
                 if after == After::Map {
@@ -1193,6 +1206,11 @@ impl Session<'_> {
                 && (self.listed(panel).is_err() || !self.panel.terminal_still_present(self))
         {
             self.cancel();
+            return;
+        }
+        // Keep trying opened a fresh question during settle(). Like BN's
+        // new uilist, it starts on Get up instead of the answer just given.
+        if step == Step::Changed && panel == super::sleep::PANEL.id && self.panel.id == panel {
             return;
         }
         // A curtain or peephole can also be used from the work list. Only
@@ -1421,6 +1439,15 @@ impl Session<'_> {
                     let cursor = self.panel.return_look;
                     self.open_panel(super::look::PANEL.id)?;
                     self.panel.cursor = cursor;
+                }
+                // BN treats Escape as Get up, even when a filter hides it.
+                // Use the same choice so saves and replays also end the attempt.
+                None if self.panel.id == super::sleep::PANEL.id => {
+                    return self.choose(
+                        super::sleep::PANEL.id,
+                        super::sleep::GET_UP,
+                        Deed::Act('.'),
+                    );
                 }
                 None => self.cancel(),
             },

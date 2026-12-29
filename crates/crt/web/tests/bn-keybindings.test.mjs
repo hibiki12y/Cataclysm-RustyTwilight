@@ -890,6 +890,37 @@ test('BN target and inventory prompts cannot invoke internal action letters', ()
   assert.deepEqual(input('U'), action('unload'));
 });
 
+/// The three retry letters use their displayed case and row even after
+/// filtering. A held key must not act again when the next screen arrives.
+test('sleep retry shortcuts choose visible answers by case and ignore repeats', () => {
+  const id = 'sleep-question';
+  const rows = ['S', 'c', 'C'].map((key, i) => ({
+    id: i + 1, enabled: true, selected: i === 1, cells: [key, 'Answer'],
+    command: { cmd: 'choose', panel: id, row: i + 1, action: '.' },
+  }));
+  const state = { ...scenario, mode: 'panel', map: false, list: { id, rows } };
+  const send = (key, snapshot = state, repeat = false) =>
+    translateDomKey({ key, repeat }, snapshot, { keymap: 'bn' });
+  for (const row of rows) {
+    const key = row.cells[0];
+    assert.deepEqual(send(key).command, row.command);
+    assert.equal(send(key, state, true), null);
+    const filtered = rows.filter(other => other !== row);
+    assert.equal(send(key, { ...state, list: { id, rows: filtered } }), null);
+    assert.equal(send(key, { ...state, list: { id, rows: [{ ...row, enabled: false }] } }), null);
+    assert.deepEqual(send(key, { ...state, editing: true }).command, { cmd: 'press', key: { char: key } });
+    assert.deepEqual(send(key, { ...state, question: { kind: 'restart' } }).command, { cmd: 'answer', yes: false });
+    const guard = new KeyRepeatGuard();
+    const opts = { allowImePhysical: true };
+    const code = 'Key' + key.toUpperCase();
+    assert.equal(guard.shouldIgnore({ key, code }, state, opts), false);
+    assert(guard.shouldIgnore({ key: key.toLowerCase(), code, repeat: true }, scenario, opts));
+  }
+  for (const key of ['s', 'a']) {
+    assert.deepEqual(send(key).command, { cmd: 'press', key: { char: key } });
+  }
+});
+
 /// Chat and emotes use their own letters, including q to select an emote.
 /// Only a currently offered row may run, never a legacy save or restart key.
 test('C opens the chat menu with case-sensitive actions and no map shortcuts', () => {

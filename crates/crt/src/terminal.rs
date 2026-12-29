@@ -395,9 +395,10 @@ impl Keyboard {
             return Ok(None);
         }
         let cmd = request(key, &mut self.actions, session, language, size);
-        // Every command closes an open question.
-        let asked = session.question.filter(|_| cmd.is_some());
-        self.answered = asked.map(|_| Answered::by(key));
+        // A held c can reach the next sleep question in the same keypress.
+        let answered = session.question.is_some() && cmd.is_some()
+            || matches!(&cmd, Some(Command::Press { key: Input::Char(ch) }) if session.sleep_shortcut(*ch).is_some());
+        self.answered = answered.then(|| Answered::by(key));
         Ok(cmd)
     }
 }
@@ -882,6 +883,40 @@ mod tests {
         assert_eq!(game.question, None);
         assert_eq!((game.mode, game.mobility.play), (Mode::Mobility, true));
         assert_eq!(esc(&game), None);
+    }
+
+    /// Holding c must not answer a second sleep question after the next
+    /// half hour. Send consecutive terminal events through the real keyboard.
+    #[test]
+    fn sleep_shortcuts_do_not_repeat_at_the_next_question() {
+        use crate::client::tests::{shelter, Table};
+        let mut game = shelter();
+        let mut table = Table::new(&game);
+        table.done(Command::Action { id: "sleep".into() }, &mut game);
+        table.press(Input::Enter, &mut game);
+        table.press(Input::Enter, &mut game);
+        let mut keyboard = Keyboard::default();
+        let mut send = |key, game: &mut Session<'static>| {
+            keyboard
+                .command(
+                    KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE),
+                    Duration::from_millis(40),
+                    |_| Ok(None),
+                    game,
+                    Language::En,
+                    (MIN_COLS, MIN_ROWS),
+                )
+                .unwrap()
+        };
+        let first = send('c', &mut game).unwrap();
+        table.done(first, &mut game);
+        assert!(send('c', &mut game).is_none());
+        let stop = send('S', &mut game).unwrap();
+        table.done(stop, &mut game);
+        assert_eq!(
+            game.commands(),
+            "{sleep:1:.}{sleep-question:2:.}{sleep-question:1:.}"
+        );
     }
 
     /// A terminal sends a held key as many presses: one, a long pause, then
