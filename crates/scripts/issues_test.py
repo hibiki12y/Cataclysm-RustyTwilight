@@ -62,6 +62,18 @@ class Issues(unittest.TestCase):
         self.assertEqual(issues.holder([first, comment("<!-- agent-release -->", 11)], NOW), None)
         self.assertEqual(issues.holder([comment("<!-- agent-claim x -->", 10, "NONE")], NOW), None)
 
+    def test_a_late_list_does_not_hide_a_duplicate(self):
+        """GitHub shows a new issue some seconds late, so two agents can file one finding. The list
+        here shows the new issue only on the third read. The older issue must win for both."""
+        old = {**issue(number=1), "id": 71, "title": "T", "body": "<!-- finding: x -->"}
+        new = {**issue(number=2), "id": 72, "title": "Other", "body": "<!-- finding: x -->"}
+        reads, waits = iter([[], [old], [old, new]]), []
+        entries = issues.settled(lambda: next(reads), 2, waits.append)
+        self.assertEqual(len(waits), 2)
+        self.assertEqual(issues.original(entries, "<!-- finding: x -->", "T")["number"], 1)
+        with self.assertRaises(SystemExit):
+            issues.settled(list, 2, waits.append)
+
     def test_the_worst_issue_comes_first(self):
         """A round fixes only a few issues, so a crash must not wait behind older, smaller ones.
         Issues of the same severity keep their age order."""
