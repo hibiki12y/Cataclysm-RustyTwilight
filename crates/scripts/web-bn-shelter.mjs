@@ -144,7 +144,7 @@ export async function checkShelterExamine(page, frames, waitFor) {
   const drafts = frames.length;
   await field.fill('no such action');
   await page.locator('.examine-results .list-empty').waitFor();
-  await field.fill('떼어');
+  await field.fill('뜯');
   assert.deepEqual(await rows.locator('.list-cursor').allTextContents(), ['t']);
   await field.fill('closed');
   assert.deepEqual(await rows.locator('.list-cursor').allTextContents(), ['p']);
