@@ -694,7 +694,7 @@ function answersScenarioPrompt(snapshot, key, code) {
   const { map, mode, list } = snapshot;
   if (snapshot.editing || snapshot.status?.slots?.selected != null) return false;
   if (mode === 'overmap') return travelQuestion(snapshot.map_notes);
-  if (mode === 'move') return Boolean(scenarioMoveChoices(snapshot));
+  if (mode === 'move') return snapshot.status?.route?.confirm_stop != null || Boolean(scenarioMoveChoices(snapshot));
   if (mode === 'open' || mode === 'close' || mode === 'reach') return true;
   if (mode !== 'panel') return false;
   if (map) return ['examine', 'pickup', 'peek', 'jump', 'smash', 'drop_adj'].includes(list?.id) || Boolean(list?.direction);

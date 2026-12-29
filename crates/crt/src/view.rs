@@ -2500,6 +2500,8 @@ impl View {
             lines.extend(self.items(session, &items, cols, rows));
         } else if session.mode == Mode::Inventory {
             lines.extend(self.inventory(game, cols, rows));
+        } else if draw_map && session.scenario_chart_open() {
+            self.terminal_chart(session, cols, rows, &mut lines);
         } else if session.mode == Mode::Overmap && game.campaign.is_some() {
             lines.extend(self.campaign_map(session, cols, rows));
         } else if let (Some(valley), Mode::Overmap) = (&game.valley, session.mode) {

@@ -145,8 +145,13 @@ pub(crate) enum Command {
     /// The same, sent before the reply to the stride in front of it. If that
     /// one ended the route or opened a question, this one does nothing.
     StrideAhead {},
-    /// Forget the route.
+    /// Forget a local route or ask to stop an overmap walk.
     Stop {},
+    /// Only an answer to the current stop question can end the trip.
+    AnswerStop {
+        serial: u32,
+        yes: bool,
+    },
     /// Esc: leave a prompt or a screen. On the map it asks for the main menu.
     Back {},
     /// Ask whether to restart. Sent again, it cancels like any other command.
@@ -399,10 +404,11 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
     if game.map_travel.confirm
         && !matches!(
             cmd,
-            Command::MapNote {
-                action: crate::map_notes::NoteAction::TravelAnswer { .. },
-                ..
-            }
+            Command::Quit {}
+                | Command::MapNote {
+                    action: crate::map_notes::NoteAction::TravelAnswer { .. },
+                    ..
+                }
         )
     {
         if matches!(cmd, Command::Back {} | Command::Press { key: Input::Esc }) {
@@ -411,7 +417,12 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
         }
         return Reply::Ignored;
     }
+    if let Some(reply) = Walk::interrupt_chart(desk.walk, game, &cmd) {
+        return reply;
+    }
     let cmd = match cmd {
+        // A late answer must not dismiss an unrelated question or walk.
+        Command::AnswerStop { .. } => return Reply::Ignored,
         // Only the web window can resolve a scoped map coordinate.
         Command::MapClick { .. } => return Reply::Ignored,
         Command::StrideAhead {}
@@ -777,6 +788,7 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
         | Command::MapClick { .. }
         | Command::LookAt { .. }
         | Command::StrideAhead {}
+        | Command::AnswerStop { .. }
         | Command::WindowAdjacent { .. } => {
             unreachable!("resolved by apply")
         }
@@ -1892,6 +1904,10 @@ pub(crate) mod tests {
             Command::Stride {},
             Command::StrideAhead {},
             Command::Stop {},
+            Command::AnswerStop {
+                serial: 42,
+                yes: false,
+            },
             Command::Back {},
             Command::Restart {},
             Command::Answer { yes: true },
@@ -1965,6 +1981,7 @@ pub(crate) mod tests {
             Command::MapClick { .. } => 23,
             Command::StartLook { .. } => 24,
             Command::StrideAhead {} => 25,
+            Command::AnswerStop { .. } => 26,
         };
         let internal = Command::WindowClick {
             at: Point { x: 1, y: 2 },
@@ -2001,7 +2018,7 @@ pub(crate) mod tests {
         }
         assert_eq!(
             seen.into_iter().collect::<Vec<_>>(),
-            (0..26).collect::<Vec<_>>()
+            (0..27).collect::<Vec<_>>()
         );
         assert_eq!(
             serde_json::to_string(&Command::Save {}).unwrap(),

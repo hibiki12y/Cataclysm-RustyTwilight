@@ -168,6 +168,15 @@
   walk across a boundary, stop it and send a delayed stride. Reload and
   compare the position, clock and recorded steps with manual movement.
   Watchers must not receive the preview or the upcoming steps.
+  During a W walk, decline a stop and press Esc again before moving.
+  Send the first answer again. The new question must stay open, and a
+  queued stride must leave the position and clock unchanged.
+  In `web-bn-walking.mjs`, check that Esc keeps the pending route.
+  Release delayed strides after the player confirms the stop.
+  In a terminal, compare the save at a W question with the save on the
+  same open chart. The mode persists, the preview and question do not.
+  Compare the final timed walk with a manual trip, including a narrow
+  terminal and a held answer key.
   Tap E, P and c on a 320×568 display with an active danger note.
   Wrap past both ends with the arrows and skip disabled rows. A literal
   period must not confirm a highlighted item. Compare a right click on

@@ -435,7 +435,60 @@ fn padded(text: &str, width: usize) -> String {
     format!("{text}{}", " ".repeat(width.saturating_sub(text.width())))
 }
 
+impl Language {
+    pub(crate) fn travel_destination(self, path: &[[i32; 3]]) -> String {
+        let Some([x, y, z]) = path.last() else {
+            return String::new();
+        };
+        let count = path.len();
+        let unit = self.text("칸", if count == 1 { " tile" } else { " tiles" });
+        format!(
+            "{} ({x},{y}) Z{z:+} · {count}{unit}",
+            self.text("목적지", "Destination")
+        )
+    }
+}
+
 impl View {
+    /// Only the local terminal may put the owner's route in the text grid.
+    /// Web snapshots carry it separately so spectators see the plain chart.
+    pub(super) fn terminal_chart(
+        &self,
+        game: &Session,
+        cols: u16,
+        rows: u16,
+        lines: &mut Vec<String>,
+    ) {
+        use crate::map_notes::TravelError;
+        let lang = self.language;
+        let travel = &game.map_travel;
+        let center = game.overmap_center();
+        let action = if game.at_travel_destination() {
+            lang.text("W 출발 확인", "W Confirm")
+        } else {
+            lang.text("W 경로 미리보기", "W Preview route")
+        };
+        let status = match travel.error {
+            Some(TravelError::Unreachable) => lang
+                .text(
+                    "목적지까지 가는 경로가 없습니다.",
+                    "No route to that destination.",
+                )
+                .into(),
+            Some(TravelError::Blocked) => lang
+                .text("지금은 이동할 수 없습니다.", "You cannot travel right now.")
+                .into(),
+            None => lang.travel_destination(&travel.path),
+        };
+        if !status.is_empty() || lines[2].is_empty() {
+            lines[2] = self.paint(
+                AMBER,
+                fit_name(&format!(" {action}  {status}"), usize::from(cols)),
+            );
+        }
+        lines.extend(self.scenario_chart(game, cols, rows, center, &travel.path));
+    }
+
     /// Fit an odd number of columns and rows around the inspection cursor.
     /// Panning never changes the survivor's position or the revealed area.
     pub(super) fn scenario_chart(
@@ -444,6 +497,7 @@ impl View {
         cols: u16,
         rows: u16,
         center: [i32; 3],
+        path: &[[i32; 3]],
     ) -> Vec<String> {
         let game = &session.mission;
         let lang = self.language;
@@ -470,11 +524,13 @@ impl View {
             AtlasTile::marker(lang.text("현재 위치", "You"), '@', AMBER),
             unseen,
         ];
+        let route: HashSet<_> = path.iter().copied().collect();
         let mut grid = Vec::new();
         for dy in -radius_y..=radius_y {
             let mut row = Line::new();
             for dx in -radius_x..=radius_x {
-                let mut tile = atlas.tile_at(lang, center, dx, dy).unwrap_or(unseen);
+                let known = atlas.tile_at(lang, center, dx, dy);
+                let mut tile = known.unwrap_or(unseen);
                 if tile.target {
                     if !legend.iter().any(|entry| entry.target) {
                         legend.insert(
@@ -487,6 +543,14 @@ impl View {
                     }
                 } else if tile.glyph != '@' && !legend.iter().any(|entry| entry.name == tile.name) {
                     legend.push(tile);
+                }
+                if !route.is_empty() && known.is_some() && !tile.target && tile.glyph != '@' {
+                    // tile_at already checked both offsets for overflow.
+                    let at = [x + dx, y + dy, z];
+                    if route.contains(&at) {
+                        tile.glyph = if path.last() == Some(&at) { 'X' } else { '+' };
+                        tile.fg = MINT;
+                    }
                 }
                 if dx == 0 && dy == 0 {
                     tile.bg = Some(4);
@@ -870,7 +934,7 @@ impl View {
         let tr = |ko, en| self.language.text(ko, en);
         let game = &session.mission;
         if game.scenario_world() {
-            return self.scenario_chart(session, cols, rows, session.overmap_center());
+            return self.scenario_chart(session, cols, rows, session.overmap_center(), &[]);
         }
         let here = game.region_coord();
         let player = game.world.player();

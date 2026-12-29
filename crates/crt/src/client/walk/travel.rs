@@ -11,6 +11,7 @@ use super::{
     Mode, Session, Walk,
 };
 use crate::{
+    client::{Command, Input, Reply},
     map_notes::{NoteAction, TravelError},
     view::scenario_route,
 };
@@ -20,6 +21,8 @@ pub(super) struct Itinerary {
     /// Replanning must get strictly closer. A wall or the end of the
     /// visible approach cannot send the survivor back and forth forever.
     distance: u16,
+    /// The route stays intact while the owner decides whether to stop.
+    confirm_stop: Option<u32>,
 }
 
 impl Itinerary {
@@ -43,8 +46,55 @@ impl Itinerary {
 }
 
 impl Walk {
-    pub(in crate::client) fn is_chart_walk(&self) -> bool {
+    pub(crate) fn is_chart_walk(&self) -> bool {
         self.trip.is_some()
+    }
+
+    pub(crate) fn stop_question(&self) -> Option<u32> {
+        self.trip.as_ref()?.confirm_stop
+    }
+
+    /// Cover the walk before dispatch can clear it or turn a queued stride
+    /// into a step. A declined stop resumes this exact leg and itinerary.
+    pub(in crate::client) fn interrupt_chart(
+        walk: &mut Option<Self>,
+        game: &mut Session,
+        cmd: &Command,
+    ) -> Option<Reply> {
+        let route = walk.as_mut()?;
+        let trip = route.trip.as_mut()?;
+        if let Some(serial) = trip.confirm_stop {
+            let stop = match *cmd {
+                Command::Quit {} => return None,
+                Command::AnswerStop { serial: id, yes } if id == serial => yes,
+                Command::Press {
+                    key: Input::Char('Y'),
+                } => true,
+                Command::Press {
+                    key: Input::Char('N') | Input::Esc | Input::Enter,
+                }
+                | Command::Back {} => false,
+                _ => return Some(Reply::Ignored),
+            };
+            if stop {
+                *walk = None;
+            } else {
+                trip.confirm_stop = None;
+                route.due = Some(Instant::now());
+            }
+            return Some(Reply::Done);
+        }
+        match cmd {
+            Command::Stop {} | Command::Back {} | Command::Press { key: Input::Esc } => {
+                game.map_travel.dismiss();
+                trip.confirm_stop = Some(game.map_travel.serial);
+                route.due = None;
+                Some(Reply::Done)
+            }
+            // A repeated W or departure answer can arrive after the map closes.
+            Command::MapNote { action, .. } if action.is_travel() => Some(Reply::Ignored),
+            _ => None,
+        }
     }
 
     /// The cursor, route revision and current map must still agree at each
@@ -93,6 +143,7 @@ impl Walk {
         let mut trip = Box::new(Itinerary {
             remaining: path.into(),
             distance: u16::MAX,
+            confirm_stop: None,
         });
         // A refused leg must return to the same cursor, with the map open.
         game.mode = Mode::Move;

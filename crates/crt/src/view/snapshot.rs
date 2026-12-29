@@ -2687,6 +2687,7 @@ impl Snapshot {
                                 size.0,
                                 size.1,
                                 game.spectator_overmap_center(),
+                                &[],
                             )
                         } else {
                             view.campaign_map_with_notes(game, size.0, size.1, &notes)
@@ -2743,15 +2744,7 @@ impl Snapshot {
             visuals: game.mission.world.visuals_active(),
             overmap_mini,
             public_chart,
-            map_notes: (web
-                && game.mode == Mode::Overmap
-                && game.mission.scenario_world()
-                && !game.mission.phase.finished()
-                && game
-                    .mission
-                    .world
-                    .in_wave(crt_core::gates::UI_OVERMAP_TRAVEL))
-            .then(|| {
+            map_notes: (web && game.scenario_chart_open()).then(|| {
                 let grid = game.web_overmap_grid();
                 let atlas = super::campaign::ScenarioAtlas::new(&game.mission);
                 game.map_notes

@@ -36,6 +36,9 @@ pub(crate) struct Route {
     pub steps: Vec<Point>,
     /// Started: the front end sends Stride until the route ends.
     pub moving: bool,
+    /// Owner-only revision of a paused overmap walk's stop question.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confirm_stop: Option<u32>,
 }
 
 /// The save slots by their number from zero.
@@ -64,6 +67,7 @@ pub(crate) fn status(slots: &Slots, walk: Option<&Walk>, last: Option<&Reply>) -
             target: walk.target,
             steps: walk.steps.iter().map(|&(_, at)| at).collect(),
             moving: walk.due.is_some(),
+            confirm_stop: walk.stop_question(),
         }),
         slots: SlotState {
             active: slots.active,

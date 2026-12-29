@@ -34,9 +34,8 @@ function controls(page, messages) {
   };
 }
 
-// Hold the third real timer request until the server has processed Esc, and
-// those that the page sends ahead of its reply. No artificial stride, clock
-// advance or timing-dependent sleep is needed.
+// Hold the third real timer request and the strides queued behind it until
+// the player has confirmed the stop. No artificial stride or sleep is needed.
 async function delayStride(page) {
   return page.evaluateHandle(() => {
     const send = WebSocket.prototype.send;
@@ -114,16 +113,23 @@ export async function checkBnWalking(browser, dir, visit) {
       const walked = messages[first + 1].snapshot;
       assert.notDeepEqual(position(walked), position(start));
       assert(seconds(walked) > seconds(start));
-      stopped = await press('Escape');
-      unchanged(stopped, walked);
+      const paused = await press('Escape');
+      unchanged(paused, walked);
+      assert.equal(paused.status.route.moving, false);
+      assert(Number.isInteger(paused.status.route.confirm_stop));
+      assert.deepEqual(paused.status.route.steps, walked.status.route.steps);
+      await page.getByRole('dialog', { name: 'Cancel Auto-move?' }).waitFor();
+      stopped = await press('Y');
+      unchanged(stopped, paused);
       assert.equal(stopped.mode, 'move');
       assert(!stopped.status.route);
+      await dialog.waitFor({ state: 'hidden' });
       await page.locator('#route-bar').waitFor({ state: 'hidden' });
       const before = messages.length;
       const [third, ...others] = await gate.evaluate(gate => gate.release());
       assert.equal(third, 'stride');
       assert(others.length && others.every(cmd => cmd === 'stride_ahead'), others.join());
-      await waitFor(() => messages.length > before + others.length, 'late strides after Esc');
+      await waitFor(() => messages.length > before + others.length, 'late strides after stopping');
       const late = messages[before];
       assert.equal(late.type, 'refused');
       assert.equal(late.code, 'not_now');
