@@ -45,6 +45,9 @@ pub struct ModInfo {
     #[serde(alias = "ident")]
     pub id: String,
     pub name: String,
+    /// One of BN's groups, such as "rebalance". Empty without a group.
+    #[serde(default)]
+    pub category: String,
     #[serde(default)]
     pub core: bool,
     #[serde(default)]

@@ -2009,6 +2009,11 @@ button.cs-box-title {
 .frame-line:first-child, [data-frame="morale"] .frame-line { padding-left: 0; }
 .frame-empty { padding: 16px 1ch; color: var(--bn-lred); }
 [data-frame="scores"] .frame-empty { color: var(--bn-white); }
+[data-frame="mods"] .frame-row.selected { background: transparent; }
+[data-frame="mods"] .frame-line { position: relative; padding-left: 3ch; }
+[data-frame="mods"] .frame-line > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+[data-frame="mods"] .frame-line:not(:last-child) { padding-left: 0; }
+[data-frame="mods"] .frame-row.selected .frame-line:last-child::before { content: ">>"; position: absolute; left: 0; color: var(--bn-yellow); }
 [data-frame="morale"] .frame-empty { color: var(--bn-dgray); padding: 0 1ch; }
 .frame-foot { padding: 0 1ch; border: 1px solid var(--bn-gray); border-top: 0; }
 [data-frame="columns"] .frame-row.selected { background: var(--bn-select); }
@@ -4242,7 +4247,7 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   .examine-dialog .list-detail { flex: none; width: 0; min-width: 100%; margin-top: 8px; padding: 8px 1ch 0; border-top: 1px solid var(--bn-magenta); color: var(--bn-gray); line-height: 16px; }
   .examine-rest, .examine-dialog .rest-only { display: block; }
 
-  .viewport-modal:is([data-frame="columns"], [data-frame="scores"], [data-frame="morale"], [data-frame="powers"], [data-frame="armor"], [data-frame="rules"], [data-frame="help"]) {
+  .viewport-modal:is([data-frame="columns"], [data-frame="scores"], [data-frame="morale"], [data-frame="powers"], [data-frame="armor"], [data-frame="rules"], [data-frame="help"], [data-frame="mods"]) {
     position: fixed;
     inset: 50% auto auto 50vw;
     transform: translate(-50%, -50%);
@@ -4261,6 +4266,10 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
     position: fixed; inset: 0 0 0 auto; width: 45ch; padding: 8px calc(.5ch) 8px; border: 0; gap: 0;
     line-height: 16px; outline: 1px solid var(--bn-gray); outline-offset: -8px;
   }
+  /* `worldfactory::show_active_world_mods`: left of the middle, groups above their mods. */
+  .viewport-modal[data-frame="mods"] { inset: 64px auto auto max(1ch, 25vw); transform: none; width: 47ch; height: calc(100vh - 176px); outline: 1px solid var(--bn-gray); outline-offset: -8px; padding: 0 .5ch 8px; }
+  [data-frame="mods"] .frame-title { align-self: center; padding: 0 1ch; background: var(--bn-black); color: var(--bn-lred); z-index: 1; }
+  [data-frame="mods"] .frame-body { border: 0; }
   [data-frame="zones"] .frame-title { align-self: flex-start; margin: -8px 1ch 0; background: var(--bn-black); z-index: 1; }
   [data-frame="zones"] .frame-body { margin: 0 4px; border: 0; }
   [data-frame="zones"] .frame-empty { padding: 72px 2ch 0; }

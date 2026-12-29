@@ -1203,7 +1203,7 @@ function listHeading(list, canMutate, handlers) {
 
 // Windows that BN draws in the middle of the terminal, with a white frame.
 const FRAMES = { 'armor-layers': 'armor', scoreboard: 'scores', factions: 'columns', morale: 'morale',
-  safe_mode: 'rules', 'pickup-rules': 'rules', zones: 'zones', help: 'help' };
+  safe_mode: 'rules', 'pickup-rules': 'rules', zones: 'zones', help: 'help', 'world-mods': 'mods' };
 
 // BN `draw_tabs`: boxes that stand on the frame, the open one between < and >.
 function frameTabs(labels, active, choose) {
@@ -6670,6 +6670,7 @@ export function buildPauseMenuItems(state, handlers) {
       items.push({ key, label: tr(lang, ko, en), submenu: true, run: () => handlers.onPanel?.(id) });
     }
   }
+    ['world-mods', bn ? '8' : '3', '활성화된 모드 목록', 'Active World Mods'],
   if (interactive && game.map && game.mode === 'move') {
     items.push({ key: bn ? '9' : 'a', label: tr(lang, '행동 메뉴', 'Action Menu'), submenu: true, run: handlers.onActions });
   }
