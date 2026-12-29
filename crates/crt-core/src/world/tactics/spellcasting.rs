@@ -87,15 +87,14 @@ fn brood_line(spell: &str) -> Option<AttackText> {
     Some(AttackText::new(ko, en))
 }
 
-/// BN `spell_effect::spawn_summoned_monster`: each creature takes a random
-/// free square of the area around the target.
-fn call_brood(world: &mut World<'_>, caster: &str, center: Point, spell: &Spell, level: u8) {
-    let data = world.map.catalog();
-    let Some(def) = brood(spell).and_then(|id| data.monster_definition(id)) else {
-        return;
-    };
-    let radius = spell.radius(level);
-    let mut sites: Vec<Point> = world
+/// The free squares around `center` that a called creature can stand on.
+pub(super) fn call_sites(
+    world: &World<'_>,
+    center: Point,
+    radius: u16,
+    def: &MonsterDefinition,
+) -> Vec<Point> {
+    world
         .nearby_squares(center, radius)
         .filter(|&q| {
             world.distance_to(center, q) <= radius
@@ -103,13 +102,29 @@ fn call_brood(world: &mut World<'_>, caster: &str, center: Point, spell: &Spell,
                 && world.sees(center, q)
                 && world.map.at(q).is_some_and(|c| def.allows_water_depth(c))
         })
-        .collect();
+        .collect()
+}
+
+/// How many creatures one cast calls.
+pub(super) fn roll_count(world: &mut World<'_>, spell: &Spell, level: u8) -> u32 {
     let (lo, hi) = spell.power(level);
     let (lo, hi) = (lo.unsigned_abs(), hi.unsigned_abs());
-    let mut left = lo;
     if hi > lo {
-        left += world.combat_state().rolls.below(u64::from(hi - lo) + 1) as u32;
+        lo + world.combat_state().rolls.below(u64::from(hi - lo) + 1) as u32
+    } else {
+        lo
     }
+}
+
+/// BN `spell_effect::spawn_summoned_monster`: each creature takes a random
+/// free square of the area around the target.
+fn call_brood(world: &mut World<'_>, caster: &str, center: Point, spell: &Spell, level: u8) {
+    let data = world.map.catalog();
+    let Some(def) = brood(spell).and_then(|id| data.monster_definition(id)) else {
+        return;
+    };
+    let mut sites = call_sites(world, center, spell.radius(level), def);
+    let mut left = roll_count(world, spell, level);
     while left > 0 && !sites.is_empty() && world.living_monsters() < ZONE_MONSTER_CAP {
         let pick = world.combat_state().rolls.below(sites.len() as u64) as usize;
         let young = Newborn {
@@ -328,7 +343,7 @@ fn teleport_targets(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::{
         world::tactics::named::{rule, AttackSupport},
@@ -337,7 +352,7 @@ mod tests {
     use serde_json::json;
     use std::{collections::BTreeSet, path::Path, sync::OnceLock};
 
-    fn data() -> &'static Catalog {
+    pub(in crate::world::tactics) fn data() -> &'static Catalog {
         static DATA: OnceLock<Catalog> = OnceLock::new();
         DATA.get_or_init(|| {
             let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
@@ -404,24 +419,26 @@ mod tests {
             }
         }
         let calls = [
+            "anomaly_clone",
             "centipede_mom_summon",
             "dermatik_emergence",
+            "mi-go_slaver_beam",
+            "signal_tree_emission",
+            "spell_kraken_boss_summon",
+            "spell_mothman_ninja_vanish",
             "stormbringer_electric_ball",
             "suspended_task_force_swarm",
+            "zombie_foreman_summoning",
+            "zombie_supply_sergeant_summoning",
         ];
         assert_eq!(supported, calls.map(str::to_owned).into());
         let expected_unsupported = BTreeSet::from([
-            "anomaly_clone".to_owned(),
             "conjoiner_heal".to_owned(),
             "deafening_howl".to_owned(),
             "feral_pa_boss_time_dilation".to_owned(),
             "fpf_boss_shockwave".to_owned(),
-            "mi-go_slaver_beam".to_owned(),
-            "signal_tree_emission".to_owned(),
             "spell_ghost_in_the_machine_blink".to_owned(),
             "spell_ghost_in_the_machine_static_bolt".to_owned(),
-            "spell_kraken_boss_summon".to_owned(),
-            "spell_mothman_ninja_vanish".to_owned(),
             "spell_mutant_alpha".to_owned(),
             "spell_mutant_elfa".to_owned(),
             "spell_mutant_elfa_decoy".to_owned(),
@@ -430,10 +447,8 @@ mod tests {
             "spell_radiant_triffid_boss_blind".to_owned(),
             "spell_shade_boss_summon".to_owned(),
             "summon_task_force".to_owned(),
-            "zombie_foreman_summoning".to_owned(),
-            "zombie_supply_sergeant_summoning".to_owned(),
         ]);
-        assert_eq!(unsupported.len(), 21);
+        assert_eq!(unsupported.len(), 14);
         assert_eq!(unsupported, expected_unsupported);
 
         let conjoiner_spell = cat

@@ -42,7 +42,10 @@ fn attack_rows<'n>(
     let mut rows = Vec::<(String, usize)>::new();
     for notice in notices {
         let text = match notice.line {
-            Some(line) => language.text(&line.ko, &line.en).to_owned(),
+            // `%s` stands for the attacker, whose name only the client knows.
+            Some(line) => language
+                .text(&line.ko, &line.en)
+                .replace("%s", &name(notice.attacker)),
             None => {
                 let attack = language.text(&notice.name.ko, &notice.name.en);
                 format!("{}: {attack}", name(notice.attacker))
@@ -1261,6 +1264,10 @@ mod tests {
         assert_eq!(korean, ["쾅!", "폭탄병: 시험 도화선 x2"]);
         let english = rows(Language::En, "Bomber");
         assert_eq!(english, ["Bang!", "Bomber: Test fuse x2"]);
+        let dark = text("%s에게서 어둠이!", "Darkness from the %s!");
+        let row = notice("TEST_FUSE", Some(&dark));
+        let named = attack_rows(Language::En, |_| "Bomber".to_owned(), [row].into_iter());
+        assert_eq!(named, ["Darkness from the Bomber!"]);
         for cols in [56, 80] {
             for parts in [&korean, &english] {
                 let row = parts.join("  ");

@@ -161,9 +161,9 @@ fn every_attack_of_the_base_game_is_known_or_missing() {
     // The gun rules cannot shoot every weapon.
     assert_eq!(ids(|s| s == AttackSupport::Gun { fired: true }).0, 27);
     assert_eq!(ids(|s| s == AttackSupport::PaidBot).0, 2);
-    assert_eq!(ids(|s| s == AttackSupport::Named).0, 272);
+    assert_eq!(ids(|s| s == AttackSupport::Named).0, 282);
     let missing = ids(|s| s == AttackSupport::Missing);
-    assert_eq!(missing.0, 31);
+    assert_eq!(missing.0, 21);
     assert_eq!(
         missing.1,
         MISSING.split_whitespace().collect::<BTreeSet<_>>()
