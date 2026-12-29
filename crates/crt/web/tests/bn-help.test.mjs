@@ -317,7 +317,7 @@ test('isometric key legends follow the active map and keep button commands in wo
       ...scenario, map: false, mode: 'homestead', actions: [actions[1]],
       construction: {
         placing: true, tabs: [], rows: [], selected: 0, total: 1,
-        details: { name: 'Wall', stage: 1, stages: 1, duration: '1 h', directions: [site], requirements: [] },
+        details: { name: 'Wall', stage: 1, stages: 1, category: 'Furniture', directions: [site], requirements: [] },
       },
     };
     assert.equal(show(plan).get('8'), site.label);

@@ -29,6 +29,8 @@ mod hands;
 mod held;
 pub(crate) mod help;
 mod homestead;
+mod requirement_text;
+pub(crate) mod world_mods;
 pub(crate) use homestead::takedown_block_text;
 pub(crate) mod gear;
 pub(crate) mod gear_sewing;
