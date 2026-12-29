@@ -3,12 +3,13 @@
 //! fight. The order of the replies is that of the engine.
 use crt_core::{
     community::{NpcReport, TalkLock, TalkReply, TalkTrial, TalkView},
-    World,
+    Catalog, World,
 };
 
 use crate::{
     controls::{panels::PanelMenu, CommunityMenu, Session},
     messages::Message,
+    translate::Tongue,
     view::{
         marks::Tone,
         panels::{DialogueLine, ListPanel, PanelRow, Passage},
@@ -55,8 +56,8 @@ pub(crate) fn trial_name(language: Language, trial: TalkTrial) -> &'static str {
 }
 
 /// The text of a reply as BN writes it, with the chance of its trial.
-pub(crate) fn reply_text(language: Language, reply: &TalkReply) -> String {
-    let text = language.dialogue_text(&reply.text);
+pub(crate) fn reply_text(world: &World, language: Language, reply: &TalkReply) -> String {
+    let text = language.speech(world.map().catalog(), &reply.speech);
     match reply.trial {
         Some((trial, chance)) => {
             let name = trial_name(language, trial);
@@ -126,7 +127,7 @@ pub(crate) fn partners<'a>(world: &'a World) -> impl Iterator<Item = &'a crt_cor
 /// The row of one reply: its text, and why it is locked or dangerous.
 pub(crate) fn reply_row(world: &World, language: Language, reply: &TalkReply, id: u64) -> PanelRow {
     let tr = |ko, en| language.text(ko, en);
-    let mut row = PanelRow::new(id, [reply_text(language, reply)]);
+    let mut row = PanelRow::new(id, [reply_text(world, language, reply)]);
     row.enabled = reply.locked.is_none();
     row.danger = reply.hostile || reply.helpless;
     if let Some(lock) = &reply.locked {
@@ -165,7 +166,7 @@ pub(crate) fn content(game: &Session, menu: &PanelMenu, language: Language) -> L
     let name = world.npc(id).map_or("", |npc| &npc.name);
     let name = language.resident_name(name);
     let mut list = ListPanel::new("talk", name);
-    let translated_line = language.dialogue_text(&view.line);
+    let translated_line = language.speech(world.map().catalog(), &view.speech);
     let paragraphs = translated_line.split('\n').filter(|p| !p.trim().is_empty());
     list.passage = Some(Passage {
         paragraphs: paragraphs.map(str::to_owned).collect(),
@@ -173,8 +174,8 @@ pub(crate) fn content(game: &Session, menu: &PanelMenu, language: Language) -> L
             .exchanges
             .iter()
             .map(|turn| DialogueLine {
-                speech: language.dialogue_text(&turn.line),
-                reply: reply_text(language, &turn.reply),
+                speech: language.speech(world.map().catalog(), &turn.line),
+                reply: reply_text(world, language, &turn.reply),
             })
             .collect(),
         read: game.panel().map_or(0, |menu| menu.read),
@@ -211,7 +212,7 @@ pub(crate) struct Outcome<'a> {
 }
 
 /// One message for everything a reply did. None if the screen says enough.
-pub(crate) fn result(outcome: &Outcome, report: &NpcReport) -> Option<Message> {
+pub(crate) fn result(data: &Catalog, outcome: &Outcome, report: &NpcReport) -> Option<Message> {
     let Outcome { name, .. } = *outcome;
     let step = report.talk.clone().unwrap_or_default();
     let mut parts: [Vec<String>; 2] = Default::default();
@@ -245,8 +246,8 @@ pub(crate) fn result(outcome: &Outcome, report: &NpcReport) -> Option<Message> {
         add(format!("배움: {learned}"), format!("Learned: {learned}"));
     }
     if let Some(line) = &step.parting {
-        let said = format!("{name}: \"{line}\"");
-        add(said.clone(), said);
+        let ko = Tongue::bundled_korean().speech(data, &step.parting_speech);
+        add(format!("{name}: \"{ko}\""), format!("{name}: \"{line}\""));
     }
     if step.chatted {
         add(

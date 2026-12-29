@@ -738,7 +738,9 @@ impl<'w, 'a> Look<'w, 'a> {
         let mut lines = self.surface(cell, self.move_cost_text(world.look_cost(at)));
         let annotated = world.annotated_map();
         let written = world.written_sign(at).map(str::to_owned);
-        if let Some(text) = written.or_else(|| Some(annotated?.sign_at(at)?.read(None))) {
+        if let Some(text) =
+            written.or_else(|| Some(self.view.language.writing(annotated?.sign_at(at)?)))
+        {
             let text = if world.illiterate() {
                 "???".to_owned()
             } else {
@@ -783,7 +785,7 @@ impl<'w, 'a> Look<'w, 'a> {
             } else {
                 tr("새긴 글", "Inscription:")
             };
-            let text = writing.read(None);
+            let text = self.view.language.writing(writing);
             lines.push((5, vec![head, text.clone()], text));
         }
         if self.gaze.senses_items(at) {
