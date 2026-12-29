@@ -192,6 +192,7 @@ mod tests {
                 furniture: None,
             },
             objects,
+            dim: false,
         };
         let hidden = EdgeSquare::Memory { at, glyph: '.' };
         let keys = [

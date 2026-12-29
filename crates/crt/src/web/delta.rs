@@ -18,8 +18,8 @@ use crate::{
         panels::ListPanel,
         question::Prompt,
         scene::{
-            Avatar, Below, Body, Cell, Contents, Creature, Field, Id, MapWindow, Part, Resident,
-            Scene, Sprite, Trap, VehicleTile,
+            Avatar, Below, Body, Cell, Contents, Creature, Field, Id, MapWindow, Resident, Scene,
+            Sprite, TileStyle, Trap, VehicleTile,
         },
         screen::Screen,
         snapshot::{ActionItem, Hud, LogEntry, OvermapMini, Snapshot},
@@ -405,7 +405,8 @@ pub(super) struct WireSnapshot<'a> {
     screen: WireScreen<'a>,
     scene: WireScene<'a>,
     hud: WireHud<'a>,
-    actions: &'a [ActionItem],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    actions: Option<&'a [ActionItem]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     suggested_actions: Option<&'a [&'static str]>,
     navigation: &'a [ActionItem],
@@ -435,6 +436,16 @@ pub(super) struct WireSnapshot<'a> {
     overmap_mini: WireOvermap<'a>,
     #[serde(skip_serializing_if = "Option::is_none")]
     map_notes: Option<&'a crate::map_notes::NoteSheet>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chart_tiles: Option<&'a crate::view::chart::ChartTiles>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    look_sheet: Option<&'a crate::view::look::sheet::LookSheet>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    journal: Option<&'a crate::view::community::JournalSheet>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    powers: Option<&'a crate::view::power_sheet::PowerSheet>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    log_now: Option<u64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     nearby: &'a Vec<crate::view::snapshot::NearbyEntity>,
     #[serde(skip_serializing_if = "messages_is_empty")]
@@ -448,6 +459,9 @@ pub(super) struct WireSnapshot<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     recipes: Option<&'a crate::view::snapshot::RecipeSheet>,
     heard: &'a Heard,
+    /// Fields left out because they are those of the previous frame.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    same: Vec<&'static str>,
 }
 
 fn overmap_is_none(mini: &WireOvermap<'_>) -> bool {
@@ -499,6 +513,11 @@ impl<'a> WireSnapshot<'a> {
             overmap_mini,
             public_chart,
             map_notes,
+            chart_tiles,
+            look_sheet,
+            journal,
+            powers,
+            log_now,
             nearby,
             messages,
             character_sheet,
@@ -600,7 +619,7 @@ impl<'a> WireSnapshot<'a> {
             },
             scene,
             hud: wire_hud,
-            actions: if private_panel { &[] } else { actions },
+            actions: Some(if private_panel { &[] } else { actions }),
             suggested_actions: (!redact_seed && !suggested_actions.is_empty())
                 .then_some(suggested_actions),
             navigation: if private_panel { &[] } else { navigation },
@@ -621,6 +640,23 @@ impl<'a> WireSnapshot<'a> {
             } else {
                 map_notes.as_deref()
             },
+            chart_tiles: if redact_seed {
+                None
+            } else {
+                chart_tiles.as_deref()
+            },
+            look_sheet: if redact_seed {
+                None
+            } else {
+                look_sheet.as_deref()
+            },
+            journal: if redact_seed {
+                None
+            } else {
+                journal.as_deref()
+            },
+            powers: if redact_seed { None } else { powers.as_deref() },
+            log_now: log_now.filter(|_| !redact_seed),
             nearby,
             messages: wire_messages,
             character_sheet,
@@ -641,8 +677,16 @@ impl<'a> WireSnapshot<'a> {
                 recipes.as_deref()
             },
             heard,
+            same: Vec::new(),
         }
     }
+}
+
+fn tile_styles<'a>(scene: &'a Scene, ids: &[String]) -> BTreeMap<&'a str, &'a TileStyle> {
+    ids.iter()
+        .filter_map(|id| scene.looks.get_key_value(id))
+        .map(|(id, style)| (id.as_str(), style))
+        .collect()
 }
 
 #[derive(Serialize)]
@@ -659,6 +703,9 @@ struct WireScene<'a> {
     ids: Option<&'a [String]>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     ids_append: Vec<String>,
+    /// Only for the ids that this frame names for the first time.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    looks: BTreeMap<&'a str, &'a TileStyle>,
     cells: Vec<WireCell>,
     /// Compact `[x, y, glyph]` entries for remembered squares.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -692,6 +739,8 @@ enum WireCell {
         furniture: Option<WireSprite>,
         #[serde(skip_serializing_if = "Option::is_none")]
         contents: Option<Box<WireContents>>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        dim: bool,
     },
 }
 
@@ -720,14 +769,16 @@ struct WireContents {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 struct WireVehicleTile {
     facing: Direction,
-    parts: Vec<WirePart>,
+    part: u16,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    looks: Vec<u16>,
+    glyph: char,
+    color: u8,
+    seed: u32,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    origin: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-struct WirePart {
-    id: u16,
+    laden: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    moving: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     broken: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -751,6 +802,8 @@ struct WireField {
     level: u8,
     #[serde(skip_serializing_if = "unlinked")]
     links: u8,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    covers: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -806,19 +859,18 @@ fn map_sprite(s: &Sprite, remap: &[u16]) -> WireSprite {
     }
 }
 
-fn map_part(p: &Part, remap: &[u16]) -> WirePart {
-    WirePart {
-        id: remap_id(p.id, remap),
-        broken: p.broken,
-        open: p.open,
-    }
-}
-
 fn map_vehicle(v: &VehicleTile, remap: &[u16]) -> WireVehicleTile {
     WireVehicleTile {
         facing: v.facing,
-        parts: v.parts.iter().map(|p| map_part(p, remap)).collect(),
-        origin: v.origin,
+        part: remap_id(v.part, remap),
+        looks: v.looks.iter().map(|&id| remap_id(id, remap)).collect(),
+        glyph: v.glyph,
+        color: v.color,
+        seed: v.seed,
+        laden: v.laden,
+        moving: v.moving,
+        broken: v.broken,
+        open: v.open,
     }
 }
 
@@ -838,6 +890,7 @@ fn map_field(f: &Field, remap: &[u16]) -> WireField {
         tone: f.tone,
         level: f.level,
         links: f.links,
+        covers: f.covers,
     }
 }
 
@@ -862,8 +915,10 @@ fn map_cell(cell: &Cell, remap: &[u16]) -> WireCell {
             terrain,
             furniture,
             contents,
+            dim,
         } => WireCell::Shown {
             at: *at,
+            dim: *dim,
             terrain: map_sprite(terrain, remap),
             furniture: furniture.as_ref().map(|f| map_sprite(f, remap)),
             contents: contents.as_ref().map(|c| Box::new(map_contents(c, remap))),
@@ -924,15 +979,16 @@ fn opt_sprite_matches(prev: Option<&WireSprite>, next: Option<&Sprite>, remap: &
     }
 }
 
+/// The part decides its looks, letter and color, but a letter also turns.
 fn vehicle_matches(prev: &WireVehicleTile, next: &VehicleTile, remap: &[u16]) -> bool {
-    prev.facing == next.facing
-        && prev.origin == next.origin
-        && prev.parts.len() == next.parts.len()
-        && prev
-            .parts
-            .iter()
-            .zip(&next.parts)
-            .all(|(a, b)| a.id == remap_id(b.id, remap) && a.broken == b.broken && a.open == b.open)
+    prev.part == remap_id(next.part, remap)
+        && prev.facing == next.facing
+        && prev.glyph == next.glyph
+        && prev.seed == next.seed
+        && prev.laden == next.laden
+        && prev.moving == next.moving
+        && prev.broken == next.broken
+        && prev.open == next.open
 }
 
 fn contents_matches(prev: &WireContents, next: &Contents, remap: &[u16]) -> bool {
@@ -954,6 +1010,7 @@ fn contents_matches(prev: &WireContents, next: &Contents, remap: &[u16]) -> bool
                     && a.tone == b.tone
                     && a.level == b.level
                     && a.links == b.links
+                    && a.covers == b.covers
             }
             _ => false,
         }
@@ -984,15 +1041,18 @@ fn cell_matches(prev: &WireCell, next: &Cell, remap: &[u16]) -> bool {
                 terrain: t_prev,
                 furniture: f_prev,
                 contents: c_prev,
+                dim: d_prev,
             },
             Cell::Shown {
                 at: b,
                 terrain: t_next,
                 furniture: f_next,
                 contents: c_next,
+                dim: d_next,
             },
         ) => {
             a == b
+                && d_prev == d_next
                 && sprite_matches(t_prev, t_next, remap)
                 && opt_sprite_matches(f_prev.as_ref(), f_next.as_ref(), remap)
                 && match (c_prev.as_deref(), c_next.as_ref()) {
@@ -1017,6 +1077,9 @@ pub(super) struct SceneEncoder {
     id_index: BTreeMap<String, u16>,
     cells: Vec<Option<WireCell>>,
     has_state: bool,
+    /// The bulky parts that rarely change, as this connection last got them.
+    actions: Vec<ActionItem>,
+    overmap: Option<OvermapMini>,
 }
 
 impl SceneEncoder {
@@ -1031,6 +1094,8 @@ impl SceneEncoder {
             id_index: BTreeMap::new(),
             cells: Vec::new(),
             has_state: false,
+            actions: Vec::new(),
+            overmap: None,
         }
     }
 
@@ -1061,12 +1126,43 @@ impl SceneEncoder {
         if same_frame {
             if let Some(delta_scene) = self.try_encode_delta(scene, snapshot.action, total.unwrap())
             {
-                return WireSnapshot::from_snapshot(snapshot, delta_scene, redact_seed);
+                let mut wire = WireSnapshot::from_snapshot(snapshot, delta_scene, redact_seed);
+                self.leave_out_repeats(&mut wire);
+                return wire;
             }
         }
 
         let full_scene = self.encode_full(scene, snapshot.action, total);
-        WireSnapshot::from_snapshot(snapshot, full_scene, redact_seed)
+        let mut wire = WireSnapshot::from_snapshot(snapshot, full_scene, redact_seed);
+        // A full frame stands alone.
+        self.actions.clear();
+        self.overmap = None;
+        self.leave_out_repeats(&mut wire);
+        wire
+    }
+
+    /// The action buttons and the overview map are two thirds of the frame
+    /// that answers a step, and a step seldom changes them. Compare what this
+    /// connection would get, after any redaction, with what it got last.
+    fn leave_out_repeats(&mut self, wire: &mut WireSnapshot<'_>) {
+        if let Some(actions) = wire.actions {
+            if !actions.is_empty() && self.actions == actions {
+                wire.actions = None;
+                wire.same.push("actions");
+            } else {
+                self.actions = actions.to_vec();
+            }
+        }
+        let overmap = match &wire.overmap_mini {
+            WireOvermap::Borrowed(mini) => mini.as_ref(),
+            WireOvermap::Redacted(mini) => mini.as_ref(),
+        };
+        if overmap.is_none() || self.overmap.as_ref() != overmap {
+            self.overmap = overmap.cloned();
+        } else {
+            wire.overmap_mini = WireOvermap::Redacted(None);
+            wire.same.push("overmap_mini");
+        }
     }
 
     fn try_encode_delta<'a>(
@@ -1168,6 +1264,7 @@ impl SceneEncoder {
             height: scene.height,
             window: scene.window,
             ids: None,
+            looks: tile_styles(scene, &ids_append),
             ids_append,
             cells: changed_shown,
             mem: changed_mem,
@@ -1251,6 +1348,7 @@ impl SceneEncoder {
             height: scene.height,
             window: scene.window,
             ids: Some(&scene.ids),
+            looks: tile_styles(scene, &scene.ids),
             ids_append: Vec::new(),
             cells,
             mem,

@@ -5,7 +5,7 @@ use anyhow::{bail, ensure, Context, Result};
 use crt_core::{Action, Item, ItemInstance, LootItem, Outcome, World};
 use serde::{Deserialize, Serialize};
 
-use super::{ItemMenu, Mode, Session};
+use super::{asks_before_undressing, ItemMenu, Mode, Session};
 use crate::controls::{letters::LetterPrompt, theft::Held, uses};
 use crate::view::{Language, View};
 
@@ -101,23 +101,24 @@ fn matches_named(
 /// categories. Only the bag uses the category of the item or its contents.
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 pub(super) enum Category<'a> {
-    Bag(&'a str),
+    Bag(i64, &'a str),
     Ground(crt_core::Point),
     Wielded,
     Worn,
 }
 
-pub(super) fn group<'a>(world: &'a World, it: ItemInstance, by_category: bool) -> Category<'a> {
+pub(super) fn group<'a>(world: &'a World, it: ItemInstance) -> Category<'a> {
     if let Some(at) = it.position {
         Category::Ground(at)
     } else if world.weapon_instance() == Some(it.id) {
         Category::Wielded
     } else if it.equipped {
         Category::Worn
-    } else if by_category {
-        Category::Bag(world.inventory_category(it.id).unwrap_or("other"))
     } else {
-        Category::Bag("")
+        Category::Bag(
+            world.inventory_category_rank(it.id),
+            world.inventory_category(it.id).unwrap_or("other"),
+        )
     }
 }
 
@@ -242,7 +243,8 @@ impl Selector {
             && menu.power.is_none()
             && (menu.count.is_none() || self.drops())
             && (!menu.aiming || self == Self::DropAdj && menu.id.is_some() && !menu.typing_id)
-            && (!menu.confirm_meal || matches!(self, Self::Eat | Self::InventoryItem { .. }))
+            && (!menu.confirm_meal
+                || matches!(self, Self::Eat | Self::TakeOff | Self::InventoryItem { .. }))
             && (!menu.deploying || matches!(self, Self::InventoryItem { .. }))
             && (!matches!(self, Self::InventoryItem { .. })
                 || menu.id.is_some() && !menu.typing_id && !menu.editing)
@@ -279,7 +281,10 @@ impl Selector {
         match self {
             Self::Inventory | Self::InventoryItem { .. } => true,
             Self::Wear => matches!(world.gear_change(it.id), Outcome::Worn(_)),
-            Self::TakeOff => matches!(world.gear_change(it.id), Outcome::Removed(_)),
+            Self::TakeOff => {
+                matches!(world.gear_change(it.id), Outcome::Removed(_))
+                    || asks_before_undressing(world, it.id)
+            }
             Self::Wield => matches!(world.gear_change(it.id), Outcome::Wielded(_)),
             Self::Eat => {
                 world.food(it.id).is_some()
@@ -326,6 +331,9 @@ fn details(world: &World, it: ItemInstance) -> Vec<(char, &'static str, &'static
     match world.gear_change(it.id) {
         Outcome::Worn(_) => choices.push(('W', "착용", "Wear")),
         Outcome::Removed(_) => choices.push(('T', "벗기", "Take off")),
+        Outcome::NoStorage if asks_before_undressing(world, it.id) => {
+            choices.push(('T', "벗기", "Take off"));
+        }
         Outcome::Wielded(_) => choices.push(('w', "손에 들기", "Wield")),
         Outcome::Stowed(_) => choices.push(('w', "집어넣기", "Unwield")),
         _ => {}
@@ -623,12 +631,9 @@ impl Session<'_> {
             ('[', Some(i)) => i - i % page,
             (']', Some(i)) => (i - i % page + page - 1).min(last),
             (_, Some(i)) => {
-                let current = group(world, rows[i], true);
+                let current = group(world, rows[i]);
                 let mut next = step(i);
-                while next != i
-                    && next / page == i / page
-                    && group(world, rows[next], true) == current
-                {
+                while next != i && next / page == i / page && group(world, rows[next]) == current {
                     next = step(next);
                 }
                 next

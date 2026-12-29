@@ -1,6 +1,6 @@
 //! The web inventory shares the terminal's filter, page, physical ids and
 //! action cursor. Only the selected item needs a full BN description.
-use crt_core::{Described, ItemInstance, Named};
+use crt_core::{Described, FigureKind, ItemInstance, Named};
 use serde::Serialize;
 
 use crate::{
@@ -21,6 +21,9 @@ pub(crate) struct InventorySheet {
     total: usize,
     selected: Option<usize>,
     offset: usize,
+    /// Headings of the figures that BN shows for this action.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    columns: Vec<&'static str>,
     rows: Vec<InventoryRow>,
     shortcuts: Vec<ActionItem>,
     details: Option<InventoryDetails>,
@@ -48,6 +51,12 @@ struct InventoryRow {
     volume_ml: u64,
     favorite: bool,
     letter: Option<char>,
+    /// BN `damage_level`: 0 is intact.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wear: Option<u8>,
+    /// One entry per column of the sheet. Empty text has no figure.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    figures: Vec<String>,
     pick: Option<Command>,
     #[serde(skip_serializing_if = "Option::is_none")]
     selection: Option<PickupSelection>,
@@ -104,10 +113,137 @@ impl View {
             volume_ml,
             favorite: world.item_favorite(it.id),
             letter: world.item_letter(it.id),
+            wear: world.wear_level(it.id),
+            figures: self.inventory_figures(session.item_action(), game, it),
             selection: None,
             pick: session.item_action().map(|action| Command::Action {
                 id: format!("inventory/{action}/{}", it.id),
             }),
+        }
+    }
+
+    /// The cells of BN's `inventory_selector_preset` for each action.
+    fn inventory_columns(&self, action: Option<&str>) -> Vec<&'static str> {
+        let tr = |ko, en| self.language.text(ko, en);
+        match action {
+            Some("eat") => vec![
+                tr("열량", "CALORIES"),
+                tr("갈증 해소", "QUENCH"),
+                tr("즐거움", "JOY"),
+                tr("보존 기간", "SHELF LIFE"),
+                tr("부피", "VOLUME"),
+            ],
+            Some("wear" | "take_off") => vec![
+                tr("평균 방해도", "AVG ENCUMBRANCE"),
+                tr("수납", "STORAGE"),
+                tr("평균 범위", "AVG COVERAGE"),
+                tr("보온", "WARMTH"),
+                tr("타격", "BASH"),
+                tr("절단", "CUT"),
+                tr("총탄", "BULLET"),
+                tr("산성", "ACID"),
+                tr("화염", "FIRE"),
+                tr("환경", "ENV"),
+            ],
+            Some("wield") => vec![
+                tr("사격", "SHOT"),
+                tr("타격", "BASH"),
+                tr("절단", "CUT"),
+                tr("찌르기", "STAB"),
+                tr("근접", "MELEE"),
+                tr("행동력", "MOVES"),
+            ],
+            _ => Vec::new(),
+        }
+    }
+
+    fn inventory_figures(
+        &self,
+        action: Option<&str>,
+        game: &Mission,
+        it: ItemInstance,
+    ) -> Vec<String> {
+        use FigureKind::*;
+        let world = &game.world;
+        let kinds: &[FigureKind] = match action {
+            Some("eat") => {
+                let food = world.food(it.id);
+                let kcal = world
+                    .meal_preview(it.id)
+                    .map(|meal| (meal.kcal, meal.taste.fun));
+                let signed = |n: i32| {
+                    if n == 0 {
+                        String::new()
+                    } else {
+                        format!("{n:+}")
+                    }
+                };
+                let shelf = match food.map_or(0, |food| food.stats.spoils_seconds) {
+                    0 => self.language.text("무기한", "indefinite").to_owned(),
+                    seconds => self.shelf_life(seconds),
+                };
+                let volume = world.dimensions(it).1 as f64 / 1000. / f64::from(it.count.max(1));
+                return vec![
+                    kcal.map_or_else(String::new, |(kcal, _)| signed(kcal)),
+                    food.map_or_else(String::new, |food| signed(food.stats.quench)),
+                    kcal.map_or_else(String::new, |(_, fun)| signed(fun)),
+                    shelf,
+                    format!("{:.2}L", (volume * 100.).ceil() / 100.),
+                ];
+            }
+            Some("wear" | "take_off") => &[
+                Encumbrance,
+                Storage,
+                Coverage,
+                Warmth,
+                GuardBash,
+                GuardCut,
+                GuardBullet,
+                GuardAcid,
+                GuardFire,
+                GuardEnvironment,
+            ],
+            Some("wield") => &[ShotTotal, Bash, Cut, Pierce, ToHit, AttackMoves],
+            _ => return Vec::new(),
+        };
+        let figures = world.figures(it.id);
+        kinds
+            .iter()
+            .map(|kind| {
+                let value = figures
+                    .iter()
+                    .find(|figure| figure.kind == *kind)
+                    .map(|figure| figure.value);
+                match (kind, value) {
+                    (Coverage, value) => format!("{}%", value.unwrap_or(0.).trunc()),
+                    (_, None) => String::new(),
+                    (_, Some(value)) if value.trunc() == 0. && *kind != Storage => String::new(),
+                    (Storage, Some(value)) => format!("{value:.2}"),
+                    (ToHit, Some(value)) => format!("{value:+.0}"),
+                    (_, Some(value)) => value.trunc().to_string(),
+                }
+            })
+            .collect()
+    }
+
+    /// BN `to_string_clipped`: the largest unit alone.
+    fn shelf_life(&self, seconds: u64) -> String {
+        let units = [
+            (91 * 86_400, "계절", "season"),
+            (7 * 86_400, "주", "week"),
+            (86_400, "일", "day"),
+            (3_600, "시간", "hour"),
+            (60, "분", "minute"),
+            (1, "초", "second"),
+        ];
+        let (size, ko, en) = units
+            .into_iter()
+            .find(|(size, ..)| seconds >= *size)
+            .unwrap_or(units[5]);
+        let n = seconds / size;
+        match self.language.text(ko, en) {
+            unit if unit == ko => format!("{n}{unit}"),
+            unit => format!("{n} {unit}{}", if n == 1 { "" } else { "s" }),
         }
     }
 
@@ -223,6 +359,8 @@ impl View {
                     volume_ml,
                     favorite: source.item_favorite(item.id),
                     letter: None,
+                    wear: source.wear_level(item.id),
+                    figures: Vec::new(),
                     selection: Some(PickupSelection {
                         hotkey: stack.hotkey(i),
                         marked: stack.marked,
@@ -243,6 +381,7 @@ impl View {
             total: items.len(),
             selected,
             offset,
+            columns: Vec::new(),
             rows,
             shortcuts: Vec::new(),
             details: selected.map(|index| {
@@ -318,6 +457,7 @@ impl View {
             total: items.len(),
             selected,
             offset,
+            columns: self.inventory_columns(session.item_action()),
             rows,
             shortcuts,
             details: selected

@@ -69,7 +69,7 @@ pub use vehicles::{VehicleFeedback, VehicleInput, VehicleMenu};
 mod zones;
 
 pub(crate) use combat::CombatPage;
-pub(crate) use items::PICKUP_PAGE;
+pub(crate) use items::{asks_before_undressing, PICKUP_PAGE};
 pub use items::{ItemMenu, PowerMode, Sort};
 pub use ranged::AimCursor;
 
@@ -316,13 +316,39 @@ fn pace_changes(commands: &str) -> usize {
     (commands.len() - rest.len()).saturating_sub(eaten.into())
 }
 
+/// BN `skill_display_type`, in the order of its data file.
+pub(crate) const SKILL_GROUPS: [&str; 5] = [
+    "display_melee",
+    "display_ranged",
+    "display_crafting",
+    "display_interaction",
+    "display_social",
+];
+
+/// Untranslated texts from the character data of a scenario world.
+#[derive(Default)]
+pub(crate) struct CharacterNotes {
+    pub skills: Vec<SheetSkill>,
+    /// The scenario description, BN's first message of a new game.
+    pub intro: Option<String>,
+}
+
+/// What the character screen knows of a skill besides its level.
+pub(crate) struct SheetSkill {
+    pub id: String,
+    /// Index in [`SKILL_GROUPS`], or its length for another group.
+    pub group: usize,
+    /// Untranslated.
+    pub description: String,
+}
+
 /// The terminal and headless replays share the same key-to-action mapping.
 pub struct Session<'a> {
     pub(crate) initial: Mission<'a>,
     /// Cached `checkpoint::rules` hash for immutable `self.initial`.
     pub(crate) initial_rules: std::sync::OnceLock<u64>,
     /// The catalog order is stable even while a level-zero skill gains practice.
-    sheet_skills: std::sync::OnceLock<Vec<String>>,
+    character_notes: std::sync::OnceLock<CharacterNotes>,
     pub mission: Mission<'a>,
     pub mode: Mode,
     pub combat_page: usize,
@@ -424,7 +450,7 @@ impl<'a> Session<'a> {
         let mut session = Self {
             initial: mission.clone(),
             initial_rules: std::sync::OnceLock::new(),
-            sheet_skills: std::sync::OnceLock::new(),
+            character_notes: std::sync::OnceLock::new(),
             mission,
             mode: Mode::Move,
             combat_page: 0,
@@ -895,23 +921,54 @@ impl<'a> Session<'a> {
     }
 
     /// The same order drives the sheet, its cursor, and the replayed choice.
+    /// Every skill of the scenario world, in the groups of BN's screen, and
+    /// the scenario. Reading the character data is slow, so do it once.
+    pub(crate) fn character_notes(&self) -> &CharacterNotes {
+        self.character_notes.get_or_init(|| {
+            let Ok(catalog) = self.mission.world.map().catalog().character_catalog() else {
+                return CharacterNotes::default();
+            };
+            let intro = self.mission.character().and_then(|profile| {
+                let scenario = catalog.scenarios.get(&profile.scenario)?;
+                Some(scenario.description.clone())
+            });
+            let mut skills: Vec<_> = catalog
+                .skills
+                .into_values()
+                // BN has no row for the skill of whatever weapon is held.
+                .filter(|skill| !skill.tags.contains("contextual_skill"))
+                .map(|skill| {
+                    let group = SKILL_GROUPS
+                        .iter()
+                        .position(|id| skill.display_category == *id)
+                        .unwrap_or(SKILL_GROUPS.len());
+                    (group, skill)
+                })
+                .collect();
+            skills.sort_by(|(a, x), (b, y)| (a, &x.name, &x.id).cmp(&(b, &y.name, &y.id)));
+            let skills = skills
+                .into_iter()
+                .map(|(group, skill)| SheetSkill {
+                    id: skill.id,
+                    group,
+                    description: skill.description,
+                })
+                .collect();
+            CharacterNotes { skills, intro }
+        })
+    }
+
     pub(crate) fn character_skills(&self) -> Vec<&str> {
+        #[cfg(feature = "lua")]
         let world = &self.mission.world;
         #[cfg(feature = "lua")]
         if !world.lua_skills().is_empty() {
             return world.lua_skills().iter().map(String::as_str).collect();
         }
         if self.mission.scenario_world() {
-            let ids = self.sheet_skills.get_or_init(|| {
-                world
-                    .map()
-                    .catalog()
-                    .character_catalog()
-                    .map(|catalog| catalog.skills.into_keys().collect())
-                    .unwrap_or_default()
-            });
+            let ids = &self.character_notes().skills;
             if !ids.is_empty() {
-                return ids.iter().map(String::as_str).collect();
+                return ids.iter().map(|skill| skill.id.as_str()).collect();
             }
         }
         self.mission

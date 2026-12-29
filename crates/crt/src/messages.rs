@@ -261,6 +261,11 @@ impl History {
 
 impl Session<'_> {
     /// Keep row ids stable across both the full log and the browser sidebar.
+    /// No message was dropped or forgotten since the game began.
+    pub(crate) fn whole_history(&self) -> bool {
+        self.history.gone == 0
+    }
+
     pub(crate) fn visible_messages(&self) -> impl Iterator<Item = (u64, &Entry)> {
         self.history
             .rows()

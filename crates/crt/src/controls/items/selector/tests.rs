@@ -491,8 +491,9 @@ fn scenario_inventory_tab_keeps_category_steps_separate_from_clicks() {
     desk.press(Input::Char('\t'), &mut copy);
     assert!(!copy.category_navigation());
     assert_eq!(copy.menu.id, Some(second));
+    // The two rocks share a category, so they stand next to each other.
     desk.press(Input::Up, &mut copy);
-    assert_eq!(copy.menu.id, Some(apple));
+    assert_eq!(copy.menu.id, Some(first));
     assert!(copy.commands().is_empty());
     assert_eq!(copy.mission.world.elapsed_moves(), 0);
 }

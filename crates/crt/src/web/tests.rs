@@ -1535,9 +1535,11 @@ fn scenario_full_window_compacts_memories_and_keeps_the_delta_baseline() {
                             tone: Tone::Danger,
                             level: 2,
                             links: 15,
+                            covers: false,
                         }),
                         ..Contents::default()
                     }),
+                    dim: true,
                 }
             } else {
                 Cell::Memory { at, glyph: '#' }
@@ -1610,6 +1612,12 @@ fn scene_delta_encoder_matches_full_snapshot_and_handles_reordering_and_transiti
 
     let mut client = TestSceneState::new();
     client.apply(&full_json["scene"]);
+    // Stand-ins for missing tiles come with the ids that need them, once.
+    let floor = full_json["scene"]["looks"].as_object().unwrap();
+    assert!(!floor.is_empty());
+    assert!(floor
+        .keys()
+        .all(|id| base.scene.ids.iter().any(|name| name == id)));
 
     // 2. Identical next turn produces a minimal delta with 0 cells.
     let mut same = base.clone();
@@ -1621,6 +1629,7 @@ fn scene_delta_encoder_matches_full_snapshot_and_handles_reordering_and_transiti
     assert!(same_val["scene"]["cells"].as_array().unwrap().is_empty());
     assert!(same_val["scene"].get("ids").is_none());
     assert!(same_val["scene"].get("ids_append").is_none());
+    assert!(same_val["scene"].get("looks").is_none());
     assert!(
         same_wire.len() * 4 < full_wire.len(),
         "expected >=4x smaller delta on unchanged turn: delta={} full={}",
@@ -1628,6 +1637,39 @@ fn scene_delta_encoder_matches_full_snapshot_and_handles_reordering_and_transiti
         full_wire.len()
     );
     client.apply(&same_val["scene"]);
+
+    // The unchanged buttons and overview map are named instead of repeated,
+    // also for a second frame. Changed ones are sent, and so is all of it to
+    // a new connection.
+    let left_out = |frame: &Value| {
+        ["actions", "overmap_mini"].map(|name| {
+            let named = frame["same"]
+                .as_array()
+                .is_some_and(|same| same.contains(&json!(name)));
+            assert!(!named || frame.get(name).is_none());
+            named
+        })
+    };
+    assert!(!base.actions.is_empty());
+    let has_map = base.overmap_mini.is_some();
+    assert_eq!(left_out(&same_val), [true, has_map]);
+    let again = serde_json::to_value(encoder.encode(&same)).unwrap();
+    assert_eq!(left_out(&again), [true, has_map]);
+    let mut renamed = same.clone();
+    renamed.actions[0].label.push('!');
+    let changed = serde_json::to_value(encoder.encode(&renamed)).unwrap();
+    assert_eq!(left_out(&changed), [false, has_map]);
+    assert_eq!(
+        changed["actions"],
+        serde_json::to_value(&renamed.actions).unwrap()
+    );
+    renamed.actions.clear();
+    let none = serde_json::to_value(encoder.encode(&renamed)).unwrap();
+    assert_eq!(none["actions"], json!([]));
+    let back = serde_json::to_value(encoder.encode(&same)).unwrap();
+    assert_eq!(back["actions"], raw_json["actions"]);
+    let fresh = serde_json::to_value(SceneEncoder::new().encode(&same)).unwrap();
+    assert!(fresh.get("same").is_none());
 
     // 3. Adding a new field in an early visible row inserts a new BN id mid-table
     //    (shifting all subsequent raw `Id` indices in `Scene::new`), yet the
@@ -3161,8 +3203,8 @@ fn snapshot_exposes_additive_bn_hud_fields_and_respects_privacy() {
 
     let en_needs = en.hud.needs_status.as_ref().expect("needs_status present");
     let ko_needs = ko.hud.needs_status.as_ref().expect("needs_status present");
-    assert!(!en_needs.hunger_label.is_empty());
-    assert_ne!(en_needs.hunger_label, ko_needs.hunger_label);
+    assert!(!en_needs.hunger.text.is_empty());
+    assert_ne!(en_needs.hunger.text, ko_needs.hunger.text);
 
     let env = en.hud.env.as_ref().expect("env present");
     assert_eq!(env.has_watch, en.hud.clock.is_some());
@@ -3364,6 +3406,7 @@ fn wire_snapshot_redacts_seed_in_messages_and_overmap_mini() {
     let en_tok = format!("Seed {seed}");
     let ko_tok = format!("시드 {seed}");
     snap.messages.push(LogEntry {
+        at: 0,
         id: 1,
         count: 1,
         tone: Tone::Warn,

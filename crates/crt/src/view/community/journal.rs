@@ -134,6 +134,59 @@ impl Language {
     }
 }
 
+/// BN `list_missions_ui`: the accepted jobs on the left, one of them on the
+/// right. The terminal shows the same as text rows.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct JournalSheet {
+    pub tabs: [&'static str; 3],
+    pub active: usize,
+    pub names: Vec<String>,
+    pub selected: usize,
+    pub notes: Vec<String>,
+    pub empty: &'static str,
+}
+
+fn empty_text(tab: MissionTab, language: Language) -> &'static str {
+    let (ko, en) = match tab {
+        MissionTab::Active => ("진행 중인 임무가 없습니다.", "You have no active missions!"),
+        MissionTab::Completed => (
+            "완료한 임무가 없습니다.",
+            "You haven't completed any missions!",
+        ),
+        MissionTab::Failed => (
+            "실패한 임무가 없습니다.",
+            "You haven't failed any missions!",
+        ),
+    };
+    language.text(ko, en)
+}
+
+pub(crate) fn sheet(session: &Session, language: Language) -> Option<JournalSheet> {
+    if session.mode != crate::controls::Mode::Community {
+        return None;
+    }
+    let tab = session.community.journal?;
+    let world = &session.mission.world;
+    let entries = tab.entries(world).collect::<Vec<_>>();
+    let selected = session.community.index.min(entries.len().saturating_sub(1));
+    let name = |q| language.journal_name(world, q);
+    Some(JournalSheet {
+        tabs: [
+            language.text("진행 중인 임무", "ACTIVE MISSIONS"),
+            language.text("완료한 임무", "COMPLETED MISSIONS"),
+            language.text("실패한 임무", "FAILED MISSIONS"),
+        ],
+        active: tab as usize,
+        names: entries.iter().map(name).collect(),
+        selected,
+        notes: entries
+            .get(selected)
+            .map(|q| language.journal_notes(session, tab, q))
+            .unwrap_or_default(),
+        empty: empty_text(tab, language),
+    })
+}
+
 impl View {
     pub(super) fn mission_journal(
         &self,
@@ -196,18 +249,7 @@ impl View {
         // The frame already used three rows. Reserve the last one for navigation.
         let room = usize::from(rows).saturating_sub(4 + lines.len());
         if names.is_empty() {
-            let empty = match tab {
-                Active => tr("진행 중인 임무가 없습니다.", "You have no active missions!"),
-                Completed => tr(
-                    "완료한 임무가 없습니다.",
-                    "You haven't completed any missions!",
-                ),
-                Failed => tr(
-                    "실패한 임무가 없습니다.",
-                    "You haven't failed any missions!",
-                ),
-            };
-            lines.push(line(empty));
+            lines.push(line(empty_text(tab, self.language)));
         } else {
             let wide = width >= 68;
             let list_width = if wide { 28 } else { width };

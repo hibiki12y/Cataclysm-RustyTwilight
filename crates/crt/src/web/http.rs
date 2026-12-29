@@ -778,6 +778,7 @@ pub(crate) fn mime_type(path: &Path) -> &'static str {
         Some("css") => "text/css; charset=utf-8",
         Some("json") => "application/json; charset=utf-8",
         Some("png") => "image/png",
+        Some("woff2") => "font/woff2",
         Some("txt") => "text/plain; charset=utf-8",
         Some("ogg") => "audio/ogg",
         Some("wav") => "audio/wav",

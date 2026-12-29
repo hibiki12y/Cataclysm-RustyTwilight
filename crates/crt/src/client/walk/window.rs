@@ -165,7 +165,10 @@ impl Walk {
         }
         let mut visible = false;
         for square in world.gaze().scenario_edges(game.mission.scenario_maps()?) {
-            if let EdgeSquare::Shown { at, objects, cell } = square {
+            if let EdgeSquare::Shown {
+                at, objects, cell, ..
+            } = square
+            {
                 if objects.monster.is_some()
                     && at[0].abs_diff(next[0]) <= 1
                     && at[1].abs_diff(next[1]) <= 1

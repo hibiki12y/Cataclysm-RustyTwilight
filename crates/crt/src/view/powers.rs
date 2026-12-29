@@ -130,6 +130,29 @@ impl Language {
     }
 }
 
+/// Why the last choice did nothing.
+pub(super) fn blocked_text(reason: Option<&str>, language: Language) -> &'static str {
+    let tr = |ko, en| language.text(ko, en);
+    match reason {
+        Some("passive") => tr(
+            "사용할 수 없습니다. 패시브 모듈입니다. 시간은 흐르지 않았습니다.",
+            "Action unavailable. Passive implant. No time spent.",
+        ),
+        Some("power") => tr(
+            "사용할 수 없습니다. 전력이 부족합니다. 시간은 흐르지 않았습니다.",
+            "Action unavailable. Not enough power. No time spent.",
+        ),
+        Some("target") => tr(
+            "사용할 수 없습니다. 유효한 대상이 없습니다. 시간은 흐르지 않았습니다.",
+            "Action unavailable. No valid target. No time spent.",
+        ),
+        _ => tr(
+            "사용할 수 없습니다. 시간은 흐르지 않았습니다.",
+            "Action unavailable. No time spent.",
+        ),
+    }
+}
+
 impl View {
     pub(super) fn powers_feedback(
         &self,
@@ -1757,24 +1780,7 @@ impl View {
             }
         }
         if menu.blocked {
-            let reason = match menu.blocked_reason {
-                Some("passive") => tr(
-                    "사용할 수 없습니다. 패시브 모듈입니다. 시간은 흐르지 않았습니다.",
-                    "Action unavailable. Passive implant. No time spent.",
-                ),
-                Some("power") => tr(
-                    "사용할 수 없습니다. 전력이 부족합니다. 시간은 흐르지 않았습니다.",
-                    "Action unavailable. Not enough power. No time spent.",
-                ),
-                Some("target") => tr(
-                    "사용할 수 없습니다. 유효한 대상이 없습니다. 시간은 흐르지 않았습니다.",
-                    "Action unavailable. No valid target. No time spent.",
-                ),
-                _ => tr(
-                    "사용할 수 없습니다. 시간은 흐르지 않았습니다.",
-                    "Action unavailable. No time spent.",
-                ),
-            };
+            let reason = blocked_text(menu.blocked_reason, self.language);
             lines.push(self.paint(DANGER, line(reason)));
         }
         #[cfg(feature = "lua")]

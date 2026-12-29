@@ -9,7 +9,6 @@ mod trap;
 #[cfg(test)]
 mod tests;
 
-use crate::controls::Notice;
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{
     work::{Offer, Target, Worker},
@@ -18,6 +17,8 @@ use crt_core::{
 use serde::{Deserialize, Serialize};
 
 use super::{choose, Key, PANEL};
+#[cfg(test)]
+use crate::controls::Notice;
 use crate::{
     controls::{
         community, console, direction_for_key,
@@ -254,12 +255,7 @@ impl Session<'_> {
         let here = self.mission.world.player();
         let at = match key {
             '\u{1b}' if self.panel.id == EXAMINE.id || self.panel.id == SMASH.id => {
-                self.cancel();
-                self.notice = Some(Notice::Kept(Message::new(
-                    Tone::Plain,
-                    "그만둡니다.",
-                    "Never mind.",
-                )));
+                self.examine_message("그만둡니다.", "Never mind.");
                 return Ok(());
             }
             '\u{1b}' => {

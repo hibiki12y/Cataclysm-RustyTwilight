@@ -221,7 +221,41 @@ pub(crate) struct Look {
     pub fallback: Option<&'static str>,
     pub glyph: char,
     pub tone: Tone,
+    /// BN `display_items: false`: the items of the square do not show.
+    pub covers: bool,
 }
+
+/// The fields of BN `field_type.json` with `display_items: false`.
+const COVERS: &[&str] = &[
+    "fd_acid_vent",
+    "fd_bees",
+    "fd_dazzling",
+    "fd_electricity",
+    "fd_fatigue",
+    "fd_fire",
+    "fd_fire_vent",
+    "fd_flame_burst",
+    "fd_fog",
+    "fd_fungal_haze",
+    "fd_fungicidal_gas",
+    "fd_gas_vent",
+    "fd_incendiary",
+    "fd_insecticidal_gas",
+    "fd_laser",
+    "fd_nuke_gas",
+    "fd_plasma",
+    "fd_pollen_triffid",
+    "fd_push_items",
+    "fd_relax_gas",
+    "fd_shock_vent",
+    "fd_smoke",
+    "fd_smoke_vent",
+    "fd_swamp_gas",
+    "fd_tear_gas",
+    "fd_tindalos_rift",
+    "fd_toxic_gas",
+    "fd_web",
+];
 
 pub(crate) fn field_look(kind: FieldKind) -> Look {
     let (color, glyph) = symbol(kind);
@@ -289,6 +323,7 @@ pub(crate) fn field_look(kind: FieldKind) -> Look {
         fallback,
         glyph,
         tone,
+        covers: COVERS.contains(&kind.id()),
     }
 }
 

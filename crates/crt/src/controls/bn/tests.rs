@@ -87,7 +87,7 @@ fn powers_style_sleep_and_morale_are_independent_prompts() {
     assert_eq!(game.tactics.page, TacticsPage::Styles);
     table.press(Input::Esc, &mut game);
     table.done(action("sleep"), &mut game);
-    assert!(game.sleeping && game.mode == Mode::Rest);
+    assert_eq!(game.panel().unwrap().id, "sleep");
     assert_same(&game, &reload(&game), "sleep");
     table.press(Input::Esc, &mut game);
     table.done(action("morale"), &mut game);

@@ -99,14 +99,17 @@ fn a_kill_earns_an_achievement_that_the_player_sees() {
     game.open_panel(PANEL.id).unwrap();
     let list = current(&game, Language::En).unwrap();
     assert!(list.title.starts_with("Achievements 2/"), "{}", list.title);
-    assert_eq!(list.rows[0].cells[0], "[DONE]");
-    assert!(list.rows[0].detail.contains("completed at"));
-    for row in list.rows.iter().take(3) {
+    // BN lists what is still open first.
+    let first = list.rows.iter().position(|row| row.cells[0] == "[DONE]");
+    let first = first.unwrap();
+    assert_eq!(list.rows[0].cells[0], "[OPEN]");
+    assert!(list.rows[first].detail.contains("Completed "));
+    for row in list.rows[first..].iter().take(2) {
         game.pick(PANEL.id, row.id, SELECT).unwrap();
         check_frames(&game, "[DONE]");
     }
     assert_eq!(
-        current(&game, Language::Ko).unwrap().rows[0].cells[0],
+        current(&game, Language::Ko).unwrap().rows[first].cells[0],
         "[달성]"
     );
 }

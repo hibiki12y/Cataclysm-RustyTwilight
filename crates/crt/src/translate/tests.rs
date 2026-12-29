@@ -130,6 +130,9 @@ fn scenario_inventory_honors_installed_names_and_descriptions() {
     assert!(notices.is_empty());
     let mut game = shelter();
     game.scenario_action("inventory").unwrap();
+    let lighter = data.item_kind("lighter").unwrap();
+    let mut rows = game.menu.rows(&game.mission.world, game.mode).into_iter();
+    game.menu.id = rows.find(|it| it.kind == lighter).map(|it| it.id);
     let snapshot = Snapshot::for_web(&game, Status::default(), ko);
     let inventory = serde_json::to_value(snapshot.inventory.unwrap()).unwrap();
     let details = &inventory["details"];

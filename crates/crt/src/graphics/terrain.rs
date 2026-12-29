@@ -99,9 +99,12 @@ enum Layer<'a> {
     Objects(Option<&'a Sprite>, Option<&'a Contents>),
     Below(&'a Below),
     Body(&'a Body),
+    Vehicle(&'a VehicleTile),
     Npc(&'a Resident),
     Monster(&'a Creature),
     Player,
+    /// The mark of a corpse that can rise.
+    Rising,
 }
 
 /// The isometric view turns north to the upper left.
@@ -288,7 +291,6 @@ impl Display<'_, '_> {
             }
         }
         let contents = Contents {
-            vehicle: below.vehicle.clone(),
             item: below.item,
             more_items: below.more_items,
             ..Contents::default()
@@ -296,6 +298,9 @@ impl Display<'_, '_> {
         self.contents(scene, pos, &contents, square)?;
         if let Some(body) = &below.body {
             self.body(scene, body, square)?;
+        }
+        if let Some(vehicle) = &below.vehicle {
+            self.vehicle(scene, vehicle, square)?;
         }
         if let Some(npc) = &below.npc {
             self.npc(npc, square)?;
@@ -314,8 +319,22 @@ impl Display<'_, '_> {
         {
             self.center(dst, 1, "%", AMBER)?;
         }
-        if body.rises {
-            self.fill(Rect::new(dst.left() + 2, dst.bottom() - 4, 8, 3), AMBER)?;
+        Ok(())
+    }
+
+    /// BN marks a creature that sees the survivor with its attitude.
+    fn watching(&mut self, shown: &Snapshot, at: Point, dst: Rect) -> Result<()> {
+        let here = shown.scene.player.at;
+        let offset = |to: u16, from: u16| i32::from(to) - i32::from(from);
+        let apart = (offset(at.x, here.x), offset(at.y, here.y));
+        let mark = shown
+            .nearby
+            .iter()
+            .find(|other| (other.dx, other.dy) == apart)
+            .and_then(|other| other.watches);
+        if let Some(mark) = mark {
+            let id = format!("overlay_{mark}_sees_player");
+            self.atlas.draw(&mut self.canvas, &id, dst, 0, 0)?;
         }
         Ok(())
     }
@@ -330,15 +349,14 @@ impl Display<'_, '_> {
         } else {
             self.underlayers("male", dst, npc.seed)?;
         }
-        self.brackets(dst, color)
+        Ok(())
     }
 
     fn monster(&mut self, scene: &Scene, monster: &Creature, dst: Rect) -> Result<()> {
         let id = scene.id(monster.id);
-        if !self.atlas.draw(&mut self.canvas, id, dst, 0, 0)? {
+        if !self.tile(scene, id, dst, (0, 0))? {
             self.center(dst, 1, "Z", RED)?;
         }
-        self.fill(Rect::new(dst.center().x - 6, dst.bottom() - 3, 12, 3), RED)?;
         if monster.burning {
             self.flame(monster.at, dst)?;
         }
@@ -346,14 +364,25 @@ impl Display<'_, '_> {
     }
 
     fn sprite(&mut self, scene: &Scene, sprite: &Sprite, pos: Point, dst: Rect) -> Result<bool> {
-        let id = scene.id(sprite.id);
-        let links = if self.atlas.connected(id) {
-            sprite.links
-        } else {
-            0
-        };
-        self.atlas
-            .draw(&mut self.canvas, id, dst, variant(pos), links)
+        self.tile(
+            scene,
+            scene.id(sprite.id),
+            dst,
+            (variant(pos), sprite.links),
+        )
+    }
+
+    /// Draw the tile of `id`, or the first one that BN puts in its place.
+    fn tile(&mut self, scene: &Scene, id: &str, dst: Rect, look: (u32, u8)) -> Result<bool> {
+        let (seed, links) = look;
+        let others = scene.looks.get(id).map_or(&[][..], |style| &style.tiles);
+        for name in std::iter::once(id).chain(others.iter().map(String::as_str)) {
+            let links = if self.atlas.connected(name) { links } else { 0 };
+            if self.atlas.draw(&mut self.canvas, name, dst, seed, links)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// The letter of terrain or furniture that the tileset lacks.
@@ -364,36 +393,43 @@ impl Display<'_, '_> {
         self.center(dst, 0, &sprite.glyph.to_string(), WHITE)
     }
 
+    /// The trap, the field and the items of a square from the bottom to the
+    /// top. A vehicle lies above them and above corpses.
     fn contents(&mut self, scene: &Scene, pos: Point, has: &Contents, square: Rect) -> Result<()> {
         let seed = variant(pos);
-        if let Some(vehicle) = &has.vehicle {
-            self.vehicle(scene, pos, vehicle, square)?;
-        }
-        if let Some(item) = has.item {
-            let id = scene.id(item);
-            if !self.atlas.draw(&mut self.canvas, id, square, seed, 0)? {
-                self.center(square, 1, "*", AQUA)?;
-            }
-            let count = if has.more_items { 9 } else { 5 };
-            self.fill(
-                Rect::new(square.right() - 11, square.bottom() - 6, count, 3),
-                AQUA,
-            )?;
-        }
         if let Some(trap) = has.trap {
             let color = if trap.dangerous { RED } else { AMBER };
             let id = scene.id(trap.id);
-            if !self.atlas.draw(&mut self.canvas, id, square, seed, 0)? {
+            if !self.tile(scene, id, square, (seed, 0))? {
                 self.center(square, 1, &trap.glyph.to_string(), color)?;
             }
-            if trap.dangerous {
-                self.brackets(square, RED)?;
+        }
+        if let Some(field) = &has.field {
+            self.field(scene, pos, field, square)?;
+        }
+        let covered = has.field.is_some_and(|field| field.covers);
+        if let Some(item) = has.item.filter(|_| !covered) {
+            let id = scene.id(item);
+            if !self.tile(scene, id, square, (seed, 0))? {
+                let glyph = scene.looks.get(id).and_then(|style| style.glyph);
+                self.center(square, 1, &glyph.unwrap_or('*').to_string(), AQUA)?;
+            }
+            if has.more_items {
+                self.item_highlight(square)?;
             }
         }
-        match &has.field {
-            Some(field) => self.field(scene, pos, field, square),
-            None => Ok(()),
+        Ok(())
+    }
+
+    /// BN `draw_item_highlight`, with its blue veil for a tileset without one.
+    fn item_highlight(&mut self, square: Rect) -> Result<()> {
+        if !self
+            .atlas
+            .draw(&mut self.canvas, "highlight_item", square, 0, 0)?
+        {
+            self.ground_fill(square, Color::RGBA(0, 0, 127, 127))?;
         }
+        Ok(())
     }
 
     fn field(&mut self, scene: &Scene, pos: Point, field: &Field, square: Rect) -> Result<()> {
@@ -415,46 +451,37 @@ impl Display<'_, '_> {
         if !drawn {
             self.center(square, 1, &field.glyph.to_string(), color)?;
         }
-        for i in 0..i32::from(field.level) {
-            self.fill(
-                Rect::new(square.left() + 2 + i * 5, square.top() + 2, 3, 3),
-                color,
-            )?;
-        }
         Ok(())
     }
 
-    fn vehicle(&mut self, scene: &Scene, pos: Point, tile: &VehicleTile, dst: Rect) -> Result<()> {
+    /// The one part that BN shows on a square of a vehicle.
+    fn vehicle(&mut self, scene: &Scene, tile: &VehicleTile, dst: Rect) -> Result<()> {
         // BN vehicle sprite lists are ordered north, west, south, east.
         let rotation = match tile.facing {
-            Direction::West | Direction::NorthWest => 1,
-            Direction::South | Direction::SouthWest => 2,
-            Direction::East | Direction::SouthEast => 3,
-            Direction::North | Direction::NorthEast => 0,
+            Direction::NorthWest | Direction::North | Direction::NorthEast => 0,
+            Direction::West => 1,
+            Direction::SouthWest | Direction::South | Direction::SouthEast => 2,
+            Direction::East => 3,
         };
+        let state = match (tile.open, tile.broken) {
+            (true, _) => "open",
+            (_, true) => "broken",
+            _ => "",
+        };
+        let part = format!("vp_{}", scene.id(tile.part));
+        let looks = tile.looks.iter().map(|&id| scene.id(id));
         let mut drew = false;
-        for part in &tile.parts {
-            let id = format!("vp_{}", scene.id(part.id));
-            drew |= self.atlas.oriented(
-                &mut self.canvas,
-                &id,
-                dst,
-                variant(pos),
-                (
-                    match (part.open, part.broken) {
-                        (true, _) => "open",
-                        (_, true) => "broken",
-                        _ => "",
-                    },
-                    rotation,
-                ),
-            )?;
+        for id in std::iter::once(part.as_str()).chain(looks) {
+            drew = drew
+                || self
+                    .atlas
+                    .oriented(&mut self.canvas, id, dst, tile.seed, (state, rotation))?;
         }
-        if !drew {
-            self.center(dst, 1, "V", AQUA)?;
+        if !drew && !self.atlas.glyph(&mut self.canvas, tile.glyph, dst)? {
+            self.center(dst, 1, &tile.glyph.to_string(), WHITE)?;
         }
-        if tile.origin {
-            self.brackets(dst, AQUA)?;
+        if tile.laden {
+            self.item_highlight(dst)?;
         }
         Ok(())
     }
@@ -533,7 +560,20 @@ impl Display<'_, '_> {
         let bodies = scene.bodies.iter().map(|b| (b.at, Layer::Body(b)));
         let npcs = scene.npcs.iter().map(|n| (n.at, Layer::Npc(n)));
         let monsters = scene.monsters.iter().map(|m| (m.at, Layer::Monster(m)));
-        for (pos, layer) in bodies.chain(npcs).chain(monsters) {
+        // BN draws a vehicle over the items, corpses included, and the mark of
+        // a corpse that can rise over everything.
+        let vehicles = scene.cells.iter().filter_map(|cell| match cell {
+            Cell::Shown {
+                at,
+                contents: Some(contents),
+                ..
+            } => Some((*at, Layer::Vehicle(contents.vehicle.as_ref()?))),
+            _ => None,
+        });
+        let rising = scene.bodies.iter().filter(|b| b.rises);
+        let rising = rising.map(|b| (b.at, Layer::Rising));
+        let actors = npcs.chain(monsters).chain(rising);
+        for (pos, layer) in bodies.chain(vehicles).chain(actors) {
             let dst = view.square(pos);
             if bounds.has_intersection(dst) {
                 layers.push((pos, dst, layer));
@@ -562,8 +602,19 @@ impl Display<'_, '_> {
                     }
                 }
                 Layer::Body(body) => self.body(scene, body, dst)?,
-                Layer::Npc(npc) => self.npc(npc, dst)?,
-                Layer::Monster(monster) => self.monster(scene, monster, dst)?,
+                Layer::Vehicle(vehicle) => self.vehicle(scene, vehicle, dst)?,
+                Layer::Npc(npc) => {
+                    self.npc(npc, dst)?;
+                    self.watching(shown, pos, dst)?;
+                }
+                Layer::Monster(monster) => {
+                    self.monster(scene, monster, dst)?;
+                    self.watching(shown, pos, dst)?;
+                }
+                Layer::Rising => {
+                    let id = "zombie_revival_indicator";
+                    self.atlas.draw(&mut self.canvas, id, dst, 0, 0)?;
+                }
                 Layer::Player => self.player(scene, &scene.player, dst)?,
             }
         }

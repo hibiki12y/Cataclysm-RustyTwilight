@@ -2,6 +2,7 @@
 //! it. Which rows exist never depends on the language.
 mod edges;
 mod harvest;
+pub(crate) mod sheet;
 pub(crate) use edges::VisibleEdges;
 
 use std::collections::BTreeMap;
@@ -1837,6 +1838,7 @@ mod tests {
                 furniture: Some(data.furniture("f_table").unwrap()),
             },
             objects,
+            dim: false,
         };
         let mut ids = Vec::new();
         for language in [Language::En, Language::Ko] {
@@ -1901,6 +1903,7 @@ mod tests {
                 furniture,
             },
             objects,
+            dim: false,
         };
         for language in [Language::En, Language::Ko] {
             let look = Look {

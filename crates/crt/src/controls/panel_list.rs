@@ -34,6 +34,7 @@ pub(crate) const PANELS: &[&PanelDef] = &[
     &zones::PANEL,
     &zones::ACTIVITIES,
     &sleep::PANEL,
+    &sleep::BEDTIME,
     &arrest::PANEL,
     &dormant::PANEL,
     &statistics::PANEL,

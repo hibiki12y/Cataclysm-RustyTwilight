@@ -1,6 +1,7 @@
 //! Worn armor and the words for a refused garment.
 
 pub(crate) mod sort;
+mod window;
 
 use crt_core::{ArmorLayer, WearDenial, World};
 

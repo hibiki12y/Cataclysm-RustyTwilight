@@ -2,6 +2,7 @@
 
 mod accost;
 mod journal;
+pub(crate) use journal::{sheet as journal_sheet, JournalSheet};
 pub(crate) mod orders;
 pub(crate) mod topics;
 mod trade;
@@ -53,6 +54,14 @@ pub(super) fn describe_resident(world: &World, npc: &Npc, lang: Language) -> Str
             ));
         }
     }
+    lines.extend(resident_gear(world, npc, lang));
+    lines.push(resident_attitude(world, npc, lang).to_owned());
+    lines.join(" · ")
+}
+
+/// What a resident visibly wields and wears.
+pub(super) fn resident_gear(world: &World, npc: &Npc, lang: Language) -> [String; 2] {
+    let tr = |ko, en| lang.text(ko, en);
     let item_name = |&id| {
         world
             .cargo_item(id)
@@ -71,17 +80,23 @@ pub(super) fn describe_resident(world: &World, npc: &Npc, lang: Language) -> Str
         .filter_map(item_name)
         .collect::<Vec<_>>()
         .join(", ");
-    lines.push(format!(
-        "{} {}",
-        tr("손에 든 물품", "Wielding:"),
-        weapon.unwrap_or(none)
-    ));
-    lines.push(format!(
-        "{} {}",
-        tr("착용 장비", "Wearing:"),
-        if worn.is_empty() { none } else { &worn }
-    ));
-    let attitude = if world.inattentive() {
+    [
+        format!(
+            "{} {}",
+            tr("손에 든 물품", "Wielding:"),
+            weapon.unwrap_or(none)
+        ),
+        format!(
+            "{} {}",
+            tr("착용 장비", "Wearing:"),
+            if worn.is_empty() { none } else { &worn }
+        ),
+    ]
+}
+
+pub(super) fn resident_attitude(world: &World, npc: &Npc, lang: Language) -> &'static str {
+    let tr = |ko, en| lang.text(ko, en);
+    if world.inattentive() {
         tr("사람입니다.", "It is a person.")
     } else if matches!(world.resident_mood(npc.id), Some(ResidentMood::Fleeing(_))) {
         tr(
@@ -94,9 +109,7 @@ pub(super) fn describe_resident(world: &World, npc: &Npc, lang: Language) -> Str
         tr("당신의 동료입니다.", "Is your friend.")
     } else {
         tr("중립적입니다.", "Is neutral.")
-    };
-    lines.push(attitude.to_owned());
-    lines.join(" · ")
+    }
 }
 
 impl Language {

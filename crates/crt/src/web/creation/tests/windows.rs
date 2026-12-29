@@ -1,0 +1,215 @@
+//! The windows that copy BN's own screens: what they say, that they cost no
+//! time by themselves, and that a spectator does not get the private ones.
+use super::*;
+use crate::{
+    client::{status::Status, tests::Table, Command, Input},
+    view::{snapshot::Snapshot, Language},
+    web::delta::SceneEncoder,
+};
+use serde_json::Value;
+
+fn panel(id: &str) -> Command {
+    Command::Panel { id: id.into() }
+}
+
+/// What the player's browser gets, and what a spectator's browser gets.
+fn wires(game: &Session) -> (Value, Value) {
+    let snap = Snapshot::for_web(game, Status::default(), Language::En);
+    let mut encoder = SceneEncoder::new();
+    let mut get = |watch| serde_json::to_value(encoder.encode_for_role(&snap, watch)).unwrap();
+    (get(false), get(true))
+}
+
+fn texts(lines: &Value) -> Vec<&str> {
+    let lines = lines.as_array().map_or(&[][..], Vec::as_slice);
+    lines.iter().filter_map(|l| l["text"].as_str()).collect()
+}
+
+/// What: `$` asks before the survivor lies down, and an alarm sets the hours.
+/// Why: it once slept at the first key. How: answer no, then set an alarm,
+/// and replay the commands from the start.
+#[test]
+fn sleep_asks_first_and_replays_the_alarm() {
+    let mut game = play("evacuee", "unemployed");
+    let mut table = Table::new(&game);
+    let start = game.mission.world.elapsed_moves();
+    let open = |table: &mut Table, game: &mut Session<'static>| {
+        table.done(Command::Action { id: "sleep".into() }, game);
+        let (player, _) = wires(game);
+        assert_eq!(player["list"]["id"], "sleep");
+        player["list"]["rows"].as_array().unwrap().len()
+    };
+    assert!(open(&mut table, &mut game) >= 2);
+    table.press(Input::Esc, &mut game);
+    assert_eq!(game.mission.world.elapsed_moves(), start);
+    assert!(game.commands().is_empty());
+    open(&mut table, &mut game);
+    table.press(Input::Enter, &mut game);
+    if game.mission.world.elapsed_moves() == start {
+        table.press(Input::Enter, &mut game);
+    }
+    assert!(game.mission.world.elapsed_moves() > start);
+    let mut copy = play("evacuee", "unemployed");
+    copy.replay(game.commands()).unwrap();
+    assert_eq!(
+        copy.mission.world.elapsed_moves(),
+        game.mission.world.elapsed_moves()
+    );
+}
+
+/// What: the look-around window describes the square of the cursor. Why: it
+/// must not name terrain that the survivor has never seen, and it holds the
+/// survivor's own gear, which a spectator must not get. How: look at the
+/// survivor's square, then at one far outside the lit part of the shelter.
+#[test]
+fn the_look_window_hides_unseen_squares_and_stays_private() {
+    let mut game = play("evacuee", "unemployed");
+    let mut table = Table::new(&game);
+    table.done(panel("look"), &mut game);
+    let (player, watch) = wires(&game);
+    assert!(player["look_sheet"].is_object());
+    assert!(watch.get("look_sheet").is_none());
+    let here = player["look_sheet"].to_string();
+    assert!(
+        here.contains("You (") && here.contains("Move cost"),
+        "{here}"
+    );
+    let world = &game.mission.world;
+    let from = world.player();
+    let steps = (1..20)
+        .find(|&n| {
+            let at = Point {
+                y: from.y - n,
+                ..from
+            };
+            world.map().at(at).is_some() && !world.sees(from, at) && world.remembered(at).is_none()
+        })
+        .expect("a dark square to the north");
+    for _ in 0..steps {
+        table.press(Input::Up, &mut game);
+    }
+    let (player, _) = wires(&game);
+    let there = player["look_sheet"].to_string();
+    assert!(there.contains("Unseen."), "{there}");
+    assert!(!there.contains("Move cost"), "{there}");
+}
+
+/// What: the missions window and the world map's own tiles. Why: both show
+/// what the survivor knows. How: open each and compare both browsers.
+#[test]
+fn missions_and_map_tiles_are_for_the_player_only() {
+    let mut game = play("evacuee", "unemployed");
+    let mut table = Table::new(&game);
+    table.press(Input::Char('m'), &mut game);
+    let (player, watch) = wires(&game);
+    let tiles = &player["chart_tiles"];
+    assert!(tiles.is_object() || tiles.is_array(), "no tiles");
+    assert!(watch.get("chart_tiles").is_none());
+    table.press(Input::Esc, &mut game);
+    table.press(Input::Char('M'), &mut game);
+    let (player, watch) = wires(&game);
+    assert_eq!(player["journal"]["tabs"].as_array().unwrap().len(), 3);
+    assert!(watch.get("journal").is_none());
+}
+
+/// What: the bionics window. Why: BN splits switches from passive modules and
+/// lists what each one costs; its state is private. How: a survivor with a
+/// battery and a switch opens the page, and every row leads to its implant.
+#[test]
+fn the_bionics_window_lists_each_implant_once() {
+    let (data, maps) = checkout();
+    let options = CharacterOptions {
+        name: Some("Robin".into()),
+        map_start: true,
+        freeform: true,
+        bionics: vec!["bio_ears".into(), "bio_power_storage".into()],
+        ..Default::default()
+    };
+    let mut game = Session::new(start(data, 42, &options).build(data, Some(maps)).unwrap());
+    let mut table = Table::new(&game);
+    table.done(
+        Command::Action {
+            id: "bionics".into(),
+        },
+        &mut game,
+    );
+    let (player, watch) = wires(&game);
+    assert!(watch.get("powers").is_none());
+    let sheet = &player["powers"];
+    assert_eq!(sheet["kind"], "bionics", "{:?}", game.mode);
+    assert_eq!(sheet["power"][1], "100kJ");
+    let rows = sheet["rows"].as_array().unwrap();
+    let names: Vec<_> = game
+        .mission
+        .world
+        .installed_bionics()
+        .map(|(b, _)| Language::En.bionic_name(data, &b.id).to_owned())
+        .collect();
+    assert_eq!(rows.len(), names.len());
+    for (at, (row, name)) in rows.iter().zip(&names).enumerate() {
+        assert_eq!(row["at"], at);
+        assert!(row["name"].as_str().unwrap().starts_with(name.as_str()));
+    }
+    let active = |on| rows.iter().filter(|row| row["active"] == on).count();
+    assert!(active(true) > 0 && active(false) > 0);
+}
+
+/// What: the Sort Armor columns. Why: BN shows the figures of the garment, the
+/// burden of every part and what lies on it. How: all three at the start.
+#[test]
+fn the_armor_window_has_the_columns_of_bn() {
+    let mut game = play("evacuee", "unemployed");
+    let mut table = Table::new(&game);
+    table.done(panel("armor-layers"), &mut game);
+    let (player, _) = wires(&game);
+    let list = &player["list"];
+    let middle = texts(&list["rows"][0]["lines"]);
+    for caption in [
+        "  [Properties]",
+        "    Warmth:",
+        "  [Protection]",
+        "    Fire:",
+    ] {
+        assert!(middle.contains(&caption), "{caption}: {middle:?}");
+    }
+    let side = texts(&list["side"]);
+    assert_eq!(side[0], "Torso:");
+    assert!(side.contains(&"Head:") && side.iter().any(|text| text.starts_with("  ")));
+    assert_eq!(
+        texts(&list["foot"])[..2],
+        ["Encumbrance and Warmth", "Head"]
+    );
+}
+
+/// What: achievements say what is left to do, the open ones first. Why: BN
+/// prints the target and the count. How: the list of a new game.
+#[test]
+fn achievements_name_their_goals_and_open_ones_come_first() {
+    let mut game = play("evacuee", "unemployed");
+    let mut table = Table::new(&game);
+    table.done(panel("scoreboard"), &mut game);
+    let (player, _) = wires(&game);
+    let rows = player["list"]["rows"].as_array().unwrap();
+    let all: Vec<_> = rows.iter().map(|row| texts(&row["lines"])).collect();
+    assert!(!all.is_empty() && all.iter().all(|lines| lines.len() > 1));
+    let goals = all.concat().join("\n");
+    assert!(goals.contains("Kill at least 1 zombie (0/1)"), "{goals}");
+}
+
+/// What: a new game opens with its scenario in the log, at an age that grows.
+/// Why: BN does so, and the line needs no place in the save. How: count the
+/// saved messages, wait a turn and compare.
+#[test]
+fn the_scenario_opens_the_log_without_entering_the_save() {
+    let mut game = play("evacuee", "unemployed");
+    let (player, watch) = wires(&game);
+    let first = &player["messages"][0];
+    assert_eq!((&first["id"], &first["at"]), (&0.into(), &0.into()));
+    assert!(first["text"].as_str().unwrap().contains("shelter"));
+    assert_eq!(player["log_now"], 0);
+    assert!(watch.get("log_now").is_none());
+    assert!(game.visible_messages().all(|(id, _)| id != 0));
+    game.key('.').unwrap();
+    assert_eq!(wires(&game).0["log_now"], 1);
+    round_trip(&mut game);
+}

@@ -583,6 +583,21 @@ impl View {
             "Esc 취소   P 저장   R 재시작   Q 종료",
             "Esc cancel   P save   R restart   Q quit",
         );
+        if let Some(it) = selected
+            .filter(|it| menu.confirm_meal && crate::controls::asks_before_undressing(world, it.id))
+        {
+            let name = self.name_of(&session.mission, Some(it.id), it.kind);
+            lines.push(self.paint(
+                AMBER,
+                line(&if self.language.korean() {
+                    format!("{name}: 소지품에 넣을 공간이 없습니다. 바닥에 놓을까요?  Enter 놓기")
+                } else {
+                    format!("No room in inventory for your {name}.  Drop it?  Enter drop")
+                }),
+            ));
+            lines.push(line(shortcuts));
+            return lines;
+        }
         if let Some(meal) = selected
             .filter(|_| menu.confirm_meal)
             .and_then(|it| world.meal_preview(it.id))

@@ -545,8 +545,8 @@ fn vehicles_stand_by_distance() {
     assert_eq!(far, [3, 10], "{}", words(&list));
 }
 
-/// BN lists no vehicle beyond its view distance of 60, measured in circles,
-/// although a diagonal square that far is still in sight.
+/// BN sees and lists no vehicle beyond its view distance of 60, measured in
+/// circles. Put a bicycle on the diagonal: 42 squares away, then 69.
 #[test]
 fn a_far_vehicle_is_not_listed() {
     for (square, listed) in [(at(31, 31), true), (at(50, 50), false)] {
@@ -565,7 +565,7 @@ fn a_far_vehicle_is_not_listed() {
                     .unwrap();
             },
         );
-        assert!(game.mission.world.can_see(square), "{square:?}");
+        assert_eq!(game.mission.world.can_see(square), listed, "{square:?}");
         let list = shown_list(&game);
         let found = list.rows.iter().any(|r| r.cells[0] == "Vehicle");
         assert_eq!(found, listed, "{}", words(&list));
@@ -877,17 +877,11 @@ fn seen_bounds_sight_to_max_range_and_keeps_vehicle_tiles_exact() {
                 let shown = cell["contents"]["vehicle"].is_object();
                 assert_eq!(shown, expected.is_some(), "vehicle mismatch at {p:?}");
                 if let Some(v) = expected {
-                    let parts = v
-                        .parts
-                        .iter()
-                        .filter(|part| v.position(part.offset) == Some(p))
-                        .count();
+                    let part = cell["contents"]["vehicle"]["part"].as_u64().unwrap();
                     assert_eq!(
-                        cell["contents"]["vehicle"]["parts"]
-                            .as_array()
-                            .map_or(0, Vec::len),
-                        parts,
-                        "part count mismatch at {p:?}"
+                        scene["ids"][part as usize],
+                        world.displayed_part(v, p, false).unwrap().part,
+                        "displayed part at {p:?}"
                     );
                 }
             } else {
