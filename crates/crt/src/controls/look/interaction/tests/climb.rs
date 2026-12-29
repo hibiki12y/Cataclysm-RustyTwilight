@@ -50,7 +50,7 @@ fn examine_climb_uses_the_target_and_the_correct_movement_command() {
             let list = current(&game, language).unwrap();
             assert_eq!(
                 list.title,
-                language.text("장애물을 넘으시겠습니까?", "Climb obstacle?")
+                language.text("장애물에 오릅니까?", "Climb obstacle?")
             );
             assert_eq!(list.rows.len(), 2);
             assert_eq!(list.rows[0].shortcut, Some('y'));

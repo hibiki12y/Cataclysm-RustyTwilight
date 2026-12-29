@@ -396,7 +396,7 @@ pub(super) fn list(game: &Session, at: Point, language: Language) -> ListPanel {
     let action = world.examine_action(at).unwrap_or_default();
     let near = at != world.player() && ready_for_site(game);
     if climb_question(game, at) {
-        list.title = tr("장애물을 넘으시겠습니까?", "Climb obstacle?").into();
+        list.title = tr("장애물에 오릅니까?", "Climb obstacle?").into();
         query_yn(&mut list, CONFIRM_CLIMB, LEAVE, language);
         list.action('.', tr("선택", "Select"));
         return list;
