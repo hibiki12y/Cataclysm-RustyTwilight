@@ -590,16 +590,24 @@ impl World<'_> {
             let vessel = data.item_kind(name).context("unknown recipe container")?;
             self.insert_items(vessel, 1, Some(pos))?;
         }
+        // A tray or starter begins waiting when the craft finishes. Its
+        // ingredients' rot and the time spent crafting do not count.
+        let finished = self
+            .tracks_transform_age(kind)
+            .then_some(i128::from(self.elapsed_moves));
+        let date = |batch: &mut super::Batch| {
+            batch.born_at = finished.unwrap_or(batch.born_at - age);
+        };
         if kind == Item::Bandage || !def.count_by_charges {
             let first = self.insert_items(kind, left, Some(pos))?;
-            self.items.batches.get_mut(&first).unwrap().born_at -= age;
+            date(self.items.batches.get_mut(&first).unwrap());
             // Factory gun modifications have their own IDs after the product.
             let copies = if kind == Item::Bandage { 1 } else { left };
             out.extend(first..=first + (u64::from(copies) - 1));
         } else {
             while left > 0 {
                 let id = self.insert_items(kind, 1, Some(pos))?;
-                self.items.batches.get_mut(&id).unwrap().born_at -= age;
+                date(self.items.batches.get_mut(&id).unwrap());
                 let n = left.min(def.default_charges);
                 if n != def.default_charges {
                     self.items.portions.insert(id, n);

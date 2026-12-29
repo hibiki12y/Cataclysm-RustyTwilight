@@ -24,6 +24,59 @@ fn bytes(w: &World<'_>) -> Vec<u8> {
     serde_json::to_vec(&w.snapshot().unwrap()).unwrap()
 }
 
+/// A starter made late in a campaign must wait just as long as the first.
+/// Craft both recipes an hour in and compare all their timers after reload.
+#[test]
+fn a_crafted_starter_waits_from_completion() {
+    use crt_core::{character::CharacterProfile, Survivor, UseDenial, Wave, MOVES_PER_TURN};
+
+    let (data, recipes) = data();
+    let mut base = fresh(data, "t_floor");
+    base.enable_wave(Wave::CURRENT).unwrap();
+    let mut profile = CharacterProfile::valley(Survivor::new(data), 15);
+    profile.skills.insert("cooking".into(), 10);
+    base.set_survivor(profile.survivor(data)).unwrap();
+    base.enable_training(&profile).unwrap();
+    let bottle = base.place_single_by_id(pos(1), "bottle_plastic").unwrap();
+    base.place_liquid(bottle, data.item_kind("water_clean").unwrap(), 2)
+        .unwrap();
+    for name in ["flour", "pot", "sourdough_starter_uncovered"] {
+        base.place_single_by_id(pos(1), name).unwrap();
+    }
+    for (recipe, delay, count) in [
+        ("sourdough_young_uncovered", 200_000, 1),
+        ("sourdough_split_uncovered", 180_000, 2),
+    ] {
+        let mut w = base.clone();
+        w.advance_time(3600 * MOVES_PER_TURN).unwrap();
+        let made = w.craft(recipes, recipe, 1).unwrap();
+        assert!(made.completed);
+        assert_eq!(made.produced.len(), count);
+        let finished = w.elapsed_moves();
+        for &id in &made.produced {
+            if w.instance(id).unwrap().position.is_some() {
+                assert!(matches!(w.apply(Action::Pickup(id)), Outcome::PickedUp(_)));
+            }
+        }
+        let mut resumed = base.clone();
+        resumed
+            .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        let elapsed = (w.elapsed_moves() - finished) as u32 / MOVES_PER_TURN;
+        for game in [&w, &resumed] {
+            let uses = game.item_uses();
+            for &id in &made.produced {
+                let action = uses.iter().find(|a| a.item == id).unwrap();
+                assert_eq!(
+                    action.denial,
+                    Some(UseDenial::NotReady(delay - elapsed)),
+                    "{recipe}"
+                );
+            }
+        }
+    }
+}
+
 /// Match the settled C++ dictionary, including overridden recipes, compact
 /// duration units, item migrations, alternate heat sources and batch discounts.
 #[test]

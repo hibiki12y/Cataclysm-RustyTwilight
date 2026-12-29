@@ -962,6 +962,9 @@
 - For a BN import round trip through a screen, prepare the mission,
   activate the imported compatibility data and then activate the start
   before creating the session. The checkpoint needs the original input.
+- For each `restore_snapshot` in a test, build or clone a fresh initial
+  world with the same rules. A world that has spent moves cannot load
+  the next checkpoint, even when it produced the first one.
 - Test an imported power network by changing a cable endpoint and a
   single joule of the initial battery state. Reload must reject each edit
   even if the current network can still supply the same consumers.

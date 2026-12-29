@@ -182,6 +182,18 @@ impl<'a> World<'a> {
     ) -> Option<Result<Used<'a>, UseDenial>> {
         let from = self.items.batch(id)?.1.kind;
         let to = self.transform_target(from, rule)?;
+        self.transform_into(id, to, rule, timer)
+    }
+
+    /// Apply a validated target, including the normal use costs and checks.
+    pub(super) fn transform_into(
+        &self,
+        id: u64,
+        to: Item,
+        rule: &Transform,
+        timer: Option<u16>,
+    ) -> Option<Result<Used<'a>, UseDenial>> {
+        let from = self.items.batch(id)?.1.kind;
         if let Some(effect) = self.refused_effect(to, rule) {
             return Some(Err(UseDenial::Unsupported(effect)));
         }
@@ -405,7 +417,25 @@ impl<'a> World<'a> {
     /// item::convert. Everything else of the item belongs to its id.
     /// None if the world has no room for one more item of the type.
     fn convert(&mut self, id: u64, to: Item, rule: &Transform) -> Option<()> {
-        self.convert_type(id, to, rule.target_ammo.as_deref(), rule.target_charges)
+        if rule.container.is_none() {
+            return self.convert_type(id, to, rule.target_ammo.as_deref(), rule.target_charges);
+        }
+        self.convert_type(id, to, None, None)?;
+        let mut food = Vec::new();
+        self.make_product(
+            &rule.target,
+            rule.target_charges?,
+            self.player,
+            None,
+            &mut food,
+        )
+        .ok()?;
+        // BN creates the full yield inside the vessel, even when it exceeds
+        // the capacity for manual insertion (20 portions on a 16-portion tray).
+        for item in food {
+            self.nest(item, id);
+        }
+        Some(())
     }
 
     /// Change the type of `id` in place (works for carried and ground items).
@@ -421,9 +451,14 @@ impl<'a> World<'a> {
         let fitted = self.fitted_kind(to, self.toolmods(id));
         let capacity = fitted.map_or(0, |tool| tool.capacity);
         let ammo = target_ammo.and_then(|a| data.item_kind(a));
+        let finished_wait = self.tracks_transform_age(self.items.batch(id)?.1.kind)
+            && !self.tracks_transform_age(to);
         let batch = self.items.isolate(id);
         let carried = batch.position.is_none();
         let from = std::mem::replace(&mut batch.kind, to);
+        if finished_wait {
+            batch.born_at = 0;
+        }
         batch.stored_charges = match (ammo, target_charges) {
             (None, Some(charges)) => Some(charges),
             _ => Some(level.min(capacity)),
