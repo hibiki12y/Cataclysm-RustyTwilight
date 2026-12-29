@@ -62,8 +62,9 @@ pub(in crate::world) static EXHUMED: BirthCause = BirthCause {
     shape: |_, _| {},
 };
 
-/// The places for the spoil, answered as 1 to 8 clockwise from north.
-const SPOTS: [[i32; 2]; 8] = [
+/// The places for the spoil, answered as 1 to 8 clockwise from north. The
+/// ninth is the pit itself, which BN also allows.
+const SPOTS: [[i32; 2]; 9] = [
     [0, -1],
     [1, -1],
     [1, 0],
@@ -72,6 +73,7 @@ const SPOTS: [[i32; 2]; 8] = [
     [-1, 1],
     [-1, 0],
     [-1, -1],
+    [0, 0],
 ];
 
 /// The moves of work that cost one kilocalorie, thirst, fatigue and stamina.
@@ -178,8 +180,8 @@ fn dig_moves(minutes: u32, strength: u32, quality: i16) -> u32 {
 
 fn needs_way() -> Words {
     Words::new(
-        "흙을 둘 곳: 1북 2북동 3동 4남동 5남 6남서 7서 8북서",
-        "Spoil: 1 N 2 NE 3 E 4 SE 5 S 6 SW 7 W 8 NW",
+        "흙을 둘 곳: 1북 2북동 3동 4남동 5남 6남서 7서 8북서 9제자리",
+        "Spoil: 1 N 2 NE 3 E 4 SE 5 S 6 SW 7 W 8 NW 9 here",
     )
 }
 
@@ -599,7 +601,15 @@ pub(super) const DIG_PIT: Job = Job {
     }],
     tools: &[Tool::Quality("DIG", 1)],
     choices: |world, worker, target| {
-        offered(world, worker, target, Ask::Amount { most: 8 }, under_feet)
+        offered(
+            world,
+            worker,
+            target,
+            Ask::Amount {
+                most: SPOTS.len() as u64,
+            },
+            under_feet,
+        )
     },
     plan: |world, order| plan_dig(world, order, false),
     start: spade_start,
@@ -621,7 +631,15 @@ pub(super) const DIG_CHANNEL: Job = Job {
     }],
     tools: &[Tool::Quality("DIG", 1)],
     choices: |world, worker, target| {
-        offered(world, worker, target, Ask::Amount { most: 8 }, under_feet)
+        offered(
+            world,
+            worker,
+            target,
+            Ask::Amount {
+                most: SPOTS.len() as u64,
+            },
+            under_feet,
+        )
     },
     plan: |world, order| plan_dig(world, order, true),
     start: spade_start,

@@ -249,11 +249,16 @@ impl Session<'_> {
     pub(crate) fn choosing_adjacent(&self) -> bool {
         self.panel()
             .is_some_and(|m| m.cursor.is_some() && m.adjacent_prompt())
+            || self.choosing_use_square()
     }
 
     pub(in crate::controls) fn adjacent_key(&mut self, key: char) -> Result<()> {
         let here = self.mission.world.player();
         let at = match key {
+            '\u{1b}' if self.choosing_use_square() => {
+                self.examine_message("그만둡니다.", "Never mind.");
+                return Ok(());
+            }
             '\u{1b}' if self.panel.id == EXAMINE.id || self.panel.id == SMASH.id => {
                 self.examine_message("그만둡니다.", "Never mind.");
                 return Ok(());
@@ -269,6 +274,7 @@ impl Session<'_> {
                     .neighbor(dir)
                     .filter(|&at| self.mission.world.map().at(at).is_some())
                 else {
+                    ensure!(!self.choosing_use_square(), "outside the map");
                     return self.adjacent_edge(dir);
                 };
                 at
@@ -292,6 +298,9 @@ impl Session<'_> {
                 "You can't reach through that vehicle's wall.",
             );
             return Ok(());
+        }
+        if self.choosing_use_square() {
+            return self.use_on_square(at);
         }
         match self.panel.id.as_str() {
             "jump" => self.jump_at(at, None),

@@ -32,9 +32,11 @@ pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> List
     let uses = world.item_uses();
     let mut list = super::main_list(game, menu, language, &uses);
     list.id = PANEL.id;
-    list.title = language
-        .text("어떤 행동을 하시겠습니까?", "Execute which action?")
-        .into();
+    if menu.cursor.is_none() {
+        list.title = language
+            .text("어떤 행동을 하시겠습니까?", "Execute which action?")
+            .into();
+    }
     let mapped = candidates(game, &uses, &list.rows);
 
     // Job actors do not have ordinary use-item rows. Include them before

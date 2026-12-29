@@ -1186,6 +1186,10 @@ impl Session<'_> {
         let changed = step == Step::Changed;
         if matches!(step, Step::ChangedSquare { .. } | Step::ResetSquare { .. }) {
             self.follow(step);
+            // The felled tree asks for a direction with the same axe.
+            if super::tool_uses::owns(row) {
+                self.panel.row = chosen;
+            }
             return;
         }
         self.follow(step);

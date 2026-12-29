@@ -28,6 +28,7 @@ pub(crate) mod gear_testing;
 #[cfg(test)]
 mod gun_power_tests;
 pub(crate) mod homestead;
+pub(crate) mod tool_uses;
 pub use homestead::{
     BuildNews, BuildRow, HomesteadInput, HomesteadMenu, HomesteadReport, TakedownNote,
 };

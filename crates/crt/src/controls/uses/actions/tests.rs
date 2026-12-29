@@ -195,15 +195,20 @@ fn scenario_item_actions_light_with_the_selected_lighter_only_after_confirmation
     let here = run.mission.world.player();
     assert_eq!(run.panel().unwrap().cursor.unwrap().at, here);
     assert!(run.choose(PANEL.id, fire.id, Deed::Square(here)).is_err());
-    desk.press(Input::Esc, &mut run);
-    assert_eq!(run.panel().unwrap().row, Some(fire.id));
-    assert_eq!(run.mission.world.running_charges(low), Some(3));
-    assert!(run.commands().is_empty());
-    desk.press(Input::Enter, &mut run);
-    run.move_cursor(at).unwrap();
+    assert_eq!(current(&run, Language::En).unwrap().title, "Light where?");
+    // As in BN, Esc leaves the menu and a direction lights at once.
+    let mut left = reload(&run);
+    desk.press(Input::Esc, &mut left);
+    assert_eq!(left.mode, Mode::Move);
+    assert_eq!(left.mission.world.running_charges(low), Some(3));
+    assert!(left.commands().is_empty());
     let mut copy = reload(&run);
     assert_same(&run, &copy, "firestarter square");
-    desk.press(Input::Enter, &mut copy);
+    let way = Direction::ALL
+        .into_iter()
+        .find(|&dir| here.neighbor(dir) == Some(at))
+        .unwrap();
+    desk.press(Input::Char(crate::controls::step_key(way)), &mut copy);
     assert_eq!(copy.mode, Mode::Move);
     let world = &copy.mission.world;
     assert_eq!(world.field_at(at, FieldKind::Fire), 1);

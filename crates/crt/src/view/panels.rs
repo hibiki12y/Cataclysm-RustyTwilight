@@ -33,6 +33,9 @@ pub(crate) struct ListPanel {
     /// A resident's YESNO warning has two horizontal buttons and no filter.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub npc_confirmation: bool,
+    /// A direction answers the question of a used item at once.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub direction: bool,
     /// A tab strip that the browser can navigate with the list's actions.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tabs: Option<ListTabs>,
@@ -171,6 +174,7 @@ impl ListPanel {
             id,
             title: title.into(),
             npc_confirmation: false,
+            direction: false,
             tabs: None,
             nearby: None,
             nearby_locations: [None; 2],

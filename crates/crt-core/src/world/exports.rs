@@ -107,6 +107,8 @@ pub use super::items::item_letter_allowed;
 pub use super::items::uses::combat_tool_needs_square;
 pub use super::items::uses::CombatToolOutcome;
 pub use super::items::uses::CombatToolReport;
+pub use super::items::uses::ToolUse;
+pub use super::items::uses::TOOL_ACTIONS;
 pub use super::items::BatteryState;
 pub use super::items::CellRecharge;
 pub use super::items::FoodState;

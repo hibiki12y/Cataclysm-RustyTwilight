@@ -76,7 +76,7 @@ impl Language {
                 .collect();
             if game
                 .panel()
-                .is_some_and(|m| matches!(m.id.as_str(), "examine" | "pickup" | "smash"))
+                .is_some_and(|m| !matches!(m.id.as_str(), "peek" | "jump"))
             {
                 choices.insert(
                     4,
