@@ -37,6 +37,9 @@ pub(crate) struct ScenarioControls {
     pub(crate) favorite_builds: BTreeSet<String>,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub(crate) hidden_recipes: BTreeSet<String>,
+    /// Known recipes that the cursor passed. The others are marked as new.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) read_recipes: BTreeSet<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) recent_recipes: Vec<String>,
     /// The distractions that the manager turned off.
@@ -82,6 +85,7 @@ impl ScenarioControls {
                     .favorite_recipes
                     .iter()
                     .chain(&self.hidden_recipes)
+                    .chain(&self.read_recipes)
                     .chain(&self.recent_recipes)
                     .all(|id| mission
                         .recipes()

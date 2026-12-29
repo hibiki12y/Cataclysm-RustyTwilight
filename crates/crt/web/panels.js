@@ -4488,6 +4488,14 @@ function renderRecipeSheet(modal, snapshot, role, lang, handlers) {
     header.appendChild(pick('legend-btn recipe-filter', '[f] ' + title('검색', 'Filter'), key('/')));
   }
   if (info?.pace) header.appendChild(el('span', 'pace pace-' + info.pace[1], info.pace[0]));
+  if (!sheet.result && !snapshot.editing) {
+    const n = sheet.hidden;
+    header.appendChild(el('span', 'recipe-hidden ' + (n ? 'bn-fg-red' : 'bn-fg-green'), n
+      ? title(`* 숨긴 제작법 ${n}개 - 카테고리 내 제작법 ${sheet.total}개 *`,
+        `* ${n} hidden recipe${n > 1 ? 's' : ''} - ${sheet.total} in category *`)
+      : title(`* 숨긴 제작법 없음 - 카테고리에 제작법 ${sheet.total} 개 *`,
+        `* No hidden recipe - ${sheet.total} in category *`)));
+  }
   header.appendChild(el('span', 'modal-meta',
     (info ? sheet.selected + 1 : 0) + '/' + sheet.total));
   modal.appendChild(header);
@@ -4500,6 +4508,7 @@ function renderRecipeSheet(modal, snapshot, role, lang, handlers) {
     for (const tab of items) {
       const button = pick('recipe-tab', tab.label, tab.pick, browsing && !sheet.batch);
       button.setAttribute('aria-pressed', String(tab.active));
+      if (tab.unread) button.appendChild(el('span', 'recipe-new', '⁺'));
       if (tab.active) active = button;
       bar.appendChild(button);
     }
@@ -4553,6 +4562,7 @@ function renderRecipeSheet(modal, snapshot, role, lang, handlers) {
       button.setAttribute('aria-current', String(selected));
       if (!sheet.batch) button.appendChild(el('span', 'recipe-index', String(row.index + 1)));
       button.appendChild(el('span', row.ready ? 'recipe-ready' : 'recipe-lacking', (row.favorite ? '★ ' : '') + row.label));
+      if (row.unread) button.appendChild(el('span', 'recipe-new', title('신규!', 'NEW!')));
       rows.appendChild(button);
       if (selected) current = button;
     }
@@ -4611,7 +4621,7 @@ function renderRecipeSheet(modal, snapshot, role, lang, handlers) {
     if (item.key === '=') return Boolean(sheet.filter);
     if (item.key === 'u') return true;
     if (!info) return false;
-    return ['b', 'e', '*', '!', 'a', 'd', 'j', 'k'].includes(item.key);
+    return ['b', 'e', '*', '!', 'v', 'a', 'd', 'j', 'k'].includes(item.key);
   };
   modal.appendChild(menuLegend({
     ...snapshot,
@@ -5100,6 +5110,7 @@ function renderConstructionSheet(modal, snapshot, role, lang, handlers) {
     return button;
   };
   const key = key => ({ cmd: 'key', key });
+  const restore = keepTextPlace(modal, ['construction', sheet.selected, sheet.placing, info?.name, info?.detail]);
   modal.hidden = false;
   modal.textContent = '';
   const header = el('div', 'modal-header');
@@ -5110,7 +5121,6 @@ function renderConstructionSheet(modal, snapshot, role, lang, handlers) {
     title('건설', 'CONSTRUCTION') + '  ‹ ' + category + ' ›' + available));
   if (info?.pace) header.appendChild(el('span', 'pace pace-' + info.pace[1], info.pace[0]));
   header.appendChild(el('span', 'modal-meta', (info ? sheet.selected + 1 : 0) + '/' + sheet.total));
-  const restore = keepTextPlace(modal, ['construction', sheet.selected, sheet.placing, info?.name, info?.detail]);
   modal.appendChild(header);
 
   const tabs = el('div', 'construction-tabs');
@@ -6764,6 +6774,7 @@ export function buildPauseMenuItems(state, handlers) {
   for (const [id, key, ko, en] of [
     ['pickup-rules', bn ? '3' : '1', '자동 줍기 관리', 'Autopickup manager'],
     ['safe_mode', bn ? '5' : '2', '안전 모드 관리', 'Safe Mode manager'],
+    ['distractions', bn ? '6' : '4', '작업 중단 설정 관리자', 'Distractions manager'],
     ['world-mods', bn ? '8' : '3', '활성화된 모드 목록', 'Active World Mods'],
   ]) {
     if (interactive && available(id)) {
@@ -6774,7 +6785,6 @@ export function buildPauseMenuItems(state, handlers) {
     items.push({ key: bn ? '9' : 'a', label: tr(lang, '행동 메뉴', 'Action Menu'), submenu: true, run: handlers.onActions });
   }
   items.push(
-    ['distractions', bn ? '6' : '4', '작업 중단 설정 관리자', 'Distractions manager'],
     { key: bn ? 'a' : 's', label: tr(lang, `빠른 저장 (#${activeSlot + 1})`, `Quicksave (#${activeSlot + 1})`),
       disabled: !canMutate || !hasSnapshot || isDead(game), run: handlers.onSave },
   );

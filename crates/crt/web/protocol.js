@@ -1640,6 +1640,7 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
         ArrowUp: 'k', ArrowDown: 'j', ArrowLeft: 'h', ArrowRight: 'l',
         '8': 'k', '2': 'j', '4': 'h', '6': 'l', k: 'k', j: 'j', h: 'h', l: 'l',
         f: '/', F: '/', '/': '/', r: '=', R: '=', b: 'b', u: 'u', '*': '*', s: '!', e: 'e', E: 'e',
+        v: 'v',
         '[': 'a', ']': 'd', PageUp: '{', PageDown: '}',
       };
       return Object.hasOwn(recipe, key) ? character(recipe[key]) : null;
@@ -1762,8 +1763,8 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
       if (key === 'Enter') return event.repeat ? null : press('enter');
       if (key === 'Tab') return character(event.shiftKey ? '[' : ']');
       if (key === '>' || key === '-') return offers(key) && !event.repeat ? character(key) : null;
-      const construction = {
       if (key === '[' || key === ']') return local(key === '[' ? 'text_up' : 'text_down');
+      const construction = {
         ArrowUp: 'k', ArrowDown: 'j', ArrowLeft: '[', ArrowRight: ']',
         '8': 'k', '2': 'j', '4': '[', '6': ']', k: 'k', j: 'j', h: '[', l: ']',
         f: '/', F: '/', '/': '/', r: '!', R: '!', '*': '*', ';': ';',

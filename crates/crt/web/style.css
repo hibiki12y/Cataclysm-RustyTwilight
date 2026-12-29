@@ -3457,6 +3457,9 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
 .pace-11 { background: var(--bn-yellow); }
 .recipe-lacking { color: var(--bn-dgray); }
 .recipe-ready { color: var(--bn-white); }
+.recipe-new { flex: none; margin-inline-start: auto; color: var(--bn-lgreen); }
+.recipe-categories .recipe-new { margin-inline-start: 1ch; color: inherit; }
+.recipe-hidden { font-size: var(--t, 12px); }
 .recipe-list .screen-row.selected .recipe-lacking { color: var(--bn-gray); }
 .recipe-product-name { display: none; }
 .recipe-description {
@@ -4336,13 +4339,14 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
     position: absolute; top: 8px; right: 1ch; z-index: 2; margin: 0; padding: 0 1ch; border: 0; min-height: 0; background: var(--bn-black);
   }
   .viewport-modal > .modal-header:is(:has(~ .recipe-tabs), :has(~ .construction-tabs)) .modal-title { display: none; }
+  .recipe-hidden { position: absolute; top: 24px; right: 0; white-space: nowrap; padding: 0 1ch; line-height: 16px; background: var(--bn-black); }
   .recipe-categories .recipe-tab, .construction-tab {
     position: relative; overflow: visible; min-height: 24px; padding: 0 1ch; border: 1px solid var(--bn-gray); border-bottom: 0; font-weight: 400;
   }
   :is(.recipe-categories .recipe-tab, .construction-tab)[aria-pressed=true] { background: var(--bn-select); color: var(--bn-gray); }
   :is(.recipe-categories .recipe-tab, .construction-tab)[aria-pressed=true]::before { content: "<"; position: absolute; right: calc(100% + 1px); background: var(--bn-select); }
   :is(.recipe-categories .recipe-tab, .construction-tab)[aria-pressed=true]::after { content: ">"; position: absolute; left: calc(100% + 1px); background: var(--bn-select); }
-  .recipe-subcategories { gap: 1ch; padding: 0 1ch; border: 0; }
+  .recipe-subcategories { gap: 1ch; margin-right: 46ch; padding: 0 1ch; border: 0; }
   .recipe-subcategories .recipe-tab { padding: 0 1ch; }
   .recipe-subcategories .recipe-tab[aria-pressed=true] { background: var(--bn-select); color: var(--bn-gray); box-shadow: none; }
   :is(.recipe-list, .construction-projects) .screen-row { min-height: 16px; padding-block: 0; line-height: 16px; }

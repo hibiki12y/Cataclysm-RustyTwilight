@@ -421,6 +421,15 @@ impl Language {
             tr(dark.0, dark.1),
             CYAN,
         ));
+        let (nearby, fg) = match game.world.nearby_amount(&recipe.result) {
+            0 => ("0".to_owned(), GRAY),
+            n if n > 9000 => {
+                let boast = tr("8000, 9000... 큭, 스카우터가!", "It's Over 9000!!!");
+                (boast.to_owned(), RED)
+            }
+            n => (n.to_string(), YELLOW),
+        };
+        lines.push(pair(tr("인근 갯수:", "Nearby:"), nearby, fg));
         let known = game.knows_recipe(&recipe.id);
         let book = game
             .recipes()
