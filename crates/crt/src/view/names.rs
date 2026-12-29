@@ -497,6 +497,8 @@ impl Language {
                 Named::OvermapTerrain => self.creation_fallback("overmap", raw, false),
                 Named::NpcClass => self.creation_fallback("npc", raw, false),
                 Named::Material => self.catalog_name_fallback("material", raw, context),
+                Named::Quality => self.catalog_name_fallback("quality", raw, context),
+                Named::Construction => self.catalog_name_fallback("construction", raw, context),
                 _ => raw,
             };
         }

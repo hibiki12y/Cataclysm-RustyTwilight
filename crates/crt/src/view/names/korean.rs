@@ -19,6 +19,7 @@ pub(super) fn name_group<'a>(kind: &'a str, context: Option<&str>) -> Option<&'a
         ("item", Some("weapon")) => Some("item:weapon"),
         ("monster", Some("fish")) => Some("monster:fish"),
         ("material", Some("material")) => Some("material:material"),
+        ("quality", Some("tool quality name")) => Some("quality:tool"),
         _ => None,
     }
 }
