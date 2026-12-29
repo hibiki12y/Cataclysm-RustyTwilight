@@ -446,7 +446,7 @@ impl Session<'_> {
             if let Some(npc) = world.npc_at(at) {
                 if world.is_riding() {
                     self.decline_interaction(
-                        "탄 채로는 할 수 없습니다.",
+                        "탑승 중에는 할 수 없습니다.",
                         "You cannot do that while mounted.",
                     );
                     return Ok(());
@@ -457,7 +457,7 @@ impl Session<'_> {
                 if world.is_riding() && !world.ridden_animal().is_some_and(|mount| mount.is_mech())
                 {
                     self.decline_interaction(
-                        "동물에 탄 채로는 차량을 조작할 수 없습니다.",
+                        "탑승 중에는 차량과 상호작용할 수 없습니다.",
                         "You cannot interact with a vehicle while mounted.",
                     );
                     return Ok(());
