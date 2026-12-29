@@ -44,7 +44,7 @@ fn shares(points: &[i32]) -> (Vec<u32>, i32) {
 pub(crate) fn list(game: &Session, language: Language, id: &'static str) -> ListPanel {
     let tr = |ko, en| language.text(ko, en);
     let world = &game.mission.world;
-    let mut list = ListPanel::new(id, tr("사기", "Morale"));
+    let mut list = ListPanel::new(id, tr("의욕", "Morale"));
     let view = View {
         language,
         color: false,
@@ -76,9 +76,9 @@ pub(crate) fn list(game: &Session, language: Language, id: &'static str) -> List
         let (shares, total) = shares(&points);
         let total = if good { total } else { -total };
         let caption = if good {
-            tr("긍정적인 사기 합계", "Total positive morale")
+            tr("사기 긍정 변동치 총합", "Total positive morale")
         } else {
-            tr("부정적인 사기 합계", "Total negative morale")
+            tr("사기 부정 변동치 총합", "Total negative morale")
         };
         add(&mut list, caption, signed(total), color(total));
         let mut rows: Vec<_> = side
@@ -92,13 +92,7 @@ pub(crate) fn list(game: &Session, language: Language, id: &'static str) -> List
             add(&mut list, &format!("  {name}"), format!("{share}%"), fg);
         }
     }
-    list.empty = Some(
-        tr(
-            "사기에 영향을 주는 요인이 없습니다",
-            "Nothing affects your morale",
-        )
-        .into(),
-    );
+    list.empty = Some(tr("의욕에 영향 없음.", "Nothing affects your morale").into());
     let Some(training) = game.mission.training() else {
         return list;
     };
@@ -115,22 +109,22 @@ pub(crate) fn list(game: &Session, language: Language, id: &'static str) -> List
     };
     let fatigue = world.needs().map_or(0, |n| n.fatigue);
     foot(
-        tr("전체 사기:", "Total morale:"),
+        tr("사기 총합:", "Total morale:"),
         signed(level),
         color(level),
     );
     if pain != 0 {
-        foot(tr("고통:", "Pain level:"), signed(-pain), LIGHT_RED);
+        foot(tr("고통 수준:", "Pain level:"), signed(-pain), LIGHT_RED);
     }
     if fatigue_cap(fatigue) != 0 {
         foot(
-            tr("피로에 따른 사기 상한:", "Fatigue Morale Cap:"),
+            tr("피로로 인한 기분 최대치:", "Fatigue Morale Cap:"),
             fatigue_cap(fatigue).to_string(),
             LIGHT_RED,
         );
     }
     foot(
-        tr("집중력 목표:", "Focus trends towards:"),
+        tr("집중 수준 변동 경향:", "Focus trends towards:"),
         equilibrium(level - pain, fatigue).to_string(),
         WHITE,
     );

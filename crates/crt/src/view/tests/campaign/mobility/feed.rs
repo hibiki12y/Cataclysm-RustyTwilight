@@ -44,7 +44,7 @@ fn a_food_selection_survives_reloading_without_feeding_the_survivor() {
     s.replay("_6").unwrap();
     shows(
         &s,
-        &[("W 먹이 선택", "W Choose food"), ("I 방어구", "I Armor")],
+        &[("W 먹이 선택", "W Choose food"), ("I 보호구", "I Armor")],
     );
     let previous = s.mobility.clone();
     s.key('w').unwrap();
@@ -174,7 +174,7 @@ fn refused_food_and_old_movement_menus_preserve_the_meal() {
     s.replay("_6").unwrap();
     assert!(s.key('w').is_err());
     assert!(s.commands().is_empty());
-    shows(&s, &[("I 방어구", "I Armor")]);
+    shows(&s, &[("I 보호구", "I Armor")]);
 }
 
 /// Feeding a wild dog through W must unlock the friendly menu. The

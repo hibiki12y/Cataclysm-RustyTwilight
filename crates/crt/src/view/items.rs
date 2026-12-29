@@ -486,7 +486,7 @@ impl View {
                 line(&format!(
                     "T {}  {order}    / {}  {}{}",
                     tr("정렬", "Sort"),
-                    tr("검색", "Filter"),
+                    tr("필터", "Filter"),
                     menu.filter,
                     if menu.editing { "_" } else { "" }
                 ))
@@ -559,7 +559,7 @@ impl View {
             } else if it.equipped {
                 tr("장착", "Equipped").into()
             } else if world.load().storage_ml == 0 {
-                tr("휴대", "Carried").into()
+                tr("소지", "Carried").into()
             } else {
                 tr("가방", "Bag").into()
             };
@@ -789,7 +789,7 @@ impl View {
                     if menu.by_category {
                         tr("물품", "items")
                     } else {
-                        tr("분류", "category")
+                        tr("종류", "category")
                     }
                 )
             };
@@ -835,7 +835,7 @@ impl View {
                     reason => (take, Err(reason)),
                 }
             } else {
-                (tr("놓기", "Drop"), world.drop_cost(it.id, count))
+                (tr("버리기", "Drop"), world.drop_cost(it.id, count))
             };
             let time = match cost {
                 Ok(moves) => format!("{}s", seconds(u64::from(world.elapsed_cost(moves)))),
@@ -858,7 +858,7 @@ impl View {
                     .item_name_by_id(world.map().catalog(), &c.tool);
                 let cost = format!(
                     "  | M {} {tool} −{} {}s",
-                    tr("수선", "Mend"),
+                    tr("보수", "Mend"),
                     t.charges,
                     seconds(u64::from(t.moves))
                 );
@@ -1138,7 +1138,7 @@ impl View {
                         format!(
                             "{} {} {}%  {} {}%",
                             tr("투사체 방어", "Intercept"),
-                            tr("몸통", "torso"),
+                            tr("상체", "torso"),
                             world.projectile_block_chance(crt_core::BodyPart::Torso),
                             tr("다리", "leg"),
                             world.projectile_block_chance(crt_core::BodyPart::LegL)
@@ -1201,27 +1201,27 @@ impl View {
         } else {
             match gear {
                 Some(Outcome::Worn(_)) if world.combat_enabled() => tr(
-                    "Enter / . 놓기   D 방향 지정   E 착용",
+                    "Enter / . 버리기   D 방향 지정   E 착용",
                     "Enter / . drop   D direction   E wear",
                 ),
                 Some(Outcome::Removed(_)) if world.combat_enabled() => tr(
-                    "Enter / . 놓기   D 방향 지정   E 벗기",
+                    "Enter / . 버리기   D 방향 지정   E 벗기",
                     "Enter / . drop   D direction   E take off",
                 ),
                 Some(Outcome::Blocked)
                     if selected.is_some_and(|it| world.mutation_blocks_gear(it.kind)) =>
                 {
                     tr(
-                        "Enter / . 놓기   D 방향 지정   변이로 착용 불가",
+                        "Enter / . 버리기   D 방향 지정   변이로 착용 불가",
                         "Enter / . drop   D direction   Mutation prevents wearing",
                     )
                 }
                 Some(Outcome::HandsBusy) => tr(
-                    "Enter / . 놓기   D 방향   E 양손 무기·방패 충돌",
+                    "Enter / . 버리기   D 방향   E 양손 무기·방패 충돌",
                     "Enter / . drop   D direction   E hands busy",
                 ),
                 Some(Outcome::NoStorage) => tr(
-                    "Enter / . 놓기   D 방향 지정   E 수납 불가",
+                    "Enter / . 버리기   D 방향 지정   E 수납 불가",
                     "Enter / . drop   D direction   E no room",
                 ),
                 Some(
@@ -1230,11 +1230,11 @@ impl View {
                     | Outcome::Wielded(_)
                     | Outcome::Stowed(_),
                 ) => tr(
-                    "Enter / . 놓기   D 방향 지정   E 장착·해제",
+                    "Enter / . 버리기   D 방향 지정   E 장착·해제",
                     "Enter / . drop   D direction   E equip / stow",
                 ),
                 _ => tr(
-                    "Enter / . 놓기   D 방향 지정",
+                    "Enter / . 버리기   D 방향 지정",
                     "Enter / . drop   D direction",
                 ),
             }
@@ -1593,7 +1593,7 @@ impl View {
                     Some(format!(
                         "M {label}  {}s  {} {}{change}",
                         seconds(u64::from(world.elapsed_cost(plan.moves))),
-                        tr("충전", "charges"),
+                        tr("충전량", "charges"),
                         plan.charges
                     ))
                 }

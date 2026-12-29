@@ -23,7 +23,7 @@ impl Language {
         {
             commands.push(('.', self.text("선택 물품 넣기", "Store selected items")));
         }
-        commands.push(('a', self.text("돌아가기", "Back")));
+        commands.push(('a', self.text("뒤로", "Back")));
         commands
     }
 }

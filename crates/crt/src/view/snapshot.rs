@@ -1045,7 +1045,7 @@ fn thermal_status(t: crt_core::BodyTemperature, language: Language) -> Option<Li
         }
         1 => {
             return Some(LimbThermal {
-                label: language.text("경도 동상", "Frostnip").to_owned(),
+                label: language.text("약한 동상", "Frostnip").to_owned(),
                 level: 2,
                 tone: Tone::Warn,
             });
@@ -1056,9 +1056,9 @@ fn thermal_status(t: crt_core::BodyTemperature, language: Language) -> Option<Li
     let hot = t.hot();
     if cold > 0 && cold >= hot {
         let (ko, en, tone) = match cold {
-            3 => ("극한 추위", "Freezing", Tone::Danger),
+            3 => ("심한 추위", "Freezing", Tone::Danger),
             2 => ("매우 추움", "Very cold", Tone::Danger),
-            _ => ("추움", "Chilly", Tone::Warn),
+            _ => ("차가움", "Chilly", Tone::Warn),
         };
         return Some(LimbThermal {
             label: language.text(ko, en).to_owned(),
@@ -1068,7 +1068,7 @@ fn thermal_status(t: crt_core::BodyTemperature, language: Language) -> Option<Li
     }
     if hot > 0 {
         let (ko, en, tone) = match hot {
-            3 => ("극심한 더위", "Scorching", Tone::Danger),
+            3 => ("뜨거움", "Scorching", Tone::Danger),
             2 => ("매우 더움", "Very hot", Tone::Danger),
             _ => ("더움", "Hot", Tone::Warn),
         };
@@ -1193,17 +1193,17 @@ fn hunger_status(n: &crt_core::Needs, language: Language) -> NeedLabel {
     };
     let missing = RESERVE_DAYS - left;
     let (ko, en, color) = if missing <= 0. {
-        ("과식", "Engorged", "pink")
+        ("배가 빵빵", "Engorged", "pink")
     } else if missing < 0.5 {
-        ("배부름", "Sated", "green")
+        ("포식함", "Sated", "green")
     } else if missing < 1. {
         ("배고픔", "Hungry", "yellow")
     } else if left * 2. > RESERVE_DAYS {
         ("매우 배고픔", "Very Hungry", "yellow")
     } else if left > 1. {
-        ("굶주림", "Famished", "light_red")
+        ("심하게 굶음", "Famished", "light_red")
     } else {
-        ("아사 직전", "Starving", "red")
+        ("기아상태", "Starving", "red")
     };
     NeedLabel {
         text: language.text(ko, en),
@@ -1214,13 +1214,13 @@ fn hunger_status(n: &crt_core::Needs, language: Language) -> NeedLabel {
 /// Character::get_thirst_description.
 fn thirst_status(thirst: i32, language: Language) -> NeedLabel {
     let (ko, en, color) = match thirst {
-        601.. => ("심한 탈수", "Parched", "light_red"),
-        481..=600 => ("탈수", "Dehydrated", "light_red"),
-        241..=480 => ("매우 목마름", "Very Thirsty", "yellow"),
+        601.. => ("말라 죽기 직전", "Parched", "light_red"),
+        481..=600 => ("탈수증", "Dehydrated", "light_red"),
+        241..=480 => ("심한 갈증", "Very Thirsty", "yellow"),
         121..=240 => ("목마름", "Thirsty", "yellow"),
         61..=120 => ("", "", "white"),
-        1..=60 => ("수분 충분", "Hydrated", "green"),
-        _ => ("수분 가득", "Turgid", "green"),
+        1..=60 => ("수분있음", "Hydrated", "green"),
+        _ => ("물에 불음", "Turgid", "green"),
     };
     NeedLabel {
         text: language.text(ko, en),
@@ -1231,9 +1231,9 @@ fn thirst_status(thirst: i32, language: Language) -> NeedLabel {
 /// Character::get_fatigue_description.
 fn fatigue_status(fatigue: i32, language: Language) -> NeedLabel {
     let (ko, en, color) = match fatigue {
-        576.. => ("탈진", "Exhausted", "red"),
-        384..=575 => ("녹초", "Dead Tired", "light_red"),
-        192..=383 => ("피곤", "Tired", "yellow"),
+        576.. => ("탈진함", "Exhausted", "red"),
+        384..=575 => ("매우 피곤함", "Dead Tired", "light_red"),
+        192..=383 => ("피곤함", "Tired", "yellow"),
         _ => ("", "", "white"),
     };
     NeedLabel {
@@ -1259,11 +1259,11 @@ fn heat_status(exp: &crt_core::Exposure, language: Language) -> NeedLabel {
         },
     };
     let (ko, en, color) = match (hot, cold) {
-        (3.., _) => ("타는 듯함!", "Scorching!", "red"),
-        (2, 0..=2) => ("매우 더움!", "Very hot!", "light_red"),
+        (3.., _) => ("불타는 중!", "Scorching!", "red"),
+        (2, 0..=2) => ("뜨거움!", "Very hot!", "light_red"),
         (1, 0..=1) => ("따뜻함", "Warm", "yellow"),
-        (0, 0) => ("쾌적", "Comfortable", "green"),
-        (_, 1) => ("쌀쌀함", "Chilly", "light_blue"),
+        (0, 0) => ("평범함", "Comfortable", "green"),
+        (_, 1) => ("차가움", "Chilly", "light_blue"),
         (_, 2) => ("매우 추움!", "Very cold!", "cyan"),
         _ => ("얼어붙음!", "Freezing!", "blue"),
     };
@@ -1330,7 +1330,7 @@ fn build_needs_status(world: &crt_core::World<'_>, language: Language) -> Option
 
 fn moon_label(language: Language, phase: u8) -> &'static str {
     match phase {
-        0 => language.text("삭", "New moon"),
+        0 => language.text("합삭", "New moon"),
         1 => language.text("초승달", "Waxing crescent"),
         2 => language.text("상현달", "First quarter"),
         3 => language.text("차오르는 달", "Waxing gibbous"),
@@ -1345,18 +1345,18 @@ fn moon_label(language: Language, phase: u8) -> &'static str {
 fn weather_label(language: Language, id: &str) -> &str {
     match id {
         "clear" => language.text("맑음", "Fair"),
-        "sunny" => language.text("쾌청", "Sunny"),
+        "sunny" => language.text("쨍쨍함", "Sunny"),
         "cloudy" => language.text("흐림", "Cloudy"),
         "light_drizzle" => language.text("이슬비", "Light Drizzle"),
         "drizzle" => language.text("가랑비", "Drizzle"),
         "rain" => language.text("비", "Rain"),
         "heavy_rain" => language.text("폭우", "Heavy Rain"),
-        "thunder" => language.text("천둥", "Thunder Storm"),
-        "lightning" => language.text("뇌우", "Lightning Storm"),
-        "acid_drizzle" => language.text("약한 산성비", "Acidic Drizzle"),
+        "thunder" => language.text("천둥치는 폭풍", "Thunder Storm"),
+        "lightning" => language.text("번개치는 폭풍", "Lightning Storm"),
+        "acid_drizzle" => language.text("산성 이슬비", "Acidic Drizzle"),
         "acid_rain" => language.text("산성비", "Acid Rain"),
-        "light_flurries" => language.text("약한 눈발", "Light Snowfall"),
-        "flurries" => language.text("눈발", "Flurries"),
+        "light_flurries" => language.text("가벼운 눈", "Light Snowfall"),
+        "flurries" => language.text("가랑눈", "Flurries"),
         "snowing" => language.text("눈", "Snowing"),
         "snowstorm" => language.text("눈보라", "Snowstorm"),
         _ => id,
@@ -2067,7 +2067,7 @@ fn build_aim_info(game: &Session, view: &View) -> Option<AimInfo> {
         (
             name,
             None,
-            Some(view.language.text("투척", "Throw").to_owned()),
+            Some(view.language.text("던지기", "Throw").to_owned()),
         )
     } else if let Some(gun) = world.wielded_ranged() {
         let wname = view

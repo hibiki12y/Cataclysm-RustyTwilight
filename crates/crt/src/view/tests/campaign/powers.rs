@@ -643,8 +643,8 @@ fn smart_shot_cost_selection_and_replay() {
             "2.48s",
             lang.text("선택 2/2", "Selection 2/2"),
             lang.text("빈 주사기 반환", "Returns a syringe"),
-            lang.text("통증 +3", "Pain +3"),
-            lang.text("건강 -6", "Health -6"),
+            lang.text("고통 +3", "Pain +3"),
+            lang.text("건강도 -6", "Health -6"),
             lang.text("자극 -5", "Stim -5"),
             lang.text(". 선택한 변이 하나 정화", ". purify one selected trait"),
         ] {
@@ -736,7 +736,7 @@ fn spell_effects_describe_cost_target_and_child() {
     });
     s.replay("2;").unwrap();
     screens(&s, |lang, screen| {
-        assert!(screen.contains(lang.text("밀기", "Push")), "{screen}");
+        assert!(screen.contains(lang.text("밀치기", "Push")), "{screen}");
         assert!(screen.contains(lang.text("마나", "Mana")), "{screen}");
     });
     assert_eq!(before, state(&s.mission.world));
@@ -901,7 +901,7 @@ fn rpg_help_and_scaling_fit_the_live_device_panel() {
     s.replay("0u1.3.2.").unwrap();
     screens(&s, |lang, screen| {
         for text in [
-            lang.text("레벨 보너스 배율 조정", "Adjust Level Scaling"),
+            lang.text("레벨 스케일링 조정", "Adjust Level Scaling"),
             "✓ 100%",
             "50%",
             "0%",
@@ -1063,7 +1063,7 @@ fn a_stun_shows_its_range_and_the_time_left() {
 
     // The tactics page uses the same word for a stun.
     let stun = ("멍함", "Dazed");
-    let hold = ("덩굴에 얽힘", "Vegetative Grasp");
+    let hold = ("초목의 손아귀", "Vegetative Grasp");
     let trap = spells[0].0;
     let me = s.mission.world.player();
     open(&mut s, trap, me);

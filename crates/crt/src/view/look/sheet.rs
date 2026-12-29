@@ -55,23 +55,23 @@ fn health_bar(hp: u32, max: u32) -> u8 {
 
 fn feature_name(language: Language, flag: &str) -> &'static str {
     let (ko, en) = match flag {
-        "BASHABLE" => ("부술 수 있음.", "Smashable."),
-        "DIGGABLE" => ("파낼 수 있음.", "Diggable."),
-        "PLOWABLE" => ("경작할 수 있음.", "Plowable."),
-        "ROUGH" => ("거침.", "Rough."),
+        "BASHABLE" => ("파괴 가능.", "Smashable."),
+        "DIGGABLE" => ("땅파기 가능.", "Diggable."),
+        "PLOWABLE" => ("개간 가능.", "Plowable."),
+        "ROUGH" => ("울퉁불퉁함.", "Rough."),
         "UNSTABLE" => ("불안정함.", "Unstable."),
         "SHARP" => ("날카로움.", "Sharp."),
         "FLAT" => ("평평함.", "Flat."),
-        "ROOF" => ("지붕.", "Roof."),
-        "EASY_DECONSTRUCT" => ("단순함.", "Simple."),
+        "ROOF" => ("지붕입니다.", "Roof."),
+        "EASY_DECONSTRUCT" => ("간단함.", "Simple."),
         "MOUNTABLE" => ("거치할 수 있음.", "Mountable."),
-        "SUPPORTS_ROOF" => ("지붕을 받침.", "Supports a roof."),
-        "COLLAPSES" => ("무너지기 쉬움.", "Prone to collapse."),
-        "CLIMBABLE" => ("오를 수 있음.", "Climbable."),
-        "SEALED" => ("밀봉됨.", "Sealed."),
-        "FIRE_CONTAINER" => ("불을 피울 수 있음.", "Fire source."),
-        "LIQUIDCONT" => ("액체를 담음.", "Holds liquids."),
-        "CAN_SIT" => ("앉을 수 있음.", "Can sit here."),
+        "SUPPORTS_ROOF" => ("지붕을 떠받칩니다.", "Supports a roof."),
+        "COLLAPSES" => ("붕괴에 취약합니다.", "Prone to collapse."),
+        "CLIMBABLE" => ("타고 오를 수 있습니다.", "Climbable."),
+        "SEALED" => ("봉인되어있습니다.", "Sealed."),
+        "FIRE_CONTAINER" => ("화재원입니다.", "Fire source."),
+        "LIQUIDCONT" => ("액체를 보관합니다.", "Holds liquids."),
+        "CAN_SIT" => ("이곳에 앉을 수 있습니다.", "Can sit here."),
         _ => ("낮음.", "Short."),
     };
     language.text(ko, en)
@@ -232,7 +232,7 @@ impl Look<'_, '_> {
         if let Some(kind) = world.weapon() {
             let weapon = self.view.language.item_name_of(world, kind);
             lines.push(SheetLine::new(
-                format!("{} {weapon}", self.tr("손에 든 물품:", "Wielding:")),
+                format!("{} {weapon}", self.tr("들고 있는 것:", "Wielding:")),
                 GRAY,
             ));
         }
@@ -243,7 +243,7 @@ impl Look<'_, '_> {
             .collect();
         if !worn.is_empty() {
             lines.push(SheetLine::new(
-                format!("{} {}", self.tr("착용 장비:", "Wearing:"), worn.join(", ")),
+                format!("{} {}", self.tr("착용:", "Wearing:"), worn.join(", ")),
                 GRAY,
             ));
         }
@@ -264,7 +264,7 @@ impl Look<'_, '_> {
         lines.push(if look.sees_you {
             SheetLine::new(
                 self.tr(
-                    "당신이 있는 곳을 볼 수 있습니다.",
+                    "당신의 현재 위치를 볼 수 있습니다.",
                     "Can see to your current location",
                 ),
                 1,
@@ -272,7 +272,7 @@ impl Look<'_, '_> {
         } else {
             SheetLine::new(
                 self.tr(
-                    "당신이 있는 곳을 볼 수 없습니다.",
+                    "당신의 현재 위치를 볼 수 없습니다.",
                     "Can't see to your current location",
                 ),
                 2,
