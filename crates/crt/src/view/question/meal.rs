@@ -14,8 +14,12 @@ impl View {
         let world = &game.mission.world;
         let rows = game.menu.rows(world, game.mode);
         let it = rows[game.menu.index(&rows)?];
-        let name = self.name_of(&game.mission, Some(it.id), it.kind);
-        let (title, detail) = if crate::controls::asks_before_undressing(world, it.id) {
+        // BN asks about the food in a container, not about the container.
+        let food = world.food(it.id).map_or(it.kind, |food| food.kind);
+        let undress = crate::controls::asks_before_undressing(world, it.id);
+        let kind = if undress { it.kind } else { food };
+        let name = self.name_of(&game.mission, Some(it.id), kind);
+        let (title, detail) = if undress {
             let ko = format!("{name}을(를) 바닥에 놓을까요?");
             let en = format!("No room in inventory for your {name}.  Drop it?");
             let why = tr("소지품에 넣을 공간이 없습니다.", "");
@@ -34,12 +38,12 @@ impl View {
                 }
             });
             let reasons = reasons.collect::<Vec<_>>().join("\n");
-            let kind = world.map().catalog().food_details(it.kind);
+            let details = world.map().catalog().food_details(kind);
             let eaten = world
-                .item_definition(it.kind)
+                .item_definition(kind)
                 .is_some_and(|def| def.flags.contains("USE_EAT_VERB"));
-            let kind = kind.as_ref().map(|food| food.category.as_str());
-            let (ko, en) = match kind.filter(|_| !eaten) {
+            let category = details.as_ref().map(|food| food.category.as_str());
+            let (ko, en) = match category.filter(|_| !eaten) {
                 Some("DRINK") => ("마실까요", "Drink"),
                 Some("MED") => ("복용할까요", "Consume"),
                 _ => ("먹을까요", "Eat"),

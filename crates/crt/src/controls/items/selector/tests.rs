@@ -265,6 +265,30 @@ fn arrows_choose_the_answer_before_a_meal() {
     assert_eq!(run.mode, Mode::Move);
 }
 
+/// What: the question before a drink names the drink. Why: it had asked to eat
+/// the bottle, but BN's `consume` asks about what is in it. How: choose the
+/// bottle of water of a new survivor in the list of food.
+#[test]
+fn the_question_before_a_drink_names_the_water() {
+    let mut run = shelter();
+    let bottle = {
+        let world = &run.mission.world;
+        let mut carried = world.instances().filter(|it| it.position.is_none());
+        let filled = carried.find(|it| world.contents(it.id).is_some());
+        filled.expect("a filled bottle").id
+    };
+    let mut desk = Table::new(&run);
+    select(&mut desk, &mut run, "eat", bottle);
+    desk.press(Input::Enter, &mut run);
+    for (language, title) in [
+        (Language::Ko, "그래도 깨끗한 물을(를) 마실까요?"),
+        (Language::En, "Drink your clean water anyway?"),
+    ] {
+        let shown = crate::view::snapshot::Snapshot::for_web(&run, Default::default(), language);
+        assert_eq!(shown.question.expect("a question").title, title);
+    }
+}
+
 fn select_id(desk: &mut Table, run: &mut Session<'static>, id: u64) {
     for digit in id.to_string().chars() {
         desk.press(Input::Char(digit), run);
