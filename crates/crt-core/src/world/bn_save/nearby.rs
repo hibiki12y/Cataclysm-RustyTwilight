@@ -40,6 +40,7 @@ mod floors;
 pub use floors::NativeStairPush;
 mod generate;
 pub(in crate::world::bn_save) use generate::Atlas;
+pub use generate::LiftFloor;
 pub(in crate::world) use generate::{Unsaved, UnsavedState};
 mod residents;
 mod source;

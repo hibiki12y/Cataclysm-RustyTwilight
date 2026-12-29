@@ -14,7 +14,7 @@ use anyhow::{bail, ensure, Context, Result};
 use crt_core::{gates, BuildSpecial, Construction, Direction, ItemInstance, Point};
 use serde::{Deserialize, Serialize};
 
-use super::{direction_for_key, step_key, Mode, Notice, Session};
+use super::{direction_for_key, interrupt::Task, rest::Look, step_key, Mode, Notice, Session};
 use crate::mission::{Mission, Phase};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
@@ -433,6 +433,30 @@ impl<'a> Mission<'a> {
             .building
             .as_ref()?
             .ledge_height(&self.world, point)
+    }
+
+    /// The choice of the build menu that goes on with the paused job.
+    fn paused_build(&self) -> Result<HomesteadMenu> {
+        let world = &self.world;
+        let job = world.current_build().context("nothing to build")?;
+        ensure!(
+            job.origin == world.player() && job.zone == world.active_zone(),
+            "return to the building site"
+        );
+        let target = Direction::ALL
+            .into_iter()
+            .find(|&d| world.player().neighbor(d) == Some(job.target))
+            .context("invalid work site")?;
+        Ok(HomesteadMenu {
+            input: HomesteadInput::Build,
+            target,
+            index: takedown::number(self, &job.blueprint)?,
+            ..Default::default()
+        })
+    }
+
+    pub(super) fn resume_build(&mut self) -> Result<()> {
+        self.homestead(&self.paused_build()?)
     }
 
     fn homestead(&mut self, menu: &HomesteadMenu) -> Result<()> {
@@ -867,28 +891,13 @@ impl Session<'_> {
                     .world
                     .has_build_sites()
                     .then(|| step_key(menu.target));
-                let job = self.mission.world.current_build().expect("active job");
+                let look = (key == '>').then(|| Look::new(&self.mission.world));
                 if key == '-' {
                     self.mission.world.cancel_build();
                     self.mission.clear_work_reports();
                     self.mission.last = None;
                 } else {
-                    let world = &self.mission.world;
-                    ensure!(
-                        job.origin == world.player() && job.zone == world.active_zone(),
-                        "return to the building site"
-                    );
-                    let target = Direction::ALL
-                        .into_iter()
-                        .find(|&d| world.player().neighbor(d) == Some(job.target))
-                        .context("invalid work site")?;
-                    let index = takedown::number(&self.mission, &job.blueprint)?;
-                    let resume = HomesteadMenu {
-                        input: Build,
-                        target,
-                        index,
-                        ..Default::default()
-                    };
+                    let resume = self.mission.paused_build()?;
                     if let Err(error) = self.mission.homestead(&resume) {
                         // Show the reason in the build panel. Nothing changed.
                         let gate = gates::ITEMS_DECONSTRUCTION_CONDITIONS;
@@ -905,6 +914,9 @@ impl Session<'_> {
                 self.commands.push('|');
                 self.commands.extend(direction);
                 self.commands.push(key);
+                if let Some(look) = look {
+                    self.ask_about(&look, Task::Build);
+                }
                 self.commit_commands();
                 // Older games replay without the words.
                 if key == '-' && self.mission.world.in_wave(2) {
@@ -978,6 +990,7 @@ impl Session<'_> {
             '.' => {
                 ensure!(menu.number != Some(0), "enter a row number");
                 let command = menu.command(&self.mission)?;
+                let look = (menu.input == Build).then(|| Look::new(&self.mission.world));
                 if let Err(error) = self.mission.homestead(menu) {
                     menu.blocked = true;
                     return Err(error);
@@ -986,6 +999,9 @@ impl Session<'_> {
                 self.legacy_pickup = None;
                 self.commands.truncate(self.committed);
                 self.commands.push_str(&command);
+                if let Some(look) = look {
+                    self.ask_about(&look, Task::Build);
+                }
                 self.commit_commands();
             }
             _ => {

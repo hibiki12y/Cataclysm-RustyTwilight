@@ -663,6 +663,19 @@ impl World<'_> {
         Ok(())
     }
 
+    /// BN `spell::create_field`: thicken a field on several squares. A new one
+    /// starts with the given age, which is below zero for a longer life.
+    pub(in crate::world) fn cast_fields(&mut self, kind: FieldKind, cells: &[(Point, u8, i64)]) {
+        let Some(e) = self.environment.as_mut().filter(|_| !cells.is_empty()) else {
+            return;
+        };
+        for &(p, intensity, age) in cells {
+            e.here.stack(&self.map, p, kind, Cloud { intensity, age });
+        }
+        self.invalidate_visibility();
+        self.observe();
+    }
+
     /// BN `resolve_firestarter_use`: the flammable fields of the square turn
     /// into a fire that holds their fuel. Without any, the new fire starts
     /// ten minutes old. A fire that broke out meanwhile takes the fuel.

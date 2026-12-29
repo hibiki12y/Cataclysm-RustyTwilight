@@ -983,11 +983,23 @@ pub(super) mod tests {
     }
 
     /// Two rules for one attack would hide each other, and a rule of a wave
-    /// that is not open could never be used.
+    /// that is not open could never be used. Rules may share a data type as
+    /// long as no attack of the base game fits more than one of them.
     #[test]
     fn every_rule_is_unique_and_open() {
+        let (data, _) = crate::catalog::checkout::checkout();
+        for def in data.monster_definitions() {
+            for attack in def.tactics.declared.values() {
+                let fits = NAMED.iter().filter(|r| {
+                    matches!(r.handles, Handles::Actor(a) if attack.actor.as_deref() == Some(a))
+                        && (r.accepts)(data, def, attack)
+                });
+                assert!(fits.count() <= 1, "{} {}", def.id, attack.id);
+            }
+        }
         for (i, rule) in NAMED.iter().enumerate() {
-            assert!(NAMED[i + 1..].iter().all(|r| r.handles != rule.handles));
+            let twin = NAMED[i + 1..].iter().any(|r| r.handles == rule.handles);
+            assert!(!twin || matches!(rule.handles, Handles::Actor(_)));
             assert!(Wave::CURRENT.reaches(rule.wave), "{:?}", rule.handles);
             if let Handles::Id(id) = rule.handles {
                 assert_eq!(SpecialAttack::from_bn_id(id), None, "{id} has two rules");

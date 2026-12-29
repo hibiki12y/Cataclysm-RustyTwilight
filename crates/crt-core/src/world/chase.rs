@@ -122,11 +122,11 @@ impl World<'_> {
                 } else {
                     self.field_damage_to_monsters(now / SCALE, first_second);
                 }
-                let holograms = self.has_holograms();
-                if holograms {
+                let brief = self.has_brief_actors();
+                if brief {
                     self.expire_summons();
                 }
-                if self.arcana_enabled() || self.trap_scripts_enabled() || holograms {
+                if self.arcana_enabled() || self.trap_scripts_enabled() || brief {
                     self.advance_summons(now);
                 }
                 self.advance_pursuit(now);

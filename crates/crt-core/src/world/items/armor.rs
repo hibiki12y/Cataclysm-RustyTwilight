@@ -83,7 +83,7 @@ impl Worn {
         self.order = order;
     }
 
-    pub(super) fn splinted_with(&self, id: u64, limb: BodyPart) -> Self {
+    pub(in crate::world) fn splinted_with(&self, id: u64, limb: BodyPart) -> Self {
         let mut next = self.clone();
         next.splints.push((id, limb));
         next
@@ -630,12 +630,7 @@ impl World<'_> {
 
     /// Whether clothing covers one of BN's twelve parts, so that split
     /// garments also clash on hands and mouth.
-    pub(in crate::world) fn covers_part(
-        &self,
-        kind: Item,
-        armor: ArmorStats,
-        part: CoverPart,
-    ) -> bool {
+    pub fn covers_part(&self, kind: Item, armor: ArmorStats, part: CoverPart) -> bool {
         match part {
             CoverPart::Body(part) => armor.covers(part),
             CoverPart::Mouth => armor.covers_mouth() || self.respirator(kind).is_some(),

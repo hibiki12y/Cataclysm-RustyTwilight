@@ -138,10 +138,15 @@ fn scenario_inventory_honors_installed_names_and_descriptions() {
     let details = &inventory["details"];
     assert_eq!(details["description"], "번역한 라이터");
     assert!(
-        details["lines"].as_array().unwrap().iter().any(|line| {
-            line.as_str()
-                .is_some_and(|s| s.contains("알루미늄 합금, 플라스틱"))
-        }),
+        details["sections"][0]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|line| {
+                line.as_str().is_some_and(|s| {
+                    s.contains("알루미늄 합금</color>, <color_light_blue>플라스틱<")
+                })
+            }),
         "{details}"
     );
     fs::remove_dir_all(root).unwrap();

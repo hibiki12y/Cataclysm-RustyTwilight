@@ -19,6 +19,7 @@ use crate::mission::Mission;
 pub(crate) mod browser;
 mod cells;
 pub(super) mod comparison;
+mod information;
 
 /// Preserve exact measurements when a long name and the item state
 /// compete for space. Only use whole kilograms and litres.

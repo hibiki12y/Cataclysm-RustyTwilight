@@ -5,11 +5,21 @@
 //! The rows stand in the use menu. A row names the action and the tool, so a
 //! replay can decide from the row alone.
 
+mod autoclave;
+mod grids;
+mod guns;
+mod purifier;
+mod remote;
+mod robots;
+mod screens;
+
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{
     work::{Answer, Ask, Offer, Order, Target, Words, Worker},
-    Direction, Point, ToolUse, World, TOOL_ACTIONS,
+    Direction, Item, Point, ToolUse, World, TOOL_ACTIONS,
 };
+
+use screens::{Page, Pick, Screen};
 
 use super::{
     homestead,
@@ -20,6 +30,7 @@ use super::{
 use crate::{
     messages::Message,
     view::{
+        devices,
         marks::Tone,
         panels::{ListPanel, PanelRow},
         Language,
@@ -35,8 +46,8 @@ const ACTION_LIMIT: u64 = 1 << (49 - ACTION_SHIFT);
 const TOOL_SHIFT: u64 = 6;
 const TOOL_LIMIT: u64 = 1 << (ACTION_SHIFT - TOOL_SHIFT);
 /// The pages that list the items for a tool. `gadget_uses` has the pages
-/// below this one.
-const ITEM_PAGE: u64 = 8 << 60;
+/// below this one, so it is the last number that fits.
+pub(crate) const ITEM_PAGE: u64 = 15 << 60;
 const PAGE_ACTION_SHIFT: u64 = 52;
 const PAGE_TOOL_SHIFT: u64 = 28;
 const PAGE_LIMIT: u64 = 1 << PAGE_TOOL_SHIFT;
@@ -61,8 +72,12 @@ enum Aim {
     Dig {
         refused: Text,
     },
-    /// The tool itself.
-    Myself,
+    /// A device that acts at once, without a job.
+    Device,
+    /// Menus of its own.
+    Screen(Screen),
+    /// The charger with the cell that it fills.
+    Crank,
     /// An item in reach.
     Item {
         question: Text,
@@ -100,7 +115,7 @@ const PRY: Site = Site {
     )],
 };
 
-/// One row per action of [`TOOL_ACTIONS`] that starts a job.
+/// One row per action of [`TOOL_ACTIONS`], in its order.
 const TOOLS: &[Tool] = &[
     Tool {
         action: "CROWBAR",
@@ -329,18 +344,6 @@ const TOOLS: &[Tool] = &[
         }),
     },
     Tool {
-        action: "SHAVEKIT",
-        job: "shave",
-        name: ("면도", "Shave"),
-        aim: Aim::Myself,
-    },
-    Tool {
-        action: "HAIRKIT",
-        job: "haircut",
-        name: ("머리 깎기", "Trim the hair"),
-        aim: Aim::Myself,
-    },
-    Tool {
         action: "saw_barrel",
         job: "saw_barrel",
         name: ("총열 절단", "Saw down barrel"),
@@ -358,7 +361,83 @@ const TOOLS: &[Tool] = &[
             none: ("총기가 없습니다.", "You don't have any guns."),
         },
     },
+    device("RADIO_OFF", ("켜기", "Turn on")),
+    screen("RADIO_ON", ("끄기", "Turn off"), RADIO),
+    device("NOISE_EMITTER_OFF", ("켜기", "Turn on")),
+    device("NOISE_EMITTER_ON", ("끄기", "Turn off")),
+    device("DIRECTIONAL_ANTENNA", ("방향 찾기", "Find direction")),
+    device("TELEPORT", ("공간이동", "Teleport yourself")),
+    device("PORTAL", ("설치하기", "Place")),
+    device("VORTEX", ("사용", "Use")),
+    device("CALL_OF_TINDALOS", ("불기", "Blow")),
+    device("CAN_GOO", ("쏟아버리기", "Pour out")),
+    Tool {
+        action: "HAND_CRANK",
+        job: "hand_crank",
+        name: ("배터리 재충전", "Recharge a battery"),
+        aim: Aim::Crank,
+    },
+    screen("ROBOTCONTROL", ("로봇 해킹", "Hack a robot"), robots::SCREEN),
+    screen(
+        "VOLTMETER",
+        ("전력망 측정", "Measure grid power"),
+        grids::VOLTMETER,
+    ),
+    device(
+        "REPORT_FLUID_GRID_CONNECTIONS",
+        ("수도망 연결 확인", "Check fluid grid connections"),
+    ),
+    screen(
+        "MODIFY_FLUID_GRID_CONNECTIONS",
+        ("수도망 연결 변경", "Modify fluid grid connections"),
+        grids::PLUMBING,
+    ),
+    device("UNFOLD_GENERIC", ("펼쳐놓기", "Unfold")),
+    screen("AUTOCLAVE", ("멸균 처리", "Sterilize"), autoclave::SCREEN),
+    screen("GUN_CLEAN", ("총기 손질/수리", "Clean/mend a gun"), guns::CLEAN),
+    screen("GUN_REPAIR", ("총기 수리", "Repair a gun"), guns::REPAIR),
+    screen("WATER_PURIFIER", ("정수", "Purify some water"), purifier::SCREEN),
+    screen("REMOTEVEH", ("차량 조종", "Control a vehicle"), remote::SCREEN),
 ];
+
+const fn device(action: &'static str, name: Text) -> Tool {
+    Tool {
+        action,
+        job: "",
+        name,
+        aim: Aim::Device,
+    }
+}
+
+const fn screen(action: &'static str, name: Text, screen: Screen) -> Tool {
+    Tool {
+        action,
+        job: "",
+        name,
+        aim: Aim::Screen(screen),
+    }
+}
+
+/// The answer no of every question of a tool.
+const NO: u64 = PAGE_LIMIT - 1;
+
+/// BN asks what to do with a radio that is on.
+const RADIO: Screen = Screen {
+    refused: |world, item| {
+        let denial = world.device_denial(item, "RADIO_ON")?;
+        Some(devices::refused(world, item, denial))
+    },
+    page: |page| {
+        page.title("라디오:", "Radio:");
+        page.row(1, "스캔", "Scan");
+        page.row(2, "끄기", "Turn off");
+        Some(())
+    },
+    choose: |game, pick| {
+        ensure!(matches!(pick.target, 1 | 2), "no such row");
+        use_device(game, pick.item, pick.action, pick.target == 1)
+    },
+};
 
 /// The places around the survivor clockwise from north, then the own one, as
 /// the jobs count them from 1.
@@ -483,6 +562,11 @@ fn way_to(world: &World, at: Point, own: Option<u64>) -> Option<u64> {
     u64::try_from(way).ok().map(|way| way + 1)
 }
 
+/// Whether the job names its tool in the save.
+fn works_with_tool(tool: &Tool) -> bool {
+    crt_core::work::Job::named(tool.job).is_some_and(|job| !job.tools.is_empty())
+}
+
 fn begin(
     game: &mut Session,
     tool: &Tool,
@@ -494,7 +578,7 @@ fn begin(
         worker: Worker::Survivor,
         target,
         pick: String::new(),
-        tool: Some(item),
+        tool: works_with_tool(tool).then_some(item),
         answer,
     };
     let from = game.mission.world.player();
@@ -632,6 +716,42 @@ fn targets(world: &World, tool: &Tool) -> Vec<(u64, Option<Words>)> {
     found
 }
 
+/// The charger has nothing to do for a full cell.
+fn charged(world: &World, charger: Item, cell: Item) -> anyhow::Error {
+    let name = |language: Language, kind| language.item_name_of(world, kind);
+    let ko = (name(Language::Ko, charger), name(Language::Ko, cell));
+    let en = (name(Language::En, charger), name(Language::En, cell));
+    let message = Message::new(
+        Tone::Plain,
+        &format!("{}: {}은(는) 이미 충전되어 있습니다.", ko.0, ko.1),
+        &format!(
+            "You could use the {} to charge its {}, but it's already charged.",
+            en.0, en.1
+        ),
+    );
+    Said(message).into()
+}
+
+/// Use a device and tell what came of it.
+fn use_device(game: &mut Session, item: u64, action: &str, scan: bool) -> Result<Step> {
+    let world = &mut game.mission.world;
+    let lines = world.use_device(item, action, scan)?.map_err(|denial| {
+        let (ko, en) = devices::refused(world, item, denial);
+        Said(Message::new(Tone::Plain, &ko, &en))
+    })?;
+    if let Some(message) = devices::acted(world, &lines) {
+        game.tell(message);
+    }
+    Ok(Step::Then(After::Map))
+}
+
+fn allowed(world: &World, screen: &Screen, item: u64) -> Result<()> {
+    match (screen.refused)(world, item) {
+        Some((ko, en)) => Err(Said(Message::new(Tone::Plain, &ko, &en)).into()),
+        None => Ok(()),
+    }
+}
+
 /// Do what a row of this file says.
 pub(crate) fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     if let Some((item, action, target)) = read_page(row) {
@@ -639,6 +759,18 @@ pub(crate) fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> 
         let known = game.mission.world.tool_use(item, action).is_some();
         ensure!(known, "no such tool");
         ensure!(matches!(deed, Deed::Act('.')), "no such action");
+        if let Aim::Screen(screen) = &tool.aim {
+            if target == NO {
+                return Ok(Step::Then(After::Map));
+            }
+            allowed(&game.mission.world, screen, item)?;
+            let pick = Pick {
+                item,
+                action,
+                target,
+            };
+            return (screen.choose)(game, &pick);
+        }
         return begin(game, tool, item, Target::Item(target), Answer::None);
     }
     let (item, action) = read(row).context("no such row")?;
@@ -648,17 +780,38 @@ pub(crate) fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> 
         matches!(deed, Deed::Act('.') | Deed::Square(_)),
         "no such action"
     );
+    let tool = tool(action).context("no such tool")?;
+    if let Aim::Screen(screen) = &tool.aim {
+        ensure!(matches!(deed, Deed::Act('.')), "no such action");
+        allowed(world, screen, item)?;
+        let page = page_row(item, action, 0).context("item out of range")?;
+        return Ok(Step::Page(page));
+    }
+    if matches!(tool.aim, Aim::Device) {
+        ensure!(matches!(deed, Deed::Act('.')), "no such action");
+        if action == "REPORT_FLUID_GRID_CONNECTIONS" {
+            allowed(world, &grids::PLUMBING, item)?;
+            return Ok(grids::report(game));
+        }
+        return use_device(game, item, action, false);
+    }
     if world.is_riding() {
         return Err(said((
             "탑승 중에는 할 수 없습니다.",
             "You cannot do that while mounted.",
         )));
     }
-    let tool = tool(action).context("no such tool")?;
     match &tool.aim {
+        Aim::Device | Aim::Screen(_) => bail!("no job"),
         Aim::Site(site) => choose_site(game, tool, item, site, deed),
         &Aim::Dig { refused } => choose_dig(game, tool, item, refused, deed),
-        Aim::Myself => begin(game, tool, item, Target::Item(item), Answer::None),
+        Aim::Crank => {
+            if let Some((cell, true)) = world.crank_cell(item) {
+                let known = world.instance(item).context("no such tool")?;
+                return Err(charged(world, known.kind, cell));
+            }
+            begin(game, tool, item, Target::Item(item), Answer::None)
+        }
         Aim::Item { none, .. } => {
             let found = targets(world, tool);
             // BN takes a log on the own square without a question.
@@ -699,7 +852,7 @@ fn question(world: &World, action: &str) -> Option<Text> {
         Aim::Site(site) => site.question,
         Aim::Dig { .. } => SPOIL,
         Aim::Item { question, .. } => *question,
-        Aim::Myself => return None,
+        Aim::Crank | Aim::Device | Aim::Screen(_) => return None,
     })
 }
 
@@ -718,7 +871,23 @@ fn shown_row(world: &World, it: &ToolUse, language: Language) -> Option<PanelRow
         Some(asked) => format!("{action}: {asked}"),
         None => action,
     };
+    let refused = match &tool.aim {
+        Aim::Device => world
+            .device_denial(it.item, it.action)
+            .map(|denial| devices::refused(world, it.item, denial)),
+        Aim::Screen(screen) => (screen.refused)(world, it.item),
+        _ => None,
+    };
+    if let Some((ko, en)) = refused {
+        row.enabled = false;
+        row.detail = language.text(&ko, &en).to_owned();
+    }
     Some(row)
+}
+
+/// The item of a row of this file.
+pub(crate) fn row_item(row: u64) -> Option<u64> {
+    read(row).map(|(item, _)| item)
 }
 
 /// The rows of this file in the use menu.
@@ -759,9 +928,19 @@ pub(crate) fn squares(world: &World, menu: &PanelMenu) -> Vec<Point> {
 
 /// The list of the items that a tool can be used on.
 pub(crate) fn page(game: &Session, menu: &PanelMenu, language: Language) -> Option<ListPanel> {
-    let (item, action, _) = read_page(menu.pages.last()?.key)?;
+    let (item, action, target) = read_page(menu.pages.last()?.key)?;
     let world = &game.mission.world;
     let tool = tool(action)?;
+    if let Aim::Screen(screen) = &tool.aim {
+        let pick = Pick {
+            item,
+            action,
+            target,
+        };
+        let mut page = Page::new(world, language, &pick);
+        (screen.page)(&mut page)?;
+        return Some(page.list);
+    }
     let (ko, en) = question(world, action)?;
     let mut list = ListPanel::new(PANEL.id, language.text(ko, en));
     list.rows = targets(world, tool)

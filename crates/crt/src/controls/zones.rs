@@ -79,6 +79,7 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
 
 /// Sort until it is done or something stops it. A paused job goes on.
 fn sort(game: &mut Session) -> Result<Step> {
+    let look = super::rest::Look::new(&game.mission.world);
     let world = &mut game.mission.world;
     let order = Order {
         worker: Worker::Survivor,
@@ -89,6 +90,7 @@ fn sort(game: &mut Session) -> Result<Step> {
     };
     let report = world.start_work("sort_loot", order, u32::MAX)?;
     let mut said = report.said;
+    let disturbed = report.end == WorkEnd::Disturbed;
     match report.end {
         WorkEnd::Disturbed => said.push(Words::new(
             "방해를 받아 정리를 멈췄습니다.",
@@ -100,6 +102,9 @@ fn sort(game: &mut Session) -> Result<Step> {
     let join = |text: fn(&Words) -> &str| said.iter().map(text).collect::<Vec<_>>().join(" ");
     let (ko, en) = (join(|w| &w.ko), join(|w| &w.en));
     game.tell(Message::new(Tone::Good, &ko, &en));
+    if disturbed {
+        game.ask_about(&look, super::interrupt::Task::Job);
+    }
     Ok(Step::Changed)
 }
 

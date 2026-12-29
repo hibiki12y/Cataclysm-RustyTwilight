@@ -1,13 +1,16 @@
 //! Small uses of BN's `iuse.cpp` that ask nothing: toys and bells, clothes
-//! that unpack, the solar backpack and packages that come apart.
+//! that unpack, the solar backpack, packages that come apart and arrows that
+//! are set on fire.
 
 use super::{UseDenial, UseReport, Used, World};
 use crate::{
     character::{MoraleGain, MoraleSubject},
     crafting::ItemWork,
-    world::UseNote,
+    world::{UseNote, MOVES_PER_TURN},
 };
 
+pub(super) const ARROW: &str = "ARROW_FLAMABLE";
+const LIT_ARROW: &str = "arrow_flamming";
 const DIE_SIDES: [u8; 7] = [4, 6, 8, 10, 12, 20, 50];
 /// The name of BN's item variable, so that an imported die keeps its shape.
 const DIE_VAR: &str = "die_num_sides";
@@ -27,6 +30,7 @@ pub(super) fn is_trinket(action: &str) -> bool {
             | "DOLLCHAT"
             | "BELL"
             | "DISASSEMBLE"
+            | ARROW
     )
 }
 
@@ -54,6 +58,8 @@ impl<'a> World<'a> {
                 let level = self.power(id).map_or(0, |(_, level)| level);
                 (level < needed).then_some(UseDenial::Empty)
             }
+            ARROW if self.oxygen().is_some() => Some(UseDenial::Underwater),
+            ARROW => (!self.clone().take_fire(1)).then_some(UseDenial::NoFire),
             "PACK_ITEM" if worn() => Some(UseDenial::StillWorn),
             "SOLARPACK" => {
                 if self.cable_system().is_none() {
@@ -141,6 +147,16 @@ impl<'a> World<'a> {
             }
             "DOLLCHAT" => next.talk(id)?,
             "BELL" => next.ring(id)?,
+            ARROW => {
+                next.take_fire(1);
+                if next.weapon_instance() == Some(id) {
+                    next.items.equip_weapon(None);
+                }
+                next.items.consume_one(id);
+                next.hand_over(LIT_ARROW);
+                used.report.moves = MOVES_PER_TURN;
+                UseNote::ArrowLit
+            }
             // [`ItemWork::Dismantle`] does the work.
             _ => return None,
         };

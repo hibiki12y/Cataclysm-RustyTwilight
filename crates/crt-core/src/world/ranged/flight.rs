@@ -1721,6 +1721,7 @@ impl World<'_> {
     fn throw_along(&mut self, id: u64, target: Point) -> Result<u32, Outcome> {
         let preview = self.throw_preview(id, target)?;
         let aimed = self.aimed_resident(target)?;
+        self.undress_to_throw(id);
         let item = self.instance(id).expect("throwable item");
         let (weight, _) = self.thrown_dimensions(item);
         let arms = self.arm_encumbrance(Side::Left) + self.arm_encumbrance(Side::Right);
@@ -1934,6 +1935,7 @@ impl World<'_> {
         } else if !burning && self.in_wave(gates::ROBOT_DEPLOY) {
             let _ = self.deploy_thrown_robot(id, flight.landing);
         }
+        self.quench_thrown(id, flight_end);
         Ok(preview.move_cost)
     }
 }

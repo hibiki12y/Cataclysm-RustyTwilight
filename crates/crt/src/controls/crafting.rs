@@ -9,7 +9,7 @@ use anyhow::{bail, ensure, Context, Result};
 use crt_core::crafting::Recipe;
 use serde::{Deserialize, Serialize};
 
-use super::{Mode, Notice, Session};
+use super::{interrupt::Task, rest::Look, Mode, Notice, Session};
 use crate::{messages::Told, mission::Mission};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
@@ -195,10 +195,12 @@ impl Session<'_> {
     }
 
     fn start_selected_craft(&mut self, id: String, batch: u16, ordinal: usize) -> Result<()> {
+        let look = Look::new(&self.mission.world);
         self.mission.craft(&id, batch)?;
         if self.mission.scenario_world() {
             self.scenario_controls.remember_recipe(id, batch);
         }
+        self.ask_about(&look, Task::Craft);
         self.record_craft(&format!("+{ordinal}*{batch}."), Told::Result);
         Ok(())
     }
@@ -237,7 +239,9 @@ impl Session<'_> {
             match key {
                 '>' => {
                     let (id, batch) = (job.recipe.clone(), job.batch);
+                    let look = Look::new(&self.mission.world);
                     self.mission.craft(&id, batch)?;
+                    self.ask_about(&look, Task::Craft);
                     self.record_craft("+>", Told::Result);
                 }
                 'x' => {

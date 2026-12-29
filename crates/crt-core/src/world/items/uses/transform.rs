@@ -202,7 +202,7 @@ impl<'a> World<'a> {
     /// The checks of Character::invoke_item and iuse_transform in the order
     /// of BN, then the change itself. A `linked` change of a set part skips
     /// what only the menu asks.
-    fn transformed(
+    pub(super) fn transformed(
         &self,
         id: u64,
         to: Item,

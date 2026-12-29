@@ -6,6 +6,7 @@
 //! nesting inside RC cars, and save/restore without a duplicate state table.
 
 mod car;
+mod stations;
 
 use std::collections::BTreeSet;
 
@@ -15,6 +16,7 @@ use super::{Item, World};
 use crate::{character::RadioChannel, gates, Point, UseRule};
 
 pub use car::{radio_runs, RcCarReport};
+pub use stations::{DeviceNote, RadioForecast, RadioSignal, RadioWords, Reception};
 
 /// Sound volume emitted by an activated radio device (`"beep"`) and RC car
 /// movement (`"buzzz..."`), matching BN `src/iuse.cpp`.

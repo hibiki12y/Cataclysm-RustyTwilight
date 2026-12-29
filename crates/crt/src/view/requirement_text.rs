@@ -302,6 +302,14 @@ impl Language {
                 lines.push(pair(tr("필요:", "Requires:"), name, fg));
             }
         }
+        if let BuildRow::Build(plan) = stage {
+            if let Some(note) = &plan.rules.note {
+                let note = self
+                    .lookup_inline(note, None, None)
+                    .unwrap_or_else(|| self.creation_fallback("construction_note", note, false));
+                lines.push(pair(tr("주석:", "Annotation:"), note, CYAN));
+            }
+        }
         let moves = world.construction_time(stage.moves());
         lines.push(pair(
             tr("제작 요구 시간:", "Time to complete:"),
@@ -413,6 +421,15 @@ impl Language {
             tr(dark.0, dark.1),
             CYAN,
         ));
+        let (nearby, fg) = match game.world.nearby_amount(&recipe.result) {
+            0 => ("0".to_owned(), GRAY),
+            n if n > 9000 => {
+                let boast = tr("8000, 9000... 큭, 스카우터가!", "It's Over 9000!!!");
+                (boast.to_owned(), RED)
+            }
+            n => (n.to_string(), YELLOW),
+        };
+        lines.push(pair(tr("인근 갯수:", "Nearby:"), nearby, fg));
         let known = game.knows_recipe(&recipe.id);
         let book = game
             .recipes()

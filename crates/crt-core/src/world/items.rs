@@ -100,7 +100,9 @@ pub use modifications::{GunModFailure, GunModKit, GunModOdds};
 pub(super) use native::{inherited, serving_poison};
 pub use native::{Marks, TaintTags};
 pub use nesting::{NestDenial, NestReport, NestedItem};
-pub use radio::{RadioReport, RcCarReport};
+pub use radio::{
+    DeviceNote, RadioForecast, RadioReport, RadioSignal, RadioWords, RcCarReport, Reception,
+};
 pub use reach::WieldDenial;
 pub use temperature::{FoodStorage, FoodTemperature};
 pub use toolmods::{ToolModDenial, ToolModJob, ToolModOffer, ToolModReport};
@@ -1546,7 +1548,7 @@ impl World<'_> {
         Outcome::PickedUp(item.kind)
     }
 
-    pub(super) fn collect(&mut self, item: ItemInstance) {
+    pub(in crate::world) fn collect(&mut self, item: ItemInstance) {
         let id = item.id;
         let ItemInstance { kind, count, .. } = item;
         self.items.isolate(id);
@@ -1988,16 +1990,6 @@ impl World<'_> {
     pub(super) fn spend_tool_charges(&mut self, id: u64, charges: u32) {
         let n = self.tool_charges(id).expect("checked tool");
         self.items.isolate(id).stored_charges = Some(n - charges);
-    }
-
-    pub(in crate::world) fn add_tool_charges(&mut self, id: u64, added: u32, capacity: u32) -> u32 {
-        let current = self
-            .tool_charges(id)
-            .or_else(|| self.battery(id).map(|b| b.charges))
-            .unwrap_or(0);
-        let next = current.saturating_add(added).min(capacity);
-        self.items.isolate(id).stored_charges = Some(next);
-        next
     }
 
     pub fn armor_protection(&self, item: Item) -> Option<u16> {

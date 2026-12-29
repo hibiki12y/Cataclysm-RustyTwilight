@@ -5,7 +5,8 @@ use crate::{
         tests::{assert_same, shelter, Table},
         Command, Input,
     },
-    controls::gear_testing::{check_frames, give, reload},
+    controls::gear_testing::{check_frames, game, give, reload},
+    mission::CampaignRules,
     view::panels::current,
 };
 
@@ -157,6 +158,76 @@ fn use_item_names_actions_and_refusals() {
     check_frames(&run, |lang| vec![lang.text("물품 사용", "Use item").into()]);
 }
 
+/// What: the "Use item" window lists the tools that ask for a square, open a
+/// menu or act at once, and the page of one item has the uses of no other.
+/// Why: these uses have a list of their own, which the window left out. How:
+/// a voltmeter with one use, a toolkit with four (its saw gives two) and a
+/// radio that has a use in both lists, chosen with the real keys.
+#[test]
+fn use_item_lists_the_tools_of_the_work_engine() {
+    let mut run = shelter();
+    let [meter, toolkit, radio] =
+        ["voltmeter", "plumber_toolkit", "radio"].map(|id| give(&mut run, id));
+    let mut desk = Table::new(&run);
+    open(&mut desk, &mut run, "apply");
+    let label = |run: &Session, id| sheet_row(run, id)["figures"][0].clone();
+    assert_eq!(label(&run, meter), "Measure grid power");
+    assert_eq!(label(&run, toolkit), "…");
+    assert_eq!(label(&run, radio), "…");
+    select(&mut desk, &mut run, toolkit);
+    desk.press(Input::Enter, &mut run);
+    let page = current(&run, Language::En).unwrap();
+    let names: Vec<_> = page.rows.iter().map(|row| row.cells[0].as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "Cut metal",
+            "Saw down barrel",
+            "Check fluid grid connections",
+            "Modify fluid grid connections"
+        ]
+    );
+    desk.press(Input::Esc, &mut run);
+    open(&mut desk, &mut run, "apply");
+    select(&mut desk, &mut run, meter);
+    desk.press(Input::Enter, &mut run);
+    let page = current(&run, Language::En).unwrap();
+    assert_eq!(page.title, "Do you want to modify grid connections?");
+    assert_same(&run, &reload(&run), "the page of a tool");
+
+    // The only use of a folded vehicle needs no question.
+    let mut run = shelter();
+    let board = give(&mut run, "folding_skateboard");
+    let mut desk = Table::new(&run);
+    open(&mut desk, &mut run, "apply");
+    select(&mut desk, &mut run, board);
+    desk.press(Input::Enter, &mut run);
+    assert_eq!(run.mode, Mode::Move);
+    assert!(run.mission.world.instance(board).is_none());
+}
+
+/// What: a use that finds no target closes the menu and says why. Why: the
+/// browser showed only "That cannot be done right now." and kept the menu. How:
+/// choose "Cut metal" of a hacksaw, which also saws barrels, on a bare floor.
+#[test]
+fn a_refused_use_of_the_menu_says_why() {
+    let mut run = shelter();
+    let saw = give(&mut run, "hacksaw");
+    let mut desk = Table::new(&run);
+    open(&mut desk, &mut run, "apply");
+    select(&mut desk, &mut run, saw);
+    desk.press(Input::Enter, &mut run);
+    let page = current(&run, Language::En).unwrap();
+    assert_eq!(page.rows[0].cells[0], "Cut metal");
+    desk.press(Input::Enter, &mut run);
+    assert_eq!(run.mode, Mode::Move);
+    let last = run.visible_messages().last().unwrap().1;
+    assert_eq!(
+        last.message.text(Language::En),
+        "There is no metal to cut up nearby."
+    );
+}
+
 /// What: the columns of R and (. Why: BN tells what a book trains, for how
 /// long, and why it cannot be read, and the parts of a dismantled item. How:
 /// a book above the skill of the reader and one that anyone reads.
@@ -279,4 +350,45 @@ fn wield_tells_why_a_weapon_stays_down() {
     assert_eq!(run.item_action(), Some("wield"));
     assert!(run.report.is_some());
     assert_eq!(run.mission.world.weapon_instance(), None);
+}
+
+/// What: t also offers a garment that is worn. Why: BN `plthrow` lists the
+/// whole inventory and takes the garment off. How: wear a hat, choose it in
+/// the list, throw it and look for it on the floor. A game with the rules of
+/// an older release refuses it, so that its saved commands stay the same.
+#[test]
+fn throw_takes_a_worn_garment_off() {
+    let mut run = shelter();
+    let hat = give(&mut run, "hat_ball");
+    let world = &mut run.mission.world;
+    let wear = Action::ToggleInstance(hat);
+    assert!(matches!(world.apply(wear), Outcome::Worn(_)));
+    let mut desk = Table::new(&run);
+    open(&mut desk, &mut run, "throw");
+    assert_eq!(sheet_row(&run, hat)["source"], "worn");
+    select(&mut desk, &mut run, hat);
+    desk.press(Input::Enter, &mut run);
+    assert_eq!(run.mode, Mode::Aim, "the target comes next");
+
+    let world = &mut run.mission.world;
+    let here = world.player();
+    let target = crt_core::Direction::ALL
+        .into_iter()
+        .filter_map(|way| here.neighbor(way))
+        .find(|&at| world.throw_preview(hat, at).is_ok())
+        .unwrap();
+    let throw = Action::Throw { id: hat, target };
+    assert_eq!(world.apply(throw), Outcome::Thrown);
+    assert!(world.worn_armor_ids().all(|id| id != hat));
+    assert!(world.instance(hat).unwrap().position.is_some());
+
+    let last = crt_core::Wave::of_release("0.209.0").unwrap();
+    let (mut old, ids) = game(CampaignRules::Wave(last), &["hat_ball"]);
+    let hat = ids[0];
+    let world = &mut old.mission.world;
+    assert!(matches!(
+        world.apply(Action::ToggleInstance(hat)),
+        Outcome::Worn(_)
+    ));
+    assert!(!world.can_throw(hat));
 }

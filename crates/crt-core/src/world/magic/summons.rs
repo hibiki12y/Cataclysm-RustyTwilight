@@ -32,6 +32,13 @@ pub(in crate::world) struct Summon {
         skip_serializing_if = "Option::is_none"
     )]
     decoy: Option<Direction>,
+    /// The species of the monster whose spell called this one for a while.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    caller: Option<String>,
     level: u8,
     cast_at: u64,
     until: u64,
@@ -40,6 +47,16 @@ impl Summon {
     pub(in crate::world) fn friendly(&self) -> bool {
         self.friendly && self.fungus.map_or(true, |f| f.loyal)
     }
+}
+
+/// The species that a monster's spell calls as an enemy for a while.
+pub(in crate::world) fn phantom(spell: &Spell) -> Option<&str> {
+    let row = spell.row();
+    let brief = row["effect"] == "summon"
+        && spell.flags.contains("HOSTILE_SUMMON")
+        && !spell.flags.contains("PERMANENT")
+        && row.get("extra_effects").is_none();
+    brief.then(|| row["effect_str"].as_str())?
 }
 
 impl Monster<'_> {
@@ -113,6 +130,9 @@ impl<'a> World<'a> {
         if s.decoy.is_some() {
             return self.restore_hologram(s, p, slot, zone_clock);
         }
+        if s.caller.is_some() {
+            return self.restore_phantom(s, p, slot, zone_clock);
+        }
         let spell = self.spell(&s.spell).context("unknown summoning spell")?;
         let rules = spell.rules.as_ref().context("no summoning rules")?;
         let id = rules.product.as_deref().context("no summon id")?;
@@ -165,6 +185,7 @@ impl<'a> World<'a> {
                 spell: String::new(),
                 hatch: Some(hatch),
                 decoy: None,
+                caller: None,
                 level: 0,
                 cast_at: self.elapsed_moves,
                 until: u64::MAX,
@@ -176,15 +197,91 @@ impl<'a> World<'a> {
         .ok()
     }
 
-    /// Whether the clocks of summoned creatures must run.
-    pub(in crate::world) fn has_holograms(&self) -> bool {
-        let decoy = |m: &Monster| m.summon.as_ref().is_some_and(|s| s.decoy.is_some());
-        self.zombies.iter().any(decoy)
+    /// Whether the clocks of summoned creatures must run without magic.
+    pub(in crate::world) fn has_brief_actors(&self) -> bool {
+        let brief = |m: &Monster| {
+            m.summon
+                .as_ref()
+                .is_some_and(|s| s.decoy.is_some() || s.caller.is_some())
+        };
+        self.zombies.iter().any(brief)
             || self
                 .zones
                 .parked
                 .values()
-                .any(|z| z.monsters.iter().any(decoy))
+                .any(|z| z.monsters.iter().any(brief))
+    }
+
+    /// BN `set_summon_time`: a creature that the spell of a monster called.
+    fn restore_phantom(
+        &self,
+        s: &Summon,
+        p: Point,
+        slot: usize,
+        zone_clock: u64,
+    ) -> Result<Monster<'a>> {
+        let data = self.map.catalog();
+        let caller = s.caller.as_deref().context("no caller of a creature")?;
+        let spell = data.spell(&s.spell).context("unknown spell of a monster")?;
+        let kind = phantom(spell).context("the spell calls nobody for a while")?;
+        let def = data.monster_definition(kind).context("unknown phantom")?;
+        let casts = data.monster_definition(caller).is_some_and(|d| {
+            d.tactics.declared.values().any(|attack| {
+                attack.actor.as_deref() == Some("spell")
+                    && crate::catalog::MonsterSpell::read(attack)
+                        .is_ok_and(|cast| cast.spell_id == s.spell && cast.level == s.level)
+            })
+        });
+        let (shortest, longest) = spell.duration_span(s.level);
+        ensure!(
+            self.in_wave(gates::COMBAT_TIMED_SUMMONS)
+                && casts
+                && data.spawn_enabled(SpawnKind::Monster, kind)
+                && !s.friendly
+                && s.fungus.is_none()
+                && (FIRST..FIRST + MAX).contains(&slot)
+                && s.cast_at <= zone_clock
+                && s.until.checked_sub(s.cast_at).is_some_and(|moves| {
+                    moves % 100 == 0 && (shortest / 100..=longest / 100).contains(&(moves / 100))
+                }),
+            "invalid creature of a monster spell"
+        );
+        let mut actor = Monster::from_definition(slot, p, def);
+        actor.summon = Some(s.clone());
+        Ok(actor)
+    }
+
+    /// Put a creature that `caller` called on a free square, as an enemy.
+    pub(in crate::world) fn call_phantom(
+        &mut self,
+        p: Point,
+        caller: &str,
+        spell: &Spell,
+        level: u8,
+        seconds: u64,
+    ) -> bool {
+        let Some(slot) =
+            (FIRST..FIRST + MAX).find(|&i| !self.zombies.iter().any(|m| m.spawn_index == i))
+        else {
+            return false;
+        };
+        let summon = Summon {
+            friendly: false,
+            fungus: None,
+            spell: spell.id.clone(),
+            hatch: None,
+            decoy: None,
+            caller: Some(caller.to_owned()),
+            level,
+            cast_at: self.elapsed_moves,
+            until: self.elapsed_moves + seconds * 100,
+        };
+        let Ok(actor) = self.restore_phantom(&summon, p, slot, self.elapsed_moves) else {
+            return false;
+        };
+        let at = self.zombies.partition_point(|z| z.spawn_index < slot);
+        self.zombies.insert(at, actor);
+        true
     }
 
     fn restore_hologram(
@@ -231,6 +328,7 @@ impl<'a> World<'a> {
             spell: String::new(),
             hatch: None,
             decoy: Some(toward),
+            caller: None,
             level: 0,
             cast_at: self.elapsed_moves,
             until: self.elapsed_moves + HOLOGRAM_MOVES,
@@ -302,6 +400,7 @@ impl<'a> World<'a> {
                 spell: spell.id.clone(),
                 hatch: None,
                 decoy: None,
+                caller: None,
                 level: cast.level,
                 cast_at: self.elapsed_moves,
                 until: if spell.flags.contains("PERMANENT") {
@@ -415,6 +514,7 @@ impl Summon {
             spell: String::new(),
             hatch: None,
             decoy: None,
+            caller: None,
             level: 0,
             cast_at: 0,
             until: u64::MAX,

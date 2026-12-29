@@ -89,3 +89,6 @@ mod trap_maps;
 mod vehicle_symbols;
 #[path = "../water_sources.rs"]
 mod water_sources;
+
+#[path = "../living_furniture.rs"]
+mod living_furniture;

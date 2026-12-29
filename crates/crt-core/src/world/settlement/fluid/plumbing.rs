@@ -3,12 +3,13 @@
 //! (BN `iexamine::keg`), and the one store that pouring, sprinklers, fixtures
 //! and machines share.
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, ensure, Context, Result};
 
 use super::{point, FluidOmt, World};
 use crate::{
     crafting::Requirements,
     gates,
+    world::settlement::GridJoin,
     world::work::{Choice, Finish, Interruption, Job, Order, Plan, Target, Tool, Words, Worker},
     Point,
 };
@@ -52,6 +53,7 @@ struct Link {
     /// The tiles of the two networks that a new connection joins, and zero
     /// for one inside a network. BN multiplies the price with it.
     units: u16,
+    sizes: [u16; 2],
     name: Words,
 }
 
@@ -203,18 +205,40 @@ impl World<'_> {
         }
         let connected = self.fluid_connected(from, to);
         let lhs = self.fluid_grid_at(from);
+        let sizes = [lhs.len(), self.fluid_grid_at(to).len()]
+            .map(|tiles| u16::try_from(tiles).unwrap_or(u16::MAX));
         let units = if connected || lhs.contains(&to) {
             0
         } else {
-            u16::try_from(lhs.len() + self.fluid_grid_at(to).len()).unwrap_or(u16::MAX)
+            sizes[0].saturating_add(sizes[1])
         };
         Some(Link {
             from,
             to,
             connected,
             units,
+            sizes,
             name: words(ko, en),
         })
+    }
+
+    /// What the toolkit shows about the neighbour in one direction.
+    pub(in crate::world::settlement) fn pipe_plan(&self, way: usize) -> Option<GridJoin> {
+        self.plumbing_link(way).map(|link| GridJoin {
+            connected: link.connected,
+            sizes: link.sizes,
+            units: link.units,
+        })
+    }
+
+    /// BN `iuse::modify_fluid_grid_connections`.
+    pub(in crate::world::settlement) fn toggle_pipe(&mut self, way: usize) -> Result<()> {
+        ensure!(self.carries(TOOLKIT), "carry a plumber's toolkit");
+        let mut next = self.clone();
+        next.change_plumbing(way)?;
+        next.work(self.elapsed_cost(crate::MOVES_PER_TURN))?;
+        *self = next;
+        Ok(())
     }
 
     fn link_requirements(&self) -> Result<&Requirements> {

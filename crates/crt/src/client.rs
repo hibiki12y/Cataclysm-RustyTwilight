@@ -489,7 +489,7 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
     } else if game.menu.confirm_meal && game.mode.item_list() {
         meal_answer(cmd)
     } else {
-        cmd
+        crate::controls::interrupt::answering(game, cmd)
     };
     let act = match cmd {
         Command::Press { key } => if desk.slots.selected.is_some() {
@@ -556,6 +556,9 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
             }
             if matches!(reply, Reply::Quit) {
                 game.refused = unanswered;
+            }
+            if game.mode == Mode::Move {
+                game.ask_interrupted();
             }
             reply
         }
@@ -1018,6 +1021,11 @@ pub(crate) mod tests {
 
     /// A real new-game survivor at the BN emergency shelter.
     pub(crate) fn shelter() -> Session<'static> {
+        shelter_of(42)
+    }
+
+    /// The same in the world of another seed.
+    pub(crate) fn shelter_of(seed: u64) -> Session<'static> {
         let (data, maps) = checkout();
         let options = CharacterOptions {
             name: Some("Kim".into()),
@@ -1031,7 +1039,7 @@ pub(crate) mod tests {
             campaign: true,
             scenario_world: true,
             frontier_spawns: Some(false),
-            seed: Some(42),
+            seed: Some(seed),
             character: Some(&options),
             survivor: Some(Survivor::new(data)),
             combat: true,

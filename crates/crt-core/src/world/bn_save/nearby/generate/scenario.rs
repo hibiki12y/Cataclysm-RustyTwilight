@@ -189,6 +189,16 @@ impl<'a> World<'a> {
         self.scenario_map()?.label(at)
     }
 
+    /// The buildings at the surface of the overmaps close to a tile.
+    pub(in crate::world) fn scenario_landmarks(
+        &self,
+        near: [i32; 2],
+        radius: i32,
+    ) -> impl Iterator<Item = ([i32; 2], &str)> + '_ {
+        let map = self.scenario_map().into_iter();
+        map.flat_map(move |map| map.landmarks(near, radius))
+    }
+
     /// Keep the OMT rotations for NPCs, vehicles and mission objectives.
     pub fn scenario_sections(&self) -> Option<Arc<[SiteSection]>> {
         self.scenario_map().map(|_| self.map.floor_sections.clone())

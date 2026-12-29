@@ -1,17 +1,20 @@
-//! `game::cancel_activity_or_ignore_query` and the distractions manager. A
-//! wait that something disturbs has already stopped when the question comes,
-//! so `Yes` needs nothing more and `No` waits for the time that is left.
+//! `game::cancel_activity_or_ignore_query` and the distractions manager. The
+//! wait or work that something disturbs has already stopped when the question
+//! comes, so `Yes` needs nothing more and `No` goes on with what is left.
 
 use std::collections::BTreeSet;
 
-use anyhow::{bail, ensure, Context};
+use anyhow::{bail, ensure, Context, Result};
+use crt_core::{crafting::ItemWork, gates, World, MOVES_PER_TURN};
 use serde::{Deserialize, Serialize};
 
 use super::{
     panels::{After, Deed, PanelDef, PanelMenu, Step},
+    rest::Look,
     Mode, Session,
 };
 use crate::{
+    client::{Command, Input},
     messages::Message,
     view::{
         panels::{ListPanel, PanelRow},
@@ -78,17 +81,99 @@ impl Distraction {
     }
 }
 
-/// A wait that stopped, and what an answer needs to go on with it.
+/// What the answer `No` goes on with. The world itself keeps paused work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum Task {
+    /// The choice of the wait menu, and the moves that it still had.
+    Wait {
+        key: char,
+        left: u32,
+    },
+    /// A job of `crt_core::work`.
+    Job,
+    Craft,
+    Build,
+    /// Reading, repairing, mending or taking apart one item.
+    Item,
+}
+
+/// Crafting and building stop after ten minutes for each command.
+const STRETCH: u64 = 600 * MOVES_PER_TURN as u64;
+
+impl Task {
+    /// The verb of BN's `stop_phrase`, or none if no such work is paused or
+    /// BN does it at once.
+    fn verb(self, world: &World) -> Option<(&'static str, &'static str)> {
+        Some(match self {
+            Self::Wait { .. } => ("대기", "waiting"),
+            Self::Craft => world.current_craft().map(|_| ("제작", "crafting"))?,
+            Self::Build => world
+                .current_build()
+                .map(|_| ("건설하기", "constructing"))?,
+            Self::Item => match world.pending_item_work()?.1 {
+                ItemWork::Study => ("읽기", "reading"),
+                ItemWork::Repair => ("수리", "repairing"),
+                ItemWork::Dismantle => ("분해", "disassembly"),
+                ItemWork::Maintain(_) => ("고치기", "mending"),
+            },
+            Self::Job => match world.current_work()?.job.as_str() {
+                "clear_rubble" => ("돌 치우기", "clearing that rubble"),
+                "chop_tree" => ("벌목", "chopping down a tree"),
+                "chop_logs" => ("통나무 자르기", "chopping a log"),
+                "chop_planks" => ("널빤지로 가공하기", "cutting planks"),
+                "dig_pit" | "dig_channel" => ("땅파기", "digging"),
+                "fill_pit" => ("채우기", "filling"),
+                "pickaxe" => ("채광", "mining"),
+                "jackhammer" => ("구멍 뚫기", "drilling"),
+                "burrow" => ("굴 파기", "burrowing"),
+                "churn" => ("땅 갈아엎기", "churning earth"),
+                "pick_lock" | "pick_lock_bionic" => ("자물쇠 따기", "picking lock"),
+                "crack_safe" => ("따기", "cracking"),
+                "hack_lock" => ("해킹", "hacking"),
+                "pull_nails" => ("못빼기", "prying nails"),
+                "hacksaw" => ("금속 절단", "cutting the metal"),
+                "bolt_cutters" => ("와이어 절단", "cutting the wire"),
+                "cutting_torch" => ("용접", "welding"),
+                "hotwire" => ("배선으로 시동 걸기", "hotwiring the vehicle"),
+                "mend_vehicle_fault" => ("고치기", "mending"),
+                "forage_search" => ("채집", "foraging"),
+                "fish" => ("낚시", "fishing"),
+                "hand_crank" => ("충전중", "charging"),
+                "scan_book" => ("읽을거리 스캔 중", "scanning reading material"),
+                "tree_communion" => ("나무와 교감하기", "communing with the trees"),
+                "start_fire" => ("불 붙이기", "lighting the fire"),
+                "wash_self" => ("씻기", "washing"),
+                "shave" => ("깎기", "shaving"),
+                "haircut" => ("머리 자르기", "cutting your hair"),
+                "meditate" => ("명상", "meditating"),
+                "play_game" | "portable_game" => ("놀기", "playing"),
+                "sort_loot" => ("물품 정리", "sorting out the loot"),
+                "farm_plots" => ("농사", "farming"),
+                "tidy_up" => ("정리하기", "tidying up"),
+                "build_blueprint" => ("건설하기", "constructing"),
+                "butcher_quick" | "butcher_full" => ("도축", "butchering"),
+                "field_dress" => ("내장 제거하기", "field dressing"),
+                "skin_body" => ("가죽 벗기기", "skinning"),
+                "quarter_body" => ("사분할", "quartering"),
+                "dismember" => ("해체", "dismembering"),
+                "dissect" => ("해부", "dissecting"),
+                "bleed" => ("출혈", "bleeding"),
+                _ => return None,
+            },
+        })
+    }
+}
+
+/// A wait or work that stopped, and what an answer needs to go on with it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Interruption {
     /// The question is gone as soon as any other time passes.
     pub at: u64,
-    /// The choice of the wait menu, and the moves that it still had.
-    pub key: char,
-    pub left: u32,
+    pub task: Task,
     pub kind: Distraction,
-    /// What the player ignores until this wait ends.
+    /// What the player ignores until this task ends.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub ignored: BTreeSet<Distraction>,
     pub reason: Message,
@@ -96,17 +181,52 @@ pub(crate) struct Interruption {
 
 impl Interruption {
     pub(crate) fn valid(&self, now: u64) -> bool {
-        self.at <= now
-            && (self.key.is_ascii_alphanumeric() || self.key == '#')
-            && (1..=i32::MAX as u32).contains(&self.left)
-            && self.reason.valid()
+        let task = match self.task {
+            Task::Wait { key, left } => {
+                (key.is_ascii_alphanumeric() || key == '#') && (1..=i32::MAX as u32).contains(&left)
+            }
+            _ => true,
+        };
+        self.at <= now && task && self.reason.valid()
     }
 }
 
 fn open_question<'a>(game: &'a Session<'_>) -> Option<&'a Interruption> {
     let stopped = game.scenario_controls.interrupted.as_ref()?;
-    (stopped.at == game.mission.world.elapsed_moves() && !game.mission.phase.finished())
-        .then_some(stopped)
+    let world = &game.mission.world;
+    (stopped.at == world.elapsed_moves()
+        && !game.mission.phase.finished()
+        && stopped.task.verb(world).is_some())
+    .then_some(stopped)
+}
+
+/// Y, N, M and I answer in either case. Esc and the button beside it are No,
+/// as in BN: to close only the list would end the wait without an answer.
+pub(crate) fn answering(game: &Session, command: Command) -> Command {
+    let asked = game
+        .panel()
+        .is_some_and(|menu| menu.id == PANEL.id && menu.edit.is_none());
+    let row = match command {
+        Command::Back {} | Command::Press { key: Input::Esc } => NO,
+        Command::Press {
+            key: Input::Char(key),
+        } => match key.to_ascii_uppercase() {
+            'Y' => YES,
+            'N' => NO,
+            'M' => MANAGER,
+            'I' => IGNORE,
+            _ => return command,
+        },
+        _ => return command,
+    };
+    if !asked {
+        return command;
+    }
+    Command::Choose {
+        panel: PANEL.id.into(),
+        row,
+        action: '.',
+    }
 }
 
 const YES: u64 = 1;
@@ -122,11 +242,14 @@ pub(super) const PANEL: PanelDef = PanelDef {
     open: |_| Step::Free,
     content: |game, _, language| {
         let tr = |ko, en| language.text(ko, en);
-        let reason = open_question(game).map_or("", |stopped| stopped.reason.text(language));
-        let mut list = ListPanel::new(
-            PANEL.id,
-            format!("{reason} {}", tr("대기(을)를 멈춥니까?", "Stop waiting?")),
-        );
+        let title = open_question(game).and_then(|stopped| {
+            let (ko, en) = stopped.task.verb(&game.mission.world)?;
+            let reason = stopped.reason.text(language);
+            let ko = format!("{reason} {ko}(을)를 멈춥니까?");
+            let en = format!("{reason} Stop {en}?");
+            Some(language.text(&ko, &en).to_owned())
+        });
+        let mut list = ListPanel::new(PANEL.id, title.unwrap_or_default());
         list.rows = [
             (YES, "Y", tr("예", "Yes")),
             (NO, "N", tr("아니오", "No")),
@@ -161,7 +284,10 @@ pub(super) const PANEL: PanelDef = PanelDef {
             }
             _ => bail!("no such answer"),
         }
-        game.wait_asking(stopped.key, stopped.left, stopped.ignored)?;
+        match stopped.task {
+            Task::Wait { key, left } => game.wait_asking(key, left, stopped.ignored)?,
+            task => game.go_on_with(task, stopped.ignored)?,
+        }
         Ok(Step::Then(After::Map))
     },
 };
@@ -216,12 +342,106 @@ fn manager(game: &Session, _: &PanelMenu, language: Language) -> ListPanel {
 }
 
 impl Session<'_> {
-    /// Show the question of the wait that just stopped, also after a save.
+    /// Leave a question behind if work stopped that was not done. `look` is
+    /// from before the work began.
+    pub(crate) fn ask_about(&mut self, look: &Look, task: Task) {
+        let world = &self.mission.world;
+        if !self.mission.scenario_world()
+            || !world.in_wave(gates::WORK_ASKS)
+            || task.verb(world).is_none()
+        {
+            return;
+        }
+        let Some((kind, reason)) = look.news(world) else {
+            return;
+        };
+        if self.scenario_controls.ignored_distractions.contains(&kind) {
+            // Work that cannot go on has changed nothing and stays paused.
+            let _ = self.go_on_with(task, BTreeSet::new());
+            return;
+        }
+        self.scenario_controls.interrupted = Some(Interruption {
+            at: world.elapsed_moves(),
+            task,
+            kind,
+            ignored: BTreeSet::new(),
+            reason,
+        });
+    }
+
+    /// Go on with paused work until it is done, ten minutes of crafting have
+    /// passed or something stops it that the player does not ignore.
+    fn go_on_with(&mut self, task: Task, ignored: BTreeSet<Distraction>) -> Result<()> {
+        let off = &self.scenario_controls.ignored_distractions | &ignored;
+        let began = self.mission.world.elapsed_moves();
+        self.scenario_controls.interrupted = None;
+        loop {
+            let look = Look::new(&self.mission.world);
+            let start = self.mission.world.elapsed_moves();
+            if let Err(error) = self.stretch(task) {
+                // The reason that ends work later is not a refused answer.
+                ensure!(start > began, error);
+                return Ok(());
+            }
+            let world = &self.mission.world;
+            let now = world.elapsed_moves();
+            let limited = matches!(task, Task::Craft | Task::Build);
+            if world.hp() == 0
+                || task.verb(world).is_none()
+                || limited && now - began >= STRETCH
+                || now == start
+            {
+                return Ok(());
+            }
+            let Some((kind, reason)) = look.news(world) else {
+                return Ok(());
+            };
+            if !off.contains(&kind) {
+                self.scenario_controls.interrupted = Some(Interruption {
+                    at: now,
+                    task,
+                    kind,
+                    ignored,
+                    reason,
+                });
+                return Ok(());
+            }
+        }
+    }
+
+    /// One command's worth of paused work.
+    fn stretch(&mut self, task: Task) -> Result<()> {
+        match task {
+            Task::Wait { .. } => bail!("a wait has its own clock"),
+            Task::Job => super::homestead::work::proceed(self),
+            Task::Craft => {
+                let job = self.mission.world.current_craft();
+                let job = job.context("nothing to craft")?;
+                let (id, batch) = (job.recipe.clone(), job.batch);
+                self.mission.craft(&id, batch).map(drop)
+            }
+            Task::Build => self.mission.resume_build(),
+            Task::Item => {
+                let (id, work, _) = self
+                    .mission
+                    .world
+                    .pending_item_work()
+                    .context("no work on an item")?;
+                self.mission.item_work(id, work)
+            }
+        }
+    }
+
+    /// Show the question of what just stopped, also after a save.
     pub(crate) fn ask_interrupted(&mut self) {
         if open_question(self).is_some() {
             let opened = self.open_panel(PANEL.id);
-            debug_assert!(opened.is_ok(), "the question of a wait is a panel");
+            debug_assert!(opened.is_ok(), "the question is a panel");
         }
+    }
+
+    pub(super) fn interrupted(&self) -> bool {
+        open_question(self).is_some()
     }
 
     pub(super) fn leave_interrupt_question(&mut self) {

@@ -156,6 +156,24 @@ impl CraftMenu {
     }
 
     pub(crate) fn display_rows<'a>(&self, session: &Session<'a>) -> Vec<&'a Recipe> {
+        self.listed(session, false)
+    }
+
+    /// How many recipes of this list the player has hidden.
+    pub(crate) fn hidden_count(&self, session: &Session) -> usize {
+        match &self.browser {
+            Some(browser)
+                if !session.scenario_controls.hidden_recipes.is_empty()
+                    && (browser.subcategory != "CSC_*_HIDDEN" || !self.filter.is_empty()) =>
+            {
+                self.listed(session, true).len()
+            }
+            _ => 0,
+        }
+    }
+
+    /// The recipes that the list shows, or those that it leaves out as hidden.
+    fn listed<'a>(&self, session: &Session<'a>, hidden: bool) -> Vec<&'a Recipe> {
         let mission = &session.mission;
         let Some(browser) = &self.browser else {
             return self.rows(mission);
@@ -163,7 +181,7 @@ impl CraftMenu {
         let prefs = &session.scenario_controls;
         let mut rows = self.recipe_choices(mission);
         let sub = browser.subcategory.as_str();
-        let hidden = self.filter.is_empty() && sub == "CSC_*_HIDDEN";
+        let hidden = hidden != (self.filter.is_empty() && sub == "CSC_*_HIDDEN");
         let query = self.filter.to_lowercase();
         rows.retain(|recipe| {
             if prefs.hidden_recipes.contains(&recipe.id) != hidden {
@@ -329,6 +347,9 @@ impl Session<'_> {
                 .context("recipe is not in this list")?;
             self.crafting.index = index;
             self.crafting.detail = 0;
+            if self.mission.can_follow(id) {
+                self.scenario_controls.read_recipes.insert(id.to_owned());
+            }
         } else {
             bail!("unknown recipe choice");
         }
@@ -432,6 +453,10 @@ impl Session<'_> {
                         + 1;
                 } else {
                     menu.index = cycle(menu.index, rows.len(), down);
+                    let id = &rows[menu.index].id;
+                    if self.mission.can_follow(id) {
+                        self.scenario_controls.read_recipes.insert(id.clone());
+                    }
                 }
                 menu.detail = 0;
             }
@@ -449,6 +474,13 @@ impl Session<'_> {
                 menu.detail = 0;
             }
             'e' => browser.result = true,
+            'v' => {
+                let id = recipe.id.clone();
+                let read = &mut self.scenario_controls.read_recipes;
+                if !read.remove(&id) {
+                    read.insert(id);
+                }
+            }
             '*' | '!' => {
                 let id = recipe.id.clone();
                 let ids = if key == '*' {

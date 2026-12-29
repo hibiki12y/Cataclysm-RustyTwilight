@@ -2,8 +2,11 @@
 //! the rest is drawn again from it and the seed of the game, on every load alike. A save
 //! holds only that seed and the list of the areas that were drawn during play.
 
+mod lifts;
 mod missions;
 mod scenario;
+
+pub use lifts::LiftFloor;
 
 use std::{
     collections::{BTreeMap, BTreeSet},

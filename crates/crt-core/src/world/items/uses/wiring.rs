@@ -175,8 +175,11 @@ mod tests {
         let plan = w.wire_plan(1).unwrap();
         assert!(plan.meter && !plan.connected && plan.units == 2);
 
+        let power = w.grid();
+        assert!(power.is_some());
         w.toggle_wire(1, recipes).unwrap();
         assert!(!w.has_native_networks());
+        assert_eq!(w.grid(), power, "a wire hides no power");
         assert!(w.wire_plan(1).unwrap().connected);
         assert_eq!(w.wire_plan(1).unwrap().units, 0);
 
