@@ -19,8 +19,8 @@ using crt_test::use_real_mapgen;
 
 /// Print one can: its type, and the type, charges and rot of each thing inside it.
 auto print_can(const std::string& stage, const std::string& where, const item& can) -> void {
-    std::cout << "MEASURE can " << stage << " " << where << " " << can.typeId().str()
-              << " turn " << to_turn<int>(calendar::turn);
+    std::cout << "MEASURE can " << stage << " " << where << " " << can.typeId().str() << " turn "
+              << to_turn<int>(calendar::turn);
     for (const auto* const it : can.contents.all_items_top()) {
         std::cout << " | " << it->typeId().str() << " charges " << it->charges << " rot_s "
                   << to_turns<int>(it->get_rot()) << " bday " << to_turn<int>(it->birthday());

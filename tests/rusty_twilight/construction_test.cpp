@@ -98,10 +98,9 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_construction", "[.][crt_native_co
         for (const auto* const it : pc->components) {
             parts += " " + it->typeId().str() + ":" + std::to_string(it->charges);
         }
-        WARN(
-            stage << " site " << (p - at).x() << "," << (p - at).y() << " " << pc->id->id.str()
-                  << " counter " << pc->counter << " trap " << here.tr_at(p).id.str() << " ter "
-                  << here.ter(p).id().str() << " parts" << parts);
+        WARN(stage << " site " << (p - at).x() << "," << (p - at).y() << " " << pc->id->id.str()
+                   << " counter " << pc->counter << " trap " << here.tr_at(p).id.str() << " ter "
+                   << here.ter(p).id().str() << " parts" << parts);
     };
 
     give_wall();
@@ -153,9 +152,9 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_construction", "[.][crt_native_co
     for (const auto* const it : here.i_at(at)) {
         under += " " + it->typeId().str() + ":" + std::to_string(it->charges);
     }
-    WARN(
-        "cancelled: moves spent " << moves - who.get_moves() << " trap "
-                                  << here.tr_at(wall).id.str() << " under the survivor" << under);
+    WARN("cancelled: moves spent "
+         << moves - who.get_moves() << " trap " << here.tr_at(wall).id.str()
+         << " under the survivor" << under);
     CHECK(here.tr_at(wall).is_null());
     report("cancelled", pit);
     report("cancelled", grave);

@@ -492,3 +492,75 @@ fn the_sale_row_of_a_filled_sack_says_what_goes_with_it() {
         assert!(row.contains(lang.text("내용물 1개", "1 items")), "{screen}");
     });
 }
+
+/// What: the lines about an item name it in Korean. Why: the log keeps its
+/// Korean text, and these lines had the English name for a player without
+/// language files. How: let each function that writes such a line speak about
+/// a hammer or a canvas sack and read the Korean text.
+#[test]
+fn every_line_about_an_item_has_its_korean_name() {
+    use crate::view::{artifacts, bombs, containers, devices, needs, toolmods, unfinished, uses};
+    use crt_core::{character::UnfinishedCraft, DoseDenial, DoseNote, Item};
+
+    // The flashlight only lends its use to the line about a lit bomb.
+    let mut s = hammers_and("korean-lines", |save| {
+        let carried = save["player"]["inv"].as_array_mut().unwrap();
+        carried.push(json!({"typeid": "flashlight"}));
+    });
+    let world = &mut s.mission.world;
+    let south = world.player().neighbor(crt_core::Direction::South).unwrap();
+    let sack = world.place_single_by_id(south, "bag_canvas").unwrap();
+    let hammer = id_of(&s, "hammer", 1);
+    let world = &s.mission.world;
+    let kind: Item = world.instance(hammer).unwrap().kind;
+    let ko = Language::Ko;
+    let nest = |floor| crt_core::NestReport {
+        container: sack,
+        items: vec![(hammer, kind, floor)],
+        moves: 100,
+    };
+    let unfinished = UnfinishedCraft {
+        recipe: "hammer".into(),
+        batch: 1,
+        counter: 0,
+        failure: None,
+        needed: Default::default(),
+        parts: Vec::new(),
+        tools: Vec::new(),
+        prepaid: false,
+    };
+    let toolmod = crt_core::ToolModReport {
+        tool: kind,
+        part: kind,
+        job: crt_core::ToolModJob::Remove,
+        lost_charge: 0,
+        dropped: true,
+    };
+    let artifact = crt_core::ArtifactNote {
+        ko: "{}",
+        en: "{}",
+        item: Some(kind),
+    };
+    let lit = crt_core::ItemUse {
+        kind,
+        ..world.item_uses().remove(0)
+    };
+    let message = |it: crate::messages::Message| it.text(ko).to_owned();
+    let lines = [
+        message(containers::stowed(world, &nest(false))),
+        message(containers::taken(world, &nest(false), false)),
+        message(containers::taken(world, &nest(true), false)),
+        message(toolmods::done(world, &toolmod)),
+        message(unfinished::taken_apart(world, &unfinished)),
+        devices::refused(world, hammer, crt_core::DeviceDenial::NoRoom).0,
+        needs::dose_denial_words(ko, world, kind, DoseDenial::Tool(kind)),
+        uses::note_words(ko, world, DoseNote::FinishedSmoke(kind)),
+        artifacts::note_words(ko, world, artifact),
+        bombs::ticking(world, &lit),
+    ];
+    let named = |line: &String| line.contains("망치") && !line.contains("hammer");
+    let wrong: Vec<_> = lines.iter().filter(|line| !named(line)).collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    let emptied = message(containers::taken(world, &nest(false), true));
+    assert!(emptied.contains("마대자루"), "{emptied}");
+}

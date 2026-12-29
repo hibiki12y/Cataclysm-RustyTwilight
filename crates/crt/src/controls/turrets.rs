@@ -14,6 +14,7 @@ use super::{
 };
 use crate::{
     messages::Message,
+    translate::Tongue,
     view::{
         marks::Tone,
         panels::{ListPanel, PanelRow},
@@ -237,7 +238,7 @@ fn tell_setting(session: &mut Session, at: TurretRef, key: char) {
     let Some(view) = game.world.turret(at) else {
         return;
     };
-    let [ko, en] = [Language::Ko, Language::En].map(|lang| {
+    let [ko, en] = [Tongue::bundled_korean(), Language::En].map(|lang| {
         let ammo = view
             .ammo
             .map_or_else(String::new, |kind| turret_name(lang, game, kind));

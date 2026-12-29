@@ -95,8 +95,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_work", "[.][crt_native_work]") {
     who.do_read(&book);
     fresh_room();
     auto& manual = who.i_add(item::spawn("manual_mechanics"));
-    std::cout << "MEASURE work reading time_to_read " << who.time_to_read(manual, who)
-              << std::endl;
+    std::cout << "MEASURE work reading time_to_read " << who.time_to_read(manual, who) << std::endl;
     REQUIRE(who.read(&manual, true));
     work_turns(100);
     save("reading");
@@ -169,8 +168,8 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_work", "[.][crt_native_work]") {
         std::make_unique<construction_activity_actor>(bub_to_abs(site))));
     work_turns(100);
     REQUIRE(here.partial_con_at(site) != nullptr);
-    std::cout << "MEASURE work building counter " << here.partial_con_at(site)->counter
-              << " time " << to_moves<int>(bench->time) << std::endl;
+    std::cout << "MEASURE work building counter " << here.partial_con_at(site)->counter << " time "
+              << to_moves<int>(bench->time) << std::endl;
     save("building");
 
     fresh_room();

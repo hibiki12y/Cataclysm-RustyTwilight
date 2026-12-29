@@ -11,6 +11,7 @@ use super::{
     examine::{self, option, AGAIN, GATE, HARVEST, LEAVE, NO_SWIPE},
     Key, Language, ListPanel, Page, PanelMenu, Session, EXAMINE,
 };
+use crate::view::names::said_name;
 
 /// One use of the object and the words that ask for it.
 pub(super) struct Question {
@@ -236,7 +237,7 @@ pub(super) fn of(
         ),
         "vat_pour" if action == "fvat_empty" => {
             let brew = world.map().catalog().item_kind(&offer.order.pick)?;
-            let name = |language: Language| language.item_name_of(world, brew);
+            let name = |language: Language| said_name(language, world, brew);
             (
                 format!("발효통 안에 {}을(를) 넣습니까?", name(Language::Ko)),
                 format!("Set {} in the vat?", name(Language::En)),

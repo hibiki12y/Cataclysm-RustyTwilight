@@ -134,6 +134,51 @@ fn open_glasses_keep_their_drinks_on_the_ground() {
     }
 }
 
+/// BN offers to spill a drink that stands open before it takes the glass. The
+/// water must lie at the survivor's feet with its charges, and the glass must
+/// be empty in the bag after a reload.
+#[test]
+fn an_open_glass_is_spilled_and_picked_up() {
+    use crt_core::{PickupGear, PickupProblem};
+    let glass = holding("glass", json!([counted("water", 2)]));
+    let save = source(json!([]), json!([glass]));
+    let mut w = layered(&save);
+    let id = one(&w, "glass");
+    assert_eq!(w.pickup_problem(id), Some(PickupProblem::Filled));
+    assert!(w
+        .first_content(id)
+        .is_some_and(|kind| w.item_id(kind) == "water"));
+    // The hands keep the drink, and it spills when the glass is put away.
+    let mut held = w.clone();
+    let wield = held.apply(Action::EquipPickup(id, PickupGear::DropAndWield));
+    let wield = match wield {
+        Outcome::Wielded(_) => wield,
+        _ => held.apply(Action::EquipPickup(id, PickupGear::Wield)),
+    };
+    assert!(matches!(wield, Outcome::Wielded(_)), "{wield:?}");
+    let mut held = resume(&save, &held);
+    assert!(held.stow_spills(id));
+    assert_eq!(held.contents(id), w.contents(id));
+    held.apply(Action::ToggleInstance(id));
+    let held = resume(&save, &held);
+    assert_eq!((held.weapon_instance(), held.contents(id)), (None, None));
+    assert_eq!(held.instance(id).unwrap().position, None);
+    assert!(all(&held, "water")
+        .iter()
+        .all(|&it| held.instance(it).unwrap().position == Some(held.player())));
+    assert!(!all(&held, "water").is_empty());
+    let spill = w.apply(Action::EquipPickup(id, PickupGear::Spill));
+    assert!(matches!(spill, Outcome::PickedUp(_)), "{spill:?}");
+    let w = resume(&save, &w);
+    assert_eq!(w.contents(id), None);
+    assert_eq!(w.instance(id).unwrap().position, None);
+    let packs = all(&w, "water");
+    assert_eq!(packs.iter().map(|&it| w.item_units(it)).sum::<u32>(), 2);
+    for pack in packs {
+        assert_eq!(w.instance(pack).unwrap().position, Some(w.player()));
+    }
+}
+
 /// A step with automatic pickup used to bypass the manual pickup check.
 /// Walk over two glasses of the same kind and take only the empty one.
 #[test]

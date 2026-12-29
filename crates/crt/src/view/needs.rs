@@ -7,7 +7,10 @@ use crt_core::{
 };
 use unicode_width::UnicodeWidthStr;
 
-use super::{fit_name, seconds, Language, View, AMBER, DANGER, DIM, MINT, SIDEBAR_COLS, WATER};
+use super::{
+    fit_name, names::said_name, seconds, Language, View, AMBER, DANGER, DIM, MINT, SIDEBAR_COLS,
+    WATER,
+};
 
 impl Language {
     pub(super) fn cause(self, death: NeedDeath) -> &'static str {
@@ -885,10 +888,10 @@ pub(super) fn dose_denial_words(
     item: Item,
     denial: DoseDenial,
 ) -> String {
-    let item_name = language.item_name_of(world, item);
+    let item_name = said_name(language, world, item);
     match denial {
         DoseDenial::Tool(tool) | DoseDenial::Charges(tool) => {
-            let tool_name = language.item_name_of(world, tool);
+            let tool_name = said_name(language, world, tool);
             language
                 .text(
                     &format!("{item_name}: {tool_name}이(가) 필요합니다."),
@@ -914,10 +917,7 @@ pub(super) fn dose_note_words(language: Language, world: &World, note: DoseNote)
         DoseNote::Marloss(note) => tr(note.words().0, note.words().1).into(),
         DoseNote::Vitamin(note) => tr(note.words().0, note.words().1).into(),
         DoseNote::Use(note) => {
-            let name = |lang: Language| {
-                note.item()
-                    .map_or("", |item| lang.item_name_of(world, item))
-            };
+            let name = |lang: Language| note.item().map_or("", |item| said_name(lang, world, item));
             if let Some(line) = world.speech_line(note) {
                 let said = language.lookup_inline(line, None, None).unwrap_or(line);
                 return language
@@ -1018,7 +1018,7 @@ pub(super) fn dose_note_words(language: Language, world: &World, note: DoseNote)
         .into(),
         DoseNote::RadioCarGone => tr("연결된 RC카 없음.", "No radio car connected.").into(),
         DoseNote::FinishedSmoke(kind) => {
-            let name = language.item_name_of(world, kind);
+            let name = said_name(language, world, kind);
             language
                 .text(
                     &format!("{name}: 다 피웠습니다."),

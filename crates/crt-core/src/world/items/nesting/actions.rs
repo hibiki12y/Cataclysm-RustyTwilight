@@ -274,6 +274,14 @@ impl<'a> World<'a> {
         self.items.nested.insert(into, item, batch);
     }
 
+    /// A player cannot fill a bucket with solids, but a map or an imported
+    /// game can.
+    #[cfg(feature = "test-fixtures")]
+    #[doc(hidden)]
+    pub fn nest_test_item(&mut self, item: u64, into: u64) {
+        self.nest(item, into);
+    }
+
     fn attempt_put(&self, item: u64, into: u64) -> Done<'a> {
         self.check_put(item, into)?;
         let child = self.instance(item).expect("checked item");

@@ -71,7 +71,9 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_crafting", "[.][crt_native_crafti
     };
     auto* craft = find_craft();
     who.visit_items([](item* it) {
-        if (it->is_craft()) { std::cout << "MEASURE craft carried " << it->typeId().str() << std::endl; }
+        if (it->is_craft()) {
+            std::cout << "MEASURE craft carried " << it->typeId().str() << std::endl;
+        }
         return VisitResponse::NEXT;
     });
     std::cout << "MEASURE craft placed_on_floor " << (craft != nullptr) << std::endl;

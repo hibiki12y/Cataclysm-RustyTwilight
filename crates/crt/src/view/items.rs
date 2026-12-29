@@ -3,7 +3,7 @@
 
 use crt_core::{
     crafting::{GunRepairDenial, GunRepairStep, ItemWork},
-    Item, ItemInstance, Outcome, MOVES_PER_TURN,
+    Item, ItemInstance, Outcome, PickupProblem, MOVES_PER_TURN,
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -203,7 +203,7 @@ impl View {
 
     /// BN `item::tname` puts the drink in front of its vessel. Only lists of
     /// items within reach say so: a look from afar must not tell the drink.
-    fn listed_name(&self, game: &Mission, it: ItemInstance) -> ItemName {
+    pub(super) fn listed_name(&self, game: &Mission, it: ItemInstance) -> ItemName {
         let world = &game.world;
         let mut name = self.instance_name(game, it);
         if let Some((drink, servings)) = vessel_drink(world, it.id) {
@@ -373,7 +373,7 @@ impl View {
                     actions.len()
                 )),
             ),
-            self.paint(MINT, line(&self.line_name(game, it))),
+            self.paint(MINT, line(&self.listed_name(game, it).to_string())),
             line(&format!(
                 "{}   {}{}",
                 self.item_quantity(game, it),
@@ -421,15 +421,27 @@ impl View {
         } else {
             session.menu.id?
         };
-        let name = self.line_name(&session.mission, world.instance(id)?);
+        let name = self.listed_name(&session.mission, world.instance(id)?);
+        let name = name.to_string();
         let name = if choice.disposing {
             name
         } else {
             choice.target_name(name)
         };
+        let problem = choice.problem(world, session.menu.id?);
         Some(match (choice.disposing, self.language.korean()) {
-            (false, false) => format!("Not enough capacity to stash {name}."),
-            (false, true) => format!("{name} 보관 공간이 부족합니다."),
+            (false, false) => match problem {
+                Some(PickupProblem::TooHeavy) => format!("The {name} is too heavy!"),
+                Some(PickupProblem::Filled) => format!("Can't stash {name} while it's not empty"),
+                _ => format!("Not enough capacity to stash {name}."),
+            },
+            (false, true) => match problem {
+                Some(PickupProblem::TooHeavy) => format!("{name}(은)는 너무 무겁다!"),
+                Some(PickupProblem::Filled) => {
+                    format!("{name}(이)가 비어 있지 않으면 보관할 수 없습니다.")
+                }
+                _ => format!("{name} 보관 공간이 부족합니다."),
+            },
             (true, false) => format!("What do you want to do with your {name}?"),
             (true, true) => format!("손에 든 {name}, 어떻게 할까요?"),
         })
@@ -796,7 +808,7 @@ impl View {
             if let Some(prompt) = menu.letter {
                 lines.push(self.paint(WATER, line(&self.letter_prompt(prompt))));
             } else if let (Some(it), Some(i)) = (selected, index) {
-                let name = self.line_name(&session.mission, it);
+                let name = self.listed_name(&session.mission, it);
                 let count = menu.count.unwrap_or(it.count);
                 let detail = if let Some(drop) = &menu.drop {
                     let typed = drop.quantity.map_or(String::new(), |n| format!("   {n}_"));
@@ -900,6 +912,11 @@ impl View {
                         tr("처리 방법 선택", "Choose action"),
                         Err(Outcome::NoStorage),
                     ),
+                    _ if session.mission.scenario_world()
+                        && world.pickup_problem(it.id) == Some(PickupProblem::Filled) =>
+                    {
+                        (tr("처리 방법 선택", "Choose action"), Ok(MOVES_PER_TURN))
+                    }
                     Outcome::Wielded(_) => (tr("집어 들기", "Wield"), Ok(MOVES_PER_TURN)),
                     Outcome::Worn(_) => (tr("집어 입기", "Wear"), Ok(MOVES_PER_TURN)),
                     Outcome::PickedUp(_) => (take, Ok(MOVES_PER_TURN)),
@@ -921,7 +938,7 @@ impl View {
                 Err(Outcome::ContainerFull) => tr("용량 초과", "Container full").into(),
                 Err(_) => tr("수량 오류", "Invalid count").into(),
             };
-            let name = &self.line_name(&session.mission, it);
+            let name = &self.listed_name(&session.mission, it).to_string();
             if let Some((t, c)) = &tailoring {
                 let prefix = format!("{action} ×{count} {time} #{} ", it.id);
                 let tool = self

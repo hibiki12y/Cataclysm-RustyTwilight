@@ -3,7 +3,9 @@
 //! While a vehicle is grabbed every step is BN `game::grabbed_veh_move`: a step
 //! into the held part pushes, a step away drags it behind, and a step that
 //! keeps the part beside the survivor walks around it. Each move turns the
-//! vehicle into its direction with the held part as the pivot. BN turns by any
+//! vehicle into its direction with the held part as the pivot. Where that would
+//! close it over the survivor, who can stand in any part in BN, it moves
+//! without the turn. BN turns by any
 //! multiple of 15 degrees, but the eight steps of a hand only ever ask for
 //! multiples of 45, which are the headings here. Reuses `World::shoved_mass`
 //! and `World::drag_to` from `nudge.rs`.
@@ -13,7 +15,7 @@
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use super::{State, World};
+use super::{nudge::Misfit, State, World};
 use crate::{
     random::Random,
     world::{gates, movement, Monster},
@@ -451,22 +453,33 @@ impl<'a> World<'a> {
         outcome
     }
 
-    /// Put the held vehicle where it follows a step to `dest`. The error is the
-    /// square that the last try ran into.
+    /// Put the held vehicle where it follows a step to `dest`, turned if it can
+    /// be and straight if the turn would close it over the survivor. The error
+    /// is the square that the last try ran into.
     fn follow_hand(
         &mut self,
         grab: VehicleGrab,
         drag: Drag,
         dest: Point,
     ) -> Result<(), Option<Point>> {
+        let facing = self.vehicle(grab.vehicle).ok_or(None)?.facing;
         let mut hit = None;
+        let mut straight = Vec::new();
         for pose in [Some(drag.pose), drag.other].into_iter().flatten() {
             let Some(held) = dest.neighbor(pose.held) else {
                 continue;
             };
             match self.drag_to(grab.vehicle, grab.part, pose.facing, held, dest) {
                 Ok(()) => return Ok(()),
-                Err(at) => hit = at.or(hit),
+                Err(Misfit::Survivor) => straight.push(held),
+                Err(Misfit::Obstacle(at)) => hit = at.or(hit),
+            }
+        }
+        for held in straight {
+            match self.drag_to(grab.vehicle, grab.part, facing, held, dest) {
+                Ok(()) => return Ok(()),
+                Err(Misfit::Survivor) => {}
+                Err(Misfit::Obstacle(at)) => hit = at.or(hit),
             }
         }
         Err(hit)
@@ -1057,7 +1070,10 @@ mod tests {
     }
 
     /// The hood of a car is no place to stand in and no save has a survivor
-    /// there, so a push by the bumper, which would turn the car over him, fails.
+    /// there. BN turns a car that is pushed by the bumper over him. Here it moves
+    /// one square without the turn, for the time and stamina of BN, also where a
+    /// wall or the edge of the map would only be in the way of the turned car.
+    /// It stays and names the wall if that is in the way of the straight move.
     #[test]
     fn a_car_does_not_close_over_the_survivor() {
         let (mut w, id, _) = test_world(Wave::CURRENT, "car", 20);
@@ -1067,19 +1083,42 @@ mod tests {
             squares.filter(|p| p.y == 3).max_by_key(|p| p.x).unwrap()
         };
         w.player = front.neighbor(Direction::East).unwrap();
-        let handles = w.grab_handles(id);
-        let part = handles
-            .into_iter()
-            .find(|&i| {
-                let v = w.vehicle(id).unwrap();
-                v.position(v.parts[i].offset) == Some(front)
-            })
-            .unwrap();
+        ground(&mut w, at(front.x + 2, 3), "t_wall");
+        let part = {
+            let v = w.vehicle(id).unwrap();
+            let handles = w.grab_handles(id).into_iter();
+            let mut on = handles.filter(|&i| v.position(v.parts[i].offset) == Some(front));
+            on.next().unwrap()
+        };
         w.grab_vehicle(id, part).unwrap();
+        let held = w.vehicle_grab();
         let (car, stand) = (w.vehicle(id).unwrap().origin, w.player);
-        assert_eq!(w.apply(Action::Step(Direction::West)), Outcome::Blocked);
-        assert_eq!((w.vehicle(id).unwrap().origin, w.player), (car, stand));
-        assert_eq!(w.vehicle(id).unwrap().facing, Direction::East);
+        let west = |p: Point| p.neighbor(Direction::West).unwrap();
+
+        let mut walled = w.clone();
+        let rear = west_end(&w, id).1;
+        ground(&mut walled, west(rear), "t_wall");
+        let drag = walled.drag_plan(Direction::West).unwrap();
+        let hit = walled.follow_hand(held.unwrap(), drag, front);
+        assert_eq!(hit, Err(Some(west(rear))));
+        assert_eq!(
+            walled.apply(Action::Step(Direction::West)),
+            Outcome::Blocked
+        );
+        assert_eq!(
+            (walled.vehicle(id).unwrap().origin, walled.player),
+            (car, stand)
+        );
+
+        let step = w.step_moves(front, 100, false);
+        let (required, strength) = (w.drag_effort(id).unwrap().0, w.drag_strength());
+        assert_eq!(w.apply(Action::Step(Direction::West)), Outcome::Moved);
+        let v = w.vehicle(id).unwrap();
+        assert_eq!((v.origin, w.player), (west(car), west(stand)));
+        assert_eq!((v.facing, w.vehicle_grab()), (Direction::East, held));
+        let push = w.moves_charged - step;
+        let effort = 400 * required / strength;
+        assert!([effort, effort + 200].contains(&push), "{push} {effort}");
     }
 
     /// The survivor holds the front wheel to the south-east and steps
@@ -1150,7 +1189,7 @@ mod tests {
         let turns = (w.elapsed_moves / 100) as u32;
         assert_eq!(
             w.survivor.unwrap().stamina,
-            spent.stamina - burn + turns * u32::from(rules.regen)
+            spent.stamina - burn + turns * rules.regen
         );
         assert_eq!(w.moves_charged, step + 400 * required / 8);
     }

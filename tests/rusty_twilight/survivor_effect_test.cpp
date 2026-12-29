@@ -1,10 +1,10 @@
 #if defined(CATA_SDL)
 #    include "../catch/catch.hpp"
 #    include "avatar.h"
-#    include "game/bodypart.h"
 #    include "calendar.h"
 #    include "effect.h"
 #    include "game.h"
+#    include "game/bodypart.h"
 #    include "math/rng_scope.h"
 #    include "native_saves.h"
 #    include "type_id.h"
@@ -56,10 +56,9 @@ TEST_CASE_METHOD(
                 continue;
             }
             const auto& e = who.get_effect(id, bp);
-            WARN(
-                stage << " " << row.id << " " << row.part << " turns "
-                      << to_turns<int>(e.get_duration()) << " intensity " << e.get_intensity()
-                      << " permanent " << e.is_permanent());
+            WARN(stage << " " << row.id << " " << row.part << " turns "
+                       << to_turns<int>(e.get_duration()) << " intensity " << e.get_intensity()
+                       << " permanent " << e.is_permanent());
         }
     };
     for (const auto& row : rows) {

@@ -74,9 +74,9 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_item_vars", "[.][crt_native_item_
         WARN(file->typeId().str() << " digital_recipes " << file->get_var("digital_recipes"));
         WARN(file->typeId().str() << " random " << file->get_var("digital_random_recipes"));
         for (const auto& entry : digital_file_recipes(*file)) {
-            WARN(file->typeId().str() << " recipe " << entry.recipe.str() << " level "
-                                      << entry.skill_level << " skill "
-                                      << entry.recipe->skill_used.str());
+            WARN(file->typeId().str()
+                 << " recipe " << entry.recipe.str() << " level " << entry.skill_level << " skill "
+                 << entry.recipe->skill_used.str());
         }
     }
     const auto count = [&](const item& device) {

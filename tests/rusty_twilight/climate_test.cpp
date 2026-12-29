@@ -22,11 +22,10 @@ auto dump(const std::string& stage) -> void {
     auto& who = get_avatar();
     for (const auto& id : who.get_all_body_parts()) {
         const auto& part = who.get_part(id);
-        WARN(
-            stage << " " << id.id().str() << " temp_cur "
-                  << units::to_legacy_bodypart_temp(part.get_temp_cur()) << " temp_conv "
-                  << units::to_legacy_bodypart_temp(part.get_temp_conv()) << " frostbite "
-                  << part.get_frostbite_timer() << " wetness " << part.get_wetness());
+        WARN(stage << " " << id.id().str() << " temp_cur "
+                   << units::to_legacy_bodypart_temp(part.get_temp_cur()) << " temp_conv "
+                   << units::to_legacy_bodypart_temp(part.get_temp_conv()) << " frostbite "
+                   << part.get_frostbite_timer() << " wetness " << part.get_wetness());
     }
 }
 
@@ -67,9 +66,8 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_body_climate", "[.][crt_native_bo
     }
     dump("half_minute");
     // BN does not update the temperature of the eyes.
-    CHECK(
-        units::to_legacy_bodypart_temp(who.get_part(bodypart_str_id("eyes").id()).get_temp_cur())
-        == 1500);
+    CHECK(units::to_legacy_bodypart_temp(who.get_part(bodypart_str_id("eyes").id()).get_temp_cur())
+          == 1500);
     capture("half_minute");
     for (auto turn = 0; turn < 570; ++turn) {
         calendar::turn += 1_turns;

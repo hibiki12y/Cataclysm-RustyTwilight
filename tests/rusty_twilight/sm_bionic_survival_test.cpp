@@ -65,10 +65,9 @@ auto pass_turns(const int turns) -> void {
 
 auto needs(const std::string& stage) -> void {
     const auto rates = get_avatar().calc_needs_rates();
-    WARN(
-        stage << ": hunger rate " << rates.hunger << ", thirst rate " << rates.thirst
-              << ", mouth resist " << get_avatar().get_env_resist(mouth.id()) << ", eyes resist "
-              << get_avatar().get_env_resist(bodypart_str_id("eyes").id()));
+    WARN(stage << ": hunger rate " << rates.hunger << ", thirst rate " << rates.thirst
+               << ", mouth resist " << get_avatar().get_env_resist(mouth.id()) << ", eyes resist "
+               << get_avatar().get_env_resist(bodypart_str_id("eyes").id()));
 }
 
 auto activate(const std::string& name) -> void {
@@ -76,11 +75,10 @@ auto activate(const std::string& name) -> void {
     const auto before = power();
     const auto moves = who.get_moves();
     const auto ok = who.activate_bionic(who.get_bionic_state(id_of(name)));
-    WARN(
-        "activate " << name << " ok " << ok << ", cost " << before - power() << " J, moves "
-                    << moves - who.get_moves() << ", powered "
-                    << who.get_bionic_state(id_of(name)).powered << ", charge_timer "
-                    << who.get_bionic_state(id_of(name)).charge_timer);
+    WARN("activate " << name << " ok " << ok << ", cost " << before - power() << " J, moves "
+                     << moves - who.get_moves() << ", powered "
+                     << who.get_bionic_state(id_of(name)).powered << ", charge_timer "
+                     << who.get_bionic_state(id_of(name)).charge_timer);
 }
 
 auto passive(const native_saves& saves) -> void {
@@ -146,10 +144,9 @@ auto upkeep(const native_saves& saves) -> void {
         const auto start = power();
         for (auto half = 1; half <= 4; ++half) {
             pass_turns(1800);
-            WARN(
-                "leukocyte " << with << " half hour " << half << ": healthy " << who.get_healthy()
-                             << " healthy_mod " << who.get_healthy_mod() << " used "
-                             << start - power() << " J");
+            WARN("leukocyte " << with << " half hour " << half << ": healthy " << who.get_healthy()
+                              << " healthy_mod " << who.get_healthy_mod() << " used "
+                              << start - power() << " J");
         }
         if (with) {
             CHECK(who.get_healthy() == Approx(1.15496).margin(0.0001));
@@ -164,10 +161,11 @@ auto filter(const native_saves& saves) -> void {
     auto& who = get_avatar();
     rest();
     who.add_bionic(id_of("bio_blood_filter"));
-    const auto ids = {"poison",  "badpoison", "fungus",     "bloodworms", "dermatik", "stung",
-                      "pkill1",  "pkill_l",   "drunk",      "cig",        "weed_high", "visuals",
-                      "datura",  "iodine",    "adrenaline", "meth",       "antitoxin", "shakes",
-                      "formication", "tapeworm", "took_xanax", "cocaine_high"};
+    const auto ids =
+        {"poison",      "badpoison", "fungus",     "bloodworms",  "dermatik",  "stung",
+         "pkill1",      "pkill_l",   "drunk",      "cig",         "weed_high", "visuals",
+         "datura",      "iodine",    "adrenaline", "meth",        "antitoxin", "shakes",
+         "formication", "tapeworm",  "took_xanax", "cocaine_high"};
     for (const auto* name : ids) { who.add_effect(efftype_id(name), 30_minutes); }
     who.set_painkiller(40);
     who.set_stim(25);
@@ -175,9 +173,7 @@ auto filter(const native_saves& saves) -> void {
         for (const auto* name : ids) {
             const auto id = efftype_id(name);
             if (who.has_effect(id)) {
-                WARN(
-                    stage << " " << name << " " << to_turns<int>(who.get_effect_dur(id))
-                          << " s");
+                WARN(stage << " " << name << " " << to_turns<int>(who.get_effect_dur(id)) << " s");
             }
         }
         WARN(stage << " painkiller " << who.get_painkiller() << " stim " << who.get_stim());
@@ -197,9 +193,8 @@ auto filter(const native_saves& saves) -> void {
     saves.capture("filter_after");
     pass_turns(1);
     list("one turn after filter");
-    WARN(
-        "comedown " << who.has_effect(efftype_id("adrenaline_comedown")) << " "
-                    << to_turns<int>(who.get_effect_dur(efftype_id("adrenaline_comedown"))));
+    WARN("comedown " << who.has_effect(efftype_id("adrenaline_comedown")) << " "
+                     << to_turns<int>(who.get_effect_dur(efftype_id("adrenaline_comedown"))));
     saves.capture("filter_next_turn");
 }
 
@@ -210,9 +205,8 @@ auto water(const native_saves& saves) -> void {
     auto& here = get_map();
     for (const auto* name : {"mon_zombie", "mon_dog", "mon_squirrel", "mon_secubot"}) {
         const auto body = item::make_corpse(mtype_id(name));
-        WARN(
-            "corpse " << name << " " << units::to_milliliter(body->volume()) << " ml, water "
-                      << body->volume() / 500_ml);
+        WARN("corpse " << name << " " << units::to_milliliter(body->volume()) << " ml, water "
+                       << body->volume() / 500_ml);
     }
     rest();
     who.add_bionic(id_of("bio_water_extractor"));
@@ -249,32 +243,27 @@ auto faults(const native_saves& saves) -> void {
             ++seconds;
         }
         REQUIRE(who.has_effect(id));
-        WARN(
-            name << " acted after " << seconds << " s: pain " << who.get_pain() << ", power used "
-                 << 200000 - power() << " J, moves " << who.get_moves());
+        WARN(name << " acted after " << seconds << " s: pain " << who.get_pain() << ", power used "
+                  << 200000 - power() << " J, moves " << who.get_moves());
         for (const auto& bp : who.get_all_body_parts(true)) {
             if (who.has_effect(id, bp.id())) {
-                WARN(
-                    effect << " on " << bp.id().str() << " "
-                           << to_turns<int>(who.get_effect_dur(id, bp.id())) << " s");
+                WARN(effect << " on " << bp.id().str() << " "
+                            << to_turns<int>(who.get_effect_dur(id, bp.id())) << " s");
             }
         }
         if (who.has_effect(id, bodypart_str_id::NULL_ID())) {
             WARN(effect << " " << to_turns<int>(who.get_effect_dur(id)) << " s");
         }
         who.reset();
-        WARN(
-            "bonus str " << who.get_str_bonus() << " dex " << who.get_dex_bonus() << " per "
-                         << who.get_per_bonus() << " int " << who.get_int_bonus() << " speed "
-                         << who.get_speed_bonus());
+        WARN("bonus str " << who.get_str_bonus() << " dex " << who.get_dex_bonus() << " per "
+                          << who.get_per_bonus() << " int " << who.get_int_bonus() << " speed "
+                          << who.get_speed_bonus());
         saves.capture("fault_" + name.substr(4));
     };
     until("bio_itchy", "formication");
     until("bio_shakes", "shakes");
     until("bio_spasm", "downed");
-    WARN(
-        "spasm stunned "
-        << to_turns<int>(who.get_effect_dur(efftype_id("stunned"))) << " s");
+    WARN("spasm stunned " << to_turns<int>(who.get_effect_dur(efftype_id("stunned"))) << " s");
     until("bio_trip", "visuals");
     CHECK(to_turns<int>(who.get_effect_dur(efftype_id("visuals"))) == 600);
     until("bio_glowy", "glowy_led");
@@ -289,10 +278,9 @@ auto faults(const native_saves& saves) -> void {
         who.suffer();
         ++seconds;
     }
-    WARN(
-        "bio_dis_shock acted after " << seconds << " s: pain " << who.get_pain() << ", moves "
-                                     << who.get_moves() << ", power used " << 200000 - power()
-                                     << " J");
+    WARN("bio_dis_shock acted after "
+         << seconds << " s: pain " << who.get_pain() << ", moves " << who.get_moves()
+         << ", power used " << 200000 - power() << " J");
     CHECK(power() == 190000);
     saves.capture("fault_dis_shock");
 }

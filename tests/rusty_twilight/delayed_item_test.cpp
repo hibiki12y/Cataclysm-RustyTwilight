@@ -58,17 +58,18 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_delayed_items", "[.][crt_native_d
     // The player lights both furnaces through a yes/no question, which a test
     // cannot answer. Build the state that the lit furnace has, with the yield
     // of the source: (100 - (60 - 2 * fabrication)) percent of the volume.
-    const auto lit = [&](const tripoint_bub_ms& p, const std::string& furn, const std::string& id,
-                         units::volume input) {
-        here.furn_set(p, furn_id(furn));
-        const auto output = (100 - (60 - 2 * 3)) * input / 100;
-        const auto charges = itype_id(id)->charges_per_volume(output);
-        auto product = item::spawn(id, calendar::turn);
-        product->charges = charges;
-        WARN(furn << " input_ml " << to_milliliter(input) << " fabrication 3 gives " << charges
-                  << " " << id);
-        here.add_item(p, std::move(product));
-    };
+    const auto lit =
+        [&](const tripoint_bub_ms& p, const std::string& furn, const std::string& id,
+            units::volume input) {
+            here.furn_set(p, furn_id(furn));
+            const auto output = (100 - (60 - 2 * 3)) * input / 100;
+            const auto charges = itype_id(id)->charges_per_volume(output);
+            auto product = item::spawn(id, calendar::turn);
+            product->charges = charges;
+            WARN(furn << " input_ml " << to_milliliter(input) << " fabrication 3 gives " << charges
+                      << " " << id);
+            here.add_item(p, std::move(product));
+        };
     lit(kiln, "f_kiln_full", "unfinished_charcoal", 20_liter);
     lit(arc, "f_arcfurnace_full", "unfinished_cac2", 2_liter);
 
@@ -87,8 +88,9 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_delayed_items", "[.][crt_native_d
     const auto before_charge = grid.get_resource();
     REQUIRE(multicooker::start_job(*vars, grid, *rec, 2));
     const auto report_vars = [&](const std::string& when) {
-        for (const auto* key : {"ACTIVE", "RECIPE", "RESULT", "STARTTIME", "COOKTIME",
-                                "BATCHCOUNT", "PAID_PER_MIN", "CHARGE_START", "CHARGE_PER_MIN"}) {
+        for (const auto* key :
+             {"ACTIVE", "RECIPE", "RESULT", "STARTTIME", "COOKTIME", "BATCHCOUNT", "PAID_PER_MIN",
+              "CHARGE_START", "CHARGE_PER_MIN"}) {
             WARN(when << " cooker " << key << " = " << vars->get(key, std::string("(absent)")));
         }
         WARN(when << " grid charge " << grid.get_resource() << " turn "
@@ -132,10 +134,9 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_delayed_items", "[.][crt_native_d
             inside = b.contents.front().typeId().str() + " x"
                    + std::to_string(b.contents.front().charges);
         }
-        WARN(
-            row.id << " age_turns " << row.age << " -> " << b.typeId().str() << " charges "
-                   << charges << " -> " << b.charges << " contains '" << inside << "' active "
-                   << b.is_active() << " age_after_s " << to_seconds<int>(b.age()));
+        WARN(row.id << " age_turns " << row.age << " -> " << b.typeId().str() << " charges "
+                    << charges << " -> " << b.charges << " contains '" << inside << "' active "
+                    << b.is_active() << " age_after_s " << to_seconds<int>(b.age()));
         CHECK(b.typeId().str() != row.id);
         b.detach();
     }

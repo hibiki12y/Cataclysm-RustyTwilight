@@ -42,9 +42,8 @@ auto tell(const npc& guy) -> void {
         WARN(guy.name << " " << part << " hp " << guy.get_part_hp_cur(id) << "/"
                       << guy.get_part_hp_max(id));
     }
-    WARN(
-        guy.name << " power " << units::to_joule(guy.get_power_level()) << " J of "
-                 << units::to_joule(guy.get_max_power_level()) << " J");
+    WARN(guy.name << " power " << units::to_joule(guy.get_power_level()) << " J of "
+                  << units::to_joule(guy.get_max_power_level()) << " J");
 }
 
 /// Save a follower and a guard with damaged body parts, effects, bionics with power, a mutation,
@@ -106,19 +105,17 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_resident_saves", "[.][crt_native_
         tell(guard);
         const auto effect = [&](const efftype_id& id, const bodypart_str_id& part) {
             if (!follower.has_effect(id, part)) { return; }
-            WARN(
-                stage << " " << id.str() << " " << part.str() << " turns "
-                      << to_turns<int>(follower.get_effect_dur(id, part)) << " intensity "
-                      << follower.get_effect_int(id, part));
+            WARN(stage << " " << id.str() << " " << part.str() << " turns "
+                       << to_turns<int>(follower.get_effect_dur(id, part)) << " intensity "
+                       << follower.get_effect_int(id, part));
         };
         effect(disabled, bodypart_str_id("arm_l"));
         effect(bandaged, bodypart_str_id("leg_l"));
         effect(infected, bodypart_str_id("arm_l"));
         effect(shakes, bodypart_str_id::NULL_ID());
         const auto post = guard.guard_pos;
-        WARN(
-            stage << " post " << post.x() << "," << post.y() << "," << post.z() << " restock "
-                  << to_turn<int>(guard.restock));
+        WARN(stage << " post " << post.x() << "," << post.y() << "," << post.z() << " restock "
+                   << to_turn<int>(guard.restock));
         capture(stage);
     };
     report("now");

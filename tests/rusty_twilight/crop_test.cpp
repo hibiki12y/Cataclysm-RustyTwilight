@@ -16,8 +16,8 @@
 #    include "options.h"
 #    include "type_id.h"
 
-#    include <sstream>
 #    include <algorithm>
+#    include <sstream>
 #    include <string>
 #    include <vector>
 
@@ -79,11 +79,10 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_crops", "[.][crt_native_crops]") 
         auto seed = item::spawn(row.seed, birth, 1);
         seed->set_flag(flag_HIDDEN_ITEM);
         if (!row.from_cataclysm) { seed->set_age(0_turns); }
-        WARN(
-            "sow " << row.name << " bday " << to_turn<int>(seed->birthday()) << " epoch "
-                   << to_turns<int>(seed->type->seed->get_plant_epoch()) << " cataclysm "
-                   << to_turn<int>(calendar::start_of_cataclysm) << " now "
-                   << to_turn<int>(calendar::turn));
+        WARN("sow " << row.name << " bday " << to_turn<int>(seed->birthday()) << " epoch "
+                    << to_turns<int>(seed->type->seed->get_plant_epoch()) << " cataclysm "
+                    << to_turn<int>(calendar::start_of_cataclysm) << " now "
+                    << to_turn<int>(calendar::turn));
         if (row.from_cataclysm) {
             // BN leaves out a birthday at the start of the cataclysm.
             auto out = std::ostringstream{};
@@ -103,9 +102,8 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_crops", "[.][crt_native_crops]") 
                 seeds += " " + it->typeId().str() + " bday "
                        + std::to_string(to_turn<int>(it->birthday()));
             }
-            WARN(
-                stage << " turn " << to_turn<int>(calendar::turn) << " " << row.name << " at "
-                      << row.offset.x << "," << row.offset.y << " " << furn(row) << seeds);
+            WARN(stage << " turn " << to_turn<int>(calendar::turn) << " " << row.name << " at "
+                       << row.offset.x << "," << row.offset.y << " " << furn(row) << seeds);
         }
     };
     const auto update_once = [&](const plot& row) {

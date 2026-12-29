@@ -64,6 +64,45 @@ fn picking_up_sheet_materials_costs_two_turns() {
     }
 }
 
+/// A pile that is too heavy gets the same question as one that does not fit.
+/// What: the text, the only answer and its replay. Why: the pile was refused
+/// with a message, although BN lets the hands take it. How: hold an anvil that
+/// already weighs more than the survivor can carry, mark three rags, and drop
+/// the anvil for them.
+#[test]
+fn a_material_pile_that_is_too_heavy_can_be_held() {
+    let (mut game, here, _, _) = sheets(false, 0);
+    let world = &mut game.mission.world;
+    let anvil = world.place_single_by_id(here, "anvil").unwrap();
+    world.apply(crt_core::Action::EquipPickup(
+        anvil,
+        crt_core::PickupGear::Wield,
+    ));
+    assert_eq!(world.weapon_instance(), Some(anvil));
+    for _ in 0..3 {
+        world.place_single_by_id(here, "rag").unwrap();
+    }
+    let first = reload(&game);
+    let mut desk = Table::new(&game);
+    mark_sheets(&mut game, &mut desk);
+    let snap = Snapshot::for_web(&game, Default::default(), Language::En);
+    let inv = serde_json::to_value(snap.inventory.unwrap()).unwrap();
+    assert_eq!(inv["pickup"]["overflow"], "The rag (3) is too heavy!");
+    let keys: Vec<_> = snap.actions.iter().map(|row| row.key).collect();
+    assert_eq!(keys, [Some('w')]);
+    let mut game = reload(&game);
+    desk.type_keys("w2", &mut game);
+    let world = &game.mission.world;
+    let held = world.instance(world.weapon_instance().unwrap()).unwrap();
+    assert_eq!(world.item_id(held.kind), "rag");
+    assert_eq!(world.item_units(held.id), 3);
+    let anvil = world.instance(anvil).unwrap();
+    assert_eq!(anvil.position, Some(world.player()));
+    let mut replay = reload(&first);
+    replay.replay(game.commands()).unwrap();
+    assert_same(&game, &replay, "heavy rags");
+}
+
 /// The original per-id command stream must retain its old cost, including
 /// a pair of identical rags taken with separate confirmations.
 #[test]
