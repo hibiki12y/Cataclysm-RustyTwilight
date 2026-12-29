@@ -1682,6 +1682,10 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
   const choices = scenarioMoveChoices(snapshot);
   if (choices) {
     if (event.repeat) return null;
+    // Enter answers the stair and theft questions. The server knows that BN
+    // starts them on No.
+    const asks = ['yn', 'ynav'].includes(choices.map(row => row.key).join(''));
+    if (asks && key === 'Enter') return press('enter');
     if (map && key === 'Enter') return local('toggle_action_menu');
     if (map && key === 'Escape') return local('open_menu');
     if (!map && ['Escape', 'q', 'Q', ' '].includes(key)) return press('esc');
