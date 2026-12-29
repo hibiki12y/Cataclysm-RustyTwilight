@@ -73,6 +73,9 @@
   placing special driveways. At seed 42, check the dark side of an evac
   shelter wall, open and close the east curtain and remove it only once.
   Count the four nail charges, take two and verify the two left after saving.
+  Delay the reply to Apply in the pickup quantity dialog. Press Enter,
+  Escape and Down once its controls are disabled. Only the quantity command
+  may be sent. Check the keys again after the dialog closes.
   After `merge_rounds` combines physical stacks, count `loose_rounds` on
   the surviving ids. Check both ammunition and stones, including a reload.
   Walk over a stack before picking it up. New web starts leave it in place

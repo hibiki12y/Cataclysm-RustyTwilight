@@ -364,6 +364,10 @@ test('touch pickup sends one count for the physical stack and can retry a refusa
   apply.emit('click');
   const pick = { cmd: 'action', id: 'pickup/quantity/18446744073709551615/2' };
   assert.deepEqual(commands(), [pick]);
+  // Disabling the last control can move focus to the page. These keys
+  // must not confirm, cancel or navigate the list behind the dialog.
+  for (const key of ['Enter', 'Escape', 'ArrowDown']) app.key(key);
+  assert.deepEqual(commands(), [pick]);
   socket.receive({ type: 'refused', code: 'not_now', snapshot: pickupFrame().snapshot });
   apply.emit('click');
   assert.deepEqual(commands(), [pick], 'a detached control cannot submit');
@@ -374,6 +378,8 @@ test('touch pickup sends one count for the physical stack and can retry a refusa
   assert.deepEqual(commands(), [pick, { ...pick, id: 'pickup/quantity/18446744073709551615/3' }]);
   socket.receive({ type: 'snapshot', reply: 'done', snapshot: pickupFrame({ marked: 3 }).snapshot });
   assert(!button('amount')?.open);
+  app.key('ArrowDown');
+  assert.deepEqual(commands().at(-1), { cmd: 'action', id: 'pickup/key/j' });
 });
 
 /// A touch draft starts with the pending keyboard count. Invalid input,
