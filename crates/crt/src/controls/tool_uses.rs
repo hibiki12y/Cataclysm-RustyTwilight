@@ -5,6 +5,7 @@
 //! The rows stand in the use menu. A row names the action and the tool, so a
 //! replay can decide from the row alone.
 
+mod grids;
 mod robots;
 mod screens;
 
@@ -379,6 +380,20 @@ const TOOLS: &[Tool] = &[
     device("CALL_OF_TINDALOS", ("불기", "Blow")),
     device("CAN_GOO", ("쏟아버리기", "Pour out")),
     screen("ROBOTCONTROL", ("로봇 해킹", "Hack a robot"), robots::SCREEN),
+    screen(
+        "VOLTMETER",
+        ("전력망 측정", "Measure grid power"),
+        grids::VOLTMETER,
+    ),
+    device(
+        "REPORT_FLUID_GRID_CONNECTIONS",
+        ("수도망 연결 확인", "Check fluid grid connections"),
+    ),
+    screen(
+        "MODIFY_FLUID_GRID_CONNECTIONS",
+        ("수도망 연결 변경", "Modify fluid grid connections"),
+        grids::PLUMBING,
+    ),
 ];
 
 const fn device(action: &'static str, name: Text) -> Tool {
@@ -749,6 +764,10 @@ pub(crate) fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> 
     }
     if matches!(tool.aim, Aim::Device) {
         ensure!(matches!(deed, Deed::Act('.')), "no such action");
+        if action == "REPORT_FLUID_GRID_CONNECTIONS" {
+            allowed(world, &grids::PLUMBING, item)?;
+            return Ok(grids::report(game));
+        }
         return use_device(game, item, action, false);
     }
     if world.is_riding() {

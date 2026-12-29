@@ -45,6 +45,9 @@ pub const TOOL_ACTIONS: &[&str] = &[
     "CALL_OF_TINDALOS",
     "CAN_GOO",
     "ROBOTCONTROL",
+    "VOLTMETER",
+    "REPORT_FLUID_GRID_CONNECTIONS",
+    "MODIFY_FLUID_GRID_CONNECTIONS",
 ];
 
 /// BN's `usages`: a quality, the least level and the actions that it gives.

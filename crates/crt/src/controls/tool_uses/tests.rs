@@ -525,3 +525,93 @@ fn a_control_laptop_overrides_a_robot() {
     again.replay(game.commands()).unwrap();
     assert_same(&again, &game, "replayed");
 }
+
+/// Open the menu of a tool and choose rows of its pages by their numbers.
+fn choose_rows(game: &mut Session, item: u64, action: &str, rows: &[u64]) {
+    apply(game, item, action);
+    for &target in rows {
+        let row = page_row(item, action, target).unwrap();
+        game.begin(PANEL.id, row, Deed::Act('.')).unwrap();
+    }
+}
+
+#[track_caller]
+fn shows(game: &Session, text: &str) {
+    let list = current(game, Language::En).unwrap();
+    let passage = list.passage.iter().flat_map(|p| &p.paragraphs);
+    let rows = list.rows.iter().flat_map(|row| &row.cells);
+    let all: Vec<_> = passage.chain(rows).collect();
+    assert!(all.iter().any(|line| line.contains(text)), "{all:?}");
+}
+
+/// What: the voltmeter reads the grid, asks, lists the six directions, names
+/// what a connection takes, makes it and removes it again, also after a save.
+/// Why: BN `voltmeter.lua`. How: once without and once with the materials.
+#[test]
+fn a_voltmeter_connects_and_disconnects_the_grid() {
+    let start = |items: &[&str]| {
+        let (game, ids) = yard(&[], items);
+        (game, ids[0])
+    };
+    let (mut game, meter) = start(&["voltmeter"]);
+    apply(&mut game, meter, "VOLTMETER");
+    assert_eq!(title(&game), "Do you want to modify grid connections?");
+    shows(&game, "This electric grid stores 0 kJ of electric power.");
+    shows(&game, "This electric grid has no connections.");
+    choose_rows(&mut game, meter, "VOLTMETER", &[1]);
+    assert_eq!(title(&game), "Modify Grid Connections");
+    shows(&game, "Add connection in direction: north");
+    choose_rows(&mut game, meter, "VOLTMETER", &[1, 11]);
+    assert_eq!(title(&game), "You can't connect the grids.");
+    shows(&game, "You are extending a grid with 1 elements.");
+
+    let kit = |game: &mut Session<'static>| {
+        let world = &mut game.mission.world;
+        for _ in 0..4 {
+            let cable = world.map().catalog().item_kind("cable").unwrap();
+            world.give_starting_item(cable).unwrap();
+        }
+        let iron = world.map().catalog().item_kind("soldering_iron").unwrap();
+        world.give_starting_item(iron).unwrap();
+        let cell = world.map().catalog().item_kind("light_battery_cell");
+        let cell = world.give_starting_item(cell.unwrap()).unwrap();
+        world.set_initial_charge(cell, 100).unwrap();
+    };
+    let (mut game, meter) = start(&["voltmeter"]);
+    kit(&mut game);
+    choose_rows(&mut game, meter, "VOLTMETER", &[1, 11]);
+    assert_eq!(title(&game), "Are you sure?");
+    choose_rows(&mut game, meter, "VOLTMETER", &[1, 11, 41]);
+    assert_eq!(told(&game, Language::En)[0], "Grid connection established.");
+    apply(&mut game, meter, "VOLTMETER");
+    shows(&game, "This electric grid has connections: east.");
+    assert_same(&reload(&game), &game, "connected");
+    choose_rows(&mut game, meter, "VOLTMETER", &[1, 11]);
+    assert_eq!(
+        told(&game, Language::Ko)[0],
+        "전력망 연결이 제거되었습니다."
+    );
+    let (mut again, _) = start(&["voltmeter"]);
+    kit(&mut again);
+    again.replay(game.commands()).unwrap();
+    assert_same(&again, &game, "replayed");
+}
+
+/// What: the toolkit reports the plumbing of the tile and opens the list of
+/// the directions. Why: BN `report_fluid_grid_connections` and
+/// `modify_fluid_grid_connections`. How: a tile without tanks or pipes. The
+/// tests of the plumbing job cover the connection itself.
+#[test]
+fn a_toolkit_reports_the_plumbing() {
+    let (mut game, ids) = yard(&[], &["plumber_toolkit"]);
+    apply(&mut game, ids[0], "REPORT_FLUID_GRID_CONNECTIONS");
+    assert_eq!(
+        told(&game, Language::En)[0],
+        "This fluid grid has no connections. Fluid stored: 0.00/0.00 L. Fluids: empty."
+    );
+    apply(&mut game, ids[0], "MODIFY_FLUID_GRID_CONNECTIONS");
+    shows(&game, "Add fluid grid connection in direction: below");
+    choose_rows(&mut game, ids[0], "MODIFY_FLUID_GRID_CONNECTIONS", &[10]);
+    assert_eq!(title(&game), "You can't connect the grids.");
+    shows(&game, "You lack materials or tools.");
+}
