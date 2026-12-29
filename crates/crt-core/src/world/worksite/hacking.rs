@@ -67,16 +67,22 @@ impl World<'_> {
     /// Who answers an intercom on this square.
     pub fn intercom_speaker(&self, at: Point) -> Option<u32> {
         let zone = self.active_zone();
-        let classes = self.map.catalog().community_catalog().ok();
         let found = self.npcs().find(|npc| {
-            npc.zone == zone
-                && self.distance_to(npc.position, at) < 10
-                && (npc.template == "robofac_intercom"
-                    || classes
-                        .and_then(|d| d.templates().get(&npc.template))
-                        .is_some_and(|t| t.class == "NC_ROBOFAC_INTERCOM"))
+            npc.zone == zone && self.distance_to(npc.position, at) < 10 && self.intercom_voice(npc)
         });
         found.map(|npc| npc.id)
+    }
+
+    /// Whether this resident answers intercoms.
+    pub(in crate::world) fn intercom_voice(&self, npc: &crate::world::community::Npc) -> bool {
+        npc.template == "robofac_intercom"
+            || self
+                .map
+                .catalog()
+                .community_catalog()
+                .ok()
+                .and_then(|d| d.templates().get(&npc.template))
+                .is_some_and(|t| t.class == "NC_ROBOFAC_INTERCOM")
     }
 }
 

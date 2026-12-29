@@ -91,7 +91,7 @@ impl Language {
             let left = format!("{} {}", tr("남은 시간", "time left"), time(left));
             let mut detail = Vec::new();
             match &line.plan {
-                Err(words) => detail.extend([self.said(words).to_owned(), left]),
+                Err(words) => detail.extend([self.said(words), left]),
                 Ok(_) => {
                     detail.push(left);
                     detail.extend(self.work_amount(&line.ask));
@@ -123,7 +123,7 @@ impl Language {
             ];
             let mut row = PanelRow::new(offer.row(), cells);
             row.detail = match &offer.plan {
-                Err(words) => self.said(words).to_owned(),
+                Err(words) => self.said(words),
                 Ok(plan) => {
                     let mut detail = vec![if plan.moves == 0 {
                         state
@@ -132,7 +132,7 @@ impl Language {
                     }];
                     // What the job gives or costs comes before the warnings.
                     detail.extend(self.work_amount(&offer.ask));
-                    detail.extend(plan.note.as_ref().map(|note| self.said(note).to_owned()));
+                    detail.extend(plan.note.as_ref().map(|note| self.said(note)));
                     if plan.moves > 0 && offer.job.interruption == Interruption::Restart {
                         detail.push(self.restart_warning().into());
                     }
@@ -190,8 +190,12 @@ impl Language {
         list
     }
 
-    fn said(self, words: &Words) -> &str {
-        self.text(&words.ko, &words.en)
+    pub(crate) fn said(self, words: &Words) -> String {
+        if self.korean() {
+            Self::korean_names(&words.ko)
+        } else {
+            words.en.clone()
+        }
     }
 
     fn restart_warning(self) -> &'static str {
@@ -291,7 +295,7 @@ fn line(language: Language, world: &World, job: &Job, report: &WorkReport) -> St
     let spent = time(report.moves);
     let record = world.current_work().filter(|work| work.job == job.id);
     let done = record.map_or(0, percent);
-    let said: Vec<&str> = report.said.iter().map(|w| language.said(w)).collect();
+    let said: Vec<String> = report.said.iter().map(|w| language.said(w)).collect();
     let said = said.join(" ");
     let mut text = match &report.end {
         WorkEnd::Finished if said.is_empty() => {
@@ -315,7 +319,7 @@ fn line(language: Language, world: &World, job: &Job, report: &WorkReport) -> St
         WorkEnd::Stopped(words) if record.is_some() => {
             format!("{}   {name} {done}%", language.said(words))
         }
-        WorkEnd::Stopped(words) => language.said(words).into(),
+        WorkEnd::Stopped(words) => language.said(words),
     };
     if !said.is_empty() {
         text.push_str("   ");

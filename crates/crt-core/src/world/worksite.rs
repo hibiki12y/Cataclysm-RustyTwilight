@@ -3,7 +3,7 @@
 //! Git keeps the lines of both branches here, so add nothing but rows and `mod`
 //! lines.
 
-pub(super) mod alien;
+pub(in crate::world) mod alien;
 pub(in crate::world) mod dig;
 mod examine;
 mod forage;

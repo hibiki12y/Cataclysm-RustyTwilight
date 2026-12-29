@@ -16,6 +16,8 @@ const INSTALL: u64 = examine::TAKE + 20;
 const UNINSTALL: u64 = examine::TAKE + 21;
 /// The liquid in a bathtub, which has the menu of a keg.
 const STORED: u64 = examine::TAKE + 22;
+/// What can go into a smoking rack or a mill.
+const LOADING: u64 = examine::TAKE + 23;
 /// The floors follow, from -10 to 10.
 const FLOOR: u64 = examine::TAKE + 40;
 const LOWEST: i8 = -10;
@@ -62,9 +64,10 @@ fn autodoc(world: &World, at: Point, jobs: &[Offer], language: Language) -> Opti
          By continuing with the operation you accept the risks and acknowledge that you will not take any legal actions against this facility in case of an accident.\n\n\
          The following skills affect autodoc installation: Computers, First Aid, and Electronics.",
     );
-    let supplies = match language {
-        Language::Ko => format!("잔여 부목 보유량:\n팔 부목: {arms}\n다리 부목: {legs}"),
-        _ => format!("Internal supplies:\nArm splints: {arms}\nLeg splints: {legs}"),
+    let supplies = if language.korean() {
+        format!("잔여 부목 보유량:\n팔 부목: {arms}\n다리 부목: {legs}")
+    } else {
+        format!("Internal supplies:\nArm splints: {arms}\nLeg splints: {legs}")
     };
     examine::passage(&mut list, language, format!("{warning}\n\n{supplies}"));
     if world.bionics_enabled() {
@@ -82,13 +85,13 @@ fn autodoc(world: &World, at: Point, jobs: &[Offer], language: Language) -> Opti
                 "Choose installed bionic to uninstall",
             ),
         ] {
-            option(&mut list, row, key, tr(ko, en));
+            option(&mut list, row, key, language.text(ko, en));
         }
     }
     for (job, key) in TREATMENTS {
         if let Some(offer) = jobs.iter().find(|o| o.job.id == job) {
             let (ko, en) = offer.job.name;
-            option(&mut list, offer.row(), key, tr(ko, en));
+            option(&mut list, offer.row(), key, language.text(ko, en));
         }
     }
     list.action('.', tr("선택", "Select"));
@@ -137,9 +140,10 @@ fn wash(world: &World, at: Point, language: Language) -> Option<ListPanel> {
                 true => (" 및 깨끗하게 씻기", " and cleanse yourself"),
                 false => ("", ""),
             };
-            match language {
-                Language::Ko => format!("{ko}{what_ko}{and_ko}"),
-                _ => format!("Take a {en}{what_en}{and_en}"),
+            if language.korean() {
+                format!("{ko}{what_ko}{and_ko}")
+            } else {
+                format!("Take a {en}{what_en}{and_en}")
             }
         };
         option(&mut list, offer.row(), key, &label);
@@ -147,6 +151,275 @@ fn wash(world: &World, at: Point, language: Language) -> Option<ListPanel> {
     if place.bath {
         let label = tr("저장된 내용물 관리", "Manage stored contents");
         option(&mut list, STORED, '9', label);
+    }
+    list.action('.', tr("선택", "Select"));
+    Some(list)
+}
+
+/// BN `smoker_options` and `quern_examine`. The list of what to insert is a
+/// page of its own.
+fn food(game: &Session, at: Point, jobs: &[Offer], language: Language) -> Option<ListPanel> {
+    let world = &game.mission.world;
+    if !matches!(
+        world.examine_action(at),
+        Some("smoker_options" | "quern_examine")
+    ) {
+        return None;
+    }
+    let state = world.food_station(at)?;
+    let tr = |ko, en| language.text(ko, en);
+    let find = |id: &str| jobs.iter().find(|o| o.job.id == id);
+    let load = if state.mill {
+        "mill_load"
+    } else {
+        "smoker_load"
+    };
+    // A mill without water or wind says so instead of its menu.
+    let inspect = find(if state.mill {
+        "mill_inspect"
+    } else {
+        "smoker_inspect"
+    })?;
+    if inspect.plan.is_err() {
+        return None;
+    }
+    if loading(&game.panel) {
+        let title = match state.mill {
+            true => tr(
+                "방아에 무엇을 넣습니까?",
+                "Load mill with what kind of product?",
+            ),
+            false => tr(
+                "훈제 선반에 무엇을 넣습니까?",
+                "Load smoking rack with what kind of item?",
+            ),
+        };
+        let mut list = ListPanel::new(EXAMINE.id, title);
+        let keys = LETTERS.chars().map(Some).chain(std::iter::repeat(None));
+        for (offer, key) in jobs.iter().filter(|o| o.job.id == load).zip(keys) {
+            let name = offer.label.as_ref().map(|l| language.said(l));
+            let mut row = PanelRow::new(offer.row(), [name.unwrap_or_default()]);
+            row.shortcut = key;
+            row.enabled = offer.plan.is_ok();
+            if let Err(why) = &offer.plan {
+                row.detail = language.said(why);
+            }
+            list.rows.push(row);
+        }
+        list.action('.', tr("선택", "Select"));
+        return Some(list);
+    }
+    let title = match state.mill {
+        true => tr("방아로 무엇을 할까요?", "What to do with the mill?"),
+        false => tr(
+            "훈제 선반으로 무엇을 하시겠습니까:",
+            "What to do with the smoking rack:",
+        ),
+    };
+    let mut list = ListPanel::new(EXAMINE.id, title);
+    let mut add = |job: &str, key, enabled: bool, ko: &str, en: &str| {
+        if let Some(offer) = find(job) {
+            option(&mut list, offer.row(), key, language.text(ko, en));
+            if let Some(row) = list.rows.last_mut() {
+                row.enabled = enabled;
+            }
+        }
+    };
+    let free = format!("{:.2} L", state.free_ml as f64 / 1000.0);
+    let (ko, en) = if state.free_ml == 0 && state.mill {
+        (
+            "방아질할 물품을 투입합니다… 방아가 가득찼습니다".to_owned(),
+            "Insert products for milling… mill is full".to_owned(),
+        )
+    } else if state.mill {
+        (
+            format!("방아질할 물품을 투입합니다… 남은 용량은 {free} 입니다."),
+            format!("Insert products for milling… remaining capacity is {free}"),
+        )
+    } else if state.free_ml == 0 {
+        (
+            "훈연할 물품을 넣습니다... 훈제 선반이 꽉 찼습니다.".to_owned(),
+            "Insert items for smoking… smoking rack is full".to_owned(),
+        )
+    } else {
+        (
+            format!("훈연할 물품을 넣습니다... 선반의 남은 용량은 {free} 입니다."),
+            format!("Insert items for smoking… remaining capacity is {free}"),
+        )
+    };
+    let insert = PanelRow {
+        shortcut: Some(if state.mill { 'p' } else { 'f' }),
+        enabled: state.free_ml > 0 && find(load).is_some(),
+        ..PanelRow::new(LOADING, [tr(&ko, &en)])
+    };
+    if state.mill {
+        add("mill_inspect", 'i', true, "방아 살펴보기", "Inspect mill");
+        if state.empty {
+            add(
+                "mill_start",
+                'r',
+                false,
+                "고정대를 제거하고 방아질을 시작… 하려면, 우선 빻을 물품을 넣어주세요.",
+                "Remove brake and start milling… insert some products for milling first",
+            );
+        } else {
+            add(
+                "mill_start",
+                'r',
+                true,
+                "고정대를 제거하고 방아질 시작",
+                "Remove brake and start milling",
+            );
+        }
+        add(
+            "mill_brake",
+            'x',
+            true,
+            "방아에 고정대 끼우기",
+            "Apply brake to mill",
+        );
+    } else {
+        add(
+            "smoker_inspect",
+            'i',
+            true,
+            "훈제 선반 살펴보기",
+            "Inspect smoking rack",
+        );
+        let short = state.needed.saturating_sub(state.charcoal);
+        if state.empty {
+            add(
+                "smoker_start",
+                'l',
+                false,
+                "불을 붙여 훈연을 시작합니다... 우선 훈연할 물품을 넣어야 합니다.",
+                "Light up and start smoking… insert some items for smoking first",
+            );
+        } else if short > 0 {
+            add(
+                "smoker_start",
+                'l',
+                false,
+                &format!("불을 붙여 훈연을 시작합니다... 목탄이 {short} 개 더 필요합니다."),
+                &format!("Light up and start smoking… need extra {short} charges of charcoal"),
+            );
+        } else {
+            add(
+                "smoker_start",
+                'l',
+                true,
+                "불 붙이고 훈연 시작하기",
+                "Light up and start smoking",
+            );
+        }
+        add(
+            "smoker_quench",
+            'x',
+            true,
+            "목탄에 붙은 불 끄기",
+            "Quench burning charcoal",
+        );
+    }
+    if !state.running {
+        list.rows.push(insert);
+    }
+    let mut add = |job: &str, key, enabled: bool, ko: &str, en: &str| {
+        if let Some(offer) = find(job) {
+            option(&mut list, offer.row(), key, language.text(ko, en));
+            if let Some(row) = list.rows.last_mut() {
+                row.enabled = enabled;
+            }
+        }
+    };
+    add(
+        "fold_furniture",
+        'z',
+        true,
+        "훈제 선반 분해하기",
+        "Disassemble the smoking rack",
+    );
+    add(
+        "smoker_unload",
+        'e',
+        true,
+        "훈제 선반에서 물품 빼내기",
+        "Remove items from smoking rack",
+    );
+    add(
+        "mill_unload",
+        'e',
+        true,
+        "방아에서 내용물 제거",
+        "Remove products from mill",
+    );
+    if find("smoker_fuel").is_some_and(|o| o.plan.is_ok()) {
+        add(
+            "smoker_fuel",
+            'r',
+            true,
+            "목탄 보충하기",
+            "Reload with charcoal",
+        );
+    } else {
+        add(
+            "smoker_fuel",
+            'r',
+            false,
+            "목탄을 보충합니다… 하지만 갖고 있는 것이 없습니다",
+            "Reload with charcoal… you don't have any",
+        );
+    }
+    let coal = state.charcoal;
+    let (ko, en) = match state.running {
+        true => (
+            format!("훈제 선반에서 초과된 목탄 {coal}개 끄집어내기"),
+            format!("Rake out {coal} excess charges of charcoal from smoking rack"),
+        ),
+        false => (
+            format!("훈제 선반에서 목탄 {coal}개 빼내기"),
+            format!("Remove {coal} charges of charcoal from smoking rack"),
+        ),
+    };
+    add("smoker_rake", 'c', true, &ko, &en);
+    list.action('.', tr("선택", "Select"));
+    Some(list)
+}
+
+fn loading(menu: &PanelMenu) -> bool {
+    matches!(menu.pages.as_slice(), [_, page] if page.key == LOADING && page.row == LOADING)
+}
+
+pub(super) fn valid_loading(game: &Session, menu: &PanelMenu, at: Point) -> bool {
+    loading(menu)
+        && game
+            .mission
+            .world
+            .food_station(at)
+            .is_some_and(|s| !s.running)
+}
+
+/// BN `recycle_compactor` asks for the metal and then for the product. One
+/// list shows both.
+fn compactor(world: &World, at: Point, jobs: &[Offer], language: Language) -> Option<ListPanel> {
+    if world.examine_action(at) != Some("recycle_compactor") {
+        return None;
+    }
+    let tr = |ko, en| language.text(ko, en);
+    let mut list = ListPanel::new(
+        EXAMINE.id,
+        tr("어떤 금속을 재활용합니까?", "Recycle what metal?"),
+    );
+    let ready = jobs
+        .iter()
+        .filter(|o| o.job.id == "compactor_press")
+        .filter_map(|o| Some((o, o.label.as_ref()?, o.plan.as_ref().ok()?)));
+    for ((offer, label, plan), key) in ready.zip(LETTERS.chars()) {
+        let about = plan.note.as_ref().map(|n| language.said(n));
+        let row = format!("{}: {}", language.said(label), about.unwrap_or_default());
+        option(&mut list, offer.row(), key, &row);
+    }
+    if list.rows.is_empty() {
+        return None;
     }
     list.action('.', tr("선택", "Select"));
     Some(list)
@@ -177,7 +450,12 @@ fn lift(game: &Session, at: Point, language: Language) -> Option<ListPanel> {
         ),
     );
     for (floor, letter) in floors.iter().zip(LETTERS.chars()) {
-        let name = language.named(world.map().catalog(), Named::OvermapTerrain, &floor.terrain);
+        // The id of a turned building ends in its direction.
+        let data = world.map().catalog();
+        let key = data
+            .overmap_display(&floor.terrain)
+            .map_or(floor.terrain.as_str(), |(key, _, _)| key);
+        let name = language.named(data, Named::OvermapTerrain, key);
         let here = match floor.here {
             true => language.text(" (이 층)", " (this floor)"),
             false => "",
@@ -203,6 +481,8 @@ pub(super) fn list(
     autodoc(world, at, jobs, language)
         .or_else(|| wash(world, at, language).filter(|_| !managing(&game.panel)))
         .or_else(|| lift(game, at, language))
+        .or_else(|| food(game, at, jobs, language))
+        .or_else(|| compactor(world, at, jobs, language))
 }
 
 /// The recorded ride. The controls and the floor are part of the command.
@@ -265,7 +545,7 @@ impl Session<'_> {
             "intercom" => {
                 if let Some(id) = world.intercom_speaker(at) {
                     self.cancel();
-                    return self.start_distant_talk(id).map(|()| true);
+                    return self.talk_with(id).map(|()| true);
                 }
                 self.examine_message("대답이 없습니다.", "No one responds.");
             }
@@ -324,6 +604,34 @@ impl Session<'_> {
         Ok(true)
     }
 
+    /// BN says how the wash starts, and with which soap.
+    fn tell_wash(&mut self, at: Point, pick: &str) {
+        let world = &self.mission.world;
+        let Some(place) = world.wash_place(at) else {
+            return;
+        };
+        let (warm_ko, warm_en) = match (pick.starts_with("warm"), place.cold) {
+            (true, _) => ("따뜻한 물로 ", "warm "),
+            (false, true) => ("차가운 물로 ", "cold "),
+            _ => ("", ""),
+        };
+        let (what_ko, what_en) = match place.bath {
+            true => ("목욕을", "bath"),
+            false => ("샤워를", "shower"),
+        };
+        let soap = place.soap.filter(|_| pick.ends_with("cleanse"));
+        let name = soap.map(|kind| Language::En.item_name_of(world, kind).to_owned());
+        let (with_ko, with_en) = name.map_or_else(Default::default, |name| {
+            let ko = Language::korean_names(&name);
+            (format!("{ko}(을)를 이용해 "), format!(" with {name}"))
+        });
+        self.observe_message(super::Message::new(
+            super::Tone::Good,
+            &format!("{with_ko}{warm_ko}{what_ko} 시작합니다."),
+            &format!("You start taking a {warm_en}{what_en}{with_en}."),
+        ));
+    }
+
     fn dead_lift(&mut self) {
         self.examine_message(
             "승강기가 반응하지 않습니다.",
@@ -363,11 +671,20 @@ impl Session<'_> {
             self.panel.row = None;
             return self.examine_keg(at);
         }
+        if row == LOADING {
+            self.panel.pages.push(Page { key: row, row });
+            self.panel.row = food(self, at, jobs, Language::En)
+                .and_then(|menu| menu.rows.iter().find(|r| r.enabled).map(|r| r.id));
+            return Ok(());
+        }
         let washing = washing(&self.mission.world, at);
         if let Some(offer) = jobs.iter().chain(&washing).find(|o| o.row() == row) {
             if let Err(reason) = &offer.plan {
-                self.examine_message(&reason.ko, &reason.en);
+                self.examine_message(&Language::korean_names(&reason.ko), &reason.en);
                 return Ok(());
+            }
+            if offer.job.id == "wash_self" {
+                self.tell_wash(at, &offer.order.pick);
             }
             self.examine_work(at, offer)?;
             if offer.job.id == "autodoc_blood" && self.panel().is_none() {

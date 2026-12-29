@@ -429,7 +429,7 @@ fn the_nearby_work_list_presses_metal_in_a_compactor() {
             let screen = sized_frame(&game, language, cols, rows);
             let name = language.text("금속 압착", "Compact metal");
             assert!(screen.contains(name), "{screen}");
-            assert!(screen.contains("lump"), "{screen}");
+            assert!(screen.contains(language.text("덩어", "lump")), "{screen}");
         }
     }
     game.replay("/lump of steel\n.").unwrap();
