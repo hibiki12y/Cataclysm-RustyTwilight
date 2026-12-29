@@ -338,8 +338,10 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         if *deed != Deed::Act('.') {
             bail!("no such action");
         }
+        let look = super::rest::Look::new(&game.mission.world);
         game.mission
             .item_work(item, crt_core::crafting::ItemWork::Dismantle)?;
+        game.ask_about(&look, super::interrupt::Task::Item);
         return Ok(Step::Changed);
     }
     // Enter takes the preselected part; 1 to 6 name one, as in the wounds.

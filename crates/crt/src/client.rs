@@ -489,7 +489,7 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
     } else if game.menu.confirm_meal && game.mode.item_list() {
         meal_answer(cmd)
     } else {
-        cmd
+        crate::controls::interrupt::answering(game, cmd)
     };
     let act = match cmd {
         Command::Press { key } => if desk.slots.selected.is_some() {
@@ -556,6 +556,9 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
             }
             if matches!(reply, Reply::Quit) {
                 game.refused = unanswered;
+            }
+            if game.mode == Mode::Move {
+                game.ask_interrupted();
             }
             reply
         }
