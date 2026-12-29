@@ -114,7 +114,7 @@ fn examine(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
             world.register_translocator(at, text)?;
             game.tell(Message::new(
                 Tone::Plain,
-                "이동 장치를 등록했습니다.",
+                "전송 관문을 활성화합니다.",
                 "Translocator gate active.",
             ));
             Ok(Step::Changed)

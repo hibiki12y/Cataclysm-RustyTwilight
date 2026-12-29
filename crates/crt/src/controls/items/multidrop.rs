@@ -274,7 +274,7 @@ impl Session<'_> {
             self.cancel();
             self.observe_message(Message::new(
                 Tone::Warn,
-                "이곳에는 물품을 놓을 수 없습니다!",
+                "여기에 물품을 놓을 수 없습니다!",
                 "You can't place items here!",
             ));
             return Ok(());

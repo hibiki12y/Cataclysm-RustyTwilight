@@ -78,9 +78,9 @@ impl NearbyRule {
 
     pub(crate) fn label(&self, language: Language) -> &'static str {
         match self {
-            Self::Add(_) => language.text("안전 모드 차단 추가", "Add to safe mode blacklist"),
+            Self::Add(_) => language.text("안전모드 차단 추가", "Add to safe mode blacklist"),
             Self::Remove(_) => {
-                language.text("안전 모드 차단 삭제", "Remove from safe mode blacklist")
+                language.text("안전모드 차단 삭제", "Remove from safe mode blacklist")
             }
         }
     }
@@ -126,7 +126,7 @@ impl Session<'_> {
 pub(crate) const PANEL: PanelDef = PanelDef {
     id: "safe_mode",
     key: None,
-    label: ("안전 모드", "Safe mode"),
+    label: ("안전모드", "Safe mode"),
     available: |game| game.mission.world.in_wave(gates::UI_SAFE_MODE),
     open: |_| Step::Free,
     content: list,
@@ -160,9 +160,9 @@ impl RuleAttitude {
     fn parse(raw: &str) -> Result<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "" | "any" | "*" | "전체" => Ok(Self::Any),
-            "hostile" | "attack" | "h" | "적대" => Ok(Self::Hostile),
+            "hostile" | "attack" | "h" | "적대" | "적대적" => Ok(Self::Hostile),
             "neutral" | "n" | "중립" => Ok(Self::Neutral),
-            "friendly" | "friend" | "f" | "우호" => Ok(Self::Friendly),
+            "friendly" | "friend" | "f" | "우호" | "우호적" => Ok(Self::Friendly),
             other => bail!("unknown safe mode attitude {other:?}"),
         }
     }
@@ -180,9 +180,9 @@ impl RuleAttitude {
     fn label(self, language: Language) -> &'static str {
         match self {
             Self::Any => language.text("전체", "Any"),
-            Self::Hostile => language.text("적대", "Hostile"),
+            Self::Hostile => language.text("적대적", "Hostile"),
             Self::Neutral => language.text("중립", "Neutral"),
-            Self::Friendly => language.text("우호", "Friendly"),
+            Self::Friendly => language.text("우호적", "Friendly"),
         }
     }
 }
@@ -454,7 +454,7 @@ impl SafeMode {
                 );
                 Message::new(Tone::Warn, &ko, &en)
             } else {
-                let ko = format!("안전 모드: {ko} 발견!");
+                let ko = format!("안전모드: {ko} 발견!");
                 let en = format!("Safe mode: spotted {en}!");
                 Message::new(Tone::Danger, &ko, &en)
             }
@@ -620,7 +620,7 @@ pub(crate) fn list(session: &Session, menu: &PanelMenu, language: Language) -> L
     };
     let title = format!(
         "{}: {status} ({}: {})",
-        tr("안전 모드", "Safe mode"),
+        tr("안전모드", "Safe mode"),
         tr("무시", "Ign"),
         mode.ignored.len()
     );
@@ -668,9 +668,9 @@ fn manager(session: &Session, menu: &PanelMenu, language: Language) -> ListPanel
     let tr = |ko, en| language.text(ko, en);
     let mode = &session.safe_mode;
     let title = if mode.enabled {
-        tr("안전 모드 켜짐", "Safe mode ON")
+        tr("안전모드 켜짐", "Safe mode ON")
     } else {
-        tr("안전 모드 꺼짐", "Safe mode OFF")
+        tr("안전모드 꺼짐", "Safe mode OFF")
     };
     let mut list = ListPanel::new(PANEL.id, title);
     list.switched = Some(mode.enabled);
@@ -717,19 +717,19 @@ fn manager(session: &Session, menu: &PanelMenu, language: Language) -> ListPanel
     if session.mission.phase.finished() {
         return list;
     }
-    list.whole_action(TOGGLE, tr("안전 모드 켜기/끄기", "Switch safe mode"));
+    list.whole_action(TOGGLE, tr("안전모드 켜기/끄기", "Switch safe mode"));
     list.whole_action(ADD, tr("규칙 추가", "Add rule"));
     list.whole_action(DEFAULTS, tr("기본 규칙 추가", "Add default rule"));
     let chosen = menu.row.unwrap_or(1).checked_sub(1);
     if chosen.is_some_and(|at| at < mode.rules.len() as u64) {
-        list.action(NAME, tr("이름 편집", "Edit name"));
+        list.action(NAME, tr("이름 변경", "Edit name"));
         list.action(ATTITUDE, tr("태도", "Attitude"));
         list.action(DISTANCE, tr("범위", "Distance"));
         list.action(WHITELIST, tr("금지/허용", "Blacklist/whitelist"));
         list.action(DELETE, tr("제거", "Remove"));
         list.action(COPY, tr("복사", "Copy"));
-        list.action(ENABLE, tr("활성", "Enable"));
-        list.action(DISABLE, tr("비활성", "Disable"));
+        list.action(ENABLE, tr("활성화", "Enable"));
+        list.action(DISABLE, tr("비활성화", "Disable"));
         list.action(HIGHER, tr("우선순위 높이기", "Raise priority"));
         list.action(LOWER, tr("우선순위 낮추기", "Lower priority"));
     }
@@ -853,7 +853,7 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
                 game.safe_mode
                     .add_rule(&enemy.name, RuleAttitude::Any, 0, true)?;
                 (
-                    "대상을 안전 모드 허용 목록에 추가했습니다.",
+                    "대상을 안전모드 허용 목록에 추가했습니다.",
                     "Creature whitelisted.",
                 )
             } else {
@@ -870,7 +870,7 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
                     "too many ignored creatures"
                 );
                 game.safe_mode.ignored.extend(seen);
-                ("적을 무시합니다.", "Ignoring enemy!")
+                ("적 무시!", "Ignoring enemy!")
             };
             game.tell(Message::new(Tone::Info, ko, en));
             Ok(Step::Changed)

@@ -93,11 +93,11 @@ fn entries(game: &Session, page: u64, lang: Language) -> Vec<Entry> {
                 'w',
                 if set {
                     lang.text(
-                        "알람을 유지하고 기다리기",
+                        "알람 유지한 채 잠시 대기",
                         "Keep the alarm and wait a while",
                     )
                 } else {
-                    lang.text("잠시 기다리기", "Wait a while")
+                    lang.text("잠시 대기", "Wait a while")
                 },
                 Choice::Page(WAIT_TIMES),
             );
@@ -134,10 +134,7 @@ fn entries(game: &Session, page: u64, lang: Language) -> Vec<Entry> {
             if let Some(moves) = game.wait_moves(BREATH) {
                 add(
                     'w',
-                    lang.text(
-                        "숨이 돌아올 때까지 기다리기",
-                        "Wait until you catch your breath",
-                    ),
+                    lang.text("숨을 고를 때까지 대기", "Wait until you catch your breath"),
                     Choice::Wait(BREATH, moves),
                 );
             }
@@ -151,7 +148,7 @@ fn entries(game: &Session, page: u64, lang: Language) -> Vec<Entry> {
             ] {
                 add(key, lang.text(ko, en), Choice::Wait(key, minutes * MINUTE));
             }
-            add('c', lang.text("직접 입력", "Custom input"), Choice::Custom);
+            add('c', lang.text("직접 설정", "Custom input"), Choice::Custom);
         }
         _ => return rows,
     }
@@ -163,25 +160,25 @@ fn entries(game: &Session, page: u64, lang: Language) -> Vec<Entry> {
             (
                 'd',
                 now.sunrise_minutes + 15,
-                lang.text("날이 밝을 때까지 기다리기", "Wait till daylight"),
-                lang.text("새벽에 알람 설정", "Set alarm for dawn"),
+                lang.text("해 뜰 무렵까지 대기", "Wait till daylight"),
+                lang.text("해 뜰 무렵에 알람 설정", "Set alarm for dawn"),
             ),
             (
                 'n',
                 12 * 60,
-                lang.text("정오까지 기다리기", "Wait till noon"),
+                lang.text("정오까지 대기", "Wait till noon"),
                 lang.text("정오에 알람 설정", "Set alarm for noon"),
             ),
             (
                 'k',
                 now.sunset_minutes + 60,
-                lang.text("밤까지 기다리기", "Wait till night"),
-                lang.text("해질녘에 알람 설정", "Set alarm for dusk"),
+                lang.text("밤까지 대기", "Wait till night"),
+                lang.text("해 질 무렵에 알람 설정", "Set alarm for dusk"),
             ),
             (
                 'm',
                 0,
-                lang.text("자정까지 기다리기", "Wait till midnight"),
+                lang.text("자정까지 대기", "Wait till midnight"),
                 lang.text("자정에 알람 설정", "Set alarm for midnight"),
             ),
         ] {
@@ -198,14 +195,14 @@ fn entries(game: &Session, page: u64, lang: Language) -> Vec<Entry> {
             if world.alarm_at().is_some() {
                 add(
                     'x',
-                    lang.text("현재 알람 취소", "Cancel the currently set alarm."),
+                    lang.text("현재 알람 설정 취소", "Cancel the currently set alarm."),
                     Choice::CancelAlarm,
                 );
             }
         } else if let Some(moves) = game.wait_moves(WEATHER) {
             add(
                 'W',
-                lang.text("날씨가 바뀔 때까지 기다리기", "Wait till weather changes"),
+                lang.text("날씨가 바뀔 때까지 대기", "Wait till weather changes"),
                 Choice::Wait(WEATHER, moves),
             );
         }
@@ -234,8 +231,8 @@ fn content(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
             "알람 시계가 있습니다. 어떻게 하시겠습니까?",
             "You have an alarm clock. What do you want to do?",
         ),
-        ALARM_TIMES => lang.text("언제 알람을 울릴까요?", "Set alarm for when?"),
-        _ => lang.text("얼마나 기다리시겠습니까?", "Wait for how long?"),
+        ALARM_TIMES => lang.text("알람이 언제 울리도록 설정합니까?", "Set alarm for when?"),
+        _ => lang.text("얼마나 기다립니까?", "Wait for how long?"),
     };
     let title = if page != CLOCK && (page == ALARM_TIMES || world.has_watch()) {
         let now = game.mission.clock().expect("scenario clock");
@@ -300,7 +297,7 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
             let moves = custom_moves(text).ok_or_else(|| {
                 Said(Message::new(
                     Tone::Warn,
-                    "시간이 올바르지 않습니다. 단위는 s, m, h, d 중 하나를 사용하세요.",
+                    "유효하지 않은 지속시간입니다. s (초 단위), m (분 단위), h (시간 단위), d (일 단위) 접미사를 사용해주세요.",
                     "Invalid duration. Use s, m, h, or d suffixes.",
                 ))
             })?;
@@ -314,7 +311,7 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
             game.mission.world.set_alarm_in(u64::from(moves))?;
             game.tell(Message::new(
                 Tone::Good,
-                "알람을 맞췄습니다.",
+                "알람을 설정합니다.",
                 "You set your alarm.",
             ));
             return Ok(Step::Then(After::Map));
@@ -323,7 +320,7 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
             game.mission.world.clear_alarm();
             game.tell(Message::new(
                 Tone::Plain,
-                "알람을 껐습니다.",
+                "알람을 끕니다.",
                 "You cancel your alarm.",
             ));
             return Ok(Step::Then(After::Map));

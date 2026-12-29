@@ -106,7 +106,7 @@ pub(super) fn list(game: &Session, menu: &PanelMenu, lang: Language) -> ListPane
     let world = &game.mission.world;
     let draft = menu.companion_armor.as_deref();
     if draft.is_some_and(|d| !d.valid(world)) {
-        let mut list = ListPanel::new(ID, lang.text("방어구 정리", "Sort Armor"));
+        let mut list = ListPanel::new(ID, lang.text("보호구 정렬", "Sort Armor"));
         list.empty = Some(
             lang.text(
                 "동료의 방어구를 정리할 수 없습니다.",

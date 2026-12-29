@@ -76,7 +76,7 @@ fn resolve(world: &World, id: u32, key: u64) -> Option<Remedy> {
 pub(super) fn open(game: &mut Session, id: u32) {
     if game.mission.world.resident_remedies(id).is_empty() {
         game.cancel();
-        game.observe_message(Message::new(Tone::Plain, "그만둡니다.", "Never mind"));
+        game.observe_message(Message::new(Tone::Plain, "아무것도 안 함", "Never mind"));
     } else {
         game.npc_page(row(id, ITEM), None);
     }
@@ -99,7 +99,7 @@ fn denial(world: &World, npc: &Npc, kind: Item, why: &UseDenial) -> Message {
 
 pub(super) fn items(list: &mut ListPanel, world: &World, npc: &Npc, lang: Language) {
     list.title = lang
-        .text("무엇을 사용하시겠습니까?", "Use which item?")
+        .text("어떤 물품을 사용합니까?", "Use which item?")
         .into();
     let options = remedies(world, npc.id);
     // The terminal sends j and k for Down and Up, even in a lettered list.
@@ -206,7 +206,7 @@ pub(super) fn parts(list: &mut ListPanel, world: &World, npc: &Npc, key: u64, la
                 preview(world, npc.id, r, part, lang)
             } else {
                 lang.text(
-                    "이 부위에는 효과가 없습니다.",
+                    "이걸 쓰더라도 딱히 아무 효과도 없을 것 같습니다.",
                     "You don't expect any effect from using this.",
                 )
                 .into()
@@ -311,7 +311,7 @@ fn result([ko, en]: [String; 2], care: CareReport) -> Message {
     for (outcome, success, failure) in [
         (
             care.bleed,
-            ("출혈을 멈췄습니다.", "You stop the bleeding."),
+            ("상처를 지혈했습니다.", "You stop the bleeding."),
             ("출혈이 멈추지 않습니다.", "The bleeding goes on."),
         ),
         (
@@ -331,7 +331,7 @@ fn result([ko, en]: [String; 2], care: CareReport) -> Message {
         ),
         (
             (care.disinfect > 0).then_some(true),
-            ("소독했습니다.", "You disinfect the wound."),
+            ("상처를 소독했습니다.", "You disinfect the wound."),
             ("", ""),
         ),
     ] {

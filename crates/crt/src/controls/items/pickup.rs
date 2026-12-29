@@ -519,7 +519,7 @@ impl Session<'_> {
             )
         } else {
             (
-                "주변에 주울 물품이 없습니다.",
+                "근처에 집을 수 있는 것이 없습니다.",
                 "There is nothing to pick up nearby.",
             )
         };
@@ -566,7 +566,7 @@ impl Session<'_> {
         self.cancel();
         self.notice = Some(Notice::Kept(Message::new(
             Tone::Plain,
-            "그만둡니다.",
+            "아무것도 하지 않습니다.",
             "Never mind.",
         )));
     }

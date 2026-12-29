@@ -48,7 +48,7 @@ pub(in crate::controls) const FIRE: PanelDef = PanelDef {
     open: |_| Step::Free,
     content: |game, _, lang| {
         let world = &game.mission.world;
-        let mut list = ListPanel::new(FIRE.id, lang.text("무엇을 하시겠습니까?", "Do what?"));
+        let mut list = ListPanel::new(FIRE.id, lang.text("무엇을 할까요?", "Do what?"));
         for draw in world.quick_draws() {
             let Some(row) = row(&draw) else { continue };
             let name = |id| crate::view::gear::name(lang, world, id);

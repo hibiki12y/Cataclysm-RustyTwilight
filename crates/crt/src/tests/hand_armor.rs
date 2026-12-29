@@ -76,7 +76,7 @@ fn gloves_and_shield_share_the_inventory_with_torso_armor() {
         &[
             ("#13  왼팔·왼손  피복률 90%", "#13  L arm/hand  Cover 90%"),
             ("#13 한손 취급 2.60s", "#13 1H handling 2.60s"),
-            ("놓기 ×1  2.50s", "Drop ×1  2.50s"),
+            ("버리기 ×1  2.50s", "Drop ×1  2.50s"),
             ("[ 왼쪽   ] 오른쪽", "[ left   ] right"),
         ],
     );
@@ -119,7 +119,7 @@ fn moving_the_shield_changes_only_one_handed_handling() {
         &[
             ("손 부담  왼쪽 15  오른쪽 4", "Hand enc  L 15  R 4"),
             ("#12 한손 취급 1.16s", "#12 1H handling 1.16s"),
-            ("놓기 ×1  1.16s", "Drop ×1  1.16s"),
+            ("버리기 ×1  1.16s", "Drop ×1  1.16s"),
         ],
     );
     run.replay(";;15").unwrap();
@@ -130,7 +130,7 @@ fn moving_the_shield_changes_only_one_handed_handling() {
         &[
             ("손 부담  왼쪽 0  오른쪽 19", "Hand enc  L 0  R 19"),
             ("#12 한손 취급 1.12s", "#12 1H handling 1.12s"),
-            ("놓기 ×1  1.12s", "Drop ×1  1.12s"),
+            ("버리기 ×1  1.12s", "Drop ×1  1.12s"),
         ],
     );
     run.replay(".").unwrap();
@@ -140,7 +140,7 @@ fn moving_the_shield_changes_only_one_handed_handling() {
         &run,
         &[
             ("#15 양손 취급 2.69s", "#15 2H handling 2.69s"),
-            ("놓기 ×1  2.69s", "Drop ×1  2.69s"),
+            ("버리기 ×1  2.69s", "Drop ×1  2.69s"),
         ],
     );
     run.replay(".").unwrap();

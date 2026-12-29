@@ -72,7 +72,7 @@ fn row<const N: u8>(game: &Mission, v: &Vehicle, part: Option<usize>, lang: Lang
     let (state, detail) = match (f.kind, f.holds) {
         (BikeRack, Some(held)) => (held, tr("실은 차량을 내립니다", "Unloads the vehicle")),
         (BikeRack, None) => (
-            tr("비어 있음", "empty"),
+            tr("비어있음", "empty"),
             tr(
                 "옆의 좁은 탈것을 싣습니다",
                 "Loads a narrow vehicle beside it",
@@ -80,7 +80,7 @@ fn row<const N: u8>(game: &Mission, v: &Vehicle, part: Option<usize>, lang: Lang
         ),
         (Harness, Some(held)) => (held, tr("마구를 풉니다", "Unharnesses the animal")),
         (Harness, None) => (
-            tr("비어 있음", "empty"),
+            tr("비어있음", "empty"),
             tr(
                 "옆의 길든 동물을 고릅니다",
                 "Choose a tame animal beside you",
@@ -88,7 +88,7 @@ fn row<const N: u8>(game: &Mission, v: &Vehicle, part: Option<usize>, lang: Lang
         ),
         (Carrier, Some(held)) => (held, tr("풀어 줄 칸을 고릅니다", "Choose where to release")),
         (Carrier, None) => (
-            tr("비어 있음", "empty"),
+            tr("비어있음", "empty"),
             tr("옆의 동물을 고릅니다", "Choose a creature beside you"),
         ),
         _ if f.on => (tr("켜짐", "on"), String::new()),
@@ -153,7 +153,7 @@ fn act<const N: u8>(
         (FittingKind::Harness, Deed::Square(at)) => {
             let animal = world.monsters().iter().find(|m| m.position == *at);
             let Some(slot) = animal.map(|m| m.spawn_index()) else {
-                return Err(warn("그곳에는 동물이 없습니다.", "No creature there."));
+                return Err(warn("해당 위치에 대상이 없습니다.", "No creature there."));
             };
             said(world.harness_animal(vehicle, f.part, slot))?;
         }
@@ -280,7 +280,7 @@ fn fault_row<const N: usize>(
         .and_then(|&id| game.world.map().catalog().item_kind(id))
         .map(|kind| crate::view::turret_name(lang, game, kind));
     let tool = match fault.quality {
-        "SCREW" => lang.text("드라이버", "screwdriver"),
+        "SCREW" => lang.text("스크류드라이버", "screwdriver"),
         "SCREW_FINE" => lang.text("정밀 드라이버", "fine screwdriver"),
         "WRENCH" => lang.text("렌치", "wrench"),
         _ => lang.text("정밀 렌치", "fine wrench"),

@@ -666,7 +666,7 @@ fn a_riot_robot_puts_on_live_handcuffs() {
         }
     }
     assert_ne!(game.mission.world.player(), here);
-    check_frames(&game, said("전기가 옵니다", "Ouch, the cuffs"));
+    check_frames(&game, said("수갑이 전기충격", "Ouch, the cuffs"));
     assert!(game.mission.world.cuffs_state(cuffs).unwrap().remaining < 2960);
     replayed(&game, start().0);
     // Once the charge is spent the cuffs open and can be taken off.

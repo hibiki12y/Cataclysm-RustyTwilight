@@ -300,8 +300,8 @@ mod tests {
             let text = |ko: &str, en: &str| language.text(ko, en).to_owned();
             vec![
                 "Evac shelter computer".into(),
-                text("비상 안내", "Emergency Message"),
-                text("외부 전원 차단", "Disable External Power"),
+                text("비상 메시지", "Emergency Message"),
+                text("외부 전원 비활성화", "Disable External Power"),
                 text("연락처", "Contact Us"),
                 text("(불가)", "(no)"),
             ]

@@ -32,7 +32,7 @@ const FILTER: &str = "filter";
 pub(crate) const PANEL: PanelDef = PanelDef {
     id: ID,
     key: Some(')'),
-    label: ("구역 관리자", "Zone manager"),
+    label: ("영역 관리자", "Zone manager"),
     available: |game| {
         let world = &game.mission.world;
         world.in_wave(2)
@@ -67,7 +67,7 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         Deed::Act(key) => act(game, &zone, *key),
         Deed::Area(from, to) => {
             game.mission.world.place_loot_zone(row, *from, *to)?;
-            Ok(report(game, row, "구역 옮김", "Zone moved"))
+            Ok(report(game, row, "영역 옮김", "Zone moved"))
         }
         Deed::Text { field, text } => answer(game, &zone, field, text),
         Deed::Square(from) if game.mission.scenario_world() => {
@@ -126,7 +126,7 @@ fn create(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         Deed::Area(from, to) => {
             let world = &mut game.mission.world;
             let id = world.add_loot_zone(&kind, *from, *to)?;
-            Ok(report(game, id, "새 구역", "New zone"))
+            Ok(report(game, id, "새 영역", "New zone"))
         }
         _ => bail!("choose the squares of the new zone first"),
     }
@@ -149,11 +149,11 @@ fn act(game: &mut Session, zone: &LootZone, key: char) -> Result<Step> {
         }
         'e' => Step::Text {
             field: NAME,
-            label: ("구역 이름", "Zone name"),
+            label: ("영역 이름", "Zone name"),
             text: zone.name().to_owned(),
             limit: ZONE_NAME_LIMIT,
         },
-        't' => ask(KIND, "구역 종류", "Kind of zone"),
+        't' => ask(KIND, "영역 종류", "Kind of zone"),
         'o' => match zone.options() {
             ZoneOptions::None => bail!("this kind of zone has no options"),
             ZoneOptions::Filter(text) => Step::Text {
@@ -179,23 +179,23 @@ fn act(game: &mut Session, zone: &LootZone, key: char) -> Result<Step> {
         }
         'a' if zone.enabled() => {
             world.enable_loot_zone(id, false)?;
-            report(game, id, "구역 끔", "Zone off")
+            report(game, id, "영역 끔", "Zone off")
         }
         'a' => {
             world.enable_loot_zone(id, true)?;
-            report(game, id, "구역 켬", "Zone on")
+            report(game, id, "영역 켬", "Zone on")
         }
         // Nothing happens at the end of the list.
         'i' | 'n' if scenario => {
             if !manager::reorder(world, id, key == 'i')? {
                 return Ok(Step::Free);
             }
-            report(game, id, "구역 순서 바꿈", "Zone moved in the list")
+            report(game, id, "영역 순서 바꿈", "Zone moved in the list")
         }
         'u' | 'd' if !world.move_loot_zone(id, key == 'u')? => Step::Free,
-        'u' | 'd' => report(game, id, "구역 순서 바꿈", "Zone moved in the list"),
+        'u' | 'd' => report(game, id, "영역 순서 바꿈", "Zone moved in the list"),
         'x' => {
-            let text = message(game, zone, "구역 지움", "Zone deleted");
+            let text = message(game, zone, "영역 지움", "Zone deleted");
             game.mission.world.remove_loot_zone(id)?;
             game.tell(text);
             Step::Changed
@@ -211,7 +211,7 @@ fn answer(game: &mut Session, zone: &LootZone, field: &str, text: &str) -> Resul
             return Ok(Step::Free);
         }
         game.mission.world.rename_loot_zone(id, text)?;
-        return Ok(report(game, id, "구역 이름 바꿈", "Zone renamed"));
+        return Ok(report(game, id, "영역 이름 바꿈", "Zone renamed"));
     }
     let options = match (field, zone.options()) {
         (FILTER, ZoneOptions::Filter(old)) if old == text => return Ok(Step::Free),
@@ -230,7 +230,7 @@ fn answer(game: &mut Session, zone: &LootZone, field: &str, text: &str) -> Resul
                 (KIND, _) if choice == zone.kind() => return Ok(Step::Free),
                 (KIND, _) => {
                     game.mission.world.retype_loot_zone(id, &choice)?;
-                    return Ok(report(game, id, "구역 종류 바꿈", "Zone kind changed"));
+                    return Ok(report(game, id, "영역 종류 바꿈", "Zone kind changed"));
                 }
                 (SEED, _) => {
                     let options = game.mission.world.plot_options(&choice);
@@ -249,7 +249,7 @@ fn answer(game: &mut Session, zone: &LootZone, field: &str, text: &str) -> Resul
     };
     let world = &mut game.mission.world;
     world.set_loot_zone_options(id, options)?;
-    Ok(report(game, id, "구역 옵션 바꿈", "Zone options changed"))
+    Ok(report(game, id, "영역 옵션 바꿈", "Zone options changed"))
 }
 
 /// The same field with the id of the best choice in it.
