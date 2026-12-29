@@ -268,3 +268,107 @@ fn the_scenario_opens_the_log_without_entering_the_save() {
     assert_eq!(wires(&game).0["log_now"], 1);
     round_trip(&mut game);
 }
+
+/// Start the shelter survivor's first sleep attempt through the two bedtime prompts.
+fn try_sleep(game: &mut Session<'static>, alarm_row: u64) -> Table {
+    let mut table = Table::new(game);
+    table.done(Command::Action { id: "sleep".into() }, game);
+    table.press(Input::Enter, game);
+    table.done(
+        Command::Choose {
+            panel: "sleep".into(),
+            row: alarm_row,
+            action: '.',
+        },
+        game,
+    );
+    table
+}
+
+/// Closing the alarm list must not close the question opened by the first
+/// half hour. Check the player's choices, try again, then get up without
+/// spending another turn.
+#[test]
+fn sleep_retry_opens_at_each_half_hour() {
+    let half_hour = u64::from(1_800 * crt_core::MOVES_PER_TURN);
+    for alarm in [1, 3] {
+        let mut game = play("evacuee", "unemployed");
+        let mut table = try_sleep(&mut game, alarm);
+        for (check, answer) in [(1, 2), (2, 1)] {
+            assert_eq!(game.mission.world.elapsed_moves(), check * half_hour);
+            let (player, _) = wires(&game);
+            assert_eq!(player["list"]["id"], "sleep-question");
+            assert_eq!(player["list"]["rows"].as_array().unwrap().len(), 3);
+            if check == 1 {
+                assert_eq!(player["list"]["rows"][0]["selected"], true);
+            }
+            table.done(
+                Command::Choose {
+                    panel: "sleep-question".into(),
+                    row: answer,
+                    action: 'a',
+                },
+                &mut game,
+            );
+        }
+        assert_eq!(game.mission.world.elapsed_moves(), 2 * half_hour);
+        assert!(!game.mission.world.sleep_question());
+        assert!(game.panel().is_none());
+    }
+}
+
+/// Old saves could leave the attempt waiting on the map. Load that state,
+/// save again with another answer highlighted, then verify that getting up
+/// removes the question even after a reload.
+#[test]
+fn sleep_retry_restores_the_missing_question_but_keeps_an_open_selection() {
+    let (data, maps) = checkout();
+    let reload = |game: &Session| {
+        let bytes = checkpoint::encode(data, game).unwrap();
+        let loaded = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+        assert_eq!(loaded.commands(), game.commands());
+        assert_eq!(
+            loaded.mission.world.elapsed_moves(),
+            game.mission.world.elapsed_moves()
+        );
+        loaded
+    };
+    let mut game = play("evacuee", "unemployed");
+    let mut table = try_sleep(&mut game, 1);
+    assert!(game.mission.world.sleep_question());
+    game.cancel(); // Reproduce the map stored by earlier releases.
+    let mut loaded = reload(&game);
+    assert_eq!(wires(&loaded).0["list"]["id"], "sleep-question");
+    table.done(panel("look"), &mut game);
+    assert!(wires(&reload(&game)).0["look_sheet"].is_object());
+    table.press(Input::Down, &mut loaded);
+    let mut resumed = reload(&loaded);
+    assert_eq!(wires(&resumed).0["list"]["rows"][1]["selected"], true);
+    table.press(Input::Up, &mut resumed);
+    table.press(Input::Char('a'), &mut resumed);
+    let awake = reload(&resumed);
+    assert!(!awake.mission.world.sleep_question());
+    assert!(awake.panel().is_none());
+}
+
+/// An approaching zombie ends the attempt before the first question. Start
+/// next to one and check that the bedtime list still closes onto the map.
+#[test]
+fn sleep_retry_stays_closed_when_danger_ends_the_attempt() {
+    let mut game = play("evacuee", "unemployed");
+    let here = game.mission.world.player();
+    let at = Point {
+        y: here.y + 2,
+        ..here
+    };
+    assert!(game.mission.world.can_see(at));
+    game.mission.world.spawn_tutorial_zombie(at).unwrap();
+    let _table = try_sleep(&mut game, 1);
+    let world = &game.mission.world;
+    assert_eq!(
+        world.sleep_report().and_then(|report| report.ended),
+        Some(crt_core::Wake::Danger)
+    );
+    assert!(!world.sleep_question());
+    assert_eq!(game.mode, crate::controls::Mode::Move);
+}

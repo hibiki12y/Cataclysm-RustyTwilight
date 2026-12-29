@@ -1161,7 +1161,9 @@ impl Session<'_> {
     fn settle_step(&mut self, panel: &str, row: u64, step: Step) {
         let finished = self.panel().is_none();
         if let Step::Then(after) = step {
-            if !finished && !self.mission.phase.finished() {
+            // Settling the choice may have replaced this list with a new
+            // question, for example after half an hour of trying to sleep.
+            if !finished && self.panel.id == panel && !self.mission.phase.finished() {
                 self.cancel();
                 self.show_after(after);
                 if after == After::Map {

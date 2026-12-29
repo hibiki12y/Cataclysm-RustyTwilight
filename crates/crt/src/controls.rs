@@ -511,11 +511,8 @@ impl<'a> Session<'a> {
             overmap_route: None,
         };
         session.observe_scenario_edges();
-        // A save can hold an attempt to sleep that still waits for an answer.
-        if session.mission.world.sleep_question() {
-            let opened = session.open_panel("sleep-question");
-            debug_assert!(opened.is_ok(), "the question of sleep is a panel");
-        }
+        let opened = session.resume_sleep_question();
+        debug_assert!(opened.is_ok(), "the question of sleep is a panel");
         let opened = session.arrest_order();
         debug_assert!(opened.is_ok(), "the order of arrest is a panel");
         session

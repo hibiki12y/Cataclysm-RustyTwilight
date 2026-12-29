@@ -338,6 +338,15 @@ impl Session<'_> {
         Ok(())
     }
 
+    /// Older saves sometimes show the map while the survivor waits for an
+    /// answer. Keep an open menu and its selection on a normal reload.
+    pub(crate) fn resume_sleep_question(&mut self) -> Result<()> {
+        if self.mode == Mode::Move && (PANEL.available)(self) {
+            self.open_panel(ID)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn leave_sleep_question(&mut self) {
         if self.mode == Mode::Panel && self.panel.id == ID {
             self.cancel();

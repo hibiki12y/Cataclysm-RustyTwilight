@@ -2265,6 +2265,7 @@ pub fn restore_authorized<'a>(
     if let Some(menu) = list {
         session.restore_panel(menu)?;
     }
+    session.resume_sleep_question()?;
     // Older scenario saves can retain a closed peek in the last action.
     session.finish_inactive_peek();
     #[cfg(feature = "lua")]
