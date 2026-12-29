@@ -6774,6 +6774,7 @@ export function buildPauseMenuItems(state, handlers) {
     items.push({ key: bn ? '9' : 'a', label: tr(lang, '행동 메뉴', 'Action Menu'), submenu: true, run: handlers.onActions });
   }
   items.push(
+    ['distractions', bn ? '6' : '4', '작업 중단 설정 관리자', 'Distractions manager'],
     { key: bn ? 'a' : 's', label: tr(lang, `빠른 저장 (#${activeSlot + 1})`, `Quicksave (#${activeSlot + 1})`),
       disabled: !canMutate || !hasSnapshot || isDead(game), run: handlers.onSave },
   );

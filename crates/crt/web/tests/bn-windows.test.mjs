@@ -162,13 +162,15 @@ test('missions and directions use the BN windows', t => {
 test('the main menu keeps the BN keys without a clash', () => {
   const snapshot = {
     ...scenario, map: true, mode: 'move', hud: { finished: false },
-    actions: ['pickup-rules', 'safe_mode'].map(id => ({ pick: { cmd: 'panel', id } })),
+    actions: ['pickup-rules', 'safe_mode', 'distractions', 'world-mods'].map(id => ({ pick: { cmd: 'panel', id } })),
   };
   const items = buildPauseMenuItems({ role: 'player', snapshot, prefs: { language: 'en', keymap: 'bn' } }, {});
   const keys = items.map(item => item.key);
   assert.equal(new Set(keys).size, keys.length);
   const label = key => items.find(item => item.key === key)?.label;
   assert.equal(label('5'), 'Safe Mode manager');
+  assert.equal(label('6'), 'Distractions manager');
+  assert.equal(label('8'), 'Active World Mods');
   assert.equal(label('9'), 'Action Menu');
   assert.match(label('a'), /^Quicksave/);
 });
