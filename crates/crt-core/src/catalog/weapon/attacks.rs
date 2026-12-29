@@ -1,11 +1,11 @@
 //! BN's attack_statblock stores accuracy, range and typed damage.
 //! Swing cost, flags and durability belong to the physical weapon.
 use crate::{
-    fingerprint::Fingerprint, Catalog, DamageType, DamageUnit, DurabilityStats, Item,
-    ItemDefinition, WeaponStats,
+    catalog::items::assigned, fingerprint::Fingerprint, Catalog, DamageType, DamageUnit,
+    DurabilityStats, Item, ItemDefinition, WeaponStats,
 };
 use anyhow::{ensure, Context, Result};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -50,8 +50,13 @@ impl MeleeAttack {
         }
     }
     fn read(&mut self, row: &Value) -> Result<()> {
-        if let Some(to_hit) = row.get("to_hit") {
-            self.to_hit = serde_json::from_value(to_hit.clone())?;
+        for key in ["relative", "proportional"] {
+            if let Some(edit) = row.get(key) {
+                ensure!(edit.is_object(), "invalid {key} melee edit");
+            }
+        }
+        if let Some(to_hit) = assigned(row, "to_hit", self.to_hit.into(), Value::as_i64)? {
+            self.to_hit = i32::try_from(to_hit).context("invalid melee accuracy")?;
         }
         if let Some(min) = row.get("min_range") {
             self.min_range = serde_json::from_value(min.clone())?;
@@ -64,7 +69,48 @@ impl MeleeAttack {
                 .map_or(true, |max| max >= self.min_range && max > 0),
             "invalid weapon attack range"
         );
-        let damage = row.get("damage").context("missing melee damage")?;
+        if let Some(damage) = row.get("damage") {
+            self.damage.clear();
+            self.armor_percent.clear();
+            self.read_damage(damage)?;
+        }
+        ensure!(!self.damage.is_empty(), "missing melee damage");
+        if let Some(damage) = row["proportional"].get("damage") {
+            self.scale_damage(damage)?;
+        }
+        Ok(())
+    }
+
+    /// BN adds the floored change to each named type. Keep the original
+    /// penetration, armor multiplier and any unmentioned types.
+    fn scale_damage(&mut self, damage: &Value) -> Result<()> {
+        let rows = damage["values"]
+            .as_array()
+            .filter(|rows| !rows.is_empty())
+            .context("expected proportional melee damage values")?;
+        for edit in rows {
+            let kind = DamageType::deserialize(&edit["damage_type"])?;
+            let factor = edit["amount"]
+                .as_f64()
+                .filter(|&n| n >= 0.0)
+                .context("invalid melee damage factor")?;
+            let unit = self
+                .damage
+                .iter_mut()
+                .find(|u| u.kind == kind)
+                .context("missing base melee damage type")?;
+            let base = f64::from(unit.amount);
+            let amount = base + (base * (factor - 1.0)).floor();
+            ensure!(
+                (0.0..=f64::from(u16::MAX)).contains(&amount),
+                "melee damage out of range"
+            );
+            unit.amount = amount as u16;
+        }
+        Ok(())
+    }
+
+    fn read_damage(&mut self, damage: &Value) -> Result<()> {
         let units = damage.get("values").unwrap_or(damage);
         let rows = units
             .as_array()
@@ -88,14 +134,24 @@ impl MeleeAttack {
     }
 }
 impl ItemDefinition {
-    /// A local attacks array replaces the inherited map. Repeated ids
-    /// within that array edit one entry. Omitting attacks inherits it.
+    /// Older BN data supplies a complete replacement list, including an
+    /// empty list to clear attacks. Newer edits refer to named attacks
+    /// from the parent and discard only its automatically built DEFAULT.
     pub(in crate::catalog) fn edit_attacks(&mut self, row: &Value) -> Result<()> {
         let Some(list) = row.get("attacks") else {
             return Ok(());
         };
-        self.melee_attacks.clear();
-        for row in list.as_array().context("expected weapon attacks array")? {
+        let list = list.as_array().context("expected weapon attacks array")?;
+        if list.iter().any(|attack| {
+            attack.get("damage").is_none()
+                || attack.get("relative").is_some()
+                || attack.get("proportional").is_some()
+        }) {
+            self.melee_attacks.remove("DEFAULT");
+        } else {
+            self.melee_attacks.clear();
+        }
+        for row in list {
             let id = row["id"]
                 .as_str()
                 .filter(|id| !id.is_empty() && !id.chars().any(char::is_control))

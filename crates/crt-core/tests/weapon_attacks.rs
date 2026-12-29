@@ -195,6 +195,86 @@ fn inheritance_replacement_and_default_are_distinct() {
     assert_eq!(short.apply(Action::Reach(East)), Outcome::NoTarget);
 }
 
+/// BN's replica swords edit attacks by name. Reverse the two rows to check
+/// that each keeps its own reach and penetration while damage rounds down.
+#[test]
+fn inherited_attacks_adjust_accuracy_and_typed_damage() {
+    let records = json!([
+        {"type":"GENERIC","id":"saber","name":"saber","weight":"910 g","volume":"1250 ml",
+            "attacks":[
+                {"id":"CUT","to_hit":1,"max_range":1,"damage":{"values":[
+                    {"damage_type":"bash","amount":6},{"damage_type":"cut","amount":28}]}},
+                {"id":"THRUST","min_range":2,"damage":{"values":[
+                    {"damage_type":"bash","amount":6},{"damage_type":"stab","amount":28,"armor_penetration":3,"armor_multiplier":0.75}]}}
+            ]},
+        {"type":"GENERIC","id":"replica","copy-from":"saber","attacks":[
+            {"id":"THRUST","relative":{"to_hit":-1},"proportional":{"damage":{"values":[
+                {"damage_type":"stab","amount":0.1}]}}},
+            {"id":"CUT","relative":{"to_hit":-1},"proportional":{"damage":{"values":[
+                {"damage_type":"bash","amount":0.75},{"damage_type":"cut","amount":0.1}]}}}
+        ]},
+        {"type":"GENERIC","id":"repaired","copy-from":"replica","attacks":[
+            {"id":"THRUST","relative":{"to_hit":1}}
+        ]}
+    ]);
+    let d = Catalog::from_json(&records.to_string()).unwrap();
+    let original = &d.item_definition("saber").unwrap().melee_attacks["CUT"];
+    assert_eq!((original.to_hit, original.amount(Cut, 0)), (1, 28));
+    let attacks = &d.item_definition("replica").unwrap().melee_attacks;
+    let cut = &attacks["CUT"];
+    assert_eq!(
+        (cut.to_hit, cut.amount(Bash, 0), cut.amount(Cut, 0)),
+        (0, 4, 2)
+    );
+    assert_eq!(cut.max_range, Some(1));
+    let thrust = &attacks["THRUST"];
+    assert_eq!(
+        (
+            thrust.to_hit,
+            thrust.amount(Bash, 0),
+            thrust.amount(Stab, 0)
+        ),
+        (-1, 6, 2)
+    );
+    assert_eq!(
+        (thrust.min_range, thrust.unit(Stab).unwrap().penetration),
+        (2, 3)
+    );
+    assert_eq!(thrust.armor_percent[&Stab], 75);
+    let repaired = &d.item_definition("repaired").unwrap().melee_attacks;
+    assert_eq!(&repaired["CUT"], cut);
+    assert_eq!(repaired["THRUST"].to_hit, 0);
+    assert_eq!(repaired["THRUST"].damage, thrust.damage);
+}
+
+/// A missing base or a bad scale must still stop the load. Try each
+/// malformed edit on a weapon with one known attack and damage type.
+#[test]
+fn inherited_attacks_reject_missing_damage_and_invalid_edits() {
+    for edit in [
+        json!({"id":"UNKNOWN","relative":{"to_hit":1}}),
+        json!({"id":"CUT","relative":{"to_hit":2147483647}}),
+        json!({"id":"CUT","relative":false}),
+        json!({"id":"CUT","proportional":0.5}),
+        json!({"id":"CUT","proportional":{"damage":{"values":[]}}}),
+        json!({"id":"CUT","proportional":{"damage":{"values":[{"damage_type":"cut"}]}}}),
+        json!({"id":"CUT","proportional":{"damage":{"values":[{"damage_type":"cut","amount":-0.5}]}}}),
+        json!({"id":"CUT","proportional":{"damage":{"values":[{"damage_type":"cut","amount":1e9}]}}}),
+    ] {
+        let records = json!([
+            {"type":"GENERIC","abstract":"saber","name":"saber",
+                "attacks":[{"id":"CUT","to_hit":1,"damage":{"damage_type":"cut","amount":28}}]},
+            {"type":"GENERIC","id":"replica","copy-from":"saber","attacks":[edit]}
+        ]);
+        let error = Catalog::from_json(&records.to_string()).unwrap_err();
+        let attack = edit["id"].as_str().unwrap();
+        assert!(
+            format!("{error:#}").contains(&format!("melee attack {attack}")),
+            "{edit} failed for the wrong reason: {error:#}"
+        );
+    }
+}
+
 /// Explicit out-of-range attacks cost no stamina, time or roll. Auto then
 /// chooses a valid attack and a save resumes with the identical combat log.
 #[test]
