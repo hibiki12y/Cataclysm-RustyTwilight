@@ -134,6 +134,10 @@ pub struct NativeItemState {
         skip_serializing_if = "Option::is_none"
     )]
     pub running: Option<u32>,
+    /// The running tool took its cell from its own contents. A loose cell
+    /// borrowed on activation, or a running tool in an older save, omits this.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub loaded_cell: bool,
     /// Remaining BN `item_counter` turns for an imported active non-food item.
     /// Counts down once per second and ends once.
     #[serde(
@@ -415,6 +419,7 @@ impl NativeItemState {
     /// Named variables of a bounded size, and no gun inside a magazine.
     pub fn valid(&self) -> bool {
         *self != Self::default()
+            && (!self.loaded_cell || self.running.is_some())
             && self.fuse != Some(0)
             && self.counter != Some(0)
             && self.rounds.map_or(true, |n| self.fuse.is_some() && n <= 26)

@@ -963,6 +963,11 @@ impl World<'_> {
         let draws = tool
             .is_some_and(|d| d.power_draw > 0 || d.turns_per_charge > 0 || d.charges_per_use > 0);
         ensure!(
+            !rec.object.native.as_ref().is_some_and(|s| s.loaded_cell)
+                || (tool.is_some() && rec.magazine.is_some()),
+            "loaded cell without a running tool and its cell"
+        );
+        ensure!(
             !draws || rec.magazine.is_some(),
             "a running tool without its cell"
         );

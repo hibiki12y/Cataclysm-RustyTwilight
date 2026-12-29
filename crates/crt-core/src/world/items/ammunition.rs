@@ -227,9 +227,16 @@ impl World<'_> {
         if let Some(mag) = storage.installed.get(&id) {
             holder = mag.id;
             let def = self.item_definition(mag.batch.kind).expect("magazine");
-            // The cell in a running tool has no well.
-            let well = self.map.catalog().gun_stats(kind);
-            let well = well.map_or(0, |gun| gun.magazine_well_ml);
+            // A running tool keeps the well its loaded cell occupied when off.
+            // A borrowed cell still needs room in the pack when it returns.
+            let well = if self.item_state(id).is_some_and(|state| state.loaded_cell) {
+                self.item_definition(kind).map_or(0, |d| d.magazine_well_ml)
+            } else {
+                self.map
+                    .catalog()
+                    .gun_stats(kind)
+                    .map_or(0, |gun| gun.magazine_well_ml)
+            };
             extra_weight = def.weight_for(1);
             volume = volume.saturating_add(def.volume_for(1).saturating_sub(well));
         }

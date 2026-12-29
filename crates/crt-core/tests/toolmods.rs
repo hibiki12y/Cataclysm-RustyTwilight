@@ -241,6 +241,32 @@ fn a_built_in_charge_is_unloaded_first() {
         .is_err());
 }
 
+/// A 500 ml cell sticks 400 ml out of the flashlight's original 100 ml well.
+/// Fit a real adapter and check that switching on keeps the overhang and mass.
+#[test]
+fn an_oversize_cell_only_partly_fits_the_running_lamp() {
+    let (mut w, [cell]) = charged([("medium_battery_cell", 40)]);
+    let lamp = give(&mut w, "flashlight");
+    let part = give(&mut w, MEDIUM_MOD);
+    fit(&mut w, lamp, part);
+    w.load_tool_cell(lamp, cell).unwrap();
+    // 200 g lamp, 142 g adapter, 750 g cell.
+    let size = |w: &World| w.dimensions(w.instance(lamp).unwrap());
+    assert_eq!(size(&w), (1_092_000, 500));
+    let before = w.load();
+    let slot = w
+        .item_uses()
+        .into_iter()
+        .find(|it| it.item == lamp)
+        .unwrap()
+        .slot;
+    w.use_item(lamp, slot).unwrap();
+    let w = reload(&w);
+    assert_eq!(w.running_charges(lamp), Some(39));
+    assert_eq!(size(&w), (1_092_000, 500));
+    assert_eq!(w.load(), before);
+}
+
 /// Acceptance 2 and 3: the medium mod replaces the light cells of a flashlight
 /// with the medium ones, which power it. The car battery mod of a soldering
 /// iron also takes every cell that reloads_like a listed one, as BN loads it.

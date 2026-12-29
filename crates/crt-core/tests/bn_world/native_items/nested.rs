@@ -486,12 +486,22 @@ fn nested_contents_cells_power_their_tool() {
         .slot;
     w.use_item(lamp, slot).unwrap();
     assert!(w.tool_running(lamp));
-    let w = resume(&save, &w);
+    let mut w = resume(&save, &w);
     assert!(
         children(&w, lamp).is_empty(),
         "the cell moved into the lamp"
     );
     assert!(w.instance(inner).is_none());
+    assert_eq!(
+        w.battery(one(&w, "light_battery_cell")).unwrap().charges,
+        100
+    );
+
+    // Switching the imported lamp off puts the original cell back inside.
+    w.use_item(lamp, slot).unwrap();
+    let w = resume(&save, &w);
+    assert_eq!(children(&w, lamp), [inner]);
+    assert_eq!(w.battery(inner).unwrap().charges, 39);
     assert_eq!(
         w.battery(one(&w, "light_battery_cell")).unwrap().charges,
         100

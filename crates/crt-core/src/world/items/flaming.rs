@@ -147,8 +147,7 @@ impl<'a> World<'a> {
             .as_deref()
             .and_then(|target| self.map.catalog().item_kind(target))?;
         let mut next = self.clone();
-        next.set_running(id, None);
-        next.eject_tool_cell(id);
+        next.stop_tool_power(id, Some(to));
         next.retype(id, to);
         if next.check_item(id).is_err() {
             return Some(Err(UseDenial::KeepsState));

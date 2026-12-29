@@ -1084,6 +1084,7 @@ impl Outfit {
                         }
                     }
                     world.install_magazine(id, cell_id);
+                    world.mark_loaded_cell(id);
                     continue;
                 }
                 // BN stores a mission file inside its digital medium. Keep
