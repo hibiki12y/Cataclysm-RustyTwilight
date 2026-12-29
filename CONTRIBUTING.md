@@ -22,7 +22,7 @@ The policy is about code, not about people. The [Code of Conduct](CODE_OF_CONDUC
 - Ask the AI for proof, and question results that look too good.
 - Decide what is merged, released and deployed.
 
-[Open an issue](https://github.com/hibiki12y/Cataclysm-RustyTwilight/issues/new/choose) for a bug, a difference from Bright Nights or a goal. You may write in English or Korean, and you do not need to propose code.
+[Open an issue](https://github.com/hibiki12y/Cataclysm-RustyTwilight/issues/new/choose) for a bug, a difference from Bright Nights or a goal. You may write in English or Korean, and you do not need to propose code. [Report a security problem privately](https://github.com/hibiki12y/Cataclysm-RustyTwilight/security/advisories/new).
 
 ## Send a change
 

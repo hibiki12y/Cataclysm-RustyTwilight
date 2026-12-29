@@ -22,7 +22,7 @@
 - AI에게 근거를 요구하고, 지나치게 좋아 보이는 결과를 의심합니다.
 - 병합, 릴리스, 배포를 결정합니다.
 
-버그, Bright Nights와 다른 점, 바라는 목표는 [이슈로 알려 주세요](https://github.com/hibiki12y/Cataclysm-RustyTwilight/issues/new/choose). 한국어로 적어도 되고, 코드를 제안할 필요는 없습니다.
+버그, Bright Nights와 다른 점, 바라는 목표는 [이슈로 알려 주세요](https://github.com/hibiki12y/Cataclysm-RustyTwilight/issues/new/choose). 한국어로 적어도 되고, 코드를 제안할 필요는 없습니다. 보안 문제는 [비공개로 신고해 주세요](https://github.com/hibiki12y/Cataclysm-RustyTwilight/security/advisories/new).
 
 ## 변경 보내기
 
