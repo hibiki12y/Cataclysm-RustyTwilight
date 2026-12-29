@@ -815,7 +815,7 @@ fn kit_plan(
     }
     if world.ridden_animal().is_some() {
         return Err(Words::new(
-            "타고 있는 동안에는 할 수 없습니다.",
+            "탑승 중에는 할 수 없습니다.",
             "You cannot do that while mounted.",
         ));
     }
