@@ -1377,6 +1377,13 @@ impl<'a> Session<'a> {
                         }
                     });
             }
+            // Manual scenarios use the same one-square selection as the
+            // browser. Old g + id replays and comma keep physical ids.
+            (true, Mode::Move, 'g')
+                if self.mission.world.manual_pickup() && matches!(origin, KeyOrigin::Player) =>
+            {
+                return self.scenario_action("pickup");
+            }
             (true, Mode::Move, 'g') => ',',
             (true, Mode::Move, '>') => '[',
             (true, Mode::Move, '<') => ']',

@@ -12,7 +12,7 @@ use crate::view::names::label;
 mod comparison;
 mod multidrop;
 mod pickup;
-pub(crate) use pickup::PAGE as PICKUP_PAGE;
+pub(crate) use pickup::{PickupRow, PAGE as PICKUP_PAGE};
 pub(super) mod selector;
 pub(crate) use selector::Rating;
 pub(crate) mod stacks;

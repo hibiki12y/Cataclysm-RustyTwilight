@@ -781,6 +781,9 @@
   Use the shelter from `web::creation::tests::travel` for capacity prompts.
   The shelter in `client::tests` starts with automatic pickup. Check both
   question stages before and after a save, including the item in hand.
+  Compare physical terminal `g` with the browser's `pickup` action in a
+  manual scenario. Check a typed quantity and a saved mark separately
+  from the comma list and from old `g` replays that use physical ids.
 - When testing mission rewards, reject a second hand-in and compare
   the saved bytes as well as the report. Activate combat before hazard
   fields in tests that ride an animal received as a mission reward.

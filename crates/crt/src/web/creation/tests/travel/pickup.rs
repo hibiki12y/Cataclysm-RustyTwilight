@@ -558,7 +558,7 @@ fn pickup_overflow_empty_hands_and_partial_selection_preserve_other_copies() {
     reload(&loaded);
 }
 
-/// Terminal g takes one typed id at a time. Selecting a non-leading
+/// The comma command takes one typed id at a time. Selecting a non-leading
 /// copy must ask before equipping while a replay runs straight through.
 #[test]
 fn pickup_overflow_preserves_the_terminal_id_and_old_replay() {
@@ -569,15 +569,18 @@ fn pickup_overflow_preserves_the_terminal_id_and_old_replay() {
     let mut desk = Table::new(&game);
     let mut replay = reload(&game);
     let before = game.mission.world.elapsed_moves();
-    desk.type_keys(&format!("g{first}"), &mut game);
+    desk.type_keys(&format!(",{first}"), &mut game);
     desk.press(Input::Esc, &mut game);
     assert_eq!(game.mode, Mode::Move);
     assert_eq!(game.mission.world.elapsed_moves(), before);
-    desk.type_keys(&format!("g{first}"), &mut game);
+    let mut legacy = reload(&game);
+    desk.type_keys(&format!(",{first}"), &mut game);
     desk.press(Input::Enter, &mut game);
+    legacy.replay(&format!("g{first}.")).unwrap();
+    assert_same(&game, &legacy, "legacy single-item g replay");
     assert_eq!(game.mode, Mode::Move);
     assert_eq!(game.commands(), format!(",{first}."));
-    desk.type_keys(&format!("g{selected}"), &mut game);
+    desk.type_keys(&format!(",{selected}"), &mut game);
     desk.press(Input::Enter, &mut game);
     assert_eq!(game.menu.id, Some(selected));
     assert_eq!(
@@ -599,4 +602,102 @@ fn pickup_overflow_preserves_the_terminal_id_and_old_replay() {
     );
     replay.replay(restored.commands()).unwrap();
     assert_same(&replay, &restored, "chosen terminal copy");
+}
+
+/// The physical g and the browser's pickup action must group the same
+/// sheets, mark them with Right and pause before equipping the second.
+#[test]
+fn terminal_pickup_groups_and_marks_the_same_rows_as_the_browser() {
+    let (mut game, _, _, _) = sheets(true, 2);
+    let mut web = reload(&game);
+    let mut desk = Table::new(&game);
+    desk.press(Input::Char('g'), &mut game);
+    desk.done(action("pickup"), &mut web);
+    assert!(game.menu.pickup.is_some(), "g opened the single-item list");
+    assert_same(&game, &web, "open");
+    desk.press(Input::Right, &mut game);
+    desk.done(action("pickup/key/l"), &mut web);
+    assert_same(&game, &web, "mark both sheets");
+    crate::controls::gear_testing::check_frames(&game, |lang| {
+        vec![
+            lang.text("줍기 1/1", "PICK 1/1").into(),
+            "> a +".into(),
+            "2/2".into(),
+            lang.text("Enter 줍기 (2)", "Enter Pick up (2)").into(),
+        ]
+    });
+    let mut cancel = reload(&game);
+    desk.press(Input::Left, &mut cancel);
+    assert_eq!(cancel.menu.pickup_load(&cancel.mission.world).0, 0);
+    desk.press(Input::Esc, &mut cancel);
+    assert_eq!(cancel.mode, Mode::Move);
+    assert!(cancel.commands().is_empty());
+    desk.press(Input::Enter, &mut game);
+    desk.done(action("pickup/key/."), &mut web);
+    assert_same(&game, &web, "collect the first sheet");
+    assert!(game.menu.pickup.as_ref().unwrap().overflow.is_some());
+}
+
+/// Tearing down a shelter curtain leaves a four-charge nail pack. Select
+/// one sheet, filter it out and take two nails after a save in the number.
+#[test]
+fn terminal_pickup_keeps_partial_charges_and_hidden_marks_on_resume() {
+    let (mut game, _, _, _) = sheets(true, 0);
+    let w = &mut game.mission.world;
+    let window = w.player().neighbor(Direction::East).unwrap();
+    w.tear_down_curtains(window).unwrap();
+    let before = w.elapsed_moves();
+    let mut replay = reload(&game);
+    let mut desk = Table::new(&game);
+    desk.press(Input::Char('g'), &mut game);
+    let rows = game.menu.pickup_rows(&game.mission.world);
+    assert_eq!(rows.len(), 4);
+    let first = rows[0].item.id;
+    let nails = rows[2].item.id;
+    assert_eq!(rows[0].units, 2);
+    assert_eq!(rows[2].units, 4);
+    assert_eq!(game.mission.world.item_id(rows[2].item.kind), "nail");
+    crate::controls::gear_testing::check_frames(&game, |lang| {
+        vec![
+            lang.text("줍기 1/4", "PICK 1/4").into(),
+            "×2".into(),
+            "×4".into(),
+            "0.63/6.50 L".into(),
+        ]
+    });
+    desk.type_keys("1l/nail", &mut game);
+    assert!(game.editing());
+    desk.press(Input::Enter, &mut game);
+    desk.type_keys("20", &mut game);
+    desk.press(Input::Backspace, &mut game);
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    assert!(game.commands().is_empty());
+    let mut loaded = reload(&game);
+    crate::controls::gear_testing::check_frames(&loaded, |lang| {
+        vec![
+            lang.text("수량 2_", "Qty 2_").into(),
+            "nail".into(),
+            lang.text("Enter 줍기 (1)", "Enter Pick up (1)").into(),
+        ]
+    });
+    desk.press(Input::Right, &mut loaded);
+    let (marked, preview) = loaded.menu.pickup_load(&loaded.mission.world);
+    assert_eq!(marked, 3);
+    crate::controls::gear_testing::check_frames(&loaded, |lang| {
+        vec![
+            "> a #".into(),
+            "2/4".into(),
+            lang.text("Enter 줍기 (3)", "Enter Pick up (3)").into(),
+        ]
+    });
+    let mut ready = reload(&loaded);
+    desk.press(Input::Enter, &mut ready);
+    let w = &ready.mission.world;
+    assert_eq!(w.item_units(nails), 2);
+    assert_eq!(w.instance(nails).unwrap().position, Some(w.player()));
+    assert_eq!(w.instance(first).unwrap().position, None);
+    assert_eq!(w.instance(first + 1).unwrap().position, Some(w.player()));
+    assert_eq!(w.load(), preview);
+    replay.replay(ready.commands()).unwrap();
+    assert_same(&ready, &replay, "sheet plus two nails");
 }

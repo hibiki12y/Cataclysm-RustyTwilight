@@ -2473,6 +2473,8 @@ impl View {
         } else if let Some(rows) = self.list_rows(session, cols, rows) {
             lines.extend(rows.iter().map(|row| self.painted(&row.line)));
             lines.push(self.list_keys(session));
+        } else if session.mode == Mode::Nearby && session.menu.pickup.is_some() {
+            lines.extend(self.pickup_lines(session, cols, rows));
         } else if session.mode.item_list() {
             let items = session.menu.rows(&game.world, session.mode);
             if session.notice.is_none() && hands::has_hand_gear(game) {

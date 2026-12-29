@@ -20,6 +20,7 @@ pub(crate) mod browser;
 mod cells;
 pub(super) mod comparison;
 mod information;
+mod pickup;
 
 /// Preserve exact measurements when a long name and the item state
 /// compete for space. Only use whole kilograms and litres.
@@ -405,24 +406,6 @@ impl View {
         let width = usize::from(cols.min(85) - 4);
         let line = |text: &str| format!("  {}", fit_name(text, width));
         let rule = self.paint(DIM, line(&"─".repeat(width)));
-        if let Some(question) = self.pickup_question(session) {
-            let wrap = |text: &str| super::panels::wrap(text, width);
-            let mut lines = wrap(&question)
-                .iter()
-                .map(|s| self.paint(AMBER, line(s)))
-                .collect::<Vec<_>>();
-            lines.push(rule);
-            for option in self.language.choices(session) {
-                let key = option.key.expect("pickup option");
-                lines.extend(
-                    wrap(&format!("[{key}] {}", option.label))
-                        .iter()
-                        .map(|s| line(s)),
-                );
-            }
-            lines.push(line(tr("[Esc] 그만두기", "[Esc] Cancel pickup")));
-            return lines;
-        }
         let index = menu.index(items);
         let selected = index.map(|i| items[i]);
         let stacks = menu.stacks(world, session.mode);

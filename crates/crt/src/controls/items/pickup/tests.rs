@@ -194,6 +194,7 @@ fn the_pickup_list_tells_charges() {
     let mut desk = Table::new(&game);
     desk.done(action("pickup_all"), &mut game);
     let view = sheet(&game, &desk, Language::En);
+    crate::controls::gear_testing::check_frames(&game, |_| vec![charge.clone()]);
     for row in view["rows"].as_array().unwrap() {
         let told = row["id"].as_str() == Some(&phone.to_string());
         let expected = if told { charge.as_str() } else { "×1" };
@@ -266,6 +267,12 @@ fn choose_between_cargo_and_ground_at_one_target() {
     assert_eq!(game.pickup_targets(), [at]);
     desk.done(action("pickup"), &mut game);
     assert_eq!(sheet(&game, &desk, Language::En)["pickup"]["cargo"], true);
+    crate::controls::gear_testing::check_frames(&game, |lang| {
+        vec![
+            lang.text("> [1] 짐칸", "> [1] Cargo").into(),
+            lang.text("[2] 바닥", "[2] Ground").into(),
+        ]
+    });
     let mut copy = reload(&game);
     desk.press(Input::Down, &mut copy);
     assert_eq!(sheet(&copy, &desk, Language::En)["pickup"]["cargo"], false);
@@ -476,6 +483,12 @@ fn paging_and_two_letter_shortcuts_keep_the_physical_cursor() {
     desk.done(key(']'), &mut game);
     assert_eq!(game.menu.id, Some(rows[PAGE].item.id));
     assert_eq!(sheet(&game, &desk, Language::En)["offset"], PAGE);
+    crate::controls::gear_testing::check_frames(&game, |lang| {
+        vec![
+            format!("{}/{}", PAGE + 1, rows.len()),
+            lang.text("Enter 줍기 (0)", "Enter Pick up (0)").into(),
+        ]
+    });
     desk.done(key('['), &mut game);
     assert_eq!(game.menu.id, Some(rows[0].item.id));
     for ch in ['`', 'b', '\u{8}', 'a', ','] {

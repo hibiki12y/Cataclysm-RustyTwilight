@@ -9,7 +9,10 @@ use super::comparison::ComparedItem;
 use crate::{
     client::Command,
     controls::{
-        items::stacks::{fold, ItemStack},
+        items::{
+            stacks::{fold, ItemStack},
+            PickupRow,
+        },
         Mode, Session, Sort, PICKUP_PAGE,
     },
     mission::Mission,
@@ -496,6 +499,26 @@ impl View {
         }
     }
 
+    /// The two clients count loose ammunition by round and show the
+    /// charges of tools. Reuse a neighboring map while its rows are visible.
+    pub(super) fn pickup_quantities<'m, 'a: 'm>(
+        &'m self,
+        game: &'m Mission<'a>,
+    ) -> impl FnMut(&'m PickupRow<'a>) -> String + 'm {
+        let mut near: Option<(&World, Cow<Mission>)> = None;
+        move |stack| {
+            let source = stack.source(&game.world);
+            if !matches!(&near, Some((known, _)) if std::ptr::eq(*known, source)) {
+                near = Some((source, stack.mission(game)));
+            }
+            near.as_ref()
+                .filter(|_| source.loose_rounds(stack.item.id).is_none())
+                .map(|(_, game)| self.item_quantity(game, stack.item))
+                .filter(|text| *text != format!("×{}", stack.item.count))
+                .unwrap_or_else(|| format!("×{}", stack.units))
+        }
+    }
+
     /// One row per stack, with the item letter and quantity from the
     /// complete filtered list. A click names the physical first item.
     fn pickup_sheet(&self, session: &Session) -> Option<Box<InventorySheet>> {
@@ -512,8 +535,7 @@ impl View {
             .iter()
             .position(|row| menu.id.map_or(true, |id| row.item.id == id));
         let offset = selected.unwrap_or_default() / PICKUP_PAGE * PICKUP_PAGE;
-        // The mission of the last item, because one beyond the edge is a copy.
-        let mut near: Option<(&World, Cow<Mission>)> = None;
+        let mut quantity = self.pickup_quantities(&session.mission);
         let rows = items
             .iter()
             .enumerate()
@@ -528,17 +550,6 @@ impl View {
                     .map(|(id, name)| self.language.inventory_category_label(id, name))
                     .unwrap_or(self.language.text("기타", "Other"));
                 let (weight_mg, volume_ml) = stack.dimensions(world, stack.units);
-                if !matches!(&near, Some((known, _)) if std::ptr::eq(*known, source)) {
-                    near = Some((source, stack.mission(&session.mission)));
-                }
-                // Loads and charges as in the bag. Plain items and loose rounds
-                // show the number that can be taken.
-                let quantity = near
-                    .as_ref()
-                    .filter(|_| source.loose_rounds(item.id).is_none())
-                    .map(|(_, game)| self.item_quantity(game, item))
-                    .filter(|text| *text != format!("×{}", item.count))
-                    .unwrap_or_else(|| format!("×{}", stack.units));
                 InventoryRow {
                     id: item.id.to_string(),
                     name: self.own_name(source, item.id, plain).to_string(),
@@ -548,7 +559,7 @@ impl View {
                         "cargo"
                     },
                     category: category.to_owned(),
-                    quantity,
+                    quantity: quantity(stack),
                     weight_mg,
                     volume_ml,
                     favorite: source.item_favorite(item.id),
