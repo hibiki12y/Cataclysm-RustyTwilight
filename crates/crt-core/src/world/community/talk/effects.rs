@@ -9,7 +9,10 @@ use super::{
     topics::{number, Factor, Opinion, Outcome},
     TalkLock, TalkMenu,
 };
-use crate::Dose;
+use crate::{
+    character::{MoraleGain, MoraleSubject},
+    Dose,
+};
 use anyhow::{ensure, Context, Result};
 use serde_json::Value;
 
@@ -63,6 +66,8 @@ pub(super) enum Effect {
     /// BN `remove_stolen_status`.
     KeepStolen,
     Calm,
+    /// BN `morale_chat_activity`: ten pleasant minutes.
+    Chat,
     Die,
     Trade,
     Unsupported(String),
@@ -93,6 +98,7 @@ impl Effect {
                 "end_conversation" => vec![Self::First(super::topics::DONE)],
                 "insult_combat" => vec![Self::First(super::topics::DONE), Self::Hostile],
                 "npc_thankful" => vec![Self::Calm],
+                "morale_chat_activity" => vec![Self::Chat],
                 "npc_die" => vec![Self::Die],
                 "give_equipment" => vec![Self::Equipment, deny("asked_for_item", 3)],
                 "deny_follow" => vec![deny("asked_to_follow", 6)],
@@ -563,6 +569,19 @@ impl World<'_> {
             Effect::Hostile => {
                 self.npc_mut(id).hostile = true;
                 self.talk_mut(id).hostile = true;
+            }
+            Effect::Chat => {
+                let bonus = 3 + self.talk_rolls().below(8) as i32;
+                self.add_morale(&MoraleGain {
+                    kind: "morale_chat",
+                    subject: MoraleSubject::None,
+                    bonus,
+                    max: 10,
+                    lasts: 200 * 60,
+                    fades: 150,
+                    capped: false,
+                })?;
+                report.talk.get_or_insert_with(Default::default).chatted = true;
             }
             Effect::DropStolen => self.drop_stolen(id),
             Effect::KeepStolen => self.forgive_goods(),

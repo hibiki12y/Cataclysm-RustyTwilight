@@ -239,6 +239,12 @@ pub(crate) fn result(outcome: &Outcome, report: &NpcReport) -> Option<Message> {
         let said = format!("{name}: \"{line}\"");
         add(said.clone(), said);
     }
+    if step.chatted {
+        add(
+            format!("{name}(와)과 즐거운 대화를 나눴습니다."),
+            format!("That was a pleasant conversation with {name}."),
+        );
+    }
     if outcome.hostile {
         add(format!("적대: {name}"), format!("{name} turns hostile"));
     }
@@ -260,6 +266,7 @@ pub(crate) fn result(outcome: &Outcome, report: &NpcReport) -> Option<Message> {
         match step.success {
             Some(false) => Tone::Warn,
             Some(true) => Tone::Good,
+            None if step.chatted => Tone::Good,
             None => Tone::Plain,
         }
     };

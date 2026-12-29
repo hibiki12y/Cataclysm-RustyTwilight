@@ -93,6 +93,9 @@ pub struct NpcReport {
     pub elapsed: u64,
 }
 
+/// How long BN `ACT_SOCIALIZE` takes.
+const CHAT: u32 = 600 * MOVES_PER_TURN;
+
 impl World<'_> {
     /// BN permits a visible conversation target within two submaps.
     /// This does not allow trading, recruiting or reporting at a distance.
@@ -431,7 +434,9 @@ impl World<'_> {
         #[cfg(feature = "lua")]
         next.rpg_dialogue_end(id)?;
         next.npc_mut(id).select_quest(index)?;
-        if busy {
+        if report.talk.as_ref().is_some_and(|step| step.chatted) {
+            next.advance_activity(CHAT)?;
+        } else if busy {
             next.advance_time(next.elapsed_cost(MOVES_PER_TURN))?;
         }
         if resumes
