@@ -4994,8 +4994,12 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
   if (pickup?.overflow) {
     const choices = el('div', 'pickup-sources');
     choices.appendChild(el('div', 'bn-fg-yellow', pickup.overflow));
-    for (const action of actions) {
-      choices.appendChild(shortcut(action.key, action.label, action.pick, 'inventory-action'));
+    // BN `uilist` shows an answer that is not possible in dark grey.
+    for (const answer of pickup.answers ?? []) {
+      const action = answer.enabled && actions.find(item => item.key === answer.key);
+      const choice = shortcut(answer.key, answer.label, action?.pick, 'inventory-action');
+      if (answer.moves) choice.appendChild(el('span', 'pickup-moves', answer.moves));
+      choices.appendChild(choice);
     }
     choices.appendChild(shortcut('Esc', t('줍기 취소', 'Cancel pickup'), { cmd: 'back' }, 'inventory-tool pickup-cancel'));
     root.appendChild(choices);

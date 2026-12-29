@@ -137,6 +137,9 @@ pub enum PickupGear {
     Wield,
     StowAndWield,
     DropAndWield,
+    WearAndWield,
+    /// The weapon goes into this worn holster.
+    HolsterAndWield(u64),
     /// Empty a filled bucket first, then put it into storage.
     Spill,
 }

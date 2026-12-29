@@ -16,7 +16,11 @@ use crate::{
         Mode, Session, Sort, PICKUP_PAGE,
     },
     mission::Mission,
-    view::{actions::ActionItem, snapshot::CarryHud, View},
+    view::{
+        actions::{ActionItem, PickupAnswer},
+        snapshot::CarryHud,
+        View,
+    },
 };
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -71,6 +75,8 @@ struct PickupState {
     cargo: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     overflow: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    answers: Vec<PickupAnswer>,
     marked: u32,
     quantity: u32,
     prefix: Option<String>,
@@ -616,6 +622,7 @@ impl View {
             pickup: Some(PickupState {
                 cargo: pickup.choose_cargo(),
                 overflow,
+                answers: self.language.pickup_answers(session),
                 marked,
                 quantity: pickup.quantity,
                 prefix: pickup.extended.clone(),

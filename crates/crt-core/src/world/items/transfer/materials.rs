@@ -115,8 +115,11 @@ impl World<'_> {
         let Ok((next, id)) = self.material_in_hand(first, amount) else {
             return vec![];
         };
-        [Wield, StowAndWield, DropAndWield]
+        let old = next.weapon_instance();
+        let holsters = old.into_iter().flat_map(|old| next.worn_holsters_for(old));
+        [Wield, StowAndWield, DropAndWield, WearAndWield]
             .into_iter()
+            .chain(holsters.map(HolsterAndWield))
             .filter(|&gear| matches!(next.pickup_equip_preview(id, gear), Outcome::Wielded(_)))
             .collect()
     }

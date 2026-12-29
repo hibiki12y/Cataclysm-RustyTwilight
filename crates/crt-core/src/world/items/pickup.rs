@@ -61,13 +61,7 @@ impl World<'_> {
             };
         }
         if gear == Wear {
-            return if self
-                .armor_stats(kind)
-                .is_some_and(|a| self.free_armor_slot(kind, a))
-                && self.wear_denial_of(kind).is_none()
-                && !self.wool_allergy_blocks(kind)
-                && !self.incompatible_gear(it)
-            {
+            return if self.can_put_on(kind) && !self.incompatible_gear(it) {
                 Outcome::Worn(kind)
             } else {
                 Outcome::Blocked
@@ -91,6 +85,18 @@ impl World<'_> {
                         .instance(old)
                         .is_some_and(|held| self.drop_cost(old, held.count).is_ok())
             }
+            (WearAndWield, Some(old)) => {
+                let kind = self.instance(old).expect("held item").kind;
+                // What the survivor wears then can take up a hand.
+                self.can_put_on(kind) && {
+                    let mut next = self.clone();
+                    next.wear_held(old);
+                    next.hands_denial(it).is_none()
+                }
+            }
+            (HolsterAndWield(holster), Some(old)) => {
+                self.worn_holsters_for(old).any(|id| id == holster)
+            }
             _ => false,
         };
         if ready {
@@ -98,6 +104,46 @@ impl World<'_> {
         } else {
             Outcome::Blocked
         }
+    }
+
+    fn can_put_on(&self, kind: Item) -> bool {
+        self.armor_stats(kind)
+            .is_some_and(|armor| self.free_armor_slot(kind, armor))
+            && self.wear_denial_of(kind).is_none()
+            && !self.wool_allergy_blocks(kind)
+    }
+
+    /// The worn holsters with room for this item, in the order of the clothes.
+    pub fn worn_holsters_for(&self, id: u64) -> impl Iterator<Item = u64> + '_ {
+        let worn = self.worn_armor_ids();
+        worn.filter(move |&holster| self.can_holster(holster, id))
+    }
+
+    /// The moves of BN `Character::dispose_item` for the weapon. They come on
+    /// top of those of the pickup.
+    pub fn disposal_moves(&self, gear: PickupGear) -> Option<u32> {
+        let old = self.weapon_instance()?;
+        match gear {
+            PickupGear::StowAndWield => self.handling_cost(old),
+            PickupGear::DropAndWield => Some(0),
+            PickupGear::WearAndWield => Some(self.pickup_wear_moves(self.instance(old)?)),
+            PickupGear::HolsterAndWield(holster) => self.holster_moves(holster, old),
+            _ => None,
+        }
+    }
+
+    /// Put on what is in the hands. Its contents go first, as in BN.
+    fn wear_held(&mut self, id: u64) {
+        if self.stow_spills(id) {
+            self.empty_bucket(id);
+        }
+        let kind = self.instance(id).expect("held item").kind;
+        let armor = self.armor_stats(kind).expect("checked garment");
+        self.items.isolate(id);
+        self.items.equip_weapon(None);
+        self.items.worn = self.wearing(id, armor);
+        self.put_on(id);
+        self.put_away_drink(id);
     }
 
     /// Character::item_wear_cost uses the garment's layer and the mean
@@ -134,6 +180,7 @@ impl World<'_> {
         let stowed = self
             .weapon_instance()
             .filter(|_| gear == PickupGear::StowAndWield);
+        let disposal = self.disposal_moves(gear).unwrap_or(0);
         let extra = match gear {
             PickupGear::Wear => self.pickup_wear_moves(self.instance(id).expect("checked garment")),
             PickupGear::Wield => 0,
@@ -141,9 +188,25 @@ impl World<'_> {
                 self.empty_bucket(id);
                 0
             }
-            PickupGear::StowAndWield => self
-                .handling_cost(self.weapon_instance().expect("checked weapon"))
-                .expect("held item"),
+            PickupGear::StowAndWield => disposal,
+            PickupGear::WearAndWield => {
+                let old = self.weapon_instance().expect("checked weapon");
+                #[cfg(feature = "lua")]
+                if !self.lua_try_wear(old) {
+                    return Outcome::Blocked;
+                }
+                self.wear_held(old);
+                #[cfg(feature = "lua")]
+                self.lua_on_item_wear(old);
+                disposal
+            }
+            PickupGear::HolsterAndWield(holster) => {
+                let old = self.weapon_instance().expect("checked weapon");
+                self.nest(old, holster);
+                #[cfg(feature = "lua")]
+                self.lua_on_unwield(old);
+                disposal
+            }
             PickupGear::DropAndWield => {
                 let old = self.weapon_instance().expect("checked weapon");
                 let count = self.instance(old).expect("held item").count;
