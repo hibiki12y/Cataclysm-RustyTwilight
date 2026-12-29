@@ -47,6 +47,12 @@ export async function checkBnWait(page, messages) {
   assert.equal(time() - start, 10 + 2 * 3600);
   await open('w');
   await press('3');
+  assert.equal(current().list?.id, 'interrupted');
+  assert.equal(keys(), 'YNMI');
+  await modal.filter({ hasText: 'Your alarm is going off. Stop waiting?' }).waitFor();
+  const ring = time();
+  assert.equal(ring - start, 10 + 2 * 3600 + 30 * 60);
+  await press('y');
   assert.equal(current().mode, 'move');
-  assert.equal(time() - start, 10 + 2 * 3600 + 30 * 60);
+  assert.equal(time(), ring);
 }
