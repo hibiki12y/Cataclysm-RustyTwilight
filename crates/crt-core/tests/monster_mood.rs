@@ -22,7 +22,8 @@ fn data() -> &'static Catalog {
 }
 
 /// BN passes the caster to the damage of a push into a wall: a turret that
-/// remembers factions bears a grudge against people for it.
+/// remembers factions bears a grudge against people for it. A game saved on
+/// the turn of the push has to open again.
 #[test]
 fn a_push_into_a_wall_is_blamed_on_the_caster() {
     let row = ".................";
@@ -53,6 +54,11 @@ fn a_push_into_a_wall_is_blamed_on_the_caster() {
         .unwrap();
     let cast = (0..10).any(|_| w.cast_spell("force_push", target).unwrap().success);
     assert!(cast);
+    assert!(w.monsters()[0].position.x > target.x);
+    let mut copy = start();
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| Ok(start()))
+        .unwrap();
+    assert_eq!(copy.monsters()[0].position, w.monsters()[0].position);
     let saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();
     let grudge = &saved["zones"][0]["monsters"][0]["timers"]["state"]["grudges"];
     assert!(grudge["towards"]["player"].as_i64() > Some(100), "{grudge}");
