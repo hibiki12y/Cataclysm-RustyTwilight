@@ -641,10 +641,15 @@ export function renderUtilityBar(els, state, handlers = {}) {
 
   const route = snapshot?.status?.route;
   const hasRoute = Boolean(route && Array.isArray(route.steps));
+  // Compare the stored text before replacing shortcuts with this browser's keys.
+  const latest = snapshot?.messages?.at(-1);
+  const logged = statusText && statusText === noticeLine && latest?.text?.trim() === rawNotice;
 
   if (els.noticeText) {
     els.noticeText.textContent = statusText;
-    els.noticeText.className = `notice-text${refusedCode || state.tilesetError || isDead(snapshot) ? ' is-refused' : ''}`;
+    const refused = refusedCode || state.tilesetError || isDead(snapshot);
+    const warning = logged && latest.tone === 'warn';
+    els.noticeText.className = 'notice-text' + (refused ? ' is-refused' : warning ? ' is-warning' : '');
   }
   if (els.routeBar) {
     if (hasRoute) {
@@ -670,9 +675,8 @@ export function renderUtilityBar(els, state, handlers = {}) {
   }
   if (els.viewportFooter) {
     els.viewportFooter.hidden = !statusText && !hasRoute;
-    const logged = scenario && !hasRoute && statusText === noticeLine &&
-      snapshot?.messages?.at(-1)?.text?.trim() === statusText.trim();
-    els.viewportFooter.setAttribute?.('data-logged', String(Boolean(logged)));
+    const inSidebar = scenario && !hasRoute && panelShown(prefs, 'log') && logged;
+    els.viewportFooter.setAttribute?.('data-logged', String(Boolean(inSidebar)));
   }
 }
 

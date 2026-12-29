@@ -416,6 +416,13 @@ body {
   text-overflow: ellipsis;
 }
 
+/* Keep both safe-mode shortcuts readable when the log is off screen. */
+.notice-text.is-warning {
+  color: var(--bn-yellow);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .notice-text.is-refused {
   color: var(--bn-lred);
 }

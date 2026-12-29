@@ -29,7 +29,7 @@ use crate::{
         sounds::{heard_for, Heard},
         status::Status,
     },
-    controls::{Mode, Session},
+    controls::{Mode, Notice, Session},
     mission::{Phase, SIDES},
 };
 
@@ -69,7 +69,8 @@ pub(crate) struct Snapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trade_edit: Option<panels::EditView>,
     pub scrollable: bool,
-    /// The text of 84 columns and 34 rows, without the map.
+    /// The text of 84 columns and 34 rows, without the map. The web map
+    /// can wrap a longer warning in its footer.
     pub screen: Screen,
     pub scene: Scene,
     /// While a player browses another floor, spectators keep the physical map.
@@ -2543,11 +2544,22 @@ impl Snapshot {
         } else {
             (84, SCREEN_ROWS)
         };
-        let screen = View {
+        let mut screen = View {
             language,
             color: true,
         }
         .screen_without_map_with(game, size.0, size.1, &prepared);
+        // The terminal fits a single row. The web map needs the whole
+        // warning to substitute the current bindings for both shortcuts.
+        if let Some(Notice::Kept(message)) = &game.notice {
+            if web
+                && game.mode == Mode::Move
+                && game.refused.flatten().is_none()
+                && message.tone() == Tone::Warn
+            {
+                screen.notice = Some(message.line(language));
+            }
+        }
         let view = View {
             language,
             color: false,

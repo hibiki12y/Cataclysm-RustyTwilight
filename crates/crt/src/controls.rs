@@ -1236,6 +1236,21 @@ impl<'a> Session<'a> {
         Ok(slept)
     }
 
+    /// A stopped scenario step has no action to report. Keep the warning
+    /// with other free observations, including its repeat count.
+    fn safe_mode_stops_step(&mut self) -> bool {
+        let Some(message) = self.safe_mode.check_step(&self.mission) else {
+            return false;
+        };
+        if self.mission.scenario_world() {
+            self.observe_message(message);
+        } else {
+            self.tell(message);
+            self.remember();
+        }
+        true
+    }
+
     fn dispatch_key(&mut self, key: char, origin: KeyOrigin) -> Result<()> {
         self.notice = None;
         if self.stair_push.is_some() {
@@ -1507,13 +1522,11 @@ impl<'a> Session<'a> {
             }
             // A scenario checks safe mode before a boundary crossing or a
             // pause too. Earlier campaigns only checked ordinary steps.
-            if self.mission.scenario_world()
+            if scenario
                 && (matches!(key, '.' | '5') || direction_for_key(key).is_some())
+                && self.safe_mode_stops_step()
             {
-                if let Some(message) = self.safe_mode.check_step(&self.mission) {
-                    self.tell(message);
-                    return Ok(());
-                }
+                return Ok(());
             }
             if let Some(dir) = direction_for_key(key) {
                 if !self.mission.phase.finished()
@@ -1787,12 +1800,8 @@ impl<'a> Session<'a> {
         };
         let action = match self.mode {
             Mode::Move => {
-                if !self.mission.scenario_world() {
-                    if let Some(message) = self.safe_mode.check_step(&self.mission) {
-                        self.tell(message);
-                        self.remember();
-                        return Ok(());
-                    }
+                if !scenario && self.safe_mode_stops_step() {
+                    return Ok(());
                 }
                 if self.mission.world.mech_would_push(direction) {
                     self.mech_push(key, direction);

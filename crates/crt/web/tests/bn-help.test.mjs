@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { buildActionMenuItems, captureBindingKey, markedText, renderHelpModal, renderListModal, renderScreenModal, renderSidebar, renderUtilityBar } from '../panels.js';
+import { buildActionMenuItems, captureBindingKey, markedText, renderHelpModal, renderListModal, renderLogModal, renderScreenModal, renderSidebar, renderUtilityBar } from '../panels.js';
 import { bnAction, rebindGameplay, translateDomKey } from '../protocol.js';
 
 const scenario = { map: true, mode: 'move', overmap_mini: { kind: 'scenario' } };
@@ -968,6 +968,34 @@ test('the HUD and utility strip follow assigned and cleared gameplay keys', t =>
   paint(frame);
   assert.equal(els.logTitle.title, 'Message log (P)');
   assert.equal(els.cameraCenter.title, 'Center camera (:)');
+});
+
+/// A blocked step has no action number. Keep its current shortcuts visible
+/// in the map footer when the sidebar is hidden, and in the full log on P.
+test('a repeated safe-mode warning follows reassigned keys on the map and in the log', t => {
+  const el = documentFor(t);
+  const els = { noticeText: el(), viewportFooter: el(), messageLog: el() };
+  const prefs = { language: 'en', keymap: 'bn', sidebar_style: 'labels',
+    bindings: { safemode: 'm', ignore_enemy: 'i' } };
+  const raw = "Spotted hazmat zombie--safe mode is on! (Press ! to turn it off, Press ' to ignore monster)";
+  const display = "Spotted hazmat zombie--safe mode is on! (Press m to turn it off, Press i to ignore monster)";
+  const snapshot = { ...scenario, hud: { reported: true }, screen: { notice: [{ text: raw }] },
+    messages: [{ tone: 'warn', text: raw, count: 2 }] };
+  const state = { snapshot, role: 'player', prefs };
+  renderUtilityBar(els, state);
+  renderSidebar(els, state);
+  assert.equal(els.noticeText.textContent, display);
+  assert.equal(els.noticeText.className, 'notice-text is-warning');
+  assert.equal(els.messageLog.textContent, display + ' x 2');
+  assert.equal(els.viewportFooter.attributes['data-logged'], 'true');
+  prefs.hidden_panels = { labels: ['log'] };
+  renderUtilityBar(els, state);
+  assert.equal(els.viewportFooter.attributes['data-logged'], 'false');
+  assert.equal(els.viewportFooter.hidden, false);
+  const log = el();
+  renderLogModal(log, true, snapshot.messages, 'en', false, prefs);
+  assert.equal(find(log, 'log-warn').textContent, display + ' x 2');
+  assert.equal(snapshot.messages[0].text, raw);
 });
 
 // The terminal saves default hints in both languages. Rebinding can
