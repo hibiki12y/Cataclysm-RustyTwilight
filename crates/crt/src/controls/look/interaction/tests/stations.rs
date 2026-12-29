@@ -270,3 +270,34 @@ fn a_shower_is_used_from_its_own_square() {
     game.key('9').unwrap();
     assert!(message(&game, Language::En).starts_with("This keg is empty."));
 }
+
+/// What: BN asks before a nerve cluster is torn, and does not ask at a fungal
+/// flower. Why: CRT only named them. How: examine both and confirm the first.
+#[test]
+fn living_furniture_answers_the_examine_key() {
+    let (mut game, at) = beside("f_alien_nerve");
+    examine(&mut game, '6');
+    assert_eq!(
+        title(&game, Language::En),
+        "This looks important.  Tear open nerve cluster?"
+    );
+    game.key('y').unwrap();
+    let furniture = |game: &Session, at| {
+        let cell = game.mission.world.map().at(at).unwrap();
+        cell.furniture.map(|f| f.id.clone())
+    };
+    assert_eq!(furniture(&game, at).as_deref(), Some("f_alien_scar"));
+
+    let (mut game, at) = beside("f_flower_fungal");
+    examine(&mut game, '6');
+    assert_eq!(furniture(&game, at), None);
+}
+
+/// What: an intercom without anyone behind it says so. Why: BN `intercom`.
+/// How: examine one far from any resident.
+#[test]
+fn a_silent_intercom_says_that_no_one_responds() {
+    let (mut game, _) = beside("t_intercom");
+    examine(&mut game, '6');
+    assert_eq!(message(&game, Language::En), "No one responds.");
+}

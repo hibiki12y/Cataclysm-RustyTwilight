@@ -262,6 +262,19 @@ impl Session<'_> {
             return Ok(true);
         }
         match world.examine_action(at).unwrap_or_default() {
+            "intercom" => {
+                if let Some(id) = world.intercom_speaker(at) {
+                    self.cancel();
+                    return self.start_distant_talk(id).map(|()| true);
+                }
+                self.examine_message("대답이 없습니다.", "No one responds.");
+            }
+            "fault" => self.examine_message(
+                "이 벽은 완벽한 수직이며, 단단한 돌로 된 벽에 이상하게 뒤틀린 구멍이 안으로 쭉 뚫려 있습니다. \
+                 이 구멍은 인간 형태의 모양이지만 팔다리가 비정상적으로 길고 뒤틀려 있습니다.",
+                "This wall is perfectly vertical.  Odd, twisted holes are set in it, leading as far back into the solid rock as you can see.  \
+                 The holes are humanoid in shape, but with long, twisted, distended limbs.",
+            ),
             "autodoc" => {
                 let Some(station) = world.autodoc(at) else {
                     return Ok(false);

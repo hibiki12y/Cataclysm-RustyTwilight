@@ -64,6 +64,23 @@ fn has_action(cell: Cell<'_>, action: &str) -> bool {
 }
 
 impl World<'_> {
+    /// Who answers an intercom on this square.
+    pub fn intercom_speaker(&self, at: Point) -> Option<u32> {
+        let zone = self.active_zone();
+        let classes = self.map.catalog().community_catalog().ok();
+        let found = self.npcs().find(|npc| {
+            npc.zone == zone
+                && self.distance_to(npc.position, at) < 10
+                && (npc.template == "robofac_intercom"
+                    || classes
+                        .and_then(|d| d.templates().get(&npc.template))
+                        .is_some_and(|t| t.class == "NC_ROBOFAC_INTERCOM"))
+        });
+        found.map(|npc| npc.id)
+    }
+}
+
+impl World<'_> {
     /// CRT has no armor values for the Foodperson mask. It is worn like a
     /// badge, so that the mask reader can see it.
     pub(in crate::world) fn mask_token(&self, item: crate::Item) -> bool {
@@ -451,17 +468,7 @@ fn finish_swipe(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
             anyhow::ensure!(world.consume(kind), "no unequipped ID card");
             if slot == Slot::Robofac {
                 world.reshape(at, false, "t_card_reader_broken")?;
-                let zone = world.active_zone();
-                let data = world.map.catalog();
-                let classes = data.community_catalog().ok();
-                let answered = world.npcs().any(|npc| {
-                    npc.zone == zone
-                        && world.distance_to(npc.position, at) < 10
-                        && (npc.template == "robofac_intercom"
-                            || classes
-                                .and_then(|d| d.templates().get(&npc.template))
-                                .is_some_and(|t| t.class == "NC_ROBOFAC_INTERCOM"))
-                });
+                let answered = world.intercom_speaker(at).is_some();
                 let reply = if answered {
                     Words::new(
                         "인터컴 너머에서 응답이 들립니다.",

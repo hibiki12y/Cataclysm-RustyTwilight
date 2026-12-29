@@ -224,6 +224,10 @@ pub(super) fn of(
                 format!("Set {} in the vat?", name(Language::En)),
             )
         }
+        "nerve_cluster" => (
+            "이건 꽤 중요해보입니다. 신경 다발을 찢어 엽니까?".into(),
+            "This looks important.  Tear open nerve cluster?".into(),
+        ),
         "temple_fswitch" => (
             format!("{name}을(를) 누릅니까?"),
             format!("Flip the {name}?"),
@@ -274,7 +278,7 @@ pub(super) fn immediate(world: &World, at: Point, jobs: &[Offer]) -> bool {
         && examine::lock_only(world, at)
         && match offer.job.id {
             "clear_rubble" => free && at != world.player(),
-            "maple_tap" | "ore_smelter_check" => true,
+            "maple_tap" | "ore_smelter_check" | "fungal_flower" => true,
             // An eye that lies on the pedestal already is not asked for.
             "temple_pedestal" => world.item_at(at).is_some(),
             _ => false,

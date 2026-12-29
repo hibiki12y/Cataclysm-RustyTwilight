@@ -140,6 +140,7 @@ static BIRTHS: &[&BirthCause] = &[
     &super::spores::AGAIN,
     &crate::world::timed_events::robots::ROBOT_RESPONSE,
     &crate::world::timed_events::temple::TEMPLE_SPAWN_CAUSE,
+    &crate::world::worksite::alien::GUARD,
     &crate::world::worksite::dig::EXHUMED,
     &crate::world::worksite::machines::HATCHED,
     &crate::world::console::CONSOLE_FAILURE,
