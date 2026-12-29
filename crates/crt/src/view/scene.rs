@@ -218,6 +218,35 @@ pub(crate) struct Below {
     pub monster: Option<Creature>,
 }
 
+/// What a person looks like, drawn in the order of these fields: the body,
+/// `overlays`, clothes, weapon and `pace`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Figure<T> {
+    pub female: bool,
+    /// Effects, mutations and implants by the names of BN, as `effect_onfire`
+    /// or `mutation_active_bio_blade`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub overlays: Vec<T>,
+    pub worn: Vec<T>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wielded: Option<T>,
+    /// `run`, `crouch` or `prone`. Nothing for somebody who walks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pace: Option<&'static str>,
+}
+
+impl<T: Copy> Figure<T> {
+    pub fn map<U>(&self, f: impl Fn(T) -> U) -> Figure<U> {
+        Figure {
+            female: self.female,
+            overlays: self.overlays.iter().map(|&id| f(id)).collect(),
+            worn: self.worn.iter().map(|&id| f(id)).collect(),
+            wielded: self.wielded.map(f),
+            pace: self.pace,
+        }
+    }
+}
+
 /// `rises` says that the corpse can come back, never when.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Body {
@@ -226,12 +255,14 @@ pub(crate) struct Body {
     pub rises: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Resident {
     pub at: Point,
-    /// Chooses the clothes. The same person always has the same seed.
+    /// The same person always has the same seed.
     pub seed: u32,
     pub hostile: bool,
+    #[serde(flatten)]
+    pub figure: Figure<Id>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -245,10 +276,8 @@ pub(crate) struct Creature {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct Avatar {
     pub at: Point,
-    pub female: bool,
-    pub worn: Vec<Id>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub wielded: Option<Id>,
+    #[serde(flatten)]
+    pub figure: Figure<Id>,
 }
 
 impl Scene {
@@ -268,7 +297,7 @@ impl Scene {
             .map(|raw| raw.intern(&mut ids))
             .collect();
         let bodies = seen.bodies(&mut ids).collect();
-        let npcs = seen.npcs().collect();
+        let npcs = seen.npcs(&mut ids).collect();
         let monsters = seen.monsters(&mut ids).collect();
         let below = seen.below(&mut ids);
         let player = seen.avatar(&mut ids);

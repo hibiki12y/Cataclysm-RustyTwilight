@@ -133,6 +133,7 @@ impl Seen<'_, '_> {
                         at: o.at,
                         seed: n.id,
                         hostile: n.hostile,
+                        figure: self.resident_figure(n.id, ids),
                     }),
                     monster: o.monster.as_ref().map(|m| Creature {
                         at: o.at,

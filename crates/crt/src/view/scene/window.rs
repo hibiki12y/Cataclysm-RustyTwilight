@@ -169,7 +169,13 @@ impl Scene {
                         });
                     }
                     if let Some((seed, hostile)) = objects.resident {
-                        self.npcs.push(Resident { at, seed, hostile });
+                        let figure = seen.resident_figure(seed, &mut ids);
+                        self.npcs.push(Resident {
+                            at,
+                            seed,
+                            hostile,
+                            figure,
+                        });
                     }
                     if let Some((kind, rises)) = objects.body {
                         self.bodies.push(Body {

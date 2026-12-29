@@ -458,14 +458,15 @@ impl<'s, 'a> Seen<'s, 'a> {
         })
     }
 
-    pub fn npcs(&self) -> impl Iterator<Item = Resident> + '_ {
+    pub fn npcs<'b>(&'b self, ids: &'b mut Ids) -> impl Iterator<Item = Resident> + 'b {
         self.world()
             .npcs()
             .filter(|n| n.zone == self.zone() && n.alive() && self.sees(n.position))
-            .map(|n| Resident {
+            .map(move |n| Resident {
                 at: n.position,
                 seed: n.id,
                 hostile: n.hostile,
+                figure: self.resident_figure(n.id, ids),
             })
     }
 
@@ -487,21 +488,9 @@ impl<'s, 'a> Seen<'s, 'a> {
     }
 
     pub fn avatar(&self, ids: &mut Ids) -> Avatar {
-        let world = self.world();
         Avatar {
-            at: world.player(),
-            female: self
-                .game
-                .mission
-                .character()
-                .is_some_and(|profile| profile.female),
-            worn: world
-                .worn_armor_ids()
-                .filter(|&id| !super::layers::sort::hidden(world, id))
-                .filter_map(|id| world.instance(id))
-                .map(|it| ids.id(world.item_id(it.kind)))
-                .collect(),
-            wielded: world.weapon().map(|item| ids.id(world.item_id(item))),
+            at: self.world().player(),
+            figure: self.own_figure(ids),
         }
     }
 

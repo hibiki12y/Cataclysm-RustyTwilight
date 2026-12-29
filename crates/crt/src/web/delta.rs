@@ -18,8 +18,8 @@ use crate::{
         panels::ListPanel,
         question::Prompt,
         scene::{
-            Avatar, Below, Body, Cell, Contents, Creature, Field, Id, MapWindow, Resident, Scene,
-            Sprite, TileStyle, Trap, VehicleTile,
+            Avatar, Below, Body, Cell, Contents, Creature, Field, Figure, Id, MapWindow, Resident,
+            Scene, Sprite, TileStyle, Trap, VehicleTile,
         },
         screen::Screen,
         snapshot::{ActionItem, Hud, LogEntry, OvermapMini, Snapshot},
@@ -714,7 +714,7 @@ struct WireScene<'a> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     removed: Vec<(u16, u16)>,
     bodies: Vec<WireBody>,
-    npcs: &'a [Resident],
+    npcs: Vec<WireResident>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     below: Vec<WireBelow>,
     monsters: Vec<WireCreature>,
@@ -822,7 +822,7 @@ struct WireBelow {
     #[serde(skip_serializing_if = "Option::is_none")]
     body: Option<WireBody>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    npc: Option<Resident>,
+    npc: Option<WireResident>,
     #[serde(skip_serializing_if = "Option::is_none")]
     monster: Option<WireCreature>,
 }
@@ -843,12 +843,19 @@ struct WireCreature {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+struct WireResident {
+    at: Point,
+    seed: u32,
+    hostile: bool,
+    #[serde(flatten)]
+    figure: Figure<u16>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 struct WireAvatar {
     at: Point,
-    female: bool,
-    worn: Vec<u16>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    wielded: Option<u16>,
+    #[serde(flatten)]
+    figure: Figure<u16>,
 }
 
 fn map_sprite(s: &Sprite, remap: &[u16]) -> WireSprite {
@@ -946,9 +953,16 @@ fn map_creature(c: &Creature, remap: &[u16]) -> WireCreature {
 fn map_avatar(a: &Avatar, remap: &[u16]) -> WireAvatar {
     WireAvatar {
         at: a.at,
-        female: a.female,
-        worn: a.worn.iter().map(|&id| remap_id(id, remap)).collect(),
-        wielded: a.wielded.map(|id| remap_id(id, remap)),
+        figure: a.figure.map(|id| remap_id(id, remap)),
+    }
+}
+
+fn map_npc(n: &Resident, remap: &[u16]) -> WireResident {
+    WireResident {
+        at: n.at,
+        seed: n.seed,
+        hostile: n.hostile,
+        figure: n.figure.map(|id| remap_id(id, remap)),
     }
 }
 
@@ -962,7 +976,7 @@ fn map_below(b: &Below, remap: &[u16]) -> WireBelow {
         item: b.item.map(|id| remap_id(id, remap)),
         more_items: b.more_items,
         body: b.body.as_ref().map(|body| map_body(body, remap)),
-        npc: b.npc,
+        npc: b.npc.as_ref().map(|n| map_npc(n, remap)),
         monster: b.monster.as_ref().map(|m| map_creature(m, remap)),
     }
 }
@@ -1270,7 +1284,7 @@ impl SceneEncoder {
             mem: changed_mem,
             removed: removed.into_iter().map(|(_, pt)| pt).collect(),
             bodies: scene.bodies.iter().map(|b| map_body(b, &remap)).collect(),
-            npcs: &scene.npcs,
+            npcs: scene.npcs.iter().map(|n| map_npc(n, &remap)).collect(),
             below: scene.below.iter().map(|b| map_below(b, &remap)).collect(),
             monsters: scene
                 .monsters
@@ -1354,7 +1368,7 @@ impl SceneEncoder {
             mem,
             removed: Vec::new(),
             bodies: scene.bodies.iter().map(|b| map_body(b, &remap)).collect(),
-            npcs: &scene.npcs,
+            npcs: scene.npcs.iter().map(|n| map_npc(n, &remap)).collect(),
             below: scene.below.iter().map(|b| map_below(b, &remap)).collect(),
             monsters: scene
                 .monsters

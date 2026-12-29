@@ -138,6 +138,7 @@ fn scenario_armor_layers_sprite_and_letters_persist_without_changing_protection(
         Snapshot::for_web(run, Default::default(), Language::En)
             .scene
             .player
+            .figure
             .worn
             .len()
     };

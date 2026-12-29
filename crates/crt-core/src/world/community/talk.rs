@@ -362,6 +362,21 @@ impl Case<'_, '_> {
     }
 }
 
+impl World<'_> {
+    fn resident_rolls(&self, id: u32, stream: u64) -> Random {
+        let seed = self.community.as_ref().and_then(|c| c.teacher_seed);
+        Random(seed.unwrap_or(0) ^ stream ^ u64::from(id))
+    }
+
+    /// Whether others say "he" of this resident.
+    pub fn resident_is_man(&self, npc: &Npc) -> bool {
+        let mut rolls = self.resident_rolls(npc.id, 0x7461_6c6b_5f6d_616e);
+        self.community
+            .as_ref()
+            .is_some_and(|c| c.data.0.topics.people.man(&npc.template, &mut rolls))
+    }
+}
+
 /// Only a topic can have left these behind.
 fn sound_effects(effects: &Effects, who: Who, topics: &Topics, now: u64) -> bool {
     effects
@@ -516,8 +531,7 @@ impl<'w, 'd> Scene<'w, 'd> {
 
     /// The same person at every visit, without a place in the save.
     fn rolls(&self, stream: u64) -> Random {
-        let seed = self.world.community.as_ref().and_then(|c| c.teacher_seed);
-        Random(seed.unwrap_or(0) ^ stream ^ u64::from(self.npc.id))
+        self.world.resident_rolls(self.npc.id, stream)
     }
 
     /// The import does not read the traits of a resident, so nothing is made
@@ -541,8 +555,7 @@ impl<'w, 'd> Scene<'w, 'd> {
     }
 
     fn man(&self) -> bool {
-        let mut rolls = self.rolls(0x7461_6c6b_5f6d_616e);
-        self.topics.people.man(&self.npc.template, &mut rolls)
+        self.world.resident_is_man(self.npc)
     }
 
     fn jobs(&self, status: QuestStatus) -> impl Iterator<Item = usize> + 'w {

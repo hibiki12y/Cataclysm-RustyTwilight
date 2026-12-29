@@ -54,6 +54,7 @@ const RECORDS: Selection = Selection {
         "scenario",
         "overmap_terrain",
         "rotatable_symbol",
+        "overlay_order",
         "construction_group",
         "construction",
         "npc_class",
@@ -106,7 +107,9 @@ fn wanted(kind: &str, key: &str) -> bool {
     ) || matches!(key, "looks_like" | "symbol" | "color") && drawn(kind)
         || matches!(
             (kind, key),
-            ("overmap_terrain", "sym" | "color" | "flags") | ("rotatable_symbol", "tuple")
+            ("overmap_terrain", "sym" | "color" | "flags")
+                | ("rotatable_symbol", "tuple")
+                | ("overlay_order", "overlay_ordering")
         )
 }
 
@@ -268,6 +271,7 @@ pub(crate) struct Descriptions {
     overmap: BTreeMap<String, OvermapStyle>,
     rotations: BTreeMap<char, [char; 4]>,
     looks: BTreeMap<String, TileLook>,
+    overlays: BTreeMap<String, i32>,
 }
 
 /// A plain string, or an object with `str`, `str_sp`, or `male` (professions).
@@ -349,6 +353,7 @@ impl Descriptions {
         let mut constructions: Vec<(String, String)> = Vec::new();
         let mut overmap = Vec::new();
         let mut rotations = BTreeMap::new();
+        let mut overlays = BTreeMap::new();
         for row in rows {
             match row["type"].as_str() {
                 Some("tool_quality") => {
@@ -410,6 +415,16 @@ impl Descriptions {
                                     std::array::from_fn(|turns| chars[(n + turns) % chars.len()]),
                                 );
                             }
+                        }
+                    }
+                    continue;
+                }
+                Some("overlay_order") => {
+                    for group in row["overlay_ordering"].as_array().into_iter().flatten() {
+                        let order = group["order"].as_i64().and_then(|n| i32::try_from(n).ok());
+                        let ids = group["id"].as_array().into_iter().flatten();
+                        for id in ids.filter_map(Value::as_str) {
+                            overlays.extend(order.map(|order| (id.to_owned(), order)));
                         }
                     }
                     continue;
@@ -571,6 +586,7 @@ impl Descriptions {
             overmap,
             rotations,
             looks,
+            overlays,
         }
     }
 
@@ -682,6 +698,19 @@ impl Catalog {
     /// tileset that lacks it.
     pub fn tile_look(&self, id: &str) -> Option<&TileLook> {
         self.descriptions().looks.get(id)
+    }
+
+    /// What has no place of its own lies on top.
+    pub const TOP_OVERLAY: i32 = 9999;
+
+    /// The place of a mutation or implant in the picture of a person. The
+    /// lowest is drawn first, as in BN `get_overlay_order_of_mutation`.
+    pub fn overlay_order(&self, id: &str) -> i32 {
+        self.descriptions()
+            .overlays
+            .get(id)
+            .copied()
+            .unwrap_or(Self::TOP_OVERLAY)
     }
 
     /// The named terrain ID, oriented symbol and BN color for a generated

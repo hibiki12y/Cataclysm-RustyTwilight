@@ -233,7 +233,11 @@ impl Display<'_, '_> {
     }
 
     fn player(&mut self, scene: &Scene, avatar: &Avatar, dst: Rect) -> Result<()> {
-        let sex = if avatar.female { "female" } else { "male" };
+        let sex = if avatar.figure.female {
+            "female"
+        } else {
+            "male"
+        };
         if !self
             .atlas
             .draw(&mut self.canvas, &format!("player_{sex}"), dst, 0, 0)?
@@ -241,8 +245,8 @@ impl Display<'_, '_> {
             return self.center(dst, 1, "@", AMBER);
         }
         self.underlayers(sex, dst, 0)?;
-        let worn = avatar.worn.iter().map(|&id| ("worn", id));
-        let wielded = avatar.wielded.map(|id| ("wielded", id));
+        let worn = avatar.figure.worn.iter().map(|&id| ("worn", id));
+        let wielded = avatar.figure.wielded.map(|id| ("wielded", id));
         for (slot, id) in worn.chain(wielded) {
             let id = scene.id(id);
             for overlay in [

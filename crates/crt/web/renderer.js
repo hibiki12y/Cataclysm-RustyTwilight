@@ -19,6 +19,68 @@ export const MAX_MEMORY_ZONES = 24;
 export const MAX_ZONE_MEMORY_CELLS = 32768;
 const MAX_LOOKS = 16384;
 
+/**
+ * Who looks to the left. BN turns a creature when it steps west or east, and
+ * the server does not tell of it, so two following scenes are compared.
+ */
+export class Facing {
+  constructor() {
+    this.player = { x: NaN, left: false };
+    this.left = new WeakSet();
+    this.seen = [];
+    this.place = null;
+    this.monsters = null;
+    this.npcs = null;
+  }
+
+  /**
+   * @param {any} scene
+   * @param {(id: number) => string} name
+   */
+  watch(scene, name) {
+    const [ox, oy] = windowOrigin(scene) ?? [0, 0];
+    const place = scene.window ? '' : scene.zone;
+    const x = scene.player.at.x + ox;
+    if (place === this.place && x !== this.player.x) this.player.left = x < this.player.x;
+    this.player.x = x;
+    if (this.monsters === scene.monsters && this.npcs === scene.npcs) return;
+    const old = place === this.place ? this.seen : [];
+    const now = [];
+    for (const npc of scene.npcs ?? []) now.push({ who: npc, key: npc.seed, at: npc.at });
+    for (const m of scene.monsters ?? []) now.push({ who: m, key: name(m.id), at: m.at });
+    for (const one of now) {
+      one.x = one.at.x + ox;
+      one.y = one.at.y + oy;
+    }
+    // Monsters have no name: one that is gone from its square is the nearest
+    // new one of its kind. First those that did not move.
+    const last = new Map(old.map(one => [`${one.x},${one.y},${one.key}`, one]));
+    const moved = [];
+    for (const one of now) {
+      const before = last.get(`${one.x},${one.y},${one.key}`);
+      if (before) {
+        one.left = before.left;
+        before.found = true;
+      } else {
+        moved.push(one);
+      }
+    }
+    const rest = old.filter(one => !one.found);
+    for (const one of moved) {
+      const far = before => Math.max(Math.abs(before.x - one.x), Math.abs(before.y - one.y));
+      const near = rest.filter(before => !before.found && before.key === one.key && far(before) <= 4)
+        .sort((a, b) => far(a) - far(b))[0];
+      one.left = Boolean(near && (near.x === one.x ? near.left : one.x < near.x));
+      if (near) near.found = true;
+    }
+    this.left = new WeakSet(now.filter(one => one.left).map(one => one.who));
+    this.seen = now.map(({ key, x: cx, y: cy, left }) => ({ key, x: cx, y: cy, left }));
+    this.place = place;
+    this.monsters = scene.monsters;
+    this.npcs = scene.npcs;
+  }
+}
+
 // Only new scenario scenes use absolute map-square origins. Do not assume
 // that an arbitrary zone/floor transition is a walk to a neighboring area.
 function windowOrigin(scene) {
@@ -830,6 +892,7 @@ export class MapRenderer {
     this.memorySprites = new Map();
     /** @type {Map<string, { tiles: string[], glyph: string, color: number }>} */
     this.looks = new Map();
+    this.facing = new Facing();
     /** @type {number | null} */
     this.lastAction = null;
     /** @type {any} */
@@ -1631,29 +1694,47 @@ export class MapRenderer {
   }
 
   /**
-   * @param {string} sex
-   * @param {{ x: number, y: number, w: number, h: number }} dst
-   * @param {number} seed
+   * A person with everything on them, as BN `draw_entity_with_overlays`.
+   * @param {any} scene
+   * @param {{ female?: boolean, overlays?: number[], worn?: number[], wielded?: number, pace?: string }} figure
+   * @param {string} body `player` or `npc`
+   * @returns {boolean} false without a sprite for the body
    */
-  drawUnderlayers(sex, dst, seed) {
-    if (!this.atlas) {
-      return;
+  drawFigure(scene, figure, body, dst, seed, left) {
+    const atlas = this.atlas;
+    const sex = figure.female ? 'female' : 'male';
+    if (!atlas) return false;
+    atlas.mirrored = left;
+    if (!atlas.draw(this.ctx, `${body}_${sex}`, dst, seed, 0)) {
+      atlas.mirrored = false;
+      return false;
     }
-    const groups = [
-      ['worn_undershirt', 'worn_tshirt'],
-      ['worn_shorts', 'worn_pants', 'worn_jeans'],
-      ['mutation_hair_brown_short'],
-    ];
-    for (const choices of groups) {
-      for (const layer of choices) {
-        if (
-          this.atlas.draw(this.ctx, `overlay_${sex}_${layer}`, dst, seed, 0) ||
-          this.atlas.draw(this.ctx, `overlay_${layer}`, dst, seed, 0)
-        ) {
-          break;
-        }
+    const over = (kind, id) => {
+      const sprite = this.overlaySprite(sex, kind, this.idName(scene, id));
+      if (sprite) atlas.draw(this.ctx, sprite, dst, seed, 0);
+    };
+    for (const id of figure.overlays ?? []) over('', id);
+    for (const id of figure.worn ?? []) over('worn_', id);
+    if (figure.wielded != null) over('wielded_', figure.wielded);
+    if (figure.pace) atlas.draw(this.ctx, `overlay_${figure.pace}`, dst, seed, 0);
+    atlas.mirrored = false;
+    return true;
+  }
+
+  /**
+   * BN `find_overlay_looks_like`: the sprite of one garment, weapon, mutation
+   * or effect, or else that of the thing it looks like.
+   */
+  overlaySprite(sex, kind, name) {
+    if (!name) return null;
+    const names = [name, ...(this.looks.get(name)?.tiles ?? [])];
+    if (name.startsWith('mutation_active_')) names.push(`mutation_${name.slice(16)}`);
+    for (const look of names) {
+      for (const id of [`overlay_${sex}_${kind}${look}`, `overlay_${kind}${look}`]) {
+        if (this.atlas.has(id)) return id;
       }
     }
+    return null;
   }
 
   /**
@@ -1945,30 +2026,10 @@ export class MapRenderer {
    * @param {{ x: number, y: number, w: number, h: number }} dst
    */
   drawAvatar(scene, avatar, dst) {
-    const sex = avatar.female ? 'female' : 'male';
     if (this.atlas?.name === 'ASCIITileset') {
       this.drawSymbol('@', dst, PALETTE.amber, 'YELLOW', true);
-      return;
-    }
-    if (!this.atlas || !this.atlas.draw(this.ctx, `player_${sex}`, dst, 0, 0)) {
+    } else if (!this.drawFigure(scene, avatar, 'player', dst, 0, this.facing.player.left)) {
       this.drawCenteredText(dst, '@', PALETTE.amber, 0.7);
-      return;
-    }
-    this.drawUnderlayers(sex, dst, 0);
-    if (Array.isArray(avatar.worn)) {
-      for (const wornId of avatar.worn) {
-        const name = this.idName(scene, wornId);
-        if (!name) continue;
-        this.atlas.draw(this.ctx, `overlay_${sex}_worn_${name}`, dst, 0, 0) ||
-          this.atlas.draw(this.ctx, `overlay_worn_${name}`, dst, 0, 0);
-      }
-    }
-    if (avatar.wielded !== undefined && avatar.wielded !== null) {
-      const name = this.idName(scene, avatar.wielded);
-      if (name) {
-        this.atlas.draw(this.ctx, `overlay_${sex}_wielded_${name}`, dst, 0, 0) ||
-          this.atlas.draw(this.ctx, `overlay_wielded_${name}`, dst, 0, 0);
-      }
     }
   }
 
@@ -2205,14 +2266,12 @@ export class MapRenderer {
    * @param {any} npc
    * @param {{ x: number, y: number, w: number, h: number }} dst
    */
-  drawNpc(npc, dst, nearbyInfo = null) {
+  drawNpc(scene, npc, dst, nearbyInfo = null) {
     const color = npc.hostile ? PALETTE.red : PALETTE.green;
     if (this.atlas?.name === 'ASCIITileset') {
       this.drawSymbol('@', dst, color, npc.hostile ? 'RED' : 'GREEN', true);
-    } else if (!this.atlas || !this.atlas.draw(this.ctx, 'npc_male', dst, npc.seed, 0)) {
+    } else if (!this.drawFigure(scene, npc, 'npc', dst, npc.seed, this.facing.left.has(npc))) {
       this.drawCenteredText(dst, '@', color, 0.65);
-    } else {
-      this.drawUnderlayers('male', dst, npc.seed);
     }
     this.drawWatching(nearbyInfo, dst);
   }
@@ -2237,8 +2296,11 @@ export class MapRenderer {
       attitude === 'friendly' ? 'GREEN' : attitude === 'neutral' ? 'YELLOW' : 'RED';
     if (this.atlas?.name === 'ASCIITileset') {
       this.drawSymbol(monster.glyph || 'Z', dst, attColor, asciiAtt, true);
-    } else if (!this.drawWithAliases(id, dst, this.tileVariant(pos))) {
-      this.drawCenteredText(dst, monster.glyph || 'Z', attColor, 0.65);
+    } else {
+      if (this.atlas) this.atlas.mirrored = this.facing.left.has(monster);
+      const drawn = this.drawWithAliases(id, dst, this.tileVariant(pos));
+      if (this.atlas) this.atlas.mirrored = false;
+      if (!drawn) this.drawCenteredText(dst, monster.glyph || 'Z', attColor, 0.65);
     }
     this.drawWatching(nearbyInfo, dst);
     if (monster.burning) {
@@ -2284,7 +2346,7 @@ export class MapRenderer {
     }
     if (below.body) this.drawRevival(below.body, dst);
     if (below.npc) {
-      this.drawNpc(below.npc, dst);
+      this.drawNpc(scene, below.npc, dst);
     }
     if (below.monster) {
       this.drawMonster(scene, pos, below.monster, dst);
@@ -2326,6 +2388,7 @@ export class MapRenderer {
       player: { value: { ...received.player, at: ahead } },
     });
 
+    this.facing.watch(scene, this.idName.bind(this, scene));
     if (this.atlas) {
       this.atlas.setSeason?.(snapshot.env?.season ?? '');
       this.atlas.frame = opts.still ? null : Math.floor(nowMs / 17);
@@ -2466,7 +2529,7 @@ export class MapRenderer {
           this.drawVehicle(scene, data, dst);
           break;
         case 'npc':
-          this.drawNpc(data, dst, nearbyAt(pos));
+          this.drawNpc(scene, data, dst, nearbyAt(pos));
           break;
         case 'monster':
           this.drawMonster(scene, pos, data, dst, nearbyAt(pos));

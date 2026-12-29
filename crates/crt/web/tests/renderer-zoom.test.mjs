@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { parseTileConfig } from '../atlas.js';
 import { BN_COLORS } from '../protocol.js';
-import { MapRenderer, Viewport } from '../renderer.js';
+import { Facing, MapRenderer, Viewport } from '../renderer.js';
 
 const bounds = { x: 0, y: 0, w: 240, h: 160 };
 const at = { x: 9, y: 8 };
@@ -257,4 +257,55 @@ test('rain falls on open squares in sight and starts again every moment', (t) =>
   assert.deepEqual(storm({ still: true }), []);
   assert.deepEqual(storm({ scene: { ...scene, floor: -1 } }), []);
   assert.equal(renderer.moving, false);
+});
+
+// BN `Character::get_overlay_ids` and `find_overlay_looks_like`: the body, its
+// effects and mutations, the clothes, the weapon and the pace, each with the
+// sprite for the sex first and else the one of the thing it looks like.
+// Record the tiles in the order in which they are drawn.
+test('a person wears what the server names, in the order of BN', () => {
+  const { renderer, tile } = drawing(32, 'square');
+  const has = new Set(['npc_female', 'overlay_effect_onfire', 'overlay_mutation_TAIL_LONG',
+    'overlay_mutation_bio_blade', 'overlay_worn_jeans', 'overlay_female_worn_jeans',
+    'overlay_worn_coat', 'overlay_wielded_knife', 'overlay_crouch']);
+  const drawn = [];
+  renderer.atlas.has = id => has.has(id);
+  renderer.atlas.draw = (_ctx, id) => {
+    if (has.has(id)) drawn.push([id, Boolean(renderer.atlas.mirrored)]);
+    return has.has(id);
+  };
+  const scene = {
+    ids: ['effect_onfire', 'mutation_TAIL_LONG', 'mutation_active_bio_blade', 'jeans', 'parka',
+      'shiv', 'unknown'],
+    looks: { parka: { tiles: ['jacket', 'coat'] }, shiv: { tiles: ['knife'] } },
+  };
+  renderer.learnLooks(scene.looks);
+  const npc = { at, seed: 7, female: true, overlays: [0, 1, 2], worn: [3, 4, 6], wielded: 5, pace: 'crouch' };
+  renderer.facing.left = new WeakSet([npc]);
+  renderer.drawNpc(scene, npc, tile);
+  assert.deepEqual(drawn, ['npc_female', 'overlay_effect_onfire', 'overlay_mutation_TAIL_LONG',
+    'overlay_mutation_bio_blade', 'overlay_female_worn_jeans', 'overlay_worn_coat',
+    'overlay_wielded_knife', 'overlay_crouch'].map(id => [id, true]));
+  assert.equal(renderer.atlas.mirrored, false, 'the next sprite is not turned');
+});
+
+// BN `monster::move` turns a creature by the last step to the west or east.
+// The scenes carry no facing, so walk three creatures and compare. The window
+// moves along with the player and must not count as a step.
+test('creatures look where they last walked', () => {
+  const facing = new Facing();
+  const scene = (ox, player, npc, ...monsters) => ({
+    window: { origin: [ox, 0] },
+    player: { at: { x: player - ox, y: 5 } },
+    npcs: [{ seed: 4, at: { x: npc - ox, y: 1 } }],
+    monsters: monsters.map(([id, x, y]) => ({ id, at: { x: x - ox, y } })),
+  });
+  const look = now => {
+    facing.watch(now, id => `mon${id}`);
+    return [facing.player.left, ...[...now.npcs, ...now.monsters].map(who => facing.left.has(who))];
+  };
+  assert.deepEqual(look(scene(0, 20, 30, [1, 10, 2], [1, 12, 2])), [false, false, false, false]);
+  assert.deepEqual(look(scene(0, 19, 31, [1, 9, 2], [1, 13, 2])), [true, false, true, false]);
+  assert.deepEqual(look(scene(10, 19, 30, [1, 13, 2], [1, 9, 3])), [true, true, false, true],
+    'a step north or south and the order of the list change nothing');
 });
