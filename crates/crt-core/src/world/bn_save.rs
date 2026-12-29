@@ -94,6 +94,9 @@ pub struct BnSave {
     /// BN `calendar_start`. Imports before 0.209.0 did not keep it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cataclysm: Option<i64>,
+    /// The initial setting belongs to the imported world. Earlier CRT imports omitted it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    safe_mode: bool,
     /// BN's counters and times. Imports before their wave have none.
     #[serde(
         default,
@@ -755,6 +758,8 @@ impl BnSave {
             version,
             wave: Some(wave),
             cataclysm: Some(root["calendar_start"].as_i64().unwrap_or(0)),
+            // BN's ON (1) and STOP (2) both check threats before the next step.
+            safe_mode: native_world && matches!(root["run_mode"].as_i64(), Some(1 | 2)),
             statistics,
             loot_zones: LootZones::default(),
             memory: nearby::Memory::default(),
@@ -1161,6 +1166,10 @@ impl BnSave {
             "invalid BN mission provision rules"
         );
         ensure!(
+            !self.safe_mode || (self.has_world() && self.in_wave(super::gates::UI_SAFE_MODE)),
+            "invalid BN safe mode"
+        );
+        ensure!(
             !self.native_records
                 || (self.has_world() && self.native_inventory && self.includes_floors()),
             "invalid BN item records"
@@ -1538,6 +1547,10 @@ impl BnSave {
 
     pub fn includes_native_inventory(&self) -> bool {
         self.native_inventory
+    }
+    /// Whether the imported world started with safe mode enabled.
+    pub fn safe_mode_enabled(&self) -> bool {
+        self.safe_mode
     }
     /// Older CRT imports lack both the initial dose and map readings.
     pub fn radiation(&self) -> Option<u16> {
