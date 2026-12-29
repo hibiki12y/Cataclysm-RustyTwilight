@@ -328,6 +328,11 @@ mod tests {
         assert!(count > 1);
         assert_eq!(play.game.overmap_player(), destination);
         assert_eq!(play.wait(Instant::now()), None);
+        manual.observe_message(crate::messages::Message::new(
+            crate::view::marks::Tone::Info,
+            "목적지에 도착했습니다.",
+            "You have reached your destination.",
+        ));
         assert!(encode(&play.game) == encode(&manual));
     }
 
@@ -414,7 +419,13 @@ mod tests {
         play.press(KeyCode::F(1));
         assert_eq!(play.wait(due), None);
         play.press(KeyCode::Esc);
-        let after_step = encode(&play.game);
+        let spent = |game: &Session| {
+            (
+                game.commands().to_owned(),
+                game.mission.world.elapsed_moves(),
+            )
+        };
+        let after_step = spent(&play.game);
         for answer in [N, KeyCode::Enter, KeyCode::Esc] {
             play.press(KeyCode::Esc);
             assert_eq!(play.wait(due), None);
@@ -430,7 +441,9 @@ mod tests {
         play.keys(&[KeyCode::Esc, Y, KeyCode::Char('y')]);
         assert_eq!(play.wait(Instant::now()), None);
         assert!(play.keyboard.walk.is_none());
-        assert!(after_step == encode(&play.game));
+        assert_eq!(after_step, spent(&play.game));
+        let told = play.game.visible_messages().next().unwrap().1;
+        assert_eq!(told.message.text(Language::En), "Auto-move canceled.");
     }
 
     /// A mouse preview belongs to the window that created it. Neither it

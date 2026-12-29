@@ -3,7 +3,8 @@ use crate::{
     client::{status::status, tests::Table, Command, Input, Refused, Reply},
     controls::Mode,
     map_notes::TravelError,
-    view::{snapshot::Snapshot, Language},
+    messages::Message,
+    view::{marks::Tone, snapshot::Snapshot, Language},
     web::delta::SceneEncoder,
 };
 use serde_json::{json, Value};
@@ -175,6 +176,12 @@ fn chart_walking_commits_only_real_strides_and_cancels_late_ticks() {
     assert!(checkpoint::encode(data, &game).unwrap() == checkpoint::encode(data, &manual).unwrap());
     table.press(Input::Char('Y'), &mut game);
     assert!(table.walk.is_none());
+    // The log is the only thing that a canceled trip leaves behind.
+    manual.observe_message(Message::new(
+        Tone::Warn,
+        "자동 이동 취소됨.",
+        "Auto-move canceled.",
+    ));
     table.refused(Command::Stride {}, &mut game, Refused::NotNow);
     assert!(checkpoint::encode(data, &game).unwrap() == checkpoint::encode(data, &manual).unwrap());
     assert_eq!(position(&reload(&game)), position(&manual));
@@ -227,6 +234,55 @@ fn chart_stop_answers_belong_to_one_pause() {
     table.done(Command::Restart {}, &mut game);
     assert!(matches!(table.send(stop, &mut game), Reply::Ignored));
     assert!(game.question.is_some());
+}
+
+/// What: the message log says that a trip was canceled or that it arrived.
+/// Why: BN logs both ("Auto-move canceled.", "You have reached your
+/// destination."), and without them a player cannot tell why the walk ended.
+/// How: pause a trip, go on, pause again and cancel it, then walk to the end of
+/// the same trip. Only the two endings may add their line, and a save keeps it.
+#[test]
+fn a_chart_walk_logs_its_cancellation_and_its_arrival() {
+    let mut game = border();
+    let mut table = Table::new(&game);
+    let logged = |game: &Session| {
+        let mut told: Vec<_> = game
+            .visible_messages()
+            .map(|(_, entry)| entry.message.text(Language::En).to_owned())
+            .filter(|text| text.contains("Auto-move") || text.contains("destination"))
+            .collect();
+        told.reverse(); // The newest message comes first.
+        told
+    };
+    let depart = |table: &mut Table, game: &mut Session<'static>| {
+        table.type_keys("m4", game);
+        request(table, game, None);
+        while !game.map_travel.confirm {
+            request(table, game, None);
+        }
+        request(table, game, Some(true));
+        assert!(table.walk.is_some());
+    };
+    depart(&mut table, &mut game);
+    table.press(Input::Esc, &mut game);
+    table.press(Input::Char('N'), &mut game);
+    table.press(Input::Esc, &mut game);
+    assert!(logged(&game).is_empty());
+    table.press(Input::Char('Y'), &mut game);
+    let canceled = "Auto-move canceled.";
+    assert_eq!(logged(&game), [canceled]);
+
+    depart(&mut table, &mut game);
+    let mut count = 0;
+    while table.walk.is_some() {
+        assert_eq!(logged(&game), [canceled]);
+        count += 1;
+        assert!(count < 60);
+        table.done(Command::Stride {}, &mut game);
+    }
+    let all = [canceled, "You have reached your destination."];
+    assert_eq!(logged(&game), all);
+    assert_eq!(logged(&reload(&game)), all);
 }
 
 /// Reach the center of an adjacent tile beyond the active rectangle.

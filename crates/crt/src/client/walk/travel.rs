@@ -13,7 +13,8 @@ use super::{
 use crate::{
     client::{Command, Input, Reply},
     map_notes::{NoteAction, TravelError},
-    view::scenario_route,
+    messages::Message,
+    view::{marks::Tone, scenario_route},
 };
 
 pub(super) struct Itinerary {
@@ -78,6 +79,11 @@ impl Walk {
             };
             if stop {
                 *walk = None;
+                game.observe_message(Message::new(
+                    Tone::Warn,
+                    "자동 이동 취소됨.",
+                    "Auto-move canceled.",
+                ));
             } else {
                 trip.confirm_stop = None;
                 route.due = Some(Instant::now());
