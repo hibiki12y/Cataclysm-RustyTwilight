@@ -1,9 +1,31 @@
-//! One homogeneous stack inside a watertight, resealable vessel. The parent
+//! One homogeneous stack inside a watertight vessel. The parent
 //! determines location, so a child never appears as loose loot or equipment.
 
 use anyhow::{ensure, Context, Result};
 
 use super::{Item, ItemInstance, Marks, Outcome, World};
+use crate::ItemDefinition;
+
+/// A glass or bucket stands upright without a lid. An opened package has
+/// separate seal rules even when its remaining container looks the same.
+pub(in crate::world) fn standing_vessel(host: &ItemDefinition) -> bool {
+    !host.opened_package && super::nesting::is_bucket(host)
+}
+
+/// Validate one saved stack without splitting it into extra containers.
+pub(in crate::world) fn fits_liquid(
+    host: &ItemDefinition,
+    liquid: &ItemDefinition,
+    charges: u16,
+) -> bool {
+    !host.count_by_charges
+        && liquid.liquid
+        && liquid.count_by_charges
+        && charges > 0
+        && host
+            .container
+            .is_some_and(|s| s.watertight && liquid.volume_for(charges) <= s.capacity_ml)
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LiquidStack {
@@ -112,6 +134,22 @@ impl World<'_> {
             batch.born_at = 0;
             batch.rot_delta = 0;
         }
+    }
+
+    pub(super) fn open_ground_vessel(&self, host: &ItemDefinition) -> bool {
+        self.items.native_inventory
+            && self.in_wave(crate::gates::B_OPEN_VESSELS)
+            && standing_vessel(host)
+    }
+
+    /// An open drink must be emptied before it can go into storage.
+    pub(in crate::world) fn holds_standing_drink(&self, id: u64) -> bool {
+        self.items.batch(id).is_some_and(|(_, batch)| {
+            batch.contents.is_some()
+                && self
+                    .item_definition(batch.kind)
+                    .is_some_and(|host| self.open_ground_vessel(host))
+        })
     }
 
     pub(super) fn tracks_seals(&self) -> bool {
@@ -451,18 +489,13 @@ impl World<'_> {
         ensure!(
             host.position.is_some()
                 && !self.holds_items(container)
-                && !def.count_by_charges
+                && fits_liquid(def, content, charges)
                 && (if opened {
                     def.opened_package && def.unseals_into.is_none()
                 } else {
                     def.unseals_into.is_some()
                 })
-                && content.liquid
-                && content.count_by_charges
-                && charges > 0
-                && def.container.is_some_and(|s| !s.seals
-                    && s.watertight
-                    && content.volume_for(charges) <= s.capacity_ml),
+                && def.container.is_some_and(|s| !s.seals),
             "invalid BN factory seal"
         );
         let preserved = !opened && def.preserves;
@@ -473,7 +506,13 @@ impl World<'_> {
         Ok(child)
     }
 
-    fn insert_liquid(&mut self, container: u64, liquid: Item, charges: u16) -> Result<u64> {
+    /// The caller validated the stack and its empty vessel.
+    pub(super) fn insert_liquid(
+        &mut self,
+        container: u64,
+        liquid: Item,
+        charges: u16,
+    ) -> Result<u64> {
         let id = self
             .items
             .last_id

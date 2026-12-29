@@ -36,6 +36,7 @@ pub const B_MONSTER_CLOCKS: u16 = OPEN; // B07
 pub const B_MONSTER_ECOLOGY: u16 = OPEN; // B07
 pub const B_MONSTER_PURSUIT: u16 = OPEN; // B07
 pub const B_OLD_VERSIONS: u16 = OPEN; // B16
+pub const B_OPEN_VESSELS: u16 = OPEN; // BN drinks standing on the ground
 pub const B_OVERMAP_HORDES: u16 = OPEN; // B12
 pub const B_PARTIAL_CONSTRUCTION: u16 = OPEN; // B10
 pub const B_PLANTED_CROPS: u16 = OPEN; // B19

@@ -677,16 +677,12 @@ impl World<'_> {
             let liquid = resolve(data, name)?;
             let content = self.item_definition(liquid).context("missing liquid")?;
             ensure!(
-                !host.count_by_charges
-                    && batch.units() == 1
+                batch.units() == 1
+                    && super::fits_liquid(host, content, *charges)
                     && (slot.seals
                         || host.unseals_into.is_some()
-                        || self.tracks_seals() && host.opened_package)
-                    && slot.watertight
-                    && content.liquid
-                    && content.count_by_charges
-                    && *charges > 0
-                    && content.volume_for(*charges) <= slot.capacity_ml,
+                        || self.tracks_seals() && host.opened_package
+                        || obj.position.is_some() && self.open_ground_vessel(host)),
                 "invalid container contents"
             );
             ids.reserve(*id, 1, self.items.last_id)?;

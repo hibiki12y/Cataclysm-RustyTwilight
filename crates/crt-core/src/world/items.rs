@@ -91,6 +91,7 @@ pub use gear_denial::GearDenial;
 pub(super) use haul::Haul;
 pub use haul::{HaulBlock, HaulReport};
 pub use liquids::LiquidStack;
+pub(in crate::world) use liquids::{fits_liquid, standing_vessel};
 
 /// BN keeps the fuel of a station in its tank and pumps, sealed or not.
 pub(crate) fn stores_fuel(terrain: &str) -> bool {
@@ -1490,6 +1491,9 @@ impl World<'_> {
             return Outcome::Blocked;
         }
         let kind = item.kind;
+        if self.holds_standing_drink(id) {
+            return Outcome::NeedsContainer;
+        }
         if self.limited_inventory() {
             // Custom shelter supplies can include loose bionic weapons or files.
             // Taking one would permanently occupy the survivor's limited pockets.

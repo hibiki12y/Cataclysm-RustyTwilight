@@ -191,6 +191,9 @@ impl<'a> World<'a> {
         if def.liquid && def.count_by_charges {
             return Err(NestDenial::Liquid);
         }
+        if self.holds_standing_drink(item) {
+            return Err(NestDenial::Bucket);
+        }
         if def.flags.contains("NO_DROP") {
             return Err(NestDenial::CannotDrop);
         }
