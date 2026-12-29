@@ -58,12 +58,11 @@ impl<'a> World<'a> {
         })
     }
 
-    /// The price of the friend's step to `to`, or None if it stays. BN walks
-    /// it over a trap that the survivor knows. Here it keeps off, so that a
-    /// step cannot cost a pet its life.
+    /// The price of the friend's step to `to`, or None if it stays. As in BN
+    /// `monster::can_move_to` most animals walk into a trap: only a creature
+    /// with PATH_AVOID_DANGER_2 looks for one, known or not.
     fn gives_way(&self, m: &Monster<'_>, to: Point) -> Option<u32> {
-        if self.gait_flag(m, "STATIONARY") || self.dangerous_trap(to) && !self.gait_flag(m, "FLIES")
-        {
+        if self.gait_flag(m, "STATIONARY") {
             return None;
         }
         self.gait_cost(m, m.position, to, self.elapsed_moves)
@@ -136,7 +135,6 @@ impl<'a> World<'a> {
             || self.is_riding()
             || !self.may_change_map(id, m)
             || self.vehicle_at(self.player).is_some()
-            || self.dangerous_trap(self.player) && !self.gait_flag(m, "FLIES")
             || !self.stands_on(m, self.player, true)
         {
             return None;
