@@ -1415,6 +1415,9 @@ impl<'a> Session<'a> {
             // and replayed southward steps keep their original meaning.
             (true, Mode::Move, 'X') => return self.open_panel(look::SMASH.id),
             (true, Mode::Move, 'G') => {
+                if self.release_grab()? {
+                    return Ok(());
+                }
                 return self
                     .open_panel(vehicles::handling::PANEL.id)
                     .map_err(|error| {

@@ -283,8 +283,15 @@ fn chart_stop_answers_belong_to_one_pause() {
         Reply::Ignored
     ));
     assert_eq!(route(&table), moving);
-    for key in [Input::Char('N'), Input::Enter, Input::Esc] {
-        table.done(Command::Back {}, &mut game);
+    // BN asks at its main menu and pause keys.
+    let press = |key| Command::Press { key };
+    for (key, stop) in [
+        (Input::Char('N'), Command::Back {}),
+        (Input::Enter, press(Input::Char('.'))),
+        (Input::Esc, press(Input::Char('5'))),
+        (Input::Esc, press(Input::Esc)),
+    ] {
+        table.done(stop, &mut game);
         let paused = route(&table);
         assert_ne!(paused.confirm_stop, Some(serial));
         assert!(matches!(
@@ -487,9 +494,10 @@ fn chart_walk_returns_to_walking_only_when_the_survivor_departs() {
     }
 }
 
-/// A monster seen before answering cancels departure. If it appears
-/// after departure, the next timer tick must stop before walking or firing,
-/// including when the monster appeared during a stop question.
+/// A monster seen before answering cancels departure. If it appears within
+/// five squares after departure, the next timer tick must ask before walking
+/// or firing, including when it appeared during a stop question. Safe mode
+/// then refuses the step of a No.
 #[test]
 fn chart_checks_threats_both_at_confirmation_and_before_a_stride() {
     for (before, paused) in [(true, false), (false, false), (false, true)] {
@@ -520,12 +528,72 @@ fn chart_checks_threats_both_at_confirmation_and_before_a_stride() {
             if paused {
                 table.press(Input::Char('N'), &mut game);
             }
+            table.done(Command::Stride {}, &mut game);
+            let asked = wire(&table, &game, false)["status"]["route"].clone();
+            assert_eq!(
+                asked["stop_question"],
+                "The zombie is dangerously close! Cancel Auto-move?"
+            );
+            assert_eq!(asked["moving"], false);
+            assert!(wire(&table, &game, true)["status"].get("route").is_none());
+            table.press(Input::Char('N'), &mut game);
             table.refused(Command::Stride {}, &mut game, Refused::WalkStopped);
         }
         assert!(table.walk.is_none());
         assert_eq!(game.commands(), actions);
         assert_eq!(game.mission.world.elapsed_moves(), when);
     }
+}
+
+/// Without safe mode only the question warns of a zombie next to the way.
+/// Walk along its old area's border, so that it is seen across the edge. Each
+/// step asks once, No walks on, the distractions manager can switch it off,
+/// and the walk is recorded as the same steps by hand.
+#[test]
+fn chart_walk_passes_a_close_enemy_after_each_no() {
+    let mut game = border();
+    let world = &mut game.mission.world;
+    let mut at = world.player();
+    at.x -= 2;
+    world.spawn_tutorial_zombie(at).unwrap();
+    super::safety::cross(&mut game);
+    game.safe_mode.enabled = false;
+    let mut table = Table::new(&game);
+    table.type_keys("m6", &mut game);
+    request(&mut table, &mut game, None);
+    request(&mut table, &mut game, None);
+    request(&mut table, &mut game, Some(true));
+    let route = |table: &Table| {
+        status(&table.slots, table.walk.as_ref(), None)
+            .route
+            .unwrap()
+    };
+    let mut manual = reload(&game);
+    for _ in 0..2 {
+        let moves = game.mission.world.elapsed_moves();
+        table.done(Command::Stride {}, &mut game);
+        let asked = route(&table).stop_text.unwrap();
+        assert_eq!(
+            asked.text(Language::En),
+            "The zombie is dangerously close! Cancel Auto-move?"
+        );
+        assert!(matches!(
+            table.send(Command::StrideAhead {}, &mut game),
+            Reply::Ignored
+        ));
+        assert_eq!(game.mission.world.elapsed_moves(), moves);
+        table.press(Input::Enter, &mut game);
+        let key = table.walk.as_ref().unwrap().next(&game).unwrap();
+        table.done(Command::Stride {}, &mut game);
+        assert!(game.mission.world.elapsed_moves() > moves);
+        manual.key(key).unwrap();
+        crate::client::tests::assert_same(&game, &manual, "a step after No");
+    }
+    use crate::controls::interrupt::Distraction;
+    let off = &mut game.scenario_controls.ignored_distractions;
+    off.insert(Distraction::HostileNear);
+    table.done(Command::Stride {}, &mut game);
+    assert!(route(&table).confirm_stop.is_none());
 }
 
 /// Leave through a real open door and shut it from the next area so that

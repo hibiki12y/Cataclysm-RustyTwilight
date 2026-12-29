@@ -118,7 +118,8 @@ export async function checkBnWalking(browser, dir, visit) {
       assert.equal(paused.status.route.moving, false);
       assert(Number.isInteger(paused.status.route.confirm_stop));
       assert.deepEqual(paused.status.route.steps, walked.status.route.steps);
-      await page.getByRole('dialog', { name: 'Cancel Auto-move?' }).waitFor();
+      const question = page.getByRole('dialog', { name: 'Confirm: Cancel Auto-move?', exact: true });
+      await question.waitFor();
       stopped = await press('Y');
       unchanged(stopped, paused);
       assert.equal(stopped.mode, 'move');

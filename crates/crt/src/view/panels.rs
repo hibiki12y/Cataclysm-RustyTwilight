@@ -1246,7 +1246,7 @@ fn cursor_marks(cursor: MapCursor) -> Vec<Mark> {
 }
 
 /// Break a text into lines of at most `width` columns, at spaces if possible.
-pub(super) fn wrap(text: &str, width: usize) -> Vec<String> {
+pub(crate) fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut lines = vec![String::new()];
     for ch in text.chars() {
         let line = lines.last_mut().expect("at least one line");
