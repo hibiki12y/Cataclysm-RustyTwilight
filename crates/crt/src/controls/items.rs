@@ -13,7 +13,7 @@ mod comparison;
 mod multidrop;
 mod pickup;
 pub(crate) use pickup::PAGE as PICKUP_PAGE;
-mod selector;
+pub(super) mod selector;
 pub(super) use selector::{matches_filter, matches_visible_type};
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -352,6 +352,7 @@ impl ItemMenu {
         } else {
             Box::new(world.instances())
         };
+        let targets = self.selector.and_then(|selector| selector.targets(world));
         let mut items: Vec<_> = source
             .filter(|it| {
                 let available = if let Some(from) = self.pour_from {
@@ -366,6 +367,8 @@ impl ItemMenu {
                                 | Outcome::HandsBusy
                                 | Outcome::ContainerFull
                         )
+                } else if let Some(targets) = &targets {
+                    targets.contains(&it.id)
                 } else if let Some(selector) = self.selector {
                     selector.accepts(world, *it)
                         || self.drop.is_some() && world.can_plan_drop(it.id)

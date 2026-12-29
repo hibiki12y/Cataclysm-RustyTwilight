@@ -4,12 +4,14 @@
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{Action, Item, ItemInstance, LootItem, Outcome, World};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 use super::{
     asks_before_undressing, comparison::CompareMenu, multidrop::DropMenu, ItemMenu, Mode, Session,
 };
-use crate::controls::{letters::LetterPrompt, theft::Held, uses};
-use crate::view::{Language, View};
+use crate::controls::{bn::ammo::service, letters::LetterPrompt, theft::Held, uses};
+use crate::messages::Message;
+use crate::view::{marks::Tone, Language, View};
 
 fn names(world: &World, kind: Item) -> String {
     format!(
@@ -166,6 +168,9 @@ pub(super) enum Selector {
     Disassemble,
     Organize,
     Compare,
+    Apply,
+    ReloadItem,
+    Unload,
 }
 
 impl Selector {
@@ -184,6 +189,9 @@ impl Selector {
             Self::Disassemble => "disassemble",
             Self::Organize => "organize",
             Self::Compare => "compare",
+            Self::Apply => "apply",
+            Self::ReloadItem => "reload_item",
+            Self::Unload => "unload",
         }
     }
 
@@ -202,6 +210,9 @@ impl Selector {
             Self::Disassemble => lang.text("분해", "Disassemble item"),
             Self::Organize => lang.text("소지품 글자 변경", "Swap inventory letters"),
             Self::Compare => lang.text("비교", "Compare"),
+            Self::Apply => lang.text("물품 사용", "Use item"),
+            Self::ReloadItem => lang.text("재장전", "Reload item"),
+            Self::Unload => lang.text("내용물 꺼내기", "Unload item"),
         }
     }
 
@@ -290,9 +301,23 @@ impl Selector {
         true
     }
 
+    /// The items of a command whose rules name all of its targets at once.
+    /// Ask one time for a whole list.
+    pub(super) fn targets(self, world: &World) -> Option<BTreeSet<u64>> {
+        match self {
+            Self::Apply => Some(uses::usable_items(world)),
+            Self::ReloadItem => Some(service::hosts(world, true)),
+            Self::Unload => Some(service::hosts(world, false)),
+            _ => None,
+        }
+    }
+
     pub(super) fn accepts(self, world: &World, it: ItemInstance) -> bool {
         if self == Self::Compare {
             return true;
+        }
+        if let Some(targets) = self.targets(world) {
+            return targets.contains(&it.id);
         }
         if let Some(at) = it.position {
             if !matches!(self, Self::Eat | Self::Read | Self::Disassemble)
@@ -303,9 +328,15 @@ impl Selector {
         }
         match self {
             Self::Inventory | Self::InventoryItem { .. } | Self::Compare => true,
-            Self::Wear => matches!(world.gear_change(it.id), Outcome::Worn(_)),
+            Self::Apply | Self::ReloadItem | Self::Unload => false,
+            // BN also shows what cannot go on, with the reason.
+            Self::Wear => {
+                matches!(world.gear_change(it.id), Outcome::Worn(_))
+                    || !it.equipped && world.wear_denial(it.id).is_some()
+            }
             Self::TakeOff => {
                 matches!(world.gear_change(it.id), Outcome::Removed(_))
+                    || it.equipped && world.wear_denial(it.id).is_some()
                     || asks_before_undressing(world, it.id)
             }
             Self::Wield => matches!(world.gear_change(it.id), Outcome::Wielded(_)),
@@ -394,7 +425,7 @@ fn details(world: &World, it: ItemInstance) -> Vec<(char, &'static str, &'static
     choices
 }
 
-fn direct_use(world: &World, id: u64) -> bool {
+pub(in crate::controls) fn direct_use(world: &World, id: u64) -> bool {
     world.robot_deployment(id).is_some()
         || world.can_prepare_gas_mask(id)
         || world.can_blow_dog_whistle(id)
@@ -517,6 +548,9 @@ impl Session<'_> {
             "disassemble" => Selector::Disassemble,
             "organize" => Selector::Organize,
             "compare" => Selector::Compare,
+            "apply" => Selector::Apply,
+            "reload_item" => Selector::ReloadItem,
+            "unload" => Selector::Unload,
             _ => bail!("unknown item action"),
         };
         self.cancel();
@@ -718,6 +752,10 @@ impl Session<'_> {
                 ('+', lang.text("수량 증가", "More")),
                 ('-', lang.text("수량 감소", "Less")),
             ]);
+        } else if self.menu.selector == Some(Selector::Apply) {
+            if uses::implanted_tools(&self.mission.world) {
+                choices.push(('+', lang.text("내장 공구", "Integrated toolset")));
+            }
         } else if self.menu.compare.is_some() {
             choices.push(('l', lang.text("고르기·해제", "Mark/unmark")));
         } else if self.menu.drop_selector() {
@@ -784,6 +822,22 @@ impl Session<'_> {
         result
     }
 
+    /// A row that BN draws gray cannot be chosen. Say why and keep the list.
+    fn tell_refusal(&mut self, selector: Selector, it: ItemInstance) -> bool {
+        let why = |language| {
+            let view = View {
+                language,
+                color: false,
+            };
+            view.item_denial(self, selector.id(), it)
+        };
+        let Some((ko, en)) = why(Language::Ko).zip(why(Language::En)) else {
+            return false;
+        };
+        self.tell(Message::new(Tone::Warn, &ko, &en));
+        true
+    }
+
     pub(super) fn selector_key(&mut self, selector: Selector, key: char) -> Result<()> {
         if key == '\u{1b}' {
             self.back_from_selector(selector);
@@ -816,6 +870,22 @@ impl Session<'_> {
                 }
                 '*' | '+' | '-' if selector.drops() => return self.item_list_key(key),
                 '.' => {}
+                // BN: the key that opens the list takes the wielded item. The
+                // client sends r as a colon.
+                'r' | ':' if selector == Selector::ReloadItem => {
+                    let world = &self.mission.world;
+                    let rows = self.menu.rows(world, self.mode);
+                    self.menu.id = world
+                        .weapon_instance()
+                        .filter(|&id| rows.iter().any(|it| it.id == id));
+                    ensure!(self.menu.id.is_some(), "nothing in the hands to reload");
+                }
+                // The implanted tools are no item. They have their own list.
+                '+' if selector == Selector::Apply
+                    && uses::implanted_tools(&self.mission.world) =>
+                {
+                    return self.open_panel(uses::PANEL.id);
+                }
                 'e' if selector == Selector::Inventory => {}
                 'z' if selector == Selector::Disassemble && self.theft_answer.is_some() => {}
                 _ => bail!("select an item and confirm"),
@@ -832,6 +902,10 @@ impl Session<'_> {
         if self.menu.confirm_meal {
             return self.run_selection(key, it);
         }
+        if self.tell_refusal(selector, it) {
+            return Ok(());
+        }
+        let world = &self.mission.world;
         let key = match selector {
             Selector::Inventory => {
                 self.menu.selector = Some(Selector::InventoryItem { cursor: 0 });
@@ -891,10 +965,15 @@ impl Session<'_> {
             Selector::Disassemble => 'z',
             Selector::Organize => '=',
             Selector::Compare => bail!("select two items"),
+            Selector::Apply => return self.activate_item(it.id),
+            Selector::ReloadItem => return self.reload_target(it.id, true),
+            Selector::Unload => return self.reload_target(it.id, false),
         };
         self.run_selection(key, it)
     }
 }
 
+#[cfg(test)]
+mod target_tests;
 #[cfg(test)]
 mod tests;

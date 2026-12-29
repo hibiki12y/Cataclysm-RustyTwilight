@@ -131,7 +131,11 @@ pub(crate) fn translate(key: Input, game: &Session) -> Option<Command> {
         }
         // The BN item submenu distinguishes Read from Reload. Neither is a restart.
         Input::Char('R') if game.menu.detail_cursor().is_some() => 'b',
-        Input::Char('r') if game.menu.detail_cursor().is_some() => ':',
+        Input::Char('r')
+            if game.menu.detail_cursor().is_some() || game.item_action() == Some("reload_item") =>
+        {
+            ':'
+        }
         // In BN's curtain menu only lowercase p peeks. P can still save.
         Input::Char('p') if game.examine_peek_available() => 'p',
         // A disabled or filtered shortcut must not start a save, restart or

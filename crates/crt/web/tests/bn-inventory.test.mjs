@@ -403,3 +403,23 @@ test('pickup chooses between cargo and ground before listing any rows', t => {
   assert.equal(modal.all('inventory-sheet').length, 0);
   assert.doesNotMatch(modal.textContent, /붕대|소독약/);
 });
+
+// What: the "Use item" window with a refused row. Why: BN keeps only the name
+// and a red reason, and takes the ACTION column of the others. How: render one
+// row of each kind, and check the key that takes the wielded item in r.
+test('refused items keep their name and the reason in place of the figures', t => {
+  const { modal, show } = inventoryPanel(t);
+  const row = (id, rest) => ({ id, name: 'Item ' + id, source: 'bag', category: 'TOOLS', quantity: '×1',
+    weight_mg: 1000, volume_ml: 250, favorite: false, letter: null, figures: ['Light fuse'], pick: null, ...rest });
+  show({ ...list, item_action: 'apply', actions: [], inventory: {
+    title: 'Use item', order: 'id', filter: '', total: 2, selected: null, offset: 0, columns: ['ACTION'],
+    rows: [row('1'), row('2', { denial: 'You need a source of fire!' })], details: null,
+  } }, 'en');
+  const [usable, refused] = modal.all('inventory-row');
+  assert.equal(usable.all('inventory-figure')[0].textContent, 'Light fuse');
+  assert.equal(usable.all('inventory-note')[0].textContent, 'Light fuse');
+  assert.equal(refused.all('inventory-figure').length, 0);
+  assert.equal(refused.all('inventory-denial')[0].textContent, 'You need a source of fire!');
+  assert.match(refused.attributes['aria-label'], /You need a source of fire!/);
+  assert.deepEqual(input('reload_item', 'r'), press({ char: 'r' }));
+});

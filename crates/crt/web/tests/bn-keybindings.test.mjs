@@ -110,12 +110,13 @@ test('BN item selectors, directions, powers, interaction and camera shortcuts ar
     V: 'listitems', I: 'compare', g: 'pickup', '\\': 'haul', '_': 'pick_style', '[': 'mutations',
     ']': 'cast_spell', p: 'bionics', v: 'morale', '"': 'open_movement', '$': 'sleep', '!': 'safemode',
     Tab: 'autoattack', F: 'select_fire_mode', '*': 'construct', o: 'open', c: 'close',
+    r: 'reload_item', U: 'unload', a: 'apply',
     ' ': 'jump', "'": 'ignore_enemy', '~': 'whitelist_enemy', '&': 'craft', '-': 'recraft',
   };
   for (const [key, id] of Object.entries(actions)) assert.deepEqual(input(key), action(id), key);
   const panels = {
-    r: 'reload-item', U: 'unload-item', '|': 'wait', C: 'chat',
-    a: 'use-item', '%': 'item-actions', B: 'butchery', '/': 'transfer', '+': 'armor-layers',
+    '|': 'wait', C: 'chat',
+    '%': 'item-actions', B: 'butchery', '/': 'transfer', '+': 'armor-layers',
     '#': 'factions', '{': 'default-ammo', Y: 'zones', Home: 'diary', ')': 'scoreboard', ';': 'look', x: 'look',
   };
   for (const [key, id] of Object.entries(panels)) assert.deepEqual(input(key), panel(id), key);
@@ -864,8 +865,8 @@ test('BN target and inventory prompts cannot invoke internal action letters', ()
   }
   assert.deepEqual(input('Enter', item), press('enter'));
   assert.deepEqual(input('ArrowLeft', item), press('esc'));
-  assert.deepEqual(input('r'), panel('reload-item'));
-  assert.deepEqual(input('U'), panel('unload-item'));
+  assert.deepEqual(input('r'), action('reload_item'));
+  assert.deepEqual(input('U'), action('unload'));
 });
 
 /// Chat and emotes use their own letters, including q to select an emote.

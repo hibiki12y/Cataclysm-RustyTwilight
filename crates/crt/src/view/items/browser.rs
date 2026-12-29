@@ -81,6 +81,9 @@ struct InventoryRow {
     /// BN `damage_level`: 0 is intact.
     #[serde(skip_serializing_if = "Option::is_none")]
     wear: Option<u8>,
+    /// Why the action would refuse this item now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    denial: Option<String>,
     /// One entry per column of the sheet. Empty text has no figure.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     figures: Vec<String>,
@@ -145,6 +148,7 @@ impl View {
             favorite: world.item_favorite(it.id),
             letter: world.item_letter(it.id),
             wear: world.wear_level(it.id),
+            denial: None,
             figures: self.inventory_figures(session.item_action(), game, it),
             selection: drop
                 .map(|drop| drop.marked(it.id).into())
@@ -276,7 +280,7 @@ impl View {
                 tr("근접", "MELEE"),
                 tr("행동력", "MOVES"),
             ],
-            _ => Vec::new(),
+            _ => self.cell_columns(action),
         }
     }
 
@@ -350,7 +354,7 @@ impl View {
     }
 
     /// BN `to_string_clipped`: the largest unit alone.
-    fn shelf_life(&self, seconds: u64) -> String {
+    pub(super) fn shelf_life(&self, seconds: u64) -> String {
         let units = [
             (91 * 86_400, "계절", "season"),
             (7 * 86_400, "주", "week"),
@@ -483,6 +487,7 @@ impl View {
                     favorite: source.item_favorite(item.id),
                     letter: None,
                     wear: source.wear_level(item.id),
+                    denial: None,
                     figures: Vec::new(),
                     selection: Some(PickupSelection {
                         hotkey: stack.hotkey(i),
@@ -542,12 +547,27 @@ impl View {
         let selected = menu.index(&items);
         let page = Self::item_page_size(session, &items);
         let offset = selected.unwrap_or_default() / page * page;
-        let rows = items
+        let mut rows: Vec<_> = items
             .iter()
             .skip(offset)
             .take(page)
             .map(|&it| self.inventory_row(session, &session.mission, it))
             .collect();
+        if session.item_action() == Some("reload_item") {
+            // The key that opened the list takes the weapon.
+            let held = rows.iter_mut().find(|row| row.source == "wielded");
+            if let Some(row) = held.filter(|row| row.letter.is_none()) {
+                row.letter = Some('r');
+            }
+        }
+        let shown = &items[offset..(offset + rows.len())];
+        let cells = self.item_cells(session, session.item_action(), shown);
+        for (row, cells) in rows.iter_mut().zip(cells.into_iter().flatten()) {
+            row.denial = cells.denial;
+            if !cells.figures.is_empty() {
+                row.figures = cells.figures;
+            }
+        }
         let shortcuts = selected
             .into_iter()
             .flat_map(|index| {

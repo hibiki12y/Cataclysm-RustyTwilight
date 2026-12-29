@@ -136,8 +136,7 @@ fn cancelling_or_choosing_a_bow_source_does_not_draw_an_arrow() {
     game.pick(RELOAD.id, pair(bow, arrows).unwrap(), SELECT)
         .unwrap();
     let mut game = reload(&game);
-    game.key('\u{1b}').unwrap();
-    assert_eq!(game.panel().unwrap().row, Some(bow));
+    // As in BN, one Esc leaves the choice of the ammunition.
     game.key('\u{1b}').unwrap();
     assert!(game.panel().is_none());
     assert_eq!(game.commands(), commands);

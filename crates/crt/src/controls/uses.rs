@@ -1,17 +1,20 @@
 //! The use menu: what the survivor can do with the carried items. The rules
 //! and their list are in `world::items::uses` of the core.
+use std::collections::BTreeSet;
+
 use crate::messages::Message;
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{combat_tool_needs_square, Direction, ItemUse, UseRule, World, CAMERA_WIPE_SLOT};
 
 use super::{
     care, gadget_uses,
-    panels::{Deed, PanelDef, Said, Step},
+    panels::{Deed, Page, PanelDef, Said, Step, NO_ROW},
     treatment_choices, Session,
 };
 use crate::view::{
     marks::Tone,
-    uses::{carried, combat_tool_done, done, list, ups_toggled},
+    uses::{carried, combat_tool_done, done, list, refusal, ups_toggled},
+    Language,
 };
 
 pub(crate) const PANEL: PanelDef = PanelDef {
@@ -64,7 +67,7 @@ fn immediate_use(world: &World, it: &ItemUse) -> bool {
 
 /// A holster, sewing tool or bandolier has a page in the same list as the
 /// ordinary use actions. It also makes an otherwise single action ambiguous.
-pub(super) fn gear_row(world: &World, id: u64) -> Option<u64> {
+pub(crate) fn gear_row(world: &World, id: u64) -> Option<u64> {
     if world.sewing_spec(id).is_some()
         || world.in_wave(crt_core::gates::ITEMS_HOLSTERS)
             && (world.holster_spec(id).is_some() || world.bandolier_spec(id).is_some())
@@ -88,21 +91,52 @@ impl Session<'_> {
         let uses = world.item_uses();
         let mut options = uses.iter().filter(|it| it.item == id);
         let first = options.next();
+        let single = options.next().is_none();
         let gear = gear_row(world, id);
         let Some(selected) = first.and_then(row).or(gear) else {
             return self.inspect_special_use(id);
         };
-        if gear.is_none()
-            && options.next().is_none()
-            && first.is_some_and(|it| immediate_use(world, it))
-        {
+        if let Some(denied) = first.filter(|it| single && gear.is_none() && it.denial.is_some()) {
+            let why = |language| refusal(language, world, denied).unwrap_or_default();
+            let message = Message::new(Tone::Warn, &why(Language::Ko), &why(Language::En));
+            self.cancel();
+            self.tell(message);
+            return Ok(());
+        }
+        if gear.is_none() && single && first.is_some_and(|it| immediate_use(world, it)) {
             self.cancel();
             self.perform(&PANEL, selected, Deed::Act('.'))?;
             return Ok(());
         }
+        // BN `invoke_item` asks only about the uses of this item.
+        let page = page_for(id).context("no such item")?;
         self.open_panel(PANEL.id)?;
+        self.panel.pages.push(Page {
+            key: page,
+            row: NO_ROW,
+        });
         self.pick(PANEL.id, selected, super::panels::SELECT)
     }
+}
+
+/// The items that BN's "Use item" lists: everything with a use of its own.
+pub(super) fn usable_items(world: &World) -> BTreeSet<u64> {
+    let uses = world.item_uses();
+    let mut items: BTreeSet<_> = uses
+        .iter()
+        .map(|it| it.item)
+        .filter(|&id| id != 0)
+        .collect();
+    for it in world.instances().filter(|it| it.position.is_none()) {
+        if gear_row(world, it.id).is_some() || super::items::selector::direct_use(world, it.id) {
+            items.insert(it.id);
+        }
+    }
+    items
+}
+
+pub(super) fn implanted_tools(world: &World) -> bool {
+    world.item_uses().iter().any(|it| it.item == 0)
 }
 
 /// Room for the actions of one item type. No item of BN has more than nine.
@@ -114,6 +148,18 @@ pub(crate) fn row_for(item: u64, slot: usize) -> Option<u64> {
     // Item 0 stands for the implanted tools. No list has a row 0.
     let slot = slot + u64::from(item == 0);
     item.checked_mul(SLOTS)?.checked_add(slot)
+}
+
+/// The page with the uses of one item. No action has this place.
+const ITEM_SLOT: u64 = SLOTS - 2;
+
+fn page_for(item: u64) -> Option<u64> {
+    item.checked_mul(SLOTS)?.checked_add(ITEM_SLOT)
+}
+
+/// The item of a page that [`page_for`] made.
+pub(crate) fn page_item(key: u64) -> Option<u64> {
+    (key % SLOTS == ITEM_SLOT && key >= SLOTS && !super::gear::owns(key)).then_some(key / SLOTS)
 }
 
 /// The row of one use: the item id and the place of the action in its type.

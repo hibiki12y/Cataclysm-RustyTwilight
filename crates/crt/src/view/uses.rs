@@ -11,7 +11,7 @@ use super::{marks::Tone, panels::ListPanel, panels::PanelRow, seconds, Language}
 use crate::{
     controls::{
         gadget_uses, treatment_choices,
-        uses::{row, PANEL},
+        uses::{gear_row, page_item, row, PANEL},
         PanelMenu, Session,
     },
     messages::Message,
@@ -146,9 +146,74 @@ pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> List
         return page;
     }
     if let Some(page) = menu.pages.last() {
+        if let Some(item) = page_item(page.key) {
+            return item_list(game, menu, language, item);
+        }
         return super::gear::page(game, page.key, menu, language);
     }
     main_list(game, menu, language, &game.mission.world.item_uses())
+}
+
+/// BN `Character::invoke_item`: only the uses of the chosen item.
+fn item_list(game: &Session, menu: &PanelMenu, language: Language, item: u64) -> ListPanel {
+    let world = &game.mission.world;
+    let mut uses = world.item_uses();
+    uses.retain(|it| it.item == item);
+    let mut list = main_list(game, menu, language, &uses);
+    list.rows
+        .retain(|row| crate::controls::gear::entry_item(row.id).map_or(true, |id| id == item));
+    for row in &mut list.rows {
+        row.cells.remove(0);
+    }
+    if let Some(it) = world.instance(item).filter(|_| !list.rows.is_empty()) {
+        let name = name(language, world, it.kind);
+        list.title = language
+            .text(
+                &format!("{name}: 무엇을 하시겠습니까?"),
+                &format!("What to do with your {name}?"),
+            )
+            .to_owned();
+    }
+    list
+}
+
+/// The reason that the use list shows for `it`, if it is refused.
+pub(crate) fn refusal(language: Language, world: &World, it: &ItemUse) -> Option<String> {
+    Some(reason(language, world, it, it.denial.as_ref()?))
+}
+
+/// BN `activatable_inventory_preset`: the ACTION cell and why an item with a
+/// single use refuses it now. `uses` holds the uses of all items.
+pub(crate) fn purpose(
+    game: &Session,
+    uses: &[ItemUse],
+    id: u64,
+    language: Language,
+) -> (String, Option<String>) {
+    let world = &game.mission.world;
+    let own: Vec<_> = uses.iter().filter(|it| it.item == id).collect();
+    let gear = gear_row(world, id);
+    match (own.as_slice(), gear) {
+        ([], None) => {
+            let (ko, en) = if world.robot_deployment(id).is_some() {
+                ("로봇 배치", "Deploy robot")
+            } else if world.can_prepare_gas_mask(id) {
+                ("필터 준비", "Prepare filter")
+            } else {
+                ("개 호루라기 불기", "Blow dog whistle")
+            };
+            (language.text(ko, en).to_owned(), None)
+        }
+        ([], Some(row)) => {
+            let entry = super::gear::entries(game, language)
+                .into_iter()
+                .find(|entry| entry.id == row);
+            let label = entry.and_then(|entry| entry.cells.into_iter().nth(1));
+            (label.unwrap_or_default(), None)
+        }
+        ([only], None) => (label(language, only.label), refusal(language, world, only)),
+        _ => ("…".to_owned(), None),
+    }
 }
 
 /// Both selectors share use previews and the extra actions of the chosen tool.

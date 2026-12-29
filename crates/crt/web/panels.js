@@ -4135,6 +4135,9 @@ function renderRecipeSheet(modal, snapshot, role, lang, handlers) {
 // BN `item::durability_indicator`, from intact to nearly destroyed.
 const WEAR_MARKS = [['||', 'green'], ['|\\', 'lgreen'], ['|.', 'yellow'], ['\\.', 'lred'], ['..', 'red']];
 
+/** Lists whose figures tell what the choice will do. */
+const NOTED = new Set(['apply', 'read', 'disassemble']);
+
 /** An inventory row as BN writes it: letter, condition, name and figures. */
 function inventoryName(row, mark, figures) {
   const line = el('span', 'inventory-bn');
@@ -4151,7 +4154,9 @@ function inventoryName(row, mark, figures) {
   if (!count && row.quantity) name.appendChild(el('span', 'bn-fg-green', ' (' + row.quantity + ')'));
   if (row.favorite) name.appendChild(el('span', 'bn-fg-white', ' *'));
   line.appendChild(name);
-  for (const { i } of figures) line.appendChild(el('span', 'inventory-figure', row.figures?.[i] ?? ''));
+  // BN leaves only the name of a refused item, and the reason in red.
+  if (row.denial) line.appendChild(el('span', 'inventory-denial', row.denial));
+  else for (const { i } of figures) line.appendChild(el('span', 'inventory-figure', row.figures?.[i] ?? ''));
   return line;
 }
 
@@ -4209,6 +4214,9 @@ function emptyItems(action, lang) {
     drop: ['내려놓을 것이 없습니다.', 'You have nothing to drop.'],
     drop_adj: ['내려놓을 것이 없습니다.', 'You have nothing to drop.'],
     throw: ['던질 것이 없습니다.', "You don't have any items to throw."],
+    apply: ['사용할 수 있는 물건이 없습니다.', "You don't have any items you can use."],
+    reload_item: ['장전할 물건이 없습니다.', 'You have nothing to reload.'],
+    unload: ['비울 물건이 없습니다.', 'You have nothing to unload.'],
     compare: ['비교할 물품이 없습니다.', 'There are no items to compare.'],
     disassemble: ['분해할 수 있는 물건이 없습니다.', "You don't have any items you could disassemble."],
   }[action] ?? ['소지품이 없습니다.', 'Your inventory is empty.'];
@@ -4280,6 +4288,8 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
   header.appendChild(title);
   const carry = formatCarryPair(pickup?.load ?? chosen?.load ?? snapshot.hud?.carry);
   if (carry) {
+    // BN `inv_internal` hides the load where the choice does not change it.
+    if (!pickup && !['inventory', 'drop', 'drop_adj', 'compare'].includes(snapshot.item_action)) root.className += ' is-pick';
     const load = el('div', 'inventory-capacity');
     load.appendChild(el('span', carry.wCls, t('무게 (kg): ', 'Weight (kg): ') + carry.wText));
     load.appendChild(el('span', carry.vCls, t('부피 (L): ', 'Volume (L): ') + carry.vText));
@@ -4430,11 +4440,13 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
       heading = row.source + place;
       const box = el('div', 'inventory-heading');
       box.appendChild(el('span', '', place));
-      for (const { name } of figures) box.appendChild(el('span', 'inventory-figure', name));
+      // Refused rows alone leave no figures to name.
+      const told = sheet.rows.some(it => it.source === row.source && !it.denial);
+      for (const { name } of figures) box.appendChild(el('span', 'inventory-figure', told ? name : ''));
       box.setAttribute('aria-hidden', 'true');
       column(row.source).appendChild(box);
     }
-    const button = pick('inventory-columns inventory-row' + (active ? ' selected' : ''), undefined,
+    const button = pick('inventory-columns inventory-row' + (active ? ' selected' : '') + (row.denial ? ' is-refused' : ''), undefined,
       editing ? null : row.pick);
     button.setAttribute('aria-current', String(active));
     const name = (row.favorite ? '★ ' : '') + (row.letter ? '[' + row.letter + '] ' : '') + row.name;
@@ -4446,8 +4458,12 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
         choice.marked ? choice.marked + '/' + choice.units : row.quantity, weight(row), volume(row)]
       : ['#' + row.id, name, row.quantity, weight(row), volume(row)];
     for (const value of values) button.appendChild(el('span', '', value));
+    // A narrow screen has no columns for the figures. They go below the name.
+    const note = row.denial ?? (figures.length && NOTED.has(snapshot.item_action)
+      ? figures.map(({ i }) => row.figures?.[i]).filter(Boolean).join(' · ') : '');
+    if (note) button.children[1].appendChild(el('span', 'inventory-note', note));
     button.appendChild(inventoryName(row, choice && mark, figures));
-    labelControl(button, section + ' · ' + values.join('  '));
+    labelControl(button, section + ' · ' + values.join('  ') + (note ? '  ' + note : ''));
     column(row.source).appendChild(button);
     if (active) {
       selected = row;

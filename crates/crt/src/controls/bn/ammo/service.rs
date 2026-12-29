@@ -4,14 +4,16 @@
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeSet;
+
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{gates, Action, Item, Outcome, World};
 
 use crate::{
     controls::{
         gear::COUNT,
-        panels::{After, Deed, PanelDef, PanelMenu, Step},
-        Session,
+        panels::{After, Deed, Page, PanelDef, PanelMenu, Step, NO_ROW},
+        uses, Session,
     },
     messages::Message,
     view::{
@@ -53,6 +55,13 @@ pub(in crate::controls) const UNLOAD: PanelDef = PanelDef {
 // just the target, the second page always names both physical items.
 const RADIX: u64 = 1 << 26;
 const ROUNDS: &str = "rounds";
+/// The page of one gun that has more than one part to load. It is no row,
+/// so it need not fit in a browser number.
+const HOST: u64 = 1 << 60;
+
+fn host_of(page: u64) -> Option<u64> {
+    (page & HOST != 0).then_some(page & !HOST)
+}
 
 fn pair(target: u64, source: u64) -> Option<u64> {
     ((1..RADIX).contains(&target) && (1..RADIX).contains(&source)).then(|| target * RADIX + source)
@@ -210,6 +219,11 @@ fn targets(world: &World, reload: bool) -> Vec<Target> {
     targets
 }
 
+/// The items that the first window of the command names.
+pub(in crate::controls) fn hosts(world: &World, reload: bool) -> BTreeSet<u64> {
+    targets(world, reload).iter().map(|t| t.host).collect()
+}
+
 struct Source {
     id: u64,
     kind: Item,
@@ -332,8 +346,11 @@ fn price(lang: Language, world: &World, moves: u32) -> String {
 fn list(world: &World, menu: &PanelMenu, lang: Language, reload: bool) -> ListPanel {
     let def = if reload { &RELOAD } else { &UNLOAD };
     let mut list = ListPanel::new(def.id, lang.text(def.label.0, def.label.1));
-    let targets = targets(world, reload);
-    if let Some(page) = menu.pages.last() {
+    let mut targets = targets(world, reload);
+    let host = menu.pages.last().and_then(|page| host_of(page.key));
+    if let Some(host) = host {
+        targets.retain(|t| t.host == host);
+    } else if let Some(page) = menu.pages.last() {
         if let Some(target) = targets
             .iter()
             .find(|t| t.id == page.key && t.task.needs_source())
@@ -578,7 +595,57 @@ fn choose(game: &mut Session, row: u64, deed: &Deed, reload: bool) -> Result<Ste
     Ok(Step::Then(After::Map))
 }
 
+impl Session<'_> {
+    /// BN `reload_item` and `unload` after the choice of the item. Only a
+    /// choice that is left opens a menu: a part, the ammunition or a vessel.
+    pub(in crate::controls) fn reload_target(&mut self, host: u64, reload: bool) -> Result<()> {
+        let def = if reload { &RELOAD } else { &UNLOAD };
+        let world = &self.mission.world;
+        let mut found = targets(world, reload);
+        found.retain(|t| t.host == host);
+        let [target] = found.as_slice() else {
+            ensure!(!found.is_empty(), "no such target");
+            self.open_panel(def.id)?;
+            self.panel.pages.push(Page {
+                key: HOST | host,
+                row: NO_ROW,
+            });
+            return Ok(());
+        };
+        let mut row = target.id;
+        if target.task == Task::Load {
+            match sources(world, target).as_slice() {
+                [] => {
+                    let ko = kind_name(Language::Ko, world, target.kind);
+                    let en = kind_name(Language::En, world, target.kind);
+                    let message = Message::new(
+                        Tone::Plain,
+                        &format!("{ko}에 넣을 탄약이나 탄창이 없습니다!"),
+                        &format!("You don't have any ammunition to reload your {en}!"),
+                    );
+                    self.cancel();
+                    self.tell(message);
+                    return Ok(());
+                }
+                [only] => row = pair(target.id, only.id).context("no such source")?,
+                _ => {}
+            }
+        }
+        self.begin(def.id, row, Deed::Act('.'))
+    }
+}
+
 impl PanelMenu {
+    /// Esc leaves the menu that followed the choice of an item, as in BN.
+    /// The first list of this panel only stands behind it.
+    pub(in crate::controls) fn follows_item_choice(&self) -> bool {
+        match self.pages.as_slice() {
+            [_] if self.id == RELOAD.id || self.id == UNLOAD.id => true,
+            [page] => self.id == uses::PANEL.id && uses::page_item(page.key).is_some(),
+            _ => false,
+        }
+    }
+
     /// Do not resume a quantity prompt on a different gun or pack, even if
     /// both items have the same translated names.
     pub(in crate::controls) fn valid_ammo_view(&self, game: &Session) -> bool {
@@ -591,7 +658,16 @@ impl PanelMenu {
         let world = &game.mission.world;
         let targets = targets(world, self.id == RELOAD.id);
         let edit = self.edit.as_ref().filter(|edit| !edit.is_filter());
-        match self.pages.as_slice() {
+        let (host, pages) = match self.pages.as_slice() {
+            [first, rest @ ..] if host_of(first.key).is_some() => (host_of(first.key), rest),
+            pages => (None, pages),
+        };
+        let mut targets = targets;
+        targets.retain(|t| host.map_or(true, |host| t.host == host));
+        if host.is_some() && targets.is_empty() {
+            return false;
+        }
+        match pages {
             [] => {
                 edit.is_none()
                     && self

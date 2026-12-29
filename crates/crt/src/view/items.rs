@@ -14,6 +14,7 @@ use crate::controls::{letters::LetterPrompt, Mode, PowerMode, Session, Sort};
 use crate::mission::Mission;
 
 pub(crate) mod browser;
+mod cells;
 pub(super) mod comparison;
 
 /// Preserve exact measurements when a long name and the item state

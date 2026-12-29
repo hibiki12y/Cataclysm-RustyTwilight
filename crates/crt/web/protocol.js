@@ -906,7 +906,7 @@ const BN_ACTIONS = new Map([
   ['inventory', 'i'],
   ['compare', 'I'],
   ['organize', '='],
-  ['apply', 'a', panel('use-item')],
+  ['apply', 'a'],
   ['apply_wielded', 'A'],
   ['wear', 'W'],
   ['take_off', 'T'],
@@ -914,8 +914,8 @@ const BN_ACTIONS = new Map([
   ['read', 'R'],
   ['wield', 'w'],
   ['pick_style', '_'],
-  ['reload_item', 'r', panel('reload-item')],
-  ['unload', 'U', panel('unload-item')],
+  ['reload_item', 'r'],
+  ['unload', 'U'],
   ['throw', 't'],
   ['fire', 'f', character('*')],
   ['cast_spell', ']'],
@@ -1815,6 +1815,8 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
     // Only the actual INVENTORY_ITEM bindings may request these actions.
     if (detail && ['b', ':', '.'].includes(key)) return null;
     if (detail && (key === 'r' || key === 'R')) return event.repeat ? null : character(key);
+    // In BN the key that opened this list takes the wielded item.
+    if (key === 'r' && snapshot.item_action === 'reload_item') return event.repeat ? local('noop') : character(key);
     if (key === 'ArrowRight' && snapshot.item_action === 'inventory') return press('enter');
     if (key === 'ArrowLeft' && detail) return press('esc');
     // BN moves both windows by one line, with the page keys too.

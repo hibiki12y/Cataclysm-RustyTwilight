@@ -3486,6 +3486,9 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   overflow-wrap: anywhere;
 }
 .inventory-sheet .inventory-row { min-height: 34px; padding: 6px 9px; }
+.inventory-note { display: block; color: var(--bn-lgreen); }
+.is-refused .inventory-note, .inventory-denial { color: var(--bn-red); }
+.inventory-sheet .is-refused > span:nth-child(2) { color: #979797; }
 .inventory-sheet .inventory-row.selected,
 .inventory-sheet .inventory-action[aria-current=true] {
   background-color: var(--bn-select);
@@ -4208,7 +4211,11 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   .inventory-sheet .inventory-row.selected { background: transparent; }
   .inventory-sheet .inventory-row.selected > .inventory-bn { color: var(--bn-white); background: var(--bn-select); }
   .inventory-bn-letter { display: inline-block; width: 2ch; }
-  .inventory-figure { text-align: right; }
+  .inventory-figure { max-width: 60ch; overflow: hidden; text-overflow: ellipsis; text-align: right; }
+  .inventory-row .inventory-denial { grid-column: 2 / -1; text-align: right; }
+  .inventory-sheet .is-refused:not(.selected) .inventory-bn-name, .inventory-sheet .is-refused:not(.selected) .inventory-bn-name * { color: var(--bn-dgray); }
+  .inventory-sheet.is-pick:not(.is-details) .inventory-header { padding-bottom: 8px; }
+  .inventory-sheet.is-pick:not(.is-details) .inventory-capacity { display: none; }
   /* `selection_column`: the names alone, in the order of the drops. */
   .inventory-sheet:not(.is-details) .inventory-chosen { display: block; min-width: 24ch; color: var(--bn-gray); }
   .inventory-chosen-row { padding-left: 2ch; white-space: nowrap; line-height: 16px; }
