@@ -452,9 +452,9 @@ mod tests {
     }
 
     /// BN's pause keys ask as Esc does. Meet a zombie on the way with safe
-    /// mode off: the next stride must name it in both languages at the
-    /// smallest size, without a turn. No walks one step and then it asks
-    /// again, and Yes stops.
+    /// mode off: the next strides must first say that it came into sight and
+    /// then that it is close, in both languages at the smallest size, without
+    /// a turn. No walks one step, and Yes to a later question stops.
     #[test]
     fn pause_and_a_close_enemy_ask_to_cancel_the_trip() {
         let mut play = Play::new();
@@ -493,6 +493,11 @@ mod tests {
             .unwrap();
         world.spawn_tutorial_zombie(near).unwrap();
         let met = encode(&play.game);
+        // It has just come into sight.
+        assert!(matches!(play.apply(Command::Stride {}), Reply::Done));
+        let frame = play.frame(Language::En, SIZE);
+        assert!(frame.contains("zombie spotted!"), "{frame}");
+        play.press(N);
         assert!(matches!(play.apply(Command::Stride {}), Reply::Done));
         assert_eq!(play.wait(Instant::now()), None);
         let frame = play.frame(Language::En, SIZE);
@@ -504,11 +509,12 @@ mod tests {
         let frame = play.frame(Language::Ko, SIZE);
         assert!(frame.contains("위험할 정도로 가깝습니다!"), "{frame}");
         assert!(met == encode(&play.game));
-        play.press(N);
+        // Another key than before, which could still be held.
+        play.press(KeyCode::Enter);
         let moves = play.game.mission.world.elapsed_moves();
         assert!(matches!(play.apply(Command::Stride {}), Reply::Done));
         assert!(play.game.mission.world.elapsed_moves() > moves);
-        assert!(matches!(play.apply(Command::Stride {}), Reply::Done));
+        play.press(KeyCode::Char('.'));
         play.press(Y);
         assert!(play.keyboard.walk.is_none());
     }

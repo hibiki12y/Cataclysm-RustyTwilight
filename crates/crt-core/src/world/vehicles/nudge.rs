@@ -3,6 +3,15 @@
 use super::{damage::Blow, turned, Vehicle, World};
 use crate::{random::Random, DamageType, Direction, Point};
 
+/// Why a held vehicle does not fit into a pose.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Misfit {
+    /// It would close over the survivor.
+    Survivor,
+    /// The square that it runs into, if that is the cause.
+    Obstacle(Option<Point>),
+}
+
 /// Monsters on the mounts of a moving vehicle, filled when it departs. It is
 /// empty between two actions and therefore not saved.
 #[derive(Clone, Debug)]
@@ -24,6 +33,28 @@ impl Vehicle {
         };
         self.facing = facing;
         Some(())
+    }
+
+    /// The mount that `turn_about` would put on `at`. It also knows a pose
+    /// that reaches over the edge of the map.
+    fn mount_after_turn(
+        &self,
+        part: usize,
+        facing: Direction,
+        held: Point,
+        at: Point,
+    ) -> Option<[i16; 2]> {
+        let on = |offset: [i16; 2]| turned(offset.map(i32::from), facing);
+        let pivot = on(self.parts.get(part)?.offset);
+        let gap = (
+            i32::from(at.x) - i32::from(held.x),
+            i32::from(at.y) - i32::from(held.y),
+        );
+        let mut mounts = self.parts.iter().map(|p| p.offset);
+        mounts.find(|&offset| {
+            let (x, y) = on(offset);
+            (x - pivot.0, y - pivot.1) == gap
+        })
     }
 }
 
@@ -192,7 +223,6 @@ impl World<'_> {
     /// where it ends count, not the way there, and the survivor, who steps to
     /// `dest`, is not in the way. A pull by the rear can leave a mount over
     /// `dest`. The survivor then stands in it, so it must be one to stand in.
-    /// The error is the square that it ran into, if that was the cause.
     pub(super) fn drag_to(
         &mut self,
         id: u32,
@@ -200,36 +230,42 @@ impl World<'_> {
         facing: Direction,
         held: Point,
         dest: Point,
-    ) -> Result<(), Option<Point>> {
+    ) -> Result<(), Misfit> {
         let Some(old) = self.standing_vehicle(id).cloned() else {
-            return Err(None);
+            return Err(Misfit::Obstacle(None));
         };
+        self.note_stowaways(&old);
+        let over = old.mount_after_turn(part, facing, held, dest);
+        if over.is_some_and(|mount| !self.leaves_room(&old, mount, dest)) {
+            self.forget_stowaways();
+            return Err(Misfit::Survivor);
+        }
         let mut moved = old.clone();
         // An imported pivot need not be an occupied mount, but a save has the
         // origin of every vehicle on its map.
         if moved.turn_about(part, facing, held).is_none() || self.map.at(moved.origin).is_none() {
-            return Err(None);
+            self.forget_stowaways();
+            return Err(Misfit::Obstacle(None));
         }
-        self.note_stowaways(&old);
         let mut squares = moved.parts.iter().map(|p| moved.position(p.offset));
         let hit = squares.find(|at| !at.is_some_and(|at| self.open_square(&moved, at).is_some()));
-        if hit.is_some() || moved.occupies(dest) && !self.leaves_room(&moved, dest) {
+        if let Some(hit) = hit {
             self.forget_stowaways();
-            return Err(hit.flatten());
+            return Err(Misfit::Obstacle(hit));
         }
         self.settle_nudge(moved, None);
         Ok(())
     }
 
-    /// Whether the survivor can stand on the mount of `v` over `at`. A saved
-    /// game asks the same.
-    fn leaves_room(&self, v: &Vehicle, at: Point) -> bool {
+    /// Whether the survivor can stand on `mount` of `v` once it lies over `at`.
+    /// A saved game asks the same.
+    fn leaves_room(&self, v: &Vehicle, mount: [i16; 2], at: Point) -> bool {
         let fleet = self.fleet.as_ref().expect("enabled");
-        let ridden = fleet.stowaways.as_ref().is_some_and(|s| {
-            let mut riders = s.riders.iter();
-            riders.any(|&(_, offset)| v.position(offset) == Some(at))
-        });
-        !v.engine_on && !ridden && self.vehicle_foothold(&self.map, v, at).is_some()
+        let ridden = fleet
+            .stowaways
+            .as_ref()
+            .is_some_and(|s| s.riders.iter().any(|&(_, offset)| offset == mount));
+        !v.engine_on && !ridden && self.mount_foothold(&self.map, v, mount, at).is_some()
     }
 
     /// A vehicle that can be moved by hand: it stands and hangs on no line.

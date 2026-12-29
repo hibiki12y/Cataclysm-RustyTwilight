@@ -11,8 +11,8 @@ use super::{
     Mode, RouteStop, Session, Walk,
 };
 use crate::{
-    client::{Command, Input, Reply},
-    controls::rest::close_threat,
+    client::{keys, Command, Input, Reply},
+    controls::rest::{close_threat, Vigil},
     map_notes::{NoteAction, TravelError},
     messages::Message,
     view::{marks::Tone, scenario_route, Language},
@@ -43,6 +43,35 @@ pub(super) struct Itinerary {
     /// When an enemy who was very close last asked to stop. BN asks before
     /// each step, so a No is good for the step that follows.
     warned: Option<u64>,
+    /// What the next step compares to find out what is new.
+    known: Vigil,
+}
+
+/// Whether BN ignores a command on the way. `handle_key_blocking_activity`
+/// shows the survivor, the messages and the help. Saving and the end of the
+/// game are the front end's, and a question or a list takes its own answer.
+fn ignored(game: &Session, cmd: &Command) -> bool {
+    if game.mode != Mode::Move
+        || game.question.is_some()
+        || !game.lessons.is_empty()
+        || game.panel().is_some()
+    {
+        return false;
+    }
+    let typed = match *cmd {
+        Command::Press { key } => keys::translate(key, game),
+        _ => None,
+    };
+    match typed.as_ref().unwrap_or(cmd) {
+        Command::Key { key } | Command::Open { key } => !matches!(key, '%' | '\\'),
+        Command::Panel { id } => !matches!(id.as_str(), "messages" | "help"),
+        Command::Save {}
+        | Command::SaveQuit {}
+        | Command::Load {}
+        | Command::Slot { .. }
+        | Command::Quit {} => false,
+        _ => true,
+    }
 }
 
 impl Itinerary {
@@ -77,7 +106,7 @@ impl Walk {
     /// Cover the walk before dispatch can clear it or turn a queued stride
     /// into a step. A declined stop resumes this exact leg and itinerary.
     /// The keys are those of `game::handle_key_blocking_activity`, and the
-    /// enemy is that of `game::process_voluntary_act_interrupt`.
+    /// close enemy is that of `game::process_voluntary_act_interrupt`.
     pub(in crate::client) fn interrupt_chart(
         walk: &mut Option<Self>,
         game: &mut Session,
@@ -130,6 +159,12 @@ impl Walk {
                     && game.question.is_none()
                     && game.lessons.is_empty() =>
             {
+                let known = Vigil::new(game);
+                let news = trip.known.news(&known, game);
+                trip.known = known;
+                if let Some(news) = news {
+                    return ask(game, news.text(Language::Ko), news.text(Language::En));
+                }
                 let now = game.mission.world.elapsed_moves();
                 if trip.warned == Some(now) {
                     return None;
@@ -140,7 +175,8 @@ impl Walk {
             }
             // A repeated W or departure answer can arrive after the map closes.
             Command::MapNote { action, .. } if action.is_travel() => Some(Reply::Ignored),
-            _ => None,
+            Command::Stride {} | Command::StrideAhead {} => None,
+            cmd => ignored(game, cmd).then_some(Reply::Ignored),
         }
     }
 
@@ -197,6 +233,7 @@ impl Walk {
             distance: u16::MAX,
             confirm_stop: None,
             warned: None,
+            known: Vigil::new(game),
         });
         // A refused leg must return to the same cursor, with the map open.
         game.mode = Mode::Move;
@@ -230,11 +267,10 @@ impl Walk {
                 return false;
             }
         }
-        // The next stride asks about an enemy who is very close. Safe mode
+        // The next stride asks about an enemy or a wound. Safe mode or a hold
         // refuses that stride if the answer is No, as in BN.
-        if cannot_walk(game).is_some()
+        if cannot_walk(game).is_some_and(|stop| stop != RouteStop::Restrained)
             || danger(&game.mission, world.player()).is_some_and(|stop| stop != RouteStop::Enemy)
-            || game.safe_mode.threat(&game.mission).is_some() && close_threat(game).is_none()
         {
             return false;
         }

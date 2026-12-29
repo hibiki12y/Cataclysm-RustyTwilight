@@ -211,13 +211,15 @@ impl Walk {
             return false;
         };
         self.due = Some(Instant::now() + Duration::from_millis(165));
-        let safe = !game.mission.phase.finished()
-            && !world.trap_alert()
-            && world.damage_taken() == 0
+        // A trip asks about a wound before its next step, which a hold refuses.
+        let unhurt = world.damage_taken() == 0
             && world.last_hit_part().is_none()
             && world.webbed() == 0
             && world.mount_webbed() == 0
-            && !world.grabbed()
+            && !world.grabbed();
+        let safe = !game.mission.phase.finished()
+            && !world.trap_alert()
+            && (unhurt || self.is_chart_walk())
             && matches!(
                 game.mission.last,
                 Some((Outcome::Moved | Outcome::Opened, _))
