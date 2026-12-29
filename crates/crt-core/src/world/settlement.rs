@@ -41,7 +41,7 @@ use crate::{
     catalog::ActiveSpecial,
     crafting::{Consumption, RecipeCatalog},
     random::Random,
-    Calendar, Cell, Device, Map, Point, MOVES_PER_TURN,
+    Calendar, Catalog, Cell, Device, Map, Point, MOVES_PER_TURN,
 };
 pub use activities::BuildActivity;
 pub use construction::{
@@ -118,6 +118,10 @@ struct Site {
     /// the timer of the definition.
     #[serde(skip)]
     start_timers: BTreeMap<u32, u64>,
+    /// Loading only. What the start itself changed, such as a wall that gave
+    /// way to a vehicle: the fresh map has it already, and so has the save.
+    #[serde(skip)]
+    start_changes: BTreeMap<u32, Edit>,
     /// The size of a floor that the work made where no map describes one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bare: Option<(u16, u16)>,
@@ -150,6 +154,19 @@ impl Tile {
             terrain: cell.terrain.id.clone(),
             furniture: cell.furniture.map(|d| d.id.clone()),
         }
+    }
+
+    fn cell<'a>(&self, data: &'a Catalog) -> Result<Cell<'a>> {
+        Ok(Cell {
+            terrain: data
+                .terrain(&self.terrain)
+                .context("unknown built terrain")?,
+            furniture: self
+                .furniture
+                .as_deref()
+                .map(|name| data.furniture(name).context("unknown installed furniture"))
+                .transpose()?,
+        })
     }
 }
 
