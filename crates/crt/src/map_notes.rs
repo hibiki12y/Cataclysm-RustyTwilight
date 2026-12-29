@@ -120,12 +120,18 @@ impl MapTravel {
         self.serial = self.serial.wrapping_add(1);
     }
 
-    pub(crate) fn clear(&mut self) {
+    /// The map closes. BN keeps `omt_path`, so the first W of the next visit
+    /// asks at once if it finds the same route. No question stays open.
+    pub(crate) fn put_away(&mut self) {
         if !self.path.is_empty() || self.confirm || self.error.is_some() {
             self.dismiss();
-            self.path.clear();
             self.error = None;
         }
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.put_away();
+        self.path.clear();
     }
 }
 

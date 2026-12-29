@@ -95,9 +95,50 @@ fn chart_confirmation_is_private_transient_and_tied_to_the_preview() {
     assert!(!game.map_travel.confirm);
     assert_eq!(game.overmap_center(), at);
     table.press(Input::Esc, &mut game);
-    assert!(game.map_travel.path.is_empty());
+    assert_eq!(game.mode, Mode::Move);
     assert!(checkpoint::encode(data, &game).unwrap() == before);
     assert!(table.walk.is_none());
+}
+
+/// What: a route preview outlives the map screen. Why: BN keeps `omt_path`
+/// when the overmap closes, so the first W on the same tile asks to travel at
+/// once. How: decline a trip, close the map with each of its keys, open it
+/// again and press W once. An answer from before the close stays refused, a
+/// different tile starts with a new preview, and departure uses up the route.
+#[test]
+fn chart_remembers_the_preview_after_the_map_closes() {
+    let mut game = border();
+    let mut table = Table::new(&game);
+    table.type_keys("m4", &mut game);
+    let at = game.overmap_center();
+    request(&mut table, &mut game, None);
+    for close in [Input::Esc, Input::Char('m')] {
+        request(&mut table, &mut game, None);
+        assert!(game.map_travel.confirm);
+        let old = travel(at, game.map_travel.serial, Some(true));
+        request(&mut table, &mut game, Some(false));
+        table.press(close, &mut game);
+        assert_eq!(game.mode, Mode::Move);
+        table.type_keys("m4", &mut game);
+        assert_eq!(game.map_travel.path, [at]);
+        assert!(!game.map_travel.confirm);
+        table.refused(old, &mut game, Refused::NotNow);
+    }
+    table.type_keys("4", &mut game);
+    request(&mut table, &mut game, None);
+    assert!(!game.map_travel.confirm);
+    table.type_keys("6", &mut game);
+    request(&mut table, &mut game, None);
+    assert!(!game.map_travel.confirm);
+    request(&mut table, &mut game, None);
+    request(&mut table, &mut game, Some(true));
+    assert!(table.walk.is_some());
+    assert!(game.map_travel.path.is_empty());
+    // A route to the survivor's own tile has nothing left to offer.
+    table.walk = None;
+    game.map_travel.path = vec![game.overmap_player()];
+    table.type_keys("m", &mut game);
+    assert!(game.map_travel.path.is_empty());
 }
 
 /// Refuse a different floor and invalidate an already displayed route
@@ -373,7 +414,7 @@ fn chart_rechecks_the_load_before_departure() {
     assert!(!game.map_travel.overburdened);
     assert!(!game.map_travel.confirm);
     table.press(Input::Esc, &mut game);
-    assert!(game.map_travel.path.is_empty());
+    assert_eq!(game.mode, Mode::Move);
     assert_eq!(game.mission.world.elapsed_moves(), 0);
     assert!(game.commands().is_empty());
 }

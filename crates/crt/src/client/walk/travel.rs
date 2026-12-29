@@ -159,6 +159,7 @@ impl Walk {
             return Ok(None);
         };
         game.cancel();
+        game.map_travel.clear();
         game.start_walking()?;
         walk.trip = Some(trip);
         walk.due = Some(Instant::now());

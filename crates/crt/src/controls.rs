@@ -1736,7 +1736,11 @@ impl<'a> Session<'a> {
                 && (self.mode == Mode::Overmap
                     || self.mission.phase != crate::mission::Phase::Dead) =>
             {
-                self.map_travel.clear();
+                self.map_travel.put_away();
+                // The survivor walked there by hand in the meantime.
+                if self.map_travel.path.last() == Some(&self.overmap_player()) {
+                    self.map_travel.clear();
+                }
                 self.mode = if self.mode == Mode::Overmap {
                     Mode::Move
                 } else {
