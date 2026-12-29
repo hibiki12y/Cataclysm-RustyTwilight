@@ -858,3 +858,4 @@ fn examine_asks_before_disarming_a_known_trap() {
 mod climb;
 mod console;
 mod locks;
+mod question;

@@ -754,7 +754,7 @@ pub(super) const COVER_PIT: Job = Job {
         world.refresh_senses();
         Ok(Finish {
             said: vec![Words::new(
-                "구덩이 위에 판자를 덮었습니다.",
+                "구덩이에 나무판을 올렸습니다.",
                 "You place a plank of wood over the pit.",
             )],
             next: None,
@@ -799,7 +799,7 @@ pub(super) const UNCOVER_PIT: Job = Job {
         };
         world.place_overflowing(world.player, &[plank], true)?;
         Ok(Finish {
-            said: vec![Words::new("판자를 걷었습니다.", "You remove the plank.")],
+            said: vec![Words::new("나무판을 치웠습니다.", "You remove the plank.")],
             next: None,
         })
     },
@@ -852,8 +852,8 @@ pub(super) const CLEAR_RUBBLE: Job = Job {
         }
         if quality < 2 {
             return Err(Words::new(
-                "DIG 2 도구가 필요합니다.",
-                "You need a tool of DIG 2.",
+                "삽이 있었더라면...",
+                "If only you had a shovel…",
             ));
         }
         let bonus = u32::from((quality - 1).max(1).unsigned_abs());

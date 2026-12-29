@@ -383,6 +383,12 @@ pub(super) const VENDING: Job = Job {
     plan: |w, order| {
         let (_, _, price, _) = vending_row(w, order)?;
         let held = w.cash_card_balance();
+        if held == 0 && price > 0 {
+            return Err(words(
+                "물건을 구매하려면 현금이나 현금카드가 있어야 합니다.",
+                "You need some money on a cash card to buy things.",
+            ));
+        }
         if held < price {
             let held = money(held.into());
             return Err(words(
@@ -427,8 +433,8 @@ pub(super) const SLOT: Job = Job {
         reach(w, order, "slot_machine")?;
         if w.bank_balance() < SLOT_PRICE_CENTS {
             return Err(words(
-                "게임을 하려면 계좌에 $10가 필요합니다.",
-                "You need $10 in your account to play.",
+                "시작하려면 $10가 필요합니다.",
+                "You need $10 to play.",
             ));
         }
         plan(0)

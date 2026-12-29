@@ -176,7 +176,11 @@ fn a_generated_vending_machine_sells_its_stock() {
     let stock = |w: &World<'_>| w.instances().filter(|it| it.position == Some(at)).count();
     assert!(stock(&world) > 0, "map generation left the machine empty");
     let first = offers(&world, "vending", at).remove(0);
-    assert!(first.plan.unwrap_err().en.contains("Not enough money"));
+    assert!(first
+        .plan
+        .unwrap_err()
+        .en
+        .contains("You need some money on a cash card"));
 
     let (mut world, _) = machine(100_000);
     let held = stock(&world);

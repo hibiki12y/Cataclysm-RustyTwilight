@@ -299,7 +299,10 @@ impl<'a> World<'a> {
     fn living_flower(&self, order: &Order, actions: &[&str]) -> Result<Cell<'a>, Words> {
         let (_, cell) = self.flora_square(order, actions)?;
         if self.flora_season() == WINTER {
-            return Err(words("이 꽃은 죽어 있습니다.", "This flower is dead."));
+            return Err(words(
+                "이 꽃은 죽었습니다. 가져갈 수 없습니다.",
+                "This flower is dead.  You can't get it.",
+            ));
         }
         Ok(cell)
     }
