@@ -67,17 +67,31 @@ def continue_salvage(play, initial, say):
         ("empty", "broken_secubot", 0),
     ):
         (floor,) = (it for it in initial[stage]["item_instances"] if it["id"] == kind)
-        result = play("picked", ["--load", stage], f",/{kind}..")
+        keys = f",/{kind}.."
+        slot = stage
+        if stage == "empty":
+            blocked = play("blocked", ["--load", stage], keys)
+            check(
+                floor["weight_mg"] > blocked["load"]["capacity_mg"]
+                and floor in blocked["item_instances"]
+                and blocked["elapsed_moves"] == 0
+                and blocked == play("refused", ["--load", "blocked"], ""),
+                "the heavy wreck should stay on the floor at no cost",
+            )
+            slot = "empty-dangerous"
+        result = play("picked", ["--load", slot], keys)
         (carried_item,) = (it for it in result["item_instances"] if it["id"] == kind)
         check(
             floor["instance"] == carried_item["instance"]
             and carried_item["position"] is None
+            and carried_item["equipped"] == (stage != "sealed")
             and carried_item["wreck_damage"] == damage
             and result == play("retained", ["--load", "picked"], ""),
             f"{stage} changed physical wreck during pickup or reload",
         )
     start = ["--load", "emp_ready"]
-    armed = play("armed", start, ";2@7...")
+    throw = "{use-item:128:.};2@7...."
+    armed = play("armed", start, throw)
     after = play("after", ["--load", "armed"], ".")
     (row,) = after["combat_report"]["attacks"][0]["damage"]
     (wreck,) = (it for it in after["item_instances"] if "wreck_damage" in it)
@@ -89,7 +103,7 @@ def continue_salvage(play, initial, say):
         and crt_ground(after) == crt_ground(initial["emp_destroyed"])
         and row["dealt"] == 15
         and wreck["wreck_damage"] == min(4000, 2500 * (row["raw"] - 15) // 30)
-        and after == play("direct", start, ";2@7....")
+        and after == play("direct", start, throw + ".")
         and after == play("again", ["--load", "after"], ""),
         "EMP lost rounds, changed wear, or counted excess damage as HP",
     )
@@ -98,6 +112,21 @@ def continue_salvage(play, initial, say):
 
 def verify(stage):
     native_salvage(stage.name, stage.report, stage.source, stage.cells)
+    if stage.name == "empty":
+        # Only a new import can opt in to lifting the 100 kg wreck.
+        (avatar,) = stage.world.glob("*.sav")
+        stage.play(
+            "empty-dangerous",
+            [
+                "--import-bn-world",
+                avatar,
+                "--seed",
+                str(stage.report["seed"]),
+                "--manual-pickup",
+                "--dangerous-pickups",
+            ],
+            "",
+        )
 
 
 def resume(run):

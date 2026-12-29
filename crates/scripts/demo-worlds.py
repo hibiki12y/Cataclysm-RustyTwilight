@@ -1032,15 +1032,19 @@ def pet_orders(dest):
 
 
 def pet_bags(dest):
-    """Compare a second carried bag with an original bag containing two items."""
-    for name in ["pet_bag", "pet_packed"]:
+    """Offer bags with and without spare storage, then unload a packed dog."""
+    for name in ["pet_bag", "pet_bag_room", "pet_packed"]:
         world = dest / name
         dog = pet_dog(
             (2406, 2405, 0), 20, tied=effect("tied", 1), leashed=effect("leashed", 1)
         )
         dog.update(unique_name="Cedar", tied_item=item("rope_6_plastic"))
+        worn = [item("backpack")]
         inventory = [item("fanny"), item("purse")]
-        if name == "pet_packed":
+        if name == "pet_bag_room":
+            # The waist pack can hold the purse if the backpack comes off.
+            worn.append(inventory.pop(0))
+        elif name == "pet_packed":
             dog.update(storage_item=item("fanny"), inv=[item("rock"), item("rope_6")])
             dog["effects"]["has_bag"] = effect("has_bag", 1)
             inventory = []
@@ -1049,7 +1053,7 @@ def pet_bags(dest):
             (2405, 2405, 0),
             monsters=[dog],
             turn=43200,
-            worn=[item("backpack")],
+            worn=worn,
             inv=inventory,
         )
         submap(world)

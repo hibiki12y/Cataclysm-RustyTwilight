@@ -91,6 +91,7 @@ fn importing_a_survivor_does_not_create_a_source_file_dependency() {
         SAVE,
     ]);
     assert_eq!(start["character"], preview["profile"]);
+    assert!(start.get("manual_pickup").is_none());
     assert_eq!(start["bn_import"]["position"], json!([-20, 60, 1]));
     assert_eq!(start["survivor"]["stamina"], 7654);
     assert_eq!(start["training"]["skills"]["melee"], 3);
@@ -114,6 +115,95 @@ fn importing_a_survivor_does_not_create_a_source_file_dependency() {
     assert_eq!(start, crt.replay(&["--load", "auto.json", "--replay", "r"]));
     crt.reject(&["--load", SAVE, "--mods", "DinoMod", "--replay", ""]);
     crt.reject(&["--load", SAVE, "--lua-mods", "speedydex", "--replay", ""]);
+}
+
+/// Drop a battery and walk back over it in an imported world. BN's global
+/// auto-pickup option is off by default. Compare an explicit manual start
+/// and resume the default game after removing the source.
+#[test]
+fn bn_world_leaves_dropped_items_on_the_floor_by_default() {
+    let crt = Sandbox::new("");
+    let dir = crt.dir.join("world");
+    fs::create_dir_all(dir.join("maps/-1.0.1")).unwrap();
+    let source = "world/source.sav";
+    write_survivor(&crt, source);
+    let map = json!([{"coordinates":[-2,5,1],"version":30,"terrain":[["t_floor",144]]}]);
+    fs::write(dir.join("maps/-1.0.1/-1.2.1.map"), map.to_string()).unwrap();
+    let start = crt.replay(&["--import-bn-world", source, "--replay", ""]);
+    let battery = start["item_instances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == "light_battery_cell")
+        .unwrap()["instance"]
+        .as_u64()
+        .unwrap();
+    let keys = format!(";{battery}*1.ad");
+    let returning = |options: &[&str], slot: &str| {
+        let command = [
+            "--import-bn-world",
+            source,
+            "--replay",
+            &keys,
+            "--save",
+            slot,
+        ];
+        crt.replay(&[&command[..], options].concat())
+    };
+    let walk = returning(&[], SAVE);
+    assert_eq!(walk["player"], start["player"]);
+    assert_eq!(instance(&walk, battery)["position"], walk["player"]);
+    assert_eq!(walk["manual_pickup"], true);
+    assert_eq!(walk["dangerous_pickups"], false);
+    let manual = returning(&["--manual-pickup"], "manual.json");
+    assert_eq!(walk, manual);
+    assert!(
+        fs::read(crt.dir.join(SAVE)).unwrap() == fs::read(crt.dir.join("manual.json")).unwrap()
+    );
+    crt.reject(&[
+        "--import-bn-world",
+        source,
+        "--dangerous-pickups",
+        "--replay",
+        "",
+    ]);
+    let dangerous = returning(
+        &["--manual-pickup", "--dangerous-pickups"],
+        "dangerous.json",
+    );
+    assert_eq!(dangerous["dangerous_pickups"], true);
+    assert_eq!(instance(&dangerous, battery)["position"], walk["player"]);
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(walk, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let take = format!(",{battery}.");
+    let picked = crt.replay(&["--load", SAVE, "--replay", &take, "--save", "picked.json"]);
+    assert_eq!(instance(&picked, battery), instance(&start, battery));
+    assert_eq!(
+        picked,
+        crt.replay(&["--load", "picked.json", "--replay", ""])
+    );
+    assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", "r"]));
+}
+
+/// A v0.87 imported world has the spare shield selected and automatic
+/// pickup enabled. Drop it, resave, then walk back onto its square.
+#[test]
+fn an_imported_world_keeps_automatic_pickup_across_an_upgrade() {
+    let crt = Sandbox::new("");
+    fs::write(
+        crt.dir.join(SAVE),
+        include_bytes!("fixtures/shield-087.json"),
+    )
+    .unwrap();
+    let dropped = crt.replay(&["--load", SAVE, "--replay", ".", "--save", "dropped.json"]);
+    let shield = instance(&dropped, 4);
+    assert_eq!(shield["id"], "shield_riot");
+    assert_eq!(shield["position"], dropped["player"]);
+    let returned = crt.replay(&["--load", "dropped.json", "--replay", "ws"]);
+    assert_eq!(returned["player"], dropped["player"]);
+    assert_eq!(instance(&returned, 4)["position"], Value::Null);
+    assert_eq!(returned["inventory"]["shield_riot"], 1);
+    assert_eq!(returned, crt.replay(&["--load", SAVE, "--replay", ".ws"]));
 }
 
 /// An original save must never serve as either output, even through
@@ -760,9 +850,11 @@ fn bn_world_resumes_without_source_or_generated_neighbors() {
     fs::remove_dir_all(dir).unwrap();
     let moved = crt.replay(&["--load", SAVE, "--replay", "d", "--save", "moved.json"]);
     assert_eq!(moved["fields"], json!({"fd_fire":2,"fd_smoke":1}));
-    // The fire burns by the second: this one gets 10 per level and 1 older on
-    // its wooden floor, and smoke still ages by the minute.
-    assert_eq!(moved["field_ages"], json!({"fd_fire":8,"fd_smoke":15}));
+    // Walking into the fire leaves the hammer there. Its fuel offsets 25
+    // seconds of age on top of the floor's usual 10 per level plus one.
+    assert_eq!(instance(&moved, 1)["id"], "hammer");
+    assert_eq!(instance(&moved, 1)["position"], moved["player"]);
+    assert_eq!(moved["field_ages"], json!({"fd_fire":-17,"fd_smoke":15}));
     assert_eq!(moved["grid"]["stored_kj"], 734);
     assert_eq!(
         direct,

@@ -2,6 +2,7 @@
 use super::*;
 
 const FILE: &str = "border/test.sav";
+const ROCK_ID: u64 = 2;
 
 fn route(crt: &Sandbox, z: i32, bike: bool) {
     let dir = crt.dir.join("border");
@@ -11,6 +12,9 @@ fn route(crt: &Sandbox, z: i32, bike: bool) {
         "stamina":8000,"skills":{"survival":4}
     }});
     if bike {
+        // The rider needs room to stow the 250 ml rock after unloading.
+        // The waist pack takes item 1 before the basket gets its cargo.
+        save["player"]["worn"] = json!([{"typeid":"fanny"}]);
         let region = json!({"layers":vec![json!([["field",32400]]);21],
             "npcs":[{"name":"Friend","id":2,"abs_pos":[-60,-5,z],"my_fac":"no_faction","myclass":"NC_SCAVENGER","inv":[],
                 "attitude":3,"str_max":8,"chatbin":{"first_topic":"TALK_NPC_EVAC_SURVIVOR"},"body":{"torso":{"hp_cur":50,"hp_max":88}}}]});
@@ -72,7 +76,7 @@ fn underground_driver_passenger_and_cargo_reverse_together() {
     route(&crt, -1, true);
     let before = edge(&crt, &format!("$b$ew{}", ".".repeat(58)));
     assert_eq!(before["bn_import"]["current_position"], json!([-2, -6, -1]));
-    assert_eq!(before["vehicles"][0]["cargo"], json!([1]));
+    assert_eq!(before["vehicles"][0]["cargo"], json!([ROCK_ID]));
     let east = resume(&crt, ".");
     assert_eq!(east["active_zone"], "bn/0/-72/-1");
     assert_eq!(east["bn_import"]["current_position"], json!([1, -6, -1]));
@@ -98,12 +102,13 @@ fn underground_driver_passenger_and_cargo_reverse_together() {
             s["vehicles"][0]["identity"],
             before["vehicles"][0]["identity"]
         );
-        assert_eq!(s["vehicles"][0]["cargo"], json!([1]));
-        assert_eq!(s["vehicles"][0]["holds"][0]["items"], json!([1]));
+        assert_eq!(s["vehicles"][0]["cargo"], json!([ROCK_ID]));
+        assert_eq!(s["vehicles"][0]["holds"][0]["items"], json!([ROCK_ID]));
     }
     let unloaded = resume(&crt, "5$e$b$t1.");
     assert_eq!(unloaded["vehicles"][0]["cargo"], json!([]));
-    assert_eq!(instance(&unloaded, 1)["id"], "rock");
+    assert_eq!(instance(&unloaded, ROCK_ID)["id"], "rock");
+    assert_eq!(unloaded["inventory"]["rock"], 1);
     assert_eq!(unloaded, resume(&crt, ""));
 }
 
@@ -177,6 +182,7 @@ fn native_boarding_resumes_a_running_bike_without_replaying_board_or_start() {
     assert_eq!(before["passengers"], json!([1]));
     assert_eq!(before["vehicles"][0]["speed"], 1);
     assert_eq!(before["vehicles"][0]["engine_on"], true);
+    assert_eq!(before["vehicles"][0]["cargo"], json!([ROCK_ID]));
     let bytes = fs::read(crt.dir.join(SAVE)).unwrap();
     assert_eq!(before, resume(&crt, ""));
     assert_eq!(bytes, fs::read(crt.dir.join(SAVE)).unwrap());
@@ -188,6 +194,7 @@ fn native_boarding_resumes_a_running_bike_without_replaying_board_or_start() {
     assert!(unloaded["boarded_vehicle"].is_null());
     assert_eq!(unloaded["passengers"], json!([]));
     assert_eq!(unloaded["vehicles"][0]["cargo"], json!([]));
-    assert_eq!(instance(&unloaded, 1)["id"], "rock");
+    assert_eq!(instance(&unloaded, ROCK_ID)["id"], "rock");
+    assert_eq!(unloaded["inventory"]["rock"], 1);
     assert_eq!(unloaded, resume(&crt, ""));
 }

@@ -830,6 +830,9 @@ cargo run --quiet --locked -- --load neighborhood-v046.json --replay '.'
 기존 파일 형식의 월드에서는 `--features bn-sqlite`를 생략할 수 있습니다. 가져온 뒤에는 CRT 저장과 같은 게임 데이터만 있으면 됩니다.
 **M**으로 주변 지역을 확인하고 **R**로 가져온 시점으로 돌아갈 수 있습니다. 지원하지 않는 물품과 누락된 지도에 관한 경고를 확인하세요.
 
+새로 가져온 BN 월드에서는 물건 위를 지나도 자동으로 줍지 않습니다. 터미널에서 **,** 로 주변 물건을 열고 번호를 입력한 뒤 **Enter** 또는 **.** 으로 [직접 주우세요](#물건을-골라-줍고-내려놓기).
+BN의 자동 줍기 설정은 월드 밖에 저장됩니다. 기존 CRT 저장을 `--load`로 열면 저장 당시의 자동 줍기 설정을 유지합니다.
+
 [지역 변환](crt-core/src/world/bn_save/nearby.rs)은 가져온 각 구역에서 지형과 가구, 물품, 활성 몬스터, 주민과 의뢰, 차량 부품과 화물을 연결합니다.
 [원본 읽기](crt-core/src/world/bn_save/nearby/source.rs)는 미반영된 SQLite 로그, 심볼릭 링크와 과도한 압축 데이터를 거부합니다.
 CRT는 차량 한 대의 모든 부품을 한 구역에 보관합니다. BN 월드를 처음 가져올 때 주차 차량이 벽이나 울타리에 걸치거나 일부 부품이 구역 밖이나 미저장 지형에 있으면 같은 12×12 서브맵에서 가장 가까운 안전한 자리로 차량을 통째로 옮기고 알립니다. 탑승자나 견인·전력 연결이 있거나 안전한 자리가 없으면 옮기지 않습니다.
@@ -2410,7 +2413,7 @@ cargo run --quiet --locked -- --load name-v184.json --replay '빛._4o'
 
 ## 개에게 가방 달아 주기
 
-`python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. **_**와 **6**으로 동쪽 개를 고른 뒤 **A**를 누르세요. **[**과 **]**로 착용 중인 배낭과 소지한 가방을 둘러볼 수 있습니다. 첫 명령은 세 번째 가방인 핸드백을 선택한 채 저장합니다.
+`python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. **_**와 **6**으로 동쪽 개를 고른 뒤 **A**를 누르세요. **[**과 **]**로 개에게 달 수 있는 가방을 둘러보세요. `demo/pet_bag`에서 배낭을 벗으면 다른 짐을 넣을 곳이 없어 허리 가방과 핸드백만 보입니다. `demo/pet_bag_room`에서는 허리 가방을 착용해 배낭도 고를 수 있습니다. 첫 명령은 두 예제 모두에서 핸드백(물건 번호 3)을 선택한 채 저장합니다.
 
 ```sh
 cargo run --quiet --locked -- --import-bn-world demo/pet_bag/test.sav --seed 42 --replay '_6a[' --save purse-v185.json
@@ -2797,15 +2800,15 @@ cargo run --quiet --locked -- --import-bn-world demo/turret_screen/test.sav --se
 
 ## EMP와 스크램블러
 
-v0.203.0부터 새 캠페인과 새로 가져온 BN 월드에서 **`;`** 로 소지품을 열고 수류탄을 고른 뒤 **@** 로 조준하고 **.** 으로 던지세요. **EMP**는 로봇을 꺼서 회수하거나 전기 피해를 줍니다. 생존자의 생체 전력과 바닥에 놓인 전기 도구도 방전될 수 있습니다. **스크램블러**는 전자 장치를 갖춘 적을 잠시 아군으로 만듭니다. 두 수류탄의 신관은 3초, 반경은 4칸입니다.
+v0.203.0부터 새 캠페인과 새로 가져온 BN 월드에서 EMP와 스크램블러를 사용할 수 있습니다. 터미널에서 **F1**의 **물품 사용**으로 수류탄의 핀을 뽑으세요. **`;`** 로 소지품을 열고 수류탄을 고른 뒤 **@** 로 조준하고 **.** 으로 던지세요. **EMP**는 로봇을 꺼서 회수하거나 전기 피해를 줍니다. 생존자의 생체 전력과 바닥에 놓인 전기 도구도 방전될 수 있습니다. **스크램블러**는 전자 장치를 갖춘 적을 잠시 아군으로 만듭니다. 두 수류탄은 핀을 뽑고 4초 뒤에 터지며 반경은 4칸입니다.
 
 **임시 우호** 옆의 시간이 끝나면 원래 태도로 돌아갑니다. 임시 아군은 보이는 적과 싸울 수 있지만 소유권은 생기지 않습니다. 그동안 장전하거나 해체할 수 없습니다. 남은 시간이 적으면 엄폐할 곳을 먼저 찾으세요.
 
 ```sh
 cargo run --quiet --locked -- --ranged --item-info EMPbomb
-cargo run --quiet --locked -- --import-bn-world demo/pulse_emp/test.sav --seed 2 --replay ';2@7...' --save emp-v203.json
+cargo run --quiet --locked -- --import-bn-world demo/pulse_emp/test.sav --seed 2 --replay '{use-item:128:.};2@7....' --save emp-v203.json
 cargo run --quiet --locked -- --load emp-v203.json --replay '.'
-cargo run --quiet --locked -- --import-bn-world demo/pulse_scramble/test.sav --seed 317 --replay ';2@7....'
+cargo run --quiet --locked -- --import-bn-world demo/pulse_scramble/test.sav --seed 317 --replay '{use-item:128:.};2@7.....'
 cargo run --quiet --locked -- --import-bn-world demo/pulse_expiry/test.sav --seed 317 --replay '.' --save ally-v203.json
 cargo run --quiet --locked -- --load ally-v203.json --replay '.'
 ```
@@ -2832,13 +2835,13 @@ v0.204.0부터 새 캠페인과 새로 가져온 BN 월드에서는 파괴한 �
 
 ```sh
 cargo run --quiet --locked -- --import-bn-world demo/wreck_magazines/test.sav --seed 317 --replay 'd' --save wreck-v204.json
-cargo run --quiet --locked -- --load wreck-v204.json --replay 'd'
+cargo run --quiet --locked -- --load wreck-v204.json --replay 'd,4.,5.,6.'
 cargo run --quiet --locked -- --import-bn-world demo/acid_remains/test.sav --seed 317 --replay 'dd#'
 cargo run --quiet --locked -- --import-bn-world demo/smoke_burst/test.sav --seed 317 --replay 'd#'
-cargo run --quiet --locked -- --import-bn-world demo/pulse_emp/test.sav --seed 317 --replay ';2@7....'
+cargo run --quiet --locked -- --import-bn-world demo/pulse_emp/test.sav --seed 317 --replay '{use-item:128:.};2@7.....'
 ```
 
-첫 명령으로 동쪽의 보안 로봇을 쓰러뜨리면 손상도 125인 잔해와 탄창 세 개가 남습니다. 두 번째 명령은 같은 칸으로 걸어가 자동으로 줍습니다. `item_instances`에서 잔해의 `wreck_damage`와 세 탄창의 `rounds`가 각각 30, 30, 1로 유지되는지 보세요. 잔해만 100 kg이므로 수동 습득에서는 운반 한도에 주의하세요.
+첫 명령으로 동쪽의 보안 로봇을 쓰러뜨리면 손상도 125인 잔해와 탄창 세 개가 남습니다. 두 번째 명령의 `d`로 그 칸에 들어간 뒤 `,4.,5.,6.`으로 탄창만 줍습니다. `item_instances`에서 세 탄창의 `rounds`가 각각 30, 30, 1이고 `position`이 `null`인지 확인하세요. 이 생존자의 운반 한도는 45 kg이라 100 kg짜리 잔해를 따로 선택해도 들 수 없습니다.
 
 세 번째 예제에서는 산성 좀비를 처치한 뒤 시체가 있는 칸으로 들어가 양발이 산에 노출됩니다. 네 번째 예제의 연기 좀비는 시체를 남기지 않습니다. 공격한 자리까지 연기가 번집니다. 두 예제 모두 **#** 으로 현재 칸의 위험을 확인합니다. 마지막 예제의 EMP는 터렛을 파괴해 손상도 3,166의 잔해와 17발을 남깁니다. 같은 장면에서 시드 2를 쓰면 터렛이 꺼져 재사용할 수 있습니다.
 

@@ -788,8 +788,10 @@ def death_effects(press, tr, save, before, *, name):
     press("d")
     if name == "wreck_magazines":
         wear = tr("손상 125", "wear 125")
-        for key in (",", ";"):
-            page = press(key, wear, "5.56x45mm", "×1")
+        heavy = tr("무게 초과", "Too heavy")
+
+        def magazines(key, *labels):
+            page = press(key, *labels, "5.56x45mm", "×1")
             if (
                 len(re.findall(r"5\.56x45mm[^\n]*×30", page)) != 2
                 or len(re.findall(r"5\.56x45mm[^\n]*×1\b", page)) < 1
@@ -798,8 +800,17 @@ def death_effects(press, tr, save, before, *, name):
                 raise RuntimeError(f"wrong wreck or magazine rows\n{page}")
             save()
             press(key)
-            if key == ",":
-                press("d")
+
+        magazines(",", wear, heavy)
+        press("d")
+        magazines(",", wear, heavy)
+        for key in ",4.,5.,6.":
+            press(key)
+        magazines(";")
+        page = press(",", wear, heavy)
+        if "5.56x45mm" in page:
+            raise RuntimeError(f"picked magazines still on the floor\n{page}")
+        press(",")
     else:
         save()
         press("d")
@@ -1345,20 +1356,25 @@ def take_last_slot(press, tr, save, before):
     press("a", "2750/3000 ml", "1/11", tr("S 넣기", "S Store"))
 
 
-def fit_pet_bag(press, tr, save, before):
+def fit_pet_bag(press, tr, save, before, *, spare=False):
     """Cancel with the purse highlighted and then use the same item twice."""
     press("_")
     previous = press("6", "Cedar", tr("A 가방", "A Bag"))
-    press("a", "#1 backpack", tr("가방 달기", "Attach bag"))
-    press("]", "#2 fanny", "3000 ml")
-    press("]", "#3 purse")
+    attach = tr("가방 달기", "Attach bag")
+    if spare:
+        press("a", "1/3", "#1 backpack", attach)
+        press("]", "2/3", "#2 fanny", "3000 ml")
+        press("]", "3/3", "#3 purse")
+    else:
+        press("a", "1/2", "#2 fanny", "3000 ml", attach)
+        press("]", "2/2", "#3 purse")
     press(F1, tr("다음", "Next"), tr("가방 달기", "Attach bag"), menu=True)
     press(F1)
     if press("\x1b") != previous:
         raise RuntimeError("closing the bag did not return to the pet")
     press("\x1b")
     if save() != before:
-        raise RuntimeError("browsing three bags changed the checkpoint")
+        raise RuntimeError("browsing bags changed the checkpoint")
     press("_")
     press("6")
     press("a")
@@ -2067,6 +2083,7 @@ def check(binary, data, directory, jobs):
     demo["pet_bags"](bags)
     for name, keys, scenario, items in [
         ("pet_bag", "_6a[._6a.", fit_pet_bag, ["purse"]),
+        ("pet_bag_room", "_6a[._6a.", partial(fit_pet_bag, spare=True), ["purse"]),
         ("pet_packed", "_6a].", remove_pet_bag, ["fanny", "rock", "rope_6"]),
     ]:
 
@@ -2270,7 +2287,8 @@ def check(binary, data, directory, jobs):
         add(take(rides, name), "42", keys, partial(companion_actions, name=name))
     demo["death_effects"](rides)
     for name in ("wreck_magazines", "acid_remains", "smoke_burst"):
-        add(take(rides, name), "317", "dd", partial(death_effects, name=name))
+        keys = "dd,4.,5.,6." if name == "wreck_magazines" else "dd"
+        add(take(rides, name), "317", keys, partial(death_effects, name=name))
     demo["death_spawns"](rides)
     for name, keys in [
         ("split_worm", "dd"),
