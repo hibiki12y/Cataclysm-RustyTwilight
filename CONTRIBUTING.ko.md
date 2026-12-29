@@ -22,11 +22,11 @@
 - AI에게 근거를 요구하고, 지나치게 좋아 보이는 결과를 의심합니다.
 - 병합, 릴리스, 배포를 결정합니다.
 
-이 저장소에는 이슈 게시판이 없습니다. 코드 없이 목표만 제안하려면 내용을 적은 초안(draft) PR을 여세요.
+버그, Bright Nights와 다른 점, 바라는 목표는 [이슈로 알려 주세요](https://github.com/hibiki12y/Cataclysm-RustyTwilight/issues/new/choose). 한국어로 적어도 되고, 코드를 제안할 필요는 없습니다.
 
 ## 변경 보내기
 
-1. 쓰는 AI 도구에 [AGENTS.md](AGENTS.md), [crates/AGENTS.md](crates/AGENTS.md)와 목표를 줍니다.
+1. 현재 작업이 이루어지는 `rusty-twilight` 브랜치에서 시작합니다. 쓰는 AI 도구에 [AGENTS.md](AGENTS.md), [crates/AGENTS.md](crates/AGENTS.md)와 목표를 줍니다.
 2. AI가 Bright Nights 소스를 읽고 코드를 쓰고 테스트를 추가하게 합니다. 새 테스트마다 무엇을, 왜, 어떻게 확인하는지 적습니다.
 3. 바꾼 부분에 맞는 검사를 실행합니다.
 
@@ -38,7 +38,7 @@
    ```
 
 4. [Conventional Commits](docs/en/contribute/changelog_guidelines.md) 형식으로 커밋합니다. AI가 작성한 커밋에는 모델 이름을 남깁니다. 예: `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>` 또는 `Assisted-by: AGENT:MODEL`
-5. `rusty-twilight` 브랜치로 PR을 엽니다. `main`은 Bright Nights를 따라갑니다.
+5. `rusty-twilight` 브랜치로 PR을 열고, 관련 이슈가 있으면 연결합니다.
 
 PR에는 실행한 검사, 실제 화면에서 본 것, 테스트로만 확인한 것, Bright Nights와 아직 다른 점을 적습니다. "확인하지 않음"도 좋은 답입니다. 거짓으로 적은 PR은 누가 썼든 닫습니다.
 

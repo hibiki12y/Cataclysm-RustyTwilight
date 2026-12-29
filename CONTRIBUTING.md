@@ -22,11 +22,11 @@ The policy is about code, not about people. The [Code of Conduct](CODE_OF_CONDUC
 - Ask the AI for proof, and question results that look too good.
 - Decide what is merged, released and deployed.
 
-This repository has no issue tracker. To propose a goal without code, open a draft pull request that describes it.
+[Open an issue](https://github.com/hibiki12y/Cataclysm-RustyTwilight/issues/new/choose) for a bug, a difference from Bright Nights or a goal. You may write in English or Korean, and you do not need to propose code.
 
 ## Send a change
 
-1. Give your AI tool [AGENTS.md](AGENTS.md), [crates/AGENTS.md](crates/AGENTS.md) and the goal.
+1. Start from the `rusty-twilight` branch, where the current work happens. Give your AI tool [AGENTS.md](AGENTS.md), [crates/AGENTS.md](crates/AGENTS.md) and the goal.
 2. Let it read the Bright Nights source, write the change and add tests. Each new test says what it checks, why and how.
 3. Run the checks for what you changed:
 
@@ -38,7 +38,7 @@ This repository has no issue tracker. To propose a goal without code, open a dra
    ```
 
 4. Use [Conventional Commits](docs/en/contribute/changelog_guidelines.md). Name the model in a trailer of each commit that it wrote, for example `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>` or `Assisted-by: AGENT:MODEL`.
-5. Open the pull request against `rusty-twilight`. `main` follows Bright Nights.
+5. Open the pull request against `rusty-twilight`, and link its issue if there is one.
 
 The pull request says which checks ran, what somebody saw on a real screen, what only tests cover and what still differs from Bright Nights. "Not checked" is a good answer. A false claim closes the pull request, whoever wrote it.
 
