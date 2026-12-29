@@ -140,6 +140,57 @@ fn rejected(files: &Files) {
     );
 }
 
+/// BN can save the end of one vehicle over a parked neighbor across an
+/// area border. Only the projecting vehicle can move. Compare both loaded
+/// vehicles with a legal placement, then protect the same square with a link.
+#[test]
+fn a_vehicle_can_withdraw_from_a_parked_neighbor_across_the_border() {
+    let files = travel::border();
+    let other = files.0.join("maps/0.-1.0/0.-1.0.map");
+    let mut east = street("t_pavement");
+    east[0]["coordinates"] = json!([0, -1, 0]);
+    east[0]["vehicles"] = json!([parked(0, 3)]);
+    fs::write(&other, east.to_string()).unwrap();
+    let mut west = street("t_pavement");
+    west[0]["vehicles"] = json!([parked(10, 3)]);
+    west[0]["vehicles"][0]["faceDir"] = json!(270);
+    files.map(&west);
+    let control = files.load().unwrap();
+    assert!(!control.warnings().contains(MOVED));
+    let expected = layered(&control);
+    assert_eq!(expected.vehicle(1).unwrap().origin, Point { x: 118, y: 63 });
+    assert_eq!(expected.vehicle(2).unwrap().origin, Point { x: 0, y: 63 });
+
+    west[0]["vehicles"][0]["posx"] = json!(11);
+    files.map(&west);
+    let save = files.load().unwrap();
+    assert!(save.warnings().contains(MOVED));
+    let w = layered(&save);
+    for id in [1, 2] {
+        assert_eq!(w.vehicle(id), expected.vehicle(id));
+    }
+    east[0]["vehicles"][0]["velocity"] = json!(90);
+    fs::write(&other, east.to_string()).unwrap();
+    rejected(&files);
+    east[0]["vehicles"][0]["velocity"] = json!(0);
+    east[0]["furniture"] = json!([[8, 8, "f_cable_connector"]]);
+    east[0]["active_furniture"] =
+        json!([[8,8],["vehicle_connector",{"connected_vehicles":[[0,-9,0]]}]]);
+    fs::write(&other, east.to_string()).unwrap();
+    rejected(&files);
+}
+
+/// A wall does not authorize repairing a collision inside one saved area.
+/// Put a second car on the pivot and require the original mount rejection.
+#[test]
+fn a_collision_in_the_same_area_is_not_a_parking_problem() {
+    let files = Files::new();
+    let mut row = street("t_brick_wall");
+    row[0]["vehicles"][1] = parked(6, 2);
+    files.map(&row);
+    rejected(&files);
+}
+
 /// Both cars prefer the same space. Fleet order must break the tie without
 /// losing a vehicle or producing a different import when the save is read again.
 #[test]

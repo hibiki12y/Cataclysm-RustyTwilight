@@ -66,6 +66,9 @@ impl Parked {
 pub(in crate::world::bn_save::nearby) struct Parking {
     fixed: HashSet<Abs>,
     occupied: HashSet<Abs>,
+    /// Mounts beyond their vehicle's own floor. They must withdraw from
+    /// the neighbor, even if that neighbor has a parked vehicle there.
+    overhangs: HashSet<Abs>,
     remote: bool,
 }
 
@@ -108,8 +111,14 @@ impl Parking {
             for car in &area.fleet {
                 let mut old = car.footprint(area.origin);
                 old.insert(at(car.origin));
+                let attached = !car.unattended();
                 for p in old {
-                    if !spots.occupied.insert(p) {
+                    let taken = if area.local(p).is_some() {
+                        &mut spots.occupied
+                    } else {
+                        &mut spots.overhangs
+                    };
+                    if !taken.insert(p) || attached {
                         spots.fixed.insert(p);
                     }
                 }
@@ -190,7 +199,15 @@ impl Parking {
             }
         }
         old.insert(absolute(area.origin, car.origin));
-        if !supported || !blocked || !old.is_disjoint(&self.fixed) {
+        // Only the vehicle that projects across the border can withdraw.
+        // Never move a neighbor out from under somebody else's mount.
+        if !supported
+            || !blocked
+            || !old.is_disjoint(&self.fixed)
+            || old
+                .intersection(&self.overhangs)
+                .any(|&p| area.local(p).is_some())
+        {
             return None;
         }
         let from = car.origin;
@@ -210,6 +227,7 @@ impl Parking {
         let to = pivots.into_iter().find(|&to| {
             shift(to).all(|pos| {
                 !self.fixed.contains(&pos)
+                    && !self.overhangs.contains(&pos)
                     && (!self.occupied.contains(&pos) || old.contains(&pos))
                     && area.local(pos).is_some_and(|p| clear(map, p))
             })

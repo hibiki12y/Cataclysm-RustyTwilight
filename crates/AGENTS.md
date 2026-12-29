@@ -996,6 +996,8 @@
 - Test a native monster in an intact vehicle aisle, then on a broken
   aisle and on a bare frame. The SWAT truck can contain a living zombie
   when importing an unrelated mission on a different map.
+- Test a mount that reaches a parked vehicle across a saved area border.
+  Keep the neighbor in place and check a collision within one area separately.
 - At 56 columns, verify the last digit of the mission counter in the
   52-cell journal row and the 54-cell chart with signed overmap coordinates.
 - Check BN prefix matches with the complete base id, a suffixed id and
