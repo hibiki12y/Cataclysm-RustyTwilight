@@ -13,6 +13,7 @@ pub(crate) enum Act {
     Preview { at: Point, window: bool },
     Aim(Point),
     NoRangedWeapon,
+    NothingHere,
     OutOfRange,
     Inspect(char, u64),
     Adjacent { action: &'static str, key: char },
@@ -58,7 +59,7 @@ pub(crate) fn click(game: &Session, walk: Option<&Walk>, at: Point, button: Butt
             if !on_map || game.mission.phase.finished() || world.boarded_vehicle().is_some() {
                 None
             } else if game.mission.scenario_world() {
-                scenario_secondary(world, at)
+                Some(scenario_secondary(world, at).unwrap_or(Act::NothingHere))
             } else {
                 interaction(world, at, true)
             }
@@ -470,10 +471,12 @@ mod click_tests {
             .min_by_key(|route| route.steps.len())
             .expect("route beside the computer");
         let mut table = Table::new(&game);
-        assert!(matches!(
-            table.click(at, Secondary, &mut game),
-            Reply::Ignored
-        ));
+        assert!(matches!(table.click(at, Secondary, &mut game), Reply::Done));
+        let (_, entry) = game.visible_messages().next().expect("an answer");
+        let text = entry.message.text(crate::view::Language::En);
+        assert_eq!(text, "Nothing relevant here.");
+        assert_eq!(game.mode, Mode::Move);
+        assert_eq!(game.mission.world.elapsed_moves(), 0);
         for step in route.steps {
             game.key(step_key(step)).unwrap();
         }

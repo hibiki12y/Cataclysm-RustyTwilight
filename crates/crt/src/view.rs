@@ -447,6 +447,22 @@ pub(super) fn format_duration(language: Language, total_seconds: u64) -> String 
 
 impl View {
     /// Map, pickup report and equipment shortcuts share the same glyphs.
+    /// The first item that the last action picked up, or a plain step.
+    fn pickup_words(&self, game: &Mission) -> &'static str {
+        let tr = |ko, en| self.language.text(ko, en);
+        match game.world.last_pickup() {
+            Some(Item::Battery) => tr("배터리 획득", "Picked up the battery."),
+            Some(Item::Bandage) => tr("붕대 획득", "Picked up bandages."),
+            Some(Item::Bat) => tr("야구 방망이 획득", "Picked up a bat."),
+            Some(Item::Cudgel) => tr("곤봉 획득", "Picked up a cudgel."),
+            Some(Item::Flail) => tr("목제 도리깨 획득", "Picked up a flail."),
+            Some(Item::Jacket) => tr("가죽 재킷 획득", "Picked up a jacket."),
+            Some(Item::Kevlar) => tr("케블라 조끼 획득", "Picked up a Kevlar vest."),
+            Some(Item::Dynamic(_)) => tr("보급품 획득", "Supplies collected."),
+            None => tr("이동", "Moved"),
+        }
+    }
+
     fn item<'a>(&self, game: &'a Mission, item: Item) -> (char, &'a str) {
         match item {
             Item::Battery => ('*', self.language.text("배터리", "Battery")),
@@ -1645,7 +1661,10 @@ impl View {
                 "방패를 오른팔로 옮겼습니다.",
                 "Shield moved to the right arm.",
             ),
-            Outcome::Dropped(_) => tr("물건을 내려놓았습니다.", "Dropped the item."),
+            Outcome::Dropped(item) => {
+                description = self.dropped(game, item);
+                &description
+            }
             Outcome::Running => tr("달리기를 시작합니다.", "Started running."),
             Outcome::Walking => tr("걷기로 전환했습니다.", "Switched to walking."),
             Outcome::TooTired
@@ -1680,17 +1699,7 @@ impl View {
             Outcome::Moved if game.world.last_pickups().len() > 1 => {
                 tr("보급품 획득", "Supplies collected.")
             }
-            Outcome::Moved | Outcome::PickedUp(_) => match game.world.last_pickup() {
-                Some(Item::Battery) => tr("배터리 획득", "Picked up the battery."),
-                Some(Item::Bandage) => tr("붕대 획득", "Picked up bandages."),
-                Some(Item::Bat) => tr("야구 방망이 획득", "Picked up a bat."),
-                Some(Item::Cudgel) => tr("곤봉 획득", "Picked up a cudgel."),
-                Some(Item::Flail) => tr("목제 도리깨 획득", "Picked up a flail."),
-                Some(Item::Jacket) => tr("가죽 재킷 획득", "Picked up a jacket."),
-                Some(Item::Kevlar) => tr("케블라 조끼 획득", "Picked up a Kevlar vest."),
-                Some(Item::Dynamic(_)) => tr("보급품 획득", "Supplies collected."),
-                None => tr("이동", "Moved"),
-            },
+            Outcome::Moved | Outcome::PickedUp(_) => self.pickup_words(game),
             Outcome::Opened => {
                 let is_window = session
                     .commands()

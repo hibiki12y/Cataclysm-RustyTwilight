@@ -192,6 +192,19 @@ impl Language {
         }
     }
 
+    /// The name of so many items in the plural form of BN.
+    pub(super) fn counted_item(self, world: &World, kind: Item, count: u64) -> String {
+        let def = world.item_definition(kind);
+        let Some(def) = def.filter(|_| matches!(kind, Item::Dynamic(_))) else {
+            return self.item_name_of(world, kind).to_owned();
+        };
+        let name = self.item_name_count(def, count);
+        // `translation::deserialize` adds an "s" to a name without a plural.
+        let plain = !self.korean() && count != 1 && def.name_plural.is_none();
+        let ending = if plain && name == def.name { "s" } else { "" };
+        format!("{name}{ending}")
+    }
+
     /// Localized monster name: PO/MO catalog -> built-in Korean fallback -> EN.
     pub(crate) fn monster_name(self, def: &MonsterDefinition) -> &str {
         if let Some(found) = self.lookup_inline(&def.name, def.name_context.as_deref(), Some(1)) {

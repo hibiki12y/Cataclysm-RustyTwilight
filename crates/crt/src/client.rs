@@ -648,9 +648,18 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
         }
         Act::NoRangedWeapon => {
             game.observe_message(crate::messages::Message::new(
-                crate::view::marks::Tone::Plain,
+                crate::view::marks::Tone::Info,
                 "원거리 무기를 들고 있지 않습니다.",
                 "You are not wielding a ranged weapon.",
+            ));
+            return Ok(Reply::Done);
+        }
+        // `try_get_right_click_action` on a square without a use.
+        Act::NothingHere => {
+            game.observe_message(crate::messages::Message::new(
+                crate::view::marks::Tone::Plain,
+                "여기에는 할 일이 없습니다.",
+                "Nothing relevant here.",
             ));
             return Ok(Reply::Done);
         }

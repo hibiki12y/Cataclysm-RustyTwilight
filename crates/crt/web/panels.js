@@ -92,6 +92,16 @@ function warningKeys(text, bindings) {
   if (!bindings || (bindings.ignore_enemy == null && bindings.safemode == null)) return text;
   const ignore = bindings.ignore_enemy ?? "'";
   const disable = bindings.safemode ?? '!';
+  // `press_x` of Bright Nights says "Try" where no key is bound.
+  for (const [tail, now] of [
+    [" (Press ! to turn it off, Press ' to ignore monster)", (off, skip) =>
+      ` (${off ? 'Press ' + off : 'Try'} to turn it off, ${skip ? 'Press ' + skip : 'Try'} to ignore monster)`],
+    [" (끄기: !, 이 몬스터 무시: ')", (off, skip) =>
+      ` (끄기: ${off || '키 없음'}, 이 몬스터 무시: ${skip || '키 없음'})`],
+  ]) {
+    if (text.endsWith(tail)) return text.slice(0, -tail.length) + now(disable, ignore);
+  }
+  // Older saves keep the legend that their warnings had.
   const action = (key, label) => key ? '  ' + key + ' ' + label : '';
   for (const [prefix, ignoreLabel, disableLabel] of [
     ['안전 모드 · ', '무시', '끄기'],
@@ -676,8 +686,8 @@ function isRedundantObjectiveLine(line, placeLabel, zoneLabel) {
   rest = rest
     .replace(/\(\s*-?\d+\s*,\s*-?\d+\s*\)/g, ' ')
     .replace(/\bZ[+-]?\d+\b/gi, ' ')
-    .replace(/\b(?:SAFE|walking|running|walk|run|passenger|driving|drive)\b(?:\s+[+-]?\d+)?/gi, ' ')
-    .replace(/(?:안전|걷기|달리기|동승 중|동승|운전)(?:\s+[+-]?\d+)?/g, ' ')
+    .replace(/\b(?:SAFE|walking|running|crouching|prone|walk|run|passenger|driving|drive)\b(?:\s+[+-]?\d+)?/gi, ' ')
+    .replace(/(?:안전|걷기|달리기|웅크림|엎드림|동승 중|동승|운전)(?:\s+[+-]?\d+)?/g, ' ')
     .replace(/[\s·\-:|/]+/g, '');
   return rest.length === 0;
 }

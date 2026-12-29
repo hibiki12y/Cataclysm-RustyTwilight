@@ -188,6 +188,64 @@ fn the_sidebar_counts_spent_moves_and_ages_the_messages() {
     }
 }
 
+/// The log has to use the sentences of BN for what a player does most. Drop
+/// an item in the shelter, take it back, open the window beside it and right
+/// click a far square. BN names the item and the ground, says nothing about
+/// the window and answers the click.
+#[test]
+fn common_actions_print_the_sentences_of_bn() {
+    let last = |game: &Session, language| {
+        let shown = Snapshot::new(game, Status::default(), language);
+        shown.messages.last().map(|line| line.text.clone())
+    };
+    let last = |game: &Session| {
+        [Language::En, Language::Ko].map(|language| last(game, language).expect("a message"))
+    };
+    let mut game = shelter();
+    let mut table = Table::new(&game);
+    table.done(action("safemode"), &mut game);
+    table.done(action("drop"), &mut game);
+    table.press(Input::Right, &mut game);
+    table.press(Input::Enter, &mut game);
+    let world = &game.mission.world;
+    let here = world.player();
+    let &[(kind, count)] = world.items_at(here) else {
+        panic!("one item on the floor");
+    };
+    let [en, ko] =
+        [Language::En, Language::Ko].map(|language| language.item_name_of(world, kind).to_owned());
+    let [text, korean] = last(&game);
+    assert_eq!(text, format!("You drop your {en} on the wooden floor."));
+    assert!(korean.starts_with(&format!("{ko}을(를) ")), "{korean}");
+    table.done(action("pickup"), &mut game);
+    table.press(Input::Right, &mut game);
+    table.press(Input::Enter, &mut game);
+    assert!(game.mission.world.items_at(here).is_empty());
+    let taken = last(&game);
+    assert_eq!(
+        taken,
+        [
+            format!("You pick up: {count} {en}"),
+            format!("주웠습니다: {count} {ko}")
+        ]
+    );
+    table.press(Input::Char('6'), &mut game);
+    assert_eq!(
+        game.mission.last.map(|(outcome, _)| outcome),
+        Some(Outcome::Opened)
+    );
+    assert_eq!(last(&game), taken, "BN says nothing about a window");
+    let before = game.mission.world.elapsed_moves();
+    let far = crt_core::Point {
+        x: here.x - 2,
+        y: here.y,
+    };
+    let click = table.click(far, crate::client::Button::Secondary, &mut game);
+    assert!(matches!(click, crate::client::Reply::Done));
+    assert_eq!(last(&game)[0], "Nothing relevant here.");
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+}
+
 /// BN asks before a step into a fire, onto a creature that ignores the
 /// survivor, and not again inside the same kind of field. Put each beside a
 /// new survivor, press the direction and answer. A No must change nothing.

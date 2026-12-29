@@ -166,6 +166,10 @@ test('the status line does not repeat as a warning', t => {
     return bnAlerts.children.map(node => node.textContent);
   };
   assert.deepEqual(alerts('evac shelter (169,267) Z+0  SAFE  Walking'), []);
+  // The Move row has the letter of a crouching or lying survivor.
+  for (const pace of ['Crouching', 'Prone', '웅크림', '엎드림']) {
+    assert.deepEqual(alerts(`evac shelter (169,267) Z+0  ${pace}`), []);
+  }
   assert.equal(alerts('Find the lab').length, 1);
 });
 

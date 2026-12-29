@@ -1822,6 +1822,11 @@ fn live_loopback_ws_delta_saves_bandwidth_and_preserves_watcher_parity() {
             .unwrap()
             .is_empty());
         assert!(lang_msg["snapshot"]["scene"].get("mem").is_none());
+        // The steps above picked things up. The welcome came before those
+        // lines, so only the rest of the two frames can be compared.
+        let log = lang_msg["snapshot"]["messages"].to_string();
+        assert!(log.contains("You pick up: 4 planks"), "{log}");
+        let lang_bytes = lang_raw.len() - log.len();
         p_state.apply(&lang_msg["snapshot"]["scene"]);
 
         // Wait & language frames drop >10x vs full welcome, and even doorway
@@ -1832,9 +1837,8 @@ fn live_loopback_ws_delta_saves_bandwidth_and_preserves_watcher_parity() {
             welcome_raw.len()
         );
         assert!(
-            lang_raw.len() * 8 < welcome_raw.len(),
-            "expected >=8x smaller lang frame: lang={} welcome={}",
-            lang_raw.len(),
+            lang_bytes * 8 < welcome_raw.len(),
+            "expected >=8x smaller lang frame: lang={lang_bytes} welcome={}",
             welcome_raw.len()
         );
         let avg_delta = delta_bytes.iter().sum::<usize>() / delta_bytes.len();
