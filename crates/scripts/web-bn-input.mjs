@@ -1069,8 +1069,9 @@ export async function checkBnInput(page, messages) {
   const actions = messages.at(-1).snapshot.list;
   // A refused use has a reason in the item list and no row in the action menu.
   // An item with several actions shows `…` in the list and a row for each here.
-  const same = (row, use) => row.enabled && row.cells[1] === use.name
-    && (use.figures[0] === '…' || row.cells[0].endsWith(use.figures[0]));
+  const named = use => actions.rows.filter(row => row.enabled && row.cells[1] === use.name);
+  const same = (row, use) => named(use).includes(row)
+    && (use.figures[0] === '…' ? named(use).length > 1 : row.cells[0].endsWith(use.figures[0]));
   assert(uses.some(use => !use.denial && actions.rows.some(row => same(row, use))));
   assert(!actions.rows.some(row => uses.some(use => use.denial && same(row, use))));
   const fire = actions.rows.find(row => row.shortcut === 'f');
@@ -1540,8 +1541,14 @@ async function checkRecipeBrowser(page, messages) {
   await subtab.filter({ hasText: /^PIERCING\b/i }).waitFor();
   assert(await rows.count() <= 51);
   await rows.filter({ hasText: /pointy stick/i, hasNotText: /long/i }).click();
-  await detail.locator('.detail-pane-title').filter({ hasText: /^pointy stick\s+×1$/i }).waitFor();
-  await detail.filter({ hasText: /Quality 1/i }).waitFor();
+  // A wide window shows the name over the product, as BN does. The column of
+  // the requirements has no title there, and a phone shows it with the number.
+  const name = detail.locator('.recipe-product-name').filter({ hasText: /^pointy stick$/i });
+  const title = detail.locator('.detail-pane-title');
+  await name.waitFor();
+  await title.waitFor({ state: 'hidden' });
+  await detail.getByText(/1 tool with cutting of 1 or more\./).waitFor();
+  await detail.getByText(/1 broom OR/).waitFor();
   assert.equal(await detail.locator('.recipe-start').isDisabled(),
     Boolean(messages.at(-1).snapshot.recipes.details.problem));
   await press('*');
@@ -1565,7 +1572,15 @@ async function checkRecipeBrowser(page, messages) {
   await screen.filter({ hasText: /2\s*\/\s*50/ }).waitFor();
   await rows.nth(2).click();
   await screen.filter({ hasText: /3\s*\/\s*50/ }).waitFor();
-  await detail.locator('.detail-pane-title').filter({ hasText: /pointy stick\s+×3/i }).waitFor();
+  await screen.locator('.recipe-list .screen-row.selected').filter({ hasText: /^×3\s+pointy stick$/i }).waitFor();
+  await name.waitFor();
+  await detail.getByText(/3 broom OR/).waitFor();
+  const wide = page.viewportSize();
+  for (const [width, height] of [[390, 844], [320, 568]]) {
+    await page.setViewportSize({ width, height });
+    await title.filter({ hasText: /^pointy stick\s+×3$/i }).waitFor();
+  }
+  await page.setViewportSize(wide);
   await press('b');
   await press('r');
   await active.filter({ hasText: /^WEAPON\b/i }).waitFor();
