@@ -12,7 +12,7 @@
 
 export const DEFAULT_TILESET = 'MSX++UnDeadPeopleEdition';
 
-export const MAX_ATLAS_SHEETS = 64;
+export const MAX_ATLAS_SHEETS = 96;
 export const MAX_SHEET_DIMENSION = 16384;
 export const MAX_SHEET_PIXELS = 33_554_432;
 export const MAX_TOTAL_ATLAS_PIXELS = 134_217_728;

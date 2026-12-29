@@ -535,6 +535,9 @@ fn serves_the_tiles_that_the_game_data_adds_to_a_tileset() {
     let place = |name: &str| sheets.iter().position(|file| file.ends_with(name)).unwrap();
     assert!(place("/Aftershock_normal.png") < place("/vehicle_parts.png"));
     assert!(place("/vehicle_parts.png") < place("/rabbit_ears.png"));
+    // BN picks this mod for every new world, and its tiles come last.
+    assert!(place("/rabbit_ears.png") < place("mods/UDP_Redux/terrain.png"));
+    assert!(!sheets.iter().any(|file| file.contains("MagicalNights")));
     for sheet in &sheets {
         assert!(
             matches!(
@@ -557,6 +560,8 @@ fn serves_the_tiles_that_the_game_data_adds_to_a_tileset() {
         "external_tileset/README.md",
         "external_tileset/../achievements.json",
         "external_tileset",
+        "mods/default.json",
+        "mods/UDP_Redux/modinfo.json",
     ] {
         assert!(
             matches!(http::resolve(&roots, &url(blocked)), Asset::Error(403, _)),
