@@ -483,8 +483,12 @@ impl World<'_> {
             self.fit_products(&report.produced);
             self.fit_products(&report.byproducts);
         }
-        self.stow_crafted(&report.produced, container.is_some());
-        self.stow_crafted(&report.byproducts, false);
+        if self.in_wave(crate::world::gates::ITEMS_RECIPE_LEARNING) {
+            if container.is_none() {
+                self.stow_products(&report.produced);
+            }
+            self.stow_products(&report.byproducts);
+        }
         report.completed = true;
         #[cfg(feature = "lua")]
         {
@@ -507,14 +511,10 @@ impl World<'_> {
         Ok(())
     }
 
-    /// BN `Character::i_add_or_drop`: place newly crafted solid products into
-    /// carried storage when weight and volume allow, otherwise keep them on
-    /// the destination square.
-    fn stow_crafted(&mut self, ids: &[u64], contained: bool) {
-        if contained
-            || self.survivor.is_none()
-            || !self.in_wave(crate::world::gates::ITEMS_RECIPE_LEARNING)
-        {
+    /// Stow newly crafted or purchased solids without a pickup action.
+    /// Keep each pack that exceeds weight or volume on its original square.
+    pub(in crate::world) fn stow_products(&mut self, ids: &[u64]) {
+        if self.survivor.is_none() {
             return;
         }
         for &id in ids {
