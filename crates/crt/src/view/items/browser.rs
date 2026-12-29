@@ -110,6 +110,8 @@ struct PickupSelection {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(super) struct InventoryDetails {
     cursor: Option<usize>,
+    /// BN's colour of each action of the open item.
+    ratings: Vec<crate::controls::items::Rating>,
     count: Option<u16>,
     pub(super) description: String,
     #[serde(skip)]
@@ -222,11 +224,10 @@ impl View {
                 let all = line.count();
                 ChosenRow {
                     name: if count < all {
-                        match self.language {
-                            crate::view::Language::Ko => {
-                                format!("{all}개 중 {count}개 {name}")
-                            }
-                            _ => format!("{count} of {all} {name}"),
+                        if self.language.korean() {
+                            format!("{all}개 중 {count}개 {name}")
+                        } else {
+                            format!("{count} of {all} {name}")
                         }
                     } else if all > 1 {
                         format!("{all} {name}")
@@ -483,6 +484,7 @@ impl View {
         }
         InventoryDetails {
             cursor: session.menu.detail_cursor(),
+            ratings: session.item_ratings(),
             count: session.menu.count,
             description,
             notes: lines[basic..].to_vec(),

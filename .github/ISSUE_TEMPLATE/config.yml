@@ -1,5 +1,8 @@
 blank_issues_enabled: true
 contact_links:
-  - name: Official Discord
-    url: https://discord.gg/B5q4XCa
-    about: Get involved with devs and players!
+  - name: Security problem
+    url: https://github.com/hibiki12y/Cataclysm-RustyTwilight/security/advisories/new
+    about: Only the maintainers can read the report. 보안 문제는 여기에 비공개로 알려 주세요.
+  - name: Contribution policy
+    url: https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/rusty-twilight/CONTRIBUTING.md
+    about: AI writes the code, and people decide what it must do. 한국어 안내도 있습니다.

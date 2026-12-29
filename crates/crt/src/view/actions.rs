@@ -171,7 +171,7 @@ impl Language {
                     ('.', tr("끝까지 넣기", "Finish transfer")),
                     ('x', tr("한 턴 진행", "One turn")),
                     ('n', tr("작업 취소", "Cancel transfer")),
-                    ('_', tr("돌아가기", "Back")),
+                    ('_', tr("뒤로", "Back")),
                 ],
             );
         }
@@ -198,7 +198,7 @@ impl Language {
                 true,
                 vec![
                     ('y', tr("예", "Yes")),
-                    ('n', tr("아니요", "No")),
+                    ('n', tr("아니오", "No")),
                     ('a', tr("항상", "Always")),
                     ('v', tr("안함", "Never")),
                 ],
@@ -207,7 +207,7 @@ impl Language {
         if game.conversation_prompt() {
             return (
                 true,
-                vec![('y', tr("예", "Yes")), ('n', tr("아니요", "No"))],
+                vec![('y', tr("예", "Yes")), ('n', tr("아니오", "No"))],
             );
         }
         let mut items = vec![

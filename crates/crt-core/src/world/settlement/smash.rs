@@ -17,6 +17,7 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
 use super::{index, overhead::Overhead, World};
+use crate::world::worksite::alien::Nerves;
 use crate::{
     character::StartingItem,
     overmap::{LevelCoord, Vertical},
@@ -68,6 +69,9 @@ pub struct Struck {
     /// The id of a tile that this strength can never break.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unharmed: Option<String>,
+    /// What a smashed Mi-Go nerve cluster set off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nerves: Option<Nerves>,
 }
 
 impl Struck {
@@ -247,6 +251,7 @@ impl<'a> World<'a> {
                 let mut peek = self.settlement.as_ref().context("no settlement")?.rolls;
                 peek.below(10) == 0
             };
+            let nerves = self.struck.take().and_then(|s| s.nerves);
             let hard = cell
                 .furniture
                 .filter(|f| self.bash_rule(&f.site).is_some())
@@ -259,6 +264,7 @@ impl<'a> World<'a> {
                 },
                 unseen: toward.filter(|_| !self.can_see(p)),
                 unharmed: told.then(|| hard.id.clone()),
+                nerves,
             });
         }
         // BN prices the blow before the lesson that it gives.
@@ -521,6 +527,14 @@ impl<'a> World<'a> {
         if !stands {
             let zone = self.active_zone().to_owned();
             self.clear_sign(&zone, p);
+            // BN `map::bash_furn_success`, whoever broke it.
+            let nervous = before
+                .furniture
+                .is_some_and(|f| f.flags.contains("MIGO_NERVE"));
+            if nervous && self.in_wave(crate::world::gates::W_NERVE_CLUSTER) {
+                let nerves = self.wake_nerves(p, true, rolls);
+                self.struck.get_or_insert_with(Struck::default).nerves = Some(nerves);
+            }
         }
         if cell.terrain.cost > 0 && matches!(blow, Blow::Fall(_)) {
             let zone = self.active_zone().to_owned();

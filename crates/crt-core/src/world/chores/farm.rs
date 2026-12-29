@@ -26,7 +26,7 @@ const HARVEST_MOVES: u32 = 5 * MOVES_PER_TURN;
 pub(in crate::world) const FARM: Job = Job {
     id: "farm_plots",
     wave: gates::UI_MULTI_WORK_FARM,
-    name: ("밭 농사", "Farm plots"),
+    name: ("농장 일하기", "Farm plots"),
     choices,
     plan,
     start,
@@ -288,7 +288,7 @@ fn plan(world: &World<'_>, order: &Order) -> Result<Plan, Words> {
     let mut notes = fresh(world, order.worker);
     if notes.rest.is_empty() {
         return Err(Words::new(
-            "근처에 밭 구역이 없습니다.",
+            "근처에 밭 영역이 없습니다.",
             "There is no farm plot zone nearby.",
         ));
     }

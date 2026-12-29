@@ -128,7 +128,8 @@ impl Session<'_> {
         ensure!((PANEL.available)(self), "item use is unavailable");
         let world = &self.mission.world;
         ensure!(
-            world.instance(id).is_some_and(|it| it.position.is_none()),
+            world.instance(id).is_some_and(|it| it.position.is_none())
+                || world.tool_uses().iter().any(|it| it.item == id),
             "select a carried item"
         );
         let uses = world.item_uses();

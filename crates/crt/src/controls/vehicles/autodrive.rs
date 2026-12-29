@@ -18,13 +18,13 @@ use crate::{
 fn stop_text(stop: AutodriveStop) -> (&'static str, &'static str) {
     match stop {
         AutodriveStop::Arrived => ("목적지에 도착했습니다.", "You have arrived."),
-        AutodriveStop::Blocked => ("앞길이 없습니다.", "Can't see a path forward."),
+        AutodriveStop::Blocked => ("나아갈 길을 찾을 수 없습니다.", "Can't see a path forward."),
         AutodriveStop::HostileSpotted => ("적이 보여 멈췄습니다.", "Stopped: enemy seen."),
         AutodriveStop::Damaged => ("다쳐서 멈췄습니다.", "Stopped: you were hurt."),
         AutodriveStop::NoPath => ("갈 수 있는 길이 없습니다.", "There is no path."),
         AutodriveStop::NoPower => ("동력이 끊겼습니다.", "Out of power."),
         AutodriveStop::Collision => ("부딪혀 멈췄습니다.", "Stopped by a crash."),
-        AutodriveStop::Cancelled => ("자동 주행을 취소했습니다.", "Auto-drive canceled."),
+        AutodriveStop::Cancelled => ("자동운전 취소됨", "Auto-drive canceled."),
     }
 }
 

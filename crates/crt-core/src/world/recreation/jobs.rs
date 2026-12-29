@@ -155,17 +155,17 @@ fn handheld(world: &World<'_>, order: &Order, needed: u32) -> Result<u64, Words>
     not_mounted(world)?;
     if world.underwater() {
         return Err(Words::new(
-            "물속에서는 할 수 없습니다.",
+            "수중에서는 할 수 없습니다.",
             "You can't do that while underwater.",
         ));
     }
     if world.has_mutation("ILLITERATE") {
-        return Err(Words::new("글을 모릅니다!", "You're illiterate!"));
+        return Err(Words::new("당신은 문맹입니다!", "You're illiterate!"));
     }
     let cost = world.charges_to_use(id);
     if cost > 0 && world.power(id).map_or(0, |(_, level)| level) < cost * needed {
         return Err(Words::new(
-            "놀 만큼 충전량이 없습니다.",
+            "충전량이 부족해서 작동시킬 수 없습니다.",
             "You don't have enough charges to play.",
         ));
     }
@@ -255,7 +255,7 @@ pub(in crate::world) const MEDITATE: Job = Job {
         });
         Ok(Finish {
             said: vec![Words::new(
-                "잠시 멈추고 영적인 사색에 잠겼습니다.",
+                "잠시 멈추고 명상에 빠집니다.",
                 "You pause to engage in spiritual contemplation.",
             )],
             next: None,

@@ -12,33 +12,33 @@ use crate::{controls::Session, mission::Mission};
 impl Language {
     pub(crate) fn skill(self, id: &str) -> &str {
         match id {
-            "barter" => self.text("거래", "Bartering"),
-            "speech" => self.text("화술", "Speaking"),
+            "barter" => self.text("흥정", "Bartering"),
+            "speech" => self.text("대화술", "Speaking"),
             "computer" => self.text("컴퓨터", "Computers"),
-            "firstaid" => self.text("응급처치", "First Aid"),
+            "firstaid" => self.text("응급치료", "First Aid"),
             "mechanics" => self.text("기계공학", "Mechanics"),
-            "traps" => self.text("함정", "Trapping"),
+            "traps" => self.text("함정설치", "Trapping"),
             "driving" => self.text("운전", "Driving"),
             "swimming" => self.text("운동", "Athletics"),
             "fabrication" => self.text("제작", "Fabrication"),
             "cooking" => self.text("요리", "Cooking"),
             "tailor" => self.text("재봉", "Tailoring"),
-            "survival" => self.text("생존", "Survival"),
+            "survival" => self.text("생존술", "Survival"),
             "electronics" => self.text("전자공학", "Electronics"),
             "archery" => self.text("궁술", "Archery"),
             "gun" => self.text("사격술", "Marksmanship"),
-            "launcher" => self.text("발사기", "Launchers"),
+            "launcher" => self.text("유탄 발사기", "Launchers"),
             "pistol" => self.text("권총", "Handguns"),
             "rifle" => self.text("소총", "Rifles"),
             "shotgun" => self.text("산탄총", "Shotguns"),
             "smg" => self.text("기관단총", "Submachine Guns"),
             "throw" => self.text("투척", "Throwing"),
-            "melee" => self.text("근접 전투", "Melee"),
-            "bashing" => self.text("타격 무기", "Bashing Weapons"),
-            "cutting" => self.text("절단 무기", "Cutting Weapons"),
+            "melee" => self.text("근접전투", "Melee"),
+            "bashing" => self.text("타격무기", "Bashing Weapons"),
+            "cutting" => self.text("절단무기", "Cutting Weapons"),
             "dodge" => self.text("회피", "Dodging"),
-            "stabbing" => self.text("관통 무기", "Piercing Weapons"),
-            "unarmed" => self.text("맨손 격투", "Unarmed Combat"),
+            "stabbing" => self.text("관통무기", "Piercing Weapons"),
+            "unarmed" => self.text("비무장전투", "Unarmed Combat"),
             "weapon" => self.text("무기", "Weapon"),
             _ => id,
         }
@@ -75,7 +75,7 @@ impl Language {
             "mutagen" => "변이에 대한 기대",
             "feeling_good" => "좋은 기분",
             "shower" => "샤워함",
-            "bath" => "목욕함",
+            "bath" => "목욕",
             "cleansed_self" => "몸을 씻음",
             "support" => "격려를 받음",
             "photos" => "사진을 봄",
@@ -259,7 +259,7 @@ impl View {
                 MINT,
                 line(&format!(
                     "{} {:+}   {} {}   {} {}",
-                    tr("사기", "Morale"),
+                    tr("의욕", "Morale"),
                     training.effective_morale(),
                     tr("집중력", "Focus"),
                     training.focus,
@@ -482,7 +482,7 @@ impl View {
             let first = if count == 0 { 0 } else { start + 1 };
             let range = format!("{first}–{end}/{count}");
             let heading = if page == 1 {
-                let name = format!("{}  {range}", tr("기술명", "Skill"));
+                let name = format!("{}  {range}", tr("기술", "Skill"));
                 let gap = " ".repeat(18_usize.saturating_sub(name.width()));
                 format!(
                     "{name}{gap}{}",
@@ -492,7 +492,7 @@ impl View {
                     )
                 )
             } else {
-                format!("{}  {range}", tr("보유 특성", "Traits"))
+                format!("{}  {range}", tr("특성", "Traits"))
             };
             lines.push(self.paint(WATER, line(&heading)));
             if count == 0 {

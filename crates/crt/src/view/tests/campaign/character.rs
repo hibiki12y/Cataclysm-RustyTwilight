@@ -24,7 +24,7 @@ fn character_sheet_opens_and_closes_without_taking_a_turn() {
                 "힘 8   민첩 8   지능 8   지각 8",
                 "STR 8   DEX 8   INT 8   PER 8",
             ),
-            ("사기", "Morale"),
+            ("의욕", "Morale"),
             ("집중력", "Focus"),
             ("누적 경험치 0", "Total XP 0"),
             ("% / Esc 닫기", "% / Esc back"),
@@ -318,7 +318,7 @@ fn overview_lists_the_causes_of_the_mood() {
             "{screen}"
         );
         for (ko, en) in [
-            ("사기 -", "Morale -"),
+            ("의욕 -", "Morale -"),
             ("누적 경험치 0", "Total XP 0"),
             ("시나리오 지점", "Scenario site"),
             ("알고 있는 책", "Known books"),
@@ -402,7 +402,7 @@ fn overview_lists_the_causes_of_the_mood() {
     old.key('%').unwrap();
     screens(&old, |lang, screen| {
         assert!(
-            screen.contains(lang.text("사기 +5", "Morale +5")),
+            screen.contains(lang.text("의욕 +5", "Morale +5")),
             "{screen}"
         );
         assert!(

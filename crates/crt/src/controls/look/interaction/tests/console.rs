@@ -89,7 +89,7 @@ fn examine_shelter_computer_selects_the_first_command() {
         assert!(row.enabled && row.id == id);
         assert_eq!(
             row.cells[0],
-            language.text("비상 안내", "Emergency Message")
+            language.text("비상 메시지", "Emergency Message")
         );
     }
     let mut copy = reload(&game);
@@ -111,13 +111,13 @@ fn examine_shelter_computer_explains_why_the_screen_cannot_be_read() {
         (
             vec!["ILLITERATE".into()],
             TerminalDenial::Illiterate,
-            "컴퓨터 화면을 읽을 수 없습니다.",
+            "컴퓨터 화면을 읽을 수 없습니다!",
             "You can not read a computer screen!",
         ),
         (
             vec![],
             TerminalDenial::Blind,
-            "컴퓨터 화면이 보이지 않습니다.",
+            "컴퓨터 화면을 볼 수 없습니다!",
             "You can not see a computer screen!",
         ),
     ] {

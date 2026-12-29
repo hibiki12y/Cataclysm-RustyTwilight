@@ -30,7 +30,7 @@ fn play_confirmation_returns_to_the_same_companion() {
         &[
             ("Y 놀아주기", "Y Play"),
             ("W 먹이 선택", "W Choose food"),
-            ("I 방어구", "I Armor"),
+            ("I 보호구", "I Armor"),
         ],
     );
     assert!(game.key('x').is_err());

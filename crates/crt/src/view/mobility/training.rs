@@ -22,7 +22,7 @@ impl Language {
             commands.push(('.', self.training_verb(preview.remaining_moves.is_some())));
             commands.push(('x', self.text("최대 10초", "Up to 10 s")));
         }
-        commands.push(('n', self.text("돌아가기", "Back")));
+        commands.push(('n', self.text("뒤로", "Back")));
         commands
     }
 }
@@ -77,7 +77,7 @@ impl View {
             ),
             line(&format!(
                 "{} {}/{}   HP {}/{}",
-                tr("훈련 단계", "Level"),
+                tr("레벨", "Level"),
                 p.level,
                 p.max_level,
                 pet.hp,

@@ -106,7 +106,7 @@ impl PanelMenu {
         lang: Language,
     ) -> ListPanel {
         let tr = |ko, en| lang.text(ko, en);
-        let mut list = ListPanel::new(EXAMINE.id, tr("행동을 선택하세요", "Select an action"));
+        let mut list = ListPanel::new(EXAMINE.id, tr("행동 선택", "Select an action"));
         let Some(target) = self.edge_vehicle(game) else {
             return list;
         };
@@ -122,13 +122,10 @@ impl PanelMenu {
         option('e', tr("차량 조사", "Examine vehicle"));
         let (cargo, ground) = target.sources(world);
         if cargo {
-            option('g', tr("물품 가져오기", "Get items"));
+            option('g', tr("물건 줍기", "Get items"));
         }
         if ground {
-            option(
-                'i',
-                tr("바닥에 있는 물품 가져오기", "Get items on the ground"),
-            );
+            option('i', tr("지상에 놓인 물건 줍기", "Get items on the ground"));
         }
         let parts = game.examined_mount_parts(target.vehicle, target.mount, lang);
         let note = tr(

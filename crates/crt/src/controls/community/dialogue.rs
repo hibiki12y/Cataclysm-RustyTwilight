@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 pub(crate) const TALK: PanelDef = PanelDef {
     id: "talk",
     key: None,
-    label: ("대화", "Talk"),
+    label: ("대화하기", "Talk"),
     available,
     open: |_| Step::Free,
     content: topics::content,

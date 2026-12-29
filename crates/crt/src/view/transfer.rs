@@ -39,7 +39,7 @@ fn place_name(world: &World, place: Place, language: Language) -> String {
                 .ok()
                 .and_then(|i| SQUARES.get(i))
                 .copied()
-                .unwrap_or(("바닥", "Ground"));
+                .unwrap_or(("지면", "Ground"));
             tr(ko, en).to_owned()
         }
         Place::Hold { vehicle, part } => {
@@ -88,7 +88,7 @@ pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> List
             .map(|&id| world.item_units(id))
             .fold(0, u32::saturating_add);
         let cells = [
-            tr("모두", "All").to_owned(),
+            tr("전부", "All").to_owned(),
             format!("×{count}"),
             at.clone(),
         ];
@@ -219,19 +219,19 @@ pub(crate) fn no_haul(block: HaulBlock) -> Message {
             "You cannot haul while riding.",
         ),
         HaulBlock::Vehicle => (
-            "차량 안에서는 끌 수 없습니다.",
+            "차량 내부로 아이템을 끌고 갈 수 없습니다.",
             "You cannot haul inside vehicles.",
         ),
         HaulBlock::DeepWater => (
-            "깊은 물에서는 끌 수 없습니다.",
+            "깊은 물 속에 있는 동안 아이템을 끌고 갈 수 없습니다.",
             "You cannot haul while in deep water.",
         ),
         HaulBlock::NoItems => (
-            "여기서는 물품을 끌 수 없습니다.",
+            "이곳에 물품을 끌어놓을 수 없습니다.",
             "You cannot haul items here.",
         ),
         HaulBlock::Nothing => (
-            "여기에는 끌 물품이 없습니다.",
+            "여기에 끌고 갈 아이템이 없습니다.",
             "There are no items to haul here.",
         ),
     })

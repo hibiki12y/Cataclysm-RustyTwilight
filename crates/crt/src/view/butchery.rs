@@ -152,7 +152,7 @@ pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> List
         .map(|level| match level {
             Some(quality) => format!("{butcher_q} {quality}"),
             None if world.mutation_modifiers().butchering_quality > 0 => {
-                tr("발톱", "Claws").to_owned()
+                tr("동물의 발톱", "Claws").to_owned()
             }
             None => tr("접어 둔 임플란트", "Retracted implant").to_owned(),
         });
@@ -262,7 +262,7 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
             // The body can rise or rot under the knife. BN ends the work then.
             world.cancel_work();
             said.push(Words::new(
-                "시체가 없습니다.",
+                "도축할 시체가 없습니다!",
                 "There's no corpse to butcher!",
             ));
         }
@@ -456,8 +456,8 @@ mod tests {
             let text = |ko, en| language.text(ko, en);
             vec![
                 text("시체 해체", "Butcher a body"),
-                text("빠른 해체", "Quick butchery"),
-                text("완전 해체", "Full butchery"),
+                text("빠른 도축", "Quick butchery"),
+                text("완전한 도축", "Full butchery"),
                 text("현장 손질", "Field dress"),
                 text("가죽 벗기기", "Skin"),
                 text("4등분", "Quarter"),

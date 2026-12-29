@@ -149,14 +149,14 @@ fn changes(world: &World, garment: u64, mod_id: &str, language: Language) -> Str
         found.map_or(0., |f| f.value)
     };
     [
-        (FigureKind::Warmth, "보온", "Warmth"),
+        (FigureKind::Warmth, "보온력", "Warmth"),
         (FigureKind::Encumbrance, "장애", "Encumb."),
         (FigureKind::GuardBash, "타격", "Bash"),
         (FigureKind::GuardCut, "절단", "Cut"),
         (FigureKind::GuardBullet, "탄환", "Bullet"),
-        (FigureKind::GuardAcid, "산", "Acid"),
-        (FigureKind::GuardFire, "불", "Fire"),
-        (FigureKind::Storage, "수납", "Storage"),
+        (FigureKind::GuardAcid, "강산", "Acid"),
+        (FigureKind::GuardFire, "화염", "Fire"),
+        (FigureKind::Storage, "저장 공간", "Storage"),
     ]
     .into_iter()
     .filter_map(|(kind, ko, en)| {

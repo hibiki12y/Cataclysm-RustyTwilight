@@ -49,7 +49,7 @@ impl Dialog {
 fn name(lang: Language, site: BodySite) -> &'static str {
     use BodySite::*;
     match site {
-        Torso => lang.text("몸통", "Torso"),
+        Torso => lang.text("상체", "Torso"),
         Head => lang.text("머리", "Head"),
         Eyes => lang.text("눈", "Eyes"),
         Mouth => lang.text("입", "Mouth"),
@@ -128,11 +128,11 @@ pub(crate) fn garments(
     lang: Language,
 ) -> ListPanel {
     let tr = |ko, en| lang.text(ko, en);
-    let part = site.map_or(tr("전체", "All"), |part| name(lang, part));
+    let part = site.map_or(tr("전부", "All"), |part| name(lang, part));
     let owner = companion.map(|(npc, _)| npc);
     let mut title = format!(
         "{}  « {part} »  ·  {}",
-        tr("방어구 정리", "Sort Armor"),
+        tr("보호구 정렬", "Sort Armor"),
         tr("안쪽부터", "Innermost first")
     );
     if let Some(npc) = owner.and_then(|id| world.npc(id)) {
@@ -179,7 +179,7 @@ pub(crate) fn garments(
             row.detail.push_str(&format!(
                 "  ·  {}  —  {}",
                 if owner.is_some() {
-                    tr("부담도", "Encumbrance")
+                    tr("방해도", "Encumbrance")
                 } else {
                     tr("부담도 (이 옷/전체)", "Encumbrance (item/total)")
                 },
@@ -206,7 +206,7 @@ pub(crate) fn garments(
         list.action('u', tr("벗기", "Remove"));
         if owner.is_none() {
             if world.shield_instance() == Some(item) {
-                list.action('c', tr("반대쪽에 착용", "Change side"));
+                list.action('c', tr("착용 위치 변경", "Change side"));
             }
             list.action(
                 'v',
@@ -226,7 +226,7 @@ pub(crate) fn garments(
     list.whole_action('z', tr("기본 순서로 정렬", "Sort by layer"));
     list.whole_action('e', tr("착용", "Equip"));
     list.whole_action('f', tr("여기에 착용", "Equip here"));
-    list.whole_action('g', tr("사용법", "Help"));
+    list.whole_action('g', tr("도움말", "Help"));
     list
 }
 
@@ -240,10 +240,10 @@ pub(crate) fn dialog(
 ) -> ListPanel {
     let tr = |ko, en| lang.text(ko, en);
     let title = match dialog {
-        Dialog::Remove => tr("선택한 방어구를 벗을까요?", "Remove selected armor?"),
+        Dialog::Remove => tr("선택한 장비를 착용해제 합니까?", "Remove selected armor?"),
         Dialog::Side => tr("착용하는 쪽을 바꿀까요?", "Swap side for this item?"),
         Dialog::Letters => tr(
-            "착용한 방어구의 단축키를 다시 배정할까요?",
+            "보호구 단축키를 재설정 합니까?",
             "Reassign invlets for armor?",
         ),
         Dialog::Wear => tr("착용할 방어구", "Equip armor"),
@@ -342,7 +342,7 @@ pub(crate) fn dialog(
             }
             list.rows.push(row);
         }
-        list.action('n', tr("아니요", "No"));
+        list.action('n', tr("아니오", "No"));
     } else if let Some(npc) = companion {
         list.rows = world
             .npc(npc)
@@ -366,7 +366,7 @@ pub(crate) fn dialog(
             .filter(|it| it.position.is_none() && wearable(world, it.id))
             .filter_map(|it| garment(world, it.id, None, lang))
             .collect();
-        list.empty = Some(tr("착용할 수 있는 옷이 없습니다.", "You have nothing to wear.").into());
+        list.empty = Some(tr("입을 것이 없습니다.", "You have nothing to wear.").into());
         list.action('.', tr("착용", "Equip"));
     }
     list

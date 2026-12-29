@@ -141,7 +141,7 @@ pub(in crate::world) const BURROW: Job = Job {
         }
         if !can_burrow_at(world, at) {
             return Err(Words::new(
-                "여기는 굴을 팔 수 없습니다.",
+                "해당 지점에 파고들 수 없습니다.",
                 "You can't burrow there.",
             ));
         }
@@ -195,7 +195,7 @@ pub(in crate::world) const BURROW: Job = Job {
         world.edit_site(at, cell);
         apply_burrow_needs(world, work.total);
         Ok(Finish {
-            said: vec![Words::new("굴을 다 팠습니다.", "You finish burrowing.")],
+            said: vec![Words::new("땅파기를 마쳤습니다.", "You finish burrowing.")],
             next: None,
         })
     },
@@ -283,7 +283,7 @@ pub(in crate::world) const CHURN: Job = Job {
         world.edit_site(at, cell);
         Ok(Finish {
             said: vec![Words::new(
-                "여기 땅을 다 갈았습니다.",
+                "땅을 갈아엎는 것을 마쳤습니다.",
                 "You finish churning up the earth here.",
             )],
             next: None,

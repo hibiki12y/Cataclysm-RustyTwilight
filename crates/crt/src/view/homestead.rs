@@ -110,7 +110,7 @@ impl Language {
                 "There is a trap on the site.",
             ),
             "too dark for construction" => self.text(
-                "너무 어두워 지금은 건설할 수 없습니다.",
+                "지금 건설하기에는 너무 어둡습니다.",
                 "It is too dark to construct right now.",
             ),
             "unsupported construction" => self.text(
@@ -557,10 +557,10 @@ impl View {
         }
         if menu.input == Wire {
             let directions = [
-                tr("북", "North"),
-                tr("동", "East"),
-                tr("남", "South"),
-                tr("서", "West"),
+                tr("북쪽", "North"),
+                tr("동쪽", "East"),
+                tr("남쪽", "South"),
+                tr("서쪽", "West"),
                 tr("위", "Up"),
                 tr("아래", "Down"),
             ];

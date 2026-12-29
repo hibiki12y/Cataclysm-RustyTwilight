@@ -67,7 +67,7 @@ fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPanel {
         .collect();
     if list.rows.is_empty() {
         list.title = tr(
-            "이 칸에 물을 뽑을 시체가 없습니다.",
+            "이 타일에 적절한 시체가 없습니다.",
             "There is no suitable corpse on this tile.",
         )
         .into();
@@ -235,7 +235,7 @@ mod tests {
         check(
             &game,
             &[(
-                "이 칸에 물을 뽑을 시체가 없습니다.",
+                "이 타일에 적절한 시체가 없습니다.",
                 "There is no suitable corpse on this tile.",
             )],
         );

@@ -688,7 +688,7 @@ pub(in crate::world::settlement) const LIGHT: crate::work::Job = crate::work::Jo
         Ok(crate::work::Finish {
             said: vec![match kind {
                 ProcessingKind::ArcFurnace => {
-                    Words::new("용광로를 작동시켰습니다.", "You turn on the furnace.")
+                    Words::new("용광로를 작동시켰다.", "You turn on the furnace.")
                 }
                 _ => Words::new(
                     "목탄 가마에 불을 지폈습니다.",

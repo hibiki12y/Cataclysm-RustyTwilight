@@ -85,8 +85,8 @@ pub(crate) fn companion_state(lang: Language, npc: &Npc, world: &crt_core::World
         }
     }
     match npc.duty {
-        Duty::Guard => lang.text("지키는 중", "Guarding").to_owned(),
-        Duty::Follow => lang.text("동행", "Following").to_owned(),
+        Duty::Guard => lang.text("경비 중", "Guarding").to_owned(),
+        Duty::Follow => lang.text("따라감", "Following").to_owned(),
         Duty::Settled => lang.text("정착", "Settled").to_owned(),
         Duty::Forage => lang.text("채집", "Foraging").to_owned(),
     }
@@ -407,7 +407,7 @@ pub(crate) fn gear_list(game: &Session, menu: &PanelMenu, language: Language) ->
                 add_item(id, tr("무기", "held"));
             }
             for &id in &gear.worn {
-                add_item(id, tr("착용 중", "worn"));
+                add_item(id, tr("착용", "worn"));
             }
             for &id in &gear.carried {
                 add_item(id, tr("가방", "carried"));

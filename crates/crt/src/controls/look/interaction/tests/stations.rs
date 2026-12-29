@@ -44,8 +44,10 @@ fn the_autodoc_needs_a_patient_on_its_couch() {
     let list = current(&game, Language::En).unwrap();
     let keys: String = list.rows.iter().filter_map(|r| r.shortcut).collect();
     assert_eq!(keys, "iuswrb");
-    let warning = &list.passage.unwrap().paragraphs[0];
-    assert!(warning.contains("Operator missing") && warning.contains("Arm splints: 0"));
+    // Every line stands alone, because the screens drop line breaks.
+    let lines = list.passage.unwrap().paragraphs;
+    assert_eq!(lines[0], "WARNING: Operator missing");
+    assert!(lines.contains(&"Arm splints: 0".to_owned()));
 
     game.key('w').unwrap();
     assert_eq!(
@@ -166,6 +168,7 @@ fn a_lift_takes_the_survivor_and_the_items_to_the_chosen_floor() {
     );
     let floors = labels(&game);
     assert!(floors.len() > 1, "{floors:?}");
+    assert!(floors.iter().all(|f| !f.contains('_')), "{floors:?}");
     let list = current(&game, Language::En).unwrap();
     let stay = list.rows.iter().find(|r| !r.enabled).expect("this floor");
     assert!(stay.cells[0].ends_with("(this floor)"));
@@ -258,8 +261,16 @@ fn a_shower_is_used_from_its_own_square() {
     let rows = labels(&game);
     assert!(rows[0].starts_with("Take a ") && rows[0].ends_with("shower"));
     assert!(rows[1].ends_with("shower and cleanse yourself"));
+    // The web client loads Korean from a file instead of `Language::Ko`.
+    let loaded = crate::translate::Tongue::from_po(
+        "ko_KR",
+        "msgid \"\"\nmsgstr \"Content-Type: text/plain; charset=UTF-8\\n\"\n\"Content-Transfer-Encoding: 8bit\\n\"\n",
+    );
+    for row in current(&game, loaded).unwrap().rows {
+        assert!(row.cells[0].contains("샤워하기"), "{:?}", row.cells);
+    }
     game.key('1').unwrap();
-    assert!(message(&game, Language::En).starts_with("Not enough water"));
+    assert!(message(&game, Language::En).starts_with("Need 6.0 L of water for a shower"));
     assert!(game.panel().is_none());
 
     let world = &mut game.mission.world;
@@ -300,4 +311,140 @@ fn a_silent_intercom_says_that_no_one_responds() {
     let (mut game, _) = beside("t_intercom");
     examine(&mut game, '6');
     assert_eq!(message(&game, Language::En), "No one responds.");
+}
+
+/// What: an intercom with someone behind it opens the conversation. Why: BN
+/// `intercom` calls `talk_to` for a speaker within 10 squares, also out of
+/// sight. How: put the Hub's speaker behind it, near and then hidden by walls.
+#[test]
+fn an_intercom_lets_its_speaker_talk() {
+    for walled in [false, true] {
+        let (mut game, at) = beside("t_intercom");
+        let east = |p: Point| p.neighbor(Direction::East).unwrap();
+        let there = east(east(at));
+        for y in 0..3 {
+            let wall = if walled { "t_wall_metal" } else { "t_floor" };
+            let x = east(at).x;
+            set(&mut game, Point { x, y: at.y + y - 1 }, wall);
+        }
+        set(&mut game, there, "t_floor");
+        let world = &mut game.mission.world;
+        let id = world.spawn_npc("robofac_intercom", there).unwrap();
+        examine(&mut game, '6');
+        assert_eq!(
+            game.mission.world.talking_to(),
+            Some(id),
+            "walled: {walled}"
+        );
+        assert_eq!(game.panel().unwrap().id, "talk");
+        let talk = game.mission.world.conversation(id).expect("a talk");
+        assert!(!talk.replies.is_empty(), "walled: {walled}");
+    }
+}
+
+/// What: the rock with the holes is described in both languages. Why: BN
+/// `iexamine::fault` shows this text and nothing else happens. How: examine it
+/// and compare the text and the clock.
+#[test]
+fn a_fault_describes_its_holes() {
+    let (mut game, _) = beside("t_fault");
+    examine(&mut game, '6');
+    let text = message(&game, Language::En);
+    assert!(text.starts_with("This wall is perfectly vertical."));
+    assert!(text.ends_with("long, twisted, distended limbs."), "{text}");
+    let text = message(&game, Language::Ko);
+    assert!(text.starts_with("이 벽은 완벽한 수직이며"));
+    assert!(text.ends_with("뒤틀려 있습니다."), "{text}");
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+}
+
+fn keys(game: &Session) -> String {
+    let list = current(game, Language::En).expect("a menu");
+    list.rows
+        .iter()
+        .map(|r| {
+            let key = r.shortcut.unwrap_or('?');
+            if r.enabled {
+                key.to_string()
+            } else {
+                format!("({key})")
+            }
+        })
+        .collect()
+}
+
+/// What: the smoking rack has the title, letters and amounts of BN, and asks
+/// for the food on a page of its own. Why: CRT showed "Select an action" and
+/// one row for each food. How: examine it empty, load meat and too little fuel
+/// and then enough, light it, and look at the menu of the lit rack.
+#[test]
+fn a_smoking_rack_has_the_menu_of_bn() {
+    let (mut game, _) = beside("f_smoking_rack");
+    examine(&mut game, '6');
+    assert_eq!(
+        title(&game, Language::En),
+        "What to do with the smoking rack:"
+    );
+    assert_eq!(keys(&game), "i(l)(f)(r)");
+    assert!(labels(&game)[1].ends_with("insert some items for smoking first"));
+    assert_eq!(labels(&game)[3], "Reload with charcoal… you don't have any");
+    game.cancel();
+
+    for item in ["meat", "charcoal", "charcoal", "lighter"] {
+        give(&mut game, item);
+    }
+    game.initial = game.mission.clone();
+    examine(&mut game, '6');
+    assert_eq!(keys(&game), "i(l)fr");
+    let insert = labels(&game)[2].clone();
+    assert_eq!(
+        insert,
+        "Insert items for smoking… remaining capacity is 20.00 L"
+    );
+    game.key('f').unwrap();
+    assert_eq!(title(&game, Language::Ko), "훈제 선반에 무엇을 넣습니까?");
+    let ko = current(&game, Language::Ko).unwrap().rows[0].cells[0].clone();
+    assert!(!ko.contains(|c: char| c.is_ascii_alphabetic()), "{ko}");
+    game.key('1').unwrap();
+    game.key('\n').unwrap();
+    game.cancel();
+    examine(&mut game, '6');
+    assert!(labels(&game)[1].contains("need extra 100 charges of charcoal"));
+    assert_eq!(keys(&game), "i(l)(f)er", "no more meat");
+}
+
+/// What: the compactor asks for the metal, with the names in the language of
+/// the player. Why: its rows held English names in the Korean text. How: put
+/// scrap on it and read the list in both languages.
+#[test]
+fn a_compactor_asks_for_the_metal() {
+    let (mut game, at) = beside("f_recycler");
+    let world = &mut game.mission.world;
+    let scrap = world.map().catalog().item_kind("scrap").unwrap();
+    world.place_item(at, scrap, 40).unwrap();
+    examine(&mut game, '6');
+    assert_eq!(title(&game, Language::En), "Recycle what metal?");
+    assert_eq!(title(&game, Language::Ko), "어떤 금속을 재활용합니까?");
+    for row in current(&game, Language::Ko).unwrap().rows {
+        let text = &row.cells[0];
+        assert!(!text.contains(|c: char| c.is_ascii_alphabetic()), "{text}");
+    }
+}
+
+/// What: the names of BN inside a Korean sentence of a rule are translated and
+/// anything else stays. Why: a rule knows only the English names. How: a list,
+/// a longer name that holds a shorter one, and words that are no names.
+#[test]
+fn a_korean_sentence_holds_korean_names() {
+    for (text, shown) in [
+        (
+            "내용물: charcoal (200), towel (1)",
+            "내용물: 목탄 (200), 수건 (1)",
+        ),
+        ("chunk of steel (Steel)", "강철 조각 (강철)"),
+        ("CBM 2.5 L", "CBM 2.5 L"),
+        ("목탄", "목탄"),
+    ] {
+        assert_eq!(Language::korean_names(text), shown);
+    }
 }

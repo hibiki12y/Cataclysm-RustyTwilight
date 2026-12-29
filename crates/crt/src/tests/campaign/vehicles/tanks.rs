@@ -132,7 +132,7 @@ fn vehicle_tanks_ui_shows_the_stored_clock_and_contamination() {
             &[
                 (liquid, liquid),
                 (&temp, &temp),
-                (&format!("독성 {poison}"), &format!("Poison {poison}")),
+                (&format!("독 {poison}"), &format!("Poison {poison}")),
                 (&format!("부패 {age}s"), &format!("Rot {age}s")),
                 ("점검 7905600s", "Checked 7905600s"),
             ],
@@ -151,7 +151,7 @@ fn vehicle_tanks_ui_shows_the_stored_clock_and_contamination() {
     panel(
         &run,
         &[
-            ("독성 7", "Poison 7"),
+            ("독 7", "Poison 7"),
             ("sewage water ×12", "sewage water ×12"),
         ],
     );
@@ -172,9 +172,9 @@ fn vehicle_tanks_ui_shows_poison_on_the_selected_vessel() {
     panel(
         &run,
         &[
-            ("탱크 #2  비어 있음", "Tank #2  empty"),
+            ("탱크 #2  비어있음", "Tank #2  empty"),
             ("채우기 #2", "Fill #2"),
-            ("독성 4  플라스틱 병 ×2", "Poison 4  plastic bottle ×2"),
+            ("독 4  플라스틱 병 ×2", "Poison 4  plastic bottle ×2"),
         ],
     );
 }

@@ -39,10 +39,10 @@ fn scenario_scoreboard_tabs_are_free_and_survive_a_save() {
     assert!(!achievements.rows.is_empty() || achievements.empty.is_some());
     table.press(Input::Char('t'), &mut game);
     let scores = current(&game, Language::Ko).unwrap();
-    assert_eq!(scores.title, "업적  [점수]  처치");
+    assert_eq!(scores.title, "도전과제  [통계]  죽인 목록");
     let tabs = scores.tabs.as_ref().unwrap();
     assert_eq!(tabs.active, 1);
-    assert_eq!(tabs.labels, ["업적", "점수", "처치"]);
+    assert_eq!(tabs.labels, ["도전과제", "통계", "죽인 목록"]);
     assert!(!scores.rows.is_empty());
     table.done(
         scores

@@ -31,7 +31,7 @@ impl Language {
         };
         let mut actions = vec![('n', self.text("이름 바꾸기", "Rename"))];
         if menu.can_push(world) {
-            actions.push(('>', self.text("밀어내기", "Push away")));
+            actions.push(('>', self.text("밀치기", "Push away")));
         }
         if menu.direction.is_some_and(|dir| world.can_order_pet(dir)) {
             actions.push((
@@ -47,7 +47,7 @@ impl Language {
             actions.push(('a', self.text("가방", "Bag")));
         }
         if world.native_pet_armor_enabled() && world.pet_armor(pet).is_some() {
-            actions.push(('i', self.text("방어구", "Armor")));
+            actions.push(('i', self.text("보호구", "Armor")));
         }
         actions.extend(meal);
         if let Some(play) = menu.play_preview(world) {
@@ -64,7 +64,7 @@ impl Language {
             LeashAction::Attach(_) => self.text("목줄 달기", "Attach leash"),
             LeashAction::Remove => self.text("목줄 벗기기", "Remove leash"),
             LeashAction::Tie => self.text("묶기", "Tie"),
-            LeashAction::Untie => self.text("풀어주기", "Untie"),
+            LeashAction::Untie => self.text("풀기", "Untie"),
             LeashAction::Lead => self.text("이끌기", "Lead"),
             LeashAction::StopLeading => self.text("이끌기 중단", "Stop leading"),
         }
@@ -95,7 +95,7 @@ impl View {
                 if world.native_mount_fear_enabled() && mount.has_monster_flag("COMBAT_MOUNT") {
                     tr("탑승 중 · 전투 훈련", "Riding · Combat trained")
                 } else {
-                    tr("탑승 중", "Riding")
+                    tr("기승", "Riding")
                 };
             return Some(label.into());
         }
@@ -276,7 +276,7 @@ impl View {
                 )),
             ));
             lines.push(line(tr(
-                "U 일어서기   C 웅크리기   L 엎드리기",
+                "U 일어서기   C 앉기   L 엎드리기",
                 "U stand   C crouch   L lie prone",
             )));
             lines.push(line(
@@ -342,7 +342,7 @@ impl View {
                 if ready { MINT } else { DANGER },
                 line(&format!(
                     "{saddle}  {} {}/{}  {animal}",
-                    tr("생존", "Survival"),
+                    tr("생존술", "Survival"),
                     world.skill("survival"),
                     skill
                 )),
@@ -425,7 +425,7 @@ impl View {
             } else if state.tied {
                 tr("묶임", "Tied")
             } else if state.leading {
-                tr("이끄는 중", "Leading")
+                tr("이끌어감", "Leading")
             } else if state.leashed {
                 tr("목줄 착용", "Leashed")
             } else {

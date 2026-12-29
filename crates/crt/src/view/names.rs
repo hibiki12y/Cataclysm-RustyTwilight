@@ -343,6 +343,43 @@ impl Language {
 
     /// Scenario messages store both languages even before a player opens a
     /// locale. Match the source text so a mod can rename a stock tile.
+    /// The Korean text of a rule with the BN names in it translated. A rule
+    /// knows the English name of an item or a material only.
+    pub(crate) fn korean_names(text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(start) = rest.find(|c: char| c.is_ascii_alphabetic()) {
+            let (before, tail) = rest.split_at(start);
+            out.push_str(before);
+            let run = tail
+                .find(|c: char| !c.is_ascii() || c.is_ascii_control())
+                .unwrap_or(tail.len());
+            // The longest name that ends at the end of a word.
+            let ends = (1..=run).rev().filter(|&end| {
+                tail.as_bytes()[end - 1].is_ascii_alphanumeric()
+                    && !tail
+                        .as_bytes()
+                        .get(end)
+                        .is_some_and(u8::is_ascii_alphanumeric)
+            });
+            let found = ends.into_iter().find_map(|end| {
+                let name = &tail[..end];
+                ["item", "material", "material:material"]
+                    .into_iter()
+                    .find_map(|group| korean::creation(group, name, false))
+                    .map(|ko| (ko, end))
+            });
+            let word = tail
+                .find(|c: char| !c.is_ascii_alphanumeric())
+                .unwrap_or(tail.len());
+            let (shown, end) = found.unwrap_or((&tail[..word], word));
+            out.push_str(shown);
+            rest = &tail[end..];
+        }
+        out.push_str(rest);
+        out
+    }
+
     pub(crate) fn scenario_korean_tile_name(obj: &crt_core::Definition) -> &str {
         korean::creation("tile", &obj.name, false).unwrap_or(&obj.name)
     }
@@ -583,6 +620,8 @@ impl Language {
                 Named::Material => self.catalog_name_fallback("material", raw, context),
                 Named::Quality => self.catalog_name_fallback("quality", raw, context),
                 Named::Construction => self.catalog_name_fallback("construction", raw, context),
+                Named::Ammunition => self.creation_fallback("ammunition_type", raw, false),
+                Named::WeaponCategory => self.creation_fallback("weapon_category", raw, false),
                 _ => raw,
             };
         }

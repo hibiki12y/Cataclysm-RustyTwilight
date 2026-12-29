@@ -1,5 +1,6 @@
 <!-- for small, obvious fixes (e.g docs), it's okay to ignore this template.
-warning: PRs with AI-generated summary will be closed. see https://docs.cataclysmbn.org/contribute/contributing/#ai-assisted-pull-requests
+In Rusty Twilight, AI writes the code and this text. Human-written code is discouraged. see https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/rusty-twilight/CONTRIBUTING.md
+A change for Bright Nights itself goes to its own repository, which closes PRs with AI-generated summaries.
 -->
 
 ## Purpose of change (The Why)
@@ -14,7 +15,7 @@ warning: PRs with AI-generated summary will be closed. see https://docs.cataclys
 
 ## Testing
 
-<!-- Describe what steps you took to test that this PR resolved the bug or added the feature, and what tests you performed to make sure it didn't cause any regressions. Also include testing suggestions for reviewers and maintainers. -->
+<!-- Describe what steps you took to test that this PR resolved the bug or added the feature, and what tests you performed to make sure it didn't cause any regressions. Also include testing suggestions for reviewers and maintainers. Say what was seen on a real screen, what only tests cover and what was not checked. -->
 
 ## Additional context
 
@@ -30,14 +31,17 @@ NOTE: Please read your emails. Anyone mentioned on Github with an @ will receive
 
 ### Mandatory
 
+- [ ] A person read this change, may license it and answers for it.
+- [ ] Every check named above really ran, with the result given.
 - [ ] I linked any relevant issues using [github keyword syntax](https://docs.cataclysmbn.org/contribute/contributing/#pull-request-notes) like `closes #1234` in [Summary of the PR](#purpose-of-change-the-why) so it can be closed automatically.
 
 ### Optional
 
 <!-- please remove checkboxes unrelated to this PR. -->
 
-- [ ] This PR used AI assistance.
-  - [ ] I added an [`Assisted-by:` trailer](https://docs.cataclysmbn.org/contribute/contributing/#ai-assisted-pull-requests) to every AI-assisted commit in the [Linux kernel format](https://docs.kernel.org/process/coding-assistants.html).
+- [ ] AI wrote the code (preferred), and each of its commits names the model in a `Co-Authored-By:` or `Assisted-by:` trailer.
+- [ ] A person wrote code in this PR ([discouraged](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/rusty-twilight/CONTRIBUTING.md#when-a-person-writes-code)).
+  - [ ] Human-written: <!-- why AI did not write it -->
 - [ ] This PR ports someone else's contribution (e.g from DDA or other fork).
   - [ ] I have added [`port` scope](https://docs.cataclysmbn.org/contribute/changelog_guidelines/#port%3A-ports-from-dda-or-other-forks) to the PR title.
   - [ ] I have attributed original authors in the commit messages adding [`Co-Authored-By`](https://docs.github.com/pull-requests/committing-changes-to-your-project/creating-and-editing-commits/creating-a-commit-with-multiple-authors) in the commit message.

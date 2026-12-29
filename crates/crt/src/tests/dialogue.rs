@@ -516,7 +516,7 @@ fn a_filter_without_a_find_fits() {
         game.key(c).unwrap();
     }
     for frame in frames(&game) {
-        assert!(frame.contains("Nothing found.") || frame.contains("찾은 항목이 없습니다."));
+        assert!(frame.contains("Nothing found.") || frame.contains("아무것도 찾지 못했습니다."));
     }
     game.key('\n').unwrap();
     frames(&game);
