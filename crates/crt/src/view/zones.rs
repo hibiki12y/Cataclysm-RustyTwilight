@@ -342,6 +342,7 @@ pub(crate) fn content(game: &Session, menu: &PanelMenu, language: Language) -> L
     };
     let world = &game.mission.world;
     let from = world.zone_square(world.player());
+    let scenario = game.mission.scenario_world();
     let row = |zone: &LootZone| {
         let state = if zone.enabled() {
             tr("켬", "on")
@@ -359,9 +360,11 @@ pub(crate) fn content(game: &Session, menu: &PanelMenu, language: Language) -> L
             row.detail.push_str(&format!(" · {options}"));
         }
         row.terms = vec![zone.kind().to_owned()];
+        if scenario && !zone.enabled() {
+            row.tone = Some(Tone::Muted);
+        }
         row
     };
-    let scenario = game.mission.scenario_world();
     let own = || {
         world
             .loot_zones()

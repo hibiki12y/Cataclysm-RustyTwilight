@@ -2038,6 +2038,23 @@ button.cs-box-title {
 .rules-cursor { white-space: pre; }
 .rules-current { background: var(--bn-select); }
 [data-frame="rules"] .frame-empty { padding: 16px 2ch; color: var(--bn-white); white-space: pre-line; }
+/* The zones manager. */
+.zone-row {
+  display: grid;
+  grid-template-columns: 3ch minmax(0, 1fr) auto;
+  width: 100%;
+  min-height: 40px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.zone-name { overflow-wrap: anywhere; }
+.zone-about { flex: none; padding: 0 1ch; border: 1px solid var(--bn-gray); border-top: 0; }
+.zone-options { min-height: 48px; max-height: 96px; overflow: auto; }
+[data-frame="zones"] .frame-empty { color: var(--bn-white); }
 @media (max-width: 680px) { .rules-head { flex-direction: column; } }
 .power-head { display: flex; justify-content: space-between; gap: 2ch; padding: 0 1ch; }
 .power-help { overflow-wrap: anywhere; }
@@ -4087,6 +4104,18 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   }
   .viewport-modal[data-frame="scores"] { height: calc(100vh - 32px); }
   .viewport-modal[data-frame="rules"] { outline: 1px solid var(--bn-gray); outline-offset: -8px; padding: 0 calc(.5ch + 1px) 8px; }
+  /* It takes the place of the sidebar, so the map and the marked squares stay in view. */
+  .viewport-modal[data-frame="zones"] {
+    position: fixed; inset: 0 0 0 auto; width: 45ch; padding: 8px calc(.5ch) 8px; border: 0; gap: 0;
+    line-height: 16px; outline: 1px solid var(--bn-gray); outline-offset: -8px;
+  }
+  [data-frame="zones"] .frame-title { align-self: flex-start; margin: -8px 1ch 0; background: var(--bn-black); z-index: 1; }
+  [data-frame="zones"] .frame-body { margin: 0 4px; border: 0; }
+  [data-frame="zones"] .frame-empty { padding: 72px 2ch 0; }
+  [data-frame="zones"] :is(.zone-row, .rules-hint) { min-height: 16px; line-height: 16px; }
+  [data-frame="zones"] .zone-row { padding-right: 1ch; }
+  [data-frame="zones"] .zone-about { margin: 0 4px; padding-bottom: 8px; border-width: 1px 0 0; }
+  [data-frame="zones"] .zone-options { height: 96px; }
   [data-frame="rules"] .rules-title { padding: 0 1ch; background: var(--bn-black); z-index: 1; }
   [data-frame="rules"] .rules-head { min-height: 32px; }
   [data-frame="rules"] .rules-option { width: 23ch; }

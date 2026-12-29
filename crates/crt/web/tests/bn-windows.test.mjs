@@ -231,3 +231,33 @@ test('a rules manager changes the column under the cursor', t => {
   renderListModal(node, banner, items, 'player', 'en', handlers);
   assert.equal(node.dataset.frame, '');
 });
+
+// What: the zones manager and its menus. Why: BN keeps the map in view, so
+// the manager is a side panel, but its type and edit menus are plain menus;
+// `+` moves a zone down the list there. How: the frame, the text and a click.
+test('the zones manager stands beside the map and its menus stay menus', t => {
+  withDocument(t);
+  const sent = [];
+  const handlers = { keymap: 'bn', onCommand: pick => sent.push(pick), onBack() {} };
+  const act = key => ({ key, label: key, pick: { cmd: 'choose', panel: 'zones', row: 2, action: key } });
+  const zone = (id, name, more) => ({ id, cells: ['on', name, 'Auto Eat', '← 1'], detail: '1×1 squares', enabled: true,
+    command: { cmd: 'choose', panel: 'zones', row: id, action: ' ' }, ...more });
+  const snapshot = { ...scenario, mode: 'panel', list: { id: 'zones', title: 'Zone manager',
+    rows: [zone(1, 'Kitchen', { tone: 'muted' }), zone(2, 'Pantry', { selected: true })],
+    actions: ['a', 'x', 'd', 'u', 'n', '.', 'm', 'f', 'o', 'g'].map(act) } };
+  const root = document.createElement('div');
+  const banner = document.createElement('div');
+  renderListModal(root, banner, snapshot, 'player', 'en', handlers);
+  assert.equal(root.dataset.frame, 'zones');
+  assert.equal(root.dataset.uilist, 'false');
+  assert.match(root.textContent, /^Zones managerKitchen← 1>>Pantry← 1Auto Eat1×1 squaresAddRemoveDisable\+ Move down- Move up/);
+  const [off, on] = root.all('zone-row');
+  assert.match(off.className, /bn-fg-gray/);
+  assert.match(on.className, /bn-fg-lgreen/);
+  off.handlers.click();
+  assert.deepEqual(sent, [snapshot.list.rows[0].command]);
+  const types = { ...snapshot, list: { id: 'zones', title: 'Select zone type', rows: [], actions: [act('.')] } };
+  renderListModal(root, banner, types, 'player', 'en', handlers);
+  assert.equal(root.dataset.frame, '');
+  assert.equal(root.dataset.uilist, 'true');
+});

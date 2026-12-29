@@ -1175,7 +1175,7 @@ function listHeading(list, canMutate, handlers) {
 
 // Windows that BN draws in the middle of the terminal, with a white frame.
 const FRAMES = { 'armor-layers': 'armor', scoreboard: 'scores', factions: 'columns', morale: 'morale',
-  safe_mode: 'rules', 'pickup-rules': 'rules' };
+  safe_mode: 'rules', 'pickup-rules': 'rules', zones: 'zones' };
 
 // BN `draw_tabs`: boxes that stand on the frame, the open one between < and >.
 function frameTabs(labels, active, choose) {
@@ -1315,20 +1315,7 @@ function renderRules(root, snapshot, canMutate, lang, handlers, keepValue) {
 
   const head = el('div', 'rules-head');
   const hints = el('div', 'rules-hints');
-  // BN prints "<A>dd" with a green A; Korean puts the key before the word.
-  const hint = (into, action, key, ko, en) => {
-    const item = list.actions?.find(entry => entry.key === action);
-    if (!item) return;
-    const button = el('button', 'rules-hint');
-    button.type = 'button';
-    button.disabled = !can;
-    button.setAttribute('data-key', action);
-    labelControl(button, item.label);
-    button.appendChild(el('span', 'bn-fg-lgreen', key));
-    button.appendChild(el('span', '', lang === 'ko' ? ' ' + ko : en));
-    button.addEventListener('click', () => handlers.onCommand(item.pick));
-    into.appendChild(button);
-  };
+  const hint = shortcutHints(list, can, lang, handlers);
   hint(hints, 'a', 'A', '추가', 'dd');
   hint(hints, 'x', 'R', '제거', 'emove');
   hint(hints, safe ? 'g' : 'c', 'C', '복사', 'opy');
@@ -1395,6 +1382,11 @@ function renderRules(root, snapshot, canMutate, lang, handlers, keepValue) {
   table.appendChild(wrap);
   root.appendChild(table);
   appendListEditor(root, snapshot, canMutate, lang, handlers, keepValue);
+  root.appendChild(frameBack(canMutate, lang, handlers));
+  wrap.querySelector('.selected')?.scrollIntoView?.({ block: 'nearest' });
+}
+
+function frameBack(canMutate, lang, handlers) {
   const foot = el('div', 'modal-footer');
   const back = el('button', 'legend-btn');
   back.type = 'button';
@@ -1403,13 +1395,90 @@ function renderRules(root, snapshot, canMutate, lang, handlers, keepValue) {
   back.appendChild(el('span', '', tr(lang, ' 돌아가기', ' Back')));
   back.addEventListener('click', handlers.onBack);
   foot.appendChild(back);
-  root.appendChild(foot);
+  return foot;
+}
+
+const zoneManager = list => Boolean(list.actions?.some(item => item.key === 'g'));
+
+/** `game::zones_manager`: beside the map, where the sidebar stands. */
+function renderZones(root, snapshot, canMutate, lang, handlers, keepValue) {
+  const { list } = snapshot;
+  const can = canMutate && !list.edit;
+  root.appendChild(el('div', 'frame-title bn-fg-white', tr(lang, '영역 관리자', 'Zones manager')));
+  const body = el('div', 'frame-body');
+  const wrap = el('div', 'frame-rows');
+  const rows = list.rows ?? [];
+  const selected = rows.find(row => row.selected);
+  if (!rows.length) {
+    wrap.appendChild(el('div', 'frame-empty', list.filter ? tr(lang, '항목이 없습니다.', 'No entries.')
+      : tr(lang, '정의된 영역이 없습니다.', 'No Zones defined.')));
+  }
+  for (const row of windowedSlice(rows, rows.indexOf(selected), MAX_MODAL_DOM_ROWS)) {
+    const current = row === selected;
+    const line = el('button', 'zone-row bn-fg-' +
+      (current ? (row.tone ? 'green' : 'lgreen') : row.tone ? 'gray' : 'white') + (current ? ' selected' : ''));
+    line.type = 'button';
+    line.dataset.rowId = String(row.id);
+    line.disabled = !can;
+    line.appendChild(el('span', 'bn-fg-yellow', current ? '>>' : ''));
+    line.appendChild(el('span', 'zone-name', row.cells[1]));
+    line.appendChild(el('span', '', row.cells[3]));
+    if (row.command) line.addEventListener('click', () => handlers.onCommand(row.command));
+    wrap.appendChild(line);
+  }
+  body.appendChild(wrap);
+  root.appendChild(body);
+  const about = el('div', 'zone-about');
+  const options = el('div', 'zone-options');
+  if (selected) {
+    options.appendChild(el('div', 'bn-fg-white', selected.cells[2]));
+    options.appendChild(el('div', 'bn-fg-gray', selected.detail));
+  }
+  about.appendChild(options);
+  const hint = shortcutHints(list, can, lang, handlers);
+  const hints = el('div', 'rules-hints');
+  hint(hints, 'a', 'A', '추가', 'dd');
+  hint(hints, 'x', 'R', '제거', 'emove');
+  hint(hints, 'e', 'E', '활성', 'nable');
+  hint(hints, 'd', 'D', '비활성', 'isable');
+  hint(hints, 'u', '+', '아래로', ' Move down');
+  hint(hints, 'n', '-', '위로', ' Move up');
+  hint(hints, '.', 'Enter', '수정', '-Edit');
+  hint(hints, 'm', 'M', '지도', 'ap');
+  // These three say what they do next.
+  for (const [action, key] of [['f', 'S'], ['o', 'O'], ['g', 'G']]) {
+    const label = list.actions.find(item => item.key === action)?.label;
+    if (label) hint(hints, action, key, label, ' ' + label);
+  }
+  about.appendChild(hints);
+  root.appendChild(about);
+  appendListEditor(root, snapshot, canMutate, lang, handlers, keepValue);
+  root.appendChild(frameBack(canMutate, lang, handlers));
   wrap.querySelector('.selected')?.scrollIntoView?.({ block: 'nearest' });
+}
+
+// BN prints "<A>dd" with a green A; Korean puts the key before the word.
+function shortcutHints(list, can, lang, handlers) {
+  return (into, action, key, ko, en) => {
+    const item = list.actions?.find(entry => entry.key === action);
+    if (!item) return;
+    const button = el('button', 'rules-hint');
+    button.type = 'button';
+    button.disabled = !can;
+    button.setAttribute('data-key', action);
+    labelControl(button, item.label);
+    button.appendChild(el('span', 'bn-fg-lgreen', key));
+    button.appendChild(el('span', '', lang === 'ko' ? ' ' + ko : en));
+    button.addEventListener('click', () => handlers.onCommand(item.pick));
+    into.appendChild(button);
+  };
 }
 
 function listFrame(list, snapshot, handlers) {
   // The dialogs of the armor list and a companion's list have no columns.
   if (list.id === 'armor-layers' && !list.side?.length) return '';
+  // The type picker and the editor of a zone are plain menus in BN.
+  if (list.id === 'zones' && !zoneManager(list)) return '';
   // Neither have the item pages of the pickup rules.
   if (['safe_mode', 'pickup-rules'].includes(list.id) && list.switched == null) return '';
   return handlers.keymap === 'bn' && snapshot.overmap_mini?.kind === 'scenario' && FRAMES[list.id] || '';
@@ -1763,7 +1832,7 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
   listModal.dataset.panel = list.id;
   const nearby = list.id === 'listitems' && list.nearby;
   listModal.dataset.nearby = nearby ? 'true' : 'false';
-  listModal.dataset.uilist = String(UILISTS.has(list.id) && !list.passage && !list.edit && handlers.keymap === 'bn' &&
+  listModal.dataset.uilist = String((UILISTS.has(list.id) || list.id === 'zones' && !zoneManager(list)) && !list.passage && !list.edit && handlers.keymap === 'bn' &&
     snapshot.overmap_mini?.kind === 'scenario');
   if (list.id === 'listitems' && handlers.keymap === 'bn' && snapshot.overmap_mini?.kind === 'scenario') {
     const view = {};
@@ -1805,6 +1874,10 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
 
   const frame = listFrame(list, snapshot, handlers);
   listModal.dataset.frame = frame;
+  if (frame === 'zones') {
+    renderZones(listModal, snapshot, canMutate, lang, handlers, keepValue);
+    return;
+  }
   if (frame === 'rules') {
     renderRules(listModal, snapshot, canMutate, lang, handlers, keepValue);
     return;
