@@ -1038,6 +1038,7 @@ body {
 .examine-dialog .list-cell-rest { flex-shrink: 1; max-width: 46%; text-align: right; }
 .examine-dialog .list-detail { border-top: 1px solid var(--bn-dgray); padding: 5px 6px 0; }
 .examine-dialog .list-row { min-height: 28px; align-items: center; }
+.examine-rest, .examine-dialog .rest-only { display: none; }
 .examine-dialog:has(> .examine-results) { display: flex; flex-direction: column; }
 .examine-results { min-height: 0; overflow-y: auto; }
 .examine-results .list-row { cursor: default; }
@@ -4092,7 +4093,7 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   .viewport-modal[data-uilist="true"] .list-cursor { display: none; }
   .viewport-modal[data-uilist="true"] :is(.list-cell-first, .list-cell-rest) { white-space: pre; opacity: 1; font-size: inherit; }
   .viewport-modal[data-uilist="true"] :is(.list-empty, .muted) { grid-column: 1 / -1; padding: 0 1ch; }
-  .viewport-modal[data-uilist="true"]:is([data-panel="movement-mode"], [data-panel="wait"], [data-panel="zone-activities"])
+  .viewport-modal[data-uilist="true"]:is([data-panel="movement-mode"], [data-panel="wait"], [data-panel="sleep"], [data-panel="zone-activities"])
     .list-row:not(.disabled-row) .list-cell-first { color: var(--bn-lgreen); }
   .viewport-modal[data-uilist="true"] .list-detail-pane {
     width: 0;
@@ -4111,6 +4112,45 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
     line-height: 16px;
   }
   .viewport-modal[data-uilist="true"] .scenario-controls .legend-btn:not([data-key="/"]) { display: none; }
+  /* The same menu for the choices of `e` and `C`. */
+  .viewport-modal:has(> .examine-dialog) { position: fixed; inset: 0; padding: 16px; pointer-events: none; }
+  .examine-dialog {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    pointer-events: auto;
+    width: max-content;
+    min-width: 32ch;
+    max-width: min(80ch, 100%);
+    max-height: 100%;
+    padding: 16px calc(1ch + 5px);
+    border: 0;
+    outline: 1px solid var(--bn-magenta);
+    outline-offset: -8px;
+    line-height: 16px;
+    overflow: hidden;
+  }
+  .examine-dialog .modal-header { flex: none; margin: 0 -5px 8px; padding: 0 5px 8px; border-bottom: 1px solid var(--bn-magenta); }
+  .examine-dialog:not(.npc-confirmation) .modal-title { color: var(--bn-gray); font-weight: normal; white-space: normal; }
+  .examine-dialog .modal-header .control-btn {
+    position: absolute;
+    right: 2ch;
+    bottom: 0;
+    min-height: 16px;
+    padding: 0 1ch;
+    border: 0;
+    background: var(--bn-black);
+    line-height: 16px;
+  }
+  .examine-dialog .modal-header .examine-filter { right: auto; left: 2ch; }
+  .examine-dialog .passage-box { flex: 0 1 auto; min-height: 16px; margin-bottom: 8px; padding: 0 1ch 8px; overflow-y: auto; border-color: var(--bn-magenta); }
+  .examine-dialog .list-scroll-wrap { flex: 0 1 auto; gap: 0; padding: 0; }
+  .examine-dialog:not(.npc-confirmation) .list-row { flex: none; align-items: baseline; gap: 1ch; min-height: 16px; padding: 0 1ch; font-weight: normal; line-height: 16px; }
+  .examine-dialog .list-cursor { width: auto; min-width: 1ch; color: var(--bn-lgreen); }
+  .examine-dialog .disabled-row .list-cursor { color: inherit; }
+  .examine-dialog:not(.npc-confirmation) .list-cell-rest { display: none; }
+  .examine-dialog .list-detail { flex: none; width: 0; min-width: 100%; margin-top: 8px; padding: 8px 1ch 0; border-top: 1px solid var(--bn-magenta); color: var(--bn-gray); line-height: 16px; }
+  .examine-rest, .examine-dialog .rest-only { display: block; }
 
   .viewport-modal:is([data-frame="columns"], [data-frame="scores"], [data-frame="morale"], [data-frame="powers"], [data-frame="armor"], [data-frame="rules"], [data-frame="help"]) {
     position: fixed;

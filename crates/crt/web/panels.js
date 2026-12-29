@@ -2813,8 +2813,15 @@ function renderExamineChoices(box, list, canMutate, handlers) {
     rows.appendChild(btn);
   }
   box.appendChild(rows);
-  const detail = list.rows.find(row => row.selected)?.detail;
-  if (detail) box.appendChild(el('div', 'list-detail', detail));
+  // BN's row has only the name. A wide window says the rest under the rows.
+  const active = list.rows.find(row => row.selected);
+  const rest = list.npc_confirmation ? '' : active?.cells.slice(1).filter(cell => cell && !active.detail?.includes(cell)).join('  ');
+  if (active?.detail || rest) {
+    const detail = el('div', 'list-detail' + (active.detail ? '' : ' rest-only'));
+    if (rest) detail.appendChild(el('div', 'examine-rest', rest));
+    if (active.detail) detail.appendChild(el('div', '', active.detail));
+    box.appendChild(detail);
+  }
   rows.querySelector('.selected')?.scrollIntoView?.({ block: 'nearest' });
 }
 
