@@ -299,7 +299,7 @@ fn line(language: Language, world: &World, job: &Job, report: &WorkReport) -> St
     let said = said.join(" ");
     let mut text = match &report.end {
         WorkEnd::Finished if said.is_empty() => {
-            return format!("{}: {name}  {spent}", tr("끝냄", "Done"))
+            return format!("{}: {name}  {spent}", tr("완료", "Done"))
         }
         WorkEnd::Finished => return format!("{said}  {spent}"),
         WorkEnd::Spent => {

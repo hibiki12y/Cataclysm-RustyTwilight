@@ -344,7 +344,7 @@ test('pickup renders multiple marks, quantities and the projected load in Korean
   assert.match(rows[0].textContent, /^a# 붕대2\/5/);
   assert.match(rows[1].textContent, /^b\+ 소독약1\/1/);
   assert.match(rows[2].textContent, /^c- 거즈×3/);
-  assert.match(modal.all('inventory-source')[0].textContent, /짐칸.*의료품/);
+  assert.match(modal.all('inventory-source')[0].textContent, /화물.*의료품/);
   assert.equal(modal.all('pickup-quantity')[0].textContent, '입력 2_');
   const carry = modal.all('inventory-capacity')[0];
   assert.equal(carry.textContent, '무게 (kg): 3.5/30.0부피 (L): 2.20/2.00');
@@ -403,9 +403,9 @@ test('pickup sends BN mark, filter, gear and page choices by keyboard and click'
     ['SELECT_ALL', ',', '[,]전체 선택·해제', ','],
     ['LEFT', 'ArrowLeft', '[←]해제', 'h'], ['RIGHT', 'ArrowRight', '[→]선택', 'l'],
     ['UP', 'ArrowUp', '[↑]이전', 'k'], ['DOWN', 'ArrowDown', '[↓]다음', 'j'],
-    ['WEAR', 'W', '[W]착용', 'W'], ['WIELD', 'w', '[w]손에 들기', 'w'],
-    [null, '/', '[/]검색', '/'], [null, 'Tab', '[Tab]다음 쪽', ']'],
-    [null, { key: 'Tab', shiftKey: true }, '[Shift+Tab]이전 쪽', '['],
+    ['WEAR', 'W', '[W]착용', 'W'], ['WIELD', 'w', '[w]들기', 'w'],
+    [null, '/', '[/]필터', '/'], [null, 'Tab', '[Tab]페이지 내리기', ']'],
+    [null, { key: 'Tab', shiftKey: true }, '[Shift+Tab]페이지 올리기', '['],
   ]) {
     if (binding) {
       const def = bindings.find(row => row.category === 'PICKUP' && row.id === binding);
@@ -442,7 +442,7 @@ test('pickup chooses between cargo and ground before listing any rows', t => {
     assert.equal(modal.all('inventory-row').length, 0);
     assert.equal(modal.all('inventory-primary').length, 0);
     const choices = modal.all('inventory-action');
-    assert.deepEqual(choices.map(row => row.textContent), ['[1]짐칸', '[2]바닥']);
+    assert.deepEqual(choices.map(row => row.textContent), ['[1]화물', '[2]지면']);
     assert.deepEqual(choices.map(row => row.attributes['aria-current']), [String(cargo), String(!cargo)]);
     const choice = cargo ? '1' : '2';
     choices[cargo ? 0 : 1].handlers.click();

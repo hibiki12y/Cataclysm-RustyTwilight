@@ -381,7 +381,7 @@ fn inventory_uses_actual_skills_and_armor_for_each_weapon() {
             for label in [
                 language.text("공격당 -70 / 사거리 2", "Per hit -70 / Reach 2"),
                 language.text("공격 69/0.87s  방어 2", "ATK 69/0.87s  Armor 2"),
-                language.text("막음 2", "Block 2"),
+                language.text("막기 2", "Block 2"),
                 language.text("& 묶음", "& Pile"),
                 language.text("Z  동 1  HP 80", "Z  E 1  HP 80"),
                 language.text("I 소지품", "I bag"),
@@ -780,7 +780,7 @@ fn swapping_gear_updates_the_keys_and_attack_cost() {
             assert!(map.contains(language.text("공격 51/0.83s  방어 4", "ATK 51/0.83s  Armor 4")));
             assert!(map.contains("✓T )") && map.contains("✓X ]") && map.matches('✓').count() == 2);
             assert!(map.contains(language.text("조끼를 입었습니다.", "Put on the Kevlar vest.")));
-            assert!(map.contains(language.text("막음 4", "Block 4")) && map.contains("1.00 s"));
+            assert!(map.contains(language.text("막기 4", "Block 4")) && map.contains("1.00 s"));
         }
     }
     session.key('d').unwrap();
@@ -883,9 +883,9 @@ fn armor_lists_body_parts_and_reports_fully_blocked_contacts() {
     for language in [Language::Ko, Language::En] {
         for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
             let bag = sized_frame(&session, language, cols, rows);
-            assert!(bag.contains(language.text("몸통·양팔", "Torso·Arms")) && bag.contains("90%"));
+            assert!(bag.contains(language.text("상체·양팔", "Torso·Arms")) && bag.contains("90%"));
             assert!(bag.contains(language.text(
-                "몸통·머리·눈·오른팔·오른다리",
+                "상체·머리·눈·오른팔·오른다리",
                 "Torso·Head·Eyes·R arm·R leg"
             )));
             assert!(bag.contains("100%") && bag.contains("× 65535"));
@@ -994,7 +994,7 @@ fn a_worn_jacket_reports_damage_prevented_during_treatment() {
         .unwrap();
     session.replay("svdif").unwrap();
     let ko = frame(&session, Language::Ko);
-    assert!(ko.contains("+11 HP") && ko.contains("피격 -9 HP") && ko.contains("막음 6"));
+    assert!(ko.contains("+11 HP") && ko.contains("피격 -9 HP") && ko.contains("막기 6"));
     let en = frame(&session, Language::En);
     assert!(en.contains("HP 91/100") && en.contains("You -9 HP") && en.contains("Block 6"));
     session.key('w').unwrap();

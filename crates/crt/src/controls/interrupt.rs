@@ -352,7 +352,9 @@ impl Session<'_> {
         {
             return;
         }
-        let Some((kind, reason)) = look.news(world) else {
+        // The caller knows that something disturbed a job.
+        let again = || (task == Task::Job).then(|| Look::seen_again(world));
+        let Some((kind, reason)) = look.news(world).or_else(|| again().flatten()) else {
             return;
         };
         if self.scenario_controls.ignored_distractions.contains(&kind) {
@@ -378,11 +380,14 @@ impl Session<'_> {
         loop {
             let look = Look::new(&self.mission.world);
             let start = self.mission.world.elapsed_moves();
-            if let Err(error) = self.stretch(task) {
-                // The reason that ends work later is not a refused answer.
-                ensure!(start > began, error);
-                return Ok(());
-            }
+            let disturbed = match self.stretch(task) {
+                Ok(disturbed) => disturbed,
+                Err(error) => {
+                    // The reason that ends work later is not a refused answer.
+                    ensure!(start > began, error);
+                    return Ok(());
+                }
+            };
             let world = &self.mission.world;
             let now = world.elapsed_moves();
             let limited = matches!(task, Task::Craft | Task::Build);
@@ -393,7 +398,8 @@ impl Session<'_> {
             {
                 return Ok(());
             }
-            let Some((kind, reason)) = look.news(world) else {
+            let again = || disturbed.then(|| Look::seen_again(world)).flatten();
+            let Some((kind, reason)) = look.news(world).or_else(again) else {
                 return Ok(());
             };
             if !off.contains(&kind) {
@@ -409,27 +415,28 @@ impl Session<'_> {
         }
     }
 
-    /// One command's worth of paused work.
-    fn stretch(&mut self, task: Task) -> Result<()> {
+    /// One command's worth of paused work. True if a job was disturbed.
+    fn stretch(&mut self, task: Task) -> Result<bool> {
         match task {
             Task::Wait { .. } => bail!("a wait has its own clock"),
-            Task::Job => super::homestead::work::proceed(self),
+            Task::Job => return super::homestead::work::proceed(self),
             Task::Craft => {
                 let job = self.mission.world.current_craft();
                 let job = job.context("nothing to craft")?;
                 let (id, batch) = (job.recipe.clone(), job.batch);
-                self.mission.craft(&id, batch).map(drop)
+                self.mission.craft(&id, batch)?;
             }
-            Task::Build => self.mission.resume_build(),
+            Task::Build => self.mission.resume_build()?,
             Task::Item => {
                 let (id, work, _) = self
                     .mission
                     .world
                     .pending_item_work()
                     .context("no work on an item")?;
-                self.mission.item_work(id, work)
+                self.mission.item_work(id, work)?;
             }
         }
+        Ok(false)
     }
 
     /// Show the question of what just stopped, also after a save.

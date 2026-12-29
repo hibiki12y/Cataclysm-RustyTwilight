@@ -239,20 +239,20 @@ pub(in crate::world) const HAND_CRANK: Job = Job {
         };
         if world.oxygen().is_some() {
             return Err(Words::new(
-                "물속에서는 사용할 수 없습니다.",
+                "수중에서 작동할 정도로 방수 성능이 뛰어나지는 않습니다.",
                 "It's not waterproof enough to work underwater.",
             ));
         }
         if too_tired(world) {
             return Err(Words::new(
-                "너무 지쳐서 돌릴 수 없습니다.",
+                "크랭크질을 계속하기에는 너무 지쳤습니다.",
                 "You're too exhausted to keep cranking.",
             ));
         }
         let Some(it) = crank(world, id) else {
             return Err(if charger(world, id) {
                 Words::new(
-                    "충전하려면 재충전 가능한 전지가 필요합니다.",
+                    "재충전 가능한 배터리가 필요합니다.",
                     "You need a rechargeable battery cell to charge.",
                 )
             } else {
@@ -277,7 +277,7 @@ pub(in crate::world) const HAND_CRANK: Job = Job {
         };
         if world.oxygen().is_some() {
             return Err(Words::new(
-                "물속에서는 사용할 수 없습니다.",
+                "수중에서 작동할 정도로 방수 성능이 뛰어나지는 않습니다.",
                 "It's not waterproof enough to work underwater.",
             ));
         }
@@ -330,7 +330,7 @@ pub(in crate::world) const HAND_CRANK: Job = Job {
             Words::new("충전을 마쳤습니다.", "You finish charging the battery.")
         } else if too_tired(world) {
             Words::new(
-                "너무 지쳐서 돌릴 수 없습니다.",
+                "크랭크질을 계속하기에는 너무 지쳤습니다.",
                 "You're too exhausted to keep cranking.",
             )
         } else {
@@ -413,7 +413,7 @@ pub(in crate::world) const SCAN_BOOK: Job = Job {
         };
         let Some(it) = world.instance(book_id).filter(|i| i.position.is_none()) else {
             return Err(Words::new(
-                "책을 들고 있어야 합니다.",
+                "물리 형태의 읽을거리가 있어야 스캔할 수 있습니다.",
                 "You need physical reading material to scan.",
             ));
         };
@@ -430,13 +430,13 @@ pub(in crate::world) const SCAN_BOOK: Job = Job {
             Some(id) => {
                 if reader_has_book(world, id, &def.id) {
                     return Err(Words::new(
-                        "이미 스캔된 책입니다.",
+                        "이 판본은 이미 리더기에 포함되어 있습니다.",
                         "This copy is already installed on the reader.",
                     ));
                 }
                 if !is_valid_reader(world, id, &def.id, true) {
                     return Err(Words::new(
-                        "전력이 있는 전자책 리더가 필요합니다.",
+                        "전력이 공급되는 리더기가 있어야 스캔할 수 있습니다.",
                         "You need a powered reader to scan.",
                     ));
                 }
@@ -446,7 +446,7 @@ pub(in crate::world) const SCAN_BOOK: Job = Job {
                 Some(id) => id,
                 None => {
                     return Err(Words::new(
-                        "전력이 있는 전자책 리더가 필요합니다.",
+                        "전력이 공급되는 리더기가 있어야 스캔할 수 있습니다.",
                         "You need a powered reader to scan.",
                     ));
                 }
@@ -454,7 +454,7 @@ pub(in crate::world) const SCAN_BOOK: Job = Job {
         };
         if reader_has_book(world, reader_id, &def.id) {
             return Err(Words::new(
-                "이미 스캔된 책입니다.",
+                "이 판본은 이미 리더기에 포함되어 있습니다.",
                 "This copy is already installed on the reader.",
             ));
         }
@@ -489,7 +489,7 @@ pub(in crate::world) const SCAN_BOOK: Job = Job {
             parse_scan(&work.notes).map_err(|_| Words::new("손상된 기록", "Invalid notes"))?;
         let Some(it) = world.instance(book_id).filter(|i| i.position.is_none()) else {
             return Err(Words::new(
-                "책을 들고 있어야 합니다.",
+                "물리 형태의 읽을거리가 있어야 스캔할 수 있습니다.",
                 "You need physical reading material to scan.",
             ));
         };

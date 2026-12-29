@@ -14,7 +14,7 @@ fn name(language: Language, effect: &DormantEffect<'_>) -> String {
     match effects::name(language, effect.id, effect.intensity) {
         known if known != effect.id => known.to_owned(),
         _ => match effect.name {
-            Some(raw) => language.translate_inline_owned(raw, None, None, None),
+            Some(raw) => effects::data_name(language, raw),
             None => effect.id.to_owned(),
         },
     }

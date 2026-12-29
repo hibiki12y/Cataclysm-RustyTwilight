@@ -505,6 +505,7 @@ const LATE: &[&str] = &[
     "SOLARPACK_OFF",
     "UNPACK_ITEM",
     "explosion",
+    "place_trap",
     "change_scent",
     SAMPLER,
     ARROW,

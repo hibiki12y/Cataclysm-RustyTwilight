@@ -86,7 +86,7 @@ test('dialogue renders complete exchanges and sends the exact reply under the po
   state.list.passage.history = [{ speech: '누구세요?', reply: '생존자입니다.' }, { speech: '혼자요?', reply: '네.' }];
   show(state, 'player', 'ko');
   assert.equal(modal.all('dialogue-past')[0].textContent,
-    'Avery: 누구세요?\n나: 생존자입니다.\n\nAvery: 혼자요?\n나: 네.');
+    'Avery: 누구세요?\n당신: 생존자입니다.\n\nAvery: 혼자요?\n당신: 네.');
   assert.match(modal.textContent, /답변/);
 });
 

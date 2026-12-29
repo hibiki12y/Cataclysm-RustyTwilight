@@ -172,6 +172,7 @@ pub use super::items::WieldDenial;
 pub use super::items::CAMERA_WIPE_SLOT;
 pub use super::items::{BloodDraw, ItemUse, TileMark, TowelOutcome};
 pub use super::items::{BrokenPart, PartFate};
+pub use super::items::{CookerChoice, CookerNote, CookerState};
 pub use super::items::{Marks, TaintTags};
 pub use super::items::{ModOutcome, ModReport, SewOffer, SewSpec};
 pub use super::items::{NestDenial, NestReport, NestedItem};

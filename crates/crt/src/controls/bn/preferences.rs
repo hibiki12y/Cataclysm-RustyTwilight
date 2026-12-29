@@ -157,9 +157,9 @@ impl Session<'_> {
         let setting = &mut self.scenario_controls.manual_combat;
         *setting = !*setting;
         let (ko, en) = if *setting {
-            ("수동 전투 모드를 켰습니다.", "Manual combat mode ON!")
+            ("수동 전투 모드 켜짐!", "Manual combat mode ON!")
         } else {
-            ("수동 전투 모드를 껐습니다.", "Manual combat mode OFF!")
+            ("수동 전투 모드 꺼짐!", "Manual combat mode OFF!")
         };
         self.observe_message(Message::new(Tone::Info, ko, en));
         Ok(())

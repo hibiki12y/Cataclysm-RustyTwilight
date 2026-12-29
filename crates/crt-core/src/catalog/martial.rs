@@ -348,6 +348,11 @@ impl Catalog {
     pub fn techniques(&self) -> impl ExactSizeIterator<Item = &Technique> {
         self.arts.techniques.values()
     }
+    /// The ids of all martial-art buffs.
+    pub fn martial_buff_ids(&self) -> impl Iterator<Item = &str> {
+        let buffs = self.arts.styles.values().flat_map(|s| &s.buffs);
+        buffs.map(|b| b.id.as_str())
+    }
     /// Display name and optional gettext context of a martial-art buff by id.
     pub fn martial_buff_name(&self, id: &str) -> Option<(&str, Option<&str>)> {
         self.arts

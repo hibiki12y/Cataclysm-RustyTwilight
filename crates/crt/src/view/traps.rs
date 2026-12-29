@@ -63,7 +63,7 @@ impl Language {
             "tr_sprinkler" => "스프링클러",
             "tr_manhack_hatch" => "맨핵 출입구",
             "tr_tesla_wire" => "테슬라 전선",
-            _ => name,
+            _ => self.creation_fallback("trap", name, false),
         };
         self.text(ko, name)
     }

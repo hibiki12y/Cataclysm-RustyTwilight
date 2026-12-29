@@ -66,6 +66,7 @@ pub(super) static NAMED: &[&NamedAttack] = &[
     &super::super::speech::PARROT,
     &super::super::speech::PARROT_AT_DANGER,
     &super::super::speech::PHOTOGRAPH,
+    &super::super::chickenbot::CHICKENBOT,
     &super::super::robots::COPBOT,
     &super::super::robots::RIOTBOT,
     &super::super::robots::MULTI_ROBOT,

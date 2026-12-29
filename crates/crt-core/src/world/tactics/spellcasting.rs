@@ -45,8 +45,11 @@ pub(in crate::world) static SPELL_BROOD: BirthCause = BirthCause {
                         attack.actor.as_deref() == Some("spell")
                             && MonsterSpell::read(attack)
                                 .ok()
-                                .and_then(|decl| brood(data.spell(&decl.spell_id)?))
-                                == Some(&birth.kind)
+                                .and_then(|decl| data.spell(&decl.spell_id))
+                                .is_some_and(|spell| {
+                                    let mut all = data.spell_extras(spell).chain([spell]);
+                                    all.any(|s| brood(s) == Some(&birth.kind))
+                                })
                     })
                 })
     },
@@ -54,7 +57,7 @@ pub(in crate::world) static SPELL_BROOD: BirthCause = BirthCause {
 };
 
 /// The species that a spell calls for good, always as an enemy.
-fn brood(spell: &Spell) -> Option<&str> {
+pub(super) fn brood(spell: &Spell) -> Option<&str> {
     let row = spell.row();
     let stays = ["HOSTILE_SUMMON", "PERMANENT"]
         .iter()
@@ -118,7 +121,13 @@ pub(super) fn roll_count(world: &mut World<'_>, spell: &Spell, level: u8) -> u32
 
 /// BN `spell_effect::spawn_summoned_monster`: each creature takes a random
 /// free square of the area around the target.
-fn call_brood(world: &mut World<'_>, caster: &str, center: Point, spell: &Spell, level: u8) {
+pub(super) fn call_brood(
+    world: &mut World<'_>,
+    caster: &str,
+    center: Point,
+    spell: &Spell,
+    level: u8,
+) {
     let data = world.map.catalog();
     let Some(def) = brood(spell).and_then(|id| data.monster_definition(id)) else {
         return;
@@ -421,41 +430,38 @@ pub(super) mod tests {
         let calls = [
             "anomaly_clone",
             "centipede_mom_summon",
+            "conjoiner_heal",
+            "deafening_howl",
             "dermatik_emergence",
+            "feral_pa_boss_time_dilation",
+            "fpf_boss_shockwave",
             "mi-go_slaver_beam",
             "signal_tree_emission",
+            "spell_ghost_in_the_machine_blink",
+            "spell_ghost_in_the_machine_static_bolt",
             "spell_kraken_boss_summon",
             "spell_mothman_ninja_vanish",
+            "spell_mutant_alpha",
+            "spell_mutant_elfa",
+            "spell_mutant_elfa_decoy",
+            "spell_mutant_medical",
+            "spell_mutant_medical_summon",
+            "spell_radiant_triffid_boss_blind",
+            "spell_shade_boss_summon",
             "stormbringer_electric_ball",
+            "summon_task_force",
             "suspended_task_force_swarm",
             "zombie_foreman_summoning",
             "zombie_supply_sergeant_summoning",
         ];
         assert_eq!(supported, calls.map(str::to_owned).into());
-        let expected_unsupported = BTreeSet::from([
-            "conjoiner_heal".to_owned(),
-            "deafening_howl".to_owned(),
-            "feral_pa_boss_time_dilation".to_owned(),
-            "fpf_boss_shockwave".to_owned(),
-            "spell_ghost_in_the_machine_blink".to_owned(),
-            "spell_ghost_in_the_machine_static_bolt".to_owned(),
-            "spell_mutant_alpha".to_owned(),
-            "spell_mutant_elfa".to_owned(),
-            "spell_mutant_elfa_decoy".to_owned(),
-            "spell_mutant_medical".to_owned(),
-            "spell_mutant_medical_summon".to_owned(),
-            "spell_radiant_triffid_boss_blind".to_owned(),
-            "spell_shade_boss_summon".to_owned(),
-            "summon_task_force".to_owned(),
-        ]);
-        assert_eq!(unsupported.len(), 14);
-        assert_eq!(unsupported, expected_unsupported);
+        assert_eq!(unsupported, BTreeSet::new());
 
         let conjoiner_spell = cat
             .special_attacks()
             .find(|(m, a, _)| *m == "mon_zombie_conjoiner" && *a == "spell")
             .map(|(_, _, s)| s);
-        assert_eq!(conjoiner_spell, Some(AttackSupport::Missing));
+        assert_eq!(conjoiner_spell, Some(AttackSupport::Named));
     }
 
     /// Checks: `teleport_targets` excludes squares occupied by a resident.

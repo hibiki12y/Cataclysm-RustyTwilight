@@ -9,6 +9,7 @@ use super::View;
 use crate::{mission::Mission, view::Language};
 
 mod stores;
+pub(super) use stores::place;
 
 /// The colours of the marks, `replace_colors`.
 const INKS: [(&str, &str); 7] = [
@@ -79,7 +80,7 @@ fn painted(mut text: String) -> String {
 
 impl View {
     /// The sections that BN divides with a rule.
-    pub(super) fn item_information(
+    pub(in crate::view) fn item_information(
         &self,
         game: &Mission,
         it: ItemInstance,
@@ -647,7 +648,7 @@ fn layer(lang: Language, def: &ItemDefinition) -> &'static str {
     ]
     .into_iter()
     .find(|&(flag, ..)| def.flags.contains(flag))
-    .map_or(lang.text("일반", "Normal"), |(_, ko, en)| {
+    .map_or(lang.text("보통", "Normal"), |(_, ko, en)| {
         lang.text(ko, en)
     })
 }

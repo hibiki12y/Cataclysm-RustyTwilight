@@ -2,8 +2,10 @@ use super::*;
 use crate::{
     controls::{gear_testing::game, Session},
     mission::CampaignRules,
+    translate::Tongue,
 };
-use crt_core::{Action, Described, Outcome};
+use crt_core::{crafting::RecipeCatalog, Action, Described, Outcome};
+use serde_json::json;
 
 /// The sections of an item without the colour marks, with `--` for a rule.
 fn told_in(run: &Session, id: u64, language: Language) -> String {
@@ -69,7 +71,7 @@ fn garments_tell_what_they_cover_and_how_they_protect() {
     );
     assert!(told("shield_riot", Language::En).contains("Covers: Either arm. Either hand.\n"));
     assert!(told("ear_plugs", Language::En).contains("Covers: Nothing.\n"));
-    assert!(told("mask_dust", Language::Ko).contains("부위: 입.\n착용 방식:일반.\n"));
+    assert!(told("mask_dust", Language::Ko).contains("부위: 입.\n착용 방식:보통.\n"));
 }
 
 /// Food, containers and lifting tools have sections of their own.
@@ -212,5 +214,85 @@ fn bundled_korean_names_the_rounds_guns_and_places() {
     assert!(
         about.starts_with("귀에 딱 맞는 산업용 귀마개입니다."),
         "{about}"
+    );
+}
+
+/// A gun names the magazine in it with its rounds, then every part with its
+/// place, as BN `gun_info` and `contents_info` do. A part that the gun is
+/// built with has another label. Load a pistol and fit a suppressor by hand;
+/// the Glock 18C has its compensator from the factory.
+#[test]
+fn a_gun_tells_its_magazine_and_its_parts() {
+    let ids = ["glock_19", "glockmag", "9mm", "suppressor"];
+    let (mut run, ids) = game(CampaignRules::default(), &ids);
+    let bare = told_in(&run, ids[0], Language::En);
+    assert!(
+        !bare.contains("Magazine: ") && !bare.contains("Mod: "),
+        "{bare}"
+    );
+    run.mission.world.wield_starting_item(ids[0]).unwrap();
+    for _ in 0..3 {
+        run.mission.apply(Action::Reload);
+    }
+    run.mission.apply(Action::InstallGunMod(ids[3]));
+    let gun = told_in(&run, ids[0], Language::En);
+    let rounds = run.mission.world.ranged_weapon(ids[0]).unwrap().rounds;
+    assert!(rounds > 0);
+    for line in [
+        "Magazine: Glock magazine\n".to_owned(),
+        "Mod: suppressor (muzzle)\nA suppressor considerably".to_owned(),
+        format!("Contents of this item:\nGlock magazine ({rounds}/15)\n"),
+    ] {
+        assert!(gun.contains(&line), "{line}: {gun}");
+    }
+    let ko = told_in(&run, ids[0], Tongue::bundled_korean());
+    assert!(ko.contains("장탄량: 글록 탄창\n"), "{ko}");
+    assert!(ko.contains("개조: 소음기 (총구)\n"), "{ko}");
+}
+
+/// A manual of a martial art names the style and calls its time a training
+/// session, while another book has chapters.
+#[test]
+fn a_manual_names_its_martial_art() {
+    let manual = told("manual_karate", Language::En);
+    let style = "Some sort of martial arts training manual.\nYou can learn Karate style from it.\n";
+    assert!(manual.contains(style), "{manual}");
+    assert!(manual.contains("A training session with this book takes "));
+    assert!(!manual.contains("A chapter of this book"));
+    let ko = told("manual_karate", Tongue::bundled_korean());
+    assert!(ko.contains("일종의 무술 훈련 지도서입니다.\n"), "{ko}");
+    assert!(ko.contains("가라테(을)를 배울 수 있습니다."), "{ko}");
+}
+
+/// A recipe with a level below zero is hidden: the book hints at it and does
+/// not name it until it is known. No book of the stock data has one, but a mod
+/// can, so the test brings its own recipes and then learns the hidden one.
+#[test]
+fn a_book_hints_at_a_hidden_recipe() {
+    let recipes = json!([
+        {"type":"BOOK","id":"manual_karate","time":"1 m","required_level":0},
+        {"type":"recipe","result":"knife_combat","time":"30 s","skill_used":"cutting","difficulty":2,"book_learn":[["manual_karate",-1]]},
+        {"type":"recipe","result":"machete","time":"30 s","skill_used":"cutting","book_learn":[["manual_karate",1]]}
+    ]);
+    let recipes = RecipeCatalog::from_json(&recipes.to_string()).unwrap();
+    let (mut run, ids) = game(CampaignRules::default(), &["manual_karate"]);
+    run.mission.campaign.as_mut().unwrap().recipes = Some(Box::leak(Box::new(recipes)));
+    let hint = "It might help you figuring out some more recipes.";
+    let text = told_in(&run, ids[0], Language::En);
+    assert!(
+        text.contains("contains 1 crafting recipe: machete\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains(hint) && !text.contains("combat knife"),
+        "{text}"
+    );
+    let campaign = run.mission.campaign.as_mut().unwrap();
+    campaign.learned.insert("knife_combat".into());
+    let text = told_in(&run, ids[0], Language::En);
+    assert!(text.contains("contains 2 crafting recipes: "), "{text}");
+    assert!(
+        text.contains("combat knife") && !text.contains(hint),
+        "{text}"
     );
 }

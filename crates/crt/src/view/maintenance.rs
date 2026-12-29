@@ -19,21 +19,21 @@ impl Language {
     ) -> Cow<'a, str> {
         use GunMaintenance::*;
         Cow::Borrowed(match (method, done) {
-            (Eject, false) => self.text("탄피 배출", "Eject spent casing"),
+            (Eject, false) => self.text("탄피 제거", "Eject spent casing"),
             (Eject, true) => self.text("탄피 배출 완료", "Casing ejected"),
-            (Clean, false) => self.text("총기 세척", "Clean gun"),
+            (Clean, false) => self.text("총기 청소", "Clean gun"),
             (CleanBlackpowder, false) => {
-                self.text("흑색화약 찌꺼기 세척", "Clean blackpowder fouling")
+                self.text("흑색화약 검댕 청소", "Clean blackpowder fouling")
             }
             (Clean | CleanBlackpowder, true) => self.text("총기 세척 완료", "Gun cleaned"),
-            (CleanAndLube, false) => self.text("총기 세척과 윤활", "Clean gun and lubricate"),
+            (CleanAndLube, false) => self.text("총기 청소 및 기름칠", "Clean gun and lubricate"),
             (CleanBlackpowderAndLube, false) => {
                 self.text("흑색화약 세척과 윤활", "Clean blackpowder and lubricate")
             }
             (CleanAndLube | CleanBlackpowderAndLube, true) => {
                 self.text("세척과 윤활 완료", "Cleaned and lubricated")
             }
-            (Lubricate, false) => self.text("윤활", "Lubricate"),
+            (Lubricate, false) => self.text("기름칠", "Lubricate"),
             (Lubricate, true) => self.text("윤활 완료", "Lubricated"),
             // BN's obsolete "Dusty" has its own Korean words.
             (m @ Other { .. }, false) if m.fault() == DUSTY && self.korean() => "먼지 닦기",
@@ -43,10 +43,10 @@ impl Language {
                     return Cow::Owned(id.clone());
                 };
                 return if done {
-                    let template = self.translate_block(&data.success, None);
+                    let template = self.creation_description("fault", &data.success, None, false);
                     Cow::Owned(crate::translate::format_printf(&template, &[item]))
                 } else {
-                    Cow::Owned(self.translate_inline_owned(&data.name, None, None, None))
+                    Cow::Owned(self.data_text("fault", &data.name))
                 };
             }
         })
@@ -63,18 +63,16 @@ impl Language {
         let mut text = if method.fault() == DUSTY && self.korean() {
             "먼지는 사격에 영향을 주지 않습니다. 폐지된 결함입니다.".into()
         } else {
-            self.translate_block(&data.description, None)
+            self.creation_description("fault", &data.description, None, false)
         };
         let left = fault_left(data.turns_into.as_deref(), needs_no_lube);
-        if let Some(next) =
-            left.map(|id| self.translate_inline_owned(fault_name(recipes, id), None, None, None))
-        {
+        if let Some(next) = left.map(|id| self.data_text("fault", fault_name(recipes, id))) {
             text = format!("{} {next}. {text}", self.text("이후:", "Leaves:"));
         }
         if let Some(other) = data
             .also_mends
             .as_deref()
-            .map(|id| self.translate_inline_owned(fault_name(recipes, id), None, None, None))
+            .map(|id| self.data_text("fault", fault_name(recipes, id)))
         {
             text = format!("{} {other}. {text}", self.text("함께 해소:", "Also mends:"));
         }

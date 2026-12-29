@@ -513,7 +513,7 @@ fn reading_and_dismantling_hints_describe_the_current_copy() {
     game.replay("b").unwrap();
     screens(&game, |lang, screen| {
         assert!(
-            screen.contains(lang.text("독서", "Read")) && screen.contains("40 XP"),
+            screen.contains(lang.text("읽기", "Read")) && screen.contains("40 XP"),
             "{screen}"
         )
     });
@@ -724,7 +724,7 @@ fn gun_maintenance_menu_shows_tools_and_preserves_live_rounds() {
     game.key('l').unwrap();
     screens(&game, |lang, screen| {
         for hint in [
-            lang.text("탄피 배출", "Eject spent casing"),
+            lang.text("탄피 제거", "Eject spent casing"),
             lang.text("흑색화약 세척과 윤활", "Clean blackpowder and lubricate"),
             lang.text("정비 가능", "Ready for maintenance"),
             "1.00s",
@@ -783,12 +783,12 @@ fn split_armor_lists_every_group_of_parts() {
     for (id, ko, en) in [
         (
             vest,
-            "몸통 100%/13  양팔·양다리 40%/6",
+            "상체 100%/13  양팔·양다리 40%/6",
             "Torso 100%/13  Arms·Legs 40%/6",
         ),
         (
             suit,
-            "몸통·양팔 90%/5  양다리 30%/0",
+            "상체·양팔 90%/5  양다리 30%/0",
             "Torso·Arms 90%/5  Legs 30%/0",
         ),
     ] {
@@ -1237,7 +1237,7 @@ fn a_cleaning_tool_opens_the_gun_fault_list() {
     game.key('l').unwrap();
     shows(
         &game,
-        &[("탄피 배출", "Eject spent casing"), ("1.00s", "1.00s")],
+        &[("탄피 제거", "Eject spent casing"), ("1.00s", "1.00s")],
     );
 }
 

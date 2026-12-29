@@ -375,7 +375,7 @@ fn flash_and_gas_bombs_are_named_in_the_throw_panel() {
     let bombs = [
         (
             "flashbang",
-            &[("실명·기절·청력 손상", "Blinds, stuns, deafens")][..],
+            &[("눈멂·기절·청력 손상", "Blinds, stuns, deafens")][..],
             ("섬광", "Flash"),
         ),
         (

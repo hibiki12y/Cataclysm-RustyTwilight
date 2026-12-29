@@ -93,9 +93,18 @@ impl Language {
                 "VEGGI" => "야채",
                 "VEHICLE" => "차량",
                 "WEAPONS" => "무기",
-                _ => value,
+                _ => self.creation_fallback("recipe_category", value, false),
             }
         })
+    }
+
+    /// The label of a tab, or of `id` below it.
+    #[cfg(test)]
+    pub(in crate::view) fn recipe_tab<'a>(self, tab: &'a str, id: &'a str) -> &'a str {
+        match id == tab {
+            true => self.recipe_label(tab.strip_prefix("CC_").unwrap_or(tab)),
+            false => self.recipe_subcategory(tab, id),
+        }
     }
 
     fn recipe_subcategory<'a>(self, tab: &str, sub: &'a str) -> &'a str {

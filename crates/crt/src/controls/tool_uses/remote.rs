@@ -26,7 +26,7 @@ pub(super) const SCREEN: Screen = Screen {
     page: |page| {
         let (world, language) = (page.world, page.language);
         if page.target == TAKE {
-            page.title("접근할 차량을 선택하세요", "Select vehicle to access");
+            page.title("접속할 차량을 선택하세요.", "Select vehicle to access");
             for id in world.remote_targets() {
                 let name = language.vehicle_name(world, world.vehicle(id)?);
                 page.cells(VEHICLE + u64::from(id), [name.to_owned()]);

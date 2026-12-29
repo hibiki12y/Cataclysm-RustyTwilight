@@ -834,7 +834,9 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
         }
         Command::Key { key } => {
             if let Some(key) = game.scenario_step(key).map_err(Refused::session)? {
-                if game.step_warning(key).is_some() {
+                if game.step_onto_ledge(key).map_err(Refused::session)? {
+                    // The menu of the ledge answers in place of the step.
+                } else if game.step_warning(key).is_some() {
                     game.question = Some(Question::Step(key));
                 } else {
                     if matches!(key, '\n' | '.') {
