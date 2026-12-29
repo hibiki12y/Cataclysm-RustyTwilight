@@ -1144,7 +1144,34 @@ impl Session<'_> {
                         return self.equip_picked(id, key);
                     }
                 } else {
-                    for id in ids {
+                    let selected = ids.len().min(remaining as usize);
+                    let count = if selected > 1 && (transfer::PANEL.available)(self) {
+                        world.pickup_material_count(&ids[..selected])
+                    } else {
+                        0
+                    };
+                    if count > 0 {
+                        // Recheck the original ids after any preceding turn.
+                        // Keep old per-id commands and transfer costs intact.
+                        if !world.place_groups(place).contains(&ids) {
+                            return Ok(());
+                        }
+                        let row = transfer::item_row(ids[0]).context("unaddressable stack")?;
+                        let deed = Deed::Text {
+                            field: transfer::MATERIAL_PICKUP.into(),
+                            text: count.to_string(),
+                        };
+                        if self.perform(&transfer::PANEL, row, deed)? != Step::Changed {
+                            return Ok(());
+                        }
+                        remaining -= count as u32;
+                        if (follow_up || remaining > 0)
+                            && self.mission.world.pickup_interrupted(start)
+                        {
+                            return Ok(());
+                        }
+                    }
+                    for id in ids.into_iter().skip(count) {
                         if remaining == 0 {
                             break;
                         }

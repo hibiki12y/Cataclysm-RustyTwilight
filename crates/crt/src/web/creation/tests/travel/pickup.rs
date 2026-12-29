@@ -1,4 +1,6 @@
 //! The edge of a persisted area can run between two adjacent squares.
+mod materials;
+
 use super::*;
 use crate::{
     client::{
