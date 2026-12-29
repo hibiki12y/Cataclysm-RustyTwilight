@@ -438,6 +438,11 @@ fn a_friend_across_the_border_changes_places() -> Result<()> {
     let before = stuck.elapsed_moves;
     assert_eq!(stuck.apply(Action::Step(East)), Outcome::Blocked);
     assert_eq!((stuck.elapsed_moves, stuck.player()), (before, here));
+    let why = |w: &World<'_>| w.edge_friend_in_the_way(East).map(|(_, fixed)| fixed);
+    assert_eq!(
+        (why(&w), why(&enemy), why(&stuck)),
+        (None, None, Some(true))
+    );
 
     let home = w.active_zone().to_owned();
     w.take_news();
