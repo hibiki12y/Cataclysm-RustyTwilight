@@ -54,7 +54,12 @@ fn imported_world_eat_keeps_clothes_and_drinks_one_charge() {
     assert!(run.menu.confirm_meal);
     let shown = crate::view::snapshot::Snapshot::for_web(&run, Default::default(), Language::En);
     let question = shown.question.unwrap();
-    assert!(question.title.starts_with("Drink ") && question.title.contains("water"));
+    assert_eq!(question.title, "Drink your clean water anyway?");
+    let korean = crate::view::snapshot::Snapshot::for_web(&run, Default::default(), Language::Ko);
+    assert_eq!(
+        korean.question.unwrap().title,
+        "그래도 깨끗한 물을(를) 마실까요?"
+    );
     let stale = Command::Action {
         id: format!("inventory/eat/{bottle}"),
     };
