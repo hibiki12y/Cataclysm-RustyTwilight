@@ -299,6 +299,8 @@ pub struct Campaign<'a> {
     pub(crate) building: Option<std::sync::Arc<Building<'a>>>,
     pub(crate) character: Option<std::sync::Arc<crt_core::character::CharacterProfile>>,
     pub(crate) options: Option<crt_core::character::CharacterOptions>,
+    /// Initial servings per bottle, independent of subsequent consumption.
+    pub(crate) starting_water: Option<u16>,
     pub(crate) ranged_kit: Option<String>,
     pub(crate) calendar: crt_core::Calendar,
     pub(crate) clock_start: super::ClockStart,
@@ -339,6 +341,7 @@ impl<'a> Campaign<'a> {
             rules,
             hazard: None,
             character: None,
+            starting_water: None,
             quest_giver: None,
             quest_id: None,
             field_route: BTreeMap::new(),

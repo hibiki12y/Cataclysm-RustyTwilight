@@ -935,6 +935,29 @@ impl Outfit<'_> {
     }
 }
 
+/// BN issues clean water in a full default bottle. An explicit amount or
+/// vessel belongs to the profession and must survive character creation.
+pub(super) fn fill_starting_water(data: &Catalog, items: &mut [StartingItem]) -> Option<u16> {
+    let water = data.item_definition("water_clean")?;
+    let bottle = data.item_definition(water.default_container.as_deref()?)?;
+    let slot = bottle.container?;
+    if !water.liquid || !water.count_by_charges || !slot.watertight || !slot.seals {
+        return None;
+    }
+    let capacity = water.charges_per_volume(slot.capacity_ml);
+    if capacity == 0 || capacity == water.default_charges.max(1) {
+        return None;
+    }
+    let mut issued = None;
+    for item in items {
+        if item.id == water.id && item.charges.is_none() && item.container.is_none() {
+            item.charges = Some(u32::from(capacity));
+            issued = Some(capacity);
+        }
+    }
+    issued
+}
+
 impl CharacterCatalog {
     pub(super) fn starting_items(
         &self,

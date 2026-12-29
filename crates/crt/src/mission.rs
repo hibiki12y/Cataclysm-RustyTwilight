@@ -179,6 +179,9 @@ pub struct Start<'s> {
     pub hazard: Option<(crt_core::FieldKind, u8)>,
     pub bn_import: Option<&'s crt_core::BnSave>,
     pub character: Option<&'s crt_core::character::CharacterOptions>,
+    /// Reconstruct an older scenario that used the item's default water
+    /// charges before its first turn. This does not affect play or imports.
+    pub(crate) legacy_water: bool,
     pub clock: ClockStart,
     /// The tutorial game, which is a campaign in its own house.
     pub tutorial: bool,
@@ -511,11 +514,20 @@ impl Start<'_> {
             let mut season_scenario = false;
             let mut origin = None;
             let mut boarded = false;
+            let mut starting_water = None;
             let profile = if let Some(save) = self.bn_import {
                 Some(save.profile().clone())
             } else if let Some(options) = self.character {
                 let mut characters = data.character_catalog()?;
-                let preview = characters.preview(data, options, seed)?;
+                let preview = if self.scenario_world
+                    && version == StartVersion::Current
+                    && !self.legacy_water
+                {
+                    characters.preview(data, options, seed)?
+                } else {
+                    characters.preview_with_default_charges(data, options, seed)?
+                };
+                starting_water = preview.starting_water;
                 preview.check_budget(options.freeform)?;
                 let profile = preview.profile;
                 if options.map_start {
@@ -845,6 +857,7 @@ impl Start<'_> {
                 }
                 campaign.character = Some(profile.into());
                 campaign.options = self.character.cloned();
+                campaign.starting_water = starting_water;
             }
             if let Some(id) = self.ranged_kit {
                 ranged::equip_kit(&mut game.world, data, id)?;

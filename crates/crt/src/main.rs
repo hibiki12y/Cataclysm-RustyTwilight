@@ -1629,6 +1629,7 @@ fn run() -> Result<()> {
         quest_id: quest_id.as_deref(),
         quest_giver: quest_giver.as_deref(),
         character: character.as_ref(),
+        legacy_water: false,
         clock,
         seed,
         encounter: encounter.as_deref(),

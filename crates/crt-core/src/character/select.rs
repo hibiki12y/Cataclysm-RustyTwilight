@@ -184,6 +184,8 @@ impl CharacterOptions {
 /// the build. The same checks run again when committing a new character.
 pub struct CharacterPreview {
     pub profile: CharacterProfile,
+    /// Servings per default bottle when creation filled the clean water.
+    pub starting_water: Option<u16>,
     /// Installed modules including free profession and scenario hardware.
     pub implants: Vec<String>,
     /// Resolved martial arts, including fixed grants and unrequested defaults.
@@ -458,6 +460,22 @@ impl CharacterCatalog {
         options: &CharacterOptions,
         seed: u64,
     ) -> Result<CharacterPreview> {
+        let mut preview = self.preview_with_default_charges(data, options, seed)?;
+        if options.map_start {
+            preview.starting_water =
+                super::gear::fill_starting_water(data, &mut preview.profile.items);
+        }
+        Ok(preview)
+    }
+
+    /// Earlier starts gave a bottle the item's default charges. Rebuild
+    /// their original profile before checking the saved rules or replaying.
+    pub fn preview_with_default_charges(
+        &self,
+        data: &Catalog,
+        options: &CharacterOptions,
+        seed: u64,
+    ) -> Result<CharacterPreview> {
         ensure!(
             !(options.freeform && options.single_pool),
             "choose one point pool"
@@ -631,6 +649,7 @@ impl CharacterCatalog {
         };
         Ok(CharacterPreview {
             profile,
+            starting_water: None,
             implants,
             styles: styles.selected,
             style_choices: styles.choices,
@@ -645,6 +664,46 @@ impl CharacterCatalog {
 mod tests {
     use super::*;
     use crate::catalog::checkout::implants;
+
+    /// A job can specify a partially filled bottle or its own vessel.
+    /// Compare those choices with two default bottles in the same outfit
+    /// to catch a blanket refill, including one accidentally applied to a tool.
+    #[test]
+    fn only_default_bottles_get_their_full_water_capacity() -> Result<()> {
+        let data = implants();
+        let mut catalog = data.character_catalog()?;
+        let job = catalog.professions.get_mut("medic").unwrap();
+        job.items.clear();
+        job.items.insert(
+            "both".into(),
+            serde_json::json!({"entries": [
+                {"item":"water_clean", "count":2},
+                {"item":"water_clean", "charges":1},
+                {"item":"water_clean", "container-item":"canteen"},
+                {"item":"lighter", "charges":25},
+                {"item":"sports_drink"}
+            ]}),
+        );
+        let options = CharacterOptions {
+            profession: "medic".into(),
+            map_start: true,
+            ..Default::default()
+        };
+        let preview = catalog.preview(data, &options, 42)?;
+        let items = &preview.profile.items;
+        assert_eq!(preview.starting_water, Some(2));
+        assert_eq!(items[0].count, 2);
+        assert_eq!(items[2].container.as_deref(), Some("canteen"));
+        assert_eq!(
+            items.iter().map(|item| item.charges).collect::<Vec<_>>(),
+            [Some(2), Some(1), None, Some(25), None]
+        );
+        let old = catalog.preview_with_default_charges(data, &options, 42)?;
+        assert_eq!(old.starting_water, None);
+        assert_eq!(old.profile.items[0].charges, None);
+        assert_eq!(old.profile.items[1..], items[1..]);
+        Ok(())
+    }
 
     /// Frail fills ten of the patient's twelve negative points without
     /// financing other purchases. Two one-point traits fit, a faulty CBM
