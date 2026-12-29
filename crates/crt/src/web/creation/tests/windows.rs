@@ -285,6 +285,69 @@ fn try_sleep(game: &mut Session<'static>, alarm_row: u64) -> Table {
     table
 }
 
+/// An attempt can pause without any sleep. Check the log at the first
+/// question, after reloading and after getting up, then replay the answers.
+#[test]
+fn sleep_attempt_log_survives_stopping_and_reloading() {
+    let (data, maps) = checkout();
+    let mut game = play("evacuee", "unemployed");
+    let mut table = try_sleep(&mut game, 1);
+    let check = |game: &Session| {
+        let (_, entry) = game.visible_messages().next().unwrap();
+        assert_eq!(entry.at, u64::from(1_800 * crt_core::MOVES_PER_TURN));
+        for language in [Language::Ko, Language::En] {
+            let attempt = language.text("잠이 오지 않아 뒤척입니다…", "You toss and turn…");
+            let text = entry.message.text(language);
+            assert!(
+                text.starts_with(attempt) && text.ends_with("1800.00 s"),
+                "{text}"
+            );
+        }
+        let (player, _) = wires(game);
+        assert_eq!(
+            player["messages"][1]["text"],
+            entry.message.text(Language::En)
+        );
+    };
+    assert!(game.mission.world.sleep_question());
+    assert!(game.mission.world.sleep_report().is_none());
+    check(&game);
+    let saved = checkpoint::encode(data, &game).unwrap();
+    let mut resumed = checkpoint::decode_with_maps(&saved, data, maps).unwrap();
+    check(&resumed);
+    table.press(Input::Char('S'), &mut resumed);
+    assert!(!resumed.mission.world.sleep_question());
+    check(&resumed);
+    let mut replay = play("evacuee", "unemployed");
+    replay.replay(resumed.commands()).unwrap();
+    crate::client::tests::assert_same(&replay, &resumed, "stopped sleep attempt");
+}
+
+/// A morning alarm can ring before the survivor falls asleep. Continue
+/// without more questions and check that neither language reports a wake.
+#[test]
+fn sleep_attempt_log_agrees_with_an_alarm_before_sleep() {
+    let mut game = play("evacuee", "unemployed");
+    let mut table = try_sleep(&mut game, 3);
+    table.press(Input::Char('C'), &mut game);
+    let report = game.mission.world.sleep_report().unwrap();
+    assert_eq!(report.ended, Some(crt_core::Wake::Alarm));
+    assert!(!report.slept);
+    for language in [Language::Ko, Language::En] {
+        let alarm = language.text(
+            "알람이 울립니다. 한숨도 자지 못했습니다.",
+            "Your alarm goes off and you haven't slept a wink.",
+        );
+        let woke = language.text("잠에서 깼습니다.", "Woke up.");
+        let lines = || {
+            game.visible_messages()
+                .map(|(_, entry)| entry.message.text(language))
+        };
+        assert!(lines().any(|text| text == alarm));
+        assert!(!lines().any(|text| text.contains(woke)));
+    }
+}
+
 /// Closing the alarm list must not close the question opened by the first
 /// half hour. Each new question starts on Get up, even after the old 'a'
 /// command chose Keep trying. Replay those answers without another turn.
