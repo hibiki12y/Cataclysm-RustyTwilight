@@ -744,7 +744,8 @@ fn finalize_list(
             }
         }
         // A wait answer, examine, chat or dialogue shortcut is a direct choice. A
-        // touch must address the displayed row just like its accelerator.
+        // touch must address the displayed row just like its accelerator. So is
+        // the Yes or No of a question ([`ListPanel::query_yn`]).
         let confirm = list.transfer.is_none()
             && (row.selected
                 || matches!(id, "wait" | "sleep")

@@ -1,5 +1,6 @@
 //! What BN asks with `query_yn` in the function of a use. Every other use
-//! starts without a question. No is chosen first, see `gadget_uses`.
+//! starts without a question. No is chosen first, see
+//! [`crate::view::panels::ListPanel::query_yn`].
 use super::super::{
     care, gadget_uses,
     panels::{After, Deed, Step},
@@ -195,10 +196,11 @@ mod tests {
         for (language, words, no) in [(Language::Ko, ko, "아니오"), (Language::En, en, "No")] {
             let page = list(game, &game.panel, language);
             assert_eq!(page.title, words);
+            let choice = crate::view::panels::selected(game);
+            let chosen = page.rows.iter().find(|row| Some(row.id) == choice);
+            assert_eq!(chosen.expect("a chosen answer").cells[0], no);
             let shown = Snapshot::for_web(game, Default::default(), language);
             let rows = shown.list.expect("a list").rows;
-            let chosen: Vec<_> = rows.iter().filter(|row| row.selected).collect();
-            assert!(chosen.len() == 1 && chosen[0].cells[0] == no, "{chosen:?}");
             let answers =
                 |command: &Command| matches!(command, Command::Choose { action: '.', .. });
             assert!(rows.len() == 2 && rows.iter().all(|row| answers(&row.command)));
