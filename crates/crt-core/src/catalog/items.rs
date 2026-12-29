@@ -239,6 +239,9 @@ pub struct ItemDefinition {
     /// The type that a tool becomes when its power is gone.
     #[serde(skip)]
     pub(crate) revert_to: Option<String>,
+    /// What BN says when the tool goes out on its own.
+    #[serde(skip)]
+    pub revert_message: Option<String>,
     /// BN hearing_protection and adv_hearing_protection, in dB.
     #[serde(skip)]
     pub(crate) hearing: Option<(u8, u8)>,
@@ -1871,6 +1874,9 @@ impl Loaded {
                     .collect::<Option<Vec<_>>>()
                     .filter(|list| list.len() > 1)
                     .unwrap_or_default();
+            }
+            if let Some(text) = record.get("revert_msg").and_then(Value::as_str) {
+                def.revert_message = Some(text.to_owned()).filter(|text| !text.is_empty());
             }
             if let Some(id) = record.get("revert_to").and_then(Value::as_str) {
                 def.revert_to = Some(id.to_owned());

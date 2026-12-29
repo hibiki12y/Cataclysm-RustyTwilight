@@ -55,15 +55,19 @@ fn an_imported_fuse_counts_down_on_every_screen() {
     shows(&s, &[(&ko, &en), (&there, &there)]);
     s.replay("...").unwrap();
     assert!(s.mission.world.active_explosives().is_empty());
-    // The log is newest first: the blast is older than the blows it dealt.
     let log: Vec<_> = s
         .history
         .rows()
         .map(|(_, entry)| entry.message.text(Language::En).to_owned())
         .collect();
     let blast = log.iter().position(|line| line.starts_with("Detonation"));
-    let blow = log.iter().rposition(|line| line.starts_with("Hit taken"));
-    assert!(blast.is_some() && blast > blow && blow.is_some(), "{log:?}");
+    let blow = log
+        .iter()
+        .rposition(|line| line.starts_with("You are hit by the explosion"));
+    assert!(blast.is_some() && blow.is_some(), "{log:?}");
+    // One line stands for all parts of the body, as in BN.
+    let hits = log.iter().filter(|line| line.contains("Hit taken"));
+    assert_eq!(hits.count(), 0, "{log:?}");
     screens(&s, |lang, screen| {
         // The blast line names the charge, not its id.
         assert!(!screen.contains("dynamite_act"), "{screen}");

@@ -339,7 +339,7 @@ fn a_smoke_bomb_is_armed_and_goes_off() {
     act(&mut table, &mut game, row, SELECT);
     check_frames(&game, said("안전핀 뽑기", "Arm grenade"));
     act(&mut table, &mut game, row, '.');
-    check_frames(&game, said("안전핀을 뽑았습니다", "You pull the pin"));
+    check_frames(&game, said("핀을 뽑았다.", "You pull the pin"));
     keys(&mut table, &mut game, "\u{1b}..");
     assert_eq!(
         game.mission

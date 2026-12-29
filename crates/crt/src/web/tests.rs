@@ -3384,6 +3384,46 @@ fn snapshot_exposes_additive_bn_hud_fields_and_respects_privacy() {
     assert_eq!(muted.hud.deaf, Some(true));
 }
 
+/// What: a watcher gets the blasts of the player's frame, and only on squares
+/// that the survivor sees. Why: `heard` goes to every role as it is, so it may
+/// hold no hidden square. How: hold an EMP grenade indoors until it goes off,
+/// then encode the frame for both roles.
+#[test]
+fn a_watcher_gets_only_the_seen_squares_of_a_blast() {
+    use crate::{
+        client::status::Status,
+        view::{snapshot::Snapshot, Language},
+    };
+
+    let (data, _, mut game) = new_campaign();
+    let world = &mut game.mission.world;
+    let kind = data.item_kind("grenade_emp").unwrap();
+    let bomb = world.give_starting_item(kind).unwrap();
+    let uses = world.item_uses();
+    let pin = uses.iter().find(|it| it.item == bomb).unwrap();
+    let slot = pin.slot;
+    world.use_item(bomb, slot).unwrap();
+    assert!(world.fuse_burning(bomb));
+    while game.mission.world.fuse_burning(bomb) {
+        game.replay(".").unwrap();
+    }
+    let world = &game.mission.world;
+    let [blast] = world.blast_sights() else {
+        panic!("{:?}", world.blast_sights());
+    };
+    assert!(blast.squares.iter().all(|&at| world.can_see(at)));
+    let snap = Snapshot::new(&game, Status::default(), Language::En);
+    let frame = |watcher| {
+        let mut encoder = super::delta::SceneEncoder::new();
+        let frame = serde_json::to_value(encoder.encode_for_role(&snap, watcher)).unwrap();
+        frame["heard"].clone()
+    };
+    let watched = frame(true);
+    assert_eq!(watched, frame(false));
+    let sent = watched["blasts"][0]["squares"].as_array().unwrap();
+    assert_eq!(sent.len(), blast.squares.len());
+}
+
 /// Check both sides of JavaScript's safe integer limit in full and incremental
 /// frames. The player can copy every digit, while watchers get no world seed.
 #[test]

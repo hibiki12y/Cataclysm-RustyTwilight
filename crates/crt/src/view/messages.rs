@@ -4,7 +4,7 @@
 use crt_core::{
     character::SkillGain,
     community::{Deed, ResidentDeed},
-    AttackReport, Combatant, HitResult, Item, Outcome, SpecialAttack, MOVES_PER_TURN,
+    AttackReport, AttackSource, Combatant, HitResult, Item, Outcome, SpecialAttack, MOVES_PER_TURN,
 };
 
 use super::{marks::Tone, panels::ListPanel, panels::PanelRow, seconds, Language, Place, View};
@@ -251,10 +251,14 @@ fn events(session: &Session) -> Vec<Message> {
         .ranged_report()
         .filter(|shot| shot.pellets == 0 && shot.explosion_radius > 0);
     news.extend(super::bombs::news(game));
+    let since = session.action_start() / u64::from(crt_core::MOVES_PER_TURN);
+    news.extend(super::names::went_out(game, since));
     news.extend(blast.and_then(|_| both(Tone::Danger, |view| view.impact_line(game, WIDE))));
     let gains = world.training().into_iter().flat_map(|t| t.skill_gains());
     news.extend(gains.flat_map(skill_gain));
-    news.extend(blows(game).filter_map(|attack| {
+    // A blast has one line for all parts of the body.
+    let blasted = |it: &&AttackReport| it.source == AttackSource::Blast && !it.damage.is_empty();
+    news.extend(blows(game).filter(|it| !blasted(it)).filter_map(|attack| {
         let tone = if dealt(attack) > 0 {
             Tone::Danger
         } else {
