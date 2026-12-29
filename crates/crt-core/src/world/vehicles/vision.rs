@@ -6,7 +6,11 @@ use super::{
     lamps::{self, Beam, Spread},
     VehicleCatalog, VehiclePart, World,
 };
-use crate::{catalog::flags::PartFlags, Distance, Map, Point};
+use crate::{
+    catalog::flags::PartFlags,
+    world::senses::{Optics, PORTABLE},
+    Point,
+};
 
 pub(super) const TILE_OPAQUE: u8 = 1 << 0;
 pub(super) const TILE_BARRIER: u8 = 1 << 1;
@@ -28,7 +32,8 @@ pub(in crate::world) struct Lamp {
     dx: i32,
     dy: i32,
     beam: Beam,
-    shape: Distance,
+    power: u16,
+    optics: Optics,
 }
 
 impl Lamp {
@@ -39,7 +44,7 @@ impl Lamp {
         heading: Point,
         lit: bool,
         each: bool,
-        shape: Distance,
+        optics: Optics,
     ) -> Option<Self> {
         if part.hp == 0 {
             return None;
@@ -50,9 +55,10 @@ impl Lamp {
             at,
             dx: i32::from(heading.x) - 1,
             dy: i32::from(heading.y) - 1,
-            shape,
+            optics,
+            power: lamps::power(def) as u16,
             beam: if each {
-                lamps::beam(def)
+                lamps::beam(def, optics.indoors)
             } else {
                 Beam {
                     reach: 12,
@@ -67,7 +73,41 @@ impl Lamp {
     }
 
     pub(in crate::world) fn covers(self, delta: [i32; 2]) -> bool {
-        self.beam.covers(delta, [self.dx, self.dy], self.shape)
+        self.beam
+            .covers(delta, [self.dx, self.dy], self.optics.shape)
+    }
+
+    /// The light on the square this far from the lamp. Older worlds had full
+    /// light in the whole beam.
+    pub(in crate::world) fn light(self, delta: [i32; 2]) -> u8 {
+        if !self.covers(delta) {
+            0
+        } else if self.optics.indoors {
+            let [dx, dy] = delta.map(|n| n.unsigned_abs() as u16);
+            let range = self.optics.shape.length(dx, dy);
+            self.optics.lamp(self.power, range, PORTABLE)
+        } else {
+            100
+        }
+    }
+
+    /// `veh_luminance`: every headlight shines with the light of all of them,
+    /// where each one after the first adds a little less.
+    fn join(lamps: &mut [Self]) {
+        let Some(optics) = lamps.first().map(|l| l.optics).filter(|o| o.indoors) else {
+            return;
+        };
+        let cone = |l: &Self| matches!(l.beam.spread, Spread::Narrow | Spread::Quarter);
+        let cones = lamps.iter().filter(|l| cone(l));
+        let (sum, _) = cones.fold((0., 1.), |(sum, share), l| {
+            (sum + f64::from(l.power) / share, share * 1.1)
+        });
+        for lamp in lamps {
+            if cone(lamp) {
+                lamp.power = sum as u16;
+            }
+            lamp.beam.reach = optics.span(lamp.power, PORTABLE);
+        }
     }
 
     pub(in crate::world) fn reach(self) -> u16 {
@@ -104,11 +144,18 @@ impl VehicleSight {
         !self.has_opaque || from.line_to(to).all(|p| p == to || !self.opaque_at(p))
     }
 
-    pub(in crate::world) fn illuminates(&self, map: &Map, p: Point) -> bool {
-        self.lamps.iter().any(|lamp| {
+    /// The light of all lamps on this square. `sees` tells whether the map lets
+    /// the light of a lamp pass.
+    pub(in crate::world) fn light(&self, p: Point, sees: impl Fn(Point) -> bool) -> u8 {
+        self.lamps.iter().fold(0, |most, lamp| {
             let dx = i32::from(p.x) - i32::from(lamp.at.x);
             let dy = i32::from(p.y) - i32::from(lamp.at.y);
-            lamp.covers([dx, dy]) && map.sees(lamp.at, p) && self.clear(lamp.at, p)
+            let light = lamp.light([dx, dy]);
+            if light > most && sees(lamp.at) && self.clear(lamp.at, p) {
+                light
+            } else {
+                most
+            }
         })
     }
 }
@@ -117,7 +164,7 @@ impl World<'_> {
     pub(in crate::world) fn refresh_vehicle_sight(&mut self) {
         let Some(fleet) = &self.fleet else { return };
         let each = self.in_wave(crate::world::gates::B_VEHICLE_PARTS);
-        let shape = self.sight_shape();
+        let optics = self.optics();
         let width = self.map.width();
         let height = self.map.height();
         let mut sight = VehicleSight {
@@ -133,6 +180,7 @@ impl World<'_> {
         for v in self.vehicles().filter(|v| v.zone == active) {
             let lit = v.lights_on && self.vehicle_supplied(&fleet.state, v);
             let heading = Point { x: 1, y: 1 }.neighbor(v.facing).expect("neighbor");
+            let first = sight.lamps.len();
             for (i, part) in v.parts.iter().enumerate() {
                 let Some(at) = v.position(part.offset) else {
                     continue;
@@ -182,10 +230,11 @@ impl World<'_> {
                         }
                     }
                 }
-                if let Some(lamp) = Lamp::on_mount(data, part, at, heading, lit, each, shape) {
+                if let Some(lamp) = Lamp::on_mount(data, part, at, heading, lit, each, optics) {
                     sight.lamps.push(lamp);
                 }
             }
+            Lamp::join(&mut sight.lamps[first..]);
         }
         self.fleet.as_mut().expect("enabled").sight = sight;
         self.bump_topology_epoch();
@@ -206,11 +255,12 @@ impl World<'_> {
             return fleet.sight.lamps.clone();
         }
         let each = self.in_wave(crate::world::gates::B_VEHICLE_PARTS);
-        let shape = self.sight_shape();
+        let optics = self.optics();
         let mut lamps = Vec::new();
         for v in self.vehicles().filter(|v| v.zone == zone && v.shines()) {
             let lit = v.lights_on && self.vehicle_supplied(&fleet.state, v);
             let heading = Point { x: 1, y: 1 }.neighbor(v.facing).expect("neighbor");
+            let first = lamps.len();
             lamps.extend(v.parts.iter().filter_map(|part| {
                 Lamp::on_mount(
                     &fleet.data,
@@ -219,9 +269,10 @@ impl World<'_> {
                     heading,
                     lit,
                     each,
-                    shape,
+                    optics,
                 )
             }));
+            Lamp::join(&mut lamps[first..]);
         }
         lamps
     }
@@ -253,7 +304,7 @@ impl World<'_> {
     pub fn vehicle_illuminates(&self, p: Point) -> bool {
         self.fleet
             .as_ref()
-            .is_some_and(|f| f.sight.illuminates(&self.map, p))
+            .is_some_and(|f| f.sight.light(p, |from| self.map.sees(from, p)) > 0)
     }
 }
 

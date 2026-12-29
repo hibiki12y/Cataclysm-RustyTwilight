@@ -286,8 +286,8 @@ pub(super) fn lighting(map: &Map<'_>, optics: Optics) -> (Vec<Light>, Vec<(Point
             continue;
         }
         emitters.push((p, power));
-        for q in square(map, p, 16) {
-            let value = optics.lamp(power, shape.between(p, q));
+        for q in square(map, p, optics.span(power, FIXED)) {
+            let value = optics.lamp(power, shape.between(p, q), FIXED);
             let tile = &mut output[index(map, q) as usize];
             if value > tile.emitted && map.sees(p, q) {
                 tile.emitted = value;
@@ -320,24 +320,26 @@ pub(super) fn update_door_lighting(
         update_older_sky(lights, map, door, shape);
     }
 
-    let em_x0 = door.x.saturating_sub(16);
-    let em_y0 = door.y.saturating_sub(16);
-    let em_x1 = door.x.saturating_add(16).min(map.width() - 1);
-    let em_y1 = door.y.saturating_add(16).min(map.height() - 1);
+    let strongest = emitters.iter().map(|&(_, power)| power).max().unwrap_or(0);
+    let far = optics.span(strongest, FIXED);
+    let em_x0 = door.x.saturating_sub(far);
+    let em_y0 = door.y.saturating_sub(far);
+    let em_x1 = door.x.saturating_add(far).min(map.width() - 1);
+    let em_y1 = door.y.saturating_add(far).min(map.height() - 1);
     let in_em = |q: Point| q.x >= em_x0 && q.x <= em_x1 && q.y >= em_y0 && q.y <= em_y1;
 
-    for q in square(map, door, 16) {
+    for q in square(map, door, far) {
         lights[index(map, q) as usize].emitted = 0;
     }
     for &(src, power) in emitters {
-        if distance(src, door) > 32 {
+        if distance(src, door) > 2 * far {
             continue;
         }
-        for q in square(map, src, 16) {
+        for q in square(map, src, optics.span(power, FIXED)) {
             if !in_em(q) {
                 continue;
             }
-            let value = optics.lamp(power, shape.between(src, q));
+            let value = optics.lamp(power, shape.between(src, q), FIXED);
             let tile = &mut lights[index(map, q) as usize];
             if value > tile.emitted && map.sees(src, q) {
                 tile.emitted = value;
@@ -380,14 +382,11 @@ fn daylight(range: u16) -> u8 {
     100u16.saturating_sub(range * 20) as u8
 }
 
-/// Terrain and furniture shine sixteen squares far, also toward the corners.
-pub(super) fn fixed_light(power: u16, range: u16) -> u8 {
-    if range > 16 {
-        0
-    } else {
-        falloff(power, range)
-    }
-}
+/// Terrain, furniture and fires of older worlds shine sixteen squares far,
+/// also toward the corners.
+pub(in crate::world) const FIXED: u16 = 16;
+/// A light of older worlds that moves shines twelve squares far.
+pub(in crate::world) const PORTABLE: u16 = 12;
 
 /// Bound the local radius and attenuate point sources by distance squared.
 pub(super) fn falloff(power: u16, range: u16) -> u8 {
@@ -478,8 +477,8 @@ mod tests {
             if power == 0 {
                 continue;
             }
-            for q in square(map, p, 16) {
-                let value = optics.lamp(power, shape.between(p, q));
+            for q in points(map) {
+                let value = optics.lamp(power, shape.between(p, q), FIXED);
                 let tile = &mut output[index(map, q) as usize];
                 if value > tile.emitted && map.sees(p, q) {
                     tile.emitted = value;

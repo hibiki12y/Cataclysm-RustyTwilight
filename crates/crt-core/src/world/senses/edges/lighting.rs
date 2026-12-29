@@ -1,15 +1,11 @@
 //! Light crossing a horizontal map boundary. Use the original source and
 //! distance for every ray, never a second source at the crossing itself.
 
-use super::{field, slot, Cell, Map, Patch, Point, SightPass, Window, World, WIDTH};
-use crate::{
-    world::{gates, vehicles::Lamp},
-    Distance,
+use super::{
+    slot, Cell, Map, Optics, Patch, Point, SightPass, Window, World, FIXED, PORTABLE, VIEW, WIDTH,
 };
+use crate::world::{gates, vehicles::Lamp};
 use std::{collections::BTreeMap, sync::Arc};
-
-/// Terrain and fire reach sixteen squares. A personal light reaches twelve.
-const MARGIN: u16 = 16;
 
 #[derive(Clone, Copy)]
 pub(super) enum Source {
@@ -19,12 +15,12 @@ pub(super) enum Source {
 }
 
 impl Source {
-    fn radius(self) -> i16 {
-        match self {
-            Self::Fixed(_) => MARGIN as i16,
-            Self::Portable(_) => 12,
-            Self::Vehicle(lamp) => lamp.reach() as i16,
-        }
+    fn radius(self, optics: Optics) -> i16 {
+        (match self {
+            Self::Fixed(power) => optics.span(power, FIXED),
+            Self::Portable(power) => optics.span(power, PORTABLE),
+            Self::Vehicle(lamp) => lamp.reach(),
+        }) as i16
     }
 
     fn fixed(cell: Cell<'_>) -> Option<Self> {
@@ -41,26 +37,17 @@ impl Source {
         self,
         [sx, sy]: [i16; 2],
         [width, height]: [u16; 2],
-        shape: Distance,
+        optics: Optics,
         mut visit: impl FnMut([u16; 2], u8),
     ) {
-        let r = self.radius();
+        let r = self.radius(optics);
         for y in (sy - r).max(0)..=(sy + r).min(height as i16 - 1) {
             for x in (sx - r).max(0)..=(sx + r).min(width as i16 - 1) {
+                let d = optics.shape.length(x.abs_diff(sx), y.abs_diff(sy));
                 let value = match self {
-                    Self::Vehicle(lamp) => {
-                        if !lamp.covers([i32::from(x - sx), i32::from(y - sy)]) {
-                            continue;
-                        }
-                        100
-                    }
-                    Self::Fixed(power) | Self::Portable(power) => {
-                        let d = shape.length(x.abs_diff(sx), y.abs_diff(sy));
-                        if d > r as u16 {
-                            continue;
-                        }
-                        field::falloff(power, d)
-                    }
+                    Self::Vehicle(lamp) => lamp.light([i32::from(x - sx), i32::from(y - sy)]),
+                    Self::Fixed(power) => optics.lamp(power, d, FIXED),
+                    Self::Portable(power) => optics.lamp(power, d, PORTABLE),
                 };
                 if value > 0 {
                     visit([x as u16, y as u16], value);
@@ -172,7 +159,7 @@ impl Window<'_> {
             source.cast(
                 from.map(|n| n as i16),
                 [WIDTH; 2],
-                self.shape,
+                self.optics,
                 |to, value| {
                     let target = &mut self.squares[slot(to)];
                     if target.cell.is_some()
@@ -216,7 +203,10 @@ impl World<'_> {
         let h = self.map.height() as i16;
         let mut areas = Neighbors::new();
         let mut emitters = Vec::new();
-        let margin = MARGIN as i16;
+        let optics = self.optics();
+        // Older worlds lit sixteen squares at most.
+        let reach = if optics.indoors { VIEW } else { FIXED };
+        let margin = reach as i16;
         for (id, area) in &self.zones.parked {
             let Some(neighbor) = &area.map.native else {
                 continue;
@@ -230,7 +220,7 @@ impl World<'_> {
             areas.insert([dx, dy], (id.as_str(), &area.map));
             let mut add = |p: Point, source: Source| {
                 let (sx, sy) = (dx + p.x as i16, dy + p.y as i16);
-                let r = source.radius();
+                let r = source.radius(optics);
                 if (-r..w + r).contains(&sx) && (-r..h + r).contains(&sy) {
                     emitters.push(([sx, sy], source));
                 }
@@ -259,8 +249,8 @@ impl World<'_> {
         }
         areas.insert([0, 0], (self.active_zone(), &self.map));
         let dims = [self.map.width(), self.map.height()];
-        let width = usize::from(dims[0] + 2 * MARGIN);
-        let mut flags = vec![0u8; width * usize::from(dims[1] + 2 * MARGIN)];
+        let width = usize::from(dims[0] + 2 * reach);
+        let mut flags = vec![0u8; width * usize::from(dims[1] + 2 * reach)];
         let index = |p: Point| usize::from(p.y) * width + usize::from(p.x);
         let shifted = |x: i16, y: i16| Point {
             x: (x + margin) as u16,
@@ -270,7 +260,7 @@ impl World<'_> {
             if id != self.active_zone() {
                 for p in self.parked_vehicle_occluders(id) {
                     let at = shifted(dx + p.x as i16, dy + p.y as i16);
-                    if at.x < dims[0] + 2 * MARGIN && at.y < dims[1] + 2 * MARGIN {
+                    if at.x < dims[0] + 2 * reach && at.y < dims[1] + 2 * reach {
                         flags[index(at)] = 2;
                     }
                 }
@@ -304,11 +294,11 @@ impl World<'_> {
         let mut lights = vec![0u8; usize::from(dims[0]) * usize::from(dims[1])];
         for (at @ [sx, sy], source) in emitters {
             let from = shifted(sx, sy);
-            source.cast(at, dims, self.sight_shape(), |[x, y], value| {
+            source.cast(at, dims, optics, |[x, y], value| {
                 let tile = &mut lights[usize::from(y) * usize::from(dims[0]) + usize::from(x)];
                 let to = Point {
-                    x: x + MARGIN,
-                    y: y + MARGIN,
+                    x: x + reach,
+                    y: y + reach,
                 };
                 if value > *tile && from.line_to(to).all(|p| p == to || clear(p)) {
                     *tile = value;

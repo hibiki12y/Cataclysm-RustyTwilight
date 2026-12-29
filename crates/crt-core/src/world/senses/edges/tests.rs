@@ -348,16 +348,46 @@ fn parked_firelight_matches_individual_queries() -> Result<()> {
     let map = world.zone_map(&old).unwrap();
     let env = world.environment.as_ref().unwrap();
     let glow = world.field_glow();
-    let shape = world.sight_shape();
+    let optics = world.optics();
     let sources = env.parked_glowing_fields(&old, map, glow);
-    let light = env.parked_light_pass(&old, map, &sources, shape);
+    let light = env.parked_light_pass(&old, map, &sources, optics);
     assert!(light(fire) > 0);
     for p in super::super::points(map) {
         assert_eq!(
             light(p),
-            env.parked_light(&old, map, p, glow, shape, |_| 0),
+            env.parked_light(&old, map, p, glow, optics, |_| 0),
             "{p:?}"
         );
+    }
+    Ok(())
+}
+
+/// The light of a lamp has the same strength on both sides of a map border.
+/// A floodlight 23 squares from the target lights it with the formula of BN,
+/// and a world of an earlier release still ends the lamp after 16 squares.
+#[test]
+fn a_strong_lamp_reaches_far_across_a_border() -> Result<()> {
+    let west = Point { x: 119, y: 60 };
+    let lamp = Point { x: 100, y: 60 };
+    for (wave, light) in [("0.210.0", 7), ("0.209.0", 0)] {
+        let (mut world, next, _) = rooms(west, None)?;
+        let mut home = world.map.clone();
+        let data = home.catalog();
+        home.rebuild_tile(
+            lamp,
+            Cell {
+                terrain: data.terrain("t_floor").unwrap(),
+                furniture: data.furniture("f_grid_floodlight_on"),
+            },
+        );
+        world.map = home;
+        world.enable_wave(crate::Wave::of_release(wave).unwrap())?;
+        world.enable_senses(Calendar::new(15, 0, 91)?)?;
+        let entry = Point { x: 0, y: 60 };
+        world.enter_zone_at("east", Some(World::new(next, entry)?), entry)?;
+        let target = Point { x: 3, y: 60 };
+        assert_eq!(world.light_at(target), light, "{wave}");
+        assert_eq!(light, world.optics().lamp(400, 23, FIXED), "{wave}");
     }
     Ok(())
 }

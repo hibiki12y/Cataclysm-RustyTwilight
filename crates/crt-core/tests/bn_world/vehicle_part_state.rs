@@ -180,8 +180,9 @@ fn lit_lamps_draw_only_their_own_power() {
 
 /// Each lamp has the shape of its BN flag, and weak ones end where BN light
 /// fades below 3.5: dashboard (bonus 10) 2 squares, aisle lights (30) 6,
-/// atomic light (5) 1. A headlight is a cone of CRT's 12 squares, a half
-/// circle floodlight also lights to the side. Turn each to all headings.
+/// atomic light (5) 1. A headlight (8000) is a cone of 45 degrees that goes on
+/// past the 12 squares of older games, a half circle floodlight also lights to
+/// the side. Turn each to all headings.
 #[test]
 fn each_lamp_lights_its_own_shape() {
     const AT: Point = Point { x: 54, y: 66 };
@@ -224,8 +225,8 @@ fn each_lamp_lights_its_own_shape() {
         }
     }
     let headlight = lamp("headlight", "car_headlight", 0);
-    assert!(at(&headlight, 12, 0));
-    assert!(!at(&headlight, 13, 0) && !at(&headlight, -1, 0) && !at(&headlight, 0, 3));
+    assert!(at(&headlight, 13, 0) && at(&headlight, 17, 0) && at(&headlight, 5, 2));
+    assert!(!at(&headlight, 4, 2) && !at(&headlight, -1, 0) && !at(&headlight, 0, 3));
     for (step, [x, y]) in [
         [1, 0],
         [1, 1],

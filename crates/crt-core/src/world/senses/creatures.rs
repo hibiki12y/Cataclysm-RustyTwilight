@@ -345,13 +345,15 @@ mod tests {
 
         w.zombies[0].timers.burning_until = w.elapsed_moves + 300;
         assert_eq!(w.light_at(at), 8);
-        assert_eq!(w.light_at(beside), 6);
+        // BN `light_calc`: 8 / e^0.038 one square away.
+        assert_eq!(w.light_at(beside), 7);
 
         // Moves with the monster.
         let moved = Point { x: 13, y: 10 };
         w.zombies[0].position = moved;
         assert_eq!(w.light_at(moved), 8);
-        assert_eq!(w.light_at(beside), 4);
+        // 8 / (2 e^0.077) = 3.7 is no more than a dark room has.
+        assert_eq!(w.light_at(beside), 0);
 
         // Disappears when extinguished.
         w.zombies[0].timers.burning_until = w.elapsed_moves;
