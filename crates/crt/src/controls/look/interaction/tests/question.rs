@@ -2,7 +2,7 @@ use super::*;
 
 /// The east window of a real shelter gives way to the object, so a save of the
 /// question has the coordinates of a scenario.
-fn beside(object: &str) -> (Session<'static>, Point) {
+pub(super) fn beside(object: &str) -> (Session<'static>, Point) {
     let mut game = shelter();
     let world = &mut game.mission.world;
     let at = world.player().neighbor(Direction::East).unwrap();
@@ -20,17 +20,17 @@ fn put(world: &mut World, at: Point, object: &str) {
     }
 }
 
-fn give(game: &mut Session, item: &str) -> u64 {
+pub(super) fn give(game: &mut Session, item: &str) -> u64 {
     let world = &mut game.mission.world;
     let kind = world.map().catalog().item_kind(item).unwrap();
     world.give_starting_item(kind).unwrap()
 }
 
-fn title(game: &Session, language: Language) -> String {
+pub(super) fn title(game: &Session, language: Language) -> String {
     current(game, language).expect("a question").title
 }
 
-fn tile(game: &Session, at: Point) -> (String, Option<String>) {
+pub(super) fn tile(game: &Session, at: Point) -> (String, Option<String>) {
     let cell = game.mission.world.map().at(at).unwrap();
     (
         cell.terrain.id.clone(),

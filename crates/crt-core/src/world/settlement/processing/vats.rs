@@ -152,7 +152,38 @@ fn vessel(world: &World<'_>, at: Point) -> Option<Vessel> {
     }
 }
 
+/// What BN reads out about a vat or a keg.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct VesselView {
+    /// The liquid and its charges.
+    pub content: Option<(Item, u32)>,
+    pub percent: u32,
+    /// A vat, not a keg.
+    pub vat: bool,
+    /// The lid is closed on a brew that is not finished.
+    pub brewing: bool,
+}
+
 impl World<'_> {
+    /// The vessel at `at` and its content, without any change.
+    pub fn vessel_view(&self, at: Point) -> Option<VesselView> {
+        let vessel = vessel(self, at).filter(|_| self.in_wave(gates::ITEMS_FERMENTERS_VATS))?;
+        let hold = self.vessel_content(at).0;
+        let content = hold
+            .as_ref()
+            .and_then(|h| Some((self.liquid_kind(&h.liquid)?, h.charges)));
+        let room = content.map_or(1, |(kind, _)| self.vessel_room(vessel, kind).max(1));
+        Some(VesselView {
+            content,
+            percent: content.map_or(0, |(_, n)| {
+                u32::try_from(u64::from(n) * 100 / u64::from(room)).unwrap_or(100)
+            }),
+            vat: matches!(vessel, Vessel::Vat { .. }),
+            brewing: vessel == Vessel::Vat { sealed: true }
+                && hold.is_some_and(|h| brew(&h.liquid).is_some()),
+        })
+    }
+
     fn liquid_kind(&self, id: &str) -> Option<Item> {
         let kind = self.map.catalog().item_kind(id)?;
         self.item_definition(kind)
@@ -796,12 +827,12 @@ pub(in crate::world::settlement) const CHECK: Job = Job {
             Some(left) if left >= u64::from(HOUR) => {
                 let hours = left / u64::from(HOUR);
                 Err(Words::new(
-                    format!("약 {hours}시간 뒤에 발효가 끝납니다."),
+                    format!("양조 작업이 완료되기까지 약 {hours}시간 남았습니다."),
                     format!("It will finish brewing in about {hours} hours."),
                 ))
             }
             Some(left) if left > 0 => Err(Words::new(
-                "한 시간 안에 발효가 끝납니다.",
+                "양조 작업이 완료되기까지 한 시간 이하로 남았습니다.",
                 "It will finish brewing in less than an hour.",
             )),
             _ => moves(500),
@@ -825,8 +856,8 @@ pub(in crate::world::settlement) const CHECK: Job = Job {
             .collect::<Vec<_>>()
             .join(", ");
         says(Words::new(
-            format!("발효가 끝났습니다: {names}."),
-            format!("The brew is ready: {names}."),
+            format!("이제 {names}을(를) 병입할 수 있습니다."),
+            format!("The {names} is now ready for bottling."),
         ))
     },
     ..Job::PLAIN

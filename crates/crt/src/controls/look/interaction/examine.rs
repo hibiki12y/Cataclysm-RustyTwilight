@@ -31,6 +31,7 @@ const CONFIRM_CLIMB: u64 = TAKE + 15;
 const OPEN_DOOR: u64 = TAKE + 16;
 const CONFIRM_FIRE_FOLD: u64 = TAKE + 17;
 pub(super) const NO_SWIPE: u64 = TAKE + 18;
+pub(super) const AGAIN: u64 = TAKE + 19;
 
 pub(super) fn flag(cell: Cell<'_>, name: &str) -> bool {
     cell.terrain.flags.contains(name) || cell.furniture.is_some_and(|f| f.flags.contains(name))
@@ -843,6 +844,9 @@ impl Session<'_> {
             if let Some(at) = pickup.filter(|&at| has_items(&self.mission.world, at)) {
                 self.pickup_at(at)?;
             }
+            if let super::Target::Square(at) = offer.order.target {
+                self.ask_again(at, offer.job.id)?;
+            }
         }
         Ok(())
     }
@@ -955,6 +959,10 @@ impl Session<'_> {
         if question::immediate(world, at, &jobs) {
             return self.examine_work(at, &jobs[0]);
         }
+        if self.examine_vessel(at)? {
+            return Ok(());
+        }
+        let world = &self.mission.world;
         let menu = list(self, at, Language::En);
         if question::unusable_pit(world, at, &jobs) {
             self.examine_feedback(at)?;

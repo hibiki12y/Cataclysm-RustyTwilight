@@ -493,6 +493,7 @@ pub use crate::world::{ButcheryReport, Carved};
 pub use crate::world::{DamageReport, Flared};
 pub use crate::world::{Disarm, Pocketed, Steal, TheftReport, ThiefMode};
 pub use crate::world::{FieldLine, FieldNews, HalluNews, ShotEffect, WorldNews};
+pub use crate::world::{FurnaceState, ProcessingKind, VesselView};
 pub use crate::world::{ImplantSign, SignKind};
 pub use crate::world::{ImportLimit, LimitExceeded};
 pub use crate::world::{Meeting, ShotLine, ShotStop};
