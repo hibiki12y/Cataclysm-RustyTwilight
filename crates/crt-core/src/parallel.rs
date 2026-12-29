@@ -296,10 +296,17 @@ where
     let aborted_ref = &aborted;
     let f_ref = &f;
     thread::scope(|scope| {
-        for _ in 0..workers - 1 {
-            scope.spawn(move || run_chunk_loop(total_chunks, order, next_ref, aborted_ref, f_ref));
+        let work = move || run_chunk_loop(total_chunks, order, next_ref, aborted_ref, f_ref);
+        // Dropping a handle detaches its thread. glibc's `pthread_detach`
+        // reads the thread once more after that, and crashes when a thread
+        // without work has already ended and freed its stack.
+        let helpers: Vec<_> = (1..workers).map(|_| scope.spawn(work)).collect();
+        work();
+        for helper in helpers {
+            if let Err(panic) = helper.join() {
+                resume_unwind(panic);
+            }
         }
-        run_chunk_loop(total_chunks, order, next_ref, aborted_ref, f_ref);
     });
 }
 
@@ -969,6 +976,29 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The scoped helpers join their threads. A panic inside one of them must
+    /// still reach the caller with its own message, and no other item may be
+    /// lost when helpers start and end again and again without work.
+    #[test]
+    fn scoped_helpers_pass_on_panics_and_end_cleanly() {
+        let opts = Options::new(PoolKind::Batch)
+            .with_threads(MAX_THREADS)
+            .with_grain(1);
+        let items: Vec<u32> = (0..64).collect();
+        for _ in 0..200 {
+            assert_eq!(par_map_indexed(&items, opts, |_, &n| n), items);
+        }
+        let caught = catch_unwind(|| {
+            par_map_indexed(&items, opts, |_, &n| {
+                assert!(n != 40, "item forty");
+                n
+            })
+        });
+        let panic = caught.expect_err("the panic of an item");
+        let text = panic.downcast_ref::<&str>().copied();
+        assert_eq!(text, Some("item forty"));
     }
 
     /// Verify lowest-index error precedence holds under `T in [1, 2, 7, 32]` and
