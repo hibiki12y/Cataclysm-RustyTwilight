@@ -317,6 +317,8 @@ test('the drop list has a column with the chosen items', t => {
   const column = modal.all('inventory-chosen')[0];
   assert.deepEqual(column.children.map(line => line.textContent), ['ITEMS TO DROP', '3 of 9 nail', '\\ rock']);
   assert.deepEqual(modal.all('inventory-bn-mark').map(mark => mark.textContent), ['# ', '- ']);
+  // The name of a line of drops has its copies, so a pack shows its nails once.
+  const pack = { ...row('5', 'nail', 0, 9), quantity: '9' };
   assert.match(modal.all('inventory-capacity')[0].textContent, /1\.0\/30\.0/);
   assert.match(modal.all('pickup-quantity')[0].textContent, /7_/);
   modal.all('inventory-row')[1].handlers.click();
@@ -327,6 +329,8 @@ test('the drop list has a column with the chosen items', t => {
   for (const key of ['ArrowRight', 'Enter', ',']) {
     assert.deepEqual(input('drop', { key, repeat: true }, state), { kind: 'local', action: 'noop' });
   }
+  show({ ...state, inventory: { ...state.inventory, rows: [pack] } }, 'en');
+  assert.match(modal.all('inventory-bn-name')[0].textContent, /- nail \(9\)$/);
 });
 
 // What: a comparison fills the screen with two item windows, each figure in

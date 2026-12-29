@@ -133,7 +133,11 @@ impl View {
         let it = line.item();
         let (weight_mg, volume_ml) = line.dimensions(world);
         let drop = session.menu.drop.as_ref();
-        let (name, quantity) = self.line_label(game, line, drop.is_some());
+        let (name, mut quantity) = self.line_label(game, line, drop.is_some());
+        if world.loose_rounds(it.id).is_some() {
+            // BN writes the charges of a pack behind its name: nail (4).
+            quantity = quantity.replace('×', "");
+        }
         let compare = session.menu.compare.as_ref();
         let (source, category) = if let Some(at) = it.position {
             let direction = self

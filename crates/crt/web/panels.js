@@ -4680,7 +4680,8 @@ function inventoryName(row, mark, figures) {
   const wear = WEAR_MARKS[row.wear];
   if (wear) name.appendChild(el('span', 'bn-fg-' + wear[1], wear[0] + ' '));
   const count = /^×(\d+)$/.exec(row.quantity);
-  const units = Number(count ? count[1] : row.selection?.units ?? 1);
+  // Only a pickup row, which has a hotkey, does not carry its copies in the name.
+  const units = Number(count ? count[1] : row.selection?.hotkey ? row.selection.units : 1);
   name.appendChild(el('span', '', (units > 1 ? units + ' ' : '') + row.name));
   if (!count && row.quantity) name.appendChild(el('span', 'bn-fg-green', ' (' + row.quantity + ')'));
   if (row.favorite) name.appendChild(el('span', 'bn-fg-white', ' *'));

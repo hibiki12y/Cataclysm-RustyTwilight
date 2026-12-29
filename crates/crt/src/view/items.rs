@@ -177,7 +177,14 @@ impl View {
                 );
             }
             if let Some(rounds) = world.loose_rounds(it.id) {
-                return format!("{rounds}{}", self.language.text("발", " rd"));
+                // BN lists nails and thread with the materials. They are only
+                // ammunition by the type of their data.
+                let shots = world.inventory_category(it.id);
+                return if shots.map_or(true, |group| group == "ammo") {
+                    format!("{rounds}{}", self.language.text("발", " rd"))
+                } else {
+                    format!("×{rounds}")
+                };
             }
         }
         if game.character().is_some() {
