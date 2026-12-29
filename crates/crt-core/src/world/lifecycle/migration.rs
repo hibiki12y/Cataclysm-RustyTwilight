@@ -208,6 +208,24 @@ impl World<'_> {
 }
 
 impl<'a> World<'a> {
+    /// Whether a save may say that this creature of `from` is on another map,
+    /// see [`Self::route_original_monsters`].
+    pub(in crate::world) fn may_change_map(&self, from: &str, m: &Monster<'_>) -> bool {
+        if !self.advanced_tactics_enabled() || m.summon.is_some() {
+            return false;
+        }
+        let Some(life) = &self.lifecycle else {
+            return false;
+        };
+        let (home, slot) = self.monster_origin_in(from, m);
+        slot < VISITOR
+            || life
+                .zones
+                .get(home)
+                .is_some_and(|z| z.birthday(slot).is_some())
+            || m.mission_pet.is_some() && self.in_wave(gates::ANIMAL_CARRIER)
+    }
+
     /// Expose the regeneration identity, independent of current turn order.
     pub fn monster_origin(&self, actor: &Monster<'_>) -> (&str, usize) {
         self.monster_origin_in(self.active_zone(), actor)

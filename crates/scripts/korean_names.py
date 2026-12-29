@@ -5,7 +5,7 @@ The Korean of Bright Nights is not in this repository. Give the path of its MO f
 release of Bright Nights (not of CRT) has as lang/mo/ko/LC_MESSAGES/cataclysm-bn.mo. A test asks the
 same lookups as the screens, once with that file and once with the built-in tables. This script
 prints what the tables lack and ends with 1 if that is not nothing. `--write` adds the official
-translations to catalog_ko.tsv.
+translations to catalog_ko.tsv, and those of conversations and written texts to dialogue_ko.tsv.
 """
 
 import argparse
@@ -16,7 +16,9 @@ import tempfile
 from pathlib import Path
 
 CRATES = Path(__file__).resolve().parents[1]
-TABLE = CRATES / "crt/src/view/names/catalog_ko.tsv"
+TABLES = CRATES / "crt/src/view/names"
+# The table of a group. Whole sentences stand apart from the names.
+TEXTS = {"dialogue", "snippet"}
 TEST = "view::names::gaps::no_name_with_a_korean_translation_stays_english"
 
 
@@ -31,7 +33,7 @@ def gaps(mo):
         if not found.exists():
             sys.exit(done.stdout + "The test did not write its result.")
         for line in done.stdout.splitlines():
-            if line.startswith("group: ") or line.endswith("]") and ": [" in line:
+            if line.startswith(("group: ", "no translation of ")) or line.endswith("]") and ": [" in line:
                 print(line)
         return [line.split("\t") for line in found.read_text(encoding="utf-8").split("\n") if line]
 
@@ -66,10 +68,12 @@ def main():
         print("\t".join(row)[:160])
     print(f"{len(rows)} names stay English although Bright Nights translates them.")
     if options.write and rows:
-        table, unclear = merged(TABLE.read_text(encoding="utf-8"), rows)
-        TABLE.write_text(table, encoding="utf-8")
-        for row in unclear:
-            print("Decide yourself: " + " | ".join(row))
+        for name, texts in [("catalog_ko.tsv", False), ("dialogue_ko.tsv", True)]:
+            path = TABLES / name
+            table, unclear = merged(path.read_text(encoding="utf-8"), [r for r in rows if (r[0] in TEXTS) == texts])
+            path.write_text(table, encoding="utf-8")
+            for row in unclear:
+                print("Decide yourself: " + " | ".join(row))
     return bool(rows) and not options.write
 
 

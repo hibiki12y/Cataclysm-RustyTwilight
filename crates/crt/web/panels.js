@@ -1154,8 +1154,8 @@ function directionPopup(question, hint, lang) {
   return popup;
 }
 
-function cancelBannerButton(lang, canMutate, onBack) {
-  const button = el('button', 'control-btn', tr(lang, 'Esc 취소', 'Esc Cancel'));
+function cancelBannerButton(lang, canMutate, onBack, answer) {
+  const button = el('button', 'control-btn', answer ? 'Esc ' + answer : tr(lang, 'Esc 취소', 'Esc Cancel'));
   button.type = 'button';
   button.disabled = !canMutate;
   button.addEventListener('click', onBack);
@@ -2166,7 +2166,7 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
       if (canMutate) button.addEventListener('click', () => handlers.onCommand(filter.pick));
       heading.appendChild(button);
     }
-    heading.appendChild(cancelBannerButton(lang, canMutate, handlers.onBack));
+    heading.appendChild(cancelBannerButton(lang, canMutate, handlers.onBack, list.escape));
     box.appendChild(heading);
     listModal.appendChild(box);
     if (speech && promptRow?.shortcut === 'O') {

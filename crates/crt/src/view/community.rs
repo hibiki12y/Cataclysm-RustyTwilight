@@ -525,7 +525,7 @@ impl Language {
         mission: &crt_core::community::MissionDefinition,
     ) -> String {
         if let Goal::Assignment(job) = &mission.goal {
-            let title = self.creation_description("mission", &mission.name, None, false);
+            let title = self.dialogue_text(&mission.name);
             let destination = self.named(data, crt_core::Named::OvermapTerrain, &job.map);
             return format!("{title} · {destination}");
         }
@@ -670,7 +670,7 @@ fn localized_dialogue(
 ) -> Vec<String> {
     let mut rows = Vec::new();
     for paragraph in menu.dialogue_paragraphs(game, npc) {
-        let translated = lang.dialogue_text(&paragraph);
+        let translated = lang.speech(game.world.map().catalog(), &paragraph);
         wrap_dialogue(&translated, width, &mut rows);
     }
     rows
@@ -1086,7 +1086,8 @@ impl View {
         } else if report.received > 0 {
             format!("{} {}", lang.text("수령", "Received"), report.received)
         } else if !report.message.is_empty() {
-            report.message.clone()
+            let said = game.world.mission_speech(&report.message);
+            lang.speech(game.world.map().catalog(), &said)
         } else {
             lang.resident_name(&npc.name).to_owned()
         };

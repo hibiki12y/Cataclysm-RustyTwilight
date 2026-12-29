@@ -869,6 +869,7 @@ impl<'a> Session<'a> {
                     return;
                 }
                 if let Some(message) = door_warning(&self.mission.world, action)
+                    .or_else(|| friend_warning(&self.mission.world, action))
                     .or_else(|| seat_warning(&self.mission.world, action))
                     .or_else(|| vehicles::grab::warning(&self.mission.world, action))
                 {
@@ -1865,6 +1866,25 @@ impl<'a> Session<'a> {
 }
 
 /// Why a rider cannot take that step.
+/// BN's refusal in `avatar_action::move` to displace a friend.
+fn friend_warning(world: &World<'_>, action: Action) -> Option<Message> {
+    let Action::Step(dir) = action else {
+        return None;
+    };
+    let friend = world.fixed_friend(dir)?;
+    let [ko, en] = [crate::view::Language::Ko, crate::view::Language::En].map(|l| {
+        crate::view::news::called(
+            l.creature_name(world, friend),
+            world.pet_display_name(friend),
+        )
+    });
+    Some(Message::new(
+        Tone::Warn,
+        &format!("{ko}(을)를 옮길 수 없습니다."),
+        &format!("You can't displace your {en}."),
+    ))
+}
+
 fn seat_warning(world: &World<'_>, action: Action) -> Option<Message> {
     let Action::Step(direction) = action else {
         return None;

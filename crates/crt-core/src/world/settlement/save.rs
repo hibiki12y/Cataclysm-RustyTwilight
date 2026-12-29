@@ -7,7 +7,7 @@ use anyhow::{ensure, Context, Result};
 use super::{
     gates, growable, overhead::Overhead, point, Fertilizer, Settlement, Site, Tile, World, SECOND,
 };
-use crate::{catalog::ActiveSpecial, Cell, Map};
+use crate::{catalog::ActiveSpecial, Map};
 
 /// Compare the saved crops with those of the fresh world from the import. A
 /// crop of the import can only disappear, or give its square to a sown one.
@@ -104,8 +104,24 @@ impl<'a> World<'a> {
                     "changed initial grid state"
                 );
                 site.start_timers.clone_from(&fresh.start_timers);
+                site.start_changes.clone_from(&fresh.changes);
             }
             self.settlement = Some(restored);
+        }
+        Ok(())
+    }
+
+    /// Take the edits of the start off the fresh map. The saved ones, which
+    /// include them unless they were undone in play, go on top of the original.
+    fn undo_start_edits(&mut self, id: &str, map: &mut Map<'a>) -> Result<()> {
+        let site = self.settlement.as_mut().and_then(|s| s.zones.get_mut(id));
+        let Some(site) = site else {
+            return Ok(());
+        };
+        let data = map.catalog();
+        for (i, edit) in std::mem::take(&mut site.start_changes) {
+            let at = point(map, i);
+            map.rebuild_tile(at, edit.original.cell(data)?);
         }
         Ok(())
     }
@@ -158,6 +174,7 @@ impl<'a> World<'a> {
         map: &mut Map<'a>,
         now: u64,
     ) -> Result<()> {
+        self.undo_start_edits(id, map)?;
         self.repair_spell_edits(id, map, now);
         self.check_site_works(id, map)?;
         let collapses = self.in_wave(super::smash::WAVE);
@@ -178,18 +195,7 @@ impl<'a> World<'a> {
                 Tile::from(map.at(p).context("invalid work site")?) == edit.original,
                 "original site changed"
             );
-            let tile = Cell {
-                terrain: data
-                    .terrain(&edit.current.terrain)
-                    .context("unknown built terrain")?,
-                furniture: edit
-                    .current
-                    .furniture
-                    .as_deref()
-                    .map(|name| data.furniture(name).context("unknown installed furniture"))
-                    .transpose()?,
-            };
-            map.rebuild_tile(p, tile);
+            map.rebuild_tile(p, edit.current.cell(data)?);
         }
         site.restore_overhead(map, collapses)?;
         ensure!(

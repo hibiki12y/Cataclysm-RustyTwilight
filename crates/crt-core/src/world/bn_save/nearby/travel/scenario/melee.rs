@@ -357,3 +357,113 @@ fn scenario_edge_blast_checks_cover_and_flings_on_the_survivors_map() -> Result<
     );
     Ok(())
 }
+
+/// A pet on the first square of the next area is no target either. It has to
+/// change places over the border, also after a save, and an ally that cannot
+/// move has to stop the step without a blow. Use the same border as above.
+#[test]
+fn a_friend_across_the_border_changes_places() -> Result<()> {
+    let (mut initial, maps) = shelter(42)?;
+    initial.enable_senses(Calendar::new(0, 12, 30)?)?;
+    initial.enable_injuries()?;
+    initial.enable_combat()?;
+    initial.enable_monster_tactics()?;
+    initial.enable_advanced_tactics()?;
+    initial.enable_lifecycle(42)?;
+    let mut w = initial.clone();
+    w.apply(Action::Wait);
+    w.player = Point { x: LAST, y: 60 };
+    w.draw_native_neighbor(maps, East)?;
+    w.travel_native_horizontal(East)?;
+    let id = w.active_zone().to_owned();
+    let at = [North, South]
+        .into_iter()
+        .filter_map(|dir| w.player.neighbor(dir))
+        .find(|&p| {
+            w.map.standing_cost(p).is_some()
+                && w.zone_map("bn/start")
+                    .unwrap()
+                    .standing_cost(Point { x: LAST, y: p.y })
+                    .is_some()
+        })
+        .context("two consecutive open rows")?;
+    w.zombies.retain(|m| m.position != at);
+    w.spawn_tutorial_zombie(at)?;
+    // An animal charmed for an hour, as a save allows.
+    let charmed = w.elapsed_moves + 3600 * 100;
+    let dog = w.zombies.iter_mut().find(|m| m.position == at).unwrap();
+    dog.timers.friendly_until = Some(charmed);
+    w.travel_native_horizontal(West)?;
+    w.player.y = at.y;
+    w.invalidate_visibility();
+    let here = w.player;
+    w.zombies.retain(|m| m.position != here);
+    assert!(!w.scenario_melee_target(East));
+    assert_eq!(w.native_exit(East).map(|(p, _)| p), Some(here));
+
+    // The same dog as an enemy is still a target, and one that BN calls
+    // neutral is asked about first.
+    let mut enemy = w.clone();
+    let area = Arc::make_mut(enemy.zones.parked.get_mut(&id).unwrap());
+    let dog = area.monsters.iter_mut().find(|m| m.position == at).unwrap();
+    dog.timers.friendly_until = None;
+    assert!(enemy.scenario_melee_target(East));
+    let cow = enemy.map.catalog().monster_definition("mon_cow").unwrap();
+    let mut neutral = enemy.clone();
+    let area = Arc::make_mut(neutral.zones.parked.get_mut(&id).unwrap());
+    let dog = area.monsters.iter_mut().find(|m| m.position == at).unwrap();
+    dog.definition = Some(cow);
+    dog.timers.state.mood = None;
+    neutral.invalidate_visibility();
+    for (game, asked) in [(&w, false), (&enemy, false), (&neutral, true)] {
+        let edges = game.gaze().scenario_edges(maps);
+        let mut warnings = edges
+            .iter()
+            .filter_map(|square| game.edge_step_warning(square));
+        let neutral = warnings.any(|why| matches!(why, crate::StepWarning::Neutral));
+        assert_eq!(neutral, asked, "{} squares", edges.len());
+    }
+
+    let mut stuck = w.clone();
+    let area = Arc::make_mut(stuck.zones.parked.get_mut(&id).unwrap());
+    let dog = area.monsters.iter_mut().find(|m| m.position == at).unwrap();
+    let turret = stuck
+        .map
+        .catalog()
+        .monster_definition("mon_turret")
+        .unwrap();
+    dog.definition = Some(turret);
+    assert!(!stuck.scenario_melee_target(East));
+    assert_ne!(stuck.native_exit(East).map(|(p, _)| p), Some(here));
+    let before = stuck.elapsed_moves;
+    assert_eq!(stuck.apply(Action::Step(East)), Outcome::Blocked);
+    assert_eq!((stuck.elapsed_moves, stuck.player()), (before, here));
+
+    let home = w.active_zone().to_owned();
+    w.take_news();
+    w.travel_native_horizontal(East)?;
+    assert_eq!((w.player(), w.active_zone()), (at, id.as_str()));
+    assert!(w.zombies.iter().all(|m| m.position != at));
+    let told = w.take_news();
+    assert!(told
+        .iter()
+        .any(|n| matches!(n, crate::WorldNews::Friend(_))));
+    // Open a save made right after the crossing and one a turn later.
+    for wait in [false, true] {
+        if wait {
+            w.apply(Action::Wait);
+        }
+        let saved = w.snapshot()?;
+        let mut after = initial.clone();
+        after.redraw_native_areas(&saved, maps)?;
+        after.restore_snapshot(&saved, |_| unreachable!())?;
+        for game in [&w, &after] {
+            let parked = &game.zones.parked[&home].monsters;
+            let mut all = game.zombies.iter().chain(parked);
+            let dog = all.find(|m| game.befriended(m)).context("the dog")?;
+            assert_eq!((dog.kind.id(), dog.hp), ("mon_zombie", dog.stats.hp));
+            assert!(wait || dog.position == here);
+        }
+    }
+    Ok(())
+}

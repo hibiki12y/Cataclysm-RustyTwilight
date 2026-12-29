@@ -27,7 +27,7 @@ fn shelter_with_outfits(seed: u64, packed: bool) -> Result<(World<'static>, &'st
     let (mut world, _) = if packed {
         World::new_scenario(data, maps, start)?
     } else {
-        World::new_scenario_with_outfits(data, maps, start, false)?
+        World::new_scenario_with_outfits(data, maps, start, false, false)?
     };
     world.clear_starting_monsters(world.player())?;
     Ok((world, maps))

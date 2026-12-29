@@ -1089,7 +1089,8 @@ function armorKey(key, event, list) {
   const action = actions.find(item => {
     if (!Object.hasOwn(ARMOR_KEYS, item.key)) return false;
     if (step) return item.key === step;
-    if (key === 'Enter') return item.key === '.';
+    // A question has no row to confirm. BN's starts on No.
+    if (key === 'Enter') return item.key === (actions.some(a => a.key === 'y') ? 'n' : '.');
     if (item.key === 'y' || item.key === 'n') return key.toLowerCase() === item.key;
     return main && ARMOR_KEYS[item.key] === key;
   });
@@ -1681,6 +1682,10 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
   const choices = scenarioMoveChoices(snapshot);
   if (choices) {
     if (event.repeat) return null;
+    // Enter answers the stair and theft questions. The server knows that BN
+    // starts them on No.
+    const asks = ['yn', 'ynav'].includes(choices.map(row => row.key).join(''));
+    if (asks && key === 'Enter') return press('enter');
     if (map && key === 'Enter') return local('toggle_action_menu');
     if (map && key === 'Escape') return local('open_menu');
     if (!map && ['Escape', 'q', 'Q', ' '].includes(key)) return press('esc');

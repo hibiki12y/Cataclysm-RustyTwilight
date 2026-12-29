@@ -115,6 +115,7 @@ fn danger(mission: &Mission, pos: Point) -> Option<RouteStop> {
 fn enemy_near(world: &World, [x, y]: [i32; 2]) -> bool {
     world.monsters().iter().any(|m| {
         m.position != world.player()
+            && !world.befriended(m)
             && i32::from(m.position.x).abs_diff(x) <= 1
             && i32::from(m.position.y).abs_diff(y) <= 1
             && (!world.senses_enabled() || world.can_see_monster(m))

@@ -901,6 +901,81 @@ fn ws_snapshot_and_inspect_hide_unseen_objects() {
     });
 }
 
+/// A save of Bright Nights has no survivor of our creator, yet its names must
+/// be Korean from the built-in table without translation files. The player
+/// must find an item by the name on the screen, and the file that is saved
+/// must keep the English names of the data.
+#[test]
+fn an_imported_world_is_korean_on_the_screen_only() {
+    let (data, maps) = crate::client::tests::checkout();
+    let (tmp, files) = (TempDir::new("imported"), TempDir::new("imported-data"));
+    let source = tmp.path().join("test.sav");
+    let player = json!({"turn": 43200, "player": {
+        "name": "Kai", "abs_pos": [5, 5, 0], "stamina": 8000,
+        "str_max": 8, "dex_max": 8, "int_max": 8, "per_max": 8,
+        "worn": [{"typeid": "backpack"}], "inv": [{"typeid": "flashlight"}]}});
+    fs::write(&source, format!("# version 30\n{player}")).unwrap();
+    let maps_dir = tmp.path().join("maps/0.0.0");
+    fs::create_dir_all(&maps_dir).unwrap();
+    let map = json!([{"version": 30, "coordinates": [0, 0, 0], "terrain": [["t_floor", 144]]}]);
+    fs::write(maps_dir.join("0.0.0.map"), map.to_string()).unwrap();
+    let save = crt_core::BnSave::load_world(&source, data).unwrap();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        bn_import: Some(&save),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    let manual_path = tmp.path().join("manual.json");
+    let manual = Slot {
+        path: &manual_path,
+        data_dir: files.path(),
+        data,
+    };
+    let mut autosave = Autosave::new(&manual, None, None, &game).unwrap();
+    let mut storage = Storage {
+        manual: &manual,
+        autosave: &mut autosave,
+        maps: Some(maps),
+        load: None,
+    };
+    let config = WebConfig {
+        roots: StaticRoots::new(None, None, None),
+        allowed_hosts: AllowedHosts::default(),
+        languages: Languages::new(files.path(), None),
+        locale: crate::translate::Locale::named("ko"),
+        save_on_exit: true,
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let shutdown = Arc::new(AtomicBool::new(false));
+
+    thread::scope(|scope| {
+        let server_shutdown = Arc::clone(&shutdown);
+        let server = scope.spawn(move || {
+            serve_on(listener, &mut game, config, &mut storage, server_shutdown).unwrap();
+        });
+        let _stop_on_exit = DropShutdown(Arc::clone(&shutdown));
+        let mut player = WsClient::connect(addr, "/ws?role=player").unwrap();
+        player.recv_json();
+        let mut shows = |command: Value, names: &str| {
+            player.send_json(&json!({"type": "command", "command": command}));
+            let answer = player.recv_json();
+            let screen = answer["snapshot"].to_string();
+            assert!(screen.contains(names), "{names}: {answer}");
+        };
+        shows(json!({"cmd": "panel", "id": "use-item"}), "손전등");
+        shows(json!({"cmd": "key", "key": "/"}), "손전등");
+        shows(json!({"cmd": "text", "text": "손전"}), "손전등");
+        player.send_json(&json!({"type": "command", "command": {"cmd": "quit"}}));
+        let _ = player.recv_json();
+        server.join().unwrap();
+    });
+    let saved = fs::read_to_string(&manual_path).unwrap();
+    assert!(saved.contains("flashlight") && !saved.contains("손전등"));
+}
+
 /// Checks that `Snapshot.aim` never leaks unseen monster identity or HP behind
 /// thick smoke, and that watcher encoding still redacts the RNG seed when
 /// `grabbed`, `injuries_alert`, `aim`, and `guide` are serialized.
@@ -3422,6 +3497,65 @@ fn a_watcher_gets_only_the_seen_squares_of_a_blast() {
     assert_eq!(watched, frame(false));
     let sent = watched["blasts"][0]["squares"].as_array().unwrap();
     assert_eq!(sent.len(), blast.squares.len());
+}
+
+/// What: the frame after a deadly blast shows it to both roles, and tells a
+/// watcher nothing that the frames of a living survivor do not. Why: the last
+/// blast must be seen, but a death must not open hidden places. How: hold three
+/// grenades until one kills, and compare the frames before and after.
+#[test]
+fn a_deadly_blast_is_sent_without_hidden_squares() {
+    use crate::{
+        client::status::Status,
+        view::{snapshot::Snapshot, Language},
+    };
+
+    let (data, _, mut game) = new_campaign();
+    let world = &mut game.mission.world;
+    let kind = data.item_kind("grenade").unwrap();
+    for _ in 0..3 {
+        let bomb = world.give_starting_item(kind).unwrap();
+        let slot = world
+            .item_uses()
+            .iter()
+            .find(|it| it.item == bomb)
+            .unwrap()
+            .slot;
+        world.use_item(bomb, slot).unwrap();
+    }
+    let frame = |game: &_, watcher| {
+        let snap = Snapshot::new(game, Status::default(), Language::En);
+        let mut encoder = super::delta::SceneEncoder::new();
+        serde_json::to_value(encoder.encode_for_role(&snap, watcher)).unwrap()
+    };
+    let mut alive = frame(&game, true);
+    while game.mission.world.hp() > 0 {
+        alive = frame(&game, true);
+        game.replay(".").unwrap();
+    }
+    assert!(game.mission.phase.finished());
+    let world = &game.mission.world;
+    assert!(!world.blast_sights().is_empty());
+    for blast in world.blast_sights() {
+        let all = blast.squares.iter().chain(&blast.fragments);
+        assert!(all.clone().any(|&at| at == blast.center));
+    }
+    let [player, watched] = [false, true].map(|watcher| frame(&game, watcher));
+    assert_eq!(watched["heard"], player["heard"]);
+    let sent = watched["heard"]["blasts"].as_array().unwrap();
+    assert_eq!(sent.len(), world.blast_sights().len());
+    assert!(watched["heard"]["action"].as_u64() > alive["heard"]["action"].as_u64());
+    let keys = |frame: &serde_json::Value| -> Vec<String> {
+        frame.as_object().unwrap().keys().cloned().collect()
+    };
+    // What was destroyed in sight and the wounds are sent in life as well.
+    let mut old = keys(&alive);
+    old.extend(["blast_toll", "injuries_alert"].map(String::from));
+    let new: Vec<_> = keys(&watched)
+        .into_iter()
+        .filter(|k| !old.contains(k))
+        .collect();
+    assert_eq!(new, Vec::<String>::new());
 }
 
 /// Check both sides of JavaScript's safe integer limit in full and incremental

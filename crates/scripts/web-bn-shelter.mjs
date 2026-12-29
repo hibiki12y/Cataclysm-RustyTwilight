@@ -111,7 +111,7 @@ export async function checkShelterExamine(page, frames, waitFor) {
   const curtain = await step(() => page.mouse.click(...east), 'panel', 'examine');
   assert.deepEqual(curtain.list.rows.map(row => row.shortcut), ['p', 't']);
   const rows = page.locator('#list-modal .examine-dialog .list-row');
-  await rows.filter({ hasText: '커튼 떼어내기' }).waitFor();
+  await rows.filter({ hasText: '커튼 뜯기' }).waitFor();
   assert.deepEqual(await rows.locator('.list-cursor').allTextContents(), ['p', 't']);
   // A two-row menu pages by one, but its wheel jumps clamp to an edge.
   // Neither input may invoke the selected row.
@@ -144,7 +144,7 @@ export async function checkShelterExamine(page, frames, waitFor) {
   const drafts = frames.length;
   await field.fill('no such action');
   await page.locator('.examine-results .list-empty').waitFor();
-  await field.fill('떼어');
+  await field.fill('뜯');
   assert.deepEqual(await rows.locator('.list-cursor').allTextContents(), ['t']);
   await field.fill('closed');
   assert.deepEqual(await rows.locator('.list-cursor').allTextContents(), ['p']);
@@ -169,7 +169,7 @@ export async function checkShelterExamine(page, frames, waitFor) {
   });
   const shortcut = await step(() => page.mouse.click(...onMap, { button: 'right' }), 'panel', 'examine');
   assert.deepEqual(shortcut.list.rows.map(row => row.shortcut), ['p', 't']);
-  await rows.filter({ hasText: '커튼 떼어내기' }).waitFor();
+  await rows.filter({ hasText: '커튼 뜯기' }).waitFor();
   await step('Escape', 'move');
   // A single left click on a walkable neighbor previews the route, even
   // one step away. The right button cancels it before examining anything.

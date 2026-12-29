@@ -158,8 +158,7 @@ fn rows(world: &World, at: Point, stage: Stage, jobs: &[Offer], lang: Language) 
                 "This looks unclean, sure you want to drink it?",
             )
             .into();
-            option(&mut list, job.row(), 'y', tr("예", "Yes"));
-            option(&mut list, DECLINE, 'n', tr("아니오", "No"));
+            super::examine::query_yn(&mut list, job.row(), DECLINE, lang);
         }
         Stage::Vessels => {
             let Some(kind) = liquid else { return list };
@@ -325,10 +324,10 @@ impl Session<'_> {
                 self.panel.pages.push(Page { key: row, row });
                 self.panel.read = 0;
                 self.panel.filter.clear();
+                self.panel.row = None;
                 let next =
                     self::list(self, at, jobs, Language::En).context("invalid liquid menu")?;
-                self.panel.row = next.rows.first().map(|r| r.id);
-                if self.panel.row.is_none() {
+                if next.rows.is_empty() {
                     self.liquid_feedback(at, jobs);
                 }
                 Ok(())

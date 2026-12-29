@@ -305,6 +305,8 @@ pub struct Campaign<'a> {
     pub(super) maps: &'a MapLibrary,
     plan: Frontier,
     pub(crate) frontier_spawns: bool,
+    /// The start was dressed before garments could share a layer.
+    pub(crate) single_layers: bool,
     gates: [Point; 4],
     /// Uses absolute native areas for travel and restore, including new scenarios.
     pub(super) imported: bool,
@@ -363,6 +365,7 @@ impl<'a> Campaign<'a> {
             maps,
             plan,
             frontier_spawns: plan.frontier_spawns(),
+            single_layers: false,
             gates,
             names: BTreeMap::from([(
                 RegionCoord::VALLEY,

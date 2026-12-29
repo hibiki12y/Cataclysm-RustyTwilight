@@ -194,6 +194,9 @@ pub struct Start<'s> {
     pub combat: bool,
     pub ranged: bool,
     pub ranged_kit: Option<&'s str>,
+    /// Only for a save from before garments could share a layer: dress the
+    /// start by the older rule.
+    pub single_layers: bool,
 }
 
 impl Start<'_> {
@@ -634,6 +637,7 @@ impl Start<'_> {
                             .context("missing scenario rules")?,
                     },
                     version != StartVersion::LooseNpcOutfits,
+                    self.single_layers,
                 )?;
                 world.set_weapon_wear(self.weapon_wear);
                 self.pickup.configure(&mut world);
@@ -753,6 +757,7 @@ impl Start<'_> {
             )?);
             let campaign = game.campaign.as_mut().expect("new campaign");
             campaign.scenario_world = self.scenario_world;
+            campaign.single_layers = self.single_layers;
             campaign.building = start_site
                 .as_ref()
                 .and_then(|start| start.building.as_ref())
@@ -1535,6 +1540,7 @@ impl<'a> Mission<'a> {
         };
         if let Some(wave) = options.campaign_rules.wave().filter(|_| options.campaign) {
             world.enable_wave(wave)?;
+            world.set_single_layers(options.single_layers);
         }
         let survival = survivor.is_some();
         ensure!(
@@ -1918,6 +1924,11 @@ impl<'a> Mission<'a> {
 
     pub(crate) fn scenario_world(&self) -> bool {
         self.campaign.as_ref().is_some_and(|c| c.scenario_world)
+    }
+
+    /// A world that came from a save of Bright Nights.
+    pub(crate) fn imported_world(&self) -> bool {
+        self.campaign.as_ref().is_some_and(|c| c.is_imported())
     }
 
     pub fn seed(&self) -> Option<u64> {
