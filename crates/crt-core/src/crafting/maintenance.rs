@@ -353,6 +353,10 @@ impl RecipeCatalog {
             .get(method.method_id())
     }
 
+    pub fn faults(&self) -> impl Iterator<Item = &Fault> {
+        self.faults.values()
+    }
+
     pub fn fault(&self, id: &str) -> Option<&Fault> {
         self.faults.get(id)
     }

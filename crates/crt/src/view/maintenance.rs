@@ -43,10 +43,10 @@ impl Language {
                     return Cow::Owned(id.clone());
                 };
                 return if done {
-                    let template = self.translate_block(&data.success, None);
+                    let template = self.creation_description("fault", &data.success, None, false);
                     Cow::Owned(crate::translate::format_printf(&template, &[item]))
                 } else {
-                    Cow::Owned(self.translate_inline_owned(&data.name, None, None, None))
+                    Cow::Owned(self.data_text("fault", &data.name))
                 };
             }
         })
@@ -63,18 +63,16 @@ impl Language {
         let mut text = if method.fault() == DUSTY && self.korean() {
             "먼지는 사격에 영향을 주지 않습니다. 폐지된 결함입니다.".into()
         } else {
-            self.translate_block(&data.description, None)
+            self.creation_description("fault", &data.description, None, false)
         };
         let left = fault_left(data.turns_into.as_deref(), needs_no_lube);
-        if let Some(next) =
-            left.map(|id| self.translate_inline_owned(fault_name(recipes, id), None, None, None))
-        {
+        if let Some(next) = left.map(|id| self.data_text("fault", fault_name(recipes, id))) {
             text = format!("{} {next}. {text}", self.text("이후:", "Leaves:"));
         }
         if let Some(other) = data
             .also_mends
             .as_deref()
-            .map(|id| self.translate_inline_owned(fault_name(recipes, id), None, None, None))
+            .map(|id| self.data_text("fault", fault_name(recipes, id)))
         {
             text = format!("{} {other}. {text}", self.text("함께 해소:", "Also mends:"));
         }

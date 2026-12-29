@@ -814,10 +814,7 @@ fn effects_note(lang: Language, effects: &[ResidentEffect<'_>], width: usize) ->
         .iter()
         .filter_map(|e| {
             let raw = e.name?;
-            let mut name = lang
-                .lookup_inline(raw, None, None)
-                .unwrap_or(raw)
-                .to_owned();
+            let mut name = super::effects::data_name(lang, raw);
             if e.single_name && e.level > 1 {
                 name.push_str(&format!(" [{}]", e.level));
             }

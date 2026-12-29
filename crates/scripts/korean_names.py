@@ -2,9 +2,10 @@
 """Count the names of the game data that stay English on a Korean screen.
 
 The Korean of Bright Nights is not in this repository. Give the path of its MO file, which every
-release has as lang/mo/ko/LC_MESSAGES/cataclysm-bn.mo. A test asks the same lookups as the screens,
-once with that file and once with the built-in tables. This script prints what the tables lack and
-ends with 1 if that is not nothing. `--write` adds the official translations to catalog_ko.tsv.
+release of Bright Nights (not of CRT) has as lang/mo/ko/LC_MESSAGES/cataclysm-bn.mo. A test asks the
+same lookups as the screens, once with that file and once with the built-in tables. This script
+prints what the tables lack and ends with 1 if that is not nothing. `--write` adds the official
+translations to catalog_ko.tsv.
 """
 
 import argparse

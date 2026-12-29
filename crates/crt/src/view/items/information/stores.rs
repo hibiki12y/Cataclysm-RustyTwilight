@@ -25,7 +25,7 @@ fn round_name<'a>(lang: Language, world: &'a World, id: &'a str) -> &'a str {
 }
 
 /// `gunmod_location::name`: the translated id.
-fn place(lang: Language, id: &str) -> &str {
+pub(in crate::view::items) fn place(lang: Language, id: &str) -> &str {
     lang.lookup_inline(id, None, None)
         .unwrap_or_else(|| lang.creation_fallback("gunmod_location", id, false))
 }

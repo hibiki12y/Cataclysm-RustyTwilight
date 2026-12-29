@@ -53,6 +53,7 @@ pub const TOOL_ACTIONS: &[&str] = &[
     "GUN_REPAIR",
     "WATER_PURIFIER",
     "REMOTEVEH",
+    "multicooker",
 ];
 
 /// BN's `usages`: a quality, the least level and the actions that it gives.

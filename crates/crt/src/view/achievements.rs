@@ -50,7 +50,7 @@ fn shown(
         .enumerate()
         .filter(|(_, entry)| !entry.hidden)
         .map(|(at, entry)| {
-            let name = language.translate_inline_owned(&entry.name, None, None, None);
+            let name = language.data_text("achievement", &entry.name);
             (at, entry, name)
         })
         .collect();
@@ -112,7 +112,7 @@ fn goals(
         _ => YELLOW,
     };
     if let Some(text) = &goal.description {
-        let text = language.translate_inline_owned(text, None, None, None);
+        let text = language.data_text("achievement", text);
         add(text, color(done, false));
     }
     if let AchievementState::Achieved { at_seconds } = entry.state {
@@ -213,8 +213,7 @@ fn goals(
         let target = want.target.filter(|_| want.op != Comparison::Anything);
         let one = target.map_or(true, |n| n == 1);
         let name = names.and_then(|n| n.statistic_name(id, one)).unwrap_or(id);
-        let known = super::statistics::ROWS.iter().find(|row| row.0 == id);
-        let name = language.translate_inline_owned(name, None, None, known.map(|row| row.1));
+        let name = statistic_name(language, id, name);
         let text = match (target, ko) {
             (Some(n), _) => format!("{now}/{n} {name}"),
             (None, true) => format!("계기: {name}"),
@@ -224,6 +223,14 @@ fn goals(
         add(text, if met { GREEN } else { YELLOW });
     }
     lines
+}
+
+/// The words of a goal for a counted number.
+pub(super) fn statistic_name(language: Language, id: &str, name: &str) -> String {
+    match super::statistics::ROWS.iter().find(|row| row.0 == id) {
+        Some(row) => language.translate_inline_owned(name, None, None, Some(row.1)),
+        None => language.data_text("statistic", name),
+    }
 }
 
 fn when(seconds: u64, language: Language) -> String {

@@ -59,7 +59,20 @@ impl Language {
         if let Some(found) = self.lookup_inline(&kind.name, None, None) {
             return found;
         }
-        self.text(korean(&kind.id).unwrap_or(&kind.name), &kind.name)
+        let table = self.creation_fallback("zone", &kind.name, false);
+        self.text(korean(&kind.id).unwrap_or(table), &kind.name)
+    }
+
+    /// What the zone is for, or a short line where that has no Korean.
+    pub(super) fn zone_purpose(self, kind: &ZoneType) -> String {
+        let table = self.creation_fallback("zone", &kind.description, false);
+        let known = table != kind.description;
+        let ko = if known {
+            table
+        } else {
+            "이 영역 종류를 선택합니다."
+        };
+        self.translate_inline_owned(&kind.description, None, None, Some(ko))
     }
 
     /// The name that the player gave, or else what the zone is for.
@@ -408,12 +421,7 @@ pub(crate) fn content(game: &Session, menu: &PanelMenu, language: Language) -> L
             PanelRow::new(id, ["+", tr("새 영역", "new zone"), name])
         };
         row.detail = if scenario {
-            language.translate_inline_owned(
-                &kind.description,
-                None,
-                None,
-                Some("이 영역 종류를 선택합니다."),
-            )
+            language.zone_purpose(kind)
         } else {
             tr("칸을 골라 새 영역을 만듭니다.", &kind.description).to_owned()
         };

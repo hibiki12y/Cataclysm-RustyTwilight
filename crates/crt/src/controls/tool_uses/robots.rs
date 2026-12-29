@@ -18,7 +18,7 @@ pub(super) const SCREEN: Screen = Screen {
         let (ko, en) = match world.robot_denial(item)? {
             RobotDenial::Dead => {
                 let kind = world.instance(item)?.kind;
-                let name = |language: Language| language.item_name_of(world, kind);
+                let name = |language| crate::view::names::said_name(language, world, kind);
                 return Some((
                     format!("{}의 배터리가 다 되었습니다.", name(Language::Ko)),
                     format!("The {}'s batteries are dead.", name(Language::En)),
@@ -160,6 +160,13 @@ fn said(world: &World, lines: &[RobotLine], language: Language) -> String {
                 format!("A following {} goes into combat mode.", name(kind)),
             ),
             RobotLine::Lost => (LOST.0.into(), LOST.1.into()),
+            RobotLine::Starts(kind) => (
+                format!(
+                    "{}을(를) 재프로그래밍해 당신의 아군으로 삼으려 시도합니다.",
+                    name(kind)
+                ),
+                format!("You start reprogramming the {} into an ally.", name(kind)),
+            ),
             RobotLine::Attack(kind) => (
                 format!("{}에게 오버라이드 공격을 행합니다.", name(kind)),
                 format!("You unleash your override attack on the {}.", name(kind)),

@@ -45,10 +45,10 @@ fn reload<'a>(w: &World<'a>, mut fresh: World<'a>) -> World<'a> {
     fresh
 }
 
-/// Checks: unimplemented BN monster spells such as `conjoiner_heal` stay
-/// `AttackSupport::Missing` in `Catalog::special_attacks()`, while a valid
-/// damage spell is reported as `AttackSupport::Named`. Why: C06 only plays
-/// spells whose effects have rules. How: inspect `Catalog::special_attacks()`.
+/// Checks: a monster spell with a rule, such as `conjoiner_heal` of BN or a
+/// plain damage spell, is `AttackSupport::Named`, and one that only shows the
+/// map stays `AttackSupport::Missing`. Why: C06 only plays spells whose effects
+/// have rules. How: inspect `Catalog::special_attacks()`.
 #[test]
 fn bn_spell_support_matches_implemented_effects() {
     let support = |cat: &Catalog, monster, attack| {
@@ -58,7 +58,7 @@ fn bn_spell_support_matches_implemented_effects() {
     };
     assert_eq!(
         support(data(), "mon_zombie_conjoiner", "spell"),
-        Some(AttackSupport::Missing)
+        Some(AttackSupport::Named)
     );
     let custom = Catalog::from_json(
         &json!([
@@ -67,6 +67,9 @@ fn bn_spell_support_matches_implemented_effects() {
              "effect": "target_attack", "damage_type": "heat",
              "min_damage": 12, "max_damage": 12, "min_range": 4, "max_range": 4,
              "base_casting_time": 100, "flags": ["SILENT", "NO_FAIL", "NO_EXPLOSION_VFX"]},
+            {"type": "SPELL", "id": "chart", "name": {"str": "chart"},
+             "description": "test map", "valid_targets": ["none"], "effect": "map",
+             "min_aoe": 4, "max_aoe": 4},
             {"type": "MONSTER", "id": "caster", "name": "caster", "hp": 50, "speed": 100,
              "aggression": 100, "morale": 100, "vision_day": 40,
              "melee_dice": 1, "melee_dice_sides": 1, "melee_skill": 0, "dodge": 0,
@@ -74,6 +77,9 @@ fn bn_spell_support_matches_implemented_effects() {
              "special_attacks": [
                  {"type": "spell", "id": "bolt",
                   "spell_data": {"id": "fire_bolt", "min_level": 0, "hit_self": false},
+                  "cooldown": 20},
+                 {"type": "spell", "id": "chart",
+                  "spell_data": {"id": "chart", "min_level": 0, "hit_self": false},
                   "cooldown": 20}
              ]}
         ])
@@ -83,6 +89,10 @@ fn bn_spell_support_matches_implemented_effects() {
     assert_eq!(
         support(&custom, "caster", "bolt"),
         Some(AttackSupport::Named)
+    );
+    assert_eq!(
+        support(&custom, "caster", "chart"),
+        Some(AttackSupport::Missing)
     );
 }
 

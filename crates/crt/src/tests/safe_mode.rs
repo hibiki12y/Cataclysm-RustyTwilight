@@ -315,7 +315,7 @@ fn safe_mode_ignores_hidden_camouflage_monster_on_visible_tile() {
     let base = crt_core::Survivor::new(data);
     let spec: crt_core::MapSpec = serde_json::from_value(json!({
         "rows": vec![".".repeat(15); 15],
-        "fill_ter": "t_floor",
+        "fill_ter": "t_pavement",
     }))
     .unwrap();
     let mut world = crt_core::World::new(spec.build(data).unwrap(), Point { x: 7, y: 7 }).unwrap();

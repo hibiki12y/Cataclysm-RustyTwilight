@@ -735,6 +735,12 @@ impl Language {
         self.translate_inline_owned(&raw, None, None, None)
     }
 
+    /// A short text of the data from the loaded files, else from the table.
+    pub(super) fn data_text(self, group: &str, raw: &str) -> String {
+        let table = self.creation_fallback(group, raw, false);
+        self.translate_inline_owned(raw, None, None, (table != raw).then_some(table))
+    }
+
     /// Localized NPC dialogue / mission text (handles multi-line blocks and
     /// strips color markup or unsafe control characters).
     pub(super) fn dialogue_text(self, raw: &str) -> String {
