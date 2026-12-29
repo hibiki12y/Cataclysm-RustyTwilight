@@ -670,6 +670,11 @@ function isRedundantObjectiveLine(line, placeLabel, zoneLabel) {
   return rest.length === 0;
 }
 
+/** Scrolls the log to its end. Reads the layout, so call it once per frame. */
+export function showNewestMessage({ messageLog }) {
+  if (messageLog) messageLog.scrollTop = messageLog.scrollHeight;
+}
+
 /**
  * Renders the Cataclysm: BN sidebar matching `src/panels.cpp` row-for-row,
  * plus the floating `#look-overlay` box inside `#viewport-pane`.
@@ -1068,7 +1073,6 @@ export function renderSidebar(els, state, handlers = {}) {
       }
       els.messageLog.appendChild(li);
     }
-    els.messageLog.scrollTop = els.messageLog.scrollHeight;
   }
 
   // 12) Compass (`draw_compass_padding`): headings, symbols and names

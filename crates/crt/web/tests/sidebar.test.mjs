@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { sanitizePreferences, toggleSidebarPanel } from '../protocol.js';
+import { packTileKey, sanitizePreferences, toggleSidebarPanel } from '../protocol.js';
 import { renderMenuModal, renderSidebar } from '../panels.js';
 import {
   clockText, compassData, drawPixelMinimap, focusClass, headingIndex, hpBar, limbLabelClass, mendingBar,
@@ -103,6 +103,16 @@ test('the pixel minimap paints visible squares only', t => {
     ],
   }, { draw: () => true });
   assert.deepEqual(painted.map(([color]) => color), ['rgb(10 20 30)', '#ff0000', '#ffffff']);
+  // A frame from the server has a map of squares. Its list is built and
+  // sorted on demand, for tens of thousands of squares, so leave it alone.
+  const listed = painted.splice(0);
+  canvas.width = canvas.height = 30;
+  const cells = [[9, 9, 'shown'], [8, 9, 'memory'], [90, 9, 'shown']].map(([x, y, seen]) => [packTileKey(x, y), { seen, at: { x, y }, terrain }]);
+  drawPixelMinimap(canvas, {
+    ids: ['t_floor'], player: { at: { x: 9, y: 9 } }, npcs: [], monsters: [{ at: { x: 10, y: 9 } }],
+    cellMap: new Map(cells), get cells() { throw new Error('listed every square'); },
+  }, { draw: () => true });
+  assert.deepEqual(painted, listed);
 });
 
 /// A panel is switched off for the current layout only, and a saved value from

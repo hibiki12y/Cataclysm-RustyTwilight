@@ -26,6 +26,7 @@ import {
   renderQuestionModal,
   renderScreenModal,
   renderSidebar,
+  showNewestMessage,
   renderSlotModal,
   renderUtilityBar,
   resetTravelDialog,
@@ -249,6 +250,8 @@ let strideTimer = null;
 /** @type {number | null} */
 let rafId = null;
 let renderDirty = true;
+// Newer panels wait for the next frame to be measured.
+let panelsDirty = true;
 /** @type {AudioContext | null} */
 let audioCtx = null;
 
@@ -592,14 +595,26 @@ const sidebarHandlers = {
 };
 
 /**
- * Triggers a Canvas2D frame draw (looping only while camera easing is active).
+ * The parts of the sidebar that need its layout. Measuring in each reply
+ * made the browser lay out the page again for pictures nobody saw.
  */
-function scheduleRender() {
+function finishPanels() {
+  panelsDirty = false;
+  showNewestMessage(els);
+  if (els.bnMap?.clientHeight) drawPixelMinimap(els.bnMap, snapshot?.scene, renderer.atlas);
+}
+
+/**
+ * Triggers a Canvas2D frame draw (looping only while camera easing is active).
+ * @param {boolean} [map] false when only the panels changed
+ */
+function scheduleRender(map = true) {
   if (framed || accessEnded) return;
-  renderDirty = true;
+  renderDirty ||= map;
   if (rafId !== null) return;
   const frame = (nowMs) => {
     rafId = null;
+    if (panelsDirty) finishPanels();
     if (!renderDirty && !renderer.motion) return;
     renderDirty = false;
     const animating = renderer.render(snapshot, {
@@ -673,7 +688,7 @@ function updateUI() {
 
   renderSidebar(els, sidebarState(), sidebarHandlers);
   paintLookSheet();
-  if (els.bnMap?.clientHeight) drawPixelMinimap(els.bnMap, snapshot?.scene, renderer.atlas);
+  panelsDirty = true;
 
   // The server translates the entries. Switch the surrounding labels in
   // the same frame so a slow F2 reply never leaves a two-language sheet.
@@ -1460,6 +1475,8 @@ function handleServerMessage(msg) {
       };
       renderSidebar(els, sidebarState(), sidebarHandlers);
       paintLookSheet();
+      panelsDirty = true;
+      scheduleRender(false);
       break;
     }
   }
@@ -2302,6 +2319,8 @@ function dispatchLocalAction(action) {
     case 'toggle_minimap':
       showMinimap = !showMinimap;
       renderSidebar(els, sidebarState(), sidebarHandlers);
+      panelsDirty = true;
+      scheduleRender(false);
       break;
     case 'zoom_in':
       zoomBy(1);
@@ -2511,7 +2530,7 @@ if (typeof ResizeObserver === 'function') {
   }
   if (els.messageLog) {
     const logResizeObserver = new ResizeObserver(() => {
-      els.messageLog.scrollTop = els.messageLog.scrollHeight;
+      showNewestMessage(els);
     });
     logResizeObserver.observe(els.messageLog);
   }
