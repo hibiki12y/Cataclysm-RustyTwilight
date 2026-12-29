@@ -128,7 +128,8 @@ fn chart_never_accepts_a_hidden_or_changed_destination() {
 }
 
 /// Start from a surveyed outdoor square. The owner's next moves are
-/// private. Only the single stride before Escape survives a reload.
+/// private. Pause without advancing while the player decides to stop.
+/// Only the single stride before Escape may survive a reload.
 #[test]
 fn chart_walking_commits_only_real_strides_and_cancels_late_ticks() {
     let mut game = border();
@@ -150,12 +151,82 @@ fn chart_walking_commits_only_real_strides_and_cancels_late_ticks() {
     let step = table.walk.as_ref().unwrap().next(&game).unwrap();
     table.done(Command::Stride {}, &mut game);
     manual.key(step).unwrap();
-    assert!(table.walk.is_some());
+    let moving = wire(&table, &game, false)["status"]["route"].clone();
     table.press(Input::Esc, &mut game);
+    assert!(
+        table.walk.is_some(),
+        "Escape must ask before canceling travel"
+    );
+    let pending = wire(&table, &game, false)["status"]["route"].clone();
+    assert_eq!(pending["moving"], false);
+    assert!(pending["confirm_stop"].is_u64());
+    assert_eq!(pending["target"], moving["target"]);
+    assert_eq!(pending["steps"], moving["steps"]);
+    assert!(wire(&table, &game, true)["status"].get("route").is_none());
+    for command in [
+        Command::Stride {},
+        Command::StrideAhead {},
+        Command::Stop {},
+        Command::Walk {},
+    ] {
+        assert!(matches!(table.send(command, &mut game), Reply::Ignored));
+    }
+    assert_eq!(wire(&table, &game, false)["status"]["route"], pending);
+    assert!(checkpoint::encode(data, &game).unwrap() == checkpoint::encode(data, &manual).unwrap());
+    table.press(Input::Char('Y'), &mut game);
     assert!(table.walk.is_none());
     table.refused(Command::Stride {}, &mut game, Refused::NotNow);
     assert!(checkpoint::encode(data, &game).unwrap() == checkpoint::encode(data, &manual).unwrap());
     assert_eq!(position(&reload(&game)), position(&manual));
+}
+
+/// Declining a stop resumes exactly the same route. Repeated departure
+/// answers and answers from an older stop must not interrupt that walk.
+#[test]
+fn chart_stop_answers_belong_to_one_pause() {
+    let mut game = border();
+    let mut table = Table::new(&game);
+    table.type_keys("m4", &mut game);
+    request(&mut table, &mut game, None);
+    request(&mut table, &mut game, None);
+    let depart = travel(game.overmap_center(), game.map_travel.serial, Some(true));
+    table.done(depart.clone(), &mut game);
+    let route = |table: &Table| {
+        status(&table.slots, table.walk.as_ref(), None)
+            .route
+            .unwrap()
+    };
+    let moving = route(&table);
+    assert!(matches!(table.send(depart, &mut game), Reply::Ignored));
+    table.done(Command::Stop {}, &mut game);
+    let serial = route(&table).confirm_stop.unwrap();
+    let stale = Command::AnswerStop { serial, yes: true };
+    table.done(Command::AnswerStop { serial, yes: false }, &mut game);
+    assert!(matches!(
+        table.send(stale.clone(), &mut game),
+        Reply::Ignored
+    ));
+    assert_eq!(route(&table), moving);
+    for key in [Input::Char('N'), Input::Enter, Input::Esc] {
+        table.done(Command::Back {}, &mut game);
+        let paused = route(&table);
+        assert_ne!(paused.confirm_stop, Some(serial));
+        assert!(matches!(
+            table.send(stale.clone(), &mut game),
+            Reply::Ignored
+        ));
+        assert_eq!(route(&table), paused);
+        table.press(key, &mut game);
+        assert_eq!(route(&table), moving);
+    }
+    table.done(Command::Stop {}, &mut game);
+    let serial = route(&table).confirm_stop.unwrap();
+    let stop = Command::AnswerStop { serial, yes: true };
+    table.done(stop.clone(), &mut game);
+    assert!(table.walk.is_none());
+    table.done(Command::Restart {}, &mut game);
+    assert!(matches!(table.send(stop, &mut game), Reply::Ignored));
+    assert!(game.question.is_some());
 }
 
 /// Reach the center of an adjacent tile beyond the active rectangle.
@@ -206,6 +277,10 @@ fn chart_walk_follows_each_approved_tile_to_the_final_center() {
         table.done(Command::Stride {}, &mut game);
         if game.overmap_player() != from {
             visited.push(game.overmap_player());
+            if visited.len() == 1 {
+                table.press(Input::Esc, &mut game);
+                table.press(Input::Char('N'), &mut game);
+            }
         }
     }
     assert_eq!(visited, path);
@@ -288,10 +363,11 @@ fn chart_walk_returns_to_walking_only_when_the_survivor_departs() {
 }
 
 /// A monster seen before answering cancels departure. If it appears
-/// after departure, the next timer tick must stop before walking or firing.
+/// after departure, the next timer tick must stop before walking or firing,
+/// including when the monster appeared during a stop question.
 #[test]
 fn chart_checks_threats_both_at_confirmation_and_before_a_stride() {
-    for before in [false, true] {
+    for (before, paused) in [(true, false), (false, false), (false, true)] {
         let mut game = border();
         let mut table = Table::new(&game);
         let when = game.mission.world.elapsed_moves();
@@ -302,6 +378,9 @@ fn chart_checks_threats_both_at_confirmation_and_before_a_stride() {
         if !before {
             request(&mut table, &mut game, Some(true));
             assert!(table.walk.is_some());
+            if paused {
+                table.press(Input::Esc, &mut game);
+            }
         }
         let world = &mut game.mission.world;
         let mut enemy = world.player();
@@ -313,6 +392,9 @@ fn chart_checks_threats_both_at_confirmation_and_before_a_stride() {
             assert_eq!(game.map_travel.error, Some(TravelError::Blocked));
             assert!(!game.map_travel.confirm);
         } else {
+            if paused {
+                table.press(Input::Char('N'), &mut game);
+            }
             table.refused(Command::Stride {}, &mut game, Refused::WalkStopped);
         }
         assert!(table.walk.is_none());

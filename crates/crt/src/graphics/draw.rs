@@ -916,6 +916,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             target,
             steps,
             moving,
+            ..
         }) = route
         {
             self.fill(Rect::new(645, 705, 603, 69), PANEL)?;

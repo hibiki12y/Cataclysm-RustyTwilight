@@ -654,7 +654,7 @@ export function renderUtilityBar(els, state, handlers = {}) {
         els.routeText.textContent = `${tr(lang, '목표', 'To')} (${target.x},${target.y}) · ${route.steps.length}`;
       }
       if (els.btnWalk) {
-        els.btnWalk.hidden = Boolean(route.moving);
+        els.btnWalk.hidden = Boolean(route.moving || route.confirm_stop != null);
         els.btnWalk.disabled = !canMutate;
         els.btnWalk.textContent = tr(lang, '이동 시작', 'Walk');
         els.btnWalk.onclick = handlers.onWalk ?? null;
@@ -3935,11 +3935,14 @@ function travelDialog(modal, snapshot, lang, handlers) {
   const state = mapNotes.get(modal);
   const { sheet } = state;
   const t = (ko, en) => tr(lang, ko, en);
-  const title = t('목적지까지 이동하시겠습니까?', 'Travel to this destination?');
+  const title = sheet ? t('목적지까지 이동하시겠습니까?', 'Travel to this destination?')
+    : t('자동 이동을 취소하시겠습니까?', 'Cancel Auto-move?');
+  const commandFor = yes => sheet ? overmapTravelCommand(sheet, yes)
+    : { cmd: 'answer_stop', serial: state.stop, yes };
   const dialog = el('dialog', 'om-note-dialog om-travel-dialog');
   dialog.setAttribute('aria-label', title);
   dialog.appendChild(el('h2', 'dialog-title', title));
-  if (sheet.travel.overburdened === true) {
+  if (sheet?.travel.overburdened === true) {
     const warning = el('p', 'om-travel-warning bn-fg-lred', t(
       '짐이 너무 무겁습니다. 계속 걸으면 통증이 생길 수 있습니다.',
       'You are overburdened. Walking may be painful.'));
@@ -3947,11 +3950,11 @@ function travelDialog(modal, snapshot, lang, handlers) {
     dialog.setAttribute('aria-describedby', warning.id);
     dialog.appendChild(warning);
   }
-  dialog.appendChild(el('div', 'om-travel-destination', travelStatus(sheet, t)));
+  if (sheet) dialog.appendChild(el('div', 'om-travel-destination', travelStatus(sheet, t)));
   const choices = el('div', 'om-note-actions');
   const answer = yes => {
     if (mapNotes.get(modal) !== state || state.sent || !dialog.open) return;
-    const command = overmapTravelCommand(sheet, yes);
+    const command = commandFor(yes);
     if (!command || handlers.onCommand(command) === false) return;
     state.sent = true;
     dialog.setAttribute('aria-busy', 'true');
@@ -3961,7 +3964,7 @@ function travelDialog(modal, snapshot, lang, handlers) {
     const button = el('button', 'control-btn', label);
     button.type = 'button';
     button.setAttribute('aria-keyshortcuts', yes ? 'Shift+Y' : 'Shift+N Escape');
-    button.disabled = !overmapTravelCommand(sheet, yes);
+    button.disabled = !commandFor(yes);
     button.addEventListener('click', () => answer(yes));
     choices.appendChild(button);
     return button;
@@ -3970,8 +3973,9 @@ function travelDialog(modal, snapshot, lang, handlers) {
   const no = choice(false, t('N 아니요', 'N No'));
   no.autofocus = true;
   dialog.appendChild(choices);
-  dialog.appendChild(el('div', 'muted', t('← → 선택 · Enter 확인 · 대문자 Y/N · Esc 취소',
-    '← → Choose · Enter Confirm · Uppercase Y/N · Esc Cancel')));
+  dialog.appendChild(el('div', 'muted', sheet
+    ? t('← → 선택 · Enter 확인 · 대문자 Y/N · Esc 취소', '← → Choose · Enter Confirm · Uppercase Y/N · Esc Cancel')
+    : t('← → 선택 · Enter 확인 · 대문자 Y/N · Esc 계속 이동', '← → Choose · Enter Confirm · Uppercase Y/N · Esc Continue')));
   dialog.addEventListener('keydown', event => {
     event.stopPropagation();
     if (mapNotes.get(modal) !== state || !dialog.open) return;
@@ -5284,6 +5288,21 @@ function tradeFilter(snapshot, keepValue, lang, handlers) {
  * and fullscreen Overmap wrapper).
  */
 export function renderScreenModal(screenModal, snapshot, role, lang, handlers) {
+  // The same private question can survive a redraw or reconnect, but
+  // its buttons must not act on a later stop, even on the same route.
+  const stop = canSendCommand(role) && !handlers.deferTravel ? snapshot?.status?.route?.confirm_stop : null;
+  const previous = mapNotes.get(screenModal);
+  if (stop != null) {
+    if (previous?.stop === stop && (previous.sent || previous.lang === lang)) return;
+    resetTravelDialog(screenModal);
+    screenModal.hidden = false;
+    screenModal.textContent = '';
+    screenModal.dataset.frame = 'travel-stop';
+    mapNotes.set(screenModal, { stop, lang, confirming: true });
+    travelDialog(screenModal, snapshot, lang, handlers);
+    return;
+  }
+  if (previous?.stop != null) resetTravelDialog(screenModal);
   const showNotes = snapshot?.mode === 'overmap' && snapshot.overmap_mini?.kind === 'scenario' &&
     snapshot.map_notes && handlers.keymap !== 'crt' && canSendCommand(role) && !snapshot.map && !snapshot.list &&
     !snapshot.question && !snapshot.lesson && snapshot.status?.slots?.selected == null;

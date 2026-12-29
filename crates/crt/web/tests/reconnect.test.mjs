@@ -758,6 +758,52 @@ test('travel consumes held overmap keys before restoring gameplay bindings', asy
   assert.deepEqual(commands().slice(-2), [{ cmd: 'action', id: 'examine' }, { cmd: 'action', id: 'wear' }]);
 });
 
+/// Pause the real stride timer during an overmap stop question. Keep No
+/// focused across redraws and never send an old button's answer twice.
+test('overmap stop asks once and resumes the same route only after No', async t => {
+  const app = await client(t, { keymap: 'bn' });
+  const socket = app.open();
+  const frame = confirm_stop => welcome('player', { status: {
+    route: { moving: confirm_stop == null, confirm_stop, steps: [{ x: 4, y: 4 }] },
+  } });
+  const show = serial => socket.receive({ type: 'snapshot', snapshot: frame(serial).snapshot });
+  const dialog = () => app.elements.get('screen-modal').querySelector('.om-travel-dialog');
+  const commands = () => socket.sent.filter(m => m.type === 'command').map(m => m.command);
+  socket.receive(frame());
+  assert.equal(app.timers.size, 1);
+  app.key('Escape');
+  assert.deepEqual(commands(), [{ cmd: 'stop' }]);
+  assert.equal(app.timers.size, 0);
+  show(7);
+  const first = dialog();
+  assert(first?.open);
+  const [yes, no] = first.querySelector('.om-note-actions').children;
+  assert.equal(document.activeElement, no);
+  show(7);
+  assert.equal(dialog(), first);
+  assert.equal(app.timers.size, 0);
+  no.emit('click');
+  yes.emit('click');
+  assert.deepEqual(commands().slice(1), [{ cmd: 'answer_stop', serial: 7, yes: false }]);
+  assert.equal(app.timers.size, 0);
+  show();
+  assert.equal(first.open, false);
+  assert.equal(dialog(), null);
+  assert.equal(app.timers.size, 1);
+  app.key('Escape');
+  show(8);
+  yes.emit('click');
+  dialog().emit('keydown', {
+    key: 'Y', code: 'KeyY', shiftKey: true, preventDefault() {}, stopPropagation() {},
+  });
+  assert.deepEqual(commands().slice(2), [{ cmd: 'stop' }, { cmd: 'answer_stop', serial: 8, yes: true }]);
+  socket.receive({ type: 'snapshot', snapshot: welcome().snapshot });
+  assert.equal(dialog(), null);
+  assert.equal(app.timers.size, 0);
+  app.key('y', { code: 'KeyY', repeat: true });
+  assert.equal(commands().length, 4, 'holding the answer must not move diagonally');
+});
+
 /// Deliver a travel question to the actual client, disconnect while it
 /// is open and make sure the answer cannot become a movement on return.
 test('travel confirmation waits for a welcome and consumes a held answer across the map change', async t => {

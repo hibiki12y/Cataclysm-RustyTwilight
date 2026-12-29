@@ -1548,6 +1548,8 @@ body {
   outline: 2px solid var(--bn-yellow);
   outline-offset: -2px;
 }
+/* A stop question floats over the current walk, without the full chart. */
+.viewport-modal[data-frame="travel-stop"] { display: contents; }
 .om-travel-dialog {
   width: min(26rem, 95vw);
   overflow-wrap: anywhere;

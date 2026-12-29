@@ -476,6 +476,7 @@ function hasLocalOverlay() {
 
 function canUseMapPointer() {
   return snapshot?.map && !hasLocalOverlay() && !snapshot.question && !snapshot.lesson &&
+    snapshot.status?.route?.confirm_stop == null &&
     snapshot.status?.slots?.selected == null;
 }
 
