@@ -56,7 +56,7 @@ test('score tab headings use the translated labels and the supplied picks', t =>
     const list = { id: 'scoreboard', title: '점수', rows: [], tabs: { active, labels }, actions: available };
     const modal = el();
     renderListModal(modal, el(), { ...scenario, map: false, mode: 'panel', list }, role, 'ko', handlers);
-    const heading = find(modal, 'modal-title-wrap');
+    const heading = find(modal, 'frame-tabs');
     assert.equal(heading.attributes.role, 'group');
     assert.deepEqual(heading.children.map(tab => tab.textContent), labels);
     return heading.children;
@@ -961,7 +961,7 @@ test('the HUD and utility strip follow assigned and cleared gameplay keys', t =>
   prefs.bindings = { center: '', toggle_panel_adm: '', messages: '' };
   paint(frame);
   assert.equal(els.cameraCenter.title, 'Center camera');
-  assert.equal(els.hintLayout.textContent, 'Layout');
+  assert.equal(els.hintLayout.children.at(-1).textContent, 'Sidebar options');
   assert.equal(els.logTitle.title, 'Message log');
   prefs.bindings = {};
   paint(frame);

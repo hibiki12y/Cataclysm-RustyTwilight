@@ -897,3 +897,91 @@ test('vehicle plan zoom and held keys stay inside the inspection panel', async t
   app.key('z', { code: 'KeyZ' });
   assert.equal(width(), '64px');
 });
+
+/// A street seen in full. A crate stands on it, and water beyond the end.
+function streetFrame(fields = {}) {
+  const frame = welcome('player', { hud: { pace: { by: 'walking' } }, actions: [{ key: 'o', label: 'Open' }], ...fields });
+  const cells = [];
+  for (let x = 90; x < 112; x += 1) {
+    cells.push({ seen: 'shown', at: { x, y: 100 }, terrain: { id: x === 111 ? 1 : 0, glyph: '.' } });
+  }
+  frame.snapshot.scene = { ...frame.snapshot.scene, width: 240, height: 240, window: { origin: [-42, 60], padding: 60 },
+    ids: ['t_street', 't_water'], looks: { t_street: { color: 7, walk: true }, t_water: { color: 4 } },
+    cells, player: { at: { x: 100, y: 100 } } };
+  return frame;
+}
+
+/// Answer a step the way the server does: a delta that names what it left out.
+const stepReply = (frame, x, fields = {}) => ({ type: 'snapshot', snapshot: {
+  ...frame.snapshot, action: frame.snapshot.action + x, actions: undefined, overmap_mini: undefined,
+  same: ['actions', 'overmap_mini'], ...fields,
+  scene: { ...frame.snapshot.scene, delta: true, ids: undefined, looks: undefined, cells: [], player: { at: { x, y: 100 } } },
+} });
+
+/// The square in the middle of the view is the one that the survivor is drawn
+/// on. A click there names it, so the test can tell where that is.
+function drawnAt(app, socket) {
+  app.paint();
+  const canvas = app.elements.get('map-canvas');
+  canvas.emit('pointerdown', mouse(240, 160, { button: 0, buttons: 1 }));
+  canvas.emit('pointerup', mouse(240, 160, { button: 0 }));
+  const { command } = socket.sent.at(-1);
+  assert.equal(command.cmd, 'map_click');
+  return command.at[0];
+}
+
+/// Over a distant connection a step appears with the key press, and late
+/// replies confirm it without moving the picture back.
+test('steps are drawn at once and each reply confirms one of them', async t => {
+  const app = await client(t);
+  const socket = app.open();
+  const frame = streetFrame();
+  socket.receive(frame);
+  app.paint();
+  app.key('l');
+  app.key('ArrowRight');
+  app.key('l');
+  socket.receive(stepReply(frame, 101));
+  assert.equal(drawnAt(app, socket), 103);
+  socket.receive(stepReply(frame, 102));
+  socket.receive(stepReply(frame, 103));
+  assert.equal(drawnAt(app, socket), 103);
+});
+
+/// Safe mode refuses a step. The picture returns to the survivor and no
+/// longer runs ahead, until a step succeeds again.
+test('a refused step returns the view and stops guessing until one succeeds', async t => {
+  const app = await client(t);
+  const socket = app.open();
+  const frame = streetFrame();
+  socket.receive(frame);
+  app.paint();
+  app.key('l');
+  socket.receive({ ...stepReply(frame, 100), type: 'refused', code: 'not_now' });
+  app.key('l');
+  app.key('l');
+  socket.receive(stepReply(frame, 101));
+  // The first of the two succeeded, so the second is drawn ahead again.
+  assert.equal(drawnAt(app, socket), 102);
+});
+
+/// Holding a key repeats faster than a slow server answers. Past the limit
+/// the client waits, and a fresh press still goes out. Walking asks for no
+/// descriptions of squares on the way.
+test('a held key leaves a bounded number of steps unanswered', async t => {
+  const app = await client(t);
+  const socket = app.open();
+  const frame = streetFrame();
+  socket.receive(frame);
+  const before = socket.sent.length;
+  app.key('l');
+  for (let i = 0; i < 30; i += 1) app.key('l', { repeat: true });
+  assert.equal(socket.sent.length - before, 10);
+  assert(socket.sent.slice(before).every(message => message.type === 'command'));
+  socket.receive(stepReply(frame, 101));
+  app.key('l', { repeat: true });
+  app.key('l', { repeat: true });
+  assert.equal(socket.sent.length - before, 11);
+  app.key('l');
+  assert.equal(socket.sent.length - before, 12);
+});

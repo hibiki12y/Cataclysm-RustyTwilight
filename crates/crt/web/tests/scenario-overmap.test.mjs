@@ -212,32 +212,34 @@ test('unrecognized overmap rows keep the original screen and its actions', t => 
   }
 });
 
-test('the nine by nine minimap retains the survivor, mission and fog without hidden tooltips', t => {
+/// The sidebar shows the middle five by five tiles, as BN does.
+test('the minimap retains the survivor, mission and fog without hidden tooltips', t => {
   const el = documentFor(t);
   const bnOvermap = el();
   const tiles = Array.from({ length: 81 }, () => ({ mapped: true, glyph: 'F', fg: 2, label: 'forest' }));
-  tiles[0] = { mapped: false, glyph: 'H', label: 'hidden house' };
+  const at = (x, y) => (y + 2) * 9 + x + 2;
+  tiles[at(0, 0)] = { mapped: false, glyph: 'H', label: 'hidden house' };
   for (const [index, glyph] of [...'*^vH'].entries()) {
-    tiles[index + 1] = { mapped: false, target: true, glyph, label: 'hidden house' };
+    tiles[at(index + 1, 0)] = { mapped: false, target: true, glyph, label: 'hidden house' };
   }
-  tiles[19] = { mapped: true, target: true, glyph: '*', label: 'mission' };
+  tiles[at(0, 1)] = { mapped: true, target: true, glyph: '*', label: 'mission' };
   tiles[40] = { mapped: true, here: true, glyph: '@', label: 'shelter' };
   const snapshot = { hud: {}, overmap_mini: { kind: 'scenario', width: 9, height: 9, tiles } };
   renderSidebar({ bnOvermap }, { snapshot, prefs: { language: 'ko' } });
-  assert.equal(bnOvermap.className, 'bn-overmap om-cols-9');
-  assert.equal(bnOvermap.children.length, 81);
-  assert.equal(bnOvermap.children[0].textContent, '#');
+  assert.equal(bnOvermap.className, 'bn-overmap om-cols-5');
+  assert.equal(bnOvermap.children.length, 25);
+  assert.equal(bnOvermap.children[0].textContent, ' ');
   assert.equal(bnOvermap.children[0].title, undefined);
-  assert.equal(bnOvermap.children.slice(1, 5).map(node => node.textContent).join(''), '*^v#');
+  assert.equal(bnOvermap.children.slice(1, 5).map(node => node.textContent).join(''), '*^v ');
   for (const tile of bnOvermap.children.slice(1, 5)) assert.equal(tile.title, undefined);
-  assert.match(bnOvermap.children[19].className, /om-target/);
-  assert.match(bnOvermap.children[40].className, /om-here/);
-  assert.equal(bnOvermap.children[40].title, 'shelter');
-  assert.equal(bnOvermap.children[80].title, 'forest');
+  assert.match(bnOvermap.children[5].className, /om-target/);
+  assert.match(bnOvermap.children[12].className, /om-here/);
+  assert.equal(bnOvermap.children[12].title, 'shelter');
+  assert.equal(bnOvermap.children[24].title, 'forest');
   for (const glyph of ['^', 'v']) {
     tiles[40] = { here: true, target: true, glyph, label: 'shelter' };
     renderSidebar({ bnOvermap }, { snapshot, prefs: { language: 'ko' } });
-    const center = bnOvermap.children[40];
+    const center = bnOvermap.children[12];
     assert.equal(center.textContent, glyph);
     assert.match(center.className, /om-here/);
     assert.match(center.className, /om-target/);

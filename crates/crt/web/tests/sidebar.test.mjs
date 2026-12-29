@@ -1,0 +1,171 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { sanitizePreferences, toggleSidebarPanel } from '../protocol.js';
+import { renderMenuModal, renderSidebar } from '../panels.js';
+import {
+  clockText, compassData, drawPixelMinimap, focusClass, headingIndex, hpBar, limbLabelClass, mendingBar,
+  moodFace, moveSidebarCursor, nearbyOvermap, painLabel, panelShown, reserveClass, roundUp, SIDEBAR_PANELS, weatherClass,
+} from '../sidebar.js';
+
+function fakeDocument(t) {
+  const create = tag => ({
+    tag, children: [], dataset: {}, attributes: {}, content: '', className: '',
+    get textContent() { return this.content + this.children.map(child => child.textContent).join(''); },
+    set textContent(value) { this.content = value; this.children = []; },
+    get childNodes() { return this.children; },
+    appendChild(child) { this.children.push(child); return child; },
+    setAttribute(key, value) { this.attributes[key] = value; },
+    addEventListener(type, run) { if (type === 'click') this.click = run; },
+    querySelector() { return null; },
+  });
+  const old = globalThis.document;
+  globalThis.document = { createElement: create, createDocumentFragment: create };
+  t.after(() => { globalThis.document = old; });
+  return create;
+}
+
+const find = (node, cls) => [node, ...node.children.flatMap(child => find(child, cls))]
+  .filter((one, i) => i > 0 || one.className?.split(' ').includes(cls));
+
+/// The bars, colors and words must be the ones that BN prints. The expected
+/// values come from get_hp_bar, morale_emotion, focus_color and print_wv_vols.
+test('bars, colors and words follow the BN panels', () => {
+  const bar = (value, max) => hpBar(value, max).map(({ text, cls }) => `${text}:${cls.slice(6)}`).join('|');
+  assert.equal(bar(100, 100), '█████:green');
+  assert.equal(bar(50, 100), '██▅:yellow|..:white');
+  assert.equal(bar(1, 100), '▁:red|....:white');
+  assert.equal(bar(0, 100), '-----:gray');
+  assert.equal(mendingBar(45, 100)[0].text, '##===');
+  assert.equal(limbLabelClass({}), 'bn-fg-gray');
+  assert.equal(limbLabelClass({ bleeding: 1 }), 'bn-fg-red');
+  assert.equal(limbLabelClass({ bleeding: 1, infected: true }), 'bn-fg-yellow');
+  assert.deepEqual([100, 10, 0, -10, -50, -101].map(m => moodFace(m).face), ['8D', ':)', ':|', ':|', '):', 'D8']);
+  assert.deepEqual([24, 49, 74, 99, 100, 125].map(focusClass),
+    ['red', 'lred', 'yellow', 'gray', 'white', 'green'].map(c => `bn-fg-${c}`));
+  assert.equal(reserveClass({ value: 4, max: 10 }), 'bn-fg-yellow');
+  assert.deepEqual(painLabel(41, 'en'), { text: 'Distressing pain', cls: 'bn-fg-lred' });
+  assert.equal(painLabel(0, 'en').text, '');
+  assert.equal(weatherClass('constructor'), 'bn-fg-white');
+  assert.equal(clockText({ hour: 0, minute: 5, second: 9 }, 'en'), '12:05:09 AM');
+  assert.equal(clockText({ hour: 13, minute: 0, second: 0 }, 'ko'), '오후 1:00:00');
+  assert.equal(roundUp(24.01, 1), '24.1');
+  assert.equal(roundUp(2, 1), '2.0');
+});
+
+/// mon_info groups monsters by kind but shows every resident, and names only
+/// monsters. The headings must agree with direction_from.
+test('the compass groups creatures by heading as BN does', () => {
+  assert.deepEqual([[0, -5], [2, -5], [3, -5], [5, 0], [-4, -4], [0, 0]].map(([x, y]) => headingIndex(x, y)), [0, 0, 1, 2, 7, 8]);
+  const zombie = { kind: 'monster', name: 'zombie', glyph: 'Z', attitude: 'hostile', danger: 'light_gray', dy: 0 };
+  const { sectors, names } = compassData([
+    { ...zombie, dx: 3 }, { ...zombie, dx: 5 }, { ...zombie, dx: -5 },
+    { kind: 'npc', name: 'Robin', glyph: '@', attitude: 'neutral', dx: 2, dy: 0 },
+  ]);
+  assert.equal(sectors[2].symbols.map(s => s.glyph).join(''), 'Z@');
+  assert.equal(sectors[2].danger, true);
+  assert.equal(sectors[6].symbols.length, 1);
+  assert.deepEqual(names.map(n => [n.name, n.count, n.danger]), [['zombie', 3, 'bn-fg-gray']]);
+});
+
+/// The server sends nine by nine tiles and BN shows five by five. A mission
+/// outside that square must move to its edge, not disappear.
+test('the sidebar map keeps the middle and moves a far target to the edge', () => {
+  const tiles = Array.from({ length: 81 }, (_, i) => ({ mapped: true, glyph: String(i) }));
+  tiles[40] = { here: true, mapped: true, glyph: '+' };
+  tiles[4] = { target: true, mapped: true, glyph: '*', label: 'hidden house' };
+  const cells = nearbyOvermap({ width: 9, tiles });
+  assert.equal(cells.length, 25);
+  assert.equal(cells[0].glyph, '20');
+  assert.equal(cells[12].here, true);
+  assert.deepEqual(cells[2], { target: true, mapped: false, glyph: '*' });
+});
+
+/// The pixel map may only use squares in sight. A remembered square and one
+/// beyond the edge must not paint anything.
+test('the pixel minimap paints visible squares only', t => {
+  const painted = [];
+  const ctx = {
+    clearRect() {}, set fillStyle(color) { this.color = color; },
+    fillRect(...at) { painted.push([this.color, ...at]); },
+    getImageData: () => ({ data: new Uint8ClampedArray([10, 20, 30, 255]) }),
+  };
+  const canvas = { width: 30, height: 30, getContext: () => ctx };
+  const old = globalThis.document;
+  globalThis.document = { createElement: () => canvas };
+  t.after(() => { globalThis.document = old; });
+  const terrain = { id: 0 };
+  drawPixelMinimap(canvas, {
+    ids: ['t_floor'], player: { at: { x: 9, y: 9 } }, npcs: [], monsters: [{ at: { x: 10, y: 9 } }],
+    cells: [
+      { seen: 'shown', at: { x: 9, y: 9 }, terrain }, { seen: 'memory', at: { x: 8, y: 9 }, glyph: '#' },
+      { seen: 'shown', at: { x: 90, y: 9 }, terrain },
+    ],
+  }, { draw: () => true });
+  assert.deepEqual(painted.map(([color]) => color), ['rgb(10 20 30)', '#ff0000', '#ffffff']);
+});
+
+/// A panel is switched off for the current layout only, and a saved value from
+/// another version or a damaged store must not break the sidebar.
+test('panels are remembered for each layout', () => {
+  const prefs = sanitizePreferences({ sidebar_style: 'labels', hidden_panels: { labels: ['log', 'log', 7, '<b>'], bad: ['map'] } }, 'player');
+  assert.deepEqual(prefs.hidden_panels, { labels: ['log'] });
+  assert.equal(panelShown(prefs, 'log'), false);
+  assert.equal(panelShown({ ...prefs, sidebar_style: 'compact' }, 'log'), true);
+  assert.equal(toggleSidebarPanel(prefs, 'log'), undefined);
+  assert.deepEqual(toggleSidebarPanel(prefs, 'map'), { labels: ['log', 'map'] });
+});
+
+/// `}` opens BN's window: the cursor moves between the panels and the layouts,
+/// and a click does the same as TAB or RETURN.
+test('the sidebar options list panels and layouts', t => {
+  const modal = fakeDocument(t)();
+  const calls = [];
+  const cursor = moveSidebarCursor({ column: 0, row: 0 }, 'ArrowUp');
+  assert.deepEqual(cursor, { column: 0, row: SIDEBAR_PANELS.length - 1 });
+  assert.deepEqual(moveSidebarCursor(cursor, 'ArrowRight'), { column: 1, row: 0 });
+  assert.equal(moveSidebarCursor(cursor, 'x'), null);
+  const prefs = { language: 'en', sidebar_style: 'labels', hidden_panels: { labels: ['log'] } };
+  renderMenuModal(modal, { open: true, menuView: 'sidebar', sidebarCursor: cursor, prefs },
+    { onTogglePanel: id => calls.push(id), onSidebarStyle: id => calls.push(id) });
+  const rows = find(modal, 'sidebar-option').filter(node => node.tag === 'button' && node.className.includes('sidebar-option '));
+  assert.equal(rows.length, SIDEBAR_PANELS.length + 4);
+  assert.match(rows[SIDEBAR_PANELS.length - 1].textContent, /^>> Map$/);
+  const log = rows.find(row => row.textContent.trim() === 'Log');
+  assert.equal(log.attributes['aria-pressed'], 'false');
+  assert.match(log.className, /bn-fg-dgray/);
+  log.click();
+  rows.at(-1).click();
+  assert.deepEqual(calls, ['log', 'narrow']);
+});
+
+/// The Place and Movement rows already show the status line of the classic
+/// screen. It must not come back as a warning, but an objective must.
+test('the status line does not repeat as a warning', t => {
+  const create = fakeDocument(t);
+  const alerts = line => {
+    const bnAlerts = create();
+    renderSidebar({ bnAlerts }, {
+      prefs: { language: 'en' },
+      snapshot: { hud: { place: { label: 'evac shelter', z: 0 } }, screen: { objective: [{ text: line }] } },
+    });
+    return bnAlerts.children.map(node => node.textContent);
+  };
+  assert.deepEqual(alerts('evac shelter (169,267) Z+0  SAFE  Walking'), []);
+  assert.equal(alerts('Find the lab').length, 1);
+});
+
+/// BN has no description box while the survivor simply stands there. Pointing
+/// at the same square must still open it.
+test('the look box stays closed until the player points at a square', t => {
+  const lookOverlay = fakeDocument(t)();
+  const show = hovered => {
+    renderSidebar({ lookOverlay }, {
+      role: 'player', prefs: { language: 'en' }, hovered, inspectState: { x: 3, y: 4, text: 'wooden floor' },
+      snapshot: { map: true, mode: 'move', hud: {}, scene: { width: 9, height: 9, player: { at: { x: 3, y: 4 } } } },
+    });
+    return !lookOverlay.hidden;
+  };
+  assert.equal(show(null), false);
+  assert.equal(show({ x: 3, y: 4 }), true);
+});

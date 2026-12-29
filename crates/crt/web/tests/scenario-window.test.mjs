@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { inspectTarget, lookCursorFocus, mapClickCommand, packTileKey, pointedLookCommand, SceneReconstructor, translateDomKey } from '../protocol.js';
+import { commandStep, inspectTarget, lookCursorFocus, mapClickCommand, mapSquare, packTileKey, pointedLookCommand, restoreRepeats, SceneReconstructor, translateDomKey, Unanswered, walksFreely } from '../protocol.js';
 import { renderSidebar } from '../panels.js';
 import { buildRenderLayers, MapRenderer, Viewport } from '../renderer.js';
 
@@ -252,4 +252,75 @@ test('LOOK floor keys work independently of travel and never paint a duplicate a
   assert.equal(layers().length, 0);
   delete scene.window.look_dz;
   assert.deepEqual(layers().map(l => l.kind), ['player']);
+});
+
+/// A guess may only cross open ground in plain sight. Put one obstacle at a
+/// time on the next square but one and expect the survivor in front of it.
+test('steps ahead stop before anything that is not open ground', () => {
+  const renderer = new MapRenderer({ getContext: () => ({}) });
+  const street = (extra = {}, at4 = {}) => {
+    const scene = { ...edge('bn/start', 2, 0, [0, 0]), ids: ['t_street', 't_wall', 'f_chair', 'f_shelf'],
+      looks: { t_street: { color: 7, walk: true }, t_wall: { color: 7 }, f_chair: { color: 7, walk: true }, f_shelf: { color: 7 } },
+      cells: [2, 3, 4, 5].map(x => ({ seen: 'shown', at: { x, y: 0 }, terrain: { id: 0, glyph: '.' }, ...(x === 4 ? at4 : {}) })),
+      ...extra };
+    const read = new SceneReconstructor().apply(scene);
+    renderer.lastRememberedScene = null;
+    renderer.rememberShownCells(read, null);
+    return read;
+  };
+  const reach = scene => renderer.walkAhead(scene, [[1, 0], [1, 0], [1, 0]]).x;
+  assert.equal(reach(street()), 5);
+  assert.equal(reach(street({}, { furniture: { id: 2, glyph: '#' } })), 5);
+  for (const cell of [
+    { terrain: { id: 1, glyph: '#' } }, { furniture: { id: 3, glyph: '#' } }, { seen: 'memory', glyph: '.' },
+    { contents: { vehicle: {} } }, { contents: { trap: {} } }, { contents: { field: {} } },
+  ]) assert.equal(reach(street({}, cell)), 3, JSON.stringify(cell));
+  for (const kind of ['monsters', 'npcs']) assert.equal(reach(street({ [kind]: [{ at: { x: 4, y: 0 } }] })), 3, kind);
+  const aboard = street();
+  aboard.cellMap.get(packTileKey(2, 0)).contents = { vehicle: {} };
+  assert.equal(reach(aboard), 2);
+});
+
+/// The queue holds what the server has not answered. Steps after another
+/// command stay out of the picture, and so does everything after a stall.
+test('only confirmed kinds of steps count as steps ahead', () => {
+  let now = 0;
+  const queue = new Unanswered(() => now);
+  assert.deepEqual(commandStep({ cmd: 'press', key: 'up' }), [0, -1]);
+  assert.deepEqual(commandStep({ cmd: 'press', key: { char: 'n' } }), [1, 1]);
+  assert.equal(commandStep({ cmd: 'press', key: { char: 'toString' } }), null);
+  assert.equal(commandStep({ cmd: 'panel', id: 'look' }), null);
+  queue.sent([1, 0]);
+  queue.sent(null);
+  queue.sent([1, 0]);
+  assert.deepEqual(queue.steps(), [[1, 0]]);
+  queue.answered(true);
+  assert.deepEqual(queue.steps(), []);
+  assert.equal(queue.next(), null);
+  queue.answered(null);
+  assert.deepEqual(queue.steps(), [[1, 0]]);
+  now = 6000;
+  assert.deepEqual([queue.steps(), queue.count, queue.walking], [[], 0, false]);
+  // Crossing into the next area renames the square but does not move it.
+  assert.equal(mapSquare({ window: { origin: [0, 0] }, player: { at: { x: 180, y: 5 } } }),
+    mapSquare({ window: { origin: [120, 0] }, player: { at: { x: 60, y: 5 } } }));
+});
+
+/// A direction key drives a car, moves the LOOK cursor or answers a question.
+test('only a survivor on foot walks ahead', () => {
+  const free = { map: true, mode: 'move', hud: { pace: { by: 'walking' } }, scene: {} };
+  assert.equal(walksFreely(free), true);
+  for (const change of [
+    { mode: 'panel' }, { map: false }, { question: {} }, { lesson: {} }, { list: { id: 'look' } }, { grabbed: 'zombie' },
+    { hud: { pace: { by: 'driving' } } }, { hud: { pace: { by: 'passenger' } } }, { hud: { ...free.hud, finished: true } },
+    { status: { route: { moving: true } } }, { status: { slots: { selected: 0 } } }, { scene: { window: { look_dz: 1 } } },
+  ]) assert.equal(walksFreely({ ...free, ...change }), false, JSON.stringify(change));
+});
+
+/// The server names the parts it left out. Take them from the last frame.
+test('repeated parts of a frame come from the previous one', () => {
+  const last = { actions: [1], overmap_mini: { kind: 'scenario' }, secret: 1 };
+  assert.deepEqual(restoreRepeats({ action: 2, same: ['actions', 'overmap_mini', 'secret'] }, last),
+    { action: 2, actions: [1], overmap_mini: { kind: 'scenario' } });
+  assert.deepEqual(restoreRepeats({ actions: [2] }, last), { actions: [2] });
 });

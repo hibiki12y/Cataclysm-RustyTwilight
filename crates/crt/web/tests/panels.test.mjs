@@ -60,16 +60,19 @@ test('switching language updates toolbar names, tooltips and both states of safe
 
 test('the scenario compass uses the same directional sectors as nearby creatures', (t) => {
   const { element } = withDocument(t);
-  const arrows = (kind) => {
+  const headings = kind => {
     const bnCompass = element();
     const nearby = [[-8, 3], [-8, 4], [1, -6], [4, -6], [7, 1], [0, 0]]
-      .map(([dx, dy]) => ({ dx, dy, glyph: 'Z', name: 'zombie', dist: Math.round(Math.hypot(dx, dy)) }));
-    const snapshot = { hud: {}, overmap_mini: { kind }, nearby };
-    renderSidebar({ bnCompass }, { snapshot, prefs: { language: 'en' } });
-    return bnCompass.children.map(row => row.children[0].textContent);
+      .map(([dx, dy], i) => ({ dx, dy, glyph: 'abcdef'[i], name: `zombie ${i}` }));
+    renderSidebar({ bnCompass }, { snapshot: { hud: {}, overmap_mini: { kind }, nearby }, prefs: { language: 'en' } });
+    const [rose, names] = bnCompass.children;
+    assert.equal(names.children.length, 6);
+    return rose.children.map(cell => cell.children.map(node => node.textContent).join(''));
   };
-  assert.deepEqual(arrows('scenario'), ['←', '↙', '↑', '↗', '→', '·']);
-  assert.deepEqual(arrows('campaign'), ['↙', '↙', '↗', '↗', '↘', '·']);
+  // game::mon_info uses the same sectors in every kind of game.
+  for (const kind of ['scenario', 'campaign']) {
+    assert.deepEqual(headings(kind), ['North:c', 'NE:d', 'East:e', 'SE:', 'South:', 'SW:b', 'West:a', 'NW:']);
+  }
 });
 
 test('the overmap only suggests exit travel to players on the surface after closing the map', (t) => {
@@ -138,7 +141,7 @@ test('the minimap uses terrain colors without hiding the player, objectives or f
   assert.equal(player.className, 'om-cell om-here');
   assert.equal(target.className, 'om-cell om-target');
   assert.equal(unseen.className, 'om-cell om-unmapped');
-  assert.equal(unseen.textContent, '#');
+  assert.equal(unseen.textContent, ' ');
   assert.doesNotMatch(invalid.className, /xt-|om-target/);
 });
 
@@ -252,7 +255,10 @@ test('character tabs preserve the server cursor, training choice and explicit sk
   const render = (snapshot, role = 'player') => {
     modal.children = [];
     renderScreenModal(modal, snapshot, role, 'en', handlers);
-    return modal.children[0].children[1].children;
+    // The speed and the strip of notes cannot have the focus.
+    const order = ['stats', 'encumbrance', 'skills', 'traits', 'bionics', 'effects'];
+    const all = modal.children[0].children[1].children;
+    return order.map(name => all.find(box => box.attributes['data-box'] === name)).filter(Boolean);
   };
   const move = action => moveCharacterFocus(modal, 'sheet_' + action);
   const start = frame();
@@ -485,14 +491,14 @@ test('Esc exposes rule managers before saving and never runs game commands for a
   const handlers = { onPanel: id => chosen.push(id), onActions: () => chosen.push('actions') };
   const menu = role => buildPauseMenuItems({ role, snapshot }, handlers);
   const items = menu('player');
-  assert.deepEqual(items.slice(0, 8).map(row => row.key), ['0', '?', 'o', '1', '2', 'a', 's', 'S']);
-  for (const key of ['1', '2', 'a']) items.find(row => row.key === key).run();
+  assert.deepEqual(items.slice(0, 8).map(row => row.key), ['0', '1', '2', '3', '5', '9', 'a', 'S']);
+  for (const key of ['3', '5', '9']) items.find(row => row.key === key).run();
   assert.deepEqual(chosen, ['pickup-rules', 'safe_mode', 'actions']);
   const watch = menu('watch');
-  for (const key of ['1', '2', 'a', 's', 'S', 'F3', 'l', 'r', 'q']) {
+  for (const key of ['3', '5', '9', 'a', 'S', 'F3', 'l', 'r', 'q']) {
     assert(!watch.some(row => row.key === key && !row.disabled), key);
   }
-  assert(watch.some(row => row.key === 'o' && !row.disabled));
+  assert(watch.some(row => row.key === '2' && !row.disabled));
 });
 
 test('crafting separates selection from confirmation and locks stale picks in a filter or watch view', t => {

@@ -95,7 +95,8 @@ export function connection(mask) {
 }
 
 /**
- * BN vehicle sprite lists are ordered north, west, south, east.
+ * BN vehicle sprite lists are ordered north, west, south, east. A diagonal
+ * vehicle leans to the north or the south, as in BN tileray::dir4.
  * Matches graphics/terrain.rs vehicle().
  * @param {string} facing
  * @returns {number}
@@ -103,13 +104,12 @@ export function connection(mask) {
 export function vehicleRotation(facing) {
   switch (facing) {
     case 'west':
-    case 'north_west':
       return 1;
     case 'south':
+    case 'south_east':
     case 'south_west':
       return 2;
     case 'east':
-    case 'south_east':
       return 3;
     default:
       return 0;
@@ -353,6 +353,7 @@ function parseArt(rootTile) {
    *   fg: Sprites,
    *   bg: Sprites,
    *   rotates: boolean,
+   *   seeThrough?: boolean,
    *   connections: Map<string, ArtEntry>,
    * }} ArtEntry
    */
@@ -361,6 +362,7 @@ function parseArt(rootTile) {
     fg: Sprites.read(rootTile.fg),
     bg: Sprites.read(rootTile.bg),
     rotates: rootTile.rotates === true,
+    seeThrough: rootTile.has_om_transparency === true,
     connections: new Map(),
   };
   /** @type {Array<{ src: Record<string, any>, dst: ArtEntry, depth: number }>} */
@@ -833,6 +835,16 @@ export class TileAtlas {
    */
   has(id) {
     return typeof id === 'string' && this.index.has(id);
+  }
+
+  /**
+   * An overmap roof or open air whose sprite shows the floor below it.
+   * @param {string} id
+   * @returns {boolean}
+   */
+  seeThrough(id) {
+    const idx = this.index.get(id);
+    return idx !== undefined && this.art[idx].seeThrough === true;
   }
 
   /**
