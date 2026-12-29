@@ -154,6 +154,8 @@
   During a W walk, decline a stop and press Esc again before moving.
   Send the first answer again. The new question must stay open, and a
   queued stride must leave the position and clock unchanged.
+  In `web-bn-walking.mjs`, check that Esc keeps the pending route.
+  Release delayed strides after the player confirms the stop.
   In a terminal, compare the save at a W question with the save on the
   same open chart. The mode persists, the preview and question do not.
   Compare the final timed walk with a manual trip, including a narrow
