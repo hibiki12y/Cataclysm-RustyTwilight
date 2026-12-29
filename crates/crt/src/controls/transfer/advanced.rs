@@ -643,9 +643,7 @@ fn batch(game: &mut Session, row: u64, text: &str, include_edges: bool) -> Resul
         } else {
             world.transfer(place.place, what, to.place)?
         };
-        total.moved = total.moved.saturating_add(report.moved);
-        total.left = total.left.saturating_add(report.left);
-        total.reason = total.reason.or(report.reason);
+        total.add(report);
         if world.hp() == 0
             || world.player() != here
             || report.reason == Some(crt_core::TransferStays::Interrupted)

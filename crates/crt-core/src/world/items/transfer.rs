@@ -14,7 +14,7 @@ use std::cmp::Reverse;
 use anyhow::{ensure, Context, Result};
 
 use super::{has_flag, overflow::MAX_ITEMS_IN_SQUARE, World};
-use crate::{world::gates, ItemInstance, Point};
+use crate::{world::gates, Item, ItemInstance, Point};
 
 /// The load of a pane of the advanced inventory. Only a survivor has a limit
 /// of the weight.
@@ -67,6 +67,26 @@ pub struct TransferReport {
     pub moved: u32,
     pub left: u32,
     pub reason: Option<TransferStays>,
+    /// The type of all that moved. None if it was more than one.
+    pub kind: Option<Item>,
+}
+
+impl TransferReport {
+    /// Count what moved, and forget the type once another one joins.
+    fn count(&mut self, units: u32, kind: Option<Item>) {
+        if units > 0 {
+            let same = self.moved == 0 || self.kind == kind;
+            self.kind = kind.filter(|_| same);
+            self.moved = self.moved.saturating_add(units);
+        }
+    }
+
+    /// Add what the same command moved from another place.
+    pub fn add(&mut self, other: Self) {
+        self.count(other.moved, other.kind);
+        self.left = self.left.saturating_add(other.left);
+        self.reason = self.reason.or(other.reason);
+    }
 }
 
 /// BN pickup::cost_to_move_item times the distance. The limit comes first.
