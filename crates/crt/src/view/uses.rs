@@ -26,6 +26,11 @@ const LABELS: &[(&str, &str)] = &[
     ("Install bionic", "바이오닉 이식하기"),
     ("Mask scent", "체취 가리기"),
     ("Create a moving hologram", "움직이는 홀로그램 만들기"),
+    ("Take specimen sample", "복제 대상 샘플 획득"),
+    (
+        "Extract data from memory banks",
+        "기억 저장소에서 정보 추출하기",
+    ),
     ("Read", "읽기"),
     ("Shave", "면도하기"),
     ("Trim the hair", "머리 다듬기"),
@@ -879,6 +884,10 @@ fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -
         UseDenial::CannotDismantle => (
             "지금은 풀 수 없습니다.".to_owned(),
             "You cannot take it apart now.".to_owned(),
+        ),
+        UseDenial::NothingHere => (
+            format!("{item}(을)를 여기에서 쓸만한 용도가 떠오르지 않습니다."),
+            format!("There's nothing to use the {item} on here."),
         ),
         UseDenial::KnownStyle => (
             "이미 익힌 무술입니다.".to_owned(),
