@@ -372,8 +372,9 @@ fn meal_answer(cmd: Command, asks: bool) -> Command {
         Command::Press {
             key: Input::Char('y' | 'Y'),
         } => true,
+        Command::Press { key: Input::Enter } => false,
         Command::Press {
-            key: Input::Enter | Input::Char(' ' | '.'),
+            key: Input::Char(' ' | '.'),
         } if asks => false,
         _ => return cmd,
     };
@@ -495,7 +496,7 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
         meal_answer(cmd, game.mission.scenario_world())
     } else {
         let cmd = crate::controls::interrupt::answering(game, cmd);
-        crate::controls::gadget_uses::answering(game, cmd)
+        crate::view::panels::answering(game, cmd)
     };
     let act = match cmd {
         Command::Press { key } => if desk.slots.selected.is_some() {

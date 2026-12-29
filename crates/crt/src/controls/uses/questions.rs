@@ -195,10 +195,10 @@ mod tests {
         for (language, words, no) in [(Language::Ko, ko, "아니오"), (Language::En, en, "No")] {
             let page = list(game, &game.panel, language);
             assert_eq!(page.title, words);
-            let chosen = page.rows.iter().find(|row| Some(row.id) == game.panel.row);
-            assert_eq!(chosen.expect("a chosen answer").cells[0], no);
             let shown = Snapshot::for_web(game, Default::default(), language);
             let rows = shown.list.expect("a list").rows;
+            let chosen: Vec<_> = rows.iter().filter(|row| row.selected).collect();
+            assert!(chosen.len() == 1 && chosen[0].cells[0] == no, "{chosen:?}");
             let answers =
                 |command: &Command| matches!(command, Command::Choose { action: '.', .. });
             assert!(rows.len() == 2 && rows.iter().all(|row| answers(&row.command)));

@@ -515,7 +515,7 @@ impl View {
             labels.push(self.paint(
                 if blocked > 0 { WATER } else { DANGER },
                 if self.language.korean() {
-                    format!("피격 {part} 막음 {blocked}")
+                    format!("피격 {part} 막기 {blocked}")
                 } else {
                     format!("Last  {part}  Block {blocked}")
                 },

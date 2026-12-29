@@ -200,6 +200,8 @@ fn past_messages_are_read_and_searched() {
     let mut searches = vec![
         ("식 17", "소식 17번", "News 17!"),
         ("NEWS 23", "소식 23번", "News 23!"),
+        ("부정적", "천장이", "The roof"),
+        // The word from before the log used those of BN still finds the kind.
         ("위험", "천장이", "The roof"),
         ("bad", "천장이", "The roof"),
     ];
@@ -214,6 +216,7 @@ fn past_messages_are_read_and_searched() {
         let list =
             serde_json::to_value(Snapshot::new(&game, Status::default(), Language::En)).unwrap();
         assert_eq!(list["list"]["rows"].as_array().unwrap().len(), 1, "{word}");
+        assert!(!list["list"]["rows"].to_string().contains("위험"), "{word}");
         // The search ends with the list.
         table.press(Input::Esc, &mut game);
         table.type_keys("\\", &mut game);

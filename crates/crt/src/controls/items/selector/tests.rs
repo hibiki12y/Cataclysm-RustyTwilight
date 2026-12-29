@@ -198,7 +198,12 @@ fn filtered_nearby_meal_keeps_its_warning_and_source() {
     assert!(run.menu.confirm_meal);
     let mut copy = reload(&run);
     assert_same(&run, &copy, "nearby meal warning");
+    let uneaten = copy.commands().to_owned();
     desk.press(Input::Enter, &mut copy);
+    assert!(!copy.menu.confirm_meal, "Enter says No, as in BN");
+    assert_eq!(copy.commands(), uneaten);
+    let mut copy = reload(&run);
+    desk.press(Input::Char('y'), &mut copy);
     assert!(copy.commands().ends_with(&format!(",{apple}!.")));
     let (mut replayed, _) = start();
     replayed.replay(copy.commands()).unwrap();

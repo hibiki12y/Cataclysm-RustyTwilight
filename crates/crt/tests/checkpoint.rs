@@ -14,6 +14,8 @@ mod community;
 mod compatibility;
 #[path = "checkpoint/crafting.rs"]
 mod crafting;
+#[path = "checkpoint/deployed.rs"]
+mod deployed;
 #[path = "checkpoint/direct.rs"]
 mod direct;
 #[path = "checkpoint/flames.rs"]

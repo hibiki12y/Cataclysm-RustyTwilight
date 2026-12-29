@@ -1,7 +1,7 @@
 //! BN `iexamine` asks one yes/no question about an object with a single use,
 //! and says why when the survivor cannot use it. An object with several uses
 //! keeps its list.
-use anyhow::{Context, Result};
+use anyhow::{ensure, Result};
 use crt_core::{
     work::{Offer, Words},
     Definition, Point, World,
@@ -262,8 +262,7 @@ pub(super) fn of(
 impl Question {
     pub(super) fn list(self, language: Language, can_take: bool) -> ListPanel {
         let mut list = ListPanel::new(EXAMINE.id, &self.title);
-        option(&mut list, self.row, 'y', language.text("예", "Yes"));
-        option(&mut list, LEAVE, 'n', language.text("아니오", "No"));
+        examine::query_yn(&mut list, self.row, LEAVE, language);
         if can_take {
             option(
                 &mut list,
@@ -368,9 +367,9 @@ impl Session<'_> {
             return Ok(());
         };
         let jobs = examine::offers(self, at);
-        let Some(offer) = again(&jobs).filter(|o| o.job.id == job) else {
+        if !again(&jobs).is_some_and(|o| o.job.id == job) {
             return Ok(());
-        };
+        }
         self.open_panel(EXAMINE.id)?;
         self.panel.cursor = None;
         self.panel.pages = vec![
@@ -383,7 +382,7 @@ impl Session<'_> {
                 row: AGAIN,
             },
         ];
-        self.panel.row = Some(offer.row());
+        self.panel.row = None;
         Ok(())
     }
 
@@ -393,8 +392,9 @@ impl Session<'_> {
         self.panel.pages.push(Page { key: row, row });
         self.panel.read = 0;
         self.panel.filter.clear();
+        self.panel.row = None;
         let list = examine::list(self, at, Language::En);
-        self.panel.row = list.rows.first().map(|r| r.id);
-        self.panel.row.context("no hacking question").map(drop)
+        ensure!(!list.rows.is_empty(), "no hacking question");
+        Ok(())
     }
 }

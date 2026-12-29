@@ -161,7 +161,7 @@ fn edge_examine_curtains_keeps_the_prompt_view_and_messages() {
         let list = current(&copy, lang).unwrap();
         assert_eq!(
             list.title,
-            lang.text("커튼을 어떻게 하시겠습니까?", "Do what with the curtains?")
+            lang.text("커튼으로 뭘 할까요?", "Do what with the curtains?")
         );
         assert_eq!(list.rows.len(), 2);
         assert!(list.rows[0].selected && list.rows[0].enabled);
@@ -222,7 +222,7 @@ fn edge_examine_curtains_disables_peek_when_drawn_back() {
     table.press(Input::Esc, &mut game);
     assert_eq!(game.mode, Mode::Move);
     assert_eq!(message(&game, Language::En), "Never mind.");
-    assert_eq!(message(&game, Language::Ko), "그만둡니다.");
+    assert_eq!(message(&game, Language::Ko), "아무것도 하지 않습니다.");
     assert!(game.mission.world.neighbor_curtain(dir).is_some());
     assert_eq!(game.mission.world.elapsed_moves(), before);
     table.press(Input::Enter, &mut copy);
@@ -473,10 +473,10 @@ fn edge_examine_reports_a_known_trap_before_the_item() {
         assert_eq!(list.rows.len(), 2);
         assert_eq!(list.rows[0].shortcut, Some('y'));
         assert_eq!(list.rows[1].shortcut, Some('n'));
-        assert!(list.rows[0].selected);
+        assert!(list.rows[1].selected);
     }
     let mut table = Table::new(&game);
-    table.press(Input::Char('N'), &mut game);
+    table.press(Input::Enter, &mut game);
     table.press(Input::Esc, &mut copy);
     for state in [&game, &copy] {
         assert_eq!(state.mode, Mode::Move);
@@ -495,7 +495,7 @@ fn edge_examine_reports_a_known_trap_before_the_item() {
     );
 }
 
-/// A web click, Enter, Y and replay all take down the same board once.
+/// A web click, Up with Enter, Y and replay all take down the same board once.
 /// The component stays beside the rag on the original map, including on load.
 #[test]
 fn edge_examine_disarm_restores_the_actual_trap_and_rejects_duplicate_clicks() {
@@ -522,6 +522,7 @@ fn edge_examine_disarm_restores_the_actual_trap_and_rejects_duplicate_clicks() {
     let mut enter = reload(&game);
     let mut key = reload(&game);
     table.done(click.clone(), &mut game);
+    table.press(Input::Up, &mut enter);
     table.press(Input::Enter, &mut enter);
     table.press(Input::Char('Y'), &mut key);
     replay.replay(&game.commands()[offset..]).unwrap();

@@ -295,14 +295,7 @@ impl Topics {
             category.extend(lines.filter(|line| !line.is_empty()));
         }
         let mut wanted: Vec<String> = Vec::new();
-        for topic in self.topics.values() {
-            topic.line.visit(&mut |line| tags(line, &mut wanted));
-            let repeats = topic.repeats.iter().map(|r| &r.reply);
-            for reply in topic.replies.iter().chain(repeats) {
-                tags(&reply.text.yes, &mut wanted);
-                tags(&reply.text.no, &mut wanted);
-            }
-        }
+        self.texts(&mut |text| tags(text, &mut wanted));
         while let Some(tag) = wanted.pop() {
             if self.snippets.contains_key(&tag) {
                 continue;
@@ -315,6 +308,19 @@ impl Topics {
                 self.snippets.insert(tag, lines);
             }
         }
+    }
+
+    /// The texts of all lines, replies and the snippets for their tags.
+    pub(super) fn texts<'a>(&'a self, see: &mut impl FnMut(&'a str)) {
+        for topic in self.topics.values() {
+            topic.line.visit(see);
+            let repeats = topic.repeats.iter().map(|r| &r.reply);
+            for reply in topic.replies.iter().chain(repeats) {
+                see(&reply.text.yes);
+                see(&reply.text.no);
+            }
+        }
+        self.snippets.values().flatten().for_each(|line| see(line));
     }
 
     pub(super) fn get(&self, id: &str) -> Option<&Topic> {

@@ -185,3 +185,60 @@ fn a_nested_companion_menu_cannot_push_the_selected_dog() {
     }
     push_hint(&game, true);
 }
+
+/// A key, a click on the pet and a walk to a square behind it all have to
+/// leave the pet alone. Take the first dog of the pen only, compare its health
+/// after each way, and read BN's line in both languages.
+#[test]
+fn no_way_of_walking_hits_a_pet() {
+    use crate::client::{
+        pointer::{click, Act},
+        walk::Walk,
+        Button, Command,
+    };
+    let start = pen_with("walk-into-pet", Start::default(), |save| {
+        save["active_monsters"].as_array_mut().unwrap().truncate(1);
+    });
+    let here = start.mission.world.player();
+    let there = here.neighbor(Direction::East).unwrap();
+    let behind = there.neighbor(Direction::East).unwrap();
+    let dog = |s: &Session| {
+        let [dog] = s.mission.world.monsters() else {
+            panic!("one dog")
+        };
+        assert_eq!(dog.hp, 20);
+        assert_ne!(dog.position, s.mission.world.player());
+        dog.position
+    };
+
+    let act = click(&start, None, there, Button::Primary);
+    assert_eq!(act, Some(Act::Command(Command::Key { key: '6' })));
+    let mut s = Session::new(start.mission.clone());
+    s.key('6').unwrap();
+    assert_eq!(s.mission.world.player(), there);
+    assert_eq!(dog(&s), here);
+    for (language, head, tail) in [
+        (Language::Ko, "", "와(과) 자리를 바꾸었습니다."),
+        (Language::En, "You displace the ", "."),
+    ] {
+        let species = language.monster_name_by_id(s.mission.world.map().catalog(), "mon_dog");
+        let line = format!("{head}{species}: Juniper{tail}");
+        let told = s.visible_messages();
+        let told: Vec<_> = told.map(|(_, e)| e.message.text(language)).collect();
+        assert!(told.contains(&line.as_str()), "{line} {told:?}");
+    }
+    dog(&reload(&s));
+
+    for target in [there, behind] {
+        let mut s = Session::new(start.mission.clone());
+        let mut walk = Walk::plan(&s, target).unwrap();
+        while let Some(key) = walk.next(&s) {
+            s.key(key).unwrap();
+            dog(&s);
+            if !walk.advance(&s) {
+                break;
+            }
+        }
+        assert_eq!(s.mission.world.player(), target);
+    }
+}

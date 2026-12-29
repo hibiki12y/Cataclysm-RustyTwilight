@@ -11,7 +11,7 @@ use crate::mission::CampaignRules;
 use crate::view::community::topics::{self, Outcome};
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::community::{
-    MissionDefinition, MissionTopic, NpcAction, NpcReport, QuestStatus, TalkMenu,
+    MissionDefinition, MissionTopic, NpcAction, NpcReport, QuestStatus, Speech, TalkMenu,
 };
 use crt_core::gates;
 use serde::{Deserialize, Serialize};
@@ -30,7 +30,7 @@ pub(crate) const TALK: PanelDef = PanelDef {
 /// text so changing the language also translates earlier exchanges.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Exchange {
-    pub line: String,
+    pub line: Speech,
     pub reply: crt_core::community::TalkReply,
 }
 
@@ -113,6 +113,7 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     let teaches = |npc: &Npc| CommunityMenu::default().can_browse_skills(world, npc);
     let nothing = train && !world.npc(id).is_some_and(teaches);
     let message = topics::result(
+        game.mission.world.map().catalog(),
         &Outcome {
             name: &name,
             trial,
@@ -153,7 +154,7 @@ impl Session<'_> {
             .into_iter()
             .position(|r| r == row)?;
         Some(Exchange {
-            line: view.line,
+            line: view.speech,
             reply: view.replies.into_iter().nth(index)?,
         })
     }
@@ -250,7 +251,7 @@ pub(super) enum Reading {
 }
 
 #[derive(Serialize)]
-pub(crate) struct Speech<'a> {
+pub(crate) struct MissionSpeech<'a> {
     pub mission: &'a str,
     pub name: &'a str,
     pub topic: MissionTopic,
@@ -367,7 +368,7 @@ impl CommunityMenu {
         self.reading.is_some()
     }
 
-    pub(crate) fn speech<'a>(&self, game: &'a Mission, npc: &Npc) -> Option<Speech<'a>> {
+    pub(crate) fn speech<'a>(&self, game: &'a Mission, npc: &Npc) -> Option<MissionSpeech<'a>> {
         use MissionTopic::*;
         if !self.supports_dialogue(game, npc)
             || !matches!(
@@ -424,7 +425,7 @@ impl CommunityMenu {
         } else {
             None
         };
-        Some(Speech {
+        Some(MissionSpeech {
             mission: &def.id,
             name: if def.name.trim().is_empty() {
                 &def.id

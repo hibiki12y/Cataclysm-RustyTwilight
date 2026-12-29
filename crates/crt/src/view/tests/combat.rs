@@ -423,7 +423,7 @@ fn shield_wear_does_not_truncate_the_block_on_the_map() {
         game.key('.').unwrap();
         for lang in [Language::Ko, Language::En] {
             let target = lang.body_part(part);
-            let amount = format!("#1 {} {prevented} {target}", lang.text("막음", "blocked"));
+            let amount = format!("#1 {} {prevented} {target}", lang.text("막기", "blocked"));
             let (warning, state) = match wear {
                 Some(n) => (
                     lang.text("방어구 손상", "Armor wear"),

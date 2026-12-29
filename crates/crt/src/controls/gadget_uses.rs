@@ -16,7 +16,6 @@ use super::{
     PanelMenu, Session,
 };
 use crate::{
-    client::{Command, Input},
     messages::Message,
     view::{
         marks::Tone,
@@ -119,11 +118,6 @@ impl Key {
         page << PAGE_SHIFT | self.color << COLOR_SHIFT | self.tool << TOOL_SHIFT | self.payload
     }
 
-    /// Whether the page asks yes or no, as BN's `query_yn`.
-    fn asks(self) -> bool {
-        matches!(self.page, Page::Bury | Page::Ask)
-    }
-
     /// The row with this answer.
     fn answered(self, answer: u64) -> Self {
         let question = self.color >> QUESTION_SHIFT << QUESTION_SHIFT;
@@ -164,40 +158,6 @@ pub(super) fn ask_page(question: Question, item: u64, payload: u64) -> Option<St
 /// As [`ask_page`], for a use on a square.
 pub(super) fn ask_page_at(question: Question, item: u64, at: Point) -> Option<Step> {
     ask_page(question, item, packed(at))
-}
-
-/// The page of the use menu that asks yes or no, if one is open.
-fn asking(menu: &PanelMenu) -> Option<Key> {
-    let ours = [PANEL.id, super::uses::actions::PANEL.id].contains(&menu.id.as_str());
-    Key::read(menu.pages.last()?.key).filter(|key| ours && key.asks())
-}
-
-/// The row that a page starts on, if that is not the first one. BN's `query_yn`
-/// starts on No.
-pub(crate) fn first_choice(menu: &PanelMenu) -> Option<u64> {
-    Some(asking(menu)?.answered(NO).row())
-}
-
-/// Esc and the button beside it answer No when a page asks yes or no, as in
-/// BN's `query_yn`: a trap is then set in the open.
-pub(crate) fn answering(game: &Session, command: Command) -> Command {
-    if !matches!(
-        command,
-        Command::Back {} | Command::Press { key: Input::Esc }
-    ) {
-        return command;
-    }
-    let menu = game
-        .panel()
-        .filter(|menu| menu.edit.is_none() && menu.cursor.is_none());
-    let Some((menu, key)) = menu.and_then(|menu| Some((menu, asking(menu)?))) else {
-        return command;
-    };
-    Command::Choose {
-        panel: menu.id.clone(),
-        row: key.answered(NO).row(),
-        action: '.',
-    }
 }
 
 fn packed(at: Point) -> u64 {
@@ -948,7 +908,7 @@ pub(crate) fn page(game: &Session, menu: &PanelMenu, language: Language) -> Opti
             list.action('.', tr("결정", "Choose"));
             list.action('y', tr("예", "Yes"));
             list.action('n', tr("아니오", "No"));
-            list.escape = Some(tr("아니오", "No"));
+            list.query_yn(key.answered(NO).row(), language);
         }
         _ => list.action('.', tr("결정", "Choose")),
     }

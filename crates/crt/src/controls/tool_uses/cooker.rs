@@ -72,7 +72,7 @@ fn page(page: &mut Page) -> Option<()> {
         }
         STOP => {
             page.title("정말로 중단합니까?", "Really stop?");
-            page.yes_no(SURE);
+            page.query_yn(SURE);
         }
         dish if (DISHES..BATCHES).contains(&dish) => {
             page.title("일괄 수량 선택:", "Choose batch count:");

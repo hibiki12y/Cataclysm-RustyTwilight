@@ -13,7 +13,7 @@ use super::{
     Language, View, AMBER, DANGER, DIM, MINT, PALE,
 };
 use crate::{
-    client::Command,
+    client::{Command, Input},
     controls::{
         look::Priority,
         panels::{action_letter, NO_ROW, SELECT},
@@ -39,6 +39,9 @@ pub(crate) struct ListPanel {
     /// What Esc answers here, if it does more than go back.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub escape: Option<&'static str>,
+    /// The row that says No, where the list starts and which Esc chooses.
+    #[serde(skip)]
+    refusal: Option<u64>,
     /// A tab strip that the browser can navigate with the list's actions.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tabs: Option<ListTabs>,
@@ -184,6 +187,7 @@ impl ListPanel {
             title: title.into(),
             npc_confirmation: false,
             escape: None,
+            refusal: None,
             direction: false,
             tabs: None,
             nearby: None,
@@ -203,6 +207,14 @@ impl ListPanel {
             switched: None,
             whole: Vec::new(),
         }
+    }
+
+    /// Ask like BN `query_yn`: the list starts on the row `no`, Esc answers
+    /// with it, and the hint beside Esc says so. BN's Lua `ui.query_yn` starts
+    /// on Yes, so a question of it must not call this.
+    pub fn query_yn(&mut self, no: u64, language: Language) {
+        self.refusal = Some(no);
+        self.escape = Some(language.text("아니오", "No"));
     }
 
     /// Offer an action that ignores the chosen row, such as leaving.
@@ -409,11 +421,12 @@ fn matched_ids<const N: usize>(lists: [&ListPanel; N], wanted: &str) -> BTreeSet
         .collect()
 }
 
-fn kept_row_id(menu: &PanelMenu, rows: &[PanelRow]) -> u64 {
-    let kept = menu
-        .row
-        .filter(|&id| id == NO_ROW || rows.iter().any(|row| row.id == id));
-    kept.or(rows.first().map(|row| row.id)).unwrap_or(0)
+fn kept_row_id(menu: &PanelMenu, list: &ListPanel) -> u64 {
+    if menu.row == Some(NO_ROW) {
+        return NO_ROW;
+    }
+    let ids = list.rows.iter().map(|row| row.id);
+    chosen(menu.row, list.refusal, ids).unwrap_or(0)
 }
 
 fn filtered_panel(
@@ -477,7 +490,7 @@ fn build_panel_with_edges(
     };
     if wanted.is_empty() {
         let mut list = content(menu, language);
-        let row = kept_row_id(menu, &list.rows);
+        let row = kept_row_id(menu, &list);
         let adjusted = (menu.row != Some(row)).then(|| PanelMenu {
             row: Some(row),
             ..menu.clone()
@@ -489,13 +502,13 @@ fn build_panel_with_edges(
     }
     let mut ko = content(menu, Language::Ko);
     let mut en = content(menu, Language::En);
-    // Keep both original vocabularies. A scenario can also show Korean
-    // names from the bundled table, including custom labels and item states
-    // resolved by the same row builder that the player sees.
+    // Keep both original vocabularies. A scenario and an imported world can
+    // also show Korean names from the bundled table, including custom labels
+    // and item states resolved by the same row builder that the player sees.
     // A Korean name may also contain an ASCII model number, such as M70.
     let found = if let Some(ids) = crate::controls::look::item_expression(game, &en, wanted) {
         ids
-    } else if game.mission.scenario_world() {
+    } else if game.mission.scenario_world() || game.mission.imported_world() {
         let bundled = content(menu, Tongue::bundled_korean());
         matched_ids([&ko, &en, &bundled], wanted)
     } else {
@@ -508,7 +521,7 @@ fn build_panel_with_edges(
     };
     ko.rows.retain(|row| found.contains(&row.id));
     en.rows.retain(|row| found.contains(&row.id));
-    let row = kept_row_id(menu, &ko.rows);
+    let row = kept_row_id(menu, &ko);
     let adjusted = (menu.row != Some(row)).then(|| PanelMenu {
         row: Some(row),
         ..menu.clone()
@@ -553,22 +566,78 @@ pub(crate) fn visible(game: &Session) -> Vec<u64> {
 
 /// Pick the chosen row id from an already-computed list of visible ids.
 pub(crate) fn chosen_id(row: Option<u64>, ids: &[u64]) -> Option<u64> {
-    chosen(row, ids.iter().copied())
+    chosen(row, None, ids.iter().copied())
 }
 
-/// The chosen row, or the first one when that is gone. None after an action
-/// that took its own row away.
+/// The shown rows and the chosen one, which is where the list starts when the
+/// choice is gone. No choice after an action that took its own row away.
+pub(crate) fn visible_choice(game: &Session) -> (Vec<u64>, Option<u64>) {
+    let list = content(game, Language::default());
+    let ids: Vec<_> = list.iter().flat_map(|l| &l.rows).map(|r| r.id).collect();
+    let row = game.panel().and_then(|menu| menu.row);
+    let refusal = list.and_then(|list| list.refusal);
+    let choice = chosen(row, refusal, ids.iter().copied());
+    (ids, choice)
+}
+
 pub(crate) fn selected(game: &Session) -> Option<u64> {
-    let ids = visible(game);
-    chosen(game.panel()?.row, ids.into_iter())
+    visible_choice(game).1
 }
 
-fn chosen(row: Option<u64>, mut ids: impl Iterator<Item = u64> + Clone) -> Option<u64> {
+fn chosen(
+    row: Option<u64>,
+    refusal: Option<u64>,
+    ids: impl Iterator<Item = u64> + Clone,
+) -> Option<u64> {
     if row == Some(NO_ROW) {
         return None;
     }
-    let first = ids.clone().next();
-    row.filter(|&row| ids.any(|id| id == row)).or(first)
+    let shown = |row: &u64| ids.clone().any(|id| id == *row);
+    row.filter(shown)
+        .or(refusal.filter(shown))
+        .or(ids.clone().next())
+}
+
+/// The keys of a question of [`ListPanel::query_yn`]: Esc and the button beside
+/// it say No, and Y and N answer even if the list has no such action. Enter says
+/// No where the answers are no rows, as when armor is taken off. A list that a
+/// filter narrows only closes.
+pub(crate) fn answering(game: &Session, command: Command) -> Command {
+    let key = match command {
+        Command::Back {} => Input::Esc,
+        Command::Press { key } => key,
+        Command::Key { key } => Input::Char(key),
+        _ => return command,
+    };
+    if !matches!(
+        key,
+        Input::Esc | Input::Enter | Input::Char('y' | 'Y' | 'n' | 'N')
+    ) {
+        return command;
+    }
+    let menu = game.panel().filter(|menu| {
+        menu.edit.is_none() && menu.cursor.is_none() && menu.filter.trim().is_empty()
+    });
+    let asked = menu.and_then(|menu| {
+        let list = content(game, Language::default())?;
+        list.escape?;
+        let own = |key| list.actions.iter().any(|item| item.key == Some(key));
+        let (row, action) = match (list.refusal, key) {
+            (Some(no), Input::Esc) => (no, '.'),
+            (Some(no), Input::Char('n' | 'N')) if !own('n') => (no, '.'),
+            (Some(no), Input::Char('y' | 'Y')) if !own('y') => {
+                (list.rows.iter().find(|row| row.id != no)?.id, '.')
+            }
+            (None, Input::Enter) => (list.rows.first()?.id, 'n'),
+            _ => return None,
+        };
+        Some(Command::Choose {
+            panel: menu.id.clone(),
+            row,
+            action,
+        })
+    });
+    asked.unwrap_or(command)
 }
 
 /// The open list with everything that a client shows and sends back.
@@ -587,7 +656,11 @@ fn finalize_list(
     found: Option<&BTreeSet<u64>>,
     prebuilt_both: Option<[ListPanel; 2]>,
 ) {
-    let selected = chosen(menu.row, list.rows.iter().map(|row| row.id));
+    let ids = list.rows.iter().map(|row| row.id);
+    let selected = chosen(menu.row, list.refusal, ids);
+    if !menu.filter.trim().is_empty() {
+        list.escape = None;
+    }
     let id = list.id;
     if id == crate::controls::look::LIST_ITEMS.id && menu.pages.is_empty() && menu.cursor.is_none()
     {
@@ -654,7 +727,6 @@ fn finalize_list(
         list.actions.retain(|item| item.key != Some('.'));
     }
     let confirms = list.actions.iter().any(|item| item.key == Some('.'));
-    let asks = crate::controls::gadget_uses::first_choice(menu).is_some();
     tidy(list);
     for row in &mut list.rows {
         row.selected = Some(row.id) == selected;
@@ -672,12 +744,11 @@ fn finalize_list(
             }
         }
         // A wait answer, examine, chat or dialogue shortcut is a direct choice. A
-        // touch must address the displayed row just like its accelerator. So is
-        // the Yes or No of a question.
+        // touch must address the displayed row just like its accelerator.
         let confirm = list.transfer.is_none()
             && (row.selected
-                || asks
                 || matches!(id, "wait" | "sleep")
+                || list.refusal.is_some()
                 || matches!(id, "examine" | "chat" | "talk") && row.shortcut.is_some())
             && row.enabled
             && confirms
@@ -1378,7 +1449,7 @@ impl View {
 
     pub(super) fn list_keys(&self, game: &Session) -> String {
         let tr = |ko, en| self.language.text(ko, en);
-        if game.confirming_npc_action() {
+        let keys = if game.confirming_npc_action() {
             tr(
                 " ←→ 선택   Enter 확인   대문자 Y/N   Esc 취소",
                 " ←→ select   Enter confirm   Y/N uppercase   Esc cancel",
@@ -1398,8 +1469,12 @@ impl View {
                 " ↑↓ PgUp/Dn  / 검색   F1 행동   P 저장   Esc 닫기",
                 " ↑↓ PgUp/Dn  / filter  F1 menu  P save  Esc close",
             )
+        };
+        // Esc answers a question instead of closing the list.
+        match current(game, self.language).and_then(|list| list.escape) {
+            Some(answer) => keys.replace(tr("Esc 닫기", "Esc close"), &format!("Esc {answer}")),
+            None => keys.into(),
         }
-        .into()
     }
 
     /// What the survivor sees or remembers at the cursor.

@@ -273,7 +273,12 @@ fn choices(page: &mut Page, kind: GridKind, target: u64) -> Option<()> {
         page.row(super::NO, "닫기", "Close");
     } else {
         page.title("이대로 진행할까요?", "Are you sure?");
-        page.yes_no(JOIN + way as u64);
+        let yes = JOIN + way as u64;
+        // The voltmeter is a Lua script in BN, the fluid grid tool is not.
+        match kind {
+            GridKind::Power => page.yes_no(yes),
+            GridKind::Fluid => page.query_yn(yes),
+        }
     }
     Some(())
 }
