@@ -138,7 +138,8 @@ fn unlinked(links: &u8) -> bool {
 }
 
 /// `links` has one bit each for an equal neighbour in the north, east, south
-/// and west, starting with the lowest. A hidden neighbour never counts.
+/// and west, starting with the lowest. A hidden neighbour never counts. The
+/// two bits above them turn furniture without such a neighbour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Sprite {
     pub id: Id,

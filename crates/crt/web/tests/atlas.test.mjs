@@ -191,6 +191,8 @@ test('4-bit autotiling connection masks match graphics/atlas.rs on t_wall', () =
   assert.equal(partial.resolve('t_partial', 0, 15).fg, 1);
   assert.equal(partial.resolve('t_partial', 0, 5).artName, 'base');
   assert.equal(partial.resolve('t_partial', 0, 5).fg, 0);
+  // The two bits above turn furniture that stands alone.
+  assert.deepEqual(connection(2 << 4), ['unconnected', 2]);
 });
 
 test('weighted sprites, rotates arrays, and deterministic variant(pos) match Rust', () => {

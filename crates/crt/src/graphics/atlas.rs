@@ -129,7 +129,7 @@ pub(super) struct Atlas<'a> {
 // N E S W connections in clockwise order. Four pre-rotated sprites use
 // the same zero direction as BN, with a vertical unrotated edge.
 fn connection(mask: u8) -> (&'static str, u8) {
-    match mask {
+    match mask & 0x0f {
         0 => ("unconnected", 0),
         15 => ("center", 0),
         5 => ("edge", 0),

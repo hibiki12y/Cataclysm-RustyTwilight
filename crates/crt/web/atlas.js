@@ -60,7 +60,8 @@ export function variant(pos) {
 export function connection(mask) {
   switch (mask & 0x0f) {
     case 0:
-      return ['unconnected', 0];
+      // Furniture that stands alone turns to a wall or a workbench.
+      return ['unconnected', (mask >> 4) & 3];
     case 15:
       return ['center', 0];
     case 5:

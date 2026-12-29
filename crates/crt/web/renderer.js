@@ -1567,14 +1567,13 @@ export class MapRenderer {
     if (!this.atlas || !id) {
       return false;
     }
-    if (this.atlas.draw(this.ctx, id, dst, seed, this.atlas.connected(id) ? links : 0)) {
+    if (this.atlas.draw(this.ctx, id, dst, seed, links)) {
       return true;
     }
     const alternatives = [...(this.looks.get(id)?.tiles ?? []),
       ...(aliasTable && Object.hasOwn(aliasTable, id) ? aliasTable[id] : [])];
     for (const alt of alternatives) {
-      const altLinks = this.atlas.connected(alt) ? links : 0;
-      if (this.atlas.draw(this.ctx, alt, dst, seed, altLinks)) {
+      if (this.atlas.draw(this.ctx, alt, dst, seed, links)) {
         return true;
       }
     }
