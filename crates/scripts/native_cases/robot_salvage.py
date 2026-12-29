@@ -77,7 +77,8 @@ def continue_salvage(play, initial, say):
             f"{stage} changed physical wreck during pickup or reload",
         )
     start = ["--load", "emp_ready"]
-    armed = play("armed", start, ";2@7...")
+    throw = "{use-item:128:.};2@7...."
+    armed = play("armed", start, throw)
     after = play("after", ["--load", "armed"], ".")
     (row,) = after["combat_report"]["attacks"][0]["damage"]
     (wreck,) = (it for it in after["item_instances"] if "wreck_damage" in it)
@@ -89,7 +90,7 @@ def continue_salvage(play, initial, say):
         and crt_ground(after) == crt_ground(initial["emp_destroyed"])
         and row["dealt"] == 15
         and wreck["wreck_damage"] == min(4000, 2500 * (row["raw"] - 15) // 30)
-        and after == play("direct", start, ";2@7....")
+        and after == play("direct", start, throw + ".")
         and after == play("again", ["--load", "after"], ""),
         "EMP lost rounds, changed wear, or counted excess damage as HP",
     )

@@ -2782,15 +2782,15 @@ cargo run --quiet --locked -- --import-bn-world demo/turret_screen/test.sav --se
 
 ## EMP와 스크램블러
 
-v0.203.0부터 새 캠페인과 새로 가져온 BN 월드에서 **`;`** 로 소지품을 열고 수류탄을 고른 뒤 **@** 로 조준하고 **.** 으로 던지세요. **EMP**는 로봇을 꺼서 회수하거나 전기 피해를 줍니다. 생존자의 생체 전력과 바닥에 놓인 전기 도구도 방전될 수 있습니다. **스크램블러**는 전자 장치를 갖춘 적을 잠시 아군으로 만듭니다. 두 수류탄의 신관은 3초, 반경은 4칸입니다.
+v0.203.0부터 새 캠페인과 새로 가져온 BN 월드에서 EMP와 스크램블러를 사용할 수 있습니다. 터미널에서 **F1**의 **물품 사용**으로 수류탄의 핀을 뽑으세요. **`;`** 로 소지품을 열고 수류탄을 고른 뒤 **@** 로 조준하고 **.** 으로 던지세요. **EMP**는 로봇을 꺼서 회수하거나 전기 피해를 줍니다. 생존자의 생체 전력과 바닥에 놓인 전기 도구도 방전될 수 있습니다. **스크램블러**는 전자 장치를 갖춘 적을 잠시 아군으로 만듭니다. 두 수류탄은 핀을 뽑고 4초 뒤에 터지며 반경은 4칸입니다.
 
 **임시 우호** 옆의 시간이 끝나면 원래 태도로 돌아갑니다. 임시 아군은 보이는 적과 싸울 수 있지만 소유권은 생기지 않습니다. 그동안 장전하거나 해체할 수 없습니다. 남은 시간이 적으면 엄폐할 곳을 먼저 찾으세요.
 
 ```sh
 cargo run --quiet --locked -- --ranged --item-info EMPbomb
-cargo run --quiet --locked -- --import-bn-world demo/pulse_emp/test.sav --seed 2 --replay ';2@7...' --save emp-v203.json
+cargo run --quiet --locked -- --import-bn-world demo/pulse_emp/test.sav --seed 2 --replay '{use-item:128:.};2@7....' --save emp-v203.json
 cargo run --quiet --locked -- --load emp-v203.json --replay '.'
-cargo run --quiet --locked -- --import-bn-world demo/pulse_scramble/test.sav --seed 317 --replay ';2@7....'
+cargo run --quiet --locked -- --import-bn-world demo/pulse_scramble/test.sav --seed 317 --replay '{use-item:128:.};2@7.....'
 cargo run --quiet --locked -- --import-bn-world demo/pulse_expiry/test.sav --seed 317 --replay '.' --save ally-v203.json
 cargo run --quiet --locked -- --load ally-v203.json --replay '.'
 ```
@@ -2820,7 +2820,7 @@ cargo run --quiet --locked -- --import-bn-world demo/wreck_magazines/test.sav --
 cargo run --quiet --locked -- --load wreck-v204.json --replay 'd'
 cargo run --quiet --locked -- --import-bn-world demo/acid_remains/test.sav --seed 317 --replay 'dd#'
 cargo run --quiet --locked -- --import-bn-world demo/smoke_burst/test.sav --seed 317 --replay 'd#'
-cargo run --quiet --locked -- --import-bn-world demo/pulse_emp/test.sav --seed 317 --replay ';2@7....'
+cargo run --quiet --locked -- --import-bn-world demo/pulse_emp/test.sav --seed 317 --replay '{use-item:128:.};2@7.....'
 ```
 
 첫 명령으로 동쪽의 보안 로봇을 쓰러뜨리면 손상도 125인 잔해와 탄창 세 개가 남습니다. 두 번째 명령은 같은 칸으로 걸어가 자동으로 줍습니다. `item_instances`에서 잔해의 `wreck_damage`와 세 탄창의 `rounds`가 각각 30, 30, 1로 유지되는지 보세요. 잔해만 100 kg이므로 수동 습득에서는 운반 한도에 주의하세요.
