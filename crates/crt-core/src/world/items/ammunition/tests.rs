@@ -113,7 +113,7 @@ fn reload_and_shoot_obeys_the_selected_pack() {
     assert!(w
         .default_ammo_sources()
         .iter()
-        .any(|s| s.id == held && s.bandolier.is_some()));
+        .any(|s| s.id == held && s.holder.is_some()));
     let before = w.loose_rounds(4).unwrap();
     w.select_default_ammo(4).unwrap();
     assert_eq!(w.wielded_ranged().unwrap().ammo, Some(kind("arrow_wood")));
@@ -283,6 +283,59 @@ fn manual_bow_reload_cannot_bypass_the_draw() {
     assert_eq!(w.preferred_ammo(1), None);
     assert_eq!(w.elapsed_moves(), 0);
     assert_eq!(w.shot_preview(shot), Err(Outcome::TooTired));
+}
+
+/// A stored magazine can only be inserted from a worn pouch. Check the
+/// physical source, price and weight, then reject the stale id with no work.
+#[test]
+fn reload_from_a_manually_filled_pouch_requires_wearing_it() {
+    let start = armed(&["usp_45", "legpouch_large", "usp45mag", "45_jhp", "glockmag"]);
+    let mut w = start.clone();
+    w.reload_selected(3, 4, Some(7)).unwrap();
+    let raw = w
+        .reload_offers(1)
+        .into_iter()
+        .find(|o| o.source.id == 3)
+        .unwrap()
+        .moves;
+    let from_bag = w.handling_cost(3).unwrap();
+    w.holster_item(2, 3).unwrap();
+    w.holster_item(2, 5).unwrap();
+    assert!(!w.reload_offers(1).iter().any(|o| o.source.id == 3));
+    assert!(w.reload_selected(1, 3, None).is_err());
+    assert_eq!(
+        w.apply(Action::ToggleInstance(2)),
+        Outcome::Worn(kind("legpouch_large"))
+    );
+    let mut w = resume(&start, &w);
+    let mass = w.load().weight_mg;
+    let choice = w
+        .reload_offers(1)
+        .into_iter()
+        .find(|o| o.source.id == 3)
+        .unwrap();
+    assert_eq!(choice.source.holder, Some(kind("legpouch_large")));
+    assert_eq!(choice.moves, raw - from_bag + 40);
+    assert!(!w.ammo_targets().iter().any(|t| t.id == 3));
+    let mut dropped = w.clone();
+    assert_eq!(
+        dropped.apply(Action::ToggleInstance(2)),
+        Outcome::Removed(kind("legpouch_large"))
+    );
+    dropped.place_carried(2, 1, dropped.player());
+    dropped.set_item_owner(2, Some("free_merchants")).unwrap();
+    assert!(dropped.reload_selected(1, 3, None).is_err());
+    assert_eq!(w.reload_selected(1, 3, None).unwrap(), choice.moves);
+    let mut w = resume(&start, &w);
+    assert_eq!(w.load().weight_mg, mass);
+    let gun = w.wielded_ranged().unwrap();
+    assert_eq!((gun.magazine_id, gun.rounds), (Some(3), 7));
+    assert_eq!(w.nested(2).map(|it| it.id).collect::<Vec<_>>(), [5]);
+    let before = saved(&w);
+    for id in [3, 5] {
+        assert!(w.reload_selected(1, id, None).is_err());
+        assert_eq!(saved(&w), before);
+    }
 }
 
 /// A nearby pile can be used only while it stays reachable and unclaimed.

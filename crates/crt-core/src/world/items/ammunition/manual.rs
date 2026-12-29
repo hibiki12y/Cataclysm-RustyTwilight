@@ -202,6 +202,36 @@ impl<'a> World<'a> {
         Some(moves.max(1))
     }
 
+    /// Only the direct magazines in worn holsters are ready for a swap.
+    /// Keep these out of reload_items: their pouch is still the outer item
+    /// when choosing a tool, a target to fill or a container to unload.
+    fn pouched_magazines(&self) -> impl Iterator<Item = (ItemInstance, Option<Item>)> + '_ {
+        self.items
+            .worn
+            .ids()
+            .filter_map(|id| {
+                let host = self.instance(id)?;
+                let children = self.items.nested.children(id);
+                if children.is_empty()
+                    || !self.in_reload_reach(host)
+                    || self.holster_spec(id).is_none()
+                {
+                    return None;
+                }
+                Some((host.kind, children))
+            })
+            .flat_map(move |(host, children)| {
+                children.iter().filter_map(move |&id| {
+                    let it = self.nested_instance(id)?;
+                    self.map.catalog().magazine_stats(it.kind)?;
+                    (it.count == 1
+                        && self.in_reload_reach(it)
+                        && self.item_definition(it.kind)?.battery.is_none())
+                    .then_some((it, Some(host)))
+                })
+            })
+    }
+
     /// Include empty magazines and the packs in a carried bandolier. Exact
     /// compatibility, capacity and weight depend on the selected target.
     fn reload_stock(&self, slot: &Slot) -> Vec<AmmoChoice> {
@@ -214,12 +244,18 @@ impl<'a> World<'a> {
                     kind,
                     ammo: Some(kind),
                     rounds,
-                    bandolier: self.instance(host).map(|it| it.kind),
+                    holder: self.instance(host).map(|it| it.kind),
                     selected: preferred == Some(id),
                 });
             }
         }
-        for it in self.reload_items() {
+        let pouches = slot.gun.as_deref().is_some_and(|gun| !gun.integral())
+            && self.in_wave(crate::gates::ITEMS_HOLSTERS);
+        let stored = pouches
+            .then(|| self.pouched_magazines())
+            .into_iter()
+            .flatten();
+        for (it, holder) in self.reload_items().map(|it| (it, None)).chain(stored) {
             if it.equipped || it.id == slot.base.id || self.holds_items(it.id) {
                 continue;
             }
@@ -236,7 +272,7 @@ impl<'a> World<'a> {
                 kind: it.kind,
                 ammo,
                 rounds,
-                bandolier: None,
+                holder,
                 selected: preferred == Some(it.id),
             });
         }
@@ -271,8 +307,11 @@ impl<'a> World<'a> {
             }
             let load = self.gun_load_at(source.id);
             let (cost, weight) = self.magazine_moves(gun, source.kind, load);
-            let obtain =
-                self.obtain_moves(position, self.handling_cost(source.id)?.saturating_sub(100));
+            let obtain = if source.holder.is_some() {
+                self.pouch_draw_cost(source.id)?
+            } else {
+                self.obtain_moves(position, self.handling_cost(source.id)?.saturating_sub(100))
+            };
             (1, weight, obtain.saturating_add(cost))
         } else {
             let ammo = data.ammo_stats(source.kind)?;
@@ -313,7 +352,7 @@ impl<'a> World<'a> {
             } else {
                 self.gun_reload_moves(gun?, h)
             };
-            let obtain = match source.bandolier {
+            let obtain = match source.holder {
                 Some(_) => {
                     let host = self.items.nested.parent(source.id)?;
                     self.bandolier_draw_cost(host, source.id)?

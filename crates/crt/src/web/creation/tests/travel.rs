@@ -40,6 +40,76 @@ fn cemetery() -> Session<'static> {
     Session::new(start(data, 42, &options).build(data, Some(maps)).unwrap())
 }
 
+/// Fire once, open the two physical reload choices and resume on the
+/// second one. Only that magazine can move from the pouch into the pistol.
+#[test]
+fn police_officer_can_reload_from_the_issued_leg_pouch() {
+    use crate::{
+        client::{tests::Table, Command, Input},
+        view::panels::current,
+    };
+    let mut game = play("evacuee", "cop");
+    let world = &game.mission.world;
+    let pouch = world
+        .instances()
+        .find(|it| world.item_id(it.kind) == "legpouch_large")
+        .unwrap();
+    assert!(pouch.equipped);
+    let [first, second] = world
+        .nested(pouch.id)
+        .map(|it| it.id)
+        .collect::<Vec<_>>()
+        .try_into()
+        .expect("two spares in the worn leg pouch");
+    assert_eq!(world.elapsed_moves(), 0);
+    for id in [first, second] {
+        let (round, count) = world.magazine_load(id).unwrap();
+        assert_eq!((world.item_id(round), count), ("45_jhp", 12));
+        assert!(world.instance(id).is_none());
+    }
+    let mut desk = Table::new(&game);
+    desk.type_keys("*10", &mut game);
+    desk.press(Input::Down, &mut game);
+    desk.press(Input::Down, &mut game);
+    desk.press(Input::Char('.'), &mut game);
+    let gun = game.mission.world.wielded_ranged().unwrap();
+    assert_eq!(gun.rounds, 11);
+    let previous = gun.magazine_id.unwrap();
+    let before = game.mission.world.elapsed_moves();
+    desk.done(
+        Command::Action {
+            id: "reload_item".into(),
+        },
+        &mut game,
+    );
+    desk.press(Input::Char('r'), &mut game);
+    let list = current(&game, Language::En).unwrap();
+    assert_eq!(list.id, "reload-item");
+    assert_eq!(list.rows.len(), 2);
+    for (row, id) in list.rows.iter().zip([first, second]) {
+        assert!(row.cells[0].ends_with(&format!("#{id}")));
+        assert_eq!(row.cells[2], "leg magazine pouch");
+    }
+    desk.press(Input::Down, &mut game);
+    let mut game = reload(&game);
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    desk.press(Input::Enter, &mut game);
+    let game = reload(&game);
+    let world = &game.mission.world;
+    let loaded = world.wielded_ranged().unwrap();
+    assert_eq!((loaded.magazine_id, loaded.rounds), (Some(second), 12));
+    assert_eq!(
+        world.nested(pouch.id).map(|it| it.id).collect::<Vec<_>>(),
+        [first]
+    );
+    assert_eq!(world.magazine_load(first), Some((gun.ammo.unwrap(), 12)));
+    assert_eq!(world.magazine_load(previous), Some((gun.ammo.unwrap(), 11)));
+    assert_eq!(
+        world.elapsed_moves() - before,
+        u64::from(world.elapsed_cost(128))
+    );
+}
+
 /// The police outfit specifies the holster for this loaded pistol. Resume
 /// before and after drawing with the fire key to catch a loose or copied gun.
 #[test]

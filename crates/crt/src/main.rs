@@ -1615,6 +1615,7 @@ fn run() -> Result<()> {
     let start = |data: &Catalog| Start {
         scenario_world: false,
         loose_guns: false,
+        loose_magazines: false,
         tutorial,
         campaign,
         campaign_rules: rules.unwrap_or_default(),

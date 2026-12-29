@@ -473,6 +473,9 @@
   the changes, while a shared-HP mission can still finish.
 - When checking a resumed shot, read the inserted magazine number and rounds
   from the gun. It becomes a separate inventory row only after unloading.
+- Check both spare magazines of a new Police Officer in the worn leg
+  pouch. Fire once, reload from the second row and resume. Compare the
+  three magazine ids and round counts with earlier loose and packed saves.
 - While testing a return trip, distinguish a crossing from a step. Stepping
   onto a dropped weapon collects it in automatic mode. Crossing directly
   onto the same tile leaves the weapon there for deliberate pickup.

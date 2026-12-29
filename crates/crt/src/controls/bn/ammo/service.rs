@@ -235,7 +235,7 @@ struct Source {
     id: u64,
     kind: Item,
     contents: Option<Item>,
-    bandolier: Option<Item>,
+    holder: Option<Item>,
     rounds: Option<u32>,
     quantity: u16,
     moves: Option<u32>,
@@ -254,7 +254,7 @@ fn sources(world: &World, target: &Target) -> Vec<Source> {
                     id: source.id,
                     kind: source.kind,
                     contents: source.ammo.filter(|kind| *kind != source.kind),
-                    bandolier: source.bandolier,
+                    holder: source.holder,
                     rounds: Some(u32::from(source.rounds)),
                     quantity: offer.quantity,
                     moves: Some(offer.moves),
@@ -271,7 +271,7 @@ fn sources(world: &World, target: &Target) -> Vec<Source> {
                 id: it.id,
                 kind: it.kind,
                 contents: None,
-                bandolier: None,
+                holder: None,
                 rounds: None,
                 quantity: 1,
                 moves: None,
@@ -450,7 +450,7 @@ fn source_page(
             Some(n) => format!("×{} / {n}", source.quantity),
             None => String::new(),
         };
-        let place = source.bandolier.map_or_else(
+        let place = source.holder.map_or_else(
             || place(lang, world, source.id),
             |kind| kind_name(lang, world, kind).to_owned(),
         );

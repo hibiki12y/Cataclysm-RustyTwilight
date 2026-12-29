@@ -19,7 +19,8 @@ pub struct AmmoChoice {
     pub kind: Item,
     pub ammo: Option<Item>,
     pub rounds: u16,
-    pub bandolier: Option<Item>,
+    /// The bandolier or magazine pouch displayed in the source column.
+    pub holder: Option<Item>,
     pub selected: bool,
 }
 
@@ -364,7 +365,7 @@ impl World<'_> {
                     kind,
                     ammo: Some(kind),
                     rounds,
-                    bandolier: self.items.batch(host).map(|(_, b)| b.kind),
+                    holder: self.items.batch(host).map(|(_, b)| b.kind),
                     selected: preferred == Some(id),
                 });
             }
@@ -394,7 +395,7 @@ impl World<'_> {
                 kind,
                 ammo,
                 rounds,
-                bandolier: None,
+                holder: None,
                 selected: preferred == Some(id),
             });
         }
@@ -767,13 +768,20 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn install_magazine(&mut self, weapon: u64, id: u64) {
-        let batch = *self.items.isolate(id);
-        self.items.remove_batch(id);
-        self.items
-            .quantities
-            .get_mut(&batch.kind)
-            .expect("carried magazine")
-            .carried -= 1;
+        // A nested magazine already left the carried item count when it
+        // went into the pouch. Its ammunition stays attached to the same id.
+        let batch = if self.is_nested(id) {
+            self.items.nested.remove(id)
+        } else {
+            let batch = *self.items.isolate(id);
+            self.items.remove_batch(id);
+            self.items
+                .quantities
+                .get_mut(&batch.kind)
+                .expect("carried magazine")
+                .carried -= 1;
+            batch
+        };
         self.items
             .ammo
             .installed

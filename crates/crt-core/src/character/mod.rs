@@ -295,6 +295,8 @@ pub struct CharacterProfile {
 pub struct ScenarioOutfit {
     /// Earlier starts left even explicitly holstered guns loose.
     pub loose_guns: bool,
+    /// Some starts holstered guns but left the pouch's magazines loose.
+    pub loose_magazines: bool,
     /// Carry overflow to the actual starting floor before dropping it.
     pub transfer_overflow: bool,
 }
@@ -311,6 +313,8 @@ pub struct StartingEquipment {
     pub liquids: Vec<u64>,
     /// Physical (holster, gun) pairs in the order of the profession's items.
     pub holstered: Vec<(u64, u64)>,
+    /// Physical (pouch, magazine) pairs, including each identical spare.
+    pub pouched: Vec<(u64, u64)>,
 }
 
 impl CharacterProfile {

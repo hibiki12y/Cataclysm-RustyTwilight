@@ -877,6 +877,89 @@ fn scenario_holsters_keep_only_their_own_guns() {
     assert_eq!(resumed.wielded_ranged(), old.ranged_weapon(first));
 }
 
+/// Mix identical spare magazines with one loose copy and an incompatible
+/// holder. The pouch takes only its first two magazines and leaves the rest
+/// in their original order, including a battery that also fits the pouch.
+#[test]
+fn scenario_pouches_keep_only_their_declared_spares_up_to_capacity() {
+    use crt_core::character::{ScenarioOutfit, StartingItem};
+    let mut profile = start(options("evacuee", "cop")).unwrap();
+    let mut pouch = profile
+        .items
+        .iter()
+        .find(|i| i.id == "legpouch_large")
+        .unwrap()
+        .clone();
+    let spare = pouch.contents[0].clone();
+    let cell = StartingItem {
+        id: "light_disposable_cell".into(),
+        count: 1,
+        charges: Some(27),
+        ..Default::default()
+    };
+    pouch.contents = vec![
+        cell,
+        StartingItem {
+            count: 3,
+            ..spare.clone()
+        },
+    ];
+    profile.items = vec![
+        spare.clone(),
+        pouch,
+        StartingItem {
+            id: "sheath".into(),
+            count: 1,
+            contents: vec![spare],
+            ..Default::default()
+        },
+    ];
+    let mut w = fresh();
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let mut old = w.clone();
+    let mags = |world: &World<'_>| {
+        let mut ids = world
+            .instances()
+            .filter(|it| world.item_id(it.kind) == "usp45mag")
+            .map(|it| it.id)
+            .collect::<Vec<_>>();
+        ids.sort_unstable();
+        ids
+    };
+    old.equip_scenario_outfit(
+        &profile,
+        ScenarioOutfit {
+            loose_magazines: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let [loose, first, second, extra, wrong] = mags(&old).try_into().unwrap();
+    let host = gear_id(&old, "legpouch_large");
+    let battery = gear_id(&old, "light_disposable_cell");
+    assert!(old.can_holster(host, battery));
+    let kit = w
+        .equip_scenario_outfit(
+            &profile,
+            ScenarioOutfit {
+                transfer_overflow: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    w.unpack_starting_gear(&kit.ground).unwrap();
+    assert_eq!(kit.pouched, [(host, first), (host, second)]);
+    assert_eq!(mags(&w), [loose, extra, wrong]);
+    assert_eq!(w.battery(battery).unwrap().charges, 27);
+    assert_eq!(
+        w.nested(host).map(|it| it.id).collect::<Vec<_>>(),
+        [first, second]
+    );
+    for id in [loose, first, second, extra, wrong] {
+        assert_eq!(w.magazine_load(id), old.magazine_load(id));
+    }
+}
+
 /// When several objects are marked, no_auto_equip wins and the first
 /// eligible object stays in hand even if a stronger weapon follows it.
 #[test]
