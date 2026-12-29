@@ -44,11 +44,17 @@ pub const TOOL_ACTIONS: &[&str] = &[
     "VORTEX",
     "CALL_OF_TINDALOS",
     "CAN_GOO",
+    "HAND_CRANK",
     "ROBOTCONTROL",
     "VOLTMETER",
     "REPORT_FLUID_GRID_CONNECTIONS",
     "MODIFY_FLUID_GRID_CONNECTIONS",
     "UNFOLD_GENERIC",
+    "AUTOCLAVE",
+    "GUN_CLEAN",
+    "GUN_REPAIR",
+    "WATER_PURIFIER",
+    "REMOTEVEH",
 ];
 
 /// BN's `usages`: a quality, the least level and the actions that it gives.
@@ -104,9 +110,13 @@ impl World<'_> {
         if !self.in_wave(super::gates::F_SITE_WORK) || self.hp == 0 {
             return Vec::new();
         }
+        let heavy = |item, batch: &crate::world::items::Batch| {
+            // Nobody carries an autoclave. BN uses it from the floor.
+            self.item_id(batch.kind) == "autoclave" && self.usable_here(item, batch.position)
+        };
         self.items
             .batches()
-            .filter(|(_, batch)| batch.position.is_none())
+            .filter(|(item, batch)| batch.position.is_none() || heavy(*item, batch))
             .flat_map(|(item, batch)| {
                 let has = move |action: &&&str| self.has_tool_action(batch.kind, action);
                 let equipped = self.items.equipped(item);

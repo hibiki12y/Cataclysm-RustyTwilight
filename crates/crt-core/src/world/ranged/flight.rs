@@ -1930,6 +1930,7 @@ impl World<'_> {
         } else if !burning && self.in_wave(gates::ROBOT_DEPLOY) {
             let _ = self.deploy_thrown_robot(id, flight.landing);
         }
+        self.quench_thrown(id, flight_end);
         Ok(preview.move_cost)
     }
 }

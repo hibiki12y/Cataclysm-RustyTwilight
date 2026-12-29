@@ -10,7 +10,7 @@ const DUSTY: &str = "fault_gun_clogged";
 
 impl Language {
     /// `item` is the name of the mended item, for a message from the data.
-    pub(super) fn maintenance_label<'a>(
+    pub(crate) fn maintenance_label<'a>(
         self,
         recipes: Option<&'a RecipeCatalog>,
         method: &GunMaintenance,

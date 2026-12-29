@@ -92,6 +92,15 @@ impl World<'_> {
         true
     }
 
+    /// Set the charge of a loose carried cell or of one inside an item.
+    pub(in crate::world) fn set_cell_level(&mut self, cell: u64, level: u32) {
+        if !self.is_nested(cell) {
+            self.items.isolate(cell).stored_charges = Some(level);
+        } else if let Some(batch) = self.items.nested.get_mut(cell) {
+            batch.stored_charges = Some(level);
+        }
+    }
+
     /// Put the cell that a tool is about to run on into its power slot.
     pub(in crate::world::items) fn install_cell(&mut self, tool: u64, cell: u64) {
         if !self.is_nested(cell) {

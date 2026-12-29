@@ -463,6 +463,41 @@ fn strange_devices_change_the_world_once() {
     }
 }
 
+/// What: the charger says that it needs a cell, that the cell is full, and
+/// else fills it. Why: BN `hand_crank_actor`. How: apply it with no cell, a
+/// full one and one that misses three charges.
+#[test]
+fn a_hand_crank_charger_fills_the_cell() {
+    let (mut game, ids) = yard(&[], &["hand_crank_charger"]);
+    apply(&mut game, ids[0], "HAND_CRANK");
+    assert_said(
+        &game,
+        "충전하려면 재충전 가능한 전지가 필요합니다.",
+        "You need a rechargeable battery cell to charge.",
+    );
+    let charge = |charge: u32| {
+        let (mut game, ids) = yard(&[], &["hand_crank_charger", "light_battery_cell"]);
+        let world = &mut game.mission.world;
+        let full = world.battery(ids[1]).unwrap().capacity;
+        world.set_initial_charge(ids[1], full - charge).unwrap();
+        apply(&mut game, ids[0], "HAND_CRANK");
+        let level = game.mission.world.battery(ids[1]).unwrap().charges;
+        assert_eq!(level, full);
+        game
+    };
+    let game = charge(0);
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    let Some(Notice::Kept(news)) = &game.notice else {
+        panic!("no message");
+    };
+    let text = news.text(Language::En);
+    assert!(text.ends_with("but it's already charged."), "{text}");
+    let game = charge(3);
+    assert!(game.mission.world.elapsed_moves() >= 28_800);
+    let log = told(&game, Language::En);
+    assert_eq!(log[0], "You've charged the battery completely.  4m 48s");
+}
+
 /// What: the laptop opens its menu, spends a charge on a search without
 /// robots, takes over a mech, sends it into passive mode and saves it.
 /// Why: BN `iuse::robotcontrol`. How: the survivor hacks an idle mech until a
@@ -614,4 +649,24 @@ fn a_toolkit_reports_the_plumbing() {
     choose_rows(&mut game, ids[0], "MODIFY_FLUID_GRID_CONNECTIONS", &[10]);
     assert_eq!(title(&game), "You can't connect the grids.");
     shows(&game, "You lack materials or tools.");
+}
+
+/// What: a repair kit names the missing skill, lists the carried firearms and
+/// says that a clean one needs nothing. Why: BN `gun_clean` and `gun_repair`,
+/// which had no entry in the use menu. How: an unskilled survivor with a new
+/// pistol. The tests of the gun workshop cover the work itself.
+#[test]
+fn a_gun_kit_lists_the_guns_and_says_why_not() {
+    let (mut game, ids) = yard(&[], &["small_repairkit", "glock_19"]);
+    apply(&mut game, ids[0], "GUN_REPAIR");
+    assert_said(
+        &game,
+        "이 수리 키트를 사용하려면 기계공학 기술이 2 이상 필요합니다.",
+        "You need a mechanics skill of 2 to use this repair kit.",
+    );
+    apply(&mut game, ids[0], "GUN_CLEAN");
+    assert_eq!(title(&game), "Select the firearm to clean or mend");
+    let row = page_row(ids[0], "GUN_CLEAN", ids[1]).unwrap();
+    let error = game.begin(PANEL.id, row, Deed::Act('.')).unwrap_err();
+    assert!(error.is::<Said>(), "{error:#}");
 }

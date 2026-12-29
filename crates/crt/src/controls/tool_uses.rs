@@ -5,14 +5,18 @@
 //! The rows stand in the use menu. A row names the action and the tool, so a
 //! replay can decide from the row alone.
 
+mod autoclave;
 mod grids;
+mod guns;
+mod purifier;
+mod remote;
 mod robots;
 mod screens;
 
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{
     work::{Answer, Ask, Offer, Order, Target, Words, Worker},
-    Direction, Point, ToolUse, World, TOOL_ACTIONS,
+    Direction, Item, Point, ToolUse, World, TOOL_ACTIONS,
 };
 
 use screens::{Page, Pick, Screen};
@@ -74,6 +78,8 @@ enum Aim {
     Device,
     /// Menus of its own.
     Screen(Screen),
+    /// The charger with the cell that it fills.
+    Crank,
     /// An item in reach.
     Item {
         question: Text,
@@ -379,6 +385,12 @@ const TOOLS: &[Tool] = &[
     device("VORTEX", ("사용", "Use")),
     device("CALL_OF_TINDALOS", ("불기", "Blow")),
     device("CAN_GOO", ("쏟아버리기", "Pour out")),
+    Tool {
+        action: "HAND_CRANK",
+        job: "hand_crank",
+        name: ("배터리 재충전", "Recharge a battery"),
+        aim: Aim::Crank,
+    },
     screen("ROBOTCONTROL", ("로봇 해킹", "Hack a robot"), robots::SCREEN),
     screen(
         "VOLTMETER",
@@ -395,6 +407,11 @@ const TOOLS: &[Tool] = &[
         grids::PLUMBING,
     ),
     device("UNFOLD_GENERIC", ("펼쳐놓기", "Unfold")),
+    screen("AUTOCLAVE", ("멸균 처리", "Sterilize"), autoclave::SCREEN),
+    screen("GUN_CLEAN", ("총기 손질/수리", "Clean/mend a gun"), guns::CLEAN),
+    screen("GUN_REPAIR", ("총기 수리", "Repair a gun"), guns::REPAIR),
+    screen("WATER_PURIFIER", ("정수", "Purify some water"), purifier::SCREEN),
+    screen("REMOTEVEH", ("차량 조종", "Control a vehicle"), remote::SCREEN),
 ];
 
 const fn device(action: &'static str, name: Text) -> Tool {
@@ -559,6 +576,11 @@ fn way_to(world: &World, at: Point, own: Option<u64>) -> Option<u64> {
     u64::try_from(way).ok().map(|way| way + 1)
 }
 
+/// Whether the job names its tool in the save.
+fn works_with_tool(tool: &Tool) -> bool {
+    crt_core::work::Job::named(tool.job).is_some_and(|job| !job.tools.is_empty())
+}
+
 fn begin(
     game: &mut Session,
     tool: &Tool,
@@ -570,7 +592,7 @@ fn begin(
         worker: Worker::Survivor,
         target,
         pick: String::new(),
-        tool: Some(item),
+        tool: works_with_tool(tool).then_some(item),
         answer,
     };
     let from = game.mission.world.player();
@@ -708,6 +730,22 @@ fn targets(world: &World, tool: &Tool) -> Vec<(u64, Option<Words>)> {
     found
 }
 
+/// The charger has nothing to do for a full cell.
+fn charged(world: &World, charger: Item, cell: Item) -> anyhow::Error {
+    let name = |language: Language, kind| language.item_name_of(world, kind);
+    let ko = (name(Language::Ko, charger), name(Language::Ko, cell));
+    let en = (name(Language::En, charger), name(Language::En, cell));
+    let message = Message::new(
+        Tone::Plain,
+        &format!("{}: {}은(는) 이미 충전되어 있습니다.", ko.0, ko.1),
+        &format!(
+            "You could use the {} to charge its {}, but it's already charged.",
+            en.0, en.1
+        ),
+    );
+    Said(message).into()
+}
+
 /// Use a device and tell what came of it.
 fn use_device(game: &mut Session, item: u64, action: &str, scan: bool) -> Result<Step> {
     let world = &mut game.mission.world;
@@ -782,6 +820,13 @@ pub(crate) fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> 
         Aim::Site(site) => choose_site(game, tool, item, site, deed),
         &Aim::Dig { refused } => choose_dig(game, tool, item, refused, deed),
         Aim::Myself => begin(game, tool, item, Target::Item(item), Answer::None),
+        Aim::Crank => {
+            if let Some((cell, true)) = world.crank_cell(item) {
+                let known = world.instance(item).context("no such tool")?;
+                return Err(charged(world, known.kind, cell));
+            }
+            begin(game, tool, item, Target::Item(item), Answer::None)
+        }
         Aim::Item { none, .. } => {
             let found = targets(world, tool);
             // BN takes a log on the own square without a question.
@@ -822,7 +867,7 @@ fn question(world: &World, action: &str) -> Option<Text> {
         Aim::Site(site) => site.question,
         Aim::Dig { .. } => SPOIL,
         Aim::Item { question, .. } => *question,
-        Aim::Myself | Aim::Device | Aim::Screen(_) => return None,
+        Aim::Myself | Aim::Crank | Aim::Device | Aim::Screen(_) => return None,
     })
 }
 
