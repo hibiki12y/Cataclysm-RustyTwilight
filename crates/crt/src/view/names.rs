@@ -46,6 +46,11 @@ impl ItemName {
         }
     }
 
+    /// The name of a vessel stands in brackets behind that of its drink.
+    pub fn fill(&mut self, drink: &str) {
+        self.name = format!("{drink} ({})", self.name);
+    }
+
     /// BN writes the number of equal items before their name.
     pub fn count(&mut self, copies: usize) {
         if copies > 1 {
