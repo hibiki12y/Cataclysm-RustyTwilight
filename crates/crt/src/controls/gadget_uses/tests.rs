@@ -175,6 +175,21 @@ fn neighbour(game: &Session, fits: impl Fn(&mut World, Point) -> bool) -> (Point
     .expect("a fitting square")
 }
 
+/// What: no page of this file has the row number of a page of `tool_uses`,
+/// and each row reads back as its page. Why: both share one panel, and a row
+/// that `tool_uses` owns never comes here, so the card page could not be used.
+/// How: make a row of every page and ask both files.
+#[test]
+fn page_rows_belong_to_this_file_alone() {
+    for (number, page) in super::PAGES {
+        let row = super::Key::new(page, 77, 5).unwrap().row();
+        assert_eq!(row >> super::PAGE_SHIFT, number);
+        assert!(!super::super::tool_uses::owns(row), "{page:?}");
+        let key = super::Key::read(row).unwrap();
+        assert_eq!((key.page, key.tool, key.payload), (page, 77, 5));
+    }
+}
+
 /// The mop takes the blood on the floor and refuses a clean floor with BN's
 /// words, without a change. Both survive a save, and the history replays.
 #[test]
