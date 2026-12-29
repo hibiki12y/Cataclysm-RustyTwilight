@@ -144,7 +144,9 @@ impl Session<'_> {
         let Some(selected) = first.and_then(row).or(tool).or(gear) else {
             return self.inspect_special_use(id);
         };
-        if let Some(denied) = first.filter(|it| single && gear.is_none() && tool.is_none() && it.denial.is_some()) {
+        if let Some(denied) =
+            first.filter(|it| single && gear.is_none() && tool.is_none() && it.denial.is_some())
+        {
             let why = |language| refusal(language, world, denied).unwrap_or_default();
             let message = Message::new(Tone::Warn, &why(Language::Ko), &why(Language::En));
             self.cancel();
