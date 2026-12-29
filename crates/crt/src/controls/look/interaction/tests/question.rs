@@ -258,3 +258,34 @@ fn a_mound_goes_straight_to_the_seeds() {
         .visible_messages()
         .any(|(_, m)| m.message.text(Language::En) == "Something's lying there…"));
 }
+
+/// What: a working cloning vat asks before it kills the specimen. Why: one key
+/// on a list with a single row ended twelve hours of work. How: fill the vat,
+/// say no, which changes nothing, and then yes.
+#[test]
+fn a_cloning_vat_asks_before_it_kills_the_specimen() {
+    let (mut game, at) = beside("f_cloning_vat");
+    give(&mut game, "embryo_empty");
+    let world = &mut game.mission.world;
+    let west = world.player().neighbor(Direction::West).unwrap();
+    let dna = world.place_single_by_id(west, "dna").unwrap();
+    let species = ("specimen_sample".to_owned(), "mon_chicken".to_owned());
+    let write = world.update_item_state(dna, |state| state.vars.extend([species]));
+    write.unwrap();
+    examine(&mut game, '6');
+    let start = current(&game, Language::En).unwrap().rows[0].id;
+    game.pick("examine", start, '.').unwrap();
+    assert_eq!(tile(&game, at).1.as_deref(), Some("f_cloning_vat_active"));
+
+    examine(&mut game, '6');
+    let asked = title(&game, Language::Ko);
+    assert!(
+        asked.starts_with("배양 과정을 취소합니까? 내부 개체가 사망할 것입니다. (남은 시간 "),
+        "{asked}"
+    );
+    game.key('n').unwrap();
+    assert_eq!(tile(&game, at).1.as_deref(), Some("f_cloning_vat_active"));
+    examine(&mut game, '6');
+    game.key('y').unwrap();
+    assert_eq!(tile(&game, at).1.as_deref(), Some("f_cloning_vat"));
+}
