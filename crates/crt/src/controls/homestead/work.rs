@@ -207,6 +207,12 @@ impl Session<'_> {
                     line.label.clone_from(&offer.label);
                     if let Err(words) = &offer.plan {
                         line.plan = Err(words.clone());
+                    } else if matches!(job.id, "cut_up" | "cut_up_all") {
+                        // The offer rechecks what the remaining tools can recover.
+                        line.plan = offer.plan.clone().map(|plan| Plan {
+                            moves: work.remaining(),
+                            note: plan.note,
+                        });
                     }
                     // A BN save may lack the answer. Ask for it now.
                     if work.order.answer == Answer::None {
@@ -477,10 +483,8 @@ mod tests {
         text.split_whitespace().collect()
     }
 
-    /// An old batch command can name a pile for which the menu now offers
-    /// just one cut. Drop the only edge first and replay the hidden row.
-    #[test]
-    fn a_recorded_salvage_batch_can_outlive_its_menu_row() {
+    /// Two items to cut underfoot and a metal saw in the pack.
+    fn salvage_game(items: [&str; 2]) -> (Session<'static>, [u64; 2]) {
         use crt_core::{Action, MapSpec, Survivor};
 
         let mut game = game();
@@ -493,12 +497,12 @@ mod tests {
         let mut world = World::new(spec.build(catalog).unwrap(), here).unwrap();
         world.enable_wave(Wave::CURRENT).unwrap();
         world.set_survivor(Survivor::new(catalog)).unwrap();
-        let [scraper, sheet, _] = ["honey_scraper", "sheet", "hacksaw"].map(|id| {
+        let [first, second, _] = [items[0], items[1], "hacksaw"].map(|id| {
             world
                 .give_starting_item(catalog.item_kind(id).unwrap())
                 .unwrap()
         });
-        for id in [scraper, sheet] {
+        for id in [first, second] {
             world.apply(Action::Drop {
                 id,
                 count: 1,
@@ -506,6 +510,67 @@ mod tests {
             });
         }
         game.mission.world = world;
+        (game, [first, second])
+    }
+
+    /// Compare the list, detail and pause report with the actual time of
+    /// both cuts. The 12 kg plate slows work by hand to 99 moves per turn,
+    /// so it takes 36364 moves and the lighter scraper still takes 1740.
+    #[test]
+    fn salvage_time_includes_the_queue_in_both_languages() {
+        for (item, time, left, moves) in [
+            ("sheet", "19.71s", "18.71s", 1971),
+            ("steel_plate", "6m 22s", "6m 21s", 38104),
+        ] {
+            let (mut game, _) = salvage_game([item, "honey_scraper"]);
+            let batch = game
+                .mission
+                .world
+                .nearby_offers()
+                .into_iter()
+                .find(|o| o.job.id == "cut_up_all")
+                .unwrap();
+            for language in [Language::Ko, Language::En] {
+                let list = language.work_list(&game);
+                let row = list.rows.iter().find(|r| r.id == batch.row()).unwrap();
+                assert_eq!(row.cells[2], time);
+                assert!(row.detail.contains(time), "{}", row.detail);
+                assert!(
+                    !row.detail.contains(language.text("모두 ", "in all.")),
+                    "{}",
+                    row.detail
+                );
+            }
+            let report = game
+                .mission
+                .world
+                .start_work(batch.job.id, batch.order.clone(), 100)
+                .unwrap();
+            let message = Message::of_work(&game.mission.world, batch.job, &report);
+            for language in [Language::Ko, Language::En] {
+                let list = language.work_list(&game);
+                assert_eq!(list.rows[0].id, batch.row());
+                assert!(
+                    list.rows[0].detail.contains(left),
+                    "{}",
+                    list.rows[0].detail
+                );
+                assert!(
+                    message.text(language).contains(left),
+                    "{}",
+                    message.text(language)
+                );
+            }
+            let rest = game.mission.world.continue_work(u32::MAX).unwrap();
+            assert_eq!(rest.moves + report.moves, moves);
+        }
+    }
+
+    /// An old batch command can name a pile for which the menu now offers
+    /// just one cut. Drop the only edge first and replay the hidden row.
+    #[test]
+    fn a_recorded_salvage_batch_can_outlive_its_menu_row() {
+        let (mut game, [scraper, sheet]) = salvage_game(["honey_scraper", "sheet"]);
         let world = &game.mission.world;
         let row = world
             .nearby_offers()
@@ -627,6 +692,29 @@ mod tests {
         let mut work = Work::new(&game.mission.world, line.job, line.order.clone(), plan);
         work.worked = plan.moves * 2 / 5;
         work
+    }
+
+    /// A paused cut must still warn about materials beyond the tools in
+    /// reach. Check the selected row for a single item and a remaining pile.
+    #[test]
+    fn paused_salvage_shows_the_updated_yield() {
+        let game = game();
+        for (job, target) in [
+            ("cut_up", Target::Item(1)),
+            ("cut_up_all", Target::Square(game.mission.world.player())),
+        ] {
+            let mut cut = offer(Job::named(job).unwrap(), target, 1300);
+            let work = paused(&game, &cut);
+            cut.plan.as_mut().unwrap().note = Some(words("도구가 부족합니다.", "Missing tools."));
+            for language in [Language::Ko, Language::En] {
+                let list = language.work_rows(&game, vec![cut.clone()], Some(&work));
+                let row = &list.rows[0];
+                assert_eq!(row.cells[2], "40%");
+                assert!(row
+                    .detail
+                    .contains(language.text("도구가 부족합니다.", "Missing tools.")));
+            }
+        }
     }
 
     /// What: the paused work stands first with its percent, can always be
