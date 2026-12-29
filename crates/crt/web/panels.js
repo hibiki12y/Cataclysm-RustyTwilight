@@ -4595,6 +4595,7 @@ function inventoryName(row, mark, figures) {
     const color = row.selection?.hotkey ? '' : mark === '-' ? ' bn-fg-dgray' : ' bn-fg-lgreen';
     name.appendChild(el('span', 'inventory-bn-mark' + color, mark + ' '));
   }
+  if (row.foreign) name.appendChild(el('span', 'bn-fg-lred', '! '));
   const wear = WEAR_MARKS[row.wear];
   if (wear) name.appendChild(el('span', 'bn-fg-' + wear[1], wear[0] + ' '));
   const count = /^×(\d+)$/.exec(row.quantity);
@@ -4606,6 +4607,40 @@ function inventoryName(row, mark, figures) {
   if (row.denial) line.appendChild(el('span', 'inventory-denial', row.denial));
   else for (const { i } of figures) line.appendChild(el('span', 'inventory-figure', row.figures?.[i] ?? ''));
   return line;
+}
+
+/** The first line of `pick_up_from_items`: the load with all marked items. */
+function pickupHead(load, lang) {
+  const line = el('div', 'pickup-head');
+  const carry = formatCarryPair(load);
+  if (!carry) return line;
+  const pair = (text, over) => {
+    const [now, room] = text.split('/');
+    line.appendChild(el('span', over ? 'bn-fg-red' : 'bn-fg-white', now));
+    line.appendChild(el('span', '', '/' + room));
+  };
+  line.appendChild(el('span', '', tr(lang, '집기 무게 ', 'PICK Wgt ')));
+  pair(carry.wText, load.weight_mg > load.capacity_mg);
+  line.appendChild(el('span', '', tr(lang, ' 부피 ', '  Vol ')));
+  pair(carry.vText, load.volume_ml > load.storage_ml);
+  return line;
+}
+
+/** Its two lines of keys, and a third one for a mouse and a typed number. */
+function pickupKeys(pickup, filter, lang, pick, command) {
+  const t = (ko, en) => tr(lang, ko, en);
+  const box = el('div', 'pickup-keys');
+  const pending = pickup.prefix != null ? '`' + pickup.prefix : pickup.quantity || '';
+  for (const [name, label, action] of [
+    ['h', t('해제', 'Unmark'), command('h')], ['/', filter || t('필터', 'Filter'), command('/')], ['l', t('표시', 'Mark'), command('l')],
+    ['BACKTAB', t('이전', 'Prev'), command('[')], [',', t('전체', 'All'), command(',')], ['TAB', t('다음', 'Next'), command(']')],
+    ['ESC', t('취소', 'Cancel'), { cmd: 'back' }], ['', pending && pending + '_', null],
+    ['RETURN', t('줍기', 'Pick up') + ' (' + pickup.marked + ')', command('.')],
+  ]) {
+    const text = name ? '[' + name + '] ' + label : label;
+    box.appendChild(action ? pick('pickup-key', text, action) : el('span', 'bn-fg-yellow', text));
+  }
+  return box;
 }
 
 /** The last column of BN's multiselectors: what was chosen, and how much. */
@@ -4687,6 +4722,7 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
   delete modal.dataset.frame;
   const info = sheet.details;
   const pickup = sheet.pickup;
+  if (pickup && pickup.cargo == null) modal.dataset.frame = 'pickup';
   const chosen = sheet.chosen;
   const pickupKey = key => ({ cmd: 'action', id: 'pickup/key/' + key });
   const detail = snapshot.item_action === 'inventory_item';
@@ -4744,6 +4780,7 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
     header.appendChild(load);
   }
   header.appendChild(shortcut('Esc', t('뒤로', 'Back'), { cmd: 'back' }, 'inventory-back'));
+  if (pickup && pickup.cargo == null) root.appendChild(pickupHead(pickup.load, lang));
   root.appendChild(header);
   if (snapshot.item_action === 'inventory') {
     const letters = sheet.rows.filter(row => row.letter).length;
@@ -4964,6 +5001,7 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
       t('검색어를 바꿔 보세요.', 'Try a different filter.')));
   }
   area.appendChild(inspector);
+  if (pickup && !editing) root.appendChild(pickupKeys(pickup, sheet.filter, lang, pick, pickupKey));
   root.appendChild(area);
 
   if (!editing) {

@@ -33,7 +33,7 @@ pub use homestead::{
     BuildNews, BuildRow, HomesteadInput, HomesteadMenu, HomesteadReport, TakedownNote,
 };
 mod interrupt;
-mod items;
+pub(crate) mod items;
 mod layers;
 pub(crate) mod letters;
 mod levels;

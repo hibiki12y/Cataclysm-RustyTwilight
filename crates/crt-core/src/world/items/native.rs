@@ -165,6 +165,11 @@ impl NativeStates {
         taint::stack_alike(self.get(a), self.get(b))
     }
 
+    pub(super) fn same_but_letter(&self, a: u64, b: u64) -> bool {
+        let plain = |id| super::marks::without_letter(self.get(id)?);
+        taint::stack_alike(plain(a).as_ref(), plain(b).as_ref())
+    }
+
     pub(super) fn import_ground(&mut self, incoming: Self, offset: u64) {
         self.running
             .extend(incoming.running.into_iter().map(|id| id + offset));

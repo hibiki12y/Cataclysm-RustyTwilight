@@ -160,6 +160,25 @@ fn nearby_groups_marks_and_replays() {
     assert_same(&copy, &replay, "replayed physical ids");
 }
 
+/// What: the mark of the things of others in the pickup window.
+/// Why: BN puts a red `!` before them, so the player sees a theft before it.
+/// How: give one of two different things to a faction and read both rows.
+#[test]
+fn the_things_of_others_have_a_mark() {
+    let (mut game, _, _, rag) = stacks();
+    let world = &mut game.mission.world;
+    world.set_item_owner(rag, Some("free_merchants")).unwrap();
+    let mut desk = Table::new(&game);
+    desk.done(action("pickup_all"), &mut game);
+    let view = sheet(&game, &desk, Language::En);
+    let rows = view["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    for row in rows {
+        let theirs = row["id"].as_str() == Some(&rag.to_string());
+        assert_eq!(row["foreign"] == true, theirs, "{row}");
+    }
+}
+
 fn bandages() -> (Session<'static>, u64) {
     let mut game = shelter();
     let at = empty_tiles(&game)[0];

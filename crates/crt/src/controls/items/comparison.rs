@@ -1,10 +1,10 @@
 //! BN `inventory_compare_selector`: two marks open two item windows side by
 //! side, and leaving them takes the second mark away.
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{ensure, Context, Result};
 use crt_core::{Beside, ItemInstance, World};
 use serde::{Deserialize, Serialize};
 
-use super::{selector, ItemMenu, Session};
+use super::{selector, stacks::ItemStack, ItemMenu, Session};
 use crate::{controls::Notice, messages::Message, view::marks::Tone};
 
 #[cfg(test)]
@@ -23,8 +23,8 @@ pub(super) fn candidates(world: &World) -> Vec<ItemInstance> {
 }
 
 impl CompareMenu {
-    pub(crate) fn marked(&self, id: u64) -> bool {
-        self.marks.contains(&id)
+    pub(crate) fn marked(&self, line: &ItemStack) -> bool {
+        self.marks.iter().any(|&id| line.has(id))
     }
 
     pub(crate) fn marks(&self) -> &[u64] {
@@ -39,10 +39,10 @@ impl CompareMenu {
             && !menu.typing_id
     }
 
-    fn toggle(&mut self, id: u64) {
-        match self.marks.iter().position(|&mark| mark == id) {
+    fn toggle(&mut self, line: &ItemStack) {
+        match self.marks.iter().position(|&mark| line.has(mark)) {
             Some(at) => drop(self.marks.remove(at)),
-            None if self.marks.len() < 2 => self.marks.push(id),
+            None if self.marks.len() < 2 => self.marks.push(line.item().id),
             None => {}
         }
     }
@@ -78,14 +78,10 @@ impl Session<'_> {
     /// A click or the letter of an item.
     pub(super) fn toggle_comparison(&mut self, id: u64) -> Result<()> {
         self.prune_comparison();
-        let rows = self.menu.rows(&self.mission.world, self.mode);
-        ensure!(
-            rows.iter().any(|it| it.id == id),
-            "item no longer in this list"
-        );
+        let line = self.line_of(id)?;
         let compare = self.menu.compare.as_mut().context("nothing to compare")?;
         ensure!(compare.marks.len() < 2, "close the comparison first");
-        compare.toggle(id);
+        compare.toggle(&line);
         self.menu.id = Some(id);
         self.notice = None;
         Ok(())
@@ -109,6 +105,7 @@ impl Session<'_> {
             }
             'l' => {
                 let world = &self.mission.world;
+                let lines = self.menu.stacks(world, self.mode);
                 let rows = self.menu.rows(world, self.mode);
                 let index = self.menu.index(&rows);
                 let it = rows[index.context("no matching item in this list")?];
@@ -117,29 +114,24 @@ impl Session<'_> {
                 }
                 // The whole group is selected: take what is not marked yet.
                 let group = selector::group(world, it);
-                let chosen: Vec<_> = rows
+                let chosen: Vec<_> = lines
                     .iter()
-                    .filter(|&&other| selector::group(world, other) == group)
-                    .map(|it| it.id)
+                    .filter(|line| selector::group(world, line.item()) == group)
                     .collect();
-                if let [id] = chosen[..] {
-                    return self.toggle_comparison(id);
+                if let [line] = chosen[..] {
+                    return self.toggle_comparison(line.item().id);
                 }
                 self.menu.id = Some(it.id);
                 let compare = self.menu.compare.as_mut().context("nothing to compare")?;
-                for id in chosen {
-                    if !compare.marked(id) {
-                        compare.toggle(id);
+                for line in chosen {
+                    if !compare.marked(line) {
+                        compare.toggle(line);
                     }
                 }
             }
             _ => {
-                let world = &self.mission.world;
-                let rows = self.menu.rows(world, self.mode);
-                let Some(it) = rows.iter().find(|it| world.item_letter(it.id) == Some(key)) else {
-                    bail!("mark two items");
-                };
-                return self.toggle_comparison(it.id);
+                let line = self.line_with(key).context("mark two items")?;
+                return self.toggle_comparison(line.item().id);
             }
         }
         Ok(())

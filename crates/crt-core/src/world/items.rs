@@ -55,6 +55,7 @@ mod profile;
 pub(in crate::world) mod relics;
 pub(in crate::world) use profile::{least_objects, pack_size, state_text};
 mod radio;
+mod reach;
 mod reliability;
 pub use reliability::{GunCondition, GunEvent, GunFailure};
 mod relocate;
@@ -100,6 +101,7 @@ pub(super) use native::{inherited, serving_poison};
 pub use native::{Marks, TaintTags};
 pub use nesting::{NestDenial, NestReport, NestedItem};
 pub use radio::{RadioReport, RcCarReport};
+pub use reach::WieldDenial;
 pub use temperature::{FoodStorage, FoodTemperature};
 pub use toolmods::{ToolModDenial, ToolModJob, ToolModOffer, ToolModReport};
 pub use transfer::{

@@ -41,6 +41,13 @@ impl ItemName {
         }
     }
 
+    /// BN writes the number of equal items before their name.
+    pub fn count(&mut self, copies: usize) {
+        if copies > 1 {
+            self.name.insert_str(0, &format!("{copies} "));
+        }
+    }
+
     pub fn width(&self) -> usize {
         self.name.width() + self.tail.width()
     }
