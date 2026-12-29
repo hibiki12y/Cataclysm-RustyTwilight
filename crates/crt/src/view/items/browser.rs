@@ -110,6 +110,8 @@ struct PickupSelection {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(super) struct InventoryDetails {
     cursor: Option<usize>,
+    /// BN's colour of each action of the open item.
+    ratings: Vec<crate::controls::items::Rating>,
     count: Option<u16>,
     pub(super) description: String,
     #[serde(skip)]
@@ -483,6 +485,7 @@ impl View {
         }
         InventoryDetails {
             cursor: session.menu.detail_cursor(),
+            ratings: session.item_ratings(),
             count: session.menu.count,
             description,
             notes: lines[basic..].to_vec(),

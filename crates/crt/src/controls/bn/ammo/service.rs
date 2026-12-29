@@ -224,6 +224,13 @@ pub(in crate::controls) fn hosts(world: &World, reload: bool) -> BTreeSet<u64> {
     targets(world, reload).iter().map(|t| t.host).collect()
 }
 
+/// Whether there is something to load into this item. None if it takes nothing.
+pub(in crate::controls) fn supplied(world: &World, host: u64) -> Option<bool> {
+    let mut found = targets(world, true);
+    found.retain(|t| t.host == host);
+    (!found.is_empty()).then(|| found.iter().any(|t| !sources(world, t).is_empty()))
+}
+
 struct Source {
     id: u64,
     kind: Item,

@@ -4776,6 +4776,11 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
   const info = sheet.details;
   const pickup = sheet.pickup;
   if (pickup && pickup.cargo == null) modal.dataset.frame = 'pickup';
+  if (snapshot.item_action === 'inventory_item') modal.dataset.frame = 'item';
+  // The choice of an action must not move the information back to its start.
+  const oldInfo = modal.querySelector('.is-details .inventory-detail');
+  const oldItem = oldInfo?.dataset.item;
+  const read = oldInfo?.scrollTop;
   const chosen = sheet.chosen;
   const pickupKey = key => ({ cmd: 'action', id: 'pickup/key/' + key });
   const detail = snapshot.item_action === 'inventory_item';
@@ -5026,7 +5031,12 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
       const choices = el('div', 'inventory-actions');
       for (const [i, action] of actions.slice(0, 32).entries()) {
         if (!isContextAction(action)) continue;
-        const button = shortcut(action.key, action.label, action.pick, 'inventory-action');
+        const button = pick('inventory-action', undefined, action.pick);
+        button.appendChild(el('span', 'inventory-key', action.key));
+        // `hint_rating`: what the item allows now, what it may allow, and never.
+        button.appendChild(el('span', { good: 'bn-fg-lgreen', iffy: 'bn-fg-lred', cant: 'bn-fg-gray' }[info.ratings?.[i]] ?? '',
+          action.label));
+        if (info.ratings?.[i] === 'cant') button.className += ' is-cant';
         button.setAttribute('aria-current', String(i === info.cursor));
         if (i === info.cursor) activeAction = button;
         choices.appendChild(button);
@@ -5090,6 +5100,10 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
   modal.appendChild(root);
   current?.scrollIntoView?.({ block: 'nearest' });
   activeAction?.scrollIntoView?.({ block: 'nearest' });
+  if (detail && selected) {
+    inspector.dataset.item = selected.id;
+    if (read && oldItem === String(selected.id)) inspector.scrollTop = read;
+  }
 }
 
 // The terminal crops its construction details to the available line count.

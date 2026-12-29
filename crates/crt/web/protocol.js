@@ -1857,6 +1857,14 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
     if (key === 'r' && snapshot.item_action === 'reload_item') return event.repeat ? local('noop') : character(key);
     if (key === 'ArrowRight' && snapshot.item_action === 'inventory') return press('enter');
     if (key === 'ArrowLeft' && detail) return press('esc');
+    // `examine_item_menu::run`: the page keys move the information, and Right
+    // confirms. A held key must not run what the last one selected.
+    if (detail) {
+      if (key === 'PageUp' || key === 'PageDown') return local(key === 'PageUp' ? 'info_up' : 'info_down');
+      if (event.repeat && !['ArrowUp', 'ArrowDown', 'j', 'k'].includes(key)) return local('noop');
+      if (key === 'ArrowRight') return press('enter');
+      if (key === '+' || key === '-') return character(key);
+    }
     // BN moves both windows by one line, with the page keys too.
     if (snapshot.inventory?.compared) {
       if (['ArrowUp', 'k', 'PageUp'].includes(key)) return local('compared_up');

@@ -12,6 +12,8 @@ use super::{
 use crate::controls::{bn::ammo::service, letters::LetterPrompt, theft::Held, uses};
 use crate::messages::Message;
 use crate::view::{marks::Tone, Language, View};
+pub(crate) use ratings::Rating;
+use ratings::{details, usable};
 
 fn names(world: &World, kind: Item) -> String {
     format!(
@@ -367,65 +369,6 @@ impl Selector {
             Self::Organize => world.item_letters_enabled(),
         }
     }
-}
-
-/// Keep the action order independent of translation. The free first choice
-/// makes a held Enter key safe even on items that can only be dropped.
-fn details(world: &World, it: ItemInstance) -> Vec<(char, &'static str, &'static str)> {
-    let mut choices = vec![('<', "소지품으로", "Back to inventory")];
-    if direct_use(world, it.id)
-        || uses::gear_row(world, it.id).is_some()
-        || world.item_uses().iter().any(|entry| entry.item == it.id)
-    {
-        choices.push(('a', "사용", "Activate"));
-    }
-    if Selector::Read.accepts(world, it) {
-        choices.push(('R', "읽기", "Read"));
-    }
-    if Selector::Eat.accepts(world, it) {
-        choices.push(('E', "먹기·마시기", "Consume"));
-    }
-    match world.gear_change(it.id) {
-        Outcome::Worn(_) => choices.push(('W', "착용", "Wear")),
-        Outcome::Removed(_) => choices.push(('T', "벗기", "Take off")),
-        Outcome::NoStorage if asks_before_undressing(world, it.id) => {
-            choices.push(('T', "벗기", "Take off"));
-        }
-        Outcome::Wielded(_) => choices.push(('w', "손에 들기", "Wield")),
-        Outcome::Stowed(_) => choices.push(('w', "집어넣기", "Unwield")),
-        _ => {}
-    }
-    if Selector::Throw.accepts(world, it) {
-        choices.push(('t', "던지기", "Throw"));
-    }
-    if Selector::Drop.accepts(world, it) {
-        choices.push(('d', "내려놓기", "Drop"));
-    }
-    if world.ranged_enabled() && world.firing_weapon_id() == Some(it.id) {
-        if world
-            .wielded_ranged()
-            .is_some_and(|gun| gun.rounds > 0 || gun.magazine_id.is_some())
-        {
-            choices.push(('u', "탄약 빼기", "Unload"));
-        }
-        if world.reload_cost().is_some() {
-            choices.push(('r', "재장전", "Reload"));
-        }
-    }
-    if Selector::Disassemble.accepts(world, it) {
-        choices.push(('D', "분해", "Disassemble"));
-    }
-    if world.in_wave(crt_core::gates::UI_PICKUP_RULES) {
-        choices.push(if world.item_favorite(it.id) {
-            ('f', "즐겨찾기 해제", "Remove favorite")
-        } else {
-            ('f', "즐겨찾기 추가", "Add favorite")
-        });
-    }
-    if world.item_letters_enabled() {
-        choices.push(('=', "글자 변경", "Reassign letter"));
-    }
-    choices
 }
 
 pub(in crate::controls) fn direct_use(world: &World, id: u64) -> bool {
@@ -825,8 +768,8 @@ impl Session<'_> {
         result
     }
 
-    /// A row that BN draws gray cannot be chosen. Say why and keep the list.
-    fn tell_refusal(&mut self, selector: Selector, it: ItemInstance) -> bool {
+    /// Why a row that BN draws gray cannot be chosen.
+    fn refusal(&self, selector: Selector, it: ItemInstance) -> Option<Message> {
         let why = |language| {
             let view = View {
                 language,
@@ -834,11 +777,16 @@ impl Session<'_> {
             };
             view.item_denial(self, selector.id(), it)
         };
-        let Some((ko, en)) = why(Language::Ko).zip(why(Language::En)) else {
-            return false;
-        };
-        self.tell(Message::new(Tone::Warn, &ko, &en));
-        true
+        let (ko, en) = why(Language::Ko).zip(why(Language::En))?;
+        Some(Message::new(Tone::Warn, &ko, &en))
+    }
+
+    /// Say why a gray row cannot be chosen and keep the list.
+    fn tell_refusal(&mut self, selector: Selector, it: ItemInstance) -> bool {
+        let refusal = self.refusal(selector, it);
+        let refused = refusal.is_some();
+        refusal.into_iter().for_each(|message| self.tell(message));
+        refused
     }
 
     pub(super) fn selector_key(&mut self, selector: Selector, key: char) -> Result<()> {
@@ -929,15 +877,26 @@ impl Session<'_> {
                     ':' => 'r',
                     _ => key,
                 };
+                if key == '<' {
+                    self.back_from_selector(selector);
+                    return Ok(());
+                }
                 ensure!(
                     choices.iter().any(|entry| entry.0 == key),
                     "not available for this item"
                 );
+                // BN's Activate also eats and reads.
+                let key = match key {
+                    'a' if usable(world, it.id) => 'a',
+                    'a' if Selector::Eat.accepts(world, it) => 'E',
+                    'a' if Selector::Read.accepts(world, it) => 'R',
+                    _ => key,
+                };
+                if self.tell_no_effect(key, it) {
+                    return Ok(());
+                }
+                let world = &self.mission.world;
                 match key {
-                    '<' => {
-                        self.back_from_selector(selector);
-                        return Ok(());
-                    }
                     'a' if direct_use(world, it.id) => 'a',
                     'a' => return self.activate_item(it.id),
                     'R' => 'b',
@@ -948,14 +907,19 @@ impl Session<'_> {
                     'D' => 'z',
                     'f' => 'o',
                     '=' => '=',
-                    'u' | 'r' => {
-                        if key == 'u' {
-                            self.act('-', Action::Unload);
-                        } else {
-                            self.act(':', Action::Reload);
-                        }
+                    'c' => self.other_side(it.id),
+                    '+' | '-' => return self.switch_pickup_rule(it),
+                    'u' if self.fires_unloadable(it) => {
+                        self.act('-', Action::Unload);
                         return Ok(());
                     }
+                    'r' if world.firing_weapon_id() == Some(it.id)
+                        && world.reload_cost().is_some() =>
+                    {
+                        self.act(':', Action::Reload);
+                        return Ok(());
+                    }
+                    'u' | 'r' => return self.reload_target(it.id, key == 'r'),
                     _ => bail!("unknown item action"),
                 }
             }
@@ -985,6 +949,7 @@ impl Session<'_> {
     }
 }
 
+mod ratings;
 #[cfg(test)]
 mod target_tests;
 #[cfg(test)]
