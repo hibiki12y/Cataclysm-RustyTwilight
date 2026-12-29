@@ -78,6 +78,13 @@ pub(super) struct Nearby {
     actors: actors::Actors,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     boarding: Option<boarding::Boarding>,
+    /// Initial grip on the starting floor, after separating racked vehicles.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    grab: Option<crate::vehicles::VehicleGrab>,
     pub(super) fleet: Vec<vehicles::Parked>,
     pub(super) ground: Vec<(Point, Vec<StartingItem>)>,
     /// Safe-reference map for the starting area's ground items. `None` marks
@@ -362,6 +369,7 @@ impl Nearby {
             carried: vec![],
             actors: Default::default(),
             boarding: None,
+            grab: None,
             fleet: vec![],
             extras: None,
             fish_traps: Vec::new(),
@@ -952,6 +960,12 @@ impl BnSave {
             preview.enable_tank_liquids()?;
         }
         save.populate_nearby(&mut preview)?;
+        // A survivor moved out of an invalid seat must not grab a different
+        // vehicle at the same offset from their new position.
+        if position == player {
+            save.nearby.as_mut().expect("starting floor").grab =
+                vehicles::saved_grab(&preview, &body["player"]);
+        }
         let nodes = save.wiring.as_ref().map(|w| w.nodes.clone());
         let (entry, cable) = preview.unlinked_grids(&nodes.unwrap_or_default());
         if entry {

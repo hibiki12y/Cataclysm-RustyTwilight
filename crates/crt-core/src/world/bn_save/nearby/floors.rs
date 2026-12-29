@@ -289,6 +289,15 @@ impl BnSave {
                 );
                 record.validate(area, self.position.context("missing driver position")?)?;
             }
+            if let Some(grab) = area.grab {
+                ensure!(
+                    i == 0
+                        && self.in_wave(gates::VEH_SHOVE)
+                        && area.boarding.is_none()
+                        && (1..=area.fleet.len()).contains(&(grab.vehicle as usize)),
+                    crate::world::SaveFault::VehicleGrab
+                );
+            }
             for car in &area.fleet {
                 car.validate_tanks(self.turn, self.in_wave(crate::world::gates::B_TAINTED_FOOD))?;
                 ensure!(
@@ -457,6 +466,9 @@ impl BnSave {
             .filter_map(|((_, r), v)| Some((v.id, r.engine_on, r.autopilot?)))
             .collect();
         w.import_bn_fleet(fleet, boarding.as_ref())?;
+        if let Some(grab) = start.grab {
+            w.grab_vehicle(grab.vehicle, grab.part)?;
+        }
         w.import_bn_autopilots(&autopilots)?;
         w.import_grid_entries();
         let cooled = !coolers.is_empty();
