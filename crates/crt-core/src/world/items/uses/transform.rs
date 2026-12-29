@@ -24,6 +24,8 @@ impl<'a> World<'a> {
         let counted = [(from, old), (to, new)].into_iter().any(|(kind, def)| {
             def.count_by_charges || def.battery.is_some() || data.food_stats(kind).is_some()
         });
+        // The charges of a bomb are its fuse, however many the type can hold.
+        let bomb = self.arms(to);
         // BN puts these charges into the gun, together with its usual parts.
         let loaded = match (&rule.target_ammo, rule.target_charges) {
             (Some(ammo), Some(_)) => {
@@ -32,10 +34,11 @@ impl<'a> World<'a> {
                     && data.gun_stats(from).is_none()
                     && data.gun_stats(to).is_some_and(|gun| gun.integral())
             }
+            (None, Some(_)) if bomb => true,
             (None, Some(n)) => data.gun_stats(to).is_none() && n <= new.tool_capacity,
             (_, None) => true,
         };
-        let known = rule.container.is_none() && rule.random_charges.is_empty();
+        let known = rule.container.is_none() && (bomb || rule.random_charges.is_empty());
         let stuck = new
             .uses
             .values()
@@ -46,6 +49,9 @@ impl<'a> World<'a> {
     /// Why the new type cannot be left running, if the use would do that.
     pub(super) fn refused_effect(&self, to: Item, rule: &Transform) -> Option<ToolEffect> {
         if !self.active_tools_enabled() {
+            return None;
+        }
+        if rule.active && self.arms(to) {
             return None;
         }
         if rule.set_timer || rule.countdown > 0 {
@@ -78,7 +84,7 @@ impl<'a> World<'a> {
         if rule.set_charges > 0 && level < rule.set_charges {
             return Some(Err(UseDenial::Empty));
         }
-        let mut used = match self.transform(id, &rule.change)? {
+        let mut used = match self.transform(id, &rule.change, None)? {
             Ok(used) => used,
             denied => return Some(denied),
         };
@@ -108,7 +114,7 @@ impl<'a> World<'a> {
         if rule.restricted {
             return Some(Err(UseDenial::MainPiece));
         }
-        self.transform(id, &rule.change)
+        self.transform(id, &rule.change, None)
     }
 
     /// The set_transformed action of an item, if it is a part with `flag`.
@@ -132,7 +138,7 @@ impl<'a> World<'a> {
         if self.refused_effect(to, rule).is_some() {
             return None;
         }
-        self.transformed(id, to, rule, true).ok()
+        self.transformed(id, to, rule, true, None).ok()
     }
 
     /// item::on_wear: a restricted part that is put on follows its main piece.
@@ -172,32 +178,37 @@ impl<'a> World<'a> {
         &self,
         id: u64,
         rule: &Transform,
+        timer: Option<u16>,
     ) -> Option<Result<Used<'a>, UseDenial>> {
         let from = self.items.batch(id)?.1.kind;
         let to = self.transform_target(from, rule)?;
         if let Some(effect) = self.refused_effect(to, rule) {
             return Some(Err(UseDenial::Unsupported(effect)));
         }
-        Some(self.transformed(id, to, rule, false).map(|world| Used {
-            world,
-            report: UseReport {
-                care: None,
-                before: from,
-                after: to,
-                moves: rule.moves,
-            },
-        }))
+        Some(
+            self.transformed(id, to, rule, false, timer)
+                .map(|world| Used {
+                    world,
+                    report: UseReport {
+                        care: None,
+                        before: from,
+                        after: to,
+                        moves: rule.moves,
+                    },
+                }),
+        )
     }
 
     /// The checks of Character::invoke_item and iuse_transform in the order
     /// of BN, then the change itself. A `linked` change of a set part skips
     /// what only the menu asks.
-    fn transformed(
+    pub(super) fn transformed(
         &self,
         id: u64,
         to: Item,
         rule: &Transform,
         linked: bool,
+        timer: Option<u16>,
     ) -> Result<World<'a>, UseDenial> {
         let from = self.items.batch(id).expect("carried item").1.kind;
         let def = self.item_definition(from).expect("item with actions");
@@ -258,14 +269,18 @@ impl<'a> World<'a> {
                     .and(self.map.catalog().fresh_fuse(to))
             })
             .flatten();
+        let bomb = rule.active && self.arms(to);
         if let Some(fuse) = lit_fuse {
+            next.arm_item_fuse(id, fuse);
+        } else if bomb {
+            let fuse = next.bomb_fuse(to, rule, timer);
             next.arm_item_fuse(id, fuse);
         } else if next.active_tools_enabled() {
             let holder = power.map(|(holder, _)| holder);
             next.switch_tool(id, rule.active, holder, was)
                 .ok_or(UseDenial::Empty)?;
         }
-        self.finish_change(next, id, to, rule.active || was.is_none(), false)
+        self.finish_change(next, id, to, rule.active || was.is_none(), bomb)
     }
 
     fn finish_change(

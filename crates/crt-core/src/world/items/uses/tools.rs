@@ -1,6 +1,6 @@
 //! The use actions of carried tools that ask for a place, another item or a
 //! menu first, and are not in [`super::RULES`]: most of them start a job of
-//! the work engine. BN also gives some of them to every tool with a quality,
+//! the work engine. `devices.rs` has the ones that act at once. BN also gives some of them to every tool with a quality,
 //! as `Item_factory::finalize_post` reads the `usages` of
 //! `data/json/tool_qualities.json`.
 //!
@@ -30,10 +30,29 @@ pub const TOOL_ACTIONS: &[&str] = &[
     "LUMBER",
     "PICK_LOCK",
     "FISH_TRAP",
-    "SHAVEKIT",
-    "HAIRKIT",
     "saw_barrel",
     "saw_stock",
+    "RADIO_OFF",
+    "RADIO_ON",
+    "NOISE_EMITTER_OFF",
+    "NOISE_EMITTER_ON",
+    "DIRECTIONAL_ANTENNA",
+    "TELEPORT",
+    "PORTAL",
+    "VORTEX",
+    "CALL_OF_TINDALOS",
+    "CAN_GOO",
+    "HAND_CRANK",
+    "ROBOTCONTROL",
+    "VOLTMETER",
+    "REPORT_FLUID_GRID_CONNECTIONS",
+    "MODIFY_FLUID_GRID_CONNECTIONS",
+    "UNFOLD_GENERIC",
+    "AUTOCLAVE",
+    "GUN_CLEAN",
+    "GUN_REPAIR",
+    "WATER_PURIFIER",
+    "REMOTEVEH",
 ];
 
 /// BN's `usages`: a quality, the least level and the actions that it gives.
@@ -89,9 +108,13 @@ impl World<'_> {
         if !self.in_wave(super::gates::F_SITE_WORK) || self.hp == 0 {
             return Vec::new();
         }
+        let heavy = |item, batch: &crate::world::items::Batch| {
+            // Nobody carries an autoclave. BN uses it from the floor.
+            self.item_id(batch.kind) == "autoclave" && self.usable_here(item, batch.position)
+        };
         self.items
             .batches()
-            .filter(|(_, batch)| batch.position.is_none())
+            .filter(|(item, batch)| batch.position.is_none() || heavy(*item, batch))
             .flat_map(|(item, batch)| {
                 let has = move |action: &&&str| self.has_tool_action(batch.kind, action);
                 let equipped = self.items.equipped(item);

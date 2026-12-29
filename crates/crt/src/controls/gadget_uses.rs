@@ -69,8 +69,8 @@ enum Page {
     Cards,
 }
 
-/// The number of each page in a row. `tool_uses` has number 8 in the same
-/// panel.
+/// The number of each page in a row, in rising order. The number
+/// `tool_uses::ITEM_PAGE` of the same panel must stay above them.
 const PAGES: [(u64, Page); 8] = [
     (1, Page::Ink),
     (2, Page::Paint),
@@ -79,8 +79,9 @@ const PAGES: [(u64, Page); 8] = [
     (5, Page::Cars),
     (6, Page::Load),
     (7, Page::Drives),
-    (9, Page::Cards),
+    (8, Page::Cards),
 ];
+const _: () = assert!(PAGES[PAGES.len() - 1].0 < super::tool_uses::ITEM_PAGE >> PAGE_SHIFT);
 
 #[derive(Clone, Copy)]
 struct Key {

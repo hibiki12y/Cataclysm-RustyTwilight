@@ -56,7 +56,8 @@ pub(super) fn connections(map: &Map, scenario: bool) -> [u128; 6] {
         for x in 0..SIDE {
             let cell = map.at(Point { x, y }).expect("BN map dimensions");
             for (i, dir) in [Vertical::Down, Vertical::Up].into_iter().enumerate() {
-                if dir.available(cell) {
+                // A lift needs no stairs to join the floors that it serves.
+                if dir.available(cell) || scenario && cell.terrain.flags.contains("ELEVATOR") {
                     result[i] |= 1 << (y / 24 * 5 + x / 24);
                 }
             }

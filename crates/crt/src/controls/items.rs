@@ -6,7 +6,7 @@ use crt_core::crafting::{GunMaintenance, GunService, ItemWork};
 use crt_core::{Action, ItemInstance, Outcome, Side, World};
 use serde::{Deserialize, Serialize};
 
-use super::{direction_for_key, step_key, Mode, Session};
+use super::{direction_for_key, interrupt::Task, rest::Look, step_key, Mode, Session};
 use crate::view::names::label;
 
 mod comparison;
@@ -895,7 +895,9 @@ impl Session<'_> {
                         'm' => ItemWork::Repair,
                         _ => ItemWork::Dismantle,
                     };
+                    let look = Look::new(&self.mission.world);
                     self.mission.item_work(id, task)?;
+                    self.ask_about(&look, Task::Item);
                 }
                 let mut keys = key.to_string();
                 keys.extend(answer);

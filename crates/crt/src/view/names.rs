@@ -118,11 +118,25 @@ impl Language {
             .map_or(raw, |group| self.creation_fallback(group, raw, false))
     }
 
+    /// A text of the snippets `radio_archive`, as the message log keeps it.
+    pub(super) fn radio_archive(self, text: &str) -> &str {
+        if !self.korean() {
+            return text;
+        }
+        korean::creation("radio", text, false).unwrap_or(text)
+    }
+
     pub(super) fn creation_fallback<'a>(self, group: &str, raw: &'a str, female: bool) -> &'a str {
         if matches!(self, Self::Loaded(tongue) if tongue.survivor_names) {
             return korean::creation(group, raw, female).unwrap_or(raw);
         }
         raw
+    }
+
+    /// The words of a tile for the sound of a blow. BN's Korean is built in,
+    /// and only a sound that BN does not have stays as its mod wrote it.
+    pub(super) fn sound(self, raw: &str) -> String {
+        self.translate_inline_owned(raw, None, None, korean::creation("sound", raw, false))
     }
 
     /// Prefer gender-specific gettext entries, then uncategorized ones. The
@@ -497,6 +511,8 @@ impl Language {
                 Named::OvermapTerrain => self.creation_fallback("overmap", raw, false),
                 Named::NpcClass => self.creation_fallback("npc", raw, false),
                 Named::Material => self.catalog_name_fallback("material", raw, context),
+                Named::Quality => self.catalog_name_fallback("quality", raw, context),
+                Named::Construction => self.catalog_name_fallback("construction", raw, context),
                 _ => raw,
             };
         }

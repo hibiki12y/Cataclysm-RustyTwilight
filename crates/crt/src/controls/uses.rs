@@ -36,6 +36,7 @@ pub(crate) const PANEL: PanelDef = PanelDef {
 };
 
 pub(crate) mod actions;
+mod bombs;
 mod recreation;
 
 /// A shortcut may switch a reversible tool or read an instrument. Unknown
@@ -47,9 +48,13 @@ fn immediate_use(world: &World, it: &ItemUse) -> bool {
     let UseRule::Transform(change) = &it.action.rule else {
         return matches!(
             it.action.action.as_str(),
-            "WEATHER_TOOL" | "weigh_self" | "RADGLOVE"
+            "WEATHER_TOOL" | "weigh_self" | "RADGLOVE" | "unfold_vehicle"
         );
     };
+    // BN pulls the pin at once, and asks only for the time of a timer.
+    if world.use_arms(it.item, it.slot) {
+        return !world.use_asks_timer(it.item, it.slot);
+    }
     let data = world.map().catalog();
     let Some(target) = data.item_definition(&change.target) else {
         return false;
@@ -162,6 +167,11 @@ impl Session<'_> {
             self.perform(&PANEL, selected, Deed::Act('.'))?;
             return Ok(());
         }
+        let timer = gear.is_none()
+            && tool.is_none()
+            && single
+            && first
+                .is_some_and(|it| it.denial.is_none() && world.use_asks_timer(it.item, it.slot));
         // BN `invoke_item` asks only about the uses of this item.
         let page = page_for(id).context("no such item")?;
         self.open_panel(PANEL.id)?;
@@ -169,7 +179,8 @@ impl Session<'_> {
             key: page,
             row: NO_ROW,
         });
-        self.pick(PANEL.id, selected, super::panels::SELECT)
+        let key = if timer { '.' } else { super::panels::SELECT };
+        self.pick(PANEL.id, selected, key)
     }
 
     /// Whether a direction now answers the question of a used item. BN acts at
@@ -200,7 +211,7 @@ impl Session<'_> {
     }
 
     /// A refusal of BN closes the menu and leaves its line in the log.
-    fn back_to_map(&mut self, result: Result<()>) -> Result<()> {
+    pub(super) fn back_to_map(&mut self, result: Result<()>) -> Result<()> {
         match result.map_err(|error| error.downcast::<Said>()) {
             Ok(()) => Ok(()),
             Err(Ok(Said(message))) => {
@@ -220,6 +231,7 @@ pub(super) fn usable_items(world: &World) -> BTreeSet<u64> {
         .iter()
         .map(|it| it.item)
         .filter(|&id| id != 0)
+        .chain(world.tool_uses().iter().map(|it| it.item))
         .collect();
     for it in world.instances().filter(|it| it.position.is_none()) {
         if gear_row(world, it.id).is_some() || super::items::selector::direct_use(world, it.id) {
@@ -301,6 +313,9 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     if combat_tool_needs_square(&action.action) {
         return combat_tool(game, item, slot, deed);
     }
+    if world.use_asks_timer(item, slot) {
+        return bombs::set_timer(game, item, slot, deed);
+    }
     if action.action == "ARTIFACT" {
         return super::artifacts::activate(game, item, slot, deed);
     }
@@ -338,8 +353,10 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         if *deed != Deed::Act('.') {
             bail!("no such action");
         }
+        let look = super::rest::Look::new(&game.mission.world);
         game.mission
             .item_work(item, crt_core::crafting::ItemWork::Dismantle)?;
+        game.ask_about(&look, super::interrupt::Task::Item);
         return Ok(Step::Changed);
     }
     // Enter takes the preselected part; 1 to 6 name one, as in the wounds.
@@ -353,6 +370,7 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         ),
         _ => bail!("no such action"),
     };
+    let arms = world.use_arms(item, slot);
     let report = world.use_item_on(item, slot, part)?;
     let message = if action.action == "TOGGLE_UPS_CHARGING" {
         ups_toggled(world, report.after, world.ups_charging_enabled(item))
@@ -360,6 +378,10 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         done(world, report, action)
     };
     game.tell(message);
+    // Nobody reads on in a menu beside a burning fuse.
+    if arms {
+        return Ok(Step::Then(super::panels::After::Map));
+    }
     Ok(Step::Changed)
 }
 
@@ -393,18 +415,20 @@ fn carrier(game: &mut Session, item: u64, slot: usize, deed: &Deed) -> Result<St
     Ok(Step::Changed)
 }
 
-/// Unfold a vehicle item on an adjacent square.
+/// Unfold a vehicle item. BN puts it under the survivor; the commands of
+/// older saves name a square.
 fn unfold(game: &mut Session, item: u64, deed: &Deed) -> Result<Step> {
     let world = &mut game.mission.world;
     let at = match *deed {
         Deed::Square(at) => at,
-        Deed::Act('.') => {
-            return Ok(Step::Square {
-                from: world.player(),
-            })
-        }
+        Deed::Act('.') => world.player(),
         _ => bail!("no such action"),
     };
+    if world.clone().unfold_item(item, at).is_err() && *deed == Deed::Act('.') {
+        let denial = crt_core::DeviceDenial::NoRoom;
+        let (ko, en) = crate::view::devices::refused(world, item, denial);
+        return Err(Said(Message::new(Tone::Plain, &ko, &en)).into());
+    }
     world.unfold_item(item, at)?;
     game.tell(Message::new(
         Tone::Good,
@@ -905,8 +929,8 @@ mod tests {
             let id = world.item_id(world.instance(item).unwrap().kind);
             // Igniting a Molotov or pulling an incendiary grenade pin burns the
             // hoard survivor to 0 HP while later items advance time; their
-            // screen fit was checked above.
-            if matches!(id, "molotov" | "molotov_lit" | "grenade_inc") {
+            // screen fit was checked above. The same holds for every bomb.
+            if matches!(id, "molotov" | "molotov_lit") || world.use_arms(item, slot) {
                 return false;
             }
             world.use_item(item, slot).is_ok()
@@ -992,10 +1016,10 @@ mod tests {
         check_frames(&reload(&game), told);
     }
 
-    /// What: a folding item unfolds from the use menu on a chosen square, and
-    /// an inflatable boat says that it needs a hand pump, in both languages at
-    /// both sizes. Why: `veh-workshop`. How: pick the rows, name a free square
-    /// by records, then reload and replay.
+    /// What: a folding item unfolds under the survivor, an old command with a
+    /// square still works, and an inflatable boat says that it needs a hand
+    /// pump, in both languages at both sizes. Why: BN `unfold_vehicle_iuse`.
+    /// How: pick the rows, then reload and replay.
     #[test]
     fn a_folding_vehicle_is_unfolded_from_the_menu() {
         let start = || {
@@ -1014,25 +1038,29 @@ mod tests {
         });
         let board = row_of(&game, ids[1], "unfold_vehicle");
         let here = game.mission.world.player();
-        let at = (-1i32..=1)
-            .flat_map(|x| (-1i32..=1).map(move |y| (x, y)))
-            .map(|(x, y)| crt_core::Point {
-                x: (i32::from(here.x) + x) as u16,
-                y: (i32::from(here.y) + y) as u16,
-            })
+        let near = crt_core::Direction::ALL;
+        let beside = near
+            .into_iter()
+            .filter_map(|way| here.neighbor(way))
             .find(|&at| game.mission.world.clone().unfold_item(ids[1], at).is_ok())
             .expect("a free square");
-        game.replay(&format!("{{use-item:{board}:@{}.{}}}", at.x, at.y))
-            .unwrap();
-        assert!(game.mission.world.instance(ids[1]).is_none());
-        assert_eq!(
-            game.mission.world.vehicle_at(at).unwrap().prototype,
-            "skateboard"
-        );
-        assert_same(&game, &reload(&game), "unfolded");
-        let (mut copy, _) = start();
-        copy.replay(game.commands()).unwrap();
-        assert_same(&game, &copy, "replayed");
+        for (at, command) in [
+            (here, format!("{{use-item:{board}:.}}")),
+            (
+                beside,
+                format!("{{use-item:{board}:@{}.{}}}", beside.x, beside.y),
+            ),
+        ] {
+            let (mut game, _) = start();
+            game.replay(&command).unwrap();
+            let world = &game.mission.world;
+            assert!(world.instance(ids[1]).is_none());
+            assert_eq!(world.vehicle_at(at).unwrap().prototype, "skateboard");
+            assert_same(&game, &reload(&game), "unfolded");
+            let (mut copy, _) = start();
+            copy.replay(game.commands()).unwrap();
+            assert_same(&game, &copy, "replayed");
+        }
     }
 
     /// What: an ecig taken through the use panel and vodka drunk via `!`

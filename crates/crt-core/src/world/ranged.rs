@@ -7,6 +7,7 @@ mod ammo_effects;
 mod cone;
 mod disabling_ammo;
 pub use disabling_ammo::DisablingAmmoHit;
+pub use explosion::{BlastKind, BlastSight, BombCry, BombSound};
 mod explosion;
 pub(in crate::world) use explosion::{BlastQueue, Contact, Frame};
 mod flash;
@@ -320,7 +321,7 @@ impl World<'_> {
         }
     }
 
-    fn ranged_state(&mut self) -> &mut RangedState {
+    pub(in crate::world) fn ranged_state(&mut self) -> &mut RangedState {
         self.ranged.as_mut().expect("ranged enabled")
     }
 

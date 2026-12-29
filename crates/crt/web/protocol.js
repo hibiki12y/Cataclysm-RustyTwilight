@@ -1640,6 +1640,7 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
         ArrowUp: 'k', ArrowDown: 'j', ArrowLeft: 'h', ArrowRight: 'l',
         '8': 'k', '2': 'j', '4': 'h', '6': 'l', k: 'k', j: 'j', h: 'h', l: 'l',
         f: '/', F: '/', '/': '/', r: '=', R: '=', b: 'b', u: 'u', '*': '*', s: '!', e: 'e', E: 'e',
+        v: 'v',
         '[': 'a', ']': 'd', PageUp: '{', PageDown: '}',
       };
       return Object.hasOwn(recipe, key) ? character(recipe[key]) : null;
@@ -1762,6 +1763,7 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
       if (key === 'Enter') return event.repeat ? null : press('enter');
       if (key === 'Tab') return character(event.shiftKey ? '[' : ']');
       if (key === '>' || key === '-') return offers(key) && !event.repeat ? character(key) : null;
+      if (key === '[' || key === ']') return local(key === '[' ? 'text_up' : 'text_down');
       const construction = {
         ArrowUp: 'k', ArrowDown: 'j', ArrowLeft: '[', ArrowRight: ']',
         '8': 'k', '2': 'j', '4': '[', '6': ']', k: 'k', j: 'j', h: '[', l: ']',
@@ -2636,15 +2638,17 @@ export function selectPlayableSoundCues(cues, volume, maxCues = MAX_SOUND_CUES_P
     if (!cue || typeof cue.id !== 'string' || !Number.isFinite(cue.volume)) {
       continue;
     }
-    if (seen.has(cue.id)) {
+    // BN keeps many unlike sounds under `misc`.
+    const id = cue.id === 'misc' ? cue.variant : cue.id;
+    if (seen.has(id)) {
       continue;
     }
     const gainLevel = Math.min(0.18, (Math.max(0, cue.volume) / 100) * master * 0.14);
     if (!Number.isFinite(gainLevel) || gainLevel <= 0.001) {
       continue;
     }
-    seen.add(cue.id);
-    out.push({ id: cue.id, gainLevel });
+    seen.add(id);
+    out.push({ id, gainLevel });
   }
   return out;
 }

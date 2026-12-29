@@ -775,6 +775,26 @@ impl World<'_> {
             .map(|v| v.id)
     }
 
+    /// The vehicles that a remote control can take now, the nearest first.
+    pub fn remote_targets(&self) -> Vec<u32> {
+        let Some(fleet) = self.fleet.as_ref().filter(|_| self.cruise_enabled()) else {
+            return Vec::new();
+        };
+        if self.boarded_vehicle().is_some() {
+            return Vec::new();
+        }
+        let ready = |v: &&Vehicle| {
+            self.remote_in_range(v, &fleet.data) && v.remote_engine_ready(&fleet.data)
+        };
+        let mut found: Vec<_> = self
+            .vehicles()
+            .filter(ready)
+            .map(|v| (chebyshev(v.origin, self.player), v.id))
+            .collect();
+        found.sort_unstable();
+        found.into_iter().map(|(_, id)| id).collect()
+    }
+
     pub(super) fn remote_in_range(&self, v: &Vehicle, data: &VehicleCatalog) -> bool {
         v.folded_item.is_none()
             && v.zone == self.active_zone()

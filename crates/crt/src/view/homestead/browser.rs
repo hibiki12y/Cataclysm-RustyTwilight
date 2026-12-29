@@ -391,7 +391,7 @@ impl View {
                 }
                 requirements.extend(lang.stage_text(game, i + 1, stage));
                 if let BuildRow::Build(build) = stage {
-                    let conditions = lang.condition_rows(game, build);
+                    let conditions = lang.condition_rows(game, build, true);
                     requirements.extend(conditions.iter().map(|row| plain(row)));
                 }
             }

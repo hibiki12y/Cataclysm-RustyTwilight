@@ -92,6 +92,8 @@ pub(crate) fn news(session: &Session, passed: bool, fresh: bool) -> Vec<Message>
             }));
         }
         news.extend(events(session));
+        let heard = game.world.device_notes().iter();
+        news.extend(heard.map(|note| super::devices::heard(&game.world, note)));
     }
     if passed || fresh {
         news.extend(super::transfer::haul_news(&game.world));
@@ -248,6 +250,7 @@ fn events(session: &Session) -> Vec<Message> {
     let blast = world
         .ranged_report()
         .filter(|shot| shot.pellets == 0 && shot.explosion_radius > 0);
+    news.extend(super::bombs::news(game));
     news.extend(blast.and_then(|_| both(Tone::Danger, |view| view.impact_line(game, WIDE))));
     let gains = world.training().into_iter().flat_map(|t| t.skill_gains());
     news.extend(gains.flat_map(skill_gain));
@@ -501,12 +504,7 @@ impl View {
         let lang = self.language;
         let mut lines = Vec::new();
         if !blow.sound.trim().is_empty() {
-            let ko = match blow.sound.as_str() {
-                "thump!" => Some("쿵!"),
-                "a noise" => Some("소음"),
-                _ => None,
-            };
-            let mut sound = lang.translate_inline_owned(&blow.sound, None, None, ko);
+            let mut sound = lang.sound(&blow.sound);
             if !sound.ends_with(['.', '!', '?', '…']) {
                 sound.push('.');
             }

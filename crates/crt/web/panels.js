@@ -4415,6 +4415,45 @@ function textLine(parts) {
   return line;
 }
 
+const TEXT_PANES = '.recipe-detail, .recipe-needs, .recipe-product, .construction-detail';
+
+/** Move the long text of a crafting or construction window by one page. */
+export function turnTextPage(modal, down) {
+  for (const pane of modal.querySelectorAll(TEXT_PANES)) {
+    pane.scrollTop += pane.clientHeight * (down ? 1 : -1);
+  }
+}
+
+/**
+ * BN's keys for the text of a recipe or of a construction. Only this page
+ * knows how many lines fit, so it moves the text itself. A construction with
+ * another stage still asks the server for that stage.
+ */
+export function scrollSheetText(modal, snapshot, command) {
+  const key = command?.cmd === 'key' ? command.key : command?.cmd === 'press' ? command.key?.char : null;
+  const down = key === 'd' || key === '}';
+  if (!down && key !== 'a' && key !== '{' || snapshot?.editing) return false;
+  const build = snapshot?.mode === 'homestead' && snapshot.construction;
+  const stage = build?.details;
+  if (build ? !stage || build.placing || (down ? stage.stage < stage.stages : stage.stage > 1)
+    : snapshot?.mode !== 'crafting' || !snapshot.recipes) return false;
+  turnTextPage(modal, down);
+  return true;
+}
+
+/** Keep the place in the text while the same entry is drawn again. */
+function keepTextPlace(modal, entry) {
+  const name = JSON.stringify(entry);
+  const tops = modal.dataset.entry === name
+    ? [...modal.querySelectorAll(TEXT_PANES)].map(pane => pane.scrollTop) : [];
+  modal.dataset.entry = name;
+  return () => {
+    if (!tops.length) return false;
+    for (const [i, pane] of [...modal.querySelectorAll(TEXT_PANES)].entries()) pane.scrollTop = tops[i] ?? 0;
+    return true;
+  };
+}
+
 function renderRecipeSheet(modal, snapshot, role, lang, handlers) {
   const sheet = snapshot.recipes;
   const info = sheet.details;
@@ -4434,6 +4473,7 @@ function renderRecipeSheet(modal, snapshot, role, lang, handlers) {
   const oldInput = matchingEditor(modal.querySelector('.recipe-search'), sheet);
   if (canMutate && snapshot.editing && composingDraft(oldInput, snapshot)) return;
   const retainDraft = oldInput && document.activeElement === oldInput;
+  const restore = keepTextPlace(modal, ['recipe', sheet.result, sheet.batch || sheet.selected, info?.name, info?.detail]);
   modal.hidden = false;
   modal.textContent = '';
   const tabs = sheet.tabs.slice(0, 64);
@@ -4448,6 +4488,14 @@ function renderRecipeSheet(modal, snapshot, role, lang, handlers) {
     header.appendChild(pick('legend-btn recipe-filter', '[f] ' + title('검색', 'Filter'), key('/')));
   }
   if (info?.pace) header.appendChild(el('span', 'pace pace-' + info.pace[1], info.pace[0]));
+  if (!sheet.result && !snapshot.editing) {
+    const n = sheet.hidden;
+    header.appendChild(el('span', 'recipe-hidden ' + (n ? 'bn-fg-red' : 'bn-fg-green'), n
+      ? title(`* 숨긴 제작법 ${n}개 - 카테고리 내 제작법 ${sheet.total}개 *`,
+        `* ${n} hidden recipe${n > 1 ? 's' : ''} - ${sheet.total} in category *`)
+      : title(`* 숨긴 제작법 없음 - 카테고리에 제작법 ${sheet.total} 개 *`,
+        `* No hidden recipe - ${sheet.total} in category *`)));
+  }
   header.appendChild(el('span', 'modal-meta',
     (info ? sheet.selected + 1 : 0) + '/' + sheet.total));
   modal.appendChild(header);
@@ -4460,6 +4508,7 @@ function renderRecipeSheet(modal, snapshot, role, lang, handlers) {
     for (const tab of items) {
       const button = pick('recipe-tab', tab.label, tab.pick, browsing && !sheet.batch);
       button.setAttribute('aria-pressed', String(tab.active));
+      if (tab.unread) button.appendChild(el('span', 'recipe-new', '⁺'));
       if (tab.active) active = button;
       bar.appendChild(button);
     }
@@ -4513,6 +4562,7 @@ function renderRecipeSheet(modal, snapshot, role, lang, handlers) {
       button.setAttribute('aria-current', String(selected));
       if (!sheet.batch) button.appendChild(el('span', 'recipe-index', String(row.index + 1)));
       button.appendChild(el('span', row.ready ? 'recipe-ready' : 'recipe-lacking', (row.favorite ? '★ ' : '') + row.label));
+      if (row.unread) button.appendChild(el('span', 'recipe-new', title('신규!', 'NEW!')));
       rows.appendChild(button);
       if (selected) current = button;
     }
@@ -4563,7 +4613,7 @@ function renderRecipeSheet(modal, snapshot, role, lang, handlers) {
   split.appendChild(detail);
   modal.appendChild(split);
   current?.scrollIntoView?.({ block: 'nearest' });
-  target?.scrollIntoView?.({ block: 'start' });
+  if (!restore()) target?.scrollIntoView?.({ block: 'start' });
 
   const visible = item => {
     if (snapshot.editing) return false;
@@ -4571,7 +4621,7 @@ function renderRecipeSheet(modal, snapshot, role, lang, handlers) {
     if (item.key === '=') return Boolean(sheet.filter);
     if (item.key === 'u') return true;
     if (!info) return false;
-    return ['b', 'e', '*', '!', 'a', 'd', 'j', 'k'].includes(item.key);
+    return ['b', 'e', '*', '!', 'v', 'a', 'd', 'j', 'k'].includes(item.key);
   };
   modal.appendChild(menuLegend({
     ...snapshot,
@@ -4601,7 +4651,8 @@ function inventoryName(row, mark, figures) {
   const wear = WEAR_MARKS[row.wear];
   if (wear) name.appendChild(el('span', 'bn-fg-' + wear[1], wear[0] + ' '));
   const count = /^×(\d+)$/.exec(row.quantity);
-  name.appendChild(el('span', '', (count && count[1] !== '1' ? count[1] + ' ' : '') + row.name));
+  const units = Number(count ? count[1] : row.selection?.units ?? 1);
+  name.appendChild(el('span', '', (units > 1 ? units + ' ' : '') + row.name));
   if (!count && row.quantity) name.appendChild(el('span', 'bn-fg-green', ' (' + row.quantity + ')'));
   if (row.favorite) name.appendChild(el('span', 'bn-fg-white', ' *'));
   line.appendChild(name);
@@ -4993,10 +5044,12 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
         }
       }
     }
-    if (info.description) inspector.appendChild(el('div', 'inventory-description', info.description));
-    for (const line of info.lines.slice(0, 16)) {
-      inspector.appendChild(el('div', 'inventory-stat', line));
+    for (const lines of info.sections.slice(0, 24)) {
+      const section = el('div', 'inventory-stat');
+      for (const line of lines.slice(0, 40)) section.appendChild(markedText(line, snapshot));
+      inspector.appendChild(section);
     }
+    if (info.notes.length) inspector.appendChild(el('div', 'inventory-stat', info.notes.slice(0, 16).join('\n')));
   } else {
     inspector.appendChild(el('div', 'inventory-empty', sheet.rows.length ?
       t('목록에서 물품을 선택하세요.', 'Choose an item from this list.') :
@@ -5060,6 +5113,7 @@ function renderConstructionSheet(modal, snapshot, role, lang, handlers) {
     return button;
   };
   const key = key => ({ cmd: 'key', key });
+  const restore = keepTextPlace(modal, ['construction', sheet.selected, sheet.placing, info?.name, info?.detail]);
   modal.hidden = false;
   modal.textContent = '';
   const header = el('div', 'modal-header');
@@ -5172,7 +5226,7 @@ function renderConstructionSheet(modal, snapshot, role, lang, handlers) {
   split.appendChild(detail);
   modal.appendChild(split);
   current?.scrollIntoView?.({ block: 'nearest' });
-  target?.scrollIntoView?.({ block: 'start' });
+  if (!restore()) target?.scrollIntoView?.({ block: 'start' });
 
   const visible = item => {
     if (!choosing || ['[', ']', '.'].includes(item.key)) return false;
@@ -6723,6 +6777,7 @@ export function buildPauseMenuItems(state, handlers) {
   for (const [id, key, ko, en] of [
     ['pickup-rules', bn ? '3' : '1', '자동 줍기 관리', 'Autopickup manager'],
     ['safe_mode', bn ? '5' : '2', '안전 모드 관리', 'Safe Mode manager'],
+    ['distractions', bn ? '6' : '4', '작업 중단 설정 관리자', 'Distractions manager'],
     ['world-mods', bn ? '8' : '3', '활성화된 모드 목록', 'Active World Mods'],
   ]) {
     if (interactive && available(id)) {

@@ -496,6 +496,8 @@ pub struct World<'a> {
     /// between actions, so no save holds it.
     suffer_delay: u32,
     dose_notes: Vec<consumption::DoseNote>,
+    /// What running devices let the survivor hear in this action.
+    device_notes: Vec<items::DeviceNote>,
     /// `bio_ads` powered down in this action.
     shield_note: Option<bionics::ShieldNote>,
     /// Item and denial for the most recent `Outcome::DoseRefused`. Always
@@ -536,6 +538,11 @@ pub struct World<'a> {
     weapon_wear: WeaponWear,
     last_weapon_wear: Option<WeaponWearEvent>,
     last_rust: Vec<u64>,
+    /// What the last action showed of blasts. Not saved.
+    blast_sights: Vec<BlastSight>,
+    bomb_cries: Vec<BombCry>,
+    /// An EMP took bionic power in this action.
+    pulse_drained: bool,
     /// See [`World::take_news`].
     news: Vec<news::WorldNews>,
     /// The overmap of an imported world and what was drawn from it.
@@ -656,6 +663,7 @@ impl<'a> World<'a> {
             damage_dealt: 0,
             suffer_delay: 0,
             dose_notes: Vec::new(),
+            device_notes: Vec::new(),
             shield_note: None,
             last_dose_refusal: None,
             last_door_nudge: None,
@@ -679,6 +687,9 @@ impl<'a> World<'a> {
             weapon_wear: WeaponWear::default(),
             last_weapon_wear: None,
             last_rust: Vec::new(),
+            blast_sights: Vec::new(),
+            bomb_cries: Vec::new(),
+            pulse_drained: false,
             news: Vec::new(),
             unsaved: None,
             slime_hits: Vec::new(),
@@ -936,6 +947,7 @@ impl<'a> World<'a> {
             hp: self.hp,
             suffer_delay: self.suffer_delay,
             dose_notes: self.dose_notes.clone(),
+            device_notes: self.device_notes.clone(),
             shield_note: self.shield_note,
             last_dose_refusal: self.last_dose_refusal,
             last_door_nudge: self.last_door_nudge,
@@ -969,6 +981,9 @@ impl<'a> World<'a> {
             weapon_wear: self.weapon_wear,
             last_weapon_wear: self.last_weapon_wear,
             last_rust: self.last_rust.clone(),
+            blast_sights: self.blast_sights.clone(),
+            bomb_cries: self.bomb_cries.clone(),
+            pulse_drained: self.pulse_drained,
             news: self.news.clone(),
             unsaved: self.unsaved.clone(),
             slime_hits: self.slime_hits.clone(),
@@ -1080,6 +1095,9 @@ impl<'a> World<'a> {
         self.terminal_page = None;
         self.last_weapon_wear = None;
         self.last_rust.clear();
+        self.blast_sights.clear();
+        self.bomb_cries.clear();
+        self.pulse_drained = false;
         self.rising = None;
         self.damage_dealt = 0;
         self.last_target = None;
@@ -1100,6 +1118,7 @@ impl<'a> World<'a> {
         self.stopped_running = false;
         self.features.broken_weapon = None;
         self.dose_notes.clear();
+        self.device_notes.clear();
         self.shield_note = None;
         self.last_dose_refusal = None;
         self.last_door_nudge = None;

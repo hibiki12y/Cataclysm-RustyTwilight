@@ -58,6 +58,13 @@ impl World<'_> {
         self.can_see_with(&pass, at)
     }
 
+    /// The sight of the survivor while a fire of `glow` burns at `at`.
+    pub(in crate::world) fn sight_beside_fire(&self, at: Point, glow: u16) -> SightPass {
+        let mut pass = self.sight_pass();
+        pass.sight.passive.ground.push((at, glow));
+        pass
+    }
+
     /// Dynamic point lights from living monsters on the active floor: species
     /// `luminance` and burning light (`BURNING_GLOW`), whichever is stronger.
     /// Empty before `gates::COMBAT_STEALTH_AND_GLOW`.

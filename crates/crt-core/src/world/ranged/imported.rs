@@ -32,7 +32,7 @@ impl Catalog {
 
 impl World<'_> {
     /// The blast of a lit item in this campaign, with that of its payload.
-    fn lit_blast(&self, item: Item) -> Option<ExplosionStats> {
+    pub(in crate::world) fn lit_blast(&self, item: Item) -> Option<ExplosionStats> {
         match self.payload_tool(item) {
             Some(tool) if self.map.catalog().lit_payload(item) => Some(tool.preview()),
             _ => self.map.catalog().lit_explosive(item),
@@ -201,7 +201,10 @@ impl World<'_> {
         };
         imported
             || (later.in_wave(gates::COMBAT_INCENDIARIES)
-                && kind.is_some_and(|item| later.map.catalog().fresh_fuse(item) == Some(fuse)))
+                && kind.is_some_and(|item| {
+                    let fresh = later.map.catalog().fresh_fuse(item);
+                    fresh.is_some_and(|fresh| fuse <= fresh) || later.armed_by_hand(item, fuse)
+                }))
     }
 
     /// Whether a snapshot can hold this charge. A tool that the survivor lit

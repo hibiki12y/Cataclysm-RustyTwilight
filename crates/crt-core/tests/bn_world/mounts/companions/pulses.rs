@@ -26,15 +26,30 @@ fn scene(friendly: i32, items: &[&str]) -> Value {
     raw
 }
 
-fn throw_north(w: &mut World<'static>, kind: &str) -> u32 {
+/// Pull the pin in the use menu, as BN needs before a throw.
+fn pull_pin(w: &mut World<'static>, kind: &str) -> u64 {
     let id = ids(w, kind)[0];
+    let slot = w.item_uses().iter().find(|it| it.item == id).unwrap().slot;
+    w.use_item(id, slot).unwrap();
+    id
+}
+
+/// A game of 0.209.0 has no pin to pull, and its throw starts the fuse.
+fn throw_north(w: &mut World<'static>, kind: &str) -> u32 {
+    let pins = w.in_wave(crt_core::gates::COMBAT_ARMED_BOMBS);
+    let id = if pins {
+        pull_pin(w, kind)
+    } else {
+        ids(w, kind)[0]
+    };
     let target = w.player().neighbor(North).unwrap();
     let before = w.elapsed_moves();
     assert_eq!(w.apply(Action::Throw { id, target }), Outcome::Thrown);
-    assert!(w.instance(id).is_none());
+    let lies = w.instance(id).map(|it| it.position);
+    assert_eq!(lies, pins.then_some(Some(target)));
     let pending = &w.active_explosives()[0];
     assert_eq!(pending.position, target);
-    assert_eq!(pending.detonate_at, before + 300);
+    assert_eq!(pending.detonate_at, before + if pins { 400 } else { 300 });
     assert_eq!(pending.stats.radius, 4);
     (pending.detonate_at - w.elapsed_moves()) as u32
 }
@@ -137,7 +152,7 @@ fn scrambler_preserves_permanent_and_longer_alliances_across_a_save() {
         let duration = resumed.temporary_friendship_moves(m);
         match friendly {
             -1 => assert!(duration.is_none()),
-            300 => assert_eq!(duration, Some(29700)),
+            300 => assert_eq!(duration, Some(29600)),
             _ => {
                 let n = duration.unwrap();
                 assert!((500..=5000).contains(&n) && n % 100 == 0);
@@ -176,7 +191,7 @@ fn emp_recovers_the_damaged_chassis_and_current_ammo() {
     assert_eq!(resumed.kills(), 0);
     assert_eq!(resumed.corpses().count(), 0);
     assert!(resumed.monsters().is_empty());
-    assert_eq!(resumed.elapsed_moves(), 300);
+    assert_eq!(resumed.elapsed_moves(), 400);
     w.advance_time(left).unwrap();
     assert_eq!(state(&w), state(&resumed));
     let mut after = resume_from(start(&s), &resumed);
@@ -262,6 +277,7 @@ fn emp_drains_only_exposed_power_sources_once() {
     assert_eq!(levels(&after), [87, 0, 0, 160]);
     assert_eq!(after.battery(cell).unwrap().charges, 25);
     assert!(after.bionic_power_j() <= 66_000);
+    assert!(after.pulse_drained(), "the log tells the loss");
     let power = after.bionic_power_j();
     let mut copy = resume_from(powered(), &after);
     copy.advance_time(200).unwrap();

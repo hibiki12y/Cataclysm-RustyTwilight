@@ -13,7 +13,9 @@ use crt_core::{
 };
 
 use super::super::{
+    interrupt::Task,
     panels::{Deed, PanelDef, Step, TEXT_LIMIT},
+    rest::Look,
     Session,
 };
 use crate::messages::Message;
@@ -94,13 +96,27 @@ fn ground<'a>(world: &'a World, p: Point) -> Option<(&'a str, Option<&'a str>)> 
 }
 
 /// Work on a copy of the world, keep the stairs and region exits open, and
-/// report what happened.
+/// report what happened. Something that disturbs it leaves a question.
 fn run(
     game: &mut Session,
     job: &'static Job,
     target: &Target,
     act: impl FnOnce(&mut World) -> Result<WorkReport>,
 ) -> Result<Step> {
+    let look = Look::new(&game.mission.world);
+    if carry_out(game, job, target, act)? {
+        game.ask_about(&look, Task::Job);
+    }
+    Ok(Step::Changed)
+}
+
+/// The work of [`run`]. It is true if something disturbed the survivor.
+fn carry_out(
+    game: &mut Session,
+    job: &'static Job,
+    target: &Target,
+    act: impl FnOnce(&mut World) -> Result<WorkReport>,
+) -> Result<bool> {
     let before = &game.mission.world;
     let mut next = before.clone();
     let report = act(&mut next)?;
@@ -137,7 +153,16 @@ fn run(
     if alive {
         game.tell(message);
     }
-    Ok(Step::Changed)
+    Ok(disturbed && alive)
+}
+
+/// Go on with the paused work, for the question that stopped it.
+pub(crate) fn proceed(game: &mut Session) -> Result<()> {
+    let work = game.mission.world.current_work();
+    let work = work.context("no paused work")?.clone();
+    let job = Job::named(&work.job).context("unknown job")?;
+    let act = |world: &mut World| world.continue_work(u32::MAX);
+    carry_out(game, job, &work.order.target, act).map(drop)
 }
 
 impl Session<'_> {

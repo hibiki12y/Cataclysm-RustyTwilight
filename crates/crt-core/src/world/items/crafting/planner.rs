@@ -801,6 +801,21 @@ impl World<'_> {
         Ok(usage)
     }
 
+    /// `inventory::count_item`: how many of an item lie within reach of work,
+    /// also in containers. A stack with charges counts its charges.
+    pub fn nearby_amount(&self, id: &str) -> u64 {
+        let mut stock = Vec::new();
+        for (first, placed) in self.items.batches() {
+            if self.within_reach(placed.position, false) && self.foreign_item(first).is_none() {
+                for id in first..=first + u64::from(placed.units() - 1) {
+                    self.push_source(id, placed, &mut stock);
+                }
+            }
+        }
+        let found = stock.iter().filter(|source| source.name == id);
+        found.map(|source| u64::from(source.available)).sum()
+    }
+
     /// Use the same reach and sealed-storage checks as manual pickup.
     pub fn check_requirements(
         &self,

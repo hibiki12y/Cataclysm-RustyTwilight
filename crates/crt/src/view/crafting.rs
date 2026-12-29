@@ -181,7 +181,7 @@ impl Language {
 
     /// Each group must be met. Entries with the same group number are
     /// alternatives, so even long lists of substitute heat sources can be read.
-    pub(super) fn requirement_rows(
+    pub(crate) fn requirement_rows(
         self,
         data: &Catalog,
         req: &Requirements,

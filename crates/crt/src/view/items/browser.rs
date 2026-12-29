@@ -1,6 +1,8 @@
 //! The web inventory shares the terminal's filter, page, physical ids and
 //! action cursor. Only the selected item needs a full BN description.
-use crt_core::{Described, FigureKind, ItemInstance, Named};
+use std::borrow::Cow;
+
+use crt_core::{Described, FigureKind, ItemInstance, Named, World};
 use serde::Serialize;
 
 use super::comparison::ComparedItem;
@@ -110,7 +112,12 @@ pub(super) struct InventoryDetails {
     cursor: Option<usize>,
     count: Option<u16>,
     pub(super) description: String,
+    #[serde(skip)]
     pub(super) lines: Vec<String>,
+    /// BN `item::info` with its colour marks. A rule divides the sections.
+    sections: Vec<Vec<String>>,
+    /// What only this port tells: wear, freshness and the effect of a meal.
+    notes: Vec<String>,
 }
 
 impl View {
@@ -412,11 +419,12 @@ impl View {
         let data = world.map().catalog();
         let lang = self.language;
         let id = world.item_id(it.kind);
-        let description = lang
+        let description: String = lang
             .catalog_description(data, Described::Item, id)
             .map(|text| text.chars().take(4096).collect())
             .unwrap_or_default();
-        let mut lines = Vec::new();
+        let sections = self.item_information(game, it, &description);
+        let mut lines = lang.ammo_notes(data, it.kind);
         if let Some(def) = world.item_definition(it.kind) {
             let materials: Vec<_> = def
                 .materials
@@ -442,6 +450,8 @@ impl View {
                 lang.faction_name(world, owner)
             ));
         }
+        let mut basic = lines.len();
+        let garment = self.weapon_status(game, it.id, 160).is_none();
         if let Some(status) = self
             .weapon_status(game, it.id, 160)
             .or_else(|| self.armor_status(game, it.id, 160))
@@ -454,6 +464,10 @@ impl View {
                     .trim()
                     .into(),
             );
+        }
+        if garment {
+            // The sections have the figures of a garment.
+            basic = lines.len();
         }
         lines.extend(self.liquid_label(game, it.id));
         if let Some(food) = world.food(it.id) {
@@ -471,7 +485,9 @@ impl View {
             cursor: session.menu.detail_cursor(),
             count: session.menu.count,
             description,
+            notes: lines[basic..].to_vec(),
             lines,
+            sections,
         }
     }
 
@@ -486,6 +502,8 @@ impl View {
             .iter()
             .position(|row| menu.id.map_or(true, |id| row.item.id == id));
         let offset = selected.unwrap_or_default() / PICKUP_PAGE * PICKUP_PAGE;
+        // The mission of the last item, because one beyond the edge is a copy.
+        let mut near: Option<(&World, Cow<Mission>)> = None;
         let rows = items
             .iter()
             .enumerate()
@@ -500,6 +518,17 @@ impl View {
                     .map(|(id, name)| self.language.inventory_category_label(id, name))
                     .unwrap_or(self.language.text("기타", "Other"));
                 let (weight_mg, volume_ml) = stack.dimensions(world, stack.units);
+                if !matches!(&near, Some((known, _)) if std::ptr::eq(*known, source)) {
+                    near = Some((source, stack.mission(&session.mission)));
+                }
+                // Loads and charges as in the bag. Plain items and loose rounds
+                // show the number that can be taken.
+                let quantity = near
+                    .as_ref()
+                    .filter(|_| source.loose_rounds(item.id).is_none())
+                    .map(|(_, game)| self.item_quantity(game, item))
+                    .filter(|text| *text != format!("×{}", item.count))
+                    .unwrap_or_else(|| format!("×{}", stack.units));
                 InventoryRow {
                     id: item.id.to_string(),
                     name: self.own_name(source, item.id, plain).to_string(),
@@ -509,7 +538,7 @@ impl View {
                         "cargo"
                     },
                     category: category.to_owned(),
-                    quantity: format!("×{}", stack.units),
+                    quantity,
                     weight_mg,
                     volume_ml,
                     favorite: source.item_favorite(item.id),

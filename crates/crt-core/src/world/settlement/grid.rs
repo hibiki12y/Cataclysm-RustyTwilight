@@ -19,6 +19,9 @@ pub struct GridPower {
     /// from that vehicle reaches.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vehicles_kj: Option<u64>,
+    /// The figures of BN `steady_consumer_tile` that take and that give.
+    #[serde(skip)]
+    pub steady_watts: [u64; 2],
 }
 
 impl GridPower {
@@ -86,6 +89,7 @@ impl Site {
             wind_watts: 0,
             chargers: 0,
             vehicles_kj: None,
+            steady_watts: [0; 2],
         };
         let weather = seed.map(|n| map.catalog().weather_at(clock, n, now));
         let sun = clock.at(now).solar_light;
@@ -181,7 +185,8 @@ impl World<'_> {
 
     pub(crate) fn grid_in_zone(&self, zone: &str, at: Point) -> Option<GridPower> {
         let s = self.settlement.as_ref()?;
-        if s.networks.is_some() {
+        // The wires of a new world join tiles, but its squares keep the store.
+        if self.has_native_networks() {
             return self.native_power(zone, at);
         }
         Some(s.zones.get(zone)?.power(
@@ -323,6 +328,9 @@ impl GridPower {
                 self.wind_watts += (f64::from(watts) * speed).round() as u64;
             }
             Device::Charger { .. } => self.chargers += 1,
+            Device::Steady { kj, .. } => {
+                self.steady_watts[usize::from(kj < 0)] += u64::from(kj.unsigned_abs());
+            }
             _ => {}
         }
     }

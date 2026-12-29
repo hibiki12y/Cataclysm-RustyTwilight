@@ -30,7 +30,7 @@ impl<'a> World<'a> {
                 left.min(i64::from(u32::MAX)) as u32
             )));
         }
-        self.transform(id, &rule.change)
+        self.transform(id, &rule.change, None)
     }
 }
 

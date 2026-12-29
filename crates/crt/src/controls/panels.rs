@@ -1000,7 +1000,11 @@ impl Session<'_> {
                 "You cannot do that now.",
             )));
         }
-        self.choose(panel, row, Deed::Act(action))
+        let chosen = self.choose(panel, row, Deed::Act(action));
+        if panel == super::uses::PANEL.id && super::tool_uses::owns(row) {
+            return self.back_to_map(chosen);
+        }
+        chosen
     }
 
     /// A nearby row points into the displayed map, never into a different
@@ -1164,6 +1168,11 @@ impl Session<'_> {
                     self.ask_interrupted();
                 }
             }
+            return;
+        }
+        if self.interrupted() {
+            self.cancel();
+            self.ask_interrupted();
             return;
         }
         if finished

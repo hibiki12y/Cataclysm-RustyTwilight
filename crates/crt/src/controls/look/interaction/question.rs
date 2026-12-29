@@ -8,8 +8,8 @@ use crt_core::{
 };
 
 use super::{
-    examine::{self, option, GATE, HARVEST, LEAVE, NO_SWIPE},
-    Language, ListPanel, Page, PanelMenu, Session, EXAMINE,
+    examine::{self, option, AGAIN, GATE, HARVEST, LEAVE, NO_SWIPE},
+    Key, Language, ListPanel, Page, PanelMenu, Session, EXAMINE,
 };
 
 /// One use of the object and the words that ask for it.
@@ -71,6 +71,31 @@ pub(super) fn asks_hack_next(game: &Session, at: Point, jobs: &[Offer]) -> bool 
     swiping(game, at, jobs) && jobs.iter().any(|o| o.job.id == "hack_lock")
 }
 
+/// The job that BN asks for right after `job`: the next game, or the lid of
+/// the vat that has just been filled.
+fn next(job: &str) -> Option<&'static str> {
+    match job {
+        "slot_machine" => Some("slot_machine"),
+        "vat_pour" => Some("vat_ferment"),
+        _ => None,
+    }
+}
+
+fn asking_again(game: &Session) -> bool {
+    matches!(game.panel.pages.as_slice(), [_, page] if page.key == AGAIN && page.row == AGAIN)
+}
+
+/// The offer of the second question on this square.
+fn again(jobs: &[Offer]) -> Option<&Offer> {
+    jobs.iter()
+        .find(|o| o.plan.is_ok() && matches!(o.job.id, "slot_machine" | "vat_ferment"))
+}
+
+pub(super) fn valid_again(game: &Session, menu: &PanelMenu, at: Point) -> bool {
+    matches!(menu.pages.as_slice(), [_, page] if page.key == AGAIN && page.row == AGAIN)
+        && again(&examine::offers(game, at)).is_some()
+}
+
 /// The question for the only use of the square. A known trap and a building
 /// site have rows of their own, so they keep the list.
 pub(super) fn of(
@@ -110,6 +135,8 @@ pub(super) fn of(
     }
     let offer = if cards(world, at) {
         swipe(jobs).filter(|_| swiping(game, at, jobs))?
+    } else if asking_again(game) {
+        again(jobs)?
     } else {
         let [offer] = jobs else {
             return None;
@@ -167,7 +194,40 @@ pub(super) fn of(
             format!("{name}을(를) 사용합니까?"),
             format!("Use the {name}?"),
         ),
+        "slot_machine" if asking_again(game) => (
+            "$10에 다시 시작합니까?".into(),
+            "Play again for $10?".into(),
+        ),
         "slot_machine" => ("$10를 넣습니까?".into(), "Insert $10?".into()),
+        "furnace_light" if action == "arcfurnace_empty" => (
+            "용광로를 작동시킬까요?".into(),
+            "Turn on the furnace?".into(),
+        ),
+        "furnace_light" => ("가마에 불을 지핍니까?".into(), "Fire the kiln?".into()),
+        "ore_smelter_start" => {
+            let (ores, coal) = world.smelter_load(at);
+            (
+                format!("광석 {ores}개를 제련하려면 목탄 {coal}개가 필요합니다. 계속합니까?"),
+                format!("Smelting {ores} ores will require {coal} charcoal.  Continue?"),
+            )
+        }
+        "vat_check" => ("양조를 끝냅니까?".into(), "Finish brewing?".into()),
+        "vat_ferment" => (
+            "발효를 시작합니까?".into(),
+            "Start fermenting cycle?".into(),
+        ),
+        "vat_pour" if action == "fvat_empty" => {
+            let brew = world.map().catalog().item_kind(&offer.order.pick)?;
+            let name = |language: Language| language.item_name_of(world, brew);
+            (
+                format!("발효통 안에 {}을(를) 넣습니까?", name(Language::Ko)),
+                format!("Set {} in the vat?", name(Language::En)),
+            )
+        }
+        "nerve_cluster" => (
+            "이건 꽤 중요해보입니다. 신경 다발을 찢어 엽니까?".into(),
+            "This looks important.  Tear open nerve cluster?".into(),
+        ),
         "temple_fswitch" => (
             format!("{name}을(를) 누릅니까?"),
             format!("Flip the {name}?"),
@@ -218,7 +278,7 @@ pub(super) fn immediate(world: &World, at: Point, jobs: &[Offer]) -> bool {
         && examine::lock_only(world, at)
         && match offer.job.id {
             "clear_rubble" => free && at != world.player(),
-            "maple_tap" => true,
+            "maple_tap" | "ore_smelter_check" | "fungal_flower" => true,
             // An eye that lies on the pedestal already is not asked for.
             "temple_pedestal" => world.item_at(at).is_some(),
             _ => false,
@@ -286,6 +346,31 @@ impl Session<'_> {
             return self.pickup_after_examine(at);
         }
         self.examine_sowing(at)
+    }
+
+    /// Go on with the question that follows a finished job.
+    pub(super) fn ask_again(&mut self, at: Point, job: &str) -> Result<()> {
+        let Some(job) = next(job) else {
+            return Ok(());
+        };
+        let jobs = examine::offers(self, at);
+        let Some(offer) = again(&jobs).filter(|o| o.job.id == job) else {
+            return Ok(());
+        };
+        self.open_panel(EXAMINE.id)?;
+        self.panel.cursor = None;
+        self.panel.pages = vec![
+            Page {
+                key: Key::Square(at).id(),
+                row: 0,
+            },
+            Page {
+                key: AGAIN,
+                row: AGAIN,
+            },
+        ];
+        self.panel.row = Some(offer.row());
+        Ok(())
     }
 
     /// `n` at the card question: BN goes on to the hacking question.

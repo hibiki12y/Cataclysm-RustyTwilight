@@ -156,6 +156,7 @@ fn profession_tools_show_their_real_charges() {
 #[test]
 fn paid_actions_update_the_experience_and_skill_rows() {
     let mut game = campaign(Some("glock_19"));
+    arm(&mut game, "grenade");
     game.replay(";/grenade.@ddddd.%").unwrap();
     screens(&game, |lang, screen| {
         assert!(
@@ -178,6 +179,7 @@ fn paid_actions_update_the_experience_and_skill_rows() {
 #[test]
 fn character_sheet_keeps_the_active_fuse_visible() {
     let mut game = campaign(Some("glock_19"));
+    arm(&mut game, "grenade");
     game.replay(";/grenade.@ddddd.").unwrap();
     let moves = game.mission.world.elapsed_moves();
     let actions = game.commands().to_owned();

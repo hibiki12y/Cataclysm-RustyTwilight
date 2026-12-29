@@ -33,6 +33,8 @@ import {
   renderSlotModal,
   renderUtilityBar,
   resetTravelDialog,
+  scrollSheetText,
+  turnTextPage,
 } from './panels.js';
 import {
   accessEndedMessage,
@@ -353,6 +355,7 @@ function lookCommand(command) {
  */
 function sendCommand(command, scrolling = false) {
   if (!scrolling) stopEdgeScroll();
+  if (scrollSheetText(els.screenModal, snapshot, command)) return true;
   // A chart command made for the old center cannot safely be replayed
   // at the next one. Keyboard navigation and closing remain available.
   if (pendingChartStep && command?.cmd === 'map_note') return false;
@@ -446,11 +449,13 @@ function playSoundCues(cues) {
               : id === 'environment'
                 ? 95
                 : 320;
-      osc.type = id === 'pl_footstep' ? 'triangle' : 'square';
-      osc.frequency.setValueAtTime(freq, now);
-      osc.frequency.exponentialRampToValueAtTime(Math.max(45, freq * 0.5), now + 0.07);
+      const boom = id === 'explosion' || id === 'flashbang';
+      const length = boom ? 0.6 : 0.08;
+      osc.type = id === 'pl_footstep' ? 'triangle' : boom ? 'sawtooth' : 'square';
+      osc.frequency.setValueAtTime(boom ? 110 : id === 'bomb_ticking' ? 1100 : freq, now);
+      osc.frequency.exponentialRampToValueAtTime(boom ? 28 : Math.max(45, freq * 0.5), now + length * 0.875);
       gain.gain.setValueAtTime(gainLevel, now);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.08);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + length);
       osc.connect(gain);
       gain.connect(audioCtx.destination);
       osc.onended = () => {
@@ -458,7 +463,7 @@ function playSoundCues(cues) {
         gain.disconnect();
       };
       osc.start(now);
-      osc.stop(now + 0.085);
+      osc.stop(now + length + 0.005);
     }
   } catch {
     // Ignore audio errors in headless or restricted environments.
@@ -650,7 +655,7 @@ function scheduleRender(map = true) {
   const frame = (nowMs) => {
     rafId = null;
     if (panelsDirty) finishPanels();
-    if (!renderDirty && !renderer.motion) return;
+    if (!renderDirty && !renderer.motion && !renderer.blasts.length) return;
     renderDirty = false;
     const animating = renderer.render(snapshot, {
       zoomIndex: prefs.zoom,
@@ -1379,6 +1384,11 @@ function applySnapshot(nextSnapshot, refusedCode = null, ignored = false) {
     pushLog('refused', refusalText(refusedCode, activeLang));
   }
   recordSnapshotLogs(snapshot);
+  // Blasts play once, like the sounds, and never for the first snapshot.
+  if (soundCursor.seen !== null && snapshot?.heard?.action > soundCursor.seen &&
+      !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    renderer.startBlasts(snapshot.scene, snapshot.heard.blasts, performance.now());
+  }
   const cues = soundCursor.take(snapshot?.heard);
   playSoundCues(cues);
   requestInspect(false);
@@ -2317,6 +2327,10 @@ function dispatchLocalAction(action) {
     renderer.moveAimView(action, snapshot.scene);
     clearHover();
     updateUI();
+    return;
+  }
+  if (action === 'text_up' || action === 'text_down') {
+    turnTextPage(els.screenModal, action === 'text_down');
     return;
   }
   if (action === 'pickup_up' || action === 'pickup_down') {

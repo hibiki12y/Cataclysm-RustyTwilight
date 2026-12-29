@@ -1,6 +1,8 @@
 //! BN category labels and the result page share the same localization and
 //! truncation rules as the rest of the crafting screen.
 
+use std::collections::BTreeSet;
+
 use crt_core::{crafting::Recipe, Described};
 use unicode_width::UnicodeWidthStr;
 
@@ -41,6 +43,56 @@ impl Language {
                 "PIERCING" => "관통",
                 "RANGED" => "원거리",
                 "DRINKS" => "음료",
+                "ALCHEMY" => "연금술",
+                "ARCANA" => "아르카나",
+                "ARMS" => "팔",
+                "ARROWS" => "화살",
+                "BEAR ARMOR" => "곰 갑옷",
+                "BREAD" => "빵",
+                "BREW" => "주류",
+                "BUILDING" => "건축",
+                "CANINE ARMOR" => "개 보호구",
+                "CBMS" => "CBM",
+                "CHEMICALS" => "화학물질",
+                "DRUGS" => "약물",
+                "DRY" => "건조",
+                "ELEPHANT ARMOR" => "코끼리 갑옷",
+                "ENCHANTED" => "마법 물품",
+                "ENCHANTING" => "마법 물품",
+                "EQUINE ARMOR" => "말 보호구",
+                "EQUINE STORAGE" => "말 저장공간",
+                "EXPLOSIVE" => "폭발물",
+                "FEET" => "발",
+                "FUEL" => "연료",
+                "HANDS" => "손",
+                "HEAD" => "머리",
+                "LAUNCHER" => "유탄 발사기",
+                "LEGS" => "다리",
+                "LIGHTING" => "조명",
+                "MAGAZINES" => "탄창",
+                "MAGITECH" => "마법공학",
+                "MEAT" => "육류",
+                "MODS" => "개조부품",
+                "MUTAGEN" => "뮤타젠",
+                "NESTED" => "집합",
+                "OSTRICH ARMOR" => "타조 갑옷",
+                "PARTS" => "차량 부품",
+                "PASTA" => "면류",
+                "PISTOL" => "권총류",
+                "POTIONS" => "물약",
+                "RIFLE" => "소총류",
+                "RUNES" => "룬",
+                "SEEDS" => "씨앗",
+                "SHIELD" => "방패",
+                "SHOT" => "산탄류",
+                "SNACK" => "간식",
+                "SPELLS" => "주문",
+                "STORAGE" => "저장공간",
+                "SUIT" => "전신",
+                "TORSO" => "상체",
+                "VEGGI" => "야채",
+                "VEHICLE" => "차량",
+                "WEAPONS" => "무기",
                 _ => value,
             }
         })
@@ -155,6 +207,8 @@ pub(crate) struct RecipeSheet {
     result: bool,
     selected: usize,
     total: usize,
+    /// Recipes that the player took off this list.
+    hidden: usize,
     rows: Vec<RecipeRow>,
     details: Option<RecipeDetails>,
 }
@@ -163,6 +217,8 @@ pub(crate) struct RecipeSheet {
 struct RecipeTab {
     label: String,
     active: bool,
+    /// A recipe below it is new.
+    unread: bool,
     count: usize,
     pick: Command,
 }
@@ -172,6 +228,8 @@ struct RecipeRow {
     index: usize,
     label: String,
     favorite: bool,
+    /// A known recipe that the cursor has not passed yet.
+    unread: bool,
     /// Every material and tool is at hand.
     ready: bool,
     pick: Command,
@@ -223,6 +281,19 @@ impl View {
                 }
             }
         }
+        // The known recipes that are neither hidden nor read, by their tab.
+        let unread = |recipe: &Recipe| {
+            !prefs.read_recipes.contains(&recipe.id) && game.can_follow(&recipe.id)
+        };
+        let fresh: BTreeSet<(&str, &str)> = CraftMenu::default()
+            .rows(game)
+            .into_iter()
+            .filter(|recipe| {
+                !prefs.hidden_recipes.contains(&recipe.id)
+                    && !prefs.read_recipes.contains(&recipe.id)
+            })
+            .map(|recipe| (recipe.category.as_str(), recipe.subcategory.as_str()))
+            .collect();
         let tabs = catalog
             .categories
             .iter()
@@ -231,6 +302,7 @@ impl View {
                     .recipe_label(category.id.strip_prefix("CC_").unwrap_or(&category.id))
                     .into(),
                 active: tab == category.id,
+                unread: fresh.iter().any(|(id, _)| *id == category.id),
                 count: counts
                     .get(category.id.as_str())
                     .copied()
@@ -250,6 +322,8 @@ impl View {
             .map(|id| RecipeTab {
                 label: lang.recipe_subcategory(tab, id).into(),
                 active: id == sub,
+                unread: fresh.contains(&(tab, id.as_str()))
+                    || id == "CSC_ALL" && fresh.iter().any(|(id, _)| *id == tab),
                 count: 0,
                 pick: Command::Action {
                     id: format!("recipe/sub/{tab}/{id}"),
@@ -274,6 +348,7 @@ impl View {
                     index,
                     label,
                     favorite: prefs.favorite_recipes.contains(&recipe.id),
+                    unread: !batch && unread(recipe),
                     ready: world
                         .check_requirements(
                             catalog,
@@ -335,6 +410,7 @@ impl View {
             result: menu.inspecting_result(),
             selected,
             total,
+            hidden: menu.hidden_count(session),
             rows,
             details,
         }))

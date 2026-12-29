@@ -18,8 +18,10 @@ pub(super) use fluid::NativeFluids;
 pub use fluid::{FluidOmt, FluidStats};
 mod fungal_terrain;
 mod grid;
+mod joins;
 mod network;
 mod overhead;
+pub use joins::{GridJoin, GridKind, GRID_WAYS};
 pub use network::WirePlan;
 pub(super) use network::{Circuits, Wiring};
 pub(super) mod processing;
@@ -49,6 +51,7 @@ pub use construction::{
 pub(in crate::world) use crops::{epoch, epochs, growable, BnPlant};
 pub use crops::{Before, Crop, CropStage, Fertilizer, Taint};
 pub use grid::GridPower;
+pub use processing::{furnaces::FurnaceState, vats::VesselView, ProcessingKind};
 pub use sites::{BuildSite, Reclaimed, SiteReport};
 pub use smash::{Collapse, Struck};
 

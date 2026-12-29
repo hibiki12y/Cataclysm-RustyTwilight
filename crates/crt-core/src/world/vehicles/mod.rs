@@ -704,6 +704,15 @@ impl World<'_> {
     fn has_room(&self, v: &Vehicle, at: Point) -> bool {
         self.vacant(at) || self.unoccupied(at) && self.rolling_cost(v, &self.map, at).is_some()
     }
+    /// The same for a vehicle that unfolds. BN puts it under the survivor.
+    fn unfolding_room(&self, v: &Vehicle, at: Point) -> bool {
+        let under = v.origin == self.player
+            && at == self.player
+            && self.in_wave(super::gates::VEH_ACCESS_SEATS)
+            && self.vehicle_at(at).is_none()
+            && (road(&self.map, at) || self.rolling_cost(v, &self.map, at).is_some());
+        under || self.has_room(v, at)
+    }
     fn unoccupied(&self, at: Point) -> bool {
         self.player != at
             && self.npc_at(at).is_none()
@@ -717,6 +726,17 @@ impl World<'_> {
         origin: Point,
         facing: Direction,
         fuel_pct: u8,
+    ) -> Result<u32> {
+        self.set_down_vehicle(prototype, (origin, facing), fuel_pct, Self::has_room)
+    }
+
+    /// Put a new vehicle where `room` allows each of its mounts.
+    fn set_down_vehicle(
+        &mut self,
+        prototype: &str,
+        (origin, facing): (Point, Direction),
+        fuel_pct: u8,
+        room: fn(&Self, &Vehicle, Point) -> bool,
     ) -> Result<u32> {
         let fleet = self.fleet.as_ref().context("vehicles disabled")?;
         ensure!(
@@ -734,7 +754,7 @@ impl World<'_> {
             let at = vehicle
                 .position(part.offset)
                 .context("vehicle outside map")?;
-            ensure!(self.has_room(&vehicle, at), "blocked vehicle mount {at:?}");
+            ensure!(room(self, &vehicle, at), "blocked vehicle mount {at:?}");
         }
         self.fleet
             .as_mut()

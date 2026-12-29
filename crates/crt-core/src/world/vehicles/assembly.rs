@@ -263,9 +263,9 @@ impl World<'_> {
         v.zone = self.active_zone().to_owned();
         v.facing = Direction::East;
         ensure!(
-            v.parts
-                .iter()
-                .all(|p| v.position(p.offset).is_some_and(|at| self.has_room(&v, at))),
+            v.parts.iter().all(|p| v
+                .position(p.offset)
+                .is_some_and(|at| self.unfolding_room(&v, at))),
             "unfolding area blocked"
         );
         let mut next = self.clone();
