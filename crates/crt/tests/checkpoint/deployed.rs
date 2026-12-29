@@ -15,7 +15,8 @@ use super::*;
 /// turn and open again. Why: a new use action and a new clothing rule each made
 /// older saves unreadable, although no test failed. How: the teacher,
 /// `sniper_police` and `specops` start with clothes that share a layer, the
-/// others carry traps. An older save must also not claim the newer start.
+/// others carry traps. An older save must also not claim the newer start, and
+/// it keeps the wave of its release, which its sight and light follow.
 #[test]
 fn saves_of_the_deployed_release_open_and_go_on() {
     macro_rules! save {
@@ -52,6 +53,7 @@ fn saves_of_the_deployed_release_open_and_go_on() {
             let after = read(&fs::read(crt.dir.join(SAVE)).unwrap());
             assert_eq!(held(&before), held(&after), "{name}");
             assert!(after["game"].get("shared_layers").is_none(), "{name}");
+            assert_eq!(after["game"]["state"]["world"]["wave"], 3, "{name}");
         }
     }
 }
