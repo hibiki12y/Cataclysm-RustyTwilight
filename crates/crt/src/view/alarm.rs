@@ -4,7 +4,7 @@ use crt_core::{World, MOVES_PER_TURN};
 
 use super::{fit_name, Language, View, AMBER, MINT, RUST, WATER};
 use crate::controls::{
-    alarm::{hours, offered, KEY},
+    alarm::{choices, duration, offered, CANCEL, KEY},
     Session,
 };
 
@@ -15,7 +15,8 @@ impl Language {
     }
 
     pub(super) fn alarm_actions(self, game: &Session) -> Vec<(char, &'static str)> {
-        const LABELS: [(&str, &str); 9] = [
+        const LABELS: [(&str, &str); 10] = [
+            ("30분", "30 min"),
             ("1시간", "1 h"),
             ("2시간", "2 h"),
             ("3시간", "3 h"),
@@ -27,14 +28,14 @@ impl Language {
             ("9시간", "9 h"),
         ];
         let tr = |ko, en| self.text(ko, en);
-        let mut actions: Vec<_> = hours(game.sleeping)
-            .map(|hour| {
-                let (ko, en) = LABELS[usize::from(hour - 1)];
-                (char::from(b'0' + hour), tr(ko, en))
+        let mut actions: Vec<_> = choices(game.sleeping)
+            .map(|choice| {
+                let (ko, en) = LABELS[usize::from(choice)];
+                (char::from(b'0' + choice), tr(ko, en))
             })
             .collect();
         if !game.sleeping && game.mission.world.alarm_at().is_some() {
-            actions.push(('0', tr("알람 끄기", "Cancel alarm")));
+            actions.push((CANCEL, tr("알람 끄기", "Cancel alarm")));
         }
         actions.push((KEY, tr("뒤로", "Back")));
         actions
@@ -67,29 +68,28 @@ impl View {
             ));
         }
         rows.push(self.paint(WATER, line(&self.alarm_status(world))));
-        for hour in hours(session.sleeping) {
-            let end = calendar.at(now + u64::from(hour) * 3600 * u64::from(MOVES_PER_TURN));
+        for choice in choices(session.sleeping) {
+            let end = calendar.at(now + u64::from(duration(choice)));
             let until = if world.shows_exact_time() {
                 format!("{:02}:{:02}", end.hour, end.minute)
             } else {
                 World::approx_time_label(end, self.language.korean()).to_owned()
             };
-            let label = if self.language.korean() {
-                format!("{hour}시간 뒤")
-            } else if hour == 1 {
-                "in 1 hour".to_owned()
-            } else {
-                format!("in {hour} hours")
+            let label = match choice {
+                0 => tr("30분 뒤", "in 30 minutes").to_owned(),
+                _ if self.language.korean() => format!("{choice}시간 뒤"),
+                1 => "in 1 hour".to_owned(),
+                _ => format!("in {choice} hours"),
             };
             rows.push(format!(
                 "  {}   {label}   {until}",
-                self.paint(MINT, hour.to_string())
+                self.paint(MINT, choice.to_string())
             ));
         }
         if !session.sleeping && world.alarm_at().is_some() {
             rows.push(format!(
                 "  {}   {}",
-                self.paint(MINT, '0'),
+                self.paint(MINT, CANCEL),
                 tr("알람 끄기", "Cancel the alarm")
             ));
         }

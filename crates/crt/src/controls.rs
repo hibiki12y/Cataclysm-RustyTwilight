@@ -126,8 +126,8 @@ const fn joined<T: Copy, const N: usize>(list: &[T], more: &[T]) -> [T; N] {
 const TO_BATTERY: &str = "dd wwwww wwwww";
 const TO_RELAY: &str = "dddddd dddddd dddddd";
 
-/// A recorded door command already has a direction. Replaying an older
-/// command must consume that direction even if the prompt would now be denied.
+/// Old recordings can differ from live keys. A recorded door command
+/// includes its direction and a recorded alarm zero cancels the alarm.
 enum KeyOrigin {
     Player,
     Replay,
@@ -1472,7 +1472,7 @@ impl<'a> Session<'a> {
             return Ok(());
         }
         if self.mode == Mode::Rest && key != 'r' {
-            return self.rest_key(key);
+            return self.rest_key(key, origin);
         }
         if self.mission.campaign.is_some() && self.mode == Mode::Move {
             if self.mission.world.senses_enabled() && matches!(key, '^' | '&') {

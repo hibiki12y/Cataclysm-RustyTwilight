@@ -161,7 +161,7 @@ fn bedtime(game: &Session, menu: &PanelMenu, language: Language) -> ListPanel {
                 "No, don't set an alarm.",
             ),
         ));
-        for hours in super::alarm::hours(true) {
+        for hours in super::alarm::choices(true) {
             let text = if language.korean() {
                 format!("{hours}시간 뒤에 깨도록 맞춥니다.")
             } else {

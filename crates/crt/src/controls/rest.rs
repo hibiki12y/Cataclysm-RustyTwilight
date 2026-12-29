@@ -437,7 +437,7 @@ impl Session<'_> {
         Some(seconds * MOVES_PER_TURN)
     }
 
-    pub(super) fn rest_key(&mut self, key: char) -> Result<()> {
+    pub(super) fn rest_key(&mut self, key: char, origin: super::KeyOrigin) -> Result<()> {
         if key == '~' {
             self.cancel();
             return Ok(());
@@ -451,7 +451,7 @@ impl Session<'_> {
             return Ok(());
         }
         if self.alarm_menu {
-            return self.alarm_key(key);
+            return self.alarm_key(key, origin);
         }
         let moves = self
             .wait_moves(key)
