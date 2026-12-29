@@ -10248,6 +10248,265 @@ material	Wood	나무
 material	Wool	양모
 material	Zinc	아연
 material:material	Iron	철
+message	A LED light in the %s LED flickers on.	%s에 달린 LED가 깜빡거리며 켜집니다.
+message	After feeding it and caring for it for a week, your sourdough starter is finally ready for the big leagues.	일주일 동안 먹이를 주며 보살핀 결과, 당신의 사워도우 발효종은 좀 더 큰 물... 아니, 큰 반죽에서 놀 준비가 됐습니다.
+message	Bury the beartrap?	곰덫을 매설합니까?
+message	Bury the incendiary mine?	소이 지뢰를 묻습니까?
+message	Bury the land mine?	지뢰를 묻습니까?
+message	Suit shutting down.	슈트 작동 중단.
+message	The %s LED light flickers off.	%s에 달린 LED가 깜빡이며 꺼집니다.
+message	The %s disengages.	%s의 기동을 중단합니다.
+message	The %s engages.	%s(이)가 기동합니다.
+message	The %s feels heavier.	%s(이)가 보다 무거워진 것 같습니다.
+message	The %s feels lighter.	%s(이)가 보다 가벼워진 것 같습니다.
+message	The %s flickers for a moment as it becomes opaque.	%s(이)가 깜빡이더니 그 모습이 드러납니다.
+message	The %s flicks off.	%s(이)가 깜빡이더니 이내 꺼집니다.
+message	The %s is extinguished	%s(이)가 꺼졌습니다.
+message	The %s powers down.	%s의 전원이 나갑니다.
+message	The %s seals shut and beeps once.	%s(이)가 굳게 닫히고 삑 소리를 냅니다.
+message	The %s shuts down.	%s(이)가 꺼집니다.
+message	The %s's batteries run dry.	%s의 배터리가 다 되었습니다.
+message	The L-stick(tm) lights up.	L-스틱이 켜집니다.
+message	The battletorch is extinguished.	전투횃불이 꺼집니다.
+message	The candle winks out inside the lantern.	랜턴 안에서 양초가 깜빡입니다.
+message	The candle winks out.	양초가 꺼졌다.
+message	The chaos dagger goes still	혼돈의 단검이 잠잠해집니다.
+message	The chaos dagger starts shifting, the crystals moving about in a scintillating rainbow.	혼돈의 단검이 뒤틀리기 시작하며, 수정들이 살아있는 무지개로 변해 꿈틀거립니다.
+message	The circular saw whirs as it starts up!	원형톱이 윙윙거리며 작동합니다!
+message	The electric carver's serrated blades start buzzing!	전동칼의 톱니형 칼날이 윙윙거립니다!
+message	The ember is extinguished.	불씨가 꺼졌습니다.
+message	The flare sputters out	플레어가 쉬쉭거리며 꺼집니다.
+message	The glowstick fades out.	야광봉이 꺼집니다.
+message	The kilns embers have died out, you can now disassemble it to harvest the charcoal.	가마에 남은 불씨가 전부 꺼졌습니다. 가마를 분해하여 목탄을 꺼낼 수 있습니다.
+message	The l-stick(tm)'s light fades away.	L-스틱이 깜박거립니다.
+message	The lantern is extinguished.	랜턴을 껐습니다.
+message	The lightstrip dies.	케이블 조명이 꺼집니다.
+message	The starter is now stinky and bubbly, and looks ready for cooking.	발효종이 끈적이고 거품이 보글보글 솟아나는걸 볼 때, 이제 요리에 쓰면 적절하겠습니다.
+message	The torch is extinguished.	횃불을 껐습니다.
+message	The vacuum oven is done purging.  Your shatter is ready!	진공 오븐의 잔여 용제 제거가 완료되었습니다.
+message	The watch reconfigures itself.	시계가 스스로를 재설정합니다.
+message	With a buzz, the chainsaws leap to life!	엔진톱이 웅웅거리며 작동합니다!
+message	With a roar, the chainsaw leaps to life!	엔진톱이 거친 굉음과 함께 작동합니다!
+message	With a roar, the chainsaws leap to life!	엔진톱이 거친 굉음과 함께 작동합니다!
+message	With a roar, the electric chainsaw leaps to life!	전기톱이 거친 굉음과 함께 작동합니다!
+message	With a roar, the hedge trimmer leaps to life!	전정기가 거친 굉음과 함께 작동합니다!
+message	With a snarl, the combat chainsaw screams to life!	전투용 엔진톱이 으르렁거리는 소리와 함께 작동합니다!
+message	With a snarl, the electric combat chainsaw screams to life!	전투용 전기톱이 으르렁거리는 소리와 함께 작동합니다!
+message	With a snarl, the masonry saw screams to life!	석공톱이 으르렁거리는 소리와 함께 작동합니다!
+message	You activate the flashlight app.	손전등 앱을 실행합니다.
+message	You activate the flashlight.	손전등 기능을 작동시킵니다.
+message	You activate the glowstick.	야광봉을 사용합니다.
+message	You activate your %s and pull them down over your eyes.	%s(을)를 작동시키고 눈가에 착용합니다.
+message	You activate your %s's night vision mode.	%s의 야간 시야 모드를 작동시킵니다.
+message	You activate your %s.	%s(을)를 작동시킵니다.
+message	You activate your RM13 combat armor.	RM13 컴뱃 아머를 작동시킵니다.
+message	You adjust the %s to cover your head.	%s(을)를 고쳐써서 머리를 가립니다.
+message	You adjust the %s to cover your mouth.	%s(을)를 고쳐써서 입을 가립니다.
+message	You adjust your ski mask for less warmth.	너무 더운 것 같아 스키 마스크를 조정합니다.
+message	You adjust your ski mask for more warmth.	너무 추운 것 같아 스키 마스크를 조정합니다.
+message	You arm the bomb.  Activate again to disarm it, or drop it to explode on impact.	폭탄의 신관을 활성화시켰습니다. 다시 사용하여 폭탄의 신관을 비활성화시키거나 혹은 투하하여 바닥에 충돌함과 동시에 폭발하도록 만들 수 있습니다.
+message	You arm the makeshift gas canister.	수제 최루탄을 작동시켰다.
+message	You break the pane and place the shards on the ground, ready to be cracked by something passing by.	유리판을 깨뜨리고 조각을 바닥에 흩뿌려, 누군가 지나가다가 밟으면 소리가 나게끔 설치합니다.
+message	You bury the beartrap.	곰덫을 묻었습니다.
+message	You bury the incendiary mine.	소이 지뢰를 묻습니다.
+message	You bury the land mine.	지뢰를 묻습니다.
+message	You carefully disarm the bomb.	조심스럽게 폭탄의 신관을 비활성화시켰습니다.
+message	You carefully place the shards on the ground, ready to be cracked by something passing by.	조심스럽게 유리조각을 바닥에 흩뿌려, 누군가 지나가다가 밟으면 소리가 나게끔 설치합니다.
+message	You carefully unfold the tanning fur pelt and shake it clean.	조심스럽게 무두질한 모피를 펴서 깨끗하게 털어냈다.
+message	You carefully unfold the tanning leather hide and shake it clean.	조심스럽게 무두질한 가죽을 펴서 깨끗하게 털어냈다.
+message	You close the headlamp's cover.	헤드램프에 덮개를 덮습니다.
+message	You close the lamp's cover.	스탠드의 커버를 덮었습니다.
+message	You close the nightlight's cover.	야간등에 덮개를 덮었습니다.
+message	You collapse your PR-24 baton.	PR-24 삼단봉을 접었습니다.
+message	You collapse your baton.	삼단봉을 접습니다.
+message	You connect the lightstrip to its battery.	케이블 조명을 배터리에 연결합니다.
+message	You deactivate the flashlight app.	손전등 앱을 종료합니다.
+message	You deactivate the flashlight.	손전등 기능을 종료시킵니다.
+message	You disconnect the lightstrip from its battery.	케이블 조명을 배터리에서 떼어냅니다.
+message	You examine the batch and see that the cream has risen to the top, so you seal the jar up for storage.	병을 살펴보고 크림이 분리된 것을 확인하여, 보존을 위해 용기를 밀봉합니다.
+message	You examine the batch and see that the pickling solution has done its job, so you seal the jar up for storage.	열고 나니, 발효가 잘 되어 맛이 좋은 것을 확인한 후 보존을 위해 다시 밀봉했습니다.
+message	You extinguish the blunt.	떨을 끕니다.
+message	You extinguish the cigar.	시가를 껐습니다.
+message	You extinguish the cigarette.	담배를 껐습니다.
+message	You extinguish the joint.	대마 담배를 껐습니다.
+message	You extinguish the lighter.	라이터를 껐습니다.
+message	You extract yourself from the Cube of Shame.	수치심의 큐브에서 스스로를 끌어냅니다.
+message	You flick the lighter.	라이터를 켰다.
+message	You flip the crocs to relaxed mode.	크록스를 통상용으로 뒤집었습니다.
+message	You flip the crocs to sport mode.	크록스를 스포츠용으로 뒤집었습니다.
+message	You harvest the fish off of the tray.	접시에서 생선을 떼어냅니다.
+message	You harvest the fruit off of the tray.	접시에서 과일을 떼어냅니다.
+message	You harvest the meat off of the tray.	접시에서 고기를 떼어냅니다.
+message	You harvest the tainted meat off of the tray.	접시에서 오염된 고기를 떼어냅니다.
+message	You harvest the vegetables off of the tray.	접시에서 채소를 떼어냅니다.
+message	You inject yourself into the Cube of Shame.	수치심의 큐브 안으로 스스로를 밀어넣습니다.
+message	You install the manhack hatch.	맨핵 투입구 함정을 설치합니다.
+message	You install the sprinkler trap.	스프링클러 함정을 설치합니다.
+message	You lift the lid and the smell of tangy, spicy, ripe kimchi makes you salivate.	김장독을 열자 잘 익은 김치 특유의 톡 쏘는 매콤한 냄새가 느껴져 군침이 돕니다.
+message	You light the %s.	%s에 불을 붙입니다.
+message	You light the Molotov cocktail!	화염병에 불을 붙였습니다!
+message	You light the battletorch.	전투횃불에 불을 붙입니다.
+message	You light the candle in the jack o'lantern.	잭 오 랜턴 안의 양초의 불을 켰다.
+message	You light the candle.	양초에 불을 붙입니다.
+message	You light the dynamite.	다이너마이트에 불을 붙였다!
+message	You light the fuse on the %s.	%s의 도화선에 불을 붙였습니다.
+message	You light the fuse on the ANFO charge.  Run survivor, run!	ANFO 폭약의 뇌관을 작동시켰습니다. 달려요, 생존자 씨. 달려요!
+message	You light the fuse on the barrel bomb.  Clear the area!	통폭탄 도화선을 점화했습니다. 도망치세요!
+message	You light the fuse on the black gunpowder charge.  Get rid of it quickly!	흑색화약 폭약의 뇌관을 작동시켰다. 여기서 빨리 벗어나야 한다!
+message	You light the fuse on the can bomb.  Throw it before it blows in your face!	깡통 폭탄의 도화선에 불을 붙입니다. 당신 얼굴에서 터지기 전에 던져버리세요!
+message	You light the fuse on the explosive charge.  Clear the area!	RDX 폭약의 뇌관을 작동시켰다. 이 구역에서 나갸야 한다!
+message	You light the fuse on the improvised grenade.  Throw it before it blows in your face!	급조 수류탄의 도화선에 불을 붙입니다. 당신 얼굴에서 터지기 전에 던져버리세요!
+message	You light the fuse on the pipe bomb.	파이프 폭탄의 도화선에 불을 붙였습니다.
+message	You light the fuse on the sand bomb.  Throw it!	모래 폭탄의 뇌관을 작동시켰다. 던져버려야 한다!
+message	You light the fuse on the small improvised fragmentation device.  Get rid of it quickly!	작은 급조 클레이모어의 뇌관을 작동시켰습니다. 빨리 치우세요!
+message	You light the match head bomb.	폭탄 탄두에 불을 붙였습니다.
+message	You light the rocket candy on fire.  Throw it!	로켓 캔디에 불이 붙었습니다. 던져버려야 한다!
+message	You light the tinder.	부싯깃에 불을 붙였습니다.
+message	You light the torch.	횃불에 불을 붙였습니다.
+message	You light the wood.	나무에 불을 붙입니다.
+message	You light up the screen.	핸드폰의 화면을 켰다.
+message	You loosen the limbs, decreasing the strength of the bow significantly.	림소켓 볼트를 풀어 활의 장력을 확연히 줄입니다.
+message	You loosen the limbs, decreasing the strength of the bow.	림소켓 볼트를 풀어 활의 장력을 줄입니다.
+message	You loosen your %s.	%s(을)를 살짝 풀었습니다.
+message	You lower your crude welding mask over your face.	조잡한 용접용 마스크를 내려 얼굴에 씁니다.
+message	You lower your welding mask over your face.	용접용 마스크를 내려 얼굴에 씁니다.
+message	You open the flask and harvest the culture.	플라스크를 열고 배양된 이스트를 꺼냈습니다.
+message	You open the headlamp's cover.	헤드램프의 덮개를 벗깁니다.
+message	You open the jar and harvest the culture.	용기를 열고 배양된 이스트를 꺼냈습니다.
+message	You open the jar, exposing it to the atmosphere.	병뚜껑을 열어 대기중에 노출시켰다.
+message	You open the lamp's cover.	스탠드의 커버를 열었습니다.
+message	You open the nightlight's cover.	야간등의 덮개를 벗깁니다.
+message	You place the birchbark funnel, waiting to collect rain.	빗물을 모을 수 있게 자작나무 깔때기를 설치했습니다.
+message	You place the funnel, waiting to collect rain.	빗물을 모을 수 있게 깔때기를 설치했습니다.
+message	You place the leather funnel, waiting to collect rain.	빗물을 모을 수 있게 가죽 깔때기를 설치했습니다.
+message	You place the makeshift funnel, waiting to collect rain.	빗물을 모을 수 있게 간이 깔때기를 설치했습니다.
+message	You place the metal funnel, waiting to collect rain.	빗물을 모을 수 있게 금속 깔때기를 설치했습니다.
+message	You place the telepad.	텔레포트 패드를 설치했습니다.
+message	You plug up your ears.	귀마개를 꼈다.
+message	You pop the wheels back in.	바퀴를 다시 넣었습니다.
+message	You pop the wheels out.	바퀴를 꺼냈습니다.
+message	You press a button and the epee crackles with electricity.	버튼을 누르자 에페에서 스파크가 튀기 시작합니다.
+message	You press a button and the epee turns off.	버튼을 누르자 에페의 전원이 꺼집니다.
+message	You press a button and the foil crackles with electricity.	버튼을 누르자 플뢰레에서 스파크가 튀기 시작합니다.
+message	You press a button and the foil turns off.	버튼을 누르자 플뢰레의 전원이 꺼집니다.
+message	You press a button and the rapier crackles with electricity.	버튼을 누르자 레이피어에서 스파크가 튀기 시작합니다.
+message	You press a button and the rapier turns off.	버튼을 누르자 레이피어의 전원이 꺼집니다.
+message	You press a button and the sabre crackles with electricity.	버튼을 누르자 사브르에서 스파크가 튀기 시작합니다.
+message	You press a button and the staff crackles with electricity.	버튼을 누르자 육척봉에서 스파크가 튀기 시작합니다.
+message	You press a button and the staff turns off.	버튼을 누르자 육척봉의 전원이 꺼집니다.
+message	You press a button and the tonfa crackles with electricity.	버튼을 누르자 톤파에서 스파크가 튀기 시작합니다.
+message	You press a button and the tonfa turns off.	버튼을 누르자 톤파의 전원이 꺼집니다.
+message	You pull the activating lever, readying the LAW to fire.	작동 레버를 당겨서, LAW를 발사 준비 상태로 만들었습니다.
+message	You pull the pin on the EMP grenade.	EMP 수류탄 핀을 뽑았다.
+message	You pull the pin on the flashbang.	섬광탄 핀을 뽑았다.
+message	You pull the pin on the grenade.	수류탄 핀을 뽑았다.
+message	You pull the pin on the makeshift grenade.	급조 수류탄의 핀을 뽑았습니다.
+message	You pull the pin on the payload.	폭발물 안전핀을 뽑았습니다.
+message	You pull the pin on the scrambler grenade.	강제 제어 수류탄의 안전핀을 뽑습니다.
+message	You push your %s up your head.	%s(을)를 머리 위까지 올립니다.
+message	You put down your visor.	헬멧의 얼굴 가리개를 내립니다.
+message	You put in the earbuds and start listening to music.	이어버드를 귀에 꽂고 음악을 듣기 시작합니다.
+message	You raise your visor.	헬멧의 얼굴 가리개를 올립니다.
+message	You remove the badge from its wrapper, exposing it to ambient radiation.	포장지에서 배지를 꺼내, 주변 방사능에 노출시킵니다.
+message	You remove the lid from the bowl and harvest the culture.	그릇 뚜껑을 열고 배양된 이스트를 꺼냈습니다.
+message	You retract your staff.	육척봉을 접습니다.
+message	You roll up the fur sleeping bag, preparing it for transport.	당신은 모피 침낭을 옮길 수 있도록 말아 올린다.
+message	You roll up the sleeping bag, preparing it for transport.	침낭을 말아올려 나르기 편하게 만듭니다.
+message	You scatter the caltrops on the %s.	%s에 마름쇠를 뿌렸습니다.
+message	You scatter the glass caltrops on the %s.	%s에 유리 마름쇠를 뿌렸습니다.
+message	You set the beartrap.	곰덫을 활성화시킵니다.
+message	You set the blade trap %d squares away.	칼날 덫을 %d 칸 떨어진 곳에 설치했습니다.
+message	You set the board trap on the %s, nails facing up.	%s에 못판 덫을 못이 위로 향하게 설치했습니다.
+message	You set the booby trap up and activate the grenade.	부비트랩을 설치한 다음, 수류탄을 작동시킵니다.
+message	You set the bubble wrap on the ground, ready to be popped.	땅에 뽁뽁이 포장지가 밟혀 터질 수 있도록 설치했습니다.
+message	You set the crossbow trap.	쇠뇌 덫을 설치했습니다.
+message	You set the incendiary mine.	소이 지뢰를 설치합니다.
+message	You set the land mine.	지뢰를 활성화시킵니다.
+message	You set the shotgun trap.	산탄총 덫을 설치했습니다.
+message	You set the spear snare.	올가미 창을 설치합니다.
+message	You set up the raincatcher, waiting to collect water.	빗물받이를 설치했습니다. 이제 비가 내리기만 하면 됩니다.
+message	You snap open your PR-24 baton.	PR-24 삼단봉을 휘둘러서 폅니다.
+message	You snap open your baton.	삼단봉을 휘둘러서 폅니다.
+message	You snap open your staff.	육척봉을 휘둘러서 폅니다.
+message	You start scanning for bionics.	바이오닉 탐지를 시작합니다.
+message	You stop lighting up the screen.	화면을 껐습니다.
+message	You strike your flare and light it.	플레어를 쏴 밝힙니다.
+message	You string up some cans on a tripwire.	인계철선에 깡통을 매달았습니다.
+message	You string up the EMP trap.	EMP 함정을 설치합니다.
+message	You string up the acid tripwire.	강산 인계철선을 설치합니다.
+message	You string up the electric tripwire.	전격 인계철선을 설치합니다.
+message	You string up the incendiary tripwire.	소이 인계철선을 설치합니다.
+message	You string up the tesla wire.	테슬라 와이어를 설치합니다.
+message	You string up the tripwire.	인계철선을 설치했습니다.
+message	You switch off the reading light.	독서용 램프를 껐습니다.
+message	You switch on the reading light.	독서용 램프를 켰습니다.
+message	You take the ear plugs out.	귀마개를 빼냅니다.
+message	You test the batch, and it tastes good, so you seal the jar up for storage.	열고 나니, 발효가 잘 되어 맛이 좋은 것을 확인한 후 보존을 위해 다시 밀봉했습니다.
+message	You test the brick, and it seems solid enough to use.	벽돌을 시험해보니 충분히 단단하게 굳은 것 같습니다.
+message	You test the bricks, and they're solid enough to use.	시험삼아 벽돌을 눌러보니 사용해도 될 만큼 단단합니다.
+message	You test the ceramic, and it's the right consistency to use.	도자기를 시험해보니 충분히 단단하게 굳은 것 같습니다.
+message	You tighten the limbs, increasing the strength of the bow significantly.	림소켓 볼트를 조여 활의 장력을 확연히 높입니다.
+message	You tighten the limbs, increasing the strength of the bow.	림소켓 볼트를 조여 활의 장력을 늘립니다.
+message	You tip your %s.	%s(을)를 기울입니다.
+message	You turn off the chainsaw lajatang.	엔진톱 월아산의 전원을 껐습니다.
+message	You turn off the chainsaw.	엔진톱의 전원을 껐습니다.
+message	You turn off the circular saw.	원형톱의 전원을 껐습니다.
+message	You turn off the combat chainsaw.	전투용 엔진톱의 전원을 껐습니다.
+message	You turn off the dab pen.	전자담배를 끕니다.
+message	You turn off the electric carver.	전동칼의 전원을 껐습니다.
+message	You turn off the electric chainsaw.	전기톱의 전원을 껐습니다.
+message	You turn off the heater.	난방기를 끕니다.
+message	You turn off the hedge trimmer.	전정기의 전원을 껐습니다.
+message	You turn off the large closed loop extractor.	대형 폐쇄 순환식 추출기를 껐습니다.
+message	You turn off the masonry saw.	석조 톱의 전원을 껐습니다.
+message	You turn off the small closed loop extractor.	소형 폐쇄 순환식 추출기를 껐습니다.
+message	You turn off the vacuum pump.	진공 펌프를 끕니다.
+message	You turn on the bullet vibe and place it appropriately.	총알 바이브레이터를 켜고 적절한 곳에 가져다댑니다.
+message	You turn on the heater.	난방기를 켭니다.
+message	You turn on the large closed loop extractor.	대형 폐쇄 순환식 추출기를 켰습니다.
+message	You turn on the small closed loop extractor.	소형 폐쇄 순환식 추출기를 켰습니다.
+message	You turn on the vacuum oven and pump.	진공 오븐을 켜고 펌프를 켰다.
+message	You turn on the vacuum pump.	진공 펌프를 켭니다.
+message	You turn the blanket's heating elements off.	전기 담요의 열원을 껐습니다.
+message	You turn the blanket's heating elements on.	담요의 온열 장치를 가동시킵니다.
+message	You turn the earmuffs on.	사격용 이어머프를 켭니다.
+message	You turn the flashlight off.	손전등을 껐습니다.
+message	You turn the flashlight on.	손전등을 켰습니다.
+message	You turn the headlamp on.	헤드램프를 켭니다.
+message	You turn the headset on.	헤드셋을 켭니다.
+message	You turn the heavy duty flashlight off.	고강도 손전등을 껐습니다.
+message	You turn the heavy duty flashlight on.	고강도 손전등을 켰습니다.
+message	You turn the helmet on.	광부 헬멧의 전등을 켭니다.
+message	You turn the lamp off.	랜턴을 껐습니다.
+message	You turn the lamp on.	랜턴을 켰습니다.
+message	You turn the smart lamp on.	스마트 램프를 켰습니다.
+message	You turn the survivor headlamp on.	생존용 헤드램프를 켭니다.
+message	You turn your fursuit off.	퍼수트의 LED를 껐습니다.
+message	You turn your fursuit's LEDs on.	퍼수트의 LED를 켰습니다.
+message	You unfold the cot and place it on the ground.	간이 침대를 펴서 바닥에 놓았습니다.
+message	You unroll the fur mat and lay it on the ground.	모피 매트를 펴서 바닥에 놓았습니다.
+message	You unroll the mat and lay it on the ground.	매트를 펴서 바닥에 놓았습니다.
+message	You unroll the sleeping bag.	당신은 침낭을 풀어놓는다.
+message	You unroll up the fur sleeping bag.	당신은 모피 침낭을 풀어놓는다.
+message	You unzip the eyes and mouth of the bondage mask.	본디지 마스크의 눈과 입부분 지퍼를 내립니다.
+message	You wrap your scarf a bit tighter.	스카프를 따뜻하게 살짝 다시 맸다.
+message	You wrap your scarf tighter.	스카프를 단단히 맸다.
+message	You zip the eyes and mouth of the bondage mask closed.	본디지 마스크의 눈과 입부분 지퍼를 올립니다.
+message	Your %s deactivates and you push them up.	%s(을)를 정지시키고 눈가에서 떼어냅니다.
+message	Your %s deactivates.	%s(을)를 끕니다.
+message	Your HUD lights-up: "Greetings Foodperson, your shift begins now.  Good luck!"	HUD가 기동합니다: "반갑습니다, 푸드퍼슨. 이제 당신의 근무 시간입니다. 행운을 빌겠습니다!"
+message	Your RM13 combat armor turns off.	RM13 컴뱃 아머를 껐습니다.
+message	Your chainsaw goes quiet.	엔진톱이 조용해집니다.
+message	Your chainsaw lajatang goes quiet.	엔진톱 월아산이 꺼집니다.
+message	Your circular saw goes quiet.	원형톱이 조용해집니다.
+message	Your combat chainsaw goes quiet.	전투용 엔진톱이 조용해집니다.
+message	Your electric carver goes quiet.	전동칼이 조용해집니다.
+message	Your electric chainsaw goes quiet.	전기톱이 조용해집니다.
+message	Your hedge trimmer goes quiet.	전정기가 꺼집니다.
+message	Your lit molotov goes out.	화염병의 불이 꺼집니다.
+message	Your masonry saw goes quiet.	석공톱이 조용해집니다.
+message	Your optical cloak flickers as it becomes transparent.	광학 미채 망토가 깜빡이더니 투명해졌습니다.
+message	Your smart lamp turned off	스마트 램프를 껐습니다.
 monster	M240 autonomous CROWS II	자동화 M240 CROWS II 터렛
 monster	M249 autonomous CROWS II	자동화 M249 CROWS II 터렛
 monster	M2HB autonomous CROWS II	자동화 M2HB CROWS II 터렛

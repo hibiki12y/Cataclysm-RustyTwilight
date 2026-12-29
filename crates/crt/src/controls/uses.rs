@@ -38,6 +38,7 @@ pub(crate) const PANEL: PanelDef = PanelDef {
 pub(crate) mod actions;
 mod bombs;
 mod recreation;
+pub(crate) mod traps;
 
 /// A shortcut may switch a reversible tool or read an instrument. Unknown
 /// uses, timers, remedies and anything that can start a fire need a choice.
@@ -167,11 +168,13 @@ impl Session<'_> {
             self.perform(&PANEL, selected, Deed::Act('.'))?;
             return Ok(());
         }
-        let timer = gear.is_none()
+        let asks = gear.is_none()
             && tool.is_none()
             && single
-            && first
-                .is_some_and(|it| it.denial.is_none() && world.use_asks_timer(it.item, it.slot));
+            && first.is_some_and(|it| {
+                it.denial.is_none()
+                    && (world.use_asks_timer(it.item, it.slot) || it.action.action == traps::ACTION)
+            });
         // BN `invoke_item` asks only about the uses of this item.
         let page = page_for(id).context("no such item")?;
         self.open_panel(PANEL.id)?;
@@ -179,7 +182,7 @@ impl Session<'_> {
             key: page,
             row: NO_ROW,
         });
-        let key = if timer { '.' } else { super::panels::SELECT };
+        let key = if asks { '.' } else { super::panels::SELECT };
         self.pick(PANEL.id, selected, key)
     }
 
@@ -327,6 +330,9 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     }
     if action.action == "deploy_furn" {
         return deploy(game, item, deed);
+    }
+    if action.action == traps::ACTION {
+        return traps::choose(game, item, deed);
     }
     if action.action == "deploy_tent" {
         return put_up(game, item, deed);
@@ -720,7 +726,7 @@ mod tests {
         assert_eq!(game.mission.world.elapsed_moves(), before);
         assert!(game.panel().is_some(), "the menu stays open");
         check_frames(&game, |language| {
-            let text = language.text("펼치기: expandable baton →", "You snap open your baton.");
+            let text = language.text("삼단봉을 휘둘러서 폅니다.", "You snap open your baton.");
             vec![text.to_owned()]
         });
         let list = Snapshot::new(&game, Status::default(), Language::En)
@@ -833,7 +839,7 @@ mod tests {
         game.pick(PANEL.id, badge, '.').unwrap();
         check_frames(&game, |language| {
             vec![text(
-                "배지 포장 뜯기: wrapped radiation badge → radiation badge",
+                "포장지에서 배지를 꺼내, 주변 방사능에 노출시킵니다.",
                 "You remove the badge from its wrapper, exposing it to ambient radiation.",
                 language,
             )]
@@ -842,7 +848,7 @@ mod tests {
         game.pick(PANEL.id, law, '.').unwrap();
         check_frames(&game, |language| {
             vec![text(
-                "작동:",
+                "작동 레버를 당겨서, LAW를 발사 준비 상태로 만들었습니다.",
                 "You pull the activating lever, readying the LAW to fire.",
                 language,
             )]
