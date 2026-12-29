@@ -329,8 +329,10 @@ fn older_games_and_plain_rain_do_not_change() {
     }
     for acidic in [false, true] {
         let data = sky(json!({"rains":true,"acidic":acidic}));
+        // The new rules show one square more at night, so the map ends before it.
+        let row = "..i";
         let [old, new] = [wave_0, NEW.wave].map(|wave| {
-            let mut w = world(&data, Setup { wave, ..NEW }).unwrap();
+            let mut w = world(&data, Setup { row, wave, ..NEW }).unwrap();
             w.advance_time(30 * MIN + 250).unwrap();
             let mut saved = save(&w);
             saved.as_object_mut().unwrap().remove("wave").unwrap();
