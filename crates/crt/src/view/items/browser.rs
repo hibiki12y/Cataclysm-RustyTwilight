@@ -114,7 +114,7 @@ impl View {
             favorite: world.item_favorite(it.id),
             letter: world.item_letter(it.id),
             wear: world.wear_level(it.id),
-            figures: self.inventory_figures(session.item_action(), game, it),
+            figures: self.inventory_figures(session.shown_item_action(), game, it),
             selection: None,
             pick: session.item_action().map(|action| Command::Action {
                 id: format!("inventory/{action}/{}", it.id),
@@ -408,7 +408,7 @@ impl View {
         }
         if !session.mission.scenario_world()
             || session.mode != Mode::Carried
-            || (session.item_action().is_none() && !menu.editing)
+            || (session.shown_item_action().is_none() && !menu.editing)
         {
             return None;
         }
@@ -457,7 +457,7 @@ impl View {
             total: items.len(),
             selected,
             offset,
-            columns: self.inventory_columns(session.item_action()),
+            columns: self.inventory_columns(session.shown_item_action()),
             rows,
             shortcuts,
             details: selected

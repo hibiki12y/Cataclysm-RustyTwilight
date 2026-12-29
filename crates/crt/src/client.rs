@@ -212,6 +212,9 @@ pub(crate) enum Button {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Question {
     Restart,
+    /// The item list asks before a harmful meal and before it drops clothes
+    /// that fit nowhere. The list keeps this question itself.
+    Meal,
 }
 
 #[must_use]
@@ -355,6 +358,20 @@ fn answering(cmd: Command) -> Command {
     }
 }
 
+/// The item list takes the answer to its own question as a key.
+fn meal_answer(cmd: Command) -> Command {
+    let yes = match cmd {
+        Command::Answer { yes } => yes,
+        Command::Press {
+            key: Input::Char('y' | 'Y'),
+        } => true,
+        _ => return cmd,
+    };
+    Command::Key {
+        key: if yes { '.' } else { 'l' },
+    }
+}
+
 /// The only function through which a front end changes a session.
 pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Reply {
     // While the owner's travel question is visible, a click or held key
@@ -454,6 +471,8 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
     }
     let cmd = if game.question.is_some() {
         answering(cmd)
+    } else if game.menu.confirm_meal && game.mode.item_list() {
+        meal_answer(cmd)
     } else {
         cmd
     };
@@ -848,7 +867,7 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
         }
         Command::Answer { yes } => match question {
             Some(Question::Restart) if yes => saved = press_key('r', game, storage)?,
-            Some(Question::Restart) => {}
+            Some(Question::Restart | Question::Meal) => {}
             None => return Err(Refused::NotNow.because("no question is open")),
         },
         Command::Slot { index } => {

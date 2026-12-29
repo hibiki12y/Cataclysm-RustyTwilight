@@ -4964,7 +4964,7 @@ export function renderQuestionModal(questionModal, snapshot, role, handlers) {
   card.setAttribute('role', 'alertdialog');
   card.setAttribute('aria-modal', 'true');
   card.appendChild(el('h2', 'dialog-title', prompt.title ?? ''));
-  card.appendChild(el('p', 'dialog-detail', prompt.detail ?? ''));
+  if (prompt.detail) card.appendChild(el('p', 'dialog-detail', prompt.detail));
 
   const actions = el('div', 'dialog-actions');
   const answers = Array.isArray(prompt.answers) ? prompt.answers : [];
@@ -4981,7 +4981,7 @@ export function renderQuestionModal(questionModal, snapshot, role, handlers) {
     actions.appendChild(btn);
   });
   card.appendChild(actions);
-  card.appendChild(el('p', 'dialog-hint', prompt.hint ?? ''));
+  if (prompt.hint) card.appendChild(el('p', 'dialog-hint', prompt.hint));
   questionModal.appendChild(card);
 }
 

@@ -2600,12 +2600,12 @@ impl Snapshot {
             language,
             mode: game.mode,
             action: game.action_number(),
-            question: question::prompt(game, language),
+            question: question::prompt(game, language).or_else(|| view.meal_question(game)),
             lesson: tutorial::card(game, language),
             status,
             map: map_mode(game),
             editing: game.editing(),
-            item_action: game.item_action(),
+            item_action: game.shown_item_action(),
             trade_edit: game
                 .community
                 .trade_editor(&game.mission.world)

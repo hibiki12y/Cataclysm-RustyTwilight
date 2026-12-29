@@ -503,6 +503,14 @@ impl Session<'_> {
             .then_some(selector.id())
     }
 
+    /// The list to draw. A question about its selected item leaves it open.
+    pub(crate) fn shown_item_action(&self) -> Option<&'static str> {
+        let selector = self.menu.selector.filter(|_| {
+            self.menu.confirm_meal && self.mode == Mode::Carried && self.theft.is_none()
+        });
+        self.item_action().or(selector.map(Selector::id))
+    }
+
     pub(crate) fn category_navigation(&self) -> bool {
         self.menu.by_category && self.item_action().is_some_and(|id| id != "inventory_item")
     }

@@ -2,6 +2,8 @@
 //! and the answers are data, so every client asks the same thing.
 use serde::Serialize;
 
+mod meal;
+
 use super::{
     actions::ActionItem,
     screen::{Line, Row, Screen, Span},
@@ -15,8 +17,8 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct Prompt {
     pub id: Question,
-    pub title: &'static str,
-    pub detail: &'static str,
+    pub title: String,
+    pub detail: String,
     /// One button for each answer. Everything else cancels.
     pub answers: [ActionItem; 2],
     pub hint: &'static str,
@@ -30,14 +32,17 @@ pub(crate) fn prompt(game: &Session, language: Language) -> Option<Prompt> {
         label: label.into(),
         pick: Command::Answer { yes },
     };
-    game.question.map(|id| match id {
-        Question::Restart => Prompt {
+    game.question.and_then(|id| match id {
+        // `View::meal_question` has the words.
+        Question::Meal => None,
+        Question::Restart => Some(Prompt {
             id,
-            title: tr("처음부터 다시 시작할까요?", "Restart from the beginning?"),
+            title: tr("처음부터 다시 시작할까요?", "Restart from the beginning?").into(),
             detail: tr(
                 "마지막으로 저장한 뒤의 진행은 사라집니다.",
                 "Progress since the last save will be lost.",
-            ),
+            )
+            .into(),
             answers: [
                 answer('y', tr("다시 시작", "Restart"), true),
                 answer('n', tr("계속하기", "Keep playing"), false),
@@ -46,7 +51,7 @@ pub(crate) fn prompt(game: &Session, language: Language) -> Option<Prompt> {
                 "그 밖의 입력은 모두 취소합니다.",
                 "Anything else cancels too.",
             ),
-        },
+        }),
     })
 }
 
@@ -67,8 +72,8 @@ impl View {
         let text = |text: &str, fg| row(vec![span(format!("  {text}"), fg)], None);
         let mut body = vec![
             row(Line::new(), None),
-            text(prompt.title, AMBER),
-            text(prompt.detail, PALE),
+            text(&prompt.title, AMBER),
+            text(&prompt.detail, PALE),
             row(Line::new(), None),
         ];
         body.extend(prompt.answers.into_iter().map(|answer| {
