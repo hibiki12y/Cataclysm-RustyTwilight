@@ -7,7 +7,7 @@
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::world::World;
+use crate::world::{Corpse, World};
 use crate::{gates, CombatCondition, MOVES_PER_TURN};
 
 const TOWEL_BASE_MOVES: u32 = 50;
@@ -181,9 +181,15 @@ impl World<'_> {
         Ok(report)
     }
 
+    /// The body here that the kit can draw from.
+    pub fn blood_corpse(&self) -> Option<&Corpse> {
+        let slot = self.bleedable_body()?;
+        self.corpses().find(|body| body.slot == slot)
+    }
+
     /// Whether the kit can draw from a body here.
     pub fn can_draw_corpse_blood(&self) -> bool {
-        self.bleedable_body().is_some()
+        self.blood_corpse().is_some()
     }
 }
 

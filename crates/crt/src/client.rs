@@ -363,14 +363,19 @@ fn answering(cmd: Command) -> Command {
     }
 }
 
-/// The item list takes the answer to its own question as a key.
-fn meal_answer(cmd: Command) -> Command {
+/// The item list takes the answer to its own question as a key. BN's `query_yn`
+/// starts on No, so Enter does not eat when the question `asks` with its two
+/// answers.
+fn meal_answer(cmd: Command, asks: bool) -> Command {
     let yes = match cmd {
         Command::Answer { yes } => yes,
         Command::Press {
             key: Input::Char('y' | 'Y'),
         } => true,
         Command::Press { key: Input::Enter } => false,
+        Command::Press {
+            key: Input::Char(' ' | '.'),
+        } if asks => false,
         _ => return cmd,
     };
     Command::Key {
@@ -488,7 +493,7 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
     let cmd = if game.question.is_some() {
         answering(cmd)
     } else if game.menu.confirm_meal && game.mode.item_list() {
-        meal_answer(cmd)
+        meal_answer(cmd, game.mission.scenario_world())
     } else {
         let cmd = crate::controls::interrupt::answering(game, cmd);
         crate::view::panels::answering(game, cmd)
