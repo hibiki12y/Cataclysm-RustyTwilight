@@ -212,9 +212,11 @@ pub(crate) fn answering(game: &Session, command: Command) -> Command {
         .is_some_and(|menu| menu.id == PANEL.id && menu.edit.is_none());
     let row = match command {
         Command::Back {} | Command::Press { key: Input::Esc } => NO,
+        // SDL has already translated the physical key before dispatch.
         Command::Press {
             key: Input::Char(key),
-        } => match key.to_ascii_uppercase() {
+        }
+        | Command::Key { key } => match key.to_ascii_uppercase() {
             'Y' => YES,
             'N' => NO,
             'M' => MANAGER,

@@ -362,6 +362,71 @@ fn zombie_in_sight(game: &mut Session) {
     assert!(spawned, "no room in sight: {seen:?}");
 }
 
+/// SDL translates letters before dispatch. Check both cases against the
+/// terminal, including a second answer when the zombie disturbs the wait again.
+#[test]
+fn window_shortcuts_answer_the_current_interruption() {
+    let mut game = shelter();
+    zombie_in_sight(&mut game);
+    let mut game = Session::new(game.mission.clone());
+    let mut table = Table::new(&game);
+    wait(&mut table, &mut game);
+    pick(&mut table, &mut game, '1');
+    let again = || {
+        let mut copy = replayed(&game);
+        copy.ask_interrupted();
+        copy
+    };
+    for key in "nNyYmMiI".chars() {
+        let mut terminal = again();
+        let mut window = again();
+        let input = Input::Char(key);
+        table.press(input, &mut terminal);
+        let cmd = crate::client::keys::translate(input, &window).unwrap();
+        table.done(cmd, &mut window);
+        assert_same(&window, &terminal, key);
+        if key.eq_ignore_ascii_case(&'n') {
+            assert!(window.mission.world.elapsed_moves() > game.mission.world.elapsed_moves());
+            assert_eq!(keys(&window), "YNMI");
+            table.done(Command::Key { key: 'Y' }, &mut window);
+            assert!(window
+                .commands()
+                .ends_with("{interrupted:2:.}{interrupted:1:.}"));
+            assert_same(&window, &replayed(&window), "continue then stop");
+        }
+    }
+}
+
+/// The same letters must stay in an active filter and leave an unrelated
+/// menu alone even when they arrive as translated keys.
+#[test]
+fn window_shortcuts_leave_filters_and_other_lists_alone() {
+    let mut game = shelter();
+    let mut table = Table::new(&game);
+    open(&mut table, &mut game);
+    for key in "yYnNmMiI".chars() {
+        let cmd = Command::Key { key };
+        assert_eq!(
+            crate::controls::interrupt::answering(&game, cmd.clone()),
+            cmd
+        );
+    }
+    pick(&mut table, &mut game, 'a');
+    pick(&mut table, &mut game, '0');
+    wait(&mut table, &mut game);
+    pick(&mut table, &mut game, '3');
+    assert_eq!(keys(&game), "YNMI");
+    table.press(Input::Char('/'), &mut game);
+    for key in "yYnNmMiI".chars() {
+        table.done(Command::Key { key }, &mut game);
+    }
+    assert_eq!(game.panel().unwrap().filter, "yYnNmMiI");
+    table.press(Input::Esc, &mut game);
+    assert_eq!(keys(&game), "YNMI");
+    table.done(Command::Key { key: 'm' }, &mut game);
+    assert_eq!(game.panel().unwrap().id, "distractions");
+}
+
 /// BN asks whether to stop a disturbed wait. Put a zombie in sight of
 /// the survivor and give each answer: No waits on and asks again, Ignore
 /// drops this reason until the wait ends, Yes keeps the time that passed, and
