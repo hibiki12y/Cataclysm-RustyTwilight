@@ -111,6 +111,9 @@ fn a_pickup_of_their_thing_asks_and_no_changes_nothing() {
     // Another key asks again.
     keys(&mut game, "z");
     assert!(game.theft.is_some());
+    // BN starts on No, so Enter answers it.
+    let enter = crate::client::keys::translate(crate::client::Input::Enter, &game);
+    assert_eq!(enter, Some(crate::client::Command::Key { key: 'n' }));
     keys(&mut game, "n");
     assert!(game.theft.is_none());
     assert_eq!(bytes(&game), before);

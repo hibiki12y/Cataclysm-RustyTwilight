@@ -238,6 +238,13 @@ impl World<'_> {
         if at != floor.player || (map.supported(changed) && changed.move_cost().is_some()) {
             return Some(floor.player);
         }
+        self.vacant_square(id, at)
+    }
+
+    /// Any other free square of a parked floor.
+    pub(in crate::world) fn vacant_square(&self, id: &str, at: Point) -> Option<Point> {
+        let floor = self.zones.parked.get(id)?;
+        let map = &floor.map;
         (0..map.height())
             .flat_map(|y| (0..map.width()).map(move |x| Point { x, y }))
             .find(|&p| {

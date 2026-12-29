@@ -83,6 +83,7 @@ pub(super) fn prompt(key: u64, trap: &Trap, language: Language) -> ListPanel {
             ..PanelRow::new(id, [label])
         });
     }
+    list.query_yn(key - 1, language);
     list.action('.', language.text("선택", "Select"));
     list
 }

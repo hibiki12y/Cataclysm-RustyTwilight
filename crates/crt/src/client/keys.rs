@@ -61,6 +61,14 @@ pub(crate) fn translate(key: Input, game: &Session) -> Option<Command> {
     if game.question.is_some() {
         return Some(answer(Some(key)));
     }
+    // These questions show no choice. BN starts both on No.
+    if key == Input::Enter && (game.stair_push.is_some() || game.theft.is_some()) {
+        return Some(Command::Key { key: 'n' });
+    }
+    // A Lua hook asks this one, and BN's `ui.query_yn` starts on Yes.
+    if key == Input::Enter && game.conversation_prompt() {
+        return Some(Command::Key { key: 'y' });
+    }
     // V uses left/right within an item's visible locations, never as tabs.
     // The command names the same physical row as a click on the offered hint.
     if matches!(key, Input::Left | Input::Right)
@@ -655,7 +663,7 @@ mod tests {
     }
 
     /// Ride a dog to stairs with a zombie beside the landing. The crossing
-    /// asks for consent. Esc only declines, and time does not pass.
+    /// asks for consent. Esc and Enter only decline, and time does not pass.
     #[test]
     fn esc_declines_a_stair_push_without_leaving_the_game() {
         let (data, maps) = checkout();
@@ -718,7 +726,7 @@ mod tests {
         let before = encode(&game);
         table.type_keys("]", &mut game);
         assert!(game.stair_push.is_some());
-        check("stair push", "wasd--", &game);
+        check("stair push", "wasdn-", &game);
         // A click elsewhere on the map is no answer to the question.
         let here = game.mission.world.player();
         assert!(matches!(
@@ -732,9 +740,13 @@ mod tests {
             super::super::Refused::NotNow,
         );
         assert!(game.stair_push.is_some() && game.question.is_none());
+        for no in [Input::Esc, Input::Enter] {
+            table.press(no, &mut game);
+            assert!(game.stair_push.is_none());
+            assert!(encode(&game) == before);
+            table.type_keys("]", &mut game);
+        }
         table.press(Input::Esc, &mut game);
-        assert!(game.stair_push.is_none());
-        assert!(encode(&game) == before);
         table.type_keys("]y", &mut game);
         assert_eq!(game.commands(), "]y");
     }

@@ -51,8 +51,7 @@ pub(super) fn list(
     list.action('.', tr("선택", "Select"));
     if let Some(words) = question(game, &game.panel, at, jobs) {
         list.title = language.text(&words.ko, &words.en).to_owned();
-        option(&mut list, DROP, 'y', tr("예", "Yes"));
-        option(&mut list, examine::LEAVE, 'n', tr("아니요", "No"));
+        examine::query_yn(&mut list, DROP, examine::LEAVE, language);
         return Some(list);
     }
     list.title = tr(
@@ -129,7 +128,7 @@ impl Session<'_> {
         }
         if row == down.row() && world.ledge_question(at).is_some() {
             self.panel.pages.push(Page { key: DROP, row });
-            self.panel.row = Some(examine::LEAVE);
+            self.panel.row = None;
             self.panel.read = 0;
             self.panel.filter.clear();
             return Ok(());

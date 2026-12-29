@@ -272,11 +272,11 @@ impl Session<'_> {
         let here = self.mission.world.player();
         let at = match key {
             '\u{1b}' if self.choosing_use_square() => {
-                self.examine_message("그만둡니다.", "Never mind.");
+                self.examine_message("아무것도 하지 않습니다.", "Never mind.");
                 return Ok(());
             }
             '\u{1b}' if self.panel.id == EXAMINE.id || self.panel.id == SMASH.id => {
-                self.examine_message("그만둡니다.", "Never mind.");
+                self.examine_message("아무것도 하지 않습니다.", "Never mind.");
                 return Ok(());
             }
             '\u{1b}' => {
@@ -310,7 +310,7 @@ impl Session<'_> {
         );
         if world.vehicle_wall(world.player(), at) {
             self.decline_interaction(
-                "차량 벽 너머로는 손이 닿지 않습니다.",
+                "차량 외벽 너머로 손을 뻗을 수 없습니다.",
                 "You can't reach through that vehicle's wall.",
             );
             return Ok(());
@@ -398,7 +398,7 @@ impl Session<'_> {
     fn begin_drop_adjacent(&mut self) -> Result<()> {
         if self.mission.world.mutation_powered("SHELL2") {
             self.decline_interaction(
-                "등껍질 안에서는 다른 칸에 물품을 놓을 수 없습니다.",
+                "껍질 안에 있는 동안엔 다른 타일에 무언가를 버릴 수 없습니다.",
                 "You can't drop things to another tile while you're in your shell.",
             );
             return Ok(());
@@ -537,15 +537,12 @@ fn adjacent_list(game: &Session, menu: &PanelMenu, language: Language) -> ListPa
     }
     let Some(at) = menu.examined_square() else {
         let (id, title) = match menu.id.as_str() {
-            "jump" => (
-                JUMP.id,
-                tr("어디를 뛰어넘으시겠습니까?", "Jump across where?"),
-            ),
-            "peek" => (PEEK.id, tr("어디를 엿보시겠습니까?", "Peek where?")),
-            "smash" => (SMASH.id, tr("어디를 강타하시겠습니까?", "Smash where?")),
-            "drop_adj" => (DROP.id, tr("어디에 놓으시겠습니까?", "Drop where?")),
-            "pickup" => (PICKUP.id, tr("어디에서 주우시겠습니까?", "Pickup where?")),
-            _ => (EXAMINE.id, tr("어디를 조사하시겠습니까?", "Examine where?")),
+            "jump" => (JUMP.id, tr("어디로 뛰어넘습니까?", "Jump across where?")),
+            "peek" => (PEEK.id, tr("어디를 엿봅니까?", "Peek where?")),
+            "smash" => (SMASH.id, tr("어디를 부숩니까?", "Smash where?")),
+            "drop_adj" => (DROP.id, tr("어디에 떨어트립니까?", "Drop where?")),
+            "pickup" => (PICKUP.id, tr("어디의 물품을 줍습니까?", "Pickup where?")),
+            _ => (EXAMINE.id, tr("어디를 조사합니까?", "Examine where?")),
         };
         return ListPanel::new(id, title);
     };
@@ -702,7 +699,7 @@ fn nearby_tabs(
                 };
                 list.whole_action('o', label);
                 if menu.edit.is_none() && !menu.filter.is_empty() {
-                    list.whole_action('r', language.text("검색 초기화", "Reset filter"));
+                    list.whole_action('r', language.text("필터 초기화", "Reset filter"));
                 }
             }
             if tabs.len() > 1 {

@@ -779,7 +779,6 @@ impl Session<'_> {
                 // A page chosen on the map is the only one above the list.
                 let row = self.panel.row.take().unwrap_or(NO_ROW);
                 self.panel.pages.push(Page { key, row });
-                self.panel.row = super::gadget_uses::first_choice(&self.panel);
                 if self.panel.id == super::look::LIST_ITEMS.id
                     && (!self.panel.filter.is_empty() || !self.panel.nearby_filters.is_empty())
                 {
@@ -1369,6 +1368,14 @@ impl Session<'_> {
             }
             '\u{1b}' if self.panel.escape_closes_npc_menu() => self.cancel(),
             '\u{1b}' if self.panel.follows_item_choice() => self.cancel(),
+            // The page of a single use has no list of BN behind it.
+            '\u{1b}'
+                if self.mission.scenario_world()
+                    && self.panel.id == super::uses::PANEL.id
+                    && self.panel.pages.len() == 1 =>
+            {
+                self.cancel()
+            }
             '\u{1b}' if self.panel.edge_vehicle_page().is_some() => self.cancel(),
             '\u{1b}' if self.cancel_interior_menu() => return Ok(()),
             '\u{1b}' if self.cancel_fireplace_menu() => return Ok(()),
@@ -1432,8 +1439,7 @@ impl Session<'_> {
                 {
                     return Ok(());
                 }
-                let ids = data::visible(self);
-                let row = data::chosen_id(self.panel().and_then(|m| m.row), &ids);
+                let (ids, row) = data::visible_choice(self);
                 let index = ids.iter().position(|&id| Some(id) == row);
                 let dialogue = self.panel.id == super::community::TALK.id
                     && self.mission.scenario_world()

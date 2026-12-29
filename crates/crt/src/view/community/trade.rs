@@ -51,7 +51,7 @@ impl View {
                 MINT,
                 line(&format!(
                     "{}   {} {balance}¢",
-                    npc.name,
+                    lang.resident_name(&npc.name),
                     tr("잔액", "Credit")
                 )),
             ),
@@ -114,7 +114,10 @@ impl View {
                 ),
                 Some(Refusal::Load) => Some(
                     lang.text(
-                        &format!("{}은(는) 그만큼 들 수 없습니다.", npc.name),
+                        &format!(
+                            "{}은(는) 그만큼 들 수 없습니다.",
+                            lang.resident_name(&npc.name)
+                        ),
                         &format!("{} can't carry all that.", npc.name),
                     )
                     .to_owned(),

@@ -225,7 +225,7 @@ impl View {
                 impact = format!(
                     "   #{} {} {}",
                     block.id,
-                    tr("막음", "blocked"),
+                    tr("막기", "blocked"),
                     block.prevented
                 );
             }
@@ -385,7 +385,7 @@ impl View {
             world.damage_dealt(),
             tr("받은 피해", "Taken"),
             world.damage_taken(),
-            tr("막음", "Blocked"),
+            tr("막기", "Blocked"),
             world.blocked_damage(),
             seconds(elapsed),
         );
@@ -549,7 +549,7 @@ impl View {
                         damage_row(
                             tr("피해 유형", "Damage type"),
                             tr("방어 전", "Raw"),
-                            tr("막음", "Blocked"),
+                            tr("막기", "Blocked"),
                             tr("적용", "Dealt"),
                         ),
                     ));

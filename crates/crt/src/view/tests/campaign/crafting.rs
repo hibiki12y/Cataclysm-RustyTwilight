@@ -250,9 +250,9 @@ fn the_menu_refuses_work_without_light_or_courage() {
         &game,
         &[
             ("속도 0%", "Speed 0%"),
-            ("사기", "Morale"),
+            ("의욕", "Morale"),
             (
-                "사기가 너무 낮아 제작할 수 없습니다.",
+                "의욕이 너무 낮아 제작할 수 없습니다.",
                 "Your morale is too low to craft this.",
             ),
         ],

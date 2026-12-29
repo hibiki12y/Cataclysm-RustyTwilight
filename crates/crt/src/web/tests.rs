@@ -3477,6 +3477,65 @@ fn a_watcher_gets_only_the_seen_squares_of_a_blast() {
     assert_eq!(sent.len(), blast.squares.len());
 }
 
+/// What: the frame after a deadly blast shows it to both roles, and tells a
+/// watcher nothing that the frames of a living survivor do not. Why: the last
+/// blast must be seen, but a death must not open hidden places. How: hold three
+/// grenades until one kills, and compare the frames before and after.
+#[test]
+fn a_deadly_blast_is_sent_without_hidden_squares() {
+    use crate::{
+        client::status::Status,
+        view::{snapshot::Snapshot, Language},
+    };
+
+    let (data, _, mut game) = new_campaign();
+    let world = &mut game.mission.world;
+    let kind = data.item_kind("grenade").unwrap();
+    for _ in 0..3 {
+        let bomb = world.give_starting_item(kind).unwrap();
+        let slot = world
+            .item_uses()
+            .iter()
+            .find(|it| it.item == bomb)
+            .unwrap()
+            .slot;
+        world.use_item(bomb, slot).unwrap();
+    }
+    let frame = |game: &_, watcher| {
+        let snap = Snapshot::new(game, Status::default(), Language::En);
+        let mut encoder = super::delta::SceneEncoder::new();
+        serde_json::to_value(encoder.encode_for_role(&snap, watcher)).unwrap()
+    };
+    let mut alive = frame(&game, true);
+    while game.mission.world.hp() > 0 {
+        alive = frame(&game, true);
+        game.replay(".").unwrap();
+    }
+    assert!(game.mission.phase.finished());
+    let world = &game.mission.world;
+    assert!(!world.blast_sights().is_empty());
+    for blast in world.blast_sights() {
+        let all = blast.squares.iter().chain(&blast.fragments);
+        assert!(all.clone().any(|&at| at == blast.center));
+    }
+    let [player, watched] = [false, true].map(|watcher| frame(&game, watcher));
+    assert_eq!(watched["heard"], player["heard"]);
+    let sent = watched["heard"]["blasts"].as_array().unwrap();
+    assert_eq!(sent.len(), world.blast_sights().len());
+    assert!(watched["heard"]["action"].as_u64() > alive["heard"]["action"].as_u64());
+    let keys = |frame: &serde_json::Value| -> Vec<String> {
+        frame.as_object().unwrap().keys().cloned().collect()
+    };
+    // What was destroyed in sight and the wounds are sent in life as well.
+    let mut old = keys(&alive);
+    old.extend(["blast_toll", "injuries_alert"].map(String::from));
+    let new: Vec<_> = keys(&watched)
+        .into_iter()
+        .filter(|k| !old.contains(k))
+        .collect();
+    assert_eq!(new, Vec::<String>::new());
+}
+
 /// Check both sides of JavaScript's safe integer limit in full and incremental
 /// frames. The player can copy every digit, while watchers get no world seed.
 #[test]

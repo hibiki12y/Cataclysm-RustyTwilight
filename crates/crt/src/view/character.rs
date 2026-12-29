@@ -149,7 +149,7 @@ impl Language {
             "indoor_misery" => "폐소공포",
             "outdoor_misery" => "광장공포",
             "clutter_intolerant" => "어수선한 주변",
-            "perm_debug" => "디버그 사기",
+            "perm_debug" => "디버그 의욕",
             _ => english,
         }
     }

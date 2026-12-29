@@ -343,6 +343,7 @@ pub(crate) fn dialog(
             list.rows.push(row);
         }
         list.action('n', tr("아니오", "No"));
+        list.escape = Some(tr("아니오", "No"));
     } else if let Some(npc) = companion {
         list.rows = world
             .npc(npc)
