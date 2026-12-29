@@ -248,6 +248,8 @@ pub(crate) struct Hud {
     /// BN shows the speed and the movement mode of the survivor also on board.
     pub speed: u32,
     pub gait: Gait,
+    /// The words of the status line that other rows of the sidebar repeat.
+    pub status_words: Vec<&'static str>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wielded: Option<WieldedInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -991,6 +993,7 @@ impl Hud {
             move_cost,
             speed: world.speed(),
             gait: Gait::of(world),
+            status_words: view.status_words(game),
             wielded,
             martial_style,
             martial_technique,

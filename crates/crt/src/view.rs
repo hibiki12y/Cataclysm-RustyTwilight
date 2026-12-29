@@ -751,20 +751,19 @@ impl View {
         }
         // A bracketed key distinguishes the run command from the bandage map symbol.
         // Paused screens and direction prompts show the mode without suggesting a toggle.
-        let (pace, key, tint) = if game.phase == Phase::Dead {
-            (tr("사망", "Dead"), "", DANGER)
-        } else if game.world.passenger_only() {
-            (tr("동승", "Passenger"), "", WATER)
-        } else if game.world.boarded_vehicle().is_some() {
-            (tr("운전", "Driving"), "", WATER)
-        } else if game.world.is_running() {
-            (
-                tr("달리기", "Running"),
-                tr("  [!] 걷기", "  [!] Walk"),
-                AMBER,
-            )
+        let pace = if game.phase == Phase::Dead {
+            tr("사망", "Dead")
         } else {
-            (tr("걷기", "Walking"), tr("  [!] 달리기", "  [!] Run"), MINT)
+            self.pace(&game.world)
+        };
+        let (key, tint) = if game.phase == Phase::Dead {
+            ("", DANGER)
+        } else if game.world.passenger_only() || game.world.boarded_vehicle().is_some() {
+            ("", WATER)
+        } else if game.world.is_running() {
+            (tr("  [!] 걷기", "  [!] Walk"), AMBER)
+        } else {
+            (tr("  [!] 달리기", "  [!] Run"), MINT)
         };
         let mobile = (game.phase != Phase::Dead)
             .then(|| self.movement_status(&game.world))
@@ -786,6 +785,20 @@ impl View {
         let text = fit_name(text, room.saturating_sub(1));
         let gap = room.saturating_sub(text.width());
         format!("{}{}{status}", self.paint(color, text), " ".repeat(gap))
+    }
+
+    /// How the survivor moves, or their seat in a vehicle.
+    fn pace(&self, world: &crt_core::World) -> &'static str {
+        let tr = |ko, en| self.language.text(ko, en);
+        if world.passenger_only() {
+            tr("동승", "Passenger")
+        } else if world.boarded_vehicle().is_some() {
+            tr("운전", "Driving")
+        } else if world.is_running() {
+            tr("달리기", "Running")
+        } else {
+            tr("걷기", "Walking")
+        }
     }
 
     fn clock(&self, game: &Mission, title: &str) -> Vec<String> {

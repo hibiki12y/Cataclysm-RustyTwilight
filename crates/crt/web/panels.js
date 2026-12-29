@@ -678,19 +678,17 @@ export function renderUtilityBar(els, state, handlers = {}) {
 
 export const renderHud = renderUtilityBar;
 
-function isRedundantObjectiveLine(line, placeLabel, zoneLabel) {
+function isRedundantObjectiveLine(line, known) {
   const norm = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
   let rest = norm(line);
   if (!rest) return true;
-  for (const token of [placeLabel, zoneLabel]) {
+  for (const token of known) {
     const clean = norm(token);
     if (clean) rest = norm(rest.split(clean).join(' '));
   }
   rest = rest
     .replace(/\(\s*-?\d+\s*,\s*-?\d+\s*\)/g, ' ')
     .replace(/\bZ[+-]?\d+\b/gi, ' ')
-    .replace(/\b(?:SAFE|walking|running|crouching|prone|walk|run|passenger|driving|drive)\b(?:\s+[+-]?\d+)?/gi, ' ')
-    .replace(/(?:안전|걷기|달리기|웅크림|엎드림|동승 중|동승|운전)(?:\s+[+-]?\d+)?/g, ' ')
     .replace(/[\s·\-:|/]+/g, '');
   return rest.length === 0;
 }
@@ -994,7 +992,7 @@ export function renderSidebar(els, state, handlers = {}) {
       plainLine(snapshot?.screen?.objective).trim() ||
       plainLine(snapshot?.screen?.body?.[0]?.line).trim();
     const cleanedObjective = redactApproxClockText(cleanObjectiveLine(rawObjective), approxActive);
-    const objectiveLine = isRedundantObjectiveLine(cleanedObjective, placeLabel, zoneLabel) ? '' : cleanedObjective;
+    const objectiveLine = isRedundantObjectiveLine(cleanedObjective, [placeLabel, zoneLabel, ...(hud?.status_words ?? [])]) ? '' : cleanedObjective;
     const pills = [
       [snapshot?.grabbed, ''],
       [snapshot?.flames, ''],

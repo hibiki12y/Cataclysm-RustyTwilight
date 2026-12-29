@@ -204,18 +204,18 @@ test('the options show the help of the first row', t => {
 /// screen. It must not come back as a warning, but an objective must.
 test('the status line does not repeat as a warning', t => {
   const create = fakeDocument(t);
-  const alerts = line => {
+  const alerts = (line, status_words) => {
     const bnAlerts = create();
     renderSidebar({ bnAlerts }, {
       prefs: { language: 'en' },
-      snapshot: { hud: { place: { label: 'evac shelter', z: 0 } }, screen: { objective: [{ text: line }] } },
+      snapshot: { hud: { place: { label: 'evac shelter', z: 0 }, status_words }, screen: { objective: [{ text: line }] } },
     });
     return bnAlerts.children.map(node => node.textContent);
   };
   assert.deepEqual(alerts('evac shelter (169,267) Z+0  SAFE  Walking'), []);
   // The Move row has the letter of a crouching or lying survivor.
-  for (const pace of ['Crouching', 'Prone', '웅크림', '엎드림']) {
-    assert.deepEqual(alerts(`evac shelter (169,267) Z+0  ${pace}`), []);
+  for (const pace of ['Crouching', 'Prone', '앉기', '엎드리기']) {
+    assert.deepEqual(alerts(`evac shelter (169,267) Z+0  ${pace}`, [pace, 'Walking']), []);
   }
   assert.equal(alerts('Find the lab').length, 1);
 });
