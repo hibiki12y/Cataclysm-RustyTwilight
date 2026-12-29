@@ -203,7 +203,7 @@ CASES = {
     "smoke_burst": ("d", "d", ["--seed", "317"]),
     "split_worm": ("d", "d", ["--seed", "317"]),
     "split_blob": ("dd", "d", ["--seed", "317"]),
-    "split_truce": ("d........", ".", ["--seed", "317"]),
+    "split_truce": ("/d........", ".", ["--seed", "317"]),
     "roach_nest": ("d", "d", ["--seed", "317"]),
     "blast_chain": ("d", ".", ["--seed", "317"]),
     "blast_wall": ("dd", "dw", ["--seed", "317"]),
