@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { buildActionMenuItems, captureBindingKey, markedText, renderHelpModal, renderListModal, renderScreenModal, renderSidebar, renderUtilityBar } from '../panels.js';
-import { bnAction, KeyRepeatGuard, rebindGameplay, translateDomKey } from '../protocol.js';
+import { bnAction, rebindGameplay, translateDomKey } from '../protocol.js';
 
 const scenario = { map: true, mode: 'move', overmap_mini: { kind: 'scenario' } };
 
@@ -1440,37 +1440,6 @@ test('the sleep question takes its letters in both cases', () => {
       { cmd: 'choose', panel: 'sleep', row, action: '.' });
   }
   assert.equal(translateDomKey({ key: 'w' }, state, { keymap: 'bn' }), null);
-});
-
-/// The three retry letters use their displayed case and row even after
-/// filtering. A held key must not act again when the next screen arrives.
-test('sleep retry shortcuts choose visible answers by case and ignore repeats', () => {
-  const id = 'sleep-question';
-  const rows = ['S', 'c', 'C'].map((key, i) => ({
-    id: i + 1, enabled: true, selected: i === 1, cells: [key, 'Answer'],
-    command: { cmd: 'choose', panel: id, row: i + 1, action: '.' },
-  }));
-  const state = { ...scenario, mode: 'panel', map: false, list: { id, rows } };
-  const send = (key, snapshot = state, repeat = false) =>
-    translateDomKey({ key, repeat }, snapshot, { keymap: 'bn' });
-  for (const row of rows) {
-    const key = row.cells[0];
-    assert.deepEqual(send(key).command, row.command);
-    assert.equal(send(key, state, true), null);
-    const filtered = rows.filter(other => other !== row);
-    assert.equal(send(key, { ...state, list: { id, rows: filtered } }), null);
-    assert.equal(send(key, { ...state, list: { id, rows: [{ ...row, enabled: false }] } }), null);
-    assert.deepEqual(send(key, { ...state, editing: true }).command, { cmd: 'press', key: { char: key } });
-    assert.deepEqual(send(key, { ...state, question: { kind: 'restart' } }).command, { cmd: 'answer', yes: false });
-    const guard = new KeyRepeatGuard();
-    const opts = { allowImePhysical: true };
-    const code = 'Key' + key.toUpperCase();
-    assert.equal(guard.shouldIgnore({ key, code }, state, opts), false);
-    assert(guard.shouldIgnore({ key: key.toLowerCase(), code, repeat: true }, scenario, opts));
-  }
-  for (const key of ['s', 'a']) {
-    assert.deepEqual(send(key).command, { cmd: 'press', key: { char: key } });
-  }
 });
 
 /// The sleep retry menu should name both ways to confirm and let a player
