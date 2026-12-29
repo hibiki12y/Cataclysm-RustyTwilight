@@ -154,14 +154,14 @@ fn active_tool_with_counter_keeps_both_running_and_counter() {
 fn unsupported_active_tool_preserves_state_and_warns_by_name() {
     let pack = json!([
         {
-            "typeid": "radio_on",
+            "typeid": "geiger_on",
             "active": true,
             "contents": [
                 { "typeid": "light_battery_cell", "charges": 50 }
             ]
         },
         {
-            "typeid": "noise_emitter_on",
+            "typeid": "mp3_on",
             "active": true,
             "contents": [
                 { "typeid": "light_battery_cell", "charges": 50 }
@@ -176,21 +176,21 @@ fn unsupported_active_tool_preserves_state_and_warns_by_name() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(
-        warnings.contains("radio"),
-        "expected warning naming radio: {warnings}"
+        warnings.contains("geiger counter"),
+        "expected warning naming geiger counter: {warnings}"
     );
     assert!(
-        warnings.contains("noise emitter"),
-        "expected warning naming noise emitter: {warnings}"
+        warnings.contains("mp3 player"),
+        "expected warning naming mp3 player: {warnings}"
     );
     let w = layered(&save);
     assert_eq!(
-        w.item_id(w.instance(one(&w, "radio_on")).unwrap().kind),
-        "radio_on"
+        w.item_id(w.instance(one(&w, "geiger_on")).unwrap().kind),
+        "geiger_on"
     );
     assert_eq!(
-        w.item_id(w.instance(one(&w, "noise_emitter_on")).unwrap().kind),
-        "noise_emitter_on"
+        w.item_id(w.instance(one(&w, "mp3_on")).unwrap().kind),
+        "mp3_on"
     );
 }
 

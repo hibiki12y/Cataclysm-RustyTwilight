@@ -302,7 +302,11 @@ impl World<'_> {
                 pet: m.has_monster_flag("RIDEABLE_MECH").then_some(1),
                 paid_until: None,
             };
-            if m.electronic() && m.summon.is_none() && state == overridden {
+            if self.in_wave(crate::gates::F_SITE_WORK)
+                && m.electronic()
+                && m.summon.is_none()
+                && state == overridden
+            {
                 return Ok(());
             }
             ensure!(
