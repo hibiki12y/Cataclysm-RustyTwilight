@@ -243,3 +243,79 @@ fn a_border_step_says_that_a_fuse_holds_the_survivor() {
     assert_eq!(s.mission.world.player(), edge);
     shows(&s, &[("폭발 전에는", "until the blast")]);
 }
+
+/// The imported world's pickup option is separate from each rule's t key.
+/// Check the compact menu, save it open and replay a walk over a matching item.
+#[test]
+fn imported_pickup_switch_keeps_the_rules_and_the_original_start() {
+    use crate::client::tests::assert_same;
+    use crate::controls::{
+        gear_testing::{check_frames, reload},
+        panels::tests::replayed,
+    };
+    use crate::mission::PickupMode;
+
+    for pickup in [PickupMode::Manual, PickupMode::Automatic] {
+        let mut game = border_with(
+            "pickup",
+            false,
+            false,
+            false,
+            json!([{"typeid":"rag"}]),
+            Start {
+                pickup,
+                ..Default::default()
+            },
+        );
+        let world = &game.mission.world;
+        let at = world.player();
+        let rag = world
+            .instances()
+            .find(|it| world.item_id(it.kind) == "rag")
+            .unwrap()
+            .id;
+        game.replay(&format!(";{rag}.")).unwrap();
+        assert_eq!(game.mission.world.instance(rag).unwrap().position, Some(at));
+        game.open_panel("pickup-rules").unwrap();
+        let check = |game: &Session, ko, en| {
+            check_frames(game, |lang| vec![lang.text(ko, en).into()]);
+        };
+        if pickup == PickupMode::Automatic {
+            check(
+                &game,
+                "자동 줍기 켜짐 · 모든 물품",
+                "Auto pickup ON · all items",
+            );
+            game.key('o').unwrap();
+        }
+        check(&game, "자동 줍기 꺼짐", "Auto pickup OFF");
+        game.key('a').unwrap();
+        game.type_text("rag").unwrap();
+        game.key('\n').unwrap();
+        check(&game, "자동 줍기 꺼짐", "Auto pickup OFF");
+        game.key('o').unwrap();
+        check(&game, "포함 규칙 적용", "included items");
+        game.key('t').unwrap();
+        assert!(game.mission.world.auto_pickup_enabled());
+        assert!(!game.mission.world.pickup_rules()[0].enabled);
+        if pickup == PickupMode::Manual {
+            check(&game, "포함 규칙 없음", "no include rules");
+        } else {
+            check(&game, "모든 물품", "all items");
+        }
+        game.key('t').unwrap();
+        game.key('m').unwrap();
+        check(&game, "포함 규칙 없음", "no include rules");
+        game.key('m').unwrap();
+        let mut restored = reload(&game);
+        assert_same(&game, &restored, "imported pickup manager");
+        assert_eq!(PickupMode::of(&restored.mission.world), pickup);
+        check(&restored, "포함 규칙 적용", "included items");
+        restored.key('\u{1b}').unwrap();
+        restored.key('a').unwrap();
+        restored.key('d').unwrap();
+        assert_eq!(restored.mission.world.player(), at);
+        assert_eq!(restored.mission.world.instance(rag).unwrap().position, None);
+        assert_same(&replayed(&restored), &restored, "pickup after import");
+    }
+}
