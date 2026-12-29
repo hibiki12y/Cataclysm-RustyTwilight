@@ -67,6 +67,7 @@ pub const COMBAT_EDGE_MELEE: u16 = OPEN; // Scenario borders
 pub const COMBAT_EMP_MACHINES: u16 = OPEN; // C02
 pub const COMBAT_FLAMING_WEAPONS: u16 = OPEN; // C15
 pub const COMBAT_FLASH_AND_GAS: u16 = OPEN; // C02
+pub const COMBAT_FLAT_SHOTS: u16 = OPEN; // C21
 pub const COMBAT_FORAGING: u16 = OPEN; // C07
 pub const COMBAT_FUNGAL_ATTACKS: u16 = OPEN; // C03, C08
 pub const COMBAT_GUN_PAYLOADS: u16 = OPEN; // C01
