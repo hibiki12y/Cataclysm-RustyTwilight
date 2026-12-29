@@ -25,6 +25,7 @@ use super::{
 use crate::{
     messages::Message,
     mission::Phase,
+    safe_mode::Threat,
     view::{marks::Tone, seconds, Language},
 };
 
@@ -198,6 +199,68 @@ pub(crate) fn close_threat(game: &Session) -> Option<Message> {
         .min_by_key(|(distance, _)| *distance)?
         .1;
     Some(too_close(&ko, &en))
+}
+
+/// What a survivor who travels knew before a step.
+pub(crate) struct Vigil {
+    at: u64,
+    hp: u16,
+    pain: u16,
+    wounds: usize,
+    threats: Vec<Threat>,
+}
+
+impl Vigil {
+    pub(crate) fn new(game: &Session) -> Self {
+        let world = &game.mission.world;
+        Self {
+            at: world.elapsed_moves(),
+            hp: world.hp(),
+            pain: world.perceived_pain(),
+            wounds: wounds(world),
+            threats: game.safe_mode.visible_threats(&game.mission).collect(),
+        }
+    }
+
+    /// What BN asks about since then: `Character::on_hurt`,
+    /// `react_to_felt_pain` and `game::mon_info_update`, in this order. None if
+    /// there is no news or the distractions manager ignores all of it.
+    pub(crate) fn news(&self, now: &Self, game: &Session) -> Option<Message> {
+        let world = &game.mission.world;
+        let hurt = now.hp < self.hp || now.at != self.at && world.damage_taken() > 0;
+        let blow = if world.survivor_fought() {
+            Halt::Fight
+        } else {
+            Halt::Hurt(None)
+        };
+        let pain = now.wounds > self.wounds || now.pain >= self.pain + 2;
+        let felt = [hurt.then_some(blow), pain.then_some(Halt::Wound)];
+        let off = &game.scenario_controls.ignored_distractions;
+        let seen = || {
+            let ignored = off.contains(&Distraction::HostileFar);
+            (!ignored).then(|| self.spotted(now, world)).flatten()
+        };
+        let mut felt = felt.into_iter().flatten();
+        felt.find(|halt| !off.contains(&halt.kind()))
+            .map(|halt| halt.reason(world))
+            .or_else(seen)
+    }
+
+    /// BN compares only how many there are and names a single newcomer.
+    fn spotted(&self, now: &Self, world: &World) -> Option<Message> {
+        let more = now.threats.len().checked_sub(self.threats.len())?;
+        let known = |t: &Threat| self.threats.iter().any(|old| old.key == t.key);
+        let mut new = now.threats.iter().filter(|t| !t.resident && !known(t));
+        let (ko, en) = match (more, new.next()) {
+            (0, _) => return None,
+            (1, Some(Threat { name: [ko, en], .. })) => {
+                (format!("{ko} 발견!"), format!("{en} spotted!"))
+            }
+            (1, None) => return Some(Halt::Seen { survivor: true }.reason(world)),
+            _ => ("괴물 발견!".into(), "Monsters spotted!".into()),
+        };
+        Some(Message::new(Tone::Danger, &ko, &en))
+    }
 }
 
 /// "The %s is dangerously close!"

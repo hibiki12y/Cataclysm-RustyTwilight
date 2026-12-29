@@ -240,6 +240,15 @@ impl Rule {
     }
 }
 
+/// An enemy in sight that the rules of safe mode warn of.
+pub(crate) struct Threat {
+    pub key: IgnoredMonster,
+    /// Its name in Korean and in English.
+    pub name: [String; 2],
+    /// A resident and not a monster.
+    pub resident: bool,
+}
+
 /// One enemy that has already triggered safe mode and been ignored once.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -434,35 +443,36 @@ impl SafeMode {
         if !self.enabled || !mission.world.in_wave(gates::UI_SAFE_MODE) {
             return None;
         }
-        self.visible_threats(mission).next()
+        let Threat { key, name, .. } = self.visible_threats(mission).next()?;
+        let [ko, en] = name;
+        // The words of `game::check_safe_mode_allowed`. A browser puts
+        // the present keys in the place of `!` and `'`.
+        let warning = if mission.world.scenario_origin().is_some() {
+            let ko = format!(
+                "{ko}(을)를 발견하여 안전모드가 활성화되었습니다! (끄려면 입력 !, 적을 무시하려면 입력 ')"
+            );
+            let en = format!(
+                "Spotted {en}--safe mode is on! (Press ! to turn it off, Press ' to ignore monster)"
+            );
+            Message::new(Tone::Warn, &ko, &en)
+        } else {
+            let ko = format!("안전모드: {ko} 발견!");
+            let en = format!("Safe mode: spotted {en}!");
+            Message::new(Tone::Danger, &ko, &en)
+        };
+        Some((key, warning))
     }
 
-    fn visible_threats<'a>(
+    /// The enemies that BN counts as `newseen`, also while safe mode is off.
+    pub(crate) fn visible_threats<'a>(
         &'a self,
         mission: &'a Mission<'_>,
-    ) -> impl Iterator<Item = (IgnoredMonster, Message)> + 'a {
+    ) -> impl Iterator<Item = Threat> + 'a {
         let world = &mission.world;
         let player = world.player();
         let zone = world.active_zone();
         let data = world.map().catalog();
         let scenario = world.scenario_origin().is_some();
-        let warning = move |ko: &str, en: &str| {
-            // The words of `game::check_safe_mode_allowed`. A browser puts
-            // the present keys in the place of `!` and `'`.
-            if scenario {
-                let ko = format!(
-                    "{ko}(을)를 발견하여 안전모드가 활성화되었습니다! (끄려면 입력 !, 적을 무시하려면 입력 ')"
-                );
-                let en = format!(
-                    "Spotted {en}--safe mode is on! (Press ! to turn it off, Press ' to ignore monster)"
-                );
-                Message::new(Tone::Warn, &ko, &en)
-            } else {
-                let ko = format!("안전모드: {ko} 발견!");
-                let en = format!("Safe mode: spotted {en}!");
-                Message::new(Tone::Danger, &ko, &en)
-            }
-        };
         // The same rule and saved identity apply before crossing an edge,
         // while inside that area and after returning to it.
         let monster_threat = move |zone: &str, monster: &Monster<'_>, attitude, distance| {
@@ -494,7 +504,11 @@ impl SafeMode {
             } else {
                 Language::Ko
             };
-            Some((key, warning(display(korean), display(Language::En))))
+            Some(Threat {
+                key,
+                name: [korean, Language::En].map(|lang| display(lang).to_owned()),
+                resident: false,
+            })
         };
         let resident_threat = move |npc: &Npc, distance| {
             let attitude = if npc.hostile {
@@ -516,14 +530,11 @@ impl SafeMode {
                 name: npc.name.clone(),
                 index: npc.id as usize,
             };
-            (!self.ignored.contains(&key)).then(|| {
-                (
-                    key,
-                    warning(
-                        Language::Ko.resident_name(&npc.name),
-                        Language::En.resident_name(&npc.name),
-                    ),
-                )
+            (!self.ignored.contains(&key)).then(|| Threat {
+                key,
+                name: [Language::Ko, Language::En]
+                    .map(|lang| lang.resident_name(&npc.name).to_owned()),
+                resident: true,
             })
         };
         let distance = move |at: crt_core::Point| {
@@ -873,7 +884,7 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
                 let seen: BTreeSet<_> = game
                     .safe_mode
                     .visible_threats(&game.mission)
-                    .map(|(key, _)| key)
+                    .map(|threat| threat.key)
                     .take(MAX_IGNORED + 1)
                     .collect();
                 ensure!(
