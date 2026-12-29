@@ -22,9 +22,12 @@ pub struct DropPlan {
 }
 
 impl World<'_> {
-    /// The drop list counts loose charges, even when they share one physical id.
+    /// Count loose charges only when they can move separately. A pack with
+    /// shared state such as a conjuration timer still moves as one item.
     pub fn drop_units(&self, it: ItemInstance) -> u16 {
-        self.pack_charges_for(it).unwrap_or(it.count).max(it.count)
+        self.pack_charges_for(it)
+            .filter(|&n| n > it.count && self.divisible(it.id))
+            .unwrap_or(it.count)
     }
 
     /// Validate the target before dividing anything. Charge only for the part
@@ -41,7 +44,6 @@ impl World<'_> {
             || count == 0
             || count >= self.drop_units(it)
             || !self.can_drop_at(position)
-            || !self.divisible(id)
         {
             return Err(Outcome::Blocked);
         }

@@ -1314,7 +1314,12 @@ impl<'a> World<'a> {
                 let Ok(part) = self.divide_pack(id, u32::from(count)) else {
                     return Outcome::Blocked;
                 };
-                self.drop_item(part, 1, position)
+                let outcome = self.drop_item(part, 1, position);
+                if matches!(outcome, Outcome::Dropped(_)) {
+                    // As in advanced inventory, merge matching loose rounds on the square.
+                    self.settle_overflowing(position, &[part], false);
+                }
+                outcome
             }
             Action::Treat(part) => {
                 cost = match self.treat(Some(part)) {

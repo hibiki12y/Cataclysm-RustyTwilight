@@ -259,6 +259,7 @@ fn dropping_one_curtain_nail_keeps_the_other() {
         let world = &copy.mission.world;
         assert_eq!(world.instance(held).unwrap().position, None);
         assert_eq!(world.loose_rounds(held), Some(1));
+        assert_eq!(world.loose_rounds(floor), Some(3), "one pickup row");
         let ground: u32 = world
             .ground_instances_at(here)
             .filter(|it| it.kind == nail)
@@ -350,4 +351,33 @@ fn an_older_drop_of_one_pack_still_drops_all_its_charges() {
     assert_eq!(world.instance(id).unwrap().position, Some(world.player()));
     assert_eq!(world.loose_rounds(id), Some(10));
     assert_same(&run, &reload(&run), "old pebble pack drop");
+}
+
+/// A conjured pack cannot be divided because it must expire as one item.
+/// Mark a full pack with and without a typed one. Both must move all rounds
+/// under the same id without stripping the timer.
+#[test]
+fn an_indivisible_pack_counts_as_one_drop() {
+    for typed in [true, false] {
+        let mut run = shelter();
+        let id = give(&mut run, "9mm");
+        let world = &mut run.mission.world;
+        world
+            .update_item_state(id, |s| s.conjured = Some(100))
+            .unwrap();
+        assert_eq!(world.pack_charges(id), Some(50));
+        let mut desk = Table::new(&run);
+        act(&mut desk, &mut run, "drop");
+        if typed {
+            desk.press(Input::Char('1'), &mut run);
+        }
+        act(&mut desk, &mut run, &format!("inventory/drop/{id}/mark"));
+        assert_eq!(marks(&run), [(id, 1)]);
+        assert_eq!(run.line_of(id).unwrap().drop_units(&run.mission.world), 1);
+        desk.press(Input::Enter, &mut run);
+        let world = &run.mission.world;
+        assert_eq!(world.instance(id).unwrap().position, Some(world.player()));
+        assert_eq!(world.loose_rounds(id), Some(50));
+        assert!(world.conjured_seconds(id).is_some());
+    }
 }
