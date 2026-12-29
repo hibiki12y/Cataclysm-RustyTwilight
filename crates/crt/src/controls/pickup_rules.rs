@@ -1,7 +1,7 @@
 //! BN's automatic pickup manager. The preview and a real step use the
 //! same core matcher. The old rule page and its recorded keys still work.
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{gates, Item, PickupRule, ThiefMode, World};
+use crt_core::{gates, Item, ItemInstance, PickupRule, ThiefMode, World};
 
 use super::{
     panels::{Deed, PanelDef, Step},
@@ -69,6 +69,22 @@ fn rule_badge(rule: &PickupRule) -> &'static str {
 pub(crate) fn toggle_favorite(world: &mut World<'_>, id: u64) -> anyhow::Result<()> {
     let next = !world.item_favorite(id);
     world.set_item_favorite(id, next)
+}
+
+/// The rule that names exactly this type of item.
+pub(super) fn rule_of(world: &World, kind: Item) -> Option<usize> {
+    let id = world.item_id(kind);
+    world.pickup_rules().iter().position(|it| it.pattern == id)
+}
+
+impl Session<'_> {
+    /// Do what this page does to add the item, or to remove its rule.
+    pub(super) fn switch_rule_of(&mut self, it: ItemInstance) -> Result<()> {
+        match rule_of(&self.mission.world, it.kind) {
+            Some(at) => self.begin(PANEL.id, at as u64 + 1, Deed::Act(DELETE)),
+            None => self.begin(PANEL.id, ITEM_ROWS + it.id, Deed::Act('.')),
+        }
+    }
 }
 
 /// The types in the bag and on the own square, one row each.

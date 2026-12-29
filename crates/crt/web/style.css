@@ -3647,6 +3647,8 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
 }
 .inventory-sheet .inventory-action { width: 100%; min-height: 34px; white-space: normal; }
 .inventory-action .inventory-key { width: 4ch; text-align: center; }
+/* A small screen has no room for what the item never allows. */
+.inventory-action.is-cant:not([aria-current=true]) { display: none; }
 
 @container inventory (max-width: 860px) {
   .inventory-header, .inventory-tools, .inventory-workspace, .inventory-nav { font-size: var(--t, 12.5px); }
@@ -4537,17 +4539,29 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
     outline: 1px solid var(--bn-gray); outline-offset: -8px; scrollbar-width: thin;
     box-sizing: border-box; border: solid transparent; border-width: 0 1ch 16px;
   }
-  /* `inventory_item_menu`: the information, and the actions on its right. */
-  .inventory-sheet.is-details { flex: none; width: 80ch; height: max-content; min-height: min(352px, calc(90vh - 32px)); max-height: calc(100vh - 64px); }
-  .is-details .inventory-workspace { display: block; flex: 1 1 auto; overflow: hidden auto; border: 0; }
-  .is-details .inventory-list { display: none; }
-  .is-details .inventory-detail {
-    display: grid; grid-template-columns: 50ch minmax(0, 1fr); gap: 0 2ch; align-content: start; padding: 0 1ch 8px; overflow: visible;
+  /* `examine_item_menu`: the information at the left edge, the actions beside it. */
+  .viewport-modal[data-frame="item"]:has(> .inventory-sheet) {
+    inset: 0 auto auto 0; transform: none; width: 50ch; min-width: 0; height: 100dvh; max-height: none;
+    padding: 0; outline: 0; overflow: visible; background: none;
   }
-  .is-details .inventory-detail > * { grid-column: 1; }
-  .is-details .inventory-detail > .inventory-actions { position: sticky; top: 0; grid-area: 1 / 2; height: 0; margin: 0; padding: 0; border: 0; }
-  .is-details .inventory-detail .inventory-action { min-height: 16px; padding: 0 1ch; line-height: 16px; }
+  .inventory-sheet.is-details, .is-details .inventory-workspace { position: static; display: block; height: 100%; overflow: visible; border: 0; }
+  .is-details :is(.inventory-header, .inventory-tools, .inventory-nav, .inventory-list, .inventory-source, .inventory-measures) { display: none; }
+  .is-details .inventory-detail {
+    position: static; height: 100%; box-sizing: border-box; margin: 0; padding: 0; overflow: hidden auto;
+    border: solid transparent; border-width: 16px 2ch; outline: 1px solid var(--bn-gray); outline-offset: -8px;
+    background: var(--bn-black); scrollbar-width: thin;
+  }
+  .is-details .inventory-detail > .inventory-actions {
+    position: absolute; top: 0; left: 100%; width: max-content; max-height: 100dvh; box-sizing: border-box; overflow: hidden auto;
+    margin: 0; padding: 16px 2ch 16px 1ch; border: 0; outline: 1px solid var(--bn-magenta); outline-offset: -8px; background: var(--bn-black);
+  }
+  .is-details .inventory-detail .inventory-action { min-height: 16px; gap: 1ch; padding: 0 0 0 1ch; border: 0; line-height: 16px; color: var(--bn-lgreen); text-align: left; }
+  .is-details .inventory-detail .inventory-action[aria-current=true] { background: var(--bn-select); box-shadow: none; }
+  .is-details .inventory-detail .inventory-action[aria-current=true] > * { color: var(--bn-white); }
+  .is-details .inventory-action, .is-details .inventory-action.is-cant:not([aria-current=true]) { display: flex; }
+  .is-details .inventory-action .inventory-key { width: 1ch; color: inherit; }
   .is-details .inventory-detail .inventory-name { margin: 0; font-size: inherit; font-weight: normal; }
+  .is-details > .inventory-notice { position: absolute; bottom: 0; left: 100%; width: 50ch; background: var(--bn-black); }
   .inventory-detail .inventory-stat { padding: 8px 0 7px; border-color: var(--bn-gray); line-height: 16px; font-size: inherit; color: var(--bn-gray); }
   [data-frame="pickup"] .inventory-detail .inventory-name {
     position: sticky; top: 0; margin: 0 1ch; width: fit-content; max-width: calc(100% - 2ch); overflow: hidden;

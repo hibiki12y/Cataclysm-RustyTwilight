@@ -30,6 +30,8 @@ pub enum Named {
     Construction,
     NpcClass,
     Faction,
+    Ammunition,
+    WeaponCategory,
 }
 
 /// One translatable string from JSON data, with its optional gettext context.
@@ -59,6 +61,8 @@ const RECORDS: Selection = Selection {
         "construction",
         "npc_class",
         "faction",
+        "ammunition_type",
+        "weapon_category",
         "MAGAZINE",
         "COMESTIBLE",
         "GENERIC",
@@ -268,7 +272,7 @@ fn line_links(suffix: &str) -> Option<u8> {
 pub(crate) struct Descriptions {
     tables: [BTreeMap<String, EntryText>; 4],
     fields: BTreeMap<String, Vec<EntryText>>,
-    names: [BTreeMap<String, EntryText>; 10],
+    names: [BTreeMap<String, EntryText>; 12],
     overmap: BTreeMap<String, OvermapStyle>,
     rotations: BTreeMap<char, [char; 4]>,
     looks: BTreeMap<String, TileLook>,
@@ -350,7 +354,7 @@ impl Descriptions {
 
     fn read(rows: &[Value]) -> Self {
         let mut groups: [Vec<Entry>; 6] = Default::default();
-        let mut names: [BTreeMap<String, EntryText>; 10] = Default::default();
+        let mut names: [BTreeMap<String, EntryText>; 12] = Default::default();
         let mut construction_groups: BTreeMap<String, EntryText> = BTreeMap::new();
         let mut constructions: Vec<(String, String)> = Vec::new();
         let mut overmap = Vec::new();
@@ -464,6 +468,18 @@ impl Descriptions {
                         (optional::id(row), row.get("name").and_then(text_entry))
                     {
                         names[Named::NpcClass as usize].insert(id.to_owned(), entry);
+                    }
+                    continue;
+                }
+                Some(kind @ ("ammunition_type" | "weapon_category")) => {
+                    let table = match kind {
+                        "weapon_category" => Named::WeaponCategory,
+                        _ => Named::Ammunition,
+                    };
+                    if let (Ok(id), Some(entry)) =
+                        (optional::id(row), row.get("name").and_then(text_entry))
+                    {
+                        names[table as usize].insert(id.to_owned(), entry);
                     }
                     continue;
                 }

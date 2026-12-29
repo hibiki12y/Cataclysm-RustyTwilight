@@ -8,6 +8,8 @@ use crt_core::{
 use super::View;
 use crate::{mission::Mission, view::Language};
 
+mod stores;
+
 /// The colours of the marks, `replace_colors`.
 const INKS: [(&str, &str); 7] = [
     ("info", "cyan"),
@@ -95,12 +97,19 @@ impl View {
             about.line(description.to_owned());
         }
         all.push(about);
-        all.push(food_lines(lang, &figures));
+        let mut food = food_lines(lang, &figures);
+        self.rot_lines(world, it, &mut food);
+        all.push(food);
         all.push(container_lines(lang, def));
+        all.extend(self.content_sections(game, it));
         all.extend(melee_sections(lang, &figures));
+        all.push(self.magazine_lines(world, it.kind));
         all.push(self.round_lines(game, it, &figures));
         all.push(self.gun_lines(game, it, &figures));
+        all.push(self.magazine_names(world, it));
+        all.extend(self.gun_mod_sections(game, it.kind));
         all.extend(self.armor_sections(game, it, def, &figures));
+        all.extend(self.book_sections(game, it.kind));
         all.push(self.quality_lines(game, it));
         all.into_iter()
             .filter(|section| !section.lines.is_empty())
@@ -162,7 +171,7 @@ impl View {
         out
     }
 
-    /// `item::ammo_info`, without the names of the ammunition type.
+    /// `item::ammo_info`.
     fn round_lines(&self, game: &Mission, it: ItemInstance, figures: &[Figure]) -> Section {
         use FigureKind::*;
         let (world, lang) = (&game.world, self.language);
@@ -180,6 +189,8 @@ impl View {
         if let Some((round, _)) = world.magazine_load(it.id) {
             let label = lang.text("<bold>탄약</bold>: ", "<bold>Ammunition</bold>: ");
             out.line(format!("{label}{}", self.item(game, round).1));
+        } else if let Some(line) = self.round_type(world, it.kind) {
+            out.line(line);
         }
         let pellets = figures
             .iter()
@@ -233,11 +244,11 @@ impl View {
         out
     }
 
-    /// `item::gun_info` of a loaded gun.
+    /// `item::gun_info` with the round of the gun, or with the default one.
     fn gun_lines(&self, game: &Mission, it: ItemInstance, figures: &[Figure]) -> Section {
         use FigureKind::*;
         let (world, lang) = (&game.world, self.language);
-        let mut out = Section::default();
+        let mut out = self.assumed_lines(game, it);
         let get = |kind| figures.iter().find(|f| f.kind == kind).map(|f| f.value);
         type Show = fn(f64) -> String;
         // The gun, the round and both together on one line.
@@ -299,6 +310,7 @@ impl View {
             let skill = lang.named(world.map().catalog(), Named::Skill, &gun.skill);
             out.line(format!("{label}<info>{skill}</info>"));
         }
+        self.gun_store(game, it, &mut out);
         out
     }
 

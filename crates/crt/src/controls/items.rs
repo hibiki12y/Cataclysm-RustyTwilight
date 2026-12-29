@@ -14,6 +14,7 @@ mod multidrop;
 mod pickup;
 pub(crate) use pickup::PAGE as PICKUP_PAGE;
 pub(super) mod selector;
+pub(crate) use selector::Rating;
 pub(crate) mod stacks;
 pub(super) use selector::{matches_filter, matches_visible_type};
 

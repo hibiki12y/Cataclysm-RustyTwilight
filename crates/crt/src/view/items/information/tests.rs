@@ -3,7 +3,7 @@ use crate::{
     controls::{gear_testing::game, Session},
     mission::CampaignRules,
 };
-use crt_core::{Action, Outcome};
+use crt_core::{Action, Described, Outcome};
 
 /// The sections of an item without the colour marks, with `--` for a rule.
 fn told_in(run: &Session, id: u64, language: Language) -> String {
@@ -27,8 +27,8 @@ fn told(id: &str, language: Language) -> String {
 }
 
 /// The window follows `item::info`: basics, description, melee figures and
-/// qualities, each behind a rule. A knife has them all, so its whole text is
-/// compared, once with the words of each language.
+/// qualities, each behind a rule. A combat knife is also a bayonet, so its
+/// whole text is compared, once with the words of each language.
 #[test]
 fn a_knife_tells_its_figures_in_the_order_of_bright_nights() {
     assert_eq!(
@@ -38,6 +38,8 @@ fn a_knife_tells_its_figures_in_the_order_of_bright_nights() {
          Category: WEAPONS\n--\nText.\n--\n\
          Melee damage: Bash: 2  Pierce: 18  To-hit bonus: +1\n\
          Moves per attack: 82\nStamina Cost: 84\n--\n\
+         Used on:\n  Category: [Submachine Guns] or [Rifles] or [Machine Guns] \
+         or [Gatling Guns] or [Shotguns] or [Crossbows]\nLocation: underbarrel\n--\n\
          Has level 19 butchering quality.\n\
          Has level 1 cutting quality.\n\
          Has level 1 fine cutting quality."
@@ -73,8 +75,12 @@ fn garments_tell_what_they_cover_and_how_they_protect() {
 /// Food, containers and lifting tools have sections of their own.
 #[test]
 fn food_containers_and_jacks_tell_their_own_figures() {
-    assert!(told("apple", Language::En)
-        .ends_with("Calories (kcal): 95  Quench: 3\nEnjoyability: 3\nHealthy: 1\nPortions: 1"));
+    assert!(told("apple", Language::En).ends_with(
+        "Calories (kcal): 95  Quench: 3\nEnjoyability: 3\nHealthy: 1\nPortions: 1\n\
+         * This food is perishable, and at room temperature has an estimated \
+         nominal shelf life of 6 days.\n\
+         * Current storage conditions do not protect this item from rot."
+    ));
     assert!(told("jar_glass_sealed", Language::Ko)
         .contains("이 용기는 방수이며, 상하는 것을 방지하고, 용량이 0.50 리터입니다."));
     assert!(told("jack", Language::En)
@@ -82,8 +88,8 @@ fn food_containers_and_jacks_tell_their_own_figures() {
 }
 
 /// Shells tell each pellet. A loaded gun adds its own figures to those of
-/// the round, and an empty one leaves the section out, because its default
-/// ammunition is not known here. The gun is loaded by the usual action.
+/// the round and names the round as its contents, and an empty one says that it
+/// assumes its default round. The gun is loaded by the usual action.
 #[test]
 fn a_loaded_gun_adds_the_figures_of_its_round() {
     let ids = ["shot_00", "remington_870"];
@@ -96,11 +102,15 @@ fn a_loaded_gun_adds_the_figures_of_its_round() {
         ),
         "{shells}"
     );
-    assert!(!told_in(&run, ids[1], Language::En).contains("Ranged damage"));
+    let empty = "Weapon is not loaded, so stats below assume the default ammo: ";
+    assert!(told_in(&run, ids[1], Language::En).contains(empty));
     let world = &mut run.mission.world;
     world.wield_starting_item(ids[1]).unwrap();
     assert_eq!(world.apply(Action::Reload), Outcome::Reloaded);
     let gun = told_in(&run, ids[1], Language::En);
+    assert!(!gun.contains(empty), "{gun}");
+    let inside = "Contents of this item:\n12ga 00 shot ×1\n";
+    assert!(gun.contains(inside), "{gun}");
     let order = [
         "Ranged damage: ",
         "x5\nMaximum range: ",
@@ -114,4 +124,93 @@ fn a_loaded_gun_adds_the_figures_of_its_round() {
     let at: Vec<_> = order.iter().map(|text| gun.find(text)).collect();
     assert!(at.iter().all(Option::is_some), "{gun}");
     assert!(at.windows(2).all(|pair| pair[0] < pair[1]), "{gun}");
+}
+
+/// Rounds, magazines and guns name their ammunition type and how much fits.
+/// The figures of an empty gun are those of its default round.
+#[test]
+fn ammunition_tells_its_type_and_an_empty_gun_its_default_round() {
+    let round = told("9mm", Language::En);
+    assert!(
+        round.contains("Ammunition type: 9x19mm\nDamage: "),
+        "{round}"
+    );
+    let magazine = told("glockmag", Language::En);
+    let room = "Capacity: 15 rounds of 9x19mm\nReload time: 100 moves per round";
+    assert!(magazine.ends_with(room), "{magazine}");
+    assert!(told("glockmag", Language::Ko)
+        .ends_with("장탄량:9x19mm 15발\n재장전 시간: 한 발 당 100 행동력"));
+    let gun = told("glock_19", Language::En);
+    assert!(
+        gun.contains(
+            "Weapon is not loaded, so stats below assume the default ammo: 9x19mm JHP\n\
+             Ranged damage: -1+31 = 30\nMaximum range: 14\n"
+        ),
+        "{gun}"
+    );
+    let end = "Skill used: Handguns\nType: 9x19mm\n--\nCompatible magazines: ";
+    assert!(gun.contains(end), "{gun}");
+    assert!(told("remington_870", Language::En).contains("Capacity: 5 rounds of 12 gauge shot"));
+}
+
+/// A gun part tells what it changes and where it fits. On a gun it is told as
+/// a part of that gun.
+#[test]
+fn a_gun_part_tells_where_it_fits() {
+    let part = told("suppressor", Language::En);
+    assert!(
+        part.ends_with(
+            "Handling modifier: +5\n--\nUsed on:\n  Category: [Pistols] or \
+             [Submachine Guns] or [Rifles] or [Machine Guns] or [Gatling Guns]\n\
+             Location: muzzle"
+        ),
+        "{part}"
+    );
+}
+
+/// A book tells the skill, the reading time and its recipes. The colours of
+/// the recipes stand for known, too hard, and possible to learn.
+#[test]
+fn a_book_tells_its_skill_and_its_recipes() {
+    let book = told("cookbook", Language::En);
+    assert!(
+        book.contains(
+            "It can be understood by beginners.\nCan bring Cooking skill to 3.\n\
+             Your current Cooking skill is 0.\n\
+             Requires intelligence of 4 to easily read.\n\
+             A chapter of this book takes 10 minutes to read.\n--\n\
+             This book contains "
+        ),
+        "{book}"
+    );
+    assert!(book.contains(" crafting recipes: bread, broth, "), "{book}");
+    assert!(told("cookbook", Language::Ko).contains("이 책에 실린 제작법 "));
+}
+
+/// The browser without a language file uses the bundled Korean names. None of
+/// the words that the new lines take from the game data may stay English.
+#[test]
+fn bundled_korean_names_the_rounds_guns_and_places() {
+    let korean = crate::translate::Tongue::bundled_korean();
+    for (id, words) in [
+        ("remington_870", ["12게이지"; 2]),
+        ("suppressor", ["총구", "권총"]),
+        ("ear_plugs", ["플라스틱"; 2]),
+    ] {
+        let text = told(id, korean);
+        println!("{text}");
+        for word in words {
+            assert!(text.contains(word), "{word}: {text}");
+        }
+    }
+    let (run, ids) = game(CampaignRules::default(), &["ear_plugs"]);
+    let world = &run.mission.world;
+    let kind = world.instance(ids[0]).unwrap().kind;
+    let about = korean
+        .catalog_description(world.map().catalog(), Described::Item, world.item_id(kind))
+        .unwrap();
+    assert!(
+        about.starts_with("귀에 딱 맞는 산업용 귀마개입니다."),
+        "{about}"
+    );
 }
