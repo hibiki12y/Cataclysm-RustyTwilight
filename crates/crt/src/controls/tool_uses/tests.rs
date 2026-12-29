@@ -418,6 +418,51 @@ fn a_noise_emitter_screams_until_it_is_off() {
     assert_eq!(told(&game, Language::En).len(), lines);
 }
 
+/// What: the strange devices do what BN says and use up their charge: the
+/// teleporter moves the survivor, the portal generator leaves a portal, the
+/// vortex stone becomes a spiral stone beside a tame vortex and the canister
+/// becomes empty. Why: BN `teleport`, `portal`, `vortex` and `can_goo`. How:
+/// use each in its own yard, reload and replay it.
+#[test]
+fn strange_devices_change_the_world_once() {
+    let start = |item: &str| {
+        let (mut game, ids) = yard(&[], &[item]);
+        let world = &mut game.mission.world;
+        let full = world.tool_capacity(ids[0]);
+        world.set_initial_charge(ids[0], full).unwrap();
+        (game, ids[0])
+    };
+    for (item, action, after) in [
+        ("teleporter", "TELEPORT", "teleporter"),
+        ("portal", "PORTAL", "portal"),
+        ("vortex_stone", "VORTEX", "spiral_stone"),
+        ("canister_goo", "CAN_GOO", "canister_empty"),
+    ] {
+        let (mut game, id) = start(item);
+        let world = &game.mission.world;
+        let (from, charge) = (world.player(), world.tool_charges(id).unwrap());
+        apply(&mut game, id, action);
+        let world = &game.mission.world;
+        assert_eq!(kind_of(&game, id), after);
+        match action {
+            "TELEPORT" => {
+                assert_ne!(world.player(), from);
+                assert_eq!(world.tool_charges(id), Some(charge - 1));
+            }
+            "PORTAL" => assert_eq!(world.tool_charges(id), Some(charge - 5)),
+            "VORTEX" => {
+                let mut all = world.monsters().iter();
+                assert!(all.any(|m| m.kind.id() == "mon_vortex" && m.bn_friendly()));
+            }
+            _ => assert!(told(&game, Language::En)[0].contains("goo")),
+        }
+        assert_same(&reload(&game), &game, action);
+        let (mut again, _) = start(item);
+        again.replay(game.commands()).unwrap();
+        assert_same(&again, &game, action);
+    }
+}
+
 /// What: the laptop opens its menu, spends a charge on a search without
 /// robots, takes over a mech, sends it into passive mode and saves it.
 /// Why: BN `iuse::robotcontrol`. How: the survivor hacks an idle mech until a

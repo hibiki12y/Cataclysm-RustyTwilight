@@ -373,6 +373,11 @@ const TOOLS: &[Tool] = &[
     device("NOISE_EMITTER_OFF", ("켜기", "Turn on")),
     device("NOISE_EMITTER_ON", ("끄기", "Turn off")),
     device("DIRECTIONAL_ANTENNA", ("방향 찾기", "Find direction")),
+    device("TELEPORT", ("공간이동", "Teleport yourself")),
+    device("PORTAL", ("설치하기", "Place")),
+    device("VORTEX", ("사용", "Use")),
+    device("CALL_OF_TINDALOS", ("불기", "Blow")),
+    device("CAN_GOO", ("쏟아버리기", "Pour out")),
     screen("ROBOTCONTROL", ("로봇 해킹", "Hack a robot"), robots::SCREEN),
 ];
 
@@ -694,7 +699,7 @@ fn use_device(game: &mut Session, item: u64, action: &str, scan: bool) -> Result
         let (ko, en) = devices::refused(denial);
         Said(Message::new(Tone::Plain, &ko, &en))
     })?;
-    if let Some(message) = devices::acted(&lines) {
+    if let Some(message) = devices::acted(world, &lines) {
         game.tell(message);
     }
     Ok(Step::Then(After::Map))

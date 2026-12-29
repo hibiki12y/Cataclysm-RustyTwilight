@@ -39,6 +39,11 @@ pub const TOOL_ACTIONS: &[&str] = &[
     "NOISE_EMITTER_OFF",
     "NOISE_EMITTER_ON",
     "DIRECTIONAL_ANTENNA",
+    "TELEPORT",
+    "PORTAL",
+    "VORTEX",
+    "CALL_OF_TINDALOS",
+    "CAN_GOO",
     "ROBOTCONTROL",
 ];
 

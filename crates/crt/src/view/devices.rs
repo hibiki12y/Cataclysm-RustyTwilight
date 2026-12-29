@@ -209,6 +209,10 @@ pub(crate) fn refused(denial: DeviceDenial) -> (String, String) {
                 ),
             )
         }
+        DeviceDenial::Mounted => (
+            "탑승 중에는 할 수 없습니다.",
+            "You cannot do that while mounted.",
+        ),
         DeviceDenial::NoRadio => (
             "사용 가능한 라디오가 있어야 신호 방향을 확인할 수 있다.",
             "Must have an active radio to check for signal direction.",
@@ -222,16 +226,23 @@ pub(crate) fn refused(denial: DeviceDenial) -> (String, String) {
 }
 
 /// The messages of a device that acted. None when BN says nothing.
-pub(crate) fn acted(lines: &[DeviceLine]) -> Option<Message> {
+pub(crate) fn acted(world: &World, lines: &[DeviceLine]) -> Option<Message> {
     let words = |language: Language| -> String {
-        let one = |line: &DeviceLine| one_line(language, line);
+        let one = |line: &DeviceLine| one_line(language, world, line);
         lines.iter().map(one).collect::<Vec<_>>().join(" ")
     };
-    let message = Message::new(Tone::Plain, &words(Language::Ko), &words(Language::En));
+    let warns = lines.iter().any(|line| {
+        matches!(
+            line,
+            DeviceLine::Vortex | DeviceLine::Whirl | DeviceLine::GooPit
+        )
+    });
+    let tone = if warns { Tone::Warn } else { Tone::Plain };
+    let message = Message::new(tone, &words(Language::Ko), &words(Language::En));
     (!lines.is_empty()).then_some(message)
 }
 
-fn one_line(language: Language, line: &DeviceLine) -> String {
+fn one_line(language: Language, world: &World, line: &DeviceLine) -> String {
     let (ko, en) = match line {
         DeviceLine::RadioOn => ("라디오를 켰습니다.", "You turn the radio on."),
         DeviceLine::RadioOff => ("라디오가 꺼졌다.", "The radio dies."),
@@ -252,6 +263,37 @@ fn one_line(language: Language, line: &DeviceLine) -> String {
                 )
                 .to_owned();
         }
+        DeviceLine::Anchored => (
+            "기묘한 내부의 힘을 느낍니다.",
+            "You feel a strange, inwards force.",
+        ),
+        DeviceLine::Vortex => ("바람이 소용돌이칩니다...", "Air swirls all over…"),
+        DeviceLine::Whirl => (
+            "한순간 바람이 당신을 휘감아 불었습니다.",
+            "Air swirls around you for a moment.",
+        ),
+        DeviceLine::Howl => (
+            "낮게 울려퍼지는 울부짖음이 들립니다.",
+            "You hear a low-pitched echoing howl.",
+        ),
+        DeviceLine::NothingHappens => ("아무 일도 일어나지 않았습니다.", "Nothing happens."),
+        DeviceLine::GooTakes(kind) => {
+            let name = language.monster_name_by_id(world.map().catalog(), kind);
+            return language
+                .text(
+                    &format!("용기에서 검은 오물이 튀어나와 {name}을(를) 덮칩니다!"),
+                    &format!("Black goo emerges from the canister and envelopes a {name}!"),
+                )
+                .to_owned();
+        }
+        DeviceLine::GooLives => (
+            "살아 움직이는 검은 오물이 용기에서 튀어나옵니다!",
+            "Living black goo emerges from the canister!",
+        ),
+        DeviceLine::GooPit => (
+            "근처 오물 구덩이에서 무언가가 형체를 이룬다.",
+            "A nearby splatter of goo forms into a goo pit.",
+        ),
     };
     language.text(ko, en).to_owned()
 }
