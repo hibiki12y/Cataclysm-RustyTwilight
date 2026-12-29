@@ -111,7 +111,7 @@ impl Walk {
             trip: None,
         };
         // The itinerary is attached only after this first stride is validated.
-        route.next(game)?;
+        route.stride_key(game, true)?;
         Some(route)
     }
 }

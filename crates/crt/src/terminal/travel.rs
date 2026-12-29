@@ -2,7 +2,12 @@
 //! The desk owns the route. No key here moves the survivor directly.
 
 use super::*;
-use crate::{client::walk::Walk, map_notes::NoteAction, view::screen::Span};
+use crate::{
+    client::walk::Walk,
+    map_notes::NoteAction,
+    messages::Message,
+    view::{panels::wrap, screen::Span},
+};
 
 /// An F1 choice records the same cursor and preview revision as a typed W.
 pub(super) fn preview(game: &Session) -> Option<Command> {
@@ -29,7 +34,7 @@ pub(super) fn plain_press(key: KeyEvent) -> bool {
 
 pub(super) enum Question {
     Depart { at: [i32; 3], serial: u32 },
-    Stop { serial: u32 },
+    Stop { serial: u32, text: Message },
 }
 
 impl Keyboard {
@@ -43,7 +48,10 @@ impl Keyboard {
         self.walk
             .as_ref()?
             .stop_question()
-            .map(|serial| Question::Stop { serial })
+            .map(|asked| Question::Stop {
+                serial: asked.serial,
+                text: asked.text.clone(),
+            })
     }
 
     pub(super) fn travel_answer(
@@ -77,7 +85,7 @@ impl Keyboard {
                 at,
                 action: NoteAction::TravelAnswer { serial, yes },
             },
-            Question::Stop { serial } => Command::AnswerStop { serial, yes },
+            Question::Stop { serial, .. } => Command::AnswerStop { serial, yes },
         })
     }
 
@@ -131,11 +139,8 @@ impl Keyboard {
                     }
                     lang.text("Esc 취소", "Esc Cancel")
                 }
-                Question::Stop { .. } => {
-                    lines.push(
-                        lang.text("자동 이동을 취소하시겠습니까?", "Cancel Auto-move?")
-                            .into(),
-                    );
+                Question::Stop { text, .. } => {
+                    lines.extend(wrap(text.text(lang), usize::from(cols)));
                     lang.text("Esc 계속 이동", "Esc Continue")
                 }
             };
@@ -431,6 +436,68 @@ mod tests {
         assert_eq!(play.wait(Instant::now()), None);
         assert!(play.keyboard.walk.is_none());
         assert!(after_step == encode(&play.game));
+    }
+
+    /// BN's pause keys ask as Esc does. Meet a zombie on the way with safe
+    /// mode off: the next stride must name it in both languages at the
+    /// smallest size, without a turn. No walks one step and then it asks
+    /// again, and Yes stops.
+    #[test]
+    fn pause_and_a_close_enemy_ask_to_cancel_the_trip() {
+        let mut play = Play::new();
+        play.game.safe_mode.enabled = false;
+        play.keys(&[KeyCode::Char('m'), KeyCode::Down, W, W, Y]);
+        assert!(matches!(play.apply(Command::Stride {}), Reply::Done));
+        let paused = encode(&play.game);
+        for key in ['.', '5'] {
+            play.press(KeyCode::Char(key));
+            assert_eq!(play.wait(Instant::now()), None);
+            assert!(play
+                .frame(Language::En, SIZE)
+                .contains("Confirm: Cancel Auto-move?"));
+            assert!(play
+                .frame(Language::Ko, SIZE)
+                .contains("확인: 자동 이동을 취소합니까?"));
+            play.press(KeyCode::Enter);
+            assert!(play.wait(Instant::now()).is_some());
+        }
+        assert!(paused == encode(&play.game));
+
+        let world = &mut play.game.mission.world;
+        let here = world.player();
+        let way = play.keyboard.walk.as_ref().unwrap();
+        let near = (0..world.map().width() * world.map().height())
+            .map(|i| crt_core::Point {
+                x: i % world.map().width(),
+                y: i / world.map().width(),
+            })
+            .find(|&p| {
+                (2..5).contains(&here.x.abs_diff(p.x).max(here.y.abs_diff(p.y)))
+                    && world.can_see(p)
+                    && world.scenario_walkable(p)
+                    && way.steps.iter().all(|&(_, at)| at != p)
+            })
+            .unwrap();
+        world.spawn_tutorial_zombie(near).unwrap();
+        let met = encode(&play.game);
+        assert!(matches!(play.apply(Command::Stride {}), Reply::Done));
+        assert_eq!(play.wait(Instant::now()), None);
+        let frame = play.frame(Language::En, SIZE);
+        assert!(
+            frame.contains("The zombie is dangerously close!"),
+            "{frame}"
+        );
+        assert!(frame.contains("Cancel Auto-move?"), "{frame}");
+        let frame = play.frame(Language::Ko, SIZE);
+        assert!(frame.contains("위험할 정도로 가깝습니다!"), "{frame}");
+        assert!(met == encode(&play.game));
+        play.press(N);
+        let moves = play.game.mission.world.elapsed_moves();
+        assert!(matches!(play.apply(Command::Stride {}), Reply::Done));
+        assert!(play.game.mission.world.elapsed_moves() > moves);
+        assert!(matches!(play.apply(Command::Stride {}), Reply::Done));
+        play.press(Y);
+        assert!(play.keyboard.walk.is_none());
     }
 
     /// A mouse preview belongs to the window that created it. Neither it

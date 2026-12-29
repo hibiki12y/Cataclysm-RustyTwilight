@@ -3963,7 +3963,7 @@ function travelDialog(modal, snapshot, lang, handlers) {
   const { sheet } = state;
   const t = (ko, en) => tr(lang, ko, en);
   const title = sheet ? t('목적지까지 이동하시겠습니까?', 'Travel to this destination?')
-    : t('자동 이동을 취소하시겠습니까?', 'Cancel Auto-move?');
+    : snapshot.status.route.stop_question;
   const commandFor = yes => sheet ? overmapTravelCommand(sheet, yes)
     : { cmd: 'answer_stop', serial: state.stop, yes };
   const dialog = el('dialog', 'om-note-dialog om-travel-dialog');
