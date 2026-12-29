@@ -1,15 +1,16 @@
 use super::*;
-use crt_core::Point;
+use crt_core::{character::CharacterOptions, Point, Survivor};
 
 use crate::{
     client::{
-        tests::{assert_same, campaign, shelter, Table},
+        tests::{assert_same, campaign, checkout, shelter, Table},
         Command, Input,
     },
     controls::{
         panels::tests::{frames, reload, replayed},
         Mode,
     },
+    mission::{InjuryStart, Start},
     view::panels::current,
 };
 
@@ -523,4 +524,80 @@ fn disturbed_work_asks_whether_to_stop() {
     assert!(made, "the stick is done");
     drop(items);
     assert_same(&replayed(&game), &game, "played back");
+}
+
+/// What: a disturbed craft survives a reload with its question open, after No
+/// and after Yes, and goes on to the same end. Why: the other tests put items
+/// and zombies into the start itself, which no save can rebuild, so they never
+/// opened a save of a paused craft. How: carve a stick in the open while the
+/// zombies of the scenario close in, and reload the game after each answer.
+#[test]
+fn a_disturbed_craft_reopens_from_a_save() {
+    use crate::controls::gear_testing::give;
+    let mut game = surrounded();
+    for id in ["stick", "knife_folding"] {
+        give(&mut game, id);
+    }
+    let mut table = Table::new(&game);
+    table.done(Command::Action { id: "craft".into() }, &mut game);
+    table.press(Input::Char('/'), &mut game);
+    let text = "pointy_stick".into();
+    table.done(Command::Text { text }, &mut game);
+    table.press(Input::Enter, &mut game);
+    table.press(Input::Enter, &mut game);
+    let title = |game: &Session| current(game, Language::En).map(|list| list.title);
+    let worked = |game: &Session| game.mission.world.current_craft().map(|job| job.worked);
+    let asked = title(&game).expect("a question");
+    assert!(asked.ends_with("Stop crafting?"), "{asked}");
+    let began = worked(&game).expect("a paused craft");
+    let mut game = reload(&game);
+    assert_eq!((title(&game), worked(&game)), (Some(asked), Some(began)));
+
+    Table::new(&game).press(Input::Char('n'), &mut game);
+    let paused = worked(&game).expect("still paused");
+    assert!(paused > began, "No goes on");
+    let mut game = reload(&game);
+    assert_eq!(
+        (title(&game).is_some(), worked(&game)),
+        (true, Some(paused))
+    );
+
+    Table::new(&game).press(Input::Char('y'), &mut game);
+    let mut back = reload(&game);
+    assert_same(&back, &game, "the paused craft");
+    assert_eq!(worked(&back), Some(paused));
+    for game in [&mut game, &mut back] {
+        let mut table = Table::new(game);
+        table.done(Command::Action { id: "craft".into() }, game);
+        table.press(Input::Char('>'), game);
+        assert_ne!(worked(game), Some(paused), "it goes on");
+    }
+    assert_same(&back, &game, "resumed");
+}
+
+/// A new survivor in a cemetery by day, with zombies on all sides.
+fn surrounded() -> Session<'static> {
+    let (data, maps) = checkout();
+    let options = CharacterOptions {
+        name: Some("Kim".into()),
+        scenario: "surrounded".into(),
+        profession: "unemployed".into(),
+        location: Some("sloc_cemetery".into()),
+        map_start: true,
+        freeform: true,
+        ..Default::default()
+    };
+    let mission = Start {
+        campaign: true,
+        scenario_world: true,
+        frontier_spawns: Some(false),
+        seed: Some(42),
+        character: Some(&options),
+        survivor: Some(Survivor::new(data)),
+        combat: true,
+        ranged: true,
+        injury_start: Some(InjuryStart::default()),
+        ..Default::default()
+    };
+    Session::new(mission.build(data, Some(maps)).unwrap())
 }

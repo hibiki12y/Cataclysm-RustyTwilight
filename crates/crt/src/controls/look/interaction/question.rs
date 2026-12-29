@@ -211,6 +211,20 @@ pub(super) fn of(
                 format!("Smelting {ores} ores will require {coal} charcoal.  Continue?"),
             )
         }
+        // BN shows the time in a menu of one row before it asks.
+        "cloning_vat_cancel" => {
+            let left = offer.label.as_ref()?;
+            (
+                format!(
+                    "배양 과정을 취소합니까? 내부 개체가 사망할 것입니다. ({})",
+                    left.ko
+                ),
+                format!(
+                    "Cancel incubation process?  This will kill the specimen inside.  ({})",
+                    left.en
+                ),
+            )
+        }
         "vat_check" => ("양조를 끝냅니까?".into(), "Finish brewing?".into()),
         "vat_ferment" => (
             "발효를 시작합니까?".into(),

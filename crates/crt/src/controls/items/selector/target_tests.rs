@@ -9,6 +9,7 @@ use crate::{
     mission::CampaignRules,
     view::panels::current,
 };
+use crt_core::Direction;
 
 fn open(desk: &mut Table, run: &mut Session<'static>, id: &str) {
     desk.done(Command::Action { id: id.into() }, run);
@@ -226,6 +227,71 @@ fn a_refused_use_of_the_menu_says_why() {
         last.message.text(Language::En),
         "There is no metal to cut up nearby."
     );
+}
+
+/// What: an item with a single use asks its own question at once, and one that
+/// refuses only when it is used says why and closes the window. Why: BN
+/// (`avatar::invoke_item`) has no menu for a single use, and draws only those
+/// items gray that `can_use` or the charges refuse. How: set up a brazier,
+/// open the page of an RC mod, then use contact lenses with good eyes and an
+/// empty tazer.
+#[test]
+fn a_single_use_needs_no_menu() {
+    let mut run = shelter();
+    let ids = ["brazier", "radio_mod", "contacts", "tazer"].map(|id| give(&mut run, id));
+    let [brazier, radio_mod, lenses, tazer] = ids;
+    let mut desk = Table::new(&run);
+    let apply = |desk: &mut Table, run: &mut Session<'static>, id| {
+        open(desk, run, "apply");
+        select(desk, run, id);
+        let denial = sheet_row(run, id)["denial"].clone();
+        desk.press(Input::Enter, run);
+        denial
+    };
+
+    assert!(apply(&mut desk, &mut run, brazier).is_null());
+    let panel = run.panel().unwrap();
+    assert!(panel.cursor.is_some() && panel.pages.is_empty());
+    assert_same(&run, &reload(&run), "the square of a brazier");
+    desk.press(Input::Esc, &mut run);
+    assert_eq!(run.mode, Mode::Move, "Esc leaves the question");
+    apply(&mut desk, &mut run, brazier);
+    let here = run.mission.world.player();
+    let free = |way: &Direction| {
+        let at = here.neighbor(*way);
+        at.is_some_and(|at| {
+            run.mission
+                .world
+                .clone()
+                .deploy_furniture(brazier, at)
+                .is_ok()
+        })
+    };
+    let ways = [
+        (Direction::East, Input::Right),
+        (Direction::West, Input::Left),
+        (Direction::North, Input::Up),
+        (Direction::South, Input::Down),
+    ];
+    let way = ways.into_iter().find(|(way, _)| free(way)).unwrap().1;
+    desk.press(way, &mut run);
+    assert_eq!(run.mode, Mode::Move);
+    assert!(run.mission.world.instance(brazier).is_none());
+
+    apply(&mut desk, &mut run, radio_mod);
+    assert_eq!(run.panel().unwrap().pages.len(), 1);
+    desk.press(Input::Esc, &mut run);
+    assert_eq!(run.mode, Mode::Move, "no list stands behind the page");
+
+    assert!(apply(&mut desk, &mut run, lenses).is_null());
+    assert_eq!(run.mode, Mode::Move);
+    let newest = run.visible_messages().next().unwrap().1;
+    let words = newest.message.text(Language::En);
+    assert_eq!(words, "Your vision is fine already.");
+
+    let denial = apply(&mut desk, &mut run, tazer);
+    assert!(denial.as_str().unwrap().contains("charge"), "{denial}");
+    assert_eq!(run.item_action(), Some("apply"), "gray items stay");
 }
 
 /// What: an autoclave on the floor is used where it stands. Why: nobody lifts

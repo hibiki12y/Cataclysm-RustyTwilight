@@ -4,7 +4,7 @@ use crate::{
     mission::CampaignRules,
     translate::Tongue,
 };
-use crt_core::{crafting::RecipeCatalog, Action, Described, Outcome};
+use crt_core::{crafting::RecipeCatalog, Action, BodyPart, Described, Outcome};
 use serde_json::json;
 
 /// The sections of an item without the colour marks, with `--` for a rule.
@@ -187,6 +187,30 @@ fn a_book_tells_its_skill_and_its_recipes() {
     );
     assert!(book.contains(" crafting recipes: bread, broth, "), "{book}");
     assert!(told("cookbook", Language::Ko).contains("이 책에 실린 제작법 "));
+}
+
+/// What: the reason why nothing can be wielded is Korean in the browser. Why:
+/// its language is a loaded one and not `Language::Ko`, so the text was
+/// English. How: break both arms and ask for the reason of a carried item.
+#[test]
+fn a_loaded_korean_tells_why_nothing_can_be_wielded() {
+    let (mut run, ids) = game(CampaignRules::default(), &["knife_combat"]);
+    let world = &mut run.mission.world;
+    for arm in [BodyPart::ArmL, BodyPart::ArmR] {
+        world.injure(arm, 200).unwrap();
+    }
+    let it = world.instance(ids[0]).unwrap();
+    let why = |language| {
+        let view = View {
+            language,
+            color: false,
+        };
+        view.item_denial(&run, "wield", it).expect("a reason")
+    };
+    let korean = why(crate::translate::Tongue::bundled_korean());
+    assert_eq!(korean, why(Language::Ko));
+    assert!(korean.starts_with("뭔가 들고 싶다면"), "{korean}");
+    assert!(why(Language::En).starts_with("You need at least one arm"));
 }
 
 /// The browser without a language file uses the bundled Korean names. None of

@@ -18,11 +18,19 @@ use crate::{
 
 /// A new campaign with these items in the bag.
 fn game(items: &[&str]) -> (Session<'static>, Vec<u64>) {
+    game_at(None, items)
+}
+
+fn game_at(hour: Option<u8>, items: &[&str]) -> (Session<'static>, Vec<u64>) {
     let (data, maps) = checkout();
     let start = Start {
         campaign: true,
         campaign_rules: CampaignRules::default(),
         seed: Some(42),
+        clock: crate::mission::ClockStart {
+            hour,
+            ..Default::default()
+        },
         survivor: Some(Survivor::new(data)),
         ..Default::default()
     };
@@ -612,10 +620,12 @@ fn resisting_a_riot_robot_brings_tear_gas() {
 
 /// A riot robot cuffs an unarmed survivor in waited turns. The cuffs cannot be
 /// dropped or swapped, shock on a step, say so when used, and survive a save.
+/// It is midnight, because by day a zombie sees the survivor through a window
+/// and kills them before the cuffs open.
 #[test]
 fn a_riot_robot_puts_on_live_handcuffs() {
     let start = || {
-        let (mut game, ids) = game(&["baton"]);
+        let (mut game, ids) = game_at(Some(0), &["baton"]);
         let (at, _) = neighbour(&game, |world, at| {
             world.spawn_monster(at, "mon_riotbot").is_ok()
         });
