@@ -789,6 +789,31 @@ fn scenario_outfits_keep_unmarked_weapons_in_inventory() {
     }
 }
 
+/// A save rebuilds the start and compares its items. Dress the only
+/// profession with a water gun and check that its water is still in vessels,
+/// as in every save made before imports could fill such a gun.
+#[test]
+fn a_profession_keeps_its_water_beside_the_water_gun() {
+    let profile = start(options("evacuee", "jdelinquent")).unwrap();
+    for scenario in [false, true] {
+        let mut w = fresh();
+        if scenario {
+            w.equip_scenario_profile(&profile).unwrap();
+        } else {
+            w.equip_profile(&profile).unwrap();
+        }
+        let gun = gear_id(&w, "super_soaker");
+        assert_eq!(w.ranged_weapon(gun).unwrap().rounds, 0);
+        let water: u16 = w
+            .instances()
+            .filter_map(|it| w.contents(it.id))
+            .filter(|stack| w.item_id(stack.kind) == "water")
+            .map(|stack| stack.charges)
+            .sum();
+        assert_eq!(water, 8);
+    }
+}
+
 /// Give two identical holstered pistols, a loose one and an incompatible
 /// package. Only the declared pairs move inside. Compare every gun and
 /// magazine id with the old placement, including overflow on another floor.

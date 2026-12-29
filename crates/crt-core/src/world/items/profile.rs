@@ -341,7 +341,10 @@ impl World<'_> {
         let data = self.map.catalog();
         let kind = self.instance(id).expect("new item").kind;
         let gun = self.fitted_gun_stats(id);
-        let Some(round) = data.ammo_for_holder(ammo, gun.as_deref()) else {
+        // A profession's water gun starts beside its water. Existing saves
+        // rebuild that start, so only an import fills a liquid reservoir.
+        let reservoir = gun.as_deref().filter(|_| self.items.native_inventory);
+        let Some(round) = data.ammo_for_holder(ammo, reservoir) else {
             return Ok(None);
         };
         if quantity == Some(0) {
