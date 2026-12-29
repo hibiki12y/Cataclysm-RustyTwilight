@@ -231,9 +231,9 @@ impl Session<'_> {
         Ok(Some(key))
     }
 
-    /// What BN asks before the step of this key. Safe mode stops the step
+    /// The way of a step that BN may ask about. Safe mode stops the step
     /// earlier, and prompts and menus use the same keys for other things.
-    pub(crate) fn step_warning(&self, key: char) -> Option<StepWarning<'_>> {
+    pub(in crate::controls) fn cautious_step(&self, key: char) -> Option<Direction> {
         let world = &self.mission.world;
         if self.mode != Mode::Move
             || !self.mission.scenario_world()
@@ -248,11 +248,21 @@ impl Session<'_> {
         {
             return None;
         }
-        let warning = world.step_warning(direction_for_key(key)?)?;
+        let dir = direction_for_key(key)?;
         self.safe_mode
             .threat(&self.mission)
             .is_none()
-            .then_some(warning)
+            .then_some(dir)
+    }
+
+    /// What BN asks before the step of this key, also past the edge of the
+    /// area. Only a square in sight can tell its danger.
+    pub(crate) fn step_warning(&self, key: char) -> Option<StepWarning<'_>> {
+        let dir = self.cautious_step(key)?;
+        self.mission
+            .world
+            .step_warning(dir)
+            .or_else(|| self.edge_step_warning(dir))
     }
 
     pub(super) fn recraft(&mut self) -> Result<()> {

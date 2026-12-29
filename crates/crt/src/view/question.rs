@@ -69,7 +69,6 @@ pub(crate) fn prompt(game: &Session, language: Language) -> Option<Prompt> {
 /// The words of `game::prompt_dangerous_tile` and `avatar_action::move`.
 fn step_title(game: &Session, key: char, language: Language) -> String {
     let tr = |ko: &str, en: &str| language.text(ko, en).to_owned();
-    let world = &game.mission.world;
     let dangers = match game.step_warning(key) {
         Some(StepWarning::Water) => {
             return tr("물속으로 들어가시겠습니까?", "Dive into the water?")
@@ -88,10 +87,10 @@ fn step_title(game: &Session, key: char, language: Language) -> String {
             // BN keeps field names in lower case.
             StepDanger::Field(kind) => language.field_name(*kind).to_lowercase(),
             StepDanger::Trap(trap) => language.trap_name(trap).to_owned(),
-            StepDanger::Ground(at) => world.map().at(*at).map_or_else(String::new, |cell| {
+            StepDanger::Ground(cell) => {
                 let shown = cell.furniture.unwrap_or(cell.terrain);
                 language.terrain_or_furniture_name(shown).to_owned()
-            }),
+            }
         })
         .collect();
     tr(
