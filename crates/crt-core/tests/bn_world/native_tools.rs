@@ -72,6 +72,10 @@ fn running_tools_import_active_with_charges_and_ticks() {
     let mut again = resume(&save, &w);
     assert!(again.tool_running(flash));
     assert!(again.tool_running(torch));
+    assert_eq!(
+        again.dimensions(again.instance(flash).unwrap()),
+        (350_000, 100)
+    );
 
     // An already running BN lamp also owns its cell. Switching off after
     // restoring it should leave that cell available to Unload.
@@ -86,6 +90,10 @@ fn running_tools_import_active_with_charges_and_ticks() {
     let cell = again.removable_tool_cell(flash).unwrap().0;
     assert_eq!(again.battery(cell).unwrap().charges, 100);
     assert!(again.instance(cell).is_none());
+    assert_eq!(
+        again.dimensions(again.instance(flash).unwrap()),
+        (350_000, 100)
+    );
 
     // Advance 20 seconds: torch (turns_per_charge 20, turns_active 7) hits 27 > 20 and spends 1 charge.
     for _ in 0..20 {

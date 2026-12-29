@@ -169,6 +169,64 @@ fn a_lamp_on_the_floor_keeps_burning() {
     reload(&w, fresh);
 }
 
+/// A disposable cell fits the flashlight's 100 ml well. Turning the lamp on
+/// must keep its full weight without taking another pocket's worth of space.
+#[test]
+fn a_loaded_flashlight_stays_the_same_size_when_switched_on() {
+    let fresh = indoors();
+    let mut w = fresh.clone();
+    let lamp = give(&mut w, "flashlight");
+    let cell = give(&mut w, "light_disposable_cell");
+    w.load_tool_cell(lamp, cell).unwrap();
+    let size = |w: &World| w.dimensions(w.instance(lamp).unwrap());
+    assert_eq!(w.nested_dimensions(cell), Some((150_000, 100)));
+    assert_eq!(size(&w), (350_000, 100));
+    let before = w.load();
+    use_it(&mut w, lamp, "transform");
+    assert_eq!(w.running_charges(lamp), Some(299));
+    assert!(w.nested_dimensions(cell).is_none());
+    assert_eq!(size(&w), (350_000, 100));
+    assert_eq!(w.load(), before);
+    let mut w = reload(&w, fresh);
+    assert_eq!(size(&w), (350_000, 100));
+    assert_eq!(w.load(), before);
+    use_it(&mut w, lamp, "transform");
+    assert_eq!(w.load(), before);
+    assert_eq!(w.removable_tool_cell(lamp).unwrap().0, cell);
+    assert_eq!(w.nested_dimensions(cell), Some((150_000, 100)));
+}
+
+/// Fill a blazer's 500 ml pockets exactly. A loaded lamp still turns on,
+/// while a borrowed battery reserves the room it needs on return.
+#[test]
+fn switching_a_light_in_full_pockets_keeps_the_load() {
+    let mut fresh = indoors();
+    fresh.set_manual_pickup(true);
+    for loaded in [false, true] {
+        let mut w = fresh.clone();
+        wear(&mut w, "blazer");
+        let lamp = give(&mut w, "flashlight");
+        let cell = give(&mut w, "light_disposable_cell");
+        if loaded {
+            w.load_tool_cell(lamp, cell).unwrap();
+        }
+        let spares = if loaded { 4 } else { 3 };
+        for _ in 0..spares {
+            give(&mut w, "light_disposable_cell");
+        }
+        let full = w.load();
+        assert_eq!((full.volume_ml, full.storage_ml), (500, 500));
+        use_it(&mut w, lamp, "transform");
+        let mut w = reload(&w, fresh.clone());
+        assert_eq!(w.load(), full);
+        assert!(!w.load().can_store(0, 1, false));
+        use_it(&mut w, lamp, "transform");
+        assert_eq!(w.load(), full);
+        assert_eq!(w.instance(cell).is_none(), loaded);
+        assert_eq!(w.battery(cell).unwrap().charges, 299);
+    }
+}
+
 /// Reload a flashlight by hand, save while it shines, then switch it off.
 /// Only an explicit unload should return the same 299-charge cell to the bag.
 #[test]
@@ -243,8 +301,12 @@ fn a_borrowed_cell_does_not_replace_an_empty_loaded_one() {
     let (lamp, cell) = flashlight(&mut w, 0);
     w.load_tool_cell(lamp, cell).unwrap();
     let spare = give(&mut w, "light_disposable_cell");
+    let before = w.load();
     use_it(&mut w, lamp, "transform");
     assert_eq!(w.running_charges(lamp), Some(299));
+    // The empty cell occupies the well. Only the borrowed spare adds bulk.
+    assert_eq!(w.dimensions(w.instance(lamp).unwrap()), (500_000, 200));
+    assert_eq!(w.load(), before);
     let mut w = reload(&w, fresh.clone());
     use_it(&mut w, lamp, "transform");
     let w = reload(&w, fresh);
@@ -568,6 +630,8 @@ fn a_running_save_without_cell_origin_keeps_its_old_behavior() {
     )
     .unwrap();
     assert_eq!(serde_json::to_value(w.snapshot().unwrap()).unwrap(), old);
+    // The old save reserves room for the loose cell that will return.
+    assert_eq!(w.dimensions(w.instance(lamp).unwrap()), (350_000, 200));
     use_it(&mut w, lamp, "transform");
     assert_eq!(w.instance(cell).unwrap().position, None);
     assert_eq!(w.battery(cell).unwrap().charges, 2);
