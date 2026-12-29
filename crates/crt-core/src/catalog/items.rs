@@ -489,6 +489,14 @@ impl ItemDefinition {
         mg.saturating_mul(u64::from(count))
     }
 
+    /// Whole charges that fit in one vessel. Divide once for the whole
+    /// stack, since rounding a single serving up can lose the last one.
+    pub(crate) fn charges_per_volume(&self, capacity_ml: u64) -> u16 {
+        let limit =
+            u128::from(capacity_ml) * u128::from(self.stack_size) / (self.volume_ml as u128).max(1);
+        u16::try_from(limit).unwrap_or(u16::MAX)
+    }
+
     /// item::volume rounds up once for the entire pack, after multiplying by
     /// the remaining charges. Six bandages therefore take 167 ml, not 168.
     pub fn volume_for(&self, count: u16) -> u64 {

@@ -44,6 +44,44 @@ fn round_trip(game: &mut Session<'_>) {
     }
 }
 
+/// BN fills the Survivor's default bottle. Drink once through the command
+/// log and reload to ensure the same vessel still holds a second serving.
+#[test]
+fn survivor_keeps_a_second_serving_of_clean_water() {
+    let (data, maps) = checkout();
+    for seed in [42, 127] {
+        let options = CharacterOptions {
+            location: Some("sloc_shelter".into()),
+            map_start: true,
+            ..Default::default()
+        };
+        let mut game = Session::new(start(data, seed, &options).build(data, Some(maps)).unwrap());
+        let world = &game.mission.world;
+        let bottle = world
+            .instances()
+            .find(|item| item.position.is_none() && world.item_id(item.kind) == "bottle_plastic")
+            .unwrap();
+        let water = world.contents(bottle.id).unwrap();
+        assert_eq!(world.item_id(water.kind), "water_clean");
+        assert_eq!(water.charges, 2);
+        assert_eq!(world.dimensions(bottle).0, 513_000);
+
+        game.replay(&format!(";{}!.", bottle.id)).unwrap();
+        let bytes = checkpoint::encode(data, &game).unwrap();
+        let loaded = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+        for session in [&game, &loaded] {
+            let world = &session.mission.world;
+            let left = world.contents(bottle.id).unwrap();
+            assert_eq!((left.id, left.charges), (water.id, 1));
+            assert_eq!(world.food(bottle.id).unwrap().portions, 1);
+            assert_eq!(
+                world.dimensions(world.instance(bottle.id).unwrap()).0,
+                263_000
+            );
+        }
+    }
+}
+
 /// Enter a multi-storey resort with a profession team. The HUD, regional
 /// map and public lobby should agree with the name chosen in the editor.
 #[test]

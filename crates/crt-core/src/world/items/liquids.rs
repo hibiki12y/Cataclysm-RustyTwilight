@@ -336,11 +336,9 @@ impl World<'_> {
         {
             return Err(Outcome::IncompatibleLiquid);
         }
-        let limit =
-            u128::from(slot.capacity_ml) * u128::from(def.stack_size) / def.volume_ml as u128;
         let used = self.contents(container).map_or(0, |s| s.charges);
-        Ok(u16::try_from(limit)
-            .unwrap_or(u16::MAX)
+        Ok(def
+            .charges_per_volume(slot.capacity_ml)
             .saturating_sub(used))
     }
 
