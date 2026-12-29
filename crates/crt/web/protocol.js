@@ -2619,15 +2619,17 @@ export function selectPlayableSoundCues(cues, volume, maxCues = MAX_SOUND_CUES_P
     if (!cue || typeof cue.id !== 'string' || !Number.isFinite(cue.volume)) {
       continue;
     }
-    if (seen.has(cue.id)) {
+    // BN keeps many unlike sounds under `misc`.
+    const id = cue.id === 'misc' ? cue.variant : cue.id;
+    if (seen.has(id)) {
       continue;
     }
     const gainLevel = Math.min(0.18, (Math.max(0, cue.volume) / 100) * master * 0.14);
     if (!Number.isFinite(gainLevel) || gainLevel <= 0.001) {
       continue;
     }
-    seen.add(cue.id);
-    out.push({ id: cue.id, gainLevel });
+    seen.add(id);
+    out.push({ id, gainLevel });
   }
   return out;
 }

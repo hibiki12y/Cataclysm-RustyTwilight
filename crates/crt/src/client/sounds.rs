@@ -2,10 +2,10 @@
 //! gates playback by monotonically increasing action number so language
 //! switches, saves, paging, and initial snapshots never replay stale audio.
 
-use crt_core::Outcome;
+use crt_core::{BlastKind, BombSound, Outcome, Point};
 use serde::Serialize;
 
-use crate::controls::Session;
+use crate::{controls::Session, view::scene::MapWindow};
 
 /// Maximum audible range in tiles for linear distance attenuation.
 const MAX_RANGE: u32 = 60;
@@ -19,6 +19,50 @@ pub(crate) struct SoundCue {
     pub volume: u8,
 }
 
+/// One blast of the action on the squares that the survivor saw, in the
+/// coordinates of the scene. A square is `[x, y]`, the nearest come first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Flare {
+    pub kind: &'static str,
+    pub at: [u16; 2],
+    pub radius: u16,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub shards: u16,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub level: u16,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub squares: Vec<[u16; 2]>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hits: Vec<[u16; 2]>,
+}
+
+fn is_zero(n: &u16) -> bool {
+    *n == 0
+}
+
+fn flares(game: &Session) -> Vec<Flare> {
+    let shift = MapWindow::for_mission(&game.mission).map_or(0, |window| window.padding);
+    let square = |p: Point| [p.x + shift, p.y + shift];
+    let squares = |all: &[Point]| all.iter().copied().map(square).collect();
+    let sights = game.mission.world.blast_sights().iter();
+    sights
+        .map(|blast| Flare {
+            kind: match blast.kind {
+                BlastKind::Fire => "fire",
+                BlastKind::Emp => "emp",
+                BlastKind::Scrambler => "scrambler",
+                BlastKind::Flash => "flash",
+            },
+            at: square(blast.center),
+            radius: blast.radius,
+            shards: blast.fragment_range,
+            level: u16::from(blast.flames),
+            squares: squares(&blast.squares),
+            hits: squares(&blast.fragments),
+        })
+        .collect()
+}
+
 /// The cues heard during `action`. Front ends play `sounds` only when
 /// `action` is strictly greater than the last action they played.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -26,6 +70,10 @@ pub(crate) struct Heard {
     pub action: u64,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sounds: Vec<SoundCue>,
+    /// What the survivor saw of the blasts of `action`, shown once like the
+    /// sounds.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub blasts: Vec<Flare>,
 }
 
 /// Linear distance attenuation with complete muting when deaf.
@@ -54,6 +102,19 @@ pub(crate) fn heard_for(game: &Session) -> Heard {
     let world = &game.mission.world;
     let deaf = world.is_deaf();
     let mut sounds = Vec::new();
+    // The front ends play the first few cues only.
+    for cry in world.bomb_cries() {
+        let (id, variant, base) = match cry.sound {
+            BombSound::Blast(180..) => ("explosion", "huge", 100),
+            BombSound::Blast(120..) => ("explosion", "default", 100),
+            BombSound::Blast(_) => ("explosion", "small", 80),
+            BombSound::Flash => ("misc", "flashbang", 100),
+            BombSound::Tick(_) => ("misc", "bomb_ticking", 45),
+        };
+        let here = world.player();
+        let dist = cry.at.x.abs_diff(here.x).max(cry.at.y.abs_diff(here.y));
+        push_cue(&mut sounds, id, variant, base, u32::from(dist) / 2, false);
+    }
     if let Some(ranged) = world.ranged_report() {
         let dist = u32::from(ranged.target.x.abs_diff(world.player().x))
             .max(u32::from(ranged.target.y.abs_diff(world.player().y)));
@@ -86,7 +147,11 @@ pub(crate) fn heard_for(game: &Session) -> Heard {
             deaf,
         );
     }
-    Heard { action, sounds }
+    Heard {
+        action,
+        sounds,
+        blasts: flares(game),
+    }
 }
 
 /// Tracks the last action number for which a front end played sounds.
@@ -143,6 +208,7 @@ mod tests {
                 variant: "default".into(),
                 volume: 95,
             }],
+            blasts: Vec::new(),
         };
         // First snapshot (even with sounds) plays nothing.
         assert!(cursor.take(&shot).is_empty());

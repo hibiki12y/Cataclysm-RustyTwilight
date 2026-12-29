@@ -700,6 +700,62 @@ export function belowHaze(depth) {
   return Math.min(192, 24 * (floors + 1)) / 255;
 }
 
+/** BN shows one square of a blast in 100 ms with ANIMATION_DELAY 10. */
+const BLAST_STEP_MS = 100;
+/** `explosion_animation` waits 7 times ANIMATION_DELAY for each ring. */
+const RING_STEPS = 0.7;
+/** The fragments take the time of three squares, then the pressure starts. */
+const SHARD_STEPS = 3;
+
+/** A fixed number from 0 to 1 for a square, so that no frame flickers. */
+function squareDraw(x, y, salt) {
+  let n = Math.imul(x + 1, 374761393) ^ Math.imul(y + 1, 668265263) ^ Math.imul(salt + 1, 2147483629);
+  n = Math.imul(n ^ (n >>> 13), 1274126177);
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
+/**
+ * When each square of a blast shows what, in ms from its start, after BN
+ * `ExplosionProcess::init_event_queue`, `blast_tile` and `draw_explosion`.
+ * @param {{ kind: string, at: number[], radius: number, shards?: number, level?: number,
+ *   squares?: number[][], hits?: number[][] }} blast
+ * @returns {Array<{ x: number, y: number, from: number, to: number, what: string, level: number }>}
+ */
+export function blastFrames(blast) {
+  const frames = [];
+  const [cx, cy] = blast.at;
+  const distance = ([x, y]) => Math.hypot(x - cx, y - cy);
+  const add = (what, [x, y], from, to, level = 0) => frames.push({
+    x, y, what, level, from: from * BLAST_STEP_MS, to: to * BLAST_STEP_MS,
+  });
+  const hits = blast.hits ?? [];
+  const squares = blast.squares ?? [];
+  if (blast.kind !== 'fire') {
+    // One ring more every 70 ms, and all of them vanish together.
+    for (const at of squares) {
+      const d = Math.max(Math.abs(at[0] - cx), Math.abs(at[1] - cy));
+      if (d > 0) add(blast.kind, at, (d - 1) * RING_STEPS, blast.radius * RING_STEPS);
+    }
+    return frames;
+  }
+  for (const at of hits) {
+    const part = distance(at) / Math.max(1, blast.shards ?? 1) + squareDraw(at[0], at[1], 1) * 0.4 - 0.2;
+    const from = SHARD_STEPS * Math.min(1, Math.max(0, part));
+    add('shard', at, from, from + 0.8);
+  }
+  const start = hits.length ? SHARD_STEPS : 0;
+  for (const at of squares) {
+    const from = start + distance(at);
+    const part = distance(at) / Math.max(1, blast.radius);
+    const burns = 1 + (2 + 2 * squareDraw(at[0], at[1], 2)) * Math.max(0.1, 1.1 - part);
+    add('fire', at, from + 0.5, from + 0.5 + burns, blast.level ?? 1);
+    const thin = 2 * part - 1;
+    const smokes = thin > 0 ? blast.radius * squareDraw(at[0], at[1], 3) * Math.max(0, 1.1 - thin) : 0;
+    add('smoke', at, from, from + 0.5 + smokes);
+  }
+  return frames;
+}
+
 /**
  * Builds the painter-order layer list matching graphics/terrain.rs terrain().
  * `below` sits immediately after `ground` so it is never painted over by
@@ -888,6 +944,8 @@ export class MapRenderer {
     this.aimView = null;
     /** @type {{ start: number, dx: number, dy: number } | null} */
     this.motion = null;
+    /** Squares of running blasts at absolute positions. */
+    this.blasts = [];
     /** @type {{ x: number, y: number } | null} */
     this.lastFocus = null;
     /** @type {{ x: number, y: number } | null} */
@@ -928,7 +986,90 @@ export class MapRenderer {
     this.aimView = null;
     this.pan = [0, 0];
     this.motion = null;
+    this.blasts = [];
     this.hovered = null;
+  }
+
+  /**
+   * Starts the blasts of one action. They run one after the other, as BN
+   * drains its queue, but a long chain overlaps.
+   * @param {any} scene
+   * @param {any[]} blasts
+   * @param {number} nowMs
+   */
+  startBlasts(scene, blasts, nowMs) {
+    const [ox, oy] = scene?.window?.origin ?? [0, 0];
+    const floor = scene?.floor ?? 0;
+    const zone = scene?.window ? '' : scene?.zone ?? '';
+    let start = nowMs;
+    for (const blast of blasts ?? []) {
+      let end = 0;
+      for (const frame of blastFrames(blast)) {
+        end = Math.max(end, frame.to);
+        this.blasts.push({
+          ...frame, x: frame.x + ox, y: frame.y + oy, floor, zone,
+          from: start + frame.from, to: start + frame.to,
+        });
+      }
+      start += Math.min(end, blasts.length > 3 ? 150 : end * 0.6);
+    }
+  }
+
+  /**
+   * Puts the burning squares of running blasts under the creatures.
+   * @param {any} scene
+   * @param {Viewport} view
+   * @param {any[]} layers
+   * @param {number} nowMs
+   * @returns {boolean} whether another frame follows
+   */
+  layBlasts(scene, view, layers, nowMs) {
+    if (!this.blasts.length) return false;
+    this.blasts = this.blasts.filter((it) => it.to > nowMs);
+    const [ox, oy] = scene.window?.origin ?? [0, 0];
+    const zone = scene.window ? '' : scene.zone ?? '';
+    const found = [];
+    for (const it of this.blasts) {
+      const pos = { x: it.x - ox, y: it.y - oy };
+      if (it.from > nowMs || it.floor !== (scene.floor ?? 0) || it.zone !== zone ||
+          pos.x < 0 || pos.y < 0 || pos.x >= scene.width || pos.y >= scene.height) continue;
+      found.push({ pos, dst: view.square(pos), kind: 'blast', data: it });
+    }
+    // Smoke lies under fire, and both under fragments.
+    const rank = { smoke: 0, fire: 1 };
+    found.sort((a, b) => (rank[a.data.what] ?? 2) - (rank[b.data.what] ?? 2));
+    const actors = new Set(['body', 'vehicle', 'npc', 'monster', 'player', 'revival']);
+    const at = layers.findIndex((it) => actors.has(it.kind));
+    layers.splice(view.projection === 'isometric' || at < 0 ? layers.length : at, 0, ...found);
+    return this.blasts.length > 0;
+  }
+
+  /**
+   * @param {{ x: number, y: number }} pos
+   * @param {{ what: string, level: number }} blast
+   * @param {{ x: number, y: number, w: number, h: number }} dst
+   */
+  drawBlast(pos, blast, dst) {
+    const seed = this.tileVariant(pos);
+    const draw = (ids) => this.atlas && ids.some((id) => this.atlas.draw(this.ctx, id, dst, seed, 0));
+    switch (blast.what) {
+      case 'fire':
+        if (!draw(['fd_fire_int' + blast.level, 'fd_fire'])) {
+          this.drawCenteredText(dst, '^', blast.level > 1 ? PALETTE.red : PALETTE.amber, 0.8);
+        }
+        break;
+      case 'smoke':
+        if (!draw(['fd_smoke_int3', 'fd_smoke'])) this.drawCenteredText(dst, '%', PALETTE.muted, 0.7);
+        break;
+      case 'shard':
+        this.ctx.fillStyle = PALETTE.white;
+        drawMapDot(this.ctx, dst, Math.max(2, Math.floor(dst.w / 8)));
+        break;
+      default: {
+        const color = { emp: PALETTE.blue, flash: PALETTE.white }[blast.what] ?? PALETTE.aqua;
+        if (!draw(['explosion'])) this.drawCenteredText(dst, '*', color, 0.7);
+      }
+    }
   }
 
   /**
@@ -2507,6 +2648,8 @@ export class MapRenderer {
       belowMap,
     );
 
+    const exploding = this.layBlasts(scene, view, layers, nowMs);
+
     // Index visible nearby metadata (attitude, who sees the survivor) by tile coordinate.
     /** @type {Map<number, any> | null} */
     let nearbyMap = null;
@@ -2562,6 +2705,9 @@ export class MapRenderer {
           if (data.contents) {
             this.drawContents(scene, pos, data.contents, dst);
           }
+          break;
+        case 'blast':
+          this.drawBlast(pos, data, dst);
           break;
         case 'body':
           this.drawBody(scene, data, dst);
@@ -2688,6 +2834,6 @@ export class MapRenderer {
       this.strokeOutline(view.square(this.hovered), PALETTE.white, 1.5);
     }
 
-    return animating;
+    return animating || exploding;
   }
 }
