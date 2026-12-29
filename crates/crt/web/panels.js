@@ -1089,8 +1089,8 @@ export function renderSidebar(els, state, handlers = {}) {
     els.logTitle.onclick = handlers.onOpenLog ?? null;
   }
   if (els.messageLog) {
-    const serverMsgs = Array.isArray(snapshot?.messages) && snapshot.messages.length > 0 ? snapshot.messages : null;
-    const rawEntries = serverMsgs ?? (Array.isArray(state.logs) ? state.logs : []);
+    // Only what the server logged. The status line repeats hints and results that BN keeps out of the log.
+    const rawEntries = Array.isArray(snapshot?.messages) ? snapshot.messages : [];
     const bindings = canSendCommand(state.role) && prefs?.keymap !== 'crt' &&
       snapshot?.overmap_mini?.kind === 'scenario' && prefs?.bindings;
     const slice =
@@ -1098,13 +1098,7 @@ export function renderSidebar(els, state, handlers = {}) {
     els.messageLog.textContent = '';
     for (const entry of slice) {
       const li = document.createElement('li');
-      const tone = entry.tone
-        ? safeTone(entry.tone)
-        : entry.kind === 'event'
-          ? 'warn'
-          : entry.kind === 'refused'
-            ? 'danger'
-            : 'plain';
+      const tone = entry.tone ? safeTone(entry.tone) : 'plain';
       li.className = logLineClass(tone, entry.age);
       const message = warningKeys(String(entry.text ?? ''), bindings);
       li.appendChild(el('span', '', redactApproxClockText(message, approxActive)));
@@ -6590,13 +6584,7 @@ export function renderLogModal(logModal, open, entries, lang, approxActive, hand
         li.appendChild(el('span', 'log-age bn-fg-lblue', age === before ? '' : age));
         before = age;
       }
-      const tone = entry.tone
-        ? safeTone(entry.tone)
-        : entry.kind === 'event'
-          ? 'warn'
-          : entry.kind === 'refused'
-            ? 'danger'
-            : 'plain';
+      const tone = entry.tone ? safeTone(entry.tone) : 'plain';
       li.className = tone === 'plain' ? '' : `log-${tone}`;
       const message = warningKeys(String(entry.text ?? ''), handlers?.bindings);
       li.appendChild(el('span', '', redactApproxClockText(message, approxActive)));
