@@ -290,6 +290,15 @@ pub struct CharacterProfile {
     pub points: Points,
 }
 
+/// Reproduce the placement of a scenario's original equipment before play.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ScenarioOutfit {
+    /// Earlier starts left even explicitly holstered guns loose.
+    pub loose_guns: bool,
+    /// Carry overflow to the actual starting floor before dropping it.
+    pub transfer_overflow: bool,
+}
+
 /// Physical ids issued by World::equip_profile. Each outer object occurs
 /// once. Installed magazines and liquid stacks have their own nested ids.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -300,6 +309,8 @@ pub struct StartingEquipment {
     pub ground: Vec<u64>,
     pub installed: Vec<u64>,
     pub liquids: Vec<u64>,
+    /// Physical (holster, gun) pairs in the order of the profession's items.
+    pub holstered: Vec<(u64, u64)>,
 }
 
 impl CharacterProfile {

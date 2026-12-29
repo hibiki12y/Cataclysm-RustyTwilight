@@ -279,6 +279,9 @@
   before crossing regions in a test. Arrival at turn zero is world setup.
 - Compare the heist crew's actual rifle, inserted drum and rounds after
   reloading. A magazine can be the first item in a nested weapon group.
+- Test the Police Officer's first f and Enter before handling any items.
+  Reload before and after drawing. The original holster, gun and magazine
+  ids must survive, and an older save must keep its loose pistol.
 - Wield a gun as the Bionic Gangster before testing the Shotgun Arm's
   empty-hand check. Account for all 20 shells across firing and resume.
 - Check both outfits for each profession with `all_scenario_outfits_match_bn_and_reload`.

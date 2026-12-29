@@ -789,6 +789,94 @@ fn scenario_outfits_keep_unmarked_weapons_in_inventory() {
     }
 }
 
+/// Give two identical holstered pistols, a loose one and an incompatible
+/// package. Only the declared pairs move inside. Compare every gun and
+/// magazine id with the old placement, including overflow on another floor.
+#[test]
+fn scenario_holsters_keep_only_their_own_guns() {
+    use crt_core::character::{ScenarioOutfit, StartingItem};
+    let mut profile = start(options("evacuee", "cop")).unwrap();
+    let gun = profile
+        .items
+        .iter()
+        .find(|i| i.id == "usp_45")
+        .unwrap()
+        .clone();
+    profile.items = vec![
+        StartingItem {
+            container: None,
+            charges: Some(5),
+            ..gun.clone()
+        },
+        StartingItem {
+            count: 2,
+            ..gun.clone()
+        },
+        StartingItem {
+            container: Some("sheath".into()),
+            ..gun
+        },
+        StartingItem {
+            id: "knife_combat".into(),
+            count: 1,
+            container: Some("sheath".into()),
+            ..Default::default()
+        },
+    ];
+    let mut w = fresh();
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let mut old = w.clone();
+    let loose = old
+        .equip_scenario_outfit(
+            &profile,
+            ScenarioOutfit {
+                loose_guns: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let ids = |world: &World<'_>, name: &str| {
+        world
+            .instances()
+            .filter(|it| world.item_id(it.kind) == name)
+            .map(|it| it.id)
+            .collect::<Vec<_>>()
+    };
+    let [spare, first, second, wrong] = ids(&old, "usp_45").try_into().unwrap();
+    let [left, right] = ids(&old, "holster").try_into().unwrap();
+    assert!(loose.holstered.is_empty());
+    let issued = w
+        .equip_scenario_outfit(
+            &profile,
+            ScenarioOutfit {
+                transfer_overflow: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(issued.holstered, [(left, first), (right, second)]);
+    assert_eq!(issued.installed, loose.installed);
+    assert_eq!(issued.installed.len(), 4);
+    assert_eq!(w.weapon_instance(), None);
+    w.unpack_starting_gear(&issued.ground).unwrap();
+    for (host, gun) in issued.holstered {
+        assert_eq!(w.nested(host).map(|it| it.id).collect::<Vec<_>>(), [gun]);
+        assert!(w.instance(gun).is_none());
+        assert!(!issued.ground.contains(&gun));
+    }
+    assert_eq!(ids(&w, "usp_45"), [spare, wrong]);
+    assert_eq!(ids(&w, "knife_combat"), ids(&old, "knife_combat"));
+    assert_eq!(w.ranged_weapon(spare), old.ranged_weapon(spare));
+    assert_eq!(w.ranged_weapon(wrong), old.ranged_weapon(wrong));
+    let mut resumed = w.clone();
+    resumed
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(bytes(&resumed), bytes(&w));
+    resumed.draw_holstered(left, first).unwrap();
+    assert_eq!(resumed.wielded_ranged(), old.ranged_weapon(first));
+}
+
 /// When several objects are marked, no_auto_equip wins and the first
 /// eligible object stays in hand even if a stronger weapon follows it.
 #[test]

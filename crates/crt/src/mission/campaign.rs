@@ -296,6 +296,8 @@ pub struct Campaign<'a> {
     pub(crate) protect_start: bool,
     /// Excess profession equipment travels only as far as the starting floor.
     pub(super) starting_gear: Vec<u64>,
+    /// The original pairs stay fixed when a gun is drawn or dropped.
+    pub(crate) starting_holsters: Vec<(u64, u64)>,
     pub(crate) building: Option<std::sync::Arc<Building<'a>>>,
     pub(crate) character: Option<std::sync::Arc<crt_core::character::CharacterProfile>>,
     pub(crate) options: Option<crt_core::character::CharacterOptions>,
@@ -355,6 +357,7 @@ impl<'a> Campaign<'a> {
             start_site: None,
             protect_start: false,
             starting_gear: Vec::new(),
+            starting_holsters: Vec::new(),
             building: None,
             options: None,
             ranged_kit: None,
@@ -1013,6 +1016,10 @@ impl Mission<'_> {
 
     pub fn character(&self) -> Option<&crt_core::character::CharacterProfile> {
         self.campaign.as_ref()?.character.as_deref()
+    }
+
+    pub(crate) fn starting_holsters(&self) -> &[(u64, u64)] {
+        self.campaign.as_ref().map_or(&[], |c| &c.starting_holsters)
     }
 
     pub(crate) fn character_options(&self) -> Option<&crt_core::character::CharacterOptions> {

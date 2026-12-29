@@ -7,7 +7,9 @@ use super::{ammunition::Load, Item, ItemInstance, World};
 use crate::world::{bn_save::MAX_NEW_OBJECTS, gates, ImportLimit, LimitExceeded};
 use crate::Catalog;
 use crate::{
-    character::{CharacterProfile, NativeItemState, StartingEquipment, StartingItem},
+    character::{
+        CharacterProfile, NativeItemState, ScenarioOutfit, StartingEquipment, StartingItem,
+    },
     Direction, Point,
 };
 
@@ -22,7 +24,7 @@ struct Candidate {
 #[derive(Clone, Copy)]
 enum WeaponChoice {
     Legacy,
-    Profession,
+    Profession { holster_guns: bool },
 }
 
 struct Outfit {
@@ -38,6 +40,8 @@ struct Outfit {
     /// Keep non-liquid solids nested inside factory-sealed preserving containers
     /// (`B_SEALED_CANS`) even outside BN save imports.
     seal_solids: bool,
+    /// Only new scenario outfits keep a gun inside its declared holster.
+    holster_guns: bool,
     carrier_zone: String,
     carrier_path: Vec<usize>,
     carrier_targets: std::collections::BTreeMap<Vec<usize>, usize>,
@@ -57,23 +61,41 @@ impl World<'_> {
         &mut self,
         profile: &CharacterProfile,
     ) -> Result<StartingEquipment> {
-        self.issue_profile(
-            profile,
-            Default::default(),
-            |_| {},
-            WeaponChoice::Profession,
-        )
+        self.equip_scenario_outfit(profile, ScenarioOutfit::default())
     }
 
     /// A multi-floor start is provisionally dressed on the surface. Carry
     /// excess gear through the initial transfer so it cannot block the stairs
     /// or be left on the wrong floor. No time or pickup action is charged.
     pub fn equip_for_starting_floor(&mut self, profile: &CharacterProfile) -> Result<Vec<u64>> {
-        let ground = self.equip_scenario_profile(profile)?.ground;
-        for &id in &ground {
-            self.collect(self.instance(id).context("missing starting equipment")?);
+        let outfit = ScenarioOutfit {
+            transfer_overflow: true,
+            ..Default::default()
+        };
+        Ok(self.equip_scenario_outfit(profile, outfit)?.ground)
+    }
+
+    /// Return the original outer and nested ids even when the survivor
+    /// starts on a different floor from the one where the gear was issued.
+    pub fn equip_scenario_outfit(
+        &mut self,
+        profile: &CharacterProfile,
+        outfit: ScenarioOutfit,
+    ) -> Result<StartingEquipment> {
+        let issued = self.issue_profile(
+            profile,
+            Default::default(),
+            |_| {},
+            WeaponChoice::Profession {
+                holster_guns: !outfit.loose_guns,
+            },
+        )?;
+        if outfit.transfer_overflow {
+            for &id in &issued.ground {
+                self.collect(self.instance(id).context("missing starting equipment")?);
+            }
         }
-        Ok(ground)
+        Ok(issued)
     }
 
     /// Put only the overflow from character creation at the survivor's feet.
@@ -161,6 +183,10 @@ impl World<'_> {
             basins: false,
             stack_materials: false,
             seal_solids: next.in_wave(gates::B_SEALED_CANS),
+            holster_guns: matches!(
+                weapon_choice,
+                WeaponChoice::Profession { holster_guns: true }
+            ),
             carrier_zone: if carrier_targets.is_empty() {
                 String::new()
             } else {
@@ -275,6 +301,7 @@ impl World<'_> {
             basins,
             stack_materials,
             seal_solids,
+            holster_guns: false,
             carrier_zone: if carrier_targets.is_empty() {
                 String::new()
             } else {
@@ -823,6 +850,7 @@ impl Outfit {
                 1
             };
             ensure!(count > 0, "empty starting pack");
+            let candidate = self.candidates.len();
             let id = self.insert(world, kind, count, gear, outer.is_none())?;
             if let Some(&carrier_index) = self.carrier_targets.get(&self.carrier_path) {
                 ensure!(
@@ -1034,8 +1062,6 @@ impl Outfit {
                     None => {}
                 }
             }
-            // The inventory models liquid and magazines as nested items. A
-            // sleeve, belt, attachment or other solid remains usable separately.
             for (child_index, child) in gear.contents.iter().enumerate() {
                 if world.fit_starting_toolmod(id, kind, child)? {
                     continue;
@@ -1095,6 +1121,19 @@ impl Outfit {
                     placed?;
                     self.keep_inside(world, id, def, child, first)?;
                 }
+            }
+            // BN item groups load the gun before putting it into the specified
+            // holster. Move that physical copy before testing storage space,
+            // leaving any loose ammunition or accessories as separate items.
+            if let Some(host) = held.filter(|&host| {
+                self.holster_guns
+                    && depth == 0
+                    && data.gun_stats(kind).is_some()
+                    && world.can_holster(host, id)
+            }) {
+                world.nest_starting_item(host, id)?;
+                self.candidates.remove(candidate);
+                self.issued.holstered.push((host, id));
             }
         }
         Ok(())
@@ -1203,14 +1242,14 @@ impl Outfit {
             .filter(|c| {
                 !world.items.equipped(c.item.id)
                     && (world.weapon_stats(c.item.kind).is_some()
-                        || matches!(weapon_choice, WeaponChoice::Profession)
+                        || matches!(weapon_choice, WeaponChoice::Profession { .. })
                             && world.held_tool_stats(c.item.kind).is_some())
                     && !world.needs_container(c.item.kind)
                     && !world.incompatible_gear(c.item)
                     && load.can_lift(world.dimensions(c.item).0, false)
             });
         let weapon = match weapon_choice {
-            WeaponChoice::Profession => weapons.next(),
+            WeaponChoice::Profession { .. } => weapons.next(),
             WeaponChoice::Legacy => weapons.min_by_key(|c| {
                 (
                     !c.prefer,

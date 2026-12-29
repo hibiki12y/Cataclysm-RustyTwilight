@@ -164,6 +164,8 @@ pub struct Start<'s> {
     pub campaign: bool,
     /// The character's starting terrain belongs to a generated BN overmap.
     pub scenario_world: bool,
+    /// Restore a scenario whose profession issued guns outside their holsters.
+    pub(crate) loose_guns: bool,
     pub campaign_rules: CampaignRules,
     pub wandering_hordes: bool,
     /// BN's `RANDOM_NPC`, off unless chosen.
@@ -825,10 +827,18 @@ impl Start<'_> {
                 game.world.enable_senses(campaign.calendar)?;
             }
             if let Some(profile) = profile {
-                if origin.is_some() && campaign.starts_away() {
-                    campaign.starting_gear = game.world.equip_for_starting_floor(&profile)?;
-                } else if origin.is_some() {
-                    game.world.equip_scenario_profile(&profile)?;
+                if origin.is_some() {
+                    let outfit = crt_core::character::ScenarioOutfit {
+                        loose_guns: !self.scenario_world
+                            || version != StartVersion::Current
+                            || self.loose_guns,
+                        transfer_overflow: campaign.starts_away(),
+                    };
+                    let issued = game.world.equip_scenario_outfit(&profile, outfit)?;
+                    campaign.starting_holsters = issued.holstered;
+                    if outfit.transfer_overflow {
+                        campaign.starting_gear = issued.ground;
+                    }
                 } else if self.character.is_some() {
                     game.world.equip_profile(&profile)?;
                 }

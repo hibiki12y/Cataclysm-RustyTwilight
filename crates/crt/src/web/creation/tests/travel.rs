@@ -40,6 +40,51 @@ fn cemetery() -> Session<'static> {
     Session::new(start(data, 42, &options).build(data, Some(maps)).unwrap())
 }
 
+/// The police outfit specifies the holster for this loaded pistol. Resume
+/// before and after drawing with the fire key to catch a loose or copied gun.
+#[test]
+fn police_officer_draws_the_issued_pistol_and_aims() {
+    use crate::{
+        client::{tests::Table, Input},
+        controls::Mode,
+    };
+    let game = play("evacuee", "cop");
+    let world = &game.mission.world;
+    assert_eq!(world.elapsed_moves(), 0);
+    assert_eq!(world.weapon_instance(), None);
+    let [draw] = world.quick_draws().try_into().expect("one holstered gun");
+    assert_eq!(draw.rounds, 12);
+    let host = world.instance(draw.holster).unwrap();
+    assert!(host.equipped);
+    assert_eq!(world.item_id(host.kind), "holster");
+    assert!(!world
+        .instances()
+        .any(|it| world.item_id(it.kind) == "usp_45"));
+
+    let mut game = reload(&game);
+    assert_eq!(game.mission.world.quick_draws(), [draw]);
+    let mut table = Table::new(&game);
+    table.press(Input::Char('*'), &mut game);
+    let list = crate::view::panels::current(&game, Language::En).unwrap();
+    assert_eq!(list.id, "fire");
+    assert_eq!(list.rows.len(), 1);
+    assert_eq!(list.rows[0].cells[0], "Draw: USP .45 from holster (12)");
+    table.press(Input::Enter, &mut game);
+    assert_eq!(game.mode, Mode::Aim);
+    let world = &game.mission.world;
+    assert_eq!(world.weapon_instance(), Some(draw.gun));
+    assert_eq!(world.nested(draw.holster).count(), 0);
+    let gun = world.wielded_ranged().unwrap();
+    assert_eq!(world.item_id(gun.weapon), "usp_45");
+    assert_eq!(world.item_id(gun.magazine.unwrap()), "usp45mag");
+    assert_eq!(world.item_id(gun.ammo.unwrap()), "45_jhp");
+    assert_eq!((gun.rounds, gun.capacity), (12, 12));
+    let loaded = reload(&game);
+    assert_eq!(loaded.mode, Mode::Aim);
+    assert_eq!(loaded.mission.world.weapon_instance(), Some(draw.gun));
+    assert_eq!(loaded.mission.world.wielded_ranged(), Some(gun));
+}
+
 /// In BN TARGET the left button can only point, even on the reticle.
 /// Compare two clicks and a right-button shot to the ordinary fire key.
 #[test]

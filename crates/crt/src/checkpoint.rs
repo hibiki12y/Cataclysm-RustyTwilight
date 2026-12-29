@@ -728,6 +728,9 @@ pub(crate) struct Checkpoint {
     pub(crate) site: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     starting_floor: Option<StartingFloor>,
+    /// Old starts, and professions without holstered guns, omit this list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    starting_holsters: Vec<(u64, u64)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) quest_giver: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -841,6 +844,8 @@ struct CheckpointRef<'a> {
     site: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     starting_floor: Option<StartingFloor>,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    starting_holsters: &'a [(u64, u64)],
     #[serde(skip_serializing_if = "Option::is_none")]
     quest_giver: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1318,6 +1323,28 @@ fn rules(data: &Catalog, initial: &Mission, revision: Revision) -> Result<u64> {
             .instances()
             .map(|it| (data.item_id(it.kind), it.kind))
             .collect::<std::collections::BTreeMap<_, _>>();
+        // A holstered gun is absent from instances(). Its original definition
+        // and combat rules must still be checked if it later leaves the world.
+        for &(host, gun) in initial.starting_holsters() {
+            let item = initial
+                .world
+                .nested(host)
+                .find(|it| it.id == gun && it.parent == host)
+                .context("missing gun in starting holster")?;
+            let id = data.item_id(item.kind);
+            serde_json::to_writer(
+                &mut bytes,
+                &(
+                    "holster",
+                    host,
+                    gun,
+                    id,
+                    data.item_definition(id),
+                    data.weapon_stats(item.kind),
+                ),
+            )?;
+            items.insert(id, item.kind);
+        }
         for actor in initial.world.monsters() {
             let def = data.monster_definition(actor.kind.id());
             // Valley actors use their BN flags and faction data as well as
@@ -2059,6 +2086,7 @@ pub fn restore_authorized<'a>(
             .and_then(|setup| setup.imported.as_ref()),
         seed: saved.seed,
         campaign: saved.campaign,
+        loose_guns: saved.starting_holsters.is_empty(),
         tutorial: saved.tutorial,
         wandering_hordes: saved.wandering_hordes,
         random_npcs: saved.random_npcs,
@@ -2135,6 +2163,10 @@ pub fn restore_authorized<'a>(
         "save data mismatch. Use the original BN data directory"
     );
     let mut session = Session::new(mission);
+    ensure!(
+        session.initial.starting_holsters() == saved.starting_holsters,
+        "changed starting holsters"
+    );
     if let Some(state) = &saved.state {
         if let Some(base) = surface {
             session.mission = base;
@@ -2336,6 +2368,7 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
             .as_ref()
             .and_then(|c| c.quest_giver.as_deref()),
         starting_floor: StartingFloor::of(&session.initial),
+        starting_holsters: session.initial.starting_holsters(),
         site: session
             .initial
             .campaign
@@ -2483,6 +2516,83 @@ mod tests {
         assert_eq!(pit.at(Point { x: 1, y: 1 }).unwrap().terrain.id, "t_floor");
         restore_authorized(parse(&bytes).unwrap(), data, Some(maps), &[]).unwrap();
         assert!(!maps.has_map(data, "slimepit"));
+    }
+
+    /// Rebuild both versions of the police outfit with the same physical ids.
+    /// Loading a loose pistol must not repack it. The starting pairs are
+    /// checked against the regenerated outfit even after the gun was drawn.
+    #[test]
+    fn scenario_holsters_restore_the_original_pairs_or_loose_guns() -> Result<()> {
+        let (data, maps) = crate::client::tests::checkout();
+        let character = crt_core::character::CharacterOptions {
+            profession: "cop".into(),
+            location: Some("sloc_shelter".into()),
+            map_start: true,
+            ..Default::default()
+        };
+        let start = Start {
+            campaign: true,
+            scenario_world: true,
+            seed: Some(42),
+            character: Some(&character),
+            survivor: Some(Survivor::new(data)),
+            combat: true,
+            ranged: true,
+            injury_start: Some(crate::mission::InjuryStart::default()),
+            ..Default::default()
+        };
+        let mut game = Session::new(start.build(data, Some(maps))?);
+        let &[(host, gun)] = game.initial.starting_holsters() else {
+            anyhow::bail!("expected one police pistol");
+        };
+        let old = Start {
+            loose_guns: true,
+            ..start
+        };
+        let old = Session::new(old.build(data, Some(maps))?);
+        let bytes = encode(data, &old)?;
+        let mut loaded = decode_with_maps(&bytes, data, maps)?;
+        assert!(bytes == encode(data, &loaded)?);
+        assert!(loaded.initial.starting_holsters().is_empty());
+        assert!(loaded.mission.world.quick_draws().is_empty());
+        let loose = loaded
+            .mission
+            .world
+            .ranged_weapon(gun)
+            .context("missing loose pistol")?;
+        assert_eq!(loose.rounds, 12);
+        loaded.replay(&format!(";{gun}e"))?;
+        assert_eq!(loaded.mission.world.weapon_instance(), Some(gun));
+
+        game.key('*')?;
+        let row = crate::view::panels::current(&game, crate::view::Language::En)
+            .unwrap()
+            .rows[0]
+            .id;
+        game.pick("fire", row, '.')?;
+        let bytes = encode(data, &game)?;
+        let loaded = decode_with_maps(&bytes, data, maps)?;
+        assert!(bytes == encode(data, &loaded)?);
+        assert_eq!(loaded.mission.world.wielded_ranged(), Some(loose));
+        assert_eq!(parse(&bytes)?.starting_holsters, [(host, gun)]);
+        for pairs in [
+            vec![],
+            vec![(host, gun + 1)],
+            vec![(gun, host)],
+            vec![(host, gun); 2],
+        ] {
+            let mut invalid = parse(&bytes)?;
+            invalid.starting_holsters = pairs;
+            let error = restore(invalid, data, Some(maps))
+                .err()
+                .context("changed starting pairs accepted")?;
+            let message = error.to_string();
+            assert!(
+                message.contains("save data mismatch") || message == "changed starting holsters",
+                "{message}"
+            );
+        }
+        Ok(())
     }
 
     /// The same release wrote valley-only saves before scenario buildings.
