@@ -2047,6 +2047,12 @@ export function translateDomKey(event, snapshot, opts = {}) {
     if (BARE_MODIFIERS.has(event.key)) {
       return null;
     }
+    // The server moves the choice of this question and knows what Enter means.
+    if (Number.isInteger(snapshot.question.chosen) && !hasModifier) {
+      if (['ArrowLeft', 'h', '4'].includes(effectiveKey)) return press('left');
+      if (['ArrowRight', 'l', '6'].includes(effectiveKey)) return press('right');
+      if (effectiveKey === 'Enter') return press('enter');
+    }
     const yes = !hasModifier && (effectiveKey === 'y' || effectiveKey === 'Y');
     return { kind: 'command', command: { cmd: 'answer', yes } };
   }

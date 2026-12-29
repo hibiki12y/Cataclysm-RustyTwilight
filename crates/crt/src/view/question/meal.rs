@@ -62,6 +62,7 @@ impl View {
                 answer('n', tr("아니오", "No"), false),
             ],
             hint: "",
+            chosen: Some(usize::from(!game.menu.chose_yes)),
         })
     }
 }

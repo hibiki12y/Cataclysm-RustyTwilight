@@ -92,6 +92,10 @@ pub struct ItemMenu {
     /// The selected food has warnings and waits for the answer to eat it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub confirm_meal: bool,
+    /// The question of `confirm_meal` has Yes chosen. BN's `query_yn` starts on
+    /// No, so a loaded game does too.
+    #[serde(skip)]
+    pub(crate) chose_yes: bool,
     /// The list mode still identifies the source. The cursor now selects a destination.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pour_from: Option<u64>,
@@ -129,6 +133,14 @@ pub(crate) fn asks_before_undressing(world: &World, id: u64) -> bool {
 }
 
 impl ItemMenu {
+    /// Ask about one item and wait for the answer, with No chosen.
+    fn ask_about(&mut self, id: u64) {
+        self.id = Some(id);
+        self.typing_id = false;
+        self.confirm_meal = true;
+        self.chose_yes = false;
+    }
+
     pub(crate) fn editing_selector(&self) -> bool {
         (self.selector.is_some() || self.pickup.is_some()) && self.editing
     }
@@ -944,10 +956,8 @@ impl Session<'_> {
                     "expected an item selection or the menu key to cancel"
                 );
                 if asks_before_eating(world, id) {
-                    self.menu.id = Some(id);
-                    self.menu.typing_id = false;
+                    self.menu.ask_about(id);
                     self.menu.count = None;
-                    self.menu.confirm_meal = true;
                 } else if world.consume_cost(id).is_some()
                     || world.food(id).is_some()
                     || world
@@ -1026,9 +1036,7 @@ impl Session<'_> {
                     return Ok(());
                 }
                 if self.menu.selector.is_some() && asks_before_undressing(&self.mission.world, id) {
-                    self.menu.id = Some(id);
-                    self.menu.typing_id = false;
-                    self.menu.confirm_meal = true;
+                    self.menu.ask_about(id);
                     return Ok(());
                 }
                 ensure!(

@@ -5613,8 +5613,9 @@ export function renderQuestionModal(questionModal, snapshot, role, handlers) {
   answers.forEach((ans, idx) => {
     const btn = document.createElement('button');
     btn.type = 'button';
-    // Enter answers No, as in BN's query_yn, so No looks chosen.
-    btn.className = `control-btn dialog-btn ${idx === 0 ? 'btn-danger' : 'btn-accent is-chosen'}`;
+    // Enter answers No, as in BN's query_yn, until an arrow chooses Yes.
+    const chosen = idx === (prompt.chosen ?? 1);
+    btn.className = `control-btn dialog-btn ${idx === 0 ? 'btn-danger' : 'btn-accent'}${chosen ? ' is-chosen' : ''}`;
     btn.disabled = !canMutate;
     const prefix = ans.key ? `${formatShortcut(ans.key)} ` : '';
     btn.textContent = `${prefix}${ans.label ?? ''}`;

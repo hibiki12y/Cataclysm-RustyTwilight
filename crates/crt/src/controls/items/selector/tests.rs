@@ -228,6 +228,43 @@ fn a_meal_with_warnings_is_not_eaten_by_enter() {
     }
 }
 
+/// What: the arrows move between Yes and No at the question before a meal, and
+/// Enter gives the chosen answer. Why: BN's `query_yn` works so. How: go round
+/// both answers, close with No, and see that the next question starts on No.
+#[test]
+fn arrows_choose_the_answer_before_a_meal() {
+    let chosen = |run: &Session| {
+        let shown = crate::view::snapshot::Snapshot::for_web(run, Default::default(), Language::Ko);
+        shown.question.and_then(|it| it.chosen)
+    };
+    let mut run = shelter();
+    let apple = give(&mut run, "apple");
+    let mut desk = Table::new(&run);
+    select(&mut desk, &mut run, "eat", apple);
+    desk.press(Input::Enter, &mut run);
+    let before = run.commands().to_owned();
+    for (key, answer) in [
+        (Input::Left, 0),
+        (Input::Left, 1),
+        (Input::Right, 0),
+        (Input::Right, 1),
+        (Input::Left, 0),
+    ] {
+        desk.press(key, &mut run);
+        assert_eq!(chosen(&run), Some(answer));
+    }
+    assert_eq!(run.commands(), before);
+    assert_eq!(chosen(&reload(&run)), Some(1), "a loaded question");
+    desk.press(Input::Char('n'), &mut run);
+    assert!(!run.menu.confirm_meal);
+    desk.press(Input::Enter, &mut run);
+    assert_eq!(chosen(&run), Some(1));
+    desk.press(Input::Right, &mut run);
+    desk.press(Input::Enter, &mut run);
+    assert!(run.mission.world.instance(apple).is_none());
+    assert_eq!(run.mode, Mode::Move);
+}
+
 fn select_id(desk: &mut Table, run: &mut Session<'static>, id: u64) {
     for digit in id.to_string().chars() {
         desk.press(Input::Char(digit), run);
