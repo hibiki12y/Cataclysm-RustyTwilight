@@ -588,6 +588,77 @@ fn scenario_survivors_use_their_own_map_and_supplies() {
     round_trip(&mut game);
 }
 
+/// At intelligence 6 the shelter resident prices the knife and sneakers
+/// together at exactly one jerky. Neither side needs credit. Confirm from
+/// both tabs and check the paid action after a reload and a command replay.
+#[test]
+fn shelter_exchange_at_zero_credit_needs_no_surplus() {
+    use crate::{
+        client::{
+            tests::{assert_same, Table},
+            Input,
+        },
+        controls::panels::tests::replayed,
+    };
+    use crt_core::character::Attributes;
+
+    let (data, maps) = checkout();
+    let options = CharacterOptions {
+        map_start: true,
+        location: Some("sloc_shelter".into()),
+        stats: Attributes {
+            intelligence: 6,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut game = Session::new(start(data, 42, &options).build(data, Some(maps)).unwrap());
+    let world = &game.mission.world;
+    let shoes = world
+        .instances()
+        .find(|i| i.equipped && world.item_id(i.kind) == "sneakers")
+        .unwrap();
+    game.replay(&format!(";{}e\"bj1s1j1", shoes.id)).unwrap();
+    let world = &game.mission.world;
+    let npc = game.community.selected(world).unwrap();
+    let quote = game.community.quote(world, npc).unwrap();
+    assert_eq!((quote.given, quote.taken, quote.balance), (350, 350, 0));
+    assert_eq!(
+        (quote.credit_limit, quote.willing, npc.balance()),
+        (0, 0, 0)
+    );
+    assert_eq!(quote.refusal, None);
+    let draft = checkpoint::encode(data, &game).unwrap();
+    let mut table = Table::new(&game);
+    for switch in [false, true] {
+        let mut run = checkpoint::decode_with_maps(&draft, data, maps).unwrap();
+        if switch {
+            table.press(Input::Char(']'), &mut run);
+        }
+        table.press(Input::Enter, &mut run);
+        let after = &run.mission.world;
+        assert_eq!(after.elapsed_moves(), world.elapsed_moves() + 100);
+        let trader = after.npc(npc.id).unwrap();
+        assert_eq!((trader.credit, trader.debt), (0, 0));
+        for name in ["jerky", "sneakers", "pockknife"] {
+            assert_eq!(trader.stock[name], 1);
+        }
+        for id in game.community.draft().give {
+            assert!(after.instance(id).is_none());
+        }
+        let received: Vec<_> = after
+            .instances()
+            .filter(|item| world.instance(item.id).is_none() && after.item_id(item.kind) == "jerky")
+            .map(|item| item.count)
+            .collect();
+        assert_eq!(received, [1]);
+        let bytes = checkpoint::encode(data, &run).unwrap();
+        let loaded = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+        assert_same(&run, &loaded, "restore even trade");
+        assert_same(&run, &replayed(&run), "replay even trade");
+    }
+}
+
 /// Select the surgeon's rechargeable battery through the inventory. A
 /// scenario never gets the relay campaign's charging station for free.
 #[test]
