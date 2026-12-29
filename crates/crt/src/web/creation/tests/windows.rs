@@ -445,3 +445,107 @@ fn sleep_answer_refuses_hidden_rows_and_replays_the_old_key() {
     replay.replay(game.commands()).unwrap();
     crate::client::tests::assert_same(&replay, &game, "legacy sleep answer");
 }
+
+/// BN cancels the attempt on Escape even if the cursor points at Continue.
+/// Compare with Get up, then reload and replay to catch a pending question.
+#[test]
+fn sleep_escape_gets_up_without_advancing_the_clock() {
+    use crate::client::tests::assert_same;
+    let (data, maps) = checkout();
+    let mut game = play("evacuee", "unemployed");
+    let mut table = try_sleep(&mut game, 1);
+    table.press(Input::Down, &mut game);
+    let pending = checkpoint::encode(data, &game).unwrap();
+    let mut expected = checkpoint::decode_with_maps(&pending, data, maps).unwrap();
+    table.press(Input::Home, &mut expected);
+    table.press(Input::Enter, &mut expected);
+    let now = game.mission.world.elapsed_moves();
+    let actions = game.action_number();
+    table.press(Input::Esc, &mut game);
+    assert!(!game.mission.world.sleep_question());
+    assert_eq!(game.mission.world.elapsed_moves(), now);
+    assert_eq!(game.action_number(), actions + 1);
+    assert_eq!(game.commands(), "{sleep:1:.}{sleep-question:1:.}");
+    assert_same(&game, &expected, "Escape and Get up");
+
+    let saved = checkpoint::encode(data, &game).unwrap();
+    let resumed = checkpoint::decode_with_maps(&saved, data, maps).unwrap();
+    assert!(resumed.panel().is_none());
+    assert_same(&resumed, &game, "reload after Escape");
+    let mut replay = play("evacuee", "unemployed");
+    replay.replay(game.commands()).unwrap();
+    assert_same(&replay, &game, "replay after Escape");
+}
+
+/// An editor or a confirmation owns its own Escape. Once back on the
+/// question, even a filter hiding Get up must let the Back button stop it.
+#[test]
+fn sleep_escape_closes_the_top_prompt_only() {
+    let mut game = play("evacuee", "unemployed");
+    let mut table = try_sleep(&mut game, 3);
+    let now = game.mission.world.elapsed_moves();
+    table.type_keys("/keep", &mut game);
+    table.press(Input::Esc, &mut game);
+    assert!(game.text_field().is_none());
+    assert_eq!(wires(&game).0["list"]["id"], "sleep-question");
+    table.done(Command::Restart {}, &mut game);
+    assert!(game.question.is_some());
+    table.press(Input::Esc, &mut game);
+    assert!(game.question.is_none());
+    assert_eq!(wires(&game).0["list"]["id"], "sleep-question");
+    assert_eq!(game.commands(), "{sleep:3:.}");
+
+    table.type_keys("/keep", &mut game);
+    table.press(Input::Enter, &mut game);
+    assert_eq!(wires(&game).0["list"]["rows"][0]["id"], 2);
+    table.done(Command::Back {}, &mut game);
+    assert_eq!(game.commands(), "{sleep:3:.}{sleep-question:1:.}");
+    assert!(!game.mission.world.sleep_question());
+    assert_eq!(game.mission.world.elapsed_moves(), now);
+}
+
+/// A raw terminal key must also answer the question. Restore an older map
+/// save and check that only an explicit Escape ends the waiting attempt.
+#[test]
+fn sleep_escape_handles_a_restored_legacy_question() {
+    let (data, maps) = checkout();
+    let mut game = play("evacuee", "unemployed");
+    let _table = try_sleep(&mut game, 1);
+    game.cancel();
+    let old = checkpoint::encode(data, &game).unwrap();
+    let mut resumed = checkpoint::decode_with_maps(&old, data, maps).unwrap();
+    assert!(resumed.mission.world.sleep_question());
+    assert_eq!(resumed.commands(), "{sleep:1:.}");
+    resumed.key('\u{1b}').unwrap();
+    assert_eq!(resumed.commands(), "{sleep:1:.}{sleep-question:1:.}");
+    assert!(!resumed.mission.world.sleep_question());
+    assert!(resumed.panel().is_none());
+}
+
+/// The terminal must warn what Escape does, including at its minimum
+/// width. Opening the filter gives Escape back to the editor.
+#[test]
+fn sleep_escape_names_get_up_outside_the_filter() {
+    let mut game = play("evacuee", "unemployed");
+    let mut table = try_sleep(&mut game, 1);
+    for editing in [false, true] {
+        if editing {
+            table.press(Input::Char('/'), &mut game);
+        }
+        for language in [Language::Ko, Language::En] {
+            let view = crate::view::View {
+                language,
+                color: false,
+            };
+            let hint = if editing {
+                language.text("Esc 취소", "Esc cancel")
+            } else {
+                language.text("Esc 일어나기", "Esc Get up")
+            };
+            for (cols, rows) in [(56, 21), (80, 24)] {
+                let frame = view.frame(&game, cols, rows);
+                assert!(frame.contains(hint), "{frame}");
+            }
+        }
+    }
+}

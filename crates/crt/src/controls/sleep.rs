@@ -17,6 +17,7 @@ use crate::{
 };
 
 const ID: &str = "sleep-question";
+pub(super) const GET_UP: u64 = 1;
 
 pub(crate) const PANEL: PanelDef = PanelDef {
     id: ID,
@@ -60,7 +61,7 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     let world = &mut game.mission.world;
     ensure!(world.sleep_question(), "no attempt to sleep waits");
     match row {
-        1 => world.stop_trying()?,
+        GET_UP => world.stop_trying()?,
         2 => world.keep_trying(true)?,
         3 => world.keep_trying(false)?,
         _ => bail!("no such answer"),

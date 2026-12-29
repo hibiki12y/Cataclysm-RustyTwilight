@@ -1466,3 +1466,29 @@ test('sleep retry shows its confirmation keys and sends the tapped answer', t =>
     assert.deepEqual(translateDomKey({ key }, state, { keymap: 'bn' }).command, { cmd: 'press', key: input });
   }
 });
+
+/// Esc gets up only at the retry question. Check the footer and F1 in
+/// both languages, including an active search and the first sleep prompt.
+test('sleep retry names Get up on Escape in the footer and help', t => {
+  const el = documentFor(t);
+  for (const [lang, getUp] of [['en', 'Get up'], ['ko', '일어나기']]) {
+    const labels = (id, editing = false) => {
+      const list = { id, title: 'Sleep', rows: [], actions: [] };
+      if (editing) list.edit = { editor: 'sleep-question/filter', text: '', label: 'Filter', limit: 80 };
+      const snapshot = { ...scenario, mode: 'panel', map: false, editing, list };
+      const modal = el();
+      let picks = 0;
+      renderListModal(modal, el(), snapshot, 'player', lang, { keymap: 'bn', onBack() { picks++; } });
+      const action = find(modal, 'modal-footer').children.at(-1);
+      action.handlers.click();
+      assert.equal(picks, 1);
+      const help = el();
+      renderHelpModal(help, true, lang, 'bn', { snapshot, role: 'player' });
+      return [action.textContent, new Map(bindings(help)).get('Esc')];
+    };
+    const ordinary = labels('sleep');
+    assert.notEqual(ordinary[0], '[Esc] ' + getUp);
+    assert.deepEqual(labels('sleep-question', true), ordinary);
+    assert.deepEqual(labels('sleep-question'), ['[Esc] ' + getUp, getUp]);
+  }
+});

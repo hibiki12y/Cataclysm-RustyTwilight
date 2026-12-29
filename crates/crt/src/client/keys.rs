@@ -11,7 +11,7 @@ use crate::{
 /// more than this.
 pub(crate) const PAGE: usize = 10;
 
-/// The key that leaves a prompt without closing the screen around it.
+/// The key a prompt must handle itself before Back can close its screen.
 pub(crate) fn prompt_exit(game: &Session) -> Option<char> {
     if game.theft.is_none() {
         if let Some(key) = game.menu.selector_back() {
@@ -27,7 +27,10 @@ pub(crate) fn prompt_exit(game: &Session) -> Option<char> {
         || game.text_field().is_some()
         || game.map_cursor().is_some()
         || game.panel().is_some_and(|menu| {
-            !menu.pages.is_empty() || menu.return_look.is_some() || menu.companion_armor.is_some()
+            menu.id == crate::controls::sleep::PANEL.id
+                || !menu.pages.is_empty()
+                || menu.return_look.is_some()
+                || menu.companion_armor.is_some()
         })
         || game.autodriving().is_some()
         || (game.mode == Mode::Vehicle && game.vehicle.input != VehicleInput::Drive)

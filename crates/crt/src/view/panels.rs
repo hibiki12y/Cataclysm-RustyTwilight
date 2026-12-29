@@ -1382,6 +1382,14 @@ impl View {
                 " Enter 완료   Backspace 한 글자 삭제   Esc 취소",
                 " Enter done   Backspace erase   Esc cancel",
             )
+        } else if game
+            .panel()
+            .is_some_and(|menu| menu.id == crate::controls::sleep::PANEL.id)
+        {
+            tr(
+                " ↑↓ PgUp/Dn  / 검색   F1 행동   P 저장   Esc 일어나기",
+                " ↑↓ PgUp/Dn  / filter  F1 menu  P save  Esc Get up",
+            )
         } else if game.paged_list() {
             tr(
                 " ↑↓ 선택  ←→ 쪽  < > 대사  F1 행동  P 저장  Esc 닫기",

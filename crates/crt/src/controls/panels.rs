@@ -1413,6 +1413,15 @@ impl Session<'_> {
                     self.open_panel(super::look::PANEL.id)?;
                     self.panel.cursor = cursor;
                 }
+                // BN treats Escape as Get up, even when a filter hides it.
+                // Use the same choice so saves and replays also end the attempt.
+                None if self.panel.id == super::sleep::PANEL.id => {
+                    return self.choose(
+                        super::sleep::PANEL.id,
+                        super::sleep::GET_UP,
+                        Deed::Act('.'),
+                    );
+                }
                 None => self.cancel(),
             },
             '/' => {

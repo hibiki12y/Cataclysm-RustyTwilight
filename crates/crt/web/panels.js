@@ -2997,6 +2997,13 @@ function isContextAction(item) {
     (item.pick?.cmd === 'press' && item.pick.key?.char === item.key);
 }
 
+// Escape answers the sleep question, except while the filter owns the key.
+function sleepEscapeLabel(snapshot, lang) {
+  if (snapshot.list?.id === 'sleep-question' && !snapshot.list.edit && !snapshot.editing) {
+    return tr(lang, '일어나기', 'Get up');
+  }
+}
+
 function menuLegend(snapshot, canMutate, lang, handlers, overmap) {
   const bn = canMutate && handlers.keymap === 'bn' && snapshot.overmap_mini?.kind === 'scenario';
   const footer = el('div', 'modal-footer bn-legend-bar' + (bn ? ' scenario-legend' : ''));
@@ -3063,7 +3070,8 @@ function menuLegend(snapshot, canMutate, lang, handlers, overmap) {
   backBtn.type = 'button';
   backBtn.disabled = !canMutate;
   backBtn.appendChild(el('span', 'bn-fg-yellow', '[Esc]'));
-  backBtn.appendChild(el('span', '', ` ${tr(lang, '돌아가기', 'Back')}`));
+  const label = sleepEscapeLabel(snapshot, lang) ?? tr(lang, '돌아가기', 'Back');
+  backBtn.appendChild(el('span', '', ` ${label}`));
   backBtn.addEventListener('click', handlers.onBack);
   footer.appendChild(backBtn);
   return footer;
@@ -6070,7 +6078,7 @@ function screenBindings(lang, snapshot, projection) {
     rows.set('Enter', tr(lang, '행동 메뉴', 'Actions'));
     rows.set('Esc', tr(lang, '메뉴', 'Menu'));
   } else {
-    rows.set('Esc', tr(lang, '뒤로', 'Back'));
+    rows.set('Esc', sleepEscapeLabel(snapshot, lang) ?? tr(lang, '뒤로', 'Back'));
   }
   return [...rows];
 }
