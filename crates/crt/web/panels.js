@@ -6702,6 +6702,37 @@ export function buildPauseMenuItems(state, handlers) {
 }
 
 /**
+ * `options_manager::show`: up and down choose a row, left and right change its
+ * value. Returns whether the key belongs to the options window.
+ */
+export function moveOption(menuModal, key) {
+  const rows = [...menuModal.querySelectorAll('.menu-field')];
+  if (!rows.length) return false;
+  const at = Math.max(0, rows.findIndex(row => row.classList.contains('selected')));
+  const step = { ArrowUp: -1, k: -1, ArrowDown: 1, j: 1 }[key];
+  if (step) {
+    const row = rows[(at + step + rows.length) % rows.length];
+    row.querySelector('select, input, button')?.focus();
+    return true;
+  }
+  const change = { ArrowLeft: -1, h: -1, ArrowRight: 1, l: 1, Enter: 1 }[key];
+  if (!change) return false;
+  const control = rows[at].querySelector('select, input');
+  if (!control) {
+    const buttons = [...rows[at].querySelectorAll('button')];
+    (change < 0 ? buttons[0] : buttons.at(-1))?.click();
+  } else if (control.tagName === 'SELECT') {
+    const count = control.options.length;
+    if (count) control.selectedIndex = (control.selectedIndex + change + count) % count;
+    control.dispatchEvent(new Event('change'));
+  } else {
+    if (change < 0) control.stepDown(); else control.stepUp();
+    control.dispatchEvent(new Event('input'));
+  }
+  return true;
+}
+
+/**
  * Renders the single-column BN `Esc` Pause Menu OR the tabbed BN `Options` screen.
  */
 export function renderMenuModal(menuModal, state, handlers = {}) {
@@ -6774,6 +6805,8 @@ export function renderMenuModal(menuModal, state, handlers = {}) {
   card.setAttribute('aria-modal', 'true');
   card.appendChild(el('h2', 'dialog-title', tr(lang, '환경 설정 · OPTIONS', 'OPTIONS')));
 
+  const about = el('div', 'bn-opt-help');
+  card.appendChild(about);
   const tabs = el('div', 'bn-opt-tabs');
   for (const [id, label] of [
     ['ui', tr(lang, '인터페이스', 'Interface')],
@@ -6788,8 +6821,16 @@ export function renderMenuModal(menuModal, state, handlers = {}) {
   card.appendChild(tabs);
 
   const body = el('div', 'bn-opt-body');
-  const addField = (label, control) => {
+  const fields = [];
+  const choose = row => {
+    for (const field of fields) field.row.className = 'menu-field' + (field.row === row ? ' selected' : '');
+    about.textContent = fields.find(field => field.row === row)?.help ?? '';
+  };
+  const addField = (label, control, help = '') => {
     const row = el('div', 'menu-field');
+    fields.push({ row, help });
+    row.addEventListener('focusin', () => choose(row));
+    row.addEventListener('pointerenter', () => choose(row));
     const caption = el(control.id ? 'label' : 'span', 'menu-field-label', label);
     if (control.id) caption.htmlFor = control.id;
     row.appendChild(caption);
@@ -6802,19 +6843,22 @@ export function renderMenuModal(menuModal, state, handlers = {}) {
     langSel.id = 'menu-lang-select';
     langSel.className = 'control-select menu-select';
     langSel.addEventListener('change', () => handlers.onLanguage?.(langSel.value));
-    addField(tr(lang, '언어 (F2)', 'Language (F2)'), langSel);
+    addField(tr(lang, '언어 (F2)', 'Language (F2)'), langSel,
+      tr(lang, '언어 변경', 'Switch Language.'));
 
     const sideSel = document.createElement('select');
     sideSel.id = 'menu-sidebar-style';
     sideSel.className = 'control-select menu-select';
     sideSel.addEventListener('change', () => handlers.onSidebarStyle?.(sideSel.value));
-    addField(tr(lang, '사이드바 스타일', 'Sidebar Style') + keyHint(layoutKey), sideSel);
+    addField(tr(lang, '사이드바 스타일', 'Sidebar Style') + keyHint(layoutKey), sideSel,
+      tr(lang, '오른쪽 상태창의 배치를 바꿉니다.', 'Choose the layout of the sidebar.'));
 
     const stripBtn = el('button', 'control-btn', '');
     stripBtn.id = 'menu-utility-toggle';
     stripBtn.type = 'button';
     stripBtn.addEventListener('click', () => handlers.onToggleUtilityBar?.());
-    addField(tr(lang, '상단 도구줄', 'Utility Bar'), stripBtn);
+    addField(tr(lang, '상단 도구줄', 'Utility Bar'), stripBtn,
+      tr(lang, '화면 위에 도구 단추를 표시합니다.', 'Show the row of tools at the top.'));
 
     if (canSendCommand(state.role) && state.snapshot?.overmap_mini?.kind === 'scenario') {
       const edgeScroll = el('select', 'control-select menu-select');
@@ -6827,20 +6871,24 @@ export function renderMenuModal(menuModal, state, handlers = {}) {
         edgeScroll.appendChild(option);
       });
       edgeScroll.addEventListener('change', () => handlers.onEdgeScroll?.(Number(edgeScroll.value)));
-      addField(tr(lang, '마우스 가장자리 스크롤', 'Edge scrolling'), edgeScroll);
+      addField(tr(lang, '마우스 가장자리 스크롤', 'Edge scrolling'), edgeScroll,
+      tr(lang, '마우스로 가장자리에서 스크롤 할 수 있습니다.', 'Edge scrolling with the mouse.'));
 
       const autoSelect = el('button', 'control-btn', '');
       autoSelect.id = 'menu-auto-select-target';
       autoSelect.type = 'button';
       autoSelect.addEventListener('click', () => handlers.onAutoSelectTarget?.());
-      addField(tr(lang, '가능한 대상이 하나면 자동 선택', 'Auto-select a single valid target'), autoSelect);
+      addField(tr(lang, '가능한 대상이 하나면 자동 선택', 'Auto-select a single valid target'), autoSelect,
+        tr(lang, '이 설정을 켜면 방향을 지정하는 특정 행동 ("조사", "열기", "줍기")은 만약 해당 행동이 가능한 대상이 하나일 경우 해당 대상을 자동으로 선택합니다.',
+          'If true, directional actions ( like "Examine", "Open", "Pickup" ) will autoselect an adjacent tile if there is exactly one valid target.'));
     }
   } else if (tab === 'gfx') {
     const tilesetSel = document.createElement('select');
     tilesetSel.id = 'menu-tileset-select';
     tilesetSel.className = 'control-select menu-select';
     tilesetSel.addEventListener('change', () => handlers.onTileset?.(tilesetSel.value));
-    addField(tr(lang, '타일셋 (F6)', 'Tileset (F6)'), tilesetSel);
+    addField(tr(lang, '타일셋 (F6)', 'Tileset (F6)'), tilesetSel,
+      tr(lang, '사용하고 싶은 타일셋을 선택할 수 있습니다.', 'Choose the tileset you want to use.'));
 
     const zoomGroup = el('div', 'control-group');
     const zOut = el('button', 'control-btn icon-btn', '−');
@@ -6858,7 +6906,8 @@ export function renderMenuModal(menuModal, state, handlers = {}) {
     zoomGroup.appendChild(zOut);
     zoomGroup.appendChild(zVal);
     zoomGroup.appendChild(zIn);
-    addField(tr(lang, '확대 / 축소', 'Zoom'), zoomGroup);
+    addField(tr(lang, '확대 / 축소', 'Zoom'), zoomGroup,
+      tr(lang, '지도 타일의 크기를 바꿉니다.', 'Change the size of the map tiles.'));
 
     const steps = document.createElement('select');
     steps.id = 'menu-zoom-steps';
@@ -6869,7 +6918,8 @@ export function renderMenuModal(menuModal, state, handlers = {}) {
       steps.appendChild(option);
     }
     steps.addEventListener('change', () => handlers.onZoomSteps?.(Number(steps.value)));
-    addField(tr(lang, '두 배 확대까지의 단계 수', 'Zoom steps per doubling'), steps);
+    addField(tr(lang, '두 배 확대까지의 단계 수', 'Zoom steps per doubling'), steps,
+      tr(lang, '확대 수준별 단계입니다.', 'Number of steps between zoom levels.'));
 
     const camRow = el('div', 'modal-btn-row');
     const camToggle = el('button', 'control-btn', '');
@@ -6882,13 +6932,15 @@ export function renderMenuModal(menuModal, state, handlers = {}) {
     camCenter.addEventListener('click', () => handlers.onCameraCenter?.());
     camRow.appendChild(camToggle);
     camRow.appendChild(camCenter);
-    addField(tr(lang, '카메라', 'Camera') + keyHint(centerKey ? 'F5 / ' + centerKey : 'F5'), camRow);
+    addField(tr(lang, '카메라', 'Camera') + keyHint(centerKey ? 'F5 / ' + centerKey : 'F5'), camRow,
+      tr(lang, '지도가 생존자를 따라갈지 정합니다.', 'Choose if the map follows the survivor.'));
   } else {
     const keySel = document.createElement('select');
     keySel.id = 'menu-keymap-select';
     keySel.className = 'control-select menu-select';
     keySel.addEventListener('change', () => handlers.onKeymapMode?.(keySel.value));
-    addField(tr(lang, '키맵 모드', 'Keymap Mode'), keySel);
+    addField(tr(lang, '키맵 모드', 'Keymap Mode'), keySel,
+      tr(lang, '사용할 단축키 묶음을 고릅니다.', 'Choose the set of keys.'));
 
     const volWrap = el('label', 'volume-control');
     const volIcon = el('span', '', (state.prefs?.volume ?? 0) > 0 ? '♪' : '✕');
@@ -6910,9 +6962,11 @@ export function renderMenuModal(menuModal, state, handlers = {}) {
     volWrap.appendChild(volSlider);
     const volume = tr(lang, '효과음 음량', 'Sound volume');
     volSlider.setAttribute('aria-label', volume);
-    addField(volume, volWrap);
+    addField(volume, volWrap,
+      tr(lang, '게임에서 사용되는 효과음의 음량을 설정합니다.', 'Adjust the volume of sound effects being played by the game.'));
   }
 
+  choose(fields[0]?.row);
   card.appendChild(body);
 
   const foot = el('div', 'modal-footer bn-legend-bar');
@@ -6923,7 +6977,8 @@ export function renderMenuModal(menuModal, state, handlers = {}) {
   backBtn.appendChild(el('span', '', ` ${tr(lang, '주 메뉴로', 'Back to menu')}`));
   backBtn.addEventListener('click', () => handlers.onBackToPause?.());
   foot.appendChild(backBtn);
-  const tabHint = el('span', 'muted', tr(lang, '[←/→ / Tab] 탭 전환', '[←/→ / Tab] Switch tab'));
+  const tabHint = el('span', 'muted', tr(lang, '[↑/↓] 선택  [←/→] 값 변경  [Tab] 탭 전환',
+    '[↑/↓] Choose  [←/→] Change value  [Tab] Switch tab'));
   foot.appendChild(tabHint);
   card.appendChild(foot);
 

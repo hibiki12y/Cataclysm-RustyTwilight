@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { packTileKey, sanitizePreferences, toggleSidebarPanel } from '../protocol.js';
-import { logLineClass, moveModeBadge, renderMenuModal, renderSidebar } from '../panels.js';
+import { logLineClass, moveModeBadge, moveOption, renderMenuModal, renderSidebar } from '../panels.js';
 import {
   clockText, compassData, drawPixelMinimap, focusClass, headingIndex, hpBar, limbLabelClass, mendingBar,
   moodFace, moveSidebarCursor, nearbyOvermap, painLabel, panelShown, reserveClass, roundUp, SIDEBAR_PANELS, weatherClass,
@@ -161,6 +161,41 @@ test('the sidebar options list panels and layouts', t => {
   log.click();
   rows.at(-1).click();
   assert.deepEqual(calls, ['log', 'narrow']);
+});
+
+/// What: the keys of BN's options window. Why: a focused value kept the arrow
+/// keys, so the cursor and the tabs stood still. How: move over two rows that
+/// record the focus, then change a list and a button in both directions.
+test('the options choose a row and change its value with the arrow keys', () => {
+  const calls = [];
+  const row = (selected, control) => ({
+    classList: { contains: () => selected },
+    querySelector: css => css === 'select, input' && control.tagName === 'BUTTON' ? null : control,
+    querySelectorAll: () => [control],
+  });
+  const select = {
+    tagName: 'SELECT', options: ['a', 'b', 'c'], selectedIndex: 0,
+    focus: () => calls.push('select'), dispatchEvent: ev => calls.push(ev.type),
+  };
+  const button = { tagName: 'BUTTON', focus: () => calls.push('button'), click: () => calls.push('click') };
+  const modal = first => ({ querySelectorAll: () => [row(first, select), row(!first, button)] });
+  assert(moveOption(modal(true), 'ArrowDown'));
+  assert(moveOption(modal(false), 'ArrowDown'));
+  assert(moveOption(modal(true), 'ArrowLeft'));
+  assert.equal(select.selectedIndex, 2);
+  assert(moveOption(modal(false), 'ArrowRight'));
+  assert.deepEqual(calls, ['button', 'select', 'change', 'click']);
+  assert.equal(moveOption(modal(true), 'Tab'), false);
+  assert.equal(moveOption({ querySelectorAll: () => [] }, 'ArrowDown'), false);
+});
+
+/// Every option explains itself above the tabs, first the chosen row.
+test('the options show the help of the first row', t => {
+  const modal = fakeDocument(t)();
+  renderMenuModal(modal, { open: true, menuView: 'options', prefs: { language: 'en' } }, {});
+  assert.equal(find(modal, 'bn-opt-help')[0].textContent, 'Switch Language.');
+  assert.deepEqual(find(modal, 'menu-field').filter(node => /^menu-field( |$)/.test(node.className))
+    .map(node => node.className), ['menu-field selected', 'menu-field', 'menu-field']);
 });
 
 /// The Place and Movement rows already show the status line of the classic

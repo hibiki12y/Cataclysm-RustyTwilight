@@ -2204,6 +2204,9 @@ button.cs-box-title {
   width: min(560px, 94vw);
 }
 
+.bn-opt-help { flex: none; min-height: 3em; color: var(--bn-white); font-size: var(--t, 12px); line-height: 1.4; }
+@media (max-height: 520px) { .bn-opt-help { display: none; } }
+
 .bn-opt-tabs {
   display: flex;
   flex-wrap: wrap;
@@ -4072,6 +4075,29 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   .dialog-card { border-color: var(--bn-magenta); }
   .overlay-menu,
   .overlay-actions { background: transparent; }
+  /* `options_manager::show`: the whole height, the help above the tab line and
+     three columns: the number, the name and the value. */
+  .bn-options-card { position: fixed; inset: 0 auto 0 25vw; width: max(100ch, 50vw); max-width: 74vw; max-height: none; gap: 0; padding: 16px 0 0; }
+  .bn-options-card .dialog-title { position: absolute; top: 0; left: 50%; margin: 0; padding: 0 1ch; transform: translate(-50%, -50%); translate: 0 8px; color: var(--bn-lred); font-weight: 400; line-height: 16px; }
+  .bn-opt-help { height: 80px; min-height: 0; padding: 0 1ch; line-height: 16px; }
+  .bn-opt-tabs { flex: none; gap: 0; padding: 0 0 0 8ch; border: 0; background: linear-gradient(var(--bn-magenta), var(--bn-magenta)) 0 50% / 100% 1px no-repeat; }
+  .bn-opt-tabs .bn-opt-tab { flex: none; border: 0; padding: 0; color: var(--bn-lgreen); font-weight: 400; line-height: 16px; }
+  .bn-opt-tabs .bn-opt-tab.active { background: linear-gradient(var(--bn-select), var(--bn-select)) 1ch 0 / calc(100% - 2ch) 100% no-repeat var(--bn-black); }
+  .bn-opt-tabs .bn-opt-tab::before { content: "["; color: var(--bn-magenta); }
+  .bn-opt-tabs .bn-opt-tab::after { content: "]"; color: var(--bn-magenta); }
+  .bn-opt-tabs .bn-opt-tab + .bn-opt-tab { margin-left: 1ch; }
+  .bn-options-card .bn-opt-body { flex: 1; gap: 0; padding: 0; counter-reset: option; background: linear-gradient(var(--bn-magenta), var(--bn-magenta)) 5ch 0 / 1px 100% no-repeat, linear-gradient(var(--bn-magenta), var(--bn-magenta)) 61ch 0 / 1px 100% no-repeat; }
+  .bn-options-card .menu-field { display: grid; grid-template-columns: 5ch 3ch 53ch minmax(0, 1fr); gap: 0; min-height: 16px; padding-left: 1ch; line-height: 16px; counter-increment: option; }
+  .bn-options-card .menu-field::before { content: counter(option); color: var(--bn-white); }
+  .bn-options-card .menu-field-label { grid-column: 3; color: var(--bn-white); font-size: inherit; }
+  .bn-options-card .menu-field.selected .menu-field-label::before { content: ">>"; position: absolute; margin-left: -3ch; color: var(--bn-yellow); }
+  .bn-options-card .menu-field > :last-child { grid-column: 4; justify-self: start; }
+  .bn-options-card .menu-field :is(select, button, .zoom-readout) { min-height: 0; height: 16px; padding: 0; border: 0; background: transparent; color: var(--bn-lgreen); line-height: 16px; appearance: none; }
+  .bn-options-card .menu-field option { background: var(--bn-black); }
+  .bn-options-card .menu-field button[aria-pressed="false"] { color: var(--bn-lred); }
+  .bn-options-card .menu-field :is(.control-group, .modal-btn-row) { gap: 1ch; min-height: 0; height: 16px; padding: 0; border: 0; }
+  .bn-options-card .menu-field.selected > :is(select, button) { background: var(--bn-select); outline: 0; }
+  .bn-options-card .modal-footer { margin: 0; padding: 4px 1ch; }
   .action-menu-list, .bn-pause-list, .inventory-sheet .inventory-list { gap: 0; }
   .action-menu-row, .bn-pause-row {
     min-height: 18px;
