@@ -261,6 +261,13 @@ mod tests {
                 "{frame}"
             );
         }
+        // The browser shows a loaded Korean, not `Language::Ko`.
+        let view = crate::view::View {
+            language: crate::translate::Tongue::bundled_korean(),
+            color: false,
+        };
+        let frame = view.frame(&game, 80, 24);
+        assert!(frame.contains("자동 주행 중"), "{frame}");
         drive(&mut game);
         let world = &game.mission.world;
         assert_eq!(
