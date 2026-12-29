@@ -871,10 +871,21 @@ impl Session<'_> {
         }
         // An action for the whole list does not depend on the chosen row.
         let row = if list.whole.contains(&action) { 0 } else { row };
+        let sleep_answer = panel == super::sleep::PANEL.id;
+        if sleep_answer && !menu.filter.is_empty() && !data::visible(self).contains(&row) {
+            bail!(Gone("the filter hides this answer"));
+        }
+        // Earlier clients sent 'a'. Check the current confirm action but
+        // keep the actual key in the recording.
+        let offered = if sleep_answer && action == 'a' {
+            '.'
+        } else {
+            action
+        };
         let danger = list.rows.iter().any(|r| r.id == row && r.danger);
-        ensure!(!(danger && action == '.'), "confirm this reply with Y");
+        ensure!(!(danger && offered == '.'), "confirm this reply with Y");
         ensure!(
-            danger && action == 'y' || list.actions.iter().any(|item| item.key == Some(action)),
+            danger && action == 'y' || list.actions.iter().any(|item| item.key == Some(offered)),
             "no such action in this list"
         );
         let enabled = row == 0 || initial_enabled;

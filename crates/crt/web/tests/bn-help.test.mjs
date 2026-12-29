@@ -1441,3 +1441,28 @@ test('the sleep question takes its letters in both cases', () => {
   }
   assert.equal(translateDomKey({ key: 'w' }, state, { keymap: 'bn' }), null);
 });
+
+/// The sleep retry menu should name both ways to confirm and let a player
+/// tap any displayed answer without changing the highlighted row first.
+test('sleep retry shows its confirmation keys and sends the tapped answer', t => {
+  const el = documentFor(t);
+  const sent = [];
+  const handlers = { keymap: 'bn', onCommand: cmd => sent.push(cmd), onBack() {} };
+  const id = 'sleep-question';
+  const rows = ['Get up', 'Keep trying', 'Do not ask again'].map((label, i) => ({
+    id: i + 1, selected: i === 1, enabled: true, cells: [label],
+    command: { cmd: 'choose', panel: id, row: i + 1, action: '.' },
+  }));
+  const actions = [{ key: '.', label: 'Choose', pick: rows[1].command }];
+  const state = { ...scenario, map: false, mode: 'panel', list: { id, title: 'Keep trying?', rows, actions } };
+  const modal = el();
+  renderListModal(modal, el(), state, 'player', 'en', handlers);
+  const confirm = find(find(modal, 'scenario-controls'), 'legend-btn');
+  assert.equal(confirm.textContent, '[Enter / .] Choose');
+  confirm.handlers.click();
+  for (const button of find(modal, 'list-scroll-wrap').children) button.handlers.click();
+  assert.deepEqual(sent, [rows[1].command, ...rows.map(row => row.command)]);
+  for (const [key, input] of [['Enter', 'enter'], ['.', { char: '.' }]]) {
+    assert.deepEqual(translateDomKey({ key }, state, { keymap: 'bn' }).command, { cmd: 'press', key: input });
+  }
+});

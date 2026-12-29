@@ -670,7 +670,7 @@ fn finalize_list(
         // touch must address the displayed row just like its accelerator.
         let confirm = list.transfer.is_none()
             && (row.selected
-                || matches!(id, "wait" | "sleep")
+                || matches!(id, "wait" | "sleep" | "sleep-question")
                 || matches!(id, "examine" | "chat" | "talk") && row.shortcut.is_some())
             && row.enabled
             && confirms

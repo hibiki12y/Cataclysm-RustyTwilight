@@ -1180,20 +1180,24 @@ body {
 }
 
 /* The wait and sleep prompts have one answer per line, with no separate inspector. */
-.viewport-modal:is([data-panel="wait"], [data-panel="sleep"]) {
+.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"]) {
   inset: 50% auto auto 50%;
   transform: translate(-50%, -50%);
   width: min(100%, 32rem);
   max-height: 100%;
   height: fit-content;
 }
-.viewport-modal:is([data-panel="wait"], [data-panel="sleep"]) .list-split-body {
+.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"]) .list-split-body {
   display: flex;
   flex: 1 1 auto;
 }
-.viewport-modal:is([data-panel="wait"], [data-panel="sleep"]) .list-scroll-wrap { width: 100%; border: 0; }
-.viewport-modal:is([data-panel="wait"], [data-panel="sleep"]) .list-detail-pane,
-.viewport-modal:is([data-panel="wait"], [data-panel="sleep"]) .modal-header-right { display: none; }
+.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"]) .list-scroll-wrap { width: 100%; border: 0; }
+.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"]) .list-detail-pane,
+.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"]) .modal-header-right { display: none; }
+@media (pointer: coarse), (max-width: 680px) {
+  .viewport-modal[data-panel="sleep-question"] .list-row { min-height: 44px; align-items: center; }
+  .viewport-modal[data-panel="sleep-question"] .list-cell-first { white-space: normal; }
+}
 .viewport-modal:is([data-panel="wait"], [data-panel="sleep"]) .list-row { padding-block: 5px; }
 .viewport-modal:is([data-panel="wait"], [data-panel="sleep"]) .list-cell-first { flex: 0 0 2ch; }
 .viewport-modal:is([data-panel="wait"], [data-panel="sleep"]) .list-row:not(.selected) .list-cell-first { color: var(--bn-yellow); }
@@ -4252,6 +4256,9 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
     line-height: 16px;
   }
   .viewport-modal[data-uilist="true"] .scenario-controls .legend-btn:not([data-key="/"]) { display: none; }
+  /* Leave room for the sleep answer key beside Filter and Back. */
+  .viewport-modal[data-uilist="true"][data-panel="sleep-question"] .modal-footer { position: static; margin-top: 8px; }
+  .viewport-modal[data-uilist="true"][data-panel="sleep-question"] .scenario-controls .legend-btn[data-key="."] { display: inline-block; }
   /* The same menu for the choices of `e` and `C`. */
   .viewport-modal:has(> .examine-dialog) { position: fixed; inset: 0; padding: 16px; pointer-events: none; }
   .examine-dialog {

@@ -49,7 +49,7 @@ fn list(language: Language) -> ListPanel {
     .zip(1..)
     .map(|(text, id)| PanelRow::new(id, [text]))
     .collect();
-    list.action('a', tr("고르기", "Choose"));
+    list.action('.', tr("고르기", "Choose"));
     list
 }
 

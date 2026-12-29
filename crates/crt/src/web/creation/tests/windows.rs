@@ -372,3 +372,76 @@ fn sleep_retry_stays_closed_when_danger_ends_the_attempt() {
     assert!(!world.sleep_question());
     assert_eq!(game.mode, crate::controls::Mode::Move);
 }
+
+/// Enter and a typed period must submit the highlighted answer. Resume the
+/// second row from a checkpoint, try again, then get up at the next question.
+#[test]
+fn sleep_answer_keys_use_the_resumed_selection() {
+    let (data, maps) = checkout();
+    let mut game = play("evacuee", "unemployed");
+    let mut table = try_sleep(&mut game, 1);
+    table.press(Input::Down, &mut game);
+    let saved = checkpoint::encode(data, &game).unwrap();
+    let mut resumed = checkpoint::decode_with_maps(&saved, data, maps).unwrap();
+    table.press(Input::Enter, &mut resumed);
+    assert_eq!(resumed.commands(), "{sleep:1:.}{sleep-question:2:.}");
+    assert_eq!(
+        resumed.mission.world.elapsed_moves(),
+        u64::from(3_600 * crt_core::MOVES_PER_TURN)
+    );
+    assert_eq!(wires(&resumed).0["list"]["id"], "sleep-question");
+    table.press(Input::Home, &mut resumed);
+    table.press(Input::Char('.'), &mut resumed);
+    assert!(resumed.panel().is_none());
+    assert!(!resumed.mission.world.sleep_question());
+    assert!(resumed.commands().ends_with("{sleep-question:1:.}"));
+}
+
+/// A click or tap sends the command on the displayed row. Check all three
+/// rows and use the unselected third one to continue straight to the alarm.
+#[test]
+fn sleep_answer_rows_commit_on_the_first_tap() {
+    let mut game = play("evacuee", "unemployed");
+    let mut table = try_sleep(&mut game, 3);
+    let (player, _) = wires(&game);
+    let rows = player["list"]["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    for row in rows {
+        assert_eq!(row["command"]["action"], ".");
+        assert_eq!(row["command"]["row"], row["id"]);
+    }
+    let tap = serde_json::from_value(rows[2]["command"].clone()).unwrap();
+    table.done(tap, &mut game);
+    assert_eq!(game.commands(), "{sleep:3:.}{sleep-question:3:.}");
+    assert_eq!(
+        game.mission.world.elapsed_moves(),
+        u64::from(10_800 * crt_core::MOVES_PER_TURN)
+    );
+    assert!(game.panel().is_none());
+}
+
+/// A stale click cannot answer for a row hidden by a filter. Reject it
+/// and an unsupported action without a turn, then replay the old 'a' choice.
+#[test]
+fn sleep_answer_refuses_hidden_rows_and_replays_the_old_key() {
+    use crate::client::Refused;
+    let mut game = play("evacuee", "unemployed");
+    let mut table = try_sleep(&mut game, 1);
+    let pick = |row, action| Command::Choose {
+        panel: "sleep-question".into(),
+        row,
+        action,
+    };
+    table.type_keys("/get up", &mut game);
+    table.press(Input::Enter, &mut game);
+    assert_eq!(wires(&game).0["list"]["rows"].as_array().unwrap().len(), 1);
+    table.refused(pick(2, '.'), &mut game, Refused::Gone);
+    table.refused(pick(1, 'x'), &mut game, Refused::NotNow);
+    assert_eq!(game.commands(), "{sleep:1:.}");
+    table.press(Input::Char('a'), &mut game);
+    assert_eq!(game.commands(), "{sleep:1:.}{sleep-question:1:a}");
+    table.refused(pick(1, '.'), &mut game, Refused::Gone);
+    let mut replay = play("evacuee", "unemployed");
+    replay.replay(game.commands()).unwrap();
+    crate::client::tests::assert_same(&replay, &game, "legacy sleep answer");
+}

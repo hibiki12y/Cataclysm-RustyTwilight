@@ -5813,6 +5813,7 @@ function contextKey(key, snapshot, projection) {
   }
   if (snapshot.powers && !snapshot.powers.aiming && /^[a-z]$/.test(key)) return key.toUpperCase();
   if (snapshot.mode === 'rest' && (key === '9' || key === '#')) return key === '9' ? 'w' : 'W';
+  if (snapshot.list?.id === 'sleep-question' && key === '.') return 'Enter / .';
   if (snapshot.list?.id === 'wait' && (key === 'k' || key === 'j')) return key === 'k' ? '↑' : '↓';
   if (key === '.' && ['panel', 'community', 'carried', 'nearby', 'crafting', 'powers', 'tactics', 'vehicle', 'homestead'].includes(snapshot.mode)) return 'Enter';
   if (['[', ']'].includes(key) && snapshot.navigation?.some(row => row.key === key)) {
