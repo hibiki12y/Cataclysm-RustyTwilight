@@ -314,6 +314,7 @@ pub const W_MAPGEN_VEHICLES: u16 = OPEN; // W09
 pub const W_OPEN_VIEW: u16 = OPEN; // W10
 pub const W_PAYMENT: u16 = OPEN; // W07
 pub const W_NERVE_CLUSTER: u16 = OPEN; // iexamine::migo_nerve_cluster
+pub const W_SHARED_VARIABLES: u16 = OPEN; // talk_effect_t, of missions too
 pub const W_TEMPLE: u16 = OPEN; // W02, W21
 pub const W_WORKSITE_LOGGING: u16 = OPEN; // W05
 pub const W_WORKSITE_MENU: u16 = OPEN; // W05

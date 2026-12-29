@@ -202,7 +202,7 @@ fn a_dangerous_reply_needs_y() {
     assert!(encode(&game) == before);
     let locked = list(&game, Language::En).rows[0].clone();
     assert!(!locked.enabled);
-    assert!(locked.detail.contains("Not in CRT yet: flee"), "{locked:?}");
+    assert!(locked.detail.contains("Not in CRT yet."), "{locked:?}");
     table.done(command('y'), &mut game);
     assert!(game.mission.world.npc(id).unwrap().hostile);
     assert_eq!(game.mode, Mode::Move);

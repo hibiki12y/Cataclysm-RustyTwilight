@@ -757,7 +757,7 @@ fn after_the_last_word_only_a_mission_is_discussed() {
 }
 
 /// The faction's reputation decides who joins, and a reply can change it.
-/// A variable that a mission keeps cannot be set from a conversation.
+/// A variable that a mission counts with cannot be set from a conversation.
 #[test]
 fn reputation_and_missions_limit_what_a_reply_can_do() {
     let mut rows = vec![topic(json!([
@@ -769,7 +769,7 @@ fn reputation_and_missions_limit_what_a_reply_can_do() {
     ]))];
     rows.push(
         json!({"type":"mission_definition","id":"other","value":100,"goal":"MGOAL_FIND_ITEM","item":"rock",
-        "end":{"effect":{"u_add_var":"done","type":"mission","context":"flag","value":"yes"}}}),
+        "end":{"effect":{"u_adjust_var":"done","type":"mission","context":"flag","adjustment":1}}}),
     );
     let rules = camp(Value::Array(rows));
     let setup = Setup::new(&rules, "guide");
@@ -1334,6 +1334,51 @@ fn an_insult_ends_the_talk_before_the_next_deed() {
         assert_eq!(told.is_null(), hostile);
         setup.resume(&w);
     }
+}
+
+/// A mission and a conversation can set the same variable, and the last one
+/// decides, as in BN. The speaker of the intercom trades after a mission or
+/// after some persuasion. How: a topic says "no", the mission says "yes", then
+/// the topic says "no" again, with a save after each. A variable that a
+/// mission counts stays locked.
+#[test]
+fn a_topic_can_set_what_a_mission_sets_too() {
+    let set =
+        |value: &str| json!({"npc_add_var":"deal","type":"dialogue","context":"t","value":value});
+    let has =
+        |value: &str| json!({"npc_has_var":"deal","type":"dialogue","context":"t","value":value});
+    let count = json!({"u_adjust_var":"seen","type":"dialogue","context":"t","adjustment":1});
+    let rules = camp(json!([
+        topic(json!([
+            {"text":"refuse","topic":"TALK_GUIDE","effect":set("no")},
+            {"text":"count","topic":"TALK_GUIDE",
+             "effect":{"u_add_var":"seen","type":"dialogue","context":"t","value":"5"}},
+            {"text":"denied","topic":"TALK_GUIDE","condition":has("no")},
+            {"text":"agreed","topic":"TALK_GUIDE","condition":has("yes")}
+        ])),
+        {"type":"npc","id":"trader","name_suffix":"Trader","class":"helper","faction":"camp",
+         "gender":"female","mission_offered":"deal","chat":"TALK_GUIDE"},
+        {"type":"mission_definition","id":"deal","name":"Deal","value":100,
+         "goal":"MGOAL_FIND_ITEM","item":"rock","start":{"effect":[set("yes"), count]}}
+    ]));
+    let setup = Setup::new(&rules, "trader");
+    let check = |w: &World<'_>, now: &str| {
+        for w in [w, &setup.resume(w)] {
+            assert_eq!(texts(w), ["refuse", "count", now]);
+        }
+    };
+    let mut w = setup.start();
+    open(&mut w);
+    assert!(matches!(lock(&w, "count"), Some(TalkLock::Mission(_))));
+    assert_eq!(lock(&w, "refuse"), None);
+    say(&mut w, "refuse");
+    check(&w, "denied");
+    w.interact_npc(ID, NpcAction::Leave).unwrap();
+    w.interact_npc(ID, NpcAction::Accept).unwrap();
+    open(&mut w);
+    check(&w, "agreed");
+    say(&mut w, "refuse");
+    check(&w, "denied");
 }
 
 /// A recruit on guard duty is still a friend and an ally. Someone who only

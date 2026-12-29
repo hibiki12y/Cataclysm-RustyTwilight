@@ -9,7 +9,7 @@ use super::{
     topics::{number, Factor, Opinion, Outcome},
     TalkLock, TalkMenu,
 };
-use crate::Dose;
+use crate::{world::gates, Dose};
 use anyhow::{ensure, Context, Result};
 use serde_json::Value;
 
@@ -254,6 +254,11 @@ impl World<'_> {
         let mut wallet = npc.balance();
         out.effects.iter().find_map(|effect| match effect {
             Effect::Add(mission) => self.gift_lock(id, mission),
+            Effect::Set(_, key, _)
+                if topics.shares(key) && self.in_wave(gates::W_SHARED_VARIABLES) =>
+            {
+                None
+            }
             Effect::Set(_, key, _) | Effect::Forget(_, key) | Effect::Adjust(_, key, _)
                 if topics.keeps(key) =>
             {

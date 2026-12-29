@@ -68,19 +68,27 @@ pub(crate) fn reply_text(language: Language, reply: &TalkReply) -> String {
 
 pub(crate) fn lock_reason(world: &World, language: Language, lock: &TalkLock) -> String {
     let tr = |ko: String, en: String| if language.korean() { ko } else { en };
+    // Only items have a name for the player. The id of a variable, an effect
+    // or a mission means nothing on the screen.
+    let about = |ko: &str, en: &str, id: &str| {
+        let data = world.map().catalog();
+        let why = language.text(ko, en);
+        match data.item_kind(id) {
+            Some(_) => format!("{why}: {}", language.item_name_by_id(data, id)),
+            None => format!("{why}."),
+        }
+    };
     match lock {
         TalkLock::OutOfReach => tr(
             "가까이 다가가야 합니다.".into(),
             "You need to move closer.".into(),
         ),
-        TalkLock::Unsupported(name) => tr(
-            format!("CRT에 아직 없는 기능: {name}"),
-            format!("Not in CRT yet: {name}"),
+        TalkLock::Unsupported(name) if name == "leave the vehicle first" => tr(
+            "먼저 차량에서 내려야 합니다.".into(),
+            "They have to leave the vehicle first.".into(),
         ),
-        TalkLock::Mission(name) => tr(
-            format!("의뢰로만 정해집니다: {name}"),
-            format!("Decided by a mission: {name}"),
-        ),
+        TalkLock::Unsupported(name) => about("CRT에 아직 없는 기능", "Not in CRT yet", name),
+        TalkLock::Mission(name) => about("의뢰로만 정해집니다", "Decided by a mission", name),
         TalkLock::Credit(cents) => {
             let sum = format!("${}.{:02}", cents / 100, cents % 100);
             tr(
@@ -149,12 +157,13 @@ pub(crate) fn content(game: &Session, menu: &PanelMenu, language: Language) -> L
         let title = tr("대화할 상대", "Talk to whom?");
         let mut list = ListPanel::new("talk", title);
         list.rows = partners(world)
-            .map(|npc| PanelRow::new(npc.id.into(), [npc.name.clone()]))
+            .map(|npc| PanelRow::new(npc.id.into(), [language.resident_name(&npc.name)]))
             .collect();
         list.action('.', tr("대화하기", "Start talking"));
         return list;
     };
-    let name = world.npc(id).map_or(String::new(), |npc| npc.name.clone());
+    let name = world.npc(id).map_or("", |npc| &npc.name);
+    let name = language.resident_name(name);
     let mut list = ListPanel::new("talk", name);
     let translated_line = language.dialogue_text(&view.line);
     let paragraphs = translated_line.split('\n').filter(|p| !p.trim().is_empty());

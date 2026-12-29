@@ -2,6 +2,8 @@
 //! last. CRT keeps each of them in one place too, and the name decides which:
 //! missions own what they write, and their history explains it. All others
 //! belong to the conversations, also those that a save of BN brought along.
+//! What a topic writes over the value of a mission stands with the
+//! conversations until a mission writes that variable again.
 use super::super::{MissionVariables, World};
 use super::{conditions::Who, Case, Effects, Memory, Talk, Topics, WAVE};
 use std::collections::{BTreeMap, BTreeSet};
@@ -35,7 +37,7 @@ fn changed_by_topics(now: &Values, start: &Values, who: Who, topics: &Topics) ->
     let keys: BTreeSet<_> = now.keys().chain(start.keys()).collect();
     keys.into_iter()
         .filter(|&key| now.get(key) != start.get(key))
-        .all(|key| topics.writes(who, key) && !topics.keeps(key))
+        .all(|key| topics.writes(who, key) && (!topics.keeps(key) || topics.shares(key)))
 }
 
 impl Case<'_, '_> {
@@ -97,19 +99,46 @@ impl World<'_> {
     /// The one value of a variable, wherever it is kept.
     pub(super) fn talk_variable(&self, id: u32, who: Who, key: &str) -> Option<&str> {
         let c = self.community.as_ref()?;
-        let vars = if c.data.0.topics.keeps(key) {
+        let said = || match who {
+            Who::Player => c.state.talk.as_ref()?.vars.get(key),
+            Who::Resident => self.npc(id)?.features.talk.as_ref()?.vars.get(key),
+        };
+        let done = || {
             let vars = self.mission_variables()?;
             match who {
-                Who::Player => &vars.player,
-                Who::Resident => vars.residents.get(&id)?,
-            }
-        } else {
-            match who {
-                Who::Player => &c.state.talk.as_ref()?.vars,
-                Who::Resident => &self.npc(id)?.features.talk.as_ref()?.vars,
+                Who::Player => vars.player.get(key),
+                Who::Resident => vars.residents.get(&id)?.get(key),
             }
         };
-        vars.get(key).map(String::as_str)
+        let topics = &c.data.0.topics;
+        let value = if !topics.keeps(key) {
+            said()
+        } else if topics.shares(key) {
+            said().or_else(done)
+        } else {
+            done()
+        };
+        value.map(String::as_str)
+    }
+
+    /// A mission has written these variables, so what a topic wrote is old.
+    pub(in crate::world::community) fn forget_said(&mut self, id: u32, keys: &[(bool, String)]) {
+        for (npc, key) in keys {
+            let who = if *npc { Who::Resident } else { Who::Player };
+            let c = self.community.as_ref().expect("enabled");
+            let said = match who {
+                Who::Player => c.state.talk.as_ref().map(|talk| &talk.vars),
+                Who::Resident => c.state.npcs[id as usize - 1]
+                    .features
+                    .talk
+                    .as_ref()
+                    .map(|talk| &talk.vars),
+            };
+            if said.is_some_and(|vars| vars.contains_key(key)) {
+                self.talk_variables(id, who).remove(key);
+                self.trim_talk(id);
+            }
+        }
     }
 
     /// The variables of a topic's effects. A reply that would write one of a
