@@ -842,6 +842,19 @@ function indexCells(cells) {
 }
 
 /**
+ * The tile that BN draws for a mark of the server, or null for a sign that BN
+ * does not have.
+ * @param {{ shape?: any, tone?: string, glyph?: string | null }} mark
+ * @param {boolean} targeting the squares of an open question for a direction
+ */
+function markTile({ shape, tone, glyph }, targeting) {
+  if (glyph === '?') return shape === 'frame' ? 'infrared_creature' : 'footstep';
+  if (glyph) return null;
+  if (shape === 'frame') return 'cursor';
+  return shape === 'fill' && targeting && tone === 'good' ? 'highlight' : null;
+}
+
+/**
  * Renders the game Scene on an HTML5 Canvas2D element with crisp pixel art.
  */
 export class MapRenderer {
@@ -2219,6 +2232,8 @@ export class MapRenderer {
       const color = toneColor(mark.tone);
       let glyph = mark.glyph ?? null;
       const shape = mark.shape;
+      const tile = markTile(mark, targeting);
+      if (tile && this.drawLit(tile, r)) continue;
       if (shape && typeof shape === 'object') {
         if ('dot' in shape) {
           const size = Math.max(2, shape.dot?.size ?? 6);
@@ -2233,9 +2248,11 @@ export class MapRenderer {
       } else if (shape === 'frame') {
         this.drawBrackets(r, color);
       } else if (shape === 'fill') {
-        // BN's `highlight` tile: brackets around the squares that can be chosen.
+        // For tilesets without BN's `highlight` tile.
         if (targeting && mark.tone === 'good') this.drawBrackets(r, PALETTE.amber);
-        else this.fillGround(r, hexRgba(color, 0.27));
+        // BN draw_zone_overlay: half a light green over a chosen area.
+        else if (mark.tone === 'muted') this.fillGround(r, hexRgba(color, 0.27));
+        else this.fillGround(r, hexRgba(BN_COLORS.LGREEN, 0.5));
       }
       if (glyph) {
         this.drawCenteredText(r, glyph, color, 0.62);
@@ -2569,11 +2586,13 @@ export class MapRenderer {
     const hasDistinctFocus = Boolean(cursor &&
       (otherFloor || cursor.x !== scene.player.at.x || cursor.y !== scene.player.at.y));
     // A sprite needs no frame, as in BN. Letters do.
-    if (!otherFloor && (!this.atlas || hasDistinctFocus)) {
+    if (!otherFloor && !this.atlas) {
       this.drawBrackets(playerDst, hasDistinctFocus ? PALETTE.muted : PALETTE.amber);
     }
 
-    // Draw a trail to the selected nearby object or the aimed square.
+    // Draw a trail to the selected nearby object or the aimed square. BN
+    // shows an object of the list with nothing but the end of the line.
+    let pointed = false;
     if (hasDistinctFocus && (nearby || snapshot.mode === 'aim' || snapshot.aim)) {
       const blocked = snapshot.aim?.blocked === true;
       const lineColor = nearby ? PALETTE.aqua : blocked ? PALETTE.red : PALETTE.amber;
@@ -2583,9 +2602,10 @@ export class MapRenderer {
       for (let i = 1; i < line.length - 1; i += 1) {
         const pr = view.square(line[i]);
         if (pr.x < rect.w && pr.x + pr.w > 0 && pr.y < rect.h && pr.y + pr.h > 0) {
-          drawMapDot(ctx, pr, dotSize);
+          if (!this.drawLit('animation_line', pr)) drawMapDot(ctx, pr, dotSize);
         }
       }
+      pointed = this.drawLit('line_target', view.square(cursor)) && Boolean(nearby);
     }
 
     // Status.route preview hides the first `guided` suggested-route marks.
@@ -2602,6 +2622,8 @@ export class MapRenderer {
       for (const step of route.steps) {
         const sr = view.square(step);
         if (sr.x < rect.w && sr.x + sr.w > 0 && sr.y < rect.h && sr.y + sr.h > 0) {
+          const end = route.target && step.x === route.target.x && step.y === route.target.y;
+          if (this.drawLit(end ? 'line_target' : 'animation_line', sr)) continue;
           if (sr.h < 16) {
             ctx.fillStyle = PALETTE.aqua;
             drawMapDot(ctx, sr, 4);
@@ -2620,7 +2642,7 @@ export class MapRenderer {
             ctx.lineWidth = 2;
             ctx.stroke();
           }
-          if (route.target && step.x === route.target.x && step.y === route.target.y) {
+          if (end) {
             this.drawBrackets(sr, PALETTE.amber);
           }
         }
@@ -2638,7 +2660,9 @@ export class MapRenderer {
         : snapshot.mode === 'aim'
           ? PALETTE.amber
           : PALETTE.aqua;
-      this.drawBrackets(focusRect, reticleColor);
+      if (!pointed && !this.drawLit('cursor', focusRect)) {
+        this.drawBrackets(focusRect, reticleColor);
+      }
     }
 
     if (

@@ -135,6 +135,8 @@ test('zoomed-out route, aim and server dots stay in the selected cell', t => {
   for (const projection of ['square', 'isometric']) {
     for (const width of [2, 5, 8, 10, 32]) {
       const { renderer, fills, strokes } = drawing(width, projection);
+      // A tileset without the tiles of BN for them.
+      renderer.atlas.draw = (_ctx, id) => !/^(cursor|line_target|animation_line)$/.test(id);
       renderer.render({
         scene, mode: 'aim', aim: { blocked: true }, status: { route: { steps: [at], target: at } },
       }, { zoomIndex: 2, fixedCamera: false, nowMs: 0 });
@@ -157,6 +159,39 @@ test('zoomed-out route, aim and server dots stay in the selected cell', t => {
       }
     }
   }
+});
+
+// BN points with tiles of the tileset: the line of a shot with its target and
+// the cursor on top, squares to choose from, steps and warmth out of sight.
+// Record the tiles of a whole frame and expect no brackets or dots with them.
+test('cursor, lines and senses are the tiles of BN', (t) => {
+  const previous = globalThis.window;
+  globalThis.window = { devicePixelRatio: 1 };
+  t.after(() => {
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  });
+  const { renderer, strokes } = drawing(32, 'square');
+  const tiles = [];
+  renderer.atlas.draw = (_ctx, id) => { if (id !== 'lighting_hidden') tiles.push(id); return true; };
+  renderer.atlas.has = () => true;
+  const frame = (snapshot, scene = {}) => {
+    tiles.length = 0;
+    renderer.render({ status: {}, ...snapshot,
+      scene: { width: 16, height: 16, cells: [], player: { at: { x: 8, y: 8 } }, marks: [], ...scene } },
+    { zoomIndex: 2, fixedCamera: false, nowMs: 0 });
+    return tiles.filter((id) => !id.startsWith('player_'));
+  };
+  assert.deepEqual(frame({ mode: 'aim' }, { focus: { x: 11, y: 8 } }),
+    ['animation_line', 'animation_line', 'line_target', 'cursor']);
+  assert.deepEqual(frame({ mode: 'look' }, { focus: { x: 11, y: 8 } }), ['cursor']);
+  assert.deepEqual(frame({ status: { route: { steps: [{ x: 9, y: 8 }, { x: 10, y: 8 }], target: { x: 10, y: 8 } } } }),
+    ['animation_line', 'line_target']);
+  const mark = (shape, tone, glyph) => ({ at: { x: 9, y: 9 }, shape, tone, glyph });
+  assert.deepEqual(frame({ mode: 'open' }, { marks: [mark('fill', 'good')] }), ['highlight']);
+  assert.deepEqual(frame({}, { marks: [mark({ dot: { size: 6 } }, 'warn', '?'), mark('frame', 'danger', '?')] }),
+    ['footstep', 'infrared_creature']);
+  assert.deepEqual(strokes, []);
 });
 
 // BN colors the sprites of a dark or remembered square, but keeps its marks
