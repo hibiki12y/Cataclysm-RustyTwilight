@@ -173,7 +173,7 @@ fn label(language: Language, english: &str) -> String {
 }
 
 fn name<'a>(language: Language, world: &'a World, kind: Item) -> &'a str {
-    language.item_name_of(world, kind)
+    super::names::said_name(language, world, kind)
 }
 
 /// BN writes the name of the item as `%s` or `%1$s`.
@@ -608,7 +608,8 @@ fn preview(language: Language, world: &World, it: &ItemUse) -> String {
             None => return String::new(),
         },
     };
-    let target = language.item_name_by_id(world.map().catalog(), &rule.target);
+    let target = world.map().catalog().item_kind(&rule.target);
+    let target = target.map_or(rule.target.as_str(), |kind| name(language, world, kind));
     let mut parts = vec![format!("{} → {target}", name(language, world, it.kind))];
     parts.push(if rule.moves == 0 {
         tr("시간 없음", "no time").to_owned()

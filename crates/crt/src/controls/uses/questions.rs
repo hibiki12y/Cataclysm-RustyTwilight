@@ -355,5 +355,8 @@ mod tests {
         table.press(Input::Enter, &mut game);
         assert_eq!(game.mode, Mode::Move);
         assert!(game.mission.world.pack_charges(ids[0]) < before);
+        // The log keeps the Korean name without the files of a language.
+        let mut log = game.history.rows();
+        assert!(log.any(|(_, it)| it.message.text(Language::Ko).contains("아스피린")));
     }
 }
