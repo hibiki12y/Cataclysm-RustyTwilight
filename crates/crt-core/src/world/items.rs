@@ -1557,7 +1557,7 @@ impl World<'_> {
         if worn {
             self.put_on(id);
         }
-        self.last_pickups.push((item.kind, u32::from(item.count)));
+        self.last_pickups.push((item.kind, self.pickup_units(item)));
         self.note_own_pickups([id]);
         Outcome::PickedUp(item.kind)
     }
@@ -1871,6 +1871,13 @@ impl World<'_> {
             _ => {}
         }
         outcome
+    }
+
+    /// BN `item::count`: the charges of what counts by charges, such as loose
+    /// nails, else the pieces.
+    pub fn pickup_units(&self, it: ItemInstance) -> u32 {
+        let charges = self.pack_charges_for(it);
+        charges.map_or(it.count, |n| n.max(1)).into()
     }
 
     /// Remember which of the items `ids`, just picked up, differ from others

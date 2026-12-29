@@ -92,6 +92,22 @@ fn the_report_of_a_pickup_shows_the_label() {
     }
 }
 
+/// What: the report of a labelled pack has its label and all its nails. Why:
+/// a pack is one object here, so the label would take only one nail from the
+/// total and leave the others as plain ones. How: drop a pack of seven with a
+/// label, take it back and read the line below the map.
+#[test]
+fn the_report_of_a_labelled_pack_counts_its_nails() {
+    let mut s = hammers_and("nails", |save| {
+        let nails = json!({"typeid":"nail","charges":7,"item_vars":{"item_label":"Cy"}});
+        save["player"]["inv"].as_array_mut().unwrap().push(nails);
+    });
+    let id = id_of(&s, "nail", 0);
+    s.replay(&format!(";{id}.")).unwrap();
+    s.replay(&format!(",{id}.")).unwrap();
+    shows(&s, &[(" Cy × 7", " Cy × 7")]);
+}
+
 /// The map names the gun in the hands beside its rounds. Wield a labelled
 /// shotgun: the label has to stand there and not the type.
 #[test]

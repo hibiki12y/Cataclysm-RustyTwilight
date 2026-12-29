@@ -834,18 +834,19 @@ impl View {
             let mut left = count;
             named.retain(|it| {
                 let name = self.instance_name(game, *it);
-                if it.kind != kind || u32::from(it.count) > left || name == plain {
+                let units = world.pickup_units(*it);
+                if it.kind != kind || units > left || name == plain {
                     return true;
                 }
-                left -= u32::from(it.count);
+                left -= units;
                 match all.iter_mut().find(|p| p.kind == kind && p.name == name) {
-                    Some(same) => same.count += u32::from(it.count),
+                    Some(same) => same.count += units,
                     None => all.push(Pickup {
                         kind,
                         own: true,
                         symbol,
                         name,
-                        count: u32::from(it.count),
+                        count: units,
                     }),
                 }
                 false
