@@ -3196,3 +3196,7 @@ Rust 코드와 임무에는 Cataclysm 및 Bright Nights 기여자들의 원본�
 구성 요소별 별도 라이선스는 [LICENSE.txt](LICENSE.txt)에 있습니다.
 
 이전 C++ 엔진과 빌드 안내, 기준값을 생성한 시험 코드는 [제거 직전 커밋](https://github.com/hibiki12y/Cataclysm-RustyTwilight/tree/6643f8feb1c2df3940a4a09cd73f92aafa76dd69)에 보존되어 있습니다.
+
+## Rusty Twilight에 기여하기
+
+이곳의 코드는 AI가 쓰고, 무엇을 만들지는 사람이 정합니다. AI가 작성한 PR을 권장하고, 사람이 직접 작성한 코드는 권장하지 않습니다. 사람은 목표를 정하고, 바뀐 게임을 플레이하고, 리뷰하고, 병합을 결정합니다. 정책과 실행할 검사는 [CONTRIBUTING.ko.md](CONTRIBUTING.ko.md)에 있습니다.

@@ -1,5 +1,8 @@
 # Contributing to Rusty Twilight
 
+AI writes the code here, and people decide what it must do. Read the
+[contribution policy](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/rusty-twilight/CONTRIBUTING.md) first.
+
 Start at the repository root. The simulation and data loader live in `crates/crt-core`,
 the compute kernels in `crates/crt-kernel` and the three clients in `crates/crt`.
 Keep gameplay independent of language, renderer and thread scheduling.

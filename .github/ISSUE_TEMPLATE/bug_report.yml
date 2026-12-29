@@ -1,78 +1,62 @@
-name: Bug Report
-description: Create a report to help us improve
-
+name: Bug report
+description: Something in Rusty Twilight is broken
 labels: ["bug"]
 
 body:
   - type: markdown
     attributes:
       value: |
-        ## Thanks for reaching out!
+        You may write in English or Korean. 한국어로 적어도 됩니다.
 
-        **Issues and attachments may be public.** Remove personal details, local paths,
-        and credentials from reports, screenshots, logs, and saves before you share them.
-        Keep sensitive security reports out of public issues.
+        **Issues are public.** Remove account names, invites, server addresses, local paths and credentials
+        from text, screenshots and saves. Do not report a security problem here.
 
-        Include the CRT version or commit, the affected client and a minimal reproduction.
-        For web issues, omit hostnames, account identifiers, invites and certificate details.
+        If Bright Nights behaves differently, use "Difference from Bright Nights".
 
   - type: textarea
     id: describe-bug
     attributes:
-      label: Describe the bug
-      description: >
-        A clear and concise description of what the bug is,
-        and how do you expect it to be.
-      placeholder: |
-        (...) is not working as intended and instead does (...).
-        it should have been (...), because (...).
+      label: What happened, and what did you expect?
     validations:
       required: true
 
   - type: textarea
     id: steps-to-reproduce
     attributes:
-      label: Steps To Reproduce
-      description: Steps to reproduce the behavior
+      label: Steps to reproduce
       placeholder: |
-        1. Make a player with a gun, magazine, and some ammo.
-        2. Try to aim at a wall.
-        3. There's no way to increase aim level.
+        1. Start a new game.
+        2. Press …
+        3. The map …
+    validations:
+      required: true
+
+  - type: dropdown
+    id: client
+    attributes:
+      label: Client
+      options:
+        - Web browser
+        - Terminal
+        - Tile window (SDL2)
     validations:
       required: true
 
   - type: textarea
-    id: screenshots
+    id: versions
     attributes:
-      label: Screenshots
-      description: |
-        **If applicable**, add screenshots to help explain your problem.
-        Do not take a screenshot of the crashing window.
-        If you can safely share crash logs, attach them under "Additional context".
-
-  - type: textarea
-    id: versions-and-configuration
-    attributes:
-      label: Versions and configuration
-      description: |
-        Run `crt --version` or use the commit from your checkout.
-        Mention the selected client, enabled features and operating system.
+      label: Version and setup
+      description: Run `crt --version` or give the commit. Write "unknown" if you play on somebody's server.
       placeholder: |
-        - CRT version or commit
-        - OS and version
-        - Terminal, SDL2 or web browser and version
-        - Language, features and mods
-        - New game or resumed save
+        - CRT version or commit:
+        - Browser and system:
+        - Language and mods:
+        - New game or a save from an older version:
     validations:
       required: true
 
   - type: textarea
     id: additional-context
     attributes:
-      label: Additional context
-      description: |
-        Add any other context about the problem here.
-        Share only the smallest sanitized excerpt needed to explain the problem.
-        If you cannot remove private data, give steps to reproduce it in a fresh game.
-      placeholder: |
-        Review attachments for private information before sharing them.
+      label: Screenshots and other details
+      description: Share only what the problem needs.

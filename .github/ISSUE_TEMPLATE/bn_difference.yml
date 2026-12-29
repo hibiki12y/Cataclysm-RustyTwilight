@@ -1,0 +1,49 @@
+name: Difference from Bright Nights
+description: A rule, screen or key works differently in Cataclysm - Bright Nights
+labels: ["bn-difference"]
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        You may write in English or Korean. 한국어로 적어도 됩니다.
+
+        Rusty Twilight follows Bright Nights. The [roadmap](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/rusty-twilight/todo.md)
+        (Korean) lists differences that are already known.
+
+  - type: textarea
+    id: bright-nights
+    attributes:
+      label: What does Bright Nights do?
+      description: Give its version, and the source file or a screenshot if you have one.
+    validations:
+      required: true
+
+  - type: textarea
+    id: rusty-twilight
+    attributes:
+      label: What does Rusty Twilight do?
+      description: Give the version, or "unknown" if you play on somebody's server.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it?
+      description: Keys, items, place and time of day.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Screen or windows
+        - Keys and controls
+        - Rules and numbers
+        - Text or translation
+        - Something is missing
+    validations:
+      required: true

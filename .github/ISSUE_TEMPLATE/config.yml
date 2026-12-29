@@ -1,1 +1,8 @@
 blank_issues_enabled: true
+contact_links:
+  - name: Contribution policy
+    url: https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/rusty-twilight/CONTRIBUTING.md
+    about: AI writes the code, and people decide what it must do. 한국어 안내도 있습니다.
+  - name: Bright Nights issues
+    url: https://github.com/cataclysmbn/Cataclysm-BN/issues
+    about: Report problems of the original game there. Its rules for AI are different.

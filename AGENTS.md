@@ -50,7 +50,10 @@ writing one. Keep the requested behavior and visible content when fixing a bug.
    or footer only when essential. Use the [PR template](.github/pull_request_template.md).
    Track requested pushes and PR checks to completion. Fix branch failures, then rerun
    or report transient failures with the job name.
-7. If you find a mistake, fix it and update the applicable guidance for the next contributor.
+7. Follow the [contribution policy](CONTRIBUTING.md). AI writes code, tests and PR text here, and
+   human-written code is discouraged. Name the model in a commit trailer, and report only checks
+   that ran.
+8. If you find a mistake, fix it and update the applicable guidance for the next contributor.
 
 ## Private data
 

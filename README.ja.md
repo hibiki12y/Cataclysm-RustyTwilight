@@ -42,3 +42,7 @@ cargo run --release --locked --features graphics -- --graphics --lang ja_JP
 [互換性テスト](tests/data/bn/README.md)は、旧エンジンで記録した結果を参照します。
 以前の C++ 版は[保存したコミット](https://github.com/hibiki12y/Cataclysm-RustyTwilight/tree/6643f8feb1c2df3940a4a09cd73f92aafa76dd69)で確認できます。
 ゲームには CC BY-SA 3.0 が適用されます。各コンポーネントの条件は [LICENSE.txt](LICENSE.txt) を参照してください。
+
+## 貢献
+
+このリポジトリでは、コードはAIが書くことを推奨し、人が書いたコードは推奨しません。[貢献方針（英語）](CONTRIBUTING.md)をご覧ください。

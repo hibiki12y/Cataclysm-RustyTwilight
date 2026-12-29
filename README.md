@@ -3232,3 +3232,7 @@ See [LICENSE.txt](LICENSE.txt) for component-specific terms.
 
 The [archived development tree](https://github.com/hibiki12y/Cataclysm-RustyTwilight/tree/6643f8feb1c2df3940a4a09cd73f92aafa76dd69) contains the former C++ engine,
 its build instructions and the producer for the compatibility tests.
+
+## Contributing to Rusty Twilight
+
+AI writes the code here, and people decide what it must do. Pull requests written by AI are preferred, and human-written code is discouraged. People set goals, play the changes, review them and decide what is merged. See [CONTRIBUTING.md](CONTRIBUTING.md) for the policy and the checks to run.
