@@ -489,13 +489,13 @@ fn build_panel_with_edges(
     }
     let mut ko = content(menu, Language::Ko);
     let mut en = content(menu, Language::En);
-    // Keep both original vocabularies. A scenario can also show Korean
-    // names from the bundled table, including custom labels and item states
-    // resolved by the same row builder that the player sees.
+    // Keep both original vocabularies. A scenario and an imported world can
+    // also show Korean names from the bundled table, including custom labels
+    // and item states resolved by the same row builder that the player sees.
     // A Korean name may also contain an ASCII model number, such as M70.
     let found = if let Some(ids) = crate::controls::look::item_expression(game, &en, wanted) {
         ids
-    } else if game.mission.scenario_world() {
+    } else if game.mission.scenario_world() || game.mission.imported_world() {
         let bundled = content(menu, Tongue::bundled_korean());
         matched_ids([&ko, &en, &bundled], wanted)
     } else {
