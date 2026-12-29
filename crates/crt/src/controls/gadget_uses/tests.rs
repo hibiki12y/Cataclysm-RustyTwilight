@@ -710,3 +710,45 @@ fn a_spray_can_paints_the_things_on_a_square() {
     assert_same(&game, &reload(&game), "painted things");
     replayed(&game, start().0);
 }
+
+/// The genome sampler asks for a square and then for one of two drives. Why:
+/// this use had no line in the menu. How: scan a cow, choose the second drive
+/// and replay the keys.
+#[test]
+fn a_sampler_asks_for_a_drive() {
+    let start = || {
+        let items = ["genome_sampler", "usb_drive", "usb_drive"];
+        let (mut game, ids) = game(&items);
+        cell(&mut game, "light_battery_cell", 100);
+        let (at, way) = neighbour(&game, |world, at| {
+            world.spawn_monster(at, "mon_cow").is_ok()
+        });
+        game.mission.world.spawn_monster(at, "mon_cow").unwrap();
+        (game, ids, way)
+    };
+    let (mut game, ids, way) = start();
+    let mut table = Table::new(&game);
+    open(&mut table, &mut game);
+    let row = row_of(&game, ids[0], "cloning_syringe");
+    act(&mut table, &mut game, row, SELECT);
+    check_frames(&game, said("복제 대상 샘플 획득", "Take specimen sample"));
+    act(&mut table, &mut game, row, '.');
+    let before = game.mission.world.elapsed_moves();
+    keys(&mut table, &mut game, &format!("{way}."));
+    check_frames(&game, said("어느 장치에", "on which device?"));
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    let drives = current(&game, Language::En).unwrap().rows;
+    assert_eq!(drives.len(), 2);
+    act(&mut table, &mut game, drives[1].id, '.');
+    assert!(game.mission.world.elapsed_moves() > before);
+    // The needle works or it does not; both cost 25 charges and are told.
+    let files = |id| game.mission.world.nested(id).count();
+    assert_eq!(files(ids[1]), 0);
+    let text = if files(ids[2]) == 1 {
+        said("샘플을 수집하는데", "gathered a sample")
+    } else {
+        said("오류음을 내뱉습니다", "emits a loud error beep!")
+    };
+    check_frames(&game, text);
+    replayed(&game, start().0);
+}

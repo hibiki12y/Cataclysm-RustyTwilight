@@ -26,6 +26,7 @@ const LABELS: &[(&str, &str)] = &[
     ("Install bionic", "바이오닉 이식하기"),
     ("Mask scent", "체취 가리기"),
     ("Create a moving hologram", "움직이는 홀로그램 만들기"),
+    ("Take specimen sample", "복제 대상 샘플 획득"),
     ("Read", "읽기"),
     ("Shave", "면도하기"),
     ("Trim the hair", "머리 다듬기"),

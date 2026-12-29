@@ -77,6 +77,7 @@ mod settlement;
 pub(crate) mod sleep;
 pub use sleep::{BodyNews, Comfort, Drowse, Outlook, SleepReport, Wake};
 pub use use_notes::UseNote;
+pub use worksite::machines::sampler::GenomeScan;
 mod snapshot;
 mod start_site;
 mod statistics;

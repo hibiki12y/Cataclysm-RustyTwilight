@@ -1,13 +1,14 @@
 //! The uses of the carried tools that ask for more than Enter: mops, markers,
-//! paint, ladders, radio mods, remote controls, RC cars, canister grenades and
-//! electronic handcuffs. They share the list and the panel of the use menu.
+//! paint, ladders, radio mods, remote controls, RC cars, canister grenades,
+//! electronic handcuffs, and the genome sampler. They share the list and the panel
+//! of the use menu.
 //!
 //! A row of a further page holds everything that its choice needs, so a replay
 //! can decide from the row alone: the kind of page, the colour, the tool and
 //! the square or the other item.
 
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{character::RadioChannel, DoseNote, Inscription, ItemUse, Point, World};
+use crt_core::{character::RadioChannel, DoseNote, GenomeScan, Inscription, ItemUse, Point, World};
 
 use super::{
     panels::{After, Deed, Said, Step},
@@ -61,15 +62,19 @@ enum Page {
     Cars,
     /// The items that go onto an RC car.
     Load,
+    /// The devices for the genome sample of the creature beside the survivor.
+    /// The colour is the place of its square among the neighbours.
+    Drives,
 }
 
-const PAGES: [Page; 6] = [
+const PAGES: [Page; 7] = [
     Page::Ink,
     Page::Paint,
     Page::Items,
     Page::Mods,
     Page::Cars,
     Page::Load,
+    Page::Drives,
 ];
 
 #[derive(Clone, Copy)]
@@ -129,6 +134,7 @@ const OWN: &[&str] = &[
     "RADIOCARON",
     "countdown",
     "EHANDCUFFS",
+    "cloning_syringe",
 ];
 
 fn refused<T>(ko: &str, en: &str) -> Result<T> {
@@ -203,6 +209,8 @@ pub(crate) fn choose(
                 _ => ladder(game, item, at),
             }
         }
+        ("cloning_syringe", Deed::Act('.')) => Ok(Step::Square { from: player }),
+        ("cloning_syringe", &Deed::Square(at)) => sample_genome(game, item, at, None),
         ("RADIO_MOD", Deed::Act('.')) => page(Page::Mods, 0),
         ("RADIOCONTROL", Deed::Act('.')) => {
             if world.rc_controller().is_some() {
@@ -296,6 +304,85 @@ fn ladder(game: &mut Session, tool: u64, at: Point) -> Result<Step> {
     }
     good(game, "사다리를 놓았습니다.", "You set down the ladder.");
     Ok(Step::Then(After::Map))
+}
+
+/// Take a genome sample from the creature on an adjacent square.
+fn sample_genome(game: &mut Session, item: u64, at: Point, drive: Option<u64>) -> Result<Step> {
+    let world = &mut game.mission.world;
+    let [ko, en] = [Language::Ko, Language::En].map(|l| name(l, world, item));
+    let (tone, said_ko, said) = match world.sample_genome(item, at, drive)? {
+        GenomeScan::NoCreature => {
+            return refused("해당 위치에 개체가 없습니다.", "There's no creature there.")
+        }
+        GenomeScan::NoStorage => {
+            return refused(
+                "유전자 데이터를 저장할 USB 드라이브 또는 암호화되지 않은 SD 카드가 필요합니다.",
+                "You need a USB drive or unencrypted SD card to store genetic data.",
+            )
+        }
+        GenomeScan::ChooseDrive(_) => {
+            let place = beside(world.player()).position(|p| p == Some(at));
+            let color = place.context("choose an adjacent square")? as u64;
+            let key = Key::new(Page::Drives, item, 0).context("too many items")?;
+            return Ok(Step::Page(Key { color, ..key }.row()));
+        }
+        GenomeScan::Failed => (
+            Tone::Warn,
+            format!("{ko}(이)가 커다란 오류음을 내뱉습니다! 충분한 샘플을 모으는데 실패했습니다."),
+            format!("The {en} emits a loud error beep!  You failed to gather a sufficient sample."),
+        ),
+        GenomeScan::Invalid => (
+            Tone::Plain,
+            format!(
+                "{ko}(이)가 오류음을 두 번 내뱉습니다. 이 개체에서 유효한 샘플을 얻을 수 없습니다."
+            ),
+            format!("The {en} emits two error beeps.  This creature can't provide a valid sample."),
+        ),
+        GenomeScan::Known => (
+            Tone::Plain,
+            "해당 개체의 게놈은 이미 스캔되었습니다.".to_owned(),
+            "That creature's genome has already been scanned.".to_owned(),
+        ),
+        GenomeScan::Stored {
+            species,
+            held,
+            needed,
+        } => {
+            let data = world.map().catalog();
+            let [who_ko, who] =
+                [Language::Ko, Language::En].map(|l| l.monster_name_by_id(data, &species));
+            let (state_ko, state) = if held >= needed {
+                (
+                    "샘플 작업이 완료되었습니다.".into(),
+                    "Sample is complete.".into(),
+                )
+            } else {
+                (
+                    format!("과정: 게놈 샘플 {held}/{needed}만큼 진행 중."),
+                    format!("Progress: {held}/{needed} for genome sample."),
+                )
+            };
+            (
+                Tone::Good,
+                format!("{ko}(이)가 부드러운 삑 소리를 냅니다. {who_ko}의 샘플을 수집하는데 성공했습니다! {state_ko}"),
+                format!("The {en} beeps softly.  You successfully gathered a sample from the {who}! {state}"),
+            )
+        }
+    };
+    game.tell(Message::new(tone, &said_ko, &said));
+    Ok(Step::Then(After::Map))
+}
+
+/// The nine squares that a hand reaches, always in the same order.
+fn beside(from: Point) -> impl Iterator<Item = Option<Point>> {
+    (-1..=1).flat_map(move |y| {
+        (-1..=1).map(move |x| {
+            Some(Point {
+                x: from.x.checked_add_signed(x)?,
+                y: from.y.checked_add_signed(y)?,
+            })
+        })
+    })
 }
 
 fn paint(game: &mut Session, tool: u64, at: Point, color: &str) -> Result<Step> {
@@ -471,6 +558,11 @@ fn on_page(game: &mut Session, key: Key, deed: &Deed) -> Result<Step> {
             );
             Ok(Step::Then(After::Map))
         }
+        (Page::Drives, Deed::Act('.')) => {
+            let from = game.mission.world.player();
+            let at = beside(from).nth(key.color as usize).flatten();
+            sample_genome(game, tool, at.context("no such square")?, Some(key.payload))
+        }
         (Page::Cars, Deed::Act('.')) => take_control(game, tool, key.payload),
         (Page::Load, Deed::Act('.')) => {
             if game
@@ -633,6 +725,18 @@ fn rows(game: &Session, key: Key, language: Language) -> Vec<PanelRow> {
                 )
             })
             .collect(),
+        Page::Drives => {
+            let at = beside(world.player()).nth(key.color as usize).flatten();
+            let scan = at.and_then(|at| world.clone().sample_genome(key.tool, at, None).ok());
+            let Some(GenomeScan::ChooseDrive(drives)) = scan else {
+                return Vec::new();
+            };
+            let cells = |id| [name(language, world, id), String::new(), String::new()];
+            drives
+                .into_iter()
+                .filter_map(|id| entry(id, key.color, cells(id), String::new()))
+                .collect()
+        }
         Page::Load => carried()
             .filter(|it| world.clone().load_rc_car(key.tool, it.id).is_ok())
             .filter_map(|it| {
@@ -662,6 +766,10 @@ pub(crate) fn page(game: &Session, menu: &PanelMenu, language: Language) -> Opti
         Page::Mods => tr("개조할 물건", "Modify which item?"),
         Page::Cars => tr("조종할 자동차", "Choose car to control"),
         Page::Load => tr("실을 물건", "Load which item?"),
+        Page::Drives => tr(
+            "게놈 샘플을 어느 장치에 저장할까요?",
+            "Store genome sample on which device?",
+        ),
     };
     let mut list = ListPanel::new(PANEL.id, title);
     list.rows = rows(game, key, language);

@@ -33,7 +33,7 @@ use anyhow::{bail, ensure, Context, Result};
 use super::{combat_tools, has_flag, Item, World};
 use crate::{
     fingerprint::Fingerprint,
-    world::{carriers, gates, items::active::ToolEffect},
+    world::{carriers, gates, items::active::ToolEffect, worksite::machines::sampler::SAMPLER},
     BodyPart, CareReport, CarrierDenial, Leavings, Point, UseAction, UseActions, UseRule,
 };
 pub use combat_tools::{combat_tool_needs_square, CombatToolOutcome, CombatToolReport};
@@ -434,6 +434,11 @@ const RULES: &[Rule] = &[
         label: "Create a moving hologram",
     },
     Rule {
+        action: SAMPLER,
+        wave: gates::W_MACHINES,
+        label: "Take specimen sample",
+    },
+    Rule {
         action: "CORRUPTED_FILE",
         wave: gates::LUA_CORE_DEVICES,
         label: "Open",
@@ -470,6 +475,7 @@ const LATE: &[&str] = &[
     "SOLARPACK_OFF",
     "UNPACK_ITEM",
     "change_scent",
+    SAMPLER,
     "install_bionic",
 ];
 
@@ -819,6 +825,8 @@ impl<'a> World<'a> {
                     } else if action.action == lures::HOLOGRAM {
                         // It needs a square, so nothing is tried here.
                         self.hologram_denial(item)
+                    } else if action.action == SAMPLER {
+                        self.sampler_denial(item)
                     } else if action.action == "install_bionic" {
                         self.implant_denial(item)
                     } else {
