@@ -285,6 +285,7 @@ mod tests {
             u64::from(HOUR_MOVES / 2)
         );
         assert!(game.mission.world.alarm_at().is_none());
+        game.pick("interrupted", 1, '.').unwrap();
         let mut again = imported(0);
         again.replay(&game.commands).unwrap();
         assert_same(&again, &game, &game.commands);
@@ -305,6 +306,51 @@ mod tests {
         let mut again = imported(0);
         again.replay(&game.commands).unwrap();
         assert_same(&again, &game, &game.commands);
+    }
+
+    /// A BN import still uses the numbered rest menu. An alarm during
+    /// its one-hour wait must offer the same choice as a scenario.
+    #[test]
+    fn imported_wait_can_finish_after_an_alarm() {
+        use crate::client::{tests::Table, Input};
+        let mut game = imported(0);
+        let mut table = Table::new(&game);
+        for key in "~a0~2~3".chars() {
+            table.press(Input::Char(key), &mut game);
+        }
+        assert_eq!(
+            game.mission.world.elapsed_moves(),
+            u64::from(HOUR_MOVES / 2)
+        );
+        assert_eq!(game.panel().expect("alarm question").id, "interrupted");
+        let mut manager = reload(&game);
+        table.press(Input::Char('m'), &mut manager);
+        assert_eq!(manager.panel().unwrap().id, "distractions");
+        table.press(Input::Enter, &mut manager);
+        table.press(Input::Esc, &mut manager);
+        assert_same(&manager, &reload(&manager), "imported manager");
+        assert_same(
+            &manager,
+            &crate::controls::panels::tests::replayed(&manager),
+            "imported manager",
+        );
+
+        let mut copy = reload(&game);
+        table.press(Input::Char('n'), &mut copy);
+        assert_eq!(
+            copy.mission.world.elapsed_moves(),
+            u64::from(HOUR_MOVES + HOUR_MOVES / 12)
+        );
+        assert!(copy.scenario_controls.interrupted.is_none());
+        let mut again = imported(0);
+        again.replay(copy.commands()).unwrap();
+        assert_same(&again, &copy, "old menu, new answer");
+
+        let mut old = imported(0);
+        old.replay("~ah~2~3").unwrap();
+        assert_eq!(old.mission.world.elapsed_moves(), u64::from(HOUR_MOVES / 2));
+        assert!(old.scenario_controls.interrupted.is_none());
+        assert!(old.panel().is_none());
     }
 
     /// An alarm cancelled from the menu does not ring.

@@ -218,6 +218,11 @@ fn alarm_woke() -> Message {
     )
 }
 
+/// A waiting survivor sees the same alarm in the question and the log.
+pub(super) fn alarm_rang() -> Message {
+    Message::new(Tone::Warn, "알람이 울립니다.", "Your alarm is going off.")
+}
+
 /// One line for what happened, the most urgent first.
 fn line(news: &BodyNews) -> Option<Message> {
     let warn = |ko, en| Some(Message::new(Tone::Warn, ko, en));
@@ -272,7 +277,7 @@ fn line(news: &BodyNews) -> Option<Message> {
     }
     match news.rang {
         Some(true) => return Some(alarm_woke()),
-        Some(false) => return warn("알람이 울립니다.", "Your alarm is going off."),
+        Some(false) => return Some(alarm_rang()),
         None => {}
     }
     if news.slept_through {

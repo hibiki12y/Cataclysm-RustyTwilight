@@ -1855,6 +1855,22 @@ impl<'a> Session<'a> {
                 self.key_from(key, KeyOrigin::Replay)
                     .with_context(|| format!("replay character {}", i + 1))?;
             }
+            // Before alarm questions, a ringing clock ended the wait. Only
+            // a recorded answer immediately after it can resume that wait.
+            if self
+                .scenario_controls
+                .interrupted
+                .as_ref()
+                .is_some_and(|q| q.kind == interrupt::Distraction::Alert)
+            {
+                let mut next = characters
+                    .clone()
+                    .map(|(_, key)| key)
+                    .skip_while(|key| key.is_whitespace());
+                if !"{interrupted:".chars().all(|key| next.next() == Some(key)) {
+                    self.scenario_controls.interrupted = None;
+                }
+            }
         }
         ensure!(
             !matches!(self.mode, Mode::Open | Mode::Close | Mode::Reach),

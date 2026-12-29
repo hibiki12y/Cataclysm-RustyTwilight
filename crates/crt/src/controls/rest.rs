@@ -64,14 +64,6 @@ enum Halt {
     },
 }
 
-/// A wait that ended early.
-struct Stop {
-    halt: Halt,
-    waited: u64,
-    /// The report of the older waits names this reason.
-    told: bool,
-}
-
 impl Halt {
     fn kind(self) -> Distraction {
         match self {
@@ -132,6 +124,7 @@ impl Halt {
                     "Ouch, something hurts!".into(),
                 ),
                 Distraction::Noise => ("소음(을)를 들었습니다.".into(), "Heard a noise!".into()),
+                Distraction::Alert => unreachable!("only an alarm is an alert"),
             },
         };
         Message::new(Tone::Danger, &ko, &en)
@@ -470,16 +463,16 @@ impl Session<'_> {
         if let Some(message) = report {
             self.tell(message);
         }
+        if matches!(origin, super::KeyOrigin::Player) {
+            self.ask_interrupted();
+        }
         Ok(())
     }
 
     /// The web list records its own choice. Both histories run the same
     /// simulation and stop at the same injury, threat, weather change or alarm.
-    fn advance_rest(&mut self, key: char, moves: u32) -> Result<Option<Message>> {
-        let stop = self.rest_until(key, moves, None)?;
-        Ok(stop
-            .filter(|stop| stop.told)
-            .map(|stop| stop.halt.message(stop.waited)))
+    pub(super) fn advance_rest(&mut self, key: char, moves: u32) -> Result<Option<Message>> {
+        self.rest_until(key, moves, None)
     }
 
     /// Wait and leave a question behind if something disturbs it. `ignored`
@@ -490,32 +483,25 @@ impl Session<'_> {
         moves: u32,
         ignored: BTreeSet<Distraction>,
     ) -> Result<()> {
-        let off = &self.scenario_controls.ignored_distractions | &ignored;
-        let stop = self.rest_until(key, moves, Some(&off))?;
-        let world = &self.mission.world;
-        self.scenario_controls.interrupted = stop.and_then(|stop| {
-            let left = u64::from(moves).checked_sub(stop.waited)?;
-            Some(Interruption {
-                at: world.elapsed_moves(),
-                task: Task::Wait {
-                    key,
-                    left: u32::try_from(left).ok().filter(|&left| left > 0)?,
-                },
-                kind: stop.halt.kind(),
-                ignored,
-                reason: stop.halt.reason(world),
-            })
-        });
-        Ok(())
+        self.rest_until(key, moves, Some(ignored)).map(drop)
     }
 
     fn rest_until(
         &mut self,
         key: char,
         moves: u32,
-        ignored: Option<&BTreeSet<Distraction>>,
-    ) -> Result<Option<Stop>> {
-        let heeds = |kind| ignored.map_or(true, |off| !off.contains(&kind));
+        ignored: Option<BTreeSet<Distraction>>,
+    ) -> Result<Option<Message>> {
+        let asks = ignored.is_some();
+        let ignored = ignored.unwrap_or_default();
+        let imported = super::interrupt::imported_waits(&self.mission);
+        // A scenario's original numbered waits predate the manager.
+        let off = &self.scenario_controls.ignored_distractions;
+        let heeds =
+            |kind| !ignored.contains(&kind) && (!(asks || imported) || !off.contains(&kind));
+        let asks_alarm = imported
+            || self.mission.scenario_world()
+                && self.mission.world.in_wave(crt_core::gates::WAIT_ASKS);
         let game = &mut self.mission;
         game.clear_work_reports();
         let world = &mut game.world;
@@ -524,7 +510,7 @@ impl Session<'_> {
             .checked_add(u64::from(moves))
             .context("world clock overflow")?;
         let mut watch = Watch::new(world, key);
-        let mut timed_watch = TimedWatch::new(world, key, ignored.is_some());
+        let mut timed_watch = TimedWatch::new(world, key, asks);
         let mut halt = None;
         let mut timed_halt = false;
         while world.elapsed_moves() < end && world.hp() > 0 {
@@ -568,7 +554,7 @@ impl Session<'_> {
             let noticed = world.timed_event_report();
             world.advance_wait(step)?;
             // A nap ends the wait, and `settle` plays it.
-            // BN: an alarm cancels what the survivor does.
+            // A ringing alarm may leave part of this wait for the player to finish.
             if world.alarm_rang() || world.sleep_rules() && world.passed_out() {
                 break;
             }
@@ -602,21 +588,46 @@ impl Session<'_> {
         }
         let waited = world.elapsed_moves() - then;
         game.last = Some((Outcome::Waited, waited));
-        // The screen reports a blast, a fight and an open wound anyway, but
-        // not that the cold or an illness ended one of the older waits.
-        // Earlier campaigns must keep the report of their last action.
-        let told = |halt: &Halt| {
-            watch.is_some()
-                || timed_halt
-                || matches!(halt, Halt::Hurt(Some(_))) && self.mission.world.in_wave(1)
+        if game.phase.finished() {
+            self.scenario_controls.interrupted = None;
+            return Ok(None);
+        }
+        // BN asks about an audible alarm only while there is still an
+        // activity to finish. The clock and the log consume the ring once.
+        let left = end.saturating_sub(world.elapsed_moves());
+        let question = if asks_alarm
+            && world.alarm_rang()
+            && !world.passed_out()
+            && !watch.as_ref().is_some_and(|w| w.arrived(world))
+        {
+            Some((Distraction::Alert, super::sleep::alarm_rang()))
+        } else if asks {
+            halt.map(|h| (h.kind(), h.reason(world)))
+        } else {
+            None
         };
+        self.scenario_controls.interrupted = question.and_then(|(kind, reason)| {
+            Some(Interruption {
+                at: world.elapsed_moves(),
+                task: Task::Wait {
+                    key,
+                    left: u32::try_from(left).ok().filter(|&left| left > 0)?,
+                },
+                kind,
+                ignored,
+                reason,
+            })
+        });
+        // Earlier waits report a blast, a fight and an open wound anyway,
+        // but not that cold or an illness ended the wait.
         Ok(halt
-            .filter(|_| !self.mission.phase.finished())
-            .map(|halt| Stop {
-                halt,
-                waited,
-                told: told(&halt),
-            }))
+            .filter(|h| {
+                !asks
+                    && (watch.is_some()
+                        || timed_halt
+                        || matches!(h, Halt::Hurt(Some(_))) && world.in_wave(1))
+            })
+            .map(|h| h.message(waited)))
     }
 
     pub(super) fn begin_rest(&mut self) {
