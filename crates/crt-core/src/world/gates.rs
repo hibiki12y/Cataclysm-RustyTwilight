@@ -87,7 +87,6 @@ pub const COMBAT_RESIDENT_TARGETS: u16 = OPEN; // C23
 pub const COMBAT_SELF_DESTRUCT: u16 = OPEN; // C03, C09
 pub const COMBAT_SHOT_GRADING: u16 = OPEN; // C04, C20
 pub const COMBAT_SHOT_PATHS: u16 = OPEN; // C20, C21
-pub const COMBAT_SPELL_ATTACKS: u16 = OPEN; // C06, beams and pulses
 pub const COMBAT_STEALTH_AND_GLOW: u16 = OPEN; // C11, C30
 pub const COMBAT_STRANGE_TRAPS: u16 = OPEN; // C16
 pub const COMBAT_SUPPORT_ATTACKS: u16 = OPEN; // C10

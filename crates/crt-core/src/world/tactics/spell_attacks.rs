@@ -37,7 +37,7 @@ pub(super) const CALL: NamedAttack = NamedAttack {
 /// Attacks on the survivor with more than one effect.
 pub(super) const CAST: NamedAttack = NamedAttack {
     handles: Handles::Actor("spell"),
-    wave: gates::COMBAT_SPELL_ATTACKS,
+    wave: gates::COMBAT_MONSTER_SPELLS,
     name: AttackText::new("주문", "Spell"),
     accepts: |data, _, attack| {
         cast_of(data, attack).is_some_and(|(spell, _)| {
