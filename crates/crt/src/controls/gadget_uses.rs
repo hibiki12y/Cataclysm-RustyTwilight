@@ -114,6 +114,15 @@ impl Key {
         page << PAGE_SHIFT | self.color << COLOR_SHIFT | self.tool << TOOL_SHIFT | self.payload
     }
 
+    /// The answer No of the page that asks whether to bury a trap.
+    fn unburied(self) -> u64 {
+        Self {
+            color: SURFACE,
+            ..self
+        }
+        .row()
+    }
+
     fn read(row: u64) -> Option<Self> {
         let known = PAGES.iter().find(|(page, _)| *page == row >> PAGE_SHIFT);
         Some(Self {
@@ -128,6 +137,13 @@ impl Key {
 /// The page that asks whether to bury the trap `tool` on a square.
 pub(super) fn bury_page(tool: u64, at: Point) -> Option<Step> {
     Key::new(Page::Bury, tool, packed(at)).map(|key| Step::Page(key.row()))
+}
+
+/// The row that a page starts on, if that is not the first one. BN's `query_yn`
+/// starts on No.
+pub(super) fn first_choice(menu: &PanelMenu) -> Option<u64> {
+    let key = Key::read(menu.pages.last()?.key).filter(|_| menu.id == PANEL.id)?;
+    (key.page == Page::Bury).then(|| key.unburied())
 }
 
 /// Esc and the button beside it answer No when the game asks whether to bury a
@@ -145,13 +161,9 @@ pub(crate) fn answering(game: &Session, command: Command) -> Command {
         .and_then(|menu| Key::read(menu.pages.last()?.key))
         .filter(|key| key.page == Page::Bury);
     let Some(key) = asked else { return command };
-    let no = Key {
-        color: SURFACE,
-        ..key
-    };
     Command::Choose {
         panel: PANEL.id.into(),
-        row: no.row(),
+        row: key.unburied(),
         action: '.',
     }
 }
@@ -891,6 +903,7 @@ pub(crate) fn page(game: &Session, menu: &PanelMenu, language: Language) -> Opti
             list.action('.', tr("결정", "Choose"));
             list.action('y', tr("예", "Yes"));
             list.action('n', tr("아니오", "No"));
+            list.escape = Some(tr("아니오", "No"));
         }
         _ => list.action('.', tr("결정", "Choose")),
     }
