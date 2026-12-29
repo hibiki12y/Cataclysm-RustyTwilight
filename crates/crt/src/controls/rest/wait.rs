@@ -332,7 +332,9 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         _ => anyhow::bail!("invalid wait action"),
     };
     ensure!(moves > 0, "empty wait");
-    if let Some(report) = game.advance_rest(key, moves)? {
+    if game.mission.world.in_wave(crt_core::gates::WAIT_ASKS) {
+        game.wait_asking(key, moves, Default::default())?;
+    } else if let Some(report) = game.advance_rest(key, moves)? {
         game.tell(report);
     }
     Ok(Step::Then(After::Map))

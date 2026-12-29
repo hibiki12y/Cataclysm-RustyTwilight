@@ -1713,6 +1713,16 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
     return dialogueKey(key, event, snapshot.list);
   }
 
+  if (!map && mode === 'panel' && snapshot.list?.id === 'interrupted') {
+    // CANCEL_ACTIVITY_OR_IGNORE_QUERY has Y, N, M and I in either case, and
+    // Esc is No. A held key must not answer the next question as well.
+    const letter = key === 'Escape' ? 'N' : key.toUpperCase();
+    const row = snapshot.list.rows?.find(entry => entry.cells?.[0] === letter);
+    if (event.repeat) return local('noop');
+    if (row) return command({ cmd: 'choose', panel: 'interrupted', row: row.id, action: '.' });
+    return ['Enter', 'ArrowUp', 'ArrowDown'].includes(key) ? pressDomKey(key) : null;
+  }
+
   // A modal's BN QUIT is not the server's Quit command. The server also
   // reserves p and r for saving and restarting outside an editor.
   if (key === 'Escape') return press('esc');

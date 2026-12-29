@@ -176,6 +176,7 @@ impl Session<'_> {
             After::Map => return,
             // Without a gun the map stays.
             After::Aim => return drop(self.begin_aim(None)),
+            After::Distractions => return drop(self.open_panel("distractions")),
             After::Trade(id) => (id, None),
             After::Lessons { id, quest } => (id, quest),
         };
