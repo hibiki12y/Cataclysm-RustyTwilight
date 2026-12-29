@@ -38,12 +38,18 @@ fn side(game: &Mission, at: Point, lang: Language) -> &'static str {
     lang.text(ko, en)
 }
 
-/// One row for each adjacent square, with the held part in its square.
+/// One row for each adjacent square, with the held part in its square. The
+/// survivor can always let go, even where nothing can be taken hold of.
 pub(super) fn rows(game: &Mission, v: &Vehicle, lang: Language) -> Vec<Row> {
     let tr = |ko: &'static str, en: &'static str| lang.text(ko, en);
     let grab = game.world.vehicle_grab().filter(|g| g.vehicle == v.id);
-    game.world
-        .grab_handles(v.id)
+    let mut parts = game.world.grab_handles(v.id);
+    if let Some(grab) = grab {
+        if !parts.iter().any(|&p| square(v, p) == square(v, grab.part)) {
+            parts.push(grab.part);
+        }
+    }
+    parts
         .into_iter()
         .map(|part| {
             let held = grab.filter(|g| square(v, g.part) == square(v, part));
@@ -155,7 +161,10 @@ mod tests {
 
     use super::*;
     use crate::{
-        checkpoint, client::tests::checkout, compat, controls::panels::tests::frames,
+        checkpoint,
+        client::tests::checkout,
+        compat,
+        controls::{panels::tests::frames, Mode},
         mission::Start,
     };
 
@@ -254,10 +263,9 @@ mod tests {
         assert_eq!(at(&game, id).x, bike.x);
 
         let mut game = resumed(&game);
-        game.open_panel("vehicle-handling").unwrap();
-        game.key('.').unwrap();
+        assert!(game.release_grab().unwrap());
         assert!(game.mission.world.vehicle_grab().is_none());
-        game.key('\u{1b}').unwrap();
+        assert_eq!(game.mode, Mode::Move);
         game.key('a').unwrap();
         assert_eq!(at(&game, id).x, bike.x);
         assert!(resumed(&game).mission.world.vehicle_grab().is_none());
