@@ -10342,3 +10342,92 @@ monster_description	With its joints in odd places and angles, this humanoid crea
 monster_description	With its swollen gray skin overgrown by thick layer of mold, this balloon-like fungal zombie looks like it could violently burst with a cloud of noxious spores.	두꺼운 곰팡이 층으로 인해 부풀어 오른 회색 피부를 가진 이 풍선 모양의 진균 좀비는 금방이라도 독성 포자 구름과 함께 터질 것만 같습니다.
 monster_description	You have seen spots like this on Bengal cats, but this one is just a kitten.	벵갈 고양이한테서 이런 점들을 봤지만, 이 고양이는 새끼입니다.
 monster_description	Your precious generator, noisily humming away.  Defend it at all costs!	아주 소중한 발전기로, 시끄러운 소음을 내고 있습니다. 무슨 수를 써서라도 지켜내야 합니다!
+sound	Critical failure imminent, self destruct activated.  Have a nice day!	치명적인 손상 감지. 자폭 기능이 작동되었습니다. 좋은 하루 되세요!
+sound	Gachunk!	카칭!
+sound	SCRRRASH!	끼기기기기긱!
+sound	SMASH!	쾅!
+sound	Snick, snick, gachunk!	짤깍, 짤깍, 카칭!
+sound	The dimensional boundary absorbs the impact without effect.	차원 장벽이 충격을 흡수해 아무 효과도 발생하지 않습니다.
+sound	a dramatic pipe organ!	웅장한 파이프 오르간 소리
+sound	a noise	소음
+sound	a resonant crack!	울려퍼지는 파열음!
+sound	a suffering piano!	거친 피아노음
+sound	bash!	쿵!
+sound	blub.	부글
+sound	bonk!	펑!
+sound	bonk.	펑.
+sound	boom!	빵!
+sound	brush.	스윽
+sound	ceramic shattering!	도자기 깨지는 소리
+sound	clang!	쨍그랑!
+sound	clang.	큰 금속음.
+sound	clatter!	철컹!
+sound	clattering metal!	부딪치는 금속음
+sound	clickity clack… clack	짤그랑 짤그락... 짤그락
+sound	clickity clack… clack… clack	짤그랑 짤그락... 짤그락... 짤그락
+sound	clickity clack… clack… clack!	짤그랑, 짤그락... 짤그락... 짤그락!
+sound	clink!	쨍그랑!
+sound	concrete cracking and metal screeching!	콘크리트가 깨지고 금속이 긁히는 소리
+sound	crack!	콰직!
+sound	crack.	콰직.
+sound	crash!	꽈지직!
+sound	crinkle.	딸그락
+sound	crumple!	콰직!
+sound	crunch!	우지끈!
+sound	crunch.	우지끈
+sound	fweet!	휘이익!
+sound	glass braking!	유리가 부서진다!
+sound	glass breaking	쨍그랑!
+sound	glass breaking!	쨍그랑!
+sound	glass crunching!	쨍그랑!
+sound	glass shattering!	유리 깨지는 소리
+sound	glub.	부글
+sound	heavy rumbling!	육중한 덜그럭 소리
+sound	ker-rash!	쨍-그랑!
+sound	kerchang.	콰창
+sound	krick!	까드득!
+sound	mana crackling!	마나가 치직거리는 소리
+sound	metal rattling!	끼기기기긱!
+sound	metal screeching!	끼기기기긱!
+sound	paf!	폭
+sound	plink!	핑!
+sound	plunk.	쿵.
+sound	poof!	팟!
+sound	poof.	펑.
+sound	porcelain breaking!	도자기 깨짐!
+sound	pow!	빵!
+sound	rattle!	덜컹!
+sound	reality shattering!	현실이 산산조각납니다!
+sound	rrrip!	찌이이익!
+sound	rrrrip!	찌이이이익!
+sound	screeching metal!	콰앙!
+sound	scrrrash!	끼이이익!
+sound	slap!	찰싹!
+sound	smash	콰직
+sound	smash!	쾅!
+sound	splash!	철퍽!
+sound	splat!	촤악!
+sound	splorch!	뿌직!
+sound	splosh!	첨벙!
+sound	squelch.	질퍽
+sound	swish!	스르륵
+sound	swish.	스르륵
+sound	thud.	툭.
+sound	thump	쿵
+sound	thump!	쿵!
+sound	thump.	쿵.
+sound	thunk!	꽝!
+sound	thunk.	꽝
+sound	ting.	팅
+sound	whack!	꽝!
+sound	whack.	콰직
+sound	wham!	꽝!
+sound	wham.	쿵.
+sound	whish!	쉬잇!
+sound	whish.	쉬잇
+sound	whud.	퍽.
+sound	whuff!	퍽!
+sound	whump!	쿵!
+sound	whump.	쿵.
+sound	whunk!	터엉!
+sound	womp!	왕!

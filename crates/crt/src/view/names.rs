@@ -125,6 +125,12 @@ impl Language {
         raw
     }
 
+    /// The words of a tile for the sound of a blow. BN's Korean is built in,
+    /// and only a sound that BN does not have stays as its mod wrote it.
+    pub(super) fn sound(self, raw: &str) -> String {
+        self.translate_inline_owned(raw, None, None, korean::creation("sound", raw, false))
+    }
+
     /// Prefer gender-specific gettext entries, then uncategorized ones. The
     /// resolved title includes inherited names and may differ by gender.
     pub(super) fn profession_title(self, raw: &str, female: bool) -> &str {

@@ -501,12 +501,7 @@ impl View {
         let lang = self.language;
         let mut lines = Vec::new();
         if !blow.sound.trim().is_empty() {
-            let ko = match blow.sound.as_str() {
-                "thump!" => Some("쿵!"),
-                "a noise" => Some("소음"),
-                _ => None,
-            };
-            let mut sound = lang.translate_inline_owned(&blow.sound, None, None, ko);
+            let mut sound = lang.sound(&blow.sound);
             if !sound.ends_with(['.', '!', '?', '…']) {
                 sound.push('.');
             }
