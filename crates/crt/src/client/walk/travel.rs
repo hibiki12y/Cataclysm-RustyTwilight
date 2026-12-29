@@ -8,13 +8,30 @@ use crt_core::{Direction, Outcome, Point};
 use super::{
     cannot_walk, danger,
     overmap::{destination, distance},
-    Mode, Session, Walk,
+    Mode, RouteStop, Session, Walk,
 };
 use crate::{
     client::{Command, Input, Reply},
+    controls::rest::close_threat,
     map_notes::{NoteAction, TravelError},
-    view::scenario_route,
+    messages::Message,
+    view::{marks::Tone, scenario_route, Language},
 };
+
+/// `cancel_auto_move` with its reason. The route waits for the answer.
+pub(crate) struct StopQuestion {
+    pub serial: u32,
+    pub text: Message,
+}
+
+impl StopQuestion {
+    fn new(serial: u32, ko: &str, en: &str) -> Self {
+        let ko = format!("{ko} 자동 이동을 취소합니까?");
+        let en = format!("{en} Cancel Auto-move?");
+        let text = Message::new(Tone::Warn, &ko, &en);
+        Self { serial, text }
+    }
+}
 
 pub(super) struct Itinerary {
     remaining: VecDeque<[i32; 3]>,
@@ -22,7 +39,10 @@ pub(super) struct Itinerary {
     /// visible approach cannot send the survivor back and forth forever.
     distance: u16,
     /// The route stays intact while the owner decides whether to stop.
-    confirm_stop: Option<u32>,
+    confirm_stop: Option<StopQuestion>,
+    /// When an enemy who was very close last asked to stop. BN asks before
+    /// each step, so a No is good for the step that follows.
+    warned: Option<u64>,
 }
 
 impl Itinerary {
@@ -50,12 +70,14 @@ impl Walk {
         self.trip.is_some()
     }
 
-    pub(crate) fn stop_question(&self) -> Option<u32> {
-        self.trip.as_ref()?.confirm_stop
+    pub(crate) fn stop_question(&self) -> Option<&StopQuestion> {
+        self.trip.as_ref()?.confirm_stop.as_ref()
     }
 
     /// Cover the walk before dispatch can clear it or turn a queued stride
     /// into a step. A declined stop resumes this exact leg and itinerary.
+    /// The keys are those of `game::handle_key_blocking_activity`, and the
+    /// enemy is that of `game::process_voluntary_act_interrupt`.
     pub(in crate::client) fn interrupt_chart(
         walk: &mut Option<Self>,
         game: &mut Session,
@@ -63,7 +85,7 @@ impl Walk {
     ) -> Option<Reply> {
         let route = walk.as_mut()?;
         let trip = route.trip.as_mut()?;
-        if let Some(serial) = trip.confirm_stop {
+        if let Some(serial) = trip.confirm_stop.as_ref().map(|asked| asked.serial) {
             let stop = match *cmd {
                 Command::Quit {} => return None,
                 Command::AnswerStop { serial: id, yes } if id == serial => yes,
@@ -78,18 +100,43 @@ impl Walk {
             };
             if stop {
                 *walk = None;
+                game.observe_message(Message::new(
+                    Tone::Warn,
+                    "자동 이동 취소됨.",
+                    "Auto-move canceled.",
+                ));
             } else {
                 trip.confirm_stop = None;
                 route.due = Some(Instant::now());
             }
             return Some(Reply::Done);
         }
+        let mut ask = |game: &mut Session, ko: &str, en: &str| {
+            game.map_travel.dismiss();
+            trip.confirm_stop = Some(StopQuestion::new(game.map_travel.serial, ko, en));
+            route.due = None;
+            Some(Reply::Done)
+        };
         match cmd {
-            Command::Stop {} | Command::Back {} | Command::Press { key: Input::Esc } => {
-                game.map_travel.dismiss();
-                trip.confirm_stop = Some(game.map_travel.serial);
-                route.due = None;
-                Some(Reply::Done)
+            // The main menu key and the pause key.
+            Command::Stop {}
+            | Command::Back {}
+            | Command::Press {
+                key: Input::Esc | Input::Char('.' | '5'),
+            }
+            | Command::Key { key: '.' | '5' } => ask(game, "확인:", "Confirm:"),
+            Command::Stride {} | Command::StrideAhead {}
+                if game.mode == Mode::Move
+                    && game.question.is_none()
+                    && game.lessons.is_empty() =>
+            {
+                let now = game.mission.world.elapsed_moves();
+                if trip.warned == Some(now) {
+                    return None;
+                }
+                let enemy = close_threat(game)?;
+                trip.warned = Some(now);
+                ask(game, enemy.text(Language::Ko), enemy.text(Language::En))
             }
             // A repeated W or departure answer can arrive after the map closes.
             Command::MapNote { action, .. } if action.is_travel() => Some(Reply::Ignored),
@@ -122,13 +169,18 @@ impl Walk {
             return Ok(None);
         }
         let path = scenario_route(game, at).unwrap_or_default();
+        let marked = at != game.overmap_player() && game.map_notes.is_dangerous(at);
         let load = game.mission.world.load();
         let overburdened = load.weight_mg > load.capacity_mg;
         let travel = &mut game.map_travel;
         let same = !path.is_empty() && path == travel.path && travel.error.is_none();
         let weight_changed = travel.confirm && overburdened != travel.overburdened;
         travel.dismiss();
-        travel.error = path.is_empty().then_some(TravelError::Unreachable);
+        travel.error = path.is_empty().then_some(if marked {
+            TravelError::Dangerous
+        } else {
+            TravelError::Unreachable
+        });
         if !same {
             // An invalidated preview must be inspected again, even if the
             // alternative path ends on the same tile as the old one.
@@ -144,15 +196,18 @@ impl Walk {
             remaining: path.into(),
             distance: u16::MAX,
             confirm_stop: None,
+            warned: None,
         });
         // A refused leg must return to the same cursor, with the map open.
         game.mode = Mode::Move;
-        let Some(mut walk) = trip.leg(game) else {
+        let safe = game.safe_mode.threat(&game.mission).is_none();
+        let Some(mut walk) = safe.then(|| trip.leg(game)).flatten() else {
             game.mode = Mode::Overmap;
             game.map_travel.error = Some(TravelError::Blocked);
             return Ok(None);
         };
         game.cancel();
+        game.map_travel.clear();
         game.start_walking()?;
         walk.trip = Some(trip);
         walk.due = Some(Instant::now());
@@ -175,9 +230,11 @@ impl Walk {
                 return false;
             }
         }
+        // The next stride asks about an enemy who is very close. Safe mode
+        // refuses that stride if the answer is No, as in BN.
         if cannot_walk(game).is_some()
-            || danger(&game.mission, world.player()).is_some()
-            || game.safe_mode.threat(&game.mission).is_some()
+            || danger(&game.mission, world.player()).is_some_and(|stop| stop != RouteStop::Enemy)
+            || game.safe_mode.threat(&game.mission).is_some() && close_threat(game).is_none()
         {
             return false;
         }

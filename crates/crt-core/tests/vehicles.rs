@@ -1063,7 +1063,8 @@ fn a_headlight_reaches_far_in_a_narrow_cone() {
         // The lamp is at (11, 10).
         [p(41, 10), p(56, 10), p(17, 12), p(17, 13), p(17, 15)].map(|at| w.light_at(at))
     };
-    assert_eq!(light("0.210.0"), [84, 31, 255, 1, 1]);
+    assert_eq!(light("0.211.0"), [84, 31, 255, 1, 1]);
+    assert_eq!(light("0.210.0"), [1, 1, 100, 100, 100]);
     assert_eq!(light("0.209.0"), [1, 1, 100, 100, 100]);
 }
 

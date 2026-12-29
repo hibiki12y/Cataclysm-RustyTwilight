@@ -31,7 +31,8 @@ use surgery::Operations;
 pub use surgery::{SurgeryPreview, SurgeryReport};
 
 /// A new character follows BN's slot option. Existing games and imports
-/// keep the per-part limit they used when validating their implants.
+/// keep the per-part limit they used when validating their implants, except
+/// an import with more implants than that, which BN loads as well.
 #[derive(Clone, Copy, Eq, PartialEq)]
 struct ModuleRules {
     surgical: bool,
@@ -99,6 +100,10 @@ pub(super) struct Bionics {
     // Passive profession implants cannot be added by editing a checkpoint.
     #[serde(skip)]
     social: BTreeSet<String>,
+    // Implants that came from a BN world without their prerequisite. BN
+    // asks for it at the operation only, not when it loads a character.
+    #[serde(skip)]
+    unmet: BTreeSet<String>,
     // This capability comes exclusively from the approved initial world.
     #[cfg(feature = "lua")]
     #[serde(skip)]
@@ -150,6 +155,32 @@ impl Catalog {
             Bionic::passive_dialogue,
         )
         .is_ok()
+            && installed
+                .keys()
+                .all(|id| self.bionic_grounded(id, &installed))
+    }
+}
+
+impl Catalog {
+    /// Whether a body part holds more implants than it has slots.
+    fn bionics_crowded(&self, installed: &BTreeMap<String, u16>) -> bool {
+        let mut used = BTreeMap::<&str, u32>::new();
+        for (id, &n) in installed {
+            for (part, count) in self.bionic(id).iter().flat_map(|b| &b.occupied_bodyparts) {
+                *used.entry(part).or_default() += u32::from(*count) * u32::from(n);
+            }
+        }
+        used.iter()
+            .any(|(part, &n)| n > u32::from(self.bionic_slots(part)))
+    }
+
+    /// Whether the prerequisites of the implant `id` are installed too.
+    fn bionic_grounded(&self, id: &str, installed: &BTreeMap<String, u16>) -> bool {
+        self.bionic(id).is_some_and(|b| {
+            b.required_bionics
+                .iter()
+                .all(|required| installed.contains_key(required))
+        })
     }
 }
 
@@ -240,6 +271,7 @@ impl Bionics {
     /// Restore what a save leaves out, from the record of the running game.
     pub(in crate::world) fn refresh(&mut self, data: &Catalog, game: &Self) -> Result<()> {
         self.social.clone_from(&game.social);
+        self.unmet.clone_from(&game.unmet);
         #[cfg(feature = "lua")]
         {
             self.callback_kit = game.callback_kit;
@@ -262,6 +294,12 @@ impl Bionics {
             self.wave,
             |b| self.test_module(b) || self.social.contains(&b.id),
         )?;
+        for id in self.installed.keys() {
+            ensure!(
+                self.unmet.contains(id) || data.bionic_grounded(id, &self.installed),
+                "missing prerequisite for {id}"
+            );
+        }
         Ok(())
     }
 
@@ -275,7 +313,8 @@ impl Bionics {
         let rules = ModuleRules {
             surgical: true,
             scenario_start: false,
-            unlimited_slots: false,
+            // Only an operation asks for free slots, see `crowded`.
+            unlimited_slots: true,
         };
         Ok(Self::check_modules(data, installed, active, power, rules, wave, |_| false)?.0)
     }
@@ -329,10 +368,6 @@ impl Bionics {
                     && n != 0
                     && (n == 1 || b.flags.contains("MULTIINSTALL")),
                 "unsupported bionic or duplicate installation: {id}"
-            );
-            ensure!(
-                b.required_bionics.iter().all(|s| installed.contains_key(s)),
-                "missing prerequisite for {id}"
             );
             capacity = capacity
                 .checked_add(u64::from(b.capacity_j) * u64::from(n))
@@ -456,7 +491,7 @@ impl Bionics {
 
 impl<'a> World<'a> {
     pub fn enable_bionics(&mut self, installed: &[&str], power_j: u64) -> Result<()> {
-        self.init_bionics(installed, power_j, None)
+        self.init_bionics(installed, power_j, None, false)
     }
     /// Opt into the physical operating station and its independent save rules.
     pub fn enable_surgery(
@@ -469,6 +504,22 @@ impl<'a> World<'a> {
             installed,
             power_j,
             Some(Operations::new(self, intelligence)?),
+            false,
+        )
+    }
+    /// [`World::enable_surgery`] for the implants of a BN character, which BN
+    /// loads without asking for their prerequisites.
+    pub(super) fn enable_imported_surgery(
+        &mut self,
+        installed: &[&str],
+        power_j: u64,
+        intelligence: u8,
+    ) -> Result<()> {
+        self.init_bionics(
+            installed,
+            power_j,
+            Some(Operations::new(self, intelligence)?),
+            true,
         )
     }
     fn init_bionics(
@@ -476,6 +527,7 @@ impl<'a> World<'a> {
         installed: &[&str],
         power_j: u64,
         surgery: Option<Operations>,
+        imported: bool,
     ) -> Result<()> {
         ensure!(
             self.bionics.is_none()
@@ -492,6 +544,7 @@ impl<'a> World<'a> {
                 .filter(|b| b.passive_dialogue())
                 .map(|b| b.id.clone())
                 .collect(),
+            unmet: BTreeSet::new(),
             #[cfg(feature = "lua")]
             callback_kit: false,
             devices: (surgery.is_some() && self.map.catalog().implant_rules())
@@ -519,6 +572,17 @@ impl<'a> World<'a> {
             }
             let count = state.installed.entry(id.into()).or_default();
             *count = count.checked_add(1).context("too many implants")?;
+        }
+        if imported {
+            let data = self.map.catalog();
+            state.unmet = state.installed.keys().cloned().collect();
+            state
+                .unmet
+                .retain(|id| !data.bionic_grounded(id, &state.installed));
+            let crowded = data.bionics_crowded(&state.installed);
+            if let Some(ops) = state.surgery.as_mut() {
+                ops.unlimited_slots = crowded;
+            }
         }
         if state.devices.is_some() && self.in_wave(gates::SM_BIONIC_SURVIVAL) {
             state.support = Some(self.map.catalog().support_hash()?);
@@ -1060,6 +1124,7 @@ impl<'a> World<'a> {
         let mut next = saved.clone();
         next.wave = initial.wave;
         next.social.clone_from(&initial.social);
+        next.unmet.clone_from(&initial.unmet);
         #[cfg(feature = "lua")]
         {
             next.callback_kit = initial.callback_kit;

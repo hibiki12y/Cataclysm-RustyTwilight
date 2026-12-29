@@ -34,6 +34,9 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 use vars::Vars;
 
+/// The flag of an item that somebody holds in the hands.
+pub(in crate::world) const IN_HAND: &str = "auto_wield";
+
 /// Where an imported item sits so a carrier inside it keeps its exact path.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum CarrierScope {

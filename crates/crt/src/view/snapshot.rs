@@ -2520,6 +2520,10 @@ impl Snapshot {
     }
 
     fn build(game: &Session, mut status: Status, language: Language, web: bool) -> Self {
+        if let Some(route) = &mut status.route {
+            let text = route.stop_text.as_ref();
+            route.stop_question = text.map(|text| text.text(language).to_owned());
+        }
         let seen = Seen::new(game);
         let edges = game
             .mission

@@ -1,7 +1,7 @@
 //! A dismantled sheet leaves separate physical ids for the charges of
 //! one rag stack. Keep those ids in old saves and in the survivor's bag.
 use super::{super::found::is_charge_stackable, gates, TransferPlace, World};
-use crate::{Action, Outcome, PickupGear};
+use crate::{Action, Outcome, PickupGear, PickupProblem};
 use anyhow::{ensure, Context, Result};
 
 impl World<'_> {
@@ -53,9 +53,8 @@ impl World<'_> {
         Some(Outcome::PickedUp(first.kind))
     }
 
-    /// Only a confirmed wield needs one physical id in the hands. Stage the
-    /// exact group on a copy so cancellation and a failed swap keep every id.
-    fn material_in_hand(&self, first: u64, amount: u32) -> Result<(Self, u64)> {
+    /// The ids that hold the chosen amount of the pile of `first`.
+    fn material_ids(&self, first: u64, amount: u32) -> Result<Vec<u64>> {
         let at = self
             .instance(first)
             .and_then(|it| it.position)
@@ -69,11 +68,28 @@ impl World<'_> {
         ensure!(units != 0, "empty material stack");
         let count = amount.div_ceil(units) as usize;
         let ids = group.get(..count).context("invalid material quantity")?;
+        Ok(ids.to_vec())
+    }
+
+    /// Why BN asks before it takes this amount of the pile.
+    pub fn material_problem(&self, first: u64, amount: u32) -> Option<PickupProblem> {
+        let ids = self.material_ids(first, amount).ok()?;
+        match self.pickup_material_preview(&ids, amount)? {
+            Outcome::TooHeavy => Some(PickupProblem::TooHeavy),
+            Outcome::NoStorage => Some(PickupProblem::NoRoom),
+            _ => None,
+        }
+    }
+
+    /// Only a confirmed wield needs one physical id in the hands. Stage the
+    /// exact group on a copy so cancellation and a failed swap keep every id.
+    fn material_in_hand(&self, first: u64, amount: u32) -> Result<(Self, u64)> {
         ensure!(
-            self.in_wave(gates::W_MAPGEN_RULES)
-                && self.pickup_material_preview(ids, amount) == Some(Outcome::NoStorage),
+            self.in_wave(gates::W_MAPGEN_RULES) && self.material_problem(first, amount).is_some(),
             "invalid material pickup"
         );
+        let units = self.item_units(first);
+        let ids = self.material_ids(first, amount)?;
         let charges = u16::try_from(amount)?;
         let mut next = self.clone();
         let held = if amount < units {

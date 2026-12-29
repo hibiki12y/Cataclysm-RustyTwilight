@@ -58,16 +58,15 @@ fn enemy_hp(game: &Session<'_>, slot: usize) -> Option<u16> {
         })
 }
 
-/// Walk back toward the same parked zombie with safe mode off. Both a
-/// map click and W must stop on the local side, before the crossing. Smoke
-/// between the two maps hides the monster without blocking the diagonal.
+/// Walk back toward the same parked zombie with safe mode off. A map click
+/// must stop on the local side, before the crossing, and W must ask there.
+/// Smoke between the two maps hides the monster without blocking the diagonal.
 #[test]
 fn scenario_edge_walk_stops_before_the_last_local_square_only_with_sight() {
     use super::chart::request;
     use crate::{
         client::{walk::Walk, Input},
         controls::campaign::route::RouteStop,
-        map_notes::TravelError,
     };
 
     let (mut game, slot, enemy, _) = encounter();
@@ -99,9 +98,12 @@ fn scenario_edge_walk_stops_before_the_last_local_square_only_with_sight() {
     request(&mut table, &mut game, None);
     assert!(game.map_travel.confirm);
     request(&mut table, &mut game, Some(true));
+    table.done(Command::Stride {}, &mut game);
+    let asked = table.walk.as_ref().unwrap().stop_question().unwrap();
+    let text = asked.text.text(crate::view::Language::En);
+    assert_eq!(text, "The zombie is dangerously close! Cancel Auto-move?");
+    table.press(Input::Char('Y'), &mut game);
     assert!(table.walk.is_none());
-    assert_eq!(game.map_travel.error, Some(TravelError::Blocked));
-    table.press(Input::Esc, &mut game);
     assert_eq!(game.mission.world.elapsed_moves(), when);
     assert_eq!(game.commands(), actions);
 

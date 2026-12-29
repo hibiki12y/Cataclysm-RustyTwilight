@@ -10,6 +10,7 @@ use super::{
     walk::Walk,
     Refused, Reply,
 };
+use crate::messages::Message;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub(crate) struct Status {
@@ -39,6 +40,12 @@ pub(crate) struct Route {
     /// Owner-only revision of a paused overmap walk's stop question.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub confirm_stop: Option<u32>,
+    /// The words of that question, which can name an enemy in sight.
+    #[serde(skip)]
+    pub stop_text: Option<Message>,
+    /// The same words in the language of the snapshot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stop_question: Option<String>,
 }
 
 /// The save slots by their number from zero.
@@ -67,7 +74,9 @@ pub(crate) fn status(slots: &Slots, walk: Option<&Walk>, last: Option<&Reply>) -
             target: walk.target,
             steps: walk.steps.iter().map(|&(_, at)| at).collect(),
             moving: walk.due.is_some(),
-            confirm_stop: walk.stop_question(),
+            confirm_stop: walk.stop_question().map(|asked| asked.serial),
+            stop_text: walk.stop_question().map(|asked| asked.text.clone()),
+            stop_question: None,
         }),
         slots: SlotState {
             active: slots.active,

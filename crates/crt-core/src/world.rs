@@ -136,6 +136,17 @@ pub enum PickupGear {
     Wield,
     StowAndWield,
     DropAndWield,
+    /// Empty a filled bucket first, then put it into storage.
+    Spill,
+}
+
+/// Why BN asks before it takes an item, in the order of its checks.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PickupProblem {
+    TooHeavy,
+    /// A bucket cannot go into storage while something is in it.
+    Filled,
+    NoRoom,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

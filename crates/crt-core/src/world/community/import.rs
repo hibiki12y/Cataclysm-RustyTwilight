@@ -531,7 +531,11 @@ impl World<'_> {
         gear.carried
             .extend(self.place_bn_stack(self.player(), &state.carried)?);
         for item in gear.ids() {
-            self.store_cargo(item)?;
+            if gear.weapon == Some(item) && self.holds_standing_drink(item) {
+                self.shelve_upright(item);
+            } else {
+                self.store_cargo(item)?;
+            }
         }
         let npc = self.npc_mut(id);
         if gear.ids().next().is_some() {

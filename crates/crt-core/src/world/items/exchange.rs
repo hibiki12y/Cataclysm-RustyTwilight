@@ -91,6 +91,7 @@ impl World<'_> {
             if self.can_hold_pickup(id, kind) || self.item_id(kind) == "e_handcuffs" {
                 self.items.equip_weapon(Some(id));
             }
+            self.put_away_drink(id);
         }
         for &id in &outfit.worn {
             let kind = self.instance(id).context("missing garment")?.kind;

@@ -11,7 +11,7 @@ import { restoreRepeats, SceneReconstructor } from '../crt/web/protocol.js';
 import { waitFor, withBrowsers, withServer } from './web-browser.mjs';
 import { checkBnHelp, checkBnInput, checkBnTarget } from './web-bn-input.mjs';
 import { checkShelterExamine } from './web-bn-shelter.mjs';
-import { checkBnWait } from './web-bn-wait.mjs';
+import { checkBnWait, checkImportedWait } from './web-bn-wait.mjs';
 import { checkBnTravel } from './web-bn-travel.mjs';
 import { checkBnWalking } from './web-bn-walking.mjs';
 import { checkBnPickupRules } from './web-bn-pickup-rules.mjs';
@@ -86,8 +86,9 @@ async function checkMenuFocus(page, lang) {
   await page.locator('[data-creation=custom].is-selected:focus').waitFor();
 }
 
-// Escape must preserve an edited survivor until the player explicitly
-// discards it. Check the actual stat and preview after declining each exit.
+// BN asks on every way out of creation, also when nothing was changed. The
+// survivor must stay until the player explicitly leaves. Check the actual stat
+// and preview after declining each exit.
 async function checkDiscardDraft(page, lang) {
   const creator = page.locator('#character-creator');
   const strength = page.locator('[data-id=strength] .cg-value');
@@ -96,7 +97,15 @@ async function checkDiscardDraft(page, lang) {
   await page.keyboard.press('u');
   await page.locator('#cg-tab-points[aria-current]').waitFor();
   await page.keyboard.press('Escape');
-  assert(!await creator.isVisible());
+  await no.waitFor();
+  assert.equal(await page.locator('#cg-discard-title').innerText(),
+    lang === 'ko' ? '메인 메뉴로 돌아갑니까?' : 'Return to main menu?');
+  await page.keyboard.press('N');
+  assert(await creator.isVisible());
+  await page.locator('#cg-back').click();
+  await no.waitFor();
+  await page.keyboard.press('Y');
+  await creator.waitFor({ state: 'hidden' });
   await page.keyboard.press('u');
   await page.locator('#cg-tab-points[aria-current]').waitFor();
   for (const key of ['4', '+', '3', '4', '8']) await page.keyboard.press(key);
@@ -133,7 +142,9 @@ async function checkDiscardDraft(page, lang) {
   await page.keyboard.press('+');
   await page.keyboard.press('-');
   await page.keyboard.press('Escape');
-  assert(!await creator.isVisible());
+  await no.waitFor();
+  await page.keyboard.press('Y');
+  await creator.waitFor({ state: 'hidden' });
 }
 
 async function translateFocused(page, selector, lang) {
@@ -463,10 +474,12 @@ async function lobby(browser, dir) {
     await page.locator('.cg-pick').filter({ hasText: '서윤' }).click();
     await checkJudo(page);
     await page.locator('#cg-close').click();
+    await page.locator('#cg-discard-yes').click();
     await page.locator('[data-creation=random]').click();
     await page.locator('#cg-next:enabled').waitFor();
     assert.equal(await page.inputValue('#cg-name') === '', false);
     await page.locator('#cg-close').click();
+    await page.locator('#cg-discard-yes').click();
     await page.locator('[data-creation=custom]').click();
     await page.locator('#cg-tab-overview').click();
     await page.locator('#cg-name').fill('서윤');
@@ -1127,6 +1140,7 @@ async function playNow(browser, dir) {
       await page.locator('#cg-next:enabled').waitFor();
       assert(await page.locator('#cg-name').isEditable());
       await page.locator('#cg-close').click();
+      await page.locator('#cg-discard-yes').click();
       assert.deepEqual(starts, []);
       assert(!existsSync(save));
 
@@ -1314,6 +1328,7 @@ async function solo(browser, dir) {
       await page.locator('#cg-next:enabled').click();
       await page.locator('.cg-feedback').filter({ hasText: /replace/i }).waitFor();
       await page.locator('#cg-close').click();
+      await page.locator('#cg-discard-yes').click();
     }
     await page.keyboard.press('u');
     await page.locator('[data-id=free] .cg-pick').click();
@@ -1803,8 +1818,37 @@ async function examinePatient(browser, dir) {
   });
 }
 
+// A BN map with a visible, disabled turret isolates proximity from damage.
+async function importedWait(browser, dir) {
+  const save = join(dir, 'bn', 'test.sav');
+  const maps = join(dir, 'bn', 'maps', '0.0.0');
+  mkdirSync(maps, { recursive: true });
+  const world = {
+    turn: 43200,
+    player: {
+      name: 'Rowan', abs_pos: [2, 2, 0], str_max: 8, dex_max: 8, int_max: 8, per_max: 8,
+      stamina: 8000, worn: [{ typeid: 'wristwatch' }],
+    },
+    active_monsters: [{
+      typeid: 'mon_turret_light', pos_abs: [3, 2, 0], hp: 15,
+      special_attacks: { gun: { enabled: false, cooldown: 0 } },
+    }],
+  };
+  writeFileSync(save, '# version 30\n' + JSON.stringify(world));
+  writeFileSync(join(maps, '0.0.0.map'), JSON.stringify([
+    { version: 30, coordinates: [0, 0, 0], terrain: [['t_floor', 144]] },
+  ]));
+  const args = ['--web', '127.0.0.1:0', '--lang', 'en', '--seed', '42', '--import-bn-world', save];
+  await withServer(browser, dir, args, async ({ context, origin }) => {
+    const { page, messages, errors } = await visit(context, origin);
+    await waitFor(() => messages.at(-1)?.snapshot.hud?.clock, 'imported clock');
+    await checkImportedWait(page, messages);
+    assert.deepEqual(errors, []);
+  });
+}
+
 await withBrowsers(async (browser, name) => {
-  for (const test of [lobby, solo, playNow, guestRoll, crossMapBoundary, modSettings, targeting, dialogue, examinePatient, companionArmor]) {
+  for (const test of [lobby, solo, playNow, guestRoll, crossMapBoundary, modSettings, targeting, dialogue, examinePatient, companionArmor, importedWait]) {
     const dir = mkdtempSync(join(tmpdir(), 'crt-creation-'));
     try {
       await test(browser, dir);

@@ -11,6 +11,7 @@ pub(super) use evolution::NativeEvolution;
 pub(super) use options::NativeOptions;
 mod item_state;
 mod items;
+pub(super) use items::IN_HAND;
 use items::{children, count, read_shield_side, Inventory};
 mod lua_state;
 pub(super) use lua_state::LuaState;
@@ -676,12 +677,7 @@ impl BnSave {
             .weapon
             .filter(|w| w["typeid"] != "null" && !mech_weapon.is_some_and(|id| w["typeid"] == id))
         {
-            items.push(inventory.profile_item(
-                &weapon,
-                Some("auto_wield"),
-                items.len(),
-                &mut cages,
-            )?);
+            items.push(inventory.profile_item(&weapon, Some(IN_HAND), items.len(), &mut cages)?);
         }
         for row in &player.inv {
             items.push(inventory.profile_item(
@@ -759,7 +755,9 @@ impl BnSave {
             wave: Some(wave),
             cataclysm: Some(root["calendar_start"].as_i64().unwrap_or(0)),
             // BN's ON (1) and STOP (2) both check threats before the next step.
-            safe_mode: native_world && matches!(root["run_mode"].as_i64(), Some(1 | 2)),
+            // `game::unserialize` turns OFF (0) on when the option SAFEMODE is
+            // on, as it is by default. A world has no copy of that option.
+            safe_mode: native_world && matches!(root["run_mode"].as_i64(), Some(0..=2)),
             statistics,
             loot_zones: LootZones::default(),
             memory: nearby::Memory::default(),
@@ -1671,7 +1669,7 @@ impl World<'_> {
             }
             equipment
         } else {
-            next.equip_profile(&save.profile)?
+            next.equip_saved_profile(&save.profile)?
         };
         next.enable_needs()?;
         if let Some(actors) = &save.actors {

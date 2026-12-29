@@ -4,7 +4,8 @@ use std::{collections::BTreeMap, rc::Rc};
 
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{
-    Action, Direction, ItemInstance, Outcome, PickupGear, Point, TransferPlace as Place, World,
+    Action, Direction, ItemInstance, Outcome, PickupGear, PickupProblem, Point,
+    TransferPlace as Place, World,
 };
 use serde::{Deserialize, Serialize};
 
@@ -15,7 +16,7 @@ use crate::{
         transfer, Notice,
     },
     messages::Message,
-    view::marks::Tone,
+    view::{marks::Tone, Language},
 };
 
 #[cfg(test)]
@@ -51,11 +52,12 @@ pub(crate) struct Overflow {
 
 /// The legacy nearby list folds letter case. Give each explicit outcome
 /// its own replay key, keeping the old comma, id and dot unchanged.
-const GEAR_KEYS: [(char, PickupGear); 4] = [
+const GEAR_KEYS: [(char, PickupGear); 5] = [
     ('e', PickupGear::Wear),
     ('x', PickupGear::Wield),
     ('+', PickupGear::StowAndWield),
     ('-', PickupGear::DropAndWield),
+    ('_', PickupGear::Spill),
 ];
 
 pub(super) fn recorded_gear(key: char) -> Option<PickupGear> {
@@ -69,6 +71,14 @@ impl Overflow {
         match self.materials {
             Some(amount) => format!("overflow/{id}/{old}/{amount}/{key}"),
             None => format!("overflow/{id}/{old}/{key}"),
+        }
+    }
+
+    /// Why the survivor cannot simply take it.
+    pub(crate) fn problem(self, world: &World, id: u64) -> Option<PickupProblem> {
+        match self.materials {
+            Some(amount) => world.material_problem(id, amount),
+            None => world.pickup_problem(id),
         }
     }
 
@@ -93,15 +103,16 @@ impl Overflow {
             Some(choices) => choices.contains(&gear),
             None => matches!(
                 world.pickup_equip_preview(id, gear),
-                Outcome::Worn(_) | Outcome::Wielded(_)
+                Outcome::Worn(_) | Outcome::Wielded(_) | Outcome::PickedUp(_)
             ),
         };
         let choices = if self.disposing {
-            [('1', can(StowAndWield)), ('2', can(DropAndWield))]
+            vec![('1', can(StowAndWield)), ('2', can(DropAndWield))]
         } else {
-            [
+            vec![
                 ('W', can(Wear)),
                 ('w', can(Wield) || can(StowAndWield) || can(DropAndWield)),
+                ('s', can(Spill)),
             ]
         };
         choices
@@ -981,15 +992,6 @@ impl Session<'_> {
         materials: Option<u32>,
     ) -> bool {
         let world = &self.mission.world;
-        let preview = if materials.is_some() {
-            Outcome::NoStorage
-        } else {
-            world.pickup_preview(id)
-        };
-        let equips = matches!(preview, Outcome::Worn(_) | Outcome::Wielded(_));
-        if !equips && !matches!(preview, Outcome::NoStorage | Outcome::HandsBusy) {
-            return false;
-        }
         let choice = Overflow {
             at: world
                 .instance(id)
@@ -999,15 +1001,39 @@ impl Session<'_> {
             disposing: false,
             materials,
         };
+        let Some(problem) = choice.problem(world, id) else {
+            return false;
+        };
         if choice.keys(world, id).is_empty() {
-            if equips || materials.is_some() {
-                self.observe_message(Message::new(
+            let equips = matches!(
+                world.pickup_preview(id),
+                Outcome::Worn(_) | Outcome::Wielded(_)
+            );
+            let message = match problem {
+                PickupProblem::Filled => {
+                    let data = world.map().catalog();
+                    let kind = world.instance(id).expect("checked pickup").kind;
+                    let name = |lang: Language| lang.item_name_by_id(data, world.item_id(kind));
+                    let [ko, en] = [Language::Ko, Language::En].map(name);
+                    Message::new(
+                        Tone::Warn,
+                        &format!("{ko}(이)가 비어 있지 않으면 보관할 수 없습니다."),
+                        &format!("Can't stash {en} while it's not empty"),
+                    )
+                }
+                PickupProblem::TooHeavy if materials.is_some() => {
+                    Message::new(Tone::Warn, "너무 무겁습니다.", "It is too heavy.")
+                }
+                PickupProblem::NoRoom if equips || materials.is_some() => Message::new(
                     Tone::Warn,
                     "수납 공간이 부족하고 장비할 수도 없습니다.",
                     "You have no room to store or equip that item.",
-                ));
-            }
-            return equips || materials.is_some();
+                ),
+                // The pickup itself is refused and says why.
+                _ => return false,
+            };
+            self.observe_message(message);
+            return true;
         }
         if !offered_swap {
             pending.marks.insert(id, remaining);
@@ -1050,6 +1076,7 @@ impl Session<'_> {
             'w' => PickupGear::Wield,
             '1' => PickupGear::StowAndWield,
             '2' => PickupGear::DropAndWield,
+            's' => PickupGear::Spill,
             _ => bail!("invalid pickup choice"),
         };
         let at = world.player();
@@ -1112,7 +1139,10 @@ impl Session<'_> {
             && world.active_zone() == zone
             && matches!(
                 self.mission.last,
-                Some((Outcome::Worn(_) | Outcome::Wielded(_), _))
+                Some((
+                    Outcome::Worn(_) | Outcome::Wielded(_) | Outcome::PickedUp(_),
+                    _
+                ))
             )
             && !world.pickup_interrupted(start)
             && pending.valid_source(world, Mode::Nearby)
@@ -1252,7 +1282,7 @@ impl Session<'_> {
                         }
                         continue;
                     }
-                    Some(Outcome::NoStorage) => {
+                    Some(Outcome::NoStorage | Outcome::TooHeavy) => {
                         self.ask_pickup_capacity(
                             ids[0],
                             remaining,
@@ -1261,14 +1291,6 @@ impl Session<'_> {
                             offered_swap,
                             Some(amount),
                         );
-                        return Ok(());
-                    }
-                    Some(Outcome::TooHeavy) => {
-                        self.observe_message(Message::new(
-                            Tone::Warn,
-                            "너무 무겁습니다.",
-                            "It is too heavy.",
-                        ));
                         return Ok(());
                     }
                     _ => {}

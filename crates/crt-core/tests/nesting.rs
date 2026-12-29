@@ -2,8 +2,9 @@
 
 use crt_core::{
     vehicles::{Cooling, VehicleAction},
-    Action::{Pickup, ToggleInstance},
-    Calendar, Catalog, Direction, MapSpec, NestDenial, Point, Survivor, Wave, World,
+    Action::{EquipPickup, Pickup, ToggleInstance},
+    Calendar, Catalog, Direction, MapSpec, NestDenial, Outcome, PickupGear, PickupProblem, Point,
+    Survivor, Wave, World,
 };
 use serde_json::{json, Value};
 use std::{path::Path, sync::OnceLock};
@@ -586,6 +587,101 @@ fn a_save_keeps_what_no_player_could_put_there() {
     let opened = data.item_kind("bag_plastic").unwrap();
     assert_eq!(w.instance(parents[3]).unwrap().kind, opened);
     reload(&data, &w);
+}
+
+/// BN asks before a filled bucket goes into storage. What: the answers to that
+/// question. Why: a pickup used to pour the planks out without a word. How:
+/// spill one bucket into a coat with room, take another one in the hands, where
+/// it keeps its plank, and stow it, which empties it. A third goes with too
+/// little room for its plank, which then stays on the ground.
+#[test]
+fn a_filled_bucket_is_spilled_or_held() {
+    let data = catalog();
+    let filled = || {
+        let mut w = world(&data);
+        wear(&mut w);
+        let own = carry(&mut w, "box_small");
+        let filler = carry(&mut w, "screwdriver");
+        w.put_in(filler, own).unwrap();
+        let bucket = put(&mut w, EAST, "bucket");
+        let plank = put(&mut w, EAST, "2x4");
+        let mut saved = save(&w);
+        stuff(&mut saved, bucket, plank);
+        let w = load(&data, Wave::CURRENT, &saved).unwrap();
+        assert_eq!(inside(&w, bucket), [plank]);
+        (w, bucket, plank)
+    };
+    let (mut w, bucket, plank) = filled();
+    assert_eq!(w.pickup_problem(bucket), Some(PickupProblem::Filled));
+    assert_eq!(w.pickup_problem(plank), None);
+    assert_eq!(w.first_content(bucket), data.item_kind("2x4"));
+    let spill = w.apply(EquipPickup(bucket, PickupGear::Spill));
+    assert!(matches!(spill, Outcome::PickedUp(_)), "{spill:?}");
+    assert!(inside(&w, bucket).is_empty());
+    for id in [bucket, plank] {
+        assert_eq!(w.instance(id).unwrap().position, None);
+    }
+    reload(&data, &w);
+
+    let (mut w, bucket, plank) = filled();
+    let held = w.apply(EquipPickup(bucket, PickupGear::Wield));
+    assert!(matches!(held, Outcome::Wielded(_)), "{held:?}");
+    assert_eq!(w.weapon_instance(), Some(bucket));
+    let mut w = reload(&data, &w);
+    assert_eq!(inside(&w, bucket), [plank]);
+    assert!(w.stow_spills(bucket));
+    w.apply(ToggleInstance(bucket));
+    assert_eq!(w.weapon_instance(), None);
+    assert!(inside(&w, bucket).is_empty());
+    assert_eq!(w.instance(plank).unwrap().position, Some(HERE));
+    reload(&data, &w);
+
+    // Sixty litres of pockets hold the bucket, but not the plank as well.
+    let (mut w, bucket, plank) = filled();
+    while w.load().volume_ml + 5000 + 4400 <= w.load().storage_ml {
+        carry(&mut w, "box_small");
+    }
+    w.apply(EquipPickup(bucket, PickupGear::Spill));
+    assert_eq!(w.instance(bucket).unwrap().position, None);
+    assert_eq!(w.instance(plank).unwrap().position, Some(HERE));
+    reload(&data, &w);
+
+    // BN disables the choice when the empty bucket does not fit either.
+    let (mut w, bucket, _) = filled();
+    while w.load().volume_ml + 5000 <= w.load().storage_ml {
+        carry(&mut w, "box_small");
+    }
+    assert_eq!(w.pickup_problem(bucket), Some(PickupProblem::Filled));
+    let spill = w.pickup_equip_preview(bucket, PickupGear::Spill);
+    assert_eq!(spill, Outcome::NoStorage);
+}
+
+/// BN's automatic pickup leaves a filled bucket without a question. Step on
+/// one filled and one empty bucket with a rule for buckets: only the empty one
+/// may go into the coat, and the other keeps its plank.
+#[test]
+fn automatic_pickup_leaves_a_filled_bucket() {
+    let data = catalog();
+    let mut w = world(&data);
+    wear(&mut w);
+    let own = carry(&mut w, "box_small");
+    let filler = carry(&mut w, "screwdriver");
+    w.put_in(filler, own).unwrap();
+    let [full, empty] = ["bucket", "bucket"].map(|id| put(&mut w, EAST, id));
+    let plank = put(&mut w, EAST, "2x4");
+    w.nest_test_item(plank, full);
+    w.set_auto_pickup_enabled(true).unwrap();
+    w.add_pickup_rule(crt_core::PickupRule {
+        pattern: "bucket".into(),
+        enabled: true,
+        ..Default::default()
+    })
+    .unwrap();
+    let step = w.apply(crt_core::Action::Step(Direction::East));
+    assert_eq!(step, Outcome::Moved);
+    assert_eq!(w.instance(empty).unwrap().position, None);
+    assert_eq!(w.instance(full).unwrap().position, Some(EAST));
+    assert_eq!(inside(&w, full), [plank]);
 }
 
 /// A package inside another item opens too. A unit test beside the rule fills

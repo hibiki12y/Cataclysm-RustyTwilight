@@ -134,7 +134,7 @@ impl Walk {
                 .neighbor(direction)?;
             let opening = world.can_operate_neighbor_door(direction, true)
                 && game.mission.region_exit(direction) != Some(here);
-            Self::crossing_key(game, window, direction, at, opening)
+            Self::crossing_key(game, window, (direction, at), opening, false)
         });
         key.is_none().then_some(RouteStop::Blocked)
     }
@@ -142,12 +142,13 @@ impl Walk {
     /// Check the current view again, then try just the crossing on a copy.
     /// Unvisited terrain has no population until this step. A blocked landing,
     /// a newly drawn trap or a nearby enemy stops the walk before the real key.
+    /// A trip only stops for a creature on the landing itself.
     pub(super) fn crossing_key(
         game: &Session,
         window: MapWindow,
-        direction: Direction,
-        at: Point,
+        (direction, at): (Direction, Point),
         opening: bool,
+        trip: bool,
     ) -> Option<char> {
         let world = &game.mission.world;
         let here = world.player();
@@ -160,9 +161,10 @@ impl Walk {
             return None;
         }
         let next = window.relative(at)?;
-        if enemy_near(world, next.map(i32::from)) {
+        if !trip && enemy_near(world, next.map(i32::from)) {
             return None;
         }
+        let reach = u16::from(!trip);
         let mut visible = false;
         for square in world.gaze().scenario_edges(game.mission.scenario_maps()?) {
             if let EdgeSquare::Shown {
@@ -170,8 +172,8 @@ impl Walk {
             } = square
             {
                 if objects.monster.is_some()
-                    && at[0].abs_diff(next[0]) <= 1
-                    && at[1].abs_diff(next[1]) <= 1
+                    && at[0].abs_diff(next[0]) <= reach
+                    && at[1].abs_diff(next[1]) <= reach
                 {
                     return None;
                 }
@@ -219,7 +221,7 @@ impl Walk {
             || landed.trap_alert()
             || landed.damage_taken() > 0
             || landed.last_hit_part().is_some()
-            || danger(&trial, landed.player()).is_some()
+            || danger(&trial, landed.player()).is_some_and(|stop| !trip || stop != RouteStop::Enemy)
         {
             return None;
         }

@@ -1089,8 +1089,8 @@ export function renderSidebar(els, state, handlers = {}) {
     els.logTitle.onclick = handlers.onOpenLog ?? null;
   }
   if (els.messageLog) {
-    const serverMsgs = Array.isArray(snapshot?.messages) && snapshot.messages.length > 0 ? snapshot.messages : null;
-    const rawEntries = serverMsgs ?? (Array.isArray(state.logs) ? state.logs : []);
+    // Only what the server logged. The status line repeats hints and results that BN keeps out of the log.
+    const rawEntries = Array.isArray(snapshot?.messages) ? snapshot.messages : [];
     const bindings = canSendCommand(state.role) && prefs?.keymap !== 'crt' &&
       snapshot?.overmap_mini?.kind === 'scenario' && prefs?.bindings;
     const slice =
@@ -1098,13 +1098,7 @@ export function renderSidebar(els, state, handlers = {}) {
     els.messageLog.textContent = '';
     for (const entry of slice) {
       const li = document.createElement('li');
-      const tone = entry.tone
-        ? safeTone(entry.tone)
-        : entry.kind === 'event'
-          ? 'warn'
-          : entry.kind === 'refused'
-            ? 'danger'
-            : 'plain';
+      const tone = entry.tone ? safeTone(entry.tone) : 'plain';
       li.className = logLineClass(tone, entry.age);
       const message = warningKeys(String(entry.text ?? ''), bindings);
       li.appendChild(el('span', '', redactApproxClockText(message, approxActive)));
@@ -3948,6 +3942,9 @@ export function resetTravelDialog(modal) {
 function travelStatus(sheet, t) {
   const { path, error } = sheet.travel;
   if (error === 'blocked') return t('지금은 이동할 수 없습니다.', 'You cannot travel right now.');
+  if (error === 'dangerous') {
+    return t('목적지가 직접 표시한 위험 구역 안에 있습니다.', 'That destination is inside a danger area you marked.');
+  }
   if (error === 'unreachable') return t('목적지까지 가는 경로가 없습니다.', 'No route to that destination.');
   if (!path.length) return '';
   const [x, y, z] = path.at(-1);
@@ -3963,7 +3960,7 @@ function travelDialog(modal, snapshot, lang, handlers) {
   const { sheet } = state;
   const t = (ko, en) => tr(lang, ko, en);
   const title = sheet ? t('목적지까지 이동하시겠습니까?', 'Travel to this destination?')
-    : t('자동 이동을 취소하시겠습니까?', 'Cancel Auto-move?');
+    : snapshot.status.route.stop_question;
   const commandFor = yes => sheet ? overmapTravelCommand(sheet, yes)
     : { cmd: 'answer_stop', serial: state.stop, yes };
   const dialog = el('dialog', 'om-note-dialog om-travel-dialog');
@@ -4269,7 +4266,8 @@ function overmapSidebar(modal, snapshot, tools, lang, handlers) {
   const line = (cls, text) => side.appendChild(el('div', cls, text));
   if (tiles.place) line('bn-fg-white', tiles.place);
   else line('bn-fg-dgray', t('# 조사되지 않음', '# Unexplored'));
-  const target = sheet.waypoint ?? tiles.mission;
+  // The waypoint has its own line beside the controls, as in BN.
+  const target = tiles.mission;
   if (target) {
     line('bn-fg-white om-bn-gap', t('활성화된 임무까지 거리', 'Distance to active mission:'));
     const distance = Math.max(Math.abs(target[0] - cx), Math.abs(target[1] - cy), Math.abs(target[2] - z));
@@ -6591,13 +6589,7 @@ export function renderLogModal(logModal, open, entries, lang, approxActive, hand
         li.appendChild(el('span', 'log-age bn-fg-lblue', age === before ? '' : age));
         before = age;
       }
-      const tone = entry.tone
-        ? safeTone(entry.tone)
-        : entry.kind === 'event'
-          ? 'warn'
-          : entry.kind === 'refused'
-            ? 'danger'
-            : 'plain';
+      const tone = entry.tone ? safeTone(entry.tone) : 'plain';
       li.className = tone === 'plain' ? '' : `log-${tone}`;
       const message = warningKeys(String(entry.text ?? ''), handlers?.bindings);
       li.appendChild(el('span', '', redactApproxClockText(message, approxActive)));

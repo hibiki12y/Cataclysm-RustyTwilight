@@ -737,5 +737,6 @@ impl World<'_> {
         let any = gear.ids().next().is_some();
         self.npc_mut(id).gear = any.then_some(gear);
         self.refresh_companion_layers(id);
+        self.put_away_resident_drinks(id);
     }
 }

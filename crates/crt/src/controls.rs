@@ -381,6 +381,8 @@ pub struct Session<'a> {
     pub sleeping: bool,
     /// The wait menu shows the hours of the alarm clock.
     pub alarm_menu: bool,
+    /// An imported wait recorded before close enemies could leave a question.
+    replay_stops_wait: bool,
     /// The treatment screen applies carried disinfectant instead of bandages.
     pub treat_disinfect: bool,
     pub(crate) notice: Option<Notice>,
@@ -481,6 +483,7 @@ impl<'a> Session<'a> {
             theft_answer: None,
             sleeping: false,
             alarm_menu: false,
+            replay_stops_wait: false,
             treat_disinfect: false,
             notice: None,
             refused: None,
@@ -842,6 +845,8 @@ impl<'a> Session<'a> {
         if matches!(action, Action::Aim(_)) {
             self.commands.push('*');
         }
+        // What stands in the way can walk off while the try takes time.
+        let drag = vehicles::grab::warning(&self.mission.world, action);
         if let Action::Sleep(moves) = action {
             self.start_sleep(moves);
         } else {
@@ -880,24 +885,26 @@ impl<'a> Session<'a> {
             } else {
                 None
             };
+            let mut warning = None;
             if outcome == Outcome::Blocked {
                 if let Some(message) = nudge {
                     self.observe_message(message);
                     return;
                 }
-                if let Some(message) = door_warning(&self.mission.world, action)
+                warning = door_warning(&self.mission.world, action)
                     .or_else(|| friend_warning(&self.mission.world, action))
                     .or_else(|| seat_warning(&self.mission.world, action))
-                    .or_else(|| vehicles::grab::warning(&self.mission.world, action))
-                {
-                    self.tell(message);
-                }
+                    .or(drag);
             }
+            // A commit clears the old report, so a try that took time tells
+            // its reason after it.
             if record_result {
                 self.commit_commands();
-                if let Some(message) = nudge {
-                    self.tell(message);
-                }
+            }
+            if let Some(message) = nudge.or(warning) {
+                self.tell(message);
+            }
+            if record_result {
                 self.tell_rolled();
             }
         }
@@ -1188,7 +1195,9 @@ impl<'a> Session<'a> {
     }
 
     fn key_from(&mut self, key: char, origin: KeyOrigin) -> Result<()> {
-        self.dispatch_key(key, origin)?;
+        let result = self.dispatch_key(key, origin);
+        self.replay_stops_wait = false;
+        result?;
         self.settle()?;
         Ok(())
     }
@@ -1406,6 +1415,9 @@ impl<'a> Session<'a> {
             // and replayed southward steps keep their original meaning.
             (true, Mode::Move, 'X') => return self.open_panel(look::SMASH.id),
             (true, Mode::Move, 'G') => {
+                if self.release_grab()? {
+                    return Ok(());
+                }
                 return self
                     .open_panel(vehicles::handling::PANEL.id)
                     .map_err(|error| {
@@ -1736,7 +1748,11 @@ impl<'a> Session<'a> {
                 && (self.mode == Mode::Overmap
                     || self.mission.phase != crate::mission::Phase::Dead) =>
             {
-                self.map_travel.clear();
+                self.map_travel.put_away();
+                // The survivor walked there by hand in the meantime.
+                if self.map_travel.path.last() == Some(&self.overmap_player()) {
+                    self.map_travel.clear();
+                }
                 self.mode = if self.mode == Mode::Overmap {
                     Mode::Move
                 } else {
@@ -1877,6 +1893,9 @@ impl<'a> Session<'a> {
             // command after it was chosen without it.
             self.leave_sleep_question();
             self.leave_interrupt_question();
+            self.replay_stops_wait = self.mode == Mode::Rest
+                && matches!(key, '1'..='8')
+                && !answer_follows(characters.clone());
             // Closing the test results costs no moves and is absent from the replay.
             if self.mode == Mode::Panel && self.panel.id == powers::blood::PANEL.id {
                 self.cancel();
@@ -1902,6 +1921,8 @@ impl<'a> Session<'a> {
                     };
                     record.push(next);
                 }
+                self.replay_stops_wait =
+                    record.starts_with("{interrupted:") && !answer_follows(characters.clone());
                 self.notice = None;
                 self.replay_stops_sleep = (record.starts_with("{sleep:")
                     || record.starts_with("{sleep-question:"))
@@ -1919,21 +1940,15 @@ impl<'a> Session<'a> {
                 self.replay_stops_sleep = false;
                 result.with_context(|| format!("replay character {}", i + 1))?;
             }
-            // Before alarm questions, a ringing clock ended the wait. Only
-            // a recorded answer immediately after it can resume that wait.
+            // A ringing alarm used to end the wait without a question.
             if self
                 .scenario_controls
                 .interrupted
                 .as_ref()
                 .is_some_and(|q| q.kind == interrupt::Distraction::Alert)
+                && !answer_follows(characters.clone())
             {
-                let mut next = characters
-                    .clone()
-                    .map(|(_, key)| key)
-                    .skip_while(|key| key.is_whitespace());
-                if !"{interrupted:".chars().all(|key| next.next() == Some(key)) {
-                    self.scenario_controls.interrupted = None;
-                }
+                self.scenario_controls.interrupted = None;
             }
         }
         ensure!(
@@ -2035,4 +2050,13 @@ fn door_warning(world: &World<'_>, action: Action) -> Option<Message> {
         DoorRefusal::Locked => ("문이 잠겨 있습니다.", "The door is locked."),
     };
     Some(Message::new(Tone::Warn, ko, en))
+}
+
+/// A following answer distinguishes old, automatically stopped waits from
+/// waits where the player chose what to do after the interruption.
+fn answer_follows(keys: impl Iterator<Item = (usize, char)>) -> bool {
+    let mut next = keys
+        .map(|(_, key)| key)
+        .skip_while(|key| key.is_whitespace());
+    "{interrupted:".chars().all(|key| next.next() == Some(key))
 }

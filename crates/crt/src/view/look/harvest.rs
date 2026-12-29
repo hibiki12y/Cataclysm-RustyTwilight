@@ -1,7 +1,7 @@
 //! Extra information for the visible terrain and furniture tabs of LOOK.
 
 use super::Look;
-use crt_core::Definition;
+use crt_core::{Deconstruct, Definition};
 
 impl Look<'_, '_> {
     /// Keep the season highlight in a plain-text snapshot by putting the
@@ -57,5 +57,42 @@ impl Look<'_, '_> {
             detail.push_str(if index == 0 { "  " } else { "  |  " });
             detail.push_str(&format!("{}: {}", seasons.join(", "), drops.join(", ")));
         }
+    }
+
+    /// What taking the tile apart can give, in the words of BN's
+    /// `map_data_common_t::extended_description`. It names no numbers.
+    pub(super) fn describe_takedown(&self, block: Option<&Deconstruct>, detail: &mut String) {
+        let Some(block) = block else {
+            return;
+        };
+        let catalog = self.world().map().catalog();
+        let mut names = Vec::new();
+        for (id, ..) in block.ranges(catalog) {
+            let name = catalog
+                .item_definition(&id)
+                .map_or(id.as_str(), |def| {
+                    self.view.language.item_name_count(def, 1)
+                })
+                .to_owned();
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        if !detail.is_empty() {
+            detail.push_str("  ·  ");
+        }
+        if names.is_empty() {
+            detail.push_str(self.tr(
+                "분해할 수 있지만, 쓸만한 것을 얻지는 못할 것입니다.",
+                "It can be deconstructed, but won't yield any resources.",
+            ));
+            return;
+        }
+        detail.push_str(self.tr(
+            "분해하여 이하의 물품들을 얻을 수 있습니다:",
+            "You could deconstruct it to get some of those items:",
+        ));
+        detail.push_str("  ");
+        detail.push_str(&names.join(", "));
     }
 }

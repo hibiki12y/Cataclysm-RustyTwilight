@@ -393,7 +393,10 @@ fn an_indivisible_pack_counts_as_one_drop() {
 
 /// a1e60dc856 saved this open list after Right marked both curtain nails.
 /// Its one physical pack and a new mark of one nail must stay distinct
-/// through two saves, confirmation and replay from the same shelter.
+/// through two saves, confirmation and replay from the same shelter. The
+/// curtain line in the loaded log keeps the words of the release that wrote
+/// it, so the last comparison leaves out the texts of the log. The marks,
+/// ids, clock and everything else in the save must be equal.
 #[test]
 fn an_old_pending_pack_and_one_new_charge_resume_differently() {
     let original = include_bytes!(concat!(
@@ -430,7 +433,20 @@ fn an_old_pending_pack_and_one_new_charge_resume_differently() {
         assert!(run.commands().ends_with(tail));
         let mut replay = Session::new(run.initial.clone());
         replay.replay(run.commands()).unwrap();
-        assert_same(&run, &replay, tail);
+        assert_eq!(run.commands(), replay.commands(), "{tail}");
+        let quiet = |game: &Session| {
+            let mut save: serde_json::Value = serde_json::from_slice(&encode(game)).unwrap();
+            let log = &mut save["game"]["state"]["messages"]["entries"];
+            for line in log.as_array_mut().unwrap() {
+                for language in ["ko", "en"] {
+                    let text = line["message"].get_mut(language);
+                    *text.expect("text of the log") = serde_json::Value::Null;
+                }
+            }
+            save["checksum"] = serde_json::Value::Null;
+            save
+        };
+        assert_eq!(quiet(&run), quiet(&replay), "{tail}");
     }
 }
 
