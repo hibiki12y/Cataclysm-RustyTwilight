@@ -530,9 +530,9 @@ fn pickup_overflow_wear_stow_and_drop_are_explicit_and_replayable() {
     reload(&old);
 }
 
-/// BN asks about an anvil that is too heavy and about a bucket with a rag in
+/// BN asks about an engine that is too heavy and about a bucket with a rag in
 /// it, before it looks at the room. What: the texts, the order and the keys of
-/// both questions. Why: the anvil was only refused, and the bucket lost its
+/// both questions. Why: the engine was only refused, and the bucket lost its
 /// contents without a word. How: answer each question in the browser's list,
 /// reload at the question, and replay the recorded commands from the start.
 #[test]
@@ -560,15 +560,15 @@ fn pickup_asks_about_heavy_items_and_filled_buckets() {
         (question.to_owned(), rows.collect())
     };
 
-    let (first, _, anvil) = start("anvil");
+    let (first, _, engine) = start("v12_combustion");
     let mut game = reload(&first);
     let mut desk = Table::new(&game);
     mark_sheets(&mut game, &mut desk);
     assert_eq!(
         labels(&game, Language::En),
         texts(
-            "The anvil is too heavy!",
-            &[('w', "Dispose of pocket knife and wield anvil")]
+            "The V12 engine is too heavy!",
+            &[('w', "Dispose of pocket knife and wield V12 engine")]
         )
     );
     assert!(labels(&game, Language::Ko)
@@ -576,7 +576,7 @@ fn pickup_asks_about_heavy_items_and_filled_buckets() {
         .ends_with("(은)는 너무 무겁다!"));
     let mut game = reload(&game);
     desk.type_keys("w2", &mut game);
-    assert_eq!(game.mission.world.weapon_instance(), Some(anvil));
+    assert_eq!(game.mission.world.weapon_instance(), Some(engine));
     let mut replay = reload(&first);
     replay.replay(game.commands()).unwrap();
     assert_same(&game, &replay, "heavy");

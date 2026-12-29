@@ -43,10 +43,10 @@ impl World<'_> {
         }
         if self.limited_inventory() {
             let load = self.load();
-            if !load.can_lift(weight, self.dangerous_pickups) {
+            if !load.can_lift(weight, self.lifts_overload()) {
                 return Some(Outcome::TooHeavy);
             }
-            if !load.can_store(weight, volume, self.dangerous_pickups) {
+            if !load.can_store(weight, volume, self.lifts_overload()) {
                 return Some(Outcome::NoStorage);
             }
         }

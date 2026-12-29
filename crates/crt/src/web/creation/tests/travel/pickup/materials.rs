@@ -66,19 +66,19 @@ fn picking_up_sheet_materials_costs_two_turns() {
 
 /// A pile that is too heavy gets the same question as one that does not fit.
 /// What: the text, the only answer and its replay. Why: the pile was refused
-/// with a message, although BN lets the hands take it. How: hold an anvil that
-/// already weighs more than the survivor can carry, mark three rags, and drop
-/// the anvil for them.
+/// with a message, although BN lets the hands take it. How: hold an engine
+/// that already weighs more than the survivor can lift, mark three rags, and drop
+/// the engine for them.
 #[test]
 fn a_material_pile_that_is_too_heavy_can_be_held() {
     let (mut game, here, _, _) = sheets(false, 0);
     let world = &mut game.mission.world;
-    let anvil = world.place_single_by_id(here, "anvil").unwrap();
+    let engine = world.place_single_by_id(here, "v12_combustion").unwrap();
     world.apply(crt_core::Action::EquipPickup(
-        anvil,
+        engine,
         crt_core::PickupGear::Wield,
     ));
-    assert_eq!(world.weapon_instance(), Some(anvil));
+    assert_eq!(world.weapon_instance(), Some(engine));
     for _ in 0..3 {
         world.place_single_by_id(here, "rag").unwrap();
     }
@@ -96,8 +96,8 @@ fn a_material_pile_that_is_too_heavy_can_be_held() {
     let held = world.instance(world.weapon_instance().unwrap()).unwrap();
     assert_eq!(world.item_id(held.kind), "rag");
     assert_eq!(world.item_units(held.id), 3);
-    let anvil = world.instance(anvil).unwrap();
-    assert_eq!(anvil.position, Some(world.player()));
+    let engine = world.instance(engine).unwrap();
+    assert_eq!(engine.position, Some(world.player()));
     let mut replay = reload(&first);
     replay.replay(game.commands()).unwrap();
     assert_same(&game, &replay, "heavy rags");

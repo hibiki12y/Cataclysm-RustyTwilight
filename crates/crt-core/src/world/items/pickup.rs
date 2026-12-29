@@ -27,7 +27,7 @@ impl World<'_> {
             return None;
         }
         let (weight, _) = self.dimensions(it);
-        if self.limited_inventory() && !self.load().can_lift(weight, self.dangerous_pickups) {
+        if self.limited_inventory() && !self.load().can_lift(weight, self.lifts_overload()) {
             return Some(PickupProblem::TooHeavy);
         }
         if self.filled_bucket(id) {

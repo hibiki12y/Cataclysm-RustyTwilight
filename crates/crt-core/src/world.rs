@@ -1696,6 +1696,7 @@ impl<'a> World<'a> {
         load: Load,
         reach: bool,
     ) {
+        self.note_overburden(load);
         let elapsed = self.thaw(elapsed);
         self.moves_charged = self.moves_charged.saturating_add(cost);
         let start = self.elapsed_moves;
