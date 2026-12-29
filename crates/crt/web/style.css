@@ -3724,6 +3724,30 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
 .pickup-sources { margin: auto; padding: 16px; display: grid; gap: 8px; }
 :is(.pickup-head, .pickup-keys) { display: none; }
 .pickup-quantity { color: var(--bn-yellow); margin-left: auto; white-space: nowrap; }
+.is-pickup .inventory-tools .pickup-quantity {
+  order: -1;
+  min-width: 44px;
+  min-height: 44px;
+  margin-left: 0;
+  justify-content: center;
+  color: var(--bn-yellow);
+}
+.is-pickup button[aria-haspopup="dialog"]:disabled { opacity: .6; }
+.pickup-amount {
+  width: min(24rem, 95vw);
+  max-height: 94dvh;
+  padding: 12px;
+  border: 1px solid var(--bn-gray);
+  background: var(--bn-black);
+  color: var(--bn-white);
+  font: var(--t, 14px)/1.5 var(--font-mono);
+}
+.pickup-amount::backdrop { background: rgb(0 0 0 / 65%); }
+.pickup-amount .dialog-title { margin: 0 auto 8px; white-space: normal; overflow-wrap: anywhere; }
+.pickup-amount :is(.control-btn, .edit-input) { min-height: 44px; min-width: 44px; font-size: 16px; touch-action: manipulation; }
+.pickup-amount .edit-input { text-align: center; }
+.pickup-amount .edit-input[aria-invalid=true] { border-color: var(--bn-lred); }
+.pickup-amount .dialog-actions .control-btn { flex: 1; }
 :is(.is-pickup, .is-multi) .inventory-row[aria-pressed=true] > span:nth-child(2),
 :is(.is-pickup, .is-multi) .inventory-row[aria-pressed=true] > span:nth-child(3) { color: var(--bn-lgreen); }
 .is-pickup .inventory-nav .inventory-primary { margin: 0; width: auto; min-width: max-content; }

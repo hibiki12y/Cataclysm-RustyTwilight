@@ -2536,6 +2536,9 @@ function liveRecipeKey(event) {
 window.addEventListener('keydown', (ev) => {
   stopEdgeScroll();
   if (framed || accessEnded || ev.defaultPrevented) return;
+  // While Apply awaits a reply, all controls are disabled and the browser
+  // can deliver the next key to the page instead of the quantity dialog.
+  if (snapshot?.inventory?.pickup && els.screenModal.querySelector('.pickup-amount')?.open) return;
 
   const player = canSendCommand(role);
   const prompt = localQuestion ?? snapshot;
