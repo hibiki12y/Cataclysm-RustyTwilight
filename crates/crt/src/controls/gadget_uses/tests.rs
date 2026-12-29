@@ -291,7 +291,7 @@ fn a_spray_can_paints_a_chosen_square() {
     check_frames(&game, said("칠하기", "Paint"));
     act(&mut table, &mut game, row, '.');
     keys(&mut table, &mut game, &format!("{way}."));
-    check_frames(&game, said("빨강", "red"));
+    check_frames(&game, said("빨간색", "red"));
     let red = page_row(&game, "red");
     act(&mut table, &mut game, red, '.');
     let mark = game.mission.world.tile_mark(at).unwrap();

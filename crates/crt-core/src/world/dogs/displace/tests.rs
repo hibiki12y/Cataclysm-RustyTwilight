@@ -131,9 +131,10 @@ fn an_enemy_still_takes_the_blow() {
     assert!(told(&mut w).is_empty());
 }
 
-/// An exchange must not drown a pet or drop it into a trap, and some allies
-/// cannot move at all. BN takes the moves of the failed step in the first
-/// case and none in the second. The survivor stays, and nobody is hurt.
+/// An exchange must not drown a pet, and some allies cannot move at all. Of
+/// all creatures only one that BN lets look out for traps keeps off a trap.
+/// BN takes the moves of a failed step in every case but that of the turret.
+/// The survivor stays, and nobody is hurt.
 #[test]
 fn a_friend_that_cannot_make_room_stops_the_step() {
     let mut cases = vec![
@@ -141,7 +142,7 @@ fn a_friend_that_cannot_make_room_stops_the_step() {
         ("turret", walk("mon_turret", "t_pavement"), false),
         ("planted", walk("mon_blood_sacrifice", "t_pavement"), true),
     ];
-    let mut trapped = walk("mon_dog", "t_pavement");
+    let mut trapped = walk("mon_science_bot", "t_pavement");
     trapped.put_trap(HERE, "tr_beartrap");
     assert!(trapped.dangerous_trap(HERE));
     cases.push(("trap", trapped, true));
@@ -165,6 +166,18 @@ fn a_friend_that_cannot_make_room_stops_the_step() {
         assert_eq!(told(&mut w), stuck, "{name}");
         unharmed(&w);
     }
+}
+
+/// BN `monster::will_move_to` lets a dog walk over a trap, known or not, so
+/// the exchange works there too. The trap then has its chance at the dog.
+#[test]
+fn a_dog_makes_room_even_over_a_trap() {
+    let mut w = walk("mon_dog", "t_pavement");
+    w.put_trap(HERE, "tr_beartrap");
+    assert_eq!(w.apply(Action::Step(Direction::East)), Outcome::Moved);
+    assert_eq!(w.player(), THERE);
+    assert_eq!(told(&mut w), [FriendMove::Displaced]);
+    assert_eq!(w.zombies[0].position, HERE);
 }
 
 /// The square of a friend is as dangerous as an empty one, so BN's question

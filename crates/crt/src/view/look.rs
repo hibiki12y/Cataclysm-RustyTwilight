@@ -88,12 +88,12 @@ fn direction_name(language: Language, bearing: Option<crt_core::Direction>) -> &
 fn condition_name(language: Language, condition: Condition) -> &'static str {
     let (ko, en) = match condition {
         Condition::Fine => ("멀쩡해 보임", "fine"),
-        Condition::Uninjured => ("다치지 않음", "uninjured"),
-        Condition::Light => ("가볍게 다침", "lightly injured"),
-        Condition::Moderate => ("다침", "moderately injured"),
-        Condition::Heavy => ("많이 다침", "heavily injured"),
-        Condition::Severe => ("심하게 다침", "severely injured"),
-        Condition::NearlyDead => ("죽기 직전", "nearly dead"),
+        Condition::Uninjured => ("부상을 입지 않음", "uninjured"),
+        Condition::Light => ("경미한 부상을 입음", "lightly injured"),
+        Condition::Moderate => ("상당한 부상을 입음", "moderately injured"),
+        Condition::Heavy => ("심한 부상을 입음", "heavily injured"),
+        Condition::Severe => ("극심한 부상을 입음", "severely injured"),
+        Condition::NearlyDead => ("사망 직전", "nearly dead"),
     };
     language.text(ko, en)
 }
@@ -117,11 +117,11 @@ fn pace_name(language: Language, pace: Pace) -> &'static str {
 fn wreckage_name(language: Language, state: Wreckage) -> &'static str {
     let (ko, en) = match state {
         Wreckage::Perfect => ("완벽함", "perfect"),
-        Wreckage::LikeNew => ("새것 같음", "like new"),
-        Wreckage::Dented => ("찌그러짐", "dented"),
-        Wreckage::Battered => ("낡음", "battered"),
-        Wreckage::Wrecked => ("대파됨", "wrecked"),
-        Wreckage::Destroyed => ("파괴됨", "destroyed"),
+        Wreckage::LikeNew => ("새 것 같음", "like new"),
+        Wreckage::Dented => ("찌그러진", "dented"),
+        Wreckage::Battered => ("너덜너덜", "battered"),
+        Wreckage::Wrecked => ("심하게 망가진", "wrecked"),
+        Wreckage::Destroyed => ("박살난", "destroyed"),
     };
     language.text(ko, en)
 }

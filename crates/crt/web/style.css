@@ -1946,6 +1946,11 @@ button.cs-box-title {
   padding: 4px 12px;
 }
 
+.dialog-btn.is-chosen {
+  background: var(--bn-lcyan);
+  color: var(--bn-black);
+}
+
 .dialog-hint {
   margin: 0;
   color: var(--bn-gray);

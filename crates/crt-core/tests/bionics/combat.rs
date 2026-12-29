@@ -627,7 +627,7 @@ fn bio_cqb_offers_styles_and_drops_them_on_power_off() {
 /// What: `bio_shockwave` pushes nearby residents and slams them into walls.
 /// Why: BN `explosion_funcs::shockwave` acts on NPCs as well as monsters. How:
 /// place a resident next to a wall within radius 3, fire `bio_shockwave`, and
-/// confirm the resident was hurt or pushed.
+/// confirm the resident was hurt or pushed. Then open a save of that turn.
 #[test]
 fn shockwave_pushes_and_hurts_residents_against_a_wall() {
     static PEOPLE: OnceLock<crt_core::community::CommunityCatalog> = OnceLock::new();
@@ -666,10 +666,15 @@ fn shockwave_pushes_and_hurts_residents_against_a_wall() {
     .unwrap();
     w.enable_community(people).unwrap();
     let id = w.spawn_npc("towner", Point { x: 4, y: 2 }).unwrap();
+    let mut copy = w.clone();
     let before = w.npc(id).unwrap().hp;
     w.use_bionic("bio_shockwave", None).unwrap();
     assert!(w.npc(id).map_or(true, |n| n.hp < before
         || n.position != Point { x: 4, y: 2 }));
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    let state = |w: &World<'_>| w.npc(id).map(|n| (n.position, n.hp));
+    assert_eq!(state(&copy), state(&w));
 }
 
 /// What: `bio_shockwave` and `bio_chain_lightning` ignore residents on other

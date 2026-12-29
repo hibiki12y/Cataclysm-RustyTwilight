@@ -17,7 +17,7 @@ use super::{
 use crate::{
     controls::{
         gadget_uses, tool_uses, treatment_choices,
-        uses::{gear_row, page_item, row, traps, used_action, PANEL},
+        uses::{consumed_use, gear_row, page_item, row, traps, used_action, PANEL},
         PanelMenu, Session,
     },
     messages::Message,
@@ -25,104 +25,104 @@ use crate::{
 
 /// Korean names for the menu texts of BN. Another text stays in English.
 const LABELS: &[(&str, &str)] = &[
-    ("Ask", "질문하기"),
-    ("Flip", "던지기"),
+    ("Ask", "묻기"),
+    ("Flip", "뒤집기"),
     ("Fold", "접기"),
     ("Unfold", "펼쳐놓기"),
     ("Get content", "내용물 꺼내기"),
-    ("Install bionic", "바이오닉 이식하기"),
+    ("Install bionic", "바이오닉 설치"),
     ("Mask scent", "체취 가리기"),
-    ("Create a moving hologram", "움직이는 홀로그램 만들기"),
+    ("Create a moving hologram", "움직이는 홀로그램 생성"),
     ("Take specimen sample", "복제 대상 샘플 획득"),
     (
         "Extract data from memory banks",
         "기억 저장소에서 정보 추출하기",
     ),
     ("Read", "읽기"),
-    ("Shave", "면도하기"),
-    ("Trim the hair", "머리 다듬기"),
-    ("Make it talk", "말하게 하기"),
-    ("Pack an item", "꾸리기"),
+    ("Shave", "면도"),
+    ("Trim the hair", "머리 깎기"),
+    ("Make it talk", "말 시키기"),
+    ("Pack an item", "물품 접기"),
     ("Ring", "울리기"),
     ("Roll die", "주사위 굴리기"),
-    ("Unfold", "펼치기"),
-    ("Unpack", "풀기"),
-    ("Activate", "작동"),
-    ("Activate Flashlight", "손전등 켜기"),
-    ("Capture/place", "가두기/내려놓기"),
-    ("Arm mininuke", "소형 핵폭탄 장전하기"),
+    ("Unpack", "개봉"),
+    ("Activate", "사용하기"),
+    ("Activate Flashlight", "손전등 활성화"),
+    ("Capture/place", "포획/배치하기"),
+    ("Arm mininuke", "소형핵 작동"),
     ("Breathe from it", "들이쉬기"),
     ("Cauterize", "지지기"),
     ("Close cover", "덮개 닫기"),
     ("Collapse", "접기"),
-    ("Consume", "복용"),
+    ("Consume", "섭취하기"),
     ("Cover head", "머리 덮기"),
-    ("Cover mouth", "입 가리기"),
+    ("Cover mouth", "입 덮기"),
     ("Deploy", "설치하기"),
-    ("Disarm bomb", "폭탄 해체"),
+    ("Detonate", "폭파"),
+    ("Disarm bomb", "폭탄 신관 비활성화"),
     ("Draw blood", "피 뽑기"),
     ("Electronic handcuffs", "전자 수갑"),
     ("Expand", "펼치기"),
     ("Feed it to a person", "사람에게 먹이기"),
     ("Fish", "낚시하기"),
-    ("Extend", "늘이기"),
-    ("Extinguish", "불 끄기"),
+    ("Extend", "펼치기"),
+    ("Extinguish", "끄기"),
     ("Heal", "치료"),
-    ("Inhale", "흡입"),
-    ("Inject", "투여"),
-    ("Light", "불 켜기"),
-    ("Light candy", "로켓 캔디에 불 붙이기"),
-    ("Light fuse", "도화선에 불 붙이기"),
-    ("Light rag", "심지에 불 붙이기"),
-    ("Light torch", "횃불 붙이기"),
+    ("Inhale", "흡인하기"),
+    ("Inject", "주사하기"),
+    ("Light", "불붙이기"),
+    ("Light candy", "불붙이기"),
+    ("Light fuse", "도화선 점화"),
+    ("Light rag", "불 붙이기"),
+    ("Light torch", "횃불 점화"),
     ("Light up", "불 붙이기"),
-    ("Light wood", "장작에 불 붙이기"),
+    ("Light wood", "불 붙이기"),
     ("Listen to music", "음악 듣기"),
-    ("Loosen", "느슨하게 하기"),
-    ("Loosen Limbs", "활대 풀기"),
-    ("Loosen Limbs (low)", "활대 풀기 (약)"),
-    ("Loosen Limbs (medium)", "활대 풀기 (중)"),
+    ("Loosen", "풀기"),
+    ("Loosen Limbs", "장력 줄이기"),
+    ("Loosen Limbs (low)", "장력 최저 수준으로 줄이기"),
+    ("Loosen Limbs (medium)", "장력 중간 수준으로 줄이기"),
     ("Lower", "내리기"),
     ("Make noise", "소리 내기"),
-    ("Meditate", "명상하기"),
+    ("Meditate", "명상"),
     ("Place", "설치하기"),
     ("Play a game", "게임하기"),
     ("Play a video game", "비디오 게임하기"),
     ("Play music", "연주하기"),
-    ("Plug in", "끼우기"),
+    ("Plug in", "귀마개 끼기"),
     ("Open cover", "덮개 열기"),
     ("Practise", "연습하기"),
-    ("Pull pin", "안전핀 뽑기"),
+    ("Pull pin", "핀 뽑기"),
     ("Put in the lenses", "렌즈 끼기"),
-    ("Put up", "텐트 치기"),
+    ("Put up", "세우기"),
     ("Raise", "올리기"),
     ("Release pheromones", "페로몬 분사"),
-    ("Retract", "줄이기"),
-    ("Roll up", "말아 두기"),
-    ("Strike the striker", "점화하기"),
+    ("Retract", "접기"),
+    ("Roll up", "말아 올리기"),
+    ("Strike the striker", "플레어 점화부 점화"),
     ("Switch regulator", "조절기 여닫기"),
-    ("Switch mode", "방식 바꾸기"),
+    ("Switch mode", "형태 변경"),
     ("Take a photo", "사진 찍기"),
     ("Tazer", "전기충격기"),
     ("Tighten", "조이기"),
-    ("Tighten Limbs (high)", "활대 조이기 (강)"),
-    ("Tighten Limbs (medium)", "활대 조이기 (중)"),
-    ("Tighten Limbs", "활대 조이기"),
-    ("Tip", "젖히기"),
+    ("Tighten Limbs (high)", "장력 최고 수준으로 늘리기"),
+    ("Tighten Limbs (medium)", "장력 중간 수준으로 늘리기"),
+    ("Tighten Limbs", "장력 늘리기"),
+    ("Tip", "기울이기"),
     ("Toggle UPS charging", "UPS 충전 전환"),
     ("Transform", "바꾸기"),
     ("Turn off", "끄기"),
-    ("Turn off flashlight", "손전등 끄기"),
+    ("Turn off flashlight", "손전등 앱 끄기"),
     ("Turn on", "켜기"),
-    ("Turn on flashlight", "손전등 켜기"),
+    ("Turn on flashlight", "손전등 앱 켜기"),
     ("Turn on screen light", "화면 켜기"),
-    ("Unplug", "빼기"),
-    ("Unroll", "펴기"),
-    ("Unwrap badge", "배지 포장 뜯기"),
-    ("Unzip", "지퍼 열기"),
+    ("Unplug", "귀마개 빼기"),
+    ("Unroll", "풀기"),
+    ("Unwrap badge", "배지 개봉"),
+    ("Unzip", "지퍼 내리기"),
     ("Use towel", "수건으로 닦기"),
     ("Wipe storage", "저장 공간 지우기"),
-    ("Wrap tighter", "더 단단히 감기"),
+    ("Wrap tighter", "싸매기"),
     ("Zip up", "지퍼 올리기"),
 ];
 
@@ -273,6 +273,20 @@ fn listed_gray(it: &ItemUse) -> bool {
     })
 }
 
+/// The names in `item_actions.json` of what a survivor swallows.
+fn consumed_label(language: Language, action: &UseAction) -> String {
+    let (ko, en) = match action.action.as_str() {
+        _ if action.label.is_some() => {
+            return label(language, action.label.as_deref().unwrap_or_default())
+        }
+        "INHALER" => ("흡인하기", "Inhale"),
+        "FLUMED" => ("복용하기", "Take"),
+        "BLECH" | "BLECH_BECAUSE_UNCLEAN" => ("마시기", "Drink"),
+        _ => ("섭취하기", "Consume"),
+    };
+    language.text(ko, en).to_owned()
+}
+
 /// BN `activatable_inventory_preset`: the ACTION cell and why an item with a
 /// single use refuses it now. `uses` holds the uses of all items.
 pub(crate) fn purpose(
@@ -295,6 +309,14 @@ pub(crate) fn purpose(
         return (tool.cells.into_iter().nth(1).unwrap_or_default(), denial);
     }
     match (own.as_slice(), gear) {
+        ([], None) if consumed_use(world, id).is_some() => {
+            let mut uses = consumed_use(world, id)
+                .into_iter()
+                .flat_map(|uses| uses.values());
+            let only = uses.next().filter(|_| uses.next().is_none());
+            let action = only.map_or("…".to_owned(), |action| consumed_label(language, action));
+            (action, None)
+        }
         ([], None) => {
             let (ko, en) = if world.robot_deployment(id).is_some() {
                 ("로봇 배치", "Deploy robot")
@@ -381,10 +403,6 @@ fn main_list(game: &Session, menu: &PanelMenu, language: Language, uses: &[ItemU
         Some(id) => uses.iter().find(|it| row(it) == Some(id)),
         None => uses.first(),
     };
-    let own = chosen.is_some_and(|it| it.action.action == "BLOOD_DRAW" && it.denial.is_none());
-    if own && world.can_draw_corpse_blood() {
-        list.action('o', tr("내 피", "Own blood"));
-    }
     if let Some(it) = chosen.filter(|it| it.denial.is_none()) {
         let parts = world.remedy_parts(&it.action.rule);
         for (key, part) in treatment_choices() {
@@ -443,18 +461,15 @@ fn care_preview(language: Language, world: &World, it: &ItemUse) -> Option<Strin
         ));
     }
     Some(match it.action.action.as_str() {
-        "BLOOD_DRAW" if world.can_draw_corpse_blood() => tr(
-            "여기 시체에서 뽑습니다. O는 내 피.",
-            "Draw from the corpse here. O: own blood.",
+        "BLOOD_DRAW" if world.blood_corpse().is_some() => tr(
+            "여기 시체나 자신의 피를 뽑습니다.",
+            "Draw from the corpse here or yourself.",
         ),
         "BLOOD_DRAW" => tr(
-            "자신의 피를 뽑습니다. 갈증과 통증.",
+            "자신의 피를 뽑습니다. 갈증과 고통.",
             "Draw your own blood: thirst and pain.",
         ),
-        "PETFOOD" => tr(
-            "정말 사람에게 먹입니까? 옆 사람을 고르세요.",
-            "Really feed a person? Choose who.",
-        ),
+        "PETFOOD" => tr("먹일 옆 사람을 고르세요.", "Choose the person to feed."),
         "TOWEL" => tr("몸을 닦거나 말립니다.", "Wipe or dry yourself."),
         "DIVE_TANK" if world.tool_running(it.item) => tr("끄고 뗍니다.", "Turn it off."),
         "DIVE_TANK" => tr(
@@ -815,7 +830,7 @@ fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -
             ),
         ),
         UseDenial::NoFire => (
-            "불이 필요합니다.".to_owned(),
+            "불씨가 필요합니다!".to_owned(),
             own(
                 rule.and_then(|r| r.need_fire_message.as_ref()),
                 "You need a source of fire!",
@@ -1101,14 +1116,14 @@ pub(crate) fn done(world: &World, report: UseReport, action: &UseAction) -> Mess
         "FIRECRACKER" => {
             return Message::new(
                 Tone::Good,
-                "폭죽에 불을 붙였습니다.",
+                "폭죽에 불을 붙입니다.",
                 "You light the firecracker.",
             );
         }
         "FIRECRACKER_PACK" => {
             return Message::new(
                 Tone::Good,
-                "폭죽 묶음에 불을 붙였습니다.",
+                "폭죽 다발에 불을 붙입니다.",
                 "You light the pack of firecrackers.",
             );
         }
@@ -1156,63 +1171,63 @@ fn map_read(message: &str) -> &'static str {
     const KOREAN: &[(&str, &str)] = &[
         (
             "You add the hidden stations to your map",
-            "숨겨진 역을 지도에 표시했습니다.",
+            "숨겨진 역들을 지도에 더했습니다.",
         ),
         (
             "You add the regional transportation systems to your map.",
-            "지역 교통 시설을 지도에 표시했습니다.",
+            "지도에 지역 교통 체계를 추가했습니다.",
         ),
         (
             "You add roads and facilities to your map.",
-            "도로와 군사 시설을 지도에 표시했습니다.",
+            "지도에 도로와 시설물이 있는 지점을 추가했습니다.",
         ),
         (
             "You add roads and possible supply points to your map.",
-            "도로와 보급 후보지를 지도에 표시했습니다.",
+            "지도에 도로와 보급장소를 추가했습니다.",
         ),
         (
             "You add roads and points of interest to your map.",
-            "도로와 주요 장소를 지도에 표시했습니다.",
+            "지도에 도로와 관심지점을 추가했습니다.",
         ),
         (
             "You add subway lines and underground stations to your map.",
-            "지하철 노선과 지하 역을 지도에 표시했습니다.",
+            "지하철 선로와 지하 역을 지도에 기록했습니다.",
         ),
         (
             "You add the local sewer systems to your map.",
-            "인근 하수도를 지도에 표시했습니다.",
+            "지도에 지역 하수도 구조를 추가했습니다.",
         ),
         (
             "You mark potential entry points and underground routes in the margins of your map.",
-            "동굴 입구와 지하 통로를 지도 여백에 표시했습니다.",
+            "지도 곳곳에 잠재적 출입구 및 지하 통로를 기록했습니다.",
         ),
         (
             "You add trails and trailheads to your map.",
-            "산길과 산길 입구를 지도에 표시했습니다.",
+            "지도에 산길과 기점을 추가했습니다.",
         ),
         (
             "You add roads and tourist attractions to your map.",
-            "도로와 관광 명소를 지도에 표시했습니다.",
+            "지도에 도로와 관광 명소를 추가했습니다.",
         ),
         (
             "You add roads and restaurants to your map.",
-            "도로와 음식점을 지도에 표시했습니다.",
+            "지도에 도로와 식당을 추가했습니다.",
         ),
         (
             "You add local waterways and notable features on the shore to your map.",
-            "인근 물길과 물가의 명소를 지도에 표시했습니다.",
+            "지도에 지역 수로와 해안의 주목할 만한 지형을 추가했습니다.",
         ),
         (
             "You add roads and abandoned buildings to your map.",
-            "도로와 버려진 건물을 지도에 표시했습니다.",
+            "지도에 도로와 버려진 건물을 추가했습니다.",
         ),
         (
             "You add terrain and roads to your map.",
-            "지형과 도로를 지도에 표시했습니다.",
+            "지도에 지형과 도로를 추가했습니다.",
         ),
         (
             "You add refugee centers, evac shelters, and connecting roads to your map.",
-            "피난민 센터, 대피소와 연결 도로를 지도에 표시했습니다.",
+            "피난시설, 비상 대피소, 연결 도로를 지도에 추가합니다.",
         ),
     ];
     let known = KOREAN.iter().find(|row| row.0 == message);

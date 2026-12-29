@@ -27,11 +27,6 @@ fn border_with(
     items: serde_json::Value,
     start: Start,
 ) -> Session<'static> {
-    let (data, _) = populated_catalog();
-    let dir = std::env::temp_dir().join(format!("crt-crossing-{name}-{}", std::process::id()));
-    let path = dir.join("traveler.sav");
-    fs::create_dir_all(dir.join("maps/-1.-1.0")).unwrap();
-    fs::create_dir_all(dir.join("maps/0.-1.0")).unwrap();
     let mut survivor = json!({"turn":43200,"player":{
         "id":1,"name":"Explorer","abs_pos":[-61,-7,0],"str_max":8,"dex_max":8,"int_max":8,"per_max":8,
         "stamina":8000
@@ -49,11 +44,27 @@ fn border_with(
         survivor["active_monsters"] =
             json!([{"typeid":"mon_horse","pos_abs":[-60,-7,0],"hp":42,"friendly":-1}]);
     }
+    imported_border(name, survivor, passenger.then_some(locked), start)
+}
+
+/// Two saved areas side by side, with a border at x 0. The bicycle under a
+/// passenger may be locked.
+fn imported_border(
+    name: &str,
+    survivor: serde_json::Value,
+    bicycle: Option<bool>,
+    start: Start,
+) -> Session<'static> {
+    let (data, _) = populated_catalog();
+    let dir = std::env::temp_dir().join(format!("crt-crossing-{name}-{}", std::process::id()));
+    let path = dir.join("traveler.sav");
+    fs::create_dir_all(dir.join("maps/-1.-1.0")).unwrap();
+    fs::create_dir_all(dir.join("maps/0.-1.0")).unwrap();
     fs::write(&path, format!("# version 30\n{survivor}")).unwrap();
     for x in -3i32..=0 {
         let mut cells = json!([{"version":30,"coordinates":[x*2,-1,0],"terrain":[["t_floor",144]]},
             {"version":30,"coordinates":[x*2+1,-1,0],"terrain":[["t_floor",144]]}]);
-        if x == -3 && passenger {
+        if let Some(locked) = bicycle.filter(|_| x == -3) {
             cells[0]["vehicles"] = json!([{"type":"bicycle_electric","posx":11,"posy":5,"faceDir":0,
                 "is_locked":locked,
                 "parts":[{"id":"saddle_pedal","base":{"typeid":"saddle"},"mount_dx":0,"mount_dy":0,
@@ -107,6 +118,44 @@ fn bn_world_border_guide_and_signed_map_follow_the_active_area() {
     screens(&s, |_, screen| {
         assert!(screen.contains("field  (-1,-7) Z+0"), "{screen}")
     });
+}
+
+/// A step into an ally that cannot make room does nothing, which looks like
+/// a dead key unless the game says why. Put a turret beside the survivor,
+/// then a turret and a chained body behind the border of the next area, and
+/// walk into each. No time may pass, and the line must be BN's in both
+/// languages.
+#[test]
+fn an_ally_that_stays_is_named_here_and_over_the_border() {
+    let cannot = ["(을)를 옮길 수 없습니다.", "You can't displace your "];
+    let no_room = ["(을)를 밀어낼 수 없습니다.", "You cannot move the "];
+    for (name, over, ally, line) in [
+        ("near", false, "mon_turret_light", cannot),
+        ("over", true, "mon_turret_light", cannot),
+        ("room", true, "mon_blood_sacrifice", no_room),
+    ] {
+        let at = if over { 0 } else { -60 };
+        let survivor = json!({"turn":43200,"player":{
+            "id":1,"name":"Explorer","abs_pos":[-61,-7,0],"str_max":8,"dex_max":8,"int_max":8,
+            "per_max":8,"stamina":8000
+        },"active_monsters":[{"typeid":ally,"pos_abs":[at,-7,0],"hp":5,"friendly":-1}]});
+        let mut s = imported_border(name, survivor, None, Start::default());
+        if over {
+            // The guide would take the free row beside this one.
+            s.replay(&"d".repeat(60)).unwrap();
+            assert_eq!(s.mission.world.player(), Point { x: 119, y: 65 });
+        }
+        let before = (s.mission.world.player(), s.mission.world.elapsed_moves());
+        s.key('d').unwrap();
+        let after = (s.mission.world.player(), s.mission.world.elapsed_moves());
+        assert_eq!(after, before, "{name}");
+        screens(&s, |lang, screen| {
+            assert!(
+                screen.contains(lang.text(line[0], line[1])),
+                "{name}: {screen}"
+            );
+        });
+    }
 }
 
 /// Boarding cancels the old walking guide. The drive keys cross the same

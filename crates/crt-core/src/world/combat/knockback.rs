@@ -1226,6 +1226,52 @@ mod tests {
         assert_eq!((flung.landing, w.player()), (p(2), p(1)));
     }
 
+    /// A game saved on the turn of a throw has to open again, whoever threw
+    /// and whoever flew: a hulk, a mech, a tendril, a technique or blast of
+    /// the survivor. Throw the survivor, a resident and a monster over open
+    /// floor, into a wall and into a crowd, and restore the save each time.
+    /// Hulks live through it, so no death has to be counted here.
+    #[test]
+    fn a_save_opens_after_any_throw() {
+        let (_, community) = checkout();
+        let throwers = [
+            Combatant::Player,
+            Combatant::Monster("mon_zombie_hulk".into()),
+            Combatant::Monster("mon_zombie_crushed_giant".into()),
+            Combatant::Monster("mon_mech_lifter".into()),
+        ];
+        for (row, crowd) in [("............", false), ("...#", false), ("........", true)] {
+            for (n, by) in throwers.iter().enumerate() {
+                for body in 0..3 {
+                    let person = "NPC_evac_shelter_survivor";
+                    let mut w = lane(row, if body == 0 { 2 } else { 0 }, 7 + n as u64);
+                    w.enable_community(community).unwrap();
+                    let flying = match body {
+                        0 => Target::Player,
+                        1 => Target::Resident(w.spawn_npc(person, p(2)).unwrap()),
+                        _ => {
+                            w.spawn_monster(p(2), "mon_zombie_hulk").unwrap();
+                            Target::Monster(w.zombies[0].spawn_index)
+                        }
+                    };
+                    if crowd {
+                        w.spawn_monster(p(4), "mon_zombie_hulk").unwrap();
+                        w.spawn_npc(person, p(6)).unwrap();
+                    }
+                    let mut copy = w.clone();
+                    let mut throw = east(200);
+                    throw.by = by.clone();
+                    hurl(&mut w, flying, throw);
+                    let log = w.combat_report().unwrap();
+                    assert!(log.attacks.iter().any(|a| a.trajectory.is_some()));
+                    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+                        .unwrap_or_else(|e| panic!("{row} {crowd} {by:?} {body}: {e:#}"));
+                    assert_eq!(copy.combat_report(), w.combat_report());
+                }
+            }
+        }
+    }
+
     /// Loot that finds no room blocks the whole attack: the technique throw
     /// restores the world as it was, so no kill happens twice.
     #[test]
