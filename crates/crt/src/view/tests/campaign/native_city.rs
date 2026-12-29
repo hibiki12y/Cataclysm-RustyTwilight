@@ -250,8 +250,7 @@ fn a_dog_found_away_from_its_giver_needs_an_escort_home() {
             "{screen}"
         );
     });
-    // The dog waits to the west. Walk around it, because a step into it strikes.
-    s.replay("mw").unwrap();
+    s.replay("m").unwrap();
     s.replay(&"a".repeat(387)).unwrap();
     s.replay("m").unwrap();
     shows(
