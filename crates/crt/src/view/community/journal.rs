@@ -23,7 +23,7 @@ impl Language {
         let Some(def) = definition(world, entry).filter(|def| !def.name.trim().is_empty()) else {
             return self.text("임무", "Mission").into();
         };
-        self.creation_description("mission", &def.name, None, false)
+        self.dialogue_text(&def.name)
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")
@@ -118,7 +118,7 @@ impl Language {
                 }
             }
         }
-        let mut summary = self.translate_block(&def.description, None);
+        let mut summary = self.speech(data, &world.mission_speech(&def.description));
         for gift in &def.rewards {
             summary = summary.replace(
                 &format!("<reward_count:{}>", gift.item),
@@ -126,7 +126,7 @@ impl Language {
             );
         }
         if !summary.trim().is_empty() && !summary.contains("<reward_count:") {
-            notes.push(world.mission_text(&summary).into_owned());
+            notes.push(summary);
         }
         notes
     }

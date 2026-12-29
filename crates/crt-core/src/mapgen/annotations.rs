@@ -442,7 +442,7 @@ impl<'a> World<'a> {
 
 /// The texts that signs, graffiti and terminals take from a category.
 #[derive(Debug, Default)]
-pub(crate) struct Snippets(BTreeMap<String, Vec<String>>);
+pub(crate) struct Snippets(pub(crate) BTreeMap<String, Vec<String>>);
 
 impl Snippets {
     pub(crate) fn get(&self, category: &str) -> &[String] {

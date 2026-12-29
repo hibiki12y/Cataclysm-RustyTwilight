@@ -17,7 +17,7 @@ use super::{
 use crate::{
     controls::{
         gadget_uses, tool_uses, treatment_choices,
-        uses::{gear_row, page_item, row, traps, used_action, PANEL},
+        uses::{consumed_use, gear_row, page_item, row, traps, used_action, PANEL},
         PanelMenu, Session,
     },
     messages::Message,
@@ -59,6 +59,7 @@ const LABELS: &[(&str, &str)] = &[
     ("Cover head", "머리 덮기"),
     ("Cover mouth", "입 가리기"),
     ("Deploy", "설치하기"),
+    ("Detonate", "폭파"),
     ("Disarm bomb", "폭탄 해체"),
     ("Draw blood", "피 뽑기"),
     ("Electronic handcuffs", "전자 수갑"),
@@ -273,6 +274,20 @@ fn listed_gray(it: &ItemUse) -> bool {
     })
 }
 
+/// The names in `item_actions.json` of what a survivor swallows.
+fn consumed_label(language: Language, action: &UseAction) -> String {
+    let (ko, en) = match action.action.as_str() {
+        _ if action.label.is_some() => {
+            return label(language, action.label.as_deref().unwrap_or_default())
+        }
+        "INHALER" => ("흡인하기", "Inhale"),
+        "FLUMED" => ("복용하기", "Take"),
+        "BLECH" | "BLECH_BECAUSE_UNCLEAN" => ("마시기", "Drink"),
+        _ => ("섭취하기", "Consume"),
+    };
+    language.text(ko, en).to_owned()
+}
+
 /// BN `activatable_inventory_preset`: the ACTION cell and why an item with a
 /// single use refuses it now. `uses` holds the uses of all items.
 pub(crate) fn purpose(
@@ -295,6 +310,14 @@ pub(crate) fn purpose(
         return (tool.cells.into_iter().nth(1).unwrap_or_default(), denial);
     }
     match (own.as_slice(), gear) {
+        ([], None) if consumed_use(world, id).is_some() => {
+            let mut uses = consumed_use(world, id)
+                .into_iter()
+                .flat_map(|uses| uses.values());
+            let only = uses.next().filter(|_| uses.next().is_none());
+            let action = only.map_or("…".to_owned(), |action| consumed_label(language, action));
+            (action, None)
+        }
         ([], None) => {
             let (ko, en) = if world.robot_deployment(id).is_some() {
                 ("로봇 배치", "Deploy robot")
@@ -381,10 +404,6 @@ fn main_list(game: &Session, menu: &PanelMenu, language: Language, uses: &[ItemU
         Some(id) => uses.iter().find(|it| row(it) == Some(id)),
         None => uses.first(),
     };
-    let own = chosen.is_some_and(|it| it.action.action == "BLOOD_DRAW" && it.denial.is_none());
-    if own && world.can_draw_corpse_blood() {
-        list.action('o', tr("내 피", "Own blood"));
-    }
     if let Some(it) = chosen.filter(|it| it.denial.is_none()) {
         let parts = world.remedy_parts(&it.action.rule);
         for (key, part) in treatment_choices() {
@@ -443,18 +462,15 @@ fn care_preview(language: Language, world: &World, it: &ItemUse) -> Option<Strin
         ));
     }
     Some(match it.action.action.as_str() {
-        "BLOOD_DRAW" if world.can_draw_corpse_blood() => tr(
-            "여기 시체에서 뽑습니다. O는 내 피.",
-            "Draw from the corpse here. O: own blood.",
+        "BLOOD_DRAW" if world.blood_corpse().is_some() => tr(
+            "여기 시체나 자신의 피를 뽑습니다.",
+            "Draw from the corpse here or yourself.",
         ),
         "BLOOD_DRAW" => tr(
             "자신의 피를 뽑습니다. 갈증과 통증.",
             "Draw your own blood: thirst and pain.",
         ),
-        "PETFOOD" => tr(
-            "정말 사람에게 먹입니까? 옆 사람을 고르세요.",
-            "Really feed a person? Choose who.",
-        ),
+        "PETFOOD" => tr("먹일 옆 사람을 고르세요.", "Choose the person to feed."),
         "TOWEL" => tr("몸을 닦거나 말립니다.", "Wipe or dry yourself."),
         "DIVE_TANK" if world.tool_running(it.item) => tr("끄고 뗍니다.", "Turn it off."),
         "DIVE_TANK" => tr(

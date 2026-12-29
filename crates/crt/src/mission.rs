@@ -1926,6 +1926,11 @@ impl<'a> Mission<'a> {
         self.campaign.as_ref().is_some_and(|c| c.scenario_world)
     }
 
+    /// A world that came from a save of Bright Nights.
+    pub(crate) fn imported_world(&self) -> bool {
+        self.campaign.as_ref().is_some_and(|c| c.is_imported())
+    }
+
     pub fn seed(&self) -> Option<u64> {
         self.encounter
             .as_ref()

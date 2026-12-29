@@ -287,11 +287,11 @@ fn safe_menu(game: &Session, at: Point, jobs: &[Offer], language: Language) -> O
     Some(list)
 }
 
-fn sign(world: &World, at: Point) -> Option<String> {
+fn sign(world: &World, at: Point, language: Language) -> Option<String> {
     world
         .written_sign(at)
         .map(str::to_owned)
-        .or_else(|| Some(world.annotated_map()?.sign_at(at)?.read(None)))
+        .or_else(|| Some(language.writing(world.annotated_map()?.sign_at(at)?)))
         .filter(|s| !s.trim().is_empty())
 }
 
@@ -469,7 +469,7 @@ pub(super) fn list(game: &Session, at: Point, language: Language) -> ListPanel {
                 )
                 .into()
             } else {
-                sign(world, at).unwrap_or_else(|| {
+                sign(world, at, language).unwrap_or_else(|| {
                     tr(
                         "표지판 내용을 도저히 읽을 수 없습니다.",
                         "Nothing legible on the sign.",
@@ -662,10 +662,14 @@ fn append_jobs(
                 }
                 't' => transform.as_deref().unwrap_or(&row.cells[0]),
                 'b' => tr("CBM으로 불 피우기", "Use a CBM to start a fire"),
-                'y' if at.is_some_and(|at| sign(&game.mission.world, at).is_some()) => tr(
-                    "표지판에 이미 써있는 문구를 덮어씁니까?",
-                    "Overwrite the existing message on the sign?",
-                ),
+                'y' if at
+                    .is_some_and(|at| sign(&game.mission.world, at, Language::En).is_some()) =>
+                {
+                    tr(
+                        "표지판에 이미 써있는 문구를 덮어씁니까?",
+                        "Overwrite the existing message on the sign?",
+                    )
+                }
                 'y' => tr("표지판에 문구를 더합니까?", "Add a message to the sign?"),
                 _ => &row.cells[0],
             }
