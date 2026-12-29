@@ -12,6 +12,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 
 REPO = "hibiki12y/Cataclysm-RustyTwilight"
 TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
@@ -105,6 +106,22 @@ def holder(comments: list[dict], now: datetime.datetime) -> str | None:
     return fresh[0] if fresh else None
 
 
+def original(entries: list[dict], mark: str, title: str) -> dict | None:
+    """The oldest trusted issue about the finding. Every agent picks the same one."""
+    same = [i for i in entries if trusted(i) and (mark in (i["body"] or "") or i["title"].lower() == title.lower())]
+    return min(same, key=lambda i: i["number"], default=None)
+
+
+def settled(read, number: int, wait=time.sleep) -> list[dict]:
+    """Read a list until it has the entry just written. GitHub shows new entries some seconds late."""
+    for _ in range(15):
+        entries = read()
+        if any(number in (entry["id"], entry.get("number")) for entry in entries):
+            return entries
+        wait(2)
+    raise SystemExit(f"GitHub does not list {number} yet. Check it with `status` before you go on.")
+
+
 def api(path: str, method: str = "GET", data: dict | None = None, pages: bool = False):
     """Call GitHub for this repository only."""
     command = ["gh", "api", f"repos/{REPO}/{path}", "-X", method]
@@ -167,15 +184,20 @@ def cmd_new(args) -> None:
     if gaps := missing(args.kind, body):
         raise SystemExit("Not published. Missing sections: " + ", ".join(f"## {g}" for g in gaps))
     mark = f"<!-- finding: {args.id} -->"
-    for issue in issues("all"):
-        if trusted(issue) and (mark in (issue["body"] or "") or issue["title"].lower() == args.title.lower()):
-            print(f"exists: #{issue['number']} ({issue['state']}) {issue['title']}")
-            return
+    if known := original(issues("all"), mark, args.title):
+        print(f"exists: #{known['number']} ({known['state']}) {known['title']}")
+        return
     if args.dry_run:
         print("ready to publish")
         return
     made = api("issues", "POST", {"title": args.title, "body": f"{body.rstrip()}\n\n{mark}\n",
                                   "labels": [KINDS[args.kind], args.severity]})
+    first = original(settled(lambda: issues("all"), made["number"]), mark, args.title)
+    if first and first["number"] < made["number"]:
+        say(made["number"], f"Duplicate of #{first['number']}.")
+        api(f"issues/{made['number']}", "PATCH", {"state": "closed", "state_reason": "not_planned"})
+        print(f"exists: #{first['number']} ({first['state']}) {first['title']}")
+        return
     print(f"created: #{made['number']} {made['html_url']}")
 
 
@@ -212,7 +234,7 @@ def cmd_claim(args) -> None:
     if other := holder(comments_of(args.number), now):
         raise SystemExit(f"#{args.number} belongs to {other}.")
     mine = say(args.number, f"<!-- agent-claim {args.agent} -->\nAn agent works on this.")
-    if (first := holder(comments_of(args.number), now)) != args.agent:
+    if (first := holder(settled(lambda: comments_of(args.number), mine["id"]), now)) != args.agent:
         api(f"issues/comments/{mine['id']}", "DELETE")
         raise SystemExit(f"#{args.number} belongs to {first}.")
     move(args.number, "agent:working")
