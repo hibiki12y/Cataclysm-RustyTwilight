@@ -180,7 +180,6 @@ fn refusal(world: &World, at: Point, row: &TrapChoice, why: TrapBlock) -> Messag
 
 #[cfg(test)]
 mod tests {
-    use super::super::PANEL;
     use super::*;
     use crate::{
         client::{
@@ -288,16 +287,27 @@ mod tests {
     }
 
     /// What: with a shovel and soft ground the game asks whether to bury the
-    /// mine, `y` buries it and `n` leaves it in the open. Why: this is
-    /// `bury_question` of BN. How: start in a field and answer each way.
+    /// mine, Yes buries it, and No and Esc set it in the open. Esc before that
+    /// question, at the choice of the square, sets nothing. Why: Esc is the key
+    /// of No in BN's `query_yn`. How: start in a field and answer each way.
     #[test]
     fn a_shovel_asks_to_bury_the_mine() {
-        for (answer, trap, words) in [
-            ('y', "tr_landmine_buried", "You bury the land mine."),
-            ('n', "tr_landmine", "You set the land mine."),
+        let buried = ("tr_landmine_buried", "You bury the land mine.");
+        let open = ("tr_landmine", "You set the land mine.");
+        for (answer, (trap, words)) in [
+            (&[Input::Char('y')][..], buried),
+            (&[Input::Enter], buried),
+            (&[Input::Char('n')], open),
+            (&[Input::Down, Input::Enter], open),
+            (&[Input::Esc], open),
         ] {
             let (mut game, mine, way) = mined(field(), true);
             let at = game.mission.world.player().neighbor(way).unwrap();
+            let mut table = Table::new(&game);
+            game.activate_item(mine).unwrap();
+            table.press(Input::Esc, &mut game);
+            assert!(!game.choosing_use_square());
+            assert!(game.mission.world.instance(mine).is_some());
             game.activate_item(mine).unwrap();
             game.use_on_square(at).unwrap();
             assert!(game.mission.world.instance(mine).is_some());
@@ -307,8 +317,9 @@ mod tests {
                 assert_eq!(list.title, asked);
                 assert_eq!(list.rows.len(), 2);
             }
-            let row = crate::view::uses::list(&game, &game.panel, Language::En).rows[0].id;
-            game.pick(PANEL.id, row, answer).unwrap();
+            for &key in answer {
+                table.press(key, &mut game);
+            }
             assert_eq!(game.mission.world.known_trap(at).unwrap().id, trap);
             assert_eq!(told(&game)[1][0], words);
             assert_eq!(game.mode, Mode::Move);
