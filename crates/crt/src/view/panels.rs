@@ -1015,7 +1015,6 @@ fn hints(list: &ListPanel, refused: bool, width: usize) -> Vec<String> {
         Some(key) => format!("{} {}", key.to_ascii_uppercase(), item.label),
         None => item.label.clone(),
     });
-    let hints = hints.chain(list.escape.map(|answer| format!("Esc {answer}")));
     // Never break an action in the middle. F1 lists all of them.
     let mut lines = vec![String::new()];
     for hint in hints {
@@ -1450,7 +1449,7 @@ impl View {
 
     pub(super) fn list_keys(&self, game: &Session) -> String {
         let tr = |ko, en| self.language.text(ko, en);
-        if game.confirming_npc_action() {
+        let keys = if game.confirming_npc_action() {
             tr(
                 " ←→ 선택   Enter 확인   대문자 Y/N   Esc 취소",
                 " ←→ select   Enter confirm   Y/N uppercase   Esc cancel",
@@ -1470,8 +1469,12 @@ impl View {
                 " ↑↓ PgUp/Dn  / 검색   F1 행동   P 저장   Esc 닫기",
                 " ↑↓ PgUp/Dn  / filter  F1 menu  P save  Esc close",
             )
+        };
+        // Esc answers a question instead of closing the list.
+        match current(game, self.language).and_then(|list| list.escape) {
+            Some(answer) => keys.replace(tr("Esc 닫기", "Esc close"), &format!("Esc {answer}")),
+            None => keys.into(),
         }
-        .into()
     }
 
     /// What the survivor sees or remembers at the cursor.

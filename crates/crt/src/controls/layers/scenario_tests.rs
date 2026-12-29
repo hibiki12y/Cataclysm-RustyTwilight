@@ -4,7 +4,11 @@ use crate::{
         tests::{assert_same, shelter, Table},
         Command, Input,
     },
-    controls::{gear_testing::reload, panels::SELECT, Mode},
+    controls::{
+        gear_testing::reload,
+        panels::{tests::frames, SELECT},
+        Mode,
+    },
     view::{panels::current, snapshot::Snapshot, Language},
 };
 use crt_core::{BodySite, Outcome};
@@ -98,6 +102,10 @@ fn scenario_armor_layers_remove_confirm_and_equip_here() {
     assert!(run.pick(ID, id, 'u').is_err());
     // BN's `query_yn` starts on No, so Enter keeps the garment like Esc.
     assert_eq!(current(&run, Language::En).unwrap().escape, Some("No"));
+    for (frame, esc) in frames(&run).iter().zip(["아니오", "아니오", "No", "No"]) {
+        assert!(frame.contains(&format!("Esc {esc}")), "{frame}");
+        assert!(!frame.contains("Esc 닫기") && !frame.contains("Esc close"));
+    }
     for no in [Input::Esc, Input::Enter] {
         desk.press(no, &mut run);
         assert_eq!(selected(&run), id);
