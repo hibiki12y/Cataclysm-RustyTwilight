@@ -149,9 +149,11 @@ fn an_earlier_campaign_keeps_its_window_frames() {
 /// Debris that kills the survivor ends the strike before its time passes, so
 /// the report has no time to name. Take the report of a real blow, set its
 /// time to nothing as such a death does, and read the line in both languages.
+/// A new game tells a blow by its sound, so this is a game of 0.209.0.
 #[test]
 fn a_strike_without_time_names_no_duration() {
-    let mut game = house(CampaignRules::default(), 45);
+    let old = Wave::of_release("0.209.0").unwrap();
+    let mut game = house(CampaignRules::Wave(old), 45);
     let (_, dir, keys) = window(&game);
     game.replay(&keys).unwrap();
     game.replay(&format!("|{}x.", step_key(dir))).unwrap();
