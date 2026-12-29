@@ -3139,7 +3139,8 @@ function renderCharacterSheet(screenModal, snapshot, role, lang, handlers) {
   for (const [i, p] of (cs.encumbrance ?? []).entries()) {
     const eCls = p.encumb >= 70 ? 'bn-fg-red' : p.encumb >= 40 ? 'bn-fg-lred' : p.encumb >= 10 ? 'bn-fg-yellow' : 'bn-fg-gray';
     const right = el('span', 'cs-burden');
-    right.appendChild(el('span', eCls, `${p.encumb}`));
+    // `print_encumbrance`: the garments, then what their layers add.
+    right.appendChild(el('span', eCls, p.layers == null ? `${p.encumb}` : `${Math.max(p.encumb - p.layers, 0)}+${p.layers}`));
     if (scenario) {
       right.appendChild(el('span', warmthClass(p.warmth), `(${String(p.warmth ?? 0).padStart(3)})`));
     } else if (p.warmth_label) {

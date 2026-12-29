@@ -4,6 +4,7 @@
 mod burden;
 mod layers;
 mod powered;
+mod stacking;
 
 pub use powered::WearDenial;
 
@@ -496,8 +497,8 @@ impl World<'_> {
     }
 
     /// The burden of one of the twelve parts in a game with the natural body:
-    /// all worn copies that cover it, splints, implants, mutations and
-    /// athletics, each once.
+    /// all worn copies that cover it, their layers, splints, implants,
+    /// mutations and athletics, each once.
     pub fn site_encumbrance(&self, site: BodySite) -> u32 {
         let worn: u32 = self
             .worn_armor_ids()
@@ -521,6 +522,7 @@ impl World<'_> {
             self.swimming_level()
         };
         (i64::from(worn)
+            + i64::from(self.layer_penalty(site))
             + i64::from(splint)
             + i64::from(implant)
             + i64::from(self.mutation_burden(site))
@@ -562,7 +564,12 @@ impl World<'_> {
 
     /// A shirt and trousers can share a layer. Replacing a full suit can
     /// displace both items, which must fit into the remaining pockets together.
+    /// With [`Self::layer_penalties_enabled`] the survivor takes nothing off:
+    /// BN refuses no layer, and a second garment there is only a burden.
     fn overlaps(&self, old_id: u64, new: Item, stats: ArmorStats) -> bool {
+        if self.layer_penalties_enabled() {
+            return false;
+        }
         let old = self.items.batches[&old_id].kind;
         self.garments_clash(old, new, stats)
     }

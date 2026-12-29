@@ -499,8 +499,9 @@ fn a_set() -> World<'static> {
     w
 }
 
-/// A running part that is dropped, or replaced by another garment, goes off
-/// while the survivor still has it, as BN item::on_takeoff does.
+/// A running part that is dropped or taken off goes off while the survivor
+/// still has it, as BN item::on_takeoff does. Another garment on its layer
+/// goes over it and leaves it running.
 #[test]
 fn a_part_that_leaves_the_body_goes_off() {
     let fresh = a_set();
@@ -531,6 +532,9 @@ fn a_part_that_leaves_the_body_goes_off() {
         let outcome = replaced.apply(Action::ToggleInstance(scarf));
         assert!(matches!(outcome, Outcome::Worn(_)), "{outcome:?}");
     }
+    assert!(replaced.instance(mask).unwrap().equipped && replaced.tool_running(mask));
+    let outcome = replaced.apply(Action::ToggleInstance(mask));
+    assert!(matches!(outcome, Outcome::Removed(_)), "{outcome:?}");
     assert!(!replaced.instance(mask).unwrap().equipped);
     assert_eq!(name(&replaced, mask), "mask");
     assert!(!replaced.tool_running(mask));
