@@ -427,8 +427,9 @@ fn possible_pair(world: &World<'_>, attack: &AttackReport) -> bool {
             HitResult::Dodge => (0..attack.dodge_roll).contains(&attack.attack_roll),
             HitResult::Hit | HitResult::Critical => attack.attack_roll >= attack.dodge_roll,
         };
-    // `FLESH_TENDRIL` flings residents via `World::hurl` with a melee trajectory.
-    let tendril = world.in_wave(gates::COMBAT_UNCANNY_ATTACKS)
+    // `World::hurl` leaves a melee record with a path for a resident that a
+    // tendril, a brute or any blast throws.
+    let thrown = world.in_wave(gates::COMBAT_UNCANNY_ATTACKS)
         && plain
         && attack.source == AttackSource::Melee
         && attack
@@ -460,11 +461,13 @@ fn possible_pair(world: &World<'_>, attack: &AttackReport) -> bool {
         (Resident(_), Player) => blow && attack.part.is_some(),
         // Only a fight that the survivor saw is on record.
         (Resident(_), Monster(_)) => blow && attack.part.is_none() && !attack.unseen_attacker,
-        (Player, Resident(_)) => melee || !defends && blow && attack.part.is_none() || survivor,
+        (Player, Resident(_)) => {
+            melee || thrown || !defends && blow && attack.part.is_none() || survivor
+        }
         (Monster(_), Resident(_)) => {
             melee
                 || shot
-                || tendril
+                || thrown
                 || !defends && blow && attack.part.is_none()
                 // A shot at a rider, see the check of the mount.
                 || lined
@@ -566,10 +569,13 @@ fn validate_path(
         .monster_definition(id)
         .context("unknown trajectory source")?;
     // A brute's blow, a tendril or the blast of a monster throws a body with
-    // `World::hurl`, like the survivor does. A mech knocks monsters straight
-    // back, which has its own check below.
+    // `World::hurl`, like the survivor does. The blow of a mech rolls to hit
+    // and knocks a monster straight back, which has its own check below.
+    let hydraulic = def.rideable_mech()
+        && matches!(attack.defender, Combatant::Monster(_))
+        && (attack.attack_roll, attack.dodge_roll) != (0, 0);
     if world.in_wave(gates::COMBAT_UNCANNY_ATTACKS)
-        && !(def.rideable_mech() && matches!(attack.defender, Combatant::Monster(_)))
+        && !hydraulic
         && trail.gun.is_none()
         && trail.aim.is_none()
     {

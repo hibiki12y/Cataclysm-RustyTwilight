@@ -417,6 +417,38 @@ mod tests {
         assert_eq!(old.monsters()[0].position.x, 10);
     }
 
+    /// The turn of a blast is a turn on which the game may save. Set off the
+    /// charge of the survivor, one that nobody threw and a bursting monster
+    /// beside the survivor and a monster, and open the save.
+    #[test]
+    fn a_save_opens_on_the_turn_of_a_blast() {
+        let row = "..............................";
+        let mut fresh = world(Some(Wave::CURRENT), row);
+        fresh.spawn_monster(at(4, 0), "light_mob").unwrap();
+        for source in 0..3 {
+            let mut w = fresh.clone();
+            let center = at(1, 0);
+            match source {
+                0 => w.blast_at(center, blast(20, 6), 0),
+                1 => {
+                    let frame = super::super::Frame::at(w.player);
+                    w.blast_framed_fiery(center, blast(20, 6), 0, frame, false, Source::Nobody);
+                }
+                _ => {
+                    let mut queue = BlastQueue::default();
+                    queue.push("heavy_mob", center, blast(20, 6), Random(3));
+                    queue.resolve(&mut w);
+                }
+            }
+            let log = w.combat_report().unwrap();
+            assert!(log.attacks.iter().any(|a| a.trajectory.is_some()));
+            fresh
+                .clone()
+                .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+                .unwrap_or_else(|e| panic!("{source}: {e:#}"));
+        }
+    }
+
     /// Ground item batches thrown by a blast keep their exact batch id and
     /// nested contents, and stop before walls instead of landing on blocked tiles.
     #[test]
