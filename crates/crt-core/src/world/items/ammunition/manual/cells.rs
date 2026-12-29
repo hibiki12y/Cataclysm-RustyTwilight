@@ -10,7 +10,6 @@ impl World<'_> {
         let item = self.instance(tool)?;
         let def = self.item_definition(item.kind)?;
         (self.in_wave(gates::ITEMS_NESTED_STORAGE_IMPORT)
-            && self.in_reload_reach(item)
             && !def.count_by_charges
             && !self.tool_running(tool)
             && !self.items.ammo.installed.contains_key(&tool)
@@ -18,16 +17,22 @@ impl World<'_> {
         .then_some(item)
     }
 
-    /// A tool with an empty detachable battery or tank slot. Embedded charge
-    /// and the power source of a running tool use their own actions.
-    pub fn can_load_tool_cell(&self, tool: u64) -> bool {
-        self.inactive_device(tool).is_some_and(|it| {
-            it.position.is_none()
-                && !self.holds_items(tool)
+    /// Scenario gear is still on the ground when it receives its cell.
+    /// Check the slot independently of the player's reach and inventory.
+    pub(in crate::world::items) fn empty_tool_cell_slot(&self, tool: u64) -> Option<ItemInstance> {
+        self.inactive_device(tool).filter(|it| {
+            !self.holds_items(tool)
                 && self
                     .item_definition(it.kind)
                     .is_some_and(|d| !d.flags.contains("NO_RELOAD"))
         })
+    }
+
+    /// A tool with an empty detachable battery or tank slot. Embedded charge
+    /// and the power source of a running tool use their own actions.
+    pub fn can_load_tool_cell(&self, tool: u64) -> bool {
+        self.empty_tool_cell_slot(tool)
+            .is_some_and(|it| it.position.is_none() && self.in_reload_reach(it))
     }
 
     /// The remaining charge and raw insertion cost of this particular cell.
@@ -95,7 +100,9 @@ impl World<'_> {
 
     /// The removable cell, its type and ejection cost on an inactive tool.
     pub fn removable_tool_cell(&self, tool: u64) -> Option<(u64, Item, u32)> {
-        let host = self.inactive_device(tool)?;
+        let host = self
+            .inactive_device(tool)
+            .filter(|it| self.in_reload_reach(*it))?;
         if self.item_definition(host.kind)?.flags.contains("NO_UNLOAD")
             || self.toolmods(tool).iter().any(|part| {
                 self.map

@@ -1118,18 +1118,24 @@ impl Outfit {
                     self.keep_inside(world, id, def, child, first)?;
                 }
             }
-            // BN item groups load the gun before putting it into the specified
-            // holster. Move that physical copy before testing storage space,
-            // leaving any loose ammunition or accessories as separate items.
-            if let Some(host) = held.filter(|&host| {
+            // A container-item names this copy's holder. Place the charged
+            // cell or loaded gun before testing storage space. A pouch names
+            // its own spares through contents-group instead.
+            let (host, pairs) = if let Some(host) = held.filter(|&host| {
                 self.scenario.is_some_and(|o| !o.loose_guns)
                     && depth == 0
                     && data.gun_stats(kind).is_some()
                     && world.can_holster(host, id)
             }) {
-                world.nest_starting_item(host, id)?;
-                self.candidates.remove(candidate);
-                self.issued.holstered.push((host, id));
+                (host, &mut self.issued.holstered)
+            } else if let Some(host) = held.filter(|&host| {
+                self.scenario.is_some_and(|o| !o.loose_cells)
+                    && depth == 0
+                    && def.battery.is_some()
+                    && world.empty_tool_cell_slot(host).is_some()
+                    && world.tool_takes(host, kind)
+            }) {
+                (host, &mut self.issued.device_cells)
             } else if let Some(host) = pouch.filter(|&host| {
                 outer.is_none()
                     && def.battery.is_none()
@@ -1137,10 +1143,13 @@ impl Outfit {
                     && data.magazine_stats(kind).is_some()
                     && world.can_holster(host, id)
             }) {
-                world.nest_starting_item(host, id)?;
-                self.candidates.remove(candidate);
-                self.issued.pouched.push((host, id));
-            }
+                (host, &mut self.issued.pouched)
+            } else {
+                continue;
+            };
+            world.nest_starting_item(host, id)?;
+            self.candidates.remove(candidate);
+            pairs.push((host, id));
         }
         Ok(())
     }

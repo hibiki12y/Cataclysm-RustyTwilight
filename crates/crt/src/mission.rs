@@ -168,6 +168,8 @@ pub struct Start<'s> {
     pub(crate) loose_guns: bool,
     /// Restore a scenario whose profession issued the spare magazines loose.
     pub(crate) loose_magazines: bool,
+    /// Restore a scenario whose profession issued the device batteries loose.
+    pub(crate) loose_cells: bool,
     pub campaign_rules: CampaignRules,
     pub wandering_hordes: bool,
     /// BN's `RANDOM_NPC`, off unless chosen.
@@ -834,11 +836,13 @@ impl Start<'_> {
                     let outfit = crt_core::character::ScenarioOutfit {
                         loose_guns: legacy || self.loose_guns,
                         loose_magazines: legacy || self.loose_magazines,
+                        loose_cells: legacy || self.loose_cells,
                         transfer_overflow: campaign.starts_away(),
                     };
                     let issued = game.world.equip_scenario_outfit(&profile, outfit)?;
                     campaign.starting_holsters = issued.holstered;
                     campaign.starting_pouches = issued.pouched;
+                    campaign.starting_cells = issued.device_cells;
                     if outfit.transfer_overflow {
                         campaign.starting_gear = issued.ground;
                     }

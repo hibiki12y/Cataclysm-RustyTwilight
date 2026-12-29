@@ -1616,6 +1616,7 @@ fn run() -> Result<()> {
         scenario_world: false,
         loose_guns: false,
         loose_magazines: false,
+        loose_cells: false,
         tutorial,
         campaign,
         campaign_rules: rules.unwrap_or_default(),

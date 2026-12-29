@@ -270,8 +270,8 @@
   the surface stairs clear and verify all three cows on the actual starting
   floor before play, after a turn and after reloading.
 - Check the Bionic Lab-tech in the Lab Patient scenario with seed 42.
-  The chemistry set's battery overflows the starting outfit and must reach the
-  underground floor without occupying the surface stairs.
+  The chemistry set starts with its battery inside. In older saves the loose
+  battery must reach the underground floor without occupying the surface stairs.
 - When testing a hunt with a kill by another creature, enable a source of
   non-player deaths before the first turn and restore the parked target map.
   Open the journal at the hunt and again beyond it. Check both objectives
@@ -282,6 +282,10 @@
 - Test the Police Officer's first f and Enter before handling any items.
   Reload before and after drawing. The original holster, gun and magazine
   ids must survive, and an older save must keep its loose pistol.
+  Find the carried radio, flashlight and tazer by position and type. The map
+  can have other copies. Check that each device contains a 300-charge cell.
+  Turn on the flashlight after loading and check all three charge levels.
+  Older saves keep their loose cells even when both magazines are pouched.
   Check that draw numbers are visible in the desktop menu and still
   select the same guns after filtering. The menu hides its cursor.
 - Wield a gun as the Bionic Gangster before testing the Shotgun Arm's

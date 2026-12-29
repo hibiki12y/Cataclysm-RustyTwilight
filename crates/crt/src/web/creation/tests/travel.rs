@@ -40,6 +40,60 @@ fn cemetery() -> Session<'static> {
     Session::new(start(data, 42, &options).build(data, Some(maps)).unwrap())
 }
 
+/// Each police device starts with its own charged cell. Resume before
+/// activation and check the identities and charges of all three copies.
+#[test]
+fn police_officer_starts_with_a_battery_in_each_device() {
+    let game = play("evacuee", "cop");
+    let check = |world: &World<'_>| {
+        let mut ids = BTreeSet::new();
+        for name in ["two_way_radio", "flashlight", "tazer"] {
+            let tool = world
+                .instances()
+                .find(|it| it.position.is_none() && world.item_id(it.kind) == name)
+                .unwrap();
+            let mut children = world.nested(tool.id);
+            let cell = children
+                .next()
+                .unwrap_or_else(|| panic!("missing battery in {name}"));
+            assert!(children.next().is_none());
+            assert_eq!(world.item_id(cell.kind), "light_disposable_cell");
+            assert!(world.instance(cell.id).is_none());
+            assert!(!world.tool_running(tool.id));
+            assert!(!world.can_load_tool_cell(tool.id));
+            assert_eq!(world.removable_tool_cell(tool.id).unwrap().0, cell.id);
+            assert_eq!(world.battery(cell.id).unwrap().charges, 300);
+            assert!(ids.insert((tool.id, cell.id)));
+        }
+        assert!(!world
+            .instances()
+            .any(|it| it.position.is_none() && world.item_id(it.kind) == "light_disposable_cell"));
+        assert_eq!(world.elapsed_moves(), 0);
+        ids
+    };
+    let pairs = check(&game.mission.world);
+    let mut loaded = reload(&game);
+    assert_eq!(check(&loaded.mission.world), pairs);
+    let world = &loaded.mission.world;
+    let lamp = world
+        .item_uses()
+        .into_iter()
+        .find(|it| world.item_id(it.kind) == "flashlight")
+        .unwrap();
+    let row = crate::controls::uses::row(&lamp).unwrap();
+    loaded.open_panel("use-item").unwrap();
+    loaded.pick("use-item", row, '.').unwrap();
+    let active = reload(&loaded);
+    let world = &active.mission.world;
+    assert_eq!(world.running_charges(lamp.item), Some(299));
+    for (tool, cell) in pairs {
+        if tool != lamp.item {
+            assert_eq!(world.removable_tool_cell(tool).unwrap().0, cell);
+            assert_eq!(world.battery(cell).unwrap().charges, 300);
+        }
+    }
+}
+
 /// Fire once, open the two physical reload choices and resume on the
 /// second one. Only that magazine can move from the pouch into the pistol.
 #[test]

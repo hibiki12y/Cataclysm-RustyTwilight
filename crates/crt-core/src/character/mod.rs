@@ -297,6 +297,8 @@ pub struct ScenarioOutfit {
     pub loose_guns: bool,
     /// Some starts holstered guns but left the pouch's magazines loose.
     pub loose_magazines: bool,
+    /// Earlier starts issued the batteries outside the devices they power.
+    pub loose_cells: bool,
     /// Carry overflow to the actual starting floor before dropping it.
     pub transfer_overflow: bool,
 }
@@ -315,6 +317,8 @@ pub struct StartingEquipment {
     pub holstered: Vec<(u64, u64)>,
     /// Physical (pouch, magazine) pairs, including each identical spare.
     pub pouched: Vec<(u64, u64)>,
+    /// Physical (device, cell) pairs before any tool has been switched on.
+    pub device_cells: Vec<(u64, u64)>,
 }
 
 impl CharacterProfile {

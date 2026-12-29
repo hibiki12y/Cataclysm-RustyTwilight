@@ -260,18 +260,40 @@ fn granted_and_purchased_implants_have_their_switches_and_block_traits() {
     round_trip(&mut game);
 }
 
-/// The battery for the lab technician's chemistry set overflows the
-/// outfit. Keep it with the player downstairs, off the surface stairs.
+/// A loose battery used to overflow the lab outfit. Transfer it downstairs
+/// with the old save and keep the same cell in the new chemistry set.
 #[test]
 fn lab_technician_has_overflow_gear_on_the_starting_floor() {
+    let (data, maps) = checkout();
+    let options = CharacterOptions {
+        name: Some("이현".into()),
+        scenario: "lab_chal".into(),
+        profession: "bionic_labtech".into(),
+        map_start: true,
+        freeform: true,
+        ..Default::default()
+    };
+    let mut setup = start(data, 42, &options);
+    setup.loose_cells = true;
+    let mut old = Session::new(setup.build(data, Some(maps)).unwrap());
+    let world = &old.mission.world;
+    assert!(world.elevation() < 0);
+    let battery = world
+        .ground_instances_at(world.player())
+        .find(|i| world.item_id(i.kind) == "medium_battery_cell")
+        .expect("overflow on the starting floor");
+    round_trip(&mut old);
+
     let mut game = play("lab_chal", "bionic_labtech");
     let world = &game.mission.world;
     assert!(world.elevation() < 0);
-    let gear = world
-        .ground_instances_at(world.player())
-        .map(|i| world.item_id(i.kind))
-        .collect::<Vec<_>>();
-    assert!(gear.contains(&"medium_battery_cell"), "{gear:?}");
+    let kit = world
+        .instances()
+        .find(|it| it.position.is_none() && world.item_id(it.kind) == "chemistry_set")
+        .unwrap();
+    assert_eq!(world.nested(kit.id).next().unwrap().id, battery.id);
+    assert!(world.instance(battery.id).is_none());
+    assert_eq!(world.battery(battery.id).unwrap().charges, 500);
     round_trip(&mut game);
 }
 
@@ -976,8 +998,11 @@ fn military_pilots_carry_their_charged_headsets_past_a_reload() {
         let world = &game.mission.world;
         let headset = world
             .instances()
-            .find(|it| world.item_id(it.kind) == "army_powered_earmuffs")
+            .find(|it| it.position.is_none() && world.item_id(it.kind) == "army_powered_earmuffs")
             .expect("charged headset");
+        let cell = world.nested(headset.id).next().expect("headset battery");
+        assert_eq!(world.item_id(cell.kind), "light_disposable_cell");
+        assert_eq!(world.battery(cell.id).unwrap().charges, 300);
         assert!(!world.worn_armor_ids().any(|id| id == headset.id));
         assert!(world
             .worn_armor_ids()
