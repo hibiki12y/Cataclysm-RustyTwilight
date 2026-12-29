@@ -33,17 +33,7 @@ pub(crate) fn prompt(game: &Session, language: Language) -> Option<Prompt> {
         label: label.into(),
         pick: Command::Answer { yes },
     };
-    let confirm = |id, title, hint| Prompt {
-        id,
-        title,
-        detail: String::new(),
-        answers: [
-            answer('y', tr("예", "Yes"), true),
-            answer('n', tr("아니오", "No"), false),
-        ],
-        hint,
-    };
-    game.question.and_then(|id| match id {
+    let mut prompt = game.question.and_then(|id| match id {
         // `View::meal_question` has the words.
         Question::Meal => None,
         Question::Restart => Some(Prompt {
@@ -63,19 +53,30 @@ pub(crate) fn prompt(game: &Session, language: Language) -> Option<Prompt> {
                 "Anything else cancels too.",
             ),
         }),
-        Question::Step(key) => Some(confirm(id, step_title(game, key, language), "")),
+        Question::Step(_) | Question::Attack(_) => Some(Prompt {
+            id,
+            title: String::new(),
+            detail: String::new(),
+            answers: [
+                answer('y', tr("예", "Yes"), true),
+                answer('n', tr("아니오", "No"), false),
+            ],
+            hint: "",
+        }),
+    })?;
+    // Both warnings use the same answers. Describe the current tile or resident.
+    match prompt.id {
+        Question::Step(key) => prompt.title = step_title(game, key, language),
         Question::Attack(attack) => {
             let npc = game.mission.world.npc(attack.resident)?;
             let name = language.resident_name(&npc.name);
-            let title =
+            prompt.title =
                 tr("정말로 %s을(를) 공격하시겠습니까?", "Really attack %s?").replace("%s", name);
-            Some(confirm(
-                id,
-                title,
-                tr("Enter 키를 누르면 취소합니다.", "Enter cancels."),
-            ))
+            prompt.hint = tr("Enter 키를 누르면 취소합니다.", "Enter cancels.");
         }
-    })
+        Question::Restart | Question::Meal => {}
+    }
+    Some(prompt)
 }
 
 /// The words of `game::prompt_dangerous_tile` and `avatar_action::move`.

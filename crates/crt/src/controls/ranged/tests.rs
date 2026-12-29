@@ -307,6 +307,10 @@ fn firing_at_a_neutral_resident_requires_consent() {
                 format!("Really attack {name}?")
             };
             assert_eq!(prompt.title, expected);
+            assert_eq!(
+                prompt.hint,
+                language.text("Enter 키를 누르면 취소합니다.", "Enter cancels.")
+            );
             assert_eq!(prompt.answers[1].pick, Command::Answer { yes: false });
             vec![expected, prompt.hint.into()]
         });
