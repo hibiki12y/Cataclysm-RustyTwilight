@@ -15,7 +15,7 @@ body:
     id: bright-nights
     attributes:
       label: What does Bright Nights do?
-      description: Give its version, and the source file or a screenshot if you have one.
+      description: Give its version, and the source file or a screenshot if you have one. Write "BN 1234" instead of a link to one of its issues.
     validations:
       required: true
 

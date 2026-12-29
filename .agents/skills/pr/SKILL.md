@@ -1,6 +1,6 @@
 ---
 name: pr
-description: Create or update Cataclysm-BN PRs with validated titles, terse bodies, related links, and reviewer-useful evidence.
+description: Create or update Rusty Twilight PRs with validated titles, terse bodies, related links, and reviewer-useful evidence.
 compatibility: git, gh, conventional-prs
 ---
 
@@ -14,6 +14,12 @@ Use before `gh pr create`, `gh pr edit`, PR body edits, or PR title edits.
 - `.github/semantic.yml`
 - `.github/pull_request_template.md`
 - <https://github.com/scarf005/conventional-prs>
+
+## Repository gate
+
+- Pass `--repo hibiki12y/Cataclysm-RustyTwilight` to every `gh` command. Never open, edit or comment on anything in Bright Nights.
+- Name its issues and PRs as `BN 1234` in backticks. A link there makes GitHub write a note into theirs. Links to its files and commits are fine.
+- Check the title and body with `python3 crates/scripts/issues.py check FILE` before publishing.
 
 ## Title gate
 
