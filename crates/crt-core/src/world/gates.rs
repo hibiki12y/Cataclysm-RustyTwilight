@@ -203,6 +203,7 @@ pub const NPC_TRADE_BARTER: u16 = OPEN; // N02
 pub const NPC_TRADE_RESTOCK: u16 = OPEN; // N02
 pub const NPC_WORK: u16 = OPEN; // N09
 pub const PET_HABITS: u16 = OPEN; // A08
+pub const POSTURE_MOVES: u16 = OPEN; // avatar::set_movement_mode
 pub const ROBOT_AMMO_OVERFLOW: u16 = OPEN; // A03
 pub const ROBOT_CONTAINED_ITEMS: u16 = OPEN; // A04
 pub const ROBOT_DEPLOY: u16 = OPEN; // A03

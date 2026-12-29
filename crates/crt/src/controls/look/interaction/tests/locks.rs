@@ -121,7 +121,7 @@ fn lock(tile: char, posture: Posture) -> Session<'static> {
     world.set_survivor(Survivor::new(data)).unwrap();
     world.enable_injuries().unwrap();
     world.enable_mobility(0).unwrap();
-    world.set_posture(posture).unwrap();
+    world.start_in_posture(posture);
     let noon = Calendar::new(0, 12, 14).unwrap();
     world.enable_senses(noon).unwrap();
     world.enable_settlement(noon).unwrap();

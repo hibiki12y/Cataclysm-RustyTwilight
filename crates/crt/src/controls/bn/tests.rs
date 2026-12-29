@@ -2,12 +2,13 @@
 use super::*;
 use crate::{
     client::{
+        status::Status,
         tests::{assert_same, campaign, checkout, shelter, Table},
         Command, Input, Refused,
     },
     controls::panels::tests::reload,
     safe_mode::RuleAttitude,
-    view::{panels::current, Language},
+    view::{panels::current, snapshot::Snapshot, Language},
 };
 use crt_core::{MapSpec, Point, Survivor, Wave, World, MOVES_PER_TURN};
 
@@ -16,9 +17,10 @@ fn action(id: &str) -> Command {
 }
 
 /// An obsolete hotkey must not escape an open panel, a slot prompt, or a
-/// legacy session. Save an open menu and take each real movement choice.
+/// legacy session. Save an open menu and take each real movement choice. Each
+/// one costs the moves and prints the words of `avatar::set_movement_mode`.
 #[test]
-fn movement_choices_are_free_and_only_apply_to_the_active_map() {
+fn movement_choices_cost_as_in_bn_and_only_apply_to_the_active_map() {
     let mut old = campaign(Default::default(), None);
     let mut table = Table::new(&old);
     table.refused(action("open_movement"), &mut old, Refused::NotNow);
@@ -30,15 +32,16 @@ fn movement_choices_are_free_and_only_apply_to_the_active_map() {
     table.slots.select(Some(0));
     table.refused(action("sleep"), &mut game, Refused::NotNow);
     table.slots.select(None);
-    for (choice, expected) in [
-        (1, 1),
-        (2, 2),
-        (3, 3),
-        (4, 4),
-        (5, 2),
-        (5, 1),
-        (5, 3),
-        (5, 4),
+    let mut spent = 0;
+    for (choice, expected, cost, words) in [
+        (1, 1, 0, "You start running."),
+        (2, 2, 0, "You start walking."),
+        (3, 3, 100, "You start crouching."),
+        (4, 4, 200, "You go prone from a crouching position."),
+        (5, 2, 300, "You get up from the ground."),
+        (5, 1, 0, "You start running."),
+        (5, 3, 100, "You start crouching."),
+        (5, 4, 200, "You go prone from a crouching position."),
     ] {
         table.done(action("open_movement"), &mut game);
         assert_eq!(game.panel().unwrap().id, MOVEMENT.id);
@@ -57,7 +60,11 @@ fn movement_choices_are_free_and_only_apply_to_the_active_map() {
         assert_eq!(game.mode, Mode::Move);
         assert_eq!(movement_row(&game.mission.world), expected);
         assert_eq!(game.mission.world.player(), origin);
-        assert_eq!(game.mission.world.elapsed_moves(), 0);
+        spent += u64::from(cost);
+        assert_eq!(game.mission.world.elapsed_moves(), spent);
+        let shown = Snapshot::new(&game, Status::default(), Language::En);
+        assert_eq!(shown.hud.move_cost, Some(cost));
+        assert_eq!(shown.messages.last().expect("a message").text, words);
     }
     assert_same(&game, &reload(&game), "selected pace");
 }
@@ -134,12 +141,9 @@ fn control_modes_round_trip_and_tab_waits_once_on_a_clear_map() {
 /// ages by turns. Wait and switch as a player does, then read the snapshot.
 #[test]
 fn the_sidebar_counts_spent_moves_and_ages_the_messages() {
-    use crate::{
-        client::status::Status,
-        view::{
-            marks::Tone,
-            snapshot::{Age, Gait, Snapshot},
-        },
+    use crate::view::{
+        marks::Tone,
+        snapshot::{Age, Gait},
     };
     let shown = |game: &Session| Snapshot::new(game, Status::default(), Language::En);
     let last = |game: &Session| {
@@ -189,10 +193,7 @@ fn the_sidebar_counts_spent_moves_and_ages_the_messages() {
 /// new survivor, press the direction and answer. A No must change nothing.
 #[test]
 fn a_dangerous_step_waits_for_an_answer() {
-    use crate::{
-        client::{status::Status, Question},
-        view::snapshot::Snapshot,
-    };
+    use crate::client::Question;
     use crt_core::FieldKind;
     let title = |game: &Session| {
         Snapshot::new(game, Status::default(), Language::En)
