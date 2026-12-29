@@ -89,12 +89,14 @@ impl Language {
             let mut row = PanelRow::new(paused.row, cells);
             let left = world.work_time(work).unwrap_or(work.remaining());
             let left = format!("{} {}", tr("남은 시간", "time left"), time(left));
+            let note = line.plan.as_ref().ok().and_then(|plan| plan.note.as_ref());
             let mut detail = Vec::new();
             match &line.plan {
                 Err(words) => detail.extend([self.said(words).to_owned(), left]),
                 Ok(_) => {
                     detail.push(left);
                     detail.extend(self.work_amount(&line.ask));
+                    detail.extend(note.map(|words| self.said(words).to_owned()));
                     if line.job.interruption == Interruption::Restart {
                         detail.push(self.restart_warning().into());
                     }

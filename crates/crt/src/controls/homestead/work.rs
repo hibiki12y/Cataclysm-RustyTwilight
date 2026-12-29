@@ -206,6 +206,12 @@ impl Session<'_> {
                     line.label.clone_from(&offer.label);
                     if let Err(words) = &offer.plan {
                         line.plan = Err(words.clone());
+                    } else if matches!(job.id, "cut_up" | "cut_up_all") {
+                        // The offer rechecks what the remaining tools can recover.
+                        line.plan = offer.plan.clone().map(|plan| Plan {
+                            moves: work.remaining(),
+                            note: plan.note,
+                        });
                     }
                     // A BN save may lack the answer. Ask for it now.
                     if work.order.answer == Answer::None {
@@ -626,6 +632,29 @@ mod tests {
         let mut work = Work::new(&game.mission.world, line.job, line.order.clone(), plan);
         work.worked = plan.moves * 2 / 5;
         work
+    }
+
+    /// A paused cut must still warn about materials beyond the tools in
+    /// reach. Check the selected row for a single item and a remaining pile.
+    #[test]
+    fn paused_salvage_shows_the_updated_yield() {
+        let game = game();
+        for (job, target) in [
+            ("cut_up", Target::Item(1)),
+            ("cut_up_all", Target::Square(game.mission.world.player())),
+        ] {
+            let mut cut = offer(Job::named(job).unwrap(), target, 1300);
+            let work = paused(&game, &cut);
+            cut.plan.as_mut().unwrap().note = Some(words("도구가 부족합니다.", "Missing tools."));
+            for language in [Language::Ko, Language::En] {
+                let list = language.work_rows(&game, vec![cut.clone()], Some(&work));
+                let row = &list.rows[0];
+                assert_eq!(row.cells[2], "40%");
+                assert!(row
+                    .detail
+                    .contains(language.text("도구가 부족합니다.", "Missing tools.")));
+            }
+        }
     }
 
     /// What: the paused work stands first with its percent, can always be
