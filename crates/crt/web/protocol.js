@@ -1763,6 +1763,7 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
       if (key === 'Tab') return character(event.shiftKey ? '[' : ']');
       if (key === '>' || key === '-') return offers(key) && !event.repeat ? character(key) : null;
       const construction = {
+      if (key === '[' || key === ']') return local(key === '[' ? 'text_up' : 'text_down');
         ArrowUp: 'k', ArrowDown: 'j', ArrowLeft: '[', ArrowRight: ']',
         '8': 'k', '2': 'j', '4': '[', '6': ']', k: 'k', j: 'j', h: '[', l: ']',
         f: '/', F: '/', '/': '/', r: '!', R: '!', '*': '*', ';': ';',

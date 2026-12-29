@@ -128,6 +128,7 @@ test('editor IME, retries and double submits follow the server snapshot', async 
   ]) {
     const state = { ...scenario, ...fields, map: false, editing: true };
     const modal = create();
+    modal.querySelectorAll = () => [];
     const sent = [];
     const handlers = {
       keymap: 'bn', onBack: () => assert.fail('IME Escape left the editor'),

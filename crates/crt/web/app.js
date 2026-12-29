@@ -33,6 +33,8 @@ import {
   renderSlotModal,
   renderUtilityBar,
   resetTravelDialog,
+  scrollSheetText,
+  turnTextPage,
 } from './panels.js';
 import {
   accessEndedMessage,
@@ -353,6 +355,7 @@ function lookCommand(command) {
  */
 function sendCommand(command, scrolling = false) {
   if (!scrolling) stopEdgeScroll();
+  if (scrollSheetText(els.screenModal, snapshot, command)) return true;
   // A chart command made for the old center cannot safely be replayed
   // at the next one. Keyboard navigation and closing remain available.
   if (pendingChartStep && command?.cmd === 'map_note') return false;
@@ -2317,6 +2320,10 @@ function dispatchLocalAction(action) {
     renderer.moveAimView(action, snapshot.scene);
     clearHover();
     updateUI();
+    return;
+  }
+  if (action === 'text_up' || action === 'text_down') {
+    turnTextPage(els.screenModal, action === 'text_down');
     return;
   }
   if (action === 'pickup_up' || action === 'pickup_down') {

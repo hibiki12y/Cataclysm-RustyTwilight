@@ -4415,6 +4415,45 @@ function textLine(parts) {
   return line;
 }
 
+const TEXT_PANES = '.recipe-detail, .recipe-needs, .recipe-product, .construction-detail';
+
+/** Move the long text of a crafting or construction window by one page. */
+export function turnTextPage(modal, down) {
+  for (const pane of modal.querySelectorAll(TEXT_PANES)) {
+    pane.scrollTop += pane.clientHeight * (down ? 1 : -1);
+  }
+}
+
+/**
+ * BN's keys for the text of a recipe or of a construction. Only this page
+ * knows how many lines fit, so it moves the text itself. A construction with
+ * another stage still asks the server for that stage.
+ */
+export function scrollSheetText(modal, snapshot, command) {
+  const key = command?.cmd === 'key' ? command.key : command?.cmd === 'press' ? command.key?.char : null;
+  const down = key === 'd' || key === '}';
+  if (!down && key !== 'a' && key !== '{' || snapshot?.editing) return false;
+  const build = snapshot?.mode === 'homestead' && snapshot.construction;
+  const stage = build?.details;
+  if (build ? !stage || build.placing || (down ? stage.stage < stage.stages : stage.stage > 1)
+    : snapshot?.mode !== 'crafting' || !snapshot.recipes) return false;
+  turnTextPage(modal, down);
+  return true;
+}
+
+/** Keep the place in the text while the same entry is drawn again. */
+function keepTextPlace(modal, entry) {
+  const name = JSON.stringify(entry);
+  const tops = modal.dataset.entry === name
+    ? [...modal.querySelectorAll(TEXT_PANES)].map(pane => pane.scrollTop) : [];
+  modal.dataset.entry = name;
+  return () => {
+    if (!tops.length) return false;
+    for (const [i, pane] of [...modal.querySelectorAll(TEXT_PANES)].entries()) pane.scrollTop = tops[i] ?? 0;
+    return true;
+  };
+}
+
 function renderRecipeSheet(modal, snapshot, role, lang, handlers) {
   const sheet = snapshot.recipes;
   const info = sheet.details;
@@ -4434,6 +4473,7 @@ function renderRecipeSheet(modal, snapshot, role, lang, handlers) {
   const oldInput = matchingEditor(modal.querySelector('.recipe-search'), sheet);
   if (canMutate && snapshot.editing && composingDraft(oldInput, snapshot)) return;
   const retainDraft = oldInput && document.activeElement === oldInput;
+  const restore = keepTextPlace(modal, ['recipe', sheet.result, sheet.batch || sheet.selected, info?.name, info?.detail]);
   modal.hidden = false;
   modal.textContent = '';
   const tabs = sheet.tabs.slice(0, 64);
@@ -4563,7 +4603,7 @@ function renderRecipeSheet(modal, snapshot, role, lang, handlers) {
   split.appendChild(detail);
   modal.appendChild(split);
   current?.scrollIntoView?.({ block: 'nearest' });
-  target?.scrollIntoView?.({ block: 'start' });
+  if (!restore()) target?.scrollIntoView?.({ block: 'start' });
 
   const visible = item => {
     if (snapshot.editing) return false;
@@ -5070,6 +5110,7 @@ function renderConstructionSheet(modal, snapshot, role, lang, handlers) {
     title('건설', 'CONSTRUCTION') + '  ‹ ' + category + ' ›' + available));
   if (info?.pace) header.appendChild(el('span', 'pace pace-' + info.pace[1], info.pace[0]));
   header.appendChild(el('span', 'modal-meta', (info ? sheet.selected + 1 : 0) + '/' + sheet.total));
+  const restore = keepTextPlace(modal, ['construction', sheet.selected, sheet.placing, info?.name, info?.detail]);
   modal.appendChild(header);
 
   const tabs = el('div', 'construction-tabs');
@@ -5172,7 +5213,7 @@ function renderConstructionSheet(modal, snapshot, role, lang, handlers) {
   split.appendChild(detail);
   modal.appendChild(split);
   current?.scrollIntoView?.({ block: 'nearest' });
-  target?.scrollIntoView?.({ block: 'start' });
+  if (!restore()) target?.scrollIntoView?.({ block: 'start' });
 
   const visible = item => {
     if (!choosing || ['[', ']', '.'].includes(item.key)) return false;
