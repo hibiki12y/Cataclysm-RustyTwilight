@@ -4543,9 +4543,7 @@ function renderRecipeSheet(modal, snapshot, role, lang, handlers) {
     modal.appendChild(el('div', 'recipe-hint bn-fg-gray', title(
       'c:재료  t:도구  Q:기능  s:기술  p:주 기술  m:습득 여부  -제외',
       'c:component  t:tool  Q:quality  s:skill  p:primary skill  m:memorized  -exclude')));
-    if (canMutate && (retainDraft || globalThis.matchMedia?.('(pointer: coarse)').matches)) {
-      queueMicrotask(() => input.focus());
-    }
+    if (canMutate && !snapshot.question && !snapshot.lesson) queueMicrotask(() => input.focus?.());
   } else if (!sheet.result && sheet.filter) {
     modal.appendChild(el('div', 'recipe-hint bn-fg-lcyan', title('검색', 'Filter') + ' · ' + sheet.filter));
   }

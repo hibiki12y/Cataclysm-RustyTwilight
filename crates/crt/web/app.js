@@ -226,6 +226,7 @@ let cachedSlotsUsed = null;
 /** @type {number | null} */
 let prevSnapshotAction = null;
 let pendingStopSuppress = false;
+let pendingRecipeKey = false;
 /** @type {number | null} */
 let pendingTravelSerial = null;
 let edgeScroll = null;
@@ -330,7 +331,9 @@ function sendMessage(message) {
   // Language changes also receive a snapshot. Inspections have their own reply.
   if (message.type === 'command' || message.type === 'language') {
     if (snapshot?.mode === 'overmap') chartRepliesDue++;
-    const { cmd } = message.command ?? {};
+    const { cmd, key } = message.command ?? {};
+    pendingRecipeKey = cmd === 'press' && snapshot?.mode === 'crafting' && snapshot.editing &&
+      (key?.char != null || key === 'backspace');
     const stride = cmd === 'stride' || cmd === 'stride_ahead';
     if (stride || cmd === 'walk') strideAt = performance.now();
     const step = !onFoot(snapshot) ? null : stride ? strideStep(snapshot, unanswered.strides ?? Infinity)
@@ -962,6 +965,11 @@ function updateUI() {
  */
 function submitEditText(rendered, prevText, nextText) {
   if (!canSendCommand(role)) return false;
+  // Queue Enter behind a live recipe key if the new filter has not arrived.
+  // Never queue it behind Escape, where it would start crafting.
+  if (rendered === snapshot && rendered?.editing && rendered.recipes && unanswered.count) {
+    return pendingRecipeKey && prevText === nextText && sendCommand({ cmd: 'press', key: 'enter' });
+  }
   const command = planEditSubmission(rendered, prevText, nextText);
   return !!command && sendCommand(command);
 }
@@ -2512,6 +2520,18 @@ function handleOverlayKey(ev) {
   else if (actionMenuOpen) handleActionMenuKey(ev, key);
 }
 
+// A desktop key at the end of the current recipe filter updates the list
+// immediately. Leave composition, clipboard shortcuts and drafts to the input.
+function liveRecipeKey(event) {
+  const field = event.target;
+  if (!snapshot?.editing || !snapshot.recipes || field !== els.screenModal.querySelector('.recipe-search') ||
+      window.matchMedia?.('(pointer: coarse)').matches) return false;
+  if (field.dataset.composing || event.isComposing || event.keyCode === 229 ||
+      event.ctrlKey || event.altKey || event.metaKey) return false;
+  return field.value === snapshot.recipes.filter && field.selectionStart === field.value.length &&
+    (event.key === 'Backspace' || /^[ -~]$/.test(event.key));
+}
+
 // Keyboard handling with strict Snapshot.question repeat suppression.
 window.addEventListener('keydown', (ev) => {
   stopEdgeScroll();
@@ -2556,7 +2576,7 @@ window.addEventListener('keydown', (ev) => {
     handleOverlayKey(ev);
     return;
   }
-  if (inInput) return;
+  if (inInput && !liveRecipeKey(ev)) return;
 
   // Watchers use local shortcuts only. Preserve normal browser shortcuts.
   if (!player) {
