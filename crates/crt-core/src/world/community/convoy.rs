@@ -353,6 +353,21 @@ impl World<'_> {
         })
     }
 
+    /// Put the survivor on the casualty of this site and end the monsters
+    /// there, so that a client test needs no fight on the way.
+    #[cfg(feature = "test-fixtures")]
+    #[doc(hidden)]
+    pub fn stand_on_test_casualty(&mut self) -> Result<Point> {
+        let corpse = self.convoy_status().and_then(|s| s.corpse);
+        while !self.zombies.is_empty() {
+            ensure!(self.kill_monster(0), "fixture monster stays");
+        }
+        self.player = corpse.context("missing fixture casualty")?;
+        self.invalidate_visibility();
+        self.refresh_senses();
+        Ok(self.player)
+    }
+
     /// Whether the kit has nothing to do on this square.
     pub(in crate::world) fn splicer_denial(&self, kit: u64) -> Option<UseDenial> {
         if self.is_riding() {

@@ -407,6 +407,12 @@ impl Catalog {
     pub fn spell(&self, id: &str) -> Option<&Spell> {
         self.magic.spells.get(id)
     }
+    /// The spells that BN casts right after this one, each once.
+    pub(crate) fn spell_extras<'a>(&'a self, spell: &'a Spell) -> impl Iterator<Item = &'a Spell> {
+        let rows = spell.original["extra_effects"].as_array();
+        let ids = rows.into_iter().flatten().filter_map(|r| r["id"].as_str());
+        ids.filter_map(|id| self.spell(id))
+    }
     pub fn spells(&self) -> impl ExactSizeIterator<Item = &Spell> {
         self.magic.spells.values()
     }
