@@ -217,10 +217,9 @@ fn select_id(desk: &mut Table, run: &mut Session<'static>, id: u64) {
     }
 }
 
-/// An arrow in the drop list only moves its cursor. After confirmation
-/// and a reload it chooses the destination for the exact same item.
+/// The letter prompt survives a reload and refuses broken saves.
 #[test]
-fn adjacent_drop_requires_a_direction_and_organize_takes_a_letter() {
+fn organize_takes_a_letter() {
     let mut run = shelter();
     let rock = give(&mut run, "rock");
     let mut desk = Table::new(&run);
@@ -238,7 +237,17 @@ fn adjacent_drop_requires_a_direction_and_organize_takes_a_letter() {
     assert!(!invalid.valid(run.mode));
     desk.press(Input::Char('R'), &mut run);
     assert_eq!(run.mission.world.item_letter(rock), Some('R'));
-    select(&mut desk, &mut run, "drop_adj", rock);
+}
+
+/// A save from before the list of marks holds one item and may wait for its
+/// direction. After a reload it chooses the destination for the same item.
+#[test]
+fn an_adjacent_drop_of_an_older_save_still_takes_a_direction() {
+    let mut run = shelter();
+    let rock = give(&mut run, "rock");
+    let mut desk = Table::new(&run);
+    run.begin_item_action("drop_adj").unwrap();
+    select_id(&mut desk, &mut run, rock);
     desk.press(Input::Enter, &mut run);
     assert!(run.menu.aiming);
     let mut invalid = run.menu.clone();
@@ -826,11 +835,16 @@ fn scenario_inventory_shortcuts_keep_favorite_focus_and_row_clicks() {
     desk.press(Input::Up, &mut copy);
     assert_eq!(copy.menu.id, Some(first));
     desk.press(Input::Esc, &mut copy);
-    select(&mut desk, &mut copy, "drop", first);
+    // The drop list keeps the same key for the same mark, as in BN.
+    desk.done(Command::Action { id: "drop".into() }, &mut copy);
+    copy.menu.id = Some(first);
     assert!(shortcut(&copy, '*').is_none());
     desk.press(Input::Char('*'), &mut copy);
-    assert_eq!(copy.menu.count, Some(0));
-    assert!(!copy.mission.world.item_favorite(first));
+    assert!(copy.mission.world.item_favorite(first));
+    assert_eq!(
+        (copy.item_action(), copy.menu.id),
+        (Some("drop"), Some(first))
+    );
 }
 
 /// Use actual scenario equipment to distinguish W from w. Reopening the

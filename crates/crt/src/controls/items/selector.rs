@@ -5,7 +5,7 @@ use anyhow::{bail, ensure, Context, Result};
 use crt_core::{Action, Item, ItemInstance, LootItem, Outcome, World};
 use serde::{Deserialize, Serialize};
 
-use super::{asks_before_undressing, ItemMenu, Mode, Session};
+use super::{asks_before_undressing, multidrop::DropMenu, ItemMenu, Mode, Session};
 use crate::controls::{letters::LetterPrompt, theft::Held, uses};
 use crate::view::{Language, View};
 
@@ -237,6 +237,9 @@ impl Selector {
             }
         }
         mode == Mode::Carried
+            && menu.drop.as_ref().map_or(true, |drop| {
+                self.drops() && drop.valid(menu, self == Self::DropAdj)
+            })
             && !menu.gun_mods
             && menu.pour_from.is_none()
             && menu.maintenance.is_none()
@@ -252,6 +255,13 @@ impl Selector {
 
     pub(super) fn valid_source(self, menu: &ItemMenu, world: &World) -> bool {
         if menu.letter.is_some() && !world.item_letters_enabled() {
+            return false;
+        }
+        if menu
+            .drop
+            .as_ref()
+            .is_some_and(|drop| !drop.valid_source(world))
+        {
             return false;
         }
         if let Self::InventoryItem { cursor } = self {
@@ -399,6 +409,9 @@ impl ItemMenu {
     }
 
     pub(crate) fn selector_title(&self, lang: Language) -> Option<&'static str> {
+        if self.drop.is_some() {
+            return Some(lang.text("여러 물품 내려놓기", "Multidrop"));
+        }
         Some(self.selector?.label(lang))
     }
 
@@ -410,6 +423,7 @@ impl ItemMenu {
             match selector {
                 Selector::Inventory => lang.text("살펴보기", "Examine"),
                 Selector::InventoryItem { .. } => lang.text("선택", "Select"),
+                Selector::DropAdj if self.drop.is_some() => Selector::Drop.label(lang),
                 Selector::DropAdj => lang.text("방향 선택", "Choose direction"),
                 Selector::Throw => lang.text("조준", "Aim"),
                 Selector::Organize => lang.text("글자 변경", "Reassign letter"),
@@ -494,6 +508,9 @@ impl Session<'_> {
         self.cancel();
         self.mode = Mode::Carried;
         self.menu.selector = Some(selector);
+        if selector == Selector::Drop && self.mission.scenario_world() {
+            self.menu.drop = Some(DropMenu::towards(None));
+        }
         Ok(())
     }
 
@@ -574,6 +591,9 @@ impl Session<'_> {
             .split_once('/')
             .map_or((item, None), |(id, verb)| (id, Some(verb)));
         let id = item.parse::<u64>().context("invalid item id")?;
+        if let (Some(_), Some(verb)) = (&self.menu.drop, verb) {
+            return self.drop_choice(id, verb);
+        }
         let rows = self.menu.rows(&self.mission.world, self.mode);
         if let Some(verb) = verb {
             let index = self.menu.index(&rows).context("no selected item")?;
@@ -598,7 +618,7 @@ impl Session<'_> {
 
     /// As in inventory_column::move_selection_page, go to the current page
     /// edge first. From that edge, step across to the adjacent page.
-    fn navigate_items(&mut self, key: char) {
+    pub(super) fn navigate_items(&mut self, key: char) {
         let world = &self.mission.world;
         let rows = self.menu.rows(world, self.mode);
         let at = self.menu.index(&rows);
@@ -668,7 +688,14 @@ impl Session<'_> {
         if self.mission.world.item_letters_enabled() {
             choices.push(('\'', lang.text("글자로 이동", "Go to letter")));
         }
-        if self.menu.drop_selector() {
+        if self.menu.drop.is_some() {
+            choices.extend([
+                ('l', lang.text("고르기·해제", "Mark/unmark")),
+                (',', lang.text("즐겨찾기 외 모두", "Mark non-favorites")),
+                ('+', lang.text("수량 증가", "More")),
+                ('-', lang.text("수량 감소", "Less")),
+            ]);
+        } else if self.menu.drop_selector() {
             choices.extend([
                 ('*', lang.text("수량 지정", "Set count")),
                 ('+', lang.text("수량 증가", "More")),
@@ -690,6 +717,13 @@ impl Session<'_> {
             self.menu.aiming = false;
             self.menu.confirm_meal = false;
             self.menu.deploying = false;
+        } else if self
+            .menu
+            .drop
+            .as_mut()
+            .is_some_and(|drop| drop.quantity.take().is_some())
+        {
+            // The typed amount goes away before the list does.
         } else if matches!(selector, Selector::InventoryItem { .. }) {
             self.menu.selector = Some(Selector::Inventory);
         } else {
@@ -733,6 +767,9 @@ impl Session<'_> {
         }
         if self.menu.selector_prompt() && !self.menu.confirm_meal {
             return self.item_list_key(key.to_ascii_lowercase());
+        }
+        if self.menu.drop.is_some() {
+            return self.drop_key(key);
         }
         if !matches!(selector, Selector::InventoryItem { .. }) && !self.menu.confirm_meal {
             match key {

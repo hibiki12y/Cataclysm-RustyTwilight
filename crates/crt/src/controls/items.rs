@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::{direction_for_key, step_key, Mode, Session};
 use crate::view::names::label;
 
+mod multidrop;
 mod pickup;
 pub(crate) use pickup::PAGE as PICKUP_PAGE;
 mod selector;
@@ -62,6 +63,10 @@ pub struct ItemMenu {
     /// the ordinary nearby list, which never has a pending selection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) pickup: Option<pickup::PickupMenu>,
+    /// The marks of a scenario's drop list. Old saves and replays without
+    /// them still drop the one selected item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) drop: Option<multidrop::DropMenu>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub maintenance: Option<MaintenanceMenu>,
     /// The list is now restricted to actual parts on the wielded gun.
@@ -147,6 +152,7 @@ impl ItemMenu {
         ];
         prompts.into_iter().filter(|&open| open).count() <= 1
             && self.selector.map_or(true, |s| s.valid(self, mode))
+            && (self.drop.is_none() || self.selector.is_some())
             && (!self.by_category || self.selector.is_some())
             && (self.pickup_at.is_none() || mode == Mode::Nearby)
             && self
@@ -354,6 +360,7 @@ impl ItemMenu {
                         )
                 } else if let Some(selector) = self.selector {
                     selector.accepts(world, *it)
+                        || self.drop.is_some() && world.can_plan_drop(it.id)
                 } else {
                     self.on_list(world, mode, *it)
                 };
@@ -764,6 +771,7 @@ impl Session<'_> {
                 self.menu = ItemMenu {
                     pickup_at: self.menu.pickup_at,
                     selector: self.menu.selector,
+                    drop: self.menu.drop.take(),
                     by_category: self.menu.by_category,
                     sort: self.menu.sort,
                     pour_from,

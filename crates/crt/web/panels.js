@@ -1090,11 +1090,11 @@ export function renderSidebar(els, state, handlers = {}) {
 // Adjacent interactions execute on a direction. The free look cursor and
 // area selection still move first and use a separate confirmation.
 function directionPrompt(id) {
-  return ['pickup', 'examine', 'peek', 'jump', 'smash'].includes(id);
+  return ['pickup', 'examine', 'peek', 'jump', 'smash', 'drop_adj'].includes(id);
 }
 
 function allowsHere(id) {
-  return id === 'pickup' || id === 'examine' || id === 'smash';
+  return ['pickup', 'examine', 'smash', 'drop_adj'].includes(id);
 }
 
 function directionQuestion(mode, lang) {
@@ -4140,7 +4140,10 @@ function inventoryName(row, mark, figures) {
   const line = el('span', 'inventory-bn');
   const name = el('span', 'inventory-bn-name');
   name.appendChild(el('span', 'inventory-bn-letter', row.selection?.hotkey || row.letter || ' '));
-  if (mark) name.appendChild(el('span', 'inventory-bn-mark', mark + ' '));
+  if (mark) {
+    const color = row.selection?.hotkey ? '' : mark === '-' ? ' bn-fg-dgray' : ' bn-fg-lgreen';
+    name.appendChild(el('span', 'inventory-bn-mark' + color, mark + ' '));
+  }
   const wear = WEAR_MARKS[row.wear];
   if (wear) name.appendChild(el('span', 'bn-fg-' + wear[1], wear[0] + ' '));
   const count = /^×(\d+)$/.exec(row.quantity);
@@ -4150,6 +4153,17 @@ function inventoryName(row, mark, figures) {
   line.appendChild(name);
   for (const { i } of figures) line.appendChild(el('span', 'inventory-figure', row.figures?.[i] ?? ''));
   return line;
+}
+
+/** The last column of BN's multiselectors: what was chosen, and how much. */
+function chosenColumn(chosen) {
+  const box = el('div', 'inventory-source-column inventory-chosen');
+  box.appendChild(el('div', 'inventory-heading', chosen.title));
+  for (const row of chosen.rows.slice(0, 200)) {
+    const color = row.source === 'wielded' ? ' bn-fg-lblue' : row.source === 'worn' ? ' bn-fg-cyan' : '';
+    box.appendChild(el('div', 'inventory-chosen-row' + color, (row.automatic ? '\\ ' : '') + row.name));
+  }
+  return box;
 }
 
 /** What BN says in place of a list with no items (`inv_internal`). */
@@ -4184,6 +4198,7 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
   delete modal.dataset.frame;
   const info = sheet.details;
   const pickup = sheet.pickup;
+  const chosen = sheet.chosen;
   const pickupKey = key => ({ cmd: 'action', id: 'pickup/key/' + key });
   const detail = snapshot.item_action === 'inventory_item';
   const editing = snapshot.editing;
@@ -4222,7 +4237,7 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
 
   modal.hidden = false;
   modal.textContent = '';
-  const root = el('div', 'inventory-sheet' + (detail ? ' is-details' : pickup ? ' is-pickup' : ''));
+  const root = el('div', 'inventory-sheet' + (detail ? ' is-details' : pickup ? ' is-pickup' : chosen ? ' is-multi' : ''));
   const header = el('div', 'inventory-header');
   const title = el('div', 'inventory-title', sheet.title);
   if (pickup?.cargo == null) {
@@ -4230,7 +4245,7 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
       ' ' + (sheet.selected == null ? 0 : sheet.selected + 1) + '/' + sheet.total));
   }
   header.appendChild(title);
-  const carry = formatCarryPair(pickup?.load ?? snapshot.hud?.carry);
+  const carry = formatCarryPair(pickup?.load ?? chosen?.load ?? snapshot.hud?.carry);
   if (carry) {
     const load = el('div', 'inventory-capacity');
     load.appendChild(el('span', carry.wCls, t('무게 (kg): ', 'Weight (kg): ') + carry.wText));
@@ -4244,6 +4259,8 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
     header.appendChild(el('div', 'inventory-hint',
       t('물품 단축키 배정: ', 'Item hotkeys assigned: ') + letters + '/72'));
   }
+
+  if (chosen) header.appendChild(el('div', 'inventory-hint', chosen.hint));
 
   // `get_consume_needs_hint`
   const needs = snapshot.item_action === 'eat' && snapshot.hud?.needs_status;
@@ -4325,6 +4342,15 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
       t('분류', 'Category'), key('\t'));
     category.setAttribute('aria-pressed', String(sheet.by_category));
     bar.appendChild(category);
+    if (chosen) {
+      const confirm = actions.find(item => item.key === '.');
+      if (confirm) bar.appendChild(shortcut('Enter', confirm.label + ' (' + chosen.rows.length + ')', confirm.pick));
+      bar.appendChild(shortcut('→', t('고르기', 'Mark'), press('right')));
+      bar.appendChild(shortcut(',', t('모두', 'All'), key(',')));
+      const amount = el('div', 'pickup-quantity', chosen.quantity == null ? '' : t('수량 ', 'Count ') + chosen.quantity + '_');
+      amount.setAttribute('aria-live', 'polite');
+      bar.appendChild(amount);
+    }
     if (sheet.filter) bar.appendChild(el('div', 'inventory-filter', sheet.filter));
     root.appendChild(bar);
   }
@@ -4383,7 +4409,7 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
     const mark = !choice?.marked ? '-' : choice.marked === choice.units ? '+' : '#';
     if (choice) button.setAttribute('aria-pressed', String(choice.marked > 0));
     const values = choice
-      ? [choice.hotkey, mark + ' ' + name,
+      ? [pickup ? choice.hotkey : '#' + row.id, mark + ' ' + name,
         choice.marked ? choice.marked + '/' + choice.units : row.quantity, weight(row), volume(row)]
       : ['#' + row.id, name, row.quantity, weight(row), volume(row)];
     for (const value of values) button.appendChild(el('span', '', value));
@@ -4395,6 +4421,7 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
       current = button;
     }
   }
+  if (chosen) list.appendChild(chosenColumn(chosen));
   if (!sheet.rows.length) {
     list.appendChild(el('div', 'inventory-empty', t('표시할 물품이 없습니다.', 'No matching items.')));
   }
@@ -4423,7 +4450,7 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
       inspector.appendChild(shortcut('W', t('착용', 'Wear'), pickupKey('W')));
     } else if (!editing) {
       const confirm = actions.find(item => item.key === '.');
-      if (confirm) inspector.appendChild(shortcut('Enter', confirm.label, confirm.pick, 'inventory-primary'));
+      if (confirm && !chosen) inspector.appendChild(shortcut('Enter', confirm.label, confirm.pick, 'inventory-primary'));
       if (snapshot.item_action === 'inventory') {
         for (const item of (sheet.shortcuts ?? []).slice(0, 3)) {
           inspector.appendChild(shortcut(item.key, item.label, item.pick, 'inventory-tool inventory-shortcut'));

@@ -87,6 +87,13 @@ pub(crate) const SMASH: PanelDef = PanelDef {
     ..ADJACENT
 };
 
+/// BN `drop_in_direction`: the square comes before the list.
+pub(crate) const DROP: PanelDef = PanelDef {
+    id: "drop_adj",
+    label: ("옆 칸에 놓기", "Drop in an adjacent tile"),
+    ..ADJACENT
+};
+
 pub(crate) const PICKUP: PanelDef = PanelDef {
     id: "pickup",
     label: ("지정한 칸에서 줍기", "Pick up from a square"),
@@ -110,7 +117,7 @@ impl PanelMenu {
     fn adjacent_prompt(&self) -> bool {
         matches!(
             self.id.as_str(),
-            "examine" | "peek" | "pickup" | "jump" | "smash"
+            "examine" | "peek" | "pickup" | "jump" | "smash" | "drop_adj"
         )
     }
 
@@ -224,6 +231,7 @@ impl Session<'_> {
             "compare" => self.begin(PANEL.id, 0, Deed::Act('i')),
             id @ ("examine" | "pickup" | "jump") => self.begin_adjacent(id, manual.is_none()),
             "peek" | "listitems" => self.open_panel(id),
+            "drop_adj" => self.begin_drop_adjacent(),
             _ => bail!("unknown interaction"),
         }
     }
@@ -296,6 +304,7 @@ impl Session<'_> {
         match self.panel.id.as_str() {
             "jump" => self.jump_at(at, None),
             "smash" => self.smash_at(at),
+            "drop_adj" => self.drop_at(at),
             "pickup" => self.pickup_at(at),
             "peek" => {
                 if let Some(block) = world.peek_block(at) {
@@ -367,6 +376,17 @@ impl Session<'_> {
             .context("choose a square first")?;
         ensure!(action == 'y' && row != 0, "confirm the jump");
         self.jump_at(at, Some(row))
+    }
+
+    fn begin_drop_adjacent(&mut self) -> Result<()> {
+        if self.mission.world.mutation_powered("SHELL2") {
+            self.decline_interaction(
+                "등껍질 안에서는 다른 칸에 물품을 놓을 수 없습니다.",
+                "You can't drop things to another tile while you're in your shell.",
+            );
+            return Ok(());
+        }
+        self.open_panel(DROP.id)
     }
 
     fn pickup_at(&mut self, at: Point) -> Result<()> {
@@ -506,6 +526,7 @@ fn adjacent_list(game: &Session, menu: &PanelMenu, language: Language) -> ListPa
             ),
             "peek" => (PEEK.id, tr("어디를 엿보시겠습니까?", "Peek where?")),
             "smash" => (SMASH.id, tr("어디를 강타하시겠습니까?", "Smash where?")),
+            "drop_adj" => (DROP.id, tr("어디에 놓으시겠습니까?", "Drop where?")),
             "pickup" => (PICKUP.id, tr("어디에서 주우시겠습니까?", "Pickup where?")),
             _ => (EXAMINE.id, tr("어디를 조사하시겠습니까?", "Examine where?")),
         };

@@ -697,7 +697,7 @@ function answersScenarioPrompt(snapshot, key, code) {
   if (mode === 'move') return Boolean(scenarioMoveChoices(snapshot));
   if (mode === 'open' || mode === 'close' || mode === 'reach') return true;
   if (mode !== 'panel') return false;
-  if (map) return ['examine', 'pickup', 'peek', 'jump', 'smash'].includes(list?.id);
+  if (map) return ['examine', 'pickup', 'peek', 'jump', 'smash', 'drop_adj'].includes(list?.id);
   if (list?.id === 'listitems') return !NEARBY_SCROLL.has(key);
   if (list?.id === 'examine' && list.npc_confirmation) return true;
   if (list?.id === 'jump') return list.actions?.some(item => item.key === key);
@@ -1817,6 +1817,9 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
     if (detail && (key === 'r' || key === 'R')) return event.repeat ? null : character(key);
     if (key === 'ArrowRight' && snapshot.item_action === 'inventory') return press('enter');
     if (key === 'ArrowLeft' && detail) return press('esc');
+    // A held key must not turn a mark on and off, or drop what it just marked.
+    if (event.repeat && snapshot.inventory?.chosen &&
+        !['ArrowUp', 'ArrowDown', 'j', 'k', 'PageUp', 'PageDown', 'Backspace'].includes(key)) return local('noop');
   }
   if (key === 'Tab') {
     const page = event.shiftKey ? '[' : ']';

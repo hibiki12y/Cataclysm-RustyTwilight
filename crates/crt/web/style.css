@@ -1401,7 +1401,7 @@ body {
 
 .look-sheet { display: none; }
 .inventory-source-column { display: contents; }
-.inventory-heading, .inventory-bn, .inventory-hint { display: none; }
+.inventory-heading, .inventory-bn, .inventory-hint, .inventory-chosen { display: none; }
 
 .om-canvas { display: block; image-rendering: pixelated; }
 .om-tiles .om-terrain-key, .om-bn { display: none; }
@@ -3572,10 +3572,11 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
 }
 
 /* The quantity preview and all commands stay outside the scrolling item list. */
+@media (max-width: 1080px) { .is-multi :is(.inventory-tools, .inventory-nav) { flex-wrap: wrap; } }
 .pickup-sources { margin: auto; padding: 16px; display: grid; gap: 8px; }
 .pickup-quantity { color: var(--bn-yellow); margin-left: auto; white-space: nowrap; }
-.is-pickup .inventory-row[aria-pressed=true] > span:nth-child(2),
-.is-pickup .inventory-row[aria-pressed=true] > span:nth-child(3) { color: var(--bn-lgreen); }
+:is(.is-pickup, .is-multi) .inventory-row[aria-pressed=true] > span:nth-child(2),
+:is(.is-pickup, .is-multi) .inventory-row[aria-pressed=true] > span:nth-child(3) { color: var(--bn-lgreen); }
 .is-pickup .inventory-nav .inventory-primary { margin: 0; width: auto; min-width: max-content; }
 .is-pickup .inventory-detail .inventory-tool { margin: 6px 8px 4px 0; }
 .is-pickup .inventory-row > span:first-child { color: var(--bn-lcyan); }
@@ -4195,6 +4196,11 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   .inventory-sheet .inventory-row.selected > .inventory-bn { color: var(--bn-white); background: var(--bn-select); }
   .inventory-bn-letter { display: inline-block; width: 2ch; }
   .inventory-figure { text-align: right; }
+  /* `selection_column`: the names alone, in the order of the drops. */
+  .inventory-sheet:not(.is-details) .inventory-chosen { display: block; min-width: 24ch; color: var(--bn-gray); }
+  .inventory-chosen-row { padding-left: 2ch; white-space: nowrap; line-height: 16px; }
+  /* Room for all the keys of the list and for a typed number. */
+  .inventory-sheet.is-multi { min-width: 96ch; }
 
   /* `choose_direction` and the popup of an empty item list. */
   .cursor-banner:has(.direction-popup) { top: 0; padding: 8px 1ch; border-color: var(--bn-white); color: var(--bn-white); }

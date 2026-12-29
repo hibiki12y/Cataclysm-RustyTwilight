@@ -217,6 +217,44 @@ test('BN inventory offers W, w and * only for the selected physical copy', t => 
   }
 });
 
+// What: the list of drops shows marks, BN's third column and the load after
+// the drop, and a click, the arrow and Enter work on the marks.
+// Why: BN drops many items at once and says in advance what is left.
+// How: render one marked and one unmarked row and use each control.
+test('the drop list has a column with the chosen items', t => {
+  const { modal, sent, show } = inventoryPanel(t);
+  const row = (id, name, marked, units) => ({
+    ...book, id, name, quantity: '×' + units, favorite: false, letter: null,
+    selection: { hotkey: '', marked, units },
+    pick: { cmd: 'action', id: 'inventory/drop/' + id + '/mark' },
+  });
+  const drop = { key: '.', label: 'Drop item', pick: { cmd: 'key', key: '.' } };
+  const chosen = {
+    hint: 'To drop x items, type a number before selecting.', title: 'ITEMS TO DROP', quantity: 7,
+    rows: [{ name: '3 of 9 nail', source: 'bag' }, { name: 'rock', source: 'worn', automatic: true }],
+    load: { weight_mg: 1000000, capacity_mg: 30000000, volume_ml: 500, storage_ml: 2000 },
+  };
+  const state = {
+    ...snapshot, item_action: 'drop', actions: [drop],
+    inventory: { ...inventory, total: 2, selected: 0, offset: 0, chosen, rows: [row('3', 'nail', 3, 9), row('4', 'rag', 0, 1)] },
+  };
+  show(state, 'en');
+  assert.equal(modal.all('inventory-hint')[0].textContent, chosen.hint);
+  const column = modal.all('inventory-chosen')[0];
+  assert.deepEqual(column.children.map(line => line.textContent), ['ITEMS TO DROP', '3 of 9 nail', '\\ rock']);
+  assert.deepEqual(modal.all('inventory-bn-mark').map(mark => mark.textContent), ['# ', '- ']);
+  assert.match(modal.all('inventory-capacity')[0].textContent, /1\.0\/30\.0/);
+  assert.match(modal.all('pickup-quantity')[0].textContent, /7_/);
+  modal.all('inventory-row')[1].handlers.click();
+  assert.deepEqual(sent.pop(), { cmd: 'action', id: 'inventory/drop/4/mark' });
+  for (const button of modal.all('inventory-tool').filter(b => /Enter|→/.test(b.textContent))) button.handlers.click();
+  assert.deepEqual(sent.splice(-2), [drop.pick, { cmd: 'press', key: 'right' }]);
+  assert.deepEqual(input('drop', 'ArrowRight', state), press('right'));
+  for (const key of ['ArrowRight', 'Enter', ',']) {
+    assert.deepEqual(input('drop', { key, repeat: true }, state), { kind: 'local', action: 'noop' });
+  }
+});
+
 function pickupRow(id, hotkey, name, units, marked, source = 'ground') {
   return {
     ...book, id, name, source, category: '의료품', quantity: '×' + units, favorite: false, letter: null,

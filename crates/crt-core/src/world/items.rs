@@ -61,6 +61,8 @@ mod relocate;
 pub(in crate::world) use relocate::Spot;
 mod resident_guns;
 pub(in crate::world) use resident_guns::CargoSupply;
+mod shedding;
+pub use shedding::{DropPlan, PlannedDrop};
 pub(super) mod snapshot;
 mod tailoring;
 mod temperature;

@@ -29,6 +29,28 @@ pub(crate) struct InventorySheet {
     details: Option<InventoryDetails>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pickup: Option<PickupState>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chosen: Option<ChosenItems>,
+}
+
+/// The last column of BN's multiselectors.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+struct ChosenItems {
+    hint: &'static str,
+    title: &'static str,
+    rows: Vec<ChosenRow>,
+    quantity: Option<u16>,
+    /// What the survivor carries once the choice is carried out.
+    load: CarryHud,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+struct ChosenRow {
+    name: String,
+    source: &'static str,
+    /// BN puts a backslash before what only falls out of a dropped bag.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    automatic: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -81,6 +103,7 @@ impl View {
     fn inventory_row(&self, session: &Session, game: &Mission, it: ItemInstance) -> InventoryRow {
         let world = &game.world;
         let (weight_mg, volume_ml) = world.dimensions(it);
+        let drop = session.menu.drop.as_ref();
         let (source, category) = if let Some(at) = it.position {
             let direction = self
                 .language
@@ -115,11 +138,69 @@ impl View {
             letter: world.item_letter(it.id),
             wear: world.wear_level(it.id),
             figures: self.inventory_figures(session.item_action(), game, it),
-            selection: None,
+            selection: drop.map(|drop| PickupSelection {
+                hotkey: String::new(),
+                marked: drop.marked(it.id).into(),
+                units: it.count.into(),
+            }),
             pick: session.item_action().map(|action| Command::Action {
-                id: format!("inventory/{action}/{}", it.id),
+                id: format!(
+                    "inventory/{action}/{}{}",
+                    it.id,
+                    if drop.is_some() { "/mark" } else { "" }
+                ),
             }),
         }
+    }
+
+    /// BN `selection_column_preset`: the amount comes before the name, and
+    /// the drops stand in the order in which they will happen.
+    fn chosen_drops(&self, session: &Session) -> Option<ChosenItems> {
+        let drop = session.menu.drop.as_ref()?;
+        let game = &session.mission;
+        let world = &game.world;
+        let tr = |ko, en| self.language.text(ko, en);
+        let plan = drop.plan(world);
+        let rows = plan
+            .drops
+            .iter()
+            .filter_map(|entry| {
+                let it = world.instance(entry.id)?;
+                let name = self.line_name(game, it);
+                Some(ChosenRow {
+                    name: if entry.count < it.count {
+                        match self.language {
+                            crate::view::Language::Ko => {
+                                format!("{}개 중 {}개 {name}", it.count, entry.count)
+                            }
+                            _ => format!("{} of {} {name}", entry.count, it.count),
+                        }
+                    } else if it.count > 1 {
+                        format!("{} {name}", it.count)
+                    } else {
+                        name
+                    },
+                    source: if world.weapon_instance() == Some(it.id) {
+                        "wielded"
+                    } else if it.equipped {
+                        "worn"
+                    } else {
+                        "bag"
+                    },
+                    automatic: entry.automatic,
+                })
+            })
+            .collect();
+        Some(ChosenItems {
+            hint: tr(
+                "일부만 놓으려면 고르기 전에 수량을 입력하세요.",
+                "To drop x items, type a number before selecting.",
+            ),
+            title: tr("내려놓을 물품", "ITEMS TO DROP"),
+            rows,
+            quantity: drop.quantity,
+            load: plan.load.into(),
+        })
     }
 
     /// The cells of BN's `inventory_selector_preset` for each action.
@@ -398,6 +479,7 @@ impl View {
                 prefix: pickup.extended.clone(),
                 load: load.into(),
             }),
+            chosen: None,
         }))
     }
 
@@ -450,6 +532,7 @@ impl View {
         Some(Box::new(InventorySheet {
             title,
             pickup: None,
+            chosen: self.chosen_drops(session),
             order: menu.sort,
             by_category: menu.by_category,
             filter: menu.filter.clone(),

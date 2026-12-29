@@ -192,7 +192,7 @@ impl World<'_> {
         full.speed_penalty() > load.speed_penalty()
     }
 
-    fn load_with(&self, weapon: Option<u64>, worn: &Worn, dropped: Option<u64>) -> Load {
+    pub(super) fn load_with(&self, weapon: Option<u64>, worn: &Worn, dropped: Option<u64>) -> Load {
         let mut load = Load {
             capacity_mg: self.survivor.map_or(u64::MAX, |mut s| {
                 s.strength = self.implant_strength(s.strength);
