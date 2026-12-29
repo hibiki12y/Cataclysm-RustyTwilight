@@ -448,6 +448,49 @@ fn skill_gain(gain: &SkillGain) -> impl Iterator<Item = Message> + '_ {
 }
 
 impl View {
+    /// The sentences of `reload_finish`, `Character::wear_item` and
+    /// `Character::takeoff`. The small missions keep their own short words.
+    pub(crate) fn gear_sentence(&self, game: &Mission, outcome: Outcome) -> Option<String> {
+        if !game.scenario_world() {
+            return None;
+        }
+        let world = &game.world;
+        let name = |item| self.language.item_name_of(world, item);
+        let (ko, en, names) = match outcome {
+            Outcome::Worn(item) => (
+                "%s(을)를 착용합니다.",
+                "You put on your %s.",
+                vec![name(item)],
+            ),
+            Outcome::Removed(item) => (
+                "%s(을)를 벗습니다.",
+                "You take off your %s.",
+                vec![name(item)],
+            ),
+            Outcome::Reloaded => {
+                let gun = world.wielded_ranged()?;
+                let one = world
+                    .item_definition(gun.weapon)
+                    .is_some_and(|def| def.flags.contains("RELOAD_ONE"));
+                match gun.ammo.filter(|_| one) {
+                    Some(ammo) => (
+                        "%1$s에 %2$s(을)를 한 발 장전했습니다.",
+                        "You insert one %2$s into the %1$s.",
+                        vec![name(gun.weapon), name(ammo)],
+                    ),
+                    None => (
+                        "%s(을)를 재장전합니다.",
+                        "You reload the %s.",
+                        vec![name(gun.weapon)],
+                    ),
+                }
+            }
+            _ => return None,
+        };
+        let words = self.language.text(ko, en);
+        Some(crate::translate::format_printf(words, &names))
+    }
+
     /// `sounds::process_sound_markers` and the end of `smash` for the last
     /// blow of the survivor. A blow without a sound says nothing.
     pub(super) fn struck(&self, game: &Mission) -> Vec<(Tone, String)> {
