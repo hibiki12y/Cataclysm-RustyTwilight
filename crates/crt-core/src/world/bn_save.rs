@@ -1658,7 +1658,7 @@ impl World<'_> {
             }
             equipment
         } else {
-            next.equip_profile(&save.profile)?
+            next.equip_saved_profile(&save.profile)?
         };
         next.enable_needs()?;
         if let Some(actors) = &save.actors {

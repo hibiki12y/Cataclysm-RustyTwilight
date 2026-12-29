@@ -299,6 +299,8 @@ pub struct ScenarioOutfit {
     pub loose_magazines: bool,
     /// Earlier starts issued the batteries outside the devices they power.
     pub loose_cells: bool,
+    /// Earlier starts issued the whole load loose if it exceeded a fixed magazine.
+    pub reject_overfilled_guns: bool,
     /// Carry overflow to the actual starting floor before dropping it.
     pub transfer_overflow: bool,
 }
@@ -319,6 +321,8 @@ pub struct StartingEquipment {
     pub pouched: Vec<(u64, u64)>,
     /// Physical (device, cell) pairs before any tool has been switched on.
     pub device_cells: Vec<(u64, u64)>,
+    /// Guns whose requested load exceeded capacity, with the rounds actually issued.
+    pub capped_loads: Vec<(u64, u16)>,
 }
 
 impl CharacterProfile {

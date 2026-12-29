@@ -290,6 +290,9 @@
   select the same guns after filtering. The menu hides its cursor.
 - Wield a gun as the Bionic Gangster before testing the Shotgun Arm's
   empty-hand check. Account for all 20 shells across firing and resume.
+- For the Police Sniper, check the M24's five loaded rounds and the
+  separate 20-round pack before drawing. Fire once, reload and reopen the
+  save. An older save must keep its empty M24 and both loose packs.
 - Check both outfits for each profession with `all_scenario_outfits_match_bn_and_reload`.
   The Survivor starts empty-handed. The shower victim holds the issued
   soap, and a second bar cannot assume its identity in a save.

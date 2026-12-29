@@ -737,6 +737,9 @@ pub(crate) struct Checkpoint {
     /// Older professions issued loose cells even after packing magazines.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     starting_cells: Vec<(u64, u64)>,
+    /// Earlier saves kept an oversized load as a separate pack.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    capped_loads: Vec<(u64, u16)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) quest_giver: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -856,6 +859,8 @@ struct CheckpointRef<'a> {
     starting_pouches: &'a [(u64, u64)],
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     starting_cells: &'a [(u64, u64)],
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    capped_loads: &'a [(u64, u16)],
     #[serde(skip_serializing_if = "Option::is_none")]
     quest_giver: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1333,6 +1338,9 @@ fn rules(data: &Catalog, initial: &Mission, revision: Revision) -> Result<u64> {
             .instances()
             .map(|it| (data.item_id(it.kind), it.kind))
             .collect::<std::collections::BTreeMap<_, _>>();
+        if !initial.capped_loads().is_empty() {
+            serde_json::to_writer(&mut bytes, &("capped loads", initial.capped_loads()))?;
+        }
         // Nested starting gear is absent from instances(). Preserve the
         // original holster tag for both guns and pouched magazines.
         for (tag, &(host, child)) in initial
@@ -2105,6 +2113,7 @@ pub fn restore_authorized<'a>(
         loose_guns: saved.starting_holsters.is_empty(),
         loose_magazines: saved.starting_pouches.is_empty(),
         loose_cells: saved.starting_cells.is_empty(),
+        reject_overfilled_guns: saved.capped_loads.is_empty(),
         tutorial: saved.tutorial,
         wandering_hordes: saved.wandering_hordes,
         random_npcs: saved.random_npcs,
@@ -2192,6 +2201,10 @@ pub fn restore_authorized<'a>(
     ensure!(
         session.initial.starting_cells() == saved.starting_cells,
         "changed starting cells"
+    );
+    ensure!(
+        session.initial.capped_loads() == saved.capped_loads,
+        "changed capped loads"
     );
     if let Some(state) = &saved.state {
         if let Some(base) = surface {
@@ -2397,6 +2410,7 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
         starting_holsters: session.initial.starting_holsters(),
         starting_pouches: session.initial.starting_pouches(),
         starting_cells: session.initial.starting_cells(),
+        capped_loads: session.initial.capped_loads(),
         site: session
             .initial
             .campaign
@@ -2699,6 +2713,77 @@ mod tests {
                 message.contains("save data mismatch") || message == "changed starting holsters",
                 "{message}"
             );
+        }
+        Ok(())
+    }
+
+    /// Reopen both Police Sniper starts after drawing the M24. A save from
+    /// before the capacity fix must keep its empty gun and both loose packs.
+    #[test]
+    fn sniper_preserves_the_original_load_across_restore() -> Result<()> {
+        let (data, maps) = crate::client::tests::checkout();
+        let character = crt_core::character::CharacterOptions {
+            profession: "sniper_police".into(),
+            location: Some("sloc_shelter".into()),
+            map_start: true,
+            freeform: true,
+            ..Default::default()
+        };
+        for legacy in [true, false] {
+            let start = Start {
+                campaign: true,
+                scenario_world: true,
+                reject_overfilled_guns: legacy,
+                seed: Some(42),
+                character: Some(&character),
+                survivor: Some(Survivor::new(data)),
+                combat: true,
+                ranged: true,
+                injury_start: Some(crate::mission::InjuryStart::default()),
+                ..Default::default()
+            };
+            let mut game = Session::new(start.build(data, Some(maps))?);
+            let fresh = encode(data, &game)?;
+            game = decode_with_maps(&fresh, data, maps)?;
+            assert!(fresh == encode(data, &game)?);
+            game.key('*')?;
+            let panel = crate::view::panels::current(&game, crate::view::Language::En).unwrap();
+            let rifle = panel
+                .rows
+                .iter()
+                .find(|r| r.cells[0].contains("M24"))
+                .context("missing M24")?;
+            game.pick("fire", rifle.id, '.')?;
+            let bytes = encode(data, &game)?;
+            let loaded = decode_with_maps(&bytes, data, maps)?;
+            assert!(bytes == encode(data, &loaded)?);
+            let world = &loaded.mission.world;
+            let gun = world.wielded_ranged().context("missing drawn rifle")?;
+            assert_eq!(world.item_id(gun.weapon), "M24");
+            assert_eq!(gun.rounds, if legacy { 0 } else { 5 });
+            let packs = world
+                .instances()
+                .filter(|it| it.position.is_none() && world.item_id(it.kind) == "308")
+                .map(|it| world.loose_rounds(it.id).unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(packs, vec![20; if legacy { 2 } else { 1 }]);
+            let id = world.weapon_instance().unwrap();
+            let mut invalid = parse(&bytes)?;
+            if legacy {
+                assert!(invalid.capped_loads.is_empty());
+                invalid.capped_loads.push((id, 5));
+            } else {
+                assert_eq!(invalid.capped_loads, [(id, 5)]);
+                invalid.capped_loads[0].1 = 4;
+            }
+            let error = restore(invalid, data, Some(maps))
+                .err()
+                .context("changed load accepted")?;
+            assert!(error.to_string().contains(if legacy {
+                "save data mismatch"
+            } else {
+                "changed capped loads"
+            }));
         }
         Ok(())
     }
