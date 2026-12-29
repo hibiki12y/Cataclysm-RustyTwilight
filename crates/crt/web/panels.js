@@ -2148,13 +2148,15 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
   }
 
   const speech = list.id === 'chat' && list.edit?.char_limit != null;
-  const promptRow = speech && list.rows?.find(row => row.selected);
-  if (['examine', 'chat'].includes(list.id) && handlers.keymap === 'bn' &&
+  // A field that the examine key opened is BN's `string_input_popup`.
+  const asked = list.id === 'work' && Boolean(list.edit?.editor?.endsWith('-looked'));
+  const promptRow = (speech || asked) && list.rows?.find(row => row.selected);
+  if ((asked || ['examine', 'chat'].includes(list.id)) && handlers.keymap === 'bn' &&
       snapshot.overmap_mini?.kind === 'scenario' &&
-      (list.id === 'examine' || speech || !list.edit && list.rows?.length && !list.filter)) {
+      (list.id === 'examine' || asked || speech || !list.edit && list.rows?.length && !list.filter)) {
     const box = el('div', list.npc_confirmation ? 'examine-dialog npc-confirmation' : 'examine-dialog');
     const heading = el('div', 'modal-header');
-    heading.appendChild(speech ? el('span', 'modal-title', promptRow?.cells?.[0] ?? list.title)
+    heading.appendChild(speech || asked ? el('span', 'modal-title', promptRow?.cells?.[0] ?? list.title)
       : listHeading(list, canMutate, handlers));
     const filter = !list.edit && examineUilist(list) && snapshot.navigation?.find(item => item.key === '/');
     if (filter?.pick) {
@@ -2174,7 +2176,7 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
     }
     const preview = canMutate && list.edit && list.id === 'examine' && list.filter_choices?.length
       ? examineFilterPreview(box, list.filter_choices, lang) : null;
-    if (!speech && !preview) renderExamineChoices(box, list, canMutate && !list.edit, handlers);
+    if (!speech && !asked && !preview) renderExamineChoices(box, list, canMutate && !list.edit, handlers);
     if (list.edit) appendListEditor(box, snapshot, canMutate, lang, handlers, keepValue, preview);
     if (list.npc_confirmation && canMutate) {
       box.appendChild(el('div', 'list-detail', tr(lang,

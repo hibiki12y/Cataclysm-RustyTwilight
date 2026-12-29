@@ -225,6 +225,10 @@ pub(super) fn of(
                 ),
             )
         }
+        "nanoforge" => (
+            "초합금 용광로를 사용할까요? 금속판 1장과 나노제작물질 용기 5개가 필요합니다.".into(),
+            "Use the superalloy forge? Requires 1 sheet metal and 5 nanomaterial canisters.".into(),
+        ),
         "vat_check" => ("양조를 끝냅니까?".into(), "Finish brewing?".into()),
         "vat_ferment" => (
             "발효를 시작합니까?".into(),

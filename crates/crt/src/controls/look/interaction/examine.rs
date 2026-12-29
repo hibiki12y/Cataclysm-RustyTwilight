@@ -851,6 +851,9 @@ impl Session<'_> {
             _ => Deed::Act('.'),
         };
         self.begin(work::PANEL.id, offer.row(), deed)?;
+        if let Some(edit) = &mut self.panel.edit {
+            edit.field.push_str(crate::controls::panels::LOOKED);
+        }
         if self
             .panel()
             .is_some_and(|m| m.id == work::PANEL.id && m.edit.is_none() && m.pages.is_empty())

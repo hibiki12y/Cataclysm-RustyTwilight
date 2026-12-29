@@ -4,8 +4,8 @@ use anyhow::{ensure, Context, Result};
 use crt_core::{work::Offer, Named, Point, World};
 
 use super::{
-    examine, Deed, Key, Language, ListPanel, Page, PanelMenu, Session, Step, Target, Worker,
-    EXAMINE,
+    examine, nanofab, Deed, Key, Language, ListPanel, Page, PanelMenu, Session, Step, Target,
+    Worker, EXAMINE,
 };
 use crate::{
     controls::{levels, panels::After, powers::blood, Notice, PowersPage},
@@ -22,7 +22,7 @@ const LOADING: u64 = examine::TAKE + 23;
 const FLOOR: u64 = examine::TAKE + 40;
 const LOWEST: i8 = -10;
 /// BN MENU_AUTOASSIGN.
-const LETTERS: &str = "1234567890abcdefghijk";
+pub(super) const LETTERS: &str = "1234567890abcdefghijk";
 /// The treatments with the letters of BN.
 const TREATMENTS: [(&str, char); 4] = [
     ("autodoc_splint", 's'),
@@ -491,6 +491,7 @@ pub(super) fn list(
         .or_else(|| lift(game, at, language))
         .or_else(|| food(game, at, jobs, language))
         .or_else(|| compactor(world, at, jobs, language))
+        .or_else(|| nanofab::list(game, jobs, language))
 }
 
 /// The recorded ride. The controls and the floor are part of the command.
@@ -594,6 +595,11 @@ impl Session<'_> {
                     return Ok(false);
                 }
             }
+            "nanofab" => {
+                if !self.lacks_templates(at) {
+                    return Ok(false);
+                }
+            }
             "autoclave_empty" => {
                 let unsterile = world.instances().any(|it| world.nonsterile_cbm(it.id));
                 if !unsterile || self.begin_powers().is_err() {
@@ -685,8 +691,14 @@ impl Session<'_> {
                 .and_then(|menu| menu.rows.iter().find(|r| r.enabled).map(|r| r.id));
             return Ok(());
         }
+        if self.insert_template(at, jobs, row)? {
+            return Ok(());
+        }
         let washing = washing(&self.mission.world, at);
         if let Some(offer) = jobs.iter().chain(&washing).find(|o| o.row() == row) {
+            if offer.job.id == "nanofab" {
+                return self.fabricate(at, offer);
+            }
             if let Err(reason) = &offer.plan {
                 self.examine_message(&Language::korean_names(&reason.ko), &reason.en);
                 return Ok(());
