@@ -1431,7 +1431,7 @@ function frameBack(canMutate, lang, handlers) {
   back.type = 'button';
   back.disabled = !canMutate;
   back.appendChild(el('span', 'bn-fg-yellow', '[Esc]'));
-  back.appendChild(el('span', '', tr(lang, ' 돌아가기', ' Back')));
+  back.appendChild(el('span', '', tr(lang, ' 뒤로', ' Back')));
   back.addEventListener('click', handlers.onBack);
   foot.appendChild(back);
   return foot;
@@ -2106,7 +2106,7 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
   if (list.id === 'transfer' && list.passage) {
     const header = el('div', 'modal-header');
     header.appendChild(el('span', 'modal-title', list.title));
-    const close = el('button', 'control-btn', tr(lang, 'Esc 돌아가기', 'Esc Back'));
+    const close = el('button', 'control-btn', tr(lang, 'Esc 뒤로', 'Esc Back'));
     close.type = 'button';
     close.disabled = !canMutate;
     if (canMutate) close.addEventListener('click', handlers.onBack);
