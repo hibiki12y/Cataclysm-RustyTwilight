@@ -4,9 +4,10 @@ use crate::{
         tests::{assert_same, shelter, Table},
         Command, Input,
     },
-    controls::gear_testing::{give, reload},
+    controls::gear_testing::{check_frames, give, reload},
     view::{Language, View},
 };
+use crt_core::Action;
 
 fn act(desk: &mut Table, run: &mut Session<'static>, id: &str) {
     desk.done(Command::Action { id: id.into() }, run);
@@ -209,4 +210,144 @@ fn a_direction_comes_before_the_list_of_an_adjacent_drop() {
     let (mut replayed, _) = start();
     replayed.replay(copy.commands()).unwrap();
     assert_same(&copy, &replayed, "adjacent drops in the history");
+}
+
+/// Dropping one of two curtain nails must leave one in the bag. A pack has
+/// one physical id even with several nails. Pick up two, mark one with each
+/// confirmation key and count both sides after the drop and a replay.
+#[test]
+fn dropping_one_curtain_nail_keeps_the_other() {
+    for key in [Input::Right, Input::Enter] {
+        let mut run = shelter();
+        let mut desk = Table::new(&run);
+        act(&mut desk, &mut run, "examine_manual");
+        desk.press(Input::Right, &mut run);
+        desk.press(Input::Char('t'), &mut run);
+        let world = &run.mission.world;
+        let here = world.player();
+        let nail = world.map().catalog().item_kind("nail").unwrap();
+        let floor = world
+            .ground_instances_at(here)
+            .find(|it| it.kind == nail)
+            .unwrap()
+            .id;
+        assert_eq!(world.loose_rounds(floor), Some(4));
+        act(&mut desk, &mut run, "pickup");
+        act(&mut desk, &mut run, "pickup/key/2");
+        act(&mut desk, &mut run, &format!("pickup/toggle/{floor}"));
+        desk.press(Input::Enter, &mut run);
+        let world = &run.mission.world;
+        let held = world
+            .instances()
+            .find(|it| it.position.is_none() && it.kind == nail)
+            .unwrap()
+            .id;
+        assert_eq!(world.loose_rounds(held), Some(2));
+        assert_eq!(world.loose_rounds(floor), Some(2));
+        let before = world.elapsed_moves();
+        act(&mut desk, &mut run, "drop");
+        desk.type_keys("/nail", &mut run);
+        desk.press(Input::Enter, &mut run);
+        desk.press(Input::Char('1'), &mut run);
+        desk.press(key, &mut run);
+        desk.press(Input::Char('t'), &mut run);
+        check_frames(&run, |_| vec![format!("#{held}   1/2")]);
+        let shown = sheet(&run);
+        let mut copy = reload(&run);
+        assert_same(&copy, &run, "pending nail");
+        desk.press(Input::Enter, &mut copy);
+        let world = &copy.mission.world;
+        assert_eq!(world.instance(held).unwrap().position, None);
+        assert_eq!(world.loose_rounds(held), Some(1));
+        let ground: u32 = world
+            .ground_instances_at(here)
+            .filter(|it| it.kind == nail)
+            .map(|it| u32::from(world.loose_rounds(it.id).unwrap()))
+            .sum();
+        assert_eq!(ground, 3);
+        assert_eq!(world.elapsed_moves() - before, 100);
+        assert_eq!(shown["rows"][0]["selection"]["units"], 2);
+        assert_eq!(shown["rows"][0]["selection"]["marked"], 1);
+        assert_eq!(shown["chosen"]["rows"][0]["name"], "1 of 2 nail");
+        assert_eq!(shown["chosen"]["load"]["weight_mg"], world.load().weight_mg);
+        assert_eq!(shown["chosen"]["load"]["volume_ml"], world.load().volume_ml);
+        assert_same(&copy, &reload(&copy), "one nail dropped");
+        let mut replay = shelter();
+        replay.replay(copy.commands()).unwrap();
+        assert_same(&copy, &replay, "one nail replayed");
+    }
+}
+
+/// Equal ammunition packs share a line. Drop across the boundary between
+/// packs to a neighboring square, reload the marks and replay both drops to
+/// check that the remainder stays in the right pack.
+#[test]
+fn a_neighbor_can_receive_one_pack_and_part_of_another() {
+    let start = || {
+        let mut run = shelter();
+        let ids = [0; 2].map(|_| give(&mut run, "9mm"));
+        (run, ids)
+    };
+    let (mut run, [first, second]) = start();
+    let world = &run.mission.world;
+    let here = world.player();
+    let (dir, at) = Direction::ALL
+        .into_iter()
+        .find_map(|dir| {
+            let at = here.neighbor(dir)?;
+            world.can_drop_at(at).then_some((dir, at))
+        })
+        .unwrap();
+    let kind = world.instance(first).unwrap().kind;
+    let mut desk = Table::new(&run);
+    act(&mut desk, &mut run, "drop_adj");
+    desk.press(Input::Char(step_key(dir)), &mut run);
+    desk.type_keys("62", &mut run);
+    act(
+        &mut desk,
+        &mut run,
+        &format!("inventory/drop_adj/{first}/mark"),
+    );
+    desk.press(Input::Char('+'), &mut run);
+    assert_eq!(marks(&run), [(first, 50), (second, 13)]);
+    let load = run
+        .menu
+        .drop
+        .as_ref()
+        .unwrap()
+        .plan(&run.mission.world)
+        .load;
+    let mut copy = reload(&run);
+    assert_same(&run, &copy, "a full pack and thirteen rounds");
+    desk.press(Input::Esc, &mut run);
+    assert_eq!(run.mission.world.loose_rounds(second), Some(50));
+    assert_eq!(run.mission.world.elapsed_moves(), 0);
+    desk.press(Input::Enter, &mut copy);
+    let world = &copy.mission.world;
+    assert_eq!(world.instance(second).unwrap().position, None);
+    assert_eq!(world.loose_rounds(second), Some(37));
+    let rounds: u32 = world
+        .ground_instances_at(at)
+        .filter(|it| it.kind == kind)
+        .map(|it| world.item_units(it.id))
+        .sum();
+    assert_eq!(rounds, 63);
+    assert_eq!(world.load(), load);
+    assert_same(&copy, &reload(&copy), "two packs dropped");
+    let (mut replay, _) = start();
+    replay.replay(copy.commands()).unwrap();
+    assert_same(&copy, &replay, "replaying the adjacent split");
+}
+
+/// The old drop history counts physical packs. Replay a single pack of
+/// pebbles to make sure that old saves still put all ten on the floor.
+#[test]
+fn an_older_drop_of_one_pack_still_drops_all_its_charges() {
+    let mut run = shelter();
+    let id = give(&mut run, "pebble");
+    run.replay(&format!(";{id}*1.")).unwrap();
+    let world = &run.mission.world;
+    assert_eq!(world.instance(id).unwrap().position, Some(world.player()));
+    assert_eq!(world.loose_rounds(id), Some(10));
+    assert_same(&run, &reload(&run), "old pebble pack drop");
 }

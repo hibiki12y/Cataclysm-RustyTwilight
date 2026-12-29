@@ -151,6 +151,22 @@ impl World<'_> {
         if !self.has_active_item_callbacks() {
             return None;
         }
+        // The hook runs on the original pack before it has been divided.
+        let action = match action {
+            Action::DropCharges {
+                id,
+                count,
+                position,
+            } => {
+                self.drop_charge_cost(id, count, position).ok()?;
+                Action::Drop {
+                    id,
+                    count: 1,
+                    position,
+                }
+            }
+            other => other,
+        };
         let item_id = match action {
             Action::ToggleInstance(id) | Action::Pickup(id) | Action::Drop { id, .. } => Some(id),
             Action::ToggleGear(_) => None,

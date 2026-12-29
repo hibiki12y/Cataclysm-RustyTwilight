@@ -2,12 +2,13 @@
 //! A plan changes nothing. The caller performs its entries as ordinary drops.
 use std::collections::BTreeMap;
 
-use crate::world::{Load, Outcome, World};
+use crate::{ItemInstance, Load, Outcome, Point, World};
 
 /// One entry of a plan, in the order in which the items leave the survivor.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PlannedDrop {
     pub id: u64,
+    /// Units selected in the list, including the charges inside a pack.
     pub count: u16,
     /// Nobody chose this item. It no longer fits in the remaining pockets.
     pub automatic: bool,
@@ -21,6 +22,36 @@ pub struct DropPlan {
 }
 
 impl World<'_> {
+    /// The drop list counts loose charges, even when they share one physical id.
+    pub fn drop_units(&self, it: ItemInstance) -> u16 {
+        self.pack_charges_for(it).unwrap_or(it.count).max(it.count)
+    }
+
+    /// Validate the target before dividing anything. Charge only for the part
+    /// that leaves the bag, and keep an equipped remainder in its slot.
+    pub(in crate::world) fn drop_charge_cost(
+        &self,
+        id: u64,
+        count: u16,
+        position: Point,
+    ) -> Result<u32, Outcome> {
+        let it = self.instance(id).ok_or(Outcome::Blocked)?;
+        let cost = self.drop_cost(id, it.count)?;
+        if it.count != 1
+            || count == 0
+            || count >= self.drop_units(it)
+            || !self.can_drop_at(position)
+            || !self.divisible(id)
+        {
+            return Err(Outcome::Blocked);
+        }
+        if it.equipped {
+            return Ok(cost);
+        }
+        let (weight, volume) = self.transfer_dimensions(id, u32::from(count));
+        Ok(self.handling_cost_for_size(it, weight, volume))
+    }
+
     /// Whether a list of drops can hold the item. A worn bag counts even if
     /// its contents do not fit elsewhere, because the plan drops those too.
     pub fn can_plan_drop(&self, id: u64) -> bool {
@@ -47,21 +78,20 @@ impl World<'_> {
             let Some(it) = self.instance(id).filter(|it| it.position.is_none()) else {
                 continue;
             };
-            let count = count.min(it.count);
+            let units = self.drop_units(it);
+            let count = count.min(units);
             if count == 0 {
                 continue;
             }
             let whole = self.dimensions(it);
             // The rest of a split stack rounds its size on its own.
-            let rest = if count < it.count {
-                let mut rest = it;
-                rest.count -= count;
-                self.dimensions(rest)
-            } else {
-                (0, 0)
-            };
+            let rest = self.transfer_dimensions(id, u32::from(units - count));
             let entry = (
-                whole.1.saturating_sub(rest.1),
+                if it.equipped && count < units {
+                    0
+                } else {
+                    whole.1.saturating_sub(rest.1)
+                },
                 whole.0.saturating_sub(rest.0),
                 PlannedDrop {
                     id,
@@ -70,7 +100,9 @@ impl World<'_> {
                 },
             );
             if weapon == Some(id) {
-                weapon = None;
+                if count == units {
+                    weapon = None;
+                }
                 held.push(entry);
             } else if worn.ids().any(|other| other == id) {
                 worn = worn.without(id);
@@ -113,7 +145,7 @@ impl World<'_> {
                     weight,
                     PlannedDrop {
                         id: it.id,
-                        count: it.count,
+                        count: self.drop_units(it),
                         automatic: true,
                     },
                 ));
@@ -221,5 +253,35 @@ mod tests {
         assert_eq!(plan.load.volume_ml, before.volume_ml);
         assert!(plan.load.weight_mg < before.weight_mg);
         assert_eq!(w.plan_drops(&BTreeMap::new()).load, before);
+    }
+
+    /// Invalid amounts and unreachable squares must never split the pack.
+    /// Try both without spending moves, then pay for just three of ten stones.
+    #[test]
+    fn a_refused_drop_keeps_a_single_pack() {
+        let (mut w, ids) = yard(&["pebble"]);
+        let id = ids[0];
+        let here = w.player();
+        let drop = |count, position| Action::DropCharges {
+            id,
+            count,
+            position,
+        };
+        for action in [drop(0, here), drop(10, here), drop(3, Point { x: 4, y: 0 })] {
+            assert_eq!(w.apply(action), Outcome::Blocked);
+            assert_eq!(w.instances().count(), 1);
+            assert_eq!(w.loose_rounds(id), Some(10));
+            assert_eq!(w.elapsed_moves(), 0);
+        }
+        let expected = w.plan_drops(&BTreeMap::from([(id, 3)])).load;
+        let (weight, volume) = w.transfer_dimensions(id, 3);
+        let cost = w.handling_cost_for_size(w.instance(id).unwrap(), weight, volume);
+        assert!(cost < w.drop_cost(id, 1).unwrap());
+        assert!(matches!(w.apply(drop(3, here)), Outcome::Dropped(_)));
+        assert_eq!(w.load(), expected);
+        assert_eq!(w.elapsed_moves(), u64::from(cost));
+        assert_eq!(w.loose_rounds(id), Some(7));
+        let part = w.ground_instances_at(here).next().unwrap();
+        assert_eq!(w.loose_rounds(part.id), Some(3));
     }
 }

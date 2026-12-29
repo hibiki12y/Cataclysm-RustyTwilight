@@ -86,6 +86,9 @@ pub struct ItemMenu {
     typing_id: bool,
     pub count: Option<u16>,
     pub aiming: bool,
+    /// The next direction (or . underfoot) drops part of a counted pack.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    split_drop: bool,
     /// The selected robot is waiting for a deployment direction.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deploying: bool,
@@ -188,6 +191,7 @@ impl ItemMenu {
             && self.filter.len() <= 64
             && self.filter.chars().all(|ch| self.filter_char(ch))
             && (mode == Mode::Carried || (!self.aiming && self.count.is_none()))
+            && (!self.split_drop || self.aiming && self.count.is_some() && self.selector.is_none())
             && !(self.editing && self.aiming)
             && (self.pour_from.is_none()
                 || (self.pour_from != Some(0) && !self.aiming && self.count.is_none()))
@@ -281,6 +285,30 @@ impl ItemMenu {
                 .is_some_and(|it| self.on_list(world, mode, it))
     }
 
+    /// Live drops, replay and a pending Lua question must name the same units.
+    fn drop_action(&self, world: &World, it: ItemInstance, key: char) -> Option<Action> {
+        let position = if self.aiming && !(self.split_drop && key == '.') {
+            world.player().neighbor(direction_for_key(key)?)?
+        } else {
+            world.player()
+        };
+        let id = it.id;
+        let count = self.count.unwrap_or(it.count);
+        Some(if self.split_drop {
+            Action::DropCharges {
+                id,
+                count,
+                position,
+            }
+        } else {
+            Action::Drop {
+                id,
+                count,
+                position,
+            }
+        })
+    }
+
     #[cfg(feature = "lua")]
     pub fn pending_callback(&self, world: &World, mode: Mode) -> Option<(Action, String, bool)> {
         let key = self.callback_key?;
@@ -301,16 +329,7 @@ impl ItemMenu {
             (Mode::Nearby, false, '.') => Action::Pickup(it.id),
             (Mode::Carried, false, 'e') => Action::ToggleInstance(it.id),
             (Mode::Carried, aiming, key) if aiming || key == '.' => {
-                let position = if aiming {
-                    world.player().neighbor(direction_for_key(key)?)?
-                } else {
-                    world.player()
-                };
-                Action::Drop {
-                    id: it.id,
-                    count: self.count.unwrap_or(it.count),
-                    position,
-                }
+                self.drop_action(world, it, key)?
             }
             _ => return None,
         };
@@ -696,18 +715,11 @@ impl Session<'_> {
             return self.place_robot(selected()?.id, Some(direction));
         }
         if self.menu.aiming {
-            let direction = direction_for_key(key).context("expected a drop direction")?;
-            let position = world.player().neighbor(direction).context("outside map")?;
-            let it = selected()?;
-            let count = self.menu.count.unwrap_or(it.count);
-            return self.request_item(
-                step_key(direction),
-                Action::Drop {
-                    id: it.id,
-                    count,
-                    position,
-                },
-            );
+            let action = self
+                .menu
+                .drop_action(world, selected()?, key)
+                .context("expected a drop direction")?;
+            return self.request_item(direction_for_key(key).map_or(key, step_key), action);
         }
         if self.menu.gun_mods
             && !matches!(key, 'w' | 'k' | 's' | 'j' | '0'..='9' | '\u{8}' | 'g' | '.')
@@ -1038,6 +1050,17 @@ impl Session<'_> {
                 self.request_item(key, Action::ToggleInstance(id))?;
             }
             ('.', None) if !carried => self.request_item(key, Action::Pickup(selected()?.id))?,
+            // A distinct verb keeps older *1 drops of a whole pack replayable.
+            ('p', None) if carried && self.menu.count.is_some() => {
+                let it = selected()?;
+                let count = self.menu.count.context("missing drop quantity")?;
+                ensure!(
+                    it.count == 1 && (1..world.drop_units(it)).contains(&count),
+                    "invalid drop quantity"
+                );
+                self.menu.aiming = true;
+                self.menu.split_drop = true;
+            }
             ('.' | 'd', None) if carried => {
                 let it = selected()?;
                 let count = self.menu.count.unwrap_or(it.count);
