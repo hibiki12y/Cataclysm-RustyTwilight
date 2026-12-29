@@ -183,10 +183,15 @@ impl World<'_> {
     /// BN's doors::close_door allows at most 25 L in the way. A safe keeps
     /// its contents, and only a closed NOITEM square displaces loose items.
     pub(in crate::world) fn close_map_door(&mut self, at: Point) -> Option<u32> {
-        if !self.in_wave(gates::W_LOCKS) || self.scenario_origin().is_none() {
+        let cell = self.map.at(at)?;
+        // An exposed inside latch used to block this window from both sides.
+        // Give it the scenario cost without repricing earlier successful closes.
+        let exterior_window = has_flag(cell, "WINDOW")
+            && has_flag(cell, "OPENCLOSE_INSIDE")
+            && self.map.saved_outside(at) == Some(true);
+        if !self.in_wave(gates::W_LOCKS) || (self.scenario_origin().is_none() && !exterior_window) {
             return self.map.change_door(at, false).then_some(MOVES_PER_TURN);
         }
-        let cell = self.map.at(at)?;
         let closed = self.map.door_transition(cell, false)?;
         let (volume, count) = match cell.furniture.map(|f| f.id.as_str()) {
             Some("f_crate_o") => return None,

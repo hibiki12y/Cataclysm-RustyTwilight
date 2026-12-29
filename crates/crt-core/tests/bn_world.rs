@@ -124,6 +124,8 @@ mod native_tracker;
 mod native_training;
 #[path = "bn_world/native_wear.rs"]
 mod native_wear;
+#[path = "bn_world/native_windows.rs"]
+mod native_windows;
 #[path = "bn_world/native_work.rs"]
 mod native_work;
 #[path = "bn_world/native_zones.rs"]
