@@ -3680,6 +3680,7 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
 /* The quantity preview and all commands stay outside the scrolling item list. */
 @media (max-width: 1080px) { .is-multi :is(.inventory-tools, .inventory-nav) { flex-wrap: wrap; } }
 .pickup-sources { margin: auto; padding: 16px; display: grid; gap: 8px; }
+:is(.pickup-head, .pickup-keys) { display: none; }
 .pickup-quantity { color: var(--bn-yellow); margin-left: auto; white-space: nowrap; }
 :is(.is-pickup, .is-multi) .inventory-row[aria-pressed=true] > span:nth-child(2),
 :is(.is-pickup, .is-multi) .inventory-row[aria-pressed=true] > span:nth-child(3) { color: var(--bn-lgreen); }
@@ -4432,6 +4433,56 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   .inventory-chosen-row { padding-left: 2ch; white-space: nowrap; line-height: 16px; }
   /* Room for all the keys of the list and for a typed number. */
   .inventory-sheet.is-multi { min-width: 96ch; }
+
+  /* `pick_up_from_items`: the list at the left edge, the item below it. */
+  .viewport-modal[data-frame="pickup"]:has(> .inventory-sheet) {
+    inset: 0 auto auto 0;
+    transform: none;
+    display: flex;
+    flex-direction: column;
+    width: max-content;
+    min-width: 44ch;
+    max-width: calc(100vw - var(--sidebar-w));
+    height: 100dvh;
+    max-height: none;
+    padding: 0;
+    outline: 0;
+  }
+  .viewport-modal[data-frame="pickup"][hidden] { display: none; }
+  [data-frame="pickup"] > .inventory-sheet { container: none; flex: 1 1 0; }
+  [data-frame="pickup"] .pickup-head { display: block; color: var(--bn-white); white-space: pre; }
+  [data-frame="pickup"] > .inventory-sheet.is-pickup :is(.inventory-header, .inventory-nav, .inventory-heading, .inventory-source, .inventory-measures),
+  [data-frame="pickup"] .inventory-tools:not(:has(.inventory-search)) { display: none; }
+  [data-frame="pickup"] .inventory-sheet:not(.is-details) .inventory-workspace { display: contents; }
+  [data-frame="pickup"] .inventory-sheet:not(.is-details) .inventory-list {
+    order: 1; flex: 0 1 auto; height: auto; min-height: 144px; max-height: calc(100dvh - 448px); padding: 0;
+  }
+  [data-frame="pickup"] .inventory-list .inventory-source-column { width: 100%; }
+  [data-frame="pickup"] .inventory-row .inventory-bn-letter { width: auto; min-width: 2ch; }
+  [data-frame="pickup"] .inventory-row .inventory-bn-mark { display: inline-block; min-width: 4ch; }
+  [data-frame="pickup"] .inventory-row .inventory-bn-letter + .inventory-bn-mark { color: var(--bn-lblue); }
+  [data-frame="pickup"] .inventory-row[aria-pressed=false] .inventory-bn-mark { color: inherit; }
+  [data-frame="pickup"] .pickup-keys {
+    order: 2; display: grid; grid-template-columns: 1fr auto 1fr; color: var(--bn-gray); white-space: nowrap;
+  }
+  .pickup-keys > * { padding: 0; border: 0; background: none; color: inherit; font: inherit; line-height: 16px; min-height: 16px; text-align: center; }
+  .pickup-keys > :nth-child(3n + 1) { text-align: left; }
+  .pickup-keys > :nth-child(3n) { text-align: right; }
+  .pickup-keys > .bn-fg-yellow { color: var(--bn-yellow); }
+  [data-frame="pickup"] .inventory-detail {
+    order: 3; position: relative; display: block; flex: 1 1 0; width: 0; min-width: 100%; min-height: 0;
+    margin: 0; padding: 0; border: 0; overflow: hidden auto;
+    outline: 1px solid var(--bn-gray); outline-offset: -8px; scrollbar-width: thin;
+    box-sizing: border-box; border: solid transparent; border-width: 0 1ch 16px;
+  }
+  [data-frame="pickup"] .inventory-detail :is(.inventory-description, .inventory-stat) { line-height: 16px; font-size: inherit; color: var(--bn-gray); }
+  [data-frame="pickup"] .inventory-detail .inventory-name {
+    position: sticky; top: 0; margin: 0 1ch; width: fit-content; max-width: calc(100% - 2ch); overflow: hidden;
+    background: var(--bn-black); color: var(--bn-gray); font-size: inherit; font-weight: normal; line-height: 16px; z-index: 1;
+    text-overflow: ellipsis; white-space: nowrap;
+  }
+  [data-frame="pickup"] .inventory-detail .inventory-name::before { content: '< '; }
+  [data-frame="pickup"] .inventory-detail .inventory-name::after { content: ' >'; }
 
   /* `choose_direction` and the popup of an empty item list. */
   .cursor-banner:has(.direction-popup) { top: 0; padding: 8px 1ch; border-color: var(--bn-white); color: var(--bn-white); }

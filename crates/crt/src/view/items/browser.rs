@@ -80,6 +80,9 @@ struct InventoryRow {
     weight_mg: u64,
     volume_ml: u64,
     favorite: bool,
+    /// BN puts a red `!` before the things of others in its pickup list.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    foreign: bool,
     letter: Option<char>,
     /// BN `damage_level`: 0 is intact.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -151,6 +154,7 @@ impl View {
             weight_mg,
             volume_ml,
             favorite: world.item_favorite(it.id),
+            foreign: false,
             letter: line.letter(world),
             wear: world.wear_level(it.id),
             denial: None,
@@ -509,6 +513,7 @@ impl View {
                     weight_mg,
                     volume_ml,
                     favorite: source.item_favorite(item.id),
+                    foreign: source.foreign_item(item.id).is_some(),
                     letter: None,
                     wear: source.wear_level(item.id),
                     denial: None,
