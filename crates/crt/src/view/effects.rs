@@ -296,6 +296,23 @@ const NAMES: &[Names] = &[
     ),
 ];
 
+/// The gettext context of the two effect names that have one.
+pub(super) fn context(raw: &str) -> Option<&'static str> {
+    match raw {
+        "Smoke" => Some("inhaled"),
+        "Disabled" => Some("physically"),
+        _ => None,
+    }
+}
+
+/// BN's English name of an effect in the words of the player.
+pub(super) fn data_name(language: Language, raw: &str) -> String {
+    match context(raw).and_then(|context| language.lookup_inline(raw, Some(context), None)) {
+        Some(found) => found.to_owned(),
+        None => language.data_text("effect", raw),
+    }
+}
+
 /// The name of an effect at this level. Checks loaded translation files first,
 /// then the built-in Korean/English table. An unknown effect keeps its id.
 pub(super) fn name(language: Language, id: &str, level: u16) -> &str {

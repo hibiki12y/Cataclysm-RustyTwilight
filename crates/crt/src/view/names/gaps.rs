@@ -11,7 +11,7 @@ use super::korean;
 use crate::{
     client::tests::{checkout, shelter},
     translate::{Text, Tongue},
-    view::Language,
+    view::{achievements, effects, Language},
 };
 
 /// The group of the table, the English text, and what a player reads.
@@ -148,6 +148,60 @@ fn rows() -> Vec<Row<'static>> {
             let show = move |lang: Language| lang.vehicle_prototype_name(world, id).to_owned();
             all.push(("vehicle", text.to_owned(), None, Box::new(show)));
         }
+    }
+    for kind in data.loot_catalog().unwrap().types() {
+        let show = move |lang: Language| lang.zone_kind(kind).to_owned();
+        all.push(("zone", kind.name.clone(), None, Box::new(show)));
+        let show = move |lang: Language| lang.zone_purpose(kind);
+        all.push(("zone", kind.description.clone(), None, Box::new(show)));
+    }
+    let recipes = data.recipe_catalog().unwrap();
+    for tab in &recipes.categories {
+        for id in tab.subcategories.iter().chain([&tab.id]) {
+            let show = move |lang: Language| lang.recipe_tab(&tab.id, id).to_owned();
+            all.push(("recipe_category", show(Language::En), None, Box::new(show)));
+        }
+    }
+    let mut long = |group, text: &'static str| {
+        let show = move |lang: Language| lang.creation_description(group, text, None, false);
+        all.push((group, text.to_owned(), None, Box::new(show)));
+    };
+    for fault in recipes.faults() {
+        for method in fault.methods.values() {
+            long("fault", &method.description);
+            long("fault", &method.success);
+        }
+    }
+    for faction in data.community_catalog().unwrap().factions().values() {
+        long("faction", &faction.description);
+    }
+    let mut short = |group, text: &'static str| {
+        let show = move |lang: Language| lang.data_text(group, text);
+        all.push((group, text.to_owned(), None, Box::new(show)));
+    };
+    for fault in recipes.faults() {
+        short("fault", &fault.name);
+        for method in fault.methods.values() {
+            short("fault", &method.name);
+        }
+    }
+    for goal in data.achievements_catalog().unwrap().iter() {
+        short("achievement", &goal.name);
+        if let Some(text) = &goal.description {
+            short("achievement", text);
+        }
+    }
+    let scores = data.scores_catalog().unwrap();
+    for id in scores.statistics() {
+        for text in [true, false].map(|one| scores.statistic_name(id, one).unwrap()) {
+            let show = move |lang: Language| achievements::statistic_name(lang, id, text);
+            all.push(("statistic", text.to_owned(), None, Box::new(show)));
+        }
+    }
+    for text in data.effect_names() {
+        let show = move |lang: Language| effects::data_name(lang, text);
+        let context = effects::context(text).map(str::to_owned);
+        all.push(("effect", text.to_owned(), context, Box::new(show)));
     }
     all.retain(|(_, text, ..)| !text.is_empty());
     all

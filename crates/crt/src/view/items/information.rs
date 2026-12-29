@@ -9,6 +9,7 @@ use super::View;
 use crate::{mission::Mission, view::Language};
 
 mod stores;
+pub(super) use stores::place;
 
 /// The colours of the marks, `replace_colors`.
 const INKS: [(&str, &str); 7] = [

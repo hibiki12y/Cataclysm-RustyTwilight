@@ -95,6 +95,11 @@ impl ScoresCatalog {
     }
 
     /// The words of BN's data for a statistic, for one or for many.
+    /// Every statistic with a name, by its id.
+    pub fn statistics(&self) -> impl Iterator<Item = &str> {
+        self.nouns.iter().map(|noun| noun.statistic.as_str())
+    }
+
     pub fn statistic_name(&self, id: &str, one: bool) -> Option<&str> {
         let noun = self.nouns.iter().find(|n| n.statistic == id)?;
         Some(if one { &noun.one } else { &noun.many })
