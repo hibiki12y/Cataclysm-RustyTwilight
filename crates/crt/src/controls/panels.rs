@@ -1195,6 +1195,11 @@ impl Session<'_> {
             self.cancel();
             return;
         }
+        // Keep trying opened a fresh question during settle(). Like BN's
+        // new uilist, it starts on Get up instead of the answer just given.
+        if step == Step::Changed && panel == super::sleep::PANEL.id && self.panel.id == panel {
+            return;
+        }
         // A curtain or peephole can also be used from the work list. Only
         // a completed peek sets the viewpoint, never an interrupted job.
         if step == Step::Changed && self.mission.scenario_world() {

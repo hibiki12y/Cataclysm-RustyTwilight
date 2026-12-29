@@ -286,8 +286,8 @@ fn try_sleep(game: &mut Session<'static>, alarm_row: u64) -> Table {
 }
 
 /// Closing the alarm list must not close the question opened by the first
-/// half hour. Check the player's choices, try again, then get up without
-/// spending another turn.
+/// half hour. Each new question starts on Get up, even after the old 'a'
+/// command chose Keep trying. Replay those answers without another turn.
 #[test]
 fn sleep_retry_opens_at_each_half_hour() {
     let half_hour = u64::from(1_800 * crt_core::MOVES_PER_TURN);
@@ -299,9 +299,7 @@ fn sleep_retry_opens_at_each_half_hour() {
             let (player, _) = wires(&game);
             assert_eq!(player["list"]["id"], "sleep-question");
             assert_eq!(player["list"]["rows"].as_array().unwrap().len(), 3);
-            if check == 1 {
-                assert_eq!(player["list"]["rows"][0]["selected"], true);
-            }
+            assert_eq!(player["list"]["rows"][0]["selected"], true);
             table.done(
                 Command::Choose {
                     panel: "sleep-question".into(),
@@ -314,6 +312,9 @@ fn sleep_retry_opens_at_each_half_hour() {
         assert_eq!(game.mission.world.elapsed_moves(), 2 * half_hour);
         assert!(!game.mission.world.sleep_question());
         assert!(game.panel().is_none());
+        let mut replay = play("evacuee", "unemployed");
+        replay.replay(game.commands()).unwrap();
+        crate::client::tests::assert_same(&replay, &game, "legacy sleep answers");
     }
 }
 
@@ -374,7 +375,8 @@ fn sleep_retry_stays_closed_when_danger_ends_the_attempt() {
 }
 
 /// Enter and a typed period must submit the highlighted answer. Resume the
-/// second row from a checkpoint, try again, then get up at the next question.
+/// second row from a checkpoint, try again, then get up without moving the
+/// cursor at the next question.
 #[test]
 fn sleep_answer_keys_use_the_resumed_selection() {
     let (data, maps) = checkout();
@@ -390,11 +392,39 @@ fn sleep_answer_keys_use_the_resumed_selection() {
         u64::from(3_600 * crt_core::MOVES_PER_TURN)
     );
     assert_eq!(wires(&resumed).0["list"]["id"], "sleep-question");
-    table.press(Input::Home, &mut resumed);
     table.press(Input::Char('.'), &mut resumed);
     assert!(resumed.panel().is_none());
     assert!(!resumed.mission.world.sleep_question());
     assert!(resumed.commands().ends_with("{sleep-question:1:.}"));
+}
+
+/// BN asks a new question after c. Restore an unanswered third row, press c,
+/// compare the new question with a replay, then get up with Enter.
+#[test]
+fn sleep_retry_defaults_to_get_up_after_a_shortcut() {
+    let (data, maps) = checkout();
+    let mut game = play("evacuee", "unemployed");
+    let mut table = try_sleep(&mut game, 1);
+    table.press(Input::End, &mut game);
+    let saved = checkpoint::encode(data, &game).unwrap();
+    let mut resumed = checkpoint::decode_with_maps(&saved, data, maps).unwrap();
+    assert_eq!(wires(&resumed).0["list"]["rows"][2]["selected"], true);
+    table.press(Input::Char('c'), &mut resumed);
+    assert_eq!(wires(&resumed).0["list"]["rows"][0]["selected"], true);
+    let mut replay = play("evacuee", "unemployed");
+    replay.replay(resumed.commands()).unwrap();
+    crate::client::tests::assert_same(&replay, &resumed, "next sleep question");
+    table.press(Input::Enter, &mut resumed);
+    assert_eq!(
+        resumed.commands(),
+        "{sleep:1:.}{sleep-question:2:.}{sleep-question:1:.}"
+    );
+    assert_eq!(
+        resumed.mission.world.elapsed_moves(),
+        u64::from(3_600 * crt_core::MOVES_PER_TURN)
+    );
+    assert!(!resumed.mission.world.sleep_question());
+    assert!(resumed.panel().is_none());
 }
 
 /// A click or tap sends the command on the displayed row. Check all three
