@@ -1083,7 +1083,7 @@ mod tests {
         let turns = (w.elapsed_moves / 100) as u32;
         assert_eq!(
             w.survivor.unwrap().stamina,
-            spent.stamina - burn + turns * u32::from(rules.regen)
+            spent.stamina - burn + turns * rules.regen
         );
         assert_eq!(w.moves_charged, step + 400 * required / 8);
     }

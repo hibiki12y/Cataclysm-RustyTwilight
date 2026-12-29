@@ -1111,7 +1111,8 @@ fn a_drink_is_listed_by_its_name_and_servings() {
         let shown = crate::view::snapshot::Snapshot::for_web(run, Default::default(), language);
         let sheet = serde_json::to_value(shown.inventory).unwrap();
         let mut rows = sheet["rows"].as_array().unwrap().iter();
-        rows.find(|row| row["id"] == bottle.to_string())
+        let id = bottle.to_string();
+        rows.find(|row| row["id"] == id)
             .expect("the bottle")
             .clone()
     };

@@ -358,7 +358,10 @@ fn no_name_with_a_korean_translation_stays_english() {
     }
     println!("group: Korean, missing, same as English, without a translation");
     for (group, sets) in &counts {
-        println!("{group}: {:?}", sets.each_ref().map(BTreeSet::len));
+        println!(
+            "{group}: {:?}",
+            sets.iter().map(BTreeSet::len).collect::<Vec<_>>()
+        );
     }
     if let Some(path) = std::env::var_os("CRT_KO_GAPS") {
         let lines: Vec<_> = missing.iter().map(|row| row.join("\t") + "\n").collect();

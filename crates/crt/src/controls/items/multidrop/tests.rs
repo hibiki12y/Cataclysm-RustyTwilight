@@ -484,8 +484,8 @@ fn only_cartridges_are_counted_in_rounds() {
     let shown = sheet(&run);
     let rows = shown["rows"].as_array().unwrap();
     let amounts = ids.map(|id| {
-        let mut rows = rows.iter();
-        let row = rows.find(|row| row["id"] == id.to_string());
+        let id = id.to_string();
+        let row = rows.iter().find(|row| row["id"] == id);
         row.expect("a row")["quantity"].clone()
     });
     assert_eq!(amounts, ["100", "50", "50 rd"]);
