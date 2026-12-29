@@ -98,7 +98,7 @@ impl Cell {
 }
 
 /// BN `looks_like`, and the letter and color of the text map.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub(crate) struct TileStyle {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tiles: Vec<String>,
@@ -112,6 +112,9 @@ pub(crate) struct TileStyle {
     /// Terrain with a roof or a floor over it, where no rain falls.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub roof: bool,
+    /// The types and flags of a mutation, for the colors of the tileset.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub kinds: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]

@@ -177,18 +177,21 @@ impl Seen<'_, '_> {
             .clone()
             .flat_map(|p| p.implants.iter().map(|b| (b.id.as_str(), b.powered)));
         let data = world.map().catalog();
-        // A trait that nobody can see from outside is not for the player.
+        // A trait that nobody can see from outside is not for the player. The
+        // color of the hair has no picture of its own.
         let shows = |id: &str| {
             data.overlay_order(id) != crt_core::Catalog::TOP_OVERLAY
-                || data
-                    .mutation(id)
-                    .is_some_and(|m| m.traits.values.visibility > 0)
+                || data.mutation(id).is_some_and(|m| {
+                    m.traits.values.visibility > 0 || m.types.contains("hair_color")
+                })
         };
+        let born = world.resident_traits(npc);
         let body = profile
             .flat_map(|p| p.mutations.iter())
             .filter(|(_, m)| m.current)
             .map(|(id, m)| (id.as_str(), m.active))
             .chain(implants)
+            .chain(born.iter().map(|id| (id.as_str(), false)))
             .filter(|(id, _)| shows(id));
         let overlays = overlays(data, effects, body, ids);
         let mut owned = |id| Some(ids.id(world.item_id(world.cargo_item(id)?.kind)));

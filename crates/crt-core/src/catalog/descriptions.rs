@@ -110,6 +110,7 @@ fn wanted(kind: &str, key: &str) -> bool {
             ("overmap_terrain", "sym" | "color" | "flags")
                 | ("rotatable_symbol", "tuple")
                 | ("overlay_order", "overlay_ordering")
+                | ("mutation", "flags")
         )
 }
 
@@ -272,6 +273,7 @@ pub(crate) struct Descriptions {
     rotations: BTreeMap<char, [char; 4]>,
     looks: BTreeMap<String, TileLook>,
     overlays: BTreeMap<String, i32>,
+    mutation_flags: BTreeMap<String, Vec<String>>,
 }
 
 /// A plain string, or an object with `str`, `str_sp`, or `male` (professions).
@@ -354,6 +356,7 @@ impl Descriptions {
         let mut overmap = Vec::new();
         let mut rotations = BTreeMap::new();
         let mut overlays = BTreeMap::new();
+        let mut mutation_flags = BTreeMap::new();
         for row in rows {
             match row["type"].as_str() {
                 Some("tool_quality") => {
@@ -483,6 +486,14 @@ impl Descriptions {
                 Some(_) => 3,
                 None => continue,
             };
+            if let ("mutation", Some(id), Some(flags)) = (
+                row["type"].as_str().unwrap_or_default(),
+                row["id"].as_str(),
+                row["flags"].as_array(),
+            ) {
+                let flags = flags.iter().filter_map(Value::as_str).map(str::to_owned);
+                mutation_flags.insert(id.to_owned(), flags.collect());
+            }
             let template = row.get("id").is_none();
             // A record that cannot be read is skipped.
             let Ok(id) = optional::id(row) else { continue };
@@ -587,6 +598,7 @@ impl Descriptions {
             rotations,
             looks,
             overlays,
+            mutation_flags,
         }
     }
 
@@ -711,6 +723,14 @@ impl Catalog {
             .get(id)
             .copied()
             .unwrap_or(Self::TOP_OVERLAY)
+    }
+
+    /// The types and then the flags of a mutation, by which BN picks the color
+    /// of its overlay.
+    pub fn overlay_kinds(&self, id: &str) -> Vec<String> {
+        let types = self.mutation(id).into_iter().flat_map(|m| &m.types);
+        let flags = self.descriptions().mutation_flags.get(id);
+        types.chain(flags.into_iter().flatten()).cloned().collect()
     }
 
     /// The named terrain ID, oriented symbol and BN color for a generated

@@ -411,3 +411,48 @@ test('an animated tile shows its pictures one after the other', () => {
   assert.equal(atlas.moving, true);
   assert.equal(at('fd_fire', null, 3), 0, 'a still map shows the first picture');
 });
+
+/**
+ * BN reads more tiles for this pack from data/json/external_tileset. Each
+ * record counts its sprites from zero, and a later tile replaces an earlier
+ * one. The real files show both: hair exists nowhere else, and the vehicle
+ * parts of the pack are painted anew.
+ */
+test('the tiles of external_tileset join the pack and replace its own', () => {
+  const folder = path.join(GFX_ROOT, 'MSX++UnDeadPeopleEdition');
+  const data = path.join(GFX_ROOT, '..', 'data', 'json');
+  const json = JSON.parse(fs.readFileSync(path.join(folder, 'tile_config.json'), 'utf8'));
+  const extra = ['External_Tileset_DP_Hair', 'vehicle_parts'].flatMap((name) =>
+    JSON.parse(fs.readFileSync(path.join(data, 'external_tileset', `${name}.json`), 'utf8')));
+  const size = (file) => readPngSize(path.join(file.startsWith('external_') ? data : folder, file));
+  const atlas = parseTileConfig(json, size, 'MSX++UnDeadPeopleEdition', extra);
+
+  const sheetOf = (id) => atlas.source(atlas.resolve(id, 0, 0).fg)?.sheet.file;
+  assert.equal(atlas.source(atlas.resolve('overlay_female_mutation_hair_long', 0, 0).fg).sheet.first,
+    atlas.sheets.find(({ file }) => file.endsWith('_Hair.png')).first);
+  assert.match(sheetOf('overlay_female_mutation_hair_long'), /External_Tileset_DP_Hair\.png$/);
+  assert.equal(sheetOf('vp_board'), 'external_tileset/vehicle_parts.png');
+  assert.equal(sheetOf('t_floor'), loadRealAtlas('MSX++UnDeadPeopleEdition').source(
+    atlas.resolve('t_floor', 0, 0).fg)?.sheet.file);
+});
+
+/**
+ * BN get_mutation_color: the color of the hair tints the style and any fur,
+ * and a tone of the skin tints itself.
+ */
+test('a tint pair lends the color of one mutation to another', () => {
+  const atlas = parseTileConfig(
+    { tile_info: [{ width: 32, height: 32 }], 'tiles-new': [{ file: 'a.png', tiles: [{ id: 'x', fg: 0 }] }] },
+    () => ({ width: 32, height: 32 }), 'test', [{
+      tints: [{ id: 'hair_red', fg: '#a73d10', blend_mode: 'multiply' },
+        { id: 'PALE', fg: '#ffccb5', blend_mode: 'softlight' }],
+      tint_pairs: [{ source_type: 'hair_color', target_type: 'hair_style', override: true },
+        { source_type: 'hair_color', target_type: 'FURRY', override: true }],
+    }]);
+  const body = [{ id: 'hair_red', kinds: ['hair_color'] }];
+  assert.deepEqual(atlas.tintOf('hair_long', ['hair_style'], body)?.rgb, [167, 61, 16]);
+  assert.equal(atlas.tintOf('TAIL_FLUFFY', ['TAIL', 'FURRY'], body)?.key, 'multiplya73d10');
+  assert.equal(atlas.tintOf('hair_long', ['hair_style'], []), null);
+  assert.equal(atlas.tintOf('PALE', ['skin_tone'], body)?.blend(128, 255), 191);
+  assert.equal(atlas.tintOf('hair_red', ['hair_color'], body)?.blend(255, 167), 166);
+});

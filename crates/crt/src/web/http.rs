@@ -1,8 +1,9 @@
 //! Minimal HTTP/1.1 static file server with strict allowlisting and
 //! canonicalized path containment.
 
+use serde_json::Value;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     fs::{self, File},
     io::{self, BufRead, Read, Write},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
@@ -75,6 +76,8 @@ pub(crate) struct StaticRoots {
     pub web: Option<PathBuf>,
     pub gfx: Option<PathBuf>,
     pub sound: Option<PathBuf>,
+    /// The tiles that BN adds to a tileset from its own data.
+    pub extra: Option<PathBuf>,
 }
 
 impl StaticRoots {
@@ -88,6 +91,7 @@ impl StaticRoots {
             web: canon(web),
             gfx: canon(gfx),
             sound: canon(sound),
+            extra: None,
         }
     }
 
@@ -120,9 +124,45 @@ impl StaticRoots {
         let web = root.join("crates/crt/web");
         let gfx = root.join("gfx");
         let sound = root.join("data/sound");
-        Self::new(Some(&web), Some(&gfx), Some(&sound))
+        let extra = root.join("data/json").join(EXTRA_TILES);
+        Self {
+            extra: fs::canonicalize(extra).ok().filter(|dir| dir.is_dir()),
+            ..Self::new(Some(&web), Some(&gfx), Some(&sound))
+        }
+    }
+
+    /// The `mod_tileset` records for a pack in the order in which BN loads
+    /// them: file by file by name, and folders after the files beside them.
+    fn mod_tilesets(&self, tileset_root: &Path) -> Vec<Value> {
+        let text = fs::read_to_string(tileset_root.join("tileset.txt")).unwrap_or_default();
+        let name = text.lines().find_map(|line| line.strip_prefix("NAME:"));
+        let name = name.unwrap_or_default().trim();
+        let mut folders: VecDeque<_> = self.extra.iter().cloned().collect();
+        let mut records = Vec::new();
+        while let Some(folder) = folders.pop_front() {
+            let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+            let mut paths: Vec<_> = entries.map(|entry| entry.path()).collect();
+            paths.sort();
+            for path in paths {
+                if path.is_dir() {
+                    folders.push_back(path);
+                } else if path.extension().is_some_and(|ext| ext == "json") {
+                    let rows = fs::read(path).ok();
+                    let rows = rows.and_then(|b| serde_json::from_slice::<Vec<Value>>(&b).ok());
+                    records.extend(rows.into_iter().flatten().filter(|row| {
+                        let packs = row["compatibility"].as_array();
+                        row["type"] == "mod_tileset"
+                            && packs.is_some_and(|packs| packs.iter().any(|pack| pack == name))
+                    }));
+                }
+            }
+        }
+        records
     }
 }
+
+/// The folder below `data/json`, and below each tileset in the browser.
+const EXTRA_TILES: &str = "external_tileset";
 
 /// Result of resolving a static asset path.
 #[derive(Debug, PartialEq, Eq)]
@@ -132,6 +172,8 @@ pub(crate) enum Asset {
         mime: &'static str,
         cache: &'static str,
     },
+    /// JSON that no file holds in this form.
+    Made(Vec<u8>),
     Error(u16, &'static str),
 }
 
@@ -728,6 +770,19 @@ pub(crate) fn resolve(roots: &StaticRoots, raw_path: &str) -> Asset {
                 }
                 Err(_) => return Asset::Error(403, "Forbidden"),
             };
+            match (&segments[2..], roots.extra.as_deref()) {
+                (["mod_tilesets.json"], Some(_)) => {
+                    let records = Value::from(roots.mod_tilesets(&tileset_root));
+                    return Asset::Made(records.to_string().into_bytes());
+                }
+                ([EXTRA_TILES, sheet @ ..], Some(extra)) => {
+                    if !sheet.last().is_some_and(|name| name.ends_with(".png")) {
+                        return Asset::Error(403, "Forbidden");
+                    }
+                    return canonical_contained_file(extra, sheet, "public, max-age=300");
+                }
+                _ => (),
+            }
             canonical_contained_file(&tileset_root, &segments[2..], "public, max-age=300")
         }
         "sound" => {
@@ -877,6 +932,7 @@ pub(crate) fn serve_web_file(
     let (path, mime, cache) = match canonical_contained_file(web_root, &[filename], "no-cache") {
         Asset::File { path, mime, cache } => (path, mime, cache),
         Asset::Error(status, reason) => return write_error(writer, status, reason, ""),
+        Asset::Made(_) => return write_error(writer, 404, "Not Found", ""),
     };
     let file = match File::open(path) {
         Ok(file) => file,
@@ -914,6 +970,22 @@ pub(crate) fn serve_static(
     }
     let (path, mime, cache) = match resolve(roots, raw_path) {
         Asset::File { path, mime, cache } => (path, mime, cache),
+        Asset::Made(body) => {
+            write!(
+                writer,
+                "HTTP/1.1 200 OK\r\n\
+                 Content-Type: application/json; charset=utf-8\r\n\
+                 Content-Length: {}\r\n\
+                 Cache-Control: public, max-age=300\r\n\
+                 {SECURITY_HEADERS}\
+                 Connection: close\r\n\r\n",
+                body.len()
+            )?;
+            if method == "GET" {
+                writer.write_all(&body)?;
+            }
+            return writer.flush();
+        }
         Asset::Error(status, reason) => return write_error(writer, status, reason, ""),
     };
     let file = match File::open(path) {

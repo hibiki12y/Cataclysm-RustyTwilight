@@ -140,6 +140,21 @@ export const PIXEL_FILTERS = Object.freeze({
   veil: () => [128, 255, 255],
 });
 
+/**
+ * The blend modes of the tints that ship with BN, for one channel of
+ * `apply_surf_blend_effect`.
+ * @type {Readonly<Record<string, (base: number, tint: number) => number>>}
+ */
+const BLENDS = Object.freeze({
+  multiply: (base, tint) => Math.trunc((base * tint) / 256),
+  softlight(base, tint) {
+    const square = Math.trunc(((255 - 2 * tint) * base * base) / 256);
+    return Math.max(0, Math.min(255, Math.trunc((square + 2 * tint * base) / 256)));
+  },
+});
+
+/** @typedef {{ key: string, rgb: number[], blend: (base: number, tint: number) => number }} Tint */
+
 /** Turns of `drawSprite`: BN quarter turns to the left, then a mirror image. */
 export const MIRRORED = 4;
 /**
@@ -273,20 +288,21 @@ function parseOffset(value) {
 
 /**
  * @param {unknown} value
+ * @param {number} start the sprite that the record counts from
  * @returns {number[]}
  */
-function readSpriteIds(value) {
+function readSpriteIds(value, start) {
   if (Array.isArray(value)) {
     const out = [];
     for (const item of value) {
       if (typeof item === 'number' && Number.isInteger(item) && item >= 0 && item <= 0xffffffff) {
-        out.push(item);
+        out.push(start + item);
       }
     }
     return out;
   }
   if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 0xffffffff) {
-    return [value];
+    return [start + value];
   }
   return [];
 }
@@ -313,9 +329,10 @@ export class Sprites {
 
   /**
    * @param {unknown} value
+   * @param {number} [start=0]
    * @returns {Sprites}
    */
-  static read(value) {
+  static read(value, start = 0) {
     if (value === null || value === undefined) {
       return new Sprites([]);
     }
@@ -336,13 +353,13 @@ export class Sprites {
             ? entry.weight
             : 1;
         const weight = Math.min(65535, rawWeight);
-        const sprites = readSpriteIds(entry.sprite);
+        const sprites = readSpriteIds(entry.sprite, start);
         if (weight > 0 && sprites.length > 0) {
           variants.push({ weight, sprites });
         }
       }
     } else {
-      const sprites = readSpriteIds(value);
+      const sprites = readSpriteIds(value, start);
       if (sprites.length > 0) {
         variants.push({ weight: 1, sprites });
       }
@@ -400,8 +417,9 @@ const MULTITILE_KEYS = new Set(['center', 'corner', 'edge', 't_connection', 'end
 /**
  * Iteratively parses a tile entry and its additional_tiles with strict depth and node caps.
  * @param {Record<string, any>} rootTile
+ * @param {number} start the sprite that its record counts from
  */
-function parseArt(rootTile) {
+function parseArt(rootTile, start) {
   /**
    * @typedef {{
    *   fg: Sprites,
@@ -415,8 +433,8 @@ function parseArt(rootTile) {
    */
   /** @type {ArtEntry} */
   const root = {
-    fg: Sprites.read(rootTile.fg),
-    bg: Sprites.read(rootTile.bg),
+    fg: Sprites.read(rootTile.fg, start),
+    bg: Sprites.read(rootTile.bg, start),
     // BN tileset_loader::load_tilejson_from_file: a multitile turns by default.
     rotates: typeof rootTile.rotates === 'boolean' ? rootTile.rotates : rootTile.multitile === true,
     animated: rootTile.animated === true,
@@ -447,8 +465,8 @@ function parseArt(rootTile) {
       }
       /** @type {ArtEntry} */
       const child = {
-        fg: Sprites.read(sub.fg),
-        bg: Sprites.read(sub.bg),
+        fg: Sprites.read(sub.fg, start),
+        bg: Sprites.read(sub.bg, start),
         rotates: true,
         subtile: MULTITILE_KEYS.has(sub.id),
         animated: sub.animated === true,
@@ -488,8 +506,10 @@ function parseArt(rootTile) {
  * @param {any} json parsed tile_config.json
  * @param {(file: string, page: any) => { width: number, height: number, image?: any }} getSheetInfo
  * @param {string} [tilesetName=DEFAULT_TILESET]
+ * @param {any[]} [extra=[]] BN `mod_tileset` records. Each one counts its
+ *   sprites from zero, and its tiles replace those that came before.
  */
-export function parseTileConfig(json, getSheetInfo, tilesetName = DEFAULT_TILESET) {
+export function parseTileConfig(json, getSheetInfo, tilesetName = DEFAULT_TILESET, extra = []) {
   if (!json || typeof json !== 'object') {
     throw new Error('invalid tile_config.json');
   }
@@ -506,7 +526,9 @@ export function parseTileConfig(json, getSheetInfo, tilesetName = DEFAULT_TILESE
   if (!Array.isArray(pages) || pages.length === 0) {
     throw new Error('missing sprite sheets');
   }
-  if (pages.length > MAX_ATLAS_SHEETS) {
+  const planned = [pages, ...extra.map(sheetsOf)]
+    .flatMap((list, record) => list.map((page) => ({ page, record })));
+  if (planned.length > MAX_ATLAS_SHEETS) {
     throw new Error('too many sprite sheets');
   }
 
@@ -527,7 +549,11 @@ export function parseTileConfig(json, getSheetInfo, tilesetName = DEFAULT_TILESE
   /** @type {number | null} */
   let unknownIndex = null;
 
-  for (const page of pages) {
+  let start = 0;
+  let last = 0;
+  for (const { page, record } of planned) {
+    if (record !== last) start = first;
+    last = record;
     if (!page || typeof page !== 'object') {
       throw new Error('invalid sheet entry');
     }
@@ -621,7 +647,7 @@ export function parseTileConfig(json, getSheetInfo, tilesetName = DEFAULT_TILESE
             index.set(id, artIndex);
           }
         }
-        const parsed = parseArt(tile);
+        const parsed = parseArt(tile, start);
         if (unknownIndex === null && ids.includes('unknown')) {
           const fg = parsed.fg.pick(0, 0);
           if (fg !== null) {
@@ -651,7 +677,43 @@ export function parseTileConfig(json, getSheetInfo, tilesetName = DEFAULT_TILESE
     asciiColors,
     unknownIndex,
     totalSprites: first,
+    ...parseTints([json, ...extra]),
   });
+}
+
+/** @param {any} record @returns {any[]} */
+function sheetsOf(record) {
+  return Array.isArray(record?.['tiles-new']) ? record['tiles-new'] : [];
+}
+
+/**
+ * BN `tints` color the overlay of a mutation. With `tint_pairs` the overlay
+ * of one type takes the color of a mutation of another type.
+ * @param {any[]} records
+ */
+function parseTints(records) {
+  /** @type {Map<string, Tint>} */
+  const tints = new Map();
+  /** @type {Map<string, string>} */
+  const tintPairs = new Map();
+  for (const record of records) {
+    for (const row of Array.isArray(record.tints) ? record.tints : []) {
+      const rgb = typeof row?.fg === 'string' ? /^#([0-9a-f]{6})$/i.exec(row.fg) : null;
+      if (typeof row?.id !== 'string' || !rgb || !Object.hasOwn(BLENDS, row.blend_mode)) continue;
+      const value = Number.parseInt(rgb[1], 16);
+      tints.set(row.id, {
+        key: `${row.blend_mode}${rgb[1]}`,
+        rgb: [value >> 16, (value >> 8) & 255, value & 255],
+        blend: BLENDS[row.blend_mode],
+      });
+    }
+    for (const row of Array.isArray(record.tint_pairs) ? record.tint_pairs : []) {
+      if (typeof row?.source_type === 'string' && typeof row.target_type === 'string') {
+        tintPairs.set(row.target_type, row.source_type);
+      }
+    }
+  }
+  return { tints, tintPairs };
 }
 
 /**
@@ -698,6 +760,26 @@ export function applyColorKey(img, key, file = 'sheet') {
   }
   ctx.putImageData(imgData, 0, 0);
   return canvas;
+}
+
+/**
+ * The tiles that BN adds to a pack from `data/json/external_tileset`. A server
+ * without them leaves the pack as it is.
+ * @param {string} prefix
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<any[]>}
+ */
+async function loadExtra(prefix, signal) {
+  try {
+    const res = await fetch(`${prefix}/mod_tilesets.json`, signal ? { signal } : undefined);
+    const records = res.ok ? await res.json() : [];
+    if (!Array.isArray(records)) return [];
+    for (const page of records.flatMap(sheetsOf)) validateSheetFile(page?.file);
+    return records;
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    return [];
+  }
 }
 
 /**
@@ -759,6 +841,8 @@ export class TileAtlas {
    *   asciiColors?: Map<string, number>,
    *   unknownIndex?: number | null,
    *   totalSprites: number,
+   *   tints?: Map<string, Tint>,
+   *   tintPairs?: Map<string, string>,
    * }} data
    */
   constructor(data) {
@@ -781,6 +865,10 @@ export class TileAtlas {
     this.asciiColors = data.asciiColors instanceof Map ? data.asciiColors : new Map();
     this.unknownIndex = Number.isInteger(data.unknownIndex) ? data.unknownIndex : null;
     this.totalSprites = data.totalSprites;
+    this.tints = data.tints ?? new Map();
+    this.tintPairs = data.tintPairs ?? new Map();
+    /** The color over the front of every tile drawn from now on. */
+    this.tint = /** @type {Tint | null} */ (null);
     /** The look of every sprite drawn from now on, a key of PIXEL_FILTERS. */
     this.filter = '';
     /** Whether creatures drawn from now on look to the left. */
@@ -823,9 +911,10 @@ export class TileAtlas {
    * @param {NonNullable<ReturnType<TileAtlas['source']>>} src
    * @param {string} filter
    * @param {number} turn
+   * @param {Tint | null} [tint=null]
    */
-  alter(spriteIndex, src, filter, turn) {
-    const key = `${filter}:${turn}:${spriteIndex}`;
+  alter(spriteIndex, src, filter, turn, tint = null) {
+    const key = `${filter}:${turn}:${spriteIndex}${tint ? `:${tint.key}` : ''}`;
     const known = this.altered.get(key);
     if (known !== undefined) return known;
     if (typeof document === 'undefined') return null;
@@ -849,10 +938,14 @@ export class TileAtlas {
     bench.drawImage(sheet.image, sx, sy, sw, sh, 0, 0, sw, sh);
     const pixels = bench.getImageData(0, 0, w, h);
     const paint = PIXEL_FILTERS[filter];
-    if (paint) {
+    if (paint || tint) {
       const { data } = pixels;
       for (let i = 0; i < data.length; i += 4) {
         if (data[i + 3] === 0) continue;
+        if (tint) {
+          for (let c = 0; c < 3; c += 1) data[i + c] = tint.blend(data[i + c], tint.rgb[c]);
+        }
+        if (!paint) continue;
         [data[i], data[i + 1], data[i + 2]] = paint(data[i], data[i + 1], data[i + 2]);
       }
     }
@@ -905,7 +998,10 @@ export class TileAtlas {
     const baseUrl = options.baseUrl ?? '/gfx';
     const safeName = TILESETS.includes(tilesetName) ? tilesetName : DEFAULT_TILESET;
     const prefix = `${baseUrl}/${encodeURIComponent(safeName)}`;
-    const res = await fetch(`${prefix}/tile_config.json`, signal ? { signal } : undefined);
+    const [res, extra] = await Promise.all([
+      fetch(`${prefix}/tile_config.json`, signal ? { signal } : undefined),
+      loadExtra(prefix, signal),
+    ]);
     if (!res.ok) {
       throw new Error(`failed to load ${safeName}/tile_config.json (${res.status})`);
     }
@@ -921,8 +1017,10 @@ export class TileAtlas {
       throw new Error('too many sprite sheets');
     }
 
+    if (pages.length + extra.flatMap(sheetsOf).length > MAX_ATLAS_SHEETS) extra.length = 0;
     // Pre-validate every sheet path and transparency key before starting image loads.
-    const planned = pages.map((page) => {
+    const sheets = new Map([...pages, ...extra.flatMap(sheetsOf)].map((page) => [page?.file, page]));
+    const planned = [...sheets.values()].map((page) => {
       if (!page || typeof page !== 'object') {
         throw new Error('invalid sheet entry');
       }
@@ -944,7 +1042,7 @@ export class TileAtlas {
         if (signal?.aborted) {
           throw makeAbortError();
         }
-        const img = await loadImage(`${prefix}/${encodeURIComponent(file)}`, signal);
+        const img = await loadImage(`${prefix}/${file.split('/').map(encodeURIComponent).join('/')}`, signal);
         if (signal?.aborted) {
           throw makeAbortError();
         }
@@ -988,7 +1086,25 @@ export class TileAtlas {
         return entry;
       },
       safeName,
+      extra,
     );
+  }
+
+  /**
+   * BN `get_mutation_color`: the color of a mutation with these types and
+   * flags on somebody who has all of `others`.
+   * @param {string} id
+   * @param {string[]} kinds
+   * @param {Array<{ id: string, kinds: string[] }>} others
+   * @returns {Tint | null}
+   */
+  tintOf(id, kinds, others) {
+    for (const kind of kinds) {
+      const source = this.tintPairs.get(kind);
+      const from = source && others.find((other) => other.kinds.includes(source) && this.tints.has(other.id));
+      if (from) return this.tints.get(from.id) ?? null;
+    }
+    return this.tints.get(id) ?? null;
   }
 
   /**
@@ -1192,7 +1308,7 @@ export class TileAtlas {
    * @param {number} [turn=0] quarter turns to the left, or MIRRORED
    * @returns {boolean}
    */
-  drawSprite(ctx, spriteIndex, dst, turn = 0) {
+  drawSprite(ctx, spriteIndex, dst, turn = 0, tint = null) {
     const src = this.source(spriteIndex);
     if (!src || !src.sheet.image) {
       return false;
@@ -1206,7 +1322,9 @@ export class TileAtlas {
     const dh = Math.trunc((sh * height) / this.baseHeight);
     // BN never turns the tiles of an isometric set.
     const turned = this.projection === 'isometric' && turn !== MIRRORED ? 0 : turn;
-    const altered = this.filter || turned ? this.alter(spriteIndex, src, this.filter, turned) : null;
+    const altered = this.filter || turned || tint
+      ? this.alter(spriteIndex, src, this.filter, turned, tint)
+      : null;
     const haze = this.haze > 0 ? this.alter(spriteIndex, src, 'veil', turned) : null;
     if (!altered && !haze) {
       ctx.drawImage(sheet.image, sx, sy, sw, sh, dx, dy, dw, dh);
@@ -1262,7 +1380,7 @@ export class TileAtlas {
       rendered = this.drawSprite(ctx, resolved.bg, dst, this.mirrored ? (resolved.rotates ? MIRRORED : 0) : resolved.bgTurn) || rendered;
     }
     if (resolved.fg !== null) {
-      rendered = this.drawSprite(ctx, resolved.fg, dst, this.mirrored ? MIRRORED : resolved.fgTurn) || rendered;
+      rendered = this.drawSprite(ctx, resolved.fg, dst, this.mirrored ? MIRRORED : resolved.fgTurn, this.tint) || rendered;
     }
     return rendered;
   }

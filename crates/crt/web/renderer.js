@@ -1584,6 +1584,7 @@ export class MapRenderer {
         color: look.color,
         walk: look.walk === true,
         roof: look.roof === true,
+        kinds: Array.isArray(look.kinds) ? look.kinds : [],
       });
     }
   }
@@ -1697,23 +1698,37 @@ export class MapRenderer {
    * A person with everything on them, as BN `draw_entity_with_overlays`.
    * @param {any} scene
    * @param {{ female?: boolean, overlays?: number[], worn?: number[], wielded?: number, pace?: string }} figure
-   * @param {string} body `player` or `npc`
+   * @param {string} kind `player` or `npc`
    * @returns {boolean} false without a sprite for the body
    */
-  drawFigure(scene, figure, body, dst, seed, left) {
+  drawFigure(scene, figure, kind, dst, seed, left) {
     const atlas = this.atlas;
     const sex = figure.female ? 'female' : 'male';
     if (!atlas) return false;
     atlas.mirrored = left;
-    if (!atlas.draw(this.ctx, `${body}_${sex}`, dst, seed, 0)) {
+    if (!atlas.draw(this.ctx, `${kind}_${sex}`, dst, seed, 0)) {
       atlas.mirrored = false;
       return false;
     }
-    const over = (kind, id) => {
-      const sprite = this.overlaySprite(sex, kind, this.idName(scene, id));
+    const over = (slot, id) => {
+      const sprite = this.overlaySprite(sex, slot, this.idName(scene, id));
       if (sprite) atlas.draw(this.ctx, sprite, dst, seed, 0);
     };
-    for (const id of figure.overlays ?? []) over('', id);
+    const body = (figure.overlays ?? []).map((id) => {
+      const name = this.idName(scene, id);
+      return { name, id: name.replace(/^mutation_(active_)?/, ''), kinds: this.looks.get(name)?.kinds ?? [] };
+    });
+    for (const { name, id, kinds } of body) {
+      // Without a tint the color is a part of the name, as in hair_red_long.
+      const dye = kinds.includes('hair_style') && !atlas.tintPairs?.has('hair_style')
+        ? body.find((other) => other.kinds.includes('hair_color')) : null;
+      const sprite = (dye && this.overlaySprite(sex, 'mutation_', id.replace('hair', dye.id))) ||
+        this.overlaySprite(sex, '', name);
+      if (!sprite) continue;
+      atlas.tint = atlas.tintOf?.(id, kinds, body) ?? null;
+      atlas.draw(this.ctx, sprite, dst, seed, 0);
+      atlas.tint = null;
+    }
     for (const id of figure.worn ?? []) over('worn_', id);
     if (figure.wielded != null) over('wielded_', figure.wielded);
     if (figure.pace) atlas.draw(this.ctx, `overlay_${figure.pace}`, dst, seed, 0);

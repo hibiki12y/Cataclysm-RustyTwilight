@@ -515,6 +515,56 @@ fn serves_real_msx_undead_people_tileset_and_all_allowlisted_packs() {
     assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
 }
 
+/// BN draws hair, vehicle parts and many monsters from `mod_tileset` records
+/// in `data/json/external_tileset`. The server must list the records that name
+/// the pack, in the order in which BN reads the files, and must serve their
+/// sheets but nothing else of that folder.
+#[test]
+fn serves_the_tiles_that_the_game_data_adds_to_a_tileset() {
+    let roots = StaticRoots::from_data_dir(&repo_root().join("data/json"));
+    let url = |rest: &str| format!("/gfx/{DEFAULT_TILESET}/{rest}");
+    let Asset::Made(body) = http::resolve(&roots, &url("mod_tilesets.json")) else {
+        panic!("expected a list of records");
+    };
+    let records: Vec<Value> = serde_json::from_slice(&body).unwrap();
+    let sheets: Vec<_> = records
+        .iter()
+        .flat_map(|record| record["tiles-new"].as_array().into_iter().flatten())
+        .map(|sheet| sheet["file"].as_str().unwrap())
+        .collect();
+    let place = |name: &str| sheets.iter().position(|file| file.ends_with(name)).unwrap();
+    assert!(place("/Aftershock_normal.png") < place("/vehicle_parts.png"));
+    assert!(place("/vehicle_parts.png") < place("/rabbit_ears.png"));
+    for sheet in &sheets {
+        assert!(
+            matches!(
+                http::resolve(&roots, &url(sheet)),
+                Asset::File {
+                    mime: "image/png",
+                    ..
+                }
+            ),
+            "{sheet}"
+        );
+    }
+
+    let Asset::Made(body) = http::resolve(&roots, "/gfx/HoderTileset/mod_tilesets.json") else {
+        panic!("expected an empty list");
+    };
+    assert_eq!(body, b"[]");
+    for blocked in [
+        "external_tileset/armor.json",
+        "external_tileset/README.md",
+        "external_tileset/../achievements.json",
+        "external_tileset",
+    ] {
+        assert!(
+            matches!(http::resolve(&roots, &url(blocked)), Asset::Error(403, _)),
+            "{blocked}"
+        );
+    }
+}
+
 /// Exercises the live loopback server end-to-end: HTTP tileset & traversal
 /// responses, single-player ownership (409), watcher broadcast & refusal,
 /// per-viewer language, visibility-checked `inspect`, `Restart`/`Answer` modal,

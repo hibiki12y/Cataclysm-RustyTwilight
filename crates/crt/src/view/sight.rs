@@ -258,6 +258,15 @@ impl<'s, 'a> Seen<'s, 'a> {
         let catalog = self.world().map().catalog();
         ids.iter()
             .filter_map(|id| {
+                if let Some(mutation) = id.strip_prefix("mutation_") {
+                    let mutation = mutation.strip_prefix("active_").unwrap_or(mutation);
+                    let kinds = catalog.overlay_kinds(mutation);
+                    let style = TileStyle {
+                        kinds,
+                        ..TileStyle::default()
+                    };
+                    return (!style.kinds.is_empty()).then(|| (id.clone(), style));
+                }
                 let look = catalog.tile_look(id)?;
                 let style = TileStyle {
                     tiles: look.tiles.clone(),
@@ -265,6 +274,7 @@ impl<'s, 'a> Seen<'s, 'a> {
                     color: map_colors(&look.color).0,
                     walk: crt_core::Map::plain_footing(catalog, id),
                     roof: catalog.terrain(id).is_some_and(|t| t.roof.is_some()),
+                    kinds: Vec::new(),
                 };
                 Some((id.clone(), style))
             })
