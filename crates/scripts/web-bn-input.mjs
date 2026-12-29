@@ -833,7 +833,7 @@ export async function checkBnHelp(page, messages) {
 }
 
 export async function checkBnInput(page, messages) {
-  const before = messages.length;
+  let before = messages.length;
   const initial = messages.at(-1).snapshot;
   const press = key => page.keyboard.press(key);
   const modal = page.locator('#action-menu-modal');
@@ -918,8 +918,15 @@ export async function checkBnInput(page, messages) {
   await press('.');
   await press('P');
   await page.locator('#log-modal').waitFor(hidden);
-  await press('q');
-  await press('Q');
+  // Neither key has an action, so the log names it and nothing else happens.
+  for (const key of ['q', 'Q']) {
+    await press(key);
+    before += 1;
+    await waitFor(() => messages.length === before, 'the answer to an unknown key');
+    const { action, messages: log } = messages.at(-1).snapshot;
+    assert.equal(action, 0);
+    assert(log.some(line => line.text.startsWith('Unknown command: "' + key + '"')));
+  }
   // The pause-menu shortcut must not bypass the save/exit confirmation.
   await press('Escape');
   await menu.waitFor();
@@ -1061,7 +1068,9 @@ export async function checkBnInput(page, messages) {
   await open('Shift+Digit5', 'item-actions');
   const actions = messages.at(-1).snapshot.list;
   // A refused use has a reason in the item list and no row in the action menu.
-  const same = (row, use) => row.enabled && row.cells[1] === use.name && row.cells[0].endsWith(use.figures[0]);
+  // An item with several actions shows `…` in the list and a row for each here.
+  const same = (row, use) => row.enabled && row.cells[1] === use.name
+    && (use.figures[0] === '…' || row.cells[0].endsWith(use.figures[0]));
   assert(uses.some(use => !use.denial && actions.rows.some(row => same(row, use))));
   assert(!actions.rows.some(row => uses.some(use => use.denial && same(row, use))));
   const fire = actions.rows.find(row => row.shortcut === 'f');
@@ -1526,11 +1535,11 @@ async function checkRecipeBrowser(page, messages) {
   const detail = screen.locator('.recipe-detail');
   await subtab.filter({ hasText: /^FAVORITE$/i }).waitFor();
   await screen.locator('.recipe-category-link').filter({ hasText: /WEAPON/i }).click();
-  await active.filter({ hasText: /^WEAPON$/i }).waitFor();
-  await screen.locator('.recipe-subcategories .recipe-tab').filter({ hasText: /^PIERCING$/i }).click();
-  await subtab.filter({ hasText: /^PIERCING$/i }).waitFor();
+  await active.filter({ hasText: /^WEAPON\b/i }).waitFor();
+  await screen.locator('.recipe-subcategories .recipe-tab').filter({ hasText: /^PIERCING\b/i }).click();
+  await subtab.filter({ hasText: /^PIERCING\b/i }).waitFor();
   assert(await rows.count() <= 51);
-  await rows.filter({ hasText: /\d+\s*pointy stick$/i }).click();
+  await rows.filter({ hasText: /pointy stick/i, hasNotText: /long/i }).click();
   await detail.locator('.detail-pane-title').filter({ hasText: /^pointy stick\s+×1$/i }).waitFor();
   await detail.filter({ hasText: /Quality 1/i }).waitFor();
   assert.equal(await detail.locator('.recipe-start').isDisabled(),
@@ -1540,7 +1549,7 @@ async function checkRecipeBrowser(page, messages) {
   await rows.filter({ hasText: /★ pointy stick/i }).waitFor();
   await press('*');
   await press('Tab');
-  await active.filter({ hasText: /^WEAPON$/i }).waitFor();
+  await active.filter({ hasText: /^WEAPON\b/i }).waitFor();
   await press('f');
   await screen.locator('.recipe-search').waitFor();
   assert.equal(await screen.locator('.recipe-list .screen-row:enabled').count(), 0);
@@ -1559,7 +1568,7 @@ async function checkRecipeBrowser(page, messages) {
   await detail.locator('.detail-pane-title').filter({ hasText: /pointy stick\s+×3/i }).waitFor();
   await press('b');
   await press('r');
-  await active.filter({ hasText: /^WEAPON$/i }).waitFor();
+  await active.filter({ hasText: /^WEAPON\b/i }).waitFor();
   assert.equal(messages.at(-1).snapshot.recipes.filter, '');
   await press('Escape', 'move');
 }
