@@ -136,6 +136,11 @@ fn refuelling_takes_only_the_confirmed_amount() {
     assert_eq!(game.mission.vehicle_report().unwrap().transferred, 113);
     game.replay("$e").unwrap();
     assert!(game.mission.world.boarded_vehicle().unwrap().engine_on);
+    // The needle of the sidebar reads the tank of the engine. These few
+    // millilitres leave it at the empty end.
+    let (fuel, left, room) = game.mission.world.vehicle_gauge(1).unwrap();
+    assert_eq!((fuel.as_str(), left), ("gasoline", 113));
+    assert!(room > left);
 }
 
 /// Stow a filled bottle taken from the ground and retrieve it to a worn

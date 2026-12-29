@@ -237,6 +237,7 @@ pub(crate) struct Hud {
     pub sound: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deaf: Option<bool>,
+    /// How well the survivor sees fine work: 1 (bright) to 5 (very dark).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub light: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -424,6 +425,9 @@ pub(crate) struct LimbDetail {
     pub bleeding: u16,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fractured: bool,
+    /// The bar of a broken limb is blue with a splint and grey without.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub splinted: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bitten: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -550,6 +554,9 @@ pub(crate) struct PlaceInfo {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct VehicleHud {
     pub name: String,
+    /// The place of the fuel needle from 0 (empty) to 4 (full), and its color.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fuel: Option<(u8, &'static str)>,
     pub facing: Direction,
     pub speed: i8,
     pub engine_on: bool,
@@ -897,7 +904,7 @@ impl Hud {
             (
                 (!is_deaf).then(|| world.sound_at(here)),
                 is_deaf.then_some(true),
-                Some(world.light_at(here)),
+                Some(world.light_step()),
                 Some(world.scent_at(here)),
             )
         } else {
@@ -1095,6 +1102,7 @@ fn build_limbs(world: &crt_core::World<'_>, language: Language) -> Vec<LimbDetai
                 max_hp: st.max_hp,
                 bleeding: st.bleeding,
                 fractured: st.fractured,
+                splinted: st.fractured && world.splinted(part),
                 bitten: st.bitten,
                 infected: st.infected,
                 bandaged: st.bandaged,
@@ -1460,7 +1468,21 @@ fn build_vehicle_hud(world: &crt_core::World<'_>, language: Language) -> Option<
     } else {
         None
     };
+    // `vehicle::print_fuel_indicator`, with the colors of the fuel items.
+    let fuel = world.vehicle_gauge(v.id).map(|(fuel, left, room)| {
+        let color = match fuel.as_str() {
+            "gasoline" | "avgas" => "light_red",
+            "diesel" | "biodiesel" | "jp8" | "plut_cell" => "green",
+            "battery" | "lamp_oil" => "yellow",
+            "water" => "light_blue",
+            "water_clean" => "light_cyan",
+            "charcoal" | "coal_lump" => "dark_gray",
+            _ => "light_gray",
+        };
+        (((left.min(room) * 99 / room) / 20) as u8, color)
+    });
     Some(VehicleHud {
+        fuel,
         name: language.vehicle_name(world, v).to_owned(),
         facing: v.facing,
         speed: v.speed,

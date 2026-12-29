@@ -4,8 +4,8 @@ import test from 'node:test';
 import { packTileKey, sanitizePreferences, toggleSidebarPanel } from '../protocol.js';
 import { logLineClass, moveModeBadge, renderMenuModal, renderSidebar } from '../panels.js';
 import {
-  clockText, compassData, drawPixelMinimap, focusClass, headingIndex, hpBar, limbLabelClass, mendingBar,
-  moodFace, moveSidebarCursor, nearbyOvermap, painLabel, panelShown, reserveClass, roundUp, SIDEBAR_PANELS, weatherClass,
+  azimuth, clockText, compassData, drawPixelMinimap, focusClass, headingIndex, hpBar, limbLabelClass, mendingBar,
+  moodFace, moveSidebarCursor, nearbyOvermap, painLabel, panelShown, reserveClass, roundUp, SIDEBAR_PANELS, vehicleSpeed, weatherClass,
 } from '../sidebar.js';
 
 function fakeDocument(t) {
@@ -51,6 +51,8 @@ test('bars, colors and words follow the BN panels', () => {
   assert.equal(bar(1, 100), '▁:red|....:white');
   assert.equal(bar(0, 100), '-----:gray');
   assert.equal(mendingBar(45, 100)[0].text, '##===');
+  assert.equal(mendingBar(45, 100)[0].cls, 'bn-fg-dgray');
+  assert.equal(mendingBar(45, 100, true)[0].cls, 'bn-fg-blue');
   assert.equal(limbLabelClass({}), 'bn-fg-gray');
   assert.equal(limbLabelClass({ bleeding: 1 }), 'bn-fg-red');
   assert.equal(limbLabelClass({ bleeding: 1, infected: true }), 'bn-fg-yellow');
@@ -196,4 +198,38 @@ test('the look box stays closed until the player points at a square', t => {
   };
   assert.equal(show(null), false);
   assert.equal(show({ x: 3, y: 4 }), true);
+});
+
+/// draw_veh_padding prints the heading in degrees, the speed in km/h with the
+/// cruise speed behind it, and one needle on a gauge. Draw a car that turns
+/// east at three tiles a turn with a tank that is over half full, then leave
+/// it: the panel must go away with the vehicle.
+test('the vehicle panel is the one of BN', t => {
+  const create = fakeDocument(t);
+  assert.deepEqual(['north', 'north_east', 'west'].map(azimuth), [0, 45, 270]);
+  assert.deepEqual([0, 1, 3, 4, -1].map(vehicleSpeed), [0, 6, 19, 25, -6]);
+  const els = { bnVehicle: create('section') };
+  const vehicle_hud = { name: 'Car', facing: 'east', speed: 3, cruise: 4, engine_on: true, fuel: [3, 'light_red'] };
+  const draw = hud => renderSidebar(els, { lang: 'en', prefs: {}, snapshot: { hud } });
+  draw({ vehicle_hud });
+  assert.deepEqual(els.bnVehicle.children.map(line => line.textContent), ['90°   km/h : 19 > 25', 'fuel: E../F']);
+  assert.equal(find(els.bnVehicle, 'bn-fg-lred').at(-1).textContent, '/');
+  assert.equal(els.bnVehicle.title, 'Car · Engine on');
+  draw({});
+  assert.equal(els.bnVehicle.hidden, true);
+});
+
+/// get_light_level names how well the survivor can see fine work. The server
+/// sends BN's step, so each one must have the word and the color of its table,
+/// and a game without senses shows a dash.
+test('the light in the sidebar has the five steps of BN', t => {
+  const create = fakeDocument(t);
+  const els = { bnEnv: create('section') };
+  const shown = light => {
+    renderSidebar(els, { lang: 'en', prefs: {}, snapshot: { hud: { light } } });
+    const { textContent, className } = els.bnEnv.children[1].children[1];
+    return `${textContent}:${className}`;
+  };
+  assert.deepEqual([1, 2, 3, 4, 5, undefined].map(shown), ['bright:bn-fg-yellow', 'cloudy:bn-fg-white',
+    'shady:bn-fg-gray', 'dark:bn-fg-dgray', 'very dark:bn-inverse', '—:bn-fg-gray']);
 });

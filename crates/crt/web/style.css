@@ -777,6 +777,8 @@ body {
   order: 5;
 }
 
+.bn-vehicle .bn-wield-line { white-space: pre; }
+
 .bn-row-head {
   display: flex;
   align-items: center;
