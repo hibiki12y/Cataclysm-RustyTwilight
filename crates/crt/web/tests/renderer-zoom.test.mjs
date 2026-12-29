@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { parseTileConfig } from '../atlas.js';
 import { BN_COLORS } from '../protocol.js';
 import { MapRenderer, Viewport } from '../renderer.js';
 
@@ -156,4 +157,57 @@ test('zoomed-out route, aim and server dots stay in the selected cell', t => {
       }
     }
   }
+});
+
+// BN colors the sprites of a dark or remembered square, but keeps its marks
+// bright. Draw one square of each kind and note the filter of every tile.
+test('dark and remembered squares use the filters of BN', (t) => {
+  const previous = globalThis.window;
+  globalThis.window = { devicePixelRatio: 1 };
+  t.after(() => {
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  });
+  const { renderer } = drawing(32, 'square');
+  const tiles = [];
+  renderer.atlas.draw = function draw(_ctx, id) {
+    if (id !== 'lighting_hidden') tiles.push([id, this.filter]);
+    return true;
+  };
+  const cell = (x, dim) => ({ seen: 'shown', at: { x, y: 8 }, terrain: { id: 0, glyph: '.' }, ...(dim && { dim }) });
+  const scene = (cells) => ({
+    zone: 'a', floor: 0, width: 24, height: 24, ids: ['t_floor', 'mon_zombie', 'fd_web'], cells,
+    monsters: [{ at: { x: 10, y: 8 }, id: 1, glyph: 'Z' }],
+    player: { at, female: false, worn: [] },
+  });
+  const web = { ...cell(8), contents: { field: { id: 2, level: 1, links: 0 } } };
+  const nearby = [{ dx: 1, dy: 0, watches: 'hostile' }];
+  const options = { zoomIndex: 0, fixedCamera: false, nowMs: 0 };
+  renderer.render({ action: 1, nearby, scene: scene([web, cell(9), cell(10, true)]) }, options);
+  tiles.length = 0;
+  renderer.render({ action: 2, nearby, scene: scene([{ seen: 'memory', at: { x: 8, y: 8 }, glyph: '.' }, cell(9), cell(10, true)]) }, options);
+  const of = (id) => tiles.filter(([name]) => name === id).map(([, filter]) => filter);
+  assert.deepEqual(of('t_floor'), ['memory', '', 'shadow']);
+  assert.deepEqual(of('fd_web'), ['memory'], 'BN remembers the last thing drawn on a square');
+  assert.deepEqual(of('mon_zombie'), ['shadow']);
+  assert.deepEqual(of('overlay_hostile_sees_player'), ['']);
+  assert.deepEqual(of('player_male'), ['']);
+});
+
+// BN turns a vehicle part that has one picture for all sides. Draw one part
+// for each direction and note the turn that reaches the sprite.
+test('a vehicle part with a single picture turns with the vehicle', () => {
+  const atlas = parseTileConfig({
+    tile_info: [{ width: 32, height: 32 }],
+    'tiles-new': [{ file: 'a.png', tiles: [{ id: 'vp_seat', fg: 1, bg: 0, rotates: true }] }],
+  }, () => ({ width: 64, height: 32, image: 'sheet' }));
+  const { renderer } = drawing(32, 'square');
+  renderer.atlas = atlas;
+  const turns = [];
+  atlas.drawSprite = (_ctx, sprite, _dst, turn) => { turns.push([sprite, turn]); return true; };
+  for (const facing of ['north', 'west', 'south_east', 'east']) {
+    renderer.drawVehiclePart({ tiles: ['vp_seat'], facing, state: '', seed: 0, glyph: 'h', color: 7 },
+      { x: 0, y: 0, w: 32, h: 32 });
+  }
+  assert.deepEqual(turns, [0, 1, 2, 3].flatMap(turn => [[0, turn], [1, turn]]));
 });

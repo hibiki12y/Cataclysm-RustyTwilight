@@ -116,6 +116,39 @@ export function vehicleRotation(facing) {
   }
 }
 
+const average = (r, g, b) => (85 * (r + g + b)) >> 8;
+const black = (r, g, b) => r === 0 && g === 0 && b === 0;
+
+/**
+ * The pixel functions of BN sdl_utils.cpp: `shadow` for squares at
+ * `lit_level::LOW`, `memory` (sepia) for remembered ones, `veil` for the
+ * haze over the sprites of lower floors.
+ * @type {Readonly<Record<string, (r: number, g: number, b: number) => [number, number, number]>>}
+ */
+export const PIXEL_FILTERS = Object.freeze({
+  shadow(r, g, b) {
+    if (black(r, g, b)) return [r, g, b];
+    const v = Math.max((average(r, g, b) * 5) >> 3, 1);
+    return [v, v, v];
+  },
+  memory(r, g, b) {
+    if (black(r, g, b)) return [r, g, b];
+    const light = Math.min(Math.round((average(r, g, b) / 255) ** 1.6 * 150), 100);
+    const mix = (from, to) => Math.trunc((from * (100 - light) + to * light) / 100);
+    return [mix(39, 241), mix(23, 220), mix(19, 163)];
+  },
+  veil: () => [128, 255, 255],
+});
+
+/** Turns of `drawSprite`: BN quarter turns to the left, then a mirror image. */
+export const MIRRORED = 4;
+/**
+ * The size of a canvas with altered sprites. A browser copies the whole
+ * canvas when one that was just drawn from gets another sprite.
+ */
+const CACHE_PAGE = 256;
+const MAX_CACHE_PAGES = 128;
+
 /**
  * Validates that a sheet path from tile_config.json is a plain relative PNG path.
  * @param {unknown} file
@@ -324,14 +357,31 @@ export class Sprites {
    * @returns {number | null}
    */
   pick(seed = 0, rotation = 0) {
+    const sprites = this.choose(seed);
+    return sprites ? sprites[(rotation >>> 0) % sprites.length] : null;
+  }
+
+  /**
+   * The turn of the picture itself. A list has one picture for each side.
+   * @param {number} [seed=0]
+   * @param {number} [rotation=0]
+   */
+  turn(seed = 0, rotation = 0) {
+    return this.choose(seed)?.length === 1 ? rotation : 0;
+  }
+
+  /**
+   * @param {number} seed
+   * @returns {number[] | null}
+   */
+  choose(seed) {
     if (this.totalWeight <= 0) {
       return null;
     }
     let pick = (seed >>> 0) % this.totalWeight;
-    const rot = rotation >>> 0;
     for (const v of this.variants) {
       if (pick < v.weight) {
-        return v.sprites[rot % v.sprites.length];
+        return v.sprites;
       }
       pick -= v.weight;
     }
@@ -343,6 +393,10 @@ export class Sprites {
   }
 }
 
+/** BN multitile_keys. The background of these parts never turns. */
+const MULTITILE_KEYS = new Set(['center', 'corner', 'edge', 't_connection', 'end_piece',
+  'unconnected', 'open', 'broken']);
+
 /**
  * Iteratively parses a tile entry and its additional_tiles with strict depth and node caps.
  * @param {Record<string, any>} rootTile
@@ -353,6 +407,7 @@ function parseArt(rootTile) {
    *   fg: Sprites,
    *   bg: Sprites,
    *   rotates: boolean,
+   *   subtile?: boolean,
    *   seeThrough?: boolean,
    *   connections: Map<string, ArtEntry>,
    * }} ArtEntry
@@ -361,7 +416,8 @@ function parseArt(rootTile) {
   const root = {
     fg: Sprites.read(rootTile.fg),
     bg: Sprites.read(rootTile.bg),
-    rotates: rootTile.rotates === true,
+    // BN tileset_loader::load_tilejson_from_file: a multitile turns by default.
+    rotates: typeof rootTile.rotates === 'boolean' ? rootTile.rotates : rootTile.multitile === true,
     seeThrough: rootTile.has_om_transparency === true,
     connections: new Map(),
   };
@@ -391,7 +447,8 @@ function parseArt(rootTile) {
       const child = {
         fg: Sprites.read(sub.fg),
         bg: Sprites.read(sub.bg),
-        rotates: sub.rotates === true,
+        rotates: true,
+        subtile: MULTITILE_KEYS.has(sub.id),
         connections: new Map(),
       };
       dst.connections.set(sub.id, child);
@@ -556,7 +613,8 @@ export function parseTileConfig(json, getSheetInfo, tilesetName = DEFAULT_TILESE
         const artIndex = art.length;
         const ids = Array.isArray(tile.id) ? tile.id : [tile.id];
         for (const id of ids) {
-          if (typeof id === 'string' && id.length > 0 && !index.has(id)) {
+          // BN tileset::create_tile_type: the last entry of an id wins.
+          if (typeof id === 'string' && id.length > 0) {
             index.set(id, artIndex);
           }
         }
@@ -704,6 +762,9 @@ export class TileAtlas {
     this.name = data.name;
     this.sheets = data.sheets;
     this.index = data.index;
+    /** The entry of every id in the current season. */
+    this.lookup = data.index;
+    this.season = '';
     this.art = data.art;
     this.baseWidth = data.baseWidth;
     this.baseHeight = data.baseHeight;
@@ -717,6 +778,110 @@ export class TileAtlas {
     this.asciiColors = data.asciiColors instanceof Map ? data.asciiColors : new Map();
     this.unknownIndex = Number.isInteger(data.unknownIndex) ? data.unknownIndex : null;
     this.totalSprites = data.totalSprites;
+    /** The look of every sprite drawn from now on, a key of PIXEL_FILTERS. */
+    this.filter = '';
+    /** Whether creatures drawn from now on look to the left. */
+    this.mirrored = false;
+    /** The strength of the haze over the sprites of a lower floor, 0 to 1. */
+    this.haze = 0;
+    /** @type {Map<string, { image: any, x: number, y: number, w: number, h: number } | null>} */
+    this.altered = new Map();
+    /** @type {Array<{ canvas: any, ctx: any, x: number, y: number, row: number }>} */
+    this.pages = [];
+    /** @type {any} */
+    this.workbench = null;
+  }
+
+  /**
+   * BN tileset::find_tile_type_by_season: a tile with the name of the season
+   * goes before the plain one, also for an id with nothing but such tiles.
+   * @param {string} season spring, summer, autumn or winter
+   */
+  setSeason(season) {
+    if (season === this.season) return;
+    this.season = season;
+    this.lookup = this.index;
+    if (!season) return;
+    const suffix = `_season_${season}`;
+    this.lookup = new Map(this.index);
+    for (const [id, art] of this.index) {
+      if (id.endsWith(suffix)) this.lookup.set(id.slice(0, -suffix.length), art);
+    }
+  }
+
+  /**
+   * A sprite in the colors of `filter`, turned or mirrored. Each one is made
+   * once, so that a frame of remembered squares only copies pictures.
+   * @param {number} spriteIndex
+   * @param {NonNullable<ReturnType<TileAtlas['source']>>} src
+   * @param {string} filter
+   * @param {number} turn
+   */
+  alter(spriteIndex, src, filter, turn) {
+    const key = `${filter}:${turn}:${spriteIndex}`;
+    const known = this.altered.get(key);
+    if (known !== undefined) return known;
+    if (typeof document === 'undefined') return null;
+    const { sheet, sx, sy, sw, sh } = src;
+    const across = turn === 1 || turn === 3;
+    const w = across ? sh : sw;
+    const h = across ? sw : sh;
+    const bench = (this.workbench ??= document.createElement('canvas')
+      .getContext('2d', { willReadFrequently: true }));
+    if (!bench) return null;
+    if (bench.canvas.width !== w || bench.canvas.height !== h) {
+      bench.canvas.width = w;
+      bench.canvas.height = h;
+    }
+    bench.setTransform(1, 0, 0, 1, 0, 0);
+    bench.clearRect(0, 0, w, h);
+    if (turn === 1) bench.setTransform(0, -1, 1, 0, 0, h);
+    else if (turn === 2) bench.setTransform(-1, 0, 0, -1, w, h);
+    else if (turn === 3) bench.setTransform(0, 1, -1, 0, w, 0);
+    else if (turn === MIRRORED) bench.setTransform(-1, 0, 0, 1, w, 0);
+    bench.drawImage(sheet.image, sx, sy, sw, sh, 0, 0, sw, sh);
+    const pixels = bench.getImageData(0, 0, w, h);
+    const paint = PIXEL_FILTERS[filter];
+    if (paint) {
+      const { data } = pixels;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 3] === 0) continue;
+        [data[i], data[i + 1], data[i + 2]] = paint(data[i], data[i + 1], data[i + 2]);
+      }
+    }
+    const slot = this.slot(w, h);
+    if (!slot) return null;
+    slot.page.ctx.putImageData(pixels, slot.x, slot.y);
+    const made = { image: slot.page.canvas, x: slot.x, y: slot.y, w, h };
+    this.altered.set(key, made);
+    return made;
+  }
+
+  /** Room for one more altered sprite, in rows. Full pages start over. */
+  slot(w, h) {
+    let page = this.pages.at(-1);
+    if (page && page.x + w > page.canvas.width) {
+      page.x = 0;
+      page.y += page.row;
+      page.row = 0;
+    }
+    if (!page || page.x + w > page.canvas.width || page.y + h > page.canvas.height) {
+      if (this.pages.length >= MAX_CACHE_PAGES) {
+        this.pages.length = 0;
+        this.altered.clear();
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(CACHE_PAGE, w);
+      canvas.height = Math.max(CACHE_PAGE, h);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      page = { canvas, ctx, x: 0, y: 0, row: 0 };
+      this.pages.push(page);
+    }
+    const at = { page, x: page.x, y: page.y };
+    page.x += w;
+    page.row = Math.max(page.row, h);
+    return at;
   }
 
   /**
@@ -834,7 +999,7 @@ export class TileAtlas {
    * @returns {boolean}
    */
   has(id) {
-    return typeof id === 'string' && this.index.has(id);
+    return typeof id === 'string' && this.lookup.has(id);
   }
 
   /**
@@ -843,7 +1008,7 @@ export class TileAtlas {
    * @returns {boolean}
    */
   seeThrough(id) {
-    const idx = this.index.get(id);
+    const idx = this.lookup.get(id);
     return idx !== undefined && this.art[idx].seeThrough === true;
   }
 
@@ -856,7 +1021,7 @@ export class TileAtlas {
     if (typeof id !== 'string') {
       return false;
     }
-    const idx = this.index.get(id);
+    const idx = this.lookup.get(id);
     if (idx === undefined) {
       return false;
     }
@@ -915,7 +1080,7 @@ export class TileAtlas {
     if (typeof id !== 'string') {
       return null;
     }
-    const idx = this.index.get(id);
+    const idx = this.lookup.get(id);
     if (idx === undefined) {
       return null;
     }
@@ -925,9 +1090,13 @@ export class TileAtlas {
         ? base.connections.get(connectionName)
         : undefined;
     const chosen = sub ?? base;
+    // BN cata_tiles::draw_from_id_string and draw_sprite_at.
+    const turn = chosen.rotates ? rotation : 0;
     return {
       bg: chosen.bg.pick(seed, rotation),
       fg: chosen.fg.pick(seed, rotation),
+      bgTurn: chosen.subtile ? 0 : chosen.bg.turn(seed, turn),
+      fgTurn: chosen.fg.turn(seed, turn),
       artName: sub ? connectionName : 'base',
       rotation,
       rotates: base.rotates,
@@ -1005,9 +1174,10 @@ export class TileAtlas {
    * @param {CanvasRenderingContext2D} ctx
    * @param {number} spriteIndex
    * @param {{ x: number, y: number, w: number, h: number }} dst
+   * @param {number} [turn=0] quarter turns to the left, or MIRRORED
    * @returns {boolean}
    */
-  drawSprite(ctx, spriteIndex, dst) {
+  drawSprite(ctx, spriteIndex, dst, turn = 0) {
     const src = this.source(spriteIndex);
     if (!src || !src.sheet.image) {
       return false;
@@ -1019,7 +1189,27 @@ export class TileAtlas {
     const dy = dst.y + dst.h - height + Math.trunc((offsetY * height) / this.baseHeight);
     const dw = Math.trunc((sw * dst.w) / this.baseWidth);
     const dh = Math.trunc((sh * height) / this.baseHeight);
-    ctx.drawImage(sheet.image, sx, sy, sw, sh, dx, dy, dw, dh);
+    // BN never turns the tiles of an isometric set.
+    const turned = this.projection === 'isometric' && turn !== MIRRORED ? 0 : turn;
+    const altered = this.filter || turned ? this.alter(spriteIndex, src, this.filter, turned) : null;
+    const haze = this.haze > 0 ? this.alter(spriteIndex, src, 'veil', turned) : null;
+    if (!altered && !haze) {
+      ctx.drawImage(sheet.image, sx, sy, sw, sh, dx, dy, dw, dh);
+      return true;
+    }
+    // SDL turns a sprite around the center of its place.
+    const across = turned === 1 || turned === 3;
+    const w = across ? dh : dw;
+    const h = across ? dw : dh;
+    const x = dx + Math.trunc((dw - w) / 2);
+    const y = dy + Math.trunc((dh - h) / 2);
+    if (altered) ctx.drawImage(altered.image, altered.x, altered.y, altered.w, altered.h, x, y, w, h);
+    else ctx.drawImage(sheet.image, sx, sy, sw, sh, dx, dy, dw, dh);
+    if (haze) {
+      ctx.globalAlpha = this.haze;
+      ctx.drawImage(haze.image, haze.x, haze.y, haze.w, haze.h, x, y, w, h);
+      ctx.globalAlpha = 1;
+    }
     return true;
   }
 
@@ -1054,10 +1244,10 @@ export class TileAtlas {
     }
     let rendered = false;
     if (resolved.bg !== null) {
-      rendered = this.drawSprite(ctx, resolved.bg, dst) || rendered;
+      rendered = this.drawSprite(ctx, resolved.bg, dst, this.mirrored ? (resolved.rotates ? MIRRORED : 0) : resolved.bgTurn) || rendered;
     }
     if (resolved.fg !== null) {
-      rendered = this.drawSprite(ctx, resolved.fg, dst) || rendered;
+      rendered = this.drawSprite(ctx, resolved.fg, dst, this.mirrored ? MIRRORED : resolved.fgTurn) || rendered;
     }
     return rendered;
   }

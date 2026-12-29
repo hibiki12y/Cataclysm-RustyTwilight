@@ -9,6 +9,8 @@ import {
   connection,
   DEFAULT_TILESET,
   parseTileConfig,
+  MIRRORED,
+  PIXEL_FILTERS,
   Sprites,
   TILESETS,
   variant,
@@ -294,4 +296,99 @@ test('HitButton_iso captures unknownIndex and ASCIITileset parses multiple ASCII
   assert.ok(green !== null && red !== null && white !== null);
   assert.notEqual(green, white);
   assert.notEqual(red, white);
+});
+
+// BN colors remembered, dark and lower squares pixel by pixel. The expected
+// numbers were worked out by hand from the functions in src/sdl_utils.cpp.
+test('pixel filters give the colors of BN', () => {
+  const { shadow, memory, veil } = PIXEL_FILTERS;
+  assert.deepEqual(shadow(0, 0, 0), [0, 0, 0]);
+  assert.deepEqual(shadow(255, 255, 255), [158, 158, 158]);
+  assert.deepEqual(shadow(1, 1, 0), [1, 1, 1], 'never quite black');
+  assert.deepEqual(memory(0, 0, 0), [0, 0, 0]);
+  assert.deepEqual(memory(255, 255, 255), [241, 220, 163]);
+  assert.deepEqual(memory(128, 128, 128), [137, 119, 89]);
+  assert.deepEqual(veil(10, 20, 30), [128, 255, 255]);
+});
+
+// One picture for all four sides is turned by the game, a list of pictures is
+// not. Real entries of the pack show both, and that a background stays put.
+test('a single picture of a connected tile turns as in BN', () => {
+  const atlas = loadRealAtlas('MSX++UnDeadPeopleEdition');
+  const eastWest = 10;
+  const bags = atlas.resolve('f_earthbag_wall', 0, eastWest);
+  assert.deepEqual([bags.fg, bags.fgTurn], [11173, 1]);
+  const wall = atlas.resolve('t_wall', 0, eastWest);
+  assert.equal(wall.fgTurn, 0);
+  assert.equal(atlas.resolve('t_floor', 0, eastWest).fgTurn, 0, 'a tile without `rotates` never turns');
+  for (const id of atlas.index.keys()) {
+    const { artName, bgTurn } = atlas.resolve(id, 0, eastWest);
+    if (artName !== 'base') assert.equal(bgTurn, 0, id);
+  }
+});
+
+// BN lets the last entry of an id win. The pack names `sks` twice.
+test('the last entry of a tile id is the one that is drawn', () => {
+  const atlas = parseTileConfig({
+    tile_info: [{ width: 32, height: 32 }],
+    'tiles-new': [{ file: 'a.png', tiles: [{ id: 'sks', fg: 1 }, { id: 'sks', fg: 2 }] }],
+  }, () => ({ width: 64, height: 64 }));
+  assert.equal(atlas.resolve('sks').fg, 2);
+});
+
+// A turned, mirrored or colored sprite is made once and then only copied. The
+// fake canvas counts how often pixels are read and where the copy lands.
+test('altered sprites are kept and drawn around the middle of their square', () => {
+  const made = [];
+  globalThis.document = {
+    createElement() {
+      const canvas = { width: 0, height: 0 };
+      const ctx = {
+        canvas, transforms: [], reads: 0,
+        setTransform(...m) { this.transforms.push(m); }, clearRect() {}, drawImage() {},
+        getImageData(_x, _y, w, h) { this.reads += 1; return { data: new Uint8ClampedArray(w * h * 4).fill(255) }; },
+        putImageData(pixels, x, y) { made.push([[...pixels.data.slice(0, 4)], x, y]); },
+      };
+      canvas.getContext = () => ctx;
+      return canvas;
+    },
+  };
+  try {
+    const atlas = parseTileConfig({
+      tile_info: [{ width: 32, height: 32 }],
+      'tiles-new': [{ file: 'a.png', sprite_width: 32, sprite_height: 64, sprite_offset_y: -32, tiles: [{ id: 'x', fg: 0 }] }],
+    }, () => ({ width: 64, height: 64, image: 'sheet' }));
+    const drawn = [];
+    const ctx = { drawImage: (...args) => drawn.push(args) };
+    const dst = { x: 100, y: 100, w: 32, h: 32 };
+    atlas.drawSprite(ctx, 0, dst);
+    assert.deepEqual(drawn.pop(), ['sheet', 0, 0, 32, 64, 100, 68, 32, 64]);
+    atlas.drawSprite(ctx, 0, dst, 1);
+    assert.deepEqual(drawn.pop().slice(1), [0, 0, 64, 32, 84, 84, 64, 32], 'turned around the center');
+    atlas.filter = 'memory';
+    for (let i = 0; i < 3; i += 1) atlas.drawSprite(ctx, 0, dst, MIRRORED);
+    assert.equal(drawn.length, 3);
+    assert.deepEqual(made, [[[255, 255, 255, 255], 0, 0], [[241, 220, 163, 255], 64, 0]]);
+  } finally {
+    delete globalThis.document;
+  }
+});
+
+// BN shows a bare tree in spring. The tileset has one entry for a season next
+// to the plain one, so look one tile up in several seasons.
+test('tiles follow the season of the year', () => {
+  const atlas = parseTileConfig({
+    tile_info: [{ width: 32, height: 32 }],
+    'tiles-new': [{ file: 'a.png', tiles: [
+      { id: 't_tree_season_spring', fg: 1 }, { id: 't_tree', fg: 0 }, { id: 't_ice_season_winter', fg: 2 },
+    ] }],
+  }, () => ({ width: 96, height: 32 }));
+  const tree = () => atlas.resolve('t_tree').fg;
+  assert.equal(tree(), 0);
+  atlas.setSeason('spring');
+  assert.equal(tree(), 1);
+  assert.equal(atlas.has('t_ice'), false);
+  atlas.setSeason('winter');
+  assert.equal(tree(), 0, 'a season without its own tile shows the plain one');
+  assert.equal(atlas.has('t_ice'), true);
 });

@@ -36,7 +36,6 @@ const PALETTE = Object.freeze({
   openAirBg: '#0d1926',
   openAirEdge: 'rgba(0, 240, 255, 0.14)',
   memoryFill: '#0e0e0e',
-  memoryFog: 'rgba(0, 0, 0, 0.58)',
   memoryGlyph: BN_COLORS.DGRAY,
   fallbackGround: '#242424',
   white: BN_COLORS.WHITE,
@@ -606,14 +605,14 @@ export function directionArrow(to, projection) {
 }
 
 /**
- * Computes BN open-view shading alpha for a lower floor tile, matching
- * graphics/terrain.rs below(): Color::RGBA(12, 24, 40, 70 + 20 * depth.min(4)).
+ * The haze of BN over the sprites of a lower floor: `base_overlay_alpha` for
+ * each floor in cata_tiles::draw_from_id_string, and once more for the first.
  * @param {number} depth
  * @returns {number} alpha in 0..1
  */
-export function belowShadeAlpha(depth) {
-  const clamped = Math.min(4, Math.max(0, Math.trunc(depth ?? 0)));
-  return (70 + 20 * clamped) / 255;
+export function belowHaze(depth) {
+  const floors = Math.max(1, Math.trunc(depth ?? 1));
+  return Math.min(192, 24 * (floors + 1)) / 255;
 }
 
 /**
@@ -939,13 +938,24 @@ export class MapRenderer {
           links: cell.terrain.links ?? 0,
           glyph: cell.terrain.glyph ?? '',
         },
-        furniture: furn,
-        // A vehicle under way leaves no picture, as in BN.
-        vehicle: cell.contents?.vehicle && !cell.contents.vehicle.moving
-          ? this.vehicleLook(scene, cell.contents.vehicle)
-          : null,
+        ...this.rememberedTop(scene, cell, furn),
       });
     }
+  }
+
+  /**
+   * BN avatar::memorize_tile keeps the ground and the last thing drawn on it.
+   * A vehicle under way leaves no picture.
+   */
+  rememberedTop(scene, { contents }, furniture) {
+    const none = { furniture: null, marks: null, vehicle: null };
+    if (contents?.vehicle && !contents.vehicle.moving) {
+      return { ...none, vehicle: this.vehicleLook(scene, contents.vehicle) };
+    }
+    const mark = contents?.field ?? contents?.trap;
+    if (!mark) return { ...none, furniture };
+    const ids = [mark.id, mark.fallback].filter((id) => id !== undefined && id !== null);
+    return { ...none, furniture, marks: { names: ids.map((id) => this.idName(scene, id)), links: mark.links ?? 0 } };
   }
 
   /**
@@ -1632,21 +1642,14 @@ export class MapRenderer {
     }
   }
 
-  /**
-   * `color_pixel_grayscale`: BN draws a square at `lit_level::LOW`, and
-   * everything on it, without colors and at five eighths of the brightness.
-   */
-  shadeDim(layers) {
-    const ctx = this.ctx;
-    const dim = layers.filter(({ kind, data }) => kind === 'ground' && data?.dim);
-    if (!dim.length) return;
-    ctx.save();
-    for (const [mode, color] of [['saturation', '#808080'], ['multiply', '#9f9f9f']]) {
-      ctx.globalCompositeOperation = mode;
-      ctx.fillStyle = color;
-      for (const { dst } of dim) ctx.fillRect(dst.x, dst.y, dst.w, dst.h);
-    }
-    ctx.restore();
+  /** BN draws a mark at `lit_level::LIT` on dark and remembered squares too. */
+  drawLit(id, dst) {
+    if (!this.atlas) return false;
+    const { filter } = this.atlas;
+    this.atlas.filter = '';
+    const drawn = this.atlas.draw(this.ctx, id, dst, 0, 0);
+    this.atlas.filter = filter;
+    return drawn;
   }
 
   /**
@@ -1697,7 +1700,9 @@ export class MapRenderer {
           this.fillGround(dst, PALETTE.fallbackGround);
           this.drawSymbol(resolved.terrain.glyph || cell.glyph, dst, PALETTE.muted);
         }
-        if (resolved.furniture) {
+        const marked = resolved.marks?.names.some((name) =>
+          this.drawWithAliases(name, dst, this.tileVariant(pos), resolved.marks.links));
+        if (!marked && resolved.furniture) {
           if (
             !this.drawNamedSprite(
               resolved.furniture.name,
@@ -1711,7 +1716,6 @@ export class MapRenderer {
           }
         }
         if (resolved.vehicle) this.drawVehiclePart(resolved.vehicle, dst);
-        this.fillGround(dst, PALETTE.memoryFog);
         return;
       }
       this.fillGround(dst, PALETTE.memoryFill);
@@ -1765,9 +1769,8 @@ export class MapRenderer {
       const art = this.atlas.resolveOriented(tile, look.seed, look.state, rotation);
       if (!art) continue;
       let drew = false;
-      for (const idx of [art.bg, art.fg]) {
-        if (usable(idx)) drew = this.atlas.drawSprite(this.ctx, idx, dst) || drew;
-      }
+      if (usable(art.bg)) drew = this.atlas.drawSprite(this.ctx, art.bg, dst, art.bgTurn);
+      if (usable(art.fg)) drew = this.atlas.drawSprite(this.ctx, art.fg, dst, art.fgTurn) || drew;
       if (drew) return;
     }
     this.drawSymbol(look.glyph, dst, xtermColor(look.color) ?? PALETTE.white,
@@ -1819,7 +1822,7 @@ export class MapRenderer {
    * @param {{ x: number, y: number, w: number, h: number }} dst
    */
   drawItemHighlight(dst) {
-    if (!this.atlas || !this.atlas.draw(this.ctx, 'highlight_item', dst, 0, 0)) {
+    if (!this.drawLit('highlight_item', dst)) {
       this.fillGround(dst, 'rgba(0, 0, 127, 0.5)');
     }
   }
@@ -2128,7 +2131,7 @@ export class MapRenderer {
 
   /** BN draw_zombie_revival_indicators. Few tilesets have the mark. */
   drawRevival(body, dst) {
-    if (body.rises) this.atlas?.draw(this.ctx, 'zombie_revival_indicator', dst, 0, 0);
+    if (body.rises) this.drawLit('zombie_revival_indicator', dst);
   }
 
   /**
@@ -2138,7 +2141,7 @@ export class MapRenderer {
    */
   drawWatching(nearbyInfo, dst) {
     if (nearbyInfo?.watches) {
-      this.atlas?.draw(this.ctx, `overlay_${nearbyInfo.watches}_sees_player`, dst, 0, 0);
+      this.drawLit(`overlay_${nearbyInfo.watches}_sees_player`, dst);
     }
   }
 
@@ -2188,14 +2191,14 @@ export class MapRenderer {
   }
 
   /**
-   * Renders a lower-floor Below tile in place of open air, shaded by depth.
-   * Matches graphics/terrain.rs below().
+   * Renders a lower-floor Below tile in place of open air, in BN's haze.
    * @param {any} scene
    * @param {any} below
    * @param {{ x: number, y: number, w: number, h: number }} dst
    */
   drawBelow(scene, below, dst) {
     const pos = below.at;
+    if (this.atlas) this.atlas.haze = belowHaze(below.depth);
     for (const [idx, sprite] of [below.terrain, below.furniture].entries()) {
       if (!sprite) continue;
       if (this.atlas?.name === 'ASCIITileset') {
@@ -2230,8 +2233,7 @@ export class MapRenderer {
     if (below.monster) {
       this.drawMonster(scene, pos, below.monster, dst);
     }
-    const alpha = belowShadeAlpha(below.depth);
-    this.fillGround(dst, `rgba(12, 24, 40, ${alpha.toFixed(4)})`);
+    if (this.atlas) this.atlas.haze = 0;
   }
 
   /**
@@ -2268,6 +2270,7 @@ export class MapRenderer {
       player: { value: { ...received.player, at: ahead } },
     });
 
+    this.atlas?.setSeason?.(snapshot.env?.season ?? '');
     const projection = this.atlas?.projection ?? 'square';
     const zoom = zoomPixels(this.atlas, opts.zoomIndex, opts.zoomSteps);
     this.trackCamera(scene, opts.fixedCamera, nowMs);
@@ -2363,6 +2366,10 @@ export class MapRenderer {
 
     for (const item of layers) {
       const { pos, dst, kind, data } = item;
+      if (this.atlas) {
+        const cell = kind === 'ground' ? data : cellMap.get(packTileKey(pos.x, pos.y));
+        this.atlas.filter = cell?.seen === 'memory' ? 'memory' : cell?.dim ? 'shadow' : '';
+      }
       switch (kind) {
         case 'below':
           this.drawBelow(scene, data, dst);
@@ -2413,7 +2420,7 @@ export class MapRenderer {
       }
     }
 
-    this.shadeDim(layers);
+    if (this.atlas) this.atlas.filter = '';
 
     // BN's mouse cursor moves independently of the center of the view.
     const cursor = nearby ?? opts.lookPointer ?? scene.focus;
