@@ -485,7 +485,8 @@ const RULES: &[Rule] = &[
     },
 ];
 
-/// Actions that got their rule after 0.210.0.
+/// Actions that got their rule after 0.210.0. A save records the others, so an
+/// action that is missing here makes older saves with such an item unreadable.
 const LATE: &[&str] = &[
     "BELL",
     "COIN_FLIP",
@@ -506,6 +507,7 @@ const LATE: &[&str] = &[
     "UNPACK_ITEM",
     "explosion",
     "change_scent",
+    "place_trap",
     SAMPLER,
     ARROW,
     SPLICER,
@@ -1238,6 +1240,18 @@ fn is_remedy(action: &UseAction) -> bool {
 mod tests {
     use super::*;
     use crate::Wave;
+
+    /// What: the number of actions that a save records. Why: a rule without a
+    /// line in `LATE` changed that record, and the game refused every save with
+    /// a tool that places a trap. How: count, so that each new rule is noticed.
+    #[test]
+    fn a_new_rule_does_not_change_the_record_of_older_saves() {
+        let recorded = RULES.iter().filter(|rule| !LATE.contains(&rule.action));
+        assert_eq!(recorded.count(), 61, "add the new action to `LATE`");
+        for late in LATE {
+            assert!(RULES.iter().any(|rule| rule.action == *late), "{late}");
+        }
+    }
 
     /// A save names the rules that its work reads. A lens reads which weathers
     /// have a strong sun, so a change of that data changes the fingerprint.
