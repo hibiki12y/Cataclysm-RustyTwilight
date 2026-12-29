@@ -162,6 +162,7 @@ const WARNINGS: &[(&str, &str)] = &[
     // Vehicles
     ("Saved vehicle ownership is displayed. Theft and faction penalties are not simulated.", "저장된 차량의 소유자를 표시합니다. 절도와 세력의 불이익은 계산하지 않습니다."),
     ("Vehicle headings use the nearest 45 degrees. Unattended vehicles are parked.", "차량의 방향은 가장 가까운 45도 단위로 맞춥니다. 운전자가 없는 차량은 주차합니다."),
+    ("Parked vehicles that did not fit were moved to nearby clear ground.", "원래 자리에 들어가지 않는 주차 차량을 근처 빈 땅으로 옮겼습니다."),
     ("This vehicle device starts switched off: {}.", "이 차량 장치는 꺼진 채 시작합니다: {}."),
     ("A vehicle label without a part was omitted.", "부품이 없는 칸의 차량 라벨은 제외했습니다."),
     ("Vehicle cables to the stationary grid are inactive.", "고정 전력망에 이은 차량 케이블은 작동하지 않습니다."),
@@ -498,6 +499,10 @@ mod tests {
             (
                 "Saved vehicle velocity -894 cm/s converts to 2 squares per second after rounding and land speed limits. Unsupported motion stops.",
                 "저장된 차량 속도 -894 cm/s는 반올림과 육상 속도 한도를 거쳐 초당 2칸이 됩니다. 지원하지 않는 움직임은 멈춥니다.",
+            ),
+            (
+                "Parked vehicles that did not fit were moved to nearby clear ground.",
+                "원래 자리에 들어가지 않는 주차 차량을 근처 빈 땅으로 옮겼습니다.",
             ),
             (
                 "Health was limited to the CRT integer range.",

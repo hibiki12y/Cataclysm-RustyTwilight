@@ -154,6 +154,8 @@ mod vehicle_cables;
 mod vehicle_contents;
 #[path = "bn_world/vehicle_links.rs"]
 mod vehicle_links;
+#[path = "bn_world/vehicle_parking.rs"]
+mod vehicle_parking;
 #[path = "bn_world/vehicle_part_state.rs"]
 mod vehicle_part_state;
 #[path = "bn_world/vehicle_tank_state.rs"]
