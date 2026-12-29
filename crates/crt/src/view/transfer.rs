@@ -7,7 +7,9 @@ use crt_core::{
     HaulBlock, NearbyPlace, Point, TransferPlace as Place, TransferReport, TransferStays, World,
 };
 
-use super::{marks::Tone, panels::ListPanel, panels::PanelRow, Language, View};
+use super::{
+    marks::Tone, messages::picked_up, panels::ListPanel, panels::PanelRow, Language, View,
+};
 use crate::{
     controls::{
         transfer::{item_row, place_row, square_code, PANEL},
@@ -15,6 +17,7 @@ use crate::{
     },
     messages::Message,
     mission::Mission,
+    translate::Tongue,
 };
 
 const SQUARES: [(&str, &str); 9] = [
@@ -253,7 +256,22 @@ pub(crate) fn moved_nearby(world: &World, to: NearbyPlace, report: TransferRepor
         moved,
         left,
         reason: why,
+        kind,
     } = report;
+    // BN says the same of all that goes to the survivor.
+    if let Some(kind) = kind.filter(|_| to.edge.is_none() && to.place == Place::Bag) {
+        let said = |language| picked_up(language, world, kind, moved);
+        let (ko, en) = (said(Tongue::bundled_korean()), said(Language::En));
+        if left == 0 {
+            return Message::new(Tone::Good, &ko, &en);
+        }
+        let why = reason(why);
+        return Message::new(
+            Tone::Warn,
+            &format!("{ko}. {left}개를 남겼습니다. {}", why.0),
+            &format!("{en}. Left {left}. {}", why.1),
+        );
+    }
     let ko = nearby_place_name(world, to, Language::Ko);
     let en = nearby_place_name(world, to, Language::En);
     if left == 0 {

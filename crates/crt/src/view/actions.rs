@@ -102,10 +102,8 @@ impl Language {
                 color: false,
             };
             let name = |id| {
-                view.line_name(
-                    &game.mission,
-                    world.instance(id).expect("checked pickup item"),
-                )
+                let it = world.instance(id).expect("checked pickup item");
+                view.listed_name(&game.mission, it).to_string()
             };
             let id = game.menu.id.expect("capacity question");
             let target = choice.target_name(name(id));

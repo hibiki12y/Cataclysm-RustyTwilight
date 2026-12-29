@@ -43,7 +43,7 @@ pub(super) fn preview(language: Language, world: &World, it: &ItemUse) -> Option
 /// The answer of a lit bomb in Korean, with the time that is left.
 pub(super) fn ticking(world: &World, it: &ItemUse) -> String {
     let left = world.charge_stats(it.item).map_or(0, |stats| stats.fuse);
-    let item = Language::Ko.item_name_of(world, it.kind);
+    let item = super::names::said_name(Language::Ko, world, it.kind);
     format!("이미 {item}의 타이머가 작동되었습니다. {left}초 뒤 터지니 멀리 떨어지는 편이 좋을 것 같습니다.")
 }
 

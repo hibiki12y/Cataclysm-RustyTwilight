@@ -154,3 +154,17 @@ fn a_vat_asks_to_start_after_the_brew_went_in() {
     assert!(said(&game, "set to ferment there."));
     assert!(said(&game, "It will finish brewing in about"));
 }
+
+/// What: a kiln names what does not belong into it in Korean. Why: the log
+/// keeps its Korean text, and it had the English name. How: put scissors into
+/// a kiln, look at it and read the Korean line.
+#[test]
+fn a_kiln_names_a_foreign_item_in_korean() {
+    let (mut game, at) = beside("f_kiln_empty");
+    put(&mut game, at, "scissors", 1);
+    examine(&mut game, '6');
+    let mut lines = game.visible_messages().map(|(_, m)| &m.message);
+    let line = lines.find(|m| m.text(Language::En).contains("can't be made into"));
+    let line = line.expect("the answer of the kiln").text(Language::Ko);
+    assert!(line.contains("가마에 담긴 가위"), "{line}");
+}

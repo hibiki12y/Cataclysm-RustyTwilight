@@ -11,6 +11,7 @@ use super::{
 };
 use crate::controls::{bn::ammo::service, letters::LetterPrompt, theft::Held, uses};
 use crate::messages::Message;
+use crate::translate::Tongue;
 use crate::view::{marks::Tone, Language, View};
 pub(crate) use ratings::Rating;
 use ratings::{details, usable};
@@ -788,7 +789,7 @@ impl Session<'_> {
             };
             view.item_denial(self, selector.id(), it)
         };
-        let (ko, en) = why(Language::Ko).zip(why(Language::En))?;
+        let (ko, en) = why(Tongue::bundled_korean()).zip(why(Language::En))?;
         Some(Message::new(Tone::Warn, &ko, &en))
     }
 
