@@ -2520,7 +2520,11 @@ def death_effects(dest):
 
 
 def death_spawns(dest):
-    """A single cut reveals a brood, a second generation or a shared truce."""
+    """A single cut reveals a brood, a second generation or a shared truce.
+
+    A step only changes places with an ally, so the truce ends in a reach
+    attack. That needs a long weapon.
+    """
     for name, kind in (
         ("split_worm", "mon_worm"),
         ("split_blob", "mon_blob_large"),
@@ -2542,7 +2546,7 @@ def death_spawns(dest):
             [parent],
             turn=43200,
             worn=[item("backpack")],
-            weapon=item("katana"),
+            weapon=item("naginata" if name == "split_truce" else "katana"),
             skills={"melee": 7, "cutting": 7},
             stamina=10000,
         )
