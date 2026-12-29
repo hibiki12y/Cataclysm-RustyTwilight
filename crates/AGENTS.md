@@ -293,6 +293,9 @@
 - For the Police Sniper, check the M24's five loaded rounds and the
   separate 20-round pack before drawing. Fire once, reload and reopen the
   save. An older save must keep its empty M24 and both loose packs.
+  Check that the hip holster precedes the back holster on a new survivor.
+  Enter and 1 draw the USP. Filtering to the M24 keeps 2. An earlier
+  checkpoint keeps the order in which its holsters were worn.
 - Check both outfits for each profession with `all_scenario_outfits_match_bn_and_reload`.
   The Survivor starts empty-handed. The shower victim holds the issued
   soap, and a second bar cannot assume its identity in a save.

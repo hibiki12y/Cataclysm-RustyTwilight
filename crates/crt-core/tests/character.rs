@@ -576,6 +576,47 @@ fn sniper_starts_with_a_loaded_rifle_and_one_spare_pack() {
     assert_eq!(bytes(&resumed), bytes(&w));
 }
 
+/// BN puts a waist holster below a belted one. Reverse the profession's
+/// requests too, so neither storage priority nor item ids can set the menu.
+#[test]
+fn sniper_holsters_follow_their_layers_after_restore() {
+    let mut profile = start(CharacterOptions {
+        map_start: true,
+        freeform: true,
+        ..options("evacuee", "sniper_police")
+    })
+    .unwrap();
+    for _ in 0..2 {
+        let mut w = fresh();
+        w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+        let issued = w.equip_scenario_profile(&profile).unwrap();
+        let hip = gear_id(&w, "holster");
+        let back = gear_id(&w, "back_holster");
+        let worn = |w: &World<'_>| {
+            w.worn_armor_ids()
+                .filter(|id| [hip, back].contains(id))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(worn(&w), [hip, back]);
+        assert_eq!(issued.worn, w.worn_armor_ids().collect::<Vec<_>>());
+        let mut loaded = w.clone();
+        loaded
+            .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(worn(&loaded), [hip, back]);
+        assert_eq!(loaded.quick_draws(), w.quick_draws());
+        let draws = loaded.quick_draws();
+        assert_eq!(
+            draws
+                .iter()
+                .map(|d| (d.holster, d.rounds))
+                .collect::<Vec<_>>(),
+            [(hip, 12), (back, 5)]
+        );
+        profile.items.reverse();
+    }
+}
+
 /// A valley start uses a different placement path. Check the loose M24
 /// and its ammunition without changing what the survivor wields.
 #[test]

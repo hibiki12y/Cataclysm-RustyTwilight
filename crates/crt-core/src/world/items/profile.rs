@@ -1276,6 +1276,7 @@ impl Outfit {
                 load.weight_mg += weight;
             }
         }
+        world.order_starting_holsters(&self.issued.holstered);
         self.issued.worn = world.worn_armor_ids().collect();
         load = world.load();
         let mut weapons = self
