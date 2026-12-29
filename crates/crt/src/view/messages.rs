@@ -525,6 +525,9 @@ impl View {
                 },
             ));
         }
+        for words in blow.nerves.into_iter().flat_map(|n| n.words()) {
+            lines.push((Tone::Warn, lang.text(&words.ko, &words.en).to_owned()));
+        }
         let hard = blow.unharmed.as_deref();
         let data = world.map().catalog();
         if let Some(tile) = hard.and_then(|id| data.furniture(id).or_else(|| data.terrain(id))) {

@@ -493,12 +493,12 @@ pub use crate::world::{BodyNews, Comfort, DreamText, Drowse, Outlook, SleepRepor
 pub use crate::world::{BrokenPart, PartFate};
 pub use crate::world::{BuildReport, RampKind, RampReport, StairKind, StairReport};
 pub use crate::world::{ButcheryReport, Carved};
-pub use crate::world::{Collapse, Struck};
+pub use crate::world::{Collapse, Nerves, Struck};
 pub use crate::world::{DamageReport, Flared};
 pub use crate::world::{Disarm, Pocketed, Steal, TheftReport, ThiefMode};
 pub use crate::world::{FieldLine, FieldNews, HalluNews, ShotEffect, WorldNews};
-pub use crate::world::{GenomeScan, UseNote};
 pub use crate::world::{FurnaceState, ProcessingKind, VesselView};
+pub use crate::world::{GenomeScan, UseNote};
 pub use crate::world::{ImplantSign, SignKind};
 pub use crate::world::{ImportLimit, LimitExceeded};
 pub use crate::world::{Meeting, ShotLine, ShotStop};

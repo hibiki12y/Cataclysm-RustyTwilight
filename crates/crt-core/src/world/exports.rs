@@ -318,4 +318,5 @@ pub use super::vehicles::DisplayedPart;
 pub use super::vitamins::VitaminNote;
 pub use super::wear::WeaponWear;
 pub use super::wear::WeaponWearEvent;
+pub use super::worksite::alien::Nerves;
 pub use super::worksite::locks::DoorNudge;
