@@ -18,6 +18,9 @@ mod tests;
 pub(crate) struct DropMenu {
     /// Chosen amounts by physical id, whatever the filter hides.
     marks: BTreeMap<u64, u16>,
+    /// Older saves counted physical packs. A mark of one meant a whole pack.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    counts_charges: bool,
     /// The amount typed before the next choice.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) quantity: Option<u16>,
@@ -30,8 +33,27 @@ impl DropMenu {
     pub(super) fn towards(to: Option<Direction>) -> Self {
         Self {
             to,
+            counts_charges: true,
             ..Default::default()
         }
+    }
+
+    /// Only a restored world knows how many charges a marked pack contains.
+    /// Check the old limit first so a malformed mark cannot become valid.
+    pub(crate) fn restore_marks(&mut self, world: &World) -> Result<()> {
+        if !self.counts_charges {
+            for (&id, count) in &mut self.marks {
+                let it = world
+                    .instance(id)
+                    .filter(|it| (1..=it.count).contains(count))
+                    .context("invalid saved item selection")?;
+                if *count == it.count {
+                    *count = world.drop_units(it);
+                }
+            }
+            self.counts_charges = true;
+        }
+        Ok(())
     }
 
     /// The chosen pieces of a line.

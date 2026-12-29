@@ -1,7 +1,8 @@
 use super::*;
 use crate::{
+    checkpoint,
     client::{
-        tests::{assert_same, shelter, Table},
+        tests::{assert_same, checkout, encode, shelter, Table},
         Command, Input,
     },
     controls::gear_testing::{check_frames, give, reload},
@@ -380,4 +381,69 @@ fn an_indivisible_pack_counts_as_one_drop() {
         assert_eq!(world.loose_rounds(id), Some(50));
         assert!(world.conjured_seconds(id).is_some());
     }
+}
+
+/// a1e60dc856 saved this open list after Right marked both curtain nails.
+/// Its one physical pack and a new mark of one nail must stay distinct
+/// through two saves, confirmation and replay from the same shelter.
+#[test]
+fn an_old_pending_pack_and_one_new_charge_resume_differently() {
+    let original = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/checkpoint/fixtures/drop-210.json"
+    ));
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+    let (mut data, maps) = crt_core::Catalog::load_with_start_maps(&root).unwrap();
+    data.enable_implant_rules();
+    let load = |bytes: &[u8]| checkpoint::decode_with_maps(bytes, &data, &maps).unwrap();
+    for n in [2, 1] {
+        let mut run = load(original);
+        assert_eq!(marks(&run), [(256, 2)]);
+        if n == 1 {
+            run.key('1').unwrap();
+            run.key('l').unwrap();
+        }
+        for _ in 0..2 {
+            let copy = load(&encode(&run));
+            assert_same(&run, &copy, "repeat a pending drop");
+            assert_eq!(marks(&copy), [(256, n)]);
+            run = copy;
+        }
+        run.key('.').unwrap();
+        let world = &run.mission.world;
+        assert_eq!(world.elapsed_moves(), 1200);
+        assert_eq!(world.loose_rounds(256), Some(n));
+        assert_eq!(world.loose_rounds(251), Some(4 - n));
+        assert_eq!(
+            world.instance(256).unwrap().position,
+            (n == 2).then_some(world.player())
+        );
+        let tail = if n == 2 { ";256*1." } else { ";256*1p." };
+        assert!(run.commands().ends_with(tail));
+        let mut replay = Session::new(run.initial.clone());
+        replay.replay(run.commands()).unwrap();
+        assert_same(&run, &replay, tail);
+    }
+}
+
+/// A legacy mark cannot name more physical copies than the survivor has.
+/// Try two packs on a single id and too many rounds in a current save.
+#[test]
+fn invalid_pending_counts_are_rejected_in_both_formats() {
+    let (data, maps) = checkout();
+    let mut run = shelter();
+    let id = give(&mut run, "9mm");
+    run.begin_item_action("drop").unwrap();
+    run.menu.drop.as_mut().unwrap().marks.insert(id, 51);
+    let check = |run: &Session| {
+        let err = checkpoint::decode_with_maps(&encode(run), data, maps)
+            .err()
+            .expect("invalid marks");
+        assert_eq!(err.to_string(), "invalid saved item selection");
+    };
+    check(&run);
+    run.menu.drop = Some(
+        serde_json::from_value(serde_json::json!({"marks": { (id.to_string()): 2 }})).unwrap(),
+    );
+    check(&run);
 }

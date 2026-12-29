@@ -388,7 +388,8 @@
   quantity must stay with its physical id, even after reloading.
   For loose charges, check the partial mark and quantity in the terminal and browser.
   Drop one of two curtain nails with Right and Enter separately. Replay an older
-  `*1.` command and verify that it still drops a whole pack.
+  `*1.` command and verify that it still drops a whole pack. Save with P
+  before confirmation too. Restore a legacy full mark and a new partial mark twice.
 - Check loose `NO_DROP` items in manual survival as well as automatic pickup. Without
   a container, `bio_laser_gun` can permanently occupy the jacket's entire storage.
 - Test pickup, drop, movement and explicit open separately. In BN a locked safe
