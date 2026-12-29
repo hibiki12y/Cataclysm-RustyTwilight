@@ -18,7 +18,7 @@ use super::{
     marks::Tone,
     panels::{self, ListPanel},
     question::{self, Prompt},
-    scene::Scene,
+    scene::{Flashes, Scene},
     screen::{map_mode, plain, scrollable_with, Screen},
     sheet_notes::{self, Note},
     sight::Seen,
@@ -2531,6 +2531,7 @@ impl Snapshot {
             color: false,
         };
         let mut scene = Scene::new(&seen);
+        scene.flashes = Flashes::new(&seen, &view);
         scene.marks.extend(prepared.marks);
         scene.focus = scene.focus.or(game.map_cursor().map(|cursor| cursor.at));
         let actions = language.choices_with(game, prepared.list.as_ref());

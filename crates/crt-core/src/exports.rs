@@ -409,6 +409,7 @@ pub use crate::world::StatisticValue;
 pub use crate::world::Statistics;
 pub use crate::world::StatisticsCatalog;
 pub use crate::world::StoppedTool;
+pub use crate::world::Strike;
 pub use crate::world::Subject;
 pub use crate::world::SurgeryPreview;
 pub use crate::world::SurgeryReport;

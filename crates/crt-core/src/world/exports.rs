@@ -260,6 +260,7 @@ pub use super::settlement::{Before, Fertilizer, Taint};
 pub use super::settlement::{BuildReport, RampKind, RampReport, StairKind, StairReport};
 pub use super::settlement::{Piece, TakedownBlock, TakedownChange, TakedownFailure, Takedowned};
 pub use super::snapshot::WorldSnapshot;
+pub use super::spectacle::Strike;
 pub use super::start_site::StartSite;
 pub use super::statistics::AchievementState;
 pub use super::statistics::AchievementView;

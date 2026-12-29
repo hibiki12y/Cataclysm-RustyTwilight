@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { parseTileConfig } from '../atlas.js';
 import { BN_COLORS } from '../protocol.js';
-import { Facing, MapRenderer, Viewport } from '../renderer.js';
+import { Facing, Flashes, MapRenderer, Viewport } from '../renderer.js';
 
 const bounds = { x: 0, y: 0, w: 240, h: 160 };
 const at = { x: 9, y: 8 };
@@ -343,4 +343,37 @@ test('creatures look where they last walked', () => {
   assert.deepEqual(look(scene(0, 19, 31, [1, 9, 2], [1, 13, 2])), [true, false, true, false]);
   assert.deepEqual(look(scene(10, 19, 30, [1, 13, 2], [1, 9, 3])), [true, true, false, true],
     'a step north or south and the order of the list change nothing');
+});
+
+// BN shows a blow for a moment and lets its text drift for eight steps. Hit a
+// creature in the east, scroll the window by one square and look at both. The
+// same action, the first picture and a still map must play nothing.
+test('combat pictures play once and stay on their place in the world', () => {
+  const window = { origin: [100, 200] };
+  const scene = (origin = window.origin) => ({
+    floor: 0, width: 24, height: 24, window: { ...window, origin },
+    flashes: {
+      hits: [{ x: 5, y: 5 }],
+      texts: [
+        { at: { x: 5, y: 5 }, to: [1, 0], bar: 5, kind: 'critical', word: 'Critical!' },
+        { at: { x: 5, y: 5 }, to: [1, 0], bar: 10, kind: 'left', word: 'hp' },
+      ],
+    },
+  });
+  const flashes = new Flashes();
+  flashes.watch(scene(), 1, 0, false);
+  assert.deepEqual(flashes.at(scene(), 0).hits, [], 'nothing plays for the first picture');
+  flashes.watch(scene(), 2, 1000, false);
+  const first = flashes.at(scene(), 1000);
+  assert.deepEqual(first.hits, [{ x: 5, y: 5 }]);
+  assert.deepEqual(first.texts.map(({ at: place }) => place), [{ x: 6, y: 4 }, { x: 7, y: 5 }]);
+  assert.deepEqual(first.texts[0].words.map(({ color }) => color), [BN_COLORS.LGREEN, BN_COLORS.YELLOW]);
+  flashes.watch(scene(), 2, 1600, false);
+  const later = flashes.at(scene([101, 200]), 1600);
+  assert.deepEqual(later.hits, []);
+  assert.deepEqual(later.texts.map(({ at: place }) => place), [{ x: 9, y: 0 }, { x: 6, y: 5 }]);
+  assert.equal(later.texts[0].words[1].color, BN_COLORS.BROWN);
+  assert.deepEqual(flashes.at(scene(), 2100).texts, []);
+  flashes.watch(scene(), 3, 3000, true);
+  assert.deepEqual(flashes.at(scene(), 3000).texts, [], 'a still map');
 });

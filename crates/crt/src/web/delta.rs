@@ -18,8 +18,8 @@ use crate::{
         panels::ListPanel,
         question::Prompt,
         scene::{
-            Avatar, Below, Body, Cell, Contents, Creature, Field, Figure, Id, MapWindow, Resident,
-            Scene, Sprite, TileStyle, Trap, VehicleTile,
+            Avatar, Below, Body, Cell, Contents, Creature, Field, Figure, Flashes, Id, MapWindow,
+            Resident, Scene, Sprite, TileStyle, Trap, VehicleTile,
         },
         screen::Screen,
         snapshot::{ActionItem, Hud, LogEntry, OvermapMini, Snapshot},
@@ -721,6 +721,8 @@ struct WireScene<'a> {
     guided: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     focus: Option<Point>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    flashes: Option<&'a Flashes>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -1313,6 +1315,7 @@ impl SceneEncoder {
             marks: &scene.marks,
             guided: scene.guided,
             focus: scene.focus,
+            flashes: scene.flashes.as_ref(),
         })
     }
 
@@ -1397,6 +1400,7 @@ impl SceneEncoder {
             marks: &scene.marks,
             guided: scene.guided,
             focus: scene.focus,
+            flashes: scene.flashes.as_ref(),
         }
     }
 }

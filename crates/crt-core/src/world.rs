@@ -75,6 +75,7 @@ mod save_fault;
 mod senses;
 mod settlement;
 pub(crate) mod sleep;
+mod spectacle;
 pub use sleep::{BodyNews, Comfort, Drowse, Outlook, SleepReport, Wake};
 pub use use_notes::UseNote;
 mod snapshot;
@@ -396,6 +397,7 @@ pub struct World<'a> {
     wave: Option<rules::Wave>,
     /// Consent to a theft and what witnesses said, until the client has seen it.
     caught: ownership::Caught,
+    spectacle: spectacle::Spectacle,
     /// calendar::start_of_cataclysm in seconds from turn zero, where it is not
     /// midnight of the first day of play. The import and the scenario set it
     /// while the world is built, so no snapshot holds it.
@@ -563,6 +565,7 @@ impl<'a> World<'a> {
             zones: zones::Zones::default(),
             wave: None,
             caught: Default::default(),
+            spectacle: Default::default(),
             cataclysm: None,
             loot_zones: Default::default(),
             features: Default::default(),
@@ -851,6 +854,7 @@ impl<'a> World<'a> {
             zones: self.zones.clone(),
             wave: self.wave,
             caught: self.caught.clone(),
+            spectacle: self.spectacle.clone(),
             cataclysm: self.cataclysm,
             loot_zones: self.loot_zones.clone(),
             features: self.features.clone_for_navigation(),
@@ -1075,6 +1079,7 @@ impl<'a> World<'a> {
         self.rising = None;
         self.damage_dealt = 0;
         self.last_target = None;
+        self.forget_spectacle();
         self.damage_taken = 0;
         self.collapse = None;
         self.forget_environmental_harm();
