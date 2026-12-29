@@ -132,6 +132,7 @@ pub use super::items::LiquidStack;
 pub use super::items::NearbyPlace;
 pub use super::items::PickupRule;
 pub use super::items::PlannedDrop;
+pub use super::items::QuickDraw;
 pub use super::items::RadioReport;
 pub use super::items::RangedWeaponState;
 pub use super::items::RcCarReport;

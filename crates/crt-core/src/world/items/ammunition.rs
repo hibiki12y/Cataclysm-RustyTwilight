@@ -481,6 +481,12 @@ impl World<'_> {
         self.items.ammo.loads.get(&holder).copied()
     }
 
+    /// The rounds in a gun, or in its magazine, wherever the gun is.
+    pub(super) fn rounds_in_gun(&self, gun: u64) -> u16 {
+        let holder = self.items.ammo.installed.get(&gun).map_or(gun, |m| m.id);
+        self.gun_load_at(holder).map_or(0, |load| load.rounds)
+    }
+
     fn clear_gun_load(&mut self, holder: u64, load: Load) {
         if holder == 0 {
             self.set_shotgun_shells(load.ammo, 0);

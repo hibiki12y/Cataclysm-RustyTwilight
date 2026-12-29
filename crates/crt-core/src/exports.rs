@@ -367,6 +367,7 @@ pub use crate::world::PickupRule;
 pub use crate::world::PlannedDrop;
 pub use crate::world::Posture;
 pub use crate::world::PurificationPreview;
+pub use crate::world::QuickDraw;
 pub use crate::world::RadiationProtection;
 pub use crate::world::RadiationReading;
 pub use crate::world::RadioReport;

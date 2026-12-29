@@ -257,7 +257,8 @@ fn electrosense_marks_a_contact_without_identifying_or_targeting_it() {
         }
     }
 
-    game.key('*').unwrap();
+    // The survivor has no gun, so the fire key would not open the sight.
+    game.begin_aim(None).unwrap();
     for _ in 0..=game.mission.world.monsters().len() {
         assert_ne!(game.aim.unwrap().target, at);
         game.key(']').unwrap();

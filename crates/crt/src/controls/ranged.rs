@@ -184,7 +184,7 @@ impl Session<'_> {
         Some(at)
     }
 
-    pub(super) fn begin_aim(&mut self, thrown: Option<u64>) -> Result<()> {
+    pub(crate) fn begin_aim(&mut self, thrown: Option<u64>) -> Result<()> {
         ensure!(
             self.mission.world.ranged_enabled(),
             "ranged controls are disabled"

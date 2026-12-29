@@ -132,7 +132,8 @@ fn scenario_cycle_prefers_hostiles_over_nearer_wildlife() {
     let zombie = vacant(world, 2);
     world.spawn_monster(rabbit, "mon_rabbit").unwrap();
     world.spawn_monster(zombie, "mon_zombie").unwrap();
-    game.key('*').unwrap();
+    // The fire key asks for a gun first; the sight itself does not.
+    game.begin_aim(None).unwrap();
     assert_eq!(game.aim.unwrap().target, zombie);
     for (key, target) in [(']', rabbit), (']', zombie), ('[', rabbit), ('[', zombie)] {
         game.key(key).unwrap();

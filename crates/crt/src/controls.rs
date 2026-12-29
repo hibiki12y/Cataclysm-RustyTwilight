@@ -1471,6 +1471,7 @@ impl<'a> Session<'a> {
         }
         if self.mode == Mode::Move && self.mission.world.ranged_enabled() {
             match key {
+                '*' if scenario && matches!(origin, KeyOrigin::Player) => return self.fire(),
                 '*' => return self.begin_aim(None),
                 ':' | '-' => {
                     self.act(

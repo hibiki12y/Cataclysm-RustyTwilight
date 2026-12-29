@@ -131,6 +131,8 @@ pub(crate) enum After {
         id: u32,
         quest: Option<usize>,
     },
+    /// The sight of the gun in the hands.
+    Aim,
 }
 
 /// Pages that a list can stack above its first one.

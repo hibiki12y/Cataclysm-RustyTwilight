@@ -1460,7 +1460,7 @@ function renderJournal(root, snapshot, role, lang, handlers) {
 // Panels that are a plain `uilist` in BN: a small framed menu over the map.
 // A narrow or coarse screen keeps the full panel with its larger targets.
 const UILISTS = new Set([
-  'animals', 'default-ammo', 'dormant-effects', 'item-actions', 'manual-attack', 'movement-mode', 'reload-item',
+  'animals', 'default-ammo', 'dormant-effects', 'fire', 'item-actions', 'manual-attack', 'movement-mode', 'reload-item',
   'sample', 'tool-mods', 'unfinished-craft', 'unload-item', 'use-item', 'vehicle-devices', 'vehicle-handling',
   'sleep', 'sleep-question', 'vehicle-turrets', 'wait', 'water-extract', 'work', 'zone-activities',
 ]);

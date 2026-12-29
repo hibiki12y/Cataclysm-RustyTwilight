@@ -5,6 +5,7 @@ mod ammo;
 mod attack;
 mod chat;
 mod doors;
+mod fire;
 mod preferences;
 mod social;
 #[cfg(test)]
@@ -13,6 +14,7 @@ mod tests;
 pub(super) use ammo::{AMMO, RELOAD, UNLOAD};
 pub(super) use attack::ATTACK;
 pub(super) use chat::{CHAT, SPEECH_LENGTH};
+pub(super) use fire::FIRE;
 pub(crate) use preferences::ScenarioControls;
 pub(super) use social::{FACTIONS, PERKS};
 
