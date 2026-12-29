@@ -175,6 +175,12 @@ fn rows() -> Vec<Row<'static>> {
     for faction in data.community_catalog().unwrap().factions().values() {
         long("faction", &faction.description);
     }
+    for text in data.community_catalog().unwrap().speech_texts() {
+        for woman in [false, true] {
+            let show = move |lang: Language| lang.spoken(text, woman);
+            all.push(("dialogue", text.to_owned(), None, Box::new(show)));
+        }
+    }
     let mut short = |group, text: &'static str| {
         let show = move |lang: Language| lang.data_text(group, text);
         all.push((group, text.to_owned(), None, Box::new(show)));
@@ -248,6 +254,11 @@ fn no_name_with_a_korean_translation_stays_english() {
                 assert!(!field.contains('\t') && !field.contains("\\n"), "{field}");
                 field.replace('\r', "").replace('\n', "\\n")
             }));
+        }
+    }
+    for (group, [.., without]) in &counts {
+        for text in without {
+            println!("no translation of {group}: {text:?}");
         }
     }
     println!("group: Korean, missing, same as English, without a translation");

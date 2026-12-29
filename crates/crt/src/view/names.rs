@@ -8,6 +8,7 @@ use crt_core::{StoppedTool, ToolStop};
 use std::fmt;
 
 use crt_core::{
+    community::{Piece, Speech},
     Catalog, Described, Item, ItemDefinition, ItemInstance, MonsterDefinition, Named, World,
 };
 use unicode_width::UnicodeWidthStr;
@@ -744,7 +745,38 @@ impl Language {
     /// Localized NPC dialogue / mission text (handles multi-line blocks and
     /// strips color markup or unsafe control characters).
     pub(super) fn dialogue_text(self, raw: &str) -> String {
-        self.creation_description("dialogue", raw, None, false)
+        self.spoken(raw, false)
+    }
+
+    /// The same for a line whose Korean depends on the speaker.
+    pub(super) fn spoken(self, raw: &str, woman: bool) -> String {
+        let context = if woman { "npc:f" } else { "npc:m" };
+        let said = self.creation_description("dialogue", raw, Some(context), woman);
+        if said != raw {
+            return said;
+        }
+        match raw {
+            // Words of CRT for tags that stay empty in its rules.
+            "ammo" if self.has_words() => "탄약".to_owned(),
+            "a long while" if self.has_words() => "오랜 시간".to_owned(),
+            _ => self.creation_description("mission", raw, None, false),
+        }
+    }
+
+    /// Whether a sentence of the data can be Korean on this screen.
+    fn has_words(self) -> bool {
+        self.korean() && matches!(self, Self::Loaded(_))
+    }
+
+    /// What a resident says or the player answers. The rules keep it in
+    /// English, and each text of the data and each word in it has its own
+    /// translation.
+    pub(crate) fn speech(self, data: &Catalog, speech: &Speech) -> String {
+        speech.put(&|piece| match piece {
+            Piece::Text(text) => self.spoken(text, speech.woman),
+            Piece::Item(id) => self.item_name_by_id(data, id).to_owned(),
+            Piece::Name(name) => self.resident_name(name).to_owned(),
+        })
     }
 }
 

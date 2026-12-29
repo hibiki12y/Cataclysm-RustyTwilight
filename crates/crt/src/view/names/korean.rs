@@ -8,6 +8,7 @@ pub(super) fn rows() -> impl Iterator<Item = &'static str> {
     include_str!("creation_ko.tsv")
         .lines()
         .chain(include_str!("catalog_ko.tsv").lines())
+        .chain(include_str!("dialogue_ko.tsv").lines())
         .filter(|line| !line.starts_with('#'))
 }
 

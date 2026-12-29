@@ -126,6 +126,14 @@ fn an_answer_uses_its_displayed_letter_and_cannot_bypass_reach() {
     table.press(Input::Esc, &mut game);
     table.done(list.rows[0].command.clone(), &mut game);
     assert_eq!(talk(&game).passage.unwrap().history.len(), 2);
+    // The exchanges keep their source, so a change of the language shows them
+    // in Korean too, also without translation files.
+    let korean = panels::current(&game, crate::translate::Tongue::bundled_korean()).unwrap();
+    for turn in korean.passage.unwrap().history {
+        for text in [turn.speech, turn.reply] {
+            assert!(text.chars().any(|c| ('가'..='힣').contains(&c)), "{text}");
+        }
+    }
     assert!(game.pick(TALK.id, blocked, '.').is_err());
     leave(&mut game, &mut table);
     assert_eq!(game.mission.world.elapsed_moves(), before);
