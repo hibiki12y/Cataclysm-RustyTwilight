@@ -60,6 +60,17 @@ test('a running blast keeps its place under the creatures', () => {
   assert.equal(later.length, 1);
 });
 
+// What: no blast starts for a player who asks for less motion. Why: the map
+// stays still then, as with BN's option. How: start one with and without it.
+test('a blast stays away with less motion', () => {
+  const map = Object.assign(Object.create(MapRenderer.prototype), { blasts: [] });
+  const blast = { kind: 'emp', at: [3, 3], radius: 1, squares: square(3, 3, 1) };
+  map.startBlasts({}, [blast], 0, true);
+  assert.equal(map.blasts.length, 0);
+  map.startBlasts({}, [blast], 0);
+  assert.equal(map.blasts.length, 8);
+});
+
 // What: the texts of a hit and of a place are drawn. Why: their font had no
 // definition, so the first hit of a blast stopped the drawing of the map.
 // How: draw both on a canvas that only keeps the words.

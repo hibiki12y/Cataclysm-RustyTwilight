@@ -652,7 +652,7 @@ function scheduleRender(map = true) {
   const frame = (nowMs) => {
     rafId = null;
     if (panelsDirty) finishPanels();
-    if (!renderDirty && !renderer.motion && !renderer.blasts.length) return;
+    if (!renderDirty) return;
     renderDirty = false;
     const animating = renderer.render(snapshot, {
       zoomIndex: prefs.zoom,
@@ -671,6 +671,7 @@ function scheduleRender(map = true) {
       }, REDRAW_MS);
     }
     if (animating) {
+      renderDirty = true;
       rafId = window.requestAnimationFrame(frame);
     }
   };
@@ -1382,9 +1383,8 @@ function applySnapshot(nextSnapshot, refusedCode = null, ignored = false) {
   }
   recordSnapshotLogs(snapshot);
   // Blasts play once, like the sounds, and never for the first snapshot.
-  if (soundCursor.seen !== null && snapshot?.heard?.action > soundCursor.seen &&
-      !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-    renderer.startBlasts(snapshot.scene, snapshot.heard.blasts, performance.now());
+  if (soundCursor.seen !== null && snapshot?.heard?.action > soundCursor.seen) {
+    renderer.startBlasts(snapshot.scene, snapshot.heard.blasts, performance.now(), calmMotion?.matches === true);
   }
   const cues = soundCursor.take(snapshot?.heard);
   playSoundCues(cues);
