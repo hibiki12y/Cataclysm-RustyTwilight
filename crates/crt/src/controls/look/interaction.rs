@@ -3,6 +3,7 @@
 mod examine;
 mod ledge;
 mod liquid;
+mod nanofab;
 mod question;
 mod smash;
 mod stations;
@@ -198,7 +199,8 @@ impl PanelMenu {
                         || question::valid_no_swipe(game, self, at)
                         || question::valid_again(game, self, at)
                         || stations::valid_managing(game, self, at)
-                        || stations::valid_loading(game, self, at))
+                        || stations::valid_loading(game, self, at)
+                        || nanofab::valid_recipes(game, self, at))
                     || self.id == JUMP.id
                         && leap(game, at)
                             .is_some_and(|offer| offer.plan.is_ok_and(|p| p.note.is_some())))

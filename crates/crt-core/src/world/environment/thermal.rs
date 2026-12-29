@@ -365,6 +365,39 @@ impl World<'_> {
         e.summarize_temperature();
     }
 
+    /// The end of BN `finish_wash`: 2 °C warmer after warm water, at least
+    /// 37 °C and at most 40 °C, or 2.4 °C cooler after a wash in the cold, at
+    /// least 34 °C. BN's `hot` of the wash ends with the next turn, because
+    /// only more than 40 °C keeps it.
+    pub(in crate::world) fn wash_temperature(&mut self, warm: bool) {
+        let Some(e) = self.environment.as_mut().map(|e| &mut e.exposure) else {
+            return;
+        };
+        for part in e.parts.iter_mut().flatten() {
+            part.centi_c = if warm {
+                (part.centi_c + 200).clamp(3700, 4000)
+            } else {
+                (part.centi_c - 240).max(3400)
+            };
+        }
+        e.summarize_temperature();
+    }
+
+    /// BN `Character::drench` that ignores waterproof clothing. Only a shell
+    /// that is closed stays dry.
+    pub(in crate::world) fn drench(&mut self) {
+        if self.mutation_powered("SHELL2") {
+            return;
+        }
+        let Some(e) = self.environment.as_mut().map(|e| &mut e.exposure) else {
+            return;
+        };
+        e.wetness = 100;
+        for part in e.parts.iter_mut().flatten() {
+            part.wetness = 100;
+        }
+    }
+
     pub(super) fn body_climate_tick(&mut self, second: u64) {
         let layers = self.thermal_clothing().expect("body climate enabled");
         let sheltered = self.sheltered(self.player);
