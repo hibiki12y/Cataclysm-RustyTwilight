@@ -18,11 +18,19 @@ use crate::{
 
 /// A new campaign with these items in the bag.
 fn game(items: &[&str]) -> (Session<'static>, Vec<u64>) {
+    game_at(None, items)
+}
+
+fn game_at(hour: Option<u8>, items: &[&str]) -> (Session<'static>, Vec<u64>) {
     let (data, maps) = checkout();
     let start = Start {
         campaign: true,
         campaign_rules: CampaignRules::default(),
         seed: Some(42),
+        clock: crate::mission::ClockStart {
+            hour,
+            ..Default::default()
+        },
         survivor: Some(Survivor::new(data)),
         ..Default::default()
     };
@@ -207,10 +215,10 @@ fn a_mop_cleans_the_floor_from_the_use_menu() {
     open(&mut table, &mut game);
     let row = row_of(&game, mop, "MOP");
     act(&mut table, &mut game, row, SELECT);
-    check_frames(&game, said("닦기", "Mop up the spills"));
+    check_frames(&game, said("걸레질", "Mop up the spills"));
     act(&mut table, &mut game, row, '.');
     assert_eq!(game.mission.world.field_at(here, FieldKind::Blood), 0);
-    check_frames(&game, said("닦아 냈습니다", "You mop up the spill."));
+    check_frames(&game, said("액체를 닦아냅니다", "You mop up the spill."));
     assert_same(&game, &reload(&game), "mopped");
     let before = encode(&game);
     assert!(game.pick(PANEL.id, row, '.').is_err());
@@ -320,7 +328,7 @@ fn a_ladder_is_set_down_from_the_use_menu() {
     assert_eq!(furniture, "f_ladder");
     check_frames(
         &game,
-        said("사다리를 놓았습니다", "You set down the ladder."),
+        said("사다리를 설치했습니다", "You set down the ladder."),
     );
     assert_same(&game, &reload(&game), "set down");
     replayed(&game, start().0);
@@ -414,7 +422,7 @@ fn a_radio_mod_and_a_button_of_the_remote_control() {
         world.item_id(world.instance(bomb).unwrap().kind),
         "smokebomb"
     );
-    check_frames(&game, said("딸깍", "Click."));
+    check_frames(&game, said("찰칵", "Click."));
     assert_same(&game, &reload(&game), "signalled");
     replayed(&game, start().0);
 }
@@ -519,10 +527,7 @@ fn the_movement_keys_drive_an_rc_car() {
     act(&mut table, &mut game, row, SELECT);
     check_frames(&game, said("l 폭탄 싣기", "l loads a bomb"));
     act(&mut table, &mut game, row, '.');
-    check_frames(
-        &game,
-        said("무선 자동차를 켭니다", "You turn on the RC car."),
-    );
+    check_frames(&game, said("RC카를 켭니다", "You turn on the RC car."));
     keys(&mut table, &mut game, "\u{1b}");
     game.replay(&format!(";{car}*1.")).unwrap();
     open(&mut table, &mut game);
@@ -575,14 +580,17 @@ fn a_bomb_goes_onto_the_rc_car_and_off_again() {
     let target = page_row(&game, "grenade");
     act(&mut table, &mut game, target, '.');
     assert_eq!(game.mission.world.rc_car_payload(car), [bomb]);
-    check_frames(&game, said("실었습니다", "You armed your RC car"));
+    check_frames(&game, said("장착합니다", "You armed your RC car"));
     let mut game = reload(&game);
     let mut table = Table::new(&game);
     open(&mut table, &mut game);
     act(&mut table, &mut game, row, 'u');
     assert!(game.mission.world.rc_car_payload(car).is_empty());
     assert!(game.mission.world.instance(bomb).is_some());
-    check_frames(&game, said("떼어 냅니다", "You disarmed your RC car."));
+    check_frames(
+        &game,
+        said("RC카를 무장해제시킵니다", "You disarmed your RC car."),
+    );
     replayed(&game, start().0);
 }
 
@@ -612,10 +620,12 @@ fn resisting_a_riot_robot_brings_tear_gas() {
 
 /// A riot robot cuffs an unarmed survivor in waited turns. The cuffs cannot be
 /// dropped or swapped, shock on a step, say so when used, and survive a save.
+/// It is midnight, because by day a zombie sees the survivor through a window
+/// and kills them before the cuffs open.
 #[test]
 fn a_riot_robot_puts_on_live_handcuffs() {
     let start = || {
-        let (mut game, ids) = game(&["baton"]);
+        let (mut game, ids) = game_at(Some(0), &["baton"]);
         let (at, _) = neighbour(&game, |world, at| {
             world.spawn_monster(at, "mon_riotbot").is_ok()
         });

@@ -776,7 +776,7 @@ fn web_status_shows_how_to_escape_in_both_languages() {
     let time = s.mission.world.elapsed_cost(100);
     screens(&s, |lang, screen| {
         assert!(
-            screen.contains(lang.text("거미줄 얽힘 ×3", "Webbed ×3")),
+            screen.contains(lang.text("거미줄에 덮임 ×3", "Webbed ×3")),
             "{screen}"
         );
         assert!(screen.contains("@G"), "{screen}");
@@ -1209,10 +1209,27 @@ fn standoff(resident: &str) -> Mission<'static> {
 
 /// The same yard in a game that has `wave` from before its lifecycle.
 fn standoff_in(wave: Option<crt_core::Wave>, resident: &str) -> Mission<'static> {
+    standoff_at(false, wave, resident)
+}
+
+/// The yard at midnight, because by day the sun shines far under the roof. A
+/// glowing portal beside the survivor shows them to a turret there, and is too
+/// weak to show the turret.
+fn dark_standoff(resident: &str) -> Mission<'static> {
+    standoff_at(true, None, resident)
+}
+
+fn standoff_at(dark: bool, wave: Option<crt_core::Wave>, resident: &str) -> Mission<'static> {
     use crt_core::{community::CommunityCatalog, Calendar};
+    let mut rows = vec![format!("{}{}", "h".repeat(8), ".".repeat(16)); 24];
+    let mut calendar = Calendar::default();
+    if dark {
+        rows[11].replace_range(11..12, "p");
+        calendar = Calendar::new(15, 0, 30).unwrap();
+    }
     let map = serde_json::json!({
-        "rows":vec![format!("{}{}", "h".repeat(8), ".".repeat(16));24],
-        "fill_ter":"t_pavement","terrain":{"h":"t_floor"}
+        "rows":rows,"fill_ter":"t_pavement",
+        "terrain":{"h":"t_floor","p":"t_dimensional_portal"}
     });
     let mut game = dojo_in(wave, map, &[], false);
     let (data, _) = populated_catalog();
@@ -1223,15 +1240,15 @@ fn standoff_in(wave: Option<crt_core::Wave>, resident: &str) -> Mission<'static>
     w.enable_combat_effects().unwrap();
     w.enable_weapon_attacks().unwrap();
     w.enable_monster_guns().unwrap();
-    w.enable_senses(Calendar::default()).unwrap();
+    w.enable_senses(calendar).unwrap();
     // A shot at the survivor asks for the height of a rider.
     w.enable_mobility(0).unwrap();
-    w.enable_environment(Calendar::default(), 9).unwrap();
+    w.enable_environment(calendar, 9).unwrap();
     w.enable_thermoregulation().unwrap();
     w.enable_hazard_fields().unwrap();
     w.enable_web_fields().unwrap();
     w.enable_animal_mounts(175).unwrap();
-    w.enable_vehicles(data.vehicle_catalog().unwrap(), Calendar::default())
+    w.enable_vehicles(data.vehicle_catalog().unwrap(), calendar)
         .unwrap();
     let people = CommunityCatalog::load(data.source().unwrap()).unwrap();
     w.enable_community(&people).unwrap();
@@ -1379,7 +1396,7 @@ fn a_blow_at_a_resident_shows_a_dodge_or_the_part() {
 /// target, and the log names the car.
 #[test]
 fn an_unseen_shooter_stays_unknown_and_a_struck_car_is_named() {
-    let mut game = standoff("survivor_camper");
+    let mut game = dark_standoff("survivor_camper");
     let start = game.world.clone();
     let place = |w: &mut World<'static>| {
         w.spawn_monster(Point { x: 2, y: 10 }, "mon_turret_light")
@@ -1441,7 +1458,7 @@ fn an_unseen_shooter_stays_unknown_and_a_struck_car_is_named() {
     let told = |edit: &dyn Fn(&mut serde_json::Value)| {
         let mut save = saved.clone();
         edit(&mut save["combat"]["report"]["attacks"][0]);
-        let mut game = standoff("survivor_camper");
+        let mut game = dark_standoff("survivor_camper");
         place(&mut game.world);
         game.world
             .restore_snapshot(&serde_json::from_value(save).unwrap(), |_| unreachable!())
@@ -1468,7 +1485,7 @@ fn an_unseen_shooter_stays_unknown_and_a_struck_car_is_named() {
     // The same holds for the line of a special attack. Say that a zombie in
     // the dark bit, while another zombie stands in sight.
     let special = |unseen: bool| {
-        let mut game = standoff("survivor_camper");
+        let mut game = dark_standoff("survivor_camper");
         place(&mut game.world);
         let mut save = saved.clone();
         save["tactics"]["last"] = "bite".into();

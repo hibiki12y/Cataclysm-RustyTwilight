@@ -472,7 +472,7 @@ fn a_hand_crank_charger_fills_the_cell() {
     apply(&mut game, ids[0], "HAND_CRANK");
     assert_said(
         &game,
-        "충전하려면 재충전 가능한 전지가 필요합니다.",
+        "재충전 가능한 배터리가 필요합니다.",
         "You need a rechargeable battery cell to charge.",
     );
     let charge = |charge: u32| {
@@ -550,7 +550,9 @@ fn a_control_laptop_overrides_a_robot() {
         let before = game.mission.world.elapsed_moves();
         game.begin(PANEL.id, row.id, Deed::Act('.')).unwrap();
         assert!(game.mission.world.elapsed_moves() - before >= 900);
-        assert!(told(&game, Language::En)[0].contains("You unleash your override attack on"));
+        let said = told(&game, Language::En)[0].clone();
+        assert!(said.starts_with("You start reprogramming the "), "{said}");
+        assert!(said.contains("You unleash your override attack on"));
     }
     assert!(ally(&game), "{:?}", told(&game, Language::En));
     apply(&mut game, laptop, "ROBOTCONTROL");
@@ -669,4 +671,57 @@ fn a_gun_kit_lists_the_guns_and_says_why_not() {
     let row = page_row(ids[0], "GUN_CLEAN", ids[1]).unwrap();
     let error = game.begin(PANEL.id, row, Deed::Act('.')).unwrap_err();
     assert!(error.is::<Said>(), "{error:#}");
+}
+
+/// What: the cooker lists the known dishes with their charges, asks for the
+/// batches, cooks, asks before a stop and gives the dish; also after a reload
+/// and a replay. Why: BN `multicooker_iuse`. How: cook raw meat, wait, take.
+#[test]
+fn a_portable_cooker_cooks_from_its_menus() {
+    let start = || {
+        let items = ["multi_cooker", "meat", "meat", "medium_battery_cell"];
+        let (mut game, ids) = yard(&[], &items);
+        let world = &mut game.mission.world;
+        world.set_initial_charge(ids[3], 100).unwrap();
+        (game, ids[0])
+    };
+    let choose_in = |game: &mut Session, panel: &str, text: &str| {
+        let list = current(game, Language::En).unwrap();
+        let mut rows = list.rows.iter();
+        let row = rows.find(|row| row.cells.iter().any(|cell| cell.starts_with(text)));
+        let row = row.unwrap_or_else(|| panic!("{text}: {:?}", list.rows)).id;
+        game.begin(panel, row, Deed::Act('.')).unwrap();
+    };
+    let choose = |game: &mut Session, text: &str| choose_in(game, PANEL.id, text);
+    let (mut game, cooker) = start();
+    apply(&mut game, cooker, "multicooker");
+    choose(&mut game, "Start crafting");
+    assert_eq!(title(&game), "Choose desired recipe:");
+    choose(&mut game, "cooked meat (65 charges)");
+    assert_eq!(title(&game), "Choose batch count:");
+    let list = current(&game, Language::En).unwrap();
+    assert_eq!(list.rows.iter().filter(|row| row.enabled).count(), 2);
+    choose(&mut game, "1 batches");
+    let hums = "The multi cooker begins to hum.";
+    assert_eq!(told(&game, Language::En)[0], hums);
+    let hums = "멀티쿠커이(가) 웅웅거리기 시작합니다.";
+    assert_eq!(told(&game, Language::Ko)[0], hums);
+
+    apply(&mut game, cooker, "multicooker");
+    shows(&game, "cooked meat: 15 min left");
+    choose(&mut game, "Stop crafting");
+    assert_eq!(title(&game), "Really stop?");
+    game.open_panel("wait").unwrap();
+    if current(&game, Language::En).unwrap().rows.len() == 2 {
+        choose_in(&mut game, "wait", "w");
+    }
+    choose_in(&mut game, "wait", "1 hour");
+    assert_same(&reload(&game), &game, "cooked");
+    apply(&mut game, cooker, "multicooker");
+    choose(&mut game, "Remove Product");
+    let got = "You got the cooked meat from the multi cooker.";
+    assert_eq!(told(&game, Language::En)[0], got);
+    let (mut again, _) = start();
+    again.replay(game.commands()).unwrap();
+    assert_same(&again, &game, "replayed");
 }

@@ -95,7 +95,7 @@ fn raw_fish_warns_about_parasites_and_about_rot_after_spoiling() {
     let (data, maps) = populated_catalog();
     let mut mission = Start {
         campaign: true,
-        seed: Some(42),
+        seed: Some(1),
         clock: crate::mission::ClockStart {
             day: Some(45),
             ..Default::default()
@@ -112,15 +112,15 @@ fn raw_fish_warns_about_parasites_and_about_rot_after_spoiling() {
     shows(
         &game,
         &[
-            ("신선  52h 19m 남음", "Fresh  52h 19m left"),
-            ("주변 8°C", "Ambient 8°C"),
+            ("신선  45h 57m 남음", "Fresh  45h 57m left"),
+            ("주변 10°C", "Ambient 10°C"),
             ("+195 kcal", "+195 kcal"),
             ("날것", "Raw"),
             ("기생충 1/32", "Parasites 1/32"),
         ],
     );
-    // Wait in the curtained southeast corner so a wandering zombie at the
-    // north window does not stop the 24-hour wait via WAIT_DANGER_INTERRUPT.
+    // Wait in the southeast corner. With this seed no zombie comes to a window
+    // by day, where the sun shows it and WAIT_DANGER_INTERRUPT ends the wait.
     game.replay(&format!(",ssddd~7~75aaaww,{id}")).unwrap();
     shows(
         &game,
@@ -202,9 +202,16 @@ fn sleeping_shows_the_latest_wake_time_and_reports_early_recovery() {
 /// The final frame explains why the clock stopped before the last day ended.
 #[test]
 fn fatal_thirst_names_the_cause_and_keeps_restart_visible() {
-    let mut game = campaign(None);
-    // Step into the curtained southeast corner so a wandering zombie at the
-    // north window does not stop the waits before dehydration completes.
+    // With this seed no zombie comes to a window by day, where the sun shows it
+    // and ends the wait.
+    let (data, maps) = populated_catalog();
+    let start = Start {
+        campaign: true,
+        seed: Some(1),
+        survivor: Some(Survivor::new(data)),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
     // Sleep debt drops the survivor into naps, and each nap ends its wait.
     game.replay(&format!("ssddd{}", "~7".repeat(12))).unwrap();
     let exact = game.mission.world.shows_exact_time();
@@ -421,7 +428,7 @@ fn disease_cure_preview_follows_the_selected_parasite_treatment() {
     game.replay(&format!(",{fish}!.,{drug}")).unwrap();
     shows(
         &game,
-        &[("기생충 제거 · 통증 +8~24", "Cure parasites · pain +8–24")],
+        &[("기생충 제거 · 고통 +8~24", "Cure parasites · pain +8–24")],
     );
     game.replay("!i").unwrap();
     shows(&game, &[("질병 없음", "No illness")]);
@@ -466,7 +473,7 @@ fn parasites_inventory_names_and_double_pain_fit_both_languages() {
     game.replay(";;/antiparasitic.").unwrap();
     shows(
         &game,
-        &[("기생충 제거 · 통증 +16~48", "Cure parasites · pain +16–48")],
+        &[("기생충 제거 · 고통 +16~48", "Cure parasites · pain +16–48")],
     );
     game.replay("!;/apple.").unwrap();
     shows(&game, &[("+95 kcal", "+95 kcal")]);
@@ -508,7 +515,7 @@ fn fungicide_taste_preview_follows_the_selected_pack_and_implant() {
                 "{screen}"
             );
             assert!(
-                !screen.contains(lang.text("사기 →", "Morale →")),
+                !screen.contains(lang.text("의욕 →", "Morale →")),
                 "{screen}"
             );
         });
@@ -604,7 +611,7 @@ fn a_rested_survivor_is_asked_whether_to_keep_trying() {
             ("잠자리", "Bed:"),
             ("지금은 잠들 수 없습니다", "you cannot sleep now"),
             (
-                "소리, 빛, 추위와 통증에도 깹니다.",
+                "소리, 빛, 추위와 고통에도 깹니다.",
                 "Noise, light, cold and pain wake you.",
             ),
         ],

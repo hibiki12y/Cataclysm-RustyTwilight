@@ -51,13 +51,13 @@ fn autodoc(world: &World, at: Point, jobs: &[Offer], language: Language) -> Opti
     );
     let (arms, legs) = (station.arm_splints, station.leg_splints);
     let warning = tr(
-        "경고: 작업자 없음\n\n\
+        "경고: 작업자 없음\n\
          적절한 조작자 없이 오토닥을 사용하는 것은 심각한 부상 및 다양한 내장 바이오닉 오작동을 초래할 수 있습니다.\n\
          제조사는 정상 작동 중에 자동화된 바이오닉 설치를 보장합니다.\n\
          제조사는 자동화된 바이오닉 제거를 보장하지 않습니다.\n\
          계속하면 당신이 위험을 감수하기로 택했고, 사고 발생시 본사에 법적 행동을 취하지 않을 것임을 이해한 것으로 간주됩니다.\n\n\
          이하 기술이 오토닥 설치에 관여합니다: 컴퓨터, 응급치료, 전자공학.",
-        "WARNING: Operator missing\n\n\
+        "WARNING: Operator missing\n\
          Using the Autodoc without an operator can lead to serious injuries and various internal bionic malfunctions.\n\
          Manufacturer guarantees automated bionic installation in functional condition.\n\
          Manufacturer does not guarantee automated bionic uninstallation.\n\
@@ -577,7 +577,7 @@ impl Session<'_> {
             "elevator" => {
                 if world.lift_locked(at) {
                     self.examine_message(
-                        "제어판 화면이 깜박이더니 굵은 붉은 글씨로 \"UNAUTHORIZED\"라고 표시됩니다.",
+                        "제어판 화면이 깜박이더니 굵은 붉은 글씨로 \"제어판 화면에 \"미인가\" 라는 붉은색 글자가 굵은 글씨로 표시된 뒤 번쩍입니다.",
                         "The control panels' screen flashes before displaying \"UNAUTHORIZED\" in bold red letters.",
                     );
                 } else if self.mission.lift_floors(at).is_empty() {

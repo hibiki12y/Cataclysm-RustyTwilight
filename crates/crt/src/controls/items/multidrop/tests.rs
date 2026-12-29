@@ -112,6 +112,14 @@ fn a_typed_number_marks_a_part_of_a_stack() {
     assert_eq!(marks(&run), [(bandages, 3)]);
     let name = sheet(&run)["chosen"]["rows"][0]["name"].to_string();
     assert!(name.contains(&format!("3 of {count} ")), "{name}");
+    // The browser's Korean is a loaded language, not `Language::Ko`.
+    let view = View {
+        language: crate::translate::Tongue::bundled_korean(),
+        color: false,
+    };
+    let korean = serde_json::to_value(view.inventory_sheet(&run)).unwrap();
+    let name = korean["chosen"]["rows"][0]["name"].to_string();
+    assert!(name.contains(&format!("{count}개 중 3개 ")), "{name}");
     desk.press(Input::Char('+'), &mut run);
     assert_eq!(marks(&run), [(bandages, 4)]);
     desk.press(Input::Char('7'), &mut run);

@@ -27,7 +27,7 @@ use crate::{
 pub(in crate::controls) const RELOAD: PanelDef = PanelDef {
     id: "reload-item",
     key: None,
-    label: ("재장전", "Reload item"),
+    label: ("내용물 넣기", "Reload item"),
     available: |game| {
         game.mission.scenario_world()
             && !game.mission.phase.finished()
@@ -45,7 +45,7 @@ pub(in crate::controls) const RELOAD: PanelDef = PanelDef {
 
 pub(in crate::controls) const UNLOAD: PanelDef = PanelDef {
     id: "unload-item",
-    label: ("내용물 꺼내기", "Unload item"),
+    label: ("내용물 회수", "Unload item"),
     content: |game, menu, language| list(&game.mission.world, menu, language, false),
     choose: |game, row, deed| choose(game, row, deed, false),
     ..RELOAD
@@ -88,7 +88,7 @@ impl Task {
 
     fn label(self, lang: Language) -> &'static str {
         let (ko, en) = match self {
-            Self::Load => ("장전", "Reload"),
+            Self::Load => ("재장전", "Reload"),
             Self::Select => ("기본 탄약 선택", "Choose default ammo"),
             Self::Eject => ("탄창 분리", "Eject magazine"),
             Self::Empty => ("비우기", "Unload"),
@@ -335,11 +335,11 @@ fn place(lang: Language, world: &World, id: u64) -> String {
             (1, 1) => "↘",
             _ => "·",
         };
-        format!("{} {arrow}", lang.text("바닥", "Ground"))
+        format!("{} {arrow}", lang.text("지면", "Ground"))
     } else if world.weapon_instance() == Some(id) {
-        lang.text("손에 듦", "Wielded").to_owned()
+        lang.text("손에 들고 있음", "Wielded").to_owned()
     } else if it.equipped {
-        lang.text("착용 중", "Worn").to_owned()
+        lang.text("착용", "Worn").to_owned()
     } else {
         lang.text("소지품", "Inventory").to_owned()
     }
@@ -368,9 +368,9 @@ fn list(world: &World, menu: &PanelMenu, lang: Language, reload: bool) -> ListPa
     }
     list.empty = Some(
         if reload {
-            lang.text("장전할 물건이 없습니다.", "You have nothing to reload.")
+            lang.text("장전할 것이 없습니다.", "You have nothing to reload.")
         } else {
-            lang.text("비울 물건이 없습니다.", "You have nothing to unload.")
+            lang.text("회수할만한 것이 없습니다.", "You have nothing to unload.")
         }
         .to_owned(),
     );

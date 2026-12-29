@@ -261,7 +261,7 @@ impl GunAttack {
             rounds,
         }))
     }
-    fn resolve_with_payloads(&self, catalog: &Catalog) -> Result<Option<Firearm>> {
+    pub(super) fn resolve_with_payloads(&self, catalog: &Catalog) -> Result<Option<Firearm>> {
         let Some(gun) = catalog
             .item_kind(&self.gun_type)
             .and_then(|it| catalog.mounted_gun(it).map(|(_, gun)| gun))

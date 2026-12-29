@@ -722,6 +722,18 @@ impl Catalog {
         (!entry.text.is_empty()).then_some((entry.text.as_str(), entry.context.as_deref()))
     }
 
+    /// The ids of all records that have a display name of this kind.
+    pub fn display_name_ids(&self, kind: Named) -> impl Iterator<Item = &str> {
+        let names = self.descriptions().names[kind as usize].keys();
+        names.map(String::as_str)
+    }
+
+    /// The ids of all records that have a description of this kind.
+    pub fn description_ids(&self, of: Described) -> impl Iterator<Item = &str> {
+        let texts = self.descriptions().tables[of as usize].keys();
+        texts.map(String::as_str)
+    }
+
     /// How to draw terrain, furniture, a trap, a monster or an item for a
     /// tileset that lacks it.
     pub fn tile_look(&self, id: &str) -> Option<&TileLook> {

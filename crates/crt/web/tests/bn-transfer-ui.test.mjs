@@ -87,7 +87,7 @@ test('advanced inventory separates pane, location and row selection from the mov
   show(state, 'player', 'ko');
   assert.equal(action('5').attrs['aria-pressed'], 'true');
   assert.equal(action('v').attrs['aria-pressed'], 'true');
-  assert.match(modal.textContent, /위치 선택/);
+  assert.match(modal.textContent, /장소/);
   assert(action('l').disabled);
   assert(!action('h').disabled);
 });

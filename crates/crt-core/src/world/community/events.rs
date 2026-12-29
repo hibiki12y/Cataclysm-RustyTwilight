@@ -488,6 +488,19 @@ impl World<'_> {
         let duty = s.apply(&step, def, &n.faction, &n.name)?;
         let physical = s.rewards.as_ref().map(|r| r.changes(&step, def));
         s.history.push(step);
+        let script = match phase {
+            Phase::Accept => def.events.start.as_slice(),
+            Phase::Report => &def.events.end,
+            _ => &[],
+        };
+        let written: Vec<_> = script
+            .iter()
+            .filter_map(|effect| match effect {
+                Effect::Variable { npc, key, .. } => Some((*npc, key.clone())),
+                _ => None,
+            })
+            .collect();
+        self.forget_said(id, &written);
         if let Some(changes) = physical {
             self.apply_mission_changes(id, changes)?;
         }

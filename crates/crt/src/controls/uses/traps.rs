@@ -288,17 +288,17 @@ mod tests {
 
     /// What: with a shovel and soft ground the game asks whether to bury the
     /// mine, Yes buries it, and No and Esc set it in the open. Esc before that
-    /// question, at the choice of the square, sets nothing. Why: Esc is the key
-    /// of No in BN's `query_yn`. How: start in a field and answer each way.
+    /// question, at the choice of the square, sets nothing. Why: BN's `query_yn`
+    /// starts on No, and Esc is a key of No. How: start in a field and answer each way.
     #[test]
     fn a_shovel_asks_to_bury_the_mine() {
         let buried = ("tr_landmine_buried", "You bury the land mine.");
         let open = ("tr_landmine", "You set the land mine.");
         for (answer, (trap, words)) in [
             (&[Input::Char('y')][..], buried),
-            (&[Input::Enter], buried),
+            (&[Input::Up, Input::Enter], buried),
             (&[Input::Char('n')], open),
-            (&[Input::Down, Input::Enter], open),
+            (&[Input::Enter], open),
             (&[Input::Esc], open),
         ] {
             let (mut game, mine, way) = mined(field(), true);
@@ -316,6 +316,7 @@ mod tests {
                 let asked = language.text("지뢰를 묻습니까?", "Bury the land mine?");
                 assert_eq!(list.title, asked);
                 assert_eq!(list.rows.len(), 2);
+                assert_eq!(list.escape, Some(language.text("아니오", "No")));
             }
             for &key in answer {
                 table.press(key, &mut game);

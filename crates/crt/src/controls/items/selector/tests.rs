@@ -41,7 +41,7 @@ fn scenario_inventory_examines_before_acting() {
     );
     assert_eq!(run.item_action(), Some("inventory"));
     let first = run.menu.rows(&run.mission.world, run.mode)[0];
-    check_frames(&run, |lang| vec![lang.text("살펴보기", "Examine").into()]);
+    check_frames(&run, |lang| vec![lang.text("조사", "Examine").into()]);
     desk.press(Input::Enter, &mut run);
     assert_eq!(run.item_action(), Some("inventory_item"));
     assert_eq!(run.menu.id, Some(first.id));

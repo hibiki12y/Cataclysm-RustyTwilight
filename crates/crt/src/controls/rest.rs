@@ -226,6 +226,17 @@ impl Look {
         };
         Some((halt.kind(), halt.reason(world)))
     }
+
+    /// The reason of disturbed work that has no news: an enemy was out of
+    /// sight for a moment, so the count at the end is that of the start.
+    pub(super) fn seen_again(world: &World) -> Option<(Distraction, Message)> {
+        let seen = Enemies::new(world);
+        let halt = Halt::Seen {
+            survivor: seen.survivors > 0,
+        };
+        (seen.count > 0 && world.hp() > 0 && !world.passed_out())
+            .then(|| (halt.kind(), halt.reason(world)))
+    }
 }
 
 /// What a wait without a fixed time compares after each second.
@@ -1234,7 +1245,7 @@ mod tests {
         let (data, _) = checkout();
         let spec: crt_core::MapSpec = serde_json::from_value(serde_json::json!({
             "rows": vec![".".repeat(15); 15],
-            "fill_ter": "t_floor",
+            "fill_ter": "t_pavement",
         }))
         .unwrap();
         let mut world =

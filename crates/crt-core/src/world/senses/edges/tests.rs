@@ -388,12 +388,12 @@ fn parked_objects_and_lighting_follow_the_actual_curtain() -> Result<()> {
         let mut window = Window::new(game, &pass, None);
         let patch = Patch::new([-60, 0], [120, 120]).unwrap();
         let map = game.zone_map(&old).unwrap();
-        let light = cache.parked_lights(origin, map, pass.shape);
+        let light = cache.parked_lights(origin, map, game.optics());
         assert!(Arc::ptr_eq(
             &light,
-            &cache.parked_lights(origin, map, pass.shape)
+            &cache.parked_lights(origin, map, game.optics())
         ));
-        assert_eq!(*light, field::lighting(map, pass.shape).0);
+        assert_eq!(*light, field::lighting(map, game.optics()).0);
         window.fill(game, &pass, &patch, map, &light, Some(&old));
         window.cast_sources();
         window.parked_objects(game, &patch, &old);

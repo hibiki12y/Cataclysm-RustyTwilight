@@ -98,6 +98,27 @@ pub(super) fn gun_attacks(row: &Value, guns: &mut Vec<GunAttack>) -> Result<()> 
 }
 
 impl Catalog {
+    /// A gun that BN's code puts into the hands of `make_fake_npc( z, 16, 10,
+    /// 8, 12 )`, with a skill of 8 in the weapon and 6 in guns. It fires the
+    /// longest burst of the weapon.
+    pub(crate) fn coded_gun(&self, gun: &str, round: &str) -> Option<Firearm> {
+        let (_, stats) = self.mounted_gun(self.item_kind(gun)?)?;
+        let mode = ["AUTO", "DEFAULT"]
+            .into_iter()
+            .find(|mode| stats.modes.contains_key(*mode))
+            .unwrap_or("SINGLE");
+        let entry = serde_json::json!({
+            "type": "gun", "gun_type": gun, "ammo_type": [round],
+            "ranges": [[0, 60, mode]],
+            "fake_str": 16, "fake_dex": 10, "fake_per": 12,
+            "fake_skills": [["gun", 6], [stats.skill, 8]],
+        });
+        GunAttack::read(&entry)
+            .ok()??
+            .resolve_with_payloads(self)
+            .ok()?
+    }
+
     /// BN compatible_ammo_for_gun. An explicit `ammo_type` list is kept as
     /// it is. Otherwise the gun's default round comes first, then every
     /// AMMO item of the gun's calibers. BN lists those in unordered_map

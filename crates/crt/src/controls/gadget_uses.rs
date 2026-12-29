@@ -114,6 +114,15 @@ impl Key {
         page << PAGE_SHIFT | self.color << COLOR_SHIFT | self.tool << TOOL_SHIFT | self.payload
     }
 
+    /// The answer No of the page that asks whether to bury a trap.
+    fn unburied(self) -> u64 {
+        Self {
+            color: SURFACE,
+            ..self
+        }
+        .row()
+    }
+
     fn read(row: u64) -> Option<Self> {
         let known = PAGES.iter().find(|(page, _)| *page == row >> PAGE_SHIFT);
         Some(Self {
@@ -128,6 +137,13 @@ impl Key {
 /// The page that asks whether to bury the trap `tool` on a square.
 pub(super) fn bury_page(tool: u64, at: Point) -> Option<Step> {
     Key::new(Page::Bury, tool, packed(at)).map(|key| Step::Page(key.row()))
+}
+
+/// The row that a page starts on, if that is not the first one. BN's `query_yn`
+/// starts on No.
+pub(super) fn first_choice(menu: &PanelMenu) -> Option<u64> {
+    let key = Key::read(menu.pages.last()?.key).filter(|_| menu.id == PANEL.id)?;
+    (key.page == Page::Bury).then(|| key.unburied())
 }
 
 /// Esc and the button beside it answer No when the game asks whether to bury a
@@ -145,13 +161,9 @@ pub(crate) fn answering(game: &Session, command: Command) -> Command {
         .and_then(|menu| Key::read(menu.pages.last()?.key))
         .filter(|key| key.page == Page::Bury);
     let Some(key) = asked else { return command };
-    let no = Key {
-        color: SURFACE,
-        ..key
-    };
     Command::Choose {
         panel: PANEL.id.into(),
-        row: no.row(),
+        row: key.unburied(),
         action: '.',
     }
 }
@@ -264,14 +276,14 @@ pub(crate) fn choose(
                 game.mission.world.stop_rc_control()?;
                 good(
                     game,
-                    "무선 자동차 조종을 그만둡니다.",
+                    "RC카 조종을 그만둡니다.",
                     "You stop controlling the RC car.",
                 );
                 return Ok(Step::Changed);
             }
             match world.active_rc_cars().as_slice() {
                 [] => refused(
-                    "가까운 바닥에 켜진 무선 자동차가 없습니다.",
+                    "범위 내 지면에서 작동 중인 RC카가 없습니다.",
                     "No active RC cars on ground and in range.",
                 ),
                 &[car] => take_control(game, item, car),
@@ -282,17 +294,17 @@ pub(crate) fn choose(
         ("RADIOCAR", Deed::Act('.')) => {
             if world.clone().turn_on_rc_car(item).is_err() {
                 return refused(
-                    "무선 자동차의 전지가 다 된 것 같습니다.",
+                    "RC카의 배터리가 다 된 것 같습니다.",
                     "The RC car's batteries seem to be dead.",
                 );
             }
             game.mission.world.turn_on_rc_car(item)?;
-            good(game, "무선 자동차를 켭니다.", "You turn on the RC car.");
+            good(game, "RC카를 켭니다.", "You turn on the RC car.");
             Ok(Step::Changed)
         }
         ("RADIOCARON", Deed::Act('.')) => {
             game.mission.world.turn_off_rc_car(item)?;
-            good(game, "무선 자동차를 끕니다.", "You turned off your RC car.");
+            good(game, "RC카를 끕니다.", "You turned off your RC car.");
             Ok(Step::Changed)
         }
         ("RADIOCAR", Deed::Act('l')) => page(Page::Load, 0),
@@ -303,7 +315,7 @@ pub(crate) fn choose(
             game.mission.world.disarm_rc_car(item, bomb)?;
             good(
                 game,
-                "무선 자동차의 폭탄을 떼어 냅니다.",
+                "RC카를 무장해제시킵니다.",
                 "You disarmed your RC car.",
             );
             Ok(Step::Changed)
@@ -339,17 +351,20 @@ pub(crate) fn choose(
 fn mop(game: &mut Session, tool: u64) -> Result<Step> {
     let mopped = game.mission.world.use_mop(tool)?;
     if mopped == 0 {
-        return refused("닦을 것이 없습니다.", "There's nothing to mop there.");
+        return refused(
+            "그곳에는 닦을 것이 없습니다.",
+            "There's nothing to mop there.",
+        );
     }
-    good(game, "흘린 것을 닦아 냈습니다.", "You mop up the spill.");
+    good(game, "액체를 닦아냅니다.", "You mop up the spill.");
     Ok(Step::Changed)
 }
 
 fn ladder(game: &mut Session, tool: u64, at: Point) -> Result<Step> {
     if game.mission.world.place_ladder(tool, at).is_err() {
-        return refused("거기에는 놓을 수 없습니다.", "Can't place it there.");
+        return refused("그곳에 놓을 수 없습니다.", "Can't place it there.");
     }
-    good(game, "사다리를 놓았습니다.", "You set down the ladder.");
+    good(game, "사다리를 설치했습니다.", "You set down the ladder.");
     Ok(Step::Then(After::Map))
 }
 
@@ -498,7 +513,7 @@ fn take_control(game: &mut Session, controller: u64, car: u64) -> Result<Step> {
     world.take_rc_control(controller, car)?;
     good(
         game,
-        "무선 자동차를 조종합니다. 이동키가 자동차를 움직입니다.",
+        "RC카를 조종합니다. 이동키가 자동차를 움직입니다.",
         "You take control of the RC car. Movement keys drive it.",
     );
     Ok(Step::Then(After::Map))
@@ -528,7 +543,7 @@ fn press(game: &mut Session, controller: u64, button: char) -> Result<Step> {
         );
     }
     world.emit_radio_signal(controller, channel)?;
-    good(game, "딸깍.", "Click.");
+    good(game, "찰칵.", "Click.");
     Ok(Step::Changed)
 }
 
@@ -654,7 +669,7 @@ fn on_page(game: &mut Session, key: Key, deed: &Deed) -> Result<Step> {
                 .is_err()
             {
                 return refused(
-                    "무선 자동차에 실을 수 없습니다.",
+                    "RC카에 실을 수 없습니다.",
                     "You cannot put that on the car.",
                 );
             }
@@ -663,7 +678,7 @@ fn on_page(game: &mut Session, key: Key, deed: &Deed) -> Result<Step> {
             game.mission.world.load_rc_car(tool, key.payload)?;
             good(
                 game,
-                &format!("무선 자동차에 {ko_held}을(를) 실었습니다."),
+                &format!("RC카에 {ko_held}을(를) 장착합니다."),
                 &format!("You armed your RC car with {en_held}."),
             );
             Ok(Step::Then(After::Map))
@@ -846,7 +861,7 @@ fn rows(game: &Session, key: Key, language: Language) -> Vec<PanelRow> {
                         format!("×{}", it.count),
                         String::new(),
                     ],
-                    tr("무선 자동차에 싣습니다.", "Put it on the RC car."),
+                    tr("RC카에 싣습니다.", "Put it on the RC car."),
                 )
             })
             .collect(),
@@ -860,7 +875,7 @@ pub(crate) fn page(game: &Session, menu: &PanelMenu, language: Language) -> Opti
     let title = match key.page {
         Page::Ink => tr("바닥에 쓰기", "Write on the floor"),
         Page::Paint => tr("칠하기", "Paint"),
-        Page::Items => tr("새길 물건", "Inscribe which item?"),
+        Page::Items => tr("어떤 물건에 글을 새기겠습니까?", "Inscribe which item?"),
         Page::Mods => tr("개조할 물건", "Modify which item?"),
         Page::Cars => tr("조종할 자동차", "Choose car to control"),
         Page::Load => tr("실을 물건", "Load which item?"),
@@ -891,6 +906,7 @@ pub(crate) fn page(game: &Session, menu: &PanelMenu, language: Language) -> Opti
             list.action('.', tr("결정", "Choose"));
             list.action('y', tr("예", "Yes"));
             list.action('n', tr("아니오", "No"));
+            list.escape = Some(tr("아니오", "No"));
         }
         _ => list.action('.', tr("결정", "Choose")),
     }
@@ -902,7 +918,7 @@ fn words(world: &World, it: &ItemUse, language: Language) -> Option<(String, Str
     let tr = |ko: &str, en: &str| language.text(ko, en).to_owned();
     Some(match it.action.action.as_str() {
         "MOP" => (
-            tr("닦기", "Mop"),
+            tr("걸레질", "Mop"),
             tr(
                 "주변에 흘린 것을 닦습니다.",
                 "Mop up the spills around you.",
@@ -965,7 +981,7 @@ fn words(world: &World, it: &ItemUse, language: Language) -> Option<(String, Str
         }
         "RADIOCARON" => (
             tr("끄기", "Turn off"),
-            tr("무선 자동차를 끕니다.", "Turn off the RC car."),
+            tr("RC카를 끕니다.", "Turn off the RC car."),
         ),
         "countdown" => (
             tr("안전핀 뽑기", "Arm grenade"),

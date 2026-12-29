@@ -36,6 +36,9 @@ pub(crate) struct ListPanel {
     /// A direction answers the question of a used item at once.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub direction: bool,
+    /// What Esc answers here, if it does more than go back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub escape: Option<&'static str>,
     /// A tab strip that the browser can navigate with the list's actions.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tabs: Option<ListTabs>,
@@ -180,6 +183,7 @@ impl ListPanel {
             id,
             title: title.into(),
             npc_confirmation: false,
+            escape: None,
             direction: false,
             tabs: None,
             nearby: None,

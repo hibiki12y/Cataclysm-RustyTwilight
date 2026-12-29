@@ -213,7 +213,7 @@ fn known_factions(list: &mut ListPanel, world: &World, lang: Language) {
             lang.text("당신에 대한 태도", "Attitude to you"),
             attitude(reputation.likes, lang),
             lang.text("세력의 힘", "Faction strength"),
-            lang.translate_block(&faction.description, None)
+            lang.creation_description("faction", &faction.description, None, false)
         );
         list.rows.push(row);
     }

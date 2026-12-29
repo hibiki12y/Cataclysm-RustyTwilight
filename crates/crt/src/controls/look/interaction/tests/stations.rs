@@ -1,8 +1,11 @@
 //! The autodoc, the autoclave and the lift from the examine key.
 use super::question::{beside, give, title};
 use super::*;
-use crate::mission::Start;
-use crt_core::character::CharacterOptions;
+use crate::{mission::Start, translate::Tongue, view::View};
+use crt_core::{
+    character::CharacterOptions,
+    community::{NpcAction, TalkLock},
+};
 
 fn labels(game: &Session) -> Vec<String> {
     let list = current(game, Language::En).expect("a menu");
@@ -12,12 +15,12 @@ fn labels(game: &Session) -> Vec<String> {
 /// The browser shows a `Language::Loaded`: its Korean reads as `Language::Ko`,
 /// and a language without a translation reads as English.
 fn assert_loaded(game: &Session) {
-    let japanese = crate::translate::Tongue::from_po(
+    let japanese = Tongue::from_po(
         "ja_JP",
         "msgid \"\"\nmsgstr \"Content-Type: text/plain; charset=UTF-8\\n\"\n\"Content-Transfer-Encoding: 8bit\\n\"\n",
     );
     for (loaded, plain) in [
-        (crate::translate::Tongue::bundled_korean(), Language::Ko),
+        (Tongue::bundled_korean(), Language::Ko),
         (japanese, Language::En),
     ] {
         let [a, b] = [loaded, plain].map(|l| current(game, l).expect("a menu"));
@@ -61,9 +64,11 @@ fn the_autodoc_needs_a_patient_on_its_couch() {
     let list = current(&game, Language::En).unwrap();
     let keys: String = list.rows.iter().filter_map(|r| r.shortcut).collect();
     assert_eq!(keys, "iuswrb");
-    // Every line stands alone, because the screens drop line breaks.
+    // Every line stands alone, because the screens drop line breaks, and the
+    // blank lines of BN stay.
     let lines = list.passage.unwrap().paragraphs;
     assert_eq!(lines[0], "WARNING: Operator missing");
+    assert_eq!(lines.iter().filter(|line| line.is_empty()).count(), 2);
     assert!(lines.contains(&"Arm splints: 0".to_owned()));
     assert_loaded(&game);
 
@@ -350,7 +355,82 @@ fn an_intercom_lets_its_speaker_talk() {
         assert_eq!(game.panel().unwrap().id, "talk");
         let talk = game.mission.world.conversation(id).expect("a talk");
         assert!(!talk.replies.is_empty(), "walled: {walled}");
+        let title = |lang| current(&game, lang).unwrap().title;
+        assert_eq!(title(Tongue::bundled_korean()), "인터콤");
+        assert_eq!(title(Language::En), "the intercom");
     }
+}
+
+/// What: the speaker behind the intercom can be talked into trading, up to the
+/// trade screen. Why: this reply was locked with the name of a variable,
+/// because a mission sets the same variable. How: a good speaker opens the
+/// talk again, which moves the dice, until the question works, and then takes
+/// the reply that starts the trade.
+#[test]
+fn an_intercom_can_be_talked_into_a_trade() {
+    let (mut game, at) = beside("t_intercom");
+    let there = at.neighbor(Direction::East).unwrap();
+    set(&mut game, there, "t_floor");
+    let world = &mut game.mission.world;
+    for _ in 0..200 {
+        world.practice("speech", 10_000, 10);
+    }
+    let id = world.spawn_npc("robofac_intercom", there).unwrap();
+    let asks = "I was just looking for valuables, maybe I can trade with you instead?";
+    let row = |game: &Session, text: &str| {
+        let list = current(game, Language::En).unwrap();
+        let row = list.rows.into_iter().find(|r| r.cells[0].contains(text));
+        row.unwrap_or_else(|| panic!("no {text:?}"))
+    };
+    examine(&mut game, '6');
+    for _ in 0..50 {
+        let mut world = game.mission.world.clone();
+        let replies = world.conversation(id).unwrap().replies;
+        let ask = replies.iter().position(|r| r.text == asks).unwrap();
+        world.interact_npc(id, NpcAction::Reply(ask)).unwrap();
+        if world.conversation(id).unwrap().topic == "TALK_ROBOFAC_INTERCOM_TRADE" {
+            break;
+        }
+        game.key('x').unwrap();
+        examine(&mut game, '6');
+    }
+    let ask = row(&game, asks);
+    assert!(ask.enabled, "{ask:?}");
+    game.pick("talk", ask.id, '.').unwrap();
+    let topic = game.mission.world.conversation(id).unwrap().topic;
+    assert_eq!(topic, "TALK_ROBOFAC_INTERCOM_TRADE", "{ask:?}");
+    game.pick("talk", row(&game, "…").id, '.').unwrap();
+    assert_eq!(game.mode, Mode::Community);
+    let view = View {
+        language: Tongue::bundled_korean(),
+        color: false,
+    };
+    let frame = view.frame(&game, 80, 24);
+    assert!(frame.contains("인터콤   잔액"), "{frame}");
+}
+
+/// What: no reason for a locked reply shows an internal name. Why: players saw
+/// `npctalk_var_…` in the intercom's replies. How: ask for the reason of locks
+/// with a variable, an effect and a mission, and of one with an item.
+#[test]
+fn a_locked_reply_shows_no_internal_names() {
+    let (game, _) = beside("t_intercom");
+    let world = &game.mission.world;
+    let why =
+        |lock: &TalkLock, lang| crate::view::community::topics::lock_reason(world, lang, lock);
+    for id in ["npctalk_var_dialogue_a_b", "drunk", "MISSION_JOB"] {
+        for lock in [
+            TalkLock::Mission(id.into()),
+            TalkLock::Unsupported(id.into()),
+        ] {
+            for lang in [Language::Ko, Language::En] {
+                let text = why(&lock, lang);
+                assert!(!text.contains(id) && text.ends_with('.'), "{text}");
+            }
+        }
+    }
+    let paper = TalkLock::Mission("2x4".into());
+    assert_eq!(why(&paper, Language::En), "Decided by a mission: plank");
 }
 
 /// What: the rock with the holes is described in both languages. Why: BN
