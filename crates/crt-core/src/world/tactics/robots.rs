@@ -556,7 +556,7 @@ fn prepare_flamethrower(world: &World<'_>, turn: &Turn<'_>) -> Option<Plan> {
     })
 }
 
-fn trace_line(from: Point, to: Point) -> Vec<Point> {
+pub(super) fn trace_line(from: Point, to: Point) -> Vec<Point> {
     let mut points = Vec::new();
     let (mut x0, mut y0) = (i32::from(from.x), i32::from(from.y));
     let (x1, y1) = (i32::from(to.x), i32::from(to.y));

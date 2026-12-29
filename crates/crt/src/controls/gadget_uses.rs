@@ -69,15 +69,17 @@ enum Page {
     Cards,
 }
 
-const PAGES: [Page; 8] = [
-    Page::Ink,
-    Page::Paint,
-    Page::Items,
-    Page::Mods,
-    Page::Cars,
-    Page::Load,
-    Page::Drives,
-    Page::Cards,
+/// The number of each page in a row. `tool_uses` has number 8 in the same
+/// panel.
+const PAGES: [(u64, Page); 8] = [
+    (1, Page::Ink),
+    (2, Page::Paint),
+    (3, Page::Items),
+    (4, Page::Mods),
+    (5, Page::Cars),
+    (6, Page::Load),
+    (7, Page::Drives),
+    (9, Page::Cards),
 ];
 /// The number after the last page belongs to `tool_uses`.
 const _: () = assert!((PAGES.len() as u64) < super::tool_uses::ITEM_PAGE >> PAGE_SHIFT);
@@ -101,14 +103,15 @@ impl Key {
     }
 
     fn row(self) -> u64 {
-        let page = PAGES.iter().position(|&p| p == self.page).unwrap_or(0) as u64 + 1;
+        let known = PAGES.iter().find(|(_, page)| *page == self.page);
+        let page = known.map_or(1, |&(number, _)| number);
         page << PAGE_SHIFT | self.color << COLOR_SHIFT | self.tool << TOOL_SHIFT | self.payload
     }
 
     fn read(row: u64) -> Option<Self> {
-        let page = usize::try_from(row >> PAGE_SHIFT).ok()?.checked_sub(1)?;
+        let known = PAGES.iter().find(|(page, _)| *page == row >> PAGE_SHIFT);
         Some(Self {
-            page: *PAGES.get(page)?,
+            page: known?.1,
             color: row >> COLOR_SHIFT & 0xf,
             tool: row >> TOOL_SHIFT & (TOOL_LIMIT - 1),
             payload: row & (PAYLOAD_LIMIT - 1),

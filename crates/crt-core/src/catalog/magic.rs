@@ -140,6 +140,17 @@ impl Spell {
         raw.clamp(min.min(max), min.max(max)).max(0) as u64
     }
 
+    /// The shortest and the longest time in moves, as BN's `duration` rolls it.
+    pub(crate) fn duration_span(&self, level: u8) -> (u64, u64) {
+        let moves = self.duration_moves(level);
+        let limit = self.original["max_duration"].as_u64().unwrap_or(moves);
+        if self.flags.contains("RANDOM_DURATION") {
+            (moves.min(limit), moves.max(limit))
+        } else {
+            (moves, moves)
+        }
+    }
+
     /// A spell trap can still deal its immediate hit when its secondary
     /// effect or field cannot be cast by the player.
     pub(crate) fn trap_damage(&self) -> Option<DamageType> {
