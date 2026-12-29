@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildPauseMenuItems, messageAge, powerKey, renderListModal, renderScreenModal, ruleColumnKey } from '../panels.js';
-import { noItemsToShow, translateDomKey } from '../protocol.js';
+import { buildPauseMenuItems, messageAge, powerInput, powerKey, renderListModal, renderScreenModal, ruleColumnKey } from '../panels.js';
+import { noItemsToShow, sanitizePreferences, translateDomKey } from '../protocol.js';
 
 const scenario = { map: false, overmap_mini: { kind: 'scenario' } };
 const press = (snapshot, key, extra = {}) => translateDomKey({ key, ...extra }, snapshot, { keymap: 'bn' });
@@ -31,7 +31,7 @@ function withDocument(t) {
   return node;
 }
 
-const row = (at, name, active, page = 'b') => ({ page, at, name, active, fg: 9, notes: [] });
+const row = (at, name, active, page = 'b') => ({ page, at, id: name.replaceAll(' ', '_'), name, active, fg: 9, notes: [] });
 const bionics = {
   kind: 'bionics', page: 'b', at: 1, detail: 'Burns ethanol.', aiming: false,
   power: ['500kJ', '500kJ'],
@@ -40,19 +40,44 @@ const bionics = {
 
 // What: letters, arrows and Tab in the bionics window. Why: BN works an
 // implant by its letter, but the server only knows a cursor and `.`; a wrong
-// step would switch another implant. How: the commands for each key.
+// step would switch another implant. A passive one has no letter
+// (`add_bionic`). How: the commands for each key.
 test('a bionic letter selects its own row and only switches an active one', () => {
   const root = {};
   const use = { cmd: 'key', key: '.' };
-  assert.deepEqual(powerKey(root, bionics, 'b'), [use]);
-  assert.deepEqual(powerKey(root, bionics, 'c'), [{ cmd: 'scroll', rows: 1 }, use]);
-  assert.deepEqual(powerKey(root, bionics, 'a'), [{ cmd: 'scroll', rows: -1 }]);
-  assert.deepEqual(powerKey(root, bionics, 'z'), []);
+  assert.deepEqual(powerKey(root, bionics, 'a'), [use]);
+  assert.deepEqual(powerKey(root, bionics, 'b'), [{ cmd: 'scroll', rows: 1 }, use]);
+  assert.deepEqual(powerKey(root, bionics, 'c'), []);
+  assert.deepEqual(powerKey(root, bionics, ' '), []);
   assert.deepEqual(powerKey(root, bionics, 'tab'), [{ cmd: 'scroll', rows: -1 }]);
   assert.deepEqual(powerKey(root, bionics, 'down'), [{ cmd: 'scroll', rows: 1 }]);
   // Examining never switches anything.
   assert.equal(powerKey(root, bionics, 'examine'), null);
-  assert.deepEqual(powerKey(root, bionics, 'c'), [{ cmd: 'scroll', rows: 1 }]);
+  assert.deepEqual(powerKey(root, bionics, 'b'), [{ cmd: 'scroll', rows: 1 }]);
+});
+
+// What: `=` gives a bionic another letter. Why: BN swaps the letters of two
+// bionics, Space takes one away and Escape changes nothing; nothing may be
+// switched on the way. How: the answers one after the other, with a store
+// that keeps what the browser would keep, and the settings that read it back.
+test('a bionic takes a new letter and swaps it with the one that had it', () => {
+  const root = {};
+  const keep = { saved: {}, store: letters => Object.assign(keep.saved, letters) };
+  const answer = (...keys) => keys.forEach(key => assert.equal(powerKey(root, bionics, key, keep), null, key));
+  const input = () => powerInput(root, bionics, keep);
+  assert.deepEqual(input(), { prompt: false, letters: 'ab' });
+  answer('reassign');
+  assert(input().prompt);
+  answer('a', '1', 'b');
+  assert.deepEqual(keep.saved, { Ethanol_Burner: 'b', Alarm: 'a' });
+  // The entry under the cursor, also when it has no letter.
+  answer('reassign', 'confirm', ';');
+  assert.equal(keep.saved.Ethanol_Burner, ';');
+  answer('reassign', 'a', ' ');
+  assert.equal(keep.saved.Alarm, ' ');
+  answer('reassign', ';', 'cancel', 'reassign', ' ');
+  assert.deepEqual(input(), { prompt: false, letters: ';' });
+  assert.deepEqual(sanitizePreferences({ power_letters: { ...keep.saved, '<b>': 'a', bio_x: 'xy' } }).power_letters, keep.saved);
 });
 
 // What: a usable trait is on another server page than the passive ones.
@@ -74,6 +99,12 @@ test('power letters stay local and capitals open the other pages', () => {
   assert.deepEqual(press(state, 'Tab'), { kind: 'local', action: 'power_tab' });
   assert.deepEqual(press(state, 'V').command, { cmd: 'press', key: { char: 'v' } });
   assert.equal(press(state, 'c', { repeat: true }), null);
+  assert.deepEqual(press(state, '='), { kind: 'local', action: 'power_reassign' });
+  // A letter that the player gave wins, and an open question takes every key.
+  const mapped = (key, powers) => translateDomKey({ key }, state, { keymap: 'bn', powers })?.action;
+  assert.equal(mapped('V', { prompt: false, letters: 'V' }), 'power_V');
+  assert.deepEqual(['Escape', 'Enter', ' ', 'V', ';'].map(key => mapped(key, { prompt: true, letters: '' })),
+    ['power_cancel', 'power_confirm', 'power_ ', 'power_V', 'power_;']);
   const aiming = { ...state, powers: { ...bionics, aiming: true } };
   assert.notEqual(press(aiming, 'c')?.kind, 'local');
 });

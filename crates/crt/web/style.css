@@ -2082,6 +2082,24 @@ button.cs-box-title {
 .power-head { display: flex; justify-content: space-between; gap: 2ch; padding: 0 1ch; }
 .power-help { overflow-wrap: anywhere; }
 .power-store { flex: none; white-space: nowrap; }
+.power-key { min-height: 32px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; white-space: pre; cursor: pointer; }
+.power-prompt {
+  position: absolute;
+  z-index: 3;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  width: max-content;
+  max-width: min(72ch, calc(100% - 16px));
+  max-height: calc(100% - 16px);
+  overflow: auto;
+  padding: 8px 1ch;
+  border: 1px solid var(--bn-white);
+  background: var(--bn-black);
+  color: var(--bn-white);
+}
+.power-letters { display: flex; flex-wrap: wrap; margin-top: 8px; }
+.power-letter { min-width: 32px; min-height: 32px; padding: 0 1ch; border: 0; background: transparent; color: var(--bn-lgreen); font: inherit; cursor: pointer; }
+.power-letter:hover { background: var(--bn-select); }
 .power-rows { flex: 1 1 0; min-width: 0; overflow: auto; padding: 8px 1ch; }
 .power-row {
   display: block;
@@ -2092,6 +2110,7 @@ button.cs-box-title {
   background: transparent;
   font: inherit;
   text-align: left;
+  white-space: pre-wrap;
   cursor: pointer;
 }
 .power-row.selected { background: var(--bn-select); }
@@ -4234,7 +4253,9 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   [data-frame="powers"] .frame-tabs { padding-top: 0; }
   [data-frame="powers"] .power-body { margin: 0 4px 12px; border-width: 1px 0 0; }
   [data-frame="powers"] .power-under { border-width: 1px 0 0; margin: 0 4px 12px; }
-  .power-row { min-height: 16px; line-height: 16px; }
+  .power-row, .power-key { min-height: 16px; line-height: 16px; }
+  .power-prompt { line-height: 16px; }
+  .power-letter { min-width: 3ch; min-height: 16px; line-height: 16px; }
   .viewport-modal[data-frame="morale"] { width: 40ch; outline: 1px solid var(--bn-gray); outline-offset: -4px; padding: 8px 4px; }
   [data-frame="morale"] :is(.frame-body, .frame-foot) { border: 0; }
   [data-frame="morale"] .frame-title { margin: 0 0 8px; padding: 8px 1ch; border-bottom: 1px solid var(--bn-gray); }

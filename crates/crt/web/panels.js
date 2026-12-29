@@ -53,6 +53,7 @@ import {
   EDGE_SCROLL_RATES,
   DEFAULT_EDGE_SCROLL,
   overmapSearchCommand,
+  POWER_CHARS,
   overmapMarkCommand,
   atTravelDestination,
   overmapTravel,
@@ -1547,17 +1548,63 @@ function listFrame(list, snapshot, handlers) {
   return handlers.keymap === 'bn' && snapshot.overmap_mini?.kind === 'scenario' && FRAMES[list.id] || '';
 }
 
-// BN gives each bionic and each trait a letter. The two lists share them.
-const POWER_LETTERS = 'abcdefghijklmnopqrstuvwxyz';
 const powerNotes = new WeakMap();
+// What `=` waits for: 'pick' for an entry, then the id of that entry.
+const powerPrompts = new WeakMap();
 
-function powerOrder(sheet) {
-  // BN sorts by name, and the traits by their letter.
-  const rows = [...sheet.rows].sort((a, b) => a.active - b.active ||
-    (sheet.kind === 'bionics' ? a.name.localeCompare(b.name) : 0));
-  const letters = new Map(sheet.rows.map((row, i) => [row, POWER_LETTERS[i] ?? ' ']));
+/**
+ * BN gives a letter to each trait and to each bionic that can be switched
+ * (`add_bionic`), except the letters that the bionics window reads as actions.
+ */
+function powerOrder(sheet, saved) {
+  const bionics = sheet.kind === 'bionics';
+  const letters = new Map();
+  const used = new Set();
+  for (const row of sheet.rows) {
+    const letter = saved?.[row.id];
+    if (!letter || used.has(letter) || letter === ' ' && !bionics) continue;
+    letters.set(row, letter);
+    if (letter !== ' ') used.add(letter);
+  }
+  const free = [...POWER_CHARS].filter(letter => !used.has(letter) && !(bionics && 'qsQSHA'.includes(letter)));
+  for (const row of sheet.rows) {
+    if (!letters.has(row)) letters.set(row, (bionics && !row.active ? null : free.shift()) ?? ' ');
+  }
+  // BN sorts the bionics by name, and the traits by their letter.
+  const rows = [...sheet.rows].sort((a, b) => a.active - b.active || (bionics
+    ? a.name.localeCompare(b.name) : POWER_CHARS.indexOf(letters.get(a)) - POWER_CHARS.indexOf(letters.get(b))));
   const selected = rows.find(row => row.page === sheet.page && row.at === sheet.at) ?? null;
   return { rows, letters, selected, active: Boolean(selected?.active) };
+}
+
+/** What the keyboard needs to know: the letters in use, and an open prompt. */
+export function powerInput(root, sheet, keep) {
+  const { letters } = powerOrder(sheet, keep?.saved);
+  return { prompt: powerPrompts.has(root), letters: [...letters.values()].filter(letter => letter !== ' ').join('') };
+}
+
+/** The answers to `=`: an entry, then its new letter. */
+function powerAnswer(root, sheet, action, keep, { rows, letters, selected }) {
+  const waiting = powerPrompts.get(root);
+  if (waiting === 'pick') {
+    const row = action === 'confirm' ? selected : rows.find(entry => action !== ' ' && letters.get(entry) === action);
+    if (row) powerPrompts.set(root, row.id);
+    else powerPrompts.delete(root);
+    return null;
+  }
+  const row = rows.find(entry => entry.id === waiting);
+  if (row && action !== 'cancel') {
+    // A key that is no letter leaves the question open.
+    if (action.length !== 1 || action !== ' ' && !POWER_CHARS.includes(action)) return null;
+    const other = action !== ' ' && rows.find(entry => entry !== row && letters.get(entry) === action);
+    if (other) letters.set(other, letters.get(row));
+    letters.set(row, action);
+    // Every letter of the window stays, also the ones that BN gave itself.
+    keep.store(Object.fromEntries(rows.filter(entry => letters.get(entry) !== ' ' || entry.active || keep.saved?.[entry.id])
+      .map(entry => [entry.id, letters.get(entry)])));
+  }
+  powerPrompts.delete(root);
+  return null;
 }
 
 /**
@@ -1573,8 +1620,17 @@ function powerSteps(sheet, row) {
 }
 
 /** A key of the bionics or mutations window. Returns the commands to send. */
-export function powerKey(root, sheet, action) {
-  const { rows, letters, selected, active } = powerOrder(sheet);
+export function powerKey(root, sheet, action, keep) {
+  const order = powerOrder(sheet, keep?.saved);
+  const { rows, letters, selected, active } = order;
+  if (action === 'reassign') {
+    powerPrompts.set(root, 'pick');
+    return null;
+  }
+  const moving = ['up', 'down', 'tab'].includes(action);
+  if (powerPrompts.has(root) && !(moving && powerPrompts.get(root) === 'pick')) {
+    return powerAnswer(root, sheet, action, keep, order);
+  }
   if (action === 'examine') {
     powerNotes.set(root, !powerNotes.get(root));
     return null;
@@ -1590,12 +1646,32 @@ export function powerKey(root, sheet, action) {
     const next = tab[(at + (action === 'up' ? tab.length - 1 : 1)) % tab.length];
     return powerSteps(sheet, next);
   }
-  const row = rows.find(entry => letters.get(entry) === action);
+  const row = rows.find(entry => action !== ' ' && letters.get(entry) === action);
   if (!row) return [];
   const steps = powerSteps(sheet, row);
   // Examining only shows the text. A passive one has nothing to switch.
   if (!powerNotes.get(root) && row.active) steps.push({ cmd: 'key', key: '.' });
   return steps;
+}
+
+/** BN's popup for the new letter, with the letters to touch. */
+function powerLetterPrompt(row, can, lang, act) {
+  const box = el('div', 'power-prompt');
+  box.setAttribute('role', 'dialog');
+  box.appendChild(el('div', '', tr(lang,
+    `${row.name}; 할당할 새 키를 누르세요. 스페이스 바를 누르면 초기화되며, Esc 키를 누르면 취소됩니다.`,
+    `${row.name}; enter new letter.  Space to clear.  Esc to cancel.`)));
+  const keys = el('div', 'power-letters');
+  for (const [action, label] of [...[...POWER_CHARS].map(letter => [letter, letter]),
+    [' ', tr(lang, '초기화', 'Clear')], ['cancel', tr(lang, '취소', 'Cancel')]]) {
+    const button = el('button', 'power-letter', label);
+    button.type = 'button';
+    button.disabled = !can;
+    button.addEventListener('click', act(action));
+    keys.appendChild(button);
+  }
+  box.appendChild(keys);
+  return box;
 }
 
 /** `bionics_ui.cpp` and `mutation_ui.cpp`. */
@@ -1604,7 +1680,11 @@ function renderPowers(root, snapshot, role, lang, handlers) {
   const can = canSendCommand(role);
   const bionics = sheet.kind === 'bionics';
   const examining = Boolean(powerNotes.get(root));
-  const { rows, letters, selected, active } = powerOrder(sheet);
+  const { rows, letters, selected, active } = powerOrder(sheet, handlers.powerLetters?.saved);
+  const waiting = powerPrompts.get(root);
+  const renamed = waiting && rows.find(row => row.id === waiting);
+  if (waiting && waiting !== 'pick' && !renamed) powerPrompts.delete(root);
+  const act = action => () => handlers.onLocal?.('power_' + action);
   root.hidden = false;
   root.textContent = '';
   root.dataset.frame = 'powers';
@@ -1612,15 +1692,28 @@ function renderPowers(root, snapshot, role, lang, handlers) {
     ? tr(lang, '생체공학', 'BIONICS') : tr(lang, '돌연변이', 'MUTATIONS')));
   const head = el('div', 'power-head');
   const help = el('div', 'power-help bn-fg-white');
-  help.appendChild(el('span', examining ? 'bn-fg-lblue' : 'bn-fg-green',
-    examining ? tr(lang, '살펴보기', 'Examining') : tr(lang, '작동', 'Activating')));
-  for (const [key, label] of [
-    ['!', examining ? tr(lang, '작동', 'Activate') : tr(lang, '살펴보기', 'Examine')],
-    ['TAB', tr(lang, '탭 전환', 'Switch tabs')],
-  ]) {
-    help.appendChild(el('span', '', '  ['));
-    help.appendChild(el('span', 'bn-fg-yellow', key));
-    help.appendChild(el('span', '', `] ${label}`));
+  if (waiting) {
+    help.appendChild(el('span', '', bionics
+      ? tr(lang, '단축키 변경 중. 단축키를 변경하고 싶은 바이오닉을 선택하거나, 스페이스 바를 눌러 취소합니다.',
+        'Reassigning.  Select a bionic to reassign or press SPACE to cancel.')
+      : tr(lang, '재지정  단축키를 변경하고 싶은 돌연변이를 선택하거나, 스페이스 바를 눌러 취소합니다.',
+        'Reassigning.  Select a mutation to reassign or press SPACE to cancel.')));
+  } else {
+    help.appendChild(el('span', examining ? 'bn-fg-lblue' : 'bn-fg-green',
+      examining ? tr(lang, '살펴보기', 'Examining') : tr(lang, '작동', 'Activating')));
+    for (const [key, label, action] of [
+      ['!', examining ? tr(lang, '작동', 'Activate') : tr(lang, '살펴보기', 'Examine'), 'examine'],
+      ['=', tr(lang, '재배정', 'Reassign'), 'reassign'],
+      ['TAB', tr(lang, '탭 전환', 'Switch tabs'), 'tab'],
+    ]) {
+      const button = el('button', 'power-key', ' [');
+      button.type = 'button';
+      button.disabled = !can;
+      button.appendChild(el('span', 'bn-fg-yellow', key));
+      button.appendChild(el('span', '', `] ${label}`));
+      button.addEventListener('click', act(action));
+      help.appendChild(button);
+    }
   }
   if (sheet.warning) help.appendChild(el('div', 'bn-fg-lred', sheet.warning));
   head.appendChild(help);
@@ -1656,6 +1749,11 @@ function renderPowers(root, snapshot, role, lang, handlers) {
       button.type = 'button';
       button.disabled = !can;
       button.addEventListener('click', () => {
+        if (powerPrompts.has(root)) {
+          powerPrompts.set(root, row.id);
+          act('noop')();
+          return;
+        }
         const steps = powerSteps(sheet, row);
         if (row === selected && row.active && !examining) steps.push({ cmd: 'key', key: '.' });
         steps.forEach(step => handlers.onCommand(step));
@@ -1683,6 +1781,7 @@ function renderPowers(root, snapshot, role, lang, handlers) {
   }
   root.appendChild(body);
   if (examining && !bionics) root.appendChild(el('div', 'power-detail power-under bn-fg-lblue', sheet.detail));
+  if (renamed) root.appendChild(powerLetterPrompt(renamed, can, lang, act));
   root.appendChild(menuLegend(snapshot, can, lang, handlers));
   body.querySelector('.selected')?.scrollIntoView?.({ block: 'nearest' });
 }
@@ -4950,11 +5049,13 @@ export function renderScreenModal(screenModal, snapshot, role, lang, handlers) {
   if (!showNotes) mapNotes.delete(screenModal);
   if (snapshot?.mode !== 'character' || !snapshot.character_sheet) sheetNav.delete(screenModal);
   if (!snapshot || snapshot.map || snapshot.list) {
+    powerPrompts.delete(screenModal);
     screenModal.hidden = true;
     screenModal.textContent = '';
     return;
   }
   screenModal.dataset.frame = '';
+  if (!snapshot.powers) powerPrompts.delete(screenModal);
   if (snapshot.journal && handlers.keymap === 'bn') {
     renderJournal(screenModal, snapshot, role, lang, handlers);
     return;

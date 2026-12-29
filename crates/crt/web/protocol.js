@@ -1602,7 +1602,7 @@ function scenarioSmashPrompt(snapshot) {
 }
 
 /** Translate a BN key in its current input context, without touching text. */
-function scenarioKey(key, event, snapshot, { bindings: overrides, projection, shiftAimView }) {
+function scenarioKey(key, event, snapshot, { bindings: overrides, projection, shiftAimView, powers }) {
   const { mode, map, hud, status } = snapshot;
   if (status?.slots?.selected != null) return SLOT_KEYS.has(key) ? pressDomKey(key) : null;
   const transfer = mode === 'panel' && !map && snapshot.list?.id === 'transfer';
@@ -1655,10 +1655,17 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
 
   // BN's bionics and mutations: a letter works the entry at once. The pages
   // that only CRT has take the capital letter of their own key.
+  if (snapshot.powers && !snapshot.list && powers?.prompt) {
+    // `=` waits for an entry and then for its letter: every key is an answer.
+    const name = { Escape: 'cancel', Enter: 'confirm', ArrowUp: 'up', ArrowDown: 'down' }[key] ?? key;
+    return event.repeat || BARE_MODIFIERS.has(key) ? local('noop') : local('power_' + name);
+  }
   if (snapshot.powers && !snapshot.list && !['Escape', 'Enter'].includes(key)) {
     const move = { ArrowUp: 'up', ArrowDown: 'down', Tab: 'tab', '!': 'examine' }[key];
     if (move) return local('power_' + move);
     if (!snapshot.powers.aiming) {
+      if (powers?.letters?.includes(key)) return event.repeat ? null : local('power_' + key);
+      if (key === '=') return event.repeat ? null : local('power_reassign');
       if (/^[a-z]$/.test(key)) return event.repeat ? null : local('power_' + key);
       if (/^[A-Z]$/.test(key)) return character(key.toLowerCase());
     }
@@ -2256,6 +2263,17 @@ function cleanHiddenPanels(raw) {
   return entries.length ? Object.fromEntries(entries) : null;
 }
 
+/** `bionic_chars` and `mutation_chars`. */
+export const POWER_CHARS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"#&()*+./:;@[\\]^_{|}';
+
+/** The letters that the player gave to bionics and traits, by their id. */
+function cleanPowerLetters(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const entries = Object.entries(raw).filter(([id, letter]) => /^\w[\w.:-]{0,79}$/.test(id) &&
+    typeof letter === 'string' && letter.length === 1 && (letter === ' ' || POWER_CHARS.includes(letter)));
+  return entries.length ? Object.fromEntries(entries.slice(-512)) : null;
+}
+
 /** Turns one panel of the current layout on or off. */
 export function toggleSidebarPanel(prefs, id) {
   const hidden = { ...prefs.hidden_panels };
@@ -2296,6 +2314,8 @@ export function sanitizePreferences(raw) {
   if (Object.keys(bindings).length) prefs.bindings = bindings;
   const hidden = cleanHiddenPanels(raw.hidden_panels);
   if (hidden) prefs.hidden_panels = hidden;
+  const letters = cleanPowerLetters(raw.power_letters);
+  if (letters) prefs.power_letters = letters;
   return prefs;
 }
 

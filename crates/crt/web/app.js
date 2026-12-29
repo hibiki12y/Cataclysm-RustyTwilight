@@ -12,6 +12,7 @@ import {
   buildPauseMenuItems,
   captureBindingKey,
   moveCharacterFocus,
+  powerInput,
   powerKey,
   ruleColumnKey,
   moveVehicleView,
@@ -263,6 +264,17 @@ let pointerStart = { x: 0, y: 0 };
 // effective role can select the preference record to write.
 function storePreferences() {
   if (welcomed) savePreferences(getSafeStorage(window), prefs, role);
+}
+
+/** The letters of bionics and traits that `=` changed, and how to keep them. */
+function powerLetters() {
+  return {
+    saved: prefs.power_letters,
+    store: letters => {
+      prefs.power_letters = { ...prefs.power_letters, ...letters };
+      storePreferences();
+    },
+  };
 }
 
 /**
@@ -700,6 +712,8 @@ function updateUI() {
     drawChart: renderer.chartSprites ? (...args) => renderer.drawOvermap(...args) : null,
     onCommand: sendCommand,
     onSkillOffer: askSkillPurchase,
+    onLocal: dispatchLocalAction,
+    powerLetters: powerLetters(),
     onEditSubmit,
     onBack: () => sendCommand({ cmd: 'back' }),
   });
@@ -2268,7 +2282,7 @@ function dispatchLocalAction(action) {
   }
   if (action.startsWith('power_')) {
     if (!canSendCommand(role) || !snapshot?.powers) return;
-    const steps = powerKey(els.screenModal, snapshot.powers, action.slice(6));
+    const steps = powerKey(els.screenModal, snapshot.powers, action.slice(6), powerLetters());
     if (steps) steps.forEach(step => sendCommand(step));
     else updateUI();
     return;
@@ -2510,6 +2524,7 @@ window.addEventListener('keydown', (ev) => {
     projection: renderer.atlas?.projection ?? 'square',
     onStairsDown: detectStairUnderPlayer(snapshot?.scene, 'down'),
     onStairsUp: detectStairUnderPlayer(snapshot?.scene, 'up'),
+    powers: snapshot?.powers && powerInput(els.screenModal, snapshot.powers, powerLetters()),
   });
   if (!mapped) return;
 
