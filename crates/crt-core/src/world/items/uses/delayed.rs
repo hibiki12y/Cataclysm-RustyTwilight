@@ -1,8 +1,8 @@
 //! BN `delayed_transform_iuse`: waits until the item is at least
-//! `transform_age` turns old, then runs the regular `transform` rule.
+//! `transform_age` turns old, then changes it when the survivor uses it.
 
 use super::{UseDenial, Used, World};
-use crate::{catalog::DelayedTransform, world::gates, MOVES_PER_TURN};
+use crate::{catalog::DelayedTransform, world::gates, Item, Transform, MOVES_PER_TURN};
 
 impl<'a> World<'a> {
     /// BN `delayed_transform_iuse::time_to_do` in whole turns (seconds).
@@ -13,9 +13,37 @@ impl<'a> World<'a> {
         Some(i64::from(rule.transform_age) - age_turns as i64)
     }
 
-    /// BN `delayed_transform_iuse::use`: refuses with [`UseDenial::NotReady`]
-    /// while the item is younger than `transform_age` turns; otherwise
-    /// delegates directly to [`World::transform`].
+    /// A sealed batch turns into its vessel. Only the food gets a new id.
+    fn harvest_vessel(&self, from: Item, rule: &Transform) -> Option<Item> {
+        let data = self.map.catalog();
+        let food = data.item_kind(&rule.target)?;
+        let def = self.item_definition(food)?;
+        if !self.in_wave(gates::ITEMS_NESTED_STORAGE_CORE)
+            || def.liquid
+            || !def.count_by_charges
+            || def.default_charges == 0
+            || def.kind != "COMESTIBLE"
+            || data.food_stats(food)?.drink
+            || !(1..=u32::from(u16::MAX)).contains(&rule.target_charges?)
+            || rule.target_ammo.is_some()
+            || !rule.random_charges.is_empty()
+            || rule.active
+            || rule.set_timer
+            || rule.countdown != 0
+        {
+            return None;
+        }
+        // The yield belongs to the new food. Validate the vessel separately.
+        let mut vessel = rule.clone();
+        vessel.target = vessel.container.take()?;
+        vessel.target_charges = None;
+        let to = self.transform_target(from, &vessel)?;
+        let host = self.item_definition(to)?;
+        (host.kind == "CONTAINER" && host.container.is_some()).then_some(to)
+    }
+
+    /// BN `delayed_transform_iuse::use`: refuse the change until the item
+    /// has reached its required age.
     pub(super) fn delayed_transform(
         &self,
         id: u64,
@@ -29,6 +57,14 @@ impl<'a> World<'a> {
             return Some(Err(UseDenial::NotReady(
                 left.min(i64::from(u32::MAX)) as u32
             )));
+        }
+        if rule.change.container.is_some() {
+            let from = self.items.batch(id)?.1.kind;
+            let to = self.harvest_vessel(from, &rule.change)?;
+            if self.holds_items(id) {
+                return Some(Err(UseDenial::KeepsState));
+            }
+            return self.transform_into(id, to, &rule.change, None);
         }
         self.transform(id, &rule.change, None)
     }
@@ -76,51 +112,192 @@ mod tests {
         item
     }
 
-    /// Checks: all 25 BN `delayed_transform` items load with valid targets,
-    /// refuse with `UseDenial::NotReady(1)` one turn before `transform_age`,
-    /// and pass the age gate at `transform_age`. Why: I06:furnaces.delayed
-    /// requires exact timing parity across all 25 BN items. How: iterate every
-    /// item with `UseRule::DelayedTransform` in `data/json` and test at
-    /// `transform_age - 1` and `transform_age`.
+    fn reload(w: &World, blank: &World<'static>) -> World<'static> {
+        let saved = serde_json::to_vec(&w.snapshot().unwrap()).unwrap();
+        let mut next = blank.clone();
+        next.restore_snapshot(&serde_json::from_slice(&saved).unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(
+            serde_json::to_vec(&next.snapshot().unwrap()).unwrap(),
+            saved
+        );
+        next
+    }
+
+    /// The timer uses age in whole seconds. Advance each of BN's delayed
+    /// items to one second short and then to the exact deadline.
     #[test]
     fn all_25_bn_delayed_transform_items_wait_their_age() {
-        let cat = data();
-        let items: Vec<_> = cat
-            .item_definitions()
-            .filter_map(|def| {
-                def.uses.values().find_map(|action| match &action.rule {
-                    UseRule::DelayedTransform(rule) => Some((def.id.as_str(), (**rule).clone())),
-                    _ => None,
-                })
-            })
-            .collect();
-        assert_eq!(items.len(), 25, "expected 25 delayed_transform items");
-
-        for (id, rule) in items {
-            let mut w = world(Wave::CURRENT);
-            let item = give(&mut w, id);
-            let young_born = i128::from(w.elapsed_moves)
-                - i128::from((rule.transform_age - 1).max(0)) * i128::from(MOVES_PER_TURN);
-            w.items.isolate(item).born_at = young_born;
-            if rule.transform_age > 0 {
-                assert_eq!(
-                    w.delayed_transform(item, &rule)
-                        .map(|r| r.map(|u| u.report)),
-                    Some(Err(UseDenial::NotReady(1))),
-                    "{id} one turn early"
+        let mut count = 0;
+        let blank = world(Wave::CURRENT);
+        for def in data().item_definitions() {
+            for action in def.uses.values() {
+                let UseRule::DelayedTransform(rule) = &action.rule else {
+                    continue;
+                };
+                count += 1;
+                let mut w = blank.clone();
+                let item = w
+                    .give_starting_item(data().item_kind(&def.id).unwrap())
+                    .unwrap();
+                let age = u32::try_from(rule.transform_age).unwrap();
+                w.advance_time((age - 1) * MOVES_PER_TURN).unwrap();
+                assert!(
+                    matches!(
+                        w.delayed_transform(item, rule),
+                        Some(Err(UseDenial::NotReady(1)))
+                    ),
+                    "{}",
+                    def.id
                 );
+                w.advance_time(MOVES_PER_TURN).unwrap();
+                assert_eq!(w.delayed_time_left(item, rule), Some(0), "{}", def.id);
             }
-
-            let ripe_born = i128::from(w.elapsed_moves)
-                - i128::from(rule.transform_age.max(0)) * i128::from(MOVES_PER_TURN);
-            w.items.isolate(item).born_at = ripe_born;
-            assert_ne!(
-                w.delayed_transform(item, &rule)
-                    .map(|r| r.map(|u| u.report)),
-                Some(Err(UseDenial::NotReady(1))),
-                "{id} at transform_age"
-            );
         }
+        assert_eq!(count, 25);
+    }
+
+    /// BN gives a finished tray 20 servings even when its label reads 20/16.
+    /// Use the menu at the deadline, save the filled vessel, unload it once
+    /// and count actual servings across CRT's packs after another reload.
+    #[test]
+    fn delayed_food_keeps_its_vessel_and_every_serving_across_saves() {
+        for (from, seconds, vessel, food, servings) in [
+            ("drying_fruit", 21600, "dehydrator_tray", "dry_fruit", 20),
+            ("drying_fish", 21600, "dehydrator_tray", "dry_fish", 20),
+            ("drying_meat", 21600, "dehydrator_tray", "dry_meat", 20),
+            (
+                "drying_taint",
+                21600,
+                "dehydrator_tray",
+                "dry_meat_tainted",
+                20,
+            ),
+            ("drying_veg", 21600, "dehydrator_tray", "dry_veggy", 20),
+            ("flask_yeast", 43200, "flask_glass", "yeast", 10),
+            ("jar_yeast", 86400, "jar_glass", "yeast", 10),
+            ("clay_yeast", 86400, "bowl_clay", "yeast", 10),
+            ("jar_3l_glass_yeast", 259200, "jar_3l_glass", "yeast", 60),
+            ("wild_yeast", 259200, "jar_glass", "yeast", 2),
+            ("wild_clay_yeast", 259200, "bowl_clay", "yeast", 2),
+            ("kimchi_hydria", 86400, "clay_hydria", "kimchi", 400),
+        ] {
+            let mut blank = world(Wave::CURRENT);
+            let tray = vessel == "dehydrator_tray";
+            if tray {
+                blank.enable_needs().unwrap();
+            }
+            let mut w = blank.clone();
+            let source = data().item_kind(from).unwrap();
+            let id = w.give_starting_item(source).unwrap();
+            let born = w.items.batch(id).unwrap().1.born_at;
+            w.advance_time((seconds - 1) * MOVES_PER_TURN).unwrap();
+            let first = w
+                .item_uses()
+                .into_iter()
+                .find(|row| row.item == id)
+                .unwrap();
+            assert_eq!(first.denial, Some(UseDenial::NotReady(1)), "{from}");
+            let slot = first.slot;
+            assert!(w.use_item(id, slot).is_err());
+            assert_eq!(w.instance(id).unwrap().kind, source);
+            assert!(!w.holds_items(id));
+            let mut w = reload(&w, &blank);
+            w.advance_time(MOVES_PER_TURN).unwrap();
+            let harvest = i128::from(w.elapsed_moves());
+            let listed = w
+                .item_uses()
+                .into_iter()
+                .any(|row| row.item == id && row.slot == slot && row.denial.is_none());
+            assert!(listed, "{from} missing or refused at the deadline");
+            let report = w.use_item(id, slot).unwrap();
+            let holder = data().item_kind(vessel).unwrap();
+            let product = data().item_kind(food).unwrap();
+            assert!(w.can_become(source, holder), "{from}");
+            assert!(!w.can_become(source, product), "{from}");
+            assert_eq!(
+                (report.before, report.after, report.moves),
+                (source, holder, 50),
+                "{from}"
+            );
+            let mut w = reload(&w, &blank);
+            assert_eq!(w.instance(id).unwrap().kind, holder);
+            assert_eq!(w.items.batch(id).unwrap().1.born_at, born);
+            assert_eq!(w.instances().count(), 1, "{from}");
+            assert!(w.nested(id).all(|it| it.kind == product && it.depth == 1));
+            if tray {
+                let ml = if food == "dry_fruit" { 2000 } else { 2500 };
+                assert_eq!(w.container_room(id), Some((ml, 2000)), "{from}");
+                for it in w.nested(id) {
+                    assert_eq!(w.items.nested.get(it.id).unwrap().born_at, harvest);
+                }
+            }
+            assert!(w.use_item(id, slot).is_err());
+            let preview = w.empty_preview(id).unwrap();
+            assert_eq!(w.empty_container(id).unwrap(), preview);
+            assert!(w.empty_container(id).is_err());
+            let w = reload(&w, &blank);
+            assert_eq!(w.instance(id).unwrap().kind, holder);
+            assert_eq!(w.count(holder), 1);
+            assert!(!w.holds_items(id));
+            let total: u32 = w
+                .instances()
+                .filter(|it| it.kind == product)
+                .map(|it| u32::from(w.pack_charges(it.id).unwrap()))
+                .sum();
+            assert_eq!(total, servings, "{from}");
+        }
+    }
+
+    /// A delayed recipe cannot create an invalid package or lose its input on
+    /// overflow. Change one field at a time and exhaust the next object id.
+    #[test]
+    fn delayed_food_rejects_invalid_recipes_and_rolls_back_a_partial_harvest() {
+        let mut w = world(Wave::CURRENT);
+        let from = data().item_kind("drying_fruit").unwrap();
+        let id = w.give_starting_item(from).unwrap();
+        w.advance_time(21600 * MOVES_PER_TURN).unwrap();
+        let action = &data().item_definition("drying_fruit").unwrap().uses["delayed_transform"];
+        let UseRule::DelayedTransform(rule) = &action.rule else {
+            panic!("missing timer")
+        };
+        assert!(w.transform_target(from, &rule.change).is_none());
+        for (vessel, food, charges) in [
+            ("rock", "dry_fruit", Some(20)),
+            ("dehydrator_tray", "water", Some(20)),
+            ("dehydrator_tray", "rock", Some(20)),
+            ("dehydrator_tray", "dry_fruit", None),
+            ("dehydrator_tray", "dry_fruit", Some(0)),
+            (
+                "dehydrator_tray",
+                "dry_fruit",
+                Some(u32::from(u16::MAX) + 1),
+            ),
+        ] {
+            let mut bad = rule.clone();
+            bad.change.container = Some(vessel.into());
+            bad.change.target = food.into();
+            bad.change.target_charges = charges;
+            assert!(w.delayed_transform(id, &bad).is_none());
+        }
+        let mut full = w.clone();
+        let stone = full.place_single_by_id(BESIDE, "rock").unwrap();
+        full.nest(stone, id);
+        assert!(matches!(
+            full.delayed_transform(id, rule),
+            Some(Err(UseDenial::KeepsState))
+        ));
+        assert_eq!(full.nested(id).next().unwrap().id, stone);
+        w.items.last_id = u64::MAX - 1;
+        assert!(matches!(
+            w.delayed_transform(id, rule),
+            Some(Err(UseDenial::KeepsState))
+        ));
+        assert!(w.use_item(id, 0).is_err());
+        assert_eq!(w.items.last_id, u64::MAX - 1);
+        assert_eq!(w.instance(id).unwrap().kind, from);
+        assert_eq!(w.instances().count(), 1);
+        assert!(!w.holds_items(id));
     }
 
     /// Checks: released wave `0.209.0` hides `delayed_transform` from
@@ -131,9 +308,13 @@ mod tests {
     fn released_wave_hides_delayed_transform() {
         let mut w = world(Wave::of_release("0.209.0").unwrap());
         let hide = give(&mut w, "tanning_hide");
+        let tray = give(&mut w, "drying_fruit");
+        w.advance_time(28800 * MOVES_PER_TURN).unwrap();
         assert!(w
             .item_uses()
             .into_iter()
-            .all(|u| u.item != hide || u.action.action != "delayed_transform"));
+            .all(|u| ![hide, tray].contains(&u.item) || u.action.action != "delayed_transform"));
+        assert!(w.use_item(tray, 0).is_err());
+        assert!(!w.holds_items(tray));
     }
 }

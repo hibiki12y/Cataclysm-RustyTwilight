@@ -622,7 +622,12 @@ impl Catalog {
                 }
                 match &a.rule {
                     UseRule::Transform(rule) => Some(rule.target.as_str()),
-                    UseRule::DelayedTransform(rule) => Some(rule.change.target.as_str()),
+                    UseRule::DelayedTransform(rule) => Some(
+                        rule.change
+                            .container
+                            .as_deref()
+                            .unwrap_or(&rule.change.target),
+                    ),
                     UseRule::SetTransform(rule) if switched => Some(rule.change.target.as_str()),
                     UseRule::SetTransformed(rule) if switched => Some(rule.change.target.as_str()),
                     UseRule::FireweaponOff(rule) if switched => Some(rule.target_id.as_str()),
