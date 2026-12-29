@@ -1,3 +1,5 @@
+mod travel;
+
 use std::io::{self, IsTerminal, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -59,6 +61,21 @@ struct Actions {
 impl Actions {
     fn new(language: Language, session: &Session) -> Self {
         let mut entries = language.choices(session);
+        if let Some(pick) = travel::preview(session) {
+            let label = if session.at_travel_destination() {
+                language.text("목적지로 출발 확인", "Confirm travel to destination")
+            } else {
+                language.text("목적지까지 경로 미리보기", "Preview route to destination")
+            };
+            entries.insert(
+                0,
+                ActionItem {
+                    key: Some('W'),
+                    label: label.into(),
+                    pick,
+                },
+            );
+        }
         if !session.editing()
             && !session.conversation_prompt()
             && matches!(
@@ -314,6 +331,9 @@ impl Answered {
 #[derive(Default)]
 struct Keyboard {
     actions: Option<Actions>,
+    walk: Option<client::walk::Walk>,
+    /// The highlighted travel answer. No is always selected at first.
+    travel_yes: bool,
     answered: Option<Answered>,
     /// An event that was read to understand the one before it.
     ahead: Option<Event>,
@@ -372,6 +392,14 @@ impl Keyboard {
         }
         if self.held(key, waited, next)? {
             return Ok(None);
+        }
+        if let Some(question) = self.travel_question(session) {
+            return Ok(self.travel_answer(question, key, size));
+        }
+        if key.code == KeyCode::Char('W') && self.actions.is_none() && !too_small(size) {
+            if let Some(cmd) = travel::preview(session) {
+                return Ok(travel::plain_press(key).then_some(cmd));
+            }
         }
         let cmd = request(key, &mut self.actions, session, language, size);
         // Every command closes an open question.
@@ -559,7 +587,7 @@ fn interact<'a>(
     execute!(out, EnterAlternateScreen, Hide, DisableLineWrap)?;
     let mut keyboard = Keyboard::default();
     let mut slots = Slots::new(storage.manual.path);
-    let mut walk = None;
+    let mut idle = Duration::ZERO;
     loop {
         let size @ (cols, rows) = terminal::size()?;
         let frame = if too_small(size) {
@@ -570,7 +598,7 @@ fn interact<'a>(
         } else if let Some(menu) = &keyboard.actions {
             menu.frame(view.language, rows)
         } else {
-            view.frame(session, cols, rows)
+            keyboard.play_frame(&view, session, cols, rows)
         };
         queue!(out, MoveTo(0, 0), Clear(ClearType::All))?;
         out.write_all(frame.replace('\n', "\r\n").as_bytes())?;
@@ -578,17 +606,16 @@ fn interact<'a>(
 
         // Presses that arrived during the last command were not waited for.
         let ready = Instant::now();
-        // A car that drives itself takes the next turn when no key comes.
-        let driving = session.autodriving().is_some()
-            && session.question.is_none()
-            && keyboard.actions.is_none()
-            && slots.selected.is_none()
-            && !too_small(size);
-        let cmd = match keyboard.ahead.take() {
-            None if driving && !event::poll(TICK)? && !lost.load(Ordering::Relaxed) => {
+        // A queued input always wins, even when the next step is due now.
+        let wait = keyboard.stride_delay(session, &slots, size, ready);
+        let cmd = match (keyboard.ahead.take(), wait) {
+            (None, Some(delay)) if !event::poll(delay)? && !lost.load(Ordering::Relaxed) => {
+                // A timed step is not a new keypress. Count the whole wait
+                // between keys when filtering a held answer.
+                idle += ready.elapsed();
                 Command::Stride {}
             }
-            event => {
+            (event, _) => {
                 let event = match event {
                     Some(event) => event,
                     None => match next_event(&lost)? {
@@ -603,7 +630,7 @@ fn interact<'a>(
                     flip_language(&mut view, &mut keyboard.actions, session);
                     continue;
                 }
-                let waited = ready.elapsed();
+                let waited = std::mem::take(&mut idle) + ready.elapsed();
                 let next = |limit| event::poll(limit)?.then(event::read).transpose();
                 match keyboard.command(key, waited, next, session, view.language, size)? {
                     Some(cmd) => cmd,
@@ -614,7 +641,7 @@ fn interact<'a>(
         // The next frame says that a key was refused. Replays report an error.
         let desk = Desk {
             slots: &mut slots,
-            walk: &mut walk,
+            walk: &mut keyboard.walk,
             storage: &mut *storage,
         };
         busy.store(true, Ordering::Relaxed);

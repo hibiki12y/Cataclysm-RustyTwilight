@@ -389,10 +389,11 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
     if game.map_travel.confirm
         && !matches!(
             cmd,
-            Command::MapNote {
-                action: crate::map_notes::NoteAction::TravelAnswer { .. },
-                ..
-            }
+            Command::Quit {}
+                | Command::MapNote {
+                    action: crate::map_notes::NoteAction::TravelAnswer { .. },
+                    ..
+                }
         )
     {
         if matches!(cmd, Command::Back {} | Command::Press { key: Input::Esc }) {

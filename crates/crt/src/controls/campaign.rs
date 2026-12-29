@@ -113,6 +113,23 @@ impl Session<'_> {
         Ok(())
     }
 
+    /// Only a live scenario chart accepts private marks and walking routes.
+    pub(crate) fn scenario_chart_open(&self) -> bool {
+        self.mode == super::Mode::Overmap
+            && self.mission.scenario_world()
+            && !self.mission.phase.finished()
+            && self
+                .mission
+                .world
+                .in_wave(crt_core::gates::UI_OVERMAP_TRAVEL)
+    }
+
+    /// A second W asks only if the cursor still points at the preview.
+    pub(crate) fn at_travel_destination(&self) -> bool {
+        self.map_travel.path.last() == Some(&self.overmap_center())
+            && self.map_travel.error.is_none()
+    }
+
     /// Use the same note storage as older campaigns. Only the active map
     /// may be edited, and locating a note never reveals its terrain.
     pub(crate) fn map_note_action(
@@ -121,16 +138,7 @@ impl Session<'_> {
         action: crate::map_notes::NoteAction,
     ) -> Result<Option<crate::client::walk::Walk>> {
         use crate::map_notes::NoteAction;
-        ensure!(
-            self.mode == super::Mode::Overmap
-                && self.mission.scenario_world()
-                && !self.mission.phase.finished()
-                && self
-                    .mission
-                    .world
-                    .in_wave(crt_core::gates::UI_OVERMAP_TRAVEL),
-            "open the overmap first"
-        );
+        ensure!(self.scenario_chart_open(), "open the overmap first");
         let center = self.overmap_center();
         if action.is_search() {
             ensure!(at == center, "overmap cursor moved");

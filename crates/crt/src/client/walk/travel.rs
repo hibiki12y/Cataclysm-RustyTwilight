@@ -46,11 +46,11 @@ impl Itinerary {
 }
 
 impl Walk {
-    pub(in crate::client) fn is_chart_walk(&self) -> bool {
+    pub(crate) fn is_chart_walk(&self) -> bool {
         self.trip.is_some()
     }
 
-    pub(in crate::client) fn stop_question(&self) -> Option<u32> {
+    pub(crate) fn stop_question(&self) -> Option<u32> {
         self.trip.as_ref()?.confirm_stop
     }
 
@@ -65,6 +65,7 @@ impl Walk {
         let trip = route.trip.as_mut()?;
         if let Some(serial) = trip.confirm_stop {
             let stop = match *cmd {
+                Command::Quit {} => return None,
                 Command::AnswerStop { serial: id, yes } if id == serial => yes,
                 Command::Press {
                     key: Input::Char('Y'),
