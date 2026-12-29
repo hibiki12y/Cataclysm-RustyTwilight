@@ -200,7 +200,7 @@ impl Session<'_> {
     }
 
     /// A refusal of BN closes the menu and leaves its line in the log.
-    fn back_to_map(&mut self, result: Result<()>) -> Result<()> {
+    pub(super) fn back_to_map(&mut self, result: Result<()>) -> Result<()> {
         match result.map_err(|error| error.downcast::<Said>()) {
             Ok(()) => Ok(()),
             Err(Ok(Said(message))) => {

@@ -203,6 +203,28 @@ fn use_item_lists_the_tools_of_the_work_engine() {
     assert!(run.mission.world.instance(board).is_none());
 }
 
+/// What: a use that finds no target closes the menu and says why. Why: the
+/// browser showed only "That cannot be done right now." and kept the menu. How:
+/// choose "Cut metal" of a hacksaw, which also saws barrels, on a bare floor.
+#[test]
+fn a_refused_use_of_the_menu_says_why() {
+    let mut run = shelter();
+    let saw = give(&mut run, "hacksaw");
+    let mut desk = Table::new(&run);
+    open(&mut desk, &mut run, "apply");
+    select(&mut desk, &mut run, saw);
+    desk.press(Input::Enter, &mut run);
+    let page = current(&run, Language::En).unwrap();
+    assert_eq!(page.rows[0].cells[0], "Cut metal");
+    desk.press(Input::Enter, &mut run);
+    assert_eq!(run.mode, Mode::Move);
+    let last = run.visible_messages().last().unwrap().1;
+    assert_eq!(
+        last.message.text(Language::En),
+        "There is no metal to cut up nearby."
+    );
+}
+
 /// What: the columns of R and (. Why: BN tells what a book trains, for how
 /// long, and why it cannot be read, and the parts of a dismantled item. How:
 /// a book above the skill of the reader and one that anyone reads.
