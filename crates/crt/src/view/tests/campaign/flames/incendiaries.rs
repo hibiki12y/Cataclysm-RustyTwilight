@@ -33,12 +33,7 @@ fn incendiary_labels_fit_both_languages_and_sizes() {
         let actions: Vec<_> = panel.rows.iter().map(|r| r.cells[1].as_str()).collect();
         let details: Vec<_> = panel.rows.iter().map(|r| r.detail.as_str()).collect();
         let expected_actions = match lang {
-            Language::Ko => [
-                "심지에 불 붙이기",
-                "몸에 부딪쳐 깨기",
-                "안전핀 뽑기",
-                "불 붙이기",
-            ],
+            Language::Ko => ["불 붙이기", "몸에 부딪쳐 깨기", "핀 뽑기", "불 붙이기"],
             Language::En | Language::Loaded(_) => {
                 ["Light rag", "Smash on yourself", "Pull pin", "Light up"]
             }
