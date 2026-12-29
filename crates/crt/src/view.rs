@@ -2305,7 +2305,7 @@ impl View {
                         .and_then(|id| game.world.vehicle_autodrive_destination(id))
                         .map(|(_, at)| at);
                     let text = match goal {
-                        Some(at) if self.language == Language::Ko => format!(
+                        Some(at) if self.language.korean() => format!(
                             " 자동 주행 중 ({},{}) · 아무 키나 누르면 멈춥니다.",
                             at.x, at.y
                         ),

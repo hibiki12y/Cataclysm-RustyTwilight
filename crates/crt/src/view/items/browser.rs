@@ -215,11 +215,10 @@ impl View {
                 let all = line.count();
                 ChosenRow {
                     name: if count < all {
-                        match self.language {
-                            crate::view::Language::Ko => {
-                                format!("{all}개 중 {count}개 {name}")
-                            }
-                            _ => format!("{count} of {all} {name}"),
+                        if self.language.korean() {
+                            format!("{all}개 중 {count}개 {name}")
+                        } else {
+                            format!("{count} of {all} {name}")
                         }
                     } else if all > 1 {
                         format!("{all} {name}")
