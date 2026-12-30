@@ -5,11 +5,12 @@ mod tests;
 
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{
-    gates::COMBAT_LINE_OF_FIRE, Action, Direction, Monster, MonsterAttitude, Point, ShotAim, World,
+    gates::COMBAT_LINE_OF_FIRE, Action, Direction, Monster, MonsterAttitude, Outcome, Point,
+    ShotAim, World,
 };
 
 use super::{direction_for_key, step_key, Mode, Session};
-use crate::client::Attack;
+use crate::{client::Attack, messages::Message, view::marks::Tone};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -209,6 +210,24 @@ impl Session<'_> {
             self.aim = Some(cursor);
         }
         Ok(())
+    }
+
+    /// Why a live trigger press does nothing: the square is too far away. A
+    /// recorded one still closes the sight.
+    pub(crate) fn sight_refusal(&self, key: char) -> Option<Message> {
+        let cursor = self.aim.filter(|_| self.mode == Mode::Aim && key == '.')?;
+        let world = &self.mission.world;
+        let preview = match cursor.thrown {
+            Some(id) => world.throw_preview(id, cursor.target),
+            None => world.shot_preview(cursor.target),
+        };
+        matches!(preview, Err(Outcome::OutOfRange)).then(|| {
+            Message::new(
+                Tone::Warn,
+                "사거리 안의 다른 칸을 고르세요.",
+                "Choose another square in range.",
+            )
+        })
     }
 
     /// Only a live trigger press asks for consent. Cursor movement, paid

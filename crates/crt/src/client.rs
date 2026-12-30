@@ -873,6 +873,9 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
                     // The menu of the ledge answers in place of the step.
                 } else if game.step_warning(key).is_some() {
                     game.question = Some(Question::Step(key));
+                } else if let Some(message) = game.sight_refusal(key) {
+                    // The sight stays open for a nearer square.
+                    game.observe_message(message);
                 } else if let Some(attack) = game.attack_warning(key) {
                     game.question = Some(Question::Attack(attack));
                 } else {

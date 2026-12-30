@@ -7,6 +7,7 @@ use crate::{
     },
     controls::gear_testing::give,
 };
+use crt_core::Point;
 
 fn choose(desk: &mut Table, run: &mut Session<'static>, action: &str, id: u64) {
     desk.done(Command::Action { id: action.into() }, run);
@@ -97,6 +98,38 @@ fn medicine_is_taken_from_the_hand() {
     assert_eq!(give(&mut copy, "aspirin"), id);
     copy.replay(run.commands()).unwrap();
     assert_same(&run, &copy, "medicine in the hand");
+}
+
+/// What: a throw at a square that is too far away says so, and the sight
+/// stays open.
+/// Why: the sight closed with no word and no time spent.
+/// How: aim a stone far beyond any arm and press the trigger.
+#[test]
+fn a_throw_out_of_range_keeps_the_sight() {
+    let mut run = shelter();
+    let id = give(&mut run, "rock");
+    let mut desk = Table::new(&run);
+    choose(&mut desk, &mut run, "throw", id);
+    let here = run.mission.world.player();
+    let far = Point {
+        x: if here.x >= 45 {
+            here.x - 45
+        } else {
+            here.x + 45
+        },
+        y: here.y,
+    };
+    run.aim.as_mut().unwrap().target = far;
+    let before = (run.mission.world.elapsed_moves(), run.commands().to_owned());
+    desk.press(Input::Enter, &mut run);
+    assert_eq!(run.aim.map(|aim| aim.target), Some(far));
+    let (_, last) = run.visible_messages().next().unwrap();
+    assert_eq!(
+        last.message.text(Language::En),
+        "Choose another square in range."
+    );
+    let after = (run.mission.world.elapsed_moves(), run.commands().to_owned());
+    assert_eq!(before, after);
 }
 
 /// What: the panel of the terminal client names the key that takes a jacket
