@@ -812,7 +812,7 @@ fn an_earlier_campaign_holds_no_goods_for_tuition() {
 /// What: the barkeeper of the Tacoma ranch sells drinks in full containers.
 /// Why: all goods of this shop are liquids, and without containers it had
 /// only money. How: pay for one of each drink with knives, look into what
-/// was handed over, and save and load. Release 0.211.0 keeps the empty shop.
+/// was handed over, and save and load. Release 0.215.0 keeps the empty shop.
 #[test]
 fn a_bar_sells_full_bottles() {
     let setup = Setup::new(BARKEEP);
@@ -849,7 +849,7 @@ fn a_bar_sells_full_bottles() {
     }
     setup.resume(&w);
 
-    let wave = Wave::of_release("0.211.0").unwrap();
+    let wave = Wave::of_release("0.215.0").unwrap();
     let old = Setup { wave, ..setup }.start();
     let goods = &old.npc(ID).unwrap().stock;
     assert!(drinks.iter().all(|name| !goods.contains_key(name)));

@@ -270,7 +270,7 @@ fn goods_that_cannot_be_sold_are_drawn_again() {
 /// What: a shop buys liquids in their default container. Why: BN fills it to
 /// the brim and counts both prices. How: a flask of 20 cents holds four
 /// spirits of 25 cents, so 300 cents buy three of them. Games of release
-/// 0.211.0 draw liquids again, until the shop stays without goods.
+/// 0.215.0 draw liquids again, until the shop stays without goods.
 #[test]
 fn a_liquid_comes_in_its_container() {
     let w = shop("distiller");
@@ -279,7 +279,7 @@ fn a_liquid_comes_in_its_container() {
     assert_eq!(bottle.size(), (1_000, 14_000));
     assert_eq!(stock(&w), [("spirit", 3)]);
     assert!(w.bottle("water").is_none() && w.bottle("flask").is_none());
-    let mut old = town(Some(Wave::of_release("0.211.0").unwrap()));
+    let mut old = town(Some(Wave::of_release("0.215.0").unwrap()));
     old.spawn_npc("distiller", Point { x: 2, y: 0 }).unwrap();
     assert_eq!(stock(&old), []);
 }
