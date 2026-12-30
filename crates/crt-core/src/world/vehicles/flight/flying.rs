@@ -5,9 +5,10 @@ use crate::{
     catalog::checkout::checkout,
     overmap::Vertical,
     vehicles::{Blocker, VehicleAction},
-    Calendar, Cell, Direction, Map, MapLibrary, Point, Survivor, Wave, World,
+    Calendar, Cell, Direction, FieldKind, Map, MapLibrary, Point, Survivor, Wave, World,
 };
 use anyhow::{Context, Result};
+use std::collections::BTreeSet;
 
 const AT: Point = Point { x: 30, y: 30 };
 const UP: VehicleAction = Climb { up: true };
@@ -586,8 +587,10 @@ fn the_autopilot_flies_what_can_hover() -> Result<()> {
     };
     let before = fuel(&p);
     let mut stop = None;
+    let mut fastest = 0;
     for _ in 0..80 {
         stop = p.world.step_autodrive(1)?;
+        fastest = fastest.max(p.speed());
         p.reload()?;
         assert_eq!(p.height(), 2);
         if stop.is_some() {
@@ -596,6 +599,7 @@ fn the_autopilot_flies_what_can_hover() -> Result<()> {
     }
     assert_eq!(stop, Some(super::super::AutodriveStop::Arrived));
     assert_eq!(p.world.vehicle(1).context("craft")?.origin, goal);
+    assert!((4..=30).contains(&fastest), "{fastest}");
     assert!(fuel(&p) < before);
     p.wait(2)?;
     assert_eq!((p.height(), p.speed()), (2, 0));
@@ -663,6 +667,68 @@ fn older_games_stay_on_the_ground() -> Result<()> {
         assert!(w.vehicle_action(id, UP).is_err());
         assert_eq!(serde_json::to_string(&w.snapshot()?)?, before);
     }
+    Ok(())
+}
+
+/// What: smoke halfway down hides the ground behind it, and nothing else.
+/// Why: a look passes floors of plain air without a test, so a floor with
+/// anything in it must not count as one. How: fly three floors up, count the
+/// ground in view, put thick smoke on the floor below and count again.
+#[test]
+fn smoke_under_a_helicopter_hides_the_ground() -> Result<()> {
+    let mut field = field();
+    field.enable_environment(Calendar::default(), 42)?;
+    let mut p = Pilot::over(field, "2seater2", (AT, Direction::North), 100)?;
+    for _ in 0..3 {
+        p.act(UP)?;
+    }
+    let mut world = p.world;
+    let seen = |world: &World<'static>| -> BTreeSet<Point> {
+        let below = world.gaze().openings();
+        below.iter().map(|o| o.at).collect()
+    };
+    let clear = seen(&world);
+    let home = world.active_zone().to_owned();
+    let under = world
+        .floor_id(&home, Vertical::Down)
+        .context("floor below")?;
+    let at = Point {
+        x: world.player.x + 6,
+        y: world.player.y,
+    };
+    let smoke = world.with_parked_area(&under, |w| w.thicken_field(at, FieldKind::Smoke, 3));
+    smoke.context("parked floor")??;
+    let hazy = seen(&world);
+    assert!(hazy.len() < clear.len() && hazy.len() * 10 > clear.len() * 9);
+    assert!(hazy.is_subset(&clear));
+    for &p in clear.difference(&hazy) {
+        assert!(p.x > world.player.x, "{p:?} is behind the eyes");
+    }
+    Ok(())
+}
+
+/// What: a neighbour whose floor is only air is not drawn, and a drawing would
+/// show the same. Why: looking across a border drew every floor of the air at
+/// full speed. How: ask for the drawing of the floors above the start and its
+/// neighbours, and compare each that counts as air.
+#[test]
+fn a_floor_of_air_needs_no_drawing() -> Result<()> {
+    let (_, world, _, maps) = new_world()?;
+    let [x, y, _] = world.map().native.as_ref().context("native")?.origin;
+    let mut plain = 0;
+    for (dx, dy, z) in [-120, 0, 120]
+        .into_iter()
+        .flat_map(|dx| [-120, 0, 120].map(|dy| (dx, dy)))
+        .flat_map(|(dx, dy)| [1, 2, 5].map(|z| (dx, dy, z)))
+    {
+        let origin = [x + dx, y + dy, z];
+        if world.all_air(origin) {
+            let drawn = world.scenario_preview(maps, origin).context("drawing")?;
+            assert_eq!(*drawn.palette, [("t_open_air".to_owned(), None)]);
+            plain += 1;
+        }
+    }
+    assert!(plain >= 9, "{plain}");
     Ok(())
 }
 

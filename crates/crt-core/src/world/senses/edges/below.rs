@@ -28,6 +28,8 @@ enum Level<'w, 'a> {
         area: Arc<EdgeArea>,
         palette: Vec<Cell<'a>>,
     },
+    /// Nothing but open air, which needs no drawing.
+    Air(Cell<'a>),
     Unknown,
 }
 
@@ -42,6 +44,7 @@ impl<'a> Level<'_, 'a> {
                     .and_then(|&c| palette.get(usize::from(c)))
                     .copied()
             }
+            Self::Air(cell) => Some(*cell),
             Self::Unknown => None,
         }
     }
@@ -53,7 +56,8 @@ impl<'a> Level<'_, 'a> {
                 let i = usize::from(p.y) * usize::from(area.width) + usize::from(p.x);
                 area.lights.get(i).copied()
             }
-            Self::Unknown => None,
+            // Nobody looks at the air itself.
+            Self::Air(_) | Self::Unknown => None,
         }
     }
 }
@@ -125,6 +129,12 @@ impl<'w, 'a> Shaft<'w, 'a> {
             return Level::Visited { id, map, lights };
         }
         let data = world.map.catalog();
+        if let Some(terrain) = data.terrain("t_open_air").filter(|_| world.all_air(origin)) {
+            return Level::Air(Cell {
+                terrain,
+                furniture: None,
+            });
+        }
         world
             .scenario_preview(maps, origin)
             .map_or(Level::Unknown, |area| {

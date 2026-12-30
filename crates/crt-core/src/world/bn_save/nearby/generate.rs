@@ -170,6 +170,12 @@ impl Atlas {
         Ok(())
     }
 
+    /// Whether any overmap terrain in an area is not one of these.
+    fn describes(&self, [x, y, z]: Abs, plain: &[&str]) -> bool {
+        let (x, y) = (x.div_euclid(24), y.div_euclid(24));
+        (0..OMTS).any(|dy| (0..OMTS).any(|dx| !plain.contains(&self.label([x + dx, y + dy, z]))))
+    }
+
     /// The terrain of one overmap terrain square. An overmap that BN never made has
     /// BN's default layers: field on the ground, rock below it and air above.
     fn label(&self, [x, y, z]: Abs) -> &str {
@@ -805,16 +811,15 @@ impl<'a> World<'a> {
     pub(in crate::world) fn described_floor(&self, zone: &str, dir: Vertical) -> Option<bool> {
         let unsaved = self.unsaved.as_ref()?;
         let origin = self.zone_map(zone)?.native.as_ref()?.origin;
-        let [x, y, z] = adjacent(origin, usize::from(dir == Vertical::Up));
-        let (x, y) = (x.div_euclid(24), y.div_euclid(24));
-        Some((0..OMTS).any(|dy| {
-            (0..OMTS).any(|dx| {
-                !matches!(
-                    unsaved.atlas.label([x + dx, y + dy, z]),
-                    "open_air" | "empty_rock"
-                )
-            })
-        }))
+        let next = adjacent(origin, usize::from(dir == Vertical::Up));
+        Some(unsaved.atlas.describes(next, &["open_air", "empty_rock"]))
+    }
+
+    /// Whether the overmap has nothing but open air in this area.
+    pub(in crate::world) fn all_air(&self, origin: Abs) -> bool {
+        self.unsaved
+            .as_ref()
+            .is_some_and(|u| !u.atlas.describes(origin, &["open_air"]))
     }
 
     /// Draw the floor over or under a visited area from the overmap. `None`

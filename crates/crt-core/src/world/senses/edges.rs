@@ -80,7 +80,7 @@ pub(in crate::world) struct EdgeArea {
     origin: [i32; 3],
     optics: Optics,
     width: u16,
-    palette: Vec<(String, Option<String>)>,
+    pub(in crate::world) palette: Vec<(String, Option<String>)>,
     cells: Vec<u16>,
     lights: Vec<Light>,
 }

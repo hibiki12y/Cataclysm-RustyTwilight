@@ -86,13 +86,54 @@ impl<'a> World<'a> {
     }
 
     fn openings_with(&self, pass: Option<&SightPass>) -> Vec<Opening<'a>> {
+        let mut found = Vec::new();
+        self.glance_down(pass, |id, map, p, depth, glance| {
+            found.extend(self.look_down(id, map, p, depth, glance));
+        });
+        found
+    }
+
+    /// Which floors are nothing but clear air around `from`. A look passes
+    /// them without a test.
+    fn clear_floors(
+        &self,
+        floors: &[String],
+        maps: &[&Map<'a>],
+        from: Point,
+        range: u16,
+    ) -> Vec<bool> {
+        let clear = |level: usize| {
+            let map = maps[level];
+            let mut last = None;
+            self.environment
+                .as_ref()
+                .map_or(true, |e| e.bare_on(&floors[level], level == 0))
+                && square(map, from, range).all(|p| {
+                    map.at(p).is_some_and(|c| {
+                        let same = last.is_some_and(|t| std::ptr::eq(t, c.terrain));
+                        let air = c.furniture.is_none()
+                            && (same || c.transparent() && has_flag(c, "NO_FLOOR"));
+                        last = Some(c.terrain);
+                        air
+                    })
+                })
+        };
+        (0..maps.len()).map(clear).collect()
+    }
+
+    /// Call `see` for every square of a lower floor that is in view.
+    fn glance_down(
+        &self,
+        pass: Option<&SightPass>,
+        mut see: impl FnMut(&str, &Map<'a>, Point, u8, Glance),
+    ) {
         if !self.in_wave(gates::W_OPEN_VIEW) || self.zones.parked.is_empty() {
-            return Vec::new();
+            return;
         }
         let floors = self.floors_below();
         let maps: Vec<&Map<'a>> = floors.iter().filter_map(|id| self.zone_map(id)).collect();
         if maps.len() < 2 {
-            return Vec::new();
+            return;
         }
         let built;
         let pass = match pass {
@@ -114,10 +155,13 @@ impl<'a> World<'a> {
         };
         let daylight = self.daylight();
         let mut lights: Vec<Option<Vec<field::Light>>> = vec![None; maps.len()];
-        let mut found = Vec::new();
+        let clear = self.clear_floors(&floors, &maps, from, limit.min(VIEW));
         for p in square(&self.map, from, limit.min(VIEW)) {
             let mut depth = 0;
-            while depth + 1 < maps.len() && open(maps[depth], maps.get(depth + 1).copied(), p) {
+            while depth + 1 < maps.len()
+                && (clear[depth] && clear[depth + 1]
+                    || open(maps[depth], maps.get(depth + 1).copied(), p))
+            {
                 depth += 1;
             }
             // Down to the first floor. Air over an unvisited floor stays air.
@@ -125,7 +169,7 @@ impl<'a> World<'a> {
             if depth == 0 || floorless || p == from || maps[depth].at(p).is_none() {
                 continue;
             }
-            if !self.clear_down(from, &floors, &maps, p, depth) {
+            if !self.clear_down(from, (&floors, &maps, &clear), p, depth) {
                 continue;
             }
             let (id, map) = (floors[depth].as_str(), maps[depth]);
@@ -153,20 +197,19 @@ impl<'a> World<'a> {
                 light,
                 blind,
             };
-            if let Some(opening) = self.look_down(id, map, p, depth as u8, sight) {
-                found.push(opening);
+            if self.zones.parked.contains_key(id) {
+                see(id, map, p, depth as u8, sight);
             }
         }
-        found
     }
 
     /// Whether the straight line to the square `depth` floors down passes
-    /// only through air and clear squares (`is_3d_clear`).
+    /// only through air and clear squares (`is_3d_clear`). Floors that
+    /// are `clear` have nothing else.
     fn clear_down(
         &self,
         from: Point,
-        floors: &[String],
-        maps: &[&Map<'a>],
+        (floors, maps, clear): (&[String], &[&Map<'a>], &[bool]),
         to: Point,
         depth: usize,
     ) -> bool {
@@ -181,6 +224,9 @@ impl<'a> World<'a> {
         for level in 0..k {
             let p = point(2 * level + 1, 2 * k);
             let level = level as usize;
+            if clear[level] && clear.get(level + 1) == Some(&true) {
+                continue;
+            }
             if !open(maps[level], maps.get(level + 1).copied(), p) {
                 return false;
             }
@@ -190,6 +236,9 @@ impl<'a> World<'a> {
         (1..steps).all(|s| {
             let t = s as f32 / total;
             let level = ((k as f32 * t - 0.5).ceil().max(0.) as usize).min(depth);
+            if clear[level] {
+                return true;
+            }
             let p = Point {
                 x: (f32::from(from.x) + dx as f32 * t).round() as u16,
                 y: (f32::from(from.y) + dy as f32 * t).round() as u16,
@@ -259,31 +308,29 @@ impl<'a> World<'a> {
     /// Keep what was seen below in the memory of its floor, for the day the
     /// survivor walks there.
     pub(super) fn remember_openings(&mut self) {
-        let seen = self.openings();
-        if seen.is_empty() {
+        let mut news: Vec<(u8, u32, char)> = Vec::new();
+        self.glance_down(None, |id, map, p, depth, _| {
+            let furniture = map.at(p).and_then(|c| c.furniture);
+            let symbol = furniture
+                .map(|f| f.symbol)
+                .or_else(|| map.terrain_symbol(p));
+            let i = index(map, p);
+            let trace = self.senses.as_ref().and_then(|s| s.parked.get(id));
+            if let (Some(symbol), Some(trace)) = (symbol, trace) {
+                if trace.memory.get(&i) != Some(&symbol) {
+                    news.push((depth, i, symbol));
+                }
+            }
+        });
+        if news.is_empty() {
             return;
         }
         let floors = self.floors_below();
-        for opening in seen {
-            let id = &floors[usize::from(opening.depth)];
-            let Some(map) = self.zone_map(id) else {
-                continue;
-            };
-            let Some(symbol) = opening
-                .cell
-                .furniture
-                .map(|f| f.symbol)
-                .or_else(|| map.terrain_symbol(opening.at))
-            else {
-                continue;
-            };
-            let i = index(map, opening.at);
-            let Some(trace) = self.senses.as_mut().and_then(|s| s.parked.get_mut(id)) else {
-                continue;
-            };
-            if trace.memory.get(&i) != Some(&symbol) {
-                std::sync::Arc::make_mut(trace).memory.insert(i, symbol);
-            }
+        let traces = &mut self.senses.as_mut().expect("checked").parked;
+        for (depth, i, symbol) in news {
+            let trace = traces.get_mut(&floors[usize::from(depth)]);
+            let trace = trace.expect("checked");
+            std::sync::Arc::make_mut(trace).memory.insert(i, symbol);
         }
     }
 }

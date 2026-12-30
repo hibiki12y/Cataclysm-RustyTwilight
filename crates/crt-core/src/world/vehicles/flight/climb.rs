@@ -276,6 +276,19 @@ impl World<'_> {
         }
     }
 
+    /// How many monsters and residents of the active floor are on the squares
+    /// of a vehicle.
+    fn bodies_in(&self, v: &Vehicle) -> usize {
+        let monsters = self
+            .zombies
+            .iter()
+            .filter(|m| m.hp > 0 && v.occupies(m.position));
+        let people = self
+            .npcs()
+            .filter(|n| n.alive() && n.zone == v.zone && v.occupies(n.position));
+        monsters.count() + people.count()
+    }
+
     /// A monster or a resident on a square of another floor.
     fn body_on(&self, zone: &str, p: Point) -> Option<Blocker> {
         let monsters = self.zones.parked.get(zone).map(|z| &z.monsters);
@@ -306,7 +319,12 @@ impl World<'_> {
         let load = self
             .aircraft(v, data)
             .map_or(0, |flight| flight.cruise_load(up));
+        let aboard = self.bodies_in(v);
         self.fly_to_floor(v, data, &next, report)?;
+        if !up && self.bodies_in(v) > aboard {
+            // The floor below has caught up, and somebody walked there.
+            return Err(ClimbRefusal::Obstacle.into());
+        }
         self.sweep_air();
         self.burn_aloft(v, data, load)?;
         self.systems()

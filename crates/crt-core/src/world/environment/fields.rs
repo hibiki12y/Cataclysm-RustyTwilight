@@ -480,6 +480,15 @@ impl Environment {
         self.here.light_from(map, glowing, to, optics)
     }
 
+    /// Whether a floor has no field at all.
+    pub(in crate::world) fn bare_on(&self, id: &str, active: bool) -> bool {
+        if active {
+            self.here.cells.is_empty()
+        } else {
+            self.parked.get(id).map_or(true, |f| f.cells.is_empty())
+        }
+    }
+
     /// Whether the smoke of one floor lets a look pass this square.
     pub(in crate::world) fn clear_on(
         &self,
