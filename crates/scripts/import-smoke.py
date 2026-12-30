@@ -1096,7 +1096,7 @@ def check_salvage(continued, replay, check_reload, origin, resumed):
         (
             "overloaded",
             [*origin, "--manual-pickup", "--dangerous-pickups"],
-            "dd" + pickup,
+            BASIC + "dd" + pickup,
             lifted,
         ),
     ):
