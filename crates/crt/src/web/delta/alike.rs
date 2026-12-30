@@ -29,12 +29,26 @@ pub(super) enum Shown {
     },
 }
 
-/// One entry of `mem`: `[x, y, glyph]` or `[glyph, squares]`.
+/// What the survivor remembers of a square besides its letter. It ends the
+/// entry: nothing, `0` or `terrain, furniture`.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Was {
+    Unknown,
+    /// The ground and the furniture that the browser has for this square.
+    Kept,
+    Kind(WireSprite, Option<WireSprite>),
+}
+
+/// One entry of `mem`: `[x, y, glyph]` or `[glyph, squares]`, then `Was`.
 #[derive(Serialize)]
 #[serde(untagged)]
 pub(super) enum Remembered {
     One(u16, u16, char),
     Alike(char, Vec<i64>),
+    OneKept(u16, u16, char, u8),
+    AlikeKept(char, Vec<i64>, u8),
+    OneKind(u16, u16, char, WireSprite, Option<WireSprite>),
+    AlikeKind(char, Vec<i64>, WireSprite, Option<WireSprite>),
 }
 
 /// Squares are counted along the rows of the map. A number from zero up goes
@@ -106,18 +120,50 @@ pub(super) fn group_shown(cells: Vec<WireCell>, width: u16) -> Vec<Shown> {
     out
 }
 
-pub(super) fn group_memory(mem: Vec<(u16, u16, char)>, width: u16) -> Vec<Remembered> {
-    let mut alike: BTreeMap<char, Vec<Point>> = BTreeMap::new();
-    for (x, y, glyph) in mem {
-        alike.entry(glyph).or_default().push(Point { x, y });
+/// The entries of the remembered squares, alike ones together if `group` is on.
+/// A square comes with whether the browser has its ground and furniture.
+pub(super) fn group_memory(mem: Vec<(WireCell, bool)>, width: u16, group: bool) -> Vec<Remembered> {
+    let one = |Point { x, y }, glyph, was| match was {
+        Was::Unknown => Remembered::One(x, y, glyph),
+        Was::Kept => Remembered::OneKept(x, y, glyph, 0),
+        Was::Kind(terrain, furniture) => Remembered::OneKind(x, y, glyph, terrain, furniture),
+    };
+    let mut alike: BTreeMap<(char, Was), Vec<Point>> = BTreeMap::new();
+    let mut out = Vec::new();
+    for (cell, kept) in mem {
+        let WireCell::Memory {
+            at,
+            glyph,
+            terrain,
+            furniture,
+        } = cell
+        else {
+            continue;
+        };
+        let was = match terrain {
+            None => Was::Unknown,
+            Some(_) if kept => Was::Kept,
+            Some(terrain) => Was::Kind(terrain, furniture),
+        };
+        if group {
+            alike.entry((glyph, was)).or_default().push(at);
+        } else {
+            out.push(one(at, glyph, was));
+        }
     }
-    alike
-        .into_iter()
-        .map(|(glyph, mut at)| match at[..] {
-            [Point { x, y }] => Remembered::One(x, y, glyph),
-            _ => Remembered::Alike(glyph, squares(&mut at, width)),
-        })
-        .collect()
+    out.extend(
+        alike
+            .into_iter()
+            .map(|((glyph, was), mut at)| match (&at[..], was) {
+                (&[at], was) => one(at, glyph, was),
+                (_, Was::Unknown) => Remembered::Alike(glyph, squares(&mut at, width)),
+                (_, Was::Kept) => Remembered::AlikeKept(glyph, squares(&mut at, width), 0),
+                (_, Was::Kind(terrain, furniture)) => {
+                    Remembered::AlikeKind(glyph, squares(&mut at, width), terrain, furniture)
+                }
+            }),
+    );
+    out
 }
 
 #[cfg(test)]

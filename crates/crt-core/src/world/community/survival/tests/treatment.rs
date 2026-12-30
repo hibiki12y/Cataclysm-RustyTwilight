@@ -441,6 +441,7 @@ fn resident_remedy_replays_distant_bleeds_after_placement() {
         w.enable_combat().unwrap();
         let rag = give(&mut w, "rag");
         w.map.native = Some(std::sync::Arc::new(crate::map::NativeFloor {
+            bare: Default::default(),
             origin,
             saved: !0,
             connections: [0; 6],
