@@ -1,6 +1,9 @@
 //! Building on an adjacent tile from a data-defined blueprint. The work spends
 //! the same physical components and tool charges as crafting.
 
+// Aircraft and vehicles with several decks call it.
+#[allow(dead_code)]
+pub(in crate::world) mod aloft;
 mod bare;
 mod deconstruct;
 pub use deconstruct::{Piece, TakedownBlock, TakedownChange, TakedownFailure, Takedowned};

@@ -888,8 +888,9 @@ impl<'a> World<'a> {
         let aligned = next.width() == map.width()
             && next.height() == map.height()
             && next.native.is_some() == map.native.is_some()
-            && next.floor_sections.is_empty()
-            && map.floor_sections.is_empty()
+            // The sections of a drawn area line up with those above it.
+            && (map.native.is_some() && self.in_wave(super::gates::V_FLIGHT)
+                || next.floor_sections.is_empty() && map.floor_sections.is_empty())
             && self
                 .settlement
                 .as_ref()

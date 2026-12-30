@@ -285,13 +285,63 @@ impl World<'_> {
         }
     }
 
+    /// Where the area with this id lies. The inverse of `native_zone_name`.
+    pub(in crate::world) fn native_zone_origin(&self, id: &str) -> Option<Abs> {
+        let start = self
+            .zone_map(self.initial_zone_id())?
+            .native
+            .as_ref()?
+            .origin;
+        let mut rest = id.strip_prefix("bn/")?.split('/').map(str::parse::<i32>);
+        let first = rest.next()?.ok()?;
+        let origin = match (rest.next(), rest.next()) {
+            (None, _) => [start[0], start[1], first],
+            (Some(y), Some(z)) => [first, y.ok()?, z.ok()?],
+            _ => return None,
+        };
+        let aligned = (0..2).all(|i| {
+            origin[i].unsigned_abs() <= 2_000_000_000
+                && origin[i].abs_diff(start[i]) % u32::from(SIDE) == 0
+        });
+        (aligned && (-10..=10).contains(&origin[2]) && self.native_zone_name(origin, start) == id)
+            .then_some(origin)
+    }
+
+    /// The id of the area over or under a visited one, visited or not.
+    pub(in crate::world) fn native_floor_id(&self, zone: &str, dir: Vertical) -> Option<String> {
+        let start = self
+            .zone_map(self.initial_zone_id())?
+            .native
+            .as_ref()?
+            .origin;
+        let origin = self.zone_map(zone)?.native.as_ref()?.origin;
+        let next = adjacent(origin, usize::from(dir == Vertical::Up));
+        (-10..=10)
+            .contains(&next[2])
+            .then(|| self.native_zone_name(next, start))
+    }
+
+    /// Whether somebody can have come to this area through the air. The
+    /// borders and the stairs of the others must join them to the start.
+    fn reached_by_air(&self, id: &str, origin: Abs) -> bool {
+        self.in_wave(crate::world::gates::V_FLIGHT)
+            && (self.is_bare_floor(id) || self.drew_area(origin))
+    }
+
     pub(crate) fn validate_native_floors(&self) -> Result<()> {
+        self.join_native_floors(None)
+    }
+
+    /// `walked` is a new area that nobody can fly to yet, so only its own
+    /// stairs and borders can join it to the others.
+    pub(super) fn join_native_floors(&self, walked: Option<Abs>) -> Result<()> {
         let start = self
             .zone_map(self.initial_zone_id())
             .and_then(|m| m.native.as_ref())
             .context("missing native start")?
             .origin;
         let mut maps = BTreeMap::new();
+        let mut flown = BTreeSet::new();
         for id in self.visited_zones() {
             let map = self.zone_map(id).context("missing BN floor")?;
             let area = map.native.as_ref().context("missing BN origin")?;
@@ -301,6 +351,9 @@ impl World<'_> {
                     && maps.insert(area.origin, area.connections).is_none(),
                 "invalid BN area"
             );
+            if self.reached_by_air(id, area.origin) {
+                flown.insert(area.origin);
+            }
         }
         let mut seen = BTreeSet::from([start]);
         let mut pending = vec![start];
@@ -315,9 +368,12 @@ impl World<'_> {
                 } else {
                     mask
                 };
+                let by_air = (flown.contains(&origin) || flown.contains(&to))
+                    && walked != Some(origin)
+                    && walked != Some(to);
                 if maps
                     .get(&to)
-                    .is_some_and(|links| mask & links[side ^ 1] != 0)
+                    .is_some_and(|links| mask & links[side ^ 1] != 0 || by_air)
                     && seen.insert(to)
                 {
                     pending.push(to);

@@ -298,6 +298,11 @@ impl WorldSnapshot {
         self.zones.iter().map(|area| area.id.as_str())
     }
 
+    /// Whether no map describes this floor. Its record rebuilds it.
+    fn made(&self, id: &str) -> bool {
+        self.settlement.as_ref().is_some_and(|s| s.made(id))
+    }
+
     pub fn elapsed_moves(&self) -> u64 {
         self.elapsed_moves
     }
@@ -555,7 +560,11 @@ impl<'a> World<'a> {
             "changed BN animal follower rules"
         );
         ensure!(
-            !native || self.visited_zones().eq(s.visited_zones()),
+            !native
+                || self
+                    .visited_zones()
+                    .filter(|id| !self.is_bare_floor(id))
+                    .eq(s.visited_zones().filter(|id| !s.made(id))),
             "changed BN floor set"
         );
         ensure!(
@@ -641,10 +650,12 @@ impl<'a> World<'a> {
         let mut generated_zones = std::collections::BTreeMap::new();
         for area in &s.zones {
             let slot = prepared.next().flatten();
-            let initial = if native {
-                self.native_source(&area.id)?
-            } else if let Some(made) = next.bare_floor_world(&area.id)? {
+            let initial = if let Some(made) =
+                next.bare_floor_world(&area.id, self.native_zone_origin(&area.id))?
+            {
                 made
+            } else if native {
+                self.native_source(&area.id)?
             } else if area.id == initial_zone {
                 self.clone()
             } else {
@@ -796,6 +807,7 @@ impl<'a> World<'a> {
         next.validate_conjurations()?;
         next.check_held_drinks()?;
         next.restore_vehicles(s.vehicles.as_ref())?;
+        next.check_footing()?;
         next.validate_companion_orders()?;
         next.validate_carriers()?;
         if s.elapsed_moves == 0 && self.items.native_inventory && self.tank_liquids_enabled() {

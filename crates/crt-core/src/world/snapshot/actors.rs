@@ -494,6 +494,8 @@ impl Area {
         // deliberately omit statistics and only need the verified tile.
         ensure!(
             initial.map.standing_cost(self.player).is_some()
+                || world.may_hover(&initial.map, self.player)
+                || !active && world.is_bare_floor(&self.id)
                 || world.on_exhumed_grave(&self.id, &initial.map, self.player)
                     && world.statistics().is_some_and(|stats| {
                         stats.rows().any(|(event, count)| {

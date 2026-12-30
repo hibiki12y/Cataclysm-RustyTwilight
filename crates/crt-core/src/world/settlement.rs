@@ -194,6 +194,11 @@ fn range(a: Point, b: Point) -> u16 {
 }
 
 impl Settlement {
+    /// Whether the record of this zone says that no map describes it.
+    pub(super) fn made(&self, id: &str) -> bool {
+        self.zones.get(id).is_some_and(|s| s.bare.is_some())
+    }
+
     /// A nested mapgen tile that supplies both layers supersedes the
     /// entire construction edit. Keep crops, tanks and live grid devices
     /// in place until the survivor can safely move them.

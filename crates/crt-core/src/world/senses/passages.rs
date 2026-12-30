@@ -49,6 +49,10 @@ impl Passage {
         }
     }
 
+    pub(super) fn leads_to(&self, id: &str) -> bool {
+        self.upper == id || self.lower == id
+    }
+
     fn open(&self, ramps: bool, upper: &Map<'_>, lower: &Map<'_>) -> bool {
         let (Some(a), Some(b)) = (
             LevelCoord::on_map(&self.upper, upper),

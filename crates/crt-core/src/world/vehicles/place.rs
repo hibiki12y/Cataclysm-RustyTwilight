@@ -401,6 +401,12 @@ impl World<'_> {
         }
     }
 
+    pub(in crate::world) fn forget_vehicle_zone(&mut self, id: &str) {
+        if let Some(fleet) = &mut self.fleet {
+            fleet.state.populated.remove(id);
+        }
+    }
+
     /// Remember empty areas too. A missing record could duplicate a wreck
     /// after driving it out of its original zone and returning on foot.
     pub fn validate_vehicle_zones(&self) -> Result<()> {

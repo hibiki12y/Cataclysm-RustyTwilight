@@ -1439,6 +1439,19 @@ impl World<'_> {
         }
     }
 
+    /// Whether a flight of stairs or a ramp that somebody took leads here.
+    pub(in crate::world) fn passage_from(&self, id: &str) -> bool {
+        self.senses
+            .as_ref()
+            .is_some_and(|s| s.passages.iter().any(|p| p.leads_to(id)))
+    }
+
+    pub(in crate::world) fn forget_senses(&mut self, id: &str) {
+        if let Some(s) = &mut self.senses {
+            s.parked.remove(id);
+        }
+    }
+
     pub(super) fn change_senses_zone(&mut self, old: &str, new: &str) {
         let Some(s) = &mut self.senses else { return };
         let mut past = std::mem::take(&mut s.here);

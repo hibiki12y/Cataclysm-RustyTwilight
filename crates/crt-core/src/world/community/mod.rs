@@ -1029,6 +1029,12 @@ impl World<'_> {
         }
     }
 
+    pub(in crate::world) fn forget_community(&mut self, id: &str) {
+        if let Some(c) = &mut self.community {
+            c.state.populated.remove(id);
+        }
+    }
+
     pub fn validate_resident_zones(&self) -> Result<()> {
         if let Some(c) = &self.community {
             ensure!(

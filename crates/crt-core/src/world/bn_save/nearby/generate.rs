@@ -621,6 +621,17 @@ impl<'a> World<'a> {
     /// Stage the entire change so an inaccessible floor or failed spawn
     /// leaves neither entities nor item identities behind.
     fn draw_neighbor(&mut self, maps: &MapLibrary, id: String, origin: Abs) -> Result<()> {
+        self.draw_beside(maps, id, origin, Some(origin))
+    }
+
+    /// `walked` is the area itself, unless somebody comes through the air.
+    fn draw_beside(
+        &mut self,
+        maps: &MapLibrary,
+        id: String,
+        origin: Abs,
+        walked: Option<Abs>,
+    ) -> Result<()> {
         let Some(seed) = self
             .scenario_seed()
             .filter(|_| self.in_wave(gates::B_SCENARIO_NEIGHBORS))
@@ -629,7 +640,7 @@ impl<'a> World<'a> {
         };
         let mut next = self.clone();
         next.draw_area(maps, &id, origin, true)?;
-        next.validate_native_floors()?;
+        next.join_native_floors(walked)?;
         let area = next
             .zones
             .parked
@@ -739,6 +750,52 @@ impl<'a> World<'a> {
             })
             .min_by_key(|&n| n.abs_diff(along))?;
         Some((edge(side, n), landing(target, edge(side ^ 1, n))?))
+    }
+
+    /// Whether play drew this area, instead of the import.
+    pub(super) fn drew_area(&self, origin: Abs) -> bool {
+        self.unsaved
+            .as_ref()
+            .is_some_and(|u| u.areas.contains(&origin))
+    }
+
+    /// What the overmap says of the floor over or under a visited area:
+    /// `None` without an overmap, else whether a map of a building or of the
+    /// ground describes any part of it. BN has bare rock and open air elsewhere.
+    pub(in crate::world) fn described_floor(&self, zone: &str, dir: Vertical) -> Option<bool> {
+        let unsaved = self.unsaved.as_ref()?;
+        let origin = self.zone_map(zone)?.native.as_ref()?.origin;
+        let [x, y, z] = adjacent(origin, usize::from(dir == Vertical::Up));
+        let (x, y) = (x.div_euclid(24), y.div_euclid(24));
+        Some((0..OMTS).any(|dy| {
+            (0..OMTS).any(|dx| {
+                !matches!(
+                    unsaved.atlas.label([x + dx, y + dy, z]),
+                    "open_air" | "empty_rock"
+                )
+            })
+        }))
+    }
+
+    /// Draw the floor over or under a visited area from the overmap. `None`
+    /// where BN saved a floor that the import left out.
+    pub(in crate::world) fn draw_floor_beside(
+        &mut self,
+        maps: &MapLibrary,
+        zone: &str,
+        dir: Vertical,
+    ) -> Result<Option<String>> {
+        let origin = self
+            .zone_map(zone)
+            .and_then(|m| m.native.as_ref())
+            .context("not an area of a BN world")?
+            .origin;
+        let next = adjacent(origin, usize::from(dir == Vertical::Up));
+        let Some((id, origin)) = self.undrawn_area(next) else {
+            return Ok(None);
+        };
+        self.draw_beside(maps, id.clone(), origin, None)?;
+        Ok(Some(id))
     }
 
     /// The areas that a save says were drawn during play.

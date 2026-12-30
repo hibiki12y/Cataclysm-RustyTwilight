@@ -80,9 +80,7 @@ impl<'a> World<'a> {
                 ..saved.clone()
             };
             let start = self.elapsed_moves == 0;
-            let allow_bare = self.map.native.is_none()
-                && (self.in_wave(gates::ITEMS_CONSTRUCTION_LEVELS_STAIRS)
-                    || self.in_wave(gates::ITEMS_CONSTRUCTION_LEVELS_RAMPS));
+            let allow_bare = self.bare_floors_allowed();
             for (id, site) in &mut restored.zones {
                 ensure!(
                     allow_bare || site.bare().is_none(),
