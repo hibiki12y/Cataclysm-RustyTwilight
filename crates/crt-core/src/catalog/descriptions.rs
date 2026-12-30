@@ -33,6 +33,8 @@ pub enum Named {
     Faction,
     Ammunition,
     WeaponCategory,
+    /// A kind of monsters, as a mission or an achievement counts them.
+    Species,
 }
 
 /// One translatable string from JSON data, with its optional gettext context.
@@ -64,6 +66,7 @@ const RECORDS: Selection = Selection {
         "faction",
         "ammunition_type",
         "weapon_category",
+        "SPECIES",
         "MAGAZINE",
         "COMESTIBLE",
         "GENERIC",
@@ -301,7 +304,7 @@ fn line_links(suffix: &str) -> Option<u8> {
 pub(crate) struct Descriptions {
     tables: [BTreeMap<String, EntryText>; 4],
     fields: BTreeMap<String, Vec<EntryText>>,
-    names: [BTreeMap<String, EntryText>; 12],
+    names: [BTreeMap<String, EntryText>; 13],
     overmap: BTreeMap<String, OvermapStyle>,
     rotations: BTreeMap<char, [char; 4]>,
     looks: BTreeMap<String, TileLook>,
@@ -440,7 +443,7 @@ impl Descriptions {
 
     fn read(rows: &[Value]) -> Self {
         let mut groups: [Vec<Record>; 6] = Default::default();
-        let mut names: [BTreeMap<String, EntryText>; 12] = Default::default();
+        let mut names: [BTreeMap<String, EntryText>; 13] = Default::default();
         let mut construction_groups: BTreeMap<String, EntryText> = BTreeMap::new();
         let mut constructions: Vec<(String, String)> = Vec::new();
         let mut overmap = Vec::new();
@@ -559,9 +562,10 @@ impl Descriptions {
                     }
                     continue;
                 }
-                Some(kind @ ("ammunition_type" | "weapon_category")) => {
+                Some(kind @ ("ammunition_type" | "weapon_category" | "SPECIES")) => {
                     let table = match kind {
                         "weapon_category" => Named::WeaponCategory,
+                        "SPECIES" => Named::Species,
                         _ => Named::Ammunition,
                     };
                     if let (Ok(id), Some(entry)) =
@@ -934,6 +938,11 @@ impl Catalog {
     /// The words and the sign of a map extra.
     pub fn extra_label(&self, id: &str) -> Option<&ExtraLabel> {
         self.descriptions().extras.get(id)
+    }
+
+    /// The words of every map extra.
+    pub fn extra_labels(&self) -> impl Iterator<Item = &ExtraLabel> {
+        self.descriptions().extras.values()
     }
 
     /// Whether BN knows stairs up and down on this overmap tile.

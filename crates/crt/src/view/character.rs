@@ -2,7 +2,7 @@
 //! the other two lists scroll by entries, so a resize can show more rows
 //! without losing the top one.
 
-use crt_core::character::{CharacterProfile, MoraleSource, MoraleSubject, Training};
+use crt_core::character::{Attributes, CharacterProfile, MoraleSource, MoraleSubject, Training};
 use crt_core::Catalog;
 use unicode_width::UnicodeWidthStr;
 
@@ -188,7 +188,13 @@ impl View {
         let (effective, orig) = if world.controlled_companion().is_some() {
             (base, None)
         } else {
-            (world.effective_survivor().unwrap_or(base), Some(base))
+            let start = Attributes {
+                strength: base.strength,
+                dexterity: base.dexterity,
+                ..Default::default()
+            };
+            let lasting = world.base_attributes(start);
+            (world.effective_survivor().unwrap_or(base), Some(lasting))
         };
         let stamina = self.stamina(game, effective);
         let str_label = tr("힘", "STR");
@@ -254,7 +260,7 @@ impl View {
             Some(body) => (body.stats, None),
             None => (
                 game.world.effective_attributes().unwrap_or(profile.stats),
-                Some(profile.stats),
+                Some(game.world.base_attributes(profile.stats)),
             ),
         };
         let sex = if profile.female {

@@ -176,7 +176,11 @@ pub(crate) fn orders_list(game: &Session, menu: &PanelMenu, language: Language) 
         let where_text = format!("({}, {}) {z}", distant.abs[0], distant.abs[1]);
         let mut row = PanelRow::new(
             DISTANT_ROW_BASE + u64::from(distant.id as u32),
-            [distant.name, state.to_owned(), where_text],
+            [
+                language.resident_name(world, &distant.name).to_owned(),
+                state.to_owned(),
+                where_text,
+            ],
         );
         row.enabled = false;
         list.rows.push(row);
@@ -381,7 +385,11 @@ pub(crate) fn gear_list(game: &Session, menu: &PanelMenu, language: Language) ->
         );
         list.rows.push(PanelRow::new(
             header_id,
-            [npc.name.clone(), room, String::new()],
+            [
+                language.resident_name(world, &npc.name).to_owned(),
+                room,
+                String::new(),
+            ],
         ));
         if npc.id != active.id {
             continue;

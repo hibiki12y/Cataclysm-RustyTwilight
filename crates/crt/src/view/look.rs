@@ -169,7 +169,7 @@ fn approx(language: Language, seconds: i64) -> String {
     } else {
         let t = clipped(seconds + divider);
         language
-            .text(&format!("{t}이 안 되게"), &format!("less than {t}"))
+            .text(&format!("{t} 미만"), &format!("less than {t}"))
             .to_owned()
     }
 }

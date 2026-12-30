@@ -743,6 +743,8 @@ fn tweaker_withdrawal_and_adrenaline_show_effective_stats_and_notes() {
 /// How: import a BN save with `bio_str_enhancer`, `bio_dex_enhancer`,
 /// `bio_int_enhancer`, `bio_eye_enhancer`, `bio_hydraulics`, `bio_power_storage`,
 /// and `STR_UP`/`DEX_UP`/`INT_UP`/`PER_UP`, then toggle `bio_hydraulics` on/off.
+/// The mutations belong to the base (`avatar::get_str_base`), the bionics do not,
+/// so the same survivor without bionics must show no second number.
 #[test]
 fn bionic_and_mutation_boosts_show_effective_stats_vs_base() {
     use crate::{
@@ -779,15 +781,15 @@ fn bionic_and_mutation_boosts_show_effective_stats_vs_base() {
         dexterity: 11,
         intelligence: 11,
         perception: 11,
-        strength_base: Some(8),
-        dexterity_base: Some(8),
-        intelligence_base: Some(8),
-        perception_base: Some(8),
+        strength_base: Some(9),
+        dexterity_base: Some(9),
+        intelligence_base: Some(9),
+        perception_base: Some(9),
     };
     let snap = Snapshot::new(&game, Status::default(), Language::En);
     assert_eq!(snap.hud.stats, Some(expected_passive));
 
-    // Toggle Hydraulic Muscles (+20 STR) on: effective STR becomes 31 vs base 8.
+    // Toggle Hydraulic Muscles (+20 STR) on: effective STR becomes 31 vs base 9.
     game.mission
         .world
         .set_bionic("bio_hydraulics", true)
@@ -808,8 +810,8 @@ fn bionic_and_mutation_boosts_show_effective_stats_vs_base() {
             let screen = sized_frame(&game, language, cols, rows);
             assert!(
                 screen.contains(language.text(
-                    "힘 31(8)   민첩 11(8)   지능 11(8)   지각 11(8)",
-                    "STR 31(8)   DEX 11(8)   INT 11(8)   PER 11(8)",
+                    "힘 31(9)   민첩 11(9)   지능 11(9)   지각 11(9)",
+                    "STR 31(9)   DEX 11(9)   INT 11(9)   PER 11(9)",
                 )),
                 "{language:?} {cols}x{rows}\n{screen}"
             );
@@ -821,18 +823,18 @@ fn bionic_and_mutation_boosts_show_effective_stats_vs_base() {
         for language in [Language::Ko, Language::En] {
             let screen = sized_frame(&game, language, cols, rows);
             assert!(
-                screen.contains(language.text("힘 31(8)", "STR 31(8)")),
+                screen.contains(language.text("힘 31(9)", "STR 31(9)")),
                 "{language:?} {cols}x{rows}\n{screen}"
             );
             assert!(
-                screen.contains(language.text("민첩 11(8)", "DEX 11(8)")),
+                screen.contains(language.text("민첩 11(9)", "DEX 11(9)")),
                 "{language:?} {cols}x{rows}\n{screen}"
             );
         }
     }
     game.key('i').unwrap();
 
-    // Toggle Hydraulic Muscles off: effective STR returns to 11 vs base 8.
+    // Toggle Hydraulic Muscles off: effective STR returns to 11 vs base 9.
     game.mission
         .world
         .set_bionic("bio_hydraulics", false)
@@ -843,4 +845,32 @@ fn bionic_and_mutation_boosts_show_effective_stats_vs_base() {
             .stats,
         Some(expected_passive)
     );
+
+    // The mutations alone last, so BN shows a neutral 9 and no "9 (8)".
+    let mut raw = raw;
+    raw["player"]["my_bionics"] = serde_json::json!([]);
+    raw["player"]["power_level"] = "0 kJ".into();
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let mut game = imported_campaign(save, Start::default());
+    let stats = Snapshot::new(&game, Status::default(), Language::En)
+        .hud
+        .stats;
+    let lasting = StatBlock {
+        strength: 9,
+        dexterity: 9,
+        intelligence: 9,
+        perception: 9,
+        strength_base: None,
+        dexterity_base: None,
+        intelligence_base: None,
+        perception_base: None,
+    };
+    assert_eq!(stats, Some(lasting));
+    game.key('%').unwrap();
+    let screen = sized_frame(&game, Language::En, 80, 24);
+    assert!(screen.contains("STR 9   DEX 9   INT 9   PER 9"), "{screen}");
+    game.key('%').unwrap();
+    game.key('i').unwrap();
+    let screen = sized_frame(&game, Language::En, 80, 24);
+    assert!(screen.contains("STR 9 "), "{screen}");
 }

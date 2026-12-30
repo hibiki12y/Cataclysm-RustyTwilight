@@ -298,7 +298,7 @@ fn firing_at_a_neutral_resident_requires_consent() {
         assert!(game.question.is_some());
         check_frames(&game, |language| {
             let npc = game.mission.world.npc(id).unwrap();
-            let name = language.resident_name(&npc.name);
+            let name = language.resident_name(&game.mission.world, &npc.name);
             let prompt = Snapshot::new(&game, Default::default(), language)
                 .question
                 .unwrap();
@@ -521,7 +521,7 @@ fn hostile_resident_is_a_live_projectile_target() {
             .unwrap();
         assert_eq!(
             aim.target_name.as_deref(),
-            Some(language.resident_name(&npc.name))
+            Some(language.resident_name(&game.mission.world, &npc.name))
         );
         assert_eq!(aim.target_hp, Some(npc.hp));
         assert!(!aim.blocked);

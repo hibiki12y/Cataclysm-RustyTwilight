@@ -380,7 +380,7 @@ pub struct Session<'a> {
     /// Consent applies only to the current landing and is never checkpointed.
     pub(crate) stair_push: Option<(crt_core::overmap::Vertical, crt_core::NativeStairPush)>,
     /// The question before a theft, with the name of the owner. Never saved.
-    pub(crate) theft: Option<(theft::Held, String)>,
+    pub(crate) theft: Option<(theft::Held, [String; 2])>,
     /// The answer that the action under way records.
     theft_answer: Option<char>,
     pub sleeping: bool,

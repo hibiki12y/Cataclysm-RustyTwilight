@@ -77,7 +77,7 @@ pub(crate) fn prompt(game: &Session, language: Language) -> Option<Prompt> {
         Question::Step(key) => prompt.title = step_title(game, key, language),
         Question::Attack(attack) => {
             let npc = game.mission.world.npc(attack.resident)?;
-            let name = language.resident_name(&npc.name);
+            let name = language.resident_name(&game.mission.world, &npc.name);
             prompt.title =
                 tr("정말로 %s을(를) 공격하시겠습니까?", "Really attack %s?").replace("%s", name);
             prompt.hint = tr("Enter 키를 누르면 취소합니다.", "Enter cancels.");

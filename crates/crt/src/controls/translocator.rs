@@ -428,7 +428,7 @@ mod tests {
         frames(
             &game,
             &[(
-                "당신의 shopping_cart 이(가) 사라졌습니다.",
+                "당신의 shopping_cart이(가) 사라졌습니다.",
                 "Your shopping_cart winks out of existence.",
             )],
         );

@@ -1297,6 +1297,8 @@ impl Outfit {
         armor.sort_by_key(|(it, stats, _)| {
             let def = world.item_definition(it.kind).expect("gear");
             Reverse((
+                // A plate goes on after its carrier.
+                !def.flags.contains(crate::catalog::ARMOR_PLATE),
                 protect && def.flags.contains("GAS_PROOF"),
                 !stats.is_split(),
                 def.storage_ml,
@@ -1330,6 +1332,7 @@ impl Outfit {
             let weight = world.dimensions(it).0;
             let clash = world.incompatible_gear(it) && !world.has_sling(it.id);
             if world.free_armor_slot_for(it.id, it.kind, stats)
+                && !world.lacks_plate_room(it.kind)
                 && !world.needs_container(it.kind)
                 && !clash
                 && load.can_lift(weight, heavy)

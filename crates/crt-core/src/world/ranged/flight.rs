@@ -1728,7 +1728,7 @@ impl World<'_> {
     fn throw_along(&mut self, id: u64, target: Point) -> Result<u32, Outcome> {
         let preview = self.throw_preview(id, target)?;
         let aimed = self.aimed_resident(target)?;
-        self.undress_to_throw(id);
+        self.take_off_worn(id);
         let item = self.instance(id).expect("throwable item");
         let (weight, _) = self.thrown_dimensions(item);
         let arms = self.arm_encumbrance(Side::Left) + self.arm_encumbrance(Side::Right);

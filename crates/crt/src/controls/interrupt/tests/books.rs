@@ -127,12 +127,12 @@ fn an_ignored_enemy_lets_the_chapter_end() {
     assert!(news.starts_with("You learn "), "{news}");
 }
 
-/// What: a game of 0.211.0 stops reading without a question.
+/// What: a game of 0.215.0 stops reading without a question.
 /// Why: a started game keeps its rules.
 /// How: read the same manual under those rules.
 #[test]
 fn an_older_game_stops_reading_as_before() {
-    let rules = CampaignRules::Wave(Wave::of_release("0.211.0").unwrap());
+    let rules = CampaignRules::Wave(Wave::of_release("0.215.0").unwrap());
     let (mut game, manual) = watched(rules);
     read(&mut game, manual);
     assert_eq!(game.scenario_controls.interrupted, None);

@@ -246,6 +246,7 @@ pub(crate) fn text(game: &Session, language: Language) -> String {
         people.extend(
             stats
                 .people()
+                .map(|(name, n)| (language.resident_name(world, name), n))
                 .map(|(name, n)| format!("@ - {n:4} {name} ({})", tr("사람", "person"))),
         );
     }

@@ -380,7 +380,8 @@ impl World<'_> {
         }
         for item in self.accessible_instances(false) {
             let (id, kind) = (item.id, item.kind);
-            if id == weapon || item.equipped || self.holds_solids(id) {
+            let away = item.equipped && !self.worn_at_hand(&item);
+            if id == weapon || away || self.holds_solids(id) {
                 continue;
             }
             let (ammo, rounds) = if accepts(kind) {
@@ -781,6 +782,7 @@ impl World<'_> {
         let batch = if self.is_nested(id) {
             self.items.nested.remove(id)
         } else {
+            self.take_off_worn(id);
             let batch = *self.items.isolate(id);
             self.items.remove_batch(id);
             self.items
@@ -1177,8 +1179,8 @@ impl World<'_> {
             && self.drop_cost(id, 1).is_ok()
     }
 
-    /// Take the garment off that is about to fly.
-    pub(in crate::world) fn undress_to_throw(&mut self, id: u64) {
+    /// Take the garment off that is about to leave the survivor.
+    pub(in crate::world) fn take_off_worn(&mut self, id: u64) {
         if self.worn_armor_ids().any(|worn| worn == id) {
             self.items.worn.remove(id);
             self.took_off(id);

@@ -58,10 +58,10 @@ fn content(game: &Session, _: &PanelMenu, language: Language) -> ListPanel {
             } else {
                 tr("아니오", "no")
             };
-            let name = language.translate_block(&label.name, Some("map extra"));
+            let name = language.map_extra(&label.name);
             let sign = label.symbol.map_or_else(String::new, String::from);
             let mut row = PanelRow::new(1, [name, sign, state.to_owned()]);
-            row.detail = language.translate_block(&label.description, Some("map extra"));
+            row.detail = language.map_extra(&label.description);
             list.rows.push(row);
         }
     }

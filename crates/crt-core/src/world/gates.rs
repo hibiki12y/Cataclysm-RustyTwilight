@@ -20,9 +20,10 @@
 // Release 0.217.0 ended at e6cbdc7ed3cb4f6664b9263d4b0e24055688c484.
 // Release 0.218.0 ended at 5e04b07324404a2256b801d10832a5c4eeb05034.
 // Release 0.219.0 ended at 8be38cb10fef4ecd56d09a43150ea10578b70cd6.
+// Release 0.220.0 ended at 23c04f1c64cd28ad9fd63a31004bbfa40689f5c2.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 13;
+pub const OPEN: u16 = 14;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const ANIMAL_CARRIER: u16 = 3; // A05
@@ -135,6 +136,7 @@ pub const F_SITE_WORK: u16 = 3; // shared code
 pub const F_SITE_WORK_CONTRACT: u16 = 3; // shared code
 pub const F_WORLD_TABLE: u16 = 3; // shared code
 pub const ITEMS_ACTIVE_TOOLS: u16 = 3; // I01
+pub const ITEMS_ARMOR_PLATES: u16 = 13; // the slots of Character::can_wear
 pub const ITEMS_BUTCHERY_METHODS: u16 = 3; // I18, I19
 pub const ITEMS_BUTCHERY_YIELDS: u16 = 3; // I18, I19
 pub const ITEMS_CBM_FAULTS: u16 = 8; // a CBM has only fault_bionic_nonsterile
@@ -171,6 +173,7 @@ pub const ITEMS_FILL_BUCKETS: u16 = 5; // allow_bucket of get_remaining_capacity
 pub const ITEMS_HOLSTERS: u16 = 3; // I02
 pub const ITEMS_IMPORT_STATE: u16 = 3; // I20
 pub const ITEMS_LAYERED_GLOVES: u16 = 7; // Character::can_wear layers gloves in new games
+pub const ITEMS_WORN_SUPPLIES: u16 = 13; // armor_data of canteens, ropes, belts and bows
 pub const ITEMS_LAYER_PENALTY: u16 = 3; // The + of the encumbrance rows
 pub const ITEMS_METAL_CUTTING: u16 = 3; // I15
 pub const ITEMS_NESTED_STORAGE_CORE: u16 = 3; // I09
@@ -247,6 +250,7 @@ pub const NPC_FOLLOW_ALLY: u16 = 7; // talk_function::follow, stop_guard, assign
 pub const NPC_HUB_TRANSPORT: u16 = 3; // N03
 pub const NPC_IMPORTED_BODY_BODY: u16 = 3; // N04
 pub const NPC_IMPORTED_BODY_IMPORT: u16 = 3; // N04
+pub const NPC_KOREAN_NAMES: u16 = 13; // data/names/ko.json for the residents with a rolled name
 pub const NPC_MISSION_COLLAPSE: u16 = 3; // N03
 pub const NPC_MISSION_DAYS: u16 = 4; // Mission days since the cataclysm
 pub const NPC_ORDERS: u16 = 3; // N09
@@ -302,6 +306,7 @@ pub const SM_OPERATIONS: u16 = 8; // ACT_OPERATION cannot be suspended
 pub const SM_PARKED_FIELDS: u16 = 3; // S17
 pub const SM_RADIATION: u16 = 3; // S16
 pub const SM_RADIATION_STRENGTH: u16 = 7; // Radiation weakens in worlds without surgery too
+pub const SM_READING_LIGHT: u16 = 13; // avatar::get_book_reader and time_to_read ask for light
 pub const SM_READING_SPEED: u16 = 4; // Character::read_speed outside the RPG rules
 pub const SM_REBREATHER: u16 = 8; // REBREATHER of Character::suffer_while_underwater
 pub const SM_RECREATION: u16 = 3; // S06

@@ -4877,6 +4877,25 @@ function chosenColumn(chosen) {
   return box;
 }
 
+/**
+ * BN `inventory_selector::rearrange_columns`: columns that do not fit beside
+ * each other go below each other, from the last one, so the keys still move
+ * through the rows as they stand. What was chosen makes room next. A single
+ * column that is still too wide shortens its names, never its numbers.
+ */
+export function fitInventoryColumns(list) {
+  const wide = () => list.scrollWidth > list.clientWidth;
+  const columns = [...list.querySelectorAll('.inventory-source-column:not(.inventory-chosen)')];
+  while (columns.length > 1 && wide()) {
+    const last = columns.pop();
+    columns.at(-1).append(...last.childNodes);
+    last.remove();
+  }
+  if (!wide()) return;
+  list.querySelector('.inventory-chosen')?.remove();
+  if (wide()) list.classList.add('is-tight');
+}
+
 /** Two items as BN draws them, each in one half of the screen. */
 function renderComparedItems(modal, items, lang, handlers) {
   const scrolled = [...(modal.querySelectorAll?.('.compared-item') ?? [])].map(box => box.scrollTop);
@@ -5297,6 +5316,7 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
     root.appendChild(nav);
   }
   modal.appendChild(root);
+  if (!pickup && list.scrollWidth > list.clientWidth) fitInventoryColumns(list);
   current?.scrollIntoView?.({ block: 'nearest' });
   activeAction?.scrollIntoView?.({ block: 'nearest' });
   if (detail && selected) {

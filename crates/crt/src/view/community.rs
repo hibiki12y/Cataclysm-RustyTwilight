@@ -532,6 +532,17 @@ impl Language {
         self.mission_goal(data, &mission.goal, 0, 0)
     }
 
+    /// The person of a mission by the id of a template or of a class.
+    fn template_name<'a>(self, data: &'a Catalog, id: &'a str) -> &'a str {
+        let people = data.community_catalog().ok();
+        match people.and_then(|people| people.templates().get(id)) {
+            // The rules put the id in the place of a missing name.
+            Some(person) if person.name != id => self.occupation(&person.name),
+            Some(person) => self.named(data, crt_core::Named::NpcClass, &person.class),
+            None => self.named(data, crt_core::Named::NpcClass, id),
+        }
+    }
+
     pub(super) fn mission_goal(
         self,
         data: &Catalog,
@@ -576,7 +587,7 @@ impl Language {
                     PersonGoal::Eliminate => self.text("처치", "Eliminate"),
                 };
                 let site = self.named(data, crt_core::Named::OvermapTerrain, map);
-                let who = self.named(data, crt_core::Named::NpcClass, template);
+                let who = self.template_name(data, template);
                 format!("{task} {who} @ {site}")
             }
             Goal::Skill { skill, level } => format!("{} {level}", self.skill(skill)),
@@ -584,7 +595,7 @@ impl Language {
                 format!("{} {kills}/{required}", self.monster_name_by_id(data, id))
             }
             Goal::KillSpecies(id) => {
-                let label = self.lookup_inline(id, None, None).unwrap_or(id);
+                let label = self.named(data, crt_core::Named::Species, id);
                 format!("{label} {kills}/{required}")
             }
             Goal::All(goals) | Goal::Any(goals) => {
@@ -593,23 +604,33 @@ impl Language {
                 } else {
                     " / "
                 };
+                // One goal of BN also takes an item that is not in the data.
+                let known = |goal: &&Goal| match goal {
+                    Goal::Item { item, .. } => data.item_definition(item).is_some(),
+                    _ => true,
+                };
                 goals
                     .iter()
+                    .filter(known)
                     .map(|g| self.mission_goal(data, g, kills, required))
                     .collect::<Vec<_>>()
                     .join(op)
             }
             Goal::Assignment(a) => {
                 let text = match &a.action {
-                    Objective::Hunt { monster, all, .. } => format!(
-                        "{} {}",
-                        if *all {
+                    Objective::Hunt { monster, all, .. } => {
+                        let task = if *all {
                             self.text("전부 처치", "Kill all")
                         } else {
                             self.text("처치", "Kill")
-                        },
-                        self.monster_name_by_id(data, monster)
-                    ),
+                        };
+                        // A group of monsters has an id, but no name.
+                        let prey = match data.monster_definition(monster) {
+                            Some(def) => self.monster_name(def),
+                            None => self.text("괴물", "monsters"),
+                        };
+                        format!("{task} {prey}")
+                    }
                     Objective::Rescue { monster, .. } => format!(
                         "{} {}",
                         self.text("E 구조", "E rescue"),
@@ -621,10 +642,12 @@ impl Language {
                     }
                     Objective::Safety => self.text("안전지대", "Reach safety").into(),
                     Objective::Eliminate { template } => {
-                        format!("{} {template}", self.text("처치", "Eliminate"))
+                        let who = self.template_name(data, template);
+                        format!("{} {who}", self.text("처치", "Eliminate"))
                     }
                 };
-                format!("{text} @ {}", a.map)
+                let site = self.named(data, crt_core::Named::OvermapTerrain, &a.map);
+                format!("{text} @ {site}")
             }
             Goal::Unsupported => self
                 .text("지원하지 않는 목표", "Unsupported objective")
@@ -670,7 +693,7 @@ fn localized_dialogue(
 ) -> Vec<String> {
     let mut rows = Vec::new();
     for paragraph in menu.dialogue_paragraphs(game, npc) {
-        let translated = lang.speech(game.world.map().catalog(), &paragraph);
+        let translated = lang.speech(&game.world, &paragraph);
         wrap_dialogue(&translated, width, &mut rows);
     }
     rows
@@ -1087,9 +1110,9 @@ impl View {
             format!("{} {}", lang.text("수령", "Received"), report.received)
         } else if !report.message.is_empty() {
             let said = game.world.mission_speech(&report.message);
-            lang.speech(game.world.map().catalog(), &said)
+            lang.speech(&game.world, &said)
         } else {
-            lang.resident_name(&npc.name).to_owned()
+            lang.resident_name(&game.world, &npc.name).to_owned()
         };
         Some(fit_name(
             &format!(
@@ -1211,7 +1234,7 @@ impl View {
             if let Some((class, locked)) = menu.lockout(world, npc) {
                 let mut lines = vec![
                     title,
-                    self.paint(MINT, line(lang.resident_name(&npc.name))),
+                    self.paint(MINT, line(lang.resident_name(world, &npc.name))),
                     rule,
                 ];
                 let question = [
@@ -1254,7 +1277,7 @@ impl View {
             {
                 let mut lines = vec![
                     title,
-                    self.paint(MINT, line(lang.resident_name(&npc.name))),
+                    self.paint(MINT, line(lang.resident_name(world, &npc.name))),
                     rule,
                 ];
                 let dialogue = localized_dialogue(lang, menu, &session.mission, npc, width);
@@ -1622,7 +1645,7 @@ impl View {
                     "[ ] {}/{}   {}",
                     menu.npc + 1,
                     count,
-                    lang.resident_name(&npc.name)
+                    lang.resident_name(world, &npc.name)
                 )),
                 line(tr(". 의뢰 메시지 전달", ". Deliver the mission message")),
             ];
@@ -1663,7 +1686,7 @@ impl View {
             }
             let mut lines = vec![
                 title,
-                self.paint(MINT, line(lang.resident_name(&npc.name))),
+                self.paint(MINT, line(lang.resident_name(world, &npc.name))),
                 rule,
                 self.paint(
                     AMBER,
@@ -1712,7 +1735,7 @@ impl View {
             };
             let mut lines = vec![
                 title,
-                self.paint(MINT, line(lang.resident_name(&npc.name))),
+                self.paint(MINT, line(lang.resident_name(world, &npc.name))),
                 rule,
             ];
             lines.extend(self.training_request(world, npc, offer, line));
@@ -1738,7 +1761,7 @@ impl View {
                 };
                 let mut lines = vec![
                     title,
-                    self.paint(MINT, line(lang.resident_name(&npc.name))),
+                    self.paint(MINT, line(lang.resident_name(world, &npc.name))),
                     rule,
                     line(&format!(
                         "{}  {subject_label}",
@@ -1799,7 +1822,7 @@ impl View {
             let list = menu.lessons(world, npc);
             let mut lines = vec![
                 title,
-                self.paint(MINT, line(lang.resident_name(&npc.name))),
+                self.paint(MINT, line(lang.resident_name(world, &npc.name))),
                 line(if !list.spells.is_empty() {
                     tr(
                         "    나   교사   주문·무술·기술",
@@ -2043,7 +2066,10 @@ impl View {
                 title,
                 self.paint(
                     MINT,
-                    line(&format!("{stage}   {}", lang.resident_name(&npc.name))),
+                    line(&format!(
+                        "{stage}   {}",
+                        lang.resident_name(world, &npc.name)
+                    )),
                 ),
                 rule,
             ];
@@ -2710,6 +2736,25 @@ mod tests {
             assert_eq!(Language::Ko.region_bearing(from, hunt), ko);
             assert_eq!(Language::En.region_bearing(from, hunt), en);
         }
+    }
+
+    /// The record of a mission names a kind of monsters, a person or a place
+    /// by an id. Write the goal of every stock mission, and find no id in it:
+    /// the names of the data have no underscore. One goal is read in full in
+    /// a Korean browser without language files.
+    #[test]
+    fn a_goal_has_names_and_no_ids() {
+        use crate::{client::tests::checkout, view::names::said_languages};
+        let data = &checkout().0;
+        let people = data.community_catalog().unwrap();
+        let raw: Vec<_> = (people.missions().iter())
+            .map(|(id, job)| (id, Language::En.mission_goal(data, &job.goal, 0, 1)))
+            .filter(|(_, goal)| goal.contains('_'))
+            .collect();
+        assert!(raw.is_empty(), "{raw:#?}");
+        let goal = Goal::KillSpecies("ZOMBIE".into());
+        let read = said_languages().map(|language| language.mission_goal(data, &goal, 3, 100));
+        assert_eq!(read, ["좀비 3/100", "zombie 3/100"]);
     }
 
     /// A trader can refuse hundreds of items. No line may be wider than the
