@@ -381,7 +381,7 @@ mod tests {
 
     /// Checks that a real rebreather turns on, keeps a diver alive while its
     /// filter lasts, survives a save and turns itself off when the filter is
-    /// used up. A game of release 0.211.0 still refuses to turn it on.
+    /// used up. A game of release 0.214.0 still refuses to turn it on.
     #[test]
     fn a_rebreather_recycles_the_breath_while_its_filter_lasts() {
         let water = vec![".....", ".....", "..~..", ".....", "....."];
@@ -428,7 +428,7 @@ mod tests {
         assert_eq!(restored.item_id(kind), "rebreather");
         restored.snapshot().unwrap();
 
-        let mut old = setup(real(), Wave::of_release("0.211.0").unwrap());
+        let mut old = setup(real(), Wave::of_release("0.214.0").unwrap());
         let mask = old.place_single_by_id(at(2, 3), "rebreather").unwrap();
         old.apply(Action::Pickup(mask));
         assert!(old.use_item(mask, 0).is_err());
@@ -450,7 +450,7 @@ mod tests {
             let swim = i64::from(w.swim_cost().unwrap());
             (swim, w.movement_cost(100, false, false))
         };
-        let before = Wave::of_release("0.211.0").unwrap();
+        let before = Wave::of_release("0.214.0").unwrap();
         for (traits, worn, saved, slower) in [
             (&[][..], &["swim_fins"][..], 120, 50),
             (&["WEBBED"], &[], 100, 0),
