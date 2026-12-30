@@ -371,6 +371,10 @@ impl World<'_> {
     /// the one that will pull.
     fn tow_options(&self, v: &Vehicle) -> Vec<CableOption> {
         let mut result = Vec::new();
+        // The line moves the lowest deck, which has the wheels.
+        if v.is_upper_deck() {
+            return result;
+        }
         let beside =
             |at: Point| self.player.x.abs_diff(at.x) <= 1 && self.player.y.abs_diff(at.y) <= 1;
         if let Some(line) = self.vehicle_tows().iter().find(|t| t.involves(v.id)) {
@@ -418,6 +422,7 @@ impl World<'_> {
         let taken = |id| self.vehicle_tows().iter().any(|t| t.involves(id));
         for remote in self.vehicles().filter(|b| {
             b.id != v.id
+                && !b.is_upper_deck()
                 && b.zone == v.zone
                 && b.speed == 0
                 && b.folded_item.is_none()

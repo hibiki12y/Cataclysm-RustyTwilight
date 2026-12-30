@@ -290,7 +290,10 @@ impl<'a> World<'a> {
             !self.in_wave(super::gates::VEH_ACCESS_DOORS)
                 || crossing.is_some()
                 || self.boarded_vehicle().is_some()
-                || self.vehicle_at(self.player).is_none(),
+                // Over the side of an upper deck one goes down.
+                || self
+                    .vehicle_at(self.player)
+                    .map_or(true, super::vehicles::Vehicle::is_upper_deck),
             "vehicle blocking transition"
         );
         let fresh = destination.is_some();

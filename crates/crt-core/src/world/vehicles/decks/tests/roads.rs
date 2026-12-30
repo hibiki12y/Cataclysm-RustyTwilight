@@ -3,6 +3,7 @@ use super::{super::super::VehicleAction, *};
 use crate::{catalog::checkout::checkout, community::Duty, Action, Cell, Map};
 
 mod helm;
+mod losses;
 mod trip;
 
 const SIDE: u16 = 64;

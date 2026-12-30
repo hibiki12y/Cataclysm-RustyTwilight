@@ -173,38 +173,84 @@ fn an_older_game_has_no_vehicle_with_decks() {
     assert!(w.spawn_vehicle("flat", HOME, Direction::East, 0).is_ok());
 }
 
-/// What: a save keeps the decks before anybody was upstairs, and refuses
-/// decks that disagree. How: load a snapshot, then break one field at a time.
+/// What: a save keeps the decks before anybody was upstairs. Why: that floor
+/// has no map yet. How: load a snapshot and compare the records.
 #[test]
-fn decks_survive_a_save_and_must_agree() {
+fn decks_survive_a_save_before_anybody_was_upstairs() {
     let (w, id) = parked(Wave::CURRENT);
     let snap = w.snapshot().unwrap();
     let mut next = yard(Wave::CURRENT);
     next.restore_snapshot(&snap, |_| unreachable!()).unwrap();
     let shape = |w: &World<'_>| w.decks(id).cloned().collect::<Vec<_>>();
     assert_eq!(shape(&next), shape(&w));
+}
 
-    let whole = serde_json::to_value(&snap).unwrap();
-    for (field, wrong) in [
-        ("facing", json!(Direction::South)),
-        ("zone", json!("level/0/0/2")),
-        ("engine_on", json!(true)),
-        ("systems", json!({"deck":{"base":2,"level":1}})),
-        ("systems", json!({"deck":{"base":1,"level":2}})),
-        ("systems", json!({})),
-    ] {
+/// What: each way in which the decks of a save can disagree is refused with
+/// its reason. Why: a deck out of line loses who is on it. How: break one
+/// field of a good save at a time and read the error.
+#[test]
+fn a_save_with_broken_decks_names_the_reason() {
+    let (mut w, id) = parked(Wave::CURRENT);
+    w.spawn_vehicle("flat", Point { x: 9, y: 9 }, Direction::East, 0)
+        .unwrap();
+    let whole = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    assert_eq!(w.decks(id).map(|v| v.id).collect::<Vec<_>>(), [1, 2]);
+    let deck = |base: u32, level: u8| json!({"deck":{"base":base,"level":level}});
+    let above = |above: u32| json!({"deck":{"base":1,"level":0,"above":above}});
+    let cases = [
+        (2, "facing", json!(Direction::South), "decks apart"),
+        (2, "origin", json!({"x":4,"y":5}), "decks apart"),
+        (2, "zone", json!("level/0/0/2"), "on a wrong floor"),
+        (2, "zone", json!("valley"), "obstructed mount"),
+        (2, "engine_on", json!(true), "unattended engine"),
+        (2, "folded_item", json!(u64::MAX), "folded"),
+        (2, "systems", deck(1, 2), "out of order"),
+        (2, "systems", deck(1, 0), "out of order"),
+        (3, "systems", deck(3, 1), "without a lowest deck"),
+        (2, "systems", deck(3, 1), "out of order"),
+        (3, "systems", deck(7, 1), "missing lowest deck"),
+        (2, "systems", json!({}), "out of order"),
+        (1, "systems", json!({}), "without a lowest deck"),
+        (1, "systems", deck(1, 0), "without another one"),
+        (1, "systems", above(1), "out of order"),
+        (1, "systems", above(3), "out of order"),
+        (1, "systems", above(7), "missing upper deck"),
+        (3, "systems", deck(1, 1), "no other one carries"),
+    ];
+    for (vehicle, field, wrong, reason) in cases {
         let mut forged = whole.clone();
-        let list = forged["vehicles"]["vehicles"].as_array_mut().unwrap();
-        list[1][field] = wrong.clone();
-        let Ok(forged) = serde_json::from_value(forged) else {
-            panic!("unreadable {field}")
-        };
+        forged["vehicles"]["vehicles"][vehicle - 1][field] = wrong.clone();
+        let forged = serde_json::from_value(forged).expect(field);
         let mut next = yard(Wave::CURRENT);
-        assert!(
-            next.restore_snapshot(&forged, |_| unreachable!()).is_err(),
-            "{field} {wrong}"
-        );
+        let refused = next.restore_snapshot(&forged, |_| unreachable!());
+        let said = format!("{:#}", refused.unwrap_err());
+        assert!(said.contains(reason), "{vehicle} {field} {wrong}: {said}");
     }
+}
+
+/// What: a save whose survivor, friend or cargo is not on the deck's own floor
+/// does not open. Why: nobody may hang in the air beside a deck. How: move the
+/// boarded survivor to the wrong deck, and the survivor beside the deck.
+#[test]
+fn a_save_keeps_everybody_on_their_deck() {
+    let (mut w, _) = parked(Wave::CURRENT);
+    walk_to_stairs(&mut w);
+    w.climb_vehicle(Vertical::Up, None, None).unwrap();
+    let refused = |forged: Value| {
+        let forged = serde_json::from_value(forged).unwrap();
+        let mut next = yard(Wave::CURRENT);
+        let said = next.restore_snapshot(&forged, |_| unreachable!());
+        format!("{:#}", said.unwrap_err())
+    };
+    let save = |w: &World<'_>| serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    let at = std::mem::replace(&mut w.player, Point { x: 9, y: 9 });
+    let said = refused(save(&w));
+    assert!(said.contains("survivor in the air"), "{said}");
+    w.player = at;
+    let mut forged = save(&w);
+    forged["vehicles"]["boarded"] = json!(1);
+    let said = refused(forged);
+    assert!(said.contains("driver"), "{said}");
 }
 
 fn reload(w: &World<'static>) -> World<'static> {
