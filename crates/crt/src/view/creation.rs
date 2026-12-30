@@ -13,7 +13,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::Language;
-use crate::{controls::Session, mission::Phase};
+use crate::{
+    controls::Session,
+    mission::{Mission, Phase},
+};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -159,6 +162,22 @@ pub(crate) struct RunInfo {
     pub place: Label,
 }
 
+/// How the lobby calls the state of a run, and its end in the list of the
+/// fallen. The words are in `lobby-protocol.js`.
+pub(crate) fn outcome(mission: &Mission<'_>) -> &'static str {
+    let world = &mission.world;
+    match mission.phase {
+        Phase::Exploring if world.victory().is_some() => "victory",
+        Phase::Exploring => "exploring",
+        Phase::FindBattery => "find_battery",
+        Phase::ReachRelay => "reach_relay",
+        Phase::Transmitted => "victory",
+        Phase::TimedOut => "timed_out",
+        Phase::Dead if world.victory().is_some_and(|won| won.sacrificed) => "sacrificed",
+        Phase::Dead => "dead",
+    }
+}
+
 impl RunInfo {
     pub(crate) fn new(game: &Session, survivor: &Survivor, [ko, en]: [Language; 2]) -> Self {
         let mission = &game.mission;
@@ -182,14 +201,7 @@ impl RunInfo {
             format!("{area} Z{:+}", world.elevation())
         };
         Self {
-            phase: match mission.phase {
-                Phase::Exploring => "exploring",
-                Phase::FindBattery => "find_battery",
-                Phase::ReachRelay => "reach_relay",
-                Phase::Transmitted => "victory",
-                Phase::TimedOut => "timed_out",
-                Phase::Dead => "dead",
-            },
+            phase: outcome(mission),
             hp: u32::from(world.hp()),
             max_hp: u32::from(crt_core::PLAYER_MAX_HP),
             day: now.map_or(1, |c| c.day),

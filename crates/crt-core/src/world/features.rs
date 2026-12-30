@@ -50,4 +50,5 @@ subsystems! {
     control: super::community::Control,
     grip: super::settlement::drag::Grip,
     settings: super::settings::Settings,
+    victory: super::worksite::portal::Victory,
 }

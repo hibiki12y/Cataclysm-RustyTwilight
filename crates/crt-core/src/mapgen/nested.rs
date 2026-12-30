@@ -102,6 +102,9 @@ struct Operations {
     paint: Paint,
 }
 
+/// The blows of `set` in a chunk that only the scenario maps may read.
+pub(super) const IMPACTS: &str = "\0impacts";
+
 #[derive(Debug)]
 pub(super) struct Template {
     size: Size,
@@ -145,7 +148,14 @@ impl Template {
         let mut ground = None;
         let mut erase = false;
         let mut conditions = Vec::new();
+        let mut damage = Vec::new();
         if mode == Mode::Ruled {
+            if let Some(rows) = object.remove(IMPACTS) {
+                let rows = rows.as_array()?.iter();
+                damage = rows
+                    .map(|row| rooms::Damage::read(row, None))
+                    .collect::<Option<_>>()?;
+            }
             if let Some(id) = object.remove("predecessor_mapgen") {
                 ground = Some(Ground::named(id.as_str()?)?);
             }
@@ -242,7 +252,7 @@ impl Template {
             // BN drops what a chunk places past the map, so the new rules do too.
             clip: mode == Mode::Ruled,
             ruled: mode == Mode::Ruled,
-            damage: Vec::new(),
+            damage,
             ground,
             erase,
         })
@@ -280,7 +290,8 @@ impl Template {
         };
         if self.ground.is_some_and(|ground| {
             self.size != (SECTOR_SIZE, SECTOR_SIZE) || ground.check(catalog).is_err()
-        }) {
+        }) || !self.damage.iter().all(|blow| blow.fits(self.size))
+        {
             return false;
         }
         if self
