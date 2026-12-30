@@ -538,7 +538,8 @@ fn a_tank_is_siphoned_into_a_bucket_on_the_ground() {
     };
     let mut w = fresh();
     let stowed = carried(&w, "bucket");
-    let bucket = w.place_single_by_id(w.player(), "bucket").unwrap();
+    let at = w.player().neighbor(crt_core::Direction::North).unwrap();
+    let bucket = w.place_single_by_id(at, "bucket").unwrap();
     let options = w.vehicle_tank_options(1);
     assert!(options.iter().all(|o| o.item != stowed));
     let draw = select(&w, bucket, true);

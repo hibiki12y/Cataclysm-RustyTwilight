@@ -661,7 +661,9 @@ fn water_clean_prefers_carried_vessel_and_solid_crafts_stow_in_bag() {
     assert!(w.contents(ground_empty).is_none());
 
     // Without any empty vessel, crafting refuses cleanly without draining source water.
-    let (mut full, full_bag, full_bag_kind) = setup(crt_core::Wave::CURRENT);
+    // A later game pours it into the pan on the ground, as BN offers.
+    let old = crt_core::Wave::of_release("0.210.0").unwrap();
+    let (mut full, full_bag, full_bag_kind) = setup(old);
     let only = full.place_single_by_id(pos(1), "bottle_plastic").unwrap();
     full.place_liquid(only, water, 2).unwrap();
     assert_eq!(
@@ -837,8 +839,8 @@ fn open_vessels_supply_and_receive_the_liquid_of_a_recipe() {
     w.enable_injuries().unwrap();
     w.enable_combat().unwrap();
     w.enable_needs().unwrap();
-    let held = w.give_starting_item(kind("glass")).unwrap();
-    let stowed = w.give_starting_item(kind("glass")).unwrap();
+    let held = w.give_starting_item(kind("wine_glass")).unwrap();
+    let stowed = w.give_starting_item(kind("wine_glass")).unwrap();
     let cell = w.give_starting_item(kind("medium_battery_cell")).unwrap();
     w.wield_starting_item(held).unwrap();
     let bucket = w.place_single_by_id(pos(1), "bucket").unwrap();

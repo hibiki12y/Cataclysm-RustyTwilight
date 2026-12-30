@@ -999,7 +999,8 @@ fn a_sheep_is_milked_into_a_bucket_on_the_ground() {
     };
     let mut w = fresh();
     assert!(w.livestock(East).unwrap().vessels.is_empty());
-    let bucket = w.place_single_by_id(w.player(), "bucket").unwrap();
+    let at = w.player().neighbor(crt_core::Direction::North).unwrap();
+    let bucket = w.place_single_by_id(at, "bucket").unwrap();
     let vessels = w.livestock(East).unwrap().vessels;
     assert_eq!(vessels.iter().map(|v| v.id).collect::<Vec<_>>(), [bucket]);
     w.start_animal_work(East, AnimalProduct::Milk, Some(bucket))

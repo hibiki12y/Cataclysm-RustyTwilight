@@ -275,12 +275,13 @@ fn a_glass_in_the_hand_is_filled_and_asks_before_it_is_stowed() {
     let id = super::question::give(&mut game, "glass");
     let world = &mut game.mission.world;
     world.place_item_by_id(at, "water", 3).unwrap();
-    game.initial = game.mission.clone();
+    // The replay at the end starts from the same prepared world.
+    let start = game.mission.clone();
+    game.mission = Session::new(start.clone()).mission;
     let here = game.mission.world.player();
     let list = |game: &Session| current(game, Language::En).unwrap().rows;
     examine(&mut game, '6');
-    game.key('c').unwrap();
-    assert!(!list(&game).iter().any(|r| r.cells[0].contains("glass")));
+    assert!(game.key('c').is_err(), "nothing to fill");
     while game.mode != Mode::Move {
         game.cancel();
     }
@@ -306,5 +307,7 @@ fn a_glass_in_the_hand_is_filled_and_asks_before_it_is_stowed() {
     let w = &game.mission.world;
     assert_eq!((w.weapon_instance(), w.contents(id)), (None, None));
     assert_eq!(loose(&game, here, "water"), 2);
-    assert_eq!(state(&replayed(&game)), state(&game));
+    let mut copy = Session::new(start);
+    copy.replay(game.commands()).unwrap();
+    assert_eq!(state(&copy), state(&game));
 }

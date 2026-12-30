@@ -558,6 +558,7 @@ fn water_from_a_body() {
         .unwrap();
     w.wield_starting_item(blade).unwrap();
     let bottle = carry(&mut w, "bottle_plastic");
+    let bucket = carry(&mut w, "bucket");
     for _ in 0..200 {
         if w.monsters().is_empty() {
             break;
@@ -581,7 +582,13 @@ fn water_from_a_body() {
         400 - drawn
     );
     // BN `consume_liquid` also offers a vessel at the feet, an open one too.
-    let bucket = w.place_single_by_id(w.player(), "bucket").unwrap();
+    let position = w.player();
+    let said = w.apply(Action::Drop {
+        id: bucket,
+        count: 1,
+        position,
+    });
+    assert!(matches!(said, crt_core::Outcome::Dropped(_)), "{said:?}");
     let more = w.extract_water(slot).unwrap();
     assert_eq!(w.contents(bucket).unwrap().charges, more);
     let w = resumed;

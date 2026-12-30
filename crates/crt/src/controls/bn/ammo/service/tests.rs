@@ -247,7 +247,12 @@ fn refilling_and_unloading_vessels_use_the_normal_pour_rules() {
 fn a_reload_names_no_open_vessel() {
     let (mut game, ids) = equipped(&["glass", "bottle_plastic"]);
     let w = &mut game.mission.world;
-    let bucket = w.place_single_by_id(w.player(), "bucket").unwrap();
+    let at = crt_core::Direction::ALL
+        .into_iter()
+        .filter_map(|d| w.player().neighbor(d))
+        .find(|&at| w.can_pick_up_at(at) && w.can_drop_at(at))
+        .unwrap();
+    let bucket = w.place_single_by_id(at, "bucket").unwrap();
     let hosts = hosts(&game.mission.world, true);
     assert!(hosts.contains(&ids[1]));
     assert!(!hosts.contains(&ids[0]) && !hosts.contains(&bucket));

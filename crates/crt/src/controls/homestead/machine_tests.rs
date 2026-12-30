@@ -135,7 +135,7 @@ fn money_is_spent_with_keys() {
     let mut game = room();
     let floor = Point { x: 3, y: 2 };
     let world = &mut game.mission.world;
-    let bucket = world.place_single_by_id(floor, "bucket").unwrap();
+    let glass = world.place_single_by_id(floor, "glass").unwrap();
     game.initial = game.mission.clone();
     work(&mut game, "atm", ATM, "purchase");
     close(&mut game);
@@ -166,7 +166,7 @@ fn money_is_spent_with_keys() {
         .world
         .nearby_offers()
         .into_iter()
-        .find(|o| o.job.id == "gas_pump")
+        .find(|o| o.job.id == "gas_pump" && o.order.pick != glass.to_string())
         .expect("a can");
     let fuel = |game: &Session| {
         let world = &game.mission.world;
@@ -178,17 +178,16 @@ fn money_is_spent_with_keys() {
     };
     let held = fuel(&game);
     assert_eq!(held, 2_000);
+    // BN `handle_liquid` with a radius of 1 lists the glass on the floor
+    // too, with no lid.
+    work(&mut game, "gas_pump", PUMP, &glass.to_string());
+    close(&mut game);
+    assert!(game.mission.world.contents(glass).is_some());
+    let left = fuel(&game);
+    assert!(0 < left && left < held);
     work(&mut game, "gas_pump", PUMP, &can.order.pick);
     close(&mut game);
-    assert!(fuel(&game) < held);
-
-    // BN `handle_liquid` with a radius of 1 lists the bucket on the floor
-    // too, with no lid.
-    let held = fuel(&game);
-    work(&mut game, "gas_pump", PUMP, &bucket.to_string());
-    close(&mut game);
-    assert!(fuel(&game) < held);
-    assert!(game.mission.world.contents(bucket).is_some());
+    assert!(fuel(&game) < left);
 
     work(&mut game, "slot_machine", SLOTS, "");
     close(&mut game);
