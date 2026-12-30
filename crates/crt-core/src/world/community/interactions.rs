@@ -388,6 +388,15 @@ impl World<'_> {
                 ..NpcReport::default()
             });
         }
+        let trades = match &action {
+            NpcAction::Buy(_) | NpcAction::Sell(_) => true,
+            NpcAction::Barter { lesson, .. } => lesson.is_none(),
+            _ => false,
+        };
+        ensure!(
+            !trades || self.can_trade(id),
+            "this survivor does not trade"
+        );
         let settles = matches!(
             action,
             NpcAction::Accept

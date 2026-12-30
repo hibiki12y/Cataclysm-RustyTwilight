@@ -1210,6 +1210,14 @@ impl Session<'_> {
                 .into_iter()
                 .find(|i| i.key() == key)
                 .context("choose a conversation action")?;
+                // A lesson can be paid with goods, whoever teaches it.
+                ensure!(
+                    !matches!(input, Buy | Sell)
+                        || menu.input == PrivateLesson
+                        || menu.drafting(world)
+                        || world.can_trade(npc.id),
+                    "this survivor does not trade"
+                );
                 ensure!(
                     !input.changes_mission() || !menu.read_only_mission(world, npc),
                     "this assignment is read-only"

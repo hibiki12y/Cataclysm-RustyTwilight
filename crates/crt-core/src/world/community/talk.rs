@@ -1410,6 +1410,21 @@ impl<'d> World<'d> {
             .is_some_and(|talk| talk.met)
     }
 
+    /// Whether a talk that starts at `first` can lead to a trade. Without a
+    /// topic of their own, strangers use those of their mood, which all do.
+    pub(super) fn topic_trades(&self, first: &str) -> bool {
+        let topics = self.community.as_ref().map(|c| &c.data.0.topics);
+        first != DONE && topics.is_some_and(|t| !known(t, first) || t.trades(first))
+    }
+
+    /// Whether the talk of this resident can lead to a trade.
+    pub(super) fn talk_trades(&self, npc: &Npc) -> bool {
+        let talk = npc.features.talk.as_ref();
+        let first = talk.and_then(|talk| talk.first.as_deref());
+        let first = first.or_else(|| self.speaker_topic(npc.id).ok());
+        first.is_some_and(|first| self.topic_trades(first))
+    }
+
     /// What the resident says now, or would say first.
     pub(super) fn talk_greeting(&self, id: u32, base: &str) -> Option<Speech> {
         if !self.in_wave(WAVE) {

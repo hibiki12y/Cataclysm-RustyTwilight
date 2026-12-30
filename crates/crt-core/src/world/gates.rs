@@ -234,6 +234,7 @@ pub const NPC_RANDOM: u16 = 3; // N11
 pub const NPC_STARTING_GEAR: u16 = 3; // N04, N08
 pub const NPC_SURVIVAL: u16 = 3; // N08
 pub const NPC_TRADE_BARTER: u16 = 3; // N02
+pub const NPC_TRADE_OFFER: u16 = OPEN; // talk_function::start_trade alone opens a trade
 pub const NPC_TRADE_RESTOCK: u16 = 3; // N02
 pub const NPC_TRAIT_HEALTH: u16 = OPEN; // recalc_hp counts the traits of the class
 pub const NPC_WORK: u16 = 3; // N09
