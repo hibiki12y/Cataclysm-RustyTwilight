@@ -701,3 +701,22 @@ fn the_lighter_of_the_start_lights_a_cigarette() {
     assert_eq!(game.mission.world.pack_charges(pack), Some(19));
     assert_eq!(charges(&old_tutorial("0.211.0")), 0);
 }
+
+/// Checks: the first dose of codeine and the first cigarette bring their
+/// lessons, and only then.
+/// Why: the lesson came after the last of the ten doses.
+/// How: take one dose of each and read the lessons before and after.
+#[test]
+fn one_dose_brings_its_lesson() {
+    let mut game = new_tutorial();
+    for (id, lesson) in [("codeine", "TOOK_PAINKILLER"), ("cig", "TOOK_CIG")] {
+        assert!(!game.mission.tutorial().unwrap().seen.contains(lesson));
+        let pack = take_and_use(&mut game, id);
+        assert!(game.mission.world.pack_charges(pack) > Some(1), "{id}");
+        assert!(
+            game.mission.tutorial().unwrap().seen.contains(lesson),
+            "{id}"
+        );
+        assert!(game.lessons.iter().any(|(card, _)| card.id == lesson));
+    }
+}
