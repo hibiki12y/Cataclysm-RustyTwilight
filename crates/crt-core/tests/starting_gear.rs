@@ -895,7 +895,8 @@ fn take(want: &Thing, got: &mut Vec<Thing>) -> bool {
 /// not show in the list of the profession. How: equip every profession and
 /// compare all objects, their holders and amounts with the records. The guns
 /// come to hand in the order of their holsters in BN, which wears the outfit
-/// from the inner layer to the outer one.
+/// from the inner layer to the outer one. Only a lack of room leaves gear
+/// behind, because BN never weighs it.
 #[test]
 fn every_outfit_reaches_the_survivor_as_it_is_packed() {
     let data = &checkout().data;
@@ -914,9 +915,17 @@ fn every_outfit_reaches_the_survivor_as_it_is_packed() {
             transfer_overflow: true,
             ..Default::default()
         };
-        if let Err(e) = world.equip_scenario_outfit(&profile, outfit) {
-            wrong.push(format!("{}: {e:#}", options.profession));
-            continue;
+        let issued = match world.equip_scenario_outfit(&profile, outfit) {
+            Ok(issued) => issued,
+            Err(e) => {
+                wrong.push(format!("{}: {e:#}", options.profession));
+                continue;
+            }
+        };
+        // The gear without room is still with the survivor here.
+        let load = world.load();
+        if !issued.ground.is_empty() && load.volume_ml <= load.storage_ml {
+            wrong.push(format!("{}: too heavy to start with", options.profession));
         }
         let worn: Vec<_> = world.worn_armor_ids().collect();
         let once: BTreeSet<_> = worn.iter().collect();
