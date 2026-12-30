@@ -303,6 +303,9 @@ pub struct MapCursor {
     /// The fast scroll toggle lasts only for the current LOOK session.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) fast: bool,
+    /// The lines of fire of the turrets are not as BN has them at first.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) other_lines: bool,
 }
 
 impl MapCursor {
@@ -766,6 +769,7 @@ impl Session<'_> {
             edge: None,
             dz: 0,
             fast: false,
+            other_lines: false,
         };
         // The line on screen is another one now.
         if step.changed() || matches!(step, Step::Page(_) | Step::ResetSquare { .. }) {
@@ -1760,6 +1764,13 @@ impl Session<'_> {
                 }
                 _ => {}
             }
+        }
+        if key == 't' && self.panel.id == super::turrets::PANEL.id {
+            self.panel.cursor = Some(MapCursor {
+                other_lines: !cursor.other_lines,
+                ..cursor
+            });
+            return Ok(());
         }
         if let Some(dir) = direction_for_key(key) {
             let next = cursor.scroll(self, at, dir, |p| self.mission.world.map().at(p).is_some());

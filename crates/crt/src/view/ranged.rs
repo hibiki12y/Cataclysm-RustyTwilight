@@ -32,12 +32,28 @@ pub(crate) struct TurretAim {
     /// The turrets that the confirmed square would use, or could.
     pub turrets: Vec<crt_core::vehicles::TurretRef>,
     pub group: bool,
+    /// Whether the map shows the lines of fire.
+    pub lines: bool,
+}
+
+impl TurretAim {
+    /// The squares between the target and each turret that reaches it.
+    pub fn paths(&self, world: &World) -> HashSet<Point> {
+        let reaching = self
+            .turrets
+            .iter()
+            .filter(|&&at| self.lines && world.turret_preview(at, self.target).is_ok());
+        reaching
+            .flat_map(|&at| world.turret_path(at, self.target))
+            .collect()
+    }
 }
 
 /// The sight of a vehicle turret instead of the weapon in the hands.
 struct TurretSight {
     turrets: usize,
     group: bool,
+    lines: bool,
     /// Why the square cannot be fired at.
     fault: Option<TurretFault>,
     gun: Option<crt_core::vehicles::TurretView>,
@@ -127,10 +143,12 @@ impl Sight {
     /// The path, range and spread from the turret that the confirmed square
     /// would use first. Nothing unseen is named.
     pub fn turret(world: &World, aim: TurretAim) -> Self {
+        let shown = aim.paths(world);
         let TurretAim {
             target,
             turrets,
             group,
+            lines,
         } = aim;
         let reaching = turrets
             .iter()
@@ -148,7 +166,7 @@ impl Sight {
             .map(ShotStop::Obstacle);
         Self {
             target,
-            path: path.iter().copied().collect(),
+            path: shown,
             line: ShotLine {
                 reach: path,
                 meets: None,
@@ -157,6 +175,7 @@ impl Sight {
             turret: Some(TurretSight {
                 turrets: turrets.len(),
                 group,
+                lines,
                 fault: preview.as_ref().err().copied(),
                 gun: at.and_then(|at| world.turret(at)),
             }),
@@ -1193,9 +1212,19 @@ impl View {
                 return self.paint(DANGER, format!("  {text}"));
             }
         }
-        match &sight.preview {
-            Err(outcome) => self.paint(DANGER, format!("  {}", self.shot_error(world, *outcome))),
-            Ok(_) => self.paint(
+        let lines = sight
+            .turret
+            .as_ref()
+            .map(|turret| self.turret_lines(turret.lines));
+        match (&sight.preview, lines) {
+            (Err(outcome), _) => {
+                self.paint(DANGER, format!("  {}", self.shot_error(world, *outcome)))
+            }
+            (Ok(_), Some(lines)) => self.paint(
+                WATER,
+                format!("{}   {lines}", tr("  X 조준점", "  X target")),
+            ),
+            (Ok(_), None) => self.paint(
                 WATER,
                 tr(
                     "  X 조준점   • 예상 경로   × 장애물",
@@ -1203,6 +1232,16 @@ impl View {
                 ),
             ),
         }
+    }
+
+    /// The key over the turrets, in the words of BN.
+    fn turret_lines(&self, shown: bool) -> &'static str {
+        let (ko, en) = if shown {
+            ("[t] 사격 경로 숨기기", "[t] Hide lines of fire")
+        } else {
+            ("[t] 사격 경로 보이기", "[t] Show lines of fire")
+        };
+        self.language.text(ko, en)
     }
 
     pub(super) fn aim_keys(&self, cursor: AimCursor, world: &World) -> [String; 2] {

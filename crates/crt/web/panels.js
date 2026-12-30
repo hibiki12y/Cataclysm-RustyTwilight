@@ -6169,6 +6169,7 @@ function screenBindings(lang, snapshot, projection) {
       return [...rows];
     }
     rows.set('Enter / 5 / .', tr(lang, '확인', 'Confirm'));
+    if (snapshot.list?.id === 'vehicle-turrets') rows.set('t', tr(lang, '사격 경로 표시 전환', 'Toggle turret lines of fire'));
   } else if (['open', 'close', 'reach', 'aim'].includes(snapshot.mode)) {
     rows.set('← ↑ ↓ →', tr(lang, '방향 선택', 'Choose a direction'));
     for (const [key, label] of directionBindings(lang, projection)) rows.set(key, label);

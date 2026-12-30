@@ -1832,6 +1832,7 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
       }
       if (key === '0' || key === 'f' || key === 'T' || key === 'e') return character(key);
     }
+    if (key === 't' && snapshot.list?.id === 'vehicle-turrets') return event.repeat ? local('noop') : character('t');
     return directionKey(key, projection);
   }
 
