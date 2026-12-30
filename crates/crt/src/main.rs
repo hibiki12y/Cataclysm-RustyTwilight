@@ -3981,7 +3981,7 @@ fn report(game: &Mission) -> serde_json::Value {
                         }
                         if let Some(profile) = game
                             .world
-                            .armor_profile(it.kind)
+                            .armor_instance_profile(it.id)
                             .filter(|_| game.world.combat_enabled())
                         {
                             armor_details(

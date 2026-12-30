@@ -1,8 +1,8 @@
 //! BN `item::info`: the sections of the item window in their order, with the
 //! words and the colour marks of BN. A line without data is left out.
 use crt_core::{
-    ArmorStats, BodyPart, CoverPart, Figure, FigureKind, Item, ItemDefinition, ItemInstance, Named,
-    Side, World,
+    ArmorLayer, ArmorStats, BodyPart, CoverPart, Figure, FigureKind, Item, ItemDefinition,
+    ItemInstance, Named, Side, World,
 };
 
 use super::View;
@@ -342,7 +342,10 @@ impl View {
         let label = lang.text("<bold>부위</bold>: ", "<bold>Covers</bold>: ");
         place.line(format!("{label}{covered}"));
         let label = lang.text("착용 방식:", "Layer: ");
-        place.line(format!("{label}<stat>{}</stat>.", layer(lang, def)));
+        let shown_layer = world
+            .armor_instance_profile(it.id)
+            .map_or_else(|| layer(lang, def), |p| armor_layer(lang, p.layer));
+        place.line(format!("{label}<stat>{shown_layer}</stat>."));
         if let Some(warmth) = get(Warmth) {
             let label = lang.text("보온력:", "Warmth: ");
             place.line(format!("{label}{}", number(warmth)));
@@ -634,6 +637,19 @@ fn covered_words(lang: Language, world: &World, kind: Item, armor: ArmorStats) -
         out.push(lang.text("<info>없음</info>.", "<info>Nothing</info>."));
     }
     out.join(" ")
+}
+
+/// `which_layer` from a resolved [`ArmorLayer`].
+fn armor_layer(lang: Language, layer: ArmorLayer) -> &'static str {
+    match layer {
+        ArmorLayer::Personal => lang.text("개인 오라", "Personal aura"),
+        ArmorLayer::Underwear => lang.text("피부에 밀착됨", "Close to skin"),
+        ArmorLayer::Regular => lang.text("보통", "Normal"),
+        ArmorLayer::Waist => lang.text("허리", "Waist"),
+        ArmorLayer::Outer => lang.text("겉", "Outer"),
+        ArmorLayer::Belted => lang.text("끈으로 맴", "Strapped"),
+        ArmorLayer::Aura => lang.text("외부 오라", "Outer aura"),
+    }
 }
 
 /// `which_layer`.

@@ -234,8 +234,7 @@ pub(super) fn fill(
     for row in &mut list.rows {
         // BN has no word for the layer here. The middle column describes it.
         let layer = world
-            .instance(row.id)
-            .and_then(|it| world.armor_profile(it.kind))
+            .armor_instance_profile(row.id)
             .map(|profile| super::layer_name(lang, profile.layer));
         let words = row.cells.iter().map(String::as_str);
         let label = words

@@ -254,7 +254,7 @@ impl Selector {
                 || menu.typing_id
                 || !matches!(
                     (self, key),
-                    (Self::Inventory | Self::Wear | Self::TakeOff | Self::Wield | Self::InventoryItem { .. }, 'e')
+                    (Self::Inventory | Self::Wear | Self::TakeOff | Self::Wield | Self::InventoryItem { .. }, 'e' | 'x' | '&')
                         | (Self::Drop | Self::InventoryItem { .. }, '.')
                         | (Self::DropAdj, '1'..='4' | '6'..='9')
                 )
@@ -345,14 +345,12 @@ impl Selector {
             Self::Apply | Self::ReloadItem | Self::Unload | Self::Wield => false,
             // BN also shows what cannot go on, with the reason.
             Self::Wear => {
-                matches!(world.gear_change(it.id), Outcome::Worn(_))
-                    || matches!(world.wear_change(it.id), Outcome::Worn(_))
-                    || (!it.equipped || held_garment(world, it))
-                        && world.wear_denial(it.id).is_some()
+                matches!(world.dress_change(it.id), Outcome::Worn(_))
+                    || !ratings::worn(world, it.id) && world.wear_denial(it.id).is_some()
             }
             Self::TakeOff => {
-                matches!(world.gear_change(it.id), Outcome::Removed(_))
-                    || it.equipped && !held_garment(world, it) && world.wear_denial(it.id).is_some()
+                matches!(world.dress_change(it.id), Outcome::Removed(_))
+                    || ratings::worn(world, it.id) && world.wear_denial(it.id).is_some()
                     || asks_before_undressing(world, it.id)
             }
             Self::Eat => {
@@ -381,13 +379,6 @@ impl Selector {
     }
 }
 
-/// Whether the hands hold this garment, and it can go on from there.
-fn held_garment(world: &World, it: ItemInstance) -> bool {
-    world.in_wave(crt_core::gates::ITEMS_WIELD_ANY)
-        && world.weapon_instance() == Some(it.id)
-        && world.goes_on_body(it.kind)
-}
-
 /// The recorded key that takes a carried or worn thing in hand or puts it
 /// away. `e` wears a garment instead.
 fn wield_key(world: &World, id: u64) -> char {
@@ -397,11 +388,11 @@ fn wield_key(world: &World, id: u64) -> char {
     }
 }
 
-/// The recorded key that puts a garment on.
-fn wear_key(world: &World, it: ItemInstance) -> char {
-    match held_garment(world, it) {
-        true => '&',
-        false => 'e',
+/// The recorded key that puts a garment on or takes it off.
+fn wear_key(world: &World, id: u64) -> char {
+    match world.dressing(id) {
+        Action::Wear(_) => '&',
+        _ => 'e',
     }
 }
 
@@ -582,8 +573,7 @@ impl Session<'_> {
         }
         let world = &self.mission.world;
         let mut choices = Vec::new();
-        let puts_on = [world.gear_change(it.id), world.wear_change(it.id)];
-        if puts_on.iter().any(|it| matches!(it, Outcome::Worn(_))) {
+        if matches!(world.dress_change(it.id), Outcome::Worn(_)) {
             choices.push(('W', "wear"));
         }
         if matches!(world.wield_change(it.id), Outcome::Wielded(_)) {
@@ -618,7 +608,7 @@ impl Session<'_> {
         } else {
             let world = &self.mission.world;
             let key = match key {
-                'W' => wear_key(world, it),
+                'W' => wear_key(world, it.id),
                 _ => wield_key(world, it.id),
             };
             self.item_list_key(key)?;
@@ -954,8 +944,7 @@ impl Session<'_> {
                     'R' => 'b',
                     'E' => '!',
                     'w' => wield_key(world, it.id),
-                    'W' => wear_key(world, it),
-                    'T' => 'e',
+                    'W' | 'T' => wear_key(world, it.id),
                     't' => '@',
                     'd' => '.',
                     'D' => 'z',
@@ -979,8 +968,7 @@ impl Session<'_> {
             }
             Selector::Wield if lies(world, it) => return self.wield_from_ground(it.id),
             Selector::Wield => wield_key(world, it.id),
-            Selector::Wear => wear_key(world, it),
-            Selector::TakeOff => 'e',
+            Selector::Wear | Selector::TakeOff => wear_key(world, it.id),
             Selector::Read => 'b',
             Selector::Eat => '!',
             Selector::Drop => '.',

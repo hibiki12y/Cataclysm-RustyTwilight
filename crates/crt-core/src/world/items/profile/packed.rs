@@ -45,6 +45,21 @@ pub(super) fn lay_out(
     own
 }
 
+/// Put the straps on the guns. The record keeps them inside, where games
+/// before [`crate::gates::ITEMS_GUN_SLINGS`] have them.
+pub(super) fn fit_slings(data: &Catalog, gear: &mut StartingItem) {
+    let stats = |id: &str| data.gun_mod_stats(data.item_kind(id)?);
+    let gun = data.item_kind(&gear.id).and_then(|id| data.gun_stats(id));
+    let (slings, rest) = std::mem::take(&mut gear.contents)
+        .into_iter()
+        .partition(|part| gun.is_some() && stats(&part.id).is_some_and(|part| part.armor));
+    gear.gun_mods.extend::<Vec<_>>(slings);
+    gear.contents = rest;
+    for child in &mut gear.contents {
+        fit_slings(data, child);
+    }
+}
+
 impl Outfit {
     /// Name the pairs that the rules of a save compare.
     pub(super) fn record_pair(&mut self, world: &World<'_>, holder: u64, item: ItemInstance) {

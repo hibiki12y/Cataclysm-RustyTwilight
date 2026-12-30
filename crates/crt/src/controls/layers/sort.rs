@@ -417,12 +417,7 @@ pub(super) fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> 
     };
     match deed {
         Deed::Act('z') if row == NO_ROW => {
-            order.sort_by_key(|&id| {
-                world
-                    .instance(id)
-                    .and_then(|it| world.armor_profile(it.kind))
-                    .map(|p| p.layer)
-            });
+            order.sort_by_key(|&id| world.armor_instance_profile(id).map(|p| p.layer));
             reorder(world, &order)
         }
         Deed::Text { field, text } if field == "swap" => {
@@ -463,10 +458,11 @@ pub(super) fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> 
         Deed::Act('x') => {
             position(row)?;
             ensure!(
-                matches!(world.gear_change(row), Outcome::Removed(_)),
+                matches!(world.dress_change(row), Outcome::Removed(_)),
                 "cannot remove this item"
             );
-            game.mission.apply(Action::ToggleInstance(row));
+            let action = world.dressing(row);
+            game.mission.apply(action);
             ensure!(
                 matches!(game.mission.last, Some((Outcome::Removed(_), _))),
                 "cannot remove this item"
@@ -485,7 +481,8 @@ pub(super) fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> 
                 None
             };
             ensure!(view::wearable(world, row), "select something to wear");
-            game.mission.apply(Action::ToggleInstance(row));
+            let action = world.dressing(row);
+            game.mission.apply(action);
             ensure!(
                 matches!(game.mission.last, Some((Outcome::Worn(_), _))),
                 "cannot wear this item"
