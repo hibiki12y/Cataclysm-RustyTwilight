@@ -343,4 +343,35 @@ mod tests {
         w.bequeath(victim, &[item_id]);
         assert!(w.item_owner(item_id).is_none());
     }
+
+    /// What: a game opens again after the survivor met somebody whom they only
+    /// imagined, and nobody can talk to them. Why: such a person has no
+    /// template, and both the replay of the jobs and the first line of a talk
+    /// looked for one and stopped the program. How: save with the person in
+    /// view and again after they are gone.
+    #[test]
+    fn an_imagined_person_has_no_story() {
+        let (data, _) = crate::catalog::checkout::checkout();
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows": ["....."], "fill_ter": "t_floor"})).unwrap();
+        let mut fresh = World::new(spec.build(data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        fresh.enable_wave(Wave::CURRENT).unwrap();
+        fresh.set_survivor(Survivor::new(data)).unwrap();
+        fresh
+            .enable_community(data.community_catalog().unwrap())
+            .unwrap();
+        fresh.enable_mission_events(None).unwrap();
+        let mut w = fresh.clone();
+        let id = w.spawn_hallucination_npc(Point { x: 1, y: 0 }).unwrap();
+        assert!(w.talk_npc(id).is_err());
+        for alive in [true, false] {
+            if !alive {
+                assert!(w.vanish_hallu_npc(id));
+            }
+            let saved = w.snapshot().unwrap();
+            let mut back = fresh.clone();
+            back.restore_snapshot(&saved, |_| unreachable!()).unwrap();
+            assert_eq!(back.npc(id).unwrap().alive(), alive);
+        }
+    }
 }

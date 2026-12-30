@@ -145,6 +145,11 @@ pub enum PickupGear {
     HolsterAndWield(u64),
     /// Empty a filled bucket first, then put it into storage.
     Spill,
+    /// Straight into the hands for the price of a thing from the bag, BN
+    /// `avatar::wield`. A weapon in the hands goes into the bag.
+    Hold,
+    /// Into the bag without moves, because its use follows, BN `use_item`.
+    Use,
 }
 
 /// Why BN asks before it takes an item, in the order of its checks.

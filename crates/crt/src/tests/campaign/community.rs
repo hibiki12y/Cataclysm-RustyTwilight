@@ -4,6 +4,7 @@ mod back_bay;
 mod book_practice;
 mod camp_upgrades;
 mod farm;
+mod follow_recruitment;
 mod giver_routes;
 mod land;
 mod lumbermill;

@@ -3,7 +3,7 @@ use crt_core::{
     Action::{Pickup, Step, ToggleRun, Wait},
     Calendar, Catalog,
     Direction::East,
-    MapSpec, Outcome, Point, Survivor, World,
+    MapSpec, Outcome, Point, Survivor, Wave, World,
 };
 use serde_json::{json, Value};
 use std::{path::Path, sync::OnceLock};

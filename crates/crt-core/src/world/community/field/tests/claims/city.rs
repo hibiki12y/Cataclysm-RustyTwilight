@@ -128,7 +128,8 @@ fn native_city_rescue_gives_a_whistle_and_requires_the_living_dog() {
     assert!(!w.quest_ready(1));
     assert_eq!(w.native_city_target(2), Some(HOUSE));
     assert!(w.native_mother_name(2).is_none());
-    w.interact_npc(1, NpcAction::Follow).unwrap();
+    w.recruit_follow(1).unwrap();
+    w.advance_time(100).unwrap();
     let mut w = resume(&start, &w);
     to_house(&mut w);
     assert!(w.monsters()[1].is_rescue_dog());

@@ -453,14 +453,20 @@ impl World<'_> {
                 needs.stimulant = needs.stimulant.saturating_add(stim_delta).clamp(-200, 200);
             }
         }
+        // BN add_morale() without a time: an hour, and half of it before it fades.
+        let [lasts, fades] = if self.in_wave(gates::SM_CRAVING_CLOCK) {
+            [3600, 1800]
+        } else {
+            [60, 30]
+        };
         for (morale_id, amount, limit) in cravings {
             let _ = self.add_morale(&MoraleGain {
                 kind: &morale_id,
                 subject: MoraleSubject::None,
                 bonus: amount,
                 max: limit,
-                lasts: 60,
-                fades: 30,
+                lasts,
+                fades,
                 capped: false,
             });
         }

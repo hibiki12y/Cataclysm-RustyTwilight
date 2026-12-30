@@ -2,7 +2,7 @@
 
 mod scenario;
 
-use super::{Action, Injuries, Load, Outcome, Survivor, World, MOVES_PER_TURN};
+use super::{gates, Action, Injuries, Load, Outcome, Survivor, World, MOVES_PER_TURN};
 use crate::{Distance, Point, Route, StaminaRules};
 
 /// Only the resolved rule is stored on the world. Replaying a route or
@@ -202,6 +202,16 @@ impl World<'_> {
         }
     }
 
+    /// The traits of the survivor with what implants and fins do to a step.
+    fn stride_modifiers(&self, running: bool) -> crate::MutationEffects {
+        let mut modifiers = self.mutation_effects();
+        modifiers.movecost_modifier *= self.servo_rate(running) * self.wing_rate();
+        if self.in_wave(gates::SM_SWIM_GEAR) && self.wears_flag("FIN") {
+            modifiers.movecost_modifier *= 1.5;
+        }
+        modifiers
+    }
+
     /// Raw movement points for the current legs, before speed affects elapsed time.
     pub fn movement_cost(&self, base: u32, diagonal: bool, running: bool) -> u32 {
         if let Some(cost) = self.riding_cost(base) {
@@ -211,8 +221,7 @@ impl World<'_> {
             return base;
         }
         let diagonal = diagonal && self.distance == Distance::Circular;
-        let mut modifiers = self.mutation_effects();
-        modifiers.movecost_modifier *= self.servo_rate(running) * self.wing_rate();
+        let modifiers = self.stride_modifiers(running);
         self.map
             .catalog()
             .stamina_rules()
@@ -323,14 +332,11 @@ impl World<'_> {
         let circular = self.distance == Distance::Circular;
         let rules = self.map.catalog().stamina_rules();
         let injuries = self.injuries.as_ref();
-        let mut modifiers = if riding.is_none() && has_survivor {
-            self.mutation_effects()
+        let modifiers = if riding.is_none() && has_survivor {
+            self.stride_modifiers(running)
         } else {
             crate::MutationEffects::default()
         };
-        if riding.is_none() && has_survivor {
-            modifiers.movecost_modifier *= self.servo_rate(running) * self.wing_rate();
-        }
         let burden = if riding.is_none() && has_survivor {
             self.stride_burden()
         } else {

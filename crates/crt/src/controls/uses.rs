@@ -168,6 +168,25 @@ impl Session<'_> {
         self.back_to_map(result)
     }
 
+    /// The light key of a survivor without the lamp of the valley. The
+    /// brightest carried light goes out, else the brightest that works goes on.
+    pub(super) fn switch_light(&mut self) -> Result<()> {
+        let uses = self.mission.world.item_uses();
+        let lights = uses.iter().filter_map(|it| {
+            let [now, then] = self.mission.world.switched_light(it)?;
+            Some((now > then, it.denial.is_none(), now.max(then), row(it)?))
+        });
+        let Some((.., light)) = lights.max() else {
+            let message = Message::new(
+                Tone::Warn,
+                "켤 수 있는 조명이 없습니다.",
+                "You have no light to switch on.",
+            );
+            return self.back_to_map(Err(Said(message).into()));
+        };
+        self.apply_once(light)
+    }
+
     /// Use an item with one action from another screen. The list of all uses
     /// does not stay behind it.
     fn apply_once(&mut self, row: u64) -> Result<()> {
@@ -1005,6 +1024,40 @@ mod tests {
         check_frames(&game, |language| {
             vec![language.text("방전", "ran out").to_owned()]
         });
+    }
+
+    /// What: the use of a ration box takes it apart, and the list says so.
+    /// Why: BN `iuse::disassemble` starts the work at once, but the list only
+    /// offered it for a box whose work was already begun.
+    /// How: use a box from the list, then load and replay the game.
+    #[test]
+    fn a_ration_box_is_opened_from_the_menu() {
+        let start = || game(CampaignRules::default(), &["mre_beefstew_box"]);
+        let (mut game, ids) = start();
+        let mut table = Table::new(&game);
+        send(
+            &mut table,
+            json!({"cmd": "panel", "id": "use-item"}),
+            &mut game,
+        );
+        let line = row_of(&game, ids[0], "DISASSEMBLE");
+        let uses = game.mission.world.item_uses();
+        let denial = |it: &ItemUse| it.denial.clone();
+        assert_eq!(
+            uses.iter().find(|it| it.item == ids[0]).map(denial),
+            Some(None)
+        );
+        send(
+            &mut table,
+            json!({"cmd": "choose", "panel": "use-item", "row": line, "action": "."}),
+            &mut game,
+        );
+        assert!(game.mission.world.instance(ids[0]).is_none());
+        send(&mut table, json!({"cmd": "back"}), &mut game);
+        assert_same(&game, &reload(&game), "after the box");
+        let (mut replayed, _) = start();
+        replayed.replay(game.commands()).unwrap();
+        assert_same(&game, &replayed, "box replayed");
     }
 
     /// Crafting leaves no outcome of an action behind. A tool that goes out

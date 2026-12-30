@@ -93,7 +93,8 @@ fn a_caught_lie_empties_the_passenger_seat() {
     let beside = Point { x: x + 1, y: y + 2 };
     let car = start.spawn_vehicle("car", beside, Direction::East, 50);
     let mut w = start.clone();
-    w.interact_npc(1, NpcAction::Follow).unwrap();
+    w.recruit_follow(1).unwrap();
+    w.advance_time(100).unwrap();
     w.vehicle_action(car.unwrap(), VehicleAction::Board)
         .unwrap();
     assert!(w.is_vehicle_passenger(1));
@@ -198,7 +199,8 @@ fn a_blocked_car_keeps_its_passenger_and_the_peace() {
     let beside = Point { x: x + 1, y: y + 2 };
     let car = start.spawn_vehicle("car", beside, Direction::East, 50);
     let mut w = start.clone();
-    w.interact_npc(1, NpcAction::Follow).unwrap();
+    w.recruit_follow(1).unwrap();
+    w.advance_time(100).unwrap();
     w.vehicle_action(car.unwrap(), VehicleAction::Board)
         .unwrap();
     let wall = data().data.terrain("t_wall").unwrap();

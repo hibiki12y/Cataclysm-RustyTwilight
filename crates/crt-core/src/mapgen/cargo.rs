@@ -62,7 +62,8 @@ impl Catalog {
         self.item_groups.contains(id)
     }
 
-    fn cargo_draw(&self, id: &str, layers: &[Layer], rng: &mut Random) -> Result<FoundPiece> {
+    /// BN `item::item`: a tool may draw the charges that it starts with.
+    pub(crate) fn new_piece(&self, id: &str, rng: &mut Random) -> FoundPiece {
         let mut piece = FoundPiece::new(id);
         if let Some(list) = self
             .item_definition(id)
@@ -71,7 +72,11 @@ impl Catalog {
         {
             piece.charges = Some(rand_charges(list, rng));
         }
-        let mut piece = resolve(self, piece, layers, rng)?;
+        piece
+    }
+
+    fn cargo_draw(&self, id: &str, layers: &[Layer], rng: &mut Random) -> Result<FoundPiece> {
+        let mut piece = resolve(self, self.new_piece(id, rng), layers, rng)?;
         // A magazine as a "container" keeps the default charges of its liquid,
         // as BN does: in_container fills only real containers.
         if layers.first() == Some(&Layer::Package)

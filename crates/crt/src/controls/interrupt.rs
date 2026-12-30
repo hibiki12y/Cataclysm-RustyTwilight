@@ -598,7 +598,11 @@ impl Session<'_> {
                 Rest::Pickup(rest) => rest.count(),
                 Rest::Moves(_) | Rest::Haul(_) | Rest::Work(_) => return None,
             };
-            self.observe_message(left_behind(left, Some(&stopped.reason)));
+            // An item that was only about to be put on is not left behind.
+            let equips = matches!(&rest, Rest::Pickup(rest) if rest.equips());
+            if !equips {
+                self.observe_message(left_behind(left, Some(&stopped.reason)));
+            }
             let after = if row == YES {
                 After::Map
             } else {

@@ -17,7 +17,7 @@ fn no_guards(n: &u16) -> bool {
 
 use super::{
     disturbed::{Disturbed, WorkSpan},
-    Item, Outcome, World, MOVES_PER_TURN,
+    gates, Item, Outcome, World, MOVES_PER_TURN,
 };
 use crate::{DamageType, DamageUnit, Direction, MartialStyle, Technique};
 use anyhow::{ensure, Context, Result};
@@ -119,7 +119,7 @@ impl<'a> World<'a> {
                 .map(|s| s.id.clone()),
         );
         let mut rules = data.art_hash()?;
-        if self.in_wave(super::gates::COMBAT_KNOCKBACK) {
+        if self.in_wave(gates::COMBAT_KNOCKBACK) {
             rules = data.knockback_hash(rules)?;
         }
         self.arts = Some(Arts {
@@ -224,7 +224,7 @@ impl<'a> World<'a> {
         let timed =
             self.reads_at_own_pace() || self.memory_coprocessor().is_some() || moves != plain;
         let learned = self.read_chapter(&mut span)?;
-        let keeps = self.in_wave(super::gates::LOST_WORK_ASKS);
+        let keeps = self.in_wave(gates::LOST_WORK_ASKS);
         let arts = self.arts.as_mut().expect("enabled");
         if !learned {
             if keeps {
@@ -290,6 +290,7 @@ impl<'a> World<'a> {
 
     pub fn set_martial_style(&mut self, id: Option<&str>) -> Result<()> {
         let cqb = self.cqb_styles_open();
+        let bn_default = self.in_wave(gates::COMBAT_AUTO_TECHNIQUES);
         let arts = self.arts.as_mut().context("martial arts disabled")?;
         ensure!(
             self.hp > 0
@@ -301,9 +302,10 @@ impl<'a> World<'a> {
             arts.buffs.clear();
         }
         arts.style = id.map(str::to_owned);
-        arts.attack = None;
+        let fixed = arts.attack.take().is_some();
         if let Some(selection) = &mut arts.selection {
-            selection.automatic = false;
+            // A fixed move of the old style ends in the default of BN.
+            selection.automatic = bn_default && (selection.automatic || fixed);
         }
         arts.last_counter = None;
         self.reset_aim();
