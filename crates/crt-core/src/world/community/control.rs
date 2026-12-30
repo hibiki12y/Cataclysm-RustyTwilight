@@ -412,6 +412,7 @@ impl World<'_> {
         if self.is_riding()
             || self.boarded_vehicle().is_some()
             || self.vehicle_grab().is_some()
+            || self.furniture_grab().is_some()
             || self.rc_controller().is_some()
             || self.swimming()
             || self.webbed() > 0

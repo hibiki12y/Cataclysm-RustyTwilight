@@ -277,7 +277,9 @@ pub(crate) enum Refused {
     Text,
     /// The list is closed or not available, or the row is no longer in it.
     Gone,
-    /// The survivor tried to grab a vehicle or change floors on the map.
+    /// The survivor tried to grab something or change floors on the map.
+    NothingToGrab,
+    /// The same in a game where only vehicles can be grabbed.
     NoVehicleToGrab,
     NoWayDown,
     NoWayUp,

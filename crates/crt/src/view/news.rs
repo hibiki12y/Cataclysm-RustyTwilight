@@ -1,7 +1,8 @@
 //! The words for [`WorldNews`], in Korean and English.
 
 use crt_core::{
-    Catalog, FieldLine, FieldNews, FriendMove, FriendNews, HalluNews, ShotEffect, WorldNews,
+    Catalog, FieldLine, FieldNews, FriendMove, FriendNews, FurnitureMove, FurnitureNews, HalluNews,
+    ShotEffect, WorldNews,
 };
 
 use super::{marks::Tone, names::said_languages, Language};
@@ -94,6 +95,17 @@ pub(crate) fn line(catalog: &Catalog, news: &WorldNews) -> Option<Message> {
             }
         }
         WorldNews::Friend(news) => friend(catalog, news),
+        WorldNews::Furniture(news) => return furniture(catalog, news),
+        WorldNews::HandsOff => Message::new(
+            Tone::Plain,
+            "잡고 있던 물체를 놓습니다.",
+            "You let go of the grabbed object.",
+        ),
+        WorldNews::HeldGone => Message::new(
+            Tone::Warn,
+            "잡은 물체를 찾을 수 없습니다.",
+            "Can't find grabbed object.",
+        ),
         WorldNews::PutAway { who, item } => {
             let def = catalog.definition_for_item(*item)?;
             let [ko, en] = said_languages().map(|language| {
@@ -164,6 +176,94 @@ fn friend(catalog: &Catalog, news: &FriendNews) -> Message {
         ),
     };
     Message::new(tone, &ko, &en)
+}
+
+/// The lines of BN `grab`, `game::grabbed_furn_move` and `map::move_furn`.
+pub(crate) fn furniture(catalog: &Catalog, news: &FurnitureNews) -> Option<Message> {
+    use FurnitureMove::*;
+    let def = catalog.furniture(&news.furniture)?;
+    let names = said_languages().map(|language| language.terrain_or_furniture_name(def));
+    let (tone, ko, en) = match &news.how {
+        Grabbed => (Tone::Good, "%s(을)를 붙잡습니다.", "You grab the %s."),
+        GrabbedHeavy => (
+            Tone::Warn,
+            "%s(을)를 붙잡습니다. 이거 진짜 무겁네요...",
+            "You grab the %s. It feels really heavy.",
+        ),
+        Released => (
+            Tone::Good,
+            "%s(을)를 손에서 놓습니다.",
+            "You release the %s.",
+        ),
+        Shifted => (Tone::Plain, "%s(을)를 옮깁니다.", "You move the %s."),
+        Collided => (
+            Tone::Plain,
+            "%s(이)가 무언가에 부딪힙니다.",
+            "The %s collides with something.",
+        ),
+        Strained => (
+            Tone::Danger,
+            "%s(이)가 너무 무거워 움직이기 힘듭니다!",
+            "You strain yourself trying to move the heavy %s!",
+        ),
+        StuffInTheWay => {
+            return Some(Message::new(
+                Tone::Plain,
+                "그쪽에 무언가가 있습니다.",
+                "There's stuff in the way.",
+            ))
+        }
+        Heavy => (
+            Tone::Danger,
+            "%s(은)는 정말로 무겁습니다!",
+            "The %s is really heavy!",
+        ),
+        Failed => (
+            Tone::Danger,
+            "%s(을)를 옮기는데 실패했습니다.",
+            "You fail to move the %s.",
+        ),
+        TooHeavy => (
+            Tone::Danger,
+            "%s(은)는 움직이기에 너무 무겁습니다.",
+            "The %s is too heavy for you to budge.",
+        ),
+        Slow => (
+            Tone::Plain,
+            "%s(이)가 무거워서 움직이는데 시간이 오래 걸립니다!",
+            "Moving the heavy %s is taking a lot of time!",
+        ),
+        RatherSlow => (
+            Tone::Plain,
+            "%s(이)가 무거워 움직이는데 시간이 좀 걸립니다.",
+            "It takes some time to move the heavy %s.",
+        ),
+        Spilled => (
+            Tone::Plain,
+            "%s에서 물건들이 굴러떨어집니다!",
+            "Stuff spills from the %s!",
+        ),
+        LetGo => (Tone::Plain, "%s(을)를 놓습니다.", "You let go of the %s."),
+        SlidPast(terrain) => {
+            let past = catalog.terrain(terrain)?;
+            let [ko, en] = said_languages().map(|l| l.terrain_or_furniture_name(past));
+            return Some(Message::new(
+                Tone::Plain,
+                &format!(
+                    "{ko}(을)를 지나 미끄러져 갈 때 {}(을)를 놓았습니다.",
+                    names[0]
+                ),
+                &format!("You let go of the {} as it slides past {en}.", names[1]),
+            ));
+        }
+        Destroyed => (
+            Tone::Warn,
+            "붙잡고 있던 %s(이)가 파괴되었습니다!",
+            "The %s you were grabbing is destroyed!",
+        ),
+    };
+    let [ko, en] = [ko.replace("%s", names[0]), en.replace("%s", names[1])];
+    Some(Message::new(tone, &ko, &en))
 }
 
 fn shot(effect: ShotEffect) -> (Tone, &'static str, &'static str) {

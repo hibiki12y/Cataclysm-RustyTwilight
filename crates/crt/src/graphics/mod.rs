@@ -540,6 +540,7 @@ impl Client {
                         Refused::Unreachable
                         | Refused::WalkStopped
                         | Refused::Gone
+                        | Refused::NothingToGrab
                         | Refused::NoVehicleToGrab
                         | Refused::NoWayDown
                         | Refused::NoWayUp

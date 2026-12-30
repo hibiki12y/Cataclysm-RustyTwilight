@@ -525,8 +525,9 @@ impl<'a> World<'a> {
         let stands = self.map.at(p).is_some_and(|old| same_furniture(old, cell));
         self.site_mut().break_crop(i, stands);
         self.edit_site(p, cell);
+        let zone = self.active_zone().to_owned();
+        self.held_furniture_smashed(&zone, p, cell.furniture);
         if !stands {
-            let zone = self.active_zone().to_owned();
             self.clear_sign(&zone, p);
             // BN `map::bash_furn_success`, whoever broke it.
             let nervous = before
@@ -1184,6 +1185,7 @@ impl<'a> World<'a> {
             .is_some_and(|old| same_furniture(old, cell));
         self.edit_floor(&spot.zone, spot.at, cell)
             .expect("visited floor");
+        self.held_furniture_smashed(&spot.zone, spot.at, cell.furniture);
         let i = index(&self.map, spot.at);
         {
             let sites = &mut self.settlement.as_mut().expect("settlement").zones;

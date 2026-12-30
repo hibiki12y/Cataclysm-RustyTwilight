@@ -274,6 +274,7 @@ pub use crate::world::FoodTemperature;
 pub use crate::world::Freshness;
 pub use crate::world::FungalInfection;
 pub use crate::world::FungicideTaste;
+pub use crate::world::FurnitureHandle;
 pub use crate::world::Gait;
 pub use crate::world::GasMask;
 pub use crate::world::Gaze;
@@ -517,7 +518,8 @@ pub use crate::world::{CookerChoice, CookerNote, CookerState};
 pub use crate::world::{DamageReport, Flared};
 pub use crate::world::{Disarm, Pocketed, Steal, TheftReport, ThiefMode};
 pub use crate::world::{
-    FieldLine, FieldNews, FriendMove, FriendNews, HalluNews, ShotEffect, WorldNews,
+    FieldLine, FieldNews, FriendMove, FriendNews, FurnitureMove, FurnitureNews, HalluNews,
+    ShotEffect, WorldNews,
 };
 pub use crate::world::{FurnaceState, ProcessingKind, VesselView};
 pub use crate::world::{GenomeScan, UseNote};

@@ -634,6 +634,7 @@ impl<'a> World<'a> {
     }
 
     fn change_riding(&mut self, at: Point) {
+        self.drop_furniture_grip();
         self.clear_action_feedback();
         self.reset_aim();
         self.running = false;

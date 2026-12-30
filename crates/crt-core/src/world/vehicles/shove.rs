@@ -272,6 +272,7 @@ impl<'a> World<'a> {
             pos != self.player && adjacent(self.player, pos),
             "move adjacent to the vehicle part to grab it"
         );
+        self.features.grip = None;
         let fleet = self.fleet.as_mut().expect("fleet");
         fleet.state.grab = Some(VehicleGrab {
             vehicle: vehicle_id,

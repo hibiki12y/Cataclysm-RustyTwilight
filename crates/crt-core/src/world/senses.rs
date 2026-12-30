@@ -1407,6 +1407,28 @@ impl World<'_> {
         (volume, fired.max(1))
     }
 
+    /// `avatar::clear_memorized_overlay`: what stood here went away in the
+    /// hands of the survivor, who knows that.
+    pub(in crate::world) fn forget_tile(&mut self, p: Point) {
+        let i = index(&self.map, p);
+        if let Some(s) = &mut self.senses {
+            s.here.memory.remove(&i);
+            if let Some(recorded) = s.recorded.get_mut(i as usize) {
+                *recorded = false;
+            }
+        }
+    }
+
+    /// Take a changed tile into account before the survivor looks around from
+    /// another square.
+    pub(in crate::world) fn rebuild_senses(&mut self) {
+        self.invalidate_visibility();
+        if let Some(s) = &mut self.senses {
+            s.rebuild(&self.map, self.player, self.elapsed_moves);
+            self.bump_sight_epoch();
+        }
+    }
+
     pub(super) fn refresh_senses(&mut self) {
         // The light grid, scent and active sound paths still belong to the
         // survivor's map, even if an adjacent blast has destroyed a wall.
