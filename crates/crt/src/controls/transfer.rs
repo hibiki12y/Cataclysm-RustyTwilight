@@ -2,6 +2,7 @@
 //! reach, moved to another of these places, and the switch for hauling. The
 //! rules are `world::items::transfer` and `world::items::haul` of the core.
 pub(crate) mod advanced;
+pub(crate) mod moves;
 
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{Point, TransferPlace as Place, TransferReport, TransferWhat as What, World};
@@ -43,6 +44,8 @@ const MOVE: &str = "move";
 pub(super) const MATERIAL_PICKUP: &str = "material_pickup";
 pub(super) const MATERIAL_WIELD: &str = "material_wield";
 pub(super) const EDGE_PICKUP: &str = "edge_pickup";
+/// A part of a pickup list, which asks about interruptions itself.
+pub(super) const LIST_PICKUP: &str = "list_pickup";
 
 /// What a row stands for. Place rows are odd and item rows even, so that both
 /// stay the same when other rows come or go.
@@ -186,6 +189,7 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     if let Some(result) = advanced::perform(game, row, deed) {
         return result;
     }
+    let asks = game.asks_about_transfers();
     let world = &mut game.mission.world;
     if *deed == Deed::Act('h') {
         if !world.hauling() {
@@ -204,21 +208,12 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
             );
             let (key, count) = text.split_once(' ').context("invalid pickup")?;
             let dir = super::direction_for_key(key.parse()?).context("invalid pickup direction")?;
-            let report = game
-                .mission
-                .world
-                .pickup_from_neighbor(dir, row / 2, count.parse()?)?;
+            let world = &mut game.mission.world;
+            let mut report = world.pickup_from_neighbor(dir, row / 2, count.parse()?)?;
             if report.moved == 0 {
                 return Err(said(stayed(report)));
             }
-            game.tell(moved(&game.mission.world, Place::Bag, report));
-            return Ok(
-                if report.left > 0 || report.reason == Some(crt_core::TransferStays::Interrupted) {
-                    Step::Then(super::panels::After::Map)
-                } else {
-                    Step::Changed
-                },
-            );
+            return Ok(tell_piece(game, &mut report));
         }
     }
     let (from, group) = source(world, row)?;
@@ -266,6 +261,18 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
             } else {
                 Step::Then(super::panels::After::Map)
             });
+        }
+        Deed::Text { field, text } if field == LIST_PICKUP => {
+            let ids = group.as_deref().context("missing stack")?;
+            let what = What::Items {
+                ids,
+                amount: Some(text.parse()?),
+            };
+            let mut report = world.transfer_nearby(from.into(), what, Place::Bag.into())?;
+            if report.moved == 0 {
+                return Err(said(stayed(report)));
+            }
+            return Ok(tell_piece(game, &mut report));
         }
         Deed::Act('.') if from == Place::Bag => (None, Place::Ground(world.player())),
         Deed::Act('.' | 'b') => (None, Place::Bag),
@@ -317,6 +324,12 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     if world.check_transfer(from, to).is_err() {
         return Err(said(cannot_put()));
     }
+    if asks {
+        let ids = group.unwrap_or_else(|| world.loose_items(from));
+        let source = moves::Source::new(world, from.into(), ids, count)?;
+        let moves = moves::Moves::new(to.into(), [source]);
+        return moves::go_on(game, moves, Default::default());
+    }
     let report: TransferReport = world.transfer(from, what, to)?;
     if report.moved == 0 {
         return Err(said(stayed(report)));
@@ -324,6 +337,22 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     let message = moved(world, to, report);
     game.tell(message);
     Ok(Step::Changed)
+}
+
+/// Report a part of a pickup list. The list itself counts what an interruption
+/// left, if it can ask about it.
+fn tell_piece(game: &mut Session, report: &mut TransferReport) -> Step {
+    let cut = report.reason == Some(crt_core::TransferStays::Interrupted);
+    let whole = report.left == 0 && !cut;
+    if cut && game.asks_about_transfers() {
+        report.left = 0;
+    }
+    game.tell(moved(&game.mission.world, Place::Bag, *report));
+    if whole {
+        Step::Changed
+    } else {
+        Step::Then(super::panels::After::Map)
+    }
 }
 
 #[cfg(test)]

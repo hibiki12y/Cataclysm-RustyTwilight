@@ -102,8 +102,11 @@
   Walk over a stack before picking it up. New web starts leave it in place
   unless the player enables auto pickup and adds an include rule. Reload
   the setting, check the original carry limits and test an older automatic save.
-  Interrupt a pickup from the next map after the first item. The remaining
-  items must stay on that map and the debt of moves on the survivor's map.
+  Interrupt a pickup from the next map after the first item and answer Yes.
+  The remaining items must stay on that map and the debt of moves on the
+  survivor's map. Save at the question, answer No and replay the commands.
+  Keep few `Session` values in one test function. An unoptimized build
+  overflows the 2 MB stack of a test thread, which `test-parallel.py` raises.
   Reproduce free examination messages separately when comparing a
   replay with a checkpoint. They are saved but do not record a key.
   Repeat with two items underfoot and a split stack before a neighboring

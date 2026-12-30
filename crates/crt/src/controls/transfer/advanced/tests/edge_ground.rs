@@ -233,6 +233,24 @@ fn attack_between_sources_stops_a_bulk_pickup_at_the_boundary() {
     filter(&mut game, &mut table, "rag");
     press(&mut game, &mut table, 'z');
     enter_text(&mut game, &mut table, "Y");
+    let asked = current(&game, Language::En).expect("a question").title;
+    assert!(asked.ends_with(" Stop picking up?"), "{asked}");
+    // No brings the rag from beyond the border too.
+    let mut all = reload(&game);
+    let mut asks = Table::new(&all);
+    for _ in 0..9 {
+        if all.panel().is_some_and(|it| it.id == "interrupted") {
+            asks.press(Input::Char('n'), &mut all);
+        }
+    }
+    let world = &all.mission.world;
+    for id in [local, west] {
+        assert!(world.place_items(Place::Bag).contains(&id));
+    }
+    let mut copy = reload(&replay);
+    copy.replay(&all.commands()[start..]).unwrap();
+    assert_same(&all, &copy, "no interrupt between floors");
+    table.press(Input::Char('y'), &mut game);
     assert!(game.panel().is_none());
     let world = &game.mission.world;
     assert!(world.place_items(Place::Bag).contains(&local));

@@ -11,7 +11,9 @@ use crate::view::names::label;
 
 mod comparison;
 mod multidrop;
+pub(crate) use multidrop::DropRest;
 pub(super) mod pickup;
+pub(crate) use pickup::PickupRest;
 pub(crate) use pickup::{GearChoice, PickupRow, PAGE as PICKUP_PAGE};
 pub(super) mod selector;
 pub(crate) use selector::Rating;

@@ -2,7 +2,7 @@
 //! charges belong to the queue, not the live menu or the dummy progress bar.
 mod restore;
 use super::{BagChange, PetStashChoice, World, MOVES_PER_TURN};
-use crate::{fingerprint::Fingerprint, Point};
+use crate::{fingerprint::Fingerprint, world::gates, Point};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
@@ -34,6 +34,8 @@ pub struct PetStashReport {
     pub dropped: u32,
     pub finished: bool,
     pub cancelled: bool,
+    /// Something disturbed the survivor. The queue waits for an answer.
+    pub interrupted: bool,
     pub remaining_moves: u32,
     pub credit: i32,
 }
@@ -223,14 +225,23 @@ impl World<'_> {
         let mut report = PetStashReport::default();
         self.reset_aim();
         self.clear_action_feedback();
-        while turns > 0 && cursor.next < source.items.len() {
+        // BN asks whether to stop a disturbed activity, so the queue stays.
+        let asks = self.in_wave(gates::WORK_SPOTS);
+        while turns > 0 && !report.interrupted && cursor.next < source.items.len() {
             if source.partner(self).is_none() || !source.items[cursor.next].available(self) {
                 report.cancelled = true;
                 break;
             }
             turns -= 1;
             if cursor.credit <= 0 {
-                if !self.advance_guided_activity(MOVES_PER_TURN, |w| source.partner(w).is_some())? {
+                let near = |w: &Self| source.partner(w).is_some();
+                let calm = if asks {
+                    self.pay_moved(MOVES_PER_TURN, near)
+                } else {
+                    self.advance_guided_activity(MOVES_PER_TURN, near)?
+                };
+                report.interrupted = !calm && asks && near(self);
+                if !calm && !report.interrupted {
                     report.cancelled = true;
                     break;
                 }
@@ -300,6 +311,7 @@ impl World<'_> {
                 break;
             }
         }
+        report.interrupted &= !report.finished && !report.cancelled;
         report.credit = cursor.credit;
         report.elapsed_moves = u32::try_from(self.elapsed_moves - start)?;
         if !report.finished && !report.cancelled {

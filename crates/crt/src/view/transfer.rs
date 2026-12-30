@@ -254,11 +254,35 @@ pub(crate) fn moved(world: &World, to: Place, report: TransferReport) -> Message
 }
 
 pub(crate) fn moved_nearby(world: &World, to: NearbyPlace, report: TransferReport) -> Message {
+    outcome(world, to, report, reason(report.reason))
+}
+
+/// A transfer that the player stopped, with the words of the question.
+pub(crate) fn stopped(
+    world: &World,
+    to: NearbyPlace,
+    report: TransferReport,
+    reason: &Message,
+) -> Message {
+    let why = [Language::Ko, Language::En].map(|language| reason.text(language));
+    outcome(world, to, report, why.into())
+}
+
+/// The rest of a list or of a haul that something ended.
+pub(crate) fn left_behind(left: u32, reason: Option<&Message>) -> Message {
+    let (ko, en) = match reason {
+        Some(reason) => (reason.text(Language::Ko), reason.text(Language::En)),
+        None => self::reason(Some(TransferStays::Interrupted)),
+    };
+    warning((
+        &format!("{left}개를 남겼습니다. {ko}"),
+        &format!("Left {left}. {en}"),
+    ))
+}
+
+fn outcome(world: &World, to: NearbyPlace, report: TransferReport, why: (&str, &str)) -> Message {
     let TransferReport {
-        moved,
-        left,
-        reason: why,
-        kind,
+        moved, left, kind, ..
     } = report;
     // BN says the same of all that goes to the survivor.
     if let Some(kind) = kind.filter(|_| to.edge.is_none() && to.place == Place::Bag) {
@@ -267,7 +291,6 @@ pub(crate) fn moved_nearby(world: &World, to: NearbyPlace, report: TransferRepor
         if left == 0 {
             return Message::new(Tone::Good, &ko, &en);
         }
-        let why = reason(why);
         return Message::new(
             Tone::Warn,
             &format!("{ko}. {left}개를 남겼습니다. {}", why.0),
@@ -283,7 +306,6 @@ pub(crate) fn moved_nearby(world: &World, to: NearbyPlace, report: TransferRepor
             &format!("Moved {moved} to {en}."),
         );
     }
-    let why = reason(why);
     Message::new(
         Tone::Warn,
         &format!("{ko}: {moved}개를 옮기고 {left}개를 남겼습니다. {}", why.0),
