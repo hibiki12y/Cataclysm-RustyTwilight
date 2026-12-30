@@ -84,7 +84,7 @@ for commit in $commits; do
     trap 'rm -rf -- "$tree"' EXIT
     # The city name table is embedded at compile time. Runtime data
     # comes from the current checkout for both clients.
-    git archive "$commit" Cargo.toml Cargo.lock crates/crt crates/crt-core data/names/en.json | tar -x -C "$tree"
+    git archive "$commit" Cargo.toml Cargo.lock crates data/names/en.json | tar -x -C "$tree"
     cargo build --release --locked --bin crt --manifest-path "$tree/Cargo.toml" --target-dir "$tree/target"
     python3 "$scripts/upgrade-smoke.py" "$tree/target/release/crt" "$current" --data-dir data/json \
         ${jobs[@]+"${jobs[@]}"}
