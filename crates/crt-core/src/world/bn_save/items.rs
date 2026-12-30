@@ -470,6 +470,7 @@ impl Inventory<'_> {
                         || m.adds_firing_modes()
                         || m.waterproof
                         || m.wear.is_some()
+                        || self.sling_part(kind)
                 })
             {
                 let part = self.item(child, None, row.depth + 1)?;
@@ -491,6 +492,12 @@ impl Inventory<'_> {
                 .data
                 .gun_mod_stats(kind)
                 .is_some_and(|m| m.auxiliary.is_some())
+    }
+
+    /// An `IS_ARMOR` gunmod such as a shoulder strap or pistol lanyard.
+    fn sling_part(&self, kind: Item) -> bool {
+        Wave::CURRENT.reaches(gates::ITEMS_GUN_SLINGS)
+            && self.data.gun_mod_stats(kind).is_some_and(|m| m.armor)
     }
 
     /// The part with the rounds in its barrel. BN keeps them as an ammo item
@@ -535,10 +542,12 @@ impl Inventory<'_> {
         let data = self.data;
         let mods = self.read_gun_mods(row, gear)?;
         let rules = crate::catalog::GunModRules::Wear;
+        let aux = mods.iter().any(|&kind| self.aux_part(kind));
+        let slings = mods.iter().any(|&kind| self.sling_part(kind));
         let configured = if self.ups_row(row.kind) {
             data.assembled_mounted(row.kind, &mods, rules)
-        } else if mods.iter().any(|&kind| self.aux_part(kind)) {
-            data.gun_with_parts_aux(row.kind, &mods, rules, &[], true)
+        } else if aux || slings {
+            data.gun_with_parts_aux(row.kind, &mods, rules, &[], aux, slings)
         } else {
             data.assembled_gun(row.kind, &mods, rules)
         };

@@ -518,7 +518,7 @@ impl Session<'_> {
                 world.weapon_instance() == Some(id)
                     || world
                         .instance(id)
-                        .is_some_and(|it| !it.equipped && held(it))
+                        .is_some_and(|it| (!it.equipped || world.has_sling(id)) && held(it))
             }
             _ => false,
         }

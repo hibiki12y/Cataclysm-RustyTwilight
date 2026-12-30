@@ -132,7 +132,7 @@ pub(crate) fn asks_before_undressing(world: &World, id: u64) -> bool {
     world.instance(id).is_some_and(|it| {
         it.equipped
             && world.worn_armor_ids().any(|worn| worn == id)
-            && world.gear_change(id) == Outcome::NoStorage
+            && world.dress_change(id) == Outcome::NoStorage
             && world.drop_cost(id, it.count).is_ok()
     })
 }
@@ -1091,6 +1091,10 @@ impl Session<'_> {
                 if self.tell_wear_denial(id) {
                     return Ok(());
                 }
+                if self.menu.selector.is_some() && asks_before_undressing(&self.mission.world, id) {
+                    self.menu.ask_about(id);
+                    return Ok(());
+                }
                 ensure!(
                     self.mission.world.wear_change(id) != Outcome::Blocked,
                     "item cannot be worn"
@@ -1099,11 +1103,15 @@ impl Session<'_> {
             }
             ('e', None) if carried && self.mission.survival => {
                 let id = selected()?.id;
-                let held = world.weapon_instance() == Some(id);
-                if !held && self.tell_wear_denial(id) {
+                // This key takes a gun on a strap in hand.
+                let hands = world.weapon_instance() == Some(id) || world.has_sling(id);
+                if !hands && self.tell_wear_denial(id) {
                     return Ok(());
                 }
-                if self.menu.selector.is_some() && asks_before_undressing(&self.mission.world, id) {
+                if !hands
+                    && self.menu.selector.is_some()
+                    && asks_before_undressing(&self.mission.world, id)
+                {
                     self.menu.ask_about(id);
                     return Ok(());
                 }

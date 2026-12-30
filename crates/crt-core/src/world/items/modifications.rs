@@ -64,7 +64,14 @@ impl<'a> World<'a> {
         } else {
             parts
         };
-        data.gun_with_parts_aux(weapon, parts, rules, by_hand, self.auxiliary_guns_enabled())
+        data.gun_with_parts_aux(
+            weapon,
+            parts,
+            rules,
+            by_hand,
+            self.auxiliary_guns_enabled(),
+            self.gun_slings_enabled(),
+        )
     }
 
     /// Select the equipment rules before importing a profession or BN save.
@@ -273,7 +280,14 @@ impl<'a> World<'a> {
         } else {
             parts.push(kind);
             catalog
-                .gun_with_parts(it.kind, &parts, self.gun_mod_rules(), &[kind])
+                .gun_with_parts_aux(
+                    it.kind,
+                    &parts,
+                    self.gun_mod_rules(),
+                    &[kind],
+                    self.auxiliary_guns_enabled(),
+                    self.gun_slings_enabled(),
+                )
                 .map_err(err)?;
             if part.skills.iter().any(|(name, &level)| {
                 self.skill(if name == "weapon" { &gun.skill } else { name }) < level

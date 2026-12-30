@@ -1584,15 +1584,16 @@ impl World<'_> {
                 {
                     Outcome::Wielded(kind)
                 } else if self
-                    .armor_stats(kind)
-                    .is_some_and(|armor| self.free_armor_slot(kind, armor))
-                    && self.wear_denial_of(kind).is_none()
+                    .armor_instance_stats(id)
+                    .is_some_and(|armor| self.free_armor_slot_for(id, kind, armor))
+                    && self.wear_denial_for(id, kind).is_none()
                 {
                     Outcome::Worn(kind)
                 } else {
                     return Outcome::NoStorage;
                 };
-                return if self.incompatible_gear(item) {
+                let worn = matches!(slot, Outcome::Worn(_));
+                return if self.incompatible_gear(item) && !(worn && self.has_sling(id)) {
                     Outcome::HandsBusy
                 } else {
                     slot
@@ -1612,8 +1613,9 @@ impl World<'_> {
         let held = self.weapon_instance();
         match preview {
             Outcome::Wielded(_) => self.items.equip_weapon(Some(id)),
-            Outcome::Worn(kind) => {
-                self.items.worn = self.wearing(id, self.armor_stats(kind).expect("wearable pickup"))
+            Outcome::Worn(_) => {
+                self.items.worn =
+                    self.wearing(id, self.armor_instance_stats(id).expect("wearable pickup"))
             }
             Outcome::PickedUp(_) => {}
             failure => return failure,
@@ -1657,7 +1659,7 @@ impl World<'_> {
         }
         if item.equipped
             && self.weapon_instance() != Some(id)
-            && (self.armor_stats(item.kind).is_some() || self.splint_kind(item.kind).is_some())
+            && (self.armor_instance_stats(id).is_some() || self.splint_kind(item.kind).is_some())
         {
             if self.limited_inventory()
                 && !self.fits_equipment(
@@ -1878,7 +1880,8 @@ impl World<'_> {
         let garment = self.goes_on_body(kind);
         let wieldable = self.weapon_instance() == Some(id)
             || self.can_wield_instance(id, kind) && (hold || !garment);
-        if wieldable && garment && self.weapon_instance() != Some(id) {
+        let slung = item.equipped && self.has_sling(id);
+        if wieldable && (garment || slung) && self.weapon_instance() != Some(id) {
             return self.garment_in_hand(item);
         }
         // Cuffs on the wrists stay, and nothing else can be taken in hand.
@@ -2001,7 +2004,7 @@ impl World<'_> {
         self.change_gear(id, self.wield_change(id))
     }
 
-    fn change_gear(&mut self, id: u64, outcome: Outcome) -> Outcome {
+    pub(super) fn change_gear(&mut self, id: u64, outcome: Outcome) -> Outcome {
         let held = self.weapon_instance();
         match outcome {
             Outcome::Wielded(_) => {
@@ -2036,7 +2039,7 @@ impl World<'_> {
                 let before: Vec<_> = self.worn_armor_ids().collect();
                 self.items.worn = match self.splint_place(kind) {
                     Some(limb) => self.items.worn.splinted_with(id, limb),
-                    None => self.wearing(id, self.armor_stats(kind).expect("wearable item")),
+                    None => self.wearing(id, self.armor_instance_stats(id).expect("wearable item")),
                 };
                 for old in before {
                     if !self.worn_armor_ids().any(|it| it == old) {
@@ -2361,10 +2364,9 @@ impl World<'_> {
                 })
                 .fold(0, u16::saturating_add);
         }
-        self.armor().map_or(0, |item| {
-            self.armor_protection(item)
-                .expect("placed armor requires stats")
-        })
+        self.armor_instance()
+            .and_then(|id| self.armor_instance_stats(id))
+            .map_or(0, |stats| stats.protection)
     }
 }
 

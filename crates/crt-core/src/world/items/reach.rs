@@ -72,7 +72,9 @@ impl<'a> World<'a> {
         if let Some(cuffs) = self.cuffs_locked() {
             return held(cuffs);
         }
-        if it.equipped {
+        // A gun on its strap has to come into the hands like one of the bag.
+        let slung = self.has_sling(it.id) && self.weapon_instance() != Some(it.id);
+        if it.equipped && !slung {
             return None;
         }
         if self.working_arms() == 0 {
