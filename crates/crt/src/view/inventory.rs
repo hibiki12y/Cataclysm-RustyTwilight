@@ -201,16 +201,7 @@ impl View {
                     &format!("{} {time}s  {paused}", tr("남은 시간", "Time left")),
                 ),
             ));
-            lines.push(format!(
-                "  {}   {} {}  {} {}  {} {}",
-                self.stamina(game, profile),
-                tr("힘", "STR"),
-                profile.strength,
-                tr("민첩", "DEX"),
-                profile.dexterity,
-                tr("근접전투", "Melee"),
-                profile.melee
-            ));
+            lines.push(self.inventory_stat_line(game, profile, cols, "  "));
         } else {
             lines.push(self.paint(RUST, row(title, paused)));
             if !game.survival {

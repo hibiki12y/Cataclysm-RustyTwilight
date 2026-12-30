@@ -185,15 +185,20 @@ pub(crate) fn text(game: &Session, language: Language) -> String {
             tr("지각", "Per"),
         )
     };
-    if let (Some(survivor), Some(profile)) = (world.survivor(), mission.character()) {
-        // The character screen reads intelligence from the profile as well.
-        let now = abilities(
-            survivor.strength,
-            survivor.dexterity,
-            profile.stats.intelligence,
-            world.perception(),
-        );
-        section(&mut out, tr("마지막 능력치", "Final stats"), vec![now]);
+    if mission.character().is_some() {
+        if let Some(stats) = world
+            .controlled_companion()
+            .map(|body| body.stats)
+            .or_else(|| world.effective_attributes())
+        {
+            let now = abilities(
+                stats.strength,
+                stats.dexterity,
+                stats.intelligence,
+                stats.perception,
+            );
+            section(&mut out, tr("마지막 능력치", "Final stats"), vec![now]);
+        }
     }
     if let Some(profile) = mission.character() {
         let base = profile.stats;
