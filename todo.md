@@ -2177,6 +2177,7 @@ Rust 1.75.0에서 기본 시험 2,855건을 통과했다. `graphics`와 `lua` �
 
 - [x] **S01** [중독과 금단](src/addiction.cpp)을 이식한다.
   - BN: [중독 종류](data/json/addiction_types.json)는 13개이고, 중독성 식품은 106개이다. 가져온 저장의 `addictions`도 읽는다.
+  - 새 게임에서 금단 증상의 갈망은 BN처럼 1시간 동안 기분을 낮추고 30분 뒤부터 약해진다. v0.211.0까지 시작한 게임은 1분을 유지한다.
   - CRT: 관련 코드가 없다.
 - [x] **S02** [약물 복용](src/iuse_actor.cpp)을 이식한다 (`sm-drugs`, `9f3877f54e`).
 - [x] **S03** [술과 취기](src/iuse.cpp)를 이식한다 (`sm-drugs`, `9f3877f54e`).

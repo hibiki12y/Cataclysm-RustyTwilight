@@ -2,7 +2,9 @@
 //! comestibles, acquisition/deepening/recovery, `ADDICTIVE`/`NONADDICTIVE`
 //! modifiers, withdrawal stat penalties, snapshot persistence, and wave gating.
 
-use crt_core::{Calendar, Catalog, MapSpec, Point, Survivor, Wave, World};
+use crt_core::{
+    character::CharacterProfile, Calendar, Catalog, MapSpec, Point, Survivor, Wave, World,
+};
 use serde_json::json;
 use std::{collections::BTreeSet, path::Path, sync::OnceLock};
 
@@ -254,4 +256,57 @@ fn addictive_and_nonaddictive_traits_change_acquisition() {
         resistant < plain && plain < addictive,
         "expected resistant ({resistant}) < plain ({plain}) < addictive ({addictive})"
     );
+}
+
+/// Checks: the bad mood of a craving lasts one hour and starts to fade after
+/// 30 minutes, as `Character::add_morale` does without a time. A world of
+/// 0.211.0 keeps its craving of one minute.
+/// Why: the times were given in minutes where seconds are counted, so each
+/// craving was gone at the next minute.
+/// How: go second by second to the first craving of a long user of speed, read
+/// its clock in the save, load it and look at the mood half an hour later.
+#[test]
+fn a_craving_lasts_for_an_hour() {
+    const KIND: &str = "morale_craving_speed";
+    let start = |wave| {
+        let mut w = world(wave);
+        let profile = CharacterProfile::valley(Survivor::new(data()), 0);
+        w.enable_training(&profile).unwrap();
+        w
+    };
+    let released = Wave::of_release("0.211.0").unwrap();
+    for (wave, clock) in [(Wave::CURRENT, [3600, 1800]), (released, [60, 30])] {
+        let mut w = start(wave);
+        for _ in 0..40 {
+            w.add_addiction("amphetamine", 101);
+        }
+        let sated = w.addictions().unwrap()["amphetamine"].sated_secs as u32;
+        w.advance_time((sated - 1) * 100).unwrap();
+        let points = |w: &World<'_>| {
+            let sources = w.training().unwrap().morale_sources();
+            let mut cravings = sources.iter().filter(|s| s.kind == KIND);
+            cravings.next().map_or(0, |s| s.points)
+        };
+        let waited = (0..3600).find(|_| {
+            w.advance_time(100).unwrap();
+            points(&w) != 0
+        });
+        waited.expect("a craving within the hour");
+        assert_eq!(points(&w), -25);
+        let saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        let entries = &saved["training"]["ledger"]["entries"];
+        let mut entries = entries.as_array().unwrap().iter();
+        let entry = entries.find(|e| e["kind"] == KIND).unwrap();
+        assert_eq!([&entry["duration"], &entry["decay_start"]], clock);
+
+        let mut fresh = start(wave);
+        let snapshot = serde_json::from_value(saved).unwrap();
+        fresh
+            .restore_snapshot(&snapshot, |_| unreachable!("one zone"))
+            .unwrap();
+        fresh.advance_time(1800 * 100).unwrap();
+        if clock[0] == 3600 {
+            assert!(points(&fresh) <= -25, "{}", points(&fresh));
+        }
+    }
 }
