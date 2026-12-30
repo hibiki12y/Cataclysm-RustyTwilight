@@ -453,6 +453,12 @@ body {
   color: var(--bn-lred);
 }
 
+/* The map in letters can be played meanwhile, so the survivor stays in sight. */
+.status-banner.loading {
+  top: 4px;
+  transform: translate(-50%, 0);
+}
+
 /* Badges */
 .badge {
   display: inline-block;

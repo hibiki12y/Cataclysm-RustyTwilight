@@ -599,7 +599,12 @@ fn lists_the_sizes_of_the_sheets_of_a_tileset() {
             };
             let bytes = fs::read(path).unwrap();
             let number = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap());
-            assert_eq!(*size, serde_json::json!([number(16), number(20)]), "{file}");
+            let numbers = serde_json::json!([number(16), number(20)]);
+            assert_eq!(
+                size.as_array().unwrap()[..2],
+                numbers.as_array().unwrap()[..],
+                "{file}"
+            );
         }
     }
     let extra = sizes(&roots, DEFAULT_TILESET);
@@ -613,6 +618,67 @@ fn lists_the_sizes_of_the_sheets_of_a_tileset() {
     std::fs::write(pack.join("broken.png"), b"png").unwrap();
     let roots = StaticRoots::new(None, Some(dir.path()), None);
     assert_eq!(sizes(&roots, DEFAULT_TILESET), serde_json::json!({}));
+}
+
+/// A cache in front of the server may keep a tile picture for a year, but only
+/// under an address that names its content (#197). Otherwise a cache could show
+/// old tiles after a release. Ask for a PNG and its WebP with the right version,
+/// with a wrong one and with none, and change the picture.
+#[test]
+fn a_cache_keeps_a_tile_picture_for_good_under_its_version_only() {
+    let dir = TempDir::new("versions");
+    let pack = dir.path().join(DEFAULT_TILESET);
+    std::fs::create_dir_all(&pack).unwrap();
+    let config = br#"{"tiles-new":[{"file":"a.png"}]}"#;
+    std::fs::write(pack.join("tile_config.json"), config).unwrap();
+    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x20\0\0\0\x40".to_vec();
+    std::fs::write(pack.join("a.png"), &png).unwrap();
+    let roots = StaticRoots::new(None, Some(dir.path()), None);
+    let row = || -> Vec<Value> {
+        let url = format!("/gfx/{DEFAULT_TILESET}/sheet_sizes.json");
+        let Asset::Made(body) = http::resolve(&roots, &url) else {
+            panic!("expected the sizes");
+        };
+        let sizes: Value = serde_json::from_slice(&body).unwrap();
+        sizes["a.png"].as_array().unwrap().clone()
+    };
+    let head = |file: &str, query: &str| {
+        let mut out = Vec::new();
+        let url = format!("/gfx/{DEFAULT_TILESET}/{file}");
+        http::serve_static(&mut out, "HEAD", (&url, query), &roots).unwrap();
+        String::from_utf8(out).unwrap()
+    };
+    let good = "Cache-Control: public, max-age=31536000, immutable\r\n";
+    let short = "Cache-Control: public, max-age=300\r\n";
+
+    let plain = row();
+    assert_eq!(
+        (plain.len(), &plain[0], &plain[1]),
+        (3, &32.into(), &64.into())
+    );
+    std::fs::write(pack.join("a.webp"), b"RIFF").unwrap();
+    let both = row();
+    assert_eq!((both.len(), &both[2]), (4, &plain[2]));
+    let v = |at: usize| format!("v={}", both[at].as_str().unwrap());
+    let webp = head("a.webp", &v(3));
+    assert!(
+        webp.contains(good) && webp.contains("Content-Type: image/webp\r\n"),
+        "{webp}"
+    );
+    assert!(head("a.png", &v(2)).contains(good));
+    assert!(head("a.png", &(v(2) + "&r=1")).contains(good));
+    for query in ["", "v=", "r=1", &v(3)] {
+        assert!(head("a.png", query).contains(short), "{query}");
+    }
+    assert!(head("tile_config.json", &v(2)).contains(short));
+
+    png.push(0);
+    std::fs::write(pack.join("a.png"), &png).unwrap();
+    assert_ne!(row()[2], both[2]);
+    assert!(
+        head("a.png", &v(2)).contains(short),
+        "an old address of a new picture"
+    );
 }
 
 /// The private image holds the records of the game data without their pictures.
@@ -2632,7 +2698,7 @@ fn http_emits_security_headers_hides_tests_dotfiles_and_bounds_root_walk() {
     ];
 
     let mut ok_out = Vec::new();
-    http::serve_static(&mut ok_out, "HEAD", "/", &roots).unwrap();
+    http::serve_static(&mut ok_out, "HEAD", ("/", ""), &roots).unwrap();
     let ok_head = String::from_utf8(ok_out).unwrap().to_ascii_lowercase();
     for expected in expected_headers {
         assert!(
