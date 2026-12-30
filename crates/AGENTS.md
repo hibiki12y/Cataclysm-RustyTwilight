@@ -1080,7 +1080,7 @@
   `world.in_wave(gates::ITS_PACKAGE)`, or the same of a `BnSave`. Never write
   a wave number or `gates::OPEN` in a rule, and never add a flag, a
   `CampaignRules` variant or a `Revision` for one. Only a release changes
-  gates: it gives the finished ones their number, raises `OPEN`, raises the
+  gates: it gives the finished ones their number, raises `OPEN`, names there the last commit of the old release, raises the
   workspace version in `Cargo.toml` and `Cargo.lock` and appends one row to
   `RELEASES` in `crt-core/src/world/rules.rs`. Keep state that a new rule
   needs out of the snapshot while it is empty.

@@ -79,6 +79,18 @@ for commit in $commits; do
         fi
     done
 
+    # Work for the next release has the version of this one until the bump, so
+    # no history shows where the release ended. gates.rs names that commit.
+    ended=$(git show "$tip:crates/crt-core/src/world/gates.rs" 2>/dev/null |
+        sed -nE "s/^\/\/ Release 0\.$previous\.0 ended at ([0-9a-f]{40})\.$/\1/p") || true
+    if [[ $ended ]]; then
+        git merge-base --is-ancestor "$ended" "$tip" || {
+            echo "gates.rs names $ended, which is not in the history" >&2
+            exit 1
+        }
+        commit=$ended
+    fi
+
     echo "Comparing $version with 0.$previous.0 ($commit)"
     tree=$(mktemp -d)
     trap 'rm -rf -- "$tree"' EXIT

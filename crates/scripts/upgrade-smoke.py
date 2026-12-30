@@ -12,6 +12,7 @@ import argparse
 import json
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -208,6 +209,9 @@ def examples(minor):
             "aeddvag>>>>>>>>d",
         )
     if minor >= 150:
+        drive = "=>>>>>>>>d"
+        # 0.210 cannot load its own game once some refugees have arrived.
+        late = minor == 210
         yield (
             "panels",
             [
@@ -217,8 +221,8 @@ def examples(minor):
                 "--quest-id",
                 "MISSION_FREE_MERCHANTS_EVAC_4",
             ],
-            '"a.aeddvag,12.=>>>>>>>>d',
-            keys("solar-roof"),
+            '"a.aeddvag,12.' + ("" if late else drive),
+            (drive if late else "") + keys("solar-roof"),
         )
     if minor >= 151:
         yield (
@@ -245,7 +249,7 @@ def examples(minor):
             "permit",
             [*skilled, "--quest-id", "MISSION_BEGGAR_2_PERMISSION"],
             keys("dave-approval"),
-            keys("dave-report") + keys("dave-roof"),
+            permit_route() if minor >= 210 else keys("dave-report") + keys("dave-roof"),
         )
     if minor >= 154:
         yield (
@@ -284,7 +288,9 @@ def examples(minor):
         yield (
             "tuition",
             ["--campaign", "--quest-giver", "refugee_UyenTran"],
-            'ws"s1."w.',
+            # Since 0.210 the bat and the lesson are one deal, and she keeps
+            # the change after a warning.
+            'ws"ws1..' if minor >= 210 else 'ws"s1."w.',
             '"z.',
         )
         yield ("ask", ["--campaign", "--quest-giver", "true_foodperson"], '"w', ".")
@@ -338,7 +344,8 @@ def examples(minor):
             "spell_tuition",
             ["--magical-nights", "--import-bn-world", "demo/spell_tuition/test.sav"],
             '"w.',
-            '"z.' * 28,
+            # Warm pockets end the lesson after 26 sessions since 0.210.
+            '"z.' * (26 if minor >= 210 else 28),
         )
     if minor >= 164:
         yield (
@@ -474,12 +481,15 @@ def examples(minor):
             ".",
         )
     if minor >= 175:
-        yield (
-            "carried_cat",
-            ["--import-bn-world", "demo/cats_road/test.sav"],
+        out = (
             # This litter escapes the first attempt under directed capture.
             '"a.' + "d" * 273 + "s" * 10 + ('"e."en.' if minor >= 181 else '"e.'),
             "w" * 10 + "a" * 273 + '"e."c.',
+        )
+        yield (
+            "carried_cat",
+            ["--import-bn-world", "demo/cats_road/test.sav"],
+            *(chase("cats_road") if minor >= 210 else out),
         )
         yield (
             "forest_pack",
@@ -513,11 +523,14 @@ def examples(minor):
             "a",
         )
     if minor >= 178:
+        out = (
+            "d" * 273 + "s" * 10 + '"e.',
+            "w" * 10 + "a" * 273 + '"e."c.',
+        )
         yield (
             "original_cat",
             ["--import-bn-world", "demo/cats_assigned/test.sav"],
-            "d" * 273 + "s" * 10 + '"e.',
-            "w" * 10 + "a" * 273 + '"e."c.',
+            *(chase("cats_assigned") if minor >= 210 else out),
         )
     if minor >= 179:
         # Only the pet grows at midnight. Its friendly sibling stays a puppy.
@@ -894,6 +907,22 @@ def keys(name):
     return (
         (GENERATOR.parent.parent / "docs" / f"{name}.keys").read_text().rstrip("\r\n")
     )
+
+
+def permit_route():
+    """Lead the survivor back to Dave and up to the roof since 0.210.
+
+    Nothing grabs the survivor on the way, and Dave has stepped south to fight.
+    From the yard door on, the way to the roof is that of the guide.
+    """
+    back = keys("dave-report").replace("@g", "")
+    return back[: back.index("14447888")] + '1414"c.66' + keys("dave-roof")[7:]
+
+
+def chase(name):
+    """Give the keys of import-smoke.py for a cat, which flees since 0.210."""
+    script = runpy.run_path(str(GENERATOR.with_name("import-smoke.py")))
+    return script["CASES"][name][:2]
 
 
 def compare(label, old, new):
