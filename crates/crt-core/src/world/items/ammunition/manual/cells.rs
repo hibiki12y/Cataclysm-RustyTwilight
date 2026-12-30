@@ -56,10 +56,7 @@ impl World<'_> {
             .map(|b| b.charges)
             .or_else(|| self.gas_level(cell))?;
         let (weight, _) = self.dimensions(item);
-        if item.position.is_some()
-            && self.limited_inventory()
-            && !self.load().can_lift(weight, self.dangerous_pickups)
-        {
+        if item.position.is_some() && !self.takes_up(weight) {
             return None;
         }
         if self.weapon_instance() == Some(tool)

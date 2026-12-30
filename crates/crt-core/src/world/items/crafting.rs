@@ -655,6 +655,7 @@ impl World<'_> {
                     .saturating_add(new_v)
             };
             (after_w <= before.weight_mg
+                || self.in_wave(crate::gates::ITEMS_UNWEIGHED)
                 || before.can_lift(after_w - before.weight_mg, self.dangerous_pickups))
                 && after_v <= before.volume_ml.max(cur_load.storage_ml)
         };
@@ -767,6 +768,7 @@ impl World<'_> {
             let after = self.load();
             ensure!(
                 (after.weight_mg <= before.weight_mg
+                    || self.in_wave(crate::gates::ITEMS_UNWEIGHED)
                     || before.can_lift(after.weight_mg - before.weight_mg, self.dangerous_pickups))
                     && after.volume_ml <= before.volume_ml.max(after.storage_ml),
                 "cannot carry liquid product"

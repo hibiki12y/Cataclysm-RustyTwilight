@@ -165,6 +165,7 @@ pub const ITEMS_SPILL_RECOVERY: u16 = 3; // I24
 pub const ITEMS_SPLIT_ARMOR: u16 = 3; // I12
 pub const ITEMS_THROW_WORN: u16 = 3; // BN plthrow
 pub const ITEMS_TOOLMODS: u16 = 3; // I17
+pub const ITEMS_UNWEIGHED: u16 = OPEN; // i_add and reloads ignore the weight, i_add_or_drop does not
 pub const ITEMS_UPS: u16 = 3; // I29, X02
 pub const ITEMS_WIELDED_COMPONENT: u16 = 4; // crafting_inventory takes primary_weapon()
 pub const ITEMS_WORK_HELPERS: u16 = 3; // I13

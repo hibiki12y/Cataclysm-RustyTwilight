@@ -1498,7 +1498,7 @@ impl World<'_> {
         true
     }
 
-    fn limited_inventory(&self) -> bool {
+    pub(super) fn limited_inventory(&self) -> bool {
         self.manual_pickup && self.survivor.is_some()
     }
 

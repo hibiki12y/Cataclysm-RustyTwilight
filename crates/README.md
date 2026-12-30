@@ -3924,7 +3924,8 @@ cargo run --quiet --locked -- --survival --manual-pickup --demo
 3회분은 210g·84ml, 2회분은 140g·56ml, 1회분은 70g·28ml입니다. 3회분 두 묶음은 168ml, 6회분 한 묶음은 167ml입니다.
 
 [안전 한도](../src/character.cpp)는 `(13 + 힘 × 4)`kg입니다. 힘 8에서는 45kg이고 `--dangerous-pickups`를 함께 쓰면 4배인 180kg까지 허용합니다.
-수납공간은 그대로입니다. 아래 예에서는 54kg 모루를 든 뒤 동쪽으로 한 칸 걷습니다. 2.06초가 지나고 속도는 95, 지구력은 9,985입니다.
+수납공간은 그대로입니다. 새 게임은 BN처럼 바닥 물건을 용기에 담거나 바닥에서 재장전하거나 액체를 부을 때 무게를 보지 않습니다. 떼어 낸 총기 부품과 꺼낸 탄약은 안전 한도를 넘으면 발밑에 놓습니다.
+아래 예에서는 54kg 모루를 든 뒤 동쪽으로 한 칸 걷습니다. 2.06초가 지나고 속도는 95, 지구력은 9,985입니다.
 
 ```sh
 cargo run --quiet --locked -- --survival --manual-pickup --dangerous-pickups --shelter-item anvil --replay ',12.d'
