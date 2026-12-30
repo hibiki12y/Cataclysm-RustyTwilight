@@ -474,6 +474,8 @@ pub(crate) struct ScenarioMap {
     bordered: bool,
     pub(crate) seed: u64,
     pub(crate) extra: Option<(String, crate::Wave)>,
+    /// Whether the laboratories have all their rooms and accidents.
+    pub(crate) full_labs: bool,
     ownership: unique::Ownership,
     grids: BTreeMap<Pos, Arc<Grid>>,
     pub(crate) destinations: BTreeMap<String, Destination>,

@@ -17,6 +17,12 @@ fn scenario_chunk(id: &str) -> Option<String> {
             | "lab_spawn_7x7_nw_crossdoors_adapter"
             | "lab_spawn_7x7_crossdoors"
             | "lab_room_7x7_crossdoors"
+            | "central_lab_destroyed_1x1"
+            | "central_lab_layout_a_20x20"
+            | "central_lab_layout_c_20x20"
+            | "central_lab_mini_room_14x14"
+            | "central_lab_miniboss_escaped_14x14"
+            | "central_lab_reactor_meltdown_20x20"
     )
     .then(|| format!("\0scenario/{id}"))
 }
@@ -30,8 +36,16 @@ fn placements<'a>(body: &'a mut Value, key: &str) -> impl Iterator<Item = &'a mu
 
 fn redirect_rooms(body: &mut Value) -> bool {
     let mut redirected = false;
-    for nest in placements(body, "place_nested") {
-        for chunk in placements(nest, "chunks") {
+    for key in ["place_nested", "nested"] {
+        let nests: Vec<_> = match body.get_mut(key) {
+            Some(Value::Array(rows)) => rows.iter_mut().collect(),
+            Some(Value::Object(symbols)) => symbols.values_mut().collect(),
+            _ => continue,
+        };
+        for chunk in nests
+            .into_iter()
+            .flat_map(|nest| placements(nest, "chunks"))
+        {
             let name = if chunk.is_array() {
                 let Some(first) = chunk.get_mut(0) else {
                     continue;
@@ -47,6 +61,19 @@ fn redirect_rooms(body: &mut Value) -> bool {
         }
     }
     redirected
+}
+
+/// Move the blows of `set` to the key that only a repaired chunk may have.
+/// The strict reader refuses them, so that older worlds keep their ground.
+fn allow_impacts(body: &mut Value) {
+    let Some(set) = body.get_mut("set").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let (impacts, rest) = std::mem::take(set)
+        .into_iter()
+        .partition(|row| row["point"] == "bash");
+    *set = rest;
+    body[nested::IMPACTS] = Value::Array(impacts);
 }
 
 /// BN's jmapgen_objects ignores a placement whose first coordinate is
@@ -99,6 +126,7 @@ impl Index {
                 }
                 _ => {
                     redirect_rooms(&mut copy);
+                    allow_impacts(&mut copy);
                 }
             }
             self.nested.add(&alias, Body::Value(copy), weight);

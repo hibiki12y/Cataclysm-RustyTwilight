@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use super::travel::{adjacent, edge};
 use super::{valid_id, Abs, BnSave, Nearby, Point, World, SIDE, SUB};
 use crate::{
-    mapgen::{builtin_section, open_ground, Neighbors, Spawn, SpawnKind},
+    mapgen::{builtin_section, late_section, open_ground, Neighbors, Spawn, SpawnKind},
     overmap::{Vertical, SECTOR_SIZE},
     random::Random,
     world::{gates, items::Items, zones::Zone, WorldNews},
@@ -54,6 +54,9 @@ pub(in crate::world) struct Atlas {
     /// import must still draw open ground where its survivor could stand.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     subways: bool,
+    /// The halls of the Central Lab, which an older import left as open ground.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    central_lab: bool,
     /// Overmap x, overmap y and height, with pairs of an id and a length.
     layers: Vec<(Abs, Vec<(u16, u16)>)>,
     /// Areas that BN saved and that no path links to the imported ones.
@@ -95,6 +98,7 @@ impl Atlas {
         }
         self.sewers = self.sewer_exits();
         self.subways = self.has_subways();
+        self.central_lab = self.has_central_lab();
         Ok(())
     }
 
@@ -102,6 +106,10 @@ impl Atlas {
         self.ids
             .iter()
             .any(|id| MapLibrary::subway_exits(id).is_some())
+    }
+
+    fn has_central_lab(&self) -> bool {
+        self.ids.iter().any(|id| late_section(turned(id).0))
     }
 
     fn sewer_exits(&self) -> BTreeMap<String, [bool; 4]> {
@@ -127,6 +135,7 @@ impl Atlas {
             !self.layers.is_empty()
                 && self.ids.iter().all(|id| valid_id(id))
                 && (!self.subways || self.has_subways())
+                && (!self.central_lab || self.has_central_lab())
                 && (before_sewers || self.sewers == self.sewer_exits())
                 && self.held.iter().all(|&[_, _, z]| (-10..=10).contains(&z))
                 && self.layers.iter().all(|(key, runs)| {
@@ -252,6 +261,11 @@ fn section<'a>(
             if (drawn.map.width(), drawn.map.height()) == (SECTOR_SIZE, SECTOR_SIZE) {
                 return Ok((drawn, None));
             }
+        }
+    }
+    if atlas.central_lab && late_section(base) {
+        if let Ok(drawn) = maps.scenario_tile(data, id, &around, (seed, at[2]), true) {
+            return Ok((drawn, None));
         }
     }
     if let Some(&sides) = atlas.sewers.get(id) {
