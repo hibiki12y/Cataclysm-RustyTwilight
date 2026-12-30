@@ -421,4 +421,49 @@ mod tests {
             w.items.assert_partition();
         }
     }
+
+    /// What: the kept sums stay right for a gun on a strap, wherever it is.
+    /// Why: such a gun leaves the bag for the body and the hands, and its
+    /// size changes with its parts. No other item goes all these ways.
+    /// How: fit the strap, wear the gun from the hands and from the bag, take
+    /// it in hand and off, drop it, pick it up and take the strap off again.
+    /// Compare the sums with a new count after each step.
+    #[test]
+    fn kept_sums_follow_a_gun_on_a_strap() {
+        use crate::Action::*;
+        let mut w = world();
+        w.enable_combat().unwrap();
+        w.enable_ranged().unwrap();
+        w.prepare_gun_mods().unwrap();
+        let [pack, gun, strap] = ["backpack", "m4a1", "shoulder_strap"].map(|id| give(&mut w, id));
+        let down = Drop {
+            id: gun,
+            count: 1,
+            position: HERE,
+        };
+        let steps = [
+            (ToggleInstance(pack), "Worn"),
+            (ToggleInstance(gun), "Wielded"),
+            (InstallGunMod(strap), "GunModInstalled"),
+            (Wear(gun), "Worn"),
+            (Wear(gun), "Removed"),
+            (Wear(gun), "Worn"),
+            (Wield(gun), "Wielded"),
+            (Wear(gun), "Worn"),
+            (down, "Dropped"),
+            (Pickup(gun), "PickedUp"),
+            (ToggleInstance(gun), "Wielded"),
+            (RemoveGunMod(strap), "GunModRemoved"),
+        ];
+        for (action, expected) in steps {
+            w.sum_at(Place::Bag);
+            w.sum_at(Place::Square(HERE));
+            let outcome = format!("{:?}", w.apply(action));
+            assert!(outcome.starts_with(expected), "{action:?}: {outcome}");
+            for place in [Place::Bag, Place::Square(HERE)] {
+                assert_eq!(w.sum_at(place), w.count_at(place), "{action:?}: {place:?}");
+            }
+            w.items.assert_partition();
+        }
+    }
 }

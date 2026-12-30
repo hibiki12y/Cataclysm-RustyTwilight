@@ -9,7 +9,10 @@ pub(crate) use snapshot::MapDelta;
 pub(crate) use route::Deck;
 pub use route::Route;
 
-use std::sync::Arc;
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc,
+};
 
 use crate::{annotations::Annotations, Catalog, Definition, Direction, FieldKind, Point};
 
@@ -144,6 +147,9 @@ pub(crate) struct NativeFloor {
     pub(crate) offsets: std::collections::BTreeMap<(u16, u16), i16>,
     /// Saved ceiling exposure, one 12-bit row per submap row.
     pub(crate) sky: std::collections::BTreeMap<(u16, u16), [u16; 12]>,
+    /// The squares with nothing above them, where [`Self::sky`] cannot tell
+    /// it: that mask closes over a roof of two squares. Older imports have none.
+    pub(crate) bare: std::collections::BTreeMap<(u16, u16), [u16; 12]>,
     /// Constructions that BN had begun, by rows and then columns. Behind an
     /// own `Arc`, because each roof change copies the floor.
     pub(crate) sites: std::sync::Arc<Vec<(Point, sites::SavedSite)>>,
@@ -199,6 +205,13 @@ pub struct Map<'a> {
     altered: std::collections::BTreeMap<usize, Cell<'a>>,
     /// Monotonic counter bumped whenever cells or passages mutate. Transient (not serialized).
     topology_epoch: u64,
+    /// See [`Map::stamp`]. Transient too.
+    stamp: u64,
+}
+
+fn next_stamp() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 impl<'a> Map<'a> {
@@ -246,6 +259,7 @@ impl<'a> Map<'a> {
             daylit: Default::default(),
             altered: Default::default(),
             topology_epoch: 0,
+            stamp: next_stamp(),
         }
     }
 
@@ -253,22 +267,32 @@ impl<'a> Map<'a> {
         self.topology_epoch
     }
 
+    /// Two maps with the same stamp have the same tiles, ceilings and level. Clones
+    /// keep it until one of them changes. It only names what is cached, so it
+    /// must not reach a rule or a save.
+    pub(crate) fn stamp(&self) -> u64 {
+        self.stamp
+    }
+
+    /// Tiles, ceilings or the level changed.
+    pub(crate) fn touch(&mut self) {
+        self.topology_epoch = self.topology_epoch.wrapping_add(1);
+        self.stamp = next_stamp();
+    }
+
     /// Put a hand-drawn floor one level under the ground, where it is dark.
     pub fn bury(&mut self) {
-        let was_ground = self.elevation == 0;
-        self.elevation = -1;
-        if was_ground {
-            self.rebuild_passages();
-        }
+        self.set_elevation(-1);
     }
 
     /// A single-floor preview uses raw BN movement costs. On an actual
     /// upper level, air is transparent but cannot support a standing actor.
     pub(crate) fn set_elevation(&mut self, z: i8) {
-        let flip = (self.elevation == 0) != (z == 0);
-        self.elevation = z;
-        if flip {
+        let before = std::mem::replace(&mut self.elevation, z);
+        if (before == 0) != (z == 0) {
             self.rebuild_passages();
+        } else if before != z {
+            self.touch();
         }
     }
 
@@ -334,6 +358,10 @@ impl<'a> Map<'a> {
     /// counts a square beside open sky as outside too (`outside_cache`), so
     /// there every square around `p` has to be outside.
     pub(crate) fn uncovered(&self, p: Point) -> bool {
+        let bare = self.native.as_ref().map(|n| &n.bare);
+        if let Some(rows) = bare.and_then(|b| b.get(&(p.x / 12, p.y / 12))) {
+            return rows[usize::from(p.y % 12)] & (1 << (p.x % 12)) != 0;
+        }
         let masked = self
             .native
             .as_ref()
@@ -353,7 +381,7 @@ impl<'a> Map<'a> {
             self.daylit.remove(&(p.x, p.y))
         };
         if changed {
-            self.topology_epoch = self.topology_epoch.wrapping_add(1);
+            self.touch();
         }
     }
 
@@ -369,7 +397,7 @@ impl<'a> Map<'a> {
             }
         }
         if changed {
-            self.topology_epoch = self.topology_epoch.wrapping_add(1);
+            self.touch();
         }
     }
 

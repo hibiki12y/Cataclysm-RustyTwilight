@@ -177,6 +177,26 @@ fn the_view_down_is_remembered_below() {
     assert!(w.remembered(p(12, 1)).is_some());
 }
 
+/// The memory of the floor below names the ground, not only its letter.
+/// Why: a letter that is learned alone keeps the kind of what stood there
+/// before, and the page draws that. How: take the squares that only the view
+/// from the roof shows, climb down and compare their kinds with the street.
+#[test]
+fn the_view_down_names_what_it_remembers() {
+    let before = game(current());
+    let mut w = on_the_roof(current(), p(4, 3), &[]);
+    let mut new = squares(&w);
+    new.retain(|&q| before.remembered(q).is_none());
+    assert!(!new.is_empty());
+    w.enter_zone(GROUND, None).unwrap();
+    let kinds = w.remembered_kinds();
+    for q in new {
+        let kind = usize::from(w.remembered_kind(q));
+        assert!(kind > 0, "{q:?}");
+        assert_eq!(kinds[kind - 1].0.id, w.map().at(q).unwrap().terrain.id);
+    }
+}
+
 /// An old game, a square under an unmade floor and a map with one floor show
 /// nothing through the air.
 /// Why: saves replay unchanged, a look never generates a floor and single

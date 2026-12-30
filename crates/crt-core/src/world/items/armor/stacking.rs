@@ -72,8 +72,7 @@ impl World<'_> {
     }
 
     fn wearing_layer(&self, id: u64) -> ArmorLayer {
-        self.instance(id)
-            .and_then(|it| self.armor_profile(it.kind))
+        self.armor_instance_profile(id)
             .map_or(ArmorLayer::Regular, |profile| profile.layer)
     }
 
@@ -82,7 +81,7 @@ impl World<'_> {
     fn stacking_burden(&self, id: u64, site: BodySite) -> Option<u32> {
         let burden = self.site_cover(id, site)?;
         let def = self.item_definition(self.instance(id)?.kind)?;
-        if def.flags.contains("SEMITANGIBLE") || def.flags.contains("COMPACT") {
+        if self.instance_has_flag(id, "SEMITANGIBLE") || self.instance_has_flag(id, "COMPACT") {
             return None;
         }
         let fits =

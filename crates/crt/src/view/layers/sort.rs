@@ -15,9 +15,9 @@ pub(crate) fn hidden(world: &World, item: u64) -> bool {
 pub(crate) fn wearable(world: &World, id: u64) -> bool {
     world.instance(id).is_some_and(|it| {
         it.position.is_none()
-            && !it.equipped
-            && world.armor_profile(it.kind).is_some()
-            && matches!(world.gear_change(id), Outcome::Worn(_))
+            && !world.worn_armor_ids().any(|worn| worn == id)
+            && world.armor_instance_profile(id).is_some()
+            && matches!(world.dress_change(id), Outcome::Worn(_))
     })
 }
 
@@ -72,7 +72,7 @@ fn garment(world: &World, item: u64, owner: Option<u32>, lang: Language) -> Opti
     };
     let tr = |ko, en| lang.text(ko, en);
     let name = lang.item_name_of(world, kind);
-    let Some(profile) = world.armor_profile(kind) else {
+    let Some(profile) = world.armor_instance_profile(item) else {
         // The companion's actual worn list can also contain ordinary clothing.
         return owner.map(|_| {
             let mut row = PanelRow::new(item, [name]);
@@ -108,7 +108,10 @@ fn garment(world: &World, item: u64, owner: Option<u32>, lang: Language) -> Opti
         tr("총탄", "Bullet"),
         profile.resistance(DamageType::Bullet, damage),
     );
-    if let Some(stats) = world.armor_stats(kind) {
+    if let Some(stats) = world
+        .armor_instance_stats(item)
+        .or_else(|| world.armor_stats(kind))
+    {
         row.detail.push_str(&format!(
             "  ·  {} {}%",
             tr("보호 범위", "Coverage"),
@@ -319,7 +322,7 @@ pub(crate) fn dialog(
             let allowed = dialog != Dialog::Remove
                 || match companion {
                     Some(npc) => world.can_remove_companion_armor(npc, target),
-                    None => matches!(world.gear_change(target), Outcome::Removed(_)),
+                    None => matches!(world.dress_change(target), Outcome::Removed(_)),
                 };
             if allowed {
                 list.action('y', tr("예", "Yes"));

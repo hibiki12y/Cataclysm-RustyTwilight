@@ -26,6 +26,9 @@ GENERATOR = Path(__file__).resolve().with_name("demo-worlds.py")
 # release to the east, then report the rescue.
 CAT_RELEASE = '"eh."el."c.'
 
+# Basic attacks alone: a technique of the weapon would change an exact blow.
+BASIC = "@t1."
+
 # Loaded characters and unfinished menus from the player guide. Replay the
 # second part in a fresh process with no access to the original BN world.
 # Each entry specifies keys before saving, keys after loading and start options.
@@ -189,19 +192,19 @@ CASES = {
     "bot_deploy": ("_6-.,/bot_turret_light.a", "6", ["--seed", "42"]),
     "bot_drone": (";/bot_grenade_hack.", "a", ["--seed", "42"]),
     "bot_hauler": ("_6-.,/bot_haulerbot.a", "2", ["--seed", "42"]),
-    "wreck_magazines": ("d", "d", ["--seed", "0"]),
+    "wreck_magazines": (BASIC + "d", "d", ["--seed", "0"]),
     "acid_remains": ("d", "d", ["--seed", "317"]),
     "smoke_burst": ("d", "d", ["--seed", "317"]),
     "split_worm": ("d", "d", ["--seed", "317"]),
-    "split_blob": ("dd", "d", ["--seed", "317"]),
+    "split_blob": (BASIC + "dd", "d", ["--seed", "317"]),
     "split_truce": ("/d.........", ".", ["--seed", "317"]),
     "roach_nest": ("d", "d", ["--seed", "317"]),
-    "blast_chain": ("d", ".", ["--seed", "0"]),
+    "blast_chain": (BASIC + "d", ".", ["--seed", "0"]),
     "blast_wall": ("d", "dw", ["--seed", "0"]),
     "fuel_spark": ("d", ".", ["--seed", "317"]),
-    "fuel_fire": ("d", "a", ["--seed", "317"]),
+    "fuel_fire": (BASIC + "d", "a", ["--seed", "317"]),
     "burning_zombie": ("..", "....", ["--seed", "317"]),
-    "bile_burst": ("d", ".", ["--seed", "317"]),
+    "bile_burst": (BASIC + "d", ".", ["--seed", "317"]),
     "spell_vines": ("0s;.", ".....", ["--magical-nights", "--seed", "0"]),
     "strange_gas": (".", "~1", ["--seed", "42"]),
     "snow_day": ("~1", ".", ["--seed", "42"]),
@@ -1093,7 +1096,7 @@ def check_salvage(continued, replay, check_reload, origin, resumed):
         (
             "overloaded",
             [*origin, "--manual-pickup", "--dangerous-pickups"],
-            "dd" + pickup,
+            BASIC + "dd" + pickup,
             lifted,
         ),
     ):

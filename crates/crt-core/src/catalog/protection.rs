@@ -27,7 +27,7 @@ pub enum ArmorLayer {
 }
 
 impl ArmorLayer {
-    fn read(flags: &BTreeSet<String>) -> Self {
+    pub(crate) fn from_flags(has: impl Fn(&str) -> bool) -> Self {
         for (flag, layer) in [
             ("PERSONAL", Self::Personal),
             ("SKINTIGHT", Self::Underwear),
@@ -36,11 +36,15 @@ impl ArmorLayer {
             ("BELTED", Self::Belted),
             ("AURA", Self::Aura),
         ] {
-            if flags.contains(flag) {
+            if has(flag) {
                 return layer;
             }
         }
         Self::Regular
+    }
+
+    fn read(flags: &BTreeSet<String>) -> Self {
+        Self::from_flags(|flag| flags.contains(flag))
     }
 }
 
@@ -174,6 +178,28 @@ pub struct ArmorProfile {
 }
 
 impl ArmorProfile {
+    /// BN wearable firearm without `islot_armor` (e.g. a gun fitted with an
+    /// `IS_ARMOR` sling): sits on the inherited layer and offers zero
+    /// protection.
+    pub(crate) fn slung_gun(layer: ArmorLayer, max_damage: u32) -> Self {
+        Self {
+            layer,
+            covered_parts: 1,
+            chip_resistance: 2,
+            guard_chip_resistance: 2,
+            max_damage,
+            sturdy: false,
+            fragile: false,
+            unbreakable: false,
+            thickness: 0,
+            physical: [0, 0, 0],
+            environmental: 0,
+            acid_heat_sum: [0, 0],
+            material_count: 1,
+            acid_heat_override: [None, None],
+        }
+    }
+
     pub(super) fn read(
         stats: ArmorStats,
         def: &ItemDefinition,
