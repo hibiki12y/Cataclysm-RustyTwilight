@@ -81,11 +81,13 @@ pub(super) fn words(text: &str, language: Language) -> String {
         DOWN => language.text("자동: 내려가기", DOWN).into(),
         UP => language.text("자동: 올라가기", UP).into(),
         _ => match part.split_once(": ") {
-            Some((name, about)) => format!(
-                "{}: {}",
-                language.translate_block(name, None),
-                language.translate_block(about, None)
-            ),
+            Some((name, about)) => {
+                format!(
+                    "{}: {}",
+                    language.map_extra(name),
+                    language.map_extra(about)
+                )
+            }
             None if language.korean() => Language::korean_names(part),
             None => part.to_owned(),
         },

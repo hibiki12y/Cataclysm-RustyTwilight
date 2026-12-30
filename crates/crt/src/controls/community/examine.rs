@@ -14,7 +14,9 @@ use crate::{
     messages::Message,
     view::{
         community::health,
+        effects,
         marks::Tone,
+        names::resident_names,
         panels::{ListPanel, PanelRow},
         Language,
     },
@@ -338,13 +340,17 @@ fn effect_label(effect: &ResidentEffect, lang: Language) -> Option<String> {
         "infected" => lang.text("감염", raw),
         "bandaged" => lang.text("붕대 감음", raw),
         "disinfected" => lang.text("소독됨", raw),
-        _ => raw,
+        _ => "",
     };
-    let name = lang.lookup_inline(raw, None, None).unwrap_or(fallback);
+    let name = match lang.lookup_inline(raw, None, None) {
+        Some(found) => found.to_owned(),
+        None if fallback.is_empty() => effects::data_name(lang, raw),
+        None => fallback.to_owned(),
+    };
     Some(if effect.single_name && effect.level > 1 {
         format!("{name} [{}]", effect.level)
     } else {
-        name.to_owned()
+        name
     })
 }
 
@@ -526,10 +532,10 @@ impl Session<'_> {
         let world = &self.mission.world;
         let npc = target(world, id).context("that resident is gone")?;
         if npc.hostile {
-            let name = &npc.name;
+            let [name_ko, name] = resident_names(world, &npc.name);
             let text = Message::new(
                 Tone::Warn,
-                &format!("{name}은(는) 적대적입니다!"),
+                &format!("{name_ko}은(는) 적대적입니다!"),
                 &format!("{name} is hostile!"),
             );
             self.cancel();
@@ -627,20 +633,21 @@ pub(in crate::controls) fn apply(game: &mut Session, selected: u64, deed: &Deed)
         ensure!(ally(world, npc), "only allies can be controlled");
         return control::choose(game, id);
     }
-    let name = npc.name.clone();
+    let name = resident_names(world, &npc.name);
+    let [name_ko, name_en] = &name;
     if action == PUSH || action == SWAP || action == (SWAP | YES) {
         let (tone, ko, en) = if action == PUSH {
             if world.push_resident(id)? {
                 (
                     Tone::Plain,
-                    format!("{name}이(가) 비켜섭니다."),
-                    format!("{name} moves out of the way."),
+                    format!("{name_ko}이(가) 비켜섭니다."),
+                    format!("{name_en} moves out of the way."),
                 )
             } else {
                 (
                     Tone::Warn,
-                    format!("{name}이(가) 비켜설 곳이 없습니다!"),
-                    format!("{name} has nowhere to go!"),
+                    format!("{name_ko}이(가) 비켜설 곳이 없습니다!"),
+                    format!("{name_en} has nowhere to go!"),
                 )
             }
         } else {
@@ -651,8 +658,8 @@ pub(in crate::controls) fn apply(game: &mut Session, selected: u64, deed: &Deed)
             world.swap_resident(id)?;
             (
                 Tone::Plain,
-                format!("{name}와(과) 자리를 바꿨습니다."),
-                format!("You swap places with {name}."),
+                format!("{name_ko}와(과) 자리를 바꿨습니다."),
+                format!("You swap places with {name_en}."),
             )
         };
         game.tell(Message::new(tone, &ko, &en));

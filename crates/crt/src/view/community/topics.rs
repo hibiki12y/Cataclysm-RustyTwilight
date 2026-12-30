@@ -3,7 +3,7 @@
 //! fight. The order of the replies is that of the engine.
 use crt_core::{
     community::{NpcReport, TalkLock, TalkReply, TalkTrial, TalkView},
-    Catalog, World,
+    World,
 };
 
 use crate::{
@@ -12,6 +12,7 @@ use crate::{
     translate::Tongue,
     view::{
         marks::Tone,
+        names::resident_names,
         panels::{DialogueLine, ListPanel, PanelRow, Passage},
         Language,
     },
@@ -57,7 +58,7 @@ pub(crate) fn trial_name(language: Language, trial: TalkTrial) -> &'static str {
 
 /// The text of a reply as BN writes it, with the chance of its trial.
 pub(crate) fn reply_text(world: &World, language: Language, reply: &TalkReply) -> String {
-    let text = language.speech(world.map().catalog(), &reply.speech);
+    let text = language.speech(world, &reply.speech);
     match reply.trial {
         Some((trial, chance)) => {
             let name = trial_name(language, trial);
@@ -158,15 +159,15 @@ pub(crate) fn content(game: &Session, menu: &PanelMenu, language: Language) -> L
         let title = tr("대화할 상대", "Talk to whom?");
         let mut list = ListPanel::new("talk", title);
         list.rows = partners(world)
-            .map(|npc| PanelRow::new(npc.id.into(), [language.resident_name(&npc.name)]))
+            .map(|npc| PanelRow::new(npc.id.into(), [language.resident_name(world, &npc.name)]))
             .collect();
         list.action('.', tr("대화하기", "Start talking"));
         return list;
     };
     let name = world.npc(id).map_or("", |npc| &npc.name);
-    let name = language.resident_name(name);
+    let name = language.resident_name(world, name);
     let mut list = ListPanel::new("talk", name);
-    let translated_line = language.speech(world.map().catalog(), &view.speech);
+    let translated_line = language.speech(world, &view.speech);
     let paragraphs = translated_line.split('\n').filter(|p| !p.trim().is_empty());
     list.passage = Some(Passage {
         paragraphs: paragraphs.map(str::to_owned).collect(),
@@ -174,7 +175,7 @@ pub(crate) fn content(game: &Session, menu: &PanelMenu, language: Language) -> L
             .exchanges
             .iter()
             .map(|turn| DialogueLine {
-                speech: language.speech(world.map().catalog(), &turn.line),
+                speech: language.speech(world, &turn.line),
                 reply: reply_text(world, language, &turn.reply),
             })
             .collect(),
@@ -212,8 +213,8 @@ pub(crate) struct Outcome<'a> {
 }
 
 /// One message for everything a reply did. None if the screen says enough.
-pub(crate) fn result(data: &Catalog, outcome: &Outcome, report: &NpcReport) -> Option<Message> {
-    let Outcome { name, .. } = *outcome;
+pub(crate) fn result(world: &World, outcome: &Outcome, report: &NpcReport) -> Option<Message> {
+    let [name_ko, name] = resident_names(world, outcome.name);
     let step = report.talk.clone().unwrap_or_default();
     let mut parts: [Vec<String>; 2] = Default::default();
     let mut add = |ko: String, en: String| {
@@ -246,17 +247,20 @@ pub(crate) fn result(data: &Catalog, outcome: &Outcome, report: &NpcReport) -> O
         add(format!("배움: {learned}"), format!("Learned: {learned}"));
     }
     if let Some(line) = &step.parting {
-        let ko = Tongue::bundled_korean().speech(data, &step.parting_speech);
-        add(format!("{name}: \"{ko}\""), format!("{name}: \"{line}\""));
+        let ko = Tongue::bundled_korean().speech(world, &step.parting_speech);
+        add(
+            format!("{name_ko}: \"{ko}\""),
+            format!("{name}: \"{line}\""),
+        );
     }
     if step.chatted {
         add(
-            format!("{name}(와)과 즐거운 대화를 나눴습니다."),
+            format!("{name_ko}(와)과 즐거운 대화를 나눴습니다."),
             format!("That was a pleasant conversation with {name}."),
         );
     }
     if outcome.hostile {
-        add(format!("적대: {name}"), format!("{name} turns hostile"));
+        add(format!("적대: {name_ko}"), format!("{name} turns hostile"));
     }
     if outcome.interrupted {
         add(

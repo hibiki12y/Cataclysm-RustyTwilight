@@ -375,6 +375,34 @@ fn with_knife() -> Session<'static> {
     run
 }
 
+/// What: a disturbed private lesson asks with BN's verb. Yes stops at once and
+/// No goes on, and neither loses the lesson that is paid for.
+/// Why: the first enemy in sight ended the lesson without a word.
+/// How: pay Uyen with a knife while an enemy watches. She walks up to it in the
+/// next second, so that No takes one second more. Only games with a
+/// scenario have such questions, so the test makes it one.
+#[test]
+fn a_disturbed_lesson_asks() {
+    for (answer, moves) in [('y', 0), ('n', 100)] {
+        let mut run = with_knife();
+        watch(&mut run);
+        run.mission.campaign.as_mut().unwrap().scenario_world = true;
+        let mut desk = Table::new(&run);
+        type_keys(&mut desk, &mut run, "\"wsl.");
+        // The knife is worth more than the fee, and a stranger keeps no credit.
+        if run.mode == Mode::Community {
+            type_keys(&mut desk, &mut run, ".");
+        }
+        asks(&run, "수련(을)를 멈춥니까?", "Stop training?");
+        let begun = run.mission.world.elapsed_moves();
+        desk.press(Input::Char(answer), &mut run);
+        assert_eq!(run.mode, Mode::Move);
+        let world = &run.mission.world;
+        assert_eq!(world.elapsed_moves() - begun, moves, "{answer}");
+        assert!(world.pending_lesson(1).is_some(), "{answer}");
+    }
+}
+
 /// A fee above the credit is paid with goods. The test chooses the knife on
 /// the sell side, saves the draft with its lesson, confirms, and replays the
 /// record, which must buy the same lesson with the same goods.

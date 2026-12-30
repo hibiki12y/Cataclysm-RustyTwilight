@@ -148,8 +148,8 @@ fn name(world: &World<'_>, obstacle: &Obstacle<'_>) -> Option<[String; 2]> {
             the([&*names[0], &*names[1]])
         }
         Obstacle::Resident(id) => {
-            let (data, npc) = (world.map().catalog(), world.npc(*id)?);
-            Some(LANGUAGES.map(|l| l.scenario_resident_name(data, npc).to_owned()))
+            let npc = world.npc(*id)?;
+            Some(LANGUAGES.map(|l| l.scenario_resident_name(world, npc).to_owned()))
         }
         Obstacle::Monster(monster) => {
             the(said_languages().map(|l| l.creature_name(world, monster)))

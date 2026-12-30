@@ -602,12 +602,12 @@ fn power_shortage(world: &World<'_>, mode: WashMode, source: Source) -> Words {
     let grid = source == Source::Fixture && world.wash_network(pos).is_some();
     if grid && world.grid_at(pos).is_none() {
         return Words::new(
-            format!("전력 {need}이 충전된 전력망이 있어야 {ko} 물을 데울 수 있습니다. 현재 전력망이 없습니다."),
+            format!("전력 {need}이(가) 충전된 전력망이 있어야 {ko} 물을 데울 수 있습니다. 현재 전력망이 없습니다."),
             format!("Need an electric grid with {need} power for a warm {en}, currently: no grid."),
         );
     }
     Words::new(
-        format!("전력 {need}이 있어야 {ko} 물을 데울 수 있습니다. 현재 전력은 {have}입니다."),
+        format!("전력 {need}이(가) 있어야 {ko} 물을 데울 수 있습니다. 현재 전력은 {have}입니다."),
         format!("Need {need} power for a warm {en}, currently: {have}."),
     )
 }

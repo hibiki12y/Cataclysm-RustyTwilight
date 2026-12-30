@@ -81,6 +81,10 @@ fn xp_cutoffs_and_upgrades_match_bn() {
     assert_eq!(w.stat_growth_bonus(GrowableStat::Dexterity), 1);
     assert_eq!(w.stat_growth_bonus(GrowableStat::Perception), 0);
     assert_eq!(w.stat_growth_bonus(GrowableStat::Intelligence), 0);
+    // The spent points raise the base, so the sheet shows no second number.
+    let base = w.base_attributes(Default::default());
+    assert_eq!((base.strength, base.dexterity, base.perception), (10, 9, 8));
+    assert_eq!(w.effective_attributes(), Some(base));
     assert!(w.upgrade_stat(GrowableStat::Perception).is_err());
     assert!(w.upgrade_stat(GrowableStat::Intelligence).is_err());
 }

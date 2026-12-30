@@ -117,6 +117,50 @@ fn bn_world_safe_mode_applies_only_at_start() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// Checks that an import starts with the choice of techniques in its BN save.
+/// With `manual_combat_mode` the player picks each move, so that no move comes
+/// by itself. Without it, or when the save does not name it, BN picks them.
+/// The choice must survive the style of the save, a checkpoint and a restart.
+#[test]
+fn an_import_keeps_the_manual_combat_mode_of_its_save() {
+    use crate::{compat, mission::Start};
+
+    let (data, maps) = checkout();
+    for (mode, automatic) in [(Some(true), false), (Some(false), true), (None, true)] {
+        let mut body = json!({"turn":43200,"player":{"id":1,"name":"Kai","abs_pos":[5,5,0],
+            "str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000,
+            "martial_arts_data":{"ma_styles":["style_boxing"],"style_selected":"style_boxing"}}});
+        if let Some(mode) = mode {
+            body["manual_combat_mode"] = json!(mode);
+        }
+        let save = crt_core::BnSave::parse(&format!("# version 30\n{body}"), data);
+        let imported = Some(save.unwrap());
+        let mut mission = Start {
+            campaign: true,
+            seed: Some(42),
+            bn_import: imported.as_ref(),
+            ..Default::default()
+        }
+        .prepare(data, Some(maps))
+        .unwrap();
+        let setup = compat::Options::default()
+            .setup(data, None, imported)
+            .unwrap();
+        compat::activate(&mut mission, data, setup, &[]).unwrap();
+        mission.activate_start().unwrap();
+        let session = Session::new(mission);
+        let picks = |s: &Session| {
+            assert_eq!(s.mission.world.martial_style().unwrap().id, "style_boxing");
+            s.mission.world.automatic_techniques()
+        };
+        assert_eq!(picks(&session), automatic, "mode={mode:?}");
+        let mut resumed = checkpoint::decode_with_maps(&encode(&session), data, maps).unwrap();
+        assert_eq!(picks(&resumed), automatic, "mode={mode:?}");
+        resumed.key('r').unwrap();
+        assert_eq!(picks(&resumed), automatic, "mode={mode:?}");
+    }
+}
+
 /// Checks iterative wildcard matching, attitude/distance filtering, whitelist
 /// override ordering, and BN `is_sound_safe` semantics.
 #[test]

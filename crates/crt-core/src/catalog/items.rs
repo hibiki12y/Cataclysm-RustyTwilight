@@ -323,7 +323,12 @@ pub struct ItemDefinition {
     /// Number of charges represented by volume_ml, one for discrete objects.
     pub stack_size: u32,
     /// Space provided while worn, independent of the armor's own volume.
+    #[serde(skip)]
     pub storage_ml: u64,
+    /// The same without the pockets of `armor_data`, which the fingerprints of
+    /// older saves do not know.
+    #[serde(rename = "storage_ml")]
+    pub(crate) clothes_storage_ml: u64,
     /// `rigid: false` in BN: the item grows by the volume of its contents,
     /// with or without a container slot.
     #[serde(skip)]
@@ -375,6 +380,13 @@ pub struct ItemDefinition {
     /// only makes a plant of an imported world, and nobody can sow it.
     #[serde(skip)]
     pub(crate) ammo_seed: Option<super::Seed>,
+    /// How many armor plates this carrier holds (`provided_slots`).
+    #[serde(skip)]
+    pub(crate) plate_slots: u8,
+    /// Not clothing by its type, but BN gives it `armor_data`: a canteen, a
+    /// rope, a bow.
+    #[serde(skip)]
+    pub(crate) worn_supply: bool,
     #[serde(skip)]
     pub warmth: i16,
     #[serde(skip)]
@@ -1268,6 +1280,29 @@ impl Sources {
                     }
                 }
             }
+            if let Some(slot) = loaded.slot.get("armor_data").filter(|_| def.worn_supply) {
+                let cloth: Vec<_> = loaded
+                    .materials
+                    .iter()
+                    .filter_map(|id| materials.get(id).copied())
+                    .collect();
+                let max = loaded.max_damage.unwrap_or(4);
+                let powered = ArmorStats::powered(def, slot)?;
+                let table = if powered.is_some() {
+                    &mut catalog.powered
+                } else {
+                    &mut catalog.plain
+                };
+                let stats = match powered {
+                    Some(stats) => Some(stats),
+                    None => ArmorStats::plain(def, slot)?,
+                };
+                if let Some(stats) = stats {
+                    let profile = ArmorProfile::read(stats, def, slot, &cloth, max)
+                        .with_context(|| format!("{}: {id}", loaded.location))?;
+                    table.insert(item, (stats, profile));
+                }
+            }
             if def.kind == "GUN" {
                 let components: Vec<_> = loaded
                     .materials
@@ -1683,6 +1718,14 @@ impl Loaded {
         }
         if let Some(ml) = assigned(&record, "storage", def.storage_ml as i64, weapon::volume_ml)? {
             def.storage_ml = u64::try_from(ml).context("negative storage")?;
+            def.clothes_storage_ml = def.storage_ml;
+        }
+        // BN knows no other slot than the one of the plates.
+        for slot in record["provided_slots"].as_array().into_iter().flatten() {
+            if slot["id"] == super::body::ARMOR_PLATE {
+                let amount = slot["amount"].as_u64().unwrap_or(1);
+                def.plate_slots = u8::try_from(amount).context("invalid plate slots")?;
+            }
         }
         if let Some(spill) = record.get("spill_field") {
             def.spills_milk = spill == "fd_milk";
@@ -1989,6 +2032,20 @@ impl Loaded {
             }
         }
         self.ranged.apply(record, kind, &mut self.slot)?;
+        // The slot of BN `load_basic_info`. A child overrides single members.
+        let nested = record.get("armor_data").and_then(Value::as_object);
+        if let Some(nested) = nested.filter(|_| !matches!(kind, "ARMOR" | "TOOL_ARMOR")) {
+            let slot = &mut Arc::make_mut(&mut self.slot)["armor_data"];
+            for (key, value) in nested {
+                slot[key] = value.clone();
+            }
+            def.worn_supply = true;
+            let nested = &record["armor_data"];
+            if let Some(ml) = assigned(nested, "storage", def.storage_ml as i64, weapon::volume_ml)?
+            {
+                def.storage_ml = u64::try_from(ml).context("negative storage")?;
+            }
+        }
         if kind == "PET_ARMOR" || record.get("pet_armor_data").is_some() {
             let slot = record.get("pet_armor_data").unwrap_or(record.row);
             for key in ["min_pet_vol", "max_pet_vol"] {

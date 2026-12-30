@@ -268,6 +268,7 @@ impl TacticsMenu {
                     .get(self.index)
                     .context("no carried manual")?
                     .id;
+                super::uses::ensure_reading_light(&next)?;
                 complete = next.study_martial_manual(id)?;
                 Study
             }

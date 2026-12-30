@@ -6,8 +6,8 @@
  * auto-walk Stride timer, SoundCursor dedup, and localStorage preferences.
  */
 
-import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cg16';
-import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cg16';
+import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cg17';
+import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cg17';
 import {
   OPTION_TABS,
   buildActionMenuItems,
@@ -37,7 +37,7 @@ import {
   resetTravelDialog,
   scrollSheetText,
   turnTextPage,
-} from './panels.js?v=cg16';
+} from './panels.js?v=cg17';
 import {
   accessEndedMessage,
   buildClientMessage,
@@ -97,9 +97,9 @@ import {
   zoomPixels,
   zoomScale,
   showColors,
-} from './protocol.js?v=cg16';
-import { MapRenderer, REDRAW_MS, reprojectPan } from './renderer.js?v=cg16';
-import { drawPixelMinimap, moveSidebarCursor, SIDEBAR_PANELS } from './sidebar.js?v=cg16';
+} from './protocol.js?v=cg17';
+import { MapRenderer, REDRAW_MS, reprojectPan } from './renderer.js?v=cg17';
+import { drawPixelMinimap, moveSidebarCursor, SIDEBAR_PANELS } from './sidebar.js?v=cg17';
 
 const els = {
   appShell: document.getElementById('app'),

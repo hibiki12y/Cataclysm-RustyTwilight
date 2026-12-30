@@ -734,10 +734,13 @@ fn the_gender_of_the_speaker_chooses_the_korean_line() {
         .iter()
         .find(|t| t.starts_with("I oversee the food stocks"));
     let mut speech = Speech::from(*story.unwrap());
-    let man = Tongue::bundled_korean().speech(data, &speech);
+    let man = Tongue::bundled_korean().speech_with(data, &str::to_owned, &speech);
     speech.woman = true;
-    let woman = Tongue::bundled_korean().speech(data, &speech);
+    let woman = Tongue::bundled_korean().speech_with(data, &str::to_owned, &speech);
     assert!(hangul(&man) && hangul(&woman));
     assert_ne!(man, woman);
-    assert_eq!(speech.text(), Language::En.speech(data, &speech));
+    assert_eq!(
+        speech.text(),
+        Language::En.speech_with(data, &str::to_owned, &speech)
+    );
 }

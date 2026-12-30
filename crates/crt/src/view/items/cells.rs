@@ -189,6 +189,12 @@ impl View {
                     .to_owned(),
             );
         }
+        if denial.is_none() && world.too_dark_to_read() {
+            denial = Some(
+                lang.text("너무 어두워서 읽을 수 없습니다!", "It's too dark to read!")
+                    .to_owned(),
+            );
+        }
         let fun = world.book_fun(recipes, kind);
         let unlearned = |recipe: &&Recipe| {
             recipe.book_learn.contains_key(kind) && !session.mission.knows_recipe(&recipe.id)

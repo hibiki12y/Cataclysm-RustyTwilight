@@ -19,9 +19,10 @@
 // Release 0.216.0 ended at 02e60bd9c9d9b8961d0172c2a152963083d054e7.
 // Release 0.217.0 ended at e6cbdc7ed3cb4f6664b9263d4b0e24055688c484.
 // Release 0.218.0 ended at 5e04b07324404a2256b801d10832a5c4eeb05034.
+// Release 0.219.0 ended at 8be38cb10fef4ecd56d09a43150ea10578b70cd6.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 12;
+pub const OPEN: u16 = 13;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const ANIMAL_CARRIER: u16 = 3; // A05
@@ -134,10 +135,11 @@ pub const F_SITE_WORK: u16 = 3; // shared code
 pub const F_SITE_WORK_CONTRACT: u16 = 3; // shared code
 pub const F_WORLD_TABLE: u16 = 3; // shared code
 pub const ITEMS_ACTIVE_TOOLS: u16 = 3; // I01
+pub const ITEMS_ARMOR_PLATES: u16 = OPEN; // the slots of Character::can_wear
 pub const ITEMS_BUTCHERY_METHODS: u16 = 3; // I18, I19
 pub const ITEMS_BUTCHERY_YIELDS: u16 = 3; // I18, I19
 pub const ITEMS_CBM_FAULTS: u16 = 8; // a CBM has only fault_bionic_nonsterile
-pub const ITEMS_CBM_INFRESIST: u16 = OPEN; // INFRESIST of install_bionic_actor::can_use
+pub const ITEMS_CBM_INFRESIST: u16 = 12; // INFRESIST of install_bionic_actor::can_use
 pub const ITEMS_CLOTHING_MODS: u16 = 3; // I11
 pub const ITEMS_CONSTRUCTION_LEVELS_RAMPS: u16 = 3; // I13
 pub const ITEMS_CONSTRUCTION_LEVELS_STAIRS: u16 = 3; // I13
@@ -170,6 +172,7 @@ pub const ITEMS_FILL_BUCKETS: u16 = 5; // allow_bucket of get_remaining_capacity
 pub const ITEMS_HOLSTERS: u16 = 3; // I02
 pub const ITEMS_IMPORT_STATE: u16 = 3; // I20
 pub const ITEMS_LAYERED_GLOVES: u16 = 7; // Character::can_wear layers gloves in new games
+pub const ITEMS_WORN_SUPPLIES: u16 = OPEN; // armor_data of canteens, ropes, belts and bows
 pub const ITEMS_LAYER_PENALTY: u16 = 3; // The + of the encumbrance rows
 pub const ITEMS_METAL_CUTTING: u16 = 3; // I15
 pub const ITEMS_NESTED_STORAGE_CORE: u16 = 3; // I09
@@ -246,13 +249,14 @@ pub const NPC_FOLLOW_ALLY: u16 = 7; // talk_function::follow, stop_guard, assign
 pub const NPC_HUB_TRANSPORT: u16 = 3; // N03
 pub const NPC_IMPORTED_BODY_BODY: u16 = 3; // N04
 pub const NPC_IMPORTED_BODY_IMPORT: u16 = 3; // N04
+pub const NPC_KOREAN_NAMES: u16 = OPEN; // data/names/ko.json for the residents with a rolled name
 pub const NPC_MISSION_COLLAPSE: u16 = 3; // N03
 pub const NPC_MISSION_DAYS: u16 = 4; // Mission days since the cataclysm
 pub const NPC_ORDERS: u16 = 3; // N09
 pub const NPC_RANDOM: u16 = 3; // N11
 pub const NPC_STARTING_GEAR: u16 = 3; // N04, N08
 pub const NPC_SURVIVAL: u16 = 3; // N08
-pub const NPC_THEFT_RECORDS: u16 = OPEN; // Older games lack the record of a stolen thing and are not refused
+pub const NPC_THEFT_RECORDS: u16 = 12; // Older games lack the record of a stolen thing and are not refused
 pub const NPC_TRADE_BARTER: u16 = 3; // N02
 pub const NPC_TRADE_LIQUIDS: u16 = 9; // item::in_its_container of npc::shop_restock
 pub const NPC_TRADE_OFFER: u16 = 7; // talk_function::start_trade alone opens a trade
@@ -301,6 +305,7 @@ pub const SM_OPERATIONS: u16 = 8; // ACT_OPERATION cannot be suspended
 pub const SM_PARKED_FIELDS: u16 = 3; // S17
 pub const SM_RADIATION: u16 = 3; // S16
 pub const SM_RADIATION_STRENGTH: u16 = 7; // Radiation weakens in worlds without surgery too
+pub const SM_READING_LIGHT: u16 = OPEN; // avatar::get_book_reader and time_to_read ask for light
 pub const SM_READING_SPEED: u16 = 4; // Character::read_speed outside the RPG rules
 pub const SM_REBREATHER: u16 = 8; // REBREATHER of Character::suffer_while_underwater
 pub const SM_RECREATION: u16 = 3; // S06
@@ -309,7 +314,7 @@ pub const SM_SLEEP: u16 = 3; // S11, S18
 pub const SM_SPELL_BODY: u16 = 3; // M01
 pub const SM_SPELL_WORLD: u16 = 3; // M01
 pub const SM_STAT_GROWTH: u16 = 3; // S12
-pub const SM_STRIDE_GEAR: u16 = OPEN; // SLOWS_MOVEMENT and ROLLER_* of Character::run_cost
+pub const SM_STRIDE_GEAR: u16 = 12; // SLOWS_MOVEMENT and ROLLER_* of Character::run_cost
 pub const SM_SWIM_GEAR: u16 = 8; // fins, paws and webs of Character::swim_speed, run_cost
 pub const SM_TRAIT_MODIFIERS: u16 = 4; // recalc_hp and hearing_ability of traits
 pub const SM_TRAIT_SYMPTOMS: u16 = 3; // S15
@@ -358,7 +363,7 @@ pub const WAIT_DANGER_INTERRUPT: u16 = 3; // LP-BUG-06
 pub const W_ALARM: u16 = 3; // W18
 pub const W_ATLAS: u16 = 3; // W08
 pub const W_CENTRAL_LAB: u16 = 5; // lab.lua, setmap bash of lab_central_core.json
-pub const W_CLEAR_STAIRS: u16 = OPEN; // Starting gear that finds no room goes along to the lab
+pub const W_CLEAR_STAIRS: u16 = 12; // Starting gear that finds no room goes along to the lab
 pub const W_CONSOLE_ACTIONS: u16 = 3; // W13, W21
 pub const W_CONSOLE_CORE_FRAME: u16 = 3; // W13
 pub const W_CONSOLE_CORE_HACKING: u16 = 3; // W13

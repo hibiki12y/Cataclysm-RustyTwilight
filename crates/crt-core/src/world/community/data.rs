@@ -258,6 +258,9 @@ pub(super) struct Rules {
     // Only conversations of a later wave read these, so no fingerprint does.
     #[serde(skip)]
     pub topics: super::talk::Topics,
+    /// What a Korean player calls the residents with a rolled name.
+    #[serde(skip)]
+    pub korean_names: BTreeMap<String, String>,
     pub placements: BTreeMap<String, Vec<(String, Point)>>,
     #[serde(skip)]
     pub supply_topic: Option<Value>,
