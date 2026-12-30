@@ -1984,7 +1984,7 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
       ? tr(lang, '방향키나 옆 칸을 눌러 바로 실행', 'Press a direction or tap a tile to act immediately.')
       : look ? tr(lang, 'Enter 또는 왼쪽 클릭으로 종료', 'Enter or left click to finish')
       : tr(lang, '지도에서 칸 선택 (Enter 확인 · Esc 취소)', 'Select square on map (Enter confirm · Esc cancel)');
-    if (adjacent && snapshot.overmap_mini?.kind === 'scenario' && handlers.keymap === 'bn') {
+    if (adjacent && (snapshot.overmap_mini?.kind === 'scenario' || list.id === 'pickup') && handlers.keymap === 'bn') {
       cursorBanner.appendChild(directionPopup(list.title, hint, lang));
     } else {
       cursorBanner.appendChild(el('span', adjacent ? 'bn-fg-yellow adjacent-prompt' : 'bn-fg-yellow', list.title + ' — ' + hint));

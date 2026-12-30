@@ -1451,6 +1451,14 @@ impl<'a> Session<'a> {
         // BN distinguishes the map from missions and pickup from grab.
         // Keep these bindings out of prompts, item letters and older games.
         let scenario = self.mission.scenario_world();
+        if !scenario
+            && self.mode == Mode::Move
+            && original == 'g'
+            && self.mission.pickup_window()
+            && matches!(origin, KeyOrigin::Player)
+        {
+            return self.scenario_action("pickup");
+        }
         let key = match (scenario, self.mode, original) {
             (true, Mode::Open | Mode::Close, '.' | '5') => {
                 self.door_here();

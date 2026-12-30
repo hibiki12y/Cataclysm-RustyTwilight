@@ -71,9 +71,12 @@ impl Session<'_> {
 
     /// Imports and older campaigns use the original map controls. Only E
     /// and a need named item selectors to keep Enter from dropping an item.
+    /// A world from Bright Nights also has its pickup window.
     pub(super) fn supports_bn_action(&self, id: &str) -> bool {
         self.mission.scenario_world()
             || self.mission.campaign.is_some() && matches!(id, "eat" | "apply")
+            || self.mission.pickup_window()
+                && matches!(id, "pickup" | "pickup_manual" | "pickup_all")
     }
 
     pub(crate) fn scenario_action(&mut self, id: &str) -> Result<()> {

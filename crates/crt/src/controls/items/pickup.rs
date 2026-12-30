@@ -787,7 +787,7 @@ impl Session<'_> {
         requested: Option<Source>,
     ) -> Result<()> {
         ensure!(
-            self.mission.scenario_world() && !self.mission.phase.finished(),
+            self.mission.pickup_window() && !self.mission.phase.finished(),
             "pickup unavailable"
         );
         let world = &self.mission.world;

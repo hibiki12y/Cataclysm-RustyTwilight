@@ -32,6 +32,29 @@ test('an imported BN world separates sleep from the numbered wait', () => {
   }
 });
 
+// What: g and the comma open the pickup window of BN in an imported world.
+// Why: both opened the short list of the things nearby, which takes one
+// thing at a time. How: press them on the map, with a stop in between, at
+// the question for a square and in a valley, which keeps its list.
+test('an imported BN world picks up in the window of a new game', () => {
+  const imported = { ...map, overmap_mini: { kind: 'bn' } };
+  assert.deepEqual(input(imported, 'g'), cmd({ cmd: 'action', id: 'pickup' }));
+  assert.deepEqual(input(imported, ','), cmd({ cmd: 'action', id: 'pickup_all' }));
+  for (const key of ['g', ',']) {
+    assert.equal(input(imported, key, { repeat: true }), null);
+    assert.equal(input({ ...imported, hud: { finished: true } }, key), null);
+    assert.deepEqual(input({ ...map, overmap_mini: { kind: 'valley' } }, key), press({ char: ',' }));
+  }
+  const square = { ...imported, mode: 'panel', list: { id: 'pickup', rows: [] } };
+  const asked = { ...square, overmap_mini: map.overmap_mini };
+  for (const key of ['ArrowLeft', '7', 'l', '.', 'Escape']) {
+    assert.deepEqual(input(square, key), input(asked, key), key);
+  }
+  const open = { ...imported, mode: 'nearby', map: false, inventory: { pickup: {}, rows: [] } };
+  assert.deepEqual(input(open, 'a'), cmd({ cmd: 'action', id: 'pickup/key/a' }));
+  assert.deepEqual(input(open, 'Enter'), cmd({ cmd: 'action', id: 'pickup/key/.' }));
+});
+
 // A number can set an alarm only on its own page. Neither 2 nor Z should
 // start a five-minute wait while answering the sleep question.
 test('an imported sleep question accepts only the displayed bedtime choices', () => {

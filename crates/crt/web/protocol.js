@@ -1043,7 +1043,9 @@ function campaignMap(snapshot) {
 // The server also sends a sheet while the player edits its filter, when
 // item_action is absent. A plain carried list still uses the CRT controls.
 export function campaignItemWindow(snapshot) {
-  return campaignMap(snapshot) && snapshot.mode === 'carried' && !!snapshot.inventory &&
+  if (!campaignMap(snapshot) || !snapshot.inventory) return false;
+  if (snapshot.mode === 'nearby') return !!snapshot.inventory.pickup;
+  return snapshot.mode === 'carried' &&
     (snapshot.item_action === 'eat' || snapshot.item_action === 'apply' || !!snapshot.editing);
 }
 
@@ -2136,7 +2138,7 @@ export function translateDomKey(event, snapshot, opts = {}) {
       if (effectiveKey === 'z') return local('zoom_in');
       if (effectiveKey === 'Z') return local('zoom_out');
     }
-    if (importedWorld && snapshot.mode === 'panel' && !snapshot.map && snapshot.list?.id === 'sleep') {
+    if (importedWorld && snapshot.mode === 'panel' && snapshot.list?.id === (snapshot.map ? 'pickup' : 'sleep')) {
       return scenarioKey(effectiveKey, event, snapshot, opts);
     }
     if (
@@ -2178,6 +2180,9 @@ export function translateDomKey(event, snapshot, opts = {}) {
     // Imported worlds keep | for numbered waits, but $ asks about sleep first.
     if (importedWorld && effectiveKey === '$') {
       return event.repeat || snapshot.hud?.finished ? null : panel('sleep');
+    }
+    if (importedWorld && (effectiveKey === 'g' || effectiveKey === ',')) {
+      return event.repeat || snapshot.hud?.finished ? null : command({ cmd: 'action', id: BN_KEYS.get(effectiveKey) });
     }
     if (effectiveKey === 'Tab') {
       return { kind: 'local', action: 'noop' };

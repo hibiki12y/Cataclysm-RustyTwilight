@@ -1980,6 +1980,11 @@ impl<'a> Mission<'a> {
         self.campaign.as_ref().is_some_and(|c| c.is_imported())
     }
 
+    /// Whether the player picks things up in the window of BN.
+    pub(crate) fn pickup_window(&self) -> bool {
+        self.scenario_world() || self.imported_world() && self.world.manual_pickup()
+    }
+
     /// Whether a pickup asks the question of BN `handle_problematic_pickup`.
     /// The scenarios of CRT itself wear or refuse the item at once.
     pub(crate) fn asks_at_pickup(&self) -> bool {
