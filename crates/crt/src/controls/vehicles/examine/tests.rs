@@ -11,6 +11,7 @@ use crate::{
     view::panels::current,
 };
 use crt_core::{character::CharacterOptions, Survivor};
+use serde_json::json;
 
 fn examine(game: &mut Session, dir: Direction) {
     game.scenario_action("examine_manual").unwrap();
@@ -496,4 +497,76 @@ fn repair_from_an_intact_mount_moves_to_the_damage_first() {
     assert_eq!(game.vehicle.index, index);
     assert_eq!(game.mission.world.elapsed_moves(), before);
     assert!(game.commands().is_empty());
+}
+
+/// Four by two squares of frames and aisles on two decks.
+fn double_decker() -> serde_json::Value {
+    let mut parts = Vec::new();
+    for i in 0..16 {
+        let (x, y, z) = (i % 4, i / 4 % 2, i / 8);
+        for (id, base) in [
+            ("frame_horizontal_2", "frame"),
+            ("aisle_horizontal", "sheet_metal"),
+        ] {
+            parts.push(json!({"id":id,"base":{"typeid":base},
+                "mount_dx":x,"mount_dy":y,"mount_dz":z}));
+        }
+    }
+    // One corner of the upper deck is missing.
+    parts.truncate(30);
+    json!({"type":"bus_double_decker","name":"Twins","posx":4,"posy":6,"faceDir":0,
+        "pivot":[0,0,0],"parts":parts})
+}
+
+/// What: the vehicle window goes through the decks of a double-decker bus and
+/// one step above it, and its work screen opens on the deck in view. Why: BN
+/// 10803 shows one deck with an outline of the one below. How: examine the
+/// bus from the road and press the keys of stairs on each deck.
+#[test]
+fn the_vehicle_window_changes_the_deck() {
+    let open = || {
+        let mut game = shelter();
+        let street = crate::tests::traps::with_vehicle(double_decker());
+        game.mission.world = street.mission.world;
+        examine(&mut game, Direction::South);
+        game.key('e').unwrap();
+        game
+    };
+    let plan = |game: &Session| {
+        let list = current(game, Language::En).unwrap();
+        frames(game);
+        serde_json::to_value(list.vehicle_plan.unwrap()).unwrap()
+    };
+    let step = |game: &mut Session, key| {
+        let row = game.panel.row.unwrap();
+        game.pick(INSPECTION.id, row, key)
+    };
+    let mut game = open();
+    let decks: Vec<u32> = game.mission.world.decks(1).map(|v| v.id).collect();
+    assert_eq!(decks.len(), 2);
+    let ground = plan(&game);
+    assert_eq!(ground["deck"]["name"], "Deck +0");
+    assert_eq!(ground["deck"]["below"], "Below: no reference");
+    assert!(step(&mut game, '>').is_err());
+    step(&mut game, '<').unwrap();
+    let upper = plan(&game);
+    assert_eq!(upper["deck"]["name"], "Deck +1");
+    assert_eq!(upper["deck"]["below"], "Below +0: reference only");
+    assert_ne!(upper["mounts"], ground["mounts"]);
+    step(&mut game, '<').unwrap();
+    let empty = plan(&game);
+    assert_eq!(empty["deck"]["name"], "Deck +2");
+    assert_eq!(empty["mounts"][0]["parts"], serde_json::json!([]));
+    assert!(step(&mut game, '<').is_err());
+    step(&mut game, 'i').unwrap();
+    assert_eq!(game.vehicle.input, VehicleInput::Extend);
+    assert!(game.vehicle.upward());
+
+    let mut game = open();
+    step(&mut game, '<').unwrap();
+    step(&mut game, 'i').unwrap();
+    assert_eq!(game.vehicle.input, VehicleInput::Install);
+    let listed = VehicleMenu::listed(&game.mission.world);
+    assert_eq!(listed[game.vehicle.vehicle].id, decks[1]);
+    frames(&game);
 }

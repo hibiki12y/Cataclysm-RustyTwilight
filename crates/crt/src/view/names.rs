@@ -467,6 +467,9 @@ impl Language {
             let name: String = name.chars().filter(|&c| !unprintable(c)).collect();
             (!name.trim().is_empty()).then_some(name)
         };
+        // All decks have the name of the lowest one.
+        let base = v.is_upper_deck().then(|| world.lowest_deck(v.id));
+        let v = base.flatten().unwrap_or(v);
         // It can be the name of a model on purpose, so it stays as typed.
         if let Some(name) = v.custom_name().and_then(plain) {
             return name.into();
@@ -478,6 +481,11 @@ impl Language {
             };
         }
         self.vehicle_model(world, v).into()
+    }
+
+    /// BN "Deck %+d": how far a deck is above the lowest one.
+    pub(crate) fn deck_name(self, level: u8) -> String {
+        format!("{} +{level}", self.text("갑판", "Deck"))
     }
 
     /// The name without what the survivor or a save of BN calls it.

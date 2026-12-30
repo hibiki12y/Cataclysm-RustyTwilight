@@ -21,6 +21,17 @@ pub(crate) struct VehiclePlan {
     name: String,
     summary: Vec<String>,
     mounts: Vec<Mount>,
+    /// Only where vehicles can have several decks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    deck: Option<DeckView>,
+}
+
+/// Which deck the plan shows, and the outline of the one below it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+struct DeckView {
+    name: String,
+    below: String,
+    outline: Vec<[i32; 2]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -46,6 +57,10 @@ impl VehiclePlan {
     pub(crate) fn tidy(&mut self) {
         let clean = |text: &mut String| text.retain(|ch| !unprintable(ch));
         clean(&mut self.name);
+        if let Some(deck) = &mut self.deck {
+            clean(&mut deck.name);
+            clean(&mut deck.below);
+        }
         self.summary.iter_mut().for_each(clean);
         for part in self.mounts.iter_mut().flat_map(|m| &mut m.parts) {
             clean(&mut part.name);
@@ -60,19 +75,92 @@ fn row_id(id: u32, [forward, right]: [i16; 2]) -> u64 {
     (u64::from(id) << 32) | (u64::from(forward as u16) << 16) | u64::from(right as u16)
 }
 
-fn mount_index(v: &Vehicle, row: u64) -> Option<usize> {
-    v.parts.iter().position(|p| row_id(v.id, p.offset) == row)
+/// This bit of a row stands for the empty deck above the highest one, where
+/// a frame can start a new deck. Vehicle ids are far smaller.
+const NEW_DECK: u64 = 1 << 63;
+
+/// A mount on one deck of the examined vehicle.
+struct Spot<'a> {
+    deck: &'a Vehicle,
+    /// The first part at the mount.
+    index: usize,
+    /// The place right above it, on a deck that does not exist yet.
+    new_deck: bool,
+}
+
+impl Spot<'_> {
+    fn row(&self) -> u64 {
+        let row = row_id(self.deck.id, self.deck.parts[self.index].offset);
+        if self.new_deck {
+            row | NEW_DECK
+        } else {
+            row
+        }
+    }
+    fn level(&self) -> u8 {
+        self.deck.level() + u8::from(self.new_deck)
+    }
+}
+
+/// The mount of a row on any deck of `v`.
+fn spot<'a>(world: &'a World, v: &Vehicle, row: u64) -> Option<Spot<'a>> {
+    let new_deck = row & NEW_DECK != 0;
+    let deck = world
+        .decks(v.id)
+        .find(|deck| u64::from(deck.id) == (row & !NEW_DECK) >> 32)?;
+    let index = deck
+        .parts
+        .iter()
+        .position(|p| row_id(deck.id, p.offset) == row & !NEW_DECK)?;
+    (!new_deck || top_deck(world, deck)).then_some(Spot {
+        deck,
+        index,
+        new_deck,
+    })
+}
+
+/// Whether another deck can begin above this one.
+fn top_deck(world: &World, v: &Vehicle) -> bool {
+    world.decks(v.id).last().is_some_and(|top| top.id == v.id) && world.can_raise_deck(v.id)
+}
+
+/// The nearest mount of the deck above or below.
+fn beside_deck<'a>(world: &'a World, from: &Spot<'a>, up: bool) -> Option<Spot<'a>> {
+    let to = |deck: &'a Vehicle, new_deck| {
+        let [x, y] = from.deck.parts[from.index].offset;
+        let far = |[a, b]: [i16; 2]| (a.abs_diff(x).max(b.abs_diff(y)), a, b);
+        let nearest = (0..deck.parts.len()).min_by_key(|&i| (far(deck.parts[i].offset), i))?;
+        Some(Spot {
+            deck,
+            index: nearest,
+            new_deck,
+        })
+    };
+    let level = from.level();
+    let at = |level: Option<u8>| world.decks(from.deck.id).find(|d| Some(d.level()) == level);
+    if !up {
+        return to(at(level.checked_sub(1))?, false);
+    }
+    if from.new_deck {
+        return None;
+    }
+    match at(level.checked_add(1)) {
+        Some(deck) => to(deck, false),
+        None if top_deck(world, from.deck) => to(from.deck, true),
+        None => None,
+    }
 }
 
 fn mount(game: &Session, row: u64) -> Option<(u32, usize)> {
-    let id = (row >> 32) as u32;
-    let v = game.mission.world.vehicle(id)?;
-    let index = mount_index(v, row)?;
-    v.parts
-        .iter()
-        .filter_map(|p| v.position(p.offset))
-        .find_map(|at| game.vehicle_examine_target(id, at))?;
-    Some((id, index))
+    let world = &game.mission.world;
+    let v = world.vehicle(((row & !NEW_DECK) >> 32) as u32)?;
+    let found = spot(world, v, row)?;
+    // Any deck of the vehicle within reach will do.
+    world
+        .decks(v.id)
+        .flat_map(|deck| deck.parts.iter().map(move |p| (deck, p.offset)))
+        .find_map(|(deck, offset)| game.vehicle_examine_target(deck.id, deck.position(offset)?))?;
+    Some((found.deck.id, found.index))
 }
 
 impl PanelMenu {
@@ -92,7 +180,10 @@ impl PanelMenu {
             return false;
         };
         self.cursor.is_none()
-            && self.row.map_or(true, |row| mount_index(v, row).is_some())
+            && self.row.map_or(true, |row| {
+                spot(&game.mission.world, v, row)
+                    .is_some_and(|at| self.edge_vehicle_page().is_none() || at.deck.id == v.id)
+            })
             && self.edit.as_ref().map_or(true, |e| {
                 e.is_filter()
                     || (self.edge_vehicle_page().is_none()
@@ -112,7 +203,9 @@ fn change_text(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         game.panel.edge_vehicle_page().is_none(),
         "cross the boundary before editing this vehicle"
     );
-    let (id, index) = mount(game, row).context("no such vehicle mount in reach")?;
+    let (id, index) = mount(game, row)
+        .filter(|_| row & NEW_DECK == 0)
+        .context("no such vehicle mount in reach")?;
     let world = &mut game.mission.world;
     ensure!(
         world.can_label_vehicle(id),
@@ -168,8 +261,18 @@ fn inspection(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
     let Ok(data) = world.map().catalog().vehicle_catalog() else {
         return list;
     };
+    let remote = menu.edge_vehicle_page().is_some();
+    let decked = world.vehicle_decks_enabled() && !remote;
+    let shown = menu.row.and_then(|row| spot(world, v, row));
+    let (v, new_deck) = shown
+        .as_ref()
+        .map_or((v, false), |at| (at.deck, at.new_deck));
+    let level = v.level() + u8::from(new_deck);
     let name = lang.vehicle_name(world, v);
     list.title = format!("{} · {name}", list.title);
+    if level > 0 || v.has_decks() {
+        list.title = format!("{} · {}", list.title, lang.deck_name(level));
+    }
     let mut mounts = BTreeMap::new();
     for (i, p) in v.parts.iter().enumerate() {
         let Some(def) = data.parts().get(&p.part) else {
@@ -182,9 +285,13 @@ fn inspection(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
             y,
             symbol: '#',
             condition: 100,
-            row: row_id(v.id, p.offset),
+            row: row_id(v.id, p.offset) | if new_deck { NEW_DECK } else { 0 },
             parts: Vec::new(),
         });
+        if new_deck {
+            slot.symbol = '·';
+            continue;
+        }
         if !unprintable(def.symbol) && !def.symbol.is_whitespace() {
             slot.symbol = def.symbol;
         }
@@ -226,6 +333,32 @@ fn inspection(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
             detail: notes.join(" · "),
         });
     }
+    let below = (level > 0)
+        .then(|| world.decks(v.id).find(|deck| deck.level() + 1 == level))
+        .flatten();
+    let deck = decked.then(|| {
+        let mut outline: Vec<_> = below
+            .iter()
+            .flat_map(|deck| &deck.parts)
+            .map(|p| [i32::from(p.offset[1]), -i32::from(p.offset[0])])
+            .filter(|&[x, y]| !mounts.contains_key(&(y, x)))
+            .collect();
+        outline.sort_unstable();
+        outline.dedup();
+        DeckView {
+            name: lang.deck_name(level),
+            below: match below {
+                Some(deck) => format!(
+                    "{} +{}: {}",
+                    tr("아래", "Below"),
+                    deck.level(),
+                    tr("참고용", "reference only")
+                ),
+                None => tr("아래: 참고할 층 없음", "Below: no reference").to_owned(),
+            },
+            outline,
+        }
+    });
     let mounts: Vec<_> = mounts.into_values().collect();
     for at in &mounts {
         let names = at
@@ -234,6 +367,11 @@ fn inspection(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
             .map(|part| part.name.as_str())
             .collect::<Vec<_>>()
             .join(", ");
+        let names = if new_deck {
+            tr("비어 있음", "Empty").to_owned()
+        } else {
+            names
+        };
         let mut row = PanelRow::new(
             at.row,
             [
@@ -245,19 +383,16 @@ fn inspection(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
         row.detail = names;
         list.rows.push(row);
     }
+    let engine = world.lowest_deck(v.id).is_some_and(|v| v.engine_on);
     let mut summary = vec![
-        format!("{} {}", tr("부품", "Parts"), v.parts.len()),
+        format!(
+            "{} {}",
+            tr("부품", "Parts"),
+            if new_deck { 0 } else { v.parts.len() }
+        ),
         tr(
-            if v.engine_on {
-                "시동 켬"
-            } else {
-                "시동 끔"
-            },
-            if v.engine_on {
-                "Engine on"
-            } else {
-                "Engine off"
-            },
+            if engine { "시동 켬" } else { "시동 끔" },
+            if engine { "Engine on" } else { "Engine off" },
         )
         .to_owned(),
     ];
@@ -276,7 +411,13 @@ fn inspection(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
             total as f64 / 1000.0
         ));
     }
-    let remote = menu.edge_vehicle_page().is_some();
+    if decked {
+        summary.push(format!(
+            "{} {}%",
+            tr("안정성:", "Stability:"),
+            world.vehicle_stability(v.id).unwrap_or(100)
+        ));
+    }
     if remote {
         summary.insert(
             0,
@@ -292,13 +433,14 @@ fn inspection(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
             name: name.into(),
             summary,
             mounts,
+            deck,
         });
     }
     if remote {
         return list;
     }
-    if let Some(index) = menu.row.and_then(|row| mount_index(v, row)) {
-        if world.can_label_vehicle(v.id) {
+    if let Some(at) = shown {
+        if world.can_label_vehicle(v.id) && !new_deck {
             list.action('e', tr("차량 이름 변경", "Rename vehicle"));
             list.action('a', tr("표식 변경", "Relabel mount"));
         }
@@ -310,8 +452,18 @@ fn inspection(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
             ('f', tr("다시 채우기", "Refill")),
             ('s', tr("흡인", "Siphon")),
         ] {
-            if work_at(game, v, index, key).is_some() {
+            if work_at(game, &at, key).is_some() {
                 list.action(key, label);
+            }
+        }
+        if decked {
+            for (key, up, label) in [
+                ('<', true, tr("위층", "Up")),
+                ('>', false, tr("아래층", "Down")),
+            ] {
+                if beside_deck(world, &at, up).is_some() {
+                    list.action(key, label);
+                }
             }
         }
     }
@@ -375,14 +527,29 @@ fn repair_target(game: &Session, v: &Vehicle) -> Option<u64> {
         .map(|(_, row)| row)
 }
 
-fn work_at(game: &Session, v: &Vehicle, index: usize, key: char) -> Option<WorkScreen> {
+fn work_at(game: &Session, at: &Spot<'_>, key: char) -> Option<WorkScreen> {
     let world = &game.mission.world;
+    let (v, index) = (at.deck, at.index);
     if v.speed != 0 {
         return None;
     }
-    let vehicle = VehicleMenu::nearby(world)
+    let vehicle = VehicleMenu::listed(world)
         .iter()
         .position(|found| found.id == v.id)?;
+    if at.new_deck {
+        let menu = VehicleMenu {
+            vehicle,
+            input: VehicleInput::Extend,
+            index,
+            direction: Some('^'),
+            ..Default::default()
+        };
+        return (key == 'i' && menu.valid(&game.mission, Mode::Vehicle))
+            .then_some(WorkScreen::Console(menu));
+    }
+    if v.zone != world.active_zone() && !matches!(key, 'r' | 'i' | 'o') {
+        return None;
+    }
     let offset = v.parts.get(index)?.offset;
     let same = |i: usize| v.parts.get(i).is_some_and(|p| p.offset == offset);
     let (input, index) = match key {
@@ -466,9 +633,17 @@ impl Session<'_> {
             return self.choose(INSPECTION.id, row, Deed::Act(action));
         }
         let (v, _) = self.panel.inspecting(self).context("no vehicle in reach")?;
-        let (id, index) = mount(self, row).context("missing vehicle mount")?;
-        ensure!(id == v.id, "different vehicle");
-        match work_at(self, v, index, action).context("no such work on this mount")? {
+        mount(self, row).context("missing vehicle mount")?;
+        let world = &self.mission.world;
+        let at = spot(world, v, row).context("different vehicle")?;
+        let v = at.deck;
+        if matches!(action, '<' | '>') {
+            let to = beside_deck(world, &at, action == '<').context("no deck there")?;
+            self.panel.row = Some(to.row());
+            self.panel.filter.clear();
+            return Ok(());
+        }
+        match work_at(self, &at, action).context("no such work on this mount")? {
             WorkScreen::Console(menu) => {
                 self.begin_vehicle()?;
                 self.vehicle = menu;

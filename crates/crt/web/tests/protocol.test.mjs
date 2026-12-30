@@ -1277,6 +1277,24 @@ test('BN Classic keymap, Korean IME physical fallback, numpad, sidebar cycling, 
     false,
   );
 
+  // The stairs of a vehicle lead one way and its ladders both ways, so that
+  // the usual keys climb between the decks. Each part is put under the player.
+  for (const [part, down, up] of [
+    ['vehicle_stairs', false, true],
+    ['vehicle_stair_landing', true, false],
+    ['vehicle_ladder', true, true],
+    ['vehicle_ladder_wood', true, true],
+    ['aisle_horizontal', false, false],
+  ]) {
+    const scene = {
+      player: { at: { x: 2, y: 3 } },
+      ids: ['t_open_air', part],
+      cells: [{ seen: 'shown', at: { x: 2, y: 3 }, terrain: { id: 0, glyph: ' ' }, contents: { vehicle: { part: 1 } } }],
+    };
+    assert.equal(detectStairUnderPlayer(scene, 'down'), down, part);
+    assert.equal(detectStairUnderPlayer(scene, 'up'), up, part);
+  }
+
   // Vi-keys & numpad repeat on live map only.
   const guard = new KeyRepeatGuard();
   assert.equal(guard.shouldIgnore({ key: 'h', code: 'KeyH', repeat: true }, idleMap), false);

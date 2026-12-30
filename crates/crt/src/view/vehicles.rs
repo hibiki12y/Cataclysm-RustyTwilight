@@ -109,7 +109,7 @@ impl Language {
             tr("잠김", "Locked")
         } else if v.alarm() {
             tr("경보", "ALARM")
-        } else if v.engine_on {
+        } else if world.lowest_deck(v.id).is_some_and(|v| v.engine_on) {
             tr("시동 켬", "Engine on")
         } else {
             tr("시동 끔", "Engine off")
@@ -338,7 +338,7 @@ impl View {
         let lang = self.language;
         let tr = |ko, en| lang.text(ko, en);
         let menu = &session.vehicle;
-        let vehicles = VehicleMenu::nearby(world);
+        let vehicles = VehicleMenu::listed(world);
         let width = usize::from(cols.saturating_sub(4));
         let line = |s: &str| format!("  {}", fit_name(s, width));
         let rule = self.paint(DIM, line(&"─".repeat(width.min(72))));
@@ -473,11 +473,16 @@ impl View {
             self.paint(
                 MINT,
                 line(&format!(
-                    "[ ] {}/{}   #{}   {}",
+                    "[ ] {}/{}   #{}   {}{}",
                     menu.vehicle + 1,
                     vehicles.len(),
                     v.id,
-                    lang.vehicle_name(world, v)
+                    lang.vehicle_name(world, v),
+                    if v.has_decks() {
+                        format!(" · {}", lang.deck_name(v.level()))
+                    } else {
+                        String::new()
+                    }
                 )),
             ),
             line(&lang.vehicle_state(world, v)),
@@ -866,10 +871,19 @@ impl View {
                 }
             }
             if menu.input == Extend {
+                let (keys, up) = if world.vehicle_decks_enabled() {
+                    ("W/A/S/D ^", menu.upward())
+                } else {
+                    ("W/A/S/D", false)
+                };
                 lines.push(line(&format!(
-                    "W/A/S/D   {} {}   {}",
+                    "{keys}   {} {}   {}",
                     tr("차체 기준", "local"),
-                    arrow(menu.heading()),
+                    if up {
+                        tr("위층", "deck above").to_owned()
+                    } else {
+                        arrow(menu.heading()).to_string()
+                    },
                     tr("기본값은 선택 부품", "default selected part")
                 )));
             }
