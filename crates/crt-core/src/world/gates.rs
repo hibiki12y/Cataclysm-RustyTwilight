@@ -237,6 +237,7 @@ pub const SM_ADDICTION: u16 = 3; // S01
 pub const SM_BIONIC_COMBAT: u16 = 3; // M05
 pub const SM_BIONIC_SENSES: u16 = 3; // M05
 pub const SM_BIONIC_SURVIVAL: u16 = 3; // M05
+pub const SM_CBM_SLOTS: u16 = OPEN; // CBM_SLOTS_ENABLED of imported and valley characters
 pub const SM_CLIMATE_GEAR: u16 = 3; // S15, S22
 pub const SM_DIET: u16 = 3; // S06, S19
 pub const SM_DIVING: u16 = 3; // S14
