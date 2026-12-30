@@ -1,6 +1,5 @@
-name: Bug Report
-description: Create a report to help us improve
-
+name: Bug report
+description: Something in Rusty Twilight is broken
 labels: ["bug"]
 
 body:
@@ -19,39 +18,34 @@ body:
   - type: textarea
     id: describe-bug
     attributes:
-      label: Describe the bug
-      description: >
-        A clear and concise description of what the bug is,
-        and how do you expect it to be.
-      placeholder: |
-        (...) is not working as intended and instead does (...).
-        it should have been (...), because (...).
+      label: What happened, and what did you expect?
     validations:
       required: true
 
   - type: textarea
     id: steps-to-reproduce
     attributes:
-      label: Steps To Reproduce
-      description: Steps to reproduce the behavior
+      label: Steps to reproduce
       placeholder: |
-        1. Make a player with a gun, magazine, and some ammo.
-        2. Try to aim at a wall.
-        3. There's no way to increase aim level.
+        1. Start a new game.
+        2. Press …
+        3. The map …
+    validations:
+      required: true
+
+  - type: dropdown
+    id: client
+    attributes:
+      label: Client
+      options:
+        - Web browser
+        - Terminal
+        - Tile window (SDL2)
     validations:
       required: true
 
   - type: textarea
-    id: screenshots
-    attributes:
-      label: Screenshots
-      description: |
-        **If applicable**, add screenshots to help explain your problem.
-        Do not take a screenshot of the crashing window.
-        If you can safely share crash logs, attach them under "Additional context".
-
-  - type: textarea
-    id: versions-and-configuration
+    id: versions
     attributes:
       label: Versions and configuration
       description: |

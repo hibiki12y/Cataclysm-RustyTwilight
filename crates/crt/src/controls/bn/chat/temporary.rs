@@ -60,7 +60,7 @@ pub(super) fn content(world: &World, lang: Language) -> ListPanel {
     let mut list = ListPanel::new(
         CHAT.id,
         tr(
-            "어떤 임시 명령을 내리시겠습니까?",
+            "어떤 임시 명령을 내리겠습니까?",
             "Issue what temporary order?",
         ),
     );
@@ -99,63 +99,66 @@ pub(super) fn content(world: &World, lang: Language) -> ListPanel {
         ));
     }
     let distance = tr(
-        "평소 거리 유지하기",
+        "평소에 하던대로 거리를 유지해",
         "Go back to keeping your usual distance",
     );
     for (key, label, undo) in [
-        ('d', tr("명령 마치기", "Done issuing orders"), ""),
+        ('d', tr("명령 완료", "Done issuing orders"), ""),
         (
             'f',
             tr(
-                "당분간 교전 금지",
+                "당분간 적과 교전하지 마",
                 "Don't engage hostiles for the time being",
             ),
             tr(
-                "평소대로 교전하기",
+                "평소의 교전 수칙으로 돌아가",
                 "Go back to your usual engagement habits",
             ),
         ),
         (
             'g',
             tr(
-                "당분간 원거리 무기 사용 금지",
+                "당분간 원거리 무기를 사용하지마",
                 "Don't use ranged weapons for a while",
             ),
             tr(
-                "평소대로 무기 사용하기",
+                "평소 사용하던 무기를 사용해",
                 "Use whatever weapon you normally would",
             ),
         ),
         (
             'p',
             tr(
-                "당분간 좀비 시체 부수기 금지",
+                "당분간 좀비를 부수지 마",
                 "Hold off on pulping zombies for a while",
             ),
-            tr("좀비 시체 부수기 허용", "Pulp zombies if you like"),
+            tr("원한다면 좀비를 부숴", "Pulp zombies if you like"),
         ),
         (
             'c',
-            tr("당분간 가까이 붙어 다니기", "Stick close to me for now"),
+            tr("당장은 내 옆에 붙어있어", "Stick close to me for now"),
             distance,
         ),
         (
             'm',
             tr(
-                "필요하면 멀리 이동하기",
+                "필요하면 내게서 떨어져도 돼",
                 "Move farther from me if you need to",
             ),
             distance,
         ),
         (
             's',
-            tr("필요하면 낮잠 자기", "Take a nap if you need it"),
-            tr("평소대로 수면하기", "Go back to your usual sleeping habits"),
+            tr("필요하면 낮잠을 자", "Take a nap if you need it"),
+            tr(
+                "평소 수면 습관으로 돌아가",
+                "Go back to your usual sleeping habits",
+            ),
         ),
         (
             'o',
             tr(
-                "모든 임시 명령 해제",
+                "평소 하던 행동방식으로 돌아가",
                 "Let's go back to your usual behaviors",
             ),
             "",
@@ -181,13 +184,13 @@ pub(super) fn choose(game: &mut Session, row: u64) -> Result<Step> {
     ensure!(!ids.is_empty(), "no following companions can hear you");
     let (order, ko, en) = match row {
         PAGE => return Ok(Step::Page(PAGE)),
-        WAKE => (Order::Awake, "자지 마!", "Stay awake!"),
+        WAKE => (Order::Awake, "자지마!", "Stay awake!"),
         DANGER => (
             Order::Danger,
             "위험해! 깨어 있고, 곁에 있고, 문을 열지 마!",
             "Danger! Stay awake, stay close, open no doors!",
         ),
-        RELAX => (Order::AsYouWere, "평소대로 해.", "As you were."),
+        RELAX => (Order::AsYouWere, "그대로 있어.", "As you were."),
         n if n >> 32 == PAGE => {
             let key = char::from_u32(n as u32).context("invalid temporary order")?;
             let edit = match key {

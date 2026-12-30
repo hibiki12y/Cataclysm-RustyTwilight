@@ -119,8 +119,8 @@ fn a_zone_is_made_across_a_save() {
     assert_eq!(tints.len(), 6);
     assert!(tints.iter().all(|mark| mark.tone == Tone::Good));
     for (frame, words) in frames(&game).iter().zip([
-        ["구역 관리자", "새 구역: 물품: 음식"],
-        ["구역 관리자", "새 구역: 물품: 음식"],
+        ["영역 관리자", "새 영역: 물품: 음식"],
+        ["영역 관리자", "새 영역: 물품: 음식"],
         ["Zone manager", "New zone: Loot: Food"],
         ["Zone manager", "New zone: Loot: Food"],
     ]) {
@@ -347,8 +347,8 @@ fn the_filter_takes_ids_and_says_when_nothing_matches() {
     let found = list(&game);
     assert!(found.rows.is_empty() && found.actions.is_empty() && tints(&game).is_empty());
     for (frame, words) in frames(&game).iter().zip([
-        "찾은 항목이 없습니다.",
-        "찾은 항목이 없습니다.",
+        "아무것도 찾지 못했습니다.",
+        "아무것도 찾지 못했습니다.",
         "Nothing found.",
         "Nothing found.",
     ]) {

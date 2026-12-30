@@ -498,6 +498,8 @@ impl World<'_> {
         if cure {
             self.cure_fungus();
         }
+        let shed = hits.is_some() && self.native_modifier_active("spores");
+        self.note_fungus(cure, shed);
         let Some(mut hits) = hits.filter(|_| self.native_modifier_active("spores")) else {
             return;
         };

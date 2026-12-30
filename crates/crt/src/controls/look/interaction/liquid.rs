@@ -37,11 +37,11 @@ fn initial(world: &World, at: Point) -> Option<Stage> {
 }
 
 fn name<'a>(world: &'a World, kind: Item, lang: Language) -> &'a str {
-    match (lang, world.item_id(kind)) {
-        (Language::Ko, "water") => "물",
-        (Language::Ko, "water_clean") => "깨끗한 물",
-        (Language::Ko, "water_sewage") => "하수",
-        (Language::Ko, "salt_water") => "소금물",
+    match (lang.korean(), world.item_id(kind)) {
+        (true, "water") => "물",
+        (true, "water_clean") => "깨끗한 물",
+        (true, "water_sewage") => "하수",
+        (true, "salt_water") => "소금물",
         _ => lang.item_name_of(world, kind),
     }
 }
@@ -57,7 +57,7 @@ fn vessel(world: &World, offer: &Offer, kind: Item) -> Option<u64> {
         .then_some(id)
 }
 
-fn numbered(list: &mut ListPanel, row: u64, text: &str) {
+pub(super) fn numbered(list: &mut ListPanel, row: u64, text: &str) {
     if let Some(key) = "abcdefghilmnotuvxyz".chars().nth(list.rows.len()) {
         option(list, row, key, text);
     } else {
@@ -67,14 +67,14 @@ fn numbered(list: &mut ListPanel, row: u64, text: &str) {
 
 fn rows(world: &World, at: Point, stage: Stage, jobs: &[Offer], lang: Language) -> ListPanel {
     let tr = |ko, en| lang.text(ko, en);
-    let mut list = ListPanel::new(EXAMINE.id, tr("행동을 선택하세요", "Select an action"));
+    let mut list = ListPanel::new(EXAMINE.id, tr("행동 선택", "Select an action"));
     let enabled = || jobs.iter().filter(|o| o.plan.is_ok());
     let drink = || enabled().find(|o| matches!(o.job.id, "source_drink" | "fixture_drink"));
     let liquid = world.examine_liquid(at);
     match stage {
         Stage::Access => {
-            option(&mut list, GET, 'g', tr("물품 줍기", "Get items"));
-            option(&mut list, USE, 'w', tr("설비 사용", "Use fixture"));
+            option(&mut list, GET, 'g', tr("물건 줍기", "Get items"));
+            option(&mut list, USE, 'w', tr("기구 사용", "Use fixture"));
         }
         Stage::Fixture => {
             if let Some(kind) = liquid.filter(|_| {
@@ -109,7 +109,7 @@ fn rows(world: &World, at: Point, stage: Stage, jobs: &[Offer], lang: Language) 
                         &mut list,
                         job.row(),
                         'u',
-                        tr("설비 지정 해제", "Unassign fixture"),
+                        tr("기구 설정 해제", "Unassign fixture"),
                     ),
                     _ => {}
                 }
@@ -132,14 +132,14 @@ fn rows(world: &World, at: Point, stage: Stage, jobs: &[Offer], lang: Language) 
                     .food_stats(kind)
                     .is_some_and(|s| s.unsafe_to_eat);
                 let row = if unsafe_drink { CONFIRM } else { job.row() };
-                option(&mut list, row, 'e', tr("마시기", "Consume it"));
+                option(&mut list, row, 'e', tr("먹는다", "Consume it"));
             }
             if enabled().any(|o| vessel(world, o, kind).is_some()) {
                 option(
                     &mut list,
                     VESSELS,
                     'c',
-                    tr("용기에 담기", "Pour into a container"),
+                    tr("보관용기에 따르기", "Pour into a container"),
                 );
             }
             if enabled().any(|o| o.job.id == "source_pour") {
@@ -154,16 +154,15 @@ fn rows(world: &World, at: Point, stage: Stage, jobs: &[Offer], lang: Language) 
         Stage::Drink => {
             let Some(job) = drink() else { return list };
             list.title = tr(
-                "물이 깨끗해 보이지 않습니다. 그래도 마시겠습니까?",
+                "이건 더러워보이는데, 정말로 마십니까?",
                 "This looks unclean, sure you want to drink it?",
             )
             .into();
-            option(&mut list, job.row(), 'y', tr("예", "Yes"));
-            option(&mut list, DECLINE, 'n', tr("아니요", "No"));
+            super::examine::query_yn(&mut list, job.row(), DECLINE, lang);
         }
         Stage::Vessels => {
             let Some(kind) = liquid else { return list };
-            list.title = tr("용기를 선택하세요", "Select a container").into();
+            list.title = tr("보관용기 선택", "Select a container").into();
             for job in enabled() {
                 let Some(id) = vessel(world, job, kind) else {
                     continue;
@@ -260,11 +259,11 @@ impl Session<'_> {
                     && world.item_definition(it.kind).is_some_and(|d| !d.liquid)
             }) {
                 self.examine_message(
-                    "변기 물이 꽁꽁 얼었습니다!",
+                    "변기 물이 얼어있습니다!",
                     "The toilet water is frozen solid!",
                 );
             } else {
-                self.examine_message("이 변기는 비어 있습니다.", "This toilet is empty.");
+                self.examine_message("이 변기는 비어있습니다.", "This toilet is empty.");
             }
         } else if action == Some("fluid_grid_fixture") && world.fixture_liquids(at).is_empty() {
             let def = world
@@ -315,7 +314,7 @@ impl Session<'_> {
                 self.pickup_after_examine(at)
             }
             DECLINE => {
-                self.examine_message("그만둡니다.", "Never mind.");
+                self.examine_message("아무것도 하지 않습니다.", "Never mind.");
                 if self.mission.world.examine_action(at) != Some("fluid_grid_fixture") {
                     self.pickup_after_examine(at)?;
                 }
@@ -325,10 +324,10 @@ impl Session<'_> {
                 self.panel.pages.push(Page { key: row, row });
                 self.panel.read = 0;
                 self.panel.filter.clear();
+                self.panel.row = None;
                 let next =
                     self::list(self, at, jobs, Language::En).context("invalid liquid menu")?;
-                self.panel.row = next.rows.first().map(|r| r.id);
-                if self.panel.row.is_none() {
+                if next.rows.is_empty() {
                     self.liquid_feedback(at, jobs);
                 }
                 Ok(())

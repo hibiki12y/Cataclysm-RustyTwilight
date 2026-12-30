@@ -405,6 +405,54 @@ fn an_enemy_stops_the_work() {
     assert_eq!(near.continue_work(1000).unwrap().end, WorkEnd::Finished);
 }
 
+/// What: crafting, building and reading stop when an enemy comes into sight at
+/// any distance. Why: BN `game::mon_info` cancels an activity when more enemies
+/// are seen, and this work has its own clock and not the engine's. How: at noon
+/// in the open, a zombie on the way to the survivor comes out from behind a
+/// wall more than ten squares away. By the rules of 0.209.0 nobody stops for it before it
+/// is within five squares.
+#[test]
+fn an_enemy_far_away_stops_work_on_the_plain_clock() {
+    let data = crate::catalog::checkout::data();
+    let distance = |wave| {
+        let cell = |i: usize| Cell {
+            terrain: data
+                .terrain(if i / 24 == 3 && i % 24 < 13 {
+                    "t_wall"
+                } else {
+                    "t_dirt"
+                })
+                .unwrap(),
+            furniture: None,
+        };
+        let cells = (0..24 * 7).map(cell).collect();
+        let mut world = World::new(Map::from_cells(data, 24, 7, cells), HOME).unwrap();
+        world.enable_wave(wave).unwrap();
+        let noon = Calendar::new(0, 12, 14).unwrap();
+        world.enable_settlement(noon).unwrap();
+        world.enable_senses(noon).unwrap();
+        let hidden = Point { x: 12, y: 5 };
+        world.spawn_monster(hidden, "mon_zombie").unwrap();
+        world.zombies[0].last_seen = Some((Point { x: 18, y: 1 }, u64::MAX));
+        assert!(!world.can_see(hidden));
+        // The same walk, a second at a time, tells where it is first seen.
+        let mut slow = world.clone();
+        while !slow.can_see(slow.zombies[0].position) {
+            slow.advance_guided_activity(100, |_| true).unwrap();
+        }
+        let calm = world.advance_guided_activity(100_000, |_| true).unwrap();
+        let zombie = world.zombies[0].position;
+        assert!(!calm && world.can_see(zombie), "{zombie:?}");
+        assert_eq!(world.damage_taken, 0);
+        let far = |p: Point| p.x.abs_diff(HOME.x).max(p.y.abs_diff(HOME.y));
+        [far(zombie), far(slow.zombies[0].position)]
+    };
+    let [stop, _] = distance(Wave::of_release("0.209.0").unwrap());
+    assert_eq!(stop, 5);
+    let [stop, seen] = distance(Wave::CURRENT);
+    assert!(stop == seen && seen > 10, "stops at {stop}, seen at {seen}");
+}
+
 /// Why: finished work counts even if the same step hurt, and a dead survivor
 /// has no work. How: a 100 move job in the fire finishes, and with 1 HP the
 /// record is gone.

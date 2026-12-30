@@ -385,17 +385,16 @@ fn acid_bomb_and_incendiary_grenade_leave_expected_fields() {
         .iter()
         .all(|&(p, _)| p.x.abs_diff(HOME.x) <= 5 && p.y.abs_diff(HOME.y) <= 5));
 
-    // Unlit throw arms for 5s.
+    // A throw pulls no pin: the grenade lies there and does nothing.
     let mut w = open(Wave::CURRENT, 52);
     let inc = give(&mut w, "grenade_inc");
     let target = at(10, 7);
     assert_eq!(w.apply(Action::Throw { id: inc, target }), Outcome::Thrown);
-    let [bomb] = w.active_explosives() else {
-        panic!("expected armed incendiary");
-    };
+    assert!(w.active_explosives().is_empty());
+    let lies = w.instance(inc).unwrap();
     assert_eq!(
-        (bomb.detonate_at, bomb.stats.fuse, bomb.position),
-        (500, 5, target)
+        (w.item_id(lies.kind), lies.position),
+        ("grenade_inc", Some(target))
     );
 }
 
@@ -472,4 +471,248 @@ fn save_reload_refusal_and_older_wave() {
     assert_eq!(old.instance(a).unwrap().position, Some(at(8, 7)));
     assert!(field_squares(&old, FieldKind::Fire).is_empty());
     assert!(field_squares(&old, FieldKind::Acid).is_empty());
+}
+
+/// Light or arm the bomb `id` from the use menu and give its item.
+fn armed(w: &mut World<'_>, id: &str, turns: Option<u16>) -> u64 {
+    let bomb = give(w, id);
+    let slot = slot_for(w, bomb, "transform");
+    assert_eq!(w.use_asks_timer(bomb, slot), turns.is_some(), "{id}");
+    let report = match turns {
+        Some(turns) => w.use_item_timed(bomb, slot, turns).unwrap(),
+        None => w.use_item(bomb, slot).unwrap(),
+    };
+    assert_ne!(report.before, report.after, "{id}");
+    assert!(w.fuse_burning(bomb), "{id}");
+    bomb
+}
+
+/// What: every bomb of BN's data that a hand can arm counts down in the hand
+/// and goes off, and each lit one saves and loads. Why: the use menu refused
+/// all of them, so a bomb worked only as a throw. How: arm one of each on a
+/// new floor, take the fuse from `target_charges` and one turn more (BN takes
+/// the first charge in the second turn), and reload right after the arming.
+#[test]
+fn every_bomb_is_armed_by_hand_and_goes_off() {
+    let mut seen = 0;
+    for def in data().item_definitions() {
+        let rule = def.uses.values().find_map(|a| match &a.rule {
+            crt_core::UseRule::Transform(rule) if rule.active => Some(rule),
+            _ => None,
+        });
+        let Some(rule) = rule else { continue };
+        let to = data().item_definition(&rule.target).unwrap();
+        let bomb = to.uses.values().any(|a| a.action == "explosion");
+        if !bomb || def.id.starts_with("debug_") {
+            continue;
+        }
+        seen += 1;
+        let mut w = open(Wave::CURRENT, 5);
+        give(&mut w, "lighter");
+        let base = w.clone();
+        let id = armed(&mut w, &def.id, rule.set_timer.then_some(4));
+        let left = w.charge_stats(id).unwrap().fuse;
+        match (rule.set_timer, rule.target_charges) {
+            (true, _) => assert_eq!(left, 5, "{}", def.id),
+            (_, Some(charges)) => assert_eq!(u32::from(left), charges + 1, "{}", def.id),
+            // BN draws the fuse of the makeshift grenade from 2 to 7.
+            _ => assert!((3..=8).contains(&left), "{}: {left}", def.id),
+        }
+        let mut again = reload_from(&base, &w);
+        assert_eq!(again.charge_stats(id), w.charge_stats(id), "{}", def.id);
+        // The answer of a lit bomb is one more line of the use menu.
+        let lit = w.item_uses().into_iter().find(|u| u.item == id);
+        assert_eq!(lit.unwrap().denial, Some(UseDenial::Ticking), "{}", def.id);
+        // Get rid of it: a throw, or a drop of what is too heavy to throw.
+        for world in [&mut w, &mut again] {
+            let target = at(3, 7);
+            if world.throw_preview(id, target).is_ok() {
+                assert_eq!(world.apply(Action::Throw { id, target }), Outcome::Thrown);
+            } else {
+                let position = world.player();
+                assert!(matches!(
+                    world.apply(Action::Drop {
+                        id,
+                        count: 1,
+                        position
+                    }),
+                    Outcome::Dropped(_)
+                ));
+            }
+            assert!(world.instance(id).unwrap().position.is_some(), "{}", def.id);
+            assert!(world.fuse_burning(id), "{} went out", def.id);
+            for _ in 0..u32::from(left) {
+                if world.hp() > 0 {
+                    world.advance_time(100).unwrap();
+                }
+            }
+            assert!(world.instance(id).is_none(), "{} is a dud", def.id);
+        }
+    }
+    assert_eq!(seen, 30);
+}
+
+/// What: the news of a blast has its squares, none behind a wall, and is gone
+/// after the next action. Why: a client draws the fire of BN from it and must
+/// not learn what lies out of sight. How: let a grenade go off in front of a
+/// wall, an EMP in the open, then wait once.
+#[test]
+fn a_blast_shows_only_the_squares_in_sight() {
+    use crt_core::BlastKind;
+    let mut rows = vec![".".repeat(15); 15];
+    rows[4] = "#".repeat(15);
+    let mut w = yard(Wave::CURRENT, rows, 9);
+    let id = armed(&mut w, "grenade", None);
+    let target = at(7, 5);
+    assert_eq!(w.apply(Action::Throw { id, target }), Outcome::Thrown);
+    while w.fuse_burning(id) {
+        assert!(w.blast_sights().is_empty());
+        w.apply(Action::Wait);
+    }
+    let [sight] = w.blast_sights() else {
+        panic!("{:?}", w.blast_sights());
+    };
+    assert_eq!(sight.kind, BlastKind::Fire);
+    assert_eq!(
+        (sight.radius, sight.fragment_range, sight.flames),
+        (2, 7, 3)
+    );
+    assert_eq!(sight.squares[0], sight.center);
+    let all = sight.squares.iter().chain(&sight.fragments);
+    assert!(all.clone().count() > 20);
+    for p in all {
+        assert!(p.y >= 4, "a square behind the wall: {p:?}");
+    }
+    let mut w = open(Wave::CURRENT, 9);
+    w.enable_robot_pulses(1).unwrap();
+    let id = armed(&mut w, "grenade_emp", None);
+    while w.fuse_burning(id) {
+        w.apply(Action::Wait);
+    }
+    assert_eq!(w.blast_sights().len(), 1);
+    assert_eq!(w.blast_sights()[0].kind, BlastKind::Emp);
+    assert_eq!(w.blast_sights()[0].radius, 4);
+    w.apply(Action::Wait);
+    assert!(w.blast_sights().is_empty());
+}
+
+/// What: a blast that burns into view around a corner does not tell where its
+/// middle is. Why: clients receive this square, and hidden places must not
+/// reach them. How: throw a grenade through a gap, step aside until the wall
+/// hides it, and compare the reported middle with the bomb.
+#[test]
+fn a_hidden_middle_of_a_blast_is_not_told() {
+    let mut rows = vec![".".repeat(15); 15];
+    rows[4] = format!("{0}.{0}", "#".repeat(7));
+    let mut w = yard(Wave::CURRENT, rows, 9);
+    let id = armed(&mut w, "grenade", None);
+    let target = at(7, 3);
+    assert_eq!(w.apply(Action::Throw { id, target }), Outcome::Thrown);
+    let bomb = w.active_explosives()[0].position;
+    for _ in 0..3 {
+        let step = Action::Step(crt_core::Direction::West);
+        assert_eq!(w.apply(step), Outcome::Moved);
+    }
+    assert!(!w.can_see(bomb));
+    while w.fuse_burning(id) {
+        w.apply(Action::Wait);
+    }
+    let [sight] = w.blast_sights() else {
+        panic!("{:?}", w.blast_sights());
+    };
+    assert_ne!(sight.center, bomb);
+    let mut all = sight.squares.iter().chain(&sight.fragments);
+    assert!(all.clone().any(|p| *p == sight.center));
+    assert!(all.all(|p| *p != bomb));
+}
+
+/// What: the blast that kills the survivor is shown, and so are those that it
+/// sets off, still without a square behind the wall. Why: BN draws a blast
+/// without asking who is alive. How: hold a grenade beside a wall until it
+/// kills, with explosive bolts on the squares around.
+#[test]
+fn a_deadly_blast_and_those_after_it_are_shown() {
+    let mut rows = vec![".".repeat(15); 15];
+    rows[5] = "#".repeat(15);
+    let mut w = yard(Wave::CURRENT, rows, 9);
+    let bolts = [at(6, 7), at(8, 7)];
+    for p in bolts {
+        w.place_item_by_id(p, "bolt_explosive", 5).unwrap();
+    }
+    let bomb = armed(&mut w, "grenade", None);
+    while w.fuse_burning(bomb) {
+        w.apply(Action::Wait);
+    }
+    assert_eq!(w.hp(), 0);
+    let centers: Vec<_> = w.blast_sights().iter().map(|b| b.center).collect();
+    assert_eq!(centers[0], HOME);
+    assert!(centers.len() > 1, "nothing after the deadly blast");
+    assert!(
+        centers[1..].iter().all(|p| bolts.contains(p)),
+        "{centers:?}"
+    );
+    for sight in w.blast_sights() {
+        for p in sight.squares.iter().chain(&sight.fragments) {
+            assert!(p.y >= 5, "a square behind the wall: {p:?}");
+        }
+    }
+}
+
+/// What: a blast that goes off out of sight after the death does not tell its
+/// place. Why: a dead survivor's client keeps its map, and no hidden square may
+/// reach it. How: a held grenade kills and sets off bolts in a gap of the wall,
+/// and those set off bolts behind the wall.
+#[test]
+fn a_hidden_blast_after_the_death_is_not_told() {
+    let mut rows = vec![".".repeat(15); 15];
+    rows[5] = format!("{}.{}", "#".repeat(8), "#".repeat(6));
+    let mut w = yard(Wave::CURRENT, rows, 9);
+    let hidden = at(7, 4);
+    for p in [at(8, 6), at(8, 5), hidden] {
+        w.place_item_by_id(p, "bolt_explosive", 5).unwrap();
+    }
+    let behind = |w: &World<'_>| -> u16 {
+        let bolts = w.instances().filter(|i| i.position == Some(hidden));
+        bolts.filter_map(|i| w.pack_charges(i.id)).sum()
+    };
+    assert!(!w.can_see(hidden));
+    let before = behind(&w);
+    let bomb = armed(&mut w, "grenade", None);
+    while w.fuse_burning(bomb) {
+        w.apply(Action::Wait);
+    }
+    assert_eq!(w.hp(), 0);
+    assert!(behind(&w) < before, "the hidden bolts did not go off");
+    assert!(w.blast_sights().len() > 1);
+    for sight in w.blast_sights() {
+        let mut all = sight.squares.iter().chain(&sight.fragments);
+        assert!(all.clone().any(|p| *p == sight.center));
+        assert!(all.all(|p| *p != hidden), "{:?}", sight.center);
+    }
+}
+
+/// What: a flashbang shows a ring of 8 squares and is heard as a boom, and
+/// its ticks are heard before that. Why: BN draws this ring in white and plays
+/// `flashbang`. How: hold one until it goes off.
+#[test]
+fn a_flash_shows_its_ring_and_is_heard() {
+    use crt_core::{BlastKind, BombSound};
+    let mut w = open(Wave::CURRENT, 9);
+    let id = armed(&mut w, "flashbang", None);
+    let mut ticks = 0;
+    while w.fuse_burning(id) {
+        let cries = w.bomb_cries().iter();
+        ticks += cries
+            .filter(|c| matches!(c.sound, BombSound::Tick(_)))
+            .count();
+        w.apply(Action::Wait);
+    }
+    assert!(ticks > 0);
+    let rings: Vec<_> = w
+        .blast_sights()
+        .iter()
+        .map(|b| (b.kind, b.radius))
+        .collect();
+    assert_eq!(rings, [(BlastKind::Flash, 8)]);
+    assert!(w.bomb_cries().iter().any(|c| c.sound == BombSound::Flash));
 }

@@ -28,7 +28,8 @@ fn at_trader() -> (Session<'static>, u32, u64) {
 }
 
 /// Tab and Shift+Tab arrive as ] and [. Move and save on both sides
-/// of a trade. Keep the partner, selected items, count and each cursor.
+/// of a trade. Keep the partner, selected items, count and each cursor,
+/// then check that replay carries the purchase without a pickup command.
 #[test]
 fn scenario_trade_tabs_keep_both_sides_and_typed_count() {
     let (mut game, trader, sale) = at_trader();
@@ -124,11 +125,12 @@ fn scenario_trade_tabs_keep_both_sides_and_typed_count() {
         table.press(Input::Enter, &mut restored);
     }
     assert_eq!(restored.mode, Mode::Move);
-    assert_eq!(
-        restored.mission.world.npc(trader).unwrap().stock["jerky"],
-        1
-    );
-    assert!(restored.mission.world.instance(sale).is_none());
+    let world = &restored.mission.world;
+    assert_eq!(world.npc(trader).unwrap().stock["jerky"], 1);
+    assert!(world.instance(sale).is_none());
+    assert!(world.instances().any(|item| item.id > sale
+        && world.item_id(item.kind) == "jerky"
+        && item.position.is_none()));
     let (mut replay, _, _) = at_trader();
     replay.replay(restored.commands()).unwrap();
     assert_same(&restored, &replay, "confirmed trade");

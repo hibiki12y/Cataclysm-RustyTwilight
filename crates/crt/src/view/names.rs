@@ -1,21 +1,30 @@
 //! The name of one physical item, which can differ from that of its type.
 
+#[cfg(test)]
+mod gaps;
 mod korean;
 
-use crt_core::ToolStop;
-use std::fmt;
+use crt_core::{vehicles::Vehicle, StoppedTool, ToolStop};
+use std::{borrow::Cow, fmt};
 
 use crt_core::{
+    annotations::Writing,
+    community::{Piece, Speech},
     Catalog, Described, Item, ItemDefinition, ItemInstance, MonsterDefinition, Named, World,
 };
 use unicode_width::UnicodeWidthStr;
 
 use super::{
     fit_name,
+    marks::Tone,
     screen::{turns, unprintable},
     Language, View,
 };
-use crate::{mission::Mission, translate::Text};
+use crate::{
+    messages::Message,
+    mission::Mission,
+    translate::{Text, Tongue},
+};
 
 /// A BN save can hold a megabyte of text. No line shows more letters.
 const LETTERS: usize = 128;
@@ -38,6 +47,18 @@ impl ItemName {
         Self {
             name: name.to_owned(),
             tail: String::new(),
+        }
+    }
+
+    /// The name of a vessel stands in brackets behind that of its drink.
+    pub fn fill(&mut self, drink: &str) {
+        self.name = format!("{drink} ({})", self.name);
+    }
+
+    /// BN writes the number of equal items before their name.
+    pub fn count(&mut self, copies: usize) {
+        if copies > 1 {
+            self.name.insert_str(0, &format!("{copies} "));
         }
     }
 
@@ -93,6 +114,80 @@ pub(crate) fn label(world: &World, id: u64) -> Option<String> {
     [item, robot].into_iter().flatten().find_map(written)
 }
 
+/// BN's own Korean of a sentence from its data.
+pub(crate) fn bn_message(text: &str) -> Option<&'static str> {
+    korean::message(text)
+}
+
+/// The name of an item inside a message. The log keeps both languages, so its
+/// Korean must not wait for the translation files of a player.
+pub(crate) fn said_name<'a>(language: Language, world: &'a World, kind: Item) -> &'a str {
+    if matches!(language, Language::Ko) {
+        korean_item_alias(world, kind)
+    } else {
+        language.item_name_of(world, kind)
+    }
+}
+
+/// The languages of a message, with the Korean names that are built in.
+pub(crate) fn said_languages() -> [Language; 2] {
+    [Tongue::bundled_korean(), Language::En]
+}
+
+/// BN has a sentence for this end of a tool. The message log says it.
+fn worded(game: &Mission, stop: &StoppedTool) -> bool {
+    let data = game.world.map().catalog();
+    let def = data.item_definition(&stop.item);
+    let said = matches!(
+        stop.cause,
+        ToolStop::Water | ToolStop::Rain | ToolStop::Wind
+    );
+    game.scenario_world() && (said || def.is_some_and(|def| def.revert_message.is_some()))
+}
+
+/// What `item::process_extinguish` and `item::revert` print of the carried
+/// tools that went out after `turn`.
+pub(super) fn went_out(game: &Mission, turn: u64) -> Vec<Message> {
+    let world = &game.world;
+    let data = world.map().catalog();
+    let mut lines = Vec::new();
+    let stops = world.stopped_tools().iter();
+    for stop in stops.filter(|it| it.turn > turn && worded(game, it)) {
+        let Some(kind) = data.item_kind(&stop.item) else {
+            continue;
+        };
+        let quenched = match stop.cause {
+            ToolStop::Water => Some((
+                "%s(이)가 물에 젖어 꺼졌습니다.",
+                "Your %s is quenched by water.",
+            )),
+            ToolStop::Rain => Some((
+                "%s(이)가 비에 젖어 꺼졌습니다.",
+                "Your %s is quenched by precipitation.",
+            )),
+            ToolStop::Wind => Some((
+                "%s(이)가 바람에 꺼졌습니다.",
+                "Your %s is blown out by the wind.",
+            )),
+            ToolStop::Empty | ToolStop::Auto => None,
+        };
+        let own = data.item_definition(&stop.item);
+        let own = own.and_then(|def| def.revert_message.as_deref());
+        let own = own.map(|text| (korean::message(text).unwrap_or(text), text));
+        for (ko, en) in quenched.into_iter().chain(own) {
+            let said = |language, text| {
+                crate::translate::format_printf(text, &[said_name(language, world, kind)])
+            };
+            lines.push(Message::new(
+                Tone::Plain,
+                &said(Language::Ko, ko),
+                &said(Language::En, en),
+            ));
+        }
+    }
+    lines
+}
+
 /// Keep the Korean name of starter gear searchable even when reloading
 /// a filtered inventory without the original player's language files.
 pub(crate) fn korean_item_alias<'a>(world: &'a World, kind: Item) -> &'a str {
@@ -111,11 +206,54 @@ impl Language {
             .map_or(raw, |group| self.creation_fallback(group, raw, false))
     }
 
+    /// A text of the data on a sign, a wall or the screen of a terminal.
+    pub(crate) fn written(self, raw: &str) -> String {
+        let text = self.creation_description("snippet", raw, None, false);
+        if text != raw {
+            return text;
+        }
+        self.radio_archive(raw).to_owned()
+    }
+
+    /// The same with its tags filled in. Every language has the same names.
+    pub(crate) fn writing(self, writing: &Writing) -> String {
+        writing.fill(&self.written(&writing.source), None)
+    }
+
+    /// The description of a single item: what is written on it, or else the
+    /// words for its type. `world` is a copy of the game beyond the edge.
+    pub(crate) fn item_description(
+        self,
+        game: &Mission,
+        world: &World,
+        it: ItemInstance,
+    ) -> Option<String> {
+        if let Some(text) = world.item_writing(it.id, game.seed().unwrap_or(0)) {
+            return Some(self.written(text));
+        }
+        let id = world.item_id(it.kind);
+        self.catalog_description(world.map().catalog(), Described::Item, id)
+    }
+
+    /// A text of the snippets `radio_archive`, as the message log keeps it.
+    pub(super) fn radio_archive(self, text: &str) -> &str {
+        if !self.korean() {
+            return text;
+        }
+        korean::creation("radio", text, false).unwrap_or(text)
+    }
+
     pub(super) fn creation_fallback<'a>(self, group: &str, raw: &'a str, female: bool) -> &'a str {
         if matches!(self, Self::Loaded(tongue) if tongue.survivor_names) {
             return korean::creation(group, raw, female).unwrap_or(raw);
         }
         raw
+    }
+
+    /// The words of a tile for the sound of a blow. BN's Korean is built in,
+    /// and only a sound that BN does not have stays as its mod wrote it.
+    pub(super) fn sound(self, raw: &str) -> String {
+        self.translate_inline_owned(raw, None, None, korean::creation("sound", raw, false))
     }
 
     /// Prefer gender-specific gettext entries, then uncategorized ones. The
@@ -192,6 +330,19 @@ impl Language {
         }
     }
 
+    /// The name of so many items in the plural form of BN.
+    pub(super) fn counted_item(self, world: &World, kind: Item, count: u64) -> String {
+        let def = world.item_definition(kind);
+        let Some(def) = def.filter(|_| matches!(kind, Item::Dynamic(_))) else {
+            return self.item_name_of(world, kind).to_owned();
+        };
+        let name = self.item_name_count(def, count);
+        // `translation::deserialize` adds an "s" to a name without a plural.
+        let plain = !self.korean() && count != 1 && def.name_plural.is_none();
+        let ending = if plain && name == def.name { "s" } else { "" };
+        format!("{name}{ending}")
+    }
+
     /// Localized monster name: PO/MO catalog -> built-in Korean fallback -> EN.
     pub(crate) fn monster_name(self, def: &MonsterDefinition) -> &str {
         if let Some(found) = self.lookup_inline(&def.name, def.name_context.as_deref(), Some(1)) {
@@ -220,6 +371,12 @@ impl Language {
         self.catalog_name_fallback("monster", &def.name, def.name_context.as_deref())
     }
 
+    /// The name of a species that a report holds in English.
+    pub(super) fn species_name(self, raw: &str) -> &str {
+        self.lookup_inline(raw, None, Some(1))
+            .unwrap_or_else(|| self.catalog_name_fallback("monster", raw, None))
+    }
+
     /// Localized monster name from a BN monster id (for corpses, safe mode, etc.).
     pub(crate) fn monster_name_by_id<'a>(self, data: &'a Catalog, id: &'a str) -> &'a str {
         data.monster_definition(id)
@@ -239,6 +396,43 @@ impl Language {
 
     /// Scenario messages store both languages even before a player opens a
     /// locale. Match the source text so a mod can rename a stock tile.
+    /// The Korean text of a rule with the BN names in it translated. A rule
+    /// knows the English name of an item or a material only.
+    pub(crate) fn korean_names(text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(start) = rest.find(|c: char| c.is_ascii_alphabetic()) {
+            let (before, tail) = rest.split_at(start);
+            out.push_str(before);
+            let run = tail
+                .find(|c: char| !c.is_ascii() || c.is_ascii_control())
+                .unwrap_or(tail.len());
+            // The longest name that ends at the end of a word.
+            let ends = (1..=run).rev().filter(|&end| {
+                tail.as_bytes()[end - 1].is_ascii_alphanumeric()
+                    && !tail
+                        .as_bytes()
+                        .get(end)
+                        .is_some_and(u8::is_ascii_alphanumeric)
+            });
+            let found = ends.into_iter().find_map(|end| {
+                let name = &tail[..end];
+                ["item", "material", "material:material"]
+                    .into_iter()
+                    .find_map(|group| korean::creation(group, name, false))
+                    .map(|ko| (ko, end))
+            });
+            let word = tail
+                .find(|c: char| !c.is_ascii_alphanumeric())
+                .unwrap_or(tail.len());
+            let (shown, end) = found.unwrap_or((&tail[..word], word));
+            out.push_str(shown);
+            rest = &tail[end..];
+        }
+        out.push_str(rest);
+        out
+    }
+
     pub(crate) fn scenario_korean_tile_name(obj: &crt_core::Definition) -> &str {
         korean::creation("tile", &obj.name, false).unwrap_or(&obj.name)
     }
@@ -265,25 +459,52 @@ impl Language {
         &npc.name
     }
 
-    /// A player's vehicle name overrides the localized prototype name,
-    /// even when it happens to be the name of a different model.
-    pub(crate) fn scenario_vehicle_name<'a>(
-        self,
-        world: &'a World,
-        vehicle: &'a crt_core::vehicles::Vehicle,
-    ) -> &'a str {
-        if let Some(name) = vehicle
-            .custom_name()
-            .or_else(|| vehicle.identity.as_ref().and_then(|id| id.name.as_deref()))
-        {
-            return name;
+    /// What a vehicle is called on every screen and in every message: the
+    /// name from the survivor, the name in a save of BN, or that of its model.
+    /// BN saves the name of the model too, in the language of that game.
+    pub(crate) fn vehicle_name<'a>(self, world: &'a World, v: &'a Vehicle) -> Cow<'a, str> {
+        let plain = |name: &str| {
+            let name: String = name.chars().filter(|&c| !unprintable(c)).collect();
+            (!name.trim().is_empty()).then_some(name)
+        };
+        // It can be the name of a model on purpose, so it stays as typed.
+        if let Some(name) = v.custom_name().and_then(plain) {
+            return name.into();
         }
-        let name = self.vehicle_name(world, vehicle);
-        if self.korean() {
-            korean::creation("vehicle", name, false).unwrap_or(name)
+        if let Some(name) = v.saved_name().as_deref().and_then(plain) {
+            return match self.known_vehicle_name(world, v, &name) {
+                Some(known) => known.into(),
+                None => name.into(),
+            };
+        }
+        self.vehicle_model(world, v).into()
+    }
+
+    /// The name without what the survivor or a save of BN calls it.
+    pub(crate) fn vehicle_model<'a>(self, world: &'a World, v: &'a Vehicle) -> &'a str {
+        if v.is_wreck() {
+            self.text("잔해", "Wreckage")
+        } else if v.prototype == "none" {
+            self.text("조립 차량", "Custom vehicle")
         } else {
-            name
+            self.vehicle_prototype_name(world, &v.prototype)
         }
+    }
+
+    /// The translation of a name that BN gave. A player's own words can also
+    /// stand in the files of the language, and they are not translated.
+    fn known_vehicle_name(self, world: &World, v: &Vehicle, name: &str) -> Option<&'static str> {
+        match name {
+            "Wreckage" => return Some(self.text("잔해", "Wreckage")),
+            "pile-up" => return Some(self.text("다중 충돌", "pile-up")),
+            _ => {}
+        }
+        let built_in = korean::creation("vehicle", name, false);
+        if built_in.is_none() && world.vehicle_prototype_name(&v.prototype) != Some(name) {
+            return None;
+        }
+        self.lookup_inline(name, None, None)
+            .or(built_in.filter(|_| self.korean()))
     }
 
     /// LOOK, inventory and crafting use the same source text. The stock
@@ -400,7 +621,7 @@ impl Language {
             cat.name.as_str()
         };
         self.lookup_inline(raw, cat.name_context.as_deref(), None)
-            .unwrap_or(raw)
+            .unwrap_or_else(|| self.creation_fallback("mutation_category", raw, false))
     }
 
     /// Localized bionic display name (falls back to matching CBM item name).
@@ -418,8 +639,9 @@ impl Language {
     /// Localized bionic description (for detail panes).
     pub(super) fn bionic_desc(self, data: &Catalog, id: &str) -> Option<String> {
         let b = data.bionic(id)?;
+        let context = b.description_context.as_deref();
         (!b.description.is_empty())
-            .then(|| self.translate_block(&b.description, b.description_context.as_deref()))
+            .then(|| self.creation_description("bionic", &b.description, context, false))
     }
 
     /// Localized spell display name.
@@ -428,13 +650,14 @@ impl Language {
             return id;
         };
         let (name, context) = spell.display_name();
-        self.lookup_inline(name, context, None).unwrap_or(name)
+        self.lookup_inline(name, context, None)
+            .unwrap_or_else(|| self.creation_fallback("spell", name, false))
     }
 
     /// Localized spell description.
     pub(super) fn spell_desc(self, data: &Catalog, id: &str) -> Option<String> {
         let (text, context) = data.spell(id)?.description()?;
-        Some(self.translate_block(text, context))
+        Some(self.creation_description("spell", text, context, false))
     }
 
     /// Localized lazy BN display name for qualities, materials, skills, sites,
@@ -475,9 +698,24 @@ impl Language {
                 Named::Scenario => self.scenario_title(raw, false),
                 Named::StartLocation => self.creation_fallback("location", raw, false),
                 Named::OvermapTerrain => self.creation_fallback("overmap", raw, false),
-                Named::NpcClass => self.creation_fallback("npc", raw, false),
+                Named::NpcClass => match self.creation_fallback("npc_class", raw, false) {
+                    name if name == raw => self.creation_fallback("npc", raw, false),
+                    name => name,
+                },
                 Named::Material => self.catalog_name_fallback("material", raw, context),
-                _ => raw,
+                Named::Quality => self.catalog_name_fallback("quality", raw, context),
+                Named::Construction => self.catalog_name_fallback("construction", raw, context),
+                Named::Ammunition => self.creation_fallback("ammunition_type", raw, false),
+                Named::WeaponCategory => self.creation_fallback("weapon_category", raw, false),
+                // The other screens have the same words for a skill.
+                Named::Skill if matches!(self, Self::Loaded(t) if t.survivor_names) => {
+                    match self.skill(id) {
+                        name if name == id => self.creation_fallback("skill", raw, false),
+                        name => name,
+                    }
+                }
+                Named::Skill => raw,
+                Named::Faction => self.creation_fallback("faction", raw, false),
             };
         }
         if kind == Named::StartLocation && id == "shelter" {
@@ -490,7 +728,7 @@ impl Language {
     }
 
     /// Localized martial art style display name.
-    pub(super) fn style_name<'a>(self, data: &'a Catalog, id: &'a str) -> &'a str {
+    pub(crate) fn style_name<'a>(self, data: &'a Catalog, id: &'a str) -> &'a str {
         let Some(style) = data.martial_style(id) else {
             return id;
         };
@@ -537,6 +775,12 @@ impl Language {
         }
     }
 
+    /// The built-in Korean, which a terminal without language files needs.
+    fn built_in<'a>(self, group: &str, raw: &'a str) -> &'a str {
+        let korean = self.korean().then(|| korean::creation(group, raw, false));
+        korean.flatten().unwrap_or(raw)
+    }
+
     /// Localized vehicle prototype display name.
     pub(super) fn vehicle_prototype_name<'a>(
         self,
@@ -545,7 +789,7 @@ impl Language {
     ) -> &'a str {
         let raw = world.vehicle_prototype_name(prototype).unwrap_or(prototype);
         self.lookup_inline(raw, None, None)
-            .unwrap_or_else(|| self.creation_fallback("vehicle", raw, false))
+            .unwrap_or_else(|| self.built_in("vehicle", raw))
     }
 
     /// Localized vehicle part display name.
@@ -553,7 +797,18 @@ impl Language {
         let Some((raw, context)) = world.vehicle_part_name(part_id) else {
             return part_id;
         };
-        self.lookup_inline(raw, context, None).unwrap_or(raw)
+        self.lookup_inline(raw, context, None)
+            .unwrap_or_else(|| self.part_fallback(raw, context))
+    }
+
+    /// A part without a name of its own has that of its item.
+    fn part_fallback<'a>(self, raw: &'a str, context: Option<&str>) -> &'a str {
+        match self.built_in("vehicle_part", raw) {
+            name if name == raw => {
+                korean::name_group("item", context).map_or(raw, |group| self.built_in(group, raw))
+            }
+            name => name,
+        }
     }
 
     /// Localized faction display name (from world factions or lazy catalog).
@@ -566,10 +821,47 @@ impl Language {
         self.translate_inline_owned(&raw, None, None, None)
     }
 
+    /// A short text of the data from the loaded files, else from the table.
+    pub(super) fn data_text(self, group: &str, raw: &str) -> String {
+        let table = self.creation_fallback(group, raw, false);
+        self.translate_inline_owned(raw, None, None, (table != raw).then_some(table))
+    }
+
     /// Localized NPC dialogue / mission text (handles multi-line blocks and
     /// strips color markup or unsafe control characters).
     pub(super) fn dialogue_text(self, raw: &str) -> String {
-        self.creation_description("dialogue", raw, None, false)
+        self.spoken(raw, false)
+    }
+
+    /// The same for a line whose Korean depends on the speaker.
+    pub(super) fn spoken(self, raw: &str, woman: bool) -> String {
+        let context = if woman { "npc:f" } else { "npc:m" };
+        let said = self.creation_description("dialogue", raw, Some(context), woman);
+        if said != raw {
+            return said;
+        }
+        match raw {
+            // Words of CRT for tags that stay empty in its rules.
+            "ammo" if self.has_words() => "탄약".to_owned(),
+            "a long while" if self.has_words() => "오랜 시간".to_owned(),
+            _ => self.creation_description("mission", raw, None, false),
+        }
+    }
+
+    /// Whether a sentence of the data can be Korean on this screen.
+    fn has_words(self) -> bool {
+        self.korean() && matches!(self, Self::Loaded(_))
+    }
+
+    /// What a resident says or the player answers. The rules keep it in
+    /// English, and each text of the data and each word in it has its own
+    /// translation.
+    pub(crate) fn speech(self, data: &Catalog, speech: &Speech) -> String {
+        speech.put(&|piece| match piece {
+            Piece::Text(text) => self.spoken(text, speech.woman),
+            Piece::Item(id) => self.item_name_by_id(data, id).to_owned(),
+            Piece::Name(name) => self.resident_name(name).to_owned(),
+        })
     }
 }
 
@@ -597,18 +889,19 @@ impl View {
             let mut left = count;
             named.retain(|it| {
                 let name = self.instance_name(game, *it);
-                if it.kind != kind || u32::from(it.count) > left || name == plain {
+                let units = world.pickup_units(*it);
+                if it.kind != kind || units > left || name == plain {
                     return true;
                 }
-                left -= u32::from(it.count);
+                left -= units;
                 match all.iter_mut().find(|p| p.kind == kind && p.name == name) {
-                    Some(same) => same.count += u32::from(it.count),
+                    Some(same) => same.count += units,
                     None => all.push(Pickup {
                         kind,
                         own: true,
                         symbol,
                         name,
-                        count: u32::from(it.count),
+                        count: units,
                     }),
                 }
                 false
@@ -638,7 +931,7 @@ impl View {
 
     /// The name below a list and in the lists of a vehicle. Uses the localized
     /// item name rather than the raw internal id.
-    pub(super) fn line_name(&self, game: &Mission, it: ItemInstance) -> String {
+    pub(crate) fn line_name(&self, game: &Mission, it: ItemInstance) -> String {
         self.instance_name(game, it).to_string()
     }
 
@@ -760,7 +1053,7 @@ impl View {
             .world
             .stopped_tools()
             .iter()
-            .filter(|it| it.turn > turn);
+            .filter(|it| it.turn > turn && !worded(game, it));
         let mut news: Vec<_> = news.collect();
         let last = news.pop()?;
         let data = game.world.map().catalog();

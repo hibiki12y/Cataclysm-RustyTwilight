@@ -72,6 +72,12 @@ impl Mutations {
             .next()
     }
 
+    /// BN `mutation_category_level`.
+    pub(in crate::world) fn category_level(&self, data: &Catalog, category: &str) -> u32 {
+        let score = self.scores(data).get(category).copied().unwrap_or(0);
+        u32::try_from(score).unwrap_or(u32::MAX)
+    }
+
     /// BN `get_highest_category()` paired with its dream strength band:
     /// `4` after crossing a threshold, `1` for 20..35, `2` for 35..50,
     /// `3` for 50+, or `None` when too weak to dream.
@@ -670,6 +676,7 @@ impl<'a> World<'a> {
         }
         state.update(data);
         self.mutations = Some(state);
+        self.recalc_health();
         self.displace_mutation_gear();
         self.invalidate_visibility();
     }

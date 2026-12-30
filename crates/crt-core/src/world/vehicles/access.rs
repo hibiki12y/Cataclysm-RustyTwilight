@@ -315,10 +315,21 @@ impl World<'_> {
         v: &Vehicle,
         at: Point,
     ) -> Option<u16> {
+        self.mount_foothold(map, v, v.mount_at(at)?, at)
+    }
+
+    /// The same for a mount that is not on `at` yet.
+    pub(super) fn mount_foothold(
+        &self,
+        map: &Map<'_>,
+        v: &Vehicle,
+        mount: [i16; 2],
+        at: Point,
+    ) -> Option<u16> {
         if !self.doors() || !super::road(map, at) {
             return None;
         }
-        v.tread(self.parts_data(), v.mount_at(at)?)
+        v.tread(self.parts_data(), mount)
     }
 
     /// Whether a diagonal step goes through the wall of a slanted vehicle: the

@@ -11,10 +11,15 @@ use super::{
     Activity, Answer, Choice, Finish, Flow, Interruption, Job, Order, Plan, Resumed, Target, Words,
     Worker,
 };
-use crate::world::{gates, World};
+use crate::{
+    world::{gates, World},
+    Item,
+};
 
 const CRANK_INTERVAL_MOVES: u32 = 14_400; // 144 seconds (~2.4 min)
 const CRANK_FATIGUE_LIMIT: i32 = 575; // BN fatigue_levels::dead_tired
+const CHARGER: &str = "hand_crank_charger";
+const CHARGER_AMOUNT: u32 = 2; // BN `charge_amount` of the charger
 const SCAN_MINUTE_MOVES: u32 = 6_000; // 1 minute
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -48,6 +53,78 @@ fn crank_capacity(world: &World<'_>, id: u64) -> Option<(u32, u32)> {
         return Some((level, def.tool_capacity));
     }
     None
+}
+
+/// What one crank order fills.
+struct Crank {
+    cell: u64,
+    level: u32,
+    capacity: u32,
+    /// Charges for each interval.
+    amount: u32,
+}
+
+fn too_tired(world: &World<'_>) -> bool {
+    let needs = world.needs.as_ref();
+    needs.is_some_and(|needs| needs.fatigue >= CRANK_FATIGUE_LIMIT)
+}
+
+/// The charger as BN's `hand_crank_actor`: it fills the cell inside it. As
+/// for every other tool of CRT, a loose carried cell serves too.
+fn charger(world: &World<'_>, id: u64) -> bool {
+    let kind = world.instance(id).filter(|it| it.position.is_none());
+    kind.is_some_and(|it| world.item_id(it.kind) == CHARGER)
+}
+
+/// The cells that a charger can fill: its own ones, else the carried ones.
+fn charger_cells(world: &World<'_>, id: u64) -> Vec<Crank> {
+    let state = |cell: u64| {
+        let level = world.battery(cell).filter(|it| it.rechargeable)?;
+        Some(Crank {
+            cell,
+            level: level.charges,
+            capacity: level.capacity,
+            amount: CHARGER_AMOUNT,
+        })
+    };
+    let inner: Vec<_> = world.inner_cells(id).filter_map(|c| state(c.0)).collect();
+    if !inner.is_empty() {
+        return inner;
+    }
+    let mut loose: Vec<_> = world
+        .instances()
+        .filter(|it| it.position.is_none() && world.tool_takes(id, it.kind))
+        .map(|it| it.id)
+        .collect();
+    loose.sort_unstable();
+    loose.into_iter().filter_map(state).collect()
+}
+
+/// The cell that this order fills now. A full one only if no other is left.
+fn crank(world: &World<'_>, id: u64) -> Option<Crank> {
+    if charger(world, id) {
+        let mut cells = charger_cells(world, id);
+        let open = cells.iter().position(|it| it.level < it.capacity);
+        return (!cells.is_empty()).then(|| cells.swap_remove(open.unwrap_or(0)));
+    }
+    let (level, capacity) = crank_capacity(world, id)?;
+    Some(Crank {
+        cell: id,
+        level,
+        capacity,
+        amount: 1,
+    })
+}
+
+impl World<'_> {
+    /// The type of the cell that a hand-crank charger fills now, and whether
+    /// it is full.
+    pub fn crank_cell(&self, id: u64) -> Option<(Item, bool)> {
+        let it = crank(self, id).filter(|_| charger(self, id))?;
+        let cell = self.instance(it.cell);
+        let cell = cell.or_else(|| self.nested_instance(it.cell))?;
+        Some((cell.kind, it.level >= it.capacity))
+    }
 }
 
 fn scanned_var_key(book_id: &str) -> String {
@@ -144,7 +221,10 @@ pub(in crate::world) const HAND_CRANK: Job = Job {
             return Vec::new();
         }
         match *target {
-            Target::Item(id) if crank_capacity(world, id).is_some_and(|(cur, cap)| cur < cap) => {
+            Target::Item(id)
+                if crank(world, id).is_some_and(|it| it.level < it.capacity)
+                    || charger(world, id) =>
+            {
                 vec![Choice::default()]
             }
             _ => Vec::new(),
@@ -157,36 +237,37 @@ pub(in crate::world) const HAND_CRANK: Job = Job {
                 "Not a rechargeable item.",
             ));
         };
-        let Some((cur, cap)) = crank_capacity(world, id) else {
+        if world.oxygen().is_some() {
             return Err(Words::new(
-                "충전할 수 없는 물건입니다.",
-                "This item cannot be charged.",
+                "수중에서 작동할 정도로 방수 성능이 뛰어나지는 않습니다.",
+                "It's not waterproof enough to work underwater.",
             ));
+        }
+        if too_tired(world) {
+            return Err(Words::new(
+                "크랭크질을 계속하기에는 너무 지쳤습니다.",
+                "You're too exhausted to keep cranking.",
+            ));
+        }
+        let Some(it) = crank(world, id) else {
+            return Err(if charger(world, id) {
+                Words::new(
+                    "재충전 가능한 배터리가 필요합니다.",
+                    "You need a rechargeable battery cell to charge.",
+                )
+            } else {
+                Words::new("충전할 수 없는 물건입니다.", "This item cannot be charged.")
+            });
         };
-        if cur >= cap {
+        if it.level >= it.capacity {
             return Err(Words::new(
                 "이미 가득 찼습니다.",
                 "The battery is already fully charged.",
             ));
         }
-        if world.oxygen().is_some() {
-            return Err(Words::new(
-                "물속에서는 사용할 수 없습니다.",
-                "It's not waterproof enough to work underwater.",
-            ));
-        }
-        if world
-            .needs
-            .as_ref()
-            .is_some_and(|n| n.fatigue >= CRANK_FATIGUE_LIMIT)
-        {
-            return Err(Words::new(
-                "너무 지쳐서 돌릴 수 없습니다.",
-                "You're too exhausted to keep cranking.",
-            ));
-        }
+        let steps = (it.capacity - it.level).div_ceil(it.amount);
         Ok(Plan {
-            moves: (cap - cur).saturating_mul(CRANK_INTERVAL_MOVES),
+            moves: steps.saturating_mul(CRANK_INTERVAL_MOVES),
             note: None,
         })
     },
@@ -196,17 +277,17 @@ pub(in crate::world) const HAND_CRANK: Job = Job {
         };
         if world.oxygen().is_some() {
             return Err(Words::new(
-                "물속에서는 사용할 수 없습니다.",
+                "수중에서 작동할 정도로 방수 성능이 뛰어나지는 않습니다.",
                 "It's not waterproof enough to work underwater.",
             ));
         }
-        let Some((cur, cap)) = crank_capacity(world, id) else {
+        let Some(it) = crank(world, id) else {
             return Err(Words::new(
                 "물건을 더 이상 들고 있지 않습니다.",
                 "You no longer carry the item.",
             ));
         };
-        if work.worked < work.total && cur >= cap {
+        if work.worked < work.total && it.level >= it.capacity {
             return Err(Words::new(
                 "이미 가득 찼습니다.",
                 "The battery is already fully charged.",
@@ -230,28 +311,36 @@ pub(in crate::world) const HAND_CRANK: Job = Job {
             if let Some(survivor) = world.survivor.as_mut() {
                 survivor.stamina = survivor.stamina.saturating_sub(36);
             }
-            if let Some((_, cap)) = crank_capacity(world, id) {
-                let after = world.add_tool_charges(id, 1, cap);
-                if after >= cap {
+            if let Some(it) = crank(world, id) {
+                let after = (it.level + it.amount).min(it.capacity);
+                world.set_cell_level(it.cell, after);
+                if after >= it.capacity {
                     return Ok(Flow::Done);
                 }
             }
         }
-        if world
-            .needs
-            .as_ref()
-            .is_some_and(|n| n.fatigue >= CRANK_FATIGUE_LIMIT)
-        {
+        if too_tired(world) {
             return Ok(Flow::Done);
         }
         Ok(Flow::Go)
     },
-    finish: |_, _| {
+    finish: |world, work| {
+        let with_charger = matches!(work.order.target, Target::Item(id) if charger(world, id));
+        let said = if !with_charger {
+            Words::new("충전을 마쳤습니다.", "You finish charging the battery.")
+        } else if too_tired(world) {
+            Words::new(
+                "크랭크질을 계속하기에는 너무 지쳤습니다.",
+                "You're too exhausted to keep cranking.",
+            )
+        } else {
+            Words::new(
+                "배터리를 완전히 충전했습니다.",
+                "You've charged the battery completely.",
+            )
+        };
         Ok(Finish {
-            said: vec![Words::new(
-                "충전을 마쳤습니다.",
-                "You finish charging the battery.",
-            )],
+            said: vec![said],
             next: None,
         })
     },
@@ -324,7 +413,7 @@ pub(in crate::world) const SCAN_BOOK: Job = Job {
         };
         let Some(it) = world.instance(book_id).filter(|i| i.position.is_none()) else {
             return Err(Words::new(
-                "책을 들고 있어야 합니다.",
+                "물리 형태의 읽을거리가 있어야 스캔할 수 있습니다.",
                 "You need physical reading material to scan.",
             ));
         };
@@ -341,13 +430,13 @@ pub(in crate::world) const SCAN_BOOK: Job = Job {
             Some(id) => {
                 if reader_has_book(world, id, &def.id) {
                     return Err(Words::new(
-                        "이미 스캔된 책입니다.",
+                        "이 판본은 이미 리더기에 포함되어 있습니다.",
                         "This copy is already installed on the reader.",
                     ));
                 }
                 if !is_valid_reader(world, id, &def.id, true) {
                     return Err(Words::new(
-                        "전력이 있는 전자책 리더가 필요합니다.",
+                        "전력이 공급되는 리더기가 있어야 스캔할 수 있습니다.",
                         "You need a powered reader to scan.",
                     ));
                 }
@@ -357,7 +446,7 @@ pub(in crate::world) const SCAN_BOOK: Job = Job {
                 Some(id) => id,
                 None => {
                     return Err(Words::new(
-                        "전력이 있는 전자책 리더가 필요합니다.",
+                        "전력이 공급되는 리더기가 있어야 스캔할 수 있습니다.",
                         "You need a powered reader to scan.",
                     ));
                 }
@@ -365,7 +454,7 @@ pub(in crate::world) const SCAN_BOOK: Job = Job {
         };
         if reader_has_book(world, reader_id, &def.id) {
             return Err(Words::new(
-                "이미 스캔된 책입니다.",
+                "이 판본은 이미 리더기에 포함되어 있습니다.",
                 "This copy is already installed on the reader.",
             ));
         }
@@ -400,7 +489,7 @@ pub(in crate::world) const SCAN_BOOK: Job = Job {
             parse_scan(&work.notes).map_err(|_| Words::new("손상된 기록", "Invalid notes"))?;
         let Some(it) = world.instance(book_id).filter(|i| i.position.is_none()) else {
             return Err(Words::new(
-                "책을 들고 있어야 합니다.",
+                "물리 형태의 읽을거리가 있어야 스캔할 수 있습니다.",
                 "You need physical reading material to scan.",
             ));
         };
@@ -493,6 +582,11 @@ mod tests {
         w
     }
 
+    fn charge(w: &mut World<'_>, id: u64, added: u32, capacity: u32) {
+        let level = w.battery(id).map_or(0, |cell| cell.charges);
+        w.set_cell_level(id, (level + added).min(capacity));
+    }
+
     /// Checks that `HAND_CRANK` charges a battery by 1 per 144s, adds fatigue,
     /// drains stamina, stops when full or exhausted, and round-trips cleanly.
     #[test]
@@ -504,7 +598,7 @@ mod tests {
         if cur >= cap {
             w.drain(cell, 1);
         } else if cap - cur > 1 {
-            w.add_tool_charges(cell, cap - cur - 1, cap);
+            charge(&mut w, cell, cap - cur - 1, cap);
         }
         assert_eq!(crank_capacity(&w, cell), Some((cap - 1, cap)));
 
@@ -553,7 +647,7 @@ mod tests {
         // end-to-end when the final charge brings the cell to `cap`.
         w.needs.as_mut().unwrap().fatigue = 0;
         w.drain(cell, cap);
-        w.add_tool_charges(cell, cap - 1, cap);
+        charge(&mut w, cell, cap - 1, cap);
         let mut restored = w.clone();
         let report = w
             .start_work("hand_crank", order2, CRANK_INTERVAL_MOVES)
@@ -567,6 +661,48 @@ mod tests {
             .unwrap();
         assert_eq!(crank_capacity(&restored, cell), Some((cap, cap)));
         assert!(restored.current_work().is_none());
+    }
+
+    /// What: a hand-crank charger fills the cell inside it, else a loose one
+    /// that fits, by 2 charges in 144 s. Why: BN's `hand_crank_actor`. How:
+    /// ask without a cell, with one of a wrong size, then crank a loose cell
+    /// that misses three charges.
+    #[test]
+    fn a_charger_fills_a_cell_that_fits() {
+        let mut w = yard();
+        let give = |w: &mut World<'static>, id: &str| {
+            let kind = data().item_kind(id).unwrap();
+            w.give_starting_item(kind).unwrap()
+        };
+        let charger = give(&mut w, CHARGER);
+        let order = || Order {
+            worker: Worker::Survivor,
+            target: Target::Item(charger),
+            pick: String::new(),
+            tool: None,
+            answer: Answer::None,
+        };
+        let refusal = (HAND_CRANK.plan)(&w, &order()).unwrap_err();
+        assert_eq!(
+            refusal.en,
+            "You need a rechargeable battery cell to charge."
+        );
+        give(&mut w, "medium_battery_cell");
+        assert_eq!(w.crank_cell(charger), None);
+        let cell = give(&mut w, "light_battery_cell");
+        let capacity = w.battery(cell).unwrap().capacity;
+        w.set_cell_level(cell, capacity);
+        let kind = w.instance(cell).unwrap().kind;
+        assert_eq!(w.crank_cell(charger), Some((kind, true)));
+        assert!((HAND_CRANK.plan)(&w, &order()).is_err());
+        w.set_cell_level(cell, capacity - 3);
+        assert_eq!(w.crank_cell(charger), Some((kind, false)));
+        let plan = (HAND_CRANK.plan)(&w, &order()).unwrap();
+        assert_eq!(plan.moves, 2 * CRANK_INTERVAL_MOVES);
+        let report = w.start_work("hand_crank", order(), u32::MAX).unwrap();
+        assert_eq!(report.end, super::super::WorkEnd::Finished);
+        assert_eq!(w.battery(cell).unwrap().charges, capacity);
+        assert!(w.needs.as_ref().unwrap().fatigue >= 2);
     }
 
     /// Checks that `SCAN_BOOK` requires a powered `DIGITAL_STORAGE` reader,
@@ -597,7 +733,7 @@ mod tests {
 
         let cell = w.give_starting_item(cell_kind).unwrap();
         let (_, cap) = crank_capacity(&w, cell).unwrap();
-        w.add_tool_charges(cell, 20, cap);
+        charge(&mut w, cell, 20, cap);
         let plan = (SCAN_BOOK.plan)(&w, &order).unwrap();
         assert!(plan.moves >= SCAN_MINUTE_MOVES);
 
@@ -615,7 +751,7 @@ mod tests {
             if level > needed {
                 exact.drain(exact_cell, level - needed);
             } else if needed > level {
-                exact.add_tool_charges(exact_cell, needed - level, exact_cap);
+                charge(&mut exact, exact_cell, needed - level, exact_cap);
             }
         }
         let exact_order = Order {
@@ -685,7 +821,7 @@ mod tests {
 
         let cell = w.give_starting_item(cell_kind).unwrap();
         let (_, cap) = crank_capacity(&w, cell).unwrap();
-        w.add_tool_charges(cell, 20, cap);
+        charge(&mut w, cell, 20, cap);
         assert_eq!(find_powered_reader(&w, book_id), Some(first));
 
         // Mark first reader as already holding the book; second must be chosen.

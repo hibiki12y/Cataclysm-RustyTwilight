@@ -119,6 +119,8 @@ pub struct Mutation {
     pub effects: MutationEffects,
     #[serde(skip)]
     pub modifiers: MutationModifiers,
+    #[serde(skip)]
+    pub(crate) reading_speed: Option<f32>,
     #[cfg(feature = "lua")]
     #[serde(skip)]
     pub(crate) perks: perks::Perks,

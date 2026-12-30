@@ -206,6 +206,14 @@ impl World<'_> {
                         && !self.resident_clothing(kind))
                     .then(|| self.outfit_holder(group, kind))
                     .flatten();
+                    // BN `starting_clothes` leaves out what nobody can wear.
+                    if slot == OutfitSlot::Worn
+                        && self.in_wave(gates::NPC_WORN_BLADES)
+                        && !self.resident_clothing(kind)
+                        && self.outfit_holder(group, kind).is_none()
+                    {
+                        continue;
+                    }
                     if holder.is_some_and(|outer| {
                         !self.outfit_item_enabled(&item)
                             || !self.outfit_item_enabled(data.item_id(outer))

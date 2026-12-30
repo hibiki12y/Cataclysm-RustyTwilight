@@ -33,6 +33,36 @@ fn choose_pair(game: &mut Session, panel: &str, id: u64, other: u64) {
     game.pick(panel, pair(id, other).unwrap(), '.').unwrap();
 }
 
+/// The English of the last message.
+fn told(game: &Session) -> String {
+    let (_, entry) = game.visible_messages().next().expect("a message");
+    entry.message.text(Language::En).to_owned()
+}
+
+/// BN has one sentence for a gun that takes loose rounds one by one and one
+/// for every other reload. Load a lever gun and a magazine through the menu and
+/// read the last message; the Korean one must fill in both names as well.
+#[test]
+fn a_reload_names_the_gun_as_bn_does() {
+    let kit = ["marlin_1894c", "38_special", "glockmag", "9mm"];
+    let (mut game, ids) = equipped(&kit);
+    choose_pair(&mut game, RELOAD.id, ids[2], ids[3]);
+    assert!(
+        told(&game).starts_with("You reload the "),
+        "{}",
+        told(&game)
+    );
+    choose_pair(&mut game, RELOAD.id, ids[0], ids[1]);
+    let en = told(&game);
+    assert!(
+        en.starts_with("You insert one ") && en.contains(" into the "),
+        "{en}"
+    );
+    let (_, entry) = game.visible_messages().next().unwrap();
+    let ko = entry.message.text(Language::Ko);
+    assert!(ko.ends_with("(을)를 한 발 장전했습니다."), "{ko}");
+}
+
 /// Select a particular magazine and pack. Saving halfway through typing the
 /// amount must preserve both ids, and replay must perform only the final load.
 #[test]
@@ -136,8 +166,7 @@ fn cancelling_or_choosing_a_bow_source_does_not_draw_an_arrow() {
     game.pick(RELOAD.id, pair(bow, arrows).unwrap(), SELECT)
         .unwrap();
     let mut game = reload(&game);
-    game.key('\u{1b}').unwrap();
-    assert_eq!(game.panel().unwrap().row, Some(bow));
+    // As in BN, one Esc leaves the choice of the ammunition.
     game.key('\u{1b}').unwrap();
     assert!(game.panel().is_none());
     assert_eq!(game.commands(), commands);
@@ -200,6 +229,7 @@ fn refilling_and_unloading_vessels_use_the_normal_pour_rules() {
     let water = w.map().catalog().item_kind("water").unwrap();
     w.place_liquid(a, water, 2).unwrap();
     choose_pair(&mut game, RELOAD.id, b, a);
+    assert_eq!(told(&game), "You refill the plastic bottle.");
     assert_eq!(game.mission.world.contents(a).unwrap().charges, 1);
     assert_eq!(game.mission.world.contents(b).unwrap().charges, 1);
     let mut game = reload(&game);
@@ -226,4 +256,219 @@ fn the_device_picker_preserves_the_selected_battery() {
     assert!(game.mission.world.instance(chosen).is_some());
     assert_eq!(game.mission.world.battery(chosen).unwrap().charges, 20);
     assert_eq!(game.mission.world.battery(spare).unwrap().charges, 60);
+}
+
+fn two_loaded_magazines() -> (Session<'static>, u64, u64, u64) {
+    let (mut game, ids) = equipped(&["glock_19", "glockmag", "glockmag", "9mm"]);
+    let (gun, old, new, pack) = (ids[0], ids[1], ids[2], ids[3]);
+    let w = &mut game.mission.world;
+    w.reload_selected(old, pack, Some(2)).unwrap();
+    w.reload_selected(new, pack, Some(3)).unwrap();
+    w.reload_selected(gun, old, None).unwrap();
+    (game, gun, old, new)
+}
+
+/// A second magazine used to replace the first silently. Choose a physical
+/// spare and check for the decision before either magazine moves.
+#[test]
+fn a_magazine_swap_asks_where_to_put_the_old_one() {
+    let (mut game, gun, old, new) = two_loaded_magazines();
+    let before = game.mission.world.elapsed_moves();
+    let commands = game.commands().to_owned();
+    choose_pair(&mut game, RELOAD.id, gun, new);
+    let page = current(&game, Language::En).expect("the ejection decision");
+    assert!(page.title.contains("Eject"), "{page:?}");
+    assert_eq!(game.commands(), commands);
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    assert_eq!(
+        game.mission.world.wielded_ranged().unwrap().magazine_id,
+        Some(old)
+    );
+    assert_eq!(game.mission.world.magazine_load(new).unwrap().1, 3);
+}
+
+/// Both exits from the picker matter: declining an unstarted reload is
+/// free, but declining ejection spends its time. Reopen each saved prompt
+/// and replay the final physical choice without any intervening menus.
+#[test]
+fn magazine_ejection_resumes_and_replays_all_three_answers() {
+    use crate::client::{tests::Table, Input};
+    let (mut game, gun, old, new) = two_loaded_magazines();
+    let mut desk = Table::new(&game);
+    let before = game.mission.world.elapsed_moves();
+    let record = game.commands().to_owned();
+    let offer = game.mission.world.magazine_ejection(gun, new).unwrap();
+    let source = pair(gun, new).unwrap();
+    game.open_panel(RELOAD.id).unwrap();
+    game.pick(RELOAD.id, gun, '.').unwrap();
+    desk.press(Input::Esc, &mut game);
+    assert_eq!(game.commands(), record);
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    choose_pair(&mut game, RELOAD.id, gun, new);
+    assert!(game.pick(RELOAD.id, source, '.').is_err());
+    let mut wrong = game.panel().unwrap().clone();
+    wrong.pages[0].row = new;
+    assert!(game.restore_panel(wrong).is_err());
+    let page = current(&game, Language::En).unwrap();
+    assert_eq!(page.rows.len(), 3);
+    assert!(!page.rows[2].enabled);
+    assert_eq!(page.rows[0].enabled, offer.store_moves.is_some());
+    for frame in frames(&game) {
+        assert!(frame.contains("2/15") && frame.contains("Esc"), "{frame}");
+    }
+    for key in [Input::Char('1'), Input::Char('2'), Input::Esc] {
+        let mut run = reload(&game);
+        assert_same(&game, &run, "before ejection");
+        desk.press(key, &mut run);
+        assert!(run.panel().is_none());
+        let w = &run.mission.world;
+        let held = w.wielded_ranged().unwrap();
+        let extra = if key == Input::Char('1') {
+            offer.store_moves.unwrap()
+        } else {
+            0
+        };
+        assert_eq!(
+            w.elapsed_moves() - before,
+            u64::from(game.mission.world.elapsed_cost(offer.reload_moves + extra))
+        );
+        if key == Input::Esc {
+            assert_eq!((held.magazine_id, held.rounds), (Some(old), 2));
+            assert_eq!(w.magazine_load(new).unwrap().1, 3);
+            assert!(told(&run).starts_with("Can't reload"));
+        } else {
+            assert_eq!((held.magazine_id, held.rounds), (Some(new), 3));
+            assert_eq!(w.magazine_load(old).unwrap().1, 2);
+            assert_eq!(
+                w.instance(old).unwrap().position,
+                (key == Input::Char('2')).then_some(w.player())
+            );
+        }
+        if key == Input::Char('2') {
+            let text = told(&run);
+            assert!(
+                text.starts_with("You drop your ") && text.contains("You reload the "),
+                "{text}"
+            );
+        }
+        assert_same(&run, &reload(&run), "after ejection");
+        let mut replay = two_loaded_magazines().0;
+        replay.replay(run.commands()).unwrap();
+        assert_same(&run, &replay, "recorded ejection");
+    }
+    // A recording made before the prompt still performs the old action.
+    let mut replay = two_loaded_magazines().0;
+    replay
+        .replay(&format!("{{reload-item:{source}:.}}"))
+        .unwrap();
+    let w = &replay.mission.world;
+    assert_eq!(w.wielded_ranged().unwrap().magazine_id, Some(new));
+    assert_eq!(
+        w.elapsed_moves() - before,
+        u64::from(w.elapsed_cost(offer.reload_moves))
+    );
+}
+
+/// With only one spare, the ammo picker is skipped. The empty magazine
+/// still needs a destination and Enter must agree with the selected row.
+#[test]
+fn an_installed_empty_magazine_also_needs_a_destination() {
+    use crate::client::{tests::Table, Input};
+    let (mut game, ids) = equipped(&["usp_45", "usp45mag", "usp45mag"]);
+    let (gun, old, spare) = (ids[0], ids[1], ids[2]);
+    game.reload_target(gun, true).unwrap();
+    game.pick(RELOAD.id, pair(gun, old).unwrap(), '.').unwrap();
+    assert!(game.panel().is_none());
+    game.reload_target(gun, true).unwrap();
+    let list = current(&game, Language::En).unwrap();
+    assert!(list.rows[0].detail.contains("0/12"));
+    let mut clicked = reload(&game);
+    let mut desk = Table::new(&game);
+    let row = serde_json::to_value(&list.rows[1].command).unwrap();
+    assert!(row["row"].is_string());
+    desk.done(serde_json::from_value(row).unwrap(), &mut clicked);
+    desk.press(Input::Down, &mut game);
+    let mut game = reload(&game);
+    desk.press(Input::Enter, &mut game);
+    assert_same(&clicked, &game, "clicked and selected ejection");
+    let w = &game.mission.world;
+    assert_eq!(w.wielded_ranged().unwrap().magazine_id, Some(spare));
+    assert_eq!(w.instance(old).unwrap().position, Some(w.player()));
+}
+
+/// What: the lines about putting a battery into a flashlight and taking it out
+/// name it in Korean. Why: the log keeps its Korean text, and these lines had
+/// kept the English name for a player without language files. How: load and
+/// unload the cell in the two menus and read the Korean of each last line.
+#[test]
+fn battery_messages_use_the_korean_name_of_the_device() {
+    let mut game = shelter();
+    let tool = give(&mut game, "flashlight");
+    let cell = give(&mut game, "light_battery_cell");
+    let korean = |game: &Session| {
+        let (_, entry) = game.visible_messages().next().expect("a message");
+        entry.message.text(Language::Ko).to_owned()
+    };
+    choose_pair(&mut game, RELOAD.id, tool, cell);
+    assert_eq!(korean(&game), "손전등 (꺼짐)(을)를 재장전합니다.");
+    game.open_panel(UNLOAD.id).unwrap();
+    game.pick(UNLOAD.id, tool, '.').unwrap();
+    let line = korean(&game);
+    assert!(line.starts_with("손전등 (꺼짐)에서 꺼냈습니다"), "{line}");
+}
+
+/// What: the terminal says that there is nothing to reload only above an empty
+/// list. Why: it had said so above guns and magazines that could be chosen.
+/// How: draw the list with a pistol and its magazines at both sizes in both
+/// languages, then take all rows away and see that a line takes their place.
+#[test]
+fn the_terminal_keeps_the_empty_line_for_an_empty_list() {
+    let (mut game, ids) = equipped(&["glock_19", "glockmag", "glockmag", "9mm"]);
+    let missing = |frame: &String| {
+        [
+            "nothing to reload",
+            "장전할 것이 없습니다",
+            "No compatible",
+            "맞는 탄약이나 탄창이 없습니다",
+        ]
+        .iter()
+        .any(|text| frame.contains(text))
+    };
+    game.open_panel(RELOAD.id).unwrap();
+    for frame in frames(&game) {
+        assert!(frame.contains(&format!("#{}", ids[0])), "{frame}");
+        assert!(!missing(&frame), "{frame}");
+    }
+    game.pick(RELOAD.id, ids[1], '.').unwrap();
+    for frame in frames(&game) {
+        assert!(frame.contains(&format!("#{}", ids[3])), "{frame}");
+        assert!(!missing(&frame), "{frame}");
+    }
+    let mut empty = current(&game, Language::En).unwrap();
+    empty.rows.clear();
+    let shown = crate::view::panels::rows(&empty, 80, 24);
+    let shown = format!("{shown:?}");
+    assert!(shown.contains("No compatible"), "{shown}");
+}
+
+/// What: the line about a magazine dropped for a full one names the magazine
+/// and the gun in Korean. Why: its first half came from the drop message, which
+/// had the English name for a player without language files. How: change the
+/// magazine of an MP5, answer 2 to drop the old one and read both languages.
+#[test]
+fn a_dropped_magazine_has_its_korean_name() {
+    let (mut game, ids) = equipped(&["hk_mp5", "mp5mag", "mp5mag", "9mm"]);
+    let (gun, old, new, pack) = (ids[0], ids[1], ids[2], ids[3]);
+    let w = &mut game.mission.world;
+    w.reload_selected(old, pack, Some(2)).unwrap();
+    w.reload_selected(new, pack, Some(3)).unwrap();
+    w.reload_selected(gun, old, None).unwrap();
+    assert!(game.ask_to_eject(pair(gun, new).unwrap()).unwrap());
+    game.key('2').unwrap();
+    assert!(game.mission.world.instance(old).unwrap().position.is_some());
+    let (_, entry) = game.visible_messages().next().expect("a message");
+    let en = entry.message.text(Language::En);
+    assert!(en.starts_with("You drop your MP5"), "{en}");
+    let ko = entry.message.text(Language::Ko);
+    assert!(ko.starts_with("MP5 탄창(을)를 "), "{ko}");
 }

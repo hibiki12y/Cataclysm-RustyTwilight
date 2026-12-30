@@ -28,10 +28,12 @@ pub(crate) mod gear_testing;
 #[cfg(test)]
 mod gun_power_tests;
 pub(crate) mod homestead;
+pub(crate) mod tool_uses;
 pub use homestead::{
     BuildNews, BuildRow, HomesteadInput, HomesteadMenu, HomesteadReport, TakedownNote,
 };
-mod items;
+pub(crate) mod interrupt;
+pub(crate) mod items;
 mod layers;
 pub(crate) mod letters;
 mod levels;
@@ -45,7 +47,7 @@ pub(crate) mod pickup_rules;
 mod powers;
 pub(crate) use powers::BookLesson;
 pub use powers::{PowersMenu, PowersPage, PowersReport};
-mod sleep;
+pub(crate) mod sleep;
 mod statistics;
 mod tactics;
 mod theft;
@@ -53,7 +55,7 @@ pub use tactics::{TacticsAction, TacticsMenu, TacticsPage, TacticsReport};
 pub(crate) mod panels;
 pub(crate) use panels::{MapCursor, PanelDef, PanelMenu};
 mod ranged;
-mod rest;
+pub(crate) mod rest;
 pub(crate) mod riding;
 mod throws;
 pub(crate) mod toolmods;
@@ -69,7 +71,7 @@ pub use vehicles::{VehicleFeedback, VehicleInput, VehicleMenu};
 mod zones;
 
 pub(crate) use combat::CombatPage;
-pub(crate) use items::{asks_before_undressing, PICKUP_PAGE};
+pub(crate) use items::{asks_before_undressing, GearChoice, PICKUP_PAGE};
 pub use items::{ItemMenu, PowerMode, Sort};
 pub use ranged::AimCursor;
 
@@ -77,7 +79,7 @@ use anyhow::{bail, ensure, Context, Result};
 use crt_core::character::{MoraleSource, Training};
 use crt_core::{
     vehicles::{DoorRefusal, SeatRefusal},
-    Action, BodyPart, Direction, Item, Outcome, World,
+    Action, BodyPart, Direction, DropNote, Item, Outcome, World,
 };
 
 use crate::{
@@ -124,8 +126,8 @@ const fn joined<T: Copy, const N: usize>(list: &[T], more: &[T]) -> [T; N] {
 const TO_BATTERY: &str = "dd wwwww wwwww";
 const TO_RELAY: &str = "dddddd dddddd dddddd";
 
-/// A recorded door command already has a direction. Replaying an older
-/// command must consume that direction even if the prompt would now be denied.
+/// Old recordings can differ from live keys. A recorded door command
+/// includes its direction and a recorded alarm zero cancels the alarm.
 enum KeyOrigin {
     Player,
     Replay,
@@ -379,6 +381,8 @@ pub struct Session<'a> {
     pub sleeping: bool,
     /// The wait menu shows the hours of the alarm clock.
     pub alarm_menu: bool,
+    /// An imported wait recorded before close enemies could leave a question.
+    replay_stops_wait: bool,
     /// The treatment screen applies carried disinfectant instead of bandages.
     pub treat_disinfect: bool,
     pub(crate) notice: Option<Notice>,
@@ -403,6 +407,8 @@ pub struct Session<'a> {
     /// Read the first with [`Session::action_start`].
     began: u64,
     ended: u64,
+    /// BN `Character::movecounter`: moves spent by the last action. Not saved.
+    moves_spent: u32,
     /// The same for `announce`. It outlives the notice on the screen.
     pub(crate) announced: Option<crate::messages::Message>,
     /// The latest messages for the message list.
@@ -413,11 +419,18 @@ pub struct Session<'a> {
     /// Counts recorded actions. A client uses it to play an event once. It
     /// never goes down and is not saved.
     action: u64,
+    /// The next drop belongs to the one before it, as BN drops all marked
+    /// items at once. Never saved: only [`Session::act`] reads it.
+    pub(super) together: bool,
+    /// The line of the log that the last action continues.
+    pub(crate) continued: Option<crate::messages::Message>,
     // Retain state changes (including free drops) and one failed attempt for the status line.
     commands: String,
     committed: usize,
     /// A failed pre-v0.13.4 pickup that would now try to equip armor.
     pub(crate) legacy_pickup: Option<u64>,
+    /// A recorded bedtime choice predating the first danger question.
+    replay_stops_sleep: bool,
     /// Directory next to the save where diary exports are written. Never saved.
     export_dir: Option<std::path::PathBuf>,
     /// Active UI language for client-side exports. Never saved.
@@ -475,6 +488,7 @@ impl<'a> Session<'a> {
             theft_answer: None,
             sleeping: false,
             alarm_menu: false,
+            replay_stops_wait: false,
             treat_disinfect: false,
             notice: None,
             refused: None,
@@ -484,14 +498,18 @@ impl<'a> Session<'a> {
             report: None,
             began: now,
             ended: now,
+            moves_spent: 0,
             announced: None,
             history: Default::default(),
             safe_mode,
             scenario_controls: Default::default(),
             action: 0,
+            together: false,
+            continued: None,
             commands: String::new(),
             committed: 0,
             legacy_pickup: None,
+            replay_stops_sleep: false,
             export_dir: None,
             export_language: crate::view::Language::Ko,
             map_notes: Default::default(),
@@ -506,14 +524,19 @@ impl<'a> Session<'a> {
             overmap_route: None,
         };
         session.observe_scenario_edges();
-        // A save can hold an attempt to sleep that still waits for an answer.
-        if session.mission.world.sleep_question() {
-            let opened = session.open_panel("sleep-question");
-            debug_assert!(opened.is_ok(), "the question of sleep is a panel");
-        }
+        let opened = session.resume_sleep_question();
+        debug_assert!(opened.is_ok(), "the question of sleep is a panel");
         let opened = session.arrest_order();
         debug_assert!(opened.is_ok(), "the order of arrest is a panel");
+        session.tell_tumbled();
         session
+    }
+
+    /// A start says which gear found no room. A save keeps the message.
+    fn tell_tumbled(&mut self) {
+        if let Some(message) = crate::view::messages::tumbled(&self.mission) {
+            self.observe_message(message);
+        }
     }
 
     pub(crate) fn set_export_dir(&mut self, dir: Option<&std::path::Path>) {
@@ -558,8 +581,48 @@ impl<'a> Session<'a> {
         })
     }
 
+    /// BN `Character::movecounter`, 0 after a load.
+    pub(crate) fn moves_spent(&self) -> u32 {
+        self.moves_spent
+    }
+
+    /// `game::handle_action` counts what the key itself was charged. An
+    /// activity is paid later, turn by turn, and leaves the counter at 0.
+    fn count_moves(&self) -> u32 {
+        let activity = self.mission.last.is_some_and(|(outcome, _)| {
+            matches!(
+                outcome,
+                Outcome::PickedUp(_)
+                    | Outcome::Dropped(_)
+                    | Outcome::Reloaded
+                    | Outcome::Bandaged
+                    | Outcome::Aimed
+                    | Outcome::Fired
+                    | Outcome::Misfire
+                    | Outcome::Thrown
+                    | Outcome::GunModInstalled(_)
+                    | Outcome::GunModFailed(_)
+                    | Outcome::Slept
+            )
+        });
+        if activity || self.ended == self.began {
+            0
+        } else {
+            self.mission.world.moves_charged()
+        }
+    }
+
+    /// A crossing or the wheel is paid as time. Count it as the moves of the
+    /// key, which BN charges at once.
+    pub(crate) fn count_elapsed(&mut self) {
+        let speed = u64::from(self.mission.world.speed());
+        let moves = (self.ended - self.began) * speed / u64::from(crt_core::MOVES_PER_TURN);
+        self.moves_spent = u32::try_from(moves).unwrap_or(u32::MAX);
+    }
+
     /// The time runs on from here after a load or a restart.
     pub(crate) fn resume_clock(&mut self, began: Option<u64>) {
+        self.moves_spent = 0;
         self.ended = self.mission.world.elapsed_moves();
         self.began = began.unwrap_or(self.ended);
     }
@@ -630,6 +693,10 @@ impl<'a> Session<'a> {
         self.committed = self.commands.len();
         self.report = None;
         self.began = std::mem::replace(&mut self.ended, self.mission.world.elapsed_moves());
+        self.moves_spent = match told {
+            Told::Result => self.count_moves(),
+            Told::Setting | Told::Pace { .. } => 0,
+        };
         self.announced = None;
         self.history.expect(told);
         self.action += 1;
@@ -676,8 +743,31 @@ impl<'a> Session<'a> {
             self.commands.truncate(self.committed);
             self.commands.push(key);
             self.commit_commands();
+            self.count_elapsed();
         }
         Ok(())
+    }
+
+    /// The drop just before `action`, if BN tells both in one sentence: on
+    /// the same square and in the same turn. The log must still end with it.
+    fn earlier_drop(&self, action: Action) -> Option<(DropNote, Item, crate::messages::Message)> {
+        let (Action::Drop { position, .. } | Action::DropCharges { position, .. }) = action else {
+            return None;
+        };
+        let world = &self.mission.world;
+        let Some((Outcome::Dropped(kind), _)) = self.mission.last else {
+            return None;
+        };
+        let note = world.last_drop().filter(|note| {
+            let turn = note.began + u64::from(crt_core::MOVES_PER_TURN);
+            note.at == position && world.elapsed_moves() < turn
+        })?;
+        let (_, last) = self.history.rows().next()?;
+        let told = crate::view::messages::both(last.message.tone(), |view| {
+            Some(view.dropped(&self.mission, kind, Some(note)))
+        });
+        told.filter(|told| *told == last.message)
+            .map(|line| (note, kind, line))
     }
 
     fn act(&mut self, key: char, action: Action) {
@@ -696,28 +786,44 @@ impl<'a> Session<'a> {
             return;
         }
         self.legacy_pickup = None;
+        let earlier = std::mem::take(&mut self.together)
+            .then(|| self.earlier_drop(action))
+            .flatten();
         // A failed attempt replaces the report as well.
         self.report = None;
         self.announced = None;
         self.commands.truncate(self.committed);
+        if earlier.is_some() {
+            self.commands.push('*');
+        }
         match action {
             Action::Open(_) | Action::OpenHere => self.commands.push('o'),
             Action::Close(_) => self.commands.push('c'),
             Action::Reach(_) => self.commands.push('/'),
             Action::Treat(_) => self.commands.push('f'),
-            Action::Aim(target) | Action::AimedShot { target, .. } | Action::Shoot(target) => {
+            Action::Aim(target)
+            | Action::AimedShot { target, .. }
+            | Action::AimedShotAtResident { target, .. }
+            | Action::Shoot(target) => {
                 AimCursor {
                     target,
                     thrown: None,
                 }
-                .write_selection(&self.mission.world, &mut self.commands)
+                .write_selection(&self.mission.world, &mut self.commands);
+                // A blocked shot may be the last command in an older save.
+                // Only a new, explicitly confirmed aimed shot gets this mark.
+                if matches!(action, Action::AimedShotAtResident { .. }) {
+                    self.commands.push('!');
+                }
             }
             Action::Throw { id, target } => AimCursor {
                 target,
                 thrown: Some(id),
             }
             .write_selection(&self.mission.world, &mut self.commands),
-            Action::Pickup(id) => self.commands.push_str(&format!(",{id}")),
+            Action::Pickup(id) | Action::EquipPickup(id, _) => {
+                self.commands.push_str(&format!(",{id}"))
+            }
             Action::Consume(id) => {
                 let list = if mode == Mode::Carried { ';' } else { ',' };
                 self.commands.push_str(&format!("{list}{id}"));
@@ -758,6 +864,9 @@ impl<'a> Session<'a> {
                     self.commands.push('d');
                 }
             }
+            Action::DropCharges { id, count, .. } => {
+                self.commands.push_str(&format!(";{id}*{count}p"));
+            }
             _ => {}
         }
         self.commands.push(key);
@@ -779,7 +888,17 @@ impl<'a> Session<'a> {
         if matches!(action, Action::Aim(_)) {
             self.commands.push('*');
         }
-        self.mission.apply(action);
+        if let Action::Sleep(moves) = action {
+            self.start_sleep(moves);
+        } else {
+            self.mission.apply(action);
+        }
+        if let (Some((note, kind, line)), Some((Outcome::Dropped(last), _))) =
+            (earlier, self.mission.last)
+        {
+            self.mission.world.join_last_drop(note, kind == last);
+            self.continued = Some(line);
+        }
         if let Some((outcome, cost)) = self.mission.last {
             if matches!(outcome, Outcome::Running | Outcome::Walking) {
                 // Between paid actions, three successful toggles are equivalent to one.
@@ -813,23 +932,26 @@ impl<'a> Session<'a> {
             } else {
                 None
             };
+            let mut warning = None;
             if outcome == Outcome::Blocked {
                 if let Some(message) = nudge {
                     self.observe_message(message);
                     return;
                 }
-                if let Some(message) = door_warning(&self.mission.world, action)
+                warning = door_warning(&self.mission.world, action)
+                    .or_else(|| friend_warning(&self.mission.world, action))
                     .or_else(|| seat_warning(&self.mission.world, action))
-                    .or_else(|| vehicles::grab::warning(&self.mission.world, action))
-                {
-                    self.tell(message);
-                }
+                    .or_else(|| vehicles::grab::warning(&self.mission.world));
             }
+            // A commit clears the old report, so a try that took time tells
+            // its reason after it.
             if record_result {
                 self.commit_commands();
-                if let Some(message) = nudge {
-                    self.tell(message);
-                }
+            }
+            if let Some(message) = nudge.or(warning) {
+                self.tell(message);
+            }
+            if record_result {
                 self.tell_rolled();
             }
         }
@@ -897,14 +1019,18 @@ impl<'a> Session<'a> {
                     keys.push_str(&format!(";{id}*{count}"));
                     '.'
                 }
-                Action::Sleep(_)
+                Action::DropCharges { .. }
+                | Action::Sleep(_)
                 | Action::Consume(_)
                 | Action::ConsumeAnyway(_)
+                | Action::TrySleep { .. }
                 | Action::Shoot(_)
                 | Action::Aim(_)
                 | Action::AimedShot { .. }
+                | Action::AimedShotAtResident { .. }
                 | Action::Throw { .. }
                 | Action::Hurl { .. }
+                | Action::EquipPickup(..)
                 | Action::Pour { .. }
                 | Action::InstallGunMod(_)
                 | Action::InstallWithKit(..)
@@ -1116,7 +1242,9 @@ impl<'a> Session<'a> {
     }
 
     fn key_from(&mut self, key: char, origin: KeyOrigin) -> Result<()> {
-        self.dispatch_key(key, origin)?;
+        let result = self.dispatch_key(key, origin);
+        self.replay_stops_wait = false;
+        result?;
         self.settle()?;
         Ok(())
     }
@@ -1177,6 +1305,21 @@ impl<'a> Session<'a> {
         Ok(slept)
     }
 
+    /// A stopped scenario step has no action to report. Keep the warning
+    /// with other free observations, including its repeat count.
+    fn safe_mode_stops_step(&mut self) -> bool {
+        let Some(message) = self.safe_mode.check_step(&self.mission) else {
+            return false;
+        };
+        if self.mission.scenario_world() {
+            self.observe_message(message);
+        } else {
+            self.tell(message);
+            self.remember();
+        }
+        true
+    }
+
     fn dispatch_key(&mut self, key: char, origin: KeyOrigin) -> Result<()> {
         self.notice = None;
         if self.stair_push.is_some() {
@@ -1203,6 +1346,11 @@ impl<'a> Session<'a> {
         }
         if let Some(action) = self.panel().and_then(PanelMenu::npc_confirmation) {
             return self.npc_confirmation_key(action, key);
+        }
+        // S stops the attempt, while c and C differ on the next question.
+        // Read the original letter before list navigation folds its case.
+        if let Some(row) = self.sleep_shortcut(key) {
+            return self.pick(sleep::PANEL.id, row, '.');
         }
         if let Some(row) = self.examine_shortcut(key) {
             if !row.enabled {
@@ -1314,6 +1462,9 @@ impl<'a> Session<'a> {
             // and replayed southward steps keep their original meaning.
             (true, Mode::Move, 'X') => return self.open_panel(look::SMASH.id),
             (true, Mode::Move, 'G') => {
+                if self.release_grab()? {
+                    return Ok(());
+                }
                 return self
                     .open_panel(vehicles::handling::PANEL.id)
                     .map_err(|error| {
@@ -1323,6 +1474,13 @@ impl<'a> Session<'a> {
                             error
                         }
                     });
+            }
+            // Manual scenarios use the same one-square selection as the
+            // browser. Old g + id replays and comma keep physical ids.
+            (true, Mode::Move, 'g')
+                if self.mission.world.manual_pickup() && matches!(origin, KeyOrigin::Player) =>
+            {
+                return self.scenario_action("pickup");
             }
             (true, Mode::Move, 'g') => ',',
             (true, Mode::Move, '>') => '[',
@@ -1409,7 +1567,7 @@ impl<'a> Session<'a> {
         if self.mode.item_list()
             && (key != 'r' || self.menu.editing || self.item_action().is_some())
         {
-            return self.item_key(original);
+            return self.item_key_from(original, origin);
         }
         if self.mode == Mode::Aim && key != 'r' {
             return self.aim_key(key);
@@ -1422,7 +1580,7 @@ impl<'a> Session<'a> {
             return Ok(());
         }
         if self.mode == Mode::Rest && key != 'r' {
-            return self.rest_key(key);
+            return self.rest_key(key, origin);
         }
         if self.mission.campaign.is_some() && self.mode == Mode::Move {
             if self.mission.world.senses_enabled() && matches!(key, '^' | '&') {
@@ -1448,13 +1606,11 @@ impl<'a> Session<'a> {
             }
             // A scenario checks safe mode before a boundary crossing or a
             // pause too. Earlier campaigns only checked ordinary steps.
-            if self.mission.scenario_world()
+            if scenario
                 && (matches!(key, '.' | '5') || direction_for_key(key).is_some())
+                && self.safe_mode_stops_step()
             {
-                if let Some(message) = self.safe_mode.check_step(&self.mission) {
-                    self.tell(message);
-                    return Ok(());
-                }
+                return Ok(());
             }
             if let Some(dir) = direction_for_key(key) {
                 if !self.mission.phase.finished()
@@ -1471,6 +1627,7 @@ impl<'a> Session<'a> {
         }
         if self.mode == Mode::Move && self.mission.world.ranged_enabled() {
             match key {
+                '*' if scenario && matches!(origin, KeyOrigin::Player) => return self.fire(),
                 '*' => return self.begin_aim(None),
                 ':' | '-' => {
                     self.act(
@@ -1555,7 +1712,11 @@ impl<'a> Session<'a> {
             } else {
                 gear_for_key(key)
             };
+            let player = matches!(origin, KeyOrigin::Player);
             if let Some(item) = gear {
+                if player && self.ask_before_shortcut(item) {
+                    return Ok(());
+                }
                 self.act(key, Action::ToggleGear(item));
                 return Ok(());
             }
@@ -1582,6 +1743,9 @@ impl<'a> Session<'a> {
                         })
                 };
                 if let Some(id) = target {
+                    if player && self.ask_before_gear(id) {
+                        return Ok(());
+                    }
                     #[cfg(feature = "lua")]
                     if self
                         .mission
@@ -1638,7 +1802,11 @@ impl<'a> Session<'a> {
                 && (self.mode == Mode::Overmap
                     || self.mission.phase != crate::mission::Phase::Dead) =>
             {
-                self.map_travel.clear();
+                self.map_travel.put_away();
+                // The survivor walked there by hand in the meantime.
+                if self.map_travel.path.last() == Some(&self.overmap_player()) {
+                    self.map_travel.clear();
+                }
                 self.mode = if self.mode == Mode::Overmap {
                     Mode::Move
                 } else {
@@ -1714,6 +1882,7 @@ impl<'a> Session<'a> {
                 self.announced = None;
                 self.history = Default::default();
                 self.safe_mode = crate::safe_mode::SafeMode::at_start(&self.mission);
+                self.tell_tumbled();
                 self.scenario_controls = Default::default();
                 self.lessons.clear();
                 self.teach();
@@ -1727,12 +1896,8 @@ impl<'a> Session<'a> {
         };
         let action = match self.mode {
             Mode::Move => {
-                if !self.mission.scenario_world() {
-                    if let Some(message) = self.safe_mode.check_step(&self.mission) {
-                        self.tell(message);
-                        self.remember();
-                        return Ok(());
-                    }
+                if !scenario && self.safe_mode_stops_step() {
+                    return Ok(());
                 }
                 if self.mission.world.mech_would_push(direction) {
                     self.mech_push(key, direction);
@@ -1769,16 +1934,44 @@ impl<'a> Session<'a> {
     }
 
     pub fn replay(&mut self, keys: &str) -> Result<()> {
+        // A nearby enemy used to end the attempt. A recorded answer right
+        // after a bedtime choice or numbered sleep distinguishes new games.
+        let unanswered = |rest: std::iter::Enumerate<std::str::Chars<'_>>| {
+            let mut next = rest
+                .map(|(_, key)| key)
+                .skip_while(|key| key.is_whitespace());
+            !"{interrupted:".chars().all(|key| next.next() == Some(key))
+        };
         let mut characters = keys.chars().enumerate();
         while let Some((i, key)) = characters.next() {
             // The list that asks about sleep opens by itself. A recorded
             // command after it was chosen without it.
             self.leave_sleep_question();
+            self.leave_interrupt_question();
+            self.replay_stops_wait = self.mode == Mode::Rest
+                && matches!(key, '1'..='8')
+                && !answer_follows(characters.clone());
             // Closing the test results costs no moves and is absent from the replay.
             if self.mode == Mode::Panel && self.panel.id == powers::blood::PANEL.id {
                 self.cancel();
             }
-            if key == 'z'
+            if key == '*'
+                && self.mode == Mode::Move
+                && matches!(self.mission.last, Some((Outcome::Dropped(_), _)))
+                && characters
+                    .clone()
+                    .next()
+                    .is_some_and(|(_, next)| next == ';')
+            {
+                // Aiming begins with a star too, but no list opens after it.
+                self.together = true;
+            } else if key == '!' && self.mode == Mode::Aim {
+                let (_, trigger) = characters
+                    .next()
+                    .context("expected an aimed shot after !")?;
+                self.confirmed_aimed_shot(trigger)
+                    .with_context(|| format!("replay character {}", i + 1))?;
+            } else if key == 'z'
                 && self.mode == Mode::Mobility
                 && !self.mobility.submenu()
                 && self.mission.world.native_pet_orders_enabled()
@@ -1793,15 +1986,34 @@ impl<'a> Session<'a> {
                     };
                     record.push(next);
                 }
+                self.replay_stops_wait =
+                    record.starts_with("{interrupted:") && !answer_follows(characters.clone());
                 self.notice = None;
-                self.replay_record(&record)
-                    .with_context(|| format!("replay character {}", i + 1))?;
+                self.replay_stops_sleep = (record.starts_with("{sleep:")
+                    || record.starts_with("{sleep-question:"))
+                    && unanswered(characters.clone());
+                let result = self.replay_record(&record);
+                self.replay_stops_sleep = false;
+                result.with_context(|| format!("replay character {}", i + 1))?;
             } else if !key.is_whitespace()
                 || ((self.editing() || self.mobility.stash.is_some()) && key == ' ')
                 || (self.text_field().is_some() && key == '\n')
             {
-                self.key_from(key, KeyOrigin::Replay)
-                    .with_context(|| format!("replay character {}", i + 1))?;
+                self.replay_stops_sleep =
+                    self.mode == Mode::Rest && self.sleeping && unanswered(characters.clone());
+                let result = self.key_from(key, KeyOrigin::Replay);
+                self.replay_stops_sleep = false;
+                result.with_context(|| format!("replay character {}", i + 1))?;
+            }
+            // A ringing alarm used to end the wait without a question.
+            if self
+                .scenario_controls
+                .interrupted
+                .as_ref()
+                .is_some_and(|q| q.kind == interrupt::Distraction::Alert)
+                && !answer_follows(characters.clone())
+            {
+                self.scenario_controls.interrupted = None;
             }
         }
         ensure!(
@@ -1810,6 +2022,33 @@ impl<'a> Session<'a> {
         );
         Ok(())
     }
+}
+
+/// BN's refusal in `avatar_action::move` to displace a friend. Over a border
+/// the refusal of `game::place_player` is here too, because no step begins.
+fn friend_warning(world: &World<'_>, action: Action) -> Option<Message> {
+    let Action::Step(dir) = action else {
+        return None;
+    };
+    let (friend, fixed) = world
+        .fixed_friend(dir)
+        .map(|m| (m, true))
+        .or_else(|| world.edge_friend_in_the_way(dir))?;
+    let [ko, en] = crate::view::names::said_languages().map(|l| {
+        crate::view::news::called(
+            l.creature_name(world, friend),
+            world.pet_display_name(friend),
+        )
+    });
+    Some(if fixed {
+        Message::new(
+            Tone::Warn,
+            &format!("{ko}(을)를 옮길 수 없습니다."),
+            &format!("You can't displace your {en}."),
+        )
+    } else {
+        crate::view::news::immovable(&ko, &en)
+    })
 }
 
 /// Why a rider cannot take that step.
@@ -1876,4 +2115,13 @@ fn door_warning(world: &World<'_>, action: Action) -> Option<Message> {
         DoorRefusal::Locked => ("문이 잠겨 있습니다.", "The door is locked."),
     };
     Some(Message::new(Tone::Warn, ko, en))
+}
+
+/// A following answer distinguishes old, automatically stopped waits from
+/// waits where the player chose what to do after the interruption.
+fn answer_follows(keys: impl Iterator<Item = (usize, char)>) -> bool {
+    let mut next = keys
+        .map(|(_, key)| key)
+        .skip_while(|key| key.is_whitespace());
+    "{interrupted:".chars().all(|key| next.next() == Some(key))
 }

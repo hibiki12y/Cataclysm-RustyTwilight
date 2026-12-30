@@ -50,6 +50,18 @@ function domEvent(name) {
   return { key: keys[name] ?? name };
 }
 
+// BN answers a visible key without an action with `Unknown command`. Press
+// free keys on the map, once and held, and one that the player unbound. A
+// menu, a chord or a used key must never say so.
+test('a key without an action is named to the player', () => {
+  const unknown = key => ({ kind: 'command', command: { cmd: 'action', id: 'unknown/' + key } });
+  for (const key of ['q', 'Q', 'é']) assert.deepEqual(input(key), unknown(key), key);
+  assert.equal(input({ key: 'q', repeat: true }), null);
+  assert.equal(input({ key: 'q', ctrlKey: true }), null);
+  assert.notDeepEqual(input('i'), unknown('i'));
+  assert.notDeepEqual(input('q', { list: { id: 'chat', rows: [] }, mode: 'panel', map: false }), unknown('q'));
+});
+
 // Exercise every registered BN keyboard binding and all of its aliases,
 // including the default context inherited by src/game.cpp. A new command
 // must be supported or explicitly inert instead of inheriting a CRT action.
@@ -92,7 +104,7 @@ test('BN gameplay keybindings and menu entries agree on the registered action', 
     checked.add(id);
   }
   assert.ok(checked.size >= 81, 'registered keyboard actions must not silently disappear');
-  for (const key of ['q', 'Q', 'Delete', 'End', 'F12', '`']) assert.equal(input(key), null, key);
+  for (const key of ['Delete', 'End', 'F12', '`']) assert.equal(input(key), null, key);
   for (const key of ['p', 'q', 'r', 'R', 'P', 'w', 's']) {
     for (const mod of ['ctrlKey', 'altKey', 'metaKey']) {
       if (mod === 'ctrlKey' && key.toLowerCase() === 'p') continue;
@@ -110,12 +122,13 @@ test('BN item selectors, directions, powers, interaction and camera shortcuts ar
     V: 'listitems', I: 'compare', g: 'pickup', '\\': 'haul', '_': 'pick_style', '[': 'mutations',
     ']': 'cast_spell', p: 'bionics', v: 'morale', '"': 'open_movement', '$': 'sleep', '!': 'safemode',
     Tab: 'autoattack', F: 'select_fire_mode', '*': 'construct', o: 'open', c: 'close',
+    r: 'reload_item', U: 'unload', a: 'apply',
     ' ': 'jump', "'": 'ignore_enemy', '~': 'whitelist_enemy', '&': 'craft', '-': 'recraft',
   };
   for (const [key, id] of Object.entries(actions)) assert.deepEqual(input(key), action(id), key);
   const panels = {
-    r: 'reload-item', U: 'unload-item', '|': 'wait', C: 'chat',
-    a: 'use-item', '%': 'item-actions', B: 'butchery', '/': 'transfer', '+': 'armor-layers',
+    '|': 'wait', C: 'chat',
+    '%': 'item-actions', B: 'butchery', '/': 'transfer', '+': 'armor-layers',
     '#': 'factions', '{': 'default-ammo', Y: 'zones', Home: 'diary', ')': 'scoreboard', ';': 'look', x: 'look',
   };
   for (const [key, id] of Object.entries(panels)) assert.deepEqual(input(key), panel(id), key);
@@ -129,7 +142,7 @@ test('BN item selectors, directions, powers, interaction and camera shortcuts ar
   for (const [key, value] of Object.entries(native)) assert.deepEqual(input(key), char(value), key);
   const camera = {
     H: 'pan_left', J: 'pan_down', K: 'pan_up', L: 'pan_right', ':': 'center_camera', z: 'zoom_in', Z: 'zoom_out',
-    N: 'toggle_minimap', '}': 'sidebar_options', S: 'confirm_save_quit', P: 'toggle_log', '?': 'toggle_keybindings', '0': 'toggle_help', F1: 'toggle_help',
+    N: 'toggle_minimap', '}': 'sidebar_options', S: 'confirm_save_quit', P: 'toggle_log', '?': 'toggle_keybindings', '0': 'open_help', F1: 'toggle_help',
     Enter: 'toggle_action_menu', Escape: 'open_menu',
   };
   for (const [key, value] of Object.entries(camera)) assert.deepEqual(input(key), local(value), key);
@@ -848,7 +861,9 @@ test('auto pickup manager dispatches advertised BN actions only once', () => {
 });
 
 /// TARGET has no ordinary reload or unload shortcut. Internal aliases for
-/// reloading, reading and confirming must not escape an item action menu.
+/// reloading, reading and confirming must not escape an item action menu. The
+/// page keys of that menu move the information, Right confirms, and a held key
+/// does not run another action.
 test('BN target and inventory prompts cannot invoke internal action letters', () => {
   const aim = { mode: 'aim', actions: [{ key: ':' }, { key: '-' }] };
   const item = { mode: 'carried', map: false, item_action: 'inventory_item' };
@@ -864,8 +879,46 @@ test('BN target and inventory prompts cannot invoke internal action letters', ()
   }
   assert.deepEqual(input('Enter', item), press('enter'));
   assert.deepEqual(input('ArrowLeft', item), press('esc'));
-  assert.deepEqual(input('r'), panel('reload-item'));
-  assert.deepEqual(input('U'), panel('unload-item'));
+  assert.deepEqual(input('ArrowRight', item), press('enter'));
+  assert.deepEqual(input('PageUp', item), local('info_up'));
+  assert.deepEqual(input('PageDown', item), local('info_down'));
+  for (const key of ['+', '-', 'c']) assert.deepEqual(input(key, item), char(key));
+  for (const key of ['Enter', 'ArrowRight', 'd']) {
+    assert.deepEqual(input({ key, repeat: true }, item), local('noop'), key);
+  }
+  assert.deepEqual(input('r'), action('reload_item'));
+  assert.deepEqual(input('U'), action('unload'));
+});
+
+/// The three retry letters use their displayed case and row even after
+/// filtering. A held key must not act again when the next screen arrives.
+test('sleep retry shortcuts choose visible answers by case and ignore repeats', () => {
+  const id = 'sleep-question';
+  const rows = ['S', 'c', 'C'].map((key, i) => ({
+    id: i + 1, enabled: true, selected: i === 1, cells: [key, 'Answer'],
+    command: { cmd: 'choose', panel: id, row: i + 1, action: '.' },
+  }));
+  const state = { ...scenario, mode: 'panel', map: false, list: { id, rows } };
+  const send = (key, snapshot = state, repeat = false) =>
+    translateDomKey({ key, repeat }, snapshot, { keymap: 'bn' });
+  for (const row of rows) {
+    const key = row.cells[0];
+    assert.deepEqual(send(key).command, row.command);
+    assert.equal(send(key, state, true), null);
+    const filtered = rows.filter(other => other !== row);
+    assert.equal(send(key, { ...state, list: { id, rows: filtered } }), null);
+    assert.equal(send(key, { ...state, list: { id, rows: [{ ...row, enabled: false }] } }), null);
+    assert.deepEqual(send(key, { ...state, editing: true }).command, { cmd: 'press', key: { char: key } });
+    assert.deepEqual(send(key, { ...state, question: { kind: 'restart' } }).command, { cmd: 'answer', yes: false });
+    const guard = new KeyRepeatGuard();
+    const opts = { allowImePhysical: true };
+    const code = 'Key' + key.toUpperCase();
+    assert.equal(guard.shouldIgnore({ key, code }, state, opts), false);
+    assert(guard.shouldIgnore({ key: key.toLowerCase(), code, repeat: true }, scenario, opts));
+  }
+  for (const key of ['s', 'a']) {
+    assert.deepEqual(send(key).command, { cmd: 'press', key: { char: key } });
+  }
 });
 
 /// Chat and emotes use their own letters, including q to select an emote.

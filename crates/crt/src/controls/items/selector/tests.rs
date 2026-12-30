@@ -4,7 +4,7 @@ use crate::{
         tests::{assert_same, shelter, Table},
         Command, Input,
     },
-    controls::gear_testing::{check_frames, game, give, reload},
+    controls::gear_testing::{check_frames, game, give, give_unique, reload},
     mission::CampaignRules,
 };
 use crt_core::Direction;
@@ -15,13 +15,7 @@ fn select(table: &mut Table, run: &mut Session<'static>, action: &str, id: u64) 
     } else {
         run.begin_item_action(action).unwrap();
     }
-    assert!(
-        run.menu
-            .rows(&run.mission.world, run.mode)
-            .iter()
-            .any(|it| it.id == id),
-        "{action} #{id}"
-    );
+    assert!(run.line_of(id).is_ok(), "{action} #{id}");
     select_id(table, run, id);
     assert_eq!(run.menu.id, Some(id));
 }
@@ -32,7 +26,7 @@ fn inspect(table: &mut Table, run: &mut Session<'static>, id: u64) {
     assert_eq!(run.item_action(), Some("inventory_item"));
 }
 
-/// Use the scenario command and real Enter/Back events. A repeated Enter,
+/// Use the scenario command and real Enter/Back events. Opening the actions,
 /// movement or restoring the menu must never drop the highlighted item.
 #[test]
 fn scenario_inventory_examines_before_acting() {
@@ -47,14 +41,14 @@ fn scenario_inventory_examines_before_acting() {
     );
     assert_eq!(run.item_action(), Some("inventory"));
     let first = run.menu.rows(&run.mission.world, run.mode)[0];
-    check_frames(&run, |lang| vec![lang.text("살펴보기", "Examine").into()]);
+    check_frames(&run, |lang| vec![lang.text("조사", "Examine").into()]);
     desk.press(Input::Enter, &mut run);
     assert_eq!(run.item_action(), Some("inventory_item"));
     assert_eq!(run.menu.id, Some(first.id));
     check_frames(&run, |lang| {
         vec![lang.text("물품 행동", "Item actions").into()]
     });
-    desk.press(Input::Enter, &mut run);
+    desk.press(Input::Left, &mut run);
     assert_eq!(run.item_action(), Some("inventory"));
     desk.press(Input::Right, &mut run);
     desk.press(Input::Down, &mut run);
@@ -204,11 +198,95 @@ fn filtered_nearby_meal_keeps_its_warning_and_source() {
     assert!(run.menu.confirm_meal);
     let mut copy = reload(&run);
     assert_same(&run, &copy, "nearby meal warning");
+    let uneaten = copy.commands().to_owned();
     desk.press(Input::Enter, &mut copy);
+    assert!(!copy.menu.confirm_meal, "Enter says No, as in BN");
+    assert_eq!(copy.commands(), uneaten);
+    let mut copy = reload(&run);
+    desk.press(Input::Char('y'), &mut copy);
     assert!(copy.commands().ends_with(&format!(",{apple}!.")));
     let (mut replayed, _) = start();
     replayed.replay(copy.commands()).unwrap();
     assert_same(&copy, &replayed, "meal history");
+}
+
+/// What: Enter at the question before a meal answers No, and Y eats. Why: BN's
+/// `query_yn` starts on No. How: a new survivor is not thirsty, so an apple
+/// asks; answer with each key.
+#[test]
+fn a_meal_with_warnings_is_not_eaten_by_enter() {
+    let mut run = shelter();
+    let apple = give(&mut run, "apple");
+    let mut desk = Table::new(&run);
+    select(&mut desk, &mut run, "eat", apple);
+    for (key, left) in [(Input::Enter, true), (Input::Char('y'), false)] {
+        desk.press(Input::Enter, &mut run);
+        assert!(run.menu.confirm_meal);
+        desk.press(key, &mut run);
+        assert!(!run.menu.confirm_meal);
+        assert_eq!(run.mission.world.instance(apple).is_some(), left);
+    }
+}
+
+/// What: the arrows move between Yes and No at the question before a meal, and
+/// Enter gives the chosen answer. Why: BN's `query_yn` works so. How: go round
+/// both answers, close with No, and see that the next question starts on No.
+#[test]
+fn arrows_choose_the_answer_before_a_meal() {
+    let chosen = |run: &Session| {
+        let shown = crate::view::snapshot::Snapshot::for_web(run, Default::default(), Language::Ko);
+        shown.question.and_then(|it| it.chosen)
+    };
+    let mut run = shelter();
+    let apple = give(&mut run, "apple");
+    let mut desk = Table::new(&run);
+    select(&mut desk, &mut run, "eat", apple);
+    desk.press(Input::Enter, &mut run);
+    let before = run.commands().to_owned();
+    for (key, answer) in [
+        (Input::Left, 0),
+        (Input::Left, 1),
+        (Input::Right, 0),
+        (Input::Right, 1),
+        (Input::Left, 0),
+    ] {
+        desk.press(key, &mut run);
+        assert_eq!(chosen(&run), Some(answer));
+    }
+    assert_eq!(run.commands(), before);
+    assert_eq!(chosen(&reload(&run)), Some(1), "a loaded question");
+    desk.press(Input::Char('n'), &mut run);
+    assert!(!run.menu.confirm_meal);
+    desk.press(Input::Enter, &mut run);
+    assert_eq!(chosen(&run), Some(1));
+    desk.press(Input::Right, &mut run);
+    desk.press(Input::Enter, &mut run);
+    assert!(run.mission.world.instance(apple).is_none());
+    assert_eq!(run.mode, Mode::Move);
+}
+
+/// What: the question before a drink names the drink. Why: it had asked to eat
+/// the bottle, but BN's `consume` asks about what is in it. How: choose the
+/// bottle of water of a new survivor in the list of food.
+#[test]
+fn the_question_before_a_drink_names_the_water() {
+    let mut run = shelter();
+    let bottle = {
+        let world = &run.mission.world;
+        let mut carried = world.instances().filter(|it| it.position.is_none());
+        let filled = carried.find(|it| world.contents(it.id).is_some());
+        filled.expect("a filled bottle").id
+    };
+    let mut desk = Table::new(&run);
+    select(&mut desk, &mut run, "eat", bottle);
+    desk.press(Input::Enter, &mut run);
+    for (language, title) in [
+        (Language::Ko, "그래도 깨끗한 물을(를) 마실까요?"),
+        (Language::En, "Drink your clean water anyway?"),
+    ] {
+        let shown = crate::view::snapshot::Snapshot::for_web(&run, Default::default(), language);
+        assert_eq!(shown.question.expect("a question").title, title);
+    }
 }
 
 fn select_id(desk: &mut Table, run: &mut Session<'static>, id: u64) {
@@ -217,10 +295,9 @@ fn select_id(desk: &mut Table, run: &mut Session<'static>, id: u64) {
     }
 }
 
-/// An arrow in the drop list only moves its cursor. After confirmation
-/// and a reload it chooses the destination for the exact same item.
+/// The letter prompt survives a reload and refuses broken saves.
 #[test]
-fn adjacent_drop_requires_a_direction_and_organize_takes_a_letter() {
+fn organize_takes_a_letter() {
     let mut run = shelter();
     let rock = give(&mut run, "rock");
     let mut desk = Table::new(&run);
@@ -238,7 +315,17 @@ fn adjacent_drop_requires_a_direction_and_organize_takes_a_letter() {
     assert!(!invalid.valid(run.mode));
     desk.press(Input::Char('R'), &mut run);
     assert_eq!(run.mission.world.item_letter(rock), Some('R'));
-    select(&mut desk, &mut run, "drop_adj", rock);
+}
+
+/// A save from before the list of marks holds one item and may wait for its
+/// direction. After a reload it chooses the destination for the same item.
+#[test]
+fn an_adjacent_drop_of_an_older_save_still_takes_a_direction() {
+    let mut run = shelter();
+    let rock = give(&mut run, "rock");
+    let mut desk = Table::new(&run);
+    run.begin_item_action("drop_adj").unwrap();
+    select_id(&mut desk, &mut run, rock);
     desk.press(Input::Enter, &mut run);
     assert!(run.menu.aiming);
     let mut invalid = run.menu.clone();
@@ -276,10 +363,11 @@ fn adjacent_drop_requires_a_direction_and_organize_takes_a_letter() {
     );
 }
 
-/// Activate a reversible baton immediately but leave a phone's multiple
-/// actions and a grenade's fuse untouched until the player chooses the row.
+/// Activate a reversible baton immediately and pull the pin of a grenade as
+/// BN's `invoke_item` does with a single action, but leave a phone's multiple
+/// actions untouched until the player chooses the row.
 #[test]
-fn only_a_single_safe_activation_skips_the_use_picker() {
+fn only_a_single_activation_skips_the_use_picker() {
     let (mut run, ids) = game(
         CampaignRules::default(),
         &["baton", "smart_phone", "grenade_inc"],
@@ -295,21 +383,20 @@ fn only_a_single_safe_activation_skips_the_use_picker() {
     assert_eq!(run.mode, Mode::Move);
     assert!(run.commands().contains("{use-item:"));
     let before = run.commands().to_owned();
-    for &id in &ids[1..] {
-        let available = run.mission.world.item_uses();
-        let rows: Vec<_> = available.iter().filter(|entry| entry.item == id).collect();
-        if id == ids[1] {
-            assert!(rows.len() > 1);
-        } else {
-            assert_eq!(rows.len(), 1);
-        }
-        let selected = uses::row(rows[0]).unwrap();
-        run.activate_item(id).unwrap();
-        assert_eq!(run.panel().unwrap().row, Some(selected));
-        assert_eq!(run.commands(), before);
-        assert!(!run.mission.world.fuse_burning(id));
-        desk.press(Input::Esc, &mut run);
-    }
+    let phone = ids[1];
+    let available = run.mission.world.item_uses();
+    let rows: Vec<_> = available.iter().filter(|it| it.item == phone).collect();
+    assert!(rows.len() > 1);
+    let selected = uses::row(rows[0]).unwrap();
+    run.activate_item(phone).unwrap();
+    assert_eq!(run.panel().unwrap().row, Some(selected));
+    assert_eq!(run.commands(), before);
+    desk.press(Input::Esc, &mut run);
+    let grenade = ids[2];
+    assert!(!run.mission.world.fuse_burning(grenade));
+    run.activate_item(grenade).unwrap();
+    assert!(run.mission.world.fuse_burning(grenade));
+    assert_eq!(run.mode, Mode::Move);
 }
 
 /// A uses the wielded physical copy even if an identical baton occurs first
@@ -410,7 +497,9 @@ fn visible_items(run: &Session) -> Vec<(u64, Command)> {
 #[test]
 fn scenario_item_pages_follow_the_visible_filtered_rows() {
     let mut run = shelter();
-    let books: Vec<_> = (0..27).map(|_| give(&mut run, "manual_pistol")).collect();
+    let books: Vec<_> = (0..27)
+        .map(|_| give_unique(&mut run, "manual_pistol"))
+        .collect();
     let mut desk = Table::new(&run);
     let before = run.mission.world.elapsed_moves();
     for action in ["inventory", "disassemble"] {
@@ -460,7 +549,7 @@ fn scenario_inventory_tab_keeps_category_steps_separate_from_clicks() {
     let mut run = shelter();
     let first = give(&mut run, "rock");
     let apple = give(&mut run, "apple");
-    let second = give(&mut run, "rock");
+    let second = give_unique(&mut run, "rock");
     let mut desk = Table::new(&run);
     select(&mut desk, &mut run, "inventory", first);
     assert_eq!(run.mission.world.inventory_category(first), Some("rocks"));
@@ -561,7 +650,7 @@ fn inventory_sheet(run: &Session) -> serde_json::Value {
 fn scenario_inventory_sheet_clicks_select_only_the_named_copy() {
     let mut run = shelter();
     let first = give(&mut run, "manual_pistol");
-    let second = give(&mut run, "manual_pistol");
+    let second = give_unique(&mut run, "manual_pistol");
     let mut desk = Table::new(&run);
     desk.done(
         Command::Action {
@@ -607,7 +696,7 @@ fn scenario_inventory_sheet_clicks_select_only_the_named_copy() {
     desk.done(pick(&shown, first), &mut run);
     assert_eq!(run.menu.id, Some(first));
     assert_eq!(run.menu.detail_cursor(), Some(0));
-    desk.press(Input::Enter, &mut run);
+    desk.press(Input::Esc, &mut run);
     assert_eq!(run.item_action(), Some("inventory"));
     desk.press(Input::Char('/'), &mut run);
     assert!(inventory_sheet(&run)["rows"][0]["pick"].is_null());
@@ -778,13 +867,13 @@ fn shortcut(run: &Session, key: char) -> Option<Command> {
     Some(serde_json::from_value(action["pick"].clone()).unwrap())
 }
 
-/// Select two identical items by row. A delayed favorite must never affect
+/// Select two items of one type by row. A delayed favorite must never affect
 /// the other copy, and repeating the same button must not undo a saved mark.
 #[test]
 fn scenario_inventory_shortcuts_keep_favorite_focus_and_row_clicks() {
     let mut run = shelter();
     let first = give(&mut run, "rock");
-    let second = give(&mut run, "rock");
+    let second = give_unique(&mut run, "rock");
     let mut desk = Table::new(&run);
     select(&mut desk, &mut run, "inventory", first);
     desk.press(Input::Char('/'), &mut run);
@@ -826,11 +915,16 @@ fn scenario_inventory_shortcuts_keep_favorite_focus_and_row_clicks() {
     desk.press(Input::Up, &mut copy);
     assert_eq!(copy.menu.id, Some(first));
     desk.press(Input::Esc, &mut copy);
-    select(&mut desk, &mut copy, "drop", first);
+    // The drop list keeps the same key for the same mark, as in BN.
+    desk.done(Command::Action { id: "drop".into() }, &mut copy);
+    copy.menu.id = Some(first);
     assert!(shortcut(&copy, '*').is_none());
     desk.press(Input::Char('*'), &mut copy);
-    assert_eq!(copy.menu.count, Some(0));
-    assert!(!copy.mission.world.item_favorite(first));
+    assert!(copy.mission.world.item_favorite(first));
+    assert_eq!(
+        (copy.item_action(), copy.menu.id),
+        (Some("drop"), Some(first))
+    );
 }
 
 /// Use actual scenario equipment to distinguish W from w. Reopening the
@@ -860,4 +954,215 @@ fn scenario_inventory_shortcuts_only_equip_the_selected_copy() {
         desk.press(Input::Enter, &mut run);
         assert!(shortcut(&run, '*').is_none());
     }
+}
+
+/// What: the browser asks about harmful food in BN's yes/no box over the open
+/// list. Why: the list closed and a page of terminal text took its place. How:
+/// choose tainted meat, read the serialized question, say no with the button
+/// and with Esc, then yes with Y, and check that only the yes eats.
+#[test]
+fn harmful_food_asks_in_a_box_over_the_list() {
+    let mut run = shelter();
+    let meat = give(&mut run, "meat_tainted");
+    let mut desk = Table::new(&run);
+    let question = |run: &Session, language| {
+        let shown = crate::view::snapshot::Snapshot::for_web(run, Default::default(), language);
+        serde_json::to_value(shown.question).unwrap()
+    };
+    select(&mut desk, &mut run, "eat", meat);
+    assert!(question(&run, Language::En).is_null());
+    for refuse in [
+        Command::Answer { yes: false },
+        Command::Press { key: Input::Esc },
+    ] {
+        desk.press(Input::Enter, &mut run);
+        let asked = question(&run, Language::En);
+        let title = asked["title"].as_str().unwrap();
+        assert!(title.starts_with("Eat your ") && title.ends_with(" anyway?"));
+        assert!(asked["detail"].as_str().unwrap().contains("poisonous"));
+        let korean = question(&run, Language::Ko);
+        assert!(korean["title"].as_str().unwrap().ends_with("먹을까요?"));
+        let sheet = inventory_sheet(&run);
+        assert!(sheet["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["pick"].is_null()));
+        desk.done(refuse, &mut run);
+        assert!(question(&run, Language::En).is_null());
+        assert_eq!(run.item_action(), Some("eat"));
+        assert_eq!(run.mission.world.elapsed_moves(), 0);
+    }
+    desk.press(Input::Enter, &mut run);
+    desk.press(Input::Char('Y'), &mut run);
+    assert!(run.mission.world.instance(meat).is_none());
+    assert!(run.mission.world.elapsed_moves() > 0);
+}
+
+/// The window lists every action in the order of `examine_item_menu`, and the
+/// colour tells what the item allows. An apple, a garment, a book and a gun
+/// each differ in what they are good for. `+` is good, `?` may work, `-` not.
+#[test]
+fn item_actions_keep_the_order_and_the_ratings_of_bright_nights() {
+    let (mut run, ids) = game(
+        CampaignRules::default(),
+        &["apple", "jeans", "cookbook", "remington_870", "rock"],
+    );
+    run.mission.world.wield_starting_item(ids[3]).unwrap();
+    let mut desk = Table::new(&run);
+    let mut told = Vec::new();
+    for id in ids {
+        inspect(&mut desk, &mut run, id);
+        let ratings = run.item_ratings();
+        let it = run.mission.world.instance(id).unwrap();
+        let rows = details(&run.mission.world, it);
+        assert_eq!(rows.len(), ratings.len());
+        let marks = rows.iter().zip(&ratings).map(|((key, ..), rating)| {
+            let mark = match rating {
+                Rating::Good => '+',
+                Rating::Iffy => '?',
+                Rating::Cant => '-',
+            };
+            format!("{key}{mark}")
+        });
+        told.push(marks.collect::<Vec<_>>().join(" "));
+        desk.press(Input::Esc, &mut run);
+        desk.press(Input::Esc, &mut run);
+    }
+    assert_eq!(
+        told,
+        [
+            "a? R- E? W- t+ c? T- d+ u- r- D- f+ =+ ++",
+            "a? R- E- W+ t+ c? T? d+ u- r- D- f+ =+ ++",
+            "a? R+ E- W- t+ c? T- d+ u- r- D+ f+ =+ ++",
+            "a- R- E- W- w+ t+ c? T- d+ u- r? D- f+ =+ ++",
+            "a- R- E- W- t+ c? T- d+ u- r- D- f+ =+ ++",
+        ]
+    );
+}
+
+/// An action that the item does not allow says why, as BN does. The window
+/// stays open, no time passes and nothing is recorded for a replay.
+#[test]
+fn an_impossible_item_action_tells_why_and_keeps_the_window() {
+    let (mut run, ids) = game(CampaignRules::default(), &["rock"]);
+    let mut desk = Table::new(&run);
+    inspect(&mut desk, &mut run, ids[0]);
+    let before = (run.mission.world.elapsed_moves(), run.commands().to_owned());
+    for (key, told) in [
+        ('R', "is not good reading material."),
+        ('E', "You can't eat your"),
+        ('T', "You are not wearing that item."),
+        ('c', "You are not wearing that item."),
+        ('u', "You can't unload a"),
+        ('r', "You can't reload a"),
+    ] {
+        desk.press(Input::Char(key), &mut run);
+        assert_eq!(run.item_action(), Some("inventory_item"), "{key}");
+        let (_, last) = run.visible_messages().next().unwrap();
+        let text = last.message.text(Language::En);
+        assert!(text.contains(told), "{key}: {text}");
+    }
+    let after = (run.mission.world.elapsed_moves(), run.commands().to_owned());
+    assert_eq!(before, after);
+}
+
+/// `+` makes a pickup rule for the item type and `-` takes it away. Both show
+/// the inventory again, and the list offers the other one afterwards.
+#[test]
+fn the_item_window_adds_and_removes_a_pickup_rule() {
+    let (mut run, ids) = game(CampaignRules::default(), &["rock"]);
+    let mut desk = Table::new(&run);
+    for key in ['+', '-', '+'] {
+        inspect(&mut desk, &mut run, ids[0]);
+        let it = run.mission.world.instance(ids[0]).unwrap();
+        let offered: Vec<_> = details(&run.mission.world, it)
+            .into_iter()
+            .filter(|(key, ..)| matches!(key, '+' | '-'))
+            .collect();
+        assert_eq!(offered.len(), 1);
+        assert_eq!(offered[0].0, key);
+        desk.press(Input::Char(key), &mut run);
+        assert_eq!(run.item_action(), Some("inventory"));
+        let (_, last) = run.visible_messages().next().unwrap();
+        let text = last.message.text(Language::En);
+        assert!(text.ends_with("character pickup rules."), "{text}");
+        desk.press(Input::Esc, &mut run);
+    }
+    let world = &run.mission.world;
+    let kind = world.instance(ids[0]).unwrap().kind;
+    assert!(crate::controls::pickup_rules::rule_of(world, kind).is_some());
+}
+
+/// What: a drink in the list of food has its own name, the servings left and
+/// the volume of one serving. Why: the row had the name and size of the bottle,
+/// while BN writes "clean water (plastic bottle) (2/2)" and 0.25L. How: read
+/// the row of a new survivor's bottle in both languages and drink one serving.
+#[test]
+fn a_drink_is_listed_by_its_name_and_servings() {
+    let mut run = shelter();
+    let bottle = {
+        let world = &run.mission.world;
+        let mut carried = world.instances().filter(|it| it.position.is_none());
+        let filled = carried.find(|it| world.contents(it.id).is_some());
+        filled.expect("a filled bottle").id
+    };
+    let row = |run: &Session, language| {
+        let shown = crate::view::snapshot::Snapshot::for_web(run, Default::default(), language);
+        let sheet = serde_json::to_value(shown.inventory).unwrap();
+        let mut rows = sheet["rows"].as_array().unwrap().iter();
+        let id = bottle.to_string();
+        rows.find(|row| row["id"] == id)
+            .expect("the bottle")
+            .clone()
+    };
+    let mut desk = Table::new(&run);
+    for left in ["2/2", "1/2"] {
+        select(&mut desk, &mut run, "eat", bottle);
+        for (language, name) in [
+            (Language::En, "clean water (plastic bottle)"),
+            (Language::Ko, "깨끗한 물 (플라스틱 병)"),
+        ] {
+            let row = row(&run, language);
+            assert_eq!(row["name"], name);
+            assert_eq!(row["quantity"], left);
+            assert_eq!(row["figures"][4], "0.25L");
+        }
+        desk.press(Input::Enter, &mut run);
+        desk.press(Input::Char('y'), &mut run);
+    }
+}
+
+/// What: the line under a list names a drink as its row does. Why: the row said
+/// "clean water (plastic bottle)" and the line "plastic bottle". How: select a
+/// new survivor's bottle in the list of carried things, read the line about
+/// dropping it, open its actions and read their heading.
+#[test]
+fn the_line_under_a_list_names_the_drink() {
+    let mut run = shelter();
+    let bottle = {
+        let world = &run.mission.world;
+        let mut carried = world.instances().filter(|it| it.position.is_none());
+        let filled = carried.find(|it| world.contents(it.id).is_some());
+        filled.expect("a filled bottle").id
+    };
+    let named = |run: &Session, mark: [&str; 2]| {
+        let korean = crate::translate::Tongue::bundled_korean();
+        for (language, mark, name) in [
+            (Language::En, mark[0], "clean water (plastic bottle)"),
+            (korean, mark[1], "깨끗한 물 (플라스틱 병)"),
+        ] {
+            let color = false;
+            let frame = View { language, color }.frame(run, 80, 24);
+            let mut lines = frame.lines().skip_while(|line| !line.contains(mark));
+            let near = [lines.next(), lines.next()].map(Option::unwrap_or_default);
+            assert!(near.concat().contains(name), "{frame}");
+        }
+    };
+    run.replay(&format!(";{bottle}")).unwrap();
+    named(&run, ["Drop ×1", "버리기 ×1"]);
+    let mut desk = Table::new(&run);
+    desk.press(Input::Esc, &mut run);
+    inspect(&mut desk, &mut run, bottle);
+    named(&run, ["Item actions", "물품 행동"]);
 }

@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use crt_core::{
     parallel::{par_map_range, Options, PoolKind},
     vehicles::Vehicle,
-    Direction, DisplayedPart, Gaze, Item, Point, World,
+    Definition, Direction, DisplayedPart, Gaze, Item, Point, World,
 };
 
 use super::{
@@ -54,6 +54,40 @@ pub(super) struct RawSprite<'a> {
     id: &'a str,
     glyph: char,
     links: u8,
+}
+
+/// Whether two equal things, or two of one group such as the counters and the
+/// sink of a kitchen, join their pictures. BN lets a group decide alone.
+pub(super) fn joined(here: &Definition, next: &Definition) -> bool {
+    here.id == next.id || (here.connect_group.is_some() && here.connect_group == next.connect_group)
+}
+
+/// What furniture that stands alone puts its back to.
+pub(super) fn wall(def: &Definition) -> bool {
+    ["WALL", "WINDOW", "DOOR"]
+        .iter()
+        .any(|&flag| def.flags.contains(flag))
+}
+
+/// Whether a seat on this square turns to a workbench.
+pub(super) fn aligns((ground, object): (Option<&Definition>, Option<&Definition>)) -> bool {
+    [ground, object]
+        .into_iter()
+        .flatten()
+        .any(|def| def.flags.contains("ALIGN_WORKBENCH"))
+}
+
+/// The turn of furniture without equal neighbors in bits 4 and 5, from the
+/// sides with a workbench, which it faces, or else with a wall behind it.
+/// BN cata_tiles::get_tile_values_with_ter.
+pub(super) fn aligned(benches: u8, walls: u8) -> u8 {
+    let turn = match if benches == 0 { walls } else { benches } {
+        4 | 14 => 2,
+        2 | 5 | 6 | 7 => 1,
+        8 | 12 | 13 => 3,
+        _ => 0,
+    };
+    (if benches == 0 { turn } else { (turn + 2) % 4 }) << 4
 }
 
 pub(super) struct RawContents<'a> {
@@ -258,12 +292,23 @@ impl<'s, 'a> Seen<'s, 'a> {
         let catalog = self.world().map().catalog();
         ids.iter()
             .filter_map(|id| {
+                if let Some(mutation) = id.strip_prefix("mutation_") {
+                    let mutation = mutation.strip_prefix("active_").unwrap_or(mutation);
+                    let kinds = catalog.overlay_kinds(mutation);
+                    let style = TileStyle {
+                        kinds,
+                        ..TileStyle::default()
+                    };
+                    return (!style.kinds.is_empty()).then(|| (id.clone(), style));
+                }
                 let look = catalog.tile_look(id)?;
                 let style = TileStyle {
                     tiles: look.tiles.clone(),
                     glyph: look.symbol,
                     color: map_colors(&look.color).0,
                     walk: crt_core::Map::plain_footing(catalog, id),
+                    roof: catalog.terrain(id).is_some_and(|t| t.roof.is_some()),
+                    kinds: Vec::new(),
                 };
                 Some((id.clone(), style))
             })
@@ -351,11 +396,27 @@ impl<'s, 'a> Seen<'s, 'a> {
         let furniture = cell.furniture.map(|def| RawSprite {
             id: &def.id,
             glyph: def.symbol,
-            links: self.links(at, |_, next| {
-                map.at(next)
-                    .and_then(|c| c.furniture)
-                    .is_some_and(|f| f.id == def.id)
-            }),
+            links: {
+                let near = |next: Point| map.at(next).map(|c| (c.terrain, c.furniture));
+                let links = self.links(at, |_, next| {
+                    near(next).is_some_and(|(_, f)| f.is_some_and(|f| joined(def, f)))
+                });
+                let side = |square: &dyn Fn(&Definition, Option<&Definition>) -> bool| {
+                    self.links(at, |_, next| near(next).is_some_and(|(t, f)| square(t, f)))
+                };
+                let bench = |f: &Definition| map.catalog().is_workbench(&f.id);
+                match links {
+                    0 => aligned(
+                        if aligns((Some(cell.terrain), Some(def))) {
+                            side(&|_, f| f.is_some_and(bench))
+                        } else {
+                            0
+                        },
+                        side(&|t, f| wall(t) || f.is_some_and(wall)),
+                    ),
+                    _ => links,
+                }
+            },
         });
         Some(RawCell::Shown {
             at,
@@ -457,14 +518,15 @@ impl<'s, 'a> Seen<'s, 'a> {
         })
     }
 
-    pub fn npcs(&self) -> impl Iterator<Item = Resident> + '_ {
+    pub fn npcs<'b>(&'b self, ids: &'b mut Ids) -> impl Iterator<Item = Resident> + 'b {
         self.world()
             .npcs()
             .filter(|n| n.zone == self.zone() && n.alive() && self.sees(n.position))
-            .map(|n| Resident {
+            .map(move |n| Resident {
                 at: n.position,
                 seed: n.id,
                 hostile: n.hostile,
+                figure: self.resident_figure(n.id, ids),
             })
     }
 
@@ -486,21 +548,9 @@ impl<'s, 'a> Seen<'s, 'a> {
     }
 
     pub fn avatar(&self, ids: &mut Ids) -> Avatar {
-        let world = self.world();
         Avatar {
-            at: world.player(),
-            female: self
-                .game
-                .mission
-                .character()
-                .is_some_and(|profile| profile.female),
-            worn: world
-                .worn_armor_ids()
-                .filter(|&id| !super::layers::sort::hidden(world, id))
-                .filter_map(|id| world.instance(id))
-                .map(|it| ids.id(world.item_id(it.kind)))
-                .collect(),
-            wielded: world.weapon().map(|item| ids.id(world.item_id(item))),
+            at: self.world().player(),
+            figure: self.own_figure(ids),
         }
     }
 

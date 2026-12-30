@@ -26,6 +26,8 @@
   would compile again. `crt-core/src/save_formats.rs` compiles it once for the save types. Add a
   large type there when many test files read or write it.
 - Keep BN map rules in `crt-core`. Keep terminal I/O, controls and the relay scenario in `crt`.
+- Exercise a changed wait prompt in `crates/scripts/web-bn-wait.mjs`.
+  Check the clock when the question opens and again after the answer.
 - Test the documented gateway setup with disposable certificates. Check that a failed
   directory creation or a wrong issuer stops setup. Duplicate invites and failed
   cancellations must leave the active access file and permissions unchanged.
@@ -92,6 +94,9 @@
   placing special driveways. At seed 42, check the dark side of an evac
   shelter wall, open and close the east curtain and remove it only once.
   Count the four nail charges, take two and verify the two left after saving.
+  Delay the reply to Apply in the pickup quantity dialog. Press Enter,
+  Escape and Down once its controls are disabled. Only the quantity command
+  may be sent. Check the keys again after the dialog closes.
   After `merge_rounds` combines physical stacks, count `loose_rounds` on
   the surviving ids. Check both ammunition and stones, including a reload.
   Walk over a stack before picking it up. New web starts leave it in place
@@ -103,9 +108,21 @@
   replay with a checkpoint. They are saved but do not record a key.
   Repeat with two items underfoot and a split stack before a neighboring
   pickup. Replay only the items taken before the interruption.
+  For a blocked safe-mode step, check the enemy name and both current keys
+  on the map and in P. A new survivor without language files must see the
+  same Korean name in the warning and the nearby list. Reload before moving.
   Check zero, one and multiple adjacent targets with automatic selection on
   and off. Compare clicks and keys across an area boundary and inspect the
   exact stack, action time and original square after crossing back.
+  Dismantle a shelter sheet and mark the rags and thread. Check the
+  clock and remaining charges for full and partial selections, then replay
+  an older save that collected each rag individually. To fill the bag after
+  disassembly, take off the second sheet. Starting gear requires turn zero.
+  With the knife in hand, request nine rags plus the thread, then ten
+  plus the thread from the same save. Only the second request asks about
+  the rags. Cancel either question and check the thread is already stored.
+  After a swap, drop the whole pile and split it again. Compare the charges,
+  mass and volume and replay an older command that took just nine.
   Cycle z and Z on the map, in look mode and while aiming. Repeat keydown
   before keyup to check held zoom. Hold a prompt key through dismissal, then
   check the position and action count on the next reply. Test wheel and
@@ -170,6 +187,15 @@
   walk across a boundary, stop it and send a delayed stride. Reload and
   compare the position, clock and recorded steps with manual movement.
   Watchers must not receive the preview or the upcoming steps.
+  During a W walk, decline a stop and press Esc again before moving.
+  Send the first answer again. The new question must stay open, and a
+  queued stride must leave the position and clock unchanged.
+  In `web-bn-walking.mjs`, check that Esc keeps the pending route.
+  Release delayed strides after the player confirms the stop.
+  In a terminal, compare the save at a W question with the save on the
+  same open chart. The mode persists, the preview and question do not.
+  Compare the final timed walk with a manual trip, including a narrow
+  terminal and a held answer key.
   Tap E, P and c on a 320×568 display with an active danger note.
   Wrap past both ends with the arrows and skip disabled rows. A literal
   period must not confirm a highlighted item. Compare a right click on
@@ -272,6 +298,8 @@
   Check that a fifth guest character cannot replace any of the first four.
   Make sure the browser can resume those characters and delete the session.
   Previews omit the name. Check it in the overview and the first checkpoint.
+  Cancel a draft discard after a delayed preview rebuilds the selected trait.
+  Check that the replacement row receives keyboard focus.
   Check the sixth row (Continue) at 320×568 and use the keyboard to reach
   every choice in a landscape window only 300 pixels tall.
 - Compare the full decimal value of `u64::MAX` in the creation form, the
@@ -295,8 +323,8 @@
   the surface stairs clear and verify all three cows on the actual starting
   floor before play, after a turn and after reloading.
 - Check the Bionic Lab-tech in the Lab Patient scenario with seed 42.
-  The chemistry set's battery overflows the starting outfit and must reach the
-  underground floor without occupying the surface stairs.
+  The chemistry set starts with its battery inside. In older saves the loose
+  battery must reach the underground floor without occupying the surface stairs.
 - When testing a hunt with a kill by another creature, enable a source of
   non-player deaths before the first turn and restore the parked target map.
   Open the journal at the hunt and again beyond it. Check both objectives
@@ -304,8 +332,23 @@
   before crossing regions in a test. Arrival at turn zero is world setup.
 - Compare the heist crew's actual rifle, inserted drum and rounds after
   reloading. A magazine can be the first item in a nested weapon group.
+- Test the Police Officer's first f and Enter before handling any items.
+  Reload before and after drawing. The original holster, gun and magazine
+  ids must survive, and an older save must keep its loose pistol.
+  Find the carried radio, flashlight and tazer by position and type. The map
+  can have other copies. Check that each device contains a 300-charge cell.
+  Turn on the flashlight after loading and check all three charge levels.
+  Older saves keep their loose cells even when both magazines are pouched.
+  Check that draw numbers are visible in the desktop menu and still
+  select the same guns after filtering. The menu hides its cursor.
 - Wield a gun as the Bionic Gangster before testing the Shotgun Arm's
   empty-hand check. Account for all 20 shells across firing and resume.
+- For the Police Sniper, check the M24's five loaded rounds and the
+  separate 20-round pack before drawing. Fire once, reload and reopen the
+  save. An older save must keep its empty M24 and both loose packs.
+  Check that the hip holster precedes the back holster on a new survivor.
+  Enter and 1 draw the USP. Filtering to the M24 keeps 2. An earlier
+  checkpoint keeps the order in which its holsters were worn.
 - Check both outfits for each profession with `all_scenario_outfits_match_bn_and_reload`.
   The Survivor starts empty-handed. The shower victim holds the issued
   soap, and a second bar cannot assume its identity in a save.
@@ -414,6 +457,10 @@
   waiting and resuming in a different process. Preserve spaces inside inventory searches.
 - Select a partial stack on the first row and sort again before dropping it. The chosen
   quantity must stay with its physical id, even after reloading.
+  For loose charges, check the partial mark and quantity in the terminal and browser.
+  Drop one of two curtain nails with Right and Enter separately. Replay an older
+  `*1.` command and verify that it still drops a whole pack. Save with P
+  before confirmation too. Restore a legacy full mark and a new partial mark twice.
 - Check loose `NO_DROP` items in manual survival as well as automatic pickup. Without
   a container, `bio_laser_gun` can permanently occupy the jacket's entire storage.
 - Test pickup, drop, movement and explicit open separately. In BN a locked safe
@@ -427,6 +474,9 @@
 - When an item conversion changes whether food spoils, reload the
   result after cooling. Stable items cannot carry pre-import rot or a
   temperature correction, even when their former contents were perishable.
+- Test BN rot in both the core and the checkpoint CLI. A perishable can
+  start at `-1`. Use a value below `i32::MIN` to check that a rejected
+  import leaves a previous save intact.
 - Compare a rigid bottle's remaining capacity directly when the other vessel is empty.
   A failed pour from an empty source says nothing about the receiving bottle.
 - Check v0.13.0 saves against their original rule fields. After saving again, verify
@@ -497,6 +547,14 @@
   the changes, while a shared-HP mission can still finish.
 - When checking a resumed shot, read the inserted magazine number and rounds
   from the gun. It becomes a separate inventory row only after unloading.
+- Check both spare magazines of a new Police Officer in the worn leg
+  pouch. Fire once, reload from the second row and resume. Compare the
+  three magazine ids and round counts with earlier loose and packed saves.
+  Check space for the old magazine before removing the spare. Compare
+  Esc in the source list and at ejection. For a full-bag restore test,
+  enable manual pickup after equipping the character and set the same
+  rule on a fresh, unplayed world for restore. Two .45 ACP packs cover
+  35 rounds, since each pack holds 30.
 - While testing a return trip, distinguish a crossing from a step. Stepping
   onto a dropped weapon collects it in automatic mode. Crossing directly
   onto the same tile leaves the weapon there for deliberate pickup.
@@ -593,6 +651,8 @@
   and parse the seed separately from the F1 hint in `--overmap` output.
 - Imported BN vehicles on the map start unfolded. Restore a physical
   vehicle with cargo and compare the cargo ids and mounts after restart.
+  A held cart can have the grip on the frame and the items in the basket.
+  Check the part numbers separately, then release the cart and reload again.
 - Link each isolated verification tree directly to the checkout data.
   Moving or retiring an earlier worktree must not hide inputs mid-test.
 - Keep named field targets on their assigned map. Ordinary actors in
@@ -807,6 +867,12 @@
   turn, since a silent step can move the rider without a footstep event.
 - Place test equipment on an accessible neighboring square before pickup.
   Initial item placement rejects the survivor’s square.
+  Use the shelter from `web::creation::tests::travel` for capacity prompts.
+  The shelter in `client::tests` starts with automatic pickup. Check both
+  question stages before and after a save, including the item in hand.
+  Compare physical terminal `g` with the browser's `pickup` action in a
+  manual scenario. Check a typed quantity and a saved mark separately
+  from the comma list and from old `g` replays that use physical ids.
 - When testing mission rewards, reject a second hand-in and compare
   the saved bytes as well as the report. Activate combat before hazard
   fields in tests that ride an animal received as a mission reward.
@@ -991,6 +1057,9 @@
 - For a BN import round trip through a screen, prepare the mission,
   activate the imported compatibility data and then activate the start
   before creating the session. The checkpoint needs the original input.
+- For each `restore_snapshot` in a test, build or clone a fresh initial
+  world with the same rules. A world that has spent moves cannot load
+  the next checkpoint, even when it produced the first one.
 - Test an imported power network by changing a cable endpoint and a
   single joule of the initial battery state. Reload must reject each edit
   even if the current network can still supply the same consumers.
@@ -1022,9 +1091,14 @@
   before the assigned one. Reload between those attacks. In a deferred
   submap spawn, distinguish the saved center from a member's final square.
   Check the original mission UID on that member after entering the map.
+- `Vehicle::mount_at` converts a square to an offset even on another
+  vehicle. Put a rider on a second parked vehicle when testing who
+  moves with a vehicle that turns or advances.
 - Test a native monster in an intact vehicle aisle, then on a broken
   aisle and on a bare frame. The SWAT truck can contain a living zombie
   when importing an unrelated mission on a different map.
+- Test a mount that reaches a parked vehicle across a saved area border.
+  Keep the neighbor in place and check a collision within one area separately.
 - At 56 columns, verify the last digit of the mission counter in the
   52-cell journal row and the 54-cell chart with signed overmap coordinates.
 - Check BN prefix matches with the complete base id, a suffixed id and
@@ -1035,7 +1109,7 @@
   `world.in_wave(gates::ITS_PACKAGE)`, or the same of a `BnSave`. Never write
   a wave number or `gates::OPEN` in a rule, and never add a flag, a
   `CampaignRules` variant or a `Revision` for one. Only a release changes
-  gates: it gives the finished ones their number, raises `OPEN`, raises the
+  gates: it gives the finished ones their number, raises `OPEN`, names there the last commit of the old release, raises the
   workspace version in `Cargo.toml` and `Cargo.lock` and appends one row to
   `RELEASES` in `crt-core/src/world/rules.rs`. Keep state that a new rule
   needs out of the snapshot while it is empty.
@@ -1281,6 +1355,9 @@
 - In a single imported submap, count the 12×12 saved tiles separately
   from the surrounding rock. For a miss through the aimed square, target
   the smaller rider. A horse fills the entire square.
+- In a shot at a neutral resident, compare a live refusal, an accepted shot and a
+  blocked old sight key at the end of a save. Reload and replay each. A bystander
+  entering the line of fire must still stop an aimed shot after confirmation.
 - An immobile monster can fire. Check range on a diagonal using the world's
   distance option and shoot through a creature with a lower spawn slot.
   A miss passing through the aimed square must never reroll against it.
@@ -1320,6 +1397,8 @@
   Mark its lifecycle `Fate` and make the restore validator check the mark.
 - `World::pickup` refuses for lack of room only with `manual_pickup`. A
   test of a refused pickup must enable it and resume with the same rule.
+  Run the full terminal smoke test after changing the default. In the pet
+  bag menu, offer a worn pack only if the other gear still fits without it.
 - The movement panel prints four commands per 52-column row and cuts the
   last one. Keep a command label short and check it at 56×21 in Korean.
 - Prove each refusal test fails without its guard. Mounting moves the

@@ -1141,6 +1141,9 @@ pub struct WirePlan {
     pub to: Node,
     pub connected: bool,
     pub units: u16,
+    /// The tiles of the network here and of the one there.
+    #[serde(skip)]
+    pub sizes: [u16; 2],
     pub meter: bool,
     /// Power needed when no carried voltmeter can do the job.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1168,19 +1171,19 @@ impl World<'_> {
             {
                 return None;
             }
+            let size = |root| net.roots.values().filter(|&&r| r == root).count() as u16;
+            let sizes = [size(current), size(other)];
             let units = if current == other {
                 0
             } else {
-                net.roots
-                    .values()
-                    .filter(|&&r| r == current || r == other)
-                    .count() as u16
+                sizes[0] + sizes[1]
             };
             return Some(WirePlan {
                 from,
                 to,
                 connected,
                 units,
+                sizes,
                 meter,
                 bionic_cost_j,
             });
@@ -1217,6 +1220,7 @@ impl World<'_> {
             to,
             connected,
             units,
+            sizes: [left_size, right_size],
             meter,
             bionic_cost_j,
         })

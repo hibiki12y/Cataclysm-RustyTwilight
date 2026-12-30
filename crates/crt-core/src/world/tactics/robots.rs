@@ -170,7 +170,11 @@ impl World<'_> {
         if uncanny || deft {
             return Ok(ArrestOutcome::SlippedOut);
         }
+        let held = self.weapon_instance();
         self.items.equip_weapon(Some(cuffs));
+        if let Some(old) = held {
+            self.put_away_drink(old);
+        }
         let charge = self.tool_capacity(cuffs);
         // Without the rules of the combat tools the cuffs are inert.
         let _ = self.activate_ehandcuffs(cuffs, charge);
@@ -472,7 +476,11 @@ fn perform_riotbot(world: &mut World<'_>, turn: &Turn<'_>, _plan: &Plan) -> Perf
             }
             if let Some(kind) = world.map.catalog().item_kind("e_handcuffs") {
                 if let Ok(cuffs) = world.insert_items(kind, 1, None) {
+                    let held = world.weapon_instance();
                     world.items.equip_weapon(Some(cuffs));
+                    if let Some(old) = held {
+                        world.put_away_drink(old);
+                    }
                     let charge = world.tool_capacity(cuffs);
                     // Without the rules of the combat tools the cuffs are
                     // inert, as older saves recorded them.
@@ -488,7 +496,7 @@ fn perform_riotbot(world: &mut World<'_>, turn: &Turn<'_>, _plan: &Plan) -> Perf
         }
         world.set_attack_memory(turn.slot, "RIOTBOT", Some(&state));
         return Performed::Saying(AttackText::new(
-            "로봇이 당신을 정밀 스캔합니다.",
+            "로봇이 당신의 신원을 확인합니다.",
             "The robot carefully scans you.",
         ));
     }
@@ -556,7 +564,7 @@ fn prepare_flamethrower(world: &World<'_>, turn: &Turn<'_>) -> Option<Plan> {
     })
 }
 
-fn trace_line(from: Point, to: Point) -> Vec<Point> {
+pub(super) fn trace_line(from: Point, to: Point) -> Vec<Point> {
     let mut points = Vec::new();
     let (mut x0, mut y0) = (i32::from(from.x), i32::from(from.y));
     let (x1, y1) = (i32::from(to.x), i32::from(to.y));

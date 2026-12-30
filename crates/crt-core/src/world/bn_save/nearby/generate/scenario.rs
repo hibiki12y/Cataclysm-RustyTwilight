@@ -56,7 +56,7 @@ impl<'a> World<'a> {
         maps: &MapLibrary,
         start: ScenarioStart<'_>,
     ) -> Result<(Self, StartSite)> {
-        Self::new_scenario_with_outfits(data, maps, start, true)
+        Self::new_scenario_with_outfits(data, maps, start, true, false)
     }
 
     /// Earlier web games issued a loose item for a wearable holder. Choose
@@ -66,6 +66,7 @@ impl<'a> World<'a> {
         maps: &MapLibrary,
         start: ScenarioStart<'_>,
         scenario_outfits: bool,
+        single_layers: bool,
     ) -> Result<(Self, StartSite)> {
         let seed = start.seed;
         let mut plan = ScenarioMap::find(data, seed, start.location, start.bordered)?;
@@ -107,6 +108,7 @@ impl<'a> World<'a> {
         }));
         world.zones.active = Some(world.initial_zone_id().into());
         world.enable_wave(start.wave)?;
+        world.set_single_layers(single_layers);
         world.set_survivor(start.survivor)?;
         world.seed_combat(seed);
         area.settle(&mut world, &spawns, true)?;
@@ -149,7 +151,7 @@ impl<'a> World<'a> {
     ) -> Option<Arc<crate::world::senses::EdgeArea>> {
         let source = self.unsaved.as_ref()?;
         source.atlas.scenario.as_ref()?;
-        source.previews.area(origin, self.sight_shape(), || {
+        source.previews.area(origin, self.optics(), || {
             let area = Nearby::blank(origin);
             let mut map = area.map(self.map.catalog(), true).ok()?;
             area.draw(&mut map, maps, &source.atlas, source.seed).ok()?;
@@ -187,6 +189,16 @@ impl<'a> World<'a> {
     /// Look up a generated tile without generating anything for a view.
     pub fn scenario_terrain(&self, at: Abs) -> Option<&str> {
         self.scenario_map()?.label(at)
+    }
+
+    /// The buildings at the surface of the overmaps close to a tile.
+    pub(in crate::world) fn scenario_landmarks(
+        &self,
+        near: [i32; 2],
+        radius: i32,
+    ) -> impl Iterator<Item = ([i32; 2], &str)> + '_ {
+        let map = self.scenario_map().into_iter();
+        map.flat_map(move |map| map.landmarks(near, radius))
     }
 
     /// Keep the OMT rotations for NPCs, vehicles and mission objectives.

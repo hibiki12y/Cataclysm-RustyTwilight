@@ -7,6 +7,7 @@ pub(in crate::world) use fields::roll_remainder;
 mod hazards;
 pub(in crate::world) use hazards::penetrates;
 pub use hazards::FungalInfection;
+pub use hazards::{StepDanger, StepWarning};
 mod parked;
 mod physiology;
 mod radiation;

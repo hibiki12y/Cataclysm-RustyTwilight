@@ -101,6 +101,13 @@ pub(super) struct Illness {
 #[derive(Clone, Copy, Default, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::world) struct SurvivorEffects {
+    /// BN records the time left when saving, even if the clock was set earlier.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(in crate::world) alarm_seconds: Option<u32>,
     /// A change of mount between the last stat refresh and a BN save.
     #[serde(
         default,

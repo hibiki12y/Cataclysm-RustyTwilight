@@ -31,6 +31,16 @@ impl Disease {
             && self.recover_seconds <= MAX
     }
 
+    pub(super) fn dosed(self, medicine: Medicine) -> bool {
+        let left = match medicine {
+            Medicine::WeakAntibiotic => self.weak_antibiotic_seconds,
+            Medicine::Antibiotic => self.antibiotic_seconds,
+            Medicine::StrongAntibiotic => self.strong_antibiotic_seconds,
+            Medicine::Antiparasitic => 0,
+        };
+        left > 0
+    }
+
     fn elapse(&mut self, seconds: u32) {
         for timer in [
             &mut self.weak_antibiotic_seconds,

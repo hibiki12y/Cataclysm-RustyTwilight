@@ -40,6 +40,7 @@ mod floors;
 pub use floors::NativeStairPush;
 mod generate;
 pub(in crate::world::bn_save) use generate::Atlas;
+pub use generate::LiftFloor;
 pub(in crate::world) use generate::{Unsaved, UnsavedState};
 mod residents;
 mod source;
@@ -77,6 +78,13 @@ pub(super) struct Nearby {
     actors: actors::Actors,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     boarding: Option<boarding::Boarding>,
+    /// Initial grip on the starting floor, after separating racked vehicles.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    grab: Option<crate::vehicles::VehicleGrab>,
     pub(super) fleet: Vec<vehicles::Parked>,
     pub(super) ground: Vec<(Point, Vec<StartingItem>)>,
     /// Safe-reference map for the starting area's ground items. `None` marks
@@ -361,6 +369,7 @@ impl Nearby {
             carried: vec![],
             actors: Default::default(),
             boarding: None,
+            grab: None,
             fleet: vec![],
             extras: None,
             fish_traps: Vec::new(),
@@ -867,6 +876,7 @@ impl BnSave {
         let links = save
             .wave
             .is_some_and(|wave| wave.reaches(crate::world::gates::B_VEHICLE_LINKS));
+        let mut parking = vehicles::Parking::new(&area, &floors, player, &body["player"]);
         let position =
             area.resolve_boarding(&mut floors, &body["player"], player, links, &mut inventory)?;
         if links {
@@ -877,6 +887,7 @@ impl BnSave {
         }
         let mut monsters = Budget::new(ImportLimit::Monsters);
         for current in std::iter::once(&mut area).chain(&mut floors) {
+            parking.place(current, position, &mut inventory)?;
             current.place_queued_spawns(position, &mut inventory, &mut monsters)?;
             current.place_hordes(position, &mut inventory, &mut monsters)?;
         }
@@ -949,6 +960,12 @@ impl BnSave {
             preview.enable_tank_liquids()?;
         }
         save.populate_nearby(&mut preview)?;
+        // A survivor moved out of an invalid seat must not grab a different
+        // vehicle at the same offset from their new position.
+        if position == player {
+            save.nearby.as_mut().expect("starting floor").grab =
+                vehicles::saved_grab(&preview, &body["player"]);
+        }
         let nodes = save.wiring.as_ref().map(|w| w.nodes.clone());
         let (entry, cable) = preview.unlinked_grids(&nodes.unwrap_or_default());
         if entry {

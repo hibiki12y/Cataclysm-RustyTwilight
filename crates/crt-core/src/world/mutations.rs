@@ -6,6 +6,7 @@ mod allergies;
 mod armor;
 pub(in crate::world) mod attacks;
 mod effects;
+mod newcomer;
 mod perks;
 mod phobias;
 pub(in crate::world) mod powers;
@@ -14,6 +15,7 @@ mod purification;
 use super::{gates, World};
 use crate::{random::Random, Catalog, Item, Mutagen, Mutation, MutationEffects};
 use anyhow::{ensure, Context, Result};
+pub use newcomer::Newcomer;
 use powers::BodyState;
 pub use powers::{BodyPower, Meal, NectarReport, ShellForm, SLIMESPRING_HEMMED_IN};
 use progression::DoseEvent;
@@ -207,9 +209,7 @@ impl Mutations {
             on.retain(|id, _| self.active.contains(id));
         }
         self.resumed.retain(|id, _| self.active.contains(id));
-        if self.progression.is_some() {
-            self.update_modifiers(data);
-        }
+        self.update_modifiers(data);
         self.is_tiny = self
             .active
             .iter()
@@ -416,6 +416,7 @@ impl<'a> World<'a> {
         };
         state.rebuild(data)?;
         self.mutations = Some(state);
+        self.recalc_health();
         self.resize_reserve();
         self.invalidate_visibility();
         self.observe();
@@ -437,6 +438,7 @@ impl<'a> World<'a> {
         state.imported.clone_from(imported);
         state.spell_classes.clone_from(spell_classes);
         state.rebuild(data)?;
+        self.recalc_health();
         self.invalidate_visibility();
         self.observe();
         Ok(())
@@ -581,6 +583,7 @@ impl<'a> World<'a> {
                 self.displace_mutation_gear();
             } else {
                 state.dose(data, dose);
+                self.recalc_health();
                 self.resize_reserve();
             }
             self.invalidate_visibility();

@@ -165,6 +165,11 @@ impl NativeStates {
         taint::stack_alike(self.get(a), self.get(b))
     }
 
+    pub(super) fn same_but_letter(&self, a: u64, b: u64) -> bool {
+        let plain = |id| super::marks::without_letter(self.get(id)?);
+        taint::stack_alike(plain(a).as_ref(), plain(b).as_ref())
+    }
+
     pub(super) fn import_ground(&mut self, incoming: Self, offset: u64) {
         self.running
             .extend(incoming.running.into_iter().map(|id| id + offset));
@@ -496,13 +501,16 @@ impl World<'_> {
             .item_definition(kind)
             .is_some_and(|def| def.liquid && def.count_by_charges);
         let mut state = self.item_state(id).cloned().unwrap_or_default();
-        let running = state.running;
+        let running = (state.running, state.loaded_cell);
         change(&mut state);
         ensure!(
             !loose || state.only_taint() || self.genome_dna(kind),
             "a loose liquid has no state of its own"
         );
-        ensure!(state.running == running, "only a use switches a tool");
+        ensure!(
+            (state.running, state.loaded_cell) == running,
+            "only a use switches a tool"
+        );
         ensure!(
             state.carried_damage == 0
                 && (!state.carries_wear() || self.in_wave(crate::world::gates::B_EXACT_WEAR)),
@@ -853,6 +861,44 @@ mod tests {
         old.items.native.insert(id, labeled("Ada").unwrap());
         old.note_own_pickups([id]);
         assert!(old.own_pickups().is_empty());
+    }
+
+    /// What: a report of picked up nails has their number, not one for the
+    /// pack. Why: BN's `show_pickup_message` adds up `item::count`, the charges
+    /// of such items. How: take four nails by hand, then two packs of them and
+    /// a hammer by a step onto their square.
+    #[test]
+    fn a_pickup_counts_the_charges_of_a_pack() {
+        let counts = |w: &World| {
+            let taken = w.last_pickups().iter();
+            let mut counts: Vec<_> = taken
+                .map(|&(kind, n)| (w.item_id(kind).to_owned(), n))
+                .collect();
+            counts.sort();
+            counts
+        };
+        let nails = |n| pack("nail", n, "");
+        let mut w = game();
+        let ids = w.place_bn_stack(HERE, &[nails(4)]).unwrap();
+        assert!(matches!(
+            w.apply(Action::Pickup(ids[0])),
+            Outcome::PickedUp(_)
+        ));
+        assert_eq!(counts(&w), [("nail".to_owned(), 4)]);
+
+        let mut w = game();
+        w.set_manual_pickup(false);
+        let hammer = StartingItem {
+            charges: None,
+            ..pack("hammer", 1, "")
+        };
+        w.place_bn_stack(THERE, &[nails(4), hammer, nails(3)])
+            .unwrap();
+        assert_eq!(w.apply(Action::Step(Direction::East)), Outcome::Moved);
+        assert_eq!(
+            counts(&w),
+            [("hammer".to_owned(), 1), ("nail".to_owned(), 7)]
+        );
     }
 
     /// A row stands for one object. Reject a count above one and the state

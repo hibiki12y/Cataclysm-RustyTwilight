@@ -5,6 +5,7 @@ pub(crate) mod actions;
 mod alarm;
 mod artifacts;
 pub(crate) mod body;
+mod bombs;
 pub(crate) mod butchery;
 mod campaign;
 pub(crate) use campaign::scenario_route;
@@ -16,16 +17,22 @@ pub(crate) mod console;
 pub(crate) mod containers;
 mod crafting;
 pub(crate) mod creation;
+pub(crate) mod devices;
 pub(crate) mod diary;
 pub(crate) mod dormant;
+mod doses;
 mod effects;
 mod encounter;
 mod events;
+mod figure;
 mod flames;
 pub(crate) mod graphical;
 mod hands;
 mod held;
+pub(crate) mod help;
 mod homestead;
+mod requirement_text;
+pub(crate) mod world_mods;
 pub(crate) use homestead::takedown_block_text;
 pub(crate) mod gear;
 pub(crate) mod gear_sewing;
@@ -101,6 +108,7 @@ const WATER: u8 = 81;
 const PINK: u8 = 211;
 const PALE: u8 = 252;
 const DIM: u8 = 243;
+const BLUE: u8 = 75;
 const DANGER: u8 = 203;
 
 pub const MIN_COLS: u16 = 56;
@@ -245,7 +253,7 @@ impl Language {
 
     pub(crate) fn body_part(self, part: BodyPart) -> &'static str {
         match part {
-            BodyPart::Torso => self.text("몸통", "Torso"),
+            BodyPart::Torso => self.text("상체", "Torso"),
             BodyPart::Head => self.text("머리", "Head"),
             BodyPart::Eyes => self.text("눈", "Eyes"),
             BodyPart::ArmL => self.text("왼팔", "L arm"),
@@ -446,6 +454,22 @@ pub(super) fn format_duration(language: Language, total_seconds: u64) -> String 
 
 impl View {
     /// Map, pickup report and equipment shortcuts share the same glyphs.
+    /// The first item that the last action picked up, or a plain step.
+    fn pickup_words(&self, game: &Mission) -> &'static str {
+        let tr = |ko, en| self.language.text(ko, en);
+        match game.world.last_pickup() {
+            Some(Item::Battery) => tr("배터리 획득", "Picked up the battery."),
+            Some(Item::Bandage) => tr("붕대 획득", "Picked up bandages."),
+            Some(Item::Bat) => tr("야구 방망이 획득", "Picked up a bat."),
+            Some(Item::Cudgel) => tr("곤봉 획득", "Picked up a cudgel."),
+            Some(Item::Flail) => tr("목제 도리깨 획득", "Picked up a flail."),
+            Some(Item::Jacket) => tr("가죽 재킷 획득", "Picked up a jacket."),
+            Some(Item::Kevlar) => tr("케블라 조끼 획득", "Picked up a Kevlar vest."),
+            Some(Item::Dynamic(_)) => tr("보급품 획득", "Supplies collected."),
+            None => tr("이동", "Moved"),
+        }
+    }
+
     fn item<'a>(&self, game: &'a Mission, item: Item) -> (char, &'a str) {
         match item {
             Item::Battery => ('*', self.language.text("배터리", "Battery")),
@@ -727,20 +751,19 @@ impl View {
         }
         // A bracketed key distinguishes the run command from the bandage map symbol.
         // Paused screens and direction prompts show the mode without suggesting a toggle.
-        let (pace, key, tint) = if game.phase == Phase::Dead {
-            (tr("사망", "Dead"), "", DANGER)
-        } else if game.world.passenger_only() {
-            (tr("동승", "Passenger"), "", WATER)
-        } else if game.world.boarded_vehicle().is_some() {
-            (tr("운전", "Driving"), "", WATER)
-        } else if game.world.is_running() {
-            (
-                tr("달리기", "Running"),
-                tr("  [!] 걷기", "  [!] Walk"),
-                AMBER,
-            )
+        let pace = if game.phase == Phase::Dead {
+            tr("사망", "Dead")
         } else {
-            (tr("걷기", "Walking"), tr("  [!] 달리기", "  [!] Run"), MINT)
+            self.pace(&game.world)
+        };
+        let (key, tint) = if game.phase == Phase::Dead {
+            ("", DANGER)
+        } else if game.world.passenger_only() || game.world.boarded_vehicle().is_some() {
+            ("", WATER)
+        } else if game.world.is_running() {
+            (tr("  [!] 걷기", "  [!] Walk"), AMBER)
+        } else {
+            (tr("  [!] 달리기", "  [!] Run"), MINT)
         };
         let mobile = (game.phase != Phase::Dead)
             .then(|| self.movement_status(&game.world))
@@ -762,6 +785,20 @@ impl View {
         let text = fit_name(text, room.saturating_sub(1));
         let gap = room.saturating_sub(text.width());
         format!("{}{}{status}", self.paint(color, text), " ".repeat(gap))
+    }
+
+    /// How the survivor moves, or their seat in a vehicle.
+    fn pace(&self, world: &crt_core::World) -> &'static str {
+        let tr = |ko, en| self.language.text(ko, en);
+        if world.passenger_only() {
+            tr("동승", "Passenger")
+        } else if world.boarded_vehicle().is_some() {
+            tr("운전", "Driving")
+        } else if world.is_running() {
+            tr("달리기", "Running")
+        } else {
+            tr("걷기", "Walking")
+        }
     }
 
     fn clock(&self, game: &Mission, title: &str) -> Vec<String> {
@@ -1116,7 +1153,7 @@ impl View {
                 format!(
                     "  {mode}   {} {nearby}   {} {carried}",
                     self.language.text("주변 물건", "Nearby"),
-                    self.language.text("소지품", "Carried")
+                    self.language.text("소지", "Carried")
                 ),
             );
         }
@@ -1126,9 +1163,9 @@ impl View {
                 "  {mode}   [,] {} {nearby}   [;] {}",
                 self.language.text("주변", "Nearby"),
                 if game.survival {
-                    self.language.text("내려놓기·장착", "Drop / equip")
+                    self.language.text("버리기·장착", "Drop / equip")
                 } else {
-                    self.language.text("내려놓기", "Drop")
+                    self.language.text("버리기", "Drop")
                 }
             ),
         )
@@ -1174,7 +1211,7 @@ impl View {
         };
         let blocked = game.world.blocked_damage();
         let guard = if blocked > 0 {
-            format!("  {} {blocked}", tr("막음", "Block"))
+            format!("  {} {blocked}", tr("막기", "Block"))
         } else {
             String::new()
         };
@@ -1345,7 +1382,7 @@ impl View {
         if session.mode == Mode::Move && !game.phase.finished() && game.world.webbed() > 0 {
             return format!(
                 "{} ×{}   {}",
-                tr("거미줄 얽힘", "Webbed"),
+                tr("거미줄에 덮임", "Webbed"),
                 game.world.webbed(),
                 if game.scenario_world() {
                     tr(
@@ -1560,6 +1597,7 @@ impl View {
             .and_then(direction_for_key)
             .and_then(|d| game.world.player().neighbor(d))
             .and_then(|at| game.world.locked_door(at));
+        let bn_words = self.gear_sentence(game, outcome);
         let description;
         let text = match outcome {
             Outcome::Aimed => tr("조준했습니다.", "Aimed."),
@@ -1567,6 +1605,10 @@ impl View {
                 description = self
                     .projectile_message(game, outcome == Outcome::Thrown)
                     .into_owned();
+                &description
+            }
+            Outcome::Reloaded | Outcome::Worn(_) | Outcome::Removed(_) if bn_words.is_some() => {
+                description = bn_words.unwrap_or_default();
                 &description
             }
             Outcome::Reloaded => tr("장전했습니다.", "Reloaded."),
@@ -1644,7 +1686,10 @@ impl View {
                 "방패를 오른팔로 옮겼습니다.",
                 "Shield moved to the right arm.",
             ),
-            Outcome::Dropped(_) => tr("물건을 내려놓았습니다.", "Dropped the item."),
+            Outcome::Dropped(item) => {
+                description = self.dropped(game, item, game.world.last_drop());
+                &description
+            }
             Outcome::Running => tr("달리기를 시작합니다.", "Started running."),
             Outcome::Walking => tr("걷기로 전환했습니다.", "Switched to walking."),
             Outcome::TooTired
@@ -1679,53 +1724,35 @@ impl View {
             Outcome::Moved if game.world.last_pickups().len() > 1 => {
                 tr("보급품 획득", "Supplies collected.")
             }
-            Outcome::Moved | Outcome::PickedUp(_) => match game.world.last_pickup() {
-                Some(Item::Battery) => tr("배터리 획득", "Picked up the battery."),
-                Some(Item::Bandage) => tr("붕대 획득", "Picked up bandages."),
-                Some(Item::Bat) => tr("야구 방망이 획득", "Picked up a bat."),
-                Some(Item::Cudgel) => tr("곤봉 획득", "Picked up a cudgel."),
-                Some(Item::Flail) => tr("목제 도리깨 획득", "Picked up a flail."),
-                Some(Item::Jacket) => tr("가죽 재킷 획득", "Picked up a jacket."),
-                Some(Item::Kevlar) => tr("케블라 조끼 획득", "Picked up a Kevlar vest."),
-                Some(Item::Dynamic(_)) => tr("보급품 획득", "Supplies collected."),
-                None => tr("이동", "Moved"),
-            },
-            Outcome::Opened => {
-                let is_window = session
+            Outcome::Moved | Outcome::PickedUp(_) => self.pickup_words(game),
+            Outcome::Opened | Outcome::Closed => {
+                let opened = outcome == Outcome::Opened;
+                let cell = session
                     .commands()
                     .bytes()
-                    .rev()
-                    .take(2)
-                    .next()
+                    .next_back()
                     .and_then(|b| crate::controls::direction_for_key(b as char))
                     .and_then(|dir| game.world.player().neighbor(dir))
-                    .and_then(|pos| game.world.map().at(pos))
-                    .is_some_and(|cell| {
-                        cell.terrain.id.contains("window") || cell.terrain.id.contains("curtain")
-                    });
-                if is_window {
-                    tr("창문을 열었습니다.", "Opened the window.")
-                } else {
-                    tr("문을 열었습니다.", "Opened the door.")
-                }
-            }
-            Outcome::Closed => {
-                let is_window = session
-                    .commands()
-                    .bytes()
-                    .rev()
-                    .take(2)
-                    .next()
-                    .and_then(|b| crate::controls::direction_for_key(b as char))
-                    .and_then(|dir| game.world.player().neighbor(dir))
-                    .and_then(|pos| game.world.map().at(pos))
-                    .is_some_and(|cell| {
-                        cell.terrain.id.contains("window") || cell.terrain.id.contains("curtain")
-                    });
-                if is_window {
-                    tr("창문을 닫았습니다.", "Closed the window.")
-                } else {
-                    tr("문을 닫았습니다.", "Closed the door.")
+                    .and_then(|pos| game.world.map().at(pos));
+                let id = cell.map_or("", |cell| cell.terrain.id.as_str());
+                // The first use of a curtained window moves only the curtains.
+                // The glass stays shut, so nobody can pass.
+                let curtains = id.contains("door_curtain")
+                    || (id.contains("window") || id.contains("curtain"))
+                        && cell.is_some_and(|cell| {
+                            if opened {
+                                cell.move_cost().is_none()
+                            } else {
+                                !cell.transparent()
+                            }
+                        });
+                match (opened, curtains, id.contains("window")) {
+                    (true, true, _) => tr("커튼을 젖혔습니다.", "Opened the curtains."),
+                    (false, true, _) => tr("커튼을 닫았습니다.", "Closed the curtains."),
+                    (true, _, true) => tr("창문을 열었습니다.", "Opened the window."),
+                    (false, _, true) => tr("창문을 닫았습니다.", "Closed the window."),
+                    (true, ..) => tr("문을 열었습니다.", "Opened the door."),
+                    (false, ..) => tr("문을 닫았습니다.", "Closed the door."),
                 }
             }
             Outcome::Blocked if game.world.last_mount_refusal() => tr(
@@ -1744,7 +1771,7 @@ impl View {
                     && game.world.dressing_refusal() == Some(UseDenial::Mounted) =>
             {
                 tr(
-                    "타고 있는 동안에는 할 수 없습니다.",
+                    "탑승 중에는 할 수 없습니다.",
                     "You can't do that while mounted.",
                 )
             }
@@ -1752,7 +1779,7 @@ impl View {
                 if session.commands().ends_with('f') && game.world.dressing_refusal().is_some() =>
             {
                 tr(
-                    "물속에서는 할 수 없습니다.",
+                    "수중에서는 할 수 없습니다.",
                     "You can't do that while underwater.",
                 )
             }
@@ -1766,23 +1793,12 @@ impl View {
             Outcome::LightOff => tr("손전등을 껐습니다.", "Flashlight off."),
             Outcome::Shouted => tr("크게 소리쳤습니다.", "You shouted."),
             Outcome::Waited => tr("잠시 기다렸습니다.", "Waited."),
+            Outcome::Slept if game.world.sleep_question() => {
+                tr("잠이 오지 않아 뒤척입니다…", "You toss and turn…")
+            }
             Outcome::Slept => tr("잠에서 깼습니다.", "Woke up."),
             Outcome::Consumed(item) => {
-                let name = self.item(game, item).1;
-                let drink = game
-                    .world
-                    .map()
-                    .catalog()
-                    .food_stats(item)
-                    .is_some_and(|s| s.drink);
-                let verb = if drink {
-                    tr("마심", "Drank")
-                } else if game.world.medicine(item).is_some() {
-                    tr("복용함", "Took")
-                } else {
-                    tr("먹음", "Ate")
-                };
-                description = format!("{verb}  {name}");
+                description = doses::taken(self.language, &game.world, item);
                 &description
             }
             Outcome::DoseRefused => {
@@ -1833,12 +1849,12 @@ impl View {
                 if let Some(part) = game.world.last_treated() {
                     description = format!(
                         "{}  {}",
-                        tr("붕대 사용", "Bandaged"),
+                        tr("붕대 감음", "Bandaged"),
                         self.language.body_part(part)
                     );
                     &description
                 } else {
-                    tr("붕대 사용", "Bandaged")
+                    tr("붕대 감음", "Bandaged")
                 }
             }
             Outcome::FullHealth if game.world.injuries().is_some() => tr(
@@ -1847,6 +1863,21 @@ impl View {
             ),
             Outcome::FullHealth => tr("체력이 가득 찼습니다.", "Already at full health."),
             Outcome::NoBandage => tr("붕대가 없습니다.", "No bandages left."),
+            Outcome::Wielded(item)
+                if game
+                    .world
+                    .last_pickups()
+                    .iter()
+                    .any(|&(kind, _)| kind == item) =>
+            {
+                let name = self.name_of(game, game.world.weapon_instance(), item);
+                description = if self.language.korean() {
+                    format!("{name}(을)를 손에 들었습니다.")
+                } else {
+                    format!("Wielding - {name}")
+                };
+                &description
+            }
             Outcome::Wielded(Item::Bat) => tr("방망이를 들었습니다.", "Wielding the bat."),
             Outcome::Wielded(Item::Cudgel) => tr("곤봉을 들었습니다.", "Wielding the cudgel."),
             Outcome::Wielded(Item::Flail) => tr("도리깨를 들었습니다.", "Wielding the flail."),
@@ -1931,7 +1962,7 @@ impl View {
             .join(" ");
         let text = if notes.is_empty() {
             text.to_owned()
-        } else if outcome == Outcome::Waited {
+        } else if outcome == Outcome::Waited || text.is_empty() {
             notes
         } else {
             format!("{text} {notes}")
@@ -2299,7 +2330,7 @@ impl View {
                         .and_then(|id| game.world.vehicle_autodrive_destination(id))
                         .map(|(_, at)| at);
                     let text = match goal {
-                        Some(at) if self.language == Language::Ko => format!(
+                        Some(at) if self.language.korean() => format!(
                             " 자동 주행 중 ({},{}) · 아무 키나 누르면 멈춥니다.",
                             at.x, at.y
                         ),
@@ -2450,6 +2481,8 @@ impl View {
         } else if let Some(rows) = self.list_rows(session, cols, rows) {
             lines.extend(rows.iter().map(|row| self.painted(&row.line)));
             lines.push(self.list_keys(session));
+        } else if session.mode == Mode::Nearby && session.menu.pickup.is_some() {
+            lines.extend(self.pickup_lines(session, cols, rows));
         } else if session.mode.item_list() {
             let items = session.menu.rows(&game.world, session.mode);
             if session.notice.is_none() && hands::has_hand_gear(game) {
@@ -2459,6 +2492,8 @@ impl View {
             lines.extend(self.items(session, &items, cols, rows));
         } else if session.mode == Mode::Inventory {
             lines.extend(self.inventory(game, cols, rows));
+        } else if draw_map && session.scenario_chart_open() {
+            self.terminal_chart(session, cols, rows, &mut lines);
         } else if session.mode == Mode::Overmap && game.campaign.is_some() {
             lines.extend(self.campaign_map(session, cols, rows));
         } else if let (Some(valley), Mode::Overmap) = (&game.valley, session.mode) {

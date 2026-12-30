@@ -83,7 +83,7 @@ fn a_netted_pet_is_let_go_from_its_menu() {
     assert!(s.mission.world.monsters()[0].bound().is_some());
     let site = s.mission.world.monsters()[0].position;
     s.replay("_6").unwrap();
-    shows(&s, &[("K 풀어주기", "K Untie")]);
+    shows(&s, &[("K 풀기", "K Untie")]);
     s.key('k').unwrap();
     shows(&s, &[("동물을 풀어줬습니다.", "Pet untied.")]);
     assert!(s.mission.world.monsters()[0].bound().is_none());

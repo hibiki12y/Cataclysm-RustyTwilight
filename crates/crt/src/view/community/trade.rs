@@ -51,7 +51,7 @@ impl View {
                 MINT,
                 line(&format!(
                     "{}   {} {balance}¢",
-                    npc.name,
+                    lang.resident_name(&npc.name),
                     tr("잔액", "Credit")
                 )),
             ),
@@ -100,7 +100,7 @@ impl View {
                 None => None,
                 Some(Refusal::Offer) => Some(
                     tr(
-                        "그 정도로는 부족합니다. 더 내놓으세요.",
+                        "그거보단 더 줘야 할 걸.",
                         "You'll need to offer me more than that.",
                     )
                     .to_owned(),
@@ -114,7 +114,10 @@ impl View {
                 ),
                 Some(Refusal::Load) => Some(
                     lang.text(
-                        &format!("{}은(는) 그만큼 들 수 없습니다.", npc.name),
+                        &format!(
+                            "{}은(는) 그만큼 들 수 없습니다.",
+                            lang.resident_name(&npc.name)
+                        ),
                         &format!("{} can't carry all that.", npc.name),
                     )
                     .to_owned(),
@@ -170,7 +173,7 @@ impl View {
             };
             lines.push(self.paint(
                 WATER,
-                line(&format!("{}  {tail}{caret}", tr("검색", "Filter"))),
+                line(&format!("{}  {tail}{caret}", tr("필터", "Filter"))),
             ));
         }
         let goods = menu.goods(world, npc);
@@ -180,7 +183,7 @@ impl View {
             lines.push(line(if menu.trade_filter().is_empty() {
                 tr("거래할 물품이 없습니다.", "No eligible items.")
             } else {
-                tr("찾은 항목이 없습니다.", "Nothing found.")
+                tr("아무것도 찾지 못했습니다.", "Nothing found.")
             }));
         }
         let start = menu.index / space * space;

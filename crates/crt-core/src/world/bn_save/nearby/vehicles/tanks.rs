@@ -37,19 +37,25 @@ pub(super) fn read(row: &Value, inv: &Inventory<'_>) -> Result<Option<TankLiquid
         .map(u32::deserialize)
         .transpose()?
         .map_or(0, |n| serving_poison(n.min(u8::MAX.into()) as i32));
-    let age = row.get("rot").map(u32::deserialize).transpose()?;
     let check = row
         .get("last_rot_check")
         .map(u32::deserialize)
         .transpose()?;
     let food = inv.data.item_kind(id).and_then(|k| inv.data.food_stats(k));
+    let perishable = food.is_some_and(|f| f.spoils_seconds > 0);
+    // BN `item::calc_rot` can give food of the first days a negative rot.
+    // A tank has no freshness bonus in CRT, so such a liquid is just fresh.
+    let age = match row.get("rot") {
+        Some(rot) if perishable && rot.as_i64().is_some_and(|n| n < 0) => {
+            i32::deserialize(rot)?;
+            Some(0)
+        }
+        rot => rot.map(u32::deserialize).transpose()?,
+    };
     // Non-food fuel keeps BN's turn-zero default. The writer emits it
     // when the cataclysm started later, even though the fuel never ages.
     let inert = food.is_none() && age.unwrap_or(0) == 0 && check.unwrap_or(0) == 0;
-    if poison == 0
-        && marks.is_none()
-        && (inert
-            || age.is_none() && check.is_none() && !food.is_some_and(|f| f.spoils_seconds > 0))
+    if poison == 0 && marks.is_none() && (inert || age.is_none() && check.is_none() && !perishable)
     {
         return Ok(None);
     }

@@ -142,8 +142,16 @@ pub(crate) enum Command {
     Walk {},
     /// Take one step of a started route. The front end owns the timer.
     Stride {},
-    /// Forget the route.
+    /// The same, sent before the reply to the stride in front of it. If that
+    /// one ended the route or opened a question, this one does nothing.
+    StrideAhead {},
+    /// Forget a local route or ask to stop an overmap walk.
     Stop {},
+    /// Only an answer to the current stop question can end the trip.
+    AnswerStop {
+        serial: u32,
+        yes: bool,
+    },
     /// Esc: leave a prompt or a screen. On the map it asks for the main menu.
     Back {},
     /// Ask whether to restart. Sent again, it cancels like any other command.
@@ -207,11 +215,26 @@ pub(crate) enum Button {
     Secondary,
 }
 
+/// A live trigger press is valid only for the resident and square shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Attack {
+    pub key: char,
+    pub resident: u32,
+    pub target: Point,
+}
+
 /// What the player is asked before a command that cannot be undone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Question {
     Restart,
+    /// BN asks before a step into danger. The key takes the step.
+    Step(#[serde(skip)] char),
+    /// Ask before attacking a non-hostile resident, never during replay.
+    Attack(#[serde(skip)] Attack),
+    /// The item list asks before a harmful meal and before it drops clothes
+    /// that fit nowhere. The list keeps this question itself.
+    Meal,
 }
 
 #[must_use]
@@ -355,6 +378,25 @@ fn answering(cmd: Command) -> Command {
     }
 }
 
+/// The item list takes the answer to its own question as a key. Enter gives the
+/// `chosen` answer, which is No until an arrow moves to Yes.
+fn meal_answer(cmd: Command, asks: bool, chosen: bool) -> Command {
+    let yes = match cmd {
+        Command::Answer { yes } => yes,
+        Command::Press {
+            key: Input::Char('y' | 'Y'),
+        } => true,
+        Command::Press { key: Input::Enter } => chosen,
+        Command::Press {
+            key: Input::Char(' ' | '.'),
+        } if asks => false,
+        _ => return cmd,
+    };
+    Command::Key {
+        key: if yes { '.' } else { 'l' },
+    }
+}
+
 /// The only function through which a front end changes a session.
 pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Reply {
     // While the owner's travel question is visible, a click or held key
@@ -362,10 +404,11 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
     if game.map_travel.confirm
         && !matches!(
             cmd,
-            Command::MapNote {
-                action: crate::map_notes::NoteAction::TravelAnswer { .. },
-                ..
-            }
+            Command::Quit {}
+                | Command::MapNote {
+                    action: crate::map_notes::NoteAction::TravelAnswer { .. },
+                    ..
+                }
         )
     {
         if matches!(cmd, Command::Back {} | Command::Press { key: Input::Esc }) {
@@ -374,9 +417,24 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
         }
         return Reply::Ignored;
     }
+    if let Some(reply) = Walk::interrupt_chart(desk.walk, game, &cmd) {
+        return reply;
+    }
     let cmd = match cmd {
+        // A late answer must not dismiss an unrelated question or walk.
+        Command::AnswerStop { .. } => return Reply::Ignored,
         // Only the web window can resolve a scoped map coordinate.
         Command::MapClick { .. } => return Reply::Ignored,
+        Command::StrideAhead {}
+            if game.mode == Mode::Move
+                && game.question.is_none()
+                && game.lessons.is_empty()
+                && desk.slots.selected.is_none()
+                && desk.walk.as_ref().is_some_and(|walk| walk.due.is_some()) =>
+        {
+            Command::Stride {}
+        }
+        Command::StrideAhead {} => return Reply::Ignored,
         // A delayed list shortcut cannot answer a modal or interrupt a route
         // that already took the player out of the list.
         Command::Choose { ref panel, .. }
@@ -454,8 +512,19 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
     }
     let cmd = if game.question.is_some() {
         answering(cmd)
+    } else if game.menu.confirm_meal && game.mode.item_list() {
+        // BN `query_popup::query_once`: both arrows go round the two answers.
+        if let Command::Press {
+            key: Input::Left | Input::Right,
+        } = cmd
+        {
+            game.menu.chose_yes ^= true;
+            return Reply::Done;
+        }
+        meal_answer(cmd, game.mission.scenario_world(), game.menu.chose_yes)
     } else {
-        cmd
+        let cmd = crate::controls::interrupt::answering(game, cmd);
+        crate::view::panels::answering(game, cmd)
     };
     let act = match cmd {
         Command::Press { key } => if desk.slots.selected.is_some() {
@@ -522,6 +591,9 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
             }
             if matches!(reply, Reply::Quit) {
                 game.refused = unanswered;
+            }
+            if game.mode == Mode::Move {
+                game.ask_interrupted();
             }
             reply
         }
@@ -599,6 +671,27 @@ fn press_key<'a>(
     Ok(autosaved(game, storage))
 }
 
+/// "Yes, and save game before sleeping." A game that could not be saved does
+/// not go to sleep.
+fn save_before_sleep<'a>(
+    row: Option<u64>,
+    slots: &mut slots::Slots,
+    game: &mut Session<'a>,
+    storage: &mut Storage<'a, '_>,
+) -> Result<(), Refusal> {
+    if !crate::controls::sleep::saves_first(game, row) {
+        return Ok(());
+    }
+    slots.select(None);
+    slots
+        .apply(Action::Write, game, storage)
+        .map(drop)
+        .map_err(|error| {
+            game.notice = Some(Notice::SaveFailed);
+            Refused::Slot.with(error)
+        })
+}
+
 fn autosaved<'a>(game: &mut Session<'a>, storage: &mut Storage<'a, '_>) -> bool {
     let saved = storage.autosave.after_input(game).is_ok();
     if !saved {
@@ -646,9 +739,18 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
         }
         Act::NoRangedWeapon => {
             game.observe_message(crate::messages::Message::new(
-                crate::view::marks::Tone::Plain,
-                "원거리 무기를 들고 있지 않습니다.",
+                crate::view::marks::Tone::Info,
+                "원거리 무기를 휘두를 수 없습니다.",
                 "You are not wielding a ranged weapon.",
+            ));
+            return Ok(Reply::Done);
+        }
+        // `try_get_right_click_action` on a square without a use.
+        Act::NothingHere => {
+            game.observe_message(crate::messages::Message::new(
+                crate::view::marks::Tone::Plain,
+                "딱히 눈에 띄는 것이 없습니다.",
+                "Nothing relevant here.",
             ));
             return Ok(Reply::Done);
         }
@@ -685,6 +787,8 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
         | Command::Click { .. }
         | Command::MapClick { .. }
         | Command::LookAt { .. }
+        | Command::StrideAhead {}
+        | Command::AnswerStop { .. }
         | Command::WindowAdjacent { .. } => {
             unreachable!("resolved by apply")
         }
@@ -765,7 +869,18 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
         }
         Command::Key { key } => {
             if let Some(key) = game.scenario_step(key).map_err(Refused::session)? {
-                saved = press_key(key, game, storage)?;
+                if game.step_onto_ledge(key).map_err(Refused::session)? {
+                    // The menu of the ledge answers in place of the step.
+                } else if game.step_warning(key).is_some() {
+                    game.question = Some(Question::Step(key));
+                } else if let Some(attack) = game.attack_warning(key) {
+                    game.question = Some(Question::Attack(attack));
+                } else {
+                    if matches!(key, '\n' | '.') {
+                        save_before_sleep(None, slots, game, storage)?;
+                    }
+                    saved = press_key(key, game, storage)?;
+                }
             }
         }
         Command::Open { key } => {
@@ -784,6 +899,9 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
             // As with a keyboard action, clear the previous notice before
             // dispatch so the selected object's reply survives the click.
             game.notice = None;
+            if action == '.' && panel == "sleep" {
+                save_before_sleep(Some(row), slots, game, storage)?;
+            }
             game.pick(&panel, row, action).map_err(Refused::session)?;
             saved = autosaved(game, storage);
         }
@@ -819,11 +937,19 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
             let Some(key) = route.next(game) else {
                 return Err(Refused::WalkStopped.because("the way ahead changed"));
             };
+            let travels = route.is_chart_walk();
             saved = press_key(key, game, storage)?;
             if saved && route.advance(game) {
                 *walk = Some(route);
             } else if saved && route.is_chart_walk() {
                 return Err(Refused::WalkStopped.because("cannot continue to the next waypoint"));
+            } else if saved && travels {
+                // Only an arrival takes the trip off the route.
+                game.observe_message(crate::messages::Message::new(
+                    crate::view::marks::Tone::Info,
+                    "목적지에 도착했습니다.",
+                    "You have reached your destination.",
+                ));
             }
         }
         Command::Stop {} => {}
@@ -848,7 +974,19 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
         }
         Command::Answer { yes } => match question {
             Some(Question::Restart) if yes => saved = press_key('r', game, storage)?,
-            Some(Question::Restart) => {}
+            Some(Question::Step(key)) if yes => saved = press_key(key, game, storage)?,
+            Some(Question::Attack(attack)) => {
+                if yes && game.attack_warning(attack.key) == Some(attack) {
+                    if attack.key == '.' {
+                        saved = press_key(attack.key, game, storage)?;
+                    } else {
+                        game.confirmed_aimed_shot(attack.key)
+                            .map_err(Refused::session)?;
+                        saved = autosaved(game, storage);
+                    }
+                }
+            }
+            Some(Question::Restart | Question::Step(_) | Question::Meal) => {}
             None => return Err(Refused::NotNow.because("no question is open")),
         },
         Command::Slot { index } => {
@@ -942,6 +1080,11 @@ pub(crate) mod tests {
 
     /// A real new-game survivor at the BN emergency shelter.
     pub(crate) fn shelter() -> Session<'static> {
+        shelter_of(42)
+    }
+
+    /// The same in the world of another seed.
+    pub(crate) fn shelter_of(seed: u64) -> Session<'static> {
         let (data, maps) = checkout();
         let options = CharacterOptions {
             name: Some("Kim".into()),
@@ -955,7 +1098,7 @@ pub(crate) mod tests {
             campaign: true,
             scenario_world: true,
             frontier_spawns: Some(false),
-            seed: Some(42),
+            seed: Some(seed),
             character: Some(&options),
             survivor: Some(Survivor::new(data)),
             combat: true,
@@ -1767,7 +1910,12 @@ pub(crate) mod tests {
             },
             Command::Walk {},
             Command::Stride {},
+            Command::StrideAhead {},
             Command::Stop {},
+            Command::AnswerStop {
+                serial: 42,
+                yes: false,
+            },
             Command::Back {},
             Command::Restart {},
             Command::Answer { yes: true },
@@ -1840,6 +1988,8 @@ pub(crate) mod tests {
             Command::SubmitEdit { .. } => 22,
             Command::MapClick { .. } => 23,
             Command::StartLook { .. } => 24,
+            Command::StrideAhead {} => 25,
+            Command::AnswerStop { .. } => 26,
         };
         let internal = Command::WindowClick {
             at: Point { x: 1, y: 2 },
@@ -1876,7 +2026,7 @@ pub(crate) mod tests {
         }
         assert_eq!(
             seen.into_iter().collect::<Vec<_>>(),
-            (0..25).collect::<Vec<_>>()
+            (0..27).collect::<Vec<_>>()
         );
         assert_eq!(
             serde_json::to_string(&Command::Save {}).unwrap(),

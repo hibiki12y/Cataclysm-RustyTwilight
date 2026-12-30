@@ -36,6 +36,87 @@ fn spawn_hostile(session: &mut Session<'_>, at: Point) {
         .unwrap();
 }
 
+/// Import BN's off, on and stopped states from a submap. BN turns the off
+/// state on when it loads, because its option is on. A nearby zombie
+/// must still stop a step, and a later CRT toggle must win on resume.
+#[test]
+fn bn_world_safe_mode_applies_only_at_start() {
+    use crate::{compat, mission::Start};
+    use std::fs;
+
+    let (data, maps) = checkout();
+    let dir = std::env::temp_dir().join(format!("crt-safe-mode-{}", std::process::id()));
+    let segment = dir.join("maps/0.0.0");
+    fs::create_dir_all(&segment).unwrap();
+    let map = json!([{"version":30,"coordinates":[0,0,0],"terrain":[["t_floor",144]]}]);
+    fs::write(segment.join("0.0.0.map"), map.to_string()).unwrap();
+    let path = dir.join("test.sav");
+    for (world, mode, enabled) in [
+        (true, Some(1), true),
+        (true, Some(2), true),
+        (true, Some(0), true),
+        (true, None, false),
+        (false, Some(1), false),
+    ] {
+        let mut body = json!({"turn":43200,"player":{"id":1,"name":"Kai","abs_pos":[5,5,0],
+            "str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000}});
+        if let Some(mode) = mode {
+            body["run_mode"] = json!(mode);
+        }
+        if mode == Some(2) {
+            body["active_monsters"] = json!([{"typeid":"mon_zombie","pos_abs":[7,5,0],"hp":20}]);
+        }
+        fs::write(&path, format!("# version 30\n{body}")).unwrap();
+        let options = compat::Options {
+            import: Some(path.clone()),
+            world,
+            ..Default::default()
+        };
+        let imported = options.read_import(data).unwrap();
+        let mut mission = Start {
+            campaign: true,
+            seed: Some(42),
+            bn_import: imported.as_ref(),
+            ..Default::default()
+        }
+        .prepare(data, Some(maps))
+        .unwrap();
+        let setup = options.setup(data, None, imported).unwrap();
+        compat::activate(&mut mission, data, setup, &[]).unwrap();
+        mission.activate_start().unwrap();
+        let mut session = Session::new(mission);
+        assert_eq!(
+            session.safe_mode.enabled, enabled,
+            "world={world}, mode={mode:?}"
+        );
+        if mode == Some(2) {
+            session.key('d').unwrap();
+            assert_eq!(session.mission.world.elapsed_moves(), 0);
+            assert_eq!(session.safe_mode.ignored.len(), 1);
+        }
+        session.open_panel("safe_mode").unwrap();
+        session.pick("safe_mode", 0, TOGGLE).unwrap();
+        let bytes = encode(&session);
+        let mut resumed = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+        assert_eq!(resumed.safe_mode.enabled, !enabled);
+        resumed.cancel();
+        resumed.key('r').unwrap();
+        assert_eq!(resumed.safe_mode.enabled, enabled);
+
+        if world && mode == Some(1) {
+            // The starting mode is part of the rules, even after opting out.
+            let mut changed: Value = serde_json::from_slice(&bytes).unwrap();
+            changed["game"]["compatibility"]["imported"]["safe_mode"] = json!(false);
+            let changed = checkpoint::signed(changed).unwrap();
+            assert!(matches!(
+                checkpoint::decode_with_maps(&changed, data, maps),
+                Err(error) if error.to_string().contains("save data mismatch")
+            ));
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// Checks iterative wildcard matching, attitude/distance filtering, whitelist
 /// override ordering, and BN `is_sound_safe` semantics.
 #[test]
@@ -111,7 +192,7 @@ fn safe_mode_blocks_once_without_spending_time() {
     assert_eq!(session.mission.world.player(), before_pos);
     let report = session.report.as_ref().expect("safe mode warning reported");
     assert!(report.text(Language::En).contains("Safe mode"));
-    assert!(report.text(Language::Ko).contains("안전 모드"));
+    assert!(report.text(Language::Ko).contains("안전모드"));
     assert_eq!(session.safe_mode.ignored.len(), 1);
 
     // Moving again proceeds because that enemy is already ignored.
@@ -315,7 +396,7 @@ fn safe_mode_ignores_hidden_camouflage_monster_on_visible_tile() {
     let base = crt_core::Survivor::new(data);
     let spec: crt_core::MapSpec = serde_json::from_value(json!({
         "rows": vec![".".repeat(15); 15],
-        "fill_ter": "t_floor",
+        "fill_ter": "t_pavement",
     }))
     .unwrap();
     let mut world = crt_core::World::new(spec.build(data).unwrap(), Point { x: 7, y: 7 }).unwrap();
@@ -504,5 +585,82 @@ fn uppercase_e_opens_effects_and_equals_wields_carried_weapon() {
     assert!(
         err.contains("pickup rules require the rules of the current wave"),
         "{err}"
+    );
+}
+
+/// What: every action of BN's safe mode manager on the rule under the cursor.
+/// Why: the last matching rule wins, so the order, the copy and the disabled
+/// mark must survive a save and a replay. How: the same commands that the
+/// browser sends, then the list, the match, a reload and a replay.
+#[test]
+fn the_manager_changes_each_column_and_keeps_the_rule_under_the_cursor() {
+    use crate::client::{
+        tests::{shelter, Table},
+        Command, Input,
+    };
+    let choose = |row: u64, action: char| Command::Choose {
+        panel: "safe_mode".into(),
+        row,
+        action,
+    };
+    let mut game = shelter();
+    let mut table = Table::new(&game);
+    let open = Command::Panel {
+        id: "safe_mode".into(),
+    };
+    table.done(open, &mut game);
+    let shown = |game: &Session| {
+        let menu = game.panel().cloned().unwrap();
+        let list = safe_mode::list(game, &menu, Language::En);
+        let rows = list.rows.iter().map(|row| row.cells.join(" "));
+        (rows.collect::<Vec<_>>(), menu.row.unwrap_or(1))
+    };
+    table.done(choose(0, safe_mode::DEFAULTS), &mut game);
+    assert_eq!(
+        shown(&game),
+        (vec!["1 * Hostile 0 Blacklist".to_owned()], 1)
+    );
+
+    // Each column has its own action. An allowed creature shows no distance.
+    table.done(choose(1, safe_mode::ATTITUDE), &mut game);
+    table.done(choose(1, WHITELIST), &mut game);
+    assert_eq!(shown(&game).0, ["1 * Neutral --- Whitelist"]);
+    table.done(choose(1, safe_mode::COPY), &mut game);
+    assert_eq!(shown(&game).1, 2);
+    for (action, text) in [(safe_mode::NAME, "human"), (safe_mode::DISTANCE, "7")] {
+        table.done(choose(2, action), &mut game);
+        table.press(Input::Backspace, &mut game);
+        game.type_text(text).unwrap();
+        table.press(Input::Enter, &mut game);
+    }
+    table.done(choose(2, WHITELIST), &mut game);
+    assert_eq!(
+        shown(&game).0,
+        ["1 * Neutral --- Whitelist", "2 human Neutral 7 Blacklist"]
+    );
+
+    // The cursor follows the moved rule, and the order decides.
+    let state = |game: &Session| {
+        game.safe_mode
+            .check_monster("human", MonsterAttitude::Ignore, 3)
+    };
+    assert_eq!(state(&game), RuleState::Blacklisted);
+    table.done(choose(2, safe_mode::LOWER), &mut game);
+    assert_eq!(shown(&game).1, 1);
+    assert_eq!(state(&game), RuleState::Whitelisted);
+    table.done(choose(2, safe_mode::DISABLE), &mut game);
+    assert_eq!(state(&game), RuleState::Blacklisted);
+
+    let mut replay = shelter();
+    replay.replay(game.commands()).unwrap();
+    assert_eq!(replay.safe_mode, game.safe_mode);
+    let (data, maps) = checkout();
+    let saved = checkpoint::decode_with_maps(&encode(&game), data, maps).unwrap();
+    assert_eq!(saved.safe_mode, game.safe_mode);
+
+    table.done(choose(2, DELETE), &mut game);
+    assert_eq!(
+        shown(&game),
+        (vec!["1 human Neutral 7 Blacklist".to_owned()], 1)
     );
 }

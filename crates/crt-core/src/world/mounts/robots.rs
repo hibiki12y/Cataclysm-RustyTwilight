@@ -295,6 +295,20 @@ impl World<'_> {
 
     pub(in crate::world) fn validate_allegiance(&self, m: &Monster<'_>) -> Result<()> {
         if let Some(state) = m.timers.allegiance {
+            // BN `robot_control_finish` makes any robot a friend, and gives
+            // only a mech the `pet` effect.
+            let overridden = Allegiance {
+                friendly: true,
+                pet: m.has_monster_flag("RIDEABLE_MECH").then_some(1),
+                paid_until: None,
+            };
+            if self.in_wave(crate::gates::F_SITE_WORK)
+                && m.electronic()
+                && m.summon.is_none()
+                && state == overridden
+            {
+                return Ok(());
+            }
             ensure!(
                 self.native_robot_controls_enabled()
                     && m.summon.is_none()

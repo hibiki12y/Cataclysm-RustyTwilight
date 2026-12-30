@@ -46,6 +46,7 @@ const RULES: &[Suffering] = &[
     bionics::SHAKES,
     bionics::ITCHY,
     bionics::GLOWY,
+    super::carry::COLLAPSE,
     exhaustion::SYMPTOMS,
     super::hallucinations::TRIP,
     super::tactics::control::ATTENTION,

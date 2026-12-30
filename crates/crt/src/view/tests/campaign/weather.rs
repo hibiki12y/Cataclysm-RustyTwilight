@@ -37,8 +37,8 @@ fn forecast_matches_the_campaign_clock_without_advancing_it() {
         for label in [
             lang.text("날씨와 노출", "WEATHER & EXPOSURE"),
             lang.text("체온 37.00°C", "Body 37.00°C"),
-            lang.text("최저 몸통 37.0°C", "Min Torso 37.0°C"),
-            lang.text("정상", "Normal"),
+            lang.text("최저 상체 37.0°C", "Min Torso 37.0°C"),
+            lang.text("보통", "Normal"),
             lang.text("보온", "Warmth"),
             forecast_time,
             lang.text("현 위치", "Here"),
@@ -81,7 +81,7 @@ fn field_visibility_and_wait_interruptions_share_the_same_hazards() {
     assert!(!world.can_see(beyond));
     screens(&game, |lang, screen| {
         assert!(
-            screen.contains(lang.text("# ▲ 불 3", "# ▲ Fire 3")),
+            screen.contains(lang.text("# ▲ 화염 3", "# ▲ Fire 3")),
             "{screen}"
         );
         assert!(
@@ -142,7 +142,7 @@ fn fire_and_smoke_are_visible_in_the_site_menu() {
         for label in [
             lang.text("L 점화", "L light fire"),
             lang.text("E 물로 끄기", "E douse with water"),
-            lang.text("불 1", "Fire 1"),
+            lang.text("화염 1", "Fire 1"),
             lang.text("연기 1", "Smoke 1"),
         ] {
             assert!(screen.contains(label), "{screen}");
@@ -151,7 +151,7 @@ fn fire_and_smoke_are_visible_in_the_site_menu() {
     game.replay("e.|3").unwrap();
     screens(&game, |lang, screen| {
         assert!(screen.contains(lang.text("연기 1", "Smoke 1")), "{screen}");
-        assert!(!screen.contains(lang.text("불 1", "Fire 1")), "{screen}");
+        assert!(!screen.contains(lang.text("화염 1", "Fire 1")), "{screen}");
     });
 }
 
@@ -226,7 +226,7 @@ fn winter_boots_change_the_extremes_on_the_weather_screen() {
     let clock = game.mission.world.elapsed_moves();
     screens(&game, |lang, screen| {
         assert!(
-            screen.contains(lang.text("최저 몸통 36.0°C", "Min Torso 36.0°C")),
+            screen.contains(lang.text("최저 상체 36.0°C", "Min Torso 36.0°C")),
             "{screen}"
         );
         assert!(
@@ -253,7 +253,7 @@ fn weather_explains_acid_and_corrosion_without_advancing_the_clock() {
     for _ in 0..2 {
         screens(&game, |lang, screen| {
             for label in [
-                lang.text("산성 액체 1", "Acid 1"),
+                lang.text("강산 1", "Acid 1"),
                 lang.text("부식 2s", "Corrosion 2s"),
                 lang.text("# / Esc 닫기", "# / Esc back"),
             ] {
@@ -449,7 +449,8 @@ const LIGHTNING: (&str, &str) = (
 /// In the storm of seed 42, repeat each until it thunders or flashes. The row
 /// under the map must still tell of it: behind the report when that uses the
 /// same row, else in full. A reload keeps the row, and an action that takes no
-/// time clears it.
+/// time clears it. A zombie that walks into view far away stops the craft, as in
+/// BN `game::mon_info_update`: go on with it, for only the storm matters here.
 #[test]
 fn an_action_with_its_own_report_still_tells_of_the_storm() {
     let event = |game: &Session, lang| {
@@ -463,7 +464,8 @@ fn an_action_with_its_own_report_still_tells_of_the_storm() {
         let before = game.mission.world.storm_report().unwrap();
         let mut after = before;
         for _ in 0..300 {
-            game.replay(keys).unwrap();
+            let paused = game.mission.world.current_craft().is_some();
+            game.replay(if paused { "+>" } else { keys }).unwrap();
             after = game.mission.world.storm_report().unwrap();
             if after != before {
                 break;

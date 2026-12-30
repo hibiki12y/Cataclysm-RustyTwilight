@@ -3,17 +3,24 @@
 
 use crt_core::{
     crafting::{GunRepairDenial, GunRepairStep, ItemWork},
-    ItemInstance, Outcome, MOVES_PER_TURN,
+    Item, ItemInstance, Outcome, PickupProblem, World, MOVES_PER_TURN,
 };
 use unicode_width::UnicodeWidthStr;
 
 use super::{
-    battery_level, fit_name, grams, seconds, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER,
+    battery_level, fit_name, grams, names::ItemName, seconds, View, AMBER, DANGER, DIM, MINT, PALE,
+    RUST, WATER,
 };
-use crate::controls::{letters::LetterPrompt, Mode, PowerMode, Session, Sort};
+use crate::controls::{
+    items::stacks::ItemStack, letters::LetterPrompt, Mode, PowerMode, Session, Sort,
+};
 use crate::mission::Mission;
 
 pub(crate) mod browser;
+mod cells;
+pub(super) mod comparison;
+mod information;
+mod pickup;
 
 /// Preserve exact measurements when a long name and the item state
 /// compete for space. Only use whole kilograms and litres.
@@ -29,6 +36,12 @@ fn compact_measurements(weight_mg: u64, volume_ml: u64) -> String {
         format!("{volume_ml}ml")
     };
     format!("{weight} {volume}")
+}
+
+/// The drink and its servings in a vessel, also in one of a cargo hold.
+pub(super) fn vessel_drink(world: &crt_core::World, id: u64) -> Option<(Item, u16)> {
+    let drink = world.contents(id).or_else(|| world.cargo_contents(id))?;
+    Some((drink.kind, drink.charges))
 }
 
 fn sealed_item_nearby(world: &crt_core::World<'_>, here: crt_core::Point) -> bool {
@@ -170,7 +183,14 @@ impl View {
                 );
             }
             if let Some(rounds) = world.loose_rounds(it.id) {
-                return format!("{rounds}{}", self.language.text("발", " rd"));
+                // BN lists nails and thread with the materials. They are only
+                // ammunition by the type of their data.
+                let shots = world.inventory_category(it.id);
+                return if shots.map_or(true, |group| group == "ammo") {
+                    format!("{rounds}{}", self.language.text("발", " rd"))
+                } else {
+                    format!("×{rounds}")
+                };
             }
         }
         if game.character().is_some() {
@@ -179,6 +199,59 @@ impl View {
             }
         }
         battery_level(game, it.id).unwrap_or_else(|| format!("×{}", it.count))
+    }
+
+    /// BN `item::tname` puts the drink in front of its vessel. Only lists of
+    /// items within reach say so: a look from afar must not tell the drink.
+    pub(super) fn listed_name(&self, game: &Mission, it: ItemInstance) -> ItemName {
+        let world = &game.world;
+        let mut name = self.instance_name(game, it);
+        if let Some((drink, servings)) = vessel_drink(world, it.id) {
+            name.fill(&self.language.counted_item(world, drink, servings.into()));
+        }
+        name
+    }
+
+    /// BN `item::tname` for so many equal items. `kind` names an item that is
+    /// gone, and the caller has checked that the item is within reach.
+    pub(super) fn counted_name(&self, world: &World, id: u64, kind: Item, units: u32) -> String {
+        let plain = self.language.counted_item(world, kind, units.into());
+        if !world.instance(id).is_some_and(|it| it.kind == kind) {
+            return plain;
+        }
+        let mut name = self.own_name(world, id, &plain);
+        if let Some((drink, servings)) = vessel_drink(world, id) {
+            name.fill(&self.language.counted_item(world, drink, servings.into()));
+        }
+        name.to_string()
+    }
+
+    /// BN `item::display_name`: the servings in a vessel and how many fit.
+    fn servings(&self, world: &crt_core::World, it: ItemInstance) -> Option<String> {
+        let (drink, servings) = vessel_drink(world, it.id)?;
+        let vessel = world.item_definition(it.kind)?.container.as_ref()?;
+        let drink = world.item_definition(drink)?;
+        let fits = drink.charges_per_volume(vessel.capacity_ml);
+        Some(format!("{servings}/{fits}"))
+    }
+
+    /// Name and amount of a line. Plain items add up. BN writes the number of
+    /// others, such as loaded magazines, before the name.
+    fn line_label(&self, game: &Mission, line: &ItemStack, dropping: bool) -> (ItemName, String) {
+        let it = line.item();
+        let mut name = self.listed_name(game, it);
+        let servings = self.servings(&game.world, it);
+        let quantity = servings.unwrap_or_else(|| self.item_quantity(game, it));
+        if quantity == format!("×{}", it.count) {
+            let count = if dropping {
+                line.drop_units(&game.world)
+            } else {
+                line.count()
+            };
+            return (name, format!("×{count}"));
+        }
+        name.count(line.copies());
+        (name, quantity)
     }
 
     fn battery_hint(&self, session: &Session, rechargeable: bool) -> &'static str {
@@ -314,7 +387,7 @@ impl View {
                     actions.len()
                 )),
             ),
-            self.paint(MINT, line(&self.line_name(game, it))),
+            self.paint(MINT, line(&self.listed_name(game, it).to_string())),
             line(&format!(
                 "{}   {}{}",
                 self.item_quantity(game, it),
@@ -352,6 +425,42 @@ impl View {
         lines
     }
 
+    /// The same question and physical choices feed both the terminal and
+    /// the browser. No selection key depends on a translated item name.
+    pub(super) fn pickup_question(&self, session: &Session) -> Option<String> {
+        let choice = session.menu.pickup.as_ref()?.overflow?;
+        let world = &session.mission.world;
+        let id = if choice.disposing {
+            choice.held?
+        } else {
+            session.menu.id?
+        };
+        let name = self.listed_name(&session.mission, world.instance(id)?);
+        let name = name.to_string();
+        let name = if choice.disposing {
+            name
+        } else {
+            choice.target_name(name)
+        };
+        let problem = choice.problem(world, session.menu.id?);
+        Some(match (choice.disposing, self.language.korean()) {
+            (false, false) => match problem {
+                Some(PickupProblem::TooHeavy) => format!("The {name} is too heavy!"),
+                Some(PickupProblem::Filled) => format!("Can't stash {name} while it's not empty"),
+                _ => format!("Not enough capacity to stash {name}."),
+            },
+            (false, true) => match problem {
+                Some(PickupProblem::TooHeavy) => format!("{name}(은)는 너무 무겁다!"),
+                Some(PickupProblem::Filled) => {
+                    format!("{name}(이)가 비어 있지 않으면 보관할 수 없습니다.")
+                }
+                _ => format!("{name} 보관 공간이 부족합니다."),
+            },
+            (true, false) => format!("Stop wielding {name}?"),
+            (true, true) => format!("{name}(을)를 내려놓습니까?"),
+        })
+    }
+
     pub(super) fn items(
         &self,
         session: &Session,
@@ -369,8 +478,12 @@ impl View {
         let rule = self.paint(DIM, line(&"─".repeat(width)));
         let index = menu.index(items);
         let selected = index.map(|i| items[i]);
+        let stacks = menu.stacks(world, session.mode);
         if let (Some(cursor), Some(it)) = (menu.detail_cursor(), selected) {
             return self.item_actions(session, it, cursor, cols, rows);
+        }
+        if let Some(pair) = self.compared_items(session) {
+            return self.comparison_lines(&pair, width, rows);
         }
         if let Some(menu) = &menu.maintenance {
             return self.maintenance_panel(session, &menu.method, menu.offset, width, rows);
@@ -463,7 +576,7 @@ impl View {
                 line(&format!(
                     "T {}  {order}    / {}  {}{}",
                     tr("정렬", "Sort"),
-                    tr("검색", "Filter"),
+                    tr("필터", "Filter"),
                     menu.filter,
                     if menu.editing { "_" } else { "" }
                 ))
@@ -505,7 +618,7 @@ impl View {
         } = ItemLayout::new(session, items, rows);
         let start = index.unwrap_or(0) / page * page;
         for i in start..start + page {
-            let Some(it) = items.get(i) else {
+            let Some((it, stack)) = items.get(i).zip(stacks.get(i)) else {
                 lines.push(
                     if i == 0 && menu.pour_from.is_some() && menu.filter.is_empty() {
                         line(tr(
@@ -536,17 +649,29 @@ impl View {
             } else if it.equipped {
                 tr("장착", "Equipped").into()
             } else if world.load().storage_ml == 0 {
-                tr("휴대", "Carried").into()
+                tr("소지", "Carried").into()
             } else {
                 tr("가방", "Bag").into()
             };
-            let (weight, volume) = world.dimensions(*it);
-            let name = self.instance_name(&session.mission, *it);
-            let letter = world.item_letter(it.id).unwrap_or(' ');
+            let (weight, volume) = stack.dimensions(world);
+            let (name, quantity) = self.line_label(&session.mission, stack, menu.drop.is_some());
+            let letter = stack.letter(world).unwrap_or(' ');
             // BN puts a star before a favourite.
             let star = if world.item_favorite(it.id) { '*' } else { ' ' };
-            let prefix = format!("{marker}{letter}#{:<3}{star}", it.id);
-            let quantity = self.item_quantity(&session.mission, *it);
+            // BN marks items to drop with a plus, or # for a part of a stack.
+            let compared =
+                menu.compare
+                    .as_ref()
+                    .map_or('#', |compare| if compare.marked(stack) { '+' } else { '-' });
+            let sign = menu
+                .drop
+                .as_ref()
+                .map_or(compared, |drop| match drop.marked(stack) {
+                    0 => '-',
+                    n if n < stack.drop_units(world) => '#',
+                    _ => '+',
+                });
+            let prefix = format!("{marker}{letter}{sign}{:<3}{star}", it.id);
             let fresh = (world.needs().is_some() && menu.pour_from.is_none())
                 .then(|| self.compact_freshness(world, it.id))
                 .flatten();
@@ -583,6 +708,12 @@ impl View {
             "Esc 취소   P 저장   R 재시작   Q 종료",
             "Esc cancel   P save   R restart   Q quit",
         );
+        // The answer of Enter is in brackets.
+        let answers = if menu.chose_yes {
+            tr("Y [예]  N 아니오", "Y [Yes]  N No")
+        } else {
+            tr("Y 예  N [아니오]", "Y Yes  N [No]")
+        };
         if let Some(it) = selected
             .filter(|it| menu.confirm_meal && crate::controls::asks_before_undressing(world, it.id))
         {
@@ -590,9 +721,9 @@ impl View {
             lines.push(self.paint(
                 AMBER,
                 line(&if self.language.korean() {
-                    format!("{name}: 소지품에 넣을 공간이 없습니다. 바닥에 놓을까요?  Enter 놓기")
+                    format!("{name}: 소지품에 넣을 공간이 없습니다. 바닥에 놓을까요?  {answers}")
                 } else {
-                    format!("No room in inventory for your {name}.  Drop it?  Enter drop")
+                    format!("No room in inventory for your {name}.  Drop it?  {answers}")
                 }),
             ));
             lines.push(line(shortcuts));
@@ -611,14 +742,14 @@ impl View {
             }
             lines.push(self.paint(
                 AMBER,
-                line(if drink {
-                    tr(
-                        "그래도 마실까요?  Enter 마시기",
-                        "Drink it anyway?  Enter drink",
-                    )
-                } else {
-                    tr("그래도 먹을까요?  Enter 먹기", "Eat it anyway?  Enter eat")
-                }),
+                line(&format!(
+                    "{}  {answers}",
+                    if drink {
+                        tr("그래도 마실까요?", "Drink it anyway?")
+                    } else {
+                        tr("그래도 먹을까요?", "Eat it anyway?")
+                    }
+                )),
             ));
             lines.push(line(shortcuts));
             return lines;
@@ -654,10 +785,7 @@ impl View {
                         Ok(_) => tr("G / Enter 분리", "G / Enter remove"),
                         Err(reason) => self.ranged_error(reason),
                     };
-                    let location = self
-                        .language
-                        .lookup_inline(&part.location, None, None)
-                        .unwrap_or(&part.location);
+                    let location = information::place(self.language, &part.location);
                     let mut hint = format!("{hint}   #{} {location}", it.id);
                     hint.push_str(self.dust_word(world.dusty(it.id)));
                     if let Some((damage, limit)) = world.gun_mod_damage(it.id) {
@@ -693,10 +821,18 @@ impl View {
         if let Some(confirm) = menu.selector_confirm(self.language) {
             if let Some(prompt) = menu.letter {
                 lines.push(self.paint(WATER, line(&self.letter_prompt(prompt))));
-            } else if let Some(it) = selected {
-                let name = self.line_name(&session.mission, it);
+            } else if let (Some(it), Some(i)) = (selected, index) {
+                let name = self.listed_name(&session.mission, it);
                 let count = menu.count.unwrap_or(it.count);
-                let detail = if menu.drop_selector() {
+                let detail = if let Some(drop) = &menu.drop {
+                    let typed = drop.quantity.map_or(String::new(), |n| format!("   {n}_"));
+                    format!(
+                        "#{}   {}/{}   {name}{typed}",
+                        it.id,
+                        drop.marked(&stacks[i]),
+                        stacks[i].drop_units(world)
+                    )
+                } else if menu.drop_selector() {
                     format!("#{}   ×{count}   {name}", it.id)
                 } else {
                     format!("#{}   {name}{}", it.id, self.note(world, it.id))
@@ -746,16 +882,20 @@ impl View {
                     if menu.by_category {
                         tr("물품", "items")
                     } else {
-                        tr("분류", "category")
+                        tr("종류", "category")
                     }
                 )
             };
             lines.push(self.paint(AMBER, line(&help)));
             if menu.drop_selector() && !menu.editing && !menu.aiming {
-                lines.push(line(tr(
-                    "* 수량 입력   +/− 조절",
-                    "* set count   +/− adjust",
-                )));
+                lines.push(line(if menu.drop.is_some() {
+                    tr(
+                        "→ 고르기   , 모두   숫자 수량   +/− 조절",
+                        "→ mark   , all   digits: count   +/− adjust",
+                    )
+                } else {
+                    tr("* 수량 입력   +/− 조절", "* set count   +/− adjust")
+                }));
             }
             return lines;
         }
@@ -782,13 +922,22 @@ impl View {
             } else if nearby {
                 let take = tr("줍기", "Take");
                 match world.pickup_preview(it.id) {
+                    Outcome::Worn(_) | Outcome::Wielded(_) if session.mission.asks_at_pickup() => (
+                        tr("처리 방법 선택", "Choose action"),
+                        Err(Outcome::NoStorage),
+                    ),
+                    _ if session.mission.asks_at_pickup()
+                        && world.pickup_problem(it.id) == Some(PickupProblem::Filled) =>
+                    {
+                        (tr("처리 방법 선택", "Choose action"), Ok(MOVES_PER_TURN))
+                    }
                     Outcome::Wielded(_) => (tr("집어 들기", "Wield"), Ok(MOVES_PER_TURN)),
                     Outcome::Worn(_) => (tr("집어 입기", "Wear"), Ok(MOVES_PER_TURN)),
                     Outcome::PickedUp(_) => (take, Ok(MOVES_PER_TURN)),
                     reason => (take, Err(reason)),
                 }
             } else {
-                (tr("놓기", "Drop"), world.drop_cost(it.id, count))
+                (tr("버리기", "Drop"), world.drop_cost(it.id, count))
             };
             let time = match cost {
                 Ok(moves) => format!("{}s", seconds(u64::from(world.elapsed_cost(moves)))),
@@ -803,7 +952,7 @@ impl View {
                 Err(Outcome::ContainerFull) => tr("용량 초과", "Container full").into(),
                 Err(_) => tr("수량 오류", "Invalid count").into(),
             };
-            let name = &self.line_name(&session.mission, it);
+            let name = &self.listed_name(&session.mission, it).to_string();
             if let Some((t, c)) = &tailoring {
                 let prefix = format!("{action} ×{count} {time} #{} ", it.id);
                 let tool = self
@@ -811,7 +960,7 @@ impl View {
                     .item_name_by_id(world.map().catalog(), &c.tool);
                 let cost = format!(
                     "  | M {} {tool} −{} {}s",
-                    tr("수선", "Mend"),
+                    tr("보수", "Mend"),
                     t.charges,
                     seconds(u64::from(t.moves))
                 );
@@ -895,10 +1044,7 @@ impl View {
                                 } else {
                                     tr("장착", "install")
                                 };
-                                let location = self
-                                    .language
-                                    .lookup_inline(&part.location, None, None)
-                                    .unwrap_or(&part.location);
+                                let location = information::place(self.language, &part.location);
                                 format!(
                                     "G {label}   {}s   {location}",
                                     seconds(u64::from(world.elapsed_cost(moves)))
@@ -1091,7 +1237,7 @@ impl View {
                         format!(
                             "{} {} {}%  {} {}%",
                             tr("투사체 방어", "Intercept"),
-                            tr("몸통", "torso"),
+                            tr("상체", "torso"),
                             world.projectile_block_chance(crt_core::BodyPart::Torso),
                             tr("다리", "leg"),
                             world.projectile_block_chance(crt_core::BodyPart::LegL)
@@ -1154,27 +1300,27 @@ impl View {
         } else {
             match gear {
                 Some(Outcome::Worn(_)) if world.combat_enabled() => tr(
-                    "Enter / . 놓기   D 방향 지정   E 착용",
+                    "Enter / . 버리기   D 방향 지정   E 착용",
                     "Enter / . drop   D direction   E wear",
                 ),
                 Some(Outcome::Removed(_)) if world.combat_enabled() => tr(
-                    "Enter / . 놓기   D 방향 지정   E 벗기",
+                    "Enter / . 버리기   D 방향 지정   E 벗기",
                     "Enter / . drop   D direction   E take off",
                 ),
                 Some(Outcome::Blocked)
                     if selected.is_some_and(|it| world.mutation_blocks_gear(it.kind)) =>
                 {
                     tr(
-                        "Enter / . 놓기   D 방향 지정   변이로 착용 불가",
+                        "Enter / . 버리기   D 방향 지정   변이로 착용 불가",
                         "Enter / . drop   D direction   Mutation prevents wearing",
                     )
                 }
                 Some(Outcome::HandsBusy) => tr(
-                    "Enter / . 놓기   D 방향   E 양손 무기·방패 충돌",
+                    "Enter / . 버리기   D 방향   E 양손 무기·방패 충돌",
                     "Enter / . drop   D direction   E hands busy",
                 ),
                 Some(Outcome::NoStorage) => tr(
-                    "Enter / . 놓기   D 방향 지정   E 수납 불가",
+                    "Enter / . 버리기   D 방향 지정   E 수납 불가",
                     "Enter / . drop   D direction   E no room",
                 ),
                 Some(
@@ -1183,11 +1329,11 @@ impl View {
                     | Outcome::Wielded(_)
                     | Outcome::Stowed(_),
                 ) => tr(
-                    "Enter / . 놓기   D 방향 지정   E 장착·해제",
+                    "Enter / . 버리기   D 방향 지정   E 장착·해제",
                     "Enter / . drop   D direction   E equip / stow",
                 ),
                 _ => tr(
-                    "Enter / . 놓기   D 방향 지정",
+                    "Enter / . 버리기   D 방향 지정",
                     "Enter / . drop   D direction",
                 ),
             }
@@ -1459,6 +1605,11 @@ impl View {
                 "위험한 운반 허용  ·  무게 한도의 4배까지",
                 "Dangerous pickups allowed up to 4× safe weight",
             )
+        } else if world.manual_pickup() && session.mission.asks_at_pickup() {
+            tr(
+                "수납 공간이 부족하면 장비할지 묻습니다.",
+                "Choose before equipping when storage is full.",
+            )
         } else if world.manual_pickup() && world.combat_enabled() {
             tr(
                 "수납 공간 부족 시 착용 가능한 겹에 바로 장착",
@@ -1546,7 +1697,7 @@ impl View {
                     Some(format!(
                         "M {label}  {}s  {} {}{change}",
                         seconds(u64::from(world.elapsed_cost(plan.moves))),
-                        tr("충전", "charges"),
+                        tr("충전량", "charges"),
                         plan.charges
                     ))
                 }

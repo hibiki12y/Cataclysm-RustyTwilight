@@ -326,6 +326,11 @@ fn a_bomb_survives_a_reload_before_and_after_it_goes_off() {
     let mut w = open();
     let gas = carry(&mut w, "gasbomb_makeshift");
     let flash = carry(&mut w, "flashbang");
+    // An unlit bomb would only lie there, as in BN.
+    for id in [gas, flash] {
+        let slot = w.item_uses().iter().find(|it| it.item == id).unwrap().slot;
+        w.use_item(id, slot).unwrap();
+    }
     assert_eq!(
         w.apply(Action::Throw {
             id: flash,

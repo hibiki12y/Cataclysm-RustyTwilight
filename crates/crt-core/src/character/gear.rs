@@ -5,6 +5,8 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+mod packed;
+
 use super::{CharacterCatalog, CharacterOptions, Profession};
 use crate::{catalog::optional, random::Random, Catalog};
 
@@ -28,9 +30,9 @@ pub struct StartingItem {
     /// BN item_tags belong to one copy, even when its type is shared.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alterations: Option<crate::crafting::Alterations>,
-    /// Native BN accumulated rot of the food or contained drink in seconds.
+    /// BN can give fresh food or drink a negative initial rot in seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rot_seconds: Option<u32>,
+    pub rot_seconds: Option<i32>,
     /// Only BN bottled raw water and sewage carry a poison strength.
     #[serde(
         default,
@@ -134,6 +136,10 @@ pub struct NativeItemState {
         skip_serializing_if = "Option::is_none"
     )]
     pub running: Option<u32>,
+    /// The running tool took its cell from its own contents. A loose cell
+    /// borrowed on activation, or a running tool in an older save, omits this.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub loaded_cell: bool,
     /// Remaining BN `item_counter` turns for an imported active non-food item.
     /// Counts down once per second and ends once.
     #[serde(
@@ -415,6 +421,7 @@ impl NativeItemState {
     /// Named variables of a bounded size, and no gun inside a magazine.
     pub fn valid(&self) -> bool {
         *self != Self::default()
+            && (!self.loaded_cell || self.running.is_some())
             && self.fuse != Some(0)
             && self.counter != Some(0)
             && self.rounds.map_or(true, |n| self.fuse.is_some() && n <= 26)

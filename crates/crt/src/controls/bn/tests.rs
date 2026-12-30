@@ -2,23 +2,25 @@
 use super::*;
 use crate::{
     client::{
+        status::Status,
         tests::{assert_same, campaign, checkout, shelter, Table},
         Command, Input, Refused,
     },
     controls::panels::tests::reload,
     safe_mode::RuleAttitude,
-    view::{panels::current, Language},
+    view::{panels::current, snapshot::Snapshot, Language},
 };
-use crt_core::{MapSpec, Point, Survivor, Wave, World};
+use crt_core::{MapSpec, Point, Survivor, Wave, World, MOVES_PER_TURN};
 
 fn action(id: &str) -> Command {
     Command::Action { id: id.into() }
 }
 
 /// An obsolete hotkey must not escape an open panel, a slot prompt, or a
-/// legacy session. Save an open menu and take each real movement choice.
+/// legacy session. Save an open menu and take each real movement choice. Each
+/// one costs the moves and prints the words of `avatar::set_movement_mode`.
 #[test]
-fn movement_choices_are_free_and_only_apply_to_the_active_map() {
+fn movement_choices_cost_as_in_bn_and_only_apply_to_the_active_map() {
     let mut old = campaign(Default::default(), None);
     let mut table = Table::new(&old);
     table.refused(action("open_movement"), &mut old, Refused::NotNow);
@@ -30,15 +32,16 @@ fn movement_choices_are_free_and_only_apply_to_the_active_map() {
     table.slots.select(Some(0));
     table.refused(action("sleep"), &mut game, Refused::NotNow);
     table.slots.select(None);
-    for (choice, expected) in [
-        (1, 1),
-        (2, 2),
-        (3, 3),
-        (4, 4),
-        (5, 2),
-        (5, 1),
-        (5, 3),
-        (5, 4),
+    let mut spent = 0;
+    for (choice, expected, cost, words) in [
+        (1, 1, 0, "You start running."),
+        (2, 2, 0, "You start walking."),
+        (3, 3, 100, "You start crouching."),
+        (4, 4, 200, "You go prone from a crouching position."),
+        (5, 2, 300, "You get up from the ground."),
+        (5, 1, 0, "You start running."),
+        (5, 3, 100, "You start crouching."),
+        (5, 4, 200, "You go prone from a crouching position."),
     ] {
         table.done(action("open_movement"), &mut game);
         assert_eq!(game.panel().unwrap().id, MOVEMENT.id);
@@ -57,7 +60,11 @@ fn movement_choices_are_free_and_only_apply_to_the_active_map() {
         assert_eq!(game.mode, Mode::Move);
         assert_eq!(movement_row(&game.mission.world), expected);
         assert_eq!(game.mission.world.player(), origin);
-        assert_eq!(game.mission.world.elapsed_moves(), 0);
+        spent += u64::from(cost);
+        assert_eq!(game.mission.world.elapsed_moves(), spent);
+        let shown = Snapshot::new(&game, Status::default(), Language::En);
+        assert_eq!(shown.hud.move_cost, Some(cost));
+        assert_eq!(shown.messages.last().expect("a message").text, words);
     }
     assert_same(&game, &reload(&game), "selected pace");
 }
@@ -127,6 +134,247 @@ fn control_modes_round_trip_and_tab_waits_once_on_a_clear_map() {
     assert_eq!(game.mission.world.player(), copy.mission.world.player());
     assert_eq!(game.commands(), copy.commands());
     assert_same(&game, &reload(&game), "autoattack wait");
+}
+
+/// BN shows the moves that the last key was charged, 0 after a load, and the
+/// letter of the movement mode. Its log takes in every switched setting and
+/// ages by turns. Wait and switch as a player does, then read the snapshot.
+#[test]
+fn the_sidebar_counts_spent_moves_and_ages_the_messages() {
+    use crate::view::{
+        marks::Tone,
+        snapshot::{Age, Gait},
+    };
+    let shown = |game: &Session| Snapshot::new(game, Status::default(), Language::En);
+    let last = |game: &Session| {
+        let line = shown(game).messages.pop().expect("a message");
+        (line.text, line.tone, line.age)
+    };
+    let mut game = shelter();
+    let mut table = Table::new(&game);
+    assert_eq!(shown(&game).hud.move_cost, Some(0));
+    table.press(Input::Char('.'), &mut game);
+    assert_eq!(shown(&game).hud.move_cost, Some(MOVES_PER_TURN));
+    assert_eq!(shown(&reload(&game)).hud.move_cost, Some(0));
+
+    // A setting costs nothing, and the log names it at once.
+    table.done(action("safemode"), &mut game);
+    assert_eq!(shown(&game).hud.move_cost, Some(0));
+    let off = || "Safe mode OFF!".to_owned();
+    assert_eq!(last(&game), (off(), Tone::Info, Age::New));
+    table.press(Input::Char('.'), &mut game);
+    assert_eq!(last(&game), (off(), Tone::Info, Age::Recent));
+    for _ in 0..5 {
+        table.press(Input::Char('.'), &mut game);
+    }
+    assert_eq!(last(&game), (off(), Tone::Info, Age::Old));
+    table.done(action("auto_travel_mode"), &mut game);
+    assert_eq!(
+        last(&game),
+        ("Auto travel mode ON!".into(), Tone::Info, Age::New)
+    );
+
+    // The browser hides these words of the status line, so they have to follow
+    // the chosen movement mode. Safe mode is off here and adds no word.
+    for (row, gait, words) in [
+        (1, Gait::Run, vec!["Running"]),
+        (3, Gait::Crouch, vec!["Crouching", "Walking"]),
+        (4, Gait::Prone, vec!["Prone", "Walking"]),
+    ] {
+        table.done(action("open_movement"), &mut game);
+        table.done(
+            Command::Choose {
+                panel: MOVEMENT.id.into(),
+                row,
+                action: '.',
+            },
+            &mut game,
+        );
+        assert_eq!(shown(&game).hud.gait, gait);
+        assert_eq!(shown(&game).hud.status_words, words);
+    }
+}
+
+/// The log has to use the sentences of BN for what a player does most. Drop
+/// an item in the shelter, take it back, open the window beside it and right
+/// click a far square. BN names the item and the ground, says nothing about
+/// the window and answers the click.
+#[test]
+fn common_actions_print_the_sentences_of_bn() {
+    let last = |game: &Session, language| {
+        let shown = Snapshot::new(game, Status::default(), language);
+        shown.messages.last().map(|line| line.text.clone())
+    };
+    let last = |game: &Session| {
+        [Language::En, Language::Ko].map(|language| last(game, language).expect("a message"))
+    };
+    let mut game = shelter();
+    let mut table = Table::new(&game);
+    table.done(action("safemode"), &mut game);
+    table.done(action("drop"), &mut game);
+    table.press(Input::Right, &mut game);
+    table.press(Input::Enter, &mut game);
+    let world = &game.mission.world;
+    let here = world.player();
+    let &[(kind, count)] = world.items_at(here) else {
+        panic!("one item on the floor");
+    };
+    let [en, ko] =
+        [Language::En, Language::Ko].map(|language| language.item_name_of(world, kind).to_owned());
+    let [text, korean] = last(&game);
+    assert_eq!(text, format!("You drop your {en} on the wooden floor."));
+    assert!(korean.starts_with(&format!("{ko}(을)를 ")), "{korean}");
+    table.done(action("pickup"), &mut game);
+    table.press(Input::Right, &mut game);
+    table.press(Input::Enter, &mut game);
+    assert!(game.mission.world.items_at(here).is_empty());
+    let taken = last(&game);
+    assert_eq!(
+        taken,
+        [
+            format!("You pick up: {count} {en}"),
+            format!("획득: {count}개 {ko}")
+        ]
+    );
+    table.press(Input::Char('6'), &mut game);
+    assert_eq!(
+        game.mission.last.map(|(outcome, _)| outcome),
+        Some(Outcome::Opened)
+    );
+    assert_eq!(last(&game), taken, "BN says nothing about a window");
+    let before = game.mission.world.elapsed_moves();
+    let far = crt_core::Point {
+        x: here.x - 2,
+        y: here.y,
+    };
+    let click = table.click(far, crate::client::Button::Secondary, &mut game);
+    assert!(matches!(click, crate::client::Reply::Done));
+    assert_eq!(last(&game)[0], "Nothing relevant here.");
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+}
+
+/// A key without an action gets two lines from BN, the key with its code and
+/// where to see the keys. The browser sends the key that nobody answers. It
+/// must cost no time, and text or a control character is no key.
+#[test]
+fn an_unknown_key_is_named_with_its_code() {
+    let mut game = shelter();
+    let mut table = Table::new(&game);
+    table.done(action("unknown/q"), &mut game);
+    for (language, first, second) in [
+        (
+            Language::En,
+            "Unknown command: \"q\" (113)",
+            "Press ? at any time to see and edit",
+        ),
+        (
+            Language::Ko,
+            "한영키 전환 필요: \"q\" (113)",
+            "입력 ? 현재 상황",
+        ),
+    ] {
+        let shown = Snapshot::new(&game, Status::default(), language);
+        let [.., name, hint] = shown.messages.as_slice() else {
+            panic!("two messages");
+        };
+        assert_eq!(name.text, first);
+        assert!(hint.text.starts_with(second), "{}", hint.text);
+    }
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    assert!(game.commands().is_empty());
+    for bad in ["unknown/", "unknown/qq", "unknown/\u{1b}"] {
+        assert!(game.scenario_action(bad).is_err(), "{bad:?}");
+    }
+}
+
+/// BN asks before a step into a fire, onto a creature that ignores the
+/// survivor, and not again inside the same kind of field. Put each beside a
+/// new survivor, press the direction and answer. A No must change nothing.
+#[test]
+fn a_dangerous_step_waits_for_an_answer() {
+    use crate::client::Question;
+    use crt_core::FieldKind;
+    let title = |game: &Session| {
+        Snapshot::new(game, Status::default(), Language::En)
+            .question
+            .map(|prompt| prompt.title)
+    };
+    let yes = |yes| Command::Answer { yes };
+    let mut game = shelter();
+    let mut table = Table::new(&game);
+    table.done(action("safemode"), &mut game);
+    let start = game.mission.world.player();
+    let (key, to) = "4682"
+        .chars()
+        .filter_map(|key| {
+            Some((
+                key,
+                start.neighbor(crate::controls::direction_for_key(key)?)?,
+            ))
+        })
+        .find(|&(_, to)| game.mission.world.walk_cost(start, to).is_some())
+        .expect("a free square");
+    let arrow = match key {
+        '4' => Input::Left,
+        '6' => Input::Right,
+        '8' => Input::Up,
+        _ => Input::Down,
+    };
+    let world = &mut game.mission.world;
+    world.add_field(to, FieldKind::Fire, 1).unwrap();
+    let before = (
+        game.commands().to_owned(),
+        game.mission.world.elapsed_moves(),
+    );
+    for refusal in [Input::Char('n'), Input::Esc, arrow] {
+        table.press(arrow, &mut game);
+        assert!(matches!(game.question, Some(Question::Step(_))));
+        assert_eq!(title(&game).unwrap(), "Really step into fire?");
+        table.press(refusal, &mut game);
+        assert_eq!(title(&game), None);
+        let after = (
+            game.commands().to_owned(),
+            game.mission.world.elapsed_moves(),
+        );
+        assert_eq!(before, after, "{refusal:?}");
+    }
+    table.press(arrow, &mut game);
+    table.done(yes(true), &mut game);
+    assert_eq!(game.mission.world.player(), to);
+
+    // The way back burns too, but the survivor already stands in a fire.
+    let world = &mut game.mission.world;
+    world.add_field(start, FieldKind::Fire, 1).unwrap();
+    let back = match arrow {
+        Input::Left => Input::Right,
+        Input::Right => Input::Left,
+        Input::Up => Input::Down,
+        _ => Input::Up,
+    };
+    table.press(back, &mut game);
+    assert_eq!(game.question, None);
+    assert_eq!(game.mission.world.player(), start);
+
+    let mut game = shelter();
+    table.done(action("safemode"), &mut game);
+    let world = &mut game.mission.world;
+    world.spawn_monster(to, "mon_deer").unwrap();
+    table.press(arrow, &mut game);
+    assert_eq!(title(&game).unwrap(), "You may be attacked!  Proceed?");
+    let hp = |game: &Session| {
+        game.mission
+            .world
+            .monsters()
+            .iter()
+            .map(|m| m.hp)
+            .sum::<u16>()
+    };
+    let unhurt = (hp(&game), game.mission.world.elapsed_moves());
+    table.done(yes(false), &mut game);
+    assert_eq!((hp(&game), game.mission.world.elapsed_moves()), unhurt);
+    table.press(arrow, &mut game);
+    table.done(yes(true), &mut game);
+    assert!(game.mission.world.elapsed_moves() > unhurt.1);
 }
 
 /// Two separate visible zombies must stop repeated attempts until one

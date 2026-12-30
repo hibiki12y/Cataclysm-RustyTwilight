@@ -13,7 +13,7 @@ use crate::{
     controls::{
         gadget_uses, gear, homestead,
         panels::{After, Deed, PanelDef, Step},
-        Session,
+        tool_uses, Session,
     },
     view::{panels::PanelRow, Language},
 };
@@ -36,22 +36,17 @@ pub(crate) const BINDINGS: [(&str, char, &str, &str); 4] = [
     (
         "repair_fabric",
         's',
-        "천·가죽·울·노멕스·모피 수선",
+        "목화/가죽/양모/노멕스/모피 수리",
         "Repair cotton/leather/wool/Nomex/fur",
     ),
     (
         "repair_metal",
         'w',
-        "금속·플라스틱·케블라 수리",
+        "금속/플라스틱/케블라 수리",
         "Repair metal/plastic/kevlar",
     ),
-    (
-        "firestarter",
-        'f',
-        "빠르게 불 피우기",
-        "Start a fire quickly",
-    ),
-    ("holster", 'h', "홀스터 사용", "Use holster"),
+    ("firestarter", 'f', "불 피우기", "Start a fire quickly"),
+    ("holster", 'h', "넣기/빼기", "Use holster"),
 ];
 
 /// The row already identifies the physical item and the exact use slot.
@@ -112,6 +107,18 @@ impl<'a> Candidate<'a> {
         })
     }
 
+    fn from_tool(world: &World, it: &crt_core::ToolUse) -> Option<Self> {
+        let required = world.item_definition(it.kind)?.charges_per_use;
+        let remaining = world.running_charges(it.item).unwrap_or(0);
+        (remaining >= required).then_some(Self {
+            action: it.action,
+            row: tool_uses::row_for(it.item, it.action)?,
+            item: it.item,
+            required,
+            remaining,
+        })
+    }
+
     /// The firestarter actor belongs to the work system. It still has
     /// a real use slot, so the saved choice can keep this exact lighter.
     fn firestarter(world: &World, item: u64) -> Option<Self> {
@@ -147,6 +154,12 @@ pub(crate) fn candidates<'a>(
         .chain(
             rows.iter()
                 .filter_map(|row| Candidate::from_gear(world, row)),
+        )
+        .chain(
+            world
+                .tool_uses()
+                .iter()
+                .filter_map(|it| Candidate::from_tool(world, it)),
         )
         .chain(repair::available(game).into_iter().map(|work| work.tool))
         .collect();
@@ -217,8 +230,11 @@ fn light(game: &mut Session, item: u64, deed: &Deed) -> Result<Step> {
 /// Gear and gadget subpages encode the complete choice in their own rows.
 /// Recompute the tool for a direct use even during replay without an open list.
 fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
-    let world = &game.mission.world;
     let (item, slot) = super::unpacked(row)?;
+    if tool_uses::is_page(row) {
+        return tool_uses::choose(game, row, deed);
+    }
+    let world = &game.mission.world;
     let next = if repair::owns(row) {
         repair::choose(game, row, deed)?
     } else if gear::Choice::read(row).is_some()

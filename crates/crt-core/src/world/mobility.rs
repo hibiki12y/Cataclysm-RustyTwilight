@@ -94,8 +94,32 @@ impl World<'_> {
             .map_or(Posture::Standing, |m| m.posture)
     }
 
-    /// Mode changes are free, as with ToggleRun. The next action decides
-    /// how many movement points to spend at the selected pace.
+    /// The time that `avatar::set_movement_mode` takes to change between
+    /// standing, crouching and lying. A mech changes only its leg power.
+    pub(super) fn charge_posture(&mut self, from: Posture, to: Posture) {
+        use Posture::{Crouching, Prone, Standing};
+        let cost = match (from, to) {
+            (Standing, Crouching) | (Crouching, Standing) => 100,
+            (Crouching, Prone) | (Prone, Crouching) => 200,
+            (Standing, Prone) | (Prone, Standing) => 300,
+            _ => return,
+        };
+        if self.is_riding() || !self.in_wave(super::gates::POSTURE_MOVES) {
+            return;
+        }
+        let load = self.load();
+        let elapsed = self.elapsed_cost(cost);
+        self.advance_clock(Outcome::Waited, cost, elapsed, load);
+    }
+
+    /// Set up a posture without the time that the change takes.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    pub fn start_in_posture(&mut self, posture: Posture) {
+        self.mobility.as_mut().expect("mobility").posture = posture;
+    }
+
+    /// Older games change the posture for free. The next action decides how
+    /// many movement points to spend at the selected pace.
     pub fn set_posture(&mut self, posture: Posture) -> Result<()> {
         ensure!(self.hp > 0, "the survivor is dead");
         ensure!(self.boarded_vehicle().is_none(), "leave the vehicle first");
@@ -112,6 +136,7 @@ impl World<'_> {
             return Ok(());
         }
         let state = self.mobility.as_mut().context("mobility disabled")?;
+        let before = state.posture;
         if state.posture != posture || self.running {
             state.posture = posture;
             self.running = false;
@@ -121,6 +146,7 @@ impl World<'_> {
         if posture == Posture::Prone {
             self.stop_haul();
         }
+        self.charge_posture(before, posture);
         Ok(())
     }
 
@@ -349,7 +375,17 @@ impl World<'_> {
                 .filter(|&kind| self.stays_on_floor(kind, target) || !self.auto_pickup_allows(kind))
                 .collect();
             let mut skip = self.theirs_at(target);
-            if self.survivor.is_some() && self.pickup_limit_capacity() {
+            // BN leaves a filled bucket without a question. An empty glass of
+            // the same kind can still be picked up.
+            if self.in_wave(crate::gates::B_OPEN_VESSELS) {
+                skip.extend(
+                    self.ground_batches_at(target)
+                        .filter(|&id| self.filled_bucket(id)),
+                );
+            }
+            // Without the option of the player only the limit of BN holds.
+            let limited = self.pickup_limit_capacity();
+            if self.survivor.is_some() && (limited || self.in_wave(crate::gates::CARRY_OVERLOAD)) {
                 let mut load = self.load();
                 let candidates: Vec<_> = self
                     .items
@@ -361,7 +397,11 @@ impl World<'_> {
                     .collect();
                 for (id, kind, count, contents) in candidates {
                     let (weight, volume) = self.physical_dimensions(id, kind, count, contents);
-                    if load.can_store(weight, volume, false) {
+                    let fits = match limited {
+                        true => load.can_store(weight, volume, false),
+                        false => load.can_lift(weight, true),
+                    };
+                    if fits {
                         load.weight_mg = load.weight_mg.saturating_add(weight);
                         load.volume_ml = load.volume_ml.saturating_add(volume);
                     } else {
@@ -370,9 +410,20 @@ impl World<'_> {
                     }
                 }
             }
-            let (stacks, ids) = self
+            let (mut stacks, ids) = self
                 .items
                 .take_at(target, |kind| leave.contains(&kind), &skip);
+            for (kind, count) in &mut stacks {
+                let batches = ids.iter().filter_map(|&id| self.items.batch(id));
+                let units = batches
+                    .filter(|(_, batch)| batch.kind == *kind)
+                    .flat_map(|(first, batch)| (first..).take(batch.units().into()))
+                    .filter_map(|id| self.instance(id))
+                    .map(|it| self.pickup_units(it))
+                    .fold(0, u32::saturating_add);
+                // A snapshot refuses a record above this limit.
+                *count = units.min(self.quantity_limit());
+            }
             self.last_pickups = stacks;
             self.note_own_pickups(ids);
         }

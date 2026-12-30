@@ -34,11 +34,19 @@ struct Feedback {
         skip_serializing_if = "Option::is_none"
     )]
     collapse: Option<super::settlement::Collapse>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    struck: Option<super::settlement::Struck>,
     last_hit: Option<(BodyPart, u16)>,
     target: Option<Kind>,
     pickups: Vec<(String, u32)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     own_pickups: Vec<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dropped: Option<super::DropNote>,
     wear: Option<(u64, String, bool)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     rust: Vec<u64>,
@@ -439,6 +447,7 @@ impl<'a> World<'a> {
             feedback: Feedback {
                 damage_taken: self.damage_taken,
                 collapse: self.collapse,
+                struck: self.struck.clone(),
                 blocked_damage: self.blocked_damage,
                 damage_dealt: self.damage_dealt,
                 last_hit: self.last_hit,
@@ -449,6 +458,7 @@ impl<'a> World<'a> {
                     .map(|&(kind, n)| (self.item_id(kind).to_owned(), n))
                     .collect(),
                 own_pickups: self.own_pickups.clone(),
+                dropped: self.last_drop,
                 rust: self.last_rust.clone(),
                 rising: self.rising,
                 faded: self
@@ -784,6 +794,7 @@ impl<'a> World<'a> {
         );
         next.check_surgery_assistants()?;
         next.validate_conjurations()?;
+        next.check_held_drinks()?;
         next.restore_vehicles(s.vehicles.as_ref())?;
         next.validate_companion_orders()?;
         next.validate_carriers()?;
@@ -1069,6 +1080,11 @@ impl<'a> World<'a> {
             "a collapse needs the rules of wave 2"
         );
         self.collapse = f.collapse;
+        ensure!(
+            f.struck.as_ref().map_or(true, |struck| struck.valid(data)),
+            "invalid sound of a blow"
+        );
+        self.struck = f.struck.clone();
         self.blocked_damage = f.blocked_damage;
         self.last_target = f
             .target
@@ -1091,6 +1107,16 @@ impl<'a> World<'a> {
             "invalid record of items picked up"
         );
         self.own_pickups.clone_from(&f.own_pickups);
+        ensure!(
+            f.dropped.map_or(true, |note| {
+                (1..=last).contains(&note.id)
+                    && note.units > 0
+                    && note.began <= s.elapsed_moves
+                    && self.map.at(note.at).is_some()
+            }),
+            "invalid record of a drop"
+        );
+        self.last_drop = f.dropped;
         ensure!(
             f.rust.windows(2).all(|ids| ids[0] < ids[1])
                 && f.rust.iter().all(|&id| self.valid_rust(id)),

@@ -11,7 +11,7 @@ fn reload(s: &Session) -> Session<'static> {
 }
 
 /// A new survivor is not thirsty, so an apple would waste its water and `!`
-/// asks first. Only Enter eats: a second `!` leaves the question, and a save
+/// asks first. The key of Yes eats: a second `!` leaves the question, and a save
 /// with the open question loads. The recorded keys replay to the same state.
 #[test]
 fn a_meal_with_warnings_waits_for_enter() {
@@ -27,7 +27,10 @@ fn a_meal_with_warnings_waits_for_enter() {
             "이미 배가 불러서 남는 양은 버려집니다.",
             "You are full. The excess will be wasted.",
         ),
-        ("그래도 먹을까요?  Enter 먹기", "Eat it anyway?  Enter eat"),
+        (
+            "그래도 먹을까요?  Y 예  N [아니오]",
+            "Eat it anyway?  Y Yes  N [No]",
+        ),
     ];
     shows(&game, &question);
     let mut game = reload(&game);
@@ -43,7 +46,7 @@ fn a_meal_with_warnings_waits_for_enter() {
         "{}",
         game.commands()
     );
-    shows(&game, &[("먹음  사과", "Ate  apple")]);
+    shows(&game, &[("사과(을)를 먹었습니다.", "You eat your apple.")]);
     let mut replayed = campaign(None);
     replayed.replay(game.commands()).unwrap();
     assert_eq!(
@@ -66,6 +69,6 @@ fn food_rows_show_the_mood_and_recent_meals() {
         .unwrap();
     shows(
         &game,
-        &[("2일간 1번 먹음", "eaten 1x in 2 days"), ("사기", "Morale")],
+        &[("2일간 1번 먹음", "eaten 1x in 2 days"), ("의욕", "Morale")],
     );
 }

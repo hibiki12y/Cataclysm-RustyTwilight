@@ -115,6 +115,7 @@ fn danger(mission: &Mission, pos: Point) -> Option<RouteStop> {
 fn enemy_near(world: &World, [x, y]: [i32; 2]) -> bool {
     world.monsters().iter().any(|m| {
         m.position != world.player()
+            && !world.befriended(m)
             && i32::from(m.position.x).abs_diff(x) <= 1
             && i32::from(m.position.y).abs_diff(y) <= 1
             && (!world.senses_enabled() || world.can_see_monster(m))
@@ -158,26 +159,35 @@ impl Walk {
     }
 
     pub fn next(&self, game: &Session) -> Option<char> {
-        let &(direction, pos) = self.steps.front()?;
-        let opening = self.steps.get(1) == Some(&(direction, pos));
         // A visible threat anywhere in the scenario, including a neighboring
         // area, cancels auto-walking before a key or trial crossing is issued.
         if game.mission.scenario_world() && game.safe_mode.threat(&game.mission).is_some() {
             return None;
         }
+        self.stride_key(game, self.is_chart_walk())
+    }
+
+    /// The key of the next step if nothing is in the way. An enemy next to
+    /// the way ends a click-to-walk, but a trip asks about it instead.
+    fn stride_key(&self, game: &Session, trip: bool) -> Option<char> {
+        let &(direction, pos) = self.steps.front()?;
+        let opening = self.steps.get(1) == Some(&(direction, pos));
         let pos = if let Some(window) = self.window {
             if window != MapWindow::for_mission(&game.mission)? {
                 return None;
             }
             match window.local(pos, &game.mission) {
                 Some(local) => local,
-                None => return Self::crossing_key(game, window, direction, pos, opening),
+                None => return Self::crossing_key(game, window, (direction, pos), opening, trip),
             }
         } else {
             pos
         };
-        if step_safe(game, direction, pos).is_some() {
-            return None;
+        match step_safe(game, direction, pos) {
+            None => {}
+            // `can_enter_on_step` below refuses a creature on the way itself.
+            Some(RouteStop::Enemy) if trip => {}
+            Some(_) => return None,
         }
         if game.mission.scenario_world() {
             let world = &game.mission.world;
@@ -201,13 +211,15 @@ impl Walk {
             return false;
         };
         self.due = Some(Instant::now() + Duration::from_millis(165));
-        let safe = !game.mission.phase.finished()
-            && !world.trap_alert()
-            && world.damage_taken() == 0
+        // A trip asks about a wound before its next step, which a hold refuses.
+        let unhurt = world.damage_taken() == 0
             && world.last_hit_part().is_none()
             && world.webbed() == 0
             && world.mount_webbed() == 0
-            && !world.grabbed()
+            && !world.grabbed();
+        let safe = !game.mission.phase.finished()
+            && !world.trap_alert()
+            && (unhurt || self.is_chart_walk())
             && matches!(
                 game.mission.last,
                 Some((Outcome::Moved | Outcome::Opened, _))

@@ -92,7 +92,7 @@ export async function checkBnDialogue(page, messages, watch) {
   }), 'the latest line and previous replies must both be reachable');
   const conversation = current();
   await step('F2', snap => snap.language === 'ko');
-  await past.filter({ hasText: '나: 조언 좀 해 줄래?' }).waitFor();
+  await past.filter({ hasText: '당신: 조언 좀 해 줄래?' }).waitFor();
   await options.filter({ hasText: '이제 뭘 해야 할까?' }).waitFor();
   assert.deepEqual(current().list.rows.map(r => r.id), conversation.list.rows.map(r => r.id));
   assert.equal(current().list.passage.history.length, 2);

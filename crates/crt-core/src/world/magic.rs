@@ -27,7 +27,7 @@ pub(in crate::world) use rites::Conjured;
 pub use rites::SpellReach;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-pub(super) use summons::Summon;
+pub(super) use summons::{phantom, Summon};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -299,7 +299,7 @@ impl<'a> World<'a> {
         let practice = self.learned_spell_level(id).is_some();
         self.reset_aim();
         self.running = false;
-        self.advance_tending_activity(moves)?;
+        self.restful(|w| w.advance_tending_activity(moves))?;
         let learned = self.hp > 0
             && self.can_read_spellbook()
             && self.damage_taken == 0

@@ -23,6 +23,9 @@ pub(in crate::world::community) struct Topics {
     pub(super) people: People,
     /// Variables that a mission or one of CRT's own dialogues writes.
     kept: BTreeSet<String>,
+    /// Those of them that CRT's own code reads or that a mission counts with.
+    /// No topic can write these.
+    counted: BTreeSet<String>,
     /// Whether a mission is urgent, and how hard it is.
     missions: BTreeMap<String, (bool, i32)>,
     /// The item that a faction pays with.
@@ -198,7 +201,9 @@ impl Topics {
     pub(in crate::world::community) fn read(rows: &[Value]) -> Self {
         let mut topics = Self::default();
         for key in super::variables::KEPT {
-            topics.kept.insert(format!("npctalk_var_{key}"));
+            let key = format!("npctalk_var_{key}");
+            topics.counted.insert(key.clone());
+            topics.kept.insert(key);
         }
         for row in rows {
             match text(&row["type"]) {
@@ -266,6 +271,12 @@ impl Topics {
 
     fn keep(&mut self, row: &Value) {
         if let Some(key) = Effect::variable(row) {
+            if ["u_add_var", "npc_add_var"]
+                .iter()
+                .all(|k| row[k].is_null())
+            {
+                self.counted.insert(key.clone());
+            }
             self.kept.insert(key);
         }
         match row {
@@ -284,14 +295,7 @@ impl Topics {
             category.extend(lines.filter(|line| !line.is_empty()));
         }
         let mut wanted: Vec<String> = Vec::new();
-        for topic in self.topics.values() {
-            topic.line.visit(&mut |line| tags(line, &mut wanted));
-            let repeats = topic.repeats.iter().map(|r| &r.reply);
-            for reply in topic.replies.iter().chain(repeats) {
-                tags(&reply.text.yes, &mut wanted);
-                tags(&reply.text.no, &mut wanted);
-            }
-        }
+        self.texts(&mut |text| tags(text, &mut wanted));
         while let Some(tag) = wanted.pop() {
             if self.snippets.contains_key(&tag) {
                 continue;
@@ -304,6 +308,19 @@ impl Topics {
                 self.snippets.insert(tag, lines);
             }
         }
+    }
+
+    /// The texts of all lines, replies and the snippets for their tags.
+    pub(super) fn texts<'a>(&'a self, see: &mut impl FnMut(&'a str)) {
+        for topic in self.topics.values() {
+            topic.line.visit(see);
+            let repeats = topic.repeats.iter().map(|r| &r.reply);
+            for reply in topic.replies.iter().chain(repeats) {
+                see(&reply.text.yes);
+                see(&reply.text.no);
+            }
+        }
+        self.snippets.values().flatten().for_each(|line| see(line));
     }
 
     pub(super) fn get(&self, id: &str) -> Option<&Topic> {
@@ -320,6 +337,12 @@ impl Topics {
 
     pub(super) fn keeps(&self, key: &str) -> bool {
         self.kept.contains(key)
+    }
+
+    /// Whether a mission and a topic can both set this variable. Its last
+    /// writer decides its value, as in BN.
+    pub(in crate::world::community) fn shares(&self, key: &str) -> bool {
+        self.kept.contains(key) && !self.counted.contains(key)
     }
 
     pub(super) fn money(&self, faction: &str) -> Option<&str> {

@@ -9,6 +9,7 @@ use super::{has_flag, Batch, Item, Outcome, Quantities, World};
 use crate::{GunStats, Point, Side};
 
 mod manual;
+pub use manual::MagazineDisposition;
 #[cfg(test)]
 mod tests;
 
@@ -19,7 +20,8 @@ pub struct AmmoChoice {
     pub kind: Item,
     pub ammo: Option<Item>,
     pub rounds: u16,
-    pub bandolier: Option<Item>,
+    /// The bandolier or magazine pouch displayed in the source column.
+    pub holder: Option<Item>,
     pub selected: bool,
 }
 
@@ -225,9 +227,16 @@ impl World<'_> {
         if let Some(mag) = storage.installed.get(&id) {
             holder = mag.id;
             let def = self.item_definition(mag.batch.kind).expect("magazine");
-            // The cell in a running tool has no well.
-            let well = self.map.catalog().gun_stats(kind);
-            let well = well.map_or(0, |gun| gun.magazine_well_ml);
+            // A running tool keeps the well its loaded cell occupied when off.
+            // A borrowed cell still needs room in the pack when it returns.
+            let well = if self.item_state(id).is_some_and(|state| state.loaded_cell) {
+                self.item_definition(kind).map_or(0, |d| d.magazine_well_ml)
+            } else {
+                self.map
+                    .catalog()
+                    .gun_stats(kind)
+                    .map_or(0, |gun| gun.magazine_well_ml)
+            };
             extra_weight = def.weight_for(1);
             volume = volume.saturating_add(def.volume_for(1).saturating_sub(well));
         }
@@ -287,7 +296,7 @@ impl World<'_> {
         round: Item,
     ) -> bool {
         let catalog = self.map.catalog();
-        let Some(stats) = catalog.ammo_stats(round) else {
+        let Some(stats) = catalog.ammo_for_holder(round, magazine.is_none().then_some(gun)) else {
             return false;
         };
         if !gun.accepts_ammo(stats) {
@@ -364,7 +373,7 @@ impl World<'_> {
                     kind,
                     ammo: Some(kind),
                     rounds,
-                    bandolier: self.items.batch(host).map(|(_, b)| b.kind),
+                    holder: self.items.batch(host).map(|(_, b)| b.kind),
                     selected: preferred == Some(id),
                 });
             }
@@ -394,7 +403,7 @@ impl World<'_> {
                 kind,
                 ammo,
                 rounds,
-                bandolier: None,
+                holder: None,
                 selected: preferred == Some(id),
             });
         }
@@ -479,6 +488,12 @@ impl World<'_> {
             return Some(Load { ammo, rounds });
         }
         self.items.ammo.loads.get(&holder).copied()
+    }
+
+    /// The rounds in a gun, or in its magazine, wherever the gun is.
+    pub(super) fn rounds_in_gun(&self, gun: u64) -> u16 {
+        let holder = self.items.ammo.installed.get(&gun).map_or(gun, |m| m.id);
+        self.gun_load_at(holder).map_or(0, |load| load.rounds)
     }
 
     fn clear_gun_load(&mut self, holder: u64, load: Load) {
@@ -761,13 +776,20 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn install_magazine(&mut self, weapon: u64, id: u64) {
-        let batch = *self.items.isolate(id);
-        self.items.remove_batch(id);
-        self.items
-            .quantities
-            .get_mut(&batch.kind)
-            .expect("carried magazine")
-            .carried -= 1;
+        // A nested magazine already left the carried item count when it
+        // went into the pouch. Its ammunition stays attached to the same id.
+        let batch = if self.is_nested(id) {
+            self.items.nested.remove(id)
+        } else {
+            let batch = *self.items.isolate(id);
+            self.items.remove_batch(id);
+            self.items
+                .quantities
+                .get_mut(&batch.kind)
+                .expect("carried magazine")
+                .carried -= 1;
+            batch
+        };
         self.items
             .ammo
             .installed
@@ -839,23 +861,26 @@ impl World<'_> {
     /// BN `damage_item` spills a destroyed weapon: the magazine and the loaded
     /// rounds fall where the weapon was. Removable gunmods are destroyed with
     /// it, and CRT has no physical mod of another kind.
-    pub(in crate::world::items) fn spill_gun(&mut self, weapon: u64) {
+    pub(in crate::world::items) fn spill_gun(&mut self, weapon: u64) -> Result<()> {
         let Some((_, batch)) = self.items.batch(weapon) else {
-            return;
+            return Ok(());
         };
-        let place = batch.position.or(Some(self.player));
+        let place = batch.position.unwrap_or(self.player);
         let rounds = self.items.ammo.loads.remove(&weapon);
         let magazine = self.items.ammo.installed.remove(&weapon);
         if let Some(mut part) = magazine {
-            part.batch.position = place;
+            part.batch.position = Some(place);
             self.items.insert_batch(part.id, part.batch);
         }
         if let Some(load) = rounds {
-            let id = self
-                .insert_items(load.ammo, 1, place)
-                .expect("spilled rounds have room on the ground");
-            self.items.portions.insert(id, load.rounds);
+            if self.map.catalog().ammo_stats(load.ammo).is_none() {
+                self.place_loose_liquid(place, load.ammo, load.rounds, None)?;
+            } else {
+                let id = self.insert_items(load.ammo, 1, Some(place))?;
+                self.items.portions.insert(id, load.rounds);
+            }
         }
+        Ok(())
     }
 
     pub(in crate::world) fn unload(&mut self) -> Result<u32, Outcome> {
@@ -927,6 +952,16 @@ impl World<'_> {
     /// A heavy load recovered from the ground goes straight back there.
     fn recover_rounds(&mut self, holder: u64, load: Load, drop: bool) -> Result<(), Outcome> {
         let def = self.item_definition(load.ammo).expect("round");
+        if self.map.catalog().ammo_stats(load.ammo).is_none() {
+            // Filling may touch several vessels before running out of room.
+            // Leave the reservoir and every vessel intact on failure.
+            let mut next = self.clone();
+            next.clear_gun_load(holder, load);
+            next.fill_product(load.ammo, load.rounds, 0, &mut Vec::new())
+                .map_err(|_| Outcome::NoStorage)?;
+            *self = next;
+            return Ok(());
+        }
         let existing = self.items.batches().find_map(|(id, b)| {
             // Loaded rounds have no state, so they join only a plain pack.
             if drop || !b.carried(load.ammo) || self.items.native.get(id).is_some() {
@@ -1109,10 +1144,32 @@ impl World<'_> {
             && self.mount_powered()
             && self.instance(id).is_some_and(|it| {
                 it.position.is_none()
-                    && (!it.equipped || self.weapon_instance() == Some(id))
+                    && (!it.equipped
+                        || self.weapon_instance() == Some(id)
+                        || self.can_throw_worn(id))
                     && !self.needs_container(it.kind)
                     && self.item_definition(it.kind).is_some()
             })
+    }
+
+    /// BN `plthrow` also takes a garment that can come off. What the pockets
+    /// of the others cannot hold keeps it on, as for a drop.
+    fn can_throw_worn(&self, id: u64) -> bool {
+        self.in_wave(crate::world::gates::ITEMS_THROW_WORN)
+            && self.worn_armor_ids().any(|worn| worn == id)
+            && matches!(
+                self.gear_change(id),
+                Outcome::Removed(_) | Outcome::NoStorage
+            )
+            && self.drop_cost(id, 1).is_ok()
+    }
+
+    /// Take the garment off that is about to fly.
+    pub(in crate::world) fn undress_to_throw(&mut self, id: u64) {
+        if self.worn_armor_ids().any(|worn| worn == id) {
+            self.items.worn.remove(id);
+            self.took_off(id);
+        }
     }
 
     pub(in crate::world) fn can_land(&self, position: Point) -> bool {

@@ -87,7 +87,7 @@ test('advanced inventory separates pane, location and row selection from the mov
   show(state, 'player', 'ko');
   assert.equal(action('5').attrs['aria-pressed'], 'true');
   assert.equal(action('v').attrs['aria-pressed'], 'true');
-  assert.match(modal.textContent, /위치 선택/);
+  assert.match(modal.textContent, /장소/);
   assert(action('l').disabled);
   assert(!action('h').disabled);
 });
@@ -213,4 +213,25 @@ test('both inventory panes share the modal row budget and the help shows BN key 
   assert.equal(bindings.get('p'), 'Auto-pickup');
   assert(!bindings.has('g'));
   assert(!bindings.has('7'));
+});
+
+// What: the columns and totals of a pane. Why: BN tells the source, amount,
+// weight and volume of each row, and the limit only where one exists. How:
+// render a pane of several squares beside the survivor's inventory.
+test('advanced inventory shows the figures of rows and the load of both panes', t => {
+  const { modal, show } = fixture(t);
+  const state = scenario();
+  state.list.rows[1].cells.push('12.50', '0.08');
+  Object.assign(state.list.transfer, { sorts: ['name', 'weight'], loads: [
+    { weight_mg: 12_500_000, volume_ml: 80, capacity_mg: null, capacity_ml: null },
+    { weight_mg: 50_000_000, volume_ml: 500, capacity_mg: 45_000_000, capacity_ml: 650 },
+  ] });
+  show(state);
+  const [left, right] = modal.all('transfer-pane');
+  assert.deepEqual(left.all('transfer-figure').map(node => node.textContent), ['12.50', '0.08']);
+  assert.equal(left.all('transfer-load')[0].textContent, '12.5 kg0.08 L');
+  assert.equal(right.all('transfer-load')[0].textContent, '50.0/45.0 kg0.50/0.65 L');
+  assert.equal(right.all('bn-fg-red').length, 1);
+  assert.match(left.all('transfer-columns')[0].textContent, /srcamtweightvol/);
+  assert.match(right.all('transfer-legend')[0].textContent, /Sort: weight/);
 });

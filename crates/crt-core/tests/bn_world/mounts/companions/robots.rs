@@ -250,7 +250,9 @@ fn a_rider_can_card_a_cleaner_bot_that_then_follows_on_foot() {
 }
 
 /// A card swipe is the only state stored for the robot. A changed or
-/// impossible allegiance in the snapshot is rejected without changes.
+/// impossible allegiance in the snapshot is rejected without changes. A robot
+/// that a control laptop took over is a friend without the `pet` effect, so
+/// that state loads in a new game and is refused with the rules of 0.209.0.
 #[test]
 fn saved_allegiance_round_trips_alone_and_rejects_edits() {
     let s = native(idle("mon_hazmatbot", carried(&["id_industrial"]))).unwrap();
@@ -266,7 +268,6 @@ fn saved_allegiance_round_trips_alone_and_rejects_edits() {
     assert_eq!(count, 1);
     for edit in [
         json!({"friendly":false,"pet":1}),
-        json!({"friendly":true}),
         json!({"friendly":false}),
         json!({"friendly":true,"pet":0}),
     ] {
@@ -279,6 +280,24 @@ fn saved_allegiance_round_trips_alone_and_rejects_edits() {
             "{edit}"
         );
     }
+    let taken = json!({"friendly":true});
+    let mut edited = original;
+    allegiances(&mut edited, &mut |row| *row = taken.clone());
+    let mut copy = current(&s);
+    copy.restore_snapshot(&serde_json::from_value(edited).unwrap(), |_| unreachable!())
+        .unwrap();
+    assert!(copy.monsters()[0].pet_effect_seconds().is_none());
+
+    let mut old = serde_json::to_value(&s).unwrap();
+    rewind(&mut old, "0.209.0");
+    let old: BnSave = serde_json::from_value(old).unwrap();
+    let mut w = current(&old);
+    w.swipe_robot_card(East).unwrap();
+    let mut edited = state(&w);
+    allegiances(&mut edited, &mut |row| *row = taken.clone());
+    assert!(current(&old)
+        .restore_snapshot(&serde_json::from_value(edited).unwrap(), |_| unreachable!())
+        .is_err());
 }
 
 /// BN stores the accumulated length of the permanent `pet` effect. Keep a

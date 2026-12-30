@@ -296,15 +296,30 @@ pub struct Campaign<'a> {
     pub(crate) protect_start: bool,
     /// Excess profession equipment travels only as far as the starting floor.
     pub(super) starting_gear: Vec<u64>,
+    /// What a packed start left on the ground for want of room. The first
+    /// message names it.
+    pub(super) tumbled: Vec<u64>,
+    /// The original pairs stay fixed when a gun is drawn or dropped.
+    pub(crate) starting_holsters: Vec<(u64, u64)>,
+    /// Loading a spare into a gun does not change the original pouch pairs.
+    pub(crate) starting_pouches: Vec<(u64, u64)>,
+    /// Switching on a device or replacing its cell keeps this original pair.
+    pub(crate) starting_cells: Vec<(u64, u64)>,
+    /// The issued load stays the same after firing or reloading.
+    pub(crate) capped_loads: Vec<(u64, u16)>,
     pub(crate) building: Option<std::sync::Arc<Building<'a>>>,
     pub(crate) character: Option<std::sync::Arc<crt_core::character::CharacterProfile>>,
     pub(crate) options: Option<crt_core::character::CharacterOptions>,
+    /// The profession started with everything inside that BN puts there.
+    pub(crate) packed_start: bool,
     pub(crate) ranged_kit: Option<String>,
     pub(crate) calendar: crt_core::Calendar,
     pub(crate) clock_start: super::ClockStart,
     pub(super) maps: &'a MapLibrary,
     plan: Frontier,
     pub(crate) frontier_spawns: bool,
+    /// The start was dressed before garments could share a layer.
+    pub(crate) single_layers: bool,
     gates: [Point; 4],
     /// Uses absolute native areas for travel and restore, including new scenarios.
     pub(super) imported: bool,
@@ -337,6 +352,7 @@ impl<'a> Campaign<'a> {
             rules,
             hazard: None,
             character: None,
+            packed_start: false,
             quest_giver: None,
             quest_id: None,
             field_route: BTreeMap::new(),
@@ -355,6 +371,11 @@ impl<'a> Campaign<'a> {
             start_site: None,
             protect_start: false,
             starting_gear: Vec::new(),
+            tumbled: Vec::new(),
+            starting_holsters: Vec::new(),
+            starting_pouches: Vec::new(),
+            starting_cells: Vec::new(),
+            capped_loads: Vec::new(),
             building: None,
             options: None,
             ranged_kit: None,
@@ -363,6 +384,7 @@ impl<'a> Campaign<'a> {
             maps,
             plan,
             frontier_spawns: plan.frontier_spawns(),
+            single_layers: false,
             gates,
             names: BTreeMap::from([(
                 RegionCoord::VALLEY,
@@ -981,6 +1003,25 @@ impl Mission<'_> {
         self.finish_floor_change(before)
     }
 
+    /// The floors on the panel of the lift whose controls are at `at`.
+    pub(crate) fn lift_floors(&self, at: Point) -> Vec<crt_core::LiftFloor> {
+        match self.campaign.as_ref().filter(|c| c.imported) {
+            Some(c) if !self.phase.finished() => self.world.lift_floors(c.maps, at),
+            _ => Vec::new(),
+        }
+    }
+
+    pub(crate) fn ride_lift(&mut self, z: i8) -> Result<()> {
+        ensure!(!self.phase.finished(), "the game is over");
+        let mut next = self.clone();
+        let before = self.world.elapsed_moves();
+        let c = next.campaign.as_ref().context("no campaign")?;
+        next.world.ride_lift(c.maps, z)?;
+        next.finish_floor_change(before)?;
+        *self = next;
+        Ok(())
+    }
+
     fn finish_floor_change(&mut self, before: u64) -> Result<()> {
         self.populate_residents()?;
         self.clear_work_reports();
@@ -994,6 +1035,30 @@ impl Mission<'_> {
 
     pub fn character(&self) -> Option<&crt_core::character::CharacterProfile> {
         self.campaign.as_ref()?.character.as_deref()
+    }
+
+    pub(crate) fn tumbled(&self) -> &[u64] {
+        self.campaign.as_ref().map_or(&[], |c| &c.tumbled)
+    }
+
+    pub(crate) fn starting_holsters(&self) -> &[(u64, u64)] {
+        self.campaign.as_ref().map_or(&[], |c| &c.starting_holsters)
+    }
+
+    pub(crate) fn starting_pouches(&self) -> &[(u64, u64)] {
+        self.campaign.as_ref().map_or(&[], |c| &c.starting_pouches)
+    }
+
+    pub(crate) fn starting_cells(&self) -> &[(u64, u64)] {
+        self.campaign.as_ref().map_or(&[], |c| &c.starting_cells)
+    }
+
+    pub(crate) fn packed_start(&self) -> bool {
+        self.campaign.as_ref().is_some_and(|c| c.packed_start)
+    }
+
+    pub(crate) fn capped_loads(&self) -> &[(u64, u16)] {
+        self.campaign.as_ref().map_or(&[], |c| &c.capped_loads)
     }
 
     pub(crate) fn character_options(&self) -> Option<&crt_core::character::CharacterOptions> {

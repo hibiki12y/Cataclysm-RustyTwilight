@@ -7,7 +7,10 @@ use crt_core::{
     HaulBlock, NearbyPlace, Point, TransferPlace as Place, TransferReport, TransferStays, World,
 };
 
-use super::{marks::Tone, panels::ListPanel, panels::PanelRow, Language, View};
+use super::{
+    items::vessel_drink, marks::Tone, messages::picked_up, panels::ListPanel, panels::PanelRow,
+    Language, View,
+};
 use crate::{
     controls::{
         transfer::{item_row, place_row, square_code, PANEL},
@@ -15,6 +18,7 @@ use crate::{
     },
     messages::Message,
     mission::Mission,
+    translate::Tongue,
 };
 
 const SQUARES: [(&str, &str); 9] = [
@@ -39,7 +43,7 @@ fn place_name(world: &World, place: Place, language: Language) -> String {
                 .ok()
                 .and_then(|i| SQUARES.get(i))
                 .copied()
-                .unwrap_or(("바닥", "Ground"));
+                .unwrap_or(("지면", "Ground"));
             tr(ko, en).to_owned()
         }
         Place::Hold { vehicle, part } => {
@@ -88,7 +92,7 @@ pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> List
             .map(|&id| world.item_units(id))
             .fold(0, u32::saturating_add);
         let cells = [
-            tr("모두", "All").to_owned(),
+            tr("전부", "All").to_owned(),
             format!("×{count}"),
             at.clone(),
         ];
@@ -131,15 +135,16 @@ fn name(view: &View, game: &Mission, id: u64) -> String {
 fn name_on(view: &View, game: &Mission, world: &World, id: u64) -> String {
     match world.instance(id).or_else(|| world.cargo_item(id)) {
         Some(item) => {
-            let name = view
-                .own_name(world, id, view.item(game, item.kind).1)
-                .to_string();
+            let mut name = view.own_name(world, id, view.item(game, item.kind).1);
+            if let Some((drink, servings)) = vessel_drink(world, id) {
+                name.fill(&view.language.counted_item(world, drink, servings.into()));
+            }
             // Magazines of one type differ by their rounds.
             let magazine = world.map().catalog().magazine_stats(item.kind).is_some();
             match world.magazine_load(id) {
                 Some((_, rounds)) => format!("{name} ({rounds})"),
                 None if magazine => format!("{name} (0)"),
-                None => name,
+                None => name.to_string(),
             }
         }
         None => String::new(),
@@ -219,19 +224,19 @@ pub(crate) fn no_haul(block: HaulBlock) -> Message {
             "You cannot haul while riding.",
         ),
         HaulBlock::Vehicle => (
-            "차량 안에서는 끌 수 없습니다.",
+            "차량 내부로 아이템을 끌고 갈 수 없습니다.",
             "You cannot haul inside vehicles.",
         ),
         HaulBlock::DeepWater => (
-            "깊은 물에서는 끌 수 없습니다.",
+            "깊은 물 속에 있는 동안 아이템을 끌고 갈 수 없습니다.",
             "You cannot haul while in deep water.",
         ),
         HaulBlock::NoItems => (
-            "여기서는 물품을 끌 수 없습니다.",
+            "이곳에 물품을 끌어놓을 수 없습니다.",
             "You cannot haul items here.",
         ),
         HaulBlock::Nothing => (
-            "여기에는 끌 물품이 없습니다.",
+            "여기에 끌고 갈 아이템이 없습니다.",
             "There are no items to haul here.",
         ),
     })
@@ -253,7 +258,22 @@ pub(crate) fn moved_nearby(world: &World, to: NearbyPlace, report: TransferRepor
         moved,
         left,
         reason: why,
+        kind,
     } = report;
+    // BN says the same of all that goes to the survivor.
+    if let Some(kind) = kind.filter(|_| to.edge.is_none() && to.place == Place::Bag) {
+        let said = |language| picked_up(language, world, kind, moved);
+        let (ko, en) = (said(Tongue::bundled_korean()), said(Language::En));
+        if left == 0 {
+            return Message::new(Tone::Good, &ko, &en);
+        }
+        let why = reason(why);
+        return Message::new(
+            Tone::Warn,
+            &format!("{ko}. {left}개를 남겼습니다. {}", why.0),
+            &format!("{en}. Left {left}. {}", why.1),
+        );
+    }
     let ko = nearby_place_name(world, to, Language::Ko);
     let en = nearby_place_name(world, to, Language::En);
     if left == 0 {

@@ -1,5 +1,6 @@
 mod fireplace;
 mod forage;
+mod ledge;
 mod liquid;
 
 use super::*;
@@ -78,7 +79,7 @@ fn shelter_curtain_cancel_reports_never_mind_without_peeking() {
     table.press(Input::Esc, &mut game);
     assert_eq!(game.mode, Mode::Move);
     assert_eq!(message(&game, Language::En), "Never mind.");
-    assert_eq!(message(&game, Language::Ko), "그만둡니다.");
+    assert_eq!(message(&game, Language::Ko), "아무것도 하지 않습니다.");
     let (_, last) = game.visible_messages().next().unwrap();
     assert_eq!(last.message.text(Language::En), "Never mind.");
     assert_eq!(last.count, 1);
@@ -355,7 +356,7 @@ fn examine_web_filter_can_preview_every_action_after_an_empty_result() {
     assert_eq!(choices[1]["shortcut"], "t");
     let labels = choices[0]["labels"].as_array().unwrap();
     assert!(labels.contains(&json!("Peek through the closed curtains.")));
-    assert!(labels.contains(&json!("닫힌 커튼 너머 엿보기")));
+    assert!(labels.contains(&json!("닫힌 커튼 사이로 엿보기")));
     assert!(choices[1]["labels"]
         .as_array()
         .unwrap()
@@ -662,10 +663,10 @@ fn examine_names_the_floor_and_locker_before_reporting_empty() {
     assert_eq!(message(&game, Language::Ko), "바닥입니다.");
     examine(&mut game, '6');
     assert_eq!(message(&game, Language::En), "It is empty.");
-    assert_eq!(message(&game, Language::Ko), "비어 있습니다.");
+    assert_eq!(message(&game, Language::Ko), "비어있습니다.");
     let mut log = game.visible_messages();
     for (en, ko) in [
-        ("It is empty.", "비어 있습니다."),
+        ("It is empty.", "비어있습니다."),
         ("That is a locker.", "사물함입니다."),
         ("That is a wooden floor.", "바닥입니다."),
     ] {
@@ -858,3 +859,6 @@ fn examine_asks_before_disarming_a_known_trap() {
 mod climb;
 mod console;
 mod locks;
+mod question;
+mod stations;
+mod vessels;

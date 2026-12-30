@@ -164,6 +164,17 @@ pub struct Start<'s> {
     pub campaign: bool,
     /// The character's starting terrain belongs to a generated BN overmap.
     pub scenario_world: bool,
+    /// Restore a scenario whose profession issued guns outside their holsters.
+    pub(crate) loose_guns: bool,
+    /// Restore a scenario whose profession issued the spare magazines loose.
+    pub(crate) loose_magazines: bool,
+    /// Restore a scenario whose profession issued the device batteries loose.
+    pub(crate) loose_cells: bool,
+    /// Restore a scenario that laid the contents of the profession's items
+    /// beside them and gave a drink the default charges of its type.
+    pub(crate) unpacked: bool,
+    /// Reproduce starts that refused a load larger than the integral magazine.
+    pub(crate) reject_overfilled_guns: bool,
     pub campaign_rules: CampaignRules,
     pub wandering_hordes: bool,
     /// BN's `RANDOM_NPC`, off unless chosen.
@@ -194,9 +205,20 @@ pub struct Start<'s> {
     pub combat: bool,
     pub ranged: bool,
     pub ranged_kit: Option<&'s str>,
+    /// Only for a save from before garments could share a layer: dress the
+    /// start by the older rule.
+    pub single_layers: bool,
 }
 
 impl Start<'_> {
+    /// A new scenario start packs the profession's items as BN does.
+    fn packs_outfit(&self, version: StartVersion) -> bool {
+        self.scenario_world
+            && version == StartVersion::Current
+            && !self.unpacked
+            && self.character.is_some_and(|options| options.map_start)
+    }
+
     // Respirators need the weather rules during starting equipment selection.
     // Older imports must keep their original outfit and item placement.
     fn imports_respirators(self) -> bool {
@@ -512,7 +534,11 @@ impl Start<'_> {
                 Some(save.profile().clone())
             } else if let Some(options) = self.character {
                 let mut characters = data.character_catalog()?;
-                let preview = characters.preview(data, options, seed)?;
+                let preview = if self.packs_outfit(version) {
+                    characters.preview(data, options, seed)?
+                } else {
+                    characters.preview_unpacked(data, options, seed)?
+                };
                 preview.check_budget(options.freeform)?;
                 let profile = preview.profile;
                 if options.map_start {
@@ -634,6 +660,7 @@ impl Start<'_> {
                             .context("missing scenario rules")?,
                     },
                     version != StartVersion::LooseNpcOutfits,
+                    self.single_layers,
                 )?;
                 world.set_weapon_wear(self.weapon_wear);
                 self.pickup.configure(&mut world);
@@ -753,6 +780,7 @@ impl Start<'_> {
             )?);
             let campaign = game.campaign.as_mut().expect("new campaign");
             campaign.scenario_world = self.scenario_world;
+            campaign.single_layers = self.single_layers;
             campaign.building = start_site
                 .as_ref()
                 .and_then(|start| start.building.as_ref())
@@ -825,12 +853,35 @@ impl Start<'_> {
                 game.world.enable_senses(campaign.calendar)?;
             }
             if let Some(profile) = profile {
-                if origin.is_some() && campaign.starts_away() {
-                    campaign.starting_gear = game.world.equip_for_starting_floor(&profile)?;
-                } else if origin.is_some() {
-                    game.world.equip_scenario_profile(&profile)?;
+                if origin.is_some() {
+                    let legacy = !self.scenario_world || version != StartVersion::Current;
+                    let outfit = crt_core::character::ScenarioOutfit {
+                        loose_guns: legacy || self.loose_guns,
+                        loose_magazines: legacy || self.loose_magazines,
+                        loose_cells: legacy || self.loose_cells,
+                        packed: self.packs_outfit(version),
+                        reject_overfilled_guns: legacy || self.reject_overfilled_guns,
+                        transfer_overflow: campaign.starts_away(),
+                    };
+                    let issued = game.world.equip_scenario_outfit(&profile, outfit)?;
+                    campaign.starting_holsters = issued.holstered;
+                    campaign.starting_pouches = issued.pouched;
+                    campaign.starting_cells = issued.device_cells;
+                    campaign.packed_start = outfit.packed;
+                    campaign.capped_loads = issued.capped_loads;
+                    if outfit.packed {
+                        campaign.tumbled.clone_from(&issued.ground);
+                    }
+                    if outfit.transfer_overflow {
+                        campaign.starting_gear = issued.ground;
+                    }
                 } else if self.character.is_some() {
-                    game.world.equip_profile(&profile)?;
+                    let issued = if self.reject_overfilled_guns {
+                        game.world.equip_saved_profile(&profile)?
+                    } else {
+                        game.world.equip_profile(&profile)?
+                    };
+                    campaign.capped_loads = issued.capped_loads;
                 }
                 if !self
                     .bn_import
@@ -1535,6 +1586,7 @@ impl<'a> Mission<'a> {
         };
         if let Some(wave) = options.campaign_rules.wave().filter(|_| options.campaign) {
             world.enable_wave(wave)?;
+            world.set_single_layers(options.single_layers);
         }
         let survival = survivor.is_some();
         ensure!(
@@ -1918,6 +1970,17 @@ impl<'a> Mission<'a> {
 
     pub(crate) fn scenario_world(&self) -> bool {
         self.campaign.as_ref().is_some_and(|c| c.scenario_world)
+    }
+
+    /// A world that came from a save of Bright Nights.
+    pub(crate) fn imported_world(&self) -> bool {
+        self.campaign.as_ref().is_some_and(|c| c.is_imported())
+    }
+
+    /// Whether a pickup asks the question of BN `handle_problematic_pickup`.
+    /// The scenarios of CRT itself wear or refuse the item at once.
+    pub(crate) fn asks_at_pickup(&self) -> bool {
+        self.scenario_world() || self.imported_world()
     }
 
     pub fn seed(&self) -> Option<u64> {

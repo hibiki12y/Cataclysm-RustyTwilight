@@ -45,7 +45,8 @@ fn luminance_monster_lights_surroundings_only_when_enabled() {
     let mut w = world_at(Wave::CURRENT, 0);
     w.spawn_monster(at, "mon_spawn_raptor_electric").unwrap();
     assert_eq!(w.light_at(at), 8);
-    assert_eq!(w.light_at(beside), 6);
+    // BN `light_calc`: 8 / e^0.038.
+    assert_eq!(w.light_at(beside), 7);
 
     let mut old = world_at(Wave::of_release("0.209.0").unwrap(), 0);
     old.spawn_monster(at, "mon_spawn_raptor_electric").unwrap();

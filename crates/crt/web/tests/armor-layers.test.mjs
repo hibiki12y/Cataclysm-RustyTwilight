@@ -50,17 +50,19 @@ test('SORT_ARMOR uses the original bindings on the selected garment', () => {
   assert.deepEqual(input(moving, 'ArrowDown', { code: 'Numpad2' }), pick('o'));
 });
 
-// The question owns y/n alone. Repeating u, hitting Enter or receiving
-// stale labels cannot remove, sort or swap another item.
+// The question owns y/n alone, and Enter says No as in BN. Repeating u or
+// receiving stale labels cannot remove, sort or swap another item.
 test('equipment questions and the wear list never inherit layer shortcuts', () => {
   const confirm = armor('yn');
   for (const key of ['y', 'Y', 'n', 'N']) {
     assert.deepEqual(input(confirm, key), pick(key.toLowerCase()));
     assert.equal(input(confirm, key, { repeat: true }), undefined);
   }
-  for (const key of ['s', 'S', 'u', 'd', 'r', 'H', 'Enter', 'e', 'E', 'c', 'F1', '/']) {
+  for (const key of ['s', 'S', 'u', 'd', 'r', 'H', 'e', 'E', 'c', 'F1', '/']) {
     assert.equal(input(confirm, key), undefined, key);
   }
+  assert.deepEqual(input(confirm, 'Enter'), pick('n'));
+  assert.equal(input(confirm, 'Enter', { repeat: true }), undefined);
   assert.deepEqual(input(confirm, 'Escape'), { cmd: 'press', key: 'esc' });
   const wear = armor('.');
   assert.deepEqual(input(wear, 'Enter'), pick('.'));
@@ -110,6 +112,14 @@ test('armor legend buttons show the BN key and use its exact command', t => {
     assert.deepEqual(sent.pop(), input(main, key), key);
   }
   assert.match(show(armor('.'))[0].textContent, /^\[Enter\]/);
+  // Esc answers some questions with No. The button must not say Back then.
+  for (const [escape, label] of [[undefined, '[Esc] Back'], ['No', '[Esc] No']]) {
+    const snapshot = armor('.');
+    snapshot.list.escape = escape;
+    const modal = node();
+    renderListModal(modal, node(), snapshot, 'player', 'en', handlers);
+    assert.equal(find(modal, 'modal-footer').children.at(-1).textContent, label);
+  }
 });
 
 // Use only the actions offered for this ally's outfit. A garment can

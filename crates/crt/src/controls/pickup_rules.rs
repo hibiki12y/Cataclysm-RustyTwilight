@@ -1,7 +1,7 @@
 //! BN's automatic pickup manager. The preview and a real step use the
 //! same core matcher. The old rule page and its recorded keys still work.
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{gates, Item, PickupRule, ThiefMode, World};
+use crt_core::{gates, Item, ItemInstance, PickupRule, ThiefMode, World};
 
 use super::{
     panels::{Deed, PanelDef, Step},
@@ -71,6 +71,22 @@ pub(crate) fn toggle_favorite(world: &mut World<'_>, id: u64) -> anyhow::Result<
     world.set_item_favorite(id, next)
 }
 
+/// The rule that names exactly this type of item.
+pub(super) fn rule_of(world: &World, kind: Item) -> Option<usize> {
+    let id = world.item_id(kind);
+    world.pickup_rules().iter().position(|it| it.pattern == id)
+}
+
+impl Session<'_> {
+    /// Do what this page does to add the item, or to remove its rule.
+    pub(super) fn switch_rule_of(&mut self, it: ItemInstance) -> Result<()> {
+        match rule_of(&self.mission.world, it.kind) {
+            Some(at) => self.begin(PANEL.id, at as u64 + 1, Deed::Act(DELETE)),
+            None => self.begin(PANEL.id, ITEM_ROWS + it.id, Deed::Act('.')),
+        }
+    }
+}
+
 /// The types in the bag and on the own square, one row each.
 fn items(game: &Session, language: Language) -> ListPanel {
     let tr = |ko, en| language.text(ko, en);
@@ -120,7 +136,7 @@ fn matching<'a>(world: &'a World<'_>, pattern: &'a str) -> impl Iterator<Item = 
 
 fn preview(world: &World, row: u64, language: Language) -> ListPanel {
     let tr = |ko, en| language.text(ko, en);
-    let mut list = ListPanel::new(PANEL.id, tr("규칙 시험", "Test rule"));
+    let mut list = ListPanel::new(PANEL.id, tr("규칙 테스트하기", "Test rule"));
     let Some(index) = index(world, row) else {
         return list;
     };
@@ -148,7 +164,9 @@ fn preview(world: &World, row: u64, language: Language) -> ListPanel {
     list
 }
 
-fn manager(world: &World, menu: &PanelMenu, language: Language) -> ListPanel {
+/// Both the scenario manager and the compact BN import menu control this
+/// option. The starting pickup policy still decides what an empty list does.
+fn switchable_panel(world: &World, language: Language) -> ListPanel {
     let tr = |ko, en| language.text(ko, en);
     let rules = world.pickup_rules();
     let enabled = world.auto_pickup_enabled();
@@ -168,6 +186,20 @@ fn manager(world: &World, menu: &PanelMenu, language: Language) -> ListPanel {
         )
     };
     let mut list = ListPanel::new(PANEL.id, title);
+    list.switched = Some(enabled);
+    let toggle = if enabled {
+        tr("자동 줍기 끄기", "Turn off auto pickup")
+    } else {
+        tr("자동 줍기 켜기", "Turn on auto pickup")
+    };
+    list.whole_action(OPTION, toggle);
+    list
+}
+
+fn manager(world: &World, menu: &PanelMenu, language: Language) -> ListPanel {
+    let tr = |ko, en| language.text(ko, en);
+    let rules = world.pickup_rules();
+    let mut list = switchable_panel(world, language);
     if rules.is_empty() {
         list.empty = Some(tr("규칙을 추가하세요.", "Add a rule to get started.").into());
     }
@@ -192,6 +224,7 @@ fn manager(world: &World, menu: &PanelMenu, language: Language) -> ListPanel {
             ],
         );
         row.terms.push(rule.pattern.clone());
+        row.tone = (!rule.enabled).then_some(crate::view::marks::Tone::Muted);
         row.detail = tr(
             "여러 규칙에 일치하면 아래쪽 규칙을 따릅니다.",
             "When several rules match, the last one wins.",
@@ -199,12 +232,6 @@ fn manager(world: &World, menu: &PanelMenu, language: Language) -> ListPanel {
         .into();
         list.rows.push(row);
     }
-    let toggle = if enabled {
-        tr("자동 줍기 끄기", "Turn off auto pickup")
-    } else {
-        tr("자동 줍기 켜기", "Turn on auto pickup")
-    };
-    list.whole_action(OPTION, toggle);
     list.whole_action(ADD, tr("규칙 추가", "Add rule"));
     list.whole_action(FROM_ITEM, tr("물품에서 추가", "Add from item"));
     if index(world, menu.row.unwrap_or(1)).is_some() {
@@ -216,7 +243,7 @@ fn manager(world: &World, menu: &PanelMenu, language: Language) -> ListPanel {
         list.action(DELETE, tr("삭제", "Remove"));
         list.action(HIGHER, tr("우선순위 높이기", "Raise priority"));
         list.action(LOWER, tr("우선순위 낮추기", "Lower priority"));
-        list.action(TEST, tr("규칙 시험", "Test rule"));
+        list.action(TEST, tr("규칙 테스트하기", "Test rule"));
     }
     list
 }
@@ -236,18 +263,22 @@ fn list(game: &Session, menu: &PanelMenu, language: Language) -> ListPanel {
         return manager(world, menu, language);
     }
     let rules = world.pickup_rules();
-    let title = if rules.iter().any(|rule| rule.enabled) {
-        tr(
-            "자동 줍기: 포함 규칙만 줍습니다",
-            "Auto pickup: only included items",
-        )
+    let mut list = if game.mission.bn_world().is_some() {
+        switchable_panel(world, language)
     } else {
-        tr(
-            "자동 줍기: 규칙 없음, 모두 줍습니다",
-            "Auto pickup: no rule, takes all",
-        )
+        let title = if rules.iter().any(|rule| rule.enabled) {
+            tr(
+                "자동 줍기: 포함 규칙만 줍습니다",
+                "Auto pickup: only included items",
+            )
+        } else {
+            tr(
+                "자동 줍기: 규칙 없음, 모두 줍습니다",
+                "Auto pickup: no rule, takes all",
+            )
+        };
+        ListPanel::new(PANEL.id, title)
     };
-    let mut list = ListPanel::new(PANEL.id, title);
     list.rows = rules
         .iter()
         .zip(1u64..)
@@ -345,6 +376,7 @@ pub(super) fn next_row(world: &World, row: u64, deed: &Deed) -> u64 {
 
 fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     let scenario = game.mission.scenario_world();
+    let has_option = scenario || game.mission.bn_world().is_some();
     let world = &mut game.mission.world;
     let selected = index(world, row);
     if let Some(item) = row.checked_sub(ITEM_ROWS) {
@@ -359,7 +391,7 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         return Ok(Step::Changed);
     }
     match deed {
-        Deed::Act(OPTION) if scenario && row == 0 => {
+        Deed::Act(OPTION) if has_option && row == 0 => {
             world.set_auto_pickup_enabled(!world.auto_pickup_enabled())?;
             Ok(Step::Changed)
         }

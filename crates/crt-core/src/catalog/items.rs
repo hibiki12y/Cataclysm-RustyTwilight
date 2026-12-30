@@ -10,10 +10,11 @@ mod firestarter;
 mod members;
 mod processed;
 mod toolmods;
+pub(crate) use actions::renamed;
 pub use actions::{
-    AmmoBelt, DelayedTransform, DeployTent, DrugUse, EffectDose, FireweaponOff, FireweaponOn,
-    Instrument, RevealMap, SetTransform, SetTransformed, SkillPractice, Transform, Unpack,
-    UseAction, UseActions, UseRule,
+    AmmoBelt, ChangeScent, DelayedTransform, DeployTent, DrugUse, EffectDose, FireweaponOff,
+    FireweaponOn, Instrument, RevealMap, SetTransform, SetTransformed, SkillPractice, Transform,
+    Unpack, UseAction, UseActions, UseRule,
 };
 pub use firestarter::{after_turn, sun_power, turns, Firestarter, Fuel};
 use std::collections::{BTreeMap, BTreeSet};
@@ -172,7 +173,8 @@ pub struct ItemDefinition {
     /// knows it.
     #[serde(skip)]
     pub name_context: Option<String>,
-    /// The plural English form of `name`, when BN gives `str_pl`.
+    /// The plural English form of `name`, when BN gives `str_pl` or, for the
+    /// same form, `str_sp`. Without one BN adds an `s`.
     #[serde(skip)]
     pub name_plural: Option<String>,
     pub symbol: char,
@@ -202,7 +204,7 @@ pub struct ItemDefinition {
     #[serde(skip)]
     pub(crate) unseals_into: Option<String>,
     #[serde(skip)]
-    pub(crate) preserves: bool,
+    pub preserves: bool,
     /// This is the opened form of a factory package, even if the lid
     /// cannot be put back on after opening.
     #[serde(skip)]
@@ -237,6 +239,9 @@ pub struct ItemDefinition {
     /// The type that a tool becomes when its power is gone.
     #[serde(skip)]
     pub(crate) revert_to: Option<String>,
+    /// What BN says when the tool goes out on its own.
+    #[serde(skip)]
+    pub revert_message: Option<String>,
     /// BN hearing_protection and adv_hearing_protection, in dB.
     #[serde(skip)]
     pub(crate) hearing: Option<(u8, u8)>,
@@ -288,6 +293,9 @@ pub struct ItemDefinition {
     pub(crate) petfood: BTreeSet<String>,
     #[serde(skip)]
     pub(crate) tool_cells: BTreeSet<String>,
+    /// BN `magazine_default` of a battery tool: the first cell it lists.
+    #[serde(skip)]
+    pub(crate) default_cell: Option<String>,
     /// The welding tanks that a tool takes. Only from the wave of metal
     /// cutting on do they power it.
     #[serde(skip)]
@@ -485,6 +493,14 @@ impl ItemDefinition {
             mg = (u128::from(mg) * 3 / 4) as u64;
         }
         mg.saturating_mul(u64::from(count))
+    }
+
+    /// Whole charges that fit in one vessel. Divide once for the whole
+    /// stack, since rounding a single serving up can lose the last one.
+    pub fn charges_per_volume(&self, capacity_ml: u64) -> u16 {
+        let limit =
+            u128::from(capacity_ml) * u128::from(self.stack_size) / (self.volume_ml as u128).max(1);
+        u16::try_from(limit).unwrap_or(u16::MAX)
     }
 
     /// item::volume rounds up once for the entire pack, after multiplying by
@@ -1398,10 +1414,12 @@ impl Sources {
         let mut left_running = BTreeSet::new();
         for def in catalog.definitions.values() {
             let regulator = def.id.ends_with("_on") && def.use_actions.contains("DIVE_TANK");
-            let radio = def
-                .uses
-                .values()
-                .any(|a| matches!(a.action.as_str(), "RADIOCONTROL" | "RADIOCARON"));
+            let radio = def.uses.values().any(|a| {
+                matches!(
+                    a.action.as_str(),
+                    "RADIOCONTROL" | "RADIOCARON" | "RADIO_ON" | "NOISE_EMITTER_ON"
+                )
+            });
             if regulator || radio {
                 left_running.insert(def.id.clone());
             }
@@ -1608,7 +1626,7 @@ impl Loaded {
             .map(str::to_owned);
         def.name_plural = record
             .get("name")
-            .and_then(|name| name["str_pl"].as_str())
+            .and_then(|name| name["str_pl"].as_str().or_else(|| name["str_sp"].as_str()))
             .map(str::to_owned);
         if let Some(n) = assigned(&record, "price", def.price, money)? {
             ensure!(n >= 0, "negative price");
@@ -1804,6 +1822,11 @@ impl Loaded {
                         .is_some_and(|a| a.iter().any(|id| id == "battery"));
             }
             if let Some(mags) = record.get("magazines").and_then(Value::as_array) {
+                def.default_cell = mags
+                    .iter()
+                    .find(|m| m[0] == "battery")
+                    .and_then(|m| m[1][0].as_str())
+                    .map(str::to_owned);
                 def.tool_cells = mags
                     .iter()
                     .filter(|m| m[0] == "battery")
@@ -1867,6 +1890,9 @@ impl Loaded {
                     .collect::<Option<Vec<_>>>()
                     .filter(|list| list.len() > 1)
                     .unwrap_or_default();
+            }
+            if let Some(text) = record.get("revert_msg").and_then(Value::as_str) {
+                def.revert_message = Some(text.to_owned()).filter(|text| !text.is_empty());
             }
             if let Some(id) = record.get("revert_to").and_then(Value::as_str) {
                 def.revert_to = Some(id.to_owned());

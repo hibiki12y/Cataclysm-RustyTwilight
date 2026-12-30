@@ -114,12 +114,12 @@ pub use injury::{
     Strength,
 };
 pub(crate) use items::{after_turn, sun_power, turns, Fuel};
+pub(crate) use items::{renamed, FittedTool, ManualNoise, RobotUse};
 pub use items::{
-    AmmoBelt, BatteryStats, ContainerStats, DelayedTransform, DeployTent, DrugUse, EffectDose,
-    Firestarter, FireweaponOff, FireweaponOn, Instrument, ItemDefinition, RevealMap, SetTransform,
-    SetTransformed, SkillPractice, Transform, Unpack, UseAction, UseActions, UseRule,
+    AmmoBelt, BatteryStats, ChangeScent, ContainerStats, DelayedTransform, DeployTent, DrugUse,
+    EffectDose, Firestarter, FireweaponOff, FireweaponOn, Instrument, ItemDefinition, RevealMap,
+    SetTransform, SetTransformed, SkillPractice, Transform, Unpack, UseAction, UseActions, UseRule,
 };
-pub(crate) use items::{FittedTool, ManualNoise, RobotUse};
 pub(crate) use lifecycle::{Breeding, CorpseRules, DeathBurst, DeathSpawn, FieldRelease, HARDENED};
 pub use lifecycle::{HarvestEntry, LifeCycle, Part, Upgrade, Yield};
 pub(crate) use magic::Followup as SpellStep;
@@ -150,8 +150,9 @@ pub(crate) use ranged::GunModRules;
 pub(crate) use ranged::{flash_rows, FlashRow, FLASH_RANGE};
 pub(crate) use ranged::{AmmoFields, Disabling, Energy, FlightTags, Spread, Tire};
 pub use ranged::{
-    AmmoStats, AuxiliaryGun, ConeShape, ExplosionStats, GunModError, GunModStats, GunModWear,
-    GunReliability, GunStats, MagazineStats, PulseRadii, PulseTool, ShotStats, ThrownTool,
+    AmmoStats, AmmoTrait, AuxiliaryGun, ConeShape, ExplosionStats, GunModError, GunModStats,
+    GunModWear, GunReliability, GunStats, MagazineStats, PulseRadii, PulseTool, ShotStats,
+    ThrownTool,
 };
 pub use ranged::{Flash, GasCloud, Payload, PayloadTool};
 pub(crate) use settlement::ActiveSpecial;
@@ -349,7 +350,7 @@ pub struct Catalog {
     pub(crate) token: Arc<()>,
     mod_files: Vec<PathBuf>,
     mod_hash: Option<u64>,
-    #[cfg(feature = "lua")]
+    /// The chosen mods in the order of the world.
     mod_sources: Vec<mods::ModInfo>,
     #[cfg(feature = "lua")]
     no_practice: bool,
@@ -568,6 +569,12 @@ impl Catalog {
     /// active mission, even when a save is loaded from another directory.
     pub fn source(&self) -> Option<&Path> {
         self.source.as_deref()
+    }
+
+    /// The mods this data was read with, the core mod first. Empty for data
+    /// read without a mod list.
+    pub fn mods(&self) -> &[mods::ModInfo] {
+        &self.mod_sources
     }
 
     pub(crate) fn fuel_explosion(
@@ -810,6 +817,12 @@ impl Catalog {
         self.climate.fields[&kind].levels()
     }
 
+    /// BN's English name of every level of every effect.
+    pub fn effect_names(&self) -> impl Iterator<Item = &str> {
+        let names = self.effect_types.values().flat_map(|kind| &kind.names);
+        names.map(String::as_str).filter(|name| !name.is_empty())
+    }
+
     pub(crate) fn effect_type(&self, id: &str) -> Option<&effect_types::EffectType> {
         self.effect_types.get(id)
     }
@@ -924,8 +937,18 @@ impl Catalog {
         self.clothing_mods.get(id)
     }
 
+    /// Whether furniture has the BN `workbench` data, which seats turn to.
+    pub fn is_workbench(&self, furniture: &str) -> bool {
+        self.benches().furniture(furniture).is_some()
+    }
+
     pub(crate) fn benches(&self) -> &workbench::Benches {
         &self.benches
+    }
+
+    /// Every text of the data that a terminal can show.
+    pub fn terminal_texts(&self) -> impl Iterator<Item = &str> {
+        self.terminal_texts.0.values().flatten().map(String::as_str)
     }
 
     pub fn terrains(&self) -> impl ExactSizeIterator<Item = &Definition> {
@@ -1692,7 +1715,6 @@ impl Sources {
             token: Arc::default(),
             mod_files: vec![],
             mod_hash: None,
-            #[cfg(feature = "lua")]
             mod_sources: vec![],
             #[cfg(feature = "lua")]
             no_practice: false,

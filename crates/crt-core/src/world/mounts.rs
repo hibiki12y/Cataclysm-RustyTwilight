@@ -463,6 +463,12 @@ impl<'a> World<'a> {
         carried
     }
 
+    /// The limit of BN `suffer_while_awake` for the rider.
+    pub(super) fn overloads(&self, m: &Monster) -> bool {
+        let limit = m.definition.map(|def| def.capacity().saturating_mul(4));
+        limit.is_some_and(|limit| self.riding_weight(m) > limit)
+    }
+
     fn riding_weight(&self, m: &Monster) -> u64 {
         let (_, cm) = self.rider_size();
         let body = if self.has_mutation("DEBUG_WEIGHTLESSNESS") {

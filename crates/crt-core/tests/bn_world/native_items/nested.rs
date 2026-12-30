@@ -88,6 +88,428 @@ fn check_tree(w: &World, bag: u64) {
     assert_eq!(size(w, inner[1]), (505, 260));
 }
 
+/// A 500 ml glass holds two water charges or ten wine charges in a BN store.
+/// Reload the ground stack, try to pocket it and compare the actual liquid ids.
+#[test]
+fn open_glasses_keep_their_drinks_on_the_ground() {
+    for (name, charges) in [("water", 2), ("wine_noir", 10)] {
+        let glass = holding("glass", json!([counted(name, charges)]));
+        let save = source(json!([{"typeid":"bottle_plastic"}]), json!([glass]));
+        let w = layered(&save);
+        let id = one(&w, "glass");
+        let liquid = w.contents(id).unwrap();
+        assert_eq!(
+            (w.item_id(liquid.kind), u32::from(liquid.charges)),
+            (name, charges)
+        );
+        assert!(all(&w, name).is_empty());
+        assert_eq!(w.container_liquid_ml(id), 500);
+        let mut loaded = resume(&save, &w);
+        assert_eq!(loaded.pickup_preview(id), Outcome::NeedsContainer);
+        assert_eq!(loaded.apply(Action::Pickup(id)), Outcome::NeedsContainer);
+        let bag = one(&loaded, "backpack");
+        assert_eq!(
+            loaded.put_in_obstacle(id, bag),
+            Some(crt_core::NestDenial::Bucket)
+        );
+        assert!(loaded.put_in(id, bag).is_err());
+        assert_eq!(loaded.instance(id).unwrap().position, Some(EAST));
+        assert_eq!(resume(&save, &loaded).contents(id), Some(liquid));
+        let bottle = one(&loaded, "bottle_plastic");
+        for _ in 0..charges {
+            assert_eq!(
+                loaded.apply(Action::Pour {
+                    from: id,
+                    to: bottle
+                }),
+                Outcome::Poured(liquid.kind)
+            );
+        }
+        assert!(loaded.contents(id).is_none());
+        assert!(matches!(
+            loaded.apply(Action::Pickup(id)),
+            Outcome::PickedUp(_)
+        ));
+        assert_eq!(resume(&save, &loaded).container_liquid_ml(bottle), 500);
+    }
+}
+
+/// BN offers to spill a drink that stands open before it takes the glass. The
+/// water must lie at the survivor's feet with its charges, and the glass must
+/// be empty in the bag after a reload.
+#[test]
+fn an_open_glass_is_spilled_and_picked_up() {
+    use crt_core::{PickupGear, PickupProblem};
+    let glass = holding("glass", json!([counted("water", 2)]));
+    let save = source(json!([]), json!([glass]));
+    let mut w = layered(&save);
+    let id = one(&w, "glass");
+    assert_eq!(w.pickup_problem(id), Some(PickupProblem::Filled));
+    assert!(w
+        .first_content(id)
+        .is_some_and(|kind| w.item_id(kind) == "water"));
+    // The hands keep the drink, and it spills when the glass is put away.
+    let mut held = w.clone();
+    let wield = held.apply(Action::EquipPickup(id, PickupGear::DropAndWield));
+    let wield = match wield {
+        Outcome::Wielded(_) => wield,
+        _ => held.apply(Action::EquipPickup(id, PickupGear::Wield)),
+    };
+    assert!(matches!(wield, Outcome::Wielded(_)), "{wield:?}");
+    let mut held = resume(&save, &held);
+    assert!(held.stow_spills(id));
+    assert_eq!(held.contents(id), w.contents(id));
+    held.apply(Action::ToggleInstance(id));
+    let held = resume(&save, &held);
+    assert_eq!((held.weapon_instance(), held.contents(id)), (None, None));
+    assert_eq!(held.instance(id).unwrap().position, None);
+    assert!(all(&held, "water")
+        .iter()
+        .all(|&it| held.instance(it).unwrap().position == Some(held.player())));
+    assert!(!all(&held, "water").is_empty());
+    let spill = w.apply(Action::EquipPickup(id, PickupGear::Spill));
+    assert!(matches!(spill, Outcome::PickedUp(_)), "{spill:?}");
+    let w = resume(&save, &w);
+    assert_eq!(w.contents(id), None);
+    assert_eq!(w.instance(id).unwrap().position, None);
+    let packs = all(&w, "water");
+    assert_eq!(packs.iter().map(|&it| w.item_units(it)).sum::<u32>(), 2);
+    for pack in packs {
+        assert_eq!(w.instance(pack).unwrap().position, Some(w.player()));
+    }
+}
+
+/// A step with automatic pickup used to bypass the manual pickup check.
+/// Walk over two glasses of the same kind and take only the empty one.
+#[test]
+fn open_glasses_stay_on_the_ground_during_automatic_pickup() {
+    let full = holding("glass", json!([counted("water", 2)]));
+    let save = source(json!([]), json!([full, {"typeid":"glass"}]));
+    let mut w = layered(&save);
+    let glasses = all(&w, "glass");
+    assert_eq!(glasses.len(), 2);
+    let full = glasses
+        .iter()
+        .copied()
+        .find(|&id| w.contents(id).is_some())
+        .unwrap();
+    let empty = glasses.into_iter().find(|&id| id != full).unwrap();
+    w.set_auto_pickup_enabled(true).unwrap();
+    w.add_pickup_rule(crt_core::PickupRule {
+        pattern: "glass".into(),
+        enabled: true,
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(
+        w.apply(Action::Step(crt_core::Direction::East)),
+        Outcome::Moved
+    );
+    assert_eq!(w.instance(empty).unwrap().position, None);
+    assert_eq!(w.instance(full).unwrap().position, Some(EAST));
+    assert_eq!(resume(&save, &w).container_liquid_ml(full), 500);
+}
+
+/// Residents move finds directly into their packs. Give the neighbor a rule
+/// for glasses, wait for pickup, then reload with only the full one on the floor.
+#[test]
+fn open_glasses_stay_upright_when_a_resident_collects_glasses() {
+    let files = Files::new();
+    edit_native(&files, "test.sav", |s| {
+        s["active_monsters"] = json!([]);
+        s["player"]["active_missions"] = json!([]);
+    });
+    files.write("master.gsav", json!({"active_missions":[]}));
+    outfit(&files, |n| {
+        n["abs_pos"] = json!([-6, -6, 0]);
+        n["worn"] = json!([{"typeid":"backpack"}]);
+        n["inv"] = json!([]);
+        n["rules"] = json!({"rule_allow_pick_up":true,"pickup_whitelist":[
+            {"rule":"glass","active":true,"exclude":false}
+        ]});
+    });
+    let mut row = map();
+    let full = holding("glass", json!([counted("water", 2)]));
+    row[0]["items"] = json!([6, 5, [full, {"typeid":"glass"}]]);
+    files.map(&row);
+    let save = files.load().unwrap();
+    let mut w = start(&save);
+    for _ in 0..20 {
+        w.apply(Action::Wait);
+    }
+    let carried = &w.npc(1).unwrap().gear.as_ref().unwrap().carried;
+    assert_eq!(names(&w, carried), ["glass"]);
+    assert!(w.cargo_contents(carried[0]).is_none());
+    let mut copy = start(&save);
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(copy.container_liquid_ml(one(&copy, "glass")), 500);
+}
+
+/// A forged checkpoint must obey the same ground and volume limits as an import.
+/// Move a full glass to inventory or add a charge to the saved ground stack.
+#[test]
+fn open_glasses_cannot_move_or_overfill_during_restore() {
+    let full = holding("glass", json!([counted("water", 2)]));
+    let save = source(json!([]), json!([full]));
+    let mut w = layered(&save);
+    let original = state(&w);
+    for moved in [false, true] {
+        let mut raw = original.clone();
+        let (ground, index) = raw["zones"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find_map(|zone| {
+                let ground = zone["ground"].as_array_mut()?;
+                let index = ground
+                    .iter()
+                    .position(|row| row["object"]["kind"] == "glass")?;
+                Some((ground, index))
+            })
+            .unwrap();
+        if moved {
+            let mut glass = ground.remove(index);
+            glass["object"]["position"] = Value::Null;
+            raw["inventory"]["carried"]
+                .as_array_mut()
+                .unwrap()
+                .push(glass);
+        } else {
+            ground[index]["object"]["liquid"][2] = json!(3);
+        }
+        let bad = serde_json::from_value(raw).unwrap();
+        assert!(w.restore_snapshot(&bad, |_| unreachable!()).is_err());
+        assert_eq!(state(&w), original);
+    }
+}
+
+/// A lidless vessel cannot hold more than its capacity or travel full in a bag.
+/// Check malformed charges, loose inventory and a glass nested in a ground bag.
+#[test]
+fn open_glasses_reject_bad_charges_and_storage() {
+    let glass = |n| holding("glass", json!([{"typeid":"water","charges":n}]));
+    for item in [
+        glass(json!(0)),
+        glass(json!(-1)),
+        glass(json!(3)),
+        glass(json!("two")),
+        holding(
+            "glass",
+            json!([holding("water", json!([{"typeid":"rock"}]))]),
+        ),
+        holding("backpack", json!([glass(json!(2))])),
+    ] {
+        let files = Files::new();
+        let mut row = map();
+        row[0]["items"] = json!([6, 5, [item]]);
+        files.map(&row);
+        assert!(files.load().is_err(), "{item}");
+    }
+    let files = Files::new();
+    let mut row = map();
+    row[0]["vehicles"][0]["parts"][1]["items"] = json!([glass(json!(2))]);
+    files.map(&row);
+    assert!(files.load().is_err());
+    let files = Files::new();
+    edit_native(&files, "test.sav", |s| {
+        s["player"]["inv"] = json!([glass(json!(2))])
+    });
+    assert!(files.load().is_err());
+}
+
+/// Import a survivor who holds `vessel` in the hands.
+fn in_hand(vessel: &Value) -> BnSave {
+    let files = native_column();
+    edit_native(&files, "test.sav", |s| {
+        s["active_monsters"] = json!([]);
+        s["player"]["worn"] = json!([{"typeid":"backpack"}]);
+        s["player"]["inv"] = json!([{"typeid":"bat"},{"typeid":"bottle_plastic"}]);
+        s["player"]["weapon"] = vessel.clone();
+    });
+    files.load().unwrap()
+}
+
+/// The units of this kind that lie loose on the square of the survivor.
+fn at_feet(w: &World, name: &str) -> u32 {
+    let kind = data().item_kind(name).unwrap();
+    let here = w.items_at(w.player());
+    here.iter().filter(|r| r.0 == kind).map(|r| r.1).sum()
+}
+
+/// BN keeps the drink in a glass that somebody holds, so such a world must
+/// open. Check the liquid after the import and after a load, pour one charge
+/// into a bottle, and set the glass down: dropping it spills nothing.
+#[test]
+fn a_full_glass_stays_full_in_the_hand_and_when_it_is_dropped() {
+    let save = in_hand(&holding("glass", json!([counted("water", 2)])));
+    let w = layered(&save);
+    let glass = one(&w, "glass");
+    assert_eq!(w.weapon_instance(), Some(glass));
+    assert_eq!(w.container_liquid_ml(glass), 500);
+    let mut w = resume(&save, &w);
+    let water = w.contents(glass).unwrap().kind;
+    let bottle = one(&w, "bottle_plastic");
+    assert_eq!(
+        w.apply(Action::Pour {
+            from: glass,
+            to: bottle
+        }),
+        Outcome::Poured(water)
+    );
+    let position = w.player();
+    assert!(matches!(
+        w.apply(Action::Drop {
+            id: glass,
+            count: 1,
+            position
+        }),
+        Outcome::Dropped(_)
+    ));
+    assert_eq!(w.weapon_instance(), None);
+    assert_eq!(
+        (w.container_liquid_ml(glass), at_feet(&w, "water")),
+        (250, 0)
+    );
+    assert_eq!(resume(&save, &w).container_liquid_ml(glass), 250);
+}
+
+/// BN `Character::dispose_item` spills an open vessel that goes from the hand
+/// into the bag. Put one away, or take the bat in its place, and look for the
+/// liquid on the floor. The game must load after each.
+#[test]
+fn a_full_glass_spills_when_the_hand_puts_it_away() {
+    for other in [false, true] {
+        let save = in_hand(&holding("glass", json!([counted("wine_noir", 10)])));
+        let mut w = layered(&save);
+        let glass = one(&w, "glass");
+        let id = if other { one(&w, "bat") } else { glass };
+        w.apply(Action::ToggleInstance(id));
+        assert_eq!(w.weapon_instance(), other.then_some(id));
+        assert!(w.instance(glass).unwrap().position.is_none());
+        assert_eq!(w.contents(glass), None);
+        assert_eq!(
+            all(&w, "wine_noir").len(),
+            at_feet(&w, "wine_noir") as usize
+        );
+        assert!(at_feet(&w, "wine_noir") > 0);
+        resume(&save, &w);
+    }
+}
+
+/// BN asks where the drink of an open vessel goes. Pour a part of the wine on
+/// the floor, then as much as a bottle takes, and compare the charges, the
+/// time and the age. A far square and an empty glass must be refused.
+#[test]
+fn the_drink_in_the_hand_goes_where_the_survivor_pours_it() {
+    let save = in_hand(&holding("glass", json!([counted("wine_noir", 10)])));
+    let mut w = layered(&save);
+    let (glass, bottle) = (one(&w, "glass"), one(&w, "bottle_plastic"));
+    let (id, wine) = w.held_open_drink().unwrap();
+    assert_eq!((id, wine.charges), (glass, 10));
+    let fresh = w.food(glass).unwrap().freshness;
+    let (here, start) = (w.player(), w.elapsed_moves());
+    assert!(w
+        .pour_out_on(
+            Point {
+                x: here.x + 2,
+                ..here
+            },
+            1
+        )
+        .is_err());
+    let out = w.pour_out_on(here, 3).unwrap();
+    assert_eq!((out.poured, out.left), (3, 7));
+    let on_floor = |w: &World| -> u32 {
+        let ids = all(w, "wine_noir").into_iter();
+        ids.map(|id| u32::from(w.pack_charges(id).unwrap())).sum()
+    };
+    assert_eq!(on_floor(&w), 3);
+    assert_eq!(w.food(glass).unwrap().freshness, fresh);
+    let mut w = resume(&save, &w);
+    assert_eq!(w.pour_out_vessels(), [bottle]);
+    let out = w.pour_out_into(bottle).unwrap();
+    assert_eq!((out.poured, out.left), (7, 0));
+    assert_eq!(w.contents(bottle).unwrap().charges, 7);
+    assert_eq!(w.elapsed_moves() - start, 200);
+    assert_eq!(
+        (w.held_open_drink(), w.weapon_instance()),
+        (None, Some(glass))
+    );
+    assert!(w.pour_out_on(here, 1).is_err());
+    resume(&save, &w);
+}
+
+/// CRT has no way to hold a bucket, because BN gives it no damage. It must
+/// stand on the floor with its water and not travel in the bag.
+#[test]
+fn a_full_bucket_from_the_hands_stands_on_the_floor() {
+    let save = in_hand(&holding("bucket", json!([counted("water", 16)])));
+    let w = resume(&save, &layered(&save));
+    let bucket = one(&w, "bucket");
+    let held = w.weapon_instance() == Some(bucket);
+    assert!(held || w.instance(bucket).unwrap().position.is_some());
+    assert_eq!(w.contents(bucket).unwrap().charges, 16);
+}
+
+/// A resident holds a full mug as well as the survivor does. A save that
+/// moves the mug from the hand to the bag of the resident, or full into the
+/// bag of the survivor, must not open.
+#[test]
+fn a_full_mug_stays_full_in_the_hand_of_a_resident() {
+    let files = Files::new();
+    outfit(&files, |n| {
+        n["weapon"] = holding("ceramic_mug", json!([counted("water", 1)]));
+        n["inv"] = json!([]);
+    });
+    let save = files.load().unwrap();
+    let w = start(&save);
+    let gear = w.npc(1).unwrap().gear.clone().unwrap();
+    let mug = gear.weapon.unwrap();
+    assert_eq!(names(&w, &[mug]), ["ceramic_mug"]);
+    assert_eq!(w.cargo_contents(mug).unwrap().charges, 1);
+    let photo = state(&w);
+    let load = |raw: Value| {
+        let mut copy = start(&save);
+        copy.restore_snapshot(&serde_json::from_value(raw).unwrap(), |_| unreachable!())
+            .map(|()| state(&copy))
+    };
+    assert_eq!(load(photo.clone()).unwrap(), photo);
+    let mut forged = photo.clone();
+    let cargo = forged["inventory"]["cargo"].as_array_mut().unwrap();
+    let index = cargo
+        .iter()
+        .position(|row| row["object"]["kind"] == "ceramic_mug")
+        .unwrap();
+    let row = cargo.remove(index);
+    forged["inventory"]["carried"]
+        .as_array_mut()
+        .unwrap()
+        .push(row);
+    assert!(load(forged).is_err());
+
+    // The bag of a resident is no hand.
+    let files = Files::new();
+    outfit(&files, |n| {
+        n["inv"] = json!([holding("ceramic_mug", json!([counted("water", 1)]))]);
+    });
+    assert!(files.load().is_err());
+}
+
+/// Only a factory package can claim an intact seal or a broken one.
+/// Try both flags on the normalized liquid row of an ordinary glass.
+#[test]
+fn open_glasses_reject_forged_factory_seals() {
+    let glass = holding("glass", json!([counted("water", 2)]));
+    let save = source(json!([]), json!([glass]));
+    for flag in ["bn_sealed", "bn_opened"] {
+        let mut raw = serde_json::to_value(&save).unwrap();
+        raw["nearby"]["ground"][0][1][0]["flags"] = json!([flag]);
+        let changed: BnSave = serde_json::from_value(raw).unwrap();
+        assert!(changed.build_nearby(data()).is_err(), "{flag}");
+    }
+}
+
 /// A BN bag keeps its whole tree in the pack, on the ground, in the cargo of a
 /// vehicle and with a resident. Import each, compare every level, weight and
 /// volume with BN, and save and load.
@@ -287,12 +709,22 @@ fn nested_contents_cells_power_their_tool() {
         .slot;
     w.use_item(lamp, slot).unwrap();
     assert!(w.tool_running(lamp));
-    let w = resume(&save, &w);
+    let mut w = resume(&save, &w);
     assert!(
         children(&w, lamp).is_empty(),
         "the cell moved into the lamp"
     );
     assert!(w.instance(inner).is_none());
+    assert_eq!(
+        w.battery(one(&w, "light_battery_cell")).unwrap().charges,
+        100
+    );
+
+    // Switching the imported lamp off puts the original cell back inside.
+    w.use_item(lamp, slot).unwrap();
+    let w = resume(&save, &w);
+    assert_eq!(children(&w, lamp), [inner]);
+    assert_eq!(w.battery(inner).unwrap().charges, 39);
     assert_eq!(
         w.battery(one(&w, "light_battery_cell")).unwrap().charges,
         100

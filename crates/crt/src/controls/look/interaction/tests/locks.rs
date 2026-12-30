@@ -31,7 +31,7 @@ fn examine_peephole_cancel_and_open_are_free() {
             let menu = current(&game, language).unwrap();
             assert_eq!(
                 menu.title,
-                language.text("문을 어떻게 하시겠습니까?", "Do what with the door?")
+                language.text("문으로 뭘 할까요?", "Do what with the door?")
             );
             assert_eq!(menu.rows.len(), 2);
             let peek = &menu.rows[0];
@@ -40,9 +40,9 @@ fn examine_peephole_cancel_and_open_are_free() {
             assert_eq!((peek.shortcut, open.shortcut), (Some('1'), Some('2')));
             assert_eq!(
                 peek.cells[0],
-                language.text("문구멍으로 엿보기", "Peek through peephole.")
+                language.text("외시경으로 엿보기.", "Peek through peephole.")
             );
-            assert_eq!(open.cells[0], language.text("문 열기", "Open door."));
+            assert_eq!(open.cells[0], language.text("문 열기.", "Open door."));
         }
         table.press(Input::Esc, &mut game);
         assert_eq!(game.mode, Mode::Move);
@@ -121,7 +121,7 @@ fn lock(tile: char, posture: Posture) -> Session<'static> {
     world.set_survivor(Survivor::new(data)).unwrap();
     world.enable_injuries().unwrap();
     world.enable_mobility(0).unwrap();
-    world.set_posture(posture).unwrap();
+    world.start_in_posture(posture);
     let noon = Calendar::new(0, 12, 14).unwrap();
     world.enable_senses(noon).unwrap();
     world.enable_settlement(noon).unwrap();
@@ -251,13 +251,13 @@ fn cracking_a_safe_requires_confirmation() {
         "Attempt to crack the safe?"
     );
     assert!(current(&game, Language::Ko).unwrap().title.contains("금고"));
-    game.key('n').unwrap();
+    game.key('.').unwrap();
     assert_eq!(game.mode, Mode::Move);
     assert!(game.commands().is_empty());
     assert_eq!(game.mission.world.elapsed_moves(), 0);
     examine(&mut game, '6');
     let mut replay = Session::new(game.mission.clone());
-    game.key('.').unwrap();
+    game.key('y').unwrap();
     assert_eq!(game.commands(), command);
     replay.replay(game.commands()).unwrap();
     assert_eq!(
@@ -296,7 +296,7 @@ fn an_unpowered_gun_safe_attempt_is_free() {
         assert_eq!(game.mission.world.elapsed_moves(), 0);
     }
     assert!(message(&game, Language::En).contains("enough charges"));
-    assert!(message(&game, Language::Ko).contains("전력"));
+    assert!(message(&game, Language::Ko).contains("충전된 해킹 툴"));
 }
 
 /// With both devices charged, restore the second prompt, reject a forged

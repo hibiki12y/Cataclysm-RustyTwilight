@@ -1,7 +1,7 @@
 //! The terminal chooser and graphical sidebar send the same keys as replay.
 use super::{panels, Language, Mode, Session};
-use crate::client::Command;
-use crt_core::{overmap::Vertical, Scan, ShotAim};
+use crate::{client::Command, controls::GearChoice, translate::format_printf};
+use crt_core::{overmap::Vertical, PickupGear, Scan, ShotAim};
 use serde::Serialize;
 
 /// A button. `key` is the shortcut to print on it, and `pick` is what to
@@ -13,8 +13,35 @@ pub(crate) struct ActionItem {
     pub pick: Command,
 }
 
+/// An answer to the question of a pickup that does not fit.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub(crate) struct PickupAnswer {
+    pub key: char,
+    pub label: String,
+    /// What it costs to put the weapon away.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub moves: Option<String>,
+    pub enabled: bool,
+}
+
 /// The keys that go down and up a stair.
 pub(crate) const STAIR_KEYS: [char; 2] = ['[', ']'];
+
+/// Whether the same letter in the other case does something else here, as g
+/// and G do when BN pours a liquid.
+pub(crate) fn has_twin(key: char, all: &[ActionItem]) -> bool {
+    all.iter()
+        .filter_map(|item| item.key)
+        .any(|other| other != key && other.eq_ignore_ascii_case(&key))
+}
+
+/// The letter that the player reads. Capitals, except beside such a twin.
+pub(crate) fn key_name(key: char, all: &[ActionItem]) -> char {
+    match has_twin(key, all) {
+        true => key,
+        false => key.to_ascii_uppercase(),
+    }
+}
 
 impl Language {
     pub(crate) fn direction_commands(self) -> [(crt_core::Direction, &'static str); 8] {
@@ -38,6 +65,77 @@ impl Language {
             Some((_, _, false)) => self.text("고양이 포획", "Cage cat"),
             None => self.text("현장 행동", "Field action"),
         }
+    }
+
+    /// Every answer to the open question of a pickup, also the impossible
+    /// ones, which BN shows in grey.
+    pub(crate) fn pickup_answers(self, game: &Session) -> Vec<PickupAnswer> {
+        let question = game.menu.pickup.as_ref().and_then(|p| p.overflow);
+        let Some((choice, id)) = question.zip(game.menu.id) else {
+            return Vec::new();
+        };
+        let world = &game.mission.world;
+        let view = super::View {
+            language: self,
+            color: false,
+        };
+        let name = |id| {
+            let it = world.instance(id).expect("checked pickup item");
+            view.listed_name(&game.mission, it).to_string()
+        };
+        let printf = |ko, en, names: &[&str]| format_printf(self.text(ko, en), names);
+        let target = choice.target_name(name(id));
+        let held = choice.held.map(name).unwrap_or_default();
+        let spills = choice.held.is_some_and(|id| world.stow_spills(id));
+        let label = |gear| match gear {
+            Some(PickupGear::Wear) => printf("%s 착용", "Wear %s", &[&target]),
+            None => printf(
+                "%1$s 처리 후 %2$s 손에 들기",
+                "Dispose of %1$s and wield %2$s",
+                &[&held, &target],
+            ),
+            Some(PickupGear::Wield) => printf("%s 손에 들기", "Wield %s", &[&target]),
+            Some(PickupGear::Spill) => {
+                let inside = world.first_content(id).expect("filled bucket");
+                let data = world.map().catalog();
+                let inside = self.item_name_by_id(data, world.item_id(inside));
+                printf(
+                    "%1$s(을)를 버리고, %2$s(을)를 줍는다.",
+                    "Spill %1$s, then pick up %2$s",
+                    &[inside, &target],
+                )
+            }
+            Some(PickupGear::StowAndWield) if spills => printf(
+                "내용물을 비우고 소지품에 넣기",
+                "Spill contents and store in inventory",
+                &[],
+            ),
+            Some(PickupGear::StowAndWield) => printf("소지품에 넣기", "Store in inventory", &[]),
+            Some(PickupGear::DropAndWield) => printf("물건 버리기", "Drop item", &[]),
+            Some(PickupGear::WearAndWield) if spills => printf(
+                "내용물을 비우고 장비하기",
+                "Spill contents and wear item",
+                &[],
+            ),
+            Some(PickupGear::WearAndWield) => printf("착용하기", "Wear item", &[]),
+            Some(PickupGear::HolsterAndWield(id)) => {
+                printf("%s에 넣기", "Store in %s", &[&name(id)])
+            }
+        };
+        let moves = |row: &GearChoice| {
+            let gear = row.gear.filter(|_| choice.disposing && row.enabled)?;
+            let moves = world.disposal_moves(gear)?;
+            let time = super::seconds(world.elapsed_cost(moves).into());
+            Some(format!("{time}{} ({moves})", self.text("초", "s")))
+        };
+        let rows = choice.choices(world, id).into_iter();
+        rows.map(|row| PickupAnswer {
+            key: row.key,
+            label: label(row.gear),
+            moves: moves(&row),
+            enabled: row.enabled,
+        })
+        .collect()
     }
 
     /// Everything that F1 and the sidebar offer now: the actions of the open
@@ -76,7 +174,7 @@ impl Language {
                 .collect();
             if game
                 .panel()
-                .is_some_and(|m| matches!(m.id.as_str(), "examine" | "pickup" | "smash"))
+                .is_some_and(|m| !matches!(m.id.as_str(), "peek" | "jump"))
             {
                 choices.insert(
                     4,
@@ -94,6 +192,17 @@ impl Language {
         }
         if game.mode == Mode::Panel {
             return panel.map_or(Vec::new(), |list| list.actions.clone());
+        }
+        if let Some(choice) = game.menu.pickup.as_ref().and_then(|p| p.overflow) {
+            let id = game.menu.id.expect("capacity question");
+            let rows = self.pickup_answers(game).into_iter();
+            return rows
+                .filter(|row| row.enabled)
+                .map(|row| {
+                    let id = format!("pickup/{}", choice.command(id, row.key));
+                    item(Some(row.key), &row.label, Command::Action { id })
+                })
+                .collect();
         }
         let (current, keys) = self.actions(game);
         // A seated survivor has the driving actions in place of the main list.
@@ -171,7 +280,7 @@ impl Language {
                     ('.', tr("끝까지 넣기", "Finish transfer")),
                     ('x', tr("한 턴 진행", "One turn")),
                     ('n', tr("작업 취소", "Cancel transfer")),
-                    ('_', tr("돌아가기", "Back")),
+                    ('_', tr("뒤로", "Back")),
                 ],
             );
         }
@@ -198,7 +307,7 @@ impl Language {
                 true,
                 vec![
                     ('y', tr("예", "Yes")),
-                    ('n', tr("아니요", "No")),
+                    ('n', tr("아니오", "No")),
                     ('a', tr("항상", "Always")),
                     ('v', tr("안함", "Never")),
                 ],
@@ -207,7 +316,7 @@ impl Language {
         if game.conversation_prompt() {
             return (
                 true,
-                vec![('y', tr("예", "Yes")), ('n', tr("아니요", "No"))],
+                vec![('y', tr("예", "Yes")), ('n', tr("아니오", "No"))],
             );
         }
         let mut items = vec![
@@ -592,6 +701,7 @@ impl Language {
                 ('=', tr("검색 초기화", "Reset filter")),
                 ('*', tr("즐겨찾기 전환", "Toggle favorite")),
                 ('!', tr("숨김 전환", "Hide/show recipe")),
+                ('v', tr("읽음/읽지 않음", "Read/unread")),
                 (
                     'u',
                     if game.crafting.shows_unavailable() {
@@ -799,7 +909,7 @@ impl Language {
                 let mut actions = vec![
                     ('v', tr("위협", "Threats")),
                     ('c', tr("시체", "Corpses")),
-                    ('s', tr("유파", "Styles")),
+                    ('s', tr("무술", "Styles")),
                     ('t', tr("기술", "Techniques")),
                     ('m', tr("교본", "Manuals")),
                     ('g', tr("탈출", "Break free")),
@@ -1194,7 +1304,7 @@ impl Language {
             Mode::Mobility if world.piloting_mech() => [
                 ('d', tr("로봇에서 내리기", "Dismount mech")),
                 ('u', tr("일어서기", "Stand")),
-                ('c', tr("웅크리기", "Crouch")),
+                ('c', tr("앉기", "Crouch")),
             ]
             .into_iter()
             .chain(self.card_command(game))
@@ -1221,7 +1331,7 @@ impl Language {
             Mode::Mobility => {
                 let mut choices = vec![
                     ('u', tr("서기", "Stand")),
-                    ('c', tr("웅크리기", "Crouch")),
+                    ('c', tr("앉기", "Crouch")),
                     ('l', tr("엎드리기", "Prone")),
                     ('s', tr("수면 위로", "Surface")),
                     ('g', tr("오르기", "Climb")),

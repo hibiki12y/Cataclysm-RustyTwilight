@@ -4,10 +4,11 @@ use std::{collections::HashMap, sync::OnceLock};
 
 type Translations = HashMap<(&'static str, &'static str), (&'static str, Option<&'static str>)>;
 
-fn rows() -> impl Iterator<Item = &'static str> {
+pub(super) fn rows() -> impl Iterator<Item = &'static str> {
     include_str!("creation_ko.tsv")
         .lines()
         .chain(include_str!("catalog_ko.tsv").lines())
+        .chain(include_str!("dialogue_ko.tsv").lines())
         .filter(|line| !line.starts_with('#'))
 }
 
@@ -19,7 +20,17 @@ pub(super) fn name_group<'a>(kind: &'a str, context: Option<&str>) -> Option<&'a
         ("item", Some("weapon")) => Some("item:weapon"),
         ("monster", Some("fish")) => Some("monster:fish"),
         ("material", Some("material")) => Some("material:material"),
+        ("quality", Some("tool quality name")) => Some("quality:tool"),
         _ => None,
+    }
+}
+
+/// A row stands on one line, so a text of several lines has `\n` in it.
+fn lines(text: &'static str) -> &'static str {
+    if text.contains("\\n") {
+        Box::leak(text.replace("\\n", "\n").into_boxed_str())
+    } else {
+        text
     }
 }
 
@@ -30,7 +41,7 @@ pub(super) fn creation(group: &str, source: &str, female: bool) -> Option<&'stat
     let entries = ENTRIES.get_or_init(|| {
         rows()
             .filter_map(|line| {
-                let mut fields = line.split('\t');
+                let mut fields = line.split('\t').map(lines);
                 Some((
                     (fields.next()?, fields.next()?),
                     (fields.next()?, fields.next()),
@@ -44,6 +55,12 @@ pub(super) fn creation(group: &str, source: &str, female: bool) -> Option<&'stat
     } else {
         common
     })
+}
+
+/// BN's own translation of a sentence that its data has, for example what a
+/// tool says when it is switched on.
+pub(crate) fn message(source: &str) -> Option<&'static str> {
+    creation("message", source, false)
 }
 
 /// The id of a type and its name.
@@ -121,6 +138,30 @@ pub(super) const ITEMS: &[(&str, &str)] = &[
     ("grenade_emp", "EMP 수류탄"),
     ("EMPbomb", "EMP 폭탄"),
     ("scrambler", "스크램블러 수류탄"),
+    ("grenade_act", "수류탄 (작동 중)"),
+    ("grenade_emp_act", "EMP 수류탄 (작동 중)"),
+    ("EMPbomb_act", "EMP 폭탄 (작동 중)"),
+    ("scrambler_act", "스크램블러 수류탄 (작동 중)"),
+    ("grenade_inc", "소이 수류탄"),
+    ("grenade_inc_act", "소이 수류탄 (작동 중)"),
+    ("flashbang", "섬광탄"),
+    ("flashbang_act", "섬광탄 (작동 중)"),
+    ("c4", "C-4 폭약"),
+    ("c4armed", "C-4 폭약 (작동 중)"),
+    ("c4_breaching", "C-4 돌파용 폭약"),
+    ("c4_breaching_armed", "C-4 돌파용 폭약 (작동 중)"),
+    ("dynamite", "다이너마이트"),
+    ("dynamite_act", "다이너마이트 (점화됨)"),
+    ("dynamite_bomb", "다이너마이트 폭탄"),
+    ("dynamite_bomb_act", "다이너마이트 폭탄 (점화됨)"),
+    ("mininuke", "소형 핵폭탄"),
+    ("mininuke_act", "소형 핵폭탄 (작동 중)"),
+    ("molotov", "화염병"),
+    ("molotov_lit", "화염병 (점화됨)"),
+    ("improvised_grenade", "급조 수류탄"),
+    ("improvised_grenade_act", "급조 수류탄 (점화됨)"),
+    ("improvised_pipebomb", "급조 파이프 폭탄"),
+    ("improvised_pipebomb_act", "급조 파이프 폭탄 (점화됨)"),
     ("pockknife", "주머니칼"),
     ("pants_cargo", "카고 바지"),
     ("machete", "마체테"),
@@ -198,6 +239,7 @@ mod tests {
             assert!((3..=4).contains(&fields.len()), "{line}");
             assert!(fields.iter().all(|text| !text.trim().is_empty()), "{line}");
             assert!(seen.insert((fields[0], fields[1])), "{line}");
+            let fields: Vec<_> = fields.into_iter().map(super::lines).collect();
             assert_eq!(
                 super::creation(fields[0], fields[1], false),
                 Some(fields[2])
@@ -573,6 +615,60 @@ mod tests {
         );
     }
 
+    /// A blow is told by the sound of the tile, so a Korean player must never
+    /// read an English one. Collect `sound` and `sound_fail` of every terrain
+    /// and furniture in the stock data, add the two that the rules make
+    /// themselves, and ask for the Korean of each without a language file. A
+    /// sound that no table has must stay as its mod wrote it.
+    #[test]
+    fn every_stock_sound_of_a_blow_is_korean() {
+        fn sounds(value: &serde_json::Value, found: &mut std::collections::BTreeSet<String>) {
+            if let Some(fields) = value.as_object() {
+                for key in ["sound", "sound_fail"] {
+                    let text = fields.get(key).map(|v| v.get("str").unwrap_or(v));
+                    found.extend(text.and_then(|v| v.as_str()).map(str::to_owned));
+                }
+                fields.values().for_each(|v| sounds(v, found));
+            }
+            value
+                .as_array()
+                .into_iter()
+                .flatten()
+                .for_each(|v| sounds(v, found));
+        }
+        let mut found = ["thump!", "a noise"].map(str::to_owned).into();
+        let mut dirs = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path.extension().is_some_and(|ext| ext == "json") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    let data: serde_json::Value = serde_json::from_str(&text).unwrap();
+                    let rows = data.as_array().into_iter().flatten();
+                    rows.filter(|r| r["type"] == "terrain" || r["type"] == "furniture")
+                        .for_each(|row| sounds(row, &mut found));
+                }
+            }
+        }
+        assert!(found.len() > 80, "{}", found.len());
+        let hangul = |text: &str| text.chars().any(|c| ('가'..='힣').contains(&c));
+        let latin = |text: &str| text.chars().any(|c| c.is_ascii_alphabetic());
+        let english: Vec<_> = found
+            .iter()
+            .map(|sound| (sound, Language::Ko.sound(sound)))
+            .filter(|(_, ko)| !hangul(ko) || latin(ko))
+            .collect();
+        assert!(english.is_empty(), "{english:?}");
+        assert_eq!(Language::Ko.sound("glass breaking!"), "쨍그랑!");
+        assert_eq!(Language::En.sound("glass breaking!"), "glass breaking!");
+        assert_eq!(Language::Ko.sound("mod boing!"), "mod boing!");
+        let file = loaded("ko_KR", "msgid \"thump!\"\nmsgstr \"쿠웅!\"\n");
+        assert_eq!(file.sound("thump!"), "쿠웅!");
+        assert_eq!(file.sound("glass breaking!"), "쨍그랑!");
+    }
+
     /// The moved table has the types that View::item named before, each of
     /// which exists in the data.
     #[test]
@@ -580,7 +676,7 @@ mod tests {
         let mut ids: Vec<_> = ITEMS.iter().map(|(id, _)| *id).collect();
         ids.sort_unstable();
         ids.dedup();
-        assert_eq!(ids.len(), 80);
+        assert_eq!(ids.len(), 104);
         for id in ids {
             assert!(checkout().0.has_item(id), "{id}");
         }

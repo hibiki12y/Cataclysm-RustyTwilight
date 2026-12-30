@@ -75,6 +75,9 @@ impl World<'_> {
         let lost = damage.min(u32::from(self.zombies[index].hp)) as u16;
         #[cfg(feature = "lua")]
         let maximum = self.zombies[index].stats.hp;
+        if credit == KillCredit::Survivor {
+            self.note_strike(index, lost);
+        }
         let outcome = self.hit_in(index, damage, credit, blasts);
         if outcome == Outcome::Blocked {
             return outcome;
@@ -142,6 +145,14 @@ impl World<'_> {
     /// Scripted deaths have no excess impact.
     pub(super) fn kill_monster(&mut self, index: usize) -> bool {
         self.hurt_monster(index, self.zombies[index].hp) == Outcome::Killed
+    }
+
+    /// Client tests cut up a body without a fight for it.
+    #[cfg(feature = "test-fixtures")]
+    #[doc(hidden)]
+    pub fn kill_test_monster(&mut self, at: crate::Point) -> bool {
+        let found = self.zombies.iter().position(|m| m.position == at);
+        found.is_some_and(|index| self.kill_monster(index))
     }
 
     fn remove_slain_monster(

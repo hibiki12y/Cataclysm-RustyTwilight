@@ -1,6 +1,8 @@
 //! Aiming reuses the normal local map. The preview shows the engine's
 //! trajectory up to the first obstacle and never advances the simulation.
 
+mod rounds;
+
 use std::borrow::Cow;
 use std::collections::HashSet;
 
@@ -253,7 +255,7 @@ impl View {
         };
         let mut lines = Vec::new();
         if tool.payload.flash.is_some() {
-            lines.push(tr("실명·기절·청력 손상", "Blinds, stuns, deafens").to_owned());
+            lines.push(tr("눈멂·기절·청력 손상", "Blinds, stuns, deafens").to_owned());
         }
         if let Some(cloud) = tool.payload.cloud {
             let name = self.language.field_name(cloud.kind);
@@ -390,14 +392,20 @@ impl View {
             }
             let line = format!(
                 "  {} ×{} ({},{})",
-                tr("펑!", "Bang!"),
+                tr("꽝!", "Bang!"),
                 shot.pellets,
                 shot.impact.x,
                 shot.impact.y
             );
             return Some(self.paint(AMBER, fit_name(&line, usize::from(cols))));
         }
-        if game.world.senses_enabled() && !game.world.can_see(shot.impact) {
+        // Its own smoke often hides a blast that the survivor watched.
+        let watched = game
+            .world
+            .blast_sights()
+            .iter()
+            .any(|blast| blast.center == shot.impact);
+        if game.world.senses_enabled() && !watched && !game.world.can_see(shot.impact) {
             return Some(if shot.pellets == 0 && shot.explosion_radius > 0 {
                 self.paint(
                     DANGER,
@@ -745,7 +753,7 @@ impl View {
         }
         if let Some(cost) = world.reload_cost() {
             let time = seconds(u64::from(world.elapsed_cost(cost)));
-            line.push_str(&format!("   : {} {time}s", tr("장전", "Reload")));
+            line.push_str(&format!("   : {} {time}s", tr("재장전", "Reload")));
         }
         self.paint(WATER, fit_name(&line, usize::from(cols)))
     }
@@ -922,7 +930,10 @@ impl View {
             if let Some(it) = world.instance(id) {
                 let name = self.instance_name(game, it);
                 rows.push(self.paint(PALE, label(&format!("#{id} {name}"))));
-                if let Some(hint) = self.thrown_hint(world, it.kind) {
+                if world.unarmed_bomb(it.kind) {
+                    let hint = tr("아직 켜지 않았습니다.", "It is not armed yet.");
+                    rows.push(self.paint(AMBER, label(hint)));
+                } else if let Some(hint) = self.thrown_hint(world, it.kind) {
                     rows.push(self.paint(AMBER, label(hint)));
                 } else if let Some(blast) = world.charge_stats(it.id) {
                     if matches!(
@@ -975,7 +986,7 @@ impl View {
             if turret.group {
                 rows.push(label(&format!(
                     "{} {}",
-                    tr("포탑", "Turrets"),
+                    tr("터렛", "Turrets"),
                     turret.turrets
                 )));
             }
@@ -1057,7 +1068,7 @@ impl View {
                     });
                 }
                 let action = if throw {
-                    tr("투척", "Throw")
+                    tr("던지기", "Throw")
                 } else {
                     tr("발사", "Fire")
                 };
@@ -1123,7 +1134,11 @@ impl View {
                 }
                 if !throw && sight.turret.is_none() {
                     if let Some(raw) = world.reload_cost() {
-                        rows.push(label(&format!(": {} {}s", tr("장전", "Reload"), time(raw))));
+                        rows.push(label(&format!(
+                            ": {} {}s",
+                            tr("재장전", "Reload"),
+                            time(raw)
+                        )));
                     }
                 }
             }

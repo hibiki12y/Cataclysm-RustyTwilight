@@ -1,10 +1,10 @@
 //! Transfer a signal through one already crossed pair of stairs. No recursive
 //! reflection, view into an unseen floor, or portable light left behind.
-use super::{field, square, Field, Noise, Signal, World, SECOND};
+use super::{daylight::Optics, field, openings, square, Field, Noise, Signal, World, SECOND};
 use crate::{
     overmap::{LevelCoord, Overmap, SiteStairs, Vertical},
     world::{gates, settlement::construction::has_ramp},
-    Distance, Map, Point,
+    Map, Point,
 };
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
@@ -97,17 +97,11 @@ impl Passage {
 }
 
 /// Only sources in the original floor's light radius can reach its stair.
-fn incident(
-    map: &Map<'_>,
-    p: Point,
-    sky: u8,
-    shape: Distance,
-    clear: &dyn Fn(Point) -> bool,
-) -> u8 {
+fn incident(map: &Map<'_>, p: Point, sky: u8, optics: Optics, clear: &dyn Fn(Point) -> bool) -> u8 {
     let mut result = 0;
     for q in square(map, p, 16) {
         let Some(cell) = map.at(q) else { continue };
-        let d = shape.between(q, p);
+        let d = optics.shape.between(q, p);
         if d > 16 {
             continue;
         }
@@ -120,7 +114,7 @@ fn incident(
         } else {
             0
         };
-        let level = sunlight.max(field::falloff(power, d));
+        let level = sunlight.max(optics.lamp(power, d, field::FIXED));
         if level > result && map.sees(q, p) && clear(q) {
             result = level;
         }
@@ -220,7 +214,7 @@ impl World<'_> {
         }
         let sky = self.daylight();
         let glow = self.field_glow();
-        let shape = self.sight_shape();
+        let optics = self.optics();
         let minute = self.elapsed_moves / (60 * SECOND);
         if s.spill_at == Some((minute, sky)) {
             return;
@@ -230,10 +224,15 @@ impl World<'_> {
             let Some(zone) = self.zones.parked.get(id) else {
                 continue;
             };
+            // A stair is a floor for the light of BN (`build_sunlight_cache`).
+            // Only a square without one lets it down, and none lets it up.
+            if optics.indoors && !openings::open(&zone.map, Some(&self.map), there) {
+                continue;
+            }
             let sample =
-                |clear: &dyn Fn(Point) -> bool| incident(&zone.map, there, sky, shape, clear);
+                |clear: &dyn Fn(Point) -> bool| incident(&zone.map, there, sky, optics, clear);
             let level = if let Some(env) = &self.environment {
-                env.parked_light(id, &zone.map, there, glow, shape, sample)
+                env.parked_light(id, &zone.map, there, glow, optics, sample)
             } else {
                 sample(&|_| true)
             };

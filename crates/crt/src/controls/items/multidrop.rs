@@ -1,0 +1,341 @@
+//! BN `inventory_drop_selector`: mark items and amounts, see the load that
+//! remains, then drop everything at once. Marks are free. The history gets
+//! one ordinary drop for each item that leaves the survivor. A star before a
+//! drop says that it goes with the one before it, so that the log has one line
+//! for each turn, as in BN.
+use std::collections::BTreeMap;
+
+use anyhow::{bail, ensure, Context, Result};
+use crt_core::{Direction, DropPlan, Outcome, World};
+use serde::{Deserialize, Serialize};
+
+use super::{selector, stacks::ItemStack, step_key, ItemMenu, Mode, Session};
+use crate::{controls::Notice, messages::Message, view::marks::Tone};
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct DropMenu {
+    /// Chosen amounts by physical id, whatever the filter hides.
+    marks: BTreeMap<u64, u16>,
+    /// Older saves counted physical packs. A mark of one meant a whole pack.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    counts_charges: bool,
+    /// The amount typed before the next choice.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) quantity: Option<u16>,
+    /// The neighboring square. Without it everything lands underfoot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    to: Option<Direction>,
+}
+
+impl DropMenu {
+    pub(super) fn towards(to: Option<Direction>) -> Self {
+        Self {
+            to,
+            counts_charges: true,
+            ..Default::default()
+        }
+    }
+
+    /// Only a restored world knows how many charges a marked pack contains.
+    /// Check the old limit first so a malformed mark cannot become valid.
+    pub(crate) fn restore_marks(&mut self, world: &World) -> Result<()> {
+        if !self.counts_charges {
+            for (&id, count) in &mut self.marks {
+                let it = world
+                    .instance(id)
+                    .filter(|it| (1..=it.count).contains(count))
+                    .context("invalid saved item selection")?;
+                if *count == it.count {
+                    *count = world.drop_units(it);
+                }
+            }
+            self.counts_charges = true;
+        }
+        Ok(())
+    }
+
+    /// The chosen pieces of a line.
+    pub(crate) fn marked(&self, line: &ItemStack) -> u32 {
+        let marks = line.items().iter().filter_map(|it| self.marks.get(&it.id));
+        marks.map(|&n| u32::from(n)).sum()
+    }
+
+    pub(crate) fn plan(&self, world: &World) -> DropPlan {
+        world.plan_drops(&self.marks)
+    }
+
+    pub(super) fn valid(&self, menu: &ItemMenu, adjacent: bool) -> bool {
+        self.to.is_some() == adjacent
+            && menu.count.is_none()
+            && !menu.aiming
+            && !menu.typing_id
+            && self.marks.values().all(|&n| n > 0)
+    }
+
+    pub(super) fn valid_source(&self, world: &World) -> bool {
+        self.to.map_or(true, |dir| {
+            world
+                .player()
+                .neighbor(dir)
+                .is_some_and(|at| world.can_drop_at(at))
+        }) && self.marks.iter().all(|(&id, &n)| {
+            world.can_plan_drop(id)
+                && world
+                    .instance(id)
+                    .is_some_and(|it| n <= world.drop_units(it))
+        })
+    }
+
+    /// Choose the first `count` pieces of a line.
+    fn set(&mut self, world: &World, line: &ItemStack, mut count: u32) {
+        for &it in line.items() {
+            let n = u16::try_from(count)
+                .unwrap_or(u16::MAX)
+                .min(world.drop_units(it));
+            count -= u32::from(n);
+            match n {
+                0 => self.marks.remove(&it.id),
+                n => self.marks.insert(it.id, n),
+            };
+        }
+    }
+}
+
+/// The bag and the equipment are separate columns.
+fn column(line: &ItemStack) -> bool {
+    line.item().equipped
+}
+
+impl Session<'_> {
+    /// A click or the letter of an item: mark it, or take the mark away.
+    pub(super) fn toggle_drop(&mut self, id: u64) -> Result<()> {
+        let line = self.line_of(id)?;
+        let world = &self.mission.world;
+        let drop = self.menu.drop.as_mut().context("no items to drop")?;
+        let count = match drop.quantity.take() {
+            Some(n) => n.into(),
+            None if drop.marked(&line) == 0 => line.drop_units(world),
+            None => 0,
+        };
+        drop.set(world, &line, count);
+        self.menu.id = Some(id);
+        self.notice = None;
+        Ok(())
+    }
+
+    pub(super) fn drop_key(&mut self, key: char) -> Result<()> {
+        match key {
+            '\t' | '[' | ']' | '{' | '}' | 'h' => {
+                self.navigate_items(key);
+                return Ok(());
+            }
+            'j' | 'k' if self.menu.by_category => {
+                self.navigate_items(key);
+                return Ok(());
+            }
+            'w' | 's' | 'k' | 'j' | 't' | '/' | '\'' | ';' => return self.item_list_key(key),
+            _ => {}
+        }
+        let world = &self.mission.world;
+        let rows = self.menu.stacks(world, self.mode);
+        let current = match self.menu.id {
+            Some(id) => rows.iter().find(|line| line.has(id)),
+            None => rows.first(),
+        };
+        let drop = self.menu.drop.as_mut().context("no items to drop")?;
+        match key {
+            '0'..='9' => {
+                let digit = u32::from(key) - u32::from('0');
+                let n = u32::from(drop.quantity.unwrap_or(0)) * 10 + digit;
+                drop.quantity = Some(u16::try_from(n).context("quantity too large")?);
+            }
+            '\u{8}' => drop.quantity = drop.quantity.map(|n| n / 10).filter(|&n| n > 0),
+            // Without items, Enter still explains what is missing.
+            '.' if drop.quantity.is_none() || current.is_none() => return self.drop_marked(),
+            '.' | 'l' => {
+                let line = current.context("no matching item in this list")?;
+                let chosen: Vec<_> = if self.menu.by_category && key == 'l' {
+                    let group = selector::group(world, line.item());
+                    rows.iter()
+                        .filter(|other| selector::group(world, other.item()) == group)
+                        .collect()
+                } else {
+                    vec![line]
+                };
+                self.menu.id = Some(line.item().id);
+                if let Some(count) = drop.quantity.take() {
+                    let count = count.into();
+                    chosen.iter().for_each(|line| drop.set(world, line, count));
+                    return Ok(());
+                }
+                // First whatever is no favourite, then the favourites. A
+                // group where everything is marked loses all its marks.
+                let favored = |line: &ItemStack| world.item_favorite(line.item().id);
+                let open = |favorite: bool| {
+                    chosen
+                        .iter()
+                        .filter(|line| drop.marked(line) == 0)
+                        .any(|line| favored(line) == favorite)
+                };
+                let favorite = if open(false) {
+                    Some(false)
+                } else {
+                    open(true).then_some(true)
+                };
+                for line in chosen {
+                    match favorite {
+                        None => drop.set(world, line, 0),
+                        Some(kind) if favored(line) == kind => {
+                            drop.set(world, line, line.drop_units(world))
+                        }
+                        Some(_) => {}
+                    }
+                }
+            }
+            ',' => {
+                let side = current.map(column);
+                let loose: Vec<_> = rows
+                    .iter()
+                    .filter(|line| Some(column(line)) == side)
+                    .filter(|line| {
+                        let it = line.item();
+                        !world.item_favorite(it.id)
+                            && (!it.equipped || world.weapon_instance() == Some(it.id))
+                    })
+                    .collect();
+                let count = match drop.quantity.take() {
+                    Some(n) => n.into(),
+                    None if loose.iter().any(|line| drop.marked(line) > 0) => 0,
+                    None => u32::MAX,
+                };
+                loose
+                    .into_iter()
+                    .for_each(|line| drop.set(world, line, count));
+            }
+            '+' | '-' => {
+                let line = current.context("no matching item in this list")?;
+                let n = drop.marked(line);
+                drop.set(
+                    world,
+                    line,
+                    if key == '+' {
+                        n.saturating_add(1)
+                    } else {
+                        n.saturating_sub(1)
+                    },
+                );
+                self.menu.id = Some(line.item().id);
+            }
+            '*' => {
+                let line = current.context("no matching item in this list")?;
+                let id = line.item().id;
+                self.menu.id = Some(id);
+                self.favor_line(id)?;
+            }
+            _ => {
+                let line = self.line_with(key).context("mark items and confirm")?;
+                return self.toggle_drop(line.item().id);
+            }
+        }
+        Ok(())
+    }
+
+    fn drop_marked(&mut self) -> Result<()> {
+        let drop = self.menu.drop.as_ref().context("no items to drop")?;
+        if drop.marks.is_empty() {
+            self.notice = Some(Notice::Kept(Message::new(
+                Tone::Plain,
+                "고른 물품이 없습니다.  오른쪽 화살표로 고르세요.",
+                "No items were selected.  Use RIGHT to select them.",
+            )));
+            return Ok(());
+        }
+        let world = &self.mission.world;
+        let plan = drop.plan(world);
+        let to = drop.to;
+        let here = world.player();
+        let zone = world.active_zone().to_owned();
+        let key = to.map_or('.', step_key);
+        let start = world.elapsed_moves();
+        self.cancel();
+        let last = plan.drops.len().saturating_sub(1);
+        for (index, entry) in plan.drops.into_iter().enumerate() {
+            let world = &self.mission.world;
+            let Some(it) = world.instance(entry.id) else {
+                return Ok(());
+            };
+            let units = world.drop_units(it);
+            // An earlier drop can hurt, move or stop the survivor.
+            if world.hp() == 0
+                || world.player() != here
+                || world.active_zone() != zone
+                || entry.count > units
+                || world
+                    .drop_cost(entry.id, entry.count.min(it.count))
+                    .is_err()
+                || self.mission.phase.finished()
+                || self.mode != Mode::Move
+                || !self.lessons.is_empty()
+            {
+                return Ok(());
+            }
+            self.mode = Mode::Carried;
+            self.menu.id = Some(entry.id);
+            self.menu.count = Some(if entry.count == units {
+                it.count
+            } else {
+                entry.count
+            });
+            self.menu.split_drop = entry.count < units && it.count < units;
+            self.menu.aiming = to.is_some() || self.menu.split_drop;
+            let action = self
+                .menu
+                .drop_action(world, it, key)
+                .context("outside map")?;
+            self.together = index > 0;
+            self.request_item(key, action)?;
+            self.together = false;
+            if self.settle()?
+                || self.mode != Mode::Move
+                || !matches!(self.mission.last, Some((Outcome::Dropped(_), _)))
+                || index < last && self.mission.world.pickup_interrupted(start)
+            {
+                return Ok(());
+            }
+        }
+        Ok(())
+    }
+
+    /// BN `drop_in_direction` asks for the square before it lists anything.
+    pub(in crate::controls) fn drop_at(&mut self, at: crt_core::Point) -> Result<()> {
+        let world = &self.mission.world;
+        if !world.can_drop_at(at) {
+            self.cancel();
+            self.observe_message(Message::new(
+                Tone::Warn,
+                "여기에 물품을 놓을 수 없습니다!",
+                "You can't place items here!",
+            ));
+            return Ok(());
+        }
+        let here = world.player();
+        let to = Direction::ALL
+            .into_iter()
+            .find(|&dir| here.neighbor(dir) == Some(at));
+        ensure!(to.is_some() || at == here, "choose an adjacent square");
+        self.begin_item_action(if to.is_some() { "drop_adj" } else { "drop" })?;
+        self.menu.drop = Some(DropMenu::towards(to));
+        Ok(())
+    }
+
+    pub(super) fn drop_choice(&mut self, id: u64, verb: &str) -> Result<()> {
+        if verb != "mark" {
+            bail!("unknown drop choice");
+        }
+        self.toggle_drop(id)
+    }
+}

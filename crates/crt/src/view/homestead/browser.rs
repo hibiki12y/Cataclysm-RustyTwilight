@@ -1,6 +1,7 @@
 //! Construction rows are numbered just like other keyboard lists so a
 //! pointer can select one without paying for work or changing a tile.
 
+use super::super::requirement_text::{plain, TextLine};
 use super::*;
 use crt_core::{Catalog, Named};
 
@@ -69,15 +70,15 @@ impl Language {
         let tr = |ko, en| self.text(ko, en);
         match tab {
             "FAVORITE" => tr("즐겨찾기", "Favorite"),
-            "ALL" => tr("전체", "All"),
+            "ALL" => tr("전부", "All"),
             "CONSTRUCT" => tr("건설", "Constructions"),
             "WORKSHOP" => tr("작업장", "Workshop"),
             "FURN" => tr("가구", "Furniture"),
-            "DIG" => tr("굴착과 채굴", "Digging and Mining"),
+            "DIG" => tr("채굴", "Digging and Mining"),
             "REPAIR" => tr("수리", "Repairing"),
             "REINFORCE" => tr("보강", "Reinforcing"),
             "DECORATE" => tr("장식", "Decorative"),
-            "FARM_WOOD" => tr("농사와 벌목", "Farming and Woodcutting"),
+            "FARM_WOOD" => tr("경작/벌목", "Farming and Woodcutting"),
             "WINDOWS" => tr("창문", "Windows"),
             "RECREATION" => tr("오락용 가구", "Recreational Furniture"),
             "FILTER" => tr("검색 결과", "Filter"),
@@ -122,7 +123,7 @@ impl View {
                 WATER,
                 line(&format!(
                     "{}  {tail}{}",
-                    tr("검색", "Filter"),
+                    tr("필터", "Filter"),
                     if menu.editing { "_" } else { "" }
                 )),
             ));
@@ -297,10 +298,14 @@ struct ConstructionDetails {
     name: String,
     stage: usize,
     stages: usize,
-    duration: String,
-    result: Option<String>,
+    category: &'static str,
     problem: Option<&'static str>,
-    requirements: Vec<String>,
+    /// The speed at this place and its colour.
+    pace: Option<(String, u8)>,
+    /// Every stage, one below the other.
+    requirements: Vec<TextLine>,
+    /// The line where the chosen stage starts.
+    detail: usize,
     directions: Vec<ConstructionSite>,
 }
 
@@ -375,37 +380,34 @@ impl View {
                 .collect();
             let problem = (directions.is_empty() || menu.blocked)
                 .then(|| lang.construction_problem(session, plan));
-            let mut requirements = game
-                .recipes()
-                .and_then(|r| r.resolve(plan.requirements()).ok())
-                .map(|req| lang.requirement_rows(data, &req, plan.skills(), 1))
-                .unwrap_or_default();
-            let result = match plan {
-                BuildRow::Build(build) => {
-                    requirements.extend(lang.condition_rows(game, build));
-                    build
-                        .post_furniture
-                        .as_deref()
-                        .and_then(|id| data.furniture(id))
-                        .or_else(|| {
-                            build
-                                .post_terrain
-                                .as_deref()
-                                .and_then(|id| data.terrain(id))
-                        })
-                        .map(|obj| lang.terrain_or_furniture_name(obj).to_owned())
+            let mut requirements: Vec<TextLine> = Vec::new();
+            let mut detail = 0;
+            for (i, &stage) in project.stages().iter().enumerate() {
+                if i > 0 {
+                    requirements.push(plain(" "));
                 }
-                BuildRow::Takedown(_) => None,
-            };
+                if i == menu.detail {
+                    detail = requirements.len();
+                }
+                requirements.extend(lang.stage_text(game, i + 1, stage));
+                if let BuildRow::Build(build) = stage {
+                    let conditions = lang.condition_rows(game, build, true);
+                    requirements.extend(conditions.iter().map(|row| plain(row)));
+                }
+            }
             requirements.truncate(256);
             ConstructionDetails {
                 name: name(project.group()),
                 stage: menu.detail + 1,
                 stages: project.stages().len(),
-                duration: lang.construction_duration(world, plan),
-                result,
+                category: lang.construction_tab(plan.category()),
                 problem,
+                pace: project
+                    .stages()
+                    .first()
+                    .and_then(|&stage| lang.build_pace(game, stage)),
                 requirements,
+                detail,
                 directions,
             }
         });

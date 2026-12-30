@@ -1,6 +1,6 @@
 //! BN's default ammunition prompt. Rows name physical inventory items so a
 //! saved choice or a replay cannot silently select another pack of the same kind.
-mod service;
+pub(in crate::controls) mod service;
 pub(in crate::controls) use service::{RELOAD, UNLOAD};
 
 use anyhow::{ensure, Context};
@@ -50,7 +50,7 @@ pub(in crate::controls) const AMMO: PanelDef = PanelDef {
                 Some(kind) if kind != source.kind => format!(" · {}", kind_name(lang, world, kind)),
                 _ => String::new(),
             };
-            let place = source.bandolier.map_or_else(
+            let place = source.holder.map_or_else(
                 || lang.text("소지품", "Inventory"),
                 |kind| kind_name(lang, world, kind),
             );

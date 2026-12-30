@@ -78,6 +78,7 @@ const PLAYED: &[(&str, u16)] = &[
     ("got_checked", gates::ROBOT_NURSE),
     ("assisted", gates::ROBOT_NURSE),
     ("glowy_led", gates::SM_BIONIC_SURVIVAL),
+    ("laserlocked", gates::COMBAT_CHICKENBOT),
     ("attention", gates::COMBAT_CONTROL_ATTACKS),
     ("teleglow", gates::COMBAT_CONTROL_ATTACKS),
     ("fearparalyze", gates::COMBAT_CONTROL_ATTACKS),
@@ -102,6 +103,9 @@ const PLAYED: &[(&str, u16)] = &[
     ("potion_numbness", gates::SM_DRUGS),
     ("potion_strength", gates::SM_DRUGS),
     ("potion_speed", gates::SM_DRUGS),
+    ("valium", gates::SM_DRUGS),
+    ("took_thorazine", gates::SM_DRUGS),
+    ("masked_scent", gates::SM_FOOD_ACTIONS),
     ("stung", gates::SM_FIELD_CONTACT),
     (FERAL_LUCIDITY, gates::SM_TRAIT_SYMPTOMS),
 ];

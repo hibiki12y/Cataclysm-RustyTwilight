@@ -89,7 +89,7 @@ fn examine_shelter_computer_selects_the_first_command() {
         assert!(row.enabled && row.id == id);
         assert_eq!(
             row.cells[0],
-            language.text("비상 안내", "Emergency Message")
+            language.text("비상 메시지", "Emergency Message")
         );
     }
     let mut copy = reload(&game);
@@ -111,13 +111,13 @@ fn examine_shelter_computer_explains_why_the_screen_cannot_be_read() {
         (
             vec!["ILLITERATE".into()],
             TerminalDenial::Illiterate,
-            "컴퓨터 화면을 읽을 수 없습니다.",
+            "컴퓨터 화면을 읽을 수 없습니다!",
             "You can not read a computer screen!",
         ),
         (
             vec![],
             TerminalDenial::Blind,
-            "컴퓨터 화면이 보이지 않습니다.",
+            "컴퓨터 화면을 볼 수 없습니다!",
             "You can not see a computer screen!",
         ),
     ] {
@@ -274,4 +274,32 @@ fn examine_blank_console_underfoot_stays_out_of_pickup() {
     }
     assert!(game.commands().is_empty());
     assert_eq!(game.mission.world.elapsed_moves(), before);
+}
+
+/// BN shows someone who cannot read only the words for all notes, but the
+/// colour of a toothbrush to everyone. How: put both beside two survivors.
+#[test]
+fn an_illiterate_survivor_sees_no_text_on_a_note() {
+    let (data, maps) = crate::client::tests::checkout();
+    for traits in [vec![], vec!["ILLITERATE".to_owned()]] {
+        let reads = traits.is_empty();
+        let (mut game, ..) = at_computer(data, maps, traits);
+        let at = game.mission.world.player();
+        for (id, shown) in [("survnote", reads), ("toothbrush_plain", true)] {
+            let kind = data.item_kind(id).unwrap();
+            let world = &mut game.mission.world;
+            let mut spots = (0..9).map(|n| Point {
+                x: at.x - 1 + n % 3,
+                y: at.y - 1 + n / 3,
+            });
+            let spot = spots.find(|&spot| world.place_item(spot, kind, 1).is_ok());
+            let world = &game.mission.world;
+            let mut items = world.ground_instances_at(spot.unwrap());
+            let it = items.find(|it| it.kind == kind).unwrap();
+            assert_eq!(world.item_writing(it.id, 1).is_some(), shown, "{id}");
+            let text = Language::En.item_description(&game.mission, world, it);
+            let all = data.description(crt_core::Described::Item, id).unwrap();
+            assert!(shown || text.as_deref() == Some(all), "{text:?}");
+        }
+    }
 }

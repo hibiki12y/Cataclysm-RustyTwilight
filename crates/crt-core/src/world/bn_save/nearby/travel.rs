@@ -56,7 +56,8 @@ pub(super) fn connections(map: &Map, scenario: bool) -> [u128; 6] {
         for x in 0..SIDE {
             let cell = map.at(Point { x, y }).expect("BN map dimensions");
             for (i, dir) in [Vertical::Down, Vertical::Up].into_iter().enumerate() {
-                if dir.available(cell) {
+                // A lift needs no stairs to join the floors that it serves.
+                if dir.available(cell) || scenario && cell.terrain.flags.contains("ELEVATOR") {
                     result[i] |= 1 << (y / 24 * 5 + x / 24);
                 }
             }
@@ -358,6 +359,12 @@ impl World<'_> {
         (self.zones.parked.get(&id)?.map.native.as_ref()?.origin == target).then_some((id, side))
     }
 
+    /// The square of the next saved area that a step of the survivor reaches.
+    pub(in crate::world) fn native_neighbor(&self, dir: Direction) -> Option<(String, Point)> {
+        self.native_vehicle_crossing(dir, std::iter::once(self.player))
+            .map(|(id, _, to)| (id, to))
+    }
+
     /// A vehicle's leading mount fixes its lane. The vehicle sweep checks
     /// every traversed square on both maps, including the entrance itself.
     pub(in crate::world) fn native_vehicle_crossing(
@@ -420,7 +427,8 @@ impl World<'_> {
             zone.map.standing_cost(at).is_some()
                 && self.npc_in_zone(id, at).is_none()
                 && self.vehicle_in_zone(id, at).is_none()
-                && !zone.monsters.iter().any(|m| m.position == at)
+                && (!zone.monsters.iter().any(|m| m.position == at)
+                    || self.edge_friend_yields(id, at))
         })
     }
 
@@ -503,7 +511,9 @@ impl World<'_> {
         let diagonal = self.scenario_diagonal(dir).is_some();
         let base = self.native_step_cost(&id, to, diagonal)?;
         let mut next = self.clone();
+        next.trade_over_edge(&id, to);
         next.enter_zone_at(&id, None, to)?;
+        next.vacate_return_square(self.active_zone())?;
         let scenario = self.scenario_origin().is_some();
         let cost = if scenario {
             // Price the destination on its own map, so an edge through a

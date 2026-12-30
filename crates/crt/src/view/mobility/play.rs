@@ -19,7 +19,7 @@ impl Language {
             commands.push(('.', self.play_verb(preview.remaining_moves.is_some())));
             commands.push(('x', self.text("최대 10초", "Up to 10 s")));
         }
-        commands.push(('n', self.text("돌아가기", "Back")));
+        commands.push(('n', self.text("뒤로", "Back")));
         commands
     }
 }
@@ -34,7 +34,7 @@ impl View {
                 format!(
                     " {}   {elapsed}s   {} +{}",
                     tr("놀이 완료", "Play finished"),
-                    tr("놀이 사기", "Play morale"),
+                    tr("놀이 의욕", "Play morale"),
                     report.morale_bonus
                 ),
             )
@@ -67,7 +67,7 @@ impl View {
             ),
             line(&format!(
                 "{} +{}",
-                tr("현재 놀이 사기", "Current play morale"),
+                tr("현재 놀이 의욕", "Current play morale"),
                 preview.morale_bonus
             )),
             rule.clone(),

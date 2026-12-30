@@ -258,7 +258,7 @@ fn resident_webs_are_visible_only_on_the_selected_neighbor() {
             "{screen}"
         );
         assert!(
-            screen.contains(lang.text("거미줄 얽힘 ×3   속도 -30", "Webbed ×3   Speed -30")),
+            screen.contains(lang.text("거미줄에 덮임 ×3   속도 -30", "Webbed ×3   Speed -30")),
             "{screen}"
         );
     });
@@ -404,7 +404,7 @@ fn resident_bile_is_visible_only_on_the_soiled_neighbor() {
     game.key('"').unwrap();
     screens(&game, |lang, screen| {
         for text in [
-            lang.text("담즙 실명 2", "Bile blindness 2"),
+            lang.text("담즙에 눈멂 2", "Bile blindness 2"),
             lang.text("빛나는 점액 2", "Glowing goo 2"),
         ] {
             assert!(screen.contains(text), "{text} missing in {screen}");
@@ -441,8 +441,8 @@ fn a_resident_shows_every_state_at_once() {
     game.key('"').unwrap();
     screens(&game, |lang, screen| {
         for text in [
-            lang.text("거미줄 얽힘 ×3   속도 -30", "Webbed ×3   Speed -30"),
-            lang.text("담즙 실명 2", "Bile blindness 2"),
+            lang.text("거미줄에 덮임 ×3   속도 -30", "Webbed ×3   Speed -30"),
+            lang.text("담즙에 눈멂 2", "Bile blindness 2"),
             lang.text("빛나는 점액 2", "Glowing goo 2"),
             lang.text("특성 Asthmatic", "Traits Asthmatic"),
             lang.text("A 수락", "A accept"),
@@ -479,7 +479,7 @@ fn a_hostile_resident_in_view_is_named_beside_the_map() {
                 assert_eq!(screen.contains(nobody(lang)), !npc.hostile, "{screen}");
                 let name = format!("X {}", npc.name);
                 assert_eq!(screen.contains(&name), npc.hostile, "{screen}");
-                let state = format!("{}   HP {}", lang.text("적대", "Hostile"), npc.hp);
+                let state = format!("{}   HP {}", lang.text("적대적", "Hostile"), npc.hp);
                 assert_eq!(screen.contains(&state), npc.hostile, "{screen}");
             });
         }
@@ -835,16 +835,16 @@ fn a_fleeing_resident_shows_fleeing_in_talk_and_threats() {
             screens(&game, |lang, screen| {
                 let note = format!(
                     "{} {left}{}",
-                    lang.text("도주 중", "Fleeing"),
+                    lang.text("도망침", "Fleeing"),
                     lang.text("초", "s")
                 );
                 assert!(screen.contains(&note), "{note} missing in {screen}");
             });
         } else {
             screens(&game, |lang, screen| {
-                let state = format!("{}   HP {hp}", lang.text("도주", "Fleeing"));
+                let state = format!("{}   HP {hp}", lang.text("도망침", "Fleeing"));
                 assert!(screen.contains(&state), "{state} missing in {screen}");
-                assert!(!screen.contains(lang.text("적대", "Hostile")), "{screen}");
+                assert!(!screen.contains(lang.text("적대적", "Hostile")), "{screen}");
             });
         }
     }

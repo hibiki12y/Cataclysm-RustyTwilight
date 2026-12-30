@@ -175,7 +175,7 @@ fn a_changed_cauterization_record_is_refused() {
 #[test]
 fn a_disinfection_in_its_last_second_heals() {
     let (mut world, _) = bench();
-    let mut care = world.care().unwrap();
+    let mut care = world.care(true).unwrap();
     care.factor = 100_000.;
     let rules = *world.map.catalog().injury_rules();
     let health = world.injuries.as_mut().unwrap();
@@ -395,4 +395,56 @@ fn carried_disinfectants_rank_apply_and_respect_wave_gate() {
     assert_eq!(old.disinfectant_count(), 0);
     assert!(old.disinfectant_choice().is_none());
     assert!(old.carried_remedy_use(old_bottle).is_none());
+}
+
+/// What: the natural healing of a day in BN's `healing_rate`. Why: only the
+/// progress of mutations switched it on, so most survivors never healed in
+/// their sleep. How: compare the rate for each rest, bed, trait and health
+/// with numbers worked out from BN, where the best sleep gives 17.28 HP.
+#[test]
+fn natural_healing_follows_bn() {
+    let data = crate::catalog::checkout::data();
+    let game = |wave: Wave, traits: &[&str], bed: &str| {
+        let spec: MapSpec = serde_json::from_value(
+            json!({"rows":["B"],"fill_ter":"t_floor","furniture":{"B":bed}}),
+        )
+        .unwrap();
+        let mut world = World::new(spec.build(data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        world.enable_wave(wave).unwrap();
+        world.set_survivor(Survivor::new(data)).unwrap();
+        world.enable_mutations(traits).unwrap();
+        world.enable_injuries().unwrap();
+        world.enable_needs().unwrap();
+        world
+    };
+    // Asleep, trying to sleep, waiting and none of them.
+    let days = |world: &mut World<'_>| {
+        [(true, false), (false, true), (false, false)].map(|(sleeping, trying)| {
+            let n = world.needs.as_mut().unwrap();
+            (n.sleeping, n.live.trying) = (sleeping, trying);
+            (world.natural_healing() * 864_000.).round() / 10.
+        })
+    };
+    let now = Wave::CURRENT;
+    for (traits, bed, healed) in [
+        (&[][..], "f_null", [14.7, 3.5, 0.]),
+        (&[], "f_bed", [16.4, 5.2, 0.]),
+        (&["FASTHEALER"], "f_null", [25.5, 8.6, 3.5]),
+        (&["SLOWHEALER"], "f_null", [11., 2.6, 0.]),
+        (&["ROT1"], "f_null", [13., 1.7, -1.7]),
+    ] {
+        let mut world = game(now, traits, bed);
+        assert!(!world.mutation_progression());
+        assert_eq!(days(&mut world), healed, "{traits:?} {bed}");
+        let waits = world.restful(|w| w.natural_healing());
+        assert!(waits > world.natural_healing(), "{traits:?}");
+        assert_eq!(world.rots(), traits == ["ROT1"]);
+    }
+    let mut world = game(now, &[], "f_null");
+    world.needs.as_mut().unwrap().health = 100;
+    assert_eq!(days(&mut world), [22., 5.2, 0.]);
+    // A game of 0.210.0 keeps its rule.
+    let older = Wave::of_release("0.210.0").unwrap();
+    let mut world = game(older, &["FASTHEALER"], "f_bed");
+    assert_eq!(days(&mut world), [0.; 3]);
 }

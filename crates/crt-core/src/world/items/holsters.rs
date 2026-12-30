@@ -444,6 +444,12 @@ impl<'a> World<'a> {
         moves * 10 / (level + 10)
     }
 
+    /// BN `Character::item_store_cost`.
+    pub(super) fn holster_moves(&self, holster: u64, item: u64) -> Option<u32> {
+        let (it, spec) = (self.instance(item)?, self.holster_spec(holster)?);
+        Some(self.gear_practised(it, self.gear_handling(it, spec.draw_cost, false)))
+    }
+
     /// Put carried or wielded `item` into the carried or worn `holster`.
     /// Returns BN's move cost.
     pub fn holster_item(&mut self, holster: u64, item: u64) -> Result<u32> {
@@ -456,8 +462,9 @@ impl<'a> World<'a> {
             return Err(GearDenial::Worn.into());
         }
         self.holster_fit(holster, item)?;
-        let spec = self.holster_spec(holster).ok_or(GearDenial::NotHolster)?;
-        let moves = self.gear_practised(inst, self.gear_handling(inst, spec.draw_cost, false));
+        let moves = self
+            .holster_moves(holster, item)
+            .ok_or(GearDenial::NotHolster)?;
         let mut next = self.clone();
         let cost = next.elapsed_cost(moves);
         #[cfg(feature = "lua")]
@@ -495,7 +502,7 @@ impl<'a> World<'a> {
             next.items.equip_weapon(None);
             #[cfg(feature = "lua")]
             next.lua_on_unwield(old.id);
-            let _ = old;
+            next.put_away_drink(old.id);
         }
         let batch = next.items.nested.remove(item);
         let count = u32::from(batch.count);
@@ -579,6 +586,14 @@ impl<'a> World<'a> {
                 self.items.portions.insert(pack, left);
             }
         }
+    }
+
+    /// BN contents_item_location::obtain_cost uses a holster's draw cost
+    /// without inventory volume penalties or the wielding skill discount.
+    pub(super) fn pouch_draw_cost(&self, magazine: u64) -> Option<u32> {
+        let pouch = self.items.nested.parent(magazine)?;
+        let spec = self.holster_spec(pouch)?;
+        Some(self.gear_handling(self.nested_instance(magazine)?, spec.draw_cost, false))
     }
 
     /// BN `Character::item_handling_cost` of a draw from a bandolier.

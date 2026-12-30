@@ -656,7 +656,11 @@ impl World<'_> {
             settle(owed, willing, balance)
         };
         let (shopkeeper, room_ml, room_mg) = self.room_after(npc, deal);
-        let refusal = if !free && balance.saturating_add(credit_limit) <= 0 {
+        // Equal goods need no loan. Keep BN's strict boundary when using credit
+        // or settling a previous balance or a service fee.
+        let even_exchange =
+            credit_limit == 0 && owed == 0 && cost == 0 && given > 0 && given == taken;
+        let refusal = if !free && !even_exchange && balance.saturating_add(credit_limit) <= 0 {
             Some(if credit_limit == 0 {
                 Refusal::Offer
             } else {
@@ -760,6 +764,8 @@ impl World<'_> {
             report.received.push(item);
         }
         let supply = deal.take.contains_key("microcentrifuge") && self.negotiation(id).is_some();
+        // Returned containers already have a destination. Only stow new stock.
+        let first = report.received.len();
         // The record of a supply drop names the first thing received.
         let mut names: Vec<_> = deal.take.iter().collect();
         names.sort_by_key(|(name, _)| name.as_str() != "microcentrifuge");
@@ -779,6 +785,7 @@ impl World<'_> {
                 self.pay_gifts(std::slice::from_ref(&gift), report)?;
             }
         }
+        self.stow_products(&report.received[first..]);
         match lesson {
             Some((subject, price)) => {
                 // An ally keeps the balance, so only the fee can change it.

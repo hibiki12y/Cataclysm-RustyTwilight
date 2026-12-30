@@ -69,6 +69,9 @@ pub enum NpcAction {
 pub struct Conversation {
     pub id: u32,
     pub greeting: String,
+    /// The greeting for a screen in another language.
+    #[serde(skip)]
+    pub speech: super::Speech,
     pub offer: Option<String>,
     pub advice: Option<String>,
     pub reputation: Reputation,
@@ -92,6 +95,9 @@ pub struct NpcReport {
     pub message: String,
     pub elapsed: u64,
 }
+
+/// How long BN `ACT_SOCIALIZE` takes.
+const CHAT: u32 = 600 * MOVES_PER_TURN;
 
 impl World<'_> {
     /// BN permits a visible conversation target within two submaps.
@@ -122,8 +128,22 @@ impl World<'_> {
                     })
                 })
             }
-            _ => false,
+            _ => self.speaks_through_intercom(npc),
         }
+    }
+
+    /// BN `iexamine::intercom` calls `talk_to`: the speaker behind the
+    /// intercom talks as if they stood there, seen or not.
+    fn speaks_through_intercom(&self, npc: &super::Npc) -> bool {
+        self.in_wave(crate::world::gates::W_NERVE_CLUSTER)
+            && npc.zone == self.active_zone()
+            && self.intercom_voice(npc)
+            && crate::Direction::ALL.into_iter().any(|d| {
+                self.player
+                    .neighbor(d)
+                    .filter(|&p| self.examine_action(p) == Some("intercom"))
+                    .is_some_and(|p| self.intercom_speaker(p) == Some(npc.id))
+            })
     }
 
     pub(super) fn can_talk(&self, id: u32) -> Result<()> {
@@ -215,12 +235,13 @@ impl World<'_> {
         let n = self.npc(id).expect("nearby");
         let data = &self.community.as_ref().expect("enabled").data;
         let template = &data.templates()[&n.template];
-        let greeting = self
+        let known = || data.0.greetings.get(topic);
+        let speech = self
             .dave_dialogue(id)
-            .map(|d| d.greeting.to_owned())
+            .map(|d| d.greeting.into())
             .or_else(|| self.talk_greeting(id, topic))
-            .or_else(|| data.0.greetings.get(topic).cloned())
-            .unwrap_or_else(|| data.classes()[&template.class].description.clone());
+            .or_else(|| known().map(|line| line.as_str().into()))
+            .unwrap_or_else(|| data.classes()[&template.class].description.as_str().into());
         let nearby = self.npc_in_reach(n);
         let quest = self.npc_quest(id).filter(|_| nearby);
         let stock = n
@@ -231,7 +252,8 @@ impl World<'_> {
             .collect();
         Ok(Conversation {
             id,
-            greeting,
+            greeting: speech.text(),
+            speech,
             stock,
             offer: quest.map(|q| q.offer.clone()),
             advice: quest.map(|q| q.advice.clone()),
@@ -431,7 +453,9 @@ impl World<'_> {
         #[cfg(feature = "lua")]
         next.rpg_dialogue_end(id)?;
         next.npc_mut(id).select_quest(index)?;
-        if busy {
+        if report.talk.as_ref().is_some_and(|step| step.chatted) {
+            next.advance_activity(CHAT)?;
+        } else if busy {
             next.advance_time(next.elapsed_cost(MOVES_PER_TURN))?;
         }
         if resumes

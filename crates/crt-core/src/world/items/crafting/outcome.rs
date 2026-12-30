@@ -971,14 +971,20 @@ impl World<'_> {
         main.hidden_hallu &= !recipe.delete_flags.contains("HIDDEN_HALLU");
         let products = report.produced.iter().map(|&id| (id, main));
         for (id, marks) in products.chain(report.byproducts.iter().map(|&id| (id, marks))) {
-            let kind = self.kind_anywhere(id).or_else(|| {
-                self.items
-                    .batches()
-                    .find_map(|(_, b)| b.contents.filter(|s| s.id == id).map(|s| s.kind))
-            });
-            if kind.is_some_and(|kind| self.map.catalog().food_stats(kind).is_some()) {
-                self.set_taint(id, poison, marks)?;
-            }
+            self.taint_food(id, poison, marks)?;
+        }
+        Ok(())
+    }
+
+    /// Give the taint of its ingredients to a product. BN eats only food.
+    pub(super) fn taint_food(&mut self, id: u64, poison: i32, marks: Marks) -> Result<()> {
+        let kind = self.kind_anywhere(id).or_else(|| {
+            self.items
+                .batches()
+                .find_map(|(_, b)| b.contents.filter(|s| s.id == id).map(|s| s.kind))
+        });
+        if kind.is_some_and(|kind| self.map.catalog().food_stats(kind).is_some()) {
+            self.set_taint(id, poison, marks)?;
         }
         Ok(())
     }

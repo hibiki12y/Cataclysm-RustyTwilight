@@ -298,7 +298,44 @@ pub struct GunModStats {
     special: bool,
 }
 
+/// What the information of a gun modification tells besides its own fields.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GunModFacts<'a> {
+    pub damage: i32,
+    pub pierce: i32,
+    /// The calibers that the gun takes with this part.
+    pub ammo: &'a BTreeSet<String>,
+    pub targets: &'a BTreeSet<String>,
+    pub categories: &'a [BTreeSet<String>],
+    pub excludes: &'a BTreeSet<String>,
+    pub excluded_categories: &'a [BTreeSet<String>],
+    /// Places that must stay free of other parts.
+    pub blacklist: &'a BTreeSet<String>,
+}
+
 impl GunModStats {
+    /// BN `item::gunmod_info`, which cuts the two figures to whole numbers.
+    pub fn facts(&self) -> GunModFacts<'_> {
+        let damage: f32 = self
+            .damage
+            .iter()
+            .map(|unit| unit.amount * unit.damage_multiplier)
+            .sum();
+        GunModFacts {
+            damage: damage as i32,
+            pierce: self
+                .damage
+                .first()
+                .map_or(0, |unit| unit.penetration as i32),
+            ammo: &self.ammo,
+            targets: &self.targets,
+            categories: &self.categories,
+            excludes: &self.excludes,
+            excluded_categories: &self.excluded_categories,
+            blacklist: &self.blacklist,
+        }
+    }
+
     pub(super) fn apply(&mut self, record: &Value) -> Result<()> {
         if let Some(v) = record.get("location") {
             self.location = String::deserialize(v)?;
@@ -471,6 +508,16 @@ impl GunModStats {
 
     pub fn needs_installation_roll(&self, burst_fire: bool) -> bool {
         self.difficult || burst_fire && self.mode_difficulty == Some(true)
+    }
+
+    /// Whether the newest rules can fit the part to a gun.
+    pub(crate) fn works(&self) -> bool {
+        self.supported
+            || self.difficult
+            || self.adds_firing_modes()
+            || self.waterproof
+            || self.wear.is_some()
+            || self.auxiliary.is_some()
     }
 
     pub fn adds_firing_modes(&self) -> bool {

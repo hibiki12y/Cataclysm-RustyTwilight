@@ -94,6 +94,12 @@ pub enum MealWarning {
     /// BN tells a saprophage about rotten food with this text.
     NotRotten,
     Full,
+    /// The questions of BN's use actions `POISON`, `BLECH`,
+    /// `BLECH_BECAUSE_UNCLEAN` and `SEED`.
+    Poisonous,
+    Unhealthy,
+    Unclean,
+    Plantable,
 }
 
 /// Room left in the body, for the last warning.
@@ -166,7 +172,7 @@ pub(super) fn calories(dish: &Dish<'_>, eater: &Eater<'_>) -> i32 {
 }
 
 /// BN `nutr`, the old unit of food energy.
-fn nutr(kcal: i32) -> i32 {
+pub(super) fn nutr(kcal: i32) -> i32 {
     (kcal as f32 / KCAL_PER_NUTR) as i32
 }
 

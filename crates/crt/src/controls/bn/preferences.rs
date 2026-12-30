@@ -1,14 +1,18 @@
 //! BN keeps these input modes with the survivor. Record the chosen action,
 //! not the search or the local travel heuristic, in the command history.
 use anyhow::{ensure, Context, Result};
-use crt_core::Direction;
+use crt_core::{Direction, StepWarning};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 use super::{attack, safe_mode, Deed, Message, Mode, Session, Tone};
 use crate::{
     client::walk::Walk,
-    controls::{direction_for_key, CraftMenu},
+    controls::{
+        direction_for_key,
+        interrupt::{Distraction, Interruption, Task},
+        CraftMenu,
+    },
     mission::Mission,
 };
 
@@ -33,8 +37,17 @@ pub(crate) struct ScenarioControls {
     pub(crate) favorite_builds: BTreeSet<String>,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub(crate) hidden_recipes: BTreeSet<String>,
+    /// Known recipes that the cursor passed. The others are marked as new.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) read_recipes: BTreeSet<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) recent_recipes: Vec<String>,
+    /// The distractions that the manager turned off.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) ignored_distractions: BTreeSet<Distraction>,
+    /// The question of the last wait that something stopped.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) interrupted: Option<Interruption>,
 }
 
 impl ScenarioControls {
@@ -50,9 +63,26 @@ impl ScenarioControls {
     }
 
     pub(crate) fn validate(&self, mission: &Mission) -> Result<()> {
+        // A BN import can save a wait question and the manager settings,
+        // but cannot use the other controls of a scenario character.
+        if !mission.scenario_world() && !self.is_empty() {
+            let wait = Self {
+                ignored_distractions: self.ignored_distractions.clone(),
+                interrupted: self
+                    .interrupted
+                    .as_ref()
+                    .filter(|q| q.kind == Distraction::Alert || q.timed_danger())
+                    .cloned(),
+                ..Self::default()
+            };
+            ensure!(
+                crate::controls::interrupt::imported_waits(mission) && self == &wait,
+                "scenario controls on a legacy map"
+            );
+        }
         ensure!(
-            self.is_empty() || mission.scenario_world(),
-            "scenario controls on a legacy map"
+            !self.ignored_distractions.contains(&Distraction::Alert),
+            "alarms cannot be disabled in the distractions manager"
         );
         ensure!(
             !self.manual_combat || mission.world.martial_selection_enabled(),
@@ -72,6 +102,7 @@ impl ScenarioControls {
                     .favorite_recipes
                     .iter()
                     .chain(&self.hidden_recipes)
+                    .chain(&self.read_recipes)
                     .chain(&self.recent_recipes)
                     .all(|id| mission
                         .recipes()
@@ -82,6 +113,19 @@ impl ScenarioControls {
         ensure!(
             crate::controls::homestead::browser::valid_favorites(mission, &self.favorite_builds),
             "invalid construction favorites"
+        );
+        ensure!(
+            self.interrupted
+                .as_ref()
+                .map_or(true, |stopped| stopped.valid(mission.world.elapsed_moves())),
+            "invalid interrupted wait"
+        );
+        ensure!(
+            self.interrupted
+                .as_ref()
+                .is_some_and(|q| q.task == Task::Sleep)
+                == mission.world.sleep_danger(),
+            "inconsistent sleep warning"
         );
         if let Some((recipe, batch)) = &self.last_recipe {
             ensure!(
@@ -121,11 +165,11 @@ impl Session<'_> {
         let setting = &mut self.scenario_controls.auto_travel;
         *setting = !*setting;
         let (ko, en) = if *setting {
-            ("자동 이동 모드를 켰습니다.", "Auto travel mode ON!")
+            ("자동 이동모드 켜짐!", "Auto travel mode ON!")
         } else {
-            ("자동 이동 모드를 껐습니다.", "Auto travel mode OFF!")
+            ("자동 이동모드 꺼짐!", "Auto travel mode OFF!")
         };
-        self.tell(Message::new(Tone::Plain, ko, en));
+        self.observe_message(Message::new(Tone::Info, ko, en));
         Ok(())
     }
 
@@ -137,11 +181,11 @@ impl Session<'_> {
         let setting = &mut self.scenario_controls.manual_combat;
         *setting = !*setting;
         let (ko, en) = if *setting {
-            ("수동 전투 모드를 켰습니다.", "Manual combat mode ON!")
+            ("수동 전투 모드 켜짐!", "Manual combat mode ON!")
         } else {
-            ("수동 전투 모드를 껐습니다.", "Manual combat mode OFF!")
+            ("수동 전투 모드 꺼짐!", "Manual combat mode OFF!")
         };
-        self.tell(Message::new(Tone::Plain, ko, en));
+        self.observe_message(Message::new(Tone::Info, ko, en));
         Ok(())
     }
 
@@ -209,6 +253,40 @@ impl Session<'_> {
             }
         }
         Ok(Some(key))
+    }
+
+    /// The way of a step that BN may ask about. Safe mode stops the step
+    /// earlier, and prompts and menus use the same keys for other things.
+    pub(in crate::controls) fn cautious_step(&self, key: char) -> Option<Direction> {
+        let world = &self.mission.world;
+        if self.mode != Mode::Move
+            || !self.mission.scenario_world()
+            || self.mission.phase.finished()
+            || self.start_menu_visible()
+            || self.autodriving().is_some()
+            || self.stair_push.is_some()
+            || self.theft.is_some()
+            || world.arrest_question().is_some()
+            || world.animal_work().is_some()
+            || world.pet_stash_activity().is_some()
+        {
+            return None;
+        }
+        let dir = direction_for_key(key)?;
+        self.safe_mode
+            .threat(&self.mission)
+            .is_none()
+            .then_some(dir)
+    }
+
+    /// What BN asks before the step of this key, also past the edge of the
+    /// area. Only a square in sight can tell its danger.
+    pub(crate) fn step_warning(&self, key: char) -> Option<StepWarning<'_>> {
+        let dir = self.cautious_step(key)?;
+        self.mission
+            .world
+            .step_warning(dir)
+            .or_else(|| self.edge_step_warning(dir))
     }
 
     pub(super) fn recraft(&mut self) -> Result<()> {

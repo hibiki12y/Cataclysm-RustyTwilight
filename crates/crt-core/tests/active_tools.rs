@@ -117,8 +117,8 @@ fn a_lamp_holds_its_cell_and_goes_out_with_it() {
     assert!(w.tool_running(lamp));
     assert!(w.instance(cell).is_none(), "the cell is inside the lamp");
     assert_eq!(w.tool_seconds(lamp), Some(200));
-    // BN lamp light: 300 * 4 / (4 + 5 * 5).
-    assert_eq!(w.light_at(far), 41);
+    // BN `light_calc`: 300 / (5 e^0.19).
+    assert_eq!(w.light_at(far), 49);
 
     wait(&mut w, 50);
     let mut w = reload(&w, fresh.clone());
@@ -153,8 +153,8 @@ fn a_lamp_on_the_floor_keeps_burning() {
         position: BESIDE,
     };
     assert!(matches!(w.apply(drop), Outcome::Dropped(_)));
-    // The light is at the lamp, four squares from x = 6.
-    assert_eq!(w.light_at(Point { x: 6, y: 0 }), 60);
+    // The light is at the lamp, four squares from x = 6: 300 / (4 e^0.15).
+    assert_eq!(w.light_at(Point { x: 6, y: 0 }), 64);
     let mut w = reload(&w, fresh.clone());
     // The one charge left lasts 100 s from the switch.
     let left = u32::try_from(w.tool_seconds(lamp).unwrap()).unwrap();
@@ -169,7 +169,155 @@ fn a_lamp_on_the_floor_keeps_burning() {
     reload(&w, fresh);
 }
 
-/// Switching off returns the cell. A long wait and many short ones end alike.
+/// A disposable cell fits the flashlight's 100 ml well. Turning the lamp on
+/// must keep its full weight without taking another pocket's worth of space.
+#[test]
+fn a_loaded_flashlight_stays_the_same_size_when_switched_on() {
+    let fresh = indoors();
+    let mut w = fresh.clone();
+    let lamp = give(&mut w, "flashlight");
+    let cell = give(&mut w, "light_disposable_cell");
+    w.load_tool_cell(lamp, cell).unwrap();
+    let size = |w: &World| w.dimensions(w.instance(lamp).unwrap());
+    assert_eq!(w.nested_dimensions(cell), Some((150_000, 100)));
+    assert_eq!(size(&w), (350_000, 100));
+    let before = w.load();
+    use_it(&mut w, lamp, "transform");
+    assert_eq!(w.running_charges(lamp), Some(299));
+    assert!(w.nested_dimensions(cell).is_none());
+    assert_eq!(size(&w), (350_000, 100));
+    assert_eq!(w.load(), before);
+    let mut w = reload(&w, fresh);
+    assert_eq!(size(&w), (350_000, 100));
+    assert_eq!(w.load(), before);
+    use_it(&mut w, lamp, "transform");
+    assert_eq!(w.load(), before);
+    assert_eq!(w.removable_tool_cell(lamp).unwrap().0, cell);
+    assert_eq!(w.nested_dimensions(cell), Some((150_000, 100)));
+}
+
+/// Fill a blazer's 500 ml pockets exactly. A loaded lamp still turns on,
+/// while a borrowed battery reserves the room it needs on return.
+#[test]
+fn switching_a_light_in_full_pockets_keeps_the_load() {
+    let mut fresh = indoors();
+    fresh.set_manual_pickup(true);
+    for loaded in [false, true] {
+        let mut w = fresh.clone();
+        wear(&mut w, "blazer");
+        let lamp = give(&mut w, "flashlight");
+        let cell = give(&mut w, "light_disposable_cell");
+        if loaded {
+            w.load_tool_cell(lamp, cell).unwrap();
+        }
+        let spares = if loaded { 4 } else { 3 };
+        for _ in 0..spares {
+            give(&mut w, "light_disposable_cell");
+        }
+        let full = w.load();
+        assert_eq!((full.volume_ml, full.storage_ml), (500, 500));
+        use_it(&mut w, lamp, "transform");
+        let mut w = reload(&w, fresh.clone());
+        assert_eq!(w.load(), full);
+        assert!(!w.load().can_store(0, 1, false));
+        use_it(&mut w, lamp, "transform");
+        assert_eq!(w.load(), full);
+        assert_eq!(w.instance(cell).is_none(), loaded);
+        assert_eq!(w.battery(cell).unwrap().charges, 299);
+    }
+}
+
+/// Reload a flashlight by hand, save while it shines, then switch it off.
+/// Only an explicit unload should return the same 299-charge cell to the bag.
+#[test]
+fn switching_off_keeps_the_loaded_cell_until_unload() {
+    let fresh = indoors();
+    let mut w = fresh.clone();
+    let lamp = give(&mut w, "flashlight");
+    let cell = give(&mut w, "light_disposable_cell");
+    w.update_item_state(cell, |state| {
+        state.vars.insert("item_label".into(), "my cell".into());
+    })
+    .unwrap();
+    w.load_tool_cell(lamp, cell).unwrap();
+    assert_eq!(w.removable_tool_cell(lamp).unwrap().0, cell);
+    assert_eq!(w.battery(cell).unwrap().charges, 300);
+    use_it(&mut w, lamp, "transform");
+    assert_eq!(w.running_charges(lamp), Some(299));
+    assert!(w
+        .update_item_state(lamp, |s| s.loaded_cell = false)
+        .is_err());
+    let mut w = reload(&w, fresh.clone());
+    use_it(&mut w, lamp, "transform");
+    assert_eq!(name(&w, lamp), "flashlight");
+    assert!(
+        w.instance(cell).is_none(),
+        "switching off unloaded the cell"
+    );
+    let mut w = reload(&w, fresh.clone());
+    assert_eq!(w.removable_tool_cell(lamp).unwrap().0, cell);
+    assert_eq!(w.battery(cell).unwrap().charges, 299);
+    w.unload_tool_cell(lamp).unwrap();
+    let w = reload(&w, fresh);
+    assert_eq!(w.instance(cell).unwrap().position, None);
+    assert_eq!(w.battery(cell).unwrap().charges, 299);
+    assert_eq!(w.item_state(cell).unwrap().label(), Some("my cell"));
+    assert!(w.removable_tool_cell(lamp).is_none());
+}
+
+/// Let a loaded flashlight run dry on the floor. The exhausted battery
+/// should remain in the lamp across a save, even with a spare in the bag.
+#[test]
+fn a_loaded_cell_runs_dry_inside_the_dropped_lamp() {
+    let fresh = indoors();
+    let mut w = fresh.clone();
+    let (lamp, cell) = flashlight(&mut w, 2);
+    w.load_tool_cell(lamp, cell).unwrap();
+    let spare = give(&mut w, "light_disposable_cell");
+    use_it(&mut w, lamp, "transform");
+    assert_eq!(w.running_charges(lamp), Some(1));
+    w.apply(Action::Drop {
+        id: lamp,
+        count: 1,
+        position: BESIDE,
+    });
+    let mut w = reload(&w, fresh.clone());
+    wait(&mut w, 100);
+    let w = reload(&w, fresh);
+    assert_eq!(w.instance(lamp).unwrap().position, Some(BESIDE));
+    assert_eq!(name(&w, lamp), "flashlight");
+    assert_eq!(w.removable_tool_cell(lamp).unwrap().0, cell);
+    assert!(w.instance(cell).is_none());
+    assert_eq!(w.battery(cell).unwrap().charges, 0);
+    assert_eq!(w.battery(spare).unwrap().charges, 300);
+}
+
+/// An empty installed cell stays put. Only the loose spare that actually
+/// powered the lamp should return to the bag, even after reloading.
+#[test]
+fn a_borrowed_cell_does_not_replace_an_empty_loaded_one() {
+    let fresh = indoors();
+    let mut w = fresh.clone();
+    let (lamp, cell) = flashlight(&mut w, 0);
+    w.load_tool_cell(lamp, cell).unwrap();
+    let spare = give(&mut w, "light_disposable_cell");
+    let before = w.load();
+    use_it(&mut w, lamp, "transform");
+    assert_eq!(w.running_charges(lamp), Some(299));
+    // The empty cell occupies the well. Only the borrowed spare adds bulk.
+    assert_eq!(w.dimensions(w.instance(lamp).unwrap()), (500_000, 200));
+    assert_eq!(w.load(), before);
+    let mut w = reload(&w, fresh.clone());
+    use_it(&mut w, lamp, "transform");
+    let w = reload(&w, fresh);
+    assert_eq!(w.removable_tool_cell(lamp).unwrap().0, cell);
+    assert_eq!(w.nested(lamp).count(), 1);
+    assert_eq!(w.battery(cell).unwrap().charges, 0);
+    assert_eq!(w.instance(spare).unwrap().position, None);
+    assert_eq!(w.battery(spare).unwrap().charges, 299);
+}
+
+/// Switching off returns a borrowed cell. A long wait and many short ones end alike.
 #[test]
 fn a_switch_returns_the_cell_and_waits_add_up() {
     let fresh = indoors();
@@ -185,6 +333,8 @@ fn a_switch_returns_the_cell_and_waits_add_up() {
     for w in [&mut w, &mut parts] {
         use_it(w, lamp, "transform");
         assert_eq!(name(w, lamp), "flashlight");
+        assert!(w.removable_tool_cell(lamp).is_none());
+        assert_eq!(w.instance(cell).unwrap().position, None);
         let left = w.battery(cell).unwrap().charges;
         assert!(left == 97 || left == 96, "{left}");
     }
@@ -206,8 +356,8 @@ fn a_flare_dims_and_becomes_scrap() {
     ));
     use_it(&mut w, flare, "transform");
     let far = Point { x: 3, y: 0 };
-    // 40 * 4 / (4 + 2 * 2).
-    assert_eq!(w.light_at(far), 20);
+    // 40 / (2 e^0.08).
+    assert_eq!(w.light_at(far), 18);
     wait(&mut w, 30);
     let mut w = reload(&w, fresh.clone());
     assert_eq!(w.tool_seconds(flare), Some(31));
@@ -448,6 +598,44 @@ fn a_changed_running_state_does_not_load() {
     let mut lost = good.clone();
     assert_eq!(remove_key(&mut lost, "magazine"), 1);
     assert!(refused(lost));
+
+    let flare = give(&mut w, "handflare");
+    use_it(&mut w, flare, "transform");
+    let mut forged = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    assert!(!refused(forged.clone()));
+    let carried = forged["inventory"]["carried"].as_array_mut().unwrap();
+    let row = carried
+        .iter_mut()
+        .find(|r| r["object"]["id"] == flare)
+        .unwrap();
+    row["object"]["native"]["loaded_cell"] = json!(true);
+    assert!(refused(forged));
+}
+
+/// Earlier running saves do not record where the battery came from. Remove
+/// that information and check that stopping still returns the original cell.
+#[test]
+fn a_running_save_without_cell_origin_keeps_its_old_behavior() {
+    let fresh = indoors();
+    let mut w = fresh.clone();
+    let (lamp, cell) = flashlight(&mut w, 3);
+    w.load_tool_cell(lamp, cell).unwrap();
+    use_it(&mut w, lamp, "transform");
+    let mut old = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    assert_eq!(remove_key(&mut old, "loaded_cell"), 1);
+    let mut w = fresh;
+    w.restore_snapshot(
+        &serde_json::from_value(old.clone()).unwrap(),
+        |_| unreachable!(),
+    )
+    .unwrap();
+    assert_eq!(serde_json::to_value(w.snapshot().unwrap()).unwrap(), old);
+    // The old save reserves room for the loose cell that will return.
+    assert_eq!(w.dimensions(w.instance(lamp).unwrap()), (350_000, 200));
+    use_it(&mut w, lamp, "transform");
+    assert_eq!(w.instance(cell).unwrap().position, None);
+    assert_eq!(w.battery(cell).unwrap().charges, 2);
+    assert!(w.removable_tool_cell(lamp).is_none());
 }
 
 /// Removes every member `key` and says how many there were.
@@ -499,8 +687,9 @@ fn a_set() -> World<'static> {
     w
 }
 
-/// A running part that is dropped, or replaced by another garment, goes off
-/// while the survivor still has it, as BN item::on_takeoff does.
+/// A running part that is dropped or taken off goes off while the survivor
+/// still has it, as BN item::on_takeoff does. Another garment on its layer
+/// goes over it and leaves it running.
 #[test]
 fn a_part_that_leaves_the_body_goes_off() {
     let fresh = a_set();
@@ -531,6 +720,9 @@ fn a_part_that_leaves_the_body_goes_off() {
         let outcome = replaced.apply(Action::ToggleInstance(scarf));
         assert!(matches!(outcome, Outcome::Worn(_)), "{outcome:?}");
     }
+    assert!(replaced.instance(mask).unwrap().equipped && replaced.tool_running(mask));
+    let outcome = replaced.apply(Action::ToggleInstance(mask));
+    assert!(matches!(outcome, Outcome::Removed(_)), "{outcome:?}");
     assert!(!replaced.instance(mask).unwrap().equipped);
     assert_eq!(name(&replaced, mask), "mask");
     assert!(!replaced.tool_running(mask));

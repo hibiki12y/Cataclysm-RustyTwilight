@@ -344,7 +344,7 @@ fn vending_row(w: &World<'_>, order: &Order) -> Result<(u64, String, u64, usize)
     let stock = w.vending_stock(at);
     if stock.is_empty() {
         return Err(words(
-            "자판기가 비었습니다.",
+            "이 자판기는 비어있습니다.",
             "The vending machine is empty.",
         ));
     }
@@ -383,6 +383,12 @@ pub(super) const VENDING: Job = Job {
     plan: |w, order| {
         let (_, _, price, _) = vending_row(w, order)?;
         let held = w.cash_card_balance();
+        if held == 0 && price > 0 {
+            return Err(words(
+                "물건을 구매하려면 현금이나 현금카드가 있어야 합니다.",
+                "You need some money on a cash card to buy things.",
+            ));
+        }
         if held < price {
             let held = money(held.into());
             return Err(words(
@@ -427,8 +433,8 @@ pub(super) const SLOT: Job = Job {
         reach(w, order, "slot_machine")?;
         if w.bank_balance() < SLOT_PRICE_CENTS {
             return Err(words(
-                "게임을 하려면 계좌에 $10가 필요합니다.",
-                "You need $10 in your account to play.",
+                "시작하려면 $10가 필요합니다.",
+                "You need $10 to play.",
             ));
         }
         plan(0)
@@ -457,7 +463,7 @@ fn slot_roll(rolls: &mut Random) -> (i64, (&'static str, &'static str)) {
     } else if rolls.below(1_000) == 0 {
         (300_000, ("잭팟! $3000!", "JACKPOT!  You win $3000!"))
     } else {
-        (0, ("꽝입니다.", "No win."))
+        (0, ("졌습니다.", "No win."))
     }
 }
 
@@ -767,7 +773,7 @@ pub(super) const GAS_PAY: Job = Job {
             }
             if w.fuel_units(pump) == 0 {
                 return Err(words(
-                    "환불할 연료가 주유기에 없습니다.",
+                    "펌프에 연료가 없어 환불받을 수 없습니다.",
                     "Unable to refund, no fuel in pump.",
                 ));
             }
@@ -782,7 +788,7 @@ pub(super) const GAS_PAY: Job = Job {
         let most = liters_for_sale(w, console);
         if most == 0 {
             return Err(words(
-                "돈이 모자랍니다. 현금 카드를 채우세요.",
+                "현금 부족, 현금 카드를 충전해 주세요.",
                 "Not enough money, please refill your cash card.",
             ));
         }
@@ -790,7 +796,7 @@ pub(super) const GAS_PAY: Job = Job {
         let mut p = plan(PAY_MOVES)?;
         if w.illiterate() {
             p.note = Some(words(
-                "문맹이라 화면의 글자를 읽을 수 없습니다.",
+                "글을 몰라서 화면을 읽을 수가 없습니다.",
                 "You're illiterate, and can't read the screen.",
             ));
         }
@@ -862,7 +868,7 @@ pub(super) const GAS_PUMP: Job = Job {
         let at = pump(w, order.worker, &order.target)
             .ok_or_else(|| words("주유기가 없습니다.", "There is no pump here."))?;
         if w.loose_liquid_at(at).is_empty() {
-            return Err(words("고장입니다. (비었음)", "Out of order."));
+            return Err(words("매진되었습니다.", "Out of order."));
         }
         // BN `u.moves -= 1000` for a vehicle and 100 for a vessel.
         if tank_rows(w, at).iter().any(|t| t.0 == order.pick) {
@@ -880,7 +886,7 @@ pub(super) const GAS_PUMP: Job = Job {
         let at = pump(w, work.order.worker, &work.order.target)
             .ok_or_else(|| words("주유기가 없습니다.", "There is no pump here."))?;
         if w.loose_liquid_at(at).is_empty() {
-            return Err(words("고장입니다. (비었음)", "Out of order."));
+            return Err(words("매진되었습니다.", "Out of order."));
         }
         if !tank_rows(w, at).iter().any(|t| t.0 == work.order.pick)
             && !vessels(w, at)

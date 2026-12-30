@@ -145,6 +145,15 @@ fn carry(w: &mut World<'_>, item: &str, count: usize) -> Vec<u64> {
     ids
 }
 
+/// Give the buyer storage by wearing a real garment.
+fn wear(w: &mut World<'_>, item: &str) {
+    let id = carry(w, item, 1)[0];
+    assert!(matches!(
+        w.apply(Action::ToggleInstance(id)),
+        Outcome::Worn(_)
+    ));
+}
+
 fn deal(give: &[u64], take: &[(&str, u16)]) -> Deal {
     Deal {
         give: give.iter().copied().collect(),
@@ -223,9 +232,75 @@ fn several_goods_leave_a_debt_within_the_credit_limit() {
         .is_err());
 }
 
-/// BN accepts a deal only if the balance and the credit are above zero
-/// together. A pack of jerky costs 400 cents, so a resident that lends 400
-/// refuses it for nothing and one that lends 500 sells it.
+/// Choose the guide's stock while keeping the ordinary zero-credit terms.
+fn guide_with_stock(stock: Value) -> World<'static> {
+    let mut w = Setup::new("guide").start();
+    let mut saved = state(&w);
+    saved["community"]["npcs"][0]["stock"] = stock;
+    w.restore_snapshot(&serde_json::from_value(saved).unwrap(), |_| Ok(yard()))
+        .unwrap();
+    w
+}
+
+/// A zero balance alone cannot buy a free rock or cover a fee. Even an
+/// exchange at equal prices still has to fit in the resident's pack.
+#[test]
+fn only_paid_goods_pass_the_zero_credit_check() {
+    let mut w = guide_with_stock(json!({"rock": 40, "pockknife": 7, "bandages": 1}));
+    let hammers = carry(&mut w, "hammer", 8);
+    let before = state(&w);
+    for (offer, fee) in [
+        (Deal::default(), 0),
+        (deal(&[], &[("rock", 1)]), 0),
+        (deal(&hammers[..1], &[("bandages", 1)]), 35),
+    ] {
+        let quote = w.trade_quote(ID, &offer, fee).unwrap();
+        assert_eq!((quote.credit_limit, quote.balance), (0, 0));
+        assert_eq!(quote.refusal, Some(Refusal::Offer));
+    }
+    let offer = deal(&hammers, &[("pockknife", 7)]);
+    let quote = w.trade_quote(ID, &offer, 0).unwrap();
+    assert_eq!((quote.given, quote.taken), (1120, 1120));
+    assert_eq!(quote.refusal, Some(Refusal::Load));
+    assert!(barter(&mut w, offer).is_err());
+    assert_eq!(state(&w), before);
+}
+
+/// Eight hammers at 140 cents buy seven knives at 160 each. Check that
+/// the same goods cannot bypass a fee or a debt from borrowing one knife.
+#[test]
+fn even_goods_do_not_clear_an_existing_debt_or_fee() {
+    let mut w = guide_with_stock(json!({"pockknife": 8}));
+    let hammers = carry(&mut w, "hammer", 8);
+    let offer = deal(&hammers, &[("pockknife", 7)]);
+    let quote = w.trade_quote(ID, &offer, 0).unwrap();
+    assert_eq!(
+        (quote.credit_limit, quote.balance, quote.refusal),
+        (0, 0, None)
+    );
+    let extra = w.trade_quote(ID, &offer, 1).unwrap();
+    assert_eq!((extra.balance, extra.refusal), (-1, Some(Refusal::Offer)));
+
+    w.interact_npc(ID, NpcAction::Open).unwrap();
+    let view = w.conversation(ID).unwrap();
+    let gift = view.replies.iter().position(|r| r.text == "gift").unwrap();
+    w.interact_npc(ID, NpcAction::Reply(gift)).unwrap();
+    assert_eq!(w.npc(ID).unwrap().debt, 100);
+    let before = state(&w);
+    for (deal, balance) in [(offer, -100), (deal(&hammers[..3], &[("pockknife", 2)]), 0)] {
+        let quote = w.trade_quote(ID, &deal, 0).unwrap();
+        assert_eq!(
+            (quote.balance, quote.refusal),
+            (balance, Some(Refusal::Offer))
+        );
+        assert!(barter(&mut w, deal).is_err());
+        assert_eq!(state(&w), before);
+    }
+}
+
+/// Borrowing still needs room below the limit. A pack of jerky costs 400
+/// cents, so a resident that lends 400 refuses it for nothing and one that
+/// lends 500 sells it.
 #[test]
 fn the_credit_limit_itself_is_refused() {
     let offer = deal(&[], &[("jerky", 1)]);
@@ -253,13 +328,20 @@ fn the_credit_limit_itself_is_refused() {
     assert_eq!(w.npc(ID).unwrap().debt, 400);
 }
 
-/// Acceptance: a stranger owes nothing, so what the player overpays is lost,
-/// and only after `forgive`. No step enters the history.
+/// A stranger keeps no credit after `forgive`. Only the purchased pack goes
+/// into the jacket, without a second action to pick it up.
 #[test]
 fn a_stranger_keeps_no_credit() {
     let setup = Setup::new("guide");
     let mut w = setup.start();
+    wear(&mut w, "jacket_leather");
     let knife = carry(&mut w, "knife_combat", 1)[0];
+    let ground = carry(&mut w, "bandages", 1)[0];
+    w.apply(Action::Drop {
+        id: ground,
+        count: 1,
+        position: p(0),
+    });
     let offer = deal(&[knife], &[("bandages", 1)]);
     let quote = w.trade_quote(ID, &offer, 0).unwrap();
     assert_eq!(quote.refusal, Some(Refusal::Surplus(0)));
@@ -267,7 +349,7 @@ fn a_stranger_keeps_no_credit() {
     let before = state(&w);
     assert!(barter(&mut w, offer.clone()).is_err());
     assert_eq!(state(&w), before);
-    barter(
+    let report = barter(
         &mut w,
         Deal {
             forgive: true,
@@ -275,9 +357,66 @@ fn a_stranger_keeps_no_credit() {
         },
     )
     .unwrap();
+    assert_eq!(report.elapsed, 100);
+    assert_eq!(report.received.len(), 1);
+    let pack = w.instance(report.received[0]).unwrap();
+    assert_eq!(
+        (w.item_id(pack.kind), pack.count, pack.position),
+        ("bandages", 3, None)
+    );
+    assert_eq!(w.item_owner(pack.id), None);
+    assert_eq!(w.instance(ground).unwrap().position, Some(p(0)));
+    assert!(w.instance(knife).is_none());
     assert_eq!(w.npc(ID).unwrap().balance(), 0);
     assert_eq!(w.npc(ID).unwrap().stock["knife_combat"], 1);
     setup.resume(&w);
+}
+
+/// Selling and buying back an ordinary tool uses counted stock. The reported
+/// phone should be charged and carried after a reload, with no copy left behind.
+#[test]
+fn a_bought_back_phone_goes_into_the_pack() {
+    let setup = Setup::new("friend");
+    let mut w = setup.start();
+    wear(&mut w, "jacket_leather");
+    let phone = carry(&mut w, "smart_phone", 1)[0];
+    w.interact_npc(ID, NpcAction::Sell(phone)).unwrap();
+    assert!(w.instance(phone).is_none());
+    let report = w
+        .interact_npc(ID, NpcAction::Buy("smart_phone".into()))
+        .unwrap();
+    assert_eq!(report.received.len(), 1);
+    let bought = report.received[0];
+    let w = setup.resume(&w);
+    assert_eq!(w.instance(bought).unwrap().position, None);
+    assert_eq!(w.tool_charges(bought), Some(160));
+    assert!(!w.npc(ID).unwrap().stock.contains_key("smart_phone"));
+}
+
+/// Only one 250 ml pack fits beside three rocks. Even with volume to spare,
+/// a survivor carrying an anvil cannot take the weight of another purchase.
+#[test]
+fn only_purchases_that_fit_are_stowed() {
+    let setup = Setup::new("friend");
+    let mut w = setup.start();
+    wear(&mut w, "jacket_leather");
+    carry(&mut w, "rock", 3);
+    w.set_manual_pickup(true);
+    assert_eq!(w.load().storage_ml - w.load().volume_ml, 250);
+    let report = barter(&mut w, deal(&[], &[("jerky", 2)])).unwrap();
+    assert_eq!(report.received.len(), 2);
+    assert_eq!(w.instance(report.received[0]).unwrap().position, None);
+    assert_eq!(w.instance(report.received[1]).unwrap().position, Some(p(0)));
+    assert_eq!(w.load().volume_ml, w.load().storage_ml);
+
+    let mut w = setup.start();
+    wear(&mut w, "backpack");
+    carry(&mut w, "anvil", 1);
+    w.set_manual_pickup(true);
+    assert!(w.load().weight_mg > w.load().capacity_mg);
+    assert!(w.load().storage_ml - w.load().volume_ml > 84);
+    let report = barter(&mut w, deal(&[], &[("bandages", 1)])).unwrap();
+    assert_eq!(w.instance(report.received[0]).unwrap().position, Some(p(0)));
 }
 
 /// Acceptance: a trade with a companion keeps no balance. Goods move both ways
@@ -384,6 +523,7 @@ fn goods_pay_for_a_private_lesson() {
 fn lent_equipment_is_a_debt_at_its_value() {
     let setup = Setup::new("guide");
     let mut w = setup.start();
+    wear(&mut w, "backpack");
     let stock = w.npc(ID).unwrap().stock.clone();
     w.interact_npc(ID, NpcAction::Open).unwrap();
     let gift = |w: &World<'_>| {
@@ -392,7 +532,9 @@ fn lent_equipment_is_a_debt_at_its_value() {
         (index, view.replies[index].locked.clone())
     };
     let report = w.interact_npc(ID, NpcAction::Reply(gift(&w).0)).unwrap();
-    let name = w.item_id(w.instance(report.received[0]).unwrap().kind);
+    let gift = w.instance(report.received[0]).unwrap();
+    assert_eq!(gift.position, Some(p(0)));
+    let name = w.item_id(gift.kind);
     assert!(stock.contains_key(name));
     let debt = w.npc(ID).unwrap().debt;
     // The market values of one bandage, one jerky and the charged cell.
@@ -416,6 +558,7 @@ fn an_earlier_campaign_trades_as_before() {
         ..Setup::new("guide")
     };
     let mut w = setup.start();
+    wear(&mut w, "jacket_leather");
     let knife = carry(&mut w, "knife_combat", 1)[0];
     let likes = w.reputation("camp").unwrap().likes;
     let flat = |base: u32, percent: u32| (base * percent).div_ceil(100);
@@ -428,6 +571,10 @@ fn an_earlier_campaign_trades_as_before() {
     assert!(barter(&mut w, deal(&[knife], &[])).is_err());
     w.interact_npc(ID, NpcAction::Sell(knife)).unwrap();
     assert_eq!(w.npc(ID).unwrap().credit, 762);
+    let report = w
+        .interact_npc(ID, NpcAction::Buy("bandages".into()))
+        .unwrap();
+    assert_eq!(w.instance(report.received[0]).unwrap().position, Some(p(0)));
     setup.resume(&w);
 }
 

@@ -208,7 +208,7 @@ fn actions(list: &mut ListPanel, world: &World, npc: &Npc, lang: Language) {
     };
     add(
         't',
-        "대화",
+        "대화하기",
         "Talk",
         old_body.then(|| {
             tr(
@@ -231,21 +231,21 @@ fn actions(list: &mut ListPanel, world: &World, npc: &Npc, lang: Language) {
     };
     add(
         's',
-        "자리 바꾸기",
+        "위치 바꾸기",
         "Swap positions",
         (!world.can_swap_resident(id)).then_some(unavailable),
     );
     add(
         'p',
-        "밀어내기",
+        "밀치기",
         "Push away",
         (!world.can_push_resident(id)).then_some(unavailable),
     );
-    add('w', "상처 살피기", "Examine wounds", None);
+    add('w', "부상 조사하기", "Examine wounds", None);
     add('i', "물품 사용하기", "Use item on", None);
     add(
         'r',
-        "방어구 정렬",
+        "보호구 정렬하기",
         "Sort armor",
         (!world.can_sort_companion_armor(id)).then_some(companion),
     );
@@ -272,7 +272,7 @@ fn actions(list: &mut ListPanel, world: &World, npc: &Npc, lang: Language) {
                 )
             }),
         );
-        add('T', "동료 도움말", "NPC Ally Tutorial", None);
+        add('T', "NPC 동료 튜토리얼", "NPC Ally Tutorial", None);
     } else {
         add(
             'd',
@@ -411,12 +411,12 @@ pub(in crate::controls) fn list(game: &Session, menu: &PanelMenu, lang: Language
                 )
             } else {
                 tr(
-                    "공격당할 수 있습니다! 계속하시겠습니까?",
+                    "공격받을 수 있습니다! 계속 진행합니까?",
                     "You may be attacked!  Proceed?",
                 )
             }
             .into();
-            for (key, answer, label) in [('Y', YES, tr("예", "Yes")), ('N', NO, tr("아니요", "No"))]
+            for (key, answer, label) in [('Y', YES, tr("예", "Yes")), ('N', NO, tr("아니오", "No"))]
             {
                 list.rows.push(PanelRow {
                     shortcut: Some(key),
@@ -447,7 +447,7 @@ pub(in crate::controls) fn list(game: &Session, menu: &PanelMenu, lang: Language
         [p] if page(p) == GUIDE && ally(world, npc) => tutorial::topics(&mut list, id, lang),
         [p, q] if page(p) == GUIDE && ally(world, npc) => {
             tutorial::read(&mut list, id, page(q), lang);
-            confirm = tr("돌아가기", "Back");
+            confirm = tr("뒤로", "Back");
         }
         _ => return list,
     }

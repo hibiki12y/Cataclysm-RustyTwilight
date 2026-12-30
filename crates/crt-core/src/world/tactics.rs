@@ -3,6 +3,7 @@
 
 mod advanced;
 pub(super) mod bosses;
+mod chickenbot;
 pub(in crate::world) mod control;
 mod deployers;
 mod effects;
@@ -16,7 +17,8 @@ mod robots;
 mod scenario;
 mod self_destruct;
 mod speech;
-mod spellcasting;
+mod spell_attacks;
+pub(in crate::world) mod spellcasting;
 pub(super) mod support;
 pub(in crate::world) mod swarm;
 mod trails;

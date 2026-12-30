@@ -366,6 +366,58 @@ fn async_autosave_failure_surfaces_and_retries_via_after_input() {
     assert_eq!(fs::read(&path).unwrap(), encode(data, &game).unwrap());
 }
 
+/// What: an input does not wait for the background save before it, and the save
+/// that was due then follows. Why: a busy disk took seconds to finish a save,
+/// and a survivor who crossed a map border twice stood still for that time.
+/// How: another thread holds the lock that a save needs, as a slow disk would,
+/// while a second save falls due. Then it lets go and the next input saves.
+#[test]
+fn an_input_does_not_wait_for_a_slow_background_save() {
+    let tmp = Sandbox::new();
+    let path = tmp.0.join("auto");
+    let data = crate::tests::catalog();
+    let manual = Slot {
+        path: &tmp.0.join("manual"),
+        data_dir: &tmp.0,
+        data,
+    };
+    let mut game = Session::new(
+        Start {
+            seed: Some(17),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        }
+        .build(data, None)
+        .unwrap(),
+    );
+    let mut auto = Autosave::new(&manual, Some(&path), None, &game).unwrap();
+    let cache = std::sync::Arc::clone(&auto.verified);
+    let (locked, is_locked) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let disk = std::thread::spawn(move || {
+        let _guard = cache.lock().unwrap();
+        locked.send(()).unwrap();
+        // The limit lets a save that waits fail the test instead of hanging it.
+        let _ = released.recv_timeout(Duration::from_secs(10));
+    });
+    is_locked.recv().unwrap();
+
+    auto.save_background(&game).unwrap();
+    game.replay(&"5".repeat(65)).unwrap();
+    auto.after_input(&game).unwrap();
+    assert!(!path.exists(), "the input waited for the disk");
+
+    release.send(()).unwrap();
+    disk.join().unwrap();
+    let due = encode(data, &game).unwrap();
+    let saved = (0..1000).any(|_| {
+        std::thread::sleep(Duration::from_millis(1));
+        auto.after_input(&game).unwrap();
+        fs::read(&path).is_ok_and(|bytes| bytes == due)
+    });
+    assert!(saved, "the save that was due never came");
+}
+
 /// What: `Autosave::after_input` never overwrites a living `--autosave`
 /// checkpoint after `mission.phase` becomes `Phase::Dead`, even when the
 /// 60-turn interval is overdue.

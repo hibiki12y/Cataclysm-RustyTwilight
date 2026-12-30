@@ -221,7 +221,7 @@ impl<'a> World<'a> {
         let mut said = found.said("거둠", "Harvested");
         if found.is_empty() {
             said.push(words(
-                "아무것도 거두지 못했습니다.",
+                "수확할만한 것이 없습니다.",
                 "You couldn't harvest anything.",
             ));
         }
@@ -299,7 +299,10 @@ impl<'a> World<'a> {
     fn living_flower(&self, order: &Order, actions: &[&str]) -> Result<Cell<'a>, Words> {
         let (_, cell) = self.flora_square(order, actions)?;
         if self.flora_season() == WINTER {
-            return Err(words("이 꽃은 죽어 있습니다.", "This flower is dead."));
+            return Err(words(
+                "이 꽃은 죽었습니다. 가져갈 수 없습니다.",
+                "This flower is dead.  You can't get it.",
+            ));
         }
         Ok(cell)
     }
@@ -392,15 +395,15 @@ impl<'a> World<'a> {
         let mut said = Vec::new();
         if resist < 10 {
             said.push(words(
-                "이 꽃에서 진한 향기가 납니다.",
+                "이 꽃에선 황홀한 향기가 난다.",
                 "This flower has a heady aroma.",
             ));
         }
         said.extend(found.said("거둠", "Harvested"));
         if caught {
-            said.push(words("잠에 빠집니다…", "You fall asleep…"));
+            said.push(words("잠에 들어버렸습니다...", "You fall asleep…"));
             said.push(words(
-                "다리가 양귀비 뿌리에 뒤덮였습니다!",
+                "다리가 양귀비 뿌리로 뒤덮였다!",
                 "Your legs are covered in the poppy's roots!",
             ));
             self.poppy_roots()?;

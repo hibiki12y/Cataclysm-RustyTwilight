@@ -1,8 +1,11 @@
 //! BN's reload and unload selectors share a physical target list. A second
 //! page chooses the ammunition, the item to stow, or the other vessel.
 //! Only the final physical ids and quantity belong to the replay.
+mod ejection;
 #[cfg(test)]
 mod tests;
+
+use std::collections::BTreeSet;
 
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{gates, Action, Item, Outcome, World};
@@ -10,8 +13,8 @@ use crt_core::{gates, Action, Item, Outcome, World};
 use crate::{
     controls::{
         gear::COUNT,
-        panels::{After, Deed, PanelDef, PanelMenu, Step},
-        Session,
+        panels::{After, Deed, Page, PanelDef, PanelMenu, Step, NO_ROW},
+        uses, Session,
     },
     messages::Message,
     view::{
@@ -25,7 +28,7 @@ use crate::{
 pub(in crate::controls) const RELOAD: PanelDef = PanelDef {
     id: "reload-item",
     key: None,
-    label: ("재장전", "Reload item"),
+    label: ("내용물 넣기", "Reload item"),
     available: |game| {
         game.mission.scenario_world()
             && !game.mission.phase.finished()
@@ -43,7 +46,7 @@ pub(in crate::controls) const RELOAD: PanelDef = PanelDef {
 
 pub(in crate::controls) const UNLOAD: PanelDef = PanelDef {
     id: "unload-item",
-    label: ("내용물 꺼내기", "Unload item"),
+    label: ("내용물 회수", "Unload item"),
     content: |game, menu, language| list(&game.mission.world, menu, language, false),
     choose: |game, row, deed| choose(game, row, deed, false),
     ..RELOAD
@@ -53,6 +56,13 @@ pub(in crate::controls) const UNLOAD: PanelDef = PanelDef {
 // just the target, the second page always names both physical items.
 const RADIX: u64 = 1 << 26;
 const ROUNDS: &str = "rounds";
+/// The page of one gun that has more than one part to load. It is no row,
+/// so it need not fit in a browser number.
+const HOST: u64 = 1 << 60;
+
+fn host_of(page: u64) -> Option<u64> {
+    (page & HOST != 0).then_some(page & !HOST)
+}
 
 fn pair(target: u64, source: u64) -> Option<u64> {
     ((1..RADIX).contains(&target) && (1..RADIX).contains(&source)).then(|| target * RADIX + source)
@@ -79,7 +89,7 @@ impl Task {
 
     fn label(self, lang: Language) -> &'static str {
         let (ko, en) = match self {
-            Self::Load => ("장전", "Reload"),
+            Self::Load => ("재장전", "Reload"),
             Self::Select => ("기본 탄약 선택", "Choose default ammo"),
             Self::Eject => ("탄창 분리", "Eject magazine"),
             Self::Empty => ("비우기", "Unload"),
@@ -210,11 +220,23 @@ fn targets(world: &World, reload: bool) -> Vec<Target> {
     targets
 }
 
+/// The items that the first window of the command names.
+pub(in crate::controls) fn hosts(world: &World, reload: bool) -> BTreeSet<u64> {
+    targets(world, reload).iter().map(|t| t.host).collect()
+}
+
+/// Whether there is something to load into this item. None if it takes nothing.
+pub(in crate::controls) fn supplied(world: &World, host: u64) -> Option<bool> {
+    let mut found = targets(world, true);
+    found.retain(|t| t.host == host);
+    (!found.is_empty()).then(|| found.iter().any(|t| !sources(world, t).is_empty()))
+}
+
 struct Source {
     id: u64,
     kind: Item,
     contents: Option<Item>,
-    bandolier: Option<Item>,
+    holder: Option<Item>,
     rounds: Option<u32>,
     quantity: u16,
     moves: Option<u32>,
@@ -233,7 +255,7 @@ fn sources(world: &World, target: &Target) -> Vec<Source> {
                     id: source.id,
                     kind: source.kind,
                     contents: source.ammo.filter(|kind| *kind != source.kind),
-                    bandolier: source.bandolier,
+                    holder: source.holder,
                     rounds: Some(u32::from(source.rounds)),
                     quantity: offer.quantity,
                     moves: Some(offer.moves),
@@ -250,7 +272,7 @@ fn sources(world: &World, target: &Target) -> Vec<Source> {
                 id: it.id,
                 kind: it.kind,
                 contents: None,
-                bandolier: None,
+                holder: None,
                 rounds: None,
                 quantity: 1,
                 moves: None,
@@ -314,11 +336,11 @@ fn place(lang: Language, world: &World, id: u64) -> String {
             (1, 1) => "↘",
             _ => "·",
         };
-        format!("{} {arrow}", lang.text("바닥", "Ground"))
+        format!("{} {arrow}", lang.text("지면", "Ground"))
     } else if world.weapon_instance() == Some(id) {
-        lang.text("손에 듦", "Wielded").to_owned()
+        lang.text("손에 들고 있음", "Wielded").to_owned()
     } else if it.equipped {
-        lang.text("착용 중", "Worn").to_owned()
+        lang.text("착용", "Worn").to_owned()
     } else {
         lang.text("소지품", "Inventory").to_owned()
     }
@@ -332,8 +354,15 @@ fn price(lang: Language, world: &World, moves: u32) -> String {
 fn list(world: &World, menu: &PanelMenu, lang: Language, reload: bool) -> ListPanel {
     let def = if reload { &RELOAD } else { &UNLOAD };
     let mut list = ListPanel::new(def.id, lang.text(def.label.0, def.label.1));
-    let targets = targets(world, reload);
-    if let Some(page) = menu.pages.last() {
+    if let Some(pair) = menu.ejection_pair() {
+        ejection::page(&mut list, lang, world, pair);
+        return list;
+    }
+    let mut targets = targets(world, reload);
+    let host = menu.pages.last().and_then(|page| host_of(page.key));
+    if let Some(host) = host {
+        targets.retain(|t| t.host == host);
+    } else if let Some(page) = menu.pages.last() {
         if let Some(target) = targets
             .iter()
             .find(|t| t.id == page.key && t.task.needs_source())
@@ -344,9 +373,9 @@ fn list(world: &World, menu: &PanelMenu, lang: Language, reload: bool) -> ListPa
     }
     list.empty = Some(
         if reload {
-            lang.text("장전할 물건이 없습니다.", "You have nothing to reload.")
+            lang.text("장전할 것이 없습니다.", "You have nothing to reload.")
         } else {
-            lang.text("비울 물건이 없습니다.", "You have nothing to unload.")
+            lang.text("회수할만한 것이 없습니다.", "You have nothing to unload.")
         }
         .to_owned(),
     );
@@ -426,7 +455,7 @@ fn source_page(
             Some(n) => format!("×{} / {n}", source.quantity),
             None => String::new(),
         };
-        let place = source.bandolier.map_or_else(
+        let place = source.holder.map_or_else(
             || place(lang, world, source.id),
             |kind| kind_name(lang, world, kind).to_owned(),
         );
@@ -458,7 +487,37 @@ fn source_page(
     }
 }
 
+/// The sentence of BN's `reload_finish`. `single` is a loose round for a gun
+/// that takes one at a time.
+fn reloaded(world: &World, kind: Item, single: Option<Item>, vessel: bool) -> Message {
+    let [ko, en] = [Language::Ko, Language::En].map(|language| {
+        let name = kind_name(language, world, kind);
+        let (words, round) = match single {
+            Some(round) => (
+                language.text(
+                    "%1$s에 %2$s(을)를 한 발 장전했습니다.",
+                    "You insert one %2$s into the %1$s.",
+                ),
+                kind_name(language, world, round),
+            ),
+            None if vessel => (
+                language.text("%s에 채워넣었습니다.", "You refill the %s."),
+                "",
+            ),
+            None => (
+                language.text("%s(을)를 재장전합니다.", "You reload the %s."),
+                "",
+            ),
+        };
+        crate::translate::format_printf(words, &[name, round])
+    });
+    Message::new(Tone::Plain, &ko, &en)
+}
+
 fn choose(game: &mut Session, row: u64, deed: &Deed, reload: bool) -> Result<Step> {
+    if reload && row >= ejection::CHOICE {
+        return ejection::choose(game, row, deed);
+    }
     let world = &mut game.mission.world;
     let (id, other) = if row < RADIX {
         (row, None)
@@ -508,6 +567,10 @@ fn choose(game: &mut Session, row: u64, deed: &Deed, reload: bool) -> Result<Ste
         _ => bail!("no such choice"),
     };
     let before = world.elapsed_moves();
+    let one = world
+        .item_definition(target.kind)
+        .is_some_and(|def| def.kind == "GUN" && def.flags.contains("RELOAD_ONE"));
+    let single = source.as_ref().filter(|s| one && !s.insert).map(|s| s.kind);
     let mut selected = false;
     match target.task {
         Task::Select | Task::Load => {
@@ -546,8 +609,16 @@ fn choose(game: &mut Session, row: u64, deed: &Deed, reload: bool) -> Result<Ste
                 matches!(game.mission.last, Some((Outcome::Poured(_), _))),
                 "cannot pour this liquid"
             );
+            if target.task == Task::Refill {
+                game.tell(reloaded(&game.mission.world, target.kind, None, true));
+            }
             return Ok(Step::Then(After::Map));
         }
+    }
+    if matches!(target.task, Task::Load | Task::InsertCell) && !selected {
+        let message = reloaded(world, target.kind, single, false);
+        game.tell(message);
+        return Ok(Step::Then(After::Map));
     }
     let elapsed = seconds(world.elapsed_moves() - before);
     let ko = kind_name(Language::Ko, world, target.kind);
@@ -578,7 +649,62 @@ fn choose(game: &mut Session, row: u64, deed: &Deed, reload: bool) -> Result<Ste
     Ok(Step::Then(After::Map))
 }
 
+impl Session<'_> {
+    /// BN `reload_item` and `unload` after the choice of the item. Only a
+    /// choice that is left opens a menu: a part, the ammunition or a vessel.
+    pub(in crate::controls) fn reload_target(&mut self, host: u64, reload: bool) -> Result<()> {
+        let def = if reload { &RELOAD } else { &UNLOAD };
+        let world = &self.mission.world;
+        let mut found = targets(world, reload);
+        found.retain(|t| t.host == host);
+        let [target] = found.as_slice() else {
+            ensure!(!found.is_empty(), "no such target");
+            self.open_panel(def.id)?;
+            self.panel.pages.push(Page {
+                key: HOST | host,
+                row: NO_ROW,
+            });
+            return Ok(());
+        };
+        let mut row = target.id;
+        if target.task == Task::Load {
+            match sources(world, target).as_slice() {
+                [] => {
+                    let ko = kind_name(Language::Ko, world, target.kind);
+                    let en = kind_name(Language::En, world, target.kind);
+                    let message = Message::new(
+                        Tone::Plain,
+                        &format!("{ko}에 넣을 탄약이나 탄창이 없습니다!"),
+                        &format!("You don't have any ammunition to reload your {en}!"),
+                    );
+                    self.cancel();
+                    self.tell(message);
+                    return Ok(());
+                }
+                [only] => {
+                    row = pair(target.id, only.id).context("no such source")?;
+                    if self.ask_to_eject(row)? {
+                        return Ok(());
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.begin(def.id, row, Deed::Act('.'))
+    }
+}
+
 impl PanelMenu {
+    /// Esc leaves the menu that followed the choice of an item, as in BN.
+    /// The first list of this panel only stands behind it.
+    pub(in crate::controls) fn follows_item_choice(&self) -> bool {
+        match self.pages.as_slice() {
+            [_] if self.id == RELOAD.id || self.id == UNLOAD.id => true,
+            [page] => self.id == uses::PANEL.id && uses::page_item(page.key).is_some(),
+            _ => false,
+        }
+    }
+
     /// Do not resume a quantity prompt on a different gun or pack, even if
     /// both items have the same translated names.
     pub(in crate::controls) fn valid_ammo_view(&self, game: &Session) -> bool {
@@ -589,9 +715,21 @@ impl PanelMenu {
             return false;
         }
         let world = &game.mission.world;
-        let targets = targets(world, self.id == RELOAD.id);
         let edit = self.edit.as_ref().filter(|edit| !edit.is_filter());
-        match self.pages.as_slice() {
+        if let Some(pair) = self.ejection_pair() {
+            return edit.is_none() && ejection::valid(self, world, pair);
+        }
+        let targets = targets(world, self.id == RELOAD.id);
+        let (host, pages) = match self.pages.as_slice() {
+            [first, rest @ ..] if host_of(first.key).is_some() => (host_of(first.key), rest),
+            pages => (None, pages),
+        };
+        let mut targets = targets;
+        targets.retain(|t| host.map_or(true, |host| t.host == host));
+        if host.is_some() && targets.is_empty() {
+            return false;
+        }
+        match pages {
             [] => {
                 edit.is_none()
                     && self

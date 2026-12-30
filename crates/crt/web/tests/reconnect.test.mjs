@@ -331,6 +331,91 @@ test('a fresh LOOK pointer overrides an unacknowledged zoom even on the old focu
   }
 });
 
+function pickupFrame({ id = '18446744073709551615', marked = 4, quantity = 0 } = {}) {
+  const row = { id, name: 'nail', source: 'ground', category: 'Parts', quantity: '×4',
+    weight_mg: 16000, volume_ml: 10, selection: { hotkey: 'a', units: 4, marked },
+    pick: { cmd: 'action', id: 'pickup/toggle/' + id } };
+  return welcome('player', { mode: 'nearby', map: false, inventory: {
+    title: 'Pick up', filter: '', selected: 0, offset: 0, total: 1, rows: [row],
+    pickup: { marked, quantity, prefix: null, cargo: null },
+  } });
+}
+
+/// Keep a quantity draft local until Apply. Delay the response and try a
+/// second tap, then deliver a refusal and correct the original mark.
+test('touch pickup sends one count for the physical stack and can retry a refusal', async t => {
+  const app = await client(t);
+  const socket = app.open();
+  const screen = app.elements.get('screen-modal');
+  const button = cls => screen.querySelector('.pickup-' + cls);
+  const commands = () => socket.sent.filter(m => m.type === 'command').map(m => m.command);
+  socket.receive(pickupFrame());
+  button('quantity').emit('click');
+  assert(button('amount')?.open, 'touch must open a quantity control');
+  const input = button('count');
+  assert.equal(input.inputMode, 'numeric');
+  assert.equal(input.value, '4');
+  button('less').emit('click');
+  button('less').emit('click');
+  assert.equal(input.value, '2');
+  assert.deepEqual(commands(), []);
+  const apply = button('apply');
+  apply.emit('click');
+  apply.emit('click');
+  const pick = { cmd: 'action', id: 'pickup/quantity/18446744073709551615/2' };
+  assert.deepEqual(commands(), [pick]);
+  // Disabling the last control can move focus to the page. These keys
+  // must not confirm, cancel or navigate the list behind the dialog.
+  for (const key of ['Enter', 'Escape', 'ArrowDown']) app.key(key);
+  assert.deepEqual(commands(), [pick]);
+  socket.receive({ type: 'refused', code: 'not_now', snapshot: pickupFrame().snapshot });
+  apply.emit('click');
+  assert.deepEqual(commands(), [pick], 'a detached control cannot submit');
+  button('quantity').emit('click');
+  assert.equal(button('count').value, '4');
+  button('less').emit('click');
+  button('apply').emit('click');
+  assert.deepEqual(commands(), [pick, { ...pick, id: 'pickup/quantity/18446744073709551615/3' }]);
+  socket.receive({ type: 'snapshot', reply: 'done', snapshot: pickupFrame({ marked: 3 }).snapshot });
+  assert(!button('amount')?.open);
+  app.key('ArrowDown');
+  assert.deepEqual(commands().at(-1), { cmd: 'action', id: 'pickup/key/j' });
+});
+
+/// A touch draft starts with the pending keyboard count. Invalid input,
+/// Cancel and replacing the stack under an old dialog must send no command.
+test('pickup validates the draft and drops it on cancel or a changed item', async t => {
+  const app = await client(t);
+  const socket = app.open();
+  const screen = app.elements.get('screen-modal');
+  const button = cls => screen.querySelector('.pickup-' + cls);
+  socket.receive(pickupFrame({ quantity: 2 }));
+  button('quantity').emit('click');
+  const input = button('count');
+  assert.equal(input.value, '2');
+  for (const value of ['', '0', '5', '-1', '2.5', '2e0', ' 1']) {
+    input.value = value;
+    input.emit('input');
+    assert(button('apply').disabled, value);
+    button('apply').emit('click');
+  }
+  input.value = '1';
+  input.emit('input');
+  assert(button('less').disabled);
+  for (let i = 0; i < 3; i++) button('more').emit('click');
+  assert.equal(input.value, '4');
+  assert(button('more').disabled);
+  button('cancel').emit('click');
+  assert(!button('amount').open);
+  socket.receive({ type: 'snapshot', reply: 'done', snapshot: pickupFrame().snapshot });
+  button('quantity').emit('click');
+  button('less').emit('click');
+  const old = button('apply');
+  socket.receive({ type: 'snapshot', reply: 'done', snapshot: pickupFrame({ id: '2' }).snapshot });
+  old.emit('click');
+  assert.deepEqual(socket.sent.filter(m => m.type === 'command'), []);
+});
+
 /// A pending direction also moves the cursor. A held zoom with no
 /// new pointer input must leave that move in the server's hands.
 test('LOOK distinguishes a fresh pointer from a held zoom after a direction', async t => {
@@ -758,6 +843,53 @@ test('travel consumes held overmap keys before restoring gameplay bindings', asy
   assert.deepEqual(commands().slice(-2), [{ cmd: 'action', id: 'examine' }, { cmd: 'action', id: 'wear' }]);
 });
 
+/// Pause the real stride timer during an overmap stop question. Keep No
+/// focused across redraws and never send an old button's answer twice.
+test('overmap stop asks once and resumes the same route only after No', async t => {
+  const app = await client(t, { keymap: 'bn' });
+  const socket = app.open();
+  const frame = confirm_stop => welcome('player', { status: {
+    route: { moving: confirm_stop == null, confirm_stop, stop_question: `Stop ${confirm_stop}?`, steps: [{ x: 4, y: 4 }] },
+  } });
+  const show = serial => socket.receive({ type: 'snapshot', snapshot: frame(serial).snapshot });
+  const dialog = () => app.elements.get('screen-modal').querySelector('.om-travel-dialog');
+  const commands = () => socket.sent.filter(m => m.type === 'command').map(m => m.command);
+  socket.receive(frame());
+  assert.equal(app.timers.size, 1);
+  app.key('Escape');
+  assert.deepEqual(commands(), [{ cmd: 'stop' }]);
+  assert.equal(app.timers.size, 0);
+  show(7);
+  const first = dialog();
+  assert(first?.open);
+  assert.equal(first.querySelector('.dialog-title').textContent, 'Stop 7?', 'the server names the reason');
+  const [yes, no] = first.querySelector('.om-note-actions').children;
+  assert.equal(document.activeElement, no);
+  show(7);
+  assert.equal(dialog(), first);
+  assert.equal(app.timers.size, 0);
+  no.emit('click');
+  yes.emit('click');
+  assert.deepEqual(commands().slice(1), [{ cmd: 'answer_stop', serial: 7, yes: false }]);
+  assert.equal(app.timers.size, 0);
+  show();
+  assert.equal(first.open, false);
+  assert.equal(dialog(), null);
+  assert.equal(app.timers.size, 1);
+  app.key('Escape');
+  show(8);
+  yes.emit('click');
+  dialog().emit('keydown', {
+    key: 'Y', code: 'KeyY', shiftKey: true, preventDefault() {}, stopPropagation() {},
+  });
+  assert.deepEqual(commands().slice(2), [{ cmd: 'stop' }, { cmd: 'answer_stop', serial: 8, yes: true }]);
+  socket.receive({ type: 'snapshot', snapshot: welcome().snapshot });
+  assert.equal(dialog(), null);
+  assert.equal(app.timers.size, 0);
+  app.key('y', { code: 'KeyY', repeat: true });
+  assert.equal(commands().length, 4, 'holding the answer must not move diagonally');
+});
+
 /// Deliver a travel question to the actual client, disconnect while it
 /// is open and make sure the answer cannot become a movement on return.
 test('travel confirmation waits for a welcome and consumes a held answer across the map change', async t => {
@@ -816,6 +948,74 @@ test('travel confirmation waits for a welcome and consumes a held answer across 
   assert.equal(restored.sent.length, before);
   app.key('y', { code: 'KeyY' });
   assert.equal(restored.sent.length, before + 1);
+});
+
+async function recipeFilter(t, filter = '') {
+  const app = await client(t, { keymap: 'bn' });
+  const socket = app.open();
+  const modal = app.elements.get('screen-modal');
+  modal.querySelectorAll = () => [];
+  const recipes = { tabs: [], subcategories: [], rows: [], filter, total: 0 };
+  const frame = welcome('player', { mode: 'crafting', map: false, editing: true, recipes });
+  socket.receive(frame);
+  await Promise.resolve();
+  return { app, socket, modal, frame, field: modal.querySelector('.recipe-search') };
+}
+
+/// Open the recipe filter without clicking. The browser needs a focused
+/// field to paste or compose Korean, and Enter during composition must
+/// leave the filter open until the player submits the finished text.
+test('the recipe filter accepts Korean input as soon as it opens', async t => {
+  const { socket, modal, frame, field } = await recipeFilter(t);
+  assert.equal(document.activeElement, field);
+  const enter = extra => field.emit('keydown', { key: 'Enter', preventDefault() {}, stopPropagation() {}, ...extra });
+  field.emit('compositionstart');
+  field.value = '못';
+  field.emit('input');
+  socket.receive({ type: 'snapshot', snapshot: frame.snapshot });
+  assert.equal(modal.querySelector('.recipe-search'), field);
+  enter({ isComposing: true, keyCode: 229 });
+  field.emit('compositionend');
+  assert.equal(modal.querySelector('.edit-count').textContent, '3/64');
+  assert(!socket.sent.some(msg => msg.type === 'command'));
+  enter();
+  assert.deepEqual(socket.sent.at(-1).command, { cmd: 'submit_edit', editor: 'crafting', previous: '', text: '못' });
+});
+
+/// A plain letter at the end of the current filter updates the results
+/// immediately. The browser still owns a paste and edits to its local draft.
+test('the focused recipe filter keeps live desktop typing', async t => {
+  const { app, socket, field } = await recipeFilter(t, 'nail');
+  const key = (key, extra = {}) => app.key(key, { target: field, ...extra });
+  field.selectionStart = field.selectionEnd = 4;
+  key('v', { ctrlKey: true });
+  key('Process', { isComposing: true, code: 'KeyA' });
+  field.selectionStart = 0;
+  key('x');
+  field.selectionStart = field.selectionEnd = 2;
+  key('a');
+  field.value = '못';
+  field.selectionStart = field.selectionEnd = 1;
+  key('a');
+  field.value = 'nail';
+  field.selectionStart = field.selectionEnd = 4;
+  key('b');
+  // Submit before the server echoes the letter. Keep it in the final query.
+  field.emit('keydown', { key: 'Enter', preventDefault() {}, stopPropagation() {} });
+  assert.deepEqual(socket.sent.filter(msg => msg.type === 'command').map(msg => msg.command), [
+    { cmd: 'press', key: { char: 'b' } },
+    { cmd: 'press', key: 'enter' },
+  ]);
+});
+
+/// A delayed Escape closes the filter. Sending a raw Enter behind it
+/// would activate the first recipe instead of submitting a text field.
+test('an unanswered recipe cancellation does not turn Enter into a craft command', async t => {
+  const { socket, field } = await recipeFilter(t);
+  const key = key => field.emit('keydown', { key, preventDefault() {}, stopPropagation() {} });
+  key('Escape');
+  key('Enter');
+  assert.deepEqual(socket.sent.filter(msg => msg.type === 'command').map(msg => msg.command), [{ cmd: 'back' }]);
 });
 
 /// A submit between reconnect and welcome must leave the draft editable.

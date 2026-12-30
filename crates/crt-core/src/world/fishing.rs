@@ -147,12 +147,12 @@ fn species(data: &Catalog) -> Vec<&str> {
 }
 
 fn not_here() -> Words {
-    Words::new("여기서는 낚시할 수 없습니다.", "You can't fish there!")
+    Words::new("그곳에서는 물고기를 낚을 수 없다!", "You can't fish there!")
 }
 
 fn mounted() -> Words {
     Words::new(
-        "탄 채로는 할 수 없습니다.",
+        "탑승 중에는 할 수 없습니다.",
         "You cannot do that while mounted.",
     )
 }
@@ -424,7 +424,7 @@ fn fish_on(world: &mut World<'_>, work: &mut Work, moves: u32, last: bool) -> Re
     }
     if notes.grade == 0 {
         return Ok(Flow::Stop(Words::new(
-            "지금 여기서 낚시하는 것은 소용없습니다.",
+            "지금 여기서 낚시하는건 아무 소용도 없다는걸 깨달아 그만둡니다.",
             "You realize fishing here at the moment is pointless, and stop.",
         )));
     }
@@ -556,7 +556,7 @@ impl World<'_> {
         }
         if self.oxygen().is_some() {
             return Some(Words::new(
-                "물속에서는 할 수 없습니다.",
+                "수중에서는 할 수 없습니다.",
                 "You can't do that while underwater.",
             ));
         }
@@ -569,7 +569,7 @@ impl World<'_> {
 
 fn no_bait() -> Words {
     Words::new(
-        "미끼 없이 통발에 들어올 만큼 어리석은 물고기는 없습니다.",
+        "물고기는 미끼도 없는데 낚일 만큼 멍청하지 않습니다.",
         "Fish are not foolish enough to go in here without bait.",
     )
 }
@@ -682,7 +682,7 @@ fn trap_finish(world: &mut World<'_>, work: &mut Work) -> Result<super::work::Fi
     world.set_fish_trap(trap, at);
     Ok(super::work::Finish {
         said: vec![Words::new(
-            "통발을 놓았습니다. 세 시간쯤 뒤면 물고기가 들어 있을지도 모릅니다.",
+            "통발을 설치했습니다. 세 시간쯤 지나면 물고기가 잡혀있을지도 모릅니다.",
             "You place the fish trap, in three hours or so you may catch some fish.",
         )],
         next: None,

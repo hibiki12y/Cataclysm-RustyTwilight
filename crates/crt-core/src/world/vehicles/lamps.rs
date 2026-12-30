@@ -74,6 +74,8 @@ fn current(def: &PartDefinition) -> Option<Current> {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Spread {
+    /// A cone of 45 degrees.
+    Narrow,
     /// A cone of 90 degrees.
     Quarter,
     Half,
@@ -94,6 +96,8 @@ impl Beam {
         shape.length(dx.unsigned_abs() as u16, dy.unsigned_abs() as u16) <= self.reach
             && match self.spread {
                 Spread::Circle => true,
+                // tan 22.5° = 0.4142
+                Spread::Narrow => ahead * 4142 >= (dy * hx - dx * hy).abs() * 10_000,
                 Spread::Half => ahead >= 0,
                 Spread::Quarter => ahead >= (dy * hx - dx * hy).abs(),
             }
@@ -112,12 +116,21 @@ fn reach(bonus: f64) -> u16 {
         .unwrap_or(0)
 }
 
-pub(super) fn beam(def: &PartDefinition) -> Beam {
-    let has = |flag| def.flags.contains(flag);
+/// BN `vpart_info::bonus`: how bright the lamp is.
+pub(super) fn power(def: &PartDefinition) -> f64 {
     let bonus = def.extra.get::<f64>("bonus").ok().flatten();
+    bonus.unwrap_or(0.0)
+}
+
+/// `narrow` gives a plain headlight the width of BN's `arc_width`. Older worlds
+/// light a quarter of the circle with every cone.
+pub(super) fn beam(def: &PartDefinition, narrow: bool) -> Beam {
+    let has = |flag| def.flags.contains(flag);
     Beam {
-        reach: reach(bonus.unwrap_or(0.0)),
-        spread: if has("CONE_LIGHT") || has("WIDE_CONE_LIGHT") {
+        reach: reach(power(def)),
+        spread: if narrow && has("CONE_LIGHT") {
+            Spread::Narrow
+        } else if has("CONE_LIGHT") || has("WIDE_CONE_LIGHT") {
             Spread::Quarter
         } else if has("HALF_CIRCLE_LIGHT") {
             Spread::Half
@@ -252,20 +265,24 @@ mod tests {
         }
     }
 
-    /// A cone lights 45 degrees to each side of the heading, a half circle
+    /// A headlight lights 22 degrees to each side of the heading (three squares
+    /// ahead and one aside, not two and one), a wide one 45, a half circle
     /// everything that is not behind, a circle all around; none beyond the
     /// reach. Ask squares ahead, beside, behind and too far.
     #[test]
     fn each_spread_covers_its_side() {
         let at =
             |spread, square| Beam { reach: 3, spread }.covers(square, [1, 0], Distance::Square);
-        for (square, quarter, half, circle) in [
-            ([3, 0], true, true, true),
-            ([2, 2], true, true, true),
-            ([0, 1], false, true, true),
-            ([-1, 0], false, false, true),
-            ([4, 0], false, false, false),
+        for (square, narrow, quarter, half, circle) in [
+            ([3, 0], true, true, true, true),
+            ([3, 1], true, true, true, true),
+            ([2, 1], false, true, true, true),
+            ([2, 2], false, true, true, true),
+            ([0, 1], false, false, true, true),
+            ([-1, 0], false, false, false, true),
+            ([4, 0], false, false, false, false),
         ] {
+            assert_eq!(at(Spread::Narrow, square), narrow, "{square:?}");
             assert_eq!(at(Spread::Quarter, square), quarter, "{square:?}");
             assert_eq!(at(Spread::Half, square), half, "{square:?}");
             assert_eq!(at(Spread::Circle, square), circle, "{square:?}");

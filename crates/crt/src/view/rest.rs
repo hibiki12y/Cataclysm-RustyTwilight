@@ -78,7 +78,7 @@ impl Language {
 
     fn moon(self, phase: u8) -> &'static str {
         match phase {
-            0 => self.text("삭", "New moon"),
+            0 => self.text("합삭", "New moon"),
             1 => self.text("초승달", "Waxing crescent"),
             2 => self.text("상현달", "First quarter"),
             3 => self.text("차오르는 달", "Waxing gibbous"),
@@ -322,7 +322,7 @@ impl View {
                     )
                 } else if session.sleeping && game.world.sleep_rules() {
                     tr(
-                        "소리, 빛, 추위와 통증에도 깹니다.",
+                        "소리, 빛, 추위와 고통에도 깹니다.",
                         "Noise, light, cold and pain wake you.",
                     )
                 } else if session.sleeping {

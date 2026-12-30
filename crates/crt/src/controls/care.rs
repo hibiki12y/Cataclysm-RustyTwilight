@@ -2,16 +2,18 @@
 //! regulator of a diving tank, the oxygen bottle, the blood draw kit, a
 //! camera's storage and pet food for a person. The words are BN's.
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, Context, Result};
 use crt_core::{
     BloodDraw, Direction, Item, OxygenEffect, Point, ResidentFeedingOutcome, TowelOutcome, World,
 };
 
 use super::{
+    gadget_uses,
     panels::{Deed, Step},
+    uses::questions::Question,
     Session,
 };
-use crate::{messages::Message, view::marks::Tone};
+use crate::{messages::Message, view::marks::Tone, view::names::said_name, view::Language};
 
 /// Whether `choose` takes the action.
 pub(super) fn handles(action: &str) -> bool {
@@ -21,13 +23,14 @@ pub(super) fn handles(action: &str) -> bool {
     )
 }
 
-fn name(world: &World, kind: Item) -> String {
-    let def = world.item_definition(kind);
-    def.map_or(world.item_id(kind), |def| &def.name).to_owned()
+/// The Korean and the English name of an item for the message log.
+pub(super) fn names(world: &World, kind: Option<Item>) -> [String; 2] {
+    [Language::Ko, Language::En].map(|language| {
+        kind.map_or_else(String::new, |kind| {
+            said_name(language, world, kind).to_owned()
+        })
+    })
 }
-
-/// The key that draws one's own blood although a body lies here.
-pub(crate) const OWN_BLOOD: char = 'o';
 
 /// Erase the photographs of a camera.
 pub(super) fn wipe(game: &mut Session, item: u64, deed: &Deed) -> Result<Step> {
@@ -45,8 +48,8 @@ pub(super) fn wipe(game: &mut Session, item: u64, deed: &Deed) -> Result<Step> {
 
 /// Pet food for a person: first the square, as BN's choice of a target.
 fn feed(game: &mut Session, item: u64, deed: &Deed) -> Result<Step> {
-    let world = &mut game.mission.world;
-    let at: Point = match *deed {
+    let world = &game.mission.world;
+    let at = match *deed {
         Deed::Square(at) => at,
         Deed::Act('.') => {
             return Ok(Step::Square {
@@ -55,6 +58,15 @@ fn feed(game: &mut Session, item: u64, deed: &Deed) -> Result<Step> {
         }
         _ => return Err(anyhow!("no such action")),
     };
+    if world.npc_at(at).is_none() {
+        return Err(anyhow!("no resident there"));
+    }
+    gadget_uses::ask_page_at(Question::FeedPerson, item, at).context("too many items")
+}
+
+/// Put the pet food into the mouth of the person on the square.
+pub(super) fn feed_person(game: &mut Session, item: u64, at: Point) -> Result<Step> {
+    let world = &mut game.mission.world;
     let player = world.player();
     let dir = Direction::ALL
         .into_iter()
@@ -62,22 +74,21 @@ fn feed(game: &mut Session, item: u64, deed: &Deed) -> Result<Step> {
         .ok_or_else(|| anyhow!("choose an adjacent square"))?;
     let kind = world.instance(item).map(|it| it.kind);
     let kind = world.contents(item).map(|c| c.kind).or(kind);
-    let food = kind.map_or_else(String::new, |kind| name(world, kind));
+    let [food_ko, food] = names(world, kind);
     let person = world
         .npc_at(at)
         .map_or_else(String::new, |n| n.name.clone());
-    // The choice of the square is the answer to BN's question.
     let message = match world.offer_resident_pet_food(dir, item, true)? {
         ResidentFeedingOutcome::Tolerated => Message::new(
             Tone::Plain,
-            &format!("{person}의 입에 {food}을(를) 넣었습니다. \"다시는 주지 마.\""),
+            &format!("{person}의 입에 {food_ko}을(를) 넣었습니다. \"다시는 주지 마.\""),
             &format!(
                 "You put your {food} into {person}'s mouth!  \"Okay, but please, don't give me this again...\""
             ),
         ),
         ResidentFeedingOutcome::Angered => Message::new(
             Tone::Warn,
-            &format!("{person}이(가) {food}을(를) 손에서 쳐냈습니다!"),
+            &format!("{person}이(가) {food_ko}을(를) 손에서 쳐냈습니다!"),
             &format!("{person} knocks the {food} out from your hand!"),
         ),
         ResidentFeedingOutcome::Declined => return Err(anyhow!("nothing was offered")),
@@ -117,26 +128,32 @@ fn blood(drawn: BloodDraw) -> Message {
         ),
         _ => (
             Tone::Warn,
-            "자신의 피를 뽑았습니다.",
+            "스스로의 피를 뽑아냅니다...",
             "You drew your own blood…",
         ),
     };
     Message::new(tone, ko, en)
 }
 
+/// Draw blood from the body here, or from the survivor.
+pub(super) fn draw_blood(game: &mut Session, item: u64, from_corpse: bool) -> Result<Step> {
+    let message = blood(game.mission.world.draw_blood(item, from_corpse)?);
+    game.tell(message);
+    Ok(Step::Changed)
+}
+
 pub(super) fn choose(game: &mut Session, item: u64, action: &str, deed: &Deed) -> Result<Step> {
     if action == "PETFOOD" {
         return feed(game, item, deed);
     }
-    let own = action == "BLOOD_DRAW" && *deed == Deed::Act(OWN_BLOOD);
-    if *deed != Deed::Act('.') && !own {
+    if *deed != Deed::Act('.') {
         return Err(anyhow!("no such action"));
     }
     let world = &mut game.mission.world;
     let kind = world.instance(item).map(|it| it.kind);
-    let item_name = kind.map_or_else(String::new, |kind| name(world, kind));
+    let [name_ko, name] = names(world, kind);
     let message = match action {
-        "TOWEL" => towel(world.use_towel(item)?, &item_name),
+        "TOWEL" => towel(world.use_towel(item)?, [&name_ko, &name]),
         "DIVE_TANK" => {
             let on = world
                 .use_dive_tank(item)
@@ -144,14 +161,14 @@ pub(super) fn choose(game: &mut Session, item: u64, action: &str, deed: &Deed) -
             if on {
                 Message::new(
                     Tone::Good,
-                    &format!("{item_name}: 조절기를 켰습니다."),
-                    &format!("You turn on the {item_name}."),
+                    &format!("{name_ko}: 조절기를 켰습니다."),
+                    &format!("You turn on the {name}."),
                 )
             } else {
                 Message::new(
                     Tone::Plain,
-                    &format!("{item_name}: 조절기를 끄고 뗐습니다."),
-                    &format!("You turn off the regulator and remove the {item_name}."),
+                    &format!("{name_ko}: 조절기를 끄고 뗐습니다."),
+                    &format!("You turn off the regulator and remove the {name}."),
                 )
             }
         }
@@ -159,11 +176,11 @@ pub(super) fn choose(game: &mut Session, item: u64, action: &str, deed: &Deed) -
             let effect = world
                 .use_oxygen_bottle(item)
                 .map_err(|_| anyhow!("the bottle cannot be used now"))?;
-            breath(effect, &item_name)
+            breath(effect, [&name_ko, &name])
         }
         "BLOOD_DRAW" => {
-            let corpse = !own && world.can_draw_corpse_blood();
-            blood(world.draw_blood(item, corpse)?)
+            let corpse = world.blood_corpse().is_some();
+            return draw_blood(game, item, corpse);
         }
         _ => return Err(anyhow!("no such action")),
     };
@@ -171,43 +188,43 @@ pub(super) fn choose(game: &mut Session, item: u64, action: &str, deed: &Deed) -
     Ok(Step::Changed)
 }
 
-fn towel(outcome: TowelOutcome, towel: &str) -> Message {
+fn towel(outcome: TowelOutcome, [towel_ko, towel]: [&str; 2]) -> Message {
     let (tone, ko, en) = match outcome {
         TowelOutcome::AlreadyWet => (
             Tone::Warn,
-            format!("{towel}: 너무 젖어 더 닦을 수 없습니다."),
+            format!("{towel_ko}: 너무 젖어 더 닦을 수 없습니다."),
             format!("That {towel} is too wet to soak up any more liquid!"),
         ),
         TowelOutcome::CleanedEffects => (
             Tone::Good,
-            format!("{towel}(으)로 몸을 닦아 점액투성이가 되었습니다."),
+            format!("{towel_ko}(으)로 몸을 닦아 점액투성이가 되었습니다."),
             format!("You use the {towel} to clean yourself off, saturating it with slime!"),
         ),
         TowelOutcome::Dried => (
             Tone::Good,
-            format!("{towel}(으)로 몸을 말렸습니다."),
+            format!("{towel_ko}(으)로 몸을 말렸습니다."),
             format!("You use the {towel} to dry off, saturating it with water!"),
         ),
         TowelOutcome::AlreadyDry => (
             Tone::Plain,
-            format!("이미 말라 있어 {towel}은(는) 소용없습니다."),
+            format!("이미 말라 있어 {towel_ko}은(는) 소용없습니다."),
             format!("You are already dry, the {towel} does nothing."),
         ),
     };
     Message::new(tone, &ko, &en)
 }
 
-fn breath(effect: OxygenEffect, bottle: &str) -> Message {
+fn breath(effect: OxygenEffect, [bottle_ko, bottle]: [&str; 2]) -> Message {
     let (ko, en) = match effect {
         OxygenEffect::ClearedSmoke => ("연기가 가셨습니다.", "The smoke clears."),
         OxygenEffect::ClearedTeargas => ("최루 가스가 가셨습니다.", "The tear gas clears."),
         OxygenEffect::ClearedAsthma => ("천식이 가라앉았습니다.", "Your asthma eases."),
         OxygenEffect::Stimulated => ("정신이 맑아집니다.", "You feel more alert."),
-        OxygenEffect::PainkillerOnly => ("통증이 덜합니다.", "The pain eases."),
+        OxygenEffect::PainkillerOnly => ("고통이 덜합니다.", "The pain eases."),
     };
     Message::new(
         Tone::Good,
-        &format!("{bottle}에서 깊이 들이쉽니다. {ko}"),
+        &format!("{bottle_ko}에서 깊이 들이쉽니다. {ko}"),
         &format!("You breathe deeply from the {bottle}. {en}"),
     )
 }
@@ -290,6 +307,12 @@ pub(crate) mod tests {
         assert!(packed(&frame).contains(&packed(text)), "{text}\n{frame}");
     }
 
+    /// The log also keeps the Korean words, with BN's name of the item.
+    fn said_in_korean(game: &Session, text: &str) {
+        let mut log = game.history.rows();
+        assert!(log.any(|(_, it)| it.message.text(Language::Ko).contains(text)));
+    }
+
     /// Every frame fits both sizes and languages and holds the text.
     pub(crate) fn check_frames(game: &Session, shown: [&str; 2]) {
         let packed = |text: &str| text.split_whitespace().collect::<String>();
@@ -325,6 +348,7 @@ pub(crate) mod tests {
         let row = row_of(&game, towel, "TOWEL");
         pick(&mut table, row, &mut game);
         said(&game, "You are already dry, the towel does nothing.");
+        said_in_korean(&game, "이미 말라 있어 수건은(는) 소용없습니다.");
 
         let uses = game.mission.world.item_uses();
         let soaked = uses.iter().find(|it| it.item == wet).unwrap();
@@ -342,6 +366,7 @@ pub(crate) mod tests {
         pick(&mut table, row_of(&game, tank, "DIVE_TANK"), &mut game);
         assert_eq!(game.mission.world.active_dive_tank(), Some(tank));
         said(&game, "You turn on the small scuba tank.");
+        said_in_korean(&game, "소형 스쿠버 탱크: 조절기를 켰습니다.");
         let mut game = reload(&game);
         assert_eq!(game.mission.world.active_dive_tank(), Some(tank));
         let mut table = Table::new(&game);
@@ -355,6 +380,7 @@ pub(crate) mod tests {
         assert_eq!(game.mission.world.tool_charges(bottle), Some(before - 1));
         assert!(game.mission.world.elapsed_moves() > then);
         said(&game, "You breathe deeply from the oxygen tank.");
+        said_in_korean(&game, "산소 탱크에서 깊이 들이쉽니다.");
 
         let (mut again, _) = self::game(&items);
         again.replay(&game.commands).unwrap();
@@ -377,13 +403,17 @@ mod more_tests {
     use super::tests::{check_frames, game, pick, reload, row_of, said};
     use super::*;
     use crate::{
-        client::tests::{assert_same, Table},
+        client::{
+            tests::{assert_same, Table},
+            Input,
+        },
         controls::{panels::Deed, uses::PANEL},
     };
     use crt_core::{Direction, CAMERA_WIPE_SLOT};
 
-    /// Without a body the kit draws the survivor's own blood into its tube,
-    /// and a full tube says so. The history replays to the same game.
+    /// Without a body the kit asks for the survivor's own blood, as BN does. No
+    /// is chosen first and draws nothing. Yes fills the tube, and a full tube
+    /// says so. The history replays to the same game.
     #[test]
     fn the_kit_draws_blood_from_the_menu() {
         let (mut game, ids) = game(&["vacutainer"]);
@@ -393,6 +423,12 @@ mod more_tests {
         let mut table = Table::new(&game);
         let row = row_of(&game, ids[0], "BLOOD_DRAW");
         pick(&mut table, row, &mut game);
+        check_frames(&game, ["자신의 피를 뽑습니까?", "Draw your own blood?"]);
+        table.press(Input::Enter, &mut game);
+        assert!(game.panel().is_none());
+        assert!(game.mission.world.contents(ids[0]).is_none());
+        pick(&mut table, row, &mut game);
+        table.press(Input::Char('y'), &mut game);
         said(&game, "You drew your own blood");
         assert!(game.mission.world.contents(ids[0]).is_some());
         let game_again = reload(&game);
@@ -445,8 +481,8 @@ mod more_tests {
     }
 
     /// Pet food is offered only when a person stands beside the survivor. The
-    /// menu asks for the square, the food is used up and the history replays
-    /// to the same game.
+    /// menu asks for the square and then BN's question, which starts on No. Yes
+    /// uses the food up, and the history replays to the same game.
     #[test]
     fn pet_food_is_put_into_a_persons_mouth() {
         let offered = |game: &Session, item: u64| {
@@ -474,10 +510,21 @@ mod more_tests {
             .position;
         let row = row_of(&game, food, "PETFOOD");
         game.open_panel(PANEL.id).unwrap();
-        check_frames(&game, ["정말 사람에게", "Really feed a person?"]);
-        game.choose(PANEL.id, row, Deed::Act('.')).unwrap();
-        game.choose(PANEL.id, row, Deed::Square(at)).unwrap();
-        assert!(game.mission.world.instance(food).is_none());
+        let mut table = Table::new(&game);
+        for (key, left) in [(Input::Enter, true), (Input::Char('y'), false)] {
+            if !left {
+                // The log keeps the answer No, and a replay does not know it.
+                (game, _) = self::game(&["dogfood"]);
+            }
+            game.open_panel(PANEL.id).unwrap();
+            game.choose(PANEL.id, row, Deed::Act('.')).unwrap();
+            game.choose(PANEL.id, row, Deed::Square(at)).unwrap();
+            let asked = ["정말 사람에게", "Are you sure you want to feed a person"];
+            check_frames(&game, asked);
+            table.press(key, &mut game);
+            assert!(game.panel().is_none());
+            assert_eq!(game.mission.world.instance(food).is_some(), left);
+        }
         let history = game.commands.clone();
         let (mut again, _) = self::game(&["dogfood"]);
         again.replay(&history).unwrap();

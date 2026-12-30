@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { waitFor } from './web-browser.mjs';
 
-export async function checkBnWait(page, messages) {
+function controls(page, messages) {
   const current = () => messages.at(-1).snapshot;
   const time = () => {
     const { day, hour, minute, second } = current().hud.clock;
@@ -16,6 +16,11 @@ export async function checkBnWait(page, messages) {
     assert.notEqual(messages.at(-1).reply, 'refused', key);
   };
   const keys = () => current().list.rows.map(row => row.cells[0]).join('');
+  return { current, time, press, keys };
+}
+
+export async function checkBnWait(page, messages) {
+  const { current, time, press, keys } = controls(page, messages);
   const open = async key => {
     await press('|');
     assert.equal(current().list.id, 'wait');
@@ -47,6 +52,31 @@ export async function checkBnWait(page, messages) {
   assert.equal(time() - start, 10 + 2 * 3600);
   await open('w');
   await press('3');
+  assert.equal(current().list?.id, 'interrupted');
+  assert.equal(keys(), 'YNMI');
+  await modal.filter({ hasText: 'Your alarm is going off. Stop waiting?' }).waitFor();
+  const ring = time();
+  assert.equal(ring - start, 10 + 2 * 3600 + 30 * 60);
+  await press('y');
   assert.equal(current().mode, 'move');
-  assert.equal(time() - start, 10 + 2 * 3600 + 30 * 60);
+  assert.equal(time(), ring);
+}
+
+// The older numbered menu is still used in a BN import. Each No resumes
+// the same wait. Ignore must spend only the time left on its original clock.
+export async function checkImportedWait(page, messages) {
+  const { current, time, press, keys } = controls(page, messages);
+  const start = time();
+  await press('|');
+  assert.equal(current().mode, 'rest');
+  for (const [key, elapsed] of [['2', 1], ['n', 2]]) {
+    await press(key);
+    assert.equal(current().list?.id, 'interrupted');
+    assert.equal(keys(), 'YNMI');
+    assert.equal(time() - start, elapsed);
+    await page.locator('#list-modal').filter({ hasText: 'The light turret is dangerously close! Stop waiting?' }).waitFor();
+  }
+  await press('i');
+  assert.equal(current().mode, 'move');
+  assert.equal(time() - start, 300);
 }

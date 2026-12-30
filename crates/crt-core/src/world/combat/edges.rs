@@ -91,7 +91,7 @@ impl<'a> World<'a> {
                 || self.zones.parked[&id]
                     .monsters
                     .iter()
-                    .any(|m| m.position == at))
+                    .any(|m| m.position == at && !self.befriended(m)))
     }
 
     /// Swap the same two maps in either direction. Fuses and the vehicle

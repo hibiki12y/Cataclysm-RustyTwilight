@@ -25,7 +25,7 @@ use crate::{
 pub(crate) const ACTIVITIES: PanelDef = PanelDef {
     id: "zone-activities",
     key: None,
-    label: ("구역 작업", "Zone activities"),
+    label: ("영역 행동", "Zone activities"),
     available: |game| {
         let world = &game.mission.world;
         game.mission.scenario_world()
@@ -60,9 +60,9 @@ const OPTIONS: &[Activity] = &[
         key: 'o',
         zone: "LOOT_UNSORTED",
         action: Action::Job("sort_loot"),
-        name: ("내 물품 정리", "Sort out my loot"),
+        name: ("물품 정리하기", "Sort out my loot"),
         about: (
-            "미분류 구역의 물품을 근처의 알맞은 물품 구역으로 옮깁니다.",
+            "미분류 영역의 물품을 근처의 알맞은 물품 영역으로 옮깁니다.",
             "Move items from Loot: Unsorted to matching loot zones nearby.",
         ),
     },
@@ -70,7 +70,7 @@ const OPTIONS: &[Activity] = &[
         key: 'f',
         zone: "FARM_PLOT",
         action: Action::Fertilize,
-        name: ("밭에 비료 주기", "Fertilize plots"),
+        name: ("텃밭에 비료 주기", "Fertilize plots"),
         about: (
             "손이 닿는 밭의 작물에 비료를 줍니다.",
             "Fertilize a growing plant in a farm plot within reach.",
@@ -80,9 +80,9 @@ const OPTIONS: &[Activity] = &[
         key: 'c',
         zone: "CONSTRUCTION_BLUEPRINT",
         action: Action::Job("build_blueprint"),
-        name: ("청사진대로 건설", "Construct plots"),
+        name: ("건축 일하기", "Construct plots"),
         about: (
-            "근처 청사진 구역에서 건설합니다.",
+            "근처 청사진 영역에서 건설합니다.",
             "Build the blueprints in nearby construction zones.",
         ),
     },
@@ -90,7 +90,7 @@ const OPTIONS: &[Activity] = &[
         key: 'm',
         zone: "FARM_PLOT",
         action: Action::Job("farm_plots"),
-        name: ("밭농사", "Farm plots"),
+        name: ("농장 일하기", "Farm plots"),
         about: (
             "씨앗과 도구를 가져와 밭을 갈고 심고 수확합니다.",
             "Fetch seeds and tools, till, plant and harvest nearby plots.",
@@ -100,9 +100,9 @@ const OPTIONS: &[Activity] = &[
         key: 'C',
         zone: "CHOP_TREES",
         action: Action::Job("multi_chop_trees"),
-        name: ("나무 베기", "Chop trees"),
+        name: ("벌목", "Chop trees"),
         about: (
-            "도구를 가져와 벌목 구역의 나무를 벱니다.",
+            "도구를 가져와 벌목 영역의 나무를 벱니다.",
             "Fetch tools and fell trees in the designated zone.",
         ),
     },
@@ -110,9 +110,9 @@ const OPTIONS: &[Activity] = &[
         key: 'P',
         zone: "LOOT_WOOD",
         action: Action::Job("multi_chop_planks"),
-        name: ("판자 켜기", "Chop planks"),
+        name: ("널빤지 제작", "Chop planks"),
         about: (
-            "목재 구역의 통나무를 잘라 판자를 만듭니다.",
+            "목재 영역의 통나무를 잘라 판자를 만듭니다.",
             "Saw the logs in wood loot zones into planks.",
         ),
     },
@@ -120,9 +120,9 @@ const OPTIONS: &[Activity] = &[
         key: 'v',
         zone: "VEHICLE_DECONSTRUCT",
         action: Action::Remove,
-        name: ("차량 해체", "Deconstruct vehicle"),
+        name: ("차량 해체하기", "Deconstruct vehicle"),
         about: (
-            "차량 해체 구역에서 손이 닿는 부품을 하나 떼어 냅니다.",
+            "차량 해체 영역에서 손이 닿는 부품을 하나 떼어 냅니다.",
             "Remove a vehicle part within reach in a deconstruction zone.",
         ),
     },
@@ -130,9 +130,9 @@ const OPTIONS: &[Activity] = &[
         key: 'V',
         zone: "VEHICLE_REPAIR",
         action: Action::Repair,
-        name: ("차량 수리", "Repair vehicle"),
+        name: ("차량 수리하기", "Repair vehicle"),
         about: (
-            "차량 수리 구역에서 손이 닿는 부품을 하나 수리합니다.",
+            "차량 수리 영역에서 손이 닿는 부품을 하나 수리합니다.",
             "Repair a vehicle part within reach in a repair zone.",
         ),
     },
@@ -140,9 +140,9 @@ const OPTIONS: &[Activity] = &[
         key: 'B',
         zone: "LOOT_CORPSE",
         action: Action::Job("multi_butcher"),
-        name: ("시체 해체", "Butcher corpses"),
+        name: ("시체 도축", "Butcher corpses"),
         about: (
-            "도구를 가져와 시체 구역의 시체를 해체합니다.",
+            "도구를 가져와 시체 영역의 시체를 해체합니다.",
             "Fetch tools and butcher corpses in corpse loot zones.",
         ),
     },
@@ -152,7 +152,7 @@ const OPTIONS: &[Activity] = &[
         action: Action::Job("multi_dissect"),
         name: ("시체 해부", "Dissect corpses"),
         about: (
-            "도구를 가져와 시체 구역의 시체를 해부합니다.",
+            "도구를 가져와 시체 영역의 시체를 해부합니다.",
             "Fetch tools and dissect corpses in corpse loot zones.",
         ),
     },
@@ -160,9 +160,9 @@ const OPTIONS: &[Activity] = &[
         key: 'M',
         zone: "MINING",
         action: Action::Job("multi_mine"),
-        name: ("구역 채굴", "Mine Area"),
+        name: ("영역 채굴", "Mine Area"),
         about: (
-            "도구를 가져와 채굴 구역을 팝니다.",
+            "도구를 가져와 채굴 영역을 팝니다.",
             "Fetch tools and mine the designated zone.",
         ),
     },
@@ -227,7 +227,7 @@ impl Activity {
         }
         let offer = offer.ok_or_else(|| {
             Words::new(
-                "이 구역에서 할 수 있는 작업이 없습니다.",
+                "이 영역에서 할 수 있는 작업이 없습니다.",
                 "There is nothing to do in this zone.",
             )
         })?;
@@ -243,7 +243,7 @@ impl Activity {
 
 fn content(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
     let world = &game.mission.world;
-    let mut list = ListPanel::new(ACTIVITIES.id, lang.text("구역 작업 선택", "Pick action:"));
+    let mut list = ListPanel::new(ACTIVITIES.id, lang.text("행동을 택하세요:", "Pick action:"));
     let offers = std::cell::OnceCell::new();
     for activity in OPTIONS.iter().filter(|item| item.nearby(world)) {
         let name = lang.text(activity.name.0, activity.name.1);
@@ -279,7 +279,7 @@ fn content(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
     }
     list.empty = Some(
         lang.text(
-            "근처에 작업할 구역이 없습니다. Y로 구역 관리",
+            "근처에 작업할 영역이 없습니다. Y로 영역 관리",
             "There is no compatible zone nearby. (Y: zones)",
         )
         .into(),

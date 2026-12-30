@@ -10,19 +10,23 @@
 mod wait;
 pub(super) use wait::WAIT;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{ensure, Context, Result};
 use crt_core::{
-    BodyPart, EnvironmentalHarm, MonsterAttitude, Outcome, PartHealth, Point, Rising, World,
-    MOVES_PER_TURN,
+    BodyPart, EdgeSubject, EnvironmentalHarm, MonsterAttitude, Outcome, PartHealth, Point, Rising,
+    World, MOVES_PER_TURN,
 };
 
-use super::{Mode, Session};
+use super::{
+    interrupt::{Distraction, Interruption, Task},
+    Mode, Session,
+};
 use crate::{
     messages::Message,
     mission::Phase,
-    view::{marks::Tone, seconds},
+    safe_mode::Threat,
+    view::{marks::Tone, names::said_languages, seconds, Language},
 };
 
 /// BN offers these two waits as `w` and `W`. An arrow key means `w` here,
@@ -62,6 +66,70 @@ enum Halt {
 }
 
 impl Halt {
+    fn kind(self) -> Distraction {
+        match self {
+            Self::Blast | Self::Collapse => Distraction::Noise,
+            Self::Fight | Self::Hurt(_) => Distraction::Attacked,
+            Self::Wound => Distraction::Pain,
+            Self::Rising(_) | Self::Eyebot | Self::Seen { .. } => Distraction::HostileFar,
+            Self::Close { .. } => Distraction::HostileNear,
+        }
+    }
+
+    /// The first half of BN's question, which names the enemy if it can.
+    fn reason(self, world: &World) -> Message {
+        let enemies = Enemies::new(world);
+        let name = |language: Language| {
+            let here = world.player();
+            let far = |at: Point| at.x.abs_diff(here.x).max(at.y.abs_diff(here.y));
+            let monsters = world.monsters().iter().filter(|m| {
+                let mood = m.attitude(here);
+                world.can_see_monster(m)
+                    && matches!(mood, MonsterAttitude::Attack | MonsterAttitude::Follow)
+            });
+            let monsters =
+                monsters.map(|m| (far(m.position), language.creature_name(world, m).to_owned()));
+            let residents = world.npcs().filter(|n| {
+                n.alive() && n.hostile && n.zone == world.active_zone() && world.can_see(n.position)
+            });
+            let residents = residents.map(|n| {
+                let name = language.resident_name(&n.name);
+                (far(n.position), name.to_owned())
+            });
+            let nearest = monsters.chain(residents).min_by_key(|(far, _)| *far);
+            nearest.map(|(_, name)| name)
+        };
+        let [ko, en] = said_languages().map(name);
+        let names = ko.zip(en);
+        let (ko, en) = match (self, names) {
+            (Self::Close { .. }, Some((ko, en))) => return too_close(&ko, &en),
+            (Self::Fight, Some((ko, en))) => (
+                format!("{ko}에게 공격받았다!"),
+                format!("You were attacked by {en}!"),
+            ),
+            (Self::Seen { survivor: true }, _) => (
+                "적대적인 생존자 발견!".into(),
+                "Hostile survivor spotted!".into(),
+            ),
+            (_, Some((ko, en))) if self.kind() == Distraction::HostileFar && enemies.count == 1 => {
+                (format!("{ko} 발견!"), format!("{en} spotted!"))
+            }
+            _ => match self.kind() {
+                Distraction::HostileFar | Distraction::HostileNear => {
+                    ("괴물 발견!".into(), "Monsters spotted!".into())
+                }
+                Distraction::Attacked => ("다쳤다!".into(), "You were hurt!".into()),
+                Distraction::Pain => (
+                    "악! 갑자기 아픕니다!".into(),
+                    "Ouch, something hurts!".into(),
+                ),
+                Distraction::Noise => ("소음(을)를 들었습니다.".into(), "Heard a noise!".into()),
+                Distraction::Alert => unreachable!("only an alarm is an alert"),
+            },
+        };
+        Message::new(Tone::Danger, &ko, &en)
+    }
+
     fn message(self, waited: u64) -> Message {
         // The list of monsters does not name a hostile survivor.
         let (ko, en) = match self {
@@ -101,6 +169,177 @@ impl Halt {
     }
 }
 
+/// `game::is_hostile_very_close` for a survivor who travels, with BN's
+/// warning. A trip crosses areas, so an enemy behind the border counts too.
+/// None if the distractions manager ignores such enemies.
+pub(crate) fn close_threat(game: &Session) -> Option<Message> {
+    let off = &game.scenario_controls.ignored_distractions;
+    if off.contains(&Distraction::HostileNear) {
+        return None;
+    }
+    let world = &game.mission.world;
+    if Enemies::new(world).close.is_some() {
+        return Some(close_enemy(world));
+    }
+    let edges = world.visible_edge_creatures(game.mission.scenario_maps()?);
+    let near = edges.iter().filter(|enemy| enemy.distance <= CLOSE);
+    let [ko, en] = near
+        .filter_map(|enemy| {
+            let name = |language: Language| match enemy.subject {
+                EdgeSubject::Monster { monster, .. } => language.creature_name(world, monster),
+                EdgeSubject::Resident(npc) => language.resident_name(&npc.name),
+            };
+            let hostile = match enemy.subject {
+                EdgeSubject::Monster { attitude, .. } => attitude == MonsterAttitude::Attack,
+                EdgeSubject::Resident(npc) => npc.hostile,
+            };
+            hostile.then(|| {
+                let names = said_languages().map(|tongue| name(tongue).to_owned());
+                (enemy.distance, names)
+            })
+        })
+        .min_by_key(|(distance, _)| *distance)?
+        .1;
+    Some(too_close(&ko, &en))
+}
+
+/// What a survivor who travels knew before a step.
+pub(crate) struct Vigil {
+    at: u64,
+    hp: u16,
+    pain: u16,
+    wounds: usize,
+    threats: Vec<Threat>,
+}
+
+impl Vigil {
+    pub(crate) fn new(game: &Session) -> Self {
+        let world = &game.mission.world;
+        Self {
+            at: world.elapsed_moves(),
+            hp: world.hp(),
+            pain: world.perceived_pain(),
+            wounds: wounds(world),
+            threats: game.safe_mode.visible_threats(&game.mission).collect(),
+        }
+    }
+
+    /// What BN asks about since then: `Character::on_hurt`,
+    /// `react_to_felt_pain` and `game::mon_info_update`, in this order. None if
+    /// there is no news or the distractions manager ignores all of it.
+    pub(crate) fn news(&self, now: &Self, game: &Session) -> Option<Message> {
+        let world = &game.mission.world;
+        let hurt = now.hp < self.hp || now.at != self.at && world.damage_taken() > 0;
+        let blow = if world.survivor_fought() {
+            Halt::Fight
+        } else {
+            Halt::Hurt(None)
+        };
+        let pain = now.wounds > self.wounds || now.pain >= self.pain + 2;
+        let felt = [hurt.then_some(blow), pain.then_some(Halt::Wound)];
+        let off = &game.scenario_controls.ignored_distractions;
+        let seen = || {
+            let ignored = off.contains(&Distraction::HostileFar);
+            (!ignored).then(|| self.spotted(now, world)).flatten()
+        };
+        let mut felt = felt.into_iter().flatten();
+        felt.find(|halt| !off.contains(&halt.kind()))
+            .map(|halt| halt.reason(world))
+            .or_else(seen)
+    }
+
+    /// BN compares only how many there are and names a single newcomer.
+    fn spotted(&self, now: &Self, world: &World) -> Option<Message> {
+        let more = now.threats.len().checked_sub(self.threats.len())?;
+        let known = |t: &Threat| self.threats.iter().any(|old| old.key == t.key);
+        let mut new = now.threats.iter().filter(|t| !t.resident && !known(t));
+        let (ko, en) = match (more, new.next()) {
+            (0, _) => return None,
+            (1, Some(Threat { name: [ko, en], .. })) => {
+                (format!("{ko} 발견!"), format!("{en} spotted!"))
+            }
+            (1, None) => return Some(Halt::Seen { survivor: true }.reason(world)),
+            _ => ("괴물 발견!".into(), "Monsters spotted!".into()),
+        };
+        Some(Message::new(Tone::Danger, &ko, &en))
+    }
+}
+
+/// "The %s is dangerously close!"
+fn too_close(ko: &str, en: &str) -> Message {
+    let ko = format!("{ko}(이)가 위험할 정도로 가깝습니다!");
+    let en = format!("The {en} is dangerously close!");
+    Message::new(Tone::Danger, &ko, &en)
+}
+
+/// Use the same name and warning when danger interrupts a sleep attempt.
+pub(super) fn close_enemy(world: &World) -> Message {
+    Halt::Close { survivor: false }.reason(world)
+}
+
+/// What the survivor knew before a stretch of work that is not a wait.
+pub(crate) struct Look {
+    enemies: Enemies,
+    wounds: usize,
+    explosives: usize,
+    hp: u16,
+    pain: u16,
+}
+
+impl Look {
+    pub(crate) fn new(world: &World) -> Self {
+        Self {
+            enemies: Enemies::new(world),
+            wounds: wounds(world),
+            explosives: world.active_explosives().len(),
+            hp: world.hp(),
+            pain: world.perceived_pain(),
+        }
+    }
+
+    /// Why the work stopped since then: the kind and BN's words for it. None
+    /// for a reason that BN does not ask about, such as a survivor who faints.
+    pub(super) fn news(&self, world: &World) -> Option<(Distraction, Message)> {
+        if world.hp() == 0 || world.passed_out() {
+            return None;
+        }
+        let seen = Enemies::new(world);
+        let halt = if world.survivor_fought() {
+            Halt::Fight
+        } else if world.hp() < self.hp || world.damage_taken() > 0 {
+            Halt::Hurt(world.environmental_harm())
+        } else if let Some(body) = world.rising() {
+            Halt::Rising(body)
+        } else if let Some(survivor) = seen.close {
+            Halt::Close { survivor }
+        } else if seen.count > self.enemies.count {
+            Halt::Seen {
+                survivor: seen.survivors > self.enemies.survivors,
+            }
+        } else if wounds(world) > self.wounds || world.perceived_pain() >= self.pain + 2 {
+            Halt::Wound
+        } else if world.active_explosives().len() != self.explosives {
+            Halt::Blast
+        } else if world.last_collapse().is_some() {
+            Halt::Collapse
+        } else {
+            return None;
+        };
+        Some((halt.kind(), halt.reason(world)))
+    }
+
+    /// The reason of disturbed work that has no news: an enemy was out of
+    /// sight for a moment, so the count at the end is that of the start.
+    pub(super) fn seen_again(world: &World) -> Option<(Distraction, Message)> {
+        let seen = Enemies::new(world);
+        let halt = Halt::Seen {
+            survivor: seen.survivors > 0,
+        };
+        (seen.count > 0 && world.hp() > 0 && !world.passed_out())
+            .then(|| (halt.kind(), halt.reason(world)))
+    }
+}
+
 /// What a wait without a fixed time compares after each second.
 struct Watch {
     /// The weather at the start, or none while catching breath.
@@ -131,14 +370,15 @@ impl Watch {
 
     /// The danger that ends the wait early. It also takes note of what is in
     /// sight now, so ask once after each second.
-    fn danger(&mut self, world: &World) -> Option<Halt> {
-        let seen = Enemies::new(world);
+    fn danger(&mut self, world: &World, heeds: impl Fn(Distraction) -> bool) -> Option<Halt> {
+        let mut seen = Enemies::new(world);
         let wounds = wounds(world);
-        let danger = if wounds > self.wounds {
+        seen.close = seen.close.filter(|_| heeds(Distraction::HostileNear));
+        let danger = if wounds > self.wounds && heeds(Distraction::Pain) {
             Some(Halt::Wound)
         } else if let Some(survivor) = seen.close {
             Some(Halt::Close { survivor })
-        } else if seen.count > self.enemies.count {
+        } else if seen.count > self.enemies.count && heeds(Distraction::HostileFar) {
             let survivor = seen.survivors > self.enemies.survivors;
             Some(Halt::Seen { survivor })
         } else {
@@ -153,18 +393,22 @@ impl Watch {
 /// NPC is hurt/killed or a hostile comes within [`CLOSE`] squares.
 struct TimedWatch {
     allies: BTreeMap<u32, u16>,
+    /// A wait that asks also stops at a new enemy in sight, as in BN.
+    enemies: Option<Enemies>,
 }
 
 impl TimedWatch {
-    fn new(world: &World, key: char) -> Option<Self> {
+    fn new(world: &World, key: char, asks: bool) -> Option<Self> {
         (!matches!(key, BREATH | WEATHER) && world.in_wave(crt_core::gates::WAIT_DANGER_INTERRUPT))
             .then(|| Self {
                 allies: visible_allies(world),
+                enemies: asks.then(|| Enemies::new(world)),
             })
     }
 
-    fn danger(&mut self, world: &World) -> Option<Halt> {
-        let seen = Enemies::new(world);
+    fn danger(&mut self, world: &World, heeds: impl Fn(Distraction) -> bool) -> Option<Halt> {
+        let mut seen = Enemies::new(world);
+        seen.close = seen.close.filter(|_| heeds(Distraction::HostileNear));
         let allies = visible_allies(world);
         let ally_hurt = self.allies.iter().any(|(id, &hp)| match allies.get(id) {
             Some(&now_hp) => now_hp < hp,
@@ -174,12 +418,23 @@ impl TimedWatch {
                     && (!n.alive() || n.hp < hp)
             }),
         });
-        let danger = if ally_hurt {
+        let more = self
+            .enemies
+            .as_ref()
+            .is_some_and(|old| seen.count > old.count && heeds(Distraction::HostileFar));
+        let survivors = self.enemies.as_ref().map_or(0, |old| old.survivors);
+        let danger = if ally_hurt && heeds(Distraction::Attacked) {
             Some(Halt::Fight)
+        } else if let Some(survivor) = seen.close {
+            Some(Halt::Close { survivor })
         } else {
-            seen.close.map(|survivor| Halt::Close { survivor })
+            let survivor = seen.survivors > survivors;
+            more.then_some(Halt::Seen { survivor })
         };
         self.allies = allies;
+        if let Some(old) = &mut self.enemies {
+            *old = seen;
+        }
         danger
     }
 }
@@ -294,7 +549,7 @@ impl Session<'_> {
         Some(seconds * MOVES_PER_TURN)
     }
 
-    pub(super) fn rest_key(&mut self, key: char) -> Result<()> {
+    pub(super) fn rest_key(&mut self, key: char, origin: super::KeyOrigin) -> Result<()> {
         if key == '~' {
             self.cancel();
             return Ok(());
@@ -308,7 +563,7 @@ impl Session<'_> {
             return Ok(());
         }
         if self.alarm_menu {
-            return self.alarm_key(key);
+            return self.alarm_key(key, origin);
         }
         let moves = self
             .wait_moves(key)
@@ -327,12 +582,49 @@ impl Session<'_> {
         if let Some(message) = report {
             self.tell(message);
         }
+        if matches!(origin, super::KeyOrigin::Player) {
+            self.ask_interrupted();
+        }
         Ok(())
     }
 
     /// The web list records its own choice. Both histories run the same
     /// simulation and stop at the same injury, threat, weather change or alarm.
-    fn advance_rest(&mut self, key: char, moves: u32) -> Result<Option<Message>> {
+    pub(super) fn advance_rest(&mut self, key: char, moves: u32) -> Result<Option<Message>> {
+        self.rest_until(key, moves, None)
+    }
+
+    /// Wait and leave a question behind if something disturbs it. `ignored`
+    /// adds to what the manager has turned off, for this wait alone.
+    pub(super) fn wait_asking(
+        &mut self,
+        key: char,
+        moves: u32,
+        ignored: BTreeSet<Distraction>,
+    ) -> Result<()> {
+        if let Some(report) = self.rest_until(key, moves, Some(ignored))? {
+            self.tell(report);
+        }
+        Ok(())
+    }
+
+    fn rest_until(
+        &mut self,
+        key: char,
+        moves: u32,
+        ignored: Option<BTreeSet<Distraction>>,
+    ) -> Result<Option<Message>> {
+        let imported = super::interrupt::imported_waits(&self.mission);
+        // An imported wait keeps its numbered menu's stop rules on resume.
+        let asks_all = ignored.is_some() && !imported;
+        let ignored = ignored.unwrap_or_default();
+        // A scenario's original numbered waits predate the manager.
+        let off = &self.scenario_controls.ignored_distractions;
+        let heeds =
+            |kind| !ignored.contains(&kind) && (!(asks_all || imported) || !off.contains(&kind));
+        let asks_alarm = imported
+            || self.mission.scenario_world()
+                && self.mission.world.in_wave(crt_core::gates::WAIT_ASKS);
         let game = &mut self.mission;
         game.clear_work_reports();
         let world = &mut game.world;
@@ -341,7 +633,7 @@ impl Session<'_> {
             .checked_add(u64::from(moves))
             .context("world clock overflow")?;
         let mut watch = Watch::new(world, key);
-        let mut timed_watch = TimedWatch::new(world, key);
+        let mut timed_watch = TimedWatch::new(world, key, asks_all);
         let mut halt = None;
         let mut timed_halt = false;
         while world.elapsed_moves() < end && world.hp() > 0 {
@@ -385,27 +677,28 @@ impl Session<'_> {
             let noticed = world.timed_event_report();
             world.advance_wait(step)?;
             // A nap ends the wait, and `settle` plays it.
-            // BN: an alarm cancels what the survivor does.
+            // A ringing alarm may leave part of this wait for the player to finish.
             if world.alarm_rang() || world.sleep_rules() && world.passed_out() {
                 break;
             }
-            halt = if world.active_explosives().len() != explosives {
+            use Distraction::{Attacked, HostileFar, Noise};
+            halt = if world.active_explosives().len() != explosives && heeds(Noise) {
                 Some(Halt::Blast)
-            } else if world.survivor_fought() {
+            } else if world.survivor_fought() && heeds(Attacked) {
                 Some(Halt::Fight)
-            } else if world.damage_taken() > 0 {
+            } else if world.damage_taken() > 0 && heeds(Attacked) {
                 Some(Halt::Hurt(world.environmental_harm()))
-            } else if let Some(body) = world.rising() {
+            } else if let Some(body) = world.rising().filter(|_| heeds(HostileFar)) {
                 Some(Halt::Rising(body))
-            } else if world.in_wave(2) && world.last_collapse().is_some() {
+            } else if world.in_wave(2) && world.last_collapse().is_some() && heeds(Noise) {
                 Some(Halt::Collapse)
-            } else if world.timed_event_report() != noticed {
+            } else if world.timed_event_report() != noticed && heeds(HostileFar) {
                 // Only rules that have waiting events can report one.
                 Some(Halt::Eyebot)
-            } else if let Some(h) = watch.as_mut().and_then(|w| w.danger(world)) {
+            } else if let Some(h) = watch.as_mut().and_then(|w| w.danger(world, heeds)) {
                 Some(h)
             } else {
-                let h = timed_watch.as_mut().and_then(|w| w.danger(world));
+                let h = timed_watch.as_mut().and_then(|w| w.danger(world, heeds));
                 timed_halt = h.is_some();
                 h
             };
@@ -418,16 +711,51 @@ impl Session<'_> {
         }
         let waited = world.elapsed_moves() - then;
         game.last = Some((Outcome::Waited, waited));
-        // The screen reports a blast, a fight and an open wound anyway, but
-        // not that the cold or an illness ended one of the older waits.
-        // Earlier campaigns must keep the report of their last action.
-        let told = |halt: &Halt| {
-            watch.is_some()
-                || timed_halt
-                || matches!(halt, Halt::Hurt(Some(_))) && self.mission.world.in_wave(1)
+        if game.phase.finished() {
+            self.scenario_controls.interrupted = None;
+            return Ok(None);
+        }
+        // BN asks about an audible alarm only while there is still an
+        // activity to finish. The clock and the log consume the ring once.
+        let left = end.saturating_sub(world.elapsed_moves());
+        let question = if asks_alarm
+            && world.alarm_rang()
+            && !world.passed_out()
+            && !watch.as_ref().is_some_and(|w| w.arrived(world))
+        {
+            Some((Distraction::Alert, super::sleep::alarm_rang()))
+        } else {
+            halt.filter(|h| {
+                asks_all
+                    || imported
+                        && !self.replay_stops_wait
+                        && timed_halt
+                        && matches!(h, Halt::Close { .. })
+            })
+            .map(|h| (h.kind(), h.reason(world)))
         };
+        self.scenario_controls.interrupted = question.and_then(|(kind, reason)| {
+            Some(Interruption {
+                at: world.elapsed_moves(),
+                task: Task::Wait {
+                    key,
+                    left: u32::try_from(left).ok().filter(|&left| left > 0)?,
+                },
+                kind,
+                ignored,
+                reason,
+            })
+        });
+        // Earlier waits report a blast, a fight and an open wound anyway,
+        // but not that cold or an illness ended the wait.
         Ok(halt
-            .filter(|h| told(h) && !self.mission.phase.finished())
+            .filter(|h| {
+                !asks_all
+                    && self.scenario_controls.interrupted.is_none()
+                    && (watch.is_some()
+                        || timed_halt
+                        || matches!(h, Halt::Hurt(Some(_))) && world.in_wave(1))
+            })
             .map(|h| h.message(waited)))
     }
 
@@ -709,15 +1037,15 @@ mod tests {
             };
             let mut fresh = game.mission.world.clone();
             let mut watch = Watch::new(&fresh, key).unwrap();
-            assert_eq!(watch.danger(&fresh), None);
+            assert_eq!(watch.danger(&fresh, |_| true), None);
             fresh.spawn_monster(west(6), "mon_zombie").unwrap();
             let seen = Some(Halt::Seen { survivor: false });
-            assert_eq!(watch.danger(&fresh), seen);
-            assert_eq!(watch.danger(&fresh), None);
+            assert_eq!(watch.danger(&fresh, |_| true), seen);
+            assert_eq!(watch.danger(&fresh, |_| true), None);
             fresh.spawn_monster(west(5), "mon_zombie").unwrap();
             for _ in 0..2 {
                 let close = Some(Halt::Close { survivor: false });
-                assert_eq!(watch.danger(&fresh), close);
+                assert_eq!(watch.danger(&fresh, |_| true), close);
                 assert!(!watch.arrived(&fresh));
             }
 
@@ -1046,7 +1374,7 @@ mod tests {
         let (data, _) = checkout();
         let spec: crt_core::MapSpec = serde_json::from_value(serde_json::json!({
             "rows": vec![".".repeat(15); 15],
-            "fill_ter": "t_floor",
+            "fill_ter": "t_pavement",
         }))
         .unwrap();
         let mut world =
@@ -1153,7 +1481,7 @@ mod tests {
 
         // Even when the hostile starts far outside CLOSE range, harming a visible
         // non-hostile neighbor interrupts TimedWatch with Halt::Fight.
-        let mut watch = TimedWatch::new(&game.mission.world, '3').unwrap();
+        let mut watch = TimedWatch::new(&game.mission.world, '3', false).unwrap();
         let ally_id = game.mission.world.npcs().next().unwrap().id;
         assert!(watch.allies.contains_key(&ally_id));
         let prev_hp = watch.allies[&ally_id];
@@ -1174,7 +1502,7 @@ mod tests {
         }
         let snap = serde_json::from_value(snap).unwrap();
         fresh.restore_snapshot(&snap, |_| unreachable!()).unwrap();
-        assert_eq!(watch.danger(&fresh), Some(Halt::Fight));
+        assert_eq!(watch.danger(&fresh, |_| true), Some(Halt::Fight));
 
         // If the tracked ally steps behind a wall and takes damage out of sight,
         // TimedWatch must not leak the unseen injury or falsely halt.
@@ -1199,7 +1527,7 @@ mod tests {
             m
         };
         let hidden_base = make_walled();
-        let mut hidden_watch = TimedWatch::new(&hidden_base, '3').unwrap();
+        let mut hidden_watch = TimedWatch::new(&hidden_base, '3', false).unwrap();
         let hidden_ally = hidden_base.npcs().next().unwrap().id;
         assert!(hidden_watch.allies.contains_key(&hidden_ally));
         let mut hsnap = serde_json::to_value(hidden_base.snapshot().unwrap()).unwrap();
@@ -1223,6 +1551,6 @@ mod tests {
             .restore_snapshot(&serde_json::from_value(hsnap).unwrap(), |_| unreachable!())
             .unwrap();
         assert!(!hidden_after.can_see(Point { x: 3, y: 1 }));
-        assert_eq!(hidden_watch.danger(&hidden_after), None);
+        assert_eq!(hidden_watch.danger(&hidden_after, |_| true), None);
     }
 }

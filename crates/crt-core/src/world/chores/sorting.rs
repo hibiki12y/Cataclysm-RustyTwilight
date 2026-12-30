@@ -385,7 +385,7 @@ fn plan(world: &World<'_>, order: &Order) -> Result<Plan, Words> {
     let mut notes = fresh(world, worker);
     if order.target != Target::Here || notes.rest.is_empty() {
         return Err(Words::new(
-            "가까운 곳에 정리할 구역이 없습니다.",
+            "가까운 곳에 정리할 영역이 없습니다.",
             "There is no unsorted loot zone nearby.",
         ));
     }
@@ -399,7 +399,7 @@ fn plan(world: &World<'_>, order: &Order) -> Result<Plan, Words> {
     Ok(Plan {
         moves,
         note: Some(Words::new(
-            format!("구역 {squares}칸"),
+            format!("영역 {squares}칸"),
             format!("Squares: {squares}"),
         )),
     })

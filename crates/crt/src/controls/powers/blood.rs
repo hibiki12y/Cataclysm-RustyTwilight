@@ -20,12 +20,13 @@ pub(in crate::controls) const PANEL: PanelDef = PanelDef {
     available: |game| {
         let mission = &game.mission;
         !mission.phase.finished()
-            && mission.world.has_blood_analyzer()
-            && mission
-                .campaign
-                .as_ref()
-                .and_then(|c| c.powers_report.as_ref())
-                .is_some_and(|r| r.blood_analysis())
+            && (mission.world.autodoc_patient()
+                || mission.world.has_blood_analyzer()
+                    && mission
+                        .campaign
+                        .as_ref()
+                        .and_then(|c| c.powers_report.as_ref())
+                        .is_some_and(|r| r.blood_analysis()))
     },
     open: |_| Step::Free,
     content: list,
@@ -54,10 +55,8 @@ fn list(game: &Session, _: &PanelMenu, lang: Language) -> ListPanel {
         });
     }
     if list.rows.is_empty() {
-        list.rows.push(PanelRow::new(
-            1,
-            [lang.text("검출된 효과 없음", "No effects.")],
-        ));
+        list.rows
+            .push(PanelRow::new(1, [lang.text("효과 없음.", "No effects.")]));
     }
     list.action('.', lang.text("닫기", "Close"));
     list
@@ -72,11 +71,11 @@ fn korean(description: &str) -> Option<&'static str> {
         "Antibiotics" => "항생제",
         "Anticholinergic Tropane Alkaloids" => "항콜린성 트로판 알칼로이드",
         "Antipsychotics" => "항정신병약",
-        "Antitoxin" => "항독소",
+        "Antitoxin" => "항독제",
         "Bacterial Infection" => "세균 감염",
         "Benzodiazepines" => "벤조디아제핀",
         "Cytotoxic Venom" => "세포독",
-        "Depressants" => "중추신경 억제제",
+        "Depressants" => "진정제",
         "Fungal Infection" => "곰팡이 감염",
         "Fungal Rage" => "곰팡이의 분노",
         "GHB" => "GHB",
@@ -84,16 +83,16 @@ fn korean(description: &str) -> Option<&'static str> {
         "Healing Medication" => "치유 약물",
         "Heavy Painkiller" => "강한 진통제",
         "Hemolytic Parasites" => "용혈성 기생충",
-        "Hypervitaminosis" => "비타민 과다증",
-        "Hypocalcemia" => "저칼슘혈증",
+        "Hypervitaminosis" => "비타민 과잉증",
+        "Hypocalcemia" => "칼슘부족",
         "Insect Parasite" => "기생 곤충",
         "Intestinal Parasite" => "장내 기생충",
         "Intoxicant: Other" => "기타 취기 유발 물질",
         "Intoxicant: THC" => "취기 유발 물질 THC",
         "Intracranial Parasites" => "두개내 기생충",
         "Intramuscular Parasites" => "근육 내 기생충",
-        "Irradiated" => "방사선 피폭",
-        "Lactase Supplement" => "유당 분해 효소 보충제",
+        "Irradiated" => "방사능 피폭",
+        "Lactase Supplement" => "락타아제 보충제",
         "Melatonin" => "멜라토닌",
         "Methamphetamines" => "메스암페타민",
         "Minor Painkiller" => "약한 진통제",
@@ -110,7 +109,7 @@ fn korean(description: &str) -> Option<&'static str> {
         "Scurvy" => "괴혈병",
         "Slow-Release Painkiller" => "서방형 진통제",
         "Stimulants" => "각성제",
-        "Stung" => "독침에 쏘임",
+        "Stung" => "쏘임",
         "Unknown Fungal Stimulants" => "미확인 곰팡이 각성제",
         "Unknown Organic Toxin" => "미확인 유기 독소",
         "Vitamin A Deficiency" => "비타민 A 결핍",

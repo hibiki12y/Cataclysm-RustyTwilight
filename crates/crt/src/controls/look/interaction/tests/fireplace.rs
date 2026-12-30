@@ -52,7 +52,7 @@ fn fireplace_examine_checks_fuel_after_selecting_the_lighter() {
     let mut table = Table::new(&game);
     table.press(Input::Char('f'), &mut game);
     assert_eq!(game.mode, Mode::Move);
-    assert_eq!(message(&game, Language::Ko), "불을 붙일 것이 없습니다.");
+    assert_eq!(message(&game, Language::Ko), "불붙일만한 것이 없습니다.");
     assert_eq!(
         message(&game, Language::En),
         "There's nothing to light there."

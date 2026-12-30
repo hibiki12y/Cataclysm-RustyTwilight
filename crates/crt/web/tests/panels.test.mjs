@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { translateDomKey } from '../protocol.js';
-import { buildActionMenuItems, buildPauseMenuItems, moveCharacterFocus, renderActionMenuModal, renderHelpModal, renderMenuModal, renderScreenModal, renderSidebar, renderUtilityBar } from '../panels.js';
+import { buildActionMenuItems, buildPauseMenuItems, moveCharacterFocus, renderActionMenuModal, renderHelpModal, renderListModal, renderMenuModal, renderScreenModal, renderSidebar, renderUtilityBar } from '../panels.js';
 
 function withDocument(t) {
   const element = () => ({
@@ -332,7 +332,7 @@ test('the character sheet lists momentary effects, profession benefits and wound
     return text(screen);
   };
   for (const [lang, infected, injured, empty] of [
-    ['ko', '감염', '부상', '특이 사항 없음'],
+    ['ko', '감염됨', '부상', '없음'],
     ['en', 'Infected', 'Injured', 'None'],
   ]) {
     const arm = { id: 'arm_l', label: 'L', hp: 80, max_hp: 80 };
@@ -346,6 +346,17 @@ test('the character sheet lists momentary effects, profession benefits and wound
       assert(sheet.includes(item), sheet);
     }
   }
+});
+
+// What: BN's `X+Y` in the encumbrance rows. Why: the Y shows which part two
+// garments of one layer hinder. How: a new row, and one of an older game.
+test('the character sheet separates the penalty of the layers', (t) => {
+  const { element, text } = withDocument(t);
+  const screen = element();
+  renderScreenModal(screen, { mode: 'character', hud: { limbs: [] }, character_sheet: { traits: [], encumbrance: [
+    { label: 'Torso', encumb: 12, layers: 4 }, { label: 'Head', encumb: 7 },
+  ] } }, 'player', 'en', {});
+  assert.match(text(screen), /Torso\s*8\+4\s*Head\s*7/);
 });
 
 test('a named survivor’s death stays visible above a scrolling sidebar', () => {
@@ -430,7 +441,7 @@ test('the seven BN action groups keep their order, case and direct keyboard comm
     assert.deepEqual(groups.map(row => row.category), categories);
     assert.deepEqual(groups.map(row => row.key), ['1', '2', '3', '4', '5', '6', '7']);
     assert.equal(menu().find(row => row.key === 'S').local, 'confirm_save_quit');
-    assert.equal(menu().find(row => row.key === '0').local, 'toggle_help');
+    assert.equal(menu().find(row => row.key === '0').local, 'open_help');
     for (const group of categories) {
       const rows = menu(group);
       const keys = rows.map(row => row.key).filter(Boolean);
@@ -455,8 +466,8 @@ test('the seven BN action groups keep their order, case and direct keyboard comm
     assert.equal(choose('inventory', '/').pick.id, 'transfer');
     assert.equal(choose('inventory', 'W').id, 'wear');
     assert.equal(choose('inventory', 'w').id, 'wield');
-    assert.equal(choose('combat', 'r').pick.id, 'reload-item');
-    assert.equal(choose('inventory', 'U').pick.id, 'unload-item');
+    assert.equal(choose('combat', 'r').pick.id, 'reload_item');
+    assert.equal(choose('inventory', 'U').pick.id, 'unload');
     assert.equal(choose('craft', '&').id, 'craft');
     assert.equal(choose('info', 'M').id, 'missions');
     assert.equal(choose('info', 'Home').pick.id, 'diary');
@@ -529,8 +540,8 @@ test('crafting separates selection from confirmation and locks stale picks in a 
   };
   const command = { cmd: 'action', id: 'recipe/row/pointy_stick' };
   const details = {
-    name: 'pointy stick', amount: '1', duration: '48s', skill: 'Fabrication 0',
-    requirements: ['Part 1   ×1   stick', 'Quality 1   ×1   Cutting 1'],
+    name: 'pointy stick', amount: '1',
+    requirements: [[['> ', 7], ['stick', 2], [' OR ', 15], ['plank', 8]], [['> ', 7], ['1 tool with cutting', 1]]],
   };
   const render = (role, editing = false, problem = null) => {
     const modal = element();
@@ -545,11 +556,13 @@ test('crafting separates selection from confirmation and locks stale picks in a 
     const flatten = node => [node, ...node.children.flatMap(flatten)];
     const nodes = flatten(modal);
     const find = css => nodes.find(n => n.className?.split(' ').includes(css));
-    return { body: text(modal), row: find('screen-row'), craft: find('recipe-start'), tab: find('recipe-tab') };
+    return { nodes, body: text(modal), row: find('screen-row'), craft: find('recipe-start'), tab: find('recipe-tab') };
   };
   const player = render('player');
   assert.match(player.body, /★ pointy stick/);
-  assert.match(player.body, /Quality 1.*Cutting/);
+  assert.match(player.body, /stick.* OR .*plank.*1 tool with cutting/);
+  assert.deepEqual(player.nodes.filter(n => /^xt-fg-/.test(n.className)).map(n => n.className),
+    [7, 2, 15, 8, 7, 1].map(fg => 'xt-fg-' + fg));
   player.row.click();
   assert.deepEqual(chosen, [command]);
   player.craft.click();
@@ -565,4 +578,36 @@ test('crafting separates selection from confirmation and locks stale picks in a 
     }
   }
   assert.equal(chosen.length, 2);
+});
+
+// What: a long text, such as a newspaper, has the whole width of the list
+// window. Why: beside an empty pane its lines ended in dots on a phone. How: a
+// page of text rows, and a list whose row has a detail of its own.
+test('a page of text in the list of things in view has no pane beside it', (t) => {
+  const { element } = withDocument(t);
+  const split = (rows) => {
+    const modal = element();
+    const list = { id: 'listitems', title: 'newspaper page', rows, actions: [] };
+    renderListModal(modal, element(), { mode: 'panel', list, actions: [] }, 'player', 'en', {});
+    return modal.children.find(node => node.className?.startsWith('list-split-body')).className;
+  };
+  const line = (id, detail = '') => ({ id, cells: ['CRACKDOWN ON CLINICS.'], detail, enabled: true, selected: id === 1 });
+  assert(split([line(1), line(2)]).includes('is-text'));
+  assert(!split([line(1), line(2, 'A page.')]).includes('is-text'));
+});
+
+// What: the names of the limbs fill five columns, as in BN, and the Korean
+// legs have its short names. Why: a longer name pushed its bar out of the
+// window. How: read the labels of six limbs in both languages.
+test('the names of the limbs leave room for their bars', (t) => {
+  const { element } = withDocument(t);
+  const limbs = ['head', 'torso', 'arm_l', 'arm_r', 'leg_l', 'leg_r'].map(id => ({ id, hp: 84, max_hp: 84 }));
+  for (const [language, names] of [
+    ['ko', ['머리 :', '상체 :', '왼팔 :', '오른팔:', '좌다리:', '우다리:']],
+    ['en', ['HEAD :', 'TORSO:', 'L ARM:', 'R ARM:', 'L LEG:', 'R LEG:']],
+  ]) {
+    const bnLimbs = element();
+    renderSidebar({ bnLimbs }, { snapshot: { hud: { limbs } }, prefs: { language } });
+    assert.deepEqual(bnLimbs.children.map(row => row.children[0].textContent), names);
+  }
 });

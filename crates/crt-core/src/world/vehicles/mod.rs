@@ -74,7 +74,8 @@ pub(in crate::world) use security::HOTWIRE;
 pub use security::{Disarm, Hit, Security};
 mod shove;
 pub(in crate::world) use autopilot::BnAutopilot;
-pub use shove::{ShoveRefusal, VehicleGrab};
+pub(in crate::world) use shove::step_offset;
+pub use shove::{FailedDrag, Obstacle, ShoveRefusal, VehicleGrab};
 mod stains;
 mod starting;
 mod systems;
@@ -704,6 +705,15 @@ impl World<'_> {
     fn has_room(&self, v: &Vehicle, at: Point) -> bool {
         self.vacant(at) || self.unoccupied(at) && self.rolling_cost(v, &self.map, at).is_some()
     }
+    /// The same for a vehicle that unfolds. BN puts it under the survivor.
+    fn unfolding_room(&self, v: &Vehicle, at: Point) -> bool {
+        let under = v.origin == self.player
+            && at == self.player
+            && self.in_wave(super::gates::VEH_ACCESS_SEATS)
+            && self.vehicle_at(at).is_none()
+            && (road(&self.map, at) || self.rolling_cost(v, &self.map, at).is_some());
+        under || self.has_room(v, at)
+    }
     fn unoccupied(&self, at: Point) -> bool {
         self.player != at
             && self.npc_at(at).is_none()
@@ -717,6 +727,17 @@ impl World<'_> {
         origin: Point,
         facing: Direction,
         fuel_pct: u8,
+    ) -> Result<u32> {
+        self.set_down_vehicle(prototype, (origin, facing), fuel_pct, Self::has_room)
+    }
+
+    /// Put a new vehicle where `room` allows each of its mounts.
+    fn set_down_vehicle(
+        &mut self,
+        prototype: &str,
+        (origin, facing): (Point, Direction),
+        fuel_pct: u8,
+        room: fn(&Self, &Vehicle, Point) -> bool,
     ) -> Result<u32> {
         let fleet = self.fleet.as_ref().context("vehicles disabled")?;
         ensure!(
@@ -734,7 +755,7 @@ impl World<'_> {
             let at = vehicle
                 .position(part.offset)
                 .context("vehicle outside map")?;
-            ensure!(self.has_room(&vehicle, at), "blocked vehicle mount {at:?}");
+            ensure!(room(self, &vehicle, at), "blocked vehicle mount {at:?}");
         }
         self.fleet
             .as_mut()
@@ -832,6 +853,7 @@ impl World<'_> {
             if it.equipped
                 || self.conjured_seconds(id).is_some()
                 || self.fuse_burning(id)
+                || self.holds_standing_drink(id)
                 || self.item_definition(it.kind).is_some_and(|d| d.liquid)
             {
                 return false;

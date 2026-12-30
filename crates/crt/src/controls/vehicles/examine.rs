@@ -135,12 +135,12 @@ impl Session<'_> {
         language: Language,
     ) -> ListPanel {
         let tr = |ko, en| language.text(ko, en);
-        let mut list = ListPanel::new(EXAMINE.id, tr("행동을 선택하세요", "Select an action"));
+        let mut list = ListPanel::new(EXAMINE.id, tr("행동 선택", "Select an action"));
         let world = &self.mission.world;
         let Some(v) = self.vehicle_examine_target(id, at) else {
             return list;
         };
-        let title = language.scenario_vehicle_name(world, v);
+        let title = language.vehicle_name(world, v);
         list.title = format!("{} · {title}", list.title);
         let details = self.examined_mount_parts(v, at, language);
         let working = |flag: &str| working_at(world, v, at, flag);
@@ -159,14 +159,14 @@ impl Session<'_> {
             .map_or(true, |aboard| aboard.id == id);
         if accessible && working("CONTROLS") {
             if v.speed != 0 && world.boarded_vehicle().is_some() && !world.passenger_only() {
-                option('h', tr("주차 브레이크 당기기", "Pull handbrake"));
+                option('h', tr("핸드 브레이크 당기기", "Pull handbrake"));
             }
-            option('v', tr("차량 조작", "Control vehicle"));
+            option('v', tr("차량 조종", "Control vehicle"));
         }
         if accessible && working("CTRL_ELECTRONIC") && devices(&self.mission, v).next().is_some() {
             option(
                 'E',
-                tr("여러 전자 장치 조작", "Control multiple electronics"),
+                tr("다중 전자기기 제어", "Control multiple electronics"),
             );
         }
         let (cargo, ground) = if v.speed == 0 {
@@ -175,13 +175,10 @@ impl Session<'_> {
             (false, false)
         };
         if cargo {
-            option('g', tr("물품 가져오기", "Get items"));
+            option('g', tr("물건 줍기", "Get items"));
         }
         if ground && world.gaze().sees_items(at) {
-            option(
-                'i',
-                tr("바닥에 있는 물품 가져오기", "Get items on the ground"),
-            );
+            option('i', tr("지상에 놓인 물건 줍기", "Get items on the ground"));
         }
         if world.vehicle_assembly_enabled()
             && world.boarded_vehicle().is_none()
@@ -202,17 +199,17 @@ impl Session<'_> {
                 (
                     'G',
                     &fittings::CARRIER,
-                    tr("생물 포획 또는 풀어주기", "Capture or release a creature"),
+                    tr("동물 포획/해방", "Capture or release a creature"),
                 ),
                 (
                     'R',
                     &fittings::BIKE_RACK,
-                    tr("차량 싣기 또는 내리기", "Load or unload a vehicle"),
+                    tr("차량을 싣기 / 내리기", "Load or unload a vehicle"),
                 ),
                 (
                     'H',
                     &fittings::HARNESS,
-                    tr("동물에 마구 채우기", "Harness an animal"),
+                    tr("목줄 채우기", "Harness an animal"),
                 ),
             ] {
                 if fitting_at(&self.mission, v, at, device).is_some() {

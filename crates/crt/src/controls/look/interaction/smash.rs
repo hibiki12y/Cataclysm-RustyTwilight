@@ -26,6 +26,7 @@ impl Session<'_> {
             // A weak blow is still a committed action. An invalid square
             // leaves the world unchanged and must never expose the work menu.
             if self.homestead_key('.').is_ok() {
+                self.count_elapsed();
                 return Ok(());
             }
         }
@@ -82,6 +83,8 @@ mod tests {
         assert_eq!(hit.input, HomesteadInput::Bash);
         assert_eq!(hit.target, east);
         assert!(hit.moves > 0);
+        // The Move row of the sidebar shows what the blow cost.
+        assert_eq!(u64::from(arrow.moves_spent()), hit.moves);
         assert_eq!(arrow.mission.world.elapsed_moves(), hit.moves);
         assert_eq!(arrow.mission.world.player(), here);
         assert_same(&arrow, &replayed(&arrow), "recorded smash");
@@ -103,6 +106,40 @@ mod tests {
             table.done(cmd, &mut other);
             assert_same(&arrow, &other, "vi, numpad and click smash the same window");
         }
+    }
+
+    /// BN tells a blow by its sound. Strike the shelter window until it
+    /// breaks: each blow must print the words of the window's own data, and
+    /// the last one the sound of the break. No line may show coordinates.
+    #[test]
+    fn a_blow_prints_the_sound_of_the_tile() {
+        use crate::{client::status::Status, view::snapshot::Snapshot};
+        let mut game = shelter();
+        let mut table = Table::new(&game);
+        for _ in 0..40 {
+            table.press(Input::Char('X'), &mut game);
+            table.press(Input::Right, &mut game);
+            let blow = game.mission.world.struck().expect("a blow").clone();
+            let shown = Snapshot::new(&game, Status::default(), Language::En);
+            let said = format!("You hear {}", blow.sound);
+            assert!(
+                shown
+                    .messages
+                    .iter()
+                    .any(|line| line.text.starts_with(&said)),
+                "{blow:?}"
+            );
+            assert!(shown
+                .messages
+                .iter()
+                .all(|line| !line.text.contains("Bash")));
+            assert_same(&game, &reload(&game), "saved sound");
+            if game.mission.homestead_report().unwrap().completed {
+                assert_ne!(blow.sound, "a noise");
+                return;
+            }
+        }
+        panic!("the window never broke");
     }
 
     /// Failed site validation used to leave the hidden work menu selected.

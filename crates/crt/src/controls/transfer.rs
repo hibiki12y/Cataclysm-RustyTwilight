@@ -40,6 +40,8 @@ pub(crate) const PANEL: PanelDef = PanelDef {
 
 /// The field for a count and a place.
 const MOVE: &str = "move";
+pub(super) const MATERIAL_PICKUP: &str = "material_pickup";
+pub(super) const MATERIAL_WIELD: &str = "material_wield";
 pub(super) const EDGE_PICKUP: &str = "edge_pickup";
 
 /// What a row stands for. Place rows are odd and item rows even, so that both
@@ -221,6 +223,50 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     }
     let (from, group) = source(world, row)?;
     let (count, to) = match deed {
+        Deed::Text { field, text } if field == MATERIAL_WIELD => {
+            ensure!(
+                group.is_some() && matches!(from, Place::Ground(_)),
+                "missing material stack"
+            );
+            let (amount, key) = text.split_once(' ').context("invalid material choice")?;
+            let gear = match key {
+                "w" => crt_core::PickupGear::Wield,
+                "1" => crt_core::PickupGear::StowAndWield,
+                "2" => crt_core::PickupGear::DropAndWield,
+                // The other answers have their key of the pickup list.
+                _ => key
+                    .parse()
+                    .ok()
+                    .and_then(|key| super::items::pickup::recorded_gear(world, key))
+                    .context("invalid material swap")?,
+            };
+            let before = world.elapsed_moves();
+            let outcome = world.wield_materials(row / 2, amount.parse()?, gear)?;
+            let spent = world.elapsed_moves() - before;
+            game.mission.clear_work_reports();
+            game.mission.last = Some((outcome, spent));
+            game.mission.update_valley();
+            return Ok(Step::Changed);
+        }
+        Deed::Text { field, text } if field == MATERIAL_PICKUP => {
+            let count = text.parse::<usize>()?;
+            let ids = group
+                .as_deref()
+                .and_then(|g| g.get(..count))
+                .context("invalid material count")?;
+            let before = world.elapsed_moves();
+            let taken = world.pickup_materials(ids)?;
+            let kind = world.last_pickup().context("missing pickup")?;
+            let spent = world.elapsed_moves() - before;
+            game.mission.clear_work_reports();
+            game.mission.last = Some((crt_core::Outcome::PickedUp(kind), spent));
+            game.mission.update_valley();
+            return Ok(if taken == count {
+                Step::Changed
+            } else {
+                Step::Then(super::panels::After::Map)
+            });
+        }
         Deed::Act('.') if from == Place::Bag => (None, Place::Ground(world.player())),
         Deed::Act('.' | 'b') => (None, Place::Bag),
         Deed::Act('f') => (None, Place::Ground(world.player())),
@@ -550,8 +596,43 @@ mod tests {
         let mut table = Table::new(&game);
         send(&mut table, choose(row, 'b'), &mut game);
         check_frames(&game, |language| {
-            vec![language.text("1개를 남겼습니다.", "Moved 1, left 1.")]
+            vec![language.text("1개를 남겼습니다.", "You pick up: 1 rock. Left 1.")]
         });
+    }
+
+    /// What: a part of a stack that goes into the bag is told as a pickup, with
+    /// its name and count. Why: BN says "You pick up: 2 nails", and the line
+    /// was "Moved 2 to Bag." How: take two of the nails beside the survivor, then
+    /// a pile of two types, which keeps the short line with the number of all.
+    #[test]
+    fn a_part_of_a_stack_is_told_as_a_pickup() {
+        let (mut game, _) = game(CampaignRules::default(), &[]);
+        let world = &mut game.mission.world;
+        let (at, nails) = (1..=9)
+            .filter(|&digit| digit != 5)
+            .filter_map(|digit| keypad(world, digit))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .find_map(|at| Some((at, world.place_single_by_id(at, "nail").ok()?)))
+            .unwrap();
+        assert!(world.item_units(nails) > 2);
+        let part = |text: &str| Deed::Text {
+            field: MOVE.into(),
+            text: text.into(),
+        };
+        let told = |game: &Session| {
+            let (_, last) = game.visible_messages().next().expect("a message");
+            [Language::En, Language::Ko].map(|lang| last.message.text(lang).to_owned())
+        };
+        game.perform(&PANEL, row(nails), part("2 b")).unwrap();
+        assert_eq!(told(&game), ["You pick up: 2 nails", "획득: 2개 못"]);
+
+        let world = &mut game.mission.world;
+        let left = world.item_units(nails);
+        world.place_single_by_id(at, "rock").unwrap();
+        let pile = place_row(world, Place::Ground(at));
+        game.perform(&PANEL, pile, Deed::Act('b')).unwrap();
+        assert_eq!(told(&game)[0], format!("Moved {} to Bag.", left + 1));
     }
 
     /// The notice row of both languages at both sizes has the answer and no
@@ -559,7 +640,7 @@ mod tests {
     fn check_answer(game: &Session, ko: &str, en: &str) {
         for (language, text, old) in [
             (Language::Ko, ko, "1개를 남겼습니다."),
-            (Language::En, en, "Moved 1, left 1."),
+            (Language::En, en, "Left 1."),
         ] {
             for (cols, rows) in [(56, 21), (80, 24)] {
                 let view = View {
@@ -623,7 +704,7 @@ mod tests {
         refused(choose(bag, 'h'), &mut game);
         check_answer(
             &game,
-            "여기에는 끌 물품이 없습니다.",
+            "여기에 끌고 갈 아이템이 없습니다.",
             "There are no items to haul here.",
         );
         assert!(encode(&game) == before);

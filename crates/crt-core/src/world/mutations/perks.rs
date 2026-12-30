@@ -1,9 +1,7 @@
 //! A class in the approved RPG module is a character mutation in BN. Keep
 //! its effects separate from the purifier and from permanent profile data.
-#[cfg(feature = "lua")]
-use super::Mutation;
-use super::World;
-use crate::DamageType;
+use super::{super::gates, Mutation, World};
+use crate::{DamageType, MOVES_PER_TURN};
 
 impl World<'_> {
     pub(in crate::world) fn rpg_traits_enabled(&self) -> bool {
@@ -138,28 +136,36 @@ impl World<'_> {
         }
     }
 
+    /// Whether intelligence and traits set the reading pace, as in BN.
+    pub(in crate::world) fn reads_at_own_pace(&self) -> bool {
+        self.rpg_traits_enabled() || self.in_wave(gates::SM_READING_SPEED)
+    }
+
     /// Moves per nominal reading minute. The extra second for each missing
     /// point of intelligence is added after the mutation multiplier, unless a
     /// perk such as `PROF_DICEMASTER` waives the complexity penalty.
     pub fn reading_minute(&self, required: u8) -> u32 {
         let base = self.training().map_or(8, |t| t.stats.intelligence);
         let no_penalty = self.no_reading_complexity_penalty();
-        #[cfg(feature = "lua")]
-        if self.rpg_traits_enabled() {
+        if self.reads_at_own_pace() {
             let int = self.effective_intelligence(base);
-            let rate: f32 = self
-                .rpg_mutations()
-                .filter_map(|m| m.perks.reading_speed_multiplier)
-                .product();
-            let moves = 6000 - 300 * (i32::from(int) - 8);
+            let traits = self.mutations();
+            #[cfg(feature = "lua")]
+            let traits = traits
+                .chain(self.extra_class())
+                .chain(self.selected_rpg_mutations());
+            let pace = self.reading_pace(reading_moves(int, reading_rate(traits)));
+            let least = if self.in_wave(gates::SM_READING_SPEED) {
+                MOVES_PER_TURN
+            } else {
+                0
+            };
             let extra = if no_penalty {
                 0
             } else {
                 u32::from(required.saturating_sub(int)) * 100
             };
-            return self
-                .reading_pace((moves as f32 * rate) as u32)
-                .saturating_add(extra);
+            return pace.max(least).saturating_add(extra);
         }
         let extra = if no_penalty {
             0
@@ -168,4 +174,15 @@ impl World<'_> {
         };
         self.reading_pace(6000) + extra
     }
+}
+
+/// `reading_speed_multiplier` of all the traits.
+pub(super) fn reading_rate<'m>(traits: impl Iterator<Item = &'m Mutation>) -> f32 {
+    traits.filter_map(|m| m.reading_speed).product()
+}
+
+/// `Character::read_speed` before enchantments and its lower limit.
+pub(super) fn reading_moves(intelligence: u8, rate: f32) -> u32 {
+    let moves = 6000 - 300 * (i32::from(intelligence) - 8);
+    (moves as f32 * rate) as u32
 }

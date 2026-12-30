@@ -178,6 +178,18 @@ impl Supply {
     }
 }
 
+/// The label of a drink that BN asks about because it is not clean.
+pub(super) fn untreated() -> Words {
+    Words::new("정화하지 않음", "untreated")
+}
+
+impl World<'_> {
+    pub(super) fn untreated(&self, kind: Item) -> bool {
+        let stats = self.map.catalog().food_stats(kind);
+        stats.is_some_and(|stats| stats.unsafe_to_eat)
+    }
+}
+
 pub(in crate::world) const DRINK: Job = Job {
     id: "source_drink",
     name: ("물 마시기", "Drink from source"),
@@ -187,13 +199,8 @@ pub(in crate::world) const DRINK: Job = Job {
         let Some(source) = supply(world, worker, target).filter(|s| s.drinkable(world)) else {
             return Vec::new();
         };
-        let unsafe_drink = world
-            .map
-            .catalog()
-            .food_stats(source.kind)
-            .is_some_and(|s| s.unsafe_to_eat);
         vec![Choice {
-            label: unsafe_drink.then(|| Words::new("정화하지 않음", "untreated")),
+            label: world.untreated(source.kind).then(untreated),
             ..Choice::default()
         }]
     },
@@ -232,7 +239,7 @@ pub(in crate::world) const DRINK: Job = Job {
 
 pub(in crate::world) const FILL: Job = Job {
     id: "source_fill",
-    name: ("용기에 담기", "Pour into a container"),
+    name: ("보관용기에 따르기", "Pour into a container"),
     wave: gates::W_FLUID_FIXTURES,
     interruption: Interruption::Restart,
     choices: |world, worker, target| match supply(world, worker, target) {
@@ -315,7 +322,7 @@ fn destination(world: &World<'_>, order: &Order) -> Result<(Supply, Point), Word
     let (at, _) = destinations(world, source)
         .into_iter()
         .find(|(_, choice)| choice.pick == order.pick)
-        .ok_or_else(|| Words::new("그곳에는 부을 수 없습니다.", "You can't pour there!"))?;
+        .ok_or_else(|| Words::new("그곳에 쏟을 수 없습니다!", "You can't pour there!"))?;
     Ok((source, at))
 }
 

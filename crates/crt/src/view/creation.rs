@@ -3,8 +3,11 @@
 use std::collections::BTreeSet;
 
 use crt_core::{
-    character::{CharacterCatalog, CharacterOptions, CharacterPreview, CreationRules},
-    Catalog, Named,
+    character::{
+        Attributes, CharacterCatalog, CharacterOptions, CharacterPreview, CreationRules,
+        StartingItem,
+    },
+    Catalog, Named, Newcomer,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -263,7 +266,7 @@ pub(crate) fn catalog(
                 ("BORDERED", "시작 지역을 둘러싼 암벽", "Rock wall around the starting region"),
                 ("INFECTED", "상처 감염", "Infected wound"),
                 ("FIRE_START", "실내 화재", "Building on fire"),
-                ("BAD_DAY", "만취 · 사기 저하", "Drunk · low morale"),
+                ("BAD_DAY", "만취 · 의욕 저하", "Drunk · low morale"),
                 ("HELI_CRASH", "추락 부상", "Crash injuries"),
                 ("WIN_START", "겨울", "Winter"),
                 ("SUM_START", "여름", "Summer"),
@@ -275,7 +278,7 @@ pub(crate) fn catalog(
                 }
             }
             if s.surrounded(data) {
-                conditions.push(lang.text("적에게 포위됨", "Surrounded"));
+                conditions.push(lang.text("포위됨", "Surrounded"));
             }
             if s.forced_traits.contains("PROF_FERAL") || jobs.iter().all(|id| c.professions[*id].traits.contains("PROF_FERAL")) {
                 conditions.push(lang.text("맑은 정신 3일", "Lucidity for 3 days"));
@@ -365,6 +368,110 @@ pub(crate) fn catalog(
     .to_string()
 }
 
+/// `set_stats`: the lines beside each ability. `good` marks the green lines of
+/// BN and `bad` the red ones.
+fn stat_effects(lang: Language, stats: Attributes, body: &Newcomer) -> Value {
+    let line = |mark: &str, ko: String, en: String| json!([lang.text(&ko, &en), mark]);
+    let plain = |ko: &str, en: &str| line("", ko.into(), en.into());
+    let short = |stat: u8, rate: f64| ((20. - f64::from(stat)) * rate).max(0.) as u32;
+    let (hp, carry) = (body.head_hp, body.capacity_mg as f64 / 1e6);
+    let hurt = f64::from(stats.strength) * 0.75;
+    let strength = vec![
+        line("", format!("기본 HP: {hp}"), format!("Base HP: {hp}")),
+        line(
+            "",
+            format!("운반 무게: {carry:.1} kg"),
+            format!("Carry weight: {carry:.1} kg"),
+        ),
+        line(
+            "good",
+            format!("근접 피해 보너스: +{hurt:.1}"),
+            format!("Melee damage bonus: +{hurt:.1}"),
+        ),
+        plain(
+            "근력은 여러 질병 및 독에 대한 저항력에 관여하며, 육체적 힘이 필요한 행동의 효율을 높여줍니다.",
+            "Strength also makes you more resistant to many diseases and poisons, and makes actions which require brute force more effective.",
+        ),
+    ];
+    let hit = f64::from(stats.dexterity) / 4.;
+    let dodge = (100. / (2. + hit).max(1.)) as u32;
+    let mut dexterity = vec![
+        line(
+            "good",
+            format!("근접 명중률: +{hit:.2}"),
+            format!("Melee to-hit bonus: +{hit:.2}"),
+        ),
+        line(
+            "good",
+            format!("목표 회피력 당 투척 페널티: +{dodge}"),
+            format!("Throwing penalty per target's dodge: +{dodge}"),
+        ),
+    ];
+    let range = short(stats.dexterity, 0.5);
+    if range > 0 {
+        dexterity.push(line(
+            "bad",
+            format!("원거리 명중률: -{range}"),
+            format!("Ranged penalty: -{range}"),
+        ));
+    }
+    dexterity.push(plain(
+        "민첩성은 세밀함이 요구되는 행동을 향상시킵니다.",
+        "Dexterity also enhances many actions which require finesse.",
+    ));
+    let (rust, craft) = (body.rust_percent, stats.intelligence);
+    let read = body.read_percent;
+    let slow = match read.cmp(&100) {
+        std::cmp::Ordering::Less => "good",
+        std::cmp::Ordering::Equal => "",
+        std::cmp::Ordering::Greater => "bad",
+    };
+    let intelligence = vec![
+        line(
+            slow,
+            format!("독서 시간: {read}%"),
+            format!("Read times: {read}%"),
+        ),
+        line(
+            "bad",
+            format!("기술 망각: {rust}%"),
+            format!("Skill rust: {rust}%"),
+        ),
+        line(
+            "good",
+            format!("제작시간 보너스: +{craft}%"),
+            format!("Crafting bonus: +{craft}%"),
+        ),
+        plain(
+            "지능은 물품 제작, 바이오닉 설치, NPC 와의 상호작용에 사용됩니다.",
+            "Intelligence is also used when crafting, installing bionics, and interacting with NPCs.",
+        ),
+    ];
+    let mut perception = Vec::new();
+    let aim = short(stats.perception, 1.2);
+    if aim > 0 {
+        perception.push(line(
+            "bad",
+            format!("조준 페널티: -{aim}"),
+            format!("Aiming penalty: -{aim}"),
+        ));
+    }
+    let night = f64::from(stats.perception) / 3. - 1.;
+    perception.push(line(
+        "good",
+        format!("야간 시야 보너스: +{night:.1}"),
+        format!("Night vision bonus: +{night:.1}"),
+    ));
+    perception.push(plain(
+        "지각력은 함정, 위장 중인 개체, 그리고 다른 흥미로운 것들을 발견하는데도 영향을 끼칩니다.",
+        "Perception is also used for detecting traps, camouflaged creatures, and other things of interest.",
+    ));
+    json!({
+        "strength": strength, "dexterity": dexterity,
+        "intelligence": intelligence, "perception": perception,
+    })
+}
+
 pub(crate) fn preview(
     data: &Catalog,
     c: &CharacterCatalog,
@@ -413,14 +520,7 @@ pub(crate) fn preview(
         .sum::<u64>();
     let mut items: Vec<(String, u32)> = Vec::new();
     for item in &profile.items {
-        let inner = lang.item_name_by_id(data, &item.id);
-        let mut name = match item.container.as_deref() {
-            Some(id) => format!("{} ({inner})", lang.item_name_by_id(data, id)),
-            None => inner.to_owned(),
-        };
-        if let Some(charges) = item.charges.filter(|&n| n > 1) {
-            name.push_str(&format!(" ({charges})"));
-        }
+        let name = gear_name(data, lang, item);
         if let Some(entry) = items.iter_mut().find(|(label, _)| *label == name) {
             entry.1 = entry.1.saturating_add(item.count);
         } else {
@@ -433,8 +533,38 @@ pub(crate) fn preview(
         "traits": options.traits, "resolved_traits": profile.traits, "available_traits": c.available_traits(data, options),
         "bionics": options.bionics, "installed": preview.implants, "power_j": power_j,
         "styles": styles,
+        "stat_effects": stat_effects(lang, options.stats, &Newcomer::new(data, &profile.traits, options.stats)),
         "available_bionics": c.available_bionics(data, options),
         "skills": profile.skills, "age": profile.age, "location": profile.location, "start": start, "missions": goals,
         "items": items.into_iter().map(|(name, count)| json!({"name": name, "count": count})).collect::<Vec<_>>(),
     })
+}
+
+/// The name of an item with its amount, its parts and all that lies inside.
+fn gear_name(data: &Catalog, lang: Language, item: &StartingItem) -> String {
+    let mut name = lang.item_name_by_id(data, &item.id).to_owned();
+    let def = data.item_definition(&item.id);
+    let stack = def.filter(|def| def.count_by_charges);
+    let amount = item
+        .charges
+        .or_else(|| stack.map(|def| def.default_charges.into()));
+    if let Some(charges) = amount.filter(|&n| n > 1) {
+        name.push_str(&format!(" ({charges})"));
+    }
+    let holder = item.container.as_deref();
+    let mut inside: Vec<_> = holder.map(|_| name.clone()).into_iter().collect();
+    inside.extend(item.gun_mods.iter().chain(&item.contents).map(|inner| {
+        let inner_name = gear_name(data, lang, inner);
+        match inner.count {
+            1 => inner_name,
+            n => format!("{inner_name} ×{n}"),
+        }
+    }));
+    if let Some(id) = holder {
+        name = lang.item_name_by_id(data, id).to_owned();
+    }
+    if !inside.is_empty() {
+        name.push_str(&format!(" ({})", inside.join(", ")));
+    }
+    name
 }

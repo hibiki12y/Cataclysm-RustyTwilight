@@ -63,7 +63,7 @@ impl Language {
             "tr_sprinkler" => "스프링클러",
             "tr_manhack_hatch" => "맨핵 출입구",
             "tr_tesla_wire" => "테슬라 전선",
-            _ => name,
+            _ => self.creation_fallback("trap", name, false),
         };
         self.text(ko, name)
     }
@@ -118,7 +118,7 @@ impl View {
                     "A loose tile! Water starts to flood the room.",
                 ),
                 RockShift => tr(
-                    "바위가 갈리며 움직이는 소리가 들립니다.",
+                    "돌이 움직이며 갈리는 소리가 들립니다",
                     "You hear the grinding of shifting rock.",
                 ),
             };

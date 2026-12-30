@@ -191,11 +191,13 @@ impl World<'_> {
         } else if !self.can_run() {
             Outcome::TooTired
         } else {
+            let before = self.posture();
             if let Some(m) = &mut self.mobility {
                 m.posture = super::Posture::Standing;
             }
             self.running = true;
             self.stop_haul();
+            self.charge_posture(before, super::Posture::Standing);
             Outcome::Running
         }
     }
@@ -496,8 +498,9 @@ mod tests {
         world.enable_senses(calendar).unwrap();
         world.enable_environment(calendar, 42).unwrap();
 
+        // The anvil below needs a survivor whose game has not started.
         for posture in [Posture::Standing, Posture::Crouching, Posture::Prone] {
-            world.set_posture(posture).unwrap();
+            world.start_in_posture(posture);
             for running in [false, true] {
                 for speed in [50u32, 100, 125] {
                     let pricer = world.movement_pricer(running, speed);
@@ -517,7 +520,7 @@ mod tests {
                 }
             }
         }
-        world.set_posture(Posture::Standing).unwrap();
+        world.start_in_posture(Posture::Standing);
 
         let frontier = Frontier::new(42);
         let east = frontier

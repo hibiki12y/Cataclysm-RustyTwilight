@@ -433,7 +433,7 @@ impl<'a> World<'a> {
             return true;
         }
         let gun = gun_stats.reliability;
-        let round = self.map.catalog().ammo_stats(ammo).expect("loaded round");
+        let round = self.map.catalog().loaded_ammo(ammo).expect("loaded round");
         let mut condition = self
             .items
             .ammo

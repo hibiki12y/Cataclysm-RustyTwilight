@@ -46,11 +46,23 @@ pub struct GunReliability {
     pub(crate) effects: FiringEffects,
 }
 
+/// An effect that BN names in the text of a round.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AmmoTrait {
+    Recycled,
+    Blackpowder,
+    NeverMisfires,
+    Incendiary,
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
 pub(crate) struct FiringEffects {
     pub(crate) recycled: bool,
     pub(crate) blackpowder: bool,
     pub(crate) non_fouling: bool,
+    /// NEVER_MISFIRES, which BN only writes in the text of the round.
+    #[serde(skip)]
+    pub(crate) never_misfires: bool,
     #[serde(skip)]
     pub(crate) skips_mod_wear: bool,
     #[serde(skip)]
@@ -80,6 +92,7 @@ impl FiringEffects {
             recycled: tags.contains("RECYCLED"),
             blackpowder: tags.contains("BLACKPOWDER"),
             non_fouling: tags.contains("NON_FOULING"),
+            never_misfires: tags.contains("NEVER_MISFIRES"),
             skips_mod_wear: ["LASER", "PLASMA", "EMP"]
                 .iter()
                 .any(|&key| tags.contains(key)),
@@ -515,10 +528,38 @@ impl Catalog {
         })
     }
 
-    /// A round, or the liquid that a turret draws from a tank.
-    pub(crate) fn turret_ammo(&self, item: Item) -> Option<&AmmoStats> {
+    /// Ordinary rounds and liquids fired from a built-in reservoir or a turret tank.
+    pub(crate) fn loaded_ammo(&self, item: Item) -> Option<&AmmoStats> {
         self.ammo_stats(item)
             .or_else(|| self.items.ranged.liquid_ammo.get(&item))
+    }
+
+    /// A liquid with BN ammo_data may fill an integral gun. A detached
+    /// magazine and a loose ammunition pack still require an ordinary round.
+    pub(crate) fn ammo_for_holder(&self, item: Item, gun: Option<&GunStats>) -> Option<&AmmoStats> {
+        self.ammo_stats(item).or_else(|| {
+            let def = self.definition_for_item(item)?;
+            if gun?.integral() && def.liquid && def.count_by_charges && def.default_charges > 0 {
+                self.items.ranged.liquid_ammo.get(&item)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// What the text of a round says about its effects, in BN's order.
+    pub fn ammo_traits(&self, item: Item) -> Vec<AmmoTrait> {
+        let Some(effects) = self.ammo_stats(item).map(|ammo| ammo.effects) else {
+            return Vec::new();
+        };
+        let told = [
+            (effects.recycled, AmmoTrait::Recycled),
+            (effects.blackpowder, AmmoTrait::Blackpowder),
+            (effects.never_misfires, AmmoTrait::NeverMisfires),
+            (effects.flight.incendiary, AmmoTrait::Incendiary),
+        ];
+        let told = told.into_iter().filter(|(has, _)| *has);
+        told.map(|(_, it)| it).collect()
     }
 
     /// The AMMO item ids of one caliber (BN `ammunition_type`), sorted.
@@ -570,8 +611,7 @@ impl Catalog {
         ammo: Item,
         strength: u8,
     ) -> Option<ShotStats> {
-        // No hand gun can hold a liquid round, so this only serves turrets.
-        let round = self.turret_ammo(ammo)?;
+        let round = self.loaded_ammo(ammo)?;
         if !weapon.accepts_ammo(round) {
             return None;
         }
@@ -637,6 +677,19 @@ impl Catalog {
             fields: weapon.fields.join(&round.fields),
             drop: round.drop.clone(),
         })
+    }
+
+    /// Whether BN draws the shots of this gun or round as flames: STREAM,
+    /// STREAM_BIG or JET.
+    pub fn sprays(&self, id: &str) -> bool {
+        let Some(item) = self.item_kind(id) else {
+            return false;
+        };
+        let ranged = &self.items.ranged;
+        let gun = ranged.guns.get(&item);
+        let gun = gun.or_else(|| ranged.powered.get(&item).map(|(_, gun)| gun));
+        gun.is_some_and(|gun| gun.reliability.effects.flight.stream)
+            || (ranged.ammo.get(&item)).is_some_and(|round| round.effects.flight.stream)
     }
 
     pub(super) fn record_flight_tags(

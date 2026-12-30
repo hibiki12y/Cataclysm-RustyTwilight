@@ -140,6 +140,17 @@ impl Spell {
         raw.clamp(min.min(max), min.max(max)).max(0) as u64
     }
 
+    /// The shortest and the longest time in moves, as BN's `duration` rolls it.
+    pub(crate) fn duration_span(&self, level: u8) -> (u64, u64) {
+        let moves = self.duration_moves(level);
+        let limit = self.original["max_duration"].as_u64().unwrap_or(moves);
+        if self.flags.contains("RANDOM_DURATION") {
+            (moves.min(limit), moves.max(limit))
+        } else {
+            (moves, moves)
+        }
+    }
+
     /// A spell trap can still deal its immediate hit when its secondary
     /// effect or field cannot be cast by the player.
     pub(crate) fn trap_damage(&self) -> Option<DamageType> {
@@ -395,6 +406,12 @@ impl MagicRules {
 impl Catalog {
     pub fn spell(&self, id: &str) -> Option<&Spell> {
         self.magic.spells.get(id)
+    }
+    /// The spells that BN casts right after this one, each once.
+    pub(crate) fn spell_extras<'a>(&'a self, spell: &'a Spell) -> impl Iterator<Item = &'a Spell> {
+        let rows = spell.original["extra_effects"].as_array();
+        let ids = rows.into_iter().flatten().filter_map(|r| r["id"].as_str());
+        ids.filter_map(|id| self.spell(id))
     }
     pub fn spells(&self) -> impl ExactSizeIterator<Item = &Spell> {
         self.magic.spells.values()

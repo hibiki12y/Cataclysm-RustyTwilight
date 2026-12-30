@@ -3,6 +3,7 @@
 //! beside them. Three BN activities price a move: a pickup into the bag, a
 //! drop out of it (Character::item_handling_cost) and a move between two
 //! places (pickup::cost_to_move_item).
+mod materials;
 mod nearby;
 mod neighbor;
 
@@ -13,7 +14,17 @@ use std::cmp::Reverse;
 use anyhow::{ensure, Context, Result};
 
 use super::{has_flag, overflow::MAX_ITEMS_IN_SQUARE, World};
-use crate::{world::gates, ItemInstance, Point};
+use crate::{world::gates, Item, ItemInstance, Point};
+
+/// The load of a pane of the advanced inventory. Only a survivor has a limit
+/// of the weight.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct PlaceLoad {
+    pub weight_mg: u64,
+    pub volume_ml: u64,
+    pub capacity_mg: Option<u64>,
+    pub capacity_ml: Option<u64>,
+}
 
 /// One end of a transfer. All places are within one square of the survivor.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -56,6 +67,26 @@ pub struct TransferReport {
     pub moved: u32,
     pub left: u32,
     pub reason: Option<TransferStays>,
+    /// The type of all that moved. None if it was more than one.
+    pub kind: Option<Item>,
+}
+
+impl TransferReport {
+    /// Count what moved, and forget the type once another one joins.
+    fn count(&mut self, units: u32, kind: Option<Item>) {
+        if units > 0 {
+            let same = self.moved == 0 || self.kind == kind;
+            self.kind = kind.filter(|_| same);
+            self.moved = self.moved.saturating_add(units);
+        }
+    }
+
+    /// Add what the same command moved from another place.
+    pub fn add(&mut self, other: Self) {
+        self.count(other.moved, other.kind);
+        self.left = self.left.saturating_add(other.left);
+        self.reason = self.reason.or(other.reason);
+    }
 }
 
 /// BN pickup::cost_to_move_item times the distance. The limit comes first.
@@ -222,6 +253,17 @@ impl World<'_> {
 
     /// Whether nothing tells two items apart but their ids.
     pub fn same_item_stack(&self, a: u64, b: u64) -> bool {
+        self.items.native.same(a, b) && self.alike(a, b)
+    }
+
+    /// Whether BN lists two items of the survivor on one line. The letter is
+    /// that of the line, and an item with things inside stays alone.
+    pub fn same_inventory_line(&self, a: u64, b: u64) -> bool {
+        let empty = |id| self.nested(id).next().is_none() && !self.holds_animal(id);
+        self.items.native.same_but_letter(a, b) && empty(a) && empty(b) && self.alike(a, b)
+    }
+
+    fn alike(&self, a: u64, b: u64) -> bool {
         let batch = |id| {
             let cargo = self.items.cargo.get(&id).copied();
             cargo.or_else(|| self.items.batch(id).map(|(_, batch)| batch))
@@ -255,7 +297,6 @@ impl World<'_> {
             && ammo.condition.get(&a) == ammo.condition.get(&b)
             && ammo.modes.get(&a) == ammo.modes.get(&b)
             && ammo.preferred.get(&a) == ammo.preferred.get(&b)
-            && self.items.native.same(a, b)
             && plain(a)
             && plain(b)
     }
@@ -395,7 +436,7 @@ impl World<'_> {
     }
 
     /// Whether a pack can be divided without losing state of its own.
-    fn divisible(&self, id: u64) -> bool {
+    pub(super) fn divisible(&self, id: u64) -> bool {
         let batch = match self.items.cargo.get(&id) {
             Some(&batch) => batch,
             None => match self.items.batch(id) {
@@ -463,6 +504,47 @@ impl World<'_> {
             self.items.insert_batch(new_id, batch);
         }
         Ok(new_id)
+    }
+
+    /// What lies at a place, and the most it holds.
+    pub fn place_load(&self, place: TransferPlace) -> PlaceLoad {
+        let sum = |ids: &[u64]| {
+            ids.iter().fold((0_u64, 0_u64), |(weight, volume), &id| {
+                let (mg, ml) = self.stored_dimensions(id);
+                (weight.saturating_add(mg), volume.saturating_add(ml))
+            })
+        };
+        match place {
+            TransferPlace::Bag => {
+                let load = self.load();
+                PlaceLoad {
+                    weight_mg: load.weight_mg,
+                    volume_ml: load.volume_ml,
+                    capacity_mg: Some(load.capacity_mg),
+                    capacity_ml: Some(load.storage_ml),
+                }
+            }
+            TransferPlace::Ground(at) => {
+                let (weight_mg, volume_ml) = sum(&self.place_items(place));
+                let cell = self.map.at(at);
+                PlaceLoad {
+                    weight_mg,
+                    volume_ml,
+                    capacity_mg: None,
+                    capacity_ml: cell.and_then(|c| c.furniture.unwrap_or(c.terrain).max_volume_ml),
+                }
+            }
+            TransferPlace::Hold { vehicle, part } => {
+                let holds = self.cargo_holds(vehicle);
+                let hold = holds.iter().find(|hold| hold.part == part);
+                PlaceLoad {
+                    weight_mg: sum(&self.place_items(place)).0,
+                    volume_ml: hold.map_or(0, |hold| hold.used_ml),
+                    capacity_mg: None,
+                    capacity_ml: hold.map(|hold| hold.capacity_ml),
+                }
+            }
+        }
     }
 
     /// The destination can be on another map. Count only its own stacks.

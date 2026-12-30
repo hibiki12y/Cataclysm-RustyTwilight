@@ -4,7 +4,24 @@
 use serde::Serialize;
 
 use super::items::Worn;
-use super::{Item, ItemInstance, LiquidStack, Survivor, World, MOVES_PER_TURN};
+use super::sleep::one_in;
+use super::suffer::{stream, Suffering};
+use super::{gates, Item, ItemInstance, LiquidStack, Survivor, World, WorldNews, MOVES_PER_TURN};
+use crate::CombatCondition;
+
+/// BN `Character::suffer_while_awake`: more than four times the capacity, of
+/// the survivor or of the mount, throws the survivor down each second.
+pub(super) const COLLAPSE: Suffering = Suffering {
+    name: "overload",
+    wave: gates::CARRY_OVERLOAD,
+    applies: |w| {
+        w.combat_effects_enabled() && !w.in_sleep_state() && !w.passed_out() && w.crushed_by_load()
+    },
+    act: |w, second, _| {
+        let from = second * u64::from(MOVES_PER_TURN);
+        w.inflict_from(from, CombatCondition::Downed, w.elapsed_moves, 2);
+    },
+};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
 pub struct Load {
@@ -78,11 +95,80 @@ impl Load {
 impl Survivor {
     /// Creature::weight_capacity for a medium human plus Character's strength bonus.
     pub fn weight_capacity_mg(self) -> u64 {
-        (13 + u64::from(self.strength) * 4) * 1_000_000
+        weight_capacity_mg(self.strength)
     }
 }
 
+pub(in crate::world) fn weight_capacity_mg(strength: u8) -> u64 {
+    (13 + u64::from(strength) * 4) * 1_000_000
+}
+
 impl World<'_> {
+    /// Whether a pickup may load the survivor up to four times the capacity.
+    /// BN asks its option `DANGEROUS_PICKUPS` only for other new items, such
+    /// as a crafted one.
+    pub(in crate::world) fn lifts_overload(&self) -> bool {
+        self.dangerous_pickups || self.in_wave(gates::CARRY_OVERLOAD)
+    }
+
+    /// Whether [`COLLAPSE`] keeps the survivor on the ground.
+    pub(in crate::world) fn pinned_by_load(&self) -> bool {
+        self.in_wave(COLLAPSE.wave) && (COLLAPSE.applies)(self)
+    }
+
+    /// Whether the load of the survivor or of the mount is above BN's limit.
+    pub(in crate::world) fn crushed_by_load(&self) -> bool {
+        if let Some(mount) = self.ridden_animal() {
+            return self.overloads(mount);
+        }
+        let load = self.load();
+        self.survivor.is_some() && load.weight_mg > load.capacity_mg.saturating_mul(4)
+    }
+
+    /// BN `Character::burn_move_stamina`: a step with too much weight can hurt
+    /// a survivor without breath or with a bad back.
+    pub(super) fn strain_under_load(&mut self, load: Load, breathless: bool) {
+        if load.weight_mg <= load.capacity_mg
+            || !self.in_wave(gates::CARRY_OVERLOAD)
+            || !(breathless || self.has_mutation("BADBACK"))
+        {
+            return;
+        }
+        let Some(seed) = self.environment.as_ref().map(|e| e.seed) else {
+            return;
+        };
+        // 1 in 25 at first, and more often for each half of the capacity.
+        let halves = load.weight_mg.saturating_mul(5) / (load.capacity_mg / 2).max(1);
+        let chance = 35_i32.saturating_sub(i32::try_from(halves).unwrap_or(i32::MAX));
+        let mut rolls = stream(seed, "overload_strain", self.elapsed_moves);
+        if !one_in(&mut rolls, chance.max(1)) {
+            return;
+        }
+        self.tell_news(WorldNews::Strained);
+        // One more pain for every 800 grams, up to 100.
+        let excess = (load.weight_mg - load.capacity_mg) / 800_000;
+        let pain = self.injuries().map_or(0, |h| h.pain());
+        if excess > u64::from(pain) && pain < 100 && !self.has_mutation("NOPAIN") {
+            self.spell_pain(-1);
+        }
+    }
+
+    /// BN `pickup::do_pickup` says once that the load is too much now.
+    /// `before` is the load at the start of the action.
+    pub(super) fn note_overburden(&mut self, before: Load) {
+        if self.last_pickups.is_empty()
+            || before.weight_mg > before.capacity_mg
+            || !self.in_wave(gates::CARRY_OVERLOAD)
+            || self.has_news(&WorldNews::Overburdened)
+        {
+            return;
+        }
+        let load = self.load();
+        if load.weight_mg > load.capacity_mg {
+            self.tell_news(WorldNews::Overburdened);
+        }
+    }
+
     /// Actual milligrams and milliliters for one instance, including the
     /// remaining uses of a partially consumed or split bandage pack.
     pub fn dimensions(&self, instance: ItemInstance) -> (u64, u64) {
@@ -192,7 +278,7 @@ impl World<'_> {
         full.speed_penalty() > load.speed_penalty()
     }
 
-    fn load_with(&self, weapon: Option<u64>, worn: &Worn, dropped: Option<u64>) -> Load {
+    pub(super) fn load_with(&self, weapon: Option<u64>, worn: &Worn, dropped: Option<u64>) -> Load {
         let mut load = Load {
             capacity_mg: self.survivor.map_or(u64::MAX, |mut s| {
                 s.strength = self.implant_strength(s.strength);

@@ -375,7 +375,7 @@ fn flash_and_gas_bombs_are_named_in_the_throw_panel() {
     let bombs = [
         (
             "flashbang",
-            &[("실명·기절·청력 손상", "Blinds, stuns, deafens")][..],
+            &[("눈멂·기절·청력 손상", "Blinds, stuns, deafens")][..],
             ("섬광", "Flash"),
         ),
         (
@@ -408,6 +408,7 @@ fn flash_and_gas_bombs_are_named_in_the_throw_panel() {
         let mut mission = encounter(34, false).mission;
         mission.world = world;
         let mut game = Session::new(mission);
+        arm(&mut game, id);
         game.replay(&format!(";{bomb}@")).unwrap();
         check_views(&game, &[("투척 · 일시 정지", "THROW · PAUSED")]);
         check_views(&game, hints);

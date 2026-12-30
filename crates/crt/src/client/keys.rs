@@ -11,7 +11,7 @@ use crate::{
 /// more than this.
 pub(crate) const PAGE: usize = 10;
 
-/// The key that leaves a prompt without closing the screen around it.
+/// The key a prompt must handle itself before Back can close its screen.
 pub(crate) fn prompt_exit(game: &Session) -> Option<char> {
     if game.theft.is_none() {
         if let Some(key) = game.menu.selector_back() {
@@ -27,7 +27,11 @@ pub(crate) fn prompt_exit(game: &Session) -> Option<char> {
         || game.text_field().is_some()
         || game.map_cursor().is_some()
         || game.panel().is_some_and(|menu| {
-            !menu.pages.is_empty() || menu.return_look.is_some() || menu.companion_armor.is_some()
+            menu.id == crate::controls::sleep::PANEL.id
+                || !menu.pages.is_empty()
+                || menu.return_look.is_some()
+                || menu.companion_armor.is_some()
+                || menu.dispose.is_some()
         })
         || game.autodriving().is_some()
         || (game.mode == Mode::Vehicle && game.vehicle.input != VehicleInput::Drive)
@@ -60,6 +64,14 @@ pub(crate) fn interrupt(game: &Session, command: Command) -> Command {
 pub(crate) fn translate(key: Input, game: &Session) -> Option<Command> {
     if game.question.is_some() {
         return Some(answer(Some(key)));
+    }
+    // These questions show no choice. BN starts both on No.
+    if key == Input::Enter && (game.stair_push.is_some() || game.theft.is_some()) {
+        return Some(Command::Key { key: 'n' });
+    }
+    // A Lua hook asks this one, and BN's `ui.query_yn` starts on Yes.
+    if key == Input::Enter && game.conversation_prompt() {
+        return Some(Command::Key { key: 'y' });
     }
     // V uses left/right within an item's visible locations, never as tabs.
     // The command names the same physical row as a click on the offered hint.
@@ -131,7 +143,11 @@ pub(crate) fn translate(key: Input, game: &Session) -> Option<Command> {
         }
         // The BN item submenu distinguishes Read from Reload. Neither is a restart.
         Input::Char('R') if game.menu.detail_cursor().is_some() => 'b',
-        Input::Char('r') if game.menu.detail_cursor().is_some() => ':',
+        Input::Char('r')
+            if game.menu.detail_cursor().is_some() || game.item_action() == Some("reload_item") =>
+        {
+            ':'
+        }
         // In BN's curtain menu only lowercase p peeks. P can still save.
         Input::Char('p') if game.examine_peek_available() => 'p',
         // A disabled or filtered shortcut must not start a save, restart or
@@ -651,7 +667,7 @@ mod tests {
     }
 
     /// Ride a dog to stairs with a zombie beside the landing. The crossing
-    /// asks for consent. Esc only declines, and time does not pass.
+    /// asks for consent. Esc and Enter only decline, and time does not pass.
     #[test]
     fn esc_declines_a_stair_push_without_leaving_the_game() {
         let (data, maps) = checkout();
@@ -714,7 +730,7 @@ mod tests {
         let before = encode(&game);
         table.type_keys("]", &mut game);
         assert!(game.stair_push.is_some());
-        check("stair push", "wasd--", &game);
+        check("stair push", "wasdn-", &game);
         // A click elsewhere on the map is no answer to the question.
         let here = game.mission.world.player();
         assert!(matches!(
@@ -728,9 +744,13 @@ mod tests {
             super::super::Refused::NotNow,
         );
         assert!(game.stair_push.is_some() && game.question.is_none());
+        for no in [Input::Esc, Input::Enter] {
+            table.press(no, &mut game);
+            assert!(game.stair_push.is_none());
+            assert!(encode(&game) == before);
+            table.type_keys("]", &mut game);
+        }
         table.press(Input::Esc, &mut game);
-        assert!(game.stair_push.is_none());
-        assert!(encode(&game) == before);
         table.type_keys("]y", &mut game);
         assert_eq!(game.commands(), "]y");
     }

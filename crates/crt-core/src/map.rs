@@ -316,15 +316,34 @@ impl<'a> Map<'a> {
         self.overhead.get(&(p.x, p.y)).copied()
     }
 
+    /// Imported ceilings already include BN's 3×3 check on the floor above.
+    /// A submap without a saved ceiling still uses the terrain around the actor.
+    pub(crate) fn saved_outside(&self, p: Point) -> Option<bool> {
+        let rows = self.native.as_ref()?.sky.get(&(p.x / 12, p.y / 12))?;
+        Some(rows[usize::from(p.y % 12)] & (1 << (p.x % 12)) != 0)
+    }
+
     pub(crate) fn admits_daylight(&self, p: Point) -> bool {
-        if let Some(rows) = self
-            .native
-            .as_ref()
-            .and_then(|n| n.sky.get(&(p.x / 12, p.y / 12)))
-        {
-            return rows[(p.y % 12) as usize] & (1 << (p.x % 12)) != 0;
+        if let Some(outside) = self.saved_outside(p) {
+            return outside;
         }
         self.daylit.contains(&(p.x, p.y)) || self.at(p).is_some_and(|c| c.terrain.roof.is_none())
+    }
+
+    /// Whether nothing covers the square itself. The mask of an imported area
+    /// counts a square beside open sky as outside too (`outside_cache`), so
+    /// there every square around `p` has to be outside.
+    pub(crate) fn uncovered(&self, p: Point) -> bool {
+        let masked = self
+            .native
+            .as_ref()
+            .is_some_and(|n| n.sky.contains_key(&(p.x / 12, p.y / 12)));
+        self.admits_daylight(p)
+            && (!masked
+                || Direction::ALL
+                    .into_iter()
+                    .filter_map(|d| p.neighbor(d))
+                    .all(|q| self.at(q).is_none() || self.admits_daylight(q)))
     }
 
     pub(crate) fn open_sky(&mut self, p: Point, open: bool) {
@@ -358,8 +377,11 @@ impl<'a> Map<'a> {
         self.elevation >= 0 && self.admits_daylight(p) && self.overhead_at(p).is_none()
     }
 
-    /// BN `!is_outside`: no open sky over the square or over one next to it.
+    /// BN `!is_outside` reads the actor's square. Only expand an uncached roof edge.
     pub fn inside(&self, p: Point) -> bool {
+        if let Some(outside) = self.saved_outside(p) {
+            return !outside;
+        }
         let near = Direction::ALL.into_iter().filter_map(|d| p.neighbor(d));
         !std::iter::once(p)
             .chain(near)

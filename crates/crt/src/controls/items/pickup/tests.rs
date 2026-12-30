@@ -160,6 +160,48 @@ fn nearby_groups_marks_and_replays() {
     assert_same(&copy, &replay, "replayed physical ids");
 }
 
+/// What: the mark of the things of others in the pickup window.
+/// Why: BN puts a red `!` before them, so the player sees a theft before it.
+/// How: give one of two different things to a faction and read both rows.
+#[test]
+fn the_things_of_others_have_a_mark() {
+    let (mut game, _, _, rag) = stacks();
+    let world = &mut game.mission.world;
+    world.set_item_owner(rag, Some("free_merchants")).unwrap();
+    let mut desk = Table::new(&game);
+    desk.done(action("pickup_all"), &mut game);
+    let view = sheet(&game, &desk, Language::En);
+    let rows = view["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    for row in rows {
+        let theirs = row["id"].as_str() == Some(&rag.to_string());
+        assert_eq!(row["foreign"] == true, theirs, "{row}");
+    }
+}
+
+/// What: the charge of a tool in the pickup window. Why: BN writes it behind
+/// the name on the ground too, so an empty tool can stay there. How: a phone
+/// and a rock on one tile, of which only the phone has a charge to tell.
+#[test]
+fn the_pickup_list_tells_charges() {
+    let mut game = shelter();
+    let at = empty_tiles(&game)[0];
+    let world = &mut game.mission.world;
+    let phone = world.place_single_by_id(at, "smart_phone").unwrap();
+    world.place_single_by_id(at, "rock").unwrap();
+    let charges = world.tool_charges(phone).unwrap();
+    let charge = format!("{charges}/{}", world.tool_capacity(phone));
+    let mut desk = Table::new(&game);
+    desk.done(action("pickup_all"), &mut game);
+    let view = sheet(&game, &desk, Language::En);
+    crate::controls::gear_testing::check_frames(&game, |_| vec![charge.clone()]);
+    for row in view["rows"].as_array().unwrap() {
+        let told = row["id"].as_str() == Some(&phone.to_string());
+        let expected = if told { charge.as_str() } else { "×1" };
+        assert_eq!(row["quantity"], expected, "{row}");
+    }
+}
+
 fn bandages() -> (Session<'static>, u64) {
     let mut game = shelter();
     let at = empty_tiles(&game)[0];
@@ -168,6 +210,88 @@ fn bandages() -> (Session<'static>, u64) {
     let id = world.ground_instances_at(at).next().unwrap().id;
     assert_eq!(world.item_units(id), 5);
     (game, id)
+}
+
+/// Set and then replace a count without collecting anything. After saving,
+/// collecting the split pack must match the physical pickup made by keys.
+#[test]
+fn pickup_quantity_replaces_one_mark_without_spending_a_turn() {
+    let (mut game, id) = bandages();
+    let mut desk = Table::new(&game);
+    let before = game.mission.world.elapsed_moves();
+    desk.done(action("pickup"), &mut game);
+    desk.done(key('3'), &mut game);
+    for count in [5, 1, 2, 2] {
+        desk.done(action(&format!("pickup/quantity/{id}/{count}")), &mut game);
+        assert_eq!(game.menu.id, Some(id));
+        assert_eq!(game.menu.pickup_load(&game.mission.world).0, count);
+        assert_eq!(game.menu.pickup.as_ref().unwrap().quantity, 0);
+        assert_eq!(game.mission.world.item_units(id), 5);
+        assert_eq!(game.mission.world.elapsed_moves(), before);
+        assert!(game.commands().is_empty());
+    }
+    let mut resumed = reload(&game);
+    desk.done(key('.'), &mut resumed);
+    assert_eq!(resumed.mission.world.item_units(id), 3);
+    let (mut keys, _) = bandages();
+    let mut keyboard = Table::new(&keys);
+    keyboard.done(action("pickup"), &mut keys);
+    for ch in ['2', 'a', '.'] {
+        keyboard.done(key(ch), &mut keys);
+    }
+    assert_same(&keys, &resumed, "touch and keyboard split the same pack");
+}
+
+/// Keep both marks and a pending number intact when the input is invalid,
+/// the stack disappears behind a filter or another prompt owns the keys.
+#[test]
+fn pickup_quantity_rejects_a_stale_or_invalid_request() {
+    let (mut game, ..) = stacks();
+    let mut desk = Table::new(&game);
+    desk.done(action("pickup_all"), &mut game);
+    desk.done(key(','), &mut game);
+    let id = game
+        .menu
+        .pickup_rows(&game.mission.world)
+        .into_iter()
+        .find(|row| row.units == 3)
+        .unwrap()
+        .item
+        .id;
+    let toggle = action(&format!("pickup/toggle/{id}"));
+    desk.done(toggle.clone(), &mut game);
+    desk.done(toggle, &mut game);
+    desk.done(key('2'), &mut game);
+    let request = format!("pickup/quantity/{id}/1");
+    let refuse = |desk: &mut Table, game: &mut Session<'static>, name: &str| {
+        let before = game.menu.clone();
+        desk.refused(action(name), game, Refused::NotNow);
+        assert_eq!(game.menu, before);
+        assert!(game.commands().is_empty());
+    };
+    for tail in ["0", "4", "-1", "+1", "1.5", "1/2", "", "4294967296"] {
+        refuse(
+            &mut desk,
+            &mut game,
+            &format!("pickup/quantity/{id}/{tail}"),
+        );
+    }
+    refuse(&mut desk, &mut game, "pickup/quantity/0/1");
+    refuse(&mut desk, &mut game, &format!("pickup/amount/{id}/1"));
+    desk.done(key('`'), &mut game);
+    refuse(&mut desk, &mut game, &request);
+    desk.press(Input::Esc, &mut game);
+    desk.done(action(&request), &mut game);
+    assert_eq!(game.menu.pickup_load(&game.mission.world).0, 2);
+    desk.done(key('j'), &mut game);
+    refuse(&mut desk, &mut game, &request);
+    desk.done(key('k'), &mut game);
+    desk.done(key('/'), &mut game);
+    refuse(&mut desk, &mut game, &request);
+    desk.done(Command::Text { text: "rag".into() }, &mut game);
+    desk.press(Input::Enter, &mut game);
+    refuse(&mut desk, &mut game, &request);
+    assert_eq!(game.menu.pickup_load(&game.mission.world).0, 2);
 }
 
 /// A partial counted pack keeps the original id on the floor. Its load
@@ -225,6 +349,12 @@ fn choose_between_cargo_and_ground_at_one_target() {
     assert_eq!(game.pickup_targets(), [at]);
     desk.done(action("pickup"), &mut game);
     assert_eq!(sheet(&game, &desk, Language::En)["pickup"]["cargo"], true);
+    crate::controls::gear_testing::check_frames(&game, |lang| {
+        vec![
+            lang.text("> [1] 짐칸", "> [1] Cargo").into(),
+            lang.text("[2] 바닥", "[2] Ground").into(),
+        ]
+    });
     let mut copy = reload(&game);
     desk.press(Input::Down, &mut copy);
     assert_eq!(sheet(&copy, &desk, Language::En)["pickup"]["cargo"], false);
@@ -435,6 +565,12 @@ fn paging_and_two_letter_shortcuts_keep_the_physical_cursor() {
     desk.done(key(']'), &mut game);
     assert_eq!(game.menu.id, Some(rows[PAGE].item.id));
     assert_eq!(sheet(&game, &desk, Language::En)["offset"], PAGE);
+    crate::controls::gear_testing::check_frames(&game, |lang| {
+        vec![
+            format!("{}/{}", PAGE + 1, rows.len()),
+            lang.text("Enter 줍기 (0)", "Enter Pick up (0)").into(),
+        ]
+    });
     desk.done(key('['), &mut game);
     assert_eq!(game.menu.id, Some(rows[0].item.id));
     for ch in ['`', 'b', '\u{8}', 'a', ','] {

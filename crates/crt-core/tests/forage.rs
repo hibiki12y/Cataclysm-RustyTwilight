@@ -334,11 +334,17 @@ fn a_tapped_maple_fills_the_vessel() {
 fn tapping_names_what_is_missing() {
     let mut w = game('M', 0);
     let why = |w: &World<'static>| offers(w)[0].2.clone().unwrap_err();
-    assert_eq!(why(&w), "You need a tool to drill the crust.");
+    assert_eq!(
+        why(&w),
+        "You need a tool to drill the crust to tap this maple tree."
+    );
     give(&mut w, "hand_drill");
-    assert_eq!(why(&w), "You need a tool to hammer the spile in.");
+    assert_eq!(
+        why(&w),
+        "You need a tool to hammer the spile into the crust to tap this maple tree."
+    );
     give(&mut w, "hammer");
-    assert_eq!(why(&w), "You need a tree spile.");
+    assert_eq!(why(&w), "You need a tree spile to tap this maple tree.");
 }
 
 fn farm() -> (World<'static>, u64) {
@@ -483,7 +489,7 @@ fn restore_refuses_a_forged_token() {
 fn roots_need_a_digging_tool() {
     let mut w = game('H', 0);
     let lines = offers(&w);
-    assert_eq!(lines[1].2, Err("You have no tool to dig with.".into()));
+    assert_eq!(lines[1].2, Err("You have no tool to dig with…".into()));
     give(&mut w, "shovel");
     assert_eq!(
         offers(&w)[1],
@@ -505,7 +511,10 @@ fn roots_need_a_digging_tool() {
     assert!(w.map().at(THERE).unwrap().furniture.is_none());
 
     let winter = game('d', 42);
-    assert_eq!(offers(&winter)[0].2, Err("This flower is dead.".into()));
+    assert_eq!(
+        offers(&winter)[0].2,
+        Err("This flower is dead.  You can't get it.".into())
+    );
 }
 
 fn sleeper(painkiller: bool, wait: u32) -> World<'static> {

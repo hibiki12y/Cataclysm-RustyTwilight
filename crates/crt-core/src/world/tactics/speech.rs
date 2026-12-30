@@ -292,9 +292,9 @@ impl World<'_> {
         let weapon = self.weapon_instance().and_then(|id| self.instance(id));
         let order = match weapon {
             Some(item) if self.map.catalog().gun_stats(item.kind).is_some() => {
-                Some(("\"총 버려! 당장!\"", "\"Drop your gun! Now!\""))
+                Some(("\"당장 총을 버려라!\"", "\"Drop your gun! Now!\""))
             }
-            Some(_) => Some(("\"무기 버려! 당장!\"", "\"Drop your weapon! Now!\"")),
+            Some(_) => Some(("\"당장 무기를 버려라!\"", "\"Drop your weapon! Now!\"")),
             None => None,
         };
         let mut ko = "사진을 찍습니다! \"…데이터베이스 연결 끊김!\"".to_owned();

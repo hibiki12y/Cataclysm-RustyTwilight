@@ -40,14 +40,18 @@ fn a_meal_and_a_pending_sleep_resume_at_the_next_tick() {
 
 /// Stop at the sleep prompt after a day of fasting and two servings. A
 /// survivor tired enough falls asleep, and the digestive rolls and the eight
-/// hours of sleep must survive reloading. Step into the curtained southeast
-/// corner (`ssddd`) so a wandering zombie at the north window does not trigger
-/// `WAIT_DANGER_INTERRUPT` during the 24-hour wait.
+/// hours of sleep must survive reloading. The wait needs a day without a
+/// zombie in the shelter. With the usual seed one sees the resident through
+/// the north window at ten, breaks in, and ends the wait. BN 4852a1b25e gives
+/// the same sight in this room (`Creature::sees` of the zombie and of the
+/// survivor in the corner), so the seed is another one here.
 #[test]
 fn a_tired_survivor_sleeps_eight_hours_across_a_save() {
     let crt = Sandbox::new("");
     let meal = crt.replay(&[
         "--campaign",
+        "--seed",
+        "1",
         "--replay",
         "~8,14!,17!ssddd~7~z",
         "--save",
@@ -60,7 +64,7 @@ fn a_tired_survivor_sleeps_eight_hours_across_a_save() {
     assert_eq!(needs["fatigue"], 384);
     assert_eq!(needs["sleep_deprivation"], 1920);
     assert_eq!(needs["stomach_kcal"], 0);
-    assert_eq!(needs["stored_kcal"], 14358);
+    assert_eq!(needs["stored_kcal"], 14349);
     assert_eq!(needs["thirst"], 338);
     let water = instance(&meal, 14);
     assert_eq!(water["contents"]["instance"], 15);
@@ -74,11 +78,17 @@ fn a_tired_survivor_sleeps_eight_hours_across_a_save() {
     assert_eq!(rested["needs"]["fatigue"], 192);
     assert_eq!(rested["needs"]["sleep_deprivation"], 480);
     assert_eq!(rested["needs"]["stomach_kcal"], 0);
-    assert_eq!(rested["needs"]["stored_kcal"], 13517);
+    assert_eq!(rested["needs"]["stored_kcal"], 13514);
     assert_eq!(rested["needs"]["thirst"], 434);
     assert_eq!(
         rested,
-        crt.replay(&["--campaign", "--replay", "~8,14!,17!ssddd~7~z8"])
+        crt.replay(&[
+            "--campaign",
+            "--seed",
+            "1",
+            "--replay",
+            "~8,14!,17!ssddd~7~z8"
+        ])
     );
     assert_eq!(rested, crt.replay(&["--load", SAVE, "--replay", ""]));
 }
@@ -138,23 +148,33 @@ fn dehydration_stops_time_and_survives_reload() {
 
 /// Dehydration on the fifth day stops a requested 24-hour wait exactly
 /// at the lethal tick. Naps of sleep debt end some of the waits early. A
-/// second process can inspect the same death. Step into the curtained southeast
-/// corner (`ssddd`) so a wandering zombie at the north window does not trigger
-/// `WAIT_DANGER_INTERRUPT` before dehydration completes.
+/// second process can inspect the same death. The seed is that of
+/// `a_tired_survivor_sleeps_eight_hours_across_a_save`, for the same reason.
 #[test]
 fn dehydration_comes_through_the_naps_of_sleep_debt() {
     let crt = Sandbox::new("");
     let eleven = format!("ssddd{}", "~7".repeat(11));
     let twelve = format!("ssddd{}", "~7".repeat(12));
-    let alive = crt.replay(&["--campaign", "--replay", &eleven, "--save", SAVE]);
-    assert_eq!(alive["needs"]["thirst"], 1123);
+    let alive = crt.replay(&[
+        "--campaign",
+        "--seed",
+        "1",
+        "--replay",
+        &eleven,
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(alive["needs"]["thirst"], 1084);
     let dead = crt.replay(&["--load", SAVE, "--replay", "~7", "--save", SAVE]);
     assert_eq!(dead["phase"], "dead");
     assert_eq!(dead["hp"], 0);
     assert_eq!(dead["needs"]["death"], "dehydration");
     assert_eq!(dead["elapsed_moves"], 36_000_000);
     assert_eq!(dead, crt.replay(&["--load", SAVE, "--replay", ""]));
-    assert_eq!(dead, crt.replay(&["--campaign", "--replay", &twelve]));
+    assert_eq!(
+        dead,
+        crt.replay(&["--campaign", "--seed", "1", "--replay", &twelve])
+    );
 }
 
 /// Re-saving an actual pre-metabolism game must not create rations,

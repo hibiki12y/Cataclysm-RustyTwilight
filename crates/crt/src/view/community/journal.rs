@@ -18,14 +18,12 @@ fn definition<'a>(world: &'a World<'_>, entry: &MissionEntry<'_>) -> Option<&'a 
 impl Language {
     fn journal_name(self, world: &World<'_>, entry: &MissionEntry<'_>) -> String {
         if matches!(entry, MissionEntry::Refuge(_)) {
-            return self
-                .text("피난민 센터로 이동", "Reach Refugee Center")
-                .into();
+            return self.text("피난시설에 도달", "Reach Refugee Center").into();
         }
         let Some(def) = definition(world, entry).filter(|def| !def.name.trim().is_empty()) else {
             return self.text("임무", "Mission").into();
         };
-        self.creation_description("mission", &def.name, None, false)
+        self.dialogue_text(&def.name)
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")
@@ -120,7 +118,7 @@ impl Language {
                 }
             }
         }
-        let mut summary = self.translate_block(&def.description, None);
+        let mut summary = self.speech(data, &world.mission_speech(&def.description));
         for gift in &def.rewards {
             summary = summary.replace(
                 &format!("<reward_count:{}>", gift.item),
@@ -128,7 +126,7 @@ impl Language {
             );
         }
         if !summary.trim().is_empty() && !summary.contains("<reward_count:") {
-            notes.push(world.mission_text(&summary).into_owned());
+            notes.push(summary);
         }
         notes
     }
@@ -148,13 +146,13 @@ pub(crate) struct JournalSheet {
 
 fn empty_text(tab: MissionTab, language: Language) -> &'static str {
     let (ko, en) = match tab {
-        MissionTab::Active => ("진행 중인 임무가 없습니다.", "You have no active missions!"),
+        MissionTab::Active => ("진행 중인 임무가 없습니다!", "You have no active missions!"),
         MissionTab::Completed => (
-            "완료한 임무가 없습니다.",
+            "완료한 임무가 없습니다!",
             "You haven't completed any missions!",
         ),
         MissionTab::Failed => (
-            "실패한 임무가 없습니다.",
+            "실패한 임무가 없습니다!",
             "You haven't failed any missions!",
         ),
     };

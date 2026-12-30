@@ -4,18 +4,47 @@ mod cables;
 mod contents;
 mod links;
 pub(super) use links::bubble_corner;
+mod parking;
+pub(super) use parking::Parking;
 mod parts;
 mod tanks;
 use super::super::{children, count};
 use super::{offset, valid_id, Inventory, Point, StartingItem, World};
 use crate::{
-    vehicles::{Vehicle, VehicleIdentity, VehiclePart},
+    vehicles::{Vehicle, VehicleGrab, VehicleIdentity, VehiclePart},
     world::vehicles::VehicleLinks,
     Direction,
 };
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+/// BN saves the held square relative to the survivor. Resolve it on the
+/// validated fleet with the same choice of intact handles as a manual grab.
+pub(super) fn saved_grab(world: &World<'_>, player: &Value) -> Option<VehicleGrab> {
+    if player["grab_type"] != "OBJECT_VEHICLE"
+        || player["in_vehicle"] == true
+        || player.get("mounted_creature").is_some()
+    {
+        return None;
+    }
+    let [dx, dy, 0] = <[i16; 3]>::deserialize(&player["grab_point"]).ok()? else {
+        return None;
+    };
+    let at = Point {
+        x: world.player().x.checked_add_signed(dx)?,
+        y: world.player().y.checked_add_signed(dy)?,
+    };
+    let car = world.vehicle_at(at)?;
+    let part = world
+        .grab_handles(car.id)
+        .into_iter()
+        .find(|&i| car.position(car.parts[i].offset) == Some(at))?;
+    Some(VehicleGrab {
+        vehicle: car.id,
+        part,
+    })
+}
 
 #[derive(Deserialize)]
 pub(super) struct RawVehicle {
@@ -92,6 +121,9 @@ pub(in crate::world::bn_save) struct Parked {
     pub(super) links: VehicleLinks,
     #[serde(skip)]
     tow_point: Option<super::Abs>,
+    /// Raw links can disappear when two clips become a single cable.
+    #[serde(skip)]
+    anchored: bool,
 }
 
 impl RawVehicle {
@@ -153,12 +185,23 @@ impl RawVehicle {
             tank_cooling: vec![],
             links: Default::default(),
             tow_point: None,
+            anchored: false,
         };
         for p in self.parts {
             let def = data
                 .parts()
                 .get(&p.id)
                 .with_context(|| format!("unknown BN vehicle part {}", p.id))?;
+            // Flags include passengers, animals, racks and grid clips. Keep
+            // both ends fixed even when only one side owns the joined link.
+            result.anchored |= p.flags != 0
+                || p.z_offset != 0
+                || def.flags.contains("POWER_TRANSFER")
+                || def.flags.contains("TOW_CABLE")
+                || def.flags.contains("UNMOUNT_ON_MOVE")
+                || def.flags.contains("FLOATS")
+                || def.flags.contains("RAIL")
+                || def.flags.iter().any(|f| f.starts_with("HARNESS_"));
             ensure!(
                 p.base["typeid"] == def.item,
                 "BN vehicle part item mismatch"

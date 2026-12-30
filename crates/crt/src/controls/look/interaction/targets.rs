@@ -1,7 +1,7 @@
 //! A direction prompt and automatic selection use the same set of squares.
 //! A player may also deliberately examine an unmarked square.
 use super::*;
-use crate::view::scene::MapWindow;
+use crate::{controls::tool_uses, view::scene::MapWindow};
 use crt_core::EdgeSquare;
 
 mod vehicle;
@@ -49,7 +49,7 @@ impl<'a> Session<'a> {
         if id == EXAMINE.id {
             if world.mutation_powered("SHELL2") {
                 self.decline_interaction(
-                    "등껍질 안에서는 주변을 조사할 수 없습니다.",
+                    "껍질 안에 있는 동안엔 주변을 확인할 수 없습니다.",
                     "You can't examine your surroundings while you're in your shell.",
                 );
                 return Ok(());
@@ -74,15 +74,15 @@ impl<'a> Session<'a> {
             ([], []) => {
                 let (ko, en) = match id {
                     "pickup" => (
-                        "주변에 주울 물품이 없습니다.",
+                        "근처에 집을 수 있는 것이 없습니다.",
                         "There is nothing to pick up nearby.",
                     ),
                     "jump" => (
-                        "주변에 뛰어넘을 곳이 없습니다.",
+                        "인접한 타일에 뛰어넘을 수 있는 곳이 없습니다.",
                         "There is no adjacent tile you can jump across.",
                     ),
                     _ => (
-                        "주변에 조사할 만한 것이 없습니다.",
+                        "근처에 확인할 수 있는 것이 없습니다.",
                         "There is nothing that can be examined nearby.",
                     ),
                 };
@@ -114,6 +114,7 @@ impl<'a> Session<'a> {
                 .filter(|&at| world.map().at(at).is_some() && !world.vehicle_wall(here, at))
                 .filter(|&at| leap(self, at).is_some_and(|offer| offer.plan.is_ok()))
                 .collect(),
+            _ if self.choosing_use_square() => tool_uses::squares(world, &self.panel),
             _ => Vec::new(),
         }
     }
@@ -168,6 +169,26 @@ impl<'a> Session<'a> {
             || here.y == 0
             || here.x + 1 >= world.map().width()
             || here.y + 1 >= world.map().height()
+    }
+
+    /// The danger of the first square of the next area.
+    pub(in crate::controls) fn edge_step_warning(
+        &self,
+        dir: Direction,
+    ) -> Option<crt_core::StepWarning<'a>> {
+        let world = &self.mission.world;
+        let here = world.player();
+        if here
+            .neighbor(dir)
+            .is_some_and(|at| world.map().at(at).is_some())
+        {
+            return None;
+        }
+        let edges = self.adjacent_view();
+        let square = edges.iter().find(|square| {
+            matches!(square, EdgeSquare::Shown { at, .. } if edge_direction(here, *at) == Some(dir))
+        })?;
+        world.edge_step_warning(square)
     }
 
     fn adjacent_view(&self) -> Vec<EdgeSquare<'a>> {
@@ -245,7 +266,7 @@ impl<'a> Session<'a> {
                 let world = &self.mission.world;
                 if world.is_riding() {
                     self.decline_interaction(
-                        "탄 채로는 할 수 없습니다.",
+                        "탑승 중에는 할 수 없습니다.",
                         "You cannot do that while mounted.",
                     );
                 } else if let Some(id) = resident.filter(|_| {
@@ -264,7 +285,7 @@ impl<'a> Session<'a> {
         if let Some((id, mount)) = objects.vehicle {
             if world.is_riding() && !world.ridden_animal().is_some_and(|m| m.is_mech()) {
                 self.decline_interaction(
-                    "동물에 탄 채로는 차량을 조작할 수 없습니다.",
+                    "탑승 중에는 차량과 상호작용할 수 없습니다.",
                     "You cannot interact with a vehicle while mounted.",
                 );
                 return Ok(());
@@ -287,7 +308,7 @@ impl<'a> Session<'a> {
         let special = world.can_examine_surface(cell);
         if world.is_riding() && (cell.furniture.is_some() || special || objects.trap.is_some()) {
             self.decline_interaction(
-                "탄 채로는 할 수 없습니다.",
+                "탑승 중에는 할 수 없습니다.",
                 "You cannot do that while mounted.",
             );
             return Ok(());
@@ -303,7 +324,7 @@ impl<'a> Session<'a> {
                 }
                 if !world.map().inside(here) && !examine::flag(cell, "OPENCLOSE_INSIDE") {
                     self.examine_message(
-                        "밖에서는 문구멍으로 볼 수 없습니다.",
+                        "바깥에서 외시경을 들여다볼 수는 없습니다.",
                         "You cannot look through the peephole from the outside.",
                     );
                     return Ok(());
@@ -339,7 +360,7 @@ impl<'a> Session<'a> {
             {
                 self.panel.cursor = None;
                 self.panel.pages.push(Page { key, row: 0 });
-                self.panel.row = Some(key);
+                self.panel.row = None;
                 return Ok(());
             }
             let ko = Language::Ko.trap_name(trap);

@@ -4,6 +4,7 @@ use anyhow::{bail, ensure, Result};
 use crt_core::{Action, BodyNews, Drowse, Wake, MOVES_PER_TURN};
 
 use super::{
+    interrupt::{Distraction, Interruption, Task},
     panels::{After, Deed, PanelDef, PanelMenu, Step},
     Mode, Session,
 };
@@ -17,12 +18,20 @@ use crate::{
 };
 
 const ID: &str = "sleep-question";
+pub(super) const GET_UP: u64 = 1;
+const ASK_AGAIN: u64 = 2;
+const ASK_NO_MORE: u64 = 3;
+const ANSWERS: [(u64, char); 3] = [(GET_UP, 'S'), (ASK_AGAIN, 'c'), (ASK_NO_MORE, 'C')];
 
 pub(crate) const PANEL: PanelDef = PanelDef {
     id: ID,
     key: None,
     label: ("잠 청하기", "Trying to sleep"),
-    available: |game| game.mission.world.sleep_question() && !game.mission.phase.finished(),
+    available: |game| {
+        game.mission.world.sleep_question()
+            && !game.mission.world.sleep_danger()
+            && !game.mission.phase.finished()
+    },
     open: |_| Step::Free,
     content: |_, _, language| list(language),
     choose,
@@ -46,10 +55,10 @@ fn list(language: Language) -> ListPanel {
         ),
     ]
     .into_iter()
-    .zip(1..)
-    .map(|(text, id)| PanelRow::new(id, [text]))
+    .zip(ANSWERS)
+    .map(|(text, (id, key))| PanelRow::new(id, [key.to_string(), text.to_owned()]))
     .collect();
-    list.action('a', tr("고르기", "Choose"));
+    list.action('.', tr("고르기", "Choose"));
     list
 }
 
@@ -60,9 +69,9 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     let world = &mut game.mission.world;
     ensure!(world.sleep_question(), "no attempt to sleep waits");
     match row {
-        1 => world.stop_trying()?,
-        2 => world.keep_trying(true)?,
-        3 => world.keep_trying(false)?,
+        GET_UP => world.stop_trying()?,
+        ASK_AGAIN => world.keep_trying(true)?,
+        ASK_NO_MORE => world.keep_trying(false)?,
         _ => bail!("no such answer"),
     }
     Ok(Step::Changed)
@@ -83,10 +92,13 @@ pub(crate) const BEDTIME: PanelDef = PanelDef {
 };
 
 const ALARM: u64 = 2;
+/// The same page, after the choice to save the game first.
+const ALARM_SAVED: u64 = 3;
 /// The rows of the alarm page are the hours, and this one declines it.
 const NO_ALARM: u64 = 1;
 const YES: u64 = 10;
 const NO: u64 = 11;
+const SAVE: u64 = 12;
 const HOUR: u32 = 3_600 * MOVES_PER_TURN;
 
 /// What BN names before a sleep, because it burns fuel or wakes the sleeper.
@@ -107,13 +119,33 @@ fn left_on(game: &Session, language: Language) -> Vec<String> {
     lamp.into_iter().chain(bionics).collect()
 }
 
+/// Whether an answer lies down in a game that the player wants saved: this
+/// row, or the selected one for Enter. BN `sleep()` calls `quicksave` when it
+/// has nothing left to ask.
+pub(crate) fn saves_first(game: &Session, row: Option<u64>) -> bool {
+    let Some(menu) = game.panel().filter(|menu| menu.id == BEDTIME.id) else {
+        return false;
+    };
+    match (
+        menu.pages.last().map(|page| page.key),
+        row.or_else(|| crate::view::panels::selected(game)),
+    ) {
+        (Some(ALARM_SAVED), Some(row)) => matches!(row, NO_ALARM | 3..=9),
+        (None, Some(row)) => row == SAVE && !super::alarm::offered(&game.mission.world),
+        _ => false,
+    }
+}
+
 fn bedtime(game: &Session, menu: &PanelMenu, language: Language) -> ListPanel {
     let tr = |ko, en| language.text(ko, en);
     let row = |id, key: char, text: &str| PanelRow::new(id, [key.to_string(), text.to_owned()]);
-    let alarm = menu.pages.last().is_some_and(|page| page.key == ALARM);
+    let alarm = menu
+        .pages
+        .last()
+        .is_some_and(|page| matches!(page.key, ALARM | ALARM_SAVED));
     let mut title = if alarm {
         tr(
-            "알람 시계가 있습니다. 알람을 맞출까요?",
+            "알람 시계가 있습니다. 알람을 설정합니까?",
             "You have an alarm clock.  Set an alarm?",
         )
     } else {
@@ -132,10 +164,13 @@ fn bedtime(game: &Session, menu: &PanelMenu, language: Language) -> ListPanel {
     if alarm {
         list.rows.push(row(
             NO_ALARM,
-            'n',
-            tr("아니요, 맞추지 않습니다.", "No, don't set an alarm."),
+            'N',
+            tr(
+                "아니오, 알람을 설정하지 않습니다.",
+                "No, don't set an alarm.",
+            ),
         ));
-        for hours in super::alarm::hours(true) {
+        for hours in super::alarm::choices(true) {
             let text = if language.korean() {
                 format!("{hours}시간 뒤에 깨도록 맞춥니다.")
             } else {
@@ -145,8 +180,16 @@ fn bedtime(game: &Session, menu: &PanelMenu, language: Language) -> ListPanel {
             list.rows.push(row(u64::from(hours), key, &text));
         }
     } else {
-        list.rows.push(row(YES, 'y', tr("예.", "Yes.")));
-        list.rows.push(row(NO, 'n', tr("아니요.", "No.")));
+        list.rows.push(row(YES, 'Y', tr("네.", "Yes.")));
+        list.rows.push(row(
+            SAVE,
+            'S',
+            tr(
+                "네, 그리고 자기 전에 게임을 저장합니다.",
+                "Yes, and save game before sleeping.",
+            ),
+        ));
+        list.rows.push(row(NO, 'N', tr("아니.", "No.")));
     }
     list.action('.', tr("선택", "Select"));
     list
@@ -159,7 +202,8 @@ fn go_to_bed(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     let hours = match row {
         NO => return Ok(Step::Close),
         YES if clock => return Ok(Step::Page(ALARM)),
-        YES => 24,
+        SAVE if clock => return Ok(Step::Page(ALARM_SAVED)),
+        YES | SAVE => 24,
         NO_ALARM if clock => 24,
         3..=9 if clock => {
             let hours = u8::try_from(row)?;
@@ -171,16 +215,21 @@ fn go_to_bed(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     };
     // BN tries to sleep until one turn past the alarm.
     let past = if hours == 24 { 0 } else { MOVES_PER_TURN };
-    game.mission.apply(Action::Sleep(hours * HOUR + past));
+    game.start_sleep(hours * HOUR + past);
     Ok(Step::Then(After::Map))
 }
 
 fn alarm_woke() -> Message {
     Message::new(
         Tone::Good,
-        "알람 소리에 깼습니다.",
+        "알람시계가 당신을 일으킵니다.",
         "Your alarm clock wakes you up.",
     )
+}
+
+/// A waiting survivor sees the same alarm in the question and the log.
+pub(super) fn alarm_rang() -> Message {
+    Message::new(Tone::Warn, "알람이 울립니다.", "Your alarm is going off.")
 }
 
 /// One line for what happened, the most urgent first.
@@ -204,7 +253,7 @@ fn line(news: &BodyNews) -> Option<Message> {
             return match ended {
                 Wake::Rested => Some(Message::new(
                     Tone::Good,
-                    "푹 자고 일어났습니다.",
+                    "편히 잘 쉰 것 같습니다.",
                     "You feel well rested.",
                 )),
                 Wake::StillInDebt => warn(
@@ -214,13 +263,17 @@ fn line(news: &BodyNews) -> Option<Message> {
                 Wake::TimeUp if report.slept => warn("잠에서 깼습니다.", "Woke up."),
                 Wake::TimeUp => warn("끝내 잠들지 못했습니다.", "You could not fall asleep."),
                 Wake::Bright => warn("너무 밝아서 깼습니다.", "It is too bright to sleep."),
-                Wake::Noise => warn("무슨 소리에 깼습니다.", "Something is making noise."),
+                Wake::Noise => warn("무언가가 소리를 낸다.", "Something is making noise."),
                 Wake::Cold => warn("추워서 깼습니다.", "It is too cold to sleep."),
                 Wake::Hot => warn("더워서 깼습니다.", "It is too hot to sleep."),
                 Wake::Pain | Wake::Hurt => warn("아파서 깼습니다.", "Pain wakes you."),
-                Wake::Danger => warn(
+                Wake::Danger if report.slept => warn(
                     "다가오는 적을 보고 깼습니다.",
                     "You see an enemy approach and wake.",
+                ),
+                Wake::Danger => warn(
+                    "위험을 느껴 잠을 청하다 그만뒀습니다.",
+                    "You sense danger and stop trying to sleep.",
                 ),
                 Wake::Vomit => warn("속이 뒤집혀 깼습니다.", "Your stomach wakes you."),
                 Wake::Alarm if report.slept => Some(alarm_woke()),
@@ -237,18 +290,18 @@ fn line(news: &BodyNews) -> Option<Message> {
     }
     match news.rang {
         Some(true) => return Some(alarm_woke()),
-        Some(false) => return warn("알람이 울립니다.", "Your alarm is going off."),
+        Some(false) => return Some(alarm_rang()),
         None => {}
     }
     if news.slept_through {
         return warn(
-            "알람이 울리는 동안 계속 잔 것 같습니다.",
+            "알람에도 불구하고 도로 잠든 것 같습니다...",
             "It looks like you've slept through the alarm…",
         );
     }
     if news.early {
         return warn(
-            "알람보다 먼저 깬 것 같습니다.",
+            "알람이 울리기 전에 일어난 것 같습니다.",
             "It looks like you woke up before your alarm.",
         );
     }
@@ -268,18 +321,62 @@ fn line(news: &BodyNews) -> Option<Message> {
     }
     if let Some(sign) = news.drowsy {
         return match sign {
-            1 => warn("피곤해서 눈을 비빕니다.", "You tiredly rub your eyes."),
-            2 => warn("작게 하품을 합니다.", "You let out a small yawn."),
+            1 => warn("피곤한 듯 눈을 비빕니다.", "You tiredly rub your eyes."),
+            2 => warn("작게 하품합니다.", "You let out a small yawn."),
             3 => warn("등을 쭉 폅니다.", "You stretch your back."),
-            _ => warn("정신이 지칩니다.", "You feel mentally tired."),
+            _ => warn("정신적인 피로감이 느껴집니다.", "You feel mentally tired."),
         };
     }
     None
 }
 
 impl Session<'_> {
+    /// A scenario's bedtime list and numbered sleep menu start the same
+    /// activity. Older maps have no distractions manager.
+    pub(super) fn start_sleep(&mut self, moves: u32) {
+        let action = if self.mission.scenario_world() {
+            let ignore_near = self
+                .scenario_controls
+                .ignored_distractions
+                .contains(&Distraction::HostileNear);
+            Action::TrySleep { moves, ignore_near }
+        } else {
+            Action::Sleep(moves)
+        };
+        self.mission.apply(action);
+    }
+
+    /// The retry letters name rows regardless of the selection. As with
+    /// a tap, pick checks whether the filter still shows the named row.
+    pub(crate) fn sleep_shortcut(&self, key: char) -> Option<u64> {
+        let menu = self.panel()?;
+        if menu.id != ID || menu.edit.is_some() || menu.cursor.is_some() {
+            return None;
+        }
+        ANSWERS
+            .into_iter()
+            .find_map(|(row, letter)| (letter == key).then_some(row))
+    }
+
     pub(super) fn body_news(&mut self) -> Result<()> {
-        let news = self.mission.world.take_body_news();
+        let world = &mut self.mission.world;
+        if self.replay_stops_sleep && world.sleep_danger() {
+            world.stop_trying()?;
+        }
+        if world.sleep_danger() && !self.mission.phase.finished() {
+            self.scenario_controls.interrupted = Some(Interruption {
+                at: world.elapsed_moves(),
+                task: Task::Sleep,
+                kind: Distraction::HostileNear,
+                ignored: Default::default(),
+                reason: super::rest::close_enemy(world),
+            });
+        } else if !world.sleep_danger() {
+            // Other time ended the attempt, and its warning goes with it.
+            let asked = &mut self.scenario_controls.interrupted;
+            *asked = asked.take().filter(|stopped| stopped.task != Task::Sleep);
+        }
+        let news = world.take_body_news();
         if self.mission.phase.finished() {
             return Ok(());
         }
@@ -298,6 +395,15 @@ impl Session<'_> {
             }
         }
         if news.asked && self.mission.world.sleep_question() {
+            self.open_panel(ID)?;
+        }
+        Ok(())
+    }
+
+    /// Older saves sometimes show the map while the survivor waits for an
+    /// answer. Keep an open menu and its selection on a normal reload.
+    pub(crate) fn resume_sleep_question(&mut self) -> Result<()> {
+        if self.mode == Mode::Move && (PANEL.available)(self) {
             self.open_panel(ID)?;
         }
         Ok(())

@@ -9,6 +9,7 @@ use crate::{
     controls::{unfinished::PANEL, PanelMenu, Session},
     messages::Message,
     mission::Mission,
+    translate::Tongue,
 };
 
 impl Language {
@@ -60,7 +61,7 @@ fn reason(language: Language, denial: &ResumeDenial) -> (&'static str, String) {
         ResumeDenial::Mounted => (
             tr("탑승 중", "Mounted"),
             tr(
-                "탈것에서 내려야 합니다.",
+                "탑승 중에는 할 수 없습니다.",
                 "You cannot do that while mounted.",
             ),
         ),
@@ -197,7 +198,10 @@ pub(crate) fn taken_apart(world: &World, craft: &UnfinishedCraft) -> Message {
     let name = |language: Language| language.item_title(world, &craft.recipe, craft.batch);
     Message::new(
         Tone::Good,
-        &format!("해체: {}. 재료를 내려놓았습니다.", name(Language::Ko)),
+        &format!(
+            "해체: {}. 재료를 내려놓았습니다.",
+            name(Tongue::bundled_korean())
+        ),
         &format!(
             "Took apart: {}. The parts lie beside you.",
             name(Language::En)

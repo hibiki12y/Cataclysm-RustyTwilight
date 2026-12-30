@@ -84,7 +84,7 @@ fn cancelling_shearing_and_finishing_have_different_costs() {
         &[
             ("털 깎기", "SHEARING"),
             ("75 → 50", "75 → 50"),
-            ("양털 22개", "22 wool staples"),
+            ("양모 22개", "22 wool staples"),
         ],
     );
     s.replay("x_n").unwrap();
@@ -96,7 +96,7 @@ fn cancelling_shearing_and_finishing_have_different_costs() {
     assert!(s.mission.world.animal_work().is_none());
     let mut s = reload(&s);
     s.replay("_6xx_x_.").unwrap();
-    shows(&s, &[("양털 ×22", "Wool ×22")]);
+    shows(&s, &[("양모 ×22", "Wool ×22")]);
     assert_eq!(s.mission.world.tool_charges(4), Some(50));
     replay_from(initial, &reload(&s));
     s.replay("_6x").unwrap();
@@ -919,7 +919,7 @@ fn a_turret_lists_reload_and_unload_after_deactivation() {
         &[
             ("재장전", "RELOAD"),
             ("9x19mm FMJ 40/90", "9x19mm FMJ 40/90"),
-            ("휴대   9x19mm FMJ ×80", "Carried   9x19mm FMJ ×80"),
+            ("소지   9x19mm FMJ ×80", "Carried   9x19mm FMJ ×80"),
             ("장전량   50", "Loads   50"),
             (
                 ". / Enter 장전   100 행동력",
@@ -942,10 +942,10 @@ fn a_turret_lists_reload_and_unload_after_deactivation() {
     shows(
         &s,
         &[
-            ("탄약 빼기", "UNLOAD"),
+            ("비우기", "UNLOAD"),
             ("9x19mm FMJ ×40 → 소지품", "9x19mm FMJ ×40 → inventory"),
             (
-                ". / Enter 탄약 빼기   100 행동력",
+                ". / Enter 비우기   100 행동력",
                 ". / Enter unload   100 moves",
             ),
         ],
@@ -1071,7 +1071,7 @@ fn a_dispatch_reload_panel_fits_every_slot() {
             ("inactive grenade hack 18/20", "inactive grenade hack 18/20"),
             ("inactive mininuke hack 1/1", "inactive mininuke hack 1/1"),
             (
-                "휴대   inactive grenade hack ×3",
+                "소지   inactive grenade hack ×3",
                 "Carried   inactive grenade hack ×3",
             ),
             ("장전량   2", "Loads   2"),
@@ -1442,16 +1442,20 @@ fn electronic_throw_resumes_the_same_fuse_and_temporary_side() {
         s.replay(";2").unwrap();
         shows(&s, &[name, ("신관 3s", "Fuse 3s"), ("반경 4", "Radius 4")]);
         s.replay("@7").unwrap();
-        shows(&s, &[effect, ("신관 3s", "Fuse 3s")]);
+        shows(&s, &[("아직 켜지 않았습니다.", "It is not armed yet.")]);
+        s.cancel();
+        arm(&mut s, id);
+        s.replay(";2@7").unwrap();
+        shows(&s, &[effect, ("신관 4s", "Fuse 4s")]);
         let mut s = reload(&s);
         assert_eq!(s.aim.unwrap().thrown, Some(2));
         assert_eq!(s.mission.world.elapsed_moves(), 0);
         s.key('.').unwrap();
         let bomb = &s.mission.world.active_explosives()[0];
-        assert_eq!(bomb.detonate_at, 300);
+        assert_eq!(bomb.detonate_at, 400);
         shows(&s, &[name, ("반경 4", "Radius 4")]);
         let mut s = reload(&s);
-        while s.mission.world.elapsed_moves() < 300 {
+        while s.mission.world.elapsed_moves() < 400 {
             s.key('.').unwrap();
         }
         assert!(s.mission.world.active_explosives().is_empty());

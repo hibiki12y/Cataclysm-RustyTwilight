@@ -134,9 +134,9 @@ fn device_list(session: &Session, menu: &PanelMenu, lang: Language) -> ListPanel
             let title = if menu.vehicle_mending {
                 lang.text("고장 수리", "Mend vehicle faults")
             } else {
-                lang.text("전자 장치 조작", "Electronics controls")
+                lang.text("전자기기 제어", "Electronics controls")
             };
-            list.title = format!("{title} · {}", lang.scenario_vehicle_name(&game.world, v));
+            list.title = format!("{title} · {}", lang.vehicle_name(&game.world, v));
         }
         for (device, part) in device_rows(game, v, menu.vehicle_mending) {
             let row = (device.row)(game, v, part, lang);
@@ -154,7 +154,7 @@ fn device_list(session: &Session, menu: &PanelMenu, lang: Language) -> ListPanel
     list.action(
         '.',
         if menu.vehicle_mending {
-            lang.text("고장 수리", "Mend")
+            lang.text("보수", "Mend")
         } else {
             lang.text("전환", "Switch")
         },
@@ -1202,6 +1202,9 @@ impl Session<'_> {
                     self.mission.world.meddle_with_vehicle(id);
                 }
                 self.commit_commands();
+                if drove && !matches!(key, '.' | 'l' | 'y' | 'k' | '0') {
+                    self.count_elapsed();
+                }
                 self.tell_wheel(key, drove, rode);
                 self.tell_rolled();
             }
@@ -1231,9 +1234,12 @@ impl Session<'_> {
                 "You let go of the controls. The vehicle rolls on.",
             )
         } else if key == '0' && drove {
-            ("운전대를 놓았습니다.", "You let go of the controls.")
+            ("운전대를 놓습니다.", "You let go of the controls.")
         } else if key == 'b' && rode && !world.passenger_only() {
-            ("운전대를 잡았습니다.", "You take control of the vehicle.")
+            (
+                "차량의 조종간을 붙잡습니다.",
+                "You take control of the vehicle.",
+            )
         } else {
             return;
         };

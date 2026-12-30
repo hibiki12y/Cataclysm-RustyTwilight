@@ -1,12 +1,17 @@
 //! Short-lived actors participate in normal movement, combat and occupancy.
 //! They are outside the persistent population and produce no corpses or loot.
 use super::{Point, Spell, SpellEffect, SpellPreview, World};
-use crate::{Direction, Monster, MonsterAttitude, SpawnKind};
+use crate::{gates, Direction, Monster, MonsterAttitude, SpawnKind};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
 const FIRST: usize = crate::world::lifecycle::SlotRange::Summons.start();
 const MAX: usize = 128;
+/// BN `iuse::directional_hologram`: an image for one minute that walks as far
+/// as four submaps.
+const HOLOGRAM: &str = "mon_hologram";
+const HOLOGRAM_MOVES: u64 = 60 * 100;
+const HOLOGRAM_WAY: u64 = 48;
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::world) struct Summon {
@@ -20,6 +25,20 @@ pub(in crate::world) struct Summon {
     spell: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hatch: Option<Point>,
+    /// The way that the hologram of a cloak walks.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    decoy: Option<Direction>,
+    /// The species of the monster whose spell called this one for a while.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    caller: Option<String>,
     level: u8,
     cast_at: u64,
     until: u64,
@@ -28,6 +47,13 @@ impl Summon {
     pub(in crate::world) fn friendly(&self) -> bool {
         self.friendly && self.fungus.map_or(true, |f| f.loyal)
     }
+}
+
+/// The species that a monster's spell calls for a while.
+pub(in crate::world) fn phantom(spell: &Spell) -> Option<&str> {
+    let row = spell.row();
+    let brief = row["effect"] == "summon" && !spell.flags.contains("PERMANENT");
+    brief.then(|| row["effect_str"].as_str())?
 }
 
 impl Monster<'_> {
@@ -98,6 +124,12 @@ impl<'a> World<'a> {
             actor.summon = Some(s.clone());
             return Ok(actor);
         }
+        if s.decoy.is_some() {
+            return self.restore_hologram(s, p, slot, zone_clock);
+        }
+        if s.caller.is_some() {
+            return self.restore_phantom(s, p, slot, zone_clock);
+        }
         let spell = self.spell(&s.spell).context("unknown summoning spell")?;
         let rules = spell.rules.as_ref().context("no summoning rules")?;
         let id = rules.product.as_deref().context("no summon id")?;
@@ -149,6 +181,8 @@ impl<'a> World<'a> {
                 fungus: None,
                 spell: String::new(),
                 hatch: Some(hatch),
+                decoy: None,
+                caller: None,
                 level: 0,
                 cast_at: self.elapsed_moves,
                 until: u64::MAX,
@@ -158,6 +192,182 @@ impl<'a> World<'a> {
             self.elapsed_moves,
         )
         .ok()
+    }
+
+    /// Whether the clocks of summoned creatures must run without magic.
+    pub(in crate::world) fn has_brief_actors(&self) -> bool {
+        let brief = |m: &Monster| {
+            m.summon
+                .as_ref()
+                .is_some_and(|s| s.decoy.is_some() || s.caller.is_some())
+        };
+        self.zombies.iter().any(brief)
+            || self
+                .zones
+                .parked
+                .values()
+                .any(|z| z.monsters.iter().any(brief))
+    }
+
+    /// BN `set_summon_time`: a creature that the spell of a monster called.
+    fn restore_phantom(
+        &self,
+        s: &Summon,
+        p: Point,
+        slot: usize,
+        zone_clock: u64,
+    ) -> Result<Monster<'a>> {
+        let data = self.map.catalog();
+        let caller = s.caller.as_deref().context("no caller of a creature")?;
+        let spell = data.spell(&s.spell).context("unknown spell of a monster")?;
+        let kind = phantom(spell).context("the spell calls nobody for a while")?;
+        let def = data.monster_definition(kind).context("unknown phantom")?;
+        let casts = data.monster_definition(caller).is_some_and(|d| {
+            d.tactics.declared.values().any(|attack| {
+                attack.actor.as_deref() == Some("spell")
+                    && crate::catalog::MonsterSpell::read(attack).is_ok_and(|cast| {
+                        let main = data.spell(&cast.spell_id);
+                        let mut extras = main.into_iter().flat_map(|s| data.spell_extras(s));
+                        cast.level == s.level
+                            && (cast.spell_id == s.spell || extras.any(|e| e.id == s.spell))
+                    })
+            })
+        });
+        let (shortest, longest) = spell.duration_span(s.level);
+        ensure!(
+            self.in_wave(gates::COMBAT_TIMED_SUMMONS)
+                && casts
+                && data.spawn_enabled(SpawnKind::Monster, kind)
+                && s.friendly != spell.flags.contains("HOSTILE_SUMMON")
+                && s.fungus.is_none()
+                && (FIRST..FIRST + MAX).contains(&slot)
+                && s.cast_at <= zone_clock
+                && s.until.checked_sub(s.cast_at).is_some_and(|moves| {
+                    moves % 100 == 0 && (shortest / 100..=longest / 100).contains(&(moves / 100))
+                }),
+            "invalid creature of a monster spell"
+        );
+        let mut actor = Monster::from_definition(slot, p, def);
+        actor.summon = Some(s.clone());
+        Ok(actor)
+    }
+
+    /// Put a creature that `caller` called on a free square. BN makes it a
+    /// friend of the survivor unless the spell says otherwise.
+    pub(in crate::world) fn call_phantom(
+        &mut self,
+        p: Point,
+        caller: &str,
+        spell: &Spell,
+        level: u8,
+        seconds: u64,
+    ) -> bool {
+        let Some(slot) =
+            (FIRST..FIRST + MAX).find(|&i| !self.zombies.iter().any(|m| m.spawn_index == i))
+        else {
+            return false;
+        };
+        let summon = Summon {
+            friendly: !spell.flags.contains("HOSTILE_SUMMON"),
+            fungus: None,
+            spell: spell.id.clone(),
+            hatch: None,
+            decoy: None,
+            caller: Some(caller.to_owned()),
+            level,
+            cast_at: self.elapsed_moves,
+            until: self.elapsed_moves + seconds * 100,
+        };
+        let Ok(actor) = self.restore_phantom(&summon, p, slot, self.elapsed_moves) else {
+            return false;
+        };
+        let at = self.zombies.partition_point(|z| z.spawn_index < slot);
+        self.zombies.insert(at, actor);
+        true
+    }
+
+    fn restore_hologram(
+        &self,
+        s: &Summon,
+        p: Point,
+        slot: usize,
+        zone_clock: u64,
+    ) -> Result<Monster<'a>> {
+        let def = self
+            .map
+            .catalog()
+            .monster_definition(HOLOGRAM)
+            .context("no hologram definition")?;
+        ensure!(
+            self.in_wave(gates::MISC_SURFACE_TOOLS)
+                && s.friendly
+                && s.fungus.is_none()
+                && s.spell.is_empty()
+                && s.level == 0
+                && (FIRST..FIRST + MAX).contains(&slot)
+                && s.cast_at <= zone_clock
+                && s.cast_at.checked_add(HOLOGRAM_MOVES) == Some(s.until),
+            "invalid hologram"
+        );
+        let mut actor = Monster::from_definition(slot, p, def);
+        actor.summon = Some(s.clone());
+        Ok(actor)
+    }
+
+    /// Put the image of a hologram cloak on a free square.
+    pub(in crate::world) fn summon_hologram(&mut self, p: Point, toward: Direction) -> bool {
+        if !self.free_square(p) {
+            return false;
+        }
+        let Some(slot) =
+            (FIRST..FIRST + MAX).find(|&i| !self.zombies.iter().any(|m| m.spawn_index == i))
+        else {
+            return false;
+        };
+        let summon = Summon {
+            friendly: true,
+            fungus: None,
+            spell: String::new(),
+            hatch: None,
+            decoy: Some(toward),
+            caller: None,
+            level: 0,
+            cast_at: self.elapsed_moves,
+            until: self.elapsed_moves + HOLOGRAM_MOVES,
+        };
+        let Ok(actor) = self.restore_hologram(&summon, p, slot, self.elapsed_moves) else {
+            return false;
+        };
+        let at = self.zombies.partition_point(|z| z.spawn_index < slot);
+        self.zombies.insert(at, actor);
+        true
+    }
+
+    /// The image walks its way for 48 squares, around what is in it, at the
+    /// speed of its kind.
+    fn walk_hologram(&mut self, index: usize, now: u64) {
+        let m = &self.zombies[index];
+        let Some((toward, cast_at)) = m.summon.as_ref().and_then(|s| Some((s.decoy?, s.cast_at)))
+        else {
+            return;
+        };
+        let speed = m.definition.map_or(100, |d| u64::from(d.speed));
+        let walked = |at: u64| (at.saturating_sub(cast_at) * speed / 10_000).min(HOLOGRAM_WAY);
+        let steps = walked(now) - walked(now.saturating_sub(100));
+        let turn = Direction::ALL
+            .iter()
+            .position(|&d| d == toward)
+            .unwrap_or(0);
+        for _ in 0..steps {
+            let at = self.zombies[index].position;
+            let next = [0, 1, 7]
+                .into_iter()
+                .filter_map(|off| at.neighbor(Direction::ALL[(turn + off) % 8]))
+                .find(|&p| self.free_square(p));
+            let Some(p) = next else { return };
+            self.zombies[index].position = p;
+            self.enter_monster_web(index);
+        }
     }
 
     pub(in crate::world) fn hatch_origin(actor: &Monster) -> Option<(Point, u64)> {
@@ -191,6 +401,8 @@ impl<'a> World<'a> {
                 fungus: None,
                 spell: spell.id.clone(),
                 hatch: None,
+                decoy: None,
+                caller: None,
                 level: cast.level,
                 cast_at: self.elapsed_moves,
                 until: if spell.flags.contains("PERMANENT") {
@@ -208,7 +420,7 @@ impl<'a> World<'a> {
         Ok(())
     }
 
-    pub(super) fn expire_summons(&mut self) {
+    pub(in crate::world) fn expire_summons(&mut self) {
         let now = self.elapsed_moves;
         let expired = |m: &Monster| m.summon_until().is_some_and(|until| until <= now);
         self.zombies.retain(|m| !expired(m));
@@ -238,6 +450,10 @@ impl<'a> World<'a> {
             };
             let m = &self.zombies[i];
             if m.webbed() > 0 {
+                continue;
+            }
+            if m.summon.as_ref().is_some_and(|s| s.decoy.is_some()) {
+                self.walk_hologram(i, now);
                 continue;
             }
             let at = m.position;
@@ -299,6 +515,8 @@ impl Summon {
             fungus: None,
             spell: String::new(),
             hatch: None,
+            decoy: None,
+            caller: None,
             level: 0,
             cast_at: 0,
             until: u64::MAX,

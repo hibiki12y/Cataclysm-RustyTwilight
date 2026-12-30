@@ -92,11 +92,12 @@ impl Session<'_> {
             self.commands.push('y');
         }
         self.commit_commands();
+        self.count_elapsed();
     }
 }
 
 /// BN `warn_blocking`.
-fn blocked_lift(blocked: &crt_core::LiftBlocked) -> crate::messages::Message {
+pub(super) fn blocked_lift(blocked: &crt_core::LiftBlocked) -> crate::messages::Message {
     let name = &blocked.vehicle;
     let (ko, en) = if blocked.at_destination {
         ("도착 층에서", "at the destination floor")

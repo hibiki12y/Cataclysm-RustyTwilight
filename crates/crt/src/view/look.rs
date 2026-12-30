@@ -88,12 +88,12 @@ fn direction_name(language: Language, bearing: Option<crt_core::Direction>) -> &
 fn condition_name(language: Language, condition: Condition) -> &'static str {
     let (ko, en) = match condition {
         Condition::Fine => ("멀쩡해 보임", "fine"),
-        Condition::Uninjured => ("다치지 않음", "uninjured"),
-        Condition::Light => ("가볍게 다침", "lightly injured"),
-        Condition::Moderate => ("다침", "moderately injured"),
-        Condition::Heavy => ("많이 다침", "heavily injured"),
-        Condition::Severe => ("심하게 다침", "severely injured"),
-        Condition::NearlyDead => ("죽기 직전", "nearly dead"),
+        Condition::Uninjured => ("부상을 입지 않음", "uninjured"),
+        Condition::Light => ("경미한 부상을 입음", "lightly injured"),
+        Condition::Moderate => ("상당한 부상을 입음", "moderately injured"),
+        Condition::Heavy => ("심한 부상을 입음", "heavily injured"),
+        Condition::Severe => ("극심한 부상을 입음", "severely injured"),
+        Condition::NearlyDead => ("사망 직전", "nearly dead"),
     };
     language.text(ko, en)
 }
@@ -117,11 +117,11 @@ fn pace_name(language: Language, pace: Pace) -> &'static str {
 fn wreckage_name(language: Language, state: Wreckage) -> &'static str {
     let (ko, en) = match state {
         Wreckage::Perfect => ("완벽함", "perfect"),
-        Wreckage::LikeNew => ("새것 같음", "like new"),
-        Wreckage::Dented => ("찌그러짐", "dented"),
-        Wreckage::Battered => ("낡음", "battered"),
-        Wreckage::Wrecked => ("대파됨", "wrecked"),
-        Wreckage::Destroyed => ("파괴됨", "destroyed"),
+        Wreckage::LikeNew => ("새 것 같음", "like new"),
+        Wreckage::Dented => ("찌그러진", "dented"),
+        Wreckage::Battered => ("너덜너덜", "battered"),
+        Wreckage::Wrecked => ("심하게 망가진", "wrecked"),
+        Wreckage::Destroyed => ("박살난", "destroyed"),
     };
     language.text(ko, en)
 }
@@ -204,7 +204,7 @@ pub(crate) fn fire_text(language: Language, intensity: u8, age: i64, survival: u
     if intensity > 1 {
         return head
             + &tr(
-                "너무 크고 예측할 수 없어 얼마나 갈지 알 수 없습니다.",
+                "너무 큰 탓에 정확히 얼마동안 지속될지 추정할 수 없습니다.",
                 "It's too big and unpredictable to evaluate how long it will last.",
             );
     }
@@ -217,7 +217,7 @@ pub(crate) fn fire_text(language: Language, intensity: u8, age: i64, survival: u
     let body = if age >= 0 {
         if skill >= 4 {
             tr(
-                "땔감을 더 넣지 않으면 곧 꺼집니다.",
+                "연료를 더 투입하지 않으면 곧 꺼질 것입니다.",
                 "It's going to go out soon without extra fuel.",
             )
         } else {
@@ -239,16 +239,16 @@ pub(crate) fn fire_text(language: Language, intensity: u8, age: i64, survival: u
         if skill >= 4 {
             if rest <= 3600 {
                 tr(
-                    "꽤 괜찮게 타고 있어 땔감 없이도 한동안 탈 것 같습니다.",
+                    "연료를 더 투입하지 않아도 꽤 오랫동안 계속 타오를 것 같습니다.",
                     "It's quite decent and looks like it'll burn for a bit without extra fuel.",
                 )
             } else if rest <= 3 * 3600 {
                 tr(
-                    "튼튼해 보이며 땔감 없이 몇 시간은 탈 것입니다.",
+                    "불길이 거센 덕분에, 대략 몇 시간 정도는 연료를 더 투입하지 않아도 계속 타오를 것 같습니다.",
                     "It looks solid, and will burn for a few hours without extra fuel.",
                 )
             } else {
-                tr("땔감이 아주 넉넉해 땔감 없이도 하루 가까이 탈 수 있습니다.", "It's very well supplied and even without extra fuel might burn for at least a part of a day.")
+                tr("연료가 충분한 덕분에, 대략 반나절 정도는 연료를 더 투입하지 않아도 계속 타오를 것 같습니다.", "It's very well supplied and even without extra fuel might burn for at least a part of a day.")
             }
         } else {
             let (one, low, high) = span(rest);
@@ -300,6 +300,12 @@ impl<'w, 'a> Look<'w, 'a> {
         self.view
             .language
             .catalog_description(self.world().map().catalog(), kind, id)
+            .unwrap_or_default()
+    }
+
+    fn item_description(&self, it: ItemInstance) -> String {
+        let lang = self.view.language;
+        lang.item_description(self.mission, self.world(), it)
             .unwrap_or_default()
     }
 
@@ -400,7 +406,7 @@ impl<'w, 'a> Look<'w, 'a> {
     fn item_row(&self, it: ItemInstance, cells: Vec<String>) -> PanelRow {
         let id = self.world().item_id(it.kind);
         let mut row = PanelRow::new(Key::Item(it.id).id(), cells);
-        row.detail = self.description(Described::Item, id);
+        row.detail = self.item_description(it);
         row.terms = vec![id.to_owned()];
         row
     }
@@ -423,7 +429,7 @@ impl<'w, 'a> Look<'w, 'a> {
         let mood = if self.world().inattentive() {
             self.tr("사람", "Human")
         } else if npc.hostile {
-            self.tr("적대", "Hostile")
+            self.tr("적대적", "Hostile")
         } else if self.world().is_player_ally(npc.id) {
             self.tr("동료", "Ally")
         } else {
@@ -547,14 +553,13 @@ impl<'w, 'a> Look<'w, 'a> {
             };
             let cells = [
                 self.tr("차량", "Vehicle").to_owned(),
-                self.view.language.vehicle_name(world, v).to_owned(),
+                self.view.language.vehicle_name(world, v).into_owned(),
                 String::new(),
                 self.whereabouts(s.distance, s.bearing),
             ];
-            vehicles.push((
-                (s.distance, v.prototype.as_str(), v.id),
-                PanelRow::new(Key::Vehicle(v.id, s.at).id(), cells),
-            ));
+            let mut row = PanelRow::new(Key::Vehicle(v.id, s.at).id(), cells);
+            row.terms = vec![self.view.language.vehicle_model(world, v).to_owned()];
+            vehicles.push(((s.distance, v.prototype.as_str(), v.id), row));
         }
         vehicles.sort_by_key(|&(order, _)| order);
         rows.extend(vehicles.into_iter().map(|(_, row)| row));
@@ -692,7 +697,7 @@ impl<'w, 'a> Look<'w, 'a> {
             || self.tr("지나갈 수 없음", "Impassable").to_owned(),
             |cost| {
                 let moves = u32::from(cost) * 50;
-                format!("{} {moves}", self.tr("이동 비용", "Move cost:"))
+                format!("{} {moves}", self.tr("이동력 소모:", "Move cost:"))
             },
         )
     }
@@ -738,7 +743,9 @@ impl<'w, 'a> Look<'w, 'a> {
         let mut lines = self.surface(cell, self.move_cost_text(world.look_cost(at)));
         let annotated = world.annotated_map();
         let written = world.written_sign(at).map(str::to_owned);
-        if let Some(text) = written.or_else(|| Some(annotated?.sign_at(at)?.read(None))) {
+        if let Some(text) =
+            written.or_else(|| Some(self.view.language.writing(annotated?.sign_at(at)?)))
+        {
             let text = if world.illiterate() {
                 "???".to_owned()
             } else {
@@ -783,7 +790,7 @@ impl<'w, 'a> Look<'w, 'a> {
             } else {
                 tr("새긴 글", "Inscription:")
             };
-            let text = writing.read(None);
+            let text = self.view.language.writing(writing);
             lines.push((5, vec![head, text.clone()], text));
         }
         if self.gaze.senses_items(at) {
@@ -1055,9 +1062,16 @@ impl<'w, 'a> Look<'w, 'a> {
             subjects[index] = Some(row);
         }
         if let Some(cell) = visible_cell {
+            let data = self.world().map().catalog();
             for (index, tile) in [(1, cell.furniture), (2, Some(cell.terrain))] {
                 if let (Some(row), Some(tile)) = (&mut subjects[index], tile) {
                     self.describe_harvest(tile, &mut row.detail);
+                    let block = if index == 1 {
+                        data.furniture_takedown(&tile.id)
+                    } else {
+                        data.terrain_takedown(&tile.id)
+                    };
+                    self.describe_takedown(block, &mut row.detail);
                 }
             }
         }
@@ -1079,7 +1093,10 @@ impl<'w, 'a> Look<'w, 'a> {
             let weapon = world
                 .weapon()
                 .map_or(empty, |kind| language.item_name_of(world, kind));
-            lines.push(format!("{} {weapon}", self.tr("손에 든 물품", "Wielding:")));
+            lines.push(format!(
+                "{} {weapon}",
+                self.tr("들고 있는 것:", "Wielding:")
+            ));
             let worn: Vec<_> = world
                 .worn_armor_ids()
                 .filter_map(|id| world.instance(id))
@@ -1090,7 +1107,7 @@ impl<'w, 'a> Look<'w, 'a> {
             } else {
                 worn.join(", ")
             };
-            lines.push(format!("{} {clothes}", self.tr("착용 장비", "Wearing:")));
+            lines.push(format!("{} {clothes}", self.tr("착용:", "Wearing:")));
             avatar.detail = lines.join(" · ");
             subjects[0] = Some(avatar);
         }
@@ -1100,7 +1117,7 @@ impl<'w, 'a> Look<'w, 'a> {
                 'c',
                 self.tr("생물", "Creature"),
                 self.tr(
-                    "이곳에 보이는 생물이 없습니다.",
+                    "이곳에는 아무도 없습니다.",
                     "You do not see any creature here.",
                 ),
             ),
@@ -1108,7 +1125,7 @@ impl<'w, 'a> Look<'w, 'a> {
                 'f',
                 self.tr("가구", "Furniture"),
                 self.tr(
-                    "이곳에 보이는 가구가 없습니다.",
+                    "이곳에는 가구가 없습니다.",
                     "You do not see any furniture here.",
                 ),
             ),
@@ -1116,7 +1133,7 @@ impl<'w, 'a> Look<'w, 'a> {
                 't',
                 self.tr("지형", "Terrain"),
                 self.tr(
-                    "이곳의 지형이 보이지 않습니다.",
+                    "이곳이 어떤 지형인지 보이지 않습니다.",
                     "You can't see the terrain here.",
                 ),
             ),
@@ -1184,9 +1201,11 @@ impl<'w, 'a> Look<'w, 'a> {
             if let Some(v) = world.vehicle_at(at) {
                 let cells = [
                     self.tr("차량", "Vehicle").to_owned(),
-                    self.view.language.vehicle_name(world, v).to_owned(),
+                    self.view.language.vehicle_name(world, v).into_owned(),
                 ];
-                rows.push(PanelRow::new(Key::Vehicle(v.id, at).id(), cells));
+                let mut row = PanelRow::new(Key::Vehicle(v.id, at).id(), cells);
+                row.terms = vec![self.view.language.vehicle_model(world, v).to_owned()];
+                rows.push(row);
             }
         }
         if self.gaze.sees_items(at) {
@@ -1260,7 +1279,7 @@ impl<'w, 'a> Look<'w, 'a> {
         paragraphs
             .iter()
             .filter(|p| !p.is_empty())
-            .flat_map(|p| wrap(p, WIDTH))
+            .flat_map(|p| p.split('\n').flat_map(|line| wrap(line, WIDTH)))
             .zip(0..)
             .map(|(line, n)| PanelRow::new(Key::Text(n).id(), [line]))
             .collect()
@@ -1278,7 +1297,7 @@ impl<'w, 'a> Look<'w, 'a> {
             }
             Key::Item(id) => {
                 let it = self.in_view(id).or_else(|| self.candidate(id, None))?;
-                let text = self.description(Described::Item, world.item_id(it.kind));
+                let text = self.item_description(it);
                 let title = self.name(it) + &self.wear(self.damage(it));
                 Some((title, self.text_rows(&[text])))
             }
@@ -1329,12 +1348,12 @@ impl<'w, 'a> Look<'w, 'a> {
                 text.push(
                     if look.sees_you {
                         self.tr(
-                            "당신이 있는 곳을 볼 수 있습니다.",
+                            "당신의 현재 위치를 볼 수 있습니다.",
                             "Can see to your current location",
                         )
                     } else {
                         self.tr(
-                            "당신이 있는 곳을 볼 수 없습니다.",
+                            "당신의 현재 위치를 볼 수 없습니다.",
                             "Can't see to your current location",
                         )
                     }
@@ -1364,7 +1383,7 @@ impl<'w, 'a> Look<'w, 'a> {
                     _ => None,
                 })?;
                 let look = world.vehicle_look(id)?;
-                let vehicle_title = self.view.language.vehicle_name(world, v).to_owned();
+                let vehicle_title = self.view.language.vehicle_name(world, v).into_owned();
                 let mut text = vec![
                     format!("[{vehicle_title}]"),
                     format!(
@@ -1386,10 +1405,13 @@ impl<'w, 'a> Look<'w, 'a> {
                 if let Some(wheels) = look.wheels {
                     text.push(
                         if wheels {
-                            self.tr("바퀴가 충분합니다.", "This vehicle has enough wheels.")
+                            self.tr(
+                                "이 차량에 바퀴가 충분합니다.",
+                                "This vehicle has enough wheels.",
+                            )
                         } else {
                             self.tr(
-                                "바퀴가 충분하지 않습니다.",
+                                "이 차량에 바퀴가 부족합니다.",
                                 "This vehicle does not have enough wheels.",
                             )
                         }
@@ -1404,7 +1426,7 @@ impl<'w, 'a> Look<'w, 'a> {
                 if let Some((used, total)) = look.cargo_ml {
                     text.push(format!(
                         "{}: {:.2} / {:.2} L",
-                        self.tr("짐칸", "Cargo"),
+                        self.tr("화물", "Cargo"),
                         used as f64 / 1000.0,
                         total as f64 / 1000.0
                     ));
@@ -1452,9 +1474,9 @@ impl<'w, 'a> Look<'w, 'a> {
             .filter(|it| Some(it.id) != without)
             .map(|it| {
                 let place = if self.world().instance(it.id).is_none() {
-                    self.tr("짐칸", "Cargo")
+                    self.tr("화물", "Cargo")
                 } else if it.position.is_some() {
-                    self.tr("바닥", "Ground")
+                    self.tr("지면", "Ground")
                 } else {
                     self.tr("소지", "Carried")
                 };
@@ -1480,10 +1502,10 @@ impl<'w, 'a> Look<'w, 'a> {
             ToHit => ("명중 보정", "To-hit bonus"),
             AttackMoves => ("공격 이동력", "Moves per attack"),
             Stamina => ("지구력 소모", "Stamina cost"),
-            Storage => ("수납", "Storage"),
+            Storage => ("저장 공간", "Storage"),
             Coverage => ("덮는 비율", "Coverage"),
-            Encumbrance => ("거추장스러움", "Encumbrance"),
-            Warmth => ("보온", "Warmth"),
+            Encumbrance => ("방해도", "Encumbrance"),
+            Warmth => ("보온력", "Warmth"),
             GuardBash => ("타격 방어", "Bash protection"),
             GuardCut => ("절단 방어", "Cut protection"),
             GuardBullet => ("총탄 방어", "Ballistic protection"),
@@ -1598,6 +1620,41 @@ impl<'w, 'a> Look<'w, 'a> {
     }
 }
 
+impl View {
+    /// The figures of `it`, each with its verdict against `other`.
+    pub(super) fn compared_figures(
+        &self,
+        mission: &Mission,
+        it: ItemInstance,
+        other: ItemInstance,
+    ) -> Vec<super::items::comparison::ComparedFigure> {
+        let world = &mission.world;
+        let look = Look {
+            view: View {
+                language: self.language,
+                color: false,
+            },
+            mission,
+            gaze: world.gaze(),
+        };
+        let others = world.figures(other.id);
+        world
+            .figures(it.id)
+            .iter()
+            .map(|figure| super::items::comparison::ComparedFigure {
+                name: look.figure_name(figure),
+                value: Look::value(figure),
+                verdict: match look_verdict(figure, &others) {
+                    Verdict::Better => "better",
+                    Verdict::Worse => "worse",
+                    Verdict::Equal => "equal",
+                    Verdict::Alone | Verdict::Plain => "",
+                },
+            })
+            .collect()
+    }
+}
+
 /// The text of a page that shows a thing that cannot be seen any more.
 fn gone(language: Language) -> ListPanel {
     ListPanel::new(PANEL.id, language.text("사라졌습니다.", "It is gone."))
@@ -1705,7 +1762,11 @@ pub(crate) fn list_with_edges(
             let mut list = ListPanel::new(PANEL.id, title);
             list.rows = look.choices(Beside::Reach, None);
             list.empty = list.rows.is_empty().then(|| {
-                tr("비교할 물품이 없습니다.", "There are no items to compare.").to_owned()
+                tr(
+                    "비교할만한 것이 없습니다.",
+                    "There are no items to compare.",
+                )
+                .to_owned()
             });
             list
         }
@@ -1723,7 +1784,11 @@ pub(crate) fn list_with_edges(
                     let mut list = ListPanel::new(PANEL.id, title);
                     list.rows = look.choices(scope, Some(a.id));
                     list.empty = list.rows.is_empty().then(|| {
-                        tr("비교할 물품이 없습니다.", "There are no items to compare.").to_owned()
+                        tr(
+                            "비교할만한 것이 없습니다.",
+                            "There are no items to compare.",
+                        )
+                        .to_owned()
                     });
                     list
                 }

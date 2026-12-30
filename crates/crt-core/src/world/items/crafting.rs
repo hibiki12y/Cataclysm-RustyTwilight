@@ -1,5 +1,6 @@
 //! Commit a checked allocation by physical id. The same planner supports
 //! construction, recipe previews and actual fabrication.
+mod cooker;
 mod fixtures;
 mod freshness;
 mod history;
@@ -9,6 +10,7 @@ mod own_state;
 pub(super) mod salvage;
 mod speed;
 mod workshop;
+pub use cooker::{CookerChoice, CookerNote, CookerState};
 pub(in crate::world) use fixtures::Reach;
 pub(super) use history::History;
 pub use imported::{ResumeDenial, UnfinishedItem};
@@ -84,7 +86,7 @@ impl World<'_> {
                 self.consume_nested_material(spent.id, spent.count as u16);
                 continue;
             }
-            self.consume_material(spent.id, spent.count as u16);
+            self.spend_carried(spent.id, spent.count as u16);
         }
         for spent in &usage.tools {
             if self.is_nested(spent.id) {
@@ -481,8 +483,12 @@ impl World<'_> {
             self.fit_products(&report.produced);
             self.fit_products(&report.byproducts);
         }
-        self.stow_crafted(&report.produced, container.is_some());
-        self.stow_crafted(&report.byproducts, false);
+        if self.in_wave(crate::world::gates::ITEMS_RECIPE_LEARNING) {
+            if container.is_none() {
+                self.stow_products(&report.produced);
+            }
+            self.stow_products(&report.byproducts);
+        }
         report.completed = true;
         #[cfg(feature = "lua")]
         {
@@ -505,14 +511,10 @@ impl World<'_> {
         Ok(())
     }
 
-    /// BN `Character::i_add_or_drop`: place newly crafted solid products into
-    /// carried storage when weight and volume allow, otherwise keep them on
-    /// the destination square.
-    fn stow_crafted(&mut self, ids: &[u64], contained: bool) {
-        if contained
-            || self.survivor.is_none()
-            || !self.in_wave(crate::world::gates::ITEMS_RECIPE_LEARNING)
-        {
+    /// Stow newly crafted or purchased solids without a pickup action.
+    /// Keep each pack that exceeds weight or volume on its original square.
+    pub(in crate::world) fn stow_products(&mut self, ids: &[u64]) {
+        if self.survivor.is_none() {
             return;
         }
         for &id in ids {
@@ -546,7 +548,7 @@ impl World<'_> {
         amount: u32,
         pos: Point,
         container: Option<&str>,
-        age_seconds: u64,
+        age_seconds: impl Into<i128>,
         out: &mut Vec<u64>,
     ) -> Result<()> {
         let data = self.map.catalog();
@@ -560,7 +562,7 @@ impl World<'_> {
         );
         let mut left = u16::try_from(amount).context("product quantity overflow")?;
         ensure!(left > 0, "empty product");
-        let age = i128::from(age_seconds) * i128::from(crate::MOVES_PER_TURN);
+        let age = age_seconds.into() * i128::from(crate::MOVES_PER_TURN);
         if def.liquid {
             if let Some(name) = container {
                 let vessel = data.item_kind(name).context("unknown recipe container")?;
@@ -588,16 +590,24 @@ impl World<'_> {
             let vessel = data.item_kind(name).context("unknown recipe container")?;
             self.insert_items(vessel, 1, Some(pos))?;
         }
+        // A tray or starter begins waiting when the craft finishes. Its
+        // ingredients' rot and the time spent crafting do not count.
+        let finished = self
+            .tracks_transform_age(kind)
+            .then_some(i128::from(self.elapsed_moves));
+        let date = |batch: &mut super::Batch| {
+            batch.born_at = finished.unwrap_or(batch.born_at - age);
+        };
         if kind == Item::Bandage || !def.count_by_charges {
             let first = self.insert_items(kind, left, Some(pos))?;
-            self.items.batches.get_mut(&first).unwrap().born_at -= age;
+            date(self.items.batches.get_mut(&first).unwrap());
             // Factory gun modifications have their own IDs after the product.
             let copies = if kind == Item::Bandage { 1 } else { left };
             out.extend(first..=first + (u64::from(copies) - 1));
         } else {
             while left > 0 {
                 let id = self.insert_items(kind, 1, Some(pos))?;
-                self.items.batches.get_mut(&id).unwrap().born_at -= age;
+                date(self.items.batches.get_mut(&id).unwrap());
                 let n = left.min(def.default_charges);
                 if n != def.default_charges {
                     self.items.portions.insert(id, n);
@@ -663,7 +673,7 @@ impl World<'_> {
         low
     }
 
-    fn fill_product(
+    pub(super) fn fill_product(
         &mut self,
         kind: Item,
         mut left: u16,

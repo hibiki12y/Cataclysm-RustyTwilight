@@ -245,11 +245,12 @@ fn nearby_tabs_and_compare_are_free() {
     assert_eq!(shown(&copy), items);
     desk.press(Input::Esc, &mut copy);
     desk.done(action("compare"), &mut copy);
-    assert_eq!(shown(&copy).title, "Choose an item to compare");
-    desk.press(Input::Enter, &mut copy);
-    desk.press(Input::Enter, &mut copy);
-    assert!(shown(&copy).title.starts_with("A: "));
-    for _ in 0..3 {
+    assert_eq!(copy.item_action(), Some("compare"));
+    desk.press(Input::Right, &mut copy);
+    desk.press(Input::Down, &mut copy);
+    desk.press(Input::Right, &mut copy);
+    assert!(copy.compared_pair().is_some());
+    for _ in 0..2 {
         desk.press(Input::Esc, &mut copy);
     }
     assert_eq!(copy.mode, Mode::Move);

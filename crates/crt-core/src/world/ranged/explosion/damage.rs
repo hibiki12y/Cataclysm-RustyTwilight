@@ -158,7 +158,7 @@ fn smoke_stays(radius: u16, d: u16) -> bool {
     u32::from(d) * 2 <= u32::from(radius)
 }
 
-fn fire_level(power: u16) -> u8 {
+pub(super) fn fire_level(power: u16) -> u8 {
     1 + u8::from(power > 10) + u8::from(power > 30)
 }
 

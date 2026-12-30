@@ -143,11 +143,13 @@ def survivors(root):
 
     # The 1,000 requested lumps arrive loose. Step off the starting
     # square and back to collect the overflow before heading to the gate.
+    # They weigh 530 kg, and nobody lifts more than four times the capacity
+    # of 13 kg and 4 kg for each point of strength.
     character(
         root / "rider.sav",
         turn=43200,
         name="Rider",
-        str_max=16,
+        str_max=32,
         dex_max=14,
         per_max=10,
         stamina=10000,
@@ -1032,15 +1034,19 @@ def pet_orders(dest):
 
 
 def pet_bags(dest):
-    """Compare a second carried bag with an original bag containing two items."""
-    for name in ["pet_bag", "pet_packed"]:
+    """Offer bags with and without spare storage, then unload a packed dog."""
+    for name in ["pet_bag", "pet_bag_room", "pet_packed"]:
         world = dest / name
         dog = pet_dog(
             (2406, 2405, 0), 20, tied=effect("tied", 1), leashed=effect("leashed", 1)
         )
         dog.update(unique_name="Cedar", tied_item=item("rope_6_plastic"))
+        worn = [item("backpack")]
         inventory = [item("fanny"), item("purse")]
-        if name == "pet_packed":
+        if name == "pet_bag_room":
+            # The waist pack can hold the purse if the backpack comes off.
+            worn.append(inventory.pop(0))
+        elif name == "pet_packed":
             dog.update(storage_item=item("fanny"), inv=[item("rock"), item("rope_6")])
             dog["effects"]["has_bag"] = effect("has_bag", 1)
             inventory = []
@@ -1049,7 +1055,7 @@ def pet_bags(dest):
             (2405, 2405, 0),
             monsters=[dog],
             turn=43200,
-            worn=[item("backpack")],
+            worn=worn,
             inv=inventory,
         )
         submap(world)
@@ -2520,7 +2526,11 @@ def death_effects(dest):
 
 
 def death_spawns(dest):
-    """A single cut reveals a brood, a second generation or a shared truce."""
+    """A single cut reveals a brood, a second generation or a shared truce.
+
+    A step only changes places with an ally, so the truce ends in a reach
+    attack. That needs a long weapon.
+    """
     for name, kind in (
         ("split_worm", "mon_worm"),
         ("split_blob", "mon_blob_large"),
@@ -2542,7 +2552,7 @@ def death_spawns(dest):
             [parent],
             turn=43200,
             worn=[item("backpack")],
-            weapon=item("katana"),
+            weapon=item("naginata" if name == "split_truce" else "katana"),
             skills={"melee": 7, "cutting": 7},
             stamina=10000,
         )

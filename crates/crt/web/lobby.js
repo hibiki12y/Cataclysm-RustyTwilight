@@ -26,11 +26,11 @@ import {
   resolveLobbyKeyAction,
   sortRooms,
   validateUsernameClient,
-} from './lobby-protocol.js?v=cg8';
-import { CharacterCreator, renderCreationMenu } from './creation.js?v=cg8';
-import { creationError } from './creation-model.js?v=cg8';
-import { horizon } from './horizon.js?v=cg8';
-import { getSafeStorage, loadPreferences, resolveInitialLanguage, savePreferences, validSaveId } from './protocol.js?v=cg8';
+} from './lobby-protocol.js?v=cg9';
+import { CharacterCreator, renderCreationMenu } from './creation.js?v=cg9';
+import { creationError } from './creation-model.js?v=cg9';
+import { horizon } from './horizon.js?v=cg9';
+import { getSafeStorage, loadPreferences, resolveInitialLanguage, savePreferences, validSaveId } from './protocol.js?v=cg9';
 
 const LANG_KEY = 'crt_lobby_lang';
 
@@ -325,7 +325,7 @@ function renderStaticText() {
   els.btnChatSend.textContent = tr('전송', 'Send');
   els.morgueTitle.textContent = tr('최근 기록', 'RECENT RUNS');
   els.morgueEmpty.textContent = tr('아직 기록이 없습니다.', 'No recent runs yet.');
-  els.motdModalTitle.textContent = tr('공지 · MOTD', 'MOTD');
+  els.motdModalTitle.textContent = tr('오늘의 메시지', 'MOTD');
   els.motdModalServerLabel.textContent = tr('서버 공지', 'Server notice');
   els.motdModalCapLabel.textContent = tr('접속 현황', 'Server capacity');
   els.motdModalKeysLabel.textContent = tr('단축키 안내', 'Keyboard shortcuts');

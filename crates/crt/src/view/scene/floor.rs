@@ -42,7 +42,7 @@ impl Scene {
                 },
             );
             bodies.extend(tile.body);
-            npcs.extend(tile.npc);
+            npcs.extend(tile.npc.clone());
             monsters.extend(tile.monster);
         }
         let marks = self
@@ -69,6 +69,7 @@ impl Scene {
             marks,
             guided: 0,
             focus: self.focus,
+            flashes: None,
         })
     }
 }

@@ -730,6 +730,7 @@ impl MissionState {
         session.safe_mode = self.safe_mode.restore()?;
         self.scenario_controls.validate(&session.mission)?;
         session.scenario_controls = self.scenario_controls.clone();
+        session.ask_interrupted();
         ensure!(
             (self.map_notes.is_empty() && self.overmap_route.is_none())
                 || session

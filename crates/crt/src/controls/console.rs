@@ -184,7 +184,8 @@ mod tests {
         },
         controls::step_key,
         mission::{CampaignRules, Start},
-        view::{snapshot::Snapshot, Language, View},
+        translate::Tongue,
+        view::{panels::current, snapshot::Snapshot, Language, View},
     };
     use crt_core::{
         annotations::Note, character::CharacterOptions, overmap::RegionCoord, Point, Survivor, Wave,
@@ -300,8 +301,8 @@ mod tests {
             let text = |ko: &str, en: &str| language.text(ko, en).to_owned();
             vec![
                 "Evac shelter computer".into(),
-                text("비상 안내", "Emergency Message"),
-                text("외부 전원 차단", "Disable External Power"),
+                text("비상 메시지", "Emergency Message"),
+                text("외부 전원 비활성화", "Disable External Power"),
                 text("연락처", "Contact Us"),
                 text("(불가)", "(no)"),
             ]
@@ -669,6 +670,37 @@ mod tests {
         replayed.replay(&record).unwrap();
         send(&mut table, json!({"cmd": "back"}), &mut game);
         assert_same(&game, &replayed, "replayed");
+    }
+
+    /// A web game has no translation files. Its computer and every sign and
+    /// wall of the shelter must be Korean from the built-in table, with the
+    /// same names in place of the tags, and the map keeps the English text.
+    #[test]
+    fn a_shelter_computer_and_the_writing_around_it_are_korean() {
+        let korean = Tongue::bundled_korean();
+        let hangul = |text: &str| text.chars().any(|c| ('가'..='힣').contains(&c));
+        let (mut game, at) = game(CampaignRules::default());
+        let row = command(&game, at, "emerg_mess");
+        game.open_panel(PANEL.id).unwrap();
+        game.pick(PANEL.id, row, '.').unwrap();
+        let list = current(&game, korean).unwrap();
+        assert!(list.rows[0].cells[0].contains("비상 대피소 컴퓨터"));
+        for row in &list.rows {
+            let words = row.cells[0].chars().any(char::is_alphabetic);
+            assert!(!words || hangul(&row.cells[0]), "{:?}", row.cells);
+        }
+        let mut seen = 0;
+        for entry in game.mission.world.map().annotations() {
+            let (Note::Sign(text) | Note::Graffiti(text)) = &entry.note else {
+                continue;
+            };
+            seen += 1;
+            assert_eq!(Language::En.writing(text), text.read(None));
+            let shown = korean.writing(text);
+            assert!(hangul(&shown), "{shown}");
+            assert!(!shown.contains(['<', '>']), "{shown}");
+        }
+        assert!(seen > 0, "a vandalized shelter has graffiti");
     }
 
     /// The list exists only beside a terminal and only with the rules of this

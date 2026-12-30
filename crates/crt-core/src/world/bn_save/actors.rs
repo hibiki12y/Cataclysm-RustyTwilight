@@ -260,6 +260,7 @@ impl Actors {
         let mut ledger = Ledger::read(&player.morale, data, inborn, warnings)?;
         let mut modifiers = Modifiers::default();
         let mut imported = SurvivorEffects::new(player.healthy, turn, warnings)?;
+        let mut asleep = false;
         read_effects(
             &player.effects,
             true,
@@ -269,15 +270,22 @@ impl Actors {
                     ensure!(bp == "num_bp" && intensity == 1, "invalid BN riding effect");
                     return Ok(());
                 }
-                // Sleep debt follows from its value, and a BN survivor who
-                // sleeps wakes up.
+                if id == "alarm_clock" {
+                    if bp == "num_bp" && !permanent && intensity == 1 {
+                        imported.alarm_seconds = Some(seconds);
+                    } else {
+                        warnings.insert("Unsupported temporary effects were omitted.".into());
+                    }
+                    return Ok(());
+                }
                 if matches!(
                     id,
-                    "sleep_deprived" | "recently_coughed" | "alarm_clock" | "slept_through_alarm"
+                    "sleep_deprived" | "recently_coughed" | "slept_through_alarm"
                 ) {
                     return Ok(());
                 }
                 if id == "sleep" {
+                    asleep = true;
                     warnings.insert("The survivor was asleep in BN and wakes up.".into());
                     return Ok(());
                 }
@@ -419,6 +427,10 @@ impl Actors {
                 Ok(())
             },
         )?;
+        // CRT wakes an imported sleeper, and BN's Character::wake_up clears the alarm.
+        if asleep {
+            imported.alarm_seconds = None;
+        }
         result.effects = Some(imported);
         result
             .dormant
@@ -430,6 +442,12 @@ impl Actors {
     }
 
     pub(super) fn validate(&self, save: &BnSave) -> Result<()> {
+        if let Some(seconds) = self.effects.and_then(|e| e.alarm_seconds) {
+            ensure!(
+                save.in_wave(gates::UI_CLOCK_ALARM) && (1..=i32::MAX as u32).contains(&seconds),
+                "invalid imported BN alarm"
+            );
+        }
         ensure!(
             self.meals.is_none() || save.in_wave(crate::world::gates::SM_DIET),
             "a food record needs the diet rules"
@@ -534,6 +552,8 @@ impl Actors {
 
     pub(super) fn apply(&self, world: &mut World<'_>, save: &BnSave) -> Result<()> {
         world.imported_effects = self.effects;
+        // As in BN, check for a carried clock at the ring.
+        world.restore_alarm(world.imported_alarm_at())?;
         if let Some(start) = &self.modifiers {
             start.apply(world)?;
         }

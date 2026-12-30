@@ -3,7 +3,7 @@
 //! original physical IDs, never coordinates supplied by the client.
 use super::*;
 use crate::controls::{direction_for_key, step_key};
-use crt_core::{Direction, NearbyPlace};
+use crt_core::{Direction, NearbyPlace, PlaceLoad};
 
 pub(crate) struct Nearby<'w, 'data> {
     local: &'w World<'data>,
@@ -119,6 +119,22 @@ impl<'w, 'data> Nearby<'w, 'data> {
         } else {
             self.place(area).into_iter().collect()
         }
+    }
+
+    /// The total of a pane. Several squares together have no limit in BN.
+    pub(crate) fn load(&self, area: Area, opposite: Area) -> PlaceLoad {
+        let mut loads = self
+            .sources(area, opposite)
+            .into_iter()
+            .map(|at| self.view(at).place_load(at.place));
+        if area != Area::Around {
+            return loads.next().unwrap_or_default();
+        }
+        loads.fold(PlaceLoad::default(), |sum, load| PlaceLoad {
+            weight_mg: sum.weight_mg.saturating_add(load.weight_mg),
+            volume_ml: sum.volume_ml.saturating_add(load.volume_ml),
+            ..sum
+        })
     }
 
     pub(crate) fn toggled(&self, area: Area) -> Option<Area> {

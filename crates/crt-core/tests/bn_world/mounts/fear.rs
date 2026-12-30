@@ -398,3 +398,95 @@ fn mount_fear_keeps_a_full_native_knockdown_on_import() {
     assert!(!w.combat_conditions().contains_key(&CombatCondition::Downed));
     assert_eq!(w.posture(), Posture::Standing);
 }
+
+/// BN `suffer_while_awake` throws down whoever carries more than four times
+/// the capacity, each second. What: the fall of an imported survivor, who can
+/// still put things down. Why: a survivor on the ground must not be stuck.
+/// How: take four anvils of 54 kg, try to walk, reload, drop them, and walk.
+/// One message tells of the fall, however long the survivor waits then.
+/// An import by release 0.210.0 walks with the same load.
+#[test]
+fn a_crushing_load_throws_down_until_something_is_dropped() {
+    let mut raw = rider();
+    raw["active_monsters"] = json!([]);
+    let new = native(raw).unwrap();
+    let mut older = serde_json::to_value(&new).unwrap();
+    rewind(&mut older, "0.210.0");
+    let old: BnSave = serde_json::from_value(older).unwrap();
+    for (save, falls) in [(&new, true), (&old, false)] {
+        let mut w = game(save);
+        let ids = heave(&mut w, "anvil", 4);
+        assert_eq!(w.knocked_down(), falls);
+        for told in [usize::from(falls), 0] {
+            let news = w.take_news();
+            let falls = news.iter().filter(|&n| *n == crt_core::WorldNews::Downed);
+            assert_eq!(falls.count(), told);
+            w.advance_time(400).unwrap();
+            w.advance_time(400).unwrap();
+        }
+        let from = w.player();
+        for _ in 0..12 {
+            w.apply(Action::Step(West));
+        }
+        assert_eq!(w.player() == from, falls);
+        if !falls {
+            continue;
+        }
+        assert_eq!(w.posture(), Posture::Prone);
+        let mut w = copy(save, &w);
+        put_down(&mut w, ids[0]);
+        assert!(w.load().weight_mg <= 4 * w.load().capacity_mg);
+        w.advance_time(300).unwrap();
+        assert!(!w.knocked_down());
+        w.set_posture(Posture::Standing).unwrap();
+        assert_eq!(w.apply(Action::Step(West)), Outcome::Moved);
+    }
+}
+
+/// The same limit counts the rider, the load and the tack for the mount. The
+/// rider of an overloaded horse stays on it, and most steps fail. As in BN a
+/// fast horse can take one between two seconds. How: ride with three engines
+/// of 300 kg, reload, drop one, and ride on.
+#[test]
+fn an_overloaded_mount_gives_way() {
+    let mut raw = pair();
+    raw["active_monsters"].as_array_mut().unwrap().truncate(1);
+    let s = native(raw).unwrap();
+    let mut w = game(&s);
+    assert!(w.is_riding());
+    let ids = heave(&mut w, "v12_combustion", 3);
+    assert!(w.is_riding() && w.knocked_down());
+    let mut steps = 0;
+    for _ in 0..12 {
+        steps += u8::from(w.apply(Action::Step(West)) == Outcome::Moved);
+    }
+    assert!(steps <= 6, "{steps}");
+    w.advance_time(200).unwrap();
+    let mut w = copy(&s, &w);
+    assert!(w.is_riding() && w.knocked_down());
+    put_down(&mut w, ids[0]);
+    assert!(!w.knocked_down());
+    assert_eq!(w.apply(Action::Step(West)), Outcome::Moved);
+}
+
+/// Take heavy things from the square to the north, and wait for a second.
+fn heave(w: &mut World, id: &str, count: u32) -> Vec<u64> {
+    let at = w.player().neighbor(North).unwrap();
+    w.place_item_by_id(at, id, count).unwrap();
+    let ids: Vec<_> = w.ground_instances_at(at).map(|it| it.id).collect();
+    for &id in &ids {
+        assert!(matches!(w.apply(Action::Pickup(id)), Outcome::PickedUp(_)));
+    }
+    w.apply(Action::Wait);
+    ids
+}
+
+fn put_down(w: &mut World, id: u64) {
+    let position = w.player();
+    let outcome = w.apply(Action::Drop {
+        id,
+        count: 1,
+        position,
+    });
+    assert!(matches!(outcome, Outcome::Dropped(_)), "{outcome:?}");
+}

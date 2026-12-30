@@ -76,18 +76,22 @@ pub(super) fn prompt(key: u64, trap: &Trap, language: Language) -> ListPanel {
     // action would discard the location supplied by the client.
     for (id, shortcut, label) in [
         (key, 'y', language.text("예", "Yes")),
-        (key - 1, 'n', language.text("아니요", "No")),
+        (key - 1, 'n', language.text("아니오", "No")),
     ] {
         list.rows.push(PanelRow {
             shortcut: Some(shortcut),
             ..PanelRow::new(id, [label])
         });
     }
+    list.query_yn(key - 1, language);
     list.action('.', language.text("선택", "Select"));
     list
 }
 
 pub(super) fn apply(game: &mut Session, selected: u64, deed: &Deed) -> Result<Step> {
+    if *deed == Deed::Act('l') {
+        return super::stations::ride(game, selected);
+    }
     if *deed != Deed::Act('d') {
         return community::examine::apply(game, selected, deed);
     }

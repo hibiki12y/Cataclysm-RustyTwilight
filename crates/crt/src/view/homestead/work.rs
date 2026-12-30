@@ -89,14 +89,17 @@ impl Language {
             let mut row = PanelRow::new(paused.row, cells);
             let left = world.work_time(work).unwrap_or(work.remaining());
             let left = format!("{} {}", tr("남은 시간", "time left"), time(left));
+            let note = line.plan.as_ref().ok().and_then(|plan| plan.note.as_ref());
             let mut detail = Vec::new();
             match &line.plan {
-                Err(words) => detail.extend([self.said(words).to_owned(), left]),
+                Err(words) => detail.extend([self.said(words), left]),
                 Ok(_) => {
                     detail.push(left);
                     detail.extend(self.work_amount(&line.ask));
+                    detail.extend(note.map(|words| self.said(words).to_owned()));
                     if line.job.interruption == Interruption::Restart {
-                        detail.push(self.restart_warning().into());
+                        let now = "바로 이어서 하지 않으면 진행도가 사라집니다.";
+                        detail.push(tr(now, "Go on now, or the progress is lost.").into());
                     }
                     if near {
                         detail.extend(self.work_tool(game, line));
@@ -123,7 +126,7 @@ impl Language {
             ];
             let mut row = PanelRow::new(offer.row(), cells);
             row.detail = match &offer.plan {
-                Err(words) => self.said(words).to_owned(),
+                Err(words) => self.said(words),
                 Ok(plan) => {
                     let mut detail = vec![if plan.moves == 0 {
                         state
@@ -132,9 +135,15 @@ impl Language {
                     }];
                     // What the job gives or costs comes before the warnings.
                     detail.extend(self.work_amount(&offer.ask));
-                    detail.extend(plan.note.as_ref().map(|note| self.said(note).to_owned()));
+                    detail.extend(plan.note.as_ref().map(|note| self.said(note)));
                     if plan.moves > 0 && offer.job.interruption == Interruption::Restart {
-                        detail.push(self.restart_warning().into());
+                        detail.push(
+                            tr(
+                                "멈추면 바로 이어서 하지 않는 한 처음부터 다시 해야 합니다.",
+                                "If interrupted, go on at once or start over.",
+                            )
+                            .into(),
+                        );
                     }
                     if let Some((_, paused)) = &paused {
                         // The engine never gives back work that cannot resume,
@@ -190,15 +199,12 @@ impl Language {
         list
     }
 
-    fn said(self, words: &Words) -> &str {
-        self.text(&words.ko, &words.en)
-    }
-
-    fn restart_warning(self) -> &'static str {
-        self.text(
-            "멈추면 처음부터 다시 해야 합니다.",
-            "An interruption loses all progress.",
-        )
+    pub(crate) fn said(self, words: &Words) -> String {
+        if self.korean() {
+            Self::korean_names(&words.ko)
+        } else {
+            words.en.clone()
+        }
     }
 
     fn work_title(self, offer: &Offer) -> String {
@@ -291,11 +297,11 @@ fn line(language: Language, world: &World, job: &Job, report: &WorkReport) -> St
     let spent = time(report.moves);
     let record = world.current_work().filter(|work| work.job == job.id);
     let done = record.map_or(0, percent);
-    let said: Vec<&str> = report.said.iter().map(|w| language.said(w)).collect();
+    let said: Vec<String> = report.said.iter().map(|w| language.said(w)).collect();
     let said = said.join(" ");
     let mut text = match &report.end {
         WorkEnd::Finished if said.is_empty() => {
-            return format!("{}: {name}  {spent}", tr("끝냄", "Done"))
+            return format!("{}: {name}  {spent}", tr("완료", "Done"))
         }
         WorkEnd::Finished => return format!("{said}  {spent}"),
         WorkEnd::Spent => {
@@ -315,7 +321,7 @@ fn line(language: Language, world: &World, job: &Job, report: &WorkReport) -> St
         WorkEnd::Stopped(words) if record.is_some() => {
             format!("{}   {name} {done}%", language.said(words))
         }
-        WorkEnd::Stopped(words) => language.said(words).into(),
+        WorkEnd::Stopped(words) => language.said(words),
     };
     if !said.is_empty() {
         text.push_str("   ");

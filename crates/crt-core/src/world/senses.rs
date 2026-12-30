@@ -3,6 +3,7 @@
 //! stimuli are persistent, so a parked zone never uses another zone's trail.
 
 mod creatures;
+mod daylight;
 mod edges;
 mod field;
 mod footfalls;
@@ -12,6 +13,7 @@ mod openings;
 mod overmap;
 mod passages;
 mod passive;
+mod reach;
 mod save;
 mod scouted;
 mod traits;
@@ -25,7 +27,14 @@ use std::{collections::BTreeMap, sync::Arc};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 
-use self::field::{Field, Light, Signal};
+pub(in crate::world) use self::{
+    daylight::Optics,
+    field::{FIXED, PORTABLE},
+};
+use self::{
+    field::{Field, Light, Signal},
+    reach::Reach,
+};
 use super::{
     environment::{Environment, Glow},
     vehicles::VehicleSight,
@@ -104,8 +113,8 @@ pub(super) struct Senses {
     /// Precomputed non-timed tool kinds that emit constant passive light.
     pub(in crate::world) fixed_tool_lights: BTreeMap<crate::Item, u16>,
     light_on: bool,
-    /// How far a square is for eyes and light, see `World::sight_shape`.
-    shape: Distance,
+    /// How far a square is for eyes and light, see `World::optics`.
+    optics: Optics,
     battery_moves: u32,
     here: Trace,
     parked: BTreeMap<String, Arc<Trace>>,
@@ -135,7 +144,7 @@ pub(super) struct Senses {
     fov_unrecorded: Option<(Point, u16, Vec<Point>)>,
     /// What the last observation depended on. Sight can return, and a lamp or
     /// a glowing resident can come closer, without a move of the survivor.
-    observed: Option<(Point, bool, u8, bool, Option<u16>, passive::Sources)>,
+    observed: Option<Observed>,
 }
 
 fn points(map: &Map<'_>) -> impl Iterator<Item = Point> {
@@ -183,7 +192,10 @@ impl Senses {
             passive: None,
             fixed_tool_lights: BTreeMap::new(),
             light_on: false,
-            shape: Distance::Square,
+            optics: Optics {
+                shape: Distance::Square,
+                indoors: false,
+            },
             battery_moves: LAMP_CAPACITY,
             here: Trace::default(),
             parked: BTreeMap::new(),
@@ -231,7 +243,7 @@ impl Senses {
         self.observed = None;
         self.fov_unrecorded = None;
         self.spill_at = None;
-        let (lights, emitters) = field::lighting(map, self.shape);
+        let (lights, emitters) = field::lighting(map, self.optics);
         let opaque = if usize::from(map.width()) <= crt_kernel::BIT_GRID_SIDE
             && usize::from(map.height()) <= crt_kernel::BIT_GRID_SIDE
         {
@@ -291,7 +303,7 @@ impl Senses {
             &self.light_emitters,
             map,
             door,
-            self.shape,
+            self.optics,
         );
         if let Some(opaque) = self.opaque.as_mut() {
             if let Some(cell) = map.at(door) {
@@ -355,26 +367,39 @@ impl Senses {
         vehicles: Option<&VehicleSight>,
         pass: &SightPass,
     ) -> u8 {
+        let cell = self.lights[index(map, p) as usize];
+        let sun = cell.sunlit(pass.sky, pass.sun_up);
+        self.light_beside(sun, map, p, env, vehicles, pass)
+    }
+
+    /// The light of `p` when `sun` is what the sky gives it.
+    fn light_beside(
+        &self,
+        sun: u8,
+        map: &Map<'_>,
+        p: Point,
+        env: Option<&Environment>,
+        vehicles: Option<&VehicleSight>,
+        pass: &SightPass,
+    ) -> u8 {
         let Sight { player, own, .. } = pass.sight;
         let i = index(map, p) as usize;
         let cell = self.lights[i];
-        let mut light = cell
-            .emitted
-            .max((u16::from(pass.sky) * u16::from(cell.sky) / 100) as u8);
+        let mut light = cell.emitted;
         let d = pass.shape.between(player, p);
-        if vehicles.is_some_and(|v| v.illuminates(map, p)) {
-            light = 100;
+        if let Some(v) = vehicles {
+            light = light.max(v.light(p, |from| self.unobstructed(map, from, p)));
         }
         if let Some(&incoming) = self.edge_light.get(i) {
             light = light.max(incoming);
         }
         let lamp = if self.light_on { own.max(LAMP) } else { own };
-        if lamp > 0
-            && d <= 12
+        let shine = self.optics.lamp(lamp, d, PORTABLE);
+        if shine > light
             && self.unobstructed(map, player, p)
             && vehicles.map_or(true, |v| v.clear(player, p))
         {
-            light = light.max(field::falloff(lamp, d));
+            light = shine;
         }
         for (at, power) in self
             .spill
@@ -383,17 +408,25 @@ impl Senses {
             .chain(pass.sight.passive.ground.iter().copied())
         {
             let range = pass.shape.between(at, p);
-            if range <= 12
+            let shine = self.optics.lamp(power, range, PORTABLE);
+            if shine > light
                 && self.unobstructed(map, at, p)
                 && vehicles.map_or(true, |v| v.clear(at, p))
                 && env.map_or(true, |e| e.unobscured(map, at, p))
             {
-                light = light.max(field::falloff(power, range));
+                light = shine;
             }
         }
-        env.map_or(light, |e| {
-            light.max(e.light_from(map, &pass.glowing_fields, p, pass.shape))
-        })
+        let light = env.map_or(light, |e| {
+            light.max(e.light_from(map, &pass.glowing_fields, p, self.optics))
+        });
+        // A lamp adds nothing below `LIGHT_AMBIENT_LOW`. A dark sky may have the
+        // same whole number, and a room must not count as open ground.
+        if self.optics.indoors && light < daylight::DARKEST {
+            sun
+        } else {
+            sun.max(light)
+        }
     }
 
     fn visible_with(
@@ -418,7 +451,7 @@ impl Senses {
         };
         // Even in a storm the survivor can make out the nearest two tiles.
         // Opaque terrain and dense fields still obstruct those short rays.
-        if d <= 2 {
+        if d <= pass.reach.near() {
             return clear(p);
         }
         let penalty = env
@@ -426,10 +459,7 @@ impl Senses {
             .map_or(1., |w| w.sight_penalty);
         let lit = |q| {
             let light = self.light_with(map, q, env, vehicles, pass);
-            let range = (2 + u16::from(light) * (VIEW - 2) / 100)
-                .saturating_add(pass.sight.night.floor() as u16)
-                .min(VIEW);
-            f32::from(d) * penalty <= f32::from(range)
+            pass.reach.covers(light, f32::from(d) * penalty)
         };
         if !pass.sight.directional_light
             || self.lights[index(map, p) as usize].transparent
@@ -454,9 +484,6 @@ impl Senses {
     }
 }
 
-/// BN shows colors above this light.
-const LIGHT_AMBIENT_LIT: u8 = 10;
-
 pub(super) struct Sight {
     passive: passive::Sources,
     pub(super) blinded: bool,
@@ -473,18 +500,33 @@ pub(super) struct Sight {
     glow: Glow,
 }
 
+/// What the last look at the map depended on: the place, the lamp, the sky,
+/// blindness, the limit and the reach of the eyes, and the lights.
+type Observed = (
+    Point,
+    bool,
+    (u8, bool),
+    bool,
+    Option<u16>,
+    Reach,
+    passive::Sources,
+);
+
 /// Precomputed read-only perception snapshot for one LOS/light pass, avoiding
 /// per-tile light-source scans and peek-time `World::clone()`.
 pub(in crate::world) struct SightPass {
     pub(super) player: Point,
     /// The metric of the range and of every light.
     pub(super) shape: Distance,
+    /// The sun is above the horizon and shines into buildings.
+    pub(super) sun_up: bool,
     /// The visible part of the active map when the eyes are just outside it.
     pub(super) neighbor_view: Option<Box<crt_kernel::BitGrid256>>,
     pub(super) sky: u8,
     pub(super) blindfold: bool,
     pub(super) shell: bool,
     pub(super) limit: Option<u16>,
+    pub(super) reach: Reach,
     pub(super) sight: Sight,
     pub(super) glowing_fields: Vec<(Point, u8)>,
 }
@@ -536,7 +578,8 @@ impl World<'_> {
         Sight {
             blinded: self.blinded(),
             player,
-            directional_light: self.scenario_origin().is_some(),
+            directional_light: self.scenario_origin().is_some()
+                || self.in_wave(super::gates::B_DARK_SIGHT),
             own: self
                 .implant_light()
                 .max(self.mutation_light())
@@ -567,12 +610,27 @@ impl World<'_> {
         }
     }
 
+    pub(in crate::world) fn optics(&self) -> Optics {
+        Optics {
+            shape: self.sight_shape(),
+            indoors: self.in_wave(super::gates::B_DARK_SIGHT),
+        }
+    }
+
+    /// `solar_params::direct_active`: from sunrise until sunset.
+    fn sun_up(&self) -> bool {
+        self.senses.as_ref().is_some_and(|s| {
+            let clock = s.calendar.at(self.elapsed_moves);
+            !clock.is_night && !clock.is_dusk
+        })
+    }
+
     /// The wave and the option can arrive after the senses. The light of the
     /// map has to follow them.
     pub(in crate::world) fn fit_sight_shape(&mut self) {
-        let shape = self.sight_shape();
-        if let Some(s) = self.senses.as_mut().filter(|s| s.shape != shape) {
-            s.shape = shape;
+        let optics = self.optics();
+        if let Some(s) = self.senses.as_mut().filter(|s| s.optics != optics) {
+            s.optics = optics;
             s.rebuild(&self.map, self.player, self.elapsed_moves);
             self.bump_sight_epoch();
             // The headlights keep the metric that they were made with.
@@ -591,17 +649,21 @@ impl World<'_> {
             .environment
             .as_ref()
             .map_or_else(Vec::new, |e| e.glowing_fields(&self.map, sight.glow));
-        SightPass {
+        let mut pass = SightPass {
             player,
             shape: self.sight_shape(),
+            sun_up: self.sun_up(),
             neighbor_view: None,
             sky: self.ambient_light(),
             blindfold: self.bionic_active("bio_blindfold"),
             shell: sight.shell,
             limit: sight.limit,
+            reach: self.plain_reach(&sight),
             sight,
             glowing_fields,
-        }
+        };
+        pass.reach = self.eye_reach(&pass);
+        pass
     }
 
     /// Enable perception before the first turn. The same calendar must be
@@ -616,7 +678,7 @@ impl World<'_> {
             "perception requires a new world"
         );
         let mut senses = Senses::new(calendar);
-        senses.shape = self.sight_shape();
+        senses.optics = self.optics();
         senses.fixed_tool_lights = super::items::active::fixed_tool_lights(self.map.catalog());
         senses.rebuild(&self.map, self.player, self.elapsed_moves);
         self.senses = Some(senses);
@@ -746,7 +808,8 @@ impl World<'_> {
         let Some(s) = &self.senses else {
             return false;
         };
-        if s.lights[index(&self.map, self.player) as usize].sky == 0 {
+        let light = s.lights[index(&self.map, self.player) as usize];
+        if light.sky == 0 && light.spread == 0 {
             return false;
         }
         let minute = 60 * u64::from(MOVES_PER_TURN);
@@ -760,6 +823,28 @@ impl World<'_> {
         }
         let pass = self.sight_pass();
         self.light_at_with(&pass, p)
+    }
+
+    /// The light that the look window names (`map::ambient_light_at`). BN
+    /// spreads daylight through clear squares only (`lm_daylight_diffuse`), so
+    /// a drawn curtain or a wall below a roof stays as dark as the room. The
+    /// rules keep reading `light_at`.
+    pub fn ambient_light_at(&self, p: Point) -> u8 {
+        let Some(s) = self.senses.as_ref().filter(|_| self.map.at(p).is_some()) else {
+            return self.light_at(p);
+        };
+        let cell = s.lights[index(&self.map, p) as usize];
+        if cell.transparent || cell.exposed {
+            return self.light_at(p);
+        }
+        s.light_beside(
+            0,
+            &self.map,
+            p,
+            self.environment.as_ref(),
+            self.fleet.as_ref().map(|f| &f.sight),
+            &self.sight_pass(),
+        )
     }
 
     pub(in crate::world) fn light_at_with(&self, pass: &SightPass, p: Point) -> u8 {
@@ -784,9 +869,18 @@ impl World<'_> {
         let Some(s) = &self.senses else {
             return false;
         };
-        let lit = |q| self.light_at_with(pass, q) > LIGHT_AMBIENT_LIT;
+        let gap = f32::from(pass.shape.between(pass.player, p))
+            * self.weather().map_or(1., |w| w.sight_penalty);
+        let lit = |q| pass.reach.colors(self.light_at_with(pass, q), gap);
         let open = |q| s.lights[index(&self.map, q) as usize].transparent;
-        if self.map.at(p).is_none() {
+        let Some(cell) = self.map.at(p) else {
+            return false;
+        };
+        // A lamp is `lit_level::BRIGHT` however weak it is, and only a face
+        // that the survivor sees shows its light.
+        let eyes = matches!(pass.reach, Reach::Eyes { .. });
+        let furniture = cell.furniture.map_or(0, |f| f.light_emitted);
+        if eyes && furniture.max(cell.terrain.light_emitted) > 0 {
             return false;
         }
         if open(p) {
@@ -797,7 +891,7 @@ impl World<'_> {
         !square(&self.map, p, 1).any(|q| {
             let facing =
                 (i32::from(q.x) - i32::from(p.x)) * dx + (i32::from(q.y) - i32::from(p.y)) * dy;
-            facing >= 0 && open(q) && lit(q)
+            facing >= 0 && open(q) && lit(q) && (!eyes || s.unobstructed(&self.map, pass.player, q))
         })
     }
 
@@ -1226,7 +1320,7 @@ impl World<'_> {
                     let idx = index(&self.map, p) as usize;
                     if s.lights.get(idx).is_some_and(|l| {
                         l.transparent != cell.transparent()
-                            || (l.sky == 100) != self.map.admits_daylight(p)
+                            || l.exposed != s.optics.exposed(&self.map, p)
                     }) {
                         changed.push(p);
                     }
@@ -1464,38 +1558,22 @@ impl World<'_> {
         {
             return;
         }
-        let sky = self.ambient_light();
-        let sight = self.sight();
+        let mut pass = self.sight_pass();
+        pass.blindfold = false;
         let Some(s) = &mut self.senses else { return };
-
-        let lit = sight.passive.clone();
         let key = Some((
             self.player,
             s.light_on,
-            sky,
-            sight.blinded,
-            sight.limit,
-            lit,
+            (pass.sky, pass.sun_up),
+            pass.sight.blinded,
+            pass.limit,
+            pass.reach,
+            pass.sight.passive.clone(),
         ));
         if s.observed == key {
             return;
         }
         s.observed = key;
-        let glowing_fields = self
-            .environment
-            .as_ref()
-            .map_or_else(Vec::new, |e| e.glowing_fields(&self.map, sight.glow));
-        let pass = SightPass {
-            player: self.player,
-            shape: s.shape,
-            neighbor_view: None,
-            sky,
-            blindfold: false,
-            shell: sight.shell,
-            limit: sight.limit,
-            sight,
-            glowing_fields,
-        };
         let vis_radius = VIEW
             .min(pass.limit.unwrap_or(VIEW))
             .min(if pass.shell { 2 } else { VIEW })
@@ -1582,12 +1660,16 @@ impl World<'_> {
         if s.own_scent == own && s.trail_life == life {
             return;
         }
+        let masked = s.own_scent.masked && !own.masked;
         if s.own_scent.kind != own.kind {
             s.here.trail.clear();
         }
         s.own_scent = own;
         s.trail_life = life;
         s.update_trail(&self.map, self.player, self.elapsed_moves);
+        if masked {
+            self.note_use(crate::world::UseNote::OwnScent);
+        }
     }
 
     /// Whether a monster of this type follows a scent of the survivor's type.
@@ -1925,7 +2007,8 @@ mod tests {
     use crate::{Action, Cell, Wave};
 
     /// Compare both faces of the same shelter wall and the legacy view,
-    /// then draw back a real curtain to let daylight reach the survivor.
+    /// then draw back a real curtain to let daylight reach the survivor. The
+    /// light that the look window names follows the curtain, as in BN.
     #[test]
     fn shelter_wall_reflects_daylight_only_on_the_visible_side() -> Result<()> {
         let (data, maps) = crate::catalog::checkout::checkout();
@@ -1956,6 +2039,12 @@ mod tests {
         world.enable_senses(calendar)?;
         assert_eq!(world.map.at(window).unwrap().terrain.id, "t_curtains");
         assert_eq!(world.light_at(world.player()), 0);
+        assert_eq!(world.ambient_light_at(world.player()), 0);
+        // The look window calls the drawn curtain and the wall dark, and the
+        // open ground bright. The rules still know the daylight on the glass.
+        assert_eq!([window, wall].map(|p| world.ambient_light_at(p)), [0, 0]);
+        assert!(world.light_at(window) > 0);
+        assert!(world.ambient_light_at(outside) > 10);
         assert_eq!(world.visibility(wall), Visibility::Unseen);
         assert!(world.can_see_with(&world.sight_pass_at(outside), wall));
 
@@ -1965,8 +2054,10 @@ mod tests {
             "t_window_domestic"
         );
         assert!(world.light_at(world.player()) > 0);
+        assert!(world.ambient_light_at(window) > 10);
         assert_eq!(world.apply(Action::Close(Direction::East)), Outcome::Closed);
         assert_eq!(world.light_at(world.player()), 0);
+        assert_eq!(world.ambient_light_at(window), 0);
         Ok(())
     }
 
@@ -2047,11 +2138,11 @@ mod tests {
         let base = world.light_at(Point { x: 40, y: 40 });
         assert_eq!(
             world.light_at(Point { x: 26, y: 20 }),
-            field::falloff(power, 6).max(base)
+            world.optics().lamp(power, 6, FIXED).max(base)
         );
         assert_eq!(
             world.light_at(Point { x: 26, y: 26 }),
-            field::falloff(power, 8).max(base)
+            world.optics().lamp(power, 8, FIXED).max(base)
         );
         assert_eq!(world.light_at(Point { x: 33, y: 33 }), base);
         Ok(())
@@ -2128,7 +2219,7 @@ mod tests {
         assert!(world.light_at(beyond) > 0);
         assert!(world.can_see_with(&world.sight_pass_at(source), beyond));
         assert_eq!(world.remembered(here), Some('.'));
-        let (lights, emitters) = field::lighting(&world.map, Distance::Circular);
+        let (lights, emitters) = field::lighting(&world.map, world.optics());
         let senses = world.senses.as_ref().unwrap();
         assert_eq!(*senses.lights, lights);
         assert_eq!(*senses.light_emitters, emitters);
@@ -2173,7 +2264,7 @@ mod tests {
         let map = &w.map;
         let s = w.senses.as_mut().unwrap();
         s.update_door(map, door, player, now);
-        let (want_lights, want_emitters) = field::lighting(map, Distance::Circular);
+        let (want_lights, want_emitters) = field::lighting(map, s.optics);
         assert_eq!(*s.lights, want_lights);
         assert_eq!(*s.light_emitters, want_emitters);
     }

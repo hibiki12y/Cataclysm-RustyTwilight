@@ -3,9 +3,10 @@ import {
   STATS, availablePools, ageRange, builtInBionics, rollLocation, stepsFor, totalPoints, validHeight, creationError, description, displayName, filterRows, getPool,
   indexCatalog, newDraft, normalize, randomName, randomSeed, replaceConflictingPerk, restorePreset, rollCharacter, rollTraits,
   purchasableIds, selectScenario, setPool, skillProgress, sortedChoices, stepSkill, stepStat, validName, validSeed,
-} from './creation-model.js?v=cg8';
-import { horizon } from './horizon.js?v=cg8';
-import { NEW_GAME_ITEMS } from './lobby-protocol.js?v=cg8';
+} from './creation-model.js?v=cg9';
+import { horizon } from './horizon.js?v=cg9';
+import { NEW_GAME_ITEMS } from './lobby-protocol.js?v=cg9';
+import { resolveGameplayKey } from './protocol.js?v=cg9';
 
 const make = (tag, css, text) => {
   const element = document.createElement(tag);
@@ -89,7 +90,8 @@ export class CharacterCreator {
     document.body.append(this.dialog);
     this.dialog.addEventListener('cancel', (e) => {
       e.preventDefault();
-      if (!this.busy) this.close();
+      if (this.confirming) this.back();
+      else this.requestClose();
     });
     this.dialog.addEventListener('keydown', (e) => this.key(e));
     // A phone keyboard can shrink the viewport after the input has
@@ -174,12 +176,56 @@ export class CharacterCreator {
     this.dialog.replaceChildren(panel);
   }
 
+  requestClose() {
+    if (this.busy || this.discard?.open) return;
+    // Like BN, every tab asks, changed or not. The list of presets does not.
+    if (!this.tabs?.isConnected || this.pickingPreset) return this.close();
+    ++this.loading; // A pending language switch must not replace the question.
+    this.discard.showModal();
+  }
+
+  discardPrompt() {
+    const prompt = make('dialog', 'cg-discard');
+    const title = make('h2', '', this.tr('메인 메뉴로 돌아갑니까?', 'Return to main menu?'));
+    title.id = 'cg-discard-title';
+    prompt.setAttribute('aria-labelledby', title.id);
+    const keepEditing = () => {
+      prompt.close();
+      // A preview can replace the previously focused row while the prompt is open.
+      if (prompt.contains(document.activeElement) || !this.dialog.contains(document.activeElement)) this.focusChoice();
+    };
+    const yes = button(this.tr('[Y] 예', '[Y] Yes'), () => this.close(), 'cg-prev', 'cg-discard-yes');
+    const no = button(this.tr('[N] 아니요', '[N] No'), keepEditing, 'cg-prev', 'cg-discard-no');
+    no.autofocus = true;
+    prompt.append(title, box('cg-bottom', yes, no));
+    prompt.addEventListener('cancel', (event) => {
+      event.preventDefault();
+      keepEditing();
+    });
+    prompt.addEventListener('keydown', (event) => {
+      event.stopPropagation();
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      // Under a Korean IME, Shift+Y/N can arrive as Process. Enter that
+      // finishes text composition must never confirm a discard.
+      const composing = event.isComposing || event.keyCode === 229 || event.key === 'Process';
+      const shortcut = event.shiftKey && (event.code === 'KeyY' || event.code === 'KeyN');
+      if (event.repeat || (composing && !shortcut)) return event.preventDefault();
+      const key = resolveGameplayKey(event);
+      if (key === 'Y') yes.click();
+      else if (key === 'N' || key === 'n') no.click();
+      else if (key === 'ArrowLeft') yes.focus();
+      else if (key === 'ArrowRight') no.focus();
+    });
+    return prompt;
+  }
+
   close() {
     if (this.busy) return;
     ++this.loading;
     ++this.request;
     clearTimeout(this.timer);
     this.controller?.abort();
+    this.discard?.close();
     this.dialog.close();
     this.onClose?.();
   }
@@ -245,7 +291,7 @@ export class CharacterCreator {
     const title = make('h1', '', t('캐릭터 생성', 'Character creation'));
     title.id = 'cg-title';
     this.identity = box('cg-identity');
-    this.quit = button(t('닫기', 'Close'), () => this.close(), 'cg-link', 'cg-close');
+    this.quit = button(t('닫기', 'Close'), () => this.requestClose(), 'cg-link', 'cg-close');
     this.quit.prepend(span('[Esc] ', 'cg-key'));
     this.locale = button(this.lang === 'ko' ? 'F2  EN' : 'F2  KO', () => this.switchLanguage(), 'cg-link', 'cg-language');
     const top = box('cg-top', span('@', 'cg-mark'), title, this.identity, this.locale, this.quit);
@@ -270,7 +316,8 @@ export class CharacterCreator {
     this.next = button('', () => this.advance(), 'cg-primary', 'cg-next');
     this.keys = span('', 'cg-keys');
     const bottom = box('cg-bottom', this.previous, this.keys, this.next);
-    this.dialog.replaceChildren(top, this.tabs, this.budget, this.body, this.feedback, bottom);
+    this.discard = this.discardPrompt();
+    this.dialog.replaceChildren(top, this.tabs, this.budget, this.body, this.feedback, bottom, this.discard);
     this.render();
     this.focusStep();
   }
@@ -320,7 +367,7 @@ export class CharacterCreator {
       this.confirming = false;
       this.render();
     } else if (this.tab === 0 || this.pickingPreset) {
-      this.close();
+      this.requestClose();
     } else this.go(this.tab - 1);
   }
 
@@ -432,9 +479,11 @@ export class CharacterCreator {
           const removedLabels = removedBionics.map((id) => this.name(this.catalog.bionics.get(id)));
           this.notice = this.tr('선택 조건이 바뀌어 해제된 바이오닉 ', 'Removed incompatible bionics ') + inlineList(removedLabels);
         }
-        this.o.traits = preview.traits;
-        this.o.bionics = preview.bionics;
-        this.o.styles = Object.fromEntries(preview.styles.map(({ grant, selected }) => [grant, selected]));
+        Object.assign(this.o, {
+          traits: preview.traits,
+          bionics: preview.bionics,
+          styles: Object.fromEntries(preview.styles.map(({ grant, selected }) => [grant, selected])),
+        });
         this.result = preview;
         this.previewLanguage = this.lang;
         this.pending = false;
@@ -1147,7 +1196,7 @@ export class CharacterCreator {
         title(this.name(row));
         copy(description(row, this.o.female));
         if (row.conditions.length) detail(t('시작 조건', 'Start conditions'), inlineList(row.conditions));
-        if (row.vehicle) detail(t('시작 차량', 'Vehicle'), row.vehicle);
+        if (row.vehicle) detail(t('차량', 'Vehicle'), row.vehicle);
         detail(t('선택 가능 직업', 'Professions'), t(row.professions.length + '종', row.professions.length + ' available'));
         if (row.locked.length) detail(t('고정 특성', 'Locked traits'), traitNames(row.locked));
         if (row.id === this.scene.id) {
@@ -1169,7 +1218,7 @@ export class CharacterCreator {
         detail(t('직업 기술', 'Starting skills'), skillNames(row.skills));
         professionEffects(row);
         if (row.locked.length) detail(t('고정 특성', 'Locked traits'), traitNames(row.locked));
-        if (row.vehicle && !this.scene.vehicle) detail(t('시작 차량', 'Vehicle'), row.vehicle);
+        if (row.vehicle && !this.scene.vehicle) detail(t('차량', 'Vehicle'), row.vehicle);
         companions(row);
         if (row.id === this.job.id) {
           const builtIn = builtInBionics(preview);
@@ -1182,13 +1231,11 @@ export class CharacterCreator {
       }
       case 'stats': {
         title(this.name(row) + '  ' + this.o.stats[row.id]);
-        const help = {
-          strength: t('힘이 높을수록 무거운 물건을 들 수 있고, 근접 공격의 타격 피해가 커집니다.', 'Strength raises carrying capacity and the force of melee attacks.'),
-          dexterity: t('민첩은 근접 공격의 명중률과 회피, 손을 사용하는 작업에 영향을 줍니다.', 'Dexterity affects melee accuracy, dodging and work with your hands.'),
-          intelligence: t('지능이 높으면 새로운 기술을 익히기 쉽습니다. 책을 읽고 제작법을 배울 때도 쓰입니다.', 'Intelligence helps you learn skills, read books and understand crafting recipes.'),
-          perception: t('지각은 멀리 있는 표적을 조준하고 주변의 위험을 발견하는 데 쓰입니다.', 'Perception helps you aim at distant targets and notice danger.'),
-        };
-        copy(help[row.id]);
+        // The server counts the traits in. The last line has no number.
+        const effects = preview?.stat_effects[row.id] ?? [];
+        const marks = { good: 'cg-gain', bad: 'cg-bad' };
+        panel.append(...effects.slice(0, -1).map(([text, mark]) => box('cg-effect', span(text, marks[mark] ?? ''))));
+        copy(effects.at(-1)?.[0]);
         const scale = box('cg-scale');
         for (let i = 1; i <= 20; ++i) scale.append(span('', i <= this.o.stats[row.id] ? i > 14 ? 'cg-high' : 'cg-lit' : ''));
         panel.append(scale);
@@ -1269,7 +1316,7 @@ export class CharacterCreator {
         if (this.scene.conditions.length) detail(t('시작 조건', 'Start conditions'), inlineList(this.scene.conditions));
         for (const goal of preview.missions) detail(t('시작 임무', 'Starting mission'), goal);
         const vehicle = this.scene.vehicle || this.job.vehicle;
-        if (vehicle) detail(t('시작 차량', 'Vehicle'), vehicle);
+        if (vehicle) detail(t('차량', 'Vehicle'), vehicle);
         detail(t('능력치', 'Stats'), STATS.map((s) => this.label(s) + ' ' + this.o.stats[s[0]]).join('   '));
         detail(t('특성', 'Traits'), traitNames(preview.resolved_traits));
         professionEffects(this.job);
@@ -1346,7 +1393,7 @@ export class CharacterCreator {
     if (key === 'Escape') {
       event.preventDefault();
       if (this.confirming) this.back();
-      else this.close();
+      else this.requestClose();
       return;
     }
     if (!this.tabs?.isConnected) return;

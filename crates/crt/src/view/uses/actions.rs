@@ -32,9 +32,11 @@ pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> List
     let uses = world.item_uses();
     let mut list = super::main_list(game, menu, language, &uses);
     list.id = PANEL.id;
-    list.title = language
-        .text("어떤 행동을 하시겠습니까?", "Execute which action?")
-        .into();
+    if menu.cursor.is_none() {
+        list.title = language
+            .text("어떤 행동을 수행합니까?", "Execute which action?")
+            .into();
+    }
     let mapped = candidates(game, &uses, &list.rows);
 
     // Job actors do not have ordinary use-item rows. Include them before
@@ -126,7 +128,7 @@ pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> List
             row.terms.push(id.into());
             row.detail = language
                 .text(
-                    "이 행동을 할 수 있는 물품이 없습니다.",
+                    "그 행동을 하는데 필요한 물품이 없습니다.",
                     "You do not have an item that can perform this action.",
                 )
                 .into();
@@ -139,7 +141,7 @@ pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> List
     if mapped.is_empty() {
         list.title = language
             .text(
-                "등록된 행동을 할 수 있는 물품이 없습니다.",
+                "등록된 사용법이 있는 물품이 없습니다!",
                 "You don't have any items with registered uses!",
             )
             .into();

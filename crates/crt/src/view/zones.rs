@@ -59,7 +59,20 @@ impl Language {
         if let Some(found) = self.lookup_inline(&kind.name, None, None) {
             return found;
         }
-        self.text(korean(&kind.id).unwrap_or(&kind.name), &kind.name)
+        let table = self.creation_fallback("zone", &kind.name, false);
+        self.text(korean(&kind.id).unwrap_or(table), &kind.name)
+    }
+
+    /// What the zone is for, or a short line where that has no Korean.
+    pub(super) fn zone_purpose(self, kind: &ZoneType) -> String {
+        let table = self.creation_fallback("zone", &kind.description, false);
+        let known = table != kind.description;
+        let ko = if known {
+            table
+        } else {
+            "이 영역 종류를 선택합니다."
+        };
+        self.translate_inline_owned(&kind.description, None, None, Some(ko))
     }
 
     /// The name that the player gave, or else what the zone is for.
@@ -336,12 +349,13 @@ fn candidates(game: &Session, zone: &LootZone, edit: &Edit, list: &mut ListPanel
 
 pub(crate) fn content(game: &Session, menu: &PanelMenu, language: Language) -> ListPanel {
     let tr = |ko, en| language.text(ko, en);
-    let mut list = ListPanel::new(ID, tr("구역 관리자", "Zone manager"));
+    let mut list = ListPanel::new(ID, tr("영역 관리자", "Zone manager"));
     let Some(data) = data(game) else {
         return list;
     };
     let world = &game.mission.world;
     let from = world.zone_square(world.player());
+    let scenario = game.mission.scenario_world();
     let row = |zone: &LootZone| {
         let state = if zone.enabled() {
             tr("켬", "on")
@@ -359,9 +373,11 @@ pub(crate) fn content(game: &Session, menu: &PanelMenu, language: Language) -> L
             row.detail.push_str(&format!(" · {options}"));
         }
         row.terms = vec![zone.kind().to_owned()];
+        if scenario && !zone.enabled() {
+            row.tone = Some(Tone::Muted);
+        }
         row
     };
-    let scenario = game.mission.scenario_world();
     let own = || {
         world
             .loot_zones()
@@ -402,23 +418,18 @@ pub(crate) fn content(game: &Session, menu: &PanelMenu, language: Language) -> L
         let mut row = if scenario {
             PanelRow::new(id, [name])
         } else {
-            PanelRow::new(id, ["+", tr("새 구역", "new zone"), name])
+            PanelRow::new(id, ["+", tr("새 영역", "new zone"), name])
         };
         row.detail = if scenario {
-            language.translate_inline_owned(
-                &kind.description,
-                None,
-                None,
-                Some("이 구역 종류를 선택합니다."),
-            )
+            language.zone_purpose(kind)
         } else {
-            tr("칸을 골라 새 구역을 만듭니다.", &kind.description).to_owned()
+            tr("칸을 골라 새 영역을 만듭니다.", &kind.description).to_owned()
         };
         row.terms = vec![kind.id.clone()];
         row
     }));
     if scenario {
-        list.title = tr("구역 종류 선택", "Select zone type").into();
+        list.title = tr("영역 종류 선택", "Select zone type").into();
         list.action('.', tr("선택", "Select"));
         return list;
     }
@@ -428,7 +439,7 @@ pub(crate) fn content(game: &Session, menu: &PanelMenu, language: Language) -> L
         list.action('e', tr("이름", "Name"));
         list.action('t', tr("종류", "Kind"));
         if !matches!(zone.options(), ZoneOptions::None) {
-            list.action('o', tr("옵션", "Options"));
+            list.action('o', tr("설정", "Options"));
         }
         if matches!(zone.options(), ZoneOptions::Blueprint { .. }) {
             list.action('l', tr("모양", "Layout"));
@@ -436,7 +447,7 @@ pub(crate) fn content(game: &Session, menu: &PanelMenu, language: Language) -> L
         list.action('a', tr("켜기/끄기", "On/off"));
         list.action('u', tr("위로", "Up"));
         list.action('d', tr("아래로", "Down"));
-        list.action('x', tr("지우기", "Delete"));
+        list.action('x', tr("삭제", "Delete"));
     } else if menu.row != Some(0) {
         list.action('.', tr("칸 고르기", "Squares"));
     }
@@ -598,8 +609,8 @@ fn korean(id: &str) -> Option<&'static str> {
         "MINING" => "채굴",
         "NO_AUTO_PICKUP" => "자동 줍기 금지",
         "NO_NPC_PICKUP" => "동료 줍기 금지",
-        "NPC_INVESTIGATE_ONLY" => "동료 소리 확인 구역",
-        "NPC_NO_INVESTIGATE" => "동료 소리 무시 구역",
+        "NPC_INVESTIGATE_ONLY" => "동료 소리 확인 영역",
+        "NPC_NO_INVESTIGATE" => "동료 소리 무시 영역",
         "NPC_RETREAT" => "동료 후퇴 지점",
         "SOURCE_FIREWOOD" => "땔감 공급",
         "VEHICLE_DECONSTRUCT" => "차량 해체",

@@ -23,6 +23,9 @@ pub struct FoodState {
     pub kind: Item,
     pub portions: u16,
     pub age_seconds: u64,
+    /// Time until a negative BN rot reaches zero at room temperature.
+    #[serde(skip)]
+    pub(super) freshness_bonus: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub temperature: Option<super::FoodTemperature>,
     pub freshness: Freshness,
@@ -48,7 +51,11 @@ impl FoodState {
         if self.stats.spoils_seconds == 0 {
             return None;
         }
-        let left = self.stats.spoils_seconds.saturating_sub(self.age_seconds);
+        let left = self
+            .stats
+            .spoils_seconds
+            .saturating_sub(self.age_seconds)
+            .saturating_add(self.freshness_bonus);
         match self.temperature {
             None => Some(left),
             Some(_) if left == 0 => Some(0),
@@ -75,6 +82,7 @@ impl World<'_> {
                 kind: item.kind,
                 portions: self.items.portions.get(&id).copied().unwrap_or(portions),
                 age_seconds: 0,
+                freshness_bonus: 0,
                 temperature: None,
                 freshness: Freshness::Stable,
                 preserved: false,
@@ -199,7 +207,8 @@ impl World<'_> {
         );
         let paused = batch.preserved(self);
         let clock = if paused { 0 } else { self.elapsed_moves };
-        let age_seconds = batch.food_age(clock);
+        let rot = batch.food_rot(clock);
+        let age_seconds = rot.max(0) as u64;
         let temperature = (self.food_temperature_enabled() && stats.spoils_seconds > 0)
             .then(|| temperature_at(paused));
         let shelf = stats.spoils_seconds;
@@ -219,6 +228,7 @@ impl World<'_> {
             kind,
             portions,
             age_seconds,
+            freshness_bonus: (-rot).max(0) as u64,
             temperature,
             freshness,
             preserved: paused,
@@ -468,7 +478,9 @@ impl World<'_> {
             return;
         }
         if self.antifungal(kind) {
+            let sick = self.fungal_infection().is_some();
             self.cure_fungus();
+            self.note_fungus(sick, self.native_modifier_active("spores"));
             return;
         }
         let serving = &self.diet_serving(*serving);

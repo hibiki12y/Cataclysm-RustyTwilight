@@ -1016,7 +1016,7 @@ impl World<'_> {
         let round = self
             .map
             .catalog()
-            .turret_ammo(ammo)
+            .loaded_ammo(ammo)
             .filter(|_| !mech)
             .map(|a| a.effects.grading());
         let mut load = Load::default();
@@ -1721,6 +1721,7 @@ impl World<'_> {
     fn throw_along(&mut self, id: u64, target: Point) -> Result<u32, Outcome> {
         let preview = self.throw_preview(id, target)?;
         let aimed = self.aimed_resident(target)?;
+        self.undress_to_throw(id);
         let item = self.instance(id).expect("throwable item");
         let (weight, _) = self.thrown_dimensions(item);
         let arms = self.arm_encumbrance(Side::Left) + self.arm_encumbrance(Side::Right);
@@ -1855,8 +1856,12 @@ impl World<'_> {
                 &mut rolls,
             )
         };
-        let explosive = self.charge_stats(id);
         let burning = self.fuse_burning(id);
+        // BN's throw arms nothing: only what bursts on the impact goes off.
+        let inert = !burning && self.in_wave(gates::COMBAT_ARMED_BOMBS);
+        let explosive = self
+            .charge_stats(id)
+            .filter(|stats| !(inert && stats.fuse > 0));
         // A monster that the throw tangled keeps the item.
         let taken = self.bound_monsters() > held;
         let lands = explosive.is_none() && !taken;
@@ -1930,6 +1935,7 @@ impl World<'_> {
         } else if !burning && self.in_wave(gates::ROBOT_DEPLOY) {
             let _ = self.deploy_thrown_robot(id, flight.landing);
         }
+        self.quench_thrown(id, flight_end);
         Ok(preview.move_cost)
     }
 }

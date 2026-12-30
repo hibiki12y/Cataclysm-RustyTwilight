@@ -130,31 +130,31 @@ macro_rules! gather_job {
 pub(in crate::world) const BUTCHER: Job = gather_job!(
     "multi_butcher",
     Butcher,
-    "구역의 시체 해체",
+    "영역의 시체 해체",
     "Butcher corpses in zones"
 );
 pub(in crate::world) const DISSECT: Job = gather_job!(
     "multi_dissect",
     Dissect,
-    "구역의 시체 해부",
+    "영역의 시체 해부",
     "Dissect corpses in zones"
 );
 pub(in crate::world) const MINE: Job =
-    gather_job!("multi_mine", Mine, "채광 구역 파기", "Mine zones");
+    gather_job!("multi_mine", Mine, "채광 영역 파기", "Mine zones");
 pub(in crate::world) const TREES: Job = gather_job!(
     "multi_chop_trees",
     Trees,
-    "벌목 구역 나무 베기",
+    "벌목 영역 나무 베기",
     "Chop trees in zones"
 );
 pub(in crate::world) const PLANKS: Job = gather_job!(
     "multi_chop_planks",
     Planks,
-    "목재 구역 판자 켜기",
+    "목재 영역 판자 켜기",
     "Chop planks in zones"
 );
 pub(in crate::world) const FISH: Job =
-    gather_job!("multi_fish", Fish, "낚시 구역에서 낚시", "Fish in zones");
+    gather_job!("multi_fish", Fish, "낚시 영역에서 낚시", "Fish in zones");
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -266,7 +266,7 @@ fn no_tool(kind: Kind) -> Words {
 
 fn too_dark() -> Words {
     Words::new(
-        "너무 어두워 작업할 수 없습니다.",
+        "여기서 일하기에는 너무 어둡다.",
         "It is too dark to work here.",
     )
 }
@@ -861,7 +861,7 @@ fn plan(world: &World<'_>, order: &Order, kind: Kind) -> Result<Plan, Words> {
         let first = notes.lines().into_iter().next();
         return Err(first.unwrap_or_else(|| {
             Words::new(
-                "구역에 할 일이 없습니다.",
+                "영역에 할 일이 없습니다.",
                 "There is nothing to do in the zones.",
             )
         }));
@@ -1012,7 +1012,7 @@ fn finish(world: &mut World<'_>, work: &mut Work, kind: Kind) -> Result<Finish> 
                 said.push(told(
                     world,
                     worker,
-                    Words::new("다 팠습니다.", "You finish digging."),
+                    Words::new("굴착을 마쳤습니다.", "You finish digging."),
                 ));
                 if world.map().at(at).is_some_and(|c| has_flag(c, "MINEABLE")) {
                     notes.give_up(at);
@@ -1031,7 +1031,7 @@ fn finish(world: &mut World<'_>, work: &mut Work, kind: Kind) -> Result<Finish> 
             world,
             worker,
             Words::new(
-                format!("구역 작업을 마쳤습니다 ({}회).", notes.done),
+                format!("영역 작업을 마쳤습니다 ({}회).", notes.done),
                 format!("Finished the zone work (actions: {}).", notes.done),
             ),
         ));

@@ -282,8 +282,8 @@ impl World<'_> {
         self.flora_square(order, &HICKORIES)?;
         if !self.carried_quality("DIG") {
             return Err(words(
-                "땅 파는 도구가 없습니다.",
-                "You have no tool to dig with.",
+                "땅을 파는데 쓸 도구가 없습니다.",
+                "You have no tool to dig with…",
             ));
         }
         if self.map.catalog().terrain("t_tree_hickory_dead").is_none() {
@@ -322,14 +322,14 @@ impl World<'_> {
         self.flora_square(order, &MAPLES)?;
         if !self.carried_quality("DRILL") {
             return Err(words(
-                "껍질을 뚫을 도구가 없습니다.",
-                "You need a tool to drill the crust.",
+                "단풍나무에 삽관하려면 껍질을 뚫을 도구가 필요합니다.",
+                "You need a tool to drill the crust to tap this maple tree.",
             ));
         }
         if !self.carried_quality("HAMMER") {
             return Err(words(
-                "꼭지를 박을 망치가 없습니다.",
-                "You need a tool to hammer the spile in.",
+                "단풍나무에 삽관하려면 관을 때려박을 도구가 필요합니다.",
+                "You need a tool to hammer the spile into the crust to tap this maple tree.",
             ));
         }
         if self.map.catalog().terrain("t_tree_maple_tapped").is_none() {
@@ -339,7 +339,12 @@ impl World<'_> {
             .filter(|i| self.item_id(i.kind) == "tree_spile" && self.usable_here(i.id, i.position))
             .min_by_key(|i| (i.position.is_some(), i.id))
             .map(|i| i.id)
-            .ok_or_else(|| words("수액 꼭지가 없습니다.", "You need a tree spile."))
+            .ok_or_else(|| {
+                words(
+                    "단풍나무에 삽관하려면 수액 꼭지가 필요합니다.",
+                    "You need a tree spile to tap this maple tree.",
+                )
+            })
     }
 
     fn set_maple(&mut self, work: &Work, terrain: &str) -> Result<()> {

@@ -86,7 +86,7 @@ test('dialogue renders complete exchanges and sends the exact reply under the po
   state.list.passage.history = [{ speech: '누구세요?', reply: '생존자입니다.' }, { speech: '혼자요?', reply: '네.' }];
   show(state, 'player', 'ko');
   assert.equal(modal.all('dialogue-past')[0].textContent,
-    'Avery: 누구세요?\n나: 생존자입니다.\n\nAvery: 혼자요?\n나: 네.');
+    'Avery: 누구세요?\n당신: 생존자입니다.\n\nAvery: 혼자요?\n당신: 네.');
   assert.match(modal.textContent, /답변/);
 });
 
@@ -199,4 +199,19 @@ test('a long response list keeps the selected row and its original id', t => {
   assert.equal(modal.all('dialogue-key').at(-1).textContent, '»');
   rows.at(-2).handlers.click();
   assert.deepEqual(sent, [pick(state.list.rows.at(-2).id, ' ')]);
+});
+
+/// What: the menu of `e` keeps what BN's row does not say, and says it once.
+/// Why: a wide window prints only the name in a row, so the place must stand
+/// below. How: a row whose detail already names the time but not the place.
+test('the examine menu says the place of the choice under the rows', t => {
+  const { show, modal } = fixture(t);
+  const row = { id: 1, enabled: true, selected: true, shortcut: 'p', cells: ['Peek', 'East window', '2.00s'], detail: 'time 2.00s' };
+  const state = { mode: 'panel', overmap_mini: { kind: 'scenario' }, list: { id: 'examine', title: 'Curtains', rows: [row], actions: [] } };
+  show(state);
+  assert.equal(modal.all('list-detail')[0].textContent, 'East windowtime 2.00s');
+  row.detail = '';
+  row.cells = ['Peek'];
+  show(state);
+  assert.equal(modal.all('list-detail').length, 0);
 });

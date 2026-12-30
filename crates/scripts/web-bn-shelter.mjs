@@ -111,7 +111,7 @@ export async function checkShelterExamine(page, frames, waitFor) {
   const curtain = await step(() => page.mouse.click(...east), 'panel', 'examine');
   assert.deepEqual(curtain.list.rows.map(row => row.shortcut), ['p', 't']);
   const rows = page.locator('#list-modal .examine-dialog .list-row');
-  await rows.filter({ hasText: '커튼 떼어내기' }).waitFor();
+  await rows.filter({ hasText: '커튼 뜯기' }).waitFor();
   assert.deepEqual(await rows.locator('.list-cursor').allTextContents(), ['p', 't']);
   // A two-row menu pages by one, but its wheel jumps clamp to an edge.
   // Neither input may invoke the selected row.
@@ -144,7 +144,7 @@ export async function checkShelterExamine(page, frames, waitFor) {
   const drafts = frames.length;
   await field.fill('no such action');
   await page.locator('.examine-results .list-empty').waitFor();
-  await field.fill('떼어');
+  await field.fill('뜯');
   assert.deepEqual(await rows.locator('.list-cursor').allTextContents(), ['t']);
   await field.fill('closed');
   assert.deepEqual(await rows.locator('.list-cursor').allTextContents(), ['p']);
@@ -169,7 +169,7 @@ export async function checkShelterExamine(page, frames, waitFor) {
   });
   const shortcut = await step(() => page.mouse.click(...onMap, { button: 'right' }), 'panel', 'examine');
   assert.deepEqual(shortcut.list.rows.map(row => row.shortcut), ['p', 't']);
-  await rows.filter({ hasText: '커튼 떼어내기' }).waitFor();
+  await rows.filter({ hasText: '커튼 뜯기' }).waitFor();
   await step('Escape', 'move');
   // A single left click on a walkable neighbor previews the route, even
   // one step away. The right button cancels it before examining anything.
@@ -189,7 +189,7 @@ export async function checkShelterExamine(page, frames, waitFor) {
 
   await step('e', 'panel', 'examine');
   await step('7', 'panel', 'examine');
-  const wound = rows.filter({ hasText: '상처 살피기' });
+  const wound = rows.filter({ hasText: '부상 조사하기' });
   await wound.waitFor();
   assert.equal((await rows.locator('.list-cursor').allTextContents()).join(''), 'tspwiradS');
   const expectChoice = async shortcut => {
@@ -249,7 +249,7 @@ export async function checkShelterExamine(page, frames, waitFor) {
 
   await step('e', 'panel', 'examine');
   await step('7', 'panel', 'examine');
-  const swap = rows.filter({ hasText: '자리 바꾸기' });
+  const swap = rows.filter({ hasText: '위치 바꾸기' });
   await step(() => swap.click(), 'panel', 'examine');
   await expectChoice('s');
   await page.locator('.examine-dialog .list-detail').filter({ hasText: '동료' }).waitFor();

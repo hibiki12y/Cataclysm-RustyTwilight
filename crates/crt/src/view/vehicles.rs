@@ -40,19 +40,7 @@ impl Language {
             Build => self.text("새 차체", "New chassis"),
             Extend => self.text("차체 연장", "Extend chassis"),
             Fold => self.text("접기", "Fold"),
-            Unfold => self.text("펼치기", "Unfold"),
-        }
-    }
-
-    pub(crate) fn vehicle_name<'a>(self, world: &'a World, v: &'a Vehicle) -> &'a str {
-        if let Some(name) = v.custom_name() {
-            name
-        } else if v.is_wreck() {
-            self.text("잔해", "Wreckage")
-        } else if v.prototype == "none" {
-            self.text("조립 차량", "Custom vehicle")
-        } else {
-            self.vehicle_prototype_name(world, &v.prototype)
+            Unfold => self.text("펼쳐놓기", "Unfold"),
         }
     }
 
@@ -61,7 +49,7 @@ impl Language {
         let kind = if part.hp == 0 {
             self.text("고장", "broken")
         } else if part.charges == 0 {
-            self.text("비어 있음", "empty")
+            self.text("비어있음", "empty")
         } else {
             part.fuel
                 .as_deref()
@@ -80,7 +68,7 @@ impl Language {
         if let Some(liquid) = part.liquid {
             status.push_str(&format!(
                 "   {} {}",
-                self.text("독성", "Poison"),
+                self.text("독", "Poison"),
                 liquid.poison
             ));
         }
@@ -106,7 +94,7 @@ impl Language {
             (self.text("태양", "Solar"), now.solar),
             (self.text("풍력", "Wind"), now.wind),
             (self.text("수차", "Water"), now.water_wheel),
-            (self.text("원자로", "Reactor"), now.reactor),
+            (self.text("반응로", "Reactor"), now.reactor),
         ]
         .into_iter()
         .filter_map(|(name, watts)| Some(format!("{name} {}W", watts?)))
@@ -219,7 +207,7 @@ impl View {
                     .as_deref()
                     .and_then(|id| world.map().catalog().trap(id))
                     .map(|t| lang.trap_name(t))
-                    .unwrap_or_else(|| tr("미확인", "unknown"));
+                    .unwrap_or_else(|| tr("알 수 없음", "unknown"));
                 return Some(fit_name(
                     &format!(
                         "{kind}   {}→{} HP   {name}   {time}s",
@@ -495,7 +483,7 @@ impl View {
             line(&lang.vehicle_state(world, v)),
             line(&format!(
                 "{} {used}/{storage} ml{fuel}",
-                tr("적재", "Cargo")
+                tr("화물", "Cargo")
             )),
             rule.clone(),
         ];
@@ -506,8 +494,7 @@ impl View {
                 .as_deref()
                 .map(|id| lang.faction_name(world, id));
             let owner = owner.unwrap_or_else(|| tr("없음", "None").to_owned());
-            let name = lang.scenario_vehicle_name(world, v);
-            lines.push(line(&format!("{} {owner}   {name}", tr("소유", "Owner"))));
+            lines.push(line(&format!("{} {owner}", tr("소유", "Owner"))));
         }
         if menu.input == Drive {
             let sources = lang.power_sources(world, v.id);
@@ -656,7 +643,7 @@ impl View {
         } else {
             if menu.input == Store && !holds.is_empty() {
                 let target = match menu.hold.and_then(|i| holds.get(i)) {
-                    None => tr("자동 선택", "Automatic").to_owned(),
+                    None => tr("자동", "Automatic").to_owned(),
                     Some(h) => format!(
                         "#{} {}  {}/{} ml  {}°C",
                         h.part + 1,
@@ -730,7 +717,7 @@ impl View {
                         let count = contents.map_or(0, |stack| stack.charges);
                         let poison = contents
                             .filter(|stack| stack.poison > 0)
-                            .map(|stack| format!("  {} {}", tr("독성", "Poison"), stack.poison))
+                            .map(|stack| format!("  {} {}", tr("독", "Poison"), stack.poison))
                             .unwrap_or_default();
                         lines.push(line(&format!(
                             "{} #{}   {place}{poison}  {} ×{count}",
@@ -792,7 +779,7 @@ impl View {
                             None => tr("전력망 없음", "No grid").into(),
                         }));
                     } else if let Some(other) = world.vehicle(choice.other) {
-                        let name = lang.scenario_vehicle_name(world, other);
+                        let name = lang.vehicle_name(world, other);
                         lines.push(line(&format!(
                             "{} #{}   {} kJ   {name}",
                             tr("물품", "Item"),

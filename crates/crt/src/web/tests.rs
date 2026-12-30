@@ -515,6 +515,61 @@ fn serves_real_msx_undead_people_tileset_and_all_allowlisted_packs() {
     assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
 }
 
+/// BN draws hair, vehicle parts and many monsters from `mod_tileset` records
+/// in `data/json/external_tileset`. The server must list the records that name
+/// the pack, in the order in which BN reads the files, and must serve their
+/// sheets but nothing else of that folder.
+#[test]
+fn serves_the_tiles_that_the_game_data_adds_to_a_tileset() {
+    let roots = StaticRoots::from_data_dir(&repo_root().join("data/json"));
+    let url = |rest: &str| format!("/gfx/{DEFAULT_TILESET}/{rest}");
+    let Asset::Made(body) = http::resolve(&roots, &url("mod_tilesets.json")) else {
+        panic!("expected a list of records");
+    };
+    let records: Vec<Value> = serde_json::from_slice(&body).unwrap();
+    let sheets: Vec<_> = records
+        .iter()
+        .flat_map(|record| record["tiles-new"].as_array().into_iter().flatten())
+        .map(|sheet| sheet["file"].as_str().unwrap())
+        .collect();
+    let place = |name: &str| sheets.iter().position(|file| file.ends_with(name)).unwrap();
+    assert!(place("/Aftershock_normal.png") < place("/vehicle_parts.png"));
+    assert!(place("/vehicle_parts.png") < place("/rabbit_ears.png"));
+    // BN picks this mod for every new world, and its tiles come last.
+    assert!(place("/rabbit_ears.png") < place("mods/UDP_Redux/terrain.png"));
+    assert!(!sheets.iter().any(|file| file.contains("MagicalNights")));
+    for sheet in &sheets {
+        assert!(
+            matches!(
+                http::resolve(&roots, &url(sheet)),
+                Asset::File {
+                    mime: "image/png",
+                    ..
+                }
+            ),
+            "{sheet}"
+        );
+    }
+
+    let Asset::Made(body) = http::resolve(&roots, "/gfx/HoderTileset/mod_tilesets.json") else {
+        panic!("expected an empty list");
+    };
+    assert_eq!(body, b"[]");
+    for blocked in [
+        "external_tileset/armor.json",
+        "external_tileset/README.md",
+        "external_tileset/../achievements.json",
+        "external_tileset",
+        "mods/default.json",
+        "mods/UDP_Redux/modinfo.json",
+    ] {
+        assert!(
+            matches!(http::resolve(&roots, &url(blocked)), Asset::Error(403, _)),
+            "{blocked}"
+        );
+    }
+}
+
 /// Exercises the live loopback server end-to-end: HTTP tileset & traversal
 /// responses, single-player ownership (409), watcher broadcast & refusal,
 /// per-viewer language, visibility-checked `inspect`, `Restart`/`Answer` modal,
@@ -846,6 +901,81 @@ fn ws_snapshot_and_inspect_hide_unseen_objects() {
     });
 }
 
+/// A save of Bright Nights has no survivor of our creator, yet its names must
+/// be Korean from the built-in table without translation files. The player
+/// must find an item by the name on the screen, and the file that is saved
+/// must keep the English names of the data.
+#[test]
+fn an_imported_world_is_korean_on_the_screen_only() {
+    let (data, maps) = crate::client::tests::checkout();
+    let (tmp, files) = (TempDir::new("imported"), TempDir::new("imported-data"));
+    let source = tmp.path().join("test.sav");
+    let player = json!({"turn": 43200, "player": {
+        "name": "Kai", "abs_pos": [5, 5, 0], "stamina": 8000,
+        "str_max": 8, "dex_max": 8, "int_max": 8, "per_max": 8,
+        "worn": [{"typeid": "backpack"}], "inv": [{"typeid": "flashlight"}]}});
+    fs::write(&source, format!("# version 30\n{player}")).unwrap();
+    let maps_dir = tmp.path().join("maps/0.0.0");
+    fs::create_dir_all(&maps_dir).unwrap();
+    let map = json!([{"version": 30, "coordinates": [0, 0, 0], "terrain": [["t_floor", 144]]}]);
+    fs::write(maps_dir.join("0.0.0.map"), map.to_string()).unwrap();
+    let save = crt_core::BnSave::load_world(&source, data).unwrap();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        bn_import: Some(&save),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    let manual_path = tmp.path().join("manual.json");
+    let manual = Slot {
+        path: &manual_path,
+        data_dir: files.path(),
+        data,
+    };
+    let mut autosave = Autosave::new(&manual, None, None, &game).unwrap();
+    let mut storage = Storage {
+        manual: &manual,
+        autosave: &mut autosave,
+        maps: Some(maps),
+        load: None,
+    };
+    let config = WebConfig {
+        roots: StaticRoots::new(None, None, None),
+        allowed_hosts: AllowedHosts::default(),
+        languages: Languages::new(files.path(), None),
+        locale: crate::translate::Locale::named("ko"),
+        save_on_exit: true,
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let shutdown = Arc::new(AtomicBool::new(false));
+
+    thread::scope(|scope| {
+        let server_shutdown = Arc::clone(&shutdown);
+        let server = scope.spawn(move || {
+            serve_on(listener, &mut game, config, &mut storage, server_shutdown).unwrap();
+        });
+        let _stop_on_exit = DropShutdown(Arc::clone(&shutdown));
+        let mut player = WsClient::connect(addr, "/ws?role=player").unwrap();
+        player.recv_json();
+        let mut shows = |command: Value, names: &str| {
+            player.send_json(&json!({"type": "command", "command": command}));
+            let answer = player.recv_json();
+            let screen = answer["snapshot"].to_string();
+            assert!(screen.contains(names), "{names}: {answer}");
+        };
+        shows(json!({"cmd": "panel", "id": "use-item"}), "손전등");
+        shows(json!({"cmd": "key", "key": "/"}), "손전등");
+        shows(json!({"cmd": "text", "text": "손전"}), "손전등");
+        player.send_json(&json!({"type": "command", "command": {"cmd": "quit"}}));
+        let _ = player.recv_json();
+        server.join().unwrap();
+    });
+    let saved = fs::read_to_string(&manual_path).unwrap();
+    assert!(saved.contains("flashlight") && !saved.contains("손전등"));
+}
+
 /// Checks that `Snapshot.aim` never leaks unseen monster identity or HP behind
 /// thick smoke, and that watcher encoding still redacts the RNG seed when
 /// `grabbed`, `injuries_alert`, `aim`, and `guide` are serialized.
@@ -924,6 +1054,59 @@ fn aim_info_hides_unseen_monster_and_watcher_redacts_seed_with_new_fields() {
     assert!(wire_json["injuries_alert"].is_string());
     assert!(wire_json["guide"].is_string());
     assert!(!wire_json.to_string().contains(&seed_str));
+}
+
+/// What: a monster and a thing in a dark room are in no frame, for the player or
+/// a watcher, until a lamp shows them. Why: by the rules of Bright Nights the
+/// survivor sees two squares there, so more squares hide something than before.
+/// How: at midnight, put both on squares that only the lamp shows, and look for
+/// their names in the whole frame before and after the lamp goes on.
+#[test]
+fn a_dark_room_hides_its_monster_and_its_things_from_every_frame() {
+    use crate::view::{snapshot::Snapshot, Language};
+    let (data, maps) = crate::client::tests::checkout();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        clock: crate::mission::ClockStart {
+            hour: Some(0),
+            ..Default::default()
+        },
+        survivor: Some(Survivor::new(data)),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    let dark = &game.mission.world;
+    let mut lit = dark.clone();
+    lit.apply(crt_core::Action::ToggleLight);
+    let (width, height) = (dark.map().width(), dark.map().height());
+    let hidden: Vec<_> = (0..height)
+        .flat_map(|y| (0..width).map(move |x| Point { x, y }))
+        .filter(|&p| dark.map().at(p).unwrap().terrain.id == "t_floor")
+        .filter(|&p| dark.map().at(p).unwrap().furniture.is_none())
+        .filter(|&p| lit.can_see(p) && !dark.can_see(p) && dark.npc_at(p).is_none())
+        .collect();
+    let [lair, spot, ..] = hidden[..] else {
+        panic!("{hidden:?}");
+    };
+    let world = &mut game.mission.world;
+    world.spawn_monster(lair, "mon_zombie_hulk").unwrap();
+    world.place_item_by_id(spot, "anvil", 1).unwrap();
+    let frames = |game: &Session| {
+        let snap = Snapshot::new(game, Default::default(), Language::En);
+        [false, true].map(|watcher| {
+            let mut encoder = super::delta::SceneEncoder::new();
+            let wire = encoder.encode_for_role(&snap, watcher);
+            serde_json::to_string(&wire).unwrap()
+        })
+    };
+    for frame in frames(&game) {
+        assert!(!frame.contains("hulk") && !frame.contains("anvil"));
+    }
+    game.replay("^").unwrap();
+    for frame in frames(&game) {
+        assert!(frame.contains("hulk") && frame.contains("anvil"));
+    }
 }
 
 /// Checks that `read_frame_with` keeps partial header, mask, and payload bytes
@@ -1340,6 +1523,57 @@ fn web_module_respects_client_boundary_and_determinism() {
     }
 }
 
+/// Give each square of a wire `scene` its own entry in `cells` and `mem`, as
+/// the browser does with the entries that name many squares.
+pub(super) fn spread(scene: &Value) -> Value {
+    let width = scene["width"].as_i64().unwrap();
+    let points = |squares: &Value| {
+        let mut at = Vec::new();
+        let mut index = 0;
+        for n in squares.as_array().unwrap() {
+            let n = n.as_i64().unwrap();
+            let range = if n < 0 { 1..=-n } else { n..=n };
+            let start = index;
+            for on in range {
+                index = start + on;
+                at.push((index % width, index / width));
+            }
+        }
+        at
+    };
+    let mut out = scene.clone();
+    let cells = scene["cells"].as_array().unwrap().iter().flat_map(|cell| {
+        let Some(squares) = cell.get("squares") else {
+            return vec![cell.clone()];
+        };
+        let mut look = cell.clone();
+        look.as_object_mut().unwrap().remove("squares");
+        look["seen"] = json!("shown");
+        points(squares)
+            .into_iter()
+            .map(|(x, y)| {
+                let mut one = look.clone();
+                one["at"] = json!({"x": x, "y": y});
+                one
+            })
+            .collect()
+    });
+    out["cells"] = cells.collect();
+    if let Some(mem) = scene.get("mem").and_then(Value::as_array) {
+        let mem = mem
+            .iter()
+            .flat_map(|entry| match entry.as_array().unwrap().as_slice() {
+                [glyph, squares] => points(squares)
+                    .into_iter()
+                    .map(|(x, y)| json!([x, y, glyph]))
+                    .collect(),
+                _ => vec![entry.clone()],
+            });
+        out["mem"] = mem.collect();
+    }
+    out
+}
+
 /// Reconstructs a wire `scene` (full or delta) into a canonical coordinate map
 /// where every interned `id` index is resolved to its BN string name so tests
 /// can assert exact cell-by-cell equivalence against a full `Snapshot`.
@@ -1365,6 +1599,7 @@ impl TestSceneState {
     }
 
     fn apply(&mut self, scene: &Value) {
+        let scene = &spread(scene);
         let is_delta = scene.get("delta").and_then(Value::as_bool).unwrap_or(false);
         if !is_delta {
             self.zone = scene["zone"].as_str().unwrap().to_owned();
@@ -1557,7 +1792,9 @@ fn scenario_full_window_compacts_memories_and_keeps_the_delta_baseline() {
     let size = full.encode_utf16().count();
     eprintln!("240x240 full window: {raw} -> {size} UTF-16 units");
     assert!(raw > limit && size < limit);
-    let incoming: Value = serde_json::from_str(&full).unwrap();
+    let mut incoming: Value = serde_json::from_str(&full).unwrap();
+    assert_eq!(incoming["scene"]["mem"].as_array().unwrap().len(), 1);
+    incoming["scene"] = spread(&incoming["scene"]);
     assert_eq!(
         incoming["scene"]["cells"].as_array().unwrap().len(),
         121 * 121
@@ -1618,6 +1855,10 @@ fn scene_delta_encoder_matches_full_snapshot_and_handles_reordering_and_transiti
     assert!(floor
         .keys()
         .all(|id| base.scene.ids.iter().any(|name| name == id)));
+    // The browser lets no rain fall under a roof, so the ids say what has one.
+    let roofed = |id: &str| floor.get(id).map(|look| look["roof"] == true);
+    assert_eq!(roofed("t_floor"), Some(true));
+    assert_eq!(roofed("t_grass"), Some(false));
 
     // 2. Identical next turn produces a minimal delta with 0 cells.
     let mut same = base.clone();
@@ -1822,6 +2063,11 @@ fn live_loopback_ws_delta_saves_bandwidth_and_preserves_watcher_parity() {
             .unwrap()
             .is_empty());
         assert!(lang_msg["snapshot"]["scene"].get("mem").is_none());
+        // The steps above picked things up. The welcome came before those
+        // lines, so only the rest of the two frames can be compared.
+        let log = lang_msg["snapshot"]["messages"].to_string();
+        assert!(log.contains("You pick up: 4 planks"), "{log}");
+        let lang_bytes = lang_raw.len() - log.len();
         p_state.apply(&lang_msg["snapshot"]["scene"]);
 
         // Wait & language frames drop >10x vs full welcome, and even doorway
@@ -1832,9 +2078,8 @@ fn live_loopback_ws_delta_saves_bandwidth_and_preserves_watcher_parity() {
             welcome_raw.len()
         );
         assert!(
-            lang_raw.len() * 8 < welcome_raw.len(),
-            "expected >=8x smaller lang frame: lang={} welcome={}",
-            lang_raw.len(),
+            lang_bytes * 8 < welcome_raw.len(),
+            "expected >=8x smaller lang frame: lang={lang_bytes} welcome={}",
             welcome_raw.len()
         );
         let avg_delta = delta_bytes.iter().sum::<usize>() / delta_bytes.len();
@@ -3267,6 +3512,105 @@ fn snapshot_exposes_additive_bn_hud_fields_and_respects_privacy() {
     assert_eq!(muted.hud.deaf, Some(true));
 }
 
+/// What: a watcher gets the blasts of the player's frame, and only on squares
+/// that the survivor sees. Why: `heard` goes to every role as it is, so it may
+/// hold no hidden square. How: hold an EMP grenade indoors until it goes off,
+/// then encode the frame for both roles.
+#[test]
+fn a_watcher_gets_only_the_seen_squares_of_a_blast() {
+    use crate::{
+        client::status::Status,
+        view::{snapshot::Snapshot, Language},
+    };
+
+    let (data, _, mut game) = new_campaign();
+    let world = &mut game.mission.world;
+    let kind = data.item_kind("grenade_emp").unwrap();
+    let bomb = world.give_starting_item(kind).unwrap();
+    let uses = world.item_uses();
+    let pin = uses.iter().find(|it| it.item == bomb).unwrap();
+    let slot = pin.slot;
+    world.use_item(bomb, slot).unwrap();
+    assert!(world.fuse_burning(bomb));
+    while game.mission.world.fuse_burning(bomb) {
+        game.replay(".").unwrap();
+    }
+    let world = &game.mission.world;
+    let [blast] = world.blast_sights() else {
+        panic!("{:?}", world.blast_sights());
+    };
+    assert!(blast.squares.iter().all(|&at| world.can_see(at)));
+    let snap = Snapshot::new(&game, Status::default(), Language::En);
+    let frame = |watcher| {
+        let mut encoder = super::delta::SceneEncoder::new();
+        let frame = serde_json::to_value(encoder.encode_for_role(&snap, watcher)).unwrap();
+        frame["heard"].clone()
+    };
+    let watched = frame(true);
+    assert_eq!(watched, frame(false));
+    let sent = watched["blasts"][0]["squares"].as_array().unwrap();
+    assert_eq!(sent.len(), blast.squares.len());
+}
+
+/// What: the frame after a deadly blast shows it to both roles, and tells a
+/// watcher nothing that the frames of a living survivor do not. Why: the last
+/// blast must be seen, but a death must not open hidden places. How: hold three
+/// grenades until one kills, and compare the frames before and after.
+#[test]
+fn a_deadly_blast_is_sent_without_hidden_squares() {
+    use crate::{
+        client::status::Status,
+        view::{snapshot::Snapshot, Language},
+    };
+
+    let (data, _, mut game) = new_campaign();
+    let world = &mut game.mission.world;
+    let kind = data.item_kind("grenade").unwrap();
+    for _ in 0..3 {
+        let bomb = world.give_starting_item(kind).unwrap();
+        let slot = world
+            .item_uses()
+            .iter()
+            .find(|it| it.item == bomb)
+            .unwrap()
+            .slot;
+        world.use_item(bomb, slot).unwrap();
+    }
+    let frame = |game: &_, watcher| {
+        let snap = Snapshot::new(game, Status::default(), Language::En);
+        let mut encoder = super::delta::SceneEncoder::new();
+        serde_json::to_value(encoder.encode_for_role(&snap, watcher)).unwrap()
+    };
+    let mut alive = frame(&game, true);
+    while game.mission.world.hp() > 0 {
+        alive = frame(&game, true);
+        game.replay(".").unwrap();
+    }
+    assert!(game.mission.phase.finished());
+    let world = &game.mission.world;
+    assert!(!world.blast_sights().is_empty());
+    for blast in world.blast_sights() {
+        let all = blast.squares.iter().chain(&blast.fragments);
+        assert!(all.clone().any(|&at| at == blast.center));
+    }
+    let [player, watched] = [false, true].map(|watcher| frame(&game, watcher));
+    assert_eq!(watched["heard"], player["heard"]);
+    let sent = watched["heard"]["blasts"].as_array().unwrap();
+    assert_eq!(sent.len(), world.blast_sights().len());
+    assert!(watched["heard"]["action"].as_u64() > alive["heard"]["action"].as_u64());
+    let keys = |frame: &serde_json::Value| -> Vec<String> {
+        frame.as_object().unwrap().keys().cloned().collect()
+    };
+    // What was destroyed in sight and the wounds are sent in life as well.
+    let mut old = keys(&alive);
+    old.extend(["blast_toll", "injuries_alert"].map(String::from));
+    let new: Vec<_> = keys(&watched)
+        .into_iter()
+        .filter(|k| !old.contains(k))
+        .collect();
+    assert_eq!(new, Vec::<String>::new());
+}
+
 /// Check both sides of JavaScript's safe integer limit in full and incremental
 /// frames. The player can copy every digit, while watchers get no world seed.
 #[test]
@@ -3347,6 +3691,31 @@ fn scenario_action_suggestions_follow_curtains_and_stay_private() {
     assert_eq!(game.commands(), "o6c6");
 }
 
+/// The status line told of an open window when only its curtains moved. BN
+/// moves the curtains first and the glass second. Open and close both layers
+/// of a shelter window and read the line in both languages.
+#[test]
+fn the_status_line_tells_the_curtains_from_the_glass() {
+    use crate::{
+        client::{status::Status, tests::shelter},
+        view::{snapshot::Snapshot, Language},
+    };
+    let mut game = shelter();
+    for (keys, ko, en) in [
+        ("o6", "커튼을 젖혔습니다.", "Opened the curtains."),
+        ("o6", "창문을 열었습니다.", "Opened the window."),
+        ("c6", "창문을 닫았습니다.", "Closed the window."),
+        ("c6", "커튼을 닫았습니다.", "Closed the curtains."),
+    ] {
+        game.replay(keys).unwrap();
+        for (lang, text) in [(Language::Ko, ko), (Language::En, en)] {
+            let snap = Snapshot::for_web(&game, Status::default(), lang);
+            let line = snap.hud.message.unwrap_or_default();
+            assert!(line.trim_start().starts_with(text), "{line}");
+        }
+    }
+}
+
 /// Older campaigns print private notes directly on both maps. A spectator
 /// must see exactly the terrain and labels from before the note was added.
 #[test]
@@ -3410,6 +3779,7 @@ fn wire_snapshot_redacts_seed_in_messages_and_overmap_mini() {
         id: 1,
         count: 1,
         tone: Tone::Warn,
+        age: crate::view::snapshot::Age::New,
         text: format!("Note {en_tok} and {ko_tok}"),
     });
     snap.overmap_mini = Some(OvermapMini {

@@ -1,6 +1,9 @@
 //! Derive the effect cache solely from active branches. Saved base abilities
 //! remain available for profile validation and for reversible upgrades.
-use super::{Catalog, Mutations, World};
+use super::{
+    super::{community::healing_rate, gates},
+    Catalog, Mutations, World,
+};
 use crate::{MutationModifiers, StatModifier};
 
 impl Mutations {
@@ -11,7 +14,7 @@ impl Mutations {
             .map(|id| data.mutation(id).expect("known").modifiers);
         self.modifiers = Self::combined_modifiers(traits);
     }
-    fn combined_modifiers(
+    pub(super) fn combined_modifiers(
         traits: impl Iterator<Item = MutationModifiers> + Clone,
     ) -> MutationModifiers {
         let stat = |get: fn(MutationModifiers) -> StatModifier| {
@@ -56,13 +59,19 @@ impl Mutations {
 }
 
 impl World<'_> {
+    /// Whether every trait counts, as in BN. Older games count them only once
+    /// the survivor can mutate further.
+    pub(in crate::world) fn trait_modifiers(&self) -> bool {
+        self.mutation_progression() || self.in_wave(gates::SM_TRAIT_MODIFIERS)
+    }
+
     pub fn mutation_modifiers(&self) -> MutationModifiers {
         #[cfg(feature = "lua")]
         if self
             .lua_rpg()
             .is_some_and(|r| r.selected_traits().next().is_some())
         {
-            let ordinary = self.mutations().filter(|_| self.mutation_progression());
+            let ordinary = self.mutations().filter(|_| self.trait_modifiers());
             let combined = ordinary
                 .chain(self.extra_class())
                 .chain(self.selected_rpg_mutations());
@@ -71,6 +80,7 @@ impl World<'_> {
         let mods = self
             .mutations
             .as_ref()
+            .filter(|_| self.trait_modifiers())
             .map_or_else(Default::default, |s| s.modifiers);
         #[cfg(feature = "lua")]
         if let Some(m) = self.extra_class() {
@@ -81,7 +91,15 @@ impl World<'_> {
         }
         mods
     }
-    pub(in crate::world) fn mutation_healing(&self) -> f32 {
+    /// Natural healing in HP per second. Negative is rot. Older games heal
+    /// only with the progress of mutations, and every sleep is the best one.
+    pub(in crate::world) fn natural_healing(&self) -> f32 {
+        if self.in_wave(gates::SM_NATURAL_HEALING) {
+            let rate = self.map.catalog().healing_rate();
+            let health = self.needs().map_or(0, |n| n.health);
+            let rest = self.rest_quality() as f32;
+            return healing_rate(rate, rest, self.mutation_modifiers(), health);
+        }
         if !self.mutation_progression() {
             return 0.;
         }
@@ -91,5 +109,10 @@ impl World<'_> {
             rate = rate.max(0.) + (1. + e.healing_resting).max(0.) * (1. + n.health as f32 / 200.);
         }
         rate * self.map.catalog().healing_rate() * (1. + e.hp_modifier.clamp(-1., 0.))
+    }
+
+    /// Only a trait makes a body rot, so the bed is not asked for others.
+    pub(in crate::world) fn rots(&self) -> bool {
+        self.mutation_modifiers().healing_awake < 0. && self.natural_healing() < 0.
     }
 }

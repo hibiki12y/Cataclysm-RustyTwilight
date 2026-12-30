@@ -9,9 +9,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { restoreRepeats, SceneReconstructor } from '../crt/web/protocol.js';
 import { waitFor, withBrowsers, withServer } from './web-browser.mjs';
-import { checkBnInput, checkBnTarget } from './web-bn-input.mjs';
+import { checkBnHelp, checkBnInput, checkBnTarget } from './web-bn-input.mjs';
 import { checkShelterExamine } from './web-bn-shelter.mjs';
-import { checkBnWait } from './web-bn-wait.mjs';
+import { checkBnWait, checkImportedWait } from './web-bn-wait.mjs';
 import { checkBnTravel } from './web-bn-travel.mjs';
 import { checkBnWalking } from './web-bn-walking.mjs';
 import { checkBnPickupRules } from './web-bn-pickup-rules.mjs';
@@ -86,6 +86,67 @@ async function checkMenuFocus(page, lang) {
   await page.locator('[data-creation=custom].is-selected:focus').waitFor();
 }
 
+// BN asks on every way out of creation, also when nothing was changed. The
+// survivor must stay until the player explicitly leaves. Check the actual stat
+// and preview after declining each exit.
+async function checkDiscardDraft(page, lang) {
+  const creator = page.locator('#character-creator');
+  const strength = page.locator('[data-id=strength] .cg-value');
+  const no = page.locator('#cg-discard-no:focus');
+  const viewport = page.viewportSize();
+  await page.keyboard.press('u');
+  await page.locator('#cg-tab-points[aria-current]').waitFor();
+  await page.keyboard.press('Escape');
+  await no.waitFor();
+  assert.equal(await page.locator('#cg-discard-title').innerText(),
+    lang === 'ko' ? '메인 메뉴로 돌아갑니까?' : 'Return to main menu?');
+  await page.keyboard.press('N');
+  assert(await creator.isVisible());
+  await page.locator('#cg-back').click();
+  await no.waitFor();
+  await page.keyboard.press('Y');
+  await creator.waitFor({ state: 'hidden' });
+  await page.keyboard.press('u');
+  await page.locator('#cg-tab-points[aria-current]').waitFor();
+  for (const key of ['4', '+', '3', '4', '8']) await page.keyboard.press(key);
+  await page.locator('#cg-next:enabled').click();
+  await page.locator('.cg-feedback').filter({ hasText: /unspent points|사용하지 않은 포인트/ }).waitFor();
+  await page.keyboard.press('Escape');
+  assert(!await page.locator('.cg-feedback').isVisible());
+  await page.keyboard.press('4');
+  await page.setViewportSize(lang === 'ko' ? { width: 320, height: 568 } : { width: 568, height: 300 });
+  for (const cancel of ['N', 'Enter', 'Escape']) {
+    await page.keyboard.press('Escape');
+    assert(await no.isVisible(), 'Keep editing must be the default on Escape');
+    assert.match(await no.innerText(), lang === 'ko' ? /아니요/ : /No/);
+    await page.keyboard.press('1');
+    await page.keyboard.press(cancel);
+    await page.locator('#cg-tab-stats:focus').waitFor();
+    assert.equal(await strength.innerText(), '9');
+    assert.deepEqual(await page.locator('.cg-balance span:last-child').allTextContents(), ['5', '5', '7']);
+  }
+  await page.locator('#cg-close').click();
+  await no.click();
+  assert.equal(await strength.innerText(), '9');
+  await page.keyboard.press('1');
+  await page.locator('#cg-back').click();
+  await no.waitFor();
+  await page.keyboard.press('y');
+  assert(await no.isVisible(), 'Discard requires an explicit uppercase Y');
+  await page.keyboard.press('Y');
+  await creator.waitFor({ state: 'hidden' });
+  await page.setViewportSize(viewport);
+  await page.keyboard.press('u');
+  await page.locator('#cg-tab-stats').click();
+  assert.equal(await strength.innerText(), '8');
+  await page.keyboard.press('+');
+  await page.keyboard.press('-');
+  await page.keyboard.press('Escape');
+  await no.waitFor();
+  await page.keyboard.press('Y');
+  await creator.waitFor({ state: 'hidden' });
+}
+
 async function translateFocused(page, selector, lang) {
   await page.locator(selector + ':enabled').focus();
   await page.keyboard.press('F2');
@@ -123,9 +184,23 @@ async function checkDraftFocus(page) {
   await page.locator('#cg-female').click();
   await page.locator('#cg-tab-traits').click();
   await page.locator('#cg-filter').fill('MYOPIC');
-  await page.locator('[data-id=MYOPIC] .cg-pick').click();
+  // The preview rebuilds the focused row while the question is open.
+  // Cancelling must return keyboard control to the replacement row.
+  const updated = page.locator('.cg-page').filter({ hasText: /\d+ \/ \d+/ });
+  await updated.waitFor();
+  let pending;
+  await page.route('**/api/creation/preview?*', route => { pending = route; }, { times: 1 });
+  await page.locator('[data-id=MYOPIC] .cg-pick').focus();
+  await page.keyboard.press('Enter');
+  await waitFor(() => pending, 'delayed trait preview');
+  await page.keyboard.press('Escape');
+  await page.locator('#cg-discard-no:focus').waitFor();
+  await pending.continue();
+  await updated.waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('[data-id=MYOPIC] .cg-pick:focus').waitFor();
   await page.locator('#cg-tab-overview').click();
-  await page.locator('.cg-page').filter({ hasText: /\d+ \/ \d+/ }).waitFor();
+  await updated.waitFor();
   await page.keyboard.press('Enter');
   for (const [id, expected] of [['name', ''], ['age', '2e'], ['height', '14'], ['seed', '7x']]) {
     assert.equal(await page.inputValue('#cg-' + id), expected);
@@ -164,6 +239,7 @@ async function checkDraftFocus(page) {
   await page.locator('.cg-feedback').filter({ hasText: /프리셋을 저장/ }).waitFor();
   await translateFocused(page, '#cg-next', 'en');
   await page.locator('#cg-close').click();
+  await page.locator('#cg-discard-yes').click();
 }
 
 async function signIn(page, register) {
@@ -223,6 +299,7 @@ async function lobby(browser, dir) {
     const { page, ready, turn, quit, messages } = await visit(context, origin);
     await opening(page, 'ko');
     await checkMenuFocus(page, 'ko');
+    await checkDiscardDraft(page, 'ko');
     await page.keyboard.press('u');
     await page.locator('#cg-tab-points[aria-current]').waitFor();
     assert.equal(await page.locator('.cg-tab').count(), 8);
@@ -304,6 +381,7 @@ async function lobby(browser, dir) {
     await page.locator('#cg-name').fill('예비');
     await page.locator('#cg-save-preset:enabled').click();
     await page.locator('#cg-close').click();
+    await page.locator('#cg-discard-yes').click();
     await page.locator('[data-creation=preset]').click();
     const presets = '#character-creator[data-step=preset] .cg-row';
     const remove = presets + ':first-child .cg-link';
@@ -396,10 +474,12 @@ async function lobby(browser, dir) {
     await page.locator('.cg-pick').filter({ hasText: '서윤' }).click();
     await checkJudo(page);
     await page.locator('#cg-close').click();
+    await page.locator('#cg-discard-yes').click();
     await page.locator('[data-creation=random]').click();
     await page.locator('#cg-next:enabled').waitFor();
     assert.equal(await page.inputValue('#cg-name') === '', false);
     await page.locator('#cg-close').click();
+    await page.locator('#cg-discard-yes').click();
     await page.locator('[data-creation=custom]').click();
     await page.locator('#cg-tab-overview').click();
     await page.locator('#cg-name').fill('서윤');
@@ -487,6 +567,7 @@ async function checkProfessionSkillCaps(page) {
   await page.locator('#cg-next:enabled').waitFor();
   assert.match(await page.locator('#cg-details').innerText(), /Athletics 10\b/);
   await page.locator('#cg-close').click();
+  await page.locator('#cg-discard-yes').click();
 }
 
 async function confirmRoll(page) {
@@ -542,6 +623,7 @@ async function checkShelter(page, messages, initial) {
   assert.equal(initial.overmap_mini.kind, 'scenario');
   assert(!initial.guide);
   await checkBnInput(page, messages);
+  await checkBnHelp(page, messages);
   const press = async (key, mode) => {
     const before = messages.length;
     await page.keyboard.press(key);
@@ -1058,6 +1140,7 @@ async function playNow(browser, dir) {
       await page.locator('#cg-next:enabled').waitFor();
       assert(await page.locator('#cg-name').isEditable());
       await page.locator('#cg-close').click();
+      await page.locator('#cg-discard-yes').click();
       assert.deepEqual(starts, []);
       assert(!existsSync(save));
 
@@ -1109,6 +1192,7 @@ async function solo(browser, dir) {
     const { page } = await visit(context, origin);
     await opening(page, 'en');
     await checkMenuFocus(page, 'en');
+    await checkDiscardDraft(page, 'en');
     await checkDraftFocus(page);
     await checkProfessionSkillCaps(page);
     await page.keyboard.press('r');
@@ -1244,6 +1328,7 @@ async function solo(browser, dir) {
       await page.locator('#cg-next:enabled').click();
       await page.locator('.cg-feedback').filter({ hasText: /replace/i }).waitFor();
       await page.locator('#cg-close').click();
+      await page.locator('#cg-discard-yes').click();
     }
     await page.keyboard.press('u');
     await page.locator('[data-id=free] .cg-pick').click();
@@ -1256,6 +1341,7 @@ async function solo(browser, dir) {
     await warning.waitFor({ state: 'hidden' });
     await page.locator('#cg-tab-overview[aria-current]').waitFor();
     await page.keyboard.press('Escape');
+    await page.locator('#cg-discard-yes').click();
     await page.locator('#character-creator').waitFor({ state: 'hidden' });
     await resume.waitFor();
     assert.deepEqual(starts, []);
@@ -1732,8 +1818,37 @@ async function examinePatient(browser, dir) {
   });
 }
 
+// A BN map with a visible, disabled turret isolates proximity from damage.
+async function importedWait(browser, dir) {
+  const save = join(dir, 'bn', 'test.sav');
+  const maps = join(dir, 'bn', 'maps', '0.0.0');
+  mkdirSync(maps, { recursive: true });
+  const world = {
+    turn: 43200,
+    player: {
+      name: 'Rowan', abs_pos: [2, 2, 0], str_max: 8, dex_max: 8, int_max: 8, per_max: 8,
+      stamina: 8000, worn: [{ typeid: 'wristwatch' }],
+    },
+    active_monsters: [{
+      typeid: 'mon_turret_light', pos_abs: [3, 2, 0], hp: 15,
+      special_attacks: { gun: { enabled: false, cooldown: 0 } },
+    }],
+  };
+  writeFileSync(save, '# version 30\n' + JSON.stringify(world));
+  writeFileSync(join(maps, '0.0.0.map'), JSON.stringify([
+    { version: 30, coordinates: [0, 0, 0], terrain: [['t_floor', 144]] },
+  ]));
+  const args = ['--web', '127.0.0.1:0', '--lang', 'en', '--seed', '42', '--import-bn-world', save];
+  await withServer(browser, dir, args, async ({ context, origin }) => {
+    const { page, messages, errors } = await visit(context, origin);
+    await waitFor(() => messages.at(-1)?.snapshot.hud?.clock, 'imported clock');
+    await checkImportedWait(page, messages);
+    assert.deepEqual(errors, []);
+  });
+}
+
 await withBrowsers(async (browser, name) => {
-  for (const test of [lobby, solo, playNow, guestRoll, crossMapBoundary, modSettings, targeting, dialogue, examinePatient, companionArmor]) {
+  for (const test of [lobby, solo, playNow, guestRoll, crossMapBoundary, modSettings, targeting, dialogue, examinePatient, companionArmor, importedWait]) {
     const dir = mkdtempSync(join(tmpdir(), 'crt-creation-'));
     try {
       await test(browser, dir);

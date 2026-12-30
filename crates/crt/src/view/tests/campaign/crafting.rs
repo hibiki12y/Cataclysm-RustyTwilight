@@ -7,6 +7,22 @@ fn shelter() -> Session<'static> {
     campaign(None)
 }
 
+/// The same shelter without a ray of the sun.
+fn midnight() -> Session<'static> {
+    let (data, maps) = populated_catalog();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        clock: crate::mission::ClockStart {
+            hour: Some(0),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    Session::new(start.build(data, Some(maps)).unwrap())
+}
+
 /// A campaign of 0.208.0, where work keeps its ingredients on the floor and
 /// always runs at full speed.
 fn earlier() -> Session<'static> {
@@ -150,12 +166,12 @@ fn abandoning_work_releases_the_ingredients_and_is_replayable() {
     });
 }
 
-/// The shelter is dark, so the menu names light as the cause of the slow
-/// work. The lamp brings back full speed. The time on the screen is the time
+/// The shelter is dark at midnight, while by day the sun comes in through its
+/// windows. So the menu names light as the cause of the slow work. The lamp brings back full speed. The time on the screen is the time
 /// that the work takes, and light and lamp survive a save.
 #[test]
 fn the_menu_names_the_speed_and_what_changes_it() {
-    let mut dark = shelter();
+    let mut dark = midnight();
     dark.replay("+/pointy_stick.]").unwrap();
     shows(
         &dark,
@@ -166,7 +182,7 @@ fn the_menu_names_the_speed_and_what_changes_it() {
             ("(1/4)  ×2   heavy stick", "(1/4)  ×2   heavy stick"),
         ],
     );
-    let mut lit = shelter();
+    let mut lit = midnight();
     lit.replay("^+/pointy_stick.]").unwrap();
     screens(&lit, |lang, screen| {
         let line = lang.text("속도 100%", "Speed 100%");
@@ -234,9 +250,9 @@ fn the_menu_refuses_work_without_light_or_courage() {
         &game,
         &[
             ("속도 0%", "Speed 0%"),
-            ("사기", "Morale"),
+            ("의욕", "Morale"),
             (
-                "사기가 너무 낮아 제작할 수 없습니다.",
+                "의욕이 너무 낮아 제작할 수 없습니다.",
                 "Your morale is too low to craft this.",
             ),
         ],
@@ -513,7 +529,7 @@ fn reading_and_dismantling_hints_describe_the_current_copy() {
     game.replay("b").unwrap();
     screens(&game, |lang, screen| {
         assert!(
-            screen.contains(lang.text("독서", "Read")) && screen.contains("40 XP"),
+            screen.contains(lang.text("읽기", "Read")) && screen.contains("40 XP"),
             "{screen}"
         )
     });
@@ -724,7 +740,7 @@ fn gun_maintenance_menu_shows_tools_and_preserves_live_rounds() {
     game.key('l').unwrap();
     screens(&game, |lang, screen| {
         for hint in [
-            lang.text("탄피 배출", "Eject spent casing"),
+            lang.text("탄피 제거", "Eject spent casing"),
             lang.text("흑색화약 세척과 윤활", "Clean blackpowder and lubricate"),
             lang.text("정비 가능", "Ready for maintenance"),
             "1.00s",
@@ -783,12 +799,12 @@ fn split_armor_lists_every_group_of_parts() {
     for (id, ko, en) in [
         (
             vest,
-            "몸통 100%/13  양팔·양다리 40%/6",
+            "상체 100%/13  양팔·양다리 40%/6",
             "Torso 100%/13  Arms·Legs 40%/6",
         ),
         (
             suit,
-            "몸통·양팔 90%/5  양다리 30%/0",
+            "상체·양팔 90%/5  양다리 30%/0",
             "Torso·Arms 90%/5  Legs 30%/0",
         ),
     ] {
@@ -1237,7 +1253,7 @@ fn a_cleaning_tool_opens_the_gun_fault_list() {
     game.key('l').unwrap();
     shows(
         &game,
-        &[("탄피 배출", "Eject spent casing"), ("1.00s", "1.00s")],
+        &[("탄피 제거", "Eject spent casing"), ("1.00s", "1.00s")],
     );
 }
 

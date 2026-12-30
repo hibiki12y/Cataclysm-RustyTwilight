@@ -144,7 +144,10 @@ pub struct AttackNotice<'w> {
     pub attacker: &'w str,
     pub attack: &'w str,
     pub name: &'static AttackText,
+    /// `%s` in it stands for the name of `subject`.
     pub line: Option<&'w AttackText>,
+    /// The species that the line is about, mostly the attacker.
+    pub subject: &'w str,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -158,6 +161,13 @@ pub(in crate::world) struct SavedNotice {
         skip_serializing_if = "Option::is_none"
     )]
     line: Option<AttackText>,
+    /// The species that the line is about, if it is not the attacker.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    subject: Option<String>,
 }
 
 /// A long wait keeps only the newest ones.
@@ -731,6 +741,7 @@ impl<'a> World<'a> {
                     attacker: def.id.clone(),
                     attack: attack.id.clone(),
                     line,
+                    subject: None,
                 });
             }
             return (NamedTurn::Acted, true);
@@ -747,6 +758,22 @@ impl<'a> World<'a> {
         actor.edit_attack(id, |state| state.ready_at = ready_at);
     }
 
+    /// Tell the survivor what the attack of this turn did to the monster at
+    /// `index`, if it is in sight.
+    pub(super) fn notice_about(&mut self, turn: &Turn<'_>, index: usize, line: AttackText) {
+        let Some(caster) = self.monster_index(turn.slot) else {
+            return;
+        };
+        if self.can_see(self.zombies[index].position) {
+            self.notice(SavedNotice {
+                attacker: self.zombies[caster].kind.id().to_owned(),
+                attack: turn.attack.id.clone(),
+                line: Some(line),
+                subject: Some(self.zombies[index].kind.id().to_owned()),
+            });
+        }
+    }
+
     fn notice(&mut self, notice: SavedNotice) {
         if let Some(state) = &mut self.tactics {
             if state.notices.len() == NOTICES {
@@ -759,11 +786,14 @@ impl<'a> World<'a> {
     fn read_notice<'w>(&self, saved: &'w SavedNotice) -> Option<AttackNotice<'w>> {
         let def = self.map.catalog().monster_definition(&saved.attacker)?;
         let (rule, _) = self.named_rule(def, &saved.attack)?;
+        let subject = saved.subject.as_ref().unwrap_or(&saved.attacker);
+        self.map.catalog().monster_definition(subject)?;
         Some(AttackNotice {
             attacker: &saved.attacker,
             attack: &saved.attack,
             name: &rule.name,
             line: saved.line.as_ref(),
+            subject,
         })
     }
 
@@ -983,11 +1013,23 @@ pub(super) mod tests {
     }
 
     /// Two rules for one attack would hide each other, and a rule of a wave
-    /// that is not open could never be used.
+    /// that is not open could never be used. Rules may share a data type as
+    /// long as no attack of the base game fits more than one of them.
     #[test]
     fn every_rule_is_unique_and_open() {
+        let (data, _) = crate::catalog::checkout::checkout();
+        for def in data.monster_definitions() {
+            for attack in def.tactics.declared.values() {
+                let fits = NAMED.iter().filter(|r| {
+                    matches!(r.handles, Handles::Actor(a) if attack.actor.as_deref() == Some(a))
+                        && (r.accepts)(data, def, attack)
+                });
+                assert!(fits.count() <= 1, "{} {}", def.id, attack.id);
+            }
+        }
         for (i, rule) in NAMED.iter().enumerate() {
-            assert!(NAMED[i + 1..].iter().all(|r| r.handles != rule.handles));
+            let twin = NAMED[i + 1..].iter().any(|r| r.handles == rule.handles);
+            assert!(!twin || matches!(rule.handles, Handles::Actor(_)));
             assert!(Wave::CURRENT.reaches(rule.wave), "{:?}", rule.handles);
             if let Handles::Id(id) = rule.handles {
                 assert_eq!(SpecialAttack::from_bn_id(id), None, "{id} has two rules");

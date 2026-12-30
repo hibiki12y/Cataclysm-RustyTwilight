@@ -168,7 +168,7 @@ fn inspection(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
     let Ok(data) = world.map().catalog().vehicle_catalog() else {
         return list;
     };
-    let name = lang.scenario_vehicle_name(world, v);
+    let name = lang.vehicle_name(world, v);
     list.title = format!("{} · {name}", list.title);
     let mut mounts = BTreeMap::new();
     for (i, p) in v.parts.iter().enumerate() {
@@ -271,7 +271,7 @@ fn inspection(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
     if let Some((used, total)) = world.vehicle_storage(v.id).filter(|&(_, total)| total > 0) {
         summary.push(format!(
             "{} {:.2}/{:.2} L",
-            tr("짐칸", "Cargo"),
+            tr("화물", "Cargo"),
             used as f64 / 1000.0,
             total as f64 / 1000.0
         ));
@@ -299,16 +299,16 @@ fn inspection(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
     }
     if let Some(index) = menu.row.and_then(|row| mount_index(v, row)) {
         if world.can_label_vehicle(v.id) {
-            list.action('e', tr("이름 변경", "Rename vehicle"));
+            list.action('e', tr("차량 이름 변경", "Rename vehicle"));
             list.action('a', tr("표식 변경", "Relabel mount"));
         }
         for (key, label) in [
             ('i', tr("설치", "Install")),
             ('r', tr("수리", "Repair")),
-            ('m', tr("고장 수리", "Mend")),
+            ('m', tr("보수", "Mend")),
             ('o', tr("분리", "Remove")),
-            ('f', tr("보충", "Refill")),
-            ('s', tr("액체 빼기", "Siphon")),
+            ('f', tr("다시 채우기", "Refill")),
+            ('s', tr("흡인", "Siphon")),
         ] {
             if work_at(game, v, index, key).is_some() {
                 list.action(key, label);

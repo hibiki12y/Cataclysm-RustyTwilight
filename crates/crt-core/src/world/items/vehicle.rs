@@ -61,6 +61,10 @@ impl World<'_> {
             "temporary item cannot enter vehicle cargo"
         );
         ensure!(!self.fuse_burning(id), "a burning fuse cannot be stowed");
+        ensure!(
+            !self.holds_standing_drink(id),
+            "an open drink cannot be stowed"
+        );
         let item = self.instance(id).context("unknown cargo")?;
         ensure!(
             !item.equipped && item.position.map_or(true, |p| self.can_access_items(p)),
@@ -72,7 +76,15 @@ impl World<'_> {
     /// The move of [`Self::store_cargo`] for a caller that has checked reach.
     pub(in crate::world) fn shelve(&mut self, id: u64) {
         let at = self.instance(id).and_then(|item| item.position);
-        self.spill_bucket(id, at.unwrap_or(self.player));
+        let at = at.unwrap_or(self.player);
+        self.spill_bucket(id, at);
+        if self.holds_standing_drink(id) {
+            self.spill_drink(id, at);
+        }
+        self.shelve_upright(id);
+    }
+    /// [`Self::shelve`] into the hands of a resident, which spill nothing.
+    pub(in crate::world) fn shelve_upright(&mut self, id: u64) {
         self.items.isolate(id);
         let mut batch = self.items.remove_batch(id).expect("isolated batch");
         if batch.position.take().is_none() {

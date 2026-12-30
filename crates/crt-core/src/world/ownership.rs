@@ -219,6 +219,7 @@ impl World<'_> {
     pub fn theft_target(&self, action: Action) -> Option<u64> {
         let id = match action {
             Action::Pickup(id)
+            | Action::EquipPickup(id, _)
             | Action::Consume(id)
             | Action::ConsumeAnyway(id)
             | Action::ToggleInstance(id) => id,

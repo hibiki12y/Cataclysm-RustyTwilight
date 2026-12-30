@@ -118,7 +118,7 @@ fn negative_scan_and_unpowered_devices() {
     );
     select(&mut game, "bio_blood_anal");
     game.key('.').unwrap();
-    results(&game, "검출된 효과 없음", "No effects.");
+    results(&game, "효과 없음.", "No effects.");
     assert_eq!(game.mission.world.bionic_power_j(), 99_900);
     assert_eq!(game.mission.world.elapsed_moves(), 0);
     for id in ["bio_blood_anal", "bio_alarm"] {
@@ -239,7 +239,7 @@ fn electrosense_marks_a_contact_without_identifying_or_targeting_it() {
         assert_eq!(
             view.inspect(&game.mission, at),
             language.text(
-                "전기를 띤 생물의 기척이 느껴집니다.",
+                "전자기 개체가 있는게 느껴집니다.",
                 "You sense an electric critter."
             )
         );
@@ -257,7 +257,8 @@ fn electrosense_marks_a_contact_without_identifying_or_targeting_it() {
         }
     }
 
-    game.key('*').unwrap();
+    // The survivor has no gun, so the fire key would not open the sight.
+    game.begin_aim(None).unwrap();
     for _ in 0..=game.mission.world.monsters().len() {
         assert_ne!(game.aim.unwrap().target, at);
         game.key(']').unwrap();
@@ -533,16 +534,13 @@ fn drone_operator_links_the_unfolded_drone_and_restores_both_ends() {
         })
         .expect("the carried delivery drone");
     let row = crate::controls::uses::row(&drone).unwrap();
-    let pad = Direction::ALL
-        .into_iter()
-        .filter_map(|dir| world.player().neighbor(dir))
-        .find(|&at| world.clone().unfold_item(drone.item, at).is_ok())
-        .expect("a free landing pad");
+    // BN `unfold_vehicle_iuse` asks nothing, puts the vehicle under the
+    // survivor and returns to the map.
+    let pad = world.player();
     game.open_panel("use-item").unwrap();
     game.pick("use-item", row, '.').unwrap();
-    game.move_cursor(pad).unwrap();
-    game.key('.').unwrap();
-    game.key('\u{1b}').unwrap();
+    assert_eq!(game.mode, crate::controls::Mode::Move);
+    let mut game = reload(&game);
     let world = &game.mission.world;
     assert!(world.instance(drone.item).is_none());
     let vehicle = world.vehicle_at(pad).unwrap();
@@ -564,4 +562,44 @@ fn drone_operator_links_the_unfolded_drone_and_restores_both_ends() {
     assert!(game.mission.world.remote_vehicle().is_none());
     assert!(!game.mission.world.vehicle(id).unwrap().engine_on);
     assert_eq!(game.mission.world.bionic_power_j(), reserve - 1_000);
+}
+
+/// What: a use that asks for a direction returns to the map when it is done,
+/// and Esc on the question leaves the item alone. Why: BN closes every menu
+/// before it acts; the use list stayed open. How: place a brazier in a new
+/// world with the direction key only, then load the save.
+#[test]
+fn a_use_with_a_direction_ends_on_the_map() {
+    let mut game = equipped("evacuee", "drone_op", &[]);
+    let world = &mut game.mission.world;
+    let kind = world.map().catalog().item_kind("brazier").unwrap();
+    let brazier = world.give_starting_item(kind).unwrap();
+    let (key, at) = "hjklyubn"
+        .chars()
+        .find_map(|key| {
+            let way = crate::controls::direction_for_key(key)?;
+            let at = world.player().neighbor(way)?;
+            let free = world.clone().deploy_furniture(brazier, at).is_ok();
+            free.then_some((key, at))
+        })
+        .expect("a free square");
+    let uses = game.mission.world.item_uses();
+    let used = uses.iter().find(|it| it.item == brazier).unwrap();
+    let row = crate::controls::uses::row(used).unwrap();
+    for (key, placed) in [('\u{1b}', false), (key, true)] {
+        game.open_panel("use-item").unwrap();
+        game.pick("use-item", row, '.').unwrap();
+        assert!(game.choosing_use_square());
+        game.key(key).unwrap();
+        assert!(!game.choosing_use_square());
+        assert_eq!(game.mission.world.instance(brazier).is_none(), placed);
+        if placed {
+            assert_eq!(game.mode, crate::controls::Mode::Move);
+        } else {
+            game.cancel();
+        }
+    }
+    let cell = game.mission.world.map().at(at).unwrap();
+    assert!(cell.furniture.is_some());
+    reload(&game);
 }

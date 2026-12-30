@@ -1,10 +1,16 @@
 //! Direction prompts are free. After a choice use the original operation so a
 //! door, a pickup, a peek and a job all have their usual history and costs.
+pub(crate) mod dispose;
 mod examine;
+mod ledge;
 mod liquid;
+mod nanofab;
+mod question;
 mod smash;
+mod stations;
 mod targets;
 mod trap;
+mod vessels;
 
 #[cfg(test)]
 mod tests;
@@ -61,6 +67,7 @@ pub(crate) const EXAMINE: PanelDef = PanelDef {
     // The driver examines the controls on their own tile, even in motion.
     available: |game| {
         (ADJACENT.available)(game)
+            || game.panel.dispose.is_some() && !game.mission.phase.finished()
             || game.mission.scenario_world()
                 && !game.mission.phase.finished()
                 && game.mission.world.boarded_vehicle().is_some()
@@ -87,6 +94,13 @@ pub(crate) const SMASH: PanelDef = PanelDef {
     ..ADJACENT
 };
 
+/// BN `drop_in_direction`: the square comes before the list.
+pub(crate) const DROP: PanelDef = PanelDef {
+    id: "drop_adj",
+    label: ("옆 칸에 놓기", "Drop in an adjacent tile"),
+    ..ADJACENT
+};
+
 pub(crate) const PICKUP: PanelDef = PanelDef {
     id: "pickup",
     label: ("지정한 칸에서 줍기", "Pick up from a square"),
@@ -110,7 +124,7 @@ impl PanelMenu {
     fn adjacent_prompt(&self) -> bool {
         matches!(
             self.id.as_str(),
-            "examine" | "peek" | "pickup" | "jump" | "smash"
+            "examine" | "peek" | "pickup" | "jump" | "smash" | "drop_adj"
         )
     }
 
@@ -149,6 +163,12 @@ impl PanelMenu {
     }
 
     pub(in crate::controls) fn valid_interaction(&self, game: &Session) -> bool {
+        if let Some(disposal) = &self.dispose {
+            return self.id == EXAMINE.id
+                && self.pages.is_empty()
+                && self.cursor.is_none()
+                && disposal.valid(game, self);
+        }
         if !self.adjacent_prompt() {
             return true;
         }
@@ -180,9 +200,15 @@ impl PanelMenu {
                 && world.map().at(at).is_some()
                 && (self.id == EXAMINE.id
                     && (liquid::valid_path(game, self, at)
+                        || ledge::valid_drop(game, self, at)
                         || examine::valid_climb(game, self, at)
                         || examine::valid_fire_fold(game, self, at)
-                        || examine::valid_hack_tools(game, self, at))
+                        || examine::valid_hack_tools(game, self, at)
+                        || question::valid_no_swipe(game, self, at)
+                        || question::valid_again(game, self, at)
+                        || stations::valid_managing(game, self, at)
+                        || stations::valid_loading(game, self, at)
+                        || nanofab::valid_recipes(game, self, at))
                     || self.id == JUMP.id
                         && leap(game, at)
                             .is_some_and(|offer| offer.plan.is_ok_and(|p| p.note.is_some())))
@@ -221,9 +247,9 @@ impl Session<'_> {
     pub(in crate::controls) fn begin_interaction(&mut self, id: &str) -> Result<()> {
         let manual = id.strip_suffix("_manual");
         match manual.unwrap_or(id) {
-            "compare" => self.begin(PANEL.id, 0, Deed::Act('i')),
             id @ ("examine" | "pickup" | "jump") => self.begin_adjacent(id, manual.is_none()),
             "peek" | "listitems" => self.open_panel(id),
+            "drop_adj" => self.begin_drop_adjacent(),
             _ => bail!("unknown interaction"),
         }
     }
@@ -249,13 +275,18 @@ impl Session<'_> {
     pub(crate) fn choosing_adjacent(&self) -> bool {
         self.panel()
             .is_some_and(|m| m.cursor.is_some() && m.adjacent_prompt())
+            || self.choosing_use_square()
     }
 
     pub(in crate::controls) fn adjacent_key(&mut self, key: char) -> Result<()> {
         let here = self.mission.world.player();
         let at = match key {
+            '\u{1b}' if self.choosing_use_square() => {
+                self.examine_message("아무것도 하지 않습니다.", "Never mind.");
+                return Ok(());
+            }
             '\u{1b}' if self.panel.id == EXAMINE.id || self.panel.id == SMASH.id => {
-                self.examine_message("그만둡니다.", "Never mind.");
+                self.examine_message("아무것도 하지 않습니다.", "Never mind.");
                 return Ok(());
             }
             '\u{1b}' => {
@@ -269,6 +300,7 @@ impl Session<'_> {
                     .neighbor(dir)
                     .filter(|&at| self.mission.world.map().at(at).is_some())
                 else {
+                    ensure!(!self.choosing_use_square(), "outside the map");
                     return self.adjacent_edge(dir);
                 };
                 at
@@ -288,14 +320,18 @@ impl Session<'_> {
         );
         if world.vehicle_wall(world.player(), at) {
             self.decline_interaction(
-                "차량 벽 너머로는 손이 닿지 않습니다.",
+                "차량 외벽 너머로 손을 뻗을 수 없습니다.",
                 "You can't reach through that vehicle's wall.",
             );
             return Ok(());
         }
+        if self.choosing_use_square() {
+            return self.use_on_square(at);
+        }
         match self.panel.id.as_str() {
             "jump" => self.jump_at(at, None),
             "smash" => self.smash_at(at),
+            "drop_adj" => self.drop_at(at),
             "pickup" => self.pickup_at(at),
             "peek" => {
                 if let Some(block) = world.peek_block(at) {
@@ -369,6 +405,17 @@ impl Session<'_> {
         self.jump_at(at, Some(row))
     }
 
+    fn begin_drop_adjacent(&mut self) -> Result<()> {
+        if self.mission.world.mutation_powered("SHELL2") {
+            self.decline_interaction(
+                "껍질 안에 있는 동안엔 다른 타일에 무언가를 버릴 수 없습니다.",
+                "You can't drop things to another tile while you're in your shell.",
+            );
+            return Ok(());
+        }
+        self.open_panel(DROP.id)
+    }
+
     fn pickup_at(&mut self, at: Point) -> Result<()> {
         let world = &self.mission.world;
         if world.is_riding()
@@ -407,7 +454,7 @@ impl Session<'_> {
             if let Some(npc) = world.npc_at(at) {
                 if world.is_riding() {
                     self.decline_interaction(
-                        "탄 채로는 할 수 없습니다.",
+                        "탑승 중에는 할 수 없습니다.",
                         "You cannot do that while mounted.",
                     );
                     return Ok(());
@@ -418,7 +465,7 @@ impl Session<'_> {
                 if world.is_riding() && !world.ridden_animal().is_some_and(|mount| mount.is_mech())
                 {
                     self.decline_interaction(
-                        "동물에 탄 채로는 차량을 조작할 수 없습니다.",
+                        "탑승 중에는 차량과 상호작용할 수 없습니다.",
                         "You cannot interact with a vehicle while mounted.",
                     );
                     return Ok(());
@@ -483,6 +530,9 @@ fn leap(game: &Session, at: Point) -> Option<Offer> {
 
 fn adjacent_list(game: &Session, menu: &PanelMenu, language: Language) -> ListPanel {
     let tr = |ko, en| language.text(ko, en);
+    if let Some(disposal) = &menu.dispose {
+        return dispose::list(game, disposal, language);
+    }
     if menu.examined_npc().is_some() {
         return community::examine::list(game, menu, language);
     }
@@ -500,14 +550,12 @@ fn adjacent_list(game: &Session, menu: &PanelMenu, language: Language) -> ListPa
     }
     let Some(at) = menu.examined_square() else {
         let (id, title) = match menu.id.as_str() {
-            "jump" => (
-                JUMP.id,
-                tr("어디를 뛰어넘으시겠습니까?", "Jump across where?"),
-            ),
-            "peek" => (PEEK.id, tr("어디를 엿보시겠습니까?", "Peek where?")),
-            "smash" => (SMASH.id, tr("어디를 강타하시겠습니까?", "Smash where?")),
-            "pickup" => (PICKUP.id, tr("어디에서 주우시겠습니까?", "Pickup where?")),
-            _ => (EXAMINE.id, tr("어디를 조사하시겠습니까?", "Examine where?")),
+            "jump" => (JUMP.id, tr("어디로 뛰어넘습니까?", "Jump across where?")),
+            "peek" => (PEEK.id, tr("어디를 엿봅니까?", "Peek where?")),
+            "smash" => (SMASH.id, tr("어디를 부숩니까?", "Smash where?")),
+            "drop_adj" => (DROP.id, tr("어디에 떨어트립니까?", "Drop where?")),
+            "pickup" => (PICKUP.id, tr("어디의 물품을 줍습니까?", "Pickup where?")),
+            _ => (EXAMINE.id, tr("어디를 조사합니까?", "Examine where?")),
         };
         return ListPanel::new(id, title);
     };
@@ -664,7 +712,7 @@ fn nearby_tabs(
                 };
                 list.whole_action('o', label);
                 if menu.edit.is_none() && !menu.filter.is_empty() {
-                    list.whole_action('r', language.text("검색 초기화", "Reset filter"));
+                    list.whole_action('r', language.text("필터 초기화", "Reset filter"));
                 }
             }
             if tabs.len() > 1 {

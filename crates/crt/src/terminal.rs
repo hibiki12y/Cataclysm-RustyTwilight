@@ -1,3 +1,5 @@
+mod travel;
+
 use std::io::{self, IsTerminal, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -15,7 +17,10 @@ use crossterm::{execute, queue};
 use crate::client::slots::{Slots, Storage};
 use crate::client::{self, keys, Command, Desk, Input, Reply};
 use crate::controls::{Mode, Session};
-use crate::view::{actions::ActionItem, Language, View, MIN_COLS, MIN_ROWS};
+use crate::view::{
+    actions::{has_twin, ActionItem},
+    Language, View, MIN_COLS, MIN_ROWS,
+};
 
 /// What selecting a row in a local overlay does.
 #[derive(Clone, Debug, PartialEq)]
@@ -32,11 +37,14 @@ struct Entry {
     pick: Pick,
 }
 
-impl From<ActionItem> for Entry {
-    fn from(item: ActionItem) -> Self {
+impl Entry {
+    fn action(item: ActionItem, pickup: bool, twin: bool) -> Self {
         // A list without a key of its own opens from here.
         let key = match item.key {
             Some('\u{8}') => '←',
+            // W wears and w wields. The pickup list also assigns upper-
+            // and lowercase letters to different rows.
+            Some(key) if pickup || twin => key,
             Some(key) => key.to_ascii_uppercase(),
             None => ' ',
         };
@@ -59,6 +67,21 @@ struct Actions {
 impl Actions {
     fn new(language: Language, session: &Session) -> Self {
         let mut entries = language.choices(session);
+        if let Some(pick) = travel::preview(session) {
+            let label = if session.at_travel_destination() {
+                language.text("목적지로 출발 확인", "Confirm travel to destination")
+            } else {
+                language.text("목적지까지 경로 미리보기", "Preview route to destination")
+            };
+            entries.insert(
+                0,
+                ActionItem {
+                    key: Some('W'),
+                    label: label.into(),
+                    pick,
+                },
+            );
+        }
         if !session.editing()
             && !session.conversation_prompt()
             && matches!(
@@ -75,7 +98,13 @@ impl Actions {
         }
         Self {
             title: language.text("F1   행동 선택", "F1   CHOOSE AN ACTION"),
-            entries: entries.into_iter().map(Entry::from).collect(),
+            entries: entries
+                .iter()
+                .map(|item| {
+                    let twin = item.key.is_some_and(|key| has_twin(key, &entries));
+                    Entry::action(item.clone(), session.menu.pickup.is_some(), twin)
+                })
+                .collect(),
             index: 0,
         }
     }
@@ -272,7 +301,22 @@ fn request(
     {
         return Some(Command::Key { key: '\u{15}' });
     }
-    input(key.code).map(|key| Command::Press { key })
+    let code = match key.code {
+        KeyCode::Tab | KeyCode::BackTab
+            if !session.editing()
+                && session.menu.pickup.as_ref().is_some_and(|p| {
+                    p.choose_cargo().is_none() && p.overflow.is_none() && p.extended.is_none()
+                }) =>
+        {
+            if key.code == KeyCode::BackTab || key.modifiers.contains(KeyModifiers::SHIFT) {
+                KeyCode::PageUp
+            } else {
+                KeyCode::PageDown
+            }
+        }
+        code => code,
+    };
+    input(code).map(|key| Command::Press { key })
 }
 
 /// The key that answered a question, until it is released. Most terminals
@@ -314,6 +358,9 @@ impl Answered {
 #[derive(Default)]
 struct Keyboard {
     actions: Option<Actions>,
+    walk: Option<client::walk::Walk>,
+    /// The highlighted travel answer. No is always selected at first.
+    travel_yes: bool,
     answered: Option<Answered>,
     /// An event that was read to understand the one before it.
     ahead: Option<Event>,
@@ -373,10 +420,19 @@ impl Keyboard {
         if self.held(key, waited, next)? {
             return Ok(None);
         }
+        if let Some(question) = self.travel_question(session) {
+            return Ok(self.travel_answer(question, key, size));
+        }
+        if key.code == KeyCode::Char('W') && self.actions.is_none() && !too_small(size) {
+            if let Some(cmd) = travel::preview(session) {
+                return Ok(travel::plain_press(key).then_some(cmd));
+            }
+        }
         let cmd = request(key, &mut self.actions, session, language, size);
-        // Every command closes an open question.
-        let asked = session.question.filter(|_| cmd.is_some());
-        self.answered = asked.map(|_| Answered::by(key));
+        // A held c can reach the next sleep question in the same keypress.
+        let answered = session.question.is_some() && cmd.is_some()
+            || matches!(&cmd, Some(Command::Press { key: Input::Char(ch) }) if session.sleep_shortcut(*ch).is_some());
+        self.answered = answered.then(|| Answered::by(key));
         Ok(cmd)
     }
 }
@@ -559,7 +615,7 @@ fn interact<'a>(
     execute!(out, EnterAlternateScreen, Hide, DisableLineWrap)?;
     let mut keyboard = Keyboard::default();
     let mut slots = Slots::new(storage.manual.path);
-    let mut walk = None;
+    let mut idle = Duration::ZERO;
     loop {
         let size @ (cols, rows) = terminal::size()?;
         let frame = if too_small(size) {
@@ -570,7 +626,7 @@ fn interact<'a>(
         } else if let Some(menu) = &keyboard.actions {
             menu.frame(view.language, rows)
         } else {
-            view.frame(session, cols, rows)
+            keyboard.play_frame(&view, session, cols, rows)
         };
         queue!(out, MoveTo(0, 0), Clear(ClearType::All))?;
         out.write_all(frame.replace('\n', "\r\n").as_bytes())?;
@@ -578,17 +634,16 @@ fn interact<'a>(
 
         // Presses that arrived during the last command were not waited for.
         let ready = Instant::now();
-        // A car that drives itself takes the next turn when no key comes.
-        let driving = session.autodriving().is_some()
-            && session.question.is_none()
-            && keyboard.actions.is_none()
-            && slots.selected.is_none()
-            && !too_small(size);
-        let cmd = match keyboard.ahead.take() {
-            None if driving && !event::poll(TICK)? && !lost.load(Ordering::Relaxed) => {
+        // A queued input always wins, even when the next step is due now.
+        let wait = keyboard.stride_delay(session, &slots, size, ready);
+        let cmd = match (keyboard.ahead.take(), wait) {
+            (None, Some(delay)) if !event::poll(delay)? && !lost.load(Ordering::Relaxed) => {
+                // A timed step is not a new keypress. Count the whole wait
+                // between keys when filtering a held answer.
+                idle += ready.elapsed();
                 Command::Stride {}
             }
-            event => {
+            (event, _) => {
                 let event = match event {
                     Some(event) => event,
                     None => match next_event(&lost)? {
@@ -603,7 +658,7 @@ fn interact<'a>(
                     flip_language(&mut view, &mut keyboard.actions, session);
                     continue;
                 }
-                let waited = ready.elapsed();
+                let waited = std::mem::take(&mut idle) + ready.elapsed();
                 let next = |limit| event::poll(limit)?.then(event::read).transpose();
                 match keyboard.command(key, waited, next, session, view.language, size)? {
                     Some(cmd) => cmd,
@@ -614,7 +669,7 @@ fn interact<'a>(
         // The next frame says that a key was refused. Replays report an error.
         let desk = Desk {
             slots: &mut slots,
-            walk: &mut walk,
+            walk: &mut keyboard.walk,
             storage: &mut *storage,
         };
         busy.store(true, Ordering::Relaxed);
@@ -658,6 +713,56 @@ mod tests {
             Command::Key { key } => Some(key),
             other => panic!("{code:?} was {other:?}"),
         }
+    }
+
+    /// Tab and Backtab turn pickup pages. Exercise the actual terminal
+    /// events and make sure a filter draft never receives a page command.
+    #[test]
+    fn terminal_pickup_tabs_only_turn_open_pages() {
+        use crate::client::tests::shelter;
+
+        let mut game = shelter();
+        let tab = |game: &Session, code| {
+            request(
+                KeyEvent::new(code, KeyModifiers::NONE),
+                &mut None,
+                game,
+                Language::En,
+                (MIN_COLS, MIN_ROWS),
+            )
+        };
+        assert!(tab(&game, KeyCode::Tab).is_none());
+        let world = &mut game.mission.world;
+        let at = crt_core::Direction::ALL
+            .into_iter()
+            .filter_map(|dir| world.player().neighbor(dir))
+            .find(|&at| world.can_drop_at(at) && world.map().standing_cost(at).is_some())
+            .unwrap();
+        world.place_single_by_id(at, "rock").unwrap();
+        assert!(!world.manual_pickup());
+        game.key('g').unwrap();
+        assert_eq!(game.mode, Mode::Nearby);
+        assert!(game.menu.pickup.is_none());
+        game.cancel();
+        game.scenario_action("pickup").unwrap();
+        assert!(game.menu.pickup.is_some());
+        let menu = Actions::new(Language::En, &game);
+        for key in ["l", "h", "w", "W"] {
+            assert!(menu.entries.iter().any(|entry| entry.key == key));
+        }
+        assert_eq!(
+            tab(&game, KeyCode::Tab),
+            Some(Command::Press {
+                key: Input::PageDown
+            })
+        );
+        assert_eq!(
+            tab(&game, KeyCode::BackTab),
+            Some(Command::Press { key: Input::PageUp })
+        );
+        game.key('/').unwrap();
+        assert!(tab(&game, KeyCode::Tab).is_none());
+        assert!(tab(&game, KeyCode::BackTab).is_none());
     }
 
     /// Ctrl+U clears only the V draft. Esc after clearing must restore
@@ -811,6 +916,40 @@ mod tests {
         assert_eq!(game.question, None);
         assert_eq!((game.mode, game.mobility.play), (Mode::Mobility, true));
         assert_eq!(esc(&game), None);
+    }
+
+    /// Holding c must not answer a second sleep question after the next
+    /// half hour. Send consecutive terminal events through the real keyboard.
+    #[test]
+    fn sleep_shortcuts_do_not_repeat_at_the_next_question() {
+        use crate::client::tests::{shelter, Table};
+        let mut game = shelter();
+        let mut table = Table::new(&game);
+        table.done(Command::Action { id: "sleep".into() }, &mut game);
+        table.press(Input::Enter, &mut game);
+        table.press(Input::Enter, &mut game);
+        let mut keyboard = Keyboard::default();
+        let mut send = |key, game: &mut Session<'static>| {
+            keyboard
+                .command(
+                    KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE),
+                    Duration::from_millis(40),
+                    |_| Ok(None),
+                    game,
+                    Language::En,
+                    (MIN_COLS, MIN_ROWS),
+                )
+                .unwrap()
+        };
+        let first = send('c', &mut game).unwrap();
+        table.done(first, &mut game);
+        assert!(send('c', &mut game).is_none());
+        let stop = send('S', &mut game).unwrap();
+        table.done(stop, &mut game);
+        assert_eq!(
+            game.commands(),
+            "{sleep:1:.}{sleep-question:2:.}{sleep-question:1:.}"
+        );
     }
 
     /// A terminal sends a held key as many presses: one, a long pause, then

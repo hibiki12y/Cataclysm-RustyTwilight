@@ -128,7 +128,7 @@ impl<'a> World<'a> {
         Ok(())
     }
 
-    pub(super) fn knows_style(&self, id: &str) -> bool {
+    pub fn knows_style(&self, id: &str) -> bool {
         self.arts
             .as_ref()
             .is_some_and(|arts| arts.known.contains(id))
@@ -144,6 +144,15 @@ impl<'a> World<'a> {
         let arts = self.arts.as_mut().context("martial arts disabled")?;
         ensure!(arts.known.insert(id.to_owned()), "style already known");
         Ok(())
+    }
+
+    /// The style that a carried manual teaches.
+    pub fn martial_manual(&self, id: u64) -> Option<&'a MartialStyle> {
+        self.arts.as_ref()?;
+        let book = self.instance(id).filter(|it| it.position.is_none())?;
+        let data = self.map.catalog();
+        let style = data.definition_for_item(book.kind)?.martial_art.as_deref();
+        data.martial_style(style?)
     }
 
     /// Read a carried manual for one chapter. An interrupted chapter
@@ -173,14 +182,14 @@ impl<'a> World<'a> {
             !self.studying_style(&style.id),
             "already studying this style with a teacher"
         );
-        let timed = self.rpg_traits_enabled() || self.memory_coprocessor().is_some();
+        let timed = self.reads_at_own_pace() || self.memory_coprocessor().is_some();
         let moves = u32::from(def.study_minutes.unwrap_or(10))
             .checked_mul(self.reading_minute(0))
             .context("study time overflow")?;
         let start = self.elapsed_moves;
         self.reset_aim();
         self.running = false;
-        self.advance_tending_activity(moves)?;
+        self.restful(|w| w.advance_tending_activity(moves))?;
         let learned = self.hp > 0
             && self.damage_taken == 0
             && self.blocked_damage == 0
@@ -669,7 +678,7 @@ impl<'a> World<'a> {
         let data = self.map.catalog();
         let mut known = initial.known.clone();
         let mut spent = 0_u64;
-        let timed = self.rpg_traits_enabled();
+        let timed = self.reads_at_own_pace();
         ensure!(
             if timed {
                 saved.study_moves.keys().eq(saved.manuals.iter())

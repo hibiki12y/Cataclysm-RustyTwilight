@@ -18,8 +18,10 @@ pub(super) use fluid::NativeFluids;
 pub use fluid::{FluidOmt, FluidStats};
 mod fungal_terrain;
 mod grid;
+mod joins;
 mod network;
 mod overhead;
+pub use joins::{GridJoin, GridKind, GRID_WAYS};
 pub use network::WirePlan;
 pub(super) use network::{Circuits, Wiring};
 pub(super) mod processing;
@@ -39,7 +41,7 @@ use crate::{
     catalog::ActiveSpecial,
     crafting::{Consumption, RecipeCatalog},
     random::Random,
-    Calendar, Cell, Device, Map, Point, MOVES_PER_TURN,
+    Calendar, Catalog, Cell, Device, Map, Point, MOVES_PER_TURN,
 };
 pub use activities::BuildActivity;
 pub use construction::{
@@ -49,8 +51,9 @@ pub use construction::{
 pub(in crate::world) use crops::{epoch, epochs, growable, BnPlant};
 pub use crops::{Before, Crop, CropStage, Fertilizer, Taint};
 pub use grid::GridPower;
+pub use processing::{furnaces::FurnaceState, vats::VesselView, ProcessingKind};
 pub use sites::{BuildSite, Reclaimed, SiteReport};
-pub use smash::Collapse;
+pub use smash::{Collapse, Struck};
 
 const SECOND: u64 = MOVES_PER_TURN as u64;
 
@@ -115,6 +118,10 @@ struct Site {
     /// the timer of the definition.
     #[serde(skip)]
     start_timers: BTreeMap<u32, u64>,
+    /// Loading only. What the start itself changed, such as a wall that gave
+    /// way to a vehicle: the fresh map has it already, and so has the save.
+    #[serde(skip)]
+    start_changes: BTreeMap<u32, Edit>,
     /// The size of a floor that the work made where no map describes one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bare: Option<(u16, u16)>,
@@ -147,6 +154,19 @@ impl Tile {
             terrain: cell.terrain.id.clone(),
             furniture: cell.furniture.map(|d| d.id.clone()),
         }
+    }
+
+    fn cell<'a>(&self, data: &'a Catalog) -> Result<Cell<'a>> {
+        Ok(Cell {
+            terrain: data
+                .terrain(&self.terrain)
+                .context("unknown built terrain")?,
+            furniture: self
+                .furniture
+                .as_deref()
+                .map(|name| data.furniture(name).context("unknown installed furniture"))
+                .transpose()?,
+        })
     }
 }
 
@@ -651,6 +671,25 @@ impl<'a> World<'a> {
             furniture: None,
         };
         self.edit_floor(zone, at, cell)?;
+        self.invalidate_visibility();
+        self.refresh_senses();
+        Ok(())
+    }
+
+    /// Put a piece of furniture on the active floor, as a construction does.
+    /// Client tests examine a machine without building it first.
+    #[cfg(feature = "test-fixtures")]
+    #[doc(hidden)]
+    pub fn place_test_furniture(&mut self, at: Point, furniture: &str) -> Result<()> {
+        let data = self.map.catalog();
+        let cell = Cell {
+            terrain: self.map.at(at).context("fixture outside map")?.terrain,
+            furniture: Some(
+                data.furniture(furniture)
+                    .context("missing fixture furniture")?,
+            ),
+        };
+        self.edit_site(at, cell);
         self.invalidate_visibility();
         self.refresh_senses();
         Ok(())

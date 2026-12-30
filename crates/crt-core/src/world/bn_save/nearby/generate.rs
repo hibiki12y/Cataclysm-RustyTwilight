@@ -2,8 +2,11 @@
 //! the rest is drawn again from it and the seed of the game, on every load alike. A save
 //! holds only that seed and the list of the areas that were drawn during play.
 
+mod lifts;
 mod missions;
 mod scenario;
+
+pub use lifts::LiftFloor;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -43,6 +46,14 @@ pub(in crate::world) struct Atlas {
     #[serde(skip)]
     scenario: Option<crate::overmap::geography::ScenarioMap>,
     ids: Vec<String>,
+    /// Open sides of linear sewers by their full BN id. Earlier imports have
+    /// no such connections and must redraw the same ground as before.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    sewers: BTreeMap<String, [bool; 4]>,
+    /// Track directions come from the BN ids. Without this marker an older
+    /// import must still draw open ground where its survivor could stand.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    subways: bool,
     /// Overmap x, overmap y and height, with pairs of an id and a length.
     layers: Vec<(Abs, Vec<(u16, u16)>)>,
     /// Areas that BN saved and that no path links to the imported ones.
@@ -82,7 +93,22 @@ impl Atlas {
             ensure!(total == SQUARES, "incomplete BN overmap");
             self.layers.push(([mx, my, z], runs));
         }
+        self.sewers = self.sewer_exits();
+        self.subways = self.has_subways();
         Ok(())
+    }
+
+    fn has_subways(&self) -> bool {
+        self.ids
+            .iter()
+            .any(|id| MapLibrary::subway_exits(id).is_some())
+    }
+
+    fn sewer_exits(&self) -> BTreeMap<String, [bool; 4]> {
+        self.ids
+            .iter()
+            .filter_map(|id| MapLibrary::sewer_exits(id).map(|exits| (id.clone(), exits)))
+            .collect()
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -96,9 +122,12 @@ impl Atlas {
 
     pub(in crate::world::bn_save) fn validate(&self) -> Result<()> {
         let mut seen = BTreeSet::new();
+        let before_sewers = !self.subways && self.sewers.is_empty();
         ensure!(
             !self.layers.is_empty()
                 && self.ids.iter().all(|id| valid_id(id))
+                && (!self.subways || self.has_subways())
+                && (before_sewers || self.sewers == self.sewer_exits())
                 && self.held.iter().all(|&[_, _, z]| (-10..=10).contains(&z))
                 && self.layers.iter().all(|(key, runs)| {
                     (-10..=10).contains(&key[2])
@@ -212,7 +241,8 @@ fn section<'a>(
     let [x, y, z] = at.map(|n| u64::from(n as u32));
     let seed =
         Random(seed ^ Random(x | y << 32).next() ^ Random(z ^ 0x756e_7361_7665).next()).next();
-    let (base, turns) = turned(atlas.label(at));
+    let id = atlas.label(at);
+    let (base, turns) = turned(id);
     let around = around(atlas, at);
     if let Ok(Some(drawn)) = builtin_section(data, base, &around, seed) {
         return Ok((drawn, None));
@@ -222,6 +252,16 @@ fn section<'a>(
             if (drawn.map.width(), drawn.map.height()) == (SECTOR_SIZE, SECTOR_SIZE) {
                 return Ok((drawn, None));
             }
+        }
+    }
+    if let Some(&sides) = atlas.sewers.get(id) {
+        if let Ok(drawn) = MapLibrary::connected_sewer(data, sides, &around, seed) {
+            return Ok((drawn, None));
+        }
+    }
+    if let Some(sides) = MapLibrary::subway_exits(id).filter(|_| atlas.subways) {
+        if let Ok(drawn) = MapLibrary::connected_subway(data, sides, &around, seed) {
+            return Ok((drawn, None));
         }
     }
     Ok((open_ground(data)?, Some(base.to_owned())))
@@ -255,6 +295,7 @@ impl Nearby {
             conditions: None,
             actors: Default::default(),
             boarding: None,
+            grab: None,
             fleet: Vec::new(),
             ground: Vec::new(),
             references: BTreeMap::new(),

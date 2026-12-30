@@ -56,7 +56,7 @@ import {
 } from '../protocol.js';
 import {
   asciiColorForTerrain,
-  belowShadeAlpha,
+  belowHaze,
   bresenhamLine,
   buildRenderLayers,
   directionArrow,
@@ -175,6 +175,23 @@ test('Snapshot.question suppresses event.repeat and maps Y vs everything else', 
       command: { cmd: 'answer', yes: false },
     });
   }
+});
+
+// What: the arrows and Enter reach the server at a question with a chosen
+// answer. Why: BN's query_yn moves between Yes and No, and only the server
+// knows the choice. How: translate keys with and without a choice.
+test('a question with a chosen answer takes the arrows and Enter', () => {
+  const asked = chosen => ({ map: false, mode: 'carried', question: { id: 'meal', title: '', detail: '', answers: [], hint: '', chosen } });
+  const pressed = key => ({ kind: 'command', command: { cmd: 'press', key } });
+  for (const chosen of [0, 1]) {
+    assert.deepEqual(translateDomKey({ key: 'ArrowLeft' }, asked(chosen)), pressed('left'));
+    assert.deepEqual(translateDomKey({ key: 'ArrowRight' }, asked(chosen)), pressed('right'));
+    assert.deepEqual(translateDomKey({ key: '4', code: 'Numpad4' }, asked(chosen)), pressed('left'));
+    assert.deepEqual(translateDomKey({ key: 'Enter' }, asked(chosen)), pressed('enter'));
+    assert.deepEqual(translateDomKey({ key: 'Escape' }, asked(chosen)).command, { cmd: 'answer', yes: false });
+    assert.equal(translateDomKey({ key: 'ArrowLeft', repeat: true }, asked(chosen)), null);
+  }
+  assert.deepEqual(translateDomKey({ key: 'ArrowLeft' }, asked(undefined)).command, { cmd: 'answer', yes: false });
 });
 
 test('KeyRepeatGuard suppresses held-key repeats after Snapshot.question closes', () => {
@@ -441,6 +458,9 @@ test('xtermColor, text helpers, and refusal messages work cleanly', () => {
   assert.equal(plainLine([{ text: 'CAT' }, { text: 'ACLYSM' }]), 'CATACLYSM');
   assert.equal(formatShortcut('\u0008'), '←');
   assert.equal(formatShortcut('e'), 'E');
+  // BN pours all on the ground with g and a part of it with G.
+  const pours = [{ key: 'e' }, { key: 'g' }, { key: 'G' }];
+  assert.deepEqual(pours.map(({ key }) => formatShortcut(key, pours)), ['E', 'g', 'G']);
   assert.equal(utf8ByteLength('한글'), 6);
   assert.equal(utf8ByteLength('abc'), 3);
   assert.match(refusalText('unreachable', 'en'), /No known route/);
@@ -552,11 +572,10 @@ test('scene.below renders after ground with furniture, contents, actors, and dep
   assert.ok(texts.includes('Z'), 'below monster');
   assert.ok(texts.includes('▲'), 'below burning monster flame');
 
-  const expectedAlpha = belowShadeAlpha(2);
-  assert.equal(expectedAlpha, (70 + 40) / 255);
-  assert.equal(belowShadeAlpha(9), (70 + 80) / 255);
-  const lastFill = fills[fills.length - 1];
-  assert.equal(lastFill.style, `rgba(12, 24, 40, ${expectedAlpha.toFixed(4)})`);
+  // BN hazes each sprite, 24 for a floor and once more for the first.
+  assert.equal(belowHaze(1), 48 / 255);
+  assert.equal(belowHaze(2), 72 / 255);
+  assert.equal(belowHaze(9), 192 / 255);
 });
 
 test('BUG-02 style.css enforces [hidden] and orders .dialog-card-wide after .dialog-card', async () => {
@@ -636,7 +655,8 @@ test('BUG-07 memorySprites preserves dimmed tileset sprites for out-of-FOV cells
     { id: 't_floor', mask: 5 },
     { id: 'f_chair', mask: 0 },
   ]);
-  assert.equal(fills[fills.length - 1].style, 'rgba(0, 0, 0, 0.58)');
+  // BN colors the sprites themselves. No veil lies over the square.
+  assert.deepEqual(fills, []);
   assert.equal(texts.length, 0);
 
   // Action reset clears memory cache (e.g. restart / older save load).
@@ -761,7 +781,7 @@ test('LPB-15 memory glyph fallback renders dimmed sprites without ASCII boxes fo
   assert.equal(resolveMemoryGlyphFallback('{', cellMap, scene, pos, asciiAtlas), null);
   assert.equal(resolveMemoryGlyphFallback('1', cellMap, scene, pos, asciiAtlas), null);
 
-  // Drawing an uncached memory tile (e.g. loaded save or late watcher) draws sprites + fog, zero ASCII text.
+  // Drawing an uncached memory tile (e.g. loaded save or late watcher) draws sprites, zero ASCII text.
   const drawn = [];
   const fills = [];
   const texts = [];
@@ -808,7 +828,7 @@ test('LPB-15 memory glyph fallback renders dimmed sprites without ASCII boxes fo
     { id: 'f_rack', mask: 0 },
     { id: 't_tree_young', mask: 0 },
   ]);
-  assert.equal(fills[fills.length - 1], 'rgba(0, 0, 0, 0.58)');
+  assert.deepEqual(fills, []);
   assert.equal(texts.length, 0);
 });
 

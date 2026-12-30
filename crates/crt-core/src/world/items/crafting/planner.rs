@@ -59,8 +59,10 @@ struct Planner<'a> {
 }
 
 impl<'a> Planner<'a> {
-    fn indexed(mut self) -> Self {
-        self.stock.sort_by_key(|s| (s.fuel, s.id));
+    /// `held` is the material in the hands, which BN takes last.
+    fn indexed(mut self, held: Option<u64>) -> Self {
+        self.stock
+            .sort_by_key(|s| (s.fuel, held == Some(s.id), s.id));
         for (idx, s) in self.stock.iter().enumerate() {
             self.by_name.entry(s.name).or_default().push(idx);
             if s.component {
@@ -531,7 +533,8 @@ impl World<'_> {
         let loaded = self.items.ammo.loads.contains_key(&id)
             || self.items.ammo.has_attachments(id)
             || self.tool_running(id);
-        let component = !self.items.equipped(id)
+        let held = self.items.weapon == Some(id) && self.in_wave(gates::ITEMS_WIELDED_COMPONENT);
+        let component = (held || !self.items.equipped(id))
             && !self.item_favorite(id)
             && !self.holds_animal(id)
             && self.conjured_seconds(id).is_none()
@@ -701,7 +704,7 @@ impl World<'_> {
             implant_j: 0,
             fixtures: Vec::new(),
         }
-        .indexed();
+        .indexed(None);
         Ok(planner.search(0, Plan::default())?.is_some())
     }
 
@@ -756,7 +759,7 @@ impl World<'_> {
             implant_j: 0,
             fixtures: Vec::new(),
         }
-        .indexed();
+        .indexed(None);
         let plan = planner
             .search(0, Plan::default())?
             .context("missing requirements")?;
@@ -799,6 +802,36 @@ impl World<'_> {
             }
         }
         Ok(usage)
+    }
+
+    /// `inventory::count_item`: how many of an item lie within reach of work,
+    /// also in containers. A stack with charges counts its charges.
+    pub fn nearby_amount(&self, id: &str) -> u64 {
+        let stock = self.nearby_stock();
+        let found = stock.iter().filter(|source| source.name == id);
+        found.map(|source| u64::from(source.available)).sum()
+    }
+
+    /// How many of each item within reach a recipe can use up, counted as in
+    /// [`World::nearby_amount`].
+    pub fn nearby_materials(&self) -> BTreeMap<&str, u64> {
+        let mut found = BTreeMap::new();
+        for source in self.nearby_stock().iter().filter(|s| s.component) {
+            *found.entry(source.name).or_default() += u64::from(source.available);
+        }
+        found
+    }
+
+    fn nearby_stock(&self) -> Vec<Source<'_>> {
+        let mut stock = Vec::new();
+        for (first, placed) in self.items.batches() {
+            if self.within_reach(placed.position, false) && self.foreign_item(first).is_none() {
+                for id in first..=first + u64::from(placed.units() - 1) {
+                    self.push_source(id, placed, &mut stock);
+                }
+            }
+        }
+        stock
     }
 
     /// Use the same reach and sealed-storage checks as manual pickup.
@@ -936,6 +969,7 @@ impl World<'_> {
                 inside: None,
             });
         }
+        let held = self.items.weapon;
         let mut planner = Planner {
             recipes,
             stock,
@@ -950,7 +984,7 @@ impl World<'_> {
             implant_j: self.bionic_power_j(),
             fixtures,
         }
-        .indexed();
+        .indexed(held.filter(|_| self.in_wave(gates::ITEMS_WIELDED_COMPONENT)));
         let plan = planner
             .search(0, Plan::default())?
             .context("missing accessible materials, charged tools or required qualities")?;
@@ -1108,7 +1142,7 @@ mod tests {
                 implant_j: 0,
                 fixtures: Vec::new(),
             }
-            .indexed();
+            .indexed(None);
             planner.search(0, Plan::default()).unwrap().unwrap()
         };
         let a = run(compressed);

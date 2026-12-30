@@ -214,7 +214,7 @@ impl World<'_> {
             .fitted_gun_stats(id)
             .expect("configured gun")
             .reliability;
-        let round = self.map.catalog().turret_ammo(ammo).expect("loaded round");
+        let round = self.map.catalog().loaded_ammo(ammo).expect("loaded round");
         // A new trigger can replace the fault a paused job was working on.
         if let Some(workshop) = &mut self.items.workshop {
             workshop.interrupt_maintenance(id);

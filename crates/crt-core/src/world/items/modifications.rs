@@ -44,22 +44,27 @@ impl<'a> World<'a> {
         weapon: crate::Item,
         parts: &[crate::Item],
     ) -> Result<Cow<'a, GunStats>, GunModError> {
+        self.assembled_by(weapon, parts, self.gun_mod_rules())
+    }
+
+    /// As [`Self::assembled`] by other rules than those in force. A packed
+    /// profession is dressed before its campaign prepares the gun parts.
+    pub(in crate::world) fn assembled_by(
+        &self,
+        weapon: crate::Item,
+        parts: &[crate::Item],
+        rules: crate::catalog::GunModRules,
+    ) -> Result<Cow<'a, GunStats>, GunModError> {
         let data = self.map.catalog();
         if self.ups_gun(weapon).is_some() {
-            return data.assembled_mounted(weapon, parts, self.gun_mod_rules());
+            return data.assembled_mounted(weapon, parts, rules);
         }
         let by_hand = if self.in_wave(crate::gates::ITEMS_METAL_CUTTING) {
             &[]
         } else {
             parts
         };
-        data.gun_with_parts_aux(
-            weapon,
-            parts,
-            self.gun_mod_rules(),
-            by_hand,
-            self.auxiliary_guns_enabled(),
-        )
+        data.gun_with_parts_aux(weapon, parts, rules, by_hand, self.auxiliary_guns_enabled())
     }
 
     /// Select the equipment rules before importing a profession or BN save.
@@ -70,9 +75,14 @@ impl<'a> World<'a> {
         );
         let mut next = self.clone();
         next.gun_mods_enabled = true;
+        // An imported gun brings its own parts, also inside a holster.
+        let nested = next.items.nested.batches();
+        let nested = nested.filter(|_| !next.items.native_inventory);
+        let nested = nested.map(|(id, batch)| (id, *batch));
         let initial: Vec<_> = next
             .items
             .batches()
+            .chain(nested)
             .filter(|(_, b)| next.map.catalog().default_mods(b.kind).next().is_some())
             .collect();
         for (id, b) in initial {

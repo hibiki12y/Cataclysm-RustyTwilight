@@ -21,7 +21,7 @@ use crate::{
 pub(in crate::controls) const FACTIONS: PanelDef = PanelDef {
     id: "factions",
     key: None,
-    label: ("세력", "Factions"),
+    label: ("팩션", "Factions"),
     available: |game| {
         game.mission.scenario_world()
             && !game.mission.phase.finished()
@@ -54,10 +54,10 @@ pub(in crate::controls) const PERKS: PanelDef = PanelDef {
 };
 
 const FACTION_TABS: [(&str, &str); 4] = [
-    ("내 동료", "YOUR FOLLOWERS"),
-    ("다른 세력", "OTHER FACTIONS"),
-    ("전승", "LORE"),
-    ("생물", "CREATURES"),
+    ("동료", "YOUR FOLLOWERS"),
+    ("기타 세력", "OTHER FACTIONS"),
+    ("세계 정보", "LORE"),
+    ("개체 정보", "CREATURES"),
 ];
 
 impl PanelMenu {
@@ -94,12 +94,12 @@ fn factions(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
     let empty = match tab {
         0 => {
             followers(&mut list, game, menu, lang);
-            lang.text("동료가 없습니다.", "You have no followers")
+            lang.text("보유한 동료가 없습니다", "You have no followers")
         }
         1 => {
             known_factions(&mut list, world, lang);
             lang.text(
-                "알고 있는 세력이 없습니다.",
+                "알고 있는 세력이 없습니다",
                 "You don't know of any factions.",
             )
         }
@@ -107,7 +107,7 @@ fn factions(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
             // Only snippets actually learned by the avatar belong here.
             // A list of templates would reveal unread story text.
             lang.text(
-                "아직 세상에 대해 배운 것이 없습니다.",
+                "세계에 대해 아직 알고 있는 것이 없습니다.",
                 "You haven't learned anything about the world.",
             )
         }
@@ -143,7 +143,7 @@ fn followers(list: &mut ListPanel, game: &Session, menu: &PanelMenu, lang: Langu
         );
         let reachable = can_talk(game, npc);
         let range = if reachable {
-            lang.text("대화할 수 있습니다.", "Within interaction range")
+            lang.text("상호작용 범위 안", "Within interaction range")
         } else {
             lang.text("대화 범위 밖입니다.", "Out of interaction range")
         };
@@ -161,7 +161,7 @@ fn followers(list: &mut ListPanel, game: &Session, menu: &PanelMenu, lang: Langu
         );
         if menu.row.map_or(list.rows.is_empty(), |id| id == row.id) {
             if reachable {
-                list.action('.', lang.text("대화", "Talk"));
+                list.action('.', lang.text("대화하기", "Talk"));
             }
             control::offer(list, world, npc.id, lang);
         }
@@ -213,7 +213,7 @@ fn known_factions(list: &mut ListPanel, world: &World, lang: Language) {
             lang.text("당신에 대한 태도", "Attitude to you"),
             attitude(reputation.likes, lang),
             lang.text("세력의 힘", "Faction strength"),
-            lang.translate_block(&faction.description, None)
+            lang.creation_description("faction", &faction.description, None, false)
         );
         list.rows.push(row);
     }
@@ -223,18 +223,18 @@ fn known_factions(list: &mut ListPanel, world: &World, lang: Language) {
 fn attitude(likes: i16, lang: Language) -> &'static str {
     let (ko, en) = match likes {
         ..=-100 => ("숙적", "Archenemy"),
-        -99..=-80 => ("사살 대상", "Wanted Dead"),
-        -79..=-60 => ("공공의 적", "Enemy of the People"),
-        -59..=-40 => ("수배범", "Wanted Criminal"),
-        -39..=-20 => ("불청객", "Not Welcome"),
-        -19..=-10 => ("따돌림받는 사람", "Pariah"),
-        -9..=-5 => ("반감", "Disliked"),
+        -99..=-80 => ("죽길 바람", "Wanted Dead"),
+        -79..=-60 => ("모두의 적", "Enemy of the People"),
+        -59..=-40 => ("지명수배자", "Wanted Criminal"),
+        -39..=-20 => ("환영받지 못함", "Not Welcome"),
+        -19..=-10 => ("따돌림 받음", "Pariah"),
+        -9..=-5 => ("미움 받음", "Disliked"),
         -4..=4 => ("중립", "Neutral"),
-        5..=9 => ("호감", "Liked"),
-        10..=19 => ("큰 호감", "Well-Liked"),
-        20..=39 => ("귀중한 사람", "Valued"),
-        40..=59 => ("매우 귀중한 사람", "Highly Valued"),
-        60..=79 => ("사랑받는 사람", "Beloved"),
+        5..=9 => ("좋아함", "Liked"),
+        10..=19 => ("아주 좋아함", "Well-Liked"),
+        20..=39 => ("중요함", "Valued"),
+        40..=59 => ("상당히 중요함", "Highly Valued"),
+        60..=79 => ("소중함", "Beloved"),
         80..=99 => ("우상", "Idol"),
         100.. => ("영웅", "Hero"),
     };

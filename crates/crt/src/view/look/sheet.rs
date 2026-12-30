@@ -55,23 +55,23 @@ fn health_bar(hp: u32, max: u32) -> u8 {
 
 fn feature_name(language: Language, flag: &str) -> &'static str {
     let (ko, en) = match flag {
-        "BASHABLE" => ("부술 수 있음.", "Smashable."),
-        "DIGGABLE" => ("파낼 수 있음.", "Diggable."),
-        "PLOWABLE" => ("경작할 수 있음.", "Plowable."),
-        "ROUGH" => ("거침.", "Rough."),
+        "BASHABLE" => ("파괴 가능.", "Smashable."),
+        "DIGGABLE" => ("땅파기 가능.", "Diggable."),
+        "PLOWABLE" => ("개간 가능.", "Plowable."),
+        "ROUGH" => ("울퉁불퉁함.", "Rough."),
         "UNSTABLE" => ("불안정함.", "Unstable."),
         "SHARP" => ("날카로움.", "Sharp."),
         "FLAT" => ("평평함.", "Flat."),
-        "ROOF" => ("지붕.", "Roof."),
-        "EASY_DECONSTRUCT" => ("단순함.", "Simple."),
+        "ROOF" => ("지붕입니다.", "Roof."),
+        "EASY_DECONSTRUCT" => ("간단함.", "Simple."),
         "MOUNTABLE" => ("거치할 수 있음.", "Mountable."),
-        "SUPPORTS_ROOF" => ("지붕을 받침.", "Supports a roof."),
-        "COLLAPSES" => ("무너지기 쉬움.", "Prone to collapse."),
-        "CLIMBABLE" => ("오를 수 있음.", "Climbable."),
-        "SEALED" => ("밀봉됨.", "Sealed."),
-        "FIRE_CONTAINER" => ("불을 피울 수 있음.", "Fire source."),
-        "LIQUIDCONT" => ("액체를 담음.", "Holds liquids."),
-        "CAN_SIT" => ("앉을 수 있음.", "Can sit here."),
+        "SUPPORTS_ROOF" => ("지붕을 떠받칩니다.", "Supports a roof."),
+        "COLLAPSES" => ("붕괴에 취약합니다.", "Prone to collapse."),
+        "CLIMBABLE" => ("타고 오를 수 있습니다.", "Climbable."),
+        "SEALED" => ("봉인되어있습니다.", "Sealed."),
+        "FIRE_CONTAINER" => ("화재원입니다.", "Fire source."),
+        "LIQUIDCONT" => ("액체를 보관합니다.", "Holds liquids."),
+        "CAN_SIT" => ("이곳에 앉을 수 있습니다.", "Can sit here."),
         _ => ("낮음.", "Short."),
     };
     language.text(ko, en)
@@ -107,11 +107,25 @@ impl Look<'_, '_> {
         }
     }
 
-    fn sheet_place(&self, [x, y, z]: [i32; 3], cost: String) -> SheetLine {
+    /// An older import knows the place of its squares from the save alone.
+    fn absolute(&self, at: Point) -> Option<[i32; 3]> {
+        let saved = || self.mission.bn_world()?.world_position(at);
+        self.world().map().absolute_position(at).or_else(saved)
+    }
+
+    /// The overmap terrain of a square on an imported map.
+    fn imported_place(&self, at: Point) -> Option<&str> {
+        let save = self.mission.bn_world()?;
+        save.terrain_on_map(at, self.world().map())
+            .or_else(|| self.world().drawn_terrain(at))
+    }
+
+    fn sheet_place(&self, [x, y, z]: [i32; 3], local: Option<Point>, cost: String) -> SheetLine {
         let omt = [x.div_euclid(24), y.div_euclid(24), z];
         let name = self
             .world()
             .scenario_terrain(omt)
+            .or_else(|| self.imported_place(local?))
             .and_then(|id| chart::place(self.world(), self.view.language, id));
         let (name, fg) = name.unwrap_or_default();
         let mut line = SheetLine::new(name, fg);
@@ -145,8 +159,9 @@ impl Look<'_, '_> {
         let Some(cell) = world.map().at(at) else {
             return;
         };
-        let place = world.map().absolute_position(at).unwrap_or_default();
-        lines.push(self.sheet_place(place, self.move_cost_text(world.look_cost(at))));
+        let place = self.absolute(at).unwrap_or_default();
+        let cost = self.move_cost_text(world.look_cost(at));
+        lines.push(self.sheet_place(place, Some(at), cost));
         self.sheet_ground(cell, lines);
         if let Some(traits) = world.square_traits(at) {
             for (percent, ko, en) in [
@@ -232,7 +247,7 @@ impl Look<'_, '_> {
         if let Some(kind) = world.weapon() {
             let weapon = self.view.language.item_name_of(world, kind);
             lines.push(SheetLine::new(
-                format!("{} {weapon}", self.tr("손에 든 물품:", "Wielding:")),
+                format!("{} {weapon}", self.tr("들고 있는 것:", "Wielding:")),
                 GRAY,
             ));
         }
@@ -243,7 +258,7 @@ impl Look<'_, '_> {
             .collect();
         if !worn.is_empty() {
             lines.push(SheetLine::new(
-                format!("{} {}", self.tr("착용 장비:", "Wearing:"), worn.join(", ")),
+                format!("{} {}", self.tr("착용:", "Wearing:"), worn.join(", ")),
                 GRAY,
             ));
         }
@@ -264,7 +279,7 @@ impl Look<'_, '_> {
         lines.push(if look.sees_you {
             SheetLine::new(
                 self.tr(
-                    "당신이 있는 곳을 볼 수 있습니다.",
+                    "당신의 현재 위치를 볼 수 있습니다.",
                     "Can see to your current location",
                 ),
                 1,
@@ -272,7 +287,7 @@ impl Look<'_, '_> {
         } else {
             SheetLine::new(
                 self.tr(
-                    "당신이 있는 곳을 볼 수 없습니다.",
+                    "당신의 현재 위치를 볼 수 없습니다.",
                     "Can't see to your current location",
                 ),
                 2,
@@ -318,7 +333,7 @@ impl Look<'_, '_> {
 
     fn sheet(&self, cursor: MapCursor) -> Option<LookSheet> {
         let world = self.world();
-        let [x, y, z] = world.map().absolute_position(world.player())?;
+        let [x, y, z] = self.absolute(world.player())?;
         let [cx, cy] = cursor.relative();
         let at = [
             x + i32::from(cx) - i32::from(world.player().x),
@@ -330,7 +345,7 @@ impl Look<'_, '_> {
         if cursor.dz != 0 {
             let (rows, cell) = self.opening_subjects(cursor);
             if let Some(cell) = cell {
-                lines.push(self.sheet_place(at, String::new()));
+                lines.push(self.sheet_place(at, None, String::new()));
                 self.sheet_ground(cell, &mut lines);
                 Self::blank(&mut lines);
                 for row in rows {
@@ -355,7 +370,7 @@ impl Look<'_, '_> {
                     .first()
                     .and_then(|row| row.cells.get(2).cloned())
                     .unwrap_or_default();
-                lines.push(self.sheet_place(at, cost));
+                lines.push(self.sheet_place(at, None, cost));
                 self.sheet_ground(cell, &mut lines);
                 Self::blank(&mut lines);
                 rows.retain(|row| !matches!(Key::read(row.id), Some(Key::Text(0 | 1))));
@@ -364,7 +379,7 @@ impl Look<'_, '_> {
                 }
             }
         } else if self.gaze.sees(cursor.at) {
-            light = Some(world.light_at(cursor.at));
+            light = Some(world.ambient_light_at(cursor.at));
             self.sheet_local(cursor.at, &mut lines);
         }
         if lines.is_empty() {
@@ -384,7 +399,7 @@ impl Look<'_, '_> {
 
 /// The text of the look window, for the player's own web client.
 pub(crate) fn sheet(game: &Session, language: Language) -> Option<LookSheet> {
-    let cursor = game.look_cursor()?;
+    let cursor = game.sheet_cursor()?;
     let mission = &game.mission;
     Look {
         view: View {

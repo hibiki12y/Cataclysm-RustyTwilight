@@ -50,7 +50,7 @@ fn examine_climb_uses_the_target_and_the_correct_movement_command() {
             let list = current(&game, language).unwrap();
             assert_eq!(
                 list.title,
-                language.text("장애물을 넘으시겠습니까?", "Climb obstacle?")
+                language.text("장애물에 오릅니까?", "Climb obstacle?")
             );
             assert_eq!(list.rows.len(), 2);
             assert_eq!(list.rows[0].shortcut, Some('y'));
@@ -245,7 +245,7 @@ fn examine_climb_restores_the_flipped_table_question() {
             && entry
                 .message
                 .text(Language::Ko)
-                .starts_with("여행 테이블을 옆으로 넘어뜨렸습니다.")
+                .starts_with("여행 테이블을 옆으로 뒤집었다.")
     }));
     let cost = u64::from(game.mission.world.elapsed_cost(300));
     let history = game.commands().to_owned();
@@ -270,7 +270,7 @@ fn examine_climb_restores_the_flipped_table_question() {
     assert!(game.restore_panel(invalid).is_err());
     assert_eq!(game.mission.world.elapsed_moves(), before);
     assert_eq!(game.commands(), history);
-    Table::new(&loaded).press(Input::Enter, &mut loaded);
+    Table::new(&loaded).press(Input::Char('y'), &mut loaded);
     let world = &loaded.mission.world;
     assert_eq!(world.player(), landing);
     assert_eq!(world.elapsed_moves() - before, cost);

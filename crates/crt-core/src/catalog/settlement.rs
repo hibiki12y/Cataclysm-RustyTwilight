@@ -169,6 +169,12 @@ pub struct Bash {
     /// BN `sound_fail_vol` in decibels, for a blow that breaks nothing.
     #[serde(skip)]
     pub(crate) fail_volume: Option<u8>,
+    /// BN `sound` and `sound_fail`, the noise of a break and of a blow that
+    /// breaks nothing, in the source language. Words only, no rule reads them.
+    #[serde(skip)]
+    pub(crate) sound: String,
+    #[serde(skip)]
+    pub(crate) fail_sound: String,
     /// BN `bash.explosive`, the strength of the blast that follows a break.
     #[serde(skip)]
     pub(crate) explosive: u16,
@@ -210,6 +216,10 @@ impl Bash {
         let min = u16::try_from(v["str_min"].as_u64()?).ok()?;
         let max = u16::try_from(v["str_max"].as_u64()?).ok()?;
         let force = |key: &str| v[key].as_u64().and_then(|n| u16::try_from(n).ok());
+        let words = |key: &str| {
+            let text = v[key].as_str().or_else(|| v[key]["str"].as_str());
+            text.unwrap_or_default().to_owned()
+        };
         (max >= min).then(|| Self {
             min,
             max,
@@ -231,6 +241,8 @@ impl Bash {
             fail_volume: v["sound_fail_vol"]
                 .as_str()
                 .and_then(|text| text.split_whitespace().next()?.parse().ok()),
+            sound: words("sound"),
+            fail_sound: words("sound_fail"),
             explosive: force("explosive").unwrap_or(0),
         })
     }

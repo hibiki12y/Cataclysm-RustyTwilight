@@ -1,31 +1,33 @@
-name: Feature Request
-description: Suggest an idea for this project
-
+name: Goal
+description: Say what the project should achieve. AI writes the code.
 labels: ["enhancement"]
 
 body:
-  - type: textarea
-    id: related-problem
+  - type: markdown
     attributes:
-      label: Is your feature request related to a problem? Please describe.
-      description: >
-        A clear and concise description of what the problem is.
-        Ex. I'm always frustrated when [...]
+      value: |
+        You may write in English or Korean. 한국어로 적어도 됩니다.
+
+        People set the goals here and AI writes the code. You do not need to propose an implementation.
+        See the [contribution policy](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/rusty-twilight/CONTRIBUTING.md).
 
   - type: textarea
-    id: solution
+    id: goal
     attributes:
-      label: Describe the solution you'd like
-      description: |
-        A clear and concise description of what you want to happen.
-        Also any alternative solutions or features.
+      label: What should a player be able to do?
+    validations:
+      required: true
+
+  - type: textarea
+    id: done
+    attributes:
+      label: How can a person tell that it is done?
+      description: Say what you would see or try in the game.
     validations:
       required: true
 
   - type: textarea
     id: additional-context
     attributes:
-      label: Additional context
-      description: >
-        Add any other context (such as mock-ups, proof of concepts or screenshots)
-        about the feature request here.
+      label: Limits and other details
+      description: Anything that must not change, and links or pictures that help.

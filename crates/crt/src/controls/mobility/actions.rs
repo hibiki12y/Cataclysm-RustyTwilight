@@ -17,8 +17,10 @@ use crate::{
     },
     messages::Message,
     mission::Mission,
+    translate::Tongue,
     view::{
         marks::Tone,
+        names::said_languages,
         panels::{ListPanel, PanelRow},
         Language,
     },
@@ -166,7 +168,7 @@ impl PanelMenu {
 
 /// BN names the creature even if it has no menu and examination continues on the tile.
 pub(in crate::controls) fn description(world: &World, creature: &Monster) -> Message {
-    let [ko, en] = [Language::Ko, Language::En].map(|lang| {
+    let [ko, en] = said_languages().map(|lang| {
         let species = lang.creature_name(world, creature);
         match world.pet_display_name(creature) {
             Some(name) => format!("{species}: {name}"),
@@ -343,7 +345,7 @@ pub(crate) fn done(
     tone: Tone,
     text: impl Fn(&Mission, Language) -> String,
 ) -> Step {
-    let [ko, en] = [Language::Ko, Language::En].map(|lang| text(&game.mission, lang));
+    let [ko, en] = [Tongue::bundled_korean(), Language::En].map(|lang| text(&game.mission, lang));
     game.tell(Message::new(tone, ko.trim(), en.trim()));
     Step::Changed
 }

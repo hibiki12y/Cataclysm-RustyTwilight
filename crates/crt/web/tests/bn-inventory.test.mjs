@@ -12,6 +12,27 @@ const input = (item_action, event, state = {}) => translateDomKey(
   typeof event === 'string' ? { key: event } : event, { ...list, item_action, ...state }, { keymap: 'bn' },
 );
 
+/// Press the two BN item keys on both import paths. They must request
+/// the named selector, while explicit drops and modal answers stay local.
+test('imported games distinguish eat and apply from the ordinary carried list', () => {
+  for (const kind of ['bn', 'campaign']) {
+    const map = { mode: 'move', map: true, overmap_mini: { kind } };
+    for (const [key, id] of [['E', 'eat'], ['a', 'apply']]) {
+      const expected = { kind: 'command', command: { cmd: 'action', id } };
+      assert.deepEqual(input(undefined, key, map), expected);
+      assert.deepEqual(translateDomKey({ key }, map, { keymap: 'crt' }), press({ char: key }));
+      assert.equal(input(undefined, { key, ctrlKey: true }, map), null);
+      assert.equal(input(undefined, { key, repeat: true }, map), null);
+      for (const guard of [{ editing: true }, { list: {} }, { status: { slots: { selected: 0 } } },
+        { hud: { finished: true } }, { question: {} }, { lesson: {} }, { mode: 'aim' }]) {
+        assert.notDeepEqual(input(undefined, key, { ...map, ...guard }), expected);
+      }
+    }
+    for (const key of ['i', 'd', 'w', 'r']) assert.deepEqual(input(undefined, key, map), press({ char: ';' }));
+    assert.deepEqual(input(undefined, 'F', map), press({ char: 'F' }));
+  }
+});
+
 // The BN inventory context toggles categories. Page and endpoint inputs
 // reach the server, which knows the displayed rows after a filter or sort.
 test('BN inventory and disassembly use the selector for pages and category mode', () => {
@@ -73,7 +94,7 @@ function inventoryPanel(t) {
         ...(child.className.split(' ').includes(cls) ? [child] : []), ...child.all(cls),
       ]);
     },
-    querySelector(selector) { return this.all(selector.slice(1))[0]; },
+    querySelector(selector) { return this.all(selector.split('.').at(-1))[0]; },
   });
   const previous = globalThis.document;
   globalThis.document = { createElement: node, createDocumentFragment: node };
@@ -99,13 +120,44 @@ const book = {
   weight_mg: 1250000, volume_ml: 500, letter: 'A', favorite: true,
   pick: { cmd: 'action', id: 'inventory/inventory/' + id },
 };
-const details = { cursor: null, count: null, description: 'A manual.', lines: ['Material  Paper'] };
+const details = { cursor: null, count: null, description: 'A manual.', notes: ['Not equipped'],
+  sections: [['Material: <color_light_blue>Paper</color>', 'Volume: <color_yellow>0.250</color> L'], ['A manual.']] };
 const inventory = {
   title: 'Inventory', order: 'id', filter: '', selected: 4, offset: 4, total: 5,
   by_category: true, rows: [book], details,
 };
 const examine = { key: '.', label: 'Examine', pick: { cmd: 'key', key: '.' } };
 const snapshot = { ...list, inventory, item_action: 'inventory', actions: [examine] };
+
+/// Imported consume and apply lists need the same row clicks, navigation
+/// and empty-list cancellation as scenarios. Exercise the rendered sheet.
+test('imported item windows select a physical row without acting on it', t => {
+  const { modal, sent, show } = inventoryPanel(t);
+  for (const kind of ['bn', 'campaign']) {
+    for (const item_action of ['eat', 'apply']) {
+      const pick = { cmd: 'action', id: 'inventory/' + item_action + '/' + id };
+      const state = { ...snapshot, item_action, overmap_mini: { kind },
+        inventory: { ...inventory, rows: [{ ...book, pick }] } };
+      show(state);
+      assert.equal(modal.all('inventory-row').length, 1);
+      modal.all('inventory-row')[0].handlers.click();
+      assert.deepEqual(sent.at(-1), pick);
+      assert.deepEqual(input(item_action, 'Tab', state), press({ char: '\t' }));
+      assert.deepEqual(input(item_action, 'q', state), press('esc'));
+      const editor = { ...state, editing: true, item_action: null,
+        inventory: { ...state.inventory, editor: 'carried:' + item_action + ':area' } };
+      show(editor);
+      assert.equal(modal.all('inventory-row').length, 1);
+      assert.deepEqual(input(null, 'q', editor), press({ char: 'q' }));
+      show(state, 'en', 'watch');
+      assert.equal(modal.all('inventory-row').length, 0);
+      show(state, 'en', 'player', 'crt');
+      assert.equal(modal.all('inventory-row').length, 0);
+      const empty = { ...state, inventory: { total: 0, rows: [] } };
+      assert.deepEqual(input(item_action, 'Enter', empty), press('esc'));
+    }
+  }
+});
 
 // Selecting a row never invokes its action. Check the exact decimal id,
 // page offset, choice labels and uppercase Read command after opening it.
@@ -117,7 +169,8 @@ test('inventory shows a bounded page and sends the physical pick before any acti
   assert.equal(row.attributes['aria-current'], 'true');
   assert(row.textContent.includes('#' + id));
   assert.match(row.textContent, /★ \[A\] Book.*1.25 kg.*500 ml/);
-  assert.match(modal.textContent, /A manual\.Material  Paper/);
+  assert.match(modal.textContent, /Material: PaperVolume: 0\.250 LA manual\.Not equipped/);
+  assert.equal(modal.all('bn-fg-yellow').at(-1).textContent, '0.250');
   row.handlers.click();
   assert.deepEqual(sent, [book.pick]);
   modal.all('inventory-primary')[0].handlers.click();
@@ -135,6 +188,27 @@ test('inventory shows a bounded page and sends the physical pick before any acti
   assert.equal(action.attributes['aria-current'], 'true');
   action.handlers.click();
   assert.deepEqual(sent.at(-1), read.pick);
+});
+
+// The item window of examine_item_menu stands at the left edge, which its frame
+// name tells the style sheet. Each action has the colour of its rating, and the
+// information of the same item keeps its place when another action is chosen.
+test('item actions show their ratings and keep the information where it was', t => {
+  const { modal, show } = inventoryPanel(t);
+  const pick = key => ({ cmd: 'key', key });
+  const actions = ['a', 'R', 'd'].map(key => ({ key, label: 'Do ' + key, pick: pick(key) }));
+  const open = (cursor, ratings) => show({
+    ...snapshot, item_action: 'inventory_item', actions,
+    inventory: { ...inventory, details: { ...details, cursor, ratings } },
+  });
+  open(0, ['iffy', 'cant', 'good']);
+  assert.equal(modal.dataset.frame, 'item');
+  const rows = modal.all('inventory-action');
+  assert.deepEqual(rows.map(row => row.children[1].className), ['bn-fg-lred', 'bn-fg-gray', 'bn-fg-lgreen']);
+  assert.deepEqual(rows.map(row => row.className.includes('is-cant')), [false, true, false]);
+  modal.all('inventory-detail')[0].scrollTop = 96;
+  open(1, ['iffy', 'cant', 'good']);
+  assert.equal(modal.all('inventory-detail')[0].scrollTop, 96);
 });
 
 // While composing, neither Enter nor Escape should leak to the game.
@@ -217,6 +291,77 @@ test('BN inventory offers W, w and * only for the selected physical copy', t => 
   }
 });
 
+// What: the list of drops shows marks, BN's third column and the load after
+// the drop, and a click, the arrow and Enter work on the marks.
+// Why: BN drops many items at once and says in advance what is left.
+// How: render one marked and one unmarked row and use each control.
+test('the drop list has a column with the chosen items', t => {
+  const { modal, sent, show } = inventoryPanel(t);
+  const row = (id, name, marked, units) => ({
+    ...book, id, name, quantity: '×' + units, favorite: false, letter: null,
+    selection: { hotkey: '', marked, units },
+    pick: { cmd: 'action', id: 'inventory/drop/' + id + '/mark' },
+  });
+  const drop = { key: '.', label: 'Drop item', pick: { cmd: 'key', key: '.' } };
+  const chosen = {
+    hint: 'To drop x items, type a number before selecting.', title: 'ITEMS TO DROP', quantity: 7,
+    rows: [{ name: '3 of 9 nail', source: 'bag' }, { name: 'rock', source: 'worn', automatic: true }],
+    load: { weight_mg: 1000000, capacity_mg: 30000000, volume_ml: 500, storage_ml: 2000 },
+  };
+  const state = {
+    ...snapshot, item_action: 'drop', actions: [drop],
+    inventory: { ...inventory, total: 2, selected: 0, offset: 0, chosen, rows: [row('3', 'nail', 3, 9), row('4', 'rag', 0, 1)] },
+  };
+  show(state, 'en');
+  assert.equal(modal.all('inventory-hint')[0].textContent, chosen.hint);
+  const column = modal.all('inventory-chosen')[0];
+  assert.deepEqual(column.children.map(line => line.textContent), ['ITEMS TO DROP', '3 of 9 nail', '\\ rock']);
+  assert.deepEqual(modal.all('inventory-bn-mark').map(mark => mark.textContent), ['# ', '- ']);
+  // The name of a line of drops has its copies, so a pack shows its nails once.
+  const pack = { ...row('5', 'nail', 0, 9), quantity: '9' };
+  assert.match(modal.all('inventory-capacity')[0].textContent, /1\.0\/30\.0/);
+  assert.match(modal.all('pickup-quantity')[0].textContent, /7_/);
+  modal.all('inventory-row')[1].handlers.click();
+  assert.deepEqual(sent.pop(), { cmd: 'action', id: 'inventory/drop/4/mark' });
+  for (const button of modal.all('inventory-tool').filter(b => /Enter|→/.test(b.textContent))) button.handlers.click();
+  assert.deepEqual(sent.splice(-2), [drop.pick, { cmd: 'press', key: 'right' }]);
+  assert.deepEqual(input('drop', 'ArrowRight', state), press('right'));
+  for (const key of ['ArrowRight', 'Enter', ',']) {
+    assert.deepEqual(input('drop', { key, repeat: true }, state), { kind: 'local', action: 'noop' });
+  }
+  show({ ...state, inventory: { ...state.inventory, rows: [pack] } }, 'en');
+  assert.match(modal.all('inventory-bn-name')[0].textContent, /- nail \(9\)$/);
+});
+
+// What: a comparison fills the screen with two item windows, each figure in
+// the colour of its verdict, and the arrows scroll without a command.
+// Why: BN shows both descriptions together, green for the better figure.
+// How: render a pair, read the colours, press the keys and the back button.
+test('two compared items stand side by side', t => {
+  const { modal, sent, show } = inventoryPanel(t);
+  const item = (name, verdict) => ({
+    name, description: 'About ' + name, lines: ['Material  Wood'],
+    figures: [{ name: 'Bash', value: '12', verdict }, { name: 'Storage', value: '1.00 L', verdict: '' }],
+  });
+  const state = {
+    ...snapshot, item_action: 'compare', actions: [],
+    inventory: { ...inventory, compared: [item('bat', 'better'), { ...item('rock', 'worse'), kind: 'stone' }] },
+  };
+  show(state, 'en');
+  assert.equal(modal.dataset.frame, 'compared');
+  const boxes = modal.all('compared-item');
+  assert.deepEqual(boxes.map(box => box.children[0].textContent), ['bat', 'rock']);
+  assert.equal(boxes[1].children[1].textContent, 'stone');
+  const colors = boxes.map(box => box.all('compared-figure').map(line => line.children[1].className));
+  assert.deepEqual(colors, [['bn-fg-lgreen', 'bn-fg-yellow'], ['bn-fg-lred', 'bn-fg-yellow']]);
+  modal.all('compared-back')[0].handlers.click();
+  assert.deepEqual(sent.pop(), { cmd: 'back' });
+  for (const [key, action] of [['ArrowUp', 'compared_up'], ['PageDown', 'compared_down'], ['Enter', 'noop'], ['d', 'noop']]) {
+    assert.deepEqual(input('compare', key, state), { kind: 'local', action });
+  }
+  assert.deepEqual(input('compare', 'Escape', state), press('esc'));
+});
+
 function pickupRow(id, hotkey, name, units, marked, source = 'ground') {
   return {
     ...book, id, name, source, category: '의료품', quantity: '×' + units, favorite: false, letter: null,
@@ -254,7 +399,7 @@ test('pickup renders multiple marks, quantities and the projected load in Korean
   assert.match(rows[0].textContent, /^a# 붕대2\/5/);
   assert.match(rows[1].textContent, /^b\+ 소독약1\/1/);
   assert.match(rows[2].textContent, /^c- 거즈×3/);
-  assert.match(modal.all('inventory-source')[0].textContent, /짐칸.*의료품/);
+  assert.match(modal.all('inventory-source')[0].textContent, /화물.*의료품/);
   assert.equal(modal.all('pickup-quantity')[0].textContent, '입력 2_');
   const carry = modal.all('inventory-capacity')[0];
   assert.equal(carry.textContent, '무게 (kg): 3.5/30.0부피 (L): 2.20/2.00');
@@ -274,6 +419,34 @@ test('pickup renders multiple marks, quantities and the projected load in Korean
   assert.deepEqual(sent.at(-1), pickupKey('.'));
 });
 
+// What: the first line, the key lines and the red mark of the pickup window.
+// Why: BN `pick_up_from_items` shows the load with all marks, over the limit
+// in red, and `!` before the things of others. How: render one foreign stack
+// over the volume limit and use the keys by click. Two phones with one line
+// keep their number before the name and their charge behind it.
+test('pickup has the lines of the Bright Nights window', t => {
+  const { modal, sent, show } = inventoryPanel(t);
+  const sheet = pickup.inventory;
+  const rows = [{ ...sheet.rows[0], foreign: true }, ...sheet.rows.slice(1)];
+  const phones = { ...rows[1], name: 'phone', quantity: '9/20', selection: { hotkey: 'b', units: 2, marked: 0 } };
+  show({ ...pickup, inventory: { ...sheet, rows: [rows[0], phones] } }, 'en');
+  assert.match(modal.all('inventory-bn-name')[1].textContent, /^b- 2 phone \(9\/20\)/);
+  show({ ...pickup, inventory: { ...sheet, rows } }, 'en');
+  assert.equal(modal.dataset.frame, 'pickup');
+  const head = modal.all('pickup-head')[0];
+  assert.equal(head.textContent, 'PICK Wgt 3.5/30.0  Vol 2.20/2.00');
+  assert.equal(head.all('bn-fg-red')[0].textContent, '2.20');
+  const names = modal.all('inventory-bn-name').map(name => name.textContent);
+  assert.match(names[0], /^a# ! 5 붕대/);
+  assert.match(names[1], /^b\+ 소독약/);
+  const keys = modal.all('pickup-key');
+  assert.deepEqual(keys.map(item => item.textContent), ['[h] Unmark', '[/] Filter', '[l] Mark',
+    '[BACKTAB] Prev', '[,] All', '[TAB] Next', '[ESC] Cancel', '[RETURN] Pick up (3)']);
+  for (const item of keys) item.handlers.click();
+  assert.deepEqual(sent, [...'h/l[,]'].map(pickupKey).concat({ cmd: 'back' }, pickupKey('.')));
+  assert.equal(modal.all('pickup-keys')[0].all('bn-fg-yellow')[0].textContent, '2_');
+});
+
 // Buttons and physical keys use the same picker commands, including the
 // separate casing for wearing and wielding. Page keys scroll details locally.
 test('pickup sends BN mark, filter, gear and page choices by keyboard and click', t => {
@@ -285,9 +458,9 @@ test('pickup sends BN mark, filter, gear and page choices by keyboard and click'
     ['SELECT_ALL', ',', '[,]전체 선택·해제', ','],
     ['LEFT', 'ArrowLeft', '[←]해제', 'h'], ['RIGHT', 'ArrowRight', '[→]선택', 'l'],
     ['UP', 'ArrowUp', '[↑]이전', 'k'], ['DOWN', 'ArrowDown', '[↓]다음', 'j'],
-    ['WEAR', 'W', '[W]착용', 'W'], ['WIELD', 'w', '[w]손에 들기', 'w'],
-    [null, '/', '[/]검색', '/'], [null, 'Tab', '[Tab]다음 쪽', ']'],
-    [null, { key: 'Tab', shiftKey: true }, '[Shift+Tab]이전 쪽', '['],
+    ['WEAR', 'W', '[W]착용', 'W'], ['WIELD', 'w', '[w]들기', 'w'],
+    [null, '/', '[/]필터', '/'], [null, 'Tab', '[Tab]페이지 내리기', ']'],
+    [null, { key: 'Tab', shiftKey: true }, '[Shift+Tab]페이지 올리기', '['],
   ]) {
     if (binding) {
       const def = bindings.find(row => row.category === 'PICKUP' && row.id === binding);
@@ -324,7 +497,7 @@ test('pickup chooses between cargo and ground before listing any rows', t => {
     assert.equal(modal.all('inventory-row').length, 0);
     assert.equal(modal.all('inventory-primary').length, 0);
     const choices = modal.all('inventory-action');
-    assert.deepEqual(choices.map(row => row.textContent), ['[1]짐칸', '[2]바닥']);
+    assert.deepEqual(choices.map(row => row.textContent), ['[1]화물', '[2]지면']);
     assert.deepEqual(choices.map(row => row.attributes['aria-current']), [String(cargo), String(!cargo)]);
     const choice = cargo ? '1' : '2';
     choices[cargo ? 0 : 1].handlers.click();
@@ -335,4 +508,64 @@ test('pickup chooses between cargo and ground before listing any rows', t => {
   show({ ...pickup, screen: { title: [{ text: 'Items' }], body: [] } }, 'ko', 'watch');
   assert.equal(modal.all('inventory-sheet').length, 0);
   assert.doesNotMatch(modal.textContent, /붕대|소독약/);
+});
+
+// What: the "Use item" window with a refused row. Why: BN keeps only the name
+// and a red reason, and takes the ACTION column of the others. How: render one
+// row of each kind, and check the key that takes the wielded item in r.
+test('refused items keep their name and the reason in place of the figures', t => {
+  const { modal, show } = inventoryPanel(t);
+  const row = (id, rest) => ({ id, name: 'Item ' + id, source: 'bag', category: 'TOOLS', quantity: '×1',
+    weight_mg: 1000, volume_ml: 250, favorite: false, letter: null, figures: ['Light fuse'], pick: null, ...rest });
+  show({ ...list, item_action: 'apply', actions: [], inventory: {
+    title: 'Use item', order: 'id', filter: '', total: 2, selected: null, offset: 0, columns: ['ACTION'],
+    rows: [row('1'), row('2', { denial: 'You need a source of fire!' })], details: null,
+  } }, 'en');
+  const [usable, refused] = modal.all('inventory-row');
+  assert.equal(usable.all('inventory-figure')[0].textContent, 'Light fuse');
+  assert.equal(usable.all('inventory-note')[0].textContent, 'Light fuse');
+  assert.equal(refused.all('inventory-figure').length, 0);
+  assert.equal(refused.all('inventory-denial')[0].textContent, 'You need a source of fire!');
+  assert.match(refused.attributes['aria-label'], /You need a source of fire!/);
+  assert.deepEqual(input('reload_item', 'r'), press({ char: 'r' }));
+});
+
+/// A second Enter or held key must never equip an overflowing item. Both
+/// input methods send the exact action of this physical copy and prompt.
+test('capacity and weapon disposal choices use physical ids and have no default action', t => {
+  const { modal, sent, show } = inventoryPanel(t);
+  for (const [overflow, keys] of [['Not enough capacity to stash sheet.', 'Ww'], ['Dispose of knife?', '12']]) {
+    const actions = [...keys].map(key => ({
+      key, label: 'Choose ' + key, pick: { cmd: 'action', id: 'pickup/overflow/' + id + '/237/' + key },
+    }));
+    const state = { ...pickup, actions, inventory: {
+      ...pickup.inventory, rows: [], total: 0, selected: null, details: null,
+      pickup: { ...pickup.inventory.pickup, overflow, marked: 0, quantity: 0, answers: [
+        ...actions.map(({ key, label }) => ({ key, label, moves: '1.00s (100)', enabled: true })),
+        { key: '3', label: 'Wear item', enabled: false },
+      ] },
+    } };
+    show(state, 'en');
+    assert(modal.textContent.includes(overflow));
+    assert.equal(modal.all('inventory-row').length, 0);
+    assert.equal(modal.all('inventory-primary').length, 0);
+    const choices = modal.all('inventory-action');
+    // The impossible answer is there, in grey, and does nothing.
+    assert.equal(choices.length, 3);
+    assert.deepEqual(choices.map(choice => choice.disabled), [false, false, true]);
+    assert(choices[0].textContent.includes('1.00s (100)'));
+    assert.deepEqual(input(null, '3', state), { kind: 'local', action: 'noop' });
+    for (const [index, choice] of actions.entries()) {
+      choices[index].handlers.click();
+      assert.deepEqual(sent.at(-1), choice.pick);
+      assert.deepEqual(input(null, choice.key, state), { kind: 'command', command: choice.pick });
+      assert.deepEqual(input(null, { key: choice.key, repeat: true }, state), { kind: 'local', action: 'noop' });
+    }
+    for (const key of ['Enter', '.', 'ArrowRight', keys === '12' ? 'w' : '2']) {
+      assert.deepEqual(input(null, key, state), { kind: 'local', action: 'noop' });
+    }
+    assert.deepEqual(input(null, 'Escape', state), press('esc'));
+    modal.all('pickup-cancel')[0].handlers.click();
+    assert.deepEqual(sent.at(-1), { cmd: 'back' });
+  }
 });

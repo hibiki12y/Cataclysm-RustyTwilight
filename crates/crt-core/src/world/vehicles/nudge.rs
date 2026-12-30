@@ -1,7 +1,16 @@
 //! What a vehicle is for a monster: which mount blocks, who rides on it, how
 //! heavy it is and how it moves one square without an engine.
-use super::{damage::Blow, Vehicle, World};
-use crate::{random::Random, DamageType, Point};
+use super::{damage::Blow, turned, Vehicle, World};
+use crate::{random::Random, DamageType, Direction, Point};
+
+/// Why a held vehicle does not fit into a pose.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Misfit {
+    /// It would close over the survivor.
+    Survivor,
+    /// The square that it runs into, if that is the cause.
+    Obstacle(Option<Point>),
+}
 
 /// Monsters on the mounts of a moving vehicle, filled when it departs. It is
 /// empty between two actions and therefore not saved.
@@ -10,6 +19,43 @@ pub(super) struct Stowaways {
     zone: String,
     /// Spawn index and mount.
     riders: Vec<(usize, [i16; 2])>,
+}
+
+impl Vehicle {
+    /// Turn to `facing` with the mount of `part` on the square `held`.
+    /// Imported vehicles may have their mounts relative to another pivot, so
+    /// the held square decides where the origin lies.
+    pub(super) fn turn_about(&mut self, part: usize, facing: Direction, held: Point) -> Option<()> {
+        let (x, y) = turned(self.parts.get(part)?.offset.map(i32::from), facing);
+        self.origin = Point {
+            x: (i32::from(held.x) - x).try_into().ok()?,
+            y: (i32::from(held.y) - y).try_into().ok()?,
+        };
+        self.facing = facing;
+        Some(())
+    }
+
+    /// The mount that `turn_about` would put on `at`. It also knows a pose
+    /// that reaches over the edge of the map.
+    fn mount_after_turn(
+        &self,
+        part: usize,
+        facing: Direction,
+        held: Point,
+        at: Point,
+    ) -> Option<[i16; 2]> {
+        let on = |offset: [i16; 2]| turned(offset.map(i32::from), facing);
+        let pivot = on(self.parts.get(part)?.offset);
+        let gap = (
+            i32::from(at.x) - i32::from(held.x),
+            i32::from(at.y) - i32::from(held.y),
+        );
+        let mut mounts = self.parts.iter().map(|p| p.offset);
+        mounts.find(|&offset| {
+            let (x, y) = on(offset);
+            (x - pivot.0, y - pivot.1) == gap
+        })
+    }
 }
 
 impl World<'_> {
@@ -94,6 +140,15 @@ impl World<'_> {
             .is_some_and(|s| s.riders.iter().any(|&(rider, _)| rider == slot))
     }
 
+    /// `mount_at` converts any nearby square to an offset. A rider must
+    /// stand on a boardable part of this particular vehicle.
+    fn rider_mount(&self, v: &Vehicle, at: Point) -> Option<[i16; 2]> {
+        if self.vehicle_at(at)?.id != v.id || !self.mount_has(at, "BOARDABLE") {
+            return None;
+        }
+        v.mount_at(at)
+    }
+
     /// Who stands on a `BOARDABLE` mount of `v` rides with it.
     pub(super) fn note_stowaways(&mut self, v: &Vehicle) {
         if !self.monsters_meet_vehicles() || v.zone != self.active_zone() {
@@ -104,11 +159,7 @@ impl World<'_> {
             .zombies
             .iter()
             .filter(|m| Some(m.spawn_index) != ridden)
-            .filter_map(|m| {
-                let offset = v.mount_at(m.position)?;
-                self.mount_has(m.position, "BOARDABLE")
-                    .then_some((m.spawn_index, offset))
-            })
+            .filter_map(|m| Some((m.spawn_index, self.rider_mount(v, m.position)?)))
             .collect();
         let zone = v.zone.clone();
         self.fleet.as_mut().expect("enabled").stowaways = Some(Stowaways { zone, riders });
@@ -139,12 +190,9 @@ impl World<'_> {
     /// on it go along. Nothing changes and the answer is false if something is
     /// in the way, if it rolls or if it hangs on a tow line.
     pub(in crate::world) fn nudge_vehicle(&mut self, id: u32, by: (i8, i8)) -> bool {
-        let Some(old) = self.vehicle(id).filter(|v| v.folded_item.is_none()) else {
+        let Some(old) = self.standing_vehicle(id).filter(|_| by != (0, 0)) else {
             return false;
         };
-        if by == (0, 0) || old.speed != 0 || old.tow_hook().is_some() {
-            return false;
-        }
         let (Some(x), Some(y)) = (
             old.origin.x.checked_add_signed(i16::from(by.0)),
             old.origin.y.checked_add_signed(i16::from(by.1)),
@@ -152,30 +200,95 @@ impl World<'_> {
             return false;
         };
         let old = old.clone();
+        let carried = if self.boarded_vehicle().is_some_and(|v| v.id == id) {
+            old.mount_at(self.player)
+        } else {
+            self.rider_mount(&old, self.player)
+        };
+        self.note_stowaways(&old);
         let mut moved = old.clone();
         moved.origin = Point { x, y };
-        let aboard = self.boarded_vehicle().is_some_and(|v| v.id == id);
-        let carried = old
-            .mount_at(self.player)
-            .filter(|_| aboard || self.mount_has(self.player, "BOARDABLE"));
-        if carried.is_none() && moved.occupies(self.player) {
-            return false;
-        }
-        self.note_stowaways(&old);
-        if self.obstruction(&old, &moved, &mut 0).is_some() {
+        if carried.is_none() && moved.occupies(self.player)
+            || self.obstruction(&old, &moved, &mut 0).is_some()
+        {
             self.forget_stowaways();
             return false;
         }
+        self.settle_nudge(moved, carried);
+        true
+    }
+
+    /// BN `get_move_dir` in `game::grabbed_veh_move`: turn the held vehicle to
+    /// `facing` and put its held part on the square `held`. Only the squares
+    /// where it ends count, not the way there, and the survivor, who steps to
+    /// `dest`, is not in the way. A pull by the rear can leave a mount over
+    /// `dest`. The survivor then stands in it, so it must be one to stand in.
+    pub(super) fn drag_to(
+        &mut self,
+        id: u32,
+        part: usize,
+        facing: Direction,
+        held: Point,
+        dest: Point,
+    ) -> Result<(), Misfit> {
+        let Some(old) = self.standing_vehicle(id).cloned() else {
+            return Err(Misfit::Obstacle(None));
+        };
+        self.note_stowaways(&old);
+        let over = old.mount_after_turn(part, facing, held, dest);
+        if over.is_some_and(|mount| !self.leaves_room(&old, mount, dest)) {
+            self.forget_stowaways();
+            return Err(Misfit::Survivor);
+        }
+        let mut moved = old.clone();
+        // An imported pivot need not be an occupied mount, but a save has the
+        // origin of every vehicle on its map.
+        if moved.turn_about(part, facing, held).is_none() || self.map.at(moved.origin).is_none() {
+            self.forget_stowaways();
+            return Err(Misfit::Obstacle(None));
+        }
+        let mut squares = moved.parts.iter().map(|p| moved.position(p.offset));
+        let hit = squares.find(|at| !at.is_some_and(|at| self.open_square(&moved, at).is_some()));
+        if let Some(hit) = hit {
+            self.forget_stowaways();
+            return Err(Misfit::Obstacle(hit));
+        }
+        self.settle_nudge(moved, None);
+        Ok(())
+    }
+
+    /// Whether the survivor can stand on `mount` of `v` once it lies over `at`.
+    /// A saved game asks the same.
+    fn leaves_room(&self, v: &Vehicle, mount: [i16; 2], at: Point) -> bool {
+        let fleet = self.fleet.as_ref().expect("enabled");
+        let ridden = fleet
+            .stowaways
+            .as_ref()
+            .is_some_and(|s| s.riders.iter().any(|&(_, offset)| offset == mount));
+        !v.engine_on && !ridden && self.mount_foothold(&self.map, v, mount, at).is_some()
+    }
+
+    /// A vehicle that can be moved by hand: it stands and hangs on no line.
+    fn standing_vehicle(&self, id: u32) -> Option<&Vehicle> {
+        self.vehicle(id)
+            .filter(|v| v.folded_item.is_none() && v.speed == 0 && v.tow_hook().is_none())
+    }
+
+    /// Put a vehicle in its new pose. `carried` is the mount of a survivor who
+    /// goes along.
+    fn settle_nudge(&mut self, moved: Vehicle, carried: Option<[i16; 2]>) {
+        let id = moved.id;
         self.shed_vehicle_cables(id);
         let mut v = self.vehicle(id).expect("checked").clone();
         v.origin = moved.origin;
+        v.facing = moved.facing;
         self.carry_stowaways(&v);
         self.forget_stowaways();
         let departure = self.player;
         if let Some(at) = carried.and_then(|offset| v.position(offset)) {
             self.player = at;
         }
-        if aboard {
+        if self.boarded_vehicle().is_some_and(|aboard| aboard.id == id) {
             self.move_passengers(&v);
         }
         *self.vehicle_mut(id) = v;
@@ -185,7 +298,6 @@ impl World<'_> {
         if self.player != departure {
             self.rider_scent(departure);
         }
-        true
     }
 
     /// BN `vehicle::smash` after a shove: 99 of 1000 working parts lose less

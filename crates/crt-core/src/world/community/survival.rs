@@ -17,6 +17,7 @@ use crate::{
     MonsterAttitude, MutationModifiers, Point, UseRule, MOVES_PER_TURN,
 };
 use anyhow::{ensure, Result};
+pub(in crate::world) use rules::healing_rate;
 use rules::CARE_ORDER;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -871,6 +872,7 @@ impl<'a> World<'a> {
         let def = self.item_definition(item.kind)?;
         let name = self.item_id(item.kind);
         if def.liquid
+            || self.holds_standing_drink(id)
             || def.flags.contains("NO_DROP")
             || name == "generic_folded_vehicle"
             || self.conjured_seconds(id).is_some()

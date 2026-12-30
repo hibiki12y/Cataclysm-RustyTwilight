@@ -63,6 +63,9 @@ fn rules_from_the_list_decide_what_a_step_picks_up() {
         json!({"cmd": "panel", "id": "pickup-rules"}),
         &mut game,
     );
+    let list = current(&game, Language::En).unwrap();
+    assert!(list.switched.is_none());
+    assert!(!list.actions.iter().any(|a| a.key == Some(OPTION)));
     check_frames(&game, |language| {
         vec![
             language

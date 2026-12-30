@@ -1333,6 +1333,7 @@ impl World<'_> {
         if let Some(own) = &mut npc.gear {
             weapons::regrip(own, item);
         }
+        self.put_away_resident_drinks(id);
         self.spoil_aim(id);
         // Fifteen moves to put away the old one and fifteen to take the new.
         let cost = [gear.weapon, item].iter().flatten().count() as u32 * 15;

@@ -6,14 +6,16 @@
  * auto-walk Stride timer, SoundCursor dedup, and localStorage preferences.
  */
 
-import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cg8';
-import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cg8';
+import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cg9';
+import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cg9';
 import {
   buildActionMenuItems,
   buildPauseMenuItems,
   captureBindingKey,
   moveCharacterFocus,
+  powerInput,
   powerKey,
+  ruleColumnKey,
   moveVehicleView,
   openMapNote,
   overmapScrollTarget,
@@ -23,14 +25,18 @@ import {
   renderListModal,
   renderLookSheet,
   renderLogModal,
+  moveOption,
   renderMenuModal,
   renderQuestionModal,
   renderScreenModal,
   renderSidebar,
+  showNewestMessage,
   renderSlotModal,
   renderUtilityBar,
   resetTravelDialog,
-} from './panels.js?v=cg8';
+  scrollSheetText,
+  turnTextPage,
+} from './panels.js?v=cg9';
 import {
   accessEndedMessage,
   buildClientMessage,
@@ -48,14 +54,12 @@ import {
   inspectTarget,
   isFramedWindow,
   isKorean,
-  isTuiKeybindLine,
   KeyRepeatGuard,
   loadPreferences,
   LOCALES,
   localizeInspectText,
   lookCursorFocus,
   mapClickCommand,
-  MAX_LOG_ENTRIES,
   MAX_RECONNECT_ATTEMPTS,
   normalizeKeymapMode,
   normalizeLocale,
@@ -66,8 +70,6 @@ import {
   parseServerMessage,
   planEditSubmission,
   pointedLookCommand,
-  redactApproxClockText,
-  refusalText,
   resolveEffectiveRole,
   resolveGameplayKey,
   resolveInitialLanguage,
@@ -83,6 +85,9 @@ import {
   selectPlayableSoundCues,
   SoundCursor,
   STRIDE_INTERVAL_MS,
+  strideStep,
+  onFoot,
+  MAX_UNANSWERED_STRIDES,
   menuWheelCommand,
   targetWheelCommand,
   translateDomKey,
@@ -90,9 +95,9 @@ import {
   nextZoom,
   zoomPixels,
   zoomScale,
-} from './protocol.js?v=cg8';
-import { MapRenderer, reprojectPan } from './renderer.js?v=cg8';
-import { drawPixelMinimap, moveSidebarCursor, SIDEBAR_PANELS } from './sidebar.js?v=cg8';
+} from './protocol.js?v=cg9';
+import { MapRenderer, REDRAW_MS, reprojectPan } from './renderer.js?v=cg9';
+import { drawPixelMinimap, moveSidebarCursor, SIDEBAR_PANELS } from './sidebar.js?v=cg9';
 
 const els = {
   appShell: document.getElementById('app'),
@@ -220,9 +225,8 @@ let menuIndex = 0;
 let optionsTab = 'ui';
 /** @type {boolean[] | null} */
 let cachedSlotsUsed = null;
-/** @type {number | null} */
-let prevSnapshotAction = null;
 let pendingStopSuppress = false;
+let pendingRecipeKey = false;
 /** @type {number | null} */
 let pendingTravelSerial = null;
 let edgeScroll = null;
@@ -240,9 +244,6 @@ let lastRefused = null;
 /** @type {{ x: number, y: number, text: string } | null} */
 let inspectState = null;
 let lastInspectKey = '';
-/** @type {Array<{ kind: 'event' | 'msg' | 'refused', count: number, text: string }>} */
-const logs = [];
-let lastLogKey = '';
 let tilesetLoading = false;
 let loadingTilesetName = '';
 /** @type {string | null} */
@@ -252,9 +253,17 @@ let atlasLoadSeq = 0;
 let atlasAbortController = null;
 /** @type {number | null} */
 let strideTimer = null;
+/** When the last stride was sent, or the route was started. */
+let strideAt = -Infinity;
 /** @type {number | null} */
 let rafId = null;
+/** @type {number | null} */
+let idleTimer = null;
+/** Players who ask for less motion get a still map, as with BN's option. */
+const calmMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
 let renderDirty = true;
+// Newer panels wait for the next frame to be measured.
+let panelsDirty = true;
 /** @type {AudioContext | null} */
 let audioCtx = null;
 
@@ -268,6 +277,17 @@ let pointerStart = { x: 0, y: 0 };
 // effective role can select the preference record to write.
 function storePreferences() {
   if (welcomed) savePreferences(getSafeStorage(window), prefs, role);
+}
+
+/** The letters of bionics and traits that `=` changed, and how to keep them. */
+function powerLetters() {
+  return {
+    saved: prefs.power_letters,
+    store: letters => {
+      prefs.power_letters = { ...prefs.power_letters, ...letters };
+      storePreferences();
+    },
+  };
 }
 
 /**
@@ -308,8 +328,14 @@ function sendMessage(message) {
   // Language changes also receive a snapshot. Inspections have their own reply.
   if (message.type === 'command' || message.type === 'language') {
     if (snapshot?.mode === 'overmap') chartRepliesDue++;
-    const step = walksFreely(snapshot) ? commandStep(message.command) : null;
-    unanswered.sent(step);
+    const { cmd, key } = message.command ?? {};
+    pendingRecipeKey = cmd === 'press' && snapshot?.mode === 'crafting' && snapshot.editing &&
+      (key?.char != null || key === 'backspace');
+    const stride = cmd === 'stride' || cmd === 'stride_ahead';
+    if (stride || cmd === 'walk') strideAt = performance.now();
+    const step = !onFoot(snapshot) ? null : stride ? strideStep(snapshot, unanswered.strides ?? Infinity)
+      : walksFreely(snapshot) ? commandStep(message.command) : null;
+    unanswered.sent(step, stride);
     // Take the step on the screen now. The reply corrects it if need be.
     if (step) scheduleRender();
     renderer.queueLookInput(message.command);
@@ -329,6 +355,7 @@ function lookCommand(command) {
  */
 function sendCommand(command, scrolling = false) {
   if (!scrolling) stopEdgeScroll();
+  if (scrollSheetText(els.screenModal, snapshot, command)) return true;
   // A chart command made for the old center cannot safely be replayed
   // at the next one. Keyboard navigation and closing remain available.
   if (pendingChartStep && command?.cmd === 'map_note') return false;
@@ -477,11 +504,13 @@ function playSoundCues(cues) {
               : id === 'environment'
                 ? 95
                 : 320;
-      osc.type = id === 'pl_footstep' ? 'triangle' : 'square';
-      osc.frequency.setValueAtTime(freq, now);
-      osc.frequency.exponentialRampToValueAtTime(Math.max(45, freq * 0.5), now + 0.07);
+      const boom = id === 'explosion' || id === 'flashbang';
+      const length = boom ? 0.6 : 0.08;
+      osc.type = id === 'pl_footstep' ? 'triangle' : boom ? 'sawtooth' : 'square';
+      osc.frequency.setValueAtTime(boom ? 110 : id === 'bomb_ticking' ? 1100 : freq, now);
+      osc.frequency.exponentialRampToValueAtTime(boom ? 28 : Math.max(45, freq * 0.5), now + length * 0.875);
       gain.gain.setValueAtTime(gainLevel, now);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.08);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + length);
       osc.connect(gain);
       gain.connect(ctx.destination);
       osc.onended = () => {
@@ -489,7 +518,7 @@ function playSoundCues(cues) {
         gain.disconnect();
       };
       osc.start(now);
-      osc.stop(now + 0.085);
+      osc.stop(now + length + 0.005);
     }
   } catch {
     // Ignore audio errors in headless or restricted environments.
@@ -502,6 +531,7 @@ function hasLocalOverlay() {
 
 function canUseMapPointer() {
   return snapshot?.map && !hasLocalOverlay() && !snapshot.question && !snapshot.lesson &&
+    snapshot.status?.route?.confirm_stop == null &&
     snapshot.status?.slots?.selected == null;
 }
 
@@ -512,17 +542,24 @@ function canStride() {
     snapshot?.status?.slots?.selected == null && snapshot?.status?.route?.moving === true;
 }
 
-/** Schedules or cancels the auto-walk Stride timer. */
+/**
+ * Schedules or cancels the auto-walk Stride timer. Over a distant connection
+ * the next strides go out before the first reply. The server checks each one
+ * against the danger it finds then, and drops the rest once the route ends.
+ */
 function syncStrideTimer() {
-  const shouldWalk = canStride();
+  const ahead = unanswered.strides;
+  const shouldWalk = canStride() && ahead !== null &&
+    ahead < Math.min(snapshot.status.route.steps?.length || 1, MAX_UNANSWERED_STRIDES);
 
   if (shouldWalk && strideTimer === null) {
     strideTimer = window.setTimeout(() => {
       strideTimer = null;
-      if (canStride()) {
-        sendCommand({ cmd: 'stride' });
+      if (canStride() && unanswered.strides !== null) {
+        sendCommand({ cmd: unanswered.strides ? 'stride_ahead' : 'stride' });
+        syncStrideTimer();
       }
-    }, STRIDE_INTERVAL_MS);
+    }, Math.max(0, strideAt + STRIDE_INTERVAL_MS - performance.now()));
   } else if (!shouldWalk && strideTimer !== null) {
     window.clearTimeout(strideTimer);
     strideTimer = null;
@@ -556,81 +593,8 @@ function requestInspect(force = false) {
   sendMessage({ type: 'inspect', x: target.x, y: target.y });
 }
 
-/**
- * Appends new event/message entries to the rolling sidebar log without duplicating
- * across zero-time modal toggles or language switches, collapsing repeats with ×N.
- * @param {any} snap
- */
-function recordSnapshotLogs(snap) {
-  if (!snap) return;
-  if (
-    prevSnapshotAction !== null &&
-    typeof snap.action === 'number' &&
-    snap.action < prevSnapshotAction
-  ) {
-    logs.length = 0;
-    lastLogKey = '';
-    pushLog('event', isKorean(activeLang) ? '--- 저장 상태 불러옴 ---' : '--- Loaded save ---');
-  }
-  if (typeof snap.action === 'number') {
-    prevSnapshotAction = snap.action;
-  }
-  const rawEvent = typeof snap.hud?.event === 'string' ? snap.hud.event.trim() : '';
-  const rawMsg = typeof snap.hud?.message === 'string' ? snap.hud.message.trim() : '';
-  const event = isTuiKeybindLine(rawEvent) ? '' : rawEvent;
-  const msg = isTuiKeybindLine(rawMsg) ? '' : rawMsg;
-  // A text screen temporarily clears both lines without a new game action.
-  if (!event && !msg) return;
-  const key = `${snap.action}|${event}|${msg}`;
-  if (key === lastLogKey) return;
-  lastLogKey = key;
-  if (event) pushLog('event', event);
-  if (msg && msg !== event) pushLog('msg', msg);
-}
-
-/**
- * @param {'event' | 'msg' | 'refused'} kind
- * @param {string} text
- */
-function pushLog(kind, text) {
-  if (!text) return;
-  const last = logs[logs.length - 1];
-  if (last && last.kind === kind && last.text === text) {
-    last.count += 1;
-    return;
-  }
-  logs.push({ kind, count: 1, text });
-  if (logs.length > MAX_LOG_ENTRIES) {
-    logs.splice(0, logs.length - MAX_LOG_ENTRIES);
-  }
-}
-
 function approxClockActive() {
   return Boolean(snapshot?.hud?.approx_clock && !snapshot?.hud?.clock);
-}
-
-/**
- * Prefers server-backed colored `snapshot.messages` (oldest-first) when present
- * and falls back to the client rolling log buffer.
- * @returns {Array<{ id?: number, kind?: string, tone?: string, count?: number, text: string }>}
- */
-function effectiveLogs() {
-  const approx = approxClockActive();
-  if (Array.isArray(snapshot?.messages) && snapshot.messages.length > 0) {
-    return snapshot.messages.slice(-MAX_LOG_ENTRIES).map((entry) => ({
-      id: entry.id,
-      at: entry.at,
-      tone: entry.tone,
-      count: entry.count ?? 1,
-      text: redactApproxClockText(entry.text ?? '', approx),
-    }));
-  }
-  return logs.map((entry) => ({
-    kind: entry.kind,
-    tone: entry.kind === 'refused' ? 'danger' : entry.kind === 'event' ? 'good' : 'neutral',
-    count: entry.count,
-    text: redactApproxClockText(entry.text, approx),
-  }));
 }
 
 function sidebarState() {
@@ -639,7 +603,6 @@ function sidebarState() {
     showMinimap,
     role,
     prefs: { ...prefs, language: activeLang },
-    logs: effectiveLogs(),
     inspectState,
     hovered: renderer.visiblePointer(snapshot?.scene),
     tilesetLoading,
@@ -653,25 +616,46 @@ const sidebarHandlers = {
 };
 
 /**
- * Triggers a Canvas2D frame draw (looping only while camera easing is active).
+ * The parts of the sidebar that need its layout. Measuring in each reply
+ * made the browser lay out the page again for pictures nobody saw.
  */
-function scheduleRender() {
+function finishPanels() {
+  panelsDirty = false;
+  showNewestMessage(els);
+  if (els.bnMap?.clientHeight) drawPixelMinimap(els.bnMap, snapshot?.scene, renderer.atlas);
+}
+
+/**
+ * Triggers a Canvas2D frame draw (looping only while camera easing is active).
+ * @param {boolean} [map] false when only the panels changed
+ */
+function scheduleRender(map = true) {
   if (framed || accessEnded) return;
-  renderDirty = true;
+  renderDirty ||= map;
   if (rafId !== null) return;
   const frame = (nowMs) => {
     rafId = null;
-    if (!renderDirty && !renderer.motion) return;
+    if (panelsDirty) finishPanels();
+    if (!renderDirty) return;
     renderDirty = false;
     const animating = renderer.render(snapshot, {
       zoomIndex: prefs.zoom,
       zoomSteps: prefs.zoom_steps,
       fixedCamera: prefs.fixed_camera,
       lookPointer: lookCursorFocus(snapshot, role, renderer.visiblePointer(snapshot?.scene)),
-      steps: walksFreely(snapshot) ? unanswered.steps() : [],
+      steps: onFoot(snapshot) ? unanswered.steps() : [],
+      still: calmMotion?.matches === true,
       nowMs,
     });
+    // Fire, water and rain move on while the player looks at the map.
+    if (renderer.moving && snapshot?.map && idleTimer === null) {
+      idleTimer = window.setTimeout(() => {
+        idleTimer = null;
+        scheduleRender();
+      }, REDRAW_MS);
+    }
     if (animating) {
+      renderDirty = true;
       rafId = window.requestAnimationFrame(frame);
     }
   };
@@ -692,7 +676,6 @@ function updateUI() {
   const showLobby = roomEndpoints.roomId !== null && !gateway;
   const showLogout = gateway;
   const approx = approxClockActive();
-  const logEntries = effectiveLogs();
 
   if (els.tilesetSelect) {
     els.tilesetSelect.hidden = textOnly || !welcomed;
@@ -735,7 +718,7 @@ function updateUI() {
 
   renderSidebar(els, sidebarState(), sidebarHandlers);
   paintLookSheet();
-  if (els.bnMap?.clientHeight) drawPixelMinimap(els.bnMap, snapshot?.scene, renderer.atlas);
+  panelsDirty = true;
 
   // The server translates the entries. Switch the surrounding labels in
   // the same frame so a slow F2 reply never leaves a two-language sheet.
@@ -744,6 +727,7 @@ function updateUI() {
   const onEditSubmit = submitEditText.bind(null, snapshot);
   renderListModal(els.listModal, els.cursorBanner, snapshot, role, snapshotLang, {
     keymap: prefs.keymap,
+    bindings: prefs.bindings,
     aimView: renderer.aimView?.mode,
     onAimView: dispatchLocalAction,
     onCommand: sendCommand,
@@ -760,6 +744,8 @@ function updateUI() {
     drawChart: renderer.chartSprites ? (...args) => renderer.drawOvermap(...args) : null,
     onCommand: sendCommand,
     onSkillOffer: askSkillPurchase,
+    onLocal: dispatchLocalAction,
+    powerLetters: powerLetters(),
     onEditSubmit,
     onBack: () => sendCommand({ cmd: 'back' }),
   });
@@ -784,7 +770,7 @@ function updateUI() {
     },
   }, textOnly);
 
-  renderLogModal(els.logModal, logOpen, logEntries, activeLang, approx, {
+  renderLogModal(els.logModal, logOpen, snapshot?.messages, activeLang, approx, {
     now: snapshot?.log_now,
     keymap: prefs.keymap,
     bindings: canSendCommand(role) && prefs.keymap === 'bn' && snapshot?.overmap_mini?.kind === 'scenario' && prefs.bindings,
@@ -882,7 +868,7 @@ function updateUI() {
       sendCommand({ cmd: 'slot', index: snapshot?.status?.slots?.active ?? 0 });
       updateUI();
     },
-    onHelp: () => toggleHelp(),
+    onHelp: () => openHelpTopics(),
     onKeybindings: () => toggleHelp(true),
     onLog: () => {
       menuOpen = false;
@@ -964,6 +950,11 @@ function updateUI() {
  */
 function submitEditText(rendered, prevText, nextText) {
   if (!canSendCommand(role)) return false;
+  // Queue Enter behind a live recipe key if the new filter has not arrived.
+  // Never queue it behind Escape, where it would start crafting.
+  if (rendered === snapshot && rendered?.editing && rendered.recipes && unanswered.count) {
+    return pendingRecipeKey && prevText === nextText && sendCommand({ cmd: 'press', key: 'enter' });
+  }
   const command = planEditSubmission(rendered, prevText, nextText);
   return !!command && sendCommand(command);
 }
@@ -1065,6 +1056,21 @@ function changeGameplayKeys(bindings, id) {
       .find(node => node.dataset.binding === id && !node.hidden);
     (row ?? filter)?.focus();
   }
+}
+
+// BN's help is a menu of topics. A watcher and the older campaigns have only
+// the overview of the keys.
+function openHelpTopics() {
+  const pick = canSendCommand(role) && prefs.keymap === 'bn' &&
+    snapshot?.actions?.find(item => item.pick?.cmd === 'panel' && item.pick.id === 'help')?.pick;
+  if (!pick) {
+    toggleHelp();
+    return;
+  }
+  menuOpen = logOpen = helpOpen = actionMenuOpen = false;
+  menuView = 'pause';
+  sendCommand(pick);
+  updateUI();
 }
 
 function toggleHelp(keybindings = false) {
@@ -1303,7 +1309,7 @@ function syncCursorCamera(rejected = false) {
 }
 
 /**
- * Applies a newly received Snapshot and runs sound dedup, logs, inspect, and stride timer.
+ * Applies a newly received Snapshot and runs sound dedup, inspect, and stride timer.
  * @param {any} nextSnapshot
  * @param {string | null} [refusedCode=null]
  * @param {boolean} [ignored=false]
@@ -1343,7 +1349,7 @@ function applySnapshot(nextSnapshot, refusedCode = null, ignored = false) {
     inspectState = null;
     lastInspectKey = '';
   }
-  const step = walksFreely(snapshot) ? unanswered.next() : null;
+  const step = onFoot(snapshot) ? unanswered.next() : null;
   // The scene keeps one cell map. Ask before the new frame changes it.
   const guess = step ? renderer.walkAhead(snapshot.scene, [step]) : null;
   const guessed = guess && guess !== snapshot.scene.player.at ? mapSquare(snapshot.scene, guess) : null;
@@ -1390,10 +1396,12 @@ function applySnapshot(nextSnapshot, refusedCode = null, ignored = false) {
   // tabs (e.g. ?role=watch with throttled rAF) stay 100% synced with Player.
   renderer.rememberShownCells(snapshot?.scene, snapshot?.action);
   if (refusedCode) {
-    pushLog('refused', refusalText(refusedCode, activeLang));
     playUiSound('menu_error');
   }
-  recordSnapshotLogs(snapshot);
+  // Blasts play once, like the sounds, and never for the first snapshot.
+  if (soundCursor.seen !== null && snapshot?.heard?.action > soundCursor.seen) {
+    renderer.startBlasts(snapshot.scene, snapshot.heard.blasts, performance.now(), calmMotion?.matches === true);
+  }
   const cues = soundCursor.take(snapshot?.heard);
   playSoundCues(cues);
   requestInspect(false);
@@ -1427,10 +1435,7 @@ function handleServerMessage(msg) {
       actionMenuIndex = 0;
       menuOpen = false;
       pendingStopSuppress = false;
-      prevSnapshotAction = null;
       cachedSlotsUsed = null;
-      logs.length = 0;
-      lastLogKey = '';
       const effective = resolveEffectiveRole(requestedRole, msg.role);
       if (role !== effective) {
         role = effective;
@@ -1560,6 +1565,8 @@ function handleServerMessage(msg) {
       };
       renderSidebar(els, sidebarState(), sidebarHandlers);
       paintLookSheet();
+      panelsDirty = true;
+      scheduleRender(false);
       break;
     }
   }
@@ -1580,7 +1587,6 @@ function endAccess(message) {
   snapshot = null;
   inspectState = null;
   cachedSlotsUsed = null;
-  logs.length = 0;
   if (rafId !== null) window.cancelAnimationFrame(rafId);
   rafId = null;
   renderDirty = false;
@@ -2174,9 +2180,10 @@ function handleMenuKey(ev, key = ev.key) {
   }
   if (menuView === 'options') {
     const order = ['ui', 'gfx', 'audio'];
-    if (key === 'Tab' || key === 'ArrowRight' || key === 'ArrowLeft') {
+    if (moveOption(els.menuModal, key)) ev.preventDefault();
+    else if (key === 'Tab') {
       ev.preventDefault();
-      const step = key === 'ArrowLeft' || (key === 'Tab' && ev.shiftKey) ? -1 : 1;
+      const step = ev.shiftKey ? -1 : 1;
       optionsTab = order[(order.indexOf(optionsTab) + step + order.length) % order.length];
       updateUI();
     }
@@ -2199,7 +2206,8 @@ function handleMenuKey(ev, key = ev.key) {
   }
   if (key === 'F1' || key === '0') {
     ev.preventDefault();
-    toggleHelp();
+    if (key === '0') openHelpTopics();
+    else toggleHelp();
     return;
   }
   const index = ['Enter', ' ', 'ArrowRight'].includes(key) ? menuIndex : items.findIndex(item => item.key === key);
@@ -2338,9 +2346,24 @@ function dispatchLocalAction(action) {
     updateUI();
     return;
   }
+  if (action === 'text_up' || action === 'text_down') {
+    turnTextPage(els.screenModal, action === 'text_down');
+    return;
+  }
   if (action === 'pickup_up' || action === 'pickup_down') {
     const detail = els.screenModal.querySelector('.pickup-detail');
     if (detail) detail.scrollTop += detail.clientHeight * (action === 'pickup_up' ? -1 : 1);
+    return;
+  }
+  if (action === 'info_up' || action === 'info_down') {
+    const info = els.screenModal.querySelector('.is-details .inventory-detail');
+    if (info) info.scrollTop += action === 'info_up' ? -48 : 48;
+    return;
+  }
+  if (action === 'compared_up' || action === 'compared_down') {
+    for (const box of els.screenModal.querySelectorAll('.compared-item')) {
+      box.scrollTop += action === 'compared_up' ? -16 : 16;
+    }
     return;
   }
   if (action.startsWith('note_')) {
@@ -2349,8 +2372,15 @@ function dispatchLocalAction(action) {
   }
   if (action.startsWith('power_')) {
     if (!canSendCommand(role) || !snapshot?.powers) return;
-    const steps = powerKey(els.screenModal, snapshot.powers, action.slice(6));
+    const steps = powerKey(els.screenModal, snapshot.powers, action.slice(6), powerLetters());
     if (steps) steps.forEach(step => sendCommand(step));
+    else updateUI();
+    return;
+  }
+  if (action.startsWith('rules_')) {
+    if (!canSendCommand(role) || !snapshot?.list) return;
+    const pick = ruleColumnKey(els.listModal, snapshot.list, action.slice(6));
+    if (pick) sendCommand(pick);
     else updateUI();
     return;
   }
@@ -2361,6 +2391,9 @@ function dispatchLocalAction(action) {
   switch (action) {
     case 'toggle_keybindings':
       toggleHelp(true);
+      break;
+    case 'open_help':
+      openHelpTopics();
       break;
     case 'toggle_help':
       toggleHelp();
@@ -2401,6 +2434,8 @@ function dispatchLocalAction(action) {
     case 'toggle_minimap':
       showMinimap = !showMinimap;
       renderSidebar(els, sidebarState(), sidebarHandlers);
+      panelsDirty = true;
+      scheduleRender(false);
       break;
     case 'zoom_in':
       zoomBy(1);
@@ -2494,10 +2529,25 @@ function handleOverlayKey(ev) {
   else if (actionMenuOpen) handleActionMenuKey(ev, key);
 }
 
+// A desktop key at the end of the current recipe filter updates the list
+// immediately. Leave composition, clipboard shortcuts and drafts to the input.
+function liveRecipeKey(event) {
+  const field = event.target;
+  if (!snapshot?.editing || !snapshot.recipes || field !== els.screenModal.querySelector('.recipe-search') ||
+      window.matchMedia?.('(pointer: coarse)').matches) return false;
+  if (field.dataset.composing || event.isComposing || event.keyCode === 229 ||
+      event.ctrlKey || event.altKey || event.metaKey) return false;
+  return field.value === snapshot.recipes.filter && field.selectionStart === field.value.length &&
+    (event.key === 'Backspace' || /^[ -~]$/.test(event.key));
+}
+
 // Keyboard handling with strict Snapshot.question repeat suppression.
 window.addEventListener('keydown', (ev) => {
   stopEdgeScroll();
   if (framed || accessEnded || ev.defaultPrevented) return;
+  // While Apply awaits a reply, all controls are disabled and the browser
+  // can deliver the next key to the page instead of the quantity dialog.
+  if (snapshot?.inventory?.pickup && els.screenModal.querySelector('.pickup-amount')?.open) return;
 
   const player = canSendCommand(role);
   const prompt = localQuestion ?? snapshot;
@@ -2527,6 +2577,10 @@ window.addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape' && !ev.isComposing && !ev.repeat) {
       ev.preventDefault();
       closeTopLocalOverlay();
+    } else if (menuOpen && menuView === 'options' && !ev.altKey && !ev.ctrlKey && !ev.metaKey &&
+        (ev.key === 'Tab' || ev.key.startsWith('Arrow'))) {
+      // The value of the chosen row has the focus, but the window owns these keys.
+      handleMenuKey(ev);
     }
     return;
   }
@@ -2534,7 +2588,7 @@ window.addEventListener('keydown', (ev) => {
     handleOverlayKey(ev);
     return;
   }
-  if (inInput) return;
+  if (inInput && !liveRecipeKey(ev)) return;
 
   // Watchers use local shortcuts only. Preserve normal browser shortcuts.
   if (!player) {
@@ -2581,6 +2635,7 @@ window.addEventListener('keydown', (ev) => {
     projection: renderer.atlas?.projection ?? 'square',
     onStairsDown: detectStairUnderPlayer(snapshot?.scene, 'down'),
     onStairsUp: detectStairUnderPlayer(snapshot?.scene, 'up'),
+    powers: snapshot?.powers && powerInput(els.screenModal, snapshot.powers, powerLetters()),
   });
   if (!mapped) return;
 
@@ -2610,7 +2665,7 @@ if (typeof ResizeObserver === 'function') {
   }
   if (els.messageLog) {
     const logResizeObserver = new ResizeObserver(() => {
-      els.messageLog.scrollTop = els.messageLog.scrollHeight;
+      showNewestMessage(els);
     });
     logResizeObserver.observe(els.messageLog);
   }

@@ -1,7 +1,11 @@
 //! Topic names match BN's mission::dialogue_for_topic. Reading a line never
 //! invokes the associated mission effects, checks a trial or changes a reward.
 
-use super::{data::text, MissionDefinition, World};
+use super::{
+    data::text,
+    talk::speech::{tag, Phrase, Speech, Word},
+    MissionDefinition, World,
+};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -96,6 +100,28 @@ pub(super) fn snippets(rows: &[Value]) -> BTreeMap<String, String> {
 impl World<'_> {
     /// Use the same substitution for display and scroll bounds. Raw mission
     /// queries keep the original snippet keys for comparison with BN.
+    pub fn mission_speech(&self, line: &str) -> Speech {
+        Speech {
+            phrases: vec![self.mission_phrase(line)],
+            ..Speech::default()
+        }
+    }
+
+    pub(super) fn mission_phrase(&self, line: &str) -> Phrase {
+        let mut phrase = Phrase::from(line);
+        let snippets = self.community.as_ref().map(|c| &c.data.0.mission_snippets);
+        let mut from = 0;
+        while let Some(at) = tag(line, from) {
+            from = at.end;
+            if let Some((tag, text)) = snippets.and_then(|s| s.get_key_value(&line[at])) {
+                let word = Word::Phrase(text.as_str().into());
+                phrase.words.push((tag.clone(), word));
+            }
+        }
+        phrase
+    }
+
+    /// The same in English.
     pub fn mission_text<'a>(&self, line: &'a str) -> std::borrow::Cow<'a, str> {
         let mut out = std::borrow::Cow::Borrowed(line);
         if let Some(c) = self.community.as_ref().filter(|_| line.contains('<')) {

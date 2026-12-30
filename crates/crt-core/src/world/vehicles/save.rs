@@ -261,6 +261,9 @@ impl World<'_> {
                 v.parts.iter().all(|p| data.parts().contains_key(&p.part)),
                 "unknown vehicle part"
             );
+            let folds = |p: &super::VehiclePart| data.parts()[&p.part].flags.contains("FOLDABLE");
+            let unfolds = self.in_wave(crate::world::gates::VEH_ACCESS_SEATS)
+                && (v.converts_to.is_some() || v.parts.iter().all(folds));
             for p in &v.parts {
                 let d = data.parts().get(&p.part).context("unknown vehicle part")?;
                 let at = v.position(p.offset).context("mount outside map")?;
@@ -317,8 +320,12 @@ impl World<'_> {
                     }
                     if at == player {
                         ensure!(
-                            // Nobody rides into a vehicle.
-                            active && (aboard || still && !self.is_riding() && stands()),
+                            // Nobody rides into a vehicle, but one that
+                            // folds can have unfolded under the survivor.
+                            active
+                                && (aboard
+                                    || still && !self.is_riding() && stands()
+                                    || unfolds && !self.is_riding()),
                             "vehicle overlaps player"
                         );
                         // Only a seat or the controls make somebody aboard:

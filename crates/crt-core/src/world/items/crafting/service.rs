@@ -2,7 +2,7 @@
 //! required tool, charge, ingredient and destination has been validated.
 use super::World;
 use crate::{
-    crafting::{Chapter, Consumption, ItemWork, RecipeCatalog, Usage, WorkReport},
+    crafting::{Chapter, Consumption, ItemWork, RecipeCatalog, Requirements, Usage, WorkReport},
     Direction, MOVES_PER_TURN,
 };
 use anyhow::{bail, ensure, Context, Result};
@@ -95,6 +95,31 @@ impl World<'_> {
         Ok(result)
     }
 
+    /// The time of one chapter for this reader, before any interruption.
+    pub fn chapter_moves(&self, book: &Chapter) -> Option<u32> {
+        self.reading_time(book).ok()
+    }
+
+    /// The first tool that is missing to take an item of this kind apart. The
+    /// result has one group of alternatives, as a tool or as a quality.
+    pub fn dismantling_lack(&self, recipes: &RecipeCatalog, kind: &str) -> Option<Requirements> {
+        let needs = recipes.disassembly(kind)?.requirements.reverse_tools();
+        let quality = |group| Requirements {
+            qualities: vec![group],
+            ..Default::default()
+        };
+        let tool = |group| Requirements {
+            tools: vec![group],
+            ..Default::default()
+        };
+        needs
+            .qualities
+            .into_iter()
+            .map(quality)
+            .chain(needs.tools.into_iter().map(tool))
+            .find(|need| self.check_requirements(recipes, need, 1).is_err())
+    }
+
     pub(super) fn reading_time(&self, book: &Chapter) -> Result<u32> {
         let student = self.training().context("reading requires a character")?;
         let deficit = if self.no_reading_complexity_penalty() {
@@ -102,7 +127,7 @@ impl World<'_> {
         } else {
             book.intelligence.saturating_sub(student.stats.intelligence)
         };
-        if self.rpg_traits_enabled() || self.memory_coprocessor().is_some() {
+        if self.reads_at_own_pace() || self.memory_coprocessor().is_some() {
             Ok(u32::try_from(
                 (u64::from(book.moves) * u64::from(self.reading_minute(book.intelligence)))
                     .div_ceil(6000),
@@ -178,7 +203,7 @@ impl World<'_> {
             );
         }
         let time = self.reading_time(book)?;
-        self.advance_fed_time(time)?;
+        self.restful(|w| w.advance_fed_time(time))?;
         if self.hp == 0 {
             return Ok(());
         }

@@ -431,12 +431,13 @@ fn work_stops_beside_a_blinded_robber() {
     }
 }
 
-/// The goo shows a resident in the dark. The survivor sees them four squares
-/// away until the glow ends, but not the one who stood apart.
+/// The goo shows a resident in the dark. The survivor sees them six squares
+/// away, two more than a moonless night allows, until the glow ends, but not
+/// the one who stood apart.
 #[test]
 fn a_glowing_resident_can_be_seen_at_night() {
     let mut w = camp(5, "mon_boomer_huge", &[("guard", BESIDE), ("guard", APART)]);
-    w.player = Point { x: 5, y: 4 };
+    w.player = Point { x: 3, y: 4 };
     w.enable_senses(Calendar::new(0, 0, 14).unwrap()).unwrap();
     assert!(!w.can_see(BESIDE));
     assert!(w.kill_monster(0));
@@ -456,7 +457,7 @@ fn the_light_of_a_glowing_resident_fills_the_map_memory() {
     // A companion walks over in the dark. A robber cannot see the survivor.
     let mut start = camp(5, "mon_boomer_huge", &[("guard", BESIDE)]);
     start.npc_mut(1).duty = crate::community::Duty::Follow;
-    start.player = Point { x: 5, y: 8 };
+    start.player = Point { x: 3, y: 9 };
     start
         .enable_senses(Calendar::new(0, 0, 14).unwrap())
         .unwrap();
@@ -472,7 +473,7 @@ fn the_light_of_a_glowing_resident_fills_the_map_memory() {
     let glowing = known(&resume(start.clone(), &w));
     assert!(glowing > dark);
 
-    // Three more steps end beside the survivor, before the first blow.
+    // Three more steps lead towards the survivor, before the first blow.
     w.advance_time(2300).unwrap();
     for _ in 0..3 {
         w.advance_time(100).unwrap();

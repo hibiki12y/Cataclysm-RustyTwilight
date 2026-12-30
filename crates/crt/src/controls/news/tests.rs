@@ -167,6 +167,9 @@ fn new_world_news_variants_render_ko_and_en_at_both_sizes() {
         WorldNews::FishingGrade(1),
         WorldNews::FishingGrade(3),
         WorldNews::FishingGrade(5),
+        WorldNews::Overburdened,
+        WorldNews::Strained,
+        WorldNews::Downed,
     ];
     for pick in 0..4 {
         samples.push(WorldNews::Hallu(HalluNews::NpcSay(pick)));

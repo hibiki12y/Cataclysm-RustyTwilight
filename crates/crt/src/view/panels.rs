@@ -6,14 +6,14 @@ use serde::Serialize;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::{
-    actions::ActionItem,
+    actions::{key_name, ActionItem},
     fit_name,
     marks::{Mark, Shape, Tone},
     screen::{plain, unprintable, Line, Row, Span},
     Language, View, AMBER, DANGER, DIM, MINT, PALE,
 };
 use crate::{
-    client::Command,
+    client::{Command, Input},
     controls::{
         look::Priority,
         panels::{action_letter, NO_ROW, SELECT},
@@ -33,6 +33,15 @@ pub(crate) struct ListPanel {
     /// A resident's YESNO warning has two horizontal buttons and no filter.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub npc_confirmation: bool,
+    /// A direction answers the question of a used item at once.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub direction: bool,
+    /// What Esc answers here, if it does more than go back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub escape: Option<&'static str>,
+    /// The row that says No, where the list starts and which Esc chooses.
+    #[serde(skip)]
+    refusal: Option<u64>,
     /// A tab strip that the browser can navigate with the list's actions.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tabs: Option<ListTabs>,
@@ -73,6 +82,9 @@ pub(crate) struct ListPanel {
     /// A column beside the rows that stays the same for every choice.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub side: Vec<super::look::sheet::SheetLine>,
+    /// Whether the option that this manager works for is on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub switched: Option<bool>,
     /// Actions that stand for the whole list, whatever row is chosen.
     #[serde(skip)]
     pub whole: Vec<char>,
@@ -87,6 +99,9 @@ pub(crate) struct ListTabs {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub(crate) struct Passage {
     pub paragraphs: Vec<String>,
+    /// The same text with BN's marks for colours and keys, for the browser.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub marked: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub history: Vec<DialogueLine>,
     /// How often the player read on.
@@ -171,6 +186,9 @@ impl ListPanel {
             id,
             title: title.into(),
             npc_confirmation: false,
+            escape: None,
+            refusal: None,
+            direction: false,
             tabs: None,
             nearby: None,
             nearby_locations: [None; 2],
@@ -186,8 +204,17 @@ impl ListPanel {
             passage: None,
             foot: Vec::new(),
             side: Vec::new(),
+            switched: None,
             whole: Vec::new(),
         }
+    }
+
+    /// Ask like BN `query_yn`: the list starts on the row `no`, Esc answers
+    /// with it, and the hint beside Esc says so. BN's Lua `ui.query_yn` starts
+    /// on Yes, so a question of it must not call this.
+    pub fn query_yn(&mut self, no: u64, language: Language) {
+        self.refusal = Some(no);
+        self.escape = Some(language.text("아니오", "No"));
     }
 
     /// Offer an action that ignores the chosen row, such as leaving.
@@ -235,7 +262,8 @@ impl ListPanel {
                 || matches!(key, '<' | '>' | 'T' | 'r' | '+' | '-')
                     && self.id == crate::controls::look::LIST_ITEMS.id
                 || matches!(key, 'r' | 's') && self.id == "vehicle-inspection"
-                || matches!(key, 'p' | 'w' | 'T') && self.id == crate::controls::look::EXAMINE.id,
+                || matches!(key, 'p' | 'w' | 'T' | 'G')
+                    && self.id == crate::controls::look::EXAMINE.id,
             "{key:?} cannot name an action"
         );
         self.actions.push(ActionItem {
@@ -394,11 +422,12 @@ fn matched_ids<const N: usize>(lists: [&ListPanel; N], wanted: &str) -> BTreeSet
         .collect()
 }
 
-fn kept_row_id(menu: &PanelMenu, rows: &[PanelRow]) -> u64 {
-    let kept = menu
-        .row
-        .filter(|&id| id == NO_ROW || rows.iter().any(|row| row.id == id));
-    kept.or(rows.first().map(|row| row.id)).unwrap_or(0)
+fn kept_row_id(menu: &PanelMenu, list: &ListPanel) -> u64 {
+    if menu.row == Some(NO_ROW) {
+        return NO_ROW;
+    }
+    let ids = list.rows.iter().map(|row| row.id);
+    chosen(menu.row, list.refusal, ids).unwrap_or(0)
 }
 
 fn filtered_panel(
@@ -462,7 +491,7 @@ fn build_panel_with_edges(
     };
     if wanted.is_empty() {
         let mut list = content(menu, language);
-        let row = kept_row_id(menu, &list.rows);
+        let row = kept_row_id(menu, &list);
         let adjusted = (menu.row != Some(row)).then(|| PanelMenu {
             row: Some(row),
             ..menu.clone()
@@ -474,13 +503,13 @@ fn build_panel_with_edges(
     }
     let mut ko = content(menu, Language::Ko);
     let mut en = content(menu, Language::En);
-    // Keep both original vocabularies. A scenario can also show Korean
-    // names from the bundled table, including custom labels and item states
-    // resolved by the same row builder that the player sees.
+    // Keep both original vocabularies. A scenario and an imported world can
+    // also show Korean names from the bundled table, including custom labels
+    // and item states resolved by the same row builder that the player sees.
     // A Korean name may also contain an ASCII model number, such as M70.
     let found = if let Some(ids) = crate::controls::look::item_expression(game, &en, wanted) {
         ids
-    } else if game.mission.scenario_world() {
+    } else if game.mission.scenario_world() || game.mission.imported_world() {
         let bundled = content(menu, Tongue::bundled_korean());
         matched_ids([&ko, &en, &bundled], wanted)
     } else {
@@ -493,7 +522,7 @@ fn build_panel_with_edges(
     };
     ko.rows.retain(|row| found.contains(&row.id));
     en.rows.retain(|row| found.contains(&row.id));
-    let row = kept_row_id(menu, &ko.rows);
+    let row = kept_row_id(menu, &ko);
     let adjusted = (menu.row != Some(row)).then(|| PanelMenu {
         row: Some(row),
         ..menu.clone()
@@ -538,22 +567,78 @@ pub(crate) fn visible(game: &Session) -> Vec<u64> {
 
 /// Pick the chosen row id from an already-computed list of visible ids.
 pub(crate) fn chosen_id(row: Option<u64>, ids: &[u64]) -> Option<u64> {
-    chosen(row, ids.iter().copied())
+    chosen(row, None, ids.iter().copied())
 }
 
-/// The chosen row, or the first one when that is gone. None after an action
-/// that took its own row away.
+/// The shown rows and the chosen one, which is where the list starts when the
+/// choice is gone. No choice after an action that took its own row away.
+pub(crate) fn visible_choice(game: &Session) -> (Vec<u64>, Option<u64>) {
+    let list = content(game, Language::default());
+    let ids: Vec<_> = list.iter().flat_map(|l| &l.rows).map(|r| r.id).collect();
+    let row = game.panel().and_then(|menu| menu.row);
+    let refusal = list.and_then(|list| list.refusal);
+    let choice = chosen(row, refusal, ids.iter().copied());
+    (ids, choice)
+}
+
 pub(crate) fn selected(game: &Session) -> Option<u64> {
-    let ids = visible(game);
-    chosen(game.panel()?.row, ids.into_iter())
+    visible_choice(game).1
 }
 
-fn chosen(row: Option<u64>, mut ids: impl Iterator<Item = u64> + Clone) -> Option<u64> {
+fn chosen(
+    row: Option<u64>,
+    refusal: Option<u64>,
+    ids: impl Iterator<Item = u64> + Clone,
+) -> Option<u64> {
     if row == Some(NO_ROW) {
         return None;
     }
-    let first = ids.clone().next();
-    row.filter(|&row| ids.any(|id| id == row)).or(first)
+    let shown = |row: &u64| ids.clone().any(|id| id == *row);
+    row.filter(shown)
+        .or(refusal.filter(shown))
+        .or(ids.clone().next())
+}
+
+/// The keys of a question of [`ListPanel::query_yn`]: Esc and the button beside
+/// it say No, and Y and N answer even if the list has no such action. Enter says
+/// No where the answers are no rows, as when armor is taken off. A list that a
+/// filter narrows only closes.
+pub(crate) fn answering(game: &Session, command: Command) -> Command {
+    let key = match command {
+        Command::Back {} => Input::Esc,
+        Command::Press { key } => key,
+        Command::Key { key } => Input::Char(key),
+        _ => return command,
+    };
+    if !matches!(
+        key,
+        Input::Esc | Input::Enter | Input::Char('y' | 'Y' | 'n' | 'N')
+    ) {
+        return command;
+    }
+    let menu = game.panel().filter(|menu| {
+        menu.edit.is_none() && menu.cursor.is_none() && menu.filter.trim().is_empty()
+    });
+    let asked = menu.and_then(|menu| {
+        let list = content(game, Language::default())?;
+        list.escape?;
+        let own = |key| list.actions.iter().any(|item| item.key == Some(key));
+        let (row, action) = match (list.refusal, key) {
+            (Some(no), Input::Esc) => (no, '.'),
+            (Some(no), Input::Char('n' | 'N')) if !own('n') => (no, '.'),
+            (Some(no), Input::Char('y' | 'Y')) if !own('y') => {
+                (list.rows.iter().find(|row| row.id != no)?.id, '.')
+            }
+            (None, Input::Enter) => (list.rows.first()?.id, 'n'),
+            _ => return None,
+        };
+        Some(Command::Choose {
+            panel: menu.id.clone(),
+            row,
+            action,
+        })
+    });
+    asked.unwrap_or(command)
 }
 
 /// The open list with everything that a client shows and sends back.
@@ -572,7 +657,11 @@ fn finalize_list(
     found: Option<&BTreeSet<u64>>,
     prebuilt_both: Option<[ListPanel; 2]>,
 ) {
-    let selected = chosen(menu.row, list.rows.iter().map(|row| row.id));
+    let ids = list.rows.iter().map(|row| row.id);
+    let selected = chosen(menu.row, list.refusal, ids);
+    if !menu.filter.trim().is_empty() {
+        list.escape = None;
+    }
     let id = list.id;
     if id == crate::controls::look::LIST_ITEMS.id && menu.pages.is_empty() && menu.cursor.is_none()
     {
@@ -639,9 +728,15 @@ fn finalize_list(
         list.actions.retain(|item| item.key != Some('.'));
     }
     let confirms = list.actions.iter().any(|item| item.key == Some('.'));
+    let ejecting = menu.ejection_pair().is_some() && list.transfer.is_none() && confirms;
     tidy(list);
     for row in &mut list.rows {
         row.selected = Some(row.id) == selected;
+        // A click answers the pending question, even on the other enabled row.
+        if ejecting && row.enabled && !row.danger {
+            row.command = choose(row.id, '.');
+            continue;
+        }
         if let Some(priority) = row.priority {
             let (tone, label) = match priority {
                 Priority::High => (Tone::Warn, language.text("높은 우선순위", "HIGH PRIORITY")),
@@ -656,10 +751,13 @@ fn finalize_list(
             }
         }
         // A wait answer, examine, chat or dialogue shortcut is a direct choice. A
-        // touch must address the displayed row just like its accelerator.
+        // touch must address the displayed row just like its accelerator. So is
+        // the Yes or No of a question ([`ListPanel::query_yn`]).
         let confirm = list.transfer.is_none()
             && (row.selected
+                || id == crate::controls::sleep::PANEL.id
                 || matches!(id, "wait" | "sleep")
+                || list.refusal.is_some()
                 || matches!(id, "examine" | "chat" | "talk") && row.shortcut.is_some())
             && row.enabled
             && confirms
@@ -694,7 +792,7 @@ fn finalize_list(
     list.filter.clone_from(&menu.filter);
     clean(&mut list.filter);
     if list.rows.is_empty() && !list.filter.is_empty() {
-        let text = language.text("찾은 항목이 없습니다.", "Nothing found.");
+        let text = language.text("아무것도 찾지 못했습니다.", "Nothing found.");
         list.empty = Some(text.into());
     }
     list.edit = menu.edit.as_ref().map(|edit| {
@@ -867,6 +965,11 @@ fn paginate(list: &mut ListPanel, both: &[ListPanel; 2], lines: u16) {
     }
 }
 
+/// The words that stand in place of the rows, as in the browser.
+fn empty_text(list: &ListPanel) -> Option<&String> {
+    list.empty.as_ref().filter(|_| list.rows.is_empty())
+}
+
 /// What a list with a passage shows on one screen.
 struct Layout {
     /// Lines of the passage.
@@ -880,7 +983,7 @@ struct Layout {
 fn layout(list: &ListPanel, cols: u16, rows: u16, below: usize) -> Layout {
     let size = measure(list, cols);
     let passage = list.passage.as_ref().expect("a list with a passage");
-    let empty = usize::from(list.empty.is_some());
+    let empty = usize::from(empty_text(list).is_some());
     let free = free(rows, below, size.detail).saturating_sub(empty);
     let height = tallest(&passage.pages, &size.rows, passage.height).min(free.max(1));
     let room = free.saturating_sub(height);
@@ -923,7 +1026,7 @@ fn hints(list: &ListPanel, refused: bool, width: usize) -> Vec<String> {
         Some('.') => format!("Enter {}", item.label),
         Some('<') if list.id == crate::controls::look::LIST_ITEMS.id => format!("← {}", item.label),
         Some('>') if list.id == crate::controls::look::LIST_ITEMS.id => format!("→ {}", item.label),
-        Some(key) => format!("{} {}", key.to_ascii_uppercase(), item.label),
+        Some(key) => format!("{} {}", key_name(key, &list.actions), item.label),
         None => item.label.clone(),
     });
     // Never break an action in the middle. F1 lists all of them.
@@ -958,8 +1061,12 @@ fn below(list: &ListPanel, width: usize) -> Vec<Row> {
         } else {
             format!("{}/{}", edit.text.len(), edit.limit)
         };
-        let label = fit_name(&edit.label, width.saturating_sub(used.width() + 3));
-        std::iter::once(format!("{label}   {used}"))
+        let mut label = wrap(&edit.label, width.saturating_sub(used.width() + 3));
+        if let Some(first) = label.first_mut() {
+            *first = format!("{first}   {used}");
+        }
+        label
+            .into_iter()
             .chain(text.iter().skip(text.len().saturating_sub(3)).cloned())
             .map(|text| line(indent(text), Some(MINT)))
             .collect()
@@ -1011,7 +1118,7 @@ fn paged_rows(list: &ListPanel, passage: &Passage, cols: u16, height: u16) -> Ve
         selected: false,
         pick: key.map(|key| Command::Key { key }),
     }));
-    let empty = list.empty.iter();
+    let empty = empty_text(list).into_iter();
     out.extend(empty.map(|text| plain_row(line(format!("    {text}"), Some(DIM)))));
     let page = passage.pages.get(at.page).cloned().unwrap_or(0..0);
     let mut room = at.height;
@@ -1144,7 +1251,7 @@ fn cursor_marks(cursor: MapCursor) -> Vec<Mark> {
 }
 
 /// Break a text into lines of at most `width` columns, at spaces if possible.
-pub(super) fn wrap(text: &str, width: usize) -> Vec<String> {
+pub(crate) fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut lines = vec![String::new()];
     for ch in text.chars() {
         let line = lines.last_mut().expect("at least one line");
@@ -1267,7 +1374,12 @@ pub(crate) fn rows(list: &ListPanel, cols: u16, rows: u16) -> Vec<Row> {
         .saturating_sub(room / 2)
         .min(list.rows.len().saturating_sub(room));
     let entry = |row: &PanelRow| {
-        let mut text = String::from(if row.selected { "  > " } else { "    " });
+        let mut text = match (list.id, row.shortcut) {
+            ("fire" | "reload-item", Some(key)) => {
+                format!("{} {key} ", if row.selected { '>' } else { ' ' })
+            }
+            _ => String::from(if row.selected { "  > " } else { "    " }),
+        };
         for (cell, &size) in row.cells.iter().zip(&sizes) {
             let cell = fit_name(cell, size);
             let gap = size.saturating_sub(cell.width()) + 2;
@@ -1287,7 +1399,7 @@ pub(crate) fn rows(list: &ListPanel, cols: u16, rows: u16) -> Vec<Row> {
         }
     };
     let entries = list.rows.iter().skip(start).take(room).map(entry);
-    let empty = list.empty.iter();
+    let empty = empty_text(list).into_iter();
     let empty = empty.map(|text| text_row(line(format!("    {text}"), Some(DIM))));
     std::iter::once(text_row(heading(list, width, "")))
         .chain(empty)
@@ -1360,7 +1472,7 @@ impl View {
 
     pub(super) fn list_keys(&self, game: &Session) -> String {
         let tr = |ko, en| self.language.text(ko, en);
-        if game.confirming_npc_action() {
+        let keys = if game.confirming_npc_action() {
             tr(
                 " ←→ 선택   Enter 확인   대문자 Y/N   Esc 취소",
                 " ←→ select   Enter confirm   Y/N uppercase   Esc cancel",
@@ -1369,6 +1481,14 @@ impl View {
             tr(
                 " Enter 완료   Backspace 한 글자 삭제   Esc 취소",
                 " Enter done   Backspace erase   Esc cancel",
+            )
+        } else if game
+            .panel()
+            .is_some_and(|menu| menu.id == crate::controls::sleep::PANEL.id)
+        {
+            tr(
+                " ↑↓ PgUp/Dn  / 검색   F1 행동   P 저장   Esc 일어나기",
+                " ↑↓ PgUp/Dn  / filter  F1 menu  P save  Esc Get up",
             )
         } else if game.paged_list() {
             tr(
@@ -1380,8 +1500,12 @@ impl View {
                 " ↑↓ PgUp/Dn  / 검색   F1 행동   P 저장   Esc 닫기",
                 " ↑↓ PgUp/Dn  / filter  F1 menu  P save  Esc close",
             )
+        };
+        // Esc answers a question instead of closing the list.
+        match current(game, self.language).and_then(|list| list.escape) {
+            Some(answer) => keys.replace(tr("Esc 닫기", "Esc close"), &format!("Esc {answer}")),
+            None => keys.into(),
         }
-        .into()
     }
 
     /// What the survivor sees or remembers at the cursor.

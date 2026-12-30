@@ -62,7 +62,7 @@ fn occupied_brush_keeps_the_pickup_choice() {
             assert!(list
                 .title
                 .contains(language.text("덤불", "Forage through underbrush?")));
-            assert!(list.rows[0].selected);
+            assert!(list.rows[1].selected);
             assert_eq!(
                 list.rows
                     .iter()
@@ -122,11 +122,11 @@ fn hidden_mine_and_underfoot_brush_both_ask_about_the_plant_only() {
     }
 }
 
-/// Trees, shrubs and flower furniture all ask before picking. Decline
-/// first, then use Yes or Enter and count the season's real harvest.
+/// Trees, shrubs and flower furniture all ask before picking. No is
+/// chosen first as in BN, so N, Enter and Esc decline. Then say Yes and count the season's real harvest.
 #[test]
 fn picking_uses_the_plant_and_the_season() {
-    for (tile, day, name, ko, item, amounts, answer) in [
+    for (tile, day, name, ko, item, amounts, yes) in [
         (
             'A',
             28,
@@ -134,7 +134,7 @@ fn picking_uses_the_plant_and_the_season() {
             "사과나무",
             "apple",
             2..=5,
-            Input::Char('y'),
+            &[Input::Char('y')][..],
         ),
         (
             'B',
@@ -143,7 +143,7 @@ fn picking_uses_the_plant_and_the_season() {
             "블루베리 덤불",
             "blueberries",
             2..=5,
-            Input::Enter,
+            &[Input::Up, Input::Enter],
         ),
         (
             'n',
@@ -152,7 +152,7 @@ fn picking_uses_the_plant_and_the_season() {
             "민들레",
             "raw_dandelion",
             1..=4,
-            Input::Char('y'),
+            &[Input::Char('Y')],
         ),
     ] {
         let mut game = field(tile, day);
@@ -162,14 +162,19 @@ fn picking_uses_the_plant_and_the_season() {
         assert_eq!(en.title, format!("Pick {name}?"));
         assert!(kr.title.contains(ko));
         assert_eq!(en.rows.len(), 2);
-        assert!(en.rows[0].selected && kr.rows[0].selected);
+        assert!(en.rows[1].selected && kr.rows[1].selected);
+        assert_eq!((en.escape, kr.escape), (Some("No"), Some("아니오")));
         assert_eq!(en.rows[0].id, kr.rows[0].id);
-        game.key('n').unwrap();
-        assert_eq!(game.mode, Mode::Move);
-        assert!(game.commands().is_empty());
-        assert_eq!(game.mission.world.elapsed_moves(), 0);
-        examine(&mut game, '6');
-        Table::new(&game).press(answer, &mut game);
+        for no in [Input::Char('n'), Input::Enter, Input::Esc] {
+            Table::new(&game).press(no, &mut game);
+            assert_eq!(game.mode, Mode::Move);
+            assert!(game.commands().is_empty());
+            assert_eq!(game.mission.world.elapsed_moves(), 0);
+            examine(&mut game, '6');
+        }
+        for key in yes {
+            Table::new(&game).press(*key, &mut game);
+        }
         assert_eq!(game.mode, Mode::Move);
         assert!(game.commands().starts_with("{work:"));
         let world = &game.mission.world;
@@ -215,6 +220,6 @@ fn empty_season_is_a_free_observation() {
     );
     assert_eq!(
         refusal.message.text(Language::Ko),
-        "지금은 수확할 수 없습니다."
+        "현재 수확할 수 있는 것이 없습니다."
     );
 }

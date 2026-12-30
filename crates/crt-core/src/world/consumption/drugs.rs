@@ -5,6 +5,7 @@ use serde::Serialize;
 
 use super::{
     alcohol::{self, Strength, Tolerance},
+    remedies::remedy_moves,
     smoking::Smoke,
     Serving,
 };
@@ -29,6 +30,13 @@ pub(in crate::world) enum Remedy {
     Inhaler,
     Stimpack,
     Alcohol(Strength),
+    // The rows from here are in `remedies.rs`.
+    Eyedrops,
+    Anticonvulsant,
+    Thorazine,
+    Vaccine,
+    Adrenaline,
+    JetInjector,
 }
 
 impl Remedy {
@@ -44,12 +52,32 @@ impl Remedy {
             "ALCOHOL_WEAK" => Self::Alcohol(Strength::Weak),
             "ALCOHOL" => Self::Alcohol(Strength::Medium),
             "ALCOHOL_STRONG" => Self::Alcohol(Strength::Strong),
+            "EYEDROPS" => Self::Eyedrops,
+            "ANTICONVULSANT" => Self::Anticonvulsant,
+            "THORAZINE" => Self::Thorazine,
+            "VACCINE" => Self::Vaccine,
+            "ADRENALINE_INJECTOR" => Self::Adrenaline,
+            "JET_INJECTOR" => Self::JetInjector,
             _ => return None,
         })
     }
 
     pub(in crate::world) fn is_tool_action(self) -> bool {
-        matches!(self, Self::Inhaler | Self::Stimpack)
+        matches!(self, Self::Inhaler | Self::Stimpack | Self::JetInjector)
+    }
+
+    /// Whether campaigns of 0.210.0 could not take it. Their `item_rules` do
+    /// not know it.
+    fn late(self) -> bool {
+        matches!(
+            self,
+            Self::Eyedrops
+                | Self::Anticonvulsant
+                | Self::Thorazine
+                | Self::Vaccine
+                | Self::Adrenaline
+                | Self::JetInjector
+        )
     }
 }
 
@@ -68,6 +96,7 @@ pub enum DoseDenial {
 pub enum DoseNote {
     Marloss(super::MarlossNote),
     Vitamin(crate::world::VitaminNote),
+    Use(crate::world::UseNote),
     TooMuch,
     Hollow,
     Shakes,
@@ -273,6 +302,7 @@ impl<'a> World<'a> {
         };
         match &action.rule {
             UseRule::Drug(drug) => base.saturating_add(drug.moves.max(0) as u32),
+            UseRule::Untyped => base + Remedy::of(&action.action).map_or(0, remedy_moves),
             _ => base,
         }
     }
@@ -412,7 +442,7 @@ impl<'a> World<'a> {
         }
     }
 
-    fn has_fire_for(&self, charges: u32) -> bool {
+    pub(in crate::world) fn has_fire_for(&self, charges: u32) -> bool {
         let mut copy = self.clone();
         copy.take_fire(charges)
     }
@@ -457,7 +487,7 @@ impl<'a> World<'a> {
         None
     }
 
-    fn effect_remaining(&self, id: &str) -> u32 {
+    pub(super) fn effect_remaining(&self, id: &str) -> u32 {
         self.native_modifiers()
             .filter(|m| m.id == id)
             .map(|m| (m.remaining_moves / SECOND) as u32)
@@ -544,14 +574,7 @@ impl<'a> World<'a> {
             }
         }
         if let Some(used_up) = &drug.used_up_item {
-            if let Some(kind) = self.map.catalog().item_kind(used_up) {
-                let dangerous = self.dangerous_pickups;
-                let fits = self.can_lift(kind, 1, dangerous) && self.can_store(kind, 1, dangerous);
-                let pos = (!fits && self.can_drop_at(self.player)).then_some(self.player);
-                if pos.is_some() || fits {
-                    let _ = self.insert_items(kind, 1, pos);
-                }
-            }
+            self.hand_over(used_up);
         }
     }
 
@@ -761,6 +784,7 @@ impl<'a> World<'a> {
                     self.trim_whole_effect("drunk", secs.unsigned_abs());
                 }
             }
+            late => self.take_late_remedy(item, late),
         }
     }
 
@@ -825,7 +849,8 @@ impl<'a> World<'a> {
                         },
                         second,
                     );
-                    if matches!(other, "cureall" | "cureall_lesser") || other.starts_with("potion_")
+                    if matches!(other, "cureall" | "cureall_lesser" | "jetinjector")
+                        || other.starts_with("potion_")
                     {
                         self.cure_removed_effects(other);
                     }
@@ -886,6 +911,11 @@ impl<'a> World<'a> {
                         n.sickness_seconds = 0;
                     }
                 }
+                "bite" | "bleed" => {
+                    if let Some(inj) = &mut self.injuries {
+                        inj.close_wounds(target == "bite");
+                    }
+                }
                 "infected" => {
                     if let Some(inj) = &mut self.injuries {
                         inj.clear_infections();
@@ -899,7 +929,7 @@ impl<'a> World<'a> {
     }
 
     /// Perform a tool-side drug / remedy action (`consume_drug`, `INHALER`,
-    /// `STIMPACK`) for `uses.rs::attempt`.
+    /// `STIMPACK`, `JET_INJECTOR`) for `uses.rs::attempt`.
     pub(in crate::world) fn attempt_drug_use(
         &self,
         id: u64,
@@ -979,7 +1009,7 @@ impl<'a> World<'a> {
     ) -> Result<(), anyhow::Error> {
         for (key, action) in self.uses_of(kind).into_iter().flatten() {
             if matches!(action.rule, UseRule::Untyped)
-                && Remedy::of(&action.action).is_some_and(|r| !r.is_tool_action())
+                && Remedy::of(&action.action).is_some_and(|r| !r.is_tool_action() && !r.late())
             {
                 hash.record(&("BN remedy action", key, &action.action))?;
             }
@@ -1121,7 +1151,16 @@ impl<'a> World<'a> {
                                 after_stim = after_stim.saturating_add(stim);
                             }
                         }
-                        Remedy::Sleep => {}
+                        Remedy::Anticonvulsant => preview.effects.push(("valium".into(), 0)),
+                        Remedy::Thorazine => {
+                            preview.effects.push(("took_thorazine".into(), 43200));
+                        }
+                        Remedy::Adrenaline => preview.effects.push(("adrenaline".into(), 120)),
+                        Remedy::JetInjector => {
+                            preview.effects.push(("jetinjector".into(), 1200));
+                            after_stim = after_stim.saturating_add(10);
+                        }
+                        Remedy::Sleep | Remedy::Eyedrops | Remedy::Vaccine => {}
                     }
                     if !remedy.is_tool_action() {
                         preview.moves = self.consume_moves(item.kind);

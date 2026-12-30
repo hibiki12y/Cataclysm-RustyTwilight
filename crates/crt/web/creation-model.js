@@ -34,16 +34,16 @@ export function purchasableIds(preview, type) {
 }
 
 export const STATS = Object.freeze([
-  ['strength', '힘', 'Strength', 'STR'],
-  ['dexterity', '민첩', 'Dexterity', 'DEX'],
+  ['strength', '근력', 'Strength', 'STR'],
+  ['dexterity', '민첩성', 'Dexterity', 'DEX'],
   ['intelligence', '지능', 'Intelligence', 'INT'],
   ['perception', '지각', 'Perception', 'PER'],
 ]);
 
 const POOLS = Object.freeze([
-  ['multiple', '다중 포인트 풀', 'Multiple pools'],
-  ['single', '단일 포인트 풀', 'Single pool'],
-  ['free', '자유 배분', 'Freeform'],
+  ['multiple', '개별 선택제', 'Multiple pools'],
+  ['single', '단일 선택제', 'Single pool'],
+  ['free', '자유 선택제', 'Freeform'],
 ]);
 
 const DEFAULT_RULES = Object.freeze({

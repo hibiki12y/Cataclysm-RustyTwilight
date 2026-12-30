@@ -416,7 +416,7 @@ impl<'a> World<'a> {
         };
         let mut hits = 0;
         let required = gun.required();
-        let has_round = self.map.catalog().turret_ammo(shot.ammo).is_some();
+        let has_round = self.map.catalog().loaded_ammo(shot.ammo).is_some();
         for _ in 0..shot.preview.shots {
             if self.hp == 0 || self.turret_state_alive(at, id).is_none() {
                 break;

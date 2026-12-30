@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { buildActionMenuItems, captureBindingKey, renderHelpModal, renderListModal, renderScreenModal, renderSidebar, renderUtilityBar } from '../panels.js';
+import { buildActionMenuItems, captureBindingKey, markedText, renderHelpModal, renderListModal, renderLogModal, renderScreenModal, renderSidebar, renderUtilityBar } from '../panels.js';
 import { bnAction, rebindGameplay, translateDomKey } from '../protocol.js';
 
 const scenario = { map: true, mode: 'move', overmap_mini: { kind: 'scenario' } };
@@ -48,7 +48,7 @@ test('score tab headings use the translated labels and the supplied picks', t =>
   const el = documentFor(t);
   const sent = [];
   const handlers = { keymap: 'bn', onCommand: command => sent.push(command), onBack() {} };
-  const labels = ['업적', '점수', '처치'];
+  const labels = ['도전과제', '점수', '처치'];
   const actions = ['b', 't'].map(key => ({
     key, label: key, pick: { cmd: 'choose', panel: 'scoreboard', row: 0, action: key },
   }));
@@ -128,6 +128,7 @@ test('editor IME, retries and double submits follow the server snapshot', async 
   ]) {
     const state = { ...scenario, ...fields, map: false, editing: true };
     const modal = create();
+    modal.querySelectorAll = () => [];
     const sent = [];
     const handlers = {
       keymap: 'bn', onBack: () => assert.fail('IME Escape left the editor'),
@@ -317,7 +318,7 @@ test('isometric key legends follow the active map and keep button commands in wo
       ...scenario, map: false, mode: 'homestead', actions: [actions[1]],
       construction: {
         placing: true, tabs: [], rows: [], selected: 0, total: 1,
-        details: { name: 'Wall', stage: 1, stages: 1, duration: '1 h', directions: [site], requirements: [] },
+        details: { name: 'Wall', stage: 1, stages: 1, category: 'Furniture', directions: [site], requirements: [] },
       },
     };
     assert.equal(show(plan).get('8'), site.label);
@@ -371,7 +372,7 @@ test('nearby touch buttons and help use only the current tab and its offered cho
       : { T: 'Travel next to item', '<': 'Previous location', '>': 'Next location', x: 'Look around', f: 'Aim', m: 'Show on map', t: 'Next tab', b: 'Previous tab' };
     Object.assign(names, lang === 'ko' ? { r: '검색 초기화', '/': '검색', o: '분류순 정렬' }
       : { r: 'Reset filter', '/': 'Filter', o: 'Sort by category' });
-    const rules = lang === 'ko' ? { a: '안전 모드 차단 목록에 추가', r: '안전 모드 차단 목록에서 제거' }
+    const rules = lang === 'ko' ? { a: '안전모드 차단 목록에 추가', r: '안전모드 차단 목록에서 제거' }
       : { a: 'Add to safemode blacklist', r: 'Remove from safemode blacklist' };
     const render = (active, keys, role = 'player') => {
       const id = [179, 52, '18446744073709551590'][active];
@@ -872,7 +873,7 @@ test('BN aiming hides legacy reload and unload controls without hiding switch am
   const el = documentFor(t);
   for (const [lang, reload, unload, ammo, mode] of [
     ['en', 'Reload', 'Unload', 'Switch ammo', 'Fire mode'],
-    ['ko', '장전', '탄약 빼기', '탄약 전환', '사격 모드'],
+    ['ko', '재장전', '비우기', '탄약 전환', '사격 모드'],
   ]) {
     const actions = [[':', reload], ['-', unload], ['o', ammo], ['m', mode]].map(([key, label]) =>
       ({ key, label, pick: { cmd: 'key', key } }));
@@ -969,12 +970,59 @@ test('the HUD and utility strip follow assigned and cleared gameplay keys', t =>
   assert.equal(els.cameraCenter.title, 'Center camera (:)');
 });
 
+/// A blocked step has no action number. Keep its current shortcuts visible
+/// in the map footer when the sidebar is hidden, and in the full log on P.
+test('a repeated safe-mode warning follows reassigned keys on the map and in the log', t => {
+  const el = documentFor(t);
+  const els = { noticeText: el(), viewportFooter: el(), messageLog: el() };
+  const prefs = { language: 'en', keymap: 'bn', sidebar_style: 'labels',
+    bindings: { safemode: 'm', ignore_enemy: 'i' } };
+  const raw = "Spotted hazmat zombie--safe mode is on! (Press ! to turn it off, Press ' to ignore monster)";
+  const display = "Spotted hazmat zombie--safe mode is on! (Press m to turn it off, Press i to ignore monster)";
+  const snapshot = { ...scenario, hud: { reported: true }, screen: { notice: [{ text: raw }] },
+    messages: [{ tone: 'warn', text: raw, count: 2 }] };
+  const state = { snapshot, role: 'player', prefs };
+  renderUtilityBar(els, state);
+  renderSidebar(els, state);
+  assert.equal(els.noticeText.textContent, display);
+  assert.equal(els.noticeText.className, 'notice-text is-warning');
+  assert.equal(els.messageLog.textContent, display + ' x 2');
+  assert.equal(els.viewportFooter.attributes['data-logged'], 'true');
+  prefs.hidden_panels = { labels: ['log'] };
+  renderUtilityBar(els, state);
+  assert.equal(els.viewportFooter.attributes['data-logged'], 'false');
+  assert.equal(els.viewportFooter.hidden, false);
+  const log = el();
+  renderLogModal(log, true, snapshot.messages, 'en', false, prefs);
+  assert.equal(find(log, 'log-warn').textContent, display + ' x 2');
+  assert.equal(snapshot.messages[0].text, raw);
+});
+
+/// An imported game starts without any message. The page then wrote its own
+/// log from the status line, which gained a copy with each change of language
+/// and told of a window when only its curtains moved. Give the sidebar such a
+/// frame in both languages and expect an empty log.
+test('the log of a game without messages does not repeat the status line', t => {
+  const el = documentFor(t);
+  const els = { messageLog: el() };
+  for (const [language, message] of [['en', 'Opened the window.  1.00 s'], ['ko', '창문을 열었습니다.  1.00 s']]) {
+    const snapshot = { ...scenario, hud: { event: 'V vehicle   $ controls', message } };
+    renderSidebar(els, { snapshot, role: 'player', prefs: { language }, logs: [{ kind: 'msg', count: 1, text: message }] });
+    assert.equal(els.messageLog.textContent, '');
+  }
+});
+
 // The terminal saves default hints in both languages. Rebinding can
 // change the browser display without mutating history or spectator text.
 test('safe-mode notices and logs name the current keys in both languages', t => {
   const el = documentFor(t);
   const els = { messageLog: el(), noticeText: el() };
   for (const [language, raw, display] of [
+    ['ko', "좀비(을)를 발견하여 안전모드가 활성화되었습니다! (끄려면 입력 !, 적을 무시하려면 입력 ')",
+      '좀비(을)를 발견하여 안전모드가 활성화되었습니다! (끄려면 시도, 적을 무시하려면 입력 q)'],
+    ['en', "Spotted zombie--safe mode is on! (Press ! to turn it off, Press ' to ignore monster)",
+      'Spotted zombie--safe mode is on! (Try to turn it off, Press q to ignore monster)'],
+    // A saved history can still hold the warnings of older versions.
     ['ko', "안전 모드 · 좀비 발견!  ' 무시  ! 끄기", '안전 모드 · 좀비 발견!  q 무시'],
     ['en', "Safe mode: spotted zombie!  ' Ignore  ! Disable", 'Safe mode: spotted zombie!  q Ignore'],
   ]) {
@@ -999,9 +1047,9 @@ test('adjacent action prompts never offer to jump or peek in place', t => {
   const modal = el();
   const sent = [];
   const handlers = { keymap: 'bn', onCommand: command => sent.push(command), onBack() {} };
-  for (const id of ['examine', 'pickup', 'peek', 'jump', 'smash', 'look']) {
+  for (const id of ['examine', 'pickup', 'peek', 'jump', 'smash', 'drop_adj', 'look']) {
     const snapshot = { ...scenario, mode: 'panel', list: { id, title: id } };
-    const here = ['examine', 'pickup', 'smash'].includes(id);
+    const here = ['examine', 'pickup', 'smash', 'drop_adj'].includes(id);
     renderListModal(el(), banner, snapshot, 'player', 'en', handlers);
     renderHelpModal(modal, true, 'en', 'bn', { snapshot, keybindings: true });
     const keys = new Map(bindings(modal));
@@ -1031,6 +1079,53 @@ test('adjacent action prompts never offer to jump or peek in place', t => {
       assert.deepEqual(sent.pop(), { cmd: 'key', key: '.' });
     }
   }
+});
+
+/// Drawing by number uses the shortcut of each visible gun. After filtering,
+/// the only remaining pistol can still be number 2, even in the first row.
+test('the draw menu displays the original digits on both sides of a filter', t => {
+  const el = documentFor(t);
+  const modal = el();
+  const rows = ['M24', 'USP .45'].map((name, index) => ({
+    id: 2 ** 52 + 100 + index, shortcut: String(index + 1), enabled: true, cells: [name],
+  }));
+  for (const filter of ['', 'USP']) {
+    const shown = rows.slice(filter ? 1 : 0).map((row, index) => ({ ...row, selected: index === 0 }));
+    const list = { id: 'fire', title: 'Do what?', filter, rows: shown };
+    const snapshot = { ...scenario, map: false, mode: 'panel', list };
+    renderListModal(modal, el(), snapshot, 'player', 'en', { keymap: 'bn', onBack() {} });
+    const buttons = find(modal, 'list-scroll-wrap').children;
+    assert.equal(modal.dataset.uilist, 'true');
+    assert.deepEqual(buttons.map(b => find(b, 'list-shortcut')?.textContent), filter ? ['2'] : ['1', '2']);
+    assert.deepEqual(translateDomKey({ key: '2' }, snapshot, { keymap: 'bn' }).command,
+      { cmd: 'press', key: { char: '2' } });
+  }
+});
+
+/// Ejection uses the same item list as reload. Keep the disabled store row
+/// visible, and send the drop command with its exact large id by touch.
+test('the reload prompt keeps the ejection digits and the selected physical pair', t => {
+  const el = documentFor(t);
+  const modal = el();
+  const sent = [];
+  const rows = ['Store in inventory', 'Drop item', 'Wear item'].map((label, i) => {
+    const raw = BigInt(i + 1) * (1n << 52n) + 15904801009n;
+    const id = i === 0 ? Number(raw) : String(raw);
+    const enabled = i === 1;
+    const command = { cmd: 'choose', panel: 'reload-item', row: id, action: enabled ? '.' : ' ' };
+    return { id, shortcut: String(i + 1), enabled, selected: enabled, cells: [label], command };
+  });
+  const list = { id: 'reload-item', title: 'Eject magazine?', rows };
+  const snapshot = { ...scenario, map: false, mode: 'panel', list };
+  renderListModal(modal, el(), snapshot, 'player', 'en',
+    { keymap: 'bn', onBack() {}, onCommand: command => sent.push(command) });
+  const buttons = find(modal, 'list-scroll-wrap').children;
+  assert.deepEqual(buttons.map(b => find(b, 'list-shortcut')?.textContent), ['1', '2', '3']);
+  assert.match(buttons[0].className, /disabled-row/);
+  buttons[1].handlers.click();
+  assert.deepEqual(sent, [rows[1].command]);
+  assert.deepEqual(translateDomKey({ key: '2' }, snapshot, { keymap: 'bn' }).command,
+    { cmd: 'press', key: { char: '2' } });
 });
 
 /// NPC and vehicle menus can carry shortcuts on individual rows only.
@@ -1235,6 +1330,30 @@ test('chat preserves composition and submits at most 128 printable characters on
   assert.deepEqual(sent, []);
 });
 
+/// What: an amount that the examine key asks for is a small prompt, and the
+/// text above a machine keeps BN's colours. Why: the whole list of work stood
+/// behind the prompt. How: draw both lists of the server.
+test('a machine asks in a small prompt and shows the colours of BN', t => {
+  const el = documentFor(t);
+  const modal = el();
+  const handlers = { keymap: 'bn', onCommand() {}, onBack() {} };
+  const rows = [{ id: 4, selected: true, enabled: true, cells: ['diesel [5]'] }];
+  const edit = { editor: 'work:4:amount-looked', label: 'Dispense how many units?', text: '1', limit: 20 };
+  const show = list => renderListModal(modal, el(), {
+    phase: 'active', overmap_mini: { kind: 'scenario' }, mode: 'panel', editing: Boolean(list.edit), list,
+  }, 'player', 'en', handlers);
+  show({ id: 'work', title: 'Nearby work', rows, actions: [], edit });
+  const prompt = find(modal, 'examine-dialog');
+  assert.equal(find(prompt, 'edit-label').textContent, edit.label);
+  assert.equal(find(prompt, 'modal-title').textContent, 'diesel [5]');
+  assert.equal(find(prompt, 'list-row'), undefined);
+  show({ id: 'work', title: 'Nearby work', rows, actions: [], edit: { ...edit, editor: 'work:4:amount' } });
+  assert.equal(find(modal, 'examine-dialog'), undefined);
+  show({ id: 'examine', title: 'Autodoc', rows, actions: [],
+    passage: { paragraphs: [' WARNING'], marked: ['<color_red> WARNING</color>'] } });
+  assert.equal(find(find(modal, 'passage-box'), 'bn-fg-red').textContent, ' WARNING');
+});
+
 /// A tap addresses the printed row even if the current selection uses
 /// another accelerator. A disabled curtain shortcut stays read only.
 test('chat and examination show the same actions for touch and keyboard', t => {
@@ -1316,7 +1435,7 @@ test('zoom and Enter hints follow the current view in Korean and English', t => 
 test('pickup help follows marking, source selection and two-letter input', t => {
   const modal = documentFor(t)();
   for (const [lang, pick, wield, wear, cargo, ground, filter, scroll] of [
-    ['ko', '선택한 물품 줍기', '손에 들기', '착용', '짐칸', '바닥', '검색', '상세 정보 스크롤'],
+    ['ko', '선택한 물품 줍기', '들기', '착용', '화물', '지면', '필터', '상세 정보 스크롤'],
     ['en', 'Pick up marked items', 'Wield', 'Wear', 'Cargo', 'Ground', 'Filter', 'Scroll item details'],
   ]) {
     const show = pickup => {
@@ -1401,5 +1520,91 @@ test('LOOK extended descriptions switch subjects and remain read-only for specta
   for (const button of find(modal, 'modal-title-wrap').children.slice(0, 3)) {
     assert(button.disabled);
     assert.equal(button.handlers.click, undefined);
+  }
+});
+
+// What: BN's marks in the help. Why: a player who moved an action to another
+// key must read that key, and an unknown mark must not vanish silently.
+// How: a page with colours, a changed key, a renamed action and plain `<`.
+test('a help topic shows the keys of the player and the colours of the text', t => {
+  documentFor(t);
+  const nodes = markedText('Press <press_pickup> or <press_construction>. <color_light_green>^>v<</color> <token>',
+    { overmap_mini: { kind: 'scenario' }, hud: {} }, { pickup: 'Q' }).children;
+  assert.deepEqual(nodes.map(node => [node.className ?? '', node.textContent]), [
+    ['', 'Press '], ['bn-fg-lblue', 'Q'], ['', ' or '], ['bn-fg-lblue', '*'], ['', '. '],
+    ['bn-fg-lgreen', '^>v<'], ['', ' <token>'],
+  ]);
+  // A topic opens by its letter, also `j`; a letter without a topic does nothing.
+  const list = { id: 'help', rows: [{ id: 10, cells: ['j', 'Radioactivity and mutation'] }] };
+  const state = { ...scenario, map: false, mode: 'panel', list };
+  assert.deepEqual(translateDomKey({ key: 'J' }, state, { keymap: 'bn' }).command,
+    { cmd: 'choose', panel: 'help', row: 10, action: '.' });
+  assert.equal(translateDomKey({ key: 'z' }, state, { keymap: 'bn' }), null);
+});
+
+// What: BN's capital letters answer the sleep question, and so do small ones.
+// Why: `s` moves a cursor and `n` walks elsewhere, but here they are answers.
+// How: the three rows of the question, and a letter that has none.
+test('the sleep question takes its letters in both cases', () => {
+  const rows = [['Y', 10], ['S', 12], ['N', 11]].map(([key, id]) => ({ id, enabled: true, cells: [key, ''] }));
+  const state = { ...scenario, map: false, mode: 'panel', list: { id: 'sleep', rows } };
+  for (const [key, row] of [['Y', 10], ['s', 12], ['S', 12], ['n', 11]]) {
+    assert.deepEqual(translateDomKey({ key }, state, { keymap: 'bn' }).command,
+      { cmd: 'choose', panel: 'sleep', row, action: '.' });
+  }
+  assert.equal(translateDomKey({ key: 'w' }, state, { keymap: 'bn' }), null);
+});
+
+/// The sleep retry menu should name both ways to confirm and let a player
+/// tap any displayed answer without changing the highlighted row first.
+test('sleep retry shows its confirmation keys and sends the tapped answer', t => {
+  const el = documentFor(t);
+  const sent = [];
+  const handlers = { keymap: 'bn', onCommand: cmd => sent.push(cmd), onBack() {} };
+  const id = 'sleep-question';
+  const rows = ['Get up', 'Keep trying', 'Do not ask again'].map((label, i) => ({
+    id: i + 1, selected: i === 1, enabled: true, cells: [label],
+    command: { cmd: 'choose', panel: id, row: i + 1, action: '.' },
+  }));
+  const actions = [{ key: '.', label: 'Choose', pick: rows[1].command }];
+  const state = { ...scenario, map: false, mode: 'panel', list: { id, title: 'Keep trying?', rows, actions } };
+  const modal = el();
+  renderListModal(modal, el(), state, 'player', 'en', handlers);
+  const confirm = find(find(modal, 'scenario-controls'), 'legend-btn');
+  assert.equal(confirm.textContent, '[Enter / .] Choose');
+  confirm.handlers.click();
+  for (const button of find(modal, 'list-scroll-wrap').children) button.handlers.click();
+  assert.deepEqual(sent, [rows[1].command, ...rows.map(row => row.command)]);
+  for (const [key, input] of [['Enter', 'enter'], ['.', { char: '.' }]]) {
+    assert.deepEqual(translateDomKey({ key }, state, { keymap: 'bn' }).command, { cmd: 'press', key: input });
+  }
+});
+
+/// Esc gets up only at the retry question. Check the footer and F1 in
+/// both languages, including an active search and the first sleep prompt.
+test('sleep retry names Get up on Escape in the footer and help', t => {
+  const el = documentFor(t);
+  for (const [lang, getUp] of [['en', 'Get up'], ['ko', '일어나기']]) {
+    const labels = (id, editing = false, escape) => {
+      const list = { id, title: 'Sleep', rows: [], actions: [], escape };
+      if (editing) list.edit = { editor: 'sleep-question/filter', text: '', label: 'Filter', limit: 80 };
+      const snapshot = { ...scenario, mode: 'panel', map: false, editing, list };
+      const modal = el();
+      let picks = 0;
+      renderListModal(modal, el(), snapshot, 'player', lang, { keymap: 'bn', onBack() { picks++; } });
+      assert.equal(list.escape, escape);
+      const action = find(modal, 'modal-footer').children.at(-1);
+      action.handlers.click();
+      assert.equal(picks, 1);
+      const help = el();
+      renderHelpModal(help, true, lang, 'bn', { snapshot, role: 'player' });
+      return [action.textContent, new Map(bindings(help)).get('Esc')];
+    };
+    const ordinary = labels('sleep');
+    assert.notEqual(ordinary[0], '[Esc] ' + getUp);
+    assert.deepEqual(labels('sleep-question', true), ordinary);
+    assert.deepEqual(labels('sleep-question'), ['[Esc] ' + getUp, getUp]);
+    const cancel = lang === 'ko' ? '취소' : 'Cancel';
+    assert.deepEqual(labels('sleep', false, cancel), ['[Esc] ' + cancel, cancel]);
   }
 });

@@ -44,6 +44,88 @@ fn round_trip(game: &mut Session<'_>) {
     }
 }
 
+/// What: a new game of every profession opens again and stays the same, also
+/// after a turn. Why: opening a save builds the start anew from the seed, which
+/// must put every round, part and drink where it was. How: start each one in
+/// its first scenario and load it twice. No loose gun may lose its stats to the
+/// parts that BN fits to it. Gear without room always has a message.
+#[test]
+fn a_new_game_of_every_profession_opens_again() {
+    let (data, _) = checkout();
+    let characters = data.character_catalog().unwrap();
+    let jobs: Vec<_> = characters.professions.keys().collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let wrong = std::sync::Mutex::new(Vec::new());
+    let check = |job: &str| {
+        let mut scenes = characters.scenarios_in_order();
+        let scene = scenes.find(|s| s.selectable(data) && characters.permits(&s.id, job));
+        let Some(scene) = scene else { return };
+        let mut game = play(&scene.id, job);
+        assert!(game.initial.packed_start());
+        let world = &game.mission.world;
+        let left = game.mission.tumbled();
+        let told = crate::view::messages::tumbled(&game.mission);
+        assert_eq!(told.is_none(), left.is_empty(), "{job}: {left:?}");
+        for it in world.instances() {
+            let bare = data.gun_stats(it.kind).is_some() && world.fitted_gun_stats(it.id).is_none();
+            assert!(!bare, "{} has bad parts", world.item_id(it.kind));
+        }
+        round_trip(&mut game);
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| loop {
+                let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(job) = jobs.get(n) else { break };
+                let run = std::panic::AssertUnwindSafe(|| check(job));
+                if std::panic::catch_unwind(run).is_err() {
+                    wrong.lock().unwrap().push(job.as_str());
+                }
+            });
+        }
+    });
+    let wrong = wrong.into_inner().unwrap();
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// BN fills the Survivor's default bottle. Drink once through the command
+/// log and reload to ensure the same vessel still holds a second serving.
+#[test]
+fn survivor_keeps_a_second_serving_of_clean_water() {
+    let (data, maps) = checkout();
+    for seed in [42, 127] {
+        let options = CharacterOptions {
+            location: Some("sloc_shelter".into()),
+            map_start: true,
+            ..Default::default()
+        };
+        let mut game = Session::new(start(data, seed, &options).build(data, Some(maps)).unwrap());
+        let world = &game.mission.world;
+        let bottle = world
+            .instances()
+            .find(|item| item.position.is_none() && world.item_id(item.kind) == "bottle_plastic")
+            .unwrap();
+        let water = world.contents(bottle.id).unwrap();
+        assert_eq!(world.item_id(water.kind), "water_clean");
+        assert_eq!(water.charges, 2);
+        assert_eq!(world.dimensions(bottle).0, 513_000);
+
+        game.replay(&format!(";{}!.", bottle.id)).unwrap();
+        let bytes = checkpoint::encode(data, &game).unwrap();
+        let loaded = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+        for session in [&game, &loaded] {
+            let world = &session.mission.world;
+            let left = world.contents(bottle.id).unwrap();
+            assert_eq!((left.id, left.charges), (water.id, 1));
+            assert_eq!(world.food(bottle.id).unwrap().portions, 1);
+            assert_eq!(
+                world.dimensions(world.instance(bottle.id).unwrap()).0,
+                263_000
+            );
+        }
+    }
+}
+
 /// Enter a multi-storey resort with a profession team. The HUD, regional
 /// map and public lobby should agree with the name chosen in the editor.
 #[test]
@@ -149,7 +231,7 @@ fn character_sheet_reports_scenario_wounds_and_profession_effects() {
         assert!(feral
             .effects
             .iter()
-            .any(|e| e.name == lang.text("맑은 정신", "Lucidity")
+            .any(|e| e.name == lang.text("심신 통제", "Lucidity")
                 && e.duration.as_deref() == Some(lang.text("72시간", "72h"))));
         assert!(screen(&starts[4]).hud.limbs.iter().any(|p| p.hp < p.max_hp));
     }
@@ -260,18 +342,41 @@ fn granted_and_purchased_implants_have_their_switches_and_block_traits() {
     round_trip(&mut game);
 }
 
-/// The battery for the lab technician's chemistry set overflows the
-/// outfit. Keep it with the player downstairs, off the surface stairs.
+/// A loose battery used to overflow the lab outfit. Transfer it downstairs
+/// with the old save and keep the same cell in the new chemistry set.
 #[test]
 fn lab_technician_has_overflow_gear_on_the_starting_floor() {
+    let (data, maps) = checkout();
+    let options = CharacterOptions {
+        name: Some("이현".into()),
+        scenario: "lab_chal".into(),
+        profession: "bionic_labtech".into(),
+        map_start: true,
+        freeform: true,
+        ..Default::default()
+    };
+    let mut setup = start(data, 42, &options);
+    setup.unpacked = true;
+    setup.loose_cells = true;
+    let mut old = Session::new(setup.build(data, Some(maps)).unwrap());
+    let world = &old.mission.world;
+    assert!(world.elevation() < 0);
+    let battery = world
+        .ground_instances_at(world.player())
+        .find(|i| world.item_id(i.kind) == "medium_battery_cell")
+        .expect("overflow on the starting floor");
+    round_trip(&mut old);
+
     let mut game = play("lab_chal", "bionic_labtech");
     let world = &game.mission.world;
     assert!(world.elevation() < 0);
-    let gear = world
-        .ground_instances_at(world.player())
-        .map(|i| world.item_id(i.kind))
-        .collect::<Vec<_>>();
-    assert!(gear.contains(&"medium_battery_cell"), "{gear:?}");
+    let kit = world
+        .instances()
+        .find(|it| it.position.is_none() && world.item_id(it.kind) == "chemistry_set")
+        .unwrap();
+    assert_eq!(world.nested(kit.id).next().unwrap().id, battery.id);
+    assert!(world.instance(battery.id).is_none());
+    assert_eq!(world.battery(battery.id).unwrap().charges, 500);
     round_trip(&mut game);
 }
 
@@ -548,6 +653,77 @@ fn scenario_survivors_use_their_own_map_and_supplies() {
     }
     game.key('m').unwrap();
     round_trip(&mut game);
+}
+
+/// At intelligence 6 the shelter resident prices the knife and sneakers
+/// together at exactly one jerky. Neither side needs credit. Confirm from
+/// both tabs and check the paid action after a reload and a command replay.
+#[test]
+fn shelter_exchange_at_zero_credit_needs_no_surplus() {
+    use crate::{
+        client::{
+            tests::{assert_same, Table},
+            Input,
+        },
+        controls::panels::tests::replayed,
+    };
+    use crt_core::character::Attributes;
+
+    let (data, maps) = checkout();
+    let options = CharacterOptions {
+        map_start: true,
+        location: Some("sloc_shelter".into()),
+        stats: Attributes {
+            intelligence: 6,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut game = Session::new(start(data, 42, &options).build(data, Some(maps)).unwrap());
+    let world = &game.mission.world;
+    let shoes = world
+        .instances()
+        .find(|i| i.equipped && world.item_id(i.kind) == "sneakers")
+        .unwrap();
+    game.replay(&format!(";{}e\"bj1s1j1", shoes.id)).unwrap();
+    let world = &game.mission.world;
+    let npc = game.community.selected(world).unwrap();
+    let quote = game.community.quote(world, npc).unwrap();
+    assert_eq!((quote.given, quote.taken, quote.balance), (350, 350, 0));
+    assert_eq!(
+        (quote.credit_limit, quote.willing, npc.balance()),
+        (0, 0, 0)
+    );
+    assert_eq!(quote.refusal, None);
+    let draft = checkpoint::encode(data, &game).unwrap();
+    let mut table = Table::new(&game);
+    for switch in [false, true] {
+        let mut run = checkpoint::decode_with_maps(&draft, data, maps).unwrap();
+        if switch {
+            table.press(Input::Char(']'), &mut run);
+        }
+        table.press(Input::Enter, &mut run);
+        let after = &run.mission.world;
+        assert_eq!(after.elapsed_moves(), world.elapsed_moves() + 100);
+        let trader = after.npc(npc.id).unwrap();
+        assert_eq!((trader.credit, trader.debt), (0, 0));
+        for name in ["jerky", "sneakers", "pockknife"] {
+            assert_eq!(trader.stock[name], 1);
+        }
+        for id in game.community.draft().give {
+            assert!(after.instance(id).is_none());
+        }
+        let received: Vec<_> = after
+            .instances()
+            .filter(|item| world.instance(item.id).is_none() && after.item_id(item.kind) == "jerky")
+            .map(|item| item.count)
+            .collect();
+        assert_eq!(received, [1]);
+        let bytes = checkpoint::encode(data, &run).unwrap();
+        let loaded = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+        assert_same(&run, &loaded, "restore even trade");
+        assert_same(&run, &replayed(&run), "replay even trade");
+    }
 }
 
 /// Select the surgeon's rechargeable battery through the inventory. A
@@ -976,8 +1152,11 @@ fn military_pilots_carry_their_charged_headsets_past_a_reload() {
         let world = &game.mission.world;
         let headset = world
             .instances()
-            .find(|it| world.item_id(it.kind) == "army_powered_earmuffs")
+            .find(|it| it.position.is_none() && world.item_id(it.kind) == "army_powered_earmuffs")
             .expect("charged headset");
+        let cell = world.nested(headset.id).next().expect("headset battery");
+        assert_eq!(world.item_id(cell.kind), "light_disposable_cell");
+        assert_eq!(world.battery(cell.id).unwrap().charges, 300);
         assert!(!world.worn_armor_ids().any(|id| id == headset.id));
         assert!(world
             .worn_armor_ids()
@@ -1484,4 +1663,68 @@ fn scenario_overmap_zoom_preserves_cursor_memory_and_turn() {
     assert_eq!(game.overmap_zoom, 32);
     assert_eq!(game.mission.world.elapsed_moves(), before);
     assert!(game.commands().is_empty());
+}
+
+/// The Stats tab had no numbers, so a player could not see what a point buys.
+/// BN prints the values of `set_stats`, which traits change. Compare the lines
+/// of a preview with the numbers of BN, and the traits with the started game.
+#[test]
+fn the_preview_tells_what_each_ability_gives() {
+    let (data, maps) = checkout();
+    let c = data.character_catalog().unwrap();
+    let mut o = CharacterOptions {
+        name: Some("Dana".into()),
+        map_start: true,
+        freeform: true,
+        location: Some("sloc_shelter".into()),
+        ..Default::default()
+    };
+    let shown = |o: &CharacterOptions, lang, stat: &str| {
+        let preview = c.preview(data, o, 42).unwrap();
+        let all = creation::preview(data, &c, lang, o, &preview);
+        let lines = all["stat_effects"][stat].as_array().unwrap().clone();
+        let texts = lines
+            .iter()
+            .map(|line| line[0].as_str().unwrap().to_owned());
+        texts.collect::<Vec<_>>()
+    };
+    for (strength, hp, carry, hurt) in [(8, 84, "45.0", "6.0"), (9, 87, "49.0", "6.8")] {
+        o.stats.strength = strength;
+        let en = shown(&o, Language::En, "strength");
+        assert_eq!(en[0], format!("Base HP: {hp}"));
+        assert_eq!(en[1], format!("Carry weight: {carry} kg"));
+        assert_eq!(en[2], format!("Melee damage bonus: +{hurt}"));
+        assert_eq!(
+            shown(&o, Language::Ko, "strength")[0],
+            format!("기본 HP: {hp}")
+        );
+    }
+    let en = |stat| shown(&o, Language::En, stat).join("|");
+    assert!(en("dexterity").starts_with(
+        "Melee to-hit bonus: +2.00|Throwing penalty per target's dodge: +25|Ranged penalty: -6|"
+    ));
+    assert!(en("intelligence").starts_with("Read times: 100%|Skill rust: 0%|Crafting bonus: +8%|"));
+    assert!(en("perception").starts_with("Aiming penalty: -14|Night vision bonus: +1.7|"));
+
+    o.traits = ["TOUGH", "BADBACK"].map(String::from).into();
+    let game = Session::new(start(data, 42, &o).build(data, Some(maps)).unwrap());
+    let world = &game.mission.world;
+    let mut parts = world.injuries().unwrap().parts();
+    let head = parts
+        .find(|(part, _)| *part == crt_core::BodyPart::Head)
+        .unwrap();
+    let en = shown(&o, Language::En, "strength");
+    assert_eq!(en[0], format!("Base HP: {}", head.1.max_hp));
+    let carry = world.load().capacity_mg as f64 / 1e6;
+    assert_eq!(en[1], format!("Carry weight: {carry:.1} kg"));
+    assert_eq!(en[1], "Carry weight: 31.9 kg");
+    // Strength 9: (60 + 27) * 1.2.
+    assert_eq!(en[0], "Base HP: 104");
+    // The game starts with its reader traits as well.
+    o.traits = ["FASTREADER"].map(String::from).into();
+    o.stats.intelligence = 10;
+    let game = Session::new(start(data, 42, &o).build(data, Some(maps)).unwrap());
+    let ko = shown(&o, Language::Ko, "intelligence");
+    assert_eq!(ko[0], "독서 시간: 72%");
+    assert_eq!(game.mission.world.reading_minute(0), 72 * 60);
 }

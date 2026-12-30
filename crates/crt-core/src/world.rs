@@ -22,6 +22,7 @@ mod console;
 mod console_despawn;
 mod consumption;
 pub use items::relics::ArtifactNote;
+pub use items::DropNote;
 mod core_scripts;
 mod death;
 mod devices;
@@ -75,7 +76,10 @@ mod save_fault;
 mod senses;
 mod settlement;
 pub(crate) mod sleep;
+mod spectacle;
 pub use sleep::{BodyNews, Comfort, Drowse, Outlook, SleepReport, Wake};
+pub use use_notes::UseNote;
+pub use worksite::machines::sampler::GenomeScan;
 mod snapshot;
 mod start_site;
 mod statistics;
@@ -89,6 +93,7 @@ mod timed_events;
 mod training;
 mod translocation;
 mod traps;
+mod use_notes;
 pub mod vehicles;
 mod vitamins;
 mod wear;
@@ -125,6 +130,29 @@ const SHIELD_SEED: u64 = 0x7368_6965_6c64_726e;
 const INJURY_SEED: u64 = 0x696e_6a75_7279_726e;
 const WEAR_SEED: u64 = 0x7765_6172_5f72_6e67;
 
+/// Explicit answers to BN's capacity and weapon disposal questions.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PickupGear {
+    Wear,
+    Wield,
+    StowAndWield,
+    DropAndWield,
+    WearAndWield,
+    /// The weapon goes into this worn holster.
+    HolsterAndWield(u64),
+    /// Empty a filled bucket first, then put it into storage.
+    Spill,
+}
+
+/// Why BN asks before it takes an item, in the order of its checks.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PickupProblem {
+    TooHeavy,
+    /// A bucket cannot go into storage while something is in it.
+    Filled,
+    NoRoom,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Action {
     Step(Direction),
@@ -140,6 +168,12 @@ pub enum Action {
     AimedShot {
         target: Point,
         aim: ShotAim,
+    },
+    /// The player explicitly agreed to an aimed shot at this resident.
+    AimedShotAtResident {
+        target: Point,
+        aim: ShotAim,
+        resident: u32,
     },
     Shoot(Point),
     Throw {
@@ -165,11 +199,17 @@ pub enum Action {
     ToggleInstance(u64),
     SetShieldSide(u64, Side),
     Pickup(u64),
+    EquipPickup(u64, PickupGear),
     Consume(u64),
     /// Eat or drink in spite of the warnings of the meal.
     ConsumeAnyway(u64),
     /// Requested sleep in world moves, with 100 moves per second.
     Sleep(u32),
+    /// A bedtime choice can pause before sleep to ask about a nearby enemy.
+    TrySleep {
+        moves: u32,
+        ignore_near: bool,
+    },
     /// Request up to this many units from a nearby charger.
     Charge {
         id: u64,
@@ -186,6 +226,12 @@ pub enum Action {
         to: u64,
     },
     Drop {
+        id: u64,
+        count: u16,
+        position: Point,
+    },
+    /// Part of a counted pack. A legacy Drop of one still means the entire pack.
+    DropCharges {
         id: u64,
         count: u16,
         position: Point,
@@ -394,6 +440,7 @@ pub struct World<'a> {
     wave: Option<rules::Wave>,
     /// Consent to a theft and what witnesses said, until the client has seen it.
     caught: ownership::Caught,
+    spectacle: spectacle::Spectacle,
     /// calendar::start_of_cataclysm in seconds from turn zero, where it is not
     /// midnight of the first day of play. The import and the scenario set it
     /// while the world is built, so no snapshot holds it.
@@ -491,6 +538,8 @@ pub struct World<'a> {
     /// between actions, so no save holds it.
     suffer_delay: u32,
     dose_notes: Vec<consumption::DoseNote>,
+    /// What running devices let the survivor hear in this action.
+    device_notes: Vec<items::DeviceNote>,
     /// `bio_ads` powered down in this action.
     shield_note: Option<bionics::ShieldNote>,
     /// Item and denial for the most recent `Outcome::DoseRefused`. Always
@@ -503,7 +552,12 @@ pub struct World<'a> {
     kills: u32,
     damage_taken: u16,
     collapse: Option<settlement::Collapse>,
+    struck: Option<settlement::Struck>,
     blocked_damage: u16,
+    /// Moves that the last action was charged. Feedback only, never saved.
+    moves_charged: u32,
+    /// Why the last action did not move the held vehicle. Feedback only.
+    failed_drag: Option<vehicles::FailedDrag<'a>>,
     last_hit: Option<(BodyPart, u16)>,
     damage_dealt: u16,
     last_target: Option<ZombieKind<'a>>,
@@ -513,6 +567,7 @@ pub struct World<'a> {
     items: items::Items,
     last_pickups: Vec<(Item, u32)>,
     last_pickup_blocked: bool,
+    last_drop: Option<DropNote>,
     /// See [`World::haul_report`].
     haul_report: Option<HaulReport>,
     /// See [`World::own_pickups`].
@@ -528,6 +583,11 @@ pub struct World<'a> {
     weapon_wear: WeaponWear,
     last_weapon_wear: Option<WeaponWearEvent>,
     last_rust: Vec<u64>,
+    /// What the last action showed of blasts. Not saved.
+    blast_sights: Vec<BlastSight>,
+    bomb_cries: Vec<BombCry>,
+    /// An EMP took bionic power in this action.
+    pulse_drained: bool,
     /// See [`World::take_news`].
     news: Vec<news::WorldNews>,
     /// The overmap of an imported world and what was drawn from it.
@@ -559,6 +619,7 @@ impl<'a> World<'a> {
             zones: zones::Zones::default(),
             wave: None,
             caught: Default::default(),
+            spectacle: Default::default(),
             cataclysm: None,
             loot_zones: Default::default(),
             features: Default::default(),
@@ -640,11 +701,15 @@ impl<'a> World<'a> {
             kills: 0,
             damage_taken: 0,
             collapse: None,
+            struck: None,
             blocked_damage: 0,
+            moves_charged: 0,
+            failed_drag: None,
             last_hit: None,
             damage_dealt: 0,
             suffer_delay: 0,
             dose_notes: Vec::new(),
+            device_notes: Vec::new(),
             shield_note: None,
             last_dose_refusal: None,
             last_door_nudge: None,
@@ -655,6 +720,7 @@ impl<'a> World<'a> {
             items: items::Items::default(),
             last_pickups: Vec::new(),
             last_pickup_blocked: false,
+            last_drop: None,
             haul_report: None,
             own_pickups: Vec::new(),
             healed: 0,
@@ -668,6 +734,9 @@ impl<'a> World<'a> {
             weapon_wear: WeaponWear::default(),
             last_weapon_wear: None,
             last_rust: Vec::new(),
+            blast_sights: Vec::new(),
+            bomb_cries: Vec::new(),
+            pulse_drained: false,
             news: Vec::new(),
             unsaved: None,
             slime_hits: Vec::new(),
@@ -705,6 +774,12 @@ impl<'a> World<'a> {
     /// Actual health lost during the last player action, summed across attackers.
     pub fn damage_taken(&self) -> u16 {
         self.damage_taken
+    }
+
+    /// Moves that the last action was charged, before the speed of the
+    /// survivor turned them into time. Activities and waits charge none.
+    pub fn moves_charged(&self) -> u32 {
+        self.moves_charged
     }
 
     /// Damage stopped by armor across all hits during the last action.
@@ -840,6 +915,7 @@ impl<'a> World<'a> {
             zones: self.zones.clone(),
             wave: self.wave,
             caught: self.caught.clone(),
+            spectacle: self.spectacle.clone(),
             cataclysm: self.cataclysm,
             loot_zones: self.loot_zones.clone(),
             features: self.features.clone_for_navigation(),
@@ -918,6 +994,7 @@ impl<'a> World<'a> {
             hp: self.hp,
             suffer_delay: self.suffer_delay,
             dose_notes: self.dose_notes.clone(),
+            device_notes: self.device_notes.clone(),
             shield_note: self.shield_note,
             last_dose_refusal: self.last_dose_refusal,
             last_door_nudge: self.last_door_nudge,
@@ -926,7 +1003,10 @@ impl<'a> World<'a> {
             kills: self.kills,
             damage_taken: self.damage_taken,
             collapse: self.collapse,
+            struck: self.struck.clone(),
             blocked_damage: self.blocked_damage,
+            moves_charged: self.moves_charged,
+            failed_drag: self.failed_drag.clone(),
             last_hit: self.last_hit,
             damage_dealt: self.damage_dealt,
             last_target: self.last_target,
@@ -936,6 +1016,7 @@ impl<'a> World<'a> {
             items: self.items.clone(),
             last_pickups: self.last_pickups.clone(),
             last_pickup_blocked: self.last_pickup_blocked,
+            last_drop: self.last_drop,
             haul_report: self.haul_report,
             own_pickups: self.own_pickups.clone(),
             healed: self.healed,
@@ -949,6 +1030,9 @@ impl<'a> World<'a> {
             weapon_wear: self.weapon_wear,
             last_weapon_wear: self.last_weapon_wear,
             last_rust: self.last_rust.clone(),
+            blast_sights: self.blast_sights.clone(),
+            bomb_cries: self.bomb_cries.clone(),
+            pulse_drained: self.pulse_drained,
             news: self.news.clone(),
             unsaved: self.unsaved.clone(),
             slime_hits: self.slime_hits.clone(),
@@ -1060,16 +1144,23 @@ impl<'a> World<'a> {
         self.terminal_page = None;
         self.last_weapon_wear = None;
         self.last_rust.clear();
+        self.blast_sights.clear();
+        self.bomb_cries.clear();
+        self.pulse_drained = false;
         self.rising = None;
         self.damage_dealt = 0;
         self.last_target = None;
+        self.forget_spectacle();
         self.damage_taken = 0;
         self.collapse = None;
+        self.struck = None;
         self.forget_environmental_harm();
         self.blocked_damage = 0;
+        self.moves_charged = 0;
         self.last_hit = None;
         self.last_pickups.clear();
         self.last_pickup_blocked = false;
+        self.last_drop = None;
         self.haul_report = None;
         self.own_pickups.clear();
         self.healed = 0;
@@ -1077,6 +1168,7 @@ impl<'a> World<'a> {
         self.stopped_running = false;
         self.features.broken_weapon = None;
         self.dose_notes.clear();
+        self.device_notes.clear();
         self.shield_note = None;
         self.last_dose_refusal = None;
         self.last_door_nudge = None;
@@ -1086,6 +1178,7 @@ impl<'a> World<'a> {
 
     /// Resolve the player action before advancing living monsters. Failed actions cost nothing.
     pub fn apply(&mut self, action: Action) -> Outcome {
+        self.failed_drag = None;
         // Somebody else's thing needs the player's agreement first.
         if self.theft_question(action).is_some() && !self.theft_allowed() {
             return Outcome::Blocked;
@@ -1133,6 +1226,7 @@ impl<'a> World<'a> {
                     | Action::Shoot(_)
                     | Action::Aim(_)
                     | Action::AimedShot { .. }
+                    | Action::AimedShotAtResident { .. }
                     | Action::Throw { .. }
                     | Action::ToggleRun
             )
@@ -1179,7 +1273,12 @@ impl<'a> World<'a> {
                 }
                 Outcome::Shouted
             }
-            Action::AimedShot { target, aim } => return self.aim_and_fire(target, aim),
+            Action::AimedShot { target, aim } => return self.aim_and_fire(target, aim, None),
+            Action::AimedShotAtResident {
+                target,
+                aim,
+                resident,
+            } => return self.aim_and_fire(target, aim, Some(resident)),
             Action::Aim(_)
             | Action::Shoot(_)
             | Action::Throw { .. }
@@ -1212,6 +1311,7 @@ impl<'a> World<'a> {
                 self.set_shield_side(id, side)
             }
             Action::Pickup(id) => self.pickup(id),
+            Action::EquipPickup(id, gear) => self.equip_pickup(id, gear, &mut cost),
             Action::Consume(id) | Action::ConsumeAnyway(id) => {
                 cost = self.food(id).map_or(250, |f| self.consume_moves(f.kind));
                 match self.consume_food(id, matches!(action, Action::ConsumeAnyway(_))) {
@@ -1225,12 +1325,18 @@ impl<'a> World<'a> {
                     }
                 }
             }
-            Action::Sleep(moves) => {
-                return if self.sleep(moves).is_ok() {
+            Action::Sleep(moves) | Action::TrySleep { moves, .. } => {
+                let nearby = match action {
+                    Action::TrySleep { ignore_near, .. } if self.in_wave(gates::WORK_ASKS) => {
+                        sleep::Nearby::watch(ignore_near)
+                    }
+                    _ => sleep::Nearby::Stop,
+                };
+                return if self.sleep_with(moves, nearby).is_ok() {
                     Outcome::Slept
                 } else {
                     Outcome::Blocked
-                }
+                };
             }
             Action::Charge { id, amount } | Action::Discharge { id, amount } => {
                 let charge = matches!(action, Action::Charge { .. });
@@ -1252,7 +1358,26 @@ impl<'a> World<'a> {
                     Ok(moves) => moves,
                     Err(reason) => return reason,
                 };
-                self.drop_item(id, count, position)
+                self.drop_on_purpose(id, count, position)
+            }
+            Action::DropCharges {
+                id,
+                count,
+                position,
+            } => {
+                cost = match self.drop_charge_cost(id, count, position) {
+                    Ok(moves) => moves,
+                    Err(reason) => return reason,
+                };
+                let Ok(part) = self.divide_pack(id, u32::from(count)) else {
+                    return Outcome::Blocked;
+                };
+                let outcome = self.drop_on_purpose(part, 1, position);
+                if matches!(outcome, Outcome::Dropped(_)) {
+                    // As in advanced inventory, merge matching loose rounds on the square.
+                    self.settle_overflowing(position, &[part], false);
+                }
+                outcome
             }
             Action::Treat(part) => {
                 cost = match self.treat(Some(part)) {
@@ -1419,7 +1544,13 @@ impl<'a> World<'a> {
                 } else if npc.is_some() && self.swimming() {
                     // Exchanging places must not strand a companion in deep water.
                     return Outcome::Blocked;
-                } else if let Some(index) = self.zombies.iter().position(|z| z.position == target) {
+                } else if walking && self.fixed_friend(direction).is_some() {
+                    return Outcome::Blocked;
+                } else if let Some(index) = self
+                    .zombies
+                    .iter()
+                    .position(|z| z.position == target && !(walking && self.befriended(z)))
+                {
                     if !matches!(action, Action::Step(_)) {
                         return Outcome::Blocked;
                     }
@@ -1473,6 +1604,12 @@ impl<'a> World<'a> {
                             }
                             let diagonal = self.player.x != target.x && self.player.y != target.y;
                             cost = self.step_moves(target, moves, diagonal);
+                            if !self.displace_friend(target) {
+                                self.reset_aim();
+                                let elapsed = movement::elapsed_at_speed(cost, speed);
+                                self.advance_clock(Outcome::Waited, cost, elapsed, load);
+                                return Outcome::Blocked;
+                            }
                             self.yield_square(target);
                             self.spend_mech_power(self.mech_step_cost());
                             haul_from = self.haul_step(target);
@@ -1564,7 +1701,9 @@ impl<'a> World<'a> {
         load: Load,
         reach: bool,
     ) {
+        self.note_overburden(load);
         let elapsed = self.thaw(elapsed);
+        self.moves_charged = self.moves_charged.saturating_add(cost);
         let start = self.elapsed_moves;
         self.ledger_clock = Some(start);
         self.tend_fuses();

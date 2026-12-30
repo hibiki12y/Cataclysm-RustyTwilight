@@ -95,7 +95,7 @@ impl World<'_> {
     }
 
     /// BN `get_lift_strength_with_helpers`.
-    fn lifting_strength(&self) -> u64 {
+    pub(super) fn lifting_strength(&self) -> u64 {
         // BN: the frame of a mech lifts with its own strength.
         let mut own = match self.ridden_mech_strength() {
             Some(mech) => u64::from(mech),

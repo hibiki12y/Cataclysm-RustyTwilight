@@ -25,6 +25,8 @@ pub(crate) struct PowerRow {
     /// The page of the menu and the place on it.
     pub page: char,
     pub at: usize,
+    /// The bionic or trait. The browser keeps the letter of each by it.
+    pub id: String,
     pub name: String,
     pub notes: Vec<String>,
     /// In the list of things that can be switched or used.
@@ -95,9 +97,9 @@ fn usage(b: &Bionic, toggled: Option<bool>, language: Language) -> Vec<String> {
     if let Some(on) = toggled {
         out.push(
             if on {
-                tr("켬", "ON")
+                tr("켜짐", "ON")
             } else {
-                tr("끔", "OFF")
+                tr("꺼짐", "OFF")
             }
             .to_owned(),
         );
@@ -152,6 +154,7 @@ fn bionics(game: &Session, language: Language) -> (Vec<PowerRow>, String) {
             PowerRow {
                 page: PowersPage::Implants.key(),
                 at,
+                id: b.id.clone(),
                 name: if n > 1 {
                     format!("{name} ({n})")
                 } else {
@@ -189,6 +192,7 @@ fn mutations(game: &Session, language: Language) -> (Vec<PowerRow>, String) {
         rows.push(PowerRow {
             page: PowersPage::Mutations.key(),
             at,
+            id: m.id.clone(),
             name: language.mutation_name(data, &m.id).to_owned(),
             notes: Vec::new(),
             active: false,
@@ -211,6 +215,7 @@ fn mutations(game: &Session, language: Language) -> (Vec<PowerRow>, String) {
         rows.push(PowerRow {
             page: PowersPage::Abilities.key(),
             at,
+            id: id.to_owned(),
             name: language.mutation_name(data, id).to_owned(),
             notes,
             active: true,

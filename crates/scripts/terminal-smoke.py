@@ -134,11 +134,12 @@ def prepare_mask(press, tr):
 
 def drive_truck(press, tr, save, before):
     """Keep navigation free and commit only the dose and mask preparation."""
-    drive = press("$", "Food Truck", tr("J 냉장·냉동", "J coolers"), "0/45 W")
+    name = tr("푸드 트럭", "Food Truck")
+    drive = press("$", name, tr("J 냉장·냉동", "J coolers"), "0/45 W")
     # The arrows drive, which a survivor outside the truck cannot do.
     blocked = tr("위치·차량 상태", "Check position, vehicle state")
     for key in [UP, DOWN]:
-        press(key, "Food Truck", "0/45 W", blocked)
+        press(key, name, "0/45 W", blocked)
     coolers = press("j", "> 1   #3", tr("J/K 선택", "J/K select"))
     press(DOWN, "> 2   #5", "minifreezer")
     if press(UP) != coolers:
@@ -151,7 +152,7 @@ def drive_truck(press, tr, save, before):
     if save() != before:
         raise RuntimeError("browsing the parked truck changed the checkpoint")
 
-    morale = tr("사기 →", "Morale →")
+    morale = tr("의욕 →", "Morale →")
     power = tr("미각 장치 -15000 J", "Taste CBM -15000 J")
     press(";", tr("소지품", "CARRIED"))
     if morale in press(DOWN, "> #2", "antifungal", "×5"):
@@ -438,10 +439,10 @@ def train_dog(press, tr, save, before):
     press(
         "+",
         tr("동물 훈련", "PET TRAINING"),
-        tr("생존 10/3", "Survival 10/3"),
+        tr("생존술 10/3", "Survival 10/3"),
         "3600.00s",
     )
-    press(F1, tr("최대 10초", "Up to 10 s"), tr("돌아가기", "Back"), menu=True)
+    press(F1, tr("최대 10초", "Up to 10 s"), tr("뒤로", "Back"), menu=True)
     press(F1)
     if press("n") != selected:
         raise RuntimeError("leaving training changed the selected pet")
@@ -478,7 +479,7 @@ def finish_bonded_training(press, tr, save, before):
     press("_")
     press("6", "Cedar", tr("+ 훈련 계속", "+ Resume training"))
     press(
-        "+", "HP 30/43", tr("유대 보너스", "Bond bonus"), tr("생존 5/3", "Survival 5/3")
+        "+", "HP 30/43", tr("유대 보너스", "Bond bonus"), tr("생존술 5/3", "Survival 5/3")
     )
     press("Y", tr("훈련 성공", "Training succeeded"), tr("최대 HP 51", "Max HP 51"))
     press("_")
@@ -669,7 +670,7 @@ def companion_actions(press, tr, save, before, *, name):
                 press(".", tr("이미 가득 찼습니다", "already fully loaded"))
         for key in "_6-":
             press(key)
-        press("[", tr("탄약 빼기", "UNLOAD"), "×90")
+        press("[", tr("비우기", "UNLOAD"), "×90")
         save()
         press(".", tr("탄약 회수:", "Unloaded:"), "×90")
         return
@@ -722,7 +723,7 @@ def companion_actions(press, tr, save, before, *, name):
     if name == "shear":
         press("x")
         press("_", tr("털 깎기", "SHEARING"), "75 → 50", tr("작업 취소", "cancel work"))
-        press(".", tr("양털 ×22", "Wool ×22"))
+        press(".", tr("양모 ×22", "Wool ×22"))
         return
     press("6")
     if name.startswith("milk_"):
@@ -788,8 +789,11 @@ def death_effects(press, tr, save, before, *, name):
     press("d")
     if name == "wreck_magazines":
         wear = tr("손상 125", "wear 125")
-        for key in (",", ";"):
-            page = press(key, wear, "5.56x45mm", "×1")
+        # 100 kg is below four times the capacity, but 65 L fit in no backpack.
+        bulky = tr("수납 불가", "No room")
+
+        def magazines(key, *labels):
+            page = press(key, *labels, "5.56x45mm", "×1")
             if (
                 len(re.findall(r"5\.56x45mm[^\n]*×30", page)) != 2
                 or len(re.findall(r"5\.56x45mm[^\n]*×1\b", page)) < 1
@@ -798,8 +802,17 @@ def death_effects(press, tr, save, before, *, name):
                 raise RuntimeError(f"wrong wreck or magazine rows\n{page}")
             save()
             press(key)
-            if key == ",":
-                press("d")
+
+        magazines(",", wear, bulky)
+        press("d")
+        magazines(",", wear, bulky)
+        for key in ",4.,5.,6.":
+            press(key)
+        magazines(";")
+        page = press(",", wear, bulky)
+        if "5.56x45mm" in page:
+            raise RuntimeError(f"picked magazines still on the floor\n{page}")
+        press(",")
     else:
         save()
         press("d")
@@ -816,6 +829,9 @@ def death_spawns(press, tr, save, before, *, name):
         "split_truce": (38, 38, 2),
         "roach_nest": (50, 10, 3),
     }[name]
+    if name == "split_truce":
+        # A step would only change places with the ally.
+        press("/")
     press("d")
     label = tr(f"속도 {speed}", f"Speed {speed}")
     press("@", label, f"{hp} HP", f"1/{count}")
@@ -882,8 +898,16 @@ def robot_pulses(press, tr, save, before, *, name):
         return
     emp = name == "pulse_emp"
     tool = "EMP" if emp else tr("스크램블러", "Scrambler")
-    fuse = tr("신관 3s", "Fuse 3s")
+    fuse = tr("신관 4s", "Fuse 4s")
     radius = tr("반경 4", "Radius 4")
+    use = tr("물품 사용", "Use item")
+    page = press(F1, menu=True)
+    while not any(row.lstrip().startswith(">") and use in row for row in page.split("\n")):
+        page = press(DOWN, menu=True)
+    # The grenade is the only thing to use. Enter pulls its pin.
+    pin = [tr("핀 뽑기", "Pull pin"), tr("4초 뒤", "Goes off in 4s")]
+    press("\r", *pin, menu=tr("Esc 닫기", "Esc close"))
+    press("\r", tool, radius, "4.00s")
     press(";")
     press("2", tool, fuse, radius)
     press("@")
@@ -894,7 +918,8 @@ def robot_pulses(press, tr, save, before, *, name):
         if emp
         else tr("로봇 일시 우호", "Temporary robot ally"),
     )
-    press(".", tool, radius, "2.19s" if emp else "2.17s")
+    press(".", tool, radius, "3.19s" if emp else "3.17s")
+    press(".", tool, radius)
     press(".", tool, radius)
     press(".", tool, radius, "0.19s" if emp else "0.17s")
     save()
@@ -903,7 +928,7 @@ def robot_pulses(press, tr, save, before, *, name):
         raise RuntimeError(f"missing shortened alliance countdown\n{page}")
     if f"^ {tool} " in page:
         raise RuntimeError("spent pulse still has a fuse")
-    grenade = tr("EMP 수류탄", "EMP grenade")
+    grenade = tr("EMP 수류탄", "active EMP grenade")
     if emp and ("EMP (53,52)" not in page or grenade not in page):
         raise RuntimeError(f"missing EMP impact report\n{page}")
 
@@ -984,7 +1009,7 @@ def spooked_ride(press, tr, save, before):
     press("_", "Willow", tr("길들임 · 맨등", "Tame · Bareback"), "5.90%")
     press("\x1b")
     for _ in range(5):
-        press(".", tr("탑승 중", "Riding"))
+        press(".", tr("기승", "Riding"))
     press(".", tr("놀란 탈것에서 낙마", "Thrown by a spooked mount"), "HP")
 
 
@@ -998,9 +1023,9 @@ def play_with_dog(press, tr, save, before):
         "y",
         tr("동물과 놀기", "PLAY WITH PET"),
         "5000–12500",
-        tr("현재 놀이 사기 +0", "Current play morale +0"),
+        tr("현재 놀이 의욕 +0", "Current play morale +0"),
     )
-    press(F1, tr("최대 10초", "Up to 10 s"), tr("돌아가기", "Back"), menu=True)
+    press(F1, tr("최대 10초", "Up to 10 s"), tr("뒤로", "Back"), menu=True)
     press(F1)
     if press("n") != selected:
         raise RuntimeError("declining play changed the selected pet")
@@ -1016,9 +1041,9 @@ def play_with_dog(press, tr, save, before):
     press(
         "y",
         tr("남은 행동력", "Moves left"),
-        tr("현재 놀이 사기 +0", "Current play morale +0"),
+        tr("현재 놀이 의욕 +0", "Current play morale +0"),
     )
-    press("Y", tr("놀이 완료", "Play finished"), tr("놀이 사기 +", "Play morale +"))
+    press("Y", tr("놀이 완료", "Play finished"), tr("놀이 의욕 +", "Play morale +"))
 
 
 def resume_play(press, tr, save, before):
@@ -1102,7 +1127,7 @@ def fit_armor(press, tr, save, before):
     """Switch suits, cancel once, then fit and remove the second one."""
     leather = "boiled leather small quadruped"
     press("_")
-    selected = press("6", "Cedar", tr("I 방어구", "I Armor"), tr("A 가방", "A Bag"))
+    selected = press("6", "Cedar", tr("I 보호구", "I Armor"), tr("A 가방", "A Bag"))
     press(
         "i",
         tr("동물 방어구", "PET ARMOR"),
@@ -1150,7 +1175,7 @@ def refit_armor(press, tr, save, before):
     press("\r")
     press("_")
     press("6")
-    press("i", tr("바닥", "Ground"), "#2 boiled leather small quadruped")
+    press("i", tr("지면", "Ground"), "#2 boiled leather small quadruped")
     press("\r", tr("동물에게 방어구를 입혔습니다.", "Pet armor equipped."))
 
 
@@ -1333,20 +1358,25 @@ def take_last_slot(press, tr, save, before):
     press("a", "2750/3000 ml", "1/11", tr("S 넣기", "S Store"))
 
 
-def fit_pet_bag(press, tr, save, before):
+def fit_pet_bag(press, tr, save, before, *, spare=False):
     """Cancel with the purse highlighted and then use the same item twice."""
     press("_")
     previous = press("6", "Cedar", tr("A 가방", "A Bag"))
-    press("a", "#1 backpack", tr("가방 달기", "Attach bag"))
-    press("]", "#2 fanny", "3000 ml")
-    press("]", "#3 purse")
+    attach = tr("가방 달기", "Attach bag")
+    if spare:
+        press("a", "1/3", "#1 backpack", attach)
+        press("]", "2/3", "#2 fanny", "3000 ml")
+        press("]", "3/3", "#3 purse")
+    else:
+        press("a", "1/2", "#2 fanny", "3000 ml", attach)
+        press("]", "2/2", "#3 purse")
     press(F1, tr("다음", "Next"), tr("가방 달기", "Attach bag"), menu=True)
     press(F1)
     if press("\x1b") != previous:
         raise RuntimeError("closing the bag did not return to the pet")
     press("\x1b")
     if save() != before:
-        raise RuntimeError("browsing three bags changed the checkpoint")
+        raise RuntimeError("browsing bags changed the checkpoint")
     press("_")
     press("6")
     press("a")
@@ -1376,7 +1406,7 @@ def push_companion(press, tr, save, before, *, name):
     """The live save key must not push the animal or change the selected direction."""
     direction = "3" if name == "push_drone" else "6"
     press("_")
-    press(direction, tr("> 밀어내기", "> Push away"), tr("P 저장", "P save"))
+    press(direction, tr("> 밀치기", "> Push away"), tr("P 저장", "P save"))
     saved = save()
     if json.loads(saved)["game"]["actions"] != json.loads(before)["game"]["actions"]:
         raise RuntimeError("saving an open companion menu committed a push")
@@ -1473,7 +1503,7 @@ def leash_round_trip(press, tr, save, before):
     press("6", tr("목줄 착용 #3", "Leashed #3"), tr("K 묶기", "K Tie"))
     press("k", tr("동물을 묶었습니다.", "Pet tied."))
     press("_")
-    press("6", tr("묶임 #3", "Tied #3"), tr("K 풀어주기", "K Untie"))
+    press("6", tr("묶임 #3", "Tied #3"), tr("K 풀기", "K Untie"))
     if tr("목줄 벗기기", "Remove leash") in press(F1, menu=True):
         raise RuntimeError("a tied dog offered to remove its leash")
     press(F1)
@@ -1496,7 +1526,7 @@ def existing_leash(press, tr, save, before):
     press("7", "Rye", tr("묶임 · 원래 목줄", "Tied · Original leash"))
     press("e", tr("동물을 이끕니다.", "Leading your pet."))
     press("_")
-    press("7", tr("이끄는 중 · 원래 목줄", "Leading · Original leash"))
+    press("7", tr("이끌어감 · 원래 목줄", "Leading · Original leash"))
     press("e")
     press("_")
     press("7", tr("목줄 착용 · 원래 목줄", "Leashed · Original leash"))
@@ -1656,8 +1686,8 @@ def play(fd, slot, lang, cols, rows, scenario):
                 "목록을 보는 동안 게임 시간은 멈춥니다.",
                 "Game time is paused while browsing.",
             )
-            if menu
-            else tr("Q 종료", "Q quit")
+            if menu is True
+            else menu or tr("Q 종료", "Q quit")
         )
         screen = frame(fd, key, footer, cols, rows)
         for label in labels:
@@ -2055,6 +2085,7 @@ def check(binary, data, directory, jobs):
     demo["pet_bags"](bags)
     for name, keys, scenario, items in [
         ("pet_bag", "_6a[._6a.", fit_pet_bag, ["purse"]),
+        ("pet_bag_room", "_6a[._6a.", partial(fit_pet_bag, spare=True), ["purse"]),
         ("pet_packed", "_6a].", remove_pet_bag, ["fanny", "rock", "rope_6"]),
     ]:
 
@@ -2258,12 +2289,13 @@ def check(binary, data, directory, jobs):
         add(take(rides, name), "42", keys, partial(companion_actions, name=name))
     demo["death_effects"](rides)
     for name in ("wreck_magazines", "acid_remains", "smoke_burst"):
-        add(take(rides, name), "317", "dd", partial(death_effects, name=name))
+        keys = "dd,4.,5.,6." if name == "wreck_magazines" else "dd"
+        add(take(rides, name), "317", keys, partial(death_effects, name=name))
     demo["death_spawns"](rides)
     for name, keys in [
         ("split_worm", "dd"),
         ("split_blob", "ddd"),
-        ("split_truce", "d........."),
+        ("split_truce", "/d........."),
         ("roach_nest", "dd"),
     ]:
         add(take(rides, name), "317", keys, partial(death_spawns, name=name))
@@ -2278,7 +2310,7 @@ def check(binary, data, directory, jobs):
         add(take(rides, name), "317", keys, partial(death_bursts, name=name))
     demo["pulses"](rides)
     for name in ("pulse_emp", "pulse_scramble", "pulse_expiry"):
-        keys = ".." if name == "pulse_expiry" else ";2@7...."
+        keys = ".." if name == "pulse_expiry" else "{use-item:128:.};2@7....."
         seed = "2" if name == "pulse_emp" else "317"
         add(take(rides, name), seed, keys, partial(robot_pulses, name=name))
     demo["turrets"](rides)

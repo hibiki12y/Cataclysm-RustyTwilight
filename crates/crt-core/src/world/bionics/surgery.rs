@@ -2,7 +2,7 @@
 //! installation still attaches the module, while a failed removal leaves it
 //! in place. The history lets a fresh campaign verify changes to initial CBMs.
 use super::{Bionic, Bionics, Catalog, ModuleRules, World, MOVES_PER_TURN};
-use crate::{random::Random, BodyPart, Direction, InjuryKind};
+use crate::{random::Random, BodyPart, Direction, InjuryKind, UseDenial};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -267,6 +267,12 @@ impl Bionics {
                         devices.remove(o);
                     }
                 }
+                ensure!(
+                    !self.installed.keys().any(|other| data
+                        .bionic(other)
+                        .is_some_and(|o| o.required_bionics.contains(id))),
+                    "required by another implant"
+                );
             }
             self.power = self
                 .power
@@ -277,6 +283,11 @@ impl Bionics {
             for other in included {
                 self.installed.entry(other).or_insert(1);
             }
+            // An operation always asks, also in a body from BN that lacks one.
+            ensure!(
+                data.bionic_grounded(id, &self.installed),
+                "missing prerequisite for {id}"
+            );
         }
         self.validate(data)
     }
@@ -393,7 +404,7 @@ impl<'a> World<'a> {
         let rules = ModuleRules::starting(data);
         surgery.scenario_start = rules.scenario_start;
         surgery.unlimited_slots = rules.unlimited_slots;
-        self.init_bionics(installed, 0, Some(surgery))?;
+        self.init_bionics(installed, 0, Some(surgery), false)?;
         for &id in installed {
             let b = data.bionic(id).expect("validated implant");
             if data.added_bionic(b, self.wave()).is_none() {
@@ -457,6 +468,19 @@ impl<'a> World<'a> {
                 })
         })
     }
+    /// Why a CBM cannot go to the operation, before its chance is shown.
+    pub(in crate::world) fn implant_denial(&self, id: u64) -> Option<UseDenial> {
+        if self.is_riding() {
+            Some(UseDenial::Mounted)
+        } else if self.nonsterile_cbm(id) {
+            Some(UseDenial::NotSterile)
+        } else if !self.mutations_enabled() || self.implant_item(id).is_none() {
+            Some(UseDenial::NoImplant)
+        } else {
+            None
+        }
+    }
+
     pub fn implant_item(&self, id: u64) -> Option<&'a Bionic> {
         let it = self.instance(id)?;
         let def = self.item_definition(it.kind)?;

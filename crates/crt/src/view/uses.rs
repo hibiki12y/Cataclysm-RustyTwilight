@@ -7,11 +7,17 @@ use crt_core::{
     World, CAMERA_WIPE_SLOT,
 };
 
-use super::{marks::Tone, panels::ListPanel, panels::PanelRow, seconds, Language};
+use super::{
+    marks::Tone,
+    names::{bn_message, said_languages, said_name},
+    panels::ListPanel,
+    panels::PanelRow,
+    seconds, Language,
+};
 use crate::{
     controls::{
-        gadget_uses, treatment_choices,
-        uses::{row, PANEL},
+        gadget_uses, tool_uses, treatment_choices,
+        uses::{consumed_use, gear_row, page_item, row, traps, used_action, PANEL},
         PanelMenu, Session,
     },
     messages::Message,
@@ -19,87 +25,141 @@ use crate::{
 
 /// Korean names for the menu texts of BN. Another text stays in English.
 const LABELS: &[(&str, &str)] = &[
-    ("Activate", "작동"),
-    ("Activate Flashlight", "손전등 켜기"),
-    ("Capture/place", "가두기/내려놓기"),
-    ("Arm mininuke", "소형 핵폭탄 장전하기"),
+    ("Ask", "묻기"),
+    ("Flip", "뒤집기"),
+    ("Fold", "접기"),
+    ("Unfold", "펼쳐놓기"),
+    ("Get content", "내용물 꺼내기"),
+    ("Install bionic", "바이오닉 설치"),
+    ("Mask scent", "체취 가리기"),
+    ("Create a moving hologram", "움직이는 홀로그램 생성"),
+    ("Take specimen sample", "복제 대상 샘플 획득"),
+    (
+        "Extract data from memory banks",
+        "기억 저장소에서 정보 추출하기",
+    ),
+    ("Read", "읽기"),
+    ("Shave", "면도"),
+    ("Trim the hair", "머리 깎기"),
+    ("Make it talk", "말 시키기"),
+    ("Pack an item", "물품 접기"),
+    ("Ring", "울리기"),
+    ("Roll die", "주사위 굴리기"),
+    ("Unpack", "개봉"),
+    ("Activate", "사용하기"),
+    ("Activate Flashlight", "손전등 활성화"),
+    ("Capture/place", "포획/배치하기"),
+    ("Arm mininuke", "소형핵 작동"),
     ("Breathe from it", "들이쉬기"),
     ("Cauterize", "지지기"),
     ("Close cover", "덮개 닫기"),
     ("Collapse", "접기"),
-    ("Consume", "복용"),
+    ("Consume", "섭취하기"),
     ("Cover head", "머리 덮기"),
-    ("Cover mouth", "입 가리기"),
+    ("Cover mouth", "입 덮기"),
     ("Deploy", "설치하기"),
-    ("Disarm bomb", "폭탄 해체"),
+    ("Detonate", "폭파"),
+    ("Disarm bomb", "폭탄 신관 비활성화"),
     ("Draw blood", "피 뽑기"),
     ("Electronic handcuffs", "전자 수갑"),
     ("Expand", "펼치기"),
     ("Feed it to a person", "사람에게 먹이기"),
     ("Fish", "낚시하기"),
-    ("Extend", "늘이기"),
-    ("Extinguish", "불 끄기"),
+    ("Extend", "펼치기"),
+    ("Extinguish", "끄기"),
     ("Heal", "치료"),
-    ("Inhale", "흡입"),
-    ("Inject", "투여"),
-    ("Light", "불 켜기"),
-    ("Light candy", "로켓 캔디에 불 붙이기"),
-    ("Light fuse", "도화선에 불 붙이기"),
-    ("Light rag", "심지에 불 붙이기"),
-    ("Light torch", "횃불 붙이기"),
+    ("Inhale", "흡인하기"),
+    ("Inject", "주사하기"),
+    ("Light", "불붙이기"),
+    ("Light candy", "불붙이기"),
+    ("Light fuse", "도화선 점화"),
+    ("Light rag", "불 붙이기"),
+    ("Light torch", "횃불 점화"),
     ("Light up", "불 붙이기"),
-    ("Light wood", "장작에 불 붙이기"),
+    ("Light wood", "불 붙이기"),
     ("Listen to music", "음악 듣기"),
-    ("Loosen", "느슨하게 하기"),
-    ("Loosen Limbs", "활대 풀기"),
-    ("Loosen Limbs (low)", "활대 풀기 (약)"),
-    ("Loosen Limbs (medium)", "활대 풀기 (중)"),
+    ("Loosen", "풀기"),
+    ("Loosen Limbs", "장력 줄이기"),
+    ("Loosen Limbs (low)", "장력 최저 수준으로 줄이기"),
+    ("Loosen Limbs (medium)", "장력 중간 수준으로 줄이기"),
     ("Lower", "내리기"),
     ("Make noise", "소리 내기"),
-    ("Meditate", "명상하기"),
+    ("Meditate", "명상"),
+    ("Place", "설치하기"),
     ("Play a game", "게임하기"),
     ("Play a video game", "비디오 게임하기"),
     ("Play music", "연주하기"),
-    ("Plug in", "끼우기"),
+    ("Plug in", "귀마개 끼기"),
     ("Open cover", "덮개 열기"),
     ("Practise", "연습하기"),
-    ("Pull pin", "안전핀 뽑기"),
+    ("Pull pin", "핀 뽑기"),
     ("Put in the lenses", "렌즈 끼기"),
-    ("Put up", "텐트 치기"),
+    ("Put up", "세우기"),
     ("Raise", "올리기"),
     ("Release pheromones", "페로몬 분사"),
-    ("Retract", "줄이기"),
-    ("Roll up", "말아 두기"),
-    ("Strike the striker", "점화하기"),
+    ("Retract", "접기"),
+    ("Roll up", "말아 올리기"),
+    ("Strike the striker", "플레어 점화부 점화"),
     ("Switch regulator", "조절기 여닫기"),
-    ("Switch mode", "방식 바꾸기"),
+    ("Switch mode", "형태 변경"),
     ("Take a photo", "사진 찍기"),
     ("Tazer", "전기충격기"),
     ("Tighten", "조이기"),
-    ("Tighten Limbs (high)", "활대 조이기 (강)"),
-    ("Tighten Limbs (medium)", "활대 조이기 (중)"),
-    ("Tighten Limbs", "활대 조이기"),
-    ("Tip", "젖히기"),
+    ("Tighten Limbs (high)", "장력 최고 수준으로 늘리기"),
+    ("Tighten Limbs (medium)", "장력 중간 수준으로 늘리기"),
+    ("Tighten Limbs", "장력 늘리기"),
+    ("Tip", "기울이기"),
     ("Toggle UPS charging", "UPS 충전 전환"),
     ("Transform", "바꾸기"),
     ("Turn off", "끄기"),
-    ("Turn off flashlight", "손전등 끄기"),
+    ("Turn off flashlight", "손전등 앱 끄기"),
     ("Turn on", "켜기"),
-    ("Turn on flashlight", "손전등 켜기"),
+    ("Turn on flashlight", "손전등 앱 켜기"),
     ("Turn on screen light", "화면 켜기"),
-    ("Unplug", "빼기"),
-    ("Unroll", "펴기"),
-    ("Unwrap badge", "배지 포장 뜯기"),
-    ("Unzip", "지퍼 열기"),
+    ("Unplug", "귀마개 빼기"),
+    ("Unroll", "풀기"),
+    ("Unwrap badge", "배지 개봉"),
+    ("Unzip", "지퍼 내리기"),
     ("Use towel", "수건으로 닦기"),
     ("Wipe storage", "저장 공간 지우기"),
-    ("Wrap tighter", "더 단단히 감기"),
+    ("Wrap tighter", "싸매기"),
     ("Zip up", "지퍼 올리기"),
 ];
 
 /// Tool qualities that a use asks for, with BN's name. Others show their id.
 const QUALITIES: &[(&str, &str, &str)] =
     &[("SCREW_FINE", "정밀 나사 돌리기", "fine screw driving")];
+
+/// How BN asks for the square of a use.
+const QUESTIONS: &[(&str, &str, &str)] = &[
+    ("firestarter", "어디를 밝힙니까?", "Light where?"),
+    ("deploy_furn", "어디에 설치합니까?", "Deploy where?"),
+    ("inscribe", "어디에 씁니까?", "Write where?"),
+    ("paint_stuff", "어디에 스프레이를 뿌립니까?", "Spray where?"),
+    ("LADDER", "어디에 사다리를 둡니까?", "Put the ladder where?"),
+    (
+        "EXTINGUISHER",
+        "어디에 스프레이를 뿌립니까?",
+        "Spray where?",
+    ),
+    ("TAZER", "어디에 전기충격을 줍니까?", "Shock where?"),
+    ("TAZER2", "어디에 전기충격을 줍니까?", "Shock where?"),
+];
+
+/// The question over the map while the player chooses a square, or the name
+/// of the use when BN has no fixed words.
+fn question(world: &World, menu: &PanelMenu, language: Language) -> Option<String> {
+    if let Some(title) = tool_uses::title(world, menu, language) {
+        return Some(title);
+    }
+    menu.cursor?;
+    let action = used_action(world, menu.row?)?;
+    if action == traps::ACTION {
+        return traps::where_to(world, menu.row?, language);
+    }
+    let &(_, ko, en) = QUESTIONS.iter().find(|(id, ..)| *id == action)?;
+    Some(language.text(ko, en).to_owned())
+}
 
 fn label(language: Language, english: &str) -> String {
     if let Some(found) = language.lookup_inline(english, None, None) {
@@ -113,7 +173,7 @@ fn label(language: Language, english: &str) -> String {
 }
 
 fn name<'a>(language: Language, world: &'a World, kind: Item) -> &'a str {
-    language.item_name_of(world, kind)
+    super::names::said_name(language, world, kind)
 }
 
 /// BN writes the name of the item as `%s` or `%1$s`.
@@ -145,10 +205,141 @@ pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> List
     if let Some(page) = gadget_uses::page(game, menu, language) {
         return page;
     }
+    if let Some(page) = tool_uses::page(game, menu, language) {
+        return page;
+    }
     if let Some(page) = menu.pages.last() {
+        if let Some(item) = page_item(page.key) {
+            return item_list(game, menu, language, item);
+        }
         return super::gear::page(game, page.key, menu, language);
     }
     main_list(game, menu, language, &game.mission.world.item_uses())
+}
+
+/// BN `Character::invoke_item`: only the uses of the chosen item.
+fn item_list(game: &Session, menu: &PanelMenu, language: Language, item: u64) -> ListPanel {
+    let world = &game.mission.world;
+    let mut uses = world.item_uses();
+    uses.retain(|it| it.item == item);
+    let mut list = main_list(game, menu, language, &uses);
+    list.rows.retain(|row| {
+        let owner = tool_uses::row_item(row.id);
+        let owner = owner.or_else(|| crate::controls::gear::entry_item(row.id));
+        owner.map_or(true, |id| id == item)
+    });
+    for row in &mut list.rows {
+        row.cells.remove(0);
+    }
+    // The question for a square takes the place of the one for the use.
+    let asked = question(world, menu, language).is_some() || list.rows.is_empty();
+    if let Some(it) = world.instance(item).filter(|_| !asked) {
+        let name = name(language, world, it.kind);
+        list.title = language
+            .text(
+                &format!("{name}: 무엇을 하시겠습니까?"),
+                &format!("What to do with your {name}?"),
+            )
+            .to_owned();
+    }
+    list
+}
+
+/// The reason that the use list shows for `it`, if it is refused.
+pub(crate) fn refusal(language: Language, world: &World, it: &ItemUse) -> Option<String> {
+    Some(reason(language, world, it, it.denial.as_ref()?))
+}
+
+/// Actions whose refusals BN knows before the choice (`can_use`).
+const CHECKED: [&str; 6] = [
+    "cauterize",
+    "fireweapon_off",
+    "install_bionic",
+    "musical_instrument",
+    "paint_stuff",
+    "prospect_pick",
+];
+
+/// Whether BN draws the item gray, so that it cannot be chosen
+/// (`inventory_ui.cpp`, `get_input`). All other uses are chosen, say why they
+/// fail and close the window. The reasons that only CRT has stay gray.
+fn listed_gray(it: &ItemUse) -> bool {
+    use UseDenial::*;
+    it.denial.as_ref().is_some_and(|denial| match denial {
+        NeedsCharges(_) | Tools(_) | MainPiece | Incompatible => true,
+        Unsupported(_) | Equipped | NoRoom | KeepsState | Conjured => true,
+        Underwater if matches!(it.action.rule, UseRule::Transform(_)) => true,
+        _ => CHECKED.contains(&it.action.action.as_str()),
+    })
+}
+
+/// The names in `item_actions.json` of what a survivor swallows.
+fn consumed_label(language: Language, action: &UseAction) -> String {
+    let (ko, en) = match action.action.as_str() {
+        _ if action.label.is_some() => {
+            return label(language, action.label.as_deref().unwrap_or_default())
+        }
+        "INHALER" => ("흡인하기", "Inhale"),
+        "FLUMED" => ("복용하기", "Take"),
+        "BLECH" | "BLECH_BECAUSE_UNCLEAN" => ("마시기", "Drink"),
+        _ => ("섭취하기", "Consume"),
+    };
+    language.text(ko, en).to_owned()
+}
+
+/// BN `activatable_inventory_preset`: the ACTION cell and why an item with a
+/// single use refuses it now. `uses` holds the uses of all items.
+pub(crate) fn purpose(
+    game: &Session,
+    uses: &[ItemUse],
+    id: u64,
+    language: Language,
+) -> (String, Option<String>) {
+    let world = &game.mission.world;
+    let own: Vec<_> = uses.iter().filter(|it| it.item == id).collect();
+    let gear = gear_row(world, id);
+    let mut tools = tool_uses::rows(world, language);
+    tools.retain(|row| tool_uses::row_item(row.id) == Some(id));
+    if let Some(tool) = tools.pop() {
+        if !own.is_empty() || gear.is_some() || !tools.is_empty() {
+            return ("…".to_owned(), None);
+        }
+        let gray = tool_uses::listed_gray(world, tool.id, language);
+        let denial = gray.filter(|_| !tool.enabled);
+        return (tool.cells.into_iter().nth(1).unwrap_or_default(), denial);
+    }
+    match (own.as_slice(), gear) {
+        ([], None) if consumed_use(world, id).is_some() => {
+            let mut uses = consumed_use(world, id)
+                .into_iter()
+                .flat_map(|uses| uses.values());
+            let only = uses.next().filter(|_| uses.next().is_none());
+            let action = only.map_or("…".to_owned(), |action| consumed_label(language, action));
+            (action, None)
+        }
+        ([], None) => {
+            let (ko, en) = if world.robot_deployment(id).is_some() {
+                ("로봇 배치", "Deploy robot")
+            } else if world.can_prepare_gas_mask(id) {
+                ("필터 준비", "Prepare filter")
+            } else {
+                ("개 호루라기 불기", "Blow dog whistle")
+            };
+            (language.text(ko, en).to_owned(), None)
+        }
+        ([], Some(row)) => {
+            let entry = super::gear::entries(game, language)
+                .into_iter()
+                .find(|entry| entry.id == row);
+            let label = entry.and_then(|entry| entry.cells.into_iter().nth(1));
+            (label.unwrap_or_default(), None)
+        }
+        ([only], None) => {
+            let gray = listed_gray(only).then(|| refusal(language, world, only));
+            (label(language, only.label), gray.flatten())
+        }
+        _ => ("…".to_owned(), None),
+    }
 }
 
 /// Both selectors share use previews and the extra actions of the chosen tool.
@@ -156,7 +347,8 @@ fn main_list(game: &Session, menu: &PanelMenu, language: Language, uses: &[ItemU
     let tr = |ko, en| language.text(ko, en);
     let world = &game.mission.world;
     let gear = super::gear::entries(game, language);
-    let title = if uses.is_empty() && gear.is_empty() {
+    let tools = tool_uses::rows(world, language);
+    let title = if uses.is_empty() && gear.is_empty() && tools.is_empty() {
         tr(
             "물품 사용: 사용할 물품이 없습니다",
             "Use item: nothing to use",
@@ -199,17 +391,18 @@ fn main_list(game: &Session, menu: &PanelMenu, language: Language, uses: &[ItemU
             Some(entry)
         })
         .collect();
+    list.rows.extend(tools);
     list.rows.extend(gear);
+    if let Some(title) = question(world, menu, language) {
+        list.title = title;
+    }
+    list.direction = game.choosing_use_square();
     list.action('.', tr("사용", "Use"));
     // The keys of the parts that the chosen remedy can treat.
     let chosen = match menu.row {
         Some(id) => uses.iter().find(|it| row(it) == Some(id)),
         None => uses.first(),
     };
-    let own = chosen.is_some_and(|it| it.action.action == "BLOOD_DRAW" && it.denial.is_none());
-    if own && world.can_draw_corpse_blood() {
-        list.action('o', tr("내 피", "Own blood"));
-    }
     if let Some(it) = chosen.filter(|it| it.denial.is_none()) {
         let parts = world.remedy_parts(&it.action.rule);
         for (key, part) in treatment_choices() {
@@ -233,8 +426,9 @@ fn change(rule: &UseRule) -> Option<&Transform> {
         UseRule::Heal(_) | UseRule::Cauterize(_) => None,
         UseRule::Unpack(_) | UseRule::AmmoBelt(_) | UseRule::RevealMap(_) => None,
         UseRule::FireweaponOff(_) | UseRule::FireweaponOn(_) => None,
-        UseRule::ManualNoise(_) | UseRule::PassiveNoise(_) => None,
+        UseRule::ManualNoise(_) | UseRule::PassiveNoise(_) | UseRule::ChangeScent(_) => None,
         UseRule::DeployFurn { .. } | UseRule::DeployTent(_) => None,
+        UseRule::Bomb(_) => None,
         UseRule::Firestarter(_) | UseRule::Untyped | UseRule::Invalid(_) => None,
     }
 }
@@ -267,18 +461,15 @@ fn care_preview(language: Language, world: &World, it: &ItemUse) -> Option<Strin
         ));
     }
     Some(match it.action.action.as_str() {
-        "BLOOD_DRAW" if world.can_draw_corpse_blood() => tr(
-            "여기 시체에서 뽑습니다. O는 내 피.",
-            "Draw from the corpse here. O: own blood.",
+        "BLOOD_DRAW" if world.blood_corpse().is_some() => tr(
+            "여기 시체나 자신의 피를 뽑습니다.",
+            "Draw from the corpse here or yourself.",
         ),
         "BLOOD_DRAW" => tr(
-            "자신의 피를 뽑습니다. 갈증과 통증.",
+            "자신의 피를 뽑습니다. 갈증과 고통.",
             "Draw your own blood: thirst and pain.",
         ),
-        "PETFOOD" => tr(
-            "정말 사람에게 먹입니까? 옆 사람을 고르세요.",
-            "Really feed a person? Choose who.",
-        ),
+        "PETFOOD" => tr("먹일 옆 사람을 고르세요.", "Choose the person to feed."),
         "TOWEL" => tr("몸을 닦거나 말립니다.", "Wipe or dry yourself."),
         "DIVE_TANK" if world.tool_running(it.item) => tr("끄고 뗍니다.", "Turn it off."),
         "DIVE_TANK" => tr(
@@ -348,6 +539,9 @@ fn preview(language: Language, world: &World, it: &ItemUse) -> String {
             }
         }
     }
+    if let Some(text) = super::bombs::preview(language, world, it) {
+        return text;
+    }
     let part = world
         .remedy_choice(&it.action.rule)
         .map(|part| language.body_part(part));
@@ -395,7 +589,12 @@ fn preview(language: Language, world: &World, it: &ItemUse) -> String {
             }
             return String::new();
         }
-        UseRule::Untyped if matches!(it.action.action.as_str(), "INHALER" | "STIMPACK") => {
+        UseRule::Untyped
+            if matches!(
+                it.action.action.as_str(),
+                "INHALER" | "STIMPACK" | "JET_INJECTOR"
+            ) =>
+        {
             if let Some(dose) = world.dose_preview(it.item) {
                 let (parts, warnings) = super::needs::dose_preview_parts(language, &dose);
                 let mut all = parts;
@@ -409,7 +608,8 @@ fn preview(language: Language, world: &World, it: &ItemUse) -> String {
             None => return String::new(),
         },
     };
-    let target = language.item_name_by_id(world.map().catalog(), &rule.target);
+    let target = world.map().catalog().item_kind(&rule.target);
+    let target = target.map_or(rule.target.as_str(), |kind| name(language, world, kind));
     let mut parts = vec![format!("{} → {target}", name(language, world, it.kind))];
     parts.push(if rule.moves == 0 {
         tr("시간 없음", "no time").to_owned()
@@ -465,9 +665,7 @@ fn carrier_preview(language: Language, world: &World, item: u64) -> String {
             let chance = target
                 .one_in
                 .map_or_else(|| tr("확실", "certain").to_owned(), |n| format!("1/{n}"));
-            let creature = language
-                .lookup_inline(&target.creature, None, Some(1))
-                .unwrap_or(&target.creature);
+            let creature = language.species_name(&target.creature);
             format!("{way} {creature} {chance}")
         })
         .collect();
@@ -524,24 +722,24 @@ fn carrier_reason(language: Language, world: &World, it: &ItemUse, why: CarrierD
 
 /// BN's own message in English, and the same in Korean.
 pub(crate) fn carried(world: &World, report: &CarrierReport) -> Message {
-    let creature = &report.creature;
+    let [ko_creature, creature] = said_languages().map(|l| l.species_name(&report.creature));
     let kind = world.instance(report.item).map(|it| it.kind);
     let ko_item = kind.map_or("", |kind| name(Language::Ko, world, kind));
     let en_item = kind.map_or("", |kind| name(Language::En, world, kind));
     let (tone, korean, english) = match report.outcome {
         CarrierOutcome::Caught => (
             Tone::Good,
-            format!("{creature}을(를) {ko_item}에 가뒀습니다."),
+            format!("{ko_creature}을(를) {ko_item}에 가뒀습니다."),
             format!("You capture the {creature} in your {en_item}."),
         ),
         CarrierOutcome::Escaped => (
             Tone::Warn,
-            format!("{creature}이(가) {ko_item}을(를) 피했습니다."),
+            format!("{ko_creature}이(가) {ko_item}을(를) 피했습니다."),
             format!("The {creature} avoids your attempts to put it in the {en_item}."),
         ),
         CarrierOutcome::Released => (
             Tone::Good,
-            format!("{creature}을(를) 놓아주었습니다."),
+            format!("{ko_creature}을(를) 놓아주었습니다."),
             format!("You release the {creature}."),
         ),
     };
@@ -631,7 +829,7 @@ fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -
             ),
         ),
         UseDenial::NoFire => (
-            "불이 필요합니다.".to_owned(),
+            "불씨가 필요합니다!".to_owned(),
             own(
                 rule.and_then(|r| r.need_fire_message.as_ref()),
                 "You need a source of fire!",
@@ -665,8 +863,8 @@ fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -
             let names = missing
                 .iter()
                 .map(|id| {
-                    let def = world.map().catalog().item_definition(id);
-                    def.map_or(id.as_str(), |def| language.item_name(def))
+                    let kind = world.map().catalog().item_kind(id);
+                    kind.map_or(id.as_str(), |kind| said_name(language, world, kind))
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
@@ -697,6 +895,14 @@ fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -
                 format!("아직 지원하지 않습니다: {ko}"),
                 format!("Not supported yet: {en}."),
             )
+        }
+        UseDenial::Ticking => {
+            let actor = match &it.action.rule {
+                UseRule::Bomb(actor) => actor.lit_message.as_ref(),
+                _ => None,
+            };
+            let usual = "You've already set the %s's timer you might want to get away from it.";
+            (super::bombs::ticking(world, it), own(actor, usual))
         }
         UseDenial::VisionFine => (
             "시력은 이미 괜찮습니다.".to_owned(),
@@ -741,6 +947,38 @@ fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -
         UseDenial::Dose(denial) => {
             return super::needs::dose_denial_words(language, world, it.kind, *denial);
         }
+        UseDenial::NoCableSystem => (
+            "연결할 케이블 충전 장치가 없어 그대로 둡니다.".to_owned(),
+            "You have no cable charging system to plug it in, so you leave it alone.".to_owned(),
+        ),
+        UseDenial::SecondSolarArray => (
+            "같은 종류를 이미 펼쳐 놓았습니다.".to_owned(),
+            format!("You cannot use the {item} with another of it's kind."),
+        ),
+        UseDenial::StillWorn => (
+            "벗은 다음에 꾸릴 수 있습니다.".to_owned(),
+            format!("You can't pack your {item} until you take it off."),
+        ),
+        UseDenial::CannotDismantle => (
+            "지금은 풀 수 없습니다.".to_owned(),
+            "You cannot take it apart now.".to_owned(),
+        ),
+        UseDenial::NothingHere => (
+            format!("{item}(을)를 여기에서 쓸만한 용도가 떠오르지 않습니다."),
+            format!("There's nothing to use the {item} on here."),
+        ),
+        UseDenial::KnownStyle => (
+            "이미 익힌 무술입니다.".to_owned(),
+            "You already know this style.".to_owned(),
+        ),
+        UseDenial::NotSterile => (
+            "멸균되지 않은 CBM은 이식할 수 없습니다.".to_owned(),
+            "This CBM is not sterile, you can't install it.".to_owned(),
+        ),
+        UseDenial::NoImplant => (
+            "이 바이오닉은 이식할 수 없습니다.".to_owned(),
+            "You can't install this bionic.".to_owned(),
+        ),
         UseDenial::Fishing(why) => match why {
             FishingDenial::Mounted => (
                 "탈것에서 내린 뒤에 낚시할 수 있습니다.".to_owned(),
@@ -827,6 +1065,10 @@ pub(crate) fn done(world: &World, report: UseReport, action: &UseAction) -> Mess
     }
     if matches!(action.rule, UseRule::Drug(_))
         || matches!(action.action.as_str(), "ARTIFACT" | "INHALER" | "STIMPACK")
+        || world
+            .dose_notes()
+            .iter()
+            .any(|n| matches!(n, crt_core::DoseNote::Use(_)))
     {
         let ko_item = name(Language::Ko, world, report.before);
         let en_item = name(Language::En, world, report.before);
@@ -873,14 +1115,14 @@ pub(crate) fn done(world: &World, report: UseReport, action: &UseAction) -> Mess
         "FIRECRACKER" => {
             return Message::new(
                 Tone::Good,
-                "폭죽에 불을 붙였습니다.",
+                "폭죽에 불을 붙입니다.",
                 "You light the firecracker.",
             );
         }
         "FIRECRACKER_PACK" => {
             return Message::new(
                 Tone::Good,
-                "폭죽 묶음에 불을 붙였습니다.",
+                "폭죽 다발에 불을 붙입니다.",
                 "You light the pack of firecrackers.",
             );
         }
@@ -897,8 +1139,8 @@ pub(crate) fn done(world: &World, report: UseReport, action: &UseAction) -> Mess
         return Message::new(Tone::Good, map_read(&map.message), &map.message);
     }
     let (ko_before, ko_after) = (
-        name(Language::Ko, world, report.before),
-        name(Language::Ko, world, report.after),
+        said_name(Language::Ko, world, report.before),
+        said_name(Language::Ko, world, report.after),
     );
     let (en_before, en_after) = (
         name(Language::En, world, report.before),
@@ -909,10 +1151,13 @@ pub(crate) fn done(world: &World, report: UseReport, action: &UseAction) -> Mess
         let english = format!("You put the {en_before} in your eyes.");
         return Message::new(Tone::Good, &korean, &english);
     }
-    let english = change(&action.rule)
-        .and_then(|rule| rule.message.as_ref())
-        .map(|text| filled(text, en_before));
+    // Both languages say what BN prints for this change.
+    let text = change(&action.rule).and_then(|rule| rule.message.as_deref());
+    let english = text.map(|text| filled(text, en_before));
     let english = english.unwrap_or_else(|| format!("{en_before} → {en_after}"));
+    if let Some(korean) = text.and_then(bn_message) {
+        return Message::new(Tone::Good, &filled(korean, ko_before), &english);
+    }
     let korean = match action.label.as_deref() {
         Some(text) => format!("{}: {ko_before} → {ko_after}", label(Language::Ko, text)),
         None => format!("{ko_before} → {ko_after}"),
@@ -925,63 +1170,63 @@ fn map_read(message: &str) -> &'static str {
     const KOREAN: &[(&str, &str)] = &[
         (
             "You add the hidden stations to your map",
-            "숨겨진 역을 지도에 표시했습니다.",
+            "숨겨진 역들을 지도에 더했습니다.",
         ),
         (
             "You add the regional transportation systems to your map.",
-            "지역 교통 시설을 지도에 표시했습니다.",
+            "지도에 지역 교통 체계를 추가했습니다.",
         ),
         (
             "You add roads and facilities to your map.",
-            "도로와 군사 시설을 지도에 표시했습니다.",
+            "지도에 도로와 시설물이 있는 지점을 추가했습니다.",
         ),
         (
             "You add roads and possible supply points to your map.",
-            "도로와 보급 후보지를 지도에 표시했습니다.",
+            "지도에 도로와 보급장소를 추가했습니다.",
         ),
         (
             "You add roads and points of interest to your map.",
-            "도로와 주요 장소를 지도에 표시했습니다.",
+            "지도에 도로와 관심지점을 추가했습니다.",
         ),
         (
             "You add subway lines and underground stations to your map.",
-            "지하철 노선과 지하 역을 지도에 표시했습니다.",
+            "지하철 선로와 지하 역을 지도에 기록했습니다.",
         ),
         (
             "You add the local sewer systems to your map.",
-            "인근 하수도를 지도에 표시했습니다.",
+            "지도에 지역 하수도 구조를 추가했습니다.",
         ),
         (
             "You mark potential entry points and underground routes in the margins of your map.",
-            "동굴 입구와 지하 통로를 지도 여백에 표시했습니다.",
+            "지도 곳곳에 잠재적 출입구 및 지하 통로를 기록했습니다.",
         ),
         (
             "You add trails and trailheads to your map.",
-            "산길과 산길 입구를 지도에 표시했습니다.",
+            "지도에 산길과 기점을 추가했습니다.",
         ),
         (
             "You add roads and tourist attractions to your map.",
-            "도로와 관광 명소를 지도에 표시했습니다.",
+            "지도에 도로와 관광 명소를 추가했습니다.",
         ),
         (
             "You add roads and restaurants to your map.",
-            "도로와 음식점을 지도에 표시했습니다.",
+            "지도에 도로와 식당을 추가했습니다.",
         ),
         (
             "You add local waterways and notable features on the shore to your map.",
-            "인근 물길과 물가의 명소를 지도에 표시했습니다.",
+            "지도에 지역 수로와 해안의 주목할 만한 지형을 추가했습니다.",
         ),
         (
             "You add roads and abandoned buildings to your map.",
-            "도로와 버려진 건물을 지도에 표시했습니다.",
+            "지도에 도로와 버려진 건물을 추가했습니다.",
         ),
         (
             "You add terrain and roads to your map.",
-            "지형과 도로를 지도에 표시했습니다.",
+            "지도에 지형과 도로를 추가했습니다.",
         ),
         (
             "You add refugee centers, evac shelters, and connecting roads to your map.",
-            "피난민 센터, 대피소와 연결 도로를 지도에 표시했습니다.",
+            "피난시설, 비상 대피소, 연결 도로를 지도에 추가합니다.",
         ),
     ];
     let known = KOREAN.iter().find(|row| row.0 == message);
@@ -1068,17 +1313,19 @@ fn remedy(care: CareReport) -> Message {
 /// The tone of drug and vitamin notices: deficiency and excess warn.
 fn dose_tone(notes: &[crt_core::DoseNote]) -> Tone {
     use crt_core::{DoseNote, VitaminNote::*};
+    let bad = |n: &DoseNote| matches!(n, DoseNote::Use(note) if note.bad());
     if notes.iter().any(|n| {
-        matches!(
-            n,
-            DoseNote::TooMuch
-                | DoseNote::Hollow
-                | DoseNote::Shakes
-                | DoseNote::Dread
-                | DoseNote::Vitamin(
-                    BrittleBones | Tired | Blurred | SlowHealing | Scurvy | Unstable | Weird
-                )
-        )
+        bad(n)
+            || matches!(
+                n,
+                DoseNote::TooMuch
+                    | DoseNote::Hollow
+                    | DoseNote::Shakes
+                    | DoseNote::Dread
+                    | DoseNote::Vitamin(
+                        BrittleBones | Tired | Blurred | SlowHealing | Scurvy | Unstable | Weird
+                    )
+            )
     }) {
         Tone::Warn
     } else {

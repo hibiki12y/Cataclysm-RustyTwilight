@@ -9,6 +9,7 @@ use crt_core::{
 };
 
 use super::{direction_for_key, step_key, Mode, Session};
+use crate::client::Attack;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -124,6 +125,17 @@ impl AimCursor {
             && self.thrown.map_or(true, |id| world.can_throw(id))
     }
 
+    /// The BN browser sends 'z' for regular aim because old replays use
+    /// 'a' to move west. Throwing has no aim-and-fire choices.
+    fn shot_aim(self, key: char) -> Option<ShotAim> {
+        match (self.thrown, key) {
+            (None, 'z') => Some(ShotAim::Regular),
+            (None, 'c') => Some(ShotAim::Careful),
+            (None, 'p') => Some(ShotAim::Precise),
+            _ => None,
+        }
+    }
+
     fn cycle(&mut self, world: &World, previous: bool) {
         let visible = targets(world, self.thrown);
         if visible.is_empty() {
@@ -184,7 +196,7 @@ impl Session<'_> {
         Some(at)
     }
 
-    pub(super) fn begin_aim(&mut self, thrown: Option<u64>) -> Result<()> {
+    pub(crate) fn begin_aim(&mut self, thrown: Option<u64>) -> Result<()> {
         ensure!(
             self.mission.world.ranged_enabled(),
             "ranged controls are disabled"
@@ -199,9 +211,88 @@ impl Session<'_> {
         Ok(())
     }
 
+    /// Only a live trigger press asks for consent. Cursor movement, paid
+    /// aim and replay must not ask or consume the next key as an answer.
+    pub(crate) fn attack_warning(&self, key: char) -> Option<Attack> {
+        // Session::dispatch_key folds raw client keys before aiming.
+        let key = key.to_ascii_lowercase();
+        let world = &self.mission.world;
+        let target = match self.mode {
+            Mode::Aim => {
+                let cursor = self.aim?;
+                if key != '.' {
+                    let aim = cursor.shot_aim(key)?;
+                    if !world.shot_aims().contains(&aim) {
+                        return None;
+                    }
+                }
+                match cursor.thrown {
+                    Some(id) => world.throw_preview(id, cursor.target),
+                    None => world.shot_preview(cursor.target),
+                }
+                .ok()?;
+                cursor.target
+            }
+            Mode::Panel if key == '.' => {
+                let aim = self.turret_aim()?;
+                aim.turrets
+                    .iter()
+                    .any(|&at| world.turret_preview(at, aim.target).is_ok())
+                    .then_some(aim.target)?
+            }
+            Mode::Powers if key == '.' && self.powers.gun_aims(world) => {
+                self.powers.bionic_target(world)?
+            }
+            _ => return None,
+        };
+        Some(Attack {
+            key,
+            resident: world.non_enemy_target(target)?,
+            target,
+        })
+    }
+
+    /// Only a live yes or a recorded ! followed by an aimed shot enters
+    /// here. Plain sight keys retain their original friendly-fire guard.
+    pub(crate) fn confirmed_aimed_shot(&mut self, key: char) -> Result<()> {
+        let aim = self
+            .aim
+            .and_then(|cursor| cursor.shot_aim(key))
+            .context("expected an aimed shot")?;
+        let attack = self
+            .attack_warning(key)
+            .context("expected a non-hostile target")?;
+        self.notice = None;
+        self.act(
+            key,
+            Action::AimedShotAtResident {
+                target: attack.target,
+                aim,
+                resident: attack.resident,
+            },
+        );
+        self.settle()?;
+        Ok(())
+    }
+
     pub(super) fn aim_key(&mut self, key: char) -> Result<()> {
         let mut cursor = self.aim.context("missing aiming cursor")?;
         let world = &self.mission.world;
+        if let Some(aim) = cursor.shot_aim(key) {
+            ensure!(world.shot_aims().contains(&aim), "unavailable aiming mode");
+            ensure!(
+                world.shot_preview(cursor.target).is_ok(),
+                "cannot fire at that square"
+            );
+            self.act(
+                key,
+                Action::AimedShot {
+                    target: cursor.target,
+                    aim,
+                },
+            );
+            return Ok(());
+        }
         match key {
             '*' => {
                 self.cancel();
@@ -231,28 +322,6 @@ impl Session<'_> {
             }
             'o' if cursor.thrown.is_none() && world.can_switch_aim_ammo() => {
                 return self.open_panel(super::bn::AMMO.id);
-            }
-            // Old replays use 'a' to move west. The BN browser sends 'z'
-            // for regular aim and a direct key command for precise aim.
-            'z' | 'c' | 'p' if cursor.thrown.is_none() => {
-                let aim = match key {
-                    'z' => ShotAim::Regular,
-                    'c' => ShotAim::Careful,
-                    _ => ShotAim::Precise,
-                };
-                ensure!(world.shot_aims().contains(&aim), "unavailable aiming mode");
-                ensure!(
-                    world.shot_preview(cursor.target).is_ok(),
-                    "cannot fire at that square"
-                );
-                self.act(
-                    key,
-                    Action::AimedShot {
-                        target: cursor.target,
-                        aim,
-                    },
-                );
-                return Ok(());
             }
             ':' | '-' if cursor.thrown.is_none() => {
                 self.act(

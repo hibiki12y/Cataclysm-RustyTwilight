@@ -42,7 +42,7 @@ fn toward(from: u16, delta: i32, part: u32, whole: u32) -> u16 {
     (i32::from(from) + delta.signum() * steps as i32) as u16
 }
 
-fn open(map: &Map<'_>, beneath: Option<&Map<'_>>, p: Point) -> bool {
+pub(super) fn open(map: &Map<'_>, beneath: Option<&Map<'_>>, p: Point) -> bool {
     map.at(p)
         .is_some_and(|c| has_flag(c, "NO_FLOOR") || has_flag(c, "Z_TRANSPARENT"))
         && !beneath
@@ -121,23 +121,20 @@ impl<'a> World<'a> {
             let (id, map) = (floors[depth].as_str(), maps[depth]);
             let d = pass.shape.between(from, p);
             let light = self.senses.as_ref().map_or(100, |_| {
-                let lit = lights[depth].get_or_insert_with(|| field::lighting(map, pass.shape).0);
+                let lit =
+                    lights[depth].get_or_insert_with(|| field::lighting(map, self.optics()).0);
                 let cell = lit[index(map, p) as usize];
                 let sky = if self.level_of(id) < 0 { 0 } else { daylight };
-                let mut light = cell
-                    .emitted
-                    .max((u16::from(sky) * u16::from(cell.sky) / 100) as u8);
-                if lamp > 0 && d <= 12 {
-                    light = light.max(field::falloff(lamp, d));
-                }
+                let mut light = cell.emitted.max(cell.sunlit(sky, pass.sun_up));
+                light = light.max(self.optics().lamp(lamp, d, field::PORTABLE));
                 self.environment.as_ref().map_or(light, |e| {
-                    e.parked_light(id, map, p, sight.glow, pass.shape, |_| light)
+                    e.parked_light(id, map, p, sight.glow, self.optics(), |_| light)
                 })
             });
-            let range = (2 + u16::from(light) * (VIEW - 2) / 100)
-                .saturating_add(sight.night.floor() as u16)
-                .min(VIEW);
-            if self.senses.is_some() && d > 2 && f32::from(d) * penalty > f32::from(range) {
+            if self.senses.is_some()
+                && d > pass.reach.near()
+                && !pass.reach.covers(light, f32::from(d) * penalty)
+            {
                 continue;
             }
             if let Some(opening) = self.look_down(from, id, map, p, depth as u8, light, blind) {

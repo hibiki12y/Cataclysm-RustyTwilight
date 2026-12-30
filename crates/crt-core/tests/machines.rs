@@ -5,7 +5,7 @@ use std::{path::Path, sync::OnceLock};
 
 use crt_core::{
     work::{Offer, Target},
-    Calendar, Catalog, MapSpec, Point, Survivor, Wave, World,
+    Calendar, Catalog, GenomeScan, MapSpec, Point, Survivor, Wave, World,
 };
 use serde_json::{json, Value};
 
@@ -153,23 +153,28 @@ fn fabricator() -> World<'static> {
 
 /// What: the fabricator makes the item of the template on its body and takes
 /// 5 nanomaterial for each 250 ml (BN `iexamine::nanofab`). Why: its one job.
-/// How: a template that names a scalpel, a pack of 50 canisters, one
-/// order.
+/// The portable unit is furniture and is its own body. How: with both kinds, a
+/// template that names a scalpel, a pack of 50 canisters, one order.
 #[test]
 fn the_fabricator_prints_the_item_of_its_template() {
-    let mut world = fabricator();
-    give(
-        &mut world,
-        "standard_template_construct",
-        &[("NANOFAB_ITEM_ID", "scalpel")],
-    );
-    assert!(offers(&world, "nanofab")[0].plan.is_err());
-    world.place_item_by_id(NORTH, "nanomaterial", 1).unwrap();
-    let offer = pick(&world, "nanofab", "");
-    run(&mut world, offer);
-    assert_eq!(lying(&world, "scalpel", BEYOND), 1);
-    assert_eq!(charges(&world, "nanomaterial"), 45);
-    reload(&world, fabricator());
+    let portable = || room(json!({"furn": "f_nanofab_portable"}), json!({}));
+    let kinds: [(&dyn Fn() -> World<'static>, Point); 2] =
+        [(&fabricator, BEYOND), (&portable, EAST)];
+    for (fresh, spout) in kinds {
+        let mut world = fresh();
+        give(
+            &mut world,
+            "standard_template_construct",
+            &[("NANOFAB_ITEM_ID", "scalpel")],
+        );
+        assert!(offers(&world, "nanofab")[0].plan.is_err());
+        world.place_item_by_id(NORTH, "nanomaterial", 1).unwrap();
+        let offer = pick(&world, "nanofab", "");
+        run(&mut world, offer);
+        assert_eq!(lying(&world, "scalpel", spout), 1);
+        assert_eq!(charges(&world, "nanomaterial"), 45);
+        reload(&world, fresh());
+    }
 }
 
 /// What: a template that CRT spawned has no variables and still offers the
@@ -471,6 +476,88 @@ fn the_workstation_reads_copies_mutates_and_produces() {
         }
     }
     assert_ne!(species(&world), "mon_zombie");
+}
+
+/// What: the genome sampler fills a drive that the workstation can read. Why:
+/// it is the only source of samples, so without it the vat never had DNA. How:
+/// stand in a corridor with a cow that cannot leave. Scan an empty square, scan
+/// without a drive, then until the sampler succeeds. The same cow gives no
+/// second sample, also after a reload, and a scan without charges is refused.
+#[test]
+fn the_sampler_takes_one_sample_from_each_creature() {
+    let start = || {
+        let map: MapSpec =
+            serde_json::from_value(json!({"rows": ["..."], "fill_ter": "t_floor"})).unwrap();
+        let mut world = World::new(map.build(data()).unwrap(), Point { x: 1, y: 0 }).unwrap();
+        world.enable_wave(Wave::CURRENT).unwrap();
+        world.seed_combat(3);
+        world.set_survivor(Survivor::new(data())).unwrap();
+        let noon = Calendar::new(0, 12, 14).unwrap();
+        world.enable_senses(noon).unwrap();
+        world.enable_injuries().unwrap();
+        world.enable_combat().unwrap();
+        world
+    };
+    let (empty, cow) = (Point { x: 0, y: 0 }, Point { x: 2, y: 0 });
+    let mut world = start();
+    world.spawn_monster(cow, "mon_cow").unwrap();
+    let flat = give(&mut world, "genome_sampler", &[]);
+    assert!(world.sample_genome(flat, cow, None).is_err());
+    let cells: Vec<_> = (0..8)
+        .map(|_| {
+            let id = give(&mut world, "light_plus_battery_cell", &[]);
+            let full = world.battery(id).unwrap().capacity;
+            world.set_initial_charge(id, full).unwrap();
+            id
+        })
+        .collect();
+    let charge = |world: &World<'_>| -> u32 {
+        let level = |&id: &u64| world.battery(id).unwrap().charges;
+        cells.iter().map(level).sum()
+    };
+    let scan = |world: &mut World<'_>, id, at| world.sample_genome(id, at, None).unwrap();
+    assert_eq!(scan(&mut world, flat, empty), GenomeScan::NoCreature);
+    assert_eq!(scan(&mut world, flat, cow), GenomeScan::NoStorage);
+    assert_eq!(world.elapsed_moves(), 0);
+    let drive = give(&mut world, "usb_drive", &[]);
+    // BN asks which of several devices takes the first sample.
+    let mut two = world.clone();
+    let other = give(&mut two, "usb_drive", &[]);
+    let choice = GenomeScan::ChooseDrive(vec![drive, other]);
+    let before = two.elapsed_moves();
+    assert_eq!(scan(&mut two, flat, cow), choice);
+    assert_eq!(two.elapsed_moves(), before);
+    assert!(two.sample_genome(flat, cow, Some(flat)).is_err());
+    let chosen = two.sample_genome(flat, cow, Some(other)).unwrap();
+    assert_ne!(chosen, choice);
+    assert!(two.elapsed_moves() > before);
+
+    let until = |world: &mut World<'_>, wanted: fn(&GenomeScan) -> bool| loop {
+        let before = (charge(world), world.elapsed_moves());
+        let result = scan(world, flat, cow);
+        assert!(world.elapsed_moves() > before.1);
+        let used = if result == GenomeScan::Known { 0 } else { 25 };
+        assert_eq!(charge(world), before.0 - used);
+        if wanted(&result) {
+            break result;
+        }
+        assert_eq!(result, GenomeScan::Failed);
+    };
+    let stored = until(&mut world, |scan| matches!(scan, GenomeScan::Stored { .. }));
+    let GenomeScan::Stored { species, held, .. } = stored else {
+        unreachable!()
+    };
+    assert_eq!((species.as_str(), held), ("mon_cow", 1));
+    let files: Vec<_> = world.nested(drive).collect();
+    assert_eq!(files.len(), 1);
+    let vars = &world.item_state(files[0].id).unwrap().vars;
+    assert_eq!(vars["specimen_sample"], "mon_cow");
+    assert_eq!(vars["specimen_sample_progress"], "1");
+    // A save knows the monsters that its map began with.
+    let mut fresh = start();
+    fresh.spawn_monster(cow, "mon_cow").unwrap();
+    let mut world = reload(&world, fresh);
+    until(&mut world, |scan| *scan == GenomeScan::Known);
 }
 
 /// What: the carried workstation offers the same lines as the furniture and

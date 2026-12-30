@@ -13,6 +13,7 @@ pub(crate) enum Act {
     Preview { at: Point, window: bool },
     Aim(Point),
     NoRangedWeapon,
+    NothingHere,
     OutOfRange,
     Inspect(char, u64),
     Adjacent { action: &'static str, key: char },
@@ -58,7 +59,7 @@ pub(crate) fn click(game: &Session, walk: Option<&Walk>, at: Point, button: Butt
             if !on_map || game.mission.phase.finished() || world.boarded_vehicle().is_some() {
                 None
             } else if game.mission.scenario_world() {
-                scenario_secondary(world, at)
+                Some(scenario_secondary(world, at).unwrap_or(Act::NothingHere))
             } else {
                 interaction(world, at, true)
             }
@@ -470,10 +471,12 @@ mod click_tests {
             .min_by_key(|route| route.steps.len())
             .expect("route beside the computer");
         let mut table = Table::new(&game);
-        assert!(matches!(
-            table.click(at, Secondary, &mut game),
-            Reply::Ignored
-        ));
+        assert!(matches!(table.click(at, Secondary, &mut game), Reply::Done));
+        let (_, entry) = game.visible_messages().next().expect("an answer");
+        let text = entry.message.text(crate::view::Language::En);
+        assert_eq!(text, "Nothing relevant here.");
+        assert_eq!(game.mode, Mode::Move);
+        assert_eq!(game.mission.world.elapsed_moves(), 0);
         for step in route.steps {
             game.key(step_key(step)).unwrap();
         }
@@ -652,6 +655,49 @@ mod click_tests {
                 Reply::Ignored
             ));
         }
+    }
+
+    /// A distant front end sends the next strides before the first reply, so
+    /// some arrive after the route has ended. Send one more than the route
+    /// has steps, with a question open and after a blocked step, and expect
+    /// the same steps as before and no other change.
+    #[test]
+    fn strides_sent_ahead_never_outlive_their_route() {
+        use crate::client::Question;
+        let ahead = || Command::StrideAhead {};
+        let mut game = campaign(CampaignRules::default(), None);
+        let mut table = Table::new(&game);
+        let mut typed = Session::new(game.initial.clone());
+        let target = (-3..=3)
+            .flat_map(|dx| [-3, 3].map(|dy| (dx, dy)))
+            .map(|(dx, dy)| beside(&game, dx, dy))
+            .find(|&at| Walk::plan(&game, at).is_some_and(|walk| walk.steps.len() == 3))
+            .expect("open floor three steps away");
+        click(&mut table, target, Primary, &mut game);
+        assert!(matches!(table.send(ahead(), &mut game), Reply::Ignored));
+        assert!(table.walk.is_some(), "a preview is no started route");
+        table.done(Command::Walk {}, &mut game);
+        for _ in 0..3 {
+            let key = table.walk.as_ref().unwrap().next(&game).unwrap();
+            table.done(ahead(), &mut game);
+            typed.key(key).unwrap();
+            assert_same(&game, &typed, key);
+        }
+        assert_eq!(game.mission.world.player(), target);
+        let after = encode(&game);
+        game.question = Some(Question::Restart);
+        assert!(matches!(table.send(ahead(), &mut game), Reply::Ignored));
+        assert!(matches!(game.question, Some(Question::Restart)));
+        assert!(encode(&game) == after);
+
+        let mut game = imported_hazards(None, 230, 42);
+        let mut table = Table::new(&game);
+        let before = encode(&game);
+        table.walk = Walk::plan(&game, beside(&game, 1, 0));
+        table.done(Command::Walk {}, &mut game);
+        table.refused(ahead(), &mut game, Refused::WalkStopped);
+        assert!(matches!(table.send(ahead(), &mut game), Reply::Ignored));
+        assert!(encode(&game) == before);
     }
 
     /// A route that meets radiation stops before the step. The refusal has

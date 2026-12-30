@@ -4,7 +4,7 @@ use super::{
     distance, Duty, FieldProgress, NativeReport, Npc, PersonGoal, Quest, QuestEvidence,
     QuestStatus, State, World,
 };
-use crate::Point;
+use crate::{world::gates, Point};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -153,10 +153,12 @@ impl World<'_> {
                     }
                 });
             }
-            if q.followup_of.is_none() && !self.native_analysis(q) {
+            let def = self.mission_definition(&q.id)?;
+            let day_goal =
+                matches!(def.goal, super::Goal::Days(_)) && self.in_wave(gates::NPC_MISSION_DAYS);
+            if q.followup_of.is_none() && !self.native_analysis(q) && !day_goal {
                 return None;
             }
-            let def = self.mission_definition(&q.id)?;
             let ready = match &def.goal {
                 _ if self.native_analysis(q) => self.analysis_drive().is_some(),
                 super::Goal::Item { item, count: 1 } => self.can_hand_in_object(item),

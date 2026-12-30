@@ -17,7 +17,7 @@ use crate::{
     fingerprint::Fingerprint,
     gates,
     random::Random,
-    world::{features::subsystem::Subsystem, World},
+    world::{features::subsystem::Subsystem, Monster, World},
     Direction, Item, MonsterAttitude, Point, MOVES_PER_TURN,
 };
 
@@ -540,13 +540,8 @@ impl World<'_> {
     }
 
     /// World moves until the rest of this stretch is done at the present pace.
-    pub(super) fn time_of(&self, work: &Work) -> Option<u32> {
-        let job = Job::named(&work.job)?;
-        Some(pace::need(
-            work.remaining(),
-            work.part,
-            self.work_rate(job, work),
-        ))
+    pub(in crate::world) fn stretch_time(&self, job: &Job, work: &Work) -> u32 {
+        pace::need(work.remaining(), work.part, self.work_rate(job, work))
     }
 
     /// BN's `activity_speed` for one of its activities and a worker. Fixed,
@@ -868,19 +863,24 @@ impl World<'_> {
         Ok(report)
     }
 
-    fn watch(&self) -> Watch {
+    /// The enemies that BN `game::mon_info` counts as seen.
+    pub(in crate::world) fn enemies_seen(&self, sees: impl Fn(&Monster<'_>) -> bool) -> usize {
         let zone = self.active_zone();
         let monsters = self.zombies.iter().filter(|m| {
             matches!(
                 m.attitude(self.player),
                 MonsterAttitude::Attack | MonsterAttitude::Follow
-            ) && self.can_see(m.position)
+            ) && sees(m)
         });
         let residents = self
             .npcs()
             .filter(|n| n.alive() && n.hostile && n.zone == zone && self.can_see(n.position));
+        monsters.count() + residents.count()
+    }
+
+    fn watch(&self) -> Watch {
         Watch {
-            enemies: monsters.count() + residents.count(),
+            enemies: self.enemies_seen(|m| self.can_see(m.position)),
             pain: self.perceived_pain(),
             hp: self.hp,
         }
@@ -926,7 +926,11 @@ impl World<'_> {
                 harm.0 = harm.0.saturating_add(u32::from(self.damage_taken));
                 harm.1 = harm.1.saturating_add(u32::from(self.blocked_damage));
                 let start = self.elapsed_moves;
-                calm = self.advance_guided_activity(step, |_| true)?;
+                calm = if matches!(job.id, "fish" | "wash_self") {
+                    self.restful(|w| w.advance_guided_activity(step, |_| true))?
+                } else {
+                    self.advance_guided_activity(step, |_| true)?
+                };
                 let elapsed = u32::try_from(self.elapsed_moves - start).unwrap_or(u32::MAX);
                 report.moves = report.moves.saturating_add(elapsed);
                 // A fall from a mount takes more time than asked, and none of
@@ -975,7 +979,11 @@ impl World<'_> {
                 idle = 0;
             }
             let before = self.watch();
+            let start = self.elapsed_moves;
             let finish = (job.finish)(self, work)?;
+            // A climb or a leap spends its time here and not as work.
+            let elapsed = u32::try_from(self.elapsed_moves - start).unwrap_or(u32::MAX);
+            report.moves = report.moves.saturating_add(elapsed);
             report.said.extend(finish.said);
             if self.hp == 0 {
                 break Ending::dropped(WorkEnd::Disturbed);

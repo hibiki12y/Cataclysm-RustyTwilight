@@ -182,8 +182,8 @@ async function checkNearbyRules(page, messages, input) {
   await input('Escape');
   await manager();
   assert.equal(list().rows.length, 2);
-  assert.match(list().rows[0].detail, /\*probe\*/);
-  assert.match(list().rows[1].detail, /^Block Any any /);
+  assert.match(list().rows[0].cells.join(' '), /\*probe\*/);
+  assert.deepEqual(list().rows[1].cells.slice(2), ['Any', '0', 'Blacklist']);
   await input('Escape');
   assert.equal(current().action, start.action + 4);
   assert.deepEqual(current().hud.clock, start.hud.clock);
@@ -780,8 +780,8 @@ async function checkLookPointer(page, messages) {
   assert.deepEqual(current().scene.player.at, first.scene.player.at);
 }
 
-// Select the last entry before switching to touch rows. A second resize
-// should keep the visible choice, scroll position and keyboard focus intact.
+/// Switch to touch rows with the last entry selected. An overflowing list
+/// can contain the entire row even when the button is below the screen.
 async function checkMenuResize(page, menu) {
   const original = page.viewportSize();
   await page.keyboard.press('End');
@@ -792,7 +792,8 @@ async function checkMenuResize(page, menu) {
     const rect = button.getBoundingClientRect();
     const bounds = list.getBoundingClientRect();
     return {
-      visible: rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1,
+      visible: rect.top >= Math.max(0, bounds.top) - 1 && rect.bottom <= Math.min(innerHeight, bounds.bottom) + 1
+        && button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)),
       text: button.textContent, focused: button === document.activeElement, scroll: list.scrollTop,
     };
   });
@@ -804,11 +805,44 @@ async function checkMenuResize(page, menu) {
   assert.equal(narrow.focused, before.focused);
   await page.setViewportSize({ width: 340, height: 568 });
   assert.deepEqual(await read(), narrow);
+
+  // scrollIntoView also works with overflow: hidden. Check that a player can scroll back up.
+  if (narrow.scroll > 0) {
+    const { width, height } = page.viewportSize();
+    await page.mouse.move(width / 2, height / 2);
+    await page.mouse.wheel(0, -Math.ceil(narrow.scroll));
+    await page.waitForFunction(button => button.parentElement.scrollTop < 1, await row.elementHandle());
+  }
   await page.setViewportSize(original);
 }
 
+// BN's help is a menu of topics, on the map and in the main menu. Reading a
+// topic scrolls in the browser, and its letters must not reach the map.
+export async function checkBnHelp(page, messages) {
+  const modal = page.locator('#list-modal[data-frame=help]');
+  const start = messages.at(-1).snapshot;
+  for (const path of [['0'], ['Escape', '0']]) {
+    for (const key of path) await page.keyboard.press(key);
+    await modal.getByText('Items overview', { exact: false }).waitFor();
+    assert.equal(await modal.locator('.help-topic').count(), 23);
+    await page.keyboard.press('n');
+    const text = modal.locator('.help-page:focus');
+    await text.waitFor();
+    assert.match(await text.innerText(), /simply press g to pick up items/);
+    await page.keyboard.press('PageDown');
+    await page.waitForFunction(() => document.querySelector('.help-page').scrollTop > 0);
+    await page.keyboard.press('j');
+    await page.keyboard.press('Escape');
+    await modal.locator('.help-topic.selected').getByText('Items overview', { exact: false }).waitFor();
+    await page.keyboard.press('Escape');
+    await modal.waitFor({ state: 'hidden' });
+  }
+  const end = messages.at(-1).snapshot;
+  assert.deepEqual([end.mode, end.action, end.hud.clock], [start.mode, start.action, start.hud.clock]);
+}
+
 export async function checkBnInput(page, messages) {
-  const before = messages.length;
+  let before = messages.length;
   const initial = messages.at(-1).snapshot;
   const press = key => page.keyboard.press(key);
   const modal = page.locator('#action-menu-modal');
@@ -876,7 +910,7 @@ export async function checkBnInput(page, messages) {
   assert.match(await match.innerText(), /Map/);
   await press('Escape');
   await help.waitFor(hidden);
-  await press('0');
+  await press('F1');
   await help.waitFor();
   assert.equal(await filter.count(), 0);
   assert.match(await help.innerText(), /Choose a book to read/);
@@ -893,8 +927,15 @@ export async function checkBnInput(page, messages) {
   await press('.');
   await press('P');
   await page.locator('#log-modal').waitFor(hidden);
-  await press('q');
-  await press('Q');
+  // Neither key has an action, so the log names it and nothing else happens.
+  for (const key of ['q', 'Q']) {
+    await press(key);
+    before += 1;
+    await waitFor(() => messages.length === before, 'the answer to an unknown key');
+    const { action, messages: log } = messages.at(-1).snapshot;
+    assert.equal(action, 0);
+    assert(log.some(line => line.text.startsWith('Unknown command: "' + key + '"')));
+  }
   // The pause-menu shortcut must not bypass the save/exit confirmation.
   await press('Escape');
   await menu.waitFor();
@@ -951,6 +992,16 @@ export async function checkBnInput(page, messages) {
     await waitFor(() => messages.length > count, 'closing BN panel');
     assert.equal(messages.at(-1).snapshot.mode, 'move');
     assert.equal(messages.at(-1).snapshot.action, initial.action);
+  };
+  // An item window of BN: open it, take its rows and leave without a choice.
+  const itemList = async (key, id) => {
+    const count = messages.length;
+    await press(key);
+    await waitFor(() => messages.length > count, 'BN item list ' + id);
+    const snapshot = messages.at(-1).snapshot;
+    assert.equal(snapshot.item_action, id);
+    await close('Escape');
+    return snapshot.inventory.rows;
   };
   // Run the suggestion through the same server prompt as a direct e.
   await press('Enter');
@@ -1022,16 +1073,16 @@ export async function checkBnInput(page, messages) {
   await checkBnTransfer(page, messages);
   // Apply lists physical items. The action menu names each usable action
   // first and omits refused uses, while retaining unavailable BN bindings.
-  await open('a', 'use-item');
-  const uses = messages.at(-1).snapshot.list.rows;
-  await close('Escape');
+  const uses = await itemList('a', 'apply');
   await open('Shift+Digit5', 'item-actions');
   const actions = messages.at(-1).snapshot.list;
-  const phone = uses.find(row => row.enabled && row.cells[1] === 'Toggle UPS charging');
-  assert(phone);
-  const action = actions.rows.find(row => row.id === phone.id);
-  assert.deepEqual(action.cells.slice(0, 2), [phone.cells[1], phone.cells[0]]);
-  assert(!actions.rows.some(row => uses.some(use => !use.enabled && use.id === row.id)));
+  // A refused use has a reason in the item list and no row in the action menu.
+  // An item with several actions shows `…` in the list and a row for each here.
+  const named = use => actions.rows.filter(row => row.enabled && row.cells[1] === use.name);
+  const same = (row, use) => named(use).includes(row)
+    && (use.figures[0] === '…' ? named(use).length > 1 : row.cells[0].endsWith(use.figures[0]));
+  assert(uses.some(use => !use.denial && actions.rows.some(row => same(row, use))));
+  assert(!actions.rows.some(row => uses.some(use => use.denial && same(row, use))));
   const fire = actions.rows.find(row => row.shortcut === 'f');
   assert(fire);
   await press('f');
@@ -1047,10 +1098,11 @@ export async function checkBnInput(page, messages) {
   await open('"', 'movement-mode');
   assert.match(await page.locator('#list-modal').innerText(), /Crouch/);
   await close('w'); // Keep walking. Do not consume a turn to reselect the active mode.
-  for (const [key, id] of [['e', 'examine'], ['X', 'peek'], ['V', 'listitems'], ['v', 'morale'], ['r', 'reload-item'], ['U', 'unload-item']]) {
+  for (const [key, id] of [['e', 'examine'], ['X', 'peek'], ['V', 'listitems'], ['v', 'morale']]) {
     await open(key, id);
     await close('Escape');
   }
+  for (const [key, id] of [['r', 'reload_item'], ['U', 'unload']]) await itemList(key, id);
   await checkRecipeBrowser(page, messages);
   await checkConstructionBrowser(page, messages);
 }
@@ -1493,13 +1545,19 @@ async function checkRecipeBrowser(page, messages) {
   const detail = screen.locator('.recipe-detail');
   await subtab.filter({ hasText: /^FAVORITE$/i }).waitFor();
   await screen.locator('.recipe-category-link').filter({ hasText: /WEAPON/i }).click();
-  await active.filter({ hasText: /^WEAPON$/i }).waitFor();
-  await screen.locator('.recipe-subcategories .recipe-tab').filter({ hasText: /^PIERCING$/i }).click();
-  await subtab.filter({ hasText: /^PIERCING$/i }).waitFor();
+  await active.filter({ hasText: /^WEAPON\b/i }).waitFor();
+  await screen.locator('.recipe-subcategories .recipe-tab').filter({ hasText: /^PIERCING\b/i }).click();
+  await subtab.filter({ hasText: /^PIERCING\b/i }).waitFor();
   assert(await rows.count() <= 51);
-  await rows.filter({ hasText: /\d+\s*pointy stick$/i }).click();
-  await detail.locator('.detail-pane-title').filter({ hasText: /^pointy stick\s+×1$/i }).waitFor();
-  await detail.filter({ hasText: /Quality 1/i }).waitFor();
+  await rows.filter({ hasText: /pointy stick/i, hasNotText: /long/i }).click();
+  // A wide window shows the name over the product, as BN does. The column of
+  // the requirements has no title there, and a phone shows it with the number.
+  const name = detail.locator('.recipe-product-name').filter({ hasText: /^pointy stick$/i });
+  const title = detail.locator('.detail-pane-title');
+  await name.waitFor();
+  await title.waitFor({ state: 'hidden' });
+  await detail.getByText(/1 tool with cutting of 1 or more\./).waitFor();
+  await detail.getByText(/1 broom OR/).waitFor();
   assert.equal(await detail.locator('.recipe-start').isDisabled(),
     Boolean(messages.at(-1).snapshot.recipes.details.problem));
   await press('*');
@@ -1507,7 +1565,7 @@ async function checkRecipeBrowser(page, messages) {
   await rows.filter({ hasText: /★ pointy stick/i }).waitFor();
   await press('*');
   await press('Tab');
-  await active.filter({ hasText: /^WEAPON$/i }).waitFor();
+  await active.filter({ hasText: /^WEAPON\b/i }).waitFor();
   await press('f');
   await screen.locator('.recipe-search').waitFor();
   assert.equal(await screen.locator('.recipe-list .screen-row:enabled').count(), 0);
@@ -1523,10 +1581,18 @@ async function checkRecipeBrowser(page, messages) {
   await screen.filter({ hasText: /2\s*\/\s*50/ }).waitFor();
   await rows.nth(2).click();
   await screen.filter({ hasText: /3\s*\/\s*50/ }).waitFor();
-  await detail.locator('.detail-pane-title').filter({ hasText: /pointy stick\s+×3/i }).waitFor();
+  await screen.locator('.recipe-list .screen-row.selected').filter({ hasText: /^×3\s+pointy stick$/i }).waitFor();
+  await name.waitFor();
+  await detail.getByText(/3 broom OR/).waitFor();
+  const wide = page.viewportSize();
+  for (const [width, height] of [[390, 844], [320, 568]]) {
+    await page.setViewportSize({ width, height });
+    await title.filter({ hasText: /^pointy stick\s+×3$/i }).waitFor();
+  }
+  await page.setViewportSize(wide);
   await press('b');
   await press('r');
-  await active.filter({ hasText: /^WEAPON$/i }).waitFor();
+  await active.filter({ hasText: /^WEAPON\b/i }).waitFor();
   assert.equal(messages.at(-1).snapshot.recipes.filter, '');
   await press('Escape', 'move');
 }

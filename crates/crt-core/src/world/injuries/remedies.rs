@@ -4,6 +4,7 @@
 use anyhow::{bail, ensure, Context, Result};
 
 use super::super::disease::WoundCare;
+use super::super::sleep::Comfort;
 use super::super::work::{
     Answer, Ask, Choice, Interruption, Job, Order, Pace, Plan, Target, Words, Worker,
 };
@@ -385,18 +386,50 @@ impl<'a> World<'a> {
         self.injuries.is_some() && self.dressing_care().is_some()
     }
 
-    /// Comfort of the bed comes with sleep quality; until then asleep is 1.
-    fn rest_quality(&self) -> f64 {
-        f64::from(u8::from(self.needs.as_ref().is_some_and(|n| n.sleeping)))
+    /// `Character::rest_quality`. In older games every sleep is the best one.
+    pub(in crate::world) fn rest_quality(&self) -> f64 {
+        let Some(n) = self.needs() else {
+            return 0.;
+        };
+        if !self.in_wave(gates::SM_NATURAL_HEALING) {
+            return f64::from(u8::from(n.sleeping));
+        }
+        // The `rest_amount` of ACT_TRY_SLEEP is 0.2 and 0.1 of all others.
+        let rest = match (n.sleeping, n.live.trying, n.live.resting) {
+            (true, ..) => 0.85,
+            (_, true, _) => 0.2,
+            (.., true) => 0.1,
+            _ => return 0.,
+        };
+        rest + match self.sleep_comfort() {
+            Comfort::Very => 0.15,
+            Comfort::Comfortable => 0.1,
+            Comfort::Slight => 0.05,
+            Comfort::Neutral | Comfort::Uncomfortable => 0.,
+        }
     }
 
-    pub(super) fn care(&self) -> Option<Care> {
+    /// Run an activity to which BN gives a `rest_amount` of 0.1.
+    pub(in crate::world) fn restful<T>(&mut self, act: impl FnOnce(&mut Self) -> T) -> T {
+        if let Some(n) = &mut self.needs {
+            n.live.resting = true;
+        }
+        let done = act(self);
+        if let Some(n) = &mut self.needs {
+            n.live.resting = false;
+        }
+        done
+    }
+
+    /// `due` tells that the time to heal has come. Otherwise nothing heals.
+    pub(super) fn care(&self, due: bool) -> Option<Care> {
         let rules = self.dressing_care()?;
         let e = self.mutation_modifiers();
         let health = self.needs.as_ref().map_or(0, |n| n.health);
         let health = f64::from(health);
+        let rest = if due { self.rest_quality() } else { 0. };
         let factor = (1. + f64::from(e.healing_resting))
-            * (1. + self.rest_quality())
+            * (1. + rest)
             * (1. + health / if health > 0. { 200. } else { 400. })
             * (1. + f64::from(e.hp_modifier.min(0.)));
         let mut splinted = [false; BodyPart::MAIN.len()];
@@ -406,7 +439,7 @@ impl<'a> World<'a> {
         Some(Care {
             rules,
             factor: factor.max(0.),
-            natural: self.mutation_healing(),
+            natural: if due { self.natural_healing() } else { 0. },
             mending: self.mending_rate(),
             splinted,
             painless: self.has_mutation("NOPAIN"),
@@ -427,7 +460,7 @@ impl<'a> World<'a> {
     }
 
     /// `Character::mod_pain` for pain that a treatment causes.
-    fn feel_pain(&mut self, amount: u16) {
+    pub(super) fn feel_pain(&mut self, amount: u16) {
         // No narcosis yet: sm-bionic-survival plans it.
         if self.has_mutation("NOPAIN") {
             return;
@@ -702,7 +735,7 @@ impl<'a> World<'a> {
     /// The HP that the dressings of a part give in a day, in hundredths, with
     /// rest, health, traits and a break that has no splint.
     pub fn medicine_per_day_x100(&self, part: BodyPart) -> Option<u32> {
-        let care = self.care()?;
+        let care = self.care(true)?;
         let state = self.injuries.as_ref()?.part(part);
         let bandage = state.bandaged.then_some(state.bandage_seconds);
         let disinfect = (state.disinfected_seconds > 0).then_some(state.disinfected_seconds);
@@ -1177,14 +1210,14 @@ impl<'a> World<'a> {
 /// The first slot of the actions of a liquid.
 pub(crate) const LIQUID_SLOT: usize = 32;
 
-fn part_words(part: BodyPart) -> (&'static str, &'static str) {
+pub(super) fn part_words(part: BodyPart) -> (&'static str, &'static str) {
     match part.main() {
         BodyPart::Head => ("머리", "head"),
         BodyPart::ArmL => ("왼팔", "left arm"),
         BodyPart::ArmR => ("오른팔", "right arm"),
         BodyPart::LegL => ("왼다리", "left leg"),
         BodyPart::LegR => ("오른다리", "right leg"),
-        _ => ("몸통", "torso"),
+        _ => ("상체", "torso"),
     }
 }
 
@@ -1259,11 +1292,11 @@ fn refusal(denial: UseDenial) -> Words {
         ),
         UseDenial::NoFire => Words::new("불이 필요합니다.", "You need a source of flame."),
         UseDenial::Mounted => Words::new(
-            "타고 있는 동안에는 할 수 없습니다.",
+            "탑승 중에는 소작을 시도할 수 없습니다.",
             "You cannot cauterize while mounted.",
         ),
         UseDenial::Underwater => Words::new(
-            "물속에서는 할 수 없습니다.",
+            "수중에서는 할 수 없습니다.",
             "You can't do that while underwater.",
         ),
         _ => Words::new(

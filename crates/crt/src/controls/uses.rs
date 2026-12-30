@@ -1,17 +1,23 @@
 //! The use menu: what the survivor can do with the carried items. The rules
 //! and their list are in `world::items::uses` of the core.
+use std::collections::BTreeSet;
+
 use crate::messages::Message;
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{combat_tool_needs_square, Direction, ItemUse, UseRule, World, CAMERA_WIPE_SLOT};
+use crt_core::{
+    combat_tool_needs_square, Direction, ItemUse, Point, UseActions, UseRule, World,
+    CAMERA_WIPE_SLOT,
+};
 
 use super::{
     care, gadget_uses,
-    panels::{Deed, PanelDef, Said, Step},
-    treatment_choices, Session,
+    panels::{Deed, Page, PanelDef, Said, Step, NO_ROW},
+    tool_uses, treatment_choices, Session,
 };
 use crate::view::{
     marks::Tone,
-    uses::{carried, combat_tool_done, done, list, ups_toggled},
+    uses::{carried, combat_tool_done, done, list, refusal, ups_toggled},
+    Language,
 };
 
 pub(crate) const PANEL: PanelDef = PanelDef {
@@ -31,40 +37,27 @@ pub(crate) const PANEL: PanelDef = PanelDef {
 };
 
 pub(crate) mod actions;
+mod bombs;
+pub(crate) mod questions;
 mod recreation;
+pub(crate) mod traps;
 
-/// A shortcut may switch a reversible tool or read an instrument. Unknown
-/// uses, timers, remedies and anything that can start a fire need a choice.
-fn immediate_use(world: &World, it: &ItemUse) -> bool {
-    if it.denial.is_some() || it.one_way || world.fuse_burning(it.item) {
-        return false;
-    }
-    let UseRule::Transform(change) = &it.action.rule else {
-        return matches!(
-            it.action.action.as_str(),
-            "WEATHER_TOOL" | "weigh_self" | "RADGLOVE"
-        );
-    };
-    let data = world.map().catalog();
-    let Some(target) = data.item_definition(&change.target) else {
-        return false;
-    };
-    !change.set_timer
-        && change.countdown <= 0
-        && change.need_fire == 0
-        && change.target_charges.is_none()
-        && !target.flags.contains("BOMB")
-        && !target.flags.contains("DANGEROUS")
-        && (!change.active || target.flags.iter().any(|flag| flag.starts_with("LIGHT_")))
-        && target.uses.values().any(|action| {
-            matches!(&action.rule, UseRule::Transform(reverse)
-                if reverse.target == world.item_id(it.kind))
-        })
+/// Whether BN opens a menu of its own for the use: the body parts of a remedy,
+/// the ammunition of a belt, or what to do with the device. The page of the
+/// item takes the place of that menu.
+fn has_menu(it: &ItemUse) -> bool {
+    matches!(
+        it.action.rule,
+        UseRule::Heal(_) | UseRule::Cauterize(_) | UseRule::AmmoBelt(_)
+    ) || matches!(
+        it.action.action.as_str(),
+        "CAMERA" | "RADIOCAR" | "RADIOCARON" | "RADIOCONTROL" | "inscribe"
+    )
 }
 
 /// A holster, sewing tool or bandolier has a page in the same list as the
 /// ordinary use actions. It also makes an otherwise single action ambiguous.
-pub(super) fn gear_row(world: &World, id: u64) -> Option<u64> {
+pub(crate) fn gear_row(world: &World, id: u64) -> Option<u64> {
     if world.sewing_spec(id).is_some()
         || world.in_wave(crt_core::gates::ITEMS_HOLSTERS)
             && (world.holster_spec(id).is_some() || world.bandolier_spec(id).is_some())
@@ -76,33 +69,184 @@ pub(super) fn gear_row(world: &World, id: u64) -> Option<u64> {
 }
 
 impl Session<'_> {
+    /// Read one chapter of a martial arts manual, which teaches its style.
+    pub(super) fn read_manual(&mut self, id: u64) -> Result<()> {
+        let world = &self.mission.world;
+        let style = world.martial_manual(id).context("not a manual")?;
+        if world.knows_style(&style.id) {
+            let known = Message::new(
+                Tone::Warn,
+                "이미 익힌 무술입니다.",
+                "You already know this style.",
+            );
+            return Err(Said(known).into());
+        }
+        let data = world.map().catalog();
+        let [ko, en] =
+            crate::view::names::said_languages().map(|l| l.style_name(data, &style.id).to_string());
+        let mut next = world.clone();
+        let learned = next.study_martial_manual(id)?;
+        self.mission.clear_work_reports();
+        self.mission.last = None;
+        self.mission.world = next;
+        if self.mission.world.hp() == 0 {
+            self.mission.phase = crate::mission::Phase::Dead;
+        }
+        self.tell(if learned {
+            Message::new(
+                Tone::Good,
+                &format!("{ko}을(를) 익혔습니다."),
+                &format!("You learn {en}."),
+            )
+        } else {
+            Message::new(Tone::Warn, "읽기를 멈췄습니다.", "You stop reading.")
+        });
+        Ok(())
+    }
+
     /// Both inventory Activate and Apply wielded must keep the chosen copy.
-    /// Execute only an unambiguous safe action through normal panel history.
+    /// A single use runs at once through the normal panel history.
     pub(crate) fn activate_item(&mut self, id: u64) -> Result<()> {
         ensure!((PANEL.available)(self), "item use is unavailable");
         let world = &self.mission.world;
         ensure!(
-            world.instance(id).is_some_and(|it| it.position.is_none()),
+            world.instance(id).is_some_and(|it| it.position.is_none())
+                || world.tool_uses().iter().any(|it| it.item == id),
             "select a carried item"
         );
         let uses = world.item_uses();
         let mut options = uses.iter().filter(|it| it.item == id);
         let first = options.next();
+        let single = options.next().is_none();
         let gear = gear_row(world, id);
-        let Some(selected) = first.and_then(row).or(gear) else {
+        let tools: Vec<_> = world
+            .tool_uses()
+            .into_iter()
+            .filter(|it| it.item == id)
+            .filter_map(|it| tool_uses::row_for(id, it.action))
+            .collect();
+        // BN shows no menu for a tool with a single use.
+        if let ([tool], None, None) = (tools.as_slice(), first, gear) {
+            return self.apply_once(*tool);
+        }
+        let tool = tools.first().copied();
+        let Some(selected) = first.and_then(row).or(tool).or(gear) else {
             return self.inspect_special_use(id);
         };
-        if gear.is_none()
-            && options.next().is_none()
-            && first.is_some_and(|it| immediate_use(world, it))
+        if let Some(denied) =
+            first.filter(|it| single && gear.is_none() && tool.is_none() && it.denial.is_some())
         {
-            self.cancel();
-            self.perform(&PANEL, selected, Deed::Act('.'))?;
-            return Ok(());
+            let why = |language| refusal(language, world, denied).unwrap_or_default();
+            let message = Message::new(Tone::Warn, &why(Language::Ko), &why(Language::En));
+            return self.back_to_map(Err(Said(message).into()));
         }
+        // BN `avatar::invoke_item`: a single use starts at once. It asks its
+        // own questions.
+        if gear.is_none() && tool.is_none() && single && first.is_some_and(|it| !has_menu(it)) {
+            return self.apply_once(selected);
+        }
+        // BN `invoke_item` asks only about the uses of this item.
+        let page = page_for(id).context("no such item")?;
         self.open_panel(PANEL.id)?;
+        self.panel.pages.push(Page {
+            key: page,
+            row: NO_ROW,
+        });
         self.pick(PANEL.id, selected, super::panels::SELECT)
     }
+
+    /// Whether a direction now answers the question of a used item. BN acts at
+    /// once on the square; the campaigns of CRT move a cursor first.
+    pub(crate) fn choosing_use_square(&self) -> bool {
+        self.mission.scenario_world()
+            && self.panel().is_some_and(|menu| {
+                menu.cursor.is_some_and(|cursor| !cursor.area)
+                    && [PANEL.id, actions::PANEL.id].contains(&menu.id.as_str())
+                    && menu.row.map_or(true, |row| {
+                        // BN looks around for the target of an artifact.
+                        used_action(&self.mission.world, row) != Some("ARTIFACT")
+                    })
+            })
+    }
+
+    /// The chosen square ends the question, also when it does not fit.
+    pub(super) fn use_on_square(&mut self, at: Point) -> Result<()> {
+        let (id, row) = (self.panel.id.clone(), self.panel.row.unwrap_or(0));
+        let result = self.choose(&id, row, Deed::Square(at));
+        self.back_to_map(result)
+    }
+
+    /// Use an item with one action from another screen. The list of all uses
+    /// does not stay behind it.
+    fn apply_once(&mut self, row: u64) -> Result<()> {
+        if self.spills_to_draw(row) {
+            self.ask_to_dispose(super::look::Next::Draw(PANEL.id.into(), row));
+            return Ok(());
+        }
+        let result = self.begin(PANEL.id, row, Deed::Act('.'));
+        let asks = |menu: &super::PanelMenu| {
+            menu.cursor.is_some() || menu.edit.is_some() || !menu.pages.is_empty()
+        };
+        if result.is_ok()
+            && self
+                .panel()
+                .is_some_and(|menu| menu.id == PANEL.id && !asks(menu))
+        {
+            self.cancel();
+        }
+        self.back_to_map(result)
+    }
+
+    /// A refusal of BN closes the menu and leaves its line in the log.
+    pub(super) fn back_to_map(&mut self, result: Result<()>) -> Result<()> {
+        match result.map_err(|error| error.downcast::<Said>()) {
+            Ok(()) => Ok(()),
+            Err(Ok(Said(message))) => {
+                self.cancel();
+                self.observe_message(message);
+                Ok(())
+            }
+            Err(Err(error)) => Err(error),
+        }
+    }
+}
+
+/// The use of food or medicine, which BN's "Use item" lists too. It is consumed
+/// as from the list of food. A bottle only shows the medicine in it.
+pub(crate) fn consumed_use<'a>(world: &'a World, id: u64) -> Option<&'a UseActions> {
+    let it = world.instance(id).filter(|it| it.position.is_none())?;
+    world.food(id)?;
+    let data = world.map().catalog();
+    let inside = world.contents(id).map(|contents| contents.kind);
+    let medicine = |kind| data.food_details(kind).is_some_and(|d| d.category == "MED");
+    let kind = inside.filter(|&kind| medicine(kind)).unwrap_or(it.kind);
+    let uses = &world.item_definition(kind)?.uses;
+    (!uses.is_empty()).then_some(uses)
+}
+
+/// The items that BN's "Use item" lists: everything with a use of its own.
+pub(super) fn usable_items(world: &World) -> BTreeSet<u64> {
+    let uses = world.item_uses();
+    let mut items: BTreeSet<_> = uses
+        .iter()
+        .map(|it| it.item)
+        .filter(|&id| id != 0)
+        .chain(world.tool_uses().iter().map(|it| it.item))
+        .collect();
+    for it in world.instances().filter(|it| it.position.is_none()) {
+        if gear_row(world, it.id).is_some()
+            || super::items::selector::direct_use(world, it.id)
+            || consumed_use(world, it.id).is_some()
+        {
+            items.insert(it.id);
+        }
+    }
+    items.extend(world.ground_uses().iter().map(|it| it.item));
+    items
+}
+
+pub(super) fn implanted_tools(world: &World) -> bool {
+    world.item_uses().iter().any(|it| it.item == 0)
 }
 
 /// Room for the actions of one item type. No item of BN has more than nine.
@@ -116,9 +260,27 @@ pub(crate) fn row_for(item: u64, slot: usize) -> Option<u64> {
     item.checked_mul(SLOTS)?.checked_add(slot)
 }
 
+/// The page with the uses of one item. No action has this place.
+const ITEM_SLOT: u64 = SLOTS - 2;
+
+fn page_for(item: u64) -> Option<u64> {
+    item.checked_mul(SLOTS)?.checked_add(ITEM_SLOT)
+}
+
+/// The item of a page that [`page_for`] made.
+pub(crate) fn page_item(key: u64) -> Option<u64> {
+    (key % SLOTS == ITEM_SLOT && key >= SLOTS && !super::gear::owns(key)).then_some(key / SLOTS)
+}
+
 /// The row of one use: the item id and the place of the action in its type.
 pub(crate) fn row(it: &ItemUse) -> Option<u64> {
     row_for(it.item, it.slot)
+}
+
+/// The BN action of a plain row.
+pub(crate) fn used_action<'a>(world: &'a World, row: u64) -> Option<&'a str> {
+    let (item, slot) = unpacked(row).ok()?;
+    Some(world.use_action(item, slot)?.1.action.as_str())
 }
 
 fn unpacked(row: u64) -> Result<(u64, usize)> {
@@ -135,6 +297,9 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     if super::gear::owns(row) {
         return super::gear::choose(game, row, deed);
     }
+    if tool_uses::owns(row) {
+        return tool_uses::choose(game, row, deed);
+    }
     let (item, slot) = unpacked(row)?;
     if gadget_uses::owns(&game.mission.world, row, item, slot) {
         return gadget_uses::choose(game, row, item, slot, deed);
@@ -142,6 +307,16 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     if slot >= CAMERA_WIPE_SLOT {
         return care::wipe(game, item, deed);
     }
+    if *deed == Deed::Act('.') {
+        if let Some(question) = questions::before(&game.mission.world, item, slot) {
+            return gadget_uses::ask_page(question, item, slot as u64).context("too many items");
+        }
+    }
+    run(game, item, slot, deed)
+}
+
+/// Do the use. BN's question about it is answered.
+fn run(game: &mut Session, item: u64, slot: usize, deed: &Deed) -> Result<Step> {
     let world = &mut game.mission.world;
     let (_, action) = world.use_action(item, slot).context("no such item")?;
     // The capture action of BN is the one that asks for a square.
@@ -150,6 +325,9 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     }
     if combat_tool_needs_square(&action.action) {
         return combat_tool(game, item, slot, deed);
+    }
+    if world.use_asks_timer(item, slot) {
+        return bombs::set_timer(game, item, slot, deed);
     }
     if action.action == "ARTIFACT" {
         return super::artifacts::activate(game, item, slot, deed);
@@ -163,6 +341,9 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     if action.action == "deploy_furn" {
         return deploy(game, item, deed);
     }
+    if action.action == traps::ACTION {
+        return traps::choose(game, item, deed);
+    }
     if action.action == "deploy_tent" {
         return put_up(game, item, deed);
     }
@@ -171,6 +352,28 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     }
     if recreation::takes(&action.action) {
         return recreation::choose(game, item, &action.action, deed);
+    }
+    if action.action == "DIRECTIONAL_HOLOGRAM" {
+        return hologram(game, item, slot, deed);
+    }
+    if action.action == "install_bionic" {
+        ensure!(*deed == Deed::Act('.'), "no such action");
+        return Ok(Step::Implant { item });
+    }
+    if action.action == "MA_MANUAL" {
+        ensure!(*deed == Deed::Act('.'), "no such action");
+        game.read_manual(item)?;
+        return Ok(Step::Changed);
+    }
+    if action.action == "DISASSEMBLE" {
+        if *deed != Deed::Act('.') {
+            bail!("no such action");
+        }
+        let look = super::rest::Look::new(&game.mission.world);
+        game.mission
+            .item_work(item, crt_core::crafting::ItemWork::Dismantle)?;
+        game.ask_about(&look, super::interrupt::Task::Item);
+        return Ok(Step::Changed);
     }
     // Enter takes the preselected part; 1 to 6 name one, as in the wounds.
     let part = match deed {
@@ -183,6 +386,7 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         ),
         _ => bail!("no such action"),
     };
+    let arms = world.use_arms(item, slot);
     let report = world.use_item_on(item, slot, part)?;
     let message = if action.action == "TOGGLE_UPS_CHARGING" {
         ups_toggled(world, report.after, world.ups_charging_enabled(item))
@@ -190,6 +394,10 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         done(world, report, action)
     };
     game.tell(message);
+    // Nobody reads on in a menu beside a burning fuse.
+    if arms {
+        return Ok(Step::Then(super::panels::After::Map));
+    }
     Ok(Step::Changed)
 }
 
@@ -223,8 +431,31 @@ fn carrier(game: &mut Session, item: u64, slot: usize, deed: &Deed) -> Result<St
     Ok(Step::Changed)
 }
 
-/// Unfold a vehicle item on an adjacent square.
+/// Unfold a vehicle item. BN puts it under the survivor; the commands of
+/// older saves name a square.
 fn unfold(game: &mut Session, item: u64, deed: &Deed) -> Result<Step> {
+    let world = &mut game.mission.world;
+    let at = match *deed {
+        Deed::Square(at) => at,
+        Deed::Act('.') => world.player(),
+        _ => bail!("no such action"),
+    };
+    if world.clone().unfold_item(item, at).is_err() && *deed == Deed::Act('.') {
+        let denial = crt_core::DeviceDenial::NoRoom;
+        let (ko, en) = crate::view::devices::refused(world, item, denial);
+        return Err(Said(Message::new(Tone::Plain, &ko, &en)).into());
+    }
+    world.unfold_item(item, at)?;
+    game.tell(Message::new(
+        Tone::Good,
+        "탈것을 펼쳤습니다.",
+        "You unfold the vehicle.",
+    ));
+    Ok(Step::Changed)
+}
+
+/// Send the image of a hologram cloak away over an adjacent square.
+fn hologram(game: &mut Session, item: u64, slot: usize, deed: &Deed) -> Result<Step> {
     let world = &mut game.mission.world;
     let at = match *deed {
         Deed::Square(at) => at,
@@ -235,11 +466,18 @@ fn unfold(game: &mut Session, item: u64, deed: &Deed) -> Result<Step> {
         }
         _ => bail!("no such action"),
     };
-    world.unfold_item(item, at)?;
+    if !world.cast_hologram(item, slot, at)? {
+        let blocked = Message::new(
+            Tone::Plain,
+            "해당 지점에 홀로그램을 생성할 수 없습니다.",
+            "Can't create a hologram there.",
+        );
+        return Err(Said(blocked).into());
+    }
     game.tell(Message::new(
         Tone::Good,
-        "탈것을 펼쳤습니다.",
-        "You unfold the vehicle.",
+        "홀로그램이 걸어 나갑니다.",
+        "A hologram of you walks away.",
     ));
     Ok(Step::Changed)
 }
@@ -487,7 +725,12 @@ mod tests {
             vec![
                 text("물품 사용", "Use item"),
                 text("펼치기", "Expand"),
-                "expandable baton → expandable baton (extended)".into(),
+                language
+                    .text(
+                        "삼단봉 → 삼단봉 (펴짐)",
+                        "expandable baton → expandable baton (extended)",
+                    )
+                    .into(),
                 text("시간 없음", "no time"),
                 text("Enter 사용", "Enter Use"),
             ]
@@ -498,7 +741,7 @@ mod tests {
         assert_eq!(game.mission.world.elapsed_moves(), before);
         assert!(game.panel().is_some(), "the menu stays open");
         check_frames(&game, |language| {
-            let text = language.text("펼치기: expandable baton →", "You snap open your baton.");
+            let text = language.text("삼단봉을 휘둘러서 폅니다.", "You snap open your baton.");
             vec![text.to_owned()]
         });
         let list = Snapshot::new(&game, Status::default(), Language::En)
@@ -611,7 +854,7 @@ mod tests {
         game.pick(PANEL.id, badge, '.').unwrap();
         check_frames(&game, |language| {
             vec![text(
-                "배지 포장 뜯기: wrapped radiation badge → radiation badge",
+                "포장지에서 배지를 꺼내, 주변 방사능에 노출시킵니다.",
                 "You remove the badge from its wrapper, exposing it to ambient radiation.",
                 language,
             )]
@@ -620,7 +863,7 @@ mod tests {
         game.pick(PANEL.id, law, '.').unwrap();
         check_frames(&game, |language| {
             vec![text(
-                "작동:",
+                "작동 레버를 당겨서, LAW를 발사 준비 상태로 만들었습니다.",
                 "You pull the activating lever, readying the LAW to fire.",
                 language,
             )]
@@ -707,8 +950,8 @@ mod tests {
             let id = world.item_id(world.instance(item).unwrap().kind);
             // Igniting a Molotov or pulling an incendiary grenade pin burns the
             // hoard survivor to 0 HP while later items advance time; their
-            // screen fit was checked above.
-            if matches!(id, "molotov" | "molotov_lit" | "grenade_inc") {
+            // screen fit was checked above. The same holds for every bomb.
+            if matches!(id, "molotov" | "molotov_lit") || world.use_arms(item, slot) {
                 return false;
             }
             world.use_item(item, slot).is_ok()
@@ -794,10 +1037,10 @@ mod tests {
         check_frames(&reload(&game), told);
     }
 
-    /// What: a folding item unfolds from the use menu on a chosen square, and
-    /// an inflatable boat says that it needs a hand pump, in both languages at
-    /// both sizes. Why: `veh-workshop`. How: pick the rows, name a free square
-    /// by records, then reload and replay.
+    /// What: a folding item unfolds under the survivor, an old command with a
+    /// square still works, and an inflatable boat says that it needs a hand
+    /// pump, in both languages at both sizes. Why: BN `unfold_vehicle_iuse`.
+    /// How: pick the rows, then reload and replay.
     #[test]
     fn a_folding_vehicle_is_unfolded_from_the_menu() {
         let start = || {
@@ -816,25 +1059,29 @@ mod tests {
         });
         let board = row_of(&game, ids[1], "unfold_vehicle");
         let here = game.mission.world.player();
-        let at = (-1i32..=1)
-            .flat_map(|x| (-1i32..=1).map(move |y| (x, y)))
-            .map(|(x, y)| crt_core::Point {
-                x: (i32::from(here.x) + x) as u16,
-                y: (i32::from(here.y) + y) as u16,
-            })
+        let near = crt_core::Direction::ALL;
+        let beside = near
+            .into_iter()
+            .filter_map(|way| here.neighbor(way))
             .find(|&at| game.mission.world.clone().unfold_item(ids[1], at).is_ok())
             .expect("a free square");
-        game.replay(&format!("{{use-item:{board}:@{}.{}}}", at.x, at.y))
-            .unwrap();
-        assert!(game.mission.world.instance(ids[1]).is_none());
-        assert_eq!(
-            game.mission.world.vehicle_at(at).unwrap().prototype,
-            "skateboard"
-        );
-        assert_same(&game, &reload(&game), "unfolded");
-        let (mut copy, _) = start();
-        copy.replay(game.commands()).unwrap();
-        assert_same(&game, &copy, "replayed");
+        for (at, command) in [
+            (here, format!("{{use-item:{board}:.}}")),
+            (
+                beside,
+                format!("{{use-item:{board}:@{}.{}}}", beside.x, beside.y),
+            ),
+        ] {
+            let (mut game, _) = start();
+            game.replay(&command).unwrap();
+            let world = &game.mission.world;
+            assert!(world.instance(ids[1]).is_none());
+            assert_eq!(world.vehicle_at(at).unwrap().prototype, "skateboard");
+            assert_same(&game, &reload(&game), "unfolded");
+            let (mut copy, _) = start();
+            copy.replay(game.commands()).unwrap();
+            assert_same(&game, &copy, "replayed");
+        }
     }
 
     /// What: an ecig taken through the use panel and vodka drunk via `!`
@@ -907,7 +1154,7 @@ mod tests {
         session.mission.last = Some((refused, 0));
         check_frames(&session, |language| {
             vec![language
-                .text("불이 필요합니다.", "You need a source of fire!")
+                .text("불씨가 필요합니다!", "You need a source of fire!")
                 .to_owned()]
         });
 
@@ -1040,7 +1287,7 @@ mod tests {
         check_frames(&game, |language| {
             let text = |ko: &str, en: &str| language.text(ko, en).to_owned();
             vec![
-                text("가두기/내려놓기", "Capture/place"),
+                text("포획/배치하기", "Capture/place"),
                 "Labrador mutt 1/10".into(),
             ]
         });
@@ -1060,7 +1307,7 @@ mod tests {
         check_frames(&game, |language| {
             vec![
                 language
-                    .text("pet carrier (개)", "pet carrier (Labrador mutt)")
+                    .text("애완동물 이동장 (개)", "pet carrier (Labrador mutt)")
                     .into(),
                 language
                     .text("놓을 방향 선택", "Choose where to place the Labrador mutt")
@@ -1084,7 +1331,7 @@ mod tests {
         check_frames(&game, |language| {
             vec![language
                 .text(
-                    "Labrador mutt을(를) 놓아주었습니다.",
+                    "래브라도 개을(를) 놓아주었습니다.",
                     "You release the Labrador mutt.",
                 )
                 .into()]

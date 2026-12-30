@@ -16,7 +16,7 @@ use serde_json::Value;
 use super::{
     check_cycles,
     firearms::Loot,
-    item_state::{ItemModifier, Layer},
+    item_state::{ItemModifier, Layer, Origin},
     known::Known,
 };
 use crate::{catalog::optional::Row, random::Random, Catalog};
@@ -455,6 +455,35 @@ impl ItemGroups {
             draw.group(&group, 0)?;
         }
         Ok(selected)
+    }
+
+    /// The items of a profession as BN creates them, each with its package
+    /// and with everything that BN puts inside.
+    pub(crate) fn outfit_pieces(
+        &self,
+        data: &Catalog,
+        source: &Value,
+        rng: &mut Random,
+    ) -> Result<Vec<super::FoundPiece>> {
+        let mut remaining = usize::from(u16::MAX);
+        let mut draw = Draw::new(self, rng, &mut remaining);
+        draw.states = Some(Vec::new());
+        if let Some(name) = source.as_str() {
+            draw.named(name, 0)?;
+        } else {
+            draw.group(&Group::load(source, "collection", None, true)?, 0)?;
+        }
+        let from = Origin {
+            groups: self,
+            profession: true,
+        };
+        let mut pieces = Vec::new();
+        for row in draw.into_loot() {
+            for _ in 0..row.count {
+                pieces.push(row.resolve_from(data, from, rng)?);
+            }
+        }
+        Ok(pieces)
     }
 
     pub(crate) fn len(&self) -> usize {

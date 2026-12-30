@@ -88,9 +88,9 @@ pub(super) fn local_command(command: Command, game: &Session, in_slots: bool) ->
         && game.question.is_none()
         && (matches!(game.mode, Mode::Open | Mode::Close)
             || game.choosing_adjacent()
-                && game
-                    .panel()
-                    .is_some_and(|m| matches!(m.id.as_str(), "examine" | "pickup" | "smash")))
+                && game.panel().is_some_and(|m| {
+                    matches!(m.id.as_str(), "examine" | "pickup" | "smash" | "drop_adj")
+                }))
     {
         let mut here = world.player();
         window.translate(&mut here);

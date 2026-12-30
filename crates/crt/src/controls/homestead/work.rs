@@ -13,7 +13,9 @@ use crt_core::{
 };
 
 use super::super::{
+    interrupt::Task,
     panels::{Deed, PanelDef, Step, TEXT_LIMIT},
+    rest::Look,
     Session,
 };
 use crate::messages::Message;
@@ -94,13 +96,27 @@ fn ground<'a>(world: &'a World, p: Point) -> Option<(&'a str, Option<&'a str>)> 
 }
 
 /// Work on a copy of the world, keep the stairs and region exits open, and
-/// report what happened.
+/// report what happened. Something that disturbs it leaves a question.
 fn run(
     game: &mut Session,
     job: &'static Job,
     target: &Target,
     act: impl FnOnce(&mut World) -> Result<WorkReport>,
 ) -> Result<Step> {
+    let look = Look::new(&game.mission.world);
+    if carry_out(game, job, target, act)? {
+        game.ask_about(&look, Task::Job);
+    }
+    Ok(Step::Changed)
+}
+
+/// The work of [`run`]. It is true if something disturbed the survivor.
+fn carry_out(
+    game: &mut Session,
+    job: &'static Job,
+    target: &Target,
+    act: impl FnOnce(&mut World) -> Result<WorkReport>,
+) -> Result<bool> {
     let before = &game.mission.world;
     let mut next = before.clone();
     let report = act(&mut next)?;
@@ -137,7 +153,17 @@ fn run(
     if alive {
         game.tell(message);
     }
-    Ok(Step::Changed)
+    Ok(disturbed && alive)
+}
+
+/// Go on with the paused work, for the question that stopped it. True if
+/// something disturbed it again.
+pub(crate) fn proceed(game: &mut Session) -> Result<bool> {
+    let work = game.mission.world.current_work();
+    let work = work.context("no paused work")?.clone();
+    let job = Job::named(&work.job).context("unknown job")?;
+    let act = |world: &mut World| world.continue_work(u32::MAX);
+    carry_out(game, job, &work.order.target, act)
 }
 
 impl Session<'_> {
@@ -181,6 +207,12 @@ impl Session<'_> {
                     line.label.clone_from(&offer.label);
                     if let Err(words) = &offer.plan {
                         line.plan = Err(words.clone());
+                    } else if matches!(job.id, "cut_up" | "cut_up_all") {
+                        // The offer names the materials without a tool again.
+                        line.plan = offer.plan.clone().map(|plan| Plan {
+                            moves: work.remaining(),
+                            note: plan.note,
+                        });
                     }
                     // A BN save may lack the answer. Ask for it now.
                     if work.order.answer == Answer::None {
@@ -203,18 +235,19 @@ impl Session<'_> {
     }
 }
 
-/// Offers shown in `Nearby work (')`: hides salvaging equipped gear so players
-/// do not cut up worn armor or a wielded weapon from the default work list.
+/// Hide equipped gear and the unlabeled single-target batch kept for
+/// older recordings. Both remain addressable by their original row ids.
 pub(crate) fn nearby_menu_offers(world: &World) -> Vec<Offer> {
     world
         .nearby_offers()
         .into_iter()
-        .filter(|offer| {
-            !(offer.job.id == "cut_up"
-                && matches!(
-                    offer.order.target,
-                    Target::Item(id) if world.instance(id).is_some_and(|it| it.equipped)
-                ))
+        .filter(|offer| match offer.job.id {
+            "cut_up_all" => offer.label.is_some(),
+            "cut_up" => !matches!(
+                offer.order.target,
+                Target::Item(id) if world.instance(id).is_some_and(|it| it.equipped)
+            ),
+            _ => true,
         })
         .collect()
 }
@@ -450,6 +483,107 @@ mod tests {
         text.split_whitespace().collect()
     }
 
+    /// Two items to cut underfoot and a metal saw in the pack.
+    fn salvage_game(items: [&str; 2]) -> (Session<'static>, [u64; 2]) {
+        use crt_core::{Action, MapSpec, Survivor};
+
+        let mut game = game();
+        let catalog = game.mission.world.map().catalog();
+        let spec: MapSpec = serde_json::from_value(serde_json::json!({
+            "rows": ["..."], "fill_ter": "t_floor"
+        }))
+        .unwrap();
+        let here = Point { x: 1, y: 0 };
+        let mut world = World::new(spec.build(catalog).unwrap(), here).unwrap();
+        world.enable_wave(Wave::CURRENT).unwrap();
+        world.set_survivor(Survivor::new(catalog)).unwrap();
+        let [first, second, _] = [items[0], items[1], "hacksaw"].map(|id| {
+            world
+                .give_starting_item(catalog.item_kind(id).unwrap())
+                .unwrap()
+        });
+        for id in [first, second] {
+            world.apply(Action::Drop {
+                id,
+                count: 1,
+                position: here,
+            });
+        }
+        game.mission.world = world;
+        (game, [first, second])
+    }
+
+    /// Compare the list, detail and pause report with the actual time of
+    /// both cuts. The 12 kg plate slows work by hand to 99 moves per turn,
+    /// so it takes 36364 moves and the lighter scraper still takes 1740.
+    #[test]
+    fn salvage_time_includes_the_queue_in_both_languages() {
+        for (item, time, left, moves) in [
+            ("sheet", "19.71s", "18.71s", 1971),
+            ("steel_plate", "6m 22s", "6m 21s", 38104),
+        ] {
+            let (mut game, _) = salvage_game([item, "honey_scraper"]);
+            let batch = game
+                .mission
+                .world
+                .nearby_offers()
+                .into_iter()
+                .find(|o| o.job.id == "cut_up_all")
+                .unwrap();
+            for language in [Language::Ko, Language::En] {
+                let list = language.work_list(&game);
+                let row = list.rows.iter().find(|r| r.id == batch.row()).unwrap();
+                assert_eq!(row.cells[2], time);
+                assert!(row.detail.contains(time), "{}", row.detail);
+                assert!(
+                    !row.detail.contains(language.text("모두 ", "in all.")),
+                    "{}",
+                    row.detail
+                );
+            }
+            let report = game
+                .mission
+                .world
+                .start_work(batch.job.id, batch.order.clone(), 100)
+                .unwrap();
+            let message = Message::of_work(&game.mission.world, batch.job, &report);
+            for language in [Language::Ko, Language::En] {
+                let list = language.work_list(&game);
+                assert_eq!(list.rows[0].id, batch.row());
+                assert!(
+                    list.rows[0].detail.contains(left),
+                    "{}",
+                    list.rows[0].detail
+                );
+                assert!(
+                    message.text(language).contains(left),
+                    "{}",
+                    message.text(language)
+                );
+            }
+            let rest = game.mission.world.continue_work(u32::MAX).unwrap();
+            assert_eq!(rest.moves + report.moves, moves);
+        }
+    }
+
+    /// An old batch command can name a pile for which the menu now offers
+    /// just one cut. Drop the only edge first and replay the hidden row.
+    #[test]
+    fn a_recorded_salvage_batch_can_outlive_its_menu_row() {
+        let (mut game, [scraper, sheet]) = salvage_game(["honey_scraper", "sheet"]);
+        let world = &game.mission.world;
+        let row = world
+            .nearby_offers()
+            .into_iter()
+            .find(|o| o.job.id == "cut_up_all")
+            .unwrap()
+            .row();
+        assert!(nearby_menu_offers(world).iter().all(|o| o.row() != row));
+        choose(&mut game, row, &Deed::Act('.')).unwrap();
+        assert!(game.mission.world.instance(scraper).is_none());
+        assert!(game.mission.world.instance(sheet).is_some());
+    }
+
     /// What: every kind of offer becomes a line with its name, place, state and
     /// the reason or the price, in both languages and at both screen sizes.
     /// Why: a new job must reach the player with no client code, and nothing of
@@ -490,8 +624,8 @@ mod tests {
             for part in [
                 tr("시간 26m 00s", "time 26m 00s"),
                 tr(
-                    "멈추면 처음부터 다시 해야 합니다.",
-                    "An interruption loses all progress.",
+                    "멈추면 바로 이어서 하지 않는 한 처음부터 다시 해야 합니다.",
+                    "If interrupted, go on at once or start over.",
                 ),
                 tr("수량 1-12", "amount 1-12"),
                 tr("통나무 3개", "gives 3 logs"),
@@ -558,6 +692,49 @@ mod tests {
         let mut work = Work::new(&game.mission.world, line.job, line.order.clone(), plan);
         work.worked = plan.moves * 2 / 5;
         work
+    }
+
+    /// A paused cut must still name the materials without a tool in reach. Check the selected row for a single item and a remaining pile.
+    #[test]
+    fn paused_salvage_shows_the_updated_yield() {
+        let game = game();
+        for (job, target) in [
+            ("cut_up", Target::Item(1)),
+            ("cut_up_all", Target::Square(game.mission.world.player())),
+        ] {
+            let mut cut = offer(Job::named(job).unwrap(), target, 1300);
+            let work = paused(&game, &cut);
+            cut.plan.as_mut().unwrap().note = Some(words("도구가 부족합니다.", "Missing tools."));
+            for language in [Language::Ko, Language::En] {
+                let list = language.work_rows(&game, vec![cut.clone()], Some(&work));
+                let row = &list.rows[0];
+                assert_eq!(row.cells[2], "40%");
+                assert!(row
+                    .detail
+                    .contains(language.text("도구가 부족합니다.", "Missing tools.")));
+            }
+        }
+    }
+
+    /// What: a rest from work that starts over says that the work must go on
+    /// at once, and other work says nothing. Why: the line told that the
+    /// progress was already gone, but the player can still go on. How: pause
+    /// one job of each kind and read the first row of the list.
+    #[test]
+    fn a_rest_from_fragile_work_tells_how_to_keep_the_progress() {
+        let game = game();
+        for (job, warned) in [(&FRAGILE, true), (&SAMPLE, false)] {
+            let line = offer(job, Target::Here, 1000);
+            let work = paused(&game, &line);
+            for (language, text) in [
+                (Language::En, "Go on now, or the progress is lost."),
+                (Language::Ko, "바로 이어서 하지 않으면 진행도가 사라집니다."),
+            ] {
+                let list = language.work_rows(&game, vec![line.clone()], Some(&work));
+                let shown = painted(&list, 0, 100, 30);
+                assert_eq!(packed(&shown).contains(&packed(text)), warned, "{shown}");
+            }
+        }
     }
 
     /// What: the paused work stands first with its percent, can always be
@@ -770,7 +947,7 @@ mod tests {
         for (end, ko, en) in [
             (
                 WorkEnd::Finished,
-                "끝냄: 나무 베기  24m 46s",
+                "완료: 나무 베기  24m 46s",
                 "Done: Fell the tree  24m 46s",
             ),
             (

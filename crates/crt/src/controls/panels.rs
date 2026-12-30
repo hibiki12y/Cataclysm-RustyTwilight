@@ -27,7 +27,7 @@ use record::Record;
 /// Bytes that one text may have before it is encoded for the history.
 pub(crate) const TEXT_LIMIT: usize = 2048;
 pub(super) const FILTER_LIMIT: usize = 80;
-const LABEL_LIMIT: usize = 128;
+const LABEL_LIMIT: usize = 256;
 /// The filter uses the same editor. No list can name a field like this.
 const FILTER: &str = "/";
 /// The action of [`Session::pick`] that moves the cursor to a row and
@@ -104,6 +104,10 @@ pub(crate) enum Step {
     ChangedSquare {
         from: Point,
     },
+    /// Leave for the page that shows the chance of an implant. Free.
+    Implant {
+        item: u64,
+    },
     /// Clear stacked pages and search, then open the map cursor without recording.
     ResetSquare {
         from: Point,
@@ -131,6 +135,10 @@ pub(crate) enum After {
         id: u32,
         quest: Option<usize>,
     },
+    /// The sight of the gun in the hands.
+    Aim,
+    /// The list of what may stop an activity.
+    Distractions,
 }
 
 /// Pages that a list can stack above its first one.
@@ -224,6 +232,9 @@ pub struct PanelMenu {
     /// The companion's proposed order stays local until Sort Armor closes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) companion_armor: Option<Box<super::layers::companion::CompanionArmor>>,
+    /// What becomes of the open vessel in the hands and of its drink.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) dispose: Option<Box<super::look::Disposal>>,
     /// The chosen row. The first one is chosen when it is missing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub row: Option<u64>,
@@ -257,6 +268,10 @@ fn on_player_floor(dz: &i8) -> bool {
 
 /// More presses than any text of the data can use.
 const READ_LIMIT: u16 = 999;
+
+/// Ends the name of a field that the examine key opened. The list behind it
+/// closes with it.
+pub(super) const LOOKED: &str = "-looked";
 
 /// An open text field. Every letter is text here, also Q, P, R, '.' and '/'.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -347,6 +362,11 @@ impl std::error::Error for Said {}
 /// the cursor. Enter sends '.'.
 pub(crate) fn action_letter(key: char) -> bool {
     matches!(key, 'a'..='z' | '0'..='9' | '.') && !"pqrjkws".contains(key)
+}
+
+/// Lists that only another screen opens, or that only name a record.
+fn hidden(id: &str) -> bool {
+    id == super::vehicles::INSPECTION.id || id == super::look::POUR_OUT.id
 }
 
 /// Ids of lists and names of text fields, as they appear in the history.
@@ -537,13 +557,12 @@ impl PanelMenu {
         self.return_look.map_or(true, |cursor| {
             self.valid_return_look()
                 && valid_floor(cursor.dz)
-                && game.mission.scenario_world()
+                && game.has_look_window()
                 && game.mission.world.map().at(cursor.at).is_some()
                 && cursor.edge.map_or(true, valid)
         }) && self.cursor.map_or(true, |cursor| {
             valid_floor(cursor.dz)
-                && (!cursor.fast
-                    || self.id == PANEL.id && !cursor.area && game.mission.scenario_world())
+                && (!cursor.fast || self.id == PANEL.id && !cursor.area && game.has_look_window())
         }) && self
             .cursor
             .and_then(|cursor| cursor.edge)
@@ -559,7 +578,13 @@ impl PanelMenu {
     /// The rest needs the restored game.
     fn fits(&self, game: &Session) -> bool {
         let map = game.mission.world.map();
-        game.listed(&self.id).is_ok()
+        // The question about an open vessel stands in the list of a square
+        // also where this campaign cannot examine one.
+        let offered = match self.dispose {
+            Some(_) => super::look::POUR_OUT.id,
+            None => &self.id,
+        };
+        game.listed(offered).is_ok()
             && self.valid_interaction(game)
             && self.valid_animal(game)
             && self.valid_device_scope(game)
@@ -650,7 +675,7 @@ impl Session<'_> {
         PANELS
             .iter()
             .copied()
-            .filter(|def| def.id != super::vehicles::INSPECTION.id && self.listed(def.id).is_ok())
+            .filter(|def| !hidden(def.id) && self.listed(def.id).is_ok())
     }
 
     fn listed(&self, id: &str) -> Result<&'static PanelDef> {
@@ -669,10 +694,7 @@ impl Session<'_> {
 
     /// Show a list. This takes no time and is not recorded.
     pub(crate) fn open_panel(&mut self, id: &str) -> Result<()> {
-        ensure!(
-            id != super::vehicles::INSPECTION.id,
-            "examine a vehicle first"
-        );
+        ensure!(!hidden(id), "examine a vehicle first");
         self.open_panel_with_return(id, None)
     }
 
@@ -728,7 +750,7 @@ impl Session<'_> {
                 "the cursor starts outside the map"
             ),
             Step::Page(key) => ensure!(*key != 0, "no such page"),
-            Step::Changed | Step::Then(_) | Step::Free | Step::Close => {}
+            Step::Changed | Step::Then(_) | Step::Free | Step::Close | Step::Implant { .. } => {}
         }
         Ok(())
     }
@@ -751,6 +773,7 @@ impl Session<'_> {
         match step {
             Step::Changed | Step::Free | Step::Then(_) => {}
             Step::Close => self.cancel(),
+            Step::Implant { item } => self.open_implant(item),
             Step::Text {
                 field,
                 label: (ko, en),
@@ -809,6 +832,12 @@ impl Session<'_> {
             self.panel.row = Some(row);
             return Ok(());
         }
+        if panel == super::bn::FIRE.id
+            && !menu.filter.is_empty()
+            && !data::visible(self).contains(&row)
+        {
+            bail!(Gone("the filter hides this weapon"));
+        }
         if panel == super::community::TALK.id && self.mission.scenario_world() && row != NO_ROW {
             if !menu.filter.is_empty() && !data::visible(self).contains(&row) {
                 bail!(Gone("the filter hides this reply"));
@@ -862,13 +891,28 @@ impl Session<'_> {
         }
         // An action for the whole list does not depend on the chosen row.
         let row = if list.whole.contains(&action) { 0 } else { row };
+        let sleep_answer = panel == super::sleep::PANEL.id;
+        if sleep_answer && !menu.filter.is_empty() && !data::visible(self).contains(&row) {
+            bail!(Gone("the filter hides this answer"));
+        }
+        // Earlier clients sent 'a'. Check the current confirm action but
+        // keep the actual key in the recording.
+        let offered = if sleep_answer && action == 'a' {
+            '.'
+        } else {
+            action
+        };
         let danger = list.rows.iter().any(|r| r.id == row && r.danger);
-        ensure!(!(danger && action == '.'), "confirm this reply with Y");
+        ensure!(!(danger && offered == '.'), "confirm this reply with Y");
         ensure!(
-            danger && action == 'y' || list.actions.iter().any(|item| item.key == Some(action)),
+            danger && action == 'y' || list.actions.iter().any(|item| item.key == Some(offered)),
             "no such action in this list"
         );
         let enabled = row == 0 || initial_enabled;
+        if enabled && action == '.' && self.spills_to_draw(row) {
+            self.ask_to_dispose(super::look::Next::Draw(panel.into(), row));
+            return Ok(());
+        }
         if enabled && menu.transfer.is_some() {
             return self.transfer_action(row, action);
         }
@@ -991,7 +1035,14 @@ impl Session<'_> {
                 "You cannot do that now.",
             )));
         }
-        self.choose(panel, row, Deed::Act(action))
+        if enabled && panel == super::bn::RELOAD.id && action == '.' && self.ask_to_eject(row)? {
+            return Ok(());
+        }
+        let chosen = self.choose(panel, row, Deed::Act(action));
+        if panel == super::uses::PANEL.id && super::tool_uses::owns(row) {
+            return self.back_to_map(chosen);
+        }
+        chosen
     }
 
     /// A nearby row points into the displayed map, never into a different
@@ -1081,6 +1132,8 @@ impl Session<'_> {
         let from_map = matches!(deed, Deed::Square(_));
         let next_row = if panel == super::pickup_rules::PANEL.id && self.mission.scenario_world() {
             super::pickup_rules::next_row(&self.mission.world, row, &deed)
+        } else if panel == crate::safe_mode::PANEL.id && self.mission.scenario_world() {
+            crate::safe_mode::next_row(&self.safe_mode, row, &deed)
         } else {
             row
         };
@@ -1146,10 +1199,20 @@ impl Session<'_> {
     fn settle_step(&mut self, panel: &str, row: u64, step: Step) {
         let finished = self.panel().is_none();
         if let Step::Then(after) = step {
-            if !finished && !self.mission.phase.finished() {
+            // Settling the choice may have replaced this list with a new
+            // question, for example after half an hour of trying to sleep.
+            if !finished && self.panel.id == panel && !self.mission.phase.finished() {
                 self.cancel();
                 self.show_after(after);
+                if after == After::Map {
+                    self.ask_interrupted();
+                }
             }
+            return;
+        }
+        if self.interrupted() {
+            self.cancel();
+            self.ask_interrupted();
             return;
         }
         if finished
@@ -1157,6 +1220,11 @@ impl Session<'_> {
                 && (self.listed(panel).is_err() || !self.panel.terminal_still_present(self))
         {
             self.cancel();
+            return;
+        }
+        // Keep trying opened a fresh question during settle(). Like BN's
+        // new uilist, it starts on Get up instead of the answer just given.
+        if step == Step::Changed && panel == super::sleep::PANEL.id && self.panel.id == panel {
             return;
         }
         // A curtain or peephole can also be used from the work list. Only
@@ -1176,6 +1244,16 @@ impl Session<'_> {
                 return;
             }
         }
+        // A finished use leads back to the map, as in BN. The list of a
+        // campaign stays open.
+        let used = self.mission.scenario_world()
+            && self.panel.pages.is_empty()
+            && [super::uses::PANEL.id, super::uses::actions::PANEL.id]
+                .contains(&self.panel.id.as_str());
+        if step == Step::Changed && (used || self.panel.follows_item_choice()) {
+            self.cancel();
+            return;
+        }
         let chosen = Some(row).filter(|&row| row != 0);
         // A text or a square for the whole list must not reach an older row.
         let pending = matches!(
@@ -1186,6 +1264,10 @@ impl Session<'_> {
         let changed = step == Step::Changed;
         if matches!(step, Step::ChangedSquare { .. } | Step::ResetSquare { .. }) {
             self.follow(step);
+            // The felled tree asks for a direction with the same axe.
+            if super::tool_uses::owns(row) {
+                self.panel.row = chosen;
+            }
             return;
         }
         self.follow(step);
@@ -1251,6 +1333,12 @@ impl Session<'_> {
     /// Repeat one recorded choice. No list is open afterwards, as after any
     /// other recorded action.
     pub(super) fn replay_record(&mut self, text: &str) -> Result<()> {
+        let result = self.replay_choice(text);
+        self.replay_stops_wait = false;
+        result
+    }
+
+    fn replay_choice(&mut self, text: &str) -> Result<()> {
         let (record, rest) = record::read(text).context("invalid record of a list")?;
         ensure!(rest.is_empty(), "invalid record of a list");
         let def = self.listed(&record.panel)?;
@@ -1326,10 +1414,21 @@ impl Session<'_> {
             return Ok(());
         }
         match key {
+            '\u{1b}' if self.panel.dispose.is_some() => self.leave_disposal(),
             '\u{1b}' if self.panel.issuing_temporary_orders() => {
                 return self.finish_temporary_orders()
             }
             '\u{1b}' if self.panel.escape_closes_npc_menu() => self.cancel(),
+            '\u{1b}' if self.panel.ejection_pair().is_some() => return self.cancel_ejection(),
+            '\u{1b}' if self.panel.follows_item_choice() => self.cancel(),
+            // The page of a single use has no list of BN behind it.
+            '\u{1b}'
+                if self.mission.scenario_world()
+                    && self.panel.id == super::uses::PANEL.id
+                    && self.panel.pages.len() == 1 =>
+            {
+                self.cancel()
+            }
             '\u{1b}' if self.panel.edge_vehicle_page().is_some() => self.cancel(),
             '\u{1b}' if self.cancel_interior_menu() => return Ok(()),
             '\u{1b}' if self.cancel_fireplace_menu() => return Ok(()),
@@ -1362,6 +1461,15 @@ impl Session<'_> {
                     self.open_panel(super::look::PANEL.id)?;
                     self.panel.cursor = cursor;
                 }
+                // BN treats Escape as Get up, even when a filter hides it.
+                // Use the same choice so saves and replays also end the attempt.
+                None if self.panel.id == super::sleep::PANEL.id => {
+                    return self.choose(
+                        super::sleep::PANEL.id,
+                        super::sleep::GET_UP,
+                        Deed::Act('.'),
+                    );
+                }
                 None => self.cancel(),
             },
             '/' => {
@@ -1380,6 +1488,18 @@ impl Session<'_> {
                     limit: FILTER_LIMIT,
                 });
             }
+            '0'..='9'
+                if self.panel.id == super::bn::FIRE.id || self.panel.ejection_pair().is_some() =>
+            {
+                // Record the physical row and the same deed as Enter.
+                let list = data::current(self, Language::default()).context("no open list")?;
+                let choice = list
+                    .rows
+                    .iter()
+                    .find(|row| row.shortcut == Some(key))
+                    .context("no such choice in this list")?;
+                return self.pick(list.id, choice.id, '.');
+            }
             'w' if self.examine_fixture_available() => {
                 return self.pick(super::look::EXAMINE.id, NO_ROW, key);
             }
@@ -1388,13 +1508,14 @@ impl Session<'_> {
             }
             'k' | 'w' | 'j' | 's' => {
                 let down = matches!(key, 'j' | 's');
-                if (self.panel.id == super::look::EXAMINE.id || self.panel.id == super::bn::CHAT.id)
+                if (self.panel.id == super::look::EXAMINE.id
+                    || self.panel.id == super::bn::CHAT.id
+                    || self.panel.ejection_pair().is_some())
                     && self.cycle_uilist_choice(down)
                 {
                     return Ok(());
                 }
-                let ids = data::visible(self);
-                let row = data::chosen_id(self.panel().and_then(|m| m.row), &ids);
+                let (ids, row) = data::visible_choice(self);
                 let index = ids.iter().position(|&id| Some(id) == row);
                 let dialogue = self.panel.id == super::community::TALK.id
                     && self.mission.scenario_world()
@@ -1475,6 +1596,17 @@ impl Session<'_> {
         let edit = menu.edit.as_mut().context("no text field is open")?;
         let filter = edit.is_filter();
         match key {
+            '\u{1b}' if edit.field.ends_with(LOOKED) => {
+                self.cancel();
+                return Ok(());
+            }
+            // BN has no list behind the question of a used item.
+            '\u{1b}'
+                if !filter && self.mission.scenario_world() && menu.id == super::uses::PANEL.id =>
+            {
+                self.cancel();
+                return Ok(());
+            }
             '\u{1b}' => {
                 menu.edit = None;
                 if filter {
@@ -1499,6 +1631,10 @@ impl Session<'_> {
                 }
                 return Ok(());
             }
+            '\n' if menu.dispose.is_some() => {
+                let text = edit.text.clone();
+                return self.dispose_amount(&text);
+            }
             '\n' if menu.id == super::look::LIST_ITEMS.id => {
                 let priority = Priority::field(&edit.field).context("unknown priority field")?;
                 priority.commit(&mut self.scenario_controls, &edit.text);
@@ -1507,10 +1643,12 @@ impl Session<'_> {
                 return Ok(());
             }
             '\n' => {
+                let looked = edit.field.strip_suffix(LOOKED);
                 let deed = Deed::Text {
-                    field: edit.field.clone(),
+                    field: looked.unwrap_or(&edit.field).into(),
                     text: edit.text.clone(),
                 };
+                let looked = looked.is_some();
                 let (id, row) = (menu.id.clone(), menu.row.unwrap_or(0));
                 // A refused text stays open, so the player can correct it.
                 let result = if menu.transfer.is_some() {
@@ -1518,6 +1656,9 @@ impl Session<'_> {
                 } else {
                     self.choose(&id, row, deed)
                 };
+                if looked && result.is_ok() && self.panel().is_some_and(|m| m.edit.is_none()) {
+                    self.cancel();
+                }
                 // A choice that says why keeps its own words.
                 if result.as_ref().is_err_and(|error| !error.is::<Said>()) {
                     self.notice = Some(Notice::Kept(Message::new(
@@ -1563,7 +1704,8 @@ impl Session<'_> {
         if self.choosing_adjacent() {
             return self.adjacent_key(key);
         }
-        if self.look_cursor().is_some() {
+        if self.sheet_cursor().is_some() {
+            let extended = self.look_cursor().is_some();
             match key {
                 '0' => {
                     let world = &self.mission.world;
@@ -1575,7 +1717,7 @@ impl Session<'_> {
                     });
                     return Ok(());
                 }
-                '<' | '>' => {
+                '<' | '>' if extended => {
                     let z = self.mission.world.elevation();
                     let step = if key == '<' { 1 } else { -1 };
                     let floor = (z + cursor.dz + step).clamp(-10, 10);
@@ -1592,7 +1734,7 @@ impl Session<'_> {
                     });
                     return Ok(());
                 }
-                'v' if self.panel.pages.is_empty() => {
+                'v' if extended && self.panel.pages.is_empty() => {
                     if self.panel.return_nearby.is_some() {
                         self.close_or_restore_nearby();
                         return Ok(());
@@ -1657,13 +1799,25 @@ impl Session<'_> {
         Ok(())
     }
 
+    /// A map of BN, drawn here or loaded from its save, has the look window.
+    fn has_look_window(&self) -> bool {
+        self.mission.scenario_world() || self.mission.bn_world().is_some()
+    }
+
+    /// The square that the look window describes. An imported map has no
+    /// extended window, so its cursor stays on the local squares.
+    pub(crate) fn sheet_cursor(&self) -> Option<MapCursor> {
+        let menu = self.panel()?;
+        let cursor = menu.cursor?;
+        (menu.id == super::look::PANEL.id && !cursor.area && self.has_look_window())
+            .then_some(cursor)
+    }
+
     /// Only the read-only look screen can inspect the extended window.
     /// Aiming, selecting zones and adjacent actions require a local square.
     pub(crate) fn look_cursor(&self) -> Option<MapCursor> {
-        let menu = self.panel()?;
-        let cursor = menu.cursor?;
-        (menu.id == super::look::PANEL.id && !cursor.area && self.mission.scenario_world())
-            .then_some(cursor)
+        self.sheet_cursor()
+            .filter(|_| self.mission.scenario_world())
     }
 
     pub(crate) fn move_look_cursor(&mut self, at: Point) -> Result<()> {

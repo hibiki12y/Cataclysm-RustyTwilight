@@ -124,6 +124,8 @@ mod native_tracker;
 mod native_training;
 #[path = "bn_world/native_wear.rs"]
 mod native_wear;
+#[path = "bn_world/native_windows.rs"]
+mod native_windows;
 #[path = "bn_world/native_work.rs"]
 mod native_work;
 #[path = "bn_world/native_zones.rs"]
@@ -152,8 +154,12 @@ mod tuition;
 mod vehicle_cables;
 #[path = "bn_world/vehicle_contents.rs"]
 mod vehicle_contents;
+#[path = "bn_world/vehicle_grab.rs"]
+mod vehicle_grab;
 #[path = "bn_world/vehicle_links.rs"]
 mod vehicle_links;
+#[path = "bn_world/vehicle_parking.rs"]
+mod vehicle_parking;
 #[path = "bn_world/vehicle_part_state.rs"]
 mod vehicle_part_state;
 #[path = "bn_world/vehicle_tank_state.rs"]

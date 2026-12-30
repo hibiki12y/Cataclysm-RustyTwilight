@@ -441,6 +441,25 @@ test('travel paints a private blue path on the viewed floor and respects map ove
   }
 });
 
+/// What: a personal waypoint never fills the line of the active mission. Why:
+/// BN measures that line to the mission only (`get_active_mission_target`), so
+/// a waypoint without a mission must not name one. How: draw the wide sidebar
+/// with a waypoint, first without and then with a mission.
+test('the overmap sidebar measures the active mission and never the waypoint', t => {
+  const modal = documentFor(t)();
+  const snapshot = pannedMap();
+  const center = [-16, -4, 0];
+  snapshot.map_notes = { center, entries: [], explored: [], path: [], player: center, waypoint: [-13, -4, 0] };
+  const render = mission => {
+    snapshot.chart_tiles = { center, size: [63, 29], ...(mission && { mission }) };
+    renderScreenModal(modal, snapshot, 'player', 'en', { keymap: 'bn', onCommand() {}, drawChart() {} });
+    return text(find(modal, 'om-bn'));
+  };
+  assert.doesNotMatch(render(), /active mission|tiles/);
+  assert.match(text(find(modal, 'om-waypoint')), /Waypoint \(-13, -4\) Z0 · 3 tiles/);
+  assert.match(render([-9, -4, 1]), /Distance to active mission:7 tilesAbove us/);
+});
+
 /// The W button belongs in the footer so the phone's pan and mark rows do
 /// not move. Only a fresh server preview should scroll the legend to it.
 test('overmap travel reuses the shown serial and leaves the phone legend in place', t => {
@@ -492,6 +511,7 @@ test('overmap travel reuses the shown serial and leaves the phone legend in plac
   assert.deepEqual(sent, []);
   for (const [error, ko, en] of [
     ['blocked', '지금은 이동할 수 없습니다.', 'You cannot travel right now.'],
+    ['dangerous', '목적지가 직접 표시한 위험 구역 안에 있습니다.', 'That destination is inside a danger area you marked.'],
     ['unreachable', '목적지까지 가는 경로가 없습니다.', 'No route to that destination.'],
   ]) {
     for (const [lang, message] of [['ko', ko], ['en', en]]) {
@@ -636,7 +656,7 @@ test('travel warns about pain in both languages only when overburdened', t => {
     renderScreenModal(modal, snapshot, 'player', lang, { keymap: 'bn' });
     return find(modal, 'om-travel-dialog');
   };
-  for (const [lang, warning] of [['ko', /짐이 너무 무겁습니다.*통증/], ['en', /overburdened.*painful/]]) {
+  for (const [lang, warning] of [['ko', /짐이 너무 무겁습니다.*고통/], ['en', /overburdened.*painful/]]) {
     const dialog = draw(lang, true);
     const line = find(dialog, 'om-travel-warning');
     assert.match(text(line), warning);
@@ -819,7 +839,7 @@ test('map search accepts 80 Unicode characters and guards Korean IME submission'
   assert.equal(get('om-note-dialog'), undefined);
   sheet.search = { term, count: 0, index: 0, origin: sheet.center };
   render();
-  assert.equal(text(get('om-search-empty')), '검색 결과가 없습니다.');
+  assert.equal(text(get('om-search-empty')), '검색 결과 없음.');
   assert.equal(get('om-controls'), undefined);
   get('om-search-results').children.find(b => text(b) === '/ 다시 검색').handlers.click();
   const retry = get('om-search-input');

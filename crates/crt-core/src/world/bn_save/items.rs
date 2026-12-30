@@ -34,6 +34,9 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 use vars::Vars;
 
+/// The flag of an item that somebody holds in the hands.
+pub(in crate::world) const IN_HAND: &str = "auto_wield";
+
 /// Where an imported item sits so a carrier inside it keeps its exact path.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum CarrierScope {
@@ -614,7 +617,7 @@ impl Inventory<'_> {
         if let Some((ammo, amount)) = loaded {
             let round = data
                 .item_kind(&ammo)
-                .and_then(|kind| data.ammo_stats(kind))
+                .and_then(|kind| data.ammo_for_holder(kind, gun))
                 .context("unknown BN ammunition")?;
             let capacity = if let Some(holder) = data.magazine_stats(row.kind) {
                 ensure!(holder.accepts_ammo(round), "incompatible BN ammunition");

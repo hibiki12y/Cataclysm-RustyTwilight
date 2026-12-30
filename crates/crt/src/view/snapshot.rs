@@ -18,7 +18,7 @@ use super::{
     marks::Tone,
     panels::{self, ListPanel},
     question::{self, Prompt},
-    scene::Scene,
+    scene::{Flashes, Scene},
     screen::{map_mode, plain, scrollable_with, Screen},
     sheet_notes::{self, Note},
     sight::Seen,
@@ -29,7 +29,7 @@ use crate::{
         sounds::{heard_for, Heard},
         status::Status,
     },
-    controls::{Mode, Session},
+    controls::{Mode, Notice, Session},
     mission::{Phase, SIDES},
 };
 
@@ -69,7 +69,8 @@ pub(crate) struct Snapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trade_edit: Option<panels::EditView>,
     pub scrollable: bool,
-    /// The text of 84 columns and 34 rows, without the map.
+    /// The text of 84 columns and 34 rows, without the map. The web map
+    /// can wrap a longer warning in its footer.
     pub screen: Screen,
     pub scene: Scene,
     /// While a player browses another floor, spectators keep the physical map.
@@ -237,12 +238,19 @@ pub(crate) struct Hud {
     pub sound: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deaf: Option<bool>,
+    /// How well the survivor sees fine work: 1 (bright) to 5 (very dark).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub light: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scent: Option<u8>,
+    /// BN `movecounter`: what the last action was charged, not the next step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub move_cost: Option<u32>,
+    /// BN shows the speed and the movement mode of the survivor also on board.
+    pub speed: u32,
+    pub gait: Gait,
+    /// The words of the status line that other rows of the sidebar repeat.
+    pub status_words: Vec<&'static str>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wielded: Option<WieldedInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -331,6 +339,9 @@ pub(crate) struct SheetNotes {
 pub(crate) struct EncumbPart {
     pub label: String,
     pub encumb: u32,
+    /// How much of it comes from garments on the same layer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layers: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warmth_label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -417,6 +428,9 @@ pub(crate) struct LimbDetail {
     pub bleeding: u16,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fractured: bool,
+    /// The bar of a broken limb is blue with a splint and grey without.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub splinted: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bitten: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -543,6 +557,9 @@ pub(crate) struct PlaceInfo {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct VehicleHud {
     pub name: String,
+    /// The place of the fuel needle from 0 (empty) to 4 (full), and its color.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fuel: Option<(u8, &'static str)>,
     pub facing: Direction,
     pub speed: i8,
     pub engine_on: bool,
@@ -663,7 +680,36 @@ pub(crate) struct LogEntry {
     pub at: u64,
     pub count: u32,
     pub tone: Tone,
+    #[serde(skip_serializing_if = "Age::is_new")]
+    pub age: Age,
     pub text: String,
+}
+
+/// `game_message::get_color`: a line is bright when it comes, dim for five
+/// turns and dark gray after that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Age {
+    New,
+    Recent,
+    Old,
+}
+
+impl Age {
+    fn is_new(&self) -> bool {
+        *self == Self::New
+    }
+
+    /// All in moves of the world. The last action began at `began`.
+    fn of(at: u64, began: u64, now: u64) -> Self {
+        if at > began || at == now {
+            Self::New
+        } else if at + 5 * u64::from(MOVES_PER_TURN) >= now {
+            Self::Recent
+        } else {
+            Self::Old
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -728,6 +774,27 @@ pub(crate) enum Pace {
         engine: bool,
         charge: u64,
     },
+}
+
+/// `Character::get_movement_mode`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Gait {
+    Walk,
+    Run,
+    Crouch,
+    Prone,
+}
+
+impl Gait {
+    fn of(world: &crt_core::World<'_>) -> Self {
+        match world.posture() {
+            _ if world.is_running() => Self::Run,
+            crt_core::Posture::Crouching => Self::Crouch,
+            crt_core::Posture::Prone => Self::Prone,
+            crt_core::Posture::Standing => Self::Walk,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -840,13 +907,13 @@ impl Hud {
             (
                 (!is_deaf).then(|| world.sound_at(here)),
                 is_deaf.then_some(true),
-                Some(world.light_at(here)),
+                Some(world.light_step()),
                 Some(world.scent_at(here)),
             )
         } else {
             (None, None, None, None)
         };
-        let move_cost = Some(world.movement_cost(MOVES_PER_TURN, false, world.is_running()));
+        let move_cost = Some(game.moves_spent());
         let wielded = build_wielded(game, view);
         let catalog = world.map().catalog();
         let martial_style = world
@@ -925,6 +992,9 @@ impl Hud {
             light,
             scent,
             move_cost,
+            speed: world.speed(),
+            gait: Gait::of(world),
+            status_words: view.status_words(game),
             wielded,
             martial_style,
             martial_technique,
@@ -979,7 +1049,7 @@ fn thermal_status(t: crt_core::BodyTemperature, language: Language) -> Option<Li
         }
         1 => {
             return Some(LimbThermal {
-                label: language.text("경도 동상", "Frostnip").to_owned(),
+                label: language.text("약한 동상", "Frostnip").to_owned(),
                 level: 2,
                 tone: Tone::Warn,
             });
@@ -990,9 +1060,9 @@ fn thermal_status(t: crt_core::BodyTemperature, language: Language) -> Option<Li
     let hot = t.hot();
     if cold > 0 && cold >= hot {
         let (ko, en, tone) = match cold {
-            3 => ("극한 추위", "Freezing", Tone::Danger),
+            3 => ("심한 추위", "Freezing", Tone::Danger),
             2 => ("매우 추움", "Very cold", Tone::Danger),
-            _ => ("추움", "Chilly", Tone::Warn),
+            _ => ("차가움", "Chilly", Tone::Warn),
         };
         return Some(LimbThermal {
             label: language.text(ko, en).to_owned(),
@@ -1002,7 +1072,7 @@ fn thermal_status(t: crt_core::BodyTemperature, language: Language) -> Option<Li
     }
     if hot > 0 {
         let (ko, en, tone) = match hot {
-            3 => ("극심한 더위", "Scorching", Tone::Danger),
+            3 => ("뜨거움", "Scorching", Tone::Danger),
             2 => ("매우 더움", "Very hot", Tone::Danger),
             _ => ("더움", "Hot", Tone::Warn),
         };
@@ -1036,6 +1106,7 @@ fn build_limbs(world: &crt_core::World<'_>, language: Language) -> Vec<LimbDetai
                 max_hp: st.max_hp,
                 bleeding: st.bleeding,
                 fractured: st.fractured,
+                splinted: st.fractured && world.splinted(part),
                 bitten: st.bitten,
                 infected: st.infected,
                 bandaged: st.bandaged,
@@ -1126,17 +1197,17 @@ fn hunger_status(n: &crt_core::Needs, language: Language) -> NeedLabel {
     };
     let missing = RESERVE_DAYS - left;
     let (ko, en, color) = if missing <= 0. {
-        ("과식", "Engorged", "pink")
+        ("배가 빵빵", "Engorged", "pink")
     } else if missing < 0.5 {
-        ("배부름", "Sated", "green")
+        ("포식함", "Sated", "green")
     } else if missing < 1. {
         ("배고픔", "Hungry", "yellow")
     } else if left * 2. > RESERVE_DAYS {
         ("매우 배고픔", "Very Hungry", "yellow")
     } else if left > 1. {
-        ("굶주림", "Famished", "light_red")
+        ("심하게 굶음", "Famished", "light_red")
     } else {
-        ("아사 직전", "Starving", "red")
+        ("기아상태", "Starving", "red")
     };
     NeedLabel {
         text: language.text(ko, en),
@@ -1147,13 +1218,13 @@ fn hunger_status(n: &crt_core::Needs, language: Language) -> NeedLabel {
 /// Character::get_thirst_description.
 fn thirst_status(thirst: i32, language: Language) -> NeedLabel {
     let (ko, en, color) = match thirst {
-        601.. => ("심한 탈수", "Parched", "light_red"),
-        481..=600 => ("탈수", "Dehydrated", "light_red"),
-        241..=480 => ("매우 목마름", "Very Thirsty", "yellow"),
+        601.. => ("말라 죽기 직전", "Parched", "light_red"),
+        481..=600 => ("탈수증", "Dehydrated", "light_red"),
+        241..=480 => ("심한 갈증", "Very Thirsty", "yellow"),
         121..=240 => ("목마름", "Thirsty", "yellow"),
         61..=120 => ("", "", "white"),
-        1..=60 => ("수분 충분", "Hydrated", "green"),
-        _ => ("수분 가득", "Turgid", "green"),
+        1..=60 => ("수분있음", "Hydrated", "green"),
+        _ => ("물에 불음", "Turgid", "green"),
     };
     NeedLabel {
         text: language.text(ko, en),
@@ -1164,9 +1235,9 @@ fn thirst_status(thirst: i32, language: Language) -> NeedLabel {
 /// Character::get_fatigue_description.
 fn fatigue_status(fatigue: i32, language: Language) -> NeedLabel {
     let (ko, en, color) = match fatigue {
-        576.. => ("탈진", "Exhausted", "red"),
-        384..=575 => ("녹초", "Dead Tired", "light_red"),
-        192..=383 => ("피곤", "Tired", "yellow"),
+        576.. => ("탈진함", "Exhausted", "red"),
+        384..=575 => ("매우 피곤함", "Dead Tired", "light_red"),
+        192..=383 => ("피곤함", "Tired", "yellow"),
         _ => ("", "", "white"),
     };
     NeedLabel {
@@ -1192,11 +1263,11 @@ fn heat_status(exp: &crt_core::Exposure, language: Language) -> NeedLabel {
         },
     };
     let (ko, en, color) = match (hot, cold) {
-        (3.., _) => ("타는 듯함!", "Scorching!", "red"),
-        (2, 0..=2) => ("매우 더움!", "Very hot!", "light_red"),
+        (3.., _) => ("불타는 중!", "Scorching!", "red"),
+        (2, 0..=2) => ("뜨거움!", "Very hot!", "light_red"),
         (1, 0..=1) => ("따뜻함", "Warm", "yellow"),
-        (0, 0) => ("쾌적", "Comfortable", "green"),
-        (_, 1) => ("쌀쌀함", "Chilly", "light_blue"),
+        (0, 0) => ("평범함", "Comfortable", "green"),
+        (_, 1) => ("차가움", "Chilly", "light_blue"),
         (_, 2) => ("매우 추움!", "Very cold!", "cyan"),
         _ => ("얼어붙음!", "Freezing!", "blue"),
     };
@@ -1219,7 +1290,7 @@ fn build_needs_status(world: &crt_core::World<'_>, language: Language) -> Option
             Some(language.text("메스꺼움", "Nausea"))
         }
         (false, false) if n.infestation.is_some_and(|p| p.blind_seconds > 0) => {
-            Some(language.text("일시적 실명", "Temporarily blind"))
+            Some(language.text("일시적 눈멂", "Temporarily blind"))
         }
         (false, false) if n.disease.is_some_and(|d| d.recover_seconds > 0) => {
             Some(language.text("회복 중", "Recovering"))
@@ -1263,7 +1334,7 @@ fn build_needs_status(world: &crt_core::World<'_>, language: Language) -> Option
 
 fn moon_label(language: Language, phase: u8) -> &'static str {
     match phase {
-        0 => language.text("삭", "New moon"),
+        0 => language.text("합삭", "New moon"),
         1 => language.text("초승달", "Waxing crescent"),
         2 => language.text("상현달", "First quarter"),
         3 => language.text("차오르는 달", "Waxing gibbous"),
@@ -1278,18 +1349,18 @@ fn moon_label(language: Language, phase: u8) -> &'static str {
 fn weather_label(language: Language, id: &str) -> &str {
     match id {
         "clear" => language.text("맑음", "Fair"),
-        "sunny" => language.text("쾌청", "Sunny"),
+        "sunny" => language.text("쨍쨍함", "Sunny"),
         "cloudy" => language.text("흐림", "Cloudy"),
         "light_drizzle" => language.text("이슬비", "Light Drizzle"),
         "drizzle" => language.text("가랑비", "Drizzle"),
         "rain" => language.text("비", "Rain"),
         "heavy_rain" => language.text("폭우", "Heavy Rain"),
-        "thunder" => language.text("천둥", "Thunder Storm"),
-        "lightning" => language.text("뇌우", "Lightning Storm"),
-        "acid_drizzle" => language.text("약한 산성비", "Acidic Drizzle"),
+        "thunder" => language.text("천둥치는 폭풍", "Thunder Storm"),
+        "lightning" => language.text("번개치는 폭풍", "Lightning Storm"),
+        "acid_drizzle" => language.text("산성 이슬비", "Acidic Drizzle"),
         "acid_rain" => language.text("산성비", "Acid Rain"),
-        "light_flurries" => language.text("약한 눈발", "Light Snowfall"),
-        "flurries" => language.text("눈발", "Flurries"),
+        "light_flurries" => language.text("가벼운 눈", "Light Snowfall"),
+        "flurries" => language.text("가랑눈", "Flurries"),
         "snowing" => language.text("눈", "Snowing"),
         "snowstorm" => language.text("눈보라", "Snowstorm"),
         _ => id,
@@ -1401,8 +1472,22 @@ fn build_vehicle_hud(world: &crt_core::World<'_>, language: Language) -> Option<
     } else {
         None
     };
+    // `vehicle::print_fuel_indicator`, with the colors of the fuel items.
+    let fuel = world.vehicle_gauge(v.id).map(|(fuel, left, room)| {
+        let color = match fuel.as_str() {
+            "gasoline" | "avgas" => "light_red",
+            "diesel" | "biodiesel" | "jp8" | "plut_cell" => "green",
+            "battery" | "lamp_oil" => "yellow",
+            "water" => "light_blue",
+            "water_clean" => "light_cyan",
+            "charcoal" | "coal_lump" => "dark_gray",
+            _ => "light_gray",
+        };
+        (((left.min(room) * 99 / room) / 20) as u8, color)
+    });
     Some(VehicleHud {
-        name: language.vehicle_name(world, v).to_owned(),
+        fuel,
+        name: language.vehicle_name(world, v).into_owned(),
         facing: v.facing,
         speed: v.speed,
         engine_on: v.engine_on,
@@ -1929,6 +2014,7 @@ fn suggested_actions(
 }
 
 fn build_messages(game: &Session, language: Language) -> Vec<LogEntry> {
+    let (began, now) = (game.action_start(), game.mission.world.elapsed_moves());
     let mut entries: Vec<LogEntry> = game
         .visible_messages()
         .take(MAX_SNAPSHOT_MESSAGES)
@@ -1937,6 +2023,7 @@ fn build_messages(game: &Session, language: Language) -> Vec<LogEntry> {
             at: entry.at / 100,
             count: entry.count,
             tone: entry.message.tone(),
+            age: Age::of(entry.at, began, now),
             text: entry.message.text(language).to_owned(),
         })
         .collect();
@@ -1958,6 +2045,7 @@ fn build_messages(game: &Session, language: Language) -> Vec<LogEntry> {
                 at: 0,
                 count: 1,
                 tone: Tone::Plain,
+                age: Age::of(0, began, now),
                 text: language.creation_description("scenario", intro, Some(context), female),
             });
         }
@@ -1983,7 +2071,7 @@ fn build_aim_info(game: &Session, view: &View) -> Option<AimInfo> {
         (
             name,
             None,
-            Some(view.language.text("투척", "Throw").to_owned()),
+            Some(view.language.text("던지기", "Throw").to_owned()),
         )
     } else if let Some(gun) = world.wielded_ranged() {
         let wname = view
@@ -2153,6 +2241,7 @@ fn build_character_sheet(
         encumbrance.push(EncumbPart {
             label: label.to_owned(),
             encumb: world.clothing_encumbrance(bp),
+            layers: None,
             warmth_label: thermal.as_ref().map(|t| t.0.clone()),
             warmth_tone: thermal.map(|t| t.1),
             warmth: None,
@@ -2165,6 +2254,7 @@ fn build_character_sheet(
         encumbrance.push(EncumbPart {
             label: language.text(ko, en).to_owned(),
             encumb: world.hand_encumbrance(side),
+            layers: None,
             warmth_label: None,
             warmth_tone: None,
             warmth: None,
@@ -2175,6 +2265,7 @@ fn build_character_sheet(
         encumbrance.push(EncumbPart {
             label: language.body_part(bp).to_owned(),
             encumb: world.clothing_encumbrance(bp),
+            layers: None,
             warmth_label: thermal.as_ref().map(|t| t.0.clone()),
             warmth_tone: thermal.map(|t| t.1),
             warmth: None,
@@ -2192,6 +2283,7 @@ fn build_character_sheet(
             .map(|&row| EncumbPart {
                 label: sheet_notes::site_name(language, row).to_owned(),
                 encumb: row.burden,
+                layers: Some(row.layers),
                 warmth_label: None,
                 warmth_tone: None,
                 warmth: row.warmth,
@@ -2428,6 +2520,10 @@ impl Snapshot {
     }
 
     fn build(game: &Session, mut status: Status, language: Language, web: bool) -> Self {
+        if let Some(route) = &mut status.route {
+            let text = route.stop_text.as_ref();
+            route.stop_question = text.map(|text| text.text(language).to_owned());
+        }
         let seen = Seen::new(game);
         let edges = game
             .mission
@@ -2455,16 +2551,28 @@ impl Snapshot {
         } else {
             (84, SCREEN_ROWS)
         };
-        let screen = View {
+        let mut screen = View {
             language,
             color: true,
         }
         .screen_without_map_with(game, size.0, size.1, &prepared);
+        // The terminal fits a single row. The web map needs the whole
+        // warning to substitute the current bindings for both shortcuts.
+        if let Some(Notice::Kept(message)) = &game.notice {
+            if web
+                && game.mode == Mode::Move
+                && game.refused.flatten().is_none()
+                && message.tone() == Tone::Warn
+            {
+                screen.notice = Some(message.line(language));
+            }
+        }
         let view = View {
             language,
             color: false,
         };
         let mut scene = Scene::new(&seen);
+        scene.flashes = Flashes::new(&seen, &view);
         scene.marks.extend(prepared.marks);
         scene.focus = scene.focus.or(game.map_cursor().map(|cursor| cursor.at));
         let actions = language.choices_with(game, prepared.list.as_ref());
@@ -2583,6 +2691,7 @@ impl Snapshot {
                                 size.0,
                                 size.1,
                                 game.spectator_overmap_center(),
+                                &[],
                             )
                         } else {
                             view.campaign_map_with_notes(game, size.0, size.1, &notes)
@@ -2600,12 +2709,12 @@ impl Snapshot {
             language,
             mode: game.mode,
             action: game.action_number(),
-            question: question::prompt(game, language),
+            question: question::prompt(game, language).or_else(|| view.meal_question(game)),
             lesson: tutorial::card(game, language),
             status,
             map: map_mode(game),
             editing: game.editing(),
-            item_action: game.item_action(),
+            item_action: game.shown_item_action(),
             trade_edit: game
                 .community
                 .trade_editor(&game.mission.world)
@@ -2639,15 +2748,7 @@ impl Snapshot {
             visuals: game.mission.world.visuals_active(),
             overmap_mini,
             public_chart,
-            map_notes: (web
-                && game.mode == Mode::Overmap
-                && game.mission.scenario_world()
-                && !game.mission.phase.finished()
-                && game
-                    .mission
-                    .world
-                    .in_wave(crt_core::gates::UI_OVERMAP_TRAVEL))
-            .then(|| {
+            map_notes: (web && game.scenario_chart_open()).then(|| {
                 let grid = game.web_overmap_grid();
                 let atlas = super::campaign::ScenarioAtlas::new(&game.mission);
                 game.map_notes

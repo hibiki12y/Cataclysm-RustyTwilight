@@ -161,7 +161,7 @@ fn edge_examine_curtains_keeps_the_prompt_view_and_messages() {
         let list = current(&copy, lang).unwrap();
         assert_eq!(
             list.title,
-            lang.text("커튼을 어떻게 하시겠습니까?", "Do what with the curtains?")
+            lang.text("커튼으로 뭘 할까요?", "Do what with the curtains?")
         );
         assert_eq!(list.rows.len(), 2);
         assert!(list.rows[0].selected && list.rows[0].enabled);
@@ -196,7 +196,7 @@ fn edge_examine_curtains_keeps_the_prompt_view_and_messages() {
     assert_eq!(copy.mission.world.elapsed_moves() - before, cost);
     assert!(copy
         .visible_messages()
-        .any(|(_, m)| m.message.text(Language::Ko).contains("커튼과 커튼봉")));
+        .any(|(_, m)| m.message.text(Language::Ko).contains("커튼 봉")));
     assert_same(&copy, &reload(&copy), "neighboring window without curtains");
     choose(&mut copy, "examine_manual", dir);
     assert!(copy.pick("examine", 0, 't').is_err());
@@ -222,7 +222,7 @@ fn edge_examine_curtains_disables_peek_when_drawn_back() {
     table.press(Input::Esc, &mut game);
     assert_eq!(game.mode, Mode::Move);
     assert_eq!(message(&game, Language::En), "Never mind.");
-    assert_eq!(message(&game, Language::Ko), "그만둡니다.");
+    assert_eq!(message(&game, Language::Ko), "아무것도 하지 않습니다.");
     assert!(game.mission.world.neighbor_curtain(dir).is_some());
     assert_eq!(game.mission.world.elapsed_moves(), before);
     table.press(Input::Enter, &mut copy);
@@ -410,6 +410,47 @@ fn border_trap() -> (Session<'static>, Point, Direction, u64) {
     (game, at, dir, rag)
 }
 
+/// What: BN asks before a step onto a known trap also when it lies in the next
+/// area. Why: `prompt_dangerous_tile` knows no areas, but a square out of sight
+/// must not tell its danger. How: step at a nailboard across the boundary, say
+/// no, then ask the same with covered eyes, and at last say yes.
+#[test]
+fn a_step_across_the_boundary_asks_only_about_what_is_in_sight() {
+    use crate::client::Question;
+    use crt_core::{StepDanger, StepWarning};
+    let (mut game, at, dir, _) = border_trap();
+    let key = step_key(dir);
+    let warned = |game: &Session| {
+        matches!(game.step_warning(key), Some(StepWarning::Danger(found))
+        if matches!(found[..], [StepDanger::Trap(trap)] if trap.id == "tr_nailboard"))
+    };
+    assert!(warned(&game));
+    let ahead = game.step_warning('4').is_some();
+    assert!(!ahead, "bare ground asks nothing");
+
+    let mut blind = reload(&game);
+    let world = &mut blind.mission.world;
+    world.set_bionic("bio_blindfold", true).unwrap();
+    assert!(blind.step_warning(key).is_none(), "nobody sees the board");
+
+    let before = (
+        game.commands().to_owned(),
+        game.mission.world.elapsed_moves(),
+    );
+    let mut table = Table::new(&game);
+    table.done(Command::Key { key }, &mut game);
+    assert_eq!(game.question, Some(Question::Step(key)));
+    table.press(Input::Char('n'), &mut game);
+    let after = (
+        game.commands().to_owned(),
+        game.mission.world.elapsed_moves(),
+    );
+    assert_eq!((game.question, after), (None, before));
+    table.done(Command::Key { key }, &mut game);
+    table.press(Input::Char('y'), &mut game);
+    assert_eq!(game.mission.world.player(), at, "the step crossed over");
+}
+
 /// Reload the prompt before refusing. Neither answer may remove the
 /// board, start pickup, spend a turn or create a replay record.
 #[test]
@@ -432,10 +473,10 @@ fn edge_examine_reports_a_known_trap_before_the_item() {
         assert_eq!(list.rows.len(), 2);
         assert_eq!(list.rows[0].shortcut, Some('y'));
         assert_eq!(list.rows[1].shortcut, Some('n'));
-        assert!(list.rows[0].selected);
+        assert!(list.rows[1].selected);
     }
     let mut table = Table::new(&game);
-    table.press(Input::Char('N'), &mut game);
+    table.press(Input::Enter, &mut game);
     table.press(Input::Esc, &mut copy);
     for state in [&game, &copy] {
         assert_eq!(state.mode, Mode::Move);
@@ -454,7 +495,7 @@ fn edge_examine_reports_a_known_trap_before_the_item() {
     );
 }
 
-/// A web click, Enter, Y and replay all take down the same board once.
+/// A web click, Up with Enter, Y and replay all take down the same board once.
 /// The component stays beside the rag on the original map, including on load.
 #[test]
 fn edge_examine_disarm_restores_the_actual_trap_and_rejects_duplicate_clicks() {
@@ -481,6 +522,7 @@ fn edge_examine_disarm_restores_the_actual_trap_and_rejects_duplicate_clicks() {
     let mut enter = reload(&game);
     let mut key = reload(&game);
     table.done(click.clone(), &mut game);
+    table.press(Input::Up, &mut enter);
     table.press(Input::Enter, &mut enter);
     table.press(Input::Char('Y'), &mut key);
     replay.replay(&game.commands()[offset..]).unwrap();
@@ -940,7 +982,7 @@ fn secondary_on_an_edge_monster_never_targets_the_floor_or_a_local_square() {
             )
         } else {
             (
-                "원거리 무기를 들고 있지 않습니다.",
+                "원거리 무기를 휘두를 수 없습니다.",
                 "You are not wielding a ranged weapon.",
             )
         };

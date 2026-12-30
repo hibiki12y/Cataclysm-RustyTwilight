@@ -458,6 +458,25 @@ impl CharacterCatalog {
         options: &CharacterOptions,
         seed: u64,
     ) -> Result<CharacterPreview> {
+        let mut preview = self.preview_unpacked(data, options, seed)?;
+        if options.map_start {
+            let job = &self.professions[&options.profession];
+            let profile = &mut preview.profile;
+            profile.items = self.packed_items(data, job, options, &profile.traits, seed)?;
+            profile.known_books = books(data, &profile.items);
+        }
+        Ok(preview)
+    }
+
+    /// Earlier starts laid most contents beside their holder and gave a drink
+    /// the default charges of its type. Rebuild their original profile before
+    /// checking the saved rules or replaying.
+    pub fn preview_unpacked(
+        &self,
+        data: &Catalog,
+        options: &CharacterOptions,
+        seed: u64,
+    ) -> Result<CharacterPreview> {
         ensure!(
             !(options.freeform && options.single_pool),
             "choose one point pool"
@@ -589,14 +608,7 @@ impl CharacterCatalog {
             }
         }
         let items = self.starting_items(data, job, options, &traits, &mut rng)?;
-        let known_books = items
-            .iter()
-            .filter(|item| {
-                data.item_definition(&item.id)
-                    .is_some_and(|d| d.kind == "BOOK")
-            })
-            .map(|item| item.id.clone())
-            .collect();
+        let known_books = books(data, &items);
         let start_day = [
             ("SPR_START", 0),
             ("SUM_START", 30),
@@ -641,10 +653,65 @@ impl CharacterCatalog {
     }
 }
 
+/// The survivor has read the books that lie open in the outfit.
+fn books(data: &Catalog, items: &[super::StartingItem]) -> BTreeSet<String> {
+    items
+        .iter()
+        .filter(|item| {
+            data.item_definition(&item.id)
+                .is_some_and(|d| d.kind == "BOOK")
+        })
+        .map(|item| item.id.clone())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::catalog::checkout::implants;
+
+    /// What: a drink without an amount fills its default or named vessel, and
+    /// an amount is kept. Why: only default bottles of clean water were full,
+    /// and a canteen held one sip. How: compare the amounts of one outfit with
+    /// those of the older rule, which an older save still uses.
+    #[test]
+    fn drinks_without_an_amount_fill_their_vessels() -> Result<()> {
+        let data = implants();
+        let mut catalog = data.character_catalog()?;
+        let job = catalog.professions.get_mut("medic").unwrap();
+        job.items.clear();
+        job.items.insert(
+            "both".into(),
+            serde_json::json!({"entries": [
+                {"item":"water_clean", "count":2},
+                {"item":"water_clean", "charges":1},
+                {"item":"water_clean", "container-item":"canteen"},
+                {"item":"lighter", "charges":25},
+                {"item":"sports_drink"}
+            ]}),
+        );
+        let options = CharacterOptions {
+            profession: "medic".into(),
+            map_start: true,
+            ..Default::default()
+        };
+        let amounts = |items: &[super::super::StartingItem]| -> Vec<_> {
+            items.iter().map(|item| item.charges).collect()
+        };
+        let items = catalog.preview(data, &options, 42)?.profile.items;
+        assert_eq!(items[0].count, 2);
+        assert_eq!(items[2].container.as_deref(), Some("canteen"));
+        assert_eq!(
+            amounts(&items),
+            [Some(2), Some(1), Some(6), Some(25), Some(2)]
+        );
+        let old = catalog.preview_unpacked(data, &options, 42)?;
+        assert_eq!(
+            amounts(&old.profile.items),
+            [None, Some(1), None, Some(25), None]
+        );
+        Ok(())
+    }
 
     /// Frail fills ten of the patient's twelve negative points without
     /// financing other purchases. Two one-point traits fit, a faulty CBM

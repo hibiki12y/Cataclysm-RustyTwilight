@@ -126,6 +126,7 @@ CASES = {
     "pet_stash": ("_6as._6as._6at]", "._6as._6ad.", ["--seed", "42"]),
     "pet_full": ("_6at[", "._6a", ["--seed", "42"]),
     "pet_bag": ("_6a[", "._6a.", ["--seed", "42"]),
+    "pet_bag_room": ("_6a[", "._6a.", ["--seed", "42"]),
     "pet_packed": ("_6a]", ".", ["--seed", "42"]),
     "push_dog": ("_6", ">_6", ["--seed", "42"]),
     "push_wall": ("_6", ">_6", ["--seed", "42"]),
@@ -203,7 +204,7 @@ CASES = {
     "smoke_burst": ("d", "d", ["--seed", "317"]),
     "split_worm": ("d", "d", ["--seed", "317"]),
     "split_blob": ("dd", "d", ["--seed", "317"]),
-    "split_truce": ("d........", ".", ["--seed", "317"]),
+    "split_truce": ("/d........", ".", ["--seed", "317"]),
     "roach_nest": ("d", "d", ["--seed", "317"]),
     "blast_chain": ("d", ".", ["--seed", "317"]),
     "blast_wall": ("dd", "dw", ["--seed", "317"]),
@@ -214,8 +215,9 @@ CASES = {
     "spell_vines": ("0s;.", ".....", ["--magical-nights", "--seed", "42"]),
     "strange_gas": (".", "~1", ["--seed", "42"]),
     "snow_day": ("~1", ".", ["--seed", "42"]),
-    "pulse_emp": (";2@7...", ".", ["--seed", "2"]),
-    "pulse_scramble": (";2@7...", ".", ["--seed", "317"]),
+    # Pull the pin of item 2 in the use menu, then throw it.
+    "pulse_emp": ("{use-item:128:.};2@7....", ".", ["--seed", "2"]),
+    "pulse_scramble": ("{use-item:128:.};2@7....", ".", ["--seed", "317"]),
     "pulse_expiry": (".", ".", ["--seed", "317"]),
     "turret_friend": (".", "..?", ["--seed", "317"]),
     "turret_hostile": (".", "..?", ["--seed", "317"]),
@@ -1062,7 +1064,6 @@ def check_death(name, initial, continued):
             raise RuntimeError("smoke did not reach the survivor and the impact tile")
     else:
         ground = [it for it in initial["item_instances"] if it["position"]]
-        carried = {i["instance"]: i for i in continued["item_instances"]}
         (wreck,) = [it for it in ground if it["id"] == "broken_secubot"]
         loads = [it for it in ground if it["id"] == "stanag30"]
         if not (
@@ -1072,9 +1073,45 @@ def check_death(name, initial, continued):
             and wreck["wreck_damage"] == 125
             and sorted((it["ammo"], it["rounds"]) for it in loads)
             == [("556", 1), ("556", 30), ("556", 30)]
-            and all(carried[it["instance"]] == dict(it, position=None) for it in ground)
+            and continued["manual_pickup"]
+            and continued["item_instances"] == initial["item_instances"]
         ):
-            raise RuntimeError("pickup changed the wreck, magazine ids or round counts")
+            raise RuntimeError("walking over the wreck changed it or its magazines")
+
+
+def check_salvage(continued, replay, check_reload, origin, resumed):
+    """Take the magazines, then try the 100 kg wreck with full and with free hands.
+
+    It is below four times the capacity, but too bulky for a pack in either mode.
+    """
+    items = continued["item_instances"]
+    (wreck,) = [it for it in items if it["id"] == "broken_secubot"]
+    (hammer,) = [it for it in items if it["id"] == "hammer_sledge"]
+    loads = [it for it in items if it["id"] == "stanag30"]
+    take = "".join(f",{it['instance']}." for it in loads)
+    lift = f",{wreck['instance']}."
+    # Free both hands before lifting the wreck in either mode.
+    pickup = take + f";{hammer['instance']}*1." + lift
+    lifted = dict(wreck, position=None, equipped=True)
+    for name, start, keys, expected in (
+        ("hands_full", ["--load", resumed], take + lift, wreck),
+        ("safe", ["--load", resumed], pickup, lifted),
+        (
+            "overloaded",
+            [*origin, "--manual-pickup", "--dangerous-pickups"],
+            "dd" + pickup,
+            lifted,
+        ),
+    ):
+        slot = resumed.with_name(f"{name}.json")
+        result = replay(start, keys, slot)
+        after = {it["instance"]: it for it in result["item_instances"]}
+        if not (
+            after[wreck["instance"]] == expected
+            and all(after[it["instance"]] == dict(it, position=None) for it in loads)
+        ):
+            raise RuntimeError(f"{name} pickup changed the wreck or loaded magazines")
+        check_reload(slot, slot.with_suffix(".reloaded"), result)
 
 
 def check_pulse(name, initial, continued):
@@ -1097,20 +1134,21 @@ def check_pulse(name, initial, continued):
         return
 
     emp = name == "pulse_emp"
-    tool = "grenade_emp" if emp else "scrambler"
+    tool = "grenade_emp_act" if emp else "scrambler_act"
     x, y = initial["player"]
     (bomb,) = initial["active_explosives"]
     if not (
         bomb["item_id"] == tool
-        and bomb["detonate_at"] == 300
+        and bomb["detonate_at"] == 400
         and bomb["position"] == {"x": x, "y": y - 1}
         and bomb["stats"]["radius"] == 4
         and initial["powers"]["power_j"] == 50_000
-        and initial["elapsed_moves"] == (281 if emp else 283)
+        and initial["elapsed_moves"] == (381 if emp else 383)
         and before["attitude"] == "attack"
         and before["hp"] == 15
         and before["robot_ammo"] == {"9mmfmj": 17}
         and tool not in initial["inventory"]
+        and tool not in {i["id"] for i in continued["item_instances"]}
         and not continued["active_explosives"]
         and continued["elapsed_moves"] == initial["elapsed_moves"] + 100
         and continued["kills"] == 0
@@ -2693,7 +2731,7 @@ def check_world(binary, data, directory, source, log=print):
             raise RuntimeError(
                 "taking the last rock must leave every earlier native slot alone"
             )
-    if name in {"pet_bag", "pet_packed"}:
+    if name in {"pet_bag", "pet_bag_room", "pet_packed"}:
         menu = initial["mobility"]["bag"]
         pet = initial["monsters"][0]
         final_pet = continued["monsters"][0]
@@ -2712,7 +2750,7 @@ def check_world(binary, data, directory, source, log=print):
             and not final_pet["bag"]["contents"]
         ):
             raise RuntimeError("bag removal changed the tether, time, or pet equipment")
-        if name == "pet_bag":
+        if name in {"pet_bag", "pet_bag_room"}:
             if not (
                 menu["action"] == {"attach": 3}
                 and not pet["bag"]["equipped"]
@@ -3113,6 +3151,8 @@ def check_world(binary, data, directory, source, log=print):
         check_turret(name, initial, continued)
     if name in {"wreck_magazines", "acid_remains", "smoke_burst"}:
         check_death(name, initial, continued)
+    if name == "wreck_magazines":
+        check_salvage(continued, replay, check_reload, origin, resumed)
     if name in {"split_worm", "split_blob", "split_truce", "roach_nest"}:
         check_offspring(name, initial, continued)
     if name.startswith(("blast_", "fuel_")) or name == "burning_zombie":

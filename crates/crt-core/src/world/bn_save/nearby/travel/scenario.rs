@@ -14,6 +14,14 @@ fn shelter(seed: u64) -> Result<(World<'static>, &'static MapLibrary)> {
 }
 
 fn shelter_with_outfits(seed: u64, packed: bool) -> Result<(World<'static>, &'static MapLibrary)> {
+    shelter_in_wave(seed, packed, Wave::CURRENT)
+}
+
+fn shelter_in_wave(
+    seed: u64,
+    packed: bool,
+    wave: Wave,
+) -> Result<(World<'static>, &'static MapLibrary)> {
     let (data, maps) = checkout();
     let characters = data.character_catalog()?;
     let start = ScenarioStart {
@@ -22,12 +30,12 @@ fn shelter_with_outfits(seed: u64, packed: bool) -> Result<(World<'static>, &'st
         bordered: false,
         map_extra: None,
         survivor: Survivor::new(data),
-        wave: Wave::CURRENT,
+        wave,
     };
     let (mut world, _) = if packed {
         World::new_scenario(data, maps, start)?
     } else {
-        World::new_scenario_with_outfits(data, maps, start, false)?
+        World::new_scenario_with_outfits(data, maps, start, false, false)?
     };
     world.clear_starting_monsters(world.player())?;
     Ok((world, maps))
@@ -218,5 +226,49 @@ fn scenario_driving_generates_the_next_area_on_demand() -> Result<()> {
     assert_eq!(w.visited_zones().count(), 2);
     assert_ne!(w.active_zone(), "bn/start");
     assert_eq!(w.boarded_vehicle().context("driver left behind")?.id, id);
+    Ok(())
+}
+
+/// Three refugees list their blade among their clothes, and Bright Nights
+/// leaves out what nobody can wear. It was saved as worn, and such a save
+/// did not open again. Meet every resident of the game, in a new world, in
+/// one from before packed outfits and in one of release 0.210.0. Each world
+/// must open again, and only the older ones may have a blade as clothing.
+#[test]
+fn a_world_opens_with_every_resident_it_can_meet() -> Result<()> {
+    for (packed, wave) in [(true, 4), (false, 4), (true, 3), (false, 3u16)] {
+        let (mut start, _) = shelter_in_wave(42, packed, Wave::try_from(wave)?)?;
+        let community = start.map.catalog().community_catalog()?;
+        start.enable_community(community)?;
+        let at = crate::Direction::ALL
+            .into_iter()
+            .filter_map(|direction| start.player().neighbor(direction))
+            .find(|&p| start.clone().spawn_npc("robofac_merc_1", p).is_ok())
+            .context("free floor")?;
+        let mut blades = 0;
+        for template in community.templates().keys() {
+            let mut world = start.clone();
+            let Ok(id) = world.spawn_npc(template, at) else {
+                continue;
+            };
+            let singh = template.ends_with("Singh");
+            blades += world
+                .npc(id)
+                .unwrap()
+                .worn_ids()
+                .iter()
+                .map(|&id| world.cargo_item(id).unwrap().kind)
+                .filter(|&kind| {
+                    let def = world.item_definition(kind).unwrap();
+                    singh && !def.kind.contains("ARMOR")
+                })
+                .count();
+            start
+                .clone()
+                .restore_snapshot(&world.snapshot()?, |_| unreachable!())
+                .with_context(|| format!("{template} packed {packed} wave {wave}"))?;
+        }
+        assert_eq!(blades, if wave == 3 { 3 } else { 0 });
+    }
     Ok(())
 }
