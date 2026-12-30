@@ -8,6 +8,8 @@ pub use auto_pickup::PickupRule;
 mod batteries;
 #[cfg(test)]
 mod blast_tests;
+#[cfg(test)]
+mod bucket_tests;
 pub(in crate::world) mod cash;
 pub(in crate::world) use cash::Payment;
 mod clothing_mods;

@@ -270,6 +270,7 @@ impl<'a> World<'a> {
         // BN prices the blow before the lesson that it gives.
         let cost = self.attack_cost();
         self.practice_smash();
+        self.shatter_on_terrain();
         if self.hp == 0 {
             // No time passes for the dead, so nothing else settles the others.
             self.settle_residents();

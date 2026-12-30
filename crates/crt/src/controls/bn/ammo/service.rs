@@ -198,6 +198,11 @@ fn targets(world: &World, reload: bool) -> Vec<Target> {
         } else if vessel.is_some_and(|v| v.watertight) && !world.nested(it.id).any(|n| n.depth == 1)
         {
             let liquid = world.contents(it.id);
+            // BN reloads no open vessel. A liquid is poured into it.
+            let open = vessel.is_some_and(|v| !v.seals);
+            if reload && open && world.in_wave(gates::ITEMS_FILL_BUCKETS) {
+                continue;
+            }
             if !reload && liquid.is_none() {
                 continue;
             }

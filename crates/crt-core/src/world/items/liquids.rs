@@ -137,8 +137,8 @@ impl World<'_> {
     }
 
     pub(super) fn open_ground_vessel(&self, host: &ItemDefinition) -> bool {
-        self.items.native_inventory
-            && self.in_wave(crate::gates::B_OPEN_VESSELS)
+        (self.items.native_inventory && self.in_wave(crate::gates::B_OPEN_VESSELS)
+            || self.in_wave(crate::gates::ITEMS_FILL_BUCKETS))
             && standing_vessel(host)
     }
 
@@ -461,19 +461,34 @@ impl World<'_> {
     }
 
     /// Size the entire stack before rounding. Seven charges of a 250 ml
-    /// stack fit in 250 ml even if one charge displays as 36 ml.
+    /// stack fit in 250 ml even if one charge displays as 36 ml. BN fills an
+    /// open vessel in the hand or off the body, see
+    /// `item::get_remaining_capacity_for_liquid`.
     fn capacity_for(&self, container: u64, liquid: Item) -> Result<u16, Outcome> {
         let host = self.instance(container).ok_or(Outcome::Blocked)?;
-        let slot = self
+        let upright = host.position.is_some() || self.items.weapon == Some(container);
+        self.capacity_of(host, liquid, upright)
+    }
+
+    /// The same for a vessel that is `upright`, or stays in the bag.
+    fn capacity_of(&self, host: ItemInstance, liquid: Item, upright: bool) -> Result<u16, Outcome> {
+        let container = host.id;
+        let (vessel, slot) = self
             .item_definition(host.kind)
             .filter(|def| !def.count_by_charges)
-            .and_then(|def| def.container)
+            .and_then(|def| Some((def, def.container?)))
             .ok_or(Outcome::NotContainer)?;
         let def = self
             .item_definition(liquid)
             .filter(|def| def.liquid && def.count_by_charges)
             .ok_or(Outcome::IncompatibleLiquid)?;
-        if !slot.seals
+        let open = !slot.seals
+            && self.in_wave(crate::gates::ITEMS_FILL_BUCKETS)
+            && standing_vessel(vessel);
+        if open && !upright {
+            return Err(Outcome::OpenVessel);
+        }
+        if !(slot.seals || open)
             || !slot.watertight
             || self.holds_solids(container)
             || self.contents(container).is_some_and(|s| s.kind != liquid)
@@ -489,6 +504,13 @@ impl World<'_> {
     /// The vessel's remaining capacity alone, before reach and carry checks.
     pub fn remaining_charges(&self, container: u64, liquid: Item) -> u16 {
         self.capacity_for(container, liquid).unwrap_or(0)
+    }
+
+    /// The room of a vessel that the job itself sets down before it fills it,
+    /// so an open one may come out of the bag.
+    pub(in crate::world) fn room_when_set_down(&self, container: u64, liquid: Item) -> u16 {
+        self.instance(container)
+            .map_or(0, |host| self.capacity_of(host, liquid, true).unwrap_or(0))
     }
 
     /// A tank is an external source. Check the whole increase in mass and

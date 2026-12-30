@@ -541,12 +541,13 @@ fn returning_starting_weapon_to_carry_clears_kit_and_keeps_fists() {
 /// BN `npc::stow_weapon` and `item::on_pickup`: a mug without a lid is full
 /// only in a hand. Give one to a companion, let the companion put it away
 /// and, in a second game, take it into the player's bag. The broth must lie
-/// at the feet of whoever put the mug away, and the game must still load.
+/// at the feet of whoever put the mug away, and the game must still load. A
+/// new game has the same rule as an imported one.
 #[test]
 fn a_companion_spills_a_full_mug_that_leaves_the_hand() {
-    for taken in [false, true] {
+    for (taken, native) in [(false, true), (true, true), (false, false), (true, false)] {
         let (mut w, id) = camp(Wave::CURRENT);
-        w.items.native_inventory = true;
+        w.items.native_inventory = native;
         w.npc_mut(id).position = at(1, 1);
         wear_pack(&mut w);
         let mug = give_stored(&mut w, id, "mug", "weapon");

@@ -238,6 +238,26 @@ fn refilling_and_unloading_vessels_use_the_normal_pour_rules() {
     assert_eq!(game.mission.world.contents(b), None);
 }
 
+/// What: a reload offers a bottle, and no bucket or glass.
+/// Why: BN `item::is_reloadable_helper` takes only watertight vessels that
+/// close. Water goes into a bucket by pouring.
+/// How: carry a bottle, hold a glass, put a bucket on the ground, and read
+/// the list.
+#[test]
+fn a_reload_names_no_open_vessel() {
+    let (mut game, ids) = equipped(&["glass", "bottle_plastic"]);
+    let w = &mut game.mission.world;
+    let at = crt_core::Direction::ALL
+        .into_iter()
+        .filter_map(|d| w.player().neighbor(d))
+        .find(|&at| w.can_pick_up_at(at) && w.can_drop_at(at))
+        .unwrap();
+    let bucket = w.place_single_by_id(at, "bucket").unwrap();
+    let hosts = hosts(&game.mission.world, true);
+    assert!(hosts.contains(&ids[1]));
+    assert!(!hosts.contains(&ids[0]) && !hosts.contains(&bucket));
+}
+
 /// The battery picker identifies a physical cell, so inserting a less charged
 /// copy and ejecting it later must not use the fuller spare.
 #[test]

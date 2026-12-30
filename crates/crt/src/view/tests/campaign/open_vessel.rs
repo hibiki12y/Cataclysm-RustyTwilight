@@ -365,5 +365,31 @@ fn a_resident_who_puts_a_mug_away_is_named() {
     };
     let line = crate::view::news::line(data, &news).unwrap();
     assert!(line.text(Language::En).starts_with("Lin puts away the "));
-    assert!(line.text(Language::Ko).starts_with("Lin(이)가 "));
+    let ko = crate::translate::Tongue::bundled_korean();
+    let mug = ko.item_name_by_id(data, "ceramic_mug");
+    assert_eq!(
+        line.text(Language::Ko),
+        format!("Lin(이)가 {mug}(을)를 다시 넣었습니다.")
+    );
+    assert!(!mug.is_ascii(), "{mug}");
+}
+
+/// The lines of BN `drop_or_embed_projectile` for a vessel that breaks name
+/// it, in both languages.
+#[test]
+fn a_thrown_vessel_that_breaks_is_named() {
+    let (data, _) = populated_catalog();
+    for (id, burst, en, ko) in [
+        ("glass", false, "shatters!", "산산조각 났습니다!"),
+        ("balloon", true, "bursts!", "터졌습니다!"),
+    ] {
+        let item = data.item_kind(id).unwrap();
+        let news = crt_core::WorldNews::Broke { item, burst };
+        let line = crate::view::news::line(data, &news).unwrap();
+        assert!(line.text(Language::En).ends_with(en));
+        let korean = crate::translate::Tongue::bundled_korean();
+        let name = korean.item_name_by_id(data, id);
+        assert!(!name.is_ascii(), "{name}");
+        assert_eq!(line.text(Language::Ko), format!("{name}(이)가 {ko}"));
+    }
 }

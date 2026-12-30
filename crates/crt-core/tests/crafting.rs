@@ -661,7 +661,9 @@ fn water_clean_prefers_carried_vessel_and_solid_crafts_stow_in_bag() {
     assert!(w.contents(ground_empty).is_none());
 
     // Without any empty vessel, crafting refuses cleanly without draining source water.
-    let (mut full, full_bag, full_bag_kind) = setup(crt_core::Wave::CURRENT);
+    // A later game pours it into the pan on the ground, as BN offers.
+    let old = crt_core::Wave::of_release("0.210.0").unwrap();
+    let (mut full, full_bag, full_bag_kind) = setup(old);
     let only = full.place_single_by_id(pos(1), "bottle_plastic").unwrap();
     full.place_liquid(only, water, 2).unwrap();
     assert_eq!(
@@ -820,3 +822,50 @@ mod resume;
 
 #[path = "crafting/salvage.rs"]
 mod salvage;
+
+/// What: water in a bucket is an ingredient, clean water goes into the glass
+/// in the hand and not into the one in the bag, and a full pot boils nothing.
+/// Why: BN `crafting.cpp` fills open vessels in the hand or on the ground, and
+/// `item::get_quality` gives BOIL only to an empty vessel.
+/// How: stand beside a bucket of water with a full pot as the only thing to
+/// boil in, then add a pan and craft.
+#[test]
+fn open_vessels_supply_and_receive_the_liquid_of_a_recipe() {
+    let (data, recipes) = data();
+    let kind = |id: &str| data.item_kind(id).unwrap();
+    let mut w = fresh(data, "t_floor");
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    w.set_survivor(crt_core::Survivor::new(data)).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_needs().unwrap();
+    let held = w.give_starting_item(kind("wine_glass")).unwrap();
+    let stowed = w.give_starting_item(kind("wine_glass")).unwrap();
+    let cell = w.give_starting_item(kind("medium_battery_cell")).unwrap();
+    w.wield_starting_item(held).unwrap();
+    let bucket = w.place_single_by_id(pos(1), "bucket").unwrap();
+    w.place_liquid(bucket, kind("water"), 3).unwrap();
+    let pot = w.place_single_by_id(pos(1), "pot").unwrap();
+    w.place_liquid(pot, kind("water"), 1).unwrap();
+    w.place_single_by_id(pos(1), "hotplate").unwrap();
+    w.set_charger(pos(1)).unwrap();
+    let said = w.apply(Action::Charge {
+        id: cell,
+        amount: 10,
+    });
+    assert_eq!(said, Outcome::Charged(10));
+
+    assert!(
+        w.craft(recipes, "water_clean", 1).is_err(),
+        "the pot is full"
+    );
+    w.place_single_by_id(pos(1), "pan").unwrap();
+    assert!(w.craft(recipes, "water_clean", 1).unwrap().completed);
+    let left = |id| w.contents(id).map(|s| (s.kind, s.charges));
+    assert_eq!(left(held), Some((kind("water_clean"), 1)));
+    assert_eq!(left(stowed), None);
+    let water = [bucket, pot].map(|id| left(id).map_or(0, |(_, n)| n));
+    assert_eq!(water.iter().sum::<u16>(), 3);
+    let copy: crt_core::WorldSnapshot = serde_json::from_slice(&bytes(&w)).unwrap();
+    assert_eq!(serde_json::to_vec(&copy).unwrap(), bytes(&w));
+}
