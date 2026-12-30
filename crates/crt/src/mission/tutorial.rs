@@ -134,6 +134,16 @@ pub(crate) fn stock(world: &mut World) -> Result<()> {
         (at(21, 19), "water"),
     ];
     let data = world.map().catalog();
+    let lighter = data.item_kind("lighter").context("missing lighter")?;
+    if world.in_wave(gates::MISC_TUTORIAL_STOCK) {
+        for (seed, (square, id)) in (SEED..).zip(things) {
+            world
+                .spawn_item(square, id, seed)
+                .with_context(|| format!("placing {id}"))?;
+        }
+        let lighter = world.give_starting_item(lighter)?;
+        return world.draw_tool_charges(lighter, SEED);
+    }
     for (square, id) in things {
         let count = data
             .item_definitions()
@@ -145,7 +155,6 @@ pub(crate) fn stock(world: &mut World) -> Result<()> {
             .place_item_by_id(square, id, u32::from(count))
             .with_context(|| format!("placing {id}"))?;
     }
-    let lighter = data.item_kind("lighter").context("missing lighter")?;
     world.give_starting_item(lighter)?;
     Ok(())
 }

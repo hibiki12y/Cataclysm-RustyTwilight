@@ -61,12 +61,16 @@ impl World<'_> {
         if !self.in_wave(gates::ITEMS_NESTED_STORAGE_IMPORT) {
             return false;
         }
+        let children = self.items.nested.children(id);
+        if children.is_empty() {
+            return true;
+        }
         let data = self.map.catalog();
         let def = self.item_definition(kind);
         let gun = data.gun_stats(kind).is_some();
         let flexible = def.is_some_and(|d| d.flexible);
         let mut magazine = def.map(|d| d.magazine_well_ml);
-        for &child in self.items.nested.children(id) {
+        for &child in children {
             let Some((weight, volume)) = self.nested_dimensions(child) else {
                 continue;
             };

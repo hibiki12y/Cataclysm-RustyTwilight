@@ -82,7 +82,7 @@ impl Session<'_> {
                     .is_some_and(|npc| can_talk(self, npc)),
             "no follower within reach"
         );
-        self.start_talk(id)
+        self.talk_with(id)
     }
 }
 
@@ -144,8 +144,9 @@ fn can_talk(game: &Session, npc: &Npc) -> bool {
     let world = &game.mission.world;
     world.obeys_player(npc.id)
         && world.left_body() != Some(npc.id)
-        && npc.zone == world.active_zone()
-        && CommunityMenu::default().can_converse(&game.mission, npc)
+        && (world.can_chat_at_distance(npc.id)
+            || npc.zone == world.active_zone()
+                && CommunityMenu::default().can_converse(&game.mission, npc))
 }
 
 fn followers(list: &mut ListPanel, game: &Session, menu: &PanelMenu, lang: Language) {
@@ -474,11 +475,11 @@ mod tests {
     #[test]
     fn selecting_a_follower_can_start_their_conversation() {
         let mut game = session("evacuee", "unemployed");
-        let id = place_npc(&mut game, "survivor_camper");
-        game.mission
-            .world
-            .interact_npc(id, NpcAction::Follow)
-            .unwrap();
+        let id = place_npc(&mut game, "mi-go_prisoner");
+        let world = &mut game.mission.world;
+        world.interact_npc(id, NpcAction::Open).unwrap();
+        world.interact_npc(id, NpcAction::Reply(0)).unwrap();
+        assert!(world.is_player_ally(id));
         let row = u64::from(id);
         let before = game.mission.world.elapsed_moves();
         game.open_panel(FACTIONS.id).unwrap();

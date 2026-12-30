@@ -758,7 +758,8 @@ impl World<'_> {
             // BN gives a shop the goods of its group and nothing else.
             let restocks = self.in_wave(super::gates::NPC_TRADE_RESTOCK);
             let shop = restocks && group.is_some_and(|g| g != "EMPTY_GROUP");
-            let mut contents = if shop {
+            let idle = self.trades_by_talk() && !self.topic_trades(&rule.chat);
+            let mut contents = if shop || idle {
                 Vec::new()
             } else {
                 vec![

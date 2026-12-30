@@ -303,7 +303,6 @@ pub(super) mod tests {
         }
         game.key('.').unwrap();
         assert!(game.mission.world.vehicle_grab().is_some());
-        game.key('\u{1b}').unwrap();
         let mut game = resumed(&game);
         assert!(game.mission.world.vehicle_grab().is_some());
 
@@ -345,7 +344,6 @@ pub(super) mod tests {
         let mut game = Session::new(mission);
         game.open_panel("vehicle-handling").unwrap();
         game.key('.').unwrap();
-        game.key('\u{1b}').unwrap();
         assert!(game.mission.world.vehicle_grab().is_some());
 
         let (cart, moves) = (at(&game, id), game.mission.world.elapsed_moves());

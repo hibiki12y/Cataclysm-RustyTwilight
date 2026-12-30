@@ -31,7 +31,6 @@ use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::mods::ModPlan;
 use crt_core::{ArmorStats, BodyPart, Catalog, DamageType, Item, Side, Survivor, WeaponWear};
 
 use compat::Notice;
@@ -109,7 +108,7 @@ const HELP: &str =
                    Open _ for movement. Use U to stand, C to crouch, L to go prone
                    and S to surface. Choose a numpad direction, then G to climb,
                    V to vault, F to push furniture or B to pull it toward you.
-                   In a BN world, use > to push a friendly creature one tile away.
+                   Use > to push a friendly creature one tile away.
                    The attempt costs 30 moves even if the destination is blocked.
                    Select livestock with _ and a direction. Use , to milk or X to shear,
                    [ ] to select a container, X for 10 seconds or . to finish.
@@ -124,10 +123,10 @@ const HELP: &str =
                    On a friendly robot, - and . deactivate it into its item (a pet
                    mech lists the battery first; press ] to reach it). Press ] past
                    deactivation to reload or unload its gun with . (100 moves).
-                   In a new BN world import, select an inactive robot with , or ;
-                   and press A to deploy. Choose a free adjacent square. Drones
-                   place themselves. Robots take compatible loose ammo even if
-                   they turn hostile. Blocked placements cost nothing.
+                   Select an inactive robot with , or ; and press A to deploy.
+                   Choose a free adjacent square. Drones place themselves.
+                   Robots take compatible loose ammo even if they turn hostile.
+                   Blocked placements cost nothing.
                    Press ) for the zone manager: loot and work zones.
                    Press ^ for the lamp and & to shout. Moving, fighting and
                    gunfire also make noise. Try --campaign --start-hour 0 --replay '^&'
@@ -502,13 +501,9 @@ fn replay_file(path: &Path) -> Result<String> {
 }
 
 /// The language with its files, for the terminal. Broken files are reported.
-fn open_language(
-    data_dir: &Path,
-    plan: Option<&ModPlan>,
-    locale: Option<&'static Locale>,
-) -> Language {
+fn open_language(languages: &mut Languages, locale: Option<&'static Locale>) -> Language {
     let locale = locale.unwrap_or_else(|| Language::default().locale());
-    let (language, notices) = Languages::new(data_dir, plan).open(locale);
+    let (language, notices) = languages.open(locale);
     for notice in notices {
         eprintln!("{}", notice.text(language));
     }
@@ -2373,19 +2368,18 @@ fn run() -> Result<()> {
                     // The web loop owns the active slot and reports any final write error.
                     // The generic exit handler below would always write the primary path.
                     return server.serve(&mut session, &mut storage);
-                } else if graphics {
+                }
+                let mut languages = Languages::new(&data_dir, plan.as_ref());
+                languages.enable_names_of(&session.mission);
+                if graphics {
                     #[cfg(feature = "graphics")]
-                    graphics::play(
-                        &mut session,
-                        Languages::new(&data_dir, plan.as_ref()),
-                        locale,
-                        &mut storage,
-                    )?;
+                    graphics::play(&mut session, languages, locale, &mut storage)?;
                 } else {
                     let color = env::var_os("NO_COLOR").is_none();
-                    let language = open_language(&data_dir, plan.as_ref(), locale);
+                    let language = open_language(&mut languages, locale);
                     session.set_export_language(language);
-                    ended = terminal::play(&mut session, View { language, color }, &mut storage);
+                    let view = View { language, color };
+                    ended = terminal::play(&mut session, view, languages, &mut storage);
                 }
             } else if let Command::Replay(keys) = &command {
                 session.replay(keys)?;
@@ -2583,14 +2577,13 @@ fn run() -> Result<()> {
                 }
                 println!("{state}");
             } else if !interactive {
-                println!(
-                    "{}",
-                    View {
-                        language: open_language(&data_dir, plan.as_ref(), locale),
-                        color: false
-                    }
-                    .frame(&session, 80, 24)
-                );
+                let mut languages = Languages::new(&data_dir, plan.as_ref());
+                languages.enable_names_of(&session.mission);
+                let view = View {
+                    language: open_language(&mut languages, locale),
+                    color: false,
+                };
+                println!("{}", view.frame(&session, 80, 24));
             }
         }
     }
@@ -3124,7 +3117,7 @@ fn report(game: &Mission) -> serde_json::Value {
         if game.world.senses_enabled() {
             let world = &game.world;
             result["senses"] = json!({
-                "light_on": world.light_on(), "lamp_seconds": world.lamp_seconds(),
+                "light_on": world.carries_light(), "lamp_seconds": world.lamp_seconds(),
                 "ambient_light": world.ambient_light(), "light": world.light_at(point),
                 "sound": world.sound_at(point), "scent": world.scent_at(point),
                 "known_tiles": world.known_tiles(),

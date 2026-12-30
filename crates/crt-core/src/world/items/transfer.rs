@@ -9,7 +9,10 @@ mod neighbor;
 
 pub use nearby::{NearbyPlace, TransferRun};
 
-use std::{cmp::Reverse, collections::BTreeSet};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet},
+};
 
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -203,8 +206,44 @@ impl World<'_> {
         let at = v.position(v.parts.get(part)?.offset)?;
         (self.player.x.abs_diff(at.x) <= 1
             && self.player.y.abs_diff(at.y) <= 1
-            && self.cargo_holds(vehicle).iter().any(|h| h.part == part))
+            && self.is_cargo_hold(vehicle, part))
         .then_some(at)
+    }
+
+    /// Whether [`World::transfer_places`] lists this place.
+    fn place_in_reach(&self, place: TransferPlace) -> bool {
+        self.in_wave(gates::UI_ADVANCED_INVENTORY)
+            && match place {
+                TransferPlace::Bag => true,
+                TransferPlace::Ground(p) => self.can_access_items(p),
+                TransferPlace::Hold { vehicle, part } => {
+                    self.reachable_hold(vehicle, part).is_some()
+                }
+            }
+    }
+
+    /// Whether [`World::place_items`] lists this item there.
+    fn lies_at(&self, id: u64, place: TransferPlace) -> bool {
+        self.place_in_reach(place)
+            && self.can_be_moved(id)
+            && match place {
+                TransferPlace::Bag => self
+                    .instance(id)
+                    .is_some_and(|it| it.position.is_none() && !it.equipped),
+                TransferPlace::Ground(p) => {
+                    self.instance(id).is_some_and(|it| it.position == Some(p))
+                }
+                TransferPlace::Hold { vehicle, part } => self.hold_has(vehicle, part, id),
+            }
+    }
+
+    /// Loose liquid and hidden items never move.
+    fn can_be_moved(&self, id: u64) -> bool {
+        self.stored_item(id).is_some_and(|it| {
+            self.item_definition(it.kind).map_or(true, |def| {
+                !def.liquid && !def.flags.contains("HIDDEN_ITEM")
+            })
+        })
     }
 
     /// Ids that a transfer from here can name, ascending. Loose liquid and
@@ -233,13 +272,7 @@ impl World<'_> {
             }
             TransferPlace::Hold { .. } => Vec::new(),
         };
-        ids.retain(|&id| {
-            self.stored_item(id).is_some_and(|it| {
-                self.item_definition(it.kind).map_or(true, |def| {
-                    !def.liquid && !def.flags.contains("HIDDEN_ITEM")
-                })
-            })
-        });
+        ids.retain(|&id| self.can_be_moved(id));
         ids.sort_unstable();
         ids
     }
@@ -248,13 +281,22 @@ impl World<'_> {
     /// ascending and in the order of their first ids.
     pub fn place_groups(&self, place: TransferPlace) -> Vec<Vec<u64>> {
         let mut groups: Vec<Vec<u64>> = Vec::new();
+        // Only items of one type can be alike.
+        let mut of_kind: BTreeMap<Item, Vec<usize>> = BTreeMap::new();
         for id in self.place_items(place) {
-            match groups
-                .iter_mut()
-                .find(|group| self.same_item_stack(group[0], id))
-            {
-                Some(group) => group.push(id),
-                None => groups.push(vec![id]),
+            let Some(item) = self.stored_item(id) else {
+                continue;
+            };
+            let known = of_kind.entry(item.kind).or_default();
+            let alike = known
+                .iter()
+                .find(|&&group| self.same_item_stack(groups[group][0], id));
+            match alike {
+                Some(&group) => groups[group].push(id),
+                None => {
+                    known.push(groups.len());
+                    groups.push(vec![id]);
+                }
             }
         }
         groups
@@ -336,7 +378,7 @@ impl World<'_> {
     /// item callbacks run while the survivor is browsing the pickup list.
     pub fn pickup_gear_preview(&self, from: TransferPlace, id: u64) -> crate::Outcome {
         use crate::Outcome;
-        if from == TransferPlace::Bag || !self.place_items(from).contains(&id) {
+        if from == TransferPlace::Bag || !self.lies_at(id, from) {
             return Outcome::Blocked;
         }
         let mut next = self.clone();
@@ -578,13 +620,13 @@ impl World<'_> {
                 Some((max.unwrap_or(0).saturating_sub(stored), u64::MAX))
             }
             TransferPlace::Hold { vehicle, part } => {
-                let holds = self.cargo_holds(vehicle);
-                let hold = holds.iter().find(|h| h.part == part && h.working);
-                let hold = hold.context("missing cargo hold")?;
-                if hold.items.len() >= MAX_ITEMS_IN_SQUARE {
+                let (free_ml, count) = self
+                    .hold_room(vehicle, part)
+                    .context("missing cargo hold")?;
+                if count >= MAX_ITEMS_IN_SQUARE {
                     return Ok(Space::Full);
                 }
-                Some((hold.capacity_ml.saturating_sub(hold.used_ml), u64::MAX))
+                Some((free_ml, u64::MAX))
             }
         };
         Ok(Space::Available(limit))
@@ -694,8 +736,7 @@ impl World<'_> {
                 self.put_in_hold(id, vehicle, part)?;
             }
             (TransferPlace::Ground(_source), TransferPlace::Ground(p)) => {
-                self.items.isolate(id);
-                self.items.move_batch_to(id, Some(p));
+                self.put_unit(id, Some(p));
                 self.settle_overflowing(p, &[id], false);
             }
             (TransferPlace::Bag, TransferPlace::Ground(p)) => {
@@ -734,7 +775,7 @@ impl World<'_> {
         );
     }
 
-    fn transfer_ready(&self) -> Result<()> {
+    pub(super) fn transfer_ready(&self) -> Result<()> {
         ensure!(
             self.in_wave(gates::UI_ADVANCED_INVENTORY),
             "this game has no transfer"
@@ -753,9 +794,8 @@ impl World<'_> {
     pub fn check_transfer(&self, from: TransferPlace, to: TransferPlace) -> Result<()> {
         self.transfer_ready()?;
         ensure!(from != to, "choose two different places");
-        let places = self.transfer_places();
         ensure!(
-            places.contains(&from) && places.contains(&to),
+            self.place_in_reach(from) && self.place_in_reach(to),
             "that place is out of reach"
         );
         self.check_destination(to)
@@ -772,9 +812,7 @@ impl World<'_> {
                 );
             }
             TransferPlace::Hold { vehicle, part } => ensure!(
-                self.cargo_holds(vehicle)
-                    .iter()
-                    .any(|h| h.part == part && h.working),
+                self.hold_room(vehicle, part).is_some(),
                 "that cargo hold is broken"
             ),
         }
@@ -824,7 +862,7 @@ impl World<'_> {
                 ids.sort_unstable();
                 ids.dedup();
                 ensure!(
-                    !ids.is_empty() && ids.iter().all(|id| candidates.contains(id)),
+                    !ids.is_empty() && ids.iter().all(|id| candidates.binary_search(id).is_ok()),
                     "no such item there"
                 );
                 let units = ids
@@ -1008,6 +1046,109 @@ mod state_tests {
             second(&mut w, b);
             assert_eq!(w.place_groups(place).len(), 2, "{kind}");
         }
+    }
+
+    /// What: the short questions about one item, one place and one hold give
+    /// the answers of the full lists.
+    /// Why: a transfer asks the short ones for each item, and the client shows
+    /// the lists.
+    /// How: put items on the floor, in the bag, in a trunk and in a broken
+    /// trunk, and compare the answers for each pair of an item and a place.
+    #[test]
+    fn single_answers_agree_with_the_lists() {
+        let data = checkout::data();
+        let cars = crate::vehicles::VehicleCatalog::from_json(
+            &json!([
+                {"type":"vehicle_part","id":"frame","item":"rock","location":"structure",
+                    "symbol":"+","durability":100,"flags":["MOUNTABLE","INITIAL_PART"]},
+                {"type":"vehicle_part","id":"trunk","item":"rock","symbol":"#","durability":50,
+                    "size":"5 L","flags":["CARGO"]},
+                {"type":"vehicle","id":"cart","name":"cart",
+                    "parts":[{"x":0,"y":0,"parts":["frame","trunk"]}]}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":vec!["....."; 5],"fill_ter":"t_floor"})).unwrap();
+        let here = Point { x: 2, y: 2 };
+        let mut w = World::new(spec.build(data).unwrap(), here).unwrap();
+        let time = crate::Calendar::new(0, 12, 14).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_needs().unwrap();
+        w.enable_environment(time, 42).unwrap();
+        w.enable_food_temperature().unwrap();
+        w.enable_vehicles(&cars, time).unwrap();
+        w.enable_vehicle_refrigeration().unwrap();
+        let sides = [Point { x: 3, y: 2 }, Point { x: 1, y: 2 }];
+        let far = Point { x: 0, y: 0 };
+        let mut places = vec![TransferPlace::Bag];
+        for at in sides {
+            let vehicle = w
+                .spawn_vehicle("cart", at, crate::Direction::East, 0)
+                .unwrap();
+            places.push(TransferPlace::Hold { vehicle, part: 1 });
+        }
+        let rag = data.item_kind("rag").unwrap();
+        let rag = w.give_starting_item(rag).unwrap();
+        let north = Point { x: 2, y: 1 };
+        let mut ids: Vec<_> = (0..3)
+            .map(|_| w.place_single_by_id(north, "rock").unwrap())
+            .collect();
+        for &hold in &places[1..] {
+            let id = w.place_single_by_id(north, "rock").unwrap();
+            let ground = TransferPlace::Ground(north);
+            let what = TransferWhat::Items {
+                ids: &[id],
+                amount: None,
+            };
+            assert_eq!(w.transfer(ground, what, hold).unwrap().moved, 1);
+            ids.push(id);
+        }
+        ids.push(rag);
+        ids.push(w.place_single_by_id(far, "rag").unwrap());
+        ids.push(u64::MAX);
+        let TransferPlace::Hold { vehicle, .. } = places[2] else {
+            unreachable!()
+        };
+        w.vehicle_mut(vehicle).parts[1].hp = 0;
+        places.extend([north, far, here].map(TransferPlace::Ground));
+        places.push(TransferPlace::Hold { vehicle, part: 0 });
+        places.push(TransferPlace::Hold {
+            vehicle: 99,
+            part: 1,
+        });
+        for &place in &places {
+            let listed = w.transfer_places().contains(&place);
+            assert_eq!(w.place_in_reach(place), listed, "{place:?}");
+            let items = if listed {
+                w.place_items(place)
+            } else {
+                Vec::new()
+            };
+            for &id in &ids {
+                assert_eq!(w.lies_at(id, place), items.contains(&id), "{id} {place:?}");
+            }
+            if let TransferPlace::Hold { vehicle, part } = place {
+                let holds = w.cargo_holds(vehicle);
+                let room = holds
+                    .iter()
+                    .find(|hold| hold.part == part && hold.working)
+                    .map(|hold| (hold.capacity_ml - hold.used_ml, hold.items.len()));
+                assert_eq!(w.hold_room(vehicle, part), room, "{place:?}");
+            }
+        }
+    }
+
+    /// Lines come in the order of their first item, whatever lies between.
+    #[test]
+    fn lines_keep_the_order_of_their_first_item() {
+        let mut w = world();
+        let ids = ["rock", "rag", "rock", "rag"].map(|id| under(&mut w, id, 1));
+        let lines = w.place_groups(TransferPlace::Ground(HERE));
+        assert_eq!(lines, [[ids[0], ids[2]], [ids[1], ids[3]]]);
     }
 
     /// An open vessel with water stays out of the bag, an empty one goes.

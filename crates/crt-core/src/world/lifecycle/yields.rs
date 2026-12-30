@@ -10,11 +10,13 @@ pub(super) use amounts::Condition;
 pub(in crate::world) use amounts::Hands;
 pub(super) use amounts::{damage_level, death_damage};
 
+use super::dissection::{FAULT_NONSTERILE, FAULT_SALVAGED};
 use super::{ButcheryReport, Corpse, Monster, World, MOVES_PER_TURN};
 use crate::{
     character::{MoraleGain, MoraleSubject},
     crafting::RecipeCatalog,
     random::Random,
+    world::gates,
     FieldKind, MonsterDefinition, Part, Point, SpawnKind, Yield,
 };
 use amounts::range;
@@ -377,8 +379,8 @@ impl World<'_> {
     }
 
     /// Extract bionic entries from `body` via `ACT_DISSECT`. Intact CBMs
-    /// receive `fault_bionic_nonsterile` and `fault_bionic_salvaged`; failed
-    /// or `BIONIC_FAULTY` implants become `burnt_out_bionic` without faults.
+    /// receive `fault_bionic_nonsterile`; failed or `BIONIC_FAULTY` implants
+    /// become `burnt_out_bionic` without faults.
     pub(super) fn take_bionics(
         &mut self,
         body: &Corpse,
@@ -434,9 +436,12 @@ impl World<'_> {
                         if success && !faulty {
                             if let Some(kind) = data.item_kind(&item_id) {
                                 let id = self.insert_items(kind, 1, Some(at))?;
+                                let salvaged = !self.in_wave(gates::ITEMS_CBM_FAULTS);
                                 self.update_item_state(id, |s| {
-                                    s.faults.insert("fault_bionic_nonsterile".into());
-                                    s.faults.insert("fault_bionic_salvaged".into());
+                                    s.faults.insert(FAULT_NONSTERILE.into());
+                                    if salvaged {
+                                        s.faults.insert(FAULT_SALVAGED.into());
+                                    }
                                 })?;
                                 out.push(id);
                             }

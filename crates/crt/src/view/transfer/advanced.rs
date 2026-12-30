@@ -9,6 +9,7 @@ use crate::{
 };
 use crt_core::{gates, PlaceLoad};
 use serde::Serialize;
+use unicode_width::UnicodeWidthStr;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct TransferView {
@@ -18,6 +19,9 @@ pub(crate) struct TransferView {
     /// The order of each pane.
     pub sorts: [String; 2],
     pub loads: [PlaceLoad; 2],
+    /// Both panes in words, for the terminal.
+    #[serde(skip)]
+    pub heads: [String; 2],
     pub other: Vec<Vec<String>>,
     pub other_filter: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -62,6 +66,31 @@ fn liters(ml: u64) -> String {
             format!("{}.{}", tenths / 10, tenths % 10)
         }
     }
+}
+
+/// Where a pane is and what it holds, of what it can hold.
+fn pane_heads(labels: &[String; 2], loads: &[PlaceLoad; 2], language: Language) -> [String; 2] {
+    let sides = [("왼쪽", "Left"), ("오른쪽", "Right")].map(|(ko, en)| language.text(ko, en));
+    let pad = |text: &str, all: [&str; 2]| {
+        let most = all.map(UnicodeWidthStr::width).into_iter().max();
+        " ".repeat(most.unwrap_or(0) - text.width())
+    };
+    let of = |now: String, limit: Option<String>| match limit {
+        Some(limit) => format!("{now}/{limit}"),
+        None => now,
+    };
+    [0, 1].map(|i| {
+        let load = &loads[i];
+        format!(
+            "{}{}  {}{}  {} kg  {} L",
+            sides[i],
+            pad(sides[i], sides),
+            labels[i],
+            pad(&labels[i], [&labels[0], &labels[1]]),
+            of(kilograms(load.weight_mg), load.capacity_mg.map(kilograms)),
+            of(liters(load.volume_ml), load.capacity_ml.map(liters)),
+        )
+    })
 }
 
 fn order_name(sort: Sort, language: Language) -> &'static str {
@@ -166,10 +195,12 @@ pub(super) fn list(
         sorts.reverse();
         loads.reverse();
     }
+    let labels = areas.map(|a| area_name(a, language));
     list.transfer = Some(TransferView {
         active: usize::from(panes.right),
         locations: areas.map(Area::key),
-        labels: areas.map(|a| area_name(a, language)),
+        heads: pane_heads(&labels, &loads, language),
+        labels,
         sorts: sorts.map(|sort| order_name(sort, language).to_owned()),
         loads,
         other: rows(game, menu, panes, &nearby, &view, true)

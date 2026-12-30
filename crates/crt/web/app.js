@@ -248,6 +248,10 @@ let tilesetError = null;
 let atlasLoadSeq = 0;
 /** @type {AbortController | null} */
 let atlasAbortController = null;
+/** The pictures that the pack on the map still loads. @type {AbortController | null} */
+let picturesAbortController = null;
+/** Whether the banner tells about pictures for the next frame. */
+let picturesBanner = false;
 /** @type {number | null} */
 let strideTimer = null;
 /** When the last stride was sent, or the route was started. */
@@ -589,6 +593,7 @@ function scheduleRender(map = true) {
       still: calmMotion?.matches === true,
       nowMs,
     });
+    followPictures();
     // Fire, water and rain move on while the player looks at the map.
     if (renderer.moving && snapshot?.map && idleTimer === null) {
       idleTimer = window.setTimeout(() => {
@@ -936,6 +941,7 @@ async function loadTileset(name) {
   }
   const controller = new AbortController();
   atlasAbortController = controller;
+  renderer.coming = null;
   const seq = ++atlasLoadSeq;
   tilesetLoading = true;
   loadingTilesetName = chosen;
@@ -946,37 +952,68 @@ async function loadTileset(name) {
   try {
     const atlas = await TileAtlas.load(chosen, {
       signal: controller.signal,
-      onProgress: (done, total) => {
-        if (seq !== atlasLoadSeq || controller.signal.aborted) return;
-        setStatusBanner(
-          ko
-            ? `타일셋 로딩 중: ${chosen} (${done}/${total})`
-            : `Loading tileset: ${chosen} (${done}/${total})`,
-        );
+      onPicture: (needed, error) => {
+        if (controller.signal.aborted) return;
+        if (error) return failTileset(chosen, error);
+        // The panels hold pictures too: the small map and the chart.
+        const { waits } = (renderer.coming ?? renderer.atlas).pictures;
+        if (needed && !waits) updateUI();
+        else followPictures();
       },
     });
     if (seq !== atlasLoadSeq || controller.signal.aborted) return;
-    atlasAbortController = null;
-    renderer.setAtlas(atlas, prefs.zoom, prefs.zoom_steps);
-    clearHover();
-    prefs.tileset = chosen;
-    storePreferences();
-    tilesetLoading = false;
-    loadingTilesetName = '';
-    if (connected) {
-      setStatusBanner(null);
-    }
+    renderer.coming = atlas;
     updateUI();
   } catch (err) {
     if (seq !== atlasLoadSeq || controller.signal.aborted) return;
+    failTileset(chosen, err);
+  }
+}
+
+/** A pack or one of its pictures cannot be loaded. The pack before stays. */
+function failTileset(name, err) {
+  if (tilesetLoading && loadingTilesetName === name) {
+    atlasAbortController?.abort();
     atlasAbortController = null;
+    renderer.coming = null;
     tilesetLoading = false;
     loadingTilesetName = '';
-    tilesetError = isKorean(activeLang)
-      ? `타일셋 불러오기 실패 (${chosen}): ${err?.message ?? err}`
-      : `Tileset load failed (${chosen}): ${err?.message ?? err}`;
-    setStatusBanner(tilesetError, true);
+  }
+  tilesetError = isKorean(activeLang)
+    ? `타일셋 불러오기 실패 (${name}): ${err?.message ?? err}`
+    : `Tileset load failed (${name}): ${err?.message ?? err}`;
+  picturesBanner = false;
+  setStatusBanner(tilesetError, true);
+  updateUI();
+}
+
+/** After a frame: tell what it waits for, or bring the rest of a new pack. */
+function followPictures() {
+  const atlas = renderer.coming ?? renderer.atlas;
+  if (renderer.coming || renderer.held) {
+    if (!connected) return;
+    const { left, total } = atlas.pictures;
+    const count = `${atlas.name} (${total - left.size}/${total})`;
+    picturesBanner = true;
+    setStatusBanner(isKorean(activeLang) ? `타일셋 로딩 중: ${count}` : `Loading tileset: ${count}`);
+    return;
+  }
+  if (tilesetLoading && atlas?.name === loadingTilesetName) {
+    picturesAbortController?.abort();
+    picturesAbortController = atlasAbortController;
+    atlasAbortController = null;
+    clearHover();
+    prefs.tileset = atlas.name;
+    storePreferences();
+    tilesetLoading = false;
+    loadingTilesetName = '';
+    picturesBanner = true;
+    atlas.pictures?.rest();
     updateUI();
+  }
+  if (picturesBanner && connected) {
+    picturesBanner = false;
+    setStatusBanner(null);
   }
 }
 
@@ -1139,6 +1176,7 @@ function showPlayerConflictBanner() {
   if (atlasAbortController) {
     atlasAbortController.abort();
     atlasAbortController = null;
+    renderer.coming = null;
     tilesetLoading = false;
     loadingTilesetName = '';
   }
@@ -1382,6 +1420,8 @@ function handleServerMessage(msg) {
         // The gateway permits built-in canvas glyphs only. Keep the user's
         // local tileset preference intact and never request a sprite sheet.
         atlasAbortController?.abort();
+        picturesAbortController?.abort();
+        renderer.coming = null;
         renderer.atlas = null;
         tilesetLoading = false;
         tilesetError = null;
@@ -1505,6 +1545,7 @@ function endAccess(message) {
   stopEdgeScroll();
   if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
   atlasAbortController?.abort();
+  picturesAbortController?.abort();
   connected = false;
   const socket = ws;
   ws = null;
@@ -2499,6 +2540,12 @@ window.addEventListener('keydown', (ev) => {
 
   if (player && helpOpen && helpKeybindings && captureBindingKey(els.helpModal, ev)) {
     ev.preventDefault();
+    return;
+  }
+  // The windows of this page change the language like the map does.
+  if (ev.key === 'F2' && hasLocalOverlay() && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {
+    ev.preventDefault();
+    if (!ev.repeat) toggleLanguage();
     return;
   }
   const target = ev.target;

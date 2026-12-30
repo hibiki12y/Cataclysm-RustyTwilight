@@ -453,9 +453,9 @@ impl<'a> World<'a> {
         let ammo = target_ammo.and_then(|a| data.item_kind(a));
         let finished_wait = self.tracks_transform_age(self.items.batch(id)?.1.kind)
             && !self.tracks_transform_age(to);
-        let batch = self.items.isolate(id);
+        let from = self.items.isolate(id).kind;
+        let batch = self.items.retype(id, to);
         let carried = batch.position.is_none();
-        let from = std::mem::replace(&mut batch.kind, to);
         if finished_wait {
             batch.born_at = 0;
         }

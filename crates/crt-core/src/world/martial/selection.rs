@@ -1,6 +1,6 @@
 //! Automatic attacks draw after the actual hit and critical rolls. No menu,
 //! preview, failed action or legacy campaign consumes a selection roll.
-use super::{ensure, Context, Deserialize, Result, Serialize, Technique, World};
+use super::{ensure, gates, Context, Deserialize, Result, Serialize, Technique, World};
 use crate::{random::Random, MeleeAttack};
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -27,10 +27,8 @@ impl<'a> World<'a> {
             "selection requires new martial techniques"
         );
         let rules = self.map.catalog().technique_selection_hash()?;
-        self.arts.as_mut().expect("martial arts").selection = Some(Selection {
-            rules,
-            automatic: false,
-        });
+        let automatic = self.in_wave(gates::COMBAT_AUTO_TECHNIQUES);
+        self.arts.as_mut().expect("martial arts").selection = Some(Selection { rules, automatic });
         Ok(())
     }
 

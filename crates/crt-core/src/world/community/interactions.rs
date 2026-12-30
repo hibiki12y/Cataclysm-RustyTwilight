@@ -369,6 +369,40 @@ impl World<'_> {
             })
     }
 
+    /// Whether direct Follow orders require the resident to already be an ally.
+    /// In Bright Nights, recruitment happens through dialogue (`talk_function::follow`)
+    /// or mission scripts; legacy valley campaigns keep direct menu recruitment.
+    pub fn follow_requires_ally(&self) -> bool {
+        self.in_wave(gates::NPC_FOLLOW_ALLY) && self.map.native.is_some()
+    }
+
+    /// Whether the survivor menu can order this resident to follow.
+    pub fn can_order_follow(&self, id: u32) -> bool {
+        let Some(npc) = self.npc(id) else {
+            return false;
+        };
+        npc.alive() && !npc.hostile && (!self.follow_requires_ally() || self.is_ally(npc))
+    }
+
+    /// Apply BN `talk_function::follow` (recruit into the party and set `Duty::Follow`)
+    /// or resume following for an already-recruited ally.
+    pub(super) fn recruit_follow(&mut self, id: u32) -> Result<()> {
+        let faction = self.npc(id).expect("registered").faction.clone();
+        ensure!(
+            self.reputation(&faction).is_some_and(|r| r.likes >= 0),
+            "faction distrusts you"
+        );
+        self.end_labor(id);
+        let returns = self.is_ally(self.npc(id).expect("registered"));
+        self.change_company(id, Phase::Recruit);
+        self.clear_orders_on_leave(id);
+        self.npc_mut(id).duty = Duty::Follow;
+        if returns {
+            self.greet_next(id, "TALK_FRIEND");
+        }
+        Ok(())
+    }
+
     /// Execute on a staging copy so a missing second ingredient, a full
     /// output stack or a rejected trade cannot consume an item or a turn.
     pub fn interact_npc(&mut self, id: u32, action: NpcAction) -> Result<NpcReport> {
@@ -390,6 +424,15 @@ impl World<'_> {
                 ..NpcReport::default()
             });
         }
+        let trades = match &action {
+            NpcAction::Buy(_) | NpcAction::Sell(_) => true,
+            NpcAction::Barter { lesson, .. } => lesson.is_none(),
+            _ => false,
+        };
+        ensure!(
+            !trades || self.can_trade(id),
+            "this survivor does not trade"
+        );
         let settles = matches!(
             action,
             NpcAction::Accept
@@ -557,25 +600,22 @@ impl World<'_> {
                 }
             }
             NpcAction::Follow => {
-                ensure!(
-                    self.reputation(&faction).is_some_and(|r| r.likes >= 0),
-                    "faction distrusts you"
-                );
-                let returns = self.is_ally(self.npc(id).expect("registered"));
-                self.change_company(id, Phase::Recruit);
-                self.clear_orders_on_leave(id);
-                self.npc_mut(id).duty = Duty::Follow;
-                if returns {
-                    self.greet_next(id, "TALK_FRIEND");
+                if self.follow_requires_ally() {
+                    ensure!(
+                        self.is_ally(self.npc(id).expect("registered")),
+                        "recruit this survivor first"
+                    );
                 }
+                self.recruit_follow(id)?;
             }
             NpcAction::Guard => {
-                if self.is_ally(self.npc(id).expect("registered")) {
+                let ally = self.is_ally(self.npc(id).expect("registered"));
+                if ally {
                     self.greet_next(id, "TALK_FRIEND_GUARD");
                 }
                 self.change_company(id, Phase::StopEscort);
                 let at = self.npc(id).expect("registered").position;
-                if self.orders_enabled() {
+                if self.orders_enabled() && (ally || !self.follow_requires_ally()) {
                     self.set_order_place(id, Some(at));
                     self.set_order_rest(id, None);
                 }

@@ -1397,8 +1397,21 @@ pub(crate) fn rows(list: &ListPanel, cols: u16, rows: u16) -> Vec<Row> {
     detail.truncate(most);
     let below = below(list, width);
     let asked = whole_question(list, width);
+    // The pane that the keys move is marked.
+    let panes = list.transfer.iter().flat_map(|panes| {
+        panes.heads.iter().enumerate().map(|(i, head)| {
+            let (mark, color) = if i == panes.active {
+                ('>', PALE)
+            } else {
+                (' ', DIM)
+            };
+            let head = fit_name(&format!(" {mark} {head}"), usize::from(cols));
+            text_row(line(head, Some(color)))
+        })
+    });
+    let panes: Vec<_> = panes.collect();
     let room = usize::from(rows)
-        .saturating_sub(1.max(asked.len()) + full.len() + detail.len() + below.len())
+        .saturating_sub(1.max(asked.len()) + panes.len() + full.len() + detail.len() + below.len())
         .max(1);
     let start = chosen
         .unwrap_or(0)
@@ -1442,6 +1455,7 @@ pub(crate) fn rows(list: &ListPanel, cols: u16, rows: u16) -> Vec<Row> {
     };
     title
         .into_iter()
+        .chain(panes)
         .chain(empty)
         .chain(entries)
         .chain(
@@ -1522,6 +1536,18 @@ impl View {
                 " Enter 완료   Backspace 한 글자 삭제   Esc 취소",
                 " Enter done   Backspace erase   Esc cancel",
             )
+        } else if game
+            .panel()
+            .is_some_and(|menu| menu.id == crate::view::help::PANEL.id)
+        {
+            if game.panel().is_some_and(|menu| !menu.pages.is_empty()) {
+                tr(" Esc 뒤로", " Esc back")
+            } else {
+                tr(
+                    " ↑↓ a-r/1-5  / 검색  F1 행동  Esc 닫기",
+                    " ↑↓ a-r/1-5  / filter  F1 menu  Esc close",
+                )
+            }
         } else if game
             .panel()
             .is_some_and(|menu| menu.id == crate::controls::sleep::PANEL.id)

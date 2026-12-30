@@ -1,6 +1,5 @@
-//! Dissecting corpses to recover bionics (`ACT_DISSECT`), bleeding corpses
-//! (`ACT_BLEED`, `BLED`), and resetting `fault_bionic_salvaged` using BN's
-//! `mend_fault_bonic_salvaged_reset` requirements.
+//! Dissecting corpses to recover bionics (`ACT_DISSECT`) and bleeding corpses
+//! (`ACT_BLEED`, `BLED`).
 
 use super::{
     butchery::{gone, named, words},
@@ -10,16 +9,15 @@ use super::{
 use crate::{
     gates,
     work::{Activity, Answer, Choice, Finish, Job, Order, Plan, Target, Words, Work, Worker},
-    MOVES_PER_TURN,
 };
 use anyhow::{ensure, Context, Result};
 
-/// BN `fault_bionic_salvaged` reset duration: 45 minutes.
-const RESET_MOVES: u32 = 45 * 60 * MOVES_PER_TURN;
 /// BN `butcher_time_to_cut` base moves per size rank (tiny to huge).
 const BASE_MOVES: [u32; 5] = [15_000, 30_000, 45_000, 60_000, 180_000];
-const FAULT_NONSTERILE: &str = "fault_bionic_nonsterile";
-const FAULT_SALVAGED: &str = "fault_bionic_salvaged";
+/// The CBM must be sterilized before it can be installed.
+pub(in crate::world) const FAULT_NONSTERILE: &str = "fault_bionic_nonsterile";
+/// Obsolete in BN and never cleared. Games of release 0.214.0 still add it.
+pub(in crate::world) const FAULT_SALVAGED: &str = "fault_bionic_salvaged";
 
 const DISSECT_ACTIVITY: Activity = Activity {
     id: "ACT_DISSECT",
@@ -280,63 +278,8 @@ fn check_job(w: &World<'_>, work: &Work) -> Result<()> {
 }
 
 impl World<'_> {
-    /// Reset `fault_bionic_salvaged` on a recovered CBM using BN's
-    /// `mend_fault_bonic_salvaged_reset` requirements (`mechanics: 3`,
-    /// `electronics: 2`, `firstaid: 4`, `WRENCH_FINE: 1`, `SCREW_FINE: 1`,
-    /// 45 minutes). Keeps `fault_bionic_nonsterile` until sterilized.
-    pub fn reset_salvaged_bionic(&mut self, id: u64) -> Result<()> {
-        ensure!(
-            self.in_wave(gates::ITEMS_DISSECTION),
-            "bionic fault reset is not enabled"
-        );
-        ensure!(self.hp > 0, "only the living can reset a bionic");
-        let it = self.instance(id).context("missing bionic item")?;
-        ensure!(it.position.is_none(), "pick the bionic up first");
-        ensure!(
-            self.faults_of(id).contains(FAULT_SALVAGED),
-            "bionic does not have fault_bionic_salvaged"
-        );
-        ensure!(
-            self.skill("mechanics") >= 3
-                && self.skill("electronics") >= 2
-                && self.skill("firstaid") >= 4,
-            "insufficient skills to reset bionic"
-        );
-        let recipes = self.map().catalog().recipe_catalog()?;
-        ensure!(
-            self.has_quality_in_reach(recipes, "WRENCH_FINE", 1)
-                && self.has_quality_in_reach(recipes, "SCREW_FINE", 1),
-            "missing WRENCH_FINE or SCREW_FINE tool"
-        );
-        let mut next = self.clone();
-        let cost = next.elapsed_cost(RESET_MOVES);
-        next.work(cost)?;
-        if next.hp > 0 && next.instance(id).is_some() {
-            next.update_item_state(id, |s| {
-                s.faults.remove(FAULT_SALVAGED);
-            })?;
-        }
-        *self = next;
-        Ok(())
-    }
-
-    fn has_quality_in_reach(
-        &self,
-        recipes: &crate::crafting::RecipeCatalog,
-        quality: &str,
-        min_level: i16,
-    ) -> bool {
-        self.instances()
-            .filter(|it| self.usable_here(it.id, it.position))
-            .any(|it| {
-                recipes
-                    .quality(self.item_id(it.kind), quality)
-                    .is_some_and(|level| level >= min_level)
-            })
-    }
-
     /// True if `id` carries `fault_bionic_salvaged` or `fault_bionic_nonsterile`.
-    pub fn has_bionic_fault(&self, id: u64) -> bool {
+    pub(in crate::world) fn has_bionic_fault(&self, id: u64) -> bool {
         let faults = self.faults_of(id);
         faults.contains(FAULT_SALVAGED) || faults.contains(FAULT_NONSTERILE)
     }

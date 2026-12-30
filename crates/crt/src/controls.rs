@@ -81,7 +81,7 @@ use anyhow::{bail, ensure, Context, Result};
 use crt_core::character::{MoraleSource, Training};
 use crt_core::{
     vehicles::{DoorRefusal, SeatRefusal},
-    Action, BodyPart, Direction, DropNote, Item, Outcome, World,
+    Action, BodyPart, Direction, DropNote, Item, Outcome, PickupGear, World,
 };
 
 use crate::{
@@ -931,7 +931,14 @@ impl<'a> Session<'a> {
                 self.commit(Told::Pace { again: changes > 1 });
                 return;
             }
+            // The pickup before a use takes no moves.
+            let for_use = matches!(action, Action::EquipPickup(_, PickupGear::Use))
+                && matches!(
+                    outcome,
+                    Outcome::PickedUp(_) | Outcome::Wielded(_) | Outcome::Worn(_)
+                );
             let record_result = cost != 0
+                || for_use
                 || matches!(
                     outcome,
                     Outcome::Dropped(_)
@@ -1334,6 +1341,12 @@ impl<'a> Session<'a> {
 
     /// A stopped scenario step has no action to report. Keep the warning
     /// with other free observations, including its repeat count.
+    /// Whether the safe mode keeps a survivor of a scenario from walking.
+    pub(crate) fn safe_mode_warns(&self) -> bool {
+        self.mission.world.scenario_origin().is_some()
+            && self.safe_mode.threat(&self.mission).is_some()
+    }
+
     fn safe_mode_stops_step(&mut self) -> bool {
         let Some(message) = self.safe_mode.check_step(&self.mission) else {
             return false;
@@ -1509,6 +1522,12 @@ impl<'a> Session<'a> {
             {
                 return self.scenario_action("pickup");
             }
+            // BN's `chat`. Older games and replays keep C for a door.
+            (true, Mode::Move, 'C')
+                if matches!(origin, KeyOrigin::Player) && (bn::chat::CHAT.available)(self) =>
+            {
+                return self.open_panel(bn::chat::CHAT.id);
+            }
             (true, Mode::Move, 'g') => ',',
             (true, Mode::Move, '>') => '[',
             (true, Mode::Move, '<') => ']',
@@ -1617,6 +1636,9 @@ impl<'a> Session<'a> {
             return self.rest_key(key, origin);
         }
         if self.mission.campaign.is_some() && self.mode == Mode::Move {
+            if key == '^' && self.mission.world.senses_enabled() && !self.mission.world.has_lamp() {
+                return self.switch_light();
+            }
             if self.mission.world.senses_enabled() && matches!(key, '^' | '&') {
                 self.act(
                     key,

@@ -2,7 +2,7 @@
 //! `post_action`, read from the state) and the keys that they name.
 use std::collections::BTreeSet;
 
-use crt_core::{Item, Point};
+use crt_core::{gates, Item, Outcome, Point};
 
 use super::{Mode, Session};
 use crate::view::{
@@ -66,7 +66,7 @@ impl Session<'_> {
         };
         let mut found = vec![&text::INTRO, &text::MOVE, &text::LOOK];
 
-        if mission.in_basement() && !world.light_on() {
+        if mission.in_basement() && !world.carries_light() {
             found.push(
                 if world.instances().any(|it| {
                     it.position.is_none() && data.item_id(it.kind).starts_with("flashlight")
@@ -176,14 +176,20 @@ impl Session<'_> {
                 found.push(&text::GUN_FIRE);
             }
         }
+        let doses = [
+            ("codeine", &text::TOOK_PAINKILLER),
+            ("cig", &text::TOOK_CIG),
+            ("water", &text::DRANK_WATER),
+        ];
+        let by_dose = world.in_wave(gates::MISC_TUTORIAL_DOSES);
+        if let Some((Outcome::Consumed(kind), _)) = mission.last.filter(|_| by_dose) {
+            let kind = data.item_id(kind);
+            found.extend(doses.iter().filter(|d| d.0 == kind).map(|d| d.1));
+        }
         // Used up on the ground floor, where all of these start.
         if !mission.in_basement() {
-            for (id, lesson) in [
-                ("codeine", &text::TOOK_PAINKILLER),
-                ("cig", &text::TOOK_CIG),
-                ("water", &text::DRANK_WATER),
-                ("bubblewrap", &text::ACT_BUBBLEWRAP),
-            ] {
+            let doses = doses.into_iter().filter(|_| !by_dose);
+            for (id, lesson) in doses.chain([("bubblewrap", &text::ACT_BUBBLEWRAP)]) {
                 let before = self
                     .initial
                     .world
@@ -247,7 +253,7 @@ impl Session<'_> {
     pub(crate) fn lesson_keys(&mut self) -> Keys {
         let mut keys = Keys::new();
         let table = [
-            ("wait", Mode::Move, "Wait"),
+            ("wait", Mode::Move, "Pause"),
             ("open", Mode::Move, "Open door"),
             ("shut", Mode::Move, "Close door"),
             ("nearby", Mode::Move, "Nearby"),

@@ -1,6 +1,5 @@
-//! Dissecting corpses for bionics (`ACT_DISSECT`), bleeding corpses
-//! (`ACT_BLEED`, `BLED`), and resetting `fault_bionic_salvaged` using BN's
-//! `mend_fault_bonic_salvaged_reset` requirements.
+//! Dissecting corpses for bionics (`ACT_DISSECT`) and bleeding corpses
+//! (`ACT_BLEED`, `BLED`).
 
 use std::{path::Path, sync::OnceLock};
 
@@ -118,9 +117,8 @@ fn bleed_marks_bled_drops_blood_and_refuses_second_bleed() {
 }
 
 /// Dissecting a `bionic_group` corpse (`mon_broken_cyborg`) removes the whole
-/// corpse, recovers at least one intact `BIONIC_ITEM` carrying both
-/// `fault_bionic_nonsterile` and `fault_bionic_salvaged` (refused for install)
-/// at high skill, and produces `burnt_out_bionic` (no faults) on low-skill failure.
+/// corpse, recovers at least one intact `BIONIC_ITEM` that carries only
+/// `fault_bionic_nonsterile` (refused for install) at high skill, and produces `burnt_out_bionic` (no faults) on low-skill failure.
 #[test]
 fn dissect_removes_corpse_and_marks_recovered_bionics() {
     let mut w = world(
@@ -151,8 +149,7 @@ fn dissect_removes_corpse_and_marks_recovered_bionics() {
         {
             intact += 1;
             let faults = w.faults_of(it.id);
-            assert!(faults.contains("fault_bionic_nonsterile"));
-            assert!(faults.contains("fault_bionic_salvaged"));
+            assert!(faults.iter().eq(["fault_bionic_nonsterile"]));
             assert!(w.implant_item(it.id).is_none());
         }
     }
@@ -185,75 +182,10 @@ fn dissect_removes_corpse_and_marks_recovered_bionics() {
     );
 }
 
-/// A recovered `BIONIC_ITEM` carrying `fault_bionic_salvaged` is refused for
-/// installation, retains its fault across snapshot save/reload, refuses reset
-/// without BN skills/tools, and clears only `fault_bionic_salvaged` after 45m
-/// when reset with `mechanics: 3`, `electronics: 2`, `firstaid: 4`,
-/// `WRENCH_FINE: 1` and `SCREW_FINE: 1`.
+/// Earlier waves do not expose `dissect` or `bleed` jobs.
 #[test]
-fn salvaged_bionic_refuses_install_persists_and_resets_with_bn_requirements() {
-    // Missing skills/tools refuses reset.
-    let mut low = world(Wave::CURRENT, &["wrench"], &[]);
-    low.enable_injuries().unwrap();
-    low.enable_surgery(&[], 0, 8).unwrap();
-    let cbm = low
-        .give_starting_item(data().item_kind("bio_power_storage").unwrap())
-        .unwrap();
-    low.update_item_state(cbm, |s| {
-        s.faults.insert("fault_bionic_nonsterile".into());
-        s.faults.insert("fault_bionic_salvaged".into());
-    })
-    .unwrap();
-    assert!(low.has_bionic_fault(cbm));
-    assert!(low.implant_item(cbm).is_none());
-    assert!(low.reset_salvaged_bionic(cbm).is_err());
-
-    // Faults persist across snapshot save/reload.
-    let snap = low.snapshot().unwrap();
-    let mut restored = world(Wave::CURRENT, &["wrench"], &[]);
-    restored.enable_injuries().unwrap();
-    restored.enable_surgery(&[], 0, 8).unwrap();
-    restored
-        .restore_snapshot(&snap, |_| unreachable!())
-        .unwrap();
-    assert!(restored.faults_of(cbm).contains("fault_bionic_salvaged"));
-    assert!(restored.faults_of(cbm).contains("fault_bionic_nonsterile"));
-    assert!(restored.implant_item(cbm).is_none());
-
-    // Full BN requirements clear `fault_bionic_salvaged` in 45m and keep `nonsterile`.
-    let mut ok = world(
-        Wave::CURRENT,
-        &["large_repairkit"],
-        &[("mechanics", 3), ("electronics", 2), ("firstaid", 4)],
-    );
-    ok.enable_injuries().unwrap();
-    ok.enable_surgery(&[], 0, 8).unwrap();
-    let cbm = ok
-        .give_starting_item(data().item_kind("bio_power_storage").unwrap())
-        .unwrap();
-    ok.update_item_state(cbm, |s| {
-        s.faults.insert("fault_bionic_nonsterile".into());
-        s.faults.insert("fault_bionic_salvaged".into());
-    })
-    .unwrap();
-    let before = ok.elapsed_moves();
-    ok.reset_salvaged_bionic(cbm).unwrap();
-    assert_eq!(ok.elapsed_moves() - before, 45 * 60 * 100);
-    assert!(!ok.faults_of(cbm).contains("fault_bionic_salvaged"));
-    assert!(ok.faults_of(cbm).contains("fault_bionic_nonsterile"));
-    // Still refused for install until sterilized.
-    assert!(ok.implant_item(cbm).is_none());
-}
-
-/// Earlier waves do not expose `dissect` or `bleed` jobs and refuse
-/// `reset_salvaged_bionic`.
-#[test]
-fn earlier_wave_gates_dissection_and_bionic_reset() {
-    let mut w = world(Wave::of_release("0.209.0").unwrap(), &["scalpel"], &[]);
-    let cbm = w
-        .give_starting_item(data().item_kind("bio_power_storage").unwrap())
-        .unwrap();
-    assert!(w.reset_salvaged_bionic(cbm).is_err());
+fn earlier_wave_gates_dissection() {
+    let w = world(Wave::of_release("0.209.0").unwrap(), &["scalpel"], &[]);
     assert!(!w
         .work_offers(Worker::Survivor, &Target::Corpse(0))
         .iter()
