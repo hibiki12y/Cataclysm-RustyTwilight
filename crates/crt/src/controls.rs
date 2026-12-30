@@ -79,7 +79,7 @@ use anyhow::{bail, ensure, Context, Result};
 use crt_core::character::{MoraleSource, Training};
 use crt_core::{
     vehicles::{DoorRefusal, SeatRefusal},
-    Action, BodyPart, Direction, DropNote, Item, Outcome, World,
+    Action, BodyPart, Direction, DropNote, Item, Outcome, PickupGear, World,
 };
 
 use crate::{
@@ -924,7 +924,14 @@ impl<'a> Session<'a> {
                 self.commit(Told::Pace { again: changes > 1 });
                 return;
             }
+            // The pickup before a use takes no moves.
+            let for_use = matches!(action, Action::EquipPickup(_, PickupGear::Use))
+                && matches!(
+                    outcome,
+                    Outcome::PickedUp(_) | Outcome::Wielded(_) | Outcome::Worn(_)
+                );
             let record_result = cost != 0
+                || for_use
                 || matches!(
                     outcome,
                     Outcome::Dropped(_)

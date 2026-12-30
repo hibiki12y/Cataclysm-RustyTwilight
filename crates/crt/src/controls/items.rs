@@ -338,7 +338,10 @@ impl ItemMenu {
             return None;
         }
         let rows = self.rows(world, mode);
-        let it = rows[self.index(&rows)?];
+        let it = match self.index(&rows) {
+            Some(index) => rows[index],
+            None => self.named_cargo(world, mode)?,
+        };
         let action = match (mode, self.aiming, key) {
             (Mode::Nearby, false, '.') => Action::Pickup(it.id),
             (Mode::Nearby, false, key) => {
@@ -390,6 +393,11 @@ impl ItemMenu {
         };
         let source: Box<dyn Iterator<Item = ItemInstance> + '_> = if self.compare.is_some() {
             Box::new(comparison::candidates(world).into_iter())
+        } else if matches!(
+            self.selector,
+            Some(selector::Selector::Apply | selector::Selector::Wield)
+        ) {
+            Box::new(world.instances().chain(world.cargo_in_reach()))
         } else {
             Box::new(world.instances())
         };
@@ -445,6 +453,15 @@ impl ItemMenu {
             items.sort_by_cached_key(|it| selector::group(world, *it));
         }
         items
+    }
+
+    /// A command of the ground list can also name a piece of cargo in reach,
+    /// which only the lists of BN show.
+    fn named_cargo(&self, world: &World, mode: Mode) -> Option<ItemInstance> {
+        let id = self.id.filter(|_| mode == Mode::Nearby)?;
+        world
+            .cargo_item(id)
+            .filter(|_| world.reach_square(id).is_some())
     }
 
     pub fn index(&self, rows: &[ItemInstance]) -> Option<usize> {
@@ -757,7 +774,9 @@ impl Session<'_> {
             match origin {
                 super::KeyOrigin::Replay => {
                     if let Some(gear) = pickup::recorded_gear(world, key) {
-                        return self.request_item(key, Action::EquipPickup(selected()?.id, gear));
+                        let cargo = self.menu.named_cargo(world, self.mode);
+                        let it = cargo.map_or_else(selected, Ok)?;
+                        return self.request_item(key, Action::EquipPickup(it.id, gear));
                     }
                 }
                 super::KeyOrigin::Player if key == '.' && self.mission.asks_at_pickup() => {

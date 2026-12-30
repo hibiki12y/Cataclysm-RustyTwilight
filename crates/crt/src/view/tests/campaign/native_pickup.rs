@@ -114,6 +114,34 @@ fn a_drink_in_the_hands_gets_its_place_before_a_pickup() {
     }
 }
 
+/// What: with wine in the hands, `w` in the pickup window asks about the glass
+/// first and then takes the knife from the floor.
+/// Why: the knife goes straight into the hands now, and the wine must not be
+/// lost at the feet unasked.
+/// How: load the question, pour the wine out to the east, and replay the
+/// records.
+#[test]
+fn a_drink_in_the_hands_gets_its_place_before_the_floor() {
+    let start = || {
+        let glass = json!({"typeid":"glass","contents":{"items":[
+            {"typeid":"wine_noir","charges":10}]}});
+        let gear = json!({"weapon":glass,"worn":[{"typeid":"backpack"}]});
+        survivor(gear, json!([{"typeid":"pockknife"}]))
+    };
+    let mut game = start();
+    let (knife, glass) = (one(&game, "pockknife"), held(&game).unwrap());
+    press(&mut game, "gw");
+    shows(&game, &[("내려놓습니까?", "Stop wielding")]);
+    assert_eq!(held(&game), Some(glass));
+    let mut game = reloaded(&game);
+    press(&mut game, "1g6");
+    assert_eq!(held(&game), Some(knife));
+    assert_eq!(charges(&game, glass), 0);
+    let glass = game.mission.world.instance(glass).unwrap();
+    assert_eq!(glass.position, None);
+    replays(&game, start());
+}
+
 /// What: a survivor of BN who holds a jacket, a sandwich or a book still
 /// holds it after the import and after a save.
 /// Why: the import put on the jacket or left the others in the bag, since

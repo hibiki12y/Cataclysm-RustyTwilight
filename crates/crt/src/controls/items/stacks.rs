@@ -58,7 +58,11 @@ impl ItemStack {
 
     pub(crate) fn dimensions(&self, world: &World) -> (u64, u64) {
         self.items.iter().fold((0, 0), |(mg, ml), &it| {
-            let (weight, volume) = world.dimensions(it);
+            let (weight, volume) = match world.instance(it.id) {
+                Some(_) => world.dimensions(it),
+                // The world knows what is in a vessel of the cargo.
+                None => world.transfer_dimensions(it.id, world.item_units(it.id)),
+            };
             (mg + weight, ml + volume)
         })
     }
@@ -73,10 +77,15 @@ impl ItemStack {
 pub(crate) fn fold(world: &World, items: Vec<ItemInstance>) -> Vec<ItemStack> {
     let mut stacks: Vec<ItemStack> = Vec::with_capacity(items.len());
     for it in items {
+        // A hold is a place of its own, although its items have no square.
+        let place = |it: ItemInstance| match world.instance(it.id) {
+            Some(_) => (false, it.position),
+            None => (true, world.reach_square(it.id)),
+        };
         let equal = |stack: &&mut ItemStack| {
             let other = stack.items[0];
             other.kind == it.kind
-                && other.position == it.position
+                && place(other) == place(it)
                 && !other.equipped
                 && !it.equipped
                 && world.same_inventory_line(other.id, it.id)

@@ -36,6 +36,8 @@ mod food;
 mod found;
 mod gas_mask;
 mod gear_denial;
+#[cfg(test)]
+mod hand_reach_tests;
 mod haul;
 mod holsters;
 pub use holsters::SewSpec;

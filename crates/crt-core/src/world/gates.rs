@@ -152,6 +152,7 @@ pub const ITEMS_GUN_UPKEEP_CLOG: u16 = 3; // I21, I24, I26
 pub const ITEMS_GUN_UPKEEP_REPAIR: u16 = 3; // I21, I24, I26
 pub const ITEMS_GUN_UPKEEP_WEAPONS: u16 = 3; // I21, I24, I26
 pub const ITEMS_FILL_BUCKETS: u16 = OPEN; // allow_bucket of get_remaining_capacity_for_liquid
+pub const ITEMS_HAND_REACH: u16 = OPEN; // item::obtain, avatar::wield and w/W of the pickup list, also from cargo
 pub const ITEMS_HOLSTERS: u16 = 3; // I02
 pub const ITEMS_IMPORT_STATE: u16 = 3; // I20
 pub const ITEMS_LAYER_PENALTY: u16 = 3; // The + of the encumbrance rows

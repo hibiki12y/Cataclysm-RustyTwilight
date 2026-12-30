@@ -80,11 +80,11 @@ pub(crate) const POUR_OUT: PanelDef = PanelDef {
 pub(crate) enum Next {
     /// Put the vessel itself away, or take this carried item in its place.
     Gear(u64),
-    /// Take this garment in hand in its place.
+    /// Take this garment, or a thing in reach, in hand in its place.
     Hold(u64),
     /// Draw from a holster: the row of the use menu.
     Draw(String, u64),
-    /// Hold this item of the ground, which does not fit into the bag.
+    /// Hold this item of the pickup list.
     Pickup(u64),
 }
 
@@ -169,11 +169,18 @@ impl Disposal {
     pub(super) fn valid(&self, game: &Session, menu: &PanelMenu) -> bool {
         let world = &game.mission.world;
         let next = match &self.next {
+            Next::Hold(id) if world.reach_square(*id).is_some() => {
+                world.in_wave(crt_core::gates::ITEMS_HAND_REACH)
+            }
             Next::Gear(id) | Next::Hold(id) => {
                 world.instance(*id).is_some_and(|it| it.position.is_none())
             }
             Next::Draw(_, row) => draws(*row),
-            Next::Pickup(id) => world.pickup_problem(*id).is_some(),
+            Next::Pickup(id) => {
+                world.pickup_problem(*id).is_some()
+                    || world.in_wave(crt_core::gates::ITEMS_HAND_REACH)
+                        && world.reach_square(*id).is_some()
+            }
         };
         let held = world.held_open_drink();
         next && held.is_some_and(|(id, stack)| {
@@ -816,6 +823,9 @@ impl Session<'_> {
                 self.request_item('e', Action::ToggleInstance(id))?;
                 self.settle()?;
                 Ok(())
+            }
+            Next::Hold(id) if self.mission.world.reach_square(id).is_some() => {
+                self.wield_from_ground(id)
             }
             Next::Hold(id) => {
                 if self.mission.world.wield_change(id) == Outcome::Blocked {

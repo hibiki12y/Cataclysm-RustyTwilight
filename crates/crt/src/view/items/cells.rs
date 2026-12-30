@@ -62,13 +62,16 @@ impl View {
                 }),
                 ..Default::default()
             }),
-            "wield" => Box::new(move |it| Cells {
-                denial: world
-                    .wield_check(it.id)
-                    .and_then(Result::err)
-                    .map(|why| self.wield_refusal(world, it, why)),
-                ..Default::default()
-            }),
+            "wield" => {
+                let near = world.with_cargo_at_hand();
+                Box::new(move |it| Cells {
+                    denial: near
+                        .wield_check(it.id)
+                        .and_then(Result::err)
+                        .map(|why| self.wield_refusal(world, it, why)),
+                    ..Default::default()
+                })
+            }
             _ => return None,
         };
         Some(items.iter().map(cells).collect())
