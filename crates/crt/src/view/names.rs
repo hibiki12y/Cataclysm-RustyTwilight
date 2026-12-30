@@ -717,6 +717,7 @@ impl Language {
                 Named::Construction => self.catalog_name_fallback("construction", raw, context),
                 Named::Ammunition => self.creation_fallback("ammunition_type", raw, false),
                 Named::WeaponCategory => self.creation_fallback("weapon_category", raw, false),
+                Named::Species => self.creation_fallback("species", raw, false),
                 // The other screens have the same words for a skill.
                 Named::Skill if matches!(self, Self::Loaded(t) if t.survivor_names) => {
                     match self.skill(id) {
@@ -829,6 +830,17 @@ impl Language {
         }
         let raw = world.faction_name(faction_id);
         self.translate_inline_owned(&raw, None, None, None)
+    }
+
+    /// What a survivor dreams of.
+    pub(crate) fn dream(self, raw: &str) -> String {
+        self.creation_description("dream", raw, None, false)
+    }
+
+    /// The name or the description of a map extra. BN gives some names a
+    /// context, and a note on the map keeps only the text.
+    pub(crate) fn map_extra(self, raw: &str) -> String {
+        self.creation_description("map_extra", raw, Some("map extra"), false)
     }
 
     /// A short text of the data from the loaded files, else from the table.

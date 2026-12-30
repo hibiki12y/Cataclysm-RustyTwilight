@@ -12,6 +12,7 @@ use crate::{
     messages::Message,
     view::{
         marks::Tone,
+        names::said_languages,
         panels::{ListPanel, PanelRow},
         Language,
     },
@@ -407,8 +408,8 @@ impl Session<'_> {
         {
             if let Some(dream) = self.mission.world.last_dream() {
                 if dream.at == self.mission.world.elapsed_moves() {
-                    let ko = format!("꿈: {}", dream.text);
-                    self.tell(Message::new(Tone::Plain, &ko, dream.text));
+                    let [ko, en] = said_languages().map(|language| language.dream(dream.text));
+                    self.tell(Message::new(Tone::Plain, &ko, &en));
                 }
             }
         }

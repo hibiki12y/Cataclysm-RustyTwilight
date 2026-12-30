@@ -56,6 +56,7 @@ fn rows() -> Vec<Row<'static>> {
         ("faction", Named::Faction),
         ("ammunition_type", Named::Ammunition),
         ("weapon_category", Named::WeaponCategory),
+        ("species", Named::Species),
         ("profession", Named::Profession),
         ("scenario", Named::Scenario),
     ] {
@@ -210,10 +211,25 @@ fn rows() -> Vec<Row<'static>> {
     }
     let scores = data.scores_catalog().unwrap();
     for id in scores.statistics() {
-        for text in [true, false].map(|one| scores.statistic_name(id, one).unwrap()) {
-            let show = move |lang: Language| achievements::statistic_name(lang, id, text);
-            all.push(("statistic", text.to_owned(), None, Box::new(show)));
+        // Translations of both forms stand under the text for a single one.
+        let [one, many] = [true, false].map(|one| scores.statistic_name(id, one).unwrap());
+        for (text, count) in [(one, 1), (many, 100)] {
+            let show = move |lang: Language| {
+                achievements::statistic_name(lang, id, [one, text], Some(count))
+            };
+            all.push(("statistic", one.to_owned(), None, Box::new(show)));
         }
+    }
+    for label in data.extra_labels() {
+        for text in [&label.name, &label.description] {
+            let show = move |lang: Language| lang.map_extra(text);
+            let context = Some("map extra".to_owned());
+            all.push(("map_extra", text.clone(), context, Box::new(show)));
+        }
+    }
+    for text in data.dreams().iter().flat_map(|dream| &dream.messages) {
+        let show = move |lang: Language| lang.dream(text);
+        all.push(("dream", text.clone(), None, Box::new(show)));
     }
     for text in data.effect_names() {
         let show = move |lang: Language| effects::data_name(lang, text);
@@ -368,6 +384,23 @@ fn no_name_with_a_korean_translation_stays_english() {
         std::fs::write(path, lines.concat()).unwrap();
     }
     assert!(missing.is_empty(), "{} names: {missing:#?}", missing.len());
+}
+
+/// These groups were English for a long time, as only the test with the MO file
+/// can miss a row and nobody had listed them there. Ask the lookups of the
+/// screens for each text in a Korean browser without language files.
+#[test]
+fn groups_that_were_missed_once_are_korean_without_files() {
+    let bundled = Tongue::bundled_korean();
+    for group in ["dream", "map_extra", "species", "statistic"] {
+        let all: Vec<_> = rows().into_iter().filter(|row| row.0 == group).collect();
+        assert!(all.len() > 20, "{group}: {}", all.len());
+        let english: Vec<_> = (all.iter())
+            .filter(|(_, _, _, show)| show(bundled) == show(Language::En))
+            .map(|(_, text, ..)| text)
+            .collect();
+        assert!(english.is_empty(), "{group}: {english:#?}");
+    }
 }
 
 /// Without the MO file the table itself is checked. A row whose Korean is the

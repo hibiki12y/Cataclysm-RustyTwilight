@@ -1,7 +1,9 @@
 //! The list of BN's achievements. It is read only: reading it costs no time
 //! and is not recorded. The rules are in `world::statistics::goals`.
 
-use crt_core::{gates, Achievement, AchievementState, AchievementView, Comparison, StatisticValue};
+use crt_core::{
+    gates, Achievement, AchievementState, AchievementView, Comparison, Named, StatisticValue,
+};
 
 use super::{look::sheet::SheetLine, panels::ListPanel, panels::PanelRow, Language};
 use crate::controls::{
@@ -166,12 +168,11 @@ fn goals(
                 .sum();
             let count = want.count;
             let kind = match want.species.as_deref() {
-                None => language.text("괴물", "monster").to_owned(),
-                Some("ZOMBIE") => language.text("좀비", "zombie").to_owned(),
-                Some(other) => other.to_lowercase(),
+                None => language.text("괴물", "monster"),
+                Some(id) => language.named(data, Named::Species, id),
             };
             let many = if ko || count == 1 {
-                kind
+                kind.to_owned()
             } else {
                 format!("{kind}s")
             };
@@ -183,10 +184,12 @@ fn goals(
             let text = match (want.op, ko) {
                 (Comparison::Ge, true) => format!("{many} {count}마리 이상 처치{progress}"),
                 (Comparison::Ge, _) => format!("Kill at least {count} {many}{progress}"),
-                (Comparison::Le, true) if count == 0 => format!("{many}를 한 마리도 죽이지 않기"),
+                (Comparison::Le, true) if count == 0 => {
+                    format!("{many}을(를) 한 마리도 죽이지 않기")
+                }
                 (Comparison::Le, _) if count == 0 => format!("Don't kill even a single {many}"),
                 (Comparison::Le, true) => {
-                    format!("{many}를 {count}마리 넘게 죽이지 않기{progress}")
+                    format!("{many}을(를) {count}마리 넘게 죽이지 않기{progress}")
                 }
                 (Comparison::Le, _) => format!("Kill no more than {count} {many}{progress}"),
                 (_, true) => format!("{many} 처치"),
@@ -212,8 +215,9 @@ fn goals(
         };
         let target = want.target.filter(|_| want.op != Comparison::Anything);
         let one = target.map_or(true, |n| n == 1);
-        let name = names.and_then(|n| n.statistic_name(id, one)).unwrap_or(id);
-        let name = statistic_name(language, id, name);
+        let words = [true, one].map(|one| names.and_then(|n| n.statistic_name(id, one)));
+        let count = target.map(i64::unsigned_abs);
+        let name = statistic_name(language, id, words.map(|name| name.unwrap_or(id)), count);
         let text = match (target, ko) {
             (Some(n), _) => format!("{now}/{n} {name}"),
             (None, true) => format!("계기: {name}"),
@@ -225,11 +229,21 @@ fn goals(
     lines
 }
 
-/// The words of a goal for a counted number.
-pub(super) fn statistic_name(language: Language, id: &str, name: &str) -> String {
-    match super::statistics::ROWS.iter().find(|row| row.0 == id) {
-        Some(row) => language.translate_inline_owned(name, None, None, Some(row.1)),
-        None => language.data_text("statistic", name),
+/// The words of a goal for a counted number. `one` is the English text for a
+/// single one, under which every translation stands, and `name` the English
+/// text for this count.
+pub(super) fn statistic_name(
+    language: Language,
+    id: &str,
+    [one, name]: [&str; 2],
+    count: Option<u64>,
+) -> String {
+    let own = super::statistics::ROWS.iter().find(|row| row.0 == id);
+    let table = language.creation_fallback("statistic", one, false);
+    let korean = own.map_or((table != one).then_some(table), |row| Some(row.1));
+    match language.translate_inline_owned(one, None, count, korean) {
+        found if found == one => name.to_owned(),
+        found => found,
     }
 }
 
