@@ -44,6 +44,8 @@ pub(in crate::world) struct NativeStates {
     counters: BTreeSet<u64>,
     conjured: BTreeSet<u64>,
     lit: BTreeSet<u64>,
+    /// A toggle or a mod makes these draw from a UPS.
+    ups: BTreeSet<u64>,
 }
 
 impl NativeStates {
@@ -73,6 +75,11 @@ impl NativeStates {
         } else {
             self.lit.remove(&id);
         }
+        if super::ups::state_draws(state) {
+            self.ups.insert(id);
+        } else {
+            self.ups.remove(&id);
+        }
     }
 
     fn clear_sets(&mut self, id: u64) {
@@ -81,6 +88,7 @@ impl NativeStates {
         self.counters.remove(&id);
         self.conjured.remove(&id);
         self.lit.remove(&id);
+        self.ups.remove(&id);
     }
 
     pub(super) fn get(&self, id: u64) -> Option<&NativeItemState> {
@@ -126,6 +134,11 @@ impl NativeStates {
     /// The ids of items with a remaining non-food timer, in order.
     pub(super) fn ids_with_counter(&self) -> impl Iterator<Item = u64> + '_ {
         self.counters.iter().copied()
+    }
+
+    /// The ids of items that a toggle or a mod connects to a UPS, in order.
+    pub(super) fn ids_on_ups(&self) -> impl Iterator<Item = u64> + '_ {
+        self.ups.iter().copied()
     }
 
     pub(super) fn insert(&mut self, id: u64, state: NativeItemState) {
@@ -181,6 +194,8 @@ impl NativeStates {
             .extend(incoming.conjured.into_iter().map(|id| id + offset));
         self.lit
             .extend(incoming.lit.into_iter().map(|id| id + offset));
+        self.ups
+            .extend(incoming.ups.into_iter().map(|id| id + offset));
         self.entries
             .extend(incoming.entries.into_iter().map(|(id, s)| (id + offset, s)));
     }

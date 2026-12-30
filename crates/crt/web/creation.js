@@ -211,7 +211,10 @@ export class CharacterCreator {
       const shortcut = event.shiftKey && (event.code === 'KeyY' || event.code === 'KeyN');
       if (event.repeat || (composing && !shortcut)) return event.preventDefault();
       const key = resolveGameplayKey(event);
-      if (key === 'Y') yes.click();
+      if (key === 'F2') {
+        event.preventDefault();
+        this.switchLanguage();
+      } else if (key === 'Y') yes.click();
       else if (key === 'N' || key === 'n') no.click();
       else if (key === 'ArrowLeft') yes.focus();
       else if (key === 'ArrowRight') no.focus();
@@ -255,8 +258,10 @@ export class CharacterCreator {
           this.traitFilter = row.points > 0 ? 'positive' : row.points < 0 ? 'negative' : 'neutral';
         }
       }
+      const asking = this.discard.open;
       this.shell();
       this.refresh();
+      if (asking) return this.requestClose();
       this.list?.querySelector('.is-current')?.scrollIntoView({ block: 'nearest' });
       const target = focusId ? document.getElementById(focusId) :
         focus?.matches('.cg-secondary') ? this.right.querySelector('.cg-secondary') : null;

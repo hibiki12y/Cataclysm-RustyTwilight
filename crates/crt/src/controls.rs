@@ -1341,6 +1341,12 @@ impl<'a> Session<'a> {
 
     /// A stopped scenario step has no action to report. Keep the warning
     /// with other free observations, including its repeat count.
+    /// Whether the safe mode keeps a survivor of a scenario from walking.
+    pub(crate) fn safe_mode_warns(&self) -> bool {
+        self.mission.world.scenario_origin().is_some()
+            && self.safe_mode.threat(&self.mission).is_some()
+    }
+
     fn safe_mode_stops_step(&mut self) -> bool {
         let Some(message) = self.safe_mode.check_step(&self.mission) else {
             return false;
@@ -1515,6 +1521,12 @@ impl<'a> Session<'a> {
                 if self.mission.world.manual_pickup() && matches!(origin, KeyOrigin::Player) =>
             {
                 return self.scenario_action("pickup");
+            }
+            // BN's `chat`. Older games and replays keep C for a door.
+            (true, Mode::Move, 'C')
+                if matches!(origin, KeyOrigin::Player) && (bn::chat::CHAT.available)(self) =>
+            {
+                return self.open_panel(bn::chat::CHAT.id);
             }
             (true, Mode::Move, 'g') => ',',
             (true, Mode::Move, '>') => '[',

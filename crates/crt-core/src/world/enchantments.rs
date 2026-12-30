@@ -180,10 +180,8 @@ impl World<'_> {
         mut visit: impl FnMut(u64) -> bool,
     ) -> bool {
         let data = self.map.catalog();
-        for (first, batch) in self.items.carried_batch_entries() {
-            if !data.relic_passives(batch.kind).iter().any(&keep) {
-                continue;
-            }
+        let relics = |kind| data.relic_passives(kind).iter().any(&keep);
+        for (first, batch) in self.items.carried_of(relics) {
             for n in 0..batch.units() {
                 if visit(first + u64::from(n)) {
                     return true;

@@ -399,7 +399,8 @@ mod tests {
         let mut table = Table::new(&game);
         let mut old = Session::new(mission.clone());
         table.type_keys("G.", &mut game);
-        table.press(Input::Esc, &mut game);
+        // As in BN, the next key already pushes or pulls (#177).
+        assert_eq!(game.mode, Mode::Move);
         assert!(game.mission.world.vehicle_grab().is_some());
         old.replay(game.commands()).unwrap();
 

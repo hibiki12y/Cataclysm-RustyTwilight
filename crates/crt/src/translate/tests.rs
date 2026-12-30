@@ -249,3 +249,25 @@ fn screen_text_and_snapshot_names() {
         assert_eq!(name, expected);
     }
 }
+
+/// What: the terminal asks for the Korean names of a world of Bright Nights
+/// without any file. Why: only the web did, so the terminal showed English
+/// names (#167). How: open Korean for such a world and for an older campaign.
+#[test]
+fn worlds_of_bright_nights_have_korean_names_without_files() {
+    use crate::client::tests::{campaign, shelter};
+    let data = &crate::client::tests::checkout().0;
+    let locker = data.furniture("f_locker").unwrap();
+    let old = campaign(Default::default(), None);
+    for (game, bundled) in [(shelter(), true), (old, false)] {
+        let mut all = Languages::new(Path::new(""), None);
+        all.enable_names_of(&game.mission);
+        let (en, _) = all.open(named("en_US"));
+        assert_eq!(en, Language::En);
+        let (ko, _) = all.open(named("ko_KR"));
+        assert_eq!(matches!(ko, Language::Loaded(_)), bundled);
+        if bundled {
+            assert_eq!(ko.terrain_or_furniture_name(locker), "사물함");
+        }
+    }
+}

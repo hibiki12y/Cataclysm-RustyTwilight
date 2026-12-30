@@ -147,6 +147,15 @@ impl FoodClock {
         total
     }
 
+    /// An item that does not age moved, and nothing else changed.
+    fn keep(&mut self, before: (u64, u64), now: (u64, u64)) {
+        if let Some(cache) = &mut self.active_cache {
+            if cache.batches_rev == before {
+                cache.batches_rev = now;
+            }
+        }
+    }
+
     pub(super) fn flush_zone(&mut self, zone: &str) {
         if let Some(cache) = self.parked_cache.get_mut(zone) {
             cache.flush_into(&mut self.parked);
@@ -166,6 +175,14 @@ impl FoodClock {
             cache.flush_into(&mut self.parked);
         }
         self.any_pending_moves = false;
+    }
+}
+
+impl super::Items {
+    pub(super) fn keep_food_clock(&mut self, before: (u64, u64), now: (u64, u64)) {
+        if let Some(clock) = &mut self.food_clock {
+            clock.keep(before, now);
+        }
     }
 }
 
@@ -427,6 +444,13 @@ impl World<'_> {
             }
         }
         entries
+    }
+
+    /// Whether the clock of the food has an entry for this item.
+    pub(super) fn food_in(&self, id: u64, batch: &Batch) -> bool {
+        let mut inside = Vec::new();
+        self.push_aging_inside(id, batch, &mut inside, &mut Vec::new());
+        batch.ages(self) || !inside.is_empty()
     }
 
     /// Use the climate and operating appliances from the beginning of this

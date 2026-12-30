@@ -312,11 +312,12 @@ impl World<'_> {
             q.carried += 1;
         }
         let vessel = if nested {
-            self.items.nested.get_mut(id).expect("nested vessel")
+            let vessel = self.items.nested.get_mut(id).expect("nested vessel");
+            vessel.kind = opened;
+            vessel
         } else {
-            self.items.isolate(id)
+            self.items.retype(id, opened)
         };
-        vessel.kind = opened;
         // Only the age of a liquid is kept behind the seal.
         if preserved && batch.contents.is_some() {
             vessel.born_at += i128::from(self.elapsed_moves);

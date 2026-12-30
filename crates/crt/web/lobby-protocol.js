@@ -209,6 +209,25 @@ export function resolveLobbyKeyAction(event, state = {}) {
   return null;
 }
 
+// The lobby server answers in English. These are its refusals.
+const SERVER_ERRORS_KO = new Map([
+  ['Invalid username or password.', '아이디 또는 비밀번호가 올바르지 않습니다.'],
+  ['Too many failed login attempts. Please wait a moment.', '로그인에 여러 번 실패했습니다. 잠시 후 다시 시도하세요.'],
+  ['That username is already registered.', '이미 등록된 아이디입니다.'],
+  ['Password must be between 4 and 128 characters.', '비밀번호는 4~128자여야 합니다.'],
+  ['Account limit reached.', '더 이상 계정을 만들 수 없습니다.'],
+  ['Too many active sessions.', '접속한 곳이 너무 많습니다.'],
+  ['Sign in to chat in the lobby.', '채팅하려면 로그인하세요.'],
+  ['Message cannot be empty.', '메시지를 입력하세요.'],
+  ['Message is too long (max 300 characters).', '메시지는 300자까지 쓸 수 있습니다.'],
+  ['Please wait before sending another message.', '잠시 후에 다시 보내세요.'],
+]);
+
+/** A refusal of the server in the language of the page. */
+export function serverError(text, lang = 'ko') {
+  return (lang === 'ko' && SERVER_ERRORS_KO.get(text)) || text;
+}
+
 /**
  * Validates a lobby username using the same rules enforced by `auth.rs`.
  * @param {unknown} raw

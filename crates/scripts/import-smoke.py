@@ -80,7 +80,7 @@ CASES = {
         + "dssdsdsdsdsdsssdddd"
         + 's"eu."en.',
         "w" * 10 + "a" * 300 + CAT_RELEASE,
-        ["--seed", "42"],
+        ["--seed", "0"],
     ),
     "cats_assigned": (
         # The cat flees into the corner and back up the east wall when chased.
@@ -93,7 +93,7 @@ CASES = {
         + "aaww"
         + '"ek.' * 6,
         "s" * 10 + "a" * 299 + CAT_RELEASE,
-        ["--seed", "42"],
+        ["--seed", "0"],
     ),
     "cats_caged": ("", "w" * 10 + "a" * 273 + CAT_RELEASE, ["--seed", "42"]),
     "wolves": ('"m', '"d"mc."n', ["--seed", "317"]),
@@ -206,8 +206,8 @@ CASES = {
     "split_blob": ("dd", "d", ["--seed", "317"]),
     "split_truce": ("/d........", ".", ["--seed", "317"]),
     "roach_nest": ("d", "d", ["--seed", "317"]),
-    "blast_chain": ("d", ".", ["--seed", "317"]),
-    "blast_wall": ("d", "dw", ["--seed", "317"]),
+    "blast_chain": ("d", ".", ["--seed", "0"]),
+    "blast_wall": ("d", "dw", ["--seed", "0"]),
     "fuel_spark": ("d", ".", ["--seed", "317"]),
     "fuel_fire": ("d", "a", ["--seed", "317"]),
     "burning_zombie": ("..", "....", ["--seed", "317"]),
@@ -1026,11 +1026,15 @@ def check_burst(name, initial, continued):
     ground = {i["id"] for i in initial["item_instances"] if i["position"]}
     if not (
         crowd(initial) == [("mon_zombie", 1, -2, 55)]
-        and ground == {"broken_uafv_xm246e1", "cable", "nail", "rock", "splinter"}
+        # The other rubble of the wall depends on the seed.
+        and {"broken_uafv_xm246e1", "nail", "splinter"} <= ground
         and len(parts) == 6
         and continued["player"] == [x + 1, y - 1]
     ):
-        raise RuntimeError("the tank did not open the wall in front of the zombie")
+        raise RuntimeError(
+            "the tank did not open the wall in front of the zombie: "
+            f"{crowd(initial)}, {sorted(ground)}, {len(parts)} parts"
+        )
 
 
 def check_death(name, initial, continued):

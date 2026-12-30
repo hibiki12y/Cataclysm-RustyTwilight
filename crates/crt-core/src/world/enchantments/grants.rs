@@ -37,8 +37,8 @@ impl World<'_> {
             return false;
         }
         let data = self.map.catalog();
-        self.items.carried_batch_entries().any(|(_, b)| {
-            data.relic_passives(b.kind)
+        self.items.carries_kind(|kind| {
+            data.relic_passives(kind)
                 .iter()
                 .any(|p| !p.mutations.is_empty())
         })
