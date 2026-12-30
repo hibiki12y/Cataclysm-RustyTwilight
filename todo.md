@@ -2254,8 +2254,8 @@ Rust 1.75.0에서 기본 시험 2,855건을 통과했다. `graphics`와 `lua` �
   - 대상: `components`, `burnt`, `irridation`, `techniques`, `name`, `light`, `snip_id`, `frequency`와 개별 피해·사거리·분산·반동 보너스.
   - CRT: 직접 만든 가역 제작품의 재료 이력만 유지한다. BN 저장의 이 값들은 읽지 않는다.
 - [x] **I21** 남은 결함을 이식한다. BN에는 결함이 16종 있다.
-  - 대상: [엔진 결함](data/json/vehicleparts/faults.json) 9종, [총기](data/json/items/gun/faults_gun.json)의 `fault_gun_clogged`, [생체 장치](data/json/items/faults_bionic.json)의 `fault_bionic_salvaged`.
-  - CRT: 총기 결함 4종과 비멸균 생체 장치만 다룬다.
+  - 대상: [엔진 결함](data/json/vehicleparts/faults.json) 9종, [총기](data/json/items/gun/faults_gun.json)의 `fault_gun_clogged`, [생체 장치](data/json/items/faults_bionic.json)의 `fault_bionic_nonsterile`. `fault_bionic_salvaged`는 BN에서 폐기된 결함이다.
+  - CRT: 총기 결함 4종과 비멸균 생체 장치만 다룬다. 비멸균 장치를 설치할 수 있는 특성(`INFRESIST`)은 읽지 않는다.
   - v0.210.0까지 합친 부분: 총기 수리·개량과 총기 모드 정비, 무기 강화와 부서진 무기의 부품, 총기 막힘, 해부(`items-dissection`), Train 5(`items-engine-faults`).
 - [x] **I22** 물품과 차량의 소유권과 절도를 이식한다 (`items-ownership`).
 - [x] **I23** 사망 전리품의 생성을 BN [`place_items`](src/mapgen/mapgen_constructor.cpp)에 맞춘다.

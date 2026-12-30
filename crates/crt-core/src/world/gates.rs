@@ -129,6 +129,7 @@ pub const F_WORLD_TABLE: u16 = 3; // shared code
 pub const ITEMS_ACTIVE_TOOLS: u16 = 3; // I01
 pub const ITEMS_BUTCHERY_METHODS: u16 = 3; // I18, I19
 pub const ITEMS_BUTCHERY_YIELDS: u16 = 3; // I18, I19
+pub const ITEMS_CBM_FAULTS: u16 = OPEN; // a CBM has only fault_bionic_nonsterile
 pub const ITEMS_CLOTHING_MODS: u16 = 3; // I11
 pub const ITEMS_CONSTRUCTION_LEVELS_RAMPS: u16 = 3; // I13
 pub const ITEMS_CONSTRUCTION_LEVELS_STAIRS: u16 = 3; // I13

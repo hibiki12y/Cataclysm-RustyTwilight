@@ -2,7 +2,14 @@
 //! installation still attaches the module, while a failed removal leaves it
 //! in place. The history lets a fresh campaign verify changes to initial CBMs.
 use super::{Bionic, Bionics, Catalog, ModuleRules, World, MOVES_PER_TURN};
-use crate::{random::Random, BodyPart, Direction, InjuryKind, UseDenial};
+use crate::{
+    random::Random,
+    world::{
+        gates,
+        lifecycle::dissection::{FAULT_NONSTERILE, FAULT_SALVAGED},
+    },
+    BodyPart, Direction, InjuryKind, UseDenial,
+};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -458,6 +465,9 @@ impl<'a> World<'a> {
         self.operations()?.history.last()
     }
     pub fn nonsterile_cbm(&self, id: u64) -> bool {
+        if self.in_wave(gates::ITEMS_CBM_FAULTS) {
+            return self.faults_of(id).contains(FAULT_NONSTERILE);
+        }
         self.operations().is_some_and(|s| {
             !s.sterilized.contains_key(&id)
                 && s.history.iter().any(|r| {
@@ -488,7 +498,9 @@ impl<'a> World<'a> {
             || it.equipped
             || def.kind != "BIONIC_ITEM"
             || self.nonsterile_cbm(id)
-            || self.in_wave(crate::world::gates::ITEMS_DISSECTION) && self.has_bionic_fault(id)
+            || !self.in_wave(gates::ITEMS_CBM_FAULTS)
+                && self.in_wave(gates::ITEMS_DISSECTION)
+                && self.has_bionic_fault(id)
         {
             return None;
         }
@@ -766,11 +778,14 @@ impl<'a> World<'a> {
                 .item_kind(kind)
                 .context("missing recovery item")?;
             let recovered = next.insert_items(item, 1, Some(next.player))?;
-            if next.in_wave(crate::world::gates::ITEMS_DISSECTION)
-                && !b.flags.contains("BIONIC_FAULTY")
-            {
+            if next.in_wave(gates::ITEMS_DISSECTION) && !b.flags.contains("BIONIC_FAULTY") {
+                let fault = if next.in_wave(gates::ITEMS_CBM_FAULTS) {
+                    FAULT_NONSTERILE
+                } else {
+                    FAULT_SALVAGED
+                };
                 next.update_item_state(recovered, |s| {
-                    s.faults.insert("fault_bionic_salvaged".into());
+                    s.faults.insert(fault.into());
                 })?;
             }
             r.recovered = Some(recovered);
