@@ -233,7 +233,12 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
                 "w" => crt_core::PickupGear::Wield,
                 "1" => crt_core::PickupGear::StowAndWield,
                 "2" => crt_core::PickupGear::DropAndWield,
-                _ => bail!("invalid material swap"),
+                // The other answers have their key of the pickup list.
+                _ => key
+                    .parse()
+                    .ok()
+                    .and_then(|key| super::items::pickup::recorded_gear(world, key))
+                    .context("invalid material swap")?,
             };
             let before = world.elapsed_moves();
             let outcome = world.wield_materials(row / 2, amount.parse()?, gear)?;

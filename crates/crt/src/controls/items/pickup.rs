@@ -52,16 +52,46 @@ pub(crate) struct Overflow {
 
 /// The legacy nearby list folds letter case. Give each explicit outcome
 /// its own replay key, keeping the old comma, id and dot unchanged.
-const GEAR_KEYS: [(char, PickupGear); 5] = [
+const GEAR_KEYS: [(char, PickupGear); 6] = [
     ('e', PickupGear::Wear),
     ('x', PickupGear::Wield),
     ('+', PickupGear::StowAndWield),
     ('-', PickupGear::DropAndWield),
+    ('&', PickupGear::WearAndWield),
     ('_', PickupGear::Spill),
 ];
+/// And one for each worn holster that takes the weapon, in their order.
+const HOLSTER_KEYS: [char; 6] = ['#', '%', '<', '>', '^', '$'];
 
-pub(super) fn recorded_gear(key: char) -> Option<PickupGear> {
+fn holsters<'a>(world: &'a World<'_>) -> impl Iterator<Item = (char, u64)> + 'a {
+    let held = world.weapon_instance().into_iter();
+    let worn = held.flat_map(|held| world.worn_holsters_for(held));
+    HOLSTER_KEYS.into_iter().zip(worn)
+}
+
+pub(in crate::controls) fn recorded_gear(world: &World, key: char) -> Option<PickupGear> {
+    if HOLSTER_KEYS.contains(&key) {
+        let holster = holsters(world).find(|h| h.0 == key)?;
+        return Some(PickupGear::HolsterAndWield(holster.1));
+    }
     GEAR_KEYS.iter().find(|p| p.0 == key).map(|p| p.1)
+}
+
+fn gear_record(world: &World, gear: PickupGear) -> Option<char> {
+    if let PickupGear::HolsterAndWield(id) = gear {
+        return holsters(world).find(|h| h.1 == id).map(|h| h.0);
+    }
+    GEAR_KEYS.iter().find(|p| p.1 == gear).map(|p| p.0)
+}
+
+/// An entry of either question.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct GearChoice {
+    pub(crate) key: char,
+    /// None opens the second question, about the weapon.
+    pub(crate) gear: Option<PickupGear>,
+    /// BN shows an impossible answer in grey.
+    pub(crate) enabled: bool,
 }
 
 impl Overflow {
@@ -89,11 +119,14 @@ impl Overflow {
         }
     }
 
-    pub(crate) fn keys(self, world: &World, id: u64) -> Vec<char> {
+    /// The entries of BN `handle_problematic_pickup`, or those of
+    /// `Character::dispose_item`, in their order.
+    pub(crate) fn choices(self, world: &World, id: u64) -> Vec<GearChoice> {
         use PickupGear::*;
-        if self.held != world.weapon_instance()
-            || world.instance(id).and_then(|it| it.position) != Some(self.at)
-        {
+        let Some(item) = world.instance(id) else {
+            return vec![];
+        };
+        if self.held != world.weapon_instance() || item.position != Some(self.at) {
             return vec![];
         }
         let stack = self
@@ -106,19 +139,56 @@ impl Overflow {
                 Outcome::Worn(_) | Outcome::Wielded(_) | Outcome::PickedUp(_)
             ),
         };
-        let choices = if self.disposing {
-            vec![('1', can(StowAndWield)), ('2', can(DropAndWield))]
-        } else {
-            vec![
-                ('W', can(Wear)),
-                ('w', can(Wield) || can(StowAndWield) || can(DropAndWield)),
-                ('s', can(Spill)),
-            ]
+        let choice = |key, gear| GearChoice {
+            key,
+            gear: Some(gear),
+            enabled: can(gear),
         };
+        let mut disposals = vec![
+            choice('1', StowAndWield),
+            choice('2', DropAndWield),
+            choice('3', WearAndWield),
+        ];
+        // BN gives a holster its own letter. One without it takes a digit.
+        let mut digits = '4'..='9';
+        for (_, holster) in holsters(world) {
+            let letter = world
+                .item_letter(holster)
+                .filter(|c| c.is_ascii_alphabetic() && !matches!(c, 'q' | 'Q'));
+            if let Some(key) = letter.or_else(|| digits.next()) {
+                disposals.push(choice(key, HolsterAndWield(holster)));
+            }
+        }
+        if self.disposing {
+            return disposals;
+        }
+        let mut choices = Vec::new();
+        if self.materials.is_none() && world.armor_stats(item.kind).is_some() {
+            choices.push(choice('W', Wear));
+        }
+        choices.push(match self.held {
+            Some(_) => GearChoice {
+                key: 'w',
+                gear: None,
+                enabled: disposals.iter().any(|choice| choice.enabled),
+            },
+            None => choice('w', Wield),
+        });
+        if self.materials.is_none() && world.filled_bucket(id) {
+            choices.push(choice('s', Spill));
+        }
         choices
-            .into_iter()
-            .filter_map(|(key, ok)| ok.then_some(key))
-            .collect()
+    }
+
+    /// Whether the question has any answer.
+    fn possible(self, world: &World, id: u64) -> bool {
+        self.choices(world, id).iter().any(|choice| choice.enabled)
+    }
+
+    /// The answer of a key that is possible now.
+    fn answer(self, world: &World, id: u64, key: char) -> Option<GearChoice> {
+        let mut choices = self.choices(world, id).into_iter();
+        choices.find(|choice| choice.key == key && choice.enabled)
     }
 }
 
@@ -367,7 +437,7 @@ impl PickupMenu {
                 && self.marks.get(&id) == Some(&world.item_units(id))
             {
                 return world.place_items(Place::Ground(choice.at)).contains(&id)
-                    && !choice.keys(world, id).is_empty();
+                    && choice.possible(world, id);
             }
         }
         let rows = if self.overflow.is_some() {
@@ -392,7 +462,7 @@ impl PickupMenu {
                     }
                     None => row.marked < world.item_units(row.item.id),
                 }
-                || choice.keys(world, row.item.id).is_empty()
+                || !choice.possible(world, row.item.id)
             {
                 return false;
             }
@@ -815,8 +885,13 @@ impl Session<'_> {
             return Ok(());
         }
         if pick.overflow.is_some() {
-            // Repeating the Enter that confirmed the selection is harmless.
-            if key == '.' {
+            // Repeating the Enter that confirmed the selection is harmless,
+            // and a grey answer does nothing.
+            let grey = pick.overflow.zip(menu.id).is_some_and(|(choice, id)| {
+                let choices = choice.choices(&self.mission.world, id);
+                choices.iter().any(|it| it.key == key && !it.enabled)
+            });
+            if key == '.' || grey {
                 return Ok(());
             }
             return self.pickup_overflow_key(key);
@@ -1004,7 +1079,7 @@ impl Session<'_> {
         let Some(problem) = choice.problem(world, id) else {
             return false;
         };
-        if choice.keys(world, id).is_empty() {
+        if !choice.possible(world, id) {
             let equips = matches!(
                 world.pickup_preview(id),
                 Outcome::Worn(_) | Outcome::Wielded(_)
@@ -1060,25 +1135,18 @@ impl Session<'_> {
             .as_ref()
             .and_then(|p| p.overflow)
             .context("no capacity question")?;
-        ensure!(
-            choice.keys(world, id).contains(&key),
-            "unavailable pickup choice"
-        );
-        let gear = match key {
-            'W' => PickupGear::Wear,
-            'w' if choice.held.is_some() => {
-                self.menu.pickup.as_mut().unwrap().overflow = Some(Overflow {
-                    disposing: true,
-                    ..choice
-                });
-                return Ok(());
-            }
-            'w' => PickupGear::Wield,
-            '1' => PickupGear::StowAndWield,
-            '2' => PickupGear::DropAndWield,
-            's' => PickupGear::Spill,
-            _ => bail!("invalid pickup choice"),
+        let Some(gear) = choice
+            .answer(world, id, key)
+            .context("unavailable pickup choice")?
+            .gear
+        else {
+            self.menu.pickup.as_mut().unwrap().overflow = Some(Overflow {
+                disposing: true,
+                ..choice
+            });
+            return Ok(());
         };
+        let record = gear_record(world, gear).context("unrecorded gear")?;
         let at = world.player();
         let zone = world.active_zone().to_owned();
         let start = world.elapsed_moves();
@@ -1113,6 +1181,10 @@ impl Session<'_> {
         self.cancel();
         let slept = if let Some(amount) = choice.materials {
             let row = transfer::item_row(id).context("unaddressable stack")?;
+            let key = match gear {
+                PickupGear::WearAndWield | PickupGear::HolsterAndWield(_) => record,
+                _ => key,
+            };
             self.perform(
                 &transfer::PANEL,
                 row,
@@ -1123,7 +1195,6 @@ impl Session<'_> {
             )?;
             self.mission.world.passed_out()
         } else {
-            let record = GEAR_KEYS.iter().find(|p| p.1 == gear).expect("gear key").0;
             self.mode = Mode::Nearby;
             self.menu.id = Some(id);
             self.request_item(record, Action::EquipPickup(id, gear))?;

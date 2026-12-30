@@ -11,8 +11,8 @@ use crate::view::names::label;
 
 mod comparison;
 mod multidrop;
-mod pickup;
-pub(crate) use pickup::{PickupRow, PAGE as PICKUP_PAGE};
+pub(super) mod pickup;
+pub(crate) use pickup::{GearChoice, PickupRow, PAGE as PICKUP_PAGE};
 pub(super) mod selector;
 pub(crate) use selector::Rating;
 pub(crate) mod stacks;
@@ -339,7 +339,9 @@ impl ItemMenu {
         let it = rows[self.index(&rows)?];
         let action = match (mode, self.aiming, key) {
             (Mode::Nearby, false, '.') => Action::Pickup(it.id),
-            (Mode::Nearby, false, key) => Action::EquipPickup(it.id, pickup::recorded_gear(key)?),
+            (Mode::Nearby, false, key) => {
+                Action::EquipPickup(it.id, pickup::recorded_gear(world, key)?)
+            }
             (Mode::Carried, false, 'e') => Action::ToggleInstance(it.id),
             (Mode::Carried, aiming, key) if aiming || key == '.' => {
                 self.drop_action(world, it, key)?
@@ -750,7 +752,7 @@ impl Session<'_> {
         if !carried && self.menu.pour_from.is_none() {
             match origin {
                 super::KeyOrigin::Replay => {
-                    if let Some(gear) = pickup::recorded_gear(key) {
+                    if let Some(gear) = pickup::recorded_gear(world, key) {
                         return self.request_item(key, Action::EquipPickup(selected()?.id, gear));
                     }
                 }

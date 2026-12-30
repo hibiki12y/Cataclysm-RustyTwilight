@@ -438,6 +438,9 @@ impl World<'_> {
         };
         // A depleted survivor can still swing. Clamp the charge before recovering.
         s.stamina = s.stamina.saturating_sub(burn);
+        if result == Outcome::Moved && moves > 0 && !self.is_riding() {
+            self.strain_under_load(load, s.stamina == 0);
+        }
         // game::on_move_effects checks after the step, before any turn recovery.
         // A stationary action such as a strike cannot trigger this transition.
         if result == Outcome::Moved && self.running && !s.can_run(rules.maximum) {

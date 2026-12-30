@@ -25,13 +25,13 @@ impl View {
                 .map(|s| self.paint(AMBER, line(s)))
                 .collect::<Vec<_>>();
             lines.push(rule);
-            for option in self.language.choices(session) {
-                let key = option.key.expect("pickup option");
-                lines.extend(
-                    wrap(&format!("[{key}] {}", option.label))
-                        .iter()
-                        .map(|s| line(s)),
-                );
+            for row in self.language.pickup_answers(session) {
+                let moves = row.moves.map(|moves| format!(" | {moves}"));
+                let text = format!("[{}] {}{}", row.key, row.label, moves.unwrap_or_default());
+                lines.extend(wrap(&text).iter().map(|s| match row.enabled {
+                    true => line(s),
+                    false => self.paint(DIM, line(s)),
+                }));
             }
             lines.push(line(tr("[Esc] 그만두기", "[Esc] Cancel pickup")));
             return lines;

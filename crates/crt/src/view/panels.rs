@@ -1061,8 +1061,12 @@ fn below(list: &ListPanel, width: usize) -> Vec<Row> {
         } else {
             format!("{}/{}", edit.text.len(), edit.limit)
         };
-        let label = fit_name(&edit.label, width.saturating_sub(used.width() + 3));
-        std::iter::once(format!("{label}   {used}"))
+        let mut label = wrap(&edit.label, width.saturating_sub(used.width() + 3));
+        if let Some(first) = label.first_mut() {
+            *first = format!("{first}   {used}");
+        }
+        label
+            .into_iter()
             .chain(text.iter().skip(text.len().saturating_sub(3)).cloned())
             .map(|text| line(indent(text), Some(MINT)))
             .collect()

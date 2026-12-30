@@ -210,7 +210,7 @@ mod tests {
         let mut old = world(Wave::of_release("0.209.0"));
         assert!(old.grant_perk("PROF_DICEMASTER").is_err());
         assert!(!old.has_perk("PROF_DICEMASTER"));
-        assert_eq!(old.reading_minute(hard), penalized);
+        assert_eq!(old.reading_minute(hard), 6000 + 6 * 600);
     }
 
     /// `BnSave` imports `my_perks`, preserving unknown perks with a warning.

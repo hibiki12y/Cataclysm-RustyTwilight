@@ -43,10 +43,10 @@ impl World<'_> {
         }
         if self.limited_inventory() {
             let load = self.load();
-            if !load.can_lift(weight, self.dangerous_pickups) {
+            if !load.can_lift(weight, self.lifts_overload()) {
                 return Some(Outcome::TooHeavy);
             }
-            if !load.can_store(weight, volume, self.dangerous_pickups) {
+            if !load.can_store(weight, volume, self.lifts_overload()) {
                 return Some(Outcome::NoStorage);
             }
         }
@@ -115,8 +115,11 @@ impl World<'_> {
         let Ok((next, id)) = self.material_in_hand(first, amount) else {
             return vec![];
         };
-        [Wield, StowAndWield, DropAndWield]
+        let old = next.weapon_instance();
+        let holsters = old.into_iter().flat_map(|old| next.worn_holsters_for(old));
+        [Wield, StowAndWield, DropAndWield, WearAndWield]
             .into_iter()
+            .chain(holsters.map(HolsterAndWield))
             .filter(|&gear| matches!(next.pickup_equip_preview(id, gear), Outcome::Wielded(_)))
             .collect()
     }
