@@ -391,7 +391,7 @@ impl MissionState {
                 .context("no cat campaign")?
                 .cat_report = Some(report);
         }
-        // Before 0.218.0 a hallucination that vanished left an empty report.
+        // Before 0.219.0 a hallucination that vanished left an empty report.
         let vanished = |r: &&crate::controls::CommunityReport| {
             r.moves == 0 && game.world.npc(r.id).is_some_and(|n| !n.alive())
         };

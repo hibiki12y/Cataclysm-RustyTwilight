@@ -623,7 +623,7 @@ fn carrier_excludes_unseen_adjacent_creature() {
 /// What: a carrier does not take a hallucination, and a game in which it did
 /// opens with an empty carrier. Why: BN `critter_at` finds no hallucination,
 /// and the save check refused such a carrier. How: look for a creature beside
-/// the survivor, then put one into the save as 0.217.0 wrote it.
+/// the survivor, then put one into the save as 0.218.0 wrote it.
 #[test]
 fn a_hallucination_does_not_go_into_a_carrier() {
     let (mut w, items) = new_game(&[], &["pet_carrier"]);

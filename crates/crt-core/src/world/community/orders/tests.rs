@@ -1076,7 +1076,7 @@ fn chat_distinguishes_the_travelling_party_from_the_whole_team() {
 /// What: a game opens again after the survivor has stolen something. Why: the
 /// thing left the pockets of the resident without a record, and the save check
 /// then refused the game for good. How: steal the mug of a resident of the
-/// start and load the game, also without the record as releases before 0.218.0
+/// start and load the game, also without the record as releases before 0.219.0
 /// have written it.
 #[test]
 fn a_game_opens_after_a_theft() {
@@ -1105,7 +1105,7 @@ fn a_game_opens_after_a_theft() {
     let save = |w: &World<'_>| serde_json::to_value(w.snapshot().unwrap()).unwrap();
     for (wave, forgiven) in [
         (Wave::CURRENT, false),
-        (Wave::of_release("0.217.0").unwrap(), true),
+        (Wave::of_release("0.218.0").unwrap(), true),
     ] {
         let (w, id, mug) = stolen(wave);
         let open = |saved: &Value| {
