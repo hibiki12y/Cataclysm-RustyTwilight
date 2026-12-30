@@ -290,6 +290,10 @@ impl Session<'_> {
             Mode::Powers if key == '.' && self.powers.gun_aims(world) => {
                 self.powers.bionic_target(world)?
             }
+            Mode::Powers if key == '.' => {
+                let target = self.powers.barb_target(world)?;
+                world.barbs_reach(target).then_some(target)?
+            }
             _ => return None,
         };
         Some(Attack {
