@@ -1509,6 +1509,12 @@ impl<'a> Session<'a> {
             {
                 return self.scenario_action("pickup");
             }
+            // BN's `chat`. Older games and replays keep C for a door.
+            (true, Mode::Move, 'C')
+                if matches!(origin, KeyOrigin::Player) && (bn::chat::CHAT.available)(self) =>
+            {
+                return self.open_panel(bn::chat::CHAT.id);
+            }
             (true, Mode::Move, 'g') => ',',
             (true, Mode::Move, '>') => '[',
             (true, Mode::Move, '<') => ']',

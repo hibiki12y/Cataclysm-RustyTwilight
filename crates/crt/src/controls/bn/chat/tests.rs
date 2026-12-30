@@ -259,3 +259,21 @@ fn choosing_a_speaker_and_orders_reuses_their_canonical_actions() {
             .ends_with(&format!("{{orders:{row}:{key}}}")));
     }
 }
+
+/// What: C opens the chat, as the menus say, and c still closes a door. Why:
+/// both letters asked for a door (#169). How: press them in a new shelter,
+/// then type C as an older record did.
+#[test]
+fn an_uppercase_c_opens_the_chat() {
+    let mut game = shelter();
+    let mut table = Table::new(&game);
+    table.press(Input::Char('C'), &mut game);
+    assert_eq!(game.panel().unwrap().id, CHAT.id);
+    table.press(Input::Esc, &mut game);
+    table.press(Input::Char('c'), &mut game);
+    assert_ne!(game.mode, Mode::Panel);
+    assert!(game.commands().is_empty());
+    let mut old = shelter();
+    old.replay("C").ok();
+    assert!(old.panel().is_none());
+}
