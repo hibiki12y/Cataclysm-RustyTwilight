@@ -70,6 +70,20 @@ impl Message {
         }
     }
 
+    /// Several lines of one action in their order, with the gravest tone.
+    pub(crate) fn joined(lines: &[Self]) -> Option<Self> {
+        let tone = [Tone::Danger, Tone::Warn]
+            .into_iter()
+            .find(|&tone| lines.iter().any(|line| line.tone == tone))
+            .or(lines.first().map(|line| line.tone))?;
+        let text = |of: fn(&Self) -> &str| lines.iter().map(of).collect::<Vec<_>>().join(" ");
+        Some(Self::new(
+            tone,
+            &text(|line| &line.ko),
+            &text(|line| &line.en),
+        ))
+    }
+
     /// A full sentence can use all 512 bytes before its localized framing.
     pub(crate) fn yell(text: &str) -> Self {
         debug_assert!(valid_speech(text));

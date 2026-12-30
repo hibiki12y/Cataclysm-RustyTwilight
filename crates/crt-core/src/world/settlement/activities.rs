@@ -390,7 +390,7 @@ impl World<'_> {
         trial.leave_scent();
         trial.player = landing;
         if !pull {
-            trial.carry_fire(from, to);
+            trial.carry_fire(from, to, false);
         }
         trial.carry_cooker(from, to);
         trial.edit_site(to, b);

@@ -2026,7 +2026,10 @@ impl<'a> Mission<'a> {
             return;
         }
         let before = self.world.elapsed_moves();
-        let outcome = self.world.apply(action);
+        let outcome = match action {
+            Action::Step(dir) if self.furniture_would_block(dir) => self.world.bump_furniture(dir),
+            _ => self.world.apply(action),
+        };
         let now = self.world.elapsed_moves();
         self.last = Some((outcome, now - before));
         if self.encounter.is_some() || self.campaign.is_some() {

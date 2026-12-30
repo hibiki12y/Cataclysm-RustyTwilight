@@ -62,6 +62,9 @@ impl View {
                     " 목록이 바뀌었습니다. 다시 고르세요.",
                     " The list has changed. Choose again.",
                 ),
+                Refused::NothingToGrab => {
+                    tr(" 붙잡을 것이 없습니다!", " There's nothing to grab there!")
+                }
                 Refused::NoVehicleToGrab => tr(
                     " 주변에 잡을 수 있는 차량이 없습니다.",
                     " No vehicle is close enough to grab.",

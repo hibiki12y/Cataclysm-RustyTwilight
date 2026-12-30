@@ -941,14 +941,16 @@ impl<'a> Session<'a> {
                 warning = door_warning(&self.mission.world, action)
                     .or_else(|| friend_warning(&self.mission.world, action))
                     .or_else(|| seat_warning(&self.mission.world, action))
-                    .or_else(|| vehicles::grab::warning(&self.mission.world));
+                    .or_else(|| vehicles::grab::warning(&self.mission.world))
+                    .or_else(|| vehicles::furniture::ally_warning(&self.mission.world, action));
             }
+            let dragged = vehicles::furniture::report(&mut self.mission.world, outcome);
             // A commit clears the old report, so a try that took time tells
             // its reason after it.
             if record_result {
                 self.commit_commands();
             }
-            if let Some(message) = nudge.or(warning) {
+            if let Some(message) = nudge.or(dragged).or(warning) {
                 self.tell(message);
             }
             if record_result {
@@ -1470,15 +1472,7 @@ impl<'a> Session<'a> {
                 if self.release_grab()? {
                     return Ok(());
                 }
-                return self
-                    .open_panel(vehicles::handling::PANEL.id)
-                    .map_err(|error| {
-                        if error.is::<panels::Gone>() && !self.mission.phase.finished() {
-                            error.context(Refused::NoVehicleToGrab)
-                        } else {
-                            error
-                        }
-                    });
+                return self.begin_grab();
             }
             // Manual scenarios use the same one-square selection as the
             // browser. Old g + id replays and comma keep physical ids.
@@ -1620,6 +1614,7 @@ impl<'a> Session<'a> {
             if let Some(dir) = direction_for_key(key) {
                 if !self.mission.phase.finished()
                     && !rider
+                    && !self.mission.world.shifts_furniture(dir)
                     && self.mission.region_exit(dir) == Some(self.mission.world.player())
                 {
                     return self.cross_boundary(dir);

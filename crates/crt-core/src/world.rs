@@ -558,6 +558,8 @@ pub struct World<'a> {
     moves_charged: u32,
     /// Why the last action did not move the held vehicle. Feedback only.
     failed_drag: Option<vehicles::FailedDrag<'a>>,
+    /// Furniture that moves with the step that is under way.
+    drag: Option<settlement::drag::Drag>,
     last_hit: Option<(BodyPart, u16)>,
     damage_dealt: u16,
     last_target: Option<ZombieKind<'a>>,
@@ -707,6 +709,7 @@ impl<'a> World<'a> {
             blocked_damage: 0,
             moves_charged: 0,
             failed_drag: None,
+            drag: None,
             last_hit: None,
             damage_dealt: 0,
             suffer_delay: 0,
@@ -1010,6 +1013,7 @@ impl<'a> World<'a> {
             blocked_damage: self.blocked_damage,
             moves_charged: self.moves_charged,
             failed_drag: self.failed_drag.clone(),
+            drag: self.drag,
             last_hit: self.last_hit,
             damage_dealt: self.damage_dealt,
             last_target: self.last_target,
@@ -1197,9 +1201,15 @@ impl<'a> World<'a> {
             {
                 self.grabbed_step(dir)
             }
+            Action::Step(dir)
+                if self.furniture_grab().is_some() && self.rc_controller().is_none() =>
+            {
+                self.furniture_step(dir)
+            }
             _ => self.apply_action(action, true),
         };
         self.settle_vehicle_grab();
+        self.settle_furniture_grip();
         self.minirose_dead_mans_switch();
         if let Some(stake) = theft.filter(|_| self.elapsed_moves > before) {
             self.after_theft(stake);
@@ -1667,7 +1677,13 @@ impl<'a> World<'a> {
         if result == Outcome::Missed && !self.martial_selection_enabled() && !self.piloting_mech() {
             cost = cost.saturating_add(self.stumble_cost());
         }
-        let elapsed = movement::elapsed_at_speed(cost, speed);
+        // Stamina burns for the walk alone. The furniture has its own price.
+        let effort = if result == Outcome::Moved {
+            self.finish_drag()
+        } else {
+            0
+        };
+        let elapsed = movement::elapsed_at_speed(cost.saturating_add(effort), speed);
         if explicit_wait && action == Action::Wait && !struggle {
             self.search_traps();
             self.beat_out_flames();
@@ -1688,6 +1704,7 @@ impl<'a> World<'a> {
             load,
             matches!(action, Action::Reach(_)),
         );
+        self.moves_charged = self.moves_charged.saturating_add(effort);
         if let Some(old) = haul_from {
             self.follow_haul(old);
         }

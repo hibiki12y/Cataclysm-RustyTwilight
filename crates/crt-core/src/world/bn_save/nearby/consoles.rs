@@ -501,6 +501,7 @@ mod tests {
             actors: Default::default(),
             boarding: None,
             grab: None,
+            held: None,
             fleet: vec![],
             extras: None,
             fish_traps: Vec::new(),

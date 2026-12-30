@@ -25,6 +25,9 @@ impl Session<'_> {
                     | SlimeBorn
                     | SlimeHemmed
                     | OpenGround(_)
+                    | Furniture(_)
+                    | HandsOff
+                    | HeldGone
                     | Friend(FriendNews {
                         how: FriendMove::Stuck | FriendMove::Hemmed,
                         ..

@@ -48,4 +48,5 @@ subsystems! {
     cloning_vats: super::worksite::machines::Vats,
     ownership: super::ownership::Ownership,
     control: super::community::Control,
+    grip: super::settlement::drag::Grip,
 }

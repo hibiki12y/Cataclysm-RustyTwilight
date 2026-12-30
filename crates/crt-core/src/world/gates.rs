@@ -107,6 +107,7 @@ pub const COMBAT_TOOLS: u16 = 3; // C15
 pub const COMBAT_UNCANNY_ATTACKS: u16 = 3; // C10
 pub const COMBAT_WEAPON_PRACTICE: u16 = 3; // C25
 pub const COMBAT_ZOMBIFIED_CORPSES: u16 = 3; // C28
+pub const FURNITURE_GRAB: u16 = OPEN; // game::grabbed_furn_move
 pub const F_NATIVE_CASES: u16 = 3; // shared code
 pub const F_PLANNED_MODULES: u16 = 3; // shared code
 pub const F_SITE_WORK: u16 = 3; // shared code

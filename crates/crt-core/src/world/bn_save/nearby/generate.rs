@@ -296,6 +296,7 @@ impl Nearby {
             actors: Default::default(),
             boarding: None,
             grab: None,
+            held: None,
             fleet: Vec::new(),
             ground: Vec::new(),
             references: BTreeMap::new(),
