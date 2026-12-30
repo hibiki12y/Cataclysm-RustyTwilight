@@ -10,7 +10,7 @@ impl World<'_> {
         let vehicle = self.lowest_deck(vehicle.id).unwrap_or(vehicle);
         vehicle.engine_on
             && self.fleet.as_ref().is_some_and(|fleet| {
-                vehicle
+                self.whole(vehicle)
                     .working(&fleet.data)
                     .any(|(_, d)| d.flags.contains("E_HEATER"))
             })
@@ -20,7 +20,7 @@ impl World<'_> {
     /// the tanks hold. As in `vehicle::print_fuel_indicators`, a running
     /// engine goes first and legs have none.
     pub fn vehicle_gauge(&self, id: u32) -> Option<(String, u64, u64)> {
-        let v = self.vehicle(id)?;
+        let v = &*self.whole(self.vehicle(id)?);
         let data = &self.fleet.as_ref()?.data;
         let items = self.map.catalog();
         let held = |fuel: &str| match fuel {
@@ -213,7 +213,8 @@ impl Vehicle {
         let fuel = world.item_id(liquid.kind);
         ensure!(
             data.0.fuel_j.contains_key(fuel)
-                && self
+                && world
+                    .whole(self)
                     .working(data)
                     .any(|(_, d)| d.flags.contains("ENGINE") && d.fuels.iter().any(|f| f == fuel)),
             "incompatible engine fuel"
@@ -396,8 +397,14 @@ impl World<'_> {
             // Accessories can spend the last charge needed for motion
             // after the driving action paid for its own engine work.
             if fleet.state.refrigeration {
-                for v in &mut fleet.state.vehicles {
-                    if v.speed != 0 && !v.is_upper_deck() && v.source(&fleet.data, 2).is_none() {
+                let state = &mut fleet.state;
+                for i in 0..state.vehicles.len() {
+                    let v = &state.vehicles[i];
+                    if v.speed != 0
+                        && !v.is_upper_deck()
+                        && state.whole(v).source(&fleet.data, 2).is_none()
+                    {
+                        let v = &mut state.vehicles[i];
                         v.speed = 0;
                         v.engine_on = false;
                     }

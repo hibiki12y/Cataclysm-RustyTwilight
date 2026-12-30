@@ -130,7 +130,25 @@ impl World<'_> {
         route: Option<super::travel::Route<'_>>,
     ) -> Result<VehicleReport> {
         use VehicleAction::*;
+        // Whichever deck is named, one sits on one of them only.
+        let moves = matches!(action, Drive { .. } | Brake);
+        let handles = moves || matches!(action, Board | Exit | Release | Start | Stop);
+        let own = self.boarded_vehicle().filter(|own| own.has_decks());
+        let id = own
+            .filter(|_| handles && self.is_aboard(id))
+            .map_or(id, |own| own.id);
         let mut v = self.vehicle(id).context("unknown vehicle")?.clone();
+        if moves && v.is_upper_deck() && self.is_aboard(id) && !self.passenger_only() {
+            ensure!(!self.grabbed() || action == Brake, "break the grab first");
+            return self.from_helm(id, None, |next, base| next.act_vehicle(base, action, route));
+        }
+        // The engine, the lock and the motion of an upper deck.
+        let mut lead = v
+            .is_upper_deck()
+            .then(|| self.lowest_deck(id).cloned())
+            .flatten();
+        let running = lead.as_ref().unwrap_or(&v).engine_on;
+        let locked = self.ignition_enabled() && lead.as_ref().unwrap_or(&v).locked();
         let aboard = self.boarded_vehicle().map(|v| v.id);
         let remote = self.in_wave(crate::world::gates::VEH_CRUISE)
             && v.is_remote()
@@ -177,20 +195,20 @@ impl World<'_> {
                         .is_some_and(|p| p.locked && p.vehicle == id),
                     "saved vehicle controls are locked"
                 );
-                // The controls of BN work on any deck. Here the lowest one
-                // has the engine and the wheels.
-                ensure!(!v.is_upper_deck(), "no working driver's seat");
                 ensure!(!self.is_riding(), "dismount first");
                 ensure!(self.webbed() == 0, "escape the web first");
                 ensure!(!self.mutation_powered("SHELL2"), "leave the shell first");
                 ensure!(aboard.is_none() || rider, "already aboard");
                 ensure!(!rider || self.at_controls(), "go to the controls");
+                let hull = lead.as_ref().unwrap_or(&v);
+                let water = self.zone_map(&hull.zone).context("unknown vehicle zone")?;
                 ensure!(
-                    !v.parts
+                    !hull
+                        .parts
                         .iter()
-                        .filter_map(|p| v.position(p.offset))
-                        .any(|at| afloat(&self.map, at)
-                            && self.rolling_cost(&v, &self.map, at).is_none()),
+                        .filter_map(|p| hull.position(p.offset))
+                        .any(|at| afloat(water, at)
+                            && self.rolling_cost(hull, water, at).is_none()),
                     "cannot operate a boat on deep water"
                 );
                 // Who stands on controls takes those, not the first ones.
@@ -215,20 +233,23 @@ impl World<'_> {
                 let state = &mut next.fleet.as_mut().expect("enabled").state;
                 state.boarded = Some(id);
                 state.passenger_only = false;
+                let hull = lead.as_mut().unwrap_or(&mut v);
                 if rider {
-                    if let Some(coast) = v.systems.coast.take() {
-                        v.speed = coast.pedals();
+                    if let Some(coast) = hull.systems.coast.take() {
+                        hull.speed = coast.pedals();
                     }
-                    turns = u32::from(!v.engine_on);
+                    turns = u32::from(!hull.engine_on);
                 }
-                next.board_followers(&v, &data);
+                let zone = hull.zone.clone();
+                next.swap_floor(&zone, |next| next.board_followers(hull, &data));
             }
             Exit => {
-                ensure!(
-                    aboard == Some(id) && !v.engine_on,
-                    "stop engine before leaving"
-                );
-                next.leave_with_passengers(&v)?;
+                ensure!(aboard == Some(id) && !running, "stop engine before leaving");
+                if v.is_upper_deck() {
+                    next.stand_up(&v)?;
+                } else {
+                    next.leave_with_passengers(&v)?;
+                }
                 report.warning = next.exit_water_warning(&v, next.player);
                 next.on_player_trap();
                 next.search_traps();
@@ -239,9 +260,11 @@ impl World<'_> {
                     "unknown action"
                 );
                 ensure!(aboard == Some(id) && !self.passenger_only(), "not driving");
-                if v.engine_on {
+                if running {
                     next.fleet.as_mut().expect("enabled").state.passenger_only = true;
-                    v.systems.coast = (v.speed != 0).then(|| super::seats::Coast::new(v.speed));
+                    let hull = lead.as_mut().unwrap_or(&mut v);
+                    hull.systems.coast =
+                        (hull.speed != 0).then(|| super::seats::Coast::new(hull.speed));
                 } else {
                     ensure!(
                         v.mount_at(self.player)
@@ -259,19 +282,17 @@ impl World<'_> {
                 ensure!(
                     (aboard == Some(id) && self.berth(&v, &data) == Some(self.player) || remote)
                         && !v.engine_on
-                        && v.source(&data, 2).is_some(),
+                        && self.drive_source(&v, &data, 2).is_some(),
                     "engine unavailable"
                 );
                 self.ensure_nobody_stands_in(&v)?;
                 v.engine_on = true;
             }
             Stop => {
-                ensure!(
-                    (aboard == Some(id) || remote) && v.engine_on,
-                    "engine stopped"
-                );
-                v.engine_on = false;
-                v.stop_autopilot_if_active();
+                ensure!((aboard == Some(id) || remote) && running, "engine stopped");
+                let hull = lead.as_mut().unwrap_or(&mut v);
+                hull.engine_on = false;
+                hull.stop_autopilot_if_active();
             }
             Brake => {
                 ensure!(
@@ -314,10 +335,7 @@ impl World<'_> {
                 turns = next.drive(&mut v, &data, push, &mut report, route)?;
             }
             ToggleCooling(kind) => {
-                ensure!(
-                    !self.ignition_enabled() || !v.locked(),
-                    "no key: hotwire the vehicle first"
-                );
+                ensure!(!locked, "no key: hotwire the vehicle first");
                 ensure!(
                     next.vehicle_refrigeration_enabled(),
                     "refrigeration disabled"
@@ -330,10 +348,7 @@ impl World<'_> {
                 )?;
             }
             ToggleCoolingAt(part) => {
-                ensure!(
-                    !self.ignition_enabled() || !v.locked(),
-                    "no key: hotwire the vehicle first"
-                );
+                ensure!(!locked, "no key: hotwire the vehicle first");
                 ensure!(
                     next.compartment_cooling_enabled(),
                     "individual cooling switches disabled"
@@ -383,7 +398,7 @@ impl World<'_> {
                 }
             }
             Refuel { item, amount } => {
-                ensure!(!v.engine_on, "stop engine before refuelling");
+                ensure!(!running, "stop engine before refuelling");
                 report.transferred = v.refill(&mut next, &data, item, amount)?;
             }
             Charge { item, amount } | Discharge { item, amount } => {
@@ -394,18 +409,17 @@ impl World<'_> {
                 v.battery_j = next.vehicle(id).expect("active vehicle").battery_j;
             }
             ToggleLights if next.in_wave(crate::world::gates::B_VEHICLE_PARTS) => {
-                ensure!(
-                    !self.ignition_enabled() || !v.locked(),
-                    "no key: hotwire the vehicle first"
-                );
+                ensure!(!locked, "no key: hotwire the vehicle first");
                 let powered = next.vehicle_network_charge_j(id).is_some_and(|j| j > 0);
-                v.switch_lamps(&data, powered)?;
+                if v.has_decks() {
+                    next.switch_deck_lamps(id, &data, powered)?;
+                    v = next.vehicle(id).expect("checked").clone();
+                } else {
+                    v.switch_lamps(&data, powered)?;
+                }
             }
             ToggleLights => {
-                ensure!(
-                    !self.ignition_enabled() || !v.locked(),
-                    "no key: hotwire the vehicle first"
-                );
+                ensure!(!locked, "no key: hotwire the vehicle first");
                 ensure!(
                     v.lights_on
                         || v.lamp_watts(&data) > 0
@@ -415,6 +429,10 @@ impl World<'_> {
                 v.lights_on = !v.lights_on;
             }
         }
+        if let Some(lead) = lead.filter(|_| handles) {
+            let base = lead.id;
+            *next.vehicle_mut(base) = lead;
+        }
         report.broken = next.commit_ride(v);
         if next.active_zone() != self.active_zone() {
             next.arrive_hordes();
@@ -422,6 +440,7 @@ impl World<'_> {
         if next.active_zone() == self.active_zone() && next.player != self.player {
             next.rider_scent(self.player);
         }
+        next.leave_wheels(route.and_then(super::travel::Route::maps))?;
         let load = next.load();
         let elapsed = (turns * MOVES_PER_TURN).saturating_add(next.trap_delay());
         if matches!(action, Drive { .. } | Brake) {
@@ -441,8 +460,10 @@ impl World<'_> {
     /// return what broke.
     pub(super) fn commit_ride(&mut self, v: Vehicle) -> Vec<BrokenPart> {
         let id = v.id;
-        self.carry_decks(&v);
-        if self.is_aboard(id) {
+        if !v.is_upper_deck() {
+            self.carry_decks(&v);
+        }
+        if self.is_aboard(id) && !v.is_upper_deck() {
             self.move_passengers(&v);
             if self.vehicle_hazards_enabled() {
                 self.release_dead_riders();
@@ -659,14 +680,14 @@ impl World<'_> {
                 // paid move. Never roll back the detonation in that case.
                 if !v.engine_on
                     && self.wheel_hit().is_some_and(|hit| hit.exploded)
-                    && v.source(data, cost).is_none()
+                    && self.drive_source(v, data, cost).is_none()
                 {
                     break;
                 }
-                let source = v
-                    .source(data, cost)
+                let source = self
+                    .drive_source(v, data, cost)
                     .context("insufficient fuel or charge")?;
-                v.run_engine(self, data, source)?;
+                self.burn_from(v, data, source)?;
             }
         }
         if matches!(push, Push::Brake) {
@@ -711,9 +732,10 @@ impl World<'_> {
             if !unattended || upstairs {
                 let own = self.boarded_vehicle().filter(|_| upstairs).unwrap_or(v);
                 let at = self.rider_square();
-                let belt = own
-                    .working(data)
-                    .any(|(p, d)| d.has_flag("SEATBELT") && own.position(p.offset) == Some(at));
+                let belt = self.helm_belt(data).unwrap_or_else(|| {
+                    own.mount_at(at)
+                        .is_some_and(|mount| own.belted(data, mount))
+                });
                 let seats = self
                     .fleet
                     .as_ref()
@@ -739,7 +761,7 @@ impl World<'_> {
                 self.crash_lowest(v, data, bump, damage);
             }
             report.collision = true;
-        } else if v.source(data, 2).is_none() {
+        } else if self.drive_source(v, data, 2).is_none() {
             v.engine_on = false;
             v.speed = 0;
         }
@@ -773,7 +795,7 @@ impl World<'_> {
         ensure!(
             !self.in_wave(crate::world::gates::VEH_ACCESS_DOORS)
                 || (self.monsters_meet_vehicles()
-                    || !self.zombies.iter().any(|z| inside(z.position)))
+                    || !self.monsters_in(&v.zone).iter().any(|z| inside(z.position)))
                     && !self.npcs().any(|n| n.alive()
                         && n.zone == v.zone
                         && inside(n.position)

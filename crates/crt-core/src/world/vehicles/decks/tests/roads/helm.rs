@@ -1,0 +1,302 @@
+//! Engines, tanks and controls on the upper deck. BN asks every deck of a
+//! vehicle for them.
+use super::*;
+use crate::{overmap::Frontier, vehicles::AutodriveStop};
+
+const NEXT: RegionCoord = RegionCoord::new(2, 0);
+
+/// Move every part that `moves` from one deck to the same mount of the other.
+fn refit(w: &mut World<'static>, from: u32, flags: &[&str]) {
+    let data = w.parts_data().clone();
+    let (gone, kept): (Vec<_>, Vec<_>) =
+        w.vehicle(from)
+            .unwrap()
+            .parts
+            .iter()
+            .cloned()
+            .partition(|p| {
+                let def = data.part_def(p);
+                flags.iter().any(|f| def.has_flag(f))
+            });
+    assert!(!gone.is_empty());
+    w.vehicle_mut(from).parts = kept;
+    w.vehicle_mut(3 - from).parts.extend(gone);
+    w.refresh_vehicle_sight();
+}
+
+/// The controls of the bus go to the first seat upstairs.
+fn controls_upstairs(w: &mut World<'static>) -> Point {
+    refit(w, 1, &["CONTROLS"]);
+    let data = w.parts_data().clone();
+    let seat = seats(w)[0];
+    let mount = w.vehicle(2).unwrap().mount_at(seat).unwrap();
+    for p in &mut w.vehicle_mut(2).parts {
+        if data.part_def(p).has_flag("CONTROLS") {
+            p.offset = mount;
+        }
+    }
+    seat
+}
+
+/// The survivor upstairs at the wheel of a running bus.
+fn at_the_wheel() -> World<'static> {
+    take_wheel(bus(&[]))
+}
+
+fn take_wheel(mut w: World<'static>) -> World<'static> {
+    let seat = controls_upstairs(&mut w);
+    go_up(&mut w);
+    w.player = seat;
+    w.refresh_vehicle_sight();
+    for action in [VehicleAction::Board, VehicleAction::Start] {
+        w.vehicle_action(2, action).unwrap();
+    }
+    w
+}
+
+fn act(w: &mut World<'static>, steer: i8, throttle: i8) -> crate::vehicles::VehicleReport {
+    let action = VehicleAction::Drive { steer, throttle };
+    let report = w.vehicle_action(2, action).unwrap();
+    assert_joined(w);
+    report
+}
+
+fn fuel(w: &World<'_>) -> u64 {
+    let parts = w.decks(1).flat_map(|v| &v.parts);
+    parts.map(|p| u64::from(p.charges)).sum()
+}
+
+/// What: the engine, its alternator and its tanks work on the upper deck.
+/// Why: BN counts the parts of all decks, and a player who builds an engine
+/// upstairs must not get a dead one. How: move them up one kind at a time,
+/// drive from the seat below, and look at the way, the fuel and the noise.
+#[test]
+fn an_engine_upstairs_moves_the_bus() {
+    let mut w = bus(&[]);
+    refit(&mut w, 1, &["ENGINE", "ALTERNATOR"]);
+    for tanks in [false, true] {
+        if tanks {
+            refit(&mut w, 1, &["FLUIDTANK"]);
+        }
+        start(&mut w);
+        let before = (fuel(&w), w.vehicle(1).unwrap().origin);
+        for _ in 0..3 {
+            assert!(!drive(&mut w, 0, 1).collision);
+            assert_joined(&w);
+        }
+        assert!(fuel(&w) < before.0, "tanks upstairs: {tanks}");
+        assert_ne!(w.vehicle(1).unwrap().origin, before.1);
+        assert!(w.decks(1).all(|v| !v.is_upper_deck() || !v.engine_on));
+        while w.vehicle(1).unwrap().speed != 0 {
+            w.vehicle_action(1, VehicleAction::Brake).unwrap();
+        }
+        w.vehicle_action(1, VehicleAction::Stop).unwrap();
+        w.vehicle_action(1, VehicleAction::Exit).unwrap();
+        w = reload(&w);
+    }
+}
+
+/// What: the alternator upstairs fills the battery below. Why: the batteries
+/// of all decks are one store. How: empty the battery, idle for a minute and
+/// read the charge from either deck.
+#[test]
+fn an_alternator_upstairs_fills_the_battery() {
+    let mut w = bus(&[]);
+    refit(&mut w, 1, &["ENGINE", "ALTERNATOR"]);
+    start(&mut w);
+    w.vehicle_mut(1).battery_j = 0;
+    for _ in 0..60 {
+        w.apply(Action::Wait);
+    }
+    assert!(w.vehicle_charge(1) > 0);
+    assert_eq!(w.vehicle_charge(1), w.vehicle_charge(2));
+}
+
+/// What: the survivor starts, drives, turns, brakes, stops and leaves the bus
+/// from a seat upstairs, and every state of this opens again. Why: BN drives
+/// from the controls of any deck. How: do it step by step, reload after each
+/// step, and compare the mount under the survivor.
+#[test]
+fn the_controls_upstairs_drive_the_bus() {
+    let mut w = at_the_wheel();
+    let mount = w.vehicle(2).unwrap().mount_at(w.player);
+    let from = w.vehicle(1).unwrap().origin;
+    assert!(w.vehicle(1).unwrap().engine_on);
+    for (steer, throttle) in [(0, 1), (0, 1), (1, 0), (0, 0), (-1, 0)] {
+        assert!(!act(&mut w, steer, throttle).collision);
+        assert_eq!(w.active_zone(), upstairs());
+        assert_eq!(w.boarded_vehicle().unwrap().id, 2);
+        assert_eq!(w.vehicle(2).unwrap().mount_at(w.player), mount);
+        w = reload(&w);
+    }
+    assert_ne!(w.vehicle(1).unwrap().origin, from);
+    while w.vehicle(1).unwrap().speed != 0 {
+        w.vehicle_action(2, VehicleAction::Brake).unwrap();
+        assert_joined(&w);
+    }
+    w.vehicle_action(2, VehicleAction::Stop).unwrap();
+    assert!(!w.vehicle(1).unwrap().engine_on);
+    w.vehicle_action(2, VehicleAction::Exit).unwrap();
+    assert!(w.boarded_vehicle().is_none());
+    assert!(w.deck_holds(&upstairs(), w.player));
+    reload(&w);
+}
+
+/// What: who lets the wheel upstairs go rolls on as a passenger and takes it
+/// again. Why: it is the same as on the lowest deck. How: release at speed,
+/// wait, and board again.
+#[test]
+fn the_wheel_upstairs_can_be_released() {
+    let mut w = at_the_wheel();
+    act(&mut w, 0, 1);
+    act(&mut w, 0, 1);
+    w.vehicle_action(2, VehicleAction::Release).unwrap();
+    assert!(w.passenger_only());
+    let origin = w.vehicle(1).unwrap().origin;
+    w.apply(Action::Wait);
+    assert_joined(&w);
+    assert_ne!(w.vehicle(1).unwrap().origin, origin);
+    w = reload(&w);
+    w.vehicle_action(2, VehicleAction::Board).unwrap();
+    assert!(!w.passenger_only());
+    act(&mut w, 0, 0);
+}
+
+/// What: a wall on the road stops the bus also for a driver upstairs. Why:
+/// the drive runs on the floor of the wheels. How: build a wall before the
+/// nose, drive, and look for the damage.
+#[test]
+fn a_wall_below_stops_a_driver_upstairs() {
+    let mut w = at_the_wheel();
+    let nose = w.vehicle(1).unwrap();
+    let nose = nose.parts.iter().filter_map(|p| nose.position(p.offset));
+    let x = nose.map(|p| p.x).max().unwrap() + 3;
+    for y in 0..SIDE {
+        w.edit_floor(&REGION.zone_id(), Point { x, y }, cell("t_brick_wall"))
+            .unwrap();
+    }
+    assert!((0..4).any(|_| act(&mut w, 0, 1).collision));
+    assert_eq!(w.vehicle(1).unwrap().speed, 0);
+    assert_eq!(w.active_zone(), upstairs());
+    reload(&w);
+}
+
+/// What: a driver upstairs takes the bus over a road border and up a ramp and
+/// is still at the wheel. Why: the ground floor changes under the drive, and
+/// the floor for the driver may not exist yet. How: drive over each and look
+/// at the floors, the seat and a save.
+#[test]
+fn a_driver_upstairs_crosses_borders_and_ramps() {
+    let mut w = bus(&[]);
+    w.enter_zone(&NEXT.zone_id(), Some(region(&[]))).unwrap();
+    w.enter_zone(&REGION.zone_id(), None).unwrap();
+    let mut w = take_wheel(w);
+    let mount = w.vehicle(2).unwrap().mount_at(w.player);
+    let side = |x| Some(Point { x, y: START.y });
+    let action = VehicleAction::Drive {
+        steer: 0,
+        throttle: 1,
+    };
+    let crossed = (0..40).any(|_| {
+        let report = Frontier::new(42).drive_with_gates(&mut w, &checkout().1, action, |_| {
+            Some([None, side(SIDE - 1), None, side(0)])
+        });
+        report.unwrap().edge.is_some()
+    });
+    assert!(crossed);
+    assert_joined(&w);
+    assert_eq!(w.wheels_zone(), NEXT.zone_id());
+    assert_eq!(w.active_zone(), w.vehicle(2).unwrap().zone);
+    assert_eq!(w.vehicle(2).unwrap().mount_at(w.player), mount);
+    assert!(!w.passenger_only());
+
+    let mut w = at_the_wheel();
+    let top = START.x + 8;
+    for (x, y) in (0..SIDE).flat_map(|x| (20..40).map(move |y| (x, y))) {
+        let road = if x < top {
+            "t_ramp_down_low"
+        } else {
+            "t_pavement"
+        };
+        w.edit_floor(&upstairs(), Point { x, y }, cell(road))
+            .unwrap();
+        if x == top {
+            w.edit_floor(&REGION.zone_id(), Point { x, y }, cell("t_ramp_up_high"))
+                .unwrap();
+        }
+    }
+    assert!((0..40).any(|_| {
+        act(&mut w, 0, 1);
+        w.wheels_zone() == upstairs()
+    }));
+    assert_eq!(w.active_zone(), w.vehicle(2).unwrap().zone);
+    assert_eq!(w.vehicle(2).unwrap().mount_at(w.player), mount);
+}
+
+/// What: cruise control and auto-drive work from upstairs. Why: both steer the
+/// lowest deck for the driver. How: set a cruise speed and wait, then pick a
+/// square ahead and step until the bus is there.
+#[test]
+fn a_driver_upstairs_uses_cruise_and_autodrive() {
+    // Auto-drive stops for an enemy in sight, so this one is walled in.
+    let round = Direction::ALL.map(|d| (ZOMBIE.0.neighbor(d).unwrap(), "t_brick_wall"));
+    let mut w = take_wheel(bus(&round));
+    w.set_vehicle_cruise(2, Some(1)).unwrap();
+    assert_eq!(w.vehicle_cruise(1), Some(1));
+    let origin = w.vehicle(1).unwrap().origin;
+    for _ in 0..3 {
+        w.apply(Action::Wait);
+        assert_joined(&w);
+    }
+    assert!(w.vehicle(1).unwrap().origin.x > origin.x);
+    w.set_vehicle_cruise(2, None).unwrap();
+    while w.vehicle(1).unwrap().speed != 0 {
+        w.vehicle_action(2, VehicleAction::Brake).unwrap();
+    }
+    let from = w.vehicle(1).unwrap().origin;
+    let goal = Point {
+        x: from.x + 6,
+        ..from
+    };
+    w.start_autodrive(2, goal).unwrap();
+    let stop = (0..30).find_map(|_| w.step_autodrive(2).unwrap());
+    assert_eq!(stop, Some(AutodriveStop::Arrived));
+    assert_joined(&w);
+    assert_eq!(w.active_zone(), upstairs());
+}
+
+/// What: lamps, lock and horn answer to both decks. Why: they belong to the
+/// one vehicle, whichever record holds the switch. How: work each from
+/// upstairs and read it from the lowest deck.
+#[test]
+fn the_switches_upstairs_are_those_of_the_vehicle() {
+    let mut w = at_the_wheel();
+    w.vehicle_action(2, VehicleAction::ToggleLights).unwrap();
+    assert!(w.vehicle_shines(1) && w.vehicle_shines(2));
+    w.vehicle_action(2, VehicleAction::ToggleLights).unwrap();
+    assert!(!w.vehicle_shines(1));
+    assert_eq!(w.lead_deck(w.vehicle(2).unwrap()).id, 1);
+}
+
+/// What: the road goes on while the bus is driven from upstairs. Why: BN runs
+/// every floor, and a drive from above must not freeze the street. How: put a
+/// zombie some squares from the bus, let the engine run, and see it come.
+#[test]
+fn a_zombie_on_the_road_follows_the_bus() {
+    let mut w = at_the_wheel();
+    let ground = REGION.zone_id();
+    let bus = w.vehicle(1).unwrap();
+    let low = bus.parts.iter().filter_map(|p| bus.position(p.offset));
+    let edge = low.max_by_key(|p| (p.y, p.x)).unwrap();
+    let from = Point {
+        y: edge.y + 8,
+        ..edge
+    };
+    let slot = w.monsters_in(&ground)[0].spawn_index;
+    w.rehouse_monster(&ground, slot, (&ground, from)).unwrap();
+    for _ in 0..12 {
+        w.apply(Action::Wait);
+    }
+    let at = w.monsters_in(&ground)[0].position;
+    assert!(at.y < from.y, "{at:?}");
+}

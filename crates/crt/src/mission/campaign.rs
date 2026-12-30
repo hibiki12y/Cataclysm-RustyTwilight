@@ -1294,12 +1294,12 @@ impl Mission<'_> {
         if campaign.imported {
             return self.world.step_autodrive(id);
         }
-        let zone = self.world.active_zone().to_owned();
+        let zone = self.world.wheels_zone().to_owned();
         let stop = self
             .world
             .step_autodrive_with_frontier(id, &campaign.plan, campaign.maps)?;
-        if self.world.active_zone() != zone {
-            let coord = RegionCoord::from_zone_id(self.world.active_zone())
+        if self.world.wheels_zone() != zone {
+            let coord = RegionCoord::from_zone_id(self.world.wheels_zone())
                 .context("missing surface destination")?;
             if !campaign.names.contains_key(&coord) {
                 let data = self.world.map().catalog();
@@ -1315,7 +1315,8 @@ impl Mission<'_> {
     pub(crate) fn road_beyond(&self, at: Point) -> Option<(String, Point)> {
         let campaign = self.campaign.as_ref().filter(|c| !c.imported)?;
         let coord = self.region_coord();
-        let map = self.world.map();
+        let world = &self.world;
+        let map = world.zone_map(world.wheels_zone()).unwrap_or(world.map());
         SIDES.into_iter().find_map(|dir| {
             let next = coord.neighbor(dir)?;
             let gate = campaign.plan.exit(coord, map, dir)?;
@@ -1349,7 +1350,7 @@ impl Mission<'_> {
                     campaign.building_at(at).map(|b| SIDES.map(|d| b.gate(d)))
                 })?;
         if let Some(name) = &report.new_region {
-            let coord = RegionCoord::from_zone_id(self.world.active_zone())
+            let coord = RegionCoord::from_zone_id(self.world.wheels_zone())
                 .context("missing surface destination")?;
             campaign.names.insert(coord, name.clone());
         }

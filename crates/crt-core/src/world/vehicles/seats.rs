@@ -18,7 +18,7 @@ use crate::{
     world::{gates, WorldNews},
     Direction, Outcome, Point, MOVES_PER_TURN,
 };
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
 /// BN `vehicles::cmps_per_tile` in 1/1000 cm/s: one square in one turn.
@@ -168,6 +168,10 @@ impl Vehicle {
             .all(|flag| self.flagged(data, flag).any(|p| p.offset == mount))
     }
 
+    pub(super) fn belted(&self, data: &VehicleCatalog, mount: [i16; 2]) -> bool {
+        self.flagged(data, "SEATBELT").any(|p| p.offset == mount)
+    }
+
     /// Working SEAT and BOARDABLE, so that a follower can sit there.
     fn sits(&self, data: &VehicleCatalog, mount: [i16; 2]) -> bool {
         self.working(data)
@@ -177,14 +181,12 @@ impl Vehicle {
 
 impl Vehicle {
     /// Whether the engine can run with the survivor on this square: at the
-    /// wheel, or as a rider of a vehicle that still has a wheel.
-    pub(super) fn holds(&self, data: &VehicleCatalog, at: Point, rider: bool) -> bool {
-        self.mount_at(at).is_some_and(|mount| {
-            if rider {
-                self.carries(data, mount) && self.seat(data).is_some()
-            } else {
-                self.steers(data, mount)
-            }
+    /// wheel, or as a rider of a vehicle that still has a wheel. `rider` says
+    /// whether it has one, for who is none it is `None`.
+    pub(super) fn holds(&self, data: &VehicleCatalog, at: Point, rider: Option<bool>) -> bool {
+        self.mount_at(at).is_some_and(|mount| match rider {
+            Some(wheel) => wheel && self.carries(data, mount),
+            None => self.steers(data, mount),
         })
     }
 }
@@ -262,7 +264,7 @@ impl World<'_> {
         let fits = if self.passenger_only() {
             v.carries(data, mount)
         } else {
-            v.steers(data, mount)
+            self.helm_steers(v, data, mount)
         };
         fits.then(|| v.position(mount)).flatten()
     }
@@ -378,9 +380,14 @@ impl World<'_> {
         let fleet = self.fleet.as_mut().expect("aboard");
         fleet.state.boarded = None;
         fleet.state.passenger_only = false;
-        for (id, offset) in std::mem::take(&mut fleet.state.passengers) {
+        // The seats of the passengers are on the lowest deck.
+        let seated = std::mem::take(&mut fleet.state.passengers);
+        let base = self.lowest_deck(v.id).filter(|_| v.is_upper_deck());
+        let v = &base.unwrap_or(v).clone();
+        for (id, offset) in seated {
             if v.tread(&data, offset).is_none() {
-                self.set_down(v, id, offset)?;
+                self.swap_floor(&v.zone, |w| w.set_down(v, id, offset))
+                    .context("no such floor")??;
             }
         }
         Ok(())
@@ -543,11 +550,13 @@ impl World<'_> {
     fn strand(&mut self, id: u32, data: &VehicleCatalog) {
         let player = self.player;
         let upstairs = self.boarded_vehicle().map(|b| b.id) != Some(id);
+        let v = self.vehicle(id).expect("a coasting vehicle");
+        let wheel = self.has_wheel(v, data);
         let v = self.vehicle_mut(id);
         v.speed = 0;
         v.systems.coast = None;
         let carried = || v.mount_at(player).is_some_and(|m| v.carries(data, m));
-        if v.seat(data).is_none() || !upstairs && !carried() {
+        if !wheel || !upstairs && !carried() {
             v.engine_on = false;
         }
         self.note_rolled(id).stopped = true;

@@ -37,7 +37,10 @@ impl World<'_> {
     }
 
     fn deck_square_is_empty(&self, zone: &str, at: Point) -> bool {
-        !(zone == self.active_zone() && at == self.player)
+        // During a drive the survivor can be on a floor that is not shown.
+        let own = self.boarded_vehicle().filter(|own| own.zone == zone);
+        !(zone == self.active_zone() && at == self.player
+            || own.is_some() && at == self.rider_square())
             && self.npc_in_zone(zone, at).is_none()
             && !self.monsters_in(zone).iter().any(|m| m.position == at)
     }

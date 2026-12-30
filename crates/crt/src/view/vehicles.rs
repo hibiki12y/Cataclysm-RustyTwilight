@@ -105,16 +105,17 @@ impl Language {
 
     fn vehicle_state(self, world: &World, v: &Vehicle) -> String {
         let tr = |ko, en| self.text(ko, en);
-        let engine = if v.locked() {
+        let lead = world.lead_deck(v);
+        let engine = if lead.locked() {
             tr("잠김", "Locked")
-        } else if v.alarm() {
+        } else if lead.alarm() {
             tr("경보", "ALARM")
-        } else if world.lowest_deck(v.id).is_some_and(|v| v.engine_on) {
+        } else if lead.engine_on {
             tr("시동 켬", "Engine on")
         } else {
             tr("시동 끔", "Engine off")
         };
-        let lights = if v.shines() {
+        let lights = if world.vehicle_shines(v.id) {
             tr("조명 켬", "Lit")
         } else {
             tr("조명 끔", "Dark")
@@ -137,7 +138,7 @@ impl Language {
             "{wheels}{} {:+}{gap}{engine}{gap}{lights}{gap}{}/{} kJ",
             arrow(v.facing),
             v.speed,
-            v.charge(),
+            world.vehicle_charge(v.id),
             world.vehicle_capacity(v.id).unwrap_or_default()
         );
         if world.cruise_enabled() {
@@ -175,7 +176,7 @@ impl View {
             let start = world.elapsed_moves().saturating_sub(cost);
             world
                 .vehicles()
-                .filter(|v| v.zone == world.active_zone())
+                .filter(|v| world.deck_here(v).zone == world.active_zone())
                 .filter_map(|v| world.vehicle_backfire(v.id))
                 .any(|second| second * u64::from(MOVES_PER_TURN) > start)
         });
@@ -260,7 +261,7 @@ impl View {
                     Start::Interrupted => tr("시동이 중단됨", "Start interrupted"),
                 };
                 return Some(fit_name(
-                    &format!("{key}{text}   {time}s   {} kJ", v.charge()),
+                    &format!("{key}{text}   {time}s   {} kJ", world.vehicle_charge(v.id)),
                     width,
                 ));
             }
@@ -313,7 +314,7 @@ impl View {
                     &format!(
                         "{key}{}{detail}   {time}s   {} kJ",
                         lang.vehicle_tab(report.input),
-                        v.charge()
+                        world.vehicle_charge(v.id)
                     ),
                     width,
                 ));
@@ -493,7 +494,7 @@ impl View {
             rule.clone(),
         ];
         let mut empty_transfer = false;
-        if let Some(identity) = &v.identity {
+        if let Some(identity) = &world.lead_deck(v).identity {
             let owner = identity
                 .owner
                 .as_deref()
@@ -546,7 +547,7 @@ impl View {
                             )
                         }),
                     ),
-                    line(if v.locked() {
+                    line(if world.lead_deck(v).locked() {
                         tr(
                             "잠김: ' 작업 메뉴에서 점화선을 직결하세요",
                             "Locked: hotwire it from the work menu (')",
@@ -789,7 +790,7 @@ impl View {
                             "{} #{}   {} kJ   {name}",
                             tr("물품", "Item"),
                             choice.item,
-                            other.charge()
+                            world.vehicle_charge(other.id)
                         )));
                     }
                 } else {

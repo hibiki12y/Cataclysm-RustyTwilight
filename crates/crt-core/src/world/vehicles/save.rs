@@ -272,8 +272,9 @@ impl World<'_> {
                     .autopilot
                     .as_ref()
                     .is_some_and(|a| a.controls_unattended());
+            let wheel = || saved.decks(v.id).any(|deck| deck.seat(data).is_some());
             ensure!(
-                aboard || !v.engine_on || unattended_ok || held && v.seat(data).is_some(),
+                aboard || !v.engine_on || unattended_ok || held && wheel(),
                 "unattended engine"
             );
             let mut driver = false;
@@ -396,7 +397,7 @@ impl World<'_> {
             if self.vehicle_hazards_enabled() && v.speed != 0 && !v.is_upper_deck() {
                 ensure!(
                     v.speed.abs() <= v.rolling_limit(data, map.catalog())
-                        && v.source(data, 2).is_some(),
+                        && saved.whole(v).source(data, 2).is_some(),
                     "invalid wheel support or drive power"
                 );
             }
@@ -405,13 +406,18 @@ impl World<'_> {
                     active
                         && driver
                         && (!v.is_upper_deck()
-                            || saved.passenger_only
-                                && v.mount_at(player).is_some_and(|m| v.carries(data, m)))
+                            || v.mount_at(player).is_some_and(|m| {
+                                if saved.passenger_only {
+                                    v.carries(data, m)
+                                } else {
+                                    v.steers(data, m)
+                                }
+                            }))
                         && !self.running
                         && !self.grabbed()
                         && (!v.engine_on
                             || if rides {
-                                v.holds(data, player, saved.passenger_only)
+                                v.holds(data, player, saved.passenger_only.then(wheel))
                             } else {
                                 !saved.passenger_only && v.seat(data) == Some(player)
                             }),

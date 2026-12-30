@@ -104,12 +104,6 @@ impl Vehicle {
         self.identity.as_ref().and_then(|id| id.owner.as_deref()) == Some(YOUR_FOLLOWERS)
     }
 
-    /// BN `map.cpp:4840`: a locked door yields only to its owner while the
-    /// vehicle itself is unlocked (has key / hotwired).
-    pub(super) fn may_open_locked(&self) -> bool {
-        self.is_player_owned() && !self.locked()
-    }
-
     /// Whether a working `DOOR_MOTOR` sits on the same mount as `index`.
     fn has_motor_at(&self, data: &VehicleCatalog, offset: [i16; 2]) -> bool {
         self.working(data)
@@ -223,6 +217,13 @@ pub(in crate::world) fn fitting_remove_reason(
 }
 
 impl World<'_> {
+    /// BN `map.cpp:4840`: a locked door yields only to its owner while the
+    /// vehicle itself is unlocked (has key / hotwired).
+    pub(super) fn may_open_locked(&self, v: &Vehicle) -> bool {
+        let v = self.lowest_deck(v.id).unwrap_or(v);
+        v.is_player_owned() && !v.locked()
+    }
+
     pub fn door_fittings_enabled(&self) -> bool {
         self.in_wave(gates::VEH_DOOR_FITTINGS)
     }

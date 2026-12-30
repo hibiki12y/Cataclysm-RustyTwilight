@@ -1,7 +1,7 @@
 //! What the parts that a survivor works by hand share: the reason of a
 //! refusal in both languages, and who reaches the switches of a vehicle.
 
-use super::{noise::Ready, World};
+use super::{noise::Ready, Vehicle, World};
 use crate::world::gates;
 use crate::world::work::Words;
 
@@ -190,7 +190,7 @@ impl World<'_> {
             }
         }
         permit!(
-            !v.locked(),
+            !self.lowest_deck(vehicle).is_some_and(Vehicle::locked),
             "배선을 직결해야 조작할 수 있습니다.",
             "Hotwire the vehicle first."
         );

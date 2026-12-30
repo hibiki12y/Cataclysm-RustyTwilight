@@ -8,7 +8,9 @@
 //! then, and the deck only follows the lowest one.
 mod build;
 mod crew;
+pub(super) mod engines;
 mod floors;
+pub(super) mod helm;
 mod ride;
 mod stairs;
 pub use stairs::StairBlock;
@@ -85,7 +87,11 @@ impl State {
     /// All decks of the vehicle that `id` belongs to, from the lowest up.
     pub(super) fn decks(&self, id: u32) -> impl Iterator<Item = &Vehicle> + '_ {
         let base = self.get(id).and_then(|v| self.get(v.base()));
-        std::iter::successors(base, |v| self.get(v.systems.deck?.above?))
+        // A save that is not checked yet can point back.
+        std::iter::successors(base, |v| {
+            let next = self.get(v.systems.deck?.above?);
+            next.filter(|next| next.level() > v.level())
+        })
     }
 
     /// The pairs of decks that touch, for the cables of the power index.
@@ -97,45 +103,53 @@ impl State {
     }
 }
 
-/// The decks of one save agree with each other.
+/// The decks of one save agree with each other. A deck of its own, out of
+/// line or on a wrong floor would lose who stands on it.
 fn check(case: &Case<'_, '_>) -> Result<()> {
     let v = case.vehicle;
     let Some(deck) = v.systems.deck else {
         return Ok(());
     };
     let base = case.saved.get(deck.base).context("missing lowest deck")?;
+    let level = |v: &Vehicle| v.systems.deck.map(|d| (d.base, d.level));
     ensure!(
-        base.systems
-            .deck
-            .is_some_and(|d| d.level == 0 && d.base == base.id)
-            && (deck.level == 0) == (base.id == v.id)
-            && (deck.level > 0 || deck.above.is_some())
-            && base.origin == v.origin
-            && base.facing == v.facing
-            && v.folded_item.is_none()
-            && v.systems.racked.is_none(),
-        "vehicle decks disagree"
+        level(base) == Some((base.id, 0)) && (deck.level == 0) == (base.id == v.id),
+        "a vehicle deck without a lowest deck"
+    );
+    ensure!(
+        deck.level > 0 || deck.above.is_some(),
+        "a lowest deck without another one"
     );
     if let Some(above) = deck.above {
         let next = case.saved.get(above).context("missing upper deck")?;
         ensure!(
-            next.systems
-                .deck
-                .is_some_and(|d| d.base == deck.base && Some(d.level) == deck.level.checked_add(1)),
+            level(next) == deck.level.checked_add(1).map(|n| (deck.base, n)),
             "vehicle decks out of order"
         );
     }
     ensure!(
-        deck.level == 0
-            || case
-                .saved
-                .decks(deck.base)
-                .take(usize::from(deck.level) + 1)
-                .any(|other| other.id == v.id)
-                && case.world.deck_zone(&base.zone, deck.level).as_deref() == Some(&v.zone)
-                && !v.engine_on,
-        "a vehicle deck on a wrong floor"
+        case.saved.decks(deck.base).any(|other| other.id == v.id),
+        "a vehicle deck that no other one carries"
     );
+    ensure!(
+        (base.origin, base.facing, base.speed) == (v.origin, v.facing, v.speed),
+        "vehicle decks apart"
+    );
+    ensure!(
+        v.folded_item.is_none() && v.systems.racked.is_none(),
+        "a folded or racked vehicle deck"
+    );
+    if deck.level > 0 {
+        ensure!(
+            case.world.deck_zone(&base.zone, deck.level).as_deref() == Some(&v.zone),
+            "a vehicle deck on a wrong floor"
+        );
+        ensure!(!v.engine_on, "an engine switch on an upper deck");
+        ensure!(
+            !case.saved.tows().iter().any(|t| t.involves(v.id)),
+            "a tow line on an upper deck"
+        );
+    }
     Ok(())
 }
 
@@ -148,6 +162,40 @@ impl World<'_> {
     /// It has the owner, the name and the motion of the whole vehicle.
     pub fn lowest_deck(&self, id: u32) -> Option<&Vehicle> {
         self.decks(id).next()
+    }
+
+    /// The deck on the floor of the survivor, or this one if there is none.
+    pub fn deck_here<'v>(&'v self, v: &'v Vehicle) -> &'v Vehicle {
+        if v.zone == self.active_zone() || !v.has_decks() {
+            return v;
+        }
+        let mut decks = self.decks(v.id);
+        decks.find(|d| d.zone == self.active_zone()).unwrap_or(v)
+    }
+
+    /// The record with the engine switch, the lock, the alarm, the owner and
+    /// the wheels of this vehicle: its lowest deck, or itself.
+    pub fn lead_deck<'v>(&'v self, v: &'v Vehicle) -> &'v Vehicle {
+        let base = v.is_upper_deck().then(|| self.vehicle(v.base()));
+        base.flatten().unwrap_or(v)
+    }
+
+    /// The floor of the wheels of the vehicle in which the survivor is, else
+    /// the floor of the survivor.
+    pub fn wheels_zone(&self) -> &str {
+        self.boarded_vehicle()
+            .map_or(self.active_zone(), |v| &self.lead_deck(v).zone)
+    }
+
+    /// The lowest deck of a running vehicle that has the survivor upstairs.
+    pub(in crate::world) fn ride_below(&self) -> Option<&Vehicle> {
+        let own = self.boarded_vehicle().filter(|v| v.is_upper_deck())?;
+        Some(self.lead_deck(own)).filter(|v| v.speed != 0 || v.engine_on)
+    }
+
+    /// Whether any lamp of the vehicle is on.
+    pub fn vehicle_shines(&self, id: u32) -> bool {
+        self.decks(id).any(Vehicle::shines)
     }
 
     pub(super) fn deck_ids(&self, id: u32) -> Vec<u32> {

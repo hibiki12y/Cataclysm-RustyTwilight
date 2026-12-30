@@ -844,8 +844,8 @@ impl Hud {
             Pace::Driving {
                 heading: v.facing,
                 speed: v.speed,
-                engine: v.engine_on,
-                charge: v.charge(),
+                engine: world.lead_deck(v).engine_on,
+                charge: world.vehicle_charge(v.id),
             }
         } else if world.is_running() {
             Pace::Running {
@@ -1462,6 +1462,7 @@ fn build_place_info(game: &Session, view: &View, language: Language) -> PlaceInf
 
 fn build_vehicle_hud(world: &crt_core::World<'_>, language: Language) -> Option<VehicleHud> {
     let v = world.boarded_vehicle()?;
+    let lead = world.lead_deck(v);
     let sources = world.vehicle_power_sources(v.id);
     let to_i32 = |val: Option<u64>| val.map(|w| i32::try_from(w).unwrap_or(i32::MAX));
     let autopilot = if world.cruise_enabled() {
@@ -1491,12 +1492,12 @@ fn build_vehicle_hud(world: &crt_core::World<'_>, language: Language) -> Option<
         name: language.vehicle_name(world, v).into_owned(),
         facing: v.facing,
         speed: v.speed,
-        engine_on: v.engine_on,
-        lights_on: v.shines(),
-        locked: v.locked(),
-        alarm: v.alarm(),
+        engine_on: lead.engine_on,
+        lights_on: world.vehicle_shines(v.id),
+        locked: lead.locked(),
+        alarm: lead.alarm(),
         passenger: world.passenger_only(),
-        charge: v.charge(),
+        charge: world.vehicle_charge(v.id),
         capacity: world.vehicle_capacity(v.id).unwrap_or_default(),
         speed_limit: world
             .vehicle_hazards_enabled()

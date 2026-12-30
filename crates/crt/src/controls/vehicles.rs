@@ -872,7 +872,7 @@ impl Mission<'_> {
                             }
                         }
                         'e' => {
-                            if v.engine_on {
+                            if self.world.lead_deck(v).engine_on {
                                 Stop
                             } else {
                                 Start
@@ -1350,8 +1350,7 @@ pub(super) const CRUISE: Device = Device {
     number: 190,
     moving: true,
     mounts: |game, v| {
-        let at_wheel = game.world.boarded_vehicle().map(|b| b.id) == Some(v.id)
-            && !game.world.passenger_only()
+        let at_wheel = game.world.is_aboard(v.id) && !game.world.passenger_only()
             || game.world.vehicle_remote_controlled(v.id);
         (game.world.cruise_enabled() && at_wheel)
             .then_some(None)

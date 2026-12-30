@@ -333,10 +333,10 @@ impl World<'_> {
         let mut mass = self
             .vehicle_mass_mg(v, data)
             .saturating_add(self.vehicle_mass_mg(towed, data));
-        if self.boarded_vehicle().is_some_and(|aboard| aboard.id == id) {
+        if self.is_aboard(id) {
             mass = mass.saturating_add(self.aboard_mass_mg());
         }
-        Some((self.tow_power(v, data), mass))
+        Some((self.tow_power(&self.whole(v), data), mass))
     }
 
     /// Whether the vehicle pulls too much to gain speed.

@@ -383,7 +383,7 @@ fn inspection(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
         row.detail = names;
         list.rows.push(row);
     }
-    let engine = world.lowest_deck(v.id).is_some_and(|v| v.engine_on);
+    let engine = world.lead_deck(v).engine_on;
     let mut summary = vec![
         format!(
             "{} {}",
@@ -400,7 +400,7 @@ fn inspection(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
         summary.push(format!(
             "{} {}/{total} kJ",
             tr("전력", "Battery"),
-            v.charge()
+            world.vehicle_charge(v.id)
         ));
     }
     if let Some((used, total)) = world.vehicle_storage(v.id).filter(|&(_, total)| total > 0) {

@@ -521,7 +521,7 @@ impl World<'_> {
         if open {
             if self.door_fittings_enabled()
                 && v.parts[part].systems.is_locked()
-                && (actor != Walker::Player || !v.may_open_locked())
+                && (actor != Walker::Player || !self.may_open_locked(v))
             {
                 return Some(Locked);
             }
@@ -641,7 +641,7 @@ impl World<'_> {
                     if self.door_fittings_enabled() && v.parts[part].systems.is_locked() {
                         match actor {
                             Walker::Player => {
-                                if !v.may_open_locked() {
+                                if !self.may_open_locked(v) {
                                     return false;
                                 }
                             }

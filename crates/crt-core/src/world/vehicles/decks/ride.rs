@@ -513,7 +513,7 @@ impl World<'_> {
         Some(result)
     }
 
-    fn exchange_floor(&mut self, id: &str) -> Option<()> {
+    pub(super) fn exchange_floor(&mut self, id: &str) -> Option<()> {
         let home = self.active_zone().to_owned();
         let mut floor = self.zones.parked.remove(id)?;
         let zone = Arc::make_mut(&mut floor);

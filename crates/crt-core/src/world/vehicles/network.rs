@@ -221,7 +221,9 @@ impl Fleet {
                     });
                 }
                 let watts = v.panel_watts(world, &self.data);
-                let supply = systems.supply(world, v, &self.data, start / 60 * 60);
+                let supply = self
+                    .state
+                    .supply(systems, world, v, &self.data, start / 60 * 60);
                 if watts > 0 || supply.is_some() {
                     panels.push(Generator {
                         vehicle: id,
@@ -258,7 +260,7 @@ impl Fleet {
                     .iter()
                     .map(|p| {
                         let v = &self.state.vehicles[p.vehicle as usize - 1];
-                        let supply = systems.supply(world, v, &self.data, minute);
+                        let supply = self.state.supply(systems, world, v, &self.data, minute);
                         ((p.panels as f64 * scale / 100.).round() as u64)
                             .saturating_add(supply.unwrap_or(0))
                     })
@@ -396,8 +398,9 @@ impl Fleet {
             }
             let watts = v.panel_watts(world, &self.data);
             if watts > 0
-                || systems
-                    .supply(world, v, &self.data, start / 60 * 60)
+                || self
+                    .state
+                    .supply(systems, world, v, &self.data, start / 60 * 60)
                     .is_some()
             {
                 panels.push((id, order.clone(), watts));
@@ -410,7 +413,6 @@ impl Fleet {
             return (members, None, darkened);
         }
         let mut banks = world.circuits(start * second);
-        let cables = self.state.cables.as_mut().expect("checked");
         let mut time = start;
         while time < end {
             let minute = time / 60 * 60;
@@ -424,7 +426,7 @@ impl Fleet {
                 .iter()
                 .map(|(id, _, watts)| {
                     let v = &self.state.vehicles[*id as usize - 1];
-                    let supply = systems.supply(world, v, &self.data, minute);
+                    let supply = self.state.supply(systems, world, v, &self.data, minute);
                     ((*watts as f64 * scale / 100.).round() as u64)
                         .saturating_add(supply.unwrap_or(0))
                 })
@@ -434,7 +436,7 @@ impl Fleet {
                     vehicles: &mut self.state.vehicles,
                     capacities: &capacities,
                     banks: &mut banks,
-                    cables: &mut cables.grid,
+                    cables: &mut self.state.cables.as_mut().expect("checked").grid,
                 };
                 let mut unpaid = loads
                     .iter()

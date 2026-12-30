@@ -253,6 +253,8 @@ pub(super) struct Fleet {
     /// See `World::crew_square`. Only set while a drive is under way.
     crew: Option<[i16; 2]>,
     rolled: Option<seats::Rolled>,
+    /// Only set while a drive from an upper deck runs.
+    helm: Option<decks::helm::Helm>,
 }
 
 #[derive(Clone, Debug)]
@@ -500,6 +502,7 @@ impl World<'_> {
             starting: None,
             crew: None,
             rolled: None,
+            helm: None,
             data: data.clone(),
             calendar,
             sight: Default::default(),
@@ -677,11 +680,12 @@ impl World<'_> {
         Some((item.name.as_str(), item.name_context.as_deref()))
     }
     pub fn vehicle_capacity(&self, id: u32) -> Option<u64> {
-        Some(
-            self.vehicle(id)?
-                .capacity(&self.fleet.as_ref()?.data, self.map.catalog())
-                / 1000,
-        )
+        let v = self.whole(self.vehicle(id)?);
+        Some(v.capacity(&self.fleet.as_ref()?.data, self.map.catalog()) / 1000)
+    }
+    /// What the batteries of all decks hold, in kJ.
+    pub fn vehicle_charge(&self, id: u32) -> u64 {
+        self.vehicle(id).map_or(0, |v| self.whole(v).charge())
     }
     pub fn vehicle_storage(&self, id: u32) -> Option<(u64, u64)> {
         let v = self.vehicle(id)?;

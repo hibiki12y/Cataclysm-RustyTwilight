@@ -326,7 +326,7 @@ impl World<'_> {
         }
         let items = self.map.catalog();
         v.battery_j = v.battery_j.min(v.capacity(&data, items));
-        if v.engine_on && v.source(&data, 2).is_none() {
+        if v.engine_on && self.drive_source(&v, &data, 2).is_none() {
             v.halt(&data, items);
         }
         *self.vehicle_mut(id) = v;
