@@ -22,7 +22,6 @@ export const MAX_MARGIN_TILES = 8;
 export const MAX_ART_DEPTH = 2;
 export const MAX_ART_NODES = 256;
 export const MAX_CONCURRENT_SHEET_LOADS = 3;
-const DEFAULT_RETRY_DELAYS_MS = Object.freeze([250, 600, 1200]);
 
 const SAFE_SHEET_PATH_RE = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*\.png$/i;
 
@@ -786,6 +785,146 @@ async function loadExtra(prefix, signal) {
 }
 
 /**
+ * The width and height of each sheet of the pack. With them the game starts
+ * before the pictures arrive. A server without them makes it wait for all.
+ * @param {string} prefix
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<Map<string, { width: number, height: number }>>}
+ */
+async function loadSizes(prefix, signal) {
+  try {
+    const res = await fetch(`${prefix}/sheet_sizes.json`, signal ? { signal } : undefined);
+    const sizes = res.ok ? await res.json() : null;
+    return new Map(Object.entries(sizes ?? {})
+      .filter(([, size]) => Array.isArray(size) && size.length === 2)
+      .map(([file, [width, height]]) => [file, { width, height }]));
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    return new Map();
+  }
+}
+
+/** The waits in milliseconds before a picture that failed is asked for again. */
+const RETRY_MS = Object.freeze([500, 2000]);
+/** Pictures that load at once while nobody waits for them. */
+const SPARE_LANES = 2;
+
+/**
+ * Runs at most `count` works at once and the others in the order they came. A
+ * tunnel in front of the server resets some of many large answers.
+ * @param {number} count
+ * @returns {<T>(work: () => Promise<T>) => Promise<T>}
+ */
+function lanes(count) {
+  let free = count;
+  /** @type {Array<(value?: any) => void>} */
+  const queue = [];
+  return async (work) => {
+    if (free > 0) free -= 1;
+    else await new Promise((resolve) => queue.push(resolve));
+    try {
+      return await work();
+    } finally {
+      const next = queue.shift();
+      if (next) next();
+      else free += 1;
+    }
+  };
+}
+
+/**
+ * Brings a picture, and again after each of the waits while it fails.
+ * @param {(file: string, attempt: number) => Promise<any>} bring
+ * @param {string} file
+ * @param {readonly number[]} waits
+ * @param {AbortSignal} [signal]
+ */
+async function persist(bring, file, waits, signal) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await bring(file, attempt);
+    } catch (error) {
+      if (signal?.aborted || attempt >= waits.length) throw error;
+      await new Promise((resolve) => setTimeout(resolve, waits[attempt]));
+      if (signal?.aborted) throw makeAbortError();
+    }
+  }
+}
+
+/**
+ * The pictures of a pack that arrive while the game runs. What a frame needs
+ * comes at once, and the others follow a few at a time.
+ */
+export class Pictures {
+  /**
+   * @param {AtlasSheet[]} sheets
+   * @param {(file: string) => Promise<any>} bring Tries again by itself.
+   * @param {(needed: boolean, error?: Error) => void} [arrived]
+   * @param {AbortSignal} [signal]
+   */
+  constructor(sheets, bring, arrived = () => {}, signal = undefined) {
+    this.sheets = sheets;
+    this.bring = bring;
+    this.arrived = arrived;
+    this.signal = signal;
+    this.total = new Set(sheets.map((sheet) => sheet.file)).size;
+    /** Files without a picture yet, the smallest first. */
+    this.left = new Set(sheets.filter((sheet) => !sheet.image)
+      .sort((a, b) => a.width * a.height - b.width * b.height)
+      .map((sheet) => sheet.file));
+    /** @type {Set<string>} */
+    this.asked = new Set();
+    /** Files that a drawing had to do without. @type {Set<string>} */
+    this.needed = new Set();
+    /** @type {Set<string>} */
+    this.lost = new Set();
+  }
+
+  /** Whether the picture of this sheet is still to come. A drawing asks. */
+  awaits(sheet) {
+    if (!this.left.has(sheet.file)) return false;
+    this.needed.add(sheet.file);
+    this.ask(sheet.file);
+    return true;
+  }
+
+  /** Whether a drawing still lacks a picture. */
+  get waits() {
+    return [...this.needed].some((file) => this.left.has(file));
+  }
+
+  /** Loads the pictures that nobody asked for yet. */
+  rest() {
+    for (let lane = 0; lane < SPARE_LANES; lane += 1) this.follow();
+  }
+
+  /** @returns {Promise<void>} */
+  async follow() {
+    for (const file of this.left) {
+      if (!this.asked.has(file)) await this.ask(file);
+      if (this.signal?.aborted) return;
+    }
+  }
+
+  /** @param {string} file */
+  async ask(file) {
+    if (this.asked.has(file)) return;
+    this.asked.add(file);
+    let error;
+    try {
+      const image = await this.bring(file);
+      for (const sheet of this.sheets) if (sheet.file === file) sheet.image = image;
+    } catch (reason) {
+      error = reason;
+    }
+    if (this.signal?.aborted) return;
+    this.left.delete(file);
+    if (error) this.lost.add(file);
+    this.arrived(this.needed.has(file), error);
+  }
+}
+
+/**
  * Loads a single HTMLImageElement from URL with AbortSignal cancellation.
  * @param {string} url
  * @param {AbortSignal} [signal]
@@ -823,71 +962,6 @@ function loadImage(url, signal) {
     }
     img.src = url;
   });
-}
-
-/**
- * Sleeps for `ms` milliseconds while rejecting promptly if `signal` aborts.
- * @param {number} ms
- * @param {AbortSignal | undefined} signal
- * @returns {Promise<void>}
- */
-function sleepAbortable(ms, signal) {
-  if (signal?.aborted) {
-    return Promise.reject(makeAbortError());
-  }
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    const onAbort = () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      reject(makeAbortError());
-    };
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      if (signal) {
-        signal.removeEventListener('abort', onAbort);
-      }
-      resolve();
-    }, ms);
-    if (signal) {
-      signal.addEventListener('abort', onAbort, { once: true });
-    }
-  });
-}
-
-/**
- * Loads an image URL with bounded retries and cache-busted query suffixes.
- * @param {string} url
- * @param {AbortSignal | undefined} signal
- * @param {number} [maxAttempts=4]
- * @param {readonly number[]} [retryDelaysMs=DEFAULT_RETRY_DELAYS_MS]
- * @returns {Promise<any>}
- */
-async function loadImageWithRetry(
-  url,
-  signal,
-  maxAttempts = 4,
-  retryDelaysMs = DEFAULT_RETRY_DELAYS_MS,
-) {
-  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    if (signal?.aborted) {
-      throw makeAbortError();
-    }
-    const targetUrl =
-      attempt === 0 ? url : `${url}${url.includes('?') ? '&' : '?'}r=${attempt}`;
-    try {
-      return await loadImage(targetUrl, signal);
-    } catch (err) {
-      if (signal?.aborted || attempt + 1 >= maxAttempts) {
-        throw err;
-      }
-      const delay = retryDelaysMs[attempt] ?? retryDelaysMs[retryDelaysMs.length - 1] ?? 1200;
-      await sleepAbortable(delay, signal);
-    }
-  }
-  throw new Error(`failed to load image: ${url}`);
 }
 
 /**
@@ -945,6 +1019,10 @@ export class TileAtlas {
     this.frame = /** @type {number | null} */ (0);
     /** Whether an animated tile was drawn since this was last cleared. */
     this.moving = false;
+    /** The pictures still to come. @type {Pictures | null} */
+    this.pictures = null;
+    /** Whether a drawing missed a picture since this was last cleared. */
+    this.incomplete = false;
     /** The strength of the haze over the sprites of a lower floor, 0 to 1. */
     this.haze = 0;
     /** @type {Map<string, { image: any, x: number, y: number, w: number, h: number } | null>} */
@@ -1053,9 +1131,10 @@ export class TileAtlas {
   }
 
   /**
-   * Loads a tileset from the server's /gfx/<name>/ static route.
+   * Loads a tileset from the server's /gfx/<name>/ static route. The pictures
+   * come later, when a drawing needs them, see [`Pictures`].
    * @param {string} [tilesetName=DEFAULT_TILESET]
-   * @param {{ baseUrl?: string, signal?: AbortSignal, onProgress?: (loaded: number, total: number) => void, concurrency?: number, retryDelaysMs?: readonly number[] }} [options={}]
+   * @param {{ baseUrl?: string, signal?: AbortSignal, onPicture?: (needed: boolean, error?: Error) => void, retryDelaysMs?: readonly number[] }} [options={}]
    * @returns {Promise<TileAtlas>}
    */
   static async load(tilesetName = DEFAULT_TILESET, options = {}) {
@@ -1066,9 +1145,10 @@ export class TileAtlas {
     const baseUrl = options.baseUrl ?? '/gfx';
     const safeName = TILESETS.includes(tilesetName) ? tilesetName : DEFAULT_TILESET;
     const prefix = `${baseUrl}/${encodeURIComponent(safeName)}`;
-    const [res, extra] = await Promise.all([
+    const [res, extra, sizes] = await Promise.all([
       fetch(`${prefix}/tile_config.json`, signal ? { signal } : undefined),
       loadExtra(prefix, signal),
+      loadSizes(prefix, signal),
     ]);
     if (!res.ok) {
       throw new Error(`failed to load ${safeName}/tile_config.json (${res.status})`);
@@ -1099,81 +1179,55 @@ export class TileAtlas {
       return { file, transparency };
     });
 
-    const total = planned.length;
-    let loaded = 0;
-    let totalPixels = 0;
-
+    const keys = new Map(planned.map(({ file, transparency }) => [file, transparency]));
     /** @type {Map<string, { width: number, height: number, image: any }>} */
-    const images = new Map();
-    const concurrency = Math.max(
-      1,
-      Math.min(
-        planned.length,
-        Number.isInteger(options.concurrency) && options.concurrency > 0
-          ? options.concurrency
-          : MAX_CONCURRENT_SHEET_LOADS,
-      ),
-    );
-    const retryDelaysMs =
-      Array.isArray(options.retryDelaysMs) && options.retryDelaysMs.length > 0
-        ? options.retryDelaysMs
-        : DEFAULT_RETRY_DELAYS_MS;
-    let nextIdx = 0;
-    let failed = false;
-
-    const loadWorker = async () => {
-      while (!failed && nextIdx < planned.length) {
-        const { file, transparency } = planned[nextIdx++];
-        try {
-          if (signal?.aborted) {
-            throw makeAbortError();
-          }
-          const img = await loadImageWithRetry(
-            `${prefix}/${file.split('/').map(encodeURIComponent).join('/')}`,
-            signal,
-            4,
-            retryDelaysMs,
-          );
-          if (signal?.aborted) {
-            throw makeAbortError();
-          }
-          const dims = validateSheetDimensions(
-            img.naturalWidth || img.width,
-            img.naturalHeight || img.height,
-            file,
-            transparency ? MAX_COLORKEY_DIMENSION : MAX_SHEET_DIMENSION,
-            transparency ? MAX_COLORKEY_PIXELS : MAX_SHEET_PIXELS,
-          );
-          totalPixels += dims.pixels;
-          if (totalPixels > MAX_TOTAL_ATLAS_PIXELS) {
-            throw new Error(`atlas pixel budget exceeded at ${file}`);
-          }
-          let image = img;
-          if (transparency) {
-            image = applyColorKey(img, transparency, file);
-          }
-          images.set(file, {
-            width: dims.width,
-            height: dims.height,
-            image,
-          });
-          loaded += 1;
-          if (!signal?.aborted && typeof options.onProgress === 'function') {
-            options.onProgress(loaded, total);
-          }
-        } catch (err) {
-          failed = true;
-          throw err;
-        }
+    const images = new Map([...sizes].map(([file, size]) => [file, { ...size, image: null }]));
+    const lane = lanes(MAX_CONCURRENT_SHEET_LOADS);
+    /**
+     * A second attempt has a name of its own, past a broken answer in a cache.
+     * @param {string} file
+     * @param {number} attempt
+     */
+    const once = (file, attempt) => lane(async () => {
+      if (signal?.aborted) {
+        throw makeAbortError();
       }
-    };
-
-    await Promise.all(Array.from({ length: concurrency }, () => loadWorker()));
+      const transparency = keys.get(file) ?? null;
+      const url = `${prefix}/${file.split('/').map(encodeURIComponent).join('/')}`;
+      const img = await loadImage(attempt ? `${url}?r=${attempt}` : url, signal);
+      if (signal?.aborted) {
+        throw makeAbortError();
+      }
+      const dims = validateSheetDimensions(
+        img.naturalWidth || img.width,
+        img.naturalHeight || img.height,
+        file,
+        transparency ? MAX_COLORKEY_DIMENSION : MAX_SHEET_DIMENSION,
+        transparency ? MAX_COLORKEY_PIXELS : MAX_SHEET_PIXELS,
+      );
+      const size = sizes.get(file);
+      if (size && (size.width !== dims.width || size.height !== dims.height)) {
+        throw new Error(`${file} has changed`);
+      }
+      return { ...dims, image: transparency ? applyColorKey(img, transparency, file) : img };
+    });
+    /** @param {string} file */
+    const bring = (file) => persist(once, file, options.retryDelaysMs ?? RETRY_MS, signal);
+    await Promise.all(planned.filter(({ file }) => !sizes.has(file))
+      .map(async ({ file }) => images.set(file, await bring(file))));
     if (signal?.aborted) {
       throw makeAbortError();
     }
+    let totalPixels = 0;
+    for (const { file } of planned) {
+      const { width, height } = images.get(file);
+      totalPixels += width * height;
+      if (totalPixels > MAX_TOTAL_ATLAS_PIXELS) {
+        throw new Error(`atlas pixel budget exceeded at ${file}`);
+      }
+    }
 
-    return parseTileConfig(
+    const atlas = parseTileConfig(
       json,
       (file) => {
         const entry = images.get(file);
@@ -1185,6 +1239,9 @@ export class TileAtlas {
       safeName,
       extra,
     );
+    atlas.pictures = new Pictures(atlas.sheets, async (file) => (await bring(file)).image,
+      options.onPicture, signal);
+    return atlas;
   }
 
   /**
@@ -1407,8 +1464,12 @@ export class TileAtlas {
    */
   drawSprite(ctx, spriteIndex, dst, turn = 0, tint = null) {
     const src = this.source(spriteIndex);
-    if (!src || !src.sheet.image) {
-      return false;
+    if (!src) return false;
+    if (!src.sheet.image) {
+      // Nothing else may take the place of a picture that is on its way.
+      if (!this.pictures?.awaits(src.sheet)) return false;
+      this.incomplete = true;
+      return true;
     }
     const { sheet, sx, sy, sw, sh, offsetX, offsetY } = src;
     const iso = this.projection === 'isometric' && dst.h === Math.trunc(dst.w / 2);

@@ -356,19 +356,14 @@ test('TileAtlas.load caps concurrent sheet loads and retries transient failures'
   };
 
   try {
-    const progress = [];
     const atlas = await TileAtlas.load(DEFAULT_TILESET, {
       retryDelaysMs: [1, 1, 1],
-      onProgress(loaded, total) {
-        progress.push([loaded, total]);
-      },
     });
     assert.equal(atlas.sheets.length, 5);
     assert.equal(sheet2FirstAttemptFailed, true);
     assert.ok(seenUrls.some((u) => u.includes('sheet2.png?r=1')));
     assert.ok(maxInFlight <= MAX_CONCURRENT_SHEET_LOADS, `expected <= ${MAX_CONCURRENT_SHEET_LOADS}, got ${maxInFlight}`);
-    assert.equal(progress.length, 5);
-    assert.deepEqual(progress[progress.length - 1], [5, 5]);
+    assert.ok(atlas.sheets.every((sheet) => sheet.image), 'a server without sizes makes the game wait for all');
   } finally {
     globalThis.fetch = origFetch;
     globalThis.Image = origImage;

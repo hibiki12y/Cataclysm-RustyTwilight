@@ -11,9 +11,9 @@
  *   -> hover/focus reticle.
  */
 
-import { connection, variant, vehicleRotation } from './atlas.js?v=cg11';
-import { hpBar } from './sidebar.js?v=cg11';
-import { BN_COLORS, packTileKey, xtermColor, zoomPixels, zoomScale } from './protocol.js?v=cg11';
+import { connection, variant, vehicleRotation } from './atlas.js?v=cg12';
+import { hpBar } from './sidebar.js?v=cg12';
+import { BN_COLORS, packTileKey, xtermColor, zoomPixels, zoomScale } from './protocol.js?v=cg12';
 
 export const MAX_VISIBLE_SPAN = 256;
 export const MAX_MEMORY_ZONES = 24;
@@ -1084,6 +1084,12 @@ export class MapRenderer {
     this.ctx = canvas.getContext('2d', { alpha: false });
     /** @type {import('./atlas.js').TileAtlas | null} */
     this.atlas = null;
+    /** A pack that takes over once it has every picture of the frame. @type {import('./atlas.js').TileAtlas | null} */
+    this.coming = null;
+    /** Whether the canvas still shows an older frame, for want of a picture. */
+    this.held = false;
+    /** @type {HTMLCanvasElement | null} */
+    this.lastFrame = null;
     /** @type {Viewport | null} */
     this.viewport = null;
     this.mapSize = { width: 0, height: 0 };
@@ -2761,12 +2767,53 @@ export class MapRenderer {
   }
 
   /**
-   * Renders one complete frame. Returns true if camera easing needs another frame.
+   * Shows the next frame. Pictures of the pack can still be on their way: the
+   * pack before stays until a new one has all of the frame, and later the last
+   * whole frame stays, so that no tile is missing or looks like another one.
    * @param {any} snapshot
    * @param {{ zoomIndex: number, zoomSteps?: number, fixedCamera: boolean, lookPointer?: {x: number, y: number} | null, nowMs?: number }} opts
    * @returns {boolean}
    */
   render(snapshot, opts) {
+    this.held = false;
+    const { coming } = this;
+    // One drawing asks for all pictures of the frame.
+    if (coming && !coming.pictures?.waits) {
+      const before = { atlas: this.atlas, pan: this.pan };
+      this.setAtlas(coming, opts.zoomIndex, opts.zoomSteps);
+      const animating = this.paint(snapshot, opts);
+      if (!coming.incomplete) {
+        this.coming = null;
+        return animating;
+      }
+      this.atlas = before.atlas;
+      this.pan = before.pan;
+    }
+    if (!this.atlas?.pictures?.left.size) return this.paint(snapshot, opts);
+
+    const { canvas, viewport } = this;
+    const kept = (this.lastFrame ??= document.createElement('canvas'));
+    if (kept.width !== canvas.width) kept.width = canvas.width;
+    if (kept.height !== canvas.height) kept.height = canvas.height;
+    kept.getContext('2d', { alpha: false })?.drawImage(canvas, 0, 0);
+    const animating = this.paint(snapshot, opts);
+    if (this.atlas.incomplete) {
+      this.held = true;
+      this.viewport = viewport;
+      this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+      this.ctx.drawImage(kept, 0, 0);
+    }
+    return animating;
+  }
+
+  /**
+   * Draws one complete frame. Returns true if camera easing needs another frame.
+   * @param {any} snapshot
+   * @param {{ zoomIndex: number, zoomSteps?: number, fixedCamera: boolean, lookPointer?: {x: number, y: number} | null, nowMs?: number }} opts
+   * @returns {boolean}
+   */
+  paint(snapshot, opts) {
+    if (this.atlas) this.atlas.incomplete = false;
     this.resize();
     const ctx = this.ctx;
     if (!ctx) {

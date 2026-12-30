@@ -6,8 +6,8 @@
  * auto-walk Stride timer, SoundCursor dedup, and localStorage preferences.
  */
 
-import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cg11';
-import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cg11';
+import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cg12';
+import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cg12';
 import {
   OPTION_TABS,
   buildActionMenuItems,
@@ -37,7 +37,7 @@ import {
   resetTravelDialog,
   scrollSheetText,
   turnTextPage,
-} from './panels.js?v=cg11';
+} from './panels.js?v=cg12';
 import {
   accessEndedMessage,
   buildClientMessage,
@@ -97,9 +97,9 @@ import {
   zoomPixels,
   zoomScale,
   showColors,
-} from './protocol.js?v=cg11';
-import { MapRenderer, REDRAW_MS, reprojectPan } from './renderer.js?v=cg11';
-import { drawPixelMinimap, moveSidebarCursor, SIDEBAR_PANELS } from './sidebar.js?v=cg11';
+} from './protocol.js?v=cg12';
+import { MapRenderer, REDRAW_MS, reprojectPan } from './renderer.js?v=cg12';
+import { drawPixelMinimap, moveSidebarCursor, SIDEBAR_PANELS } from './sidebar.js?v=cg12';
 
 const els = {
   appShell: document.getElementById('app'),
@@ -254,6 +254,10 @@ let tilesetError = null;
 let atlasLoadSeq = 0;
 /** @type {AbortController | null} */
 let atlasAbortController = null;
+/** The pictures that the pack on the map still loads. @type {AbortController | null} */
+let picturesAbortController = null;
+/** Whether the banner tells about pictures for the next frame. */
+let picturesBanner = false;
 /** @type {number | null} */
 let strideTimer = null;
 /** When the last stride was sent, or the route was started. */
@@ -650,6 +654,7 @@ function scheduleRender(map = true) {
       still: calmMotion?.matches === true,
       nowMs,
     });
+    followPictures();
     // Fire, water and rain move on while the player looks at the map.
     if (renderer.moving && snapshot?.map && idleTimer === null) {
       idleTimer = window.setTimeout(() => {
@@ -1004,6 +1009,7 @@ async function loadTileset(name) {
   }
   const controller = new AbortController();
   atlasAbortController = controller;
+  renderer.coming = null;
   const seq = ++atlasLoadSeq;
   tilesetLoading = true;
   loadingTilesetName = chosen;
@@ -1014,37 +1020,68 @@ async function loadTileset(name) {
   try {
     const atlas = await TileAtlas.load(chosen, {
       signal: controller.signal,
-      onProgress: (done, total) => {
-        if (seq !== atlasLoadSeq || controller.signal.aborted) return;
-        setStatusBanner(
-          ko
-            ? `타일셋 로딩 중: ${chosen} (${done}/${total})`
-            : `Loading tileset: ${chosen} (${done}/${total})`,
-        );
+      onPicture: (needed, error) => {
+        if (controller.signal.aborted) return;
+        if (error) return failTileset(chosen, error);
+        // The panels hold pictures too: the small map and the chart.
+        const { waits } = (renderer.coming ?? renderer.atlas).pictures;
+        if (needed && !waits) updateUI();
+        else followPictures();
       },
     });
     if (seq !== atlasLoadSeq || controller.signal.aborted) return;
-    atlasAbortController = null;
-    renderer.setAtlas(atlas, prefs.zoom, prefs.zoom_steps);
-    clearHover();
-    prefs.tileset = chosen;
-    storePreferences();
-    tilesetLoading = false;
-    loadingTilesetName = '';
-    if (connected) {
-      setStatusBanner(null);
-    }
+    renderer.coming = atlas;
     updateUI();
   } catch (err) {
     if (seq !== atlasLoadSeq || controller.signal.aborted) return;
+    failTileset(chosen, err);
+  }
+}
+
+/** A pack or one of its pictures cannot be loaded. The pack before stays. */
+function failTileset(name, err) {
+  if (tilesetLoading && loadingTilesetName === name) {
+    atlasAbortController?.abort();
     atlasAbortController = null;
+    renderer.coming = null;
     tilesetLoading = false;
     loadingTilesetName = '';
-    tilesetError = isKorean(activeLang)
-      ? `타일셋 불러오기 실패 (${chosen}): ${err?.message ?? err}`
-      : `Tileset load failed (${chosen}): ${err?.message ?? err}`;
-    setStatusBanner(tilesetError, true);
+  }
+  tilesetError = isKorean(activeLang)
+    ? `타일셋 불러오기 실패 (${name}): ${err?.message ?? err}`
+    : `Tileset load failed (${name}): ${err?.message ?? err}`;
+  picturesBanner = false;
+  setStatusBanner(tilesetError, true);
+  updateUI();
+}
+
+/** After a frame: tell what it waits for, or bring the rest of a new pack. */
+function followPictures() {
+  const atlas = renderer.coming ?? renderer.atlas;
+  if (renderer.coming || renderer.held) {
+    if (!connected) return;
+    const { left, total } = atlas.pictures;
+    const count = `${atlas.name} (${total - left.size}/${total})`;
+    picturesBanner = true;
+    setStatusBanner(isKorean(activeLang) ? `타일셋 로딩 중: ${count}` : `Loading tileset: ${count}`);
+    return;
+  }
+  if (tilesetLoading && atlas?.name === loadingTilesetName) {
+    picturesAbortController?.abort();
+    picturesAbortController = atlasAbortController;
+    atlasAbortController = null;
+    clearHover();
+    prefs.tileset = atlas.name;
+    storePreferences();
+    tilesetLoading = false;
+    loadingTilesetName = '';
+    picturesBanner = true;
+    atlas.pictures?.rest();
     updateUI();
+  }
+  if (picturesBanner && connected) {
+    picturesBanner = false;
+    setStatusBanner(null);
   }
 }
 
@@ -1228,6 +1265,7 @@ function showPlayerConflictBanner() {
   if (atlasAbortController) {
     atlasAbortController.abort();
     atlasAbortController = null;
+    renderer.coming = null;
     tilesetLoading = false;
     loadingTilesetName = '';
   }
@@ -1476,6 +1514,8 @@ function handleServerMessage(msg) {
         // The gateway and media-free lobbies use canvas glyphs. Preserve
         // the user's local preference without requesting a sprite sheet.
         atlasAbortController?.abort();
+        picturesAbortController?.abort();
+        renderer.coming = null;
         renderer.atlas = null;
         tilesetLoading = false;
         tilesetError = null;
@@ -1608,6 +1648,7 @@ function endAccess(message) {
   if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
   atlasAbortController?.abort();
   soundPlayer.stop();
+  picturesAbortController?.abort();
   connected = false;
   const socket = ws;
   ws = null;

@@ -226,7 +226,7 @@ func TestAuthenticatedHTTP(t *testing.T) {
 	a.http(t, "GET", "/api/soundpack/Basic", 404)
 	q := "?" + browserAssetQuery
 	a.ws(t, "player&"+browserAssetQuery, 400)
-	for _, path := range []string{"/app.js?v=unknown", "/app.js?v=cg3", "/app.js?v=cg4", "/app.js?v=cg5", "/app.js?v=cg8", "/app.js?v=cg10", "/app.js" + q + "&" + browserAssetQuery, "/app.js?role=watch",
+	for _, path := range []string{"/app.js?v=unknown", "/app.js?v=cg3", "/app.js?v=cg4", "/app.js?v=cg5", "/app.js?v=cg8", "/app.js?v=cg10", "/app.js?v=cg11", "/app.js" + q + "&" + browserAssetQuery, "/app.js?role=watch",
 		"/lobby.js" + q, "/sound/Basic/soundpack.txt" + q, "/gfx/tiles.png" + q,
 		"/" + q, "/auth" + q, "/api/status" + q, "/api/creation" + q} {
 		a.http(t, "GET", path, 400)
