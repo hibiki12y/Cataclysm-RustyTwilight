@@ -682,8 +682,6 @@ impl World<'_> {
                 break;
             }
             if flying && wheels == 0 && !self.adrift(v) {
-                // Skids stay where they touch a roof.
-                v.speed = 0;
                 break;
             }
             if self.in_wave(crate::world::gates::ITEMS_CONSTRUCTION_LEVELS_RAMPS)
@@ -700,6 +698,10 @@ impl World<'_> {
                     }
                 }
             }
+        }
+        if flying && wheels == 0 && impact.is_none() && !self.adrift(v) {
+            // Skids stay where they touch a roof, also behind a border.
+            v.speed = 0;
         }
         let turns = u32::from(report.moved)
             .div_ceil(u32::from(speed.unsigned_abs()))

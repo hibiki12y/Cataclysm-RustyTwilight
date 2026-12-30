@@ -409,6 +409,8 @@ fn new_world() -> Result<(World<'static>, World<'static>, u32, &'static MapLibra
     world.enable_ranged()?;
     world.enable_lifecycle(42)?;
     world.enable_vehicles(data.vehicle_catalog()?, Calendar::default())?;
+    world.enable_traps(42)?;
+    world.enable_vehicle_hazards(42)?;
     let initial = world.clone();
     let squares = || (6..114).flat_map(|y| (6..114).map(move |x| Point { x, y }));
     let start = squares().find_map(|at| {
@@ -468,6 +470,91 @@ fn a_flight_over_unseen_ground() -> Result<()> {
         .count();
     assert!(bare <= 2, "{bare}");
     Ok(())
+}
+
+/// What: a roof that begins right behind a border stops the skids of a
+/// helicopter that comes over it. Why: a crossing ends the move of a turn, and
+/// without the check the machine stood on the roof with its speed left, unable
+/// to go on or to stop. How: two floors up, put a roof on the first squares of
+/// the next area, and fly east.
+#[test]
+fn a_roof_behind_a_border_stops_the_skids() -> Result<()> {
+    let (_, mut world, id, maps) = new_world()?;
+    world.drive_scenario_vehicle(maps, UP)?;
+    world.drive_scenario_vehicle(maps, UP)?;
+    world.open_air_beside(Some(maps), Direction::East)?;
+    let origin = |map: &Map<'_>| map.native.as_ref().map(|n| n.origin);
+    let [x, y, z] = origin(world.map()).context("native")?;
+    let next = world
+        .visited_zones()
+        .find(|id| world.zone_map(id).and_then(origin) == Some([x + 120, y, z]))
+        .context("next area")?
+        .to_owned();
+    let roof = Cell {
+        terrain: checkout().0.terrain("t_flat_roof").context("roof")?,
+        furniture: None,
+    };
+    for y in 0..120 {
+        for x in 0..40 {
+            world.edit_floor(&next, Point { x, y }, roof)?;
+        }
+    }
+    for _ in 0..60 {
+        world.drive_scenario_vehicle(maps, GO)?;
+        if world.active_zone() == next.as_str() {
+            break;
+        }
+    }
+    assert_eq!(world.active_zone(), next.as_str());
+    assert_eq!(world.climb_refusal(id, false), Some(ClimbRefusal::Landed));
+    assert_eq!(world.vehicle(id).context("craft")?.speed, 0);
+    world.drive_scenario_vehicle(maps, UP)?;
+    assert_eq!(world.map().elevation(), 3);
+    Ok(())
+}
+
+/// What: a helicopter flies on a diagonal until it has left the first area to
+/// the east and to the south, and loads at every step. Where its skids touch a
+/// roof it stops, and it can start again. Why: it crosses two borders in one
+/// turn or one after the other, and a roof can wait right behind a border.
+/// How: turn by 45 degrees one floor up, go on, and climb off every roof.
+#[test]
+fn a_diagonal_flight_crosses_both_borders() -> Result<()> {
+    let (initial, mut world, id, maps) = new_world()?;
+    let act = |world: &mut World<'static>, action| -> Result<()> {
+        world.drive_scenario_vehicle(maps, action)?;
+        *world = aloft::tests::reload(&initial, world, maps)?;
+        Ok(())
+    };
+    let origin = |world: &World<'_>| world.map().native.as_ref().expect("native").origin;
+    let [x, y, _] = origin(&world);
+    act(&mut world, UP)?;
+    act(
+        &mut world,
+        Drive {
+            steer: 1,
+            throttle: 1,
+        },
+    )?;
+    assert_eq!(
+        world.vehicle(id).context("craft")?.facing,
+        Direction::SouthEast
+    );
+    let mut roofs = 0;
+    for _ in 0..60 {
+        let [east, south, _] = origin(&world);
+        if east > x && south > y {
+            assert!(roofs > 0, "no roof on the way");
+            return Ok(());
+        }
+        if world.climb_refusal(id, false) == Some(ClimbRefusal::Landed) {
+            assert_eq!(world.vehicle(id).context("craft")?.speed, 0);
+            roofs += 1;
+            act(&mut world, UP)?;
+        }
+        act(&mut world, GO)?;
+    }
+    anyhow::bail!("still at {:?}", origin(&world));
 }
 
 /// What: the autopilot flies a hovering helicopter over a house to a square,
