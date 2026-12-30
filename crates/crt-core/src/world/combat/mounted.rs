@@ -86,7 +86,7 @@ impl World<'_> {
         self.resolve_creature_damage(index, report, Impact::ordinary(&units));
     }
 
-    pub(super) fn resolve_creature_damage(
+    pub(in crate::world) fn resolve_creature_damage(
         &mut self,
         index: usize,
         mut report: AttackReport,

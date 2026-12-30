@@ -294,8 +294,9 @@ impl Fate {
 }
 
 impl World<'_> {
-    /// The world options of an imported BN world, or the defaults of BN.
-    pub(in crate::world) fn world_options(&self) -> crate::world::bn_save::NativeOptions {
+    /// The world options of an imported BN world, or the defaults of BN,
+    /// before any change of the player, see `World::world_options`.
+    pub(in crate::world) fn first_world_options(&self) -> crate::world::bn_save::NativeOptions {
         self.lifecycle
             .as_ref()
             .and_then(|l| l.native_evolution)

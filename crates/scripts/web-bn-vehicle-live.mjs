@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { restoreRepeats } from '../crt/web/protocol.js';
-import { waitFor, withBrowsers, withServer } from './web-browser.mjs';
+import { received, waitFor, withBrowsers, withServer } from './web-browser.mjs';
 
 /// Seed 42 parks the biker's motorcycle in an open field. Approach just the
 /// front wheel so the two e presses test automatic targeting and the actual
@@ -17,7 +17,7 @@ async function inspect(context, origin) {
   page.on('pageerror', error => errors.push(error.message));
   page.on('websocket', socket => {
     socket.on('framereceived', ({ payload }) => {
-      const frame = JSON.parse(payload);
+      const frame = received(page, payload);
       if (!frame.snapshot) return;
       restoreRepeats(frame.snapshot, messages.at(-1)?.snapshot);
       messages.push(frame);

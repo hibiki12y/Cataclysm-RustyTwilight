@@ -22,8 +22,7 @@ impl World<'_> {
 
     /// BN `CBM_SLOTS_ENABLED`: enforce per-body-part bionic slot limits.
     pub fn cbm_slots_enabled(&self) -> bool {
-        self.option_effects_enabled()
-            && self.map.catalog().options().bool("CBM_SLOTS_ENABLED") == Some(true)
+        self.option_effects_enabled() && self.map.catalog().counts_bionic_slots()
     }
 
     /// BN `Character::bionic_installation_issues`: returns `true` if installing

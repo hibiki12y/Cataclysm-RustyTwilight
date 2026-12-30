@@ -1,4 +1,5 @@
 mod monitors;
+mod notes;
 mod overmap;
 mod travel;
 mod windows;

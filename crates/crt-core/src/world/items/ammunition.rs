@@ -162,7 +162,7 @@ impl World<'_> {
             .filter(|it| it.position.is_none() && !it.equipped)
             .ok_or_else(|| anyhow::anyhow!("starting weapon must be carried"))?;
         ensure!(
-            self.weapon_stats(it.kind).is_some() && !self.incompatible_gear(it),
+            self.grip_stats(it.kind).is_some() && !self.incompatible_gear(it),
             "cannot wield starting item {}",
             self.item_id(it.kind)
         );
@@ -845,10 +845,18 @@ impl World<'_> {
         cost
     }
 
-    pub(super) fn return_location(&self, volume: u64) -> Result<Option<Point>, Outcome> {
+    /// Where a part or a round goes that comes out of something. `weight_mg` is
+    /// what the load does not count yet.
+    pub(super) fn return_location(
+        &self,
+        weight_mg: u64,
+        volume: u64,
+    ) -> Result<Option<Point>, Outcome> {
         if self.limited_inventory() {
             let load = self.load();
-            if load.volume_ml.saturating_add(volume) > load.storage_ml {
+            if load.volume_ml.saturating_add(volume) > load.storage_ml
+                || !self.keeps_loose(weight_mg)
+            {
                 if !self.can_drop_at(self.player) {
                     return Err(Outcome::NoStorage);
                 }
@@ -892,7 +900,7 @@ impl World<'_> {
         if let Some(mag) = self.items.ammo.installed.get(&weapon) {
             let kind = mag.batch.kind;
             let def = self.item_definition(kind).expect("installed magazine");
-            let position = self.return_location(def.volume_for(1))?;
+            let position = self.return_location(0, def.volume_for(1))?;
             let cost = self
                 .insert_cost(
                     gun,
@@ -973,7 +981,7 @@ impl World<'_> {
         });
         if let Some((id, old, new)) = existing {
             if self
-                .return_location(def.volume_for(new).saturating_sub(def.volume_for(old)))?
+                .return_location(0, def.volume_for(new).saturating_sub(def.volume_for(old)))?
                 .is_none()
             {
                 self.items.isolate(id);
@@ -985,7 +993,7 @@ impl World<'_> {
         let position = if drop {
             Some(self.player)
         } else {
-            self.return_location(def.volume_for(load.rounds))?
+            self.return_location(0, def.volume_for(load.rounds))?
         };
         let id = self
             .insert_items(load.ammo, 1, position)
@@ -1043,8 +1051,10 @@ impl World<'_> {
         } = self.mounted_load(weapon);
         if let Some((id, mag)) = magazine {
             let def = self.item_definition(mag).expect("installed magazine");
-            let position = self.return_location(def.volume_for(1))?;
             let (ammo, rounds) = load.unwrap_or((mag, 0));
+            let inside = self.item_definition(ammo).expect("round");
+            let weight = def.weight_for(1).saturating_add(inside.weight_for(rounds));
+            let position = self.return_location(weight, def.volume_for(1))?;
             let cost = self.insert_cost(&gun, mag, strength, rounds, ammo).1;
             let mut installed = self
                 .items
@@ -1077,13 +1087,16 @@ impl World<'_> {
         });
         let grown = existing.filter(|&(_, old, new)| {
             let added = def.volume_for(new).saturating_sub(def.volume_for(old));
-            matches!(self.return_location(added), Ok(None))
+            matches!(
+                self.return_location(def.weight_for(rounds), added),
+                Ok(None)
+            )
         });
         if let Some((id, _, new)) = grown {
             self.items.isolate(id);
             self.items.portions.insert(id, new);
         } else {
-            let position = self.return_location(def.volume_for(rounds))?;
+            let position = self.return_location(def.weight_for(rounds), def.volume_for(rounds))?;
             let id = self
                 .insert_items(ammo, 1, position)
                 .map_err(|_| Outcome::Blocked)?;

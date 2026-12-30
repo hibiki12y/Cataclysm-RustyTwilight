@@ -610,7 +610,7 @@ impl World<'_> {
             NpcAction::Donate(item) => {
                 ensure!(
                     self.instance(item)
-                        .is_some_and(|it| it.position.is_none() && !it.equipped),
+                        .is_some_and(|it| self.in_bag_or_hand(&it)),
                     "carry the donation first"
                 );
                 let food = self.food_for_npc(item).context("not a provision")?;

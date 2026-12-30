@@ -2821,11 +2821,11 @@ fn companion_rewards_import_walking_faction_and_legacy_assignments() {
     }
 }
 
-/// A save keeps the clock of a declared attack that CRT has no rule for, cut
-/// to the period of the species, and reads a negative clock as none instead of
-/// refusing the import. An import of the last release cannot hold the record.
+/// A save keeps the clock of a declared attack, cut to the period of the
+/// species, and reads a negative clock as none instead of refusing the import.
+/// An import of the release 0.209.0 cannot hold the record.
 #[test]
-fn native_attack_clocks_without_a_rule_are_kept() {
+fn native_attack_clocks_are_kept() {
     use crt_core::SpecialAttack::Bite;
     let load = |eat: i64, bite: i64| {
         let files = Files::new();
@@ -2845,14 +2845,14 @@ fn native_attack_clocks_without_a_rule_are_kept() {
         let text = raw.to_string();
         (raw, text)
     };
-    let record = "Timers of monster attacks without a CRT rule are kept as a record only.";
+    let cut = "Some monster attack timers were shortened to the current attack period.";
     let save = load(92, -3);
     let (raw, text) = records(&save);
     assert!(
-        text.contains(r#""named":{"BOOMER_GLOW":{"cooldown":20}}"#),
+        text.contains(r#""named":{"BOOMER_GLOW":{"cooldown":20,"played":true}}"#),
         "{text}"
     );
-    assert!(save.warnings().iter().any(|w| w == record));
+    assert!(save.warnings().iter().any(|w| w == cut));
     let mut w = start(&save);
     w.enable_monster_tactics().unwrap();
     w.enable_advanced_tactics().unwrap();
@@ -2865,7 +2865,7 @@ fn native_attack_clocks_without_a_rule_are_kept() {
 
     let (_, text) = records(&load(250, 0));
     assert!(
-        text.contains(r#""named":{"BOOMER_GLOW":{"cooldown":20}}"#),
+        text.contains(r#""named":{"BOOMER_GLOW":{"cooldown":20,"played":true}}"#),
         "{text}"
     );
 

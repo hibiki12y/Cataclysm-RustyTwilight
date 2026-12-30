@@ -490,6 +490,31 @@ fn ten_gunners_on_one_monster_do_not_panic() {
     }
 }
 
+/// What: a beanbag that a resident fires stuns a monster. Why: BN gives a
+/// round its effects whoever fires it, and CRT gave them to the rounds of the
+/// survivor and of monsters alone. How: a follower shoots a target until a
+/// round lands, in a new game and in one of an older release.
+#[test]
+fn a_beanbag_of_a_resident_stuns_a_monster() {
+    let stuns = |wave| {
+        let mut w = world(16, 5, Point { x: 0, y: 0 }, Some(wave));
+        let id = w.spawn_npc("ally", Point { x: 4, y: 2 }).unwrap();
+        give_cargo_gun(&mut w, id, "remington_870", None, "shot_bean", 5);
+        w.spawn_monster(Point { x: 7, y: 2 }, "log").unwrap();
+        let hp = w.monsters()[0].hp;
+        for _ in 0..12 {
+            w.apply(Action::Wait);
+            if w.monsters()[0].hp < hp {
+                bytes(&w);
+                return w.monsters()[0].stunned_until() > w.elapsed_moves();
+            }
+        }
+        panic!("no round landed");
+    };
+    assert!(stuns(Wave::CURRENT));
+    assert!(!stuns(Wave::of_release("0.211.0").unwrap()));
+}
+
 /// Checks that consuming the last round of a loose shell pack removes it from
 /// `cargo`, lowers `quantities.total` by 1, and leaves a valid save (#18).
 #[test]

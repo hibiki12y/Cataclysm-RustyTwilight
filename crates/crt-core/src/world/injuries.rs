@@ -1537,7 +1537,11 @@ impl crate::MutationModifiers {
         part: BodyPart,
         strength: u8,
     ) -> u16 {
-        let hp = rules.max_hp(part, strength);
+        self.vitality(rules.max_hp(part, strength))
+    }
+
+    /// The health of a part that has `hp` without these mutations.
+    pub(in crate::world) fn vitality(self, hp: u16) -> u16 {
         ((f32::from(hp) + f32::from(self.hp_adjustment))
             * (1. + self.hp_modifier + self.hp_modifier_secondary))
             .clamp(1., f32::from(u16::MAX)) as u16

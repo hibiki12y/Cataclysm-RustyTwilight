@@ -48,6 +48,7 @@ import {
   SoundCursor,
   translateDomKey,
   utf8ByteLength,
+  showColors,
   xtermColor,
   nextZoom,
   zoomPixels,
@@ -434,6 +435,24 @@ test('Viewport square and isometric projection round-trip picking matches projec
   assert.equal(directionArrow('north', 'square'), '↑');
   assert.equal(directionArrow('north', 'isometric'), '↖');
   assert.deepEqual(reprojectPan('square', [48, 0], 48, 'isometric', 48), [24, -12]);
+});
+
+/// What: a colour from the color manager replaces another one in the text, on a
+/// canvas too, and only known colours are kept. Why: a value from the storage
+/// of the browser must not reach a style sheet. How: clean a mixed record,
+/// show it on a recorded style, then take it back.
+test('the color manager replaces one colour of the game by another', () => {
+  const colors = { dgray: 'gray', red: 'red', blue: 'url(x)', nope: 'white', lblue: 'lcyan' };
+  assert.deepEqual(sanitizePreferences({ colors }).colors, { dgray: 'gray', lblue: 'lcyan' });
+  assert(!('colors' in sanitizePreferences({ colors: { red: 'red' } })));
+  const set = new Map();
+  const style = { setProperty: (id, value) => set.set(id, value), removeProperty: id => set.delete(id) };
+  showColors({ dgray: 'gray' }, style);
+  assert.deepEqual([...set], [['--bn-dgray', '#969696']]);
+  assert.deepEqual([xtermColor(8), xtermColor(7)], ['#969696', '#969696']);
+  showColors(undefined, style);
+  assert.equal(set.size, 0);
+  assert.equal(xtermColor(8), '#636363');
 });
 
 test('xtermColor, text helpers, and refusal messages work cleanly', () => {

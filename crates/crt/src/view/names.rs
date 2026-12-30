@@ -55,6 +55,16 @@ impl ItemName {
         self.name = format!("{drink} ({})", self.name);
     }
 
+    /// The number of things inside a container.
+    pub fn hold(&mut self, language: Language, items: usize) {
+        self.name = language
+            .text(
+                &format!("{} {items} 개", self.name),
+                &format!("{} with {items} items", self.name),
+            )
+            .to_owned();
+    }
+
     /// BN writes the number of equal items before their name.
     pub fn count(&mut self, copies: usize) {
         if copies > 1 {

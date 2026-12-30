@@ -232,6 +232,8 @@ pub(crate) enum Question {
     Step(#[serde(skip)] char),
     /// Ask before attacking a non-hostile resident, never during replay.
     Attack(#[serde(skip)] Attack),
+    /// `V` in the recipe list marks all new recipes at once.
+    ReadRecipes,
     /// The item list asks before a harmful meal and before it drops clothes
     /// that fit nowhere. The list keeps this question itself.
     Meal,
@@ -381,8 +383,9 @@ fn answering(cmd: Command) -> Command {
 }
 
 /// The item list takes the answer to its own question as a key. Enter gives the
-/// `chosen` answer, which is No until an arrow moves to Yes.
-fn meal_answer(cmd: Command, asks: bool, chosen: bool) -> Command {
+/// `chosen` answer, which is No until an arrow moves to Yes. The keys that open
+/// the question or act on the list behind it say No.
+fn meal_answer(cmd: Command, chosen: bool) -> Command {
     let yes = match cmd {
         Command::Answer { yes } => yes,
         Command::Press {
@@ -391,7 +394,7 @@ fn meal_answer(cmd: Command, asks: bool, chosen: bool) -> Command {
         Command::Press { key: Input::Enter } => chosen,
         Command::Press {
             key: Input::Char(' ' | '.'),
-        } if asks => false,
+        } => false,
         _ => return cmd,
     };
     Command::Key {
@@ -515,15 +518,15 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
     let cmd = if game.question.is_some() {
         answering(cmd)
     } else if game.menu.confirm_meal && game.mode.item_list() {
-        // BN `query_popup::query_once`: both arrows go round the two answers.
+        // BN `query_popup::query_once`: LEFT and RIGHT go round the two answers.
         if let Command::Press {
-            key: Input::Left | Input::Right,
+            key: Input::Left | Input::Right | Input::Char('h' | 'l' | '4' | '6'),
         } = cmd
         {
             game.menu.chose_yes ^= true;
             return Reply::Done;
         }
-        meal_answer(cmd, game.mission.scenario_world(), game.menu.chose_yes)
+        meal_answer(cmd, game.menu.chose_yes)
     } else {
         let cmd = crate::controls::interrupt::answering(game, cmd);
         crate::view::panels::answering(game, cmd)
@@ -597,6 +600,7 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
             if game.mode == Mode::Move {
                 game.ask_interrupted();
             }
+            game.remember_lore();
             reply
         }
         Err(refusal) => {
@@ -869,12 +873,18 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
             route.due = Some(Instant::now());
             *walk = Some(route);
         }
+        Command::Key { key: 'V' } if game.can_mark_recipes() && slots.selected.is_none() => {
+            game.question = Some(Question::ReadRecipes);
+        }
         Command::Key { key } => {
             if let Some(key) = game.scenario_step(key).map_err(Refused::session)? {
                 if game.step_onto_ledge(key).map_err(Refused::session)? {
                     // The menu of the ledge answers in place of the step.
                 } else if game.step_warning(key).is_some() {
                     game.question = Some(Question::Step(key));
+                } else if let Some(message) = game.sight_refusal(key) {
+                    // The sight stays open for a nearer square.
+                    game.observe_message(message);
                 } else if let Some(attack) = game.attack_warning(key) {
                     game.question = Some(Question::Attack(attack));
                 } else {
@@ -988,7 +998,10 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
                     }
                 }
             }
-            Some(Question::Restart | Question::Step(_) | Question::Meal) => {}
+            Some(Question::ReadRecipes) if yes => game.mark_recipes_read(),
+            Some(
+                Question::Restart | Question::Step(_) | Question::ReadRecipes | Question::Meal,
+            ) => {}
             None => return Err(Refused::NotNow.because("no question is open")),
         },
         Command::Slot { index } => {

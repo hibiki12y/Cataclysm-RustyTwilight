@@ -41,19 +41,16 @@ use crate::{
     },
 };
 
+fn at_rest(game: &Session) -> bool {
+    let mut riding = game.mission.world.boarded_vehicle().into_iter();
+    !game.mission.phase.finished() && !riding.any(|v| v.speed != 0)
+}
+
 const ADJACENT: PanelDef = PanelDef {
     id: "examine",
     key: None,
     label: ("조사", "Examine"),
-    available: |game| {
-        game.mission.scenario_world()
-            && !game.mission.phase.finished()
-            && !game
-                .mission
-                .world
-                .boarded_vehicle()
-                .is_some_and(|v| v.speed != 0)
-    },
+    available: |game| game.mission.scenario_world() && at_rest(game),
     open: |game| Step::Square {
         from: game.mission.world.player(),
     },
@@ -104,6 +101,7 @@ pub(crate) const DROP: PanelDef = PanelDef {
 pub(crate) const PICKUP: PanelDef = PanelDef {
     id: "pickup",
     label: ("지정한 칸에서 줍기", "Pick up from a square"),
+    available: |game| game.mission.pickup_window() && at_rest(game),
     ..ADJACENT
 };
 

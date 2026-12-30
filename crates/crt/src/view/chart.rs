@@ -11,7 +11,7 @@ use super::{
     campaign::{map_colors, ScenarioAtlas},
     Language,
 };
-use crate::controls::Session;
+use crate::controls::{MapView, Session};
 
 /// One terrain type and the letter BN draws without a sprite.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -37,6 +37,11 @@ pub(crate) struct ChartTiles {
     /// The open mission's marked place, on or off this view.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mission: Option<[i32; 3]>,
+    /// The known cities and their names.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cities: Vec<([i32; 2], &'static str)>,
+    /// The switches of the player that are not as BN has them at first.
+    pub view: MapView,
     /// The terrain under the cursor, if known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub place: Option<String>,
@@ -57,23 +62,29 @@ impl ChartTiles {
     pub(super) fn new(game: &Session, language: Language) -> Self {
         let center @ [_, _, z] = game.overmap_center();
         let size @ [cols, rows] = game.web_overmap_grid();
-        let atlas = ScenarioAtlas::new(&game.mission);
+        let atlas = ScenarioAtlas::charted(game);
+        let view = game.scenario_controls.map_view;
         let data = game.mission.world.map().catalog();
         let mut looks = Vec::new();
         let mut known = BTreeMap::new();
         let mut value = |at: [i32; 3]| {
-            let Some(id) = atlas.known_id(at) else {
+            let Some(id) = atlas.known_id(at).map(|id| atlas.drawn(id)) else {
                 return 0;
             };
             *known.entry(id).or_insert_with(|| {
                 let Some(sprite) = data.overmap_sprite(id) else {
                     return 0;
                 };
-                let (glyph, fg) = data
-                    .overmap_display(id)
-                    .map_or(('?', 7), |(_, glyph, color)| (glyph, map_colors(color).0));
+                let (glyph, fg) = atlas
+                    .sign(id)
+                    .map_or(('?', 7), |(glyph, color)| (glyph, map_colors(color).0));
                 let look = ChartLook {
-                    looks: sprite.looks.iter().map(|id| (*id).to_owned()).collect(),
+                    // No tileset has pictures for the use of the land.
+                    looks: if view.land_use {
+                        Vec::new()
+                    } else {
+                        sprite.looks.iter().map(|id| (*id).to_owned()).collect()
+                    },
                     glyph,
                     fg,
                 };
@@ -110,8 +121,10 @@ impl ChartTiles {
             size,
             looks,
             floors,
-            mission: game.mission.world.scenario_mission_targets().next(),
-            place: atlas
+            mission: (game.mission.world.scenario_mission_targets().next()).filter(|_| !view.bare),
+            cities: atlas.cities(language, z),
+            view,
+            place: ScenarioAtlas::new(&game.mission)
                 .tile_at(language, center, 0, 0)
                 .map(|tile| tile.name.to_owned()),
         }

@@ -83,6 +83,8 @@ const RECORDS: Selection = Selection {
         "BATTERY",
         "BIONIC_ITEM",
         "snippet",
+        "map_extra",
+        "overmap_land_use_code",
     ],
     project: |row| row.pick(|key| wanted(row.kind(), key)).map(Some),
     whole: |mut row| {
@@ -113,7 +115,11 @@ fn wanted(kind: &str, key: &str) -> bool {
     ) || matches!(key, "looks_like" | "symbol" | "color" | "snippet_category") && drawn(kind)
         || matches!(
             (kind, key),
-            ("overmap_terrain", "sym" | "color" | "flags")
+            (
+                "overmap_terrain",
+                "sym" | "color" | "flags" | "land_use_code"
+            ) | ("overmap_land_use_code", "sym" | "color")
+                | ("map_extra", "sym" | "color" | "looks_like" | "autonote")
                 | ("rotatable_symbol", "tuple")
                 | ("overlay_order", "overlay_ordering")
                 | ("mutation", "flags")
@@ -139,6 +145,8 @@ fn drawn(kind: &str) -> bool {
             | "npc_class"
             | "faction"
             | "snippet"
+            | "map_extra"
+            | "overmap_land_use_code"
     )
 }
 
@@ -197,12 +205,29 @@ fn follow_looks(table: &mut BTreeMap<String, TileLook>) {
     }
 }
 
+/// What BN writes on the overmap where a map extra stands.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ExtraLabel {
+    pub name: String,
+    pub description: String,
+    pub symbol: Option<char>,
+    /// Its BN color name.
+    pub color: String,
+    pub sprite: Option<String>,
+    /// Whether BN makes the note unless the player turned it off.
+    pub autonote: bool,
+}
+
 #[derive(Clone, Debug, Default)]
 struct OvermapStyle {
     symbol: Option<char>,
     color: String,
     linear: bool,
     no_rotate: bool,
+    /// KNOWN_UP and KNOWN_DOWN.
+    stairs: [bool; 2],
+    /// The use of the land, as the signs of the other map have it.
+    land_use: String,
     looks_like: Vec<String>,
 }
 
@@ -283,6 +308,9 @@ pub(crate) struct Descriptions {
     overlays: BTreeMap<String, i32>,
     mutation_flags: BTreeMap<String, Vec<String>>,
     writings: Writings,
+    extras: BTreeMap<String, ExtraLabel>,
+    /// The sign and the colour of a use of the land.
+    land_uses: BTreeMap<String, (char, String)>,
 }
 
 /// The texts that take the place of the description of a single item, such as
@@ -418,6 +446,8 @@ impl Descriptions {
         let mut overmap = Vec::new();
         let mut rotations = BTreeMap::new();
         let mut overlays = BTreeMap::new();
+        let mut extras = BTreeMap::new();
+        let mut land_uses = BTreeMap::new();
         let mut mutation_flags = BTreeMap::new();
         for row in rows {
             match row["type"].as_str() {
@@ -542,6 +572,31 @@ impl Descriptions {
                     continue;
                 }
                 Some("snippet") => continue,
+                Some("map_extra") => {
+                    if let Ok(id) = optional::id(row) {
+                        let words = |key: &str| {
+                            let entry = row.get(key).and_then(text_entry);
+                            entry.map_or_else(String::new, |entry| entry.text)
+                        };
+                        let label = ExtraLabel {
+                            name: words("name"),
+                            description: words("description"),
+                            symbol: symbol(&row["sym"]),
+                            color: row["color"].as_str().unwrap_or("white").to_owned(),
+                            sprite: row["looks_like"].as_str().map(str::to_owned),
+                            autonote: row["autonote"] == true,
+                        };
+                        extras.insert(id.to_owned(), label);
+                    }
+                    continue;
+                }
+                Some("overmap_land_use_code") => {
+                    if let (Some(id), Some(sign)) = (row["id"].as_str(), symbol(&row["sym"])) {
+                        let color = row["color"].as_str().unwrap_or("white").to_owned();
+                        land_uses.insert(id.to_owned(), (sign, color));
+                    }
+                    continue;
+                }
                 Some("faction") => {
                     if let (Ok(id), Some(entry)) =
                         (optional::id(row), row.get("name").and_then(text_entry))
@@ -583,9 +638,14 @@ impl Descriptions {
             if let Some(color) = row["color"].as_str() {
                 style.color = color.to_owned();
             }
+            if let Some(land_use) = row["land_use_code"].as_str() {
+                style.land_use = land_use.to_owned();
+            }
             if let Some(flags) = row["flags"].as_array() {
                 style.linear = flags.iter().any(|flag| flag == "LINEAR");
                 style.no_rotate = flags.iter().any(|flag| flag == "NO_ROTATE");
+                style.stairs = ["KNOWN_UP", "KNOWN_DOWN"]
+                    .map(|stairs| flags.iter().any(|flag| flag == stairs));
             }
             // BN `oter_type_t::load`: a child without its own list looks
             // like its parent first, then like the parent's list.
@@ -676,6 +736,8 @@ impl Descriptions {
             overlays,
             mutation_flags,
             writings,
+            extras,
+            land_uses,
         }
     }
 
@@ -769,19 +831,34 @@ impl Catalog {
     /// the same key always gets the same one, and it changes for few keys when
     /// the data gains or loses a text.
     pub fn writing(&self, item: &str, known: Option<&str>, key: u64) -> Option<&str> {
+        self.snippet(self.snippet_of(item, known, key)?)
+    }
+
+    /// The text of this id, if items can carry it.
+    pub fn snippet(&self, id: &str) -> Option<&str> {
+        Some(self.descriptions().writings.texts.get(id)?.text.as_str())
+    }
+
+    /// The id of the text that [`Self::writing`] gives.
+    pub fn snippet_of<'c>(
+        &'c self,
+        item: &str,
+        known: Option<&'c str>,
+        key: u64,
+    ) -> Option<&'c str> {
         let all = &self.descriptions().writings;
-        let id = match known {
-            Some(id) => id,
+        match known {
+            Some(id) => all.texts.contains_key(id).then_some(id),
             None => {
                 let ids = all.categories.get(all.items.get(item)?)?;
-                ids.iter().max_by_key(|id| {
+                let roll = |id: &&String| {
                     let mut hash = Fingerprint::new();
                     hash.record(&(key, id)).ok()?;
                     Some(Random(hash.finish()).next())
-                })?
+                };
+                ids.iter().max_by_key(roll).map(String::as_str)
             }
-        };
-        Some(all.texts.get(id)?.text.as_str())
+        }
     }
 
     /// Every text that [`Self::writing`] can give.
@@ -854,6 +931,27 @@ impl Catalog {
         self.descriptions().overmap_display(id)
     }
 
+    /// The words and the sign of a map extra.
+    pub fn extra_label(&self, id: &str) -> Option<&ExtraLabel> {
+        self.descriptions().extras.get(id)
+    }
+
+    /// Whether BN knows stairs up and down on this overmap tile.
+    pub fn overmap_stairs(&self, id: &str) -> [bool; 2] {
+        let texts = self.descriptions();
+        texts
+            .overmap_display(id)
+            .map_or([false; 2], |(key, ..)| texts.overmap[key].stairs)
+    }
+
+    /// The sign and the colour that BN draws for the use of the land.
+    pub fn overmap_land_use(&self, id: &str) -> Option<(char, &str)> {
+        let texts = self.descriptions();
+        let (key, ..) = texts.overmap_display(id)?;
+        let (sign, color) = texts.land_uses.get(&texts.overmap[key].land_use)?;
+        Some((*sign, color))
+    }
+
     /// The tile ids and the direction BN draws on its overmap.
     pub fn overmap_sprite(&self, id: &str) -> Option<OvermapSprite<'_>> {
         self.descriptions().overmap_sprite(id)
@@ -879,6 +977,23 @@ mod tests {
         assert_eq!(sections["pad_se"].context.as_deref(), Some("place"));
         assert_eq!(sections["pad_nw"].text, "tower");
         assert!(!sections.contains_key("pad"));
+    }
+
+    /// The sign for the use of the land belongs to the terrain, a child record
+    /// inherits it, and terrain without one has none. A wrong record would put
+    /// a false letter on the map.
+    #[test]
+    fn land_use_signs_are_inherited() {
+        let all = Descriptions::read(&[
+            json!({"type":"overmap_land_use_code","id":"","sym":35,"color":"white"}),
+            json!({"type":"overmap_land_use_code","id":"forest","sym":70,"color":"green_yellow"}),
+            json!({"type":"overmap_terrain","id":"wood","name":"wood","land_use_code":"forest"}),
+            json!({"type":"overmap_terrain","id":"thick","copy-from":"wood"}),
+            json!({"type":"overmap_terrain","id":"road","name":"road"}),
+        ]);
+        let sign = |id: &str| all.land_uses.get(&all.overmap[id].land_use).unwrap();
+        assert_eq!(sign("thick"), &('F', "green_yellow".to_owned()));
+        assert_eq!(sign("road").0, '#');
     }
 
     /// The overmap sprite of a rotated building, a road and a child record.

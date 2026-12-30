@@ -787,7 +787,7 @@ impl Session<'_> {
         requested: Option<Source>,
     ) -> Result<()> {
         ensure!(
-            self.mission.scenario_world() && !self.mission.phase.finished(),
+            self.mission.pickup_window() && !self.mission.phase.finished(),
             "pickup unavailable"
         );
         let world = &self.mission.world;
@@ -1695,6 +1695,26 @@ impl Session<'_> {
     }
 
     pub(super) fn wield_from_ground(&mut self, id: u64) -> Result<()> {
+        // Without room in the bag it goes straight into the empty hands.
+        let world = &self.mission.world;
+        let stays = !matches!(
+            world.pickup_preview(id),
+            Outcome::PickedUp(_) | Outcome::Wielded(_)
+        );
+        if world.in_wave(crt_core::gates::ITEMS_WIELD_ANY)
+            && stays
+            && matches!(
+                world.pickup_equip_preview(id, PickupGear::Wield),
+                Outcome::Wielded(_)
+            )
+        {
+            self.cancel();
+            self.mode = Mode::Nearby;
+            self.menu.id = Some(id);
+            self.request_item('x', Action::EquipPickup(id, PickupGear::Wield))?;
+            self.settle()?;
+            return Ok(());
+        }
         if self.take_from_ground(id)? && self.mission.world.weapon_instance() != Some(id) {
             self.equip_picked(id, 'w')?;
         }
@@ -1712,16 +1732,24 @@ impl Session<'_> {
 
     fn equip_picked(&mut self, id: u64, key: char) -> Result<()> {
         let world = &self.mission.world;
+        let change = match key {
+            'w' => world.wield_change(id),
+            _ => world.gear_change(id),
+        };
         if !self.mission.phase.finished()
             && self.mode == Mode::Move
             && matches!(
-                (key, world.gear_change(id)),
+                (key, change),
                 ('w', Outcome::Wielded(_)) | ('W', Outcome::Worn(_))
             )
         {
+            let (key, action) = match change == world.gear_change(id) {
+                true => ('e', Action::ToggleInstance(id)),
+                false => ('x', Action::Wield(id)),
+            };
             self.mode = Mode::Carried;
             self.menu.id = Some(id);
-            self.request_item('e', Action::ToggleInstance(id))?;
+            self.request_item(key, action)?;
             self.settle()?;
         }
         Ok(())

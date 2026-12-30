@@ -388,11 +388,7 @@ impl<'a> World<'a> {
                 .position
                 .map_or(0, |_| self.dimensions(slot.base).0);
             let extra = if position.is_some() { weight } else { 0 };
-            if self.limited_inventory()
-                && !self
-                    .load()
-                    .can_lift(target_weight.saturating_add(extra), self.dangerous_pickups)
-            {
+            if !self.takes_up(target_weight.saturating_add(extra)) {
                 return None;
             }
         }
@@ -641,10 +637,12 @@ impl<'a> World<'a> {
         let moves = slot.target.unload_moves.context("nothing to unload")?;
         let mut next = self.clone();
         let load = self.gun_load_at(slot.holder);
-        let heavy = |weight| {
-            slot.base.position.is_some()
-                && self.limited_inventory()
-                && !self.load().can_lift(weight, self.dangerous_pickups)
+        let heavy = |weight| match slot.base.position {
+            Some(_) => {
+                self.limited_inventory() && !self.load().can_lift(weight, self.dangerous_pickups)
+            }
+            // The load counts it already.
+            None => !self.keeps_loose(0),
         };
         if let Some(mag) = slot.target.installed {
             let gun = slot.gun.as_deref().context("not a gun")?;

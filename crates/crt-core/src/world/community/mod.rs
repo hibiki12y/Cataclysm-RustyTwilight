@@ -11,6 +11,7 @@ pub use steal::{Pocketed, Steal};
 mod back_bay;
 mod bile;
 mod body;
+mod build;
 pub use body::{
     Affliction, Aim, AllyRule, Ammo, Engagement, Errand, Parts, PickupRule, Power, Profile,
     ResidentEffect, ResidentImplant, ResidentPart, ResidentTrait, Rules,
@@ -139,6 +140,7 @@ const FEATURES: &[features::Feature] = &[
     turns::JOBS,
     save::WEBS,
     bile::BILE,
+    build::BUILD,
     body::PROFILE,
     restock::RESTOCK,
     talk::TALK,
@@ -266,6 +268,9 @@ struct Features {
     defense: Option<defense::Defense>,
     #[serde(skip_serializing_if = "Option::is_none")]
     profile: Option<Box<body::Profile>>,
+    /// The health limit of every part, if the traits of the class change it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    build: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     restock: Option<restock::Restock>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -416,6 +421,10 @@ impl Npc {
         self.hp > 0
     }
     pub fn max_hp(&self) -> u16 {
+        self.features.build.unwrap_or_else(|| self.plain_hp())
+    }
+    /// The health limit without the traits of the class.
+    fn plain_hp(&self) -> u16 {
         60 + 3 * self.strength
     }
 }
@@ -819,6 +828,7 @@ impl World<'_> {
             .state
             .npcs
             .push(npc);
+        self.settle_build(id);
         self.enter_resident_web(id);
         if let Some(seed) = shop_seed {
             self.open_shop(id, seed);

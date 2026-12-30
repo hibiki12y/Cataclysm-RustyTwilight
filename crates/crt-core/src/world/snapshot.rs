@@ -873,6 +873,10 @@ impl<'a> World<'a> {
                     "skill rust requires newer rules"
                 );
                 ensure!(
+                    !learned.rust_changed || self.in_wave(super::gates::UI_WORLD_OPTIONS),
+                    "a changed skill rust requires newer rules"
+                );
+                ensure!(
                     !matches!(learned.rust_mode, Some(crate::character::SkillRust::Off)),
                     "invalid skill rust mode"
                 );

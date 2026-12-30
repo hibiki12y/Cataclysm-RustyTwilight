@@ -74,6 +74,8 @@ mod recreation;
 mod rules;
 mod save_fault;
 mod senses;
+mod settings;
+pub use settings::WorldSetting;
 mod settlement;
 pub(crate) mod sleep;
 mod spectacle;
@@ -157,6 +159,12 @@ pub enum PickupProblem {
 pub enum Action {
     Step(Direction),
     Reach(Direction),
+    /// Strike at any square within the reach of the weapon. The player agreed
+    /// to strike the peaceful `resident` there.
+    ReachAt {
+        target: Point,
+        resident: Option<u32>,
+    },
     /// Attack the monster on `target` and, if a controlled technique follows,
     /// throw it toward `toward`.
     Hurl {
@@ -197,6 +205,10 @@ pub enum Action {
     Shout,
     ToggleGear(Item),
     ToggleInstance(u64),
+    /// Take this into the hands even if it is a garment, or put it away.
+    Wield(u64),
+    /// Put on the garment that the hands hold.
+    Wear(u64),
     SetShieldSide(u64, Side),
     Pickup(u64),
     EquipPickup(u64, PickupGear),
@@ -255,6 +267,10 @@ pub enum Outcome<I = Item> {
     NoTarget,
     Hit,
     Missed,
+    /// A long weapon reached a square with nobody on it.
+    SwungAtAir,
+    /// Something on the way stopped a long weapon.
+    StruckBarrier,
     Aimed,
     Fired,
     Misfire,
@@ -333,6 +349,8 @@ impl<I> Outcome<I> {
             Self::NoTarget => Outcome::NoTarget,
             Self::Hit => Outcome::Hit,
             Self::Missed => Outcome::Missed,
+            Self::SwungAtAir => Outcome::SwungAtAir,
+            Self::StruckBarrier => Outcome::StruckBarrier,
             Self::Aimed => Outcome::Aimed,
             Self::Fired => Outcome::Fired,
             Self::Misfire => Outcome::Misfire,
@@ -1237,6 +1255,7 @@ impl<'a> World<'a> {
                 action,
                 Action::Step(_)
                     | Action::Reach(_)
+                    | Action::ReachAt { .. }
                     | Action::Hurl { .. }
                     | Action::Open(_)
                     | Action::OpenHere
@@ -1312,7 +1331,17 @@ impl<'a> World<'a> {
                 Err(reason) => return reason,
             },
             Action::ToggleRun => return self.toggle_run(),
-            Action::ToggleGear(item) => self.toggle_gear(item),
+            Action::ToggleGear(item) => {
+                let moves = self.shortcut_id(item).ok();
+                let moves = moves.and_then(|id| self.hand_moves(id, self.gear_change(id)));
+                cost = moves.unwrap_or(cost);
+                self.toggle_gear(item)
+            }
+            Action::Wield(id) => {
+                cost = self.hand_moves(id, self.wield_change(id)).unwrap_or(cost);
+                self.wield_any(id)
+            }
+            Action::Wear(id) => self.wear_from_hand(id, &mut cost),
             Action::ToggleInstance(id) => {
                 if let Some(moves) = self.splint_moves(id) {
                     cost = if self.splints().iter().any(|&(worn, _)| worn == id) {
@@ -1322,6 +1351,7 @@ impl<'a> World<'a> {
                     };
                 }
                 cost = self.dive_tank_change_moves(id).unwrap_or(cost);
+                cost = self.hand_moves(id, self.gear_change(id)).unwrap_or(cost);
                 self.toggle_instance(id)
             }
             Action::SetShieldSide(id, side) => {
@@ -1447,6 +1477,12 @@ impl<'a> World<'a> {
                 };
                 cost = self.attack_cost();
                 self.strike(index, &mut cost, true)
+            }
+            Action::ReachAt { target, resident } => {
+                match self.reach_attack(target, resident, &mut cost) {
+                    refused @ (Outcome::NoTarget | Outcome::OutOfRange) => return refused,
+                    outcome => outcome,
+                }
             }
             Action::Step(direction) if self.scenario_melee_target(direction) => {
                 cost = self.attack_cost();
@@ -1705,7 +1741,7 @@ impl<'a> World<'a> {
             cost,
             elapsed,
             load,
-            matches!(action, Action::Reach(_)),
+            matches!(action, Action::Reach(_) | Action::ReachAt { .. }),
         );
         self.moves_charged = self.moves_charged.saturating_add(effort);
         if let Some(old) = haul_from {

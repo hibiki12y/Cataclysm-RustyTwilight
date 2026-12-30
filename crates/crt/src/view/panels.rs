@@ -1308,6 +1308,16 @@ pub(super) fn line(text: impl Into<String>, fg: Option<u8>) -> Line {
     }]
 }
 
+/// The words of a question that its heading cuts off, on lines of their own.
+/// Without them the player cannot tell what Yes means.
+fn whole_question(list: &ListPanel, width: usize) -> Vec<String> {
+    let title = plain(&heading(list, width, ""));
+    if list.id != "interrupted" || title.contains(&list.title) {
+        return Vec::new();
+    }
+    wrap(&list.title, width)
+}
+
 fn heading(list: &ListPanel, width: usize, place_in_text: &str) -> Line {
     let place = list.rows.iter().position(|row| row.selected);
     let place = place.map_or(0, |index| index + 1);
@@ -1366,8 +1376,9 @@ pub(crate) fn rows(list: &ListPanel, cols: u16, rows: u16) -> Vec<Row> {
     });
     detail.truncate(most);
     let below = below(list, width);
+    let asked = whole_question(list, width);
     let room = usize::from(rows)
-        .saturating_sub(1 + full.len() + detail.len() + below.len())
+        .saturating_sub(1.max(asked.len()) + full.len() + detail.len() + below.len())
         .max(1);
     let start = chosen
         .unwrap_or(0)
@@ -1401,7 +1412,16 @@ pub(crate) fn rows(list: &ListPanel, cols: u16, rows: u16) -> Vec<Row> {
     let entries = list.rows.iter().skip(start).take(room).map(entry);
     let empty = empty_text(list).into_iter();
     let empty = empty.map(|text| text_row(line(format!("    {text}"), Some(DIM))));
-    std::iter::once(text_row(heading(list, width, "")))
+    let title = if asked.is_empty() {
+        vec![text_row(heading(list, width, ""))]
+    } else {
+        let lines = asked.into_iter();
+        lines
+            .map(|text| text_row(line(indent(text), Some(AMBER))))
+            .collect()
+    };
+    title
+        .into_iter()
         .chain(empty)
         .chain(entries)
         .chain(
@@ -1597,6 +1617,31 @@ mod tests {
         let joined = cut.replace("\n ", " ");
         assert!(joined.contains(long), "{cut}");
         assert_eq!(text("Play").matches("Play").count(), 1);
+    }
+
+    /// What: the question whether to stop a wait is whole on a small screen,
+    /// with its four answers. Why: Korean puts the verb last, so a heading
+    /// that is cut does not say whether Yes stops or goes on. How: lay out
+    /// the question for 56x21, and for 80x24, where one line is enough.
+    #[test]
+    fn a_question_that_does_not_fit_wraps() {
+        let mut list = ListPanel::new(
+            "interrupted",
+            "좀비(이)가 위험할 정도로 가깝습니다! 대기(을)를 멈춥니까?",
+        );
+        for id in 1..=4 {
+            list.rows.push(PanelRow::new(id, ["Y", "Answer"]));
+        }
+        for (cols, height, titles) in [(56, 17, 2), (80, 20, 1)] {
+            let shown = rows(&list, cols, height);
+            let shown: Vec<_> = shown.iter().map(|row| plain(&row.line)).collect();
+            assert!(shown[titles - 1].contains("멈춥니까?"), "{shown:?}");
+            assert!(shown.len() <= height.into(), "{shown:?}");
+            let answers = shown.iter().filter(|text| text.contains("Answer"));
+            assert_eq!(answers.count(), 4, "{shown:?}");
+            let widest = shown.iter().map(|text| text.width()).max();
+            assert!(widest.unwrap() <= cols.into(), "{shown:?}");
+        }
     }
 
     /// A list of one-line actions above rows of two 30-letter words, with a

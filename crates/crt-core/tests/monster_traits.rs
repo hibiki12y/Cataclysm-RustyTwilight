@@ -131,16 +131,12 @@ fn resolved(rows: &[Value]) -> BTreeSet<(String, String)> {
         .collect()
 }
 
-/// The ids without a rule, as the port plan lists them.
-const MISSING: &str = "BOOMER_GLOW";
-
-/// Every pair of species and attack in the base game is known to CRT, and
+/// Every pair of species and attack in the base game has a rule in CRT, and
 /// the pairs are those that the JSON declares. The test resolves `copy-from`
 /// itself, so a wrong inheritance in the catalog shows. The counts are those
-/// of the acceptance text: 631 species, 866 pairs, 106 ids, of which 303
-/// pairs and 71 ids have no rule. A later attack package moves its ids out.
+/// of the acceptance text: 631 species, 866 pairs and 106 ids.
 #[test]
-fn every_attack_of_the_base_game_is_known_or_missing() {
+fn every_attack_of_the_base_game_has_a_rule() {
     let data = Catalog::load_for_mission(&root()).unwrap();
     let all: Vec<_> = data.special_attacks().collect();
     assert_eq!(data.monster_definitions().len(), 631);
@@ -160,13 +156,8 @@ fn every_attack_of_the_base_game_is_known_or_missing() {
     // The gun rules cannot shoot every weapon.
     assert_eq!(ids(|s| s == AttackSupport::Gun { fired: true }).0, 27);
     assert_eq!(ids(|s| s == AttackSupport::PaidBot).0, 2);
-    assert_eq!(ids(|s| s == AttackSupport::Named).0, 302);
-    let missing = ids(|s| s == AttackSupport::Missing);
-    assert_eq!(missing.0, 1);
-    assert_eq!(
-        missing.1,
-        MISSING.split_whitespace().collect::<BTreeSet<_>>()
-    );
+    assert_eq!(ids(|s| s == AttackSupport::Named).0, 303);
+    assert_eq!(ids(|s| s == AttackSupport::Missing).0, 0);
 
     let mut list = Vec::new();
     rows(&root(), &mut list);

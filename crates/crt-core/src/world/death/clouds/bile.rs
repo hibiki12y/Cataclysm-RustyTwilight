@@ -201,7 +201,11 @@ impl World<'_> {
     }
 
     /// Two to four splashes, until the first one sticks.
-    fn goo_sticks(&self, sealing: impl Fn(BodyPart) -> u16, rolls: &mut Random) -> bool {
+    pub(in crate::world) fn goo_sticks(
+        &self,
+        sealing: impl Fn(BodyPart) -> u16,
+        rolls: &mut Random,
+    ) -> bool {
         let mut splashes = 0;
         while splashes < 2 + rolls.below(3) {
             splashes += 1;
@@ -277,7 +281,7 @@ impl World<'_> {
             .fold(implants + lids, u16::saturating_add)
     }
 
-    fn resident_sealing(&self, id: u32, part: BodyPart) -> u16 {
+    pub(in crate::world) fn resident_sealing(&self, id: u32, part: BodyPart) -> u16 {
         let gear = self.npc(id).and_then(|n| n.gear.as_ref());
         gear.into_iter()
             .flat_map(|gear| &gear.worn)

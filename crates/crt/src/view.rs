@@ -1836,6 +1836,11 @@ impl View {
                 &description
             }
             Outcome::Missed => tr("빗나갔습니다.", "Missed."),
+            Outcome::SwungAtAir => tr("허공을 향해 휘둘렀다.", "You swing at the air."),
+            Outcome::StruckBarrier => tr(
+                "무기가 중간에 가로막혔습니다.",
+                "Something in the way stops your weapon.",
+            ),
             Outcome::Hit | Outcome::Killed if mapgen_area(game) => {
                 let kind = game.world.last_target().expect("hit target");
                 let (_, _, name) = self.enemy(game, kind);
@@ -1879,6 +1884,21 @@ impl View {
                     format!("{name}(을)를 손에 들었습니다.")
                 } else {
                     format!("Wielding - {name}")
+                };
+                &description
+            }
+            // What is no weapon has a name instead.
+            Outcome::Wielded(item) | Outcome::Stowed(item)
+                if game.world.weapon_stats(item).is_none() =>
+            {
+                let held = matches!(outcome, Outcome::Wielded(_));
+                let id = game.world.weapon_instance().filter(|_| held);
+                let name = self.name_of(game, id, item);
+                description = match (held, self.language.korean()) {
+                    (true, true) => format!("{name}(을)를 손에 들었습니다."),
+                    (true, false) => format!("Wielding - {name}"),
+                    (false, true) => format!("{name}(을)를 넣었습니다."),
+                    (false, false) => format!("Stowed the {name}."),
                 };
                 &description
             }

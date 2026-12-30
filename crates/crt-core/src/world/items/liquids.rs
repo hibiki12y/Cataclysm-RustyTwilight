@@ -544,7 +544,9 @@ impl World<'_> {
                 self.physical_dimensions(host.id, host.kind, host.count, Some(prospective));
             (!restricted || !self.needs_two_hands(host, w))
                 && (!self.limited_inventory()
-                    || ((w <= weight || load.can_lift(w - weight, self.dangerous_pickups))
+                    || ((w <= weight
+                        || self.in_wave(crate::gates::ITEMS_UNWEIGHED)
+                        || load.can_lift(w - weight, self.dangerous_pickups))
                         && (host.equipped
                             || v.saturating_sub(volume)
                                 <= load.storage_ml.saturating_sub(load.volume_ml))))
@@ -727,9 +729,7 @@ impl World<'_> {
         if self.limited_inventory() && target.position.is_none() {
             let load = self.load();
             let def = self.item_definition(stack.kind).expect("placed liquid");
-            if source.position.is_some()
-                && !load.can_lift(def.weight_for(1), self.dangerous_pickups)
-            {
+            if source.position.is_some() && !self.takes_up(def.weight_for(1)) {
                 return Err(Outcome::TooHeavy);
             }
             // As in BN, the flexible target must have space to expand

@@ -355,6 +355,9 @@ impl Language {
         if mapped && !scenario {
             items.push(('g', tr("경로", "Route")));
         }
+        if !scenario && mission.pickup_window() && !mission.phase.finished() {
+            items.push(('g', tr("줍기", "Pick up")));
+        }
         if mapped && !scenario && game.guide_exit.is_some() && !mission.phase.finished() {
             items.push(('>', tr("출구로 이동", "Walk to exit")));
         }
@@ -488,7 +491,9 @@ impl Language {
                 if mission.scenario_world() {
                     actions.push(('0', tr("자신에게 조준점 이동", "Center on character")));
                 }
-                if game.aim.is_some_and(|aim| aim.thrown.is_some()) {
+                if game.aim.is_some_and(|aim| aim.reach) {
+                    actions.push(('.', tr("공격", "Attack")));
+                } else if game.aim.is_some_and(|aim| aim.thrown.is_some()) {
                     actions.push(('.', tr("던지기", "Throw")));
                 } else {
                     if world.can_cycle_fire_mode() {
@@ -702,6 +707,15 @@ impl Language {
                 ('*', tr("즐겨찾기 전환", "Toggle favorite")),
                 ('!', tr("숨김 전환", "Hide/show recipe")),
                 ('v', tr("읽음/읽지 않음", "Read/unread")),
+                ('V', tr("전부 읽은 것으로 표시", "Mark all as read")),
+                (
+                    'U',
+                    if game.crafting.sorts_unread() {
+                        tr("원래 순서로 표시", "Show in the usual order")
+                    } else {
+                        tr("읽지 않은 제작법 우선 표시", "Show unread recipes first")
+                    },
+                ),
                 (
                     'u',
                     if game.crafting.shows_unavailable() {

@@ -38,6 +38,10 @@ pub struct Training {
         skip_serializing_if = "Option::is_none"
     )]
     pub(crate) rust_mode: Option<SkillRust>,
+    /// The player changed SKILL_RUST during the game, so the skills may show
+    /// the losses of a mode that is over.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) rust_changed: bool,
     /// The turn of the last practice of each skill, while skills rust.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     practiced: BTreeMap<String, u64>,
@@ -229,6 +233,7 @@ impl Training {
             practice: BTreeMap::new(),
             recovery: BTreeMap::new(),
             rust_mode: None,
+            rust_changed: false,
             practiced: BTreeMap::new(),
             disabled_training: BTreeSet::new(),
             stats: profile.stats,
@@ -507,14 +512,14 @@ impl Training {
             !matches!(self.rust_mode, Some(SkillRust::Off)),
             "invalid skill rust mode"
         );
-        let rusts = self.rust_mode.is_some();
+        let rusts = self.rust_mode.is_some() || self.rust_changed;
         ensure!(
             (rusts || self.practiced.is_empty())
                 && self.practiced.len() <= 4096
                 && self.practiced.keys().all(|id| self.skills.contains_key(id)),
             "invalid practice times"
         );
-        let drops = self.rust_mode.is_some_and(SkillRust::drops_levels);
+        let drops = self.rust_changed || self.rust_mode.is_some_and(SkillRust::drops_levels);
         // Promotions are irreversible unless optional skill rust drops levels.
         // A rusted skill records its peak in `recovery` for 2x recovery XP.
         ensure!(

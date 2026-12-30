@@ -43,7 +43,7 @@ fn one_pack_member_completes_the_hunt_after_a_restart() {
         "--import-bn-world",
         "forest/test.sav",
         "--seed",
-        "317",
+        "0",
         "--replay",
     ];
     let ready = crt.replay(&[&import[..], &["d\"m", "--save", SAVE]].concat());

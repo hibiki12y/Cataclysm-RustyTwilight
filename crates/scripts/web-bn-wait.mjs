@@ -67,6 +67,17 @@ export async function checkBnWait(page, messages) {
 export async function checkImportedWait(page, messages) {
   const { current, time, press, keys } = controls(page, messages);
   const start = time();
+  // The same survivor can decline sleep before opening a numbered wait.
+  await press('$');
+  assert.equal(current().list?.id, 'sleep');
+  assert.equal(keys(), 'YSN');
+  const bedtime = page.locator('#list-modal[data-panel="sleep"]');
+  await bedtime.waitFor();
+  assert.equal(await bedtime.getAttribute('data-uilist'), 'true');
+  assert.equal(time(), start);
+  await press('n');
+  assert.equal(current().mode, 'move');
+  assert.equal(time(), start);
   await press('|');
   assert.equal(current().mode, 'rest');
   for (const [key, elapsed] of [['2', 1], ['n', 2]]) {

@@ -56,10 +56,7 @@ impl World<'_> {
             .map(|b| b.charges)
             .or_else(|| self.gas_level(cell))?;
         let (weight, _) = self.dimensions(item);
-        if item.position.is_some()
-            && self.limited_inventory()
-            && !self.load().can_lift(weight, self.dangerous_pickups)
-        {
+        if item.position.is_some() && !self.takes_up(weight) {
             return None;
         }
         if self.weapon_instance() == Some(tool)
@@ -96,6 +93,13 @@ impl World<'_> {
         next.work(self.elapsed_cost(moves))?;
         *self = next;
         Ok(moves)
+    }
+
+    /// Charge and capacity of the battery inside a tool, also of one that runs.
+    pub fn installed_charge(&self, tool: u64) -> Option<(u32, u32)> {
+        let (cell, _) = self.inner_cells(tool).next()?;
+        let battery = self.battery(cell)?;
+        Some((battery.charges, battery.capacity))
     }
 
     /// The removable cell, its type and ejection cost on an inactive tool.

@@ -303,6 +303,9 @@ pub struct MapCursor {
     /// The fast scroll toggle lasts only for the current LOOK session.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) fast: bool,
+    /// The lines of fire of the turrets are not as BN has them at first.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) other_lines: bool,
 }
 
 impl MapCursor {
@@ -470,11 +473,14 @@ impl PanelMenu {
         self.id == super::bn::FACTIONS.id
             || self.id == super::bn::PERKS.id
             || self.id == super::statistics::SCOREBOARD.id
+            || self.id == super::options::PANEL.id
     }
 
     fn tab_count(&self, game: &Session) -> usize {
         if self.id == super::statistics::SCOREBOARD.id {
             crate::view::statistics::SCORE_TABS.len()
+        } else if self.id == super::options::PANEL.id {
+            super::options::TABS.len()
         } else {
             self.social_tab_count(game)
         }
@@ -766,6 +772,7 @@ impl Session<'_> {
             edge: None,
             dz: 0,
             fast: false,
+            other_lines: false,
         };
         // The line on screen is another one now.
         if step.changed() || matches!(step, Step::Page(_) | Step::ResetSquare { .. }) {
@@ -1760,6 +1767,13 @@ impl Session<'_> {
                 }
                 _ => {}
             }
+        }
+        if key == 't' && self.panel.id == super::turrets::PANEL.id {
+            self.panel.cursor = Some(MapCursor {
+                other_lines: !cursor.other_lines,
+                ..cursor
+            });
+            return Ok(());
         }
         if let Some(dir) = direction_for_key(key) {
             let next = cursor.scroll(self, at, dir, |p| self.mission.world.map().at(p).is_some());

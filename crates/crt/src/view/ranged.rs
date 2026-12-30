@@ -24,6 +24,8 @@ pub(super) struct Sight {
     line: ShotLine,
     thrown: Option<u64>,
     turret: Option<TurretSight>,
+    /// The long weapon in the hands takes the place of a gun.
+    reach: bool,
 }
 
 /// What the map cursor of the turret list is aiming.
@@ -32,12 +34,28 @@ pub(crate) struct TurretAim {
     /// The turrets that the confirmed square would use, or could.
     pub turrets: Vec<crt_core::vehicles::TurretRef>,
     pub group: bool,
+    /// Whether the map shows the lines of fire.
+    pub lines: bool,
+}
+
+impl TurretAim {
+    /// The squares between the target and each turret that reaches it.
+    pub fn paths(&self, world: &World) -> HashSet<Point> {
+        let reaching = self
+            .turrets
+            .iter()
+            .filter(|&&at| self.lines && world.turret_preview(at, self.target).is_ok());
+        reaching
+            .flat_map(|&at| world.turret_path(at, self.target))
+            .collect()
+    }
 }
 
 /// The sight of a vehicle turret instead of the weapon in the hands.
 struct TurretSight {
     turrets: usize,
     group: bool,
+    lines: bool,
     /// Why the square cannot be fired at.
     fault: Option<TurretFault>,
     gun: Option<crt_core::vehicles::TurretView>,
@@ -105,15 +123,50 @@ pub(crate) fn turret_fault(language: Language, fault: TurretFault, tanks: bool) 
     language.text(ko, en).to_owned()
 }
 
+/// A long weapon has no spread and nothing to aim or to load.
+pub(super) fn reach_preview(
+    world: &World,
+    target: Point,
+    line: &ShotLine,
+) -> Result<RangedPreview, Outcome> {
+    if !world.weapon_reaches(target) {
+        return Err(Outcome::OutOfRange);
+    }
+    let here = world.player();
+    Ok(RangedPreview {
+        range: u16::from(world.reach()),
+        distance: here.x.abs_diff(target.x).max(here.y.abs_diff(target.y)),
+        dispersion: 0,
+        move_cost: world.attack_cost(),
+        aim_cost: 0,
+        blocked_at: match line.stop {
+            Some(ShotStop::Obstacle(at)) => Some(at),
+            _ => None,
+        },
+        cover_at: None,
+        shots: 1,
+        burst_penalty: 0,
+    })
+}
+
 impl Sight {
     pub fn new(world: &World, cursor: AimCursor) -> Self {
-        let AimCursor { target, thrown } = cursor;
+        let AimCursor {
+            target,
+            thrown,
+            reach,
+        } = cursor;
+        // The core names only what the survivor can see on the way.
+        let line = if reach {
+            world.reach_line(target)
+        } else {
+            world.shot_line(target)
+        };
         let preview = match thrown {
+            _ if reach => reach_preview(world, target, &line),
             Some(id) => world.throw_preview(id, target),
             None => world.shot_preview(target),
         };
-        // The core names only what the survivor can see on the way.
-        let line = world.shot_line(target);
         Self {
             target,
             path: line.reach.iter().copied().collect(),
@@ -121,16 +174,19 @@ impl Sight {
             line,
             thrown,
             turret: None,
+            reach,
         }
     }
 
     /// The path, range and spread from the turret that the confirmed square
     /// would use first. Nothing unseen is named.
     pub fn turret(world: &World, aim: TurretAim) -> Self {
+        let shown = aim.paths(world);
         let TurretAim {
             target,
             turrets,
             group,
+            lines,
         } = aim;
         let reaching = turrets
             .iter()
@@ -148,7 +204,7 @@ impl Sight {
             .map(ShotStop::Obstacle);
         Self {
             target,
-            path: path.iter().copied().collect(),
+            path: shown,
             line: ShotLine {
                 reach: path,
                 meets: None,
@@ -157,11 +213,13 @@ impl Sight {
             turret: Some(TurretSight {
                 turrets: turrets.len(),
                 group,
+                lines,
                 fault: preview.as_ref().err().copied(),
                 gun: at.and_then(|at| world.turret(at)),
             }),
             preview: preview.map_err(|_| Outcome::OutOfRange),
             thrown: None,
+            reach: false,
         }
     }
 
@@ -918,7 +976,9 @@ impl View {
         let mut rows = vec![
             self.paint(
                 RUST,
-                if throw {
+                if sight.reach {
+                    tr("공격 · 일시 정지", "REACH · PAUSED")
+                } else if throw {
                     tr("투척 · 일시 정지", "THROW · PAUSED")
                 } else {
                     tr("조준 · 일시 정지", "AIM · PAUSED")
@@ -926,7 +986,12 @@ impl View {
             ),
             format!("X  ({},{})", target.x, target.y),
         ];
-        if let Some(id) = sight.thrown {
+        if sight.reach {
+            if let Some(kind) = world.weapon() {
+                let name = self.name_of(game, world.weapon_instance(), kind);
+                rows.push(self.paint(PALE, name.fit(width)));
+            }
+        } else if let Some(id) = sight.thrown {
             if let Some(it) = world.instance(id) {
                 let name = self.instance_name(game, it);
                 rows.push(self.paint(PALE, label(&format!("#{id} {name}"))));
@@ -1051,12 +1116,14 @@ impl View {
                     preview.distance,
                     preview.range
                 )));
-                rows.push(label(&format!(
-                    "{} {}",
-                    tr("분산", "Dispersion"),
-                    preview.dispersion
-                )));
-                if !throw && sight.turret.is_none() {
+                if !sight.reach {
+                    rows.push(label(&format!(
+                        "{} {}",
+                        tr("분산", "Dispersion"),
+                        preview.dispersion
+                    )));
+                }
+                if !throw && !sight.reach && sight.turret.is_none() {
                     rows.push(if preview.aim_cost == 0 {
                         self.paint(MINT, tr("조준 완료", "Fully aimed"))
                     } else {
@@ -1067,7 +1134,9 @@ impl View {
                         ))
                     });
                 }
-                let action = if throw {
+                let action = if sight.reach {
+                    tr("공격", "Attack")
+                } else if throw {
                     tr("던지기", "Throw")
                 } else {
                     tr("발사", "Fire")
@@ -1125,6 +1194,7 @@ impl View {
                     )));
                 } else if *reason == Outcome::OutOfRange {
                     let range = match sight.thrown {
+                        _ if sight.reach => Some(u16::from(world.reach())),
                         Some(id) => world.throw_range(id),
                         None => world.wielded_ranged().map(|gun| gun.range),
                     };
@@ -1132,7 +1202,7 @@ impl View {
                         rows.push(label(&format!("{} {range}", tr("최대 거리", "Max range"))));
                     }
                 }
-                if !throw && sight.turret.is_none() {
+                if !throw && !sight.reach && sight.turret.is_none() {
                     if let Some(raw) = world.reload_cost() {
                         rows.push(label(&format!(
                             ": {} {}s",
@@ -1193,9 +1263,19 @@ impl View {
                 return self.paint(DANGER, format!("  {text}"));
             }
         }
-        match &sight.preview {
-            Err(outcome) => self.paint(DANGER, format!("  {}", self.shot_error(world, *outcome))),
-            Ok(_) => self.paint(
+        let lines = sight
+            .turret
+            .as_ref()
+            .map(|turret| self.turret_lines(turret.lines));
+        match (&sight.preview, lines) {
+            (Err(outcome), _) => {
+                self.paint(DANGER, format!("  {}", self.shot_error(world, *outcome)))
+            }
+            (Ok(_), Some(lines)) => self.paint(
+                WATER,
+                format!("{}   {lines}", tr("  X 조준점", "  X target")),
+            ),
+            (Ok(_), None) => self.paint(
                 WATER,
                 tr(
                     "  X 조준점   • 예상 경로   × 장애물",
@@ -1205,9 +1285,24 @@ impl View {
         }
     }
 
+    /// The key over the turrets, in the words of BN.
+    fn turret_lines(&self, shown: bool) -> &'static str {
+        let (ko, en) = if shown {
+            ("[t] 사격 경로 숨기기", "[t] Hide lines of fire")
+        } else {
+            ("[t] 사격 경로 보이기", "[t] Show lines of fire")
+        };
+        self.language.text(ko, en)
+    }
+
     pub(super) fn aim_keys(&self, cursor: AimCursor, world: &World) -> [String; 2] {
         let tr = |ko, en| self.language.text(ko, en);
-        let controls = if cursor.thrown.is_some() {
+        let controls = if cursor.reach {
+            tr(
+                " WASD/방향키 이동   [ ] 적 선택   . / Enter 공격",
+                " WASD/arrows cursor   [ ] target   . / Enter attack",
+            )
+        } else if cursor.thrown.is_some() {
             tr(
                 " WASD/방향키 이동   [ ] 적 선택   . / Enter 투척",
                 " WASD/arrows cursor   [ ] target   . / Enter throw",
@@ -1218,7 +1313,7 @@ impl View {
                 " WASD/arrows cursor  [ ] target  + aim  . / Enter fire",
             )
         };
-        let shortcuts = if cursor.thrown.is_some() {
+        let shortcuts = if !cursor.shoots() {
             tr(
                 " * / Esc 취소   P 저장   R 재시작   Q 종료",
                 " * / Esc cancel   P save   R restart   Q quit",

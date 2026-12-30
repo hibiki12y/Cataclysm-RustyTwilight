@@ -782,7 +782,7 @@ impl World<'_> {
             return;
         }
         if self.weapon_instance() == Some(id) {
-            if self.weapon_stats(to).is_none() {
+            if self.grip_stats(to).is_none() {
                 self.items.equip_weapon(None);
                 self.reset_aim();
                 self.put_away_drink(id);

@@ -71,7 +71,7 @@ async function client(t, prefs) {
     'question-modal', 'status-banner', 'look-overlay', 'zoom-value', 'role-badge', 'btn-lobby',
   ].map(id => [id, new Node()]));
   const document = Object.assign(new Events(), {
-    documentElement: {}, body: new Node(), getElementById: id => elements.get(id) ?? null,
+    documentElement: { style: { setProperty() {}, removeProperty() {} } }, body: new Node(), getElementById: id => elements.get(id) ?? null,
     createElement: () => new Node(), createDocumentFragment: () => new Node(),
   });
   const window = Object.assign(new Events(), {

@@ -1,9 +1,10 @@
 pub(crate) mod alarm;
 mod arrest;
 mod artifacts;
+mod auto_notes;
 mod bionic_powers;
 mod bn;
-pub(crate) use bn::ScenarioControls;
+pub(crate) use bn::{MapView, ScenarioControls};
 mod body;
 pub(crate) mod campaign;
 mod care;
@@ -42,6 +43,7 @@ pub(crate) mod messages;
 mod minirose;
 mod mobility;
 pub use mobility::{CompanionChoice, MobilityMenu};
+pub(crate) mod options;
 mod panel_list;
 pub(crate) mod pickup_rules;
 mod powers;
@@ -437,8 +439,9 @@ pub struct Session<'a> {
     export_language: crate::view::Language,
     /// Player-written overmap notes saved in the checkpoint when non-empty.
     pub(crate) map_notes: crate::map_notes::MapNotes,
+    pub(crate) note_watch: crate::map_notes::auto::NoteWatch,
     /// Inspection starts at the survivor each time the overmap is opened.
-    overmap_cursor: Option<[i32; 3]>,
+    pub(crate) overmap_cursor: Option<[i32; 3]>,
     /// Transient browsing state, never a part of a checkpoint or replay.
     pub(crate) overmap_search: Option<Box<crate::map_notes::MapSearch>>,
     /// Private travel previews are discarded on exit and are never saved.
@@ -513,6 +516,7 @@ impl<'a> Session<'a> {
             export_dir: None,
             export_language: crate::view::Language::Ko,
             map_notes: Default::default(),
+            note_watch: Default::default(),
             overmap_cursor: None,
             overmap_search: None,
             map_travel: Default::default(),
@@ -524,6 +528,8 @@ impl<'a> Session<'a> {
             overmap_route: None,
         };
         session.observe_scenario_edges();
+        session.note_watch = crate::map_notes::auto::NoteWatch::new(&session.mission);
+        session.note_start();
         let opened = session.resume_sleep_question();
         debug_assert!(opened.is_ok(), "the question of sleep is a panel");
         let opened = session.arrest_order();
@@ -678,6 +684,7 @@ impl<'a> Session<'a> {
 
     fn commit(&mut self, told: Told) {
         self.observe_scenario_edges();
+        self.write_auto_notes();
         // Construction or destruction can remove the selected stair.
         if self.guide_stair.is_some_and(|p| !self.known_stair(p)) {
             self.guide_stair = None;
@@ -808,6 +815,7 @@ impl<'a> Session<'a> {
                 AimCursor {
                     target,
                     thrown: None,
+                    reach: false,
                 }
                 .write_selection(&self.mission.world, &mut self.commands);
                 // A blocked shot may be the last command in an older save.
@@ -819,6 +827,13 @@ impl<'a> Session<'a> {
             Action::Throw { id, target } => AimCursor {
                 target,
                 thrown: Some(id),
+                reach: false,
+            }
+            .write_selection(&self.mission.world, &mut self.commands),
+            Action::ReachAt { target, .. } => AimCursor {
+                target,
+                thrown: None,
+                reach: true,
             }
             .write_selection(&self.mission.world, &mut self.commands),
             Action::Pickup(id) | Action::EquipPickup(id, _) => {
@@ -857,6 +872,8 @@ impl<'a> Session<'a> {
             Action::InstallWithKit(id, _)
             | Action::InstallGunMod(id)
             | Action::ToggleInstance(id)
+            | Action::Wield(id)
+            | Action::Wear(id)
             | Action::SetShieldSide(id, _) => self.commands.push_str(&format!(";{id}")),
             Action::Drop { id, count, .. } => {
                 self.commands.push_str(&format!(";{id}*{count}"));
@@ -1032,7 +1049,10 @@ impl<'a> Session<'a> {
                 | Action::AimedShotAtResident { .. }
                 | Action::Throw { .. }
                 | Action::Hurl { .. }
+                | Action::ReachAt { .. }
                 | Action::EquipPickup(..)
+                | Action::Wield(_)
+                | Action::Wear(_)
                 | Action::Pour { .. }
                 | Action::InstallGunMod(_)
                 | Action::InstallWithKit(..)
@@ -1453,6 +1473,14 @@ impl<'a> Session<'a> {
         // BN distinguishes the map from missions and pickup from grab.
         // Keep these bindings out of prompts, item letters and older games.
         let scenario = self.mission.scenario_world();
+        if !scenario
+            && self.mode == Mode::Move
+            && original == 'g'
+            && self.mission.pickup_window()
+            && matches!(origin, KeyOrigin::Player)
+        {
+            return self.scenario_action("pickup");
+        }
         let key = match (scenario, self.mode, original) {
             (true, Mode::Open | Mode::Close, '.' | '5') => {
                 self.door_here();
@@ -1558,6 +1586,13 @@ impl<'a> Session<'a> {
             return self.begin_homestead();
         }
         if self.mode == Mode::Crafting && (key != 'r' || self.crafting.editing) {
+            // Only `U` has a meaning of its own beside its small letter.
+            let menu = &self.crafting;
+            let key = if original == 'U' && menu.browsing() && !menu.editing {
+                original
+            } else {
+                key
+            };
             return self.craft_key(key);
         }
         if self.mode == Mode::Move && key == '+' {
@@ -1728,7 +1763,7 @@ impl<'a> Session<'a> {
                         .filter(|&id| {
                             world
                                 .instance(id)
-                                .is_some_and(|it| world.weapon_stats(it.kind).is_some())
+                                .is_some_and(|it| world.grip_stats(it.kind).is_some())
                         })
                         .or_else(|| {
                             world
@@ -1858,7 +1893,9 @@ impl<'a> Session<'a> {
                 return Ok(());
             }
             '/' if self.mission.survival => {
-                if !self.mission.phase.finished() {
+                if self.mission.world.reaches_squares() {
+                    self.begin_reach()?;
+                } else if !self.mission.phase.finished() {
                     self.mode = Mode::Reach;
                 }
                 return Ok(());

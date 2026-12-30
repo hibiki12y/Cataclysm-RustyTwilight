@@ -91,6 +91,9 @@ impl Session<'_> {
             'Z' if self.overmap_zoom == 4 => self.overmap_zoom = 64,
             'Z' => self.overmap_zoom /= 2,
             'f' => self.overmap_fast = !self.overmap_fast,
+            'O' | 'A' | 'C' | 'T' => {
+                self.scenario_controls.map_view.toggle(key);
+            }
             '<' => self.overmap_cursor = Some([x, y, (z + 1).min(10)]),
             '>' => self.overmap_cursor = Some([x, y, (z - 1).max(-10)]),
             _ => {

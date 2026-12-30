@@ -113,6 +113,22 @@ impl World<'_> {
         self.dangerous_pickups || self.in_wave(gates::CARRY_OVERLOAD)
     }
 
+    /// Whether the survivor can put this weight from the ground into something
+    /// that he carries. BN fills containers and reloads without a look at it.
+    pub(in crate::world) fn takes_up(&self, weight_mg: u64) -> bool {
+        !self.limited_inventory()
+            || self.in_wave(gates::ITEMS_UNWEIGHED)
+            || self.load().can_lift(weight_mg, self.dangerous_pickups)
+    }
+
+    /// BN `Character::i_add_or_drop`: what comes out of something stays in the
+    /// pack only up to the plain capacity. `weight_mg` is not yet in the load.
+    pub(in crate::world) fn keeps_loose(&self, weight_mg: u64) -> bool {
+        !self.limited_inventory()
+            || !self.in_wave(gates::ITEMS_UNWEIGHED)
+            || self.load().can_lift(weight_mg, self.dangerous_pickups)
+    }
+
     /// Whether [`COLLAPSE`] keeps the survivor on the ground.
     pub(in crate::world) fn pinned_by_load(&self) -> bool {
         self.in_wave(COLLAPSE.wave) && (COLLAPSE.applies)(self)

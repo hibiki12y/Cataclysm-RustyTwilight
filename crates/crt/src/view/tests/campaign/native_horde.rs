@@ -78,7 +78,9 @@ fn forest_marker_tracks_the_assignment_and_clears_on_a_real_kill() {
         info["native_objective"]["hunt"],
         json!({"slain":0,"total":1})
     );
-    s.replay("\"d\"m").unwrap();
+    s.replay("\"").unwrap();
+    super::native_animals::strike(&mut s, "horde_target");
+    s.replay("\"m").unwrap();
     assert_eq!(s.community_info()["native_objective"], "ready");
     assert!(s.community_info().get("horde_target").is_none());
     shows(&s, &[("보고 가능", "Report ready")]);
