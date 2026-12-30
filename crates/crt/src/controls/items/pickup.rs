@@ -26,6 +26,8 @@ use crate::{
 };
 
 #[cfg(test)]
+mod reach_tests;
+#[cfg(test)]
 mod tests;
 
 /// PICKUP reserves f/F for the filter, hjkl for navigation, w/W for gear
@@ -58,13 +60,15 @@ pub(crate) struct Overflow {
 
 /// The legacy nearby list folds letter case. Give each explicit outcome
 /// its own replay key, keeping the old comma, id and dot unchanged.
-const GEAR_KEYS: [(char, PickupGear); 6] = [
+const GEAR_KEYS: [(char, PickupGear); 8] = [
     ('e', PickupGear::Wear),
     ('x', PickupGear::Wield),
     ('+', PickupGear::StowAndWield),
     ('-', PickupGear::DropAndWield),
     ('&', PickupGear::WearAndWield),
     ('_', PickupGear::Spill),
+    ('|', PickupGear::Hold),
+    ('~', PickupGear::Use),
 ];
 /// And one for each worn holster that takes the weapon, in their order.
 const HOLSTER_KEYS: [char; 6] = ['#', '%', '<', '>', '^', '$'];
@@ -73,6 +77,11 @@ fn holsters<'a>(world: &'a World<'_>) -> impl Iterator<Item = (char, u64)> + 'a 
     let held = world.weapon_instance().into_iter();
     let worn = held.flat_map(|held| world.worn_holsters_for(held));
     HOLSTER_KEYS.into_iter().zip(worn)
+}
+
+/// Whether one command takes a thing from where it lies.
+fn hand_reach(world: &World) -> bool {
+    world.in_wave(crt_core::gates::ITEMS_HAND_REACH)
 }
 
 pub(in crate::controls) fn recorded_gear(world: &World, key: char) -> Option<PickupGear> {
@@ -129,10 +138,10 @@ impl Overflow {
     /// `Character::dispose_item`, in their order.
     pub(crate) fn choices(self, world: &World, id: u64) -> Vec<GearChoice> {
         use PickupGear::*;
-        let Some(item) = world.instance(id) else {
+        let Some(item) = world.instance(id).or_else(|| world.cargo_item(id)) else {
             return vec![];
         };
-        if self.held != world.weapon_instance() || item.position != Some(self.at) {
+        if self.held != world.weapon_instance() || world.reach_square(id) != Some(self.at) {
             return vec![];
         }
         let stack = self
@@ -227,6 +236,26 @@ pub(crate) struct PickupRest {
     /// BN offers a swap only once.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     offered_swap: bool,
+    /// The bag has the item, and the hands or the body still wait for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    equip: Option<Equip>,
+}
+
+/// What the `w` or `W` of the list does with an item once it is in the bag.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Equip {
+    id: u64,
+    key: char,
+}
+
+impl Equip {
+    fn valid(self, world: &World) -> bool {
+        matches!(self.key, 'w' | 'W')
+            && world
+                .instance(self.id)
+                .is_some_and(|it| it.position.is_none() && !it.equipped)
+    }
 }
 
 impl PickupRest {
@@ -239,11 +268,19 @@ impl PickupRest {
     }
 
     pub(in crate::controls) fn valid(&self, world: &World) -> bool {
+        if let Some(equip) = self.equip {
+            return equip.valid(world) && self.list == PickupMenu::default();
+        }
         let menu = self.clone().menu();
         self.count() > 0
             && self.list.overflow.is_none()
             && self.list.valid(&menu, Mode::Nearby)
             && self.list.valid_source(&menu, world)
+    }
+
+    /// Whether everything is in the bag and only the hands or the body wait.
+    pub(in crate::controls) fn equips(&self) -> bool {
+        self.equip.is_some()
     }
 
     pub(in crate::controls) fn count(&self) -> u32 {
@@ -464,7 +501,7 @@ impl PickupMenu {
                 !menu.editing && text.len() <= 1 && text.bytes().all(|b| LETTERS.contains(&b))
             })
             && (self.overflow.is_none()
-                || (matches!(self.source, Source::Ground | Source::Nearby)
+                || (matches!(self.source, Source::Ground | Source::Nearby | Source::Cargo)
                     && self.edge.is_none()
                     && menu.id.is_some_and(|id| self.marks.contains_key(&id))
                     && menu.filter.is_empty()
@@ -1205,12 +1242,71 @@ impl Session<'_> {
         if !matches!(world.pickup_equip_preview(id, gear), Outcome::Wielded(_)) {
             return Ok(());
         }
-        let record = gear_record(world, gear).context("unrecorded gear")?;
+        self.reach_for(id, gear).map(|_| ())
+    }
+
+    /// Take an item from where it lies in one command, so that nothing comes
+    /// between the pickup and what follows. True if the survivor slept.
+    fn reach_for(&mut self, id: u64, gear: PickupGear) -> Result<bool> {
+        let record = gear_record(&self.mission.world, gear).context("unrecorded gear")?;
+        self.cancel();
         self.mode = Mode::Nearby;
         self.menu.id = Some(id);
         self.request_item(record, Action::EquipPickup(id, gear))?;
-        self.settle()?;
-        Ok(())
+        self.settle()
+    }
+
+    /// BN `pick_one_up` with a preferred option: `w` and `W` of the list bring
+    /// the item straight into the hands or onto the body. False leaves it to
+    /// a pickup and a change of gear, one after the other.
+    fn equip_from_list(&mut self, key: char, row: &PickupRow) -> Result<bool> {
+        let world = &self.mission.world;
+        let id = row.item.id;
+        let at = world.reach_square(id);
+        let Some(at) = at.filter(|_| row.edge.is_none() && hand_reach(world)) else {
+            return Ok(false);
+        };
+        let held = world.weapon_instance();
+        let gear = match (key, held) {
+            ('W', _) => PickupGear::Wear,
+            (_, None) => PickupGear::Wield,
+            (_, Some(_)) => PickupGear::StowAndWield,
+        };
+        let ready = matches!(
+            world.pickup_equip_preview(id, gear),
+            Outcome::Worn(_) | Outcome::Wielded(_)
+        );
+        if key == 'w' && held.is_some() {
+            let question = Overflow {
+                at,
+                held,
+                disposing: true,
+                materials: None,
+            };
+            if !question.possible(world, id) {
+                return Ok(false);
+            }
+            // A drink in the hands first needs another place.
+            if self.ask_to_dispose(look::Next::Pickup(id)) {
+                return Ok(true);
+            }
+            if !ready {
+                // The bag has no room for the weapon: ask where it goes.
+                let units = self.mission.world.item_units(id);
+                let menu = &mut self.menu;
+                menu.id = Some(id);
+                menu.filter.clear();
+                let pick = menu.pickup.as_mut().context("no pickup list")?;
+                pick.marks = BTreeMap::from([(id, units)]);
+                pick.quantity = 0;
+                pick.overflow = Some(question);
+                return Ok(true);
+            }
+        }
+        if ready {
+            self.reach_for(id, gear)?;
+        }
+        Ok(ready)
     }
 
     fn pickup_overflow_key(&mut self, key: char) -> Result<()> {
@@ -1312,6 +1408,7 @@ impl Session<'_> {
                 at: pending.pickup_at,
                 list: pending.pickup.context("no pickup list")?,
                 offered_swap: true,
+                equip: None,
             };
             let ignored = BTreeSet::new();
             let again = self.heed_pickup((look, start), &ignored, None, rest.clone(), true);
@@ -1331,6 +1428,9 @@ impl Session<'_> {
         rest: PickupRest,
         ignored: &BTreeSet<Distraction>,
     ) -> Result<()> {
+        if let Some(Equip { id, key }) = rest.equip {
+            return self.equip_picked(id, key);
+        }
         let offered_swap = rest.offered_swap;
         self.open_rest(rest);
         self.collect_remaining(None, offered_swap, ignored)
@@ -1359,16 +1459,26 @@ impl Session<'_> {
         (look, start): (Look, u64),
         ignored: &BTreeSet<Distraction>,
         gear: Option<char>,
-        rest: PickupRest,
+        mut rest: PickupRest,
         whole: bool,
     ) -> Option<bool> {
+        // The bag has the item. Ask about the hands or the body.
+        let equips = rest.equip.is_some_and(|it| it.valid(&self.mission.world))
+            && whole
+            && hand_reach(&self.mission.world);
+        if equips {
+            rest.list = PickupMenu::default();
+            rest.at = None;
+        } else {
+            rest.equip = None;
+        }
         match self.heed(&look, start, ignored) {
             Heed::Calm | Heed::Ignored if whole => return None,
             Heed::Ignored if gear.is_none() => {
                 self.open_rest(rest);
                 return Some(true);
             }
-            Heed::Ask(kind, reason) if gear.is_none() => {
+            Heed::Ask(kind, reason) if gear.is_none() || equips => {
                 let rest = Rest::Pickup(rest);
                 self.ask_about_rest((kind, reason), Task::PickUp, ignored.clone(), rest);
             }
@@ -1398,6 +1508,10 @@ impl Session<'_> {
                 .into_iter()
                 .find(|row| self.menu.id.map_or(true, |id| id == row.item.id))
                 .context("pick an item to equip")?;
+            if self.equip_from_list(key, &row)? {
+                return Ok(false);
+            }
+            let world = &self.mission.world;
             let preview = row
                 .source(world)
                 .pickup_gear_preview(row.parts[0].0, row.item.id);
@@ -1425,6 +1539,7 @@ impl Session<'_> {
             self.leave_pickup();
             return Ok(false);
         }
+        let world = &self.mission.world;
         let asks = self.asks_about_transfers();
         let here = world.player();
         let zone = world.active_zone().to_owned();
@@ -1438,6 +1553,8 @@ impl Session<'_> {
             let mut remaining = row.marked;
             let stack = row.parts.clone();
             let edge = row.edge.as_ref().map(|&(dir, _)| dir);
+            let id = row.item.id;
+            let equip = gear.map(|key| Equip { id, key });
             // The selection without what the bag holds by now.
             let rest = |world: &World, list: &PickupMenu, remaining: u32| {
                 let mut list = list.clone();
@@ -1450,6 +1567,7 @@ impl Session<'_> {
                     list,
                     at: target,
                     offered_swap,
+                    equip,
                 }
             };
             for (place, ids) in row.parts {
@@ -1669,14 +1787,19 @@ impl Session<'_> {
     }
 
     /// BN `item::obtain`: the chosen item leaves the ground first. The
-    /// history has the two commands of a pickup and of what follows. False
-    /// if a question or an event came between them.
+    /// history has the two commands of a pickup and of what follows. BN gives
+    /// the moves of the pickup back. False if a question or an event came
+    /// between them.
     fn take_from_ground(&mut self, id: u64) -> Result<bool> {
-        self.cancel();
-        self.mode = Mode::Nearby;
-        self.menu.id = Some(id);
-        self.request_item('.', Action::Pickup(id))?;
-        let slept = self.settle()?;
+        let slept = if hand_reach(&self.mission.world) {
+            self.reach_for(id, PickupGear::Use)?
+        } else {
+            self.cancel();
+            self.mode = Mode::Nearby;
+            self.menu.id = Some(id);
+            self.request_item('.', Action::Pickup(id))?;
+            self.settle()?
+        };
         let taken = |outcome: &Outcome| {
             matches!(
                 outcome,
@@ -1695,9 +1818,17 @@ impl Session<'_> {
                 .is_some_and(|it| it.position.is_none()))
     }
 
-    pub(super) fn wield_from_ground(&mut self, id: u64) -> Result<()> {
-        // Without room in the bag it goes straight into the empty hands.
+    /// The `w` of BN for what lies in reach, also in the cargo of a vehicle.
+    pub(in crate::controls) fn wield_from_ground(&mut self, id: u64) -> Result<()> {
         let world = &self.mission.world;
+        if hand_reach(world) {
+            // A drink in the hands first needs another place.
+            if !self.ask_to_dispose(look::Next::Hold(id)) {
+                self.reach_for(id, PickupGear::Hold)?;
+            }
+            return Ok(());
+        }
+        // Without room in the bag it goes straight into the empty hands.
         let stays = !matches!(
             world.pickup_preview(id),
             Outcome::PickedUp(_) | Outcome::Wielded(_)

@@ -132,11 +132,16 @@ pub(super) fn group<'a>(world: &'a World, it: ItemInstance) -> Category<'a> {
     }
 }
 
+/// Whether an item lies on the ground or in the cargo of a vehicle.
+fn lies(world: &World, it: ItemInstance) -> bool {
+    it.position.is_some() || world.instance(it.id).is_none()
+}
+
 /// CRT draws BN's bag, nearby and equipment columns as one list. Skip
 /// empty columns without leaving the current sort or filter.
 fn change_column(world: &World, rows: &[ItemInstance], at: usize, forward: bool) -> usize {
-    let column = |it: &ItemInstance| {
-        if it.position.is_some() || world.instance(it.id).is_none() {
+    let column = |&it: &ItemInstance| {
+        if lies(world, it) {
             1
         } else if it.equipped {
             2
@@ -311,6 +316,12 @@ impl Selector {
             Self::Apply => Some(uses::usable_items(world)),
             Self::ReloadItem => Some(service::hosts(world, true)),
             Self::Unload => Some(service::hosts(world, false)),
+            // The wielded weapon is in the list too. It is put away.
+            Self::Wield => {
+                let near = world.with_cargo_at_hand();
+                let fits = |it: &ItemInstance| near.wield_check(it.id).is_some();
+                Some(near.instances().filter(fits).map(|it| it.id).collect())
+            }
             _ => None,
         }
     }
@@ -323,17 +334,15 @@ impl Selector {
             return targets.contains(&it.id);
         }
         if let Some(at) = it.position {
-            if !matches!(
-                self,
-                Self::Eat | Self::Read | Self::Disassemble | Self::Wield
-            ) || !world.can_pick_up_at(at)
+            if !matches!(self, Self::Eat | Self::Read | Self::Disassemble)
+                || !world.can_pick_up_at(at)
             {
                 return false;
             }
         }
         match self {
             Self::Inventory | Self::InventoryItem { .. } | Self::Compare => true,
-            Self::Apply | Self::ReloadItem | Self::Unload => false,
+            Self::Apply | Self::ReloadItem | Self::Unload | Self::Wield => false,
             // BN also shows what cannot go on, with the reason.
             Self::Wear => {
                 matches!(world.dress_change(it.id), Outcome::Worn(_))
@@ -344,8 +353,6 @@ impl Selector {
                     || ratings::worn(world, it.id) && world.wear_denial(it.id).is_some()
                     || asks_before_undressing(world, it.id)
             }
-            // The wielded weapon is in the list too. It is put away.
-            Self::Wield => world.wield_check(it.id).is_some(),
             Self::Eat => {
                 world.food(it.id).is_some()
                     || it.position.is_none() && world.carried_remedy_use(it.id).is_some()
@@ -959,7 +966,7 @@ impl Session<'_> {
                     _ => bail!("unknown item action"),
                 }
             }
-            Selector::Wield if it.position.is_some() => return self.wield_from_ground(it.id),
+            Selector::Wield if lies(world, it) => return self.wield_from_ground(it.id),
             Selector::Wield => wield_key(world, it.id),
             Selector::Wear | Selector::TakeOff => wear_key(world, it.id),
             Selector::Read => 'b',
@@ -977,7 +984,7 @@ impl Session<'_> {
                 '='
             }
             Selector::Compare => bail!("select two items"),
-            Selector::Apply if it.position.is_some() => return self.use_from_ground(it.id),
+            Selector::Apply if lies(world, it) => return self.use_from_ground(it.id),
             Selector::Apply
                 if !usable(world, it.id) && uses::consumed_use(world, it.id).is_some() =>
             {

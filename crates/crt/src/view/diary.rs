@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     controls::{PanelMenu, Session},
-    mission::{format_change, format_time},
+    mission::{format_change, format_date},
 };
 
 pub(crate) const ID: &str = "diary";
@@ -26,7 +26,7 @@ pub(crate) fn content(game: &Session, menu: &PanelMenu, language: Language) -> L
     let mut list = ListPanel::new(ID, tr("일지", "Diary"));
     let diary = &game.mission.diary;
     for page in diary.pages() {
-        let when = format_time(page.moves, language);
+        let when = format_date(page.moves, game.mission.calendar(), language);
         let preview = snippet(&page.text);
         let label = if preview.is_empty() {
             tr("(빈 쪽)", "(empty)").to_owned()

@@ -775,7 +775,7 @@ impl World<'_> {
         );
     }
 
-    fn transfer_ready(&self) -> Result<()> {
+    pub(super) fn transfer_ready(&self) -> Result<()> {
         ensure!(
             self.in_wave(gates::UI_ADVANCED_INVENTORY),
             "this game has no transfer"

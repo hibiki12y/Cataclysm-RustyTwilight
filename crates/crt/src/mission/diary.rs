@@ -8,7 +8,7 @@ use std::{
 };
 
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{World, MOVES_PER_TURN};
+use crt_core::{Calendar, World, MOVES_PER_TURN};
 use serde::{Deserialize, Serialize};
 
 use crate::view::Language;
@@ -257,7 +257,7 @@ impl Diary {
     }
 
     /// Format the diary as a plain UTF-8 text document.
-    pub(crate) fn export_text(&self, lang: Language) -> String {
+    fn export_text(&self, calendar: Option<Calendar>, lang: Language) -> String {
         let tr = |ko, en| lang.text(ko, en);
         let mut out = String::new();
         out.push_str(tr("# 일지\n", "# Diary\n"));
@@ -265,7 +265,7 @@ impl Diary {
             out.push_str(&format!(
                 "\n## {} ({})\n",
                 page.id,
-                format_time(page.moves, lang)
+                format_date(page.moves, calendar, lang)
             ));
             let changes = self.changes(page.id);
             if !changes.is_empty() {
@@ -290,13 +290,19 @@ impl Diary {
 
     /// Write `diary.txt` inside the launcher-supplied directory next to the
     /// save. Refuses empty or non-directory paths so cwd/HOME are never used.
-    pub(crate) fn export_to_dir(&self, dir: &Path, lang: Language) -> Result<()> {
+    pub(crate) fn export_to_dir(
+        &self,
+        dir: &Path,
+        calendar: Option<Calendar>,
+        lang: Language,
+    ) -> Result<()> {
         if dir.as_os_str().is_empty() || !dir.is_dir() {
             bail!("diary export directory is unavailable");
         }
         let target = dir.join(EXPORT_FILE);
         ensure!(target.parent() == Some(dir), "invalid diary export path");
-        std::fs::write(&target, self.export_text(lang)).context("could not write diary export")?;
+        std::fs::write(&target, self.export_text(calendar, lang))
+            .context("could not write diary export")?;
         Ok(())
     }
 
@@ -311,6 +317,16 @@ impl Diary {
     }
 }
 
+/// The date and time of a page. A game without a calendar counts the days
+/// since its start.
+pub(crate) fn format_date(moves: u64, calendar: Option<Calendar>, lang: Language) -> String {
+    calendar.map_or_else(
+        || format_time(moves, lang),
+        |calendar| lang.full_date(calendar, moves),
+    )
+}
+
+/// The time since the start of the game.
 pub(crate) fn format_time(moves: u64, lang: Language) -> String {
     let seconds = moves / u64::from(MOVES_PER_TURN);
     let day = seconds / DAY_SECONDS + 1;

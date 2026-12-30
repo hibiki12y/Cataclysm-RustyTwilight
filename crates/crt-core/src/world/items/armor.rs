@@ -582,6 +582,18 @@ impl World<'_> {
         }
     }
 
+    /// Whether some worn item has `flag` (BN `worn_with_flag`).
+    pub(in crate::world) fn wears_flag(&self, flag: &str) -> bool {
+        self.worn_armor_ids()
+            .any(|id| self.instance_has_flag(id, flag))
+    }
+
+    /// Whether some worn item with `flag` covers the part.
+    pub(in crate::world) fn wears_flag_on(&self, site: BodySite, flag: &str) -> bool {
+        self.worn_armor_ids()
+            .any(|id| self.instance_has_flag(id, flag) && self.site_cover(id, site).is_some())
+    }
+
     /// Whether a worn item without `flag` covers the part
     /// (BN `exclusive_flag_coverage`). An altered copy is oversized by its
     /// present size.

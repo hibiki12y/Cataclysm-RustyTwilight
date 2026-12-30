@@ -407,14 +407,6 @@ impl World<'_> {
         self.field_dose("teleglow", 1800, None, second);
     }
 
-    fn wears_flag(&self, flag: &str) -> bool {
-        self.worn_armor_ids().any(|item| {
-            self.instance(item)
-                .and_then(|i| self.item_definition(i.kind))
-                .is_some_and(|d| d.flags.contains(flag))
-        })
-    }
-
     /// BN's twenty attempts, 2 to 12 squares away.
     fn field_landing(&self, from: Point, rng: &mut Random) -> Option<Point> {
         (0..20).find_map(|_| {

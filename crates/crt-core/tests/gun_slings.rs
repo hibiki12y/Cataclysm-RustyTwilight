@@ -596,7 +596,9 @@ fn slung_gun_wear_wield_transitions_layers_and_save_validation() {
 /// soldier under each older wave.
 #[test]
 fn older_worlds_keep_the_strap_inside_the_rifle() {
-    for release in ["0.210.0", "0.211.0", "0.212.0", "0.213.0"] {
+    for release in [
+        "0.210.0", "0.211.0", "0.212.0", "0.213.0", "0.214.0", "0.215.0",
+    ] {
         let mut w = equip_profession_in(
             "evacuee",
             "soldier",

@@ -40,14 +40,32 @@ impl World<'_> {
         .then_some(PickupProblem::NoRoom)
     }
 
+    /// Whether BN takes this item from where it lies straight into the hands,
+    /// onto the body or into use. Older games ask first why it does not fit.
+    fn taken_directly(&self, id: u64) -> bool {
+        self.in_wave(gates::ITEMS_HAND_REACH)
+            && self.hp > 0
+            && self.instance(id).is_some_and(|it| {
+                it.position.is_some_and(|at| self.can_pick_up_at(at))
+                    && !(self.limited_inventory() && self.needs_container(it.kind))
+            })
+    }
+
     /// Check the live physical item again on confirmation and replay.
     pub fn pickup_equip_preview(&self, id: u64, gear: PickupGear) -> Outcome {
         use PickupGear::*;
-        if self.pickup_problem(id).is_none() {
+        if let Some(laid) = self.with_cargo_laid(id) {
+            return laid.pickup_equip_preview(id, gear);
+        }
+        let direct = self.taken_directly(id);
+        if !direct && (matches!(gear, Hold | Use) || self.pickup_problem(id).is_none()) {
             return Outcome::Blocked;
         }
         let it = self.instance(id).expect("reachable pickup");
         let kind = it.kind;
+        if gear == Use {
+            return self.pickup_preview(id);
+        }
         if gear == Spill {
             // BN asks only for the room: the weight goes with the contents.
             let load = self.load();
@@ -78,7 +96,11 @@ impl World<'_> {
             return Outcome::HandsBusy;
         }
         let ready = match (gear, self.weapon_instance()) {
-            (Wield, None) => true,
+            (Hold, Some(old)) => match self.gear_change(old) {
+                Outcome::Stowed(_) => true,
+                refused => return refused,
+            },
+            (Wield | Hold, None) => true,
             (StowAndWield, Some(old)) => matches!(self.gear_change(old), Outcome::Stowed(_)),
             (DropAndWield, Some(old)) => {
                 self.can_drop_at(self.player)
@@ -267,6 +289,27 @@ impl World<'_> {
         gear: PickupGear,
         cost: &mut u32,
     ) -> Outcome {
+        let Some(hold) = self.cargo_hold(id) else {
+            return self.equip_from_ground(id, gear, cost);
+        };
+        let slot = self.pickup_equip_preview(id, gear);
+        if !matches!(
+            slot,
+            Outcome::Worn(_) | Outcome::Wielded(_) | Outcome::PickedUp(_)
+        ) || !self.lay_cargo(id, hold.vehicle)
+        {
+            return slot;
+        }
+        let outcome = self.equip_from_ground(id, gear, cost);
+        if self.instance(id).is_some_and(|it| it.position.is_some()) {
+            // A script refused the change of gear: nothing has moved.
+            self.shelve_upright(id);
+            self.list_in_hold(id, hold.vehicle, hold.part);
+        }
+        outcome
+    }
+
+    fn equip_from_ground(&mut self, id: u64, gear: PickupGear, cost: &mut u32) -> Outcome {
         let slot = self.pickup_equip_preview(id, gear);
         if !matches!(
             slot,
@@ -276,11 +319,19 @@ impl World<'_> {
         }
         let stowed = self
             .weapon_instance()
-            .filter(|_| gear == PickupGear::StowAndWield);
+            .filter(|_| matches!(gear, PickupGear::StowAndWield | PickupGear::Hold));
         let disposal = self.disposal_moves(gear).unwrap_or(0);
         let extra = match gear {
             PickupGear::Wear => self.pickup_wear_moves(self.instance(id).expect("checked garment")),
             PickupGear::Wield => 0,
+            PickupGear::Hold => {
+                *cost = self.hand_moves(id, slot).unwrap_or(*cost);
+                0
+            }
+            PickupGear::Use => {
+                *cost = 0;
+                0
+            }
             PickupGear::Spill => {
                 self.empty_bucket(id);
                 0

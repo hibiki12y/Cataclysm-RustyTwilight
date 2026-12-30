@@ -255,7 +255,10 @@ function tileColor(atlas, id) {
   const { ctx } = known;
   ctx.clearRect(0, 0, size, size);
   let color = null;
+  atlas.incomplete = false;
   if (atlas.draw(ctx, id, { x: 0, y: 0, w: size, h: size })) {
+    // The picture is on its way. Ask again for the next map.
+    if (atlas.incomplete) return null;
     const { data } = ctx.getImageData(0, 0, size, size);
     const sum = [0, 0, 0, 0];
     for (let i = 0; i < data.length; i += 4) {

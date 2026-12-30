@@ -30,6 +30,7 @@ use super::{any_target, TerrainTarget};
 use crate::{
     catalog::optional::{self, Layers, Selection},
     fingerprint::Fingerprint,
+    mapgen::LabRules,
     Catalog,
 };
 
@@ -474,8 +475,8 @@ pub(crate) struct ScenarioMap {
     bordered: bool,
     pub(crate) seed: u64,
     pub(crate) extra: Option<(String, crate::Wave)>,
-    /// Whether the laboratories have all their rooms and accidents.
-    pub(crate) full_labs: bool,
+    /// The rooms that the laboratories of this game have.
+    pub(crate) labs: LabRules,
     ownership: unique::Ownership,
     grids: BTreeMap<Pos, Arc<Grid>>,
     pub(crate) destinations: BTreeMap<String, Destination>,

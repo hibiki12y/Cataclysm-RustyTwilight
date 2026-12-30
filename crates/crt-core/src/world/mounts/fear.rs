@@ -60,7 +60,7 @@ impl World<'_> {
     pub fn enable_native_mount_fear(&mut self) -> Result<()> {
         ensure!(
             self.elapsed_moves == 0
-                && self.map.native.is_some()
+                && self.companion_rules_open()
                 && self.mounted_travel_enabled()
                 && self.combat_effects_enabled()
                 && !self.native_mount_fear_enabled(),

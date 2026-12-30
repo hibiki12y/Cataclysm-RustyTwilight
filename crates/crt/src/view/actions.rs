@@ -80,7 +80,8 @@ impl Language {
             color: false,
         };
         let name = |id| {
-            let it = world.instance(id).expect("checked pickup item");
+            let it = world.instance(id).or_else(|| world.cargo_item(id));
+            let it = it.expect("checked pickup item");
             view.listed_name(&game.mission, it).to_string()
         };
         let printf = |ko, en, names: &[&str]| format_printf(self.text(ko, en), names);
@@ -94,7 +95,10 @@ impl Language {
                 "Dispose of %1$s and wield %2$s",
                 &[&held, &target],
             ),
-            Some(PickupGear::Wield) => printf("%s 손에 들기", "Wield %s", &[&target]),
+            Some(PickupGear::Wield | PickupGear::Hold) => {
+                printf("%s 손에 들기", "Wield %s", &[&target])
+            }
+            Some(PickupGear::Use) => printf("%s 사용", "Use %s", &[&target]),
             Some(PickupGear::Spill) => {
                 let inside = world.first_content(id).expect("filled bucket");
                 let data = world.map().catalog();
@@ -1159,6 +1163,9 @@ impl Language {
                     }
                     if !world.can_order_follow(npc.id) {
                         options.retain(|(key, _)| *key != 'f');
+                    }
+                    if !world.can_trade(npc.id) {
+                        options.retain(|(key, _)| !matches!(key, 'b' | 's'));
                     }
                     if game.community.claim_chance(mission, npc).is_some() {
                         options.insert(2, ('!', tr("허위 보고 검토", "Review false report")));
