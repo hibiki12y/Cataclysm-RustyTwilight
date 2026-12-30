@@ -1157,6 +1157,9 @@ impl Language {
                     if game.community.read_only_mission(world, npc) {
                         options.retain(|(key, _)| !matches!(key, 'a' | 'c' | 'u' | 'x'));
                     }
+                    if !world.can_order_follow(npc.id) {
+                        options.retain(|(key, _)| *key != 'f');
+                    }
                     if game.community.claim_chance(mission, npc).is_some() {
                         options.insert(2, ('!', tr("허위 보고 검토", "Review false report")));
                     }
