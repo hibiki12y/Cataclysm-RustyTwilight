@@ -71,9 +71,10 @@ assert env["CRT_WEB_ALLOWED_HOSTS"] == "crt.dream-journey.io"
 assert guest["build"]["target"] == "private-world" and guest["read_only"]
 # The media are read-only host mounts. Player files must remain on tmpfs.
 mounts = guest["volumes"]
-assert len(mounts) == 2 and all(m["type"] == "bind" and m["read_only"] for m in mounts)
+assert len(mounts) == 3 and all(m["type"] == "bind" and m["read_only"] for m in mounts)
 assert {m["target"]: Path(m["source"]) for m in mounts} == {
     "/opt/crt/gfx": Path.cwd() / "gfx", "/opt/crt/sound": Path.cwd() / "sound",
+    "/opt/crt/data/json/external_tileset": Path.cwd() / "data/json/external_tileset",
 }
 assert env["CRT_LOBBY_DIR"] == "/var/lib/crt/guests"
 assert any(p.startswith("/var/lib/crt:") for p in guest["tmpfs"])
