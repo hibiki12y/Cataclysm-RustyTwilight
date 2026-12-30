@@ -2501,6 +2501,12 @@ window.addEventListener('keydown', (ev) => {
     ev.preventDefault();
     return;
   }
+  // The windows of this page change the language like the map does.
+  if (ev.key === 'F2' && hasLocalOverlay() && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {
+    ev.preventDefault();
+    if (!ev.repeat) toggleLanguage();
+    return;
+  }
   const target = ev.target;
   const inInput =
     target instanceof HTMLInputElement ||

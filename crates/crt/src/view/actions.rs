@@ -208,6 +208,9 @@ impl Language {
         // A seated survivor has the driving actions in place of the main list.
         // Only that list of an open screen offers the vehicle (`$`), and the
         // lists, which include the devices of the vehicle, stay in reach.
+        // These two answer the warning of the safe mode first.
+        let warned = game.safe_mode_warns();
+        let free = |key| !(warned && matches!(key, '!' | '\''));
         let seated = current && keys.iter().any(|&(key, _)| key == '$');
         let keys = keys.into_iter().map(|(key, label)| {
             let pick = if game.menu.detail_cursor().is_some() && matches!(key, 'r' | 'R') {
@@ -228,12 +231,13 @@ impl Language {
                 ']' if !current && game.mission.scenario_world() => '<',
                 _ => key,
             };
-            item(Some(key), label, pick)
+            item(Some(key).filter(|&key| current || free(key)), label, pick)
         });
         let lists = game.lists().filter(|_| !current || seated).map(|def| {
             let (ko, en) = def.label;
             let id = def.id.into();
             let key = if def.id == "chat" { Some('C') } else { def.key };
+            let key = key.filter(|&key| free(key));
             item(key, self.text(ko, en), Command::Panel { id })
         });
         // The key means this in every screen. The button is on the main list.
@@ -434,7 +438,7 @@ impl Language {
             items.extend([
                 ('o', tr("문 열기", "Open door")),
                 ('c', tr("문 닫기", "Close door")),
-                ('.', tr("한 턴 대기", "Wait")),
+                ('.', tr("한 턴 대기", "Pause")),
             ]);
             if mission.survival {
                 items.extend([

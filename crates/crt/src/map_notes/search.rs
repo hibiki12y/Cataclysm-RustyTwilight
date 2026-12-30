@@ -118,6 +118,11 @@ impl MapSearch {
         }
     }
 
+    /// The words, the index of the chosen square and the number of squares.
+    pub(crate) fn place(&self) -> (&str, usize, usize) {
+        (&self.term, self.index, self.hits.len())
+    }
+
     pub(crate) fn current(&self) -> Option<[i32; 3]> {
         self.hits.get(self.index).copied()
     }
