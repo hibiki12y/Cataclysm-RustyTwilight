@@ -8,13 +8,24 @@ use std::{
 use serde_json::json;
 
 use super::*;
-use crate::client::Input;
+use crate::client::{Command, Input};
 
 /// A survivor with this drink in the hand, a bat and an empty bottle.
 fn holding(vessel: &str, liquid: &str, charges: u32) -> Session<'static> {
+    holding_beside(vessel, liquid, charges, json!([]))
+}
+
+/// The same with a pistol in a worn holster and with these vehicles.
+fn holding_beside(
+    vessel: &str,
+    liquid: &str,
+    charges: u32,
+    vehicles: serde_json::Value,
+) -> Session<'static> {
     let (data, _) = populated_catalog();
     let raw = json!({"turn":43200,"player":{"name":"Lin","abs_pos":[2405,2405,0],"str_max":8,"dex_max":8,
-        "int_max":8,"per_max":8,"stamina":8000,"worn":[{"typeid":"backpack"}],
+        "int_max":8,"per_max":8,"stamina":8000,"worn":[{"typeid":"backpack"},
+            {"typeid":"bholster","contents":{"items":[{"typeid":"glock_19"}]}}],
         "inv":[{"typeid":"bat"},{"typeid":"bottle_plastic"}],
         "weapon":{"typeid":vessel,"contents":{"items":[
             {"typeid":liquid,"charges":charges}]}}}});
@@ -28,7 +39,8 @@ fn holding(vessel: &str, liquid: &str, charges: u32) -> Session<'static> {
         json!({"version":30,"coordinates":[200 + i % 2, 200 + i / 2, 0],
             "terrain":[["t_floor",144]]})
     };
-    let chunks: Vec<_> = (0..4).map(floor).collect();
+    let mut chunks: Vec<_> = (0..4).map(floor).collect();
+    chunks[0]["vehicles"] = vehicles;
     fs::write(
         maps.join("100.100.0.map"),
         serde_json::to_vec(&chunks).unwrap(),
@@ -202,7 +214,9 @@ fn a_part_of_the_wine_leaves_the_question_open() {
     assert!(game.commands().is_empty());
     press(&mut game, "=1G\u{8}\u{8}");
     let mut game = reloaded(&game);
+    // The end of the long question must not be cut off.
     shows(&game, &[("얼마나 바닥에", "Pour how many charges")]);
+    shows(&game, &[("취소)", "to cancel)")]);
     press(&mut game, "4\n");
     shows(&game, &[("(4)", "(4)"), ("북쪽", "north")]);
     press(&mut game, "5");
@@ -227,6 +241,88 @@ fn a_part_of_the_wine_leaves_the_question_open() {
     assert_eq!(game.mission.world.weapon_instance(), None);
     assert_eq!(spilled(&game, "wine_noir", None), 9);
     replays(&game, start());
+}
+
+/// Pour the wine into a vehicle beside the survivor. BN fills a single tank
+/// at once and asks which one when two take the drink. Choose the second of
+/// two, load the save while each question is open, and check tanks and time.
+#[test]
+fn the_wine_goes_into_the_chosen_tank_of_a_vehicle() {
+    for tanks in [1, 2] {
+        let mut parts = Vec::new();
+        for x in 0..tanks {
+            for id in ["frame_vertical", "fridgetank"] {
+                let base = if id == "fridgetank" { id } else { "frame" };
+                parts.push(json!({"id":id,"mount_dx":x,"mount_dy":0,"base":{"typeid":base}}));
+            }
+        }
+        let car = json!([{"type":"none","name":"Van","posx":6,"posy":5,"faceDir":0,"parts":parts}]);
+        let start = || holding_beside("glass", "wine_noir", 10, car.clone());
+        let mut game = start();
+        let glass = one(&game, "glass");
+        press(&mut game, "=1");
+        let mut game = reloaded(&game);
+        shows(&game, &[("주변 차량 ", "Fill nearby vehicle ")]);
+        let before = game.mission.world.elapsed_moves();
+        press(&mut game, "1");
+        if tanks == 2 {
+            game = reloaded(&game);
+            shows(&game, &[("0.5L", "Select target tank for 0.5L")]);
+            press(&mut game, "\u{1b}");
+            shows(&game, &[("무엇을 합니까?", "What to do with the")]);
+            assert_eq!(charges(&game, glass), 10);
+            press(&mut game, "12");
+        }
+        let w = &game.mission.world;
+        let cars: Vec<_> = w.vehicles().collect();
+        let filled: Vec<u32> = cars[0].parts.iter().map(|p| p.charges).collect();
+        let want: &[u32] = if tanks == 2 { &[0, 0, 0, 10] } else { &[0, 10] };
+        assert_eq!(filled, want);
+        assert_eq!((charges(&game, glass), w.weapon_instance()), (0, None));
+        assert_eq!(w.elapsed_moves() - before, 1100);
+        replays(&game, start());
+    }
+}
+
+/// Draw a pistol from the worn holster with a full glass in the hand. BN puts
+/// the glass away first, so the same question comes. Load the save while it
+/// is open, empty or drop the glass, and check that the pistol is drawn.
+#[test]
+fn a_pistol_leaves_its_holster_after_the_answer_about_the_glass() {
+    use crate::controls::gear::{entry_row, Choice, Verb};
+    for drop in [true, false] {
+        let start = || holding("glass", "wine_noir", 10);
+        let mut game = start();
+        let glass = one(&game, "glass");
+        let draw = game.mission.world.quick_draws()[0];
+        let row = Choice {
+            verb: Verb::Draw,
+            host: draw.holster,
+            other: draw.gun,
+            extra: 0,
+        };
+        let mut table = crate::client::tests::Table::new(&game);
+        let panel = crate::controls::uses::PANEL.id.to_string();
+        table.done(Command::Panel { id: panel.clone() }, &mut game);
+        for row in [entry_row(draw.holster), row.row()] {
+            let (panel, row) = (panel.clone(), row.unwrap());
+            let action = '.';
+            table.done(Command::Choose { panel, row, action }, &mut game);
+        }
+        assert_eq!(game.mission.world.weapon_instance(), Some(glass));
+        let mut game = reloaded(&game);
+        shows(&game, &[("내려놓습니까?", "Stop wielding")]);
+        press(&mut game, if drop { "2" } else { "1" });
+        if !drop {
+            game = reloaded(&game);
+            press(&mut game, "g6");
+        }
+        let w = &game.mission.world;
+        assert_eq!(w.weapon_instance(), Some(draw.gun));
+        assert_eq!(w.instance(glass).unwrap().position.is_some(), drop);
+        assert_eq!(charges(&game, glass), if drop { 10 } else { 0 });
+        replays(&game, start());
+    }
 }
 
 /// The line of BN `npc::stow_weapon` names the resident and the mug, in both
