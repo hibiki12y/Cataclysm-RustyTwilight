@@ -599,6 +599,44 @@ fn feral_start_has_three_days_of_lucidity() {
     assert_eq!(time(&play("evacuee", "unemployed")), None);
 }
 
+/// What: a survivor of a BN scenario has no lamp but the one they carry. The
+/// light key switches the smartphone of the unemployed.
+/// Why: `Character::active_light` counts carried lights only, but every
+/// survivor had a hidden flashlight.
+/// How: press the key twice in a new game, save in between, and compare with a
+/// game under the rules of 0.213.0.
+#[test]
+fn a_scenario_survivor_has_no_hidden_flashlight() {
+    let mut game = play("evacuee", "unemployed");
+    let carries = |game: &Session, id: &str| {
+        let world = &game.mission.world;
+        let mut carried = world.instances().filter(|it| it.position.is_none());
+        carried.any(|it| world.item_id(it.kind) == id)
+    };
+    assert!(carries(&game, "smart_phone"));
+    game.key('^').unwrap();
+    assert!(!game.mission.world.light_on());
+    assert!(carries(&game, "smart_phone_flashlight"));
+    round_trip(&mut game);
+    game.key('^').unwrap();
+    assert!(carries(&game, "smart_phone"));
+
+    let (data, maps) = checkout();
+    let options = CharacterOptions {
+        scenario: "evacuee".into(),
+        profession: "unemployed".into(),
+        map_start: true,
+        freeform: true,
+        ..Default::default()
+    };
+    let mut old = start(data, 42, &options);
+    old.campaign_rules =
+        crate::mission::CampaignRules::Wave(crt_core::Wave::of_release("0.213.0").unwrap());
+    let mut old = Session::new(old.build(data, Some(maps)).unwrap());
+    old.key('^').unwrap();
+    assert!(old.mission.world.light_on());
+}
+
 /// A BN start uses its own loot and residents. Open the map with the
 /// normal key to check that the old relay mission has no UI or cache.
 #[test]

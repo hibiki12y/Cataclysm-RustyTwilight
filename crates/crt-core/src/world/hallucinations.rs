@@ -50,6 +50,12 @@ impl Monster<'_> {
     pub fn is_hallucination(&self) -> bool {
         self.hallucination.is_some()
     }
+
+    /// A summon or a hallucination. It is no part of the population of its
+    /// area, so no record may name it after it is gone.
+    pub(in crate::world) fn is_passing(&self) -> bool {
+        self.summon.is_some() || self.is_hallucination()
+    }
 }
 
 /// Dedicated non-overlapping slot range above `Summons` (`128` slots) and below `Bodies`.
@@ -429,5 +435,29 @@ mod tests {
         assert!(w
             .restore_hallucination(&hallu, Point { x: 1, y: 0 }, FIRST, 0)
             .is_ok());
+    }
+    /// What: the commands on animals pass over a hallucination. Why: BN
+    /// `critter_at` finds none, and a leash or bag on it would be gone with it.
+    /// How: compare a tame dog with an imagined one.
+    #[test]
+    fn commands_on_animals_pass_over_a_hallucination() {
+        let data = crate::catalog::checkout::data();
+        let spec: crate::MapSpec =
+            serde_json::from_value(serde_json::json!({"rows": ["..."], "fill_ter": "t_floor"}))
+                .unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        w.enable_wave(crate::Wave::CURRENT).unwrap();
+        w.spawn_monster(Point { x: 1, y: 0 }, "mon_dog").unwrap();
+        w.spawn_hallucination("mon_dog", Point { x: 2, y: 0 })
+            .unwrap();
+        for m in &mut w.zombies {
+            let real = !m.is_hallucination();
+            m.timers.care = Some(crate::world::mounts::Care {
+                fed_until: 1,
+                ..Default::default()
+            });
+            assert_eq!(m.leash_pet(), real);
+            assert!(m.leash_pet_in_save());
+        }
     }
 }

@@ -143,7 +143,12 @@ impl Menu<'_> {
                 });
             }
             _ => {
-                let _ = http::serve_static(&mut stream, &req.method, &req.path, &config.roots);
+                let _ = http::serve_static(
+                    &mut stream,
+                    &req.method,
+                    (&req.path, &req.query),
+                    &config.roots,
+                );
             }
         }
     }

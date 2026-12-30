@@ -10,7 +10,7 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use unicode_width::UnicodeWidthChar;
 
-use super::{points, Senses, Trace, MAX_NOISES};
+use super::{kinds::kinds_fit, points, Kind, Senses, Trace, MAX_NOISES};
 use crate::{fingerprint::Fingerprint, World};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -19,6 +19,9 @@ pub(in crate::world) struct SenseSave {
     rules: u64,
     light_on: bool,
     battery_moves: u32,
+    /// What the squares of the memory name by number.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    kinds: Vec<Kind>,
     zones: BTreeMap<String, Trace>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     scouted: Vec<super::scouted::SeenArea>,
@@ -149,6 +152,7 @@ impl World<'_> {
             rules: self.sense_rules(s)?,
             light_on: s.light_on,
             battery_moves: s.battery_moves,
+            kinds: s.kinds.as_deref().cloned().unwrap_or_default(),
             zones,
             scouted: s
                 .scouted
@@ -156,6 +160,7 @@ impl World<'_> {
                 .map(|(&origin, trace)| super::scouted::SeenArea {
                     origin,
                     memory: trace.memory.clone(),
+                    kinds: trace.kinds.clone(),
                 })
                 .collect(),
             passages: s.passages.clone(),
@@ -179,7 +184,11 @@ impl World<'_> {
             self.in_wave(crate::world::gates::ITEMS_CONSTRUCTION_LEVELS_RAMPS),
         )?;
         self.check_notes(&saved.notes)?;
-        s.scouted = self.restore_scouted(&saved.scouted)?;
+        self.check_kinds(&saved.kinds)?;
+        if let Some(kinds) = &mut s.kinds {
+            *kinds = Arc::new(saved.kinds.clone());
+        }
+        s.scouted = self.restore_scouted(&saved.scouted, saved.kinds.len())?;
         s.notes.clone_from(&saved.notes);
         s.passages.clone_from(&saved.passages);
         ensure!(
@@ -209,6 +218,7 @@ impl World<'_> {
                     .all(|(&i, &c)| i < size && !c.is_control() && c.width() == Some(1)),
                 "invalid map memory"
             );
+            ensure!(kinds_fit(trace, saved.kinds.len()), "invalid map memory");
             ensure!(
                 trace.trail.iter().all(|(&i, &at)| i < size && at <= now),
                 "invalid scent trail"
@@ -244,8 +254,10 @@ impl World<'_> {
                 && (!saved.light_on || saved.battery_moves > 0),
             "invalid lamp charge"
         );
-        s.battery_moves = saved.battery_moves;
-        s.light_on = saved.light_on;
+        if s.lamp {
+            s.battery_moves = saved.battery_moves;
+            s.light_on = saved.light_on;
+        }
         s.rebuild(&self.map, self.player, self.elapsed_moves);
         self.senses = Some(s);
         self.observe();

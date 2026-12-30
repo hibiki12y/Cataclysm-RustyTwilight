@@ -15,7 +15,10 @@ fn no_guards(n: &u16) -> bool {
     *n == 0
 }
 
-use super::{Item, Outcome, World, MOVES_PER_TURN};
+use super::{
+    disturbed::{Disturbed, WorkSpan},
+    gates, Item, Outcome, World, MOVES_PER_TURN,
+};
 use crate::{DamageType, DamageUnit, Direction, MartialStyle, Technique};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -41,6 +44,9 @@ pub(super) struct Arts {
     manuals: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     study_moves: std::collections::BTreeMap<String, u32>,
+    /// A chapter that something disturbed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unread: Option<Unread>,
     style: Option<String>,
     attack: Option<String>,
     guarded: Option<u64>,
@@ -50,6 +56,15 @@ pub(super) struct Arts {
     extra_guards: u16,
     countered: Option<u64>,
     pub(super) last_counter: Option<String>,
+}
+
+/// BN keeps `ACT_READ` in its backlog and takes it up again when the same
+/// book is opened.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Unread {
+    book: u64,
+    span: WorkSpan,
 }
 
 impl Arts {
@@ -69,6 +84,7 @@ impl Arts {
         next.known = known;
         next.manuals.clear();
         next.study_moves.clear();
+        next.unread = None;
         next.style = None;
         next.attack = None;
         next.guarded = None;
@@ -103,7 +119,7 @@ impl<'a> World<'a> {
                 .map(|s| s.id.clone()),
         );
         let mut rules = data.art_hash()?;
-        if self.in_wave(super::gates::COMBAT_KNOCKBACK) {
+        if self.in_wave(gates::COMBAT_KNOCKBACK) {
             rules = data.knockback_hash(rules)?;
         }
         self.arts = Some(Arts {
@@ -116,6 +132,7 @@ impl<'a> World<'a> {
             known,
             manuals: BTreeSet::new(),
             study_moves: Default::default(),
+            unread: None,
             unarmed,
             style: None,
             attack: None,
@@ -182,20 +199,40 @@ impl<'a> World<'a> {
             !self.studying_style(&style.id),
             "already studying this style with a teacher"
         );
-        let timed = self.reads_at_own_pace() || self.memory_coprocessor().is_some();
         let moves = u32::from(def.study_minutes.unwrap_or(10))
             .checked_mul(self.reading_minute(0))
             .context("study time overflow")?;
-        let start = self.elapsed_moves;
-        self.reset_aim();
-        self.running = false;
-        self.restful(|w| w.advance_tending_activity(moves))?;
-        let learned = self.hp > 0
-            && self.damage_taken == 0
-            && self.blocked_damage == 0
-            && self.elapsed_moves - start == u64::from(moves);
-        if learned {
-            let arts = self.arts.as_mut().expect("enabled");
+        // At another pace the chapter begins anew.
+        let unread = arts.unread;
+        let unread = unread.filter(|it| it.book == id && it.span.moves() == moves);
+        let span = match unread {
+            Some(unread) => unread.span.resumed(self.elapsed_moves),
+            None => WorkSpan::new(self.elapsed_moves, moves),
+        };
+        self.read_manual_chapter(id, span)
+    }
+
+    pub(super) fn read_manual_chapter(&mut self, id: u64, mut span: WorkSpan) -> Result<bool> {
+        let style = self.martial_manual(id).context("unknown book")?;
+        let book = self.instance(id).context("unknown book")?;
+        let def = self.map.catalog().definition_for_item(book.kind);
+        let def = def.context("unknown book")?;
+        // A chapter that began with a memory coprocessor stays short when the
+        // implant stops during it.
+        let moves = span.moves();
+        let plain = u32::from(def.study_minutes.unwrap_or(10)) * 60 * MOVES_PER_TURN;
+        let timed =
+            self.reads_at_own_pace() || self.memory_coprocessor().is_some() || moves != plain;
+        let learned = self.read_chapter(&mut span)?;
+        let keeps = self.in_wave(gates::LOST_WORK_ASKS);
+        let arts = self.arts.as_mut().expect("enabled");
+        if !learned {
+            if keeps {
+                arts.unread = Some(Unread { book: id, span });
+            }
+            self.pause_work(Disturbed::Manual { book: id, span });
+        } else {
+            arts.unread = arts.unread.filter(|it| it.book != id);
             arts.known.insert(style.id.clone());
             arts.manuals.insert(def.id.clone());
             if timed {
@@ -253,6 +290,7 @@ impl<'a> World<'a> {
 
     pub fn set_martial_style(&mut self, id: Option<&str>) -> Result<()> {
         let cqb = self.cqb_styles_open();
+        let bn_default = self.in_wave(gates::COMBAT_AUTO_TECHNIQUES);
         let arts = self.arts.as_mut().context("martial arts disabled")?;
         ensure!(
             self.hp > 0
@@ -264,9 +302,10 @@ impl<'a> World<'a> {
             arts.buffs.clear();
         }
         arts.style = id.map(str::to_owned);
-        arts.attack = None;
+        let fixed = arts.attack.take().is_some();
         if let Some(selection) = &mut arts.selection {
-            selection.automatic = false;
+            // A fixed move of the old style ends in the default of BN.
+            selection.automatic = bn_default && (selection.automatic || fixed);
         }
         arts.last_counter = None;
         self.reset_aim();
@@ -774,6 +813,10 @@ impl<'a> World<'a> {
                 "invalid selected technique"
             );
         }
+        ensure!(
+            saved.unread.map_or(true, |it| it.span.valid()),
+            "invalid unread chapter"
+        );
         saved.validate_buffs(self, style)?;
         self.arts = Some(saved.clone());
         Ok(())

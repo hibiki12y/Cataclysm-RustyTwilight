@@ -114,6 +114,34 @@ fn a_drink_in_the_hands_gets_its_place_before_a_pickup() {
     }
 }
 
+/// What: with wine in the hands, `w` in the pickup window asks about the glass
+/// first and then takes the knife from the floor.
+/// Why: the knife goes straight into the hands now, and the wine must not be
+/// lost at the feet unasked.
+/// How: load the question, pour the wine out to the east, and replay the
+/// records.
+#[test]
+fn a_drink_in_the_hands_gets_its_place_before_the_floor() {
+    let start = || {
+        let glass = json!({"typeid":"glass","contents":{"items":[
+            {"typeid":"wine_noir","charges":10}]}});
+        let gear = json!({"weapon":glass,"worn":[{"typeid":"backpack"}]});
+        survivor(gear, json!([{"typeid":"pockknife"}]))
+    };
+    let mut game = start();
+    let (knife, glass) = (one(&game, "pockknife"), held(&game).unwrap());
+    press(&mut game, "gw");
+    shows(&game, &[("내려놓습니까?", "Stop wielding")]);
+    assert_eq!(held(&game), Some(glass));
+    let mut game = reloaded(&game);
+    press(&mut game, "1g6");
+    assert_eq!(held(&game), Some(knife));
+    assert_eq!(charges(&game, glass), 0);
+    let glass = game.mission.world.instance(glass).unwrap();
+    assert_eq!(glass.position, None);
+    replays(&game, start());
+}
+
 /// What: a survivor of BN who holds a jacket, a sandwich or a book still
 /// holds it after the import and after a save.
 /// Why: the import put on the jacket or left the others in the bag, since
@@ -157,4 +185,46 @@ fn an_imported_survivor_marks_things_in_the_pickup_window() {
         .filter(|it| it.position == Some(world.player()));
     assert_eq!(floor.count(), 1);
     replays(&game, start("backpack", ground()));
+}
+
+/// What: `w` on a line of the pickup window takes the whole pile of dried
+/// meat in hand, also when the bag has no room for the old weapon. A marked
+/// part of a pile that no bag holds asks the same question about that part.
+/// Why: BN keeps the pieces in one item, so its hands never take only one.
+/// How: lay two packs down, hold them with free hands, with a knife that
+/// goes into a backpack and with one that has no pocket, answer, load and replay.
+#[test]
+fn w_in_the_pickup_window_takes_the_whole_pile() {
+    let ground = || json!([{"typeid":"jerky","charges":3},{"typeid":"jerky","charges":2}]);
+    for (gear, keys, units) in [
+        (json!({"worn":[{"typeid":"backpack"}]}), "gw", 5),
+        (
+            json!({"weapon":{"typeid":"pockknife"},"worn":[{"typeid":"backpack"}]}),
+            "gw",
+            5,
+        ),
+        (json!({"weapon":{"typeid":"pockknife"}}), "gw2", 5),
+        (json!({}), "g4l\nw", 4),
+    ] {
+        let start = || survivor(gear.clone(), ground());
+        let mut game = start();
+        let mut keys = keys.chars().peekable();
+        while let Some(key) = keys.next() {
+            if keys.peek().is_none() {
+                game = reloaded(&game);
+            }
+            press(&mut game, &key.to_string());
+        }
+        let world = &game.mission.world;
+        let meat = held(&game).unwrap_or_else(|| panic!("{}", frame(&game, Language::En)));
+        assert_eq!(world.item_id(world.instance(meat).unwrap().kind), "jerky");
+        assert_eq!(world.item_units(meat), units, "{gear}");
+        let all = world
+            .instances()
+            .filter(|it| it.kind == world.instance(meat).unwrap().kind);
+        let all: u32 = all.map(|it| world.item_units(it.id)).sum();
+        assert_eq!(all, 5);
+        reloaded(&game);
+        replays(&game, start());
+    }
 }

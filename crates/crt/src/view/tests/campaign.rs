@@ -12,6 +12,7 @@ mod deploy;
 mod diet;
 mod flames;
 mod healing;
+mod holster_question;
 mod homestead;
 mod item_information;
 mod item_names;

@@ -156,6 +156,88 @@ impl Language {
 }
 
 impl View {
+    /// Paint an effective stat value, appending `(base)` when modified.
+    pub(super) fn paint_stat(&self, cur: u8, base: Option<u8>, neutral: Option<u8>) -> String {
+        if let Some(orig) = base.filter(|&orig| orig != cur) {
+            let tone = if cur > orig { MINT } else { DANGER };
+            format!(
+                "{}{}",
+                self.paint(tone, cur),
+                self.paint(DIM, format!("({orig})"))
+            )
+        } else {
+            match neutral {
+                Some(tone) => self.paint(tone, cur),
+                None => cur.to_string(),
+            }
+        }
+    }
+
+    /// Build the `Stamina ... STR ... DEX ... Melee ...` header row for `I`,
+    /// displaying effective stats with `(base)` when modified while keeping the
+    /// row within `cols`.
+    pub(super) fn inventory_stat_line(
+        &self,
+        game: &Mission,
+        base: crt_core::Survivor,
+        cols: u16,
+        gap: &str,
+    ) -> String {
+        let tr = |ko, en| self.language.text(ko, en);
+        let world = &game.world;
+        let (effective, orig) = if world.controlled_companion().is_some() {
+            (base, None)
+        } else {
+            (world.effective_survivor().unwrap_or(base), Some(base))
+        };
+        let stamina = self.stamina(game, effective);
+        let str_label = tr("힘", "STR");
+        let dex_label = tr("민첩", "DEX");
+        let melee_label = tr("근접전투", "Melee");
+        let full = format!(
+            "  {stamina}   {str_label} {}{gap}{dex_label} {}{gap}{melee_label} {}",
+            self.paint_stat(effective.strength, orig.map(|b| b.strength), None),
+            self.paint_stat(effective.dexterity, orig.map(|b| b.dexterity), None),
+            effective.melee,
+        );
+        if super::screen::painted_width(&full) <= usize::from(cols) {
+            return full;
+        }
+        let compact = format!(
+            "  {stamina} {str_label} {} {dex_label} {} {melee_label} {}",
+            self.paint_stat(effective.strength, orig.map(|b| b.strength), None),
+            self.paint_stat(effective.dexterity, orig.map(|b| b.dexterity), None),
+            effective.melee,
+        );
+        if super::screen::painted_width(&compact) <= usize::from(cols) {
+            return compact;
+        }
+        let short = |cur: u8, orig: Option<u8>| match orig.filter(|&o| o != cur) {
+            Some(o) => self.paint(if cur > o { MINT } else { DANGER }, cur),
+            None => cur.to_string(),
+        };
+        let bare = format!(
+            "  {stamina} {str_label} {} {dex_label} {} {melee_label} {}",
+            short(effective.strength, orig.map(|b| b.strength)),
+            short(effective.dexterity, orig.map(|b| b.dexterity)),
+            effective.melee,
+        );
+        if super::screen::painted_width(&bare) <= usize::from(cols) {
+            return bare;
+        }
+        let plain = format!(
+            "{} {str_label} {} {dex_label} {} {melee_label} {}",
+            super::screen::strip_color(&stamina),
+            effective.strength,
+            effective.dexterity,
+            effective.melee,
+        );
+        format!(
+            "  {}",
+            fit_name(&plain, usize::from(cols.saturating_sub(2)))
+        )
+    }
+
     fn character_overview(
         &self,
         game: &Mission,
@@ -168,7 +250,13 @@ impl View {
         let tr = |ko, en| self.language.text(ko, en);
         let line = |s: &str| format!("  {}", fit_name(s, width));
         let data = game.world.map().catalog();
-        let stats = controlled.map_or(profile.stats, |body| body.stats);
+        let (stats, base) = match controlled {
+            Some(body) => (body.stats, None),
+            None => (
+                game.world.effective_attributes().unwrap_or(profile.stats),
+                Some(profile.stats),
+            ),
+        };
         let sex = if profile.female {
             tr("여성", "Female")
         } else {
@@ -240,21 +328,49 @@ impl View {
             ]
         };
         lines.extend(spacer);
-        lines.extend([
-            self.paint(
-                WATER,
-                line(&format!(
-                    "{} {}   {} {}   {} {}   {} {}",
-                    tr("힘", "STR"),
-                    stats.strength,
-                    tr("민첩", "DEX"),
-                    stats.dexterity,
-                    tr("지능", "INT"),
-                    stats.intelligence,
-                    tr("지각", "PER"),
-                    stats.perception,
-                )),
+        let stat_entries = [
+            (tr("힘", "STR"), stats.strength, base.map(|b| b.strength)),
+            (
+                tr("민첩", "DEX"),
+                stats.dexterity,
+                base.map(|b| b.dexterity),
             ),
+            (
+                tr("지능", "INT"),
+                stats.intelligence,
+                base.map(|b| b.intelligence),
+            ),
+            (
+                tr("지각", "PER"),
+                stats.perception,
+                base.map(|b| b.perception),
+            ),
+        ];
+        let stat_plain = stat_entries
+            .iter()
+            .map(|&(label, cur, orig)| match orig.filter(|&b| b != cur) {
+                Some(b) => format!("{label} {cur}({b})"),
+                None => format!("{label} {cur}"),
+            })
+            .collect::<Vec<_>>()
+            .join("   ");
+        let stat_line = if stat_plain.width() > width {
+            self.paint(WATER, line(&stat_plain))
+        } else {
+            let parts: Vec<String> = stat_entries
+                .iter()
+                .map(|&(label, cur, orig)| {
+                    format!(
+                        "{} {}",
+                        self.paint(WATER, label),
+                        self.paint_stat(cur, orig, Some(WATER)),
+                    )
+                })
+                .collect();
+            format!("  {}", parts.join("   "))
+        };
+        lines.extend([
+            stat_line,
             self.paint(
                 MINT,
                 line(&format!(

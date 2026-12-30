@@ -15,8 +15,7 @@ impl World<'_> {
     }
 
     fn layer_of(&self, id: u64) -> Option<ArmorLayer> {
-        let kind = self.stored_item(id)?.kind;
-        Some(self.armor_profile(kind)?.layer)
+        Some(self.armor_instance_profile(id)?.layer)
     }
 
     /// The worn armor, inner first. A blow meets the last one first.

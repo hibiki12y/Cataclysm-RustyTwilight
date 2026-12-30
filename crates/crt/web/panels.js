@@ -4744,11 +4744,17 @@ const WEAR_MARKS = [['||', 'green'], ['|\\', 'lgreen'], ['|.', 'yellow'], ['\\.'
 /** Lists whose figures tell what the choice will do. */
 const NOTED = new Set(['apply', 'read', 'disassemble']);
 
+/** BN's sign before a thing that lies with a bag, in the colour that says
+ * whether the bag takes it along. */
+const TIES = { whole: 'lblue', part: 'yellow', loose: 'dgray' };
+const tieSign = tie => el('span', 'pickup-tie bn-fg-' + TIES[tie], '\\');
+
 /** An inventory row as BN writes it: letter, condition, name and figures. */
 function inventoryName(row, mark, figures) {
   const line = el('span', 'inventory-bn');
   const name = el('span', 'inventory-bn-name');
   name.appendChild(el('span', 'inventory-bn-letter', row.selection?.hotkey || row.letter || ' '));
+  if (TIES[row.selection?.tie]) name.appendChild(tieSign(row.selection.tie));
   if (mark) {
     const color = row.selection?.hotkey ? '' : mark === '-' ? ' bn-fg-dgray' : ' bn-fg-lgreen';
     name.appendChild(el('span', 'inventory-bn-mark' + color, mark + ' '));
@@ -5211,6 +5217,7 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
         choice.marked ? choice.marked + '/' + choice.units : row.quantity, weight(row), volume(row)]
       : ['#' + row.id, name, row.quantity, weight(row), volume(row)];
     for (const value of values) button.appendChild(el('span', '', value));
+    if (TIES[choice?.tie]) button.children[1].prepend(tieSign(choice.tie), ' ');
     // A narrow screen has no columns for the figures. They go below the name.
     const note = row.denial ?? (figures.length && NOTED.has(snapshot.item_action)
       ? figures.map(({ i }) => row.figures?.[i]).filter(Boolean).join(' · ') : '');

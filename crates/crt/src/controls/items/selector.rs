@@ -132,11 +132,16 @@ pub(super) fn group<'a>(world: &'a World, it: ItemInstance) -> Category<'a> {
     }
 }
 
+/// Whether an item lies on the ground or in the cargo of a vehicle.
+fn lies(world: &World, it: ItemInstance) -> bool {
+    it.position.is_some() || world.instance(it.id).is_none()
+}
+
 /// CRT draws BN's bag, nearby and equipment columns as one list. Skip
 /// empty columns without leaving the current sort or filter.
 fn change_column(world: &World, rows: &[ItemInstance], at: usize, forward: bool) -> usize {
-    let column = |it: &ItemInstance| {
-        if it.position.is_some() || world.instance(it.id).is_none() {
+    let column = |&it: &ItemInstance| {
+        if lies(world, it) {
             1
         } else if it.equipped {
             2
@@ -249,7 +254,7 @@ impl Selector {
                 || menu.typing_id
                 || !matches!(
                     (self, key),
-                    (Self::Inventory | Self::Wear | Self::TakeOff | Self::Wield | Self::InventoryItem { .. }, 'e')
+                    (Self::Inventory | Self::Wear | Self::TakeOff | Self::Wield | Self::InventoryItem { .. }, 'e' | 'x' | '&')
                         | (Self::Drop | Self::InventoryItem { .. }, '.')
                         | (Self::DropAdj, '1'..='4' | '6'..='9')
                 )
@@ -311,6 +316,12 @@ impl Selector {
             Self::Apply => Some(uses::usable_items(world)),
             Self::ReloadItem => Some(service::hosts(world, true)),
             Self::Unload => Some(service::hosts(world, false)),
+            // The wielded weapon is in the list too. It is put away.
+            Self::Wield => {
+                let near = world.with_cargo_at_hand();
+                let fits = |it: &ItemInstance| near.wield_check(it.id).is_some();
+                Some(near.instances().filter(fits).map(|it| it.id).collect())
+            }
             _ => None,
         }
     }
@@ -323,31 +334,25 @@ impl Selector {
             return targets.contains(&it.id);
         }
         if let Some(at) = it.position {
-            if !matches!(
-                self,
-                Self::Eat | Self::Read | Self::Disassemble | Self::Wield
-            ) || !world.can_pick_up_at(at)
+            if !matches!(self, Self::Eat | Self::Read | Self::Disassemble)
+                || !world.can_pick_up_at(at)
             {
                 return false;
             }
         }
         match self {
             Self::Inventory | Self::InventoryItem { .. } | Self::Compare => true,
-            Self::Apply | Self::ReloadItem | Self::Unload => false,
+            Self::Apply | Self::ReloadItem | Self::Unload | Self::Wield => false,
             // BN also shows what cannot go on, with the reason.
             Self::Wear => {
-                matches!(world.gear_change(it.id), Outcome::Worn(_))
-                    || matches!(world.wear_change(it.id), Outcome::Worn(_))
-                    || (!it.equipped || held_garment(world, it))
-                        && world.wear_denial(it.id).is_some()
+                matches!(world.dress_change(it.id), Outcome::Worn(_))
+                    || !ratings::worn(world, it.id) && world.wear_denial(it.id).is_some()
             }
             Self::TakeOff => {
-                matches!(world.gear_change(it.id), Outcome::Removed(_))
-                    || it.equipped && !held_garment(world, it) && world.wear_denial(it.id).is_some()
+                matches!(world.dress_change(it.id), Outcome::Removed(_))
+                    || ratings::worn(world, it.id) && world.wear_denial(it.id).is_some()
                     || asks_before_undressing(world, it.id)
             }
-            // The wielded weapon is in the list too. It is put away.
-            Self::Wield => world.wield_check(it.id).is_some(),
             Self::Eat => {
                 world.food(it.id).is_some()
                     || it.position.is_none() && world.carried_remedy_use(it.id).is_some()
@@ -374,13 +379,6 @@ impl Selector {
     }
 }
 
-/// Whether the hands hold this garment, and it can go on from there.
-fn held_garment(world: &World, it: ItemInstance) -> bool {
-    world.in_wave(crt_core::gates::ITEMS_WIELD_ANY)
-        && world.weapon_instance() == Some(it.id)
-        && world.goes_on_body(it.kind)
-}
-
 /// The recorded key that takes a carried or worn thing in hand or puts it
 /// away. `e` wears a garment instead.
 fn wield_key(world: &World, id: u64) -> char {
@@ -390,11 +388,11 @@ fn wield_key(world: &World, id: u64) -> char {
     }
 }
 
-/// The recorded key that puts a garment on.
-fn wear_key(world: &World, it: ItemInstance) -> char {
-    match held_garment(world, it) {
-        true => '&',
-        false => 'e',
+/// The recorded key that puts a garment on or takes it off.
+fn wear_key(world: &World, id: u64) -> char {
+    match world.dressing(id) {
+        Action::Wear(_) => '&',
+        _ => 'e',
     }
 }
 
@@ -575,8 +573,7 @@ impl Session<'_> {
         }
         let world = &self.mission.world;
         let mut choices = Vec::new();
-        let puts_on = [world.gear_change(it.id), world.wear_change(it.id)];
-        if puts_on.iter().any(|it| matches!(it, Outcome::Worn(_))) {
+        if matches!(world.dress_change(it.id), Outcome::Worn(_)) {
             choices.push(('W', "wear"));
         }
         if matches!(world.wield_change(it.id), Outcome::Wielded(_)) {
@@ -611,7 +608,7 @@ impl Session<'_> {
         } else {
             let world = &self.mission.world;
             let key = match key {
-                'W' => wear_key(world, it),
+                'W' => wear_key(world, it.id),
                 _ => wield_key(world, it.id),
             };
             self.item_list_key(key)?;
@@ -947,8 +944,7 @@ impl Session<'_> {
                     'R' => 'b',
                     'E' => '!',
                     'w' => wield_key(world, it.id),
-                    'W' => wear_key(world, it),
-                    'T' => 'e',
+                    'W' | 'T' => wear_key(world, it.id),
                     't' => '@',
                     'd' => '.',
                     'D' => 'z',
@@ -970,10 +966,9 @@ impl Session<'_> {
                     _ => bail!("unknown item action"),
                 }
             }
-            Selector::Wield if it.position.is_some() => return self.wield_from_ground(it.id),
+            Selector::Wield if lies(world, it) => return self.wield_from_ground(it.id),
             Selector::Wield => wield_key(world, it.id),
-            Selector::Wear => wear_key(world, it),
-            Selector::TakeOff => 'e',
+            Selector::Wear | Selector::TakeOff => wear_key(world, it.id),
             Selector::Read => 'b',
             Selector::Eat => '!',
             Selector::Drop => '.',
@@ -989,7 +984,7 @@ impl Session<'_> {
                 '='
             }
             Selector::Compare => bail!("select two items"),
-            Selector::Apply if it.position.is_some() => return self.use_from_ground(it.id),
+            Selector::Apply if lies(world, it) => return self.use_from_ground(it.id),
             Selector::Apply
                 if !usable(world, it.id) && uses::consumed_use(world, it.id).is_some() =>
             {

@@ -127,7 +127,9 @@ impl<'a> World<'a> {
                     Some(Cow::Owned(aux.as_gun_stats())),
                 )
             };
-        if !self.in_reload_reach(base) || self.holds_items(base.id) {
+        if !self.in_reload_reach(base)
+            || self.holds_items(base.id) && (gun.is_none() || !self.gun_slings_enabled())
+        {
             return None;
         }
         let data = self.map.catalog();

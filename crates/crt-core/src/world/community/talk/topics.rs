@@ -33,6 +33,31 @@ pub(in crate::world::community) struct Topics {
 }
 
 impl Topics {
+    /// Whether a talk that starts here can open a trade. The topic of a friend
+    /// starts another talk, and the reward of a mission is paid with credit.
+    pub(super) fn trades(&self, first: &str) -> bool {
+        let mut seen = BTreeSet::from([first]);
+        let mut open = vec![first];
+        while let Some(topic) = open.pop() {
+            let Some(topic) = self.topics.get(topic) else {
+                continue;
+            };
+            let repeats = topic.repeats.iter().map(|row| &row.reply);
+            let replies = topic.replies.iter().chain(repeats);
+            let ends = replies.flat_map(|reply| [&reply.success, &reply.failure]);
+            for end in ends.chain(topic.openers.iter().map(|opener| &opener.act)) {
+                let has = |test: fn(&Effect) -> bool| end.effects.iter().any(test);
+                if has(|e| matches!(e, Effect::Trade)) && !has(|e| matches!(e, Effect::Reward)) {
+                    return true;
+                }
+                if end.next != "TALK_FRIEND" && seen.insert(&end.next) {
+                    open.push(&end.next);
+                }
+            }
+        }
+        false
+    }
+
     /// The gender of a resident who has a template only in this game.
     pub(in crate::world::community) fn set_man(&mut self, template: &str, man: bool) {
         self.people.men.insert(template.to_owned(), man);

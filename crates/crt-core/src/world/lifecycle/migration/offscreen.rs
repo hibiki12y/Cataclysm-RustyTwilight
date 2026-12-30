@@ -228,8 +228,7 @@ impl<'a> World<'a> {
         {
             return false;
         }
-        m.summon.is_none()
-            && !m.is_hallucination()
+        !m.is_passing()
             && !m.on_survivors_side()
             && m.mission_pet.is_none()
             && !m.rescue_dog

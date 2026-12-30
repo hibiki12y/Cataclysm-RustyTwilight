@@ -51,11 +51,19 @@ fn shortcuts(game: &Session) -> String {
 fn companion() -> (Session<'static>, u32) {
     let mut game = shelter();
     let id = resident(&game);
-    game.mission
-        .world
-        .interact_npc(id, NpcAction::Follow)
+    let world = &mut game.mission.world;
+    world.interact_npc(id, NpcAction::Open).unwrap();
+    let ask = world
+        .conversation(id)
+        .unwrap()
+        .replies
+        .iter()
+        .position(|r| r.text.contains("travel with me"))
         .unwrap();
-    assert!(game.mission.world.is_player_ally(id));
+    world.interact_npc(id, NpcAction::Reply(ask)).unwrap();
+    world.interact_npc(id, NpcAction::Reply(0)).unwrap();
+    world.interact_npc(id, NpcAction::Leave).unwrap();
+    assert!(world.is_player_ally(id));
     (Session::new(game.mission), id)
 }
 

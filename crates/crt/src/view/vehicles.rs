@@ -307,6 +307,8 @@ impl View {
                     format!(" #{} {state}", part + 1)
                 } else if report.input.transfer() {
                     format!(" +{}", report.transferred)
+                } else if report.interrupted {
+                    format!(" {}", tr("중단됨", "interrupted"))
                 } else {
                     String::new()
                 };

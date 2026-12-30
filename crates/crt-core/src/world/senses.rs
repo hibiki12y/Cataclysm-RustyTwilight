@@ -2,17 +2,21 @@
 //! Fields are derived from the current map. Only observations and dated
 //! stimuli are persistent, so a parked zone never uses another zone's trail.
 
+mod cast;
 mod creatures;
 mod daylight;
 mod edges;
 mod field;
 mod footfalls;
 mod hearing;
+mod kinds;
+mod lightmap;
 mod notes;
 mod openings;
 mod overmap;
 mod passages;
 mod passive;
+mod radiance;
 mod reach;
 mod save;
 mod scouted;
@@ -22,18 +26,24 @@ pub(in crate::world) use edges::{EdgeArea, EdgeCache};
 pub use edges::{EdgeCreature, EdgeObjects, EdgeSquare, EdgeSubject};
 pub use openings::{Opening, OpeningResident};
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, OnceLock},
+};
 
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
+use self::{
+    cast::Grid,
+    field::{Field, Light, Signal},
+    lightmap::{LightCache, LightMap},
+    reach::Reach,
+};
 pub(in crate::world) use self::{
     daylight::Optics,
     field::{FIXED, PORTABLE},
-};
-use self::{
-    field::{Field, Light, Signal},
-    reach::Reach,
+    lightmap::Beacon,
 };
 use super::{
     environment::{Environment, Glow},
@@ -42,6 +52,7 @@ use super::{
 };
 use crate::{Calendar, Direction, Distance, Map, Point};
 pub use hearing::{HearingProtection, SoundLevel};
+pub(super) use kinds::{Kind, Kinds};
 pub(super) use notes::Imported;
 pub use notes::OvermapNote;
 pub(super) use save::SenseSave;
@@ -98,6 +109,8 @@ pub(super) struct Heard {
 #[serde(deny_unknown_fields)]
 struct Trace {
     memory: BTreeMap<u32, char>,
+    #[serde(default, skip_serializing_if = "Kinds::is_empty")]
+    kinds: Kinds,
     trail: BTreeMap<u32, u64>,
     sounds: Vec<Noise>,
     /// Steps and doors of monsters that the survivor heard.
@@ -119,6 +132,10 @@ pub(super) struct Senses {
     /// How far a square is for eyes and light, see `World::optics`.
     optics: Optics,
     battery_moves: u32,
+    /// The kinds that the memory names. None in games that keep only letters.
+    kinds: Option<Arc<Vec<Kind>>>,
+    /// The valley supplies a lamp. A BN survivor has only what they carry.
+    lamp: bool,
     here: Trace,
     parked: BTreeMap<String, Arc<Trace>>,
     /// Terrain seen before its area could be populated, including rock and open air.
@@ -145,6 +162,8 @@ pub(super) struct Senses {
     /// `fov_bresenham_box` pass. Invalidated whenever `opaque` changes or
     /// `recorded` is cleared.
     fov_unrecorded: Option<(Point, u16, Vec<Point>)>,
+    /// Shared by all clones, see `lightmap`.
+    light_cache: Arc<LightCache>,
     /// What the last observation depended on. Sight can return, and a lamp or
     /// a glowing resident can come closer, without a move of the survivor.
     observed: Option<Observed>,
@@ -200,6 +219,8 @@ impl Senses {
                 indoors: false,
             },
             battery_moves: LAMP_CAPACITY,
+            kinds: None,
+            lamp: true,
             here: Trace::default(),
             parked: BTreeMap::new(),
             scouted: BTreeMap::new(),
@@ -216,6 +237,7 @@ impl Senses {
             own_scent: traits::Scent::default(),
             trail_life: SCENT,
             fov_unrecorded: None,
+            light_cache: Arc::default(),
             observed: None,
         }
     }
@@ -370,6 +392,9 @@ impl Senses {
         vehicles: Option<&VehicleSight>,
         pass: &SightPass,
     ) -> u8 {
+        if let Some(light) = &pass.light {
+            return radiance::whole(light.at([p.x, p.y].map(i32::from)));
+        }
         let cell = self.lights[index(map, p) as usize];
         let sun = cell.sunlit(pass.sky, pass.sun_up);
         self.light_beside(sun, map, p, env, vehicles, pass)
@@ -447,6 +472,11 @@ impl Senses {
             return false;
         }
         let Some(cell) = map.at(p) else { return false };
+        if let Some(light) = &pass.light {
+            // Everybody makes out the next square.
+            let shown = |a| d <= 1 || pass.reach.makes_out(a);
+            return pass.apparent(light, p).is_some_and(shown);
+        }
         let clear = |q| {
             self.unobstructed(map, player, q)
                 && vehicles.map_or(true, |v| v.clear(player, q))
@@ -513,6 +543,8 @@ type Observed = (
     Option<u16>,
     Reach,
     passive::Sources,
+    // The number of the light map, which also covers smoke and vehicles.
+    u64,
 );
 
 /// Precomputed read-only perception snapshot for one LOS/light pass, avoiding
@@ -532,6 +564,11 @@ pub(in crate::world) struct SightPass {
     pub(super) reach: Reach,
     pub(super) sight: Sight,
     pub(super) glowing_fields: Vec<(Point, u8)>,
+    /// The light on every square, in games whose light follows BN.
+    pub(super) light: Option<Arc<LightMap>>,
+    /// How much of the light of each square reaches the eyes. Only a question
+    /// about the view needs it.
+    pub(super) seen: OnceLock<Arc<Grid>>,
 }
 
 impl SightPass {
@@ -648,9 +685,11 @@ impl World<'_> {
     /// Build a read-only [`SightPass`] anchored at `player` (e.g. a peek corner).
     pub(in crate::world) fn sight_pass_at(&self, player: Point) -> SightPass {
         let sight = self.sight_at(player);
+        let light = self.radiance(&sight, [player.x, player.y].map(i32::from), &[]);
         let glowing_fields = self
             .environment
             .as_ref()
+            .filter(|_| light.is_none())
             .map_or_else(Vec::new, |e| e.glowing_fields(&self.map, sight.glow));
         let mut pass = SightPass {
             player,
@@ -664,6 +703,8 @@ impl World<'_> {
             reach: self.plain_reach(&sight),
             sight,
             glowing_fields,
+            light,
+            seen: OnceLock::new(),
         };
         pass.reach = self.eye_reach(&pass);
         pass
@@ -685,6 +726,7 @@ impl World<'_> {
         senses.fixed_tool_lights = super::items::active::fixed_tool_lights(self.map.catalog());
         senses.rebuild(&self.map, self.player, self.elapsed_moves);
         self.senses = Some(senses);
+        self.keep_kinds();
         self.observe();
         Ok(())
     }
@@ -721,6 +763,25 @@ impl World<'_> {
         self.senses.as_ref().is_some_and(|s| s.light_on)
     }
 
+    /// Whether a light that the survivor has with them is on.
+    pub fn carries_light(&self) -> bool {
+        self.light_on() || self.tool_lights().0 > 0
+    }
+
+    /// Whether the survivor has the lamp that the valley supplies.
+    pub fn has_lamp(&self) -> bool {
+        self.senses.as_ref().is_some_and(|s| s.lamp)
+    }
+
+    /// Start without the lamp of the valley, as in BN.
+    pub fn withhold_lamp(&mut self) -> Result<()> {
+        ensure!(self.elapsed_moves == 0, "start already played");
+        let s = self.senses.as_mut().context("no senses")?;
+        s.lamp = false;
+        s.battery_moves = 0;
+        Ok(())
+    }
+
     /// Remaining portable light runtime, rounded up to whole seconds.
     pub fn lamp_seconds(&self) -> u32 {
         self.senses
@@ -731,7 +792,8 @@ impl World<'_> {
     /// The supplied lamp uses its own reserve. An explicit attempt to turn
     /// an exhausted lamp back on draws from one compatible carried light cell.
     pub(super) fn toggle_light(&mut self) -> Result<Outcome, Outcome> {
-        let s = self.senses.as_ref().ok_or(Outcome::Blocked)?;
+        let s = self.senses.as_ref().filter(|s| s.lamp);
+        let s = s.ok_or(Outcome::Blocked)?;
         let mut reserve = s.battery_moves;
         if reserve == 0 {
             let cell = self
@@ -836,6 +898,10 @@ impl World<'_> {
         let Some(s) = self.senses.as_ref().filter(|_| self.map.at(p).is_some()) else {
             return self.light_at(p);
         };
+        if self.casts_light() {
+            let pass = self.sight_pass();
+            return pass.light.as_ref().map_or(0, |light| pass.face(light, p));
+        }
         let cell = s.lights[index(&self.map, p) as usize];
         if cell.transparent || cell.exposed {
             return self.light_at(p);
@@ -885,6 +951,10 @@ impl World<'_> {
         let furniture = cell.furniture.map_or(0, |f| f.light_emitted);
         if eyes && furniture.max(cell.terrain.light_emitted) > 0 {
             return false;
+        }
+        if let Some(light) = &pass.light {
+            let apparent = pass.apparent(light, p);
+            return !apparent.is_some_and(|a| a > reach::AMBIENT_LIT);
         }
         if open(p) {
             return !lit(p);
@@ -975,7 +1045,8 @@ impl World<'_> {
             .or_else(|| self.map.terrain_symbol(p))
             .unwrap_or(cell.terrain.symbol);
         let added = !s.here.memory.contains_key(&i);
-        s.here.memory.insert(i, symbol);
+        let kind = s.kind(cell, 0);
+        s.here.learn(i, symbol, kind);
         if (i as usize) < s.recorded.len() {
             s.recorded[i as usize] = true;
         }
@@ -1454,7 +1525,7 @@ impl World<'_> {
     pub(in crate::world) fn forget_tile(&mut self, p: Point) {
         let i = index(&self.map, p);
         if let Some(s) = &mut self.senses {
-            s.here.memory.remove(&i);
+            s.here.forget(i);
             if let Some(recorded) = s.recorded.get_mut(i as usize) {
                 *recorded = false;
             }
@@ -1562,6 +1633,7 @@ impl World<'_> {
     pub(super) fn initialize_sky(&mut self) {
         if let Some(s) = &mut self.senses {
             s.here.memory.clear();
+            s.here.kinds = Kinds::default();
             s.recorded.fill(false);
             s.fov_unrecorded = None;
             s.observed = None;
@@ -1596,7 +1668,8 @@ impl World<'_> {
         if s.recorded[i as usize] {
             return false;
         }
-        s.here.memory.insert(i, symbol);
+        let kind = s.kind(cell, 0);
+        s.here.learn(i, symbol, kind);
         s.recorded[i as usize] = true;
         true
     }
@@ -1630,7 +1703,8 @@ impl World<'_> {
             return;
         }
         let Some(s) = &self.senses else { return };
-        if self.zones.parked.is_empty()
+        if !self.casts_light()
+            && self.zones.parked.is_empty()
             && s.fov_unrecorded
                 .as_ref()
                 .is_some_and(|(p, r, u)| *p == self.player && *r == VIEW && u.is_empty())
@@ -1648,6 +1722,7 @@ impl World<'_> {
             pass.limit,
             pass.reach,
             pass.sight.passive.clone(),
+            pass.light.as_ref().map_or(0, |light| light.id),
         ));
         if s.observed == key {
             return;
@@ -1670,10 +1745,16 @@ impl World<'_> {
                 .map(|f| f.symbol)
                 .or_else(|| self.map.terrain_symbol(p))
                 .expect("terrain");
-            s.here.memory.insert(i, symbol);
+            let near = s.here.kinds.at(i.saturating_sub(1));
+            let kind = s.kind(cell, near);
+            s.here.learn(i, symbol, kind);
             s.recorded[i as usize] = true;
         };
-        if let Some(opaque) = s.opaque.clone().filter(|o| {
+        if pass.light.is_some() {
+            for p in square(&self.map, self.player, vis_radius) {
+                mark_seen(s, p);
+            }
+        } else if let Some(opaque) = s.opaque.clone().filter(|o| {
             self.player.x < o.width
                 && self.player.y < o.height
                 && o.width == self.map.width()
@@ -1841,17 +1922,11 @@ impl World<'_> {
         if d <= 2 {
             return true;
         }
-        let light = self.senses.as_ref().map_or(100, |s| {
-            let pass = self.sight_pass();
-            s.light_with(
-                &self.map,
-                target,
-                self.environment.as_ref(),
-                self.fleet.as_ref().map(|f| &f.sight),
-                &pass,
-            )
-            .min(100)
-        });
+        let pass = self.sight_pass();
+        if self.lit_up(&pass, target) {
+            return true;
+        }
+        let light = self.light_at_with(&pass, target).min(100);
         let range = u32::from(2 + u16::from(light) * (VIEW - 2) / 100) * visibility / 100;
         f32::from(d) * penalty <= range as f32
     }
@@ -1930,7 +2005,7 @@ impl World<'_> {
                 + u32::from(100 - light) * u32::from(actor.stats.vision_night))
                 / 100;
             let range = range * visibility / 100;
-            if f32::from(d) * penalty <= range as f32 {
+            if f32::from(d) * penalty <= range as f32 || self.lit_up(pass, target) {
                 return true;
             }
         }
@@ -2120,8 +2195,9 @@ mod tests {
         assert_eq!(world.light_at(world.player()), 0);
         assert_eq!(world.ambient_light_at(world.player()), 0);
         // The look window calls the drawn curtain and the wall dark, and the
-        // open ground bright. The rules still know the daylight on the glass.
-        assert_eq!([window, wall].map(|p| world.ambient_light_at(p)), [0, 0]);
+        // open ground bright. A little light of the console in the corner falls
+        // on the wall. The rules still know the daylight on the glass.
+        assert_eq!([window, wall].map(|p| world.ambient_light_at(p)), [0, 4]);
         assert!(world.light_at(window) > 0);
         assert!(world.ambient_light_at(outside) > 10);
         assert_eq!(world.visibility(wall), Visibility::Unseen);

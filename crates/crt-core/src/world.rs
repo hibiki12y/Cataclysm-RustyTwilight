@@ -27,6 +27,7 @@ mod core_scripts;
 mod death;
 mod devices;
 mod disease;
+mod disturbed;
 mod dogs;
 mod dreams;
 mod drops;
@@ -144,6 +145,11 @@ pub enum PickupGear {
     HolsterAndWield(u64),
     /// Empty a filled bucket first, then put it into storage.
     Spill,
+    /// Straight into the hands for the price of a thing from the bag, BN
+    /// `avatar::wield`. A weapon in the hands goes into the bag.
+    Hold,
+    /// Into the bag without moves, because its use follows, BN `use_item`.
+    Use,
 }
 
 /// Why BN asks before it takes an item, in the order of its checks.
@@ -595,6 +601,8 @@ pub struct World<'a> {
     haul_report: Option<HaulReport>,
     /// See [`World::take_haul_rest`].
     haul_rest: Option<HaulRest>,
+    /// See [`World::take_disturbed`].
+    disturbed: Option<Disturbed>,
     /// See [`World::own_pickups`].
     own_pickups: Vec<u64>,
     healed: u16,
@@ -755,6 +763,7 @@ impl<'a> World<'a> {
             last_drop: None,
             haul_report: None,
             haul_rest: None,
+            disturbed: None,
             own_pickups: Vec::new(),
             healed: 0,
             combat: Random(0),
@@ -1053,6 +1062,7 @@ impl<'a> World<'a> {
             last_drop: self.last_drop,
             haul_report: self.haul_report,
             haul_rest: self.haul_rest.clone(),
+            disturbed: self.disturbed.clone(),
             own_pickups: self.own_pickups.clone(),
             healed: self.healed,
             combat: self.combat,
@@ -1198,6 +1208,7 @@ impl<'a> World<'a> {
         self.last_drop = None;
         self.haul_report = None;
         self.haul_rest = None;
+        self.disturbed = None;
         self.own_pickups.clear();
         self.healed = 0;
         self.last_treated = None;
@@ -1339,11 +1350,15 @@ impl<'a> World<'a> {
             Action::ToggleRun => return self.toggle_run(),
             Action::ToggleGear(item) => {
                 let moves = self.shortcut_id(item).ok();
+                if let Some(id) = moves {
+                    self.gather_for(id, self.gear_change(id));
+                }
                 let moves = moves.and_then(|id| self.hand_moves(id, self.gear_change(id)));
                 cost = moves.unwrap_or(cost);
                 self.toggle_gear(item)
             }
             Action::Wield(id) => {
+                self.gather_for(id, self.wield_change(id));
                 cost = self.hand_moves(id, self.wield_change(id)).unwrap_or(cost);
                 self.wield_any(id)
             }
@@ -1357,6 +1372,7 @@ impl<'a> World<'a> {
                     };
                 }
                 cost = self.dive_tank_change_moves(id).unwrap_or(cost);
+                self.gather_for(id, self.gear_change(id));
                 cost = self.hand_moves(id, self.gear_change(id)).unwrap_or(cost);
                 self.toggle_instance(id)
             }

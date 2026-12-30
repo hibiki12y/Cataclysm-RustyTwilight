@@ -1886,7 +1886,7 @@ impl World<'_> {
         // A monster that the throw tangled keeps the item.
         let taken = self.bound_monsters() > held;
         let lands = explosive.is_none() && !taken;
-        let split = self.loose_rounds(id).is_some_and(|n| n > 1);
+        let split = self.throws_one_charge(id);
         let released = if burning {
             self.release_lit(id, flight.landing)
         } else {

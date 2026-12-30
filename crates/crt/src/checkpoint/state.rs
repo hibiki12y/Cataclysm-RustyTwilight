@@ -330,6 +330,7 @@ impl MissionState {
                     && (report.input.transfer() || report.transferred == 0)
                     && report.valid_cable(&game.world)
                     && report.valid_tank(&game.world, v)
+                    && (!report.interrupted || report.input.work() && report.produced == 0)
                     && (report.ignition.is_none()
                         || report.input == VehicleInput::Drive
                             && game.world.in_wave(crt_core::gates::VEH_IGNITION))
@@ -390,7 +391,11 @@ impl MissionState {
                 .context("no cat campaign")?
                 .cat_report = Some(report);
         }
-        if let Some(report) = &self.community_report {
+        // Before 0.219.0 a hallucination that vanished left an empty report.
+        let vanished = |r: &&crate::controls::CommunityReport| {
+            r.moves == 0 && game.world.npc(r.id).is_some_and(|n| !n.alive())
+        };
+        if let Some(report) = self.community_report.as_ref().filter(|r| !vanished(r)) {
             let npc = game.world.npc(report.id).context("invalid reported NPC")?;
             let unpaid = report.input == CommunityInput::Volunteer;
             let training = report.input == CommunityInput::Train;

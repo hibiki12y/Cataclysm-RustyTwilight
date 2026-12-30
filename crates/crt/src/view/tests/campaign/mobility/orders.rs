@@ -243,12 +243,17 @@ fn unseen_companion_hides_live_distance() {
     let companion_at = mission.world.player().neighbor(Direction::East).unwrap();
     let npc_id = mission
         .world
-        .spawn_npc("NPC_evac_shelter_survivor", companion_at)
+        .spawn_npc("mi-go_prisoner", companion_at)
         .unwrap();
     mission
         .world
-        .interact_npc(npc_id, crt_core::community::NpcAction::Follow)
+        .interact_npc(npc_id, crt_core::community::NpcAction::Open)
         .unwrap();
+    mission
+        .world
+        .interact_npc(npc_id, crt_core::community::NpcAction::Reply(0))
+        .unwrap();
+    assert!(mission.world.is_player_ally(npc_id));
     mission.world.set_bionic("bio_blindfold", true).unwrap();
     assert!(!mission.world.can_see(companion_at));
     let mut s = Session::new(mission);

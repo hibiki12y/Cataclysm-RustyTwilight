@@ -70,6 +70,9 @@ pub struct VehicleReport {
     pub ignition: Option<super::ignition::IgnitionReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
+    /// Work on the vehicle is not done.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub interrupted: bool,
 }
 
 /// What moves the vehicle in a drive.
@@ -123,32 +126,21 @@ impl World<'_> {
         self.act_vehicle(id, action, None)
     }
 
-    pub(super) fn act_vehicle(
-        &mut self,
-        id: u32,
-        action: VehicleAction,
-        route: Option<super::travel::Route<'_>>,
-    ) -> Result<VehicleReport> {
+    /// Whichever deck is named, one sits on one of them only.
+    pub(super) fn handled_deck(&self, id: u32, action: &VehicleAction) -> u32 {
         use VehicleAction::*;
-        // Whichever deck is named, one sits on one of them only.
-        let moves = matches!(action, Drive { .. } | Brake);
-        let handles = moves || matches!(action, Board | Exit | Release | Start | Stop);
-        let own = self.boarded_vehicle().filter(|own| own.has_decks());
-        let id = own
-            .filter(|_| handles && self.is_aboard(id))
-            .map_or(id, |own| own.id);
-        let mut v = self.vehicle(id).context("unknown vehicle")?.clone();
-        if moves && v.is_upper_deck() && self.is_aboard(id) && !self.passenger_only() {
-            ensure!(!self.grabbed() || action == Brake, "break the grab first");
-            return self.from_helm(id, None, |next, base| next.act_vehicle(base, action, route));
-        }
-        // The engine, the lock and the motion of an upper deck.
-        let mut lead = v
-            .is_upper_deck()
-            .then(|| self.lowest_deck(id).cloned())
-            .flatten();
-        let running = lead.as_ref().unwrap_or(&v).engine_on;
-        let locked = self.ignition_enabled() && lead.as_ref().unwrap_or(&v).locked();
+        let handles = matches!(
+            action,
+            Drive { .. } | Brake | Board | Exit | Release | Start | Stop
+        );
+        self.boarded_vehicle()
+            .filter(|own| own.has_decks() && handles && self.is_aboard(id))
+            .map_or(id, |own| own.id)
+    }
+
+    /// What every action needs. True if it goes by remote control.
+    pub(super) fn ensure_in_hand(&self, v: &Vehicle, action: &VehicleAction) -> Result<bool> {
+        use VehicleAction::*;
         let aboard = self.boarded_vehicle().map(|v| v.id);
         let remote = self.in_wave(crate::world::gates::VEH_CRUISE)
             && v.is_remote()
@@ -164,21 +156,50 @@ impl World<'_> {
         );
         ensure!(
             self.hp > 0
-                && (remote || self.nearby(&v))
-                && aboard.map_or(true, |active| active == id),
+                && (remote || self.nearby(v))
+                && aboard.map_or(true, |active| active == v.id),
             "vehicle out of reach"
         );
-        let rider = self.rider() && aboard == Some(id);
+        let rider = self.rider() && aboard == Some(v.id);
         ensure!(
             v.speed == 0
                 || matches!(action, Drive { .. } | Brake | Release)
                 || rider && matches!(action, Board),
             "brake first"
         );
-        let data = self.fleet.as_ref().expect("enabled").data.clone();
         if remote {
-            ensure!(self.remote_in_range(&v, &data), "vehicle out of range");
+            let fleet = self.fleet.as_ref().expect("enabled");
+            ensure!(self.remote_in_range(v, &fleet.data), "vehicle out of range");
         }
+        Ok(remote)
+    }
+
+    pub(super) fn act_vehicle(
+        &mut self,
+        id: u32,
+        action: VehicleAction,
+        route: Option<super::travel::Route<'_>>,
+    ) -> Result<VehicleReport> {
+        use VehicleAction::*;
+        let moves = matches!(action, Drive { .. } | Brake);
+        let handles = moves || matches!(action, Board | Exit | Release | Start | Stop);
+        let id = self.handled_deck(id, &action);
+        let mut v = self.vehicle(id).context("unknown vehicle")?.clone();
+        if moves && v.is_upper_deck() && self.is_aboard(id) && !self.passenger_only() {
+            ensure!(!self.grabbed() || action == Brake, "break the grab first");
+            return self.from_helm(id, None, |next, base| next.act_vehicle(base, action, route));
+        }
+        // The engine, the lock and the motion of an upper deck.
+        let mut lead = v
+            .is_upper_deck()
+            .then(|| self.lowest_deck(id).cloned())
+            .flatten();
+        let running = lead.as_ref().unwrap_or(&v).engine_on;
+        let locked = self.ignition_enabled() && lead.as_ref().unwrap_or(&v).locked();
+        let aboard = self.boarded_vehicle().map(|v| v.id);
+        let remote = self.ensure_in_hand(&v, &action)?;
+        let rider = self.rider() && aboard == Some(id);
+        let data = self.fleet.as_ref().expect("enabled").data.clone();
         let mut next = self.clone();
         next.clear_action_feedback();
         next.reset_aim();
@@ -277,16 +298,17 @@ impl World<'_> {
             }
             Start => {
                 if self.ignition_enabled() {
-                    return self.ignite(id);
+                    return self.ignite(id, false);
                 }
+                let hull = lead.as_ref().unwrap_or(&v);
                 ensure!(
                     (aboard == Some(id) && self.berth(&v, &data) == Some(self.player) || remote)
-                        && !v.engine_on
-                        && self.drive_source(&v, &data, 2).is_some(),
+                        && !running
+                        && self.drive_source(hull, &data, 2).is_some(),
                     "engine unavailable"
                 );
-                self.ensure_nobody_stands_in(&v)?;
-                v.engine_on = true;
+                self.ensure_nobody_stands_in(hull)?;
+                lead.as_mut().unwrap_or(&mut v).engine_on = true;
             }
             Stop => {
                 ensure!((aboard == Some(id) || remote) && running, "engine stopped");

@@ -1397,7 +1397,7 @@ impl<'a> World<'a> {
         self.advanced_tactics_enabled()
             && self.lifecycle.is_some()
             && !self.has_pursuits()
-            && m.summon.is_none()
+            && !m.is_passing()
             && m.mission_pet.is_none()
             && !["FLIES", "IMMOBILE", "STATIONARY"]
                 .into_iter()

@@ -599,7 +599,12 @@ fn lists_the_sizes_of_the_sheets_of_a_tileset() {
             };
             let bytes = fs::read(path).unwrap();
             let number = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap());
-            assert_eq!(*size, serde_json::json!([number(16), number(20)]), "{file}");
+            let numbers = serde_json::json!([number(16), number(20)]);
+            assert_eq!(
+                size.as_array().unwrap()[..2],
+                numbers.as_array().unwrap()[..],
+                "{file}"
+            );
         }
     }
     let extra = sizes(&roots, DEFAULT_TILESET);
@@ -613,6 +618,67 @@ fn lists_the_sizes_of_the_sheets_of_a_tileset() {
     std::fs::write(pack.join("broken.png"), b"png").unwrap();
     let roots = StaticRoots::new(None, Some(dir.path()), None);
     assert_eq!(sizes(&roots, DEFAULT_TILESET), serde_json::json!({}));
+}
+
+/// A cache in front of the server may keep a tile picture for a year, but only
+/// under an address that names its content (#197). Otherwise a cache could show
+/// old tiles after a release. Ask for a PNG and its WebP with the right version,
+/// with a wrong one and with none, and change the picture.
+#[test]
+fn a_cache_keeps_a_tile_picture_for_good_under_its_version_only() {
+    let dir = TempDir::new("versions");
+    let pack = dir.path().join(DEFAULT_TILESET);
+    std::fs::create_dir_all(&pack).unwrap();
+    let config = br#"{"tiles-new":[{"file":"a.png"}]}"#;
+    std::fs::write(pack.join("tile_config.json"), config).unwrap();
+    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x20\0\0\0\x40".to_vec();
+    std::fs::write(pack.join("a.png"), &png).unwrap();
+    let roots = StaticRoots::new(None, Some(dir.path()), None);
+    let row = || -> Vec<Value> {
+        let url = format!("/gfx/{DEFAULT_TILESET}/sheet_sizes.json");
+        let Asset::Made(body) = http::resolve(&roots, &url) else {
+            panic!("expected the sizes");
+        };
+        let sizes: Value = serde_json::from_slice(&body).unwrap();
+        sizes["a.png"].as_array().unwrap().clone()
+    };
+    let head = |file: &str, query: &str| {
+        let mut out = Vec::new();
+        let url = format!("/gfx/{DEFAULT_TILESET}/{file}");
+        http::serve_static(&mut out, "HEAD", (&url, query), &roots).unwrap();
+        String::from_utf8(out).unwrap()
+    };
+    let good = "Cache-Control: public, max-age=31536000, immutable\r\n";
+    let short = "Cache-Control: public, max-age=300\r\n";
+
+    let plain = row();
+    assert_eq!(
+        (plain.len(), &plain[0], &plain[1]),
+        (3, &32.into(), &64.into())
+    );
+    std::fs::write(pack.join("a.webp"), b"RIFF").unwrap();
+    let both = row();
+    assert_eq!((both.len(), &both[2]), (4, &plain[2]));
+    let v = |at: usize| format!("v={}", both[at].as_str().unwrap());
+    let webp = head("a.webp", &v(3));
+    assert!(
+        webp.contains(good) && webp.contains("Content-Type: image/webp\r\n"),
+        "{webp}"
+    );
+    assert!(head("a.png", &v(2)).contains(good));
+    assert!(head("a.png", &(v(2) + "&r=1")).contains(good));
+    for query in ["", "v=", "r=1", &v(3)] {
+        assert!(head("a.png", query).contains(short), "{query}");
+    }
+    assert!(head("tile_config.json", &v(2)).contains(short));
+
+    png.push(0);
+    std::fs::write(pack.join("a.png"), &png).unwrap();
+    assert_ne!(row()[2], both[2]);
+    assert!(
+        head("a.png", &v(2)).contains(short),
+        "an old address of a new picture"
+    );
 }
 
 /// The private image holds the records of the game data without their pictures.
@@ -1641,15 +1707,32 @@ pub(super) fn spread(scene: &Value) -> Value {
         let mem = mem
             .iter()
             .flat_map(|entry| match entry.as_array().unwrap().as_slice() {
-                [glyph, squares] => points(squares)
+                [glyph @ Value::String(_), squares, kind @ ..] => points(squares)
                     .into_iter()
-                    .map(|(x, y)| json!([x, y, glyph]))
+                    .map(|(x, y)| {
+                        let mut one = vec![json!(x), json!(y), glyph.clone()];
+                        one.extend_from_slice(kind);
+                        Value::Array(one)
+                    })
                     .collect(),
                 _ => vec![entry.clone()],
             });
         out["mem"] = mem.collect();
     }
     out
+}
+
+/// A cell for one entry of a spread `mem`.
+pub(super) fn memory(entry: &Value) -> Value {
+    let mut cell = json!({
+        "seen": "memory", "at": {"x": entry[0], "y": entry[1]}, "glyph": entry[2]
+    });
+    for (name, at) in [("terrain", 3), ("furniture", 4)] {
+        if let Some(sprite) = entry.get(at).filter(|sprite| !sprite.is_null()) {
+            cell[name] = sprite.clone();
+        }
+    }
+    cell
 }
 
 /// Reconstructs a wire `scene` (full or delta) into a canonical coordinate map
@@ -1724,11 +1807,17 @@ impl TestSceneState {
                 let tup = entry.as_array().unwrap();
                 let x = tup[0].as_i64().unwrap();
                 let y = tup[1].as_i64().unwrap();
-                let glyph = tup[2].as_str().unwrap();
-                self.cells.insert(
-                    (y, x),
-                    json!({"seen": "memory", "at": {"x": x, "y": y}, "glyph": glyph}),
-                );
+                let mut cell = memory(entry);
+                if tup.get(3) == Some(&json!(0)) {
+                    let old = &self.cells[&(y, x)];
+                    for name in ["terrain", "furniture"] {
+                        cell.as_object_mut().unwrap().remove(name);
+                        if let Some(sprite) = old.get(name) {
+                            cell[name] = sprite.clone();
+                        }
+                    }
+                }
+                self.cells.insert((y, x), cell);
             }
         }
         for cell in scene["cells"].as_array().unwrap() {
@@ -1855,7 +1944,12 @@ fn scenario_full_window_compacts_memories_and_keeps_the_delta_baseline() {
                     dim: true,
                 }
             } else {
-                Cell::Memory { at, glyph: '#' }
+                Cell::Memory {
+                    at,
+                    glyph: '#',
+                    terrain: None,
+                    furniture: None,
+                }
             };
             scene.cells.push(cell);
         }
@@ -1885,6 +1979,8 @@ fn scenario_full_window_compacts_memories_and_keeps_the_delta_baseline() {
     snapshot.scene.cells[0] = Cell::Memory {
         at: Point { x: 0, y: 0 },
         glyph: '木',
+        terrain: None,
+        furniture: None,
     };
     snapshot.scene.cells.pop();
     let next = serde_json::to_value(encoder.encode(&snapshot)).unwrap();
@@ -1892,6 +1988,43 @@ fn scenario_full_window_compacts_memories_and_keeps_the_delta_baseline() {
     assert_eq!(next["scene"]["mem"], json!([[0, 0, "木"]]));
     assert_eq!(next["scene"]["removed"], json!([[239, 239]]));
     assert_eq!(next["scene"]["cells"], json!([]));
+
+    // Ground that stays as it was sent comes as a 0, and a change in full.
+    let forget = |cell: &mut Cell, links: u8, more: bool| {
+        let (Cell::Shown { at, .. } | Cell::Memory { at, .. }) = *cell;
+        *cell = Cell::Memory {
+            at,
+            glyph: '.',
+            terrain: Some(crate::view::scene::Sprite { links, ..floor }),
+            furniture: more.then_some(floor),
+        };
+    };
+    let row = 120 * 240 + 100;
+    let index = json!(row);
+    let mut step = |snapshot: &Snapshot| {
+        serde_json::to_value(encoder.encode(snapshot)).unwrap()["scene"]["mem"].clone()
+    };
+    let cells = |snapshot: &mut Snapshot, links, more| {
+        for cell in &mut snapshot.scene.cells[row..row + 3] {
+            forget(cell, links, more);
+        }
+    };
+    let ground = |links: u8| {
+        let mut sprite = json!({"id": floor.id, "glyph": floor.glyph});
+        if links != 0 {
+            sprite["links"] = json!(links);
+        }
+        sprite
+    };
+    cells(&mut snapshot, floor.links, true);
+    assert_eq!(step(&snapshot), json!([[".", [index, -2], 0]]));
+    assert_eq!(step(&snapshot), Value::Null);
+    let turned = floor.links ^ 1;
+    cells(&mut snapshot, turned, false);
+    assert_eq!(
+        step(&snapshot),
+        json!([[".", [index, -2], ground(turned), null]])
+    );
 }
 
 /// Verifies that `SceneEncoder` produces full snapshots byte-equivalent to
@@ -2632,7 +2765,7 @@ fn http_emits_security_headers_hides_tests_dotfiles_and_bounds_root_walk() {
     ];
 
     let mut ok_out = Vec::new();
-    http::serve_static(&mut ok_out, "HEAD", "/", &roots).unwrap();
+    http::serve_static(&mut ok_out, "HEAD", ("/", ""), &roots).unwrap();
     let ok_head = String::from_utf8(ok_out).unwrap().to_ascii_lowercase();
     for expected in expected_headers {
         assert!(

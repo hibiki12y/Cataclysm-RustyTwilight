@@ -35,6 +35,12 @@ pub(super) fn painted_width(raw: &str) -> usize {
     lines.iter().map(|line| plain(line).width()).sum()
 }
 
+/// Remove ANSI colour codes from a painted line.
+pub(super) fn strip_color(raw: &str) -> String {
+    let (lines, _) = spans(raw);
+    lines.iter().map(|line| plain(line)).collect()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Row {
     pub line: Line,

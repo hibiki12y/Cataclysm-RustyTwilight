@@ -273,11 +273,13 @@ impl<'a> World<'a> {
                 continue;
             };
             let i = index(map, opening.at);
-            let Some(trace) = self.senses.as_mut().and_then(|s| s.parked.get_mut(id)) else {
+            let Some(s) = self.senses.as_mut().filter(|s| s.parked.contains_key(id)) else {
                 continue;
             };
-            if trace.memory.get(&i) != Some(&symbol) {
-                std::sync::Arc::make_mut(trace).memory.insert(i, symbol);
+            let kind = s.kind(opening.cell, 0);
+            let trace = s.parked.get_mut(id).expect("checked above");
+            if trace.memory.get(&i) != Some(&symbol) || trace.kinds.at(i) != kind {
+                std::sync::Arc::make_mut(trace).learn(i, symbol, kind);
             }
         }
     }

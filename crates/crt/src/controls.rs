@@ -73,7 +73,7 @@ pub use vehicles::{VehicleFeedback, VehicleInput, VehicleMenu};
 mod zones;
 
 pub(crate) use combat::CombatPage;
-pub(crate) use items::{asks_before_undressing, GearChoice, PICKUP_PAGE};
+pub(crate) use items::{asks_before_undressing, Answer, GearChoice, Tie, PICKUP_PAGE};
 pub use items::{ItemMenu, PowerMode, Sort};
 pub use ranged::AimCursor;
 
@@ -81,7 +81,7 @@ use anyhow::{bail, ensure, Context, Result};
 use crt_core::character::{MoraleSource, Training};
 use crt_core::{
     vehicles::{DoorRefusal, SeatRefusal},
-    Action, BodyPart, Direction, DropNote, Item, Outcome, World,
+    Action, BodyPart, Direction, DropNote, Item, Outcome, PickupGear, Point, World,
 };
 
 use crate::{
@@ -90,6 +90,9 @@ use crate::{
     mission::Mission,
     view::marks::Tone,
 };
+
+/// What a drop put down, its kind and the line about it in the log.
+type EarlierDrop = (DropNote, Item, Message);
 
 /// The causes of the mood that the smallest screen shows at the least: five
 /// rows, one of them for what else there is.
@@ -755,12 +758,9 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
-    /// The drop just before `action`, if BN tells both in one sentence: on
+    /// The drop just before another one there, if BN tells both in one sentence: on
     /// the same square and in the same turn. The log must still end with it.
-    fn earlier_drop(&self, action: Action) -> Option<(DropNote, Item, crate::messages::Message)> {
-        let (Action::Drop { position, .. } | Action::DropCharges { position, .. }) = action else {
-            return None;
-        };
+    fn earlier_drop(&self, position: Point) -> Option<EarlierDrop> {
         let world = &self.mission.world;
         let Some((Outcome::Dropped(kind), _)) = self.mission.last else {
             return None;
@@ -775,6 +775,16 @@ impl<'a> Session<'a> {
         });
         told.filter(|told| *told == last.message)
             .map(|line| (note, kind, line))
+    }
+
+    /// Tell the last drop in one sentence with the one before it.
+    fn join_drop(&mut self, earlier: Option<EarlierDrop>) {
+        if let (Some((note, kind, line)), Some((Outcome::Dropped(last), _))) =
+            (earlier, self.mission.last)
+        {
+            self.mission.world.join_last_drop(note, kind == last);
+            self.continued = Some(line);
+        }
     }
 
     fn act(&mut self, key: char, action: Action) {
@@ -794,8 +804,13 @@ impl<'a> Session<'a> {
         }
         self.legacy_pickup = None;
         let earlier = std::mem::take(&mut self.together)
-            .then(|| self.earlier_drop(action))
-            .flatten();
+            .then_some(action)
+            .and_then(|action| match action {
+                Action::Drop { position, .. } | Action::DropCharges { position, .. } => {
+                    self.earlier_drop(position)
+                }
+                _ => None,
+            });
         // A failed attempt replaces the report as well.
         self.report = None;
         self.announced = None;
@@ -910,12 +925,7 @@ impl<'a> Session<'a> {
         } else {
             self.mission.apply(action);
         }
-        if let (Some((note, kind, line)), Some((Outcome::Dropped(last), _))) =
-            (earlier, self.mission.last)
-        {
-            self.mission.world.join_last_drop(note, kind == last);
-            self.continued = Some(line);
-        }
+        self.join_drop(earlier);
         if let Some((outcome, cost)) = self.mission.last {
             if matches!(outcome, Outcome::Running | Outcome::Walking) {
                 // Between paid actions, three successful toggles are equivalent to one.
@@ -931,7 +941,14 @@ impl<'a> Session<'a> {
                 self.commit(Told::Pace { again: changes > 1 });
                 return;
             }
+            // The pickup before a use takes no moves.
+            let for_use = matches!(action, Action::EquipPickup(_, PickupGear::Use))
+                && matches!(
+                    outcome,
+                    Outcome::PickedUp(_) | Outcome::Wielded(_) | Outcome::Worn(_)
+                );
             let record_result = cost != 0
+                || for_use
                 || matches!(
                     outcome,
                     Outcome::Dropped(_)
@@ -1629,6 +1646,9 @@ impl<'a> Session<'a> {
             return self.rest_key(key, origin);
         }
         if self.mission.campaign.is_some() && self.mode == Mode::Move {
+            if key == '^' && self.mission.world.senses_enabled() && !self.mission.world.has_lamp() {
+                return self.switch_light();
+            }
             if self.mission.world.senses_enabled() && matches!(key, '^' | '&') {
                 self.act(
                     key,

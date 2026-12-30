@@ -1171,7 +1171,7 @@ impl World<'_> {
         self.in_wave(crate::world::gates::ITEMS_THROW_WORN)
             && self.worn_armor_ids().any(|worn| worn == id)
             && matches!(
-                self.gear_change(id),
+                self.dress_change(id),
                 Outcome::Removed(_) | Outcome::NoStorage
             )
             && self.drop_cost(id, 1).is_ok()
@@ -1215,13 +1215,19 @@ impl World<'_> {
                 self.items.native.divide(id, self.items.last_id);
                 self.spend_loose(id, 1);
             } else {
-                let outcome = self.place_carried(id, item.count, position);
+                let Some(id) = self.thrown_piece(id) else {
+                    return false;
+                };
+                let count = self.instance(id).map_or(item.count, |it| it.count);
+                let outcome = self.place_carried(id, count, position);
                 if matches!(outcome, Outcome::Dropped(_)) {
                     self.trigger_drop_action(id, position);
                     return true;
                 }
                 return false;
             }
+        } else if self.holds_piles() && self.throws_one_charge(id) {
+            self.consume_material(id, 1);
         } else {
             self.items.isolate(id);
             if self.items.weapon == Some(id) {
@@ -1230,5 +1236,13 @@ impl World<'_> {
             self.items.consume_one(id);
         }
         true
+    }
+
+    /// What flies of this pack: one charge as an item of its own.
+    fn thrown_piece(&mut self, id: u64) -> Option<u64> {
+        match self.throws_one_charge(id) {
+            true => self.divide_pack(id, 1).ok(),
+            false => Some(id),
+        }
     }
 }

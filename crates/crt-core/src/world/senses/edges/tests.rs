@@ -180,7 +180,7 @@ fn parked_hazards_require_sight_and_trap_discovery() -> Result<()> {
     let view = world.gaze().scenario_edges(maps);
     assert!(shown(&view, [-2, 60]).is_none());
     assert!(view.iter().any(|s| matches!(*s,
-        EdgeSquare::Memory { at: [-2, 60], glyph: remembered } if remembered == glyph
+        EdgeSquare::Memory { at: [-2, 60], glyph: remembered, .. } if remembered == glyph
     )));
     Ok(())
 }
@@ -320,7 +320,7 @@ fn parked_memory_clips_to_the_fixed_margin() {
     }
     let mut shown = Vec::new();
     for origin in [[-120, -120, 0], [-120, -120, 1], [-240, -120, 0]] {
-        trace.edge_memories([0; 3], origin, [120; 2], |at, glyph| {
+        trace.edge_memories([0; 3], origin, [120; 2], |at, glyph, _| {
             shown.push((at, glyph))
         });
     }

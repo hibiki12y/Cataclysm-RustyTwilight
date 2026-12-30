@@ -226,7 +226,7 @@ impl<'a> World<'a> {
             return;
         }
         for (i, actor) in self.zombies.iter().enumerate() {
-            if actor.summon.is_some()
+            if actor.is_passing()
                 || field_target(&self.map, actor.spawn_index)
                 || !mobile(actor, exit)
                 || gap(actor.position, exit) > range
@@ -564,7 +564,7 @@ impl World<'_> {
             else {
                 continue;
             };
-            if actor.summon.is_none()
+            if !actor.is_passing()
                 && d.flags.contains("HEARS")
                 && !actor.deafened(self.elapsed_moves)
                 && !field_target(&source.map, actor.spawn_index)

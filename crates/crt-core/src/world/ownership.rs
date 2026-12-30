@@ -228,6 +228,9 @@ impl World<'_> {
             Action::Pour { from, .. } => from,
             _ => return None,
         };
+        if matches!(action, Action::EquipPickup(..)) && self.cargo_claim(id).is_some() {
+            return Some(id);
+        }
         let at = self.instance(id)?.position?;
         (self.can_access_items(at) && self.foreign_item(id).is_some()).then_some(id)
     }
@@ -247,7 +250,9 @@ impl World<'_> {
     /// The owner to ask about before `action`.
     pub fn theft_question(&self, action: Action) -> Option<&str> {
         match self.theft_target(action) {
-            Some(id) => self.foreign_item(id),
+            Some(id) => self
+                .foreign_item(id)
+                .or_else(|| self.cargo_claim(id).map(|claim| claim.1)),
             None => self.vehicle_claimant(self.theft_door(action)?),
         }
     }
@@ -268,7 +273,10 @@ impl World<'_> {
     /// What is at stake before `action` runs.
     pub(in crate::world) fn theft_stake(&self, action: Action) -> Option<Stake> {
         match self.theft_target(action) {
-            Some(id) => Some(Stake::Item(id, self.foreign_item(id)?.to_owned())),
+            Some(id) => match self.foreign_item(id) {
+                Some(owner) => Some(Stake::Item(id, owner.to_owned())),
+                None => Some(Stake::Vehicle(self.cargo_claim(id)?.0)),
+            },
             None => self.theft_door(action).map(Stake::Vehicle),
         }
     }

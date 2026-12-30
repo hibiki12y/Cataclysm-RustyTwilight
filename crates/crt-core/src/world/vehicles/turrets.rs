@@ -203,9 +203,7 @@ impl<'a> World<'a> {
             Some(id) => self.mounted_stats(id, kind),
             None if self.gun_mods_enabled() => {
                 let parts: Vec<_> = catalog.default_mods(kind).collect();
-                catalog
-                    .assembled_mounted(kind, &parts, self.gun_mod_rules())
-                    .ok()
+                self.assembled_on_mount(kind, &parts).ok()
             }
             None => Some(Cow::Borrowed(plain)),
         }

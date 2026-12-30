@@ -26,6 +26,9 @@ GENERATOR = Path(__file__).resolve().with_name("demo-worlds.py")
 # release to the east, then report the rescue.
 CAT_RELEASE = '"eh."el."c.'
 
+# Basic attacks alone: a technique of the weapon would change an exact blow.
+BASIC = "@t1."
+
 # Loaded characters and unfinished menus from the player guide. Replay the
 # second part in a fresh process with no access to the original BN world.
 # Each entry specifies keys before saving, keys after loading and start options.
@@ -73,30 +76,20 @@ CASES = {
     "city_center": ('"m', '""a."m', ["--seed", "42"]),
     "wolves_road": ('"m', '""a."m', ["--seed", "42"]),
     "cats_road": (
-        # The litter flees into the southeast corner; chase it there to catch it.
-        '"a.'
-        + "d" * 290
-        + "...."
-        + "dssdsdsdsdsdsssdddd"
-        + 's"eu."en.',
-        "w" * 10 + "a" * 300 + CAT_RELEASE,
-        ["--seed", "0"],
+        # The litter flees into the southeast corner. The marked cat escapes
+        # four times there.
+        '"a.' + "d" * 290 + "ddsddssdsddssssdssd" + '"ej.' * 5,
+        "w" * 10 + "a" * 299 + CAT_RELEASE,
+        ["--seed", "42"],
     ),
     "cats_assigned": (
-        # The cat flees into the corner and back up the east wall when chased.
-        "!"
-        + "d" * 300
-        + "s" * 12
-        + '"el.' * 5
-        + "d"
-        + "w" * 20
-        + "aaww"
-        + '"ek.' * 6,
-        "s" * 10 + "a" * 299 + CAT_RELEASE,
+        # The cat flees into the northeast corner and is caught at once.
+        "!" + "d" * 300 + "w" * 10 + '"eu.',
+        "s" * 10 + "a" * 300 + CAT_RELEASE,
         ["--seed", "0"],
     ),
     "cats_caged": ("", "w" * 10 + "a" * 273 + CAT_RELEASE, ["--seed", "42"]),
-    "wolves": ('"m', '"d"mc."n', ["--seed", "317"]),
+    "wolves": ('"m', '"d"mc."n', ["--seed", "0"]),
     "cats": ('"m', "c.", ["--seed", "317"]),
     "dog": ('"m', "u.", ["--seed", "317"]),
     "dog_stairs": ("];2a....", '["u.', ["--seed", "42"]),
@@ -138,7 +131,7 @@ CASES = {
     "dog_leash": ("_6]", "j_6k_6k_6e_6e_6j", ["--seed", "42"]),
     "dog_tied": ("_7", "e_7e_7j_7j_7k", ["--seed", "42"]),
     "dog_no_rope": ("_6", "_", ["--seed", "42"]),
-    "horde": ('d"m', '"s"mc.', ["--seed", "317"]),
+    "horde": ('d"m', '"s"mc.', ["--seed", "0"]),
     "tracker_road": ('"a."]a."c."]c."n', 'a."nm', ["--seed", "317"]),
     "tracker": ('"a."m', '""]a."c."]c."n', ["--seed", "317"]),
     "workstation": ('"e.', '"c.', ["--seed", "42"]),
@@ -184,9 +177,9 @@ CASES = {
     "milk_pour": ("_6,g2]]", ".", ["--seed", "42"]),
     "milk_spill": ("_6,._g", "5.", ["--seed", "42"]),
     "mech_charge": ("_", "_._", ["--seed", "42"]),
-    "mech_wall": ("lll", "l?", ["--seed", "42"]),
-    "mech_collision": ("lll", "l?", ["--seed", "42"]),
-    "horse_sap": ("", ".?", ["--seed", "42"]),
+    "mech_wall": ("lll", "l?", ["--seed", "0"]),
+    "mech_collision": ("lll", "l?", ["--seed", "0"]),
+    "horse_sap": ("", ".?", ["--seed", "0"]),
     "horse_bile": ("", ".?", ["--seed", "42"]),
     "shear": ("_x_", ".", ["--seed", "42"]),
     "mech": ("_6-._6ml", "_4d_6-.", ["--seed", "42"]),
@@ -200,20 +193,20 @@ CASES = {
     "bot_deploy": ("_6-.,/bot_turret_light.a", "6", ["--seed", "42"]),
     "bot_drone": (";/bot_grenade_hack.", "a", ["--seed", "42"]),
     "bot_hauler": ("_6-.,/bot_haulerbot.a", "2", ["--seed", "42"]),
-    "wreck_magazines": ("d", "d", ["--seed", "317"]),
+    "wreck_magazines": (BASIC + "d", "d", ["--seed", "0"]),
     "acid_remains": ("d", "d", ["--seed", "317"]),
     "smoke_burst": ("d", "d", ["--seed", "317"]),
     "split_worm": ("d", "d", ["--seed", "317"]),
-    "split_blob": ("dd", "d", ["--seed", "317"]),
-    "split_truce": ("/d........", ".", ["--seed", "317"]),
+    "split_blob": (BASIC + "dd", "d", ["--seed", "317"]),
+    "split_truce": ("/d.........", ".", ["--seed", "317"]),
     "roach_nest": ("d", "d", ["--seed", "317"]),
-    "blast_chain": ("d", ".", ["--seed", "0"]),
+    "blast_chain": (BASIC + "d", ".", ["--seed", "0"]),
     "blast_wall": ("d", "dw", ["--seed", "0"]),
     "fuel_spark": ("d", ".", ["--seed", "317"]),
-    "fuel_fire": ("d", "a", ["--seed", "317"]),
+    "fuel_fire": (BASIC + "d", "a", ["--seed", "317"]),
     "burning_zombie": ("..", "....", ["--seed", "317"]),
-    "bile_burst": ("d", ".", ["--seed", "317"]),
-    "spell_vines": ("0s;.", ".....", ["--magical-nights", "--seed", "42"]),
+    "bile_burst": (BASIC + "d", ".", ["--seed", "317"]),
+    "spell_vines": ("0s;.", ".....", ["--magical-nights", "--seed", "0"]),
     "strange_gas": (".", "~1", ["--seed", "42"]),
     "snow_day": ("~1", ".", ["--seed", "42"]),
     # Pull the pin of item 2 in the use menu, then throw it.
@@ -223,14 +216,14 @@ CASES = {
     "turret_friend": (".", "..?", ["--seed", "317"]),
     "turret_hostile": (".", "..?", ["--seed", "317"]),
     "turret_screen": ("...", "8..?", ["--seed", "317"]),
-    "horse_melee": (".", ".?", ["--seed", "42"]),
-    "horse_acid": (".", ".?", ["--seed", "42"]),
-    "mount_strike": ("l?", "?l", ["--seed", "42"]),
-    "mount_guard": (".?", "?_", ["--seed", "42"]),
-    "foot_guard": (".?", "?_", ["--seed", "42"]),
+    "horse_melee": (".", ".?", ["--seed", "0"]),
+    "horse_acid": (".", ".?", ["--seed", "0"]),
+    "mount_strike": ("l?", "?l", ["--seed", "0"]),
+    "mount_guard": (".?", "?_", ["--seed", "0"]),
+    "foot_guard": (".?", "?_", ["--seed", "0"]),
     "mount_refusal": ("l", "h", ["--seed", "42"]),
     "mount_trained": ("l", "h", ["--seed", "42"]),
-    "mount_spooked": (".....", ".", ["--seed", "42"]),
+    "mount_spooked": (".....", ".", ["--seed", "0"]),
     "mounts": ("_6md", "@gd_2d", ["--seed", "42"]),
     "taming": ("_6t_6h_6m_2d_8", "h_8h_8m", ["--seed", "42"]),
     "horse_border": ("_6h_6mg>d", "a", ["--seed", "42"]),
@@ -1123,7 +1116,7 @@ def check_salvage(continued, replay, check_reload, origin, resumed):
         (
             "overloaded",
             [*origin, "--manual-pickup", "--dangerous-pickups"],
-            "dd" + pickup,
+            BASIC + "dd" + pickup,
             lifted,
         ),
     ):
@@ -2403,10 +2396,11 @@ def check_world(binary, data, directory, source, log=print):
             raise RuntimeError("the forest hunt should only begin on acceptance")
     if name in {"cats_road", "cats_assigned", "cats_caged"}:
         # The new offer takes a turn to accept and another on each failed
-        # attempt. Capture, a blocked square and release are free.
+        # attempt. Capture, a blocked square and release are free. After ten
+        # minutes the cold slows the survivor: 24 steps back cost 125 each.
         elapsed, return_moves, (east, south), caught = {
-            "cats_road": (31600, 31775, (300, 10), (1, 1)),
-            "cats_assigned": (29200, 31050, (299, -10), (0, -1)),
+            "cats_road": (31400, 100 * (299 + 10 + 1) + 24 * 25, (299, 10), (0, 1)),
+            "cats_assigned": (25500, 100 * (300 + 10 + 1), (300, -10), (1, -1)),
             "cats_caged": (0, 100 * (273 + 10 + 1), (273, 10), None),
         }[name]
         (cat,) = continued["monsters"]

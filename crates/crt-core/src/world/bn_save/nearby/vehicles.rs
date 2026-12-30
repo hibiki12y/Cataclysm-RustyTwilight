@@ -87,6 +87,9 @@ struct Part {
     open: bool,
     #[serde(default)]
     blood: i64,
+    /// Where a lamp points against the vehicle, in degrees.
+    #[serde(default)]
+    direction: i64,
     #[serde(default)]
     items: Vec<Value>,
     #[serde(default)]
@@ -411,6 +414,10 @@ impl Parked {
                     "This vehicle device starts switched off: {}.",
                     part.part
                 ));
+            }
+            if crate::world::vehicles::lamp_turns(def) {
+                let aim = p.direction.rem_euclid(360) as u16;
+                part.systems.aim = (aim > 0).then_some(aim);
             }
             let index = result.parts.len();
             p.links.read(p.flags, index, &mut result.links);

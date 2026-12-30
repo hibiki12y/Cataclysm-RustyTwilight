@@ -453,7 +453,8 @@ impl View {
     /// The same question and physical choices feed both the terminal and
     /// the browser. No selection key depends on a translated item name.
     pub(super) fn pickup_question(&self, session: &Session) -> Option<String> {
-        let choice = session.menu.pickup.as_ref()?.overflow?;
+        let list = session.menu.pickup.as_ref()?;
+        let choice = list.overflow?;
         let world = &session.mission.world;
         let id = if choice.disposing {
             choice.held?
@@ -467,7 +468,7 @@ impl View {
         } else {
             choice.target_name(name)
         };
-        let problem = choice.problem(world, session.menu.id?);
+        let problem = choice.problem(world, session.menu.id?, list);
         Some(match (choice.disposing, self.language.korean()) {
             (false, false) => match problem {
                 Some(PickupProblem::TooHeavy) => format!("The {name} is too heavy!"),
@@ -1370,10 +1371,13 @@ impl View {
         // A garment has two places: the body and the hands.
         let place = selected
             .filter(|_| !nearby && !menu.aiming && !menu.editing && menu.pour_from.is_none())
-            .filter(|it| world.goes_on_body(it.kind))
+            .filter(|it| world.goes_on_body(it.kind) || world.has_sling(it.id))
             .and_then(|it| {
-                if matches!(world.wear_change(it.id), Outcome::Worn(_)) {
-                    return Some(tr("  & 입기", "  & wear"));
+                match world.wear_change(it.id) {
+                    Outcome::Worn(_) => return Some(tr("  & 입기", "  & wear")),
+                    Outcome::Removed(_) => return Some(tr("  & 벗기", "  & take off")),
+                    _ if world.has_sling(it.id) => return None,
+                    _ => {}
                 }
                 let hold = world.weapon_instance() != Some(it.id)
                     && matches!(world.wield_change(it.id), Outcome::Wielded(_));

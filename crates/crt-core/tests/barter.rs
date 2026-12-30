@@ -14,6 +14,7 @@ use std::{path::Path, sync::OnceLock};
 
 const ID: u32 = 1;
 const TUTOR: &str = "refugee_UyenTran";
+const BARKEEP: &str = "ranch_bartender";
 
 fn data() -> &'static Catalog {
     static DATA: OnceLock<Catalog> = OnceLock::new();
@@ -99,8 +100,8 @@ impl Setup {
         w.enable_combat().unwrap();
         w.enable_martial_arts(0, &[]).unwrap();
         w.enable_senses(Calendar::new(0, 12, 30).unwrap()).unwrap();
-        // The named tutor and her tuition come from the data of BN.
-        let catalog = if self.npc == TUTOR {
+        // These two and their goods come from the data of BN.
+        let catalog = if [TUTOR, BARKEEP].contains(&self.npc) {
             data().community_catalog().unwrap()
         } else {
             rules()
@@ -806,4 +807,109 @@ fn an_earlier_campaign_holds_no_goods_for_tuition() {
         .start()
         .restore_snapshot(&parsed, |_| Ok(yard()))
         .is_err());
+}
+
+/// What: the thing in the hands is sold out of them, at the price that it has in the
+/// bag, and its weight leaves the survivor. Why: BN `npc_trading` lists
+/// `primary_weapon` with the goods, and running totals must follow. How: sell a
+/// held hammer with an equal one in the bag beside it, then save and load.
+#[test]
+fn the_held_thing_is_sold_out_of_the_hands() {
+    let (setup, mut w) = lender(0);
+    let hammers = carry(&mut w, "hammer", 2);
+    let price = w.npc_sell_price(ID, hammers[0]).unwrap();
+    assert!(matches!(
+        w.apply(Action::Wield(hammers[0])),
+        Outcome::Wielded(_)
+    ));
+    let weight = w.load().weight_mg;
+    assert_eq!(w.npc_sell_price(ID, hammers[0]), Some(price));
+    let quote = w.trade_quote(ID, &deal(&hammers[..1], &[]), 0).unwrap();
+    assert_eq!(quote.given, i64::from(price));
+    let mut offer = deal(&hammers[..1], &[]);
+    offer.forgive = true;
+    barter(&mut w, offer).unwrap();
+    assert_eq!(w.weapon_instance(), None);
+    assert!(w.instance(hammers[0]).is_none());
+    assert!(w.instance(hammers[1]).is_some());
+    assert_eq!(w.npc(ID).unwrap().stock["hammer"], 1);
+    let gone = data().item_definition("hammer").unwrap().weight_for(1);
+    assert_eq!(w.load().weight_mg, weight - gone);
+    setup.resume(&w);
+}
+
+/// What: the barkeeper of the Tacoma ranch sells drinks in full containers.
+/// Why: all goods of this shop are liquids, and without containers it had
+/// only money. How: pay for one of each drink with knives, look into what
+/// was handed over, and save and load. Release 0.215.0 keeps the empty shop.
+#[test]
+fn a_bar_sells_full_bottles() {
+    let setup = Setup::new(BARKEEP);
+    let mut w = setup.start();
+    let drinks: Vec<String> = (w.npc(ID).unwrap().stock.keys())
+        .filter(|name| w.bottle(name).is_some())
+        .cloned()
+        .collect();
+    assert!(drinks.len() >= 5, "{drinks:?}");
+    let price: u32 = (drinks.iter())
+        .map(|name| w.npc_buy_price(ID, name).unwrap())
+        .sum();
+    assert!(price > 0);
+    let knives = carry(&mut w, "knife_combat", price as usize / 1000 + 1);
+    let stock = |w: &World<'_>, name: &str| w.npc(ID).unwrap().stock.get(name).copied();
+    let before: Vec<_> = drinks.iter().map(|name| stock(&w, name)).collect();
+    let take: Vec<_> = drinks.iter().map(|name| (name.as_str(), 1)).collect();
+    let mut all = deal(&knives, &take);
+    all.forgive = true;
+    let report = barter(&mut w, all).unwrap();
+    assert_eq!(report.received.len(), drinks.len());
+    for (id, name) in report.received.iter().zip(&drinks) {
+        let bottle = w.bottle(name).unwrap();
+        let inside = w.contents(*id).unwrap();
+        let item = w.instance(*id).unwrap();
+        assert_eq!(w.item_id(item.kind), bottle.vessel.id);
+        assert_eq!(
+            (w.item_id(inside.kind), inside.charges),
+            (name.as_str(), bottle.charges)
+        );
+    }
+    for (name, held) in drinks.iter().zip(before) {
+        assert_eq!(stock(&w, name).unwrap_or(0) + 1, held.unwrap(), "{name}");
+    }
+    setup.resume(&w);
+
+    let wave = Wave::of_release("0.215.0").unwrap();
+    let old = Setup { wave, ..setup }.start();
+    let goods = &old.npc(ID).unwrap().stock;
+    assert!(drinks.iter().all(|name| !goods.contains_key(name)));
+}
+
+/// What: every liquid of the game that a shop can hold leaves it in a full
+/// container. Why: some containers are sealed, open or soft, and each kind is
+/// filled by another rule. How: give all of them to a friend, who asks for no
+/// price, and take one after the other.
+#[test]
+fn every_liquid_of_a_shop_can_be_handed_over() {
+    let setup = Setup::new("friend");
+    let plain = setup.start();
+    let names: Vec<&str> = (data().item_definitions())
+        .map(|def| def.id.as_str())
+        .filter(|id| plain.bottle(id).is_some())
+        .collect();
+    assert!(names.len() > 100, "{}", names.len());
+    for name in names {
+        let mut saved = state(&plain);
+        saved["community"]["npcs"][0]["stock"] = json!({ name: 1 });
+        let mut w = setup.start();
+        w.restore_snapshot(&serde_json::from_value(saved).unwrap(), |_| Ok(yard()))
+            .unwrap();
+        let bottle = w.bottle(name).unwrap();
+        let report = barter(&mut w, deal(&[], &[(name, 1)])).expect(name);
+        let inside = w.contents(report.received[0]).map(|c| c.charges);
+        assert_eq!(
+            (report.received.len(), inside),
+            (1, Some(bottle.charges)),
+            "{name}"
+        );
+    }
 }

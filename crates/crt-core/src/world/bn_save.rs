@@ -649,9 +649,11 @@ impl BnSave {
             active_tools_enabled: native_world && wave.reaches(super::gates::B_ACTIVE_TOOLS),
             emitters_enabled: native_world && wave.reaches(super::gates::ITEMS_RUNNING_EFFECTS),
             suits_enabled: native_world && wave.reaches(super::gates::ITEMS_POWER_ARMOR),
+            rebreathers_run: native_world && wave.reaches(super::gates::SM_REBREATHER),
             tailoring_enabled: native_world && wave.reaches(super::gates::ITEMS_CLOTHING_MODS),
             import_state: native_world && wave.reaches(super::gates::ITEMS_IMPORT_STATE),
             runs_enabled: false,
+            bags_enabled: false,
             ownership: native_world && wave.reaches(super::gates::ITEMS_OWNERSHIP),
             traps_enabled: false,
             cataclysm: root["calendar_start"].as_i64().unwrap_or(0),
@@ -1049,6 +1051,7 @@ impl BnSave {
                                 || save.in_wave(crate::world::gates::ITEMS_TOOLMODS))
                             && (s.corpse.is_none() || save.in_wave(2))
                             && (!s.singed() || save.in_wave(super::gates::W_FIRE_FUEL))
+                            && (s.dropped.is_none() || save.in_wave(super::gates::BAG_GROUPS))
                             && (!s.heats_food
                                 || save.in_wave(super::gates::ITEMS_FOOD_HEATING))
                             && (s.magazine.is_none() || item.magazine.is_some())

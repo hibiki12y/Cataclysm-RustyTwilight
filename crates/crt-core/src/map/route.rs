@@ -219,12 +219,12 @@ impl<'a> Map<'a> {
     pub(super) fn sync_passage(&mut self, index: usize) {
         let next = cell_passage(self.catalog, self.elevation, self.cells[index]);
         self.passages.sync(index, next);
-        self.topology_epoch = self.topology_epoch.wrapping_add(1);
+        self.touch();
     }
 
     pub(super) fn rebuild_passages(&mut self) {
         self.passages = PassageCache::new(self.catalog, &self.cells, self.elevation);
-        self.topology_epoch = self.topology_epoch.wrapping_add(1);
+        self.touch();
     }
 
     /// Apply the same door and terrain checks to short searches for
@@ -285,7 +285,7 @@ impl<'a> Map<'a> {
             MOVES_PER_TURN,
             None,
             false,
-            |base, _| base,
+            |base, _, _| base,
             (&BTreeMap::new(), &|_, _| false),
         )
     }
@@ -301,7 +301,7 @@ impl<'a> Map<'a> {
         open_cost: u32,
         avoid: impl IntoIterator<Item = Point>,
         latches: bool,
-        adjust: impl Fn(u32, bool) -> u32,
+        adjust: impl Fn(u32, bool, bool) -> u32,
         decks_and_wall: (&BTreeMap<Point, Deck>, &dyn Fn(Point, Point) -> bool),
     ) -> Option<Route> {
         self.route_with_budget(
@@ -331,7 +331,7 @@ impl<'a> Map<'a> {
         open_cost: u32,
         avoid: impl IntoIterator<Item = Point>,
         latches: bool,
-        adjust: impl Fn(u32, bool) -> u32,
+        adjust: impl Fn(u32, bool, bool) -> u32,
         decks_and_wall: (&BTreeMap<Point, Deck>, &dyn Fn(Point, Point) -> bool),
         max_expansions: Option<usize>,
         leave_obstacle: bool,
@@ -363,7 +363,7 @@ impl<'a> Map<'a> {
         open_cost: u32,
         avoid: impl IntoIterator<Item = Point>,
         latch_yields: &dyn Fn(Point, Point) -> bool,
-        adjust: impl Fn(u32, bool) -> u32,
+        adjust: impl Fn(u32, bool, bool) -> u32,
         (decks, wall): (&BTreeMap<Point, Deck>, &dyn Fn(Point, Point) -> bool),
         max_expansions: Option<usize>,
         leave_obstacle: bool,
@@ -435,10 +435,17 @@ impl<'a> Map<'a> {
             let min = self
                 .passages
                 .min_with_overrides(override_indices, override_val)?;
-            let step_cost =
-                |start, end, diagonal| adjust(distance.cost(start, end, diagonal), diagonal);
-            let diagonal = u64::from(step_cost(min, min, true));
-            let straight = u64::from(step_cost(min, min, false));
+            // `adjust` also learns whether the step leaves a road. No step is
+            // dearer on a road, so that the estimate stays a lower bound.
+            let step_cost = |start, end, diagonal, road| {
+                adjust(distance.cost(start, end, diagonal), diagonal, road)
+            };
+            let on_road = |index: usize| {
+                let cell = self.cells[index];
+                cell.terrain.has_flag("ROAD") || cell.furniture.is_some_and(|f| f.has_flag("ROAD"))
+            };
+            let diagonal = u64::from(step_cost(min, min, true, true));
+            let straight = u64::from(step_cost(min, min, false, true));
             let estimate = |p: Point| {
                 let (dx, dy) = (p.x.abs_diff(to.x), p.y.abs_diff(to.y));
                 u64::from(dx.min(dy)) * diagonal + u64::from(dx.abs_diff(dy)) * straight
@@ -481,6 +488,7 @@ impl<'a> Map<'a> {
                     }
                 }
                 let start = passable_at(current)?;
+                let road = on_road(current);
                 for dir in Direction::ALL {
                     let Some(next) = pos.neighbor(dir) else {
                         continue;
@@ -498,7 +506,7 @@ impl<'a> Map<'a> {
                     if diagonal && wall(pos, next) {
                         continue;
                     }
-                    let step = step_cost(start.cost, end.cost, diagonal);
+                    let step = step_cost(start.cost, end.cost, diagonal, road);
                     let mut opens = false;
                     if has_decks {
                         if let Some(deck) = decks.get(&next) {
@@ -543,10 +551,11 @@ impl<'a> Map<'a> {
             for (at, dir) in path.into_iter().rev() {
                 let next = before.neighbor(dir)?;
                 let next_index = self.index(next)?;
-                let start = passable_at(self.index(before)?)?;
+                let left = self.index(before)?;
+                let start = passable_at(left)?;
                 let end = passable_at(at)?;
                 let diagonal = next.x != before.x && next.y != before.y;
-                moves += u64::from(step_cost(start.cost, end.cost, diagonal));
+                moves += u64::from(step_cost(start.cost, end.cost, diagonal, on_road(left)));
                 let deck = if has_decks { decks.get(&next) } else { None };
                 // An earlier step can have opened this door as well.
                 let opens = end.opens || opened[at] && !open.contains(&(next_index as u32));
@@ -793,7 +802,7 @@ mod tests {
                             MOVES_PER_TURN,
                             avoid.iter().copied(),
                             false,
-                            |b, _| b,
+                            |b, _, _| b,
                             (decks, &wall),
                         );
                         let want = naive_route_with(
@@ -855,7 +864,7 @@ mod tests {
                         MOVES_PER_TURN,
                         [],
                         false,
-                        |b, _| b,
+                        |b, _, _| b,
                         (&empty, &wall),
                     );
                     let want = naive_route_with(
@@ -905,7 +914,7 @@ mod tests {
                 MOVES_PER_TURN,
                 [],
                 false,
-                |b, _| b,
+                |b, _, _| b,
                 (&empty, &wall),
             )
             .expect("unbounded route");
@@ -918,7 +927,7 @@ mod tests {
                 MOVES_PER_TURN,
                 [],
                 false,
-                |b, _| b,
+                |b, _, _| b,
                 (&empty, &wall),
                 Some(0),
                 false,
@@ -935,7 +944,7 @@ mod tests {
                     MOVES_PER_TURN,
                     [],
                     false,
-                    |b, _| b,
+                    |b, _, _| b,
                     (&empty, &wall),
                     Some(cap),
                     false,
@@ -953,7 +962,7 @@ mod tests {
                 MOVES_PER_TURN,
                 [],
                 false,
-                |b, _| b,
+                |b, _, _| b,
                 (&empty, &wall),
                 Some(64),
                 false,
@@ -972,7 +981,7 @@ mod tests {
                 MOVES_PER_TURN,
                 block_east,
                 false,
-                |b, _| b,
+                |b, _, _| b,
                 (&empty, &wall),
             )
             .expect("west detour");
@@ -984,7 +993,7 @@ mod tests {
                 MOVES_PER_TURN,
                 block_west,
                 false,
-                |b, _| b,
+                |b, _, _| b,
                 (&empty, &wall),
             )
             .expect("east detour");
@@ -998,7 +1007,7 @@ mod tests {
                 MOVES_PER_TURN,
                 [Point { x: 0, y: 1 }, Point { x: 11, y: 1 }],
                 false,
-                |b, _| b,
+                |b, _, _| b,
                 (&empty, &wall),
             ),
             None
@@ -1012,7 +1021,7 @@ mod tests {
                 MOVES_PER_TURN,
                 [],
                 false,
-                |b, _| b,
+                |b, _, _| b,
                 (&empty, &wall),
             ),
             Some(exact)

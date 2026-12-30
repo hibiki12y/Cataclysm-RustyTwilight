@@ -618,7 +618,7 @@ fn handle_connection(
         }
         return;
     }
-    let _ = http::serve_static(&mut stream, &req.method, &req.path, roots);
+    let _ = http::serve_static(&mut stream, &req.method, (&req.path, &req.query), roots);
 }
 
 /// Inbound WebSocket frame events emitted by [`read_ws_into`].

@@ -26,6 +26,8 @@ use crate::{
 };
 
 #[cfg(test)]
+mod reach_tests;
+#[cfg(test)]
 mod tests;
 
 /// PICKUP reserves f/F for the filter, hjkl for navigation, w/W for gear
@@ -54,17 +56,22 @@ pub(crate) struct Overflow {
     /// Only a marked pile needs a quantity in addition to its first id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     materials: Option<u32>,
+    /// A bag with marked things around it, which are part of the question.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    group: bool,
 }
 
 /// The legacy nearby list folds letter case. Give each explicit outcome
 /// its own replay key, keeping the old comma, id and dot unchanged.
-const GEAR_KEYS: [(char, PickupGear); 6] = [
+const GEAR_KEYS: [(char, PickupGear); 8] = [
     ('e', PickupGear::Wear),
     ('x', PickupGear::Wield),
     ('+', PickupGear::StowAndWield),
     ('-', PickupGear::DropAndWield),
     ('&', PickupGear::WearAndWield),
     ('_', PickupGear::Spill),
+    ('|', PickupGear::Hold),
+    ('~', PickupGear::Use),
 ];
 /// And one for each worn holster that takes the weapon, in their order.
 const HOLSTER_KEYS: [char; 6] = ['#', '%', '<', '>', '^', '$'];
@@ -73,6 +80,11 @@ fn holsters<'a>(world: &'a World<'_>) -> impl Iterator<Item = (char, u64)> + 'a 
     let held = world.weapon_instance().into_iter();
     let worn = held.flat_map(|held| world.worn_holsters_for(held));
     HOLSTER_KEYS.into_iter().zip(worn)
+}
+
+/// Whether one command takes a thing from where it lies.
+fn hand_reach(world: &World) -> bool {
+    world.in_wave(crt_core::gates::ITEMS_HAND_REACH)
 }
 
 pub(in crate::controls) fn recorded_gear(world: &World, key: char) -> Option<PickupGear> {
@@ -90,12 +102,20 @@ fn gear_record(world: &World, gear: PickupGear) -> Option<char> {
     GEAR_KEYS.iter().find(|p| p.1 == gear).map(|p| p.0)
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Answer {
+    Gear(PickupGear),
+    /// Opens the second question, about the weapon.
+    Dispose,
+    /// The bag without the things around it.
+    Alone,
+}
+
 /// An entry of either question.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct GearChoice {
     pub(crate) key: char,
-    /// None opens the second question, about the weapon.
-    pub(crate) gear: Option<PickupGear>,
+    pub(crate) answer: Answer,
     /// BN shows an impossible answer in grey.
     pub(crate) enabled: bool,
 }
@@ -111,9 +131,15 @@ impl Overflow {
     }
 
     /// Why the survivor cannot simply take it.
-    pub(crate) fn problem(self, world: &World, id: u64) -> Option<PickupProblem> {
+    pub(crate) fn problem(
+        self,
+        world: &World,
+        id: u64,
+        list: &PickupMenu,
+    ) -> Option<PickupProblem> {
         match self.materials {
             Some(amount) => world.material_problem(id, amount),
+            None if self.group => world.bag_problem(id, &list.things_of(world, id)),
             None => world.pickup_problem(id),
         }
     }
@@ -129,10 +155,10 @@ impl Overflow {
     /// `Character::dispose_item`, in their order.
     pub(crate) fn choices(self, world: &World, id: u64) -> Vec<GearChoice> {
         use PickupGear::*;
-        let Some(item) = world.instance(id) else {
+        let Some(item) = world.instance(id).or_else(|| world.cargo_item(id)) else {
             return vec![];
         };
-        if self.held != world.weapon_instance() || item.position != Some(self.at) {
+        if self.held != world.weapon_instance() || world.reach_square(id) != Some(self.at) {
             return vec![];
         }
         let stack = self
@@ -147,7 +173,7 @@ impl Overflow {
         };
         let choice = |key, gear| GearChoice {
             key,
-            gear: Some(gear),
+            answer: Answer::Gear(gear),
             enabled: can(gear),
         };
         let mut disposals = vec![
@@ -169,17 +195,26 @@ impl Overflow {
             return disposals;
         }
         let mut choices = Vec::new();
-        if self.materials.is_none() && world.armor_stats(item.kind).is_some() {
+        let wearable = world.armor_stats(item.kind).is_some() || world.has_sling(id);
+        if self.materials.is_none() && wearable {
             choices.push(choice('W', Wear));
         }
         choices.push(match self.held {
             Some(_) => GearChoice {
                 key: 'w',
-                gear: None,
+                answer: Answer::Dispose,
                 enabled: disposals.iter().any(|choice| choice.enabled),
             },
             None => choice('w', Wield),
         });
+        if self.group {
+            choices.push(GearChoice {
+                key: 'e',
+                answer: Answer::Alone,
+                enabled: world.pickup_problem(id).is_none()
+                    && matches!(world.pickup_preview(id), Outcome::PickedUp(_)),
+            });
+        }
         if self.materials.is_none() && world.filled_bucket(id) {
             choices.push(choice('s', Spill));
         }
@@ -196,6 +231,15 @@ impl Overflow {
         let mut choices = self.choices(world, id).into_iter();
         choices.find(|choice| choice.key == key && choice.enabled)
     }
+}
+
+/// What one move takes.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Batch {
+    Single,
+    Materials(u32),
+    /// A bag with its marked things.
+    Group,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
@@ -226,6 +270,26 @@ pub(crate) struct PickupRest {
     /// BN offers a swap only once.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     offered_swap: bool,
+    /// The bag has the item, and the hands or the body still wait for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    equip: Option<Equip>,
+}
+
+/// What the `w` or `W` of the list does with an item once it is in the bag.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Equip {
+    id: u64,
+    key: char,
+}
+
+impl Equip {
+    fn valid(self, world: &World) -> bool {
+        matches!(self.key, 'w' | 'W')
+            && world
+                .instance(self.id)
+                .is_some_and(|it| it.position.is_none() && !it.equipped)
+    }
 }
 
 impl PickupRest {
@@ -238,11 +302,19 @@ impl PickupRest {
     }
 
     pub(in crate::controls) fn valid(&self, world: &World) -> bool {
+        if let Some(equip) = self.equip {
+            return equip.valid(world) && self.list == PickupMenu::default();
+        }
         let menu = self.clone().menu();
         self.count() > 0
             && self.list.overflow.is_none()
             && self.list.valid(&menu, Mode::Nearby)
             && self.list.valid_source(&menu, world)
+    }
+
+    /// Whether everything is in the bag and only the hands or the body wait.
+    pub(in crate::controls) fn equips(&self) -> bool {
+        self.equip.is_some()
     }
 
     pub(in crate::controls) fn count(&self) -> u32 {
@@ -286,6 +358,24 @@ pub(crate) struct PickupRow<'a> {
     /// The same stack may span adjacent squares and cargo holds. Keep
     /// the original per-place groups for replaying partial transfers.
     parts: Vec<(Place, Vec<u64>)>,
+    /// The bag that these items were put down with. A bag names itself.
+    bag: Option<u64>,
+    /// The rows of the things around a bag and their units.
+    things: Vec<(u64, u32)>,
+    /// BN's mark before a thing that belongs to a bag.
+    pub(crate) tie: Option<Tie>,
+}
+
+/// How much of a group is marked.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Tie {
+    /// The bag with everything around it.
+    Whole,
+    /// The bag, but not everything.
+    Part,
+    /// Not the bag, so that this thing goes on its own.
+    Loose,
 }
 
 impl<'a> PickupRow<'a> {
@@ -463,7 +553,7 @@ impl PickupMenu {
                 !menu.editing && text.len() <= 1 && text.bytes().all(|b| LETTERS.contains(&b))
             })
             && (self.overflow.is_none()
-                || (matches!(self.source, Source::Ground | Source::Nearby)
+                || (matches!(self.source, Source::Ground | Source::Nearby | Source::Cargo)
                     && self.edge.is_none()
                     && menu.id.is_some_and(|id| self.marks.contains_key(&id))
                     && menu.filter.is_empty()
@@ -529,6 +619,7 @@ impl PickupMenu {
                     }
                     None => row.marked < world.item_units(row.item.id),
                 }
+                || (choice.group && self.things_of(world, row.item.id).is_empty())
                 || !choice.possible(world, row.item.id)
             {
                 return false;
@@ -542,8 +633,53 @@ impl PickupMenu {
             })
     }
 
+    /// The marked things around a bag, by item.
+    fn things_of(&self, world: &World, bag: u64) -> Vec<(u64, u32)> {
+        let Some(at) = world.instance(bag).and_then(|it| it.position) else {
+            return Vec::new();
+        };
+        let place = Place::Ground(at);
+        let bags = world.bag_groups(place);
+        let mut things = Vec::new();
+        for ids in world.pickup_groups(place) {
+            if ids[0] == bag || bags.get(&ids[0]) != Some(&bag) {
+                continue;
+            }
+            let mut left = self.marks.get(&ids[0]).copied().unwrap_or_default();
+            for id in ids {
+                let units = world.item_units(id).min(left);
+                if units == 0 {
+                    break;
+                }
+                things.push((id, units));
+                left -= units;
+            }
+        }
+        things
+    }
+
+    /// Take the marks from the things around a bag.
+    fn unmark_things(&mut self, world: &World, bag: u64) {
+        let Some(at) = world.instance(bag).and_then(|it| it.position) else {
+            return;
+        };
+        for (id, leader) in world.bag_groups(Place::Ground(at)) {
+            if leader == bag && id != bag {
+                self.marks.remove(&id);
+            }
+        }
+    }
+
     fn mark(&mut self, row: &PickupRow, mark: bool) {
         self.extended = None;
+        // BN `pick_up_from_items`: all things follow their bag, whole.
+        for &(id, units) in &row.things {
+            if mark {
+                self.marks.insert(id, units);
+            } else {
+                self.marks.remove(&id);
+            }
+        }
         if mark {
             let amount = std::mem::take(&mut self.quantity);
             self.marks.insert(
@@ -591,9 +727,7 @@ impl ItemMenu {
             }
         }
         // Category and the untranslated name keep row letters stable on F2.
-        rows.sort_by_cached_key(|row| {
-            let it = row.item;
-            let source = row.source(world);
+        let order = |source: &World, it: ItemInstance| {
             (
                 source
                     .inventory_category(it.id)
@@ -605,8 +739,56 @@ impl ItemMenu {
                     .to_owned(),
                 it.id,
             )
+        };
+        // The bags come first, each with its things after it.
+        rows.sort_by_cached_key(|row| {
+            let bag = row.bag.and_then(|id| world.instance(id));
+            (
+                bag.is_none(),
+                bag.map(|bag| order(world, bag)),
+                row.bag.is_some_and(|bag| bag != row.item.id),
+                order(row.source(world), row.item),
+            )
         });
+        Self::tie_groups(&mut rows);
         rows
+    }
+
+    /// Tell each bag about its things, and each thing how much is marked.
+    fn tie_groups(rows: &mut [PickupRow]) {
+        struct Group {
+            led: bool,
+            whole: bool,
+            things: Vec<(u64, u32)>,
+        }
+        let mut groups = BTreeMap::new();
+        for row in rows.iter() {
+            let Some(bag) = row.bag else { continue };
+            let group = groups.entry(bag).or_insert(Group {
+                led: false,
+                whole: true,
+                things: Vec::new(),
+            });
+            if bag == row.item.id {
+                group.led = row.marked > 0;
+            } else {
+                group.whole &= row.marked == row.units;
+                group.things.push((row.item.id, row.units));
+            }
+        }
+        for row in rows {
+            let Some(bag) = row.bag else { continue };
+            let group = &groups[&bag];
+            if bag == row.item.id {
+                row.things = group.things.clone();
+            } else {
+                row.tie = Some(match (group.led, group.whole) {
+                    (true, true) => Tie::Whole,
+                    (true, false) => Tie::Part,
+                    (false, _) => Tie::Loose,
+                });
+            }
+        }
     }
 
     /// BN pops selected rows from the back. Honor that order when stacks
@@ -651,8 +833,14 @@ impl ItemMenu {
             ) {
                 continue;
             }
-            for ids in world.place_groups(place) {
+            // The list across a map boundary shows single things only.
+            let (bags, groups) = match edge {
+                Some(_) => (BTreeMap::new(), world.place_groups(place)),
+                None => (world.bag_groups(place), world.pickup_groups(place)),
+            };
+            for ids in groups {
                 let id = ids[0];
+                let bag = bags.get(&id).copied();
                 let Some(item) = world.instance(id).or_else(|| world.cargo_item(id)) else {
                     continue;
                 };
@@ -664,7 +852,9 @@ impl ItemMenu {
                     continue;
                 }
                 if let Some(stack) = rows[first..].iter_mut().find(|row| {
-                    world.same_item_stack(row.item.id, id)
+                    bag.is_none()
+                        && row.bag.is_none()
+                        && world.same_item_stack(row.item.id, id)
                         && world.foreign_item(row.item.id) == world.foreign_item(id)
                 }) {
                     stack.units = stack.units.saturating_add(units);
@@ -676,6 +866,9 @@ impl ItemMenu {
                         units,
                         marked: menu.marks.get(&id).copied().unwrap_or_default(),
                         parts: vec![(place, ids)],
+                        bag,
+                        things: Vec::new(),
+                        tie: None,
                     });
                 }
             }
@@ -1118,7 +1311,7 @@ impl Session<'_> {
             &mut pickup,
             item.position,
             false,
-            None,
+            Batch::Single,
         )
     }
 
@@ -1131,9 +1324,14 @@ impl Session<'_> {
         pending: &mut PickupMenu,
         target: Option<Point>,
         offered_swap: bool,
-        materials: Option<u32>,
+        batch: Batch,
     ) -> bool {
         let world = &self.mission.world;
+        let materials = match batch {
+            Batch::Materials(amount) => Some(amount),
+            _ => None,
+        };
+        let several = batch != Batch::Single;
         let choice = Overflow {
             at: world
                 .instance(id)
@@ -1142,8 +1340,9 @@ impl Session<'_> {
             held: world.weapon_instance(),
             disposing: false,
             materials,
+            group: batch == Batch::Group,
         };
-        let Some(problem) = choice.problem(world, id) else {
+        let Some(problem) = choice.problem(world, id, pending) else {
             return false;
         };
         if !choice.possible(world, id) {
@@ -1163,10 +1362,10 @@ impl Session<'_> {
                         &format!("Can't stash {en} while it's not empty"),
                     )
                 }
-                PickupProblem::TooHeavy if materials.is_some() => {
+                PickupProblem::TooHeavy if several => {
                     Message::new(Tone::Warn, "너무 무겁습니다.", "It is too heavy.")
                 }
-                PickupProblem::NoRoom if equips || materials.is_some() => Message::new(
+                PickupProblem::NoRoom if equips || several => Message::new(
                     Tone::Warn,
                     "수납 공간이 부족하고 장비할 수도 없습니다.",
                     "You have no room to store or equip that item.",
@@ -1204,12 +1403,108 @@ impl Session<'_> {
         if !matches!(world.pickup_equip_preview(id, gear), Outcome::Wielded(_)) {
             return Ok(());
         }
-        let record = gear_record(world, gear).context("unrecorded gear")?;
+        self.reach_for(id, gear).map(|_| ())
+    }
+
+    /// Take an item from where it lies in one command, so that nothing comes
+    /// between the pickup and what follows. True if the survivor slept.
+    pub(in crate::controls) fn reach_for(&mut self, id: u64, gear: PickupGear) -> Result<bool> {
+        let record = gear_record(&self.mission.world, gear).context("unrecorded gear")?;
+        self.cancel();
         self.mode = Mode::Nearby;
         self.menu.id = Some(id);
         self.request_item(record, Action::EquipPickup(id, gear))?;
-        self.settle()?;
-        Ok(())
+        self.settle()
+    }
+
+    /// BN `pick_one_up` with a preferred option: `w` and `W` of the list bring
+    /// the item straight into the hands or onto the body. False leaves it to
+    /// a pickup and a change of gear, one after the other. BN takes everything
+    /// around a bag along when it goes on the body or into the hands.
+    fn equip_from_list(&mut self, key: char, row: &PickupRow) -> Result<bool> {
+        let world = &self.mission.world;
+        let id = row.item.id;
+        let at = world.reach_square(id);
+        let Some(at) = at.filter(|_| row.edge.is_none() && hand_reach(world)) else {
+            return Ok(false);
+        };
+        let held = world.weapon_instance();
+        let gear = match (key, held) {
+            ('W', _) => PickupGear::Wear,
+            (_, None) => PickupGear::Wield,
+            (_, Some(_)) => PickupGear::StowAndWield,
+        };
+        // BN takes the item with all of its charges.
+        let pile = match &row.parts[..] {
+            [(Place::Ground(_), ids), ..] if key == 'w' && ids.len() > 1 => {
+                let units = ids.iter().map(|&id| world.item_units(id));
+                let units = units.fold(0, u32::saturating_add);
+                world.takes_as_pile(id, units).then_some(units)
+            }
+            _ => None,
+        };
+        let ready = match pile {
+            Some(amount) => world.material_wield_choices(id, amount).contains(&gear),
+            None => matches!(
+                world.pickup_equip_preview(id, gear),
+                Outcome::Worn(_) | Outcome::Wielded(_)
+            ),
+        };
+        if key == 'w' && held.is_some() {
+            let question = Overflow {
+                at,
+                held,
+                disposing: true,
+                materials: pile,
+                group: !row.things.is_empty(),
+            };
+            if !question.possible(world, id) {
+                return Ok(false);
+            }
+            // A drink in the hands first needs another place.
+            if self.ask_to_dispose(look::Next::Pickup(id)) {
+                return Ok(true);
+            }
+            if !ready {
+                // The bag has no room for the weapon: ask where it goes.
+                let units = pile.unwrap_or_else(|| self.mission.world.item_units(id));
+                let menu = &mut self.menu;
+                menu.id = Some(id);
+                menu.filter.clear();
+                let pick = menu.pickup.as_mut().context("no pickup list")?;
+                pick.marks = BTreeMap::from([(id, units)]);
+                pick.marks.extend(row.things.iter().copied());
+                pick.quantity = 0;
+                pick.overflow = Some(question);
+                return Ok(true);
+            }
+        }
+        match pile.filter(|_| ready) {
+            _ if ready && !row.things.is_empty() => {
+                let record = gear_record(&self.mission.world, gear);
+                self.cancel();
+                self.take_bag(id, &row.things, record)?;
+            }
+            Some(amount) => {
+                self.cancel();
+                self.wield_pile(id, amount, if held.is_some() { '1' } else { 'w' })?;
+            }
+            None if ready => {
+                self.reach_for(id, gear)?;
+            }
+            None => {}
+        }
+        Ok(ready)
+    }
+
+    /// The command that takes this amount of a pile in hand.
+    fn wield_pile(&mut self, first: u64, amount: u32, key: char) -> Result<()> {
+        let row = transfer::item_row(first).context("unaddressable stack")?;
+        let deed = Deed::Text {
+            field: transfer::MATERIAL_WIELD.into(),
+            text: format!("{amount} {key}"),
+        };
+        self.perform(&transfer::PANEL, row, deed).map(|_| ())
     }
 
     fn pickup_overflow_key(&mut self, key: char) -> Result<()> {
@@ -1221,28 +1516,45 @@ impl Session<'_> {
             .as_ref()
             .and_then(|p| p.overflow)
             .context("no capacity question")?;
-        let Some(gear) = choice
+        let answer = choice
             .answer(world, id, key)
             .context("unavailable pickup choice")?
-            .gear
-        else {
-            // A drink in the hands first needs another place.
-            if self.ask_to_dispose(look::Next::Pickup(id)) {
+            .answer;
+        let gear = match answer {
+            Answer::Gear(gear) => Some(gear),
+            Answer::Alone => None,
+            Answer::Dispose => {
+                // A drink in the hands first needs another place.
+                if self.ask_to_dispose(look::Next::Pickup(id)) {
+                    return Ok(());
+                }
+                self.menu.pickup.as_mut().unwrap().overflow = Some(Overflow {
+                    disposing: true,
+                    ..choice
+                });
                 return Ok(());
             }
-            self.menu.pickup.as_mut().unwrap().overflow = Some(Overflow {
-                disposing: true,
-                ..choice
-            });
-            return Ok(());
         };
-        let record = gear_record(world, gear).context("unrecorded gear")?;
+        let (record, action) = match gear {
+            Some(gear) => (
+                gear_record(world, gear).context("unrecorded gear")?,
+                Action::EquipPickup(id, gear),
+            ),
+            None => ('.', Action::Pickup(id)),
+        };
         let at = world.player();
         let zone = world.active_zone().to_owned();
         let (look, start) = (Look::new(world), world.elapsed_moves());
         let mut pending = self.menu.clone();
         let pick = pending.pickup.as_mut().unwrap();
         pick.overflow = None;
+        let mut things = Vec::new();
+        if choice.group {
+            if gear.is_some() {
+                things = pick.things_of(world, id);
+            }
+            pick.unmark_things(world, id);
+        }
         let units = world.item_units(id);
         let taken = choice.materials.unwrap_or(units);
         let remaining = pick
@@ -1270,24 +1582,19 @@ impl Session<'_> {
         let more = !pick.marks.is_empty();
         self.cancel();
         let slept = if let Some(amount) = choice.materials {
-            let row = transfer::item_row(id).context("unaddressable stack")?;
             let key = match gear {
-                PickupGear::WearAndWield | PickupGear::HolsterAndWield(_) => record,
+                Some(PickupGear::WearAndWield | PickupGear::HolsterAndWield(_)) => record,
                 _ => key,
             };
-            self.perform(
-                &transfer::PANEL,
-                row,
-                Deed::Text {
-                    field: transfer::MATERIAL_WIELD.into(),
-                    text: format!("{amount} {key}"),
-                },
-            )?;
+            self.wield_pile(id, amount, key)?;
+            self.mission.world.passed_out()
+        } else if !things.is_empty() {
+            self.take_bag(id, &things, Some(record))?;
             self.mission.world.passed_out()
         } else {
             self.mode = Mode::Nearby;
             self.menu.id = Some(id);
-            self.request_item(record, Action::EquipPickup(id, gear))?;
+            self.request_item(record, action)?;
             self.settle()?
         };
         let world = &self.mission.world;
@@ -1311,6 +1618,7 @@ impl Session<'_> {
                 at: pending.pickup_at,
                 list: pending.pickup.context("no pickup list")?,
                 offered_swap: true,
+                equip: None,
             };
             let ignored = BTreeSet::new();
             let again = self.heed_pickup((look, start), &ignored, None, rest.clone(), true);
@@ -1330,6 +1638,9 @@ impl Session<'_> {
         rest: PickupRest,
         ignored: &BTreeSet<Distraction>,
     ) -> Result<()> {
+        if let Some(Equip { id, key }) = rest.equip {
+            return self.equip_picked(id, key);
+        }
         let offered_swap = rest.offered_swap;
         self.open_rest(rest);
         self.collect_remaining(None, offered_swap, ignored)
@@ -1358,16 +1669,26 @@ impl Session<'_> {
         (look, start): (Look, u64),
         ignored: &BTreeSet<Distraction>,
         gear: Option<char>,
-        rest: PickupRest,
+        mut rest: PickupRest,
         whole: bool,
     ) -> Option<bool> {
+        // The bag has the item. Ask about the hands or the body.
+        let equips = rest.equip.is_some_and(|it| it.valid(&self.mission.world))
+            && whole
+            && hand_reach(&self.mission.world);
+        if equips {
+            rest.list = PickupMenu::default();
+            rest.at = None;
+        } else {
+            rest.equip = None;
+        }
         match self.heed(&look, start, ignored) {
             Heed::Calm | Heed::Ignored if whole => return None,
             Heed::Ignored if gear.is_none() => {
                 self.open_rest(rest);
                 return Some(true);
             }
-            Heed::Ask(kind, reason) if gear.is_none() => {
+            Heed::Ask(kind, reason) if gear.is_none() || equips => {
                 let rest = Rest::Pickup(rest);
                 self.ask_about_rest((kind, reason), Task::PickUp, ignored.clone(), rest);
             }
@@ -1390,13 +1711,17 @@ impl Session<'_> {
         ignored: &BTreeSet<Distraction>,
     ) -> Result<bool> {
         let world = &self.mission.world;
-        let rows = if let Some(key) = gear {
+        let mut rows = if let Some(key) = gear {
             let mut row = self
                 .menu
                 .pickup_rows(world)
                 .into_iter()
                 .find(|row| self.menu.id.map_or(true, |id| id == row.item.id))
                 .context("pick an item to equip")?;
+            if self.equip_from_list(key, &row)? {
+                return Ok(false);
+            }
+            let world = &self.mission.world;
             let preview = row
                 .source(world)
                 .pickup_gear_preview(row.parts[0].0, row.item.id);
@@ -1404,15 +1729,7 @@ impl Session<'_> {
                 (key, preview),
                 ('w', Outcome::Wielded(_)) | ('W', Outcome::Worn(_))
             ) {
-                let (ko, en) = if key == 'W' {
-                    ("이 물품은 착용할 수 없습니다.", "You can't wear that item.")
-                } else {
-                    (
-                        "이 물품은 손에 들 수 없습니다.",
-                        "You can't wield that item.",
-                    )
-                };
-                self.notice = Some(Notice::Kept(Message::new(Tone::Warn, ko, en)));
+                self.refuse_gear(key);
                 return Ok(false);
             }
             row.marked = row.source(world).item_units(row.item.id);
@@ -1424,19 +1741,82 @@ impl Session<'_> {
             self.leave_pickup();
             return Ok(false);
         }
+        let world = &self.mission.world;
         let asks = self.asks_about_transfers();
         let here = world.player();
         let zone = world.active_zone().to_owned();
         let mut pending = self.menu.pickup.take().expect("open pickup list");
         let target = self.menu.pickup_at;
         self.cancel();
+        let led: BTreeMap<_, _> = rows
+            .iter()
+            .filter(|row| row.bag == Some(row.item.id))
+            .map(|row| {
+                let bag = row.item.id;
+                (bag, pending.things_of(&self.mission.world, bag))
+            })
+            .filter(|(_, things)| !things.is_empty())
+            .collect();
+        // They go with their bag and not in a move of their own.
+        rows.retain(|row| {
+            row.bag == Some(row.item.id) || !row.bag.is_some_and(|bag| led.contains_key(&bag))
+        });
         let count = rows.len();
         for (index, row) in rows.into_iter().enumerate() {
+            if let Some(things) = led.get(&row.item.id) {
+                let bag = row.item.id;
+                let world = &self.mission.world;
+                if world.player() != here
+                    || world.active_zone() != zone
+                    || self.mission.phase.finished()
+                    || self.mode != Mode::Move
+                    || world.hp() == 0
+                    || !self.lessons.is_empty()
+                    || !(transfer::PANEL.available)(self)
+                {
+                    return Ok(false);
+                }
+                if self.ask_pickup_capacity(
+                    bag,
+                    1,
+                    &mut pending,
+                    target,
+                    offered_swap,
+                    Batch::Group,
+                ) {
+                    return Ok(false);
+                }
+                let world = &self.mission.world;
+                let before = (Look::new(world), world.elapsed_moves());
+                pending.marks.remove(&bag);
+                pending.unmark_things(world, bag);
+                self.take_bag(bag, things, None)?;
+                if self.mission.world.passed_out()
+                    || !matches!(self.mission.last, Some((Outcome::PickedUp(_), _)))
+                {
+                    return Ok(false);
+                }
+                if index + 1 < count {
+                    let rest = PickupRest {
+                        list: pending.clone(),
+                        at: target,
+                        offered_swap,
+                        equip: None,
+                    };
+                    let again = self.heed_pickup(before, ignored, None, rest, true);
+                    if let Some(again) = again {
+                        return Ok(again);
+                    }
+                }
+                continue;
+            }
             pending.marks.remove(&row.item.id);
             let follow_up = index + 1 < count || gear.is_some();
             let mut remaining = row.marked;
             let stack = row.parts.clone();
             let edge = row.edge.as_ref().map(|&(dir, _)| dir);
+            let id = row.item.id;
+            let equip = gear.map(|key| Equip { id, key });
             // The selection without what the bag holds by now.
             let rest = |world: &World, list: &PickupMenu, remaining: u32| {
                 let mut list = list.clone();
@@ -1449,6 +1829,7 @@ impl Session<'_> {
                     list,
                     at: target,
                     offered_swap,
+                    equip,
                 }
             };
             for (place, ids) in row.parts {
@@ -1514,11 +1895,14 @@ impl Session<'_> {
                     && matches!(place, Place::Ground(_))
                     && (transfer::PANEL.available)(self)
                 {
-                    world.pickup_material_preview(&ids[..selected], amount)
+                    let pile = &ids[..selected];
+                    world
+                        .pickup_material_preview(pile, amount)
+                        .or_else(|| world.pile_refusal(pile, amount))
                 } else {
                     None
                 };
-                if stack.is_some() && !world.place_groups(place).contains(&ids) {
+                if stack.is_some() && !world.pickup_groups(place).contains(&ids) {
                     return Ok(false);
                 }
                 match stack {
@@ -1553,7 +1937,7 @@ impl Session<'_> {
                             &mut pending,
                             target,
                             offered_swap,
-                            Some(amount),
+                            Batch::Materials(amount),
                         );
                         return Ok(false);
                     }
@@ -1563,10 +1947,11 @@ impl Session<'_> {
                     // The transfer action already handles split charges and
                     // cargo, keeping their contents and ids through a reload.
                     let id = *ids.last().unwrap();
-                    let group = world
-                        .place_groups(place)
-                        .into_iter()
-                        .find(|g| g.first() == ids.first());
+                    let groups = match asks {
+                        true => world.pickup_groups(place),
+                        false => world.place_groups(place),
+                    };
+                    let group = groups.into_iter().find(|g| g.first() == ids.first());
                     if group.as_ref() != Some(&ids) || !(transfer::PANEL.available)(self) {
                         return Ok(false);
                     }
@@ -1631,7 +2016,7 @@ impl Session<'_> {
                                 &mut pending,
                                 target,
                                 offered_swap,
-                                None,
+                                Batch::Single,
                             )
                         {
                             return Ok(false);
@@ -1667,15 +2052,51 @@ impl Session<'_> {
         Ok(false)
     }
 
+    fn refuse_gear(&mut self, key: char) {
+        let (ko, en) = if key == 'W' {
+            ("이 물품은 착용할 수 없습니다.", "You can't wear that item.")
+        } else {
+            (
+                "이 물품은 손에 들 수 없습니다.",
+                "You can't wield that item.",
+            )
+        };
+        self.notice = Some(Notice::Kept(Message::new(Tone::Warn, ko, en)));
+    }
+
+    /// Take a bag and the things around it in one move. More of them than one
+    /// record holds stay where they are, and the log says so.
+    fn take_bag(&mut self, bag: u64, things: &[(u64, u32)], gear: Option<char>) -> Result<()> {
+        let row = transfer::item_row(bag).context("unaddressable bag")?;
+        let mut now = things.len();
+        let deed = loop {
+            match self.bag_pickup(&things[..now], gear) {
+                Some(deed) => break deed,
+                None => now /= 2,
+            }
+        };
+        self.perform(&transfer::PANEL, row, deed)?;
+        if now < things.len() {
+            let left = things[now..].iter().map(|&(_, units)| units);
+            self.observe_message(left_behind(left.fold(0, u32::saturating_add), None));
+        }
+        Ok(())
+    }
+
     /// BN `item::obtain`: the chosen item leaves the ground first. The
-    /// history has the two commands of a pickup and of what follows. False
-    /// if a question or an event came between them.
+    /// history has the two commands of a pickup and of what follows. BN gives
+    /// the moves of the pickup back. False if a question or an event came
+    /// between them.
     fn take_from_ground(&mut self, id: u64) -> Result<bool> {
-        self.cancel();
-        self.mode = Mode::Nearby;
-        self.menu.id = Some(id);
-        self.request_item('.', Action::Pickup(id))?;
-        let slept = self.settle()?;
+        let slept = if hand_reach(&self.mission.world) {
+            self.reach_for(id, PickupGear::Use)?
+        } else {
+            self.cancel();
+            self.mode = Mode::Nearby;
+            self.menu.id = Some(id);
+            self.request_item('.', Action::Pickup(id))?;
+            self.settle()?
+        };
         let taken = |outcome: &Outcome| {
             matches!(
                 outcome,
@@ -1694,9 +2115,18 @@ impl Session<'_> {
                 .is_some_and(|it| it.position.is_none()))
     }
 
-    pub(super) fn wield_from_ground(&mut self, id: u64) -> Result<()> {
-        // Without room in the bag it goes straight into the empty hands.
+    /// The `w` of BN for what lies in reach, also in the cargo of a vehicle.
+    pub(in crate::controls) fn wield_from_ground(&mut self, id: u64) -> Result<()> {
         let world = &self.mission.world;
+        if hand_reach(world) {
+            // A drink in the hands first needs another place.
+            let next = look::Next::Hold(id);
+            if !self.ask_to_dispose(next.clone()) && !self.ask_to_draw(id, next) {
+                self.reach_for(id, PickupGear::Hold)?;
+            }
+            return Ok(());
+        }
+        // Without room in the bag it goes straight into the empty hands.
         let stays = !matches!(
             world.pickup_preview(id),
             Outcome::PickedUp(_) | Outcome::Wielded(_)
@@ -1734,7 +2164,7 @@ impl Session<'_> {
         let world = &self.mission.world;
         let change = match key {
             'w' => world.wield_change(id),
-            _ => world.gear_change(id),
+            _ => world.dress_change(id),
         };
         if !self.mission.phase.finished()
             && self.mode == Mode::Move
@@ -1745,7 +2175,8 @@ impl Session<'_> {
         {
             let (key, action) = match change == world.gear_change(id) {
                 true => ('e', Action::ToggleInstance(id)),
-                false => ('x', Action::Wield(id)),
+                false if key == 'w' => ('x', Action::Wield(id)),
+                false => ('&', Action::Wear(id)),
             };
             self.mode = Mode::Carried;
             self.menu.id = Some(id);

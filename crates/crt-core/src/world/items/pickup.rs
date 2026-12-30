@@ -40,14 +40,44 @@ impl World<'_> {
         .then_some(PickupProblem::NoRoom)
     }
 
+    /// Whether BN takes this item from where it lies straight into the hands,
+    /// onto the body or into use. Older games ask first why it does not fit.
+    fn taken_directly(&self, id: u64) -> bool {
+        self.in_wave(gates::ITEMS_HAND_REACH)
+            && self.hp > 0
+            && self.instance(id).is_some_and(|it| {
+                it.position.is_some_and(|at| self.can_pick_up_at(at))
+                    && !(self.limited_inventory() && self.needs_container(it.kind))
+            })
+    }
+
     /// Check the live physical item again on confirmation and replay.
     pub fn pickup_equip_preview(&self, id: u64, gear: PickupGear) -> Outcome {
+        let outcome = self.equip_preview(id, gear);
+        match gear {
+            PickupGear::Hold => {
+                self.with_whole_pile(id, outcome, |view| view.equip_preview(id, gear))
+            }
+            _ => outcome,
+        }
+    }
+
+    fn equip_preview(&self, id: u64, gear: PickupGear) -> Outcome {
         use PickupGear::*;
-        if self.pickup_problem(id).is_none() {
+        if let Some(laid) = self.with_cargo_laid(id) {
+            return laid.equip_preview(id, gear);
+        }
+        // The things around a bag can be the problem, not the bag.
+        let asks = self.pickup_problem(id).is_some()
+            || self.leads_group(id) && matches!(self.pickup_preview(id), Outcome::PickedUp(_));
+        if !self.taken_directly(id) && (matches!(gear, Hold | Use) || !asks) {
             return Outcome::Blocked;
         }
         let it = self.instance(id).expect("reachable pickup");
         let kind = it.kind;
+        if gear == Use {
+            return self.pickup_preview(id);
+        }
         if gear == Spill {
             // BN asks only for the room: the weight goes with the contents.
             let load = self.load();
@@ -61,7 +91,8 @@ impl World<'_> {
             };
         }
         if gear == Wear {
-            return if self.can_put_on(kind) && !self.incompatible_gear(it) {
+            let clash = self.incompatible_gear(it) && !self.has_sling(id);
+            return if self.can_put_on(id, kind) && !clash {
                 Outcome::Worn(kind)
             } else {
                 Outcome::Blocked
@@ -77,7 +108,11 @@ impl World<'_> {
             return Outcome::HandsBusy;
         }
         let ready = match (gear, self.weapon_instance()) {
-            (Wield, None) => true,
+            (Hold, Some(old)) => match self.gear_change(old) {
+                Outcome::Stowed(_) => true,
+                refused => return refused,
+            },
+            (Wield | Hold, None) => true,
             (StowAndWield, Some(old)) => matches!(self.gear_change(old), Outcome::Stowed(_)),
             (DropAndWield, Some(old)) => {
                 self.can_drop_at(self.player)
@@ -88,7 +123,7 @@ impl World<'_> {
             (WearAndWield, Some(old)) => {
                 let kind = self.instance(old).expect("held item").kind;
                 // What the survivor wears then can take up a hand.
-                self.can_put_on(kind) && {
+                self.can_put_on(old, kind) && {
                     let mut next = self.clone();
                     next.wear_held(old);
                     next.hands_denial(it).is_none()
@@ -106,10 +141,10 @@ impl World<'_> {
         }
     }
 
-    fn can_put_on(&self, kind: Item) -> bool {
-        self.armor_stats(kind)
-            .is_some_and(|armor| self.free_armor_slot(kind, armor))
-            && self.wear_denial_of(kind).is_none()
+    fn can_put_on(&self, id: u64, kind: Item) -> bool {
+        self.armor_instance_stats(id)
+            .is_some_and(|armor| self.free_armor_slot_for(id, kind, armor))
+            && self.wear_denial_for(id, kind).is_none()
             && !self.wool_allergy_blocks(kind)
     }
 
@@ -132,8 +167,13 @@ impl World<'_> {
         }
     }
 
-    /// What [`crate::Action::Wear`] does with the garment in the hands.
+    /// What [`crate::Action::Wear`] does with the garment in the hands. A gun
+    /// on a strap goes on from the bag too, and comes off again: the shortcut
+    /// takes it in hand.
     pub fn wear_change(&self, id: u64) -> Outcome {
+        if self.has_sling(id) && !self.uses_held(id) {
+            return self.sling_change(id);
+        }
         let Some(it) = self.instance(id).filter(|_| self.uses_held(id)) else {
             return Outcome::Blocked;
         };
@@ -146,18 +186,66 @@ impl World<'_> {
             next.items.equip_weapon(None);
             return next.gear_change(id);
         }
-        if self.wear_denial(id).is_some() || !self.can_put_on(it.kind) {
+        if !self.can_put_on(id, it.kind) {
             return Outcome::Blocked;
         }
-        let armor = self.armor_stats(it.kind).expect("checked garment");
+        let armor = self.armor_instance_stats(id).expect("checked garment");
         if self.limited_inventory() && !self.fits_equipment(None, &self.wearing(id, armor), None) {
             return Outcome::NoStorage;
         }
         Outcome::Worn(it.kind)
     }
 
+    fn sling_change(&self, id: u64) -> Outcome {
+        let carried = |it: &ItemInstance| self.hp > 0 && it.position.is_none();
+        let Some(it) = self.instance(id).filter(carried) else {
+            return Outcome::Blocked;
+        };
+        let (worn, outcome) = if it.equipped {
+            (self.items.worn.without(id), Outcome::Removed(it.kind))
+        } else if let Some(armor) = self
+            .armor_instance_stats(id)
+            .filter(|_| self.can_put_on(id, it.kind))
+        {
+            (self.wearing(id, armor), Outcome::Worn(it.kind))
+        } else {
+            return Outcome::Blocked;
+        };
+        if self.limited_inventory() && !self.fits_equipment(self.weapon_instance(), &worn, None) {
+            return Outcome::NoStorage;
+        }
+        outcome
+    }
+
+    /// The action that puts this on or takes it off, whatever holds it now.
+    pub fn dressing(&self, id: u64) -> crate::Action {
+        let held = self.uses_held(id)
+            && self
+                .instance(id)
+                .is_some_and(|it| self.goes_on_body(it.kind));
+        if held || self.has_sling(id) {
+            crate::Action::Wear(id)
+        } else {
+            crate::Action::ToggleInstance(id)
+        }
+    }
+
+    /// What [`World::dressing`] does.
+    pub fn dress_change(&self, id: u64) -> Outcome {
+        match self.dressing(id) {
+            crate::Action::Wear(id) => self.wear_change(id),
+            _ => self.gear_change(id),
+        }
+    }
+
     pub(in crate::world) fn wear_from_hand(&mut self, id: u64, cost: &mut u32) -> Outcome {
         let outcome = self.wear_change(id);
+        if !self.uses_held(id) {
+            if matches!(outcome, Outcome::Worn(_)) {
+                *cost = self.pickup_wear_moves(self.instance(id).expect("strapped gun"));
+            }
+            return self.change_gear(id, outcome);
+        }
         if matches!(outcome, Outcome::Worn(_)) {
             #[cfg(feature = "lua")]
             if !self.lua_try_wear(id) {
@@ -181,8 +269,7 @@ impl World<'_> {
         if self.stow_spills(id) {
             self.empty_bucket(id);
         }
-        let kind = self.instance(id).expect("held item").kind;
-        let armor = self.armor_stats(kind).expect("checked garment");
+        let armor = self.armor_instance_stats(id).expect("checked garment");
         self.items.isolate(id);
         self.items.equip_weapon(None);
         self.items.worn = self.wearing(id, armor);
@@ -194,7 +281,7 @@ impl World<'_> {
     /// encumbrance of the covered body parts.
     fn pickup_wear_moves(&self, it: ItemInstance) -> u32 {
         let handling = f64::from(self.handling_moves(it));
-        let moves = match self.armor_profile(it.kind).map(|p| p.layer) {
+        let moves = match self.armor_instance_profile(it.id).map(|p| p.layer) {
             Some(ArmorLayer::Underwear) => handling * 1.5,
             Some(ArmorLayer::Waist | ArmorLayer::Outer) => handling / 1.5,
             Some(ArmorLayer::Belted) => handling / 2.,
@@ -214,6 +301,37 @@ impl World<'_> {
         gear: PickupGear,
         cost: &mut u32,
     ) -> Outcome {
+        if gear == PickupGear::Hold {
+            if let Some(mut next) = self.with_pile(id) {
+                let outcome = next.equip_pickup(id, gear, cost);
+                // Nothing joins if the hands stay as they are.
+                if matches!(outcome, Outcome::Wielded(_)) {
+                    *self = next;
+                }
+                return outcome;
+            }
+        }
+        let Some(hold) = self.cargo_hold(id) else {
+            return self.equip_from_ground(id, gear, cost);
+        };
+        let slot = self.pickup_equip_preview(id, gear);
+        if !matches!(
+            slot,
+            Outcome::Worn(_) | Outcome::Wielded(_) | Outcome::PickedUp(_)
+        ) || !self.lay_cargo(id, hold.vehicle)
+        {
+            return slot;
+        }
+        let outcome = self.equip_from_ground(id, gear, cost);
+        if self.instance(id).is_some_and(|it| it.position.is_some()) {
+            // A script refused the change of gear: nothing has moved.
+            self.shelve_upright(id);
+            self.list_in_hold(id, hold.vehicle, hold.part);
+        }
+        outcome
+    }
+
+    fn equip_from_ground(&mut self, id: u64, gear: PickupGear, cost: &mut u32) -> Outcome {
         let slot = self.pickup_equip_preview(id, gear);
         if !matches!(
             slot,
@@ -223,11 +341,19 @@ impl World<'_> {
         }
         let stowed = self
             .weapon_instance()
-            .filter(|_| gear == PickupGear::StowAndWield);
+            .filter(|_| matches!(gear, PickupGear::StowAndWield | PickupGear::Hold));
         let disposal = self.disposal_moves(gear).unwrap_or(0);
         let extra = match gear {
             PickupGear::Wear => self.pickup_wear_moves(self.instance(id).expect("checked garment")),
             PickupGear::Wield => 0,
+            PickupGear::Hold => {
+                *cost = self.hand_moves(id, slot).unwrap_or(*cost);
+                0
+            }
+            PickupGear::Use => {
+                *cost = 0;
+                0
+            }
             PickupGear::Spill => {
                 self.empty_bucket(id);
                 0
@@ -273,6 +399,7 @@ impl World<'_> {
         self.finish_pickup(id, slot, matches!(slot, Outcome::Wielded(_)));
         if let Some(old) = stowed {
             self.spill_stowed(old);
+            self.part_pile(old);
         }
         slot
     }

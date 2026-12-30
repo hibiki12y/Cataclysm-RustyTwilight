@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use super::travel::{adjacent, edge};
 use super::{valid_id, Abs, BnSave, Nearby, Point, World, SIDE, SUB};
 use crate::{
-    mapgen::{builtin_section, late_section, open_ground, Neighbors, Spawn, SpawnKind},
+    mapgen::{builtin_section, late_section, open_ground, LabRules, Neighbors, Spawn, SpawnKind},
     overmap::{Vertical, SECTOR_SIZE},
     random::Random,
     world::{gates, items::Items, zones::Zone, WorldNews},
@@ -61,6 +61,9 @@ pub(in crate::world) struct Atlas {
     /// The halls of the Central Lab, which an older import left as open ground.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     central_lab: bool,
+    /// Every room of the laboratories, which an older import does not have.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    lab_rooms: bool,
     /// Overmap x, overmap y and height, with pairs of an id and a length.
     layers: Vec<(Abs, Vec<(u16, u16)>)>,
     /// Areas that BN saved and that no path links to the imported ones.
@@ -104,7 +107,18 @@ impl Atlas {
         self.subways = self.has_subways();
         self.scenario_tiles = true;
         self.central_lab = self.has_central_lab();
+        self.lab_rooms = true;
         Ok(())
+    }
+
+    fn lab_rules(&self) -> LabRules {
+        if self.lab_rooms {
+            LabRules::Beside
+        } else if self.central_lab {
+            LabRules::Whole
+        } else {
+            LabRules::Plain
+        }
     }
 
     fn has_subways(&self) -> bool {
@@ -268,8 +282,9 @@ fn section<'a>(
             }
         }
     }
-    if atlas.central_lab && late_section(base) {
-        if let Ok(drawn) = maps.scenario_tile(data, id, &around, (seed, at[2]), true) {
+    let labs = atlas.lab_rules();
+    if labs >= LabRules::Whole && late_section(base) {
+        if let Ok(drawn) = maps.scenario_tile(data, id, &around, (seed, at[2]), labs) {
             return Ok((drawn, None));
         }
     }
@@ -284,7 +299,6 @@ fn section<'a>(
         }
     }
     if atlas.scenario_tiles {
-        let labs = atlas.central_lab;
         if let Ok(drawn) = maps.scenario_tile(data, id, &around, (seed, at[2]), labs) {
             return Ok((drawn, None));
         }

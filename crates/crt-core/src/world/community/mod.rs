@@ -11,6 +11,7 @@ pub use steal::{Pocketed, Steal};
 mod back_bay;
 mod bile;
 mod body;
+mod bottles;
 mod build;
 pub use body::{
     Affliction, Aim, AllyRule, Ammo, Engagement, Errand, Parts, PickupRule, Power, Profile,
@@ -109,6 +110,7 @@ pub use refuge::{Refuge, REFUGEE_MISSION};
 pub(in crate::world) use terminal::ANALYZER_GUARD;
 pub use terminal::{Analyzer, AnalyzerResult};
 mod trade;
+pub use bottles::Bottle;
 pub use trade::{Deal, Quote, Refusal};
 mod turns;
 mod webs;
@@ -767,7 +769,8 @@ impl World<'_> {
             // BN gives a shop the goods of its group and nothing else.
             let restocks = self.in_wave(super::gates::NPC_TRADE_RESTOCK);
             let shop = restocks && group.is_some_and(|g| g != "EMPTY_GROUP");
-            let mut contents = if shop {
+            let idle = self.trades_by_talk() && !self.topic_trades(&rule.chat);
+            let mut contents = if shop || idle {
                 Vec::new()
             } else {
                 vec![

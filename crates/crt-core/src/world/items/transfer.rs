@@ -3,6 +3,7 @@
 //! beside them. Three BN activities price a move: a pickup into the bag, a
 //! drop out of it (Character::item_handling_cost) and a move between two
 //! places (pickup::cost_to_move_item).
+mod bags;
 mod materials;
 mod nearby;
 mod neighbor;
@@ -280,6 +281,15 @@ impl World<'_> {
     /// [`World::place_items`] in groups of items that look the same, each
     /// ascending and in the order of their first ids.
     pub fn place_groups(&self, place: TransferPlace) -> Vec<Vec<u64>> {
+        self.groups_by(place, |_| None)
+    }
+
+    /// Items with different marks never share a group.
+    fn groups_by(
+        &self,
+        place: TransferPlace,
+        mark: impl Fn(u64) -> Option<(u64, bool)>,
+    ) -> Vec<Vec<u64>> {
         let mut groups: Vec<Vec<u64>> = Vec::new();
         // Only items of one type can be alike.
         let mut of_kind: BTreeMap<Item, Vec<usize>> = BTreeMap::new();
@@ -288,9 +298,11 @@ impl World<'_> {
                 continue;
             };
             let known = of_kind.entry(item.kind).or_default();
-            let alike = known
-                .iter()
-                .find(|&&group| self.same_item_stack(groups[group][0], id));
+            let own = mark(id);
+            let alike = known.iter().find(|&&group| {
+                let first = groups[group][0];
+                mark(first) == own && self.same_item_stack(first, id)
+            });
             match alike {
                 Some(&group) => groups[group].push(id),
                 None => {
@@ -314,7 +326,21 @@ impl World<'_> {
         self.items.native.same_but_letter(a, b) && empty(a) && empty(b) && self.alike(a, b)
     }
 
+    /// The same for two packs of a pile, which can differ in their charges.
+    pub(super) fn same_but_charges(&self, a: u64, b: u64) -> bool {
+        self.items.native.same_but_letter(a, b) && self.alike_but_charges(a, b)
+    }
+
+    /// Whether this pack holds nothing but its charges.
+    pub(super) fn plain_pack(&self, id: u64) -> bool {
+        self.contents(id).is_none() && self.nested(id).next().is_none() && !self.holds_animal(id)
+    }
+
     fn alike(&self, a: u64, b: u64) -> bool {
+        self.item_units(a) == self.item_units(b) && self.alike_but_charges(a, b)
+    }
+
+    fn alike_but_charges(&self, a: u64, b: u64) -> bool {
         let batch = |id| {
             let cargo = self.items.cargo.get(&id).copied();
             cargo.or_else(|| self.items.batch(id).map(|(_, batch)| batch))
@@ -336,7 +362,6 @@ impl World<'_> {
         let ammo = &self.items.ammo;
         let load = |id| ammo.loads.get(&id).map(|l| (l.ammo, l.rounds));
         x.kind == y.kind
-            && self.item_units(a) == self.item_units(b)
             && x.damage == y.damage
             && x.born_at == y.born_at
             && x.rot_delta == y.rot_delta
@@ -775,7 +800,7 @@ impl World<'_> {
         );
     }
 
-    fn transfer_ready(&self) -> Result<()> {
+    pub(super) fn transfer_ready(&self) -> Result<()> {
         ensure!(
             self.in_wave(gates::UI_ADVANCED_INVENTORY),
             "this game has no transfer"

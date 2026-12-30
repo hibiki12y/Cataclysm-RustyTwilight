@@ -116,8 +116,12 @@ impl World<'_> {
     }
 
     /// Unlike armor_stats, resolves the actual fitted copy before applying
-    /// per-limb attack, stamina, encumbrance and handling penalties.
+    /// per-limb attack, stamina, encumbrance and handling penalties. Also
+    /// resolves firearms made wearable by an `IS_ARMOR` gunmod.
     pub fn armor_instance_stats(&self, id: u64) -> Option<ArmorStats> {
+        if let Some((stats, _)) = self.sling_armor(id) {
+            return Some(stats);
+        }
         self.fitted_armor_stats(id, self.instance(id)?.kind, self.tiny_wearer())
     }
 
@@ -145,6 +149,9 @@ impl World<'_> {
 
     /// The same for a garment in cargo.
     pub(in crate::world) fn cargo_armor_stats(&self, id: u64) -> Option<ArmorStats> {
+        if let Some((stats, _)) = self.sling_armor(id) {
+            return Some(stats);
+        }
         let kind = self.items.cargo.get(&id)?.kind;
         let mut stats = self.armor_stats(kind)?;
         if self.tailoring_enabled() {

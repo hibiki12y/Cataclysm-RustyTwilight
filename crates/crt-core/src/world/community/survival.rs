@@ -222,8 +222,13 @@ impl Npc {
 impl World<'_> {
     /// Remove an item picked up by survival if present. Returns whether it was found there.
     pub(super) fn take_survival_found(&mut self, id: u32, item: u64) -> bool {
-        let npc = self.npc_mut(id);
-        let Some(state) = &mut npc.features.survival else {
+        self.npc_mut(id).forget_found(item)
+    }
+}
+
+impl Npc {
+    pub(super) fn forget_found(&mut self, item: u64) -> bool {
+        let Some(state) = &mut self.features.survival else {
             return false;
         };
         let Some(pos) = state.found.iter().position(|&x| x == item) else {
@@ -231,7 +236,7 @@ impl World<'_> {
         };
         state.found.remove(pos);
         if **state == Survival::default() {
-            npc.features.survival = None;
+            self.features.survival = None;
         }
         true
     }
@@ -625,6 +630,9 @@ impl<'a> World<'a> {
 
     /// Uses in a new pack of a kind from `stock`.
     fn uses_in_pack(&self, kind: Item) -> u16 {
+        if let Some(bottle) = self.bottle(self.item_id(kind)) {
+            return bottle.charges;
+        }
         let portions = self.map.catalog().food_stats(kind).map(|s| s.portions);
         let charges = self.item_definition(kind).map_or(1, |d| {
             if d.count_by_charges {
@@ -706,7 +714,7 @@ impl<'a> World<'a> {
                 MOVES_PER_TURN,
                 None,
                 self.in_wave(gates::W_LOCKS),
-                |cost, _| cost,
+                |cost, _, _| cost,
                 (decks, &|a, b| self.vehicle_wall(a, b)),
             )
             .is_some()
@@ -839,8 +847,11 @@ impl<'a> World<'a> {
             .map(|(name, &n)| (name, n))
             .chain(opened.into_iter().flat_map(|o| o.keys().map(|k| (k, 1))));
         for (name, count) in stock {
-            if let Some(def) = data.item_definition(name) {
-                let count = u64::from(count);
+            let count = u64::from(count);
+            if let Some((ml, mg)) = self.bottle(name).map(|b| b.size()) {
+                weight = weight.saturating_add((mg as u64).saturating_mul(count));
+                volume = volume.saturating_add((ml as u64).saturating_mul(count));
+            } else if let Some(def) = data.item_definition(name) {
                 weight = weight.saturating_add(def.weight_mg.max(0) as u64 * count);
                 volume = volume.saturating_add(def.volume_ml.max(0) as u64 * count);
             }

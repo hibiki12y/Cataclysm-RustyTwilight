@@ -5,7 +5,9 @@
 use std::collections::BTreeSet;
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
-use crt_core::{crafting::ItemWork, gates, HaulRest, PetStashReport, World, MOVES_PER_TURN};
+use crt_core::{
+    crafting::ItemWork, gates, Disturbed, HaulRest, PetStashReport, World, MOVES_PER_TURN,
+};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -26,6 +28,7 @@ use crate::{
     },
 };
 
+mod disturbed;
 #[cfg(test)]
 mod tests;
 
@@ -108,6 +111,17 @@ pub(crate) enum Task {
     Build,
     /// Reading, repairing, mending or taking apart one item.
     Item,
+    /// A martial arts manual.
+    Read,
+    /// A spellbook.
+    Study,
+    StartEngine,
+    /// The winch of a garage door.
+    Winch,
+    /// A resident teaches.
+    Lesson,
+    /// Work on a part of a vehicle.
+    Vehicle,
     Drop,
     PickUp,
     MoveItems,
@@ -137,6 +151,12 @@ impl Task {
                 ItemWork::Dismantle => ("분해", "disassembly"),
                 ItemWork::Maintain(_) => ("고치기", "mending"),
             },
+            Self::Read => ("읽기", "reading"),
+            Self::Study => ("공부", "studying"),
+            Self::StartEngine => ("시동걸기", "trying to start the vehicle"),
+            Self::Winch => ("윈치 작동시키기", "working the winch"),
+            Self::Lesson => ("수련", "training"),
+            Self::Vehicle => ("차량과 상호작용하기", "interacting with the vehicle"),
             Self::Drop => ("내려놓기", "dropping"),
             Self::PickUp => ("줍기", "picking up"),
             Self::MoveItems => ("물품 옮기기", "moving items"),
@@ -201,7 +221,8 @@ pub(crate) struct Interruption {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub ignored: BTreeSet<Distraction>,
     pub reason: Message,
-    /// The part of a transfer that has not moved. The world does not keep it.
+    /// The part of a transfer that has not moved, or of a book that is not
+    /// read. The world does not keep it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rest: Option<Box<Rest>>,
 }
@@ -216,15 +237,21 @@ pub(crate) enum Rest {
     /// asks about them, so their answers are not recorded either.
     Drops(DropRest),
     Pickup(PickupRest),
+    Work(Disturbed),
 }
 
 impl Rest {
-    fn valid(&self, task: Task, world: &World) -> bool {
+    /// `open`: no time has passed since the disturbance. Nobody asks about an
+    /// older one, and its items may be gone.
+    fn valid(&self, task: Task, world: &World, open: bool) -> bool {
         match self {
+            Self::Work(rest) => task == Task::of_work(rest) && (!open || world.can_go_on(rest)),
             Self::Moves(moves) => moves.task() == Some(task) && moves.valid(world),
-            Self::Haul(rest) => task == Task::MoveItems && world.hauling() && rest.valid(),
+            Self::Haul(rest) => {
+                task == Task::MoveItems && (!open || world.hauling()) && rest.valid()
+            }
             Self::Drops(rest) => task == Task::Drop && rest.valid(),
-            Self::Pickup(rest) => task == Task::PickUp && rest.valid(world),
+            Self::Pickup(rest) => task == Task::PickUp && (!open || rest.valid(world)),
         }
     }
 
@@ -246,9 +273,20 @@ pub(super) enum Heed {
 impl Interruption {
     pub(crate) fn valid(&self, world: &World) -> bool {
         let now = world.elapsed_moves();
-        let carries = matches!(self.task, Task::Drop | Task::PickUp | Task::MoveItems);
+        let carries = matches!(
+            self.task,
+            Task::Drop
+                | Task::PickUp
+                | Task::MoveItems
+                | Task::Read
+                | Task::Study
+                | Task::StartEngine
+                | Task::Winch
+                | Task::Lesson
+                | Task::Vehicle
+        );
         let rest = match &self.rest {
-            Some(rest) => rest.valid(self.task, world),
+            Some(rest) => rest.valid(self.task, world, self.at == now),
             None => !carries,
         };
         let task = match self.task {
@@ -363,6 +401,7 @@ pub(super) const PANEL: PanelDef = PanelDef {
             (YES | MANAGER, Some(Rest::Haul(rest))) => {
                 game.tell(left_behind(rest.count(), Some(&stopped.reason)));
             }
+            (YES | MANAGER, Some(Rest::Work(rest))) => game.stop_working(&rest),
             (YES | MANAGER, _) if stopped.task == Task::Stash => {
                 game.mission.world.cancel_pet_stash()?;
             }
@@ -391,6 +430,15 @@ pub(super) const PANEL: PanelDef = PanelDef {
                 }
                 Some(Rest::Haul(rest)) => game.haul_on(&rest, stopped.ignored)?,
                 _ => bail!("nothing left to move"),
+            },
+            Task::Read
+            | Task::Study
+            | Task::StartEngine
+            | Task::Winch
+            | Task::Lesson
+            | Task::Vehicle => match stopped.rest.map(|rest| *rest) {
+                Some(Rest::Work(rest)) => game.go_on_working(&rest, stopped.ignored)?,
+                _ => bail!("nothing left to do"),
             },
             Task::Stash => {
                 let report = game.stash_on(u32::MAX, stopped.ignored)?;
@@ -551,9 +599,13 @@ impl Session<'_> {
             let left = match &rest {
                 Rest::Drops(rest) => rest.count(),
                 Rest::Pickup(rest) => rest.count(),
-                Rest::Moves(_) | Rest::Haul(_) => return None,
+                Rest::Moves(_) | Rest::Haul(_) | Rest::Work(_) => return None,
             };
-            self.observe_message(left_behind(left, Some(&stopped.reason)));
+            // An item that was only about to be put on is not left behind.
+            let equips = matches!(&rest, Rest::Pickup(rest) if rest.equips());
+            if !equips {
+                self.observe_message(left_behind(left, Some(&stopped.reason)));
+            }
             let after = if row == YES {
                 After::Map
             } else {
@@ -568,7 +620,7 @@ impl Session<'_> {
         let result = match rest {
             Rest::Drops(rest) => self.drop_rest(rest, &stopped.ignored),
             Rest::Pickup(rest) => self.pick_up_rest(rest, &stopped.ignored),
-            Rest::Moves(_) | Rest::Haul(_) => return None,
+            Rest::Moves(_) | Rest::Haul(_) | Rest::Work(_) => return None,
         };
         Some(result.map(|()| Step::Then(After::Map)))
     }
@@ -702,6 +754,14 @@ impl Session<'_> {
             Task::Wait { .. } => bail!("a wait has its own clock"),
             Task::Drop | Task::PickUp | Task::MoveItems | Task::Stash => {
                 bail!("a transfer has its own rest")
+            }
+            Task::Read
+            | Task::Study
+            | Task::StartEngine
+            | Task::Winch
+            | Task::Lesson
+            | Task::Vehicle => {
+                bail!("this work has its own rest")
             }
             Task::Job => return super::homestead::work::proceed(self),
             Task::Craft => {
