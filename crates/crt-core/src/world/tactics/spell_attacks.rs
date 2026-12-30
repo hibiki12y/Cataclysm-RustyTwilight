@@ -1,6 +1,6 @@
 //! Monster spells whose whole effect chain is written out here: creatures that
 //! are called for a while, jumps, and beams, blasts and healing that act on
-//! the survivor or the caster. As in BN, none takes moves.
+//! a target or the caster. As in BN, none takes moves.
 
 use super::{
     distance,
@@ -13,8 +13,16 @@ use super::{
 };
 use crate::{
     catalog::{AttackDeclaration, FieldKind, MonsterSpell},
-    world::{ailments::Dose, combat::Target, gates, magic::phantom},
-    Catalog, DamageType, DamageUnit, Point, SpawnKind, Spell,
+    world::{
+        ailments::Dose,
+        combat::{Impact, Target},
+        community::ResidentAil,
+        conditions::MonsterCondition,
+        death::KillCredit,
+        gates,
+        magic::phantom,
+    },
+    AttackReport, BodyPart, Catalog, Combatant, DamageType, DamageUnit, Point, SpawnKind, Spell,
 };
 
 /// Creatures that leave when their time is over, and jumps of the caster.
@@ -277,7 +285,7 @@ fn script(spell: &str) -> Option<Script> {
                 "You heard a soul-chilling shriek!",
             ),
             extras: &[],
-            play: |world, turn, _, _| world.noise(world.player, u8::MAX, turn.now),
+            play: |world, turn, _, _| world.noise(mark(world, turn), u8::MAX, turn.now),
         },
         "spell_ghost_in_the_machine_static_bolt" => Script {
             line: AttackText::new(
@@ -312,11 +320,15 @@ fn prepare_cast(world: &World<'_>, turn: &Turn<'_>) -> Option<Plan> {
     let aimed = spell.row()["effect"]
         .as_str()
         .is_some_and(|effect| effect.ends_with("_attack"));
-    let near = !aimed || distance(at, world.player) <= spell.range(cast.level);
-    (turn.foe == Some(Target::Player) && near && world.sees(at, world.player)).then_some(Plan {
+    let foe = turn
+        .foe
+        .filter(|&foe| foe == Target::Player || at_everybody(world))?;
+    let square = world.target_square(foe)?;
+    let near = !aimed || distance(at, square) <= spell.range(cast.level);
+    (near && world.sees(at, square)).then_some(Plan {
         cost: 0,
-        target: turn.foe,
-        square: Some(world.player),
+        target: Some(foe),
+        square: Some(square),
     })
 }
 
@@ -327,12 +339,85 @@ fn perform_cast(world: &mut World<'_>, turn: &Turn<'_>, plan: &Plan) -> Performe
     let Some(script) = script(&spell.id) else {
         return Performed::No;
     };
-    let seen = plan.square.is_some_and(|p| world.sees(world.player, p));
+    let Some(at) = plan.square else {
+        return Performed::No;
+    };
+    let seen = world.sees(world.player, at);
     (script.play)(world, turn, spell, cast.level);
     if seen {
         Performed::Saying(script.line)
     } else {
         Performed::Yes
+    }
+}
+
+/// Games before this rule cast at the survivor alone.
+fn at_everybody(world: &World<'_>) -> bool {
+    world.in_wave(gates::COMBAT_SPELL_TARGETS)
+}
+
+/// The square that the spell is cast at.
+fn mark(world: &World<'_>, turn: &Turn<'_>) -> Point {
+    turn.foe
+        .filter(|_| at_everybody(world))
+        .and_then(|foe| world.target_square(foe))
+        .unwrap_or(world.player)
+}
+
+/// BN `Creature::attitude_to` between two monsters is friendly.
+fn allied(world: &World<'_>, a: &crate::Monster<'_>, b: &crate::Monster<'_>) -> bool {
+    let tame = |m: &crate::Monster<'_>| m.attitude(world.player) == crate::MonsterAttitude::Friend;
+    let faction = |m: &crate::Monster<'_>| {
+        let def = world.monster_definition(m.kind);
+        def.map_or(String::new(), |d| d.default_faction.clone())
+    };
+    tame(a) == tame(b)
+        && (tame(a)
+            || world
+                .map
+                .catalog()
+                .faction_relation(&faction(a), &faction(b))
+                == crate::FactionRelation::Friendly)
+}
+
+/// Whom a spell with the target `hostile` strikes on these squares: everyone
+/// but the caster and its friends. A tame caster also spares the residents
+/// that do not fight the survivor.
+fn victims(world: &World<'_>, turn: &Turn<'_>, area: &[Point]) -> Vec<Target> {
+    if !at_everybody(world) {
+        return vec![Target::Player];
+    }
+    let Some(caster) = world.monster_index(turn.slot).map(|i| &world.zombies[i]) else {
+        return Vec::new();
+    };
+    let tame = caster.attitude(world.player) == crate::MonsterAttitude::Friend;
+    let player = (!tame && area.contains(&world.player)).then_some(Target::Player);
+    let people = world
+        .npcs()
+        .filter(|n| n.alive() && n.zone == world.active_zone() && area.contains(&n.position))
+        .filter(|n| n.hostile || !tame)
+        .map(|n| Target::Resident(n.id));
+    let monsters = world
+        .zombies
+        .iter()
+        .filter(|m| m.hp > 0 && area.contains(&m.position))
+        .filter(|m| m.slot() != turn.slot && !allied(world, caster, m))
+        .map(|m| Target::Monster(m.slot()));
+    player.into_iter().chain(people).chain(monsters).collect()
+}
+
+/// Blindness of BN `add_effect_to_target`.
+fn dim(world: &mut World<'_>, target: Target, seconds: u64, now: u64) {
+    match target {
+        Target::Player => afflict(world, "blind", seconds, now),
+        Target::Resident(id) => {
+            world.soil_resident_for(id, CombatCondition::Blinded, seconds);
+        }
+        Target::Monster(slot) => {
+            // A game without the states of monsters has nothing to add.
+            let _ = world.afflict_monster(slot, MonsterCondition::Blind, seconds as u32, 1);
+        }
+        Target::Vehicle { .. } => {}
     }
 }
 
@@ -351,14 +436,22 @@ pub(super) fn afflict(world: &mut World<'_>, id: &str, seconds: u64, now: u64) {
 }
 
 /// Daze, then BN's `recover_energy` with amounts below zero.
+/// A daze does nothing to a monster, and it has no pain or stamina to lose.
 fn slaver_beam(world: &mut World<'_>, turn: &Turn<'_>, spell: &Spell, level: u8) {
     let seconds = roll_seconds(world, spell, level);
-    afflict(world, "dazed", seconds, turn.now);
     let data = world.map.catalog();
     let loss = |id| {
         data.spell(id)
             .map_or(0, |s| s.power(level).0.unsigned_abs())
     };
+    match victims(world, turn, &[mark(world, turn)])[..] {
+        [Target::Player] => afflict(world, "dazed", seconds, turn.now),
+        [Target::Resident(id)] => {
+            world.afflict_resident(id, ResidentAil::Dazed, seconds as u32);
+            return world.feel_resident_pain(id, loss(BEAM_PAIN) as u16);
+        }
+        _ => return,
+    }
     let numb = world.native_modifier_active_at("narcosis", world.elapsed_moves / 100);
     if !numb && !world.has_mutation("NOPAIN") {
         world.add_pain(loss(BEAM_PAIN) as u16);
@@ -394,12 +487,19 @@ fn cast_field(world: &mut World<'_>, spell: &Spell, level: u8, squares: &[Point]
     world.cast_fields(kind, &cells);
 }
 
+/// Shadow around the target that blinds the enemies in it.
+fn darken(world: &mut World<'_>, turn: &Turn<'_>, spell: &Spell, level: u8) {
+    let squares = blast(world, mark(world, turn), spell.radius(level));
+    cast_field(world, spell, level, &squares);
+    for target in victims(world, turn, &squares) {
+        let seconds = roll_seconds(world, spell, level);
+        dim(world, target, seconds, turn.now);
+    }
+}
+
 /// Darkness that blinds, and the caster is gone.
 fn vanish(world: &mut World<'_>, turn: &Turn<'_>, spell: &Spell, level: u8) {
-    let squares = blast(world, world.player, spell.radius(level));
-    cast_field(world, spell, level, &squares);
-    let seconds = roll_seconds(world, spell, level);
-    afflict(world, "blind", seconds, turn.now);
+    darken(world, turn, spell, level);
     if let Some(away) = world.map.catalog().spell(VANISH_JUMP) {
         jump(world, turn.slot, away, level);
     }
@@ -452,31 +552,19 @@ fn heal(world: &mut World<'_>, turn: &Turn<'_>, index: usize, gain: u32) {
     world.notice_about(turn, index, line);
 }
 
-/// Heal the caster's side near the survivor, but not the caster itself.
+/// Heal the caster's side near the target, but not the caster itself.
 fn mend_allies(world: &mut World<'_>, turn: &Turn<'_>, spell: &Spell, level: u8) {
-    let area = blast(world, world.player, spell.radius(level));
+    let area = blast(world, mark(world, turn), spell.radius(level));
     let Some(index) = world.monster_index(turn.slot) else {
         return;
     };
-    let side = |m: &crate::Monster<'_>| {
-        let def = world.monster_definition(m.kind);
-        (
-            m.attitude(world.player) == crate::MonsterAttitude::Friend,
-            def.map_or(String::new(), |d| d.default_faction.clone()),
-        )
-    };
-    let own = side(&world.zombies[index]);
-    let data = world.map.catalog();
     let allies: Vec<_> = (0..world.zombies.len())
         .filter(|&i| {
             let m = &world.zombies[i];
-            let other = side(m);
             i != index
                 && m.hp > 0
                 && area.contains(&m.position)
-                && other.0 == own.0
-                && (own.0
-                    || data.faction_relation(&own.1, &other.1) == crate::FactionRelation::Friendly)
+                && allied(world, &world.zombies[index], m)
         })
         .collect();
     for i in allies {
@@ -499,17 +587,49 @@ fn shockwave(world: &mut World<'_>, turn: &Turn<'_>, spell: &Spell, level: u8) {
     };
     let caster = world.zombies[index].kind.id().to_owned();
     let area = blast(world, world.zombies[index].position, spell.radius(level));
-    if area.contains(&world.player) {
+    let struck = victims(world, turn, &area)
+        .into_iter()
+        .filter(|&target| target != Target::Player || area.contains(&world.player));
+    for target in struck.collect::<Vec<_>>() {
         let amount = roll_count(world, spell, level) as u16;
         let unit = DamageUnit {
             kind: DamageType::Heat,
             amount,
             penetration: 0,
         };
-        world.monster_spell_hit_player(&caster, spell, unit);
+        let by = Combatant::Monster(caster.clone());
+        match target {
+            Target::Player => world.monster_spell_hit_player(&caster, spell, unit),
+            Target::Resident(id) => {
+                let mut report = AttackReport::landed(by, Combatant::Resident(id));
+                report.part = Some(BodyPart::Torso);
+                world.hit_resident(id, report, Impact::ordinary(&[unit]));
+            }
+            Target::Monster(slot) => {
+                let Some(i) = world.monster_index(slot) else {
+                    continue;
+                };
+                let report = AttackReport::landed(by, world.combatant(target));
+                world.resolve_creature_damage(i, report, Impact::ordinary(&[unit]));
+            }
+            Target::Vehicle { .. } => {}
+        }
         let seconds = roll_seconds(world, spell, level);
         let seconds = u16::try_from(seconds).unwrap_or(u16::MAX);
-        world.inflict_if_active(CombatCondition::Dazed, turn.now, seconds);
+        match target {
+            Target::Player => world.inflict_if_active(CombatCondition::Dazed, turn.now, seconds),
+            Target::Resident(id) => {
+                world.afflict_resident(id, ResidentAil::Stunned, seconds.into());
+            }
+            Target::Monster(slot) => {
+                if let Some(i) = world.monster_index(slot) {
+                    let until = turn.now + u64::from(seconds) * 100;
+                    let m = &mut world.zombies[i];
+                    m.timers.stunned_until = m.stunned_until().max(until);
+                }
+            }
+            Target::Vehicle { .. } => {}
+        }
     }
     if let Some(away) = world.map.catalog().spell(SHOCKWAVE_JUMP) {
         jump(world, turn.slot, away, level);
@@ -522,7 +642,7 @@ fn push(world: &mut World<'_>, turn: &Turn<'_>, spell: &Spell, level: u8) {
     let Some(index) = world.monster_index(turn.slot) else {
         return;
     };
-    let (from, here) = (world.zombies[index].position, world.player);
+    let (from, here) = (world.zombies[index].position, mark(world, turn));
     let (dx, dy) = (
         i32::from(here.x) - i32::from(from.x),
         i32::from(here.y) - i32::from(from.y),
@@ -550,18 +670,73 @@ fn push(world: &mut World<'_>, turn: &Turn<'_>, spell: &Spell, level: u8) {
             })
         })
         .collect();
-    let (left, wall) = world.drag_survivor(&way);
-    if wall {
-        world.hurt_all(4 * left as i32);
+    match victims(world, turn, &[here])[..] {
+        [Target::Player] => {
+            let (left, wall) = world.drag_survivor(&way);
+            if wall {
+                world.hurt_all(4 * left as i32);
+            }
+        }
+        [target] => drag_other(world, target, &way),
+        _ => {}
     }
 }
 
-/// Shadow and blindness for the survivor, and light for the caster.
+/// [`push`] for a monster or a resident, who stop at the first square that
+/// they cannot stand on. A wall hurts a monster by ten and each main part of
+/// a person by four for every square that is left.
+fn drag_other(world: &mut World<'_>, target: Target, way: &[Point]) {
+    let Some(from) = world.target_square(target) else {
+        return;
+    };
+    if world.vehicle_at(from).is_some() {
+        return;
+    }
+    let def = match target {
+        Target::Monster(slot) => world
+            .monster_index(slot)
+            .and_then(|i| world.zombies[i].definition),
+        _ => None,
+    };
+    let free = |p: Point| world.can_monster_stand(def, p) && world.free_square(p);
+    let moved = way.iter().take_while(|&&p| free(p)).count();
+    let left = way.len() - moved;
+    let to = moved.checked_sub(1).map_or(from, |last| way[last]);
+    let wall = way
+        .get(moved)
+        .is_some_and(|&p| world.map.standing_cost(p).is_none());
+    match target {
+        Target::Monster(slot) => {
+            let Some(i) = world.monster_index(slot) else {
+                return;
+            };
+            world.zombies[i].position = to;
+            if to != from {
+                world.enter_monster_web(i);
+            }
+            world.invalidate_visibility();
+            if let Some(i) = world.monster_index(slot).filter(|_| wall) {
+                let mut blasts = Default::default();
+                world.strike_as(i, 10 * left as u32, KillCredit::Other, &mut blasts);
+                blasts.resolve(world);
+            }
+        }
+        Target::Resident(id) => {
+            if to != from {
+                world.npc_mut(id).position = to;
+                world.enter_resident_web(id);
+            }
+            for part in BodyPart::MAIN.into_iter().filter(|_| wall) {
+                world.hurt_part(id, part, 4 * left as u16);
+            }
+        }
+        Target::Player | Target::Vehicle { .. } => {}
+    }
+}
+
+/// Shadow and blindness for the target, and light for the caster.
 fn blinding_sunlight(world: &mut World<'_>, turn: &Turn<'_>, spell: &Spell, level: u8) {
-    let squares = blast(world, world.player, spell.radius(level));
-    cast_field(world, spell, level, &squares);
-    let seconds = roll_seconds(world, spell, level);
-    afflict(world, "blind", seconds, turn.now);
+    darken(world, turn, spell, level);
     let light = world.map.catalog().spell(SUNLIGHT_HEALING);
     if let (Some(light), Some(index)) = (light, world.monster_index(turn.slot)) {
         let gain = mending(world, light, level);
@@ -569,13 +744,13 @@ fn blinding_sunlight(world: &mut World<'_>, turn: &Turn<'_>, spell: &Spell, leve
     }
 }
 
-/// A cloud of static at the survivor, or before a wall on the way.
+/// A cloud of static at the target, or before a wall on the way.
 fn static_bolt(world: &mut World<'_>, turn: &Turn<'_>, spell: &Spell, level: u8) {
     let Some(index) = world.monster_index(turn.slot) else {
         return;
     };
     let start = world.zombies[index].position;
-    let way = trace_line(start, world.player);
+    let way = trace_line(start, mark(world, turn));
     let open = way
         .into_iter()
         .take_while(|&p| world.map.standing_cost(p).is_some());
@@ -590,7 +765,7 @@ fn signal_pulse(world: &mut World<'_>, turn: &Turn<'_>, spell: &Spell, level: u8
         return;
     };
     let mut squares = Vec::new();
-    for p in trace_line(world.zombies[index].position, world.player) {
+    for p in trace_line(world.zombies[index].position, mark(world, turn)) {
         squares.push(p);
         if world.map.standing_cost(p).is_none() {
             break;
@@ -601,7 +776,7 @@ fn signal_pulse(world: &mut World<'_>, turn: &Turn<'_>, spell: &Spell, level: u8
         return;
     };
     let kinds = healing.row()["targeted_monster_ids"].as_array();
-    let area = blast(world, world.player, healing.radius(level));
+    let area = blast(world, mark(world, turn), healing.radius(level));
     for i in 0..world.zombies.len() {
         let m = &world.zombies[i];
         let fits = kinds.is_some_and(|ids| ids.iter().any(|id| id == m.kind.id()));
@@ -631,6 +806,10 @@ pub(super) mod tests {
         at: Point,
         walls: &[Point],
     ) -> World<'static> {
+        field_of(Wave::CURRENT, caster, at, walls)
+    }
+
+    fn field_of(wave: Wave, caster: &str, at: Point, walls: &[Point]) -> World<'static> {
         let mut rows = vec![vec![b'.'; 60]; 48];
         for w in walls {
             rows[usize::from(w.y)][usize::from(w.x)] = b'#';
@@ -645,7 +824,7 @@ pub(super) mod tests {
         .unwrap();
         let mut w = World::new(spec.build(data()).unwrap(), HERE).unwrap();
         w.set_survivor(Survivor::new(data())).unwrap();
-        w.enable_wave(Wave::CURRENT).unwrap();
+        w.enable_wave(wave).unwrap();
         let noon = Calendar::new(0, 12, 30).unwrap();
         w.enable_senses(noon).unwrap();
         w.enable_injuries().unwrap();
@@ -662,6 +841,10 @@ pub(super) mod tests {
 
     /// Play the spell of the first monster through its rule.
     fn cast(w: &mut World<'_>) -> Option<Performed> {
+        cast_at(w, Target::Player)
+    }
+
+    fn cast_at(w: &mut World<'_>, foe: Target) -> Option<Performed> {
         let slot = w.zombies[0].slot();
         let def = data().monster_definition(w.zombies[0].kind.id()).unwrap();
         let mut spells = def.tactics.declared.values();
@@ -672,7 +855,7 @@ pub(super) mod tests {
         let turn = Turn {
             slot,
             now: w.elapsed_moves,
-            foe: Some(Target::Player),
+            foe: Some(foe),
             attack,
         };
         let plan = (rule.prepare)(w, &turn)?;
@@ -836,6 +1019,101 @@ pub(super) mod tests {
             .count();
         assert!((4..=16).contains(&lit), "{lit}");
         assert_eq!(w.field_at(Point { x: 24, y: 24 }, FieldKind::Dazzling), 0);
+    }
+
+    /// The street of a wave with a caster, a peaceful resident at `person`
+    /// and a zombie at `beast`.
+    fn crowd(wave: Wave, caster: &str, at: Point, person: Point, beast: Point) -> World<'static> {
+        let mut w = field_of(wave, caster, at, &[]);
+        let people = crate::community::CommunityCatalog::from_json(
+            &json!([
+                {"type":"faction","id":"camp","name":"camp","likes_u":1,"respects_u":1},
+                {"type":"npc_class","id":"bystander","name":"bystander","job_description":"test"},
+                {"type":"npc","id":"bystander","name_suffix":"bystander","class":"bystander",
+                 "faction":"camp"},
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        w.enable_community(&people).unwrap();
+        w.spawn_npc("bystander", person).unwrap();
+        w.spawn_monster(beast, "mon_zombie").unwrap();
+        w
+    }
+
+    /// What: the aimed spells strike the resident or the monster that the
+    /// caster fights, and leave the survivor far from it alone. Why: BN casts
+    /// at the target of the monster, whoever it is, and CRT knew the survivor
+    /// alone. How: cast the beam, the darkness and both pushes at a resident
+    /// and the darkness and a push at a zombie, look at them and open the
+    /// save. A game of an older release does not cast at them at all.
+    #[test]
+    fn aimed_spells_strike_residents_and_monsters() {
+        let (at, person) = (Point { x: 30, y: 10 }, Point { x: 25, y: 10 });
+        let beast = Point { x: 35, y: 10 };
+        let play = |caster: &str, resident: bool| {
+            let start = || crowd(Wave::CURRENT, caster, at, person, beast);
+            let mut w = start();
+            let foe = if resident {
+                Target::Resident(w.npcs().next().unwrap().id)
+            } else {
+                Target::Monster(w.zombies[1].slot())
+            };
+            let hp = w.hp;
+            assert!(cast_at(&mut w, foe).is_some(), "{caster}");
+            assert_eq!((w.player, w.hp), (HERE, hp), "{caster}");
+            assert_eq!(w.native_modifiers().count(), 0, "{caster}");
+            let save = saved(&w);
+            let mut copy = start();
+            load(&mut copy, save.clone()).unwrap_or_else(|err| panic!("{caster}: {err:#}"));
+            assert_eq!(saved(&copy), save, "{caster}");
+            w
+        };
+        let id = |w: &World<'_>| w.npcs().next().unwrap().id;
+        let place = |w: &World<'_>| w.npcs().next().unwrap().position;
+
+        let w = play("mon_mi_go_slaver", true);
+        assert!(w.resident_ails(id(&w)).contains_key(&ResidentAil::Dazed));
+        let w = play("mon_mutant_alpha", true);
+        assert_eq!(place(&w), Point { x: 29, y: 10 });
+        let w = play("mon_mutant_elfa_decoy", true);
+        assert_eq!(place(&w), Point { x: 20, y: 10 });
+        let w = play("mon_mutant_elfa_decoy", false);
+        assert_eq!(w.zombies[1].position, Point { x: 40, y: 10 });
+        let w = play("mon_triffid_radiant_boss", true);
+        assert!(!w.resident_conditions(id(&w)).is_empty());
+        assert_eq!(w.field_at(person, FieldKind::Shadow), 1);
+        let w = play("mon_triffid_radiant_boss", false);
+        assert!(w.zombies[1].has_state(MonsterCondition::Blind, w.elapsed_moves));
+        assert_eq!(w.field_at(HERE, FieldKind::Shadow), 0);
+
+        let old = Wave::of_release("0.211.0").unwrap();
+        let mut w = crowd(old, "mon_mutant_alpha", at, person, beast);
+        let foe = Target::Resident(id(&w));
+        assert_eq!(cast_at(&mut w, foe), None);
+    }
+
+    /// What: a push into a wall hurts whoever it moves. Why: BN takes ten
+    /// health of a monster and four of each part of a person for every square
+    /// that is left. How: push a zombie and a resident with a wall two squares
+    /// behind them.
+    #[test]
+    fn a_push_into_a_wall_hurts_others_too() {
+        let (at, person) = (Point { x: 30, y: 10 }, Point { x: 27, y: 10 });
+        let beast = Point { x: 33, y: 10 };
+        let mut w = crowd(Wave::CURRENT, "mon_mutant_elfa_decoy", at, person, beast);
+        for x in [25, 35] {
+            w.lay_terrain(Point { x, y: 10 }, "t_wall").unwrap();
+        }
+        let id = w.npcs().next().unwrap().id;
+        let (health, hp) = (w.npc(id).unwrap().hp, w.zombies[1].hp);
+        let slot = w.zombies[1].slot();
+        cast_at(&mut w, Target::Resident(id)).unwrap();
+        cast_at(&mut w, Target::Monster(slot)).unwrap();
+        assert_eq!(w.npc(id).unwrap().position, Point { x: 26, y: 10 });
+        assert!(w.npc(id).unwrap().hp < health);
+        assert_eq!(w.zombies[1].position, Point { x: 34, y: 10 });
+        assert_eq!(w.zombies[1].hp, hp - 40);
     }
 
     /// What: each remaining spell does what its row in BN says. Why: two rules

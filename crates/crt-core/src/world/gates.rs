@@ -99,6 +99,7 @@ pub const COMBAT_RESIDENT_TARGETS: u16 = 3; // C23
 pub const COMBAT_SELF_DESTRUCT: u16 = 3; // C03, C09
 pub const COMBAT_SHOT_GRADING: u16 = 3; // C04, C20
 pub const COMBAT_SHOT_PATHS: u16 = 3; // C20, C21
+pub const COMBAT_SPELL_TARGETS: u16 = OPEN; // mon_spellcasting_actor
 pub const COMBAT_STEALTH_AND_GLOW: u16 = 3; // C11, C30
 pub const COMBAT_STRANGE_TRAPS: u16 = 3; // C16
 pub const COMBAT_SUPPORT_ATTACKS: u16 = 3; // C10
