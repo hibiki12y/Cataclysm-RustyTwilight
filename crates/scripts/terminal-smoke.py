@@ -105,7 +105,11 @@ def prepare_mask(press, tr):
     prepare = tr("필터 준비", "Prepare filter")
     press(";", tr("소지품", "CARRIED"))
     before = press(
-        "4", "> #4", "gas mask", "5/100", tr("A 필터 준비", "A prepare filter")
+        "4",
+        "> #4",
+        tr("가스 마스크", "gas mask"),
+        "5/100",
+        tr("A 필터 준비", "A prepare filter"),
     )
     if press("\x1b[D") != before:
         raise RuntimeError("left arrow prepared a gas mask")
@@ -155,12 +159,12 @@ def drive_truck(press, tr, save, before):
     morale = tr("의욕 →", "Morale →")
     power = tr("미각 장치 -15000 J", "Taste CBM -15000 J")
     press(";", tr("소지품", "CARRIED"))
-    if morale in press(DOWN, "> #2", "antifungal", "×5"):
+    if morale in press(DOWN, "> #2", tr("항진균제", "antifungal"), "×5"):
         raise RuntimeError("antifungal inherited the fungicide forecast")
     press(
         DOWN,
         "> #3",
-        "fungicide",
+        tr("살진균제", "fungicide"),
         "×400",
         power,
         f"{morale} +0",
@@ -201,14 +205,22 @@ def report_hunt(press, tr, save, before):
     exposed = tr("허위 보고 발각", "Lie exposed")
     press("\r", exposed, tr("화술 연습 +7", "Speech practice +7"))
     press('"')
-    press("l", exposed, "I don't think that was quite a hundred")
+    press(
+        "l",
+        exposed,
+        tr(
+            "벌써 좀비 100마리를 잡은건 아닌 것 같은데.",
+            "I don't think that was quite a hundred",
+        ),
+    )
     record = press("m", tr("의뢰 종료", "Assignment closed"), "99/100")
     assert_refused(press, tr, "!", record, "an exposed claim could be repeated")
     press("l", exposed, tr("N 다음 의뢰", "N next mission"))
     # This save has no cabin for the recruit. Keep the offer readable.
-    offer = press("n", "Recruit Tracker", tr("목표 지점이 없어", "Target missing"))
-    assert_refused(
-        press, tr, "a", offer, "a mission with no target could be accepted"
+    offer = press(
+        "n",
+        tr("추적자 영입", "Recruit Tracker"),
+        tr("목표 지점이 없어", "Target missing"),
     )
     if tr("A    수락", "A    Accept") in press(F1, menu=True):
         raise RuntimeError("a mission with no target could be accepted")
@@ -239,7 +251,7 @@ def recruit_tracker(press, tr, save, before):
     press("m")
     press('"')
     press("]", "2/2")
-    press("a", "Find Deputy Badge")
+    press("a", tr("보안관보 배지 찾기", "Find Deputy Badge"))
     press(".")
     ready = tr("추적자 합류 · 보고 가능", "Tracker recruited · Report ready")
     unmarked(press("m", ready))
@@ -320,7 +332,11 @@ def marked_animals(demo, folder):
 def blow_whistle(press, tr, *, dogs):
     """Both a wooden whistle and a quest whistle occupy the second item slot."""
     press(";")
-    chosen = press("2", "dog whistle", tr("A 개 호루라기 불기", "A blow dog whistle"))
+    chosen = press(
+        "2",
+        tr("개 호루라기", "dog whistle"),
+        tr("A 개 호루라기 불기", "A blow dog whistle"),
+    )
     if press("\x1b[D") != chosen:
         raise RuntimeError("the left arrow activated a dog whistle")
     press(F1, tr("개 호루라기 불기", "Blow dog whistle"), menu=True)
@@ -1066,10 +1082,10 @@ def choose_meal(press, tr, save, before):
     press(
         "w",
         tr("동물 먹이", "PET FOOD"),
-        "#2 cat food",
+        tr("#2 고양이 사료", "#2 cat food"),
         tr("이 먹이는 거부합니다.", "This food will be refused."),
     )
-    press("]", "#3 dog food", tr("남은 분량 1", "Portions 1"))
+    press("]", tr("#3 개 사료", "#3 dog food"), tr("남은 분량 1", "Portions 1"))
     press(F1, tr("먹이 건네기", "Offer food"), tr("다음 먹이", "Next food"), menu=True)
     press(F1)
     if press("\x1b") != selected:
@@ -1080,12 +1096,12 @@ def choose_meal(press, tr, save, before):
     press("_")
     press("6")
     press("w")
-    press("[", "#4 dog food", tr("100 행동력", "100 moves"))
+    press("[", tr("#4 개 사료", "#4 dog food"), tr("100 행동력", "100 moves"))
     press("\r", tr("동물에게 먹이를 줬습니다.", "Animal fed."))
     press("_")
     press("6")
     press("w", "23:59:59")
-    press("]", "#3 dog food", "2/2")
+    press("]", tr("#3 개 사료", "#3 dog food"), "2/2")
     press("w")
     press("\x1b")
 
@@ -1096,7 +1112,7 @@ def second_helping(press, tr, save, before):
         press("_")
         press("6")
         press("w", left)
-        press("]", "#3 dog food")
+        press("]", tr("#3 개 사료", "#3 dog food"))
         press(
             ".",
             tr("이미 배가 부릅니다.", "Already well fed."),
@@ -1119,19 +1135,25 @@ def wrong_diet(press, tr, save, before):
     """Trying to give a dog cat food takes time but leaves the item in the pack."""
     press("_")
     press("6")
-    press("w", "#2 cat food", tr("이 먹이는 거부합니다.", "This food will be refused."))
+    press(
+        "w",
+        tr("#2 고양이 사료", "#2 cat food"),
+        tr("이 먹이는 거부합니다.", "This food will be refused."),
+    )
     press(".", tr("동물이 먹이를 거부했습니다.", "Animal refused the food."))
 
 
 def fit_armor(press, tr, save, before):
     """Switch suits, cancel once, then fit and remove the second one."""
-    leather = "boiled leather small quadruped"
+    leather = tr(
+        "소형 네발 동물용 삶은 가죽 장식 마갑", "boiled leather small quadruped"
+    )
     press("_")
     selected = press("6", "Cedar", tr("I 보호구", "I Armor"), tr("A 가방", "A Bag"))
     press(
         "i",
         tr("동물 방어구", "PET ARMOR"),
-        "#2 Kevlar-lined small quadruped",
+        tr("#2 소형 네발 동물용 케블라 보호대", "#2 Kevlar-lined small quadruped"),
         "772/9000 g",
     )
     press("]", f"#3 {leather}", "+3000 g", tr("200 행동력", "200 moves"))
@@ -1175,7 +1197,14 @@ def refit_armor(press, tr, save, before):
     press("\r")
     press("_")
     press("6")
-    press("i", tr("지면", "Ground"), "#2 boiled leather small quadruped")
+    press(
+        "i",
+        tr("지면", "Ground"),
+        tr(
+            "#2 소형 네발 동물용 삶은 가죽 장식 마갑",
+            "#2 boiled leather small quadruped",
+        ),
+    )
     press("\r", tr("동물에게 방어구를 입혔습니다.", "Pet armor equipped."))
 
 
@@ -1245,9 +1274,9 @@ def finish_pet_stash(press, tr, save, before, *, name):
         "_",
         tr("가방 보관 작업", "PET TRANSFER"),
         tr("남은 행동력 331", "Moves left 331"),
-        "rock ×1",
+        tr("돌 ×1", "rock ×1"),
         tr("9mm 탄약 ×7", "9x19mm JHP ×7"),
-        "short rope ×1",
+        tr("짧은 밧줄 ×1", "short rope ×1"),
     )
     press("\x1b")
     if save() != before:
@@ -1309,11 +1338,11 @@ def stash_items(press, tr, save, before):
     def bag(*labels):
         press("_")
         press("6", "Cedar", tr("A 가방", "A Bag"))
-        return press("a", "fanny", *labels)
+        return press("a", tr("허리 주머니", "fanny"), *labels)
 
     empty = bag(tr("S 넣기", "S Store"))
-    press("s", "#2 rock", tr("112 행동력", "112 moves"))
-    press("]", "#3 short rope", tr("118 행동력", "118 moves"))
+    press("s", tr("#2 돌", "#2 rock"), tr("112 행동력", "112 moves"))
+    press("]", tr("#3 짧은 밧줄", "#3 short rope"), tr("118 행동력", "118 moves"))
     if press("\x1b") != empty:
         raise RuntimeError("cancel did not return to the original bag")
     press("a")
@@ -1321,19 +1350,19 @@ def stash_items(press, tr, save, before):
     if save() != before:
         raise RuntimeError("browsing the storage selection changed the world")
     bag()
-    press("s", "#2 rock")
+    press("s", tr("#2 돌", "#2 rock"))
     press("\r", tr("동물 가방에 넣었습니다.", "Item stored in the pet bag."))
-    bag("250/3000 ml", "> #2 rock")
-    press("s", "#3 short rope")
+    bag("250/3000 ml", tr("> #2 돌", "> #2 rock"))
+    press("s", tr("#3 짧은 밧줄", "#3 short rope"))
     press(".")
     bag("610/3000 ml", tr("T 꺼내기", "T Take"), tr("D 모두 내려놓기", "D Drop all"))
     press(F1, tr("모두 내려놓기", "Drop all"), menu=True)
     press(F1)
-    press("]", "> #3 short rope")
-    press("t", "> #3 short rope", tr("0 행동력", "0 moves"))
+    press("]", tr("> #3 짧은 밧줄", "> #3 short rope"))
+    press("t", tr("> #3 짧은 밧줄", "> #3 short rope"), tr("0 행동력", "0 moves"))
     press("\r", tr("동물 가방에서 꺼냈습니다.", "Item taken from the pet bag."))
     bag("250/3000 ml")
-    press("s", "#3 short rope")
+    press("s", tr("#3 짧은 밧줄", "#3 short rope"))
     press("\r")
     bag("610/3000 ml")
     press(
@@ -1351,7 +1380,7 @@ def take_last_slot(press, tr, save, before):
     if tr("S 넣기", "S Store") in press("a", "3000/3000 ml", "1/12"):
         raise RuntimeError("a full pet bag offered another deposit")
     press("t", tr("0 행동력", "0 moves"))
-    press("[", "12/12", "> rock")
+    press("[", "12/12", tr("> 돌", "> rock"))
     press("\r")
     press("_")
     press("6")
@@ -1364,12 +1393,12 @@ def fit_pet_bag(press, tr, save, before, *, spare=False):
     previous = press("6", "Cedar", tr("A 가방", "A Bag"))
     attach = tr("가방 달기", "Attach bag")
     if spare:
-        press("a", "1/3", "#1 backpack", attach)
-        press("]", "2/3", "#2 fanny", "3000 ml")
-        press("]", "3/3", "#3 purse")
+        press("a", "1/3", tr("#1 배낭", "#1 backpack"), attach)
+        press("]", "2/3", tr("#2 허리 주머니", "#2 fanny"), "3000 ml")
+        press("]", "3/3", tr("#3 손가방", "#3 purse"))
     else:
-        press("a", "1/2", "#2 fanny", "3000 ml", attach)
-        press("]", "2/2", "#3 purse")
+        press("a", "1/2", tr("#2 허리 주머니", "#2 fanny"), "3000 ml", attach)
+        press("]", "2/2", tr("#3 손가방", "#3 purse"))
     press(F1, tr("다음", "Next"), tr("가방 달기", "Attach bag"), menu=True)
     press(F1)
     if press("\x1b") != previous:
@@ -1380,11 +1409,16 @@ def fit_pet_bag(press, tr, save, before, *, spare=False):
     press("_")
     press("6")
     press("a")
-    press("[", "#3 purse", tr("200 행동력", "200 moves"))
+    press("[", tr("#3 손가방", "#3 purse"), tr("200 행동력", "200 moves"))
     press("\r", tr("가방을 달았습니다.", "Bag attached."))
     press("_")
     press("6", tr("묶임", "Tied"))
-    press("a", "#3   purse", tr("비어 있음", "Empty"), tr("가방 벗기기", "Remove bag"))
+    press(
+        "a",
+        tr("#3   손가방", "#3   purse"),
+        tr("비어 있음", "Empty"),
+        tr("가방 벗기기", "Remove bag"),
+    )
     press(".", tr("가방을 발밑에 놓았습니다.", "Bag placed at your feet."))
 
 
@@ -1392,10 +1426,16 @@ def remove_pet_bag(press, tr, save, before):
     """Inspect the second original slot without changing the removal operation."""
     press("_")
     press("6", "Cedar", tr("A 가방", "A Bag"))
-    press("a", tr("원래 가방", "Original bag"), "fanny", "> rock", "/3000 ml")
+    press(
+        "a",
+        tr("원래 가방", "Original bag"),
+        tr("허리 주머니", "fanny"),
+        tr("> 돌", "> rock"),
+        "/3000 ml",
+    )
     press(
         "]",
-        "> short rope",
+        tr("> 짧은 밧줄", "> short rope"),
         tr("400 행동력", "400 moves"),
         tr("가방과 내용물을 발밑에 놓습니다.", "The bag and contents go to your feet."),
     )
@@ -1427,7 +1467,7 @@ def individual_orders(press, tr, save, before):
     press("_")
     if ignore in press("6", "Cedar", rename):
         raise RuntimeError("the pet dog cannot obey an individual combat order")
-    selected = press("]", "#3 short plastic rope")
+    selected = press("]", tr("#3 짧은 플라스틱 밧줄", "#3 short plastic rope"))
     press("n", "Cedar", "0/20")
     for ch in "QRP":
         press(ch)
@@ -1482,7 +1522,10 @@ def leash_round_trip(press, tr, save, before):
     """Pick the second rope, cancel, then complete all six pet actions for free."""
     attach = tr("J 목줄 달기", "J Attach leash")
     cycle = tr("[ ] 줄 선택", "[ ] rope")
-    first, second = "#2 short rope", "#3 short plastic rope"
+    first, second = (
+        tr("#2 짧은 밧줄", "#2 short rope"),
+        tr("#3 짧은 플라스틱 밧줄", "#3 short plastic rope"),
+    )
     press("_")
     press("\x1b[C", "Juniper", first, attach, cycle)
     press(F1, tr("다음 줄", "Next rope"), tr("목줄 달기", "Attach leash"), menu=True)
@@ -1532,7 +1575,7 @@ def existing_leash(press, tr, save, before):
     press("7", tr("목줄 착용 · 원래 목줄", "Leashed · Original leash"))
     press("j")
     press("_")
-    press("7", "#2 short rope", tr("J 목줄 달기", "J Attach leash"))
+    press("7", tr("#2 짧은 밧줄", "#2 short rope"), tr("J 목줄 달기", "J Attach leash"))
     press("j")
     press("_")
     press("7", tr("목줄 착용 #2", "Leashed #2"))
@@ -1588,25 +1631,10 @@ def lead_dog(press, tr, save, before):
 # Walk back from the cabin across the same saved boundaries.
 FROM_CABIN = "w" * 10 + "a" * 273
 # Match the fleeing-cat chase sequences in import-smoke.py.
-CAT_ROAD_OUT = (
-    # The wait changes the rolls: the cat escapes once and is caught next.
-    "d" * 290
-    + "...."
-    + "dssdsdsdsdsdsssdddd"
-    + 's"eu."en.'
-)
-CAT_ROAD_BACK = "w" * 10 + "a" * 300
-CAT_ASSIGNED_OUT = (
-    "!"
-    + "d" * 300
-    + "s" * 12
-    + '"el.' * 5
-    + "d"
-    + "w" * 20
-    + "aaww"
-    + '"ek.' * 6
-)
-CAT_ASSIGNED_BACK = "s" * 10 + "a" * 299
+CAT_ROAD_OUT = "d" * 290 + "ddsddssdsddssssdssd" + '"ej.' * 5
+CAT_ROAD_BACK = "w" * 10 + "a" * 299
+CAT_ASSIGNED_OUT = "!" + "d" * 300 + "w" * 10 + '"eu.'
+CAT_ASSIGNED_BACK = "s" * 10 + "a" * 300
 
 
 def accept_cat(press, tr, save, before):
@@ -2331,10 +2359,11 @@ def check(binary, data, directory, jobs):
             partial(mounted_fight, name=name),
         )
     demo["mounted_threats"](rides)
-    for name, keys, scenario in [
-        ("mount_refusal", "l", refused_ride),
-        ("mount_trained", "l", trained_ride),
-        ("mount_spooked", "......", spooked_ride),
+    for name, seed, keys, scenario in [
+        ("mount_refusal", "42", "l", refused_ride),
+        ("mount_trained", "42", "l", trained_ride),
+        # The seed sets the rolls of the fear: five waits pass before the fall.
+        ("mount_spooked", "0", "......", spooked_ride),
     ]:
 
         def verify(report, _, name=name):
@@ -2346,7 +2375,7 @@ def check(binary, data, directory, jobs):
             ):
                 raise RuntimeError(f"{name} lost the last riding action")
 
-        add(take(rides, name), "42", keys, scenario, verify)
+        add(take(rides, name), seed, keys, scenario, verify)
     demo["mounted_floors"](rides)
 
     def verify(report, _):
@@ -2380,10 +2409,10 @@ def check(binary, data, directory, jobs):
         add(take(rides, name), "42", keys, scenario, verify)
     roads = directory / "roads"
     demo["pack_jobs"](roads)
-    for folder, scenario, outbound, back, elapsed in [
-        ("cats_road", accept_cat, '"a.' + CAT_ROAD_OUT, CAT_ROAD_BACK, 63375),
-        ("cats_assigned", rescue_cat, CAT_ASSIGNED_OUT, CAT_ASSIGNED_BACK, 60250),
-        ("cats_caged", bring_cat, "", FROM_CABIN, 28400),
+    for folder, seed, scenario, outbound, back, elapsed in [
+        ("cats_road", "42", accept_cat, '"a.' + CAT_ROAD_OUT, CAT_ROAD_BACK, 63000),
+        ("cats_assigned", "0", rescue_cat, CAT_ASSIGNED_OUT, CAT_ASSIGNED_BACK, 56600),
+        ("cats_caged", "42", bring_cat, "", FROM_CABIN, 28400),
     ]:
         keys = outbound + back + '"eh."el."c.'
 
@@ -2397,7 +2426,7 @@ def check(binary, data, directory, jobs):
                 raise RuntimeError(f"{folder} changed its turn cost, cage, or reward")
 
         # The cat flees by the rolls of a fight, so the way out fits one seed.
-        add(take(roads, folder), "0", keys, scenario, verify)
+        add(take(roads, folder), seed, keys, scenario, verify)
     failed, skipped = run_cases(base, cases, jobs)
     if failed:
         message = f"{len(failed)} of {len(cases)} cases failed: {', '.join(failed)}"
