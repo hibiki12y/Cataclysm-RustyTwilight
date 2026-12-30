@@ -166,6 +166,7 @@ impl World<'_> {
                         || f.fungus.is_some()),
                 "inconsistent mortality"
             );
+            let pace = self.growth_pace();
             let lua_hooks = self.in_wave(gates::LUA_CREATURE_HOOKS);
             let mut max_bursts = f.restore_native(
                 actor,
@@ -189,7 +190,9 @@ impl World<'_> {
                     },
                 "invalid evolution stages"
             );
+            // Days since the cataclysm, or since the birth without a delay.
             let mut due = 0;
+            let lived = |due: u64| due.saturating_sub(pace.delay);
             let lifetime = f
                 .remains
                 .as_ref()
@@ -224,10 +227,10 @@ impl World<'_> {
                 );
             }
             for (index, recorded) in f.stages.iter().copied().map(Some).chain(legacy).enumerate() {
-                history.advance(self, actor, data, index, due)?;
+                history.advance(self, actor, data, index, lived(due))?;
                 if let Some(turn) = f.fungus.filter(|t| usize::from(t.stage) == index) {
                     ensure!(
-                        (turn.at - born) / DAY >= due,
+                        (turn.at - born) / DAY >= lived(due),
                         "fungal conversion before evolution"
                     );
                     history.convert(turn.at)?;
@@ -238,7 +241,7 @@ impl World<'_> {
                             .map_or(0, crate::MonsterDefinition::bile_bursts),
                     );
                 }
-                history.advance(self, actor, data, index, due)?;
+                history.advance(self, actor, data, index, lived(due))?;
                 history.alive()?;
                 // Checked after revival so a native creature that died and rose
                 // on CRT's clock may evolve, while an unrevived one may not.
@@ -247,11 +250,11 @@ impl World<'_> {
                     "mixed evolution clocks"
                 );
                 let (days, def) = data
-                    .growth(actor.kind.id(), s.seed, home, original)
+                    .growth(actor.kind.id(), s.seed, home, original, &pace)
                     .context("missing upgrade")?;
                 due += days;
                 ensure!(
-                    due <= lifetime / DAY && recorded.map_or(true, |day| day == due),
+                    due <= lifetime / DAY + pace.delay && recorded.map_or(true, |day| day == due),
                     "premature evolution"
                 );
                 let def = match f.forms.get(&index) {
@@ -264,10 +267,10 @@ impl World<'_> {
                 actor.transform(def);
             }
             let upgrades = f.upgrades();
-            history.advance(self, actor, data, upgrades, due)?;
+            history.advance(self, actor, data, upgrades, lived(due))?;
             if let Some(turn) = f.fungus.filter(|t| usize::from(t.stage) == f.stages.len()) {
                 ensure!(
-                    (turn.at - born) / DAY >= due,
+                    (turn.at - born) / DAY >= lived(due),
                     "fungal conversion before evolution"
                 );
                 history.convert(turn.at)?;
@@ -278,7 +281,7 @@ impl World<'_> {
                         .map_or(0, crate::MonsterDefinition::bile_bursts),
                 );
             }
-            history.advance(self, actor, data, upgrades, due)?;
+            history.advance(self, actor, data, upgrades, lived(due))?;
             let body_bursts = history.finish(self, f, actor)?;
             let def = initial.map.catalog().monster_definition(actor.kind.id());
             let revives = def.is_some_and(|d| d.flags.contains("REVIVES"));

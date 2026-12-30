@@ -52,7 +52,7 @@ pub(crate) mod forage;
 mod furniture_tools;
 mod injury;
 mod items;
-mod lifecycle;
+pub(crate) mod lifecycle;
 mod locks;
 pub(crate) use locks::{korean, Loot, Pry};
 mod magic;

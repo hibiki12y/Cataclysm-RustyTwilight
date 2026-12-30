@@ -186,19 +186,14 @@ impl Catalog {
         seed: u64,
         zone: &str,
         slot: usize,
+        pace: &crate::setup::Pace,
     ) -> Option<(u64, &MonsterDefinition)> {
-        let growth = self.monster_definition(id)?.life.upgrade.as_ref()?;
+        let from = self.monster_definition(id)?;
+        let growth = from.life.upgrade.as_ref()?;
         let mut hash = Fingerprint::new();
         hash.record(&(id, seed, zone, slot)).ok()?;
         let mut rng = Random(hash.finish());
-        let mut days = u64::from(growth.days);
-        if growth.half_life {
-            let mut periods = 0;
-            while periods < 31 && rng.below(2) != 0 {
-                periods += 1;
-            }
-            days = periods * days + 1 + rng.below(days);
-        }
+        let days = pace.days(growth, from.flags.contains("ANIMAL"), &mut rng)?;
         let target = if growth.group {
             self.groups
                 .pick(&growth.target, &mut rng, &mut 4096)

@@ -10,6 +10,7 @@
 //! must resume. A reader that cannot use its row stops the load and names it.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -100,6 +101,17 @@ pub enum OptionValue {
     Int(i64),
     Float(f64),
     Text(String),
+}
+
+impl fmt::Display for OptionValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Bool(value) => value.fmt(f),
+            Self::Int(value) => value.fmt(f),
+            Self::Float(value) => value.fmt(f),
+            Self::Text(value) => value.fmt(f),
+        }
+    }
 }
 
 impl OptionValue {
@@ -240,7 +252,9 @@ impl GameOption {
             let mode = |v| crate::character::SkillRust::from_option(v).is_some();
             return matches!(&self.value, OptionValue::Text(value) if mode(value));
         }
-        APPLIED.contains(&name) || crate::mapgen::spawn_rates::reads(name)
+        APPLIED.contains(&name)
+            || crate::mapgen::spawn_rates::reads(name)
+            || self.from_data() && crate::setup::fits(name, &self.value)
     }
 }
 
@@ -314,6 +328,41 @@ impl GameOptions {
             options.set(name, value, default, Origin::Setup);
         }
         options
+    }
+
+    /// A setting that a new world applies only if somebody set it: the player,
+    /// or with `mods` a row in the data. A world with BN's default keeps the
+    /// rules that CRT had before the setting.
+    pub(crate) fn asked(&self, name: &str, mods: bool) -> Option<&OptionValue> {
+        self.get(name)
+            .filter(|option| match option.origin {
+                Origin::Setup => true,
+                Origin::Data => mods && crate::setup::fits(name, &option.value),
+                Origin::World => false,
+            })
+            .map(|option| &option.value)
+    }
+
+    pub(crate) fn asked_number(&self, name: &str, mods: bool) -> Option<f64> {
+        match self.asked(name, mods)? {
+            OptionValue::Float(value) => Some(*value),
+            OptionValue::Int(value) => Some(*value as f64),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn asked_int(&self, name: &str, mods: bool) -> Option<i64> {
+        match self.asked(name, mods)? {
+            OptionValue::Int(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn asked_bool(&self, name: &str, mods: bool) -> Option<bool> {
+        match self.asked(name, mods)? {
+            OptionValue::Bool(value) => Some(*value),
+            _ => None,
+        }
     }
 
     /// The mod or the core data that fixes this option.

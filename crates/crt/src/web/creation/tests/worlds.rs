@@ -88,13 +88,47 @@ fn a_save_opens_with_the_options_of_its_world() {
     checkpoint::restore_authorized(saved, &again, Some(maps), &[]).unwrap();
 }
 
+/// What: a game on a random day of a frozen season, long after the cataclysm.
+/// Why: the first day comes from the seed and the options, and a save must
+/// find the same one. How: start it, compare the clock with the rule of the
+/// options, and open its save.
+#[test]
+fn a_late_start_keeps_its_date() {
+    let (data, maps) = checkout();
+    let mut setup = WorldSetup::default();
+    for (name, value) in [
+        ("INITIAL_DAY", "-1"),
+        ("SPAWN_DELAY", "300"),
+        ("INITIAL_TIME", "23"),
+        ("SEASON_LENGTH", "14"),
+        ("ETERNAL_SEASON", "true"),
+    ] {
+        setup.set_option(name, value).unwrap();
+    }
+    let world = data.for_world(&setup).unwrap();
+    let asked = crt_core::setup::Asked {
+        seed: 42,
+        ..Default::default()
+    };
+    let expected = world.beginning(asked).unwrap();
+    assert!(expected.day >= 300 && expected.random);
+    let bytes = plays(&world, 3);
+    let game = checkpoint::decode_with_maps(&bytes, &world, maps).unwrap();
+    let mission = &game.mission;
+    assert_eq!(mission.calendar(), Some(expected.calendar));
+    assert_eq!(mission.clock().unwrap().hour, 23);
+    assert_eq!(mission.world.days_since_cataclysm(), Some(300));
+}
+
 /// What: every option at both ends of its range. Why: a rule that reads an
 /// option must stand its extremes, in play and in a save. How: a world for
-/// each value, with some minutes of play, saved and opened.
+/// each value, with some turns of play, saved and opened. The rates of the
+/// item categories share one world, because one rule reads them all.
 #[test]
 fn every_option_can_stand_its_extremes() {
     let (data, _) = checkout();
     let mut cases = vec![];
+    let mut shared = [WorldSetup::default(), WorldSetup::default()];
     for option in world_options(data.options()) {
         let values = match option.kind {
             OptionKind::Bool => [false, true].map(OptionValue::Bool).to_vec(),
@@ -104,29 +138,36 @@ fn every_option_can_stand_its_extremes() {
                 .map(|choice| OptionValue::Text(choice.id.to_owned()))
                 .collect(),
         };
+        if option.group.is_some() {
+            for (setup, value) in shared.iter_mut().zip(values) {
+                setup.options.insert(option.id.to_owned(), value);
+            }
+            continue;
+        }
         let values = values.into_iter().filter(|value| *value != option.default);
-        cases.extend(values.map(|value| (option.id, value)));
+        cases.extend(values.map(|value| WorldSetup {
+            options: [(option.id.to_owned(), value)].into(),
+            ..Default::default()
+        }));
     }
+    cases.extend(shared.map(|setup| setup.checked().unwrap()));
     let next = AtomicUsize::new(0);
     let slow = Mutex::new(vec![]);
     std::thread::scope(|scope| {
         for _ in 0..4 {
             scope.spawn(|| {
-                while let Some((id, value)) = cases.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let setup = WorldSetup {
-                        options: [((*id).to_owned(), value.clone())].into(),
-                        ..Default::default()
-                    };
+                while let Some(setup) = cases.get(next.fetch_add(1, Ordering::Relaxed)) {
                     let begun = std::time::Instant::now();
-                    let world = data.for_world(&setup).unwrap();
-                    assert!(world.world_setup() == &setup, "{id}");
+                    let world = data.for_world(setup).unwrap();
+                    assert!(world.world_setup() == setup);
                     plays(&world, 5);
-                    slow.lock().unwrap().push((begun.elapsed(), *id, value));
+                    let first = setup.options.iter().next().unwrap();
+                    slow.lock().unwrap().push((begun.elapsed(), first));
                 }
             });
         }
     });
     let mut slow = slow.into_inner().unwrap();
-    slow.sort_by_key(|(time, ..)| std::cmp::Reverse(*time));
+    slow.sort_by_key(|(time, _)| std::cmp::Reverse(*time));
     println!("{:?}", &slow[..5]);
 }

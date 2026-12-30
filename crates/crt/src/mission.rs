@@ -532,7 +532,19 @@ impl Start<'_> {
             let mut location = None;
             let mut implants = Vec::new();
             let mut starting_styles = Vec::new();
-            let mut season_scenario = false;
+            // The start by the options of the world, for a scenario that may
+            // name a season.
+            let begin = |clock: ClockStart, scenario_day| {
+                data.beginning(crt_core::setup::Asked {
+                    day: clock.day,
+                    hour: clock.hour,
+                    season_days: clock.season_days,
+                    scenario_day,
+                    seed,
+                    wave: self.campaign_rules.wave(),
+                })
+            };
+            let mut beginning = begin(self.clock, None)?;
             let mut origin = None;
             let mut boarded = false;
             let profile = if let Some(save) = self.bn_import {
@@ -609,10 +621,8 @@ impl Start<'_> {
                     stamina: player.stamina,
                     ..profile.survivor(data)
                 };
-                self.clock.day.get_or_insert(profile.start_day);
-                // A scenario with a season flag starts the cataclysm in spring
-                // and the survivor later. All others start both on day 15.
-                season_scenario = profile.start_day != 15;
+                beginning = begin(self.clock, Some(profile.start_day))?;
+                self.clock.day = Some(beginning.day);
                 if options.map_start {
                     boarded = characters.boarded_start(&profile.location);
                     origin = Some((
@@ -630,7 +640,7 @@ impl Start<'_> {
             } else if self.campaign_rules >= CampaignRules::Character {
                 let mut profile = crt_core::character::CharacterProfile::valley(
                     self.survivor.context("missing campaign survivor")?,
-                    self.clock.day.unwrap_or(15),
+                    beginning.day,
                 );
                 if self.tutorial {
                     profile.skills.insert("gun".into(), 5);
@@ -777,7 +787,7 @@ impl Start<'_> {
                 plan,
                 maps.context("missing campaign maps")?,
                 game.world.map(),
-                self.clock,
+                (self.clock, beginning.calendar),
                 self.campaign_rules,
                 // Absolute maps cross their actual edges. Only the older
                 // region generator needs a gate pointing to each road.
@@ -1040,9 +1050,8 @@ impl Start<'_> {
                 }
             }
             let calendar = campaign.calendar;
-            if season_scenario {
-                let hour = i64::from(calendar.at(0).hour);
-                game.world.set_cataclysm_start(hour * 3600)?;
+            if let Some(second) = beginning.cataclysm {
+                game.world.set_cataclysm_start(second)?;
             }
             if !campaign.starts_away() {
                 if let Some((kind, level)) = self.hazard {

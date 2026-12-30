@@ -1,6 +1,6 @@
 use super::*;
-use crate::{mods::ModIndex, GameOptions};
-use std::path::Path;
+use crate::{mods::ModIndex, random::Random, Calendar, GameOptions, Season, Upgrade};
+use std::{collections::BTreeSet, path::Path};
 
 fn index() -> ModIndex {
     ModIndex::discover(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/mods")).unwrap()
@@ -259,4 +259,135 @@ fn random_names_are_valid() {
             check_name(random_world_name(korean, roll)).unwrap();
         }
     }
+}
+
+/// Data without any content, for a world with these options.
+fn bare(options: &[(&str, &str)]) -> Catalog {
+    let mut setup = WorldSetup::default();
+    for (name, value) in options {
+        setup.set_option(name, value).unwrap();
+    }
+    let floor = r#"[{"type":"terrain","id":"floor","name":"floor","move_cost":2,"symbol":"."}]"#;
+    let data = Catalog::from_json(floor).unwrap();
+    data.for_world(&setup).unwrap()
+}
+
+/// When a world with these options starts, without a scenario or with the
+/// first day of one.
+fn begin(options: &[(&str, &str)], asked: Asked) -> Beginning {
+    bare(options).beginning(asked).unwrap()
+}
+
+/// The date of a game without any choice must stay that of the older
+/// releases, or their saves would open at another time. Compare it with the
+/// plain calendar, for an ordinary scenario and for one that starts in winter.
+#[test]
+fn a_start_without_choices_is_the_old_start() {
+    let plain = begin(&[], Asked::default());
+    assert_eq!(plain.calendar, Calendar::default());
+    assert_eq!((plain.day, plain.cataclysm), (15, None));
+    let winter = Asked {
+        scenario_day: Some(90),
+        ..Asked::default()
+    };
+    let winter = begin(&[], winter);
+    assert_eq!(winter.calendar, Calendar::new(90, 8, 30).unwrap());
+    assert_eq!(winter.cataclysm, Some(8 * 3600));
+}
+
+/// The options of the calendar follow BN's game::start_calendar: a delay
+/// moves the survivor but not the cataclysm, a scenario with a season ignores
+/// day and delay, and an eternal season is that of the cataclysm.
+#[test]
+fn the_options_set_the_first_day() {
+    let options = [
+        ("INITIAL_DAY", "50"),
+        ("SPAWN_DELAY", "20"),
+        ("INITIAL_TIME", "22"),
+        ("SEASON_LENGTH", "40"),
+        ("ETERNAL_SEASON", "true"),
+        ("SUNRISE_SUMMER", "3"),
+    ];
+    let late = begin(&options, Asked::default());
+    assert_eq!(late.cataclysm, Some(50 * 24 * 3600));
+    let now = late.calendar.at(0);
+    assert_eq!((now.days, now.hour, now.season), (70, 22, Season::Summer));
+    let far = 200 * 24 * 3600 * 100;
+    assert_eq!(late.calendar.at(far).season, Season::Summer);
+    let dawn = |b: Beginning| b.calendar.at(10 * 24 * 3600 * 100).sunrise_minutes;
+    assert_eq!(dawn(late), 180);
+
+    // The save keeps the first day, which must give the same start again.
+    let saved = Asked {
+        day: Some(late.day),
+        ..Asked::default()
+    };
+    assert_eq!(begin(&options, saved), late);
+
+    let autumn = Asked {
+        scenario_day: Some(60),
+        ..Asked::default()
+    };
+    let autumn = begin(&options, autumn);
+    assert_eq!((autumn.day, autumn.cataclysm), (80, Some(22 * 3600)));
+    assert_eq!(autumn.calendar.at(0).season, Season::Autumn);
+}
+
+/// INITIAL_DAY -1 draws the day from the seed, so the same seed must give the
+/// same day and all days must lie in the first year.
+#[test]
+fn a_random_first_day_comes_from_the_seed() {
+    let day = |seed| {
+        let asked = Asked {
+            seed,
+            ..Asked::default()
+        };
+        let start = begin(&[("INITIAL_DAY", "-1"), ("SEASON_LENGTH", "14")], asked);
+        assert!(start.random);
+        start.day
+    };
+    let days: BTreeSet<_> = (0..64).map(day).collect();
+    assert!(
+        days.len() > 20 && days.iter().all(|&day| day < 56),
+        "{days:?}"
+    );
+    assert_eq!(day(7), day(7));
+}
+
+/// Monsters keep CRT's own pace without a choice, and follow BN's
+/// next_upgrade_time with one: the multiplier scales the half-life, zero stops
+/// every upgrade, and the limit ends it unless ALWAYS_EVOLVE is on.
+#[test]
+fn monsters_change_at_the_chosen_pace() {
+    let rule = |half_life| Upgrade {
+        days: 10,
+        half_life,
+        target: "mon".into(),
+        group: false,
+    };
+    let days = |options: &[(&str, &str)], half_life, animal| {
+        let data = bare(options);
+        let season = data.beginning(Asked::default()).unwrap().season_days;
+        let pace = Pace::new(data.options(), false, season);
+        (0..200)
+            .map(|seed| pace.days(&rule(half_life), animal, &mut Random(seed)))
+            .collect::<Vec<_>>()
+    };
+    let sum = |rolls: Vec<Option<u64>>| rolls.into_iter().flatten().sum::<u64>();
+    assert_eq!(days(&[], false, true)[0], Some(10));
+    assert!(days(&[], true, false).iter().all(Option::is_some));
+    let slow = [("MONSTER_UPGRADE_FACTOR", "8"), ("EVOLVE_MAX_ITERS", "200")];
+    assert!(sum(days(&slow, true, false)) > 4 * sum(days(&[], true, false)));
+    for kind in [true, false] {
+        let never = days(&[("MONSTER_UPGRADE_FACTOR", "0")], kind, false);
+        assert!(never.iter().all(Option::is_none));
+    }
+    let none = days(&[("EVOLVE_MAX_ITERS", "0")], true, false);
+    assert!(none.iter().all(Option::is_none));
+    let always = [("EVOLVE_MAX_ITERS", "0"), ("ALWAYS_EVOLVE", "true")];
+    assert_eq!(days(&always, true, false)[0], Some(1));
+    assert_eq!(days(&[("SEASON_LENGTH", "28")], false, true)[0], Some(20));
+    assert_eq!(days(&[("SEASON_LENGTH", "28")], false, false)[0], Some(10));
+    let half = [("ANIMAL_LIFE_CYCLE_SCALING", "50")];
+    assert_eq!(days(&half, false, true)[0], Some(5));
 }

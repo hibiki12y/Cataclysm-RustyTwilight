@@ -319,6 +319,7 @@ pub const UI_PICKUP_RULES: u16 = 3; // U02
 pub const UI_SAFE_MODE: u16 = 3; // U02
 pub const UI_SOUNDPACK: u16 = 3; // U07
 pub const UI_TRANSLATION_LOADER: u16 = 3; // U03
+pub const UI_WORLD_SETUP: u16 = OPEN; // World options that a mod sets in a new game
 pub const UI_WORLD_OPTIONS: u16 = 5; // the page of the current world
 pub const VEH_ACCESS_DOORS: u16 = 3; // V01, V15
 pub const VEH_ACCESS_SEATS: u16 = 3; // V01, V15

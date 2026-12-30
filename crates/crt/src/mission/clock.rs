@@ -15,12 +15,11 @@ pub struct ClockStart {
 }
 
 impl ClockStart {
-    pub fn resolve(self) -> anyhow::Result<Calendar> {
-        Calendar::new(
-            self.day.unwrap_or(15),
-            self.hour.unwrap_or(8),
-            self.season_days.unwrap_or(30),
-        )
+    /// Refuse an hour or a season length that no calendar has.
+    pub fn check(self) -> anyhow::Result<()> {
+        let season = self.season_days.unwrap_or(30);
+        Calendar::new(self.day.unwrap_or(0), self.hour.unwrap_or(0), season)?;
+        Ok(())
     }
 }
 

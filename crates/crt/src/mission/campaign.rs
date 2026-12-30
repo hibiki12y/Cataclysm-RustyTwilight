@@ -332,7 +332,7 @@ impl<'a> Campaign<'a> {
         plan: Frontier,
         maps: &'a MapLibrary,
         valley: &Map,
-        clock_start: super::ClockStart,
+        (clock_start, calendar): (super::ClockStart, crt_core::Calendar),
         rules: CampaignRules,
         imported: bool,
     ) -> Result<Self> {
@@ -379,7 +379,7 @@ impl<'a> Campaign<'a> {
             building: None,
             options: None,
             ranged_kit: None,
-            calendar: clock_start.resolve()?,
+            calendar,
             clock_start,
             maps,
             plan,
