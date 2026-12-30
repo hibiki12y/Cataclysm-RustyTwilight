@@ -2644,17 +2644,28 @@ impl View {
                     "I talk   M job   A accept   C finish   X abandon",
                 )
             }),
-            line(if menu.private_offer(world, npc).is_some() {
-                tr(
-                    "F 동행   G 경계   T 정착   V 채집   W 개인 수업",
-                    "F follow  G guard  T settle  V forage  W lesson",
-                )
-            } else {
-                tr(
-                    "F 동행   G 경계   T 정착   V 채집",
-                    "F follow   G guard   T settle   V forage",
-                )
-            }),
+            line(
+                match (
+                    world.can_order_follow(npc.id),
+                    menu.private_offer(world, npc).is_some(),
+                ) {
+                    (true, true) => tr(
+                        "F 동행   G 경계   T 정착   V 채집   W 개인 수업",
+                        "F follow  G guard  T settle  V forage  W lesson",
+                    ),
+                    (true, false) => tr(
+                        "F 동행   G 경계   T 정착   V 채집",
+                        "F follow   G guard   T settle   V forage",
+                    ),
+                    (false, true) => tr(
+                        "G 경계   T 정착   V 채집   W 개인 수업",
+                        "G guard   T settle   V forage   W lesson",
+                    ),
+                    (false, false) => {
+                        tr("G 경계   T 정착   V 채집", "G guard   T settle   V forage")
+                    }
+                },
+            ),
             line(
                 if !exposed && world.can_decline_payment(npc.id, menu.quest_index) {
                     tr(

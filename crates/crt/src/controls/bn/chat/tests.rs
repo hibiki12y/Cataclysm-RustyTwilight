@@ -243,9 +243,11 @@ fn choosing_a_speaker_and_orders_reuses_their_canonical_actions() {
     let id = Direction::ALL
         .into_iter()
         .filter_map(|dir| here.neighbor(dir))
-        .find_map(|at| world.spawn_npc("survivor_camper", at).ok())
+        .find_map(|at| world.spawn_npc("mi-go_prisoner", at).ok())
         .unwrap();
-    world.interact_npc(id, NpcAction::Follow).unwrap();
+    world.interact_npc(id, NpcAction::Open).unwrap();
+    world.interact_npc(id, NpcAction::Reply(0)).unwrap();
+    assert!(world.is_player_ally(id));
     for (key, duty) in [('g', Duty::Guard), ('f', Duty::Follow)] {
         game.open_panel(CHAT.id).unwrap();
         let before = game.mission.world.elapsed_moves();
