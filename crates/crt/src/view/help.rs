@@ -28,6 +28,29 @@ pub(crate) const PANEL: PanelDef = PanelDef {
     choose,
 };
 
+/// The row id of the visible help topic bound to `key`, matching BN's
+/// `help::display_help` (case-insensitive for letters).
+pub(crate) fn shortcut(game: &Session, key: char) -> Option<u64> {
+    let menu = game.panel()?;
+    if menu.id != PANEL.id
+        || menu.edit.is_some()
+        || menu.cursor.is_some()
+        || !menu.pages.is_empty()
+        || !key.is_ascii_alphanumeric()
+    {
+        return None;
+    }
+    let wanted = key.to_ascii_lowercase();
+    let row = topics()
+        .iter()
+        .position(|topic| topic.key == wanted)
+        .map(|index| (index + 1) as u64)?;
+    if !menu.filter.trim().is_empty() && !super::panels::visible(game).contains(&row) {
+        return None;
+    }
+    Some(row)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Topic {

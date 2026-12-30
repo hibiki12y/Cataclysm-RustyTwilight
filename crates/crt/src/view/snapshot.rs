@@ -1121,7 +1121,14 @@ fn build_limbs(world: &crt_core::World<'_>, language: Language) -> Vec<LimbDetai
 fn build_stats(game: &Session) -> Option<StatBlock> {
     let profile = game.mission.character()?;
     let controlled = game.mission.world.controlled_companion();
-    let stats = controlled.as_ref().map_or(profile.stats, |b| b.stats);
+    let stats = match &controlled {
+        Some(body) => body.stats,
+        None => game
+            .mission
+            .world
+            .effective_attributes()
+            .unwrap_or(profile.stats),
+    };
     let base = controlled.is_none().then_some(profile.stats);
     Some(StatBlock {
         strength: stats.strength,

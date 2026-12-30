@@ -857,8 +857,9 @@ fn edge_examine_allows_reading_the_ally_tutorial() {
 
     let (mut game, _, at, dir) = border("rock");
     let world = &mut game.mission.world;
-    let npc = world.spawn_npc("survivor_camper", at).unwrap();
-    world.interact_npc(npc, NpcAction::Follow).unwrap();
+    let npc = world.spawn_npc("mi-go_prisoner", at).unwrap();
+    world.interact_npc(npc, NpcAction::Open).unwrap();
+    world.interact_npc(npc, NpcAction::Reply(0)).unwrap();
     world.interact_npc(npc, NpcAction::Guard).unwrap();
     assert!(world.is_player_ally(npc));
     cross(&mut game);

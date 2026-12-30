@@ -1,6 +1,7 @@
 //! The revision gate and data fingerprint for direct mounted hits,
 //! livestock activities and rideable mechs. Old campaigns retain their rules.
 use super::{Fingerprint, MonsterDefinition, World};
+use crate::world::gates;
 use anyhow::{ensure, Result};
 
 impl MonsterDefinition {
@@ -19,6 +20,12 @@ impl MonsterDefinition {
 }
 
 impl World<'_> {
+    /// Whether this campaign can take the rules for pets, mounts and robots
+    /// that began with BN imports. A new game has starting pets too.
+    pub fn companion_rules_open(&self) -> bool {
+        self.map.native.is_some() || self.in_wave(gates::ROBOT_NEW_GAMES)
+    }
+
     pub fn enable_native_companions(&mut self) -> Result<()> {
         ensure!(
             self.elapsed_moves == 0

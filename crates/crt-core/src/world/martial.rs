@@ -15,7 +15,7 @@ fn no_guards(n: &u16) -> bool {
     *n == 0
 }
 
-use super::{Item, Outcome, World, MOVES_PER_TURN};
+use super::{gates, Item, Outcome, World, MOVES_PER_TURN};
 use crate::{DamageType, DamageUnit, Direction, MartialStyle, Technique};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -103,7 +103,7 @@ impl<'a> World<'a> {
                 .map(|s| s.id.clone()),
         );
         let mut rules = data.art_hash()?;
-        if self.in_wave(super::gates::COMBAT_KNOCKBACK) {
+        if self.in_wave(gates::COMBAT_KNOCKBACK) {
             rules = data.knockback_hash(rules)?;
         }
         self.arts = Some(Arts {
@@ -253,6 +253,7 @@ impl<'a> World<'a> {
 
     pub fn set_martial_style(&mut self, id: Option<&str>) -> Result<()> {
         let cqb = self.cqb_styles_open();
+        let bn_default = self.in_wave(gates::COMBAT_AUTO_TECHNIQUES);
         let arts = self.arts.as_mut().context("martial arts disabled")?;
         ensure!(
             self.hp > 0
@@ -264,9 +265,10 @@ impl<'a> World<'a> {
             arts.buffs.clear();
         }
         arts.style = id.map(str::to_owned);
-        arts.attack = None;
+        let fixed = arts.attack.take().is_some();
         if let Some(selection) = &mut arts.selection {
-            selection.automatic = false;
+            // A fixed move of the old style ends in the default of BN.
+            selection.automatic = bn_default && (selection.automatic || fixed);
         }
         arts.last_counter = None;
         self.reset_aim();

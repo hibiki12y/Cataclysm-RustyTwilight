@@ -1,6 +1,6 @@
 //! Use the two BN mending methods for fault_bionic_nonsterile. The same
 //! physical CBM becomes available for installation after a completed cycle.
-use super::{Operations, World};
+use super::{gates, Operations, World, FAULT_NONSTERILE};
 use crate::{Direction, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -201,6 +201,13 @@ impl World<'_> {
         }
         next.remove_liquid_portions(supplies.liquid, supplies.quantity);
         next.spend_portion(supplies.pouch);
+        if next.in_wave(gates::ITEMS_CBM_FAULTS) {
+            next.update_item_state(id, |s| {
+                s.faults.remove(FAULT_NONSTERILE);
+            })?;
+            *self = next;
+            return Ok(true);
+        }
         let ops = next
             .bionics
             .as_mut()

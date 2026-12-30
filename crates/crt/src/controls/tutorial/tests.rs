@@ -2,6 +2,7 @@ use super::*;
 use crate::{
     checkpoint,
     client::{tests::Table, Command, Input, Reply},
+    mission::CampaignRules,
     view::View,
 };
 use crt_core::Wave;
@@ -570,7 +571,8 @@ fn tutorial_hides_campaign_exits_tracks_elevation_and_respects_lamp_and_lang() {
     assert!(!ground.contains("North exit"), "{ground}");
     assert!(!ground.contains("M map"), "{ground}");
 
-    // Walk to the stairs, turn on the built-in lamp, and descend: no dark lesson.
+    // Take the flashlight, turn it on at the stairs and descend: no dark lesson.
+    take_flashlight(&mut game);
     let down = crate::view::actions::STAIR_KEYS[0];
     while game.mission.world.player() != crate::mission::tutorial::STAIRS {
         let here = game.mission.world.player();
@@ -588,10 +590,8 @@ fn tutorial_hides_campaign_exits_tracks_elevation_and_respects_lamp_and_lang() {
         }
         game.replay(&step.to_string()).unwrap();
     }
-    if !game.mission.world.light_on() {
-        game.key('^').unwrap();
-    }
-    assert!(game.mission.world.light_on());
+    game.key('^').unwrap();
+    assert!(game.mission.world.carries_light());
     game.replay(&down.to_string()).unwrap();
     assert!(game.mission.in_basement());
     let found = game.observed();
@@ -601,4 +601,204 @@ fn tutorial_hides_campaign_exits_tracks_elevation_and_respects_lamp_and_lang() {
             .any(|l| matches!(l.id, "DARK" | "DARK_NO_FLASH")),
         "dark basement lesson should not fire while lamp is on"
     );
+}
+
+/// A tutorial under the rules of an older release.
+fn old_tutorial(release: &str) -> Session<'static> {
+    let (data, maps) = crate::client::tests::checkout();
+    let mut start = crate::mission::Start::tutorial(data);
+    start.campaign_rules = CampaignRules::Wave(Wave::of_release(release).unwrap());
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    game.teach();
+    game
+}
+
+/// Checks: the house holds one of each thing of BN's `mapgen_tutorial`, and a
+/// tutorial of 0.213.0 keeps its 117 things.
+/// Why: a pack of 50 rounds was placed 50 times, which hid the gun on the
+/// rack.
+/// How: count the things of a new game and of one with the old rules, then
+/// open a save of the old one.
+#[test]
+fn the_house_holds_each_thing_once() {
+    let (data, maps) = crate::client::tests::checkout();
+    let count = |game: &Session, id: &str| {
+        let all = game.mission.world.instances();
+        all.filter(|it| data.item_id(it.kind) == id).count()
+    };
+    let game = new_tutorial();
+    for id in ["9mm", "9mmP", "uzi", "uzimag", "cig", "codeine", "machete"] {
+        assert_eq!(count(&game, id), 1, "{id}");
+    }
+    let old = old_tutorial("0.213.0");
+    let bytes = checkpoint::encode(data, &old).unwrap();
+    let old = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+    assert_eq!(count(&old, "9mm"), 50);
+    assert_eq!(old.mission.world.instances().count(), 117);
+}
+
+/// The first thing of this kind.
+fn thing(game: &Session, id: &str) -> crt_core::ItemInstance {
+    let world = &game.mission.world;
+    let data = world.map().catalog();
+    let mut all = world.instances();
+    all.find(|it| data.item_id(it.kind) == id)
+        .unwrap_or_else(|| panic!("no {id}"))
+}
+
+/// Walk to the square, through closed doors.
+fn walk(game: &mut Session, to: Point) {
+    while game.mission.world.player() != to {
+        let world = &game.mission.world;
+        let next = world.walking_route(to).expect("route").steps[0];
+        let step = crate::controls::step_key(next);
+        let dest = world.player().neighbor(next).unwrap();
+        let door = world.map().at(dest).unwrap().terrain.id == "t_door_c";
+        let keys = if door {
+            format!("o{step}{step}")
+        } else {
+            step.to_string()
+        };
+        game.replay(&keys).unwrap();
+        game.lessons.clear();
+    }
+}
+
+/// Put on the backpack, then take the thing at its place and consume one of
+/// it.
+fn take_and_use(game: &mut Session, id: &str) -> u64 {
+    if thing(game, "backpack").position.is_some() {
+        let pack = thing(game, "backpack");
+        walk(game, pack.position.unwrap());
+        game.replay(&format!(",{0}.;{0}e", pack.id)).unwrap();
+    }
+    let it = thing(game, id);
+    if let Some(at) = it.position {
+        walk(game, at);
+        game.replay(&format!(",{}.", it.id)).unwrap();
+    }
+    game.lessons.clear();
+    game.replay(&format!(";{}!", it.id)).unwrap();
+    it.id
+}
+
+/// Checks: the lighter of the start has the charges that BN draws, 1 to 25,
+/// and lights a cigarette.
+/// Why: it was empty, and the house has no other source of fire.
+/// How: smoke in a new game. A game of 0.213.0 keeps its empty lighter.
+#[test]
+fn the_lighter_of_the_start_lights_a_cigarette() {
+    let mut game = new_tutorial();
+    let charges = |game: &Session| {
+        let id = thing(game, "lighter").id;
+        game.mission.world.tool_charges(id).unwrap()
+    };
+    let before = charges(&game);
+    assert!((1..=25).contains(&before), "{before}");
+    let pack = take_and_use(&mut game, "cig");
+    assert_eq!(charges(&game), before - 1);
+    assert_eq!(game.mission.world.pack_charges(pack), Some(19));
+    assert_eq!(charges(&old_tutorial("0.213.0")), 0);
+}
+
+/// Checks: the first dose of codeine and the first cigarette bring their
+/// lessons, and only then.
+/// Why: the lesson came after the last of the ten doses.
+/// How: take one dose of each and read the lessons before and after.
+#[test]
+fn one_dose_brings_its_lesson() {
+    let mut game = new_tutorial();
+    for (id, lesson) in [("codeine", "TOOK_PAINKILLER"), ("cig", "TOOK_CIG")] {
+        assert!(!game.mission.tutorial().unwrap().seen.contains(lesson));
+        let pack = take_and_use(&mut game, id);
+        assert!(game.mission.world.pack_charges(pack) > Some(1), "{id}");
+        assert!(
+            game.mission.tutorial().unwrap().seen.contains(lesson),
+            "{id}"
+        );
+        assert!(game.lessons.iter().any(|(card, _)| card.id == lesson));
+    }
+}
+
+/// Checks: the water stands in a plastic bottle, which stays when it is empty
+/// and takes water from the pool in the basement.
+/// Why: the water lay on the floor without a vessel, so the lessons about the
+/// empty bottle and the pool had nothing to fill.
+/// How: drink both portions with an hour in between, go down and fill the
+/// bottle at the pool.
+#[test]
+fn the_empty_bottle_takes_water_in_the_basement() {
+    let mut game = new_tutorial();
+    let bottle = take_and_use(&mut game, "bottle_plastic");
+    game.replay(".").unwrap();
+    let seen = |game: &Session, id: &str| game.mission.tutorial().unwrap().seen.contains(id);
+    assert!(seen(&game, "DRANK_WATER"));
+    game.lessons.clear();
+    game.replay(&format!("~3;{bottle}!.")).unwrap();
+    assert!(game.mission.world.contents(bottle).is_none());
+
+    walk(&mut game, crate::mission::tutorial::STAIRS);
+    game.key(crate::view::actions::STAIR_KEYS[0]).unwrap();
+    game.lessons.clear();
+    walk(&mut game, Point { x: 3, y: 4 });
+    assert!(seen(&game, "PICKUP_WATER"));
+    game.lessons.clear();
+    game.replay("|8f.").unwrap();
+    assert!(game.mission.world.contents(bottle).is_some());
+}
+
+/// Wear the backpack of the house, then take the flashlight and its cell.
+fn take_flashlight(game: &mut Session) -> u64 {
+    let pack = thing(game, "backpack");
+    walk(game, pack.position.unwrap());
+    game.replay(&format!(",{0}.;{0}e", pack.id)).unwrap();
+    let lamp = thing(game, "flashlight");
+    let cell = thing(game, "light_disposable_cell");
+    walk(game, lamp.position.unwrap());
+    game.replay(&format!(",{}.,{}.", lamp.id, cell.id)).unwrap();
+    game.lessons.clear();
+    lamp.id
+}
+
+/// Checks: the light key switches the flashlight of the house, not a lamp that
+/// nobody owns. A tutorial of 0.213.0 keeps its lamp.
+/// Why: `Character::active_light` counts what a survivor carries, and the
+/// lesson of the dark basement sends the player back for the flashlight.
+/// How: press the key without a light, then with the flashlight and its cell,
+/// twice. Load and replay the game.
+#[test]
+fn the_light_key_needs_the_flashlight_of_the_house() {
+    let kind = |game: &Session, id: u64| {
+        let world = &game.mission.world;
+        world.item_id(world.instance(id).unwrap().kind).to_owned()
+    };
+    let mut game = new_tutorial();
+    let before = game.mission.world.elapsed_moves();
+    game.key('^').unwrap();
+    assert!(!game.mission.world.light_on());
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+
+    let lamp = take_flashlight(&mut game);
+    game.key('^').unwrap();
+    assert_eq!(kind(&game, lamp), "flashlight_on");
+    let shown = game.observed();
+    let (data, maps) = crate::client::tests::checkout();
+    let bytes = checkpoint::encode(data, &game).unwrap();
+    let loaded = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+    assert_eq!(kind(&loaded, lamp), "flashlight_on");
+    assert_eq!(loaded.observed().len(), shown.len());
+    game.key('^').unwrap();
+    assert_eq!(kind(&game, lamp), "flashlight");
+
+    let mut replayed = new_tutorial();
+    replayed.replay(game.commands()).unwrap();
+    assert_eq!(kind(&replayed, lamp), "flashlight");
+    assert_eq!(
+        replayed.mission.world.elapsed_moves(),
+        game.mission.world.elapsed_moves()
+    );
+
+    let mut old = old_tutorial("0.213.0");
+    old.key('^').unwrap();
+    assert!(old.mission.world.light_on());
 }

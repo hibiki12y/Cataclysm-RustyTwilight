@@ -790,6 +790,9 @@ impl BnSave {
             suits_enabled: save
                 .wave
                 .is_some_and(|wave| wave.reaches(crate::world::gates::ITEMS_POWER_ARMOR)),
+            rebreathers_run: save
+                .wave
+                .is_some_and(|wave| wave.reaches(crate::world::gates::SM_REBREATHER)),
             tailoring_enabled: save
                 .wave
                 .is_some_and(|wave| wave.reaches(crate::world::gates::ITEMS_CLOTHING_MODS)),
