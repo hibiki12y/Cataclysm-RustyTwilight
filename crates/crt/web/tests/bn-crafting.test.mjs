@@ -35,7 +35,9 @@ test('BN crafting binds tabs, subcategories, batch, recipe details and actual fi
   })) assert.deepEqual(input(key), char(expected));
   for (const key of ['q', 'Q', 'Escape', ' ']) assert.deepEqual(input(key), press('esc'));
   assert.deepEqual(input('Enter'), press('enter'));
-  for (const key of ['P', 'p', 'd', 'a', '.', '&', 'B', 'S', 'U', 'I']) assert.equal(input(key), null);
+  for (const key of ['P', 'p', 'd', 'a', '.', '&', 'B', 'S', 'I']) assert.equal(input(key), null);
+  // BN `TOGGLE_RECIPE_UNREAD` for all recipes, and `TOGGLE_UNREAD_RECIPES_FIRST`.
+  for (const key of ['V', 'U']) assert.deepEqual(input(key), char(key));
 });
 
 test('BN crafting returns from the result, preserves typed letters, and resumes a paused job', () => {

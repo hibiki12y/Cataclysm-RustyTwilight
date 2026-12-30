@@ -232,6 +232,8 @@ pub(crate) enum Question {
     Step(#[serde(skip)] char),
     /// Ask before attacking a non-hostile resident, never during replay.
     Attack(#[serde(skip)] Attack),
+    /// `V` in the recipe list marks all new recipes at once.
+    ReadRecipes,
     /// The item list asks before a harmful meal and before it drops clothes
     /// that fit nowhere. The list keeps this question itself.
     Meal,
@@ -867,6 +869,9 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
             route.due = Some(Instant::now());
             *walk = Some(route);
         }
+        Command::Key { key: 'V' } if game.can_mark_recipes() && slots.selected.is_none() => {
+            game.question = Some(Question::ReadRecipes);
+        }
         Command::Key { key } => {
             if let Some(key) = game.scenario_step(key).map_err(Refused::session)? {
                 if game.step_onto_ledge(key).map_err(Refused::session)? {
@@ -986,7 +991,10 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
                     }
                 }
             }
-            Some(Question::Restart | Question::Step(_) | Question::Meal) => {}
+            Some(Question::ReadRecipes) if yes => game.mark_recipes_read(),
+            Some(
+                Question::Restart | Question::Step(_) | Question::ReadRecipes | Question::Meal,
+            ) => {}
             None => return Err(Refused::NotNow.because("no question is open")),
         },
         Command::Slot { index } => {

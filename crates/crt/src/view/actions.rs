@@ -702,6 +702,15 @@ impl Language {
                 ('*', tr("즐겨찾기 전환", "Toggle favorite")),
                 ('!', tr("숨김 전환", "Hide/show recipe")),
                 ('v', tr("읽음/읽지 않음", "Read/unread")),
+                ('V', tr("전부 읽은 것으로 표시", "Mark all as read")),
+                (
+                    'U',
+                    if game.crafting.sorts_unread() {
+                        tr("원래 순서로 표시", "Show in the usual order")
+                    } else {
+                        tr("읽지 않은 제작법 우선 표시", "Show unread recipes first")
+                    },
+                ),
                 (
                     'u',
                     if game.crafting.shows_unavailable() {

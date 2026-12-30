@@ -1652,7 +1652,7 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
         ArrowUp: 'k', ArrowDown: 'j', ArrowLeft: 'h', ArrowRight: 'l',
         '8': 'k', '2': 'j', '4': 'h', '6': 'l', k: 'k', j: 'j', h: 'h', l: 'l',
         f: '/', F: '/', '/': '/', r: '=', R: '=', b: 'b', u: 'u', '*': '*', s: '!', e: 'e', E: 'e',
-        v: 'v',
+        v: 'v', V: 'V', U: 'U',
         '[': 'a', ']': 'd', PageUp: '{', PageDown: '}',
       };
       return Object.hasOwn(recipe, key) ? character(recipe[key]) : null;

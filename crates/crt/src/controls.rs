@@ -1564,6 +1564,13 @@ impl<'a> Session<'a> {
             return self.begin_homestead();
         }
         if self.mode == Mode::Crafting && (key != 'r' || self.crafting.editing) {
+            // Only `U` has a meaning of its own beside its small letter.
+            let menu = &self.crafting;
+            let key = if original == 'U' && menu.browsing() && !menu.editing {
+                original
+            } else {
+                key
+            };
             return self.craft_key(key);
         }
         if self.mode == Mode::Move && key == '+' {
