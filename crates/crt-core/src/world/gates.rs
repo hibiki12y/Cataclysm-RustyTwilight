@@ -219,6 +219,7 @@ pub const NPC_SURVIVAL: u16 = 3; // N08
 pub const NPC_TRADE_BARTER: u16 = 3; // N02
 pub const NPC_TRADE_RESTOCK: u16 = 3; // N02
 pub const NPC_WORK: u16 = 3; // N09
+pub const NPC_WORN_BLADES: u16 = OPEN; // starting_clothes, can_wear
 pub const PET_HABITS: u16 = 3; // A08
 pub const POSTURE_MOVES: u16 = 3; // avatar::set_movement_mode
 pub const ROBOT_AMMO_OVERFLOW: u16 = 3; // A03

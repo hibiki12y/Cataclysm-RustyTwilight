@@ -142,12 +142,12 @@ impl Case<'_, '_> {
         self.start.is_none() && self.world.in_wave(gates::NPC_STARTING_GEAR)
     }
 
-    /// Earlier outfit rolls saved a sheath's contents in the worn slot.
+    /// Earlier outfit rolls saved a sheath's contents in the worn slot, and
+    /// whatever else the class lists among its clothes.
     /// Require the actual class declaration and a single original copy.
     /// Traded items must pass the same clothing check as the dressing menu.
     fn original_accessory(&self, id: u64, kind: Item) -> bool {
         if !self.late_gear()
-            || self.world.scenario_outfits()
             || self.npc.exchanged()
             || self.npc.template.starts_with(super::random::TEAM)
             || self.npc.template.starts_with("bn_resident_")
@@ -177,9 +177,6 @@ impl Case<'_, '_> {
         else {
             return false;
         };
-        let Some(holder) = self.world.outfit_holder(group, kind) else {
-            return false;
-        };
         // Pickups and handovers have their own provenance. They neither
         // justify wearing a loose knife nor duplicate an original one.
         let mut added = NpcGear::default();
@@ -194,17 +191,29 @@ impl Case<'_, '_> {
                     .as_ref()
                     .is_some_and(|kit| kit.got.contains(&item))
         };
+        if acquired(id) {
+            return false;
+        }
+        let Some(holder) = self.world.outfit_holder(group, kind) else {
+            // Three refugees list the blade that they may also wield.
+            return data
+                .item_groups
+                .members(group)
+                .is_some_and(|kinds| kinds.iter().any(|k| k == data.item_id(kind)));
+        };
+        if self.world.scenario_outfits() {
+            return false;
+        }
         let duplicate = |k| k == kind || k == holder;
-        !acquired(id)
-            && self.npc.equipment_ids().all(|other| {
-                other == id
-                    || acquired(other)
-                    || !self
-                        .world
-                        .cargo_item(other)
-                        .is_some_and(|it| duplicate(it.kind))
-                        && !self.world.nested(other).any(|it| duplicate(it.kind))
-            })
+        self.npc.equipment_ids().all(|other| {
+            other == id
+                || acquired(other)
+                || !self
+                    .world
+                    .cargo_item(other)
+                    .is_some_and(|it| duplicate(it.kind))
+                    && !self.world.nested(other).any(|it| duplicate(it.kind))
+        })
     }
 
     /// Arrivals have no starting inventory to replay. A spent or ruined
