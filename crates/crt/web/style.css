@@ -4125,7 +4125,12 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   .bn-limbs, .bn-char, .bn-stats { grid-template-columns: 15ch 15ch minmax(0, 1fr); gap: 0; }
   .bn-carry, .bn-needs, .bn-mana { grid-template-columns: 22ch minmax(0, 1fr); gap: 0; }
   .app-shell:is([data-sidebar-style="compact"], [data-sidebar-style="narrow"])
-    :is(.bn-limbs, .bn-char, .bn-stats, .bn-carry, .bn-needs, .bn-mana) { grid-template-columns: 16ch minmax(0, 1fr); }
+    :is(.bn-limbs, .bn-char, .bn-stats, .bn-mana) { grid-template-columns: 16ch minmax(0, 1fr); }
+  /* `draw_weightvolume_compact`: 32 columns hold one of these values in a row. */
+  .app-shell:is([data-sidebar-style="compact"], [data-sidebar-style="narrow"])
+    :is(.bn-carry, .bn-needs) { grid-template-columns: minmax(0, 1fr); }
+  .app-shell:is([data-sidebar-style="compact"], [data-sidebar-style="narrow"]) .bn-hint-row { flex-wrap: wrap; }
+  .app-shell:is([data-sidebar-style="compact"], [data-sidebar-style="narrow"]) .bn-hint-links { flex-basis: 100%; }
   .app-shell[data-sidebar-style] .bn-loc-block { gap: 0; }
   .bn-overmap { border: 0; padding: 0; line-height: 16px; }
   .bn-overmap.om-cols-5 { grid-template-columns: repeat(5, 1ch); }

@@ -95,6 +95,26 @@ async function tabsBesideHeader(browser, dir) {
   });
 }
 
+/// What: every sidebar layout fits its column. Why: compact and narrow labels
+/// have 32 columns, and two values in a row ran over the edge there. How: set
+/// each layout and look for an element with more text than room.
+async function sidebarLayouts(browser, dir) {
+  await game(browser, dir, desk, async page => {
+    for (const lang of ['ko', 'en']) {
+      await language(page, lang);
+      for (const style of ['classic', 'compact', 'narrow', 'labels']) {
+        const cut = await page.evaluate(style => {
+          document.querySelector('.app-shell').dataset.sidebarStyle = style;
+          return [...document.querySelectorAll('#bn-sidebar *')]
+            .filter(node => node.clientWidth && node.scrollWidth > node.clientWidth + 1)
+            .map(node => [node.className, node.textContent.slice(0, 40), node.scrollWidth, node.clientWidth]);
+        }, style);
+        assert.deepEqual(cut, [], lang + ' ' + style);
+      }
+    }
+  });
+}
+
 /// What: F2 changes the language in every window of the page. Why: the main
 /// menu, the lists of keys and the log are drawn by the browser alone, and
 /// they took the key without an answer. How: open each one and press F2 twice.
@@ -136,7 +156,7 @@ async function languageInQuestion(browser, dir) {
   });
 }
 
-const checks = [newestMessage, tabsBesideHeader, languageInWindows, languageInQuestion];
+const checks = [newestMessage, tabsBesideHeader, languageInWindows, languageInQuestion, sidebarLayouts];
 await withBrowsers(async (browser, name) => {
   for (const check of checks) {
     const dir = mkdtempSync(join(tmpdir(), 'crt-layout-'));
