@@ -10,6 +10,8 @@ mod batteries;
 mod blast_tests;
 #[cfg(test)]
 mod bucket_tests;
+mod carried;
+use carried::Carried;
 pub(in crate::world) mod cash;
 pub(in crate::world) use cash::Payment;
 mod clothing_mods;
@@ -71,6 +73,8 @@ pub use quickdraw::QuickDraw;
 mod shedding;
 pub use shedding::{DropPlan, PlannedDrop};
 pub(super) mod snapshot;
+mod sums;
+use sums::{Sums, Tracked};
 mod tailoring;
 mod temperature;
 mod toolmods;
@@ -344,6 +348,11 @@ pub(super) mod batch_index {
             self.rev = 0;
         }
 
+        /// These are again the batches of an earlier revision.
+        pub(super) fn restore_revision(&mut self, (id, rev): (u64, u64)) {
+            (self.id, self.rev) = (id, rev);
+        }
+
         pub(super) fn insert(&mut self, id: u64, batch: Batch) -> Option<Batch> {
             self.rev = self.rev.wrapping_add(1);
             self.map.insert(id, batch)
@@ -375,11 +384,6 @@ pub(super) mod batch_index {
         ) -> std::collections::btree_map::RangeMut<'_, u64, Batch> {
             self.rev = self.rev.wrapping_add(1);
             self.map.range_mut(range)
-        }
-
-        pub(super) fn retain<F: FnMut(&u64, &mut Batch) -> bool>(&mut self, f: F) {
-            self.rev = self.rev.wrapping_add(1);
-            self.map.retain(f);
         }
 
         pub(super) fn extend<T: IntoIterator<Item = (u64, Batch)>>(&mut self, iter: T) {
@@ -433,8 +437,10 @@ pub(super) struct Items {
     batches: batch_index::BatchIndex,
     /// Monotonic token generator for `BatchIndex::stamp` (transient, never serialized).
     next_ground_id: u64,
-    /// Batch start ids with `position.is_none()`, kept in ascending id order.
-    pub(super) carried_batches: BTreeSet<u64>,
+    /// The batches with `position.is_none()`.
+    carried: Carried,
+    /// Derived from the items, never saved.
+    sums: Sums,
     /// Solid items inside other items.
     nested: nesting::Nests,
     pub(super) cargo: BTreeMap<u64, Batch>,
@@ -448,7 +454,7 @@ pub(super) struct Items {
     /// outfit on load, so only this physical copy gets that permission.
     profession_tool: Option<(u64, Item)>,
     attack: Option<String>,
-    ammo: ammunition::Ammunition,
+    ammo: Tracked<ammunition::Ammunition>,
     found: Vec<found::Found>,
     craft: Option<crate::crafting::CraftActivity>,
     /// What the current craft holds, from wave 2 on.
@@ -461,9 +467,9 @@ pub(super) struct Items {
     /// monster::to_item damage, label and SPAWN_FRIENDLY of one robot item.
     robot_items: BTreeMap<u64, crate::character::RobotItemState>,
     /// All other state that belongs to a single physical item.
-    native: native::NativeStates,
+    native: Tracked<native::NativeStates>,
     /// Remaining servings or loose rounds in an opened pack.
-    portions: BTreeMap<u64, u16>,
+    portions: Tracked<BTreeMap<u64, u16>>,
     pub(super) worn: Worn,
 }
 
@@ -493,9 +499,41 @@ impl Items {
 
     /// Every carried outer batch in id order (`batch.position.is_none()`).
     pub(super) fn carried_batch_entries(&self) -> impl Iterator<Item = (u64, Batch)> + '_ {
-        self.carried_batches
-            .iter()
-            .filter_map(|&first| Some((first, *self.batches.get(&first)?)))
+        self.carried
+            .ids()
+            .filter_map(|first| Some((first, *self.batches.get(&first)?)))
+    }
+
+    /// Those of them whose type `keep` accepts, without a look at the others.
+    pub(super) fn carried_of(
+        &self,
+        keep: impl Fn(Item) -> bool,
+    ) -> impl Iterator<Item = (u64, Batch)> + '_ {
+        let ids = self.carried.of(keep).into_iter();
+        ids.map(|first| (first, self.batches[&first]))
+    }
+
+    /// Whether anything of a type that `keep` accepts is carried.
+    pub(super) fn carries_kind(&self, keep: impl Fn(Item) -> bool) -> bool {
+        self.carried.kinds().any(keep)
+    }
+
+    /// The types on the active map, once for each square.
+    pub(super) fn ground_kinds(&self) -> impl Iterator<Item = Item> + '_ {
+        let tiles = self.ground.values();
+        tiles.flat_map(|tile| tile.stacks.iter().map(|&(kind, _)| kind))
+    }
+
+    /// Change the type of a unit that has a batch of its own. The stacks and
+    /// the quantities are up to the caller.
+    pub(in crate::world) fn retype(&mut self, id: u64, to: Item) -> &mut Batch {
+        let batch = *self.isolate(id);
+        if batch.position.is_none() {
+            self.carried.retype(id, batch.kind, to);
+        }
+        let batch = self.isolate(id);
+        batch.kind = to;
+        batch
     }
 
     /// Sum of carried outer counts across item kinds satisfying `pred`.
@@ -566,30 +604,28 @@ impl Items {
             if before > 0 {
                 self.batches.insert(first, segment(before));
             } else {
-                self.unindex_batch(first, batch.position);
+                self.unindex_batch(first, batch.kind, batch.position);
             }
             if after > 0 {
                 self.batches.insert(id + 1, segment(after));
-                self.index_batch(id + 1, batch.position);
+                self.index_batch(id + 1, batch.kind, batch.position);
             }
             self.batches.insert(id, segment(1));
-            self.index_batch(id, batch.position);
+            self.index_batch(id, batch.kind, batch.position);
         }
         self.batches.get_mut(&id).expect("isolated item")
     }
 
-    pub(super) fn index_batch(&mut self, id: u64, position: Option<Point>) {
+    pub(super) fn index_batch(&mut self, id: u64, kind: Item, position: Option<Point>) {
         match position {
             Some(pos) => {
                 self.ground.entry(pos).or_default().batches.insert(id);
             }
-            None => {
-                self.carried_batches.insert(id);
-            }
+            None => self.carried.insert(id, kind),
         }
     }
 
-    pub(super) fn unindex_batch(&mut self, id: u64, position: Option<Point>) {
+    pub(super) fn unindex_batch(&mut self, id: u64, kind: Item, position: Option<Point>) {
         match position {
             Some(pos) => {
                 if let Some(tile) = self.ground.get_mut(&pos) {
@@ -599,13 +635,11 @@ impl Items {
                     }
                 }
             }
-            None => {
-                self.carried_batches.remove(&id);
-            }
+            None => self.carried.remove(id, kind),
         }
     }
 
-    /// Insert a new batch id into `batches` and update `ground` / `carried_batches`.
+    /// Insert a new batch id into `batches` and update `ground` / `carried`.
     pub(super) fn insert_batch(&mut self, id: u64, batch: Batch) {
         let previous = self.batches.insert(id, batch);
         debug_assert!(previous.is_none(), "duplicate batch id {id}");
@@ -617,13 +651,11 @@ impl Items {
                     u32::from(batch.count),
                 );
             }
-            None => {
-                self.carried_batches.insert(id);
-            }
+            None => self.carried.insert(id, batch.kind),
         }
     }
 
-    /// Remove a batch id from `batches` and update `ground` / `carried_batches`.
+    /// Remove a batch id from `batches` and update `ground` / `carried`.
     pub(super) fn remove_batch(&mut self, id: u64) -> Option<Batch> {
         let batch = self.batches.remove(&id)?;
         match batch.position {
@@ -634,9 +666,7 @@ impl Items {
                     self.ground.remove(&pos);
                 }
             }
-            None => {
-                self.carried_batches.remove(&id);
-            }
+            None => self.carried.remove(id, batch.kind),
         }
         Some(batch)
     }
@@ -658,9 +688,7 @@ impl Items {
                     self.ground.remove(&pos);
                 }
             }
-            None => {
-                self.carried_batches.remove(&id);
-            }
+            None => self.carried.remove(id, kind),
         }
         match to {
             Some(pos) => {
@@ -669,9 +697,7 @@ impl Items {
                     .or_default()
                     .insert_batch(id, kind, count);
             }
-            None => {
-                self.carried_batches.insert(id);
-            }
+            None => self.carried.insert(id, kind),
         }
         Some(from)
     }
@@ -683,16 +709,19 @@ impl Items {
             .flat_map(|tile| tile.batches.iter().map(|&id| (id, self.batches[&id])))
     }
 
-    /// Assert that `carried_batches` and all `GroundTile::batches` partition
+    /// Assert that `carried` and all `GroundTile::batches` partition
     /// `self.batches`, and that each tile's stacks equal its batch sums.
     #[cfg(test)]
     pub(in crate::world) fn assert_partition(&self) {
         let mut seen = BTreeSet::new();
-        for &id in &self.carried_batches {
+        let mut kinds = Carried::default();
+        for id in self.carried.ids() {
             let batch = self.batches.get(&id).expect("carried batch exists");
+            kinds.insert(id, batch.kind);
             assert_eq!(batch.position, None, "carried batch {id} has position");
             assert!(seen.insert(id), "duplicate batch {id}");
         }
+        assert_eq!(self.carried, kinds, "carried types mismatch");
         for (&pos, tile) in &self.ground {
             assert!(!tile.is_empty(), "empty ground tile at {pos:?}");
             let mut expected = Vec::new();
@@ -786,7 +815,7 @@ impl Items {
                 kept_batches.insert(id);
             } else {
                 batch.position = None;
-                self.carried_batches.insert(id);
+                self.carried.insert(id, batch.kind);
                 Self::add_to_stacks(&mut stacks, batch.kind, u32::from(batch.count));
                 ids.push(id);
             }
@@ -840,7 +869,7 @@ impl Items {
         }
         if empty {
             self.batches.remove(&first);
-            self.unindex_batch(first, position);
+            self.unindex_batch(first, kind, position);
             self.end_nested(first);
             self.forget(first);
         }
@@ -1335,7 +1364,7 @@ impl World<'_> {
                 batch.instance(id, items.equipped(id))
             })
         };
-        let carried = items.carried_batches.iter().copied().flat_map(expand);
+        let carried = items.carried.ids().flat_map(expand);
         let player = self.player;
         let ground = include_ground
             .then(|| {
@@ -1595,8 +1624,7 @@ impl World<'_> {
     pub(in crate::world) fn collect(&mut self, item: ItemInstance) {
         let id = item.id;
         let ItemInstance { kind, count, .. } = item;
-        self.items.isolate(id);
-        self.items.move_batch_to(id, None);
+        self.put_unit(id, None);
         self.items
             .quantities
             .get_mut(&kind)
@@ -1744,8 +1772,7 @@ impl World<'_> {
                 },
             );
         } else {
-            self.items.isolate(id);
-            self.items.move_batch_to(id, Some(position));
+            self.put_unit(id, Some(position));
             if self.items.weapon == Some(id) {
                 self.items.equip_weapon(None);
             }

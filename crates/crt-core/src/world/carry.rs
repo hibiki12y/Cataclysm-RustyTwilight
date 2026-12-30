@@ -1,6 +1,8 @@
 //! Load from physical items. Equipped gear still weighs something, but only
 //! stowed items occupy space and only worn clothing provides storage.
 
+use std::collections::BTreeMap;
+
 use serde::Serialize;
 
 use super::items::Worn;
@@ -331,24 +333,36 @@ impl World<'_> {
         {
             load.storage_ml = (load.storage_ml as f64 * f64::from(modifier)) as u64;
         }
-        for (first, batch) in self.items.carried_batch_entries() {
-            if dropped == Some(first) {
+        // The gear takes no space, except that a proposed swap can pick one
+        // unit of a batch. Filled containers and already equipped units have
+        // their own batch.
+        let gear: BTreeMap<u64, bool> = dropped
+            .map(|id| (id, true))
+            .into_iter()
+            .chain(weapon.into_iter().chain(worn.ids()).filter_map(|id| {
+                let first = self.items.batch(id)?.0;
+                (dropped != Some(first)).then_some((first, false))
+            }))
+            .collect();
+        let all = self.carried_sum();
+        let (mut weight_mg, mut volume_ml) = (all.weight_mg, all.volume_ml);
+        for (first, gone) in gear {
+            let batch = self.items.batch(first).filter(|(id, _)| *id == first);
+            let Some((_, batch)) = batch.filter(|(_, b)| b.position.is_none()) else {
                 continue;
-            }
-            let (weight, mut volume) =
+            };
+            let (weight, volume) =
                 self.physical_dimensions(first, batch.kind, batch.count, batch.contents);
-            load.weight_mg = load.weight_mg.saturating_add(weight);
-            // A proposed swap can pick a unit in the middle of a batch.
-            // Filled containers and already equipped units have their own batch.
-            if weapon
-                .into_iter()
-                .chain(worn.ids())
-                .any(|id| id >= first && id - first < u64::from(batch.units()))
-            {
-                volume = self.batch_dimensions(batch.kind, batch.count - 1, None).1;
+            volume_ml = volume_ml.saturating_sub(volume);
+            if gone {
+                weight_mg = weight_mg.saturating_sub(weight);
+            } else {
+                volume_ml = volume_ml
+                    .saturating_add(self.batch_dimensions(batch.kind, batch.count - 1, None).1);
             }
-            load.volume_ml = load.volume_ml.saturating_add(volume);
         }
+        load.weight_mg = load.weight_mg.saturating_add(weight_mg);
+        load.volume_ml = load.volume_ml.saturating_add(volume_ml);
         load
     }
 

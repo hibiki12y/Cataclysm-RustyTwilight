@@ -749,12 +749,17 @@ impl World<'_> {
             return;
         }
         let cargo = self.items.cargo.contains_key(&id);
-        let batch = if cargo {
-            self.items.cargo.get_mut(&id).expect("stowed tool")
-        } else {
-            self.items.isolate(id)
+        let from = match self.items.cargo.get(&id) {
+            Some(batch) => batch.kind,
+            None => self.items.isolate(id).kind,
         };
-        let from = std::mem::replace(&mut batch.kind, to);
+        let batch = if cargo {
+            let batch = self.items.cargo.get_mut(&id).expect("stowed tool");
+            batch.kind = to;
+            batch
+        } else {
+            self.items.retype(id, to)
+        };
         batch.stored_charges = (capacity > 0).then_some(level.min(capacity));
         batch.damage = batch.damage.min(limit);
         let position = batch.position;
