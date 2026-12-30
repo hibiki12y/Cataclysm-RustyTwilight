@@ -95,7 +95,48 @@ async function tabsBesideHeader(browser, dir) {
   });
 }
 
-const checks = [newestMessage, tabsBesideHeader];
+/// What: F2 changes the language in every window of the page. Why: the main
+/// menu, the lists of keys and the log are drawn by the browser alone, and
+/// they took the key without an answer. How: open each one and press F2 twice.
+async function languageInWindows(browser, dir) {
+  await game(browser, dir, desk, async page => {
+    const open = page.locator('.overlay-backdrop:visible');
+    for (const key of ['Escape', '}', '?', 'F1', 'Enter', 'P']) {
+      await page.keyboard.press(key);
+      await open.waitFor();
+      for (const lang of ['en', 'ko']) {
+        await page.keyboard.press('F2');
+        await page.waitForFunction(lang => document.documentElement.lang === lang, lang, { timeout: 5000 })
+          .catch(() => assert.fail(`F2 does nothing in the window of ${key}`));
+      }
+      await page.keyboard.press('Escape');
+      await open.waitFor({ state: 'hidden' });
+    }
+  });
+}
+
+/// What: F2 also translates the question that Escape asks in the character
+/// creation. Why: the question took every key for itself. How: open it, press
+/// F2 and answer No, which must return to the same character.
+async function languageInQuestion(browser, dir) {
+  const args = ['--web', '127.0.0.1:0', '--lang', 'ko', '--save', join(dir, 'game.json')];
+  await withServer(browser, dir, args, async ({ context, origin }) => {
+    const page = await context.newPage();
+    await page.goto(origin);
+    await page.locator('[data-creation=custom]').click();
+    await page.locator('.cg-tabs').waitFor();
+    await page.keyboard.press('Escape');
+    const question = page.locator('.cg-discard[open] h2');
+    await question.filter({ hasText: '메인 메뉴로' }).waitFor();
+    await page.keyboard.press('F2');
+    await question.filter({ hasText: 'Return to main menu?' }).waitFor({ timeout: 5000 });
+    await page.keyboard.press('Shift+N');
+    await question.waitFor({ state: 'detached' });
+    assert(await page.locator('.cg-tabs').isVisible());
+  });
+}
+
+const checks = [newestMessage, tabsBesideHeader, languageInWindows, languageInQuestion];
 await withBrowsers(async (browser, name) => {
   for (const check of checks) {
     const dir = mkdtempSync(join(tmpdir(), 'crt-layout-'));
