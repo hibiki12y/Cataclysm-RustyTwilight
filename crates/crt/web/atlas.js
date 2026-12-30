@@ -21,6 +21,7 @@ export const MAX_COLORKEY_PIXELS = 33_554_432;
 export const MAX_MARGIN_TILES = 8;
 export const MAX_ART_DEPTH = 2;
 export const MAX_ART_NODES = 256;
+export const MAX_CONCURRENT_SHEET_LOADS = 3;
 
 const SAFE_SHEET_PATH_RE = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*\.png$/i;
 
@@ -804,9 +805,51 @@ async function loadSizes(prefix, signal) {
 }
 
 /** The waits in milliseconds before a picture that failed is asked for again. */
-const RETRY_MS = [500, 2000];
+const RETRY_MS = Object.freeze([500, 2000]);
 /** Pictures that load at once while nobody waits for them. */
 const SPARE_LANES = 2;
+
+/**
+ * Runs at most `count` works at once and the others in the order they came. A
+ * tunnel in front of the server resets some of many large answers.
+ * @param {number} count
+ * @returns {<T>(work: () => Promise<T>) => Promise<T>}
+ */
+function lanes(count) {
+  let free = count;
+  /** @type {Array<(value?: any) => void>} */
+  const queue = [];
+  return async (work) => {
+    if (free > 0) free -= 1;
+    else await new Promise((resolve) => queue.push(resolve));
+    try {
+      return await work();
+    } finally {
+      const next = queue.shift();
+      if (next) next();
+      else free += 1;
+    }
+  };
+}
+
+/**
+ * Brings a picture, and again after each of the waits while it fails.
+ * @param {(file: string, attempt: number) => Promise<any>} bring
+ * @param {string} file
+ * @param {readonly number[]} waits
+ * @param {AbortSignal} [signal]
+ */
+async function persist(bring, file, waits, signal) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await bring(file, attempt);
+    } catch (error) {
+      if (signal?.aborted || attempt >= waits.length) throw error;
+      await new Promise((resolve) => setTimeout(resolve, waits[attempt]));
+      if (signal?.aborted) throw makeAbortError();
+    }
+  }
+}
 
 /**
  * The pictures of a pack that arrive while the game runs. What a frame needs
@@ -815,7 +858,7 @@ const SPARE_LANES = 2;
 export class Pictures {
   /**
    * @param {AtlasSheet[]} sheets
-   * @param {(file: string) => Promise<any>} bring
+   * @param {(file: string) => Promise<any>} bring Tries again by itself.
    * @param {(needed: boolean, error?: Error) => void} [arrived]
    * @param {AbortSignal} [signal]
    */
@@ -868,17 +911,11 @@ export class Pictures {
     if (this.asked.has(file)) return;
     this.asked.add(file);
     let error;
-    for (const wait of [...RETRY_MS, null]) {
-      try {
-        const image = await this.bring(file);
-        for (const sheet of this.sheets) if (sheet.file === file) sheet.image = image;
-        error = undefined;
-        break;
-      } catch (reason) {
-        if (this.signal?.aborted) return;
-        error = reason;
-        if (wait !== null) await new Promise((resolve) => setTimeout(resolve, wait));
-      }
+    try {
+      const image = await this.bring(file);
+      for (const sheet of this.sheets) if (sheet.file === file) sheet.image = image;
+    } catch (reason) {
+      error = reason;
     }
     if (this.signal?.aborted) return;
     this.left.delete(file);
@@ -1097,7 +1134,7 @@ export class TileAtlas {
    * Loads a tileset from the server's /gfx/<name>/ static route. The pictures
    * come later, when a drawing needs them, see [`Pictures`].
    * @param {string} [tilesetName=DEFAULT_TILESET]
-   * @param {{ baseUrl?: string, signal?: AbortSignal, onPicture?: (needed: boolean, error?: Error) => void }} [options={}]
+   * @param {{ baseUrl?: string, signal?: AbortSignal, onPicture?: (needed: boolean, error?: Error) => void, retryDelaysMs?: readonly number[] }} [options={}]
    * @returns {Promise<TileAtlas>}
    */
   static async load(tilesetName = DEFAULT_TILESET, options = {}) {
@@ -1145,10 +1182,19 @@ export class TileAtlas {
     const keys = new Map(planned.map(({ file, transparency }) => [file, transparency]));
     /** @type {Map<string, { width: number, height: number, image: any }>} */
     const images = new Map([...sizes].map(([file, size]) => [file, { ...size, image: null }]));
-    /** @param {string} file */
-    const bring = async (file) => {
+    const lane = lanes(MAX_CONCURRENT_SHEET_LOADS);
+    /**
+     * A second attempt has a name of its own, past a broken answer in a cache.
+     * @param {string} file
+     * @param {number} attempt
+     */
+    const once = (file, attempt) => lane(async () => {
+      if (signal?.aborted) {
+        throw makeAbortError();
+      }
       const transparency = keys.get(file) ?? null;
-      const img = await loadImage(`${prefix}/${file.split('/').map(encodeURIComponent).join('/')}`, signal);
+      const url = `${prefix}/${file.split('/').map(encodeURIComponent).join('/')}`;
+      const img = await loadImage(attempt ? `${url}?r=${attempt}` : url, signal);
       if (signal?.aborted) {
         throw makeAbortError();
       }
@@ -1164,7 +1210,9 @@ export class TileAtlas {
         throw new Error(`${file} has changed`);
       }
       return { ...dims, image: transparency ? applyColorKey(img, transparency, file) : img };
-    };
+    });
+    /** @param {string} file */
+    const bring = (file) => persist(once, file, options.retryDelaysMs ?? RETRY_MS, signal);
     await Promise.all(planned.filter(({ file }) => !sizes.has(file))
       .map(async ({ file }) => images.set(file, await bring(file))));
     if (signal?.aborted) {

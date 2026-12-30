@@ -25,9 +25,9 @@ async function pack(t, onPicture) {
   const requests = [];
   globalThis.Image = class {
     set src(url) {
-      const file = url.split('/').pop();
+      const [file, again] = url.split('/').pop().split('?');
       [this.naturalWidth, this.naturalHeight] = answers['sheet_sizes.json'][file];
-      requests.push({ file, arrive: () => this.onload(), fail: () => this.onerror() });
+      requests.push({ file, again, arrive: () => this.onload(), fail: () => this.onerror() });
     }
   };
   return { atlas: await TileAtlas.load(DEFAULT_TILESET, { onPicture }), requests };
@@ -80,6 +80,18 @@ test('the other pictures follow a few at a time and never before one in sight', 
   assert.ok(atlas.sheets.every((sheet) => sheet.image));
 });
 
+// What: no more than three pictures load at once. Why: a tunnel in front of the
+// public server resets some of many large answers. How: draw all four sheets,
+// which is one request more than allowed, and let the first picture arrive.
+test('at most three pictures load at once', async (t) => {
+  const { atlas, requests } = await pack(t);
+  for (const id of ['large', 'middle', 'small', 'huge']) atlas.draw({}, id, DST);
+  assert.equal(requests.length, 3);
+  requests[0].arrive();
+  await settle();
+  assert.deepEqual(requests.map((it) => it.file), ['large.png', 'middle.png', 'small.png', 'huge.png']);
+});
+
 // What: a picture that fails is asked for again, and after three failures its
 // tiles get a letter. Why: one lost answer must not leave a hole in the map.
 // How: fail all requests for a sheet with a false clock.
@@ -94,7 +106,7 @@ test('a lost picture is asked for three times and then given up', async (t) => {
     t.mock.timers.tick(wait);
     await settle();
   }
-  assert.equal(requests.length, 3);
+  assert.deepEqual(requests.map((it) => it.again), [undefined, 'r=1', 'r=2'], 'past a broken answer in a cache');
   assert.match(told[0][1].message, /small\.png/);
   assert.equal(atlas.draw({}, 'small', DST), false, 'the letter of the tile may take its place');
 });
