@@ -25,9 +25,11 @@ services:
       CRT_MAX_USERS: "${CRT_GUEST_MAX_USERS:-32}"
     read_only: true
     volumes:
-      - ./gfx:/opt/crt/gfx:ro
+      # CRT_TILES names a folder with WebP copies beside the pictures. It is made by
+      # docker build --target tile-export --output type=local,dest=FOLDER .
+      - ${CRT_TILES:-.}/gfx:/opt/crt/gfx:ro
       # The image holds the records of these extra tiles without the pictures.
-      - ./data/json/external_tileset:/opt/crt/data/json/external_tileset:ro
+      - ${CRT_TILES:-.}/data/json/external_tileset:/opt/crt/data/json/external_tileset:ro
       - ./sound:/opt/crt/sound:ro
     tmpfs:
       - /tmp:noexec,nosuid,nodev,size=64m

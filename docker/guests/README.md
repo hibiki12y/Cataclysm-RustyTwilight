@@ -54,7 +54,8 @@ python3 docker/guests/check-origin.py
   환경 변수 기반 시크릿을 생성하기 위해 커넥터의 파일 시스템은 쓰기가 가능합니다.
   Docker 관리자에게는 파일을 읽을 수 있는 권한이 있으므로 컨테이너 내보내기와 `config --environment` 출력 공유를 피하세요.
 - 게임은 읽기 전용 루트에서 `--lobby --lobby-guests`로 실행합니다. `private-world` 이미지는
-  타일셋과 음원을 포함하지 않습니다. 게스트용 Compose가 호스트의 `./gfx`와 `./sound`를 읽기 전용으로 연결합니다. 개인용 `--web`, 계정 로비, 인증서
+  타일셋과 음원을 포함하지 않습니다. 게스트용 Compose가 호스트의 `./gfx`와 `./sound`를 읽기 전용으로 연결합니다. 첫 접속을 빠르게 하려면
+  `docker build --target tile-export --output type=local,dest=out/tiles .`로 WebP를 더한 사본을 만들고 `CRT_TILES=./out/tiles`로 실행합니다. 개인용 `--web`, 계정 로비, 인증서
   게이트웨이와 QA 좌석은 이 터널에 연결하지 마세요.
 - 토큰 없이 로컬 원본만 시험할 때는 `docker compose --env-file /dev/null -f docker-compose.guest.yml up --build -d --wait guest`를 사용합니다.
   실제 게스트 플레이에는 HTTPS가 필요합니다. `CRT_PUBLIC_HOST`를 변경하는 경우 포트와 경로 없이

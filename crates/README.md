@@ -177,7 +177,7 @@ cargo run --release --locked -- --web --load twilight.json --save twilight.json 
 
 차량 조사도 같은 브라우저에서 확인할 수 있습니다. `node crates/scripts/web-bn-vehicle-live.mjs "$PWD/target/release/crt" chromium`은 새 캐릭터로 오토바이를 조사합니다. `node crates/scripts/web-bn-vehicle-layout.mjs crates/crt/web chromium`은 가로·세로 화면에서 도면과 버튼 배치를 검사합니다.
 
-- **클라이언트 경계**: `client::apply`, `client::status::status`, `Snapshot::new`, `View::inspect`만 사용합니다. 플레이어(`/ws?role=player`)와 읽기 전용 관전자(`/ws?role=watch`, 명령 차단·`hud.seed` 및 화면 시드 가림)를 구분하며, 기본 웹 타일셋은 `MSX++UnDeadPeopleEdition`(9종 전체 지원)입니다. 브라우저는 화면에 필요한 타일 그림부터 받아 게임을 시작하고 나머지는 뒤에서 받습니다. 그림이 빠진 화면은 보여 주지 않으므로, 그동안에는 글자 지도나 직전 화면이 남습니다.
+- **클라이언트 경계**: `client::apply`, `client::status::status`, `Snapshot::new`, `View::inspect`만 사용합니다. 플레이어(`/ws?role=player`)와 읽기 전용 관전자(`/ws?role=watch`, 명령 차단·`hud.seed` 및 화면 시드 가림)를 구분하며, 기본 웹 타일셋은 `MSX++UnDeadPeopleEdition`(9종 전체 지원)입니다. 브라우저는 화면에 필요한 타일 그림부터 받아 게임을 시작하고 나머지는 뒤에서 받습니다. 그림이 빠진 화면은 보여 주지 않으므로, 그동안에는 글자 지도나 직전 화면이 남습니다. 글자 지도에서도 바로 플레이할 수 있습니다. 타일 그림의 주소에는 내용의 버전이 들어 있어 캐시가 1년 동안 보관하며, 이미지를 빌드할 때 [무손실 WebP](../docker/tile-pictures.sh)를 PNG 옆에 만들어 먼저 보냅니다. WebP가 없으면 PNG를 씁니다.
 - **로컬 플레이**의 기본 주소는 `127.0.0.1:8080`입니다. 루프백 외 주소는 `--web-allow-remote`를 명시해야 열리며 표준 오류에 경고가 표시됩니다. 이 옵션은 인증이나 TLS를 제공하지 않습니다. 관전 링크로 접속 권한을 관리할 수 없으므로 서버를 외부에 직접 공개하지 마세요.
 - **인증이 필요한 월드**에는 [전용 HTTPS/WSS 게이트웨이](../docker/gateway/README.md)를 선택할 수 있습니다. 등록된 개인 인증서와 로그인 세션을 함께 검사합니다. 관전 초대 취소·만료와 로그아웃은 열린 연결에도 적용됩니다. 이 구성은 호스트 루프백에만 게시하고, 게임은 두 컨테이너 내부의 루프백에서만 대기합니다. 브라우저는 외부 타일셋 없이 문자로 지도를 그립니다.
 - **브라우저 연결**에서는 HTTP의 `Host`를 검증하고 WebSocket 업그레이드 시 `Origin`과의 일치를 검사합니다. CSP의 `connect-src 'self'`, `form-action 'none'`, `frame-ancestors 'none'`과 `nosniff`, `DENY`, `no-referrer`, 동일 출처 리소스 및 창 격리 정책을 적용합니다. 위치, 카메라, 마이크와 테스트 파일 및 숨김 파일 접근을 차단합니다. 연결은 전체 64개, 관전자 16개로 제한하며 유계 송수신 큐와 타임아웃, 핑 및 유휴 연결 정리를 유지합니다.
@@ -202,6 +202,7 @@ cargo run --release --locked -- --web --load twilight.json --save twilight.json 
 - **건물**: 승강기 조작부를 조사해 층을 고르고, 오토닥 옆 침상에 누워 치료받고, 샤워기나 욕조를 조사해 씻습니다. 씻으면 체온이 바뀝니다. 훈제 선반, 맷돌, 압축기, 인터컴도 **e**로 조사합니다. 무정형 육신은 쇠창살을 조사해 그 사이로 빠져나갑니다(0.212.0에서 새로 시작한 게임부터). 나노 제작기는 템플릿, 제작법, 액체의 양을 차례로 묻습니다.
 - **몬스터**: 기본 게임이 주는 주문을 모두 씁니다. 잠시 뒤 사라지는 생물을 부르거나, 광선으로 몽롱하게 하거나, 눈을 멀게 하고 사라지는 종류가 있습니다. 겨누는 주문은 생존자뿐 아니라 적으로 보는 주민, 동료, 다른 몬스터에게도 씁니다(0.212.0에서 새로 시작한 게임부터). CHICKENBOT은 거리에 따라 테이저, 소총, 유탄 발사기를 고릅니다.
 - **헤엄**: [물갈퀴](crt-core/src/world/mobility.rs)를 신으면 헤엄이 빨라지고 땅에서는 걸음이 느려집니다. 동물의 발, 널찍한 앞발, 물갈퀴 달린 손은 장갑을 끼지 않았을 때 헤엄을 돕습니다. [수중 호흡기](crt-core/src/world/mobility/diving.rs)를 쓰고 **a**로 켜면 충전량이 남아 있는 동안 물속에서 숨이 막히지 않습니다(0.215.0에서 새로 시작한 게임부터).
+- **바퀴 달린 신발**: 롤러블레이드, 롤러스케이트, 바퀴를 꺼낸 힐리스는 [도로와 건물 바닥에서 걸음을 빠르게](crt-core/src/world/movement.rs), 흙과 풀밭에서는 느리게 합니다. 걸어갈 길도 도로를 따라 고릅니다. WS-47G 수분 유지 슈트는 걸음을 10% 늦춥니다(0.219.0에서 새로 시작한 게임부터).
 - **한국어**: 언어 파일이 없어도 물품, 대화, 임무, 표지판, 낙서, 단말기, 쪽지의 글이 BN 공식 번역으로 나옵니다. 공식 번역이 없는 글은 영어로 남습니다. 번역은 화면에만 적용하고 저장에는 영어 원문을 둡니다.
 
 - **설정**: 주 메뉴의 설정 창에는 CRT에서 실제로 쓰는 항목만 있습니다. 일반 탭에는 자동 메모와 소리 표시 방식, 현재 월드 탭에는 음식 부패, 건설과 제작 속도가, 디버그 탭에는 기술을 잊는 방식이 있습니다. 효과가 없는 BN 항목과 성능 탭은 넣지 않았습니다. 바꾼 값은 저장에 남습니다.
@@ -221,7 +222,7 @@ cargo run --release --locked -- --web --load twilight.json --save twilight.json 
 - 유전자 채취기는 옆 칸의 생물에서 표본을 얻고, 저장 장치가 여럿이면 어느 것에 담을지 묻습니다. 마인드 스플라이서 키트는 기억을 한 번의 행동으로 복사하며 위험하면 중단됩니다. 불붙는 화살은 들고 있는 불씨로 사용 메뉴에서 불을 붙입니다.
 - 승강기는 시간이 들지 않고 위에 놓인 물품도 함께 옮깁니다. 오토닥은 부목, 상처, 방사선 치료와 혈액 검사, 바이오닉 설치와 제거를 합니다. 씻기 전에 피를 닦아 내고, 마른 수건이 가까이 없으면 몸이 젖습니다. 찢은 미고 신경 다발은 12칸 안의 송진 우리를 열고 미르미돈을 풀어놓습니다.
 - 주 메뉴의 **7**은 색상 관리자입니다. 글자의 15색을 바꾸면 이 브라우저에 남습니다. 타일 그림과 터미널의 색은 바뀌지 않습니다.
-- 다시 접속하거나 저장을 불러와도 기억한 벽, 땅, 가구가 마지막으로 본 그림으로 나옵니다. 시야 끝의 벽은 기억한 벽과 이어집니다. BN에서 가져온 지도 기억도 같습니다. 0.215.0 이전에 시작한 게임은 글자만 기억하므로 맞닿은 알려진 땅의 그림을 빌립니다.
+- 다시 접속하거나 저장을 불러와도 기억한 벽, 땅, 가구가 마지막으로 본 그림으로 나옵니다. 시야 끝의 벽은 기억한 벽과 이어집니다. BN에서 가져온 지도 기억도 같습니다. 0.216.0 이전에 시작한 게임은 글자만 기억하므로 맞닿은 알려진 땅의 그림을 빌립니다.
 
 BN과 아직 다른 점은 [이식 계획](../todo.md#2026년-12월-29일-대조에서-남은-차이)에 있습니다.
 
@@ -642,13 +643,13 @@ cargo run --quiet --locked -- --campaign --melee 5 --shelter-item manual_boxing 
 cargo run --quiet --locked -- --campaign --augmentation-kit --replay '0i.0f*4' --save implant-v033.json
 cargo run --quiet --locked -- --load implant-v033.json --replay '.0b2.'
 cargo run --quiet --locked -- --campaign --augmentation-kit --replay 'w0d.0d.'
-cargo run --quiet --locked -- --campaign --magical-nights --replay 'w0m.saeddvag>0s;' --save magic-v033.json
+cargo run --quiet --locked -- --campaign --magical-nights --replay 'wdd0m.aasaeddvag>0s;' --save magic-v033.json
 cargo run --quiet --locked -- --load magic-v033.json --replay '.0s;.0s;.'
 cargo run --quiet --locked -- --campaign --freeform --profession bionic_worker --trait QUICK --replay '0b2'
 ```
 
 첫 예제는 충전량 입력 도중 저장합니다. 재개해 손전등을 켜면 3,992J가 남습니다.
-마법 예제는 북쪽 밝은 곳에서 마법 화살을 배우고 적을 조준해 저장합니다. 두 번 실패한 뒤 9 피해를 주고 1레벨에 도달합니다. 마지막 예제의 생체공학 노동자는 250kJ 저장 장치 두 개를 지닙니다.
+마법 예제는 북쪽 칸에서 교재를 집고 좀비가 보이지 않는 동쪽 칸에서 마법 화살을 배운 뒤 적을 조준해 저장합니다. 두 번 실패한 뒤 9 피해를 주고 1레벨에 도달합니다. 마지막 예제의 생체공학 노동자는 250kJ 저장 장치 두 개를 지닙니다.
 
 기본 설치는 10분이 걸립니다. 학습 시간은 주문마다 다릅니다. 피격되어 중단되면 물품이 남습니다. 손전등은 정전 중에도 시야를 넓히고, 차량의 불투명한 부품은 적과의 시선을 차단합니다.
 직업별 장치와 후천 변이, 충전량과 켜진 상태, 배운 주문과 조준한 대상을 각각 저장합니다.
@@ -747,9 +748,9 @@ Lua 전역 변수, 열린 파일과 실행 중인 함수는 저장하지 않습�
 새 캠페인에서는 벽이 범위 주문을 막고, 적중할 때마다 피해가 90~110% 사이에서 달라집니다. 시전 화면은 범위 안의 아군 수를 표시하고 자신이 범위에 들어가면 경고합니다.
 
 ```sh
-cargo run --quiet --locked -- --campaign --magical-nights --shelter-item pyro --replay 'w0m3.0m3.0sl' --save fire-v039.json
+cargo run --quiet --locked -- --campaign --magical-nights --shelter-item pyro --replay 'wdd0m3.0m3.0sl' --save fire-v039.json
 cargo run --quiet --locked -- --load fire-v039.json --replay '.'
-cargo run --quiet --locked -- --campaign --magical-nights --shelter-item druid_spellbook --replay 'w0m2.saeddvag>0s;.0s;.0s;.'
+cargo run --quiet --locked -- --campaign --magical-nights --shelter-item druid_spellbook --replay 'wdd0m2.aasaeddvag>..........0s;.0s;.0s;.'
 ```
 
 첫 명령은 불타는 손을 익히고 연습한 뒤 동쪽을 조준해 저장합니다. 마지막은 식물로 적에게 7 피해를 주고 84초 동안 속도를 늦춥니다.
@@ -791,7 +792,7 @@ cargo run --quiet --locked -- --campaign --surgery-kit --replay 'w0f3*2.'
 마지막 예제는 **0 F**에서 에탄올 두 회분을 써 24,000 J를 채웁니다. 전력망 충전기 옆에서 케이블 모듈을 쓰려면 **0 G**를 누르세요.
 
 [수술](crt-core/src/world/bionics/surgery.rs)은 부위별 공간과 선행 장치, 마취량을 검사합니다. 수술 시간과 판정은 설치와 제거에 따라 달라집니다. 0.215.0에서 새로 시작한 게임에서는 마취제를 먼저 쓰고 수술이 끝날 때까지 잠듭니다. 몬스터가 보이거나 때려도 깨지 않으므로 먼저 주변을 정리하세요. 죽거나 자동 수술기를 잃을 때만 수술이 중단됩니다.
-[연료](crt-core/src/world/bionics/fuel.rs)는 같은 병의 액체나 충전기에서 실제 사용한 양만 뺍니다. `--surgery-kit` 캠페인에서는 자동수술대 수술만 할 수 있습니다. [체내 발전기 돌리기](#체내-발전기-돌리기)의 `--implant-kit` 캠페인과 가져온 BN 월드에서는 수동 수술과 옆에 있는 동료의 도움을 쓸 수 있습니다. 제거하거나 시체에서 꺼낸 장치는 **0 Z**로 멸균하면 다시 설치할 수 있습니다(0.215.0 이전에 시작한 게임에서는 지워지지 않는 결함이 남아 설치하지 못합니다). 원자로에는 **0 F**로 플루토늄 전지를 넣습니다.
+[연료](crt-core/src/world/bionics/fuel.rs)는 같은 병의 액체나 충전기에서 실제 사용한 양만 뺍니다. `--surgery-kit` 캠페인에서는 자동수술대 수술만 할 수 있습니다. [체내 발전기 돌리기](#체내-발전기-돌리기)의 `--implant-kit` 캠페인과 가져온 BN 월드에서는 수동 수술과 옆에 있는 동료의 도움을 쓸 수 있습니다. 제거하거나 시체에서 꺼낸 장치는 **0 Z**로 멸균하면 다시 설치할 수 있습니다(0.215.0 이전에 시작한 게임에서는 지워지지 않는 결함이 남아 설치하지 못합니다). **감염 면역**(`INFRESIST`) 특성이 있으면 멸균하지 않은 장치도 설치할 수 있습니다(0.219.0에서 새로 시작한 게임부터). 원자로에는 **0 F**로 플루토늄 전지를 넣습니다.
 
 
 
@@ -1015,10 +1016,10 @@ cargo run --quiet --locked -- --load stairs-v056.json --replay ']'
 
 ## 스크롤로 고양이를 불러오기
 
-북쪽 선반에서 고양이 소환 스크롤을 집고 **0 M**으로 배웁니다. 시드 42에서는 첫 두 번의 시전이 실패합니다. 세 번째 시전을 확정하기 전에 저장합니다.
+북쪽 선반에서 고양이 소환 스크롤을 집고, 좀비가 보이지 않는 동쪽 칸으로 옮겨 **0 M**으로 배웁니다. 시드 42에서는 첫 두 번의 시전이 실패합니다. 세 번째 시전을 확정하기 전에 저장합니다.
 
 ```sh
-cargo run --quiet --locked -- --campaign --magical-nights --shelter-item spell_scroll_summon_cats --replay 'w0m.0s.0s.0s' --save cat-v057.json
+cargo run --quiet --locked -- --campaign --magical-nights --shelter-item spell_scroll_summon_cats --replay 'wdd0m.0s.0s.0s' --save cat-v057.json
 cargo run --quiet --locked -- --load cat-v057.json --replay '.'
 ```
 
@@ -1128,7 +1129,7 @@ cargo run --quiet --locked -- --load badge-v064.json --replay 'c.'
 `--magical-nights`로 시작해 두루마리를 주운 뒤 **0 M**으로 주문을 배웁니다. 아래 예제는 첫 시전에 실패한 뒤 두 번째 시전 직전에 저장합니다.
 
 ```sh
-cargo run --quiet --locked -- --campaign --magical-nights --freeform --intelligence 20 --shelter-item spell_scroll_crystallize_mana --replay 'w0m.0s.0s' --save crystal-v065.json
+cargo run --quiet --locked -- --campaign --magical-nights --freeform --intelligence 20 --shelter-item spell_scroll_crystallize_mana --replay 'wdd0m.0s.0s' --save crystal-v065.json
 cargo run --quiet --locked -- --load crystal-v065.json --replay '.'
 ```
 
@@ -2529,7 +2530,7 @@ cargo run --quiet --locked -- --load meal-v189.json --replay '._6w'
 
 [먹이 주기](crt-core/src/world/dogs/feeding.rs)는 BN의 사료 분류, 길들이기에 필요한 특성·기술과 먹이 한 회분을 확인합니다. 맞지 않는 사료를 건네거나 다시 먹일지 묻는 단계에서 거절하면 100행동점을 쓰고 사료가 남습니다. `demo/pet_diet`와 `demo/pet_fed`에서 각각 확인할 수 있습니다. 개로 위장한 괴물은 손을 물거나 먹이를 빼앗을 수 있습니다.
 
-포만 효과는 최대 24시간입니다. 교감에 성공하면 친밀도가 한 단계 오르고 효과 시간이 8시간 늘어납니다. 효과가 남아 있을 때 다시 오를 확률은 3분의 1입니다. 친밀도가 10에 도달하면 생존자의 원본 번호를 기록합니다. 이미 다른 생존자와 유대가 맺어진 동물은 그 번호를 유지합니다. 난수 순서는 원본과 다를 수 있습니다. 주민과 환각에 먹이를 주는 행동은 지원하지 않습니다.
+포만 효과는 최대 24시간입니다. 교감에 성공하면 친밀도가 한 단계 오르고 효과 시간이 8시간 늘어납니다. 효과가 남아 있을 때 다시 오를 확률은 3분의 1입니다. 친밀도가 10에 도달하면 생존자의 원본 번호를 기록합니다. 이미 다른 생존자와 유대가 맺어진 동물은 그 번호를 유지합니다. 난수 순서는 원본과 다를 수 있습니다. 환각에 먹이를 건네면 환각이 사라지고 먹이는 그대로 남습니다.
 
 ## 반려견과 놀기
 
@@ -3373,10 +3374,10 @@ cargo run --quiet --locked -- --load practice-v163.json --replay '."z.' --save t
 
 ## 마법서에서 클래스 얻기
 
-`--magical-nights`로 시작하면 대피소에서 마법 화살을 배울 수 있습니다. **W**로 북쪽의 밝은 곳에 가서 **0M**으로 교재를 열고 **.**으로 읽으세요. **0S**로 주문 목록을 열면 마법 화살이 첫 번째에 있습니다. **J**를 한 번씩 누르면 클래스 보너스로 받은 룬과 마나 결정화 주문을 차례로 볼 수 있습니다.
+`--magical-nights`로 시작하면 대피소에서 마법 화살을 배울 수 있습니다. **W**로 북쪽 칸의 교재를 줍고, **D**를 두 번 눌러 좀비가 보이지 않는 칸으로 가서 **0M**으로 교재를 열고 **.**으로 읽으세요. **0S**로 주문 목록을 열면 마법 화살이 첫 번째에 있습니다. **J**를 한 번씩 누르면 클래스 보너스로 받은 룬과 마나 결정화 주문을 차례로 볼 수 있습니다.
 
 ```sh
-cargo run --quiet --locked -- --campaign --magical-nights --seed 42 --replay 'w0m.0s' --save book-v164.json
+cargo run --quiet --locked -- --campaign --magical-nights --seed 42 --replay 'wdd0m.0s' --save book-v164.json
 cargo run --quiet --locked -- --load book-v164.json --replay 'j' --save rune-v164.json
 cargo run --quiet --locked -- --load rune-v164.json --replay 'j' --save crystal-v164.json
 ```

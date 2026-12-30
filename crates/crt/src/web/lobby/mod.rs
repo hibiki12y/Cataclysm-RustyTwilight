@@ -1014,7 +1014,7 @@ fn handle_request<'env>(
             let _ = http::serve_static_with_range(
                 &mut stream,
                 &req.method,
-                &req.path,
+                (&req.path, &req.query),
                 req.header("range"),
                 ctx.roots,
             );

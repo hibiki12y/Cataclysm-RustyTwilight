@@ -23,6 +23,7 @@ lang/**
 !lang/mo/*/LC_MESSAGES/cataclysm-bn.mo
 !docker/entrypoint.sh
 !docker/healthcheck.sh
+!docker/tile-pictures.sh
 # Exclude local environment files even inside allowed directories.
 **/.env
 **/.env.*

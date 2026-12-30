@@ -76,7 +76,7 @@ fn override_chance(
 
 impl Monster<'_> {
     fn hostile_robot(&self) -> bool {
-        self.hp > 0 && self.electronic() && self.summon.is_none() && !self.on_survivors_side()
+        self.hp > 0 && self.electronic() && !self.is_passing() && !self.on_survivors_side()
     }
 
     fn mech(&self) -> bool {

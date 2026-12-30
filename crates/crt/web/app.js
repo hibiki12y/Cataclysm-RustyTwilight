@@ -6,8 +6,8 @@
  * auto-walk Stride timer, SoundCursor dedup, and localStorage preferences.
  */
 
-import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cg15';
-import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cg15';
+import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cg16';
+import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cg16';
 import {
   OPTION_TABS,
   buildActionMenuItems,
@@ -37,7 +37,7 @@ import {
   resetTravelDialog,
   scrollSheetText,
   turnTextPage,
-} from './panels.js?v=cg15';
+} from './panels.js?v=cg16';
 import {
   accessEndedMessage,
   buildClientMessage,
@@ -97,9 +97,9 @@ import {
   zoomPixels,
   zoomScale,
   showColors,
-} from './protocol.js?v=cg15';
-import { MapRenderer, REDRAW_MS, reprojectPan } from './renderer.js?v=cg15';
-import { drawPixelMinimap, moveSidebarCursor, SIDEBAR_PANELS } from './sidebar.js?v=cg15';
+} from './protocol.js?v=cg16';
+import { MapRenderer, REDRAW_MS, reprojectPan } from './renderer.js?v=cg16';
+import { drawPixelMinimap, moveSidebarCursor, SIDEBAR_PANELS } from './sidebar.js?v=cg16';
 
 const els = {
   appShell: document.getElementById('app'),
@@ -302,7 +302,7 @@ function powerLetters() {
  * @param {string | null} text
  * @param {boolean} [isError=false]
  */
-function setStatusBanner(text, isError = false) {
+function setStatusBanner(text, isError = false, loading = false) {
   if (playerConflict) {
     return;
   }
@@ -313,7 +313,7 @@ function setStatusBanner(text, isError = false) {
   }
   els.statusBanner.hidden = false;
   els.statusBanner.textContent = text;
-  els.statusBanner.className = `status-banner${isError ? ' error' : ''}`;
+  els.statusBanner.className = `status-banner${isError ? ' error' : ''}${loading ? ' loading' : ''}`;
 }
 
 /**
@@ -1015,7 +1015,7 @@ async function loadTileset(name) {
   loadingTilesetName = chosen;
   tilesetError = null;
   const ko = isKorean(activeLang);
-  setStatusBanner(ko ? `타일셋 로딩 중: ${chosen}…` : `Loading tileset: ${chosen}…`);
+  setStatusBanner(ko ? `타일셋 로딩 중: ${chosen}…` : `Loading tileset: ${chosen}…`, false, true);
   updateUI();
   try {
     const atlas = await TileAtlas.load(chosen, {
@@ -1060,10 +1060,10 @@ function followPictures() {
   const atlas = renderer.coming ?? renderer.atlas;
   if (renderer.coming || renderer.held) {
     if (!connected) return;
-    const { left, total } = atlas.pictures;
-    const count = `${atlas.name} (${total - left.size}/${total})`;
+    const { here, wanted } = atlas.pictures;
+    const count = `${atlas.name} (${here}/${wanted})`;
     picturesBanner = true;
-    setStatusBanner(isKorean(activeLang) ? `타일셋 로딩 중: ${count}` : `Loading tileset: ${count}`);
+    setStatusBanner(isKorean(activeLang) ? `타일셋 로딩 중: ${count}` : `Loading tileset: ${count}`, false, true);
     return;
   }
   if (tilesetLoading && atlas?.name === loadingTilesetName) {
