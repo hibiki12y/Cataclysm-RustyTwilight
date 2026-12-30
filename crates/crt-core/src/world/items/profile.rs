@@ -119,6 +119,11 @@ impl World<'_> {
                     .filter_map(|d| self.player.neighbor(d)),
             )
             .find(|&pos| self.can_drop_at(pos))
+            // Aboard an aircraft there is only air. What does not fit into
+            // the pockets then falls.
+            .or_else(|| {
+                (self.in_wave(gates::V_FLIGHT) && self.map.elevation() > 0).then_some(self.player)
+            })
             .context("no accessible square for starting equipment")
     }
 

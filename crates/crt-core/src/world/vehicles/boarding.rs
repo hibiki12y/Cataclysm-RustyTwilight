@@ -103,6 +103,9 @@ impl World<'_> {
         );
         car.engine_on = record.engine_on;
         car.speed = record.speed;
+        // Nobody steers: the craft goes on as after letting go of the controls.
+        let coasts = !record.controlling && record.speed != 0;
+        car.systems.coast = coasts.then(|| super::seats::Coast::new(record.speed));
         state.boarded = Some(car.id);
         state.passenger_only = !record.controlling;
         for (&id, &index) in &record.passengers {

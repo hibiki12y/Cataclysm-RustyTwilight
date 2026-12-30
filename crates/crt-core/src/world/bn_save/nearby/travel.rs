@@ -192,6 +192,7 @@ impl Nearby {
         inv: &mut Inventory,
         terminals_enabled: bool,
         atlas: Option<&mut Atlas>,
+        aloft: bool,
         opts: crate::parallel::Options,
     ) -> Result<Vec<Self>> {
         let links = self
@@ -206,6 +207,21 @@ impl Nearby {
         let mut floors = vec![];
         let mut capped = false;
         let draws = atlas.is_some();
+        if aloft {
+            // BN leaves out floors with nothing but air, so gaps are normal.
+            let [x, y, top] = self.origin;
+            for z in (0..top).rev() {
+                let to = [x, y, z];
+                let Some(below) = Candidate::read(source, to, inv, terminals_enabled, opts)? else {
+                    continue;
+                };
+                inv.items.take(below.items)?;
+                inv.warnings.extend(below.warnings);
+                included.insert(to);
+                enqueue(&mut pending, to, below.connections);
+                floors.push(below.area);
+            }
+        }
         while let Some((origin, side, mask)) = pending.pop_front() {
             let to = adjacent(origin, side);
             if included.contains(&to)
@@ -307,6 +323,35 @@ impl World<'_> {
             .then_some(origin)
     }
 
+    /// The places from just under an area above the ground down to the ground.
+    fn column_below([x, y, z]: Abs) -> impl Iterator<Item = Abs> {
+        (0..z).rev().map(move |z| [x, y, z])
+    }
+
+    /// Somebody aboard an aircraft has no floor for what does not fit into
+    /// their pockets. It falls to the first floor that BN saved below.
+    pub(super) fn drop_native_overflow(&mut self) {
+        let (map, at) = (&self.map, self.player);
+        let hangs = map.elevation() > 0 && map.at(at).is_some_and(|c| !map.supported(c));
+        let Some(native) = map.native.as_ref().filter(|_| hangs) else {
+            return;
+        };
+        if !self.in_wave(crate::world::gates::V_FLIGHT) {
+            return;
+        }
+        let start = native.origin;
+        let landing = Self::column_below(start)
+            .map(|below| self.native_zone_name(below, start))
+            .find(|id| {
+                let floor = self.zone_map(id);
+                floor.is_some_and(|m| m.at(at).is_some_and(|c| m.supported(c)))
+            });
+        if let Some(landing) = landing {
+            let zone = self.active_zone().to_owned();
+            self.drop_ground((&zone, at), (&landing, at));
+        }
+    }
+
     /// The id of the area over or under a visited one, visited or not.
     pub(in crate::world) fn native_floor_id(&self, zone: &str, dir: Vertical) -> Option<String> {
         let start = self
@@ -356,7 +401,11 @@ impl World<'_> {
             }
         }
         let mut seen = BTreeSet::from([start]);
-        let mut pending = vec![start];
+        // An import in the air has the floors below it, but no way down.
+        if self.in_wave(crate::world::gates::V_FLIGHT) {
+            seen.extend(Self::column_below(start).filter(|at| maps.contains_key(at)));
+        }
+        let mut pending: Vec<_> = seen.iter().copied().collect();
         let scenario = self.scenario_origin().is_some();
         while let Some(origin) = pending.pop() {
             for (side, &mask) in maps[&origin].iter().enumerate() {
