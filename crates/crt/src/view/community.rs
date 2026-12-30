@@ -2289,7 +2289,7 @@ impl View {
                 // What a sale takes along with a container.
                 let inside =
                     (row.physical).map_or(String::new(), |n| nested_mark(self.language, world, n));
-                let display = lang.item_name_by_id(world.map().catalog(), &row.name);
+                let display = self.ware_name(world, row);
                 lines.push(self.paint(
                     color,
                     line(&format!(
@@ -2297,8 +2297,8 @@ impl View {
                         i + 1,
                         row.quantity,
                         match row.physical {
-                            Some(id) => self.own_name(world, id, display).to_string(),
-                            None => display.to_owned(),
+                            Some(id) => self.own_name(world, id, &display).to_string(),
+                            None => display,
                         }
                     )),
                 ));

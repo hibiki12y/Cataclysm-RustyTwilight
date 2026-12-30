@@ -72,7 +72,8 @@ struct Order<'a> {
 
 impl World<'_> {
     /// The goods of one delivery. Empty if the shop has no money. What CRT
-    /// cannot sell, such as a liquid, is drawn again like what does not fit.
+    /// cannot sell, such as a liquid without a container, is drawn again like
+    /// what does not fit.
     fn delivery(&self, order: &Order<'_>, rolls: &mut Random) -> BTreeMap<String, u16> {
         let catalog = self.map.catalog();
         let mut stock = BTreeMap::new();
@@ -94,14 +95,18 @@ impl World<'_> {
             let Some(name) = catalog.draw_one(order.group, rolls) else {
                 continue;
             };
-            let Some(price) = self.trade_base(&name) else {
+            let (price, volume) = if let Some(bottle) = self.bottle(&name) {
+                (self.market_price(&name, 1).into(), bottle.size().0)
+            } else if let Some(price) = self.trade_base(&name) {
+                let volume = catalog.item_definition(&name).map_or(0, |d| d.volume_ml);
+                (i64::from(price), volume)
+            } else {
                 continue;
             };
-            let volume = catalog.item_definition(&name).map_or(0, |d| d.volume_ml);
             if volume > space || (stock.len() >= MAX_STOCK && !stock.contains_key(&name)) {
                 continue;
             }
-            money -= i64::from(price);
+            money -= price;
             space -= volume;
             count += 1;
             let held = stock.entry(name).or_insert(0u16);
