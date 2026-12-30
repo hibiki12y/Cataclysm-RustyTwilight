@@ -391,6 +391,7 @@ impl<'a> World<'a> {
             self.own_ground(&faction, a, b);
         }
         self.haul_report = None;
+        self.haul_rest = None;
         self.haul_across(&old, departure, driver.is_some());
         self.observe();
         self.follow_across(&old, departure);

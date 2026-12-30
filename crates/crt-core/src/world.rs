@@ -570,6 +570,8 @@ pub struct World<'a> {
     last_drop: Option<DropNote>,
     /// See [`World::haul_report`].
     haul_report: Option<HaulReport>,
+    /// See [`World::take_haul_rest`].
+    haul_rest: Option<HaulRest>,
     /// See [`World::own_pickups`].
     own_pickups: Vec<u64>,
     healed: u16,
@@ -728,6 +730,7 @@ impl<'a> World<'a> {
             last_pickup_blocked: false,
             last_drop: None,
             haul_report: None,
+            haul_rest: None,
             own_pickups: Vec::new(),
             healed: 0,
             combat: Random(0),
@@ -1024,6 +1027,7 @@ impl<'a> World<'a> {
             last_pickup_blocked: self.last_pickup_blocked,
             last_drop: self.last_drop,
             haul_report: self.haul_report,
+            haul_rest: self.haul_rest.clone(),
             own_pickups: self.own_pickups.clone(),
             healed: self.healed,
             combat: self.combat,
@@ -1168,6 +1172,7 @@ impl<'a> World<'a> {
         self.last_pickup_blocked = false;
         self.last_drop = None;
         self.haul_report = None;
+        self.haul_rest = None;
         self.own_pickups.clear();
         self.healed = 0;
         self.last_treated = None;

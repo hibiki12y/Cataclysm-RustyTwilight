@@ -736,6 +736,7 @@ impl Session<'_> {
         };
         self.scenario_controls.interrupted = question.and_then(|(kind, reason)| {
             Some(Interruption {
+                rest: None,
                 at: world.elapsed_moves(),
                 task: Task::Wait {
                     key,

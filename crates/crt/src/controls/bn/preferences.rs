@@ -71,7 +71,9 @@ impl ScenarioControls {
                 interrupted: self
                     .interrupted
                     .as_ref()
-                    .filter(|q| q.kind == Distraction::Alert || q.timed_danger())
+                    .filter(|q| {
+                        q.kind == Distraction::Alert || q.timed_danger() || q.task == Task::Stash
+                    })
                     .cloned(),
                 ..Self::default()
             };
@@ -117,7 +119,7 @@ impl ScenarioControls {
         ensure!(
             self.interrupted
                 .as_ref()
-                .map_or(true, |stopped| stopped.valid(mission.world.elapsed_moves())),
+                .map_or(true, |stopped| stopped.valid(&mission.world)),
             "invalid interrupted wait"
         );
         ensure!(
