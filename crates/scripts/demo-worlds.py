@@ -467,6 +467,45 @@ def food_truck(world, *, second_pair=False):
     submap(world, -1, -1, terrain=[["t_pavement", 144]], vehicles=[truck])
 
 
+def double_decker(world):
+    """A short bus with two decks. The survivor stands on its stairs."""
+
+    def part(name, base, x, y, z, **state):
+        return dict(
+            id=name, base=item(base), mount_dx=x, mount_dy=y, mount_dz=z, **state
+        )
+
+    character(world / "test.sav", (-6, -6, 0), turn=43200)
+    parts = []
+    for x in range(4):
+        for y in range(2):
+            decks = [("aisle_horizontal", "sheet_metal", {})] * 2
+            if x == 0:
+                stored = dict(items=[item("rock")]) if y == 0 else {}
+                decks = [("seat", "seat", {}), ("trunk_floor", "cargo_aisle", stored)]
+            elif (x, y) == (2, 1):
+                decks = [
+                    ("vehicle_stairs", "vehicle_stairs", {}),
+                    ("vehicle_stair_landing", "vehicle_stairs", {}),
+                ]
+            for z, (name, base, state) in enumerate(decks):
+                parts.append(part("frame_horizontal_2", "frame", x, y, z))
+                parts.append(part(name, base, x, y, z, **state))
+    bus = dict(
+        type="bus_double_decker",
+        name="Twins",
+        posx=4,
+        posy=5,
+        faceDir=0,
+        pivot=[0, 0, 0],
+        parts=parts,
+    )
+    submap(world, -1, -1, terrain=[["t_pavement", 144]], vehicles=[bus])
+    # BN does not save a floor of open air. The overmap says what is there.
+    ground = ["empty_rock"] * 10 + ["field"] + ["open_air"] * 10
+    write(world / "o.-1.-1", dict(layers=[[[name, 180 * 180]] for name in ground]))
+
+
 def zombie():
     return dict(
         typeid="mon_zombie",
@@ -2846,6 +2885,7 @@ def main():
         shield(dest / "shield")
         food_truck(dest / "food_truck")
         food_truck(dest / "coolers", second_pair=True)
+        double_decker(dest / "double_decker")
         mounts(dest / "mounts")
         companions(dest)
         turrets(dest)

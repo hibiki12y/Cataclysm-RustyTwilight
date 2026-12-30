@@ -542,6 +542,24 @@ def ride_upstairs(press, tr, save, before):
     press("m")
 
 
+def change_decks(press, tr, save, before):
+    """The stairs of a bus lead to its upper deck. The window names the decks."""
+    lower, upper = tr("갑판 +0", "Deck +0"), tr("갑판 +1", "Deck +1")
+    press("m", tr("] 위층으로", "] upstairs"))
+    press("m")
+    press("$", "1/2", "Twins · " + lower)
+    press("]", "2/2", "Twins · " + upper)
+    press("\x1b")
+    if save() != before:
+        raise RuntimeError("browsing the decks changed the bus")
+    press("]", "Z+1")
+    press("m", tr("[ 아래층으로", "[ downstairs"))
+    press("m")
+    press("$", "1/2", "Twins · " + upper)
+    press("\x1b")
+    press("[", "Z+0")
+
+
 def blocked_ride(press, tr, save, before, *, ladder):
     """A blocked key must not separate the rider and mount or enter the replay."""
     hint = (
@@ -2373,6 +2391,17 @@ def check(binary, data, directory, jobs):
                 raise RuntimeError(f"{name} spent time or lost the rider")
 
         add(take(rides, name), "42", keys, scenario, verify)
+    demo["double_decker"](directory / "decks" / "world")
+
+    def verify(report, _):
+        if not (
+            report["bn_import"]["current_position"] == [-6, -6, 0]
+            and [len(v["parts"]) for v in report["vehicles"]] == [16, 16]
+            and report["elapsed_moves"] == 200
+        ):
+            raise RuntimeError("the vehicle stairs changed the bus or their cost")
+
+    add(directory / "decks", "42", "][", change_decks, verify)
     roads = directory / "roads"
     demo["pack_jobs"](roads)
     for folder, scenario, outbound, back, elapsed in [

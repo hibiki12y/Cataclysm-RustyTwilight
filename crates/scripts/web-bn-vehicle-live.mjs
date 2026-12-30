@@ -1,25 +1,28 @@
 // Run with node crates/scripts/web-bn-vehicle-live.mjs PATH_TO_CRT [chromium firefox webkit].
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import {
+  cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { restoreRepeats } from '../crt/web/protocol.js';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { restoreRepeats, SceneReconstructor } from '../crt/web/protocol.js';
 import { waitFor, withBrowsers, withServer } from './web-browser.mjs';
 
-/// Seed 42 parks the biker's motorcycle in an open field. Approach just the
-/// front wheel so the two e presses test automatic targeting and the actual
-/// examine menu. Only the walk should cost time or leave replay commands.
-async function inspect(context, origin) {
+/// Open the page and collect what the server and the page say.
+async function connect(context, origin) {
   const page = await context.newPage();
   const errors = [];
   const messages = [];
   const commands = [];
+  const scenes = new SceneReconstructor();
   page.on('pageerror', error => errors.push(error.message));
   page.on('websocket', socket => {
     socket.on('framereceived', ({ payload }) => {
       const frame = JSON.parse(payload);
       if (!frame.snapshot) return;
       restoreRepeats(frame.snapshot, messages.at(-1)?.snapshot);
+      frame.snapshot.scene = scenes.apply(frame.snapshot.scene);
       messages.push(frame);
     });
     socket.on('framesent', ({ payload }) => {
@@ -28,6 +31,13 @@ async function inspect(context, origin) {
     });
   });
   await page.goto(origin, { waitUntil: 'domcontentloaded' });
+  return { page, messages, commands, errors };
+}
+
+/// Make a biker in an open field, where seed 42 parks the vehicle of the
+/// profession.
+async function create(context, origin) {
+  const { page, messages, commands, errors } = await connect(context, origin);
   await page.locator('html[lang=en] [data-creation=custom]').waitFor();
   await page.keyboard.press('u');
   await page.locator('[data-id=free] .cg-pick').click();
@@ -42,7 +52,14 @@ async function inspect(context, origin) {
   await waitFor(() => messages.some(m => m.type === 'welcome' && m.role === 'player'), 'biker welcome');
   await page.locator('#btn-character').filter({ hasText: 'Rider' }).waitFor();
   await page.locator('#status-banner').waitFor({ state: 'hidden' });
+  return { page, messages, commands, errors };
+}
 
+/// Approach just the front wheel of the motorcycle so the two e presses test
+/// automatic targeting and the actual examine menu. Only the walk should cost
+/// time or leave replay commands.
+async function inspect(context, origin) {
+  const { page, messages, commands, errors } = await create(context, origin);
   const current = () => messages.at(-1).snapshot;
   const start = current().scene;
   const wheel = start.cells.find(c => start.ids[c.contents?.vehicle?.part] === 'wheel_motorbike');
@@ -125,6 +142,113 @@ async function inspect(context, origin) {
   assert.deepEqual(errors, []);
 }
 
+/// The same biker owns a double-decker bus here. The survivor walks to its
+/// door, and the BN keys < and > climb the stairs on the map and change the
+/// deck in view in the vehicle window, where a touch on the buttons does the
+/// same. On a narrow screen the buttons must stay in the window.
+async function climb(context, origin, shots) {
+  const { page, messages, errors } = await create(context, origin);
+  const current = () => messages.at(-1).snapshot;
+  const step = async input => {
+    const before = messages.length;
+    if (typeof input === 'string') await page.keyboard.press(input);
+    else await input();
+    await waitFor(() => messages.length > before, 'bus input ' + input);
+    assert.equal(messages.at(-1).reply, 'done', String(input));
+    return current();
+  };
+  const shot = async name => {
+    if (shots) await page.screenshot({ path: join(shots, name + '.png') });
+  };
+  const part = at => {
+    const { ids, cells } = current().scene;
+    const parts = cells.filter(c => c.contents?.vehicle);
+    return ids[parts.find(c => c.at.x === at.x && c.at.y === at.y)?.contents.vehicle.part];
+  };
+  const under = () => [current().scene.floor, part(current().scene.player.at)];
+  const deck = state => state.list.vehicle_plan.deck.name;
+
+  // The bus stands north-west of the survivor. Its rear door is next to the stairs.
+  const { ids, cells } = current().scene;
+  const stairs = cells.find(c => ids[c.contents?.vehicle?.part] === 'vehicle_stairs').at;
+  assert.equal(part({ x: stairs.x, y: stairs.y + 1 }), 'door');
+  while (current().scene.player.at.y > stairs.y + 2) await step('7');
+  while (current().scene.player.at.x > stairs.x) await step('ArrowLeft');
+  while (current().scene.player.at.y > stairs.y) await step('ArrowUp');
+  assert.deepEqual(under(), [0, 'vehicle_stairs']);
+  await shot('lower');
+  await step('<');
+  assert.deepEqual(under(), [1, 'vehicle_stair_landing']);
+  assert.deepEqual(current().scene.player.at, stairs);
+  await shot('upper');
+
+  await step('e');
+  await step('4');
+  assert.equal(deck(await step('e')), 'Deck +1');
+  const label = page.locator('#list-modal .vehicle-decks');
+  await label.filter({ hasText: 'Deck +1' }).waitFor();
+  await shot('window-upper');
+  assert.equal(deck(await step('>')), 'Deck +0');
+  await label.filter({ hasText: 'Deck +0' }).waitFor();
+  const up = () => label.getByRole('button').first().click();
+  const above = await step(up);
+  assert.equal(deck(above), 'Deck +1');
+  // The mirrors of the lower deck stick out.
+  assert.equal(above.list.vehicle_plan.deck.outline.length, 2);
+  await page.setViewportSize({ width: 320, height: 568 });
+  for (const button of await label.getByRole('button').all()) {
+    const { x, width } = await button.boundingBox();
+    assert.ok(x >= 0 && x + width <= 320, 'the deck buttons fit a narrow screen');
+  }
+  await shot('window-narrow');
+  const empty = await step(up);
+  assert.equal(deck(empty), 'Deck +2');
+  assert.ok(empty.list.vehicle_plan.mounts.every(mount => mount.parts.length === 0));
+  await shot('window-empty');
+  while (current().list) await step('Escape');
+  await step('>');
+  assert.deepEqual(under(), [0, 'vehicle_stairs']);
+  await step('<');
+  await step('e');
+  await step('4');
+  await step('e');
+  assert.equal(deck(await step('<')), 'Deck +2');
+  assert.deepEqual(errors, []);
+}
+
+/// The game was saved upstairs with the window on the deck above. Both must
+/// be there again.
+async function resume(context, origin) {
+  const { page, messages, errors } = await connect(context, origin);
+  await page.locator('#list-modal .vehicle-decks').filter({ hasText: 'Deck +2' }).waitFor();
+  const { scene, list } = messages.at(-1).snapshot;
+  assert.equal(list.vehicle_plan.deck.name, 'Deck +2');
+  assert.equal(scene.floor, 1);
+  assert.deepEqual(errors, []);
+}
+
+/// A mod that gives the biker the double-decker bus, next to a copy of the
+/// data, because the game looks for mods beside its JSON.
+function busMod(root) {
+  const source = process.env.CRT_BN_TEST_DATA_DIR
+    ? pathToFileURL(resolve(process.env.CRT_BN_TEST_DATA_DIR))
+    : new URL('../../data/json', import.meta.url);
+  const data = join(root, 'data', 'json');
+  const mods = join(root, 'data', 'mods');
+  cpSync(source, data, { recursive: true });
+  cpSync(new URL('../../data/mods/bn', import.meta.url), join(mods, 'bn'), { recursive: true });
+  mkdirSync(join(mods, 'bus'));
+  writeFileSync(join(mods, 'bus', 'modinfo.json'), JSON.stringify([
+    { type: 'MOD_INFO', id: 'bus', name: 'Bus', dependencies: ['bn'] },
+    { type: 'profession', id: 'biker', 'copy-from': 'biker', vehicle: 'bus_double_decker' },
+  ]));
+  // The server finds the page and the tiles relative to the data.
+  mkdirSync(join(root, 'crates', 'crt'), { recursive: true });
+  symlinkSync(new URL('../crt/web', import.meta.url), join(root, 'crates', 'crt', 'web'), 'junction');
+  symlinkSync(new URL('../../gfx', import.meta.url), join(root, 'gfx'), 'junction');
+  return ['--data-dir', data, '--mods-dir', mods, '--mods', 'bus'];
+}
+
 await withBrowsers(async (browser, engine) => {
   const dir = mkdtempSync(join(tmpdir(), 'crt-bike-'));
   try {
@@ -139,6 +263,14 @@ await withBrowsers(async (browser, engine) => {
     assert.equal(game.character.profession, 'biker');
     assert.equal(game.actions, '9wwwwww');
     console.log(engine, 'motorcycle examination OK');
+    const upstairs = join(dir, 'upstairs.json');
+    const bus = ['--web', '127.0.0.1:0', '--lang', 'en', '--save', upstairs, ...busMod(join(dir, 'bus'))];
+    await withServer(browser, dir, [...bus, '--seed', '42'], async ({ context, origin, stop }) => {
+      await climb(context, origin, process.env.CRT_SHOTS);
+      await stop();
+    });
+    await withServer(browser, dir, [...bus, '--load', upstairs], ({ context, origin }) => resume(context, origin));
+    console.log(engine, 'double-decker bus OK');
   } finally {
     rmSync(dir, { recursive: true });
   }
