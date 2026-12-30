@@ -1707,15 +1707,32 @@ pub(super) fn spread(scene: &Value) -> Value {
         let mem = mem
             .iter()
             .flat_map(|entry| match entry.as_array().unwrap().as_slice() {
-                [glyph, squares] => points(squares)
+                [glyph @ Value::String(_), squares, kind @ ..] => points(squares)
                     .into_iter()
-                    .map(|(x, y)| json!([x, y, glyph]))
+                    .map(|(x, y)| {
+                        let mut one = vec![json!(x), json!(y), glyph.clone()];
+                        one.extend_from_slice(kind);
+                        Value::Array(one)
+                    })
                     .collect(),
                 _ => vec![entry.clone()],
             });
         out["mem"] = mem.collect();
     }
     out
+}
+
+/// A cell for one entry of a spread `mem`.
+pub(super) fn memory(entry: &Value) -> Value {
+    let mut cell = json!({
+        "seen": "memory", "at": {"x": entry[0], "y": entry[1]}, "glyph": entry[2]
+    });
+    for (name, at) in [("terrain", 3), ("furniture", 4)] {
+        if let Some(sprite) = entry.get(at).filter(|sprite| !sprite.is_null()) {
+            cell[name] = sprite.clone();
+        }
+    }
+    cell
 }
 
 /// Reconstructs a wire `scene` (full or delta) into a canonical coordinate map
@@ -1790,11 +1807,17 @@ impl TestSceneState {
                 let tup = entry.as_array().unwrap();
                 let x = tup[0].as_i64().unwrap();
                 let y = tup[1].as_i64().unwrap();
-                let glyph = tup[2].as_str().unwrap();
-                self.cells.insert(
-                    (y, x),
-                    json!({"seen": "memory", "at": {"x": x, "y": y}, "glyph": glyph}),
-                );
+                let mut cell = memory(entry);
+                if tup.get(3) == Some(&json!(0)) {
+                    let old = &self.cells[&(y, x)];
+                    for name in ["terrain", "furniture"] {
+                        cell.as_object_mut().unwrap().remove(name);
+                        if let Some(sprite) = old.get(name) {
+                            cell[name] = sprite.clone();
+                        }
+                    }
+                }
+                self.cells.insert((y, x), cell);
             }
         }
         for cell in scene["cells"].as_array().unwrap() {
@@ -1921,7 +1944,12 @@ fn scenario_full_window_compacts_memories_and_keeps_the_delta_baseline() {
                     dim: true,
                 }
             } else {
-                Cell::Memory { at, glyph: '#' }
+                Cell::Memory {
+                    at,
+                    glyph: '#',
+                    terrain: None,
+                    furniture: None,
+                }
             };
             scene.cells.push(cell);
         }
@@ -1951,6 +1979,8 @@ fn scenario_full_window_compacts_memories_and_keeps_the_delta_baseline() {
     snapshot.scene.cells[0] = Cell::Memory {
         at: Point { x: 0, y: 0 },
         glyph: '木',
+        terrain: None,
+        furniture: None,
     };
     snapshot.scene.cells.pop();
     let next = serde_json::to_value(encoder.encode(&snapshot)).unwrap();
@@ -1958,6 +1988,43 @@ fn scenario_full_window_compacts_memories_and_keeps_the_delta_baseline() {
     assert_eq!(next["scene"]["mem"], json!([[0, 0, "木"]]));
     assert_eq!(next["scene"]["removed"], json!([[239, 239]]));
     assert_eq!(next["scene"]["cells"], json!([]));
+
+    // Ground that stays as it was sent comes as a 0, and a change in full.
+    let forget = |cell: &mut Cell, links: u8, more: bool| {
+        let (Cell::Shown { at, .. } | Cell::Memory { at, .. }) = *cell;
+        *cell = Cell::Memory {
+            at,
+            glyph: '.',
+            terrain: Some(crate::view::scene::Sprite { links, ..floor }),
+            furniture: more.then_some(floor),
+        };
+    };
+    let row = 120 * 240 + 100;
+    let index = json!(row);
+    let mut step = |snapshot: &Snapshot| {
+        serde_json::to_value(encoder.encode(snapshot)).unwrap()["scene"]["mem"].clone()
+    };
+    let cells = |snapshot: &mut Snapshot, links, more| {
+        for cell in &mut snapshot.scene.cells[row..row + 3] {
+            forget(cell, links, more);
+        }
+    };
+    let ground = |links: u8| {
+        let mut sprite = json!({"id": floor.id, "glyph": floor.glyph});
+        if links != 0 {
+            sprite["links"] = json!(links);
+        }
+        sprite
+    };
+    cells(&mut snapshot, floor.links, true);
+    assert_eq!(step(&snapshot), json!([[".", [index, -2], 0]]));
+    assert_eq!(step(&snapshot), Value::Null);
+    let turned = floor.links ^ 1;
+    cells(&mut snapshot, turned, false);
+    assert_eq!(
+        step(&snapshot),
+        json!([[".", [index, -2], ground(turned), null]])
+    );
 }
 
 /// Verifies that `SceneEncoder` produces full snapshots byte-equivalent to

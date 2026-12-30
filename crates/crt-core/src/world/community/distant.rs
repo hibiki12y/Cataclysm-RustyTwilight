@@ -466,6 +466,7 @@ mod tests {
             .spawn_npc("survivor_camper", Point { x: 2, y: 1 })
             .unwrap();
         w.map.native = Some(std::sync::Arc::new(crate::map::NativeFloor {
+            bare: Default::default(),
             origin: [0, 0, 0],
             saved: !0,
             connections: [0; 6],

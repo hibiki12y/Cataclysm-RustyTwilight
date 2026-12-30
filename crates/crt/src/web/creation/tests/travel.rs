@@ -1035,9 +1035,7 @@ fn every_square(scene: &serde_json::Value) -> serde_json::Value {
     let memory = scene.as_object_mut().unwrap().remove("mem");
     let cells = scene["cells"].as_array_mut().unwrap();
     for entry in memory.iter().flat_map(|mem| mem.as_array().unwrap()) {
-        cells.push(serde_json::json!({
-            "seen": "memory", "at": {"x": entry[0], "y": entry[1]}, "glyph": entry[2]
-        }));
+        cells.push(crate::web::tests::memory(entry));
     }
     cells.sort_unstable_by_key(|cell| {
         (
