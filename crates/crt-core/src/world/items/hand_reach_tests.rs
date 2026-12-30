@@ -211,29 +211,32 @@ fn only_cargo_in_reach_is_listed() {
 }
 
 /// What: a thing that the bag has no room for stays in the cart and costs no
-/// moves while the hands are full. Empty hands take it for its use, for free.
+/// moves while the hands are full. Empty hands take a weapon for its use, free.
 /// Why: a refusal must not leave cargo on the ground, and BN `item::obtain`
 /// always takes the thing.
-/// How: load a cart with a log, which is larger than the pockets, and ask with
+/// How: load a cart with a spear, larger than the pockets, and ask with
 /// a stone in the hands and without it.
 #[test]
 fn a_refused_pickup_leaves_the_cargo() {
-    let mut w = start(Wave::CURRENT);
-    w.set_manual_pickup(true);
-    let rock = carry(&mut w, "rock");
-    w.apply(Action::Wield(rock));
-    let vehicle = cart(&mut w, EAST);
-    let log = load(&mut w, vehicle, "log");
-    let refused = timed(&mut w, Action::EquipPickup(log, PickupGear::Use));
-    assert!(
-        !matches!(refused.0, Outcome::PickedUp(_)) && refused.1 == 0,
-        "{refused:?}"
-    );
-    assert_eq!(w.vehicles().next().unwrap().cargo, [log]);
-    assert!(w.ground_instances_at(HERE).next().is_none());
-    w.apply(Action::Wield(rock));
-    let held = timed(&mut w, Action::EquipPickup(log, PickupGear::Use));
-    assert_eq!(held, (Outcome::Wielded(kind("log")), 0));
+    for busy in [true, false] {
+        let mut w = start(Wave::CURRENT);
+        w.set_manual_pickup(true);
+        if busy {
+            let rock = carry(&mut w, "rock");
+            assert_eq!(w.apply(Action::Wield(rock)), Outcome::Wielded(kind("rock")));
+        }
+        let vehicle = cart(&mut w, EAST);
+        let spear = load(&mut w, vehicle, "spear_wood");
+        let took = timed(&mut w, Action::EquipPickup(spear, PickupGear::Use));
+        if busy {
+            assert_eq!(took, (Outcome::NoStorage, 0));
+            assert_eq!(w.vehicles().next().unwrap().cargo, [spear]);
+            assert!(w.ground_instances_at(HERE).next().is_none());
+        } else {
+            assert_eq!(took, (Outcome::Wielded(kind("spear_wood")), 0));
+            assert!(w.cargo_item(spear).is_none());
+        }
+    }
 }
 
 /// What: cargo of a vehicle that belongs to others asks before it is taken.
