@@ -160,6 +160,23 @@ class UpgradeHistory(unittest.TestCase):
         self.release("0.101.0", "fix after the merge")
         self.assertEqual(self.built(), "# last fix of the release")
 
+    def test_skips_work_for_the_next_release(self):
+        """A rule merged before the bump has the old version, but no release has it.
+
+        Its saves would name the wave of the old release and follow the new rule, so the
+        comparison would fail. The last commit without such a rule is built.
+        """
+        self.git("reset", "--quiet", "--hard", "HEAD~2")
+        gates = self.repo / "crates/crt-core/src/world/gates.rs"
+        rule = "pub const {}: u16 = {}; // work\n"
+        self.write(gates, rule.format("SHIPPED", "OPEN"))
+        self.release("0.100.0", "released")
+        self.write(gates, rule.format("SHIPPED", "OPEN") + rule.format("LATER", "OPEN"))
+        self.release("0.100.0", "new rule")
+        self.write(gates, rule.format("SHIPPED", "3") + rule.format("LATER", "OPEN"))
+        self.release("0.101.0", "bump")
+        self.assertEqual(self.built(), "# released")
+
     def test_passes_the_number_of_jobs(self):
         """Every spelling of --jobs, before or after the client and commit, reaches the smoke test."""
         crt = str(self.root / "crt")

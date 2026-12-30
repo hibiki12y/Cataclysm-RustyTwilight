@@ -47,6 +47,12 @@ version=$("$current" --version)
 }
 minor=${BASH_REMATCH[1]}
 
+# The rules that wait for the next release in a commit, sorted by name.
+open_rules() {
+    { git show "$1:crates/crt-core/src/world/gates.rs" 2>/dev/null || true; } |
+        sed -nE 's/^pub const (\w+): u16 = OPEN;.*/\1/p' | sort
+}
+
 # The most recent commit may only change tests or data. On a pull
 # request use the contributor's history, even for a synthetic merge.
 commits=$(git log --format=%H --first-parent --diff-filter=AM "$tip" -- Cargo.toml)
@@ -71,13 +77,23 @@ for commit in $commits; do
     }
     # The release can go on after this history left it for the next version
     # and be merged back later. Build its newest commit that the tip contains.
-    for later in $(git rev-list --date-order --ancestry-path "$commit..$tip"); do
+    # Work for the next release is no part of it, although it has the version
+    # of the release until the bump: skip a commit with a rule still to open.
+    released=
+    for later in $(git rev-list --date-order --ancestry-path "$commit..$tip") \
+        $(git rev-list --date-order "$commit"); do
         manifest=$(git show "$later:Cargo.toml")
-        if grep -qxF "version = \"0.$previous.0\"" <<<"$manifest"; then
-            commit=$later
+        grep -qxF "version = \"0.$previous.0\"" <<<"$manifest" || continue
+        if [[ -z $(comm -12 <(open_rules "$later") <(open_rules "$tip")) ]]; then
+            released=$later
             break
         fi
     done
+    [[ $released ]] || {
+        echo "Every commit of 0.$previous.0 has a rule of the next release" >&2
+        exit 1
+    }
+    commit=$released
 
     echo "Comparing $version with 0.$previous.0 ($commit)"
     tree=$(mktemp -d)
