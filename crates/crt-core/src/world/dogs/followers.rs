@@ -10,7 +10,7 @@ impl World<'_> {
     pub fn enable_native_animal_followers(&mut self) -> Result<()> {
         ensure!(
             self.elapsed_moves == 0
-                && self.map.native.is_some()
+                && self.companion_rules_open()
                 && self.advanced_tactics_enabled()
                 && self.lifecycle_enabled()
                 && self.rescue_dogs

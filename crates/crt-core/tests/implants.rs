@@ -1,7 +1,7 @@
 //! Extended CBMs use the BN catalog, physical charges and the normal clock.
 use crt_core::{
     Action, BnSave, BodyPart, Calendar, Catalog, Direction, FieldKind, MapSpec, Outcome, Point,
-    Survivor, World,
+    Survivor, Wave, World,
 };
 use serde_json::{json, Value};
 use std::{path::Path, sync::OnceLock};
@@ -26,7 +26,13 @@ fn blank() -> World<'static> {
     World::new(spec.build(data()).unwrap(), p(0)).unwrap()
 }
 fn start(ids: &[&str], power: u64) -> World<'static> {
+    start_in(None, ids, power)
+}
+fn start_in(wave: Option<Wave>, ids: &[&str], power: u64) -> World<'static> {
     let mut w = blank();
+    if let Some(wave) = wave {
+        w.enable_wave(wave).unwrap();
+    }
     w.set_survivor(Survivor::new(data())).unwrap();
     w.seed_combat(4);
     w.enable_injuries().unwrap();
@@ -204,7 +210,10 @@ fn native_internal_fuel_and_running_generator() {
 }
 
 fn trained_clinic() -> World<'static> {
-    let mut w = start(&["bio_power_storage", "bio_power_storage"], 0);
+    clinic_in(None)
+}
+fn clinic_in(wave: Option<Wave>) -> World<'static> {
+    let mut w = start_in(wave, &["bio_power_storage", "bio_power_storage"], 0);
     let mut profile = crt_core::character::CharacterProfile::valley(w.survivor().unwrap(), 0);
     profile
         .skills
@@ -250,6 +259,54 @@ fn reuse_one_recovered_cbm() {
     assert!(trained_clinic()
         .restore_snapshot(&serde_json::from_value(bad).unwrap(), |_| unreachable!())
         .is_err());
+}
+
+/// Checks that a new game installs a recovered CBM again after sterilizing it.
+/// One comes from an operation and one carries the fault of a dissection. A
+/// save must keep both ready. In a game of release 0.214.0 the obsolete
+/// `fault_bionic_salvaged` keeps the first one out for good.
+#[test]
+fn a_sterilized_cbm_can_be_installed_again() {
+    let recover = |w: &mut World<'static>| {
+        for id in ["autodoc", "autodoc_couch", "anesthetic_kit"] {
+            w.place_single_by_id(p(1), id).unwrap();
+        }
+        let report = w.uninstall_bionic("bio_power_storage").unwrap().unwrap();
+        let id = report.recovered.unwrap();
+        w.apply(Action::Pickup(id));
+        for _ in 0..2 {
+            let pouch = w.place_single_by_id(p(1), "bag_plastic").unwrap();
+            w.apply(Action::Pickup(pouch));
+        }
+        let flask = w.place_single_by_id(p(1), "jug_plastic").unwrap();
+        w.place_liquid(flask, data().item_kind("chem_formaldehyde").unwrap(), 2)
+            .unwrap();
+        id
+    };
+    let new = Some(Wave::CURRENT);
+    let mut w = clinic_in(new);
+    let first = recover(&mut w);
+    let second = w.place_single_by_id(p(1), "bio_power_storage").unwrap();
+    w.apply(Action::Pickup(second));
+    w.update_item_state(second, |s| {
+        s.faults.insert("fault_bionic_nonsterile".into());
+    })
+    .unwrap();
+    for id in [first, second] {
+        assert!(w.faults_of(id).iter().eq(["fault_bionic_nonsterile"]));
+        assert!(w.nonsterile_cbm(id) && w.implant_item(id).is_none());
+        assert!(w.sterilize_cbm(id).unwrap());
+    }
+    let again = resume(clinic_in(new), &w);
+    for id in [first, second] {
+        assert!(!again.nonsterile_cbm(id) && again.implant_item(id).is_some());
+    }
+
+    let mut old = clinic_in(Some(Wave::of_release("0.214.0").unwrap()));
+    let id = recover(&mut old);
+    assert!(old.sterilize_cbm(id).unwrap());
+    assert!(old.faults_of(id).contains("fault_bionic_salvaged"));
+    assert!(old.implant_item(id).is_none());
 }
 
 /// A portable autoclave must spend a real 5000-charge battery, exactly

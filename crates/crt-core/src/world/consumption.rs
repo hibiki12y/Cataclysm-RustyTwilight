@@ -287,7 +287,7 @@ impl World<'_> {
         gate.map_or(true, |gate| self.in_wave(gate))
     }
 
-    pub(super) fn has_item_flag(&self, kind: Item, flag: &str) -> bool {
+    pub(in crate::world) fn has_item_flag(&self, kind: Item, flag: &str) -> bool {
         self.item_definition(kind)
             .is_some_and(|d| d.flags.contains(flag))
     }

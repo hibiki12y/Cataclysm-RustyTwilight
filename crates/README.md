@@ -198,6 +198,7 @@ cargo run --release --locked -- --web --load twilight.json --save twilight.json 
 - **제작과 건설**: 기술, 시간, 속도, 도구, 재료를 보여 줍니다. 새 제작법에는 한 번 고를 때까지 `NEW!`가 붙습니다.
 - **건물**: 승강기 조작부를 조사해 층을 고르고, 오토닥 옆 침상에 누워 치료받고, 샤워기나 욕조를 조사해 씻습니다. 씻으면 체온이 바뀝니다. 훈제 선반, 맷돌, 압축기, 인터컴도 **e**로 조사합니다. 무정형 육신은 쇠창살을 조사해 그 사이로 빠져나갑니다(0.212.0에서 새로 시작한 게임부터). 나노 제작기는 템플릿, 제작법, 액체의 양을 차례로 묻습니다.
 - **몬스터**: 기본 게임이 주는 주문을 모두 씁니다. 잠시 뒤 사라지는 생물을 부르거나, 광선으로 몽롱하게 하거나, 눈을 멀게 하고 사라지는 종류가 있습니다. 겨누는 주문은 생존자뿐 아니라 적으로 보는 주민, 동료, 다른 몬스터에게도 씁니다(0.212.0에서 새로 시작한 게임부터). CHICKENBOT은 거리에 따라 테이저, 소총, 유탄 발사기를 고릅니다.
+- **헤엄**: [물갈퀴](crt-core/src/world/mobility.rs)를 신으면 헤엄이 빨라지고 땅에서는 걸음이 느려집니다. 동물의 발, 널찍한 앞발, 물갈퀴 달린 손은 장갑을 끼지 않았을 때 헤엄을 돕습니다. [수중 호흡기](crt-core/src/world/mobility/diving.rs)를 쓰고 **a**로 켜면 충전량이 남아 있는 동안 물속에서 숨이 막히지 않습니다(0.215.0에서 새로 시작한 게임부터).
 - **한국어**: 언어 파일이 없어도 물품, 대화, 임무, 표지판, 낙서, 단말기, 쪽지의 글이 BN 공식 번역으로 나옵니다. 공식 번역이 없는 글은 영어로 남습니다. 번역은 화면에만 적용하고 저장에는 영어 원문을 둡니다.
 
 - **설정**: 주 메뉴의 설정 창에는 CRT에서 실제로 쓰는 항목만 있습니다. 일반 탭에는 자동 메모와 소리 표시 방식, 현재 월드 탭에는 음식 부패, 건설과 제작 속도가, 디버그 탭에는 기술을 잊는 방식이 있습니다. 효과가 없는 BN 항목과 성능 탭은 넣지 않았습니다. 바꾼 값은 저장에 남습니다.
@@ -615,6 +616,7 @@ cargo run --quiet --locked -- --campaign --melee 5 --shelter-item manual_boxing 
 
 첫 예제는 붙잡힌 채 적을 살펴보다가 저장한 뒤 다시 열어 탈출합니다. 두 번째는 시체를 골라 부활을 막습니다.
 마지막 예제는 복싱 교재를 한 장 읽고 크로스를 선택합니다. 반격은 조건을 충족하면 자동으로 발동합니다.
+0.215.0에서 새로 시작한 게임은 BN처럼 기술을 자동으로 고르는 상태로 시작합니다. 기본 공격만 하거나 기술 하나를 정하려면 **@T**에서 바꾸세요.
 
 부활하는 종류는 사망 6시간 뒤부터 체력 절반으로 일어납니다. 사람이 서 있거나 차량 부품이 놓인 칸은 비워질 때까지 기다립니다.
 같은 개체는 전리품을 다시 떨어뜨리지 않습니다. 성장 시기는 생성 시드와 구역, 개체별로 결정하며 `age_grow`와 `half_life`, 개별·그룹 진화 대상을 읽습니다.
@@ -782,8 +784,8 @@ cargo run --quiet --locked -- --campaign --surgery-kit --replay 'w0f3*2.'
 첫 예제에서 손전등 모듈의 무사고 확률은 20%입니다. 재개해 수술하면 마취제 84회분을 쓰고 전력 관련 부작용이 생깁니다.
 마지막 예제는 **0 F**에서 에탄올 두 회분을 써 24,000 J를 채웁니다. 전력망 충전기 옆에서 케이블 모듈을 쓰려면 **0 G**를 누르세요.
 
-[수술](crt-core/src/world/bionics/surgery.rs)은 부위별 공간과 선행 장치, 마취량을 검사합니다. 수술 시간과 판정은 설치와 제거에 따라 달라집니다.
-[연료](crt-core/src/world/bionics/fuel.rs)는 같은 병의 액체나 충전기에서 실제 사용한 양만 뺍니다. `--surgery-kit` 캠페인에서는 자동수술대 수술만 할 수 있습니다. [체내 발전기 돌리기](#체내-발전기-돌리기)의 `--implant-kit` 캠페인과 가져온 BN 월드에서는 수동 수술과 옆에 있는 동료의 도움을 쓸 수 있습니다. 제거한 장치는 **0 Z**로 다시 멸균하고, 원자로에는 **0 F**로 플루토늄 전지를 넣습니다.
+[수술](crt-core/src/world/bionics/surgery.rs)은 부위별 공간과 선행 장치, 마취량을 검사합니다. 수술 시간과 판정은 설치와 제거에 따라 달라집니다. 0.215.0에서 새로 시작한 게임에서는 마취제를 먼저 쓰고 수술이 끝날 때까지 잠듭니다. 몬스터가 보이거나 때려도 깨지 않으므로 먼저 주변을 정리하세요. 죽거나 자동 수술기를 잃을 때만 수술이 중단됩니다.
+[연료](crt-core/src/world/bionics/fuel.rs)는 같은 병의 액체나 충전기에서 실제 사용한 양만 뺍니다. `--surgery-kit` 캠페인에서는 자동수술대 수술만 할 수 있습니다. [체내 발전기 돌리기](#체내-발전기-돌리기)의 `--implant-kit` 캠페인과 가져온 BN 월드에서는 수동 수술과 옆에 있는 동료의 도움을 쓸 수 있습니다. 제거하거나 시체에서 꺼낸 장치는 **0 Z**로 멸균하면 다시 설치할 수 있습니다(0.215.0 이전에 시작한 게임에서는 지워지지 않는 결함이 남아 설치하지 못합니다). 원자로에는 **0 F**로 플루토늄 전지를 넣습니다.
 
 
 
@@ -2260,7 +2262,7 @@ cargo run --quiet --locked -- --load cabin-v172.json --replay '""]a."c."]c."n' -
 
 ```sh
 cargo run --quiet --locked -- --import-bn-world demo/tracker_road/test.sav --seed 317 --replay '"a."]a."c."]c."na."nm' --save forest-v173.json
-cargo run --quiet --locked -- --import-bn-world demo/horde/test.sav --seed 317 --replay 'd"m' --save decoy-v173.json
+cargo run --quiet --locked -- --import-bn-world demo/horde/test.sav --seed 0 --replay 'd"m' --save decoy-v173.json
 cargo run --quiet --locked -- --load decoy-v173.json --replay '"s"mc.' --save reported-v173.json
 ```
 
@@ -2275,7 +2277,7 @@ cargo run --quiet --locked -- --load decoy-v173.json --replay '"s"mc.' --save re
 `python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. 세 예제 모두 의뢰인 옆에서 시작합니다. 첫 명령은 늑대 네 마리가 있는 숲에서 의뢰 기록을 엽니다. 목표는 한 마리입니다. 두 번째 명령은 대화를 닫고 동쪽 늑대를 처치한 뒤 보고하고 다음 의뢰를 표시합니다.
 
 ```sh
-cargo run --quiet --locked -- --import-bn-world demo/wolves/test.sav --seed 317 --replay '"m' --save wolves-v174.json
+cargo run --quiet --locked -- --import-bn-world demo/wolves/test.sav --seed 0 --replay '"m' --save wolves-v174.json
 cargo run --quiet --locked -- --load wolves-v174.json --replay '"d"mc."n' --save saddle-v174.json
 cargo run --quiet --locked -- --import-bn-world demo/cats/test.sav --seed 317 --replay '"mc.' --save cats-v174.json
 cargo run --quiet --locked -- --import-bn-world demo/dog/test.sav --seed 317 --replay '"mu.' --save dog-v174.json
@@ -2289,11 +2291,11 @@ cargo run --quiet --locked -- --import-bn-world demo/dog/test.sav --seed 317 --r
 
 ## 고양이를 닭장에 담아 데려오기
 
-`python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. 의뢰를 수락하면 클레어가 닭장을 줍니다. 첫 명령은 산장까지 갑니다. 첫 시도에서 고양이가 달아나면 다시 시도해 남동쪽 고양이를 잡고 저장합니다. 두 번째 명령은 원래 의뢰인에게 돌아가 방생하고 보고합니다.
+`python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. 의뢰를 수락하면 클레어가 닭장을 줍니다. 첫 명령은 산장까지 가서 구석으로 달아난 고양이들을 쫓습니다. 의뢰의 고양이는 네 번 빠져나가고 다섯 번째에 잡힙니다. 그 뒤 저장합니다. 두 번째 명령은 원래 의뢰인에게 돌아가 방생하고 보고합니다.
 
 ```sh
 cargo run --quiet --locked -- --import-bn-world demo/cats_road/test.sav --seed 42 --replay-file crates/docs/retry-cat.keys --save cage-v175.json
-cargo run --quiet --locked -- --load cage-v175.json --replay-file crates/docs/bring-cat.keys --save claire-v175.json
+cargo run --quiet --locked -- --load cage-v175.json --replay-file crates/docs/retry-cat-home.keys --save claire-v175.json
 cargo run --quiet --locked -- --import-bn-world demo/wolves_road/test.sav --seed 42 --replay '"a."m' --save pack-v175.json
 ```
 
@@ -2301,7 +2303,7 @@ cargo run --quiet --locked -- --import-bn-world demo/wolves_road/test.sav --seed
 
 [현장 선택 시험](crt-core/tests/bn_world/native_packs.rs)은 첫 사냥과 산장의 거리 8~20, 두 번째 사냥의 거리 15~20, 정확한 지형과 네 구획을 검사합니다. 두 사냥이 같은 숲을 쓰더라도 [무리별 배치](crt-core/src/world/community/events/horde/packs.rs)와 의뢰 번호는 독립적입니다. 늑대 한 마리를 처치해 보고하면 안장과 다음 의뢰를 받습니다. 폴립 한 마리를 처치해 보고하면 제시가 말 Steve를 줍니다. 주변 세 칸 안에 말이 들어설 자리가 없으면 임무만 완료됩니다.
 
-[고양이 운반](crt-core/src/world/community/events/horde/packs/carrier.rs)은 이 버전에서 새로 수락한 의뢰로 생성된 고양이 한 마리와 실제 닭장의 번호를 함께 추적합니다. 의뢰를 받기 전에 저장된 월드는 수락 후 산장에 한 번만 무리가 생깁니다. BN에서 이미 수락한 무리는 원래 개체를 현장에서 확인해 보고할 수 있습니다. [재시도 입력](docs/retry-cat.keys)과 [귀환 입력](docs/bring-cat.keys)을 나눠 재개해도 56,900 행동점에 같은 결과가 나옵니다.
+[고양이 운반](crt-core/src/world/community/events/horde/packs/carrier.rs)은 이 버전에서 새로 수락한 의뢰로 생성된 고양이 한 마리와 실제 닭장의 번호를 함께 추적합니다. 의뢰를 받기 전에 저장된 월드는 수락 후 산장에 한 번만 무리가 생깁니다. BN에서 이미 수락한 무리는 원래 개체를 현장에서 확인해 보고할 수 있습니다. [재시도 입력](docs/retry-cat.keys)과 [귀환 입력](docs/retry-cat-home.keys)을 나눠 재개해도 63,000 행동점에 같은 결과가 나옵니다.
 
 ## 도시에서 의뢰 대상 찾기
 
@@ -2338,16 +2340,16 @@ cargo run --quiet --locked -- --load dog-trip-v177.json --replay-file crates/doc
 
 ## 이미 받은 고양이 의뢰 이어가기
 
-`python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. 클레어가 이미 닭장을 건넸고 산장에 고양이가 한 마리 있습니다. 첫 명령은 동쪽으로 273칸, 남쪽으로 10칸 걸어가서 그 고양이를 잡은 뒤 저장합니다.
+`python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. 클레어가 이미 닭장을 건넸고 산장에 고양이가 한 마리 있습니다. 첫 명령은 동쪽으로 300칸, 북쪽으로 10칸 달려가서 구석으로 달아난 고양이를 잡은 뒤 저장합니다.
 
 ```sh
-cargo run --quiet --locked -- --import-bn-world demo/cats_assigned/test.sav --seed 42 --replay-file crates/docs/cage-cat.keys --save cat-v178.json
-cargo run --quiet --locked -- --load cat-v178.json --replay-file crates/docs/bring-cat.keys --save claire-v178.json
+cargo run --quiet --locked -- --import-bn-world demo/cats_assigned/test.sav --seed 0 --replay-file crates/docs/cage-cat.keys --save cat-v178.json
+cargo run --quiet --locked -- --load cat-v178.json --replay-file crates/docs/cage-cat-home.keys --save claire-v178.json
 ```
 
-두 번째 명령은 북쪽과 서쪽으로 돌아와 방생하고 보고합니다. 클레어가 약초책을 주고 닭장은 소지품에 남습니다. 이동 중 닭장을 내려놓았다면 같은 물건을 다시 주워야 합니다.
+두 번째 명령은 남쪽과 서쪽으로 돌아와 방생하고 보고합니다. 클레어가 약초책을 주고 닭장은 소지품에 남습니다. 이동 중 닭장을 내려놓았다면 같은 물건을 다시 주워야 합니다.
 
-[원본 고양이](crt-core/src/world/community/events/horde/packs/carrier.rs)는 현재 지도에 있거나 `monster_map`에 저장된 개체, 서브맵의 `spawns`에서 배치한 개체 모두에 같은 의뢰 번호를 적용합니다. [포획 입력](docs/cage-cat.keys)을 재생한 뒤에는 현장에 고양이가 남지 않습니다. [귀환 입력](docs/bring-cat.keys)으로 돌아오면 닭장 2번이 비고 같은 고양이 한 마리가 클레어 옆에 나타납니다. 두 입력을 합쳐 56,700 행동점이 듭니다.
+[원본 고양이](crt-core/src/world/community/events/horde/packs/carrier.rs)는 현재 지도에 있거나 `monster_map`에 저장된 개체, 서브맵의 `spawns`에서 배치한 개체 모두에 같은 의뢰 번호를 적용합니다. [포획 입력](docs/cage-cat.keys)을 재생한 뒤에는 현장에 고양이가 남지 않습니다. [귀환 입력](docs/cage-cat-home.keys)으로 돌아오면 닭장 2번이 비고 같은 고양이 한 마리가 클레어 옆에 나타납니다. 두 입력을 합쳐 56,600 행동점이 듭니다.
 
 BN에서 여섯 마리와 함께 저장한 예제에서는 한 마리만 데려오며 나머지 다섯 마리는 원래 구역에 남습니다. 저장 시점의 체력, 소지품, 공격 대기 시간과 원래 위치를 보존합니다. 방향을 고르지 않으면 포획 대상과 방생 위치는 자동으로 정해집니다.
 
@@ -2557,7 +2559,7 @@ cargo run --quiet --locked -- --load train-v191.json --replay '._6+'
 cargo run --quiet --locked -- --import-bn-world demo/mount_refusal/test.sav --seed 42 --replay 'l' --save balk-v192.json
 cargo run --quiet --locked -- --load balk-v192.json --replay 'h'
 cargo run --quiet --locked -- --import-bn-world demo/mount_trained/test.sav --seed 42 --replay 'l'
-cargo run --quiet --locked -- --import-bn-world demo/mount_spooked/test.sav --seed 42 --replay '.....' --save fall-v192.json
+cargo run --quiet --locked -- --import-bn-world demo/mount_spooked/test.sav --seed 0 --replay '.....' --save fall-v192.json
 cargo run --quiet --locked -- --load fall-v192.json --replay '.'
 ```
 
@@ -2624,10 +2626,10 @@ cargo run --quiet --locked -- --import-bn-world demo/pet_spill/test.sav --seed 4
 `python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. 윌로를 탄 채 **L**로 동쪽 좀비를 공격합니다. **?**로 전투 기록을 열고 저장한 뒤 다시 열어 한 번 더 공격하세요.
 
 ```sh
-cargo run --quiet --locked -- --import-bn-world demo/mount_strike/test.sav --seed 42 --replay 'l?' --save strike-v196.json
+cargo run --quiet --locked -- --import-bn-world demo/mount_strike/test.sav --seed 0 --replay 'l?' --save strike-v196.json
 cargo run --quiet --locked -- --load strike-v196.json --replay '?l'
-cargo run --quiet --locked -- --import-bn-world demo/mount_guard/test.sav --seed 42 --replay '.?'
-cargo run --quiet --locked -- --import-bn-world demo/foot_guard/test.sav --seed 42 --replay '.?'
+cargo run --quiet --locked -- --import-bn-world demo/mount_guard/test.sav --seed 0 --replay '.?'
+cargo run --quiet --locked -- --import-bn-world demo/foot_guard/test.sav --seed 0 --replay '.?'
 ```
 
 두 번 공격하면 좀비의 체력이 80에서 67로, 다시 45로 줄어듭니다. 윌로는 제자리에 있고 체력은 90입니다. 마지막 두 명령에서는 같은 적의 공격을 말 위에서 한 번, 땅에서 한 번 받습니다. 적의 명중 굴림은 35입니다. 말 위에서는 회피 굴림이 20이라 피해 11을 받고, 걸을 때는 40이라 피합니다. **_**를 누르면 기승에 따른 회피 보정과 적용 시점을 볼 수 있습니다.
@@ -2665,10 +2667,10 @@ cargo run --quiet --locked -- --import-bn-world demo/push_wall/test.sav --seed 4
 `horse_sap`에서는 비올란테가 뱉은 수액이 헐크 한 마리를 지나 말 옆의 헐크를 느리게 합니다. `horse_bile`에서는 부머가 사선 전체에 담즙을 뿌립니다.
 
 ```sh
-cargo run --quiet --locked -- --import-bn-world demo/horse_melee/test.sav --seed 42 --replay '.' --save horse-v199.json
+cargo run --quiet --locked -- --import-bn-world demo/horse_melee/test.sav --seed 0 --replay '.' --save horse-v199.json
 cargo run --quiet --locked -- --load horse-v199.json --replay '.?'
-cargo run --quiet --locked -- --import-bn-world demo/horse_acid/test.sav --seed 42 --replay '..?'
-cargo run --quiet --locked -- --import-bn-world demo/horse_sap/test.sav --seed 42 --replay '.?'
+cargo run --quiet --locked -- --import-bn-world demo/horse_acid/test.sav --seed 0 --replay '..?'
+cargo run --quiet --locked -- --import-bn-world demo/horse_sap/test.sav --seed 0 --replay '.?'
 cargo run --quiet --locked -- --import-bn-world demo/horse_bile/test.sav --seed 42 --replay '.?'
 ```
 
@@ -2700,6 +2702,8 @@ cargo run --quiet --locked -- --import-bn-world demo/milk_spill/test.sav --seed 
 
 ## 탑승형 로봇 조종
 
+0.215.0에서 새로 시작한 게임에서는 직업이 주는 기체와 반려동물도 가져온 BN 월드에서처럼 다룹니다. 전투 기체 조종사는 옆의 기체를 고르고 **-** 와 **.** 으로 소지한 전지를 넣은 뒤 **M**으로 탑승합니다. 브라우저에서는 **e**로 기체를 조사해 같은 일을 고릅니다.
+
 v0.200.0부터는 정지한 기체와 작업 로봇도 깨울 수 있습니다. 로봇을 선택하고 **-** 로 보안 카드 메뉴를 연 뒤 **.** 으로 카드를 긁으세요. 군용 플래그가 있는 로봇(전투·정찰 기체와 운반 로봇)에는 군용 ID 카드, 그 밖의 로봇(운반형 기체와 청소 로봇)에는 산업용 ID 카드가 필요합니다. 동물이나 기체에 탄 채로도 카드를 긁을 수 있습니다. 카드 한 장을 쓰고 100행동점이 지납니다. 기체는 조종사를 기다리고 다른 로봇은 생존자를 따라옵니다. 카드가 없으면 필요한 카드 이름만 알려 주고 시간은 지나지 않습니다.
 우호적인 로봇을 선택하고 **-** 로 배터리 메뉴를 여세요. **.** 으로 장착하거나 분리합니다. 내장 무기가 있는 기체는 손을 비운 뒤 **M**으로 탑승하세요.
 걷기는 전력 2, 웅크려 이동하면 1, 달리면 3을 씁니다. **_**와 내릴 방향을 누르고 **D**로 하차하세요. 분리한 배터리는 생존자의 발밑에 놓입니다.
@@ -2716,12 +2720,12 @@ cargo run --quiet --locked -- --import-bn-world demo/mech_burst/test.sav --seed 
 정찰형과 전투형은 기체를 조준한 공격에서 조종사를 보호합니다. 운반형은 조종석이 열려 있어 조종사도 맞을 수 있습니다.
 
 **_**로 다음 충전 시각과 충전량을 확인하세요. 원자 전지는 12분마다 200씩, 최대 100,000까지 충전됩니다. `mech_charge`에서 한 턴 기다리면 99,701에서 99,901이 되고 다음에는 99만 충전됩니다.
-시드 42에서 **L** 을 네 번 누르면 네 번째에 운반형의 유압 공격이 발동해 전력 5를 씁니다. **?** 로 격벽이나 다른 생물과 부딪힌 뒤의 착지 위치와 피해를 확인하세요.
+시드 0에서 **L** 을 네 번 누르면 네 번째에 운반형의 유압 공격이 발동해 전력 5를 씁니다. **?** 로 격벽이나 다른 생물과 부딪힌 뒤의 착지 위치와 피해를 확인하세요.
 
 ```sh
 cargo run --quiet --locked -- --import-bn-world demo/mech_charge/test.sav --seed 42 --replay '._'
-cargo run --quiet --locked -- --import-bn-world demo/mech_wall/test.sav --seed 42 --replay 'llll?'
-cargo run --quiet --locked -- --import-bn-world demo/mech_collision/test.sav --seed 42 --replay 'llll?'
+cargo run --quiet --locked -- --import-bn-world demo/mech_wall/test.sav --seed 0 --replay 'llll?'
+cargo run --quiet --locked -- --import-bn-world demo/mech_collision/test.sav --seed 0 --replay 'llll?'
 ```
 
 [기승 중 피격](crt-core/src/world/combat/mounted.rs)은 같은 칸의 기수를 우선합니다. 생존자를 무시하고 탑승한 동물에 적대적인 몬스터가 직접 공격하면 근접 공격은 동물의 회피 뒤, 투사체는 빗나감 판정 뒤 각 대상의 회피 전에 기수에게 전이될 수 있습니다. 확률은 `1 / max(2, 동물 크기 단계 − 기수 크기 단계)`입니다. 전투 기록의 `aimed_mount`에 원래 대상을 남깁니다. [투사체 경로](crt-core/src/world/combat/projectile.rs)는 조준 시 오차를 한 번 정하고 실제 사선을 따라갑니다. 원래 표적을 지나칠 때 다시 명중 판정을 하지 않습니다. 중간 생물이 맞으면 그 생물에서 멈춥니다. 부머는 사선 전체에 담즙을 남깁니다.
@@ -2780,7 +2784,7 @@ CRT에서는 별도 확인 창 없이 **.** 으로 끄기를 확정합니다. �
 
 ## 로봇 배치와 탄약 관리
 
-v0.201.0부터 새로 가져온 BN 월드에서 **,** 로 주변 물건을 열거나 **`;`** 로 소지품을 여세요. 비활성 로봇을 고르고 **A** 를 누른 뒤 방향키로 인접한 빈칸을 선택합니다. 자동 배치 드론은 방향을 묻지 않습니다. 자리가 막혀 있으면 시간도 물품도 쓰지 않습니다. 방향을 고르다가 **P** 로 저장하고 이어서 놓을 수 있습니다.
+v0.201.0부터 새로 가져온 BN 월드와 0.215.0부터 새로 시작한 게임에서 **,** 로 주변 물건을 열거나 **`;`** 로 소지품을 여세요. 비활성 로봇을 고르고 **A** 를 누른 뒤 방향키로 인접한 빈칸을 선택합니다. 자동 배치 드론은 방향을 묻지 않습니다. 자리가 막혀 있으면 시간도 물품도 쓰지 않습니다. 방향을 고르다가 **P** 로 저장하고 이어서 놓을 수 있습니다.
 
 **로봇이 적대로 깨어날 수 있습니다.** 로봇은 우호 판정 전에 소지한 호환 탄약을 가져갑니다. 남겨 둘 탄은 미리 바닥에 내려놓으세요. 반려 로봇은 끌 때 우호 표시와 이름을 남깁니다. 다른 로봇은 다시 놓을 때마다 프로그래밍 판정을 받을 수 있습니다.
 
@@ -2866,7 +2870,7 @@ BN에서는 공격 드론이 한 턴에 우호 시간을 여러 번 소모하기
 v0.204.0부터 새 캠페인과 새로 가져온 BN 월드에서는 파괴한 로봇의 잔해와 남은 탄약을 회수할 수 있습니다. **,** 로 주변 물건을 열어 잔해의 손상도와 탄창별 잔탄을 확인하세요. 잔해는 다시 배치할 수 없습니다. 로봇을 재사용하려면 우호 로봇을 끄거나 EMP로 정지시켜야 합니다.
 
 ```sh
-cargo run --quiet --locked -- --import-bn-world demo/wreck_magazines/test.sav --seed 317 --replay 'd' --save wreck-v204.json
+cargo run --quiet --locked -- --import-bn-world demo/wreck_magazines/test.sav --seed 0 --replay 'd' --save wreck-v204.json
 cargo run --quiet --locked -- --load wreck-v204.json --replay 'd,4.,5.,6.'
 cargo run --quiet --locked -- --import-bn-world demo/acid_remains/test.sav --seed 317 --replay 'dd#'
 cargo run --quiet --locked -- --import-bn-world demo/smoke_burst/test.sav --seed 317 --replay 'd#'
@@ -2904,7 +2908,7 @@ v0.205.0부터 새 캠페인과 새로 가져온 BN 월드에서 지렁이와 �
 cargo run --quiet --locked -- --import-bn-world demo/split_worm/test.sav --seed 317 --replay 'd@j'
 cargo run --quiet --locked -- --import-bn-world demo/split_blob/test.sav --seed 317 --replay 'dd' --save split-v205.json
 cargo run --quiet --locked -- --load split-v205.json --replay 'd@'
-cargo run --quiet --locked -- --import-bn-world demo/split_truce/test.sav --seed 317 --replay 'd........' --save truce-v205.json
+cargo run --quiet --locked -- --import-bn-world demo/split_truce/test.sav --seed 317 --replay '/d.........' --save truce-v205.json
 cargo run --quiet --locked -- --load truce-v205.json --replay '.'
 cargo run --quiet --locked -- --import-bn-world demo/roach_nest/test.sav --seed 317 --replay 'd@'
 ```

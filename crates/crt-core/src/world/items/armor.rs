@@ -493,6 +493,22 @@ impl World<'_> {
         }
     }
 
+    fn copy_has_flag(&self, id: u64, flag: &str) -> bool {
+        self.instance(id)
+            .is_some_and(|it| self.has_item_flag(it.kind, flag))
+    }
+
+    /// Whether some worn item has `flag` (BN `worn_with_flag`).
+    pub(in crate::world) fn wears_flag(&self, flag: &str) -> bool {
+        self.worn_armor_ids().any(|id| self.copy_has_flag(id, flag))
+    }
+
+    /// Whether some worn item with `flag` covers the part.
+    pub(in crate::world) fn wears_flag_on(&self, site: BodySite, flag: &str) -> bool {
+        self.worn_armor_ids()
+            .any(|id| self.copy_has_flag(id, flag) && self.site_cover(id, site).is_some())
+    }
+
     /// Whether a worn item without `flag` covers the part
     /// (BN `exclusive_flag_coverage`). An altered copy is oversized by its
     /// present size.
@@ -505,10 +521,7 @@ impl World<'_> {
                 return self.garment_adjustments(id).and_then(|a| a.size)
                     != Some(GarmentSize::Oversize);
             }
-            !self
-                .instance(id)
-                .and_then(|it| self.item_definition(it.kind))
-                .is_some_and(|def| def.flags.contains(flag))
+            !self.copy_has_flag(id, flag)
         })
     }
 

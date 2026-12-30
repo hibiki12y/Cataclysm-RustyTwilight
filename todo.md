@@ -2100,6 +2100,8 @@ Rust 1.75.0에서 기본 시험 2,855건을 통과했다. `graphics`와 `lua` �
 - 액체 설비: 액체별 용량과 자동 채우기, 탱크에서 바로 마시거나 뜨기, 부서지거나 옮긴 탱크의 옛 지정이 새 탱크에 남는 점, 섞을 때 묻지 않고 경고만 하는 점.
 - 상점과 설비: 주유소를 만드는 지도 생성이 없어 직접 놓은 지도에서만 쓴다. 표지판과 스위치도 같다. 주유기에서 차량에 바로 넣지 못한다. 문맹이 글을 못 읽는 규칙, 부서진 표지판의 글, 확인 질문이 없다.
 - 건설: 계단과 경사로는 이웃 층을 먼저 가 봐야 짓는다. 용암 질문은 늘 아니요로 답한다. 통나무 널빤지는 20분 작업이 아니라 바로 나온다. 땅과 바위를 판 계단은 화면 시험이 없다. `done_extract_maybe_revert_to_dirt`는 쓰는 데이터가 없어 시험하지 않았다.
+- 반려동물: 고양이를 잡아 이동장에 넣는 규칙은 가져온 BN 월드에만 있다.
+- 걸음: `SLOWS_MOVEMENT` 옷과 롤러블레이드(`ROLLER_*`)가 걸음에 주는 영향이 없다.
 - 차량 장치: 고장 수리는 중간에 멈출 수 없다. 동물을 맨 채 달리는 화면 시험과 고장이 속도에 주는 영향의 확인이 없다.
 - 차량 이동: 순찰 자동 조종은 가져오지 않는다. 끌기에 실패해도 손을 놓지 않고, 힘이 모자란 시도에 시간이 들지 않는다. 자동 주행은 명령 하나로 끝까지 가므로 키로 멈출 수 없다(적, 부상, 충돌에는 멈춘다).
 - 주민과 의뢰: 주민의 물품 훔치기, 단말기에서 시작하는 의뢰. 대화로 의뢰를 받으면 그 주민의 원래 의뢰는 대화로만 받는다. 허브 승강기는 차량만 옮기고, 물품과 생물과 사람이 탄 차량은 옮기지 않는다.
@@ -2255,8 +2257,8 @@ Rust 1.75.0에서 기본 시험 2,855건을 통과했다. `graphics`와 `lua` �
   - 대상: `components`, `burnt`, `irridation`, `techniques`, `name`, `light`, `snip_id`, `frequency`와 개별 피해·사거리·분산·반동 보너스.
   - CRT: 직접 만든 가역 제작품의 재료 이력만 유지한다. BN 저장의 이 값들은 읽지 않는다.
 - [x] **I21** 남은 결함을 이식한다. BN에는 결함이 16종 있다.
-  - 대상: [엔진 결함](data/json/vehicleparts/faults.json) 9종, [총기](data/json/items/gun/faults_gun.json)의 `fault_gun_clogged`, [생체 장치](data/json/items/faults_bionic.json)의 `fault_bionic_salvaged`.
-  - CRT: 총기 결함 4종과 비멸균 생체 장치만 다룬다.
+  - 대상: [엔진 결함](data/json/vehicleparts/faults.json) 9종, [총기](data/json/items/gun/faults_gun.json)의 `fault_gun_clogged`, [생체 장치](data/json/items/faults_bionic.json)의 `fault_bionic_nonsterile`. `fault_bionic_salvaged`는 BN에서 폐기된 결함이다.
+  - CRT: 총기 결함 4종과 비멸균 생체 장치만 다룬다. 비멸균 장치를 설치할 수 있는 특성(`INFRESIST`)은 읽지 않는다.
   - v0.210.0까지 합친 부분: 총기 수리·개량과 총기 모드 정비, 무기 강화와 부서진 무기의 부품, 총기 막힘, 해부(`items-dissection`), Train 5(`items-engine-faults`).
 - [x] **I22** 물품과 차량의 소유권과 절도를 이식한다 (`items-ownership`).
 - [x] **I23** 사망 전리품의 생성을 BN [`place_items`](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/mapgen/mapgen_constructor.cpp)에 맞춘다.

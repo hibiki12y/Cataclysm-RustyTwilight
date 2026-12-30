@@ -14,7 +14,7 @@ use crate::{
     world::{
         features::subsystem::Subsystem,
         gates,
-        lifecycle::{BirthCause, Side},
+        lifecycle::{dissection::FAULT_NONSTERILE, BirthCause, Side},
         work::{Ask, Choice, Finish, Job, Order, Plan, Target, Words, Work, Worker},
         World,
     },
@@ -34,7 +34,6 @@ const BEEP_VOLUME: u8 = 50;
 const VAT_IDLE: &str = "f_cloning_vat";
 const VAT_ACTIVE: &str = "f_cloning_vat_active";
 const WOMB: &str = "embryo_empty";
-const NONSTERILE: &str = "fault_bionic_nonsterile";
 const SAMPLE: &str = "digital_genome_sample";
 const SPECIES: &str = "specimen_sample";
 const PROGRESS: &str = "specimen_sample_progress";
@@ -450,7 +449,7 @@ impl<'a> World<'a> {
             self.instance(*id)
                 .is_some_and(|it| self.item_id(it.kind) == WOMB && it.position.is_none())
                 && self.item_state(*id).map_or(true, |s| {
-                    !s.faults.contains(NONSTERILE) && s.radio_channel.is_none()
+                    !s.faults.contains(FAULT_NONSTERILE) && s.radio_channel.is_none()
                 })
         };
         let carried = self.instances().map(|it| it.id);
@@ -607,7 +606,7 @@ impl<'a> World<'a> {
     fn spoil_vat(&mut self, at: Point, rolls: &mut Random) -> Result<()> {
         let womb = self.create_at(at, WOMB, 1)?;
         self.update_item_state(womb, |state| {
-            state.faults.insert(NONSTERILE.into());
+            state.faults.insert(FAULT_NONSTERILE.into());
         })?;
         self.create_at(at, REMAINS[rolls.below(3) as usize], 1)?;
         Ok(())
