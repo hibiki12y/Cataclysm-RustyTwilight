@@ -339,6 +339,49 @@ mod tests {
         assert_eq!(old.use_oxygen_bottle(old_tank), Err(Outcome::Blocked));
     }
 
+    /// Carry the item and put it on.
+    fn put_on(w: &mut World<'_>, id: &str) -> u64 {
+        let id = w.place_single_by_id(at(2, 3), id).unwrap();
+        w.apply(Action::Pickup(id));
+        let mut worn = w.apply(Action::ToggleInstance(id));
+        // The hands take a thing first that also counts as a weapon.
+        if matches!(worn, Outcome::Wielded(_)) {
+            worn = w.apply(Action::Wear(id));
+        }
+        assert!(matches!(worn, Outcome::Worn(_)), "{worn:?}");
+        id
+    }
+
+    /// Checks what fins and webbed hands do to swimming and walking. Their
+    /// volume alone would only slow a swimmer. The same steps in the wave
+    /// before give the cost without the rule: with a strength of 8 the fins
+    /// save 15 x 8, the free webbed hands 60 + 5 x 8, and a walk on fins
+    /// costs half as much again.
+    #[test]
+    fn fins_and_webs_help_a_swimmer() {
+        let costs = |wave, traits: &[&str], worn: &[&str]| {
+            let mut w = setup(real(), wave);
+            w.enable_mutations(traits).unwrap();
+            for id in worn {
+                put_on(&mut w, id);
+            }
+            let swim = i64::from(w.swim_cost().unwrap());
+            (swim, w.movement_cost(100, false, false))
+        };
+        let before = Wave::of_release("0.211.0").unwrap();
+        for (traits, worn, saved, slower) in [
+            (&[][..], &["swim_fins"][..], 120, 50),
+            (&["WEBBED"], &[], 100, 0),
+            (&["WEBBED"], &["swim_fins"], 220, 50),
+            (&["WEBBED"], &["gloves_leather"], 0, 0),
+        ] {
+            let (swim, walk) = costs(Wave::CURRENT, traits, worn);
+            let (old_swim, old_walk) = costs(before, traits, worn);
+            assert_eq!(old_swim - swim, saved, "{traits:?} {worn:?}");
+            assert_eq!(walk - old_walk, slower, "{traits:?} {worn:?}");
+        }
+    }
+
     /// Checks `OXYGEN_BOTTLE` priority order (smoke > asthma > stim+painkiller)
     /// and BN import bounds (`oxygen <= 30 + 2 * str`).
     #[test]

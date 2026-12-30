@@ -5,9 +5,10 @@ mod diving;
 pub use diving::OxygenEffect;
 
 use super::{
-    items::has_flag, movement::elapsed_at_speed, BuildActivity, InjuryKind, Item, Outcome, World,
+    gates, items::has_flag, movement::elapsed_at_speed, BuildActivity, InjuryKind, Item, Outcome,
+    World,
 };
-use crate::{BodyPart, Direction, Distance, Point, MOVES_PER_TURN};
+use crate::{BodyPart, BodySite, Direction, Distance, Point, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
@@ -198,6 +199,7 @@ impl World<'_> {
         {
             cost = (cost as f64 * (1. + f64::from(b.swim_bonus))) as i64;
         }
+        cost = (cost as f64 - self.stroke_bonus(s.strength)) as i64;
         if flotation
             && !self
                 .map
@@ -219,6 +221,36 @@ impl World<'_> {
             }
         });
         Some(cost.clamp(30, i64::from(u32::MAX)) as u32)
+    }
+
+    /// What fins on the feet and paws or webs on free hands take off the cost
+    /// (BN `Character::swim_speed`).
+    fn stroke_bonus(&self, strength: u8) -> f64 {
+        if !self.in_wave(gates::SM_SWIM_GEAR) {
+            return 0.;
+        }
+        let strength = f64::from(strength);
+        let count = |sites: [BodySite; 2], met: &dyn Fn(BodySite) -> bool| {
+            sites.into_iter().filter(|&site| met(site)).count()
+        };
+        let hands = count([BodySite::HandL, BodySite::HandR], &|site| {
+            !self.flag_covers(site, "ALLOWS_NATURAL_ATTACKS")
+        }) as f64
+            / 2.;
+        let palms: f64 = [
+            ("PAWS", 20. + 3. * strength),
+            ("PAWS_LARGE", 20. + 4. * strength),
+            ("WEBBED", 60. + 5. * strength),
+        ]
+        .into_iter()
+        .filter(|(id, _)| self.has_mutation(id))
+        .map(|(_, bonus)| bonus * hands)
+        .sum();
+        let fins = count([BodySite::FootL, BodySite::FootR], &|site| {
+            self.wears_flag_on(site, "FIN")
+        });
+        // BN halves whole moves for a single fin.
+        palms + (15. * strength * fins as f64 / 2.).floor()
     }
 
     pub(super) fn step_moves(&self, target: Point, base: u32, diagonal: bool) -> u32 {
