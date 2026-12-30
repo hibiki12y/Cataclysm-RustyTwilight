@@ -136,7 +136,7 @@ fn device_list(session: &Session, menu: &PanelMenu, lang: Language) -> ListPanel
             } else {
                 lang.text("전자기기 제어", "Electronics controls")
             };
-            list.title = format!("{title} · {}", lang.scenario_vehicle_name(&game.world, v));
+            list.title = format!("{title} · {}", lang.vehicle_name(&game.world, v));
         }
         for (device, part) in device_rows(game, v, menu.vehicle_mending) {
             let row = (device.row)(game, v, part, lang);

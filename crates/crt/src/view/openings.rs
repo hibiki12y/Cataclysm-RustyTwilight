@@ -63,7 +63,11 @@ impl View {
             words.push(resident.name.clone());
         }
         if let Some(vehicle) = below.vehicle.and_then(|id| game.world.vehicle(id)) {
-            words.push(self.language.vehicle_name(&game.world, vehicle).to_owned());
+            words.push(
+                self.language
+                    .vehicle_name(&game.world, vehicle)
+                    .into_owned(),
+            );
         }
         if !below.corpses.is_empty() {
             words.push(self.language.text("시체", "corpse").to_owned());

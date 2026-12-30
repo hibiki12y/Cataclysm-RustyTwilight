@@ -28,8 +28,12 @@ pub(super) const SCREEN: Screen = Screen {
         if page.target == TAKE {
             page.title("접속할 차량을 선택하세요.", "Select vehicle to access");
             for id in world.remote_targets() {
-                let name = language.vehicle_name(world, world.vehicle(id)?);
-                page.cells(VEHICLE + u64::from(id), [name.to_owned()]);
+                let vehicle = world.vehicle(id)?;
+                page.cells(
+                    VEHICLE + u64::from(id),
+                    [language.vehicle_name(world, vehicle)],
+                );
+                page.term(language.vehicle_model(world, vehicle));
             }
             return Some(());
         }

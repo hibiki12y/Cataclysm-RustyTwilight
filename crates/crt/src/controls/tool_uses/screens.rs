@@ -87,6 +87,13 @@ impl<'a> Page<'a> {
         self.cells(target, [text]);
     }
 
+    /// The filter finds the last row by this too.
+    pub fn term(&mut self, text: &str) {
+        if let Some(row) = self.list.rows.last_mut() {
+            row.terms.push(text.to_owned());
+        }
+    }
+
     /// Whether the last row can be chosen.
     pub fn enable(&mut self, enabled: bool) {
         if let Some(row) = self.list.rows.last_mut() {

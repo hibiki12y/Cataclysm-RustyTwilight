@@ -64,9 +64,15 @@ pub(super) fn keep(v: &mut Vehicle, leaving: &VehiclePart) {
 }
 
 impl Vehicle {
-    /// The survivor's chosen name takes precedence over the imported name.
+    /// The survivor's chosen name takes precedence over [`Self::saved_name`].
     pub fn custom_name(&self) -> Option<&str> {
         self.systems.custom_name.as_deref()
+    }
+
+    /// The name that the vehicle had in a save of BN. Anything can stand in
+    /// that file, so read it with the limits of a name that a player types.
+    pub fn saved_name(&self) -> Option<String> {
+        edited(self.identity.as_ref()?.name.as_deref()?)
     }
 }
 

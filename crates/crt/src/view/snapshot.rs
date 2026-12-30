@@ -1487,7 +1487,7 @@ fn build_vehicle_hud(world: &crt_core::World<'_>, language: Language) -> Option<
     });
     Some(VehicleHud {
         fuel,
-        name: language.vehicle_name(world, v).to_owned(),
+        name: language.vehicle_name(world, v).into_owned(),
         facing: v.facing,
         speed: v.speed,
         engine_on: v.engine_on,

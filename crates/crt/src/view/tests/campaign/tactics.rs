@@ -1516,11 +1516,11 @@ fn an_unseen_shooter_stays_unknown_and_a_struck_car_is_named() {
             assert!(!page.contains(text), "{text} given away in {page}");
         }
     }
-    for (_, page) in open(&|shot| {
+    for (lang, page) in open(&|shot| {
         shot["defender"] = serde_json::json!({"vehicle":1});
         shot["part"] = serde_json::Value::Null;
     }) {
-        assert!(page.contains("→ Car"), "{page}");
+        assert!(page.contains(lang.text("→ 자동차", "→ Car")), "{page}");
     }
 }
 

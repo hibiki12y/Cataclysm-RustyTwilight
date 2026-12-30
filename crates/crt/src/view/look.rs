@@ -553,14 +553,13 @@ impl<'w, 'a> Look<'w, 'a> {
             };
             let cells = [
                 self.tr("차량", "Vehicle").to_owned(),
-                self.view.language.vehicle_name(world, v).to_owned(),
+                self.view.language.vehicle_name(world, v).into_owned(),
                 String::new(),
                 self.whereabouts(s.distance, s.bearing),
             ];
-            vehicles.push((
-                (s.distance, v.prototype.as_str(), v.id),
-                PanelRow::new(Key::Vehicle(v.id, s.at).id(), cells),
-            ));
+            let mut row = PanelRow::new(Key::Vehicle(v.id, s.at).id(), cells);
+            row.terms = vec![self.view.language.vehicle_model(world, v).to_owned()];
+            vehicles.push(((s.distance, v.prototype.as_str(), v.id), row));
         }
         vehicles.sort_by_key(|&(order, _)| order);
         rows.extend(vehicles.into_iter().map(|(_, row)| row));
@@ -1202,9 +1201,11 @@ impl<'w, 'a> Look<'w, 'a> {
             if let Some(v) = world.vehicle_at(at) {
                 let cells = [
                     self.tr("차량", "Vehicle").to_owned(),
-                    self.view.language.vehicle_name(world, v).to_owned(),
+                    self.view.language.vehicle_name(world, v).into_owned(),
                 ];
-                rows.push(PanelRow::new(Key::Vehicle(v.id, at).id(), cells));
+                let mut row = PanelRow::new(Key::Vehicle(v.id, at).id(), cells);
+                row.terms = vec![self.view.language.vehicle_model(world, v).to_owned()];
+                rows.push(row);
             }
         }
         if self.gaze.sees_items(at) {
@@ -1382,7 +1383,7 @@ impl<'w, 'a> Look<'w, 'a> {
                     _ => None,
                 })?;
                 let look = world.vehicle_look(id)?;
-                let vehicle_title = self.view.language.vehicle_name(world, v).to_owned();
+                let vehicle_title = self.view.language.vehicle_name(world, v).into_owned();
                 let mut text = vec![
                     format!("[{vehicle_title}]"),
                     format!(

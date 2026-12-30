@@ -4,8 +4,8 @@
 mod gaps;
 mod korean;
 
-use crt_core::{StoppedTool, ToolStop};
-use std::fmt;
+use crt_core::{vehicles::Vehicle, StoppedTool, ToolStop};
+use std::{borrow::Cow, fmt};
 
 use crt_core::{
     annotations::Writing,
@@ -459,25 +459,52 @@ impl Language {
         &npc.name
     }
 
-    /// A player's vehicle name overrides the localized prototype name,
-    /// even when it happens to be the name of a different model.
-    pub(crate) fn scenario_vehicle_name<'a>(
-        self,
-        world: &'a World,
-        vehicle: &'a crt_core::vehicles::Vehicle,
-    ) -> &'a str {
-        if let Some(name) = vehicle
-            .custom_name()
-            .or_else(|| vehicle.identity.as_ref().and_then(|id| id.name.as_deref()))
-        {
-            return name;
+    /// What a vehicle is called on every screen and in every message: the
+    /// name from the survivor, the name in a save of BN, or that of its model.
+    /// BN saves the name of the model too, in the language of that game.
+    pub(crate) fn vehicle_name<'a>(self, world: &'a World, v: &'a Vehicle) -> Cow<'a, str> {
+        let plain = |name: &str| {
+            let name: String = name.chars().filter(|&c| !unprintable(c)).collect();
+            (!name.trim().is_empty()).then_some(name)
+        };
+        // It can be the name of a model on purpose, so it stays as typed.
+        if let Some(name) = v.custom_name().and_then(plain) {
+            return name.into();
         }
-        let name = self.vehicle_name(world, vehicle);
-        if self.korean() {
-            korean::creation("vehicle", name, false).unwrap_or(name)
+        if let Some(name) = v.saved_name().as_deref().and_then(plain) {
+            return match self.known_vehicle_name(world, v, &name) {
+                Some(known) => known.into(),
+                None => name.into(),
+            };
+        }
+        self.vehicle_model(world, v).into()
+    }
+
+    /// The name without what the survivor or a save of BN calls it.
+    pub(crate) fn vehicle_model<'a>(self, world: &'a World, v: &'a Vehicle) -> &'a str {
+        if v.is_wreck() {
+            self.text("잔해", "Wreckage")
+        } else if v.prototype == "none" {
+            self.text("조립 차량", "Custom vehicle")
         } else {
-            name
+            self.vehicle_prototype_name(world, &v.prototype)
         }
+    }
+
+    /// The translation of a name that BN gave. A player's own words can also
+    /// stand in the files of the language, and they are not translated.
+    fn known_vehicle_name(self, world: &World, v: &Vehicle, name: &str) -> Option<&'static str> {
+        match name {
+            "Wreckage" => return Some(self.text("잔해", "Wreckage")),
+            "pile-up" => return Some(self.text("다중 충돌", "pile-up")),
+            _ => {}
+        }
+        let built_in = korean::creation("vehicle", name, false);
+        if built_in.is_none() && world.vehicle_prototype_name(&v.prototype) != Some(name) {
+            return None;
+        }
+        self.lookup_inline(name, None, None)
+            .or(built_in.filter(|_| self.korean()))
     }
 
     /// LOOK, inventory and crafting use the same source text. The stock
@@ -748,6 +775,12 @@ impl Language {
         }
     }
 
+    /// The built-in Korean, which a terminal without language files needs.
+    fn built_in<'a>(self, group: &str, raw: &'a str) -> &'a str {
+        let korean = self.korean().then(|| korean::creation(group, raw, false));
+        korean.flatten().unwrap_or(raw)
+    }
+
     /// Localized vehicle prototype display name.
     pub(super) fn vehicle_prototype_name<'a>(
         self,
@@ -756,7 +789,7 @@ impl Language {
     ) -> &'a str {
         let raw = world.vehicle_prototype_name(prototype).unwrap_or(prototype);
         self.lookup_inline(raw, None, None)
-            .unwrap_or_else(|| self.creation_fallback("vehicle", raw, false))
+            .unwrap_or_else(|| self.built_in("vehicle", raw))
     }
 
     /// Localized vehicle part display name.
@@ -770,8 +803,10 @@ impl Language {
 
     /// A part without a name of its own has that of its item.
     fn part_fallback<'a>(self, raw: &'a str, context: Option<&str>) -> &'a str {
-        match self.creation_fallback("vehicle_part", raw, false) {
-            name if name == raw => self.catalog_name_fallback("item", raw, context),
+        match self.built_in("vehicle_part", raw) {
+            name if name == raw => {
+                korean::name_group("item", context).map_or(raw, |group| self.built_in(group, raw))
+            }
             name => name,
         }
     }

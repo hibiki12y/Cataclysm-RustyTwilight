@@ -108,8 +108,8 @@ fn choose(session: &mut Session, id: u64, deed: &Deed) -> Result<Step> {
     }
     let held = game.world.vehicle_grab().is_some();
     if let Some(v) = game.world.vehicle(vehicle) {
-        let [ko, en] = [Language::Ko, Language::En]
-            .map(|lang| lang.scenario_vehicle_name(&game.world, v).to_owned());
+        let [ko, en] =
+            [Language::Ko, Language::En].map(|lang| lang.vehicle_name(&game.world, v).into_owned());
         let (ko, en) = if held {
             (
                 format!("{ko}(을)를 붙잡습니다."),

@@ -305,7 +305,7 @@ fn one_line(language: Language, world: &World, line: &DeviceLine) -> String {
         }
         DeviceLine::Unfolded(id) => {
             let vehicle = world.vehicle(*id);
-            let name = vehicle.map_or("", |v| language.vehicle_name(world, v));
+            let name = vehicle.map_or_else(Default::default, |v| language.vehicle_name(world, v));
             return language
                 .text(
                     &format!("공들여 {name}을(를) 펼쳐, 탈 수 있게 준비합니다."),
