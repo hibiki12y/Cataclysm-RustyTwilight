@@ -2300,7 +2300,7 @@ pub fn restore_authorized<'a>(
     ensure!(
         (!(saved.menu.deploying || saved.menu.confirm_meal) || !session.mission.phase.finished())
             && (saved.menu.pickup.is_none()
-                || session.mission.scenario_world() && !session.mission.phase.finished())
+                || session.mission.asks_at_pickup() && !session.mission.phase.finished())
             && saved.menu.valid_source(&session.mission.world, saved.mode),
         "invalid saved item selection"
     );

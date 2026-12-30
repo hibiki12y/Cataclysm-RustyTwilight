@@ -403,6 +403,7 @@ fn mount_fear_keeps_a_full_native_knockdown_on_import() {
 /// the capacity, each second. What: the fall of an imported survivor, who can
 /// still put things down. Why: a survivor on the ground must not be stuck.
 /// How: take four anvils of 54 kg, try to walk, reload, drop them, and walk.
+/// One message tells of the fall, however long the survivor waits then.
 /// An import by release 0.210.0 walks with the same load.
 #[test]
 fn a_crushing_load_throws_down_until_something_is_dropped() {
@@ -416,6 +417,13 @@ fn a_crushing_load_throws_down_until_something_is_dropped() {
         let mut w = game(save);
         let ids = heave(&mut w, "anvil", 4);
         assert_eq!(w.knocked_down(), falls);
+        for told in [usize::from(falls), 0] {
+            let news = w.take_news();
+            let falls = news.iter().filter(|&n| *n == crt_core::WorldNews::Downed);
+            assert_eq!(falls.count(), told);
+            w.advance_time(400).unwrap();
+            w.advance_time(400).unwrap();
+        }
         let from = w.player();
         for _ in 0..12 {
             w.apply(Action::Step(West));

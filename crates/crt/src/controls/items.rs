@@ -756,7 +756,7 @@ impl Session<'_> {
                         return self.request_item(key, Action::EquipPickup(selected()?.id, gear));
                     }
                 }
-                super::KeyOrigin::Player if key == '.' && self.mission.scenario_world() => {
+                super::KeyOrigin::Player if key == '.' && self.mission.asks_at_pickup() => {
                     let item = selected()?;
                     if self.ask_single_pickup(item) {
                         return Ok(());

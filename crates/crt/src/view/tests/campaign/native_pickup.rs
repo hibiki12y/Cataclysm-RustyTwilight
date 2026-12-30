@@ -1,0 +1,115 @@
+//! BN `handle_problematic_pickup` for a survivor from a BN world, who takes
+//! things from the short list of the things nearby.
+use serde_json::{json, Value};
+
+use super::{
+    open_vessel::{charges, one, press, reloaded, replays, shows, spilled, survivor},
+    *,
+};
+
+/// A knife in the hand, a sheath, and this bag.
+fn start(bag: &str, ground: Value) -> Session<'static> {
+    let gear = json!({"weapon":{"typeid":"pockknife"},
+        "worn":[{"typeid":bag},{"typeid":"bootsheath"}]});
+    survivor(gear, ground)
+}
+
+fn held(game: &Session) -> Option<u64> {
+    game.mission.world.weapon_instance()
+}
+
+/// What: an engine that is too heavy, a bucket with a rag and a sheet without
+/// room ask the same question as in a new world. Why: the list refused the
+/// engine without a word, wore the sheet and spilled the bucket unasked. How:
+/// open each question, read it, load it, answer it and replay the records.
+#[test]
+fn an_imported_survivor_is_asked_about_a_difficult_pickup() {
+    let engine = || start("backpack", json!([{"typeid":"v12_combustion"}]));
+    let mut game = engine();
+    let (id, knife) = (one(&game, "v12_combustion"), held(&game).unwrap());
+    press(&mut game, ",\n");
+    shows(&game, &[("너무 무겁다!", "is too heavy!")]);
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    let mut game = reloaded(&game);
+    press(&mut game, "w");
+    shows(
+        &game,
+        &[
+            ("내려놓습니까?", "Stop wielding"),
+            ("소지품에 넣기", "Store in inventory"),
+            ("물건 버리기", "Drop item"),
+            ("착용하기", "Wear item"),
+            ("ankle sheath에 넣기", "Store in ankle sheath"),
+        ],
+    );
+    press(&mut game, "4");
+    assert_eq!(held(&game), Some(id));
+    let sheath = one(&game, "bootsheath");
+    let world = &game.mission.world;
+    assert!(world.nested(sheath).any(|it| it.id == knife));
+    replays(&game, engine());
+
+    let rag = json!([{"typeid":"bucket","contents":{"items":[{"typeid":"rag","charges":1}]}}]);
+    let mut game = start("backpack", rag.clone());
+    let bucket = one(&game, "bucket");
+    press(&mut game, ",\n");
+    shows(&game, &[("비어 있지 않으면", "while it's not empty")]);
+    press(&mut game, "s");
+    let it = game.mission.world.instance(bucket).unwrap();
+    assert_eq!(it.position, None);
+    assert_eq!(held(&game).map(|id| id == bucket), Some(false));
+    replays(&game, start("backpack", rag));
+
+    let mut game = start("jacket_leather", json!([{"typeid":"sheet"}]));
+    let sheet = one(&game, "sheet");
+    press(&mut game, ",\n");
+    shows(
+        &game,
+        &[("보관 공간이 부족합니다.", "Not enough capacity to stash")],
+    );
+    press(&mut game, "\u{1b}");
+    let it = game.mission.world.instance(sheet).unwrap();
+    assert!(it.position.is_some());
+    press(&mut game, ",\nW");
+    assert!(game.mission.world.instance(sheet).unwrap().equipped);
+}
+
+/// What: with wine in the hands the same question goes on to BN's question
+/// about the vessel and its drink. Why: the wine would be lost at the feet
+/// unasked. How: pour it out to the east and put the glass away, or drop it full, and
+/// each time hold the engine at the end.
+#[test]
+fn a_drink_in_the_hands_gets_its_place_before_a_pickup() {
+    let start = || {
+        let glass = json!({"typeid":"glass","contents":{"items":[
+            {"typeid":"wine_noir","charges":10}]}});
+        let gear = json!({"weapon":glass,"worn":[{"typeid":"backpack"}]});
+        survivor(gear, json!([{"typeid":"v12_combustion"}]))
+    };
+    for (keys, left) in [("1g6", 0), ("2", 10)] {
+        let mut game = start();
+        let (id, glass) = (one(&game, "v12_combustion"), held(&game).unwrap());
+        press(&mut game, ",\nw");
+        shows(
+            &game,
+            &[(
+                "내용물을 비우고 소지품에 넣기",
+                "Spill contents and store in inventory",
+            )],
+        );
+        let mut game = reloaded(&game);
+        press(&mut game, &keys[..1]);
+        if left == 0 {
+            shows(&game, &[("무엇을 합니까?", "What to do with the")]);
+        }
+        let mut game = reloaded(&game);
+        press(&mut game, &keys[1..]);
+        assert_eq!(held(&game), Some(id), "{keys}");
+        assert_eq!(charges(&game, glass), left);
+        let east = spilled(&game, "wine_noir", Some(crt_core::Direction::East));
+        assert_eq!(east, 10 - u32::from(left));
+        let stored = game.mission.world.instance(glass).unwrap();
+        assert_eq!(stored.position.is_none(), left == 0);
+        replays(&game, start());
+    }
+}

@@ -1977,6 +1977,12 @@ impl<'a> Mission<'a> {
         self.campaign.as_ref().is_some_and(|c| c.is_imported())
     }
 
+    /// Whether a pickup asks the question of BN `handle_problematic_pickup`.
+    /// The scenarios of CRT itself wear or refuse the item at once.
+    pub(crate) fn asks_at_pickup(&self) -> bool {
+        self.scenario_world() || self.imported_world()
+    }
+
     pub fn seed(&self) -> Option<u64> {
         self.encounter
             .as_ref()

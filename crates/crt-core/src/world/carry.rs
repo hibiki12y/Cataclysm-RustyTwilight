@@ -17,7 +17,10 @@ pub(super) const COLLAPSE: Suffering = Suffering {
     applies: |w| {
         w.combat_effects_enabled() && !w.in_sleep_state() && !w.passed_out() && w.crushed_by_load()
     },
-    act: |w, _, _| w.inflict(CombatCondition::Downed, w.elapsed_moves, 2),
+    act: |w, second, _| {
+        let from = second * u64::from(MOVES_PER_TURN);
+        w.inflict_from(from, CombatCondition::Downed, w.elapsed_moves, 2);
+    },
 };
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
@@ -106,6 +109,11 @@ impl World<'_> {
     /// as a crafted one.
     pub(in crate::world) fn lifts_overload(&self) -> bool {
         self.dangerous_pickups || self.in_wave(gates::CARRY_OVERLOAD)
+    }
+
+    /// Whether [`COLLAPSE`] keeps the survivor on the ground.
+    pub(in crate::world) fn pinned_by_load(&self) -> bool {
+        self.in_wave(COLLAPSE.wave) && (COLLAPSE.applies)(self)
     }
 
     /// Whether the load of the survivor or of the mount is above BN's limit.

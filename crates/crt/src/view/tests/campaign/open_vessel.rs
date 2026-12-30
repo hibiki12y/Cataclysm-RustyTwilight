@@ -22,22 +22,46 @@ pub(super) fn holding_beside(
     charges: u32,
     vehicles: serde_json::Value,
 ) -> Session<'static> {
-    let (data, _) = populated_catalog();
-    let raw = json!({"turn":43200,"player":{"name":"Lin","abs_pos":[2405,2405,0],"str_max":8,"dex_max":8,
-        "int_max":8,"per_max":8,"stamina":8000,"worn":[{"typeid":"backpack"},
+    survivor_beside(
+        json!({"worn":[{"typeid":"backpack"},
             {"typeid":"bholster","contents":{"items":[{"typeid":"glock_19"}]}}],
         "inv":[{"typeid":"bat"},{"typeid":"bottle_plastic"}],
         "weapon":{"typeid":vessel,"contents":{"items":[
-            {"typeid":liquid,"charges":charges}]}}}});
+            {"typeid":liquid,"charges":charges}]}}}),
+        json!([]),
+        vehicles,
+    )
+}
+
+/// A survivor from a BN world with this gear, on these things.
+pub(super) fn survivor(gear: serde_json::Value, ground: serde_json::Value) -> Session<'static> {
+    survivor_beside(gear, ground, json!([]))
+}
+
+fn survivor_beside(
+    gear: serde_json::Value,
+    ground: serde_json::Value,
+    vehicles: serde_json::Value,
+) -> Session<'static> {
+    let (data, _) = populated_catalog();
+    let mut raw = json!({"turn":43200,"player":{"name":"Lin","abs_pos":[2405,2405,0],"str_max":8,
+        "dex_max":8,"int_max":8,"per_max":8,"stamina":8000}});
+    let player = raw["player"].as_object_mut().unwrap();
+    player.extend(gear.as_object().unwrap().clone());
     static WORLDS: AtomicUsize = AtomicUsize::new(0);
     let n = WORLDS.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("crt-vessel-{}-{n}", std::process::id()));
     let maps = dir.join("maps/3.3.0");
     fs::create_dir_all(&maps).unwrap();
     fs::write(dir.join("test.sav"), format!("# version 30\n{raw}")).unwrap();
+    let ground = match ground.as_array().map_or(0, Vec::len) {
+        0 => json!([]),
+        _ => json!([5, 5, ground]),
+    };
     let floor = |i| {
         json!({"version":30,"coordinates":[200 + i % 2, 200 + i / 2, 0],
-            "terrain":[["t_floor",144]]})
+            "terrain":[["t_floor",144]],
+            "items":if i == 0 { ground.clone() } else { json!([]) }})
     };
     let mut chunks: Vec<_> = (0..4).map(floor).collect();
     chunks[0]["vehicles"] = vehicles;
@@ -48,22 +72,27 @@ pub(super) fn holding_beside(
     .unwrap();
     let save = crt_core::BnSave::load_world(&dir.join("test.sav"), data);
     fs::remove_dir_all(dir).unwrap();
-    imported_campaign(save.unwrap(), Start::default())
+    // The game itself starts an import with this mode.
+    let start = Start {
+        pickup: crate::mission::PickupMode::Manual,
+        ..Default::default()
+    };
+    imported_campaign(save.unwrap(), start)
 }
 
-fn one(game: &Session, name: &str) -> u64 {
+pub(super) fn one(game: &Session, name: &str) -> u64 {
     let w = &game.mission.world;
     let mut found = w.instances().filter(|it| w.item_id(it.kind) == name);
     found.next().unwrap().id
 }
 
-fn charges(game: &Session, id: u64) -> u16 {
+pub(super) fn charges(game: &Session, id: u64) -> u16 {
     let drink = game.mission.world.contents(id);
     drink.map_or(0, |stack| stack.charges)
 }
 
 /// Loose units of a liquid beside the survivor in this direction.
-fn spilled(game: &Session, name: &str, dir: Option<crt_core::Direction>) -> u32 {
+pub(super) fn spilled(game: &Session, name: &str, dir: Option<crt_core::Direction>) -> u32 {
     let w = &game.mission.world;
     let here = w.player();
     let at = dir.map_or(here, |dir| here.neighbor(dir).unwrap());
@@ -88,7 +117,7 @@ pub(super) fn press(game: &mut Session<'static>, keys: &str) {
 }
 
 /// These words are on the screen of a terminal in both sizes.
-fn shows(game: &Session, labels: &[(&str, &str)]) {
+pub(super) fn shows(game: &Session, labels: &[(&str, &str)]) {
     for lang in [Language::Ko, Language::En] {
         for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
             let screen = sized_frame(game, lang, cols, rows);

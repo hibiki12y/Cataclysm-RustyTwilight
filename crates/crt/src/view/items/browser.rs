@@ -634,7 +634,9 @@ impl View {
 
     pub(crate) fn inventory_sheet(&self, session: &Session) -> Option<Box<InventorySheet>> {
         let menu = &session.menu;
-        if session.mode == Mode::Nearby && session.mission.scenario_world() {
+        if session.mode == Mode::Nearby
+            && (menu.pickup.is_some() || session.mission.scenario_world())
+        {
             return self.pickup_sheet(session);
         }
         if !session.show_inventory_sheet() {
