@@ -871,6 +871,63 @@ fn open_vessels_supply_and_receive_the_liquid_of_a_recipe() {
     assert_eq!(serde_json::to_vec(&copy).unwrap(), bytes(&w));
 }
 
+/// What: a reader needs light. Why: BN refuses a book in the dark
+/// (`avatar::get_book_reader`) and reads slower in dim light
+/// (`avatar::time_to_read`), and a game of an older release goes on without
+/// it. How: read a chapter at noon and at midnight in the open. Then wait for
+/// the dusk and open the book in its last light: the chapter takes longer and
+/// is read to its end after dark, but the next one cannot be opened.
+#[test]
+fn a_book_needs_light() {
+    use crt_core::{
+        character::CharacterProfile, crafting::ItemWork, Action, Calendar, Survivor, Wave,
+    };
+    let (data, recipes) = data();
+    let reader = |wave: Wave, hour| {
+        let mut w = fresh(data, "t_grass");
+        w.enable_wave(wave).unwrap();
+        let profile = CharacterProfile::valley(Survivor::new(data), 15);
+        w.set_survivor(profile.survivor(data)).unwrap();
+        w.enable_training(&profile).unwrap();
+        w.enable_senses(Calendar::new(0, hour, 30).unwrap())
+            .unwrap();
+        w.enable_repair_outcomes(7).unwrap();
+        let id = w.place_single_by_id(pos(1), "cookbook").unwrap();
+        (w, id)
+    };
+    let study = |w: &mut World<'_>, id, budget| {
+        w.item_work_for(recipes, id, ItemWork::Study, budget, &Default::default())
+    };
+    let old = Wave::of_release("0.215.0").unwrap();
+    let noon = 60_000;
+    for (wave, hour) in [(old, 12), (old, 0), (Wave::CURRENT, 12)] {
+        let (mut w, id) = reader(wave, hour);
+        assert_eq!(study(&mut w, id, u32::MAX).unwrap().moves, noon);
+    }
+    let refused = |w: &mut World<'_>, id| {
+        let before = bytes(w);
+        let error = study(w, id, u32::MAX).unwrap_err();
+        assert_eq!(error.to_string(), "too dark to read");
+        assert_eq!(bytes(w), before);
+    };
+    let (mut w, id) = reader(Wave::CURRENT, 0);
+    refused(&mut w, id);
+    let (mut w, id) = reader(Wave::CURRENT, 19);
+    while w.lit_reading_minute(0) <= 2 * w.reading_minute(0) {
+        assert!(w.elapsed_moves() < 2 * 360_000, "no dusk");
+        w.apply(Action::Wait);
+    }
+    assert!(!w.too_dark_to_read());
+    let first = study(&mut w, id, 6_000).unwrap();
+    let total = first.moves + first.remaining.unwrap();
+    assert!((2 * noon + 1..=4 * noon).contains(&total), "{total}");
+    while !w.too_dark_to_read() {
+        assert!(!study(&mut w, id, 6_000).unwrap().completed);
+    }
+    assert!(study(&mut w, id, u32::MAX).unwrap().completed);
+    refused(&mut w, id);
+}
+
 /// What: the mood of a book. Why: BN pays for the time of reading with joy,
 /// `get_book_fun_for`, and a game of an older release goes on without it. How:
 /// ask for the joy of four books by the traits of the reader, then read five

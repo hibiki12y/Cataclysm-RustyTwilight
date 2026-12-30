@@ -18,7 +18,10 @@ use crt_core::Point;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    controls::{panels::Gone, Mode, Notice, Session},
+    controls::{
+        panels::{Gone, Said},
+        Mode, Notice, Session,
+    },
     view::{screen::scrollable, Language, View, MIN_COLS, MIN_ROWS},
 };
 use pointer::Act;
@@ -605,6 +608,11 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
         }
         Err(refusal) => {
             answer_refusal(game, before, submit, refusal.kind);
+            // An error with words for the player is the answer, on any page.
+            if let Some(Said(words)) = refusal.detail.downcast_ref() {
+                game.notice = Some(Notice::Kept(words.clone()));
+                game.refused = Some(None);
+            }
             Reply::Refused(refusal)
         }
     }
@@ -1028,10 +1036,7 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
                 "사망 후에는 저장할 수 없습니다.",
                 "Cannot save after death.",
             );
-            game.notice = Some(Notice::Kept(msg.clone()));
-            return Err(
-                Refused::NotNow.with(anyhow::Error::new(crate::controls::panels::Said(msg)))
-            );
+            return Err(Refused::NotNow.with(anyhow::Error::new(Said(msg))));
         }
         Command::Save {} => match slots.apply(Action::Write, game, storage) {
             Ok(true) => {

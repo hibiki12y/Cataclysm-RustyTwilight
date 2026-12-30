@@ -517,6 +517,14 @@ fn books_and_parts_have_the_columns_of_bn() {
     let easy = give(&mut run, "manual_pistol");
     let novel = give(&mut run, "novel_scifi");
     let phone = give(&mut run, "smart_phone");
+    // The curtains of the shelter are closed, so a fire gives the light.
+    let world = &mut run.mission.world;
+    let mut around = crt_core::Direction::ALL.into_iter();
+    let fire = around.find_map(|way| {
+        let at = world.player().neighbor(way)?;
+        world.add_field(at, crt_core::FieldKind::Fire, 3).ok()
+    });
+    assert!(fire.is_some() && !world.too_dark_to_read());
     let mut desk = Table::new(&run);
     open(&mut desk, &mut run, "read");
     let row = sheet_row(&run, easy);

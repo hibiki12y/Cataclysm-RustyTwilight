@@ -278,7 +278,8 @@ impl<'a> World<'a> {
             .into_iter()
             .flatten();
         for (it, holder) in self.reload_items().map(|it| (it, None)).chain(stored) {
-            if it.equipped || it.id == slot.base.id || self.holds_items(it.id) {
+            let away = it.equipped && !self.worn_at_hand(&it);
+            if away || it.id == slot.base.id || self.holds_items(it.id) {
                 continue;
             }
             let (ammo, rounds) = if let Some(n) = self.loose_rounds(it.id) {

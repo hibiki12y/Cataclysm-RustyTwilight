@@ -549,6 +549,79 @@ fn reading_and_dismantling_hints_describe_the_current_copy() {
     });
 }
 
+/// What: the client says that it is too dark to read. Why: a refusal without
+/// a reason does not tell a player to switch on a lamp. How: open a book at
+/// midnight with its own key, which spends nothing, and look at its row in the
+/// list of books. The lamp ends both refusals, and stopping halfway and
+/// putting it out brings them back. A martial arts manual is a book too, on
+/// the page of the item and on the page of manuals.
+#[test]
+fn a_dark_room_refuses_a_book_with_its_reason() {
+    use crate::client::{tests::Table, Command, Input, Refused};
+    use crt_core::crafting::ItemWork;
+    let words = [
+        (Language::Ko, "너무 어두워서 읽을 수 없습니다!"),
+        (Language::En, "It's too dark to read!"),
+    ];
+    let mut game = midnight();
+    let (data, _) = populated_catalog();
+    let manual = data.item_kind("manual_karate").unwrap();
+    let manual = game.mission.world.give_starting_item(manual).unwrap();
+    let refused = |game: &mut Session<'static>| {
+        let before = game.mission.world.elapsed_moves();
+        let error = game.replay(",56b").unwrap_err();
+        assert!(format!("{error:?}").contains(words[1].1), "{error:?}");
+        game.cancel();
+        // A player at the keys reads the reason, also after a second try.
+        let mut live = Session::new(game.mission.clone());
+        let mut desk = Table::new(&live);
+        desk.type_keys(",56", &mut live);
+        for _ in 0..2 {
+            let key = Input::Char('b');
+            desk.refused(Command::Press { key }, &mut live, Refused::NotNow);
+            for (language, text) in words {
+                let screen = sized_frame(&live, language, MIN_COLS, MIN_ROWS);
+                assert!(screen.contains(text), "{screen}");
+            }
+        }
+        for world in [&live.mission.world, &game.mission.world] {
+            assert_eq!(world.elapsed_moves(), before);
+        }
+        let book = game.mission.world.instance(56).unwrap();
+        for (language, text) in words {
+            let view = View {
+                language,
+                color: false,
+            };
+            assert_eq!(view.item_denial(game, "read", book).as_deref(), Some(text));
+        }
+    };
+    refused(&mut game);
+    game.replay("^").unwrap();
+    let recipes = data.recipe_catalog().unwrap();
+    let world = &mut game.mission.world;
+    let work = world.item_work_for(recipes, 56, ItemWork::Study, 600, &Default::default());
+    assert!(work.unwrap().remaining.is_some());
+    let book = game.mission.world.instance(56).unwrap();
+    let view = View {
+        language: Language::En,
+        color: false,
+    };
+    assert_eq!(view.item_denial(&game, "read", book), None);
+    game.replay("^").unwrap();
+    refused(&mut game);
+    for keys in [format!(";{manual}b"), "@m.".to_owned()] {
+        let mut game = Session::new(game.mission.clone());
+        let error = game.replay(&keys).unwrap_err();
+        assert!(format!("{error:?}").contains(words[1].1), "{error:?}");
+        game.cancel();
+        game.replay(&format!("^;{manual}b")).unwrap();
+        assert!(game.mission.world.knows_style("style_karate"));
+    }
+    game.replay("^,56b").unwrap();
+    assert!(game.mission.work_report().unwrap().completed);
+}
+
 /// Select a worn bat and a newly sewn garment through both ordinary
 /// item menus. Check the chance before payment and the resulting feedback.
 #[test]
@@ -1722,6 +1795,11 @@ fn paused_book_work_shows_hint_report_and_start_line() {
         y: game.mission.world.player().y,
     };
     let _ = game.mission.world.spawn_monster(at, "mon_zombie");
+    // The import begins at one in the morning.
+    assert_eq!(
+        game.mission.world.apply(crt_core::Action::ToggleLight),
+        crt_core::Outcome::LightOn
+    );
     game.mission
         .item_work(book, crt_core::crafting::ItemWork::Study)
         .unwrap();
