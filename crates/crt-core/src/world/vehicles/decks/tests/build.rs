@@ -136,3 +136,100 @@ fn a_vehicle_with_decks_does_not_fold() {
     let refused = w.fold_vehicle(id).unwrap_err().to_string();
     assert!(refused.contains("several decks"), "{refused}");
 }
+
+/// What: building or removing frames must keep all decks connected in 3D,
+/// across 2-deck vertical links, upper-deck bridges, and 3-deck stacks, and
+/// `start_vehicle_work` handles `VehicleWork::Raise`. Why: removing the sole
+/// vertical or bridge support would leave a floating deck or split the chassis.
+/// How: build 2-deck and 3-deck frames, try each disconnecting removal and
+/// detached install/raise, then dismantle cleanly from the top deck down.
+#[test]
+fn disconnected_decks_are_refused_when_building() {
+    let (mut w, id) = shop("flat");
+    let frame = data().item_kind("frame").unwrap();
+    w.insert_items(frame, 16, Some(BESIDE)).unwrap();
+    // Raise deck 1 through the interruptible `start_vehicle_work` path too.
+    w.start_vehicle_work(
+        id,
+        raise("frame", [0, 0]),
+        &RecipeCatalog::default(),
+        &BTreeMap::new(),
+    )
+    .unwrap();
+    let d1 = w.decks(id).nth(1).unwrap().id;
+    // Detached frame on deck 1 (no horizontal or vertical neighbor) is refused.
+    assert!(work(&mut w, d1, install("frame", [2, 0])).is_err());
+
+    // Extend deck 0 to [1,0] and [2,0], and deck 1 to [1,0] and [2,0].
+    w.player = Point { x: 6, y: 6 };
+    w.insert_items(frame, 12, Some(Point { x: 6, y: 6 }))
+        .unwrap();
+    work(&mut w, id, install("frame", [1, 0])).unwrap();
+    work(&mut w, id, install("frame", [2, 0])).unwrap();
+    work(&mut w, d1, install("frame", [1, 0])).unwrap();
+    work(&mut w, d1, install("frame", [2, 0])).unwrap();
+    let mut w = reload(&w);
+
+    // Removing [1,0] on deck 0 is allowed because deck 1 bridges [0,0]-[1,0]-[2,0].
+    let mid0 = part_at(&w, id, "frame", [1, 0]);
+    work(&mut w, id, VehicleWork::Remove(mid0)).unwrap();
+    let mut w = reload(&w);
+
+    // Now removing [1,0] on deck 1 would split [0,0] from [2,0] -> refused!
+    let mid1 = part_at(&w, d1, "frame", [1, 0]);
+    let err = work(&mut w, d1, VehicleWork::Remove(mid1))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("disconnect"), "{err}");
+
+    // Removing [2,0] on deck 1 while [2,0] on deck 0 has no other link -> refused!
+    let far1 = part_at(&w, d1, "frame", [2, 0]);
+    let err = work(&mut w, d1, VehicleWork::Remove(far1))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("disconnect"), "{err}");
+
+    // Remove [2,0] on deck 0 first, then [2,0] and [1,0] on deck 1 -> all valid.
+    let far0 = part_at(&w, id, "frame", [2, 0]);
+    work(&mut w, id, VehicleWork::Remove(far0)).unwrap();
+    for offset in [[2, 0], [1, 0]] {
+        let idx = part_at(&w, d1, "frame", offset);
+        work(&mut w, d1, VehicleWork::Remove(idx)).unwrap();
+    }
+    work(&mut w, id, install("frame", [1, 0])).unwrap();
+    work(&mut w, d1, install("frame", [1, 0])).unwrap();
+    reload(&w);
+
+    // 3-deck stack on a bus: removing the sole deck-1 support under deck 2 is refused.
+    let (mut b, bid) = shop("bus");
+    let b1 = b.decks(bid).nth(1).unwrap().id;
+    walk_to_stairs(&mut b);
+    b.climb_vehicle(Vertical::Up, None, None).unwrap();
+    b.insert_items(frame, 4, Some(HOME)).unwrap();
+    let roof0 = part_at(&b, b1, "roof", [0, 0]);
+    work(&mut b, b1, VehicleWork::Remove(roof0)).unwrap();
+    // Raising deck 2 at an offset without a frame on deck 1 is refused.
+    assert!(work(&mut b, b1, raise("frame", [2, 0])).is_err());
+    work(&mut b, b1, raise("frame", [0, 0])).unwrap();
+    let b2 = b.decks(bid).nth(2).unwrap().id;
+    let mut b = reload(&b);
+
+    // Clear non-structural parts on [0,0] of deck 1 so only its frame supports deck 2.
+    for part in ["trunk", "aisle"] {
+        let idx = part_at(&b, b1, part, [0, 0]);
+        work(&mut b, b1, VehicleWork::Remove(idx)).unwrap();
+    }
+    // Removing [0,0]'s frame on deck 1 would strand deck 2 at [0,0] -> refused!
+    let support = part_at(&b, b1, "frame", [0, 0]);
+    let err = work(&mut b, b1, VehicleWork::Remove(support))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("disconnect"), "{err}");
+
+    // Removing deck 2's last frame ends deck 2 cleanly while keeping deck 1 intact.
+    let top_frame = part_at(&b, b2, "frame", [0, 0]);
+    work(&mut b, b2, VehicleWork::Remove(top_frame)).unwrap();
+    let b = reload(&b);
+    assert_eq!(b.decks(bid).count(), 2);
+    assert!(b.vehicle(b2).unwrap().folded_item.is_some());
+}

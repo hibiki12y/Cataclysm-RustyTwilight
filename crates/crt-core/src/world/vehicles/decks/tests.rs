@@ -67,7 +67,10 @@ fn cars() -> VehicleCatalog {
         part("landing", "center", &["AISLE", "BOARDABLE", "VEHICLE_STAIRS_DOWN"]),
         {"type":"vehicle_part","id":"trunk","name":"trunk","item":"light","location":"on_floor",
          "symbol":"x","durability":100,"flags":["CARGO"],"size":"100 L","requirements":quick()},
+        part("rack", "on_roof", &["BIKE_RACK_VEH", "MULTISQUARE"]),
         {"type":"vehicle","id":"flat","name":"Flat","parts":[at(0,0,&["frame","seat","wheel"])]},
+        {"type":"vehicle","id":"carrier","name":"Carrier","parts":[
+            at(0,0,&["frame","seat","wheel","rack"])]},
         {"type":"vehicle","id":"ferry","name":"Ferry","parts":[
             at(0,0,&["frame","hull"]), at(0,1,&["frame"])]},
         {"type":"vehicle","id":"laden_ferry","name":"Ferry","parts":[
@@ -164,13 +167,29 @@ fn a_flat_vehicle_writes_nothing_new() {
     assert!(v.get("systems").is_none(), "{v}");
 }
 
-/// What: a game that began before decks never gets one. How: ask an older
-/// wave for the same prototype.
+/// What: a game that began before decks never gets one and refuses any save
+/// containing deck state. Why: released worlds (including 0.219.0) must keep
+/// their pre-deck rules and reject forged deck fields. How: check spawning on
+/// 0.210.0 and 0.219.0, and load a Wave::CURRENT deck snapshot into a 0.219.0 world.
 #[test]
 fn an_older_game_has_no_vehicle_with_decks() {
-    let mut w = yard(Wave::of_release("0.210.0").unwrap());
-    assert!(w.spawn_vehicle("bus", HOME, Direction::East, 0).is_err());
-    assert!(w.spawn_vehicle("flat", HOME, Direction::East, 0).is_ok());
+    for rel in ["0.210.0", "0.219.0"] {
+        let wave = Wave::of_release(rel).unwrap();
+        let mut w = yard(wave);
+        assert!(w.spawn_vehicle("bus", HOME, Direction::East, 0).is_err());
+        assert!(w.spawn_vehicle("flat", HOME, Direction::East, 0).is_ok());
+    }
+    let (w, _) = parked(Wave::CURRENT);
+    let snap = w.snapshot().unwrap();
+    let mut old = yard(Wave::of_release("0.219.0").unwrap());
+    let err = format!(
+        "{:#}",
+        old.restore_snapshot(&snap, |_| unreachable!()).unwrap_err()
+    );
+    assert!(
+        err.contains("rule") || err.contains("wave") || err.contains("deck"),
+        "{err}"
+    );
 }
 
 /// What: a save keeps the decks before anybody was upstairs. Why: that floor
@@ -226,6 +245,206 @@ fn a_save_with_broken_decks_names_the_reason() {
         let said = format!("{:#}", refused.unwrap_err());
         assert!(said.contains(reason), "{vehicle} {field} {wrong}: {said}");
     }
+}
+
+/// What: a save with disconnected decks (prototype, custom raised, or 3-deck
+/// middle gap) is refused on load. Why: every deck must touch its neighbors in
+/// 3D so no floating chassis can survive save editing. How: shift deck mounts
+/// off their supporting deck in valid saves and assert `restore_snapshot` fails.
+#[test]
+fn a_save_with_disconnected_decks_is_refused() {
+    let refuse = |forged: Value, expected: &str| {
+        let snap = serde_json::from_value(forged).unwrap();
+        let mut next = yard(Wave::CURRENT);
+        let said = format!(
+            "{:#}",
+            next.restore_snapshot(&snap, |_| unreachable!())
+                .unwrap_err()
+        );
+        assert!(said.contains(expected), "{said}");
+    };
+
+    // 1. Prototype bus: shift every upper-deck part away from deck 0's [0..=1, 0].
+    let (w, _) = parked(Wave::CURRENT);
+    let mut forged = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    for part in forged["vehicles"]["vehicles"][1]["parts"]
+        .as_array_mut()
+        .unwrap()
+    {
+        let x = part["offset"][0].as_i64().unwrap();
+        part["offset"][0] = json!(x + 4);
+    }
+    refuse(forged, "disconnected vehicle decks");
+
+    // 2. Custom raised deck (`prototype: "none"`): shift its frame off [0, 0].
+    let mut w = yard(Wave::CURRENT);
+    let id = w.spawn_vehicle("flat", HOME, Direction::East, 0).unwrap();
+    let beside = Point { x: 5, y: 6 };
+    w.place_single_by_id(beside, "frame").unwrap();
+    w.player = beside;
+    w.refresh_vehicle_sight();
+    w.vehicle_work(
+        id,
+        crate::vehicles::VehicleWork::Raise {
+            part: "frame".into(),
+            offset: [0, 0],
+        },
+        &crate::crafting::RecipeCatalog::default(),
+        &std::collections::BTreeMap::new(),
+    )
+    .unwrap();
+    let mut forged = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    forged["vehicles"]["vehicles"][1]["parts"][0]["offset"] = json!([3, 0]);
+    refuse(forged, "disconnected vehicle decks");
+
+    // 3. 3-deck vehicle: deck 2 sits at [3, 0] while deck 1 only has [0..=1, 0].
+    let (mut w, id) = parked(Wave::CURRENT);
+    let up = w.decks(id).nth(1).unwrap().id;
+    walk_to_stairs(&mut w);
+    w.climb_vehicle(Vertical::Up, None, None).unwrap();
+    w.place_single_by_id(HOME, "frame").unwrap();
+    let roof = w
+        .vehicle(up)
+        .unwrap()
+        .parts
+        .iter()
+        .position(|p| p.part == "roof" && p.offset == [0, 0])
+        .unwrap();
+    w.vehicle_work(
+        up,
+        crate::vehicles::VehicleWork::Remove(roof),
+        &crate::crafting::RecipeCatalog::default(),
+        &std::collections::BTreeMap::new(),
+    )
+    .unwrap();
+    w.vehicle_work(
+        up,
+        crate::vehicles::VehicleWork::Raise {
+            part: "frame".into(),
+            offset: [0, 0],
+        },
+        &crate::crafting::RecipeCatalog::default(),
+        &std::collections::BTreeMap::new(),
+    )
+    .unwrap();
+    let mut forged = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    forged["vehicles"]["vehicles"][2]["parts"][0]["offset"] = json!([3, 0]);
+    refuse(forged, "disconnected vehicle decks");
+}
+
+/// What: a save with upper-deck-only forbidden systems (autopilot, autodrive,
+/// ignition, coast, tow line), wheels/floats on an upper deck, speed mismatch,
+/// racked decks, or a vehicle racked onto a multi-deck carrier is refused with
+/// its specific error. Why: motion, locks, wheels, tows and bike racks belong
+/// strictly to the lowest deck or single-deck vehicles. How: inject each
+/// forbidden state into a valid save and verify `restore_snapshot` rejects it.
+#[test]
+fn a_save_refuses_forbidden_upper_deck_systems_and_parts() {
+    let (mut w, _) = parked(Wave::CURRENT);
+    w.spawn_vehicle("carrier", Point { x: 9, y: 9 }, Direction::East, 0)
+        .unwrap();
+    // Visit upstairs so upper-deck zone checks pass and system checks run.
+    walk_to_stairs(&mut w);
+    w.climb_vehicle(Vertical::Up, None, None).unwrap();
+    w.climb_vehicle(Vertical::Down, None, None).unwrap();
+    let whole = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    let refuse = |forged: Value, expected: &str| {
+        let snap = serde_json::from_value(forged).unwrap();
+        let mut next = yard(Wave::CURRENT);
+        let said = format!(
+            "{:#}",
+            next.restore_snapshot(&snap, |_| unreachable!())
+                .unwrap_err()
+        );
+        assert!(
+            said.contains(expected),
+            "expected '{expected}', got: {said}"
+        );
+    };
+
+    // Upper deck speed disagrees with lowest deck.
+    let mut forged = whole.clone();
+    forged["vehicles"]["vehicles"][1]["speed"] = json!(1);
+    refuse(forged, "motion");
+
+    // Upper deck with autopilot, autodrive, ignition, or coast.
+    for (name, payload, expected) in [
+        (
+            "autopilot",
+            json!({"cruise": 1}),
+            "autopilot on an upper deck",
+        ),
+        (
+            "autodrive",
+            json!({"stop_reason": "arrived"}),
+            "autodrive on an upper deck",
+        ),
+        (
+            "ignition",
+            json!({"locked": true}),
+            "ignition state on an upper deck",
+        ),
+        (
+            "coast",
+            json!({"velocity": 100}),
+            "invalid coasting vehicle",
+        ),
+    ] {
+        let mut forged = whole.clone();
+        forged["vehicles"]["vehicles"][1]["systems"][name] = payload;
+        refuse(forged, expected);
+    }
+
+    // Wheel or flotation part forged onto an upper deck.
+    for part in ["wheel", "hull"] {
+        let mut forged = whole.clone();
+        forged["vehicles"]["vehicles"][1]["parts"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"part": part, "offset": [0, 0], "hp": 100, "charges": 0}));
+        refuse(forged, "wheels or floats on an upper deck");
+    }
+
+    // Multi-deck vehicle racked onto a valid carrier on the same floor.
+    // `carrier` has its `rack` at part index 3 on `"valley"`, so `check_racked`
+    // accepts the carrier and `decks::check` catches the racked deck itself.
+    let mut forged = whole.clone();
+    forged["vehicles"]["vehicles"][0]["systems"]["racked"] = json!({"carrier": 3, "parts": [3]});
+    refuse(forged, "folded or racked vehicle deck");
+
+    // Another vehicle racked onto a multi-deck carrier (even with a valid rack part).
+    let mut forged = whole.clone();
+    forged["vehicles"]["vehicles"][0]["parts"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"part": "rack", "offset": [0, 0], "hp": 100, "charges": 0}));
+    let rack_idx = forged["vehicles"]["vehicles"][0]["parts"]
+        .as_array()
+        .unwrap()
+        .len()
+        - 1;
+    forged["vehicles"]["vehicles"][2]["systems"] =
+        json!({"racked": {"carrier": 1, "parts": [rack_idx]}});
+    refuse(forged, "invalid rack carrier");
+
+    // Tow line attached to an upper deck.
+    let mut forged = whole.clone();
+    forged["vehicles"]["cables"]["tows"] = json!([{
+        "tower": 2,
+        "towed": 3,
+        "item": 1,
+        "cable": "rope_6",
+        "pull": "front"
+    }]);
+    refuse(forged, "tow line on an upper deck");
+
+    // Boarded as driver on an upper deck mount without controls.
+    walk_to_stairs(&mut w);
+    w.climb_vehicle(Vertical::Up, None, None).unwrap();
+    let mut forged = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    forged["vehicles"]["boarded"] = json!(2);
+    forged["vehicles"]["passenger_only"] = json!(false);
+    refuse(forged, "invalid vehicle driver");
 }
 
 /// What: a save whose survivor, friend or cargo is not on the deck's own floor

@@ -359,3 +359,50 @@ fn both_decks_turn_together() {
     assert!(w.decks(1).all(|v| v.facing == Direction::South));
     assert_eq!(w.decks(1).count(), 2);
 }
+
+/// What: a BN vehicle whose `mount_dz` values leave an empty floor gap between
+/// decks is rejected on import. Why: BN decks must be contiguous z-levels. How:
+/// shift all upper-deck parts from `mount_dz = 1` to `mount_dz = 2` and assert
+/// `BnSave::load_world` refuses it.
+#[test]
+fn a_bn_vehicle_with_gapped_decks_is_refused() {
+    let files = street([-1, -1, 0], [-1, -2, 0]);
+    let mut car = bus();
+    for part in car["parts"].as_array_mut().unwrap() {
+        if part["mount_dz"] == 1 {
+            part["mount_dz"] = json!(2);
+        }
+    }
+    files.map(&json!([{"version":30,"coordinates":[-1,-1,0],
+        "terrain":[["t_pavement",144]],"vehicles":[car]}]));
+    let (data, _) = checkout();
+    let err = BnSave::load_world(&files.0.join("test.sav"), data)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("deck"), "{err}");
+}
+
+/// What: a BN vehicle whose upper deck does not touch the lowest deck at any
+/// shared `(x, y)` mount is rejected on import. Why: decks must remain
+/// connected in 3D so no floating deck can be imported. How: shift the upper
+/// deck's `mount_dx` away from the lower deck and assert `BnSave::load_world`
+/// refuses it with `"disconnected vehicle decks"`.
+#[test]
+fn a_bn_vehicle_with_disconnected_decks_is_refused() {
+    let files = street([-1, -1, 0], [-1, -2, 0]);
+    let mut car = bus();
+    for part in car["parts"].as_array_mut().unwrap() {
+        if part["mount_dz"] == 1 {
+            let x = part["mount_dx"].as_i64().unwrap();
+            part["mount_dx"] = json!(x + 6);
+        }
+    }
+    files.map(&json!([{"version":30,"coordinates":[-1,-1,0],
+        "terrain":[["t_pavement",144]],"vehicles":[car]}]));
+    let (data, _) = checkout();
+    let err = format!(
+        "{:#}",
+        BnSave::load_world(&files.0.join("test.sav"), data).unwrap_err()
+    );
+    assert!(err.contains("disconnected vehicle decks"), "{err}");
+}

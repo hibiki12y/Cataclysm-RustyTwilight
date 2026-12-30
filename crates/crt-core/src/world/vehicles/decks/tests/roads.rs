@@ -399,3 +399,42 @@ fn a_zombie_follows_up_the_vehicle_stairs() {
     assert!(w.deck_holds(&upstairs(), w.zombies[0].position));
     reload(&w);
 }
+
+/// What: a save with an NPC floating in open air or a follower stranded off
+/// the deck on an upper floor is refused. Why: only a deck supports people
+/// above the ground, and followers on another floor must ride the same
+/// vehicle. How: forge the NPC's coordinates in a valid double-decker save.
+#[test]
+fn a_save_refuses_npc_in_air_or_stranded_off_deck() {
+    let (mut w, id) = crowd();
+    let refuse = |forged: Value, expected: &str| {
+        let snap = serde_json::from_value(forged).unwrap();
+        let mut next = valley();
+        let said = format!(
+            "{:#}",
+            next.restore_snapshot(&snap, |_| Ok(region(&[])))
+                .unwrap_err()
+        );
+        assert!(
+            said.contains(expected),
+            "expected '{expected}', got: {said}"
+        );
+    };
+
+    // 1. Move the NPC off the deck onto open air on `upstairs()`.
+    let air = Point { x: 4, y: 4 };
+    assert!(!w.deck_holds(&upstairs(), air));
+    w.npc_mut(id).position = air;
+    w.npc_mut(id).duty = Duty::Guard;
+    let forged = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    refuse(forged, "NPC in the air");
+
+    // 2. Give `air` a solid floor on `upstairs()`, set duty to Follow while
+    // the survivor is downstairs -> not in air, but stranded off any deck!
+    let (mut w, id) = crowd();
+    w.edit_floor(&upstairs(), air, cell("t_pavement")).unwrap();
+    w.npc_mut(id).position = air;
+    w.npc_mut(id).duty = Duty::Follow;
+    let forged = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    refuse(forged, "stranded follower");
+}

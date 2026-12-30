@@ -302,3 +302,101 @@ fn a_zombie_on_the_road_follows_the_bus() {
     let at = w.monsters_in(&ground)[0].position;
     assert!(at.y < from.y, "{at:?}");
 }
+
+/// What: starting the engine from an upper deck works through the interruptible
+/// `start_engine` path, and driving with weather/environment enabled reloads
+/// cleanly across both a region border and a ramp. Why: `exchange_floor` and
+/// `ignition` must keep `parked_at`, `senses`, and `Disturbed::Engine` aligned
+/// across floors. How: enable weather, start via `start_engine(2)`, cross a
+/// border and a ramp, and reload after each.
+#[test]
+fn upper_deck_start_and_weather_border_crossings_reload() {
+    let mut w = fresh(true);
+    w.enter_zone(&NEXT.zone_id(), Some(region(&[]))).unwrap();
+    w.enter_zone(&REGION.zone_id(), Some(region(&[]))).unwrap();
+    w.spawn_vehicle("bus_double_decker", START, Direction::East, 100)
+        .unwrap();
+    let seat = controls_upstairs(&mut w);
+    go_up(&mut w);
+    w.player = seat;
+    w.refresh_vehicle_sight();
+    w.vehicle_action(2, VehicleAction::Board).unwrap();
+    w.start_engine(2).unwrap();
+    assert!(w.vehicle(1).unwrap().engine_on);
+
+    let reload_weather = |w: &World<'static>| {
+        let snap = w.snapshot().unwrap();
+        let mut next = fresh(true);
+        next.restore_snapshot(&snap, |_| Ok(region(&[]))).unwrap();
+        let [new, old] =
+            [&next.snapshot().unwrap(), &snap].map(|s| serde_json::to_value(s).unwrap());
+        assert_eq!(changed("", &new, &old), None);
+        next
+    };
+
+    let side = |x| Some(Point { x, y: START.y });
+    let action = VehicleAction::Drive {
+        steer: 0,
+        throttle: 1,
+    };
+    let crossed = (0..40).any(|_| {
+        let report = Frontier::new(42).drive_with_gates(&mut w, &checkout().1, action, |_| {
+            Some([None, side(SIDE - 1), None, side(0)])
+        });
+        report.unwrap().edge.is_some()
+    });
+    assert!(crossed);
+    assert_joined(&w);
+    reload_weather(&w);
+}
+
+/// What: a power cable attached to an upper deck sheds cleanly when the bus
+/// drives away, so the save remains valid. Why: `drive` moves the lowest deck
+/// record, so `shed_vehicle_cables` must detach cables on every deck. How:
+/// park a second bus beside the first, connect a jumper cable between their
+/// upper decks, drive the first bus away, and reload.
+#[test]
+fn an_upper_deck_cable_sheds_when_the_bus_drives() {
+    let mut w = bus(&[]);
+    let other_at = Point {
+        y: START.y + 7,
+        ..START
+    };
+    let other = w
+        .spawn_vehicle("bus_double_decker", other_at, Direction::East, 100)
+        .unwrap();
+    let other_up = w.decks(other).nth(1).unwrap().id;
+    go_up(&mut w);
+    let edge = w
+        .vehicle(2)
+        .unwrap()
+        .parts
+        .iter()
+        .filter_map(|p| w.vehicle(2).unwrap().position(p.offset))
+        .max_by_key(|p| p.y)
+        .unwrap();
+    w.player = edge;
+    w.refresh_vehicle_sight();
+    let cable_kind = checkout().0.item_kind("jumper_cable").unwrap();
+    w.insert_items(cable_kind, 1, None).unwrap();
+    let opt = w
+        .vehicle_cable_options(2)
+        .into_iter()
+        .find(|o| o.other == other_up && !o.disconnect && !o.tow)
+        .expect("upper-deck jumper cable option");
+    w.vehicle_cable_action(2, opt).unwrap();
+    assert!(w.vehicle_has_cables(2));
+
+    w.player = stairs(&w);
+    w.refresh_vehicle_sight();
+    w.climb_vehicle(Vertical::Down, None, None).unwrap();
+    start(&mut w);
+    let report = drive(&mut w, 0, 1);
+    assert!(
+        !report.produced.is_empty(),
+        "expected upper-deck cable to shed"
+    );
+    assert!(!w.vehicle_has_cables(2));
+    assert_joined(&w);
+    reload(&w);
+}
