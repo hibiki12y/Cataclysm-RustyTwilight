@@ -55,6 +55,7 @@ mod nesting;
 pub(in crate::world) use nesting::stays_inside;
 mod overflow;
 mod pickup;
+mod piles;
 mod pour_out;
 pub(super) use overflow::{ItemDrop, LiquidDrop};
 #[cfg(test)]
@@ -1799,6 +1800,7 @@ impl World<'_> {
             .get_mut(&kind)
             .expect("carried item")
             .carried -= u32::from(count);
+        self.part_pile(id);
         Outcome::Dropped(kind)
     }
 
@@ -1858,7 +1860,8 @@ impl World<'_> {
         else {
             return Outcome::Blocked;
         };
-        self.gear_change_of(item, false)
+        let outcome = self.gear_change_of(item, false);
+        self.with_whole_pile(id, outcome, |view| view.gear_change(id))
     }
 
     /// The same for the `w` of BN: a garment goes into the hands and not onto
@@ -1866,7 +1869,10 @@ impl World<'_> {
     pub fn wield_change(&self, id: u64) -> Outcome {
         self.instance(id)
             .filter(|item| self.hp > 0 && item.position.is_none())
-            .map_or(Outcome::Blocked, |item| self.gear_change_of(item, true))
+            .map_or(Outcome::Blocked, |item| {
+                let outcome = self.gear_change_of(item, true);
+                self.with_whole_pile(id, outcome, |view| view.wield_change(id))
+            })
     }
 
     /// Whether the shortcut puts this kind on although hands can hold it.
@@ -2082,6 +2088,9 @@ impl World<'_> {
         }
         if let Some(old) = held {
             self.put_away_drink(old);
+            if self.weapon_instance() != Some(old) {
+                self.part_pile(old);
+            }
         }
         if undressed && self.in_wave(gates::ITEMS_UNDRESS_TUMBLE) {
             self.let_tumble();

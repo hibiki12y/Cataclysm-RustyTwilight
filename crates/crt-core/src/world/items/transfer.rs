@@ -314,7 +314,21 @@ impl World<'_> {
         self.items.native.same_but_letter(a, b) && empty(a) && empty(b) && self.alike(a, b)
     }
 
+    /// The same for two packs of a pile, which can differ in their charges.
+    pub(super) fn same_but_charges(&self, a: u64, b: u64) -> bool {
+        self.items.native.same_but_letter(a, b) && self.alike_but_charges(a, b)
+    }
+
+    /// Whether this pack holds nothing but its charges.
+    pub(super) fn plain_pack(&self, id: u64) -> bool {
+        self.contents(id).is_none() && self.nested(id).next().is_none() && !self.holds_animal(id)
+    }
+
     fn alike(&self, a: u64, b: u64) -> bool {
+        self.item_units(a) == self.item_units(b) && self.alike_but_charges(a, b)
+    }
+
+    fn alike_but_charges(&self, a: u64, b: u64) -> bool {
         let batch = |id| {
             let cargo = self.items.cargo.get(&id).copied();
             cargo.or_else(|| self.items.batch(id).map(|(_, batch)| batch))
@@ -336,7 +350,6 @@ impl World<'_> {
         let ammo = &self.items.ammo;
         let load = |id| ammo.loads.get(&id).map(|l| (l.ammo, l.rounds));
         x.kind == y.kind
-            && self.item_units(a) == self.item_units(b)
             && x.damage == y.damage
             && x.born_at == y.born_at
             && x.rot_delta == y.rot_delta
