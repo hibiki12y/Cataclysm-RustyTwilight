@@ -11,7 +11,7 @@ use crate::{
     MonsterDefinition, Point, SpawnKind, MOVES_PER_TURN,
 };
 use anyhow::{ensure, Context, Result};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::world::{
@@ -60,7 +60,6 @@ pub(in crate::world) struct State {
     rules: u64,
     /// The next date in moves of every breeding creature that was seen, by
     /// home map and original number.
-    #[serde(deserialize_with = "permanent")]
     next: BTreeMap<String, BTreeMap<usize, u64>>,
     /// Item ids of eggs that a pet laid: BN's SPAWN_FRIENDLY item flag.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -75,16 +74,14 @@ pub(in crate::world) struct State {
     returned: Option<String>,
 }
 
-/// Games up to 0.212.0 also kept dates for hallucinations, and then refused
-/// to open their own save.
-fn permanent<'de, D: Deserializer<'de>>(
-    saved: D,
-) -> Result<BTreeMap<String, BTreeMap<usize, u64>>, D::Error> {
-    let mut next = BTreeMap::<String, BTreeMap<usize, u64>>::deserialize(saved)?;
-    for dates in next.values_mut() {
-        dates.retain(|&slot, _| super::SlotRange::of(slot) != super::SlotRange::Summons);
+impl State {
+    /// Games up to 0.212.0 also kept dates for hallucinations, and then
+    /// refused to open their own save.
+    pub(in crate::world) fn forget_hallucinations(&mut self) {
+        for dates in self.next.values_mut() {
+            dates.retain(|&slot, _| super::SlotRange::of(slot) != super::SlotRange::Summons);
+        }
     }
-    Ok(next)
 }
 
 /// One living creature with a date.

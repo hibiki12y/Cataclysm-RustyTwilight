@@ -584,6 +584,9 @@ impl<'a> World<'a> {
         next.carriers = Default::default();
         next.drop_states = Default::default();
         next.features = s.features.clone();
+        if let Some(breeding) = &mut next.features.breeding {
+            breeding.forget_hallucinations();
+        }
         next.check_feature_waves()?;
         // The rules below compare the save with the body as it was handed over.
         next.control_baseline()?;
