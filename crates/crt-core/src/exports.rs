@@ -254,6 +254,7 @@ pub use crate::world::DropNote;
 pub use crate::world::DropPlan;
 pub use crate::world::EdgeCreature;
 pub use crate::world::EdgeObjects;
+pub use crate::world::EdgeOpening;
 pub use crate::world::EdgeSquare;
 pub use crate::world::EdgeSubject;
 pub use crate::world::EffectSymptoms;

@@ -375,6 +375,16 @@ impl<'w, 'a> Gaze<'w, 'a> {
         self.real.scenario_edges_at(&self.pass, maps)
     }
 
+    /// The floors below the open air among `edges`, the squares that
+    /// [`Self::scenario_edges`] shows.
+    pub fn edge_openings(
+        &self,
+        maps: &crate::MapLibrary,
+        edges: &[crate::EdgeSquare<'a>],
+    ) -> Vec<crate::EdgeOpening<'a>> {
+        self.real.edge_openings_at(&self.pass, maps, edges)
+    }
+
     pub fn sees_items(&self, p: Point) -> bool {
         !self.blind() && self.sees(p) && self.open_to_view(p)
     }

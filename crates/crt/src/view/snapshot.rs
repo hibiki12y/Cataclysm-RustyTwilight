@@ -2595,7 +2595,11 @@ impl Snapshot {
         nearby.truncate(MAX_SNAPSHOT_NEARBY);
         if web {
             let highlights = game.edge_targets(&edges);
-            scene.extend_for_web(&seen, &mut status, edges);
+            let lower = game
+                .mission
+                .scenario_maps()
+                .map_or_else(Vec::new, |maps| seen.gaze().edge_openings(maps, &edges));
+            scene.extend_for_web(&seen, &mut status, edges, &lower);
             if let Some(window) = scene.window {
                 scene.marks.extend(
                     highlights

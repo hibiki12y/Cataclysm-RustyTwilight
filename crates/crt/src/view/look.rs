@@ -970,7 +970,20 @@ impl<'w, 'a> Look<'w, 'a> {
                 }
             });
         let mut list = ListPanel::new(PANEL.id, format!("{title}{corner}"));
+        let lower = self
+            .gaze
+            .edge_openings(maps, square.as_slice())
+            .pop()
+            .map(|o| self.view.lower_words(self.mission, &o.opening));
         list.rows = self.edge_square_rows(square);
+        if let Some(name) = lower {
+            let mut row = PanelRow::new(
+                Key::Text(40).id(),
+                [self.tr("아래층", "Below").to_owned(), name],
+            );
+            row.enabled = false;
+            list.rows.push(row);
+        }
         Some(list)
     }
 

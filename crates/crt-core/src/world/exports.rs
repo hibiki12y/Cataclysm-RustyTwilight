@@ -261,6 +261,7 @@ pub use super::rules::Wave;
 pub use super::save_fault::SaveFault;
 pub use super::senses::EdgeCreature;
 pub use super::senses::EdgeObjects;
+pub use super::senses::EdgeOpening;
 pub use super::senses::EdgeSquare;
 pub use super::senses::EdgeSubject;
 pub use super::senses::Opening;

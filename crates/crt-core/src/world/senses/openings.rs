@@ -11,7 +11,7 @@ use crate::{
 };
 
 /// How far a level counts against a step on one level (`Z_LEVEL_SCALE`).
-const LEVEL_SCALE: f32 = 1.8;
+pub(super) const LEVEL_SCALE: f32 = 1.8;
 /// BN `OVERMAP_DEPTH`.
 const MAX_DEPTH: usize = 10;
 
@@ -34,6 +34,16 @@ pub struct OpeningResident {
     pub id: u32,
     pub name: String,
     pub hostile: bool,
+}
+
+/// How the eyes meet a square of a lower floor.
+#[derive(Clone, Copy)]
+pub(super) struct Glance {
+    /// Next to the eyes, without the height.
+    pub near: bool,
+    pub distance: u16,
+    pub light: u8,
+    pub blind: bool,
 }
 
 fn toward(from: u16, delta: i32, part: u32, whole: u32) -> u16 {
@@ -137,7 +147,13 @@ impl<'a> World<'a> {
             {
                 continue;
             }
-            if let Some(opening) = self.look_down(from, id, map, p, depth as u8, light, blind) {
+            let sight = Glance {
+                near: distance(from, p) <= 1,
+                distance: d,
+                light,
+                blind,
+            };
+            if let Some(opening) = self.look_down(id, map, p, depth as u8, sight) {
                 found.push(opening);
             }
         }
@@ -186,20 +202,21 @@ impl<'a> World<'a> {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn look_down(
+    pub(super) fn look_down(
         &self,
-        from: Point,
         id: &str,
         map: &Map<'a>,
         p: Point,
         depth: u8,
-        light: u8,
-        blind: bool,
+        Glance {
+            near,
+            distance,
+            light,
+            blind,
+        }: Glance,
     ) -> Option<Opening<'a>> {
         let zone = self.zones.parked.get(id)?;
         let cell = map.at(p)?;
-        let near = distance(from, p) <= 1;
         let items_show =
             !blind && (!has_flag(cell, "CONTAINER") || !has_flag(cell, "SEALED") && near);
         let vehicle = self.vehicle_in_zone(id, p);
@@ -220,7 +237,7 @@ impl<'a> World<'a> {
                 .monsters
                 .iter()
                 .find(|m| m.position == p && m.hp > 0)
-                .filter(|m| shown && !self.hidden_below_at(from, m, light))
+                .filter(|m| shown && !self.hidden_at_distance(distance, m, light))
                 .cloned(),
             resident: self
                 .npc_in_zone(id, p)

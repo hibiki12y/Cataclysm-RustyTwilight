@@ -13,7 +13,7 @@ use crate::{
         Language, View,
     },
 };
-use crt_core::{Catalog, Definition, EdgeSquare, FieldKind};
+use crt_core::{Catalog, Definition, EdgeOpening, EdgeSquare, FieldKind};
 use serde::Serialize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -92,6 +92,7 @@ impl Scene {
         seen: &Seen,
         status: &mut Status,
         edges: Vec<EdgeSquare<'_>>,
+        lower: &[EdgeOpening<'_>],
     ) {
         let Some(window) = MapWindow::for_mission(seen.mission()) else {
             return;
@@ -234,6 +235,27 @@ impl Scene {
                 }
             };
             self.cells.push(cell);
+        }
+        if !lower.is_empty() {
+            let drawn: std::collections::BTreeMap<_, _> = lower
+                .iter()
+                .map(|o| (o.at, o.opening.cell.terrain.id.as_str()))
+                .collect();
+            for o in lower {
+                // North, east, south and west, as `sight::SIDES`.
+                let links = [[0, -1], [1, 0], [0, 1], [-1, 0]]
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(_, [dx, dy])| {
+                        drawn.get(&[o.at[0] + dx, o.at[1] + dy])
+                            == Some(&o.opening.cell.terrain.id.as_str())
+                    })
+                    .fold(0, |mask, (bit, _)| mask | 1 << bit);
+                let tile = seen.lower_square(&o.opening, position(o.at), links, &mut ids);
+                self.below.push(tile);
+            }
+            self.below
+                .sort_unstable_by_key(|tile| (tile.at.y, tile.at.x));
         }
         self.looks = seen.tile_styles(&ids.list);
         self.ids = ids.list;

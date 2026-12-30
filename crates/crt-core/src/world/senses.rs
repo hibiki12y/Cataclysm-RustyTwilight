@@ -19,7 +19,7 @@ mod scouted;
 mod traits;
 
 pub(in crate::world) use edges::{EdgeArea, EdgeCache};
-pub use edges::{EdgeCreature, EdgeObjects, EdgeSquare, EdgeSubject};
+pub use edges::{EdgeCreature, EdgeObjects, EdgeOpening, EdgeSquare, EdgeSubject};
 pub use openings::{Opening, OpeningResident};
 
 use std::{collections::BTreeMap, sync::Arc};
