@@ -696,6 +696,7 @@ impl Catalog {
         weapon: Item,
         parts: &[Item],
         rules: GunModRules,
+        slings: bool,
     ) -> Result<Cow<'_, GunStats>, GunModError> {
         let (_, base) = self.mounted_gun(weapon).ok_or(GunModError::Incompatible)?;
         self.assembled_from(
@@ -705,7 +706,7 @@ impl Catalog {
             rules,
             &[],
             rules >= GunModRules::Auxiliary,
-            false,
+            slings,
         )
     }
 

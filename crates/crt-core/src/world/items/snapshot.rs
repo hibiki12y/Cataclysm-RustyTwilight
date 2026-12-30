@@ -1067,7 +1067,7 @@ impl World<'_> {
         // A turret holds guns that no hand can fire, as stowed items.
         let turret = self.items.mounted.is_some_and(|m| m.0 == id);
         let configured = if turret {
-            data.assembled_mounted(batch.kind, &self.mod_kinds(id), self.gun_mod_rules())
+            self.assembled_on_mount(batch.kind, &self.mod_kinds(id))
         } else {
             self.assembled(batch.kind, &self.mod_kinds(id))
         };

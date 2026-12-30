@@ -47,6 +47,21 @@ impl<'a> World<'a> {
         self.assembled_by(weapon, parts, self.gun_mod_rules())
     }
 
+    /// As [`Self::assembled`] for a gun on a turret or in cargo, which also
+    /// holds the guns of the residents.
+    pub(in crate::world) fn assembled_on_mount(
+        &self,
+        weapon: crate::Item,
+        parts: &[crate::Item],
+    ) -> Result<Cow<'a, GunStats>, GunModError> {
+        self.map.catalog().assembled_mounted(
+            weapon,
+            parts,
+            self.gun_mod_rules(),
+            self.gun_slings_enabled(),
+        )
+    }
+
     /// As [`Self::assembled`] by other rules than those in force. A packed
     /// profession is dressed before its campaign prepares the gun parts.
     pub(in crate::world) fn assembled_by(
@@ -57,7 +72,7 @@ impl<'a> World<'a> {
     ) -> Result<Cow<'a, GunStats>, GunModError> {
         let data = self.map.catalog();
         if self.ups_gun(weapon).is_some() {
-            return data.assembled_mounted(weapon, parts, rules);
+            return data.assembled_mounted(weapon, parts, rules, self.gun_slings_enabled());
         }
         let by_hand = if self.in_wave(crate::gates::ITEMS_METAL_CUTTING) {
             &[]
@@ -202,9 +217,7 @@ impl<'a> World<'a> {
         if !self.gun_mods_enabled() {
             return data.mounted_gun(kind).map(|(_, gun)| Cow::Borrowed(gun));
         }
-        let mut gun = data
-            .assembled_mounted(kind, &self.mod_kinds(id), self.gun_mod_rules())
-            .ok()?;
+        let mut gun = self.assembled_on_mount(kind, &self.mod_kinds(id)).ok()?;
         if self.advanced_gun_mods_enabled() {
             let damage = self
                 .items

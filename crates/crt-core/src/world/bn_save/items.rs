@@ -545,7 +545,7 @@ impl Inventory<'_> {
         let aux = mods.iter().any(|&kind| self.aux_part(kind));
         let slings = mods.iter().any(|&kind| self.sling_part(kind));
         let configured = if self.ups_row(row.kind) {
-            data.assembled_mounted(row.kind, &mods, rules)
+            data.assembled_mounted(row.kind, &mods, rules, slings)
         } else if aux || slings {
             data.gun_with_parts_aux(row.kind, &mods, rules, &[], aux, slings)
         } else {
