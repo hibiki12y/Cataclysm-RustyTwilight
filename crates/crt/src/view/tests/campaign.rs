@@ -25,6 +25,7 @@ mod native_followups;
 mod native_grid_cables;
 mod native_horde;
 mod native_packs;
+mod native_pickup;
 mod native_residents;
 mod native_tracker;
 mod native_travel;

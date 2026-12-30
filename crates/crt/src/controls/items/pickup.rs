@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use super::{selector, ItemMenu, Mode, Session, Sort};
 use crate::{
     controls::{
+        look,
         panels::{Deed, Step},
         transfer, Notice,
     },
@@ -767,7 +768,7 @@ impl Session<'_> {
     /// must still name a visible stack in the currently open pickup menu.
     pub(in crate::controls) fn pickup_choice(&mut self, choice: &str) -> Result<()> {
         ensure!(
-            self.mission.scenario_world()
+            self.mission.asks_at_pickup()
                 && !self.mission.phase.finished()
                 && self.mode == Mode::Nearby
                 && self.menu.pickup.is_some()
@@ -1126,6 +1127,25 @@ impl Session<'_> {
         true
     }
 
+    /// Take the item in hand once the drink that was there has its place. The
+    /// empty vessel goes into the bag, unless it was dropped.
+    pub(in crate::controls) fn hold_pickup(&mut self, id: u64) -> Result<()> {
+        let world = &self.mission.world;
+        let gear = match world.weapon_instance() {
+            Some(_) => PickupGear::StowAndWield,
+            None => PickupGear::Wield,
+        };
+        if !matches!(world.pickup_equip_preview(id, gear), Outcome::Wielded(_)) {
+            return Ok(());
+        }
+        let record = gear_record(world, gear).context("unrecorded gear")?;
+        self.mode = Mode::Nearby;
+        self.menu.id = Some(id);
+        self.request_item(record, Action::EquipPickup(id, gear))?;
+        self.settle()?;
+        Ok(())
+    }
+
     fn pickup_overflow_key(&mut self, key: char) -> Result<()> {
         let world = &self.mission.world;
         let id = self.menu.id.context("missing pickup item")?;
@@ -1140,6 +1160,10 @@ impl Session<'_> {
             .context("unavailable pickup choice")?
             .gear
         else {
+            // A drink in the hands first needs another place.
+            if self.ask_to_dispose(look::Next::Pickup(id)) {
+                return Ok(());
+            }
             self.menu.pickup.as_mut().unwrap().overflow = Some(Overflow {
                 disposing: true,
                 ..choice

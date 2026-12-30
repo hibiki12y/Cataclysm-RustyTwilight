@@ -81,6 +81,8 @@ pub(crate) enum Next {
     Gear(u64),
     /// Draw from a holster: the row of the use menu.
     Draw(String, u64),
+    /// Hold this item of the ground, which does not fit into the bag.
+    Pickup(u64),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -158,6 +160,7 @@ impl Disposal {
         let next = match &self.next {
             Next::Gear(id) => world.instance(*id).is_some_and(|it| it.position.is_none()),
             Next::Draw(_, row) => draws(*row),
+            Next::Pickup(id) => world.pickup_problem(*id).is_some(),
         };
         let held = world.held_open_drink();
         next && held.is_some_and(|(id, stack)| {
@@ -305,7 +308,7 @@ fn store_cost(world: &World, vessel: u64, next: &Next) -> Option<u32> {
         // The change of one item for another has one price.
         Next::Gear(id) if *id != vessel => Some(0),
         Next::Gear(_) => Some(crt_core::MOVES_PER_TURN),
-        Next::Draw(..) => world.handling_cost(vessel),
+        Next::Draw(..) | Next::Pickup(_) => world.handling_cost(vessel),
     }
 }
 
@@ -744,6 +747,7 @@ impl Session<'_> {
                 Ok(())
             }
             Next::Draw(panel, row) => self.begin(&panel, row, Deed::Act('.')),
+            Next::Pickup(id) => self.hold_pickup(id),
         }
     }
 }

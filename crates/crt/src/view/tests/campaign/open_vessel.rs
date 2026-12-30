@@ -12,21 +12,36 @@ use crate::client::Input;
 
 /// A survivor with this drink in the hand, a bat and an empty bottle.
 fn holding(vessel: &str, liquid: &str, charges: u32) -> Session<'static> {
-    let (data, _) = populated_catalog();
-    let raw = json!({"turn":43200,"player":{"name":"Lin","abs_pos":[2405,2405,0],"str_max":8,"dex_max":8,
-        "int_max":8,"per_max":8,"stamina":8000,"worn":[{"typeid":"backpack"}],
+    survivor(
+        json!({"worn":[{"typeid":"backpack"}],
         "inv":[{"typeid":"bat"},{"typeid":"bottle_plastic"}],
         "weapon":{"typeid":vessel,"contents":{"items":[
-            {"typeid":liquid,"charges":charges}]}}}});
+            {"typeid":liquid,"charges":charges}]}}}),
+        json!([]),
+    )
+}
+
+/// A survivor from a BN world with this gear, on these things.
+pub(super) fn survivor(gear: serde_json::Value, ground: serde_json::Value) -> Session<'static> {
+    let (data, _) = populated_catalog();
+    let mut raw = json!({"turn":43200,"player":{"name":"Lin","abs_pos":[2405,2405,0],"str_max":8,
+        "dex_max":8,"int_max":8,"per_max":8,"stamina":8000}});
+    let player = raw["player"].as_object_mut().unwrap();
+    player.extend(gear.as_object().unwrap().clone());
     static WORLDS: AtomicUsize = AtomicUsize::new(0);
     let n = WORLDS.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("crt-vessel-{}-{n}", std::process::id()));
     let maps = dir.join("maps/3.3.0");
     fs::create_dir_all(&maps).unwrap();
     fs::write(dir.join("test.sav"), format!("# version 30\n{raw}")).unwrap();
+    let ground = match ground.as_array().map_or(0, Vec::len) {
+        0 => json!([]),
+        _ => json!([5, 5, ground]),
+    };
     let floor = |i| {
         json!({"version":30,"coordinates":[200 + i % 2, 200 + i / 2, 0],
-            "terrain":[["t_floor",144]]})
+            "terrain":[["t_floor",144]],
+            "items":if i == 0 { ground.clone() } else { json!([]) }})
     };
     let chunks: Vec<_> = (0..4).map(floor).collect();
     fs::write(
@@ -36,22 +51,27 @@ fn holding(vessel: &str, liquid: &str, charges: u32) -> Session<'static> {
     .unwrap();
     let save = crt_core::BnSave::load_world(&dir.join("test.sav"), data);
     fs::remove_dir_all(dir).unwrap();
-    imported_campaign(save.unwrap(), Start::default())
+    // The game itself starts an import with this mode.
+    let start = Start {
+        pickup: crate::mission::PickupMode::Manual,
+        ..Default::default()
+    };
+    imported_campaign(save.unwrap(), start)
 }
 
-fn one(game: &Session, name: &str) -> u64 {
+pub(super) fn one(game: &Session, name: &str) -> u64 {
     let w = &game.mission.world;
     let mut found = w.instances().filter(|it| w.item_id(it.kind) == name);
     found.next().unwrap().id
 }
 
-fn charges(game: &Session, id: u64) -> u16 {
+pub(super) fn charges(game: &Session, id: u64) -> u16 {
     let drink = game.mission.world.contents(id);
     drink.map_or(0, |stack| stack.charges)
 }
 
 /// Loose units of a liquid beside the survivor in this direction.
-fn spilled(game: &Session, name: &str, dir: Option<crt_core::Direction>) -> u32 {
+pub(super) fn spilled(game: &Session, name: &str, dir: Option<crt_core::Direction>) -> u32 {
     let w = &game.mission.world;
     let here = w.player();
     let at = dir.map_or(here, |dir| here.neighbor(dir).unwrap());
@@ -62,7 +82,7 @@ fn spilled(game: &Session, name: &str, dir: Option<crt_core::Direction>) -> u32 
 }
 
 /// Press these keys as a client does. Its Esc is no key of the game.
-fn press(game: &mut Session<'static>, keys: &str) {
+pub(super) fn press(game: &mut Session<'static>, keys: &str) {
     let mut table = crate::client::tests::Table::new(game);
     for key in keys.chars() {
         let input = match key {
@@ -76,7 +96,7 @@ fn press(game: &mut Session<'static>, keys: &str) {
 }
 
 /// These words are on the screen of a terminal in both sizes.
-fn shows(game: &Session, labels: &[(&str, &str)]) {
+pub(super) fn shows(game: &Session, labels: &[(&str, &str)]) {
     for lang in [Language::Ko, Language::En] {
         for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
             let screen = sized_frame(game, lang, cols, rows);
@@ -88,7 +108,7 @@ fn shows(game: &Session, labels: &[(&str, &str)]) {
 }
 
 /// Load the save of the open question and compare what the player sees.
-fn reloaded(game: &Session) -> Session<'static> {
+pub(super) fn reloaded(game: &Session) -> Session<'static> {
     let (data, maps) = populated_catalog();
     let bytes = crate::checkpoint::encode(data, game).unwrap();
     let next = crate::checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
@@ -100,7 +120,7 @@ fn reloaded(game: &Session) -> Session<'static> {
 }
 
 /// The recorded commands alone must lead to the same world.
-fn replays(game: &Session, fresh: Session<'static>) {
+pub(super) fn replays(game: &Session, fresh: Session<'static>) {
     let mut again = fresh;
     again.replay(game.commands()).unwrap();
     let state = |s: &Session| serde_json::to_value(s.mission.world.snapshot().unwrap()).unwrap();

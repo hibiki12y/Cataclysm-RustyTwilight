@@ -922,11 +922,11 @@ impl View {
             } else if nearby {
                 let take = tr("줍기", "Take");
                 match world.pickup_preview(it.id) {
-                    Outcome::Worn(_) | Outcome::Wielded(_) if session.mission.scenario_world() => (
+                    Outcome::Worn(_) | Outcome::Wielded(_) if session.mission.asks_at_pickup() => (
                         tr("처리 방법 선택", "Choose action"),
                         Err(Outcome::NoStorage),
                     ),
-                    _ if session.mission.scenario_world()
+                    _ if session.mission.asks_at_pickup()
                         && world.pickup_problem(it.id) == Some(PickupProblem::Filled) =>
                     {
                         (tr("처리 방법 선택", "Choose action"), Ok(MOVES_PER_TURN))
@@ -1605,7 +1605,7 @@ impl View {
                 "위험한 운반 허용  ·  무게 한도의 4배까지",
                 "Dangerous pickups allowed up to 4× safe weight",
             )
-        } else if world.manual_pickup() && session.mission.scenario_world() {
+        } else if world.manual_pickup() && session.mission.asks_at_pickup() {
             tr(
                 "수납 공간이 부족하면 장비할지 묻습니다.",
                 "Choose before equipping when storage is full.",
