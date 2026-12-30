@@ -619,3 +619,31 @@ fn carrier_excludes_unseen_adjacent_creature() {
         Some(CarrierDenial::NoCreature)
     );
 }
+
+/// What: a carrier does not take a hallucination, and a game in which it did
+/// opens with an empty carrier. Why: BN `critter_at` finds no hallucination,
+/// and the save check refused such a carrier. How: look for a creature beside
+/// the survivor, then put one into the save as 0.218.0 wrote it.
+#[test]
+fn a_hallucination_does_not_go_into_a_carrier() {
+    let (mut w, items) = new_game(&[], &["pet_carrier"]);
+    let index = w.spawn_hallucination("mon_cat", EAST).unwrap();
+    let phantom = w.zombies[index].spawn_index;
+    assert_eq!(w.carrier_targets(items[0]), Err(CarrierDenial::NoCreature));
+    let open = save(&w);
+    let (mut real, bags) = new_game(&[("mon_cat", EAST)], &["pet_carrier"]);
+    real.zombies[0].timers.friendly_until = Some(u64::MAX);
+    real.contain(0, bags[0]).unwrap();
+    let caught = save(&real);
+
+    let mut old = open.clone();
+    let actor = old["zones"][0]["monsters"][0].take();
+    assert_eq!(actor["slot"], json!(phantom));
+    old["zones"][0]["monsters"] = json!([]);
+    let mut inside = caught["zones"][0]["contained"][0].clone();
+    inside["actor"] = actor;
+    old["zones"][0]["contained"] = json!([inside]);
+    let opened = load(new_game(&[], &["pet_carrier"]).0, &old).unwrap();
+    assert!(opened.carried_creature(items[0]).is_none());
+    assert!(opened.monsters().is_empty());
+}

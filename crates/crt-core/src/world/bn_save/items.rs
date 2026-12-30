@@ -71,6 +71,8 @@ pub(super) struct Inventory<'a> {
     /// Whether `gates::ITEMS_FERMENTERS_MILL` goes on with running
     /// millstones and smoking racks.
     pub(super) runs_enabled: bool,
+    /// Whether `gates::BAG_GROUPS` keeps what was put down with a bag.
+    pub(super) bags_enabled: bool,
     /// BN leaves the birthday out of an item that is as old as the cataclysm.
     pub(super) cataclysm: i64,
     pub(super) data: &'a Catalog,

@@ -45,6 +45,8 @@ export class WorldMaker {
       this.escape();
     });
     this.dialog.addEventListener('keydown', (event) => this.key(event));
+    // Its rows and tabs look like those of the character, which comes next.
+    this.dialog.addEventListener('close', () => { if (!this.isOpen) this.dialog.replaceChildren(); });
     this.opening = 0;
   }
 

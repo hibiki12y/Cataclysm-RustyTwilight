@@ -131,7 +131,7 @@ impl Monster<'_> {
 }
 
 impl World<'_> {
-    /// A summon, a mission reward, a Hub turret or a robot that a site or
+    /// A summon, a hallucination, a mission reward, a Hub turret or a robot that a site or
     /// BN mission tracks must stay as it is.
     fn protected_robot(&self, m: &Monster<'_>) -> bool {
         let site = self
@@ -139,7 +139,7 @@ impl World<'_> {
             .assignment
             .as_ref()
             .is_some_and(|s| s.targets.contains(&m.spawn_index));
-        m.summon.is_some()
+        m.is_passing()
             || m.mission_pet.is_some()
             || m.hub_turret
             || site

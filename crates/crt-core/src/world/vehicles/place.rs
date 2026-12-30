@@ -362,6 +362,7 @@ impl World<'_> {
                     1 => rolls.below(100) < 34,
                     _ => false,
                 };
+                let lock = self.door_locks(id, lock, &door_data);
                 let mut open_rolls =
                     Random(seed ^ super::access::DOOR_STREAM ^ ((u64::from(id)) << 32));
                 self.vehicle_mut(id)

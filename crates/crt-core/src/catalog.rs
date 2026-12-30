@@ -52,7 +52,7 @@ pub(crate) mod forage;
 mod furniture_tools;
 mod injury;
 mod items;
-mod lifecycle;
+pub(crate) mod lifecycle;
 mod locks;
 pub(crate) use locks::{korean, Loot, Pry};
 mod magic;
@@ -343,6 +343,12 @@ pub struct Catalog {
     options: GameOptions,
     /// The choices of the player in `options`.
     setup: crate::setup::WorldSetup,
+    /// Under the MONSTER_RESILIENCE of this world.
+    monsters: Arc<monsters::MonsterCatalog>,
+    /// The monsters of the data, if those of this world differ.
+    unscaled: Option<Arc<monsters::MonsterCatalog>>,
+    /// On the first day of this world.
+    pub(crate) groups: Arc<MonsterGroups>,
 }
 
 impl std::ops::Deref for Catalog {
@@ -408,7 +414,6 @@ pub struct CatalogData {
     recharges: BTreeMap<Item, Vec<Recharge>>,
     /// The artifacts that a BN save brought, by item and as their records.
     artifacts: artifacts::Artifacts,
-    monsters: monsters::MonsterCatalog,
     hit_weights: [u16; BodyPart::ALL.len()],
     hit_table: body::HitTable,
     injuries: InjuryRules,
@@ -450,7 +455,6 @@ pub struct CatalogData {
     /// What a survivor does in each activity_type, for example "crafting".
     activity_verbs: BTreeMap<String, String>,
     pub(crate) gates: BTreeMap<String, settlement::Gate>,
-    pub(crate) groups: MonsterGroups,
     pub(crate) item_groups: ItemGroups,
     /// The item groups are complete and no migration has replaced their ids.
     original_groups: bool,
@@ -843,8 +847,14 @@ impl Catalog {
     }
 
     pub(crate) fn with_world(&self, options: GameOptions, setup: crate::setup::WorldSetup) -> Self {
+        let data = self.unscaled.as_ref().unwrap_or(&self.monsters);
+        let resilience = options.asked_int("MONSTER_RESILIENCE", false);
+        let scaled = resilience.map(|percent| Arc::new(data.scaled(percent as u32)));
         Self {
             shared: Arc::clone(&self.shared),
+            unscaled: scaled.is_some().then(|| Arc::clone(data)),
+            monsters: scaled.unwrap_or_else(|| Arc::clone(data)),
+            groups: Arc::new(self.groups.at(&crate::mapgen::FirstDay::of(&options))),
             options,
             setup,
         }
@@ -1786,10 +1796,8 @@ impl Sources {
             furniture_tools,
             clothing_mods,
             tolerated,
-            groups: self.groups,
             item_groups: self.item_groups,
             original_groups: !self.mission_only && self.migrations.is_empty(),
-            monsters,
             dressings: injuries.dressings(),
             injuries: injuries.rules,
             status: self.status,
@@ -1842,6 +1850,9 @@ impl Sources {
             shared: Arc::new(shared),
             options,
             setup: Default::default(),
+            monsters: Arc::new(monsters),
+            unscaled: None,
+            groups: Arc::new(self.groups),
         };
         if let Some(settings) = self.region {
             catalog.region = settings.compile(&catalog).context("default region")?;

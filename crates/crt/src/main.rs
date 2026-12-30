@@ -21,6 +21,7 @@ mod tests;
 mod translate;
 mod view;
 mod web;
+mod worldgen;
 
 use std::collections::hash_map::RandomState;
 use std::env;
@@ -47,6 +48,7 @@ const HELP: &str =
     [--import-bn SAVE | --import-bn-world SAVE] [--mods ID,...] [--lua-mods ID,...] [--mods-dir PATH]
     [--profession ID] [--scenario ID] [--age N] [--female] [--start-location ID]
     [--intelligence N] [--perception N] [--trait ID] [--skill ID:LEVEL] [--freeform]
+    [--new-world] [--world-name NAME] [--world-option NAME=VALUE]
     [--start-day N] [--start-hour N] [--season-days N] [--augmentation-kit] [--surgery-kit | --implant-kit] [--mutation-kit] [--smart-purifier] [--active-mutation ID] [--magical-nights]
     [--sector MAP_ID] [--strength N] [--dexterity N] [--melee N] [--stamina N]
     [--quest-giver NPC_ID] [--quest-id MISSION_ID] [--site BUILDING] [--hazard FIELD:INTENSITY] [--ranged] [--ranged-kit ID] [--combat] [--injuries] [--wound PART:TYPE:DAMAGE]
@@ -68,6 +70,13 @@ const HELP: &str =
                    Close BN first. SQLite worlds require --features bn-sqlite.
                    Imported worlds start with manual pickup.
                    Choose manual and automatic slots outside the source directory.
+  --new-world      Choose the mods, the options and the name of a new world on
+                   the pages of BN, then start its campaign.
+  --world-option NAME=VALUE  Set an option of a new --campaign world, such as
+                   CITY_SIZE=12. Repeat it for more options. --world-name NAME
+                   names the world. The save keeps both.
+  --list-world-options  List the options with their default, values and name.
+                   Add --mods to see the options that a mod sets.
   --list-mods      List installed BN mods. --mod-info ID shows dependencies and audit.
   --mods ID,...    Load BN data in dependency order. Scripts remain disabled.
                    A BN import uses the mods.json of its world without this option.
@@ -401,6 +410,7 @@ enum Command {
     Play,
     CheckData,
     ListMods,
+    ListWorldOptions,
     ModInfo(String),
     Character(creation::Query),
     ListItems,
@@ -569,6 +579,8 @@ fn run() -> Result<()> {
     let mut random_npcs = false;
     let mut powers = mission::PowerOptions::default();
     let mut clock = mission::ClockStart::default();
+    let mut new_world = worldgen::Flags::default();
+    let mut ask_world = false;
     let mut injuries = false;
     let mut combat = false;
     let mut ranged = false;
@@ -729,6 +741,7 @@ fn run() -> Result<()> {
                 continue;
             }
             Some("--list-mods") => Command::ListMods,
+            Some("--list-world-options") => Command::ListWorldOptions,
             Some("--mod-info") => {
                 let mut ids = compat::ids("--mod-info", args.next())?;
                 ensure!(ids.len() == 1, "--mod-info requires one mod id");
@@ -919,6 +932,19 @@ fn run() -> Result<()> {
                     text.parse::<Wound>()
                         .context("--wound requires PART:TYPE:DAMAGE")?,
                 );
+                continue;
+            }
+            Some("--new-world") => {
+                ensure!(!ask_world, "--new-world can only be used once");
+                ask_world = true;
+                continue;
+            }
+            Some("--world-name") => {
+                new_world.name(args.next())?;
+                continue;
+            }
+            Some("--world-option") => {
+                new_world.option(args.next())?;
                 continue;
             }
             Some(flag @ ("--start-day" | "--start-hour" | "--season-days")) => {
@@ -1355,7 +1381,28 @@ fn run() -> Result<()> {
         campaign || clock == mission::ClockStart::default(),
         "--start-day, --start-hour and --season-days require --campaign"
     );
-    clock.resolve()?;
+    clock.check()?;
+    if ask_world {
+        let elsewhere = graphics || web_addr.is_some() || lobby_bind.is_some();
+        let resumed = load_path.is_some() || compatibility.import.is_some();
+        if elsewhere || resumed || !matches!(command, Command::Play) {
+            return Err(Notice::new(
+                "--new-world는 터미널에서 새 게임을 시작할 때만 쓸 수 있습니다",
+                "--new-world only starts a new game in the terminal",
+            )
+            .into());
+        }
+        // The pages always lead to a campaign.
+        campaign = true;
+    }
+    if !new_world.is_empty() && (!campaign || compatibility.import.is_some()) {
+        return Err(Notice::new(
+            "--world-name과 --world-option은 새 --campaign에만 쓸 수 있습니다",
+            "--world-name and --world-option require a new --campaign",
+        )
+        .into());
+    }
+    let mut new_world = new_world.setup.checked()?;
     ensure!(
         powers.is_empty()
             || campaign
@@ -1540,6 +1587,20 @@ fn run() -> Result<()> {
             language,
         );
     }
+    if matches!(command, Command::ListWorldOptions) {
+        ensure!(
+            seed.is_none() && !survival && !manual,
+            "--list-world-options does not start a mission"
+        );
+        let choice = compatibility.choose(&data_dir, None, language)?;
+        let under = match &choice.plan {
+            Some(plan) => plan.options()?,
+            None => Default::default(),
+        };
+        let lines = worldgen::describe(&under, language);
+        print_ids(lines.iter().map(String::as_str))?;
+        return Ok(());
+    }
     if survival {
         ensure!(
             !matches!(
@@ -1578,6 +1639,22 @@ fn run() -> Result<()> {
         .as_deref()
         .map(|path| checkpoint::load(path).with_context(|| format!("loading {}", path.display())))
         .transpose()?;
+    if ask_world {
+        let mut languages = Languages::new(&data_dir, None);
+        let language = open_language(&mut languages, locale);
+        let made = worldgen::ask(
+            &mut compatibility,
+            new_world,
+            &data_dir,
+            language,
+            languages,
+        )?;
+        let Some((setup, language)) = made else {
+            return Ok(());
+        };
+        new_world = setup;
+        locale = Some(language.locale());
+    }
     let choice = compatibility.choose(&data_dir, saved.as_ref(), language)?;
     if matches!(
         command,
@@ -1718,7 +1795,9 @@ fn run() -> Result<()> {
             }
             println!("{value}");
         }
-        Command::ListMods | Command::ModInfo(_) => unreachable!("handled above"),
+        Command::ListMods | Command::ModInfo(_) | Command::ListWorldOptions => {
+            unreachable!("handled above")
+        }
         Command::Character(query) => {
             if compatibility.import.is_some() {
                 ensure!(seed.is_none(), "BN profile previews do not use a seed");
@@ -2225,7 +2304,8 @@ fn run() -> Result<()> {
             // The options of the world lie over the data that is loaded now.
             let world = match &saved {
                 Some(saved) => saved.world_catalog(&data)?,
-                None => None,
+                None if new_world.is_default() => None,
+                None => Some(data.for_world(&new_world)?),
             };
             let data = world.map_or(data, ManuallyDrop::new);
             let interactive =

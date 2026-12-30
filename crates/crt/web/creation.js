@@ -492,6 +492,8 @@ export class CharacterCreator {
     this.timer = setTimeout(async () => {
       this.controller = new AbortController();
       const draft = this.previewDraft();
+      // They decide on the first day.
+      if (this.world?.setup) draft.options = this.world.setup.options;
       try {
         const response = await creationFetch('/api/creation/preview', this.lang, this.world, {
           method: 'POST', signal: this.controller.signal,

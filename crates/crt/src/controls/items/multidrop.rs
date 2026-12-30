@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{Direction, DropPlan, Outcome, World};
+use crt_core::{BagDrop, Direction, DropPlan, Outcome, World};
 use serde::{Deserialize, Serialize};
 
 use super::{direction_for_key, selector, stacks::ItemStack, step_key, ItemMenu, Mode, Session};
@@ -14,7 +14,7 @@ use crate::{
     controls::{
         interrupt::{Distraction, Heed, Rest, Task},
         rest::Look,
-        Notice,
+        transfer, Notice,
     },
     messages::Message,
     view::{marks::Tone, transfer::left_behind},
@@ -45,19 +45,31 @@ pub(crate) struct DropMenu {
 pub(crate) struct DropRest {
     /// Ids and how many of each, in the order of the list.
     items: VecDeque<(u64, u16)>,
+    /// What goes with a bag among them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    bags: BTreeMap<u64, BagDrop>,
     /// The key of the direction, or a full stop for the square underfoot.
     key: char,
 }
 
 impl DropRest {
     pub(in crate::controls) fn valid(&self) -> bool {
+        let bag = |id: &u64| self.items.iter().any(|(item, _)| item == id);
         !self.items.is_empty()
-            && self.items.iter().all(|&(_, count)| count > 0)
+            && self.parts().all(|&(_, count)| count > 0)
+            && self.bags.keys().all(bag)
             && (self.key == '.' || direction_for_key(self.key).is_some())
     }
 
     pub(in crate::controls) fn count(&self) -> u32 {
-        self.items.iter().map(|&(_, count)| u32::from(count)).sum()
+        self.parts().map(|&(_, count)| u32::from(count)).sum()
+    }
+
+    fn parts(&self) -> impl Iterator<Item = &(u64, u16)> {
+        let bags = self.bags.values();
+        self.items
+            .iter()
+            .chain(bags.flat_map(|bag| bag.contents.iter().chain(&bag.spilled)))
     }
 }
 
@@ -284,10 +296,18 @@ impl Session<'_> {
             )));
             return Ok(());
         }
-        let world = &self.mission.world;
-        let items = drop.plan(world).drops.into_iter();
+        let DropPlan { drops, bags, .. } = drop.plan(&self.mission.world);
+        let within: BTreeSet<_> = bags
+            .values()
+            .flat_map(|bag| bag.contents.iter().chain(&bag.spilled))
+            .map(|&(id, _)| id)
+            .collect();
+        let items = drops
+            .into_iter()
+            .filter(|entry| !within.contains(&entry.id));
         let rest = DropRest {
             items: items.map(|entry| (entry.id, entry.count)).collect(),
+            bags,
             key: drop.to.map_or('.', step_key),
         };
         self.cancel();
@@ -311,17 +331,45 @@ impl Session<'_> {
             };
             let (look, start) = (Look::new(world), world.elapsed_moves());
             let units = world.drop_units(it);
+            // What does not fit into the pockets that remain goes down with its bag.
+            let can_drop = if rest.bags.contains_key(&id) {
+                world.can_plan_drop(id)
+            } else {
+                world.drop_cost(id, count.min(it.count)).is_ok()
+            };
             // An earlier drop can hurt, move or stop the survivor.
             if world.hp() == 0
                 || world.player() != here
                 || world.active_zone() != zone
                 || count > units
-                || world.drop_cost(id, count.min(it.count)).is_err()
+                || !can_drop
                 || self.mission.phase.finished()
                 || self.mode != Mode::Move
                 || !self.lessons.is_empty()
             {
                 return Ok(());
+            }
+            if let Some(load) = rest.bags.remove(&id) {
+                self.together = !first;
+                let put = self.put_down_bag(id, &load, key);
+                self.together = false;
+                if !put {
+                    // Too much for one record, or the pack has changed since.
+                    // One after the other they go in any case.
+                    rest.items.push_front((id, count));
+                    for part in load.contents.into_iter().chain(load.spilled).rev() {
+                        rest.items.push_front(part);
+                    }
+                    continue;
+                }
+                first = false;
+                if self.mission.world.passed_out()
+                    || self.stops_drops(&rest)
+                    || !self.heed_drops(&look, start, &rest, ignored)
+                {
+                    return Ok(());
+                }
+                continue;
             }
             self.mode = Mode::Carried;
             self.menu.id = Some(id);
@@ -336,28 +384,51 @@ impl Session<'_> {
             self.request_item(key, action)?;
             self.together = false;
             if self.settle()?
-                || self.mode != Mode::Move
-                || !matches!(self.mission.last, Some((Outcome::Dropped(_), _)))
-                || rest.items.is_empty()
+                || self.stops_drops(&rest)
+                || !self.heed_drops(&look, start, &rest, ignored)
             {
                 return Ok(());
             }
-            match self.heed(&look, start, ignored) {
-                Heed::Calm | Heed::Ignored => {}
-                Heed::Ask(kind, reason) => {
-                    let rest = Rest::Drops(rest);
-                    self.ask_about_rest((kind, reason), Task::Drop, ignored.clone(), rest);
-                    return Ok(());
-                }
-                Heed::Stop => {
-                    if self.asks_about_transfers() {
-                        self.observe_message(left_behind(rest.count(), None));
-                    }
-                    return Ok(());
-                }
-            }
         }
         Ok(())
+    }
+
+    fn stops_drops(&self, rest: &DropRest) -> bool {
+        self.mode != Mode::Move
+            || !matches!(self.mission.last, Some((Outcome::Dropped(_), _)))
+            || rest.items.is_empty()
+    }
+
+    /// Whether the next drop follows at once.
+    fn heed_drops(
+        &mut self,
+        look: &Look,
+        start: u64,
+        rest: &DropRest,
+        ignored: &BTreeSet<Distraction>,
+    ) -> bool {
+        match self.heed(look, start, ignored) {
+            Heed::Calm | Heed::Ignored => return true,
+            Heed::Ask(kind, reason) => {
+                let rest = Rest::Drops(rest.clone());
+                self.ask_about_rest((kind, reason), Task::Drop, ignored.clone(), rest);
+            }
+            Heed::Stop if self.asks_about_transfers() => {
+                self.observe_message(left_behind(rest.count(), None));
+            }
+            Heed::Stop => {}
+        }
+        false
+    }
+
+    /// Put down a worn bag with its things in one go. False if nothing moved.
+    fn put_down_bag(&mut self, id: u64, load: &BagDrop, key: char) -> bool {
+        let deed = self.bag_drop(load, key);
+        let row = transfer::item_row(id);
+        (transfer::PANEL.available)(self)
+            && deed
+                .zip(row)
+                .is_some_and(|(deed, row)| self.perform(&transfer::PANEL, row, deed).is_ok())
     }
 
     /// BN `drop_in_direction` asks for the square before it lists anything.

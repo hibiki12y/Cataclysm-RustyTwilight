@@ -9,6 +9,8 @@
 mod mods;
 mod names;
 mod options;
+mod pace;
+mod start;
 #[cfg(test)]
 mod tests;
 
@@ -20,7 +22,10 @@ pub use mods::{
     add_mod, check_mods, mod_entries, move_mod, remove_mod, ModEntry, ModTab, Move, MAX_MODS,
 };
 pub use names::random_world_name;
+pub(crate) use options::fits;
 pub use options::{world_options, OptionChoice, OptionFix, OptionGroup, OptionKind, WorldOption};
+pub(crate) use pace::Pace;
+pub use start::{Asked, Beginning};
 
 use crate::{Catalog, OptionValue};
 

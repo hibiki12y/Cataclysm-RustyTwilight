@@ -16,6 +16,7 @@ use serde_json::{value::RawValue, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
+    sync::Arc,
 };
 
 #[derive(Default, Clone, Debug, Serialize)]
@@ -91,9 +92,9 @@ impl Filters {
                 speed.mod_id.is_some() && speed.value == crate::catalog::OptionValue::Float(0.)
             });
         }
-        let catalog = &mut **catalog;
         catalog.excluded_items = self.items;
-        for (id, def) in &mut catalog.monsters.definitions {
+        let mut excluded = BTreeSet::new();
+        for (id, def) in &mut Arc::make_mut(&mut catalog.monsters).definitions {
             if !self.allowed.contains(id)
                 && self.allowed_categories.is_disjoint(&def.categories)
                 && (self.blacklist.contains(id)
@@ -101,7 +102,7 @@ impl Filters {
                     || self.exclusive
                         && (!self.allowed.is_empty() || !self.allowed_categories.is_empty()))
             {
-                catalog.excluded_monsters.insert(id.clone());
+                excluded.insert(id.clone());
             }
             for rule in &self.adjustments {
                 let species = rule["species"]
@@ -141,6 +142,7 @@ impl Filters {
                 }
             }
         }
+        catalog.excluded_monsters = excluded;
         Ok(())
     }
 }

@@ -633,7 +633,7 @@ fn handle_connection(
     let _ = http::serve_static(
         &mut stream,
         &req.method,
-        &req.path,
+        (&req.path, &req.query),
         &roots.with_mods_of(&req.query),
     );
 }

@@ -128,11 +128,18 @@ const SECTIONS: &[&[Row]] = &[
         whole("CITY_SPACING", 0, 8),
         number("SPECIALS_DENSITY", 0.01, 10.0, 0.1),
         whole("SPECIALS_SPACING", -1, 72),
+        number("EXTRAS_DENSITY", 0.01, 10.0, 0.1),
         number("VEHICLE_DAMAGE", 0.0, 4.0, 0.1),
+        switch("VEHICLE_LOCKS"),
         number("VEHICLE_SPAWNRATE", 0.0, 5.0, 0.01),
         number("SPAWN_DENSITY", 0.0, 50.0, 0.1),
         number("SPAWN_ANIMAL_DENSITY", 0.0, 50.0, 0.1),
+        number("ROT_RATE", 0.0, 100.0, 0.05),
         number("NPC_DENSITY", 0.0, 100.0, 0.01),
+        number("MONSTER_UPGRADE_FACTOR", 0.0, 100.0, 0.01),
+        whole("EVOLVE_MAX_ITERS", 0, 200),
+        switch("ALWAYS_EVOLVE"),
+        whole("REVIVIFICATION_FREQUENCY", 1, 1000),
     ],
     &[number("RESTOCK_DELAY_MULT", 0.01, 10.0, 0.01)],
     &[
@@ -184,7 +191,25 @@ const SECTIONS: &[&[Row]] = &[
         category("SPAWN_RATE_scrap_wood"),
         category("SPAWN_RATE_tools_workshop"),
     ],
-    &[percent("ANIMAL_LIFE_CYCLE_SCALING", 0, 1000)],
+    &[percent("MONSTER_RESILIENCE", 1, 1000)],
+    &[
+        whole("INITIAL_DAY", -1, 999),
+        whole("SPAWN_DELAY", 0, 9999),
+        whole("INITIAL_TIME", 0, 23),
+        whole("SEASON_LENGTH", 14, 127),
+        whole("SUNRISE_SUMMER", 0, 12),
+        whole("SUNRISE_WINTER", 0, 12),
+        whole("SUNRISE_EQUINOX", 0, 12),
+        whole("SUNSET_SUMMER", 12, 23),
+        whole("SUNSET_WINTER", 12, 23),
+        whole("SUNSET_EQUINOX", 12, 23),
+        percent("CONSTRUCTION_SCALING", 0, 1000),
+        percent("VEHICLE_WORK_SCALING", 0, 1000),
+        percent("CRAFTING_SPEED_MULT", 0, 1000),
+        percent("GROWTH_SCALING", 0, 1000),
+        percent("ANIMAL_LIFE_CYCLE_SCALING", 0, 1000),
+        switch("ETERNAL_SEASON"),
+    ],
     &[switch("BLACK_ROAD")],
     &[
         switch("STATIC_NPC"),
@@ -327,6 +352,15 @@ fn check(row: &Row, value: OptionValue) -> Result<OptionValue, Bilingual> {
         _ => false,
     };
     fits.then_some(value).ok_or_else(|| refusal(row))
+}
+
+/// Options that change the data of a world, which is made before anybody
+/// knows the rules of the game. CRT applies them only for the player.
+const OF_THE_PLAYER: [&str; 2] = ["MONSTER_RESILIENCE", "GROWTH_SCALING"];
+
+/// Whether a new game follows this value of a mod. It can be anything.
+pub(crate) fn fits(id: &str, value: &OptionValue) -> bool {
+    !OF_THE_PLAYER.contains(&id) && find(id).is_some_and(|row| check(row, value.clone()).is_ok())
 }
 
 pub(super) fn checked(

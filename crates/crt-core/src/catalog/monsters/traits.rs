@@ -484,7 +484,9 @@ mod tests {
         let before = base.monster_traits_hash().unwrap();
         let mut with_later = Catalog::from_json(json).unwrap();
         let extra = base.monster_definition("base_m").unwrap().clone();
-        with_later.monsters.later.insert("future_m".into(), extra);
+        std::sync::Arc::make_mut(&mut with_later.monsters)
+            .later
+            .insert("future_m".into(), extra);
         assert_eq!(with_later.monster_traits_hash().unwrap(), before);
     }
 }

@@ -1,14 +1,16 @@
 //! Stateless pre-game requests shared by the lobby and local web client.
 //! A preview has no side effects and a client cannot supply a resolved profile.
 use std::{
+    collections::BTreeMap,
     net::{SocketAddr, TcpStream},
     sync::{Arc, OnceLock},
 };
 
-use anyhow::{ensure, Context, Result};
+use anyhow::{anyhow, ensure, Context, Result};
 use crt_core::{
     character::{CharacterCatalog, CharacterOptions},
-    Catalog, MapLibrary, Survivor,
+    setup::WorldSetup,
+    Catalog, MapLibrary, OptionValue, Survivor,
 };
 use serde::Deserialize;
 
@@ -63,6 +65,17 @@ pub(super) fn json_error(
 pub(super) struct Draft {
     pub seed: String,
     pub character: CharacterOptions,
+}
+
+/// A draft whose effects a player wants to see before the game starts.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Asked {
+    seed: String,
+    character: CharacterOptions,
+    /// The options of the new world. They decide on the first day.
+    #[serde(default)]
+    options: BTreeMap<String, OptionValue>,
 }
 
 impl Draft {
@@ -162,7 +175,23 @@ impl<'a> Creator<'a> {
             .get_or_init(|| creation::catalog(self.data, &self.characters, lang, self.fixed_seed))
     }
 
-    fn preview(&self, mut draft: Draft, lang: Language) -> Result<String> {
+    /// `options` are those of the new world.
+    fn preview(
+        &self,
+        mut draft: Draft,
+        options: BTreeMap<String, OptionValue>,
+        lang: Language,
+    ) -> Result<String> {
+        let world = (!options.is_empty())
+            .then(|| {
+                self.data.for_world(&WorldSetup {
+                    options,
+                    ..Default::default()
+                })
+            })
+            .transpose()
+            .map_err(|text| anyhow!(text.en))?;
+        let data = world.as_ref().unwrap_or(self.data);
         let seed = draft.resolve(&self.characters)?;
         ensure!(
             self.fixed_seed.map_or(true, |value| value == seed),
@@ -170,11 +199,10 @@ impl<'a> Creator<'a> {
         );
         let options = &mut draft.character;
         options.map_start = true;
-        self.characters.retain_compatible_traits(self.data, options);
-        self.characters
-            .retain_compatible_bionics(self.data, options);
-        let preview = self.characters.preview(self.data, options, seed)?;
-        Ok(creation::preview(self.data, &self.characters, lang, options, &preview).to_string())
+        self.characters.retain_compatible_traits(data, options);
+        self.characters.retain_compatible_bionics(data, options);
+        let preview = self.characters.preview(data, options, seed)?;
+        Ok(creation::preview(data, &self.characters, lang, options, &preview).to_string())
     }
 
     pub fn validate(&self, mut draft: Draft) -> Result<(u64, CharacterOptions)> {
@@ -253,9 +281,15 @@ impl<'a> Creator<'a> {
             let _ = http::write_error(stream, 405, "Method Not Allowed", "Allow: POST\r\n");
         } else if !check_same_origin(req, local, hosts) {
             json_error(stream, &req.method, 403, "Forbidden", "origin");
-        } else if let Some(payload) = serde_json::from_slice::<Draft>(body)
+        } else if let Some(payload) = serde_json::from_slice::<Asked>(body)
             .ok()
-            .and_then(|draft| self.preview(draft, lang).ok())
+            .and_then(|asked| {
+                let draft = Draft {
+                    seed: asked.seed,
+                    character: asked.character,
+                };
+                self.preview(draft, asked.options, lang).ok()
+            })
         {
             let _ = http::serve_json_status(stream, &req.method, 200, "OK", &payload, &[]);
         } else {

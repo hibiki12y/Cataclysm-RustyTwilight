@@ -786,25 +786,49 @@ async function loadExtra(prefix, signal, world) {
   }
 }
 
+/** The version of a picture in its address. */
+const VERSION_RE = /^[0-9a-f]{1,64}$/;
+
 /**
  * The width and height of each sheet of the pack. With them the game starts
  * before the pictures arrive. A server without them makes it wait for all.
+ * The version of the PNG follows, and that of its WebP if there is one.
  * @param {string} prefix
  * @param {AbortSignal | undefined} signal
  * @param {string} world
- * @returns {Promise<Map<string, { width: number, height: number }>>}
+ * @returns {Promise<Map<string, { width: number, height: number, png?: string, webp?: string }>>}
  */
 async function loadSizes(prefix, signal, world) {
   try {
     const res = await fetch(`${prefix}/sheet_sizes.json${world}`, signal ? { signal } : undefined);
     const sizes = res.ok ? await res.json() : null;
     return new Map(Object.entries(sizes ?? {})
-      .filter(([, size]) => Array.isArray(size) && size.length === 2)
-      .map(([file, [width, height]]) => [file, { width, height }]));
+      .filter(([, row]) => Array.isArray(row) && row.length >= 2)
+      .map(([file, [width, height, ...versions]]) => {
+        const [png, webp] = versions.map((it) => (VERSION_RE.test(it) ? String(it) : undefined));
+        return [file, { width, height, png, webp }];
+      }));
   } catch (error) {
     if (signal?.aborted) throw error;
     return new Map();
   }
+}
+
+/**
+ * The address of a picture. With its version a cache may keep it for good. The
+ * first attempt takes the small WebP. The next ones take the PNG under a name
+ * of their own, past a broken answer in a cache.
+ * @param {string} prefix
+ * @param {string} file
+ * @param {{ png?: string, webp?: string }} [versions]
+ * @param {number} [attempt=0]
+ */
+export function pictureUrl(prefix, file, { png, webp } = {}, attempt = 0) {
+  const small = webp && !attempt;
+  const name = small ? file.replace(/\.png$/i, '.webp') : file;
+  const version = small ? webp : png;
+  const query = [version && `v=${version}`, attempt && `r=${attempt}`].filter(Boolean).join('&');
+  return `${prefix}/${name.split('/').map(encodeURIComponent).join('/')}${query && `?${query}`}`;
 }
 
 /** The waits in milliseconds before a picture that failed is asked for again. */
@@ -870,7 +894,6 @@ export class Pictures {
     this.bring = bring;
     this.arrived = arrived;
     this.signal = signal;
-    this.total = new Set(sheets.map((sheet) => sheet.file)).size;
     /** Files without a picture yet, the smallest first. */
     this.left = new Set(sheets.filter((sheet) => !sheet.image)
       .sort((a, b) => a.width * a.height - b.width * b.height)
@@ -894,6 +917,16 @@ export class Pictures {
   /** Whether a drawing still lacks a picture. */
   get waits() {
     return [...this.needed].some((file) => this.left.has(file));
+  }
+
+  /** How many pictures the drawings had to wait for. */
+  get wanted() {
+    return this.needed.size;
+  }
+
+  /** How many of these are here. */
+  get here() {
+    return [...this.needed].filter((file) => !this.left.has(file)).length;
   }
 
   /** Loads the pictures that nobody asked for yet. */
@@ -1188,7 +1221,6 @@ export class TileAtlas {
     const images = new Map([...sizes].map(([file, size]) => [file, { ...size, image: null }]));
     const lane = lanes(MAX_CONCURRENT_SHEET_LOADS);
     /**
-     * A second attempt has a name of its own, past a broken answer in a cache.
      * @param {string} file
      * @param {number} attempt
      */
@@ -1197,8 +1229,7 @@ export class TileAtlas {
         throw makeAbortError();
       }
       const transparency = keys.get(file) ?? null;
-      const url = `${prefix}/${file.split('/').map(encodeURIComponent).join('/')}`;
-      const img = await loadImage(attempt ? `${url}?r=${attempt}` : url, signal);
+      const img = await loadImage(pictureUrl(prefix, file, sizes.get(file), attempt), signal);
       if (signal?.aborted) {
         throw makeAbortError();
       }

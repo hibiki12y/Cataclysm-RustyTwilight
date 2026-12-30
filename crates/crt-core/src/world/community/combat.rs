@@ -1189,7 +1189,7 @@ impl World<'_> {
             MOVES_PER_TURN,
             self.occupied_mounts().filter(|_| !doors),
             self.in_wave(gates::W_LOCKS),
-            |cost, _| cost,
+            |cost, _, _| cost,
             (&decks, &|a, b| self.vehicle_wall(a, b)),
         );
         let step = route

@@ -1,7 +1,7 @@
 //! What a resident has picked up for a task. The starting gear of a resident
 //! and this list explain the items that the resident carries.
 use super::features::Feature;
-use super::{NpcGear, World};
+use super::{Npc, NpcGear, World};
 use anyhow::ensure;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -62,21 +62,31 @@ impl World<'_> {
     /// Take a fetched item away from the resident again. The caller places
     /// or uses it.
     pub(in crate::world) fn take_fetched(&mut self, npc: u32, id: u64) -> bool {
-        if !self.fetched_by(npc).contains(&id) {
-            return false;
-        }
         let npc = self.npc_mut(npc);
-        if let Some(Fetched(ids)) = &mut npc.features.fetched {
-            ids.retain(|&other| other != id);
-            if ids.is_empty() {
-                npc.features.fetched = None;
-            }
+        if !npc.forget_fetched(id) {
+            return false;
         }
         if let Some(gear) = &mut npc.gear {
             gear.carried.retain(|&other| other != id);
             if gear.ids().next().is_none() {
                 npc.gear = None;
             }
+        }
+        true
+    }
+}
+
+impl Npc {
+    pub(super) fn forget_fetched(&mut self, id: u64) -> bool {
+        let Some(Fetched(ids)) = &mut self.features.fetched else {
+            return false;
+        };
+        let Some(pos) = ids.iter().position(|&other| other == id) else {
+            return false;
+        };
+        ids.remove(pos);
+        if ids.is_empty() {
+            self.features.fetched = None;
         }
         true
     }

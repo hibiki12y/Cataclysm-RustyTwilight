@@ -153,7 +153,7 @@ impl World<'_> {
     pub(super) fn own_state(&self, id: u64) -> Option<Box<OwnState>> {
         let (_, batch) = self.items.batch(id).filter(|_| self.in_wave(2))?;
         let state = OwnState {
-            native: self.items.native.get(id).cloned(),
+            native: self.items.native.get(id).and_then(|state| state.unmarked()),
             robot: self.items.robot_items.get(&id).cloned(),
             gas_mask: batch.gas_mask.filter(|_| self.fungal_infections_enabled()),
             relic_turn: batch.relic_turn,

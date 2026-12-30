@@ -106,15 +106,15 @@ pub(in crate::world) fn inherited(parts: impl IntoIterator<Item = (i32, Marks)>)
 }
 
 /// Whether two item records let their packs stack. BN `item::stacks_with`
-/// compares the flags and not the poison.
+/// compares the flags, but not the poison and not the mark of a drop.
 pub(super) fn stack_alike(a: Option<&NativeItemState>, b: Option<&NativeItemState>) -> bool {
-    let poisoned = |s: Option<&NativeItemState>| s.is_some_and(|s| s.poison != 0);
-    if !poisoned(a) && !poisoned(b) {
+    let differs = |s: &NativeItemState| s.poison != 0 || s.dropped.is_some();
+    if !a.is_some_and(differs) && !b.is_some_and(differs) {
         return a == b;
     }
     let plain = |s: Option<&NativeItemState>| {
         s.cloned()
-            .and_then(|s| NativeItemState { poison: 0, ..s }.nonempty())
+            .and_then(|s| NativeItemState { poison: 0, ..s }.unmarked())
     };
     plain(a) == plain(b)
 }

@@ -122,6 +122,7 @@ fn a_report_of_a_grid_cable_needs_an_imported_one() {
             cable: serde_json::from_value(json!({"other":1,"item":item})).unwrap(),
             tank: None,
             ignition: None,
+            interrupted: false,
         };
         assert_eq!(report.valid_cable(&s.mission.world), cabled, "{cabled}");
     }

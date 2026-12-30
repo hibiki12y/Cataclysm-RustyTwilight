@@ -165,6 +165,11 @@ impl<'a> World<'a> {
                 .is_some_and(|work| work.slot == m.spawn_index)
     }
 
+    /// BN `critter_at` finds no hallucination: the square is empty.
+    pub(in crate::world) fn catchable(&self, m: &Monster<'_>) -> bool {
+        !m.is_hallucination() && self.can_see_monster(m)
+    }
+
     /// Why the empty carrier cannot take this creature.
     fn catch_refusal(&self, item: u64, m: &Monster<'_>) -> Option<CarrierDenial> {
         let capacity = self.carrier_capacity(item);
@@ -246,7 +251,7 @@ impl<'a> World<'a> {
             let Some(m) = self
                 .zombies
                 .iter()
-                .find(|m| m.position == at && self.can_see_monster(m))
+                .find(|m| m.position == at && self.catchable(m))
             else {
                 continue;
             };
@@ -284,7 +289,7 @@ impl<'a> World<'a> {
             .then(|| {
                 self.zombies
                     .iter()
-                    .find(|m| m.position == at && self.can_see_monster(m))
+                    .find(|m| m.position == at && self.catchable(m))
             })
             .flatten();
         match (targets, creature) {

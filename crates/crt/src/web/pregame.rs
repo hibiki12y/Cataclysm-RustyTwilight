@@ -144,7 +144,8 @@ impl Menu<'_> {
             }
             _ => {
                 let roots = config.roots.with_mods_of(&req.query);
-                let _ = http::serve_static(&mut stream, &req.method, &req.path, &roots);
+                let _ =
+                    http::serve_static(&mut stream, &req.method, (&req.path, &req.query), &roots);
             }
         }
     }

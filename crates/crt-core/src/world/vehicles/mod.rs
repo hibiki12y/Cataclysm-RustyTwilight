@@ -97,7 +97,7 @@ mod work;
 pub(crate) use data::RECORDS;
 pub use data::{Extra, Mount, PartDefinition, VehicleCatalog, VehiclePrototype};
 pub use drive::{VehicleAction, VehicleReport};
-pub use work::VehicleWork;
+pub use work::{VehicleJob, VehicleWork};
 
 use super::World;
 use crate::{Calendar, Catalog, Direction, Map, Point};
@@ -231,6 +231,9 @@ pub(super) struct State {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) grab: Option<VehicleGrab>,
     populated: BTreeSet<String>,
+    /// Unfinished work of the survivor on a vehicle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    job: Option<VehicleJob>,
 }
 
 #[derive(Clone, Debug)]

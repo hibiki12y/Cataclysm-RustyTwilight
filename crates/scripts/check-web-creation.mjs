@@ -1598,15 +1598,14 @@ async function modSettings(browser, dir) {
     await page.locator('.cg-page').filter({ hasText: /\d+ \/ \d+/ }).waitFor();
     const rows = page.locator('.cg-list .cg-row');
     assert.deepEqual(await rows.evaluateAll(list => list.map(row => row.dataset.id)), ['multiple', 'single']);
-    // With no cities, Pond Scum and its cheapest profession cost two points.
+    // With no cities there are no evacuees. The free Wilderness takes over.
     const balances = page.locator('.cg-balance span:last-child');
-    assert.deepEqual(await balances.allTextContents(), ['3', '4', '4']);
+    assert.deepEqual(await balances.allTextContents(), ['3', '5', '6']);
 
     await page.locator('#cg-tab-scenario').click();
     assert.equal(await rows.count(), 15);
     assert.equal(await page.locator('[data-id=evacuee]').count(), 0);
-    assert.equal(await page.locator('.cg-list .is-picked').getAttribute('data-id'), 'lakesurface');
-    await page.locator('[data-id=wilderness] .cg-pick').click();
+    assert.equal(await page.locator('.cg-list .is-picked').getAttribute('data-id'), 'wilderness');
     await page.selectOption('#cg-location', 'sloc_field');
     await page.locator('.cg-page').filter({ hasText: /2 \/ \d+/ }).waitFor();
     assert.deepEqual(await balances.allTextContents(), ['3', '5', '6']);

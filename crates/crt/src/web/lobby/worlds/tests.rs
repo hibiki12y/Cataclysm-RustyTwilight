@@ -301,6 +301,23 @@ fn a_world_keeps_its_name_and_options() {
     let scenario = &wild.iter().find(open).unwrap()["id"];
     let character = json!({"name": "A", "scenario": scenario, "profession": "unemployed"});
     let draft = json!({"seed": "42", "character": character});
+    // The options also decide on the day that the page announces.
+    let first_day = |options: Value| {
+        let mut body = draft.clone();
+        body["options"] = options;
+        lee.post("/api/creation/preview?lang=en&rules=c", &body)
+    };
+    let usual = first_day(json!({}));
+    let later = first_day(json!({"CITY_SIZE": 0, "SPAWN_DELAY": 5, "INITIAL_TIME": 20}));
+    assert_eq!((usual.0, later.0), (200, 200), "{later:?}");
+    assert_ne!(usual.1["start"], later.1["start"]);
+    assert!(
+        later.1["start"].as_str().unwrap().contains("20:00"),
+        "{later:?}"
+    );
+    assert_eq!(first_day(json!({"INITIAL_TIME": 99})).0, 400);
+    assert_eq!(first_day(json!({"NO_SUCH": 1})).0, 400);
+
     let start = |world: Value| {
         let body = json!({"action": "new", "world": world, "draft": draft});
         lee.post("/api/lobby/play", &body)
