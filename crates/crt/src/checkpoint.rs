@@ -1218,6 +1218,13 @@ fn encode_envelope(game: &impl Serialize, pretty: u64, max: u64) -> Result<Vec<u
     Ok(compact)
 }
 
+/// The bytes of a save after a change in its text, with the right checksum.
+#[cfg(test)]
+pub(crate) fn forged(text: &str) -> Result<Vec<u8>> {
+    let save: FileContents = serde_json::from_str(text)?;
+    encode_envelope(&save.game, 0, u64::MAX)
+}
+
 /// Pretty while that fits, else compact. The checksum covers the compact text
 /// of `game`, so white space does not matter.
 #[cfg(test)]

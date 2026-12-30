@@ -541,8 +541,21 @@ fn activate_inner(
     if let Some(maps) = maps {
         maps.attach_mapgen(None, None);
     }
-    let mods = setup.as_mut().and_then(|c| c.mods.as_mut());
-    if mods.as_ref().map(|m| m.hash) != data.mod_hash() {
+    let mut mods = setup.as_mut().and_then(|c| c.mods.as_mut());
+    let fits = match (&mut mods, data.mod_hash()) {
+        (None, None) => true,
+        (Some(m), Some(hash)) => {
+            // A new release changes the data. A save goes on with it if it has
+            // the same mods in the same order, like one without mods. Scripts
+            // keep a state that only the same files understand.
+            let ids = data.mods().iter().map(|info| info.id.as_str());
+            let fits = m.hash == hash || (m.lua_ids.is_empty() && ids.eq(m.ids.iter()));
+            m.hash = hash;
+            fits
+        }
+        _ => false,
+    };
+    if !fits {
         return Err(Notice::new(
             "저장한 뒤에 모드나 BN 데이터가 바뀌었습니다. 저장할 때와 같은 파일이 필요합니다",
             "the mods or the BN data changed after the game was saved and need the same files again \

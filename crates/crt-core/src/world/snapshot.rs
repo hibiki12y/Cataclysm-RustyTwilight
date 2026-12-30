@@ -558,8 +558,11 @@ impl<'a> World<'a> {
             !native || self.visited_zones().eq(s.visited_zones()),
             "changed BN floor set"
         );
+        // The client compares the mods and their order. New files of the same
+        // mods are fine unless scripts keep a state for them.
+        let hash = self.map.catalog().mod_hash();
         ensure!(
-            s.mods == self.map.catalog().mod_hash(),
+            s.mods == hash || (s.mods.is_some() == hash.is_some() && s.lua.is_none()),
             "changed BN mod identities, order or content"
         );
         ensure!(

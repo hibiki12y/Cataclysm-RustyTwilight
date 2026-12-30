@@ -159,6 +159,16 @@ fn rooms_with_different_mods_run_side_by_side_and_open_after_a_restart() {
         .join(first.1["save_id"].as_str().unwrap())
         .join("world.json");
     fs::remove_file(&label).unwrap();
+    // The next release changes a file of the data. A game with mods has to go
+    // on with it like one without them.
+    let path = label.with_file_name("character.json");
+    let text = fs::read_to_string(&path).unwrap();
+    let saved: Value = serde_json::from_str(&text).unwrap();
+    let hash = saved["game"]["compatibility"]["mods"]["hash"]
+        .as_u64()
+        .unwrap();
+    let text = text.replace(&hash.to_string(), &(hash ^ 1).to_string());
+    fs::write(&path, checkpoint::forged(&text).unwrap()).unwrap();
     let (addr, shutdown, server) = start_lobby(&dir, "", ServerTimeouts::default());
     let lee = Browser::enter(addr, "lee", "login");
     let saves = lee.saves();
