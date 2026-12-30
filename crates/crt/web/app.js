@@ -296,7 +296,7 @@ function powerLetters() {
  * @param {string | null} text
  * @param {boolean} [isError=false]
  */
-function setStatusBanner(text, isError = false) {
+function setStatusBanner(text, isError = false, loading = false) {
   if (playerConflict) {
     return;
   }
@@ -307,7 +307,7 @@ function setStatusBanner(text, isError = false) {
   }
   els.statusBanner.hidden = false;
   els.statusBanner.textContent = text;
-  els.statusBanner.className = `status-banner${isError ? ' error' : ''}`;
+  els.statusBanner.className = `status-banner${isError ? ' error' : ''}${loading ? ' loading' : ''}`;
 }
 
 /**
@@ -947,7 +947,7 @@ async function loadTileset(name) {
   loadingTilesetName = chosen;
   tilesetError = null;
   const ko = isKorean(activeLang);
-  setStatusBanner(ko ? `타일셋 로딩 중: ${chosen}…` : `Loading tileset: ${chosen}…`);
+  setStatusBanner(ko ? `타일셋 로딩 중: ${chosen}…` : `Loading tileset: ${chosen}…`, false, true);
   updateUI();
   try {
     const atlas = await TileAtlas.load(chosen, {
@@ -992,10 +992,10 @@ function followPictures() {
   const atlas = renderer.coming ?? renderer.atlas;
   if (renderer.coming || renderer.held) {
     if (!connected) return;
-    const { left, total } = atlas.pictures;
-    const count = `${atlas.name} (${total - left.size}/${total})`;
+    const { here, wanted } = atlas.pictures;
+    const count = `${atlas.name} (${here}/${wanted})`;
     picturesBanner = true;
-    setStatusBanner(isKorean(activeLang) ? `타일셋 로딩 중: ${count}` : `Loading tileset: ${count}`);
+    setStatusBanner(isKorean(activeLang) ? `타일셋 로딩 중: ${count}` : `Loading tileset: ${count}`, false, true);
     return;
   }
   if (tilesetLoading && atlas?.name === loadingTilesetName) {

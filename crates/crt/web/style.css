@@ -453,6 +453,12 @@ body {
   color: var(--bn-lred);
 }
 
+/* The map in letters can be played meanwhile, so the survivor stays in sight. */
+.status-banner.loading {
+  top: 4px;
+  transform: translate(-50%, 0);
+}
+
 /* Badges */
 .badge {
   display: inline-block;
@@ -4450,7 +4456,9 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   [data-frame="armor"] .frame-notes { border-left: 1px solid var(--bn-gray); }
   [data-frame="armor"] .frame-notes:not(.armor-parts) { display: flex; flex-direction: column; }
   [data-frame="armor"] .frame-title { padding: 8px 1ch; border: 1px solid var(--bn-gray); border-bottom: 0; }
-  [data-frame="armor"] .frame-body { padding-bottom: 16px; }
+  [data-frame="armor"] .frame-body { border-bottom: 0; }
+  /* The keys take two rows here, so they must not lie on the lists. */
+  [data-frame="armor"] .modal-footer { margin: 0; padding: 0 1ch; border: 1px solid var(--bn-gray); border-top: 0; }
   [data-frame="armor"] .frame-row { padding-left: 3ch; }
   [data-frame="armor"] .frame-row.selected { position: relative; background: transparent; box-shadow: none; }
   [data-frame="armor"] .frame-row.selected::before { content: ">>"; position: absolute; left: 0; color: var(--bn-yellow); }
@@ -4487,7 +4495,7 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   [data-frame="scores"] .frame-row:has(.frame-line) { padding-bottom: 16px; }
   [data-frame="columns"] .frame-rows { flex: 0 0 30ch; border-right: 1px solid var(--bn-gray); }
   [data-frame="columns"] .frame-notes { white-space: pre-wrap; }
-  .viewport-modal[data-frame]:not([data-frame=""]) .modal-footer {
+  .viewport-modal[data-frame]:not([data-frame=""], [data-frame="armor"]) .modal-footer {
     position: absolute;
     inset: auto 2ch 0;
     padding: 0;

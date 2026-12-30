@@ -1,6 +1,7 @@
 //! Minimal HTTP/1.1 static file server with strict allowlisting and
 //! canonicalized path containment.
 
+use crate::checkpoint::hash_bytes;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -8,7 +9,8 @@ use std::{
     io::{self, BufRead, Read, Write},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    sync::{Mutex, PoisonError},
+    time::{Duration, Instant, SystemTime},
 };
 
 /// Default tileset advertised to browser clients.
@@ -27,6 +29,8 @@ pub(crate) const TILESETS: [&str; 9] = [
     "ASCIITileset",
 ];
 
+/// How long a cache keeps a picture whose address names its content.
+const FOR_GOOD: &str = "public, max-age=31536000, immutable";
 /// Maximum accepted HTTP request head size in bytes.
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 /// Maximum number of accepted HTTP header lines.
@@ -175,8 +179,10 @@ impl StaticRoots {
     }
 }
 
-/// The width and height of every sheet of a pack by its name in the browser,
-/// which places the sprites with them before the pictures arrive.
+/// The width, height and version of every sheet of a pack by its name in the
+/// browser, which places the sprites with the size before the pictures arrive
+/// and puts the version into the address. A second version is that of the
+/// smaller WebP file of the same name.
 fn sheet_sizes(roots: &StaticRoots, tileset: &str, tileset_root: &Path) -> Value {
     let config = fs::read(tileset_root.join("tile_config.json")).ok();
     let config = config.and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
@@ -186,8 +192,10 @@ fn sheet_sizes(roots: &StaticRoots, tileset: &str, tileset_root: &Path) -> Value
         for sheet in record["tiles-new"].as_array().into_iter().flatten() {
             let file = sheet["file"].as_str().unwrap_or_default();
             if let Asset::File { path, .. } = resolve(roots, &format!("/gfx/{tileset}/{file}")) {
-                if let Some(size) = png_size(&path) {
-                    sizes.insert(file.to_owned(), size.to_vec().into());
+                if let (Some([width, height]), Some(version)) = (png_size(&path), version(&path)) {
+                    let mut row = vec![width.into(), height.into(), version.into()];
+                    row.extend(self::version(&path.with_extension("webp")).map(Value::from));
+                    sizes.insert(file.to_owned(), row.into());
                 }
             }
         }
@@ -202,6 +210,36 @@ fn png_size(path: &Path) -> Option<[u32; 2]> {
     let number = |at: usize| Some(u32::from_be_bytes(head[at..at + 4].try_into().ok()?));
     (head.starts_with(b"\x89PNG\r\n\x1a\n") && &head[12..16] == b"IHDR")
         .then(|| Some([number(16)?, number(20)?]))?
+}
+
+/// A name for the present content of a file. It stays the same in every image
+/// of the server, so it does not use the time of the file. The name is kept
+/// until the file changes, because a pack has many megabytes of pictures.
+fn version(path: &Path) -> Option<String> {
+    type Known = BTreeMap<PathBuf, (SystemTime, u64, String)>;
+    static KNOWN: Mutex<Known> = Mutex::new(BTreeMap::new());
+    let meta = fs::metadata(path).ok().filter(fs::Metadata::is_file)?;
+    let state = (meta.modified().ok()?, meta.len());
+    let known = || KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((time, len, name)) = known().get(path) {
+        if (*time, *len) == state {
+            return Some(name.clone());
+        }
+    }
+    let name = format!("{:016x}", hash_bytes(&fs::read(path).ok()?));
+    known().insert(path.to_owned(), (state.0, state.1, name.clone()));
+    Some(name)
+}
+
+/// Whether the address of a tile picture names its present content. Only then
+/// may a cache keep the answer for good.
+fn names_version(url: &str, query: &str, path: &Path) -> bool {
+    let mut parts = query.split('&');
+    let Some(asked) = parts.find_map(|part| part.strip_prefix("v=")) else {
+        return false;
+    };
+    let picture = path.extension().is_some_and(|e| e == "png" || e == "webp");
+    picture && url.starts_with("/gfx/") && version(path).is_some_and(|now| now == asked)
 }
 
 /// The folder on disk for a `folder` of extra sheets in the browser.
@@ -866,8 +904,9 @@ pub(crate) fn resolve(roots: &StaticRoots, raw_path: &str) -> Asset {
                     return Asset::Made(sizes.to_string().into_bytes());
                 }
                 ([folder @ (EXTRA_TILES | MOD_TILES), sheet @ ..], Some(data)) => {
-                    let folder = sheet_folder(data, folder)
-                        .filter(|_| sheet.last().is_some_and(|name| name.ends_with(".png")));
+                    let picture = |name: &&str| name.ends_with(".png") || name.ends_with(".webp");
+                    let folder =
+                        sheet_folder(data, folder).filter(|_| sheet.last().is_some_and(picture));
                     let Some(folder) = folder else {
                         return Asset::Error(403, "Forbidden");
                     };
@@ -925,6 +964,7 @@ pub(crate) fn mime_type(path: &Path) -> &'static str {
         Some("css") => "text/css; charset=utf-8",
         Some("json") => "application/json; charset=utf-8",
         Some("png") => "image/png",
+        Some("webp") => "image/webp",
         Some("woff2") => "font/woff2",
         Some("txt") => "text/plain; charset=utf-8",
         Some("ogg") => "audio/ogg",
@@ -1054,21 +1094,24 @@ pub(crate) fn serve_web_file(
 pub(crate) fn serve_static(
     writer: &mut impl Write,
     method: &str,
-    raw_path: &str,
+    (raw_path, query): (&str, &str),
     roots: &StaticRoots,
 ) -> io::Result<()> {
     if !matches!(method, "GET" | "HEAD") {
         return write_error(writer, 405, "Method Not Allowed", "Allow: GET, HEAD\r\n");
     }
     let (path, mime, cache) = match resolve(roots, raw_path) {
-        Asset::File { path, mime, cache } => (path, mime, cache),
+        Asset::File { path, mime, cache } => {
+            let named = names_version(raw_path, query, &path);
+            (path, mime, if named { FOR_GOOD } else { cache })
+        }
         Asset::Made(body) => {
             write!(
                 writer,
                 "HTTP/1.1 200 OK\r\n\
                  Content-Type: application/json; charset=utf-8\r\n\
                  Content-Length: {}\r\n\
-                 Cache-Control: public, max-age=300\r\n\
+                 Cache-Control: no-cache\r\n\
                  {SECURITY_HEADERS}\
                  Connection: close\r\n\r\n",
                 body.len()
