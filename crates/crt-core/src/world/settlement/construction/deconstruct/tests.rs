@@ -665,6 +665,7 @@ fn darkness_stops_a_start_and_a_resume() {
 
 fn saved_floor(mut w: World<'static>, z: i32, saved: u128) -> World<'static> {
     w.map.native = Some(std::sync::Arc::new(NativeFloor {
+        bare: Default::default(),
         origin: [0, 0, z],
         saved,
         connections: [0; 6],

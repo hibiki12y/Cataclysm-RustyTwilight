@@ -3390,14 +3390,23 @@ function* eachCell(cells, width, height) {
   }
 }
 
-/** Every `[x, y, glyph]` of `mem`, one by one. */
-function* eachMemory(entries, width, height) {
+/**
+ * Every remembered square of `mem`, one by one: `[x, y, glyph]` or
+ * `[glyph, squares]`, then the ground and the furniture where they are known.
+ * A 0 in their place keeps those that `cellAt` has for the square.
+ */
+function* eachMemory(entries, width, height, cellAt) {
   if (!Array.isArray(entries)) return;
   for (const entry of entries) {
     if (!Array.isArray(entry)) continue;
-    if (entry.length === 3) yield entry;
-    else if (entry.length === 2) {
-      for (const { x, y } of alikeSquares(entry[1], width, height)) yield [x, y, entry[0]];
+    const alone = typeof entry[0] === 'number';
+    const [glyph, terrain, furniture] = alone ? entry.slice(2) : [entry[0], ...entry.slice(2)];
+    if (typeof glyph !== 'string' || (terrain && typeof terrain.id !== 'number') || terrain === null) continue;
+    const kind = (ground, object) => (ground ? { terrain: ground, ...(object ? { furniture: object } : {}) } : {});
+    const squares = alone ? [{ x: entry[0], y: entry[1] }] : alikeSquares(entry[1], width, height);
+    for (const { x, y } of squares) {
+      const old = terrain === 0 ? cellAt(x, y) : null;
+      yield { seen: 'memory', at: { x, y }, glyph, ...(old ? kind(old.terrain, old.furniture) : kind(terrain, furniture)) };
     }
   }
 }
@@ -3427,15 +3436,14 @@ export class SceneReconstructor {
 
   // Both deltas and full, extensively explored windows can carry compact
   // memories. A conflicting memory must never erase a visible full cell.
-  readMemory(entries, width, height, fullCells = null) {
-    for (const [x, y, glyph] of eachMemory(entries, width, height)) {
-      if (typeof glyph !== 'string') continue;
-      const key = packTileKey(x, y, width, height);
-      if (key === null || (fullCells && this.cellMap.has(key))) continue;
+  readMemory(entries, width, height, cells, isFull) {
+    const cellAt = (x, y) => this.cellMap.get(packTileKey(x, y, width, height));
+    for (const memory of eachMemory(entries, width, height, cellAt)) {
+      const key = packTileKey(memory.at.x, memory.at.y, width, height);
+      if (key === null || (isFull && this.cellMap.has(key))) continue;
       if (!this.cellMap.has(key) && this.cellMap.size >= MAX_SCENE_CELLS) continue;
-      const memory = { seen: 'memory', at: { x, y }, glyph };
       this.cellMap.set(key, memory);
-      fullCells?.push(memory);
+      cells.push(memory);
     }
   }
 
@@ -3485,7 +3493,7 @@ export class SceneReconstructor {
         this.cellMap.set(key, cell);
         cells.push(cell);
       }
-      this.readMemory(incoming.mem, limitW, limitH, cells);
+      this.readMemory(incoming.mem, limitW, limitH, cells, true);
       this.initialized = true;
       const result = {
         ...incoming,
@@ -3551,8 +3559,8 @@ export class SceneReconstructor {
       }
     }
 
-    this.readMemory(incoming.mem, limitW, limitH);
     const changedCells = [];
+    this.readMemory(incoming.mem, limitW, limitH, changedCells, false);
     for (const cell of eachCell(incoming.cells, this.width, this.height)) {
       const key = packTileKey(cell.at.x, cell.at.y, limitW, limitH);
       if (key === null) continue;

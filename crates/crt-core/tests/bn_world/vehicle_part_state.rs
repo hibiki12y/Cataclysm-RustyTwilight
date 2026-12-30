@@ -660,3 +660,34 @@ fn people_on_a_floor_or_in_a_doorway_stay_there() {
         assert!(!save.warnings().contains(claims), "{id}");
     }
 }
+
+/// What: a headlight that BN mounted to the side shines to that side. Why: the
+/// record of the part has its direction, which was not read. How: two imports
+/// of a car that faces east, one with the lamp turned to the south.
+#[test]
+fn an_imported_headlight_keeps_its_direction() {
+    let side = Point { x: 66, y: 71 };
+    let ahead = Point { x: 71, y: 65 };
+    for (direction, lit) in [(0, ahead), (90, side)] {
+        let mut lamp = switched("headlight", "car_headlight", 1, 0, true);
+        lamp["direction"] = json!(direction);
+        let save = load(row(1, 4, vec![lamp]));
+        let mut w = save.build_nearby(data()).unwrap();
+        w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+        w.import_bn_save(&save).unwrap();
+        w.enable_senses(save.calendar()).unwrap();
+        w.enable_vehicles(data().vehicle_catalog().unwrap(), save.calendar())
+            .unwrap();
+        w.enable_vehicle_assembly().unwrap();
+        save.populate_nearby(&mut w).unwrap();
+        for at in [ahead, side] {
+            assert_eq!(w.vehicle_illuminates(at), at == lit, "{direction} {at:?}");
+        }
+        let aim = snapshot(&w)["vehicles"]["vehicles"][0]["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|p| p["systems"]["aim"].as_u64());
+        assert_eq!(aim, (direction > 0).then_some(direction));
+    }
+}

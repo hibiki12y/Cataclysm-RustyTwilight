@@ -30,4 +30,5 @@ pub(super) const DEVICES: &[&Device] = &[
     &fittings::FUEL_PUMP,
     &fittings::WATER_PUMP,
     &fittings::STARTER,
+    &lamps::HEADLIGHT,
 ];

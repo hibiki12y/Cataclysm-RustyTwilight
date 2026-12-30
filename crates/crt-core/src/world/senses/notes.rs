@@ -6,8 +6,8 @@ use std::sync::Arc;
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 
-use super::index;
-use crate::{world::gates, Point, World};
+use super::{index, Kind};
+use crate::{world::gates, Cell, Point, World};
 
 /// The most that one note may say. BN lets the survivor type any length.
 pub const MAX_NOTE_CHARS: usize = 4096;
@@ -44,12 +44,17 @@ impl OvermapNote {
     }
 }
 
+/// The remembered squares of one zone: the letter, and a kind from the list.
+type Squares = Vec<(Point, char, u16)>;
+
 /// What an import knows of the survivor's memory. The senses apply it once
 /// the first observation is done, and traps when they come into being.
 #[derive(Clone, Debug, Default)]
 pub(in crate::world) struct Imported {
     /// The squares that BN remembered, for each zone.
-    pub(in crate::world) cells: Vec<(String, Vec<(Point, char)>)>,
+    pub(in crate::world) cells: Vec<(String, Squares)>,
+    /// The kinds that these squares name, counted from one.
+    pub(in crate::world) kinds: Vec<Kind>,
     /// The traps that he knew, which must still be there.
     pub(in crate::world) traps: Vec<(String, Point, String)>,
 }
@@ -81,6 +86,7 @@ impl World<'_> {
                 && notes.windows(2).all(|n| n[0].order() <= n[1].order()),
             "invalid overmap notes"
         );
+        self.check_kinds(&imported.kinds)?;
         if let Some(s) = &mut self.senses {
             s.notes = notes;
             s.imported = imported;
@@ -107,22 +113,35 @@ impl World<'_> {
                 let map = self.zone_map(&zone)?;
                 let list = list
                     .into_iter()
-                    .filter(|&(p, _)| map.at(p).is_some())
-                    .map(|(p, glyph)| (index(map, p), glyph))
+                    .filter(|&(p, ..)| map.at(p).is_some())
+                    .map(|(p, glyph, kind)| (index(map, p), glyph, kind))
                     .collect::<Vec<_>>();
                 Some((zone, list))
             })
             .collect::<Vec<_>>();
         let active = self.active_zone().to_owned();
+        let data = self.map.catalog();
         let Some(s) = &mut self.senses else { return };
+        let kinds = std::mem::take(&mut s.imported.kinds);
+        let kinds: Vec<_> = kinds
+            .iter()
+            .map(|(terrain, furniture)| {
+                let terrain = data.terrain(terrain)?;
+                let furniture = furniture.as_deref().and_then(|id| data.furniture(id));
+                Some(s.kind(Cell { terrain, furniture }, 0))
+            })
+            .collect();
         for (zone, list) in rows {
             let trace = if zone == active {
                 &mut s.here
             } else {
                 Arc::make_mut(s.parked.entry(zone).or_default())
             };
-            for (i, glyph) in list {
-                trace.memory.entry(i).or_insert(glyph);
+            for (i, glyph, kind) in list {
+                if !trace.memory.contains_key(&i) {
+                    let kind = usize::from(kind).checked_sub(1).and_then(|k| kinds[k]);
+                    trace.learn(i, glyph, kind.unwrap_or(0));
+                }
             }
         }
     }

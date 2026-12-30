@@ -62,6 +62,18 @@ impl World<'_> {
     /// advanced by looking at it, so use the same timers and wave gates as
     /// the local light pass.
     fn parked_sources(&self, id: &str, mut emit: impl FnMut(Point, Source)) {
+        self.parked_glows(id, |p, power| emit(p, Source::Portable(power)));
+        for lamp in self.vehicle_lamps(id) {
+            emit(lamp.at, Source::Vehicle(lamp));
+        }
+    }
+
+    /// The same without vehicles.
+    pub(in crate::world::senses) fn parked_glows(
+        &self,
+        id: &str,
+        mut emit: impl FnMut(Point, u16),
+    ) {
         let (Some(area), Some(senses)) = (self.zones.parked.get(id), &self.senses) else {
             return;
         };
@@ -72,7 +84,7 @@ impl World<'_> {
                     power = power.max(super::super::creatures::BURNING_GLOW);
                 }
                 if power > 0 {
-                    emit(m.position, Source::Portable(power));
+                    emit(m.position, power);
                 }
             }
         }
@@ -81,10 +93,7 @@ impl World<'_> {
                 .resident_conditions(n.id)
                 .contains_key(&crate::CombatCondition::Glowing)
             {
-                emit(
-                    n.position,
-                    Source::Portable(crate::world::tactics::GOO_GLOW),
-                );
+                emit(n.position, crate::world::tactics::GOO_GLOW);
             }
         }
         let fixed = self
@@ -102,12 +111,9 @@ impl World<'_> {
                     })
                     .max()
                 {
-                    emit(p, Source::Portable(*power));
+                    emit(p, *power);
                 }
             }
-        }
-        for lamp in self.vehicle_lamps(id) {
-            emit(lamp.at, Source::Vehicle(lamp));
         }
     }
 }
@@ -182,7 +188,7 @@ impl World<'_> {
     /// area that actually has a source within range. This is called once at
     /// observation, never by a per-square visibility or light query.
     pub(in crate::world::senses) fn update_edge_light(&mut self) {
-        if self.scenario_origin().is_none() || self.senses.is_none() {
+        if self.scenario_origin().is_none() || self.senses.is_none() || self.casts_light() {
             return;
         }
         let next = self.incoming_edge_light();

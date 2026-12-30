@@ -200,7 +200,7 @@ fn prune_harnessed(world: &mut World<'_>, vehicle_id: u32, _elapsed: u64) {
     }
 }
 
-fn within_reach(world: &World<'_>, vehicle_id: u32, dest: crate::Point) -> bool {
+pub(super) fn within_reach(world: &World<'_>, vehicle_id: u32, dest: crate::Point) -> bool {
     if world.boarded_vehicle().is_some_and(|v| v.id == vehicle_id) {
         return true;
     }

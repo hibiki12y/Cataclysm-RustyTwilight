@@ -209,7 +209,7 @@ impl World<'_> {
 
     pub(super) fn update_passage_light(&mut self) {
         let Some(s) = &self.senses else { return };
-        if s.passages.is_empty() {
+        if s.passages.is_empty() || self.casts_light() {
             return;
         }
         let sky = self.daylight();

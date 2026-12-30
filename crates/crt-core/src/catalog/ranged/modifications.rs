@@ -275,6 +275,10 @@ pub struct GunModStats {
     pub waterproof: bool,
     #[serde(skip)]
     pub wear: Option<GunModWear>,
+    /// Whether this gunmod grants `IS_ARMOR` (e.g. `shoulder_strap`,
+    /// `pistol_lanyard`, `belt_clip`) so its host firearm can be worn.
+    #[serde(skip)]
+    pub armor: bool,
     pub handling: i32,
     pub dispersion: i32,
     pub range: i32,
@@ -472,6 +476,14 @@ impl GunModStats {
             && !self.location.is_empty()
             && !self.special
             && !def.count_by_charges;
+        self.armor = def.flags.contains("IS_ARMOR")
+            && !self.location.is_empty()
+            && !self.other_effects
+            && !def.count_by_charges
+            && !self.special
+            && !["MELEE_GUNMOD", "BRASS_CATCHER", "WATERPROOF_GUN"]
+                .iter()
+                .any(|&flag| def.flags.contains(flag));
         let conventional = !self.location.is_empty()
             && !self.other_effects
             && !def.count_by_charges
@@ -684,6 +696,7 @@ impl Catalog {
         weapon: Item,
         parts: &[Item],
         rules: GunModRules,
+        slings: bool,
     ) -> Result<Cow<'_, GunStats>, GunModError> {
         let (_, base) = self.mounted_gun(weapon).ok_or(GunModError::Incompatible)?;
         self.assembled_from(
@@ -693,6 +706,7 @@ impl Catalog {
             rules,
             &[],
             rules >= GunModRules::Auxiliary,
+            slings,
         )
     }
 
@@ -723,6 +737,7 @@ impl Catalog {
             rules,
             by_hand,
             rules >= GunModRules::Auxiliary,
+            false,
         )
     }
 
@@ -733,11 +748,13 @@ impl Catalog {
         rules: GunModRules,
         by_hand: &[Item],
         auxiliary: bool,
+        slings: bool,
     ) -> Result<Cow<'_, GunStats>, GunModError> {
         let base = self.gun_stats(weapon).ok_or(GunModError::Incompatible)?;
-        self.assembled_from(base, weapon, parts, rules, by_hand, auxiliary)
+        self.assembled_from(base, weapon, parts, rules, by_hand, auxiliary, slings)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn assembled_from<'a>(
         &'a self,
         base: &'a GunStats,
@@ -746,6 +763,7 @@ impl Catalog {
         rules: GunModRules,
         by_hand: &[Item],
         auxiliary: bool,
+        slings: bool,
     ) -> Result<Cow<'a, GunStats>, GunModError> {
         use GunModError::*;
         let advanced = rules >= GunModRules::Advanced;
@@ -781,7 +799,8 @@ impl Catalog {
                 || burst && part.adds_firing_modes()
                 || reliability && part.waterproof
                 || rules >= GunModRules::Wear && part.wear.is_some()
-                || auxiliary && part.auxiliary.is_some())
+                || auxiliary && part.auxiliary.is_some()
+                || slings && part.armor)
             {
                 return Err(Unsupported);
             }

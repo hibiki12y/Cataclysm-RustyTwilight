@@ -31,6 +31,8 @@ mod gear;
 mod gear_catalog;
 #[path = "../gun_mods.rs"]
 mod gun_mods;
+#[path = "../gun_slings.rs"]
+mod gun_slings;
 #[path = "../hauling.rs"]
 mod hauling;
 #[path = "../instances.rs"]

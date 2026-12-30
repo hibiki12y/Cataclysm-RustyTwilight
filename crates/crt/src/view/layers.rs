@@ -85,7 +85,7 @@ pub(crate) fn armor_list(world: &World, id: &'static str, lang: Language) -> Lis
             .item_definition(kind)
             .map_or_else(String::new, |def| lang.item_name(def).to_owned());
         let layer = world
-            .armor_profile(kind)
+            .armor_instance_profile(item)
             .map_or("", |p| layer_name(lang, p.layer));
         list.rows.push(PanelRow::new(
             item,

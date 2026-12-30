@@ -9,7 +9,11 @@
 use super::{
     source::Source, travel::name, valid_id, Abs, BnSave, Budget, ImportLimit, Nearby, SIDE,
 };
-use crate::world::{gates, senses::Imported, OvermapNote, World};
+use crate::world::{
+    gates,
+    senses::{Imported, Kind, Kinds},
+    OvermapNote, World,
+};
 use crate::{Catalog, Point};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -35,6 +39,9 @@ const MAX_NOTES: usize = 1 << 16;
 struct Run {
     at: Abs,
     glyphs: String,
+    /// A place in the kinds for each square.
+    #[serde(default, skip_serializing_if = "Kinds::is_empty")]
+    kinds: Kinds,
 }
 
 /// A trap that the survivor knew, where it was.
@@ -52,6 +59,8 @@ struct Known {
 pub(in crate::world::bn_save) struct Memory {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     runs: Vec<Run>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    kinds: Vec<Kind>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     notes: Vec<OvermapNote>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -99,10 +108,18 @@ fn glyph(symbol: i64, overlay: &str, terrain: &str, data: &Catalog) -> Option<ch
     })
 }
 
+/// The names say what stood there, too. An overlay can also be a vehicle part,
+/// a trap or a field, and these are not remembered here.
+fn kind(overlay: &str, terrain: &str, data: &Catalog) -> Option<Kind> {
+    let ground = if terrain.is_empty() { overlay } else { terrain };
+    let furniture = data.furniture(overlay).map(|_| overlay.to_owned());
+    data.terrain(ground).map(|_| (ground.to_owned(), furniture))
+}
+
 /// One run of a submap: the name of the overlay, two numbers for its picture,
 /// the symbol, perhaps the terrain with two more numbers, and perhaps how many
 /// squares have the same.
-fn read_run(run: &[Value], data: &Catalog) -> Result<(Option<char>, usize)> {
+fn read_run(run: &[Value], data: &Catalog) -> Result<(Option<Square>, usize)> {
     let whole = |n: usize| run.get(n).is_some_and(|v| v.as_i64().is_some());
     let overlay = run
         .first()
@@ -129,10 +146,19 @@ fn read_run(run: &[Value], data: &Catalog) -> Result<(Option<char>, usize)> {
             .context("invalid remembered count")?,
     };
     ensure!(run.len() <= next + 1, "invalid remembered tile");
-    Ok((glyph(symbol, overlay, terrain, data), count))
+    let glyph = glyph(symbol, overlay, terrain, data);
+    let kind = kind(overlay, terrain, data);
+    Ok((glyph.map(|glyph| Square { glyph, kind }), count))
 }
 
-type Cells = BTreeMap<(i32, i32, i32), char>;
+/// What BN remembered of one square.
+#[derive(Clone)]
+struct Square {
+    glyph: char,
+    kind: Option<Kind>,
+}
+
+type Cells = BTreeMap<(i32, i32, i32), Square>;
 
 fn read_submap_runs(
     runs: &[Vec<Value>],
@@ -144,15 +170,15 @@ fn read_submap_runs(
     let side = SUBMAP as usize;
     let mut tile: usize = 0;
     for run in runs {
-        let (symbol, count) = read_run(run, data)?;
+        let (square, count) = read_run(run, data)?;
         let end = tile
             .checked_add(count)
             .filter(|&end| end <= side * side)
             .context("invalid remembered tile count")?;
         for at in tile..end {
             let at = [x0 + (at % side) as i32, y0 + (at / side) as i32, z];
-            if let Some(symbol) = symbol.filter(|_| wanted(at)) {
-                found.insert(order(at), symbol);
+            if let Some(square) = square.as_ref().filter(|_| wanted(at)) {
+                found.insert(order(at), square.clone());
             }
         }
         tile = end;
@@ -319,20 +345,35 @@ fn read_traps(
 }
 
 /// Consecutive squares of one row make one run.
-fn runs(cells: &Cells) -> Vec<Run> {
+fn runs(cells: Cells) -> (Vec<Run>, Vec<Kind>) {
     let mut runs: Vec<Run> = Vec::new();
+    let mut kinds = BTreeMap::new();
     let mut next = None;
-    for (&(z, y, x), &glyph) in cells {
-        match runs.last_mut() {
-            Some(run) if next == Some((z, y, x)) => run.glyphs.push(glyph),
-            _ => runs.push(Run {
+    let mut width = 0;
+    for ((z, y, x), Square { glyph, kind }) in cells {
+        if next != Some((z, y, x)) {
+            width = 0;
+            runs.push(Run {
                 at: [x, y, z],
-                glyphs: glyph.to_string(),
-            }),
+                glyphs: String::new(),
+                kinds: Kinds::default(),
+            });
+        }
+        if let Some(run) = runs.last_mut() {
+            run.glyphs.push(glyph);
+            let place = kind.map(|kind| {
+                let next = kinds.len() + 1;
+                *kinds.entry(kind).or_insert(next)
+            });
+            let place = place.and_then(|n| u16::try_from(n).ok());
+            run.kinds.set(width, place.unwrap_or(0));
+            width += 1;
         }
         next = Some((z, y, x.saturating_add(1)));
     }
-    runs
+    let mut kinds: Vec<_> = kinds.into_iter().collect();
+    kinds.sort_by_key(|&(_, place)| place);
+    (runs, kinds.into_iter().map(|(kind, _)| kind).collect())
 }
 
 impl Memory {
@@ -358,8 +399,10 @@ impl Memory {
                 warnings.insert("A file of remembered squares was damaged and left out.".into());
             }
         }
+        let (runs, kinds) = runs(cells);
         let memory = Self {
-            runs: runs(&cells),
+            runs,
+            kinds,
             notes: read_notes(source, areas, warnings)?,
             traps: read_traps(body, areas, data, warnings),
         };
@@ -402,6 +445,10 @@ impl Memory {
                     && (0..width).all(|i| saved([x.saturating_add(i), y, z])),
                 "invalid remembered squares"
             );
+            let kind = |(i, kind): (u32, u16)| {
+                i < width.unsigned_abs() && usize::from(kind) <= self.kinds.len()
+            };
+            ensure!(run.kinds.known().all(kind), "invalid remembered kinds");
             // Runs of one row that touch are one run.
             end = Some((z, y, x.saturating_add(width)));
         }
@@ -442,12 +489,14 @@ impl BnSave {
                 .iter()
                 .find_map(|(area, zone)| Some((zone, area.local(at)?)))
         };
-        let mut cells: BTreeMap<&String, Vec<(Point, char)>> = BTreeMap::new();
+        let mut cells: BTreeMap<&String, Vec<(Point, char, u16)>> = BTreeMap::new();
         for run in &self.memory.runs {
             let [x, y, z] = run.at;
             for (i, glyph) in (0..).zip(run.glyphs.chars()) {
-                if let Some((zone, p)) = place([x.saturating_add(i), y, z]) {
-                    cells.entry(zone).or_default().push((p, glyph));
+                let kind = run.kinds.at(i);
+                let x = x.saturating_add_unsigned(i);
+                if let Some((zone, p)) = place([x, y, z]) {
+                    cells.entry(zone).or_default().push((p, glyph, kind));
                 }
             }
         }
@@ -465,6 +514,7 @@ impl BnSave {
                 .into_iter()
                 .map(|(zone, list)| (zone.clone(), list))
                 .collect(),
+            kinds: self.memory.kinds.clone(),
             traps,
         };
         world.stage_memory(self.memory.notes.clone(), imported)

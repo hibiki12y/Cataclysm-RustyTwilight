@@ -11,6 +11,7 @@ mod generators;
 pub(super) mod grab;
 pub(super) mod handling;
 mod inspection;
+mod lamps;
 pub(crate) use inspection::{VehiclePlan, INSPECTION, TEXT_CHARS};
 mod noise;
 mod security;
