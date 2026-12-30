@@ -34,6 +34,7 @@ pub const B_EXACT_WEAR: u16 = 3; // B17
 pub const B_FACTION_RECORDS: u16 = 3; // B24
 pub const B_FLUID_STORAGE: u16 = 3; // B11
 pub const B_IMPORT_LIMITS: u16 = 3; // B13, B20
+pub const B_IMPORT_SEED: u16 = OPEN; // The seed of the game rolls combat in an imported world
 pub const B_ITEM_LABELS: u16 = 3; // B22
 pub const B_LUA_STATE: u16 = 3; // B23
 pub const B_MAP_MEMORY: u16 = 3; // B10

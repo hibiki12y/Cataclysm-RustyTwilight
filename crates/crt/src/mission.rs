@@ -1606,6 +1606,9 @@ impl<'a> Mission<'a> {
                 tutorial::stock(&mut world)?;
                 (None, None)
             } else if nearby.is_some() {
+                if world.in_wave(crt_core::gates::B_IMPORT_SEED) {
+                    world.seed_combat(seed);
+                }
                 (None, None)
             } else if scenario {
                 // The selected BN map and profession supply their own gear
