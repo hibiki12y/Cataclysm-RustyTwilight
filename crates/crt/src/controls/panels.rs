@@ -586,8 +586,8 @@ impl PanelMenu {
         let map = game.mission.world.map();
         // The question about an open vessel stands in the list of a square
         // also where this campaign cannot examine one.
-        let offered = match self.dispose {
-            Some(_) => super::look::POUR_OUT.id,
+        let offered = match &self.dispose {
+            Some(disposal) => disposal.panel(),
             None => &self.id,
         };
         game.listed(offered).is_ok()
@@ -1448,7 +1448,7 @@ impl Session<'_> {
             return Ok(());
         }
         match key {
-            '\u{1b}' if self.panel.dispose.is_some() => self.leave_disposal(),
+            '\u{1b}' if self.panel.dispose.is_some() => self.leave_disposal()?,
             '\u{1b}' if self.panel.issuing_temporary_orders() => {
                 return self.finish_temporary_orders()
             }

@@ -193,7 +193,7 @@ fn a_full_bag_asks_and_can_be_worn_with_its_things() {
 /// save with a group, and ask a world of that wave for a plan.
 #[test]
 fn an_older_release_knows_no_groups() {
-    let old = Wave::of_release("0.215.0").unwrap();
+    let old = Wave::of_release("0.217.0").unwrap();
     let (mut w, bag, ids) = packed(&["rock"]);
     w.drop_bag(bag, &whole(&ids), &[], HERE).unwrap();
     let mut save = serde_json::to_value(w.snapshot().unwrap()).unwrap();

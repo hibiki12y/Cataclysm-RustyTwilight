@@ -1344,11 +1344,15 @@ impl<'a> World<'a> {
             Action::ToggleRun => return self.toggle_run(),
             Action::ToggleGear(item) => {
                 let moves = self.shortcut_id(item).ok();
+                if let Some(id) = moves {
+                    self.gather_for(id, self.gear_change(id));
+                }
                 let moves = moves.and_then(|id| self.hand_moves(id, self.gear_change(id)));
                 cost = moves.unwrap_or(cost);
                 self.toggle_gear(item)
             }
             Action::Wield(id) => {
+                self.gather_for(id, self.wield_change(id));
                 cost = self.hand_moves(id, self.wield_change(id)).unwrap_or(cost);
                 self.wield_any(id)
             }
@@ -1362,6 +1366,7 @@ impl<'a> World<'a> {
                     };
                 }
                 cost = self.dive_tank_change_moves(id).unwrap_or(cost);
+                self.gather_for(id, self.gear_change(id));
                 cost = self.hand_moves(id, self.gear_change(id)).unwrap_or(cost);
                 self.toggle_instance(id)
             }

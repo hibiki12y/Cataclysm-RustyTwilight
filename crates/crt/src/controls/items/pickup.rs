@@ -1408,7 +1408,7 @@ impl Session<'_> {
 
     /// Take an item from where it lies in one command, so that nothing comes
     /// between the pickup and what follows. True if the survivor slept.
-    fn reach_for(&mut self, id: u64, gear: PickupGear) -> Result<bool> {
+    pub(in crate::controls) fn reach_for(&mut self, id: u64, gear: PickupGear) -> Result<bool> {
         let record = gear_record(&self.mission.world, gear).context("unrecorded gear")?;
         self.cancel();
         self.mode = Mode::Nearby;
@@ -1434,16 +1434,28 @@ impl Session<'_> {
             (_, None) => PickupGear::Wield,
             (_, Some(_)) => PickupGear::StowAndWield,
         };
-        let ready = matches!(
-            world.pickup_equip_preview(id, gear),
-            Outcome::Worn(_) | Outcome::Wielded(_)
-        );
+        // BN takes the item with all of its charges.
+        let pile = match &row.parts[..] {
+            [(Place::Ground(_), ids), ..] if key == 'w' && ids.len() > 1 => {
+                let units = ids.iter().map(|&id| world.item_units(id));
+                let units = units.fold(0, u32::saturating_add);
+                world.takes_as_pile(id, units).then_some(units)
+            }
+            _ => None,
+        };
+        let ready = match pile {
+            Some(amount) => world.material_wield_choices(id, amount).contains(&gear),
+            None => matches!(
+                world.pickup_equip_preview(id, gear),
+                Outcome::Worn(_) | Outcome::Wielded(_)
+            ),
+        };
         if key == 'w' && held.is_some() {
             let question = Overflow {
                 at,
                 held,
                 disposing: true,
-                materials: None,
+                materials: pile,
                 group: !row.things.is_empty(),
             };
             if !question.possible(world, id) {
@@ -1455,7 +1467,7 @@ impl Session<'_> {
             }
             if !ready {
                 // The bag has no room for the weapon: ask where it goes.
-                let units = self.mission.world.item_units(id);
+                let units = pile.unwrap_or_else(|| self.mission.world.item_units(id));
                 let menu = &mut self.menu;
                 menu.id = Some(id);
                 menu.filter.clear();
@@ -1467,14 +1479,32 @@ impl Session<'_> {
                 return Ok(true);
             }
         }
-        if ready && row.things.is_empty() {
-            self.reach_for(id, gear)?;
-        } else if ready {
-            let record = gear_record(&self.mission.world, gear);
-            self.cancel();
-            self.take_bag(id, &row.things, record)?;
+        match pile.filter(|_| ready) {
+            _ if ready && !row.things.is_empty() => {
+                let record = gear_record(&self.mission.world, gear);
+                self.cancel();
+                self.take_bag(id, &row.things, record)?;
+            }
+            Some(amount) => {
+                self.cancel();
+                self.wield_pile(id, amount, if held.is_some() { '1' } else { 'w' })?;
+            }
+            None if ready => {
+                self.reach_for(id, gear)?;
+            }
+            None => {}
         }
         Ok(ready)
+    }
+
+    /// The command that takes this amount of a pile in hand.
+    fn wield_pile(&mut self, first: u64, amount: u32, key: char) -> Result<()> {
+        let row = transfer::item_row(first).context("unaddressable stack")?;
+        let deed = Deed::Text {
+            field: transfer::MATERIAL_WIELD.into(),
+            text: format!("{amount} {key}"),
+        };
+        self.perform(&transfer::PANEL, row, deed).map(|_| ())
     }
 
     fn pickup_overflow_key(&mut self, key: char) -> Result<()> {
@@ -1552,19 +1582,11 @@ impl Session<'_> {
         let more = !pick.marks.is_empty();
         self.cancel();
         let slept = if let Some(amount) = choice.materials {
-            let row = transfer::item_row(id).context("unaddressable stack")?;
             let key = match gear {
                 Some(PickupGear::WearAndWield | PickupGear::HolsterAndWield(_)) => record,
                 _ => key,
             };
-            self.perform(
-                &transfer::PANEL,
-                row,
-                Deed::Text {
-                    field: transfer::MATERIAL_WIELD.into(),
-                    text: format!("{amount} {key}"),
-                },
-            )?;
+            self.wield_pile(id, amount, key)?;
             self.mission.world.passed_out()
         } else if !things.is_empty() {
             self.take_bag(id, &things, Some(record))?;
@@ -1873,7 +1895,10 @@ impl Session<'_> {
                     && matches!(place, Place::Ground(_))
                     && (transfer::PANEL.available)(self)
                 {
-                    world.pickup_material_preview(&ids[..selected], amount)
+                    let pile = &ids[..selected];
+                    world
+                        .pickup_material_preview(pile, amount)
+                        .or_else(|| world.pile_refusal(pile, amount))
                 } else {
                     None
                 };
@@ -2095,7 +2120,8 @@ impl Session<'_> {
         let world = &self.mission.world;
         if hand_reach(world) {
             // A drink in the hands first needs another place.
-            if !self.ask_to_dispose(look::Next::Hold(id)) {
+            let next = look::Next::Hold(id);
+            if !self.ask_to_dispose(next.clone()) && !self.ask_to_draw(id, next) {
                 self.reach_for(id, PickupGear::Hold)?;
             }
             return Ok(());
